@@ -15,16 +15,20 @@ test('le MJ peut désigner le MVP à la main (filet hors calcul automatique)', (
   assert.match(pages, /getDocData\('settings', 'mvpOverrides'\)/);
   assert.match(pages, /saveDoc\('settings', 'mvpOverrides', \{ overrides: next/);
 
-  // Rendu : bandeau override prioritaire dans la pile MVP + note « indicatif » sur l'auto.
-  assert.match(pages, /function _statsMvpOverrideHtml\(rows, overrideRow, scopeNoun\)/);
-  assert.match(pages, /\$\{mvpOverrideSec\}/);
+  // Rendu : bouton MJ dans l'EN-TÊTE (pas de carte dans la carte) + bandeau sobre
+  // quand un MVP est choisi, et note « indicatif » au-dessus du calcul auto.
+  assert.match(pages, /const mvpMjBtn = \(renderOverview && STATE\.isAdmin && rows\.length\)/);
+  assert.match(pages, /data-action="_statsMvpOverridePick"[^`]*Désigner le MVP/);
+  assert.match(pages, /class="stats-sec-tools">\$\{mvpMjBtn\}/);
+  assert.match(pages, /\$\{mvpChosenSec\}/);
   assert.match(pages, /_mvpOverrideRow \? '<p class="stats-mvp-auto-note">/);
+  assert.doesNotMatch(pages, /function _statsMvpOverrideHtml/);
 
   // Actions MJ câblées.
   assert.match(pages, /_statsMvpOverridePick: \(\) => _statsOpenMvpOverrideModal\(\)/);
   assert.match(pages, /_statsMvpSetOverride: \(btn\) => _statsSetMvpOverride\(btn\.dataset\.id\)/);
   assert.match(pages, /_statsMvpClearOverride: \(\) => _statsClearMvpOverride\(\)/);
 
-  // Style de la carte override présent (bump d'assets nécessaire — testé ailleurs).
-  assert.match(css, /\.stats-mvp-override \{/);
+  // Style du bandeau sobre présent (bump d'assets géré par le build).
+  assert.match(css, /\.stats-mvp-chosen \{/);
 });

@@ -67,26 +67,6 @@ function _statsNormalizeMvpOverrides(doc) {
   return out;
 }
 
-// Bandeau MVP manuel : carte « choisi par le MJ » si un override existe, sinon un
-// bouton MJ pour en désigner un. Rien pour un joueur sans override.
-function _statsMvpOverrideHtml(rows, overrideRow, scopeNoun) {
-  const admin = STATE.isAdmin;
-  if (overrideRow) {
-    return `<div class="stats-mvp-override">
-      <span class="stats-mvp-override-eyebrow">🏆 MVP de ${scopeNoun} · choisi par le MJ</span>
-      <div class="stats-mvp-override-main">${_statsAvatar(overrideRow.id, overrideRow.name, 44)}<b>${_esc(overrideRow.name)}</b></div>
-      ${admin ? `<div class="stats-mvp-override-ctrls">
-        <button type="button" data-action="_statsMvpOverridePick">Changer</button>
-        <button type="button" data-action="_statsMvpClearOverride">↩ Calcul auto</button>
-      </div>` : ''}
-    </div>`;
-  }
-  if (admin && Array.isArray(rows) && rows.length) {
-    return `<button type="button" class="stats-mvp-override-btn" data-action="_statsMvpOverridePick">🏆 Désigner le MVP de ${scopeNoun} à la main</button>`;
-  }
-  return '';
-}
-
 function _statsOpenMvpOverrideModal() {
   if (!STATE.isAdmin) return;
   const rows = _statsScopeRows || [];
@@ -1858,13 +1838,11 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const mvpUnitRows = [...mvpUnitsMap.values()]
     .map(dates => ({ date: dates.slice().sort()[0] || '', rows: _statsRowsFor(dates) }))
     .filter(unit => unit.rows.length > 0);
-  // Périmètre de calibrage STABLE : toute la mission (tous groupes), indépendant
-  // du filtre de groupe courant. Sans ça, sélectionner un groupe recalculerait les
-  // repères et changerait le score d'un même perso (ex. 80 en global vs 138 en groupe).
-  const calibrationScopeDates = isAct
-    ? selectedActDates
-    : (isMission ? selectedMissionDates : scopeDates);
-  const mvpCalibrationRows = needsImpact ? _statsRowsFor(calibrationScopeDates) : [];
+  // Périmètre de calibrage STABLE et GLOBAL : toute la campagne, quelle que soit la
+  // vue (séance / mission / acte / groupe). Le repère est donc une constante : le
+  // score d'un même perso ne change plus selon la vue (fini le « 105 en séance vs
+  // 135 en mission »). Seules les données du scope (ses lignes) déterminent le score.
+  const mvpCalibrationRows = needsImpact ? _statsRowsFor(null) : [];
   const mvpScores = needsImpact ? scoreMvpView({
     rows: allRows,
     sessionRows: mvpUnitRows.length > 1 ? mvpUnitRows : [],
@@ -2109,7 +2087,18 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const _mvpScopeNoun = _statsScope
     ? (_statsScope.startsWith('mission:') ? 'la mission' : _statsScope.startsWith('act:') ? "l'acte" : 'la séance')
     : 'la campagne';
-  const mvpOverrideSec = renderOverview ? _statsMvpOverrideHtml(rows, _mvpOverrideRow, _mvpScopeNoun) : '';
+  // Bouton MJ dans l'EN-TÊTE de la section (pas de carte dans la carte), et bandeau
+  // sobre (sans bordure) quand un MVP est choisi à la main.
+  const mvpMjBtn = (renderOverview && STATE.isAdmin && rows.length)
+    ? `<button class="stats-sec-tool" data-action="_statsMvpOverridePick" title="Désigner le MVP de ${_mvpScopeNoun} à la main">🏆 MVP</button>`
+    : '';
+  const mvpChosenSec = (renderOverview && _mvpOverrideRow)
+    ? `<div class="stats-mvp-chosen">
+        <span class="stats-mvp-chosen-tag">🏆 MVP de ${_mvpScopeNoun} · choisi par le MJ</span>
+        <span class="stats-mvp-chosen-who">${_statsAvatar(_mvpOverrideRow.id, _mvpOverrideRow.name, 34)}<b>${_esc(_mvpOverrideRow.name)}</b></span>
+        ${STATE.isAdmin ? '<button class="stats-mvp-chosen-reset" data-action="_statsMvpClearOverride">↩ Calcul auto</button>' : ''}
+      </div>`
+    : '';
   let mvpDetailSec = '';
   const mvpSec = renderOverview && mvps.length ? (() => {
     const mvpParts = (leader) => {
@@ -2676,11 +2665,11 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const spotlightHtml = renderOverview ? `<section class="stats-surface" id="temps-forts">
     <div class="stats-surface-head">
       <div><span>R&eacute;sum&eacute; de performance</span><h3>Temps forts</h3></div>
-      ${awardTotal ? `<button class="stats-sec-tool" data-action="_statsAwardsConfig" title="Choisir les distinctions affich&eacute;es">&#9881;</button>` : ''}
+      <div class="stats-sec-tools">${mvpMjBtn}${awardTotal ? `<button class="stats-sec-tool" data-action="_statsAwardsConfig" title="Choisir les distinctions affich&eacute;es">&#9881;</button>` : ''}</div>
     </div>
     <div class="stats-spotlight-grid">
       <div class="stats-mvp-stack">
-        ${mvpOverrideSec}
+        ${mvpChosenSec}
         ${_mvpOverrideRow ? '<p class="stats-mvp-auto-note">Classement automatique (indicatif) :</p>' : ''}
         ${mvpSec || '<div class="stats-empty-inline">Pas de MVP marquant pour cette vue — activité trop faible pour départager équitablement.</div>'}
         ${mvpDetailSec || ''}
