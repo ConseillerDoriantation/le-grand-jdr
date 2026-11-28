@@ -3409,7 +3409,7 @@ const PAGES = {
     let presence = [];
     let wallDocs = [];
     let wallRead = null;
-    let { bastion, investments: bastionInvestments } = bastionSignalSnapshot();
+    let { bastion, bastionId, investments: bastionInvestments } = bastionSignalSnapshot();
     let pickGroupId = '';
     let paintQueued = false;
     let dashboardMounted = false;
@@ -3785,6 +3785,7 @@ const PAGES = {
     };
 
     const bastionSection = () => {
+      if (!bastionId) return '';
       const projects = bastionRoomProjects(bastion || {}, bastionInvestments);
       const catalog = Array.isArray(bastion?.roomCatalog) ? bastion.roomCatalog : [];
       const buildings = catalog.filter(room => Number(bastion?.salles?.[room.slug]?.weeksLeftToBuild) > 0);
@@ -3804,7 +3805,7 @@ const PAGES = {
       };
       const closest = projects[0];
       const note = closest?.next?.bonus ? String(closest.next.bonus) : '';
-      return `<section class="db-sec db-bastion"><div class="db-sh"><h2>Bastion</h2><span class="rule"></span><button type="button" class="db-link" data-navigate="bastion" data-nav-sub="salles">Salles ${icon('arrow-right')}</button></div><div class="db-card db-bs-card">${projects.length ? projects.slice(0, 2).map(projectRow).join('') : '<div class="db-empty"><b>Aucun chantier ouvert</b>Une cotisation depuis les salles fera apparaître l’objectif commun ici.</div>'}${closest ? `<div class="db-bs-footer"><span>${_esc(note.length > 76 ? `${note.slice(0, 74)}…` : note)}</span>${closest.remaining > 0 ? `<button type="button" class="db-btn pri" data-navigate="bastion" data-nav-sub="room:${_esc(closest.slug)}">Cotiser ${Math.min(50, closest.remaining)} or</button>` : `<button type="button" class="db-btn pri" data-navigate="bastion" data-nav-sub="room:${_esc(closest.slug)}">Financé</button>`}</div>` : ''}${buildings.length ? `<div class="db-bs-building">${buildings.map(room => `<b>${_esc(room.emoji || '🏗')} ${_esc(room.nom)}</b> ouvre dans ${Number(bastion.salles[room.slug].weeksLeftToBuild)} période${Number(bastion.salles[room.slug].weeksLeftToBuild) > 1 ? 's' : ''}`).join(' · ')}</div>` : ''}</div></section>`;
+      return `<section class="db-sec db-bastion"><div class="db-sh"><h2>${_esc(bastion?.nom || 'Bastion')}</h2><span class="rule"></span><button type="button" class="db-link" data-navigate="bastion" data-nav-sub="salles">Salles ${icon('arrow-right')}</button></div><div class="db-card db-bs-card">${projects.length ? projects.slice(0, 2).map(projectRow).join('') : '<div class="db-empty"><b>Aucun chantier ouvert</b>Une cotisation depuis les salles fera apparaître l’objectif commun ici.</div>'}${closest ? `<div class="db-bs-footer"><span>${_esc(note.length > 76 ? `${note.slice(0, 74)}…` : note)}</span>${closest.remaining > 0 ? `<button type="button" class="db-btn pri" data-navigate="bastion" data-nav-sub="room:${_esc(closest.slug)}">Cotiser ${Math.min(50, closest.remaining)} or</button>` : `<button type="button" class="db-btn pri" data-navigate="bastion" data-nav-sub="room:${_esc(closest.slug)}">Financé</button>`}</div>` : ''}${buildings.length ? `<div class="db-bs-building">${buildings.map(room => `<b>${_esc(room.emoji || '🏗')} ${_esc(room.nom)}</b> ouvre dans ${Number(bastion.salles[room.slug].weeksLeftToBuild)} période${Number(bastion.salles[room.slug].weeksLeftToBuild) > 1 ? 's' : ''}`).join(' · ')}</div>` : ''}</div></section>`;
     };
 
     function paint() {
@@ -3986,7 +3987,7 @@ const PAGES = {
     if (isFeatureEnabled('bastion')) {
       _dashWallFeed?.stop();
       const syncBastionCard = () => {
-        ({ bastion, investments: bastionInvestments } = bastionSignalSnapshot());
+        ({ bastion, bastionId, investments: bastionInvestments } = bastionSignalSnapshot());
         schedulePaint();
       };
       document.addEventListener('app:bastion-signal-changed', syncBastionCard);

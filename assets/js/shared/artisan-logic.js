@@ -3,7 +3,7 @@
 
 import { weaponHands } from './weapon-family.js';
 import { ITEM_STAT_META, getItemBaseStatBonus } from './char-stats.js';
-import { DEFAULT_RARITY_CAPS, DEFAULT_RING_CAPS, DEFAULT_ARMOR_CAPS, rarityCapFromTable } from './rarity-caps.js';
+import { DEFAULT_RARITY_CAPS, DEFAULT_RING_CAPS, DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS, rarityCapFromTable } from './rarity-caps.js';
 import { getItemFragmentCategory } from './upgrade-value.js';
 import { isArmorItem, isJewelItem } from './item-facts.js';
 import { craftCategoryForItem, craftRecycleQty, craftRecipeMaterialsFromConfig } from './craft-engine.js';
@@ -23,6 +23,14 @@ const ringCap = (kind, rarete, settings) => rarityCapFromTable(
 const armorCap = (kind, rarete, settings) => rarityCapFromTable(
   settings?.rarityCaps?.armor?.[kind] || DEFAULT_ARMOR_CAPS[kind], rarete,
 );
+// Plafond de stats PROPRE à l'amulette / accessoire non-anneau : suit la rareté
+// (1★ → 1 stat … 5★ → 5 stats). Table par aventure (upgrade_settings.rarityCaps.amulet).
+const amuletCap = (kind, rarete, settings) => rarityCapFromTable(
+  settings?.rarityCaps?.amulet?.[kind] || DEFAULT_AMULET_CAPS[kind], rarete,
+);
+// Armure améliorable pour cette aventure ? Le MJ peut désactiver globalement
+// l'amélioration des armures (upgrade_settings.armorUpgradable === false).
+const armorUpgradable = settings => settings?.armorUpgradable !== false;
 // « Est-ce une armure ? » — classificateur canonique (item-facts), robuste aux
 // slots personnalisés et aux objets définis par `ca`/`typeArmure`. On exclut les
 // bijoux : un accessoire porteur de CA reste un bijou, pas une armure.
@@ -42,7 +50,7 @@ export function getItemTraitsSlotCount(item = {}, settings = {}) {
   if (!category) return 0;
   // Anneau et armure ont leur propre quota de traits par rareté (une seule table chacun).
   if (category === 'Anneau') return ringCap('traits', item.rarete, s);
-  if (isArmor(item)) return armorCap('traits', item.rarete, s);
+  if (isArmor(item)) return armorUpgradable(s) ? armorCap('traits', item.rarete, s) : 0;
   // Arme : plafond de traits distinct selon le maniement (1M < 2M), × la rareté.
   if (category === 'arme') {
     const whCap = weaponHands(item) === 2 ? s.caps?.weaponTraits2H : s.caps?.weaponTraits1H;
@@ -67,14 +75,15 @@ export function statCapAt(item = {}, rarete = item?.rarete, settings = {}) {
   // L'anneau approfondit SES stats natives avec un budget de points par rareté.
   if (category === 'Anneau') return ringCap('stats', rarete, s);
   // L'armure : une seule table par rareté (le MJ choisit ses slots, pas de cap par slot).
-  if (isArmor(item)) return armorCap('stats', rarete, s);
-  // Tout accessoire NON-anneau (Amulette, Objet magique/harmonisé, Dos, Ceinture,
-  // slot perso) = moteur amulette : stats distinctes, plafond `caps.amulet`.
-  const familyCap = isJewelItem(item)
-    ? n(s.caps?.amulet)
-    : category === 'arme'
-      ? n(weaponHands(item) === 2 ? s.caps?.weapon2H : s.caps?.weapon1H)
-      : 0;
+  // Désactivable globalement pour l'aventure (armorUpgradable === false → 0).
+  if (isArmor(item)) return armorUpgradable(s) ? armorCap('stats', rarete, s) : 0;
+  // Amulette / accessoire non-anneau : le nombre de stats améliorables suit la
+  // rareté (1★ → 1 … 5★ → 5), table dédiée `rarityCaps.amulet`.
+  if (isJewelItem(item)) return amuletCap('stats', rarete, s);
+  // Arme : plafond de points propre au maniement, borné par la rareté générale.
+  const familyCap = category === 'arme'
+    ? n(weaponHands(item) === 2 ? s.caps?.weapon2H : s.caps?.weapon1H)
+    : 0;
   return familyCap ? Math.min(familyCap, rarityCap('stats', rarete, s)) : 0;
 }
 
@@ -155,11 +164,14 @@ export function possibleActions(char = {}, item = {}, settings = {}) {
   const reforgeEval = settings.reforgeEval || settings.reforge || null;
   const hasGain = firstGainRarity(item, s) != null;
   const dismantle = traits.length > 0 || !!craftCategoryForItem(item);
+  // Armure non améliorable pour l'aventure : aucune action d'amélioration (le
+  // démantèlement reste permis, il détruit l'objet sans l'améliorer).
+  const armorBlocked = isArmor(item) && !armorUpgradable(s);
   const result = {
-    addTrait: traitCap > traits.length && fragments > 0 && affordable(s.trait?.addTraitFromFragment),
-    replaceTrait: recyclableTraits(item, traits).length > 0 && fragments > 0 && affordable(s.trait?.overwriteTrait),
-    stat: statCap > 0 && usedStats < statCap && hasStatTarget && affordable(statCost),
-    reforge: hasGain && !!(free || reforgeEval?.ok),
+    addTrait: !armorBlocked && traitCap > traits.length && fragments > 0 && affordable(s.trait?.addTraitFromFragment),
+    replaceTrait: !armorBlocked && recyclableTraits(item, traits).length > 0 && fragments > 0 && affordable(s.trait?.overwriteTrait),
+    stat: !armorBlocked && statCap > 0 && usedStats < statCap && hasStatTarget && affordable(statCost),
+    reforge: !armorBlocked && hasGain && !!(free || reforgeEval?.ok),
     dismantle,
   };
   result.any = result.addTrait || result.replaceTrait || result.stat || result.reforge || result.dismantle;

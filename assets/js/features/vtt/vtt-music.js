@@ -16,6 +16,8 @@ import { openModal, confirmModal, closeModalDirect, promptModal } from '../../sh
 import { showNotif } from '../../shared/notifications.js';
 import { _showCtxMenu } from './vtt-utils.js';   // menu contextuel générique (leaf)
 import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
+import { createVttAudioPreferences } from './vtt-audio-preferences.js';
+import { musicResumePosition as _musicResumePosition, restoreMusicTimeline as _restoreMusicTimeline } from './vtt-music-timeline.js';
 
 // ── État local musique ──────────────────────────────────────────────
 // — Musique / sons
@@ -42,6 +44,7 @@ let _lastAppliedSeek = 0;   // dernier seekVersion appliqué (évite de re-seeke
 let _autoplayArmed = false; // reprise auto au 1er geste si l'autoplay est bloqué (refresh)
 let _autoplayResumeHandler = null;
 const _AUTOPLAY_RESUME_EVENTS = ['pointerdown', 'click', 'keydown', 'touchstart'];
+const _audioPrefs = createVttAudioPreferences();
 
 function _refreshMusicDockTrigger(ms = _musicState) {
   const trigger = document.getElementById('vtt-music-trigger');
@@ -186,31 +189,24 @@ function _stopPreview() {
   document.querySelectorAll('.vtt-mact-preview.on').forEach(b => b.classList.remove('on'));
 }
 
-// Préférence de volume locale à chaque utilisateur, persistée entre sessions
-// pour ne pas être réinitialisée à chaque nouvelle musique.
-const _USER_VOL_KEY = 'vtt:musicVolume';
-function _getUserVolume() {
-  const v = parseFloat(localStorage.getItem(_USER_VOL_KEY));
-  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.7;
-}
-function _setUserVolume(v) {
-  const clamped = Math.max(0, Math.min(1, v));
-  try { localStorage.setItem(_USER_VOL_KEY, String(clamped)); } catch(e){}
-  return clamped;
+// Le volume personnel ne modifie jamais l'état audio partagé avec la table.
+function _localAudioVolume(channel, soundId) {
+  return _audioPrefs.effective(STATE.user?.uid, aid(), channel, soundId);
 }
 
-// Volume du canal Ambiance (par utilisateur, indépendant de la musique). Défaut
-// plus bas : l'ambiance reste en fond sous la musique principale.
-const _AMB_VOL_KEY = 'vtt:ambienceVolume';
-function _getAmbienceVolume() {
-  const v = parseFloat(localStorage.getItem(_AMB_VOL_KEY));
-  return Number.isFinite(v) && v >= 0 && v <= 1 ? v : 0.5;
-}
-function _setAmbienceVolume(v) {
-  const clamped = Math.max(0, Math.min(1, v));
-  try { localStorage.setItem(_AMB_VOL_KEY, String(clamped)); } catch(e){}
-  if (_ambienceEl) { if (_ambienceEl._fadeTimer) { clearInterval(_ambienceEl._fadeTimer); _ambienceEl._fadeTimer = null; } _ambienceEl.volume = clamped; }
-  return clamped;
+function _applyPersonalVolume(channel, soundId, value) {
+  const uid = STATE.user?.uid;
+  if (soundId) _audioPrefs.setTrack(uid, aid(), soundId, value);
+  else _audioPrefs.setMaster(uid, channel, value);
+  const apply = (el, elChannel) => {
+    if (!el || (soundId ? el.dataset.soundId !== soundId : elChannel !== channel)) return;
+    if (el._fadeTimer) { clearInterval(el._fadeTimer); el._fadeTimer = null; }
+    el.volume = _localAudioVolume(elChannel, el.dataset.soundId);
+  };
+  apply(_audioEl, 'music');
+  apply(_previewEl, 'music');
+  _oneShotEls.forEach(el => apply(el, 'music'));
+  apply(_ambienceEl, 'ambience');
 }
 
 function _vttPreview(soundId, btn) {
@@ -220,7 +216,7 @@ function _vttPreview(soundId, btn) {
   _stopPreview();
   const el = new Audio(sound.url);
   el.dataset.soundId = soundId;
-  el.volume = _getUserVolume();
+  el.volume = _localAudioVolume('music', soundId);
   el.addEventListener('ended', _stopPreview);
   el.play().catch(() => showNotif('Impossible de lire ce son', 'error'));
   _previewEl = el;
@@ -241,6 +237,7 @@ function _vttToggleMusic() {
   _musicCloseOut = e => {
     const f = document.querySelector('.vtt-music-float');
     const ctx = document.getElementById('vtt-ctx-menu');
+    if (e.target.closest?.('.modal:has(.vtt-ms-volume-dialog)')) return;
     if (f && !f.contains(e.target) && !ctx?.contains(e.target)) _closeMusicPanel();
   };
   document.addEventListener('mousedown', _musicCloseOut, true);
@@ -288,7 +285,7 @@ function _renderMusicPanel() {
     sf.value = _musicSearch || '';
     sf.oninput = e => { _musicSearch = e.target.value; _renderMusicPanel(); };
   }
-  // Faders : volume local (musique) + ambiance, préférences par utilisateur.
+  // Mixage personnel : deux canaux généraux et le volume des pistes actives.
   _bindMusicFaders();
 
   // Raccourcis clavier (scopés au panneau) : Espace = pause · ←/→ = piste ·
@@ -343,27 +340,55 @@ function _renderMusicPanel() {
   }
 }
 
-// Liaison des faders (volume musique + ambiance) — appelée après tout (re)rendu
-// de la zone « air » qui les contient (rendu complet ET reflet de lecture).
-function _bindMusicFaders() {
-  const bindFader = (id, outId, get, set) => {
-    const el = document.getElementById(id); if (!el) return;
-    const pct = Math.round(get() * 100);
-    el.value = pct; el.style.setProperty('--v', pct + '%');
-    const out = document.getElementById(outId); if (out) out.textContent = pct;
-    el.oninput = e => {
-      const p = +e.target.value;
-      e.target.style.setProperty('--v', p + '%');
-      const o = document.getElementById(outId); if (o) o.textContent = p;
-      set(p / 100);
+const _volumeControlSelector = 'input[data-vtt-volume-channel]';
+function _syncVolumeControl(input) {
+  const { vttVolumeChannel: channel, vttVolumeSound: soundId } = input.dataset;
+  const uid = STATE.user?.uid;
+  const level = soundId ? _audioPrefs.track(uid, aid(), soundId) : _audioPrefs.master(uid, channel);
+  const pct = Math.round(level * 100);
+  input.value = pct;
+  input.style.setProperty('--v', `${pct}%`);
+  const out = input.parentElement.querySelector('output');
+  if (out) out.textContent = soundId ? `${pct}%` : pct;
+}
+
+// Relié après le rendu du panneau, de la zone « à l'antenne », ou du réglage
+// d'une piste de la bibliothèque. Déplacer un curseur ne rerend aucun panneau.
+function _bindMusicFaders(root = document.getElementById('vtt-music-panel')) {
+  root?.querySelectorAll(_volumeControlSelector).forEach(input => {
+    _syncVolumeControl(input);
+    input.oninput = () => {
+      const { vttVolumeChannel: channel, vttVolumeSound: soundId } = input.dataset;
+      _applyPersonalVolume(channel, soundId, input.valueAsNumber / 100);
+      _refreshVolumeControls();
     };
-  };
-  bindFader('vtt-music-vol', 'vtt-music-vol-out', _getUserVolume, (v) => {
-    const nv = _setUserVolume(v);
-    if (_audioEl) { if (_audioEl._fadeTimer) { clearInterval(_audioEl._fadeTimer); _audioEl._fadeTimer = null; } _audioEl.volume = nv; }
-    if (_previewEl) _previewEl.volume = nv;
   });
-  bindFader('vtt-music-amb-vol', 'vtt-music-amb-out', _getAmbienceVolume, (v) => _setAmbienceVolume(v));
+}
+
+function _refreshVolumeControls() {
+  document.querySelectorAll(_volumeControlSelector).forEach(_syncVolumeControl);
+}
+
+function _renderTrackVolume(soundId, channel, label = 'Cette piste') {
+  const name = channel === 'ambience' ? 'Volume de cette ambiance' : 'Volume de cette piste';
+  return `<label class="vtt-ms-track-vol ${channel === 'ambience' ? 'a' : 'm'}">
+    <span>${label}</span><input type="range" min="0" max="100" step="1" data-vtt-volume-channel="${channel}" data-vtt-volume-sound="${_esc(soundId)}" aria-label="${name}"><output aria-hidden="true"></output>
+  </label>`;
+}
+
+function _openTrackVolume(sound) {
+  openModal('Volume personnel de la piste', `<div class="vtt-ms-volume-dialog">
+    <strong>${_esc(sound.name)}</strong>
+    <p>S’applique uniquement à votre écoute, en plus des volumes généraux.</p>
+    ${_renderTrackVolume(sound.id, 'music', 'Volume')}
+    <button type="button" class="btn btn-outline btn-sm" data-reset-track-volume>Revenir à 100 %</button>
+  </div>`);
+  const dialog = document.querySelector('.vtt-ms-volume-dialog');
+  _bindMusicFaders(dialog);
+  dialog?.querySelector('[data-reset-track-volume]')?.addEventListener('click', () => {
+    _applyPersonalVolume('music', sound.id, 1);
+    _refreshVolumeControls();
+  });
 }
 
 // En-tête d'une playlist sélectionnée (bouton Lire/Pause + aléatoire + options).
@@ -798,7 +823,8 @@ function _renderAir(curSound, ms, mj) {
       <time class="vtt-music-prog-time" id="vtt-music-prog-time">0:00 / 0:00</time>
     </div>` : '';
 
-  const ctrls = (mj && curSound) ? `<div class="ctrls">
+  // L'arrêt reste accessible pendant le chargement ou si le son est absent.
+  const ctrls = (mj && ms.playing && ms.currentSoundId) ? `<div class="ctrls">
       ${pl ? `<button class="ib" data-vtt-fn="_vttMusicPrev" data-tip="Précédent · ←">${_mi('prev')}</button>` : ''}
       <button class="play" data-vtt-fn="_vttToggleMusicPause" aria-label="${paused ? 'Reprendre' : 'Pause'}">${_mi(paused ? 'play' : 'pause')}</button>
       ${pl ? `<button class="ib" data-vtt-fn="_vttMusicNext" data-tip="Suivant · →">${_mi('next')}</button>` : ''}
@@ -806,23 +832,32 @@ function _renderAir(curSound, ms, mj) {
       ${pl
         ? `<button class="ib${ms.shuffle ? ' on' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${pl.id}|true" data-tip="Aléatoire">${_mi('shuffle')}</button>`
         : `<button class="ib${ms.loop ? ' on' : ''}" data-vtt-fn="_vttToggleLoop" data-tip="Boucle">${_mi('loop')}</button>`}
-      <button class="ib${hiddenForSound ? ' on' : ''}" data-vtt-fn="_vttMusicToggleSoundTitle" data-vtt-args="${curSound.id}" data-tip="${hiddenForSound ? 'Afficher le titre aux joueurs' : 'Masquer le titre aux joueurs'}">${_mi(hiddenForSound ? 'eyeoff' : 'eye')}</button>
-      <button class="ib" data-vtt-fn="_vttStopMusic" data-tip="Arrêter">${_mi('stop')}</button>
+      ${curSound ? `<button class="ib${hiddenForSound ? ' on' : ''}" data-vtt-fn="_vttMusicToggleSoundTitle" data-vtt-args="${curSound.id}" data-tip="${hiddenForSound ? 'Afficher le titre aux joueurs' : 'Masquer le titre aux joueurs'}">${_mi(hiddenForSound ? 'eyeoff' : 'eye')}</button>` : ''}
+      <button class="ib" data-vtt-fn="_vttStopMusic" data-tip="Arrêter" aria-label="Arrêter la musique">${_mi('stop')}</button>
     </div>` : '';
 
-  const music = `<div class="ch music${paused ? ' paused' : ''}"><span class="ch-tag">Musique</span><div class="ch-main">${title}${src}${prog}</div>${ctrls}</div>`;
+  const trackVol = ms.playing && ms.currentSoundId ? _renderTrackVolume(ms.currentSoundId, 'music') : '';
+  const music = `<div class="ch music${paused ? ' paused' : ''}"><span class="ch-tag">Musique</span><div class="ch-main">${title}${src}${prog}${trackVol}</div>${ctrls}</div>`;
 
   // ── Canal Ambiance ── (toujours visible MJ ; joueur : seulement si active)
   const ambId = ms.ambienceSoundId || null;
   const ambSound = ambId ? _sounds.find(s => s.id === ambId) : null;
-  const ambName = ambSound ? (mj ? _esc(ambSound.name) : 'Ambiance') : 'Aucune ambiance';
-  const amb = (mj || ambSound)
-    ? `<div class="ch amb"><span class="ch-tag">Ambiance</span><div class="amb-row${ambSound ? '' : ' idle'}">${ambSound ? _MS_WAVE : ''}<b>${ambName}</b></div>${mj && ambSound ? `<button class="ib sm" data-vtt-fn="_vttStopAmbience" data-tip="Couper l'ambiance">${_mi('stop')}</button>` : '<span></span>'}</div>`
+  const ambName = ambId ? (mj && ambSound ? _esc(ambSound.name) : 'Ambiance en cours…') : 'Aucune ambiance';
+  const amb = (mj || ambId)
+    ? `<div class="ch amb"><span class="ch-tag">Ambiance</span><div class="ch-main">
+      <div class="amb-row${ambId ? '' : ' idle'}">${ambId ? _MS_WAVE : ''}<b>${ambName}</b></div>
+      ${ambId ? _renderTrackVolume(ambId, 'ambience', 'Cette ambiance') : ''}
+    </div>${mj && ambId ? `<button class="ib sm" data-vtt-fn="_vttStopAmbience" data-tip="Couper l'ambiance">${_mi('stop')}</button>` : '<span></span>'}</div>`
     : '';
 
-  // ── Table de mixage (faders par utilisateur, localStorage) ──
-  const fader = (id, outId, cls, lbl) => `<div class="fader ${cls}"><output id="${outId}">0</output><input type="range" id="${id}" min="0" max="100" step="1" style="--v:0%" aria-label="Volume ${lbl}"><label>${lbl}</label></div>`;
-  const mix = `<div class="mix">${fader('vtt-music-vol', 'vtt-music-vol-out', 'm', 'Mus.')}${(mj || ambSound) ? fader('vtt-music-amb-vol', 'vtt-music-amb-out', 'a', 'Amb.') : ''}</div>`;
+  // Les deux volumes généraux restent accessibles, même sans piste active.
+  const fader = (id, outId, channel, cls, label, name) => `<div class="fader ${cls}"><output id="${outId}" aria-hidden="true"></output><input type="range" id="${id}" min="0" max="100" step="1" data-vtt-volume-channel="${channel}" aria-label="${name}"><label for="${id}">${label}</label></div>`;
+  const mix = `<div class="mix" role="group" aria-label="Volumes généraux">
+    <small>Volumes généraux</small><div class="mix-faders">
+      ${fader('vtt-music-vol', 'vtt-music-vol-out', 'music', 'm', 'Mus.', 'Volume général de la musique')}
+      ${fader('vtt-music-amb-vol', 'vtt-music-amb-out', 'ambience', 'a', 'Amb.', 'Volume général des ambiances')}
+    </div>
+  </div>`;
 
   return `<div class="air"><div class="air-chs">${music}${amb}</div>${mix}</div>`;
 }
@@ -994,6 +1029,7 @@ function _vttMusicToggleSoundTitle(soundId) {
 function _killAudio() {
   if (_audioEl) {
     _audioEl.pause();
+    if (_audioEl._fadeTimer) clearInterval(_audioEl._fadeTimer);
     if (_audioEl._endedHandler)  _audioEl.removeEventListener('ended', _audioEl._endedHandler);
     if (_audioEl._errorHandler)  _audioEl.removeEventListener('error', _audioEl._errorHandler);
     _audioEl.src=''; _audioEl=null;
@@ -1028,7 +1064,7 @@ async function _playOneShotById(soundId) {
   const el = new Audio(sound.url);
   el.dataset.soundId = soundId;
   el.loop = false;
-  el.volume = _getUserVolume();
+  el.volume = _localAudioVolume('music', soundId);
   el._endedHandler = () => _disposeOneShot(el);
   el._errorHandler = () => {
     console.error('[vtt music] effet ponctuel injouable:', el.error?.code, sound.url);
@@ -1077,58 +1113,6 @@ function _autoplayStillBlocked() {
 
 function _disarmAutoplayWhenReady() {
   if (!_autoplayStillBlocked()) _disarmAutoplayResume();
-}
-
-function _playbackStartMillis(startedAt) {
-  if (typeof startedAt === 'number') return startedAt;
-  if (startedAt instanceof Date) return startedAt.getTime();
-  const millis = startedAt?.toMillis?.();
-  if (Number.isFinite(millis)) return millis;
-  // Tolère aussi la forme sérialisée d'un Timestamp (cache/restauration).
-  const seconds = Number(startedAt?.seconds ?? startedAt?._seconds);
-  const nanos = Number(startedAt?.nanoseconds ?? startedAt?._nanoseconds ?? 0);
-  return Number.isFinite(seconds) ? (seconds * 1000) + (Number.isFinite(nanos) ? nanos / 1e6 : 0) : null;
-}
-
-// Position à restaurer après un rechargement. Les pistes bouclées reprennent
-// dans leur boucle au lieu de repartir à zéro.
-function _musicResumePosition(ms, duration, now = Date.now()) {
-  const startedAt = _playbackStartMillis(ms?.startedAt);
-  if (!(startedAt >= 0) || !(duration > 0)) return 0;
-  const elapsed = Math.max(0, (now - startedAt) / 1000);
-  if (ms?.loop) return elapsed % duration;
-  // Une piste non bouclée arrivée à son terme ne doit surtout pas repartir à
-  // zéro au prochain montage. La placer à la fin laisse `ended` faire avancer
-  // la playlist côté MJ, ou la maintient terminée pour un son isolé.
-  return Math.min(elapsed, Math.max(0, duration - 0.05));
-}
-
-function _musicTimelineKey(ms) {
-  const startedAt = _playbackStartMillis(ms?.startedAt);
-  if (!(startedAt >= 0) || !ms?.currentSoundId) return '';
-  return `${ms.currentSoundId}:${startedAt}:${ms.seekVersion || 0}:${ms.loop ? 1 : 0}`;
-}
-
-// Recale un lecteur sur l'horloge partagée. Cette fonction reste volontairement
-// idempotente : elle peut être rappelée lorsque le Timestamp serveur remplace la
-// sentinelle optimiste, ou quand les métadonnées deviennent enfin exploitables.
-function _restoreMusicTimeline(el, ms, force = false) {
-  if (!el || el.dataset.soundId !== ms?.currentSoundId) return false;
-  const duration = Number(el.duration);
-  const key = _musicTimelineKey(ms);
-  if (!key || !(duration > 0)) return false;
-
-  const target = _musicResumePosition(ms, duration);
-  const current = Number(el.currentTime) || 0;
-  const directDrift = Math.abs(current - target);
-  const drift = ms.loop
-    ? Math.min(directDrift, Math.max(0, duration - directDrift))
-    : directDrift;
-  if (force || el.dataset.musicTimeline !== key || drift > 1.5) {
-    try { el.currentTime = target; } catch { return false; }
-  }
-  el.dataset.musicTimeline = key;
-  return true;
 }
 
 // Autoplay bloqué (ex. après un rafraîchissement de page : le navigateur exige
@@ -1193,7 +1177,7 @@ function _syncAmbience(ms) {
   if (!id) { const el = _ambienceEl; _ambienceEl = null; _fadeOutAndDispose(el, _AMB_FADE_MS); return; }
   // Même ambiance déjà en cours → rien à faire (juste garder le volume à jour).
   if (_ambienceEl && _ambienceEl.dataset.soundId === id && !_ambienceEl.ended) {
-    if (!_ambienceEl._fadeTimer) _ambienceEl.volume = _getAmbienceVolume();
+    if (!_ambienceEl._fadeTimer) _ambienceEl.volume = _localAudioVolume('ambience', id);
     return;
   }
   const sound = _sounds.find(s => s.id === id);
@@ -1219,7 +1203,7 @@ function _syncAmbience(ms) {
   };
   el._errorHandler = onAmbErr;
   el.addEventListener('error', onAmbErr, { once: true });
-  el.addEventListener('playing', () => _fade(el, _getAmbienceVolume(), _AMB_FADE_MS), { once:true });
+  el.addEventListener('playing', () => _fade(el, _localAudioVolume('ambience', id), _AMB_FADE_MS), { once:true });
   el.play().then(_disarmAutoplayWhenReady).catch(err => {
     if (err.name === 'NotAllowedError') _armAutoplayResume();   // reprise auto silencieuse
     else console.error('[vtt music] ambiance play():', err.name, err.message);
@@ -1298,9 +1282,12 @@ function _syncMusicPlayback(ms) {
     return;
   }
 
-  // Même son déjà chargé → ne jamais le recréer. Après un refresh, il peut être
-  // seulement en attente d'autorisation autoplay : on réessaie avec ce lecteur.
-  if (_audioEl && _audioEl.dataset.soundId===ms.currentSoundId && !_audioEl.ended) {
+  // Même titre à la même position dans la même playlist → conserver le
+  // lecteur. Le même titre lancé depuis une autre playlist a sa propre fin.
+  const playlistId = ms.currentPlaylistId || '';
+  const playlistIndex = String(playlistId ? (ms.playlistIndex ?? 0) : 0);
+  if (_audioEl && _audioEl.dataset.soundId === ms.currentSoundId && !_audioEl.ended
+    && _audioEl.dataset.playlistId === playlistId && _audioEl.dataset.playlistIndex === playlistIndex) {
     _audioEl.loop = ms.loop ?? false;
     // Au retour du Timestamp résolu (ou après un remontage), le lecteur existe
     // déjà : il doit quand même être recalé s'il était parti de zéro.
@@ -1327,27 +1314,35 @@ function _syncMusicPlayback(ms) {
   clearInterval(_musicProgTimer); _musicProgTimer = null;
   const el = new Audio(sound.url);
   el.dataset.soundId = ms.currentSoundId;
+  el.dataset.playlistId = playlistId;
+  el.dataset.playlistIndex = playlistIndex;
   el.volume = 0;                 // montée au démarrage réel (voir 'playing')
   el.loop = ms.loop ?? false;
   _lastAppliedSeek = ms.seekVersion || 0; // la position initiale est déjà gérée via startedAt
+  const isCurrent = () => _audioEl === el && _musicState.playing && _musicState.currentSoundId === el.dataset.soundId;
 
   // Reprend à la position partagée, y compris au milieu d'une piste bouclée.
   // Certains hébergeurs ne fournissent une durée exploitable qu'à `canplay` ou
   // `durationchange`, donc on réessaie sur ces événements sans jamais repartir
   // arbitrairement à zéro.
-  const restoreTimeline = () => _restoreMusicTimeline(el, _musicState);
+  const restoreTimeline = () => { if (isCurrent()) _restoreMusicTimeline(el, _musicState); };
   el.addEventListener('loadedmetadata', restoreTimeline);
   el.addEventListener('durationchange', restoreTimeline);
   el.addEventListener('canplay', restoreTimeline, {once:true});
 
   // Auto-avance playlist (MJ uniquement pour éviter les doublons)
   if (ms.currentPlaylistId && STATE.isAdmin) {
-    el._endedHandler = () => _vttMusicNext();
-    el.addEventListener('ended', el._endedHandler);
+    el._endedHandler = () => {
+      if (isCurrent() && el.ended && !_musicState.paused && _musicState.currentPlaylistId === ms.currentPlaylistId) {
+        void _vttMusicNext();
+      }
+    };
+    el.addEventListener('ended', el._endedHandler, { once:true });
   }
 
   // Erreur de chargement (URL inaccessible, format non supporté…)
   el._errorHandler = () => {
+    if (!isCurrent()) return;
     const codes = {1:'Chargement interrompu', 2:'Erreur réseau', 3:'Décodage impossible', 4:'URL inaccessible'};
     const msg = codes[el.error?.code] ?? 'Erreur audio inconnue';
     console.error('[vtt music] audio error:', el.error?.code, el.error?.message, sound.url);
@@ -1359,8 +1354,9 @@ function _syncMusicPlayback(ms) {
 
   // Démarre le timer de progression seulement quand les métadonnées sont chargées
   el.addEventListener('loadedmetadata', () => {
+    if (!isCurrent()) return;
     _updateMusicProg();
-    if (!_musicProgTimer) _musicProgTimer = setInterval(_updateMusicProg, 500);
+    if (!_musicProgTimer && !_musicState.paused) _musicProgTimer = setInterval(_updateMusicProg, 500);
     // Mémorise la durée du son joué (gratuit) → s'affiche dans la bibliothèque.
     if (el.duration > 0) {
       _durCache.set(el.dataset.soundId, Math.round(el.duration));
@@ -1370,15 +1366,18 @@ function _syncMusicPlayback(ms) {
   }, {once:true});
 
   // Fondu d'entrée au démarrage réel de la lecture.
-  el.addEventListener('playing', () => _fade(el, _getUserVolume(), _FADE_MS), { once:true });
+  el.addEventListener('playing', () => {
+    if (isCurrent()) _fade(el, _localAudioVolume('music', el.dataset.soundId), _FADE_MS);
+  }, { once:true });
 
+  _audioEl = el;
   el.play().then(_disarmAutoplayWhenReady).catch(err => {
+    if (!isCurrent()) return;
     if (err.name === 'NotAllowedError')
       _armAutoplayResume();   // reprise silencieuse au premier geste autorisé
     else
       console.error('[vtt music] play() error:', err.name, err.message);
   });
-  _audioEl = el;
   if (_prevEl && _prevEl !== el) _fadeOutAndDispose(_prevEl, _FADE_MS);   // crossfade
   if (panel?.dataset.open==='1') _reflectPlaybackUi();
 }
@@ -1401,6 +1400,7 @@ function _vttSoundCtxMenu(e, soundId, currentPlId) {
   const hidden = sound.hideTitle === true;
 
   const items = [
+    { label: 'Volume pour moi…', fn: () => _openTrackVolume(sound) },
     { label: 'Renommer', fn: () => _vttRenameSound(soundId) },
     { label: `${_ctxEye(!hidden)}${hidden ? 'Montrer le titre aux joueurs' : 'Masquer le titre aux joueurs'}`,
       fn: () => _vttMusicToggleSoundTitle(soundId) },
@@ -1694,7 +1694,6 @@ export {
   _closeMusicPanel,
   _refreshMusicDockTrigger,
   _fmtTime,
-  _getUserVolume,
   _initMusicSortable,
   _killAudio,
   _musicResumePosition,
@@ -1703,7 +1702,6 @@ export {
   _musicStateRef,
   _renderMusicPanel,
   _setMusicState,
-  _setUserVolume,
   _sortSoundsByCreatedAt,
   _startMusicCatalogListeners,
   _stopPreview,

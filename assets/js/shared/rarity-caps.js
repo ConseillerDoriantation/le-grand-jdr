@@ -30,6 +30,12 @@ export const DEFAULT_ARMOR_CAPS = {
   stats:  { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 }, // +1 point de stat par niveau de rareté
 };
 
+// Amulette / accessoire non-anneau : le nombre de stats améliorables suit la
+// rareté (1★ → 1 stat … 5★ → 5 stats). Table par aventure (upgrade_settings.rarityCaps.amulet).
+export const DEFAULT_AMULET_CAPS = {
+  stats: { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 },
+};
+
 // Plafond lu dans une table { rareté: plafond }. Rareté hors table → valeur définie
 // la plus proche en dessous ; en dessous de la plus petite clé → la plus petite.
 export function rarityCapFromTable(table, rarete) {

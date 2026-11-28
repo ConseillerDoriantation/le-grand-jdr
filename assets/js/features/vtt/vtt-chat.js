@@ -1217,7 +1217,7 @@ export function _renderChatLogImpl(msgs) {
           ? `<span class="vtt-log-badge vtt-log-badge--dis">⬇ DIS</span>` : '',
     ].join('');
     const head = _header({
-      srcImg: null, srcName: m.authorName || '?',
+      srcImg: m.characterImage || null, srcName: m.characterName || m.authorName || '?',
       label: m.formula || 'Jet libre', badges, ts,
     });
     const body = `<div class="vtt-log-body">

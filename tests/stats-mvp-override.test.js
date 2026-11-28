@@ -19,6 +19,9 @@ test('le MJ peut désigner le MVP à la main (filet hors calcul automatique)', (
   assert.match(pages, /const mvpMjBtn = \(renderOverview && STATE\.isAdmin && rows\.length\)/);
   assert.match(pages, /tool: mvpMjBtn/);
   assert.match(pages, /\$\{mvpChosenSec\}/);
+  assert.match(pages, /data-action="_statsMvpOverridePick"[^\x60]*Désigner le MVP/);
+  assert.match(pages, /_mvpOverrideRow \? '<p class="stats-mvp-auto-note">/);
+  assert.doesNotMatch(pages, /function _statsMvpOverrideHtml/);
 
   // Actions MJ câblées.
   assert.match(pages, /_statsMvpOverridePick: \(\) => _statsOpenMvpOverrideModal\(\)/);

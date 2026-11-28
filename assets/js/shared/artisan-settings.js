@@ -1,6 +1,7 @@
 // Réglages MJ unifiés : Boutique → Gérer → Artisanat.
 
 import { getDocData, loadCollection } from '../data/firestore.js';
+import { waitForBastionScope } from './bastion-signal.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { _esc } from './html.js';
@@ -326,7 +327,7 @@ function closeGuard() {
 async function loadDependencies() {
   await Promise.all([loadCraftSettings(), loadUpgradeSettings(), loadRarities().catch(() => null)]);
   const [skillDoc, bastion, shopItems, categories] = await Promise.all([
-    getDocData('world', 'dice_skills').catch(() => null), getDocData('bastion', 'main').catch(() => null),
+    getDocData('world', 'dice_skills').catch(() => null), waitForBastionScope().then(snapshot => snapshot.bastion),
     loadCollection('shop').catch(() => []), loadCollection('shopCategories').catch(() => []),
   ]);
   skills = normalizeDiceSkills(skillDoc?.skills || skillDoc?.list || skillDoc, DICE_SKILLS_DEFAULT);

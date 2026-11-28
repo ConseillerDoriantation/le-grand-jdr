@@ -5,12 +5,22 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { _buildSortResume, _calcSortCibles, _calcSortDuree, _calcSortZone, _getSortAction, _needsDureeBase, noyauTypesFor, spellCostRes, spellVM } from './spells-calc.js';
-import { getMainWeapon } from './data.js';
+import { getBestEquippedWeaponRange, getMainWeapon } from '../../shared/equipment-utils.js';
+import { getSpellCastConsumable, spellCastRangeLabel } from '../../shared/spell-cast-requirements.js';
 import { _esc } from '../../shared/html.js';
 import { _VTT_RUNE_META } from '../vtt/vtt-constants.js';   // icône + couleur de chaque rune (héritages compris)
 
 const ACTION_LBL = { action: 'Action', action_bonus: 'Action bonus', reaction: 'Réaction' };
-const cases = n => `${n} case${n > 1 ? 's' : ''}`;
+export function spellCastFacts(s, c) {
+  const npc = c?.__spellCol === 'npcs';
+  const baseRange = npc ? parseInt(getMainWeapon(c).portee) || 1 : getBestEquippedWeaponRange(c);
+  const range = { k: 'Portée', v: spellCastRangeLabel(s, baseRange), kind: 'range' };
+  const cons = getSpellCastConsumable(s);
+  if (!cons) return [range];
+  return [range, { k: 'Consomme', v: `${cons.qty} × ${cons.nom}${cons.required ? '' : ' (facultatif)'}`, kind: 'item',
+    title: cons.required ? 'Retiré de l’inventaire au lancement. L’objet est obligatoire.'
+      : 'Retiré de l’inventaire si la quantité suffit. Son absence n’empêche pas le lancement.' }];
+}
 
 /** Faits clés : coût, activation, portée, zone (ou cibles), durée. */
 export function spellFacts(s, c, pmDelta = 0) {
@@ -22,11 +32,6 @@ export function spellFacts(s, c, pmDelta = 0) {
   try {
     const { action, concentration } = _getSortAction(s);
     facts.push({ k: 'Activation', v: `${ACTION_LBL[action] || 'Action'}${concentration ? ' · concentration' : ''}` });
-    // Portée forcée par le sort (0 = lanceur), sinon celle de l'arme principale.
-    const portee = s.portee != null && s.portee !== ''
-      ? (Number(s.portee) === 0 ? 'Lanceur' : cases(Number(s.portee)))
-      : cases(parseInt(getMainWeapon(c).portee) || 1);
-    facts.push({ k: 'Portée', v: portee });
     if (s.designMode === 'classic') {
       facts.push((parseInt(s.zoneW) || 0) > 0
         ? { k: 'Zone', v: `${s.zoneW}×${s.zoneH} cases` }
@@ -39,7 +44,8 @@ export function spellFacts(s, c, pmDelta = 0) {
       const d = _needsDureeBase(s) ? _calcSortDuree(s) : 0;
       facts.push({ k: 'Durée', v: d ? `${d} tours` : 'Instantané' });
     }
-  } catch { /* bibliothèques pas encore chargées : le coût suffit */ }
+  } catch { /* bibliothèques pas encore chargées : garder les faits indépendants */ }
+  facts.splice(Math.min(2, facts.length), 0, ...spellCastFacts(s, c));
   return facts;
 }
 

@@ -18,9 +18,9 @@
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { getDocData, getDocDataSilent, updateInCol, loadCollection, loadCollectionWhere, replaceDoc, saveDoc, addToCol, deleteFromCol, mutateInCol } from '../data/firestore.js';
-import { runDocsTransaction } from '../data/firestore-transactions.js';
+import { newDocId, runDocsTransaction } from '../data/firestore-transactions.js';
 import { tryDoc } from '../shared/crud.js';
-import { watch, watchRecent, watchDoc } from '../shared/realtime.js';
+import { watchRecent, watchDoc } from '../shared/realtime.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { openModal, closeModal, confirmModal, modalSection } from '../shared/modal.js';
@@ -48,11 +48,12 @@ import {
   sortBastionWallPosts,
   toggleBastionWallReaction,
 } from '../shared/bastion-wall.js';
-import { buildGoldAccount, useGold } from '../shared/economy.js';
+import { buildGoldAccount } from '../shared/economy.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../shared/inventory-history.js';
 import { shouldRestoreLegacyBastionCatalog } from '../shared/bastion-catalog.js';
 import { bastionEqualShare, bastionRoomProjects, roomFundingPlan, roomInvestmentAvailable, roomInvestmentContributors as investmentContributors } from '../shared/bastion-investments.js';
-import { touchBastionWallActivity, refreshBastionWallDot } from '../shared/bastion-signal.js';
+import { bastionSignalSnapshot, chooseBastion, updateBastionDirectory, waitForBastionScope, touchBastionWallActivity, refreshBastionWallDot } from '../shared/bastion-signal.js';
+import { BASTION_DIRECTORY, LEGACY_BASTION_ID, MAX_BASTIONS, bastionAccessMap, bastionDirectoryEntries, bastionInvestmentScope } from '../shared/bastion-access.js';
 import { normalizeEmoteCatalog } from '../shared/emote-admin.js';
 import {
   initBastionMarket, isEscrowListing, isMarketListing, marketOpenCount, marketSideLabel, marketWallBlockHtml,
@@ -61,7 +62,11 @@ import {
 
 
 const STORE = {
-  bastion:        null,          // document bastion principal
+  bastion:        null,          // document du Bastion affiché
+  bastionId:      '',
+  bastionChoices: [],
+  scopeReady:     false,
+  rawBastion:     undefined,
   depositGroups:  [],            // groupes de dépôt actifs
   editingItems:   [[], [], []],  // items en édition dans les 3 niveaux
   pickerFilters:  {},            // { [niveauIdx]: { cat, search } }
@@ -294,9 +299,9 @@ function _shouldRestoreLegacyRoomCatalog(source = {}) {
   });
 }
 
-function _normalizeBastionDoc(data) {
+function _normalizeBastionDoc(data, id) {
   const source = (data && typeof data === 'object') ? data : {};
-  const b = { ..._defaultBastion(), ...source };
+  const b = { ..._defaultBastion(), ...source, id };
   const storedCatalog = Array.isArray(source.roomCatalog)
     ? source.roomCatalog.map(_normalizeRoomDef).filter(r => r.slug)
     : null;
@@ -310,7 +315,7 @@ function _normalizeBastionDoc(data) {
   // Un tableau vide ne doit pas effacer visuellement le catalogue historique.
   // On restaure aussi les aventures non historiques portant encore des traces
   // explicites de l'ancien modèle (salles, overrides, customs ou personnel).
-  if (data && _shouldRestoreLegacyRoomCatalog(source)) {
+  if (data && id === LEGACY_BASTION_ID && _shouldRestoreLegacyRoomCatalog(source)) {
     b.roomCatalog = _legacyRoomCatalogFrom(source);
     b.roomCatalogVersion = ROOM_CATALOG_VERSION;
     b.legacyRoomCatalogMigratedAt = b.legacyRoomCatalogMigratedAt || Date.now();
@@ -340,7 +345,7 @@ function _getRoomCatalog(b) {
     ? b.roomCatalog.map(_normalizeRoomDef).filter(r => r.slug)
     : [];
   if (catalog.length) return catalog;
-  return _shouldRestoreLegacyRoomCatalog(b || {}) ? _legacyRoomCatalogFrom(b || {}) : [];
+  return b?.id === LEGACY_BASTION_ID && _shouldRestoreLegacyRoomCatalog(b) ? _legacyRoomCatalogFrom(b) : [];
 }
 
 function _getRoomDef(slug, b) {
@@ -497,7 +502,7 @@ function _addToCoffre(b, item, source) {
 // ══════════════════════════════════════════════════════════════════════════════
 // FIRESTORE — Sauvegarde + listener temps réel
 // ══════════════════════════════════════════════════════════════════════════════
-const _save = (b) => tryDoc('bastion', 'main', b);
+const _save = ({ id, ...b }) => id && id === STORE.bastionId && tryDoc('bastion', id, b);
 
 // Mur des annonces : collection dédiée `bastionAnnonces` (écrivable par les
 // membres, contrairement au doc bastion/main réservé au MJ). Chargée en direct.
@@ -617,20 +622,38 @@ async function _wallHydrateMedia(posts = []) {
   if (STATE.currentPage === 'bastion') _renderPage();
 }
 
-function _attachListener() {
-  // watchDoc gère lui-même le re-subscribe (kill listener précédent du même nom).
-  watchDoc('bastion', 'bastion', 'main', (data) => {
-    const isFirst = !STORE.bastion;
-    const prevWeek = STORE.bastion?.semaine;
-    const normalized = _normalizeBastionDoc(data);
-    STORE.bastion = normalized.bastion;
-    if (normalized.migrated) void _persistBastionCatalogMigration(STORE.bastion);
-    // Notif douce si la semaine a avancé (vu côté joueur après que le MJ a cliqué)
-    if (!isFirst && prevWeek != null && STORE.bastion.semaine > prevWeek && !STATE.isAdmin) {
-      showNotif(`🕰 Période ${STORE.bastion.semaine} : votre bastion a changé !`, 'success');
+function _syncBastionScope(snapshot = bastionSignalSnapshot()) {
+  const switched = snapshot.bastionId !== STORE.bastionId;
+  if (switched) {
+    STORE.bastionId = snapshot.bastionId;
+    STORE.roomSel = STORE.coffreOpen = null;
+    STORE.investmentFlash = '';
+  }
+  STORE.bastionChoices = snapshot.choices;
+  STORE.scopeReady = snapshot.ready;
+  STORE.investments = [...snapshot.investments];
+  if (switched || STORE.rawBastion !== snapshot.bastion || (!STORE.bastion && snapshot.ready && snapshot.bastionId)) {
+    const prevWeek = switched ? null : STORE.bastion?.semaine;
+    STORE.rawBastion = snapshot.bastion;
+    STORE.bastion = null;
+    if (snapshot.ready && snapshot.bastionId && (snapshot.bastion || snapshot.bastionId === LEGACY_BASTION_ID)) {
+      const { bastion, migrated } = _normalizeBastionDoc(snapshot.bastion, snapshot.bastionId);
+      STORE.bastion = bastion;
+      STORE.roomSel ||= getRouteSub('bastion').match(/^room:([\w.-]+)$/)?.[1] || null;
+      if (migrated) void _persistBastionCatalogMigration(bastion);
+      if (prevWeek != null && bastion.semaine > prevWeek && !STATE.isAdmin) {
+        showNotif(`Période ${bastion.semaine} : votre Bastion a changé !`, 'success');
+      }
     }
-    if (STATE.currentPage === 'bastion') _renderPage();
-  });
+  }
+  _renderPage();
+}
+
+document.addEventListener('app:bastion-scope-changed', () => {
+  if (STATE.currentPage === 'bastion' && document.querySelector('.bs-page')) _syncBastionScope();
+});
+
+function _attachListener() {
   // Mur social : les nouvelles publications vivent chacune dans leur document.
   // `main.items` reste lu pour afficher les anciennes annonces sans migration
   // destructive ni duplication.
@@ -650,12 +673,6 @@ function _attachListener() {
     _wallComments = docs || [];
     if (STATE.currentPage === 'bastion') _renderPage();
   }, { field: 'ts', max: 200, silent: true });
-  // Collection structurellement bornée : un document cumulé par
-  // joueur/personnage/salle, jamais un document par versement.
-  watch('bastionInvestments', 'bastionInvestments', docs => {
-    STORE.investments = docs || [];
-    if (STATE.currentPage === 'bastion') _renderPage();
-  });
   // Ventes ouvertes du Marché, même au-delà des 80 posts récents du fil.
   startMarketFeed();
   if (STATE.user?.uid) watchDoc('bastionWallRead', 'bastionWallReads', STATE.user.uid, data => {
@@ -756,12 +773,13 @@ async function _bastionCancelBuild(slug) {
 async function _bastionAdvanceWeek() {
   if (!STATE.isAdmin) return;
   if (!STORE.bastion) return;
+  const bastionId = STORE.bastion.id;
   const ok = await confirmModal('▶ Passer à la période suivante ?\n\nProductions appliquées, constructions avancées, salaires payés.', {
     title: '🕰 Passer une période',
     okLabel: '▶ Avancer',
     cancelLabel: 'Annuler',
   }).catch(() => false);
-  if (!ok) return;
+  if (!ok || STORE.bastion?.id !== bastionId) return;
 
   // Snapshot de l'état AVANT avancée → permet d'annuler la dernière période.
   // On retire l'éventuel snapshot précédent pour éviter l'imbrication récursive
@@ -858,6 +876,7 @@ async function _bastionUndoWeek() {
   ).catch(() => false);
   if (!ok) return;
   const restored = JSON.parse(JSON.stringify(cur._undoSnapshot));
+  restored.id = cur.id;
   restored._undoSnapshot = null;   // pas de double annulation (merge → null, pas delete)
   await _save(restored);
   showNotif(`↩ Dernière période annulée — retour à la période ${restored.semaine || 1}.`, 'success');
@@ -891,17 +910,19 @@ async function _bastionEditIdentite() {
 
 async function _bastionResetAll() {
   if (!STATE.isAdmin) return;
+  const { bastionId } = STORE;
+  if (!bastionId || !STORE.bastion) return;
   const ok = await confirmModal(
     'Cette action est IRRÉVERSIBLE.\n\nElle efface : salles, employés, coffre, or, chronique, quêtes, overrides et salles custom.\n\nElle conserve uniquement la sauvegarde JSON si tu l\'as téléchargée.\n\nContinuer ?',
     { title: '🗑 Réinitialiser tout le Bastion', okLabel: '🗑 Tout effacer', cancelLabel: 'Annuler' }
   ).catch(() => false);
   if (!ok) return;
 
-  const fresh = _defaultBastion();
+  const fresh = { ..._defaultBastion(), nom: STORE.bastionChoices.find(entry => entry.id === bastionId)?.name || 'Le Bastion' };
   try {
     // Écriture COMPLÈTE (pas de merge) : remplace le doc entier.
     // _save() utilise merge:true → les anciens objets imbriqués persisteraient.
-    await replaceDoc('bastion', 'main', fresh);
+    await replaceDoc('bastion', bastionId, fresh);
     closeModal();
     showNotif('Bastion réinitialisé. Bonne campagne !', 'success');
   } catch (e) { notifySaveError(e); }
@@ -913,15 +934,98 @@ async function _bastionSaveIdentite() {
   b.emoji       = document.getElementById('bas-emoji')?.value?.trim() || '🏰';
   b.lieu        = document.getElementById('bas-lieu')?.value?.trim() || '';
   b.description = document.getElementById('bas-desc')?.value?.trim() || '';
-  await _save(b);
-  closeModal();
-  showNotif('Identité mise à jour.', 'success');
+  if (!b.id) return;
+  try {
+    const { id, nom, emoji, lieu, description } = b;
+    await _writeBastionDirectory(id, entry => ({ ...entry, name: nom }), [
+      { col: 'bastion', id, data: { nom, emoji, lieu, description }, op: 'merge' },
+    ]);
+    closeModal();
+    showNotif('Identité mise à jour.', 'success');
+  } catch (error) { notifySaveError(error); }
+}
+
+async function _writeBastionDirectory(id, change, writes = []) {
+  const adventureId = STATE.adventure?.id;
+  const directory = await runDocsTransaction([BASTION_DIRECTORY], ([current]) => {
+    const entries = bastionDirectoryEntries(current);
+    const index = entries.findIndex(entry => entry.id === id);
+    if (index < 0 && entries.length >= MAX_BASTIONS) throw new Error('Limite de Bastions atteinte.');
+    if (!current && STORE.bastion?.id === LEGACY_BASTION_ID) entries[0].name = STORE.bastion.nom;
+    const updated = change(entries[index]);
+    if (index < 0) entries.push(updated);
+    else entries[index] = updated;
+    const data = { entries, access: bastionAccessMap(entries) };
+    return { writes: [{ ...BASTION_DIRECTORY, data, op: 'set' }, ...writes], result: data };
+  });
+  if (STATE.adventure?.id === adventureId) updateBastionDirectory(directory);
+}
+
+function _bastionChoose(id) {
+  if (id === STORE.bastionId || STORE.transferInProgress || STORE.investmentInProgress) return;
+  if (!bastionSignalSnapshot().choices.some(entry => entry.id === id)) return;
+  STORE.roomSel = null;
+  if (getRouteSub('bastion').startsWith('room:')) setRouteSub('bastion', 'salles', { replace: true });
+  chooseBastion(id);
+}
+
+function _bastionManage(create = false) {
+  if (!STATE.isAdmin) return;
+  const id = create ? '' : STORE.bastionId;
+  const entry = STORE.bastionChoices.find(b => b.id === id);
+  if (!create && !entry) return;
+  const adv = STATE.adventure || {};
+  const uids = [...new Set([...(adv.players || []), ...(adv.accessList || []), ...(entry?.members || [])])]
+    .filter(uid => uid && uid !== adv.createdBy && !adv.admins?.includes(uid));
+  const names = uids.map(uid => {
+    const profile = adv.memberProfiles?.[uid];
+    const char = STATE.characters?.find(c => c.uid === uid);
+    const name = (typeof profile === 'string' ? profile : profile?.pseudo || profile?.displayName || profile?.name)
+      || char?.joueur || char?.nom || profile?.email || 'Joueur ' + uid.slice(0, 6);
+    return { uid, name: String(name) };
+  }).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+  const copyAvailable = create && !!STORE.bastion?.roomCatalog?.length;
+  openModal(create ? 'Créer un Bastion' : 'Accès au Bastion', `<div class="bs-access-form">
+    ${create ? '<label class="bs-access-field"><span>Nom du Bastion</span><input id="bs-access-name" class="input-field" maxlength="80" placeholder="Ex. Fort des Veilleurs"></label>' : `<p class="bs-access-current">${_esc(STORE.bastion?.nom || entry.name)}</p>`}
+    <label class="bs-access-open"><input id="bs-access-open" type="checkbox"${entry?.open ? ' checked' : ''}> Accessible à toute l’aventure</label>
+    <div class="bs-access-field"><span>Joueurs affectés</span><small>Ce Bastion s’ouvre par défaut pour les joueurs cochés, sauf s’ils ont déjà choisi un autre Bastion accessible.</small></div>
+    <div class="bs-access-members">${names.map(({ uid, name }) => `<label><input class="bs-access-member" type="checkbox" value="${_esc(uid)}"${entry?.members.includes(uid) ? ' checked' : ''}>${_esc(name)}</label>`).join('') || '<p>Aucun joueur n’a encore rejoint l’aventure.</p>'}</div>
+    ${copyAvailable ? '<label class="bs-access-open"><input id="bs-access-copy" type="checkbox" checked> Reprendre le catalogue de salles, sans les niveaux ni les ressources</label>' : ''}
+    <small class="bs-access-note">Les MJ gardent accès à tous les Bastions. Le Mur et le Marché sont communs à l’aventure.</small>
+    <footer class="bs-access-actions">${!create ? `<button class="bs-page-btn" data-action="_bastionManageNew">${_bsIcon('plus')}Nouveau Bastion</button>` : ''}<span></span><button class="bs-page-btn" data-action="_bastionCloseModal">Annuler</button><button class="bs-page-btn is-primary" data-action="_bastionSaveAccess" data-id="${_esc(id)}">${create ? 'Créer le Bastion' : 'Enregistrer'}</button></footer>
+  </div>`, { subtitle: create ? 'Coffre, trésor, personnel et salles indépendants' : 'Définissez qui peut utiliser ce Bastion' });
+}
+
+async function _bastionSaveAccess(button) {
+  if (!STATE.isAdmin || button.disabled) return;
+  const id = button.dataset.id;
+  if (id && !STORE.bastionChoices.some(entry => entry.id === id)) return;
+  const name = document.getElementById('bs-access-name')?.value.trim();
+  if (!id && !name) { document.getElementById('bs-access-name')?.focus(); return; }
+  const open = !!document.getElementById('bs-access-open')?.checked;
+  const members = [...document.querySelectorAll('.bs-access-member:checked')].map(input => input.value);
+  const bastionId = id || newDocId('bastion');
+  const writes = [];
+  if (!id) {
+    const roomCatalog = document.getElementById('bs-access-copy')?.checked ? _clone(STORE.bastion?.roomCatalog || []) : [];
+    writes.push({ col: 'bastion', id: bastionId, data: { ..._defaultBastion(), nom: name, roomCatalog }, op: 'set' });
+  }
+  const label = name || STORE.bastion?.nom;
+  button.disabled = true;
+  try {
+    await _writeBastionDirectory(bastionId, current => ({ id: bastionId, name: label || current?.name || 'Le Bastion', open, members }), writes);
+    closeModal();
+    if (!id) _bastionChoose(bastionId);
+    showNotif(id ? 'Accès enregistrés.' : 'Bastion créé.', 'success');
+  } catch (error) { notifySaveError(error); }
+  finally { button.disabled = false; }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ACTIONS — Inventaire (déposer / retirer un objet)
 // ══════════════════════════════════════════════════════════════════════════════
 function _bastionOpenDeposit() {
+  if (!STATE.isAdmin || !STORE.bastion) return;
   let chars = _eligibleChars().filter(c => (c.inventaire || []).length > 0);
   if (!chars.length) { showNotif('Aucun personnage avec inventaire.', 'error'); return; }
 
@@ -1004,116 +1108,86 @@ function _bastionRefreshDepositMax() {
   if (info) info.textContent = `(stack disponible : ${maxQte})`;
 }
 
+async function _bastionChestTransfer(char, plan) {
+  const { bastionId } = STORE;
+  if (!STATE.isAdmin || !bastionId || !char || STORE.transferInProgress) return;
+  STORE.transferInProgress = true;
+  try {
+    const result = await runDocsTransaction([
+      { col: 'bastion', id: bastionId }, { col: 'characters', id: char.id },
+    ], ([raw, freshChar]) => {
+      if (!freshChar || !raw) throw new Error('Données du transfert introuvables.');
+      const { bastion: b } = _normalizeBastionDoc(raw, bastionId);
+      const change = plan(b, freshChar);
+      return { result: change, writes: [
+        { col: 'bastion', id: bastionId, data: { coffre: b.coffre, historique: b.historique } },
+        { col: 'characters', id: char.id, data: change.character },
+      ] };
+    });
+    Object.assign(char, result.character);
+    closeModal();
+    showNotif(result.message, 'success');
+  } catch (error) { notifySaveError(error); }
+  finally { STORE.transferInProgress = false; }
+}
+
 async function _bastionDoDeposit() {
   const charId = document.getElementById('bas-dep-char')?.value;
-  const char = (STATE.characters || []).find(c => c.id === charId);
-  const gi = parseInt(document.getElementById('bas-dep-item')?.value);
+  const char = _eligibleChars().find(c => c.id === charId);
+  const groupKey = STORE.depositGroups[parseInt(document.getElementById('bas-dep-item')?.value)]?.key;
   const qte = parseInt(document.getElementById('bas-dep-qte')?.value) || 0;
-  if (!char || isNaN(gi) || qte <= 0) { showNotif('Sélection invalide.', 'error'); return; }
-  const group = STORE.depositGroups[gi];
-  if (!group) { showNotif('Objet introuvable.', 'error'); return; }
-  if (qte > group.totalQte) { showNotif('Quantité trop élevée.', 'error'); return; }
-
-  const capacity = _bastionCapacity(STORE.bastion);
-  const used = _bastionInvCount(STORE.bastion);
-  if (used + qte > capacity) { showNotif(`Coffre plein (${used + qte}/${capacity}).`, 'error'); return; }
-
-  try {
-    // 1. Décrémente le stack à travers les entrées du groupe (indices décroissants → splice safe)
-    const inv = [...(char.inventaire || [])];
-    let toRemove = qte;
-    const sortedIndices = [...group.indices].sort((a, b) => b - a);
-    for (const realIdx of sortedIndices) {
-      if (toRemove <= 0) break;
-      const entry = inv[realIdx];
-      if (!entry) continue;
-      const entryQte = parseInt(entry.qte) || 1;
-      if (entryQte <= toRemove) {
-        inv.splice(realIdx, 1);
-        toRemove -= entryQte;
-      } else {
-        inv[realIdx] = { ...entry, qte: entryQte - toRemove };
-        toRemove = 0;
-      }
+  if (!char || !groupKey || qte <= 0) { showNotif('Sélection invalide.', 'error'); return; }
+  const itemId = newDocId('bastion');
+  await _bastionChestTransfer(char, (b, freshChar) => {
+    const inventaire = [...(freshChar.inventaire || [])];
+    const group = _groupInventaire(inventaire).find(entry => entry.key === groupKey);
+    if (!group || qte > group.totalQte) throw new Error('Quantité indisponible.');
+    if (_bastionInvCount(b) + qte > _bastionCapacity(b)) throw new Error('Coffre plein.');
+    let remaining = qte;
+    for (const index of [...group.indices].reverse()) {
+      if (remaining === 0) break;
+      const entry = inventaire[index];
+      const qty = parseInt(entry.qte) || 1;
+      const take = Math.min(qty, remaining);
+      if (take === qty) inventaire.splice(index, 1);
+      else inventaire[index] = { ...entry, qte: qty - take };
+      remaining -= take;
     }
-    char.inventaire = inv;
-    const depositHistory = inventoryHistoryPayload(char, makeInventoryHistoryEntry('send', group.item, qte, {
-      actorUid: STATE.user?.uid || '',
-      actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-      source: 'Bastion',
-      targetName: 'Coffre commun',
-    }));
-    char.inventoryHistory = depositHistory.inventoryHistory;
-    await updateInCol('characters', char.id, { inventaire: inv, ...depositHistory });
-
-    // 2. Ajoute au coffre du bastion (template du groupe en originalItem)
     const item = group.item;
-    const b = { ...STORE.bastion };
-    b.coffre = [...(b.coffre || [])];
-    const sameKey = (a, c) => (a.nom === c.nom && (a.originalItem?.itemId || null) === (c.itemId || null));
-    const existing = b.coffre.find(c => sameKey(c, item));
-    if (existing) {
-      existing.quantite = (existing.quantite || 0) + qte;
-      existing.weekAdded = b.semaine;
-    } else {
-      b.coffre.push({
-        id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        nom: item.nom,
-        emoji: item.icone || '📦',
-        quantite: qte,
-        source: `🎒 ${char.nom || '?'}`,
-        weekAdded: b.semaine,
-        originalItem: { ...item, qte: 1 },
-      });
-    }
-    _addHistorique(b, 'depot_item', `📥 ${char.nom || 'Un héros'} dépose ${qte}× ${item.nom || '?'}`);
-    await _save(b);
-
-    closeModal();
-    showNotif(`✓ ${qte}× ${item.nom} déposé au coffre.`, 'success');
-  } catch (e) { notifySaveError(e); }
+    const existing = (b.coffre || []).find(c => c.nom === item.nom && (c.originalItem?.itemId || '') === (item.itemId || ''));
+    if (existing) { existing.quantite = (Number(existing.quantite) || 0) + qte; existing.weekAdded = b.semaine; }
+    else b.coffre = [...(b.coffre || []), {
+      id: itemId, nom: item.nom, emoji: item.icone || '📦', quantite: qte, source: `🎒 ${freshChar.nom || '?'}`,
+      weekAdded: b.semaine, originalItem: { ...item, qte: 1 },
+    }];
+    _addHistorique(b, 'depot_item', `📥 ${freshChar.nom || 'Un héros'} dépose ${qte}× ${item.nom || '?'}`);
+    const history = inventoryHistoryPayload(freshChar, makeInventoryHistoryEntry('send', item, qte, {
+      actorUid: STATE.user?.uid || '', source: 'Bastion', targetName: b.nom,
+    }));
+    return { character: { inventaire, ...history }, message: `${qte} × ${item.nom} déposé au coffre.` };
+  });
 }
 
 async function _bastionDoWithdraw(coffreId) {
   const charId = document.getElementById('bas-wd-char')?.value;
+  const char = _eligibleChars().find(c => c.id === charId);
   const qte = parseInt(document.getElementById('bas-wd-qte')?.value) || 0;
-  const char = (STATE.characters || []).find(c => c.id === charId);
   if (!char || qte <= 0) { showNotif('Sélection invalide.', 'error'); return; }
-
-  const b = { ...STORE.bastion };
-  b.coffre = [...(b.coffre || [])];
-  const itemIdx = b.coffre.findIndex(c => c.id === coffreId);
-  if (itemIdx < 0) return;
-  const coffreItem = b.coffre[itemIdx];
-  if (qte > coffreItem.quantite) { showNotif('Quantité indisponible.', 'error'); return; }
-
-  try {
-    // 1. Décrémente / retire du coffre
-    if (qte === coffreItem.quantite) b.coffre.splice(itemIdx, 1);
-    else b.coffre[itemIdx] = { ...coffreItem, quantite: coffreItem.quantite - qte };
-
-    // 2. Ajoute à l'inventaire du perso — N entrées séparées (qte:1) pour rester
-    //    cohérent avec le reste du système (sell/send utilisent indices.length).
-    const template = coffreItem.originalItem || { nom: coffreItem.nom, icone: coffreItem.emoji };
-    const inv = [...(char.inventaire || [])];
-    for (let i = 0; i < qte; i++) {
-      inv.push({ ...template, qte: 1 });
-    }
-    char.inventaire = inv;
-    const withdrawHistory = inventoryHistoryPayload(char, makeInventoryHistoryEntry('receive', template, qte, {
-      actorUid: STATE.user?.uid || '',
-      actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-      source: 'Coffre commun',
+  await _bastionChestTransfer(char, (b, freshChar) => {
+    b.coffre = [...(b.coffre || [])];
+    const index = b.coffre.findIndex(c => c.id === coffreId);
+    const item = b.coffre[index];
+    if (!item || qte > item.quantite) throw new Error('Quantité indisponible.');
+    if (qte === item.quantite) b.coffre.splice(index, 1);
+    else b.coffre[index] = { ...item, quantite: item.quantite - qte };
+    const template = item.originalItem || { nom: item.nom, icone: item.emoji };
+    const inventaire = [...(freshChar.inventaire || []), ...Array.from({ length: qte }, () => ({ ...template, qte: 1 }))];
+    _addHistorique(b, 'retrait_item', `📤 ${freshChar.nom || 'Un héros'} retire ${qte}× ${item.nom || '?'}`);
+    const history = inventoryHistoryPayload(freshChar, makeInventoryHistoryEntry('receive', template, qte, {
+      actorUid: STATE.user?.uid || '', source: b.nom,
     }));
-    char.inventoryHistory = withdrawHistory.inventoryHistory;
-    await updateInCol('characters', char.id, { inventaire: inv, ...withdrawHistory });
-
-    _addHistorique(b, 'retrait_item', `📤 ${char.nom || 'Un héros'} retire ${qte}× ${coffreItem.nom || '?'}`);
-    await _save(b);
-
-    closeModal();
-    showNotif(`✓ ${qte}× ${coffreItem.nom} récupéré.`, 'success');
-  } catch (e) { notifySaveError(e); }
+    return { character: { inventaire, ...history }, message: `${qte} × ${item.nom} récupéré.` };
+  });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1396,11 +1470,12 @@ async function _bastionCreateCustomRoom() {
 
 async function _bastionDeleteCustomRoom(slug) {
   if (!STATE.isAdmin) return;
+  const { bastionId } = STORE;
   if (!slug.startsWith('custom_')) { showNotif('Seules les salles custom peuvent être supprimées.', 'error'); return; }
   const ok = await confirmModal('Supprimer définitivement cette salle custom ?\n\nSi elle est construite, l\'entrée dans b.salles persistera (sans effet).', {
     title: '🗑 Supprimer la salle', okLabel: 'Supprimer', cancelLabel: 'Annuler',
   }).catch(() => false);
-  if (!ok) return;
+  if (!ok || bastionId !== STORE.bastionId) return;
   const b = { ...STORE.bastion };
   b.roomCatalog = _getRoomCatalog(b).filter(r => r.slug !== slug);
   b.customRooms = (b.customRooms || []).filter(r => r.slug !== slug);
@@ -1734,10 +1809,11 @@ async function _bastionSaveRoom(slug) {
 
 async function _bastionResetRoom(slug) {
   if (!STATE.isAdmin) return;
+  const { bastionId } = STORE;
   const ok = await confirmModal(`Restaurer « ${slug} » à ses valeurs par défaut ?`, {
     title: '↻ Restaurer défaut', okLabel: 'Restaurer', cancelLabel: 'Annuler',
   }).catch(() => false);
-  if (!ok) return;
+  if (!ok || bastionId !== STORE.bastionId) return;
   const b = { ...STORE.bastion };
   if (Array.isArray(b.roomCatalog)) {
     const def = DEFAULT_ROOM_CATALOG.find(r => r.slug === slug);
@@ -2224,6 +2300,8 @@ function _bastionRefreshTransfer(direction) {
 
 async function _bastionDoTransfer(direction) {
   if (STORE.transferInProgress) return;
+  const { bastionId } = STORE;
+  if (!bastionId || !STORE.bastion) return;
   const isDeposit = direction === 'deposit';
   const charId = document.getElementById('bas-tx-char')?.value;
   const amount = parseInt(document.getElementById('bas-tx-montant')?.value) || 0;
@@ -2247,7 +2325,7 @@ async function _bastionDoTransfer(direction) {
     const transferAt = Date.now();
     const transferId = `gold_${transferAt}_${Math.random().toString(36).slice(2, 9)}`;
     const result = await runDocsTransaction([
-      { col: 'bastion', id: 'main' },
+      { col: 'bastion', id: bastionId },
       { col: 'characters', id: char.id },
     ], ([freshBastion, freshChar]) => {
       if (!freshBastion || !freshChar) throw new Error('Données du transfert introuvables.');
@@ -2268,6 +2346,7 @@ async function _bastionDoTransfer(direction) {
       });
       const transfer = {
         id: transferId,
+        bastionId,
         uid,
         charId: char.id,
         direction: isDeposit ? 'deposit' : 'withdraw',
@@ -2288,7 +2367,7 @@ async function _bastionDoTransfer(direction) {
       const historique = [historyEntry, ...(freshBastion.historique || [])].slice(0, 30);
       return {
         writes: [
-          { col: 'bastion', id: 'main', data: { or: nextBastionGold, historique, lastGoldTransfer: transfer } },
+          { col: 'bastion', id: bastionId, data: { or: nextBastionGold, historique, lastGoldTransfer: transfer } },
           { col: 'characters', id: char.id, data: { compte: nextCompte, bastionGoldTransfer: transfer } },
         ],
         result: { or: nextBastionGold, historique, compte: nextCompte, transfer },
@@ -2298,7 +2377,7 @@ async function _bastionDoTransfer(direction) {
     // Retour immédiat sans attendre les deux snapshots temps réel.
     char.compte = result.compte;
     char.bastionGoldTransfer = result.transfer;
-    STORE.bastion = {
+    if (STORE.bastion?.id === bastionId) STORE.bastion = {
       ...STORE.bastion,
       or: result.or,
       historique: result.historique,
@@ -2357,7 +2436,8 @@ async function _bastionDoInvest(slug) {
 
 async function _bastionInvestAmount(slug, requestedAmount, requestedCharId = '') {
   if (STORE.investmentInProgress) return;
-  const b = STORE.bastion || _defaultBastion();
+  const b = STORE.bastion;
+  if (!b?.id) return;
   const def = _getRoomDef(slug, b);
   if (!def || _roomBuilding(b, slug)) {
     showNotif('Cette salle est déjà en construction.', 'error');
@@ -2377,39 +2457,43 @@ async function _bastionInvestAmount(slug, requestedAmount, requestedCharId = '')
 
   STORE.investmentInProgress = true;
   const uid = STATE.user?.uid || '';
-  const docId = _investmentDocId(uid, char.id, slug);
-  const debit = await useGold(char.id, -amount, `Investissement Bastion : ${def.nom}`, { charObj: char });
-  if (!debit.ok) {
-    STORE.investmentInProgress = false;
-    showNotif(debit.error || 'Impossible de débiter cet or.', 'error');
-    return;
-  }
-
+  const { col, prefix, fields } = bastionInvestmentScope(b.id);
+  const docId = prefix + _investmentDocId(uid, char.id, slug);
   try {
     const now = Date.now();
-    const saved = await mutateInCol('bastionInvestments', docId, current => ({
-      uid,
-      charId: char.id,
-      charName: char.nom || 'Personnage',
-      roomSlug: slug,
-      amount: Math.max(0, Number(current?.amount) || 0) + amount,
-      createdAt: current?.createdAt || now,
-      updatedAt: now,
-    }));
-    const local = { id: docId, ...saved };
-    const index = STORE.investments.findIndex(entry => entry.id === docId);
-    if (index >= 0) STORE.investments.splice(index, 1, local);
-    else STORE.investments.push(local);
-    STORE.investmentFlash = `${slug}:${char.id}`;
-    _renderPage();
+    const { saved, compte } = await runDocsTransaction([
+      { col: 'bastion', id: b.id }, { col: 'characters', id: char.id }, { col, id: docId },
+    ], ([freshBastion, freshChar, current]) => {
+      if (!freshChar || !freshBastion || calcOr(freshChar) < amount) throw new Error('Données ou solde insuffisants.');
+      if (_roomBuilding(freshBastion, slug) || _roomNiveau(freshBastion, slug) !== _roomNiveau(b, slug)) {
+        throw new Error('La salle a changé : vérifiez la cotisation avant de réessayer.');
+      }
+      const saved = {
+        ...fields, uid, charId: char.id, charName: freshChar.nom || 'Personnage', roomSlug: slug,
+        amount: Math.max(0, Number(current?.amount) || 0) + amount,
+        createdAt: current?.createdAt || now, updatedAt: now,
+      };
+      const compte = buildGoldAccount(freshChar, [{ delta: -amount, reason: `Investissement Bastion : ${def.nom}` }], { now });
+      return { result: { saved, compte }, writes: [
+        { col, id: docId, data: saved, op: 'set' },
+        { col: 'characters', id: char.id, data: { compte, ...(fields.bastionId ? { bastionPledge: docId } : {}) } },
+      ] };
+    });
+    char.compte = compte;
+    if (STORE.bastion?.id === b.id) {
+      const local = { id: docId, ...saved };
+      const index = STORE.investments.findIndex(entry => entry.id === docId);
+      if (index >= 0) STORE.investments.splice(index, 1, local);
+      else STORE.investments.push(local);
+      STORE.investmentFlash = `${slug}:${char.id}`;
+      _renderPage();
+    }
     const rest = Math.max(0, remaining - amount);
     showNotif(rest > 0
       ? `${char.nom} +${amount} or → ${def.nom}. Plus que ${rest} or.`
       : `${def.nom} est financé ! Le MJ peut lancer le chantier.`, 'success');
     setTimeout(() => { if (STORE.investmentFlash === `${slug}:${char.id}`) STORE.investmentFlash = ''; }, 1400);
   } catch (error) {
-    const rollback = await useGold(char.id, amount, `Remboursement : investissement ${def.nom} non enregistré`, { charObj: char });
-    if (!rollback.ok) console.error('[bastion] remboursement investissement échoué', rollback.error);
     notifySaveError(error);
   } finally {
     STORE.investmentInProgress = false;
@@ -2519,6 +2603,7 @@ function _bastionWallUnread() {
 
 function _renderHeader(b) {
   const isMj = STATE.isAdmin;
+  const hasBastion = !!b.id;
   const chars = _eligibleChars();
   const hasChar = chars.length > 0;
   const bastionOr = b.or || 0;
@@ -2537,10 +2622,14 @@ function _renderHeader(b) {
     coffre: `${used}/${capacity}`,
   };
   const activeTab = _bsGetTab();
+  const selector = STORE.bastionChoices.length > 1 ? `<label class="bs-page-character bs-page-bastion"><small>Bastion</small>
+    <select data-change="_bastionChoose" aria-label="Bastion affiché">
+      ${STORE.bastionChoices.map(entry => `<option value="${_esc(entry.id)}"${entry.id === STORE.bastionId ? ' selected' : ''}>${_esc(entry.id === b.id ? b.nom || entry.name : entry.name)}</option>`).join('')}
+    </select></label>` : '';
 
   // Menu « Période ▾ » — regroupe TOUTES les actions MJ ; joueur = Personnel + Historique.
   const histoCount = (b.historique || []).filter(entry => !_ADMIN_HISTO_TYPES.has(entry.type)).length;
-  const menuItems = isMj
+  const menuItems = !hasBastion ? [] : isMj
     ? [
         `<button data-action="_bastionAdvanceWeek">${_bsIcon('next')}Passer la période</button>`,
         b._undoSnapshot ? `<button data-action="_bastionUndoWeek">${_bsIcon('undo')}Annuler la période</button>` : '',
@@ -2563,30 +2652,32 @@ function _renderHeader(b) {
       <div class="bs-page-top-in">
         <div class="bs-page-top-row">
           <div class="bs-page-brand">
-            <h1>${_esc(b.nom || 'Le Bastion')}</h1>
-            <small>Bastion · ${b.lieu ? _esc(b.lieu) : 'Quartier général'}</small>
+            <h1>${hasBastion ? _esc(b.nom || 'Le Bastion') : 'Bastion'}</h1>
+            <small>${hasBastion ? `Bastion · ${b.lieu ? _esc(b.lieu) : 'Quartier général'}` : 'Espace de l’aventure'}</small>
           </div>
           <div class="bs-page-stats" aria-label="Résumé du Bastion">
-            <span><b>${b.semaine || 1}</b> période</span>
-            <span><b>${bastionOr} or</b> trésor</span>
+            ${selector}
+            ${hasBastion ? `<span><b>${b.semaine || 1}</b> période</span><span><b>${bastionOr} or</b> trésor</span>` : ''}
             ${hasChar ? `<label class="bs-page-character"><small>Je joue</small><select data-change="_bastionSetScopeChar" aria-label="Personnage qui cotise">${chars.map(char => `<option value="${_esc(char.id)}"${char.id === _bastionScopeChar()?.id ? ' selected' : ''}>${_esc(char.nom || '?')}</option>`).join('')}</select></label><span class="bs-page-wallet"><b>${calcOr(_bastionScopeChar())} or</b> bourse</span>` : ''}
           </div>
           <div class="bs-page-actions">
-            ${hasChar ? `
+            ${isMj && STORE.scopeReady && STORE.bastionId ? `<button class="bs-page-btn" data-action="_bastionManage">${_bsIcon('users')}Accès</button>
+              <button class="bs-page-btn" data-action="_bastionManageNew">${_bsIcon('plus')}Nouveau Bastion</button>` : ''}
+            ${hasChar && hasBastion ? `
               <button class="bs-page-btn is-primary" data-action="_bastionOpenTransfer" data-dir="deposit">${_bsIcon('plus')}Verser</button>
               ${bastionOr > 0 ? `<button class="bs-page-btn" data-action="_bastionOpenTransfer" data-dir="withdraw">${_bsIcon('minus')}Retirer</button>` : ''}
             ` : ''}
-            <details class="ag-menu bs-menu">
+            ${menuItems.length ? `<details class="ag-menu bs-menu">
               <summary class="ag-menu-btn" title="Actions du Bastion" aria-label="Actions du Bastion">⋯</summary>
               <div class="ag-menu-pop">${menuItems.filter(Boolean).join('')}</div>
-            </details>
+            </details>` : ''}
           </div>
         </div>
         <nav class="ag-tabs bs-tabs" aria-label="Sections du Bastion">
-          ${_BS_TABS.map(([k, icon, lbl]) => {
+          ${_BS_TABS.filter(([k]) => hasBastion || k === 'mur' || k === 'marche').map(([k, icon, lbl]) => {
             const on = k === activeTab;
             const badge = k === 'mur' && unread > 0 ? `<span class="bs-tab-badge">${unread}</span>` : '';
-            return `<button class="ag-tab${on ? ' is-on' : ''}" data-action="_bastionSetTab" data-tab="${k}" data-nav-page="bastion" data-nav-sub="${k}" aria-pressed="${on}">
+            return `<button class="ag-tab${on ? ' is-on' : ''}" data-action="_bastionSetTab" data-tab="${k}" data-nav-page="bastion" data-nav-sub="${k}" aria-pressed="${on}"${k === 'mur' || k === 'marche' ? ' title="Commun à toute l’aventure"' : ''}>
               ${_bsIcon(icon)}<span>${lbl}</span>
               <span class="ag-tab-cnt">${tabCounts[k]}</span>${badge}
             </button>`;
@@ -2887,6 +2978,7 @@ function _renderCoffre(b) {
   const isFull = used >= capacity;
   const chars = _eligibleChars();
   const hasEligibleChar = chars.length > 0;
+  const canMoveItems = STATE.isAdmin && hasEligibleChar;
   const scope = _bastionScopeChar();
   const prod = _bastionProductionSummary(b);
 
@@ -2918,7 +3010,7 @@ function _renderCoffre(b) {
     <div class="bs-w-fchips">
       ${CATS.filter(k => k === 'all' || counts[k] > 0).map(k => `<button class="bs-w-fchip${STORE.coffreFilter === k ? ' on' : ''}"${_COFFRE_CATS[k] ? ` style="--tc:${_COFFRE_CATS[k].c}"` : ''} data-action="_bastionSetCoffreFilter" data-filter="${k}">${_COFFRE_CATS[k] ? '<i></i>' : ''}${CAT_LABEL(k)}<span>${counts[k]}</span></button>`).join('')}
     </div>
-    ${hasEligibleChar ? `<button class="bs-w-btn bs-w-go bs-v-deposit" data-action="_bastionOpenDeposit" ${isFull ? 'disabled title="Coffre plein — améliore l\'Entrepôt"' : ''}>＋ Déposer un objet</button>` : ''}
+    ${canMoveItems ? `<button class="bs-w-btn bs-w-go bs-v-deposit" data-action="_bastionOpenDeposit" ${isFull ? 'disabled title="Coffre plein — améliore l\'Entrepôt"' : ''}>＋ Déposer un objet</button>` : '<small class="bs-access-note">Les transferts d’objets sont gérés par le MJ.</small>'}
   </div>`;
 
   // Filtrage + tri.
@@ -2930,7 +3022,7 @@ function _renderCoffre(b) {
 
   const rows = filtered.map(item => {
     const k = _COFFRE_CATS[_coffreItemCategory(item)] || _COFFRE_CATS.autre;
-    const open = STORE.coffreOpen === item.id;
+    const open = canMoveItems && STORE.coffreOpen === item.id;
     const maxQ = item.quantite || 1;
     const takeRow = open ? `<div class="bs-v-take">
       <span class="bs-v-take-lbl">Prendre</span>
@@ -2947,17 +3039,17 @@ function _renderCoffre(b) {
       <span class="bs-v-q">×${maxQ}</span>
       <span class="bs-v-by">${_esc(item.source || '—')}</span>
       <span class="bs-v-per">pér. ${item.weekAdded || '?'}</span>
-      <span class="bs-v-act">${hasEligibleChar ? `<button class="bs-w-btn bs-w-sm" data-action="_bastionCoffreOpen" data-id="${_esc(item.id)}">${open ? 'Annuler' : 'Prendre'}</button>` : ''}</span>
+      <span class="bs-v-act">${canMoveItems ? `<button class="bs-w-btn bs-w-sm" data-action="_bastionCoffreOpen" data-id="${_esc(item.id)}">${open ? 'Annuler' : 'Prendre'}</button>` : ''}</span>
     </div>${takeRow}`;
   }).join('');
 
   const table = `<div class="bs-w-card bs-v-table">
     <div class="bs-v-row hd"><span></span><span>Objet</span><span class="bs-v-cat">Catégorie</span><span class="bs-v-q">Qté</span><span class="bs-v-by">Déposé par</span><span class="bs-v-per">Arrivée</span><span></span></div>
-    ${rows || `<div class="bs-v-empty">${coffre.length ? 'Aucun objet ne correspond.' : 'Le coffre est vide. Les productions des salles et les dépôts des joueurs apparaîtront ici.'}</div>`}
+    ${rows || `<div class="bs-v-empty">${coffre.length ? 'Aucun objet ne correspond.' : 'Le coffre est vide. Les productions des salles et les dépôts d’objets apparaîtront ici.'}</div>`}
   </div>`;
 
   // Besace du perso courant + mouvements récents (historique hors admin).
-  const besace = scope ? _groupInventaire(scope.inventaire) : [];
+  const besace = canMoveItems && scope ? _groupInventaire(scope.inventaire) : [];
   const besaceHtml = besace.length
     ? besace.map(g => `<div class="bs-v-mv"><span class="bs-v-mv-ic">${_esc(g.item.icone || g.item.emoji || '📦')}</span><span class="bs-v-mv-tx">${_esc(g.item.nom || '?')}<small>×${g.totalQte}${g.item.rarete ? ` · ${_esc(g.item.rarete)}` : ''}</small></span><button class="bs-w-btn bs-w-sm" data-action="_bastionOpenDeposit"${isFull ? ' disabled' : ''}>Déposer</button></div>`).join('')
     : `<p class="bs-side-empty">Inventaire vide.</p>`;
@@ -2969,7 +3061,7 @@ function _renderCoffre(b) {
   return `<div class="bs-v-layout">
     <div class="bs-v-main">${band}${tools}${table}</div>
     <aside class="bs-mur-side">
-      <div class="bs-side-card"><h3 class="bs-side-h">🎒 Ma besace${scope ? ` · ${_esc(scope.nom)}` : ''} <span>${besace.length}</span></h3>${besaceHtml}</div>
+      ${canMoveItems ? `<div class="bs-side-card"><h3 class="bs-side-h">🎒 Ma besace${scope ? ` · ${_esc(scope.nom)}` : ''} <span>${besace.length}</span></h3>${besaceHtml}</div>` : ''}
       <div class="bs-side-card"><h3 class="bs-side-h">🔁 Mouvements récents</h3>${movesHtml}</div>
     </aside>
   </div>`;
@@ -3884,11 +3976,15 @@ function _renderPage() {
   if (!content) return;
   const b = STORE.bastion || _defaultBastion();
   const tab = _bsGetTab();
+  const unavailable = !STORE.bastion && !['mur', 'marche'].includes(tab);
   content.innerHTML = `
     <div class="bs-root-v2 bs-page">
       ${_renderHeader(b)}
       <div class="bs-wrap bs-tab-body" data-tab="${tab}">
-        ${_bsTabBody(b, tab)}
+        ${unavailable ? `<section class="bs-access-empty">
+          <strong>${!STORE.scopeReady ? 'Chargement du Bastion…' : STORE.bastionId ? 'Bastion indisponible' : 'Aucun Bastion attribué'}</strong>
+          <p>${!STORE.scopeReady ? 'Récupération des accès.' : STORE.bastionId ? 'Les données de ce Bastion ne sont pas disponibles pour le moment.' : 'Le MJ peut vous donner accès à un Bastion. Le Mur et le Marché restent accessibles.'}</p>
+        </section>` : _bsTabBody(b, tab)}
       </div>
     </div>`;
   if (tab === 'mur') requestAnimationFrame(_wallFocusTarget);
@@ -3929,6 +4025,9 @@ async function renderBastionPage() {
     _wallUi.editCommentId = '';
     _wallUi.focusedPostId = '';
     STORE.investments = [];
+    STORE.bastion = null;
+    STORE.bastionId = '';
+    STORE.rawBastion = undefined;
     STORE.investmentInProgress = false;
     STORE.investmentFlash = '';
     STORE.roomSel = null;
@@ -3946,38 +4045,10 @@ async function renderBastionPage() {
 
   STORE.shopItemsCache = null; STORE.npcsCache = null; // reset au cas où on aurait changé d'aventure
 
-  // Seul le doc `bastion/main` est essentiel au 1er rendu (il est amorcé tôt à
-  // l'entrée d'aventure → résolution rapide). shop + npcs ne servent qu'aux noms
-  // d'objets du coffre et aux portraits du personnel : on les charge EN ARRIÈRE-PLAN.
-  // Leur prime "à froid" attend le snapshot serveur (potentiellement long) — les
-  // attendre ici bloquait le rendu / loader. Garde anti-blocage : timeout 6 s sur
-  // le doc → rendu avec le défaut, le listener temps réel corrigera.
-  const TIMEOUT = Symbol('timeout');
-  try {
-    const data = await Promise.race([
-      getDocData('bastion', 'main').catch(() => null),
-      new Promise(r => setTimeout(() => r(TIMEOUT), 2500)),
-    ]);
-    if (data === TIMEOUT) {
-      console.warn('[bastion] doc lent (>2.5s) — coquille rendue, le listener corrigera');
-      STORE.bastion = STORE.bastion || _defaultBastion();
-    } else {
-      const normalized = _normalizeBastionDoc(data);
-      STORE.bastion = normalized.bastion;
-      if (normalized.migrated) void _persistBastionCatalogMigration(STORE.bastion);
-    }
-    _renderPage();
-  } catch (e) {
-    console.error('[bastion] échec de chargement/rendu', e);
-    STORE.bastion = STORE.bastion || _defaultBastion();
-    try {
-      _renderPage();
-    } catch (e2) {
-      console.error('[bastion] échec du rendu de secours', e2);
-      content.innerHTML = `<div class="bs-root" style="padding:2rem;text-align:center;color:var(--text-muted)">
-        ⚠️ Le Bastion n'a pas pu se charger.<br><small>Détails dans la console.</small></div>`;
-    }
-  }
+  // Le dashboard et cette page partagent les mêmes snapshots de session.
+  const snapshot = await waitForBastionScope();
+  if (STATE.currentPage !== 'bastion' || adventureId !== (STATE.adventure?.id || 'default')) return;
+  _syncBastionScope(snapshot);
 
   // Le premier snapshot de cet abonnement hydrate déjà le mur : ne pas le
   // précéder d'un loadRecent identique, qui facturerait deux fois le même lot.
@@ -4019,6 +4090,10 @@ initBastionMarket({
 });
 
 registerActions({
+  _bastionManage:           () => _bastionManage(),
+  _bastionManageNew:        () => _bastionManage(true),
+  _bastionSaveAccess:       (el) => _bastionSaveAccess(el),
+  _bastionChoose:           (el) => { _bastionChoose(el.value); el.value = bastionSignalSnapshot().bastionId; },
   _bastionRefreshDepositItems: () => _bastionRefreshDepositItems(),
   _bastionRefreshDepositMax:   () => _bastionRefreshDepositMax(),
   _bastionEditItemQty: (el) => _bastionEditItemQty(Number(el.dataset.i), Number(el.dataset.idx), el.value),

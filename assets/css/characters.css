@@ -23560,6 +23560,10 @@ body:has(.cs-v3 .iv.is-narrow.is-sheet-open) :is(.global-back-top, #chat-widget)
 .cs-grim-ic { flex:none; width:42px; height:42px; box-sizing:border-box; border-radius:12px; display:grid; place-items:center; font-size:21px; background:color-mix(in srgb, var(--c) 15%, var(--surface-2)); border:1px solid color-mix(in srgb, var(--c) 38%, transparent); }
 .cs-grim-txt { min-width:0; display:flex; flex-direction:column; gap:3px; }
 .cs-grim-name { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; color:var(--text); font-size:15px; font-weight:600; }
+.cs-grim-cast-facts { display:flex; flex-wrap:wrap; gap:3px 5px; min-width:0; }
+.cs-grim-cast-fact { max-width:100%; min-width:0; padding:1px 6px; border:1px solid var(--border-md); border-radius:7px; background:var(--surface-2); color:var(--text-soft); font-size:11px; line-height:1.35; overflow-wrap:anywhere; }
+.cs-grim-cast-fact b { font-weight:650; }
+.cs-grim-cast-fact.is-item { border-color:color-mix(in srgb,var(--amber) 30%,var(--border-md)); background:color-mix(in srgb,var(--amber) 8%,var(--surface-2)); }
 .cs-grim-line { display:block; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--text-muted); font-size:12.5px; }
 .cs-grim-fx + .cs-grim-fx::before { content:'·'; margin:0 6px; color:var(--text-dim); }
 .cs-grim-fx.is-dim { color:var(--text-dim); }

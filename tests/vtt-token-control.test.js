@@ -6,6 +6,8 @@ import {
   invocableCharacterTokens,
   resolveCharacterControlToken,
   resolveControlledTokenId,
+  resolveVttRollActor,
+  VTT_ROLL_WITHOUT_TOKEN,
 } from '../assets/js/features/vtt/vtt-token-control.js';
 
 const entries = {
@@ -87,4 +89,41 @@ test('invoquer est proposé seulement si le personnage est absent de la scène',
     reserve: absent.reserve,
   };
   assert.deepEqual(invocableCharacterTokens(duplicate, 'page-a', canControl), []);
+});
+
+const rollEntries = {
+  enemy: { data: { id: 'enemy', beastId: 'wolf', pageId: 'page-a', ownerId: 'mj' } },
+  paint: { data: { id: 'paint', pageId: 'page-a', ownerId: 'player' } },
+  first: { data: { id: 'first', characterId: 'one', pageId: 'page-a', ownerId: 'player' } },
+  second: { data: { id: 'second', characterId: 'two', pageId: 'page-a', ownerId: 'other', controlDelegates: ['player'] } },
+  elsewhere: { data: { id: 'elsewhere', characterId: 'three', pageId: 'page-b', ownerId: 'player' } },
+};
+const canRoll = token => token.ownerId === 'player' || token.controlDelegates?.includes('player');
+const rollActor = (selected, explicitId, entries = rollEntries) =>
+  resolveVttRollActor(selected, entries, 'page-a', canRoll, { explicitId });
+
+test('deux personnages contrôlés exigent une sélection explicite si le pion visé est un ennemi', () => {
+  const actor = rollActor('enemy');
+  assert.equal(actor.actorId, null);
+  assert.deepEqual(actor.candidates.map(token => token.id), ['first', 'second']);
+  assert.equal(rollActor('second').actorId, 'second');
+  assert.equal(rollActor('enemy', 'second').actorId, 'second');
+  assert.equal(rollActor('first', 'second').actorId, 'second');
+});
+
+test('le personnage affiché ne se transforme pas en un autre si son accès est retiré', () => {
+  const updated = { ...rollEntries, second: { data: { ...rollEntries.second.data, controlDelegates: [] } } };
+  assert.equal(rollActor('first', 'second', updated).actorId, null);
+  assert.equal(rollActor('first', 'elsewhere').actorId, null);
+  assert.equal(rollActor('enemy', '', updated).actorId, 'first');
+});
+
+test('les jets sans pion et les jets MJ restent distincts et accessibles', () => {
+  assert.equal(rollActor('enemy', VTT_ROLL_WITHOUT_TOKEN).actorId, VTT_ROLL_WITHOUT_TOKEN);
+  assert.equal(rollActor(null, null, {}).actorId, VTT_ROLL_WITHOUT_TOKEN);
+  const asGm = (selected, explicitId) => resolveVttRollActor(selected, rollEntries, 'page-a', () => true, { isAdmin: true, explicitId });
+  assert.equal(asGm(null).actorId, VTT_ROLL_WITHOUT_TOKEN);
+  assert.equal(asGm('enemy').actorId, 'enemy');
+  assert.equal(asGm('first', 'enemy').actorId, 'enemy');
+  assert.equal(asGm('first', 'elsewhere').actorId, null);
 });

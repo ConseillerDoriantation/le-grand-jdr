@@ -10,8 +10,7 @@
 import { db, doc, collection, query, where, limit, onSnapshot, runTransaction } from '../config/firebase.js';
 import { getCurrentAdventureId } from './firestore.js';
 
-function _path(col) {
-  const adventureId = getCurrentAdventureId();
+function _path(col, adventureId = getCurrentAdventureId()) {
   if (!adventureId) throw new Error(`Aucune aventure active (${col})`);
   return `adventures/${adventureId}/${col}`;
 }
@@ -23,20 +22,22 @@ export function newDocId(col) {
 }
 
 // Lit `reads` ({ col, id }) puis passe leurs valeurs (null si absent) à `plan`,
-// qui renvoie { writes: [{ col, id, data, op: 'update' | 'set' }], result }.
+// qui renvoie { writes: [{ col, id, data, op: 'update' | 'set' | 'merge' }], result }.
 // Tout est commité ou rien. Si un document lu change avant le commit (deux
 // acheteurs du même objet), Firestore rejoue `plan` sur les valeurs fraîches.
 // Une erreur levée par `plan` annule tout et remonte telle quelle.
 // Quota : une lecture par document lu (et par essai), une écriture par write.
 export async function runDocsTransaction(reads = [], plan) {
-  const refs = reads.map(({ col, id }) => doc(db, _path(col), id));
+  const adventureId = getCurrentAdventureId();
+  const refs = reads.map(({ col, id }) => doc(db, _path(col, adventureId), id));
   return runTransaction(db, async transaction => {
     const snaps = await Promise.all(refs.map(ref => transaction.get(ref)));
     const current = snaps.map(snap => (snap.exists() ? { id: snap.id, ...snap.data() } : null));
     const { writes = [], result } = (await plan(current)) || {};
     writes.forEach(({ col, id, data, op = 'update' }) => {
-      const ref = doc(db, _path(col), id);
+      const ref = doc(db, _path(col, adventureId), id);
       if (op === 'set') transaction.set(ref, data);
+      else if (op === 'merge') transaction.set(ref, data, { merge: true });
       else transaction.update(ref, data);
     });
     return result;
@@ -45,7 +46,9 @@ export async function runDocsTransaction(reads = [], plan) {
 
 // Listener borné sur les documents qui vérifient PLUSIEURS égalités. Sans tri
 // ni inégalité, Firestore fusionne les index mono-champ : aucun index composite
-// à créer. `onUnavailable` est appelé une seule fois si la requête est refusée.
+// à créer. max:null est réservé aux collections déjà bornées par leur modèle
+// (cotisations : une fiche cumulée par joueur/personnage/salle).
+// `onUnavailable` est appelé une seule fois si la requête est refusée.
 export function subscribeWhereEquals(col, equals = {}, { max = 100 } = {}, onData, { onUnavailable } = {}) {
   const adventureId = getCurrentAdventureId();
   const filters = Object.entries(equals || {});
@@ -59,7 +62,7 @@ export function subscribeWhereEquals(col, equals = {}, { max = 100 } = {}, onDat
     query(
       collection(db, `adventures/${adventureId}/${col}`),
       ...filters.map(([field, value]) => where(field, '==', value)),
-      limit(safeMax),
+      ...(max === null ? [] : [limit(safeMax)]),
     ),
     snap => {
       if (active) onData(snap.docs.map(d => ({ id: d.id, ...d.data() })));
