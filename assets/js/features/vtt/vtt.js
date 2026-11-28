@@ -47,6 +47,7 @@ import { loadSpellMatrices, getInvokedArm, getProtectionCAOverride, getProtectio
 import { CONDITION_DEFAULT_LIBRARY, CONDITION_DEFAULT_IDS, loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
 import { showNotif } from '../../shared/notifications.js';
 import { toggleTheme } from '../../shared/theme.js';
+import { toggleChatDrawer, syncChatTab } from '../chat.js';
 import { accAttackDelta, accCastDelta, applyStatsDelta, bumpBiggestHit, bumpBiggestTaken, bumpDamageTaken, setActiveStatsSession } from '../../shared/stats.js';
 import { appliedDamageAmount } from '../../shared/stats-analysis.js';
 import { classifySpellStatKinds, shouldTrackSpellStats } from '../../shared/spell-stats-policy.js';
@@ -17498,8 +17499,12 @@ function _buildHtml() {
 
     <!-- ── Onglets de bord : toujours accessibles, sans recouvrir la carte ── -->
     <nav class="vtt-slide-edge" id="vtt-slide-edge" aria-label="Panneaux de la table">
-      <button class="vtt-slide-edge-btn" data-edge-mode="chat" data-vtt-fn="_vttSlide" data-vtt-args="chat" aria-pressed="false" title="Chat &amp; jets">
-        <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><small>Chat</small><b id="vtt-edge-chat-count" class="vtt-edge-badge" hidden>0</b>
+      <button class="vtt-slide-edge-btn" data-edge-mode="chat" data-vtt-fn="_vttSlide" data-vtt-args="chat" aria-pressed="false" title="Table : chat et jets de dés de la partie" aria-label="Chat et jets de la table">
+        <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/></svg><small>Table</small><b id="vtt-edge-chat-count" class="vtt-edge-badge" hidden>0</b>
+      </button>
+      <!-- Messagerie globale (aventure, groupes, MP) : remplace ici la languette flottante de chat.js. -->
+      <button class="vtt-slide-edge-btn" data-edge-mode="messages" data-vtt-fn="_vttToggleMessages" aria-pressed="false" title="Messagerie : aventure, groupes et messages privés" aria-label="Messagerie">
+        <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><small>Messages</small><b id="vtt-edge-msg-count" class="vtt-edge-badge" hidden>0</b>
       </button>
     </nav>
 
@@ -17787,6 +17792,7 @@ async function _vttMountTable(content) {
   _slideOpen = false;
   _slideInitialChatPending = true;
   if (_slidePinned) _vttSlide('chat');
+  syncChatTab();   // badge « Messages » de la table dès le montage
   _vttApplySlidePin();
   _vttApplyDistribution();
   _renderPageTabs();
@@ -17877,6 +17883,7 @@ export const VTT_ACTIONS = {
   },
   _vttToggleOrderPanel,
   _vttSlide,
+  _vttToggleMessages: () => toggleChatDrawer(),
   _vttSlideClose,
   _vttSlidePin,
   _vttDistributionToggle,
