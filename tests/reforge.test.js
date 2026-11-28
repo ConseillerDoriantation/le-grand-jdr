@@ -140,6 +140,8 @@ test('admin 2b : section reforge éditable (activation, salles, niveaux, or)', (
   // Les sélecteurs de salle écrivent une chaîne, pas un nombre.
   assert.match(upg, /_upgStr: \(el\) => _upgSetField\(el\.dataset\.field, el\.value\)/);
   assert.match(upg, /data-change="_upgStr"/);
-  // Catalogue de salles chargé pour peupler les sélecteurs.
-  assert.match(upg, /getDocData\('bastion', 'main'\)/);
+  // Les sélecteurs viennent du catalogue du Bastion actif, pas d'un doc partagé.
+  const admin = readFileSync(new URL('../assets/js/shared/artisan-settings.js', import.meta.url), 'utf8');
+  assert.match(admin, /waitForBastionScope\(\)\.then\(snapshot => snapshot\.bastion\)/);
+  assert.doesNotMatch(admin, /getDocData\('bastion', 'main'\)/);
 });

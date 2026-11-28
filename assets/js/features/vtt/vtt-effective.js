@@ -11,8 +11,7 @@ import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
 import { _norm } from '../../shared/html.js';
 import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBonus, computeEquipDerivedBonus } from '../../shared/char-stats.js';
-import { getMainWeapon, getArmorSetData } from '../../shared/equipment-utils.js';
-import { getEquipmentSlots, getPrimaryWeaponSlotId } from '../../shared/equipment-slots.js';
+import { getMainWeapon, getArmorSetData, getEquippedWeaponEntries, getBestEquippedWeaponRange as _vttBestWeaponRange } from '../../shared/equipment-utils.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { conditionDamageBonusApplies, conditionDamageFormula } from './vtt-condition-rules.js';
 import { _numOr, _activeConditionsOf, _npcStatMod, _npcCombat } from './vtt.js'; // circ. (runtime)
@@ -119,20 +118,10 @@ export function _rangeVal(value, fallback = 1) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-export function _vttEquippedWeapons(c) {
-  const equip = c?.equipement || {};
-  const entries = getEquipmentSlots().filter(slot => slot.kind === 'weapon').map(slot => slot.id)
-    .map(slot => ({ slot, item: equip[slot] || null }))
-    .filter(entry => entry.item?.nom);
-  return entries.length ? entries : [{ slot: getPrimaryWeaponSlotId(), item: getMainWeapon(c) }];
-}
-
-export function _vttBestWeaponRange(c) {
-  return Math.max(1, ..._vttEquippedWeapons(c).map(entry => _rangeVal(entry.item?.portee, 1)));
-}
+export { _vttBestWeaponRange };
 
 export function _vttPrimaryWeapon(c) {
-  return _vttEquippedWeapons(c)
+  return getEquippedWeaponEntries(c)
     .sort((a, b) => _rangeVal(b.item?.portee, 1) - _rangeVal(a.item?.portee, 1))[0]?.item
     || getMainWeapon(c);
 }

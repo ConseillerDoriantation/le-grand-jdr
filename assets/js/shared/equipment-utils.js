@@ -48,6 +48,22 @@ export function getMainWeapon(c) {
   return { ...DEFAULT_UNARMED };
 }
 
+export function getEquippedWeaponEntries(c) {
+  const equip = c?.equipement || {};
+  const entries = getEquipmentSlotsByKind('weapon')
+    .map(({ id }) => ({ slot: id, item: equip[id] || null }))
+    .filter(({ item }) => item?.nom);
+  return entries.length ? entries : [{ slot: getPrimaryWeaponSlotId(), item: getMainWeapon(c) }];
+}
+
+/** Portée de base de la fiche, hors états et overrides du token VTT. */
+export function getBestEquippedWeaponRange(c) {
+  return getEquippedWeaponEntries(c).reduce((max, { item }) => {
+    const range = parseInt(item.portee);
+    return Number.isFinite(range) ? Math.max(max, range) : max;
+  }, 1);
+}
+
 // -- Traits d'items -------------------------------------------------------------
 
 export function getBaseTraits(item = {}) {

@@ -88,11 +88,41 @@ test('armure/accessoire : forgeable quel que soit le nom du slot (config par dé
   // Accessoire à slot perso (hors Anneau) : moteur AMULETTE (stats distinctes),
   // plafond caps.amulet ; quota de traits repli sur « Objet magique ».
   const harmon = { slotBijou: 'Objet harmonisé', rarete: 5, traits: [] };
-  // min(caps.amulet=3, rarityCap stats@5=4) = 3.
-  assert.equal(statCapAt(harmon, 5, settings), 3, 'accessoire générique : moteur amulette');
+  // Nombre de stats distinctes = rareté (rarityCaps.amulet ; ici table par défaut
+  // 1★→1 … 5★→5, aucune table custom dans `settings`) → 5★ = 5 stats.
+  assert.equal(statCapAt(harmon, 5, settings), 5, 'accessoire générique : moteur amulette (stats = rareté)');
   assert.equal(possibleActions({ traitFragments: {} }, harmon, { upgrade: settings, gold: 9999 }).stat, true, 'peut recevoir des stats distinctes');
   // min(traitsPerItem['Objet magique']=1, rarityCap traits@5=4) = 1.
   assert.equal(traitCapAt(harmon, 5, settings), 1, 'repli quota « Objet magique »');
+});
+
+test('amulette : nb de stats = rareté, réglable par aventure (rarityCaps.amulet)', () => {
+  const amulet = r => ({ slotBijou: 'Amulette', rarete: r, traits: [] });
+  // Table par défaut (settings n'en définit aucune) : 1★→1 … 5★→5.
+  assert.equal(statCapAt(amulet(1), 1, settings), 1);
+  assert.equal(statCapAt(amulet(3), 3, settings), 3);
+  assert.equal(statCapAt(amulet(5), 5, settings), 5);
+  // Table custom par aventure : le MJ peut resserrer l'échelle.
+  const tight = { ...settings, rarityCaps: { ...settings.rarityCaps, amulet: { stats: { 1: 0, 2: 1, 3: 2, 4: 2, 5: 3 } } } };
+  assert.equal(statCapAt(amulet(1), 1, tight), 0);
+  assert.equal(statCapAt(amulet(5), 5, tight), 3);
+});
+
+test('armure non améliorable pour l aventure (armorUpgradable: false) → aucun levier', () => {
+  const armor = r => ({ template: 'armure', slotArmure: 'Torse', rarete: r, traits: ['Solide'] });
+  const off = { ...settings, armorUpgradable: false };
+  // Plus aucun budget : stats et traits à 0.
+  assert.equal(statCapAt(armor(5), 5, off), 0);
+  assert.equal(traitCapAt(armor(5), 5, off), 0);
+  // Aucune action d'amélioration ; le démantèlement reste permis.
+  const acts = possibleActions({ traitFragments: {} }, armor(5), { upgrade: off, gold: 9999, reforgeEval: { ok: true } });
+  assert.equal(acts.addTrait, false);
+  assert.equal(acts.replaceTrait, false);
+  assert.equal(acts.stat, false);
+  assert.equal(acts.reforge, false);
+  assert.equal(acts.dismantle, true, 'démantèlement toujours possible');
+  // Une amulette dans la même aventure reste améliorable (flag ciblé armure).
+  assert.equal(statCapAt({ slotBijou: 'Amulette', rarete: 3 }, 3, off), 3);
 });
 
 test('actions possibles respectent fragments, or, mode MJ et gain de reforge', () => {

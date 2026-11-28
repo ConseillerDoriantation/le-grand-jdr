@@ -419,9 +419,6 @@ const _LAZY_SESSION_COLLECTIONS = new Set([
   'story',
   'achievements',
   'collection',
-  // Cotisations Bastion : collection bornée (1 doc joueur/personnage/salle),
-  // partagée par la page, le dashboard et le badge de navigation.
-  'bastionInvestments',
   // Bestiaire principal : lu par la page Bestiaire, la palette Ctrl+K et le VTT.
   // Lazy-session → 0 lecture en repeat-visit (au prix de la RAM, cf. note ci-dessus).
   'bestiary',
@@ -433,7 +430,6 @@ const _LAZY_SESSION_COLLECTIONS = new Set([
 ]);
 const _SESSION_DOCS = [];
 const _LAZY_SESSION_DOCS = new Set([
-  'bastion/main',           // dashboard + page Bastion
   'agenda_session/next',    // dashboard + agenda
   'world/main',             // page Monde, parfois volumineux
   'achievements_meta/order',// page Hauts-faits
@@ -534,7 +530,7 @@ export function subscribeRecentCollection(col, callback, { field = 'ts', max = 8
   );
 }
 
-export function subscribeDoc(col, id, callback, { silent = false } = {}) {
+export function subscribeDoc(col, id, callback, { silent = false, serverConfirmed = false } = {}) {
   const path = _colPath(col);
   const liveKey = `${path}:${id}`;
   let live = _liveDocs.get(liveKey);
@@ -550,7 +546,9 @@ export function subscribeDoc(col, id, callback, { silent = false } = {}) {
   }
   return onSnapshot(
     doc(db, path, id),
+    { includeMetadataChanges: serverConfirmed },
     snap => {
+      if (serverConfirmed && snap.metadata.fromCache && navigator.onLine) return;
       const data = snap.exists() ? { id: snap.id, ...snap.data() } : null;
       if (data) _cacheSet(`${path}:${id}`, data);
       callback(data);
@@ -667,7 +665,7 @@ export const CAMPAIGN_EXPORT_COLLECTIONS = [
   'collection', 'collectionSettings', 'collection_secret',
   'achievements', 'achievements_meta', 'achievements_secret',
   'recettes', 'recipes', 'combat_styles', 'order',
-  'bastion', 'players', 'agenda_session', 'availabilities', 'statsRollups',
+  'bastion', 'bastionDirectory', 'bastionInvestments', 'bastionScopedInvestments', 'players', 'agenda_session', 'availabilities', 'statsRollups',
   'vtt', 'vttPages', 'vttAnnotations', 'vttTokens', 'vttSons', 'vttPlaylists',
 ];
 

@@ -13,7 +13,7 @@ import { registerActions } from '../core/actions.js';
 import { showNotif } from './notifications.js';
 import { _esc } from './html.js';
 import { getRarities, loadRarities } from './rarity.js';
-import { DEFAULT_RARITY_CAPS, DEFAULT_RING_CAPS, DEFAULT_ARMOR_CAPS, rarityCapFromTable } from './rarity-caps.js';
+import { DEFAULT_RARITY_CAPS, DEFAULT_RING_CAPS, DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS, rarityCapFromTable } from './rarity-caps.js';
 import { DEFAULT_REFORGE, mergeReforge } from './reforge.js';
 import { upgradeResaleBonus } from './upgrade-value.js';
 
@@ -50,7 +50,7 @@ export const DEFAULT_UPGRADE_SETTINGS = {
     '1H': { 1: 150, 2: 300 },                    // 1ᵉʳ, 2ᵉ point de stat
     '2H': { 1: 250, 2: 500, 3: 800, 4: 1200 },   // 1ᵉʳ, 2ᵉ, 3ᵉ, 4ᵉ point
   },
-  amulet: { 1: 200, 2: 400, 3: 800 },            // 1ʳᵉ, 2ᵉ, 3ᵉ stat distincte
+  amulet: { 1: 200, 2: 400, 3: 800, 4: 1200, 5: 1600 }, // coût par stat distincte (jusqu'à 5★ → 5 stats)
   ring:   { 1: 250, 2: 450, 3: 700, 4: 1000, 5: 1400 }, // coût par point de profondeur (sur ses stats natives)
   armor:  { 1: 150, 2: 300, 3: 500, 4: 700, 5: 900 }, // coût par point de stat d'armure
   caps: {
@@ -77,7 +77,10 @@ export const DEFAULT_UPGRADE_SETTINGS = {
   // DUR : le plafond effectif d'un objet = min(plafond catégorie ci-dessus,
   // plafond rareté ici). Une 1★ ne peut donc jamais égaler une 5★ — on ne fait
   // que remplir le budget de sa rareté, défini par le MJ. 0/rareté non définie = commun (1).
-  rarityCaps: { ...DEFAULT_RARITY_CAPS, ring: DEFAULT_RING_CAPS, armor: DEFAULT_ARMOR_CAPS }, // tables pures dans rarity-caps.js
+  rarityCaps: { ...DEFAULT_RARITY_CAPS, ring: DEFAULT_RING_CAPS, armor: DEFAULT_ARMOR_CAPS, amulet: DEFAULT_AMULET_CAPS }, // tables pures dans rarity-caps.js
+  // Amélioration des armures : activable/désactivable par aventure. false = aucune
+  // amélioration possible sur les armures (stats, traits, reforge) pour cette aventure.
+  armorUpgradable: true,
   // Reforge (monter la rareté) — gatée Bastion. Logique pure dans reforge.js.
   // Améliorer stats/traits reste libre ; seule la reforge dépend d'une salle.
   reforge: DEFAULT_REFORGE,
@@ -122,7 +125,11 @@ function _mergeDefaults(stored = {}) {
         traits: { ...d.rarityCaps.armor.traits, ...(stored.rarityCaps?.armor?.traits || {}) },
         stats:  { ...d.rarityCaps.armor.stats,  ...(stored.rarityCaps?.armor?.stats  || {}) },
       },
+      amulet: {
+        stats:  { ...d.rarityCaps.amulet.stats, ...(stored.rarityCaps?.amulet?.stats || {}) },
+      },
     },
+    armorUpgradable: stored.armorUpgradable ?? d.armorUpgradable,
     reforge: mergeReforge(stored.reforge),
     refundUpgradeRatio: stored.refundUpgradeRatio ?? d.refundUpgradeRatio,
     pricing: {
@@ -205,8 +212,7 @@ export function hasUpgrades(item = {}) {
 // ══════════════════════════════════════════════
 
 export async function openUpgradeSettingsAdmin() {
-  // Le chargement du catalogue a migré dans artisan-settings.js :
-  // getDocData('bastion', 'main') reste session-live et n'ajoute pas de listener.
+  // Le catalogue du Bastion actif est partagé avec artisan-settings.js.
   const { openArtisanSettings } = await import('./artisan-settings.js');
   return openArtisanSettings('ameliorer');
 }
@@ -267,6 +273,15 @@ function _renderUpgradeSettingsModal() {
       <input type="number" class="sh-admin-row-input small" value="${s.rarityCaps?.armor?.stats?.[r.value] ?? 0}" min="0" step="1"
         data-input="_upgField" data-field="rarityCaps.armor.stats.${r.value}">
       <span class="sh-admin-row-unit">pts stat</span>
+    </div>`;
+
+  // Row "plafond amulette par rareté" : nombre de stats distinctes (pas de traits ici).
+  const amuletRarityRow = (r) => `
+    <div class="sh-admin-row-line">
+      <span class="sh-admin-row-lbl">${'★'.repeat(r.value)} ${_esc(r.name)}</span>
+      <input type="number" class="sh-admin-row-input small" value="${s.rarityCaps?.amulet?.stats?.[r.value] ?? 0}" min="0" step="1"
+        data-input="_upgField" data-field="rarityCaps.amulet.stats.${r.value}">
+      <span class="sh-admin-row-unit">stats</span>
     </div>`;
 
   // Reforge : discipline → salle du Bastion (sélecteur).
@@ -346,10 +361,12 @@ function _renderUpgradeSettingsModal() {
       <!-- ── Amulettes ─────────────────────────────────────── -->
       <div class="sh-admin-section">
         <div class="sh-admin-section-title">📿 Amulettes</div>
-        <p class="sh-admin-section-hint">3 stats distinctes max, +1 chacune.</p>
+        <p class="sh-admin-section-hint">Nombre de stats distinctes = la <b style="color:var(--text)">rareté</b> (1★ → 1 stat … 5★ → 5 stats), réglable dans « Plafonds par rareté » ci-dessous. Coût par stat distincte :</p>
         ${tierRow('1ʳᵉ stat', s.amulet[1], 'amulet.1')}
         ${tierRow('2ᵉ stat',  s.amulet[2], 'amulet.2')}
         ${tierRow('3ᵉ stat',  s.amulet[3], 'amulet.3')}
+        ${tierRow('4ᵉ stat',  s.amulet[4], 'amulet.4')}
+        ${tierRow('5ᵉ stat',  s.amulet[5], 'amulet.5')}
       </div>
 
       <!-- ── Anneaux ───────────────────────────────────────── -->
@@ -366,6 +383,11 @@ function _renderUpgradeSettingsModal() {
       <!-- ── Armures ───────────────────────────────────────── -->
       <div class="sh-admin-section">
         <div class="sh-admin-section-title">🛡️ Armures</div>
+        <label class="sh-admin-row-checkbox" style="padding:6px 0;margin-bottom:6px">
+          <input type="checkbox" ${s.armorUpgradable !== false ? 'checked' : ''}
+            data-change="_upgCheck" data-field="armorUpgradable">
+          <span>Armures <b>améliorables</b> <small style="color:var(--text-dim)">(décoché = aucune amélioration des armures dans cette aventure : stats, traits, reforge)</small></span>
+        </label>
         <p class="sh-admin-section-hint">Toutes les pièces d'armure suivent une seule table (aucun slot en dur). Coût par point de stat ; le nombre de points et de traits est plafonné par la rareté (ci-dessous).</p>
         ${tierRow('1ᵉʳ point', s.armor[1], 'armor.1')}
         ${tierRow('2ᵉ point',  s.armor[2], 'armor.2')}
@@ -379,7 +401,6 @@ function _renderUpgradeSettingsModal() {
         <div class="sh-admin-section-title">📏 Plafonds</div>
         ${capRow('Points stats max — Arme 1M', s.caps.weapon1H, 'caps.weapon1H')}
         ${capRow('Points stats max — Arme 2M', s.caps.weapon2H, 'caps.weapon2H')}
-        ${capRow('Stats max — Amulette',       s.caps.amulet,   'caps.amulet')}
         ${capRow('Max sur une même stat — Armure', s.caps.armorStatMax, 'caps.armorStatMax')}
         ${capRow('Max sur une même stat — Anneau', s.caps.ringStatMax, 'caps.ringStatMax')}
 
@@ -406,6 +427,10 @@ function _renderUpgradeSettingsModal() {
         <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border-md)">
           <p class="sh-admin-section-hint" style="margin-bottom:6px">🛡️ Armure — plafonds propres (une seule table, toutes pièces confondues) :</p>
           ${rarities.map(armorRarityRow).join('')}
+        </div>
+        <div style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border-md)">
+          <p class="sh-admin-section-hint" style="margin-bottom:6px">📿 Amulette — nombre de stats distinctes améliorables par rareté :</p>
+          ${rarities.map(amuletRarityRow).join('')}
         </div>` : ''}
       </div>
 

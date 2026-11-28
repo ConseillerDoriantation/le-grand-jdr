@@ -8,9 +8,9 @@ const readRules = () => readFile(new URL('../docs/firestore-rules.md', import.me
 test('le transfert d or du Bastion modifie le trésor et le personnage dans une transaction unique', async () => {
   const source = await readBastion();
   const transfer = source.match(/async function _bastionDoTransfer[\s\S]*?\n\}/)?.[0] || '';
-  assert.match(source, /import \{ runDocsTransaction \} from '\.\.\/data\/firestore-transactions\.js'/);
+  assert.match(source, /import \{[^}]*\brunDocsTransaction\b[^}]*\} from '\.\.\/data\/firestore-transactions\.js'/);
   assert.match(transfer, /runDocsTransaction\(\[/);
-  assert.match(transfer, /\{ col: 'bastion', id: 'main' \}/);
+  assert.match(transfer, /\{ col: 'bastion', id: bastionId \}/);
   assert.match(transfer, /\{ col: 'characters', id: char\.id \}/);
   assert.match(transfer, /data: \{ or: nextBastionGold, historique, lastGoldTransfer: transfer \}/);
   assert.match(transfer, /data: \{ compte: nextCompte, bastionGoldTransfer: transfer \}/);
@@ -27,8 +27,8 @@ test('les doubles validations sont bloquées pendant le transfert', async () => 
 
 test('les règles n autorisent un transfert joueur que si les deux documents concordent', async () => {
   const rules = await readRules();
-  assert.match(rules, /function bastionGoldTransferAllowed\(adventureId, before, after\)/);
+  assert.match(rules, /function bastionGoldTransferAllowed\(adventureId, bastionId, before, after\)/);
   assert.match(rules, /getAfter\(charPath\)\.data\.get\('bastionGoldTransfer'/);
   assert.match(rules, /affectedKeys\(\)\.hasOnly\(\['or', 'historique', 'lastGoldTransfer'\]\)/);
-  assert.match(rules, /allow update:[\s\S]*bastionGoldTransferAllowed\(adventureId, resource\.data, request\.resource\.data\)/);
+  assert.match(rules, /allow update:[\s\S]*canUseBastion\(adventureId, id\) && bastionGoldTransferAllowed\(adventureId, id, resource\.data, request\.resource\.data\)/);
 });

@@ -74,3 +74,10 @@ test('une réduction de ressource affiche le coût de base, le coût final et so
   assert.match(spellFacts, /réduction −\$\{cost\.costReduction\} \(base \$\{cost\.pmBase\}\)/);
   assert.match(css, /\.cs-grim-cost\.is-reduced em/);
 });
+
+test('les exigences de lancement restent visibles même si la ligne d’effets est tronquée', () => {
+  const row = fnBody('_renderSpellRow');
+  assert.match(row, /spellCastFacts\(s, c\)/);
+  assert.match(row, /cs-grim-cast-facts[\s\S]*cs-grim-line/);
+  assert.match(css, /\.cs-grim-cast-facts\s*\{[^}]*flex-wrap:wrap/);
+});

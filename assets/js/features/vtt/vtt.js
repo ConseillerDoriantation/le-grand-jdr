@@ -41,6 +41,7 @@ import { combatStyleAttackModifiers, defaultCombatStyles, detectCombatStyle, nea
 import { playSigil, playImpact, playProjectile, playSlash, playTechniqueArea } from './vtt-rune-sigil.js';
 import { DAMAGE_INTERACTIONS, applyDamageTypeInteraction, previewDamageInteraction } from '../../shared/damage-profile.js';
 import { runeBadges, spellTypeBadges } from '../../shared/spell-action-card.js';
+import { getSpellCastConsumable, resolveSpellCastRange, spellTargetsCaster } from '../../shared/spell-cast-requirements.js';
 import { calcSpellDuration, calcSpellTargets, isLightSpell, lightSpellRadius, getAfflictionMode, getAfflictionEtatId, spellConditionId, affordableSpellConditionId, enchantStatesWithinRunes, getProtectionRestoreMode, protectionHasMode, withElementWeaknesses, protectionRunesFor, resolveSpellModifierStat, usesArmorSetBonuses, usesHealingMastery, usesSpellMastery } from '../../shared/spell-runes.js';
 import { calculateSummonStats, getPreparedInvocationActions, INVOCATION_ABILITIES, invocationStatModifier, invocationStatShort, invocationsAllowedForSpell, normalizeInvocationSelection, normalizeInvocationStats, toggleInvocationChoice } from '../../shared/invocation-stats.js';
 import { loadSpellMatrices, getInvokedArm, getProtectionCAOverride, getProtectionReductionStep } from '../../shared/spell-matrices.js';
@@ -191,7 +192,7 @@ import {
 } from './vtt-loot.js';
 import {
   _vttToggleDice, _vttDiceAddDie, _vttDiceRemoveDie, _vttDiceClear, _vttDiceBonusStep,
-  _vttDiceBonusSet, _vttDiceMode, _vttDiceRoll, _closeDicePanel,
+  _vttDiceBonusSet, _vttDiceChooseActor, _vttDiceMode, _vttDiceRoll, _closeDicePanel,
   _vttDiceUseHistory, setJetsBuilder,
   _vttDiceCmdInput, _vttDiceSelectSkill, _vttDiceRerollHistory, _vttDiceRollTyped,
   _vttDiceSimSet, _vttDiceSimToggle,
@@ -5928,10 +5929,7 @@ function _buildSpellOption(s, ctx) {
     id, sortIdx, spellId, portee,
     pmCost, basePm, pmRaw, pmSetDelta,
     costRes: s.costResource || 'pm',   // ressource dépensée : 'pm' | 'pv' | 'or' | 'none'
-    consumable: (s.consumable && s.consumable.nom)
-      ? { itemId: s.consumable.itemId || '', nom: s.consumable.nom,
-          qty: Math.max(1, parseInt(s.consumable.qty) || 1), required: s.consumable.required !== false }
-      : null,   // objet de l'inventaire retiré au lancement
+    consumable: getSpellCastConsumable(s), // objet de l'inventaire retiré au lancement
     nbCibles, zoneW, zoneH, zoneShape, mods, actionType,
     sortDuree: _sortDureeVtt(s),
     classicDuration: s.designMode === 'classic' ? _sortDureeVtt(s) : null,
@@ -5939,7 +5937,7 @@ function _buildSpellOption(s, ctx) {
     cooldownKey: spellId || id || null,
     friendlyOnly: s.designMode === 'classic' && s.classicTarget === 'ally',
     hostileOnly: s.designMode === 'classic' && s.classicTarget === 'enemy',
-    targetSelf: !!s.targetSelf || (s.designMode === 'classic' && s.classicTarget === 'self'),
+    targetSelf: spellTargetsCaster(s),
     actionDescription: s.designMode === 'classic' ? (s.effet || '') : '',
     mjAlwaysMax: !!s.mjAlwaysMax, autoHit: !!s.mjAutoHit,
     weaponTechniques: abilityWeaponTechniques,
@@ -6748,9 +6746,7 @@ function _buildAttackOptions(t) {
         || (typeof s?.mjValidated === 'boolean' ? (s.mjValidated ? 'ok' : 'pending') : 'ok');
       if (!s.actif && validation !== 'ok') return;
       // Portée du sort : préserve EXPLICITEMENT 0 (sur soi uniquement).
-      const baseRange = (s.portee != null && Number.isFinite(parseInt(s.portee)))
-        ? parseInt(s.portee)
-        : (ld.displayRange || 1);
+      const baseRange = resolveSpellCastRange(s, ld.displayRange || 1);
       // Coût PM : pmOverride MJ > calc auto, puis delta set léger (clampé à 0 min),
       // puis vérification si cible gratuite (multi-cibles ou sort suspendu).
       const pmRaw     = (Number.isFinite(s.pmOverride) && s.pmOverride >= 0)
@@ -8686,7 +8682,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
         <span class="vtt-atk-aico">${opt.icon}</span>
         <span class="vtt-atk-ctxmain">
           <span class="vtt-atk-ctxname"><b title="${_esc(opt.label)}">${_esc(opt.label)}</b><span class="vtt-atk-tag">${_typeTag}</span><span id="atk-elem-badge">${_atkElemBadgeHtml(opt)}</span></span>
-          <span class="vtt-atk-route">${_srcName}<i>→</i><span class="vtt-atk-tgt ${targetTone}">${_tgtName}</span><i>·</i>${_distTxt}</span>
+          <span class="vtt-atk-route"><span class="vtt-atk-route-source"><small>Lanceur</small> <b>${_srcName}</b></span><i>→</i><span class="vtt-atk-tgt ${targetTone}">${_tgtName}</span><i>·</i>${_distTxt}</span>
         </span>
         <span class="vtt-atk-ctxres">${_costChip}${_consChip}${_extraChip}<span class="vtt-atk-chip ok">à portée</span></span>
       </header>
@@ -18032,6 +18028,7 @@ export const VTT_ACTIONS = {
   _vttDiceAddDie,
   _vttDiceBonusSet,
   _vttDiceBonusStep,
+  _vttDiceChooseActor,
   _vttDiceClear,
   _vttDiceCmdInput,
   _vttDiceMode,

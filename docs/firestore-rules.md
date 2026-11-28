@@ -304,10 +304,22 @@ function canControlAdventureCharacter(adventureId, charId) {
               .get("controlDelegates", []).hasAny([request.auth.uid])
           ));
 }
+function canUseBastion(adventureId, bastionId) {
+  let directory = /databases/$(database)/documents/adventures/$(adventureId)/bastionDirectory/main;
+  return isAdvAdmin(adventureId) || (inAdventure(adventureId) && (
+    (!exists(directory) && bastionId == 'main') ||
+    (exists(directory) && bastionMemberAccess(get(directory).data, bastionId))
+  ));
+}
+function bastionMemberAccess(directory, bastionId) {
+  let access = directory.get('access', {}).get(bastionId, {});
+  return access.get('open', false) == true || request.auth.uid in access.get('members', []);
+}
+
 // Transfert d'or Bastion ↔ personnage : les deux soldes doivent être écrits
 // dans la même transaction. Le marqueur identique sur les deux documents lie
 // les écritures et interdit qu'un crédit personnage survive sans débit du trésor.
-function bastionGoldTransferAllowed(adventureId, before, after) {
+function bastionGoldTransferAllowed(adventureId, bastionId, before, after) {
   let transfer = after.get('lastGoldTransfer', {});
   let charId = transfer.get('charId', '');
   let charPath = /databases/$(database)/documents/adventures/$(adventureId)/characters/$(charId);
@@ -325,6 +337,7 @@ function bastionGoldTransferAllowed(adventureId, before, after) {
     transfer.get('id', '') != '' &&
     transfer.get('id', '') != before.get('lastGoldTransfer', {}).get('id', '') &&
     transfer.get('uid', '') == request.auth.uid &&
+    transfer.get('bastionId', 'main') == bastionId &&
     transfer.get('amount', 0) is int &&
     transfer.get('amount', 0) > 0 &&
     transfer.get('amount', 0) <= 1000000 &&
@@ -344,9 +357,54 @@ function bastionGoldTransferAllowed(adventureId, before, after) {
     getAfter(charPath).data.get('compte', {}) != get(charPath).data.get('compte', {}) &&
     charTransfer.get('id', '') == transfer.id &&
     charTransfer.get('uid', '') == request.auth.uid &&
+    charTransfer.get('bastionId', 'main') == bastionId &&
     charTransfer.get('charId', '') == charId &&
     charTransfer.get('amount', 0) == transfer.amount &&
     charTransfer.get('direction', '') == transfer.direction;
+}
+
+function bastionInvestmentCreateAllowed(adventureId) {
+  let data = request.resource.data;
+  return data.get('uid', '') == request.auth.uid
+    && data.get('charId', '') != ''
+    && data.get('roomSlug', '') != ''
+    && data.get('roomSlug', '').size() <= 120
+    && data.get('amount', 0) is int
+    && data.get('amount', 0) > 0
+    && data.get('amount', 0) <= 10000000
+    && canControlAdventureCharacter(adventureId, data.charId);
+}
+function bastionInvestmentUpdateAllowed(adventureId) {
+  let data = request.resource.data;
+  return resource.data.get('uid', '') == request.auth.uid
+    && data.get('amount', 0) is int
+    && data.get('amount', 0) >= resource.data.get('amount', 0)
+    && data.get('amount', 0) <= 10000000
+    && data.diff(resource.data).affectedKeys().hasOnly(['amount', 'charName', 'updatedAt'])
+    && canControlAdventureCharacter(adventureId, data.charId);
+}
+// Une cotisation d'un Bastion secondaire doit ajouter la dépense correspondante
+// au livre de compte dans la même transaction, sans réécrire les anciennes lignes.
+function bastionInvestmentHasDebit(adventureId, charId, pledgeId, amount) {
+  let charPath = /databases/$(database)/documents/adventures/$(adventureId)/characters/$(charId);
+  let before = get(charPath).data;
+  let after = getAfter(charPath).data;
+  let beforeIncome = before.get('compte', {}).get('recettes', []);
+  let beforeSpend = before.get('compte', {}).get('depenses', []);
+  let afterIncome = after.get('compte', {}).get('recettes', []);
+  let afterSpend = after.get('compte', {}).get('depenses', []);
+  return amount > 0
+    && after.diff(before).affectedKeys().hasOnly(['compte', 'bastionPledge'])
+    && after.get('bastionPledge', '') == pledgeId
+    && afterSpend.size() == beforeSpend.size() + 1
+    && afterSpend[beforeSpend.size()].get('montant', 0) == amount
+    && beforeSpend.concat([afterSpend[beforeSpend.size()]]) == afterSpend
+    && (
+      beforeIncome == afterIncome ||
+      (beforeIncome.size() == 0 && beforeSpend.size() == 0 &&
+       afterIncome.size() == 1 && afterIncome[0].get('montant', -1) == before.get('or', 0) &&
+       amount <= before.get('or', 0))
+    );
 }
 function canControlVttToken(adventureId, tokenId) {
   let tokenPath = /databases/$(database)/documents/adventures/$(adventureId)/vttTokens/$(tokenId);
@@ -697,38 +755,43 @@ match /adventures/{adventureId} {
   match /recipes/{id}           { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   match /combat_styles/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
   match /order/{id}             { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
+  // Répertoire léger : affectations consultables par les membres mais modifiables uniquement par le MJ.
+  match /bastionDirectory/main {
+    allow read: if inAdventure(adventureId) || isAdvAdmin(adventureId);
+    allow write: if isAdvAdmin(adventureId);
+  }
   match /bastion/{id} {
-    allow read: if inAdventure(adventureId);
+    allow get: if canUseBastion(adventureId, id);
+    allow list: if isAdvAdmin(adventureId);
     allow create, delete: if isAdvAdmin(adventureId);
     allow update: if isAdvAdmin(adventureId) ||
-      (id == 'main' && bastionGoldTransferAllowed(adventureId, resource.data, request.resource.data));
+      (canUseBastion(adventureId, id) && bastionGoldTransferAllowed(adventureId, id, resource.data, request.resource.data));
   }
   // Cagnotte ciblée des salles : un document cumulé par joueur/personnage/salle.
   // Les joueurs ne peuvent qu'augmenter leur propre contribution ; sa dépense
   // effective reste pilotée par le document bastion/main réservé au MJ.
   match /bastionInvestments/{id} {
-    allow read: if inAdventure(adventureId);
-    allow create: if inAdventure(adventureId)
-      && request.resource.data.get('uid', '') == request.auth.uid
-      && request.resource.data.get('charId', '') != ''
-      && request.resource.data.get('roomSlug', '') != ''
-      && request.resource.data.get('roomSlug', '').size() <= 120
-      && request.resource.data.get('amount', 0) is int
-      && request.resource.data.get('amount', 0) > 0
-      && request.resource.data.get('amount', 0) <= 10000000
-      && exists(/databases/$(database)/documents/adventures/$(adventureId)/characters/$(request.resource.data.charId))
-      && canControlAdventureCharacter(adventureId, request.resource.data.charId);
-    allow update: if inAdventure(adventureId)
-      && resource.data.get('uid', '') == request.auth.uid
-      && request.resource.data.get('uid', '') == request.auth.uid
-      && request.resource.data.get('charId', '') == resource.data.get('charId', '')
-      && request.resource.data.get('roomSlug', '') == resource.data.get('roomSlug', '')
-      && request.resource.data.get('amount', 0) is int
-      && request.resource.data.get('amount', 0) >= resource.data.get('amount', 0)
-      && request.resource.data.get('amount', 0) <= 10000000
-      && request.resource.data.diff(resource.data).affectedKeys()
-        .hasOnly(['amount', 'charName', 'updatedAt'])
-      && canControlAdventureCharacter(adventureId, request.resource.data.charId);
+    allow read: if canUseBastion(adventureId, 'main');
+    allow create: if isAdvAdmin(adventureId) ||
+      (canUseBastion(adventureId, 'main') && bastionInvestmentCreateAllowed(adventureId));
+    allow update: if isAdvAdmin(adventureId) ||
+      (canUseBastion(adventureId, 'main') && bastionInvestmentUpdateAllowed(adventureId));
+    allow delete: if isAdvAdmin(adventureId);
+  }
+  match /bastionScopedInvestments/{id} {
+    allow list: if canUseBastion(adventureId, resource.data.bastionId);
+    // Le premier versement lit aussi la contribution qui n'existe pas encore.
+    allow get: if isAdvAdmin(adventureId) || (inAdventure(adventureId) && (
+      !exists(/databases/$(database)/documents/adventures/$(adventureId)/bastionScopedInvestments/$(id)) ||
+      canUseBastion(adventureId, resource.data.bastionId)
+    ));
+    allow create: if isAdvAdmin(adventureId) ||
+      (request.resource.data.bastionId != 'main' &&
+       canUseBastion(adventureId, request.resource.data.bastionId) && bastionInvestmentCreateAllowed(adventureId) &&
+       bastionInvestmentHasDebit(adventureId, request.resource.data.charId, id, request.resource.data.amount));
+    allow update: if isAdvAdmin(adventureId) ||
+      (canUseBastion(adventureId, resource.data.bastionId) && bastionInvestmentUpdateAllowed(adventureId) &&
+       bastionInvestmentHasDebit(adventureId, resource.data.charId, id, request.resource.data.amount - resource.data.amount));
     allow delete: if isAdvAdmin(adventureId);
   }
   // Mur social du Bastion : 1 document par publication. `main.items` est conservé

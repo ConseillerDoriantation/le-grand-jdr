@@ -14,14 +14,23 @@
 
 import { STATE } from '../core/state.js';
 import { saveDoc, subscribeCollection, subscribeDoc } from '../data/firestore.js';
+import { subscribeWhereEquals } from '../data/firestore-transactions.js';
 import { isFeatureEnabled } from './features.js';
 import { bastionWallSeenKey } from './bastion-wall.js';
 import { bastionRoomProjects } from './bastion-investments.js';
+import { accessibleBastions, BASTION_DIRECTORY, bastionInvestmentScope, selectBastion } from './bastion-access.js';
 
 let _lastActivityAt = 0;
 let _unsubActivity = null;
 let _unsubBastion = null;
 let _unsubInvestments = null;
+let _unsubDirectory = null;
+let _directoryReady = false;
+let _choices = [];
+let _bastionId = '';
+let _ready = false;
+let _session = 0;
+let _scope = 0;
 let _bastion = null;
 let _investments = [];
 
@@ -43,7 +52,78 @@ export function bastionWallHasUnread() {
 }
 
 export function bastionSignalSnapshot() {
-  return { bastion: _bastion, investments: _investments, projects: bastionRoomProjects(_bastion || {}, _investments) };
+  return { bastion: _bastion, bastionId: _bastionId, investments: _investments, choices: _choices,
+    directoryReady: _directoryReady, ready: _ready, projects: bastionRoomProjects(_bastion || {}, _investments) };
+}
+
+const choiceKey = () => `bastion:choice:${STATE.adventure?.id}:${STATE.user?.uid}`;
+
+function scopeChanged() {
+  refreshBastionWallDot();
+  document.dispatchEvent(new CustomEvent('app:bastion-scope-changed'));
+}
+
+function setBastionScope(id) {
+  if (id === _bastionId) {
+    if (!id) _ready = true;
+    scopeChanged();
+    return;
+  }
+  const scope = ++_scope;
+  _unsubBastion?.();
+  _unsubInvestments?.();
+  _unsubBastion = _unsubInvestments = null;
+  _bastionId = id;
+  _bastion = null;
+  _investments = [];
+  _ready = !id;
+  scopeChanged();
+  if (!id) return;
+  _unsubBastion = subscribeDoc('bastion', id, data => {
+    if (scope !== _scope) return;
+    _bastion = data || null;
+    _ready = true;
+    scopeChanged();
+  }, { silent: true });
+  const { col, fields } = bastionInvestmentScope(id);
+  const onInvestments = data => {
+    if (scope !== _scope) return;
+    _investments = data || [];
+    scopeChanged();
+  };
+  _unsubInvestments = fields.bastionId
+    ? subscribeWhereEquals(col, fields, { max: null }, onInvestments, { onUnavailable: () => onInvestments([]) })
+    : subscribeCollection(col, onInvestments);
+}
+
+export function updateBastionDirectory(directory) {
+  _directoryReady = true;
+  const uid = STATE.user?.uid;
+  _choices = accessibleBastions(directory, uid, STATE.isAdmin);
+  let preferred = '';
+  try { preferred = localStorage.getItem(choiceKey()) || ''; } catch { /* privé */ }
+  setBastionScope(selectBastion(_choices, uid, preferred, STATE.isAdmin));
+}
+
+export function chooseBastion(id) {
+  if (!_choices.some(choice => choice.id === id)) return false;
+  try { localStorage.setItem(choiceKey(), id); } catch { /* privé */ }
+  setBastionScope(id);
+  return true;
+}
+
+export function waitForBastionScope() {
+  if (_ready) return Promise.resolve(bastionSignalSnapshot());
+  return new Promise(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      document.removeEventListener('app:bastion-scope-changed', changed);
+      resolve(bastionSignalSnapshot());
+    };
+    const changed = () => { if (_ready) finish(); };
+    const timer = setTimeout(finish, 2500);
+    document.addEventListener('app:bastion-scope-changed', changed);
+  });
 }
 
 // Affiche/masque la pastille sur les entrées de navigation « Bastion ».
@@ -66,27 +146,31 @@ export function refreshBastionWallDot() {
 // changement de page. Bastion désactivé → aucun abonnement (pastille masquée,
 // pas de lecture refusée facturée).
 export function initBastionWallSignal() {
+  const session = ++_session;
+  ++_scope;
   _unsubActivity?.();
   _unsubBastion?.();
   _unsubInvestments?.();
+  _unsubDirectory?.();
   _unsubActivity = null;
   _unsubBastion = null;
   _unsubInvestments = null;
+  _unsubDirectory = null;
   _lastActivityAt = 0;
   _bastion = null;
   _investments = [];
-  refreshBastionWallDot();
+  _directoryReady = false;
+  _choices = [];
+  _bastionId = '';
+  _ready = !isFeatureEnabled('bastion');
+  scopeChanged();
   if (!isFeatureEnabled('bastion')) return;
   _unsubActivity = subscribeDoc('bastionWall', 'meta', (data) => {
+    if (session !== _session) return;
     _lastActivityAt = Number(data?.lastActivityAt) || 0;
     refreshBastionWallDot();
   }, { silent: true });
-  _unsubBastion = subscribeDoc('bastion', 'main', data => {
-    _bastion = data || null;
-    refreshBastionWallDot();
-  }, { silent: true });
-  _unsubInvestments = subscribeCollection('bastionInvestments', data => {
-    _investments = data || [];
-    refreshBastionWallDot();
-  });
+  _unsubDirectory = subscribeDoc(BASTION_DIRECTORY.col, BASTION_DIRECTORY.id, directory => {
+    if (session === _session) updateBastionDirectory(directory);
+  }, { silent: true, serverConfirmed: true });
 }

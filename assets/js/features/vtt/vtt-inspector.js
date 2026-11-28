@@ -20,7 +20,7 @@ import { explainTokenStat, summarizeTokenEffects, tokenEffectTone } from '../../
 import { _live } from './vtt-effective.js';
 import { _renderDicePanel } from './vtt-dice.js';
 import { _vttPanelError } from './vtt-utils.js';
-import { controlledCharacterTokens, invocableCharacterTokens, resolveControlledTokenId } from './vtt-token-control.js';
+import { controlledCharacterTokens, invocableCharacterTokens, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import {
   _canControlToken, _npcCombat, _tokenStatMod, _manualBuffVal, _signed,
   CONDITION_BY_ID, _resolveUidName, _getCombatMoveOrigin, _vttClearBuffs,
@@ -1009,53 +1009,30 @@ export function _vttSkillFilterClear() {
 // toutes les compétences avec un modificateur neutre et le bonus contextuel du lanceur.
 // Les « Actions de combat » (Courir) et « Actions de la créature »
 // NE sont plus ici : elles vivent dans la modale « Action tactique ».
-export function _vttBuildJetsBody(tArg) {
-  let t = tArg;
-  if (!t) {
-    const uid = STATE.user?.uid;
-    if (STATE.isAdmin) {
-      // MJ : on ne s'accroche PAS à un token arbitraire (il les contrôle tous).
-      // Seul un token EXPLICITEMENT sélectionné porte ses caractéristiques. Sans
-      // sélection, le MJ dispose tout de même des compétences avec un bonus de base 0.
-      const sel = VS.selected ? (VS.tokens[VS.selected]?.data ?? null) : null;
-      const onPage = sel && (!VS.activePage?.id || sel.pageId === VS.activePage.id);
-      t = (onPage && _canControlToken(sel, uid)) ? sel : null;
-    } else {
-      // Joueur : token contrôlé de la scène (propriétaire ou délégation) sans avoir
-      // à cliquer son pion — il n'en possède qu'un.
-      const id = resolveControlledTokenId(
-        VS.selected, VS.tokens, VS.activePage?.id || null,
-        tok => _canControlToken(tok, uid),
-      );
-      t = id ? (VS.tokens[id]?.data ?? null) : null;
-    }
-  }
-  const genericMjRoll = !t && STATE.isAdmin;
-  if (!t && !genericMjRoll) return { hasSkills: false };
-
-  // Jets ouverts à tout token porteur de stats (joueur, PNJ, créature du bestiaire)
-  // dès qu'on le contrôle. _tokenStatMod sait lire characterId/npcId/beastId ; le
-  // contrôle (_canControlToken) empêche un joueur de lancer pour un ennemi, le MJ
-  // les contrôle tous. Les dessins/zones (sans source de stats) restent exclus.
-  const hasStatSource = !!(t?.characterId || t?.npcId || t?.beastId);
-  const canRoll = genericMjRoll
-    ? VS.diceSkills.length > 0
-    : hasStatSource && VS.diceSkills.length && _canControlToken(t);
-  if (!canRoll) return { hasSkills: false };
-
-  const ld = t ? _live(t) : null;
-  const name = genericMjRoll ? 'Maître du jeu' : (ld?.displayName ?? t.name ?? 'Token');
-  const cForBonus = t?.characterId ? VS.characters[t.characterId] : null;
-  // Portrait : _live(t).displayImage résout déjà la photo pour joueurs, PNJ ET
-  // créatures (fiche liée puis image du token) ; repli sur l'image posée du token.
-  const avatar = genericMjRoll
-    ? (STATE.profile?.photoURL || STATE.profile?.photo || STATE.profile?.avatar || null)
-    : (ld?.displayImage || t.imageUrl || null);
-  const who = {
-    name,
-    initial: genericMjRoll ? 'MJ' : (String(name || '?').trim().slice(0, 1).toUpperCase() || '?'),
-    avatar,
+export function _vttBuildJetsBody(explicitId) {
+  const uid = STATE.user?.uid;
+  const { token: t, actorId, candidates } = resolveVttRollActor(
+    VS.selected, VS.tokens, VS.activePage?.id, token => _canControlToken(token, uid),
+    { explicitId, isAdmin: STATE.isAdmin },
+  );
+  const genericMjRoll = STATE.isAdmin && actorId === VTT_ROLL_WITHOUT_TOKEN;
+  const describe = token => {
+    const ld = token ? _live(token) : null;
+    const name = token ? (ld?.displayName || token.name || 'Personnage') : genericMjRoll ? 'Maître du jeu' : 'Sans personnage';
+    return {
+      id: token?.id || actorId,
+      name,
+      initial: genericMjRoll ? 'MJ' : (token ? name.trim().slice(0, 1).toUpperCase() || '?' : '—'),
+      avatar: token ? (ld?.displayImage || token.imageUrl || null) : genericMjRoll
+        ? (STATE.profile?.photoURL || STATE.profile?.photo || STATE.profile?.avatar || null) : null,
+      delegated: !!(token && !STATE.isAdmin && token.ownerId !== uid && VS.characters[token.characterId]?.uid !== uid),
+    };
   };
+  const who = actorId ? describe(t) : null;
+  const choices = candidates.length > 1 || (explicitId && !t) ? candidates.map(describe) : [];
+  if ((!t && !genericMjRoll) || !VS.diceSkills.length) return { hasSkills: false, who, choices, token: t };
+
+  const cForBonus = t?.characterId ? VS.characters[t.characterId] : null;
 
   // Tri : par caractéristique associée (FOR, DEX, CON, INT, SAG, CHA) puis alphabétique.
   const _STAT_ORDER = { FOR: 0, DEX: 1, CON: 2, INT: 3, SAG: 4, CHA: 5 };
@@ -1089,5 +1066,5 @@ export function _vttBuildJetsBody(tArg) {
       };
     });
 
-  return { hasSkills: skills.length > 0, who, skills };
+  return { hasSkills: skills.length > 0, who, choices, token: t, skills };
 }

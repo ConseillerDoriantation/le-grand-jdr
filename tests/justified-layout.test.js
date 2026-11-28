@@ -153,6 +153,54 @@ test('une catégorie de deux portraits peut les agrandir sans les étirer sur to
   near(layout.tail.x + layout.tail.w, options.width);
 });
 
+test('deux vedettes voisines peuvent occuper ensemble la hauteur de deux rangées', () => {
+  const items = [
+    { id: 'a', ratio: .7, featured: true },
+    { id: 'b', ratio: .8, featured: true },
+    { id: 'c', ratio: 1.6 },
+    { id: 'd', ratio: 1.6 },
+    ...Array.from({ length: 4 }, (_, index) => ({ id: `n${index}`, ratio: 1.2 })),
+  ];
+  const options = { width: 1200, height: 240, preserveOrder: true, gap: 8 };
+  const { cells } = buildFresqueLayout(items, options);
+  const [first, second, top, bottom] = cells;
+  assert.equal(first.featured, true);
+  assert.equal(second.featured, true);
+  near(first.y, second.y);
+  near(first.h, second.h);
+  near(first.h, top.h + options.gap + bottom.h);
+  near(second.x, first.x + first.w + options.gap);
+  near(top.x, second.x + second.w + options.gap);
+  near(top.x + top.w, options.width);
+  near(bottom.x + bottom.w, options.width);
+  cells.forEach(cell => near(cell.w / cell.h, cell.item.ratio));
+  assert.deepEqual(cells.map(cell => cell.id), items.map(item => item.id));
+});
+
+test('deux vedettes séparées encadrent deux rangées sans inverser la carte du milieu', () => {
+  const items = [
+    ...Array.from({ length: 4 }, (_, index) => ({ id: `n${index}`, ratio: 1.2 })),
+    { id: 'a', ratio: .7, featured: true },
+    { id: 'top', ratio: 1.6 },
+    { id: 'b', ratio: .8, featured: true },
+    { id: 'bottom', ratio: 1.6 },
+  ];
+  const gap = 8, width = 1200;
+  const { cells } = buildFresqueLayout(items, { width, height: 240, preserveOrder: true, gap });
+  const [first, top, second, bottom] = cells.slice(-4);
+  assert.ok(first.featured && second.featured);
+  assert.ok(first.y > 0);
+  near(first.y, top.y);
+  near(first.y, second.y);
+  near(bottom.y, top.y + top.h + gap);
+  near(first.h, top.h + gap + bottom.h);
+  near(second.h, first.h);
+  near(top.x + top.w + gap, second.x);
+  near(bottom.x + bottom.w + gap, second.x);
+  near(second.x + second.w, width);
+  assert.deepEqual([...cells].sort((a, b) => a.y - b.y || a.x - b.x).map(cell => cell.id), items.map(item => item.id));
+});
+
 test('un portrait peut rester grand à côté de deux panoramas empilés, sans cadrage ni trou', () => {
   const items = [.6, 3.1, 3.1, .55, 3.2, 3.2, 1.4, 1.45].map((ratio, id) => ({ id, ratio }));
   const gap = 8, width = 1200, height = 270;
