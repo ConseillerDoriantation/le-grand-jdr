@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { DEFAULT_RARITY_CAPS, DEFAULT_RING_CAPS, DEFAULT_ARMOR_CAPS, rarityCapFromTable } from '../assets/js/shared/rarity-caps.js';
+import { DEFAULT_RARITY_CAPS, DEFAULT_RING_CAPS, DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS, rarityCapFromTable } from '../assets/js/shared/rarity-caps.js';
 
 const root = new URL('../', import.meta.url);
 const artisan = readFileSync(new URL('assets/js/features/artisan.js', root), 'utf8');
@@ -46,18 +46,31 @@ test('valeurs négatives/invalides bornées à 0', () => {
 test('artisan applique le plafond de rareté en min(catégorie, rareté) partout', () => {
   // Slots de traits : min(plafond catégorie, plafond rareté).
   assert.match(artisan, /Math\.min\(s\.caps\?\.traitsPerItem\?\.\[cat\] \?\? 1, rarityCapFor\('traits', item\.rarete, s\)\)/);
-  // Stats amulette (affichage + mutation).
-  const amuletHits = artisan.match(/Math\.min\(s\.caps\?\.amulet \?\? 3, rarityCapFor\('stats', item\.rarete, s\)\)/g) || [];
-  assert.equal(amuletHits.length, 2, 'cap amulette borné rareté à l’affichage ET à la mutation');
-  // Stats armes 1M/2M (affichage + mutation).
+  // Amulette : le nombre de stats suit la rareté → passe par statCapAt (table
+  // rarityCaps.amulet), plus aucun plafond en dur `caps.amulet` pour les stats.
+  assert.doesNotMatch(artisan, /Math\.min\(s\.caps\?\.amulet \?\? 3, rarityCapFor\('stats'/,
+    'l’amulette ne doit plus borner ses stats par un cap en dur');
+  // Stats armes 1M/2M (affichage + mutation) toujours bornées par la rareté.
   const weaponHits = artisan.match(/rarityCapFor\('stats', item\.rarete, s\)\)/g) || [];
-  assert.ok(weaponHits.length >= 4, 'tous les points d’enforcement stats bornés par la rareté');
+  assert.ok(weaponHits.length >= 2, 'les points de stats d’arme restent bornés par la rareté');
   // L’import est bien présent.
   assert.match(artisan, /import \{[^}]*rarityCapFor[^}]*\} from '\.\.\/shared\/upgrade-settings\.js'/);
 });
 
+test('amulette : le nombre de stats améliorables suit la rareté (1★→1 … 5★→5)', () => {
+  assert.deepEqual(DEFAULT_AMULET_CAPS.stats, { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 });
+  // Enforcement côté UI/mutation via statCapAt (source unique).
+  assert.match(artisan, /const cap = statCapAt\(item, item\.rarete, s\)/);
+});
+
+test('armure améliorable : flag par aventure + case admin', () => {
+  assert.match(upg, /armorUpgradable: true/);                       // défaut
+  assert.match(upg, /armorUpgradable: stored\.armorUpgradable \?\? d\.armorUpgradable/); // merge
+  assert.match(upg, /data-field="armorUpgradable"/);                // case admin
+});
+
 test('upgrade-settings expose rarityCaps et la section admin par rareté', () => {
-  assert.match(upg, /rarityCaps: \{ \.\.\.DEFAULT_RARITY_CAPS, ring: DEFAULT_RING_CAPS, armor: DEFAULT_ARMOR_CAPS \}/);
+  assert.match(upg, /rarityCaps: \{ \.\.\.DEFAULT_RARITY_CAPS, ring: DEFAULT_RING_CAPS, armor: DEFAULT_ARMOR_CAPS, amulet: DEFAULT_AMULET_CAPS \}/);
   assert.match(upg, /rarityCaps:\s*\{[\s\S]*?traits:\s*\{[\s\S]*?stats:\s*\{/); // merge défensif
   // Plafonds propres à l'anneau (profondeur sur ses stats natives).
   assert.deepEqual(DEFAULT_RING_CAPS.traits, { 1: 1, 2: 1, 3: 1, 4: 2, 5: 3 });
@@ -67,6 +80,7 @@ test('upgrade-settings expose rarityCaps et la section admin par rareté', () =>
   assert.deepEqual(DEFAULT_ARMOR_CAPS.stats, { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 });
   assert.match(upg, /rarityCaps\.ring\.traits\./); // ligne admin anneau par rareté
   assert.match(upg, /rarityCaps\.armor\.traits\./); // ligne admin armure par rareté
+  assert.match(upg, /rarityCaps\.amulet\.stats\./); // ligne admin amulette par rareté
   assert.match(upg, /data-field="rarityCaps\.traits\./);
   assert.match(upg, /data-field="rarityCaps\.stats\./);
   assert.match(upg, /Plafonds par rareté/);

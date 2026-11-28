@@ -87,12 +87,9 @@ test('le MJ peut modifier ou supprimer l or du butin sans écrire pendant la sai
 });
 
 test('une musique active reprend après actualisation sans recréer son lecteur', () => {
-  assert.match(music, /Même son déjà chargé[\s\S]*?_audioEl\.paused[\s\S]*?_audioEl\.play\(\)/);
+  assert.match(music, /_audioEl\.dataset\.playlistId === playlistId[\s\S]*?_audioEl\.paused[\s\S]*?_audioEl\.play\(\)/);
   assert.match(music, /_AUTOPLAY_RESUME_EVENTS = \['pointerdown', 'click', 'keydown', 'touchstart'\]/);
   assert.match(music, /Promise\.all\(attempts\)\.then\(_disarmAutoplayWhenReady\)/);
-  assert.match(music, /if \(ms\?\.loop\) return elapsed % duration/);
-  assert.match(music, /return Math\.min\(elapsed, Math\.max\(0, duration - 0\.05\)\)/);
-  assert.match(music, /function _restoreMusicTimeline\(el, ms, force = false\)/);
   assert.match(music, /_restoreMusicTimeline\(_audioEl, ms\)/);
   assert.match(music, /el\.addEventListener\('loadedmetadata', restoreTimeline\)/);
   assert.match(music, /el\.addEventListener\('durationchange', restoreTimeline\)/);

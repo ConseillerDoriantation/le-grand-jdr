@@ -16,6 +16,32 @@ export function resolveControlledTokenId(selectedId, entries, activePageId, canC
   return fallback?.id || null;
 }
 
+export const VTT_ROLL_WITHOUT_TOKEN = '@account';
+
+/** Le lanceur et l'exécution doivent résoudre le même jet, sans repli sur un
+ * autre personnage si l'identifiant affiché n'est plus valide. */
+export function resolveVttRollActor(selectedId, entries, activePageId, canControl, { explicitId, isAdmin = false } = {}) {
+  const eligible = token => !!(token?.characterId || token?.npcId || token?.beastId)
+    && (!activePageId || token.pageId === activePageId)
+    && canControl(token);
+  const candidates = isAdmin ? [] : Object.values(entries || {}).map(entry => entry?.data).filter(eligible);
+  const find = id => isAdmin ? entries?.[id]?.data : candidates.find(token => token.id === id);
+  let token = null;
+  let actorId = null;
+  if (explicitId === VTT_ROLL_WITHOUT_TOKEN) {
+    actorId = VTT_ROLL_WITHOUT_TOKEN;
+  } else if (explicitId) {
+    const requested = find(explicitId);
+    if (eligible(requested)) token = requested;
+  } else {
+    const selected = find(selectedId);
+    if (eligible(selected)) token = selected;
+    else if (candidates.length === 1) token = candidates[0];
+    else if (candidates.length === 0) actorId = VTT_ROLL_WITHOUT_TOKEN;
+  }
+  return { actorId: token?.id || actorId, token, candidates };
+}
+
 /** Retourne le token personnage qui prouve un contrôle direct ou délégué. */
 export function resolveCharacterControlToken(charId, entries, uid, characters = null) {
   if (!charId || !uid) return null;

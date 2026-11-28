@@ -37,7 +37,8 @@ import { craftCategoryForItem, craftDiscipline, craftRecycleQty, countInventoryI
 import { craftRecipeMaterials, loadCraftSettings, getCraftSettings } from '../shared/craft-settings.js';
 import { evaluateReforge, scaleMaterials } from '../shared/reforge.js';
 import { getRarities, loadRarities, RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
-import { getDocData, loadCollection } from '../data/firestore.js';
+import { loadCollection } from '../data/firestore.js';
+import { waitForBastionScope } from '../shared/bastion-signal.js';
 import { getInventoryItemImage, shopItemToInvEntry } from '../shared/inventory-utils.js';
 import { isArmorItem, isJewelItem } from '../shared/item-facts.js';
 import { isTraitRecyclable, recyclableTraits, nonRecyclableTraitNames } from '../shared/trait-recycling.js';
@@ -102,17 +103,17 @@ const STORE = {
   flash: null,
   resourceFlash: false,
   shopItems: [],
-  bastion: null,           // doc bastion/main (niveaux de salles) pour la reforge
+  bastion: null,           // niveaux de salles du Bastion actif, pour la reforge
 };
 
 // Charge les réglages nécessaires à l'Artisan (améliorations + craft + raretés +
-// niveaux de salles du Bastion). bastion/main est session-live → 0 lecture en plus.
+// niveaux de salles du Bastion), à partir du même snapshot que le tableau de bord.
 async function _artisanLoadSettings() {
   await Promise.all([
     loadUpgradeSettings(),
     loadCraftSettings().catch(() => null),
     loadRarities().catch(() => null),
-    getDocData('bastion', 'main').then(d => { STORE.bastion = d || null; }).catch(() => { STORE.bastion = null; }),
+    waitForBastionScope().then(({ bastion }) => { STORE.bastion = bastion; }),
     loadCollection('shop').then(items => { STORE.shopItems = items || []; }).catch(() => { STORE.shopItems = []; }),
   ]);
 }
@@ -545,6 +546,8 @@ function _renderWorkbench(c) {
   const historyCount = Array.isArray(item?.upgrades?.history) ? item.upgrades.history.length : 0;
 
   const rarity = Math.max(1, parseInt(item.rarete, 10) || 1);
+  // Armures désactivées pour l'aventure : aucune amélioration (stats/traits/reforge).
+  const armorBlocked = _isArmorItem(item) && getUpgradeSettings().armorUpgradable === false;
   const traitCap = getItemTraitsSlotCount(item);
   const statCap = statCapAt(item, rarity, getUpgradeSettings());
   const statUsed = statPointUse(item);
@@ -586,9 +589,11 @@ function _renderWorkbench(c) {
       ${capacity('Rareté', rarityName, raritySub, 'rarity', 'art-section-reforge')}
     </div>
     </section>
-    <div id="art-section-traits">${_renderTraitsSection(item, i, c, cat)}</div>
+    ${armorBlocked
+      ? `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-muted">🛡️</span><span><h3>Armure non améliorable</h3><p>Les améliorations d'armure sont désactivées pour cette aventure.</p></span><em class="art-section-state is-muted">Verrouillé</em></header><div class="art-operation-body"><p class="art-section-empty">Le MJ a désactivé l'amélioration des armures. Tu peux toujours démanteler cette pièce ci-dessous.</p></div></section>`
+      : `<div id="art-section-traits">${_renderTraitsSection(item, i, c, cat)}</div>
     <div id="art-section-stats">${_renderStatsSection(item, i, c, cat)}</div>
-    <div id="art-section-reforge">${_renderReforgeSection(item, i, c)}</div>
+    <div id="art-section-reforge">${_renderReforgeSection(item, i, c)}</div>`}
     ${_renderRecycleSection(item, i, cat, c)}
   </div>`;
 }
@@ -1530,7 +1535,8 @@ function _renderRingStats(item, invIndex, c) {
 
 function _renderAmuletStats(item, invIndex, c) {
   const s = getUpgradeSettings();
-  const cap = Math.min(s.caps?.amulet ?? 3, rarityCapFor('stats', item.rarete, s));
+  // Nombre de stats distinctes = rareté (rarityCaps.amulet via statCapAt).
+  const cap = statCapAt(item, item.rarete, s);
   const used = _getUpgradedStatEntries(item);
   const usedSet = new Set([
     ..._getBaseStatEntries(item).filter(entry => entry.base > 0).map(entry => entry.meta.full),
@@ -1700,7 +1706,8 @@ async function _artisanAmuletAddStat(invIndex, statFullKey) {
   if (!meta) return;
 
   const s = getUpgradeSettings();
-  const cap = Math.min(s.caps?.amulet ?? 3, rarityCapFor('stats', item.rarete, s));
+  // Nombre de stats distinctes = rareté (rarityCaps.amulet via statCapAt).
+  const cap = statCapAt(item, item.rarete, s);
 
   const used = _getUpgradedStatEntries(item);
   const usedPoints = statPointUse(item);

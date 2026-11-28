@@ -23,7 +23,7 @@ import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_ST
 import { computeSheetLines, renderSheetLines } from '../../shared/spell-sheet-lines.js';
 import { shouldTrackSpellStats } from '../../shared/spell-stats-policy.js';
 import { spellPlayChanges, spellPlayDiff, spellPlaySnapshot } from '../../shared/spell-validation.js';
-import { spellFacts, spellEffectLines } from './spell-facts.js';
+import { spellCastFacts, spellFacts, spellEffectLines } from './spell-facts.js';
 import { getRouteSub, setRouteSub } from '../../shared/route.js';
 import { captureViewContext, restoreViewContextAfterRender } from '../../shared/view-context.js';
 
@@ -1507,12 +1507,15 @@ function _renderSpellRow(s, i, c, canEdit, { pmDelta = 0, deckMax = Infinity, se
     : `<span class="cs-grim-fx is-dim">${_esc((s.effet || '').trim().slice(0, 90) || 'Effet narratif')}</span>`;
   const status = npcHost || vs === 'ok' ? ''
     : `<span class="cs-grim-pill is-${vs}">${vs === 'no' ? 'À corriger' : 'En attente MJ'}</span>`;
+  const castFacts = spellCastFacts(s, c).map(f =>
+    `<span class="cs-grim-cast-fact is-${f.kind}"${f.title ? ` title="${_esc(f.title)}"` : ''}><b>${f.k} :</b> ${_esc(f.v)}</span>`).join('');
   return `<div class="cs-grim-row${selected ? ' is-sel' : ''}${s.actif ? ' is-actif' : ''}${!npcHost && vs !== 'ok' ? ` is-${vs}` : ''}" data-sort-idx="${i}">
     ${canDrag ? `<span class="cs-grim-drag" title="Glisser pour déplacer le sort" aria-hidden="true">⠿</span>` : ''}
     <button type="button" class="cs-grim-pick" data-action="_sortsSelect" data-idx="${i}" aria-pressed="${selected}">
       <span class="cs-grim-ic" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
       <span class="cs-grim-txt">
         <span class="cs-grim-name"><span class="cs-grim-name-tx">${_esc(s.nom || 'Sans nom')}</span>${status}</span>
+        <span class="cs-grim-cast-facts">${castFacts}</span>
         <span class="cs-grim-line">${line}</span>
       </span>
     </button>
@@ -5747,7 +5750,7 @@ export async function saveSort(idx, btn = null) {
       deplacement: _deplPayload(deplMode),
     ampMode: document.getElementById('s-amp-mode')?.value || 'zone',
     zoneShape: ZONE_SHAPES.includes(_zoneShapeEdit) ? _zoneShapeEdit : 'rect',
-      // Portée override : 0 ou vide = utilise la portée de l'arme par défaut (côté VTT)
+      // Portée override : 0 = sur soi, vide = portée de l'arme équipée (côté VTT).
       portee:     (() => {
         const raw = document.getElementById('s-portee')?.value;
         if (raw === '' || raw == null) return null;

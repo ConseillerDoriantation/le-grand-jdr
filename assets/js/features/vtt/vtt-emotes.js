@@ -21,7 +21,7 @@ import { bumpSkill, bumpEmote } from '../../shared/stats.js';
 import { _logGmCol, _reactionRef } from './vtt-refs.js';
 import { _STAT_KEY } from './vtt-constants.js';
 import { sanitizeEmoteName, createEmoteLookup, normalizeEmoteCatalog, resolveEmoteNames } from '../../shared/emote-admin.js';
-import { resolveControlledTokenId } from './vtt-token-control.js';
+import { resolveControlledTokenId, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import { _live } from './vtt-effective.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import {
@@ -112,26 +112,18 @@ export function _vttToggleRollHidden() {
   document.dispatchEvent(new CustomEvent('vtt-roll-history'));
 }
 
-export async function _vttRollSkill(skillName, stat) {
-  // Pas besoin de cliquer son pion : on retombe sur le token contrôlé de la scène
-  // (propriétaire ou délégation), comme pour les émotes. La sélection ne prime que
-  // si elle vise un token qu'on contrôle réellement.
+export async function _vttRollSkill(skillName, stat, explicitId) {
   const uid = STATE.user?.uid;
-  // Le MJ sans sélection ne doit jamais hériter silencieusement d'un token
-  // arbitraire : son jet est un jet neutre, auquel il peut ajouter le bonus du lanceur.
-  const tokenId = STATE.isAdmin
-    ? (() => {
-        const selected = VS.selected ? VS.tokens[VS.selected]?.data : null;
-        const onPage = selected && (!VS.activePage?.id || selected.pageId === VS.activePage.id);
-        return onPage && _canControlToken(selected, uid) ? selected.id : null;
-      })()
-    : resolveControlledTokenId(
-        VS.selected, VS.tokens, VS.activePage?.id || null,
-        token => _canControlToken(token, uid),
-      );
-  const t = tokenId ? VS.tokens[tokenId]?.data : null;
-  const genericMjRoll = STATE.isAdmin && !t;
-  if (!genericMjRoll && (!t || !_canControlToken(t))) return; // joueur : token propre ou délégué uniquement
+  const { actorId, token: t } = resolveVttRollActor(
+    VS.selected, VS.tokens, VS.activePage?.id, token => _canControlToken(token, uid),
+    { explicitId, isAdmin: STATE.isAdmin },
+  );
+  const genericMjRoll = STATE.isAdmin && actorId === VTT_ROLL_WITHOUT_TOKEN;
+  if (!t && !genericMjRoll) {
+    showNotif('Choisis un personnage disponible pour lancer cette compétence.', 'info');
+    document.dispatchEvent(new CustomEvent('vtt-roll-history'));
+    return;
+  }
   const c = t?.characterId ? VS.characters[t.characterId] : null;
   const n = t?.npcId ? VS.npcs[t.npcId] : null;
   const b = t?.beastId ? VS.bestiary[t.beastId] : null; // créature du bestiaire
@@ -189,10 +181,11 @@ export async function _vttRollSkill(skillName, stat) {
   const total   = roll + mod + VS.rollBonus + equipSkillBonus + skillProfBonus;
   const isCrit  = roll === 20, isFumble = roll === 1;
   const authorName    = STATE.profile?.pseudo || STATE.profile?.prenom || 'Joueur';
-  const characterName = genericMjRoll ? 'Maître du jeu' : (c?.nom || n?.nom || b?.nom || t?.name || null);
+  const live = t ? _live(t) : null;
+  const characterName = genericMjRoll ? 'Maître du jeu' : (live?.displayName || t?.name || 'Personnage');
   const characterImage = (genericMjRoll
     ? (STATE.profile?.photoURL || STATE.profile?.photo || STATE.profile?.avatar || null)
-    : (characterPortraitSrc(c)
+    : (live?.displayImage || characterPortraitSrc(c)
     || n?.photoURL || n?.photo || n?.avatar || n?.imageUrl
     || b?.photoURL || b?.photo || b?.avatar || b?.imageUrl
     || t?.imageUrl || null));
@@ -239,7 +232,7 @@ export async function _vttRollSkill(skillName, stat) {
   // est ouvert, vtt-dice.js le re-render. Jamais un historique factice : vrai résultat.
   const _modSigned = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : '±0';
   VS.rollHistory.unshift({
-    kind: 'skill', label: skillName, skillName, stat,
+    kind: 'skill', label: skillName, skillName, stat, actorId, actorName: characterName,
     mod, mode: effectiveRollMode, bonus: VS.rollBonus || 0,
     formulaStr: `1d20 ${_modSigned}`, total, crit: isCrit, fail: isFumble, simulated,
   });
