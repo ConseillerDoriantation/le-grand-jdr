@@ -3,7 +3,21 @@ export function agendaSessionsFromDoc(doc = null) {
   return doc?.date ? [doc] : [];
 }
 
+export function isAgendaSessionConfirmed(session) {
+  return !!session && (session.status == null || session.status === 'confirmed');
+}
+
+export function confirmedAgendaSessions(doc) {
+  return agendaSessionsFromDoc(doc).filter(isAgendaSessionConfirmed);
+}
+
+export const validAgendaTime = time => typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+export function agendaSessionTime(session = {}) {
+  return validAgendaTime(session?.time) ? session.time : ({ m: '10:00', a: '14:30', s: '20:30' })[session?.slot] || '';
+}
+
 export function isAgendaSessionUpcoming(session = {}, todayIso = '') {
+  if (!isAgendaSessionConfirmed(session)) return false;
   const date=String(session?.date || '');
   const today=String(todayIso || '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return false;

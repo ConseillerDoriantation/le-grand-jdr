@@ -18,7 +18,7 @@ import {
 } from '../core/adventure.js';
 import { exportAdventure, getCachedCollection, importAdventure } from '../data/firestore.js';
 import { unwatchAll, watchPageDoc } from '../shared/realtime.js';
-import { agendaSessionsFromDoc, isAgendaSessionUpcoming } from '../shared/agenda-sessions.js';
+import { agendaSessionsFromDoc, agendaSessionTime, isAgendaSessionConfirmed, isAgendaSessionUpcoming } from '../shared/agenda-sessions.js';
 import {
   TOGGLEABLE_FEATURES, enabledFeaturesOf, isPremiumFeature, isFeatureAllowedByPlan,
 } from '../shared/features.js';
@@ -154,16 +154,19 @@ function _agendaSessionFor(adv) {
   if (!adv?.id || adv.id !== STATE.adventure?.id || _hub.agendaAdventureId !== adv.id) return null;
   const uid = STATE.user?.uid;
   return agendaSessionsFromDoc(_hub.agendaSession)
-    .filter(session => STATE.isAdmin || !Array.isArray(session?.participantUids) || !session.participantUids.length || session.participantUids.includes(uid))
+    .filter(session => STATE.isAdmin || (Array.isArray(session.participantUids) && session.participantUids.length
+      ? session.participantUids.includes(uid)
+      : session.status == null))
     .filter(session => isAgendaSessionUpcoming(session, _todayIso()))
-    .sort((a, b) => String(a?.date || '').localeCompare(String(b?.date || '')) || String(a?.slot || '').localeCompare(String(b?.slot || '')))[0] || null;
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || agendaSessionTime(a).localeCompare(agendaSessionTime(b)))[0] || null;
 }
 
 function _nextSession(adv) {
   const agendaSession = _agendaSessionFor(adv);
-  const raw = agendaSession || adv?.nextSession || adv?.nextSessionAt || adv?.prochaineSession || null;
+  const raw = agendaSession || [adv?.nextSession, adv?.nextSessionAt, adv?.prochaineSession].find(isAgendaSessionConfirmed) || null;
   const source = raw && typeof raw === 'object' ? raw : {};
-  const slotLabel = { m: 'Matin', a: 'Après-midi', s: 'Soir' }[source.slot] || source.timeLabel || '';
+  const slot = { m: 'Matin', a: 'Après-midi', s: 'Soir' }[source.slot] || source.timeLabel || '';
+  const slotLabel = [slot, agendaSessionTime(source)].filter(Boolean).join(' · ');
   return {
     date: _toDate(raw),
     title: source.title || source.nom || source.label || source.questTitle || '',

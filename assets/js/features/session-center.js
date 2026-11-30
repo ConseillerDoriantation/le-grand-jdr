@@ -2,7 +2,7 @@ import { STATE } from '../core/state.js';
 import { navigate } from '../core/navigation.js';
 import { registerActions } from '../core/actions.js';
 import {
-  loadChars, loadCollection, getCachedCollection, getDocData, saveDoc, deleteFromCol,
+  loadChars, loadCollection, getCachedCollection, getDocData, saveDoc,
 } from '../data/firestore.js';
 import { loadStats } from '../shared/stats.js';
 import { _esc, appSplashHtml } from '../shared/html.js';
@@ -12,7 +12,7 @@ import { isFeatureEnabled } from '../shared/features.js';
 import { lsJson } from '../shared/local-storage.js';
 import { confirmModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
-import { removeAgendaSession } from '../shared/agenda-sessions.js';
+import { agendaSessionTime, confirmedAgendaSessions, removeAgendaSession } from '../shared/agenda-sessions.js';
 import PAGES, { requestStatsScope } from './pages.js';
 
 const SLOT_META = {
@@ -100,16 +100,14 @@ function _visibleToCurrentUser(raw = {}, group = null) {
     return raw.participantUids.some(uid => aliases.has(uid));
   }
   const parts = dedupeQuestParticipants(group?.participants || [], { uidAliases: [...aliases] });
-  return !parts.length || parts.some(p => aliases.has(p.uid));
+  return (raw.status == null && !parts.length) || parts.some(p => aliases.has(p.uid));
 }
 
 function _normalizeSessions({ agendaDoc, stats, quests, story }) {
   const questById = new Map((quests || []).filter(q => q?.id).map(q => [q.id, q]));
   const missionById = new Map((story || []).filter(m => m?.id).map(m => [m.id, m]));
   const map = new Map();
-  const agendaSessions = Array.isArray(agendaDoc?.sessions)
-    ? agendaDoc.sessions.filter(Boolean)
-    : (agendaDoc?.date ? [agendaDoc] : []);
+  const agendaSessions = confirmedAgendaSessions(agendaDoc);
 
   agendaSessions.forEach((raw, index) => {
     const group = questById.get(raw.questId) || null;
@@ -537,7 +535,7 @@ function _renderSelectedSession() {
         <div class="sc-context-eyebrow">
           <span class="sc-status ${status.cls}">${status.label}</span>
           <span>${_esc(_dateLabel(session.date))}</span>
-          ${slot ? `<span>${slot.label} · ${slot.hours}</span>` : ''}
+          ${slot ? `<span>${slot.label} · ${agendaSessionTime(session.raw) || slot.hours}</span>` : ''}
         </div>
         <h1>${_esc(session.missionLabel)}</h1>
         <div class="sc-context-group">
@@ -686,9 +684,8 @@ async function _removeScheduledSession({ questId='', date='', slot='' } = {}) {
   const result=removeAgendaSession(STORE.agendaDoc,{ questId,date,slot });
   if (!result.removed) { showNotif('Cette programmation a déjà été retirée.', 'info'); return; }
   try {
-    if (result.sessions.length) await saveDoc('agenda_session','next',{ sessions:result.sessions });
-    else await deleteFromCol('agenda_session','next');
-    STORE.agendaDoc=result.sessions.length ? { sessions:result.sessions } : null;
+    await saveDoc('agenda_session','next',{ sessions:result.sessions });
+    STORE.agendaDoc={ ...STORE.agendaDoc, sessions:result.sessions };
     STORE.sessions=_normalizeSessions({ agendaDoc:STORE.agendaDoc,stats:STORE.stats,quests:STORE.quests,story:STORE.story });
     STORE.selectedKey=STORE.sessions[0]?.key || '';
     _renderSelectedSession();

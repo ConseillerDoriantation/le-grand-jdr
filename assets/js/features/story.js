@@ -19,7 +19,7 @@ import { setHistoireCtx } from '../shared/histoire-ctx.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { storyParticipantsFromGroups, toggleQuestParticipant, dedupeQuestParticipants, questParticipantFromChar } from '../shared/participants.js';
 import { makeSortable } from '../shared/sortable-helper.js';
-import { removeQuestAgendaSessions } from '../shared/agenda-sessions.js';
+import { confirmedAgendaSessions, removeQuestAgendaSessions } from '../shared/agenda-sessions.js';
 import { openMissionSheet } from './story-mission-sheet.js';
 import { watchPageCollection } from '../shared/realtime.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
@@ -207,9 +207,7 @@ function _storyDateFr(iso = '') {
 
 function _storyMissionSessions(nextSession, groups = []) {
   const groupIds = new Set((groups || []).map(g => g.id).filter(Boolean));
-  const sessions = Array.isArray(nextSession?.sessions)
-    ? nextSession.sessions
-    : (nextSession?.date && nextSession?.slot ? [nextSession] : []);
+  const sessions = confirmedAgendaSessions(nextSession);
   return sessions
     .filter(s => s?.date && groupIds.has(s.questId))
     .sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.slot || '').localeCompare(b.slot || ''));
@@ -449,8 +447,7 @@ async function _stGroupDelete(questId, missionId) {
       const cleaned=removeQuestAgendaSessions(agendaDoc,questId);
       removedSessions=cleaned.removed;
       if (removedSessions) {
-        if (cleaned.sessions.length) await saveDoc('agenda_session','next',{ sessions:cleaned.sessions });
-        else await deleteFromCol('agenda_session','next');
+        await saveDoc('agenda_session','next',{ sessions:cleaned.sessions });
       }
     } catch (cleanupError) {
       cleanupFailed=true;
