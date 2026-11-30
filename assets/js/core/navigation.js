@@ -145,7 +145,7 @@ const FEATURE_CSS = {
   // classes `vtt-loot-*` qui ne vivent sinon que dans vtt.css → sans lui, la
   // modale d'ajout de butin s'affiche sans style hors VTT.
   bestiaire:  ['bestiary.css', 'shop-picker.css'],
-  agenda:     ['agenda.css', 'recipes.css'],
+  agenda:     ['agenda-v2.css'],
   sessions:   ['session-center.css'],
   recettes:   ['recipes.css'],
   account:    ['account.css'],

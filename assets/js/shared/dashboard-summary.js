@@ -2,7 +2,7 @@
 // Il ne contient que les séances et groupes nécessaires à l'accueil : aucune
 // image complète/base64 lourde, aucun haut-fait, aucune collection complète.
 
-import { agendaSessionsFromDoc } from './agenda-sessions.js';
+import { confirmedAgendaSessions, validAgendaTime } from './agenda-sessions.js';
 
 export const DASHBOARD_SUMMARY_VERSION = 2;
 
@@ -48,7 +48,7 @@ export function activeGroupsFromSources(story = [], quests = [], thumbs = new Ma
 
 export function compactDashboardSessions(agenda = null, quests = []) {
   const questById = new Map(_list(quests).map(quest => [String(quest?.id || ''), quest]));
-  return agendaSessionsFromDoc(agenda).map((session, index) => {
+  return confirmedAgendaSessions(agenda).map((session, index) => {
     const questId = _text(session?.questId);
     const quest = questById.get(questId);
     const participantUids = _list(session?.participantUids).length
@@ -60,6 +60,7 @@ export function compactDashboardSessions(agenda = null, quests = []) {
       key: _text(session?.key) || `${questId}|${date}|${slot}|${index}`,
       date,
       slot,
+      ...(validAgendaTime(session?.time) ? { time: session.time } : {}),
       questId,
       participantUids: [...new Set(participantUids.map(_text).filter(Boolean))],
       ...(session?.done ? { done: true } : {}),

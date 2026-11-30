@@ -20,7 +20,7 @@ import { getMyCharacters } from '../shared/char-stats.js';
 import {
   dedupeQuestParticipants, questParticipantFromChar, storyParticipantsFromGroups,
 } from '../shared/participants.js';
-import { removeQuestAgendaSessions } from '../shared/agenda-sessions.js';
+import { confirmedAgendaSessions, removeQuestAgendaSessions } from '../shared/agenda-sessions.js';
 
 const COLORS = ['#9d6fff', '#f4c430', '#ff9544', '#38bdf8', '#ff6b9d', '#a3e635'];
 const STATUS = {
@@ -262,7 +262,7 @@ function linksHtml(item) {
 function sessionsHtml(item) {
   if (MM.draft) return '';
   const ids = new Set(groupsOf(item.id).map(g => g.id));
-  const sessions = (Array.isArray(MM.agenda?.sessions) ? MM.agenda.sessions : (MM.agenda?.date ? [MM.agenda] : []))
+  const sessions = confirmedAgendaSessions(MM.agenda)
     .filter(session => ids.has(session.questId)).sort((a, b) => String(a.date).localeCompare(String(b.date)));
   if (!sessions.length && !STATE.isAdmin) return '';
   return `<section class="mm-side-card"><div class="mm-side-title">Séances <span class="mm-spacer"></span><button class="mm-link" data-action="_stGoAgenda">Agenda →</button></div>${sessions.length ? sessions.slice(0, 3).map(session => { const date = new Date(`${session.date}T12:00:00`); return `<div class="mm-session"><span><b>${String(date.getDate()).padStart(2, '0')}</b><small>${date.toLocaleDateString('fr-FR', { month: 'short' })}</small></span><span><b>${_esc(groupById(session.questId)?.titre || 'Groupe')}</b><small>${_esc(session.slot || 'Créneau planifié')}</small></span></div>`; }).join('') : '<span class="mm-none">Aucune séance planifiée.</span>'}</section>`;

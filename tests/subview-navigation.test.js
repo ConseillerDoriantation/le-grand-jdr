@@ -54,7 +54,7 @@ test('les principales pages à onglets publient et restaurent leur sous-vue', as
     assert.match(source, /getRouteSub\(/);
     assert.match(source, /setRouteSub\(/);
     assert.match(source, /app:route-sub-changed/);
-    assert.match(source, /data-nav-sub=/);
+    assert.match(source, /data-nav-sub(?:=|['"],)/);
   }
 });
 

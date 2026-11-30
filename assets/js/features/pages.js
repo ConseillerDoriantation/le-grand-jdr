@@ -11,7 +11,7 @@ import { _esc, _norm, appSplashHtml, pageHeaderHtml, loadingHtml} from '../share
 import { emptyStateHtml } from '../shared/list-renderer.js';
 import { isFeatureEnabled } from '../shared/features.js';
 import { activeGroupsFromSources, compactDashboardSessions, isUsableSummary } from '../shared/dashboard-summary.js';
-import { isAgendaSessionUpcoming } from '../shared/agenda-sessions.js';
+import { agendaSessionTime, isAgendaSessionUpcoming } from '../shared/agenda-sessions.js';
 import { calcPalier, calcPVMax, calcPMMax, calcCA, calcOr, getDefaultCharForUser, sortCharactersForDisplay } from '../shared/char-stats.js';
 import { loadStats, peekStats, applyStatsLegacyRollup, resetStats, deleteCharStats, deleteCharDateStats, deleteDateStats, deleteMissionStats, correctDateCombatStats, setSessionMission } from '../shared/stats.js';
 import { aggregateActionAverages, aggregateSkillAverages, aggregateVttRollDetails, combatAverages, mergeTrackedCombatStats, mergeTrackedSkillStats, mergeVttRollDetails, normalizeSkillStats, topStatTies, vttLogTimeMs } from '../shared/stats-analysis.js';
@@ -3650,12 +3650,13 @@ const PAGES = {
       const slot = slotMeta(first.slot);
       const participants = (group.participants || []).map(charForParticipant);
       const image = missionImage(group);
-      const hour = slot.label === 'Soir' ? '19 h' : slot.label === 'Après-midi' ? '14 h' : '9 h';
+      const [hourNumber, minutes] = agendaSessionTime(first).split(':');
+      const hour = hourNumber ? `${+hourNumber} h${minutes === '00' ? '' : ` ${minutes}`}` : slot.hours;
       const when = date.days === 0 ? `${slot.label === 'Soir' ? 'Ce soir' : slot.label === 'Après-midi' ? 'Cet après-midi' : 'Ce matin'} · ${hour}` : date.days === 1 ? 'Demain' : date.days > 1 ? `Dans ${date.days} jours` : date.short;
       const hurt = STATE.isAdmin ? participants.filter(char => charVitals(char).pvPct < 30) : [];
       const facts = [
         [icon('calendar', 15), 'Date', date.days === 0 ? "Aujourd'hui" : new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(date.date)],
-        [icon('clock', 15), 'Créneau', `${slot.label} · ${slot.hours}`],
+        [icon('clock', 15), 'Créneau', `${slot.label} · ${hour}`],
         ...(group.location ? [[icon('map-pin', 15), 'Lieu', group.location]] : []),
       ];
       const next = list.slice(1, 4);
