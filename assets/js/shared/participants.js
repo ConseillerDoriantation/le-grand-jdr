@@ -5,7 +5,7 @@ export function questParticipantFromChar(char = {}, uid = char?.uid || '') {
     uid,
     charId: char.id,
     nom: char.nom || '?',
-    photo: char.photo || null,
+    // Pas de copie de la photo (base64 lourd) : résolue depuis la fiche via charId.
     photoX: char.photoX || 0,
     photoY: char.photoY || 0,
   };
@@ -67,7 +67,7 @@ export function storyParticipantsFromGroups(groups = [], characters = []) {
     const c = byId.get(id);
     if (!c) return;
     out.push({
-      id: c.id, nom: c.nom || "", photo: c.photo || '',
+      id: c.id, nom: c.nom || "",
       photoX: c.photoX || 0, photoY: c.photoY || 0, photoZoom: c.photoZoom || 1,
     });
   }));

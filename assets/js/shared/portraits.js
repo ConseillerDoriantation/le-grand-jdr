@@ -19,7 +19,15 @@ export function characterPhotoPosition(c = {}) {
 // ne sont que des replis d'anciens schémas : ils ne doivent jamais masquer un
 // portrait nouvellement choisi, notamment dans le VTT.
 export function characterPortraitSrc(c = {}) {
-  return c?.photo || c?.photoURL || c?.avatar || c?.imageUrl || c?.portraitUrl || '';
+  return c?.photo || c?.photoURL || c?.avatar || c?.imageUrl || c?.portraitUrl || _portraitFallback?.(c) || '';
+}
+
+// Les participants (quêtes, missions) ne copient plus la photo base64 de la
+// fiche (≈17 Mo dupliqués lus à chaque démarrage) : on la retrouve sur la fiche
+// via charId/id. Résolveur fourni au démarrage (évite d'importer STATE ici).
+let _portraitFallback = null;
+export function setPortraitFallback(fn) {
+  _portraitFallback = typeof fn === 'function' ? fn : null;
 }
 
 export function characterPortraitContent(c = {}, opts = {}) {
