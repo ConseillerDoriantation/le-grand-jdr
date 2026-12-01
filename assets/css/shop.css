@@ -4826,6 +4826,16 @@ body .main-content > .sh-page--v2 {
 }
 .shc-card:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
+/* Tuile MJ « + Nouvel article » en fin de catégorie (grille et liste). */
+.shc-add-tile {
+  display: flex; align-items: center; justify-content: center; min-height: 160px;
+  border: 1px dashed var(--border-md); border-radius: 14px; background: transparent;
+  color: var(--text-dim); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.shc-add-tile:hover, .shc-add-tile:focus-visible { border-color: var(--gold); color: var(--gold); background: color-mix(in srgb, var(--gold) 5%, transparent); outline: none; }
+.shc-add-tile.is-row { width: calc(100% - 16px); min-height: 44px; margin: 8px; border-radius: 10px; }
+
 /* Vignette : image, sinon pictogramme sur fond teinté (catégorie ou rareté).
    Le liseré bas porte la couleur de rareté. */
 .shc-card-vis {

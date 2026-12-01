@@ -917,9 +917,14 @@ function _renderResultsHtml(st) {
   const ctx = _cardCtx();
   if (_view === 'home' && !st.hasFilters && !_bulkMode) return _renderHomeShelves(ctx);
   const opts = { showCat: _view === 'home', sortable: STATE.isAdmin && _view === 'items' && !_bulkMode };
+  // MJ, catégorie réelle, dernière page : tuile « + Nouvel article » en fin de liste.
+  // Hors `.sh-sortable-item` → ignorée par le drag et le calcul d'ordre.
+  const addTile = opts.sortable && _activeCat && _activeCat !== '__uncategorized__' && st.p === st.pages
+    ? `<button type="button" class="shc-add-tile${_shopView === 'liste' ? ' is-row' : ''}" data-sh-action="openItemModal" title="Créer un article dans cette catégorie">＋ Nouvel article</button>`
+    : '';
   const body = _shopView === 'liste'
-    ? _renderItemList(st.slice, ctx, opts)
-    : `<div class="shc-grid${opts.sortable ? ' sh-sortable' : ''}" id="sh-items-grid">${st.slice.map(it => _renderCard(it, ctx, opts)).join('')}</div>`;
+    ? _renderItemList(st.slice, ctx, opts, addTile)
+    : `<div class="shc-grid${opts.sortable ? ' sh-sortable' : ''}" id="sh-items-grid">${st.slice.map(it => _renderCard(it, ctx, opts)).join('')}${addTile}</div>`;
   return bulkBar + body + _renderPagination(st.p, st.pages);
 }
 
@@ -1772,13 +1777,13 @@ function _renderCard(item, ctx, { showCat = false, sortable = false } = {}) {
 // L'en-tête est HORS du conteneur sortable (#sh-items-grid) pour ne pas
 // décaler les index de drag.
 // ══════════════════════════════════════════════════════════════════════════════
-function _renderItemList(items, ctx, opts = {}) {
+function _renderItemList(items, ctx, opts = {}, addTile = '') {
   return `<div class="shc-list${STATE.isAdmin ? ' shc-list--admin' : ''}">
     <div class="shc-row shc-row--head" aria-hidden="true">
       <span></span><span>Article</span><span>Caractéristiques</span><span>Rareté</span><span>Stock</span><span>Prix</span><span></span>
     </div>
     <div class="shc-list-body${opts.sortable ? ' sh-sortable' : ''}" id="sh-items-grid">
-      ${items.map(item => _renderItemRow(item, ctx, opts)).join('')}
+      ${items.map(item => _renderItemRow(item, ctx, opts)).join('')}${addTile}
     </div>
   </div>`;
 }
