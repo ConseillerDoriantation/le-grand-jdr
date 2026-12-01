@@ -1756,6 +1756,12 @@ function _statsDataV2Html(sessionKeys) {
   const tracked = Object.entries(_statsData?.chars || {});
   const rosterIds = new Set((STATE.characters || []).map(char => char.id));
   const outsideRoster = tracked.filter(([id]) => !rosterIds.has(id));
+  // Visibilité : personnages masqués des stats (morts, PNJ, abandons…), réversible.
+  const hiddenCount = tracked.filter(([id]) => _statsHiddenChars.has(id)).length;
+  const deadVisible = tracked.filter(([id]) => _statsIsDeadChar(id) && !_statsHiddenChars.has(id)).length;
+  const hideTools = (deadVisible || hiddenCount)
+    ? `<div class="stats-data-hide-tools">${deadVisible ? `<button type="button" data-action="_statsHideAllDead">💀 Masquer les ${deadVisible} mort${deadVisible > 1 ? 's' : ''}</button>` : ''}${hiddenCount ? `<button type="button" data-action="_statsShowAllChars">👁 Tout réafficher (${hiddenCount})</button>` : ''}</div>`
+    : '';
   const detailed = _statsLegacyRollups?.['*']?.relevantLogs || 0;
   const totalRolls = _statsRowsFor(null).reduce((sum, row) => sum + Number(row.actionAverages?.rolls || 0), 0);
   const coverage = totalRolls ? Math.min(100, Math.round(detailed / totalRolls * 100)) : 0;
@@ -1780,11 +1786,13 @@ function _statsDataV2Html(sessionKeys) {
     const played = sessionKeys.filter(key => _statsSessionBucket(statsChar, key));
     const last = [...played].sort().at(-1);
     const player = char.ownerPseudo || char.joueur || char.player || statsChar.player || '—';
-    return `<tr>
-      <td class="stats-data-character">${characterAvatarHtml(char, { size: 24 })}<b>${_esc(name)}</b></td>
+    const hidden = _statsHiddenChars.has(id);
+    const dead = _statsIsDeadChar(id);
+    return `<tr class="${hidden ? 'is-hidden-char' : ''}">
+      <td class="stats-data-character">${characterAvatarHtml(char, { size: 24 })}<b>${dead ? '💀 ' : ''}${_esc(name)}</b>${hidden ? '<span class="stats-data-state is-muted">masqué</span>' : ''}</td>
       <td>${_esc(player)}</td><td>${played.length}</td><td>${last ? _esc(_statsSessionDateParts(last).long) : '—'}</td>
       <td>${rosterIds.has(id) ? '<span class="stats-data-state is-ok">Actif</span>' : '<span class="stats-data-state is-warn">Hors roster</span>'}</td>
-      <td class="stats-data-actions"><button type="button" data-action="_statsCharDates" data-id="${_esc(id)}">Séances</button><button type="button" class="is-icon is-danger" data-action="_statsDelChar" data-id="${_esc(id)}" data-name="${_esc(name)}" title="Supprimer ses statistiques" aria-label="Supprimer ses statistiques">⌫</button></td>
+      <td class="stats-data-actions"><button type="button" data-action="_statsToggleHideChar" data-id="${_esc(id)}" title="${hidden ? 'Réafficher dans les statistiques' : 'Masquer de toutes les vues de stats'}">${hidden ? '👁 Afficher' : '🚫 Masquer'}</button><button type="button" data-action="_statsCharDates" data-id="${_esc(id)}">Séances</button><button type="button" class="is-icon is-danger" data-action="_statsDelChar" data-id="${_esc(id)}" data-name="${_esc(name)}" title="Supprimer ses statistiques" aria-label="Supprimer ses statistiques">⌫</button></td>
     </tr>`;
   };
   const rawGroup = (title, entries) => `<section><h4>${title}</h4>${entries.map(([label, value]) => `<p><span>${label}</span><b>${Number(value || 0).toLocaleString('fr-FR')}</b></p>`).join('')}</section>`;
@@ -1796,7 +1804,7 @@ function _statsDataV2Html(sessionKeys) {
       <div class="${outsideRoster.length ? 'is-warn' : 'is-ok'}"><i>${outsideRoster.length ? '!' : '✓'}</i><span><b>${outsideRoster.length ? `${outsideRoster.length} personnage${outsideRoster.length > 1 ? 's' : ''} hors roster` : 'Roster cohérent'}</b><small>${outsideRoster.length ? outsideRoster.map(([, char]) => char.name).filter(Boolean).join(', ') : 'Aucun personnage inconnu dans les statistiques.'}</small></span></div>
     </div>
     <section class="stats-v2-data-card"><header><div><span>Séances</span><h3>Séances enregistrées</h3></div><small>${sessionKeys.length} séance${sessionKeys.length > 1 ? 's' : ''} · même date = heure affichée</small></header><div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Séance</th><th>Mission · groupe</th><th>Participants</th><th>Correction</th><th>Actions</th></tr></thead><tbody>${sessionModels.map(sessionRow).join('') || '<tr><td colspan="5" class="stats-tbl-z">Aucune séance enregistrée.</td></tr>'}</tbody></table></div></section>
-    <section class="stats-v2-data-card"><header><div><span>Personnages</span><h3>Personnages suivis</h3></div><small>Supprimer ici efface ses statistiques, jamais le personnage.</small></header><div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Personnage</th><th>Joueur·se</th><th>Séances</th><th>Dernière séance</th><th>État</th><th></th></tr></thead><tbody>${tracked.map(charRow).join('') || '<tr><td colspan="6" class="stats-tbl-z">Aucun personnage suivi.</td></tr>'}</tbody></table></div></section>
+    <section class="stats-v2-data-card"><header><div><span>Personnages</span><h3>Personnages suivis</h3></div><small>Masquer retire un personnage de toutes les vues (liste, MVP, classements) sans effacer ses données — réversible. Supprimer efface ses statistiques, jamais le personnage.${hiddenCount ? ` · <b>${hiddenCount} masqué${hiddenCount > 1 ? 's' : ''}</b>` : ''}</small></header>${hideTools}<div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Personnage</th><th>Joueur·se</th><th>Séances</th><th>Dernière séance</th><th>État</th><th></th></tr></thead><tbody>${tracked.map(charRow).join('') || '<tr><td colspan="6" class="stats-tbl-z">Aucun personnage suivi.</td></tr>'}</tbody></table></div></section>
     <details class="stats-v2-raw"><summary><span>⌄</span><b>Compteurs bruts</b><small>· toute la campagne — ancien onglet « Audit »</small></summary><div class="stats-v2-raw-grid">${rawGroup('Combat', [['Attaques', aggregate.combat.attacks], ['Touches', aggregate.combat.hits], ['Dégâts infligés', aggregate.combat.dmgDealt], ['KO infligés', aggregate.combat.kosDealt], ['Dégâts subis', aggregate.combat.dmgTaken], ['Fois mis KO', aggregate.combat.kosTaken]])}${rawGroup('Magie & soutien', [['Sorts lancés', aggregate.combat.spellsCast], ['Soutiens', aggregate.combat.supportSpells], ['Contrôles', aggregate.combat.controlSpells], ['PM dépensés', aggregate.combat.pmSpent], ['Soin prodigué', aggregate.combat.heal]])}${rawGroup('Compétences & RP', [['Jets de compétence', aggregate.skills.rolls], ['Critiques', aggregate.skills.crits], ['Échecs critiques', aggregate.skills.fumbles], ['Journal détaillé', detailed], ['Personnages', tracked.length], ['Séances', sessionKeys.length]])}</div></details>
     <section class="stats-v2-danger"><div><span>Zone de danger</span><h3>Effacer toutes les statistiques</h3><p>Efface les statistiques de <b>${tracked.length} personnage${tracked.length > 1 ? 's' : ''}</b> sur <b>${sessionKeys.length} séance${sessionKeys.length > 1 ? 's' : ''}</b>. Les personnages, missions, groupes et scènes VTT sont conservés.</p></div><button type="button" data-action="_statsResetAsk">⌫ Tout effacer…</button></section>
   </section>`;

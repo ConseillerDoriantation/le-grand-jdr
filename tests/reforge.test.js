@@ -117,8 +117,9 @@ test('câblage artisan : section reforge, action, consommation matériaux, +1 ra
   assert.match(artisan, /scaleMaterials\(craftRecipeMaterials\([^)]*\), cfg\?\.materialPercent\)/); // % de la recette
 });
 
-test('admin : champ materialPercent éditable', () => {
-  assert.match(upg, /data-field="reforge\.materialPercent"/);
+test('admin : part de recette consommée (reforge.pct) éditable dans la modale unifiée', () => {
+  const admin = readFileSync(new URL('../assets/js/shared/artisan-settings.js', import.meta.url), 'utf8');
+  assert.match(admin, /range\('reforge\.pct'/);
 });
 
 test('upgrade-settings stocke la config reforge (par aventure)', () => {
@@ -127,21 +128,14 @@ test('upgrade-settings stocke la config reforge (par aventure)', () => {
 });
 
 test('admin 2b : section reforge éditable (activation, salles, niveaux, or)', () => {
-  // Toggle d'activation (champ littéral).
-  assert.match(upg, /data-field="reforge\.enabled"/);
-  // Mapping discipline→salle : helper templaté + appelé pour les 3 disciplines.
-  assert.match(upg, /data-field="reforge\.disciplineRoom\.\$\{disc\}"/);
-  assert.match(upg, /discRow\('forge'/);
-  assert.match(upg, /discRow\('confection'/);
-  assert.match(upg, /discRow\('orfevre'/);
-  // Niveau requis + or par rareté cible (helper templaté).
-  assert.match(upg, /data-field="reforge\.roomLevelForRarity\.\$\{r\.value\}"/);
-  assert.match(upg, /data-field="reforge\.goldForRarity\.\$\{r\.value\}"/);
-  // Les sélecteurs de salle écrivent une chaîne, pas un nombre.
-  assert.match(upg, /_upgStr: \(el\) => _upgSetField\(el\.dataset\.field, el\.value\)/);
-  assert.match(upg, /data-change="_upgStr"/);
-  // Les sélecteurs viennent du catalogue du Bastion actif, pas d'un doc partagé.
   const admin = readFileSync(new URL('../assets/js/shared/artisan-settings.js', import.meta.url), 'utf8');
+  // Toggle d'activation.
+  assert.match(admin, /data-path="reforge\.on"/);
+  // Niveau de salle requis + or par rareté cible (lignes templatées).
+  assert.match(admin, /reforge\.level\.\$\{r\.value\}/);
+  assert.match(admin, /reforge\.gold\.\$\{r\.value\}/);
+  // Discipline→salle : choisie dans Bases, alimentée par le catalogue du Bastion actif.
+  assert.match(admin, /disc\.\$\{d\.id\}\.room/);
   assert.match(admin, /waitForBastionScope\(\)\.then\(snapshot => snapshot\.bastion\)/);
   assert.doesNotMatch(admin, /getDocData\('bastion', 'main'\)/);
 });

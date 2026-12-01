@@ -48,14 +48,20 @@ export function simulateArtisan(view, {
     recycleFraction: view.dis.pct / 100,
   };
   const quantity = Math.max(1, parseInt(recipe.qty, 10) || craftMaterialQty(tier, craftCfg));
-  const statFamily = familyCap(view, category, format);
-  const statRarity = family === 'anneau' ? statFamily : rarityCapFromTable(view.up.rcap.stats, r);
+  const armor = family === 'armure';
+  const armorBlocked = armor && !view.up.armorUpgradable;
+  const armorCap = kind => armorBlocked ? 0 : rarityCapFromTable(view.up.rcap.armor[kind], r);
+  // L'amulette suit sa propre table par rareté (1★→1 … 5★→5), comme l'armure.
+  const amuletCap = rarityCapFromTable(view.up.rcap.amulet?.stats, r);
+  const statFamily = armor ? armorCap('stats') : family === 'amulette' ? amuletCap : familyCap(view, category, format);
+  const statRarity = (armor || family === 'anneau' || family === 'amulette') ? statFamily : rarityCapFromTable(view.up.rcap.stats, r);
   const statCount = Math.min(statFamily, statRarity);
-  const traitFamily = traitFamilyCap(view, category);
-  const traitRarity = rarityCapFromTable(view.up.rcap.traits, r);
+  const traitFamily = armor ? armorCap('traits') : traitFamilyCap(view, category);
+  const traitRarity = armor ? traitFamily : rarityCapFromTable(view.up.rcap.traits, r);
   const traitCount = Math.min(traitFamily, traitRarity);
   const grid = gridFor(view, category, format);
-  const statCost = family === 'anneau'
+  const statCost = armor ? sum(Object.entries(view.up.armorPrices).filter(([point]) => +point > 0 && +point <= statCount).map(([, cost]) => cost))
+    : family === 'anneau'
     ? statCount * (grid?.prices?.[0] || 0)
     : sum(grid?.prices?.slice(0, statCount));
   const traitCost = traitCount * (Number(view.up.traitAdd) || 0);
@@ -66,7 +72,7 @@ export function simulateArtisan(view, {
   const targetQty = Math.max(1, parseInt(targetRecipe.qty, 10) || craftMaterialQty(targetTier, craftCfg));
   const scaled = scaleMaterials([{ itemId: targetRecipe.mat || '', quantite: targetQty }], view.reforge.pct)[0];
   return {
-    category, family, format, rarity: r, tier, noun: cat?.noun || 'un objet magique', feminine: !!cat?.fem,
+    category, family, format, rarity: r, tier, noun: cat?.noun || 'un objet magique', feminine: !!cat?.fem, armorBlocked,
     materialId: recipe.mat || '', materialName: materialNames[recipe.mat] || '', quantity,
     craftable: family !== 'objmag' && r <= view.craft.maxTier,
     discipline: view.cats?.[category] || '',
@@ -76,7 +82,7 @@ export function simulateArtisan(view, {
     traitCount, traitCost, traitLimitedByRarity: traitRarity < traitFamily,
     upgradeTotal,
     reforge: {
-      applicable: !!target && !!view.reforge.on && family !== 'objmag', target,
+      applicable: !!target && !!view.reforge.on && family !== 'objmag' && !armorBlocked, target,
       room: view.disc?.[view.cats?.[category]]?.room || '',
       level: target ? Math.max(1, parseInt(view.reforge.level?.[target], 10) || 1) : null,
       gold: target ? Math.max(0, Number(view.reforge.gold?.[target]) || 0) : 0,

@@ -614,7 +614,6 @@
   .world-shell,
   .npc-page,
   .bst-page,
-  .rec-page,
   .pp-page,
   .bs-root,
   .adv-page-v2,
@@ -636,7 +635,6 @@
   .world-shell,
   .npc-page,
   .bst-page,
-  .rec-page,
   .pp-page,
   .bs-root,
   .account-page
@@ -698,14 +696,12 @@
 #main-content[data-page="agenda"] .ag-hero-text,
 #main-content[data-page="players"] .pp-hero-title-block,
 #main-content[data-page="bestiaire"] .bst-title-cluster,
-#main-content[data-page="recettes"] .rec-head-titles,
 #main-content[data-page="aventures"] .adv-command-main {
   display: none !important;
 }
 
 #main-content[data-page="agenda"] .ag-hero,
 #main-content[data-page="bestiaire"] .bst-shell-head,
-#main-content[data-page="recettes"] .rec-head,
 #main-content[data-page="aventures"] .adv-command {
   justify-content: flex-end;
 }
@@ -715,10 +711,6 @@
 }
 
 #main-content[data-page="players"] .pp-hero:not(:has(.pp-hero-stats, .pp-roster-summary)) {
-  display: none;
-}
-
-#main-content[data-page="recettes"] .rec-head:not(:has(.rec-head-actions)) {
   display: none;
 }
 
@@ -787,7 +779,6 @@
 #main-content[data-page="bastion"] .bs-hero-desc { display: none !important; }
 
 #main-content[data-page="bestiaire"] .bst-shell-head,
-#main-content[data-page="recettes"] .rec-head,
 #main-content[data-page="aventures"] .adv-command {
   align-items: center;
   min-height: 0;
@@ -799,7 +790,6 @@
 /* La mission active reste un contenu ; l'etat vide n'a pas besoin d'un titre. */
 #main-content[data-page="story"] .trame-banner--empty { display: none; }
 
-#main-content[data-page="recettes"] .rec-eyebrow,
 #main-content[data-page="bestiaire"] .bst-kicker,
 #main-content[data-page="aventures"] .adv-kicker,
 #main-content[data-page="agenda"] .ag-eyebrow,
@@ -818,7 +808,6 @@
   #main-content[data-page="players"] .pp-hero-band,
   #main-content[data-page="bastion"] .bs-root-v2 .bs-hero,
   #main-content[data-page="bestiaire"] .bst-shell-head,
-  #main-content[data-page="recettes"] .rec-head,
   #main-content[data-page="aventures"] .adv-command {
     align-items: flex-start;
   }

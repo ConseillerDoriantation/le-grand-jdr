@@ -57,6 +57,18 @@ test('amulette : la n-ième stat distincte coûte le n-ième palier', () => {
   assert.equal(upgradeResaleBonus(item, settings()), 120);
 });
 
+test('amulette 5★ : les 4e et 5e stats sont valorisées (grille 5 paliers, plus de reprise à 0)', () => {
+  // Régression historique : avec une grille amulette à 3 paliers, les 4e/5e stats
+  // d'une amulette 5★ se revendaient à 0 (palier absent). La grille par défaut
+  // comptant désormais 5 paliers, elles sont tarifées.
+  const amulet5 = { 1: 200, 2: 400, 3: 800, 4: 1200, 5: 1600 };
+  const item = { slotBijou: 'Amulette', upgrades: { statBonus: { for: 1, sag: 1, dex: 1, int: 1, con: 1 } } };
+  assert.equal(upgradeTariffValue(item, settings({ amulet: amulet5 })), 4200); // 200+400+800+1200+1600
+  assert.equal(upgradeResaleBonus(item, settings({ amulet: amulet5 })), 840);  // 20 %
+  // Sans le 5e palier (grille tronquée), la 5e stat retombe à 0 — comportement attendu de _tiers.
+  assert.equal(upgradeTariffValue(item, settings({ amulet: { 1: 200, 2: 400, 3: 800, 4: 1200 } })), 2600);
+});
+
 test('arme : points cumulés sur la grille 1M ou 2M', () => {
   const oneHand = { template: 'arme', format: 'Arme 1M CaC Phy.', upgrades: { statBonus: { for: 2 } } };
   const twoHands = { template: 'arme', mains: 2, upgrades: { statBonus: { for: 2, dex: 1 } } };

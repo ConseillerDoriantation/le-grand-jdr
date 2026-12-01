@@ -34,6 +34,7 @@ import { invalidateDamageTypesCache } from '../shared/damage-types.js';
 import { invalidateWeaponFormatsCache } from '../shared/weapon-formats.js';
 import { invalidateSpellMatricesCache } from '../shared/spell-matrices.js';
 import { invalidateUpgradeSettingsCache } from '../shared/upgrade-settings.js';
+import { invalidateCraftSettingsCache } from '../shared/craft-settings.js';
 import { invalidateCharacterRulesCache, loadCharacterRules } from '../shared/character-rules.js';
 import { invalidateEquipmentSlotsCache, loadEquipmentSlots } from '../shared/equipment-slots.js';
 import { invalidateArmorSetSettingsCache, loadArmorSetSettings } from '../shared/armor-set-settings.js';
@@ -48,6 +49,7 @@ function _invalidateScopedCaches() {
   invalidateWeaponFormatsCache();
   invalidateSpellMatricesCache();
   invalidateUpgradeSettingsCache();
+  invalidateCraftSettingsCache();
   invalidateCharacterRulesCache();
   invalidateEquipmentSlotsCache();
   invalidateArmorSetSettingsCache();
