@@ -63,25 +63,21 @@ test('amulette : le nombre de stats améliorables suit la rareté (1★→1 … 
   assert.match(artisan, /const cap = statCapAt\(item, item\.rarete, s\)/);
 });
 
-test('armure améliorable : flag par aventure + case admin', () => {
+test('armure améliorable : flag par aventure (défaut + merge défensif)', () => {
+  // L'UI de réglage vit dans artisan-settings.js (testée là) ; ici on garde le
+  // contrat de données qui alimente le moteur via _mergeDefaults.
   assert.match(upg, /armorUpgradable: true/);                       // défaut
   assert.match(upg, /armorUpgradable: stored\.armorUpgradable \?\? d\.armorUpgradable/); // merge
-  assert.match(upg, /data-field="armorUpgradable"/);                // case admin
 });
 
-test('upgrade-settings expose rarityCaps et la section admin par rareté', () => {
+test('upgrade-settings : rarityCaps par défaut + merge défensif (anneau/armure/amulette)', () => {
   assert.match(upg, /rarityCaps: \{ \.\.\.DEFAULT_RARITY_CAPS, ring: DEFAULT_RING_CAPS, armor: DEFAULT_ARMOR_CAPS, amulet: DEFAULT_AMULET_CAPS \}/);
   assert.match(upg, /rarityCaps:\s*\{[\s\S]*?traits:\s*\{[\s\S]*?stats:\s*\{/); // merge défensif
+  assert.match(upg, /amulet:\s*\{\s*stats:\s*\{ \.\.\.d\.rarityCaps\.amulet\.stats/); // merge amulette
   // Plafonds propres à l'anneau (profondeur sur ses stats natives).
   assert.deepEqual(DEFAULT_RING_CAPS.traits, { 1: 1, 2: 1, 3: 1, 4: 2, 5: 3 });
   assert.deepEqual(DEFAULT_RING_CAPS.stats, { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 });
   // Plafonds propres à l'armure (1 stat + 1 trait à la base, scale par rareté).
   assert.deepEqual(DEFAULT_ARMOR_CAPS.traits, { 1: 1, 2: 1, 3: 2, 4: 2, 5: 3 });
   assert.deepEqual(DEFAULT_ARMOR_CAPS.stats, { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5 });
-  assert.match(upg, /rarityCaps\.ring\.traits\./); // ligne admin anneau par rareté
-  assert.match(upg, /rarityCaps\.armor\.traits\./); // ligne admin armure par rareté
-  assert.match(upg, /rarityCaps\.amulet\.stats\./); // ligne admin amulette par rareté
-  assert.match(upg, /data-field="rarityCaps\.traits\./);
-  assert.match(upg, /data-field="rarityCaps\.stats\./);
-  assert.match(upg, /Plafonds par rareté/);
 });

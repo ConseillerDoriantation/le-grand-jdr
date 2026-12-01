@@ -3502,6 +3502,12 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
 .stats-root .stats-data-actions button.is-warn { border-color:color-mix(in srgb,var(--amber) 35%,var(--border)); color:var(--amber); }
 .stats-root .stats-data-actions button.is-icon { width:27px; padding:0; background:transparent; }
 .stats-root .stats-data-actions button.is-danger:hover { border-color:var(--crimson); background:color-mix(in srgb,var(--crimson) 8%,transparent); color:var(--crimson); }
+.stats-root .stats-data-state.is-muted { background:var(--surface-2); color:var(--text-dim); }
+.stats-root .stats-data-table tr.is-hidden-char { opacity:.5; }
+.stats-root .stats-data-table tr.is-hidden-char:hover { opacity:.85; }
+.stats-root .stats-data-hide-tools { display:flex; flex-wrap:wrap; gap:7px; padding:0 16px 10px; }
+.stats-root .stats-data-hide-tools button { height:28px; padding:0 11px; border:1px solid var(--border-md); border-radius:8px; background:var(--surface-2); color:var(--text-soft); font-size:10px; font-weight:650; cursor:pointer; }
+.stats-root .stats-data-hide-tools button:hover { border-color:var(--gold, #f4c430); color:var(--text); }
 .stats-root .stats-v2-raw { border-color:var(--border); border-radius:14px; background:var(--surface-1); box-shadow:var(--elev-1); }
 .stats-root .stats-v2-raw summary { min-height:48px; padding:0 16px; display:flex; align-items:center; gap:8px; color:var(--text); font-size:11px; }
 .stats-root .stats-v2-raw summary > span { color:var(--text-dim); }

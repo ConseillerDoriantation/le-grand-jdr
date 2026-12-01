@@ -1,6 +1,6 @@
 // Réglages MJ unifiés : Boutique → Gérer → Artisanat.
 
-import { getDocData, loadCollection } from '../data/firestore.js';
+import { getCurrentAdventureId, getDocData, loadCollection } from '../data/firestore.js';
 import { waitForBastionScope } from './bastion-signal.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
@@ -8,9 +8,10 @@ import { _esc } from './html.js';
 import { openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard } from './modal.js';
 import { showNotif } from './notifications.js';
 import { loadRarities, getRarities } from './rarity.js';
+import { rarityCapFromTable } from './rarity-caps.js';
 import { normalizeDiceSkills, DICE_SKILLS_DEFAULT } from './dice-skills.js';
-import { loadCraftSettings, getCraftSettings, saveCraftSettings, invalidateCraftSettingsCache } from './craft-settings.js';
-import { loadUpgradeSettings, getUpgradeSettings, saveUpgradeSettings, invalidateUpgradeSettingsCache } from './upgrade-settings.js';
+import { loadCraftSettings, getCraftSettings, saveCraftSettings } from './craft-settings.js';
+import { loadUpgradeSettings, getUpgradeSettings, saveUpgradeSettings } from './upgrade-settings.js';
 import {
   ARTISAN_CATEGORIES, ARTISAN_DISCIPLINES, ARTISAN_FAMILIES,
   mergeArtisanSettings, splitArtisanSettings, diffArtisanSettings,
@@ -45,6 +46,7 @@ let saved = null;
 let draft = null;
 let craftBase = null;
 let upgradeBase = null;
+let draftAdventureId = null;
 let activeTab = 'bases';
 let skills = [];
 let rooms = [];
@@ -85,10 +87,10 @@ function disc(id) { return ARTISAN_DISCIPLINES.find(entry => entry.id === id); }
 function categoryLabel(id) { return ARTISAN_CATEGORIES[id]?.label || id; }
 function materialName(id) { return materialNames[id] || ''; }
 
-function field(path, value, { min = 0, max = 99999, step = 1, unit = '', width = 64, optional = false, readonly = false } = {}) {
+function field(path, value, { min = 0, max = 99999, step = 1, unit = '', width = 64, optional = false, readonly = false, label = '' } = {}) {
   return `<label class="acfg-field${!same(get(saved, path), get(draft, path)) ? ' is-modified' : ''}${readonly ? ' is-readonly' : ''}">
-    <input type="number" value="${value ?? ''}" min="${min}" max="${max}" step="${step}" style="--field-width:${width}px"
-      ${readonly ? 'readonly' : ''} data-input="_artCfgField" data-path="${_esc(path)}" ${optional ? 'data-optional="1"' : ''}>
+    <input type="number" value="${_esc(value ?? '')}" min="${min}" max="${max}" step="${step}" style="--field-width:${width}px"
+      ${readonly ? 'readonly' : ''} ${label ? `aria-label="${_esc(label)}"` : ''} data-input="_artCfgField" data-path="${_esc(path)}" ${optional ? 'data-optional="1"' : ''}>
     ${unit ? `<i>${unit}</i>` : ''}</label>`;
 }
 function select(path, value, options, extra = '') {
@@ -136,7 +138,6 @@ function warningMap() {
   for (const cat of Object.keys(ARTISAN_CATEGORIES)) for (let tier = 1; tier <= draft.craft.maxTier; tier++) {
     if (!draft.recipes?.[cat]?.[tier]?.mat) warnings.fabriquer.push(`${categoryLabel(cat)} ${stars(tier)}`);
   }
-  if (draft.up.armorMismatch && !draft.up.armorDetailed) warnings.ameliorer.push('Armures historiques différentes');
   if (!draft.reforge.on) warnings.reforger.push('Reforge désactivée');
   return warnings;
 }
@@ -195,7 +196,7 @@ function renderFabriquer() {
 const GRID_META = {
   w1: { label: 'Arme 1 main', sub: 'Bouclier, baguette et main libre', unit: 'point' },
   w2: { label: 'Arme 2 mains', sub: 'Points de stats distribuables', unit: 'point' },
-  amulette: { label: 'Amulette', sub: '+1 sur une stat distincte', unit: 'stat' },
+  amulette: { label: 'Amulette', sub: 'Coût par stat · plafond suivant la rareté', unit: 'stat' },
   // Anneau : même grille que les autres (Manuel / Progression) ; seul le nombre de
   // points dépend de la rareté (budget, stats natives comprises) → pas de boutons −/+.
   anneau: { label: 'Anneau', sub: 'n-ième point de l’anneau, stats natives comprises', unit: 'point', rarityCap: true },
@@ -211,19 +212,30 @@ function gridRow(key) {
 function effectiveCap(familyCap, rarityCap) { return Math.min(Math.max(0, +familyCap || 0), Math.max(0, +rarityCap || 0)); }
 function renderAmeliorer() {
   const rarities = rarityList();
-  const slots = [['arme', 'Armes'], ['armure', 'Armures'], ['anneau', 'Anneaux'], ['amulette', 'Amulettes'], ['objmag', 'Objets magiques']];
+  const slots = [['arme', 'Armes'], ['anneau', 'Anneaux'], ['amulette', 'Amulettes'], ['objmag', 'Objets magiques']];
   const result = currentResult();
-  const armorWarning = draft.up.armorMismatch ? `<div class="acfg-alert"><b>Les anciennes valeurs Tête, Torse et Pieds diffèrent.</b><button type="button" class="acfg-link" data-action="_artCfgArmorDetails">${draft.up.armorDetailed ? 'Utiliser une valeur commune' : 'Détailler par emplacement'}</button></div>` : '';
-  const armorDetails = draft.up.armorDetailed ? `<div class="acfg-armor-details">${['Tête', 'Torse', 'Pieds'].map(slot => `<label>${slot}${stepper(`up.armorSlots.${slot}`, draft.up.armorSlots[slot])}</label>`).join('')}</div>` : '';
   const capsHeader = rarities.map(r => `<th>${rarityTag(r.value, false)}</th>`).join('');
-  const capRow = (label, path, values) => `<tr><th>${label}</th>${rarities.map(r => `<td>${field(`${path}.${r.value}`, values[r.value] ?? 0, { min: 0, max: 8, width: 34 })}</td>`).join('')}</tr>`;
+  const capRow = (label, path, values, fallback = false) => `<tr><th>${label}</th>${rarities.map(r => `<td>${field(`${path}.${r.value}`, values[r.value] ?? (fallback ? rarityCapFromTable(values, r.value) : 0), { min: 0, max: 8, width: 34, label: `${label} · ${r.name}` })}</td>`).join('')}</tr>`;
+  const armorEnabled = draft.up.armorUpgradable;
+  const armorCaps = draft.up.rcap.armor;
+  const armorSwitch = `<button type="button" role="switch" aria-label="Armures améliorables" aria-checked="${armorEnabled}" class="acfg-switch${armorEnabled ? ' is-on' : ''}" data-action="_artCfgSet" data-path="up.armorUpgradable" data-value="${!armorEnabled}"><i></i>${armorEnabled ? 'Activées' : 'Désactivées'}</button>`;
+  const armorPrices = Array.from({ length: 8 }, (_, i) => i + 1).map(point => `<div><small class="acfg-muted">Point ${point}</small><br>${field(`up.armorPrices.${point}`, draft.up.armorPrices[point] ?? 0, { step: 10, unit: 'PO', label: `Coût du point ${point} d’armure` })}</div>`).join('');
+  const armor = block('Armures', 'Pour cette aventure : points de stats, traits et reforge. La fabrication et le démontage restent disponibles.', `
+    <div class="acfg-table-wrap"><table class="acfg-caps"><thead><tr><th>Plafonds des armures</th>${capsHeader}</tr></thead><tbody>
+      ${capRow('Points de stats max', 'up.rcap.armor.stats', armorCaps.stats, true)}${capRow('Emplacements de traits max', 'up.rcap.armor.traits', armorCaps.traits, true)}
+    </tbody></table></div>
+    <div class="acfg-line-control"><span>Points max sur une même caractéristique</span>${field('up.armorStatMax', draft.up.armorStatMax, { min: 1, max: 8, width: 44, label: 'Points d’armure max sur une même caractéristique' })}</div>
+    <h4 class="acfg-subtitle">Tarifs par point de stat</h4><div class="acfg-prices">${armorPrices}</div>`, armorSwitch);
   const actualRows = [
-    ['Arme 1 main · stats', draft.up.grids.w1.prices.length, 'stats'], ['Arme 2 mains · stats', draft.up.grids.w2.prices.length, 'stats'], ['Amulette · stats', draft.up.grids.amulette.prices.length, 'stats'],
+    ['Arme 1 main · stats', draft.up.grids.w1.prices.length, 'stats'], ['Arme 2 mains · stats', draft.up.grids.w2.prices.length, 'stats'],
     ...slots.map(([id, label]) => [`${label} · traits`, draft.up.slots[id], 'traits']),
   ];
-  return block('Points de stats', 'Le nombre de cases de prix est le plafond réel. Manuel fixe chaque tarif ; Progression calcule base × multiplicateur.', `<div class="acfg-grids">${Object.keys(GRID_META).map(gridRow).join('')}<div class="acfg-grid-row is-disabled"><div><b>Armures et objets magiques</b><small>Pas de points de stats</small></div></div></div>`)
-    + block('Traits', 'Poser un trait consomme un emplacement libre ; remplacer écrase un trait existant.', `<div class="acfg-lines"><div><span>Poser sur un emplacement libre</span>${field('up.traitAdd', draft.up.traitAdd, { step: 10, unit: 'PO' })}</div><div><span>Remplacer un trait</span>${field('up.traitRep', draft.up.traitRep, { step: 10, unit: 'PO' })}</div></div><h4 class="acfg-subtitle">Emplacements par famille</h4><div class="acfg-slots">${slots.map(([id, label]) => `<div><span>${label}</span>${stepper(`up.slots.${id}`, draft.up.slots[id])}</div>`).join('')}</div>${armorWarning}${armorDetails}`)
-    + block('Plafonds par rareté', 'Le plafond effectif est le minimum entre la famille et la rareté.', `<div class="acfg-table-wrap"><table class="acfg-caps"><thead><tr><th>Plafond configuré</th>${capsHeader}</tr></thead><tbody>${capRow('Points de stats max', 'up.rcap.stats', draft.up.rcap.stats)}${capRow('Emplacements de traits max', 'up.rcap.traits', draft.up.rcap.traits)}<tr class="acfg-separator"><th colspan="${rarities.length + 1}">Plafond réel</th></tr>${actualRows.map(([label, familyCap, kind]) => `<tr><th>${label}</th>${rarities.map(r => { const value = effectiveCap(familyCap, draft.up.rcap[kind][r.value]); const limited = +draft.up.rcap[kind][r.value] < +familyCap; return `<td><span class="acfg-effective ${limited ? 'is-rarity' : ''}">${value}</span></td>`; }).join('')}</tr>`).join('')}</tbody></table></div><div class="acfg-legend"><span><i></i>Limité par la famille</span><span><i class="is-rarity"></i>Limité par la rareté</span></div>${example(`Au maximum : <b>${result.statCount}</b> amélioration${result.statCount > 1 ? 's' : ''} de stats et <b>${result.traitCount}</b> trait${result.traitCount > 1 ? 's' : ''}, soit <b>${po(result.upgradeTotal)}</b>.`)}`);
+  // L'amulette n'est plafonnée que par la rareté (table dédiée) : ligne « réel » à part.
+  const amuletRealRow = `<tr><th>Amulette · stats</th>${rarities.map(r => `<td><span class="acfg-effective is-rarity">${rarityCapFromTable(draft.up.rcap.amulet?.stats || {}, r.value)}</span></td>`).join('')}</tr>`;
+  return armor
+    + block('Points de stats', 'Le nombre de cases de prix est le plafond réel. Manuel fixe chaque tarif ; Progression calcule base × multiplicateur.', `<div class="acfg-grids">${Object.keys(GRID_META).map(gridRow).join('')}<div class="acfg-grid-row is-disabled"><div><b>Objets magiques</b><small>Pas de points de stats</small></div></div></div>`)
+    + block('Traits', 'Poser un trait consomme un emplacement libre ; remplacer écrase un trait existant.', `<div class="acfg-lines"><div><span>Poser sur un emplacement libre</span>${field('up.traitAdd', draft.up.traitAdd, { step: 10, unit: 'PO' })}</div><div><span>Remplacer un trait</span>${field('up.traitRep', draft.up.traitRep, { step: 10, unit: 'PO' })}</div></div><h4 class="acfg-subtitle">Emplacements par famille</h4><div class="acfg-slots">${slots.map(([id, label]) => `<div><span>${label}</span>${stepper(`up.slots.${id}`, draft.up.slots[id])}</div>`).join('')}</div>`)
+    + block('Plafonds par rareté', 'Le plafond effectif est le minimum entre la famille et la rareté. L’amulette, elle, suit directement sa propre table (1★ → 1 stat … 5★ → 5).', `<div class="acfg-table-wrap"><table class="acfg-caps"><thead><tr><th>Plafond configuré</th>${capsHeader}</tr></thead><tbody>${capRow('Points de stats max', 'up.rcap.stats', draft.up.rcap.stats)}${capRow('Emplacements de traits max', 'up.rcap.traits', draft.up.rcap.traits)}${capRow('Amulette · stats (par rareté)', 'up.rcap.amulet.stats', draft.up.rcap.amulet?.stats || {}, true)}<tr class="acfg-separator"><th colspan="${rarities.length + 1}">Plafond réel</th></tr>${actualRows.map(([label, familyCap, kind]) => `<tr><th>${label}</th>${rarities.map(r => { const value = effectiveCap(familyCap, draft.up.rcap[kind][r.value]); const limited = +draft.up.rcap[kind][r.value] < +familyCap; return `<td><span class="acfg-effective ${limited ? 'is-rarity' : ''}">${value}</span></td>`; }).join('')}</tr>`).join('')}${amuletRealRow}</tbody></table></div><div class="acfg-legend"><span><i></i>Limité par la famille</span><span><i class="is-rarity"></i>Limité par la rareté</span></div>${example(`Au maximum : <b>${result.statCount}</b> amélioration${result.statCount > 1 ? 's' : ''} de stats et <b>${result.traitCount}</b> trait${result.traitCount > 1 ? 's' : ''}, soit <b>${po(result.upgradeTotal)}</b>.`)}`);
 }
 
 function renderReforger() {
@@ -259,7 +271,7 @@ function renderSimulator() {
   const rarityButtons = rarityList().map(r => `<button type="button" class="${+sim.rarity === +r.value ? 'is-active' : ''}" style="--rarity:${_esc(r.color || '#8a9bb4')}" data-action="_artCfgSim" data-key="rarity" data-value="${r.value}">${stars(r.value)}</button>`).join('');
   const steps = [
     ['fabriquer', '1', 'Fabriquer', craftSay(result), !result.craftable],
-    ['ameliorer', '2', 'Améliorer au maximum', `${result.statCount} stats · ${result.traitCount} traits · <b>${po(result.upgradeTotal)}</b>`, !result.upgradeTotal],
+    ['ameliorer', '2', 'Améliorer au maximum', result.armorBlocked ? 'Amélioration des armures désactivée.' : `${result.statCount} stats · ${result.traitCount} traits · <b>${po(result.upgradeTotal)}</b>`, result.armorBlocked || (!result.statCount && !result.traitCount)],
     ['reforger', '3', 'Reforger', refSay(result), !result.reforge.applicable],
     ['demonter', '4', 'Démonter', disSay(result), false],
     ['demonter', '5', 'Revendre', resSay(result), !result.upgradeTotal || !draft.resale.pct],
@@ -275,6 +287,11 @@ function labelOf(path) {
     [/^craft\.dd\.(\d)$/, (_, t) => `DD ${stars(t)}`], [/^craft\.qty\.(\d)$/, (_, t) => `Quantité ${stars(t)}`],
     [/^recipes\.(\w+)\.(\d)\.mat$/, (_, c, t) => `Recette · ${categoryLabel(c)} ${stars(t)}`],
     [/^up\.grids\.(\w+)\.prices\.\d+$/, (_, g) => `Tarifs · ${GRID_META[g]?.label || g}`],
+    [/^up\.armorUpgradable$/, () => 'Armures améliorables'],
+    [/^up\.armorStatMax$/, () => 'Armures · points max sur une même stat'],
+    [/^up\.armorPrices\.(\d+)$/, (_, point) => `Armures · prix du point ${point}`],
+    [/^up\.rcap\.armor\.(stats|traits)\.(\d+)$/, (_, kind, r) => `Armures · ${kind === 'stats' ? 'points de stats' : 'traits'} ${stars(r)}`],
+    [/^up\.rcap\.amulet\.stats\.(\d+)$/, (_, r) => `Amulette · points de stats ${stars(r)}`],
     [/^reforge\.gold\.(\d)$/, (_, r) => `Or de reforge ${stars(r)}`],
   ];
   for (const [pattern, factory] of replacements) if (pattern.test(path)) return path.replace(pattern, factory);
@@ -343,7 +360,10 @@ async function loadDependencies() {
 }
 
 export async function openArtisanSettings(tab = 'bases') {
+  const adventureId = getCurrentAdventureId();
   await loadDependencies();
+  if (adventureId !== getCurrentAdventureId()) return;
+  draftAdventureId = adventureId;
   craftBase = clone(getCraftSettings()); upgradeBase = clone(getUpgradeSettings());
   saved = mergeArtisanSettings(craftBase, upgradeBase); draft = clone(saved);
   changesOpen = false; loadLocal(tab); render({ preserveScroll: false });
@@ -357,11 +377,18 @@ export function openArtisanRecipesAdmin() {
 
 async function save() {
   if (!differences().length) return;
+  if (draftAdventureId !== getCurrentAdventureId()) {
+    clearModalCloseGuard(); closeModalDirect();
+    showNotif('L’aventure a changé. Rouvre les réglages d’artisanat.', 'error');
+    return;
+  }
+  const previous = splitArtisanSettings(saved, craftBase, upgradeBase);
   const { craft, upgrade } = splitArtisanSettings(draft, craftBase, upgradeBase);
   try {
-    await Promise.all([saveCraftSettings(craft), saveUpgradeSettings(upgrade)]);
-    invalidateCraftSettingsCache(); invalidateUpgradeSettingsCache();
-    // Recharge immédiatement les caches avec les documents enregistrés, sans lecture Firestore.
+    await Promise.all([
+      same(previous.craft, craft) ? null : saveCraftSettings(craft),
+      same(previous.upgrade, upgrade) ? null : saveUpgradeSettings(upgrade),
+    ]);
     craftBase = craft; upgradeBase = upgrade; saved = mergeArtisanSettings(craft, upgrade); draft = clone(saved);
     clearModalCloseGuard(); closeModalDirect(); showNotif('Réglages de l’artisanat enregistrés.', 'success');
   } catch (error) { console.error('[artisan-settings] save', error); showNotif('Impossible d’enregistrer les réglages.', 'error'); }
@@ -383,20 +410,19 @@ registerActions({
     if (mode && get(draft, el.dataset.path) === 'formule') { const grid = draft.up.grids[mode[1]]; grid.base = grid.prices[0] || 0; grid.mult = grid.prices[1] && grid.prices[0] ? Math.max(1, Math.round(grid.prices[1] / grid.prices[0] * 10) / 10) : 2; recomputeGrid(mode[1]); }
     render();
   },
-  _artCfgStep: el => { const path = el.dataset.path, next = Math.max(0, Math.min(8, (+get(draft, path) || 0) + +el.dataset.delta)); put(draft, path, next); if (path === 'up.slots.armure' && !draft.up.armorDetailed) for (const slot of ['Tête', 'Torse', 'Pieds']) draft.up.armorSlots[slot] = next; render(); },
+  _artCfgStep: el => { const path = el.dataset.path, next = Math.max(0, Math.min(8, (+get(draft, path) || 0) + +el.dataset.delta)); put(draft, path, next); render(); },
   _artCfgGridCap: el => {
     const grid = draft.up.grids[el.dataset.grid], delta = +el.dataset.delta;
     if (delta < 0 && grid.prices.length > 1) grid.prices.pop();
     if (delta > 0 && grid.prices.length < 8) { const last = grid.prices.at(-1) || 0, previous = grid.prices.at(-2) ?? 0; grid.prices.push(last + Math.max(10, last - previous)); }
     if (grid.mode === 'formule') recomputeGrid(el.dataset.grid); render();
   },
-  _artCfgArmorDetails: () => { draft.up.armorDetailed = !draft.up.armorDetailed; if (!draft.up.armorDetailed) for (const slot of ['Tête', 'Torse', 'Pieds']) draft.up.armorSlots[slot] = draft.up.slots.armure; render(); },
   _artCfgFill: el => { const before = clone(draft); for (let tier = 1; tier <= draft.craft.maxTier; tier++) { if (draft.recipes?.[el.dataset.cat]?.[tier]?.mat) continue; const match = recipeAutoCandidate(el.dataset.cat, tier); if (match) put(draft, `recipes.${el.dataset.cat}.${tier}.mat`, match.id); } render(); toast('Recettes de la ligne complétées.', () => { draft = before; render(); }); },
   _artCfgFillAll: () => { const before = clone(draft); let count = 0; for (const cat of Object.keys(ARTISAN_CATEGORIES)) for (let tier = 1; tier <= draft.craft.maxTier; tier++) { if (draft.recipes?.[cat]?.[tier]?.mat) continue; const match = recipeAutoCandidate(cat, tier); if (match) { put(draft, `recipes.${cat}.${tier}.mat`, match.id); count++; } } render(); toast(`${count} recette${count > 1 ? 's' : ''} complétée${count > 1 ? 's' : ''}.`, () => { draft = before; render(); }); },
   _artCfgPresetMenu: el => el.closest('.acfg-preset')?.classList.toggle('is-open'),
   _artCfgPreset: el => { const before = clone(draft); draft = applyEconomyPreset(draft, el.dataset.preset); render(); toast(`Économie « ${ARTISAN_PRESETS.find(p => p.id === el.dataset.preset)?.label} » appliquée.`, () => { draft = before; render(); }); },
   _artCfgChanges: () => { changesOpen = !changesOpen; renderPartial(); },
-  _artCfgUndo: el => { const path = el.dataset.path; const gridMatch = path.match(/^up\.grids\.(\w+)\.prices\./); if (gridMatch) put(draft, `up.grids.${gridMatch[1]}.prices`, clone(get(saved, `up.grids.${gridMatch[1]}.prices`))); else put(draft, path, clone(get(saved, path))); render(); },
+  _artCfgUndo: el => { const path = el.dataset.path.replace(/^(up\.grids\.\w+\.prices)\.\d+$/, '$1'); const previous = get(saved, path); put(draft, path, previous === undefined ? undefined : clone(previous)); render(); },
   _artCfgReset: () => { const before = clone(draft); draft = mergeArtisanSettings({}, {}); render(); toast('Valeurs par défaut restaurées.', () => { draft = before; render(); }); },
   _artCfgCancel: () => { draft = clone(saved); clearModalCloseGuard(); closeModalDirect(); },
   _artCfgSave: () => save(),

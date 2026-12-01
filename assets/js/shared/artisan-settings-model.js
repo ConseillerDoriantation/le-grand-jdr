@@ -3,7 +3,7 @@
 // world/upgrade_settings ; seule l'interface les présente comme un parcours.
 
 import { DEFAULT_CRAFT_CONFIG } from './craft-engine.js';
-import { DEFAULT_RARITY_CAPS } from './rarity-caps.js';
+import { DEFAULT_RARITY_CAPS, DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS } from './rarity-caps.js';
 import { DEFAULT_REFORGE, mergeReforge } from './reforge.js';
 
 export const ARTISAN_DISCIPLINES = [
@@ -38,15 +38,17 @@ const numbered = table => Object.keys(table || {}).map(Number).filter(Number.isF
 export const DEFAULT_ARTISAN_UPGRADE = {
   trait: { deconstructCost: 0, addTraitFromFragment: 100, overwriteTrait: 200, extractAllTraits: false },
   weapon: { '1H': { 1: 150, 2: 300 }, '2H': { 1: 250, 2: 500, 3: 800, 4: 1200 } },
-  amulet: { 1: 200, 2: 400, 3: 800 },
+  amulet: { 1: 200, 2: 400, 3: 800, 4: 1200, 5: 1600 },
   // Anneau : prix du n-ième point de son budget (stats natives comprises), comme
   // l'Atelier le facture — mêmes valeurs que DEFAULT_UPGRADE_SETTINGS.ring.
   ring: { 1: 250, 2: 450, 3: 700, 4: 1000, 5: 1400 },
+  armor: { 1: 150, 2: 300, 3: 500, 4: 700, 5: 900 },
+  armorUpgradable: true,
   caps: {
-    weapon1H: 2, weapon2H: 4, amulet: 3, ring: 1,
+    weapon1H: 2, weapon2H: 4, amulet: 5, ring: 1, armorStatMax: 3,
     traitsPerItem: { arme: 2, 'Tête': 1, 'Torse': 1, 'Pieds': 1, 'Amulette': 1, 'Anneau': 1, 'Objet magique': 1 },
   },
-  rarityCaps: clone(DEFAULT_RARITY_CAPS),
+  rarityCaps: clone({ ...DEFAULT_RARITY_CAPS, armor: DEFAULT_ARMOR_CAPS, amulet: DEFAULT_AMULET_CAPS }),
   reforge: clone(DEFAULT_REFORGE),
   refundUpgradeRatio: 0,
   pricing: {},
@@ -93,15 +95,21 @@ export function mergeArtisanSettings(craftStored = {}, upgradeStored = {}) {
   const upgrade = {
     ...clone(d), ...clone(upgradeStored),
     trait: { ...d.trait, ...(upgradeStored.trait || {}) },
+    armor: { ...d.armor, ...(upgradeStored.armor || {}) },
     caps: { ...d.caps, ...(upgradeStored.caps || {}), traitsPerItem: { ...d.caps.traitsPerItem, ...(upgradeStored.caps?.traitsPerItem || {}) } },
     rarityCaps: {
       stats: { ...d.rarityCaps.stats, ...(upgradeStored.rarityCaps?.stats || {}) },
       traits: { ...d.rarityCaps.traits, ...(upgradeStored.rarityCaps?.traits || {}) },
+      armor: {
+        stats: { ...d.rarityCaps.armor.stats, ...(upgradeStored.rarityCaps?.armor?.stats || {}) },
+        traits: { ...d.rarityCaps.armor.traits, ...(upgradeStored.rarityCaps?.armor?.traits || {}) },
+      },
+      amulet: {
+        stats: { ...d.rarityCaps.amulet.stats, ...(upgradeStored.rarityCaps?.amulet?.stats || {}) },
+      },
     },
     reforge: mergeReforge(upgradeStored.reforge),
   };
-  const armorValues = ['Tête', 'Torse', 'Pieds'].map(k => Math.max(0, Number(upgrade.caps.traitsPerItem[k]) || 0));
-  const armorMismatch = new Set(armorValues).size > 1;
   const disc = {};
   for (const dsc of ARTISAN_DISCIPLINES) disc[dsc.id] = {
     skill: craft.disciplineCompetence[dsc.id] || '',
@@ -128,16 +136,15 @@ export function mergeArtisanSettings(craftStored = {}, upgradeStored = {}) {
     up: {
       traitAdd: upgrade.trait.addTraitFromFragment,
       traitRep: upgrade.trait.overwriteTrait,
+      armorUpgradable: upgrade.armorUpgradable !== false,
+      armorStatMax: Math.max(1, parseInt(upgrade.caps.armorStatMax, 10) || d.caps.armorStatMax),
+      armorPrices: upgrade.armor,
       slots: {
         arme: upgrade.caps.traitsPerItem.arme,
-        armure: Math.max(...armorValues),
         anneau: upgrade.caps.traitsPerItem.Anneau,
         amulette: upgrade.caps.traitsPerItem.Amulette,
         objmag: upgrade.caps.traitsPerItem['Objet magique'],
       },
-      armorSlots: { 'Tête': armorValues[0], 'Torse': armorValues[1], 'Pieds': armorValues[2] },
-      armorDetailed: armorMismatch,
-      armorMismatch,
       grids: {
         w1: grid(upgrade, '1H', upgrade.weapon?.['1H'], upgrade.caps.weapon1H, d.weapon['1H']),
         w2: grid(upgrade, '2H', upgrade.weapon?.['2H'], upgrade.caps.weapon2H, d.weapon['2H']),
@@ -193,29 +200,33 @@ export function splitArtisanSettings(view, craftBase = {}, upgradeBase = {}) {
     extractAllTraits: !!view.dis.all,
   };
   upgrade.weapon = { '1H': priceTable(view.up.grids.w1.prices), '2H': priceTable(view.up.grids.w2.prices) };
-  upgrade.amulet = priceTable(view.up.grids.amulette.prices);
+  upgrade.amulet = { ...upgrade.amulet, ...priceTable(view.up.grids.amulette.prices) };
   upgrade.ring = priceTable(view.up.grids.anneau.prices);
-  const armor = view.up.armorDetailed
-    ? view.up.armorSlots
-    : { 'Tête': view.up.slots.armure, 'Torse': view.up.slots.armure, 'Pieds': view.up.slots.armure };
+  upgrade.armorUpgradable = view.up.armorUpgradable;
+  upgrade.armor = clone(view.up.armorPrices);
   upgrade.caps = {
     ...(upgrade.caps || {}),
     weapon1H: view.up.grids.w1.prices.length,
     weapon2H: view.up.grids.w2.prices.length,
     amulet: view.up.grids.amulette.prices.length,
     ring: 1,
+    armorStatMax: view.up.armorStatMax,
     traitsPerItem: {
+      ...DEFAULT_ARTISAN_UPGRADE.caps.traitsPerItem,
       ...(upgrade.caps?.traitsPerItem || {}),
       arme: Math.max(0, Number(view.up.slots.arme) || 0),
-      'Tête': Math.max(0, Number(armor['Tête']) || 0),
-      'Torse': Math.max(0, Number(armor['Torse']) || 0),
-      'Pieds': Math.max(0, Number(armor['Pieds']) || 0),
       'Amulette': Math.max(0, Number(view.up.slots.amulette) || 0),
       'Anneau': Math.max(0, Number(view.up.slots.anneau) || 0),
       'Objet magique': Math.max(0, Number(view.up.slots.objmag) || 0),
     },
   };
-  upgrade.rarityCaps = clone(view.up.rcap);
+  const rarityCaps = clone(view.up.rcap);
+  upgrade.rarityCaps = {
+    ...upgrade.rarityCaps,
+    ...rarityCaps,
+    armor: { ...upgrade.rarityCaps?.armor, ...rarityCaps.armor },
+    amulet: { ...upgrade.rarityCaps?.amulet, ...rarityCaps.amulet },
+  };
   upgrade.reforge = {
     ...(upgrade.reforge || {}), enabled: !!view.reforge.on,
     materialPercent: clamp(view.reforge.pct, 0, 100),
