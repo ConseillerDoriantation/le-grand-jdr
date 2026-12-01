@@ -5269,7 +5269,9 @@ body .main-content > .sh-page--v2 {
 
 /* Étagères de la vue Tout. */
 .shc-results { min-width: 0; }
-.shc-shelf { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-bottom: 26px; }
+/* content-visibility : les ~18 étagères hors écran ne sont pas mises en page
+   (style+layout de la page ~200 ms → ~25 ms). Taille réservée ≈ une étagère. */
+.shc-shelf { display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-bottom: 26px; content-visibility: auto; contain-intrinsic-size: auto 370px; }
 .shc-shelf.is-pick {
   padding: 14px 16px 6px;
   border: 1px solid var(--border-bright);

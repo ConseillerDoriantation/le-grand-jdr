@@ -575,6 +575,7 @@ export async function renderShop() {
     unmountArtisanPage();
     _mountSortables();
     _syncShelfNavigation();
+    _hydrateShopVisuals();
   } else if (_shopSection === 'atelier') {
     unmountArtisanPage();
     _renderAtelier();
@@ -1688,8 +1689,36 @@ function _adminItemBtns(item, st) {
     <button type="button" class="shc-icon-btn" data-sh-action="deleteItem" data-id="${item.id}" title="Supprimer l’article" aria-label="Supprimer l’article">🗑️</button>`;
 }
 
+// Visuels base64 différés : ~110 fonds de carte inlinés (~5 Mo) étaient analysés
+// et décodés à chaque visite (~300 ms de gel). Le HTML ne porte qu'une clé ; le
+// fond est posé quand la carte approche de l'écran (_hydrateShopVisuals).
+const _shLazyVis = [];
+const _shLazyVisKeys = new Map();
+let _shVisObserver = null;
 function _itemVisStyle(item) {
-  return item.image ? ` style="background-image:url('${_esc(item.image)}')"` : '';
+  if (!item.image) return '';
+  if (!/^data:/i.test(item.image)) return ` style="background-image:url('${_esc(item.image)}')"`;
+  let key = _shLazyVisKeys.get(item.image);
+  if (key === undefined) { key = _shLazyVis.push(item.image) - 1; _shLazyVisKeys.set(item.image, key); }
+  return ` data-sh-vis="${key}"`;
+}
+function _showShopVisual(el) {
+  const url = _shLazyVis[+el.dataset.shVis];
+  el.removeAttribute('data-sh-vis');
+  if (url) el.style.backgroundImage = `url("${url}")`;
+}
+function _hydrateShopVisuals() {
+  // Repart de zéro à chaque rendu : les anciennes cartes ont quitté le DOM.
+  _shVisObserver?.disconnect();
+  const pending = document.querySelectorAll('#main-content [data-sh-vis]');
+  if (!pending.length) return;
+  if (typeof IntersectionObserver !== 'function') { pending.forEach(_showShopVisual); return; }
+  _shVisObserver ||= new IntersectionObserver(entries => entries.forEach(entry => {
+    if (!entry.isIntersecting) return;
+    _shVisObserver.unobserve(entry.target);
+    _showShopVisual(entry.target);
+  }), { rootMargin: '600px' });
+  pending.forEach(el => _shVisObserver.observe(el));
 }
 
 // Variables CSS de couleur : --rar (rareté) et --tint (couleur de catégorie,
@@ -2764,6 +2793,7 @@ function _updateResults() {
 
   results.innerHTML = _renderResultsHtml(st);
   _syncShelfNavigation();
+  _hydrateShopVisuals();
   _refocus(refocus);
   // Le remplacement de innerHTML détruit l'ancien conteneur Sortable. Le
   // remonter à la frame suivante permet d'enchaîner les déplacements sans
@@ -2771,19 +2801,35 @@ function _updateResults() {
   _scheduleSortablesMount();
 }
 
+// Les étagères hors écran ne sont pas mises en page (content-visibility:auto,
+// shop.css) : mesurer leur largeur ici forcerait la mise en page des ~18
+// étagères (~300 ms). Chaque étagère se synchronise quand elle devient visible.
+let _shelfNavObserver = null;
 function _syncShelfNavigation() {
-  requestAnimationFrame(() => document.querySelectorAll('.shc-shelf-scroll').forEach(scroller => {
+  _shelfNavObserver?.disconnect();
+  const scrollers = document.querySelectorAll('.shc-shelf-scroll');
+  if (!scrollers.length) return;
+  scrollers.forEach(scroller => {
     const row = scroller.querySelector('.shc-shelf-row');
     const left = scroller.querySelector('.shc-shelf-nav.is-left');
     const right = scroller.querySelector('.shc-shelf-nav.is-right');
     if (!row || !left || !right) return;
-    const sync = () => {
+    scroller.__shelfSync = () => {
       left.hidden = row.scrollLeft < 4;
       right.hidden = row.scrollLeft + row.clientWidth >= row.scrollWidth - 4;
     };
-    row.onscroll = sync;
-    sync();
+    row.onscroll = scroller.__shelfSync;
+  });
+  if (typeof IntersectionObserver !== 'function') {
+    requestAnimationFrame(() => scrollers.forEach(scroller => scroller.__shelfSync?.()));
+    return;
+  }
+  _shelfNavObserver ||= new IntersectionObserver(entries => entries.forEach(entry => {
+    if (!entry.isIntersecting) return;
+    _shelfNavObserver.unobserve(entry.target);
+    entry.target.__shelfSync?.();
   }));
+  scrollers.forEach(scroller => { if (scroller.__shelfSync) _shelfNavObserver.observe(scroller); });
 }
 
 function _refreshSmartFiltersFromCache() {
