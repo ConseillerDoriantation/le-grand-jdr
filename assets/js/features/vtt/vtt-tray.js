@@ -193,6 +193,43 @@ export function _vttToggleOn() { _trayOnOpen  = !_trayOnOpen;  _saveTrayPref('on
 export function _vttToggleOff() { _trayOffOpen = !_trayOffOpen; _saveTrayPref('off', _trayOffOpen); _renderTraySoon(); }
 export function _vttToggleNpc() { _trayNpcOpen = !_trayNpcOpen; _saveTrayPref('npc', _trayNpcOpen); _renderTraySoon(); }
 
+// Remplace le contenu seulement s'il a changé : garde le défilement et évite de
+// réinjecter (et faire redécoder) des dizaines de portraits à chaque rendu du tray.
+function _setHtmlIfChanged(el, html) {
+  if (el.__vttHtml === html) return;
+  el.__vttHtml = html;
+  el.innerHTML = html;
+}
+
+function _bestiaryPanelHtml(bsts, total) {
+  const grid = bsts.length
+    ? `<div class="vtt-bst-grid">${bsts.map(b => {
+        const { img, pv, ca, vit, family } = b;
+        const init = (b.nom || '?')[0].toUpperCase();
+        return `<div class="vtt-bst-tile" role="button" tabindex="0" draggable="true" data-vtt-drag="beast:${b.id}" data-vtt-fn="_vttPlaceFromBestiary" data-vtt-args="${b.id}"
+            title="${_esc(b.nom || 'Créature')} · PV ${pv} · clic = centre · glisser sur la carte = à l'endroit voulu">
+          <div class="vtt-bst-portrait">${img ? `<img src="${_esc(img)}" alt="${_esc(b.nom || '')}" loading="lazy">` : `<span class="vtt-bst-icon">${_esc(init)}</span>`}</div>
+          <div class="vtt-bst-info">
+            <div class="vtt-bst-name">${_esc(b.nom || 'Créature')}</div>
+            ${family ? `<div class="vtt-bst-type">${_esc(family)}</div>` : ''}
+            <div class="vtt-bst-meta">
+              <span><i>PV</i> ${pv}</span>
+              <span><i>CA</i> ${ca}</span>
+              ${vit ? `<span><i>VIT</i> ${vit} m</span>` : ''}
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>`
+    : `<div class="vtt-tray-empty">${total ? 'Aucun résultat' : 'Bestiaire vide'}</div>`;
+  return `
+    <div class="vtt-bst-head">
+      <strong>Bestiaire</strong>
+      <span>${bsts.length}/${total}</span>
+      <i></i>
+    </div>
+    <div class="vtt-bst-scroll">${grid}</div>`;
+}
+
 // Coalesce les rafales de snapshots (chrs/npcs/bsts/toks au mount) → 1 render par tick
 let _trayDirty = false;
 export function _renderTraySoon() {
@@ -397,10 +434,10 @@ export function _renderTrayImpl() {
     const onlineReserveCount = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId)).length;
     const selectionBar = _reservePicked.size ? `<div class="vtt-res-selection"><span><b>${_reservePicked.size}</b> sélectionné${_reservePicked.size > 1 ? 's' : ''}</span><button data-vtt-fn="_vttReserveClearPicked">Annuler</button><button class="primary" data-vtt-fn="_vttReservePlacePicked">＋ Placer</button></div>` : '';
     reEl.hidden = !showReserve;
-    reEl.innerHTML = showReserve ? `
+    _setHtmlIfChanged(reEl, showReserve ? `
       ${blockedSummons.length ? `<div class="vtt-res-summon-warning"><span>🐾 ${blockedSummons.length} invocation${blockedSummons.length > 1 ? 's' : ''} bloquée${blockedSummons.length > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttClearReserveSummons">Dissiper</button></div>` : ''}
       <div class="vtt-res-scroll vtt-res-cards is-list${_reservePicked.size ? ' is-selecting' : ''}">${list}</div>
-      ${selectionBar}` : '';
+      ${selectionBar}` : '');
 
     const bringEl = document.getElementById('vtt-bring-group');
     if (bringEl) {
@@ -417,37 +454,27 @@ export function _renderTrayImpl() {
     beEl.hidden = !showBestiary;
     const bsts = Object.values(VS.bestiary)
       .filter(b => !_bstSearch || _searchIncludes(b.nom || '', _bstSearch))
-      .sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr', { sensitivity: 'base' }));
-    const grid = bsts.length
-      ? `<div class="vtt-bst-grid">${bsts.map(b => {
-          const img = normalizeImageUrl(b.imageUrl || b.photoURL || b.photo || b.avatar || b.portraitUrl || '');
-          const init = (b.nom || '?')[0].toUpperCase();
-          const pv = parseInt(b.pvMax ?? b.pv ?? b.hpMax ?? 0, 10) || '?';
-          const ca = parseInt(b.ca ?? b.defense ?? 0, 10) || '?';
-          const vit = parseInt(b.vitesse ?? b.speed ?? b.movement ?? 0, 10) || 0;
-          const family = b.type || b.famille || b.categorie || '';
-          return `<div class="vtt-bst-tile" role="button" tabindex="0" draggable="true" data-vtt-drag="beast:${b.id}" data-vtt-fn="_vttPlaceFromBestiary" data-vtt-args="${b.id}"
-              title="${_esc(b.nom || 'Créature')} · PV ${pv} · clic = centre · glisser sur la carte = à l'endroit voulu">
-            <div class="vtt-bst-portrait">${img ? `<img src="${_esc(img)}" alt="${_esc(b.nom || '')}" loading="lazy">` : `<span class="vtt-bst-icon">${_esc(init)}</span>`}</div>
-            <div class="vtt-bst-info">
-              <div class="vtt-bst-name">${_esc(b.nom || 'Créature')}</div>
-              ${family ? `<div class="vtt-bst-type">${_esc(family)}</div>` : ''}
-              <div class="vtt-bst-meta">
-                <span><i>PV</i> ${pv}</span>
-                <span><i>CA</i> ${ca}</span>
-                ${vit ? `<span><i>VIT</i> ${vit} m</span>` : ''}
-              </div>
-            </div>
-          </div>`;
-        }).join('')}</div>`
-      : `<div class="vtt-tray-empty">${Object.keys(VS.bestiary).length ? 'Aucun résultat' : 'Bestiaire vide'}</div>`;
-    beEl.innerHTML = `
-      <div class="vtt-bst-head">
-        <strong>Bestiaire</strong>
-        <span>${bsts.length}/${Object.keys(VS.bestiary).length}</span>
-        <i></i>
-      </div>
-      <div class="vtt-bst-scroll">${grid}</div>`;
+      .sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr', { sensitivity: 'base' }))
+      .map(b => ({
+        id: b.id,
+        nom: b.nom || '',
+        img: normalizeImageUrl(b.imageUrl || b.photoURL || b.photo || b.avatar || b.portraitUrl || ''),
+        pv: parseInt(b.pvMax ?? b.pv ?? b.hpMax ?? 0, 10) || '?',
+        ca: parseInt(b.ca ?? b.defense ?? 0, 10) || '?',
+        vit: parseInt(b.vitesse ?? b.speed ?? b.movement ?? 0, 10) || 0,
+        family: b.type || b.famille || b.categorie || '',
+      }));
+    // Le tray se redessine à chaque PV, déplacement de token ou signal de présence,
+    // alors que le bestiaire ne change presque jamais. Ses portraits sont souvent
+    // intégrés en base64 (~10 Mo d'HTML) : les réinjecter à chaque fois gelait
+    // Firefox plusieurs secondes (« ce script ralentit la page »). On ne reconstruit
+    // donc que si ce qui est affiché change (signature légère, sans les images entières).
+    const total = Object.keys(VS.bestiary).length;
+    const sig = `${total}§${bsts.map(b => [b.id, b.nom, b.pv, b.ca, b.vit, b.family, b.img.length, b.img.slice(-32)].join('|')).join('§')}`;
+    if (beEl.__vttSig !== sig) {
+      beEl.__vttSig = sig;
+      beEl.innerHTML = _bestiaryPanelHtml(bsts, total);
+    }
   }
 
   if (focusedSearch != null) {
