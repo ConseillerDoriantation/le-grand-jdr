@@ -384,23 +384,19 @@ export async function selectAdventure(adv) {
   );
 
   // Les calculs de personnage doivent etre prets avant le premier rendu.
-  // Chaque aventure possede son propre document world/character_rules.
-  await loadCharacterRules().catch(e =>
-    console.warn('[adventure] regles de personnage non chargees', e?.code || e)
-  );
-
-  // La fiche, la boutique et le VTT partagent les slots de cette aventure.
-  await loadEquipmentSlots().catch(e =>
-    console.warn('[adventure] emplacements d\'equipement non charges', e?.code || e)
-  );
-
-  await loadArmorSetSettings().catch(e =>
-    console.warn('[adventure] bonus de set non charges', e?.code || e)
-  );
-
-  await loadSpellSystem().catch(e =>
-    console.warn('[adventure] systeme de sorts non charge', e?.code || e)
-  );
+  // Quatre documents world/* indépendants (règles, emplacements d'équipement —
+  // partagés fiche/boutique/VTT —, bonus de set, sorts) : chargés en parallèle
+  // (~4 allers-retours en série retardaient d'autant les abonnements de session).
+  await Promise.all([
+    loadCharacterRules().catch(e =>
+      console.warn('[adventure] regles de personnage non chargees', e?.code || e)),
+    loadEquipmentSlots().catch(e =>
+      console.warn('[adventure] emplacements d\'equipement non charges', e?.code || e)),
+    loadArmorSetSettings().catch(e =>
+      console.warn('[adventure] bonus de set non charges', e?.code || e)),
+    loadSpellSystem().catch(e =>
+      console.warn('[adventure] systeme de sorts non charge', e?.code || e)),
+  ]);
 
   // Démarre les listeners session-live (1 onSnapshot/collection partagée
   // par toutes les pages — coupe la majorité des lectures pour la session).
