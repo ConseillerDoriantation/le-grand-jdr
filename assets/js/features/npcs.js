@@ -709,6 +709,7 @@ export async function renderNpcs() {
   if (!_npcs.some(npc => npc.id === _activeId)) _activeId = _npcs[0]?.id || null;
   _syncNpcRoute({ replace: true });
   _renderPage(content);
+  let renderedNpcs = _npcs;
   _npcAffiRenderedSignature = _npcAffiUiSignature();
   _bindCharPickOutside();
 
@@ -717,6 +718,13 @@ export async function renderNpcs() {
   // Pour `npc_affinites` (page-scoped), le watch sert aussi de fetch initial
   // → pas de double-read.
   watchPageCollection('npcs-list', 'npcs', 'npcs', data => {
+    // Collection session-live : le premier rappel (synchrone ou presque) renvoie
+    // le cache qu'on vient d'afficher → ne pas reconstruire liste + fiche
+    // (~2 Mo, ~60 ms) pour rien. Uniquement ce premier rappel : un cache patché
+    // en place garderait la même référence lors des vraies mises à jour.
+    const firstEcho = data === renderedNpcs && data === _npcs && !_pendingTargetNpcId;
+    renderedNpcs = null;
+    if (firstEcho) return;
     _npcs = data;
     if (_pendingTargetNpcId && _npcs.some(n => n.id === _pendingTargetNpcId)) {
       _activeId = _pendingTargetNpcId;
