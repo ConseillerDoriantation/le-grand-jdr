@@ -132,6 +132,27 @@ let _achRenderedContentEl = null;
 let _achLastRenderSignature = '';
 let _achRenderEpoch = 0;
 let _achLocalMutationDepth = 0;
+// Images base64 différées : la galerie en contient ~100 Mo (illustrations
+// 1400 px + avatars répétés). Inlinées dans le HTML, le navigateur devait
+// analyser et décoder le tout à chaque rendu (~1,3 s de gel). Le HTML ne porte
+// qu'une clé ; le vrai src est posé quand l'image approche de l'écran.
+const _achLazyKeys = new Map();
+const _achLazyUrls = [];
+function _achImgSrcAttr(url) {
+  if (!url || !/^data:/i.test(url)) return `src="${_esc(url || '')}"`;
+  let key = _achLazyKeys.get(url);
+  if (key === undefined) { key = _achLazyUrls.push(url) - 1; _achLazyKeys.set(url, key); }
+  return `data-ach-lazy="${key}"`;
+}
+function _achHydrateLazyImages(root) {
+  if (!root) return;
+  const imgs = root.matches?.('img[data-ach-lazy]') ? [root] : root.querySelectorAll('img[data-ach-lazy]');
+  imgs.forEach(img => {
+    const url = _achLazyUrls[+img.dataset.achLazy];
+    img.removeAttribute('data-ach-lazy');
+    if (url) img.src = url;
+  });
+}
 let _achBulkMode = false;
 const _achBulkSelected = new Set();
 let _achScrollHost = null;
@@ -439,18 +460,24 @@ function _achInstallImageWarmup(gallery) {
   scrollTarget.addEventListener('scroll', onScroll, { passive: true });
   const onImageLoad = event => rememberRatio(event.target);
   gallery.addEventListener('load', onImageLoad, true);
+  // On observe les cartes (pas les images) : une carte sans illustration porte
+  // aussi des avatars différés. Approche de l'écran → src posés, puis décodage.
   const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
     entries.forEach(entry => {
       if (!entry.isIntersecting || queued.has(entry.target)) return;
       queued.add(entry.target);
       observer.unobserve(entry.target);
-      queue.push(entry.target);
+      _achHydrateLazyImages(entry.target);
+      const image = entry.target.querySelector('img.ach-img');
+      if (image) queue.push(image);
     });
     pump();
   }, { root, rootMargin: '1400px 0px', threshold: 0 }) : null;
-  gallery.querySelectorAll('img.ach-img').forEach(image => {
-    if (image.complete) rememberRatio(image);
-    observer?.observe(image);
+  if (!observer) _achHydrateLazyImages(gallery);
+  gallery.querySelectorAll('[data-ach-id]').forEach(card => {
+    const image = card.querySelector('img.ach-img');
+    if (image?.complete && image.getAttribute('src')) rememberRatio(image);
+    observer?.observe(card);
   });
   _achImageWarmCleanup = () => {
     stopped = true;
@@ -607,11 +634,17 @@ function _achBindRail() {
     seek(event.clientY);
   };
   const move = event => { if (track.hasPointerCapture?.(event.pointerId)) seek(event.clientY); };
+  // Vignette d'infobulle chargée au premier survol/focus (sinon ~10 Mo cachés).
+  const reveal = event => _achHydrateLazyImages(event.target.closest?.('[data-ach-rail-id]'));
   track.addEventListener('pointerdown', down);
   track.addEventListener('pointermove', move);
+  track.addEventListener('pointerover', reveal);
+  track.addEventListener('focusin', reveal);
   _achRailCleanup = () => {
     track.removeEventListener('pointerdown', down);
     track.removeEventListener('pointermove', move);
+    track.removeEventListener('pointerover', reveal);
+    track.removeEventListener('focusin', reveal);
   };
   _achUpdateRailUi();
 }
@@ -2030,7 +2063,7 @@ function _achCardHTML(item, isAdmin) {
       ${contribs.map(c => {
         const col      = CHAR_COLS[(c.nom?.charCodeAt(0) || 0) % 6];
         return `<div class="ach-contrib" style="border-color:${col}55">
-          ${characterAvatarHtml(c, { className: 'ach-contrib-av', border: `1px solid ${col}`, background: `${col}22`, color: col })}
+          ${characterAvatarHtml(c, { className: 'ach-contrib-av', border: `1px solid ${col}`, background: `${col}22`, color: col, srcAttr: _achImgSrcAttr })}
           <span class="ach-contrib-name" style="color:${col}">${_esc(c.nom || '?')}</span>
         </div>`;
       }).join('')}
@@ -2045,7 +2078,7 @@ function _achCardHTML(item, isAdmin) {
   </div>` : '';
 
   const imageHtml = item.imageUrl
-    ? `<img class="ach-img" src="${_esc(item.imageUrl)}" alt="${_esc(item.nom || item.titre || '')}" loading="lazy" decoding="async" draggable="false"${item.focus ? ` style="object-position:${_esc(item.focus)}"` : ''}>`
+    ? `<img class="ach-img" ${_achImgSrcAttr(item.imageUrl)} alt="${_esc(item.nom || item.titre || '')}" loading="lazy" decoding="async" draggable="false"${item.focus ? ` style="object-position:${_esc(item.focus)}"` : ''}>`
     : `<div class="ach-img-empty"><div class="ach-img-empty-emoji">${item.emoji || cat.emoji}</div><small>${_esc(cat.label)}</small><strong>${_esc(item.titre || 'Haut-Fait')}</strong>${item.description ? `<p>${_esc(item.description)}</p>` : ''}</div>`;
 
   const secretBadge = (isAdmin && item.secret)
@@ -2244,6 +2277,7 @@ function _achPatchVisibleCard(id, previousIds = [], previousRatio = 0) {
   card.style.setProperty('--c-glow',cat.glow);
   card.style.setProperty('--c-line',cat.line);
   card.innerHTML=_achCardHTML(item,STATE.isAdmin);
+  _achHydrateLazyImages(card);
   const canvasItems = _achGalleryCanvases.get(card.parentElement)?.items;
   const index = canvasItems?.findIndex(entry => entry.id === id);
   if (index >= 0) canvasItems[index] = item;
@@ -2827,7 +2861,7 @@ function _achRailHtml(items) {
         const position = index / denominator * 100;
         const category = _achCategoryFor(marker.item);
         const art = marker.item.imageUrl
-          ? `<span class="ach-rail-tip-art"><img src="${_esc(marker.item.imageUrl)}" alt=""></span>`
+          ? `<span class="ach-rail-tip-art"><img ${_achImgSrcAttr(marker.item.imageUrl)} alt=""></span>`
           : `<span class="ach-rail-tip-art">${_esc(marker.item.emoji || category.emoji)}</span>`;
         return `${marker.showBand ? `<b class="ach-rail-year" style="--rail-y:${position}%">${_esc(marker.band)}</b>` : ''}<button class="${marker.showBand ? 'is-band ' : ''}${marker.fresh ? 'is-new' : ''}" style="--rail-y:${position}%" data-action="_achRailJump" data-id="${_esc(marker.item.id)}" data-ach-rail-id="${_esc(marker.item.id)}" title="${_esc(marker.label)}"><span class="ach-rail-tick"></span><em class="ach-rail-tip">${art}<span><small>${_esc(marker.band)}</small><b>${_esc(marker.label)}</b></span></em></button>`;
       }).join('')}

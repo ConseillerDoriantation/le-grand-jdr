@@ -21,6 +21,22 @@ const auras = { blue: '#4f8cff', arcane: '#9d6fff', crimson: '#ff5a7e', gold: '#
 const focus = item => /^\d+(?:\.\d+)?% \d+(?:\.\d+)?%$/.test(item.focus || '') ? item.focus
   : Number(item.aspectRatio) < .9 ? '50% 22%' : '50% 40%';
 const image = item => `<img src="${_esc(item.imageUrl)}" alt="" loading="lazy" decoding="async" draggable="false" style="object-position:${focus(item)}">`;
+// Images base64 différées (~120 Mo dans une chronique complète) : le HTML ne
+// porte qu'une clé, bindChronicle pose le vrai src quand la ligne approche de
+// l'écran. Sinon le navigateur analyse/décode tout à chaque rendu (~1,3 s de gel).
+const lazyUrls = [], lazyKeys = new Map();
+const srcAttr = url => {
+  if (!url || !/^data:/i.test(url)) return `src="${_esc(url || '')}"`;
+  let key = lazyKeys.get(url);
+  if (key === undefined) { key = lazyUrls.push(url) - 1; lazyKeys.set(url, key); }
+  return `data-cr-lazy="${key}"`;
+};
+const hydrate = el => el?.querySelectorAll('img[data-cr-lazy]').forEach(img => {
+  const url = lazyUrls[+img.dataset.crLazy];
+  img.removeAttribute('data-cr-lazy');
+  if (url) img.src = url;
+});
+const lazyImage = item => `<img ${srcAttr(item.imageUrl)} alt="" loading="lazy" decoding="async" draggable="false" style="object-position:${focus(item)}">`;
 const fold = str => str.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 const prefersStill = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -58,7 +74,7 @@ export function renderChronicle(model, {
   }]));
   const people = ids => [...new Set(ids || [])].map(id => byCharacter.get(id)).filter(Boolean);
   const avatars = (list, size = 20) => `<span class="cr-avatars" style="--av:${size}px">${list.slice(0, 5).map(c =>
-    characterAvatarHtml(c, { size, tag: 'span', className: 'cr-avatar', border: '0', background: `color-mix(in srgb,${c.chronicleColor} 20%,var(--surface-2))`, color: c.chronicleColor })
+    characterAvatarHtml(c, { size, tag: 'span', className: 'cr-avatar', border: '0', background: `color-mix(in srgb,${c.chronicleColor} 20%,var(--surface-2))`, color: c.chronicleColor, srcAttr })
   ).join('')}</span>`;
   const addButton = (session, compact) => isAdmin && !bulk
     ? `<button type="button" class="${compact ? 'cr-c-add' : 'cr-add'}" data-action="_achChronicleAdd" data-key="${session.key}" aria-label="Ajouter un haut-fait à cette séance" title="Ajouter un haut-fait à cette séance">＋${compact ? '' : ' Ajouter'}</button>`
@@ -68,7 +84,7 @@ export function renderChronicle(model, {
     const featured = item.featured && item.imageUrl && !summary;
     const who = people(item.contributeurs);
     const names = who.length > 3 ? `${who.slice(0, 2).map(p => p.nom || '?').join(', ')} et ${who.length - 2} autres` : who.map(p => p.nom || '?').join(', ');
-    const thumb = item.imageUrl ? image(item) : `<span>${_esc(item.emoji || c.emoji || '✦')}</span>`;
+    const thumb = item.imageUrl ? lazyImage(item) : `<span>${_esc(item.emoji || c.emoji || '✦')}</span>`;
     const title = chronicleHighlight(item.titre || 'Haut-Fait', search);
     const action = bulk ? '_achToggleBulkSelection' : '_achOpenLightbox';
     const id = _esc(item.id);
@@ -116,7 +132,7 @@ export function renderChronicle(model, {
     const art = mission ? mission.imageUrl : items.find(i => i.imageUrl)?.imageUrl;
     const kicker = mission ? [mission.acte, mission.type === 'event' ? 'Événement' : 'Mission', chapter.suite ? 'suite' : ''].filter(Boolean).join(' · ') : 'Interlude · Hors Trame';
     return `<section class="cr-row cr-chap${mission ? '' : ' inter'}">${rowDecoration()}<div class="cr-main"><div class="cr-card">
-      ${art ? `<img class="cr-card-art" src="${_esc(art)}" alt="" loading="lazy" decoding="async">` : ''}
+      ${art ? `<img class="cr-card-art" ${srcAttr(art)} alt="" loading="lazy" decoding="async">` : ''}
       <div class="cr-card-t"><small>${_esc(kicker)}</small><h2>${_esc(mission?.titre || 'Entre deux missions')}</h2>
       <p>${dates.length ? formatRange(dateRange, dates[0].time, dates.at(-1).time) + ' · ' : ''}${count(chapter.sessions.length, 'séance')} · ${facts(items.length)}</p></div>
       </div></div></section>`;
@@ -155,7 +171,7 @@ export function renderChronicle(model, {
       model.acts.map(a => lane('fr-a', a.sessions, `<em>${_esc(a.label)}</em>`)).join('') +
       model.chapters.map(c => {
         const title = c.mission?.titre || 'Interlude';
-        const art = c.mission?.imageUrl ? `<img src="${_esc(c.mission.imageUrl)}" alt="" loading="lazy" decoding="async">` : '';
+        const art = c.mission?.imageUrl ? `<img ${srcAttr(c.mission.imageUrl)} alt="" loading="lazy" decoding="async">` : '';
         return lane(`fr-m${c.mission ? '' : ' inter'}${c.sessions.some(s => s.shown.length) ? '' : ' off'}`, c.sessions,
           `${art}<span hidden>${_esc(title)}</span>`, title);
       }).join('') +
@@ -412,12 +428,25 @@ export function bindChronicle(root, compact, model, { getScroll, getInset, categ
     tracks.forEach(layoutAxis);
     sync();
   };
+  // Frises (vignettes de mission toujours visibles) : tout de suite. Lignes de la
+  // chronique : quand elles approchent de l'écran.
+  tracks.forEach(hydrate);
+  const scrollHost = getScroll().host;
+  const lazyRows = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      lazyRows.unobserve(entry.target);
+      hydrate(entry.target);
+    }
+  }, { root: scrollHost && scrollHost !== document.scrollingElement ? scrollHost : null, rootMargin: '1400px 0px' }) : null;
+  if (lazyRows) flow.querySelectorAll('.cr-row').forEach(row => { if (row.querySelector('img[data-cr-lazy]')) lazyRows.observe(row); });
+  else hydrate(root);
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(resize) : null;
   observer?.observe(flow);
   tracks.forEach(tr => observer?.observe(tr));
   listen(window, 'resize', resize);
   resize();
-  return { sync, jump, dispose: () => { listeners.abort(); observer?.disconnect(); } };
+  return { sync, jump, dispose: () => { listeners.abort(); observer?.disconnect(); lazyRows?.disconnect(); } };
 }
 
 export function chroniclePreset(model, key, today) {

@@ -22,7 +22,21 @@ const active = () => root() && STATE.currentPage === 'agenda';
 const isoDay = () => new Date();
 const weekStart = () => L.mondayOf(L.TODAY);
 const GROUP_COLORS = ['var(--arcane)', 'var(--blue)', 'var(--arcane-light)', 'color-mix(in srgb,var(--blue) 75%,var(--emerald))', 'color-mix(in srgb,var(--arcane) 34%,var(--text-muted))'];
-const identity = uid => _myUidAliases().includes(uid) ? _uidIdentityKey(STATE.user?.uid) : _uidIdentityKey(uid);
+// identity()/_availabilityForUid() reparcourent membres + dispos à chaque appel,
+// appelés par créneau et par participant → coût quadratique sur un rendu. Mémo
+// valable le temps d'un rendu seulement (données figées), jamais entre deux.
+let _idMemo = null, _availMemo = null;
+function withRenderMemo(fn) {
+  if (_idMemo) return fn();
+  _idMemo = new Map(); _availMemo = new Map();
+  try { return fn(); } finally { _idMemo = _availMemo = null; }
+}
+const identity = uid => {
+  if (_idMemo?.has(uid)) return _idMemo.get(uid);
+  const key = _myUidAliases().includes(uid) ? _uidIdentityKey(STATE.user?.uid) : _uidIdentityKey(uid);
+  _idMemo?.set(uid, key);
+  return key;
+};
 const clone = value => structuredClone(value);
 const json = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
@@ -87,12 +101,14 @@ function _aliasesForIdentity(key) {
   return aliases;
 }
 function _availabilityForUid(uid) {
+  if (_availMemo?.has(uid)) return _availMemo.get(uid);
   const key = identity(uid);
   const aliases = _aliasesForIdentity(key);
   const candidates = (_ag.allAvails || []).filter(a => aliases.has(a.uid || a.id));
-  if (!candidates.length) return null;
   const updated = a => Number(a.updatedAt?.toMillis?.() ?? a.updatedAt) || 0;
-  return candidates.sort((a, b) => updated(b) - updated(a))[0];
+  const found = candidates.length ? candidates.sort((a, b) => updated(b) - updated(a))[0] : null;
+  _availMemo?.set(uid, found);
+  return found;
 }
 function _canonicalUserForIdentity(key) {
   const users = (_ag.users || []).filter(u => {
@@ -196,11 +212,13 @@ function ago(ts) {
   return n < 1 ? 'à l’instant' : n < 60 ? 'il y a ' + n + ' min' : n < 1440 ? 'il y a ' + Math.floor(n / 60) + ' h' : 'il y a ' + Math.floor(n / 1440) + ' j';
 }
 function refreshView() {
-  L = plan();
-  V = createAgendaView(L, {
-    slots: AGENDA_SLOTS, days: AGENDA_DAYS, mj: STATE.user?.uid || '', player: STATE.user?.uid || '',
-    legacyCount: _legacyQuests().length, ago,
-  }, U);
+  withRenderMemo(() => {
+    L = plan();
+    V = createAgendaView(L, {
+      slots: AGENDA_SLOTS, days: AGENDA_DAYS, mj: STATE.user?.uid || '', player: STATE.user?.uid || '',
+      legacyCount: _legacyQuests().length, ago,
+    }, U);
+  });
 }
 function html(id, value) {
   const target = el(id); if (!target) return;
@@ -234,7 +252,8 @@ function renderPop() {
     placePop();
   }
 }
-function render({ force = false } = {}) {
+function render(options) { withRenderMemo(() => renderNow(options)); }
+function renderNow({ force = false } = {}) {
   if (!active() || (!force && (_ag.paint || _ag.drag?.on))) return;
   const scroll = el('scroll').scrollLeft, drawerScroll = el('drw').scrollTop;
   hideTip(); refreshView();
@@ -263,6 +282,14 @@ function render({ force = false } = {}) {
   el('scroll').scrollLeft = scroll;
   syncSaveStatus();
   renderPop();
+}
+// Coalesce les rafales d'abonnements (dispos/quêtes/séance arrivent ensemble à
+// l'ouverture) → un seul rendu complet (~150 ms chacun) au lieu de quatre.
+let _renderQueued = false;
+function renderSoon() {
+  if (_renderQueued) return;
+  _renderQueued = true;
+  queueMicrotask(() => { _renderQueued = false; render(); });
 }
 function scrollToCal() { el('cal-sec')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
 function toast(message, undo = null) {
@@ -718,7 +745,7 @@ export default function renderAgendaPage() {
     + '<div id="ag-v2-scroll" class="cal-scroll" data-view-scroll-key="agenda-calendar"><div id="ag-v2-cal" class="cal"></div></div><div id="ag-v2-leg" class="leg"></div></section></div>'
     + '<div id="ag-v2-pop" class="pop" role="dialog" aria-label="Créneau" hidden></div><aside id="ag-v2-drw" class="drw" aria-label="Détails du groupe" hidden></aside>'
     + '<div id="ag-v2-tip" class="tip" role="tooltip"></div><div id="ag-v2-toast" class="toast" role="status" aria-live="polite"></div><div id="ag-v2-ghost" class="dnd-ghost" hidden></div></div>');
-  installInput(); render();
+  installInput(); renderSoon();
   // Quêtes et séances partagent les abonnements de l'aventure. Seules les
   // disponibilités sont chargées pour cette page ; aucun appel par créneau.
   watchPageCollection('agenda-avails', 'availabilities', 'agenda', data => {
@@ -729,9 +756,9 @@ export default function renderAgendaPage() {
       const mine = _availabilityForUid(scope.uid);
       if (mine) scope.myAvail = { slots: clone(mine.slots || {}), recurring: clone(mine.recurring || {}), updatedAt: mine.updatedAt || 0 };
     }
-    render();
+    renderSoon();
   });
-  watchPageCollection('agenda-quests', 'quests', 'agenda', data => { if (_ag === scope) { scope.quests = data; render(); } });
-  watchPageDoc('agenda-session', 'agenda_session', 'next', 'agenda', data => { if (_ag === scope) { scope.nextSession = data; render(); } });
+  watchPageCollection('agenda-quests', 'quests', 'agenda', data => { if (_ag === scope) { scope.quests = data; renderSoon(); } });
+  watchPageDoc('agenda-session', 'agenda_session', 'next', 'agenda', data => { if (_ag === scope) { scope.nextSession = data; renderSoon(); } });
 }
 PAGES.agenda = renderAgendaPage;
