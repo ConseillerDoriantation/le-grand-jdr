@@ -4566,7 +4566,14 @@ body .main-content > .sh-page--v2 {
 .shc-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 /* ── Rail des catégories ── */
-.shc-rail { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Suit le scroll de la page ; défile seul s'il dépasse la hauteur d'écran.
+   padding/margin -1px : laisse passer le liseré actif (left:-1px) malgré l'overflow. */
+.shc-rail {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  position: sticky; top: 12px; max-height: calc(100vh - 24px);
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding-left: 1px; margin-left: -1px;
+}
 .shc-rail-list {
   display: flex; flex-direction: column; gap: 2px;
   margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border);
@@ -5153,6 +5160,7 @@ body .main-content > .sh-page--v2 {
 @container shc (max-width: 860px) {
   .shc { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .shc-rail {
+    position: static; max-height: none; overflow-y: hidden; margin-left: 0;
     flex-direction: row; gap: 6px; overflow-x: auto;
     padding: 2px 2px 4px; scrollbar-width: none;
   }

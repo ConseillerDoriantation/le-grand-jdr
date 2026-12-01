@@ -23,6 +23,9 @@ body {
   overflow-x: hidden; /* bloque le scroll horizontal sur les deux niveaux */
   max-width: 100%;
 }
+/* body : `clip` coupe pareil sans créer de conteneur de défilement — sinon
+   tout `position: sticky` de l'app se colle à body (qui ne défile pas). */
+body { overflow-x: clip; }
 
 body {
   font-family: 'Inter', sans-serif;
