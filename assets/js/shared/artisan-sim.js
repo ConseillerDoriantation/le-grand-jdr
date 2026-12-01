@@ -2,7 +2,7 @@
 
 import { craftDD, craftMaterialQty, craftRefundOnFail, craftRecycleQty } from './craft-engine.js';
 import { scaleMaterials } from './reforge.js';
-import { rarityCapFromTable } from './rarity-caps.js';
+import { rarityCapFromTable, DEFAULT_RING_CAPS } from './rarity-caps.js';
 import { ARTISAN_CATEGORIES } from './artisan-settings-model.js';
 
 const clampTier = value => Math.max(1, Math.min(3, parseInt(value, 10) || 1));
@@ -19,11 +19,17 @@ function gridFor(view, category, format) {
   return null;
 }
 
+// Anneau type du simulateur : 1 stat native, budget de points par rareté (natives
+// comprises), chaque +1 facturé au palier suivant — comme l'Atelier.
+const RING_NATIVES = 1;
+const RING_BUDGET_MAX = 8;
+const ringBudget = (view, rarity) => rarityCapFromTable(view.up.rcap?.ring?.stats || DEFAULT_RING_CAPS.stats, rarity);
+
 function familyCap(view, category, format) {
   const family = ARTISAN_CATEGORIES[category]?.fam || 'objmag';
   if (family === 'arme') return view.up.grids[format === 'w2' ? 'w2' : 'w1'].prices.length;
   if (family === 'amulette') return view.up.grids.amulette.prices.length;
-  if (family === 'anneau') return 3; // 2 stats + effet pour un objet générique.
+  if (family === 'anneau') return RING_BUDGET_MAX;
   return 0;
 }
 
@@ -53,8 +59,12 @@ export function simulateArtisan(view, {
   const armorCap = kind => armorBlocked ? 0 : rarityCapFromTable(view.up.rcap.armor[kind], r);
   // L'amulette suit sa propre table par rareté (1★→1 … 5★→5), comme l'armure.
   const amuletCap = rarityCapFromTable(view.up.rcap.amulet?.stats, r);
-  const statFamily = armor ? armorCap('stats') : family === 'amulette' ? amuletCap : familyCap(view, category, format);
-  const statRarity = (armor || family === 'anneau' || family === 'amulette') ? statFamily : rarityCapFromTable(view.up.rcap.stats, r);
+  const statFamily = armor ? armorCap('stats')
+    : family === 'amulette' ? amuletCap
+    : familyCap(view, category, format);
+  const statRarity = (armor || family === 'amulette') ? statFamily
+    : family === 'anneau' ? Math.max(0, ringBudget(view, r) - RING_NATIVES)
+    : rarityCapFromTable(view.up.rcap.stats, r);
   const statCount = Math.min(statFamily, statRarity);
   const traitFamily = armor ? armorCap('traits') : traitFamilyCap(view, category);
   const traitRarity = armor ? traitFamily : rarityCapFromTable(view.up.rcap.traits, r);
@@ -62,7 +72,7 @@ export function simulateArtisan(view, {
   const grid = gridFor(view, category, format);
   const statCost = armor ? sum(Object.entries(view.up.armorPrices).filter(([point]) => +point > 0 && +point <= statCount).map(([, cost]) => cost))
     : family === 'anneau'
-    ? statCount * (grid?.prices?.[0] || 0)
+    ? sum(grid?.prices?.slice(RING_NATIVES, RING_NATIVES + statCount))
     : sum(grid?.prices?.slice(0, statCount));
   const traitCost = traitCount * (Number(view.up.traitAdd) || 0);
   const upgradeTotal = statCost + traitCost;

@@ -4566,7 +4566,14 @@ body .main-content > .sh-page--v2 {
 .shc-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 /* ── Rail des catégories ── */
-.shc-rail { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Suit le scroll de la page ; défile seul s'il dépasse la hauteur d'écran.
+   padding/margin -1px : laisse passer le liseré actif (left:-1px) malgré l'overflow. */
+.shc-rail {
+  display: flex; flex-direction: column; gap: 2px; min-width: 0;
+  position: sticky; top: 12px; max-height: calc(100vh - 24px);
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  padding-left: 1px; margin-left: -1px;
+}
 .shc-rail-list {
   display: flex; flex-direction: column; gap: 2px;
   margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--border);
@@ -4825,6 +4832,16 @@ body .main-content > .sh-page--v2 {
   box-shadow: var(--elev-1);
 }
 .shc-card:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+
+/* Tuile MJ « + Nouvel article » en fin de catégorie (grille et liste). */
+.shc-add-tile {
+  display: flex; align-items: center; justify-content: center; min-height: 160px;
+  border: 1px dashed var(--border-md); border-radius: 14px; background: transparent;
+  color: var(--text-dim); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.shc-add-tile:hover, .shc-add-tile:focus-visible { border-color: var(--gold); color: var(--gold); background: color-mix(in srgb, var(--gold) 5%, transparent); outline: none; }
+.shc-add-tile.is-row { width: calc(100% - 16px); min-height: 44px; margin: 8px; border-radius: 10px; }
 
 /* Vignette : image, sinon pictogramme sur fond teinté (catégorie ou rareté).
    Le liseré bas porte la couleur de rareté. */
@@ -5143,6 +5160,7 @@ body .main-content > .sh-page--v2 {
 @container shc (max-width: 860px) {
   .shc { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .shc-rail {
+    position: static; max-height: none; overflow-y: hidden; margin-left: 0;
     flex-direction: row; gap: 6px; overflow-x: auto;
     padding: 2px 2px 4px; scrollbar-width: none;
   }

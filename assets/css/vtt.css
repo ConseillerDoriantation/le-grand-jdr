@@ -13563,7 +13563,7 @@ button.vtt-ms-fact:last-child:hover { border-right-color: transparent; }
 .vtt-slide-hd .vtt-slide-x svg { width: 16px; height: 16px; }
 .vtt-slide-edge {
   position: absolute; z-index: 46; right: 0; top: 50%; transform: translateY(-50%);
-  display: flex; flex-direction: column; gap: 6px;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px; /* survol qui élargit un bouton : les autres restent collés au bord */
   transition: right .26s cubic-bezier(.22,1,.36,1);
 }
 .vtt-root[data-slide-open="1"] .vtt-slide-edge { right: min(var(--pw), 86vw); }
@@ -13588,6 +13588,10 @@ button.vtt-ms-fact:last-child:hover { border-right-color: transparent; }
 }
 .vtt-edge-badge[hidden] { display: none !important; }
 .vtt-edge-badge.is-soft { background: var(--surface-3); color: var(--text-soft); }
+.vtt-edge-badge.is-mention { background: #f4c430; color: #1a1300; }
+/* Sur la table, la messagerie globale passe par le bouton « Messages » des onglets de bord :
+   on masque la languette flottante de chat.js qui se superposait à l'onglet « Table ». */
+body:has(#vtt-slide-edge) .chat-edge-tab { display: none; }
 .vtt-slide-edge-btn.ping { animation: vtt-edge-ping .6s cubic-bezier(.22,1,.36,1); }
 @keyframes vtt-edge-ping { 40% { transform: translateX(-5px); } }
 .vtt-chat-peek {
@@ -14410,6 +14414,7 @@ button.vtt-ms-fact:last-child:hover { border-right-color: transparent; }
 @media (max-width: 699px) {
   .vtt-chat-peek { display:none !important; }
   .vtt-slide-edge-btn { width:46px; }
+  .vtt-slide-edge-btn small { font-size:9px; }   /* « Messages » tient dans 46px */
   .vtt-root[data-slide-open="1"] .vtt-slide-edge { right:min(var(--pw),86vw); }
 }
 @media (prefers-reduced-motion: reduce) {

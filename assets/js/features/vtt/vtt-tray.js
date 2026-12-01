@@ -193,6 +193,43 @@ export function _vttToggleOn() { _trayOnOpen  = !_trayOnOpen;  _saveTrayPref('on
 export function _vttToggleOff() { _trayOffOpen = !_trayOffOpen; _saveTrayPref('off', _trayOffOpen); _renderTraySoon(); }
 export function _vttToggleNpc() { _trayNpcOpen = !_trayNpcOpen; _saveTrayPref('npc', _trayNpcOpen); _renderTraySoon(); }
 
+// Remplace le contenu seulement s'il a changé : garde le défilement et évite de
+// réinjecter (et faire redécoder) des dizaines de portraits à chaque rendu du tray.
+function _setHtmlIfChanged(el, html) {
+  if (el.__vttHtml === html) return;
+  el.__vttHtml = html;
+  el.innerHTML = html;
+}
+
+function _bestiaryPanelHtml(bsts, total) {
+  const grid = bsts.length
+    ? `<div class="vtt-bst-grid">${bsts.map(b => {
+        const { img, pv, ca, vit, family } = b;
+        const init = (b.nom || '?')[0].toUpperCase();
+        return `<div class="vtt-bst-tile" role="button" tabindex="0" draggable="true" data-vtt-drag="beast:${b.id}" data-vtt-fn="_vttPlaceFromBestiary" data-vtt-args="${b.id}"
+            title="${_esc(b.nom || 'Créature')} · PV ${pv} · clic = centre · glisser sur la carte = à l'endroit voulu">
+          <div class="vtt-bst-portrait">${img ? `<img src="${_esc(img)}" alt="${_esc(b.nom || '')}" loading="lazy">` : `<span class="vtt-bst-icon">${_esc(init)}</span>`}</div>
+          <div class="vtt-bst-info">
+            <div class="vtt-bst-name">${_esc(b.nom || 'Créature')}</div>
+            ${family ? `<div class="vtt-bst-type">${_esc(family)}</div>` : ''}
+            <div class="vtt-bst-meta">
+              <span><i>PV</i> ${pv}</span>
+              <span><i>CA</i> ${ca}</span>
+              ${vit ? `<span><i>VIT</i> ${vit} m</span>` : ''}
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>`
+    : `<div class="vtt-tray-empty">${total ? 'Aucun résultat' : 'Bestiaire vide'}</div>`;
+  return `
+    <div class="vtt-bst-head">
+      <strong>Bestiaire</strong>
+      <span>${bsts.length}/${total}</span>
+      <i></i>
+    </div>
+    <div class="vtt-bst-scroll">${grid}</div>`;
+}
+
 // Coalesce les rafales de snapshots (chrs/npcs/bsts/toks au mount) → 1 render par tick
 let _trayDirty = false;
 export function _renderTraySoon() {
@@ -221,6 +258,14 @@ export function _renderTrayImpl() {
   const onlineTs = Date.now();
   const isOnline = uid => !!(uid && VS.presence[uid] && onlineTs - (VS.presence[uid].lastSeen || 0) < PRESENCE_TTL_MS);
   const inCombat = !!VS.session?.combat?.active;
+  // _live recalcule tout l'état effectif (fiche, buffs, états) à chaque appel ;
+  // les tris l'appellent dans leurs comparateurs → des centaines d'appels par rendu.
+  // Les données ne bougent pas pendant ce rendu synchrone : un calcul par token suffit.
+  const liveCache = new Map();
+  const live = token => {
+    if (!liveCache.has(token)) liveCache.set(token, _live(token));
+    return liveCache.get(token);
+  };
 
   const all     = Object.values(VS.tokens).map(e => e.data);
   const onPage  = all.filter(t => t.pageId === VS.activePage?.id);
@@ -258,17 +303,17 @@ export function _renderTrayImpl() {
   const ae = document.activeElement;
   const focusedSearch = ae?.classList?.contains('vtt-tray-search-input') ? ae.dataset.search : null;
   const caretPos = focusedSearch != null ? ae.selectionStart : null;
-  const tokenInitial = (token, liveData = _live(token)) => String(liveData?.displayName || token?.name || '?').trim().charAt(0).toUpperCase() || '?';
+  const tokenInitial = (token, liveData = live(token)) => String(liveData?.displayName || token?.name || '?').trim().charAt(0).toUpperCase() || '?';
   const playerLabel = token => {
     const character = token?.characterId ? VS.characters?.[token.characterId] : null;
     const profile = token?.ownerId ? STATE.adventure?.memberProfiles?.[token.ownerId] : null;
     return profile?.pseudo || character?.ownerPseudo || VS.presence?.[token?.ownerId]?.pseudo || 'Joueur';
   };
   const sortTokensByName = tokens => [...tokens].sort((a, b) =>
-    (_live(a).displayName ?? a.name ?? '').localeCompare(_live(b).displayName ?? b.name ?? '', 'fr', { sensitivity:'base' }));
+    (live(a).displayName ?? a.name ?? '').localeCompare(live(b).displayName ?? b.name ?? '', 'fr', { sensitivity:'base' }));
 
   const mkItem = (t) => {
-    const ld = _live(t);
+    const ld = live(t);
     const hpKnownL = ld.displayHp !== null && ld.displayHpMax !== null;
     const hp = hpKnownL ? ld.displayHp : 0, hpm = hpKnownL ? ld.displayHpMax : 1;
     const rat = hpKnownL ? (hpm > 0 ? Math.max(0, hp / hpm) : 1) : 1;
@@ -290,7 +335,7 @@ export function _renderTrayImpl() {
   };
 
   const mkResLine = t => {
-    const ld = _live(t);
+    const ld = live(t);
     const col = TYPE_COLOR[t.type] ?? '#888';
     const online = t.type === 'player' && isOnline(t.ownerId);
     const pageName = t.pageId && t.pageId !== VS.activePage?.id ? (VS.pages[t.pageId]?.name || 'autre scène') : '';
@@ -339,7 +384,7 @@ export function _renderTrayImpl() {
       if (_distributionFilter === 'bestiary') return token.type === 'enemy' && !token.improvised;
       if (_distributionFilter === 'improvised') return !!token.improvised;
       return true;
-    }).filter(token => !_traySearch || _searchIncludes(`${_live(token).displayName ?? token.name ?? ''} ${token.role || ''}`, _traySearch));
+    }).filter(token => !_traySearch || _searchIncludes(`${live(token).displayName ?? token.name ?? ''} ${token.role || ''}`, _traySearch));
     if (!visibleOnPage.length) {
       scEl.innerHTML = `<div class="vtt-tray-empty">Aucun token sur cette scène</div>`;
     } else {
@@ -348,7 +393,7 @@ export function _renderTrayImpl() {
       let   enemies = visibleOnPage.filter(t => t.type === 'enemy');
       if (inCombat && enemies.length > 1) {
         enemies = [...enemies].sort((a, b) => {
-          const la = _live(a), lb = _live(b);
+          const la = live(a), lb = live(b);
           return ((la.displayHp ?? 1) / Math.max(1, la.displayHpMax ?? 1)) - ((lb.displayHp ?? 1) / Math.max(1, lb.displayHpMax ?? 1));
         });
       } else enemies = sortTokensByName(enemies);
@@ -379,7 +424,7 @@ export function _renderTrayImpl() {
     };
     const searched = reserve.filter(t =>
       filterMatch(t)
-      && (!_traySearch || _searchIncludes(`${_live(t).displayName ?? t.name ?? ''} ${t.role || ''} ${VS.npcs?.[t.npcId]?.role || ''} ${VS.npcs?.[t.npcId]?.lieu || ''} ${playerLabel(t)} ${VS.pages[t.pageId]?.name || ''}`, _traySearch)));
+      && (!_traySearch || _searchIncludes(`${live(t).displayName ?? t.name ?? ''} ${t.role || ''} ${VS.npcs?.[t.npcId]?.role || ''} ${VS.npcs?.[t.npcId]?.lieu || ''} ${playerLabel(t)} ${VS.pages[t.pageId]?.name || ''}`, _traySearch)));
     const presentPlayers = sortTokensByName(searched.filter(t => t.type === 'player' && isOnline(t.ownerId)));
     const absentPlayers  = sortTokensByName(searched.filter(t => t.type === 'player' && !isOnline(t.ownerId)));
     const npcs           = sortTokensByName(searched.filter(t => t.type === 'npc' && !t.improvised));
@@ -397,17 +442,17 @@ export function _renderTrayImpl() {
     const onlineReserveCount = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId)).length;
     const selectionBar = _reservePicked.size ? `<div class="vtt-res-selection"><span><b>${_reservePicked.size}</b> sélectionné${_reservePicked.size > 1 ? 's' : ''}</span><button data-vtt-fn="_vttReserveClearPicked">Annuler</button><button class="primary" data-vtt-fn="_vttReservePlacePicked">＋ Placer</button></div>` : '';
     reEl.hidden = !showReserve;
-    reEl.innerHTML = showReserve ? `
+    _setHtmlIfChanged(reEl, showReserve ? `
       ${blockedSummons.length ? `<div class="vtt-res-summon-warning"><span>🐾 ${blockedSummons.length} invocation${blockedSummons.length > 1 ? 's' : ''} bloquée${blockedSummons.length > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttClearReserveSummons">Dissiper</button></div>` : ''}
       <div class="vtt-res-scroll vtt-res-cards is-list${_reservePicked.size ? ' is-selecting' : ''}">${list}</div>
-      ${selectionBar}` : '';
+      ${selectionBar}` : '');
 
     const bringEl = document.getElementById('vtt-bring-group');
     if (bringEl) {
       const onlineReserve = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId));
       const pageNames = [...new Set(onlineReserve.map(token => VS.pages?.[token.pageId]?.name).filter(Boolean))];
       bringEl.hidden = !onlineReserveCount || !['all','player'].includes(_distributionFilter);
-      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = _live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${onlineReserveCount} joueur${onlineReserveCount > 1 ? 's' : ''} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
+      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${onlineReserveCount} joueur${onlineReserveCount > 1 ? 's' : ''} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
     }
   }
 
@@ -417,37 +462,27 @@ export function _renderTrayImpl() {
     beEl.hidden = !showBestiary;
     const bsts = Object.values(VS.bestiary)
       .filter(b => !_bstSearch || _searchIncludes(b.nom || '', _bstSearch))
-      .sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr', { sensitivity: 'base' }));
-    const grid = bsts.length
-      ? `<div class="vtt-bst-grid">${bsts.map(b => {
-          const img = normalizeImageUrl(b.imageUrl || b.photoURL || b.photo || b.avatar || b.portraitUrl || '');
-          const init = (b.nom || '?')[0].toUpperCase();
-          const pv = parseInt(b.pvMax ?? b.pv ?? b.hpMax ?? 0, 10) || '?';
-          const ca = parseInt(b.ca ?? b.defense ?? 0, 10) || '?';
-          const vit = parseInt(b.vitesse ?? b.speed ?? b.movement ?? 0, 10) || 0;
-          const family = b.type || b.famille || b.categorie || '';
-          return `<div class="vtt-bst-tile" role="button" tabindex="0" draggable="true" data-vtt-drag="beast:${b.id}" data-vtt-fn="_vttPlaceFromBestiary" data-vtt-args="${b.id}"
-              title="${_esc(b.nom || 'Créature')} · PV ${pv} · clic = centre · glisser sur la carte = à l'endroit voulu">
-            <div class="vtt-bst-portrait">${img ? `<img src="${_esc(img)}" alt="${_esc(b.nom || '')}" loading="lazy">` : `<span class="vtt-bst-icon">${_esc(init)}</span>`}</div>
-            <div class="vtt-bst-info">
-              <div class="vtt-bst-name">${_esc(b.nom || 'Créature')}</div>
-              ${family ? `<div class="vtt-bst-type">${_esc(family)}</div>` : ''}
-              <div class="vtt-bst-meta">
-                <span><i>PV</i> ${pv}</span>
-                <span><i>CA</i> ${ca}</span>
-                ${vit ? `<span><i>VIT</i> ${vit} m</span>` : ''}
-              </div>
-            </div>
-          </div>`;
-        }).join('')}</div>`
-      : `<div class="vtt-tray-empty">${Object.keys(VS.bestiary).length ? 'Aucun résultat' : 'Bestiaire vide'}</div>`;
-    beEl.innerHTML = `
-      <div class="vtt-bst-head">
-        <strong>Bestiaire</strong>
-        <span>${bsts.length}/${Object.keys(VS.bestiary).length}</span>
-        <i></i>
-      </div>
-      <div class="vtt-bst-scroll">${grid}</div>`;
+      .sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr', { sensitivity: 'base' }))
+      .map(b => ({
+        id: b.id,
+        nom: b.nom || '',
+        img: normalizeImageUrl(b.imageUrl || b.photoURL || b.photo || b.avatar || b.portraitUrl || ''),
+        pv: parseInt(b.pvMax ?? b.pv ?? b.hpMax ?? 0, 10) || '?',
+        ca: parseInt(b.ca ?? b.defense ?? 0, 10) || '?',
+        vit: parseInt(b.vitesse ?? b.speed ?? b.movement ?? 0, 10) || 0,
+        family: b.type || b.famille || b.categorie || '',
+      }));
+    // Le tray se redessine à chaque PV, déplacement de token ou signal de présence,
+    // alors que le bestiaire ne change presque jamais. Ses portraits sont souvent
+    // intégrés en base64 (~10 Mo d'HTML) : les réinjecter à chaque fois gelait
+    // Firefox plusieurs secondes (« ce script ralentit la page »). On ne reconstruit
+    // donc que si ce qui est affiché change (signature légère, sans les images entières).
+    const total = Object.keys(VS.bestiary).length;
+    const sig = `${total}§${bsts.map(b => [b.id, b.nom, b.pv, b.ca, b.vit, b.family, b.img.length, b.img.slice(-32)].join('|')).join('§')}`;
+    if (beEl.__vttSig !== sig) {
+      beEl.__vttSig = sig;
+      beEl.innerHTML = _bestiaryPanelHtml(bsts, total);
+    }
   }
 
   if (focusedSearch != null) {

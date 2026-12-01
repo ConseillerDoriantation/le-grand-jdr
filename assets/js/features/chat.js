@@ -540,7 +540,23 @@ function _renderTab() {
     ${unreadIds.length ? `<span class="chat-tab-avatars">${unreadIds.slice(0, 3).map(id => _conversationIconHtml(id, 'is-tab')).join('')}</span>` : ''}<i></i>`;
   tab.title = total ? `${total} message${total > 1 ? 's' : ''} non lu${total > 1 ? 's' : ''} — Entrée pour ouvrir` : 'Messagerie — Entrée pour ouvrir';
   const echoes = document.getElementById('chat-echoes'); if (echoes) echoes.style.top = `${_tabY}%`;
+  // VTT : la languette est masquée (CSS) et remplacée par le bouton « Messages » de la table.
+  const vttBtn = document.querySelector('.vtt-slide-edge-btn[data-edge-mode="messages"]');
+  if (vttBtn) {
+    vttBtn.classList.toggle('active', _open);
+    vttBtn.setAttribute('aria-pressed', _open ? 'true' : 'false');
+    const badge = document.getElementById('vtt-edge-msg-count');
+    if (badge) {
+      badge.textContent = total > 99 ? '99+' : String(total);
+      badge.hidden = !total;
+      badge.classList.toggle('is-mention', mention);
+    }
+  }
 }
+/** Ouvre/ferme le tiroir depuis un autre module (bouton « Messages » du VTT). */
+export function toggleChatDrawer() { if (document.getElementById('chat-drawer')) chatToggle(); }
+/** Resynchronise la languette et ses relais (badge du VTT après son montage). */
+export function syncChatTab() { _renderTab(); }
 function _bindTabDrag() {
   const tab = document.getElementById('chat-edge-tab');
   if (!tab || _tabBound) return;
@@ -983,7 +999,7 @@ function _closeDrawer() {
   document.getElementById('chat-drawer')?.classList.remove('is-open');
   document.getElementById('chat-drawer')?.setAttribute('aria-hidden', 'true');
   _renderTab(); _syncPinnedLayout();
-  document.getElementById('chat-edge-tab')?.focus();
+  (document.querySelector('.vtt-slide-edge-btn[data-edge-mode="messages"]') || document.getElementById('chat-edge-tab'))?.focus();
 }
 function chatBack() {
   if (_sheet) { _sheet = null; _renderSheet(); return; }

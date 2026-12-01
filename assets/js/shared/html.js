@@ -152,6 +152,10 @@ export function skeletonHtml(count = 3) {
 export function normalizeImageUrl(url) {
   if (!url) return url;
   let u = String(url).trim();
+  // Image intégrée (base64) ou locale : rien à normaliser. La passer dans URL()
+  // puis décoder/ré-encoder ses ~200 Ko à chaque rendu coûtait des centaines de ms
+  // (tray VTT redessiné à chaque déplacement de token).
+  if (/^(data|blob):/i.test(u)) return u;
   const m = u.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+)\/(?:tree|blob|upload)\/[^/]+\/(.+)$/i);
   if (m) {
     const [, owner, repo, path] = m;
