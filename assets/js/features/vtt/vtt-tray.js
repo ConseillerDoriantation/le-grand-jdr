@@ -258,6 +258,14 @@ export function _renderTrayImpl() {
   const onlineTs = Date.now();
   const isOnline = uid => !!(uid && VS.presence[uid] && onlineTs - (VS.presence[uid].lastSeen || 0) < PRESENCE_TTL_MS);
   const inCombat = !!VS.session?.combat?.active;
+  // _live recalcule tout l'état effectif (fiche, buffs, états) à chaque appel ;
+  // les tris l'appellent dans leurs comparateurs → des centaines d'appels par rendu.
+  // Les données ne bougent pas pendant ce rendu synchrone : un calcul par token suffit.
+  const liveCache = new Map();
+  const live = token => {
+    if (!liveCache.has(token)) liveCache.set(token, _live(token));
+    return liveCache.get(token);
+  };
 
   const all     = Object.values(VS.tokens).map(e => e.data);
   const onPage  = all.filter(t => t.pageId === VS.activePage?.id);
@@ -295,17 +303,17 @@ export function _renderTrayImpl() {
   const ae = document.activeElement;
   const focusedSearch = ae?.classList?.contains('vtt-tray-search-input') ? ae.dataset.search : null;
   const caretPos = focusedSearch != null ? ae.selectionStart : null;
-  const tokenInitial = (token, liveData = _live(token)) => String(liveData?.displayName || token?.name || '?').trim().charAt(0).toUpperCase() || '?';
+  const tokenInitial = (token, liveData = live(token)) => String(liveData?.displayName || token?.name || '?').trim().charAt(0).toUpperCase() || '?';
   const playerLabel = token => {
     const character = token?.characterId ? VS.characters?.[token.characterId] : null;
     const profile = token?.ownerId ? STATE.adventure?.memberProfiles?.[token.ownerId] : null;
     return profile?.pseudo || character?.ownerPseudo || VS.presence?.[token?.ownerId]?.pseudo || 'Joueur';
   };
   const sortTokensByName = tokens => [...tokens].sort((a, b) =>
-    (_live(a).displayName ?? a.name ?? '').localeCompare(_live(b).displayName ?? b.name ?? '', 'fr', { sensitivity:'base' }));
+    (live(a).displayName ?? a.name ?? '').localeCompare(live(b).displayName ?? b.name ?? '', 'fr', { sensitivity:'base' }));
 
   const mkItem = (t) => {
-    const ld = _live(t);
+    const ld = live(t);
     const hpKnownL = ld.displayHp !== null && ld.displayHpMax !== null;
     const hp = hpKnownL ? ld.displayHp : 0, hpm = hpKnownL ? ld.displayHpMax : 1;
     const rat = hpKnownL ? (hpm > 0 ? Math.max(0, hp / hpm) : 1) : 1;
@@ -327,7 +335,7 @@ export function _renderTrayImpl() {
   };
 
   const mkResLine = t => {
-    const ld = _live(t);
+    const ld = live(t);
     const col = TYPE_COLOR[t.type] ?? '#888';
     const online = t.type === 'player' && isOnline(t.ownerId);
     const pageName = t.pageId && t.pageId !== VS.activePage?.id ? (VS.pages[t.pageId]?.name || 'autre scène') : '';
@@ -376,7 +384,7 @@ export function _renderTrayImpl() {
       if (_distributionFilter === 'bestiary') return token.type === 'enemy' && !token.improvised;
       if (_distributionFilter === 'improvised') return !!token.improvised;
       return true;
-    }).filter(token => !_traySearch || _searchIncludes(`${_live(token).displayName ?? token.name ?? ''} ${token.role || ''}`, _traySearch));
+    }).filter(token => !_traySearch || _searchIncludes(`${live(token).displayName ?? token.name ?? ''} ${token.role || ''}`, _traySearch));
     if (!visibleOnPage.length) {
       scEl.innerHTML = `<div class="vtt-tray-empty">Aucun token sur cette scène</div>`;
     } else {
@@ -385,7 +393,7 @@ export function _renderTrayImpl() {
       let   enemies = visibleOnPage.filter(t => t.type === 'enemy');
       if (inCombat && enemies.length > 1) {
         enemies = [...enemies].sort((a, b) => {
-          const la = _live(a), lb = _live(b);
+          const la = live(a), lb = live(b);
           return ((la.displayHp ?? 1) / Math.max(1, la.displayHpMax ?? 1)) - ((lb.displayHp ?? 1) / Math.max(1, lb.displayHpMax ?? 1));
         });
       } else enemies = sortTokensByName(enemies);
@@ -416,7 +424,7 @@ export function _renderTrayImpl() {
     };
     const searched = reserve.filter(t =>
       filterMatch(t)
-      && (!_traySearch || _searchIncludes(`${_live(t).displayName ?? t.name ?? ''} ${t.role || ''} ${VS.npcs?.[t.npcId]?.role || ''} ${VS.npcs?.[t.npcId]?.lieu || ''} ${playerLabel(t)} ${VS.pages[t.pageId]?.name || ''}`, _traySearch)));
+      && (!_traySearch || _searchIncludes(`${live(t).displayName ?? t.name ?? ''} ${t.role || ''} ${VS.npcs?.[t.npcId]?.role || ''} ${VS.npcs?.[t.npcId]?.lieu || ''} ${playerLabel(t)} ${VS.pages[t.pageId]?.name || ''}`, _traySearch)));
     const presentPlayers = sortTokensByName(searched.filter(t => t.type === 'player' && isOnline(t.ownerId)));
     const absentPlayers  = sortTokensByName(searched.filter(t => t.type === 'player' && !isOnline(t.ownerId)));
     const npcs           = sortTokensByName(searched.filter(t => t.type === 'npc' && !t.improvised));
@@ -444,7 +452,7 @@ export function _renderTrayImpl() {
       const onlineReserve = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId));
       const pageNames = [...new Set(onlineReserve.map(token => VS.pages?.[token.pageId]?.name).filter(Boolean))];
       bringEl.hidden = !onlineReserveCount || !['all','player'].includes(_distributionFilter);
-      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = _live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${onlineReserveCount} joueur${onlineReserveCount > 1 ? 's' : ''} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
+      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${onlineReserveCount} joueur${onlineReserveCount > 1 ? 's' : ''} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
     }
   }
 
