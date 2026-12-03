@@ -192,25 +192,6 @@
   padding: .65rem; border-radius: 12px;
   background: rgba(255,255,255,.025); border: 1px solid var(--border);
 }
-.stats-scope-select-wrap { display: grid; grid-template-columns: auto minmax(260px, 520px); align-items: center; justify-content: start; gap: .55rem; }
-.stats-scope-select {
-  color-scheme: dark;
-  appearance: none;
-  min-width: 0; width: 100%; cursor: pointer;
-  font-family: inherit; font-size: .84rem; font-weight: 700;
-  color: var(--text); background-color: #121c2c;
-  background-image:
-    linear-gradient(45deg, transparent 50%, #9cc3ff 50%),
-    linear-gradient(135deg, #9cc3ff 50%, transparent 50%);
-  background-position: calc(100% - 18px) 52%, calc(100% - 12px) 52%;
-  background-size: 6px 6px, 6px 6px;
-  background-repeat: no-repeat;
-  border: 1px solid var(--border); border-radius: 9px;
-  padding: .48rem 2rem .48rem .65rem;
-}
-.stats-scope-select:hover,
-.stats-scope-select:focus { outline: none; border-color: rgba(34,195,142,.55); background-color: #13283a; }
-.stats-scope-select option { color: var(--text); background: #121c2c; }
 .stats-mission-picker {
   display: grid;
   grid-template-columns: auto minmax(280px, 620px);
@@ -468,7 +449,6 @@
 .stats-active-reset:hover { background: rgba(79,140,255,.18); border-color: rgba(79,140,255,.5); }
 
 @media (max-width: 640px) {
-  .stats-scope-select-wrap { grid-template-columns: 1fr; gap: .35rem; }
   .stats-mission-picker { grid-template-columns: 1fr; gap: .35rem; }
   .stats-mission-picker-shell { width: 100%; }
   .stats-toolbar-actions { width: 100%; }
@@ -2346,11 +2326,10 @@ body .modal:has(.stats-mng) {
 .stats-sc:hover { background: var(--surface-2); }
 .stats-sc small { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim); }
 .stats-sc select { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; font-weight: 500;
-  color: var(--text-soft); cursor: pointer; max-width: 210px; text-overflow: ellipsis; appearance: none; }
+  color: var(--text-soft); cursor: pointer; max-width: 210px; text-overflow: ellipsis; }
 .stats-sc.on { background: var(--surface-3); }
 .stats-sc.on small { color: var(--gold-2); }
 .stats-sc.on select { color: var(--text); }
-.stats-sc select option { background: var(--surface-3); color: var(--text); }
 
 /* Boutons pilule (popover joueurs + outils MJ dans la barre) */
 .stats-pill, .stats-topbar-row .stats-tool-btn {
@@ -2634,8 +2613,7 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
 .stats-duel-vs { font-family: var(--font-display); font-size: 12px; color: var(--text-dim); letter-spacing: .14em; }
 .stats-duel-sel { height: 34px; min-width: 0; max-width: 210px; padding: 0 26px 0 10px; border-radius: 8px;
   background: var(--surface-2); border: 1px solid var(--border-md); color: var(--text); font-size: 15px; font-weight: 600;
-  appearance: none; cursor: pointer; text-overflow: ellipsis; }
-.stats-duel-sel option { background: var(--surface-3); color: var(--text); font-weight: 500; }
+  cursor: pointer; text-overflow: ellipsis; }
 .stats-duel-row { display: grid; grid-template-columns: 1fr 190px 1fr; align-items: center; gap: 14px; padding: 7px 0; }
 .stats-duel-m { text-align: center; font-size: 11.5px; color: var(--text-muted); display: flex; align-items: center; justify-content: center; gap: 7px; }
 .stats-duel-v { display: flex; align-items: center; gap: 10px; font-variant-numeric: tabular-nums; }
@@ -2727,12 +2705,11 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
 .stats-sc::after { content: '▾'; position: absolute; right: 12px; top: 50%; transform: translateY(-20%); font-size: 10px; color: var(--text-dim); pointer-events: none; }
 .stats-sc small { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim); }
 .stats-sc select { background: none; border: 0; padding: 0; margin: 0; font: inherit; font-size: 14px; font-weight: 600;
-  color: var(--text-soft); cursor: pointer; width: 100%; max-width: none; text-overflow: ellipsis; appearance: none; }
+  color: var(--text-soft); cursor: pointer; width: 100%; max-width: none; text-overflow: ellipsis; }
 .stats-sc:hover { background: var(--surface-2); }
 .stats-sc.on { background: var(--surface-3); }
 .stats-sc.on small { color: var(--gold-2); }
 .stats-sc.on select { color: var(--text); }
-.stats-sc select option { background: var(--surface-3); color: var(--text); }
 
 /* Boutons outils : rectangles arrondis discrets, cohérents avec le périmètre */
 .stats-tools { display: flex; gap: 6px; }
@@ -3235,7 +3212,7 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
 .stats-root .stats-topbar-v2 .stats-breadcrumb .stats-sc small { display:none; }
 .stats-root .stats-topbar-v2 .stats-breadcrumb .stats-sc::after { content:'▾'; position:absolute; top:50%; right:9px; transform:translateY(-50%); color:var(--text-dim); font-size:9px; pointer-events:none; }
 .stats-root .stats-topbar-v2 .stats-breadcrumb .stats-sc--btn::after { display:none; }
-.stats-root .stats-topbar-v2 .stats-breadcrumb select { width:auto; max-width:230px; height:32px; margin:0; padding:0 16px 0 0 !important; border:0; background:none !important; color:inherit; font:500 13px/1 var(--font-body); appearance:none; text-overflow:ellipsis; cursor:pointer; }
+.stats-root .stats-topbar-v2 .stats-breadcrumb select { width:auto; max-width:230px; height:32px; margin:0; padding:0 16px 0 0 !important; border:0; background:none !important; color:inherit; font:500 13px/1 var(--font-body); text-overflow:ellipsis; cursor:pointer; }
 .stats-root .stats-topbar-v2 .stats-breadcrumb .stats-msn { flex:0 1 auto; min-width:0; }
 .stats-root .stats-topbar-v2 .stats-breadcrumb .stats-msn-cur { min-width:0; color:inherit; font-size:13px; font-weight:500; }
 .stats-root .stats-topbar-v2 .stats-breadcrumb .stats-msn-cur > span { max-width:230px; }

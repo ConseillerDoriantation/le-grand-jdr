@@ -74,10 +74,26 @@ select {
   background-size: .65em auto !important;
   padding-right: 2.2em !important;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+/* Désactivé : Chrome estompe, Firefox grise, Safari ne change rien → un seul
+   rendu. !important : les composants posent `cursor: pointer`. */
+select:disabled {
+  cursor: not-allowed !important;
+  opacity: .55;
+}
+/* Liste à plusieurs lignes (multiple / size > 1) : pas de chevron. */
+select[multiple],
+select[size]:not([size="1"]) {
+  background-image: none !important;
+  padding-right: 6px !important;
+  white-space: normal;
 }
 /* Select sans style de composant : valeurs communes au lieu des couleurs
    système propres à chaque navigateur (:where → toujours surchargeable). */
 :where(select) {
+  max-width: 100%;
   padding-block: 2px;
   padding-left: 6px;
   border: 1px solid var(--border-md);
@@ -85,13 +101,20 @@ select {
   background-color: var(--surface-2);
   color: var(--text);
 }
-/* Options opaques : sans elles, Firefox peint la liste ouverte avec les
-   couleurs système (fond clair sous un texte clair). */
+:where(select:hover:not(:disabled)) { border-color: var(--border-strong); }
+/* Options opaques et typo commune : sans elles, Firefox peint la liste ouverte
+   avec les couleurs système et met les groupes en italique. Une seule règle pour
+   toute l'app : ne pas redéclarer `select option` dans les composants. */
 option,
 optgroup {
   background-color: var(--surface-3);
   color: var(--text);
+  font-style: normal;
 }
+option { font-weight: 400; }
+optgroup { font-weight: 700; }
+/* La couleur ci-dessus écrase le grisé natif des options désactivées. */
+option:disabled { color: var(--text-dim); }
 
 /* Fond hexagonal + gradients radiaux */
 body::before {

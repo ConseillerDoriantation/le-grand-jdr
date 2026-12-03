@@ -1108,7 +1108,6 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
   min-width: 200px; max-width: 280px;
 }
 .npc-select:focus { outline: none; border-color: rgba(79,140,255,.45); }
-.npc-select option { background: var(--bg-elevated); color: var(--text); }
 .npc-weapon-stat {
   font-size: .74rem; font-weight: 600; color: var(--text-soft);
   background: rgba(232,184,75,.08); border: 1px solid rgba(232,184,75,.22);

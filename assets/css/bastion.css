@@ -30,12 +30,6 @@
 .bs-tab-body > .bs-section:first-child { margin-top: 0; }
 
 /* ─── Salles v2 : chantiers collectifs + bénéfices + drawer ────────────── */
-.bs-scope-character { cursor: default; }
-.bs-scope-character select {
-  max-width: 150px; padding: 0 18px 0 0; border: 0; outline: 0;
-  background: transparent; color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer;
-}
-.bs-scope-character select option { background: var(--surface-2); color: var(--text); }
 .bs-scope-wallet span { color: var(--gold-2, var(--gold)) !important; }
 .bs2-rooms { display: flex; flex-direction: column; gap: 30px; min-width: 0; }
 .bs2-overview { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 22px; align-items: start; }
@@ -1106,17 +1100,7 @@
   align-items: center;
 }
 
-/* Contrôles natifs de l'éditeur : le menu déroulant Windows/Chromium hérite
-   sinon d'un fond clair alors que les options gardent le texte du thème nuit. */
-.bs-edit-form select.input-field {
-  color-scheme: dark;
-  background-color: var(--bg-elevated, #1a2535);
-  color: var(--text, #eef2fb);
-}
-.bs-edit-form select.input-field option {
-  background-color: var(--bg-elevated, #1a2535);
-  color: var(--text, #eef2fb);
-}
+.bs-edit-form select.input-field { background-color: var(--bg-elevated); }
 
 /* Les spinners natifs WebKit ont une pastille claire peu lisible en thème
    sombre. Les champs restent modifiables au clavier et à la molette. */
@@ -1148,15 +1132,6 @@
   background: rgba(37,99,235,0.08);
   border-color: rgba(37,99,235,0.30);
   color: #1d4ed8;
-}
-[data-theme="light"] .bs-edit-form select.input-field {
-  color-scheme: light;
-  background-color: var(--bg-elevated, #f5f7fa);
-  color: var(--text, #1f2937);
-}
-[data-theme="light"] .bs-edit-form select.input-field option {
-  background-color: var(--bg-elevated, #f5f7fa);
-  color: var(--text, #1f2937);
 }
 [data-theme="light"] .bs-item-row { background: var(--bg-card); }
 [data-theme="light"] .bs-items-picker { background: rgba(37,99,235,0.03); border-color: rgba(37,99,235,0.18); }
@@ -2553,15 +2528,8 @@
 }
 .bs-wall-avatar-empty { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; color: var(--text-dim); }
 .bs-wall-author-copy { min-width: 0; display: flex; flex-direction: column; }
-.bs-wall-author-copy small,
-.bs-wall-author-select > span { color: var(--text-dim); font-size: .62rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
+.bs-wall-author-copy small { color: var(--text-dim); font-size: .62rem; font-weight: 750; letter-spacing: .05em; text-transform: uppercase; }
 .bs-wall-author-copy strong { overflow: hidden; color: var(--text); font-size: .88rem; text-overflow: ellipsis; white-space: nowrap; }
-.bs-wall-author-select { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
-.bs-wall-author-select select {
-  width: 100%; min-height: 34px; padding: 5px 28px 5px 8px;
-  border: 1px solid var(--border); border-radius: 8px;
-  color: var(--text); background: var(--bg-elevated); font: inherit; font-size: .8rem;
-}
 .bs-wall-type-label { color: var(--text-dim); font-size: .64rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
 .bs-wall-compose .bs-annonce-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .bs-wall-compose .bs-annonce-type {
@@ -2982,7 +2950,6 @@
   cursor: pointer;
   text-overflow: ellipsis;
 }
-.bs-page-character select option { background: var(--surface-2); color: var(--text); }
 .bs-page-wallet b { color: var(--gold-2); }
 
 .bs-page-top .bs-tabs {

@@ -1165,26 +1165,6 @@
    BOUTIQUE — Nouveaux composants
 ══════════════════════════════════════════════════ */
 
-/* Selecteurs dans les modals */
-.cs-layout .sh-modal-select {
-  background-color: var(--surface-3, var(--surface-1)) !important;
-  color: var(--text) !important;
-  border-color: var(--border-strong) !important;
-}
-.cs-layout .sh-modal-select option {
-  background: var(--surface-3, #1b2432);
-  color: var(--text);
-}
-[data-theme="light"] .cs-layout .sh-modal-select {
-  background-color: #ffffff !important;
-  color: #111827 !important;
-  border-color: rgba(0,0,0,0.18) !important;
-}
-[data-theme="light"] .cs-layout .sh-modal-select option {
-  background: #ffffff;
-  color: #111827;
-}
-
 /* Champs dynamiques grille */
 .cs-layout .sh-fields-grid {
   display: grid;
@@ -1246,14 +1226,6 @@ select.input-field,
 .input-field[type="text"],
 .input-field {
   color: var(--text) !important;
-}
-select.input-field option {
-  background: var(--surface-3, #1b2432);
-  color: var(--text);
-}
-[data-theme="light"] select.input-field option {
-  background: #ffffff;
-  color: #111827;
 }
 
 /* Bouton vente dans inventaire */
@@ -8020,30 +7992,6 @@ body .modal:has(.sh-admin-modal.is-spell) #modal-body {
   letter-spacing: .12em;
   text-transform: uppercase;
 }
-.cs-v3 .cs-build-select {
-  min-width: 0;
-  height: 28px;
-  padding: 0 26px 0 8px;
-  border: 1px solid rgba(79,140,255,.24);
-  border-radius: 7px;
-  background: linear-gradient(180deg, rgba(13,24,42,.96), rgba(8,15,28,.96));
-  color: var(--text-soft);
-  font-family: var(--font-body);
-  font-size: .72rem;
-  font-weight: 600;
-  outline: none;
-  cursor: pointer;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.045);
-}
-.cs-v3 .cs-build-select:hover,
-.cs-v3 .cs-build-select:focus {
-  border-color: rgba(126,176,255,.55);
-  box-shadow: 0 0 0 2px rgba(79,140,255,.12), inset 0 1px 0 rgba(255,255,255,.06);
-}
-.cs-v3 .cs-build-select option {
-  background: #0d1727;
-  color: #eef2fb;
-}
 .cs-v3 .cs-build-count {
   min-width: 22px;
   height: 22px;
@@ -13448,7 +13396,6 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
     grid-column: 1 / -1;
     width: 100%;
   }
-  .cs-v3 .cs-build-select,
   .cs-v3 .cs-build-manage { height: 32px; }
   .cs-v3 .cs-build-manage { width: 38px; }
   .cs-v3 .id-name { text-align: left; }
@@ -18841,27 +18788,6 @@ button.cs-sock.is-empty:hover { border-color: rgba(232,184,75,.55); color: var(-
 }
 .cs-v3 .cs-sorts-activefilters button:hover { background: rgba(79,140,255,.08); }
 
-/* Navigation mobile : un sélecteur remplace le rail horizontal. */
-.cs-v3 .cs-spellnav-mobile-select { display: none; }
-.cs-v3 .cs-spellnav-mobile-select > span {
-  color: var(--text-dim);
-  font-size: .56rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: .08em;
-}
-.cs-v3 .cs-spellnav-mobile-select select {
-  width: 100%;
-  min-height: 36px;
-  margin-top: 4px;
-  padding: 6px 28px 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--surface-3, #131a2a);
-  color: var(--text);
-  font: 600 .7rem var(--font-ui, var(--font-body));
-}
-
 /* Deck : liste lisible, capacité et coût à la place des anciens sockets. */
 .cs-v3 .cs-sorts-deckinfo.is-tray {
   position: static;
@@ -19114,7 +19040,6 @@ button.cs-prepared-spell:hover {
     min-width: 0;
   }
   .cs-v3 .cs-spellbook-library-head p { display: none; }
-  .cs-v3 .cs-spellnav-mobile-select { display: block; }
   .cs-v3 .cs-spellnav-category-section { display: none; }
   .cs-v3 .cs-sorts-activefilters {
     align-items: flex-start;
@@ -22046,7 +21971,6 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-v3 .ids-build { display: flex; align-items: center; gap: 7px; min-height: 39px; margin: 14px 12px 0; padding: 5px 5px 5px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); }
 .cs-v3 .ids-build > span { color: var(--text-dim); font-size: .56rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
 .cs-v3 .ids-build select { min-width: 0; flex: 1; padding: 3px 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: .76rem; font-weight: 600; cursor: pointer; }
-.cs-v3 .ids-build select option { background: var(--surface-2); }
 .cs-v3 .ids-build button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .cs-v3 .ids-build button:hover { background: var(--surface-3); color: var(--text); }
 .cs-v3 .ids-build button.ids-build-more { width: 26px; color: var(--text-dim); font-size: .72rem; font-weight: 700; letter-spacing: 0; line-height: 1; }

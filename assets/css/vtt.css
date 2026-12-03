@@ -2266,16 +2266,6 @@ html:not([data-theme="light"]) .vtt-root {
 .vtt-ca-body { display: flex; flex-direction: column; }
 .vtt-ca-name { font-size: .8rem; font-weight: 600; color: var(--text); }
 .vtt-ca-desc { font-size: .68rem; color: var(--text-dim); margin-top: .05rem; }
-.vtt-ins-select {
-  width: 100%;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  color: var(--text);
-  font-size: .78rem;
-  padding: .3rem .4rem;
-}
-
 .vtt-ins-actions {
   display: flex; gap: .4rem;
   padding-top: .4rem;

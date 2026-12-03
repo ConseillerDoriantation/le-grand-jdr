@@ -970,8 +970,6 @@
   font-size: .66rem;
 }
 
-.free-page-select option { color: #e8eef9; background: #111a29; }
-
 .free-page-toggle {
   display: inline-flex;
   align-items: center;
