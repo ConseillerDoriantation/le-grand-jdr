@@ -125,6 +125,24 @@ test('artisanat : l’amulette suit la rareté dans le simulateur ET le moteur (
   assert.equal(statCapAt(amulet(5), 5, tight), 3);
 });
 
+test('intégration post-merge : chaque famille garde son modèle de plafond dans une même config', () => {
+  // La fusion a combiné 3 modèles de plafond : armure/amulette par rareté (tables
+  // dédiées), anneau = budget (stats natives comprises), arme = grille bornée par
+  // la rareté. Ils doivent coexister sans interférence dans une même aventure.
+  const d = mergeArtisanSettings({}, {});
+  const stat = (category, rarity, format = 'w1') => simulateArtisan(d, { category, format, rarity }).statCount;
+  // 5★ : chaque famille atteint son propre plafond distinct.
+  assert.equal(stat('amulette', 5), 5, 'amulette = rareté (table dédiée)');
+  assert.equal(stat('armureLegere', 5), 5, 'armure = rareté (table dédiée)');
+  assert.equal(stat('anneau', 5), 4, 'anneau = budget 5 − 1 stat native');
+  assert.equal(stat('armeCaC', 5, 'w1'), 2, 'arme 1M bornée par sa grille (2)');
+  assert.equal(stat('armeCaC', 5, 'w2'), 4, 'arme 2M bornée par la rareté (4)');
+  // 1★ : l'amulette garde 1 (sa table), les autres à leur plancher.
+  assert.equal(stat('amulette', 1), 1);
+  assert.equal(stat('anneau', 1), 0);
+  assert.equal(stat('armeCaC', 1, 'w1'), 0);
+});
+
 test('artisanat : la grille de coût amulette offre 5 cases éditables par défaut (4e/5e points tarifés)', () => {
   const draft = mergeArtisanSettings({}, {});
   assert.equal(draft.up.grids.amulette.prices.length, 5, 'cinq cases de coût = un prix par stat jusqu’à 5★');

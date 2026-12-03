@@ -39,6 +39,23 @@ const isArmor = item => isArmorItem(item) && !item?.slotBijou
 // Stats réellement portées par l'objet (celles qu'un anneau peut approfondir).
 const nativeStats = item => ITEM_STAT_META.filter(meta => getItemBaseStatBonus(item, meta.full) !== 0);
 
+// ── Rollback optimiste ───────────────────────────────────────────────────────
+// Les actions d'Artisan mutent le personnage en mémoire AVANT de persister. Si
+// l'écriture Firestore échoue en dur (quota/permission), il faut annuler la
+// mutation pour ne pas afficher un gain non sauvegardé. On capture/restaure
+// exactement les champs persistés par _persistChar. Pur → testable.
+export const CHAR_PERSIST_FIELDS = ['inventaire', 'traitFragments', 'compte', 'inventoryHistory', 'builds', 'activeBuildId', 'equipement', 'statsBonus'];
+export function snapshotCharUpgradeState(char = {}) {
+  const snap = {};
+  for (const key of CHAR_PERSIST_FIELDS) snap[key] = structuredClone(char?.[key]);
+  return snap;
+}
+export function restoreCharUpgradeState(char, snap) {
+  if (!char || !snap) return char;
+  for (const key of CHAR_PERSIST_FIELDS) char[key] = structuredClone(snap[key]);
+  return char;
+}
+
 export function effectiveTraits(item = {}) {
   const removed = new Set(list(item?.upgrades?.removedBaseTraits));
   return [...list(item.traits).filter(name => !removed.has(name)), ...list(item?.upgrades?.addedTraits)];

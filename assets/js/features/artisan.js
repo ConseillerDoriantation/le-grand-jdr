@@ -45,6 +45,7 @@ import { isTraitRecyclable, recyclableTraits, nonRecyclableTraitNames } from '..
 import {
   getItemTraitsSlotCount as getItemTraitsSlotCountPure, traitCapAt, statCapAt, unlockRarity, firstGainRarity,
   statPointUse, possibleActions, isMaxed, dismantlePreview,
+  snapshotCharUpgradeState, restoreCharUpgradeState,
 } from '../shared/artisan-logic.js';
 
 export { FRAGMENT_CATEGORIES, getItemFragmentCategory };
@@ -767,6 +768,7 @@ async function _artisanRevertUpgrade(invIndex, histIndex) {
   if (!STATE.isAdmin) { showNotif('Réservé au MJ.', 'error'); return; }
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = (c.inventaire || [])[invIndex];
   if (!item) return;
   const hist = Array.isArray(item.upgrades?.history) ? item.upgrades.history : [];
@@ -850,17 +852,17 @@ async function _artisanRevertUpgrade(invIndex, histIndex) {
   }
   _refundGold(c, refund, `Artisan : correction — ${label}`);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   showNotif('Amélioration supprimée.', 'success');
 }
 
 // Persiste le perso (inventaire + traitFragments + compte + equipement + statsBonus)
 // puis re-render la modale principale.
-async function _persistChar(c) {
+async function _persistChar(c, snap = null) {
   c.equipement = _rebuildAllEquipment(c);
   c.statsBonus = computeEquipStatsBonus(c.equipement);
   patchBuildLocally(c, { equipement: c.equipement, statsBonus: c.statsBonus });
-  await trySave('characters', c.id, {
+  const ok = await trySave('characters', c.id, {
     inventaire:     c.inventaire     || [],
     traitFragments: c.traitFragments || {},
     compte:         c.compte         || { recettes: [], depenses: [] },
@@ -870,11 +872,23 @@ async function _persistChar(c) {
     activeBuildId:  c.activeBuildId,
     ...(Array.isArray(c.inventoryHistory) ? { inventoryHistory: c.inventoryHistory } : {}),
   });
+  // Échec DUR (quota/permission) : trySave a déjà affiché l'erreur. On annule la
+  // mutation optimiste (sinon l'UI montre un gain + un or dépensé non persistés,
+  // perdus au rechargement) et on garde la modale ouverte sur l'état restauré.
+  if (!ok) {
+    if (snap) {
+      restoreCharUpgradeState(c, snap);
+      patchBuildLocally(c, { equipement: c.equipement, statsBonus: c.statsBonus });
+    }
+    _renderArtisanModal();
+    return false;
+  }
   STORE.operation = null;
   STORE.flash = STORE.activeItemIndex;
   closeModalDirect();
   _renderArtisanModal();
   setTimeout(() => { STORE.flash = null; STORE.resourceFlash = false; }, 1400);
+  return true;
 }
 
 // ══════════════════════════════════════════════
@@ -982,6 +996,7 @@ function _renderReforgeSection(item, invIndex, c) {
 async function _artisanReforge(invIndex) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = (c.inventaire || [])[invIndex];
   if (!item) return;
 
@@ -1018,7 +1033,7 @@ async function _artisanReforge(invIndex) {
 
   if (!free) _logExpense(c, `Artisan : reforge ${item.nom || ''} → ${toName}`, ev.goldCost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = STORE.activeItemIndex;
   showNotif(`Reforge réussie : « ${item.nom || 'Objet'} » devient ${toName}.`, 'success');
 }
@@ -1107,6 +1122,7 @@ function _artisanDestroyConfirm(invIndex, traitName) {
 async function _artisanDoDestroy(invIndex, traitsToExtract) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = (c.inventaire || [])[invIndex];
   if (!item) return;
 
@@ -1170,7 +1186,7 @@ async function _artisanDoDestroy(invIndex, traitsToExtract) {
   // 5) Débit or si applicable
   if (cost > 0) _logExpense(c, `Artisan : destruction de ${item.nom}`, cost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   const materialText = returnedLog.length ? ` · ${returnedLog.map(entry => `${entry.qty}× ${entry.shopItem.nom}`).join(', ')}` : '';
   showNotif(`Démontage de « ${item.nom || 'Objet'} » terminé${materialText}.`, 'success');
 }
@@ -1179,6 +1195,7 @@ async function _artisanDoDestroy(invIndex, traitsToExtract) {
 async function _artisanAddTrait(invIndex, fragmentName) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = (c.inventaire || [])[invIndex];
   if (!item) return;
 
@@ -1211,7 +1228,7 @@ async function _artisanAddTrait(invIndex, fragmentName) {
   c.traitFragments = _addFragment(c.traitFragments || {}, cat, fragmentName, -1);
   if (cost > 0) _logExpense(c, `Artisan : ajout du trait ${fragmentName} sur ${item.nom}`, cost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = invIndex;
   showNotif(`Trait « ${fragmentName} » ajouté.`, 'success');
 };
@@ -1240,6 +1257,7 @@ function _artisanOverwriteStart(invIndex, oldTraitName) {
 async function _artisanOverwriteConfirm(invIndex, oldTraitName, newFragmentName) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = (c.inventaire || [])[invIndex];
   if (!item) return;
   // Garde-fou métier : même un appel direct ou une ancienne modale ouverte ne
@@ -1298,7 +1316,7 @@ async function _artisanOverwriteConfirm(invIndex, oldTraitName, newFragmentName)
   c.traitFragments = _addFragment(c.traitFragments || {}, cat, newFragmentName, -1);
   if (cost > 0) _logExpense(c, `Artisan : écrasement ${oldTraitName} → ${newFragmentName} sur ${item.nom}`, cost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = invIndex;
   showNotif(`Trait « ${oldTraitName} » remplacé par « ${newFragmentName} ».`, 'success');
 }
@@ -1623,6 +1641,7 @@ function _renderRemovableStats(item, invIndex) {
 async function _artisanRemoveStatPoint(invIndex, statFullKey) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = (c.inventaire || [])[invIndex];
   if (!item) return;
   const meta = ITEM_STAT_BY_FULL[statFullKey];
@@ -1653,7 +1672,7 @@ async function _artisanRemoveStatPoint(invIndex, statFullKey) {
   inv[invIndex] = newItem;
   c.inventaire = inv;
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = invIndex;
   showNotif(`Point de ${meta.label} retiré.`, 'success');
 }
@@ -1666,6 +1685,7 @@ async function _artisanRemoveStatPoint(invIndex, statFullKey) {
 async function _artisanRingAddPoint(invIndex, statFullKey) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = c.inventaire[invIndex];
   if (!item) return;
 
@@ -1701,7 +1721,7 @@ async function _artisanRingAddPoint(invIndex, statFullKey) {
 
   if (cost > 0) _logExpense(c, `Artisan : anneau ${item.nom || ''} +1 ${meta.short}`, cost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = invIndex;
   showNotif(`+1 ${meta.label} ajouté à l'anneau.`, 'success');
 }
@@ -1712,6 +1732,7 @@ async function _artisanRingAddPoint(invIndex, statFullKey) {
 async function _artisanAmuletAddStat(invIndex, statFullKey) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = c.inventaire[invIndex];
   if (!item) return;
 
@@ -1750,7 +1771,7 @@ async function _artisanAmuletAddStat(invIndex, statFullKey) {
 
   if (cost > 0) _logExpense(c, `Artisan : ${item.nom || 'accessoire'} +1 ${meta.short}`, cost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = invIndex;
   showNotif(`+1 ${meta.label} ajouté à « ${item.nom || 'accessoire'} ».`, 'success');
 }
@@ -1762,6 +1783,7 @@ async function _artisanAmuletAddStat(invIndex, statFullKey) {
 async function _artisanWeaponAddPoint(invIndex, statFullKey) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = c.inventaire[invIndex];
   if (!item) return;
 
@@ -1794,7 +1816,7 @@ async function _artisanWeaponAddPoint(invIndex, statFullKey) {
 
   if (cost > 0) _logExpense(c, `Artisan : arme ${item.nom || ''} +1 ${meta.short}`, cost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = invIndex;
   showNotif(`+1 ${meta.label} ajouté à l'arme.`, 'success');
 };
@@ -1805,6 +1827,7 @@ async function _artisanWeaponAddPoint(invIndex, statFullKey) {
 async function _artisanArmorAddPoint(invIndex, statFullKey) {
   const c = _getActiveArtisanChar();
   if (!c) return;
+  const _snap = snapshotCharUpgradeState(c);
   const item = c.inventaire[invIndex];
   if (!item) return;
 
@@ -1837,7 +1860,7 @@ async function _artisanArmorAddPoint(invIndex, statFullKey) {
 
   if (cost > 0) _logExpense(c, `Artisan : armure ${item.nom || ''} +1 ${meta.short}`, cost);
 
-  await _persistChar(c);
+  if (!await _persistChar(c, _snap)) return;
   STORE.flash = invIndex;
   showNotif(`+1 ${meta.label} ajouté à l'armure.`, 'success');
 }
