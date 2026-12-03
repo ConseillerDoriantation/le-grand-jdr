@@ -45,6 +45,19 @@ import { openCloudinaryConfigModal } from './shared/upload-cloudinary.js';
 // Recherche globale (Ctrl+K / Cmd+K) — auto-init à l'import
 import './features/command-palette.js';
 
+// Portrait d'un participant (quête, mission…) sans photo copiée : celui de sa
+// fiche (STATE.characters, session-live → aucune lecture). Champs bruts, sans
+// rappeler characterPortraitSrc (pas de récursion).
+import { STATE } from './core/state.js';
+import { setPortraitFallback } from './shared/portraits.js';
+setPortraitFallback(entry => {
+  const id = entry?.charId || entry?.characterId || entry?.id;
+  if (!id) return '';
+  const c = (STATE.characters || []).find(item => item?.id === id);
+  if (!c || c === entry) return '';
+  return c.photo || c.photoURL || c.avatar || c.imageUrl || c.portraitUrl || '';
+});
+
 // Quick-view perso accessible depuis le dashboard, VTT, etc. — lazy load au 1er clic
 async function openQuickView(id, list) {
   try {
