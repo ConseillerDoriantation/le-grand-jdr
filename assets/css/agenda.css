@@ -41,17 +41,6 @@
   background: var(--surface-sunken); border: 1px solid var(--border);
   border-radius: var(--r-sm); padding: 3px;
 }
-.ag-sc-btn {
-  display: flex; flex-direction: column; gap: 1px;
-  padding: 6px 13px; border-radius: 9px; transition: background .18s; max-width: 300px;
-}
-.ag-sc-btn small { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim); }
-.ag-sc-btn.is-on small { color: var(--gold); }
-.ag-sc-btn select {
-  background: none; border: 0; padding: 0; font: inherit; font-size: 13px; font-weight: 500;
-  color: var(--text); cursor: pointer; max-width: 260px; text-overflow: ellipsis;
-}
-.ag-sc-btn select option { background: var(--surface-3); color: var(--text); }
 
 .ag-segm {
   display: inline-flex; background: var(--surface-sunken);

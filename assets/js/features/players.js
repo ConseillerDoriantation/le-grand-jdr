@@ -2835,7 +2835,7 @@ async function openPlayerPresentModal(player = null) {
             <label class="pp-mn-select">${_ppIcon('link')}<select id="pp-char-id" ${STATE.isAdmin ? '' : 'disabled'}>
               <option value="">— Aucun personnage lié —</option>
               ${selectableCharacters.map(char => `<option value="${_esc(char.id)}" ${char.id === curCharId ? 'selected' : ''}>${_esc(char.nom || '?')}${char.classe ? ` — ${_esc(char.classe)}` : ''}${char.ownerPseudo ? ` (${_esc(char.ownerPseudo)})` : ''}</option>`).join('')}
-            </select>${_ppIcon('chevronDown', 'pp-icon pp-mn-select-arrow')}</label>
+            </select></label>
             <button type="button" id="pp-mn-open-sheet" class="pp-mn-mini-link" data-pp-action="openPresentationCharacter" ${linkedChar ? '' : 'disabled'}>${_ppIcon('external')} Fiche de jeu</button>
           </div>
           <p class="pp-mn-hint pp-mn-link-hint">Classe, race, niveau, traits, citation et identité viennent de la fiche de jeu.</p>
