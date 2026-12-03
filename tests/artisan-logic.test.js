@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   traitCapAt, statCapAt, unlockRarity, firstGainRarity,
   ringStatTargets, statPointUse, possibleActions, isMaxed, dismantlePreview,
+  snapshotCharUpgradeState, restoreCharUpgradeState,
 } from '../assets/js/shared/artisan-logic.js';
 import { craftCategoryForItem } from '../assets/js/shared/craft-engine.js';
 
@@ -168,4 +169,39 @@ test('aperçu démontage sépare récupérable / perdu et borne la recette au pa
 
 test('Objet magique ne réutilise pas la recette des anneaux', () => {
   assert.equal(craftCategoryForItem({ slotBijou: 'Objet magique' }), null);
+});
+
+test('rollback Artisan : snapshot/restore annule une mutation optimiste (champs ciblés)', () => {
+  const char = {
+    id: 'c1',
+    inventaire: [{ itemId: 'x', nom: 'Amulette', upgrades: { statBonus: { for: 1 } } }],
+    traitFragments: { Amulette: { Froid: 2 } },
+    compte: { recettes: [], depenses: [{ label: 'achat', montant: 100 }] },
+    activeBuildId: 'b1',
+    autreChamp: 'hors périmètre',
+  };
+  const snap = snapshotCharUpgradeState(char);
+  // Mutation optimiste type Artisan : +1 stat distincte, fragment consommé, or débité.
+  char.inventaire[0].upgrades.statBonus.dex = 1;
+  char.traitFragments.Amulette.Froid = 1;
+  char.compte.depenses.push({ label: 'Artisan', montant: 200 });
+  char.activeBuildId = 'b2';
+  // Échec d'écriture dur → rollback.
+  restoreCharUpgradeState(char, snap);
+  assert.deepEqual(char.inventaire[0].upgrades.statBonus, { for: 1 }, 'stat ajoutée annulée');
+  assert.equal(char.traitFragments.Amulette.Froid, 2, 'fragment restauré');
+  assert.equal(char.compte.depenses.length, 1, 'dépense annulée');
+  assert.equal(char.activeBuildId, 'b1', 'build actif restauré');
+  assert.equal(char.autreChamp, 'hors périmètre', 'champs hors périmètre jamais touchés');
+});
+
+test('rollback Artisan : le snapshot est un clone profond indépendant', () => {
+  const char = { inventaire: [{ nom: 'A' }] };
+  const snap = snapshotCharUpgradeState(char);
+  char.inventaire[0].nom = 'B';          // mutation APRÈS le snapshot
+  assert.equal(snap.inventaire[0].nom, 'A', 'le snapshot ne partage pas la référence (sinon rollback inutile)');
+  restoreCharUpgradeState(char, snap);
+  assert.equal(char.inventaire[0].nom, 'A', 'restauré depuis le snapshot');
+  char.inventaire[0].nom = 'C';          // le snapshot reste réutilisable (reclone à chaque restore)
+  assert.equal(snap.inventaire[0].nom, 'A', 'restore reclone, snapshot intact');
 });
