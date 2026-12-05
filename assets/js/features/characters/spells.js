@@ -2243,9 +2243,20 @@ function _renderPmBreakdown() {
     if (cnt > 0) parts.push({ lbl: rm.icon, pm: cnt * spellRuneCost(rm.nom, resId), cnt });
   });
   if (!parts.length) return `<span class="cs-pmbd-min">Choisis un noyau · coût en ${res.label}</span>`;
+  const base = parts.reduce((sum, p) => sum + p.pm, 0);
+  const setDelta = spellVM({ pm: base, costResource: resId }, _forgePmDelta()).costDelta;
   return parts
     .map(p => `<span class="cs-pmbd-chip">${_esc(p.lbl)}${p.cnt > 1 ? ` ×${p.cnt}` : ''}<b>${p.pm}</b></span>`)
-    .join('<span class="cs-pmbd-plus">+</span>');
+    .join('<span class="cs-pmbd-plus">+</span>')
+    + (setDelta ? `<span class="cs-pmbd-plus">−</span><span class="cs-pmbd-chip" title="Réduction du set d'armure équipé">Set<b>${-setDelta}</b></span>` : '');
+}
+
+// Delta de coût du set d'armure du lanceur (même source que la liste et la fiche).
+// Les actions d'objet éditées dans la forge n'en bénéficient pas ici.
+function _forgePmDelta() {
+  if (_itemEditCtx) return 0;
+  const c = _getCurrentSpellChar();
+  return c ? (getArmorSetData(c)?.modifiers?.spellPmDelta || 0) : 0;
 }
 
 function _classicInt(id, fallback = 0, min = 0, max = 999) {
@@ -4916,8 +4927,9 @@ export function updateSortPM() {
   const pmEl = document.getElementById('s-pm');
   const dispEl = document.getElementById('s-pm-display');
   const unitEl = document.getElementById('s-pm-unit');
-  if (pmEl)   pmEl.value = pm;
-  if (dispEl) dispEl.textContent = pm;
+  if (pmEl)   pmEl.value = pm;   // coût de base, seul stocké
+  // Affiché : coût réellement payé (réduction du set incluse), comme la liste et la fiche.
+  if (dispEl) dispEl.textContent = spellVM({ pm, costResource: resId }, _forgePmDelta()).pm ?? pm;
   if (unitEl) unitEl.textContent = res.label;
   const bd = document.getElementById('s-pm-breakdown');
   if (bd) bd.innerHTML = _renderPmBreakdown();

@@ -3001,7 +3001,7 @@ function _showAimHud(opt) {
   hud.className = 'vtt-mt-hud';
   hud.innerHTML = `
     <div class="vtt-mt-hud-header">
-      <span>${opt.icon || '🎯'} <strong>${_esc(opt.label)}</strong></span>
+      <span>${_esc(opt.icon || '🎯')} <strong>${_esc(opt.label)}</strong></span>
       <span class="vtt-mt-hud-count">🎯 ${portee}c</span>
     </div>
     <div class="vtt-mt-hud-hint">Clique une cible à portée · <kbd>Échap</kbd> = annuler</div>
@@ -5942,6 +5942,15 @@ export const _STAT_SHORT = { force:'For', dexterite:'Dex', constitution:'Con', s
  *  Retourne l'option (caller pushe dans `options`).
  */
 function _buildSpellOption(s, ctx) {
+  // L'icône choisie sur la fiche prime ; l'icône déduite de la mécanique
+  // (✨/🩸/↗…) ne sert que de repli pour les sorts sans icône.
+  const opt = _buildSpellOptionCore(s, ctx);
+  const ownIcon = String(s?.icon || s?.icone || '').trim();
+  if (opt && ownIcon) opt.icon = ownIcon;
+  return opt;
+}
+
+function _buildSpellOptionCore(s, ctx) {
   const {
     id, sortIdx, spellId = null, label,
     c,                              // char ou char synthétique (utilisé par getMod / formules)
@@ -7528,7 +7537,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       const _detail = `${weaponTraitsHtml}${runeChipsHtml}${desc ? `<span class="vtt-action-choice-desc">${_esc(desc)}</span>` : ''}`;
       return `
       <button ${buttonAttrs} class="vtt-aopt vtt-action-choice ${cardKind} ${cardState} ${isPrimaryWeapon ? 'is-primary-weapon' : ''} ${isSecondaryWeapon ? 'is-secondary-weapon' : ''}" data-cost="${_ghostCost}" data-cost-res="${_ghostRes}">
-        <span class="vtt-action-choice-icon">${o.icon}</span>
+        <span class="vtt-action-choice-icon">${_esc(o.icon)}</span>
         <span class="vtt-action-choice-body">
           <span class="vtt-action-choice-head">
             <span class="vtt-action-choice-name" title="${_esc(o.label)}">${_esc(o.label)}</span>
@@ -7546,7 +7555,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     return `
       <button ${buttonAttrs} class="vtt-aopt cs-spellcard vtt-castcard ${cardKind} ${cardState} ${isPrimaryWeapon ? 'is-primary-weapon' : ''}">
         <header class="cs-spellcard-head">
-          <span class="cs-spellcard-icon">${o.icon}</span>
+          <span class="cs-spellcard-icon">${_esc(o.icon)}</span>
           <div class="cs-spellcard-id">
             <div class="cs-spellcard-name" title="${_esc(o.label)}">${_esc(o.label)}</div>
             <div class="cs-spellcard-sub">${actChip}${sourceChip}${deckChip}${elemPastille}${stack}</div>
@@ -8593,7 +8602,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
   // ⇒ ligne ajustable (bouton Ajuster + tiroir). `mode` = pastilles inline (ligne toucher).
   const _atkRow = ({ c, icon, label, formulaHtml, hint = '', mode = '', fields = '' }) => `
     <div class="vtt-atk-row" style="--c:${c}" data-atk-row>
-      <span class="vtt-atk-rico">${icon}</span>
+      <span class="vtt-atk-rico">${_esc(icon)}</span>
       <span class="vtt-atk-rbody">
         <span class="vtt-atk-rlbl">${_esc(label)}</span>
         ${formulaHtml}
@@ -8760,7 +8769,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
     <div class="vtt-form vtt-atk-confirm" style="--atk-accent:${btnColor};--atk-fg:${btnFg}">
       <header class="vtt-atk-ctx">
         <button type="button" class="vtt-atk-back" data-vtt-fn="_vttBackToAtk" title="Retour au choix d'action">←</button>
-        <span class="vtt-atk-aico">${opt.icon}</span>
+        <span class="vtt-atk-aico">${_esc(opt.icon)}</span>
         <span class="vtt-atk-ctxmain">
           <span class="vtt-atk-ctxname"><b title="${_esc(opt.label)}">${_esc(opt.label)}</b><span class="vtt-atk-tag">${_typeTag}</span><span id="atk-elem-badge">${_atkElemBadgeHtml(opt)}</span></span>
           <span class="vtt-atk-route"><span class="vtt-atk-route-source"><small>Lanceur</small> <b>${_srcName}</b></span><i>→</i><span class="vtt-atk-tgt ${targetTone}">${_tgtName}</span><i>·</i>${_distTxt}</span>
@@ -9167,7 +9176,7 @@ function _mtRefreshHud() {
   div.className = 'vtt-mt-hud';
   div.innerHTML = `
     <div class="vtt-mt-hud-header">
-      <span>${opt.icon} <strong>${_esc(opt.label)}</strong></span>
+      <span>${_esc(opt.icon)} <strong>${_esc(opt.label)}</strong></span>
       <span class="vtt-mt-hud-count">${targets.length} / ${maxTargets}</span>
     </div>
     <div class="vtt-mt-hud-chips">
