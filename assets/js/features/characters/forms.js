@@ -10,7 +10,9 @@ import { calcDeckMax, calcPVMax, calcPMMax, pct } from '../../shared/char-stats.
 import { deckHasRoomFor, getDeckUsage, isAlwaysPreparedSpell } from '../../shared/spell-deck.js';
 import { spellUid, ensureSpellIds, _getCurrentSpellChar } from './spells-calc.js';
 // Hôte des sorts : PNJ ou perso. Défaut = STATE.activeChar / collection 'characters'.
-import { runSpellRerenderIfHosted, spellHostCollection } from './spells.js';
+// spells.js (et ses ≈ 50 modules) n'est chargé qu'à l'ouverture de l'onglet Sorts.
+// Ces handlers ne sont déclenchés que depuis cet onglet : l'import est alors immédiat.
+const _spells = () => import('./spells.js');
 import { loadAllUsers } from '../../core/adventure.js';
 import { _esc } from '../../shared/html.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
@@ -207,6 +209,7 @@ export async function toggleSort(idx, btn = null) {
     charSession.set(c, charSession.getCanEditChar(), charSession.getCurrentCharTab());
   if (STATE.activeChar?.id === c.id) STATE.activeChar = c;
 
+  const { spellHostCollection, runSpellRerenderIfHosted } = await _spells();
   if (await trySave(spellHostCollection(c),c.id,{deck_sorts:sorts})) {
     if (!runSpellRerenderIfHosted(c)) _renderFormsChar(c, 'sorts');
   } else {
@@ -327,6 +330,7 @@ export async function saveQuete(idx = null) {
 // ══════════════════════════════════════════════
 async function _commitDeckSorts(c, next, rollback) {
   c.deck_sorts = next;
+  const { spellHostCollection, runSpellRerenderIfHosted } = await _spells();
   if (!await trySave(spellHostCollection(c), c.id, { deck_sorts: next })) {
     c.deck_sorts = rollback;
     if (!runSpellRerenderIfHosted(c)) _renderFormsChar(c, 'sorts');
@@ -414,6 +418,7 @@ export async function setSortValidation(idx, status, note) {
   if (charSession.getCurrentChar()?.id === c.id)
     charSession.set(c, charSession.getCanEditChar(), charSession.getCurrentCharTab());
   if (STATE.activeChar?.id === c.id) STATE.activeChar = c;
+  const { spellHostCollection, runSpellRerenderIfHosted } = await _spells();
   if (await trySave(spellHostCollection(c), c.id, {deck_sorts: sorts})) {
     const label = nextStatus === 'ok' ? 'validé' : nextStatus === 'no' ? 'refusé' : 'remis à valider';
     showNotif(`Sort ${label}.`, nextStatus === 'no' ? 'info' : 'success');

@@ -5,7 +5,7 @@
 import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { updateInCol } from '../data/firestore.js';
-import { _esc, _norm } from '../shared/html.js';
+import { _esc, _norm, loadingHtml } from '../shared/html.js';
 import { charSession } from '../shared/char-session.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
@@ -47,11 +47,6 @@ import {
   getWeaponDegatsParts,
 } from './characters/data.js';
 import { getArmorSetDefinition, armorSetAppliedTiers } from '../shared/armor-set-settings.js';
-
-import {
-  renderCharDeck, bindSortCardsDnd,
-  addSort, editSort, clearSpellHost,
-} from './characters/spells.js';
 
 import { toggleCharElement, setFavoriteElement } from './characters/combat.js';
 import {
@@ -150,6 +145,20 @@ import { resolveWeaponDamageContext } from '../shared/weapon-damage-context.js';
 import { combatStyleRuleLabels } from '../shared/combat-styles.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
+
+// Onglet Sorts : spells.js (+ ≈ 50 modules, ≈ 410 Ko) chargé à sa première
+// ouverture, pas à l'affichage de la fiche (onglet par défaut : Combat).
+let _spellsMod = null;
+let _spellsLoading = null;
+function _loadSpells() {
+  // Premier chargement depuis la fiche : le moteur de sorts doit viser le perso,
+  // pas un PNJ resté hôte (npcs.js importe le même module).
+  _spellsLoading ||= import('./characters/spells.js').then(
+    m => { m.clearSpellHost(); return (_spellsMod = m); },
+    err => { _spellsLoading = null; throw err; },  // nouvel essai au prochain clic
+  );
+  return _spellsLoading;
+}
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
 let _combatTabCache = { styles: null, dmgTypes: null };
@@ -1540,7 +1549,7 @@ function renderCharSheet(c, keepTab) {
   _removeIdentityPopover();
   const area = document.getElementById('char-sheet-area');
   if (!area) return;
-  clearSpellHost();   // fiche perso affichée → moteur de sorts sur STATE.activeChar (annule un éventuel override PNJ)
+  _spellsMod?.clearSpellHost();   // fiche perso affichée → moteur de sorts sur STATE.activeChar (annule un éventuel override PNJ)
   if (c?.id) recordRecentNavigation({ type: 'character', id: c.id, title: c.nom || '' });
   const previousCharId = charSession.getCurrentChar()?.id;
   const sheetViewContext = previousCharId === c?.id
@@ -1639,7 +1648,7 @@ function _renderTabV3(tab, c, canEdit) {
   const renders = {
     combat:    () => renderCharCombatV3(c, canEdit),
     capacites: () => renderCharCapacites(c, canEdit),
-    sorts:     () => renderCharDeck(c, canEdit),
+    sorts:     () => _spellsMod ? _spellsMod.renderCharDeck(c, canEdit) : loadingHtml('Chargement des sorts…'),
     inv:     () => renderCharInventaire(c, canEdit),
     compte:  () => renderCharLedger(c, canEdit),
     journal: () => renderCharJournal(c, canEdit, sub),
@@ -1658,7 +1667,12 @@ function _renderTabV3(tab, c, canEdit) {
   }
   if (tab === 'journal' && sub === 'notes') { bindQuillEditors(area, { onUserEdit: scheduleNoteAutosave }); _bindNotesDnd(c, canEdit); }
   if (tab === 'journal' && sub === 'quetes') _bindQuetesDnd(c, canEdit);
-  if (tab === 'sorts') { _bindSortsCatDrag(c, canEdit); bindSortCardsDnd(c, canEdit); }
+  if (tab === 'sorts' && _spellsMod) { _bindSortsCatDrag(c, canEdit); _spellsMod.bindSortCardsDnd(c, canEdit); }
+  if (tab === 'sorts' && !_spellsMod) {
+    _loadSpells().then(() => {
+      if (charSession.getCurrentChar()?.id === c.id && charSession.getCurrentCharTab() === 'sorts') _renderTabV3('sorts', c, canEdit);
+    }, () => showNotif('Impossible de charger les sorts. Recharge la page.', 'error'));
+  }
   if (tab === 'inv' && !isInventoryCatalogReady() && !_inventoryCatalogRefreshQueued) {
     _inventoryCatalogRefreshQueued = true;
     ensureInventoryCatalog().finally(() => {
@@ -2519,9 +2533,9 @@ registerActions({
   editInvItem:              (btn)   => editInvItem(Number(btn.dataset.idx)),
 
   // Sorts
-  addSort:                  ()      => addSort(),
+  addSort:                  ()      => _loadSpells().then(m => m.addSort()),
   toggleSort:               (btn)   => toggleSort(Number(btn.dataset.idx), btn),
-  editSort:                 (btn)   => editSort(Number(btn.dataset.idx)),
+  editSort:                 (btn)   => _loadSpells().then(m => m.editSort(Number(btn.dataset.idx))),
   duplicateSort:            (btn)   => duplicateSort(Number(btn.dataset.idx)),
   setSortValidation:        (btn)   => setSortValidation(Number(btn.dataset.idx), btn.dataset.val),
   deleteSort:               (btn)   => deleteSort(Number(btn.dataset.idx)),

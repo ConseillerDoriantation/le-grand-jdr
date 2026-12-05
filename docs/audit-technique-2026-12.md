@@ -11,7 +11,7 @@
 
 Légende : ✅ fait · 👤 à faire par toi, sans code · 🛠 chantier de code · ⏳ en attente d'une condition
 
-Dernière mise à jour : 5 décembre 2026, après le déploiement des règles Firestore.
+Dernière mise à jour : 5 décembre 2026, après le chargement à la demande des onglets Sorts et Profil de la fiche.
 
 ---
 
@@ -23,7 +23,7 @@ Dernière mise à jour : 5 décembre 2026, après le déploiement des règles Fi
 |---|---|---|---|---|
 | 1 | **Quota Firestore** | **Élevé** : au-delà de 50 000 lectures par jour, Firestore bloque et la séance s'arrête | Outil de mesure en place, coût réel jamais mesuré | 👤 Mesurer la prochaine séance |
 | 2 | **Sécurité** | Moyen : faille réelle mais étroite | Carnet de bestiaire protégé (règles déployées) ; e-mail : étape 1 faite, étape 2 en attente | ⏳ Étape 2 e-mail |
-| 3 | **Performance** | Faible : confort sur appareil lent | Gros gains faciles livrés | 🛠 Vignettes d'images |
+| 3 | **Performance** | Faible : confort sur appareil lent | Gros gains faciles livrés ; fiche personnage allégée de 27 % | 🛠 CSS propre aux pages hors du démarrage |
 | 4 | **Qualité du code** | Faible : ralentit les futures modifications | Code et CSS morts purgés, lint passé | 🛠 Au fil de l'eau |
 
 ### Prochaines actions, dans l'ordre
@@ -77,11 +77,14 @@ Leviers PV et Garde, à décider par le MJ :
 
 | Chantier | Gain | Coût | Risque |
 |---|---|---|---|
-| **Catalogue boutique en documents groupés** | ≈ 508 → 3 lectures par joueur et par jour | Moyen | Synchro par le client MJ ; règles Firestore à mettre à jour |
+| **Catalogue boutique en documents groupés** | ≈ 508 → 3 lectures par joueur et par session froide | **Élevé** (ré-estimé) | Stock modifié par les joueurs ; synchro ; règles Firestore |
 | Statistiques sans relecture à chaque visite | −4 lectures par visite | Faible | Faible |
 | Collections relues à chaque visite (`npc_affinites`, `bastionAnnonces`, `bastionWallComments`, `availabilities`) | Revisites gratuites | Faible | Un abonnement permanent coûte à chaque écriture : décider avec les chiffres de l'étape 1 |
 
-- **Catalogue boutique** : la première visite de la boutique lit environ 508 documents (1 par objet), pour chaque joueur. Proposition : quelques documents `shop_catalog/{chunk}` d'environ 200 objets, tenus à jour par le client MJ, avec repli sur la collection si absents. Le modèle existe déjà : `settings/dashboardSummary` + `dashboard-summary-maintainer.js`.
+- **Catalogue boutique** : la collection `shop` (≈ 508 objets) est lue par une dizaine de modules (fiche et inventaire, Bestiaire, Trame, PNJ, Artisan…). Chaque joueur la relit donc en entier à chaque session froide, pas seulement en visitant la boutique.
+  - Proposition initiale : quelques documents `shop_catalog/{chunk}` d'environ 200 objets, tenus à jour par le client MJ, sur le modèle de `settings/dashboardSummary`.
+  - **Ré-estimé le 5 décembre 2026 : coût élevé.** Les joueurs modifient eux-mêmes le stock (`dispo`) quand ils achètent ou revendent. Un catalogue tenu par le MJ serait faux tant que le MJ n'est pas connecté. Il faudrait sortir le stock dans un document à part, revoir les transactions d'achat et brancher le catalogue dans le cache de `data/firestore.js`.
+  - Gain à relativiser : ≈ 500 lectures par joueur et par session froide, soit quelques pourcents du coût estimé d'une séance. À ne lancer que si la mesure de séance montre `shop` en tête.
 - **Statistiques** : passer ses 4 documents par `watchPageDoc` ou le cache TTL, comme les autres pages.
 
 ---
@@ -147,21 +150,24 @@ Le démarrage chargeait du code et du CSS de pages pas encore ouvertes, et des i
 
 Détail des mesures : annexe A.
 
+### ✅ Fait (PR #649) — fiche personnage allégée
+- Les onglets **Sorts** (`spells.js` et ses dépendances) et **Profil** (`free-page.js`, l'éditeur de bio) ne se chargent plus à l'ouverture de la fiche, mais à la première ouverture de leur onglet. Un court « Chargement… » s'affiche à la place.
+- Code chargé par la fiche : **2 739 Ko / 130 modules → 2 008 Ko / 121 modules (−27 %)**, mesuré sur le graphe d'imports statiques.
+- Vérifié dans le navigateur : ouverture sur Combat sans aucun des deux modules ; onglet Sorts (40 sorts, forge d'un sort) ; onglet Profil (bio affichée, éditeur ouvert puis annulé) ; 0 erreur console. 1 276 tests verts.
+
 ### À faire 🛠
 
 | # | Chantier | Gain | Coût | Risque |
 |---|---|---|---|---|
-| 1 | **Vignettes d'images** dans les grilles (Collection, Hauts-faits, PNJ) | Images ÷5 à ÷20 | Faible à moyen | Nul pour le quota |
-| 2 | **Onglets Sorts et Bio** de la fiche chargés à l'ouverture | ≈ −640 Ko de JS à l'ouverture d'une fiche | Faible | Câblage des actions |
-| 3 | CSS propre à certaines pages sorti du démarrage | ≈ −200 Ko de CSS au démarrage | Moyen | Ordre de cascade |
-| 4 | Galerie Hauts-faits rendue par lots | −200 ms de blocage | Faible | Faible |
-| 5 | Découpage du VTT | 1,7 Mo à analyser avant la première image | Élevé | Moyen |
+| 1 | **CSS propre à certaines pages** sorti du démarrage | ≈ −200 Ko de CSS au démarrage | Moyen | Ordre de cascade |
+| 2 | Galerie Hauts-faits rendue par lots | −200 ms de blocage | Faible | Faible |
+| 3 | Vignettes d'images dans les grilles (à ré-estimer) | Inconnu | Inconnu | Nul pour le quota |
+| 4 | Découpage du VTT | 1,7 Mo à analyser avant la première image | Élevé | Moyen |
 
-1. **Vignettes** : `images/illustrations` (160 Mo) et `images/maps` (241 Mo) sont affichées en pleine résolution dans des grilles. Cloudinary : URL de transformation (`f_auto,q_auto,w_480`) dans les grilles. Images GitHub : une vignette `*-thumb.webp` générée à l'import (`github-folder.js`).
-2. **Fiche** : `spells.js` (327 Ko) et `free-page.js` (312 Ko) sont importés d'office, alors qu'ils ne servent qu'aux onglets Sorts et Bio. Passer par un `import()` dans `charSession.renderTab`.
-3. **CSS** : `features.css` (chargé au démarrage) contient des sections propres à certaines pages, à déplacer dans `FEATURE_CSS`. `characters.css` peut être scindé par onglet.
-4. **Hauts-faits** : 144 cartes rendues d'un coup. Rendre d'abord la partie visible, puis le reste en `requestIdleCallback`.
-5. **VTT** : `vtt.js` (903 Ko) + `vtt.css` (723 Ko). Continuer `docs/vtt-decomposition.md` : inspecteur, tray et combat chargés à l'ouverture de leur panneau.
+1. **CSS** : `features.css` (chargé au démarrage) contient des sections propres à certaines pages, à déplacer dans `FEATURE_CSS`. `characters.css` peut être scindé par onglet.
+2. **Hauts-faits** : 144 cartes rendues d'un coup. Rendre d'abord la partie visible, puis le reste en `requestIdleCallback`.
+3. **Vignettes** : la piste « URL de transformation Cloudinary » ne s'applique pas, car Cloudinary est désactivé (`CLOUDINARY_ENABLED = false`). Les images téléversées sont déjà redimensionnées à l'envoi (≤ 1 400 px). Restent les images servies depuis GitHub (`images/illustrations` 160 Mo, `images/maps` 241 Mo) : mesurer d'abord quelles grilles les chargent en pleine taille, puis générer des `*-thumb.webp` à l'import (`github-folder.js`) si le gain le justifie.
+4. **VTT** : `vtt.js` (903 Ko) + `vtt.css` (723 Ko). Continuer `docs/vtt-decomposition.md` : inspecteur, tray et combat chargés à l'ouverture de leur panneau.
 
 ---
 
@@ -222,7 +228,7 @@ Ce que la comparaison automatique n'a **pas** couvert. À faire en ligne, de pr�
 - [ ] **Chat** : ouverture du tiroir ; apparaît après la connexion, disparaît à la déconnexion, suit le changement d'aventure.
 - [ ] **Modales** : fiches PNJ, lightbox des Hauts-faits, éditeurs, modale mission.
 - [ ] **PNJ et diaporama** : les boutons corrigés ont une police cohérente avec le reste.
-- [ ] **Fiche personnage** : détail de l'arme « mains nues ».
+- [ ] **Fiche personnage** : détail de l'arme « mains nues » ; onglet Sorts (liste, forge, glisser pour ranger, cocher « préparé ») ; onglet Profil (bio, composer puis enregistrer) ; fiche d'un PNJ avec des sorts, puis retour sur la fiche d'un perso (les sorts affichés doivent être ceux du perso).
 - [ ] **Carnet de bestiaire** (règle déployée) : un joueur coche son carnet sans erreur ; le MJ modifie le carnet d'un joueur en vue « en tant que ».
 - [ ] **Actions d'écriture** : sauvegarder, envoyer, supprimer.
 - [ ] **Statistiques** : chaque onglet, et l'ouverture depuis un lien du tableau de bord.
@@ -268,6 +274,7 @@ On classe chaque problème par **gravité**, puis par **probabilité**, puis par
 | Lint CSS (Stylelint) | Règles `declaration-property-value-no-unknown`, `no-duplicate-selectors` | Valeurs que le navigateur ignore, sélecteurs en double | Non |
 | Déclarations CSS écrasées | Script PostCSS | Même sélecteur + même `@media` + même propriété redéclarée plus loin | Non |
 | Comparaison visuelle | Harnais injecté dans la page | Styles calculés et tailles identiques avant/après | Non |
+| Graphe d'imports | Script Node (imports statiques d'un module, avec ou sans un module exclu) | Code réellement chargé par une page, gain d'un chargement à la demande | Non |
 
 Les outils marqués « Non » ont été lancés hors du dépôt pour ne pas ajouter de dépendance. À intégrer dans `tools/` si on veut refaire ces passes régulièrement : `no-undef` seul aurait évité la régression de #641.
 
@@ -347,3 +354,6 @@ Revisites : toutes les pages s'affichent entre 10 et 370 ms. Les 4,3 s des Hauts
 | #642 | Historique de quota par séance, vérification e-mail (étape 1), règle du carnet de bestiaire, ce rapport |
 | #644 | Correctif : import `getMainWeapon` retiré par erreur en #641 |
 | #646 | Passe lint JS/CSS : code mort, déclarations écrasées, 6 bugs de police, échappement HTML (inclut #644) |
+| #647 | Ce rapport réorganisé : tableau de bord, sections par thème, méthode |
+| #648 | Règles Firestore déployées (rapport) |
+| #649 | Fiche personnage : onglets Sorts et Profil chargés à la demande (−27 % de code) ; catalogue boutique et vignettes ré-estimés (inclut #648) |
