@@ -25,7 +25,7 @@ import { resolveControlledTokenId, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN }
 import { _live } from './vtt-effective.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import {
-  VTT_ACTIONS, _showEmoteBubble, _canControlToken, _conditionStatRollMode,
+  _showEmoteBubble, _canControlToken, _conditionStatRollMode,
   _tokenStatMod, _vttLogTargetFields, _vttTokenIdAtClient, _vttEmoteDropHalo,
 } from './vtt.js'; // circ. (runtime)
 import { _renderInspector } from './vtt-inspector.js'; // re-render après changement de mode de jet

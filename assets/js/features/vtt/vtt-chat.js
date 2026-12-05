@@ -450,7 +450,6 @@ export function _renderChatLogImpl(msgs) {
   const _toggle = (id) => `<button class="vtt-log-toggle" data-detail="${id}">Voir le calcul <span aria-hidden="true">⌄</span></button>`;
 
   const _num = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
-  const _html = v => v == null ? '' : String(v);
   const _signed = (v) => {
     const n = _num(v, 0);
     return n > 0 ? `+${n}` : n < 0 ? `${n}` : '0';

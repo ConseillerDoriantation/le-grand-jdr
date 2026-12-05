@@ -24,7 +24,6 @@
 // et les call sites recommenceront à uploader via Cloudinary.
 // ══════════════════════════════════════════════════════════════════════
 export { CLOUDINARY_ENABLED, isCloudinaryUrl } from './media-hosting.js';
-import { CLOUDINARY_ENABLED } from './media-hosting.js';
 
 const LS_CLOUD  = 'cloudinary-cloud-name';
 const LS_PRESET = 'cloudinary-upload-preset';

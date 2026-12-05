@@ -612,8 +612,6 @@ function _renderSelectedSession() {
     </details>`;
 }
 
-let _mountSeq = 0;
-
 async function _removeScheduledSession({ questId='', date='', slot='' } = {}) {
   if (!STATE.isAdmin) return;
   const target=STORE.sessions.find(session=>session.source==='agenda'

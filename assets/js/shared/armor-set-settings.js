@@ -5,12 +5,6 @@ import { isTypingTarget } from './typing-target.js';
 
 const DOC_ID = 'armor_sets';
 
-const EMPTY_MODIFIERS = Object.freeze({
-  spellPmDelta: 0,
-  toucherBonus: 0,
-  damageReduction: 0,
-});
-
 const STAT_ROLL_TARGETS = Object.freeze([
   ['force', 'FOR'],
   ['dexterite', 'DEX'],
@@ -81,7 +75,6 @@ let _esc = value => String(value ?? '')
   .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 let openModal = null;
 let closeModalDirect = null;
-let confirmModal = null;
 let showNotif = null;
 let setModalCloseGuard = null;
 let clearModalCloseGuard = null;
@@ -575,23 +568,6 @@ async function _loadDiceSkills() {
   return _diceSkills;
 }
 
-function _skillOptions(selected = '', usedNames = new Set()) {
-  const selectedKey = _textKey(selected);
-  const options = [];
-  if (selected && !_diceSkills.some(skill => _textKey(skill.name) === selectedKey)) {
-    options.push({ name: selected, stat: '', legacy: true });
-  }
-  _diceSkills.forEach(skill => {
-    const key = _textKey(skill.name);
-    if (key !== selectedKey && usedNames.has(key)) return;
-    options.push(skill);
-  });
-  return `<option value="">Choisir une competence...</option>` + options.map(skill => {
-    const label = `${skill.name}${skill.stat ? ` (${skill.stat})` : ''}${skill.legacy ? ' - ancien nom' : ''}`;
-    return `<option value="${_esc(skill.name)}" ${_textKey(skill.name) === selectedKey ? 'selected' : ''}>${_esc(label)}</option>`;
-  }).join('');
-}
-
 // ══════════════════════════════════════════════════════════════════════════════
 // MODALE « TYPES D'ARMURE & SETS » v2 — UI maître/détail + PALIERS (partie B).
 // Édite le modèle `tiers`/`cumulative`. Le moteur (armorSetAppliedTiers,
@@ -912,7 +888,6 @@ async function _ensureAdminUi() {
     _esc = html._esc;
     openModal = modal.openModal;
     closeModalDirect = modal.closeModalDirect;
-    confirmModal = modal.confirmModal;
     setModalCloseGuard = modal.setModalCloseGuard;
     clearModalCloseGuard = modal.clearModalCloseGuard;
     showNotif = notifications.showNotif;

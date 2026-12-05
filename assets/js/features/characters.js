@@ -107,11 +107,11 @@ import { weaponHands } from '../shared/weapon-family.js';
 import { editEquipSlot } from './characters/equipment.js';
 
 import {
-  renderCharCarac, renderCharNotes,
+  
   toggleNote, addNote, editNoteTitle, saveNote, deleteNote,
-  renderCharCompte, refreshOrDisplay,
+  refreshOrDisplay,
   addCompteRow, deleteCompteRow, saveCompteField,
-  renderCharMaitrises,
+  
   addMaitrise, editMaitrise, saveMaitrise, deleteMaitrise,
   previewXpBar, saveXpDirect, addXpDelta,
   allocStatPoint, addXpFromInput, levelUpChar, adjVitalBase, toggleCompteHist,
@@ -144,19 +144,16 @@ import {
 
 import { openCharExportMenu } from './characters/export.js';
 
-import { quickViewChar } from './characters/quick-view.js';
 import { loadDamageTypes, getDamageTypeRules, getMagicTypes } from '../shared/damage-types.js';
 import { getAttackMissEffect } from '../shared/damage-type-rules.js';
 import { resolveWeaponDamageContext } from '../shared/weapon-damage-context.js';
 import { combatStyleRuleLabels } from '../shared/combat-styles.js';
-import Sortable from '../vendor/sortable.esm.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
 let _combatTabCache = { styles: null, dmgTypes: null };
 let _combatTabUi = { charId: '', open: null };
-let _currentTopTab   = 'combat';
 let _inventoryCatalogRefreshQueued = false;
 
 // Palette d'auras — constante partagée par renderCharSheet et setCharAura
@@ -1558,7 +1555,6 @@ function renderCharSheet(c, keepTab) {
   // et un re-render qui relit getCurrentChar() divergeaient → « faut refresh ».
   STATE.activeChar = c;
   charSession.set(c, canEdit, v3Tab);
-  _currentTopTab = v3Tab;
   setRouteSub('characters', _characterRouteSub(c.id, v3Tab));
 
   // ── Valeurs dérivées ──────────────────────────
@@ -2229,7 +2225,6 @@ function showCharTab(tab, el, { syncRoute = true } = {}) {
     if (scrollTop > 0) _scrollByTab.set(_scrollKey(prevChar, prevLeaf), scrollTop);
   }
 
-  _currentTopTab  = v3;
   charSession.set(charSession.getCurrentChar(), charSession.getCanEditChar(), v3);
   // L'URL suit l'onglet affiché (le perso, lui, ne change pas ici → prevChar).
   if (prevChar && syncRoute) setRouteSub('characters', _characterRouteSub(prevChar, v3));

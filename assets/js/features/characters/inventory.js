@@ -1227,9 +1227,6 @@ export async function openSendInvModal(charId, indicesB64OrIndex, nomOrUnused) {
   const otherChars = await _loadTransferTargets(charId);
   if (!otherChars.length) { showNotif('Aucun autre personnage disponible.','error'); return; }
 
-  const rareteN   = parseInt(item.rarete) || 0;
-  const itemColor = _rareteColor(RARETE_NAMES[rareteN]) || 'var(--border)';
-
   const targetCards = otherChars.map(target => {
     const colors    = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'];
     const couleur   = colors[(target.nom||'').charCodeAt(0) % colors.length];
@@ -1375,7 +1372,6 @@ export async function openSendGoldModal(charId) {
   }
 
   const targetCards = targets.map(t => {
-    const initiale  = (t.nom || '?')[0].toUpperCase();
     const couleur   = '#e8b84b';
     return `<label data-search="${_esc(_norm((t.nom||'')+' '+(t.ownerPseudo||'')))}" style="display:flex;align-items:center;gap:.7rem;padding:.55rem .7rem;
       border-radius:8px;cursor:pointer;border:2px solid var(--border);background:var(--bg-elevated);

@@ -1,4 +1,4 @@
 (function () {
-  var t = localStorage.getItem('jdr-theme') || 'dark';
+  const t = localStorage.getItem('jdr-theme') || 'dark';
   document.documentElement.setAttribute('data-theme', t);
 })();

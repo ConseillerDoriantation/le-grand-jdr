@@ -70,7 +70,7 @@
 .npc-rd-row.is-dead .npc-rd-row-avatar img { filter: grayscale(1) brightness(.65); }
 .npc-rd-row-avatar { position: relative; width: 38px; height: 38px; display: grid; place-items: center; overflow: hidden; border: 1px solid color-mix(in srgb, var(--row-aff) 45%, var(--border-strong)); border-radius: 11px; color: var(--text); background: color-mix(in srgb, var(--row-aff) 14%, var(--surface-2)); font: 700 .8rem Georgia, serif; }
 .npc-rd-row-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.npc-rd-row-avatar i { position: absolute; right: -1px; bottom: -1px; min-width: 16px; height: 16px; display: grid; place-items: center; border-radius: 8px; color: white; background: var(--surface-sunken); font: 700 .56rem/1 inherit; }
+.npc-rd-row-avatar i { position: absolute; right: -1px; bottom: -1px; min-width: 16px; height: 16px; display: grid; place-items: center; border-radius: 8px; color: white; background: var(--surface-sunken); font: inherit; font-weight: 700; font-size: .56rem; line-height: 1; }
 .npc-rd-row-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .npc-rd-row-copy b, .npc-rd-row-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .npc-rd-row-copy b { color: var(--text); font-size: .75rem; }
@@ -178,7 +178,7 @@
 .npc-rd-seuils { min-height: 30px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--rd-line); border-radius: 9px; color: var(--text-soft); background: var(--surface-2); padding: 0 9px; font-size: .65rem; font-weight: 700; cursor: pointer; }
 .npc-rd-seuils:hover { color: var(--text); border-color: color-mix(in srgb, var(--text-dim) 30%, transparent); }
 .npc-rd-seuils .npc-rd-icon { width: 13px; height: 13px; }
-.npc-rd-textarea, .npc-rd-posture-note { width: 100%; min-height: 118px; resize: vertical; border: 1px solid var(--rd-line); border-radius: 11px; outline: 0; color: var(--text); background: var(--surface-1); padding: 12px; font: 400 .78rem/1.55 inherit; }
+.npc-rd-textarea, .npc-rd-posture-note { width: 100%; min-height: 118px; resize: vertical; border: 1px solid var(--rd-line); border-radius: 11px; outline: 0; color: var(--text); background: var(--surface-1); padding: 12px; font: inherit; font-weight: 400; font-size: .78rem; line-height: 1.55; }
 .npc-rd-posture-note { min-height: 54px; margin-top: 12px; }
 .npc-rd-missing { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: #d8a94c; font-size: .68rem; }
 .npc-rd-missing button { border: 1px dashed rgba(216,169,76,.28); border-radius: 999px; color: #d8a94c; background: rgba(216,169,76,.05); padding: 5px 9px; cursor: pointer; }
@@ -518,15 +518,7 @@ button.npc-rd-typechip.is-pick.is-on { color: color-mix(in srgb, var(--tc) 50%, 
    Couleurs dynamiques (affinité, types) passées en variables inline depuis
    le JS : --af / --af-bg / --af-bd (affinité), --rc / --rc-bg / --rc-bd (chip).
 ═══════════════════════════════════════════════════════════════════════ */
-.npc-page { display: grid; grid-template-columns: 290px 1fr; gap: 1rem; align-items: start; margin: 0 auto; }
-.npc-sidebar { position: sticky; top: 0; display: flex; flex-direction: column; gap: .6rem; }
-.npc-side-card {
-  background: var(--bg-card); border: 1px solid var(--border);
-  border-radius: var(--radius-lg); padding: .85rem .95rem;
-}
-.npc-side-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: .6rem; }
-.npc-side-title { font-family: 'Cinzel', serif; font-size: .92rem; color: var(--gold); }
-.npc-side-sub { font-size: .67rem; color: var(--text-dim); margin-top: 1px; }
+
 .npc-btn-icon {
   width: 30px; height: 30px; border-radius: 8px; cursor: pointer; flex-shrink: 0;
   border: 1px solid rgba(79,140,255,.3); background: rgba(79,140,255,.08); color: var(--gold);
@@ -534,13 +526,6 @@ button.npc-rd-typechip.is-pick.is-on { color: color-mix(in srgb, var(--tc) 50%, 
   transition: background .12s, border-color .12s;
 }
 .npc-btn-icon:hover { background: rgba(79,140,255,.16); }
-.npc-mj-btn {
-  margin-top: .55rem; width: 100%; padding: .5rem .65rem; cursor: pointer;
-  background: rgba(232,184,75,.08); border: 1px solid rgba(232,184,75,.3); border-radius: 8px;
-  color: #e8b84b; font-size: .78rem; font-weight: 600;
-  display: flex; align-items: center; justify-content: center; gap: .4rem; transition: background .12s;
-}
-.npc-mj-btn:hover { background: rgba(232,184,75,.15); }
 
 /* ── Item de liste (nav) ─────────────────────────────────────────────── */
 
@@ -571,12 +556,6 @@ button.npc-rd-typechip.is-pick.is-on { color: color-mix(in srgb, var(--tc) 50%, 
 
 /* Profil Bastion : PNJ marqué non recrutable (masqué aux joueurs) */
 
-.npc-card-hd { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .7rem; }
-.npc-card-title {
-  font-size: .66rem; font-weight: 800; letter-spacing: .12em; text-transform: uppercase;
-  color: var(--text-dim); display: flex; align-items: center; gap: .4rem;
-}
-
 /* Affinité groupe — jauge */
 
 .npc-af-seg-bar { height: 14px; border: 1px solid rgba(255,255,255,.08); background: rgba(255,255,255,.05); }
@@ -598,17 +577,10 @@ input.npc-inline[type=number]::-webkit-inner-spin-button { -webkit-appearance: n
 
 /* Relations / affinités spécifiques (chips) */
 
-.npc-rel-av { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; object-position: center top; flex-shrink: 0; }
-.npc-rel-av--ph {
-  display: inline-flex; align-items: center; justify-content: center;
-  background: rgba(255,255,255,.08); font-weight: 700; font-size: .68rem; color: var(--text-muted);
-}
-
 .npc-rel-actions { display: flex; gap: .2rem; flex-shrink: 0; }
 .npc-icon-btn { background: none; border: none; cursor: pointer; color: var(--text-dim); font-size: .72rem; padding: 2px 5px; border-radius: 5px; transition: background .1s; }
 .npc-icon-btn:hover { background: rgba(255,255,255,.08); }
-.npc-icon-btn--danger { color: #ff6b6b; }
-.npc-icon-btn--danger:hover { background: rgba(255,107,107,.1); }
+
 .npc-rel-chip--edit { align-items: stretch; }
 
 .npc-rel-chip--edit .npc-inline { font-size: .72rem; margin-top: .25rem; }
@@ -650,14 +622,6 @@ input.npc-inline[type=number]::-webkit-inner-spin-button { -webkit-appearance: n
 .npc-empty-line { font-size: .74rem; color: var(--text-dim); font-style: italic; text-align: center; padding: .5rem 0; }
 
 /* Historique */
-.npc-histo-list { display: flex; flex-direction: column; gap: .3rem; max-height: 280px; overflow-y: auto; padding-right: .2rem; }
-.npc-histo-row { display: flex; align-items: flex-start; gap: .5rem; padding: .35rem .55rem; border-radius: 7px; background: var(--h-bg); }
-.npc-histo-delta {
-  width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
-  font-size: .67rem; font-weight: 800; color: var(--h-c); background: var(--h-c-bg); border: 1px solid var(--h-c-bd);
-}
-.npc-histo-text { flex: 1; font-size: .75rem; color: var(--text-muted); line-height: 1.5; }
-.npc-histo-date { font-size: .64rem; color: var(--text-dim); flex-shrink: 0; white-space: nowrap; }
 
 /* ── Édition inline (admin) ──────────────────────────────────────────── */
 .npc-inline {
@@ -671,8 +635,6 @@ input.npc-inline[type=number]::-webkit-inner-spin-button { -webkit-appearance: n
 
 textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; font-size: .84rem; }
 
-.npc-edit-lbl { font-size: .62rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim); }
-
 /* Portrait cliquable (upload direct) */
 
 /* Boîte du portrait : permet de superposer le badge « agrandir » en sibling du
@@ -683,7 +645,6 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
   width: 24px; height: 24px; border-radius: 50%; padding: 0;
   display: flex; align-items: center; justify-content: center;
   font-size: .72rem; line-height: 1; cursor: pointer;
-  color: var(--text); background: var(--bg-elevated, #20203a);
   border: 1px solid var(--border); box-shadow: 0 1px 4px rgba(0,0,0,.45);
   opacity: .82; transition: opacity .15s, transform .15s;
 }
@@ -720,37 +681,15 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 
 /* Combat & stats compact */
 
-.npc-select {
-  background: var(--bg-elevated); color: var(--text); border: 1px solid var(--border);
-  border-radius: 7px; padding: .42rem .6rem; font: inherit; font-size: .82rem; cursor: pointer;
-  min-width: 200px; max-width: 280px;
-}
-.npc-select:focus { outline: none; border-color: rgba(79,140,255,.45); }
-
 /* Équipement PNJ */
 .npc-eq-block { margin-top: .6rem; border-top: 1px solid var(--border); padding-top: .5rem; }
-.npc-eq-hd { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .4rem; }
-.npc-eq-combat {
-  font-size: .74rem; font-weight: 600; color: var(--text-soft);
-  background: rgba(232,184,75,.08); border: 1px solid rgba(232,184,75,.22);
-  border-radius: 6px; padding: 2px 9px; white-space: nowrap;
-}
-.npc-eq-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: .4rem; }
-.npc-eq-cell {
-  display: flex; flex-direction: column; gap: .25rem;
-  background: rgba(255,255,255,.02); border: 1px solid var(--border);
-  border-radius: 8px; padding: .4rem .45rem;
-}
-.npc-eq-cell.is-on { border-color: rgba(232,184,75,.3); background: rgba(232,184,75,.05); }
-.npc-eq-slot { font-size: .68rem; font-weight: 700; color: var(--text-muted); letter-spacing: .02em; }
-.npc-eq-sel { min-width: 0; max-width: none; width: 100%; padding: .3rem .45rem; font-size: .78rem; }
+
 .npc-eq-badges { display: flex; flex-wrap: wrap; gap: .25rem; }
 .npc-eq-badge {
   font-size: .62rem; font-weight: 600; color: var(--text-soft);
   background: rgba(79,140,255,.1); border: 1px solid rgba(79,140,255,.24);
   border-radius: 5px; padding: 1px 6px;
 }
-@media (max-width: 640px) { .npc-eq-grid { grid-template-columns: 1fr; } }
 
 /* Empty fiche */
 .npc-fiche-empty {
@@ -760,8 +699,6 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 .npc-fiche-empty-ico { font-size: 3rem; margin-bottom: 1rem; opacity: .3; }
 
 @media (max-width: 720px) {
-  .npc-page { grid-template-columns: 1fr; }
-  .npc-sidebar { position: static; }
 
   .npc-hero-actions { grid-column: 1 / -1; }
 }
@@ -808,80 +745,14 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 
 /* Equipement PNJ - picker boutique */
 
-.npc-eq-current {
-  display: grid;
-  gap: .12rem;
-  min-height: 46px;
-  padding: .45rem .5rem;
-  border: 1px solid rgba(255,255,255,.08);
-  border-radius: 8px;
-  background: rgba(10,16,28,.45);
-}
-
-.npc-eq-current strong {
-  overflow: hidden;
-  color: var(--text);
-  font-size: .84rem;
-  line-height: 1.15;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.npc-eq-current span {
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: .68rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.npc-eq-current.is-empty {
-  border-style: dashed;
-  opacity: .72;
-}
-
 .npc-eq-actions {
   display: flex;
   gap: .35rem;
   margin-top: auto;
 }
 
-.npc-eq-pick-btn,
-.npc-eq-clear-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  border: 1px solid rgba(79,140,255,.32);
-  border-radius: 8px;
-  background: rgba(79,140,255,.12);
-  color: #9fc2ff;
-  font-size: .76rem;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.npc-eq-pick-btn {
-  flex: 1;
-  padding: .35rem .55rem;
-}
-
-.npc-eq-clear-btn {
-  width: 32px;
-  border-color: rgba(255,106,136,.35);
-  background: rgba(255,106,136,.1);
-  color: #ff9daf;
-}
-
-.npc-eq-pick-btn:hover,
-.npc-eq-clear-btn:hover {
-  filter: brightness(1.12);
-}
-
 .npc-equip-picker {
   display: grid;
-  grid-template-rows: auto auto auto minmax(0, 1fr);
-  gap: .65rem;
   width: 100%;
   min-height: 0;
 }
@@ -928,9 +799,7 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 
 .npc-equip-results {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   align-content: start;
-  gap: .5rem;
   min-height: 0;
   max-height: none;
   overflow: auto;
@@ -939,10 +808,7 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 
 .npc-equip-result {
   display: grid;
-  gap: .4rem;
   min-width: 0;
-  min-height: 88px;
-  padding: .6rem;
   border: 1px solid rgba(255,255,255,.08);
   border-radius: 10px;
   background: rgba(11,18,30,.82);
@@ -1179,50 +1045,6 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 .npc-tactic-grid--stats {
   grid-template-columns: repeat(6, minmax(0, 1fr));
   margin-top: .45rem;
-}
-
-.npc-setline {
-  display: flex;
-  align-items: center;
-  gap: .45rem;
-  min-width: 0;
-  margin-bottom: .55rem;
-  padding: .45rem .55rem;
-  border: 1px solid rgba(124,160,220,.16);
-  border-radius: 10px;
-  background: rgba(7,12,22,.62);
-  color: var(--text-muted);
-  font-size: .74rem;
-}
-
-.npc-setline.is-active {
-  border-color: rgba(34,195,142,.34);
-  background: rgba(34,195,142,.08);
-}
-
-.npc-setline b {
-  flex: 0 0 auto;
-  color: var(--text);
-}
-
-.npc-setline span,
-.npc-setline em {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.npc-setline em {
-  margin-left: auto;
-  color: #7dd3fc;
-  font-style: normal;
-}
-
-.npc-eq-badge--type {
-  border-color: rgba(125,211,252,.32);
-  background: rgba(56,189,248,.1);
-  color: #b9e6ff;
 }
 
 /* PNJ v5 - dossier en trois zones : identite, campagne, tactique */

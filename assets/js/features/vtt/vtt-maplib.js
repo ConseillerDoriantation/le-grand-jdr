@@ -42,7 +42,6 @@ export function _renderLibSection() {
   // Les anciennes URLs Cloudinary restent dans les données afin de ne rien
   // supprimer implicitement, mais elles ne produisent aucune requête réseau.
   const images  = (VS.mapLib.images || []).filter(image => resolveMapImageUrl(image));
-  const curFolder = _libFolder ? folders.find(f => f.id === _libFolder) : null;
   const folderImages = _libFolder
     ? images.filter(i => i.folderId === _libFolder)
     : images.filter(i => !i.folderId);

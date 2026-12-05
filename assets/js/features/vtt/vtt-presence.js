@@ -19,7 +19,7 @@ import { characterPortraitSrc } from '../../shared/portraits.js';
 import { makeStatsSessionKey, registerStatsSession, setActiveStatsSession, statsDateKey } from '../../shared/stats.js';
 import { _sesRef, _presenceRef } from './vtt-refs.js';   // refs Firestore (leaf)
 import { _renderTraySoon } from './vtt-tray.js';
-import { _renderMiniSheet, _vttToggleMiniSheet } from './vtt-mini-fiche.js';
+import { _renderMiniSheet } from './vtt-mini-fiche.js';
 import { _renderShortRest, _checkShortRestAutoApply } from './vtt-rest.js';
 
 // ── État local (intervalIds + listeners) ────────────────────────────

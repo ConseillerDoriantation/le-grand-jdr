@@ -182,12 +182,6 @@ function _normalize(s) {
   return (s || '').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
-const STORY_SLOT_LABELS = {
-  m: { label: 'Matin', icon: '☀️', hours: '9h-13h' },
-  a: { label: 'Aprem', icon: '🌤️', hours: '14h-18h' },
-  s: { label: 'Soir', icon: '🌙', hours: '19h-23h' },
-};
-
 function _storyOpenMissionStats(missionId) {
   requestStatsScope(missionId ? `mission:${missionId}` : null);
   navigate('statistiques');

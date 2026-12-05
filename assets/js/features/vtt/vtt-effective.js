@@ -10,7 +10,7 @@
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
 import { _norm } from '../../shared/html.js';
-import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBonus, computeEquipDerivedBonus } from '../../shared/char-stats.js';
+import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBonus } from '../../shared/char-stats.js';
 import { getMainWeapon, getArmorSetData, getEquippedWeaponEntries, getBestEquippedWeaponRange as _vttBestWeaponRange } from '../../shared/equipment-utils.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { conditionDamageBonusApplies, conditionDamageFormula } from './vtt-condition-rules.js';
@@ -191,8 +191,6 @@ export function _live(t) {
   }
 
   const npcEquip = n ? (e.equipement || {}) : {};
-  const npcDerived = n ? computeEquipDerivedBonus(npcEquip) : {};
-  const npcCaEquip = n ? Object.values(npcEquip).reduce((sum, it) => sum + (_numOr(it?.ca, 0) || 0), 0) : 0;
   const npcSetData = n ? getArmorSetData({ equipement: npcEquip }) : null;
   const npcMainWeapon = n ? getMainWeapon({ equipement: npcEquip }) : null;
   const npcCalcEntity = n ? {

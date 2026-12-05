@@ -219,6 +219,13 @@ async function _canLeaveCurrentPage() {
   return confirmDiscardUnsavedChanges();
 }
 
+// Actions d'auth : import dynamique (module déjà en mémoire dès le boot) plutôt
+// que statique — auth.js → layout.js → navigation.js formerait un cycle.
+// Avant : globals window.doLogin… posés par app.js, référencés implicitement.
+function _authAction(name, ...args) {
+  return () => import('./auth.js').then(m => m[name](...args));
+}
+
 function _runStandaloneAction(el, task) {
   if (!el || el.dataset.actionPending === 'true') return;
   el.dataset.actionPending = 'true';
@@ -493,11 +500,11 @@ export function initEventDelegation() {
     // Actions auth déléguées + registry central
     const actionBtn = e.target.closest('[data-action]');
     const action = actionBtn?.dataset.action;
-    if (action === 'logout')            { _runStandaloneAction(actionBtn, doLogout); return; }
-    if (action === 'login')             { e.preventDefault(); _runStandaloneAction(actionBtn, doLogin); return; }
-    if (action === 'register')          { e.preventDefault(); _runStandaloneAction(actionBtn, doRegister); return; }
-    if (action === 'auth-tab-login')    { switchAuthTab('login');           return; }
-    if (action === 'auth-tab-register') { switchAuthTab('register');        return; }
+    if (action === 'logout')            { _runStandaloneAction(actionBtn, _authAction('doLogout')); return; }
+    if (action === 'login')             { e.preventDefault(); _runStandaloneAction(actionBtn, _authAction('doLogin')); return; }
+    if (action === 'register')          { e.preventDefault(); _runStandaloneAction(actionBtn, _authAction('doRegister')); return; }
+    if (action === 'auth-tab-login')    { _authAction('switchAuthTab', 'login')();    return; }
+    if (action === 'auth-tab-register') { _authAction('switchAuthTab', 'register')(); return; }
     if (action === 'toggle-pw') {
       const btn = e.target.closest('[data-action="toggle-pw"]');
       const input = btn && document.getElementById(btn.dataset.target);

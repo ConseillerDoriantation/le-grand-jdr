@@ -29,9 +29,6 @@ export let _combatStyles = null; // cache en mémoire
 export let _weaponFormats = null; // cache en mémoire (partagé avec weapon-formats.js)
 let _damageTypes = null; // cache local types de dégâts
 let _techniqueConditions = CONDITION_DEFAULT_LIBRARY;
-let _dtTechniqueTypeIndex = -1;
-let _dtTechniqueDrafts = [];
-let _dtTechniqueDirty = false;
 
 export async function loadCombatStyles() {
   if (_combatStyles) return _combatStyles;
@@ -473,7 +470,6 @@ const _TE = makeTechniqueEditor({
   damageLabel: _wfDmgLabel, conditionLabel: _wfCondLabel, degatsRe: _WF_DEGATS_RE,
 });
 const _WF_MODS = _TE.MODS;
-const _WF_GROUPS = _TE.GROUPS;
 function _wfTechSummary(t) { return _TE.summary(t); }
 function _wfTechFormulaBad(t) { return _TE.isInvalid(t); }
 function _wfTechTag(t) { return _TE.balance(t); }
@@ -980,7 +976,6 @@ const _TECH_STAT_OPTIONS = [
 // TYPES DE DÉGÂTS — Admin (modale maître/détail, brouillon unique)
 // ══════════════════════════════════════════════
 
-const MISS_EFFECT_LABELS = { none: 'Aucun', half: 'Moitié', full: 'Complets' };
 // Palette élargie (12) + pastille arc-en-ciel libre à côté.
 const DT_SWATCHES = ['#9ca3af', '#a8a29e', '#cbd5e1', '#7c8ba1', '#f97316', '#f9d71c', '#facc15', '#ef4444', '#84cc16', '#22c55e', '#38bdf8', '#4f8cff', '#6366f1', '#a78bfa', '#b47fff', '#ec4899', '#14b8a6', '#64748b'];
 const DT_EMOJIS = ['🔥','💧','🌊','🌬️','🪨','⛰️','🌱','⚡','❄️','☀️','🌙','🌑','✨','🌟','💥','💢','🔮','🌀','☠️','🧪','🩸','☣️','⚗️','🦠','🧨','🌋','🧊','♨️','🫧','🌩️','🗡️','🏹','🛡️','⚔️','👊','🦷','🐍','👁️','🪄','📖','⭐','💫'];
@@ -1565,7 +1560,6 @@ function _renderSpellMatricesModal(types) {
           const def = COMBO_DEFAULTS[id] || { enabled: true, name: id };
           const ov  = _spellMatricesDraft.combos[id] || {};
           const enabled = ov.enabled !== undefined ? !!ov.enabled : def.enabled;
-          const name    = (ov.name && ov.name.trim()) || def.name;
           return `<div style="display:flex;align-items:center;gap:.55rem;background:var(--bg-elevated);
             border:1px solid var(--border);border-radius:8px;padding:.5rem .7rem">
             <label style="display:flex;align-items:center;gap:.35rem;cursor:pointer;font-size:.78rem">
