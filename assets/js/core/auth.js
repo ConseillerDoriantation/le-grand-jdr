@@ -405,6 +405,8 @@ export function syncEmailVerifyBanner(user) {
       await sendVerificationLink(current);
       sendBtn.textContent = 'Envoyé';
       showNotif(`Lien de confirmation envoyé à ${current.email}.`, 'success');
+      // Mail perdu ou filtré : nouveau renvoi possible après 30 s.
+      setTimeout(() => { sendBtn.disabled = false; sendBtn.textContent = 'Renvoyer'; }, 30_000);
     } catch (error) {
       sendBtn.disabled = false;
       sendBtn.textContent = 'Renvoyer';
@@ -422,17 +424,24 @@ export function syncEmailVerifyBanner(user) {
 // Retour sur l'onglet (après avoir cliqué le lien dans la boîte mail) :
 // relit l'état du compte, puis rafraîchit le jeton pour que les règles voient
 // email_verified = true sans reconnexion. Appel Auth seulement, 0 lecture Firestore.
+// Indépendant du bandeau : le fermer ne doit pas empêcher le jeton d'être rafraîchi.
+let _recheckRunning = false;
 async function _recheckVerified() {
   const user = auth.currentUser;
-  if (!_verifyBanner || !user || document.hidden) return;
+  if (_recheckRunning || !needsEmailVerification(user) || document.hidden) return;
+  _recheckRunning = true;
+  const uid = user.uid;
   try {
     await user.reload();
-    if (!auth.currentUser?.emailVerified) return;
-    await auth.currentUser.getIdToken(true);
-    syncEmailVerifyBanner(auth.currentUser);
+    if (auth.currentUser?.uid !== uid || !user.emailVerified) return;   // changé de compte entre-temps
+    await user.getIdToken(true);
+    if (auth.currentUser?.uid !== uid) return;
+    syncEmailVerifyBanner(user);
     showNotif('Adresse e-mail confirmée.', 'success');
   } catch (error) {
     console.warn('[auth] vérification e-mail :', error?.code || error);
+  } finally {
+    _recheckRunning = false;
   }
 }
 

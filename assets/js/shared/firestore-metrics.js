@@ -4,14 +4,18 @@
 import { lsJson } from './local-storage.js';
 
 let _startedAt = Date.now();
-const _totals = { reads: 0, writes: 0, cacheReads: 0, initialListenerReads: 0, listenerSnapshots: 0 };
+// Lectures réseau ventilées en 3 sources (reads = initial + live + oneShot) :
+//  - initialListenerReads : remplissage d'un abonnement à son ouverture ;
+//  - liveListenerReads    : changements reçus en direct par un abonnement ouvert ;
+//  - oneShotReads         : lectures ponctuelles (getDoc/getDocs, transactions).
+const _totals = { reads: 0, writes: 0, cacheReads: 0, initialListenerReads: 0, liveListenerReads: 0, oneShotReads: 0, listenerSnapshots: 0 };
 const _paths = new Map();
 let _lastBurstWarningAt = 0;
 const _recent = [];
 
 function _bucket(path = 'inconnu') {
   const key = String(path || 'inconnu');
-  if (!_paths.has(key)) _paths.set(key, { reads: 0, writes: 0, cacheReads: 0, initialReads: 0, snapshots: 0 });
+  if (!_paths.has(key)) _paths.set(key, { reads: 0, writes: 0, cacheReads: 0, initialReads: 0, liveReads: 0, oneShotReads: 0, snapshots: 0 });
   return _paths.get(key);
 }
 
@@ -40,6 +44,13 @@ export function recordFirestoreRead(path, count = 1, { cache = false, listener =
   if (listener) {
     _totals.listenerSnapshots += 1;
     bucket.snapshots += 1;
+  }
+  if (!listener) {
+    _totals.oneShotReads += safeCount;
+    bucket.oneShotReads += safeCount;
+  } else if (!initial) {
+    _totals.liveListenerReads += safeCount;
+    bucket.liveReads += safeCount;
   }
   if (initial) {
     _totals.initialListenerReads += safeCount;
@@ -77,9 +88,11 @@ export function firestoreMetricsSnapshot() {
   const collections = new Map();
   for (const row of byPath) {
     const name = metricCollectionName(row.path);
-    const acc = collections.get(name) || { collection: name, reads: 0, initialReads: 0, writes: 0, cacheReads: 0, docs: 0 };
+    const acc = collections.get(name) || { collection: name, reads: 0, initialReads: 0, liveReads: 0, oneShotReads: 0, writes: 0, cacheReads: 0, docs: 0 };
     acc.reads += row.reads;
     acc.initialReads += row.initialReads;
+    acc.liveReads += row.liveReads;
+    acc.oneShotReads += row.oneShotReads;
     acc.writes += row.writes;
     acc.cacheReads += row.cacheReads;
     acc.docs += 1;
@@ -105,6 +118,8 @@ export function resetFirestoreMetrics() {
   _totals.writes = 0;
   _totals.cacheReads = 0;
   _totals.initialListenerReads = 0;
+  _totals.liveListenerReads = 0;
+  _totals.oneShotReads = 0;
   _totals.listenerSnapshots = 0;
   _paths.clear();
   _recent.length = 0;
@@ -116,26 +131,39 @@ export function resetFirestoreMetrics() {
 // commande pendant le jeu, puis la relire après coup avec firebaseUsage.history().
 const HISTORY_KEY = 'firebaseUsage.history';
 const HISTORY_MAX = 10;
-const HISTORY_TOP = 12;
+const HISTORY_TOP = 30;   // assez pour qu'une collection active en combat ne soit pas masquée
 let _savedTotal = -1;
 
 // Résumé compact d'un instantané : totaux + collections les plus lues.
-// `initialReads` = remplissage des listeners à l'ouverture (entrée VTT, rechargement) ;
-// le reste des `reads` = deltas reçus en direct (fan-out des écritures des autres).
+// initialReads = remplissage des abonnements à l'ouverture (entrée VTT, rechargement) ;
+// liveReads    = changements reçus en direct (fan-out des écritures des autres) ;
+// oneShotReads = lectures ponctuelles (ouverture d'un écran sans abonnement, transactions).
 export function usageHistoryEntry(snapshot = firestoreMetricsSnapshot(), now = Date.now()) {
   const top = [...snapshot.byCollection]
     .sort((a, b) => (b.reads - a.reads) || (b.writes - a.writes))
     .slice(0, HISTORY_TOP)
-    .map(({ collection, reads, initialReads = 0, writes }) => ({ collection, reads, initialReads, liveReads: reads - initialReads, writes }));
+    .map(({ collection, reads, initialReads = 0, liveReads = 0, oneShotReads = 0, writes }) => ({ collection, reads, initialReads, liveReads, oneShotReads, writes }));
   return {
     startedAt: snapshot.startedAt,
     endedAt: new Date(now).toISOString(),
     minutes: snapshot.elapsedMinutes,
     reads: snapshot.reads,
     initialReads: snapshot.initialListenerReads,
+    liveReads: snapshot.liveListenerReads || 0,
+    oneShotReads: snapshot.oneShotReads || 0,
     writes: snapshot.writes,
     top,
   };
+}
+
+// La séance à analyser = le chargement le plus gourmand des dernières `hours` heures.
+// Robuste à un rechargement en cours de partie ou après : history(-1) renverrait
+// alors le nouveau chargement, presque vide.
+export function pickSessionEntry(history, now = Date.now(), hours = 24) {
+  const since = now - hours * 3_600_000;
+  return (Array.isArray(history) ? history : [])
+    .filter(e => e && Date.parse(e.endedAt) >= since)
+    .reduce((best, e) => (!best || (e.reads + e.writes) > (best.reads + best.writes) ? e : best), null);
 }
 
 // Remplace l'entrée de la même séance (même `startedAt`), garde les `max` dernières.
@@ -147,9 +175,10 @@ export function mergeUsageHistory(history, entry, max = HISTORY_MAX) {
 
 function _saveHistory() {
   const total = _totals.reads + _totals.writes;
-  if (!total || total === _savedTotal) return;
-  _savedTotal = total;
-  lsJson.set(HISTORY_KEY, mergeUsageHistory(lsJson.get(HISTORY_KEY, []), usageHistoryEntry()));
+  if (!total || total === _savedTotal) return true;
+  const ok = lsJson.set(HISTORY_KEY, mergeUsageHistory(lsJson.get(HISTORY_KEY, []), usageHistoryEntry()));
+  if (ok) _savedTotal = total;   // sinon : nouvel essai à la prochaine sauvegarde
+  return ok;
 }
 
 if (typeof window !== 'undefined') {
@@ -160,18 +189,30 @@ if (typeof window !== 'undefined') {
   api.reset = resetFirestoreMetrics;
   api.print = () => console.table(firestoreMetricsSnapshot().byCollection);
   api.printDocs = () => console.table(firestoreMetricsSnapshot().byPath);
+  // history() : tous les chargements gardés (la colonne `actuel` marque celui-ci).
+  // history(i) : détail d'un chargement (-1 = le plus récent, souvent l'actuel).
   api.history = (index) => {
-    _saveHistory();
+    if (!_saveHistory()) console.warn('[firebase] historique non sauvegardé (stockage local refusé).');
     const list = lsJson.get(HISTORY_KEY, []);
-    if (index == null) { console.table(list.map(({ top, ...row }) => row)); return list; }
+    const current = new Date(_startedAt).toISOString();
+    if (index == null) { console.table(list.map(({ top, ...row }) => ({ ...row, actuel: row.startedAt === current }))); return list; }
     const entry = list.at(index);
     if (entry) console.table(entry.top);
+    return entry;
+  };
+  // seance() : la séance à analyser après une partie (voir pickSessionEntry).
+  api.seance = () => {
+    if (!_saveHistory()) console.warn('[firebase] historique non sauvegardé (stockage local refusé).');
+    const entry = pickSessionEntry(lsJson.get(HISTORY_KEY, []));
+    if (!entry) { console.info('[firebase] aucune séance enregistrée dans les dernières 24 h.'); return null; }
+    console.info(`[firebase] séance du ${new Date(entry.startedAt).toLocaleString('fr-FR')} · ${entry.minutes} min · ${entry.reads} lectures (ouverture ${entry.initialReads}, direct ${entry.liveReads ?? '?'}, ponctuelles ${entry.oneShotReads ?? '?'}) · ${entry.writes} écritures`);
+    console.table(entry.top);
     return entry;
   };
   api.clearHistory = () => { lsJson.remove(HISTORY_KEY); _savedTotal = -1; };
   window.firebaseUsage = api;
   // Sauvegarde : chaque minute onglet visible, et à la mise en arrière-plan / fermeture.
-  setInterval(() => { if (!document.hidden) _saveHistory(); }, 60_000);
+  setInterval(() => { if (!document.hidden) _saveHistory(); }, 60_000);   // ne fait rien onglet masqué
   document.addEventListener('visibilitychange', () => { if (document.hidden) _saveHistory(); });
   window.addEventListener('pagehide', _saveHistory);
 }

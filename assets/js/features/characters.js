@@ -148,16 +148,23 @@ import { showNotif, notifySaveError } from '../shared/notifications.js';
 
 // Onglet Sorts : spells.js (+ ≈ 50 modules, ≈ 410 Ko) chargé à sa première
 // ouverture, pas à l'affichage de la fiche (onglet par défaut : Combat).
+// Sans effet de bord : l'hôte du moteur de sorts (perso ou PNJ) est réglé au rendu
+// de l'onglet. Les actions addSort/editSort appartiennent à spells.js (registerActions).
 let _spellsMod = null;
 let _spellsLoading = null;
 function _loadSpells() {
-  // Premier chargement depuis la fiche : le moteur de sorts doit viser le perso,
-  // pas un PNJ resté hôte (npcs.js importe le même module).
   _spellsLoading ||= import('./characters/spells.js').then(
-    m => { m.clearSpellHost(); return (_spellsMod = m); },
-    err => { _spellsLoading = null; throw err; },  // nouvel essai au prochain clic
+    m => (_spellsMod = m),
+    err => { _spellsLoading = null; throw err; },  // nouvel essai au prochain rendu
   );
   return _spellsLoading;
+}
+// Le rendu différé ne vaut que si la même fiche est toujours affichée sur cet onglet.
+function _stillOnCharTab(charId, tab) {
+  return STATE.currentPage === 'characters'
+    && document.getElementById('char-tab-content')?.isConnected
+    && charSession.getCurrentChar()?.id === charId
+    && charSession.getCurrentCharTab() === tab;
 }
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
@@ -1648,7 +1655,11 @@ function _renderTabV3(tab, c, canEdit) {
   const renders = {
     combat:    () => renderCharCombatV3(c, canEdit),
     capacites: () => renderCharCapacites(c, canEdit),
-    sorts:     () => _spellsMod ? _spellsMod.renderCharDeck(c, canEdit) : loadingHtml('Chargement des sorts…'),
+    sorts:     () => {
+      if (!_spellsMod) return loadingHtml('Chargement des sorts…');
+      _spellsMod.clearSpellHost();   // onglet Sorts de la fiche → moteur sur le perso, pas un PNJ resté hôte
+      return _spellsMod.renderCharDeck(c, canEdit);
+    },
     inv:     () => renderCharInventaire(c, canEdit),
     compte:  () => renderCharLedger(c, canEdit),
     journal: () => renderCharJournal(c, canEdit, sub),
@@ -1669,9 +1680,12 @@ function _renderTabV3(tab, c, canEdit) {
   if (tab === 'journal' && sub === 'quetes') _bindQuetesDnd(c, canEdit);
   if (tab === 'sorts' && _spellsMod) { _bindSortsCatDrag(c, canEdit); _spellsMod.bindSortCardsDnd(c, canEdit); }
   if (tab === 'sorts' && !_spellsMod) {
+    // Après l'import, relire la fiche et les droits COURANTS : un snapshot a pu
+    // remplacer l'objet `c` pendant le chargement (sinon un glisser-déposer
+    // réécrirait un deck périmé).
     _loadSpells().then(() => {
-      if (charSession.getCurrentChar()?.id === c.id && charSession.getCurrentCharTab() === 'sorts') _renderTabV3('sorts', c, canEdit);
-    }, () => showNotif('Impossible de charger les sorts. Recharge la page.', 'error'));
+      if (_stillOnCharTab(c.id, 'sorts')) _renderTabV3('sorts', charSession.getCurrentChar(), charSession.getCanEditChar());
+    }, () => { if (_stillOnCharTab(c.id, 'sorts')) showNotif('Impossible de charger les sorts. Recharge la page.', 'error'); });
   }
   if (tab === 'inv' && !isInventoryCatalogReady() && !_inventoryCatalogRefreshQueued) {
     _inventoryCatalogRefreshQueued = true;
@@ -2533,9 +2547,7 @@ registerActions({
   editInvItem:              (btn)   => editInvItem(Number(btn.dataset.idx)),
 
   // Sorts
-  addSort:                  ()      => _loadSpells().then(m => m.addSort()),
   toggleSort:               (btn)   => toggleSort(Number(btn.dataset.idx), btn),
-  editSort:                 (btn)   => _loadSpells().then(m => m.editSort(Number(btn.dataset.idx))),
   duplicateSort:            (btn)   => duplicateSort(Number(btn.dataset.idx)),
   setSortValidation:        (btn)   => setSortValidation(Number(btn.dataset.idx), btn.dataset.val),
   deleteSort:               (btn)   => deleteSort(Number(btn.dataset.idx)),

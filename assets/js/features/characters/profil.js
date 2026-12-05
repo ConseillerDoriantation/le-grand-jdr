@@ -242,9 +242,14 @@ export function renderCharProfilV3(c, canEdit) {
       </label>`
     : '';
   if (!_fp) {
+    // Rendu différé : seulement si la même fiche est encore affichée sur Profil,
+    // avec l'objet et les droits COURANTS (un snapshot a pu remplacer `c`).
+    const still = () => STATE.currentPage === 'characters'
+      && document.getElementById('char-tab-content')?.isConnected
+      && charSession.getCurrentChar()?.id === c.id && charSession.getCurrentCharTab() === 'profil';
     _loadFreePage().then(() => {
-      if (charSession.getCurrentChar()?.id === c.id && charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, canEdit);
-    }, () => showNotif('Impossible de charger la biographie. Recharge la page.', 'error'));
+      if (still()) charSession.renderTab('profil', charSession.getCurrentChar(), charSession.getCanEditChar());
+    }, () => { if (still()) showNotif('Impossible de charger la biographie. Recharge la page.', 'error'); });
   }
   const bioBlockHtml = !_fp ? loadingHtml('Chargement de la biographie…', { compact: true }) : `${editingBio && canEditBio
     ? `<div class="profil-bio-edit">
