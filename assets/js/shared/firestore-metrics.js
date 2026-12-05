@@ -1,8 +1,9 @@
 // Diagnostic local des accès Firestore. Aucun compteur n'est envoyé en base :
 // l'outil sert uniquement à repérer, pendant une session, une collection qui
 // relit ou réécrit anormalement beaucoup de documents.
+import { lsJson } from './local-storage.js';
 
-const _startedAt = Date.now();
+let _startedAt = Date.now();
 const _totals = { reads: 0, writes: 0, cacheReads: 0, initialListenerReads: 0, listenerSnapshots: 0 };
 const _paths = new Map();
 let _lastBurstWarningAt = 0;
@@ -76,8 +77,9 @@ export function firestoreMetricsSnapshot() {
   const collections = new Map();
   for (const row of byPath) {
     const name = metricCollectionName(row.path);
-    const acc = collections.get(name) || { collection: name, reads: 0, writes: 0, cacheReads: 0, docs: 0 };
+    const acc = collections.get(name) || { collection: name, reads: 0, initialReads: 0, writes: 0, cacheReads: 0, docs: 0 };
     acc.reads += row.reads;
+    acc.initialReads += row.initialReads;
     acc.writes += row.writes;
     acc.cacheReads += row.cacheReads;
     acc.docs += 1;
@@ -97,6 +99,8 @@ export function firestoreMetricsSnapshot() {
 }
 
 export function resetFirestoreMetrics() {
+  _startedAt = Date.now();
+  _savedTotal = -1;
   _totals.reads = 0;
   _totals.writes = 0;
   _totals.cacheReads = 0;
@@ -106,12 +110,68 @@ export function resetFirestoreMetrics() {
   _recent.length = 0;
 }
 
+// ── Historique local des séances (0 lecture / 0 écriture Firestore) ───────────
+// Un chargement de page = une entrée, mise à jour en place dans le localStorage
+// de CE navigateur (10 dernières). But : mesurer une vraie séance sans taper de
+// commande pendant le jeu, puis la relire après coup avec firebaseUsage.history().
+const HISTORY_KEY = 'firebaseUsage.history';
+const HISTORY_MAX = 10;
+const HISTORY_TOP = 12;
+let _savedTotal = -1;
+
+// Résumé compact d'un instantané : totaux + collections les plus lues.
+// `initialReads` = remplissage des listeners à l'ouverture (entrée VTT, rechargement) ;
+// le reste des `reads` = deltas reçus en direct (fan-out des écritures des autres).
+export function usageHistoryEntry(snapshot = firestoreMetricsSnapshot(), now = Date.now()) {
+  const top = [...snapshot.byCollection]
+    .sort((a, b) => (b.reads - a.reads) || (b.writes - a.writes))
+    .slice(0, HISTORY_TOP)
+    .map(({ collection, reads, initialReads = 0, writes }) => ({ collection, reads, initialReads, liveReads: reads - initialReads, writes }));
+  return {
+    startedAt: snapshot.startedAt,
+    endedAt: new Date(now).toISOString(),
+    minutes: snapshot.elapsedMinutes,
+    reads: snapshot.reads,
+    initialReads: snapshot.initialListenerReads,
+    writes: snapshot.writes,
+    top,
+  };
+}
+
+// Remplace l'entrée de la même séance (même `startedAt`), garde les `max` dernières.
+export function mergeUsageHistory(history, entry, max = HISTORY_MAX) {
+  const list = Array.isArray(history) ? history.filter(e => e && e.startedAt !== entry.startedAt) : [];
+  list.push(entry);
+  return list.slice(-max);
+}
+
+function _saveHistory() {
+  const total = _totals.reads + _totals.writes;
+  if (!total || total === _savedTotal) return;
+  _savedTotal = total;
+  lsJson.set(HISTORY_KEY, mergeUsageHistory(lsJson.get(HISTORY_KEY, []), usageHistoryEntry()));
+}
+
 if (typeof window !== 'undefined') {
   // Usage console : firebaseUsage(), firebaseUsage.print() (par collection),
-  // firebaseUsage.printDocs() (par document) ou firebaseUsage.reset().
+  // firebaseUsage.printDocs() (par document), firebaseUsage.reset(),
+  // firebaseUsage.history() (séances passées) / history(-1) (détail de la dernière).
   const api = () => firestoreMetricsSnapshot();
   api.reset = resetFirestoreMetrics;
   api.print = () => console.table(firestoreMetricsSnapshot().byCollection);
   api.printDocs = () => console.table(firestoreMetricsSnapshot().byPath);
+  api.history = (index) => {
+    _saveHistory();
+    const list = lsJson.get(HISTORY_KEY, []);
+    if (index == null) { console.table(list.map(({ top, ...row }) => row)); return list; }
+    const entry = list.at(index);
+    if (entry) console.table(entry.top);
+    return entry;
+  };
+  api.clearHistory = () => { lsJson.remove(HISTORY_KEY); _savedTotal = -1; };
   window.firebaseUsage = api;
+  // Sauvegarde : chaque minute onglet visible, et à la mise en arrière-plan / fermeture.
+  setInterval(() => { if (!document.hidden) _saveHistory(); }, 60_000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) _saveHistory(); });
+  window.addEventListener('pagehide', _saveHistory);
 }

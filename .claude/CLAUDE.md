@@ -14,7 +14,7 @@ App web de gestion de campagne JDR multi-joueurs. Réponses **directement exploi
 - `index.html` — entrée · `assets/js/app.js` — entrée JS · `assets/css/` — styles globaux + par domaine
 - `assets/js/config/` — Firebase · `assets/js/data/firestore.js` — **toute** la couche d'accès Firestore (+ `data/firestore-queries.js` : requêtes ciblées `where`+`orderBy` avec repli si index absent ; `data/firestore-transactions.js` : transaction multi-documents `runDocsTransaction` + requête multi-égalités)
 - `assets/js/core/` — état global + câblage · `assets/js/shared/` — helpers · `assets/js/features/` — métier (découplés)
-- `docs/` — `architecture.md`, `migration-plan.md`, `firestore-rules.md`, `security.md`, `vtt-decomposition.md`, `window-globals-inventory.md`, `audit-performance-2026-12.md` (mesures + chantiers perf/qualité priorisés)
+- `docs/` — `architecture.md`, `migration-plan.md`, `firestore-rules.md`, `security.md`, `vtt-decomposition.md`, `window-globals-inventory.md`, `audit-technique-2026-12.md` (perf, quota Firestore, sécurité, qualité : fait / reste à faire, priorisé)
 
 ## Index — où chercher directement (ne pas re-explorer)
 

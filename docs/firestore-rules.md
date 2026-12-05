@@ -94,6 +94,9 @@ function premiumFeatureWriteAllowed(adventureId) {
 function hasEmailAccess(data) {
   return isLoggedIn() &&
          request.auth.token.email != null &&
+         // ÉTAPE 2 e-mail (docs/audit-technique-2026-12.md, B3) : décommenter quand
+         // les comptes e-mail + mot de passe ont confirmé leur adresse.
+         // request.auth.token.email_verified == true &&
          data.keys().hasAny(["accessEmails"]) &&
          request.auth.token.email in data.accessEmails;
 }
@@ -118,6 +121,9 @@ function hasPreviousUid(uid) {
   return profile.keys().hasAny(["previousUids"]) &&
          profile.previousUids.hasAny([uid]) &&
          request.auth.token.email != null &&
+         // ÉTAPE 2 e-mail (docs/audit-technique-2026-12.md, B3) : décommenter quand
+         // les comptes e-mail + mot de passe ont confirmé leur adresse.
+         // request.auth.token.email_verified == true &&
          get(/databases/$(database)/documents/users/$(uid)).data.email == request.auth.token.email;
 }
 function hasPreviousUidAccess(data) {
@@ -152,6 +158,9 @@ function isSameEmailSelfRelink(before, after) {
   let oldUid = marker.get("from", "");
   return isLoggedIn() &&
          request.auth.token.email != null &&
+         // ÉTAPE 2 e-mail (docs/audit-technique-2026-12.md, B3) : décommenter quand
+         // les comptes e-mail + mot de passe ont confirmé leur adresse.
+         // request.auth.token.email_verified == true &&
          marker.keys().hasOnly(["from", "to", "email", "at"]) &&
          marker.get("to", "") == request.auth.uid &&
          marker.get("email", "") == request.auth.token.email &&
@@ -728,7 +737,9 @@ match /adventures/{adventureId} {
   match /achievements_secret/{id} { allow read, write: if premiumFeatureWriteAllowed(adventureId); }
   match /bestiary/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
   match /bestiary_meta/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
-  match /bestiary_tracker/{id}  { allow read, write: if inAdventure(adventureId); }
+  // Carnet de bestiaire : 1 doc par joueur (id = uid). Le joueur n'écrit que le
+  // sien ; le MJ écrit tous les carnets (vue « en tant que »).
+  match /bestiary_tracker/{id}  { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId) || (inAdventure(adventureId) && id == request.auth.uid); }
   match /collection/{id}        { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   match /collectionSettings/{id}{ allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   // Contenu SECRET des cartes (recto / nom / défi des cartes non révélées) :
