@@ -10,9 +10,13 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   sendPasswordResetEmail,
+  sendEmailVerification,
+  onAuthStateChanged,
 } from '../config/firebase.js';
 
 import { setProfile } from './state.js';
+import { showNotif } from '../shared/notifications.js';
+import { _esc } from '../shared/html.js';
 import { unwatchAll } from '../shared/realtime.js';
 import { stopPresence } from '../shared/presence.js';
 import { releaseSessionData, saveDoc } from '../data/firestore.js';
@@ -189,7 +193,15 @@ export async function doRegister() {
     const credential = await createUserWithEmailAndPassword(auth, email, password);
     await saveProfile(credential.user, pseudo);
     clearAuthError();
-    showNotif('Compte créé avec succès.', 'success');
+    // Un échec d'envoi ne doit pas faire échouer l'inscription : le bandeau
+    // de vérification propose de renvoyer le lien.
+    const sent = await sendVerificationLink(credential.user).then(() => true, (e) => {
+      console.warn('[auth] email de vérification non envoyé :', e?.code || e);
+      return false;
+    });
+    showNotif(sent
+      ? `Compte créé. Un lien de confirmation a été envoyé à ${email}.`
+      : 'Compte créé avec succès.', 'success');
   } catch (error) {
     console.error('[auth] doRegister error:', error);
     setAuthError(getAuthError(error));
@@ -338,8 +350,99 @@ export function bindAuthUI() {
   }
 }
 
+// ── Vérification de l'adresse e-mail (comptes e-mail + mot de passe) ─────────
+// L'accès à une aventure peut passer par l'e-mail (accessEmails). Sans
+// vérification, quelqu'un pourrait créer le compte d'un invité pas encore
+// inscrit. Étape 1 (ici) : envoyer le lien et inviter à confirmer.
+// Étape 2 (règles, déploiement manuel) : exiger email_verified — voir
+// docs/audit-technique-2026-12.md. Les comptes Google sont déjà vérifiés.
+const VERIFY_DISMISS_KEY = 'jdr-email-verify-dismissed';
+let _verifyBanner = null;
+let _verifyWatchBound = false;
+
+export function needsEmailVerification(user) {
+  return !!user?.email && !user.emailVerified
+    && (user.providerData || []).some(p => p?.providerId === 'password');
+}
+
+// Lien « Continuer » vers l'app ; repli sans lien si le domaine n'est pas autorisé.
+export async function sendVerificationLink(user) {
+  try {
+    await sendEmailVerification(user, { url: window.location.origin + window.location.pathname });
+  } catch (error) {
+    if (!/continue-uri/.test(error?.code || '')) throw error;
+    await sendEmailVerification(user);
+  }
+}
+
+function _dismissedFor(uid) {
+  try { return sessionStorage.getItem(VERIFY_DISMISS_KEY) === uid; } catch { return false; }
+}
+
+export function syncEmailVerifyBanner(user) {
+  if (!needsEmailVerification(user) || _dismissedFor(user.uid)) {
+    _verifyBanner?.remove();
+    _verifyBanner = null;
+    return;
+  }
+  if (_verifyBanner) return;
+  // Même habillage que le bandeau « Nouvelle version » (layout.css).
+  const banner = document.createElement('aside');
+  banner.className = 'global-update-status is-visible';
+  banner.setAttribute('role', 'status');
+  banner.innerHTML = `
+    <span class="global-update-icon" aria-hidden="true">✉</span>
+    <div><strong>Confirme ton adresse e-mail</strong><span>Clique sur le lien envoyé à ${_esc(user.email)}.</span></div>
+    <button type="button" data-verify-send>Renvoyer</button>
+    <button type="button" class="global-update-dismiss" data-verify-dismiss aria-label="Plus tard">×</button>`;
+  const sendBtn = banner.querySelector('[data-verify-send]');
+  sendBtn.addEventListener('click', async () => {
+    const current = auth.currentUser;
+    if (!current) return;
+    sendBtn.disabled = true;
+    sendBtn.textContent = 'Envoi…';
+    try {
+      await sendVerificationLink(current);
+      sendBtn.textContent = 'Envoyé';
+      showNotif(`Lien de confirmation envoyé à ${current.email}.`, 'success');
+    } catch (error) {
+      sendBtn.disabled = false;
+      sendBtn.textContent = 'Renvoyer';
+      showNotif(getAuthError(error), 'error');
+    }
+  });
+  banner.querySelector('[data-verify-dismiss]').addEventListener('click', () => {
+    try { sessionStorage.setItem(VERIFY_DISMISS_KEY, user.uid); } catch {}
+    syncEmailVerifyBanner(null);
+  });
+  document.body.appendChild(banner);
+  _verifyBanner = banner;
+}
+
+// Retour sur l'onglet (après avoir cliqué le lien dans la boîte mail) :
+// relit l'état du compte, puis rafraîchit le jeton pour que les règles voient
+// email_verified = true sans reconnexion. Appel Auth seulement, 0 lecture Firestore.
+async function _recheckVerified() {
+  const user = auth.currentUser;
+  if (!_verifyBanner || !user || document.hidden) return;
+  try {
+    await user.reload();
+    if (!auth.currentUser?.emailVerified) return;
+    await auth.currentUser.getIdToken(true);
+    syncEmailVerifyBanner(auth.currentUser);
+    showNotif('Adresse e-mail confirmée.', 'success');
+  } catch (error) {
+    console.warn('[auth] vérification e-mail :', error?.code || error);
+  }
+}
+
 export function initAuth() {
   bindAuthUI();
+  // initAuth est appelé deux fois (app.js + chargement du module) : une seule inscription.
+  if (_verifyWatchBound) return;
+  _verifyWatchBound = true;
+  onAuthStateChanged(auth, syncEmailVerifyBanner);
+  document.addEventListener('visibilitychange', _recheckVerified);
 }
 
 if (document.readyState === 'loading') {

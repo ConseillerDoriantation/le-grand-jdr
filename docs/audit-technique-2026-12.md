@@ -18,7 +18,7 @@ En annexe : la méthode de mesure.
 | Ordre | Thème | Pourquoi |
 |---|---|---|
 | **1** | **Quota Firestore en séance** | Une séance de 3 h coûte **25 000 à 45 000 lectures**, pour un plafond gratuit de **50 000 par jour**. Au-delà, Firestore refuse les lectures jusqu'au lendemain, et la partie s'arrête en pleine séance. C'est le seul risque qui peut casser une partie. |
-| 2 | Sécurité : e-mail non vérifié | Faille réelle mais étroite (voir B3). Le correctif doit être déployé en deux temps, sinon il bloque les joueurs dont l'e-mail n'est pas vérifié. |
+| 2 | Sécurité : e-mail non vérifié | Faille réelle mais étroite. Le correctif se fait en deux temps, sinon il bloque les joueurs dont l'e-mail n'est pas vérifié. **Étape 1 faite** (A3), étape 2 en B3. |
 | 3 | Performance | Le gros du gain facile est livré (A1). Ce qui reste est surtout du confort sur appareil lent. |
 | 4 | Qualité du code | Chantier continu, à faire au fil des modifications. Pas de risque immédiat. |
 
@@ -109,7 +109,18 @@ Revue des règles Firestore (`docs/firestore-rules.md`) et du modèle de menace 
 - Un joueur ne peut modifier dans `users` que son e-mail, son pseudo et son avatar.
 - `STATE.isAdmin` ne sert qu'à l'affichage ; la protection réelle est dans les règles.
 
-**Points à corriger** : 1 faille réelle mais étroite, 2 permissions trop larges. Détail et correctifs en B3.
+**Correctifs livrés (PR #642)**
+- **Vérification de l'adresse e-mail, étape 1** (`core/auth.js`) :
+  - à l'inscription par e-mail + mot de passe, l'app envoie le lien de confirmation (`sendEmailVerification`). Un échec d'envoi ne bloque pas l'inscription ;
+  - tant que l'adresse n'est pas confirmée, un bandeau « Confirme ton adresse e-mail » s'affiche, avec un bouton **Renvoyer** et une croix (masqué jusqu'au prochain chargement) ;
+  - au retour sur l'onglet après le clic dans la boîte mail, l'app le détecte seule, rafraîchit le jeton et retire le bandeau. Appel Auth uniquement, 0 lecture Firestore ;
+  - les comptes Google ne sont pas concernés : ils sont déjà vérifiés.
+- **Règles prêtes** dans `docs/firestore-rules.md` (à copier dans la console Firebase) :
+  - carnet de bestiaire : chaque joueur n'écrit plus que **son** carnet, le MJ tous ;
+  - étape 2 e-mail : la condition `email_verified` est écrite **en commentaire** dans `hasEmailAccess`, `hasPreviousUid` et `isSameEmailSelfRelink`, à décommenter plus tard.
+
+Vérifié dans le navigateur avec un faux compte : bandeau affiché une seule fois, adresse échappée, croix et déconnexion qui le retirent, rien pour un compte Google ou déjà vérifié, 0 erreur console.
+Non testé : l'envoi réel de l'e-mail, qui demanderait de créer un compte sur la base réelle.
 
 ## A4. Qualité du code
 
@@ -198,22 +209,27 @@ Ces zones ne sont pas couvertes par la comparaison automatique.
 
 ## B3. Sécurité — priorité 2
 
+### 0. Déployer les règles (à faire une fois la PR #642 mergée)
+- Copier **tout** le contenu de `docs/firestore-rules.md` depuis `main` dans la console Firebase (Firestore → Règles), puis Publier.
+- Ce déploiement active la règle du carnet de bestiaire. La condition `email_verified` reste en commentaire, donc **personne ne perd l'accès**.
+- Attention si une autre branche modifie aussi les règles : déployer depuis `main` une fois tout mergé, pour ne pas écraser les règles d'une autre fonctionnalité.
+
 ### 1. Accès à une aventure avec un e-mail non vérifié (faille réelle, probabilité faible)
 - **Constat**
   - `hasEmailAccess` donne accès à une aventure dès que `request.auth.token.email` figure dans `accessEmails`.
-  - Rien ne vérifie que l'adresse a été **confirmée**, alors que l'app permet de créer un compte e-mail + mot de passe et n'envoie jamais d'e-mail de vérification.
-  - `isSameEmailSelfRelink` (rattachement d'un ancien compte) repose sur la même adresse non vérifiée.
+  - Rien ne vérifiait que l'adresse avait été **confirmée**, alors que l'app permet de créer un compte e-mail + mot de passe. Aucun e-mail de vérification n'était envoyé.
+  - `hasPreviousUid` et `isSameEmailSelfRelink` (rattachement d'un ancien compte) reposent sur la même adresse non vérifiée.
 - **Scénario** : le MJ invite `ami@exemple.fr`, qui n'a pas encore créé son compte. Quelqu'un qui connaît cette adresse crée le compte à sa place et entre dans l'aventure.
   - Ne marche pas sur une adresse déjà inscrite : Firebase refuse un second compte avec le même e-mail.
   - Les comptes Google sont toujours vérifiés.
-- **Correctif en deux temps** (sinon les comptes e-mail existants non vérifiés perdent l'accès du jour au lendemain) :
-  1. **Code** : envoyer l'e-mail de vérification à l'inscription (`sendEmailVerification`). Afficher un bandeau « Vérifie ton adresse » avec un bouton de renvoi tant que `user.emailVerified` est faux.
-  2. **Règles**, une fois les joueurs vérifiés : ajouter `request.auth.token.email_verified == true` dans `hasEmailAccess` et `isSameEmailSelfRelink`. Déploiement manuel dans la console Firebase.
+- **Correctif en deux temps**
+  1. ✅ **Code** (PR #642) : e-mail de vérification à l'inscription et bandeau de confirmation (voir A3).
+  2. 🔜 **Règles**, quand les joueurs inscrits par e-mail ont confirmé leur adresse (le bandeau disparaît chez eux) : dans `docs/firestore-rules.md`, décommenter les 3 lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail », puis redéployer.
+     Un joueur pas encore confirmé perdrait alors l'accès aux aventures où il n'entre **que** par son e-mail. Il le retrouve dès qu'il clique sur le lien.
 
 ### 2. Carnet de bestiaire modifiable par n'importe quel membre
-- Constat : `adventures/{id}/bestiary_tracker/{id}` est en `read, write: if inAdventure`. Or chaque document est le carnet d'**un** joueur (id = son uid).
-  Un joueur peut donc écraser le carnet d'un autre.
-- Correctif proposé (règles uniquement) : lecture `inAdventure` ; écriture `isAdvAdmin(adventureId) || (inAdventure(adventureId) && id == request.auth.uid)`.
+- Constat : `adventures/{id}/bestiary_tracker/{id}` était en `read, write: if inAdventure`. Or chaque document est le carnet d'**un** joueur (id = son uid). Un joueur pouvait donc écraser le carnet d'un autre.
+- ✅ Règle corrigée dans `docs/firestore-rules.md` : lecture `inAdventure` ; écriture `isAdvAdmin(adventureId) || (inAdventure(adventureId) && id == request.auth.uid)`. Elle s'applique au prochain déploiement (étape 0).
 
 ### 3. Permissions à confirmer
 - **`npc_affinites`** : écriture ouverte à tout membre de l'aventure. À garder si les joueurs règlent eux-mêmes leurs affinités ; sinon passer l'écriture au MJ seul.
