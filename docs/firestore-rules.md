@@ -758,8 +758,8 @@ match /adventures/{adventureId} {
   match /bestiary_meta/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
   // Carnet de bestiaire : 1 doc par joueur (id = uid). Le joueur n'écrit que le
   // sien ; le MJ écrit tous les carnets (vue « en tant que »). Le cas joueur est
-  // testé en premier : isAdvAdmin lit users/{uid} (1 lecture facturée de plus
-  // à chaque sauvegarde du carnet sinon).
+  // testé en premier : isAdvAdmin lit users/{uid} (1 lecture facturée de plus,
+  // pour un joueur, à chaque sauvegarde de son carnet sinon).
   match /bestiary_tracker/{id}  { allow read: if inAdventure(adventureId); allow write: if (id == request.auth.uid && inAdventure(adventureId)) || isAdvAdmin(adventureId); }
   match /collection/{id}        { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   match /collectionSettings/{id}{ allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }

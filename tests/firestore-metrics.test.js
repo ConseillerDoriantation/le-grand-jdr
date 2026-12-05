@@ -89,6 +89,18 @@ test("la séance retenue est le chargement le plus gourmand des dernières 24 h,
   assert.equal(pickSessionEntry([ancienne, partie, rechargement], now), partie);
   assert.equal(pickSessionEntry([ancienne], now), null);
   assert.equal(pickSessionEntry('corrompu', now), null);
+  // fin datée dans le futur (horloge reculée) : ignorée
+  assert.equal(pickSessionEntry([{ startedAt: 'f', endedAt: '2026-12-07T00:00:00Z', reads: 99999, writes: 0 }, partie], now), partie);
+});
+
+test("« initial » sans abonnement reste une lecture ponctuelle (sources exclusives)", () => {
+  resetFirestoreMetrics();
+  recordFirestoreRead('adventures/a/npcs', 2, { initial: true });
+  const snap = firestoreMetricsSnapshot();
+  assert.equal(snap.reads, 2);
+  assert.equal(snap.oneShotReads, 2);
+  assert.equal(snap.initialListenerReads, 0);
+  assert.equal(snap.liveListenerReads, 0);
 });
 
 test("l'historique remplace la séance en cours et ne garde que les dernières", () => {

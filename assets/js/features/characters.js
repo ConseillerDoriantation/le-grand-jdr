@@ -6,7 +6,7 @@ import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { updateInCol } from '../data/firestore.js';
 import { _esc, _norm, loadingHtml } from '../shared/html.js';
-import { charSession } from '../shared/char-session.js';
+import { charSession, charTabGuard } from '../shared/char-session.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
 import { characterOriginalPhotoFor } from '../shared/character-media.js';
@@ -146,7 +146,8 @@ import { combatStyleRuleLabels } from '../shared/combat-styles.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 
-// Onglet Sorts : spells.js (+ ≈ 50 modules, ≈ 410 Ko) chargé à sa première
+// Onglet Sorts : spells.js et ses dépendances absentes du reste de la fiche
+// (7 fichiers, ≈ 390 Ko bruts) chargés à sa première
 // ouverture, pas à l'affichage de la fiche (onglet par défaut : Combat).
 // Sans effet de bord : l'hôte du moteur de sorts (perso ou PNJ) est réglé au rendu
 // de l'onglet. Les actions addSort/editSort appartiennent à spells.js (registerActions).
@@ -158,13 +159,6 @@ function _loadSpells() {
     err => { _spellsLoading = null; throw err; },  // nouvel essai au prochain rendu
   );
   return _spellsLoading;
-}
-// Le rendu différé ne vaut que si la même fiche est toujours affichée sur cet onglet.
-function _stillOnCharTab(charId, tab) {
-  return STATE.currentPage === 'characters'
-    && document.getElementById('char-tab-content')?.isConnected
-    && charSession.getCurrentChar()?.id === charId
-    && charSession.getCurrentCharTab() === tab;
 }
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
@@ -1683,9 +1677,10 @@ function _renderTabV3(tab, c, canEdit) {
     // Après l'import, relire la fiche et les droits COURANTS : un snapshot a pu
     // remplacer l'objet `c` pendant le chargement (sinon un glisser-déposer
     // réécrirait un deck périmé).
+    const still = charTabGuard('sorts');
     _loadSpells().then(() => {
-      if (_stillOnCharTab(c.id, 'sorts')) _renderTabV3('sorts', charSession.getCurrentChar(), charSession.getCanEditChar());
-    }, () => { if (_stillOnCharTab(c.id, 'sorts')) showNotif('Impossible de charger les sorts. Recharge la page.', 'error'); });
+      if (still()) _renderTabV3('sorts', charSession.getCurrentChar(), charSession.getCanEditChar());
+    }, () => { if (still()) showNotif('Impossible de charger les sorts. Recharge la page.', 'error'); });
   }
   if (tab === 'inv' && !isInventoryCatalogReady() && !_inventoryCatalogRefreshQueued) {
     _inventoryCatalogRefreshQueued = true;

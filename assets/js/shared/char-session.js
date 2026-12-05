@@ -11,6 +11,8 @@
 //   sous-modules   → import { charSession } from '../../../shared/char-session.js'
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { STATE } from '../core/state.js';
+
 let _char    = null;
 let _canEdit = false;
 let _tab     = 'combat';
@@ -38,3 +40,17 @@ export const charSession = {
   renderSheet(c, tab)          { _renderSheetFn?.(c ?? _char, tab); },
   refresh(c)                   { _refreshFn?.(c); },
 };
+
+// Garde d'un rendu différé (onglet dont le code se charge à la demande) :
+// à appeler AVANT l'import, à tester APRÈS. Faux si l'on a changé de fiche,
+// d'onglet, de page, de compte ou d'aventure, ou si l'app est masquée
+// (déconnexion, choix d'aventure : le DOM de la fiche reste en place, caché).
+export function charTabGuard(tab) {
+  const key = () => [STATE.user?.uid, STATE.adventure?.id, STATE.currentPage, _char?.id].join('|');
+  const start = key();
+  return () => key() === start
+    && STATE.currentPage === 'characters'
+    && _tab === tab
+    && document.getElementById('app')?.style.display !== 'none'
+    && !!document.getElementById('char-tab-content')?.isConnected;
+}

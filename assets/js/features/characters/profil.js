@@ -11,7 +11,7 @@
 // Exporte renderCharProfilV3 (routeur) + les handlers câblés par characters.js
 // (registre data-action / data-change / data-blur).
 // ══════════════════════════════════════════════════════════════════════════════
-import { charSession } from '../../shared/char-session.js';
+import { charSession, charTabGuard } from '../../shared/char-session.js';
 import { STATE } from '../../core/state.js';
 import { updateInCol } from '../../data/firestore.js';
 import { _esc, loadingHtml } from '../../shared/html.js';
@@ -244,9 +244,7 @@ export function renderCharProfilV3(c, canEdit) {
   if (!_fp) {
     // Rendu différé : seulement si la même fiche est encore affichée sur Profil,
     // avec l'objet et les droits COURANTS (un snapshot a pu remplacer `c`).
-    const still = () => STATE.currentPage === 'characters'
-      && document.getElementById('char-tab-content')?.isConnected
-      && charSession.getCurrentChar()?.id === c.id && charSession.getCurrentCharTab() === 'profil';
+    const still = charTabGuard('profil');
     _loadFreePage().then(() => {
       if (still()) charSession.renderTab('profil', charSession.getCurrentChar(), charSession.getCanEditChar());
     }, () => { if (still()) showNotif('Impossible de charger la biographie. Recharge la page.', 'error'); });

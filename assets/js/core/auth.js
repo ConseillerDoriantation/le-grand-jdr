@@ -425,17 +425,23 @@ export function syncEmailVerifyBanner(user) {
 // relit l'état du compte, puis rafraîchit le jeton pour que les règles voient
 // email_verified = true sans reconnexion. Appel Auth seulement, 0 lecture Firestore.
 // Indépendant du bandeau : le fermer ne doit pas empêcher le jeton d'être rafraîchi.
+// Même compte = même instance : une déconnexion/reconnexion en crée une nouvelle.
 let _recheckRunning = false;
+let _tokenStaleFor = null;   // adresse confirmée mais jeton pas encore rafraîchi (réseau coupé)
 async function _recheckVerified() {
   const user = auth.currentUser;
-  if (_recheckRunning || !needsEmailVerification(user) || document.hidden) return;
+  if (_recheckRunning || document.hidden || !user) return;
+  if (!needsEmailVerification(user) && _tokenStaleFor !== user) return;
   _recheckRunning = true;
-  const uid = user.uid;
   try {
-    await user.reload();
-    if (auth.currentUser?.uid !== uid || !user.emailVerified) return;   // changé de compte entre-temps
+    if (_tokenStaleFor !== user) {
+      await user.reload();
+      if (auth.currentUser !== user || !user.emailVerified) return;   // changé de compte entre-temps
+      _tokenStaleFor = user;
+    }
     await user.getIdToken(true);
-    if (auth.currentUser?.uid !== uid) return;
+    _tokenStaleFor = null;
+    if (auth.currentUser !== user) return;
     syncEmailVerifyBanner(user);
     showNotif('Adresse e-mail confirmée.', 'success');
   } catch (error) {

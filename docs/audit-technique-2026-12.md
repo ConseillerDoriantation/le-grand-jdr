@@ -110,7 +110,7 @@ Vert : fait · Bleu : à faire par toi · Gris : chantier de code · Orange : en
 
 1. ✅ ~~**Déployer les règles Firestore**~~ : fait le 5 décembre 2026 → section 3.
 2. 👤 **Faire la recette manuelle** en ligne, surtout le VTT et le chat → section 6.
-3. 👤 **Mesurer la prochaine séance** avec `firebaseUsage.history(-1)` → section 2.
+3. 👤 **Mesurer la prochaine séance** avec `firebaseUsage.seance()` → section 2.
 4. 🛠 **Choisir le chantier quota** d'après la mesure, avec le tableau de la section 2. Le catalogue boutique n'est plus le candidat par défaut : ré-estimé à un coût élevé.
 5. ⏳ **Activer l'étape 2 de la vérification e-mail**, quand tous les joueurs inscrits par e-mail auront confirmé leur adresse → section 3.
 6. 🛠 Chantiers de performance et de qualité, selon le temps disponible → sections 4 et 5.
@@ -135,9 +135,9 @@ Vert : fait · Bleu : à faire par toi · Gris : chantier de code · Orange : en
 ### À faire
 
 **Étape 1 — 👤 Mesurer une vraie séance** (aucun code)
-1. Jouer la séance normalement sur le PC du MJ, **sans recharger la page** si possible.
-2. Après la partie, sur ce PC : F12 → Console → taper `firebaseUsage.history(-1)`.
-3. Total facturé ≈ ce chiffre × nombre de joueurs connectés (chacun reçoit à peu près les mêmes données).
+1. Jouer la séance normalement, **sans recharger la page** si possible (un rechargement coupe la mesure en deux).
+2. Après la partie, sur le PC du MJ **et** sur celui d'un joueur : F12 → Console → taper `firebaseUsage.seance()` (le chargement le plus gros des dernières 24 h, même après un rechargement).
+3. Le même jour, noter le total des lectures dans la console Firebase (Firestore → Utilisation) : c'est le seul chiffre facturé. Les tableaux des navigateurs disent **quelle collection** coûte ; ils ne voient ni les lectures des règles ni le cache local.
 
 **Étape 2 — 🛠 Choisir le levier selon le résultat**
 
@@ -198,14 +198,19 @@ Attention : si une autre branche modifie aussi les règles, déployer depuis `ma
 
 **👤 Prochain déploiement** : quand le suivi d'activité (onglet Statistiques › Activité, règle `activity/{uid}`) sera mergé. Sans ce redéploiement, l'onglet ne pourra ni écrire ni lire ses données.
 
-**⏳ E-mail, étape 2** (les commentaires « ÉTAPE 2 e-mail » de `firestore-rules.md` renvoient ici, ex-section B3) — quand le bandeau « Confirme ton adresse » a disparu chez tous les joueurs inscrits par e-mail :
-1. Dans `docs/firestore-rules.md`, décommenter les 3 lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail ».
-2. Redéployer comme ci-dessus.
+**⏳ E-mail, étape 2** (les commentaires « ÉTAPE 2 e-mail » de `firestore-rules.md` renvoient ici, ex-section B3). Dans cet ordre :
+1. 🛠 **Code d'abord** : la liste des aventures (`core/adventure.js` `loadUserAdventures`, appelée par `core/init.js`) lance la recherche par e-mail dans le même `Promise.all` que la recherche par compte. Une fois l'étape 2 active, la recherche par e-mail d'un compte non confirmé est refusée et fait tout échouer, y compris les aventures où il est membre par son compte. La rendre tolérante, ne la lancer que si l'adresse est confirmée, et recharger la liste après confirmation.
+2. 👤 **Contrôler les membres** de chaque aventure : une invitation acceptée avec une adresse non confirmée a inscrit le compte pour de bon ; l'étape 2 ne le retire pas.
+3. 👤 Attendre que le bandeau « Confirme ton adresse » ait disparu chez les joueurs inscrits par e-mail (il est fermable : demander plutôt que se fier à son absence).
+4. Dans `docs/firestore-rules.md`, décommenter les **6** lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail » : `hasEmailAccess`, `hasPreviousUid`, `isSameEmailSelfRelink` (accès) et `hasEmailInvite`, `isInviteAccept`, `isInviteDecline` (invitations).
+5. Redéployer comme ci-dessus.
 
-Un joueur pas encore confirmé perdrait alors l'accès aux aventures où il n'entre **que** par son e-mail. Il le retrouve dès qu'il clique sur le lien.
+Un joueur pas encore confirmé perdrait alors l'accès aux aventures où il n'entre **que** par son e-mail. Il le retrouve dès qu'il clique sur le lien. Restent à revoir à part : le rattachement d'un ancien compte par `previousUids` et les anciens marqueurs `lastSelfRelink`.
 
 **👤 Permissions à confirmer**
 - `npc_affinites` : tout membre peut écrire. À garder si les joueurs règlent eux-mêmes leurs affinités ; sinon réserver l'écriture au MJ.
+- `vttPings` : tout membre peut remplacer ou supprimer le ping d'un autre (1 document par joueur côté client) → limiter à `id == request.auth.uid`.
+- Fiches (`characters`) : la branche « don entre membres / Marché du Bastion » laisse **tout membre** modifier `inventaire`, `inventoryHistory` et `compte` (l'or) de **n'importe quelle** fiche. Le plus sérieux des trois : il faut valider l'échange entier dans la règle (relevé par la relecture Codex, préexistant).
 - `errors` : tout joueur connecté peut écrire. C'est voulu (capteur d'erreurs, collection bornée, lecture MJ seul). Un joueur malveillant pourrait la remplir : acceptable dans un groupe d'amis.
 
 ---
@@ -349,7 +354,7 @@ On classe chaque problème par **gravité**, puis par **probabilité**, puis par
 | Tests | `node --test tests/*.test.js` | Pas de régression sur la logique testée | Oui |
 | CSS mort | `node tools/css-unused.mjs` (`--verbose`, `--write --all`) | Règles dont aucun sélecteur n'est utilisé | Oui |
 | Version des assets | `node tools/bump-assets.mjs` | Cache navigateur invalidé après une modif CSS | Oui |
-| Quota par séance | Console : `firebaseUsage.history(-1)` | Lectures et écritures réelles, par collection | Oui |
+| Quota par séance | Console : `firebaseUsage.seance()` + console Firebase | Lectures et écritures réelles, par collection | Oui |
 | Lint JS (ESLint) | Règles `no-undef`, `no-unused-vars`, `no-unreachable` | Imports manquants, code jamais lu ou inatteignable | Non |
 | Lint CSS (Stylelint) | Règles `declaration-property-value-no-unknown`, `no-duplicate-selectors` | Valeurs que le navigateur ignore, sélecteurs en double | Non |
 | Déclarations CSS écrasées | Script PostCSS | Même sélecteur + même `@media` + même propriété redéclarée plus loin | Non |

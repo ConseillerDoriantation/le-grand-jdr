@@ -45,14 +45,16 @@ export function recordFirestoreRead(path, count = 1, { cache = false, listener =
     _totals.listenerSnapshots += 1;
     bucket.snapshots += 1;
   }
+  // Trois sources exclusives : `initial` n'a de sens que pour un abonnement.
+  const isInitial = listener && initial;
   if (!listener) {
     _totals.oneShotReads += safeCount;
     bucket.oneShotReads += safeCount;
-  } else if (!initial) {
+  } else if (!isInitial) {
     _totals.liveListenerReads += safeCount;
     bucket.liveReads += safeCount;
   }
-  if (initial) {
+  if (isInitial) {
     _totals.initialListenerReads += safeCount;
     bucket.initialReads += safeCount;
   } else {
@@ -156,14 +158,17 @@ export function usageHistoryEntry(snapshot = firestoreMetricsSnapshot(), now = D
   };
 }
 
-// La séance à analyser = le chargement le plus gourmand des dernières `hours` heures.
-// Robuste à un rechargement en cours de partie ou après : history(-1) renverrait
-// alors le nouveau chargement, presque vide.
+// La séance à analyser = le chargement conservé (10 derniers) qui compte le plus
+// d'opérations (lectures + écritures) sur les `hours` dernières heures.
+// Robuste à un rechargement APRÈS la partie (history(-1) renverrait alors le
+// nouveau chargement, presque vide). Limite : une partie coupée par un
+// rechargement donne 2 chargements, seul le plus gros est retenu.
 export function pickSessionEntry(history, now = Date.now(), hours = 24) {
   const since = now - hours * 3_600_000;
+  const ops = e => (Number(e.reads) || 0) + (Number(e.writes) || 0);
   return (Array.isArray(history) ? history : [])
-    .filter(e => e && Date.parse(e.endedAt) >= since)
-    .reduce((best, e) => (!best || (e.reads + e.writes) > (best.reads + best.writes) ? e : best), null);
+    .filter(e => { const t = Date.parse(e?.endedAt); return t >= since && t <= now + 60_000; })   // horloge reculée : ignorée
+    .reduce((best, e) => (!best || ops(e) > ops(best) ? e : best), null);
 }
 
 // Remplace l'entrée de la même séance (même `startedAt`), garde les `max` dernières.
@@ -173,11 +178,15 @@ export function mergeUsageHistory(history, entry, max = HISTORY_MAX) {
   return list.slice(-max);
 }
 
+let _saveFailing = false;
 function _saveHistory() {
   const total = _totals.reads + _totals.writes;
   if (!total || total === _savedTotal) return true;
   const ok = lsJson.set(HISTORY_KEY, mergeUsageHistory(lsJson.get(HISTORY_KEY, []), usageHistoryEntry()));
   if (ok) _savedTotal = total;   // sinon : nouvel essai à la prochaine sauvegarde
+  // Un avertissement par série d'échecs, y compris en arrière-plan.
+  if (!ok && !_saveFailing) console.warn('[firebase] historique de séance non sauvegardé (stockage local refusé ou plein).');
+  _saveFailing = !ok;
   return ok;
 }
 
@@ -192,7 +201,7 @@ if (typeof window !== 'undefined') {
   // history() : tous les chargements gardés (la colonne `actuel` marque celui-ci).
   // history(i) : détail d'un chargement (-1 = le plus récent, souvent l'actuel).
   api.history = (index) => {
-    if (!_saveHistory()) console.warn('[firebase] historique non sauvegardé (stockage local refusé).');
+    _saveHistory();
     const list = lsJson.get(HISTORY_KEY, []);
     const current = new Date(_startedAt).toISOString();
     if (index == null) { console.table(list.map(({ top, ...row }) => ({ ...row, actuel: row.startedAt === current }))); return list; }
@@ -202,7 +211,7 @@ if (typeof window !== 'undefined') {
   };
   // seance() : la séance à analyser après une partie (voir pickSessionEntry).
   api.seance = () => {
-    if (!_saveHistory()) console.warn('[firebase] historique non sauvegardé (stockage local refusé).');
+    _saveHistory();
     const entry = pickSessionEntry(lsJson.get(HISTORY_KEY, []));
     if (!entry) { console.info('[firebase] aucune séance enregistrée dans les dernières 24 h.'); return null; }
     console.info(`[firebase] séance du ${new Date(entry.startedAt).toLocaleString('fr-FR')} · ${entry.minutes} min · ${entry.reads} lectures (ouverture ${entry.initialReads}, direct ${entry.liveReads ?? '?'}, ponctuelles ${entry.oneShotReads ?? '?'}) · ${entry.writes} écritures`);
