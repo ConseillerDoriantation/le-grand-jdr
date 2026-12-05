@@ -28,7 +28,7 @@ export function openAdventureSwitcher() {
       ${adventures.map(a => {
         const isCurrent = STATE.adventure?.id === a.id;
         return `<div class="adv-switch-row ${isCurrent ? 'adv-switch-row--active' : ''}"
-          ${isCurrent ? '' : `data-action="_advSwitchPick" data-id="${a.id}"`}
+          ${isCurrent ? '' : `data-action="_advSwitchPick" data-id="${_esc(a.id)}"`}
           style="cursor:${isCurrent ? 'default' : 'pointer'}">
           <span style="font-size:1.3rem">${_esc(a.emoji || '⚔️')}</span>
           <span style="flex:1;font-size:.9rem;color:var(--text)">${_esc(a.nom)}</span>
@@ -364,8 +364,8 @@ function _renderInvitations(invitations = []) {
               ${inv.description ? `<div class="adv-card-desc">${_esc(inv.description)}</div>` : ''}
             </div>
             <div class="adv-invite-actions">
-              <button class="btn btn-gold btn-sm" data-action="acceptInvitation" data-id="${inv.id}">Accepter</button>
-              <button class="btn btn-outline btn-sm" data-action="declineInvitation" data-id="${inv.id}">Refuser</button>
+              <button class="btn btn-gold btn-sm" data-action="acceptInvitation" data-id="${_esc(inv.id)}">Accepter</button>
+              <button class="btn btn-outline btn-sm" data-action="declineInvitation" data-id="${_esc(inv.id)}">Refuser</button>
             </div>
           </div>`).join('')}
       </div>
@@ -377,7 +377,7 @@ function _renderAdvCard(adv) {
   const isAdmin    = Array.isArray(adv.admins) && adv.admins.includes(STATE.user?.uid);
   const members    = (adv.accessList || []).length;
   const statusCls  = adv.status === 'archived' ? 'adv-card--archived' : '';
-  return `<div class="adv-card ${statusCls}" data-action="pickAdventure" data-id="${adv.id}">
+  return `<div class="adv-card ${statusCls}" data-action="pickAdventure" data-id="${_esc(adv.id)}">
     <div class="adv-card-emoji">${_esc(adv.emoji || '⚔️')}</div>
     <div class="adv-card-info">
       <div class="adv-card-nom">${_esc(adv.nom)}</div>

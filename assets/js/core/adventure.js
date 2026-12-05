@@ -248,7 +248,8 @@ async function _getDocsSafe(q, { preferServer = false } = {}) {
 function _mergeAdventureDocs(...snaps) {
   const map = new Map();
   snaps.filter(Boolean).forEach(snap => {
-    snap.docs.forEach(d => map.set(d.id, { id: d.id, ...d.data() }));
+    // id réel en dernier : un champ `id` dans le document ne doit pas le remplacer.
+    snap.docs.forEach(d => map.set(d.id, { ...d.data(), id: d.id }));
   });
   return [...map.values()];
 }
@@ -546,7 +547,7 @@ export async function loadUserInvitations(email = '') {
       query(collection(db, 'adventures'), where('invitedEmails', 'array-contains', emailKey))
     );
     return snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
+      .map(d => ({ ...d.data(), id: d.id }))
       .filter(adv => !(adv.accessEmails || []).includes(emailKey)); // déjà accepté → pas une invitation
   } catch (e) {
     console.error('[adventure] loadUserInvitations', e);
