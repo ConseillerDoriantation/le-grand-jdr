@@ -3,6 +3,7 @@
 **Objectif** : une app fluide sur une machine modeste, qui tient dans le quota gratuit de Firestore, sans faille d'accès, et dont le code reste facile à modifier.
 
 **Comment lire ce document**
+- **Section 0** : le récapitulatif en un coup d'œil (avancement, gains, schéma).
 - **Section 1** suffit pour savoir où on en est et quoi faire ensuite.
 - **Sections 2 à 5** : un thème chacune, toujours dans le même ordre : *Le problème* → *Fait* → *À faire*.
 - **Section 6** : la liste des vérifications à faire à la main.
@@ -12,6 +13,91 @@
 Légende : ✅ fait · 👤 à faire par toi, sans code · 🛠 chantier de code · ⏳ en attente d'une condition
 
 Dernière mise à jour : 5 décembre 2026, après le chargement à la demande des onglets Sorts et Profil de la fiche.
+
+---
+
+## 0. Récapitulatif en un coup d'œil
+
+### Avancement par thème
+
+Chaque thème est découpé en chantiers concrets, ceux des sections 2 à 5. Le pourcentage compte les chantiers terminés, sans pondérer leur taille.
+
+```text
+Quota Firestore   ███░░░░░░░   29 %   2 / 7   ← le plus important, bloqué par la mesure de séance
+Sécurité          ███████░░░   71 %   5 / 7
+Performance       █████░░░░░   50 %   4 / 8
+Qualité du code   █████░░░░░   50 %   5 / 10
+──────────────────────────────────────────
+Total             █████░░░░░   50 %  16 / 32
+```
+
+| Thème | ✅ Fait | Reste |
+|---|---|---|
+| **Quota** | Profil des coûts · Mesure automatique par séance | 👤 Mesurer une séance · 🛠 Levier de séance · Catalogue boutique · Statistiques · Collections relues à chaque visite |
+| **Sécurité** | Revue des règles · E-mail étape 1 · Carnet de bestiaire protégé · Règles déployées · Échappement HTML | ⏳ E-mail étape 2 · 👤 Permissions `npc_affinites` à trancher |
+| **Performance** | Démarrage allégé · Polices · Images réduites · Fiche personnage allégée | CSS des pages hors du démarrage · Hauts-faits par lots · Vignettes · Découpage du VTT |
+| **Qualité** | Code JS mort · CSS mort · Déclarations écrasées · Bugs CSS corrigés · Passe lint | Restes VTT · Échappement unifié · `chat.js` dans la couche données · Tokens et `!important` · Lint dans `tools/` |
+
+### Gains mesurés (avant → après)
+
+Barre pleine = taille avant ; la longueur de la barre « après » est proportionnelle.
+
+```text
+JS au démarrage      avant ████████████████████  1 817 Ko
+                     après █████████████░░░░░░░  1 208 Ko   −33 %
+CSS au démarrage     avant ████████████████████    993 Ko
+                     après ███████████████░░░░░    725 Ko   −27 %
+Images au démarrage  avant ████████████████████    284 Ko
+                     après █████░░░░░░░░░░░░░░░     64 Ko   −77 %
+Fiche personnage     avant ████████████████████  2 739 Ko
+                     après ███████████████░░░░░  2 008 Ko   −27 %
+Émotes               avant ████████████████████    162 Mo
+                     après ██░░░░░░░░░░░░░░░░░░     20 Mo   −88 %
+Tâches longues       avant ████████████████████  2 045 ms
+                     après █████████████░░░░░░░  1 365 ms   −33 %
+CSS du projet        avant ████████████████████  4 007 Ko
+                     après ████████████████░░░░  3 152 Ko   −21 %
+Lectures Firestore   avant ████████████████████     13
+                     après ████████████████████     13       =   (voulu : aucune lecture ajoutée)
+```
+
+Également : ≈ 5 700 lignes de JS mort et ≈ 26 600 lignes de CSS retirées · 2 failles traitées (bestiaire corrigé, e-mail à moitié) · 7 bugs d'affichage existants corrigés (6 polices, 1 commentaire CSS cassé) · 1 276 tests, tous verts.
+
+### Vue d'ensemble
+
+```mermaid
+flowchart LR
+  A(["Audit<br/>déc. 2026"]) --> Q["Quota Firestore<br/>29 %"]
+  A --> S["Sécurité<br/>71 %"]
+  A --> P["Performance<br/>50 %"]
+  A --> C["Qualité<br/>50 %"]
+
+  Q --> Q1["✅ Profil des coûts"]:::done
+  Q --> Q2["✅ Mesure par séance<br/>PR 642"]:::done
+  Q --> Q3["👤 Mesurer une vraie séance"]:::user
+  Q3 --> Q4["🛠 Choisir le levier"]:::todo
+
+  S --> S1["✅ E-mail étape 1<br/>PR 642"]:::done
+  S --> S2["✅ Bestiaire protégé<br/>règles déployées"]:::done
+  S --> S3["✅ Échappement HTML<br/>PR 646"]:::done
+  S --> S4["⏳ E-mail étape 2"]:::wait
+
+  P --> P1["✅ Démarrage −33 % JS<br/>PR 641"]:::done
+  P --> P2["✅ Images −77 %<br/>PR 641"]:::done
+  P --> P3["✅ Fiche −27 %<br/>PR 649"]:::done
+  P --> P4["🛠 CSS des pages<br/>hors démarrage"]:::todo
+
+  C --> C1["✅ Code et CSS morts<br/>PR 641 · PR 646"]:::done
+  C --> C2["✅ 7 bugs d'affichage corrigés"]:::done
+  C --> C3["🛠 Au fil de l'eau"]:::todo
+
+  classDef done fill:#1f6f43,stroke:#1f6f43,color:#fff
+  classDef user fill:#1d4f91,stroke:#1d4f91,color:#fff
+  classDef todo fill:#5b5b5b,stroke:#5b5b5b,color:#fff
+  classDef wait fill:#8a6100,stroke:#8a6100,color:#fff
+```
+
+Vert : fait · Bleu : à faire par toi · Gris : chantier de code · Orange : en attente d'une condition. Le schéma s'affiche sur GitHub ; ailleurs, le tableau ci-dessus dit la même chose.
 
 ---
 
@@ -31,7 +117,7 @@ Dernière mise à jour : 5 décembre 2026, après le chargement à la demande de
 1. ✅ ~~**Déployer les règles Firestore**~~ : fait le 5 décembre 2026 → section 3.
 2. 👤 **Faire la recette manuelle** en ligne, surtout le VTT et le chat → section 6.
 3. 👤 **Mesurer la prochaine séance** avec `firebaseUsage.history(-1)` → section 2.
-4. 🛠 **Choisir le chantier quota** d'après la mesure. Candidat probable : le catalogue boutique → section 2.
+4. 🛠 **Choisir le chantier quota** d'après la mesure, avec le tableau de la section 2. Le catalogue boutique n'est plus le candidat par défaut : ré-estimé à un coût élevé.
 5. ⏳ **Activer l'étape 2 de la vérification e-mail**, quand tous les joueurs inscrits par e-mail auront confirmé leur adresse → section 3.
 6. 🛠 Chantiers de performance et de qualité, selon le temps disponible → sections 4 et 5.
 
