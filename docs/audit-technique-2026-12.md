@@ -140,6 +140,24 @@ Non testé : l'envoi réel de l'e-mail, qui demanderait de créer un compte sur 
 | `assets/css` | 4 007 Ko · 93,1 k lignes | 3 290 Ko · 69,3 k lignes |
 | Tests | 1 271 ✔ | 1 273 ✔ |
 
+### Passe lint / nettoyage (PR `claude/lint-cleanup`)
+
+Outillage : ESLint (`no-undef`, `no-unused-vars`, `no-unreachable`) et Stylelint (`declaration-property-value-no-unknown`, doublons), lancés hors du dépôt, sans dépendance ajoutée au projet.
+
+- **Régression de #641 trouvée par `no-undef`** : `getMainWeapon` n'était plus importé dans `characters.js`, ce qui cassait le détail « mains nues ». Corrigé dans la PR #644 (incluse dans celle-ci).
+- **JS** : −1 300 lignes environ (7 701 → 7 642 Ko).
+  - Variables, fonctions et imports jamais lus, retirés par analyse de portée (pas par recherche de texte). Une initialisation à effet de bord n'est jamais retirée sans relecture.
+  - Blocs inatteignables après `return` dans `npcs.js` et `players.js`, branche `else if` en double dans `shop.js`.
+  - `layout.js` : `openModal` importé au lieu d'être testé par `typeof`, et **échappement HTML** ajouté sur les noms, emojis et descriptions d'aventures et d'invitations.
+  - `navigation.js` : un seul helper `_authAction()` pour les 5 actions de connexion.
+  - Doublon local de `_esc` remplacé par `shared/html.js` (`spell-sheet-lines.js`).
+- **CSS** : −136 Ko, −2 900 lignes environ (3 259 → 3 123 Ko).
+  - **2 482 déclarations toujours écrasées** retirées : même sélecteur, même `@media`, même propriété redéclarée plus loin avec une importance au moins égale. Les replis volontaires sont gardés (doublons consécutifs, `dvh`, `color-mix`, préfixes `-webkit-`).
+  - **6 bugs de police corrigés** (`diapo.css`, `npcs.css` ×2, `vtt.css` ×2) : un raccourci `font: … inherit` invalide faisait ignorer toute la déclaration. Ces boutons prennent enfin la taille et la graisse prévues.
+  - 45 Ko de règles mortes purgés par `tools/css-unused.mjs`.
+- **Vérification** : 1 273 tests ✔ ; comparaison des styles calculés avant/après sur 19 pages et 60 états (≈ 51 000 éléments), 0 erreur console. Écarts restants tous expliqués (survol, animations, focus, sous-onglet mémorisé) ; aucune ligne retirée ne touche les sélecteurs concernés.
+  Non comparés visuellement : VTT et tiroir du chat (l'ouvrir écrit dans la vraie campagne). Leurs retraits sont sûrs par construction, mais à survoler (B1).
+
 ## A5. Vérifications faites
 
 - **Tests automatiques** : 1 273 sur 1 273.
@@ -162,7 +180,7 @@ Non testé : l'envoi réel de l'e-mail, qui demanderait de créer un compte sur 
 Ces zones ne sont pas couvertes par la comparaison automatique.
 
 - [ ] **Modales** : fiches PNJ, lightbox des Hauts-faits, éditeurs, modale mission (la règle `.st-modal-section` s'applique désormais).
-- [ ] **VTT** : ouverture, tokens, émotes déposées sur un token avec un fort zoom (netteté à 384 px).
+- [ ] **VTT** : ouverture, tokens, émotes déposées sur un token avec un fort zoom (netteté à 384 px). Après la passe lint : survol de l'inspecteur, du tray, du combat et de la mini-fiche (vtt.css nettoyé sans comparaison visuelle).
 - [ ] **Mobile** : pages principales et chat.
 - [ ] **Actions d'écriture** : sauvegarder, envoyer, supprimer (sur une aventure de test si possible).
 - [ ] **Statistiques** : chaque onglet, et l'ouverture depuis un lien du tableau de bord.
@@ -266,6 +284,12 @@ Ces zones ne sont pas couvertes par la comparaison automatique.
 - **Tests plus robustes aux refactors**
   - Une partie notable des tests lit le **texte source** des fichiers. Tout déplacement de code les casse sans changer le comportement : 7 tests ont dû être adaptés lors du découpage de `pages.js`.
   - Privilégier les tests sur les modules purs (`shared/*`, `*-calc.js`).
+- **Restes de la passe lint**
+  - `vtt.js` : `closeModal` utilisé sans import (`no-undef`) et un bloc inatteignable. Non touché : fichier en cours de modification ailleurs.
+  - Trois actions VTT câblées sans aucun bouton : `_vttTrayFilter`, `_vttCombatTab`, `_vttMsAttackSlot`. `vitalsHtml` est calculé mais jamais affiché dans `vtt-inspector.js`. À confirmer avant suppression.
+  - Échappement HTML local (`collection/runtime`, `spell-system`, `upload-cloudinary`, `_esc` paresseux dans `armor-set-settings`, `character-rules`, `equipment-slots`) : ces copies transforment `null` en `''`, contrairement à `html._esc`. Unifier en vérifiant chaque appel.
+  - 1 067 sélecteurs CSS déclarés plusieurs fois dans un même fichier : à fusionner au fil de l'eau.
+  - Adopter le lint comme pratique : `npx eslint` ponctuel avant une grosse PR suffit (`no-undef` aurait évité la régression de #641).
 
 ### État des lieux structurel
 

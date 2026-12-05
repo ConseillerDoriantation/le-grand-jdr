@@ -123,12 +123,6 @@ html, body { min-height:100%; }
 }
 
 /* LAYOUT */
-.app-layout {
-  display:flex;
-  gap:0;
-  min-height:100vh;
-  padding:0;
-}
 
 /* ══════════════════════════════════════════════════════════════════════════
    SIDEBAR — colonne persistante. Rail replié ⇄ déployé = TOGGLE explicite

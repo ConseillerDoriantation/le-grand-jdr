@@ -124,7 +124,7 @@ export function resetView() {
 function attachPanZoom() {
   if (!rootEl || !transformEl) return;
 
-  let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  let dragging = false, sx = 0, sy = 0;
   let lastTouchDist = null;
 
   const canPan = () => state.mode === 'navigate' || state.mode === 'repositioning';
@@ -135,8 +135,6 @@ function attachPanZoom() {
     dragging = true;
     sx = e.clientX - state.viewport.offsetX;
     sy = e.clientY - state.viewport.offsetY;
-    ox = state.viewport.offsetX;
-    oy = state.viewport.offsetY;
     transformEl.style.cursor = 'grabbing';
   };
   const onMouseMove = e => {

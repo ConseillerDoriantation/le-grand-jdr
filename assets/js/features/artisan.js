@@ -1008,12 +1008,6 @@ async function _artisanReforge(invIndex) {
 
   const fromName = RARETE_NAMES[cur] || `rareté ${cur}`;
   const toName   = RARETE_NAMES[ev.target] || `rareté ${ev.target}`;
-  const matTxt = (!free && materialReq.length)
-    ? '<br>Consomme : ' + materialReq.map(r => {
-        const name = (c.inventaire || []).find(it => it && it.itemId === r.itemId)?.nom || 'matériau';
-        return `${r.quantite}× ${_esc(name)}`;
-      }).join(', ')
-    : '';
   const inv = [...c.inventaire];
   const newItem = { ...item, rarete: ev.target };
   _logUpgradeHistory(newItem, { op: 'reforge', from: fromName, to: toName, cost: ev.goldCost });
@@ -1036,7 +1030,6 @@ async function _artisanReforge(invIndex) {
 
 function _renderTraitsSection(item, invIndex, c, cat) {
   const catMeta    = FRAGMENT_CAT_BY_ID[cat];
-  const baseTraits = _getBaseTraits(item);
   const allTraits  = [..._getTraits(item)];
   const slotCount  = getItemTraitsSlotCount(item);
   const totalUsed  = allTraits.length;

@@ -471,7 +471,6 @@ Object.assign(PAGES, {
       // scènes. La réparation manuelle, elle, relit toute la collection.
       loadCollectionWhere('vttTokens', 'type', 'in', ['player', 'npc']).catch(() => []),
     ]);
-    const content = document.getElementById('main-content');
 
     const adv = STATE.adventure || {};
     const memberUids = new Set([...(adv.accessList || []), ...(adv.players || []), ...(adv.admins || [])]);

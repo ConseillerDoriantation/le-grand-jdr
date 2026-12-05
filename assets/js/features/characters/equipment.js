@@ -16,7 +16,6 @@ import {
 import { weaponHands } from '../../shared/weapon-family.js';
 import { captureInventoryViewState, rerenderInventoryView } from './inventory.js';
 
-let _equipCompatibles = [];
 let _equipSelectedMeta = {};
 function _isInventoryTab(tab) {
   return tab === 'inv' || tab === 'inventaire';
@@ -174,7 +173,6 @@ export function editEquipSlot(slot) {
     </div>
   `, { subtitle: `Emplacement : ${slot}` });
 
-  _equipCompatibles = compatibles;
   _equipSelectedMeta = {
     format: equipped.format || '',
     toucher: equipped.toucher || '',

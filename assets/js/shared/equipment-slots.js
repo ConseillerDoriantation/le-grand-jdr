@@ -46,7 +46,6 @@ let _esc = value => String(value ?? '')
   .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 let openModal = null;
 let closeModalDirect = null;
-let confirmModal = null;
 let showNotif = null;
 let setModalCloseGuard = null;
 let clearModalCloseGuard = null;
@@ -442,7 +441,6 @@ async function _ensureAdminUi() {
     _esc = html._esc;
     openModal = modal.openModal;
     closeModalDirect = modal.closeModalDirect;
-    confirmModal = modal.confirmModal;
     setModalCloseGuard = modal.setModalCloseGuard;
     clearModalCloseGuard = modal.clearModalCloseGuard;
     showNotif = notifications.showNotif;

@@ -38,9 +38,6 @@ let _manageDelegateOpen = false;
 let _purgeArmedUntil = 0;
 let _purgeTimer = null;
 let _lastAnimatedPopover = null;
-// Regroupement des compétences par caractéristique (scan plus rapide pour le joueur).
-const _SK_STAT_ORDER = ['FOR', 'DEX', 'CON', 'INT', 'SAG', 'CHA', ''];
-const _SK_STAT_LABEL = { FOR:'Force', DEX:'Dextérité', CON:'Constitution', INT:'Intelligence', SAG:'Sagesse', CHA:'Charisme', '':'Autres' };
 
 const _INS_ICONS = {
   stats: '<path d="M5 20V11M12 20V5M19 20v-6"/>',
@@ -298,7 +295,6 @@ export function _renderInspectorImpl(t) {
   const rat = hpKnown && hpm > 0 ? Math.max(0, hp / hpm) : (hpKnown ? 1 : 0);
   const hpCol = hpKnown ? hpColor(rat) : '#64748b';
   const icon={player:'🧑',enemy:'👹',npc:'👤'}[t.type]??'🎭';
-  const lbl={player:'Joueur',enemy:'Ennemi',npc:'PNJ'}[t.type]??t.type;
   const img=ld.displayImage;
   const buildSwitcherHtml = _buildTokenBuildSwitcher(t);
 
@@ -385,7 +381,6 @@ export function _renderInspectorImpl(t) {
       const baseMvt = ld.displayMovement ?? 6;   // inclut déjà le buff move_bonus manuel
       const maxMvt  = baseMvt + (t.bonusMvt||0);
       const rem     = _inCombat ? Math.max(0, maxMvt - (t.movedCells||0)) : null;
-      const mvVal   = _inCombat ? `${rem}<i class="vtt-stat-den">/${maxMvt}</i>` : `${baseMvt}`;
       const mvCol   = _inCombat ? (rem===0?'#f87171':rem<=2?'#f59e0b':'#4ade80') : 'var(--text)';
       const origin  = _getCombatMoveOrigin(t);
       const canUndo = _inCombat && _canEditToken && origin

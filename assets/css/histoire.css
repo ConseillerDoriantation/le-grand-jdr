@@ -161,10 +161,7 @@
 .hist-toolbar {
   display: flex;
   align-items: center;
-  gap: .3rem;
-  padding: .45rem 1.2rem;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
   flex-shrink: 0;
   flex-wrap: wrap;
   overflow-x: auto;
@@ -174,14 +171,10 @@
 .hist-toolbar-group {
   display: flex;
   align-items: center;
-  gap: 2px;
 }
 
 .hist-toolbar-sep {
   width: 1px;
-  height: 20px;
-  background: var(--border-strong);
-  margin: 0 .3rem;
   flex-shrink: 0;
 }
 
@@ -235,8 +228,6 @@
 .hist-toolbar-tags {
   display: flex;
   align-items: center;
-  gap: .35rem;
-  margin-left: auto;
   flex-wrap: wrap;
 }
 
@@ -363,7 +354,6 @@
 .hist-editor-wrap {
   flex: 1;
   overflow-y: auto;
-  padding: 2.5rem 3rem;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -376,15 +366,10 @@
 }
 
 .hist-editor {
-  max-width: 780px;
   width: 100%;
   margin: 0 auto;
   min-height: 100%;
   outline: none;
-  font-size: 1rem;
-  line-height: 1.8;
-  color: var(--text);
-  caret-color: var(--gold);
 }
 
 /* Placeholder */
@@ -397,23 +382,9 @@
 
 /* Typographie de l'éditeur */
 .hist-editor h2 {
-  font-family: 'Cinzel', serif;
-  font-size: 1.4rem;
   font-weight: 700;
-  color: var(--gold);
-  margin: 1.8rem 0 .6rem;
-  letter-spacing: .06em;
   border-bottom: 1px solid rgba(232,184,75,.2);
   padding-bottom: .3rem;
-}
-
-.hist-editor h3 {
-  font-family: 'Cinzel', serif;
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--text);
-  margin: 1.4rem 0 .4rem;
-  letter-spacing: .04em;
 }
 
 .hist-editor p,
@@ -422,13 +393,7 @@
 }
 
 .hist-editor blockquote {
-  border-left: 3px solid var(--gold);
-  margin: 1rem 0;
-  padding: .5rem 1.2rem;
-  color: var(--text-muted);
   font-style: italic;
-  background: rgba(232,184,75,.05);
-  border-radius: 0 8px 8px 0;
 }
 
 .hist-editor ul {
@@ -439,9 +404,7 @@
 .hist-editor ul li { margin-bottom: .3rem; }
 
 .hist-editor hr {
-  border: none;
   border-top: 1px solid var(--border-strong);
-  margin: 1.8rem 0;
 }
 
 .hist-editor strong { color: var(--text); }
@@ -465,12 +428,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: .35rem 1.2rem;
   border-top: 1px solid var(--border);
-  background: var(--bg-panel);
   flex-shrink: 0;
-  font-size: .72rem;
-  color: var(--text-dim);
 }
 
 .hist-tip {
@@ -485,10 +444,7 @@
   width: 280px;
   max-height: 340px;
   overflow-y: auto;
-  background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  box-shadow: 0 8px 32px rgba(0,0,0,.45);
   pointer-events: auto;
 }
 
@@ -2156,7 +2112,6 @@ body .modal:has(.dsa-shell) > #modal-body { height: 100%; min-height: 0; padding
   max-width: 160px;
 }
 .mv-group-member-name {
-  font-size: 0.72rem; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 

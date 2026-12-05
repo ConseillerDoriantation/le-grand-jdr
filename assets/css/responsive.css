@@ -517,7 +517,6 @@
 
 /* Wrappers de pages qui héritent désormais du cap global --page-max */
 .world-shell { max-width: var(--page-max, 1100px); }
-.npc-page   { max-width: var(--page-max, 1200px); }
 
 @media (min-width: 1600px) {
   :root { --content-max: 1800px; --page-max: 1500px; }
@@ -528,8 +527,7 @@
 @media (min-width: 2200px) {
   :root { --content-max: 2300px; --page-max: 2100px; }
   .pp-page,
-.world-shell,
-.npc-page {
+.world-shell {
     padding-left:  clamp(2rem, 4vw, 5rem);
     padding-right: clamp(2rem, 4vw, 5rem);
   }
@@ -540,8 +538,7 @@
 @media (min-width: 3000px) {
   :root { --content-max: 3000px; --page-max: 2800px; }
   .pp-page,
-.world-shell,
-.npc-page {
+.world-shell {
     padding-left:  clamp(3rem, 5vw, 7rem);
     padding-right: clamp(3rem, 5vw, 7rem);
   }

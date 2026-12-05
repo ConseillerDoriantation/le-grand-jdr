@@ -8,7 +8,7 @@
 --font-display:'Cinzel',serif;--font-body:'Inter',system-ui,sans-serif;--font-edito:'Cormorant Garamond',serif;--ease:cubic-bezier(.22,1,.36,1);
 --r-sm:10px;--r-md:14px;--r-lg:20px;--top-h:60px;--ink:#3a2e1d}
 *{box-sizing:border-box;margin:0;padding:0}
-:scope{background:var(--surface-page);color:var(--text);font-family:var(--font-body);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;min-height:100vh}
+:scope{color:var(--text);font-family:var(--font-body);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
 :scope::before{content:'';position:fixed;inset:0;background:radial-gradient(ellipse 60% 45% at 75% -10%,rgba(157,111,255,.07),transparent 70%),radial-gradient(ellipse 55% 40% at 10% -5%,var(--gold-glow),transparent 70%);pointer-events:none;z-index:0}
 button,input,select,textarea{font:inherit;color:inherit}
 button{background:none;border:0;cursor:pointer}
