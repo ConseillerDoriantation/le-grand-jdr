@@ -66,30 +66,24 @@ Lectures Firestore   avant █████████████████�
 ### Vue d'ensemble
 
 ```mermaid
-flowchart LR
-  A(["Audit<br/>déc. 2026"]) --> Q["Quota Firestore<br/>29 %"]
-  A --> S["Sécurité<br/>71 %"]
-  A --> P["Performance<br/>50 %"]
-  A --> C["Qualité<br/>50 %"]
-
-  Q --> Q1["✅ Profil des coûts"]:::done
-  Q --> Q2["✅ Mesure par séance<br/>PR 642"]:::done
-  Q --> Q3["👤 Mesurer une vraie séance"]:::user
-  Q3 --> Q4["🛠 Choisir le levier"]:::todo
-
-  S --> S1["✅ E-mail étape 1<br/>PR 642"]:::done
-  S --> S2["✅ Bestiaire protégé<br/>règles déployées"]:::done
-  S --> S3["✅ Échappement HTML<br/>PR 646"]:::done
-  S --> S4["⏳ E-mail étape 2"]:::wait
-
-  P --> P1["✅ Démarrage −33 % JS<br/>PR 641"]:::done
-  P --> P2["✅ Images −77 %<br/>PR 641"]:::done
-  P --> P3["✅ Fiche −27 %<br/>PR 649"]:::done
-  P --> P4["🛠 CSS des pages<br/>hors démarrage"]:::todo
-
-  C --> C1["✅ Code et CSS morts<br/>PR 641 · PR 646"]:::done
-  C --> C2["✅ 7 bugs d'affichage corrigés"]:::done
-  C --> C3["🛠 Au fil de l'eau"]:::todo
+flowchart TB
+  subgraph Q["Quota Firestore · 29 %"]
+    direction LR
+    Q1["✅ Profil des coûts"]:::done ~~~ Q2["✅ Mesure par séance<br/>PR 642"]:::done ~~~ Q3["👤 Mesurer une<br/>vraie séance"]:::user ~~~ Q4["🛠 Choisir le levier"]:::todo
+  end
+  subgraph S["Sécurité · 71 %"]
+    direction LR
+    S1["✅ E-mail étape 1<br/>PR 642"]:::done ~~~ S2["✅ Bestiaire protégé<br/>règles déployées"]:::done ~~~ S3["✅ Échappement HTML<br/>PR 646"]:::done ~~~ S4["⏳ E-mail étape 2"]:::wait
+  end
+  subgraph P["Performance · 50 %"]
+    direction LR
+    P1["✅ Démarrage −33 % JS<br/>PR 641"]:::done ~~~ P2["✅ Images −77 %<br/>PR 641"]:::done ~~~ P3["✅ Fiche −27 %<br/>PR 649"]:::done ~~~ P4["🛠 CSS des pages<br/>hors démarrage"]:::todo
+  end
+  subgraph C["Qualité du code · 50 %"]
+    direction LR
+    C1["✅ Code et CSS morts<br/>PR 641 · PR 646"]:::done ~~~ C2["✅ 7 bugs d'affichage<br/>corrigés"]:::done ~~~ C3["✅ Passe lint<br/>PR 646"]:::done ~~~ C4["🛠 Au fil de l'eau"]:::todo
+  end
+  Q ~~~ S ~~~ P ~~~ C
 
   classDef done fill:#1f6f43,stroke:#1f6f43,color:#fff
   classDef user fill:#1d4f91,stroke:#1d4f91,color:#fff
