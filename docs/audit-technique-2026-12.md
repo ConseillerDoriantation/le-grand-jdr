@@ -11,7 +11,7 @@
 
 Légende : ✅ fait · 👤 à faire par toi, sans code · 🛠 chantier de code · ⏳ en attente d'une condition
 
-Dernière mise à jour : 5 décembre 2026, après la PR #646.
+Dernière mise à jour : 5 décembre 2026, après le déploiement des règles Firestore.
 
 ---
 
@@ -22,13 +22,13 @@ Dernière mise à jour : 5 décembre 2026, après la PR #646.
 | # | Thème | Risque si on ne fait rien | État | Prochaine action |
 |---|---|---|---|---|
 | 1 | **Quota Firestore** | **Élevé** : au-delà de 50 000 lectures par jour, Firestore bloque et la séance s'arrête | Outil de mesure en place, coût réel jamais mesuré | 👤 Mesurer la prochaine séance |
-| 2 | **Sécurité** | Moyen : faille réelle mais étroite | Correctifs écrits, **pas encore actifs** tant que les règles ne sont pas déployées | 👤 Déployer les règles |
+| 2 | **Sécurité** | Moyen : faille réelle mais étroite | Carnet de bestiaire protégé (règles déployées) ; e-mail : étape 1 faite, étape 2 en attente | ⏳ Étape 2 e-mail |
 | 3 | **Performance** | Faible : confort sur appareil lent | Gros gains faciles livrés | 🛠 Vignettes d'images |
 | 4 | **Qualité du code** | Faible : ralentit les futures modifications | Code et CSS morts purgés, lint passé | 🛠 Au fil de l'eau |
 
 ### Prochaines actions, dans l'ordre
 
-1. 👤 **Déployer les règles Firestore** (10 min) → section 3.
+1. ✅ ~~**Déployer les règles Firestore**~~ : fait le 5 décembre 2026 → section 3.
 2. 👤 **Faire la recette manuelle** en ligne, surtout le VTT et le chat → section 6.
 3. 👤 **Mesurer la prochaine séance** avec `firebaseUsage.history(-1)` → section 2.
 4. 🛠 **Choisir le chantier quota** d'après la mesure. Candidat probable : le catalogue boutique → section 2.
@@ -103,15 +103,17 @@ Points solides, rien à faire : CSP stricte (une injection HTML ne peut pas exé
   - carnet de bestiaire : chacun n'écrit que **son** carnet, le MJ tous ;
   - e-mail, étape 2 : la condition `email_verified` est déjà écrite **en commentaire**, prête à activer.
 - **Échappement HTML** ajouté sur les noms, emojis et descriptions d'aventures et d'invitations (PR #646).
+- **Règles déployées** en production le 5 décembre 2026 (version de `main` après la PR #647) : la règle du carnet de bestiaire est active. La condition e-mail reste en commentaire, donc personne n'a perdu l'accès.
 
 ### À faire
 
-**👤 Déployer les règles** (si ce n'est pas déjà fait)
-1. Ouvrir `docs/firestore-rules.md` sur `main`, tout copier.
+**Comment déployer les règles** (à refaire après chaque modification de `docs/firestore-rules.md`)
+1. Ouvrir `docs/firestore-rules.md` **sur `main`** (pas une copie locale en cours de modification), tout copier.
 2. Console Firebase → Firestore → Règles → coller → **Publier**.
-3. Effet : la règle du carnet de bestiaire s'applique. La condition e-mail reste en commentaire, donc **personne ne perd l'accès**.
 
 Attention : si une autre branche modifie aussi les règles, déployer depuis `main` une fois tout mergé, pour ne pas écraser une autre fonctionnalité.
+
+**👤 Prochain déploiement** : quand le suivi d'activité (onglet Statistiques › Activité, règle `activity/{uid}`) sera mergé. Sans ce redéploiement, l'onglet ne pourra ni écrire ni lire ses données.
 
 **⏳ E-mail, étape 2** (les commentaires « ÉTAPE 2 e-mail » de `firestore-rules.md` renvoient ici, ex-section B3) — quand le bandeau « Confirme ton adresse » a disparu chez tous les joueurs inscrits par e-mail :
 1. Dans `docs/firestore-rules.md`, décommenter les 3 lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail ».
@@ -221,6 +223,7 @@ Ce que la comparaison automatique n'a **pas** couvert. À faire en ligne, de pr�
 - [ ] **Modales** : fiches PNJ, lightbox des Hauts-faits, éditeurs, modale mission.
 - [ ] **PNJ et diaporama** : les boutons corrigés ont une police cohérente avec le reste.
 - [ ] **Fiche personnage** : détail de l'arme « mains nues ».
+- [ ] **Carnet de bestiaire** (règle déployée) : un joueur coche son carnet sans erreur ; le MJ modifie le carnet d'un joueur en vue « en tant que ».
 - [ ] **Actions d'écriture** : sauvegarder, envoyer, supprimer.
 - [ ] **Statistiques** : chaque onglet, et l'ouverture depuis un lien du tableau de bord.
 - [ ] **Console MJ** : validation de sorts, réparations, rattachement et fusion de joueurs.
