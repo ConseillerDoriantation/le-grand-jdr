@@ -18,8 +18,13 @@ import { openModal, pushModal, closeModalDirect, confirmModal } from '../shared/
 import { showNotif } from '../shared/notifications.js';
 import { _esc, _norm, _searchIncludes } from '../shared/html.js';
 import {
-  calcOr, getItemStatBonus, getItemBaseStatBonus, getItemUpgradeStatBonus,
-  ITEM_STAT_META, ITEM_STAT_BY_FULL, computeEquipStatsBonus, getDefaultCharForUser,
+  calcOr,
+  getItemBaseStatBonus,
+  getItemUpgradeStatBonus,
+  ITEM_STAT_META,
+  ITEM_STAT_BY_FULL,
+  computeEquipStatsBonus,
+  getDefaultCharForUser,
 } from '../shared/char-stats.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../shared/inventory-history.js';
 import {
@@ -41,7 +46,7 @@ import { loadCollection } from '../data/firestore.js';
 import { waitForBastionScope } from '../shared/bastion-signal.js';
 import { getInventoryItemImage, shopItemToInvEntry } from '../shared/inventory-utils.js';
 import { isArmorItem, isJewelItem } from '../shared/item-facts.js';
-import { isTraitRecyclable, recyclableTraits, nonRecyclableTraitNames } from '../shared/trait-recycling.js';
+import { isTraitRecyclable, recyclableTraits } from '../shared/trait-recycling.js';
 import {
   getItemTraitsSlotCount as getItemTraitsSlotCountPure, traitCapAt, statCapAt, unlockRarity, firstGainRarity,
   statPointUse, possibleActions, isMaxed, dismantlePreview,
@@ -191,19 +196,6 @@ function _getActiveArtisanChar() {
 // ══════════════════════════════════════════════
 // MODALE PRINCIPALE
 // ══════════════════════════════════════════════
-
-export async function openArtisanModal() {
-  await _artisanLoadSettings();
-  STORE.inlineRootId = null;
-  STORE.activeCharId = null; // reset à chaque ouverture
-  STORE.activeItemIndex = null;
-  STORE.mjFreeMode = false;          // sécurité : MJ doit ré-activer le mode gratuit à chaque session
-  STORE.itemSearch = '';
-  STORE.itemCategory = 'all';
-  STORE.hideEmpty = false;
-  STORE.operation = null;
-  _renderArtisanModal();
-}
 
 export async function mountArtisanPage(rootId = 'sh-artisan-page', { reset = false } = {}) {
   await _artisanLoadSettings();

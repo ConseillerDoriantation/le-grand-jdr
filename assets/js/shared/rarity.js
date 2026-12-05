@@ -1,9 +1,7 @@
 import { registerActions } from '../core/actions.js';
 import { STATE } from '../core/state.js';
 import { batchSaveInCol, getDocData, loadCollection, saveDoc } from '../data/firestore.js';
-import { openCatalogAdmin } from './catalog-admin.js';
 import { catalogReplacementFor } from './catalog-admin-utils.js';
-import { _esc } from './html.js';
 import { notifySaveError } from './notifications.js';
 
 const RARITY_DOC_ID = 'rarities';
@@ -109,15 +107,6 @@ export function _rareteLabel(val) {
 
 export function _rareteColor(r) {
     return rareteColors[r] || 'var(--text-dim)';
-}
-
-export function _rareteStars(val) {
-    const n = parseInt(val) || 0;
-    if (n <= 0) return '';
-    const color = rareteColors[RARETE_NAMES[n]] || 'var(--text-dim)';
-    const max = Math.max(5, ..._rarities.map(r => r.value));
-    const stars = '★'.repeat(n) + '☆'.repeat(Math.max(0, max - n));
-    return `<span class="sh-rarete-stars" style="color:${color}" title="${RARETE_NAMES[n]}">${stars}</span>`;
 }
 
 // Retourne un chip coloré "★★★" avec la classe CSS fournie par l'appelant
@@ -262,6 +251,8 @@ async function _saveRarityCatalog(draft, { reassign = [] } = {}) {
 
 export async function openRaritiesAdmin() {
     if (!STATE.isAdmin) return;
+    // Import à la demande : catalog-admin tire Sortable (~120 Ko) — inutile au boot.
+    const { openCatalogAdmin } = await import('./catalog-admin.js');
     return openCatalogAdmin({
         kind: 'rarity', icon: '★', accent: '#c084fc',
         title: 'Raretés d’objets',

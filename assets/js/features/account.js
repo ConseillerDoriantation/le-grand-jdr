@@ -14,9 +14,14 @@ import {
 } from 'firebase/auth';   // résolu par l'import map de index.html
 
 import {
-  loadCollection, deleteFromCol, updateInCol,
-  getDocDataSilent, saveDoc, loadCharsForAdventure,
-  loadAdventureCollection, updateInAdventureCol, deleteFromAdventureCol,
+  deleteFromCol,
+  updateInCol,
+  getDocDataSilent,
+  saveDoc,
+  loadCharsForAdventure,
+  loadAdventureCollection,
+  updateInAdventureCol,
+  deleteFromAdventureCol,
 } from '../data/firestore.js';
 
 import { openModal, closeModal, promptModal } from '../shared/modal.js';
@@ -29,14 +34,12 @@ import { persistAccountAvatar } from '../shared/account-avatar.js';
 import { STATE, setAdventure, setProfile }     from '../core/state.js';
 import PAGES                     from './pages.js';
 import { registerActions }        from '../core/actions.js';
-import { _esc, _norm }           from '../shared/html.js';
+import { _esc } from '../shared/html.js';
 import { emptyStateHtml }        from '../shared/list-renderer.js';
-import { calcOr }                from '../shared/char-stats.js';
 import { hasPremiumAccess, planLabel, PREMIUM_LIMITS } from '../shared/premium.js';
 import { deleteAdventure, removeSelfFromAdventure } from '../core/adventure.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 
-import { getCharacterById } from '../shared/character-state.js';
 // ══════════════════════════════════════════════════════════════════════════════
 // HELPERS
 // ══════════════════════════════════════════════════════════════════════════════
@@ -47,43 +50,6 @@ async function _reauth(password) {
   if (!user) throw new Error('Non connecté.');
   const cred = EmailAuthProvider.credential(user.email, password);
   await reauthenticateWithCredential(user, cred);
-}
-
-/**
- * Vend tous les items boutique d'un inventaire :
- * - Réincrémente le stock dans la collection 'shop'
- * - Retourne le total d'or récupéré
- */
-async function _liquidateInventory(inventaire = []) {
-  try {
-    const shopItems = inventaire.filter(i => i.source === 'boutique' && i.itemId);
-    if (!shopItems.length) return 0;
-
-    // Charger les items boutique une seule fois
-    const shopDocs = await loadCollection('shop');
-    const shopMap  = {};
-    shopDocs.forEach(d => { shopMap[d.id] = d; });
-
-    let totalOr = 0;
-    const restockByItem = new Map();
-
-    shopItems.forEach((item) => {
-      const pv = parseFloat(item.prixVente) || Math.round((parseFloat(item.prixAchat)||0) * 0.6);
-      totalOr += pv;
-
-      const shopDoc = shopMap[item.itemId];
-      if (!shopDoc) return;
-      const cur = shopDoc.dispo !== undefined && shopDoc.dispo !== '' ? parseInt(shopDoc.dispo) : null;
-      if (cur !== null && cur >= 0) restockByItem.set(item.itemId, (restockByItem.get(item.itemId) || 0) + 1);
-    });
-
-    await Promise.all([...restockByItem.entries()].map(([itemId, count]) => {
-      const cur = parseInt(shopMap[itemId]?.dispo);
-      return updateInCol('shop', itemId, { dispo: cur + count });
-    }));
-
-    return totalOr;
-  } catch (e) { notifySaveError(e); }
 }
 
 async function _liquidateAdventureInventory(adventureId, inventaire = [], shopDocs = null) {
@@ -835,33 +801,6 @@ async function confirmDeleteAccount() {
 // SUPPRESSION D'UN PERSONNAGE (appelé depuis characters.js)
 // Vend les items boutique avant suppression
 // ══════════════════════════════════════════════════════════════════════════════
-async function deleteCharWithRefund(charId) {
-  try {
-    const c = getCharacterById(charId);
-    if (!c) return false;
-
-    const inv       = c.inventaire || [];
-    const boutique  = inv.filter(i => i.source === 'boutique' && i.itemId);
-    const nbItems   = boutique.length;
-
-    const confirmMsg = nbItems > 0
-      ? `Supprimer "${c.nom||'ce personnage'}" ?\n\n${nbItems} objet${nbItems>1?'s':''} de boutique ${nbItems>1?'seront remis':'sera remis'} en stock.`
-      : `Supprimer "${c.nom||'ce personnage'}" ?`;
-
-    if (!await confirmModal(confirmMsg)) return false;
-
-    // Vendre/restituer les items boutique
-    if (nbItems > 0) {
-      const totalOr = await _liquidateInventory(inv);
-      console.debug(`[account] deleteChar "${c.nom}" : ${nbItems} items, ${totalOr} or restitués`);
-    }
-
-    await deleteFromCol('characters', charId);
-    STATE.characters = (STATE.characters||[]).filter(x => x.id !== charId);
-    showNotif(`Personnage "${c.nom||'?'}" supprimé.${nbItems>0?` (${nbItems} objet${nbItems>1?'s':''} remis en stock)`:''}`, 'success');
-    return true;
-  } catch (e) { notifySaveError(e); }
-}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // OVERRIDE PAGES + EXPORTS

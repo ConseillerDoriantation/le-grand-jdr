@@ -98,10 +98,6 @@ export function setActiveStatsSession(session = null) {
   _activeSession = key ? { key, date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : statsDateKey() } : null;
 }
 
-export function getActiveStatsSession() {
-  return _activeSession ? { ..._activeSession } : null;
-}
-
 function _statsBucket() {
   if (_activeSession) return { field: 'bySession', key: _activeSession.key, date: _activeSession.date };
   const date = statsDateKey();

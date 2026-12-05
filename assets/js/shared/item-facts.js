@@ -6,10 +6,7 @@
 // chiffrés (paliers d'amélioration compris) et écarts « Si tu l'équipes ».
 // Module FEUILLE et pur (ni DOM ni Firebase) : chaque vue garde son markup.
 // ══════════════════════════════════════════════════════════════════════════════
-import {
-  ITEM_STAT_META, statShort, getItemStatBonus,
-  computeEquipDerivedBonus, computeEquipAllSkillBonuses,
-} from './char-stats.js';
+import { statShort, getItemStatBonus, computeEquipDerivedBonus, computeEquipAllSkillBonuses, ITEM_STAT_META } from './char-stats.js';
 import { getArmorTypeMeta, getWeaponDamageStatKeys } from './equipment-utils.js';
 import {
   equipmentSlotAcceptsItem, getEquipmentSlots, getPrimaryWeaponSlotId,

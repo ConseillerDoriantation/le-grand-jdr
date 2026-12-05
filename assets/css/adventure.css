@@ -217,113 +217,12 @@
 }
 
 /* ── Emoji picker ─────────────────────────────── */
-.adv-emoji-btn.selected {
-  border-color: var(--gold) !important;
-  box-shadow: 0 0 0 2px var(--gold-glow);
-}
 
 /* ── Page de gestion ──────────────────────────── */
-.adv-manage-list {
-  display: flex;
-  flex-direction: column;
-  gap: .65rem;
-  margin-top: .5rem;
-}
 
-.adv-manage-card {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: .9rem 1.1rem;
-  transition: border-color .15s;
-}
-.adv-manage-card--active {
-  border-color: var(--gold);
-  box-shadow: 0 0 0 2px var(--gold-glow);
-}
-.adv-manage-card-hdr {
-  display: flex;
-  align-items: center;
-  gap: .75rem;
-}
-.adv-manage-emoji { font-size: 1.6rem; flex-shrink: 0; }
-.adv-manage-info  { flex: 1; min-width: 0; }
-.adv-manage-nom   { font-size: .95rem; font-weight: 600; color: var(--text); }
-.adv-manage-meta  { font-size: .75rem; color: var(--text-dim); margin-top: .15rem; }
-.adv-manage-desc  { font-size: .8rem; color: var(--text-dim); margin-top: .5rem; line-height: 1.5; }
 .adv-manage-actions { display: flex; gap: .35rem; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
 
-.adv-leave-btn { color: #ff8080; border-color: rgba(255,107,107,.35); }
-.adv-leave-btn:hover { background: rgba(255,107,107,.10); border-color: #ff6b6b; }
-
 /* ── Toggles de fonctionnalités (modale Gérer) ── */
-.adv-feat-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: .4rem;
-}
-.adv-feat-toggle {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  padding: .45rem .6rem;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: .85rem;
-  text-align: left;
-  transition: border-color .15s, background .15s, color .15s;
-}
-.adv-feat-toggle .adv-feat-ico { font-size: 1rem; line-height: 1; }
-.adv-feat-toggle .adv-feat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.adv-feat-switch {
-  flex-shrink: 0;
-  width: 30px; height: 17px;
-  border-radius: 999px;
-  background: var(--border-strong, rgba(255,255,255,.15));
-  position: relative;
-  transition: background .15s;
-}
-.adv-feat-switch::after {
-  content: '';
-  position: absolute;
-  top: 2px; left: 2px;
-  width: 13px; height: 13px;
-  border-radius: 50%;
-  background: var(--text-dim);
-  transition: transform .15s, background .15s;
-}
-.adv-feat-toggle.is-on {
-  border-color: rgba(232,184,75,.45);
-  background: rgba(232,184,75,.06);
-  color: var(--text);
-}
-.adv-feat-toggle.is-on .adv-feat-switch { background: var(--gold); }
-.adv-feat-toggle.is-on .adv-feat-switch::after { transform: translateX(13px); background: #1a1205; }
-.adv-feat-toggle.is-premium-locked {
-  cursor: not-allowed;
-  opacity: .72;
-}
-.adv-feat-toggle.is-premium-locked .adv-feat-switch {
-  background: rgba(255,255,255,.08);
-}
-.adv-feat-toggle.is-premium-locked .adv-feat-switch::after {
-  background: rgba(255,255,255,.35);
-}
-.adv-feat-plan {
-  flex-shrink: 0;
-  padding: .12rem .38rem;
-  border: 1px solid rgba(232,184,75,.30);
-  border-radius: 999px;
-  background: rgba(232,184,75,.10);
-  color: var(--gold);
-  font-size: .56rem;
-  font-weight: 900;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
 
 .adv-primary-action.is-premium-locked,
 .adv-secondary-action.is-premium-locked,
@@ -341,25 +240,8 @@
   transform: none;
 }
 
-.adv-badge-active {
-  font-size: .72rem;
-  color: var(--gold);
-  font-weight: 600;
-  padding: .22rem .6rem;
-  border: 1px solid var(--gold);
-  border-radius: 8px;
-}
-
 /* ── Membres ──────────────────────────────────── */
-.adv-member-row {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  padding: .35rem 0;
-  border-bottom: 1px solid var(--border);
-}
-.adv-member-row:last-child { border-bottom: none; }
-.adv-member-pseudo { flex: 1; font-size: .85rem; color: var(--text); }
+
 .adv-member-actions { display: flex; gap: .25rem; }
 
 /* ── Switcher d'aventure ──────────────────────── */
@@ -375,32 +257,6 @@
 .adv-switch-row--active { background: var(--bg-elevated); opacity: .65; }
 
 /* ── Migration ────────────────────────────────── */
-.adv-migration-section {
-  margin-top: 2rem;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 1.1rem 1.2rem;
-  background: var(--bg-elevated);
-}
-.adv-migration-hdr { margin-bottom: .5rem; }
-.adv-migration-title { font-weight: 600; color: var(--text); font-size: .92rem; }
-.adv-migration-text {
-  font-size: .82rem;
-  color: var(--text-muted);
-  line-height: 1.55;
-  margin-bottom: .75rem;
-}
-.adv-migration-log {
-  font-size: .75rem;
-  color: var(--text-dim);
-  background: var(--bg-deep);
-  border-radius: 8px;
-  padding: .6rem .8rem;
-  max-height: 160px;
-  overflow-y: auto;
-  margin-bottom: .6rem;
-  line-height: 1.6;
-}
 
 /* ── Thème jour ───────────────────────────────── */
 [data-theme="light"] #adventure-screen { background: var(--bg-dark); }

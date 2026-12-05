@@ -3,11 +3,10 @@ import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
 import { openModal, closeModal } from '../../shared/modal.js';
 import { showNotif } from '../../shared/notifications.js';
-import { computeEquipStatsBonus, getItemStatBonus, getItemEffectText } from '../../shared/char-stats.js';
+import { computeEquipStatsBonus, getItemStatBonus } from '../../shared/char-stats.js';
 import { saveBuildPatch } from '../../shared/character-builds.js';
 import { _esc } from '../../shared/html.js';
 import {
-  _getTraits,
   buildInventoryEquipPatch,
   inferAttackStatFromItem,
 } from '../../shared/equipment-utils.js';
@@ -204,62 +203,6 @@ export function editEquipSlot(slot) {
 // ══════════════════════════════════════════════
 // PRÉ-REMPLIR DEPUIS INVENTAIRE
 // ══════════════════════════════════════════════
-export function previewEquipFromInv(val, slot) {
-  if (!val || !val.startsWith('inv:')) return;
-  const idx  = parseInt(val.split(':')[1], 10);
-  const compat = (_equipCompatibles || []).find(entry => entry?.invIndex === idx) || (_equipCompatibles || [])[idx];
-  const item = compat?.item || compat;
-  if (!item) return;
-
-  const isWeapon = getEquipmentSlot(slot)?.kind === 'weapon';
-  if (isWeapon) {
-    const inferredStat = item.statAttaque || item.toucherStat ||
-      (item.format?.includes('Mag.')  ? 'intelligence' :
-       item.format?.includes('Dist.') ? 'dexterite'    : 'force');
-
-    if (_equipSelectedMeta) {
-      _equipSelectedMeta.nom           = item.nom           || '';
-      _equipSelectedMeta.degats        = item.degats        || '';
-      _equipSelectedMeta.statAttaque   = inferredStat;
-      _equipSelectedMeta.toucherStat   = item.toucherStat   || inferredStat;
-      _equipSelectedMeta.degatsStat    = item.degatsStat    || inferredStat;
-      _equipSelectedMeta.degatsStats   = Array.isArray(item.degatsStats) && item.degatsStats.length
-        ? [...item.degatsStats]
-        : (item.degatsStat ? [item.degatsStat] : [inferredStat]);
-      _equipSelectedMeta.typeArme      = item.typeArme      || item.sousType || '';
-      _equipSelectedMeta.portee        = item.portee        || '';
-      _equipSelectedMeta.particularite = item.particularite || getItemEffectText(item) || '';
-      _equipSelectedMeta.format        = item.format        || '';
-      _equipSelectedMeta.toucher       = item.toucher       || '';
-      _equipSelectedMeta.stats         = item.stats         || '';
-      _equipSelectedMeta.traits        = Array.isArray(item.traits) ? [...item.traits] : (item.trait ? [item.trait] : []);
-      _equipSelectedMeta.sousType      = item.sousType      || '';
-      _equipSelectedMeta.mains         = item.mains         || '';
-      _equipSelectedMeta.nature        = item.nature        || '';
-      _equipSelectedMeta.sourceInvIndex = Number.isInteger(compat?.invIndex) ? compat.invIndex : -1;
-    }
-  }
-  // Armures & bijoux : pas de pré-remplissage manuel — l'équipement passe directement
-  // par equipSlotFromInv qui dérive l'objet équipé depuis l'inventaire.
-
-  const preview = document.getElementById('eq-inv-preview');
-  if (preview) {
-    const tags = [
-      item.format && `<span class="badge badge-gold" style="font-size:.65rem">${item.format}</span>`,
-      item.slotArmure && `<span class="badge badge-gold" style="font-size:.65rem">${item.slotArmure}</span>`,
-      item.typeArmure && `<span class="badge badge-gold" style="font-size:.65rem">${item.typeArmure}</span>`,
-      item.degats && `<span style="font-size:.75rem;color:#ff6b6b">⚔️ ${item.degats}</span>`,
-      item.toucher && `<span style="font-size:.75rem;color:#e8b84b">🎯 ${item.toucher}</span>`,
-      (item.ca || item.caBonus) && `<span style="font-size:.75rem;color:#4f8cff">🛡️ CA +${(parseInt(item.ca)||0) + (parseInt(item.caBonus)||0)}</span>`,
-    ].filter(Boolean).join(' ');
-    preview.innerHTML = `<div class="cs-equip-inv-item" style="margin-top:.5rem;padding:.5rem .75rem;background:var(--bg-elevated);border-radius:8px;border:1px solid var(--border)">
-      <strong style="font-size:.85rem">${item.nom}</strong>
-      ${tags?`<div style="display:flex;gap:.3rem;flex-wrap:wrap;margin-top:.25rem">${tags}</div>`:''}
-      ${item.stats?`<div style="font-size:.72rem;color:#4f8cff;margin-top:.2rem">${item.stats}</div>`:''}
-      ${_getTraits(item).map(t=>`<div style="font-size:.72rem;color:#b47fff;font-style:italic;margin-top:.1rem">${t}</div>`).join('')}
-    </div>`;
-  }
-}
 
 // ══════════════════════════════════════════════
 // SAUVEGARDER UN SLOT

@@ -25,7 +25,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { calcOr } from './char-stats.js';
 import { resolveEquippedInventoryIndices } from './equipment-utils.js';
-import { inventoryHistoryPayload, makeInventoryHistoryEntry } from './inventory-history.js';
+import { makeInventoryHistoryEntry, inventoryHistoryPayload } from './inventory-history.js';
 import { isQuestItem, itemGroupKey, itemRarity } from './item-facts.js';
 
 export const MARKET_PRICE_MAX = 1_000_000;

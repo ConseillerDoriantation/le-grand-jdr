@@ -139,5 +139,4 @@
 }
 
 /* Bouton historique d'ouverture depuis certains panneaux de groupe. */
-.dv2-party-fullopen{width:26px;height:26px;flex-shrink:0;margin-right:4px;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-dim);cursor:pointer;font-size:.85rem;font-weight:700;transition:background .15s,color .15s,border-color .15s}
-.dv2-party-fullopen:hover{border-color:rgba(79,140,255,.32);background:rgba(79,140,255,.1);color:var(--gold-2,#7eb0ff)}
+

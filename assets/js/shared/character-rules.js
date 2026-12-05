@@ -403,28 +403,6 @@ function _formulaSample(meta) {
   return meta.key === 'modifier' ? SAMPLE_CONTEXTS.modifier : SAMPLE_CONTEXTS[meta.key];
 }
 
-function _formulaResult(meta, formula = _getDraft(_formulaPath(meta))) {
-  try {
-    const value = _parseFormula(formula, _formulaSample(meta));
-    return { valid: true, value };
-  } catch (error) {
-    return { valid: false, error: error.message };
-  }
-}
-
-function _formulaFeedbackHtml(meta, result) {
-  return result.valid
-    ? `<span>✓ Formule valide</span><b>Aperçu : ${result.value}</b><small>avec ${Object.entries(_formulaSample(meta)).map(([key, value]) => `${key}=${value}`).join(' · ')}</small>`
-    : `<span>⚠ Formule incomplète</span><b>${_esc(result.error)}</b><small>La sauvegarde reste bloquée jusqu'à la correction.</small>`;
-}
-
-function _allDraftValid() {
-  if (!_draft) return false;
-  const formulasOk = ALL_FORMULA_META.every(meta => _formulaResult(meta).valid);
-  const { min, max } = _draft.modifier;
-  return formulasOk && !(min != null && max != null && min > max);
-}
-
 // ══════════════════════════════════════════════════════════════════════════════
 // MODALE « RÈGLES DE PERSONNAGE » v2 — rendu + actions (moteur inchangé)
 // Rail de formules (4 groupes) · éditeur coloré (textarea sur <pre>) · banc

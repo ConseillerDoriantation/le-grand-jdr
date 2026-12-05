@@ -280,12 +280,6 @@ function _capForm(title, fields, onSave) {
 // ══════════════════════════════════════════════════════════════════════════
 // ACTIONS
 // ══════════════════════════════════════════════════════════════════════════
-function _dmgOptions() {
-  return (_capDmgTypes || DEFAULT_DAMAGE_TYPES).map(t => [t.id, `${t.icon || t.emoji || ''} ${t.label || t.nom || t.id}`.trim()]);
-}
-function _etatOptions() {
-  return (_capConditions || CONDITION_DEFAULT_LIBRARY).map(t => [t.id, `${t.icon || t.emoji || ''} ${t.label || t.nom || t.id}`.trim()]);
-}
 
 // Sélecteur en grille : clic sur une cible pour cycler son type de résistance.
 // Dégâts : ∅ → Résistance → Immunité → Absorption → Vulnérabilité → ∅.

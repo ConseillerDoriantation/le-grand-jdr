@@ -46,12 +46,7 @@
 .pp-roster-search button { position: absolute; right: 5px; top: 5px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; background: transparent; color: var(--pp-muted); }
 .pp-roster-search button .pp-icon { width: 12px; height: 12px; }
 .pp-roster-search:has(button) kbd { display: none; }
-.pp-player-filters { display: flex; flex-wrap: wrap; gap: 5px; }
-.pp-player-filters > button { min-height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 9px 0 4px; border: 1px solid var(--pp-border-md); border-radius: 999px; background: var(--pp-surface-2); color: var(--pp-muted); font-size: 11.5px; font-weight: 650; }
-.pp-player-filters > button:first-child { padding-left: 9px; }
-.pp-player-filters > button:hover { color: var(--text); }
-.pp-player-filters > button.is-active { color: var(--text); background: color-mix(in srgb, var(--blue, #4f8cff) 16%, var(--pp-surface-3)); border-color: rgba(79,140,255,.55); }
-.pp-player-filters button b { color: var(--pp-dim); font: 500 10.5px 'JetBrains Mono', monospace; }
+
 .pp-player-avatar { position: relative; width: 18px; height: 18px; display: inline-grid; place-items: center; flex: none; border-radius: 50%; background: #223047; color: var(--text-soft, #c8d4e8); font-size: 10px; font-weight: 800; }
 .pp-player-avatar[data-online="true"]::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 7px; height: 7px; border-radius: 50%; background: #22c38e; box-shadow: 0 0 0 2px var(--pp-surface-2); }
 
@@ -90,9 +85,7 @@
 .pp-register-marks .is-main .pp-icon { fill: currentColor; stroke: none; }
 .pp-register-marks .is-hidden { display: flex; color: #f4c430; }
 .pp-register-level { min-width: 22px; height: 20px; display: grid; place-items: center; border: 1px solid var(--pp-border); border-radius: 6px; background: var(--pp-surface-2); font: 500 10.5px 'JetBrains Mono', monospace; }
-.pp-register-drag { width: 17px; display: grid; place-items: center; color: var(--pp-dim); cursor: grab; opacity: 0; }
-.pp-register-row-wrap:hover .pp-register-drag { opacity: 1; }
-.pp-register-drag .pp-icon { width: 13px; height: 13px; }
+
 .pp-register-keys { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; box-sizing: border-box; padding: 8px 12px; border-top: 1px solid var(--pp-border); color: var(--pp-dim); font-size: 10.5px; line-height: 1.6; }
 .pp-register-keys > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .pp-roster-page kbd { padding: 1px 5px; border: 1px solid var(--pp-border-md); border-radius: 5px; background: var(--pp-surface-2); color: var(--pp-dim); font: 10px 'JetBrains Mono', monospace; }

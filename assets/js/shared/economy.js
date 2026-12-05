@@ -94,38 +94,3 @@ export async function useGold(charId, delta, reason, opts = {}) {
 export async function useGoldMulti(charId, entries, opts = {}) {
   return _applyGold(charId, entries, opts);
 }
-
-/**
- * Transfert d'or d'un perso vers un autre.
- * Atomique du point de vue de l'UX : si le crédit échoue, on roll back le débit.
- */
-export async function transferGold(fromCharId, toCharId, amount, reason = 'Transfert') {
-  const a = Math.abs(Number(amount) || 0);
-  if (a <= 0) return { ok: false, error: 'Montant invalide' };
-  if (fromCharId === toCharId) return { ok: false, error: 'Source et destination identiques' };
-
-  const fromChar = _findChar(fromCharId);
-  const toChar   = _findChar(toCharId);
-  if (!fromChar || !toChar) return { ok: false, error: 'Personnage introuvable' };
-
-  const fromName = fromChar.nom || '?';
-  const toName   = toChar.nom   || '?';
-
-  const debit = await useGold(fromCharId, -a, `${reason} → ${toName}`);
-  if (!debit.ok) return debit;
-  const credit = await useGold(toCharId, +a, `${reason} ← ${fromName}`);
-  if (!credit.ok) {
-    // Rollback : restitue l'or au sender pour cohérence
-    await useGold(fromCharId, +a, '↻ Rollback transfert échoué');
-    return credit;
-  }
-  return { ok: true };
-}
-
-/**
- * Solde courant d'un perso (sucre pour calcOr depuis l'extérieur).
- */
-export function getGold(charId) {
-  const c = _findChar(charId);
-  return c ? calcOr(c) : 0;
-}

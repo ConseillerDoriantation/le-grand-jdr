@@ -50,7 +50,7 @@ export function _zoneCellRects(K, zw, zh, shape, dir = 'down', style = {}) {
   }
   return out;
 }
-import { vttCanvasPixelRatio, vttDefaultLowFx, vttIsPhoneViewport } from './vtt-fog-performance.js';
+import { vttCanvasPixelRatio } from './vtt-fog-performance.js';
 
 const _tokenImageCache = new Map();
 const _tokenTextMeasureCache = new Map();

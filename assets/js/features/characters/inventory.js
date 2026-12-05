@@ -2,7 +2,7 @@ import { isTypingTarget } from '../../shared/typing-target.js';
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
-import { batchUpdateInCol, updateInCol, loadCollection, getCachedCollection, getDocDataSilent } from '../../data/firestore.js';
+import { batchUpdateInCol, loadCollection, getCachedCollection, getDocDataSilent } from '../../data/firestore.js';
 import { trySave } from '../../shared/crud.js';
 import { openModal, pushModal, closeModal, modalSection } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';

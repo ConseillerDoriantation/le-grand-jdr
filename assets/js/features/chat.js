@@ -155,6 +155,10 @@ export async function initChat(uid) {
   );
 }
 
+// Déconnexion : auth.js n'importe pas le chat (chargé à la demande) — il se
+// démonte sur l'événement de fin de session.
+document.addEventListener('app:session-releasing', () => { try { teardownChat(); } catch { /* noop */ } });
+
 export function teardownChat() {
   _teardownListeners();
   document.getElementById('chat-widget')?.remove();
@@ -356,14 +360,6 @@ function _mount() {
   _renderTab();
 }
 
-// ── Rendus ────────────────────────────────────────────────────────────────────
-function _renderBubble() {
-  const el = document.getElementById('chat-widget'); if (!el || _open) return;
-  const n = _totalUnread();
-  el.innerHTML = `<button class="chat-bubble" data-action="chatToggle" title="Discussions" aria-label="Ouvrir les discussions">
-    <span class="chat-bubble-ico">💬</span>${n > 0 ? `<span class="chat-badge">${n > 99 ? '99+' : n}</span>` : ''}</button>`;
-}
-
 function _panelShell(title, headLeft, body, foot = '', headRight = '', subtitle = '') {
   return `<div class="chat-panel chat-panel--${_esc(_view)}" role="dialog" aria-label="Discussions">
     <div class="chat-head">
@@ -442,70 +438,6 @@ function _convoRow(id, icon, name, preview, badge, opts = {}) {
     ${b}</button>`;
 }
 
-// Vue CONVERSATION : fil de messages
-function _renderConvo() {
-  const el = document.getElementById('chat-widget'); if (!el) return;
-  const g = _convoById(_openId);
-  const title = _openId === ADV ? 'Chat de l\'aventure' : _convoTitle(g);
-  const otherUid = g?.type === 'dm' ? _otherDmUid(g) : null;
-  const subtitle = _openId === ADV
-    ? `${_advMembers().length + 1} membres`
-    : (g?.type === 'dm' ? (_isOnline(otherUid) ? 'En ligne' : 'Message privé') : `${(g?.members || []).length} membres`);
-  const headAvatar = _openId === ADV
-    ? '<span class="chat-head-avatar">💬</span>'
-    : (otherUid
-        ? `<img class="chat-head-avatar${_isOnline(otherUid) ? ' is-online' : ''}" data-online-uid="${_esc(otherUid)}" src="${_esc(avatarSrcOf(_profileOf(otherUid)))}" alt="">`
-        : '<span class="chat-head-avatar">👥</span>');
-  // ⚙️ Gérer : uniquement pour un vrai GROUPE (pas l'aventure, pas un DM).
-  const gear = (g && g.type !== 'dm')
-    ? '<button class="chat-gear" data-action="chatManage" title="Gérer le groupe" aria-label="Gérer le groupe">⚙️</button>' : '';
-  const search = '<button class="chat-gear" data-action="chatSearchToggle" title="Rechercher" aria-label="Rechercher">🔍</button>';
-  el.innerHTML = _panelShell(title,
-    `<button class="chat-back" data-action="chatBack" aria-label="Retour">‹</button>${headAvatar}`,
-    `<div class="chat-search" id="chat-search" ${_searchOpen ? '' : 'hidden'}>
-       <input id="chat-search-inp" class="chat-input" placeholder="🔍 Rechercher dans la conversation…" value="${_esc(_searchQ)}" autocomplete="off">
-     </div>
-     <div class="chat-msgs" id="chat-msgs"></div>
-     <button class="chat-new-pill" id="chat-new-pill" data-action="chatScrollBottom" hidden>↓ Nouveaux messages</button>
-     <div class="chat-typing" id="chat-typing" hidden></div>`,
-    `<form class="chat-form" id="chat-form">
-       <div class="chat-edit-bar" id="chat-edit-bar" hidden>✏️ Édition — <button type="button" class="chat-edit-cancel" data-action="chatCancelEdit">annuler</button></div>
-       <div class="chat-reply-bar" id="chat-reply-bar" hidden></div>
-       <div class="chat-form-row">
-         <button type="button" class="chat-emoji-btn" data-action="chatEmojiToggle" title="Emoji" aria-label="Insérer un emoji">😊</button>
-         <button type="button" class="chat-emoji-btn" data-action="chatPickImage" title="Envoyer une image" aria-label="Envoyer une image">📎</button>
-         <button type="button" class="chat-emoji-btn" data-action="chatRollHint" title="Lancer des dés (ex : /roll 1d20+3)" aria-label="Lancer des dés">🎲</button>
-         <input type="file" id="chat-file" accept="image/*" hidden>
-         <div id="chat-input" class="chat-input chat-input-ce" contenteditable="true" role="textbox" aria-label="Message" data-placeholder="Écris un message…"></div>
-         <button type="submit" class="chat-send" aria-label="Envoyer">➤</button>
-       </div>
-     </form>`,
-    search + gear,
-    subtitle);
-  el.querySelector('#chat-form')?.addEventListener('submit', (e) => { e.preventDefault(); _send(); });
-  el.querySelector('#chat-search-inp')?.addEventListener('input', (e) => { _searchQ = e.target.value; _renderMessages(); });
-  el.querySelector('#chat-file')?.addEventListener('change', (e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) _sendImage(f); });
-  const ce = el.querySelector('#chat-input');
-  ce?.addEventListener('input', _onComposerInput);
-  ce?.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && document.getElementById('chat-mention-menu')) { _closeMentionMenu(); return; }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      const first = document.querySelector('#chat-mention-menu [data-uid]');
-      if (first) first.click(); else _send();   // menu mention ouvert → sélectionne, sinon envoie
-    }
-  });
-  el.querySelector('#chat-msgs')?.addEventListener('scroll', (e) => {
-    const l = e.target;
-    if (l.scrollHeight - l.scrollTop - l.clientHeight < 60) _hideNewPill();
-  });
-  if (_typing.length) _renderTyping();
-  if (_replyTo) _showReplyBar();
-  if (!_editingId) _restoreDraft();
-  _renderMessages();
-  el.querySelector(_searchOpen ? '#chat-search-inp' : '#chat-input')?.focus();
-}
-function _renderConvoHeaderBadge() { /* pas de badge d'en-tête pour l'instant */ }
 
 // ── Interface tiroir 2026 ───────────────────────────────────────────────────
 function _conversationUnread(id) {
@@ -872,41 +804,6 @@ function _msgRow(m, grouped = false) {
   const mentionsMe = !mine && _uid && (m.text || '').includes(`@[${_uid}]`);
   const quickActions = `<span class="chat-msg-actions"><button data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="👍" aria-label="Réagir 👍">👍</button><button data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="😂" aria-label="Réagir 😂">😂</button><button data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="❤️" aria-label="Réagir ❤️">❤️</button><button data-action="chatMsgMenu" data-msg="${_esc(m.id)}" aria-label="Autres réactions">${_chatIcon('smile')}</button><i></i><button data-action="chatReplyMsg" data-msg="${_esc(m.id)}" aria-label="Répondre">${_chatIcon('reply')}</button>${mine && m.text ? `<button data-action="chatEditMsg" data-msg="${_esc(m.id)}" aria-label="Modifier">${_chatIcon('edit')}</button>` : ''}${mine || STATE.isAdmin ? `<button data-action="chatDeleteMsg" data-msg="${_esc(m.id)}" aria-label="Supprimer">${_deleteArmedId === m.id ? 'Supprimer ?' : _chatIcon('trash')}</button>` : ''}</span>`;
   return `<div class="chat-msg chat-msg--compact${mine ? ' chat-msg--mine' : ''}${mentionsMe ? ' chat-msg--mention' : ''}${grpCls}" data-mid="${_esc(m.id)}">${av}<span class="chat-msg-content">${author}${quote}<span class="chat-msg-bubble${((m.image || m.imageId) && !m.text) || m.roll ? ' chat-msg-bubble--media' : ''}">${m.roll ? _rollCardHtml(m.roll) : `${img}${txt}`}${edited}</span>${_reactionsHtml(m)}</span>${quickActions}</div>`;
-}
-
-// Vue NOUVELLE DISCUSSION : nom + choix des membres
-function _renderNew() {
-  const el = document.getElementById('chat-widget'); if (!el) return;
-  const adv = STATE.adventure || {};
-  const profiles = adv.memberProfiles || {};
-  // Liste depuis la source autoritaire (accessList…), pas seulement memberProfiles :
-  // un vrai membre ne disparaît jamais faute de profil dénormalisé. Les fantômes
-  // (comptes supprimés) sont détectés puis masqués par _healMembers (super-admin).
-  const members = _advMembers();
-  const profOf = (u) => (typeof profiles[u] === 'string' ? { pseudo: profiles[u] } : (profiles[u] || {}));
-  const rows = members.length
-    ? members.map(u => {
-        const p = profOf(u);
-        const name = p.pseudo || p.email || `Joueur ${u.slice(0, 6)}…`;
-        return `<div class="chat-member-row">
-          <label class="chat-member">
-            <input type="checkbox" value="${_esc(u)}">
-            <img class="chat-member-av${_isOnline(u) ? ' is-online' : ''}" data-online-uid="${_esc(u)}" src="${_esc(avatarSrcOf(p))}" alt="" loading="lazy">
-            <span class="chat-member-name">${_esc(name)}</span>
-          </label>
-          <button type="button" class="chat-mini-btn" data-action="chatStartDm" data-uid="${_esc(u)}" title="Message privé">💬</button>
-        </div>`;
-      }).join('')
-    : `<div class="chat-empty">Aucun autre membre à ajouter.</div>`;
-  el.innerHTML = _panelShell('Nouvelle discussion',
-    '<button class="chat-back" data-action="chatBack" aria-label="Retour">‹</button>',
-    `<div class="chat-new">
-       <input id="chat-new-name" class="chat-input chat-new-name" placeholder="Nom du groupe" maxlength="40">
-       <div class="chat-new-lbl">Membres <span style="font-weight:400;opacity:.7">— coche pour un groupe, ou 💬 pour un message privé</span></div>
-       <div class="chat-member-list" id="chat-members">${rows}</div>
-     </div>`,
-    `<div class="chat-list-foot"><button class="chat-newbtn" data-action="chatCreateGroup">Créer le groupe</button></div>`);
-  _healMembers(members);
 }
 
 function _sheetPersonRow(uid, control = '') {
@@ -1375,48 +1272,6 @@ async function chatDeleteMsg(btn) {
 // ── Gestion d'un groupe ─────────────────────────────────────────────────────
 function chatManage() { const g = _convoById(_openId); if (!g || g.type === 'dm') return; _sheet = 'manage'; _renderSheet(); }
 function chatManageBack() { _sheet = null; _renderSheet(); _renderHead(); }
-
-function _renderManage() {
-  const el = document.getElementById('chat-widget'); if (!el) return;
-  const g = _convoById(_openId);
-  if (!g || g.type === 'dm') { chatBack(); return; }
-  const amCreator = g.createdBy === _uid;
-  const members = g.members || [];
-  const memberRows = members.map(u => `
-    <div class="chat-member-row">
-      <span class="chat-member">
-        <img class="chat-member-av${_isOnline(u) ? ' is-online' : ''}" data-online-uid="${_esc(u)}" src="${_esc(avatarSrcOf(_profileOf(u)))}" alt="" loading="lazy">
-        <span class="chat-member-name">${_esc(_nameOf(u))}${u === g.createdBy ? ' <span class="chat-tag">créateur</span>' : ''}</span>
-      </span>
-      ${(amCreator && u !== _uid) ? `<button class="chat-mini-btn" data-action="chatRemoveMember" data-uid="${_esc(u)}" title="Retirer">✕</button>` : ''}
-    </div>`).join('');
-  const addable = amCreator ? _advMembers().filter(u => !members.includes(u)) : [];
-  const addRows = addable.map(u => `
-    <div class="chat-member-row">
-      <span class="chat-member">
-        <img class="chat-member-av${_isOnline(u) ? ' is-online' : ''}" data-online-uid="${_esc(u)}" src="${_esc(avatarSrcOf(_profileOf(u)))}" alt="" loading="lazy">
-        <span class="chat-member-name">${_esc(_nameOf(u))}</span>
-      </span>
-      <button class="chat-mini-btn" data-action="chatAddMember" data-uid="${_esc(u)}" title="Ajouter">＋</button>
-    </div>`).join('');
-  el.innerHTML = _panelShell('Gérer le groupe',
-    '<button class="chat-back" data-action="chatManageBack" aria-label="Retour">‹</button>',
-    `<div class="chat-new">
-       ${amCreator ? `<div class="chat-new-lbl">Nom du groupe</div>
-       <div class="chat-form-row">
-         <input id="chat-mng-name" class="chat-input" maxlength="40" value="${_esc(g.name || '')}">
-         <button class="chat-send" data-action="chatRenameGroup" title="Renommer" aria-label="Renommer">✓</button>
-       </div>` : ''}
-       <div class="chat-new-lbl">Membres (${members.length})</div>
-       <div class="chat-member-list">${memberRows}</div>
-       ${addable.length ? `<div class="chat-new-lbl">Ajouter un membre</div><div class="chat-member-list">${addRows}</div>` : ''}
-     </div>`,
-    `<div class="chat-list-foot chat-manage-foot">
-       <button class="chat-newbtn chat-newbtn--danger" data-action="chatLeaveGroup">Quitter</button>
-       ${amCreator ? '<button class="chat-newbtn chat-newbtn--danger" data-action="chatDeleteGroup">Supprimer le groupe</button>' : ''}
-     </div>`);
-  _healMembers([...members, ...addable]);
-}
 
 async function chatRenameGroup() {
   const name = (document.getElementById('chat-mng-name')?.value || '').trim();
