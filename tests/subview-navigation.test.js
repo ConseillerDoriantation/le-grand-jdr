@@ -59,7 +59,8 @@ test('les principales pages à onglets publient et restaurent leur sous-vue', as
 });
 
 test('les onglets Console MJ et Statistiques restent dans la page au Retour', async () => {
-  const pages = await read('assets/js/features/pages.js');
+  const pages = (await Promise.all(['pages', 'statistics', 'admin-console']
+    .map(name => read(`assets/js/features/${name}.js`)))).join('\n');
   assert.match(pages, /setRouteSub\('admin', id\)/);
   assert.match(pages, /setRouteSub\('statistiques', tab\)/);
   assert.match(pages, /page === 'admin'[\s\S]*_cmjSetTab\(sub, \{ syncRoute: false \}\)/);

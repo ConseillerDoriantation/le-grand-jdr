@@ -30,7 +30,7 @@ import { getVisibleCharacters } from '../shared/character-state.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
 import { pickImageFile, compressDataUrl } from '../shared/image-upload.js';
 import { applyEmotes, linkify } from './chat/chat-format.js';
-import { ALL_EMOJIS, EMOJI_CATEGORIES } from '../shared/emoji-catalog.js';
+import { EMOJI_CATEGORIES, ALL_EMOJIS } from '../shared/emoji-catalog.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import {
   BASTION_WALL_STATUSES,
@@ -44,7 +44,6 @@ import {
   bastionWallReactionCounts,
   bastionWallSeenKey,
   bastionWallUnreadCount,
-  normalizeBastionWallPost,
   sortBastionWallPosts,
   toggleBastionWallReaction,
 } from '../shared/bastion-wall.js';
@@ -2225,15 +2224,6 @@ function _bastionExportJSON() {
   document.body.appendChild(a); a.click();
   setTimeout(() => { try { document.body.removeChild(a); } catch {} URL.revokeObjectURL(url); }, 100);
   showNotif(`💾 ${filename} téléchargé`, 'success');
-}
-
-async function _bastionAdjustRessource(key, delta) {
-  if (!STATE.isAdmin) return;
-  const b = { ...STORE.bastion };
-  b[key] = Math.max(0, (b[key] || 0) + delta);
-  if (key === 'renommee' || key === 'influence') b[key] = Math.min(100, b[key]);
-  // Pas de log : ajustements MJ silencieux
-  await _save(b);
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

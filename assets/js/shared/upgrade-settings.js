@@ -9,7 +9,6 @@
 import { getDocData, saveDoc } from '../data/firestore.js';
 import { DEFAULT_RARITY_CAPS, DEFAULT_RING_CAPS, DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS, rarityCapFromTable } from './rarity-caps.js';
 import { DEFAULT_REFORGE, mergeReforge } from './reforge.js';
-import { upgradeResaleBonus } from './upgrade-value.js';
 
 let _settings = null;
 
@@ -151,25 +150,6 @@ export function getUpgradeSettings() {
   return _settings || DEFAULT_UPGRADE_SETTINGS;
 }
 
-// ── Revente : helpers d'audit du coût investi en améliorations ───────────
-/**
- * Somme des coûts (PO) loggés dans `item.upgrades.history` (audit : PO
- * réellement payées). La revente, elle, part du tarif actuel.
- */
-export function getUpgradeTotalCost(item = {}) {
-  const hist = item?.upgrades?.history;
-  if (!Array.isArray(hist) || !hist.length) return 0;
-  return hist.reduce((s, h) => s + (parseInt(h?.cost) || 0), 0);
-}
-
-/**
- * Montant repris à la revente d'un item amélioré : `refundUpgradeRatio` × tarif
- * actuel de ses améliorations (0 par défaut → aucune reprise).
- */
-export function calcUpgradeRefund(item = {}, settings = null) {
-  return upgradeResaleBonus(item, settings || getUpgradeSettings());
-}
-
 /**
  * Indique si l'item porte au moins une amélioration (stat, effet ou trait).
  */
@@ -188,6 +168,7 @@ export function hasUpgrades(item = {}) {
 // modale unifiée d'artisanat (artisan-settings.js, onglet « Améliorer »).
 // ══════════════════════════════════════════════
 
+// Alias des anciens points d'entrée (cf. tests/artisan-settings.test.js).
 export async function openUpgradeSettingsAdmin() {
   const { openArtisanSettings } = await import('./artisan-settings.js');
   return openArtisanSettings('ameliorer');

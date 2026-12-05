@@ -7,12 +7,11 @@
 // La logique pure vit dans shared/craft-engine.js (source des valeurs par défaut).
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { getDocData, saveDoc, loadCollection } from '../data/firestore.js';
+import { getDocData, saveDoc } from '../data/firestore.js';
 import { openModal, closeModal, closeModalDirect, confirmModal } from './modal.js';
 import { registerActions } from '../core/actions.js';
 import { showNotif } from './notifications.js';
 import { _esc } from './html.js';
-import { normalizeDiceSkills, DICE_SKILLS_DEFAULT } from './dice-skills.js';
 import { DEFAULT_CRAFT_CONFIG } from './craft-engine.js';
 
 let _cfg = null;
@@ -78,22 +77,9 @@ export async function saveCraftSettings(cfg) {
   _cfg = _merge(cfg);
 }
 
-async function _loadSkills() {
-  try {
-    const doc = await getDocData('world', 'dice_skills');
-    _skills = normalizeDiceSkills(doc?.skills || doc?.list || doc, DICE_SKILLS_DEFAULT);
-  } catch { _skills = normalizeDiceSkills(DICE_SKILLS_DEFAULT); }
-  if (!_skills.length) _skills = normalizeDiceSkills(DICE_SKILLS_DEFAULT);
-  return _skills;
-}
-
 // ══════════════════════════════════════════════
 // ADMIN — modale de réglage
 // ══════════════════════════════════════════════
-export async function openCraftSettingsAdmin() {
-  const { openArtisanSettings } = await import('./artisan-settings.js');
-  return openArtisanSettings('fabriquer');
-}
 
 function _itemOptions(selected) {
   const opts = _shopItems.map(it => `<option value="${_esc(it.id)}" ${it.id === selected ? 'selected' : ''}>${_esc(it.nom)}</option>`).join('');
@@ -266,3 +252,9 @@ registerActions({
   _craftRecipeMat: (el) => _setRecipe(el.dataset.type, el.dataset.tier, 'itemId', el.value),
   _craftRecipeQty: (el) => _setRecipe(el.dataset.type, el.dataset.tier, 'quantite', el.value ? Math.max(1, parseInt(el.value, 10) || 0) : null),
 });
+
+// Alias des anciens points d'entrée (cf. tests/artisan-settings.test.js).
+export async function openCraftSettingsAdmin() {
+  const { openArtisanSettings } = await import('./artisan-settings.js');
+  return openArtisanSettings('fabriquer');
+}

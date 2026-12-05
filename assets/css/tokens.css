@@ -291,7 +291,6 @@
   color: var(--gold) !important;
   background: rgba(37,99,235,0.09) !important;
 }
-[data-theme="light"] .nav-section-title { color: var(--text-dim); }
 
 /* ══════════════════════════════════════════════════
    BOUTON DÉCONNEXION — rouge discret mais visible
@@ -320,14 +319,6 @@
 /* ══════════════════════════════════════════════════
    SECTIONS ADMIN — fond coloré lisible
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .admin-section {
-  background: rgba(37,99,235,0.06) !important;
-  border: 1px solid rgba(37,99,235,0.18) !important;
-  box-shadow: none !important;
-}
-[data-theme="light"] .admin-label {
-  color: #1d4ed8 !important;
-}
 
 /* ══════════════════════════════════════════════════
    CARDS GÉNÉRIQUES
@@ -340,10 +331,7 @@
 [data-theme="light"] .card:hover {
   border-color: rgba(37,99,235,0.18) !important;
 }
-[data-theme="light"] .card-header {
-  border-bottom-color: rgba(0,0,0,0.07) !important;
-  color: var(--text-muted);
-}
+
 [data-theme="light"] .stat-box {
   background: var(--bg-elevated) !important;
   border: 1px solid rgba(0,0,0,0.08) !important;
@@ -356,79 +344,7 @@
 /* ══════════════════════════════════════════════════
    DASHBOARD
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .dashboard-hero__main,
-[data-theme="light"] .dashboard-hero__meta {
-  background: var(--bg-elevated) !important;
-  border: 1px solid rgba(0,0,0,0.07) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .dashboard-kicker {
-  background: rgba(37,99,235,0.08) !important;
-  border-color: rgba(37,99,235,0.16) !important;
-  color: #1d4ed8 !important;
-}
-[data-theme="light"] .dashboard-status {
-  background: rgba(5,150,105,0.08) !important;
-  border-color: rgba(5,150,105,0.18) !important;
-  color: #065f46 !important;
-}
-[data-theme="light"] .dashboard-cta--primary {
-  background: linear-gradient(180deg, #3b82f6, #2563eb) !important;
-  color: #ffffff !important;
-  border-color: rgba(37,99,235,0.30) !important;
-}
-[data-theme="light"] .dashboard-cta--secondary {
-  background: rgba(0,0,0,0.04) !important;
-  border-color: rgba(0,0,0,0.10) !important;
-  color: var(--text) !important;
-}
-[data-theme="light"] .dashboard-app-button {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .dashboard-app-button:hover {
-  background: var(--bg-card) !important;
-  border-color: rgba(37,99,235,0.20) !important;
-  box-shadow: var(--shadow-soft) !important;
-}
-[data-theme="light"] .dashboard-app-button__icon {
-  background: rgba(37,99,235,0.09) !important;
-  border-color: rgba(37,99,235,0.16) !important;
-  box-shadow: none !important;
-}
-[data-theme="light"] .dashboard-app-button__action {
-  background: rgba(0,0,0,0.04) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  color: var(--text) !important;
-}
-[data-theme="light"] .dashboard-list-button {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(37,99,235,0.12) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .dashboard-list-button:hover {
-  background: var(--bg-card) !important;
-  border-color: rgba(37,99,235,0.24) !important;
-  box-shadow: var(--shadow-soft) !important;
-}
-[data-theme="light"] .dashboard-list-button__icon {
-  background: rgba(37,99,235,0.08) !important;
-  border-color: rgba(37,99,235,0.15) !important;
-}
-[data-theme="light"] .dashboard-meta-card {
-  background: #f3f4f7 !important;
-  border-color: rgba(0,0,0,0.07) !important;
-}
-[data-theme="light"] .dashboard-summary-row {
-  background: #f3f4f7 !important;
-  border-color: rgba(0,0,0,0.07) !important;
-}
-[data-theme="light"] .dashboard-summary-badge {
-  background: rgba(37,99,235,0.08) !important;
-  border-color: rgba(37,99,235,0.16) !important;
-  color: #1d4ed8 !important;
-}
+
 [data-theme="light"] .dashboard-inline-actions button {
   background: #eceef3 !important;
   border-color: rgba(0,0,0,0.09) !important;
@@ -442,19 +358,7 @@
 /* ══════════════════════════════════════════════════
    PERSONNAGES
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .char-section {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .carac-box {
-  background: #f3f4f7 !important;
-  border-color: rgba(0,0,0,0.08) !important;
-}
-[data-theme="light"] .carac-box:hover {
-  background: #eef1f9 !important;
-  border-color: rgba(37,99,235,0.22) !important;
-}
+
 [data-theme="light"] .char-pill {
   background: #eceef3 !important;
   border-color: rgba(0,0,0,0.09) !important;
@@ -470,49 +374,15 @@
   color: #1d4ed8 !important;
   box-shadow: none !important;
 }
-[data-theme="light"] .char-photo {
-  background: #f0f2f6 !important;
-  border-color: rgba(0,0,0,0.10) !important;
-}
-[data-theme="light"] .char-vitals {
-  background: #f7f8fa !important;
-  border-color: rgba(0,0,0,0.08) !important;
-}
-[data-theme="light"] .vital-btn {
-  background: #eceef3 !important;
-  border-color: rgba(0,0,0,0.10) !important;
-  color: var(--text-muted) !important;
-}
-[data-theme="light"] .cropper-container { background: #e8eaf0 !important; }
-[data-theme="light"] .cropper-controls {
-  background: #f0f2f6 !important;
-}
 
 /* ══════════════════════════════════════════════════
    BOUTIQUE / SHOP
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .shop-item {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .shop-item:hover {
-  box-shadow: var(--shadow-soft) !important;
-  border-color: rgba(37,99,235,0.20) !important;
-}
 
 /* ══════════════════════════════════════════════════
    ACHIEVEMENTS / HAUTS-FAITS
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .achievement-card {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .achievement-card:hover {
-  box-shadow: var(--shadow-soft) !important;
-  border-color: rgba(37,99,235,0.20) !important;
-}
+
 [data-theme="light"] .achievement-img {
   background: #f0f2f6 !important;
 }
@@ -520,11 +390,7 @@
 /* ══════════════════════════════════════════════════
    COLLECTION
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .coll-card,
-[data-theme="light"] .collection-card {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-}
+
 [data-theme="light"] .coll-img {
   background: #f0f2f6 !important;
 }
@@ -532,41 +398,15 @@
 /* ══════════════════════════════════════════════════
    PNJ
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .npc-card {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .npc-card:hover {
-  border-color: rgba(37,99,235,0.18) !important;
-}
 
 /* ══════════════════════════════════════════════════
    JOUEURS
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .player-card {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  box-shadow: var(--shadow-card) !important;
-}
-[data-theme="light"] .player-card:hover {
-  box-shadow: var(--shadow-soft) !important;
-  border-color: rgba(37,99,235,0.18) !important;
-}
-[data-theme="light"] .player-avatar {
-  background: rgba(37,99,235,0.07) !important;
-  border-color: rgba(37,99,235,0.18) !important;
-}
 
 /* ══════════════════════════════════════════════════
    LE MONDE / WORLD
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .world-content {
-  background: var(--bg-elevated) !important;
-  border-color: rgba(0,0,0,0.08) !important;
-  box-shadow: var(--shadow-card) !important;
-  color: var(--text-soft) !important;
-}
+
 [data-theme="light"] .map-container {
   background: var(--bg-elevated) !important;
   border-color: rgba(0,0,0,0.08) !important;
@@ -576,13 +416,6 @@
 /* ══════════════════════════════════════════════════
    BASTION
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .bastion-room {
-  border-bottom-color: rgba(0,0,0,0.06) !important;
-}
-[data-theme="light"] .room-level span {
-  background: rgba(0,0,0,0.07) !important;
-  border-color: rgba(0,0,0,0.09) !important;
-}
 
 /* ══════════════════════════════════════════════════
    TRAME / TIMELINE
@@ -590,25 +423,17 @@
 [data-theme="light"] .timeline::before {
   background: linear-gradient(180deg, rgba(37,99,235,0.55), transparent) !important;
 }
-[data-theme="light"] .timeline-dot {
-  background: #e8eaf0 !important;
-  border-color: var(--gold) !important;
-  box-shadow: 0 0 0 6px rgba(37,99,235,0.06) !important;
-}
-
 
 /* ══════════════════════════════════════════════════
    INPUTS / FORMULAIRES
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .input-field,
-[data-theme="light"] .input-sm {
+[data-theme="light"] .input-field {
   background-color: var(--bg-elevated) !important;   /* -color : garde le chevron des <select> */
   border-color: rgba(0,0,0,0.13) !important;
   color: var(--text) !important;
   box-shadow: none !important;
 }
-[data-theme="light"] .input-field:focus,
-[data-theme="light"] .input-sm:focus {
+[data-theme="light"] .input-field:focus {
   border-color: rgba(37,99,235,0.45) !important;
   background-color: var(--bg-elevated) !important;
   box-shadow: 0 0 0 3px rgba(37,99,235,0.10) !important;
@@ -692,9 +517,7 @@
 /* ══════════════════════════════════════════════════
    DIVERS LAYOUT
 ══════════════════════════════════════════════════ */
-[data-theme="light"] .card-header {
-  border-bottom-color: rgba(0,0,0,0.08) !important;
-}
+
 [data-theme="light"] .btn-icon { color: var(--text-muted); }
 [data-theme="light"] .btn-icon:hover {
   color: var(--gold);
@@ -767,17 +590,19 @@
    TRANSITIONS DOUCES
 ══════════════════════════════════════════════════ */
 body,
-.app-header, .sidebar, .main-content,
-.card, .stat-box, .modal, .auth-box,
-.dashboard-hero__main, .dashboard-hero__meta,
-.dashboard-app-button, .dashboard-list-button,
-.dashboard-meta-card, .dashboard-summary-row,
-.char-section, .carac-box, .shop-item,
-.achievement-card, .player-card, .npc-card,
-.char-pill, .input-field, .input-sm,
-.tab, .btn-outline, .btn-gold, .btn-logout,
-.admin-section, .world-content,
-.coll-card, .collection-card {
+.app-header,
+.sidebar,
+.main-content,
+.card,
+.stat-box,
+.modal,
+.auth-box,
+.char-pill,
+.input-field,
+.tab,
+.btn-outline,
+.btn-gold,
+.btn-logout {
   transition:
     background-color 0.20s ease,
     border-color     0.20s ease,

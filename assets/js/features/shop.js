@@ -2,10 +2,10 @@ import { STATE } from '../core/state.js';
 import { loadCollection, loadChars, addToCol, updateInCol, deleteFromCol, batchUpdateInCol, getDocDataSilent, saveDoc } from '../data/firestore.js';
 import { deleteField } from '../config/firebase.js';
 import { confirmDelete, trySave } from '../shared/crud.js';
-import { openModal, pushModal, popModal, updateModalContent, closeModalDirect, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../shared/modal.js';
+import { openModal, pushModal, popModal, updateModalContent, closeModalDirect, confirmModal, setModalCloseGuard, clearModalCloseGuard } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { timeAgo } from '../shared/relative-time.js';
-import { RARETE_NAMES, _rareteColor, buildRaretePicker, pickRarete, loadRarities, getRarities, openRaritiesAdmin } from '../shared/rarity.js';
+import { RARETE_NAMES, _rareteColor, buildRaretePicker, loadRarities, getRarities, openRaritiesAdmin } from '../shared/rarity.js';
 import { _esc, _norm, _searchIncludes, loadingHtml, eyeIcon } from '../shared/html.js';
 import { lsJson } from '../shared/local-storage.js';
 import { calcOr, computeEquipStatsBonus, getItemStatBonus, getMaitriseBonus, calcCA, calcPVMax, calcPMMax, calcVitesse, ITEM_STAT_META, statShort as _statShort, getDefaultCharForUser } from '../shared/char-stats.js';
@@ -387,19 +387,6 @@ function _visibleItems() {
 // ══════════════════════════════════════════════════════════════════════════════
 // ANIMATION — count-up/down d'un nombre
 // ══════════════════════════════════════════════════════════════════════════════
-function _animateCount(el, from, to, duration = 400) {
-  if (!el) return;
-  const start = performance.now();
-  const delta = to - from;
-  function tick(now) {
-    const t = Math.min(1, (now - start) / duration);
-    const eased = 1 - Math.pow(1 - t, 3);
-    el.textContent = Math.round(from + delta * eased);
-    if (t < 1) requestAnimationFrame(tick);
-    else el.textContent = to;
-  }
-  requestAnimationFrame(tick);
-}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // RENDER PRINCIPAL
@@ -1902,13 +1889,6 @@ function _buildSimEquipFromShop(slot, shopItem) {
   };
 }
 
-function _simulateCharWithItem(c, slot, shopItem) {
-  const equip = { ...(c.equipement || {}) };
-  equip[slot] = _buildSimEquipFromShop(slot, shopItem);
-  const statsBonus = computeEquipStatsBonus(equip);
-  return { ...c, equipement: equip, statsBonus };
-}
-
 /** Simule un perso avec plusieurs slots overrides (map slot → shopItem|null).
  *  Si la valeur est null pour un slot → on retire l'équipement actuel. */
 function _simulateCharWithBuild(c, slotMap) {
@@ -1919,82 +1899,6 @@ function _simulateCharWithBuild(c, slotMap) {
   });
   const statsBonus = computeEquipStatsBonus(equip);
   return { ...c, equipement: equip, statsBonus };
-}
-
-function _cmpRow(label, cur, next, { numeric = true } = {}) {
-  let deltaHtml = '';
-  if (numeric) {
-    const d = (parseFloat(next) || 0) - (parseFloat(cur) || 0);
-    if (d > 0)      deltaHtml = `<span class="sh-cmp-delta sh-cmp-delta--up">+${d}</span>`;
-    else if (d < 0) deltaHtml = `<span class="sh-cmp-delta sh-cmp-delta--down">${d}</span>`;
-    else            deltaHtml = `<span class="sh-cmp-delta sh-cmp-delta--eq">=</span>`;
-  }
-  const curDisp  = (cur === '' || cur == null) ? '—' : cur;
-  const nextDisp = (next === '' || next == null) ? '—' : next;
-  return `<div class="sh-cmp-row">
-    <span class="sh-cmp-label">${label}</span>
-    <span class="sh-cmp-cur">${curDisp}</span>
-    <span class="sh-cmp-arr">→</span>
-    <span class="sh-cmp-new">${nextDisp}</span>
-    ${deltaHtml}
-  </div>`;
-}
-
-function _renderComparePanel(c, item, slot) {
-  if (!c || !slot) return '';
-  const current = (c.equipement || {})[slot] || null;
-  const sim = _simulateCharWithItem(c, slot, item);
-  const isWeapon = slot.startsWith('Main');
-
-  const rows = [];
-  rows.push(_cmpRow('CA',     calcCA(c),     calcCA(sim)));
-  rows.push(_cmpRow('PV max', calcPVMax(c), calcPVMax(sim)));
-  rows.push(_cmpRow('PM max', calcPMMax(c), calcPMMax(sim)));
-
-  ITEM_STAT_META.forEach(meta => {
-    const cur  = (c.statsBonus  || {})[meta.full] || 0;
-    const next = (sim.statsBonus || {})[meta.full] || 0;
-    if (cur === 0 && next === 0) return;
-    rows.push(_cmpRow(meta.short, cur, next));
-  });
-
-  if (isWeapon) {
-    rows.push(_cmpRow('Dégâts', current?.degats || '—', item.degats || '—', { numeric: false }));
-  }
-
-  // Traits gagnés / perdus
-  const curTraits = new Set(Array.isArray(current?.traits) ? current.traits.filter(Boolean) : []);
-  const newTraitsArr = Array.isArray(item.traits)
-    ? item.traits
-    : (item.trait ? String(item.trait).split(',').map(t => t.trim()).filter(Boolean) : []);
-  const newTraits = new Set(newTraitsArr);
-  const added   = [...newTraits].filter(t => !curTraits.has(t));
-  const removed = [...curTraits].filter(t => !newTraits.has(t));
-
-  const traitsBlock = (added.length || removed.length) ? `
-    <div class="sh-cmp-traits">
-      ${added.map(t => `<span class="sh-cmp-trait sh-cmp-trait--add">+ ${_esc(t)}</span>`).join('')}
-      ${removed.map(t => `<span class="sh-cmp-trait sh-cmp-trait--del">− ${_esc(t)}</span>`).join('')}
-    </div>` : '';
-
-  const curName = current?.nom ? _esc(current.nom) : '<em style="color:var(--text-dim)">— Aucun —</em>';
-  const newName = _esc(item.nom || '');
-
-  return `
-    <div class="sh-cmp">
-      <div class="sh-cmp-head">
-        <span class="sh-cmp-title">🔄 Impact sur ${_esc(c.nom || 'le personnage')}</span>
-        <span class="sh-cmp-slot">${slot}</span>
-      </div>
-      <div class="sh-cmp-names">
-        <div class="sh-cmp-name sh-cmp-name--cur"><span class="sh-cmp-coltitle">Actuel</span>${curName}</div>
-        <div class="sh-cmp-name sh-cmp-name--new"><span class="sh-cmp-coltitle">Nouveau</span>${newName}</div>
-      </div>
-      <div class="sh-cmp-rows">
-        ${rows.join('')}
-      </div>
-      ${traitsBlock}
-    </div>`;
 }
 
 // Vente intégrée : revend l'objet d'inventaire actuellement équipé sur ce slot.

@@ -89,16 +89,6 @@ function _raySegT(ox, oy, rdx, rdy, ax, ay, bx, by) {
   return null;
 }
 
-/** Vrai si les deux segments se croisent (strictement, sans les extrémités). */
-function _segsSect(ax, ay, bx, by, cx, cy, dx, dy) {
-  const d1x = bx-ax, d1y = by-ay, d2x = dx-cx, d2y = dy-cy;
-  const d = d1x*d2y - d1y*d2x;
-  if (Math.abs(d) < 1e-10) return false;
-  const t = ((cx-ax)*d2y - (cy-ay)*d2x) / d;
-  const u = ((cx-ax)*d1y - (cy-ay)*d1x) / d;
-  return t > 0.02 && t < 0.98 && u > 0.02 && u < 0.98;
-}
-
 // ═══════════════════════════════════════════════════════════════════════════════
 // ALGORITHME DE VISIBILITÉ — Radial Sweep
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1527,18 +1517,3 @@ function _refreshWallsBar(page) {
 // ═══════════════════════════════════════════════════════════════════════════════
 // BLOCAGE DE DÉPLACEMENT
 // ═══════════════════════════════════════════════════════════════════════════════
-
-/**
- * Renvoie true si un mur solide (mur ou porte fermée) bloque le chemin
- * d'un token entre deux cases.
- */
-export function fogWallBlocksPath(fromC, fromR, toC, toR, walls) {
-  if (!walls?.length) return false;
-  const C = _CELL;
-  const x1 = (fromC + 0.5)*C, y1 = (fromR + 0.5)*C;
-  const x2 = (toC   + 0.5)*C, y2 = (toR   + 0.5)*C;
-  return walls.some(w => {
-    if (!vttWallState(w).blocksMovement) return false;
-    return _segsSect(x1, y1, x2, y2, w.x1*C, w.y1*C, w.x2*C, w.y2*C);
-  });
-}

@@ -8,7 +8,10 @@ const sharedPresence = readSource(new URL('../assets/js/shared/presence.js', imp
 const layout = readSource(new URL('../assets/js/core/layout.js', import.meta.url));
 const presence = readSource(new URL('../assets/js/features/vtt/vtt-presence.js', import.meta.url));
 const chat = readSource(new URL('../assets/js/features/chat.js', import.meta.url));
-const pages = readSource(new URL('../assets/js/features/pages.js', import.meta.url));
+// pages.js + modules extraits (statistiques, console MJ) chargés à la demande.
+const pages = ['pages', 'statistics', 'admin-console']
+  .map(name => readSource(new URL(`../assets/js/features/${name}.js`, import.meta.url)))
+  .join('\n');
 const vtt = readSource(new URL('../assets/js/features/vtt/vtt.js', import.meta.url));
 const tray = readSource(new URL('../assets/js/features/vtt/vtt-tray.js', import.meta.url));
 const vttChat = readSource(new URL('../assets/js/features/vtt/vtt-chat.js', import.meta.url));

@@ -19,10 +19,7 @@ import { _tokRef } from './vtt-refs.js';
 import { _live } from './vtt-effective.js';
 import { _renderInspectorSoon } from './vtt-inspector.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
-import {
-  CONDITION_LIBRARY, CONDITION_BY_ID, _loadConditionsOverrides, _consumeLuckyReroll,
-  _conditionStatRollMode, _vttConditionsBeforeStateApplication, _vttLogTargetFields, _vttPatchTokenOptimistically,
-} from './vtt.js';
+import { CONDITION_LIBRARY, CONDITION_BY_ID, _loadConditionsOverrides, _consumeLuckyReroll, _conditionStatRollMode, _vttConditionsBeforeStateApplication, _vttPatchTokenOptimistically, _vttLogTargetFields } from './vtt.js';
 
 function getVttConditionLibrary() {
   return CONDITION_LIBRARY.map(c => ({

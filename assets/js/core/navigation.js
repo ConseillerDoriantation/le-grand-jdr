@@ -12,7 +12,7 @@ import { appSplashHtml } from '../shared/html.js';
 import { dispatchAction, dispatchValueAction } from './actions.js';
 import { isFeatureEnabled, isPremiumFeature, isFeatureAllowedByPlan } from '../shared/features.js';
 import { parseRoute, routeUrl } from '../shared/route.js';
-import { ASSET_VERSION } from './version.js';
+import { ensureStylesheet } from '../shared/stylesheet.js';
 import {
   captureViewContext,
   restoreViewContextAfterRender,
@@ -49,6 +49,8 @@ const FEATURE_MAP = {
   vtt:          () => import('../features/vtt/vtt.js'),
   agenda:       () => import('../features/agenda.js'),
   sessions:     () => import('../features/session-center.js'),
+  statistiques: () => import('../features/statistics.js'),
+  admin:        () => import('../features/admin-console.js'),
 };
 
 // Garde les modules déjà chargés pour ne pas re-importer
@@ -110,6 +112,8 @@ async function _ensurePageDocumentStores(page) {
 // eager : le global, les primitives partagées, quick-view, palette et print.
 // Les widgets personnage nécessaires au VTT sont embarqués dans vtt.css.
 // Les autres features chargent uniquement leurs feuilles dédiées.
+// free-page.css : pages qui affichent/éditent des pages libres (bio, Guide,
+// diaporama, joueurs) — attendu avant rendu, replacé à sa position de cascade.
 const FEATURE_CSS = {
   dashboard:  ['quests.css', 'bastion.css', 'dashboard.css'],
   collection: ['collection.css'],
@@ -117,7 +121,7 @@ const FEATURE_CSS = {
   // formats d'arme, styles de combat, matrices de sorts) réutilisent les styles
   // partagés `.sh-admin-*` / `.sh-dmg-*` définis dans shop.css → sinon, ouvertes
   // hors boutique, elles s'affichent sans mise en forme. Chargeur dédoublonné.
-  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css'],
+  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css', 'free-page.css'],
   // L'éditeur d'actions d'un article réutilise directement la modale complète
   // des sorts. Ses styles vivent dans characters.css : elle doit être correcte
   // dès une arrivée directe sur Boutique, sans passage préalable par une fiche.
@@ -125,7 +129,7 @@ const FEATURE_CSS = {
   shop:       ['characters.css', 'shop.css'],
   // Console MJ : admin.css pour la page elle-même. Les CSS des modales (empruntées
   // à d'autres features) sont chargées à l'ouverture de chaque modale via
-  // _adminLazyOpen (pages.js) — inutile de tirer vtt.css/histoire.css avant besoin.
+  // _adminLazyOpen (admin-console.js) — inutile de tirer vtt.css/histoire.css avant besoin.
   admin:      ['admin.css'],
   statistiques: ['admin.css', 'stats.css'],
   npcs:       ['npcs.css', 'characters.css'],
@@ -133,9 +137,9 @@ const FEATURE_CSS = {
   histoire:   ['histoire.css'],
   // Composant modal partagé `.mn-*` (hero/champs/footer) défini dans histoire.css
   // et réutilisé par ces pages → sinon leur modale s'affiche sans style.
-  world:      ['histoire.css'],
-  diapo:      ['diapo.css'],
-  players:    ['histoire.css', 'players.css'],
+  world:      ['histoire.css', 'free-page.css'],
+  diapo:      ['diapo.css', 'free-page.css'],
+  players:    ['histoire.css', 'players.css', 'free-page.css'],
   // agenda.css : le bandeau du Bastion est construit avec les classes partagées
   // `.ag-top`/`.ag-scope`/`.ag-menu`/`.ag-tabs` (entièrement scopées `.ag-*`) →
   // sinon le bandeau s'affiche sans mise en forme. bastion.css garde ses ajouts `bs-*`.
@@ -150,39 +154,9 @@ const FEATURE_CSS = {
   recettes:   ['recipes.css'],
   account:    ['account.css'],
 };
-// Version des assets pour le CSS lazy. On la lit en priorité sur un <link>
-// eager d'index.html (re-téléchargé à chaque reload → toujours à jour), et NON
-// sur le module version.js : ce module, importé sans cache-buster, peut rester
-// en cache navigateur et faire pointer le CSS lazy vers une ancienne variante
-// ?v=… → le CSS n'était jamais rafraîchi sans vidage manuel du cache. Repli sur
-// ASSET_VERSION si aucun lien eager n'est trouvé.
-let _assetVerCache = null;
-function _assetVersion() {
-  if (_assetVerCache) return _assetVerCache;
-  const link = document.querySelector('link[rel="stylesheet"][href*="/assets/css/"][href*="v="]');
-  const m = link && link.href.match(/[?&]v=([^&]+)/);
-  _assetVerCache = (m && m[1]) || ASSET_VERSION;
-  return _assetVerCache;
-}
-
-const _cssLoaded = new Set();
-function _loadCss(file) {
-  if (_cssLoaded.has(file)) return Promise.resolve();
-  _cssLoaded.add(file);
-  return new Promise((resolve) => {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    // Même version que les liens eager d'index.html (cf. core/version.js) :
-    // bumper la version invalide TOUT le CSS d'un coup, eager comme lazy.
-    link.href = `./assets/css/${file}?v=${_assetVersion()}`;
-    link.onload = () => resolve();
-    link.onerror = () => { console.warn('[nav] CSS feature non chargée :', file); resolve(); };
-    document.head.appendChild(link);
-  });
-}
 export function _ensureFeatureCss(page) {
   const files = FEATURE_CSS[page];
-  return files ? Promise.all(files.map(_loadCss)) : Promise.resolve();
+  return files ? Promise.all(files.map(file => ensureStylesheet(file))) : Promise.resolve();
 }
 
 // ── Deep-link : une page = une URL (#page[/sous-route]) ───────────────────

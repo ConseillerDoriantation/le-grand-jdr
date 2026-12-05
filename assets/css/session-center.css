@@ -1,9 +1,4 @@
-.sc-root {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  color: var(--text);
-}
+
 
 .sc-selector {
   display: flex;
@@ -389,31 +384,6 @@
 .sc-avail.no { color: #ff8b8b; background: rgba(255,90,126,.12); }
 .sc-avail.missing { color: var(--text-dim); background: rgba(255,255,255,.04); }
 
-.sc-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 1px;
-  background: var(--border);
-}
-.sc-metrics > div {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  padding: 8px;
-  background: var(--bg-panel, #101827);
-}
-.sc-metrics strong {
-  overflow: hidden;
-  color: #c9b6ff;
-  font-size: 1rem;
-  text-overflow: ellipsis;
-}
-.sc-metrics span {
-  color: var(--text-dim);
-  font-size: .55rem;
-  text-transform: uppercase;
-  letter-spacing: .05em;
-}
 .sc-pane-journal {
   display: flex;
   flex-direction: column;
@@ -751,7 +721,7 @@
 }
 
 @media (max-width: 640px) {
-  .sc-root { gap: 10px; }
+
   .sc-session-tab { flex-basis: 150px; }
   .sc-context,
   .sc-context.has-image {
@@ -843,4 +813,4 @@
 }
 [data-theme="light"] .sc-enter-table-copy small { color: #64748b; }
 [data-theme="light"] .sc-enter-table-copy strong { color: #0f172a; }
-[data-theme="light"] .sc-metrics > div { background: #fff; }
+

@@ -15,9 +15,9 @@ import { listLinkedNpcs } from './data/npcs.repo.js';
 import { listMissionsWithPlaces } from './data/story.repo.js';
 
 // Rendu
-import { bindViewport, applyTransform, zoom, resetView, screenToNorm, getImageSize } from './render/viewport.js';
+import { bindViewport, applyTransform, zoom, resetView, screenToNorm } from './render/viewport.js';
 import { bindMarkers, renderMarkers, updateMarkerScales } from './render/markers.js';
-import { bindFog, renderFog, startFogDraw, stopFogDraw, clearFog, togglePlayerPreview, updateFogScales } from './render/fog.js';
+import { bindFog, renderFog, startFogDraw, stopFogDraw, togglePlayerPreview, updateFogScales } from './render/fog.js';
 
 // UI
 import { bindSidepanel } from './ui/sidepanel.js';

@@ -41,7 +41,7 @@ test('le responsive passe de la liste au détail sous 860 px', () => {
 });
 
 test('le CSS Joueurs est chargé seulement avec la feature', () => {
-  assert.match(navigation, /players:\s*\['histoire\.css', 'players\.css'\]/);
+  assert.match(navigation, /players:\s*\['histoire\.css', 'players\.css', 'free-page\.css'\]/);
   assert.doesNotMatch(players, /subscribeCollection\('presence'/);
 });
 

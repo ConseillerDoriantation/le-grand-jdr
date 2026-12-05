@@ -12,7 +12,8 @@ const crop = read('assets/js/shared/image-crop.js');
 
 test('la refonte Collection est modulaire et reste chargée par l entrée historique', () => {
   assert.match(entry, /renderCollectionPage.*collection\/runtime\.js/);
-  for (const file of ['data.js', 'table.js', 'inspector.js', 'settings.js', 'player.js', 'present.js']) {
+  // Implémentation dans runtime.js + data.js (les fichiers-frontières vides ont été retirés).
+  for (const file of ['data.js', 'runtime.js']) {
     assert.equal(existsSync(new URL(`assets/js/features/collection/${file}`, root)), true, file);
   }
 });

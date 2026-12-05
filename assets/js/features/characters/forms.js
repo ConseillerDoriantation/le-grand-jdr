@@ -14,7 +14,6 @@ import { runSpellRerenderIfHosted, spellHostCollection } from './spells.js';
 import { loadAllUsers } from '../../core/adventure.js';
 import { _esc } from '../../shared/html.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
-import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../../shared/inventory-history.js';
 import PAGES from '../pages.js';
 
 import { getCharacterById } from '../../shared/character-state.js';
@@ -162,12 +161,6 @@ export function editVitalCurrent(stat, el, charId) {
 // ══════════════════════════════════════════════
 // NOTES LIBRES
 // ══════════════════════════════════════════════
-export async function saveNotes() {
-  const c = STATE.activeChar; if(!c) return;
-  const notes = document.getElementById('char-notes-area')?.value||'';
-  c.notes = notes;
-  if (await trySave('characters', c.id, {notes})) showNotif('Notes sauvegardées !','success');
-}
 
 // ══════════════════════════════════════════════
 // SORTS (toggle / delete)
@@ -426,19 +419,6 @@ export async function setSortValidation(idx, status, note) {
     showNotif(`Sort ${label}.`, nextStatus === 'no' ? 'info' : 'success');
     if (!runSpellRerenderIfHosted(c)) _renderFormsChar(c, 'sorts');
   }
-}
-
-export async function deleteInvItem(idx) {
-  const c=STATE.activeChar; if(!c) return;
-  const item = c.inventaire?.[idx];
-  c.inventaire.splice(idx,1);
-  const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('delete', item, 1, {
-    actorUid: STATE.user?.uid || '',
-    actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-    source: 'Inventaire',
-  }));
-  c.inventoryHistory = historyPatch.inventoryHistory;
-  if (await trySave('characters',c.id,{inventaire:c.inventaire, ...historyPatch})) _renderFormsChar(c, 'inventaire');
 }
 
 // ══════════════════════════════════════════════
@@ -727,43 +707,6 @@ async function confirmReassignChar(charId) {
 // ══════════════════════════════════════════════
 // TITRES
 // ══════════════════════════════════════════════
-export function manageTitres(charId) {
-  const c = getCharacterById(charId);
-  if (!c) return;
-  _editTitres = [...(c.titres||[])];
-  openModal('', `
-    <div class="cs-titres-modal">
-      <div class="cs-titres-head">
-        <div class="cs-titres-head-ico">🏅</div>
-        <div class="cs-titres-head-txt">
-          <h2 class="cs-titres-title">Titres</h2>
-          <p class="cs-titres-sub">Distinctions affichées sous le nom de <b>${_esc(c.nom || 'ce personnage')}</b>.</p>
-        </div>
-      </div>
-
-      <div id="titres-list" class="cs-titres-list">${_titresListHtml()}</div>
-
-      <div class="cs-titres-add">
-        <input class="input-field" id="ei-titre-new" autocomplete="off"
-          placeholder="Ex : Héros de la Vallée, Tueur de dragons…">
-        <button class="btn btn-outline btn-sm" data-action="addTitre">＋ Ajouter</button>
-      </div>
-
-      <div class="cs-titres-footer">
-        <button class="btn btn-outline btn-sm" data-action="closeTitres">Annuler</button>
-        <div style="flex:1"></div>
-        <button class="btn btn-gold" data-action="saveTitres" data-id="${charId}">💾 Enregistrer</button>
-      </div>
-    </div>
-  `);
-  // Entrée = ajouter (remplace l'ancien onkeydown inline, migré en JS)
-  setTimeout(() => {
-    _initTitresSortable();
-    const inp = document.getElementById('ei-titre-new');
-    inp?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addTitre(); } });
-    inp?.focus();
-  }, 30);
-}
 
 function _titresListHtml() {
   const titres = _editTitres || [];

@@ -12,14 +12,14 @@ import { loadDamageTypes } from '../../shared/damage-types.js';
 import { loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
 import { loadSpellMatrices, getMatrixSuggestions, getComboConfig, getProtectionReductionStep } from '../../shared/spell-matrices.js';
 import { getArmorSetData, getMainWeapon } from './data.js';
-import { getEnabledSpellResources, getSpellSystemMode, loadSpellSystem, spellRuneCost, spellSetCostDelta } from '../../shared/spell-system.js';
+import { getEnabledSpellResources, getSpellSystemMode, loadSpellSystem, spellRuneCost } from '../../shared/spell-system.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { pickImageFile } from '../../shared/image-upload.js';
 import { panZoomCropHTML, attachPanZoomCrop } from '../../shared/image-crop.js';
 import { resolveSpellModifierStat, usesArmorSetBonuses, usesSpellMastery, lightSpellRadius, getAfflictionMode, spellConditionId, getProtectionModes, getProtectionRestoreMode, protectionSplitAllowed, isProtectionMultiMode, protectionRunesFor } from '../../shared/spell-runes.js';
 import { calculateInvocationDerivedStats, getPreparedInvocationActions, INVOCATION_ABILITIES, INVOCATION_DEFAULT_STATS, invocationStatModifier, normalizeInvocationSelection, normalizeInvocationStats } from '../../shared/invocation-stats.js';
-import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampDispDim, _ampCrossDim, _ampLength, _zoneDims, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortAction, _getSortCA, _getSortProtectionMode, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, spellCostMult } from './spells-calc.js';
+import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneDims, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes } from './spells-calc.js';
 import { computeSheetLines, renderSheetLines } from '../../shared/spell-sheet-lines.js';
 import { shouldTrackSpellStats } from '../../shared/spell-stats-policy.js';
 import { spellPlayChanges, spellPlayDiff, spellPlaySnapshot } from '../../shared/spell-validation.js';
@@ -943,37 +943,6 @@ function _sortsRestoreSearchFocus() {
   try { el.setSelectionRange(n, n); } catch { /* type non textuel */ }
 }
 
-// scrollIntoView() déplace aussi l'axe horizontal. Dans la fiche Personnage,
-// #char-sheet-area masque cet axe mais reste défilable par script : ouvrir une
-// fiche de sort pouvait donc repousser le portrait et la navigation hors écran.
-// On ne corrige ici que l'axe vertical, sans jamais toucher à scrollLeft.
-function _sortsScrollIntoViewY(el, block = 'nearest') {
-  if (!el) return;
-  const sheetScroller = document.getElementById('char-sheet-area');
-  const usesSheetScroller = sheetScroller
-    && sheetScroller.scrollHeight > sheetScroller.clientHeight
-    && ['auto', 'scroll'].includes(getComputedStyle(sheetScroller).overflowY);
-  const viewport = usesSheetScroller
-    ? sheetScroller.getBoundingClientRect()
-    : { top: 0, bottom: window.innerHeight, height: window.innerHeight };
-  const rect = el.getBoundingClientRect();
-  const topInset = usesSheetScroller ? 12 : 72;
-  const viewTop = viewport.top + topInset;
-  const viewBottom = viewport.bottom - 16;
-  let delta = 0;
-
-  if (block === 'start') delta = rect.top - viewTop;
-  else if (block === 'center') delta = rect.top + rect.height / 2 - (viewTop + viewBottom) / 2;
-  else if (rect.top < viewTop) delta = rect.top - viewTop;
-  else if (rect.bottom > viewBottom) delta = rect.bottom - viewBottom;
-
-  if (Math.abs(delta) < 1) return;
-  if (usesSheetScroller) {
-    sheetScroller.scrollTo({ top: sheetScroller.scrollTop + delta, behavior: 'smooth' });
-  } else {
-    window.scrollBy({ top: delta, behavior: 'smooth' });
-  }
-}
 function _sortsSetSearch(v, opts = {}) {
   _sortsSearch = v || '';
   if (_sortsSearchTimer) clearTimeout(_sortsSearchTimer);

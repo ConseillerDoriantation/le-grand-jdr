@@ -7,7 +7,7 @@ import { isTypingTarget } from '../shared/typing-target.js';
 import { loadCollection, getCachedCollection, loadChars, addToCol, updateInCol, getDocData, saveDoc, replaceDoc, batchUpdateInCol } from '../data/firestore.js';
 import { trySave, confirmDelete } from '../shared/crud.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
-import { openModal, closeModal, pushModal, popModal, confirmModal, promptModal } from '../shared/modal.js';
+import { openModal, closeModal, popModal, confirmModal, promptModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { _ensureFeatureCss } from '../core/navigation.js';
@@ -734,66 +734,6 @@ function _bstPlayerAvatar(p, size = 22) {
   return `<span class="bst-asp-av is-i" style="${s}">${_esc((STATE.profile?.pseudo || 'M').charAt(0).toUpperCase())}</span>`;
 }
 
-function _damageTypeBadge(typeId, types, color) {
-  const type = (types || []).find(t => t.id === typeId);
-  const label = type ? `${_esc(type.label)}` : _esc(typeId);
-  return `<span style="font-size:.72rem;padding:.18rem .5rem;border-radius:999px;border:1px solid ${color};color:${color};background:${color}1a">${label}</span>`;
-}
-
-function _renderRelationCard(rel, ids, types) {
-  if (!Array.isArray(ids) || ids.length === 0) return '';
-  return `<div style="display:flex;flex-direction:column;gap:.35rem;padding:.5rem .6rem;
-    border:1px solid ${rel.color}33;background:${rel.color}10;border-radius:10px;border-left:3px solid ${rel.color}">
-    <div style="display:flex;align-items:center;gap:.4rem">
-      <span style="font-size:.9rem">${_esc(rel.shortLabel || '')}</span>
-      <span style="font-size:.74rem;font-weight:700;color:${rel.color};letter-spacing:.02em">${rel.label}</span>
-      <span style="font-size:.62rem;color:var(--text-dim);margin-left:auto">${rel.shortLabel}</span>
-    </div>
-    <div style="display:flex;flex-wrap:wrap;gap:.3rem">
-      ${ids.map(id => _damageTypeBadge(id, types, rel.color)).join('')}
-    </div>
-  </div>`;
-}
-
-function _renderDamageProfile(beast, types) {
-  if (!beast) return '';
-  const cards = DAMAGE_RELATIONS.map(rel => {
-    const ids = Array.isArray(beast[rel.key]) ? beast[rel.key] : [];
-    if (!ids.length) return null;
-    const tags = ids.map(id => {
-      const type = (types||[]).find(t => t.id === id);
-      const label = type ? `${_esc(type.label)}` : _esc(id);
-      return `<span class="bst-dmg-tag" style="border-color:${rel.color}55;color:${rel.color}">${label}</span>`;
-    }).join('');
-    return `<div class="bst-dmg-card" style="border-color:${rel.color}33;border-left-color:${rel.color}">
-      <div class="bst-dmg-head">
-        <span class="bst-dmg-name" style="color:${rel.color}">${rel.label}</span>
-        <span class="bst-dmg-rule">${rel.shortLabel}</span>
-      </div>
-      <div class="bst-dmg-tags">${tags}</div>
-    </div>`;
-  }).filter(Boolean);
-  if (!cards.length) return '';
-  return `<div class="bst-section">
-    <div class="bst-section-title">Relations aux degats</div>
-    <div class="bst-dmg-grid">${cards.join('')}</div>
-  </div>`;
-}
-
-/** Mini-rÃ©cap pictogrammes pour la card admin (compact). */
-function _renderDamageProfileMini(beast) {
-  if (!beast) return '';
-  const parts = DAMAGE_RELATIONS
-    .map(rel => {
-      const n = (beast[rel.key] || []).length;
-      if (!n) return null;
-      return `<span title="${rel.label} (${n})" style="display:inline-flex;align-items:center;gap:1px;font-size:.6rem;color:${rel.color};background:${rel.color}1a;border:1px solid ${rel.color}55;padding:0 4px;border-radius:6px">${rel.icon}<strong style="font-size:.55rem">${n}</strong></span>`;
-    })
-    .filter(Boolean);
-  if (!parts.length) return '';
-  return `<div style="display:flex;gap:3px;flex-wrap:wrap;margin-top:.3rem">${parts.join('')}</div>`;
-}
-
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // Ã‰DITION INLINE â€” Panneau admin (auto-save Firestore)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -1021,14 +961,6 @@ function _bstCycleChance(id, i) {
   _bstResyncPanel();
 }
 
-// Jet d'un nombre ou d'une formule XdY (simulation locale, aucune écriture).
-function _bstRoll(s) {
-  const m = String(s || '').trim().match(/^(\d*)d(\d+)(?:\s*\+\s*(\d+))?$/i);
-  if (!m) { const n = parseInt(s); return Number.isFinite(n) ? n : 0; }
-  let t = +(m[3] || 0); const n = +(m[1] || 1);
-  for (let k = 0; k < n; k++) t += 1 + Math.floor(Math.random() * +m[2]);
-  return t;
-}
 // « Tirer le butin » : simule la chute (chances + quantités + or). Vérification MJ.
 function _bstDrawLoot(id) {
   const c = STORE.creatures.find(x => x.id === id); if (!c) return;
@@ -2331,20 +2263,6 @@ export async function openBestiaryRanksAdmin() {
 }
 
 function _bstSetRang(rang) { STORE.filterRang = rang; _render(); }
-function _bstSelectRang(rang) {
-  const sel = document.getElementById('bst-rang-selector');
-  if (!sel) return;
-  sel.dataset.rang = rang;
-  sel.querySelectorAll('[data-rang-btn]').forEach(btn => {
-    const r = btn.dataset.rangBtn;
-    const active = r === rang;
-    const rst = _rankStyle(r);
-    btn.style.fontWeight = active ? '700' : '400';
-    btn.style.border     = `1px solid ${active ? rst.border : 'var(--border)'}`;
-    btn.style.background = active ? rst.bg  : 'var(--bg-elevated)';
-    btn.style.color      = active ? rst.color : 'var(--text-dim)';
-  });
-}
 // Recherche : met à jour la valeur puis, après une courte pause de frappe, la
 // grille seule (pas de rerender complet → focus et curseur du champ intacts).
 let _bstSearchTimer = null;
@@ -2603,22 +2521,6 @@ function _bstSetStat(id, key, val) {
   }
   STORE.tracker[id][key] = next;
   _saveTracker();
-}
-
-function _bstSetNotes(id, val) {
-  if (!STORE.tracker[id]) STORE.tracker[id] = {};
-  STORE.tracker[id].notes = val;
-  _saveTracker();
-}
-
-function _bstReset(id) {
-  const c = STORE.creatures.find(x=>x.id===id); if (!c) return;
-  // Vue MJ : remet les vraies valeurs. Vue joueur (ou MJ consultant un joueur) : remet les estimations Ã  zÃ©ro.
-  STORE.tracker[id] = _isAdminView()
-    ? { pvActuel: parseInt(c.pvMax)||0, pmActuel: parseInt(c.pmMax)||0, notes:'' }
-    : { pvActuel: 0, pmActuel: 0, caEstimee: 0, vitEstimee: 0, xpEstimee: 0, pvCombat: 0, notes:'', deductions:{} };
-  _saveTracker();
-  _render();
 }
 
 // â”€â”€ Override PAGES.bestiaire + exports â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

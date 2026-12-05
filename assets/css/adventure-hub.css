@@ -16,16 +16,12 @@
 }
 
 .av-page *,
-.adv-create-v3 *,
 .adv-manage-v3 * { box-sizing: border-box; }
 
 .av-page button,
-.adv-create-v3 button,
 .adv-manage-v3 button,
 .av-page input,
 .av-page select,
-.adv-create-v3 input,
-.adv-create-v3 textarea,
 .adv-manage-v3 input,
 .adv-manage-v3 textarea {
   font: inherit;
@@ -109,8 +105,7 @@
 }
 
 .av-btn,
-.av-link-btn,
-.av-text-danger {
+.av-link-btn {
   min-height: 34px;
   border: 0;
   border-radius: 12px;
@@ -149,14 +144,12 @@
 .av-btn.is-locked { opacity: .52; }
 .av-btn b { margin-right: 5px; font-size: 16px; line-height: 0; }
 
-.av-link-btn,
-.av-text-danger {
+.av-link-btn {
   padding: 6px 4px;
   background: transparent;
 }
 .av-link-btn { color: #7187a4; }
 .av-link-btn:hover { color: #a8bdd8; }
-.av-text-danger { color: #ff708e; }
 
 .av-invitations {
   margin-bottom: 18px;
@@ -746,7 +739,6 @@
   padding: 0 !important;
   overflow: hidden;
 }
-.adv-create-v3,
 .adv-manage-v3 {
   --av-line: rgba(139, 164, 196, .16);
   --av-line-strong: rgba(139, 164, 196, .28);

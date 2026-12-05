@@ -449,13 +449,4 @@ export async function persistStore(store, previous) {
   return snapshotStore(store);
 }
 
-export async function persistItem(item, shelf) {
-  const prepared = await prepareItemForFirestore(item, shelf);
-  if (!prepared) throw new Error(`L’élément « ${item.nom || item.id} » dépasse encore la limite Firestore après compression.`);
-  Object.assign(item, prepared);
-  const data = secretDoc(prepared);
-  await saveDoc('collection_secret', item.id, data);
-  await replaceDoc('collection', item.id, publicProjection(prepared, shelf));
-}
-
 export const collectionDataTestApi = { normalizeShelf, normalizeItem, publicProjection, utf8Bytes, itemDocumentsFit, chunkWrites };

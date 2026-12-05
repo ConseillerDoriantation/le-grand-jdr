@@ -7,15 +7,6 @@
 ═══════════════════════════════════════════════════════════ */
 
 /* ── Overlay sidebar (mobile uniquement) ─────────────────── */
-.sidebar-overlay {
-  display: none;
-  position: fixed;
-  inset: 0;
-  background: rgba(4, 8, 20, 0.58);
-  backdrop-filter: blur(10px);
-  z-index: var(--z-mobile-scrim);
-}
-.sidebar-overlay.show { display: block; }
 
 /* ═══════════════════════════════════════════════════════════
    BOTTOM NAV  (définie globalement, affichée < 768px)
@@ -309,14 +300,12 @@
 
   /* Sidebar cachée, bottom nav visible */
   .sidebar         { display: none !important; }
-  .sidebar-overlay { display: none !important; }
+
   .main-content    { padding: 0; overflow-y: visible; }
   .bottom-nav      { display: flex; }
 
   /* Grilles génériques */
-  .grid-2,
-  .grid-3 { grid-template-columns: 1fr; }
-  .grid-4 { grid-template-columns: 1fr 1fr; }
+  .grid-2 { grid-template-columns: 1fr; }
 
   /* Pages avec sidebar latérale fixe → empilées */
   /* npcs.js : 280px sidebar + 1fr */
@@ -336,16 +325,11 @@
   /* Guide : responsive géré dans features.css (bloc « GUIDE (world.js) »). */
 
   /* Fiche perso : panneau gauche sur toute la largeur */
-  .cs-shell { grid-template-columns: 1fr; }
+
   .cs-top {
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
     border-right: 1px solid var(--border);
     border-bottom: none;
-  }
-  .cs-right-col {
-    grid-row: 2;
-    grid-column: 1;
-    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   }
 
   /* Typographie */
@@ -357,11 +341,6 @@
   .card { padding: 1rem; border-radius: 20px; }
 
   /* Grilles spécifiques aux pages */
-  .char-grid       { grid-template-columns: repeat(3, 1fr); }
-  .npc-grid,
-  .achievement-grid { grid-template-columns: 1fr; }
-  .players-grid    { grid-template-columns: repeat(2, 1fr); }
-  .collection-grid { grid-template-columns: repeat(3, 1fr); }
 
   /* Modal : bottom sheet */
   .modal-overlay { align-items: flex-end; }
@@ -423,7 +402,6 @@
   #header-username  { display: none; }
   .admin-badge      { display: none !important; }
   .btn-theme        { display: none; }
-  .header-admin-link { display: none; }
 
   /* Logo plus compact */
   .header-logo {
@@ -464,12 +442,9 @@
   .more-menu    { gap: .45rem; }
   .bottom-nav-item { font-size: .58rem; }
   .more-grid { grid-template-columns: repeat(2, 1fr); }
-  .players-grid { grid-template-columns: 1fr; }
-  .collection-grid { grid-template-columns: repeat(2, 1fr); }
-  .char-grid    { grid-template-columns: repeat(2, 1fr); }
 
   /* Stat chips feuille perso : 2 colonnes */
-  .cs-carac-grid { grid-template-columns: repeat(3, 1fr); }
+
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -483,11 +458,7 @@
     min-height: 44px;
     padding: 0 .9rem;
   }
-  .quest-join-btn {
-    min-height: 44px;
-    padding: 0 14px;
-    font-size: .82rem;
-  }
+
   .quest-icon-btn {
     min-height: 44px;
     min-width: 44px;
@@ -501,10 +472,6 @@
   }
 
   /* ── 2. Lisibilité — plancher de taille pour le contenu dense ── */
-  .quest-badge       { font-size: .72rem; }
-  .quest-card-desc   { font-size: .84rem; line-height: 1.55; }
-  .quest-parts-count { font-size: .74rem; }
-  .quest-card-title  { font-size: 1rem; }
 
   /* Bestiaire : cartes et panel */
   .bst-panel-slot  { max-width: 100% !important; }
@@ -529,7 +496,7 @@
 ═══════════════════════════════════════════════════════════ */
 @media (max-width: 400px) {
   .app-layout { padding: 10px 8px 88px; }
-  .quest-card { padding: .85rem .75rem; }
+
   .bst-grid-wrap { padding: 10px 8px 24px !important; }
 }
 
@@ -560,8 +527,9 @@
 }
 @media (min-width: 2200px) {
   :root { --content-max: 2300px; --page-max: 2100px; }
-  .ag-root, .bs-root, .dv2-root,
-  .pp-page, .world-shell, .npc-page {
+  .pp-page,
+.world-shell,
+.npc-page {
     padding-left:  clamp(2rem, 4vw, 5rem);
     padding-right: clamp(2rem, 4vw, 5rem);
   }
@@ -571,8 +539,9 @@
 }
 @media (min-width: 3000px) {
   :root { --content-max: 3000px; --page-max: 2800px; }
-  .ag-root, .bs-root, .dv2-root,
-  .pp-page, .world-shell, .npc-page {
+  .pp-page,
+.world-shell,
+.npc-page {
     padding-left:  clamp(3rem, 5vw, 7rem);
     padding-right: clamp(3rem, 5vw, 7rem);
   }
@@ -664,54 +633,15 @@
 }
 
 /* Collection : seule la progression reste visible. */
-#main-content[data-page="collection"] .coll-page-header {
-  min-height: 0;
-  margin: 0 0 8px !important;
-  padding: 0 !important;
-  border: 0;
-}
-
-#main-content[data-page="collection"] .coll-title-glyph,
-#main-content[data-page="collection"] .coll-title-copy { display: none !important; }
-#main-content[data-page="collection"] .coll-title-line { justify-content: flex-start; }
-#main-content[data-page="collection"] .coll-head-counter { margin-left: 0; }
-#main-content[data-page="collection"] .coll-page-header:not(:has(.coll-head-counter)) { display: none; }
 
 /* En-têtes métiers : même géométrie, sans effet de "hero" disparate. */
-#main-content[data-page="agenda"] .ag-hero,
-#main-content[data-page="players"] .pp-hero,
-#main-content[data-page="bastion"] .bs-root-v2 .bs-hero {
-  margin: 0 !important;
-  padding: 3px 2px 10px !important;
-  border: 0 !important;
-  border-bottom: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
 
-#main-content[data-page="agenda"] .ag-hero::before,
-#main-content[data-page="bastion"] .bs-hero::before { display: none !important; }
-
-#main-content[data-page="agenda"] .ag-hero-text,
-#main-content[data-page="players"] .pp-hero-title-block,
-#main-content[data-page="bestiaire"] .bst-title-cluster,
-#main-content[data-page="aventures"] .adv-command-main {
+#main-content[data-page="bestiaire"] .bst-title-cluster {
   display: none !important;
 }
 
-#main-content[data-page="agenda"] .ag-hero,
-#main-content[data-page="bestiaire"] .bst-shell-head,
-#main-content[data-page="aventures"] .adv-command {
+#main-content[data-page="bestiaire"] .bst-shell-head {
   justify-content: flex-end;
-}
-
-#main-content[data-page="players"] .pp-hero-band {
-  justify-content: flex-start;
-}
-
-#main-content[data-page="players"] .pp-hero:not(:has(.pp-hero-stats, .pp-roster-summary)) {
-  display: none;
 }
 
 #main-content[data-page="bestiaire"] .bst-shell-head:not(:has(.bst-head-actions > *)) {
@@ -719,17 +649,11 @@
 }
 
 #main-content[data-page="world"] .world-atlas,
-#main-content[data-page="agenda"] .ag-root,
-#main-content[data-page="bastion"] .bs-root,
 #main-content[data-page="players"] .pp-page {
   gap: 0;
 }
 
-#main-content[data-page="agenda"] .ag-hero-sub,
-#main-content[data-page="players"] .pp-hero-subtitle,
-#main-content[data-page="bastion"] .bs-hero-desc,
-#main-content[data-page="bestiaire"] .bst-title-cluster p,
-#main-content[data-page="aventures"] .adv-command-main p {
+#main-content[data-page="bestiaire"] .bst-title-cluster p {
   margin-top: 3px;
   color: var(--text-muted);
   font-size: .76rem;
@@ -737,49 +661,7 @@
   line-height: 1.35;
 }
 
-#main-content[data-page="players"] .pp-hero-stat {
-  min-height: 38px;
-  padding: 6px 8px;
-  border-radius: 7px;
-}
-#main-content[data-page="players"] .pp-hero-stat-num { font-size: 1rem; }
-#main-content[data-page="players"] .pp-hero-stat-lbl { margin-top: 2px; font-size: .52rem; }
-
-#main-content[data-page="players"] .pp-hero { margin-bottom: 12px !important; }
-#main-content[data-page="players"] .pp-roster-summary { margin-top: 10px; }
-
-#main-content[data-page="bastion"] .bs-hero-emoji {
-  width: 34px;
-  height: 34px;
-  font-size: 1.15rem;
-  filter: none;
-}
-
-#main-content[data-page="bastion"] .bs-hero-body {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-}
-
-#main-content[data-page="bastion"] .bs-hero-eyebrow {
-  margin: 0;
-  order: 2;
-}
-
-#main-content[data-page="bastion"] .bs-hero-title {
-  order: 1;
-  margin: 0 !important;
-  font-family: inherit !important;
-  font-size: .82rem !important;
-  font-weight: 750 !important;
-  line-height: 1.2 !important;
-}
-
-#main-content[data-page="bastion"] .bs-hero-desc { display: none !important; }
-
-#main-content[data-page="bestiaire"] .bst-shell-head,
-#main-content[data-page="aventures"] .adv-command {
+#main-content[data-page="bestiaire"] .bst-shell-head {
   align-items: center;
   min-height: 0;
   margin: 0 0 8px !important;
@@ -790,11 +672,7 @@
 /* La mission active reste un contenu ; l'etat vide n'a pas besoin d'un titre. */
 #main-content[data-page="story"] .trame-banner--empty { display: none; }
 
-#main-content[data-page="bestiaire"] .bst-kicker,
-#main-content[data-page="aventures"] .adv-kicker,
-#main-content[data-page="agenda"] .ag-eyebrow,
-#main-content[data-page="players"] .pp-hero-eyebrow,
-#main-content[data-page="bastion"] .bs-hero-eyebrow {
+#main-content[data-page="bestiaire"] .bst-kicker {
   margin-bottom: 2px;
   color: var(--text-dim);
   font-size: .56rem;
@@ -804,11 +682,7 @@
 @media (max-width: 768px) {
   #main-content[data-page] { --app-page-gutter: 0px; }
 
-  #main-content[data-page="agenda"] .ag-hero,
-  #main-content[data-page="players"] .pp-hero-band,
-  #main-content[data-page="bastion"] .bs-root-v2 .bs-hero,
-  #main-content[data-page="bestiaire"] .bst-shell-head,
-  #main-content[data-page="aventures"] .adv-command {
+  #main-content[data-page="bestiaire"] .bst-shell-head {
     align-items: flex-start;
   }
 

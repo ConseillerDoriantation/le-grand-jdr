@@ -147,8 +147,6 @@ export function spellSetCostDelta(pmDelta, res) {
   return Math.round(delta * spellRuneCost('__noyau', res) / noyauPm);
 }
 
-export function getSpellCostTable() { return _fullCostTable((_config || DEFAULT_CONFIG).costTable); }
-
 export async function loadSpellSystem({ refresh = false } = {}) {
   if (_config && !refresh) return _config;
   if (_loadPromise && !refresh) return _loadPromise;

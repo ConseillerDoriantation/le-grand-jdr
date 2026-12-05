@@ -394,17 +394,6 @@ function _renderAdvCard(adv) {
   </div>`;
 }
 
-function _renderCreateFirst() {
-  return `
-    <div class="adv-empty">
-      <div class="adv-empty-icon">🗺️</div>
-      <div class="adv-empty-title">Aucune aventure</div>
-      <p class="adv-empty-text">Crée ta première aventure pour commencer.</p>
-      <button class="btn btn-gold" data-action="openCreateAdventureModal">✨ Créer une aventure</button>
-    </div>
-  `;
-}
-
 function _renderWaiting(pseudo) {
   return `
     <div class="adv-empty">

@@ -17,13 +17,25 @@
 // ══════════════════════════════════════════════
 
 import {
-  auth, db,
-  doc, setDoc, getDoc,
-  collection, collectionGroup, getDocs,
-  addDoc, updateDoc, deleteDoc,
+  auth,
+  db,
+  doc,
+  setDoc,
+  getDoc,
+  collection,
+  getDocs,
+  addDoc,
+  updateDoc,
+  deleteDoc,
   onSnapshot,
-  query, where, orderBy, limit,
-  writeBatch, runTransaction, Timestamp, serverTimestamp,
+  query,
+  where,
+  orderBy,
+  limit,
+  writeBatch,
+  runTransaction,
+  Timestamp,
+  serverTimestamp,
 } from '../config/firebase.js';
 
 // ── Scope aventure ─────────────────────────────
@@ -1229,25 +1241,6 @@ export async function deleteFromAdventureCol(adventureId, col, id) {
 // ── Spécifique personnages ─────────────────────
 const _inventoryNormAttempted = new Set();
 const _lacerationMigrAttempted = new Set();
-
-// Personnages d'un joueur dans TOUTES ses aventures (via collectionGroup).
-// Sert l'écran Compte (portraits d'avatar cross-aventures). Requiert une règle
-// collectionGroup `characters` (uid == self) + un index collection-group sur
-// `uid`. Échec (règle/index absents) → [] (l'appelant retombe sur l'aventure
-// courante). Lecture ponctuelle, hors des caches session-live.
-export async function loadMyCharactersAcrossAdventures(uid) {
-  if (!uid) return [];
-  try {
-    const snap = await getDocs(query(collectionGroup(db, 'characters'), where('uid', '==', uid)));
-    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  } catch (e) {
-    // On logge le MESSAGE complet (pas juste le code) : en cas d'index manquant,
-    // Firestore y met un lien direct « create index » à cliquer.
-    console.warn('[firestore] characters cross-aventures (collectionGroup) — index/règle manquant ?',
-      '\ncode:', e?.code, '\n', e?.message || e);
-    return [];
-  }
-}
 
 // Personnages d'UNE aventure donnée (par id), sans toucher au scope courant.
 // Filtre optionnel sur `uid`. Utilise l'index single-field AUTOMATIQUE sur `uid`

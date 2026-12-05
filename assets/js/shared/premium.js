@@ -65,7 +65,3 @@ export function canCreateAdventure(profile = STATE.profile, adventures = STATE.a
 export function planLabel(profile = STATE.profile) {
   return hasPremiumAccess(profile) ? 'Premium' : 'Gratuit';
 }
-
-export function planLimits(profile = STATE.profile) {
-  return PREMIUM_LIMITS[accountPlanOf(profile)] || PREMIUM_LIMITS.free;
-}

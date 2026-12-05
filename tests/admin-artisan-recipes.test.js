@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const root = new URL('../', import.meta.url);
-const pages = readFileSync(new URL('assets/js/features/pages.js', root), 'utf8');
+const pages = readFileSync(new URL('assets/js/features/admin-console.js', root), 'utf8');
 const settings = readFileSync(new URL('assets/js/shared/artisan-settings.js', root), 'utf8');
 
 test('la Console MJ expose un accès direct aux recettes d’artisanat', () => {
