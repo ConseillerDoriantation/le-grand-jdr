@@ -13295,6 +13295,16 @@ button.cs-grim-tg:hover { background:var(--surface-3); color:var(--text); }
   .cs-grim.is-sheet-open .cs-grim-sheet-x { display:grid; place-items:center; position:absolute; top:10px; right:10px; width:40px; height:40px; border-radius:12px; border:1px solid var(--border-md); background:var(--surface-2); color:var(--text-muted); cursor:pointer; }
   .cs-grim-sh-head { padding-right:44px; }
 }
+/* Écran large mais colonne trop étroite pour la fiche à côté (≈ 901–1600 px) :
+   la fiche passait SOUS la liste, hors champ, et un clic sur un sort ne montrait
+   rien. Même panneau du bas qu'en mobile, mais collant (sticky) et non fixed :
+   le conteneur de requête crée un bloc conteneur qui piégerait un fixed. */
+@container cs-grim-body (max-width: 895px) {
+  .cs-grim-sheet { display:none; }
+  .cs-grim.is-sheet-open .cs-grim-sheet { display:flex; position:sticky; bottom:0; z-index:5; max-height:min(60vh, 560px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; border-radius:20px 20px 0 0; box-shadow:0 -20px 50px rgba(0,0,0,.55); }
+  .cs-grim.is-sheet-open .cs-grim-sheet-x { display:grid; place-items:center; position:absolute; top:10px; right:10px; width:40px; height:40px; border-radius:12px; border:1px solid var(--border-md); background:var(--surface-2); color:var(--text-muted); cursor:pointer; }
+  .cs-grim-sh-head { padding-right:44px; }
+}
 @media (max-width: 640px) {
   .cs-grim-segs { flex:1 1 100%; }
   .cs-grim-seg { flex:1 1 0; justify-content:center; padding:0 6px; }
