@@ -792,6 +792,29 @@ export function _relationGraph(items = [], mode = 'characters', groupLists = _al
 const _REL_SENT_COLOR = { '': 'rgba(200,212,232,.55)', lien: '#c8aaff', allie: '#5dd5a8', neutre: '#f4c430', ennemi: '#ff8ca7', mefiance: '#ffb070' };
 const _REL_SENT_LBL = { lien: 'Allié', allie: 'Amical', neutre: 'Neutre', ennemi: 'Hostile', mefiance: 'Méfiant', '': '' };
 
+// Détail DIRECTIONNEL d'un lien déclaré : un lien peut être à sens unique ou
+// réciproque, et chaque côté déclare SON propre rôle/sentiment. On expose donc
+// chaque sens saisi séparément (qui → qui, et ce qu'il a mis), plutôt qu'un seul
+// libellé fusionné. Trié pour un ordre d'affichage stable (fromId puis toId).
+function _declaredDirections(edge, graph) {
+  const dirs = edge?.dirs || {};
+  return Object.entries(dirs).map(([key, d]) => {
+    const i = key.indexOf('>');
+    const fromId = key.slice(0, i), toId = key.slice(i + 1);
+    const role = (d.role || '').trim();
+    const sentNamed = _REL_SENT_LBL[d.sent] || '';
+    const sentiment = (d.sentiment || '').trim();
+    const main = role || sentNamed || 'Lien';
+    const label = sentiment && sentiment.toLowerCase() !== main.toLowerCase() ? `${main} · ${sentiment}` : main;
+    return {
+      fromId, toId,
+      fromLabel: graph.nodeById.get(fromId)?.label || '?',
+      toLabel: graph.nodeById.get(toId)?.label || '?',
+      sent: d.sent || '', label,
+    };
+  }).sort((a, b) => a.fromId.localeCompare(b.fromId) || a.toId.localeCompare(b.toId));
+}
+
 // Graphe des LIENS DÉCLARÉS : arêtes construites depuis les relations saisies sur
 // les fiches (champ `relations` avec `charId`), pas depuis les aventures partagées.
 // Même forme {a,b,n} que _relationGraph → réutilise layout/tablées/SVG tels quels.
@@ -1861,6 +1884,7 @@ function _relationPartners(graph, id) {
   return graph.edges.filter(edge => edge.a === id || edge.b === id).map(edge => ({
     node: graph.nodeById.get(edge.a === id ? edge.b : edge.a),
     count: edge.n,
+    edge,
   })).filter(partner => partner.node).sort((a, b) => b.count - a.count || a.node.label.localeCompare(b.node.label, 'fr'));
 }
 
@@ -1896,13 +1920,28 @@ function _relationSvg(graph) {
     const sameTable = a.tableId >= 0 && a.tableId === b.tableId;
     const midX = (pa.x + pb.x) / 2, midY = (pa.y + pb.y) / 2;
     if (declared) {
-      // Couleur = sentiment, trait plein = réciproque (n=2), pointillé = à sens unique.
+      // Couleur = sentiment. Le SENS est porté par des FLÈCHES (pas de libellé
+      // texte sur le trait : illisible quand les traits sont longs / se croisent).
+      //  - flèche vers B  = A a déclaré un lien vers B
+      //  - flèche vers A  = B a déclaré un lien vers A
+      //  - deux flèches (trait plein) = réciproque ; une seule (pointillé) = à sens
+      //    unique. Le « qui a mis quoi » s'affiche au survol du trait + panneau latéral.
       const color = _REL_SENT_COLOR[edge.sent] || _REL_SENT_COLOR[''];
-      const label = edge.role || _REL_SENT_LBL[edge.sent] || '';
-      const halfW = label ? label.length * 2.9 + 7 : 0;
-      return `<g class="pp-rel-edge" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
-      <line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="${color}" stroke-width="2.4" vector-effect="non-scaling-stroke" ${edge.n >= 2 ? '' : 'stroke-dasharray="5 3"'}></line>
-      ${label ? `<g class="pp-rel-edge-label" transform="translate(${midX.toFixed(1)},${midY.toFixed(1)})"><g class="pp-rel-edge-label-visual"><rect x="${(-halfW).toFixed(1)}" y="-8" width="${(halfW * 2).toFixed(1)}" height="16" rx="8"></rect><text x="0" y="0" dy=".35em" style="font-size:9px">${_esc(label)}</text></g></g>` : ''}
+      const dirs = edge.dirs || {};
+      const aToB = !!dirs[`${edge.a}>${edge.b}`];
+      const bToA = !!dirs[`${edge.b}>${edge.a}`];
+      const reciprocal = aToB && bToA;
+      // Raccourcir le trait jusqu'au bord des pastilles pour que les flèches soient
+      // visibles (hors des portraits) et pointent bien sur le bon noeud.
+      const dx = pb.x - pa.x, dy = pb.y - pa.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const ra = _relationNodeRadius(a) + 4, rb = _relationNodeRadius(b) + 4;
+      const x1 = (pa.x + ux * ra).toFixed(1), y1 = (pa.y + uy * ra).toFixed(1);
+      const x2 = (pb.x - ux * rb).toFixed(1), y2 = (pb.y - uy * rb).toFixed(1);
+      return `<g class="pp-rel-edge is-declared" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
+      <line class="pp-rel-edge-hit" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="14" vector-effect="non-scaling-stroke"></line>
+      <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="2.4" vector-effect="non-scaling-stroke" ${reciprocal ? '' : 'stroke-dasharray="5 3"'}${aToB ? ' marker-end="url(#pp-rel-arrow)"' : ''}${bToA ? ' marker-start="url(#pp-rel-arrow)"' : ''}></line>
     </g>`;
     }
     const color = sameTable ? _relationTableColor(graph, a) : 'rgba(200,212,232,.55)';
@@ -1911,7 +1950,10 @@ function _relationSvg(graph) {
       <g class="pp-rel-edge-label" transform="translate(${midX.toFixed(1)},${midY.toFixed(1)})"><g class="pp-rel-edge-label-visual"><rect x="-11" y="-9" width="22" height="18" rx="9"></rect><text x="0" y="0" dy=".35em">${edge.n}</text></g></g>
     </g>`;
   }).join('');
-  const definitions = graph.nodes.map((node, index) => `<clipPath id="pp-rel-clip-${index}"><circle r="${_relationNodeRadius(node) - 2}"></circle></clipPath>`).join('');
+  const markerDefs = declared
+    ? `<marker id="pp-rel-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0.5,1 L9,5 L0.5,9 z" fill="context-stroke"></path></marker>`
+    : '';
+  const definitions = markerDefs + graph.nodes.map((node, index) => `<clipPath id="pp-rel-clip-${index}"><circle r="${_relationNodeRadius(node) - 2}"></circle></clipPath>`).join('');
   const nodes = graph.nodes.map((node, index) => {
     const point = graph.layout.get(node.id);
     if (!point) return '';
@@ -1947,7 +1989,20 @@ function _renderRelationSide(graph) {
       <div class="pp-rel-kpis"><span><b>${selected.adv}</b> ${DECL ? 'liens' : 'aventures'}</span><span><b>${partners.length}</b> ${DECL ? 'liés' : 'partenaires'}</span><span><b>${never.length}</b> ${DECL ? 'sans lien' : 'jamais croisés'}</span></div>
       ${table ? `<div class="pp-rel-table-banner" style="--rel-color:${table.color}"><b>Autour de ${_esc(graph.nodeById.get(table.coreId)?.label || selected.label)}</b>${otherTables.length ? `<span>${_ppIcon('relations')} fait le pont avec ${otherTables.map(other => `<button type="button" data-pp-action="relationTable" data-table="${other.id}">Autour de ${_esc(graph.nodeById.get(other.coreId)?.label || '')}</button>`).join(', ')}</span>` : ''}</div>` : ''}
       <h3>${DECL ? 'Liens déclarés' : 'Joue le plus avec'}</h3>
-      <div class="pp-rel-partners">${partners.map(partner => `<button type="button" class="${partner.count < STORE.relMin ? 'is-weak' : ''}" data-pp-action="relationSelect" data-id="${_esc(partner.node.id)}">${_relationAvatar(partner.node, 'is-small')}<span><b>${_esc(partner.node.label)}</b><small>${_esc(partner.node.sub)}</small></span><em><i><span style="width:${partner.count / maxCount * 100}%"></span></i>${partner.count}</em></button>`).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré.' : 'Aucune aventure partagée.'}</p>`}</div>
+      <div class="pp-rel-partners${DECL ? ' is-declared' : ''}">${partners.map(partner => {
+        const detail = DECL
+          ? (() => {
+              const dirs = _declaredDirections(partner.edge, graph);
+              const out = dirs.find(d => d.fromId === selected.id);   // ce que le perso sélectionné a déclaré
+              const inc = dirs.find(d => d.toId === selected.id);     // ce que le partenaire a déclaré en retour
+              // Une ligne par personne : « <nom> : <ce qu'il a déclaré> ». Chaque côté
+              // déclare son propre ressenti, donc on montre les deux explicitement.
+              const row = (d, whoLabel) => `<span class="pp-rel-dir${d ? '' : ' none'}"${d ? ` style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}"` : ''}><i></i><span class="pp-rel-dir-who">${_esc(whoLabel)}</span><b>${d ? _esc(d.label) : 'rien déclaré'}</b></span>`;
+              return `<em class="pp-rel-dirs">${row(out, selected.label)}${row(inc, partner.node.label)}</em>`;
+            })()
+          : `<em><i><span style="width:${partner.count / maxCount * 100}%"></span></i>${partner.count}</em>`;
+        return `<button type="button" class="${DECL ? '' : (partner.count < STORE.relMin ? 'is-weak' : '')}" data-pp-action="relationSelect" data-id="${_esc(partner.node.id)}">${_relationAvatar(partner.node, 'is-small')}<span><b>${_esc(partner.node.label)}</b><small>${_esc(partner.node.sub)}</small></span>${detail}</button>`;
+      }).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré.' : 'Aucune aventure partagée.'}</p>`}</div>
       ${never.length ? `<button type="button" class="pp-rel-never-toggle" data-pp-action="relationNever">${STORE.relShowNever ? 'Masquer' : 'Voir'} les ${never.length} jamais croisés</button>${STORE.relShowNever ? `<div class="pp-rel-chips">${never.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">${_esc(node.label)}</button>`).join('')}</div>` : ''}` : ''}
       <button type="button" class="pp-rel-open" data-pp-action="relationOpen">Ouvrir la fiche ${_ppIcon('arrowRight')}</button>`;
   }
@@ -1965,7 +2020,17 @@ function _renderRelationSide(graph) {
       return `<button type="button" class="${STORE.relTableId === table.id ? 'is-active' : ''}" data-pp-action="relationTable" data-table="${table.id}" style="--rel-color:${table.color}"><i></i><span><b>Autour de ${_esc(core?.label || '')}</b><small>${members.length} ${STORE.relMode === 'players' ? 'joueurs' : 'personnages'} · ${table.internal} participations communes</small></span><em>${members.slice(0, 5).map(node => `<i>${_esc(_initials(node.label))}</i>`).join('')}${members.length > 5 ? `<i>+${members.length - 5}</i>` : ''}</em></button>`;
     }).join('') || '<p class="pp-rel-muted">Pas encore assez de liens pour former une tablée.</p>'}</div>
     <h3>${DECL ? 'Liens marquants' : 'Duos les plus soudés'}</h3>
-    <div class="pp-rel-duos">${duos.map(edge => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span>${_esc(graph.nodeById.get(edge.a)?.label || '')}</span><i></i><span>${_esc(graph.nodeById.get(edge.b)?.label || '')}</span><em>${DECL ? _esc((edge.role || _REL_SENT_LBL[edge.sent] || 'Lien') + (edge.n >= 2 ? ' · réciproque' : '')) : `${edge.n} aventure${edge.n > 1 ? 's' : ''}`}</em></button>`).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré pour le moment.' : 'Aucun duo pour le moment.'}</p>`}</div>
+    <div class="pp-rel-duos${DECL ? ' is-declared' : ''}">${duos.map(edge => {
+      const aLabel = _esc(graph.nodeById.get(edge.a)?.label || ''), bLabel = _esc(graph.nodeById.get(edge.b)?.label || '');
+      if (DECL) {
+        // En-tête « A ↔ B » (plein = réciproque, pointillé = sens unique) puis une
+        // ligne par sens déclaré, chacune « <qui> : <ce qu'il a mis> ».
+        const rows = _declaredDirections(edge, graph).map(d =>
+          `<span class="pp-rel-dir" style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}"><i></i><span class="pp-rel-dir-who">${_esc(d.fromLabel)} <span class="pp-rel-dir-arrow">→</span> ${_esc(d.toLabel)}</span><b>${_esc(d.label)}</b></span>`).join('');
+        return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span class="pp-rel-duo-head">${aLabel} <i class="${edge.n >= 2 ? 'is-recip' : 'is-oneway'}"></i> ${bLabel}</span><em class="pp-rel-dirs">${rows}</em></button>`;
+      }
+      return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span>${aLabel}</span><i></i><span>${bLabel}</span><em>${edge.n} aventure${edge.n > 1 ? 's' : ''}</em></button>`;
+    }).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré pour le moment.' : 'Aucun duo pour le moment.'}</p>`}</div>
     ${bridges.length ? `<h3>${_ppIcon('relations')} Ponts entre tablées</h3><div class="pp-rel-chips">${bridges.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}"><i></i>${_esc(node.label)}</button>`).join('')}</div><p class="pp-rel-muted">Ces ${STORE.relMode === 'players' ? 'joueurs' : 'personnages'} ont partagé des aventures avec plusieurs tablées.</p>` : ''}`;
 }
 
@@ -1985,7 +2050,7 @@ function _renderRelationsScreen(items) {
           : `<label class="pp-relations-min"><span>Liens d’au moins</span><input type="range" min="1" max="4" step="1" value="${STORE.relMin}" data-pp-action="relationMin" data-pp-on="input"><output>${STORE.relMin} aventure${STORE.relMin > 1 ? 's' : ''}</output></label>`}
       </div>
       <div class="pp-relations-stage" data-pp-action="relationClear">${graph.nodes.length ? _relationSvg(graph) : '<div class="pp-roster-empty">Aucun personnage à afficher.</div>'}<div class="pp-relations-zoom" aria-label="Navigation dans le réseau"><button type="button" data-pp-action="relationZoom" data-factor="1.25" aria-label="Dézoomer">−</button><button type="button" data-pp-action="relationResetView" aria-label="Recentrer le réseau" title="Recentrer">${_ppIcon('reset')}</button><button type="button" data-pp-action="relationZoom" data-factor="0.8" aria-label="Zoomer">+</button></div><div class="pp-relations-legend">${STORE.relSource === 'declared'
-      ? `<span><i class="is-solid"></i>réciproque</span><span><i class="is-dashed"></i>à sens unique</span><span><i class="is-weight" style="background:#5dd5a8"></i>vert = amical</span><span><i class="is-weight" style="background:#ff8ca7"></i>rouge = hostile</span>`
+      ? `<span><i class="is-arrows"></i>flèche = sens du lien</span><span><i class="is-solid"></i>réciproque</span><span><i class="is-dashed"></i>à sens unique</span><span><i class="is-weight" style="background:#5dd5a8"></i>vert = amical</span><span><i class="is-weight" style="background:#ff8ca7"></i>rouge = hostile</span>`
       : `<span><i class="is-solid"></i>même tablée</span><span><i class="is-dashed"></i>entre tablées</span><span><i class="is-weight"></i>épaisseur = aventures partagées</span><span><i class="is-bridge"></i>pont</span>${STORE.relMode === 'characters' ? '<span><i class="is-secondary"></i>perso secondaire</span>' : ''}`}</div><div class="pp-rel-tooltip" role="tooltip"></div></div>
     </main>
     <aside class="pp-relations-side">${_renderRelationSide(graph)}</aside>
@@ -2057,17 +2122,40 @@ function _bindRelationView() {
     tooltip.style.top = `${nodeRect.top - stageRect.top}px`;
     tooltip.classList.add('is-visible');
   };
+  // Survol d'un trait de lien déclaré → détail directionnel « qui → qui : quoi ».
+  const showEdgeTooltip = element => {
+    const graph = _relationRuntimeGraph;
+    if (!graph?.declared || !tooltip) return;
+    const a = element.dataset.a, b = element.dataset.b;
+    const edge = graph.edges.find(e => (e.a === a && e.b === b) || (e.a === b && e.b === a));
+    if (!edge) return;
+    const dirs = _declaredDirections(edge, graph);
+    const aLabel = graph.nodeById.get(a)?.label || '?', bLabel = graph.nodeById.get(b)?.label || '?';
+    tooltip.innerHTML = `<b>${_esc(aLabel)} ↔ ${_esc(bLabel)}</b>`
+      + dirs.map(d => `<span>${_esc(d.fromLabel)} → ${_esc(d.toLabel)} : ${_esc(d.label)}</span>`).join('');
+    const line = element.querySelector('line');
+    const r = (line || element).getBoundingClientRect();
+    const stageRect = screen.querySelector('.pp-relations-stage').getBoundingClientRect();
+    tooltip.style.left = `${r.left - stageRect.left + r.width / 2}px`;
+    tooltip.style.top = `${r.top - stageRect.top + r.height / 2}px`;
+    tooltip.classList.add('is-visible');
+  };
   screen.addEventListener('pointerover', event => {
     const node = event.target.closest('.pp-rel-node');
-    if (!node || node.contains(event.relatedTarget)) return;
-    _applyRelationFocus(node.dataset.id);
-    showTooltip(node);
+    if (node) {
+      if (node.contains(event.relatedTarget)) return;
+      _applyRelationFocus(node.dataset.id);
+      showTooltip(node);
+      return;
+    }
+    const edge = event.target.closest('.pp-rel-edge');
+    if (edge && !edge.contains(event.relatedTarget)) showEdgeTooltip(edge);
   });
   screen.addEventListener('pointerout', event => {
     const node = event.target.closest('.pp-rel-node');
-    if (!node || node.contains(event.relatedTarget)) return;
-    _applyRelationFocus();
-    tooltip?.classList.remove('is-visible');
+    if (node && !node.contains(event.relatedTarget)) { _applyRelationFocus(); tooltip?.classList.remove('is-visible'); return; }
+    const edge = event.target.closest('.pp-rel-edge');
+    if (edge && !edge.contains(event.relatedTarget)) tooltip?.classList.remove('is-visible');
   });
   screen.addEventListener('focusin', event => {
     const node = event.target.closest('.pp-rel-node');

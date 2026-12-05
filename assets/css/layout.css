@@ -2789,3 +2789,52 @@ html[data-ui-motion="reduced"] *::after {
 @media (prefers-reduced-motion: reduce) {
   .main-content.is-page-transitioning::after { animation-duration: 1.8s; }
 }
+
+/* ── Bandeau persistant « sauvegarde non enregistrée » (shared/save-status.js) ──
+   Distinct du toast .notif (bas-droite, éphémère) : posé en haut-centre et
+   persistant tant que le joueur ne recharge pas / ne le ferme pas, car une
+   écriture échouée en dur (quota/permission) = donnée potentiellement perdue. */
+.save-alert {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  z-index: var(--z-overlay, 9999);
+  display: none;
+  align-items: center;
+  gap: 10px;
+  max-width: min(680px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--crimson, #e5484d) 15%, var(--surface-1, #1b1f27));
+  border: 1px solid color-mix(in srgb, var(--crimson, #e5484d) 48%, var(--border-md, #3a3f4a));
+  box-shadow: var(--elev-1, 0 8px 24px rgba(0, 0, 0, .4));
+  color: var(--text, #eceff4);
+  font: 0.82rem 'Inter', sans-serif;
+  opacity: 0;
+  transition: opacity .18s ease, transform .18s ease;
+}
+.save-alert.show { display: flex; opacity: 1; transform: translateX(-50%) translateY(0); }
+.save-alert-ico { font-size: 1.1rem; flex: 0 0 auto; }
+.save-alert-txt { display: flex; flex-direction: column; gap: 1px; line-height: 1.3; }
+.save-alert-txt small { color: var(--text-muted, #9aa3b2); font-size: .72rem; }
+.save-alert-reload,
+.save-alert-x {
+  flex: 0 0 auto;
+  cursor: pointer;
+  border: 1px solid var(--border-md, #3a3f4a);
+  border-radius: 8px;
+  background: var(--surface-2, #262b34);
+  color: var(--text, #eceff4);
+  font: 600 .74rem 'Inter', sans-serif;
+  padding: 5px 9px;
+  white-space: nowrap;
+}
+.save-alert-reload:hover { border-color: var(--gold, #f4c430); }
+.save-alert-x { width: 28px; padding: 0; }
+@media (max-width: 560px) { .save-alert { flex-wrap: wrap; } }
+/* Reprise après incident : même bandeau, ton apaisé (ambre) au lieu d'alarmant. */
+.save-alert.recovered {
+  background: color-mix(in srgb, var(--amber, #f4b740) 14%, var(--surface-1, #1b1f27));
+  border-color: color-mix(in srgb, var(--amber, #f4b740) 46%, var(--border-md, #3a3f4a));
+}
