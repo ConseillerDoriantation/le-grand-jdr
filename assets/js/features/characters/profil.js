@@ -14,20 +14,11 @@
 import { charSession } from '../../shared/char-session.js';
 import { STATE } from '../../core/state.js';
 import { updateInCol } from '../../data/firestore.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, loadingHtml } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { getCharacterById } from '../../shared/character-state.js';
 import { promptModal } from '../../shared/modal.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
-import {
-  bindFreePageEditor,
-  compressFreePageImages,
-  freePageEditorHtml,
-  freePageToLegacyHtml,
-  getFreePageData,
-  hasFreePage,
-  renderFreePageHtml,
-} from '../../shared/free-page.js';
 import { renderCharProfil, getProfilCacheRef as _profilCache } from './tabs.js';
 import { bioPageFor, saveCharacterPage, setCachedBioPage, onCharacterPagesChange } from '../../shared/character-pages.js';
 
@@ -135,6 +126,18 @@ function _mergeIdentityDefaults(arr) {
   return out;
 }
 
+// Bio : free-page.js (≈ 320 Ko) chargé à la première ouverture de l'onglet Profil,
+// pas à l'affichage de la fiche.
+let _fp = null;
+let _fpLoading = null;
+function _loadFreePage() {
+  _fpLoading ||= import('../../shared/free-page.js').then(
+    m => (_fp = m),
+    err => { _fpLoading = null; throw err; },  // nouvel essai au prochain rendu
+  );
+  return _fpLoading;
+}
+
 export function renderCharProfilV3(c, canEdit) {
   _ensureBioReactivity();
   // Bootstrap pres cache pour récupérer la bio rich-text
@@ -238,9 +241,14 @@ export function renderCharProfilV3(c, canEdit) {
         <span>Le joueur peut modifier la biographie</span>
       </label>`
     : '';
-  const bioBlockHtml = `${editingBio && canEditBio
+  if (!_fp) {
+    _loadFreePage().then(() => {
+      if (charSession.getCurrentChar()?.id === c.id && charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, canEdit);
+    }, () => showNotif('Impossible de charger la biographie. Recharge la page.', 'error'));
+  }
+  const bioBlockHtml = !_fp ? loadingHtml('Chargement de la biographie…', { compact: true }) : `${editingBio && canEditBio
     ? `<div class="profil-bio-edit">
-        ${freePageEditorHtml({ id: 'profil-bio-page', page: bioPage, legacyHtml: bioHtml })}
+        ${_fp.freePageEditorHtml({ id: 'profil-bio-page', page: bioPage, legacyHtml: bioHtml })}
         <div class="profil-bio-savebar">
           <span>La composition sera visible de la même façon sur la page Joueurs.</span>
           <div class="profil-bio-saveactions">
@@ -249,8 +257,8 @@ export function renderCharProfilV3(c, canEdit) {
           </div>
         </div>
       </div>`
-    : `${hasFreePage(bioPage)
-        ? renderFreePageHtml({ page: bioPage, className: 'profil-free-page' })
+    : `${_fp.hasFreePage(bioPage)
+        ? _fp.renderFreePageHtml({ page: bioPage, className: 'profil-free-page' })
         : bioHtml
           ? richTextContentHtml({ html: bioHtml, className: 'profil-text' })
         : `<div class="profil-text"><p style="color:var(--text-dim);font-style:italic">${canEditBio ? 'Clique sur « Composer la biographie » pour la rédiger.' : 'Aucune biographie publique.'}</p></div>`}
@@ -481,7 +489,7 @@ async function _fitFreePage(bioPage, budget, measure) {
   let bytes = measure(bioPage), shrunk = false;
   if (bytes <= budget) return { bioPage, bytes, fitted: true, shrunk };
   for (const opts of [{ max: 900, quality: .6 }, { max: 720, quality: .5 }, { max: 560, quality: .42 }]) {
-    bioPage = await compressFreePageImages(bioPage, opts); shrunk = true;
+    bioPage = await _fp.compressFreePageImages(bioPage, opts); shrunk = true;
     bytes = measure(bioPage);
     if (bytes <= budget) return { bioPage, bytes, fitted: true, shrunk };
   }
@@ -499,6 +507,7 @@ function _isPermissionDenied(e) {
 export async function _csV3SaveBioRt(charId) {
   const c = getCharacterById(charId); if (!c) return;
   if (!_bioEditable(c)) { _csV3EditingBio = null; return showNotif('La modification de la biographie est réservée au MJ pour ce personnage.', 'error'); }
+  const { getFreePageData, freePageToLegacyHtml } = await _loadFreePage();
   const bioPage0 = getFreePageData(document.getElementById('profil-bio-page'));
   if (!bioPage0) return showNotif('Editeur de biographie indisponible.', 'error');
 
@@ -556,7 +565,7 @@ function isFirestoreDocumentSizeError(error) {
 }
 
 export function bindCharProfilV3(root) {
-  bindFreePageEditor(root);
+  _fp?.bindFreePageEditor(root);   // l'éditeur n'est rendu qu'une fois le module chargé
 }
 
 export async function _csV3SaveVisibility(charId, key, value) {
