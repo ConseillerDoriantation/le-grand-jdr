@@ -137,7 +137,7 @@ Vert : fait · Bleu : à faire par toi · Gris : chantier de code · Orange : en
 **Étape 1 — 👤 Mesurer une vraie séance** (aucun code)
 1. Jouer la séance normalement, **sans recharger la page** si possible (un rechargement coupe la mesure en deux).
 2. Après la partie, sur le PC du MJ **et** sur celui d'un joueur : F12 → Console → taper `firebaseUsage.seance()` (le chargement le plus gros des dernières 24 h, même après un rechargement).
-3. Le même jour, noter le total des lectures dans la console Firebase (Firestore → Utilisation) : c'est le seul chiffre facturé. Les tableaux des navigateurs disent **quelle collection** coûte ; ils ne voient ni les lectures des règles ni le cache local.
+3. Le même jour, noter le total des lectures dans la console Firebase (Firestore → Utilisation) : c'est l'estimation la plus proche de la facture (le rapport de facturation fait foi, avec un léger décalage). Les tableaux des navigateurs disent **quelle collection** coûte ; ils ne voient ni les lectures des règles ni le cache local.
 
 **Étape 2 — 🛠 Choisir le levier selon le résultat**
 
@@ -199,13 +199,17 @@ Attention : si une autre branche modifie aussi les règles, déployer depuis `ma
 **👤 Prochain déploiement** : quand le suivi d'activité (onglet Statistiques › Activité, règle `activity/{uid}`) sera mergé. Sans ce redéploiement, l'onglet ne pourra ni écrire ni lire ses données.
 
 **⏳ E-mail, étape 2** (les commentaires « ÉTAPE 2 e-mail » de `firestore-rules.md` renvoient ici, ex-section B3). Dans cet ordre :
-1. 🛠 **Code d'abord** : la liste des aventures (`core/adventure.js` `loadUserAdventures`, appelée par `core/init.js`) lance la recherche par e-mail dans le même `Promise.all` que la recherche par compte. Une fois l'étape 2 active, la recherche par e-mail d'un compte non confirmé est refusée et fait tout échouer, y compris les aventures où il est membre par son compte. La rendre tolérante, ne la lancer que si l'adresse est confirmée, et recharger la liste après confirmation.
-2. 👤 **Contrôler les membres** de chaque aventure : une invitation acceptée avec une adresse non confirmée a inscrit le compte pour de bon ; l'étape 2 ne le retire pas.
-3. 👤 Attendre que le bandeau « Confirme ton adresse » ait disparu chez les joueurs inscrits par e-mail (il est fermable : demander plutôt que se fier à son absence).
-4. Dans `docs/firestore-rules.md`, décommenter les **6** lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail » : `hasEmailAccess`, `hasPreviousUid`, `isSameEmailSelfRelink` (accès) et `hasEmailInvite`, `isInviteAccept`, `isInviteDecline` (invitations).
-5. Redéployer comme ci-dessus.
+1. 🛠 **Code d'abord, publié et vérifié en ligne avant les règles** :
+   - liste des aventures (`core/adventure.js` `loadUserAdventures`, appelée par `core/init.js`) : la recherche par e-mail et celles par ancien compte sont dans le même `Promise.all` que la recherche par compte courant. Une fois l'étape 2 active, une recherche refusée fait tout échouer, y compris les aventures où le joueur est membre par son compte. Garder le résultat du compte courant, isoler les refus des recherches facultatives, ne lancer la recherche par e-mail que si l'adresse est confirmée ;
+   - invitations (`loadUserInvitations`, hub `features/aventures.js`) : même requête par e-mail (`invitedEmails`), dont le refus est mis en cache comme « aucune invitation » ;
+   - après confirmation de l'adresse (jeton rafraîchi) : recharger aventures **et** invitations.
+2. 🛠 **Anciens chemins de rattachement** : `isAccountSelfRepair` via `hasPreviousUidAccess` (sans vérification d'e-mail) et les anciens marqueurs `lastSelfRelink` (transfert de fiche) : les fermer ou exiger l'adresse confirmée.
+3. 👤 **Contrôler et nettoyer les membres** de chaque aventure : une invitation acceptée avec une adresse non confirmée a inscrit le compte pour de bon ; l'étape 2 ne le retire pas. Retirer les comptes inconnus.
+4. 👤 Attendre que le bandeau « Confirme ton adresse » ait disparu chez les joueurs inscrits par e-mail (il est fermable : demander plutôt que se fier à son absence).
+5. Dans `docs/firestore-rules.md`, décommenter les **6** lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail » : `hasEmailAccess`, `hasPreviousUid`, `isSameEmailSelfRelink` (accès) et `hasEmailInvite`, `isInviteAccept`, `isInviteDecline` (invitations).
+6. Redéployer comme ci-dessus.
 
-Un joueur pas encore confirmé perdrait alors l'accès aux aventures où il n'entre **que** par son e-mail. Il le retrouve dès qu'il clique sur le lien. Restent à revoir à part : le rattachement d'un ancien compte par `previousUids` et les anciens marqueurs `lastSelfRelink`.
+Un joueur pas encore confirmé perdrait alors l'accès aux aventures où il n'entre **que** par son e-mail. Il le retrouve dès qu'il clique sur le lien.
 
 **👤 Permissions à confirmer**
 - `npc_affinites` : tout membre peut écrire. À garder si les joueurs règlent eux-mêmes leurs affinités ; sinon réserver l'écriture au MJ.

@@ -457,7 +457,11 @@ export function initAuth() {
   if (_verifyWatchBound) return;
   _verifyWatchBound = true;
   onAuthStateChanged(auth, syncEmailVerifyBanner);
+  // Retour sur l'onglet, sur la fenêtre (lien ouvert dans une autre fenêtre restée
+  // visible) ou retour du réseau (jeton à retenter). Garde de concurrence incluse.
   document.addEventListener('visibilitychange', _recheckVerified);
+  window.addEventListener('focus', _recheckVerified);
+  window.addEventListener('online', _recheckVerified);
 }
 
 if (document.readyState === 'loading') {

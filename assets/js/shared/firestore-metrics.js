@@ -167,7 +167,7 @@ export function pickSessionEntry(history, now = Date.now(), hours = 24) {
   const since = now - hours * 3_600_000;
   const ops = e => (Number(e.reads) || 0) + (Number(e.writes) || 0);
   return (Array.isArray(history) ? history : [])
-    .filter(e => { const t = Date.parse(e?.endedAt); return t >= since && t <= now + 60_000; })   // horloge reculée : ignorée
+    .filter(e => { const t = Date.parse(e?.endedAt); return t >= since && t <= now; })   // fin dans le futur (horloge reculée) : ignorée
     .reduce((best, e) => (!best || ops(e) > ops(best) ? e : best), null);
 }
 
