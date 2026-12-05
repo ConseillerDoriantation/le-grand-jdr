@@ -42,6 +42,7 @@ import {
   getArmorTypeMeta,
   getArmorSetChipText,
   getArmorSetData,
+  getMainWeapon,
   getWeaponToucherParts,
   getWeaponDegatsParts,
 } from './characters/data.js';
