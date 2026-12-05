@@ -1,332 +1,346 @@
 # Audit technique — décembre 2026
 
-**Performance · Quota Firestore · Sécurité · Qualité du code**
+**Objectif** : une app fluide sur une machine modeste, qui tient dans le quota gratuit de Firestore, sans faille d'accès, et dont le code reste facile à modifier.
 
-But : une application fluide sur une machine modeste, qui tient dans le quota gratuit de Firestore, sans faille d'accès et dont le code reste maintenable.
+**Comment lire ce document**
+- **Section 1** suffit pour savoir où on en est et quoi faire ensuite.
+- **Sections 2 à 5** : un thème chacune, toujours dans le même ordre : *Le problème* → *Fait* → *À faire*.
+- **Section 6** : la liste des vérifications à faire à la main.
+- **Section 7** : la méthode, pour refaire ou prolonger le travail de la même façon.
+- **Annexes** : chiffres détaillés et historique des PR.
 
-Organisation du document :
-- **0. Priorités** : par quoi commencer, et pourquoi.
-- **A. Ce qui est fait** : livré dans la PR #641 (en ligne depuis le 5 décembre 2026) et dans la PR #642.
-- **B. Ce qui reste à faire** : par thème, du plus rentable au moins rentable.
+Légende : ✅ fait · 👤 à faire par toi, sans code · 🛠 chantier de code · ⏳ en attente d'une condition
 
-En annexe : la méthode de mesure.
+Dernière mise à jour : 5 décembre 2026, après la PR #646.
 
 ---
 
-# 0. Priorités — sécurité, Firestore ou performance ?
+## 1. Tableau de bord
 
-| Ordre | Thème | Pourquoi |
+### État par thème
+
+| # | Thème | Risque si on ne fait rien | État | Prochaine action |
+|---|---|---|---|---|
+| 1 | **Quota Firestore** | **Élevé** : au-delà de 50 000 lectures par jour, Firestore bloque et la séance s'arrête | Outil de mesure en place, coût réel jamais mesuré | 👤 Mesurer la prochaine séance |
+| 2 | **Sécurité** | Moyen : faille réelle mais étroite | Correctifs écrits, **pas encore actifs** tant que les règles ne sont pas déployées | 👤 Déployer les règles |
+| 3 | **Performance** | Faible : confort sur appareil lent | Gros gains faciles livrés | 🛠 Vignettes d'images |
+| 4 | **Qualité du code** | Faible : ralentit les futures modifications | Code et CSS morts purgés, lint passé | 🛠 Au fil de l'eau |
+
+### Prochaines actions, dans l'ordre
+
+1. 👤 **Déployer les règles Firestore** (10 min) → section 3.
+2. 👤 **Faire la recette manuelle** en ligne, surtout le VTT et le chat → section 6.
+3. 👤 **Mesurer la prochaine séance** avec `firebaseUsage.history(-1)` → section 2.
+4. 🛠 **Choisir le chantier quota** d'après la mesure. Candidat probable : le catalogue boutique → section 2.
+5. ⏳ **Activer l'étape 2 de la vérification e-mail**, quand tous les joueurs inscrits par e-mail auront confirmé leur adresse → section 3.
+6. 🛠 Chantiers de performance et de qualité, selon le temps disponible → sections 4 et 5.
+
+---
+
+## 2. Quota Firestore — priorité 1
+
+### Le problème
+- Une séance de 3 h coûte, **par estimation**, **25 000 à 45 000 lectures**. Le plafond gratuit est de **50 000 par jour**.
+- Au-delà, Firestore refuse les lectures jusqu'au lendemain : **la partie s'arrête en pleine séance**. C'est le seul risque du rapport qui peut casser une partie.
+- D'où vient le coût : chaque écriture sur un document suivi est **relue par chaque joueur connecté** (≈ 4 en séance). Ce sont donc les écritures en direct qui coûtent (PV, tokens, tours de combat), pas l'ouverture des pages.
+- Ce qu'on ne sait pas encore : **le coût réel**. Il n'a jamais été mesuré, seulement estimé en lisant le code. Le VTT est déjà optimisé (PV regroupés sur 700 ms, présence toutes les 3 min) : optimiser au hasard risquerait de casser la synchro en direct pour rien.
+
+### ✅ Fait
+- **Aucune lecture ajoutée** par les changements de performance : 13 au démarrage et 73 sur le parcours de 19 pages, avant comme après.
+- **Abonnements sains** : pas de fuite, et une page déjà visitée ne coûte **aucune** lecture (sauf Statistiques : 4, et Bestiaire : 1). Détail dans `docs/firestore-read-profile.md`.
+- **Historique de consommation par séance** (`shared/firestore-metrics.js`, PR #642) :
+  - chaque navigateur garde le résumé de ses 10 derniers chargements de l'app, **en local** : 0 lecture, 0 écriture ;
+  - pour chaque collection, il sépare **`initialReads`** (ouverture d'un écran, entrée dans le VTT, rechargement) et **`liveReads`** (changements reçus en direct). C'est cette distinction qui dit quel levier utiliser.
+
+### À faire
+
+**Étape 1 — 👤 Mesurer une vraie séance** (aucun code)
+1. Jouer la séance normalement sur le PC du MJ, **sans recharger la page** si possible.
+2. Après la partie, sur ce PC : F12 → Console → taper `firebaseUsage.history(-1)`.
+3. Total facturé ≈ ce chiffre × nombre de joueurs connectés (chacun reçoit à peu près les mêmes données).
+
+**Étape 2 — 🛠 Choisir le levier selon le résultat**
+
+| Si le tableau montre en tête… | Cause probable | Levier |
 |---|---|---|
-| **1** | **Quota Firestore en séance** | Une séance de 3 h coûte **25 000 à 45 000 lectures**, pour un plafond gratuit de **50 000 par jour**. Au-delà, Firestore refuse les lectures jusqu'au lendemain, et la partie s'arrête en pleine séance. C'est le seul risque qui peut casser une partie. |
-| 2 | Sécurité : e-mail non vérifié | Faille réelle mais étroite. Le correctif se fait en deux temps, sinon il bloque les joueurs dont l'e-mail n'est pas vérifié. **Étape 1 faite** (A3), étape 2 en B3. |
-| 3 | Performance | Le gros du gain facile est livré (A1). Ce qui reste est surtout du confort sur appareil lent. |
-| 4 | Qualité du code | Chantier continu, à faire au fil des modifications. Pas de risque immédiat. |
+| `characters`, surtout en `liveReads` | PV et Garde écrits pendant les combats | Leviers PV ci-dessous |
+| Tokens ou scènes, surtout en `initialReads` | Entrées dans le VTT, rechargements, changements de scène | Garder les scènes abonnées au lieu de les relire |
+| `vtt/session` ou `vttLog` | Diffusions fréquentes (règle, tours, journal) | Espacer ou regrouper ces écritures |
+| Une collection de page (PNJ, Bastion, Agenda) | Relue à chaque visite | La rendre « session-live » |
+| Rien de net | Coût réparti | Le chantier boutique reste rentable |
 
-**Ce qui bloque le point 1** : le coût d'une séance n'a jamais été **mesuré**, seulement estimé par lecture du code. Le VTT est déjà très optimisé : PV regroupés sur 700 ms, règle du MJ sans écriture inutile, présence toutes les 3 min. Optimiser au hasard risquerait de casser la synchro en direct pour rien.
-
-**Ce qui a été fait pour le débloquer** (voir A2) : chaque navigateur enregistre désormais tout seul sa consommation par séance. Après la prochaine partie, une commande dans la console du MJ dira **quelle collection coûte, et si c'est l'ouverture des écrans ou le direct**. La décision se prendra alors sur des chiffres (B2).
-
----
-
-# ✅ A. CE QUI EST FAIT
-
-## A1. Performance
-
-### Démarrage connecté (tableau de bord)
-
-| Mesure | Avant | Après | Δ |
-|---|---:|---:|---:|
-| JS téléchargé | 1 817 Ko · 110 modules | 1 208 Ko · 97 modules | **−33 %** |
-| CSS de l'app | 993 Ko | 725 Ko | **−27 %** |
-| CSS Google Fonts | 86 Ko | 39 Ko | −55 % |
-| `@font-face` déclarées | 208 | 102 | −51 % |
-| Images au boot (logo, favicon…) | 284 Ko | 64 Ko | **−77 %** |
-| Dernier asset reçu | 1 066 ms | 874 ms | −18 % |
-| Lectures Firestore | 13 | 13 | = |
-
-Écran de connexion (graphe statique d'import) : **1 652 Ko / 107 modules → 935 Ko / 89 modules** (−43 %).
-
-### Parcours « première visite » (19 pages)
-
-| Total sur le parcours | Avant | Après |
-|---|---:|---:|
-| Σ temps de rendu | 3 202 ms | 2 981 ms |
-| Σ temps stabilisé | 7 562 ms | 6 819 ms |
-| Σ tâches longues | 2 045 ms | **1 365 ms** (−33 %) |
-| JS total (boot + parcours) | 6 264 Ko | 5 954 Ko |
-| CSS total (boot + parcours) | 3 361 Ko | **2 712 Ko** (−19 %) |
-| Lectures Firestore | 73 | 73 |
-
-Revisites : toutes les pages s'affichent entre 10 et 370 ms, avec **0 lecture**, sauf Statistiques (4) et Bestiaire (1).
-
-Les « 4,3 s » des Hauts-faits au tout premier passage venaient du chargement **à froid** des 146 documents.
-Une fois la session chaude, la page s'affiche en environ 0,6 s. Le rendu n'attend pas les images : aucun correctif n'est nécessaire.
-
-### Images (mêmes URLs, rien à migrer dans Firestore)
-
-| Lot | Avant | Après | Méthode |
-|---|---:|---:|---|
-| `images/emotes/` (85 PNG, 1254–2498 px, affichées ≤ 48 px) | 162 Mo | **20 Mo** | ≤ 384 px, PNG optimisé |
-| `images/avatar/Pastel_*` (9 PNG 1254 px) | 13,9 Mo | 1,6 Mo | ≤ 384 px |
-| `assets/img/grimorium-logo.png` (affiché ≤ 72 px, chargé au boot) | 252 Ko | 31 Ko | 256 px |
-| `favicon.ico` (16→256 px) | 178 Ko | 7 Ko | 16/32/48 px |
-
-La page Statistiques téléchargeait **10 Mo** d'émotes pour des icônes de 24 px ; c'est désormais environ 1,2 Mo.
-Les originaux restent dans l'historique git.
-
-### Changements livrés
-- **`pages.js` découpé** (380 Ko → 74 Ko, chargé au boot). Statistiques est passé dans `features/statistics.js` et la console MJ dans `features/admin-console.js`.
-  Les deux se chargent à la demande via `FEATURE_MAP`. Quand le dashboard demande un scope de stats, il passe par `requestStatsScope()` / `takeRequestedStatsScope()`.
-- **Chat chargé après la connexion** : `core/adventure.js` importe `chat.js` une fois connecté. Le nettoyage passe par l'évènement `app:session-releasing`.
-  Si l'utilisateur se déconnecte pendant l'import, un jeton annule le montage du chat (correctif issu de la review Codex).
-- **Sortable hors du boot** : `shared/rarity.js` ne charge `catalog-admin.js` qu'à la demande.
-- **Polices** : `index.html` ne charge plus que les 6 familles de l'interface. Les 12 polices décoratives et `free-page.css` ne se chargent qu'à l'affichage d'une page libre.
-- **`shared/stylesheet.js`** : un seul chargeur de CSS à la demande (`ensureStylesheet`). Il évite les doublons et respecte l'ordre de cascade. `navigation.js` et `free-page.js` l'utilisent.
-- **Service worker** : le réseau et le cache sont interrogés en parallèle. Si l'ETag n'a pas changé, le cache n'est pas réécrit.
-
-## A2. Quota Firestore
-
-- **Aucune lecture ajoutée** par les changements de performance : 13 au démarrage et 73 sur le parcours, avant comme après.
-- **Profil des coûts établi** (détail : `docs/firestore-read-profile.md`). L'architecture d'abonnement est saine : pas de fuite, et les pages revisitées ne coûtent rien.
-  Le coût d'une séance vient des **écritures en direct** : chaque modification d'un document suivi est relue par **chaque** client connecté (≈ 4 en séance).
-- **Nouveau : historique de consommation par séance** (`shared/firestore-metrics.js`, PR #642).
-  - Chaque navigateur garde le résumé de ses **10 derniers chargements de l'app** dans son propre stockage local. Rien n'est envoyé en base : **0 lecture, 0 écriture**.
-  - Sauvegarde automatique toutes les minutes (onglet visible), à la mise en arrière-plan et à la fermeture.
-  - Par collection, les lectures sont séparées en deux :
-    - **`initialReads`** : remplissage à l'ouverture d'un écran ou d'un abonnement (entrée dans le VTT, rechargement de page) ;
-    - **`liveReads`** : changements reçus en direct (fan-out des écritures des autres joueurs).
-    C'est cette distinction qui permet de choisir le bon levier.
-  - Commandes console : `firebaseUsage.history()` (liste des séances) et `firebaseUsage.history(-1)` (détail de la dernière).
-  - Vérifié dans le navigateur : enregistrement, relecture, effacement, aucune erreur console. 2 tests ajoutés.
-
-## A3. Sécurité
-
-Revue des règles Firestore (`docs/firestore-rules.md`) et du modèle de menace (`docs/security.md`).
-
-**Points solides (rien à faire)**
-- **CSP stricte** en balise meta, sans `unsafe-inline` pour les scripts : une injection HTML ne peut pas exécuter de script.
-- Règles **cloisonnées par aventure** (`inAdventure`, `isAdvAdmin`) ; contenus secrets dans des collections `*_secret` lisibles par le MJ seul.
-- Un joueur ne peut modifier dans `users` que son e-mail, son pseudo et son avatar.
-- `STATE.isAdmin` ne sert qu'à l'affichage ; la protection réelle est dans les règles.
-
-**Correctifs livrés (PR #642)**
-- **Vérification de l'adresse e-mail, étape 1** (`core/auth.js`) :
-  - à l'inscription par e-mail + mot de passe, l'app envoie le lien de confirmation (`sendEmailVerification`). Un échec d'envoi ne bloque pas l'inscription ;
-  - tant que l'adresse n'est pas confirmée, un bandeau « Confirme ton adresse e-mail » s'affiche, avec un bouton **Renvoyer** et une croix (masqué jusqu'au prochain chargement) ;
-  - au retour sur l'onglet après le clic dans la boîte mail, l'app le détecte seule, rafraîchit le jeton et retire le bandeau. Appel Auth uniquement, 0 lecture Firestore ;
-  - les comptes Google ne sont pas concernés : ils sont déjà vérifiés.
-- **Règles prêtes** dans `docs/firestore-rules.md` (à copier dans la console Firebase) :
-  - carnet de bestiaire : chaque joueur n'écrit plus que **son** carnet, le MJ tous ;
-  - étape 2 e-mail : la condition `email_verified` est écrite **en commentaire** dans `hasEmailAccess`, `hasPreviousUid` et `isSameEmailSelfRelink`, à décommenter plus tard.
-
-Vérifié dans le navigateur avec un faux compte : bandeau affiché une seule fois, adresse échappée, croix et déconnexion qui le retirent, rien pour un compte Google ou déjà vérifié, 0 erreur console.
-Non testé : l'envoi réel de l'e-mail, qui demanderait de créer un compte sur la base réelle.
-
-## A4. Qualité du code
-
-- **JS** : 4 381 lignes de fonctions jamais appelées supprimées, 116 imports inutilisés retirés, 5 fichiers-stubs vides supprimés (`features/collection/*`).
-- **CSS** : −717 Ko (−18 %), −23 800 lignes (−26 %).
-  Plus gros gains : characters.css (−314 Ko), npcs.css (−117 Ko), features.css (−71 Ko), shop.css (−57 Ko), histoire.css (−25 Ko).
-- **Bug CSS corrigé** : dans `histoire.css`, il manquait l'ouverture `/*` d'un commentaire. La règle « Modale mission V2 » (`.st-modal-section`) était donc ignorée par le navigateur depuis son ajout.
-- **Outils ajoutés**
-  - `node tools/css-unused.mjs` : rapport du CSS mort (`--verbose` pour le détail), `--write --all` pour purger.
-    Une règle n'est retirée que si **tous** ses sélecteurs sont morts. Les classes construites dynamiquement sont détectées, préfixes courts compris (`s-${…}`). Les chaînes entre guillemets sont ignorées.
-  - `shared/stylesheet.js` : `ensureStylesheet(file, { before })`.
-  - Codex CLI installé sur le poste : `codex review --uncommitted` pour un second avis.
-
-| Volume | Avant | Après |
-|---|---:|---:|
-| `assets/js` | 8 416 Ko · 155,6 k lignes | 8 213 Ko · 151,3 k lignes |
-| `assets/css` | 4 007 Ko · 93,1 k lignes | 3 290 Ko · 69,3 k lignes |
-| Tests | 1 271 ✔ | 1 273 ✔ |
-
-### Passe lint / nettoyage (PR `claude/lint-cleanup`)
-
-Outillage : ESLint (`no-undef`, `no-unused-vars`, `no-unreachable`) et Stylelint (`declaration-property-value-no-unknown`, doublons), lancés hors du dépôt, sans dépendance ajoutée au projet.
-
-- **Régression de #641 trouvée par `no-undef`** : `getMainWeapon` n'était plus importé dans `characters.js`, ce qui cassait le détail « mains nues ». Corrigé dans la PR #644 (incluse dans celle-ci).
-- **JS** : −1 300 lignes environ (7 701 → 7 642 Ko).
-  - Variables, fonctions et imports jamais lus, retirés par analyse de portée (pas par recherche de texte). Une initialisation à effet de bord n'est jamais retirée sans relecture.
-  - Blocs inatteignables après `return` dans `npcs.js` et `players.js`, branche `else if` en double dans `shop.js`.
-  - `layout.js` : `openModal` importé au lieu d'être testé par `typeof`, et **échappement HTML** ajouté sur les noms, emojis et descriptions d'aventures et d'invitations.
-  - `navigation.js` : un seul helper `_authAction()` pour les 5 actions de connexion.
-  - Doublon local de `_esc` remplacé par `shared/html.js` (`spell-sheet-lines.js`).
-- **CSS** : −136 Ko, −2 900 lignes environ (3 259 → 3 123 Ko).
-  - **2 482 déclarations toujours écrasées** retirées : même sélecteur, même `@media`, même propriété redéclarée plus loin avec une importance au moins égale. Les replis volontaires sont gardés (doublons consécutifs, `dvh`, `color-mix`, préfixes `-webkit-`).
-  - **6 bugs de police corrigés** (`diapo.css`, `npcs.css` ×2, `vtt.css` ×2) : un raccourci `font: … inherit` invalide faisait ignorer toute la déclaration. Ces boutons prennent enfin la taille et la graisse prévues.
-  - 45 Ko de règles mortes purgés par `tools/css-unused.mjs`.
-- **Vérification** : 1 273 tests ✔ ; comparaison des styles calculés avant/après sur 19 pages et 60 états (≈ 51 000 éléments), 0 erreur console. Écarts restants tous expliqués (survol, animations, focus, sous-onglet mémorisé) ; aucune ligne retirée ne touche les sélecteurs concernés.
-  Non comparés visuellement : VTT et tiroir du chat (l'ouvrir écrit dans la vraie campagne). Leurs retraits sont sûrs par construction, mais à survoler (B1).
-
-## A5. Vérifications faites
-
-- **Tests automatiques** : 1 273 sur 1 273.
-- **Comparaison avant/après** dans la même session et sur les mêmes données : 21 pages et 38 onglets, environ 60 000 éléments, 46 propriétés de style plus la taille de chaque élément.
-  - **Erreurs console ou JS : 0** dans les deux versions.
-  - **Une régression trouvée et corrigée** : les badges de source de la Bourse et les pastilles de la frise Saga avaient perdu leurs couleurs. Cause : des classes à préfixe court que l'outil ne détectait pas.
-  - Les autres écarts sont tous expliqués : survol de la souris, animations figées en arrière-plan, mise en page des images en cours de chargement, focus du titre, sous-onglet mémorisé.
-- **Review Codex** : 3 remarques, toutes traitées.
-  - Montage du chat après une déconnexion : corrigé.
-  - Lecture des sélecteurs par l'outil CSS : corrigé, sans aucun effet sur la purge.
-  - Bit exécutable du hook pre-commit : exclu de la PR.
-- **Déploiement** : GitHub Pages a reconstruit le site, et la version d'assets `20261205` est servie en production.
-
----
-
-# 🔜 B. CE QUI RESTE À FAIRE
-
-## B1. Tests manuels en production (à faire en premier)
-
-Ces zones ne sont pas couvertes par la comparaison automatique.
-
-- [ ] **Modales** : fiches PNJ, lightbox des Hauts-faits, éditeurs, modale mission (la règle `.st-modal-section` s'applique désormais).
-- [ ] **VTT** : ouverture, tokens, émotes déposées sur un token avec un fort zoom (netteté à 384 px). Après la passe lint : survol de l'inspecteur, du tray, du combat et de la mini-fiche (vtt.css nettoyé sans comparaison visuelle).
-- [ ] **Mobile** : pages principales et chat.
-- [ ] **Actions d'écriture** : sauvegarder, envoyer, supprimer (sur une aventure de test si possible).
-- [ ] **Statistiques** : chaque onglet, et l'ouverture depuis un lien du tableau de bord.
-- [ ] **Console MJ** : validation de sorts, réparations, rattachement et fusion de joueurs.
-- [ ] **Pages libres** (bio, Guide, joueurs, diaporama) : polices décoratives appliquées. Un léger changement de police au premier affichage est normal.
-- [ ] **Chat** : apparaît après la connexion, disparaît à la déconnexion, suit le changement d'aventure.
-- [ ] **Admin raretés** : ouverture et tri par glisser.
-- [ ] **Thème jour et nuit** : survol visuel des pages principales.
-
-## B2. Quota Firestore — priorité 1
-
-### Étape 1 : mesurer une vraie séance (aucun code à écrire)
-1. Jouer la prochaine séance normalement, sur le PC du MJ, **sans recharger la page en cours de partie** si possible.
-2. Après la partie, sur ce même PC : ouvrir la console du navigateur (F12) et taper `firebaseUsage.history(-1)`.
-3. Lire le tableau. Le MJ reçoit à peu près les mêmes données que chaque joueur, donc **total facturé ≈ ce chiffre × nombre de connectés**.
-
-### Étape 2 : choisir le levier selon le résultat
-
-| Si le tableau montre… | Cause | Levier |
-|---|---|---|
-| `characters` en tête, surtout en `liveReads` | PV et Garde écrits pendant les combats, relus par tous | Voir les leviers PV ci-dessous |
-| Tokens ou scènes en tête, surtout en `initialReads` | Entrées dans le VTT, rechargements, changements de scène | Éviter les rechargements ; garder les scènes abonnées au lieu de les relire |
-| `vtt/session` ou `vttLog` en tête | Diffusions fréquentes (règle, tours, journal) | Espacer ou regrouper ces écritures |
-| Une collection de page (PNJ, Bastion, Agenda) | Relue à chaque visite | La rendre « session-live » (voir plus bas) |
-| Aucune collection nettement en tête | Coût réparti | Pas de levier unique ; le chantier boutique ci-dessous reste rentable |
-
-**Leviers PV et Garde** (décision du MJ, du moins au plus risqué) :
+Leviers PV et Garde, à décider par le MJ :
 - Garde regroupée en fin de tour : gain faible, un +1 peut se perdre si l'onglet est fermé.
-- **PV des PJ gardés sur le token pendant le combat, synchronisés en fin de combat** : gain fort, mais la fiche ne suit plus les PV en direct pendant le combat.
+- PV des PJ gardés sur le token pendant le combat, synchronisés à la fin : gain fort, mais la fiche ne suit plus les PV en direct pendant le combat.
 
-### Autres chantiers Firestore
+**Autres chantiers 🛠**
 
 | Chantier | Gain | Coût | Risque |
 |---|---|---|---|
-| **Catalogue boutique dénormalisé** | ≈ 508 → 3 lectures par joueur et par jour | Moyen | Synchro MJ, règles Firestore |
-| Collections relues à chaque visite (`npc_affinites`, `bastionAnnonces`, `bastionWallComments`, `availabilities`) | Revisites gratuites | Faible | Un abonnement permanent coûte à chaque écriture : à décider avec les chiffres de l'étape 1 |
-| Statistiques sans relecture en revisite | −4 lectures par visite | Faible | Faible |
+| **Catalogue boutique en documents groupés** | ≈ 508 → 3 lectures par joueur et par jour | Moyen | Synchro par le client MJ ; règles Firestore à mettre à jour |
+| Statistiques sans relecture à chaque visite | −4 lectures par visite | Faible | Faible |
+| Collections relues à chaque visite (`npc_affinites`, `bastionAnnonces`, `bastionWallComments`, `availabilities`) | Revisites gratuites | Faible | Un abonnement permanent coûte à chaque écriture : décider avec les chiffres de l'étape 1 |
 
-- **Catalogue boutique** : la première visite de la boutique dans une session froide lit **environ 508 documents** (1 par objet), pour chaque joueur.
-  - Proposition : un ou plusieurs documents `shop_catalog/{chunk}` (environ 200 objets par document, moins de 1 Mo), maintenus par le client MJ.
-  - Le modèle existe déjà : `settings/dashboardSummary` + `dashboard-summary-maintainer.js`. Repli sur la collection si le document est absent.
-  - Règles Firestore à mettre à jour : autoriser la lecture du nouveau document.
-- **Statistiques** : la page relit 4 documents à chaque visite. Passer par `watchPageDoc` ou le cache TTL, comme les autres pages.
-
-## B3. Sécurité — priorité 2
-
-### 0. Déployer les règles (à faire une fois la PR #642 mergée)
-- Copier **tout** le contenu de `docs/firestore-rules.md` depuis `main` dans la console Firebase (Firestore → Règles), puis Publier.
-- Ce déploiement active la règle du carnet de bestiaire. La condition `email_verified` reste en commentaire, donc **personne ne perd l'accès**.
-- Attention si une autre branche modifie aussi les règles : déployer depuis `main` une fois tout mergé, pour ne pas écraser les règles d'une autre fonctionnalité.
-
-### 1. Accès à une aventure avec un e-mail non vérifié (faille réelle, probabilité faible)
-- **Constat**
-  - `hasEmailAccess` donne accès à une aventure dès que `request.auth.token.email` figure dans `accessEmails`.
-  - Rien ne vérifiait que l'adresse avait été **confirmée**, alors que l'app permet de créer un compte e-mail + mot de passe. Aucun e-mail de vérification n'était envoyé.
-  - `hasPreviousUid` et `isSameEmailSelfRelink` (rattachement d'un ancien compte) reposent sur la même adresse non vérifiée.
-- **Scénario** : le MJ invite `ami@exemple.fr`, qui n'a pas encore créé son compte. Quelqu'un qui connaît cette adresse crée le compte à sa place et entre dans l'aventure.
-  - Ne marche pas sur une adresse déjà inscrite : Firebase refuse un second compte avec le même e-mail.
-  - Les comptes Google sont toujours vérifiés.
-- **Correctif en deux temps**
-  1. ✅ **Code** (PR #642) : e-mail de vérification à l'inscription et bandeau de confirmation (voir A3).
-  2. 🔜 **Règles**, quand les joueurs inscrits par e-mail ont confirmé leur adresse (le bandeau disparaît chez eux) : dans `docs/firestore-rules.md`, décommenter les 3 lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail », puis redéployer.
-     Un joueur pas encore confirmé perdrait alors l'accès aux aventures où il n'entre **que** par son e-mail. Il le retrouve dès qu'il clique sur le lien.
-
-### 2. Carnet de bestiaire modifiable par n'importe quel membre
-- Constat : `adventures/{id}/bestiary_tracker/{id}` était en `read, write: if inAdventure`. Or chaque document est le carnet d'**un** joueur (id = son uid). Un joueur pouvait donc écraser le carnet d'un autre.
-- ✅ Règle corrigée dans `docs/firestore-rules.md` : lecture `inAdventure` ; écriture `isAdvAdmin(adventureId) || (inAdventure(adventureId) && id == request.auth.uid)`. Elle s'applique au prochain déploiement (étape 0).
-
-### 3. Permissions à confirmer
-- **`npc_affinites`** : écriture ouverte à tout membre de l'aventure. À garder si les joueurs règlent eux-mêmes leurs affinités ; sinon passer l'écriture au MJ seul.
-- **`errors`** : tout joueur connecté peut créer ou modifier un document. C'est voulu (capteur d'erreurs, collection bornée par hash, lecture MJ seul).
-  Risque résiduel : un joueur malveillant peut remplir la collection. Acceptable dans un groupe d'amis.
-
-## B4. Performance
-
-| # | Chantier | Gain | Coût | Risque |
-|---|---|---|---|---|
-| 1 | Vignettes d'images dans les grilles | Octets image ÷5 à ÷20 | Faible à moyen | Nul pour le quota |
-| 2 | Onglets de la fiche personnage chargés à la demande | ≈ −640 Ko de JS | Faible | Câblage des actions |
-| 3 | CSS spécifique aux pages sorti du boot | ≈ −200 Ko de CSS au boot | Moyen | Ordre de cascade |
-| 4 | Décomposition du VTT | 1,7 Mo de JS + CSS | Élevé | Moyen |
-| 5 | Galerie Hauts-faits rendue par lots | −200 ms de tâche longue | Faible | Faible |
-
-1. **Vignettes** : `images/illustrations` pèse 160 Mo et `images/maps` 241 Mo. Collection, Hauts-faits et PNJ affichent leurs cartes en grille avec l'image en pleine résolution.
-   - Pour Cloudinary : URLs de transformation (`f_auto,q_auto,w_480`) dans les grilles, image pleine seulement dans la lightbox.
-   - Pour les images GitHub : une vignette `*-thumb.webp` générée à l'import (`github-folder.js`).
-2. **Fiche personnage** : le premier affichage charge 1,9 Mo de JS, dont `spells.js` (327 Ko) et `free-page.js` (313 Ko). Ils sont importés statiquement alors qu'ils ne servent qu'aux onglets Sorts et Bio.
-   Proposition : un `import()` dans le seam `charSession.renderTab` pour ces onglets.
-3. **CSS au boot** : `features.css` (278 Ko, chargé au boot) contient des sections propres à certaines pages. Les déplacer dans `FEATURE_CSS`, page par page. `characters.css` (651 Ko) peut être scindé par onglet.
-4. **VTT** : `vtt.js` (903 Ko) et `vtt.css` (778 Ko), soit 1,7 Mo à analyser avant la première image de la table.
-   Continuer `docs/vtt-decomposition.md` : inspecteur, tray et combat en modules chargés à l'ouverture de leur panneau.
-5. **Galerie Hauts-faits** : 144 cartes et 3 641 nœuds sont rendus en une passe. Rendre d'abord la partie visible plus un écran, puis compléter en `requestIdleCallback`.
-
-## B5. Qualité du code
-
-- **Uniformiser sans big-bang**
-  - Règle pour tout nouveau code : `registerActions` (global) ou `bindScopedActions` (scopé), jamais de `window.*` ni de `onclick`.
-  - `chat.js` : déplacer ses requêtes dans `data/firestore-queries.js`. C'est la seule vraie entorse à la règle « tout passe par la couche données ».
-  - Remplacer les `style="…"` récurrents des templates par des classes, au fil des modifications.
-- **CSS** : remplacer progressivement les 3 382 couleurs hex écrites en dur par des tokens, et réduire les 1 397 `!important`.
-- **Tests plus robustes aux refactors**
-  - Une partie notable des tests lit le **texte source** des fichiers. Tout déplacement de code les casse sans changer le comportement : 7 tests ont dû être adaptés lors du découpage de `pages.js`.
-  - Privilégier les tests sur les modules purs (`shared/*`, `*-calc.js`).
-- **Restes de la passe lint**
-  - `vtt.js` : `closeModal` utilisé sans import (`no-undef`) et un bloc inatteignable. Non touché : fichier en cours de modification ailleurs.
-  - Trois actions VTT câblées sans aucun bouton : `_vttTrayFilter`, `_vttCombatTab`, `_vttMsAttackSlot`. `vitalsHtml` est calculé mais jamais affiché dans `vtt-inspector.js`. À confirmer avant suppression.
-  - Échappement HTML local (`collection/runtime`, `spell-system`, `upload-cloudinary`, `_esc` paresseux dans `armor-set-settings`, `character-rules`, `equipment-slots`) : ces copies transforment `null` en `''`, contrairement à `html._esc`. Unifier en vérifiant chaque appel.
-  - 1 067 sélecteurs CSS déclarés plusieurs fois dans un même fichier : à fusionner au fil de l'eau.
-  - Adopter le lint comme pratique : `npx eslint` ponctuel avant une grosse PR suffit (`no-undef` aurait évité la régression de #641).
-
-### État des lieux structurel
-
-| Indicateur | Valeur | Lecture |
-|---|---:|---|
-| Plus gros fichiers JS | vtt.js 903 Ko · spells.js 327 · shop.js 322 · free-page.js 313 · npcs.js 251 · statistics.js 234 | Monolithes par domaine |
-| Plus gros CSS | vtt.css 778 Ko · characters.css 651 · shop.css 293 · features.css 278 (chargé au boot) | |
-| Câblage UI | 1 198 `data-action` · 517 `data-xx-action` scopés · 508 `data-vtt-fn` · 5 `window.x =` | 3 systèmes vivants, legacy quasi éteint |
-| `!important` | 1 397 | Guerre de spécificité |
-| Couleurs hex en dur / `var(--…)` | 3 382 / 19 110 | Tokens majoritaires mais incomplets |
-| `style="…"` dans les templates JS | 1 335 | Styles hors CSS, difficiles à thématiser |
-| Imports directs de `config/firebase.js` hors VTT | 3 | `account.js` (auth, légitime) · `shop.js` (`deleteField`, légitime) · **`chat.js` (requêtes complètes)** |
-
-L'impression de « spaghetti » vient surtout de **fichiers trop gros** qui mélangent rendu HTML en chaîne, état, accès aux données et handlers.
-L'architecture existe bien : la couche données (`firestore.js` et ses caches), la navigation lazy et le registre d'actions sont sains.
+- **Catalogue boutique** : la première visite de la boutique lit environ 508 documents (1 par objet), pour chaque joueur. Proposition : quelques documents `shop_catalog/{chunk}` d'environ 200 objets, tenus à jour par le client MJ, avec repli sur la collection si absents. Le modèle existe déjà : `settings/dashboardSummary` + `dashboard-summary-maintainer.js`.
+- **Statistiques** : passer ses 4 documents par `watchPageDoc` ou le cache TTL, comme les autres pages.
 
 ---
 
-# Annexe — Méthode de mesure
+## 3. Sécurité — priorité 2
 
-- Serveur local `http-server -c-1` (pas de cache HTTP), navigateur intégré, session MJ connectée, aventure réelle.
-- Un harnais injecté dans la page mesure, pour chaque page :
-  - le **rendu** : de `navigate(page)` à l'évènement `app:page-rendered` ;
-  - le temps **stabilisé** : jusqu'à 600 ms sans nouvelle requête ni lecture ;
-  - les Ko JS, CSS et images téléchargés, les tâches longues (> 50 ms), les lectures Firestore et le nombre de nœuds DOM.
-- **Scénarios** :
-  - démarrage connecté ;
-  - première visite de 19 pages ;
-  - le même parcours rejoué ;
-  - Hauts-faits à froid.
-- **Avant** = instantané `git archive HEAD` servi sur la même origine (même session Firebase). **Après** = arbre de travail.
-- Pages non mesurées :
-  - `sessions` et `diapo` : désactivées pour cette aventure ;
-  - VTT : volontairement exclu, car il écrit une présence visible des autres joueurs. D'où l'historique de séance (A2) pour le mesurer en conditions réelles.
-- Sécurité : revue statique des règles (`docs/firestore-rules.md`) et du code d'authentification ; aucun test d'intrusion sur la base réelle.
+### Le problème
+Deux failles trouvées dans les règles Firestore :
+1. **Accès à une aventure avec un e-mail non vérifié.** Le MJ invite `ami@exemple.fr`, qui n'a pas encore de compte. Quelqu'un qui connaît cette adresse crée le compte à sa place et entre dans l'aventure. L'app n'envoyait aucun e-mail de confirmation.
+   - Impossible sur une adresse déjà inscrite (Firebase refuse un second compte).
+   - Les comptes Google ne sont pas concernés : ils sont toujours vérifiés.
+2. **Carnet de bestiaire modifiable par n'importe quel membre.** Chaque document est le carnet d'un joueur, mais tout membre de l'aventure pouvait l'écraser.
 
-Limites :
-- Poste de dev rapide et localhost : les temps de rendu bougent peu. Le gain se lit surtout en **Ko téléchargés et analysés**, ce qui coûte cher sur un appareil lent ou en 4G.
-- FCP non fiable dans le panneau du navigateur : non retenu.
-- L'instantané « avant » n'avait pas le dossier `images/` : le gain sur les images est chiffré par la taille des fichiers.
+Points solides, rien à faire : CSP stricte (une injection HTML ne peut pas exécuter de script), règles cloisonnées par aventure, contenus secrets lisibles par le MJ seul, `users` modifiable seulement sur e-mail/pseudo/avatar, `STATE.isAdmin` utilisé pour l'affichage seulement.
+
+### ✅ Fait
+- **E-mail, étape 1 — code** (PR #642, `core/auth.js`) : le lien de confirmation est envoyé à l'inscription. Tant que l'adresse n'est pas confirmée, un bandeau propose de le renvoyer. Après le clic dans la boîte mail, l'app le détecte seule au retour sur l'onglet. Comptes Google non concernés.
+- **Règles écrites** dans `docs/firestore-rules.md` :
+  - carnet de bestiaire : chacun n'écrit que **son** carnet, le MJ tous ;
+  - e-mail, étape 2 : la condition `email_verified` est déjà écrite **en commentaire**, prête à activer.
+- **Échappement HTML** ajouté sur les noms, emojis et descriptions d'aventures et d'invitations (PR #646).
+
+### À faire
+
+**👤 Déployer les règles** (si ce n'est pas déjà fait)
+1. Ouvrir `docs/firestore-rules.md` sur `main`, tout copier.
+2. Console Firebase → Firestore → Règles → coller → **Publier**.
+3. Effet : la règle du carnet de bestiaire s'applique. La condition e-mail reste en commentaire, donc **personne ne perd l'accès**.
+
+Attention : si une autre branche modifie aussi les règles, déployer depuis `main` une fois tout mergé, pour ne pas écraser une autre fonctionnalité.
+
+**⏳ E-mail, étape 2** (les commentaires « ÉTAPE 2 e-mail » de `firestore-rules.md` renvoient ici, ex-section B3) — quand le bandeau « Confirme ton adresse » a disparu chez tous les joueurs inscrits par e-mail :
+1. Dans `docs/firestore-rules.md`, décommenter les 3 lignes `request.auth.token.email_verified == true &&` marquées « ÉTAPE 2 e-mail ».
+2. Redéployer comme ci-dessus.
+
+Un joueur pas encore confirmé perdrait alors l'accès aux aventures où il n'entre **que** par son e-mail. Il le retrouve dès qu'il clique sur le lien.
+
+**👤 Permissions à confirmer**
+- `npc_affinites` : tout membre peut écrire. À garder si les joueurs règlent eux-mêmes leurs affinités ; sinon réserver l'écriture au MJ.
+- `errors` : tout joueur connecté peut écrire. C'est voulu (capteur d'erreurs, collection bornée, lecture MJ seul). Un joueur malveillant pourrait la remplir : acceptable dans un groupe d'amis.
+
+---
+
+## 4. Performance — priorité 3
+
+### Le problème
+Le démarrage chargeait du code et du CSS de pages pas encore ouvertes, et des images bien plus grandes que leur affichage.
+
+### ✅ Fait (PR #641)
+
+| Démarrage connecté | Avant | Après |
+|---|---:|---:|
+| JS téléchargé | 1 817 Ko | 1 208 Ko (**−33 %**) |
+| CSS de l'app | 993 Ko | 725 Ko (**−27 %**) |
+| Images au démarrage | 284 Ko | 64 Ko (**−77 %**) |
+| Lectures Firestore | 13 | 13 |
+
+- Statistiques et console MJ chargées seulement quand on les ouvre (`pages.js` : 380 → 74 Ko).
+- Chat chargé après la connexion ; polices décoratives chargées seulement sur les pages libres.
+- Émotes : 162 Mo → 20 Mo (redimensionnées à 384 px). La page Statistiques téléchargeait 10 Mo d'émotes pour des icônes de 24 px, c'est 1,2 Mo aujourd'hui.
+
+Détail des mesures : annexe A.
+
+### À faire 🛠
+
+| # | Chantier | Gain | Coût | Risque |
+|---|---|---|---|---|
+| 1 | **Vignettes d'images** dans les grilles (Collection, Hauts-faits, PNJ) | Images ÷5 à ÷20 | Faible à moyen | Nul pour le quota |
+| 2 | **Onglets Sorts et Bio** de la fiche chargés à l'ouverture | ≈ −640 Ko de JS à l'ouverture d'une fiche | Faible | Câblage des actions |
+| 3 | CSS propre à certaines pages sorti du démarrage | ≈ −200 Ko de CSS au démarrage | Moyen | Ordre de cascade |
+| 4 | Galerie Hauts-faits rendue par lots | −200 ms de blocage | Faible | Faible |
+| 5 | Découpage du VTT | 1,7 Mo à analyser avant la première image | Élevé | Moyen |
+
+1. **Vignettes** : `images/illustrations` (160 Mo) et `images/maps` (241 Mo) sont affichées en pleine résolution dans des grilles. Cloudinary : URL de transformation (`f_auto,q_auto,w_480`) dans les grilles. Images GitHub : une vignette `*-thumb.webp` générée à l'import (`github-folder.js`).
+2. **Fiche** : `spells.js` (327 Ko) et `free-page.js` (312 Ko) sont importés d'office, alors qu'ils ne servent qu'aux onglets Sorts et Bio. Passer par un `import()` dans `charSession.renderTab`.
+3. **CSS** : `features.css` (chargé au démarrage) contient des sections propres à certaines pages, à déplacer dans `FEATURE_CSS`. `characters.css` peut être scindé par onglet.
+4. **Hauts-faits** : 144 cartes rendues d'un coup. Rendre d'abord la partie visible, puis le reste en `requestIdleCallback`.
+5. **VTT** : `vtt.js` (903 Ko) + `vtt.css` (723 Ko). Continuer `docs/vtt-decomposition.md` : inspecteur, tray et combat chargés à l'ouverture de leur panneau.
+
+---
+
+## 5. Qualité du code — priorité 4
+
+### Le problème
+L'impression de « spaghetti » vient surtout de **fichiers trop gros**, qui mélangent HTML en chaîne, état, accès aux données et handlers. L'architecture de fond est saine : couche données avec caches, navigation chargée à la demande, registre d'actions.
+
+### ✅ Fait
+
+| Volume du code | Avant #641 | Aujourd'hui |
+|---|---:|---:|
+| `assets/js` | 8 416 Ko · 155 600 lignes | 8 155 Ko · 150 500 lignes |
+| `assets/css` | 4 007 Ko · 93 100 lignes | 3 152 Ko · 66 500 lignes (**−28 %**) |
+| Tests | 1 271 | 1 273, tous verts |
+
+Le JS a aussi reçu de nouvelles fonctionnalités entre-temps (PR #643 et #645) : la baisse nette sous-estime donc le nettoyage.
+
+- **Code mort retiré** : ≈ 5 700 lignes de JS jamais appelées ou jamais lues, plus de 116 imports inutiles, des blocs inatteignables et une branche en double.
+- **CSS mort retiré** : les règles dont aucun sélecteur n'existe plus, et **2 482 déclarations toujours écrasées** par une déclaration identique plus bas dans le même fichier.
+- **Vrais bugs corrigés**
+  - `histoire.css` : une ouverture de commentaire `/*` manquante faisait ignorer la règle de la modale mission.
+  - 6 raccourcis `font: … inherit` invalides (PNJ, diaporama, VTT) : le navigateur ignorait toute la ligne. Ces boutons ont maintenant la police prévue.
+  - Régression de #641 rattrapée : un import retiré par erreur cassait l'arme « mains nues » de la fiche (PR #644).
+- **Uniformisation** : un seul chargeur de CSS à la demande (`shared/stylesheet.js`) ; échappement HTML partagé (`shared/html.js`) ; actions de connexion factorisées dans `navigation.js`.
+
+### À faire 🛠
+
+**Petits restes, sûrs**
+- `vtt.js` : `closeModal` appelé sans être importé. L'appel est protégé par un `typeof`, donc il ne fait **rien** au lieu de planter. Vérifier si une modale devait se fermer à cet endroit.
+- 3 actions VTT câblées sans aucun bouton (`_vttTrayFilter`, `_vttCombatTab`, `_vttMsAttackSlot`) et `vitalsHtml` calculé mais jamais affiché (`vtt-inspector.js`) : à confirmer, puis supprimer.
+- Copies locales de l'échappement HTML (`collection/runtime`, `spell-system`, `upload-cloudinary`, `armor-set-settings`, `character-rules`, `equipment-slots`) : elles transforment `null` en `''`, contrairement à `html._esc`. Unifier en vérifiant chaque appel.
+
+**Règles pour tout nouveau code**
+- Câblage : `registerActions` (global) ou `bindScopedActions` (scopé). Jamais de `window.*` ni de `onclick`.
+- Données : toujours par `data/firestore.js`. Seule vraie entorse restante : `chat.js`, qui fait ses requêtes lui-même ; à déplacer dans `data/firestore-queries.js`.
+- Style : une classe plutôt qu'un `style="…"` dans un template ; un token `var(--…)` plutôt qu'une couleur en dur.
+
+**Chantiers de fond, au fil des modifications**
+
+| Indicateur | Valeur | Objectif |
+|---|---:|---|
+| Couleurs hex en dur / `var(--…)` dans le CSS | ≈ 3 600 / 17 900 | Remplacer par des tokens au fil des retouches |
+| `!important` | 856 | Baisser en corrigeant la spécificité, pas en en ajoutant |
+| Sélecteurs déclarés plusieurs fois dans un même fichier | 1 067 | Fusionner au fil des retouches |
+| `style="…"` dans les templates JS | ≈ 1 260 | Remplacer par des classes |
+| Plus gros fichiers | `vtt.js` 903 Ko, `spells.js` 327, `shop.js` 315, `free-page.js` 312 | Découper par onglet ou par panneau |
+
+**Tests plus robustes** : une partie des tests lit le **texte source** des fichiers ; tout déplacement de code les casse sans changer le comportement. Écrire les nouveaux tests sur les modules purs (`shared/*`, `*-calc.js`).
+
+---
+
+## 6. Recette manuelle
+
+Ce que la comparaison automatique n'a **pas** couvert. À faire en ligne, de préférence sur une aventure de test pour les écritures.
+
+- [ ] **VTT** : ouverture, tokens, émotes posées avec un fort zoom ; survol de l'inspecteur, du tray, du combat et de la mini-fiche (`vtt.css` nettoyé sans comparaison visuelle).
+- [ ] **Chat** : ouverture du tiroir ; apparaît après la connexion, disparaît à la déconnexion, suit le changement d'aventure.
+- [ ] **Modales** : fiches PNJ, lightbox des Hauts-faits, éditeurs, modale mission.
+- [ ] **PNJ et diaporama** : les boutons corrigés ont une police cohérente avec le reste.
+- [ ] **Fiche personnage** : détail de l'arme « mains nues ».
+- [ ] **Actions d'écriture** : sauvegarder, envoyer, supprimer.
+- [ ] **Statistiques** : chaque onglet, et l'ouverture depuis un lien du tableau de bord.
+- [ ] **Console MJ** : validation de sorts, réparations, rattachement et fusion de joueurs.
+- [ ] **Pages libres** (bio, Guide, joueurs, diaporama) : polices décoratives appliquées. Un léger changement de police au premier affichage est normal.
+- [ ] **Admin raretés** : ouverture et tri par glisser.
+- [ ] **Mobile** et **thème jour/nuit** : survol des pages principales.
+- [ ] **Inscription par e-mail** (compte de test) : l'e-mail de confirmation arrive, le bandeau disparaît après le clic.
+
+---
+
+## 7. Méthode
+
+### Principes
+1. **Mesurer avant d'optimiser.** Aucun levier quota sans chiffres de séance ; aucun gain de performance annoncé sans mesure avant/après.
+2. **Comparer à conditions égales.** Avant et après tournent dans le même navigateur, la même session, sur les mêmes données.
+3. **Ne supprimer que ce qui est prouvé mort.** Par analyse du code (portée des variables, cascade CSS), jamais « à l'œil » ni par simple recherche de texte. Dans le doute, on garde.
+4. **Ne jamais écrire dans la vraie campagne pour vérifier.** Ce qui ne peut pas se vérifier sans écrire va dans la recette manuelle (section 6).
+5. **Un chiffre = une commande.** Chaque chiffre de ce rapport doit pouvoir être refait (voir les outils ci-dessous).
+6. **Petites PR par thème**, tests verts avant ouverture, risques et zones non vérifiées écrits dans la PR.
+
+### Comment prioriser
+On classe chaque problème par **gravité**, puis par **probabilité**, puis par **coût** :
+
+| Gravité | Exemple |
+|---|---|
+| 1. Casse une partie | Quota dépassé en séance |
+| 2. Expose des données | Accès sans e-mail vérifié |
+| 3. Gêne l'utilisateur | Lenteur sur appareil lent |
+| 4. Ralentit le développement | Fichiers trop gros, code mort |
+
+À gravité égale, on commence par ce qui est le plus probable, puis le moins cher.
+
+### Outils
+
+| Outil | Commande | Ce qu'il prouve | Dans le dépôt |
+|---|---|---|---|
+| Tests | `node --test tests/*.test.js` | Pas de régression sur la logique testée | Oui |
+| CSS mort | `node tools/css-unused.mjs` (`--verbose`, `--write --all`) | Règles dont aucun sélecteur n'est utilisé | Oui |
+| Version des assets | `node tools/bump-assets.mjs` | Cache navigateur invalidé après une modif CSS | Oui |
+| Quota par séance | Console : `firebaseUsage.history(-1)` | Lectures et écritures réelles, par collection | Oui |
+| Lint JS (ESLint) | Règles `no-undef`, `no-unused-vars`, `no-unreachable` | Imports manquants, code jamais lu ou inatteignable | Non |
+| Lint CSS (Stylelint) | Règles `declaration-property-value-no-unknown`, `no-duplicate-selectors` | Valeurs que le navigateur ignore, sélecteurs en double | Non |
+| Déclarations CSS écrasées | Script PostCSS | Même sélecteur + même `@media` + même propriété redéclarée plus loin | Non |
+| Comparaison visuelle | Harnais injecté dans la page | Styles calculés et tailles identiques avant/après | Non |
+
+Les outils marqués « Non » ont été lancés hors du dépôt pour ne pas ajouter de dépendance. À intégrer dans `tools/` si on veut refaire ces passes régulièrement : `no-undef` seul aurait évité la régression de #641.
+
+### Protocoles
+
+**Performance**
+- Serveur local sans cache HTTP, navigateur intégré, session MJ connectée, aventure réelle.
+- Pour chaque page : temps de rendu (jusqu'à `app:page-rendered`), temps stabilisé (600 ms sans requête ni lecture), Ko de JS/CSS/images, tâches longues (> 50 ms), lectures Firestore, nombre de nœuds.
+- Scénarios : démarrage connecté, première visite de 19 pages, même parcours rejoué, Hauts-faits à froid.
+- « Avant » = instantané de la branche principale servi sur la même origine (même session Firebase) ; « après » = la branche de travail.
+
+**Nettoyage JS**
+1. ESLint signale les noms jamais lus et les imports manquants.
+2. Un script retire uniquement ce qui est prouvé jamais lu et sans effet de bord ; il recommence jusqu'à ne plus rien trouver.
+3. Relecture humaine des cas avec effet de bord, puis tests.
+
+**Nettoyage CSS**
+1. Règles mortes : `tools/css-unused.mjs`. Une règle n'est retirée que si **tous** ses sélecteurs sont morts ; les classes construites dynamiquement sont reconnues.
+2. Déclarations écrasées : retirées seulement si une déclaration identique (même sélecteur, même `@media`, même propriété, importance au moins égale) suit dans le même fichier. Les replis volontaires sont gardés : doublons consécutifs, valeurs récentes (`dvh`, `color-mix`…), préfixes `-webkit-`.
+3. Stylelint pour les valeurs invalides.
+
+**Vérification visuelle**
+- Pour chaque page et chaque onglet : relevé de 46 propriétés de style et de la taille de chaque élément, avant puis après, dans la même session.
+- Chaque écart est expliqué ou corrigé. Écarts normaux : survol de la souris, animations, focus, sous-onglet mémorisé, images en cours de chargement.
+- Dernier passage (PR #646) : 19 pages, 60 états, ≈ 51 000 éléments, 0 erreur console.
+
+### Limites
+- Poste de développement rapide et serveur local : les temps bougent peu. Le gain se lit surtout en Ko téléchargés, ce qui compte sur un appareil lent ou en 4G.
+- Non mesurés : le VTT (il écrit une présence visible des autres joueurs) et les pages `sessions` et `diapo` (désactivées pour l'aventure de test).
+- Sécurité : revue des règles et du code d'authentification, sans test d'intrusion sur la vraie base.
+
+---
+
+## Annexe A — Chiffres détaillés de performance (PR #641)
+
+**Démarrage connecté**
+
+| Mesure | Avant | Après | Écart |
+|---|---:|---:|---:|
+| JS téléchargé | 1 817 Ko · 110 modules | 1 208 Ko · 97 modules | −33 % |
+| CSS de l'app | 993 Ko | 725 Ko | −27 % |
+| CSS Google Fonts | 86 Ko | 39 Ko | −55 % |
+| `@font-face` déclarées | 208 | 102 | −51 % |
+| Images (logo, favicon…) | 284 Ko | 64 Ko | −77 % |
+| Dernier fichier reçu | 1 066 ms | 874 ms | −18 % |
+| Lectures Firestore | 13 | 13 | = |
+
+Écran de connexion : 1 652 Ko / 107 modules → 935 Ko / 89 modules (−43 %).
+
+**Première visite de 19 pages (totaux)**
+
+| Mesure | Avant | Après |
+|---|---:|---:|
+| Temps de rendu | 3 202 ms | 2 981 ms |
+| Temps stabilisé | 7 562 ms | 6 819 ms |
+| Tâches longues | 2 045 ms | 1 365 ms (−33 %) |
+| JS (démarrage + parcours) | 6 264 Ko | 5 954 Ko |
+| CSS (démarrage + parcours) | 3 361 Ko | 2 712 Ko (−19 %) |
+| Lectures Firestore | 73 | 73 |
+
+Revisites : toutes les pages s'affichent entre 10 et 370 ms. Les 4,3 s des Hauts-faits au tout premier passage viennent du chargement à froid des 146 documents ; une fois la session chaude, la page s'affiche en ≈ 0,6 s.
+
+**Images** (mêmes URL, rien à migrer ; originaux dans l'historique git)
+
+| Lot | Avant | Après |
+|---|---:|---:|
+| `images/emotes/` (85 PNG affichés ≤ 48 px) | 162 Mo | 20 Mo |
+| `images/avatar/Pastel_*` (9 PNG) | 13,9 Mo | 1,6 Mo |
+| Logo (affiché ≤ 72 px) | 252 Ko | 31 Ko |
+| `favicon.ico` | 178 Ko | 7 Ko |
+
+## Annexe B — Historique des PR
+
+| PR | Contenu |
+|---|---|
+| #641 | Performance : démarrage allégé, code et CSS morts purgés, images réduites, outil `css-unused.mjs` |
+| #642 | Historique de quota par séance, vérification e-mail (étape 1), règle du carnet de bestiaire, ce rapport |
+| #644 | Correctif : import `getMainWeapon` retiré par erreur en #641 |
+| #646 | Passe lint JS/CSS : code mort, déclarations écrasées, 6 bugs de police, échappement HTML (inclut #644) |
