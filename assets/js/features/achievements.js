@@ -20,7 +20,7 @@ import { buildChronicle } from './achievements-chronicle-model.js';
 import { bindChronicle, chroniclePreset, renderChronicle } from './achievements-chronicle.js';
 import { resolveHorizontalSwipe } from '../shared/lightbox-layout.js';
 import { getMyCharacters, sortCharactersForDisplay } from '../shared/char-stats.js';
-import { characterAvatarHtml, characterPortraitContent } from '../shared/portraits.js';
+import { characterAvatarHtml } from '../shared/portraits.js';
 import { lsJson } from '../shared/local-storage.js';
 import PAGES from './pages.js';
 import { registerActions } from '../core/actions.js';
@@ -802,12 +802,6 @@ function _achMissionThumbHtml(mission, className, fallback = '🎯') {
 // Méta discrète (acte · date) d'un élément de Trame
 function _trameMeta(m) {
   return [m?.acte || 'Acte I', m?.date].filter(Boolean).join(' · ');
-}
-
-function _missionLinkHtml(item, className = 'ach-mission-link') {
-  const mission = _missionFor(item);
-  if (!mission) return '';
-  return "<button type=\"button\" class=\"" + className + "\" data-action=\"_achOpenMission\" data-id=\"" + mission.id + "\" data-stop-propagation>" + _trameIco(mission) + " " + _esc(mission.titre || 'Mission') + "</button>";
 }
 
 function _achLightboxContextHtml(item) {
@@ -1832,88 +1826,6 @@ function _achDisconnectGalleryResize() {
   if (_achGalleryResizeTimer) clearTimeout(_achGalleryResizeTimer);
   _achGalleryResizeTimer=null;
   _achObservedGalleryWidth=0;
-}
-
-function _achGalleryOverviewHtml(items) {
-  const count = items.length;
-  if (!count) return '';
-
-  const filter = STORE.filter || 'all';
-  const missionFilter = STORE.missionFilter || 'all';
-  const selectedCharIds = _achSelectedCharIds();
-  const search = (STORE.search || '').trim();
-  const selectedChars = selectedCharIds
-    .map(id => (STATE.characters || []).find(c => c.id === id))
-    .filter(Boolean);
-  const charLabel = selectedChars.length === 1
-    ? selectedChars[0].nom
-    : selectedChars.length > 1
-      ? `${(STORE.charMatchMode || 'any') === 'shared' ? 'Partagés' : 'Sélection'} : ${selectedChars.length} joueurs`
-      : null;
-  const filterParts = [
-    filter !== 'all' ? _achCategoryFor({ categorie: filter }).label : 'Toutes catégories',
-    missionFilter !== 'all' ? _achMissionFilterLabel() : null,
-    charLabel,
-    search ? `"${search}"` : null,
-  ].filter(Boolean);
-
-  const latest = [...items]
-    .map((item, idx) => ({ item, idx, ts: parseDate(item.date) }))
-    .sort((a, b) => (b.ts || 0) - (a.ts || 0) || a.idx - b.idx)[0]?.item;
-  const latestCat = _achCategoryFor(latest);
-  const latestDate = _formatDateFr(latest?.date);
-
-  const linkedCount = items.filter(item => item.missionId).length;
-  const secretCount = STATE.isAdmin ? items.filter(item => item.secret).length : 0;
-  const contribCounts = new Map();
-  items.forEach(item => (item.contributeurs || []).forEach(id => {
-    contribCounts.set(id, (contribCounts.get(id) || 0) + 1);
-  }));
-  const topContributor = [...contribCounts.entries()].sort((a, b) => b[1] - a[1])[0];
-  const topChar = topContributor ? (STATE.characters || []).find(c => c.id === topContributor[0]) : null;
-
-  const catCounts = new Map();
-  items.forEach(item => {
-    const cat = _achCategoryFor(item);
-    catCounts.set(cat.id, (catCounts.get(cat.id) || 0) + 1);
-  });
-  const mainCat = [...catCounts.entries()].sort((a, b) => b[1] - a[1])[0];
-  const mainCatDef = mainCat ? _achCategoryFor({ categorie: mainCat[0] }) : ACH_CATS[0];
-
-  return `<section class="ach-overview" aria-label="Resume des hauts-faits affiches">
-    <div class="ach-overview-main" style="--c:${mainCatDef.color};--c-glow:${mainCatDef.glow}">
-      <div class="ach-overview-kicker">Galerie active</div>
-      <div class="ach-overview-count">${count}</div>
-      <div class="ach-overview-label">${count > 1 ? 'hauts-faits visibles' : 'haut-fait visible'}</div>
-      <div class="ach-overview-filter">${_esc(filterParts.join(' - '))}</div>
-    </div>
-    <div class="ach-overview-card">
-      <div class="ach-overview-icon" style="--c:${latestCat.color};--c-glow:${latestCat.glow}">${latestCat.emoji}</div>
-      <div class="ach-overview-copy">
-        <span>Dernier haut-fait</span>
-        <strong>${_esc(latest?.titre || 'Sans titre')}</strong>
-        ${latestDate ? `<em>${_esc(latestDate)}</em>` : ''}
-      </div>
-    </div>
-    <div class="ach-overview-card">
-      ${topChar
-        ? characterAvatarHtml(topChar, { className: 'ach-overview-avatar', border: '1px solid rgba(126,176,255,.6)', background: 'rgba(126,176,255,.12)', color: '#7eb0ff' })
-        : `<div class="ach-overview-icon" style="--c:#7eb0ff;--c-glow:rgba(126,176,255,.18)">👥</div>`}
-      <div class="ach-overview-copy">
-        <span>Figure marquante</span>
-        <strong>${_esc(topChar?.nom || 'Aucun contributeur')}</strong>
-        ${topContributor ? `<em>${topContributor[1]} apparition${topContributor[1] > 1 ? 's' : ''}</em>` : ''}
-      </div>
-    </div>
-    <div class="ach-overview-card">
-      <div class="ach-overview-icon" style="--c:#55d6aa;--c-glow:rgba(34,195,142,.18)">📖</div>
-      <div class="ach-overview-copy">
-        <span>Reliés à la Trame</span>
-        <strong>${linkedCount}/${count}</strong>
-        ${secretCount ? `<em>${secretCount} secret${secretCount > 1 ? 's' : ''} MJ</em>` : '<em>archives publiques</em>'}
-      </div>
-    </div>
-  </section>`;
 }
 
 function _refreshAchievementCounters() {

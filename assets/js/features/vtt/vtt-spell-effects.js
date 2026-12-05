@@ -19,12 +19,7 @@ import { _live, _scaledEnchantConditionFields } from './vtt-effective.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _vttPickAggroHolder } from './vtt-conditions.js';
 import { bumpHeal } from '../../shared/stats.js';
-import {
-  CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll,
-  _conditionStatRollMode, _rollDiceDetailed, _setHp, _tokenStatMod,
-  _vttPatchTokenOptimistically,
-  _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields,
-} from './vtt.js';
+import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _conditionStatRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields } from './vtt.js';
 
 /** Applique les buffs d'enchantement (mode Dégâts arme OU mode État sur allié). */
 export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {

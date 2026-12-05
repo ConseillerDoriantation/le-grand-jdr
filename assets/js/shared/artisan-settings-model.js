@@ -3,7 +3,7 @@
 // world/upgrade_settings ; seule l'interface les présente comme un parcours.
 
 import { DEFAULT_CRAFT_CONFIG } from './craft-engine.js';
-import { DEFAULT_RARITY_CAPS, DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS } from './rarity-caps.js';
+import { DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS, DEFAULT_RARITY_CAPS } from './rarity-caps.js';
 import { DEFAULT_REFORGE, mergeReforge } from './reforge.js';
 
 export const ARTISAN_DISCIPLINES = [

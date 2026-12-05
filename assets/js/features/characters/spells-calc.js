@@ -646,20 +646,6 @@ export const SPELL_SLOTS = [
 ];
 export const SLOT_LABEL = { arme:'⚔️ Arme', tete:'👁️ Tête', torse:'👕 Torse', pieds:'👢 Pieds' };
 
-/**
- * Dégâts du DoT d'affliction (mode 'dot') effectifs (auto si vide).
- * Formule : (1 + nbPuissance)d4 +2
- * → 0 Puiss : 1d4 +2 · 1 Puiss : 2d4 +2 · 2 Puiss : 3d4 +2
- */
-/** Mapping legacy slot → stat de sauvegarde (rétro-compat sorts existants). */
-function _legacySlotToStat(slot) {
-  if (slot === 'torse') return 'constitution';
-  if (slot === 'pieds') return 'force';
-  if (slot === 'tete')  return 'sagesse';
-  if (slot === 'arme')  return 'dexterite';
-  return 'constitution';
-}
-
 /** Valeur CA (rune Protection mode CA) :
  *  - Saisie manuelle si fournie
  *  - Sinon auto : mod par rune selon élément ou 2 par défaut
@@ -908,31 +894,6 @@ function _calcSentinelStats(s) {
   // Portée : 1 case sans Amp, sinon longueur Amp (réutilise _ampLength)
   const portee = nbAmp === 0 ? 1 : _ampLength(nbAmp);
   return { dmg, hp, ca, portee, nbP, nbProt, nbAmp };
-}
-
-/** Stats propres de l'Arme invoquée (combo Enchantement + Invocation).
- *  Lit la matrice MJ pour l'arme de base de l'élément, puis ajoute Puissance.
- */
-function _calcInvokedArmStats(s) {
-  const runes = s?.runes || [];
-  const nbP = runes.filter(r => r === 'Puissance').length;
-  const arm = getInvokedArm(_spellMatricesCache, s?.noyauTypeId);
-  const baseDmg = arm?.degats || '1d8';
-  let dmg = baseDmg;
-  if (nbP > 0) {
-    const m = baseDmg.match(/^(\d+)(d\d+)(.*)$/i);
-    dmg = m ? `${parseInt(m[1]) + nbP}${m[2]}${m[3]}` : `${baseDmg} +${nbP}d6`;
-  }
-  return {
-    weapon: arm?.weapon || 'Arme magique',
-    dmg,
-    statToucher: arm?.statToucher || 'force',
-    statDegats:  arm?.statDegats || 'force',
-    portee: arm?.portee || 1,
-    note: arm?.note || '',
-    hp: 10, ca: 10, // par défaut, peuvent être enrichis ensuite
-    nbP,
-  };
 }
 
 /**
@@ -1394,7 +1355,6 @@ export function _buildSortResume(s, c) {
 // Sorts, pour que tout le moteur (rendu + édition) opère sur le PNJ.
 let _spellEntityOverride = null;
 export function setSpellEntity(entity) { _spellEntityOverride = entity || null; }
-export function getSpellEntityOverride() { return _spellEntityOverride; }
 
 export function _getCurrentSpellChar() {
   return _spellEntityOverride || STATE.activeChar || charSession.getCurrentChar() || null;

@@ -180,7 +180,7 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-pl.on { opacity: 1; background: color-mix(in srgb, var(--c) 14%, transparent); border-color: color-mix(in srgb, var(--c) 55%, transparent); color: var(--text); }
 .rc-pl.on .rc-av { filter: none; opacity: 1; }
 .rc-pl.on small { color: var(--text-muted); }
-.rc-hint { margin: 0; font-size: .72rem; color: var(--text-dim); }
+
 .rc-desc { display: flex; flex-direction: column; }
 
 .rc-status { padding: 10px 14px; border-radius: var(--r-sm); font-size: .82rem; margin-top: -6px; }

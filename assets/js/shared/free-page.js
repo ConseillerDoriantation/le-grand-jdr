@@ -4,6 +4,7 @@ import { compressDataUrl, pickImageFile } from './image-upload.js';
 import { showNotif } from './notifications.js';
 import { promptModal } from './modal.js';
 import { lsJson } from './local-storage.js';
+import { ensureStylesheet } from './stylesheet.js';
 
 const PAGE_WIDTH = 1000;
 const DEFAULT_HEIGHT = 650;
@@ -68,7 +69,7 @@ const TEXT_FONTS = [
   { name: 'Palatino', value: "'Palatino Linotype', Palatino, serif" },
   { name: 'Courier', value: "'Courier New', monospace" },
   { name: 'Lucida', value: "'Lucida Console', Monaco, monospace" },
-  // Polices Google (chargées dans index.html) — décoratives + très utilisées.
+  // Polices Google décoratives — chargées à la demande (cf. _ensureFreePageAssets).
   { name: 'Unlock', value: "'Unlock', system-ui, sans-serif" },
   { name: 'Wallpoet', value: "'Wallpoet', monospace" },
   { name: 'Bebas Neue', value: "'Bebas Neue', Impact, sans-serif" },
@@ -82,6 +83,23 @@ const TEXT_FONTS = [
   { name: 'Pacifico', value: "'Pacifico', cursive" },
 ];
 const TEXT_FONT_VALUES = new Set(TEXT_FONTS.map((font) => font.value));
+
+// Les familles décoratives ne servent qu'aux pages libres : les charger ici
+// plutôt que dans index.html évite ~130 @font-face bloquants sur chaque boot.
+// Idempotent ; display=swap → le texte reste lisible pendant le chargement.
+const FREE_PAGE_FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Unlock&family=Wallpoet&family=Bebas+Neue&family=Anton&family=Oswald:wght@400;600;700&family=Roboto:wght@400;500;700&family=Montserrat:wght@400;600;700&family=Poppins:wght@400;600;700&family=Playfair+Display:wght@400;600;700&family=Lobster&family=Pacifico&family=Merriweather:wght@400;700&display=swap';
+function _ensureFreePageAssets() {
+  if (typeof document?.getElementById !== 'function' || document.getElementById('free-page-fonts')) return;
+  // free-page.css (~120 Ko, entièrement scopé .free-page-*) : inséré à sa place
+  // d'origine dans la cascade (avant quick-view.css), plus chargé au boot.
+  ensureStylesheet('free-page.css');
+  const link = document.createElement('link');
+  link.id = 'free-page-fonts';
+  link.rel = 'stylesheet';
+  link.href = FREE_PAGE_FONTS_HREF;
+  document.head.appendChild(link);
+}
+_ensureFreePageAssets();
 const SHAPE_COLOR_PRESETS = [
   { name: 'Bleu nuit', value: '#263957' },
   { name: 'Or', value: '#6f5620' },
@@ -1809,12 +1827,6 @@ function toggleFontPopover(editor, event) {
   const buttonRect = button.getBoundingClientRect();
   popover.style.left = `${Math.max(8, Math.min(buttonRect.left - editorRect.left - 20, editorRect.width - 276))}px`;
   popover.style.top = `${buttonRect.bottom - editorRect.top + 6}px`;
-}
-
-function switchTextColorPopoverTab(editor, tab) {
-  const popover = editor.querySelector('[data-fpe-text-color-popover]');
-  if (!popover) return;
-  switchColorPickerTab(editor, popover.querySelector(`[data-fpe-color-tab="${tab === 'advanced' ? 'advanced' : 'samples'}"]`) || popover, tab);
 }
 
 function switchColorPickerTab(editor, trigger, tab) {
@@ -4380,17 +4392,6 @@ function syncColorFieldControls(editor, field, color, source = null) {
   }
 }
 
-function syncTextColorPopoverLegacy(editor, color) {
-  const popover = editor.querySelector('[data-fpe-text-color-popover]');
-  if (!popover) return;
-  const safe = safeColor(color, '#eef2fb');
-  popover.querySelectorAll('[data-fpe-inspector-field="textColor"]').forEach((control) => {
-    if (control.matches('input') && document.activeElement !== control) control.value = safe;
-    if (control.matches('button')) control.classList.toggle('is-active', String(control.value || '').toLowerCase() === safe.toLowerCase());
-  });
-  popover.querySelectorAll('.free-page-color-preview').forEach((preview) => preview.style.setProperty('--fpe-dot', safe));
-}
-
 function renderInspector(editor) {
   const panel = editor.querySelector('[data-fpe-inspector]');
   const block = selectedBlock(editor);
@@ -4874,29 +4875,9 @@ function selectHtml(field, values, selected, labeler = (v) => v) {
   return `<select class="free-page-select" data-fpe-inspector-field="${_esc(field)}">${values.map((value) => `<option value="${_esc(value)}" ${String(value) === String(selected) ? 'selected' : ''}>${_esc(labeler(value))}</option>`).join('')}</select>`;
 }
 
-function interactionSelectHtml(selected) {
-  return selectHtml('interactionType', ['none', 'popup', 'label', 'audio', 'link', 'page'], selected, interactionLabel);
-}
-
 function alignmentButtonsHtml(selected = 'left') {
   const icons = { left: '&#9776;', center: '&#8801;', right: '&#9776;' };
   return `<div class="free-page-align-buttons">${['left', 'center', 'right'].map((value) => `<button type="button" class="free-page-align-button ${value === selected ? 'is-active' : ''} free-page-align-button--${value}" data-fpe-inspector-field="align" value="${value}" title="${_esc(alignLabel(value))}" aria-label="${_esc(alignLabel(value))}">${icons[value]}</button>`).join('')}</div>`;
-}
-
-function colorPresetButtonsHtml(field, colors, selected) {
-  const safeSelected = safeColor(selected, colors[0]?.value || '#eef2fb').toLowerCase();
-  return `<div class="free-page-color-preset-row">${colors.map((color) => {
-    const value = safeColor(color.value, '#eef2fb');
-    return `<button type="button" class="free-page-color-dot ${value.toLowerCase() === safeSelected ? 'is-active' : ''}" data-fpe-inspector-field="${_esc(field)}" value="${_esc(value)}" title="${_esc(color.name)}" aria-label="${_esc(color.name)}" style="--fpe-dot:${_esc(value)}"></button>`;
-  }).join('')}</div>`;
-}
-
-function pageColorButtonsHtml(selected) {
-  const safeSelected = safeColor(selected, DEFAULT_PAGE_BG).toLowerCase();
-  return `<div class="free-page-color-preset-row">${PAGE_BACKGROUND_PRESETS.map((color) => {
-    const value = safeColor(color.value, DEFAULT_PAGE_BG);
-    return `<button type="button" class="free-page-color-dot ${value.toLowerCase() === safeSelected ? 'is-active' : ''}" data-fpe-page-field="background" value="${_esc(value)}" title="${_esc(color.name)}" aria-label="${_esc(color.name)}" style="--fpe-dot:${_esc(value)}"></button>`;
-  }).join('')}</div>`;
 }
 
 function chartPaletteHtml(selected) {
@@ -4998,11 +4979,9 @@ function shapeLabel(shape) {
 }
 function chartTypeLabel(type) { return ({ bar: 'Colonnes', 'horizontal-bar': 'Barres horizontales', line: 'Courbe', area: 'Aire', pie: 'Secteurs', doughnut: 'Anneau', radar: 'Radar', polar: 'Polaire', scatter: 'Nuage de points', lollipop: 'Sucettes', progress: 'Progression' })[type] || type; }
 function paletteLabel(value) { return ({ arcane: 'Arcanique', ember: 'Flamme', nature: 'Nature', royal: 'Royale', mono: 'Encre' })[value] || value; }
-function textColorLabel(value) { return ({ default: 'Texte', gold: 'Or', blue: 'Bleu', green: 'Vert', red: 'Rouge', violet: 'Violet' })[value] || value; }
 function surfaceLabel(value) { return ({ none: 'Sans fond', soft: 'Fond discret', dark: 'Fond sombre' })[value] || value; }
 function fitLabel(value) { return value === 'cover' ? 'Remplir le cadre' : 'Image entiere'; }
 function alignLabel(value) { return ({ left: 'Gauche', center: 'Centre', right: 'Droite' })[value] || value; }
-function interactionLabel(value) { return ({ none: 'Aucune', popup: 'Fenetre', label: 'Etiquette', audio: 'Audio', link: 'Lien', page: 'Page' })[value] || 'Aucune'; }
 function interactionButtonLabel(value) { return ({ popup: 'Fenetre', label: 'Etiquette', audio: 'Audio', link: 'Lien', page: 'Page' })[value] || 'Interactivite'; }
 function animationButtonLabel(animation) {
   const safe = normalizeAnimation(animation);

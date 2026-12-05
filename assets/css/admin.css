@@ -81,7 +81,7 @@
 .cmj-pill { font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 .cmj-pill.red { background: color-mix(in srgb, var(--crimson) 14%, transparent); color: var(--crimson); }
 .cmj-pill.amb { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
-.cmj-pill.grn { background: color-mix(in srgb, var(--emerald) 14%, transparent); color: var(--emerald); }
+
 .cmj-pill.blu { background: var(--gold-glow); color: var(--gold-2); }
 .cmj-pill.mut { background: var(--surface-3); color: var(--text-muted); }
 .cmj-ra { display: flex; gap: 6px; align-items: center; }

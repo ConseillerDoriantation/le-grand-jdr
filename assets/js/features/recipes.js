@@ -6,21 +6,18 @@
 //   { type, nom, duree, effet, description, ingredients:[{nom,quantite}], acces:[uid,...], shopItemId? }
 //   type : 'cuisine' | 'potion' | 'arme' | 'armure' | 'bijou'
 // ══════════════════════════════════════════════════════════════════════════════
-import { loadCollection, addToCol, updateInCol, deleteFromCol, batchSaveInCol } from '../data/firestore.js';
-import { confirmDelete, trySave } from '../shared/crud.js';
-import { openModal, closeModal, closeModalDirect, pushModal, confirmModal } from "../shared/modal.js";
-import { registerActions } from '../core/actions.js';
+import { loadCollection, addToCol, updateInCol, batchSaveInCol } from '../data/firestore.js';
+import { confirmDelete } from '../shared/crud.js';
+import { openModal, closeModal, confirmModal } from "../shared/modal.js";
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import PAGES from './pages.js';
-import { _rareteTag } from '../shared/rarity.js';
-import { _esc, _norm, _searchIncludes, _trunc } from "../shared/html.js";
+import { _esc, _norm } from "../shared/html.js";
 import { characterPortraitContent } from '../shared/portraits.js';
 import { formatWeaponDamageText, isWeaponLikeItem } from '../shared/equipment-utils.js';
 import { canControlCharacter } from '../shared/character-state.js';
 import { loadWeaponFormats } from '../shared/weapon-formats.js';
 import { normalizeWeaponFamilyKey, resolveWeaponFamily } from '../shared/weapon-family.js';
-import { getRouteSub, setRouteSub } from '../shared/route.js';
 
 // ── État local ─────────────────────────────────────────────────────────────────
 
@@ -91,15 +88,6 @@ async function _ensureRecipeData() {
 function _myUid()   { return STATE.user?.uid || ''; }
 function _isAdmin() { return !!STATE.isAdmin; }
 
-function _getJoueurs() {
-  const seen = new Set();
-  return (STATE.characters || []).filter(c => {
-    if (!c.uid || seen.has(c.uid)) return false;
-    seen.add(c.uid);
-    return true;
-  }).map(c => ({ uid: c.uid, pseudo: c.ownerPseudo || c.nom || c.uid }));
-}
-
 function _visible() {
   const uid        = _myUid();
   const regular    = _isAdmin() ? STORE.all : STORE.all.filter(r => (r.acces || []).includes(uid));
@@ -108,11 +96,6 @@ function _visible() {
   return [...regular, ...shopVis];
 }
 
-// Retourne l'item brut (recipes ou shop) par id
-function _findRaw(id) {
-  return STORE.all.find(x => x.id === id) || STORE.shopItems.find(i => i.id === id) || null;
-}
-function _isShopItem(id) { return STORE.shopItems.some(i => i.id === id); }
 function _findShopItem(id) { return STORE.shopItems.find(i => i.id === id) || null; }
 function _findShopCat(id) { return STORE.shopCats.find(c => c.id === id) || null; }
 
@@ -124,60 +107,6 @@ const SHOP_TEMPLATE_LABELS = {
   libre: "Libre",
 };
 
-function _shopItemKind(item = {}) {
-  const cat = _findShopCat(item.categorieId);
-  return cat?.nom || SHOP_TEMPLATE_LABELS[item.template] || item.type || item.sousType || "Boutique";
-}
-
-function _linkedShopItem(recipe = {}) {
-  return recipe.shopItemId ? _findShopItem(recipe.shopItemId) : null;
-}
-
-function _linkedShopSummary(item = {}) {
-  return [
-    item.nom,
-    _shopItemKind(item),
-    item.template,
-    item.type,
-    item.sousType,
-    item.format,
-    item.description,
-    item.effet,
-  ].filter(Boolean).join(" ");
-}
-
-
-function _recipeSearchText(r = {}) {
-  const linked = _linkedShopItem(r);
-  const ingredientText = Array.isArray(r.ingredients)
-    ? r.ingredients.map(ig => [ig.nom, ig.quantite].filter(Boolean).join(' ')).join(' ')
-    : '';
-  const tabLabel = TABS.find(t => t.id === r.type)?.label || '';
-  return _norm([
-    r.nom,
-    r.type,
-    tabLabel,
-    r.famille,
-    r.duree,
-    r.description,
-    r.effet,
-    r.format,
-    r.typeObjet,
-    r.typeArmure,
-    r.atelierReq,
-    r.ingredients_texte,
-    ingredientText,
-    linked ? _linkedShopSummary(linked) : "",
-  ].filter(Boolean).join(' '));
-}
-
-function _filterRecipesBySearch(recipes) {
-  // La recherche est bornée à l'onglet actif ; "Tout" couvre tous les types.
-  const inTab = STORE.tab === 'all' ? recipes : recipes.filter(r => r.type === STORE.tab);
-  const q = _norm(STORE.filterTxt);
-  if (!q) return inTab;
-  return inTab.filter(r => _searchIncludes(_recipeSearchText(r), STORE.filterTxt));
-}
 
 // ── Conversion item boutique → recette ───────────────────────────────────────
 // Nature d'une arme pour l'artisanat : anciens libellés de format (« Arme 2M Dist
@@ -286,8 +215,6 @@ export function recipeBookButton(character) {
 // Points d'entree : ouvrent la modale v2 avec le bon etat initial.
 export function openItemDetailModal(id) { return openRecipesModal({ sel: id }); }
 export async function openCharacterRecipeBook(characterId) { return openRecipesModal({ charId: characterId }); }
-export async function openCharacterRecipeAccess(characterId) { return openRecipesModal({ charId: characterId, access: true }); }
-function openCharacterRecipeCreatePicker(characterId) { return openRecipesModal({ charId: characterId, access: true, create: true }); }
 // Decision #3 : plus de page plein ecran — la route Recettes ouvre la modale.
 PAGES.recettes = () => openRecipesModal({});
 

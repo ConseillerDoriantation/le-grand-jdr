@@ -1,4 +1,3 @@
-import { STATE } from '../core/state.js';
 import { charSession } from '../shared/char-session.js';
 import { openModal, closeModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';

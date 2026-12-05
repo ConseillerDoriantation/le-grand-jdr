@@ -12,7 +12,8 @@ import { getAuth,
          onAuthStateChanged,
          GoogleAuthProvider,
          signInWithPopup,
-         sendPasswordResetEmail } from 'firebase/auth';
+         sendPasswordResetEmail,
+         sendEmailVerification } from 'firebase/auth';
 import { initializeFirestore,
          persistentLocalCache,
          persistentMultipleTabManager,
@@ -182,6 +183,7 @@ export {
   GoogleAuthProvider,
   signInWithPopup,
   sendPasswordResetEmail,
+  sendEmailVerification,
   doc, setDoc, getDoc, getDocFromCache,
   collection, collectionGroup, getDocs, getDocsFromServer,
   addDoc, updateDoc, deleteDoc,

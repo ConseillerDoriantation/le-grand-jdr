@@ -17,13 +17,23 @@ import { buildInventoryEquipPatch, getArmorSetData, getCharFullDamageProfile, sy
 import { calcSpellDuration, calcSpellTargets, getProtectionRestoreMode, isLightSpell, lightSpellRadius } from '../../shared/spell-runes.js';
 import { ZONE_SHAPES, _zoneDims, _zoneCount } from '../../shared/spell-zones.js';
 import { getDamageTypeById, damageTypeEmitsLight } from '../../shared/damage-types.js';
-import { calcCA, calcDeckMax, calcPMMax, calcPVMax, calcPalier, calcVitesse, calcOr,
-         computeEquipSkillBonus, computeEquipStatsBonus, getItemStatBonus, getMaitriseBonus, getMod,
-         sortCharactersForDisplay, favoriteFirst } from '../../shared/char-stats.js';
+import {
+  calcCA,
+  calcDeckMax,
+  calcPalier,
+  calcVitesse,
+  calcOr,
+  computeEquipSkillBonus,
+  computeEquipStatsBonus,
+  getItemStatBonus,
+  getMaitriseBonus,
+  getMod,
+  favoriteFirst,
+} from '../../shared/char-stats.js';
 import { useGold } from '../../shared/economy.js';
 import { loadCollection, getDocData } from '../../data/firestore.js'; // lecture recettes/boutique (couche quota)
 // ── Craft génératif (« Forger ») ─────────────────────────────────────────────
-import { craftCategoryFor, craftCategoryForItem, itemCraftSignals, craftDiscipline, craftDD, craftRecycleQty, resolveCraftAttempt, countInventoryItem } from '../../shared/craft-engine.js';
+import { craftCategoryFor, craftCategoryForItem, itemCraftSignals, craftDD, craftRecycleQty, resolveCraftAttempt, countInventoryItem } from '../../shared/craft-engine.js';
 import { loadCraftSettings, getCraftSettings, craftRecipeMaterials } from '../../shared/craft-settings.js';
 import { loadUpgradeSettings, getUpgradeSettings } from '../../shared/upgrade-settings.js';
 import { loadRarities, _rareteLabel } from '../../shared/rarity.js';
@@ -406,10 +416,6 @@ function _msSyncClearBtn(kind) {
   }
 }
 
-function _msPct(cur, max) {
-  return max > 0 ? Math.max(0, Math.min(100, Math.round((Math.max(0, cur) / max) * 100))) : 0;
-}
-
 // _msVitalCard / _msVitalColor retirés : les PV/PM ne sont plus affichés dans la
 // mini-feuille (le dock d'identité du pupitre les gère, en live et éditables).
 
@@ -585,23 +591,6 @@ function _msPlacePop() {
   if (y + ph > pr.height - 8) y = Math.max(8, ar.top - pr.top - ph - 8);
   pop.style.left = x + 'px';
   pop.style.top = y + 'px';
-}
-
-function _msQuickSummary(c) {
-  // PV/PM NE sont PLUS ici : le dock d'identité du pupitre les affiche déjà en
-  // direct et éditables (fini la redondance). On garde une ligne de faits utiles
-  // qui, eux, ne sont pas dans le dock (Deck, Or) ou complètent (CA, Vitesse).
-  const deckMax = calcDeckMax(c);
-  // Les sorts PRÉPARÉS vivent dans deck_sorts (cf. spells.js), pas dans sorts.
-  const deckUsage = getDeckUsage(c?.deck_sorts);
-  return `<div class="vtt-ms-summary">
-    <div class="vtt-ms-quickfacts">
-      <span><b>${calcCA(c)}</b><small>CA</small></span>
-      <span><b>${calcVitesse(c)}</b><small>VIT.</small></span>
-      <span><b>${deckUsage.used}/${deckMax}${deckUsage.free ? ` +${deckUsage.free}` : ''}</b><small>DECK</small></span>
-      <span><b>${calcOr(c)}</b><small>OR</small></span>
-    </div>
-  </div>`;
 }
 
 async function _vttMsEquip(charId, uid, slot, invIndex) {

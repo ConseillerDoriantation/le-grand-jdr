@@ -21,11 +21,9 @@ import {
 
 import { setCurrentAdventure, primeSessionData } from '../data/firestore.js';
 import { startPresence } from '../shared/presence.js';
-import { initChat } from '../features/chat.js';
 import { initBastionWallSignal } from '../shared/bastion-signal.js';
 import { teardownCharacterPages } from '../shared/character-pages.js';
 import { teardownWorldPages } from '../shared/world-pages.js';
-import { DEFAULT_ENABLED } from '../shared/features.js';
 // Caches module-level de « défauts MJ » scopés par aventure (types de dégâts,
 // formats d'arme, matrices de sorts, conditions, améliorations, picker boutique) :
 // à vider au changement d'aventure sinon les données d'une aventure « fuient » sur
@@ -43,6 +41,11 @@ import { invalidateShopPickerCache } from '../shared/shop-picker.js';
 import { clearConditionLibraryCache } from '../shared/conditions.js';
 import { invalidateRaritiesCache, loadRarities } from '../shared/rarity.js';
 import { hasPremiumAccess } from '../shared/premium.js';
+import { DEFAULT_ENABLED } from '../shared/features.js';
+
+// Montage différé du chat : invalidé à la déconnexion (cf. selectAdventure).
+let _chatInitToken = 0;
+document.addEventListener('app:session-releasing', () => { _chatInitToken++; });
 
 function _invalidateScopedCaches() {
   invalidateDamageTypesCache();
@@ -384,23 +387,19 @@ export async function selectAdventure(adv) {
   );
 
   // Les calculs de personnage doivent etre prets avant le premier rendu.
-  // Chaque aventure possede son propre document world/character_rules.
-  await loadCharacterRules().catch(e =>
-    console.warn('[adventure] regles de personnage non chargees', e?.code || e)
-  );
-
-  // La fiche, la boutique et le VTT partagent les slots de cette aventure.
-  await loadEquipmentSlots().catch(e =>
-    console.warn('[adventure] emplacements d\'equipement non charges', e?.code || e)
-  );
-
-  await loadArmorSetSettings().catch(e =>
-    console.warn('[adventure] bonus de set non charges', e?.code || e)
-  );
-
-  await loadSpellSystem().catch(e =>
-    console.warn('[adventure] systeme de sorts non charge', e?.code || e)
-  );
+  // Quatre documents world/* indépendants (règles, emplacements d'équipement —
+  // partagés fiche/boutique/VTT —, bonus de set, sorts) : chargés en parallèle
+  // (~4 allers-retours en série retardaient d'autant les abonnements de session).
+  await Promise.all([
+    loadCharacterRules().catch(e =>
+      console.warn('[adventure] regles de personnage non chargees', e?.code || e)),
+    loadEquipmentSlots().catch(e =>
+      console.warn('[adventure] emplacements d\'equipement non charges', e?.code || e)),
+    loadArmorSetSettings().catch(e =>
+      console.warn('[adventure] bonus de set non charges', e?.code || e)),
+    loadSpellSystem().catch(e =>
+      console.warn('[adventure] systeme de sorts non charge', e?.code || e)),
+  ]);
 
   // Démarre les listeners session-live (1 onSnapshot/collection partagée
   // par toutes les pages — coupe la majorité des lectures pour la session).
@@ -411,7 +410,15 @@ export async function selectAdventure(adv) {
   if (uid) startPresence(selected.id, uid);
 
   // Chat flottant de l'aventure (bulle en bas à droite, sur toutes les pages)
-  if (uid) initChat(uid);
+  // Import différé : chat.js (~100 Ko) ne pèse pas sur l'écran de connexion.
+  // Jeton : une déconnexion (ou une autre sélection) pendant l'import annule ce
+  // montage — chat.js n'écoute `app:session-releasing` qu'une fois chargé.
+  if (uid) {
+    const token = ++_chatInitToken;
+    import('../features/chat.js')
+      .then(m => { if (token === _chatInitToken && STATE.user?.uid === uid) m.initChat(uid); })
+      .catch(e => console.warn('[adventure] chat indisponible', e?.message || e));
+  }
 
   // Pastille de non-lus du Mur du Bastion sur la navigation (toutes pages).
   initBastionWallSignal();
@@ -924,117 +931,4 @@ export async function loadAllUsers(scopeAdventure = null, { forceAll = false } =
     console.error('[adventure] loadAllUsers', e);
     return [];
   }
-}
-
-// ── Migration : créer l'aventure "Le Grand JDR" et y rattacher tout ─────────
-// Lance la migration depuis l'écran admin — copie toutes les collections
-// plates vers adventures/le-grand-jdr/{collection} et associe tous les users.
-export async function runMigration(onProgress) {
-  const COLLECTIONS = [
-    // Boutique
-    'shop', 'shopCategories', 'shopContent',
-    // Trame
-    'story', 'story_meta',
-    // Carte
-    'places', 'organizations', 'place_types', 'map_lieux',
-    // PNJ
-    'npcs', 'npc_affinites', 'settings',
-    // Hauts-faits
-    'achievements', 'achievements_meta',
-    // Bestiaire
-    'bestiary', 'bestiary_meta', 'bestiary_tracker', 'bestiaire',
-    // Collection
-    'collection', 'collectionSettings',
-    // Autres contenus MJ
-    'players', 'world',
-    'recettes', 'recipes', 'combat_styles', 'order',
-    // Bastion
-    'bastion',
-    // Personnages (en dernier — dépendent des autres)
-    'characters',
-  ];
-  const ADV_ID = 'le-grand-jdr';
-  const uid    = STATE.user?.uid;
-
-  onProgress?.('Création de l\'aventure "Le Grand JDR"…');
-
-  // 1. Créer l'aventure si elle n'existe pas
-  const advRef  = doc(db, 'adventures', ADV_ID);
-  const advSnap = await getDoc(advRef);
-
-  // Charger tous les utilisateurs pour les ajouter à l'aventure
-  const allUsers = await loadAllUsers(null, { forceAll: true });
-  const allUids  = allUsers.map(u => u.uid || u.id).filter(Boolean);
-  const accessEmails = _uniq(allUsers.flatMap(u => _emailKeys(u.email)));
-
-  // Repérer les super-admins existants via le rôle utilisateur.
-  const adminUids = allUsers
-    .filter(u => u.isAdmin === true)
-    .map(u => u.uid || u.id)
-    .filter(Boolean);
-
-  if (!adminUids.includes(uid)) adminUids.push(uid);
-
-  const playerUids = allUids.filter(u => !adminUids.includes(u));
-
-  if (!advSnap.exists()) {
-    await setDoc(advRef, {
-      nom:         'Le Grand JDR',
-      emoji:       '⚔️',
-      description: 'L\'aventure originale.',
-      createdAt:   new Date().toISOString(),
-      createdBy:   uid,
-      admins:      adminUids,
-      players:     playerUids,
-      accessList:  allUids,
-      accessEmails,
-      status:      'active',
-    });
-  } else {
-    // Mettre à jour la liste des joueurs sans écraser les admins existants
-    await updateDoc(advRef, {
-      players:    playerUids,
-      accessList: allUids,
-      accessEmails,
-    });
-  }
-
-  // 2. Marquer les admins existants comme isAdmin dans leur profil
-  for (const aUid of adminUids) {
-    try {
-      await updateDoc(doc(db, 'users', aUid), { isAdmin: true });
-    } catch (_) { /* ignore si doc absent */ }
-  }
-
-  // 3. Copier chaque collection vers la sous-collection de l'aventure
-  // On utilise des batches de 400 max pour ne pas saturer la file Firestore
-  const BATCH_SIZE = 400;
-  let total = 0;
-
-  for (const col of COLLECTIONS) {
-    onProgress?.(`Migration : ${col}…`);
-    try {
-      const snap = await getDocs(collection(db, col));
-      if (snap.empty) continue;
-
-      // Découper en tranches de BATCH_SIZE
-      const docs = snap.docs;
-      for (let i = 0; i < docs.length; i += BATCH_SIZE) {
-        const batch = writeBatch(db);
-        const slice = docs.slice(i, i + BATCH_SIZE);
-        for (const d of slice) {
-          const destRef = doc(db, 'adventures', ADV_ID, col, d.id);
-          batch.set(destRef, d.data(), { merge: true });
-        }
-        await batch.commit();
-        total += slice.length;
-      }
-    } catch (e) {
-      console.warn(`[migration] ${col} ignoré :`, e.message);
-      onProgress?.(`⚠️ ${col} ignoré : ${e.message}`);
-    }
-  }
-
-  onProgress?.(`✅ Migration terminée — ${total} documents copiés.`);
-  return { total, adventureId: ADV_ID };
 }

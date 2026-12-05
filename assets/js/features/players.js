@@ -24,7 +24,15 @@ import { showNotif } from '../shared/notifications.js';
 import PAGES from './pages.js';
 import { _esc, _nl2br, _norm, _initials, normalizeImageUrl } from '../shared/html.js';
 import {
-  getMod, calcCA, calcPVMax, calcPMMax, calcOr, calcVitesse, STAT_META, statShort, getModFromScore, modStr,
+  calcCA,
+  calcPVMax,
+  calcPMMax,
+  calcOr,
+  calcVitesse,
+  STAT_META,
+  statShort,
+  getModFromScore,
+  modStr,
 } from '../shared/char-stats.js';
 import { attachPanZoomCrop } from '../shared/image-crop.js';
 import { bindImageUploadDropZone, uploadJpeg } from '../shared/image-upload.js';
@@ -626,27 +634,6 @@ function _renderCard(item, idx) {
 // ══════════════════════════════════════════════════════════════════════════════
 // RENDU — SOMMAIRE (galerie de cards filtrables)
 // ══════════════════════════════════════════════════════════════════════════════
-function _renderSommaire(items) {
-  const filtered = _applyFilters(items);
-
-  if (!filtered.length) {
-    return `
-      <div class="pp-empty">
-        <div class="pp-empty-icon">${_ppIcon('search')}</div>
-        <p class="pp-empty-title">Aucun personnage ne correspond à ta recherche.</p>
-        <p class="pp-empty-sub">Essaie de modifier les filtres ou de les réinitialiser.</p>
-      </div>`;
-  }
-
-  if (STORE.viewMode === 'relations') {
-    return _renderRelationsScreen(filtered);
-  }
-
-  return `
-    <div id="pp-gallery" class="pp-gallery">
-      ${filtered.map((it, idx) => _renderCard(it, idx)).join('')}
-    </div>`;
-}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // RELATIONS — graphe pur, tablées et layout déterministe
@@ -1365,47 +1352,6 @@ function _renderStatsHexagon(stats, opts = {}) {
       </svg>
       <div class="pp-hex-tooltip" data-pp-hex-tooltip></div>
     </div>`;
-}
-
-// Setup tooltips interactifs sur les hexagones (appelé après render)
-function _bindHexagonTooltips() {
-  document.querySelectorAll('[data-pp-hex-stats]').forEach(wrap => {
-    if (wrap._hexBound) return;
-    wrap._hexBound = true;
-    const stats = JSON.parse(wrap.dataset.ppHexStats || '[]');
-    const tooltip = wrap.querySelector('[data-pp-hex-tooltip]');
-    const showTip = (idx, x, y) => {
-      const s = stats[idx]; if (!s || !tooltip) return;
-      const mod = getModFromScore(s.value);
-      tooltip.innerHTML = `
-        <div class="pp-hex-tip-label" style="color:${s.color}">${s.label}</div>
-        <div class="pp-hex-tip-val">${s.value}<span class="pp-hex-tip-mod">${modStr(mod)}</span></div>`;
-      tooltip.style.left = x + 'px';
-      tooltip.style.top  = (y - 56) + 'px';
-      tooltip.style.borderColor = s.color;
-      tooltip.classList.add('is-visible');
-    };
-    const hideTip = () => tooltip?.classList.remove('is-visible');
-    wrap.querySelectorAll('.pp-hex-point, .pp-hex-label').forEach(node => {
-      node.addEventListener('mouseenter', (e) => {
-        const idx = parseInt(node.dataset.statIdx, 10);
-        const rect = wrap.getBoundingClientRect();
-        const dotR = node.querySelector('circle:last-of-type');
-        // Position du tooltip : au-dessus du point
-        let x, y;
-        if (dotR) {
-          const dr = dotR.getBoundingClientRect();
-          x = dr.left + dr.width / 2 - rect.left;
-          y = dr.top - rect.top;
-        } else {
-          x = e.clientX - rect.left;
-          y = e.clientY - rect.top;
-        }
-        showTip(idx, x, y);
-      });
-      node.addEventListener('mouseleave', hideTip);
-    });
-  });
 }
 
 // ── Bloc Équipement ──────────────────────────────────────────────────────────
@@ -2923,7 +2869,7 @@ async function openPlayerPresentModal(player = null) {
             <label class="pp-mn-select">${_ppIcon('link')}<select id="pp-char-id" ${STATE.isAdmin ? '' : 'disabled'}>
               <option value="">— Aucun personnage lié —</option>
               ${selectableCharacters.map(char => `<option value="${_esc(char.id)}" ${char.id === curCharId ? 'selected' : ''}>${_esc(char.nom || '?')}${char.classe ? ` — ${_esc(char.classe)}` : ''}${char.ownerPseudo ? ` (${_esc(char.ownerPseudo)})` : ''}</option>`).join('')}
-            </select>${_ppIcon('chevronDown', 'pp-icon pp-mn-select-arrow')}</label>
+            </select></label>
             <button type="button" id="pp-mn-open-sheet" class="pp-mn-mini-link" data-pp-action="openPresentationCharacter" ${linkedChar ? '' : 'disabled'}>${_ppIcon('external')} Fiche de jeu</button>
           </div>
           <p class="pp-mn-hint pp-mn-link-hint">Classe, race, niveau, traits, citation et identité viennent de la fiche de jeu.</p>

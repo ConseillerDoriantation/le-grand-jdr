@@ -49,26 +49,6 @@ export function setCloudinaryConfig({ cloudName, uploadPreset }) {
 }
 
 /**
- * Prompt l'utilisateur pour saisir/modifier la config Cloudinary.
- * Retourne true si la config est désormais complète, false sinon.
- */
-export function promptCloudinaryConfig() {
-  const cur = getCloudinaryConfig();
-  const cn = prompt(
-    'Cloudinary — Cloud name\n(Console Cloudinary → Dashboard, en haut)',
-    cur.cloudName,
-  );
-  if (cn == null) return hasCloudinaryConfig();
-  const up = prompt(
-    'Cloudinary — Upload preset (UNSIGNED)\n(Settings → Upload → Upload presets → "Add preset" en mode Unsigned)',
-    cur.uploadPreset,
-  );
-  if (up == null) return hasCloudinaryConfig();
-  setCloudinaryConfig({ cloudName: cn.trim(), uploadPreset: up.trim() });
-  return hasCloudinaryConfig();
-}
-
-/**
  * Upload un File (ou dataURL base64) vers Cloudinary.
  * Renvoie { url, publicId, thumbUrl, width, height, bytes }.
  *

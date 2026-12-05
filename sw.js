@@ -51,17 +51,20 @@ self.addEventListener('fetch', (event) => {
     try {
       const cache = await caches.open(CACHE);
       const detectsDeployment = url.pathname.endsWith('/index.html');
-      const previous = detectsDeployment ? await cache.match(req) : null;
-      const res = await fetch(req);
+      const [previous, res] = await Promise.all([cache.match(req), fetch(req)]);
       // Ne met en cache que les réponses propres (200, same-origin).
       if (res && res.ok && res.type === 'basic') {
         if (detectsDeployment && await _responseChanged(previous, res)) {
           await _notifyUpdateAvailable();
         }
-        // Assets versionnés (?v=…) : purge les anciennes variantes du même
-        // fichier avant d'écrire la nouvelle — sinon chaque bump accumule
-        // une copie de plus (CSS ~pleins Ko) qui ne sera jamais servie en ligne.
-        if (url.search.includes('v=')) {
+        // Réponse identique à la copie en cache (même ETag) : rien à réécrire.
+        // Évite ~130 écritures disque (≈2,5 Mo) à chaque démarrage — sensible
+        // sur une machine modeste.
+        const tag = res.headers.get('etag');
+        if (previous && tag && previous.headers.get('etag') === tag) return res;
+        // Asset versionné (?v=…) jamais vu : purge les anciennes variantes du
+        // même fichier — sinon chaque bump accumule une copie jamais resservie.
+        if (!previous && url.search.includes('v=')) {
           const stale = await cache.keys(req, { ignoreSearch: true });
           await Promise.all(stale.filter(k => k.url !== req.url).map(k => cache.delete(k)));
         }

@@ -1,20 +1,20 @@
 import { isTypingTarget } from '../../shared/typing-target.js';
 import { getDocData, saveDoc, loadCollection, updateInCol } from '../../data/firestore.js';
 import { registerActions } from '../../core/actions.js';
-import { openModal, closeModal, closeModalDirect, confirmModal, setModalCloseGuard } from '../../shared/modal.js';
+import { openModal, closeModal, closeModalDirect, setModalCloseGuard } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { loadWeaponFormats, saveWeaponFormats, normalizeWeaponTechnique, normalizeWeaponFormat } from '../../shared/weapon-formats.js';
-import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, DEFAULT_RULES, invalidateDamageTypesCache } from '../../shared/damage-types.js';
+import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, invalidateDamageTypesCache, DEFAULT_RULES } from '../../shared/damage-types.js';
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary } from '../../shared/conditions.js';
 import { loadSpellMatrices, saveSpellMatrices, SPELL_SLOTS, SLOT_LABELS, COMBO_IDS, COMBO_DEFAULTS } from '../../shared/spell-matrices.js';
 import { _esc, modStr } from '../../shared/html.js';
-import { computeEquipStatsBonus, getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
+import { getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
 import { openCharacterRulesAdmin } from '../../shared/character-rules.js';
 import { openEquipmentSlotsAdmin, getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
 import { openArmorSetsAdmin } from '../../shared/armor-set-settings.js';
 import { openSpellSystemAdmin } from '../../shared/spell-system.js';
 import { defaultCombatStyles, detectCombatStyle as detectCombatStyleRule, normalizeCombatStyles, normalizeCombatStyle, explainCombatStyle, combatStyleCoverage, autoOrderCombatStyles, LEGACY_FORMAT_MAP, splitStyleLabel, joinStyleLabel, combatStyleRuleLabels } from '../../shared/combat-styles.js';
-import { WEAPON_HANDS_OPTIONS, hasWeaponDefaults, missingWeaponFamilies, normalizeWeaponDefaults, resolveWeaponFamily, weaponDefaultsSummary, weaponHandsLabel, normalizeWeaponFamilyKey } from '../../shared/weapon-family.js';
+import { missingWeaponFamilies, resolveWeaponFamily, weaponDefaultsSummary, weaponHandsLabel, normalizeWeaponFamilyKey, WEAPON_HANDS_OPTIONS } from '../../shared/weapon-family.js';
 import { simulate as _wfSimulate, simBreakEven as _wfBreakEven } from '../../shared/weapon-sim.js';
 import { makeTechniqueEditor } from '../../shared/technique-editor.js';
 import { simulateDamageType as _dtSimulate, dtBreakEven as _dtBreakEven, DT_AFFINITIES as _DT_AFFINITIES, dtAffinityMult as _dtAffMult } from '../../shared/damage-sim.js';
@@ -474,12 +474,10 @@ const _TE = makeTechniqueEditor({
 });
 const _WF_MODS = _TE.MODS;
 const _WF_GROUPS = _TE.GROUPS;
-function _wfTechActiveMods(t) { return _TE.activeMods(t); }
 function _wfTechSummary(t) { return _TE.summary(t); }
 function _wfTechFormulaBad(t) { return _TE.isInvalid(t); }
 function _wfTechTag(t) { return _TE.balance(t); }
 function _wfTechEditorHtml(f, t) { return _TE.editorHtml(t, { menuOpen: _wfFxMenu }); }
-function _wfFxMenuHtml(t) { return _TE.fxMenuHtml(t); }
 const _WF_PRESET_ORDER = [['blank', 'Technique libre'], ['weak_spot', 'Point faible'], ['power', 'Coup puissant'], ['dagger_sneak', 'Coup sournois'], ['axe_momentum', 'Élan total'], ['hammer_crush', 'Broyeur'], ['sword_control', 'Frappe maîtrisée']];
 function _wfAddTechMenuHtml() { return _TE.presetMenuHtml(_WF_TECHNIQUE_PRESETS, normalizeWeaponTechnique, _WF_PRESET_ORDER); }
 
@@ -977,135 +975,6 @@ const _TECH_STAT_OPTIONS = [
   ['intelligence', 'Intelligence'], ['sagesse', 'Sagesse'], ['charisme', 'Charisme'],
 ];
 
-function _techniqueOptions(rows, selected, emptyLabel = '') {
-  return `${emptyLabel ? `<option value="">${_esc(emptyLabel)}</option>` : ''}${rows.map(([value, label]) =>
-    `<option value="${_esc(value)}" ${selected === value ? 'selected' : ''}>${_esc(label)}</option>`
-  ).join('')}`;
-}
-
-function _techniqueConfigCard(t, i, kind) {
-  const isWeapon = kind === 'weapon';
-  const handler = isWeapon ? '_wfTechniqueDraftField' : '_dtTechniqueDraftField';
-  const remove = isWeapon ? '_deleteWeaponFormatTechnique' : '_deleteDamageTypeTechnique';
-  const bind = (field, event = 'input') => `data-${event}="${handler}" data-idx="${i}" data-field="${field}"`;
-  const damageOptions = (_damageTypes || []).map(type => [type.id, `${type.icon || ''} ${type.label}`]);
-  const conditionOptions = (_techniqueConditions || []).map(condition => [condition.id, `${condition.icon || ''} ${condition.label}`]);
-  return `
-    <article class="wf-tech-card tech-builder-card">
-      <div class="wf-tech-card-head">
-        <input class="wf-tech-icon" value="${_esc(t.icon || (isWeapon ? '🎯' : '💥'))}" maxlength="8" ${bind('icon')} aria-label="Icône">
-        <input class="wf-tech-name" value="${_esc(t.label || '')}" maxlength="60" placeholder="Nom de la technique" ${bind('label')}>
-        <span class="tech-builder-kind">${isWeapon ? '⚔️ Arme' : '✨ Type de dégâts'}</span>
-        <button class="sh-admin-del-btn" data-action="${remove}" data-idx="${i}" title="Retirer la technique">🗑️</button>
-      </div>
-      <textarea class="wf-tech-desc" rows="2" maxlength="240" placeholder="Décris clairement ce choix pour le joueur…" ${bind('description')}>${_esc(t.description || '')}</textarea>
-
-      <div class="tech-builder-sections">
-        <details class="tech-builder-section is-core" open>
-          <summary><span>1</span><div><b>Déclenchement</b><small>Quand et avec quelle précision ?</small></div></summary>
-          <div class="tech-builder-grid">
-            <label><span>Déclenchement</span><select ${bind('trigger', 'change')}>${_techniqueOptions([
-              ['hit', 'Sur une touche'], ['miss', 'Sur un échec'], ['crit', 'Sur un critique'], ['always', 'Toujours'],
-            ], t.trigger || 'hit')}</select></label>
-            <label><span>Effets si échec</span><select ${bind('missEffectMode', 'change')}>${_techniqueOptions([
-              ['none', 'Aucun effet'], ['half', 'Effets + ½ dégâts'], ['full', 'Effets + dégâts complets'],
-            ], t.missEffectMode || 'none')}</select></label>
-            <label><span>Bonus au toucher</span><input type="number" min="-30" max="30" value="${t.attackModifier || 0}" ${bind('attackModifier')}></label>
-            <label><span>CA de la cible</span><input type="number" min="0" max="30" value="${t.defenseBonus || 0}" ${bind('defenseBonus')}></label>
-            <label><span>Sur un critique</span><select ${bind('criticalMode', 'change')}>${_techniqueOptions([
-              ['normal', 'Bonus normal'], ['double', 'Bonus doublé'],
-            ], t.criticalMode || 'normal')}</select></label>
-          </div>
-          <label class="wf-tech-check tech-builder-check"><input type="checkbox" ${t.allowWithAbilities !== false ? 'checked' : ''} ${bind('allowWithAbilities', 'change')}><span><b>Disponible avec les sorts et compétences</b><small>Sinon, la technique apparaît uniquement sur l’attaque directe de l’arme ou du type concerné.</small></span></label>
-          <small class="tech-builder-note">« Effets si échec » concerne uniquement une technique normalement déclenchée sur une touche. Un déclencheur « Sur un échec » reste volontairement actif.</small>
-        </details>
-
-        <details class="tech-builder-section" open>
-          <summary><span>2</span><div><b>Dégâts et progression</b><small>La part propre à cette technique.</small></div></summary>
-          <div class="tech-builder-grid tech-builder-grid--damage">
-            <label><span>Dés de l’arme</span><input type="number" min="0" max="9" value="${t.extraWeaponDice || 0}" ${bind('extraWeaponDice')}></label>
-            <label><span>Formule bonus</span><input value="${_esc(t.extraDamageFormula || '')}" maxlength="30" placeholder="1d6" ${bind('extraDamageFormula')}></label>
-            <label><span>Dégâts plats</span><input type="number" min="0" max="999" value="${t.extraDamageFlat || 0}" ${bind('extraDamageFlat')}></label>
-            <label><span>Type propre</span><select ${bind('damageTypeId', 'change')}>${_techniqueOptions(damageOptions, t.damageTypeId || '', 'Même type que l’attaque')}</select></label>
-          </div>
-          <label class="wf-tech-check tech-builder-check"><input type="checkbox" ${t.addWeaponModifier ? 'checked' : ''} ${bind('addWeaponModifier', 'change')}><span><b>Ajouter le modificateur de l’arme</b><small>Ex. DEX avec un arc ou FOR avec une hache.</small></span></label>
-          <div class="tech-builder-progression">
-            <label><span>Progression</span><select ${bind('scalingMode', 'change')}>${_techniqueOptions([
-              ['none', 'Aucune'], ['level', 'Selon le niveau'], ['mastery', 'Selon la maîtrise'], ['stat', 'Selon une caractéristique'],
-            ], t.scalingMode || 'none')}</select></label>
-            <label><span>Chaque palier de</span><input type="number" min="1" max="20" value="${t.scalingEvery || 1}" ${bind('scalingEvery')}></label>
-            <label><span>Ajoute</span><input value="${_esc(t.scalingFormula || '')}" maxlength="30" placeholder="1d4" ${bind('scalingFormula')}></label>
-            <label><span>Caractéristique</span><select ${bind('scalingStat', 'change')}>${_techniqueOptions(_TECH_STAT_OPTIONS, t.scalingStat || 'force')}</select></label>
-          </div>
-        </details>
-
-        <details class="tech-builder-section">
-          <summary><span>3</span><div><b>Zone</b><small>Forme, origine et cibles affectées.</small></div></summary>
-          <div class="tech-builder-grid">
-            <label><span>Rayon / longueur</span><input type="number" min="0" max="30" value="${t.blastRadius || 0}" ${bind('blastRadius')}></label>
-            <label><span>Forme</span><select ${bind('areaShape', 'change')}>${_techniqueOptions([
-              ['square', 'Carré'], ['circle', 'Cercle'], ['line', 'Ligne'], ['cone', 'Cône'],
-            ], t.areaShape || 'square')}</select></label>
-            <label><span>Origine</span><select ${bind('areaOrigin', 'change')}>${_techniqueOptions([
-              ['target', 'Autour de la cible'], ['caster', 'Autour du lanceur'],
-            ], t.areaOrigin || 'target')}</select></label>
-            <label><span>Affecte</span><select ${bind('areaTargets', 'change')}>${_techniqueOptions([
-              ['all', 'Tout le monde'], ['enemies', 'Ennemis seulement'], ['allies', 'Alliés seulement'],
-            ], t.areaTargets || 'all')}</select></label>
-          </div>
-          <label class="wf-tech-check tech-builder-check"><input type="checkbox" ${t.includeCaster ? 'checked' : ''} ${bind('includeCaster', 'change')}><span><b>Le lanceur peut être affecté</b><small>Utile pour les auras, risques et explosions sans protection.</small></span></label>
-          <small class="tech-builder-note">Les lignes et cônes partent toujours du lanceur vers la cible visée.</small>
-        </details>
-
-        <details class="tech-builder-section">
-          <summary><span>4</span><div><b>État et déplacement</b><small>Effets mécaniques appliqués au déclenchement.</small></div></summary>
-          <div class="tech-builder-grid">
-            <label><span>État appliqué</span><select ${bind('conditionId', 'change')}>${_techniqueOptions(conditionOptions, t.conditionId || '', 'Aucun état')}</select></label>
-            <label><span>Durée (tours)</span><input type="number" min="0" max="100" value="${t.conditionDuration || 0}" title="0 utilise la durée par défaut de l’état" ${bind('conditionDuration')}></label>
-            <label><span>Jet de sauvegarde</span><select ${bind('conditionSaveStat', 'change')}>${_techniqueOptions(_TECH_STAT_OPTIONS, t.conditionSaveStat || '', 'Aucun JS')}</select></label>
-            <label><span>DD</span><input type="number" min="0" max="99" value="${t.conditionSaveDC || 0}" placeholder="0 = défaut" ${bind('conditionSaveDC')}></label>
-            <label><span>Déplacement</span><select ${bind('forcedMovement', 'change')}>${_techniqueOptions([
-              ['none', 'Aucun'], ['push', 'Pousser'], ['pull', 'Attirer'],
-            ], t.forcedMovement || 'none')}</select></label>
-            <label><span>Distance</span><input type="number" min="0" max="30" value="${t.forcedMovementDistance || 0}" ${bind('forcedMovementDistance')}></label>
-          </div>
-          <label class="wf-tech-effect"><span>Effet affiché dans le résultat</span><input value="${_esc(t.onHitEffect || '')}" maxlength="160" placeholder="Ex. La cible lâche son arme" ${bind('onHitEffect')}></label>
-        </details>
-
-        <details class="tech-builder-section" ${t.requiresAdvantage || t.critRangeBonus || t.armorIgnorePct || t.damageMalusFlat || t.missSelfCaMalus || t.missSelfConditionId ? 'open' : ''}>
-          <summary><span>5</span><div><b>Frappe et contrecoup</b><small>Critique, armure, coût en dégâts, risque en cas de raté.</small></div></summary>
-          <div class="tech-builder-grid">
-            <label><span>Critique élargi (crans)</span><input type="number" min="0" max="5" value="${t.critRangeBonus || 0}" title="2 = critique sur 18–20" ${bind('critRangeBonus')}></label>
-            <label><span>CA ignorée (%)</span><input type="number" min="0" max="100" value="${t.armorIgnorePct || 0}" ${bind('armorIgnorePct')}></label>
-            <label><span>Malus de dégâts</span><input type="number" min="0" max="99" value="${t.damageMalusFlat || 0}" ${bind('damageMalusFlat')}></label>
-            <label><span>Raté : malus de CA</span><input type="number" min="0" max="10" value="${t.missSelfCaMalus || 0}" ${bind('missSelfCaMalus')}></label>
-            <label><span>Raté : état sur soi</span><select ${bind('missSelfConditionId', 'change')}>${_techniqueOptions(conditionOptions, t.missSelfConditionId || '', 'Aucun')}</select></label>
-          </div>
-          <label class="wf-tech-check tech-builder-check"><input type="checkbox" ${t.requiresAdvantage ? 'checked' : ''} ${bind('requiresAdvantage', 'change')}><span><b>Avec l’avantage seulement</b><small>Sans avantage au moment du jet, la technique ne s’active pas et l’attaque reste normale.</small></span></label>
-          <small class="tech-builder-note">Le contrecoup s’applique au lanceur si l’attaque rate toutes ses cibles, jusqu’à la fin du round, en combat uniquement.</small>
-        </details>
-
-        <details class="tech-builder-section">
-          <summary><span>6</span><div><b>Coût et limites</b><small>Ressource, usages et recharge.</small></div></summary>
-          <div class="tech-builder-grid">
-            <label><span>Ressource</span><select ${bind('resourceType', 'change')}>${_techniqueOptions([
-              ['none', 'Aucune'], ['pm', 'Points de mana'], ['pv', 'Points de vie'], ['or', 'Or'],
-            ], t.resourceType || 'none')}</select></label>
-            <label><span>Coût</span><input type="number" min="0" max="999" value="${t.resourceCost || 0}" ${bind('resourceCost')}></label>
-            <label><span>Limite</span><select ${bind('usageScope', 'change')}>${_techniqueOptions([
-              ['none', 'Illimitée'], ['combat', 'Par combat'], ['session', 'Par session'],
-            ], t.usageScope || 'none')}</select></label>
-            <label><span>Utilisations</span><input type="number" min="0" max="99" value="${t.maxUses || 0}" ${bind('maxUses')}></label>
-            <label><span>Recharge (tours)</span><input type="number" min="0" max="99" value="${t.cooldownRounds || 0}" ${bind('cooldownRounds')}></label>
-          </div>
-          <small class="tech-builder-note">0 = gratuit, illimité ou sans recharge. Les limites de session repartent à la prochaine ouverture de table.</small>
-        </details>
-      </div>
-    </article>`;
-}
-
-function _wfTechniqueCard(t, i) { return _techniqueConfigCard(t, i, 'weapon'); }
-
 // ══════════════════════════════════════════════
 // ══════════════════════════════════════════════
 // TYPES DE DÉGÂTS — Admin (modale maître/détail, brouillon unique)
@@ -1123,7 +992,6 @@ const _DT_TECHNIQUE_PRESETS = {
   surge: { icon: '⚡', label: 'Surcharge', description: 'Libère tout l’élément d’un coup, au risque de se découvrir.', extraWeaponDice: 1, missSelfCaMalus: 2 },
   chill: { icon: '🧊', label: 'Gel mordant', description: 'Ralentit la cible, mais le coup est moins appuyé.', conditionId: 'slowed', conditionDuration: 1, damageMalusFlat: 1, cooldownRounds: 2 },
 };
-function _dtTechniqueCard(t, i) { return _techniqueConfigCard(t, i, 'damage'); }
 
 // — État : un seul brouillon pour tout (règles + apparence + techniques). —
 let _dtSaved = [], _dtDraft = [], _dtSelId = null, _dtOpenTech = null, _dtAsk = null, _dtFxMenu = false;

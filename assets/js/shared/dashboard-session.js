@@ -12,7 +12,3 @@ export function getDashboardPartyChars() {
 export function setDashboardQuests(quests = []) {
   _quests = Array.isArray(quests) ? quests : [];
 }
-
-export function findDashboardQuest(id) {
-  return _quests.find(q => q.id === id) || null;
-}

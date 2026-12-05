@@ -40,14 +40,19 @@ Plus de surfaces reflètent les PV **en direct** (onglet Combat v16, mini-fiche 
 contrôles ressource dans le dock) + état plus granulaire (Garde à chaque blocage,
 conditions auto) → plus de fan-out à durée/joueurs constants.
 
-## Confirmer (1 mesure, pas une séance entière)
-Pendant **un seul combat** :
+## Confirmer (mesure réelle, sans rien taper pendant la partie)
+Chaque navigateur enregistre seul sa consommation par chargement de l'app
+(`shared/firestore-metrics.js`, localStorage, 0 accès Firestore). Après la séance,
+sur le PC du MJ, console :
 ```js
-firebaseUsage.reset()          // au début du combat
-firebaseUsage.byCollection()   // à la fin
+firebaseUsage.history()     // séances enregistrées (10 dernières)
+firebaseUsage.history(-1)   // détail de la dernière, par collection
 ```
-Prédiction : `characters` (+ tokens de scène) **dominent**, pas les collections de pages.
-Si autre chose domine → c'est un vrai bug à traquer, pas le fan-out.
+Colonnes : `initialReads` = remplissage à l'ouverture (entrée VTT, rechargement),
+`liveReads` = deltas reçus en direct (fan-out). Pour un seul combat :
+`firebaseUsage.reset()` au début, `firebaseUsage.print()` à la fin.
+Prédiction : `characters` (+ tokens de scène) **dominent** en `liveReads`, pas les
+collections de pages. Si autre chose domine → c'est un vrai bug à traquer, pas le fan-out.
 
 ## Leviers de réduction (par risque croissant — décision MJ requise)
 | Levier | Gain | Risque |
@@ -57,7 +62,7 @@ Si autre chose domine → c'est un vrai bug à traquer, pas le fan-out.
 | **PV des PJ token-local en combat, resync fin de combat** | **fort** | casse la synchro PV bidirectionnelle temps réel (fiche ⇄ token) |
 
 Le seul levier à fort gain (#3) change la synchro live ; à ne faire que **confirmation
-par `byCollection` à l'appui**, et en réversible.
+par `firebaseUsage.history()` à l'appui**, et en réversible.
 
 ## Piste secondaire : collections non session-live relues à chaque visite
 Ces collections sont abonnées par des pages mais **absentes** du set session-live, donc
@@ -69,5 +74,5 @@ Les promouvoir dans `_LAZY_SESSION_COLLECTIONS` rendrait la **revisite gratuite*
 installe un listener permanent (= lectures delta à chaque écriture de la collection
 pendant la séance). Gain net **seulement si** la page est revisitée souvent ET la
 collection peu mouvementée — même arbitrage que `presence` (volontairement laissé
-page-scoped). À trancher **avec `byCollection`** : si l'une de ces collections ressort
+page-scoped). À trancher **avec `firebaseUsage.history()`** : si l'une de ces collections ressort
 grosse en revisite, l'ajouter ; sinon laisser tel quel. Ne pas éditer le set à l'aveugle.

@@ -2,10 +2,9 @@ import { STATE } from '../core/state.js';
 import { navigate } from '../core/navigation.js';
 import { registerActions } from '../core/actions.js';
 import {
-  loadChars, loadCollection, getCachedCollection, getDocData, saveDoc,
+  saveDoc,
 } from '../data/firestore.js';
-import { loadStats } from '../shared/stats.js';
-import { _esc, appSplashHtml } from '../shared/html.js';
+import { _esc } from '../shared/html.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { dedupeQuestParticipants } from '../shared/participants.js';
 import { isFeatureEnabled } from '../shared/features.js';
@@ -614,58 +613,6 @@ function _renderSelectedSession() {
 }
 
 let _mountSeq = 0;
-
-export async function renderSessionCenterInto(rootId, context = {}) {
-  const root = document.getElementById(rootId);
-  if (!root) return;
-  const mountSeq = ++_mountSeq;
-  const adventureId = STATE.adventure?.id || 'default';
-  if (STORE.adventureId === adventureId && STORE.loaded) {
-    STORE.rootId = rootId;
-    _renderSelectedSession();
-  } else {
-    root.innerHTML = appSplashHtml('Chargement des séances…');
-  }
-  const [agendaDoc, stats, quests, story, chars, avails] = await Promise.all([
-    context.agendaDoc !== undefined
-      ? Promise.resolve(context.agendaDoc)
-      : getDocData('agenda_session', 'next').catch(() => null),
-    context.stats !== undefined
-      ? Promise.resolve(context.stats)
-      : loadStats().catch(() => null),
-    context.quests !== undefined
-      ? Promise.resolve(context.quests)
-      : loadCollection('quests').catch(() => []),
-    context.story !== undefined
-      ? Promise.resolve(context.story)
-      : Promise.resolve(getCachedCollection('story') || loadCollection('story')).catch(() => []),
-    context.chars !== undefined
-      ? Promise.resolve(context.chars)
-      : loadChars().catch(() => []),
-    context.avails !== undefined
-      ? Promise.resolve(context.avails)
-      : loadCollection('availabilities').catch(() => []),
-  ]);
-
-  if (mountSeq !== _mountSeq || !document.getElementById(rootId)) return;
-  if (context.chars === undefined && Array.isArray(chars) && chars.length) STATE.characters = chars;
-  STORE = {
-    rootId,
-    adventureId,
-    loaded: true,
-    sessions: _normalizeSessions({ agendaDoc, stats, quests, story }),
-    selectedKey: '',
-    story: story || [],
-    quests: quests || [],
-    chars: chars || STATE.characters || [],
-    avails: avails || [],
-    stats,
-    agendaDoc,
-  };
-  const saved = lsJson.get(`session-center:${adventureId}`, '');
-  STORE.selectedKey = STORE.sessions.some(s => s.key === saved) ? saved : (STORE.sessions[0]?.key || '');
-  _renderSelectedSession();
-}
 
 async function _removeScheduledSession({ questId='', date='', slot='' } = {}) {
   if (!STATE.isAdmin) return;

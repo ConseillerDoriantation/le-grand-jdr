@@ -274,21 +274,6 @@ export function calcVitesse(c) {
   return Math.max(0, speed + (_armorSetMods(c)?.moveDelta || 0));
 }
 
-/** Initiative (mod Dex + bonus items équipés). */
-export function calcInitiative(c) {
-  const rules = getCharacterRules();
-  const formulaStats = _characterFormulaStats(c);
-  const dexMod = formulaStats.dexMod;
-  const bonus = computeEquipDerivedBonus(c?.equipement).initiativeBonus;
-  const fallback = dexMod + bonus;
-  return evaluateCharacterFormula(rules.formulas.initiative, {
-    ...formulaStats,
-    dexMod,
-    equipBonus: bonus,
-    level: c?.niveau || 1,
-  }, fallback);
-}
-
 /** Capacité maximale du deck de sorts. */
 export function calcDeckMax(c) {
   const rules  = getCharacterRules();

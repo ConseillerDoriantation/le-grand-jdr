@@ -5,7 +5,7 @@
 import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { updateInCol } from '../data/firestore.js';
-import { _esc, _norm, loadingHtml } from '../shared/html.js';
+import { _esc, _norm } from '../shared/html.js';
 import { charSession } from '../shared/char-session.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
@@ -32,12 +32,18 @@ import { openCharacterRecipeBook } from './recipes.js';
 import { canControlCharacter, getCharacterById, getVisibleCharacters } from '../shared/character-state.js';
 // ── Sous-modules ─────────────────────────────────────────────────────────────
 import {
-  loadCombatStyles, detectCombatStyle,
-  openCombatStylesAdmin, openDamageTypesAdmin,
+  loadCombatStyles,
+  detectCombatStyle,
+  openCombatStylesAdmin,
+  openDamageTypesAdmin,
   _weaponFormats,
-  _getTraits, getEquippedInventoryIndexMap, getArmorTypeMeta, getArmorSetChipText, getArmorSetData,
-  // V3 — combat helpers
-  getMainWeapon, getWeaponToucherParts, getWeaponDegatsParts,
+  _getTraits,
+  getEquippedInventoryIndexMap,
+  getArmorTypeMeta,
+  getArmorSetChipText,
+  getArmorSetData,
+  getWeaponToucherParts,
+  getWeaponDegatsParts,
 } from './characters/data.js';
 import { getArmorSetDefinition, armorSetAppliedTiers } from '../shared/armor-set-settings.js';
 
@@ -90,8 +96,10 @@ import {
 import { openCreateItemModal } from './characters/item-forge.js';
 import { RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
 import {
-  getArmorTorsoSlotId, getEquipmentSlots, getPrimaryWeaponSlotId,
-  getSecondaryWeaponSlotId, equipmentSlotAcceptsItem,
+  getEquipmentSlots,
+  getPrimaryWeaponSlotId,
+  getSecondaryWeaponSlotId,
+  equipmentSlotAcceptsItem,
 } from '../shared/equipment-slots.js';
 import { weaponHands } from '../shared/weapon-family.js';
 
@@ -143,7 +151,6 @@ import { combatStyleRuleLabels } from '../shared/combat-styles.js';
 import Sortable from '../vendor/sortable.esm.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
-import { openModal, closeModalDirect } from '../shared/modal.js';
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
 let _combatTabCache = { styles: null, dmgTypes: null };

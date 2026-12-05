@@ -1,9 +1,9 @@
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
-import { updateInCol, loadCollection, loadCollectionWhere, addToCol, saveDoc } from '../../data/firestore.js';
+import { updateInCol, loadCollection, loadCollectionWhere, addToCol } from '../../data/firestore.js';
 import { trySave } from '../../shared/crud.js';
 import { openModal, closeModal, confirmModal, promptModal, modalSection } from '../../shared/modal.js';
-import { showNotif, notifySaveError } from '../../shared/notifications.js';
+import { showNotif } from '../../shared/notifications.js';
 import { modStr, _esc, normalizeImageUrl } from '../../shared/html.js';
 import { getMod, calcPVMax, calcPMMax, calcGardeMax, calcOr, calcPalier } from '../../shared/char-stats.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
@@ -279,33 +279,6 @@ export function renderCharCarac(c, canEdit) {
 // ══════════════════════════════════════════════
 // TAB : QUÊTES
 // ══════════════════════════════════════════════
-export function renderCharQuetes(c, canEdit) {
-  const quetes = c.quetes||[];
-  let html = `<div class="cs-section">
-    <div class="cs-section-title">📜 Journal de Quête
-      ${canEdit?`<button class="btn btn-gold btn-sm" data-action="addQuete">+ Ajouter</button>`:''}
-    </div>`;
-
-  if (quetes.length===0) {
-    html += `<div class="cs-empty">Aucune quête.</div>`;
-  } else {
-    quetes.forEach((q,i) => {
-      html += `<div class="cs-quest-row">
-        <div class="cs-quest-info">
-          <div class="cs-quest-name">${q.nom||'?'}</div>
-          <div class="cs-quest-meta">${q.type||''} ${q.description?'— '+q.description:''}</div>
-        </div>
-        <div class="cs-quest-right">
-          <span class="badge badge-${q.valide?'green':'blue'}">${q.valide?'Validée':'En cours'}</span>
-          ${canEdit?`<button class="btn-icon" data-action="toggleQuete" data-idx="${i}" title="${q.valide?'Rouvrir':'Valider'}">✔️</button>
-                     <button class="btn-icon" data-action="deleteQuete" data-idx="${i}">🗑️</button>`:''}
-        </div>
-      </div>`;
-    });
-  }
-  html += `</div>`;
-  return html;
-}
 
 // ══════════════════════════════════════════════
 // TAB : NOTES
@@ -1015,10 +988,6 @@ async function _loadAndRenderProfil(c, canEdit) {
   } catch { _profilCache[c.id] = null; }
   if (charSession.getCurrentCharTab() === 'profil' && charSession.getCurrentChar()?.id === c.id)
     charSession.renderTab('profil', c, canEdit);
-}
-
-export function invalidateProfilCache(charId) {
-  delete _profilCache[charId];
 }
 
 // Enregistre l'URL d'illustration dans le doc `players` du perso + re-render.

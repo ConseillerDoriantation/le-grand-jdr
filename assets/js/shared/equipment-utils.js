@@ -145,10 +145,6 @@ export function formatWeaponDamageText(item = {}, { statLabel = null } = {}) {
   return stats ? String(item.degats) + ' + ' + stats : String(item.degats);
 }
 
-export function getWeaponToucherStatKey(item = {}) {
-  return normalizeStatKey(item.toucherStat || item.toucher || item.statAttaque || '');
-}
-
 export function isWeaponLikeItem(item = {}) {
   const template = String(item.template || '').toLowerCase();
   const format = String(item.format || '');
@@ -357,29 +353,6 @@ export function buildInventoryEquipPatch(character, invIndex, requestedSlot = ''
     displacedItems,
     equipement,
     statsBonus: computeEquipStatsBonus(equipement),
-  };
-}
-
-export function serializeShopWeaponForCombat(item = {}) {
-  return {
-    itemId: item.id || item.itemId || '',
-    nom: item.nom || '',
-    degats: item.degats || '',
-    degatsStat: item.degatsStat || item.statAttaque || '',
-    degatsStats: Array.isArray(item.degatsStats) ? [...item.degatsStats] : (item.degatsStat ? [item.degatsStat] : []),
-    toucherStat: item.toucherStat || item.statAttaque || '',
-    statAttaque: item.statAttaque || item.toucherStat || '',
-    typeArme: item.typeArme || item.sousType || '',
-    sousType: item.sousType || '',
-    mains: item.mains || '',
-    portee: item.portee || '',
-    traits: getItemTraits(item),
-    format: item.format || '',
-    nature: item.nature || '',   // physique / magique — découplé de la famille
-    toucher: item.toucher || '',
-    particularite: item.particularite || getItemEffectText(item) || '',
-    stats: item.stats || '',
-    ...copyStatBonuses(item),
   };
 }
 

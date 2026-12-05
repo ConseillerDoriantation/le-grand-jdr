@@ -8,7 +8,7 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _esc, _norm, _searchIncludes, normalizeImageUrl } from '../../shared/html.js';
+import { _esc, _searchIncludes, normalizeImageUrl } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { showNotif } from '../../shared/notifications.js';
 import { getDocData, saveDoc } from '../../data/firestore.js';
@@ -16,7 +16,7 @@ import { db, doc, getDoc, addDoc, setDoc, serverTimestamp } from '../../config/f
 import { computeEquipSkillBonus } from '../../shared/char-stats.js';
 import { getArmorSetData } from '../../shared/equipment-utils.js';
 import { combineArmorRollMode, getArmorSetRollModeFor } from '../../shared/armor-set-settings.js';
-import { DICE_SKILLS_DEFAULT, DICE_SKILLS_STORAGE_KEY } from '../../shared/dice-skills.js';
+import { DICE_SKILLS_STORAGE_KEY, DICE_SKILLS_DEFAULT } from '../../shared/dice-skills.js';
 import { bumpSkill, bumpEmote } from '../../shared/stats.js';
 import { _logGmCol, _reactionRef } from './vtt-refs.js';
 import { _STAT_KEY } from './vtt-constants.js';

@@ -13,21 +13,30 @@ import { registerActions } from '../../core/actions.js';
 import Sortable from '../../vendor/sortable.esm.js';
 import { getDocData, getDocDataSilent, saveDoc, replaceDoc, loadCollection, subscribeCollection, subscribeDoc, addToCol } from '../../data/firestore.js';
 import {
-  db, doc, getDoc, addDoc, updateDoc, deleteDoc,
-  setDoc, onSnapshot, serverTimestamp, writeBatch, deleteField,
-  query, where, orderBy, limit,
+  db,
+  doc,
+  getDoc,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  setDoc,
+  onSnapshot,
+  serverTimestamp,
+  writeBatch,
+  deleteField,
+  query,
+  where,
+  limit,
 } from '../../config/firebase.js';
-import { getMod, getModFromScore, calcVitesse, calcCA, calcPVMax, calcPMMax, calcGardeMax, calcPalier, calcDeckMax, getMaitriseBonus, statShort, computeEquipStatsBonus, getItemStatBonus, computeEquipSkillBonus, sortCharactersForDisplay, calcOr } from '../../shared/char-stats.js';
+import { getMod, getModFromScore, calcPVMax, calcPMMax, calcGardeMax, calcPalier, getMaitriseBonus, statShort, computeEquipStatsBonus, calcOr } from '../../shared/char-stats.js';
 import { useGold } from '../../shared/economy.js';
 import { calcCriticalEffectTotal, criticalEffectFormulaLabel } from '../../shared/character-rules.js';
-import { shopItemToInvEntry } from '../../shared/inventory-utils.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../../shared/inventory-history.js';
-import { openShopPicker, getShopItemById } from '../../shared/shop-picker.js';
-import { getArmorSetData, getMainWeapon, getItemTraits, getEquippedSourceItem, resolveEquippedInventoryIndices, DEFAULT_UNARMED, getCharDamageProfile, getCharFullDamageProfile } from '../../shared/equipment-utils.js';
+import { getArmorSetData, getMainWeapon, getItemTraits, getEquippedSourceItem, resolveEquippedInventoryIndices, getCharDamageProfile, getCharFullDamageProfile } from '../../shared/equipment-utils.js';
 import { getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
 import { buildProjectionPatch, switchBuild } from '../../shared/character-builds.js';
 import { loadWeaponFormats } from '../../shared/weapon-formats.js';
-import { ZONE_SHAPES, _zoneDims, _zoneCount } from '../../shared/spell-zones.js';
+import { ZONE_SHAPES, _zoneDims } from '../../shared/spell-zones.js';
 import { _zoneCellRects } from './vtt-render.js';
 import { resolveWeaponDamageContext } from '../../shared/weapon-damage-context.js';
 import {
@@ -40,12 +49,11 @@ import { getAttackMissEffect } from '../../shared/damage-type-rules.js';
 import { combatStyleAttackModifiers, defaultCombatStyles, detectCombatStyle, nearestHostileDistance, normalizeCombatStyle, normalizeCombatStyles } from '../../shared/combat-styles.js';
 import { playSigil, playImpact, playProjectile, playSlash, playTechniqueArea } from './vtt-rune-sigil.js';
 import { DAMAGE_INTERACTIONS, applyDamageTypeInteraction, previewDamageInteraction } from '../../shared/damage-profile.js';
-import { runeBadges, spellTypeBadges } from '../../shared/spell-action-card.js';
 import { getSpellCastConsumable, resolveSpellCastRange, spellTargetsCaster } from '../../shared/spell-cast-requirements.js';
 import { calcSpellDuration, calcSpellTargets, isLightSpell, lightSpellRadius, getAfflictionMode, getAfflictionEtatId, spellConditionId, affordableSpellConditionId, enchantStatesWithinRunes, getProtectionRestoreMode, protectionHasMode, withElementWeaknesses, protectionRunesFor, resolveSpellModifierStat, usesArmorSetBonuses, usesHealingMastery, usesSpellMastery } from '../../shared/spell-runes.js';
 import { calculateSummonStats, getPreparedInvocationActions, INVOCATION_ABILITIES, invocationStatModifier, invocationStatShort, invocationsAllowedForSpell, normalizeInvocationSelection, normalizeInvocationStats, toggleInvocationChoice } from '../../shared/invocation-stats.js';
 import { loadSpellMatrices, getInvokedArm, getProtectionCAOverride, getProtectionReductionStep } from '../../shared/spell-matrices.js';
-import { CONDITION_DEFAULT_LIBRARY, CONDITION_DEFAULT_IDS, loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
+import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
 import { showNotif } from '../../shared/notifications.js';
 import { toggleTheme } from '../../shared/theme.js';
 import { toggleChatDrawer, syncChatTab } from '../chat.js';
@@ -54,21 +62,43 @@ import { appliedDamageAmount } from '../../shared/stats-analysis.js';
 import { classifySpellStatKinds, shouldTrackSpellStats } from '../../shared/spell-stats-policy.js';
 import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal, CLOUDINARY_ENABLED } from '../../shared/upload-cloudinary.js';
 import {
-  fogInit, fogSetPgRef, fogSetSpellLightProvider, fogUpdate, fogUpdateSoon, fogRenderWalls,
-  fogIsEditMode, fogToggleEditMode, fogSetEditTool, fogUndo, fogRedo, fogCanUndo, fogCanRedo,
+  fogInit,
+  fogSetPgRef,
+  fogSetSpellLightProvider,
+  fogUpdateSoon,
+  fogRenderWalls,
+  fogIsEditMode,
+  fogToggleEditMode,
+  fogSetEditTool,
+  fogUndo,
+  fogRedo,
+  fogCanUndo,
+  fogCanRedo,
 } from './vtt-fog.js';
 import { openModal, closeModalDirect, confirmModal, updateModalContent, promptModal, setModalCloseGuard } from '../../shared/modal.js';
-import { _esc, _norm, _searchIncludes, appSplashHtml, loadingHtml, normalizeImageUrl } from '../../shared/html.js';
+import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { endBastionSessionGoldReminder, refreshBastionSessionGoldReminder } from '../../shared/bastion-session-reminder.js';
-import { DICE_SKILLS_DEFAULT, DICE_SKILLS_STORAGE_KEY } from '../../shared/dice-skills.js';
 import { hasAdventurePremiumAccess } from '../../shared/premium.js';
 import PAGES from '../pages.js';
 import { VS, aid } from './vtt-state.js';
 import {
-  _sesRef, _pgsCol, _toksCol, _pgRef, _tokRef, _chrRef, _npcRef, _bstTrackerRef,
-  _logCol, _logGmCol, _castingCol, _castingRef, _pingsCol, _pingRef,
-  _reactionsCol, _reactionRef, _annotCol, _annotRef,
+  _sesRef,
+  _pgsCol,
+  _toksCol,
+  _pgRef,
+  _tokRef,
+  _chrRef,
+  _npcRef,
+  _bstTrackerRef,
+  _logCol,
+  _castingCol,
+  _castingRef,
+  _pingsCol,
+  _pingRef,
+  _reactionsCol,
+  _annotCol,
+  _annotRef,
 } from './vtt-refs.js';
 import { CELL, CELL_M, TYPE_COLOR, hpColor, _STAT_KEY, _STAT_COLOR, _STAT_RGB, _VTT_RUNE_META, _MS_BONUS_BUFF } from './vtt-constants.js';
 import { _drawGrid, _loadKonva, _stageToWorld, _renderMapImages, _buildTokenVisual, _buildAnnotVisual, vttLowFx, setVttLowFx, _stripShadows } from './vtt-render.js';
@@ -80,10 +110,7 @@ import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChang
 import { attackRollHitsTarget, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
 import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode } from './vtt-condition-rules.js';
 import { planGroupGridStep } from './vtt-group-movement.js';
-import {
-  rangeApproach, rangeAttackCells, rangeContour, rangeLPaths,
-  rangeMoveCells, rangeStairs, rangeWallHit,
-} from './vtt-range-utils.js';
+import { rangeApproach, rangeAttackCells, rangeContour, rangeMoveCells, rangeStairs, rangeWallHit, rangeLPaths } from './vtt-range-utils.js';
 import { invocableCharacterTokens, resolveCharacterControlToken } from './vtt-token-control.js';
 import { naturalWeaponCombatContext } from '../../shared/bestiary-combat.js';
 import { canControlCharacter, getCharacterDelegates } from '../../shared/character-state.js';
@@ -99,15 +126,37 @@ import {
   _vttChatFilter, _vttChatShowNew, _vttRefreshChatPortraits,
 } from './vtt-chat.js';
 import {
-  _loadEmotes, _loadDiceSkills, _vttSetRollMode, _vttAdjBonus, _vttSetBonus, _vttToggleRollHidden, _vttRollSkill,
-  _vttToggleFav, _closeEmotePicker, _vttToggleEmotePicker, _vttPickEmote,
-  _ouvrirGestionEmotes, _renderEmotePicker, _emotes,
-  _vttSendEmote, _vttEmoteTab, _vttEmoteMenu, _vttEmotePickEmitter, _vttSetEmoteEmitter,
-  _updateEmoteTrigger, _emoteEmitterId, _emoteTokenColor, _initEmoteGestures,
+  _loadEmotes,
+  _loadDiceSkills,
+  _vttSetRollMode,
+  _vttAdjBonus,
+  _vttSetBonus,
+  _vttToggleRollHidden,
+  _vttRollSkill,
+  _vttToggleFav,
+  _closeEmotePicker,
+  _vttToggleEmotePicker,
+  _vttPickEmote,
+  _ouvrirGestionEmotes,
+  _renderEmotePicker,
+  _emotes,
+  _vttSendEmote,
+  _vttEmoteTab,
+  _vttEmoteMenu,
+  _vttEmotePickEmitter,
+  _vttSetEmoteEmitter,
+  _emoteTokenColor,
+  _initEmoteGestures,
 } from './vtt-emotes.js';
 import {
-  _live, _characterForToken, _touchBuffOf, _conditionDmgBonusOf,
-  _scaledEnchantConditionFields, _vttPrimaryWeapon, _vttBestWeaponRange, _conditionCritRangeBonusOf, _armorSetCritRangeBonusOf,
+  _live,
+  _characterForToken,
+  _touchBuffOf,
+  _conditionDmgBonusOf,
+  _vttPrimaryWeapon,
+  _vttBestWeaponRange,
+  _conditionCritRangeBonusOf,
+  _armorSetCritRangeBonusOf,
 } from './vtt-effective.js';
 import {
   _renderInspector, _renderInspectorSoon, _vttInsTab, _vttInsFilterConditionPicker,
@@ -139,22 +188,55 @@ import {
   _vttApplyEnchantBuffs, _vttApplyAfflictions, _vttApplyRegeneration,
 } from './vtt-spell-effects.js';
 import {
-  _renderTraySoon, _renderPageTabs, _switchPage, _trayTab, _resetTraySearch,
-  _vttTrayFilter, _vttTraySearch, _vttTrayClearSearch, _vttBstSearch, _vttBstClearSearch, _vttTrayTab,
-  _vttToggleOn, _vttToggleOff, _vttToggleNpc, _vttReserveFilter, _vttPageSearch, _vttPageSearchClear, _vttPageFolderToggle,
-  _vttPageFolderFilter, _vttPageMenu, _vttPageMoveMenu, _vttMovePageToFolder, _vttPageFoldersMenu, _vttPageFolderRename,
-  _vttReserveLayout, _vttReservePick, _vttReserveCard, _vttReserveClearPicked,
-  _vttReservePlacePicked, _vttPlaceOnlineReserve,
-  _vttDistributionSearch, _vttDistributionFilter, _vttRevealPageTokens,
-  _renderSceneReel, _vttReelFolder, _vttReelFolderMenu, _vttReelToggle, _vttReelAll, _vttSceneStep,
-  _vttScenePopoverSearch, _vttOpenSceneFromPopover, _vttRegieMenu, _pageThumbUrl,
+  _renderTraySoon,
+  _renderPageTabs,
+  _switchPage,
+  _trayTab,
+  _resetTraySearch,
+  _vttTrayFilter,
+  _vttTraySearch,
+  _vttTrayClearSearch,
+  _vttBstSearch,
+  _vttBstClearSearch,
+  _vttTrayTab,
+  _vttToggleOn,
+  _vttToggleOff,
+  _vttToggleNpc,
+  _vttReserveFilter,
+  _vttPageSearch,
+  _vttPageSearchClear,
+  _vttPageFolderToggle,
+  _vttPageFolderFilter,
+  _vttPageMenu,
+  _vttPageMoveMenu,
+  _vttMovePageToFolder,
+  _vttPageFoldersMenu,
+  _vttPageFolderRename,
+  _vttReserveLayout,
+  _vttReservePick,
+  _vttReserveCard,
+  _vttReserveClearPicked,
+  _vttReservePlacePicked,
+  _vttPlaceOnlineReserve,
+  _vttDistributionSearch,
+  _vttDistributionFilter,
+  _vttRevealPageTokens,
+  _vttReelFolder,
+  _vttReelFolderMenu,
+  _vttReelToggle,
+  _vttReelAll,
+  _vttSceneStep,
+  _vttScenePopoverSearch,
+  _vttOpenSceneFromPopover,
+  _vttRegieMenu,
+  _pageThumbUrl,
 } from './vtt-tray.js';
 import {
   VTT_ACTION_RUNE, _parseDice, _maxDice, _maxEffectDisplay, _effectDisplay,
   _vttSortDmgFormula, _vttSortSoinFormula, _vttAmpDispCircleSize, _vttSpellActionMode,
   _vttDisplayRunes,
 } from './vtt-spell-display.js';
-import { _getSortTypes, spellCostRes, _calcSortMana } from '../characters/spells-calc.js';
+import { spellCostRes, _calcSortMana } from '../characters/spells-calc.js';
 import { spellSetCostDelta } from '../../shared/spell-system.js';
 import {
   _musicStateRef, _syncMusicPlayback, _resetMusicState, _closeMusicPanel,
@@ -589,7 +671,6 @@ export let CONDITION_BY_ID   = Object.fromEntries(CONDITION_LIBRARY.map(c => [c.
 export function _rebuildConditionIndex() {
   CONDITION_BY_ID = Object.fromEntries(CONDITION_LIBRARY.map(c => [c.id, c]));
 }
-export function _isCustomCondition(id) { return !CONDITION_DEFAULT_IDS.has(id); }
 // Setter de CONDITION_LIBRARY pour les modules externes (le binding live ne peut
 // être réassigné que par son module propriétaire). Cf. vtt-conditions-config.js.
 export function _setConditionLibrary(lib) { CONDITION_LIBRARY = lib; }
@@ -2920,7 +3001,7 @@ function _showAimHud(opt) {
   hud.className = 'vtt-mt-hud';
   hud.innerHTML = `
     <div class="vtt-mt-hud-header">
-      <span>${opt.icon || '🎯'} <strong>${_esc(opt.label)}</strong></span>
+      <span>${_esc(opt.icon || '🎯')} <strong>${_esc(opt.label)}</strong></span>
       <span class="vtt-mt-hud-count">🎯 ${portee}c</span>
     </div>
     <div class="vtt-mt-hud-hint">Clique une cible à portée · <kbd>Échap</kbd> = annuler</div>
@@ -5861,6 +5942,15 @@ export const _STAT_SHORT = { force:'For', dexterite:'Dex', constitution:'Con', s
  *  Retourne l'option (caller pushe dans `options`).
  */
 function _buildSpellOption(s, ctx) {
+  // L'icône choisie sur la fiche prime ; l'icône déduite de la mécanique
+  // (✨/🩸/↗…) ne sert que de repli pour les sorts sans icône.
+  const opt = _buildSpellOptionCore(s, ctx);
+  const ownIcon = String(s?.icon || s?.icone || '').trim();
+  if (opt && ownIcon) opt.icon = ownIcon;
+  return opt;
+}
+
+function _buildSpellOptionCore(s, ctx) {
   const {
     id, sortIdx, spellId = null, label,
     c,                              // char ou char synthétique (utilisé par getMod / formules)
@@ -7447,7 +7537,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       const _detail = `${weaponTraitsHtml}${runeChipsHtml}${desc ? `<span class="vtt-action-choice-desc">${_esc(desc)}</span>` : ''}`;
       return `
       <button ${buttonAttrs} class="vtt-aopt vtt-action-choice ${cardKind} ${cardState} ${isPrimaryWeapon ? 'is-primary-weapon' : ''} ${isSecondaryWeapon ? 'is-secondary-weapon' : ''}" data-cost="${_ghostCost}" data-cost-res="${_ghostRes}">
-        <span class="vtt-action-choice-icon">${o.icon}</span>
+        <span class="vtt-action-choice-icon">${_esc(o.icon)}</span>
         <span class="vtt-action-choice-body">
           <span class="vtt-action-choice-head">
             <span class="vtt-action-choice-name" title="${_esc(o.label)}">${_esc(o.label)}</span>
@@ -7465,7 +7555,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     return `
       <button ${buttonAttrs} class="vtt-aopt cs-spellcard vtt-castcard ${cardKind} ${cardState} ${isPrimaryWeapon ? 'is-primary-weapon' : ''}">
         <header class="cs-spellcard-head">
-          <span class="cs-spellcard-icon">${o.icon}</span>
+          <span class="cs-spellcard-icon">${_esc(o.icon)}</span>
           <div class="cs-spellcard-id">
             <div class="cs-spellcard-name" title="${_esc(o.label)}">${_esc(o.label)}</div>
             <div class="cs-spellcard-sub">${actChip}${sourceChip}${deckChip}${elemPastille}${stack}</div>
@@ -8512,7 +8602,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
   // ⇒ ligne ajustable (bouton Ajuster + tiroir). `mode` = pastilles inline (ligne toucher).
   const _atkRow = ({ c, icon, label, formulaHtml, hint = '', mode = '', fields = '' }) => `
     <div class="vtt-atk-row" style="--c:${c}" data-atk-row>
-      <span class="vtt-atk-rico">${icon}</span>
+      <span class="vtt-atk-rico">${_esc(icon)}</span>
       <span class="vtt-atk-rbody">
         <span class="vtt-atk-rlbl">${_esc(label)}</span>
         ${formulaHtml}
@@ -8679,7 +8769,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
     <div class="vtt-form vtt-atk-confirm" style="--atk-accent:${btnColor};--atk-fg:${btnFg}">
       <header class="vtt-atk-ctx">
         <button type="button" class="vtt-atk-back" data-vtt-fn="_vttBackToAtk" title="Retour au choix d'action">←</button>
-        <span class="vtt-atk-aico">${opt.icon}</span>
+        <span class="vtt-atk-aico">${_esc(opt.icon)}</span>
         <span class="vtt-atk-ctxmain">
           <span class="vtt-atk-ctxname"><b title="${_esc(opt.label)}">${_esc(opt.label)}</b><span class="vtt-atk-tag">${_typeTag}</span><span id="atk-elem-badge">${_atkElemBadgeHtml(opt)}</span></span>
           <span class="vtt-atk-route"><span class="vtt-atk-route-source"><small>Lanceur</small> <b>${_srcName}</b></span><i>→</i><span class="vtt-atk-tgt ${targetTone}">${_tgtName}</span><i>·</i>${_distTxt}</span>
@@ -9086,7 +9176,7 @@ function _mtRefreshHud() {
   div.className = 'vtt-mt-hud';
   div.innerHTML = `
     <div class="vtt-mt-hud-header">
-      <span>${opt.icon} <strong>${_esc(opt.label)}</strong></span>
+      <span>${_esc(opt.icon)} <strong>${_esc(opt.label)}</strong></span>
       <span class="vtt-mt-hud-count">${targets.length} / ${maxTargets}</span>
     </div>
     <div class="vtt-mt-hud-chips">
@@ -15358,13 +15448,6 @@ export async function _vttClearBuffs(id, { confirm = true } = {}) {
 /** Ouvre la modal de sélection d'un état à appliquer. */
 // [getVttConditionLibrary → vtt-conditions.js]
 
-export function _conditionSpellUsage(c = {}) {
-  const su = c.spellUsage;
-  return {
-    enchantment: !!su?.enchantment,
-    affliction: !!su?.affliction,
-  };
-}
 // [Conditions sur tokens (_vttConditionApply/Remove/Save/Edit…) → vtt-conditions.js]
 
 // ══════════════════════════════════════════════════════════════════════════════

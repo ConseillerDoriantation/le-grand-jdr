@@ -32,12 +32,9 @@
 .bst-scope { display: flex; align-items: center; gap: 7px; padding: 5px 11px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-md); }
 .bst-scope small { font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-dim); }
 .bst-scope select { background: none; border: 0; padding: 0; font: inherit; font-size: 13px; font-weight: 500; color: var(--text); cursor: pointer; }
-.bst-scope select option { background: var(--surface-3); color: var(--text); }
 .bst-segm { display: inline-flex; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-full); padding: 2px; }
 .bst-segm button { padding: 6px 13px; border-radius: var(--r-full); font-size: 12px; font-weight: 500; color: var(--text-muted); background: none; border: 0; cursor: pointer; transition: all .18s; white-space: nowrap; }
 .bst-segm button.on { background: var(--surface-3); color: var(--text); }
-.bst-asplayer { height: 33px; padding: 0 10px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-full); font: inherit; font-size: 12.5px; color: var(--text-soft); cursor: pointer; max-width: 210px; }
-.bst-asplayer option { background: var(--surface-3); color: var(--text); }
 /* picker « carnet de X » avec portrait du perso favori */
 .bst-asp { position: relative; }
 .bst-asp-btn { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; height: 33px; padding: 0 10px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-full); font: inherit; font-size: 12.5px; color: var(--text-soft); max-width: 230px; }
@@ -76,7 +73,6 @@
 .bst-fseg button.on { background: var(--surface-3); color: var(--text); }
 .bst-fseg button.on em { color: var(--text-muted); }
 .bst-fsel { height: 32px; padding: 0 8px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-full); font: inherit; font-size: 12px; color: var(--text-soft); cursor: pointer; max-width: 190px; }
-.bst-fsel option { background: var(--surface-3); color: var(--text); }
 .bst-fsel.on { border-color: var(--border-bright); color: var(--gold-2); }
 .bst-fcnt { margin-left: auto; font-size: 11.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bst-fcnt b { color: var(--text-soft); font-weight: 600; }
@@ -325,7 +321,7 @@
 .bst-ca6 small { display: block; font-size: 8.5px; letter-spacing: .07em; color: var(--text-dim); margin-top: 2px; }
 .bst-mini2 { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; color: var(--text-dim); }
 .bst-mini2 input, .bst-mini2 select { width: 56px; height: 26px; padding: 0 6px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-xs); font: inherit; font-size: 12px; text-align: center; outline: 0; color: var(--text); }
-.bst-mini2 select { width: 48px; } .bst-mini2 select option { background: var(--surface-3); }
+.bst-mini2 select { width: 48px; }
 .bst-warns { display: flex; flex-wrap: wrap; gap: 5px; }
 .bst-warns span { font-size: 10.5px; padding: 3px 9px; border-radius: var(--r-full); background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 22%, transparent); }
 .bst-warns span.hard { background: color-mix(in srgb, var(--crimson) 13%, transparent); color: var(--crimson-light); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--crimson) 26%, transparent); }
@@ -947,16 +943,6 @@ body.bst-dragging * { cursor: grabbing !important; }
 .bst-p-input::placeholder { color: var(--text-dim); }
 .bst-p-input-sm { width: auto; padding: 3px 7px; font-size: 0.74rem; }
 
-/* Select : forcer le thème sombre */
-select.bst-p-input {
-  appearance: none; -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23888888'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 8px center;
-  padding-right: 26px; cursor: pointer;
-}
-select.bst-p-input option {
-  background: var(--bg-elevated, #1e2030); color: var(--text, #e2e8f0);
-}
 
 /* Masquer les flèches sur les <input type=number> */
 .bst-p-input[type=number] { -moz-appearance: textfield; }

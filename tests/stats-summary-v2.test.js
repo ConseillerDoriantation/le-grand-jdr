@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const pages = readFileSync(new URL('../assets/js/features/pages.js', import.meta.url), 'utf8');
+const pages = readFileSync(new URL('../assets/js/features/statistics.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../assets/css/stats.css', import.meta.url), 'utf8');
 
 test('le Résumé suit les cinq blocs de la maquette statistiques v2', () => {
