@@ -197,4 +197,9 @@ export function notifySaveError(e, message = 'Erreur de sauvegarde. Réessaie.')
     hint = `(${code})`;
   }
   showNotif(hint ? `${message} ${hint}` : message, 'error');
+  // Signal global pour le bandeau persistant « sauvegarde non enregistrée »
+  // (shared/save-status.js). Découplé via événement : pas d'import croisé.
+  if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
+    document.dispatchEvent(new CustomEvent('app:data-write-failed', { detail: { code: code || '' } }));
+  }
 }

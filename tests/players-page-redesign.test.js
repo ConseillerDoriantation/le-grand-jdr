@@ -124,9 +124,13 @@ test('la vue Liens peut basculer sur les liens déclarés (saisis sur les fiches
   assert.match(players, /STORE\.relSource === 'declared'\s*\?\s*_declaredRelationGraph\(items\)/s);
   assert.match(players, /data-pp-action="relationSource" data-source="declared"/);
   assert.match(players, /relationSource: \(el\) =>/);
-  // Arête colorée par sentiment, trait plein = réciproque (n>=2).
+  // Arête colorée par sentiment ; le SENS est porté par des flèches (marqueur SVG),
+  // trait plein = réciproque, pointillé = sens unique, détail au survol/panneau.
   assert.match(players, /_REL_SENT_COLOR\[edge\.sent\]/);
-  assert.match(players, /edge\.n >= 2 \? '' : 'stroke-dasharray="5 3"'/);
+  assert.match(players, /const aToB = !!dirs\[`\$\{edge\.a\}>\$\{edge\.b\}`\]/);
+  assert.match(players, /reciprocal \? '' : 'stroke-dasharray="5 3"'/);
+  assert.match(players, /aToB \? ' marker-end="url\(#pp-rel-arrow\)"' : ''/);
+  assert.match(players, /<marker id="pp-rel-arrow"/);
 });
 
 test('les groupes du registre se replient et la galerie de fiche reste horizontale', () => {

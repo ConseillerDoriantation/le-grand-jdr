@@ -318,6 +318,10 @@
 .pp-relations-legend .is-weight { border-top-width: 5px; }
 .pp-relations-legend .is-bridge { width: 8px; height: 8px; border: 0; border-radius: 50%; background: #f4c430; }
 .pp-relations-legend .is-secondary { width: 13px; height: 13px; border: 1px dashed #8fa0b8; border-radius: 50%; }
+.pp-relations-legend .is-arrows { width: auto; height: auto; border: 0; font: 700 11px 'JetBrains Mono',monospace; color: #8fa0b8; }
+.pp-relations-legend .is-arrows::before { content: '→'; }
+.pp-rel-edge-hit { cursor: help; }
+.pp-rel-edge.is-declared line:not(.pp-rel-edge-hit) { pointer-events: none; }
 .pp-relations-zoom { position: absolute; top: 13px; right: 13px; z-index: 3; display: inline-flex; overflow: hidden; border: 1px solid var(--pp-border-md); border-radius: 9px; background: rgba(9,16,27,.88); box-shadow: 0 6px 20px rgba(0,0,0,.25); cursor: default; backdrop-filter: blur(7px); }
 .pp-relations-zoom button { width: 31px; height: 30px; display: grid; place-items: center; padding: 0; border-radius: 0; background: transparent; color: var(--text-soft); font: 700 16px 'JetBrains Mono',monospace; }
 .pp-relations-zoom button + button { border-left: 1px solid var(--pp-border); }
@@ -664,3 +668,35 @@ body .modal:has(.pp-mn-shell) > #modal-body {
   .pp-mn-crop-main #pp-card-zone { width: 110px; height: 147px; }
   .pp-mn-dirty,.pp-mn-foot-btn kbd { display: none; }
 }
+
+/* ── Liens déclarés : détail DIRECTIONNEL (qui → qui, et ce que chacun a mis) ──
+   Un lien peut être à sens unique ou réciproque, et chaque côté déclare son
+   propre rôle/sentiment. On montre donc chaque sens séparément au lieu d'un
+   libellé fusionné (cf. _declaredDirections). */
+.pp-rel-dirs { display: flex; flex-direction: column; gap: 3px; }
+.pp-rel-dir { display: flex; align-items: center; gap: 7px; font-size: 11.5px; line-height: 1.35; color: var(--text); white-space: normal; }
+.pp-rel-dir-who { flex: 1 1 auto; min-width: 0; overflow: hidden; color: var(--pp-muted); text-overflow: ellipsis; white-space: nowrap; }
+.pp-rel-dir b { flex: 0 0 auto; color: var(--text); font-weight: 600; }
+.pp-rel-dir[style*="--sc"] b { color: var(--sc); }
+.pp-rel-dir > i { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--sc, var(--pp-border-md)); }
+.pp-rel-dir.none { color: var(--pp-muted); }
+.pp-rel-dir.none b { color: var(--pp-muted); font-weight: 400; font-style: italic; }
+.pp-rel-dir.none > i { background: transparent; border: 1px dashed var(--pp-border-md); }
+/* Panneau d'un perso sélectionné : les 2 sens passent sous le nom, pleine largeur.
+   Spécificité volontairement haute : les règles génériques `.pp-rel-partners em`
+   (grille 1fr/13px, 9px mono) et `.pp-rel-partners em > i` (barre de 4px) visent la
+   jauge du mode « aventures » et écrasaient sinon ces lignes directionnelles. */
+.pp-rel-partners.is-declared > button { grid-template-columns: 31px minmax(0, 1fr); align-items: start; padding: 8px; }
+.pp-rel-partners.is-declared em.pp-rel-dirs { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--pp-border); font: inherit; color: var(--text); }
+.pp-rel-partners.is-declared em.pp-rel-dirs .pp-rel-dir { display: flex; align-items: center; gap: 7px; font-size: 11.5px; }
+.pp-rel-partners.is-declared em.pp-rel-dirs .pp-rel-dir > i { width: 9px; height: 9px; border-radius: 50%; background: var(--sc, var(--pp-border-md)); }
+.pp-rel-partners.is-declared em.pp-rel-dirs .pp-rel-dir.none > i { background: transparent; border: 1px dashed var(--pp-border-md); }
+/* Liste des duos (liens marquants) en mode déclaré : en-tête « A ↔ B » + lignes. */
+.pp-rel-duos.is-declared button { display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 8px; }
+.pp-rel-duos.is-declared .pp-rel-duo-head { display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--text); font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; }
+.pp-rel-duos.is-declared .pp-rel-duo-head > span { overflow: hidden; text-overflow: ellipsis; }
+.pp-rel-duos.is-declared .pp-rel-duo-head > i { flex: 0 0 22px; height: 0; border-top: 2px solid var(--pp-border-md); }
+.pp-rel-duos.is-declared .pp-rel-duo-head > i.is-oneway { border-top-style: dashed; }
+.pp-rel-duos.is-declared em.pp-rel-dirs { font: inherit; color: var(--text); }
+.pp-rel-duos.is-declared .pp-rel-dir { font-size: 11px; }
+.pp-rel-dir-arrow { color: var(--pp-muted); }

@@ -41,11 +41,14 @@ import { unwatchAll } from "../shared/realtime.js";
 import { stopPresence } from "../shared/presence.js";
 import { releaseSessionData } from "../data/firestore.js";
 import { initErrorSensor } from "../shared/error-sensor.js";
+import { initSaveStatus } from "../shared/save-status.js";
 import { hasPremiumAccess } from "../shared/premium.js";
 
 // Capteur d'erreurs (window.onerror / unhandledrejection → Firestore borné).
 // Installé au plus tôt pour attraper les erreurs dès le chargement.
 initErrorSensor();
+// Bandeau persistant si une écriture Firestore échoue en dur (quota/permission).
+initSaveStatus();
 
 // Fonction disponible tot pour le picker, avant le lazy-load de aventures.js
 const LAST_ADV_KEY = 'jdr-last-adventure';
