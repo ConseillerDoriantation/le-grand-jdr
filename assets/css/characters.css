@@ -13144,6 +13144,9 @@ body:has(.cs-v3 .iv.is-narrow.is-sheet-open) :is(.global-back-top, #chat-widget)
 .cs-grim-slot.is-empty { background:transparent; border:1px dashed var(--border-strong); cursor:default; }
 .cs-grim-slot.is-always { border-color:color-mix(in srgb, var(--gold) 45%, transparent); }
 .cs-grim-slot.is-over { border-color:color-mix(in srgb, var(--crimson) 55%, transparent); }
+.cs-grim-slot, .cs-grim-ic, .cs-grim-sh-ic { overflow:hidden; }
+.cs-grim-slot.is-multi, .cs-grim-ic.is-multi { font-size:14px; letter-spacing:-2px; }
+.cs-grim-sh-ic.is-multi { font-size:20px; letter-spacing:-2px; }
 .cs-grim-deck-txt { display:flex; flex-direction:column; gap:2px; font-size:13px; color:var(--text-muted); }
 .cs-grim-deck-txt b { color:var(--text); font-size:14px; font-weight:600; }
 
