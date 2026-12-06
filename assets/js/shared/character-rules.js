@@ -1,5 +1,6 @@
 // Per-adventure character calculation rules.
 // Firestore: world/character_rules
+import { _esc } from './html.js';
 
 const DOC_ID = 'character_rules';
 
@@ -128,9 +129,6 @@ let _draft = null;
 let _baseRules = DEFAULT_CHARACTER_RULES;
 let _activeFormulaPath = 'modifier.formula';
 let _adminUiPromise = null;
-let _esc = value => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 let openModal = null;
 let closeModalDirect = null;
 let setModalCloseGuard = null;
@@ -655,7 +653,6 @@ async function _ensureAdminUi() {
     import('./modal.js'),
     import('./notifications.js'),
   ]).then(([html, modal, notifications]) => {
-    _esc = html._esc;
     openModal = modal.openModal;
     closeModalDirect = modal.closeModalDirect;
     setModalCloseGuard = modal.setModalCloseGuard;
