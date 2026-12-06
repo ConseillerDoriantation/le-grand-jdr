@@ -27,6 +27,9 @@ import { spellCastFacts, spellFacts, spellEffectLines } from './spell-facts.js';
 import { getRouteSub, setRouteSub } from '../../shared/route.js';
 import { captureViewContext, restoreViewContextAfterRender } from '../../shared/view-context.js';
 
+// Icône composée (« 🛡️💥 ») : classe qui réduit la police pour tenir dans la case.
+const _GRAPH = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('fr', { granularity: 'grapheme' }) : null;
+const _icoMulti = (icon) => (_GRAPH ? [..._GRAPH.segment(String(icon || ''))].length : 1) > 1 ? ' is-multi' : '';
 // Ressource de coût lisible d'un sort (label court : PM / PV / Or / —).
 const _sortResLabel = (s) => spellCostRes(s).label;
 
@@ -902,9 +905,9 @@ function _renderSortsDeckStrip(c, allSorts, deckMax, pmDelta) {
   const slots = Array.from({ length: slotCount }, (_, k) => {
     const e = normal[k];
     if (!e) return `<span class="cs-grim-slot is-empty" title="Emplacement libre"></span>`;
-    return `<button type="button" class="cs-grim-slot ${k >= deckMax ? 'is-over' : ''}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')}" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`;
+    return `<button type="button" class="cs-grim-slot ${k >= deckMax ? 'is-over' : ''}${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')}" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`;
   }).join('');
-  const alwaysSlots = always.map(e => `<button type="button" class="cs-grim-slot is-always" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')} · toujours prêt" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`).join('');
+  const alwaysSlots = always.map(e => `<button type="button" class="cs-grim-slot is-always${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')} · toujours prêt" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`).join('');
   // Σ ne totalise que les sorts payés en PM : ils partagent la même réserve.
   const pmSum = prepared.reduce((a, { s }) => a + (spellCostRes(s).id === 'pm' ? _effectiveSortPm(s, pmDelta) : 0), 0);
   const pmMax = calcPMMax(c);
@@ -1481,7 +1484,7 @@ function _renderSpellRow(s, i, c, canEdit, { pmDelta = 0, deckMax = Infinity, se
   return `<div class="cs-grim-row${selected ? ' is-sel' : ''}${s.actif ? ' is-actif' : ''}${!npcHost && vs !== 'ok' ? ` is-${vs}` : ''}" data-sort-idx="${i}">
     ${canDrag ? `<span class="cs-grim-drag" title="Glisser pour déplacer le sort" aria-hidden="true">⠿</span>` : ''}
     <button type="button" class="cs-grim-pick" data-action="_sortsSelect" data-idx="${i}" aria-pressed="${selected}">
-      <span class="cs-grim-ic" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
+      <span class="cs-grim-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
       <span class="cs-grim-txt">
         <span class="cs-grim-name"><span class="cs-grim-name-tx">${_esc(s.nom || 'Sans nom')}</span>${status}</span>
         <span class="cs-grim-cast-facts">${castFacts}</span>
@@ -1573,7 +1576,7 @@ function _renderSpellSheet(s, i, c, canEdit) {
   return `<aside class="cs-grim-sheet" aria-label="Fiche du sort ${_esc(s.nom || '')}" data-sort-idx="${i}" data-scroll-key="cs-grim-sheet-${_esc(String(s.id || i))}">
     <button type="button" class="cs-grim-sheet-x" data-action="_sortsCloseSheet" aria-label="Fermer la fiche">✕</button>
     <header class="cs-grim-sh-head">
-      <span class="cs-grim-sh-ic" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
+      <span class="cs-grim-sh-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
       <div class="cs-grim-sh-id">
         ${canEdit
           ? `<label class="cs-grim-fld"><span>Nom</span><input id="cs-grim-name" type="text" value="${_esc(s.nom || '')}" maxlength="80" autocomplete="off"
