@@ -506,6 +506,10 @@ async function _sortsToggleDeck(i) {
     showNotif('Ce sort est toujours prêt et ne consomme aucun emplacement.', 'info');
     return;
   }
+  if (!s.actif && _spellIncomplete(s, c)) {
+    showNotif('Composition incomplète (⚠) : complète ce sort avant de le préparer.', 'error');
+    return;
+  }
   const validated = STATE.isAdmin || _isNpcSpellHost(c) || _sortValidationState(s) === 'ok';
   const deckMax = calcDeckMax(c);
   if (!s.actif && validated && !deckHasRoomFor(s, c.deck_sorts, deckMax)) {
@@ -1186,7 +1190,7 @@ async function _sortsPrepareVisible() {
   const room = Number.isFinite(deckMax) ? Math.max(0, deckMax - activeCount) : Infinity;
   const candidates = _sortsVisibleIndices.filter(idx => {
     const s = sorts[idx];
-    return s && !s.actif && (STATE.isAdmin || _sortValidationState(s) === 'ok');
+    return s && !s.actif && (STATE.isAdmin || _sortValidationState(s) === 'ok') && !_spellIncomplete(s, c);
   });
   const always = candidates.filter(idx => isAlwaysPreparedSpell(sorts[idx]));
   const normal = candidates.filter(idx => !isAlwaysPreparedSpell(sorts[idx])).slice(0, room);
@@ -1497,6 +1501,9 @@ function _renderSpellRow(s, i, c, canEdit, { pmDelta = 0, deckMax = Infinity, se
   </div>`;
 }
 
+// Composition incomplète (ex. Enchantement sans état) : effet nul, donc pas préparable.
+const _spellIncomplete = (s, c) => _spellEffectChips(s, c).some(ch => String(ch.val ?? '').includes('non défini'));
+
 // Bouton Deck d'une ligne. Deck plein → mode « Remplacer » (cf. _sortsToggleDeck).
 function _renderSpellDeckBtn(s, i, c, canEdit, deckMax, { full = false } = {}) {
   const always = isAlwaysPreparedSpell(s);
@@ -1511,6 +1518,9 @@ function _renderSpellDeckBtn(s, i, c, canEdit, deckMax, { full = false } = {}) {
   const vs = _sortValidationState(s);
   if (!STATE.isAdmin && !_isNpcSpellHost(c) && vs !== 'ok') {
     return `<span class="cs-grim-tg is-locked" title="Le MJ doit valider ce sort avant que tu puisses le préparer">${vs === 'no' ? 'Refusé' : 'En attente'}</span>`;
+  }
+  if (_spellIncomplete(s, c)) {
+    return `<span class="cs-grim-tg is-locked" title="Composition incomplète (⚠) : complète le sort avant de le préparer">⚠ À compléter</span>`;
   }
   const room = deckHasRoomFor(s, c.deck_sorts, deckMax);
   return `<button type="button" class="cs-grim-tg" data-action="_sortsToggleDeck" data-idx="${i}" aria-pressed="false"${room ? '' : ' title="Deck plein : tu choisiras le sort à remplacer"'}>${full ? '⚡ Préparer' : 'Préparer'}</button>`;
