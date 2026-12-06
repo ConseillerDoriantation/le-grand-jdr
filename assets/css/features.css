@@ -2687,21 +2687,7 @@ body.ach-dragging * { cursor:grabbing !important; }
 .cr-check { position:absolute; top:8px; right:8px; display:grid; place-items:center; width:18px; height:18px; border:1px solid var(--border-strong); border-radius:5px; background:var(--surface-2); color:#fff; font-size:11px; }
 .cr-e.is-sel .cr-check { background:#3876dd; border-color:#7eb0ff; }
 .cr-chap .cr-main { padding:26px 0 6px; }
-.cr-act .cr-main { display:flex; align-items:flex-end; padding:44px 0 10px; }
-.cr-gap .cr-main { display:flex; align-items:center; }
-.cr-row.drop-on .cr-main { outline:2px dashed var(--cr-accent); outline-offset:4px; border-radius:14px; background:#4f8cff14; }
 .achm-chronicle-context { flex:none; margin:0; padding:8px 16px; border-bottom:1px solid var(--border-md); color:var(--text-muted); font-size:12px; }
-.cr.is-sm .cr-ses .cr-main { padding:9px 0; }
-.cr-c .cr-check { position:static; flex:none; }
-.cr.is-sm .cr-chap .cr-main { padding:18px 0 4px; }
-.cr.is-sm .cr-act .cr-g,.cr.is-sm .cr-act .cr-main { padding-top:24px; }
-@media (max-width:760px) {
-  .cr-g,.cr-main { grid-column:2; }
-  .cr-ses .cr-main,.cr-next .cr-main,.cr.is-sm .cr-ses .cr-main { padding:10px 0 18px 8px; }
-  .cr-chap .cr-main,.cr.is-sm .cr-chap .cr-main { padding-left:8px; }
-  .cr-act .cr-main,.cr.is-sm .cr-act .cr-main { padding:4px 0 8px 8px; }
-  .cr-gap .cr-main { padding-left:8px; }
-}
 
 /* ── Lightbox enrichie ─────────────────────────────────────── */
 .ach-lb-info { left:0; right:0; bottom:0;

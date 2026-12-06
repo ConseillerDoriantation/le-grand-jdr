@@ -2028,6 +2028,9 @@ body.is-modal-open { overflow:hidden; }
 }
 
 .global-update-status.is-visible { opacity: 1; pointer-events: auto; transform: translateY(0); }
+/* Bandeau « Confirme ton e-mail » (auth.js) : même place que « Nouvelle version » ;
+   quand les deux sont visibles, il descend d'une hauteur (habillage identique). */
+body:has(#global-update-status.is-visible) .global-update-status.is-email { transform: translateY(calc(100% + 8px)); }
 .global-update-icon { display: grid; width: 27px; height: 27px; place-items: center; border-radius: 50%; background: rgba(105, 168, 255, .14); color: #8db8ff; font-size: 1rem; }
 .global-update-status > div { display: grid; min-width: 0; gap: 1px; }
 .global-update-status strong { color: var(--text); font-size: .76rem; }
