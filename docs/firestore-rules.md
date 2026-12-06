@@ -96,6 +96,13 @@ function hasEmailAccess(data) {
          request.auth.token.email != null &&
          // ÉTAPE 2 e-mail (docs/audit-technique-2026-12.md, B3) : décommenter quand
          // les comptes e-mail + mot de passe ont confirmé leur adresse.
+         // PRÉREQUIS CÔTÉ CLIENT : la liste des aventures (core/adventure.js,
+         // core/init.js) lance la requête « accessEmails contient mon e-mail » dans
+         // un Promise.all ; refusée, elle ferait perdre la liste entière, y compris
+         // les aventures où le joueur est inscrit par uid. La rendre tolérante
+         // (allSettled / ne pas la lancer si l'adresse n'est pas confirmée) AVANT.
+         // Décommenter aussi les 3 lignes d'invitation plus bas (hasEmailInvite,
+         // isInviteAccept, isInviteDecline).
          // request.auth.token.email_verified == true &&
          data.keys().hasAny(["accessEmails"]) &&
          request.auth.token.email in data.accessEmails;
@@ -196,6 +203,10 @@ function isSameEmailSelfRelink(before, after) {
 function hasEmailInvite(data) {
   return isLoggedIn() &&
          request.auth.token.email != null &&
+         // ÉTAPE 2 e-mail : décommenter AVEC hasEmailAccess (sinon un compte à
+         // l'adresse non confirmée peut encore s'inscrire par invitation, et
+         // l'acceptation l'ajoute à accessList pour de bon).
+         // request.auth.token.email_verified == true &&
          data.keys().hasAny(["invitedEmails"]) &&
          request.auth.token.email in data.invitedEmails;
 }
@@ -206,6 +217,10 @@ function hasEmailInvite(data) {
 function isInviteAccept(before, after) {
   return isLoggedIn() &&
          request.auth.token.email != null &&
+         // ÉTAPE 2 e-mail : décommenter AVEC hasEmailAccess (sinon un compte à
+         // l'adresse non confirmée peut encore s'inscrire par invitation, et
+         // l'acceptation l'ajoute à accessList pour de bon).
+         // request.auth.token.email_verified == true &&
          request.auth.token.email in before.invitedEmails &&
          after.diff(before).affectedKeys().hasOnly(["invitedEmails", "accessEmails", "accessList", "players", "memberProfiles"]) &&
          !(request.auth.token.email in after.invitedEmails) &&
@@ -254,6 +269,10 @@ function isSelfLeave(before, after) {
 function isInviteDecline(before, after) {
   return isLoggedIn() &&
          request.auth.token.email != null &&
+         // ÉTAPE 2 e-mail : décommenter AVEC hasEmailAccess (sinon un compte à
+         // l'adresse non confirmée peut encore s'inscrire par invitation, et
+         // l'acceptation l'ajoute à accessList pour de bon).
+         // request.auth.token.email_verified == true &&
          request.auth.token.email in before.invitedEmails &&
          after.diff(before).affectedKeys().hasOnly(["invitedEmails"]) &&
          !(request.auth.token.email in after.invitedEmails);
@@ -738,8 +757,10 @@ match /adventures/{adventureId} {
   match /bestiary/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
   match /bestiary_meta/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
   // Carnet de bestiaire : 1 doc par joueur (id = uid). Le joueur n'écrit que le
-  // sien ; le MJ écrit tous les carnets (vue « en tant que »).
-  match /bestiary_tracker/{id}  { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId) || (inAdventure(adventureId) && id == request.auth.uid); }
+  // sien ; le MJ écrit tous les carnets (vue « en tant que »). Le cas joueur est
+  // testé en premier : isAdvAdmin lit users/{uid} (1 lecture facturée de plus,
+  // pour un joueur, à chaque sauvegarde de son carnet sinon).
+  match /bestiary_tracker/{id}  { allow read: if inAdventure(adventureId); allow write: if (id == request.auth.uid && inAdventure(adventureId)) || isAdvAdmin(adventureId); }
   match /collection/{id}        { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   match /collectionSettings/{id}{ allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   // Contenu SECRET des cartes (recto / nom / défi des cartes non révélées) :
