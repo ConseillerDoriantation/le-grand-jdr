@@ -1189,9 +1189,11 @@ match /adventures/{adventureId} {
   match /vttLogGm/{id} {
     allow read, write: if isAdvAdmin(adventureId);
   }
-  // Pings temps réel : tous les membres lisent et écrivent (1 doc par joueur)
+  // Pings temps réel : tous les membres lisent ; chacun n'écrit que SON doc (id = uid,
+  // seul chemin utilisé par le client : vtt.js _emitPing).
   match /vttPings/{id} {
-    allow read, write: if inAdventure(adventureId);
+    allow read: if inAdventure(adventureId);
+    allow write: if id == request.auth.uid && inAdventure(adventureId);
   }
   // Visée & sceaux runiques temps réel : 1 doc par joueur (id = uid).
   // Porte les lignes de visée (active/srcId/targets/pageId) ET le champ
