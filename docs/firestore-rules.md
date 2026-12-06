@@ -745,7 +745,10 @@ match /adventures/{adventureId} {
       && request.resource.data.diff(resource.data)
            .affectedKeys().hasOnly(['hp', 'pvCombatHp', 'buffs', 'conditions']);
   }
-  match /npc_affinites/{id}     { allow read, write: if inAdventure(adventureId); }
+  // Relations PNJ ↔ joueur : tout membre (ressenti du joueur). Les 3 docs de
+  // réglages (types, seuils, icônes d'organisation) ne sont écrits que par le MJ
+  // (npcs.js) : réservés au MJ pour qu'un membre ne puisse pas les écraser.
+  match /npc_affinites/{id}     { allow read: if inAdventure(adventureId); allow write: if (!(id in ['npc_affinite_types', 'npc_affinite_seuils', 'npc_org_icons']) && inAdventure(adventureId)) || isAdvAdmin(adventureId); }
   match /settings/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
   match /achievements/{id}      { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   match /achievements_meta/{id} { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
