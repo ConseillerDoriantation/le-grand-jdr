@@ -434,8 +434,8 @@ function _renderAdmin() {
 async function _ensureAdminUi() {
   if (_adminUiPromise) return _adminUiPromise;
   _adminUiPromise = Promise.all([
-    import('./html.js'), import('./modal.js'), import('./notifications.js'),
-  ]).then(([html, modal, notifications]) => {
+    import('./modal.js'), import('./notifications.js'),
+  ]).then(([modal, notifications]) => {
     openModal = modal.openModal;
     closeModalDirect = modal.closeModalDirect;
     setModalCloseGuard = modal.setModalCloseGuard;
