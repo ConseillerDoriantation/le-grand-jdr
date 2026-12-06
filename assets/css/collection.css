@@ -1,3 +1,172 @@
+/* ══════════════════════════════════════════════════════════════════════
+   COLLECTION — cartes à collectionner (flip recto/verso, drag, présentation)
+   ══════════════════════════════════════════════════════════════════════ */
+
+/* Vue MJ : atelier de gestion compact, distinct de la collection joueur */
+
+.coll-admin-panel {
+  display:grid;
+  grid-template-columns:minmax(240px, 1fr) auto auto;
+  align-items:center;
+  gap:.85rem;
+  margin:0 0 1rem;
+  padding:.9rem 1rem;
+  border:1px solid rgba(255,255,255,.09);
+  border-radius:8px;
+  background:
+    linear-gradient(135deg, rgba(212,165,68,.08), rgba(79,140,255,.055) 48%, rgba(255,255,255,.025)),
+    rgba(7,12,22,.62);
+  box-shadow:0 14px 34px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.045);
+}
+
+.coll-admin-panel h2 {
+  margin:0;
+  color:var(--text);
+  font-family:'Cinzel', serif;
+  font-size:1.04rem;
+  line-height:1.1;
+}
+.coll-admin-panel p {
+  margin:0;
+  color:var(--text-muted);
+  font-size:.8rem;
+  line-height:1.35;
+}
+.coll-admin-stats,
+.coll-admin-actions {
+  display:flex;
+  align-items:center;
+  justify-content:flex-end;
+  flex-wrap:wrap;
+  gap:.45rem;
+}
+.coll-admin-stats span {
+  display:inline-flex;
+  align-items:baseline;
+  gap:.22rem;
+  min-height:28px;
+  padding:.32rem .52rem;
+  border:1px solid rgba(255,255,255,.08);
+  border-radius:999px;
+  color:var(--text-muted);
+  background:rgba(255,255,255,.035);
+  font-size:.72rem;
+  font-weight:750;
+  line-height:1;
+  white-space:nowrap;
+}
+.coll-admin-stats strong {
+  color:var(--text-soft);
+  font-size:.86rem;
+  font-weight:900;
+}
+.coll-admin-stats .is-warn {
+  color:#ffca8a;
+  border-color:rgba(255,190,111,.25);
+  background:rgba(255,190,111,.08);
+}
+.coll-admin-actions .btn.is-active {
+  color:#dceaff;
+  border-color:rgba(79,140,255,.5);
+  background:rgba(79,140,255,.15);
+  box-shadow:0 0 0 1px rgba(79,140,255,.08);
+}
+.coll-toolbar {
+  position:sticky;
+  top:.45rem;
+  z-index:18;
+  display:grid;
+  grid-template-columns:minmax(240px, 1fr) auto auto;
+  align-items:center;
+  gap:.65rem;
+  margin:0 0 1rem;
+  padding:.58rem .68rem;
+  border:1px solid rgba(255,255,255,.085);
+  border-radius:9px;
+  background:rgba(8,14,25,.92);
+  box-shadow:0 12px 30px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.035);
+  backdrop-filter:blur(14px);
+}
+
+.coll-admin-stats .is-custom {
+  color:#f4d38a;
+  background:rgba(212,165,68,.10);
+  border:1px solid rgba(212,165,68,.26);
+}
+
+.coll-admin-card-actions {
+  display:flex;
+  align-items:center;
+  gap:.36rem;
+  flex-wrap:wrap;
+  margin-top:auto;
+}
+.coll-admin-card-actions .btn {
+  min-height:30px;
+  padding:.34rem .54rem;
+  border-radius:7px;
+  font-size:.7rem;
+  line-height:1;
+}
+
+[data-theme="light"] .coll-admin-panel {
+  background:
+    linear-gradient(135deg, rgba(212,165,68,.10), rgba(37,99,235,.06) 52%, rgba(255,255,255,.78)),
+    #f8fafc;
+  border-color:rgba(15,23,42,.10);
+  box-shadow:0 12px 28px rgba(15,23,42,.07), inset 0 1px 0 rgba(255,255,255,.75);
+}
+[data-theme="light"] .coll-toolbar {
+  background:rgba(248,250,252,.94);
+  border-color:rgba(15,23,42,.10);
+  box-shadow:0 12px 28px rgba(15,23,42,.08), inset 0 1px 0 rgba(255,255,255,.82);
+}
+
+[data-theme="light"] .coll-admin-stats span {
+  background:rgba(255,255,255,.68);
+  border-color:rgba(15,23,42,.10);
+}
+
+@media (max-width: 980px) {
+
+  .coll-admin-panel { grid-template-columns:1fr; align-items:stretch; }
+  .coll-admin-stats,
+  .coll-admin-actions { justify-content:flex-start; }
+  .coll-toolbar { grid-template-columns:1fr; }
+
+}
+@media (max-width: 520px) {
+
+  .coll-admin-card-actions .btn { flex:1 1 auto; }
+  .coll-toolbar { position:static; padding:.5rem; }
+
+}
+
+/* La carte : perspective + flip 3D */
+
+/* Carte débloquée : liseré doré/arcane discret pour la mettre en valeur */
+
+/* Carte verrouillée : visuel atténué (mystère) */
+
+/* Brillance qui balaie au survol */
+
+@keyframes coll-shine-sweep { from { background-position:120% 0; } to { background-position:-40% 0; } }
+
+/* Verso : panneau d'infos */
+
+.coll-defi--empty  { color:var(--text-dim); font-style:italic; }
+
+/* Badges d'état (MJ) en haut à gauche de la carte */
+
+/* Pied : nom + bouton présenter */
+
+/* Boutons admin (apparaissent au survol de la carte) */
+
+/* Drag & drop */
+.coll-sortable-ghost  { opacity:.35; }
+
+.coll-sortable-drag   { opacity:.95; }
+
 /* Collection redesign — scoped to avoid leaking generic controls. */
 @scope (.collection-redesign) {
 :scope{--gold:#4f8cff;--gold-2:#7eb0ff;--gold-glow:rgba(79,140,255,.18);--crimson:#ff5a7e;--emerald:#22c38e;--amber:#f4c430;--arcane:#9d6fff;--arcane-light:#bca0ff;
