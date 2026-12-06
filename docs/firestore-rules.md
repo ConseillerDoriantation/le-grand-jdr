@@ -1180,8 +1180,11 @@ match /adventures/{adventureId} {
   // Chat & log de dés PUBLIC : tous les membres de l'aventure lisent et écrivent.
   // Les jets cachés du MJ ne sont PAS ici (voir vttLogGm ci-dessous) → cette
   // collection ne contient aucun secret.
+  // Suppression réservée au MJ : aucun chemin joueur ne supprime d'entrée, et un
+  // membre ne doit pas pouvoir effacer l'historique (statistiques, jets).
   match /vttLog/{id} {
-    allow read, write: if inAdventure(adventureId);
+    allow read, create, update: if inAdventure(adventureId);
+    allow delete: if isAdvAdmin(adventureId);
   }
   // Jets cachés du MJ : sous-collection réservée au MJ de l'aventure.
   // Les joueurs n'ont AUCUN accès (lecture ni écriture) → vrais jets secrets,
