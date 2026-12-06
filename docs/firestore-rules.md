@@ -745,7 +745,10 @@ match /adventures/{adventureId} {
       && request.resource.data.diff(resource.data)
            .affectedKeys().hasOnly(['hp', 'pvCombatHp', 'buffs', 'conditions']);
   }
-  match /npc_affinites/{id}     { allow read, write: if inAdventure(adventureId); }
+  // Relations PNJ ↔ joueur : tout membre (ressenti du joueur). Les 3 docs de
+  // réglages (types, seuils, icônes d'organisation) ne sont écrits que par le MJ
+  // (npcs.js) : réservés au MJ pour qu'un membre ne puisse pas les écraser.
+  match /npc_affinites/{id}     { allow read: if inAdventure(adventureId); allow write: if (!(id in ['npc_affinite_types', 'npc_affinite_seuils', 'npc_org_icons']) && inAdventure(adventureId)) || isAdvAdmin(adventureId); }
   match /settings/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
   match /achievements/{id}      { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
   match /achievements_meta/{id} { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
@@ -1180,8 +1183,11 @@ match /adventures/{adventureId} {
   // Chat & log de dés PUBLIC : tous les membres de l'aventure lisent et écrivent.
   // Les jets cachés du MJ ne sont PAS ici (voir vttLogGm ci-dessous) → cette
   // collection ne contient aucun secret.
+  // Suppression réservée au MJ : aucun chemin joueur ne supprime d'entrée, et un
+  // membre ne doit pas pouvoir effacer l'historique (statistiques, jets).
   match /vttLog/{id} {
-    allow read, write: if inAdventure(adventureId);
+    allow read, create, update: if inAdventure(adventureId);
+    allow delete: if isAdvAdmin(adventureId);
   }
   // Jets cachés du MJ : sous-collection réservée au MJ de l'aventure.
   // Les joueurs n'ont AUCUN accès (lecture ni écriture) → vrais jets secrets,
@@ -1189,9 +1195,11 @@ match /adventures/{adventureId} {
   match /vttLogGm/{id} {
     allow read, write: if isAdvAdmin(adventureId);
   }
-  // Pings temps réel : tous les membres lisent et écrivent (1 doc par joueur)
+  // Pings temps réel : tous les membres lisent ; chacun n'écrit que SON doc (id = uid,
+  // seul chemin utilisé par le client : vtt.js _emitPing).
   match /vttPings/{id} {
-    allow read, write: if inAdventure(adventureId);
+    allow read: if inAdventure(adventureId);
+    allow write: if id == request.auth.uid && inAdventure(adventureId);
   }
   // Visée & sceaux runiques temps réel : 1 doc par joueur (id = uid).
   // Porte les lignes de visée (active/srcId/targets/pageId) ET le champ
