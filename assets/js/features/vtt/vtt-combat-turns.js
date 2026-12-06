@@ -21,7 +21,8 @@ import { TURN_EPOCH_ENABLED, nextTurnEpoch, roundTurnReset, stampTurnPatch, TURN
 import { bumpHeal } from '../../shared/stats.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _renderCombatTrackerSoon } from './vtt-combat-tracker.js';
-import { CONDITION_BY_ID, _rollDiceDetailed, _setHp, _persistInvocationState, _vttTriggerConcentrationSave, _vttBreakConcentrationEffects, _vttExpireSpellZones, _turnEpoch, _applyTurnEpoch, _vttLogTargetFields } from './vtt.js';
+import { CONDITION_BY_ID, _rollDiceDetailed, _setHp, _persistInvocationState, _vttTriggerConcentrationSave, _vttBreakConcentrationEffects, _vttExpireSpellZones, _turnEpoch, _applyTurnEpoch, _vttLogTargetFields, _vttApplyBeastAuras } from './vtt.js';
+import { beastTurnRegen } from '../../shared/creature-rules.js';
 
 function _turnOrderForActivePage() {
   const pageId=VS.activePage?.id;
@@ -200,6 +201,10 @@ export async function _vttToggleCombat() {
         });
         if (changed) updates.conditions = newConds;
       }
+      // Nouveau combat : toutes les armes naturelles « recharge » redeviennent prêtes.
+      if (tokData.beastRecharge && Object.keys(tokData.beastRecharge).length) {
+        updates.beastRecharge = deleteField();
+      }
       if (Object.keys(updates).length) ops.push({ id, data: updates });
     });
     await _commitTokenOps(ops);
@@ -311,8 +316,46 @@ export async function _vttNextRound() {
     }
   }));
 
+  // ── Régénération des traits de créature (debut/fin) : soin 1×/round, bloqué si un
+  // dégât d'un type `sauf` a été subi depuis le dernier tour (dmgTypesSinceTurn). Le
+  // suivi est réinitialisé chaque round, qu'il y ait eu soin ou non. ──
+  const regenNotifs = [];
+  await Promise.all(Object.keys(VS.tokens).map(async id => {
+    const td = VS.tokens[id]?.data;
+    if (!td?.beastId) return;
+    const regens = beastTurnRegen(VS.bestiary?.[td.beastId]?.traits);
+    if (!regens.length) return;
+    const took = Array.isArray(td.dmgTypesSinceTurn) ? td.dmgTypesSinceTurn : [];
+    const lT = _live(td);
+    const hpMax = lT.displayHpMax ?? 20;
+    const curHp = lT.displayHp ?? td.hp ?? 20;
+    let heal = 0, blockedName = null;
+    for (const rg of regens) {
+      if (rg.sauf.length && took.some(t => rg.sauf.includes(t))) { blockedName = rg.nom || blockedName; continue; }
+      heal += rg.v;
+    }
+    const resetPatch = took.length ? { dmgTypesSinceTurn: deleteField() } : null;
+    // Régénère seulement une créature vivante et non au max.
+    if (heal > 0 && curHp > 0 && curHp < hpMax) {
+      const newHp = Math.min(hpMax, curHp + heal);
+      const eff = newHp - curHp;
+      if (eff > 0) {
+        await _setHp(td, newHp, resetPatch).catch(() => {});
+        regenNotifs.push(`💚 ${eff} PV régénérés → ${lT.displayName ?? td.name}`);
+        return;
+      }
+    } else if (blockedName && curHp > 0 && curHp < hpMax) {
+      regenNotifs.push(`🚫 Régénération bloquée (${blockedName}) → ${lT.displayName ?? td.name}`);
+    }
+    if (resetPatch) await updateDoc(_tokRef(id), resetPatch).catch(() => {});
+  }));
+
+  // ── Auras de créature (debut/fin) : dégâts/état en rayon autour de chaque créature. ──
+  const auraNotifs = await _vttApplyBeastAuras(round);
+
   const ops=[];
   const expiredNotifs = [];
+  const rechargeNotifs = [];
   const expiredConcentrations = [];
   Object.keys(VS.tokens).forEach(id => {
     const tokData = VS.tokens[id]?.data;
@@ -362,6 +405,26 @@ export async function _vttNextRound() {
       });
       if (remainingConds.length !== tokData.conditions.length) updates.conditions = remainingConds;
     }
+    // ── Recharge des armes naturelles de créature (usage « recharge v–6 ») ──
+    // Jet d6 au début de chaque round pour chaque arme épuisée ; rechargée sur ≥ v.
+    if (tokData.beastId && tokData.beastRecharge && Object.keys(tokData.beastRecharge).length) {
+      const armes = Array.isArray(VS.bestiary?.[tokData.beastId]?.armesNaturelles)
+        ? VS.bestiary[tokData.beastId].armesNaturelles : [];
+      const next = { ...tokData.beastRecharge };
+      let changed = false;
+      for (const key of Object.keys(tokData.beastRecharge)) {
+        const m = /^beast_arme_(\d+)$/.exec(key);
+        const usage = m ? armes[+m[1]]?.usage : null;
+        const seuil = Math.max(2, Math.min(6, parseInt(usage?.v, 10) || 5));
+        const d6 = Math.floor(Math.random() * 6) + 1;
+        if (d6 >= seuil) {
+          delete next[key];
+          changed = true;
+          rechargeNotifs.push(`↻ ${_live(tokData).displayName ?? tokData.name} : ${(m && armes[+m[1]]?.nom) || 'Arme'} rechargée (d6 = ${d6})`);
+        }
+      }
+      if (changed) updates.beastRecharge = Object.keys(next).length ? next : deleteField();
+    }
     if (Object.keys(updates).length) ops.push({ id, data: updates });
   });
   await _commitTokenOps(ops);
@@ -370,6 +433,9 @@ export async function _vttNextRound() {
   }
   _vttExpireSpellZones(round);   // zones de sort persistantes arrivées à expiration
   dotNotifs.forEach(msg => showNotif(msg, 'error'));
+  (auraNotifs || []).forEach(msg => showNotif(msg, 'error'));
+  regenNotifs.forEach(msg => showNotif(msg, 'success'));
   expiredNotifs.forEach(msg => showNotif(msg, 'info'));
+  rechargeNotifs.forEach(msg => showNotif(msg, 'success'));
   showNotif(`Round ${round} !`, 'success');
 }
