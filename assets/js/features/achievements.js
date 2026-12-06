@@ -2129,7 +2129,10 @@ function _achChapterHeaderHtml(group, index) {
   </header>`;
 }
 
-async function _achRenderGallerySections(items, root) {
+// still (premier rendu seulement) : après ~24 cartes, rend les chapitres suivants
+// par lots en rendant la main entre chaque, pour afficher vite le haut de page ;
+// still() faux = un autre rendu a pris le relais → on s'arrête.
+async function _achRenderGallerySections(items, root, { still = null } = {}) {
   const groups = _achChapterGroups(items);
   if (STORE.group === 'none') {
     root.className = 'ach-justified';
@@ -2152,9 +2155,15 @@ async function _achRenderGallerySections(items, root) {
       ${_achChapterHeaderHtml(group, index)}<div class="ach-justified ach-chapter-canvas" data-ach-chapter-canvas="${index}"></div>
     </section>`;
   }).join('');
+  let rendered = 0;
   for (let index = 0; index < groups.length; index++) {
+    if (still && rendered >= 24) {
+      await new Promise(resolve => setTimeout(resolve));
+      if (!still()) return;
+    }
     const canvas = root.querySelector(`[data-ach-chapter-canvas="${index}"]`);
     if (canvas) {
+      rendered += groups[index].items.length;
       const missionId = STORE.group === 'mission' && !groups[index].key.startsWith('interlude:') ? groups[index].key : '';
       const dated = groups[index].items.map(item => _toISO(item.date)).filter(Boolean).sort();
       await _achRenderJustified(STORE.filter || 'all', groups[index].items, canvas, { missionId, date: dated.at(-1) || _todayISO() });
@@ -2917,7 +2926,9 @@ async function _achRenderContent({ force=false } = {}) {
   contentEl.innerHTML = missionContextHtml + bulkBarHtml + _achNewBannerHtml(filtered) + sortHint;
   contentEl.appendChild(galleryEl);
 
-  await _achRenderGallerySections(filtered, galleryEl);
+  await _achRenderGallerySections(filtered, galleryEl, {
+    still: () => renderEpoch === _achRenderEpoch && document.contains(galleryEl),
+  });
   if (renderEpoch !== _achRenderEpoch || !document.contains(galleryEl) || contentEl !== document.getElementById('ach-content')) return;
   setupAchievementsDnd(canManualSort ? filter : null);
   _achObserveGalleryResize(galleryEl);
