@@ -25,9 +25,6 @@ function isCurrentUserPremium() {
 function freeFeatureKeys() {
   return ["characters", "story", "agenda", "bestiaire", "npcs", "vtt"];
 }
-function premiumFeatureKeys() {
-  return ["shop", "collection", "achievements", "map", "world", "players", "bastion", "recettes", "statistiques"];
-}
 function premiumAdventureFields() {
   return ["premiumAccess", "premiumOwnerUid", "premiumGrantedAt", "plan"];
 }
@@ -314,12 +311,6 @@ function isAdvAdmin(adventureId) {
       get(/databases/$(database)/documents/adventures/$(adventureId))
         .data.admins.hasAny([request.auth.uid])) ||
     isAdmin();
-}
-function ownsAdventureCharacter(adventureId, charId) {
-  return isLoggedIn() &&
-         charId is string &&
-         exists(/databases/$(database)/documents/adventures/$(adventureId)/characters/$(charId)) &&
-         get(/databases/$(database)/documents/adventures/$(adventureId)/characters/$(charId)).data.uid == request.auth.uid;
 }
 function canControlAdventureCharacter(adventureId, charId) {
   return isAdvAdmin(adventureId) ||
