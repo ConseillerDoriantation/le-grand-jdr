@@ -442,7 +442,7 @@ Revisites : toutes les pages s'affichent entre 10 et 370 ms. Les 4,3 s des Hauts
 | #641 | Performance : démarrage allégé, code et CSS morts purgés, images réduites, outil `css-unused.mjs` |
 | #642 | Historique de quota par séance, vérification e-mail (étape 1), règle du carnet de bestiaire, ce rapport |
 | #644 | Correctif : import `getMainWeapon` retiré par erreur en #641 |
-| #646 | Passe lint JS/CSS : code mort, déclarations écrasées, 6 bugs de police, échappement HTML (inclut #644) |
+| #646 | Passe lint JS/CSS : code mort, déclarations écrasées, 5 déclarations de police invalides (6 éléments), échappement HTML (inclut #644) |
 | #647 | Ce rapport réorganisé : tableau de bord, sections par thème, méthode |
 | #648 | Règles Firestore déployées (rapport) |
 | #649 | Fiche personnage : onglets Sorts et Profil chargés à la demande (−27 % de code) ; catalogue boutique et vignettes ré-estimés (inclut #648) |
