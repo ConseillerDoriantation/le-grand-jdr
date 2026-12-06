@@ -2,6 +2,7 @@
 // Firestore: world/armor_sets
 
 import { isTypingTarget } from './typing-target.js';
+import { _esc } from './html.js';
 
 const DOC_ID = 'armor_sets';
 
@@ -70,9 +71,6 @@ let _loadPromise = null;
 let _draft = [];
 let _diceSkills = [];
 let _adminUiPromise = null;
-let _esc = value => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 let openModal = null;
 let closeModalDirect = null;
 let showNotif = null;
@@ -885,7 +883,6 @@ function _renderAdmin() {
 async function _ensureAdminUi() {
   if (_adminUiPromise) return _adminUiPromise;
   _adminUiPromise = Promise.all([import('./html.js'), import('./modal.js'), import('./notifications.js')]).then(([html, modal, notifications]) => {
-    _esc = html._esc;
     openModal = modal.openModal;
     closeModalDirect = modal.closeModalDirect;
     setModalCloseGuard = modal.setModalCloseGuard;

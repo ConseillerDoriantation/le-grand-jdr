@@ -2,6 +2,7 @@
 // Firestore: world/equipment_slots
 
 import { isTypingTarget } from './typing-target.js';
+import { _esc } from './html.js';
 
 const DOC_ID = 'equipment_slots';
 
@@ -41,9 +42,6 @@ let _baseSlots = LEGACY_EQUIPMENT_SLOTS;
 let _loadPromise = null;
 let _draft = [];
 let _adminUiPromise = null;
-let _esc = value => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 let openModal = null;
 let closeModalDirect = null;
 let showNotif = null;
@@ -438,7 +436,6 @@ async function _ensureAdminUi() {
   _adminUiPromise = Promise.all([
     import('./html.js'), import('./modal.js'), import('./notifications.js'),
   ]).then(([html, modal, notifications]) => {
-    _esc = html._esc;
     openModal = modal.openModal;
     closeModalDirect = modal.closeModalDirect;
     setModalCloseGuard = modal.setModalCloseGuard;

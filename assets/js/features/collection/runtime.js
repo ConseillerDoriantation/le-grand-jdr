@@ -5,6 +5,7 @@ import { compressDataUrl, readImageFileAsDataUrl, uploadJpeg } from '../../share
 import { attachPanZoomCrop, panZoomCropHTML } from '../../shared/image-crop.js';
 import { showNotif } from '../../shared/notifications.js';
 import { loadCollectionStore, markVisited, persistStore, snapshotStore } from './data.js';
+import { _esc as esc } from '../../shared/html.js';
 
 let _initialized = false;
 let _savedSnapshot = { shelves: [], backs: [], items: [] };
@@ -37,7 +38,6 @@ const A = {}, IN = {}, CH = {};
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const uid = () => Math.random().toString(36).slice(2, 8);
 const today = () => new Date().toISOString().slice(0, 10);
