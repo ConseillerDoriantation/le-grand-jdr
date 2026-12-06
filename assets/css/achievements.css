@@ -254,3 +254,20 @@
   .cr-e,.ach-chronicle-compact { transition:none; }
   .cr-e.ach-flash { outline:2px solid var(--cr-accent); }
 }
+
+/* Surcharges (taille réduite, mobile) : APRÈS les règles de base ci-dessus, sinon
+   la base chargée avec la page gagne à spécificité égale. */
+.cr-act .cr-main { display:flex; align-items:flex-end; padding:44px 0 10px; }
+.cr-gap .cr-main { display:flex; align-items:center; }
+.cr-row.drop-on .cr-main { outline:2px dashed var(--cr-accent); outline-offset:4px; border-radius:14px; background:#4f8cff14; }
+.cr.is-sm .cr-ses .cr-main { padding:9px 0; }
+.cr-c .cr-check { position:static; flex:none; }
+.cr.is-sm .cr-chap .cr-main { padding:18px 0 4px; }
+.cr.is-sm .cr-act .cr-g,.cr.is-sm .cr-act .cr-main { padding-top:24px; }
+@media (max-width:760px) {
+  .cr-g,.cr-main { grid-column:2; }
+  .cr-ses .cr-main,.cr-next .cr-main,.cr.is-sm .cr-ses .cr-main { padding:10px 0 18px 8px; }
+  .cr-chap .cr-main,.cr.is-sm .cr-chap .cr-main { padding-left:8px; }
+  .cr-act .cr-main,.cr.is-sm .cr-act .cr-main { padding:4px 0 8px 8px; }
+  .cr-gap .cr-main { padding-left:8px; }
+}

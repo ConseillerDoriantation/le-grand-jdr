@@ -2226,12 +2226,14 @@ async function _achRelayoutGallery() {
   requestAnimationFrame(()=>_achRestoreViewportAnchor(anchor));
 }
 
-function _achObserveGalleryResize(gallery) {
+function _achObserveGalleryResize(gallery, laidOutWidth = null) {
   _achDisconnectGalleryResize();
   _achImageWarmCleanup?.();
   _achImageWarmCleanup = null;
   if (!gallery || typeof ResizeObserver === 'undefined') return;
-  _achObservedGalleryWidth=Math.round(gallery.clientWidth || 0);
+  // Référence = largeur de la mise en page réelle (sinon la largeur actuelle) :
+  // le premier rappel de l'observateur rattrape un redimensionnement survenu avant.
+  _achObservedGalleryWidth=laidOutWidth ?? Math.round(gallery.clientWidth || 0);
   _achGalleryResizeObserver=new ResizeObserver(entries=>{
     if (!gallery.isConnected) { _achDisconnectGalleryResize(); return; }
     const width=Math.round(entries[0]?.contentRect?.width || gallery.clientWidth || 0);
@@ -2926,12 +2928,15 @@ async function _achRenderContent({ force=false } = {}) {
   contentEl.innerHTML = missionContextHtml + bulkBarHtml + _achNewBannerHtml(filtered) + sortHint;
   contentEl.appendChild(galleryEl);
 
+  // Largeur au début du rendu par lots : si la fenêtre change pendant les lots,
+  // l'observateur la compare à celle-ci et relance la mise en page.
+  const layoutWidth = Math.round(galleryEl.clientWidth || 0);
   await _achRenderGallerySections(filtered, galleryEl, {
     still: () => renderEpoch === _achRenderEpoch && document.contains(galleryEl),
   });
   if (renderEpoch !== _achRenderEpoch || !document.contains(galleryEl) || contentEl !== document.getElementById('ach-content')) return;
   setupAchievementsDnd(canManualSort ? filter : null);
-  _achObserveGalleryResize(galleryEl);
+  _achObserveGalleryResize(galleryEl, layoutWidth);
   _achWarmCardPositionCache(galleryEl);
   _achInstallImageWarmup(galleryEl);
   contentEl.insertAdjacentHTML('beforeend', _achEndHtml(filtered) + _achRailHtml(filtered));

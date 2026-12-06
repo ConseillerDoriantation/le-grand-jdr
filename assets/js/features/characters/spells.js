@@ -1359,7 +1359,7 @@ function _spellEffectChips(s, c) {
           : stateId
             ? '⚠ État introuvable'
             : '⚠ État non défini';
-      chips.push({ icon:'⛓', val: lbl, color:'#8b5cf6', lbl:'État infligé à l\'ennemi (Affliction)' });
+      chips.push({ icon:'⛓', val: lbl, color:'#8b5cf6', lbl:'État infligé à l\'ennemi (Affliction)', incomplete: !etat && !stateId });
     } else {
       // Mode DoT : formule scalée
       const dot = _calcAfflictionDot(s);
@@ -1378,7 +1378,7 @@ function _spellEffectChips(s, c) {
           chips.push({ icon:'✨', val: etat ? `${etat.icon || ''} ${etat.label}` : '⚠ État', color:'#e8b84b', lbl:'État bénéfique sur l\'allié (Enchantement)' });
         });
       } else {
-        chips.push({ icon:'✨', val: '⚠ État non défini', color:'#e8b84b', lbl:'Enchantement : aucun état défini' });
+        chips.push({ icon:'✨', val: '⚠ État non défini', color:'#e8b84b', lbl:'Enchantement : aucun état défini', incomplete: true });
       }
     } else if (enchantMode === 'toucher' || enchantMode === 'deplacement') {
       const nbP   = runesAll.filter(r => r === 'Puissance').length;
@@ -1502,7 +1502,8 @@ function _renderSpellRow(s, i, c, canEdit, { pmDelta = 0, deckMax = Infinity, se
 }
 
 // Composition incomplète (ex. Enchantement sans état) : effet nul, donc pas préparable.
-const _spellIncomplete = (s, c) => _spellEffectChips(s, c).some(ch => String(ch.val ?? '').includes('non défini'));
+// Drapeau posé par _spellEffectChips (pas le texte affiché : un état peut s'appeler « … non défini »).
+const _spellIncomplete = (s, c) => _spellEffectChips(s, c).some(ch => ch.incomplete);
 
 // Bouton Deck d'une ligne. Deck plein → mode « Remplacer » (cf. _sortsToggleDeck).
 function _renderSpellDeckBtn(s, i, c, canEdit, deckMax, { full = false } = {}) {

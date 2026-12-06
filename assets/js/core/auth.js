@@ -388,7 +388,7 @@ export function syncEmailVerifyBanner(user) {
   if (_verifyBanner) return;
   // Même habillage que le bandeau « Nouvelle version » (layout.css).
   const banner = document.createElement('aside');
-  banner.className = 'global-update-status is-visible';
+  banner.className = 'global-update-status is-visible is-email';
   banner.setAttribute('role', 'status');
   banner.innerHTML = `
     <span class="global-update-icon" aria-hidden="true">✉</span>
