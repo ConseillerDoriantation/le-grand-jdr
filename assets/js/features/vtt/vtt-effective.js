@@ -14,6 +14,7 @@ import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBon
 import { getMainWeapon, getArmorSetData, getEquippedWeaponEntries, getBestEquippedWeaponRange as _vttBestWeaponRange } from '../../shared/equipment-utils.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { conditionDamageBonusApplies, conditionDamageFormula } from './vtt-condition-rules.js';
+import { beastTraitMods } from '../../shared/creature-rules.js';
 import { _numOr, _activeConditionsOf, _npcStatMod, _npcCombat } from './vtt.js'; // circ. (runtime)
 
 /** Somme des bonus de toucher actifs (enchantement mode Toucher) sur un token.
@@ -248,7 +249,11 @@ export function _live(t) {
   const _pmMax   = c ? calcPMMax(c) : n ? npcPmMax : (b ? _numOr(b.pmMax, 0) : null);
   const _caBase  = t.defense ?? (c ? calcCA(c) : (b ? (_numOr(b.ca, 10)) : calcCA(npcCalcEntity)));
   const _caBuffs = (t.buffs || []).filter(bf => bf.type === 'ca' && (bf.expiresAtRound == null || _round === 0 || _round <= bf.expiresAtRound));
-  const _ca      = _caBase + _caBuffs.reduce((sum, bf) => sum + (bf.bonus || 0), 0);
+  // Bonus/malus de CA des traits « Tant que… » actifs d'une créature (self ctx).
+  const _beastCaDelta = (b && Array.isArray(b.traits) && b.traits.length)
+    ? beastTraitMods(b.traits, { pv: hpCurrent != null ? hpCurrent : hpMax, pvMax: hpMax, round: _round }).ca
+    : 0;
+  const _ca      = _caBase + _beastCaDelta + _caBuffs.reduce((sum, bf) => sum + (bf.bonus || 0), 0);
   // Attaque de base (stat). Le bonus toucher d'enchantement N'est PAS inclus ici :
   // il est appliqué frais au moment du jet (_vttRollAttack) pour ne pas dépendre
   // d'une option figée à l'ouverture du panneau (le buff peut être posé après).

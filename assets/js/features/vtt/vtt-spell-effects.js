@@ -17,9 +17,9 @@ import { showNotif } from '../../shared/notifications.js';
 import { _tokRef } from './vtt-refs.js';
 import { _live, _scaledEnchantConditionFields } from './vtt-effective.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
-import { _vttPickAggroHolder } from './vtt-conditions.js';
+import { _vttPickAggroHolder, etatResistanceEntry } from './vtt-conditions.js';
 import { bumpHeal } from '../../shared/stats.js';
-import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _conditionStatRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields } from './vtt.js';
+import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _conditionStatRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
 
 /** Applique les buffs d'enchantement (mode Dégâts arme OU mode État sur allié). */
 export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
@@ -159,8 +159,7 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
   }));
 }
 
-// Maîtrise d'état de la fiche : matching robuste (id ou libellé) + combinaison de modes.
-const _seNorm = s => String(s || '').trim().toLowerCase();
+// Combinaison de modes de lancer (avantage/désavantage) — opposés = annulés.
 function _seCombineMode(a, b) {
   const na = a && a !== 'normal' ? a : ''; const nb = b && b !== 'normal' ? b : '';
   if (!na) return nb || 'normal'; if (!nb) return na; if (na === nb) return na; return 'normal';
@@ -219,12 +218,11 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
     const conditionMode = _conditionStatRollMode(td, aff.saveStat, 'save');
     // Maîtrise d'état de la CIBLE (fiche → onglet Capacités) : immunité = résiste
     // d'office, résistance = avantage, vulnérabilité = désavantage au JS.
-    const _resTd = td.characterId ? (VS.characters?.[td.characterId] || (Array.isArray(STATE.characters) ? STATE.characters.find(x => x.id === td.characterId) : null)) : null;
     const _etatLib = (mode === 'etat' && aff.etatId) ? CONDITION_BY_ID[aff.etatId] : null;
-    const _etatRes = (mode === 'etat' && Array.isArray(_resTd?.resistances))
-      ? _resTd.resistances.find(r => r.cat === 'etat' && (r.t === aff.etatId
-          || (_etatLib?.label && (_seNorm(r.label) === _seNorm(_etatLib.label) || _seNorm(CONDITION_BY_ID[r.t]?.label) === _seNorm(_etatLib.label)))))
-      : null;
+    // Maîtrise d'état de la CIBLE, perso (resistances cat 'etat') ou créature
+    // (resistEtats), via le helper factoré. imm = résiste d'office, res = avantage,
+    // vul = désavantage au JS.
+    const _etatRes = mode === 'etat' ? etatResistanceEntry(td, aff.etatId, _etatLib) : null;
     const _immune = _etatRes?.k === 'imm';
     const effMode = _seCombineMode(conditionMode, _etatRes?.k === 'res' ? 'advantage' : _etatRes?.k === 'vul' ? 'disadvantage' : '');
     const firstRoll = Math.floor(Math.random() * 20) + 1;
@@ -241,7 +239,16 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
       roll = luck.d20;
       tot = roll + saveMod;
     }
-    const success = _immune || roll === 20 || (roll !== 1 && tot >= aff.dd);
+    let success = _immune || roll === 20 || (roll !== 1 && tot >= aff.dd);
+    // Résistance légendaire : la créature cible transforme un JS raté en réussite.
+    if (!success) {
+      const _lr = _beastLegendaryResistSave(td);
+      if (_lr.flipped) {
+        success = true;
+        await updateDoc(_tokRef(tid), _lr.patch).catch(() => {});
+        showNotif(`${_lr.note} — ${_live(td).displayName ?? td.name} résiste`, 'info');
+      }
+    }
     const tgtName = _live(td).displayName ?? td.name;
     const modeTxt = _immune ? ' (immunisé)'
       : effMode === 'advantage' ? ' (avantage)'

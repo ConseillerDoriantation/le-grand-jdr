@@ -113,6 +113,7 @@ import { planGroupGridStep } from './vtt-group-movement.js';
 import { rangeApproach, rangeAttackCells, rangeContour, rangeMoveCells, rangeStairs, rangeWallHit, rangeLPaths } from './vtt-range-utils.js';
 import { invocableCharacterTokens, resolveCharacterControlToken } from './vtt-token-control.js';
 import { naturalWeaponCombatContext } from '../../shared/bestiary-combat.js';
+import { formeAttackMods, formeDamageRel, applyBeastMitigations, ridersFired, beastTraitMods, beastAttackScopeMatches, beastTurnRegen, beastTurnAuras, beastRipostes, beastZeroFx, beastLegendaryResist, beastChargeTrait } from '../../shared/creature-rules.js';
 import { canControlCharacter, getCharacterDelegates } from '../../shared/character-state.js';
 import { _calcAfflictionDD, rollCriticalDiceDetailed, splitSpellDiceFormula } from '../../shared/spell-math.js';
 import { MAX_SIMULATED_DICE, normalizeSimulatedNatural } from './vtt-dice-simulation.js';
@@ -123,7 +124,7 @@ import {
 import {
   _initChatLogSubs, _vttToggleLogDetail, _vttSendChat, _vttChatReply, _vttChatReplyCancel, _chatMsgs,
   _vttPublishOptimisticLog, _vttRefreshCombatHpEstimates, _vttResetCombatHpLog,
-  _vttChatFilter, _vttChatShowNew, _vttRefreshChatPortraits,
+  _vttChatFilter, _vttChatShowNew, _vttRefreshChatPortraits, _rebuildChatLog,
 } from './vtt-chat.js';
 import {
   _loadEmotes,
@@ -179,6 +180,7 @@ import {
 import {
   _vttConditionAdd, _vttConditionApply, _vttConditionRemove, _vttConditionSave,
   _vttConditionEdit, _vttConditionEditSave, _vttEnsureConditionsLoaded, _vttConditionGlossary,
+  etatResistanceEntry,
 } from './vtt-conditions.js';
 import {
   _vttMoveTurnOrder, _vttNextActiveTurn, _vttResetTurn, _vttSetActiveTurn,
@@ -4374,6 +4376,21 @@ const _tokenAttackDistance = (src, tgt, portee = null) => {
   return gridDistanceForRange(dx, dy, portee);
 }
 
+// Écart en cases (Chebyshev) entre les empreintes de deux tokens (0 = adjacent/au
+// contact). Infinity si pages différentes. Utilisé par l'adjacence et le rayon d'aura.
+export function _tokenCellGap(a, b) {
+  if (!a || !b || a.pageId !== b.pageId) return Infinity;
+  const s = _tokenDims(a), g = _tokenDims(b);
+  const dx = Math.max(0, Math.max(a.col, b.col) - Math.min(a.col + s.w - 1, b.col + g.w - 1));
+  const dy = Math.max(0, Math.max(a.row, b.row) - Math.min(a.row + s.h - 1, b.row + g.h - 1));
+  return Math.max(dx, dy);
+}
+// Deux tokens sont-ils adjacents (empreintes se touchant, diagonale comprise) ?
+// Utilisé par les traits de créature « si un allié est adjacent à sa cible ».
+function _tokensAdjacent(a, b) {
+  return !!a && !!b && a.id !== b.id && _tokenCellGap(a, b) <= 1;
+}
+
 // [VTT_ACTION_RUNE / _vttAmpDispCircleSize / _vttSpellActionMode / _vttDisplayRunes
 //  → vtt-spell-display.js (importés en haut)]
 
@@ -4854,6 +4871,74 @@ function _withSpellCooldown(token, opt) {
   return opt;
 }
 
+// Mods des traits « Tant que… » d'une créature cible (self ctx : pv/pvMax/round).
+// Renvoie l'agrégat `beastTraitMods` ou null (pas de créature / pas de trait).
+function _beastSelfTraitMods(token) {
+  const b = token?.beastId ? VS.bestiary?.[token.beastId] : null;
+  if (!b || !Array.isArray(b.traits) || !b.traits.length) return null;
+  const l = _live(token);
+  const pvMax = _numOr(b.pvMax, l.displayHpMax ?? 20);
+  const pv = token.hp != null ? _numOr(token.hp, pvMax) : pvMax;
+  const round = Math.max(0, parseInt(VS.session?.combat?.round, 10) || 0);
+  return beastTraitMods(b.traits, { pv, pvMax, round });
+}
+
+// Mods des traits « Tant que… » OFFENSIFS d'une créature attaquante, pour une cible
+// donnée (ctx atk : pv/pvMax/round + états de la cible + allié adjacent à la cible).
+// Renvoie l'agrégat `beastTraitMods` ou null. Sert à adv/dis, degats, impact, crit.
+function _beastAtkTraitMods(srcToken, tgtToken, opt) {
+  const b = srcToken?.beastId ? VS.bestiary?.[srcToken.beastId] : null;
+  if (!b || !Array.isArray(b.traits) || !b.traits.length) return null;
+  const round = Math.max(0, parseInt(VS.session?.combat?.round, 10) || 0);
+  const isActive = c => c.expiresAtRound == null || round === 0 || round <= c.expiresAtRound;
+  const l = _live(srcToken);
+  const pvMax = _numOr(b.pvMax, l.displayHpMax ?? 20);
+  const pv = srcToken.hp != null ? _numOr(srcToken.hp, pvMax) : pvMax;
+  const targetEtats = (tgtToken?.conditions || []).filter(isActive).map(c => c.id);
+  const allyAdjacentToTarget = !!tgtToken && Object.values(VS.tokens || {}).some(e => {
+    const d = e?.data;
+    return d && d.id !== srcToken.id && d.id !== tgtToken.id && d.type === srcToken.type && _tokensAdjacent(d, tgtToken);
+  });
+  return beastTraitMods(b.traits, { pv, pvMax, round, targetEtats, allyAdjacentToTarget, charge: !!opt?.charge });
+}
+
+// Réduction plate la plus forte applicable à un type de dégâts, parmi une liste
+// de traits `rd` {v,t}. t = 'physiques' | 'magiques' | autre (= toute source).
+function _beastRdForType(rdList, typeId) {
+  if (!Array.isArray(rdList) || !rdList.length) return 0;
+  const isMagic = !!getDamageTypeById(VS.damageTypes, typeId)?.isMagic;
+  let best = 0;
+  for (const r of rdList) {
+    const t = r?.t || '';
+    const applies = t === 'physiques' ? !isMagic : t === 'magiques' ? isMagic : true;
+    if (applies) best = Math.max(best, +r.v || 0);
+  }
+  return best;
+}
+
+// État d'usage d'une arme naturelle de créature (`usage` du bestiaire) :
+//  · volonte : toujours disponible
+//  · combat v : v emplois par combat (compteur `beastCombatUses`, clé = combat courant)
+//  · recharge v : épuisée après emploi, re-tirée au d6 en début de round (≥ v)
+// `blocked` n'est vrai qu'en combat actif (hors combat, usage libre).
+function _beastUsageState(token, optId, usage) {
+  if (!usage || !usage.k || usage.k === 'volonte' || !optId) return { blocked: false, label: '' };
+  const combat = VS.session?.combat;
+  if (usage.k === 'combat') {
+    const max = Math.max(1, parseInt(usage.v, 10) || 1);
+    const combatKey = combat?.techniqueCombatKey || null;
+    const spent = (combat?.active && token?.beastCombatKey === combatKey)
+      ? (parseInt(token?.beastCombatUses?.[optId], 10) || 0) : 0;
+    const remaining = Math.max(0, max - spent);
+    return { blocked: !!combat?.active && remaining <= 0, remaining, max, label: `∅ Épuisé ce combat (0/${max})` };
+  }
+  if (usage.k === 'recharge') {
+    const spent = !!combat?.active && token?.beastRecharge?.[optId] === true;
+    return { blocked: spent, label: `↻ Recharge ${usage.v || 5}–6` };
+  }
+  return { blocked: false, label: '' };
+}
+
 function _vttCooldownPatch(token, opt) {
   if (!VS.session?.combat?.active || !opt?.cooldownTurns || !opt?.cooldownKey) return null;
   const round = Math.max(0, parseInt(VS.session?.combat?.round) || 0);
@@ -4967,6 +5052,122 @@ async function _vttRollMovementSave(target, opt, movement) {
     rollMode: conditionMode,
     passed: d20 === 20 || (d20 !== 1 && total >= saveDC),
   };
+}
+
+// Jet de sauvegarde synchrone pour un effet d'arme de créature à l'impact
+// (bonus avec JS, hors pipeline technique). Honore avantage/désavantage d'état et
+// le bonus de set d'armure ; pas de relance de chance (effet secondaire).
+// Réussite = nat 20, ou total ≥ DD hors nat 1.
+function _beastImpactSave(target, stat, dc) {
+  const saveStat = stat || 'constitution';
+  const saveDC = Math.max(1, Math.min(40, parseInt(dc, 10) || 12));
+  const mode = _conditionStatRollMode(target, saveStat, 'save') || 'normal';
+  const d1 = Math.floor(Math.random() * 20) + 1;
+  const d2 = (mode === 'advantage' || mode === 'disadvantage') ? Math.floor(Math.random() * 20) + 1 : null;
+  const d20 = mode === 'advantage' ? Math.max(d1, d2) : mode === 'disadvantage' ? Math.min(d1, d2) : d1;
+  const character = _characterForToken(target);
+  const setSaveBonus = character ? (getArmorSetData(character).modifiers.saveBonus?.[saveStat] || 0) : 0;
+  const total = d20 + _tokenStatMod(target, saveStat) + setSaveBonus;
+  return { passed: d20 === 20 || (d20 !== 1 && total >= saveDC), d20, total, saveStat, saveDC };
+}
+
+// Résistance légendaire (trait `jsrate/reussit`) : si la créature `token` RATE un jet
+// de sauvegarde et qu'il lui reste des usages ce combat, le jet devient une réussite
+// (un usage consommé). Déterministe (automatique) : les attaques sont résolues sur le
+// client de l'attaquant, souvent un joueur → pas de modale MJ fiable mi-résolution.
+// Décompté via le même cadre que riposte/zero (`beastTraitUses` + `beastTraitCombatKey`,
+// reset auto au combat). Combat requis (comme tout usage). Renvoie `{ flipped, patch, note }` :
+// `patch` = écriture token à fusionner/chaîner, `note` = ligne de log. `token` patché localement.
+export function _beastLegendaryResistSave(token) {
+  if (!token?.beastId) return { flipped: false };
+  const lr = beastLegendaryResist(VS.bestiary?.[token.beastId]?.traits);
+  if (!lr) return { flipped: false };
+  const combat = VS.session?.combat;
+  if (!combat?.active) return { flipped: false };   // hors combat : pas de décompte → on n'y touche pas
+  const key = combat.techniqueCombatKey || null;
+  const uses = { ...(token.beastTraitCombatKey === key ? (token.beastTraitUses || {}) : {}) };
+  if (lr.usages != null) {
+    const spent = parseInt(uses[lr.key], 10) || 0;
+    if (spent >= lr.usages) return { flipped: false };   // épuisé ce combat
+    uses[lr.key] = spent + 1;
+  }
+  token.beastTraitCombatKey = key; token.beastTraitUses = uses;   // patch local immédiat
+  const left = lr.usages != null ? ` · ${Math.max(0, lr.usages - (parseInt(uses[lr.key], 10) || 0))} restantes` : '';
+  return {
+    flipped: true,
+    patch: { beastTraitCombatKey: key, beastTraitUses: uses },
+    note: `🛡️ Résistance légendaire${lr.nom ? ` (${lr.nom})` : ''}${left}`,
+  };
+}
+
+// Effet en rayon d'une créature (aura ou explosion) sur les tokens HOSTILES (type
+// différent) vivants à portée. `effect` = {rayon, f, type, etat?, duree?, js?, nom}.
+// `damageSave` : si vrai, `js` est un JS sur les DÉGÂTS (ok 'moitie' = moitié, sinon
+// 0 en cas de réussite) — cas de l'explosion ; sinon `js` conditionne l'`etat` (aura).
+// Dégâts bruts (pas de résistance de type, comme un tick DoT). Renvoie des notifs.
+async function _vttBeastAoe(owner, effect, round = 0, { damageSave = false, label = 'aura', icon = '🔥' } = {}) {
+  const notifs = [];
+  const det = effect.f ? _rollDiceDetailed(String(effect.f)) : null;
+  const victims = Object.values(VS.tokens).map(e => e?.data).filter(d =>
+    d && d.id !== owner.id && d.pageId === owner.pageId && d.type !== owner.type
+    && (_live(d).displayHp ?? d.hp ?? 1) > 0 && _tokenCellGap(owner, d) <= effect.rayon);
+  for (const v of victims) {
+    if (det && det.total > 0) {
+      let dmg = det.total;
+      if (damageSave && effect.js?.stat) {
+        const sv = _beastImpactSave(v, effect.js.stat, effect.js.dd);
+        if (sv.passed) dmg = effect.js.ok === 'moitie' ? Math.floor(det.total / 2) : 0;
+      }
+      if (dmg > 0) {
+        const lV = _live(v);
+        const curHp = lV.displayHp ?? v.hp ?? 20;
+        const newHp = Math.max(0, curHp - dmg);
+        if (newHp !== curHp) {
+          await _setHp(v, newHp).catch(() => {});
+          notifs.push(`${icon} ${dmg} (${label} ${effect.nom || ''}) → ${lV.displayName ?? v.name}`);
+        }
+      }
+    }
+    // État optionnel (aura) — save « annule » conditionne l'application (pas en explosion).
+    if (!damageSave && effect.etat) {
+      const lib = CONDITION_BY_ID[effect.etat];
+      if (lib) {
+        const res = etatResistanceEntry(v, effect.etat, lib);
+        let apply = res?.k !== 'imm';
+        if (apply && effect.js?.stat) apply = !_beastImpactSave(v, effect.js.stat, effect.js.dd).passed;
+        const before = v.conditions || [];
+        if (apply && !before.some(c => c.id === effect.etat)) {
+          const dur = Math.max(1, effect.duree || 1);
+          const cond = {
+            id: effect.etat, appliedAt: Date.now(), appliedBy: owner.id, source: effect.nom || 'Aura',
+            saveDC: effect.js?.dd || lib.defaultDC || null, saveStat: effect.js?.stat || lib.defaultSaveStat || null,
+            expiresAtRound: round > 0 ? round + dur - 1 : null,
+            ...(round === 0 ? { pendingDuration: dur } : {}),
+          };
+          const prepared = await _vttConditionsBeforeStateApplication({ ...v, conditions: before }, lib);
+          const conditions = [...prepared.filter(c => c.id !== effect.etat), cond];
+          _vttPatchTokenOptimistically(v.id, { conditions });
+          await updateDoc(_tokRef(v.id), { conditions }).catch(() => _vttPatchTokenOptimistically(v.id, { conditions: before }));
+          notifs.push(`${lib.icon || '✨'} ${lib.label} (${label}) → ${_live(v).displayName ?? v.name}`);
+        }
+      }
+    }
+  }
+  return notifs;
+}
+
+// Auras de créature (traits debut/fin) : à chaque round, chaque créature applique son
+// effet en rayon (dégâts bruts + état éventuel). Appelé par `_vttNextRound`.
+export async function _vttApplyBeastAuras(round = 0) {
+  const notifs = [];
+  for (const id of Object.keys(VS.tokens)) {
+    const owner = VS.tokens[id]?.data;
+    if (!owner?.beastId) continue;
+    for (const au of beastTurnAuras(VS.bestiary?.[owner.beastId]?.traits)) {
+      notifs.push(...await _vttBeastAoe(owner, au, round, { damageSave: false, label: 'aura', icon: '🔥' }));
+    }
+  }
+  return notifs;
 }
 
 async function _vttPublishMovementSave(target, opt, result, conditionLabel) {
@@ -6424,12 +6625,19 @@ function _buildAttackOptions(t) {
       // missEffect:'half' des types magiques = ½ dégâts), icône et couleur.
       const dtypeId = w.damageTypeId || 'physique';
       const dtype   = (VS.damageTypes || []).find(t => t.id === dtypeId) || null;
+      // Arme naturelle utilitaire (ex. « Jet de toile ») : `degats` vide = la frappe
+      // TOUCHE et applique ses effets d'impact, mais n'inflige aucun dégât de base
+      // (pas de repli 1d4). `noDamage` force les totaux à 0 à la résolution.
+      const _noDmg  = !String(w.degats || '').trim();
       options.push({
         id:      `beast_arme_${idx}`,
         icon:    '🦷',
         label:   w.nom || `Arme ${idx+1}`,
-        rawDice: w.degats || '1d4',
-        dice:    w.degats || '1d4',
+        beastEffets: Array.isArray(w.effets) ? w.effets : [],  // effets à l'impact (bonus/drain/état/dot…)
+        beastUsage:  w.usage || null,
+        noDamage: _noDmg,
+        rawDice: _noDmg ? '0' : w.degats,
+        dice:    _noDmg ? '0' : w.degats,
         portee:  parseInt(w.portee) || 1,
         isMeleeAttack: (parseInt(w.portee) || 1) <= 1,
         actionDescription: w.info || '',   // effet complémentaire (ex : « Si touche, applique Poison »)
@@ -7202,12 +7410,24 @@ function _vttActionTraits(o) {
     .filter(Boolean))];
 }
 
-function _vttWeaponTraitsHtml(o) {
+function _vttWeaponTraitsHtml(o, srcToken) {
   const traits = _vttActionTraits(o);
-  if (!traits.length) return '';
+  // Indicateur d'usage (recharge/combat) — statique ; l'état « épuisé » passe par le
+  // pied de carte (block reason). `volonte` et absence d'usage = rien.
+  const u = o.beastUsage;
+  const usageTxt = u && u.k === 'recharge' ? `↻ Recharge ${u.v || 5}–6`
+    : u && u.k === 'combat' ? `${u.v || 1}×/combat` : '';
+  const usageChip = usageTxt ? _vttAoptPill('cooldown ready', _esc(usageTxt)) : '';
+  // Traits « Tant que… » actuellement actifs de la créature (ctx self : pv/round1).
+  // Donne au MJ un repère « Frénésie actif » d'un coup d'œil.
+  const _tm = srcToken?.beastId ? _beastSelfTraitMods(srcToken) : null;
+  const _activeNames = (_tm?.active || []).map(t => t.nom).filter(Boolean);
+  const traitChip = _activeNames.length ? _vttAoptPill('cooldown ready', `✦ ${_esc(_activeNames.join(', '))}`) : '';
+  if (!traits.length && !usageChip && !traitChip) return '';
   return `<span class="vtt-action-weapon-traits">
-    <span class="vtt-action-weapon-traits-label">🔖 Traits de l’arme</span>
-    <span class="vtt-action-weapon-traits-list">${traits.map(trait => `<span>${_esc(trait)}</span>`).join('')}</span>
+    ${traits.length ? `<span class="vtt-action-weapon-traits-label">🔖 Traits de l’arme</span>
+    <span class="vtt-action-weapon-traits-list">${traits.map(trait => `<span>${_esc(trait)}</span>`).join('')}</span>` : ''}
+    ${usageChip}${traitChip}
   </span>`;
 }
 // Chips de runes du sort (lecture seule), comme sur la carte de la fiche perso.
@@ -7470,7 +7690,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     // Runes du sort (chips lecture seule) — comme sur la carte de la fiche perso.
     const runeChipsHtml = _vttSpellRuneChips(o, srcChar);
 
-    const weaponTraitsHtml = cardKind === 'is-weapon' ? _vttWeaponTraitsHtml(o) : '';
+    const weaponTraitsHtml = cardKind === 'is-weapon' ? _vttWeaponTraitsHtml(o, src) : '';
 
     // ── Lançabilité : ressource insuffisante OU objet requis manquant ──────────
     // La carte est désactivée (non cliquable) et le pied indique ce qui manque,
@@ -7486,6 +7706,11 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
         const _need = Math.max(1, parseInt(o.consumable.qty) || 1);
         const _have = _spellConsumableCount(srcChar, o.consumable);
         if (_have < _need) _blockReason = `🧪 ${o.consumable.nom} manquant · ${_have}/${_need}`;
+      }
+      // Usage d'arme naturelle de créature épuisé / en recharge.
+      if (!_blockReason && o.beastUsage) {
+        const _bu = _beastUsageState(src, o.id, o.beastUsage);
+        if (_bu.blocked) _blockReason = _bu.label;
       }
     }
 
@@ -8563,7 +8788,9 @@ function _vttPickOpt(srcId, tgtId, idx) {
   const dmgAccent = opt.isHeal ? '#22c38e' : '#ef4444';
   const _dmgIcon = `<span id="atk-dmgtype-ic" style="font-size:.85rem;color:${opt.damageTypeColor||'#9ca3af'}">${opt.damageTypeIcon||''}</span>`;
   let degatsFormula;
-  if (opt.rawDice !== undefined) {
+  if (opt.noDamage) {
+    degatsFormula = _mkCell(`<span style="font-size:.82rem;color:#9ca3af">sans dégâts</span>`, 0, ['effets à l’impact seulement'], '#9ca3af');
+  } else if (opt.rawDice !== undefined) {
     const parts = []; let tot = 0;
     if (opt.formulaFixedBonus) { tot += opt.formulaFixedBonus; parts.push(`Formule ${sn(opt.formulaFixedBonus)}`); }
     if (opt.dmgStatMod)        { tot += opt.dmgStatMod;     parts.push(`${opt.dmgStatLabel} ${sn(opt.dmgStatMod)}`); }
@@ -10263,6 +10490,22 @@ async function _vttRollAttack() {
   closeModalDirect();
   _atkCtx = null;
 
+  // `charge` (trait créature, ctx atk, ask:true) : la créature prend de l'élan avant
+  // de frapper au CONTACT → on demande au MJ (qui résout les attaques de créature) si
+  // c'est une charge. `opt.charge` est ensuite lu par _beastAtkTraitMods (degats/impact
+  // de charge). Décision unique pour toute l'attaque, seulement au corps à corps.
+  if (src.beastId && opt.charge === undefined) {
+    const _chg = beastChargeTrait(VS.bestiary?.[src.beastId]?.traits);
+    if (_chg && (opt?.portee || 1) <= 1) {
+      opt.charge = await confirmModal(
+        `Élan d'au moins ${_chg.cases} case${_chg.cases > 1 ? 's' : ''} vers la cible avant de frapper ?`,
+        { title: _chg.nom || 'Charge', icon: '🐗', confirmLabel: 'Charge !', cancelLabel: 'Attaque normale', danger: false },
+      );
+    } else {
+      opt.charge = false;
+    }
+  }
+
   // Sort à ZONE : l'empreinte a été différée à _zoneValidate → on la dessine ET
   // on la diffuse à tous MAINTENANT, à l'ENVOI de la résolution (pas à l'ouverture
   // de la modale). opt est propre à ce cast → aucune empreinte parasite ailleurs.
@@ -10495,6 +10738,19 @@ async function _vttRollAttack() {
     if (hasCooldown) patch.techniqueCooldowns = cooldowns;
     if (hasCombatUses) Object.assign(patch, { techniqueCombatKey: combatKey, techniqueCombatUses: combatUses });
     if (hasSessionUses) Object.assign(patch, { techniqueSessionKey: sessionKey, techniqueSessionUses: sessionUses });
+    // ── Usage d'arme naturelle de créature (combat / recharge) ──
+    // combat : incrémente le compteur par combat ; recharge : marque l'arme épuisée
+    // (re-tirée au d6 en début de round, cf. vtt-combat-turns.js). Combat actif seul.
+    if (combat?.active && opt.beastUsage && opt.beastUsage.k && opt.beastUsage.k !== 'volonte' && opt.id) {
+      if (opt.beastUsage.k === 'combat') {
+        const sameKey = src.beastCombatKey === combatKey;
+        const uses = { ...(sameKey ? (src.beastCombatUses || {}) : {}) };
+        uses[opt.id] = (parseInt(uses[opt.id], 10) || 0) + 1;
+        Object.assign(patch, { beastCombatKey: combatKey, beastCombatUses: uses });
+      } else if (opt.beastUsage.k === 'recharge') {
+        patch.beastRecharge = { ...(src.beastRecharge || {}), [opt.id]: true };
+      }
+    }
     if (!Object.keys(patch).length) return;
     const stamped = _stampTurn(src, patch);
     const previous = Object.fromEntries(Object.keys(stamped).map(key => [key, src[key]]));
@@ -11303,8 +11559,11 @@ async function _vttRollAttack() {
     // plancher 17. Le crit garde le jet de base puis relance tous ses dés ;
     // le double-max n'est pas appliqué ici.
     // Technique d'arme (Élan total) : abaisse aussi le seuil de critique.
+    // Trait de créature « Critique élargi » : abaisse le seuil (ctx self : pv/round1).
+    const _atkCritMin = _beastSelfTraitMods(src)?.critMin;
     const critThreshold = Math.max(2, Math.min(20, (opt.mods?.chance?.rc ?? 20)
-      - _conditionCritRangeBonusOf(src) - _armorSetCritRangeBonusOf(src) - techniqueCritRangeBonus(selectedTechniques)));
+      - _conditionCritRangeBonusOf(src) - _armorSetCritRangeBonusOf(src) - techniqueCritRangeBonus(selectedTechniques),
+      _atkCritMin != null ? _atkCritMin : 20));
     let isCrit   = d20 >= critThreshold;
     let isFumble = d20 === 1;
 
@@ -11420,6 +11679,14 @@ async function _vttRollAttack() {
       }
       if (missEffect === 'half')  sharedDmgTotalHalf = Math.max(1, Math.floor(sharedDmgTotalHit / 2));
       else if (missEffect === 'full') sharedDmgTotalHalf = sharedDmgTotalHit;
+    }
+    // Arme naturelle utilitaire (`degats` vide) : aucun dégât de base (ni demi), même
+    // après le plancher à 1. La frappe touche et ses effets d'impact s'appliquent quand
+    // même (bloc riders séparé) ; seuls les dégâts de l'arme sont annulés.
+    if (opt.noDamage) {
+      sharedDmgRaw = 0; sharedDmgTotalHit = 0; sharedDmgTotalHalf = 0;
+      sharedCritNormalMax = 0; sharedCritRaw2 = 0; sharedCritFixed2 = 0;
+      sharedDmgRollsDetail = null; sharedCritRollsDetail = null;
     }
 
     // Chaque famille peut fournir une technique : une technique d'arme ET une
@@ -11626,6 +11893,10 @@ async function _vttRollAttack() {
     const _statsEnabled = opt.countInStats !== false && opt._simulatedAction !== true;
     const _atkActor = _statsActor(src);
     let _maxHit = 0;                      // plus gros coup de cette attaque (record, non réversible)
+    let _beastDrainHeal = 0;              // soin cumulé par les effets d'arme « drain » de la créature (appliqué après la boucle)
+    let _beastRiposteDmg = 0;             // dégâts de riposte (trait touchee) cumulés contre l'attaquant, appliqués après la boucle
+    const _beastFxNotes = [];            // notes d'effets d'arme (ex. déplacement esquivé), versées dans modNotes après la boucle
+    const _beastExplosions = [];         // créatures tombées à 0 avec trait `explose` → AoE jouée après la boucle
     for (const curTgtId of resolutionTargetIds) {
       const curTgtData = VS.tokens[curTgtId]?.data;
       if (!curTgtData) continue;
@@ -11755,21 +12026,94 @@ async function _vttRollAttack() {
           };
         }),
       ];
-      const resolveDamagePieces = profile => {
-        if (!profile || !rawDamagePieces.length) return dmgTotal;
-        damageBreakdown = rawDamagePieces.map(piece => {
-          const resolved = applyDamageTypeInteraction(piece.amount, piece.damageTypeId, profile);
-          return { ...piece, resolved: resolved.dmgTotal, interaction: resolved.interaction || null };
+      // `formeRel` (créature uniquement) : relation de forme (Défenses) appliquée
+      // APRÈS la relation de type, par pièce, sans toucher au chemin partagé perso.
+      // `beastRd` (liste {v,t} des traits « rd » actifs de la créature cible) : réduction
+      // plate par pièce, la plus forte applicable au type de la pièce (physique/magique).
+      // Passée seulement pour une cible créature ; le chemin perso reste inchangé.
+      const resolveDamagePieces = (profile, formeRel = '', extraPieces = [], beastRd = null) => {
+        const pieces = extraPieces.length ? [...rawDamagePieces, ...extraPieces] : rawDamagePieces;
+        if (!pieces.length) return dmgTotal;
+        const isBeast = !!formeRel || Array.isArray(beastRd);
+        damageBreakdown = pieces.map(piece => {
+          const base = applyDamageTypeInteraction(piece.amount, piece.damageTypeId, profile);
+          if (isBeast) {
+            const rd = Array.isArray(beastRd) ? _beastRdForType(beastRd, piece.damageTypeId) : 0;
+            const m = applyBeastMitigations(piece.amount, { typeInteraction: base.interaction, formeRel, rd });
+            return { ...piece, resolved: m.dmgTotal, interaction: m.interaction || null };
+          }
+          return { ...piece, resolved: base.dmgTotal, interaction: base.interaction || null };
         });
         const meaningful = damageBreakdown.find(piece => piece.interaction && piece.interaction !== 'Normal');
         interaction = meaningful?.interaction || null;
         return damageBreakdown.reduce((total, piece) => total + piece.resolved, 0);
       };
+      // ── Effets d'arme naturelle de créature à l'impact (bonus / drain) ──
+      // Déclenchés uniquement sur un coup réussi (pas en demi-dégâts). double/max
+      // lus des dés partagés ; marge = jet − CA (impossible en toucher auto).
+      // `bonus` = pièce de dégâts supplémentaire (routée par type/forme) ; `drain`
+      // = soin différé de l'attaquant, cumulé et appliqué après la boucle.
+      const _bonusPieces = [];
+      let _beastFired = [];
+      if (hit && src?.beastId && Array.isArray(opt.beastEffets) && opt.beastEffets.length) {
+        const _faces = sharedDmgRollsDetail?.rolls
+          ? sharedDmgRollsDetail.rolls.map(v => ({ s: sharedDmgRollsDetail.sides, v }))
+          : [];
+        _beastFired = ridersFired(opt.beastEffets, {
+          hit: true, crit: isCrit, faces: _faces,
+          total: hitTotal, ca: targetCA, auto: !!opt.autoHit,
+        });
+        for (const r of _beastFired) {
+          if (r.k !== 'bonus') continue;
+          const det = _rollDiceDetailed(String(r.f || '1d6'));
+          let amt = det.total;
+          if (r.js?.stat) {
+            const sv = _beastImpactSave(curTgtData, r.js.stat, r.js.dd);
+            amt = sv.passed ? (r.js.ok === 'moitie' ? Math.floor(det.total / 2) : 0) : det.total;
+          }
+          if (amt > 0) {
+            const tId = r.type || opt.damageTypeId || 'physique';
+            const dt  = getDamageTypeById(VS.damageTypes, tId);
+            _bonusPieces.push({
+              label: 'Effet d\'arme', icon: dt?.icon || '✨',
+              damageTypeId: tId, amount: amt, source: 'beast_bonus',
+            });
+          }
+        }
+      }
+      // ── Traits offensifs « Tant que… » de l'attaquant-créature (sur coup réussi) ──
+      // `degats` → pièce bonus (portée+type) routée par les résistances de la cible.
+      // `impact` → état appliqué à l'impact (converti en technique synthétique plus bas).
+      let _beastAtkMods = null;
+      if (hit && src?.beastId) {
+        _beastAtkMods = _beastAtkTraitMods(src, curTgtData, opt);
+        const _isMeleeAtk = (opt?.portee || 1) <= 1;
+        for (const dg of (_beastAtkMods?.degats || [])) {
+          if (!beastAttackScopeMatches(dg.portee, { isMelee: _isMeleeAtk })) continue;
+          const det = _rollDiceDetailed(String(dg.f));
+          if (det.total <= 0) continue;
+          const tId = dg.type || opt.damageTypeId || 'physique';
+          const dt  = getDamageTypeById(VS.damageTypes, tId);
+          _bonusPieces.push({
+            label: 'Trait', icon: dt?.icon || '✨',
+            damageTypeId: tId, amount: det.total, source: 'beast_trait_degats',
+          });
+        }
+      }
       if (hit || halfDmg) {
         if (curTgtData.type === 'enemy' && curTgtData.beastId) {
           const bEnt    = VS.bestiary[curTgtData.beastId];
+          // Relation de forme d'attaque de la créature (contact/distance/sort/zone/non magique).
+          const _formeRel = formeDamageRel(bEnt?.formesAttaque, {
+            isMelee: (opt?.portee || 1) <= 1,
+            isSpell: opt?.sortIdx !== undefined,
+            isMagicWeapon: !!opt?.isMagicWeapon,
+            isZone: (opt?.zoneW > 0 || opt?.zoneH > 0),
+          });
+          // Traits « Tant que… » actifs de la créature (rd plate + seuil tout-ou-rien).
+          const _traitMods = _beastSelfTraitMods(curTgtData);
           // Faiblesse d'Affliction : ×2 sur l'élément marqué (annule une résistance).
-          dmgTotal      = resolveDamagePieces(withElementWeaknesses(bEnt, _tokenWeaknessTypes(curTgtData)));
+          dmgTotal      = resolveDamagePieces(withElementWeaknesses(bEnt, _tokenWeaknessTypes(curTgtData)), _formeRel, _bonusPieces, _traitMods?.rd || null);
           // Réduction de dégâts (buff de Protection) : 1 dégât minimum.
           const _buffRed = _tokenDamageReduction(curTgtData);
           if (dmgTotal > 0 && _buffRed.value > 0) {
@@ -11778,6 +12122,12 @@ async function _vttRollAttack() {
             dmgReduction = beforeRed - dmgTotal;
             dmgReductionLabel = _buffRed.label;
           }
+          // Seuil d'encaissement (trait) : tout-ou-rien, appliqué EN DERNIER sur le total.
+          if (dmgTotal > 0 && (_traitMods?.seuil || 0) > 0 && dmgTotal <= _traitMods.seuil) {
+            dmgReduction += dmgTotal;
+            dmgReductionLabel = [dmgReductionLabel, `Seuil ${_traitMods.seuil}`].filter(Boolean).join(' + ');
+            dmgTotal = 0;
+          }
 
           const realMax = _numOr(bEnt?.pvMax, 20);
           const realCur = curTgtData.hp !== null ? _numOr(curTgtData.hp, realMax) : realMax;
@@ -11785,6 +12135,30 @@ async function _vttRollAttack() {
           // Plafonner par realMax pour éviter qu'une absorption (dmgTotal négatif)
           // ne soigne au-dessus du PV max de la créature.
           newHp = Math.max(0, Math.min(realMax, realCur - dmgTotal));
+          // Compteur d'usages par combat de la créature (partagé riposte / zero / …).
+          const _combatKey = VS.session?.combat?.techniqueCombatKey || null;
+          const _combatActive = !!VS.session?.combat?.active;
+          const _uses = { ...(curTgtData.beastTraitCombatKey === _combatKey ? (curTgtData.beastTraitUses || {}) : {}) };
+          let _usesTouched = false;
+          const _consumeUse = (u) => {           // true si l'usage est disponible (et le décompte)
+            if (!_combatActive || u.usages == null) return true;
+            const spent = parseInt(_uses[u.key], 10) || 0;
+            if (spent >= u.usages) return false;
+            _uses[u.key] = spent + 1; _usesTouched = true; return true;
+          };
+          // ── Déclencheur `zero` : survit (reste à 1 PV) / explose (AoE) ──
+          // survit prioritaire (si dispo) : elle ne meurt pas → pas d'explosion.
+          let _explodeAfter = null;
+          if (newHp <= 0 && realCur > 0) {
+            const _zero = beastZeroFx(bEnt?.traits);
+            let _survived = false;
+            if (_zero.survit && _consumeUse(_zero.survit)) {
+              newHp = 1; _survived = true;
+              _beastFxNotes.push(`✊ ${lCurTgt.displayName ?? curTgtData.name ?? 'Créature'} survit à 1 PV (${_zero.survit.nom || ''})`);
+            }
+            if (!_survived && _zero.explose && _consumeUse(_zero.explose)) _explodeAfter = _zero.explose;
+          }
+          if (_explodeAfter) _beastExplosions.push({ owner: curTgtData, explose: _explodeAfter });
           const playerEstimateMax = !STATE.isAdmin && lCurTgt.displayHpMax != null
             ? Math.max(0, Number(lCurTgt.displayHpMax) || 0)
             : null;
@@ -11801,7 +12175,45 @@ async function _vttRollAttack() {
           const downedConds = _downedConditionsFor(curTgtData, newHp);
           const condsBeforeDowned = curTgtData.conditions;
           if (downedConds) curTgtData.conditions = downedConds;
-          targetWrite = updateDoc(_tokRef(curTgtData.id), { hp:newHp, ...(downedConds ? { conditions: downedConds } : {}) })
+          // Suivi des types de dégâts subis depuis le dernier tour : sert à bloquer la
+          // régénération d'un trait `regen {sauf:[…]}`. Écrit seulement si la créature
+          // a un tel trait (sinon aucun coût quota ajouté).
+          let _dmgTypesPatch = null;
+          if (dmgTotal > 0 && beastTurnRegen(bEnt?.traits).some(rg => rg.sauf.length)) {
+            const _applied = (damageBreakdown || []).filter(p => p.resolved > 0).map(p => p.damageTypeId).filter(Boolean);
+            if (_applied.length) {
+              const _prev = Array.isArray(curTgtData.dmgTypesSinceTurn) ? curTgtData.dmgTypesSinceTurn : [];
+              const _merged = Array.from(new Set([..._prev, ..._applied]));
+              _dmgTypesPatch = { dmgTypesSinceTurn: _merged };
+              curTgtData.dmgTypesSinceTurn = _merged;
+            }
+          }
+          // Riposte (trait `touchee`) : sur un coup RÉUSSI, la créature blesse son
+          // attaquant. Portée 'contact' = attaquant au corps à corps seulement. Usages
+          // (par combat) décomptés sur le token (clé = combat courant), même écriture.
+          if (hit && src?.id) {
+            const _ripostes = beastRipostes(bEnt?.traits);
+            if (_ripostes.length) {
+              const _atkMelee = (opt?.portee || 1) <= 1;
+              for (const rp of _ripostes) {
+                if (rp.portee === 'contact' && !_atkMelee) continue;
+                if (!_consumeUse(rp)) continue;           // épuisé ce combat
+                const _det = _rollDiceDetailed(String(rp.f));
+                if (_det.total > 0) {
+                  _beastRiposteDmg += _det.total;
+                  _beastFxNotes.push(`⚔️ Riposte ${_det.total} (${rp.nom || bEnt?.nom || 'créature'})`);
+                }
+              }
+            }
+          }
+          // Patch d'usages unique (riposte + zero), même écriture que les PV.
+          let _usePatch = null;
+          if (_usesTouched) {
+            _usePatch = { beastTraitCombatKey: _combatKey, beastTraitUses: _uses };
+            curTgtData.beastTraitCombatKey = _combatKey;
+            curTgtData.beastTraitUses = _uses;
+          }
+          targetWrite = updateDoc(_tokRef(curTgtData.id), { hp:newHp, ...(downedConds ? { conditions: downedConds } : {}), ...(_dmgTypesPatch || {}), ...(_usePatch || {}) })
             .then(() => { if (downedConds) _notifyDowned(curTgtData, newHp); })
             .catch(error=>{
               curTgtData.hp=realCur;
@@ -11823,8 +12235,8 @@ async function _vttRollAttack() {
           {
             // Profil d'équipement + faiblesses d'Affliction posées sur le token.
             const prof = withElementWeaknesses(tgtChar ? getCharFullDamageProfile(tgtChar) : null, _tokenWeaknessTypes(curTgtData));
-            if (prof) {
-              dmgTotal = resolveDamagePieces(prof);
+            if (prof || _bonusPieces.length) {
+              dmgTotal = resolveDamagePieces(prof, '', _bonusPieces);
             }
           }
           // Set Lourd : réduction plate par coup (sur des dégâts positifs uniquement —
@@ -11852,6 +12264,13 @@ async function _vttRollAttack() {
       // théorique du jet au-delà de 0 PV (overkill). Le détail du jet reste
       // conservé séparément dans `dmgTotal` pour le journal de combat.
       const dmgApplied = appliedDamageAmount({ beforeHp: hpBeforeApplied, afterHp: newHp, rolledDamage: dmgTotal });
+
+      // Drain d'arme naturelle : % des dégâts réellement infligés, cumulé sur les cibles.
+      if (dmgApplied > 0 && _beastFired.length) {
+        for (const r of _beastFired) {
+          if (r.k === 'drain') _beastDrainHeal += Math.floor(dmgApplied * (r.pct || 50) / 100);
+        }
+      }
 
       // ── Statistiques de combat : accumule (écrit une fois après la boucle,
       //    stocké dans le log pour pouvoir l'annuler avec l'action) ──
@@ -11912,8 +12331,58 @@ async function _vttRollAttack() {
       // Effets tactiques structurés : état (avec JS éventuel) et déplacement.
       // Le résultat est déterminé immédiatement pour que le journal ne dépende
       // pas de la latence Firestore ; la mutation reste chaînée après les PV.
+      // ── Effets d'arme de créature à l'impact : état / poussée / attraction ──
+      // Convertis en « techniques » synthétiques pour réutiliser le MÊME pipeline
+      // (save, resistEtats avec avantage/désavantage, durée, déplacement, logs).
+      // `bonus`/`drain` ont déjà été traités plus haut. Le save « annule » d'un
+      // déplacement est pré-roulé ici (le pipeline applique le déplacement sans JS).
+      const _beastSynthRolls = [];
+      for (let i = 0; i < _beastFired.length; i++) {
+        const r = _beastFired[i];
+        if (r.k === 'etat' && r.etat) {
+          _beastSynthRolls.push({ technique: {
+            id: `beastfx_etat_${i}`, label: opt.label || 'Effet d\'arme',
+            icon: CONDITION_BY_ID[r.etat]?.icon || '',
+            conditionId: r.etat,
+            conditionSaveStat: r.js?.stat || '', conditionSaveDC: r.js?.dd || 0,
+            conditionDuration: r.duree || 1,
+            forcedMovement: 'none', forcedMovementDistance: 0,
+          } });
+        } else if (r.k === 'pousse' || r.k === 'attire') {
+          const mode = r.k === 'attire' ? 'pull' : 'push';
+          const cases = Math.max(0, parseInt(r.cases, 10) || 0);
+          if (!cases) continue;
+          let moved = true;
+          if (r.js?.stat) moved = !_beastImpactSave(curTgtData, r.js.stat, r.js.dd).passed;
+          if (moved) {
+            _beastSynthRolls.push({ technique: {
+              id: `beastfx_mv_${i}`, label: opt.label || 'Effet d\'arme',
+              icon: mode === 'pull' ? '🧲' : '💨',
+              conditionId: '', forcedMovement: mode, forcedMovementDistance: cases,
+            } });
+          } else {
+            _beastFxNotes.push(`${mode === 'pull' ? '🧲' : '💨'} ${lCurTgt.displayName ?? curTgtData.name ?? 'Cible'} résiste (${r.k === 'attire' ? 'attraction' : 'poussée'})`);
+          }
+        }
+      }
+      // Trait offensif `impact` : état appliqué par les coups, même pipeline que les
+      // riders d'arme `etat` (save/resistEtats/durée/log). Portée respectée.
+      if (_beastAtkMods?.impact?.length) {
+        const _isMeleeAtk = (opt?.portee || 1) <= 1;
+        _beastAtkMods.impact.forEach((im, i) => {
+          if (!im.etat || !beastAttackScopeMatches(im.portee, { isMelee: _isMeleeAtk })) return;
+          _beastSynthRolls.push({ technique: {
+            id: `beasttr_impact_${i}`, label: opt.label || 'Trait',
+            icon: CONDITION_BY_ID[im.etat]?.icon || '',
+            conditionId: im.etat,
+            conditionSaveStat: im.js?.stat || '', conditionSaveDC: im.js?.dd || 0,
+            conditionDuration: im.duree || 1,
+            forcedMovement: 'none', forcedMovementDistance: 0,
+          } });
+        });
+      }
       const techniqueEffects = [];
-      for (const roll of applicableTechniqueRolls) {
+      for (const roll of [...applicableTechniqueRolls, ..._beastSynthRolls]) {
         const technique = roll.technique;
         const lib = technique.conditionId ? CONDITION_BY_ID[technique.conditionId] : null;
         let applyCondition = false;
@@ -11921,12 +12390,8 @@ async function _vttRollAttack() {
           const char = curTgtData.characterId
             ? (VS.characters?.[curTgtData.characterId] || STATE.characters?.find?.(item => item.id === curTgtData.characterId))
             : null;
-          const normalize = value => String(value || '').trim().toLocaleLowerCase('fr');
-          const resistance = Array.isArray(char?.resistances) ? char.resistances.find(entry => {
-            if (entry?.cat !== 'etat') return false;
-            return entry.t === lib.id || normalize(entry.label) === normalize(lib.label)
-              || normalize(CONDITION_BY_ID[entry.t]?.label) === normalize(lib.label);
-          }) : null;
+          // Maîtrise d'état de la cible, perso ou créature (resistEtats), factorée.
+          const resistance = etatResistanceEntry(curTgtData, lib.id, lib);
           const saveStat = technique.conditionSaveStat || lib.defaultSaveStat || '';
           const saveDC = Math.max(0, parseInt(technique.conditionSaveDC, 10) || parseInt(lib.defaultDC, 10) || 0);
           const immune = resistance?.k === 'imm';
@@ -11946,6 +12411,15 @@ async function _vttRollAttack() {
             const total = d20 + mod;
             passed = d20 === 20 || (d20 !== 1 && total >= saveDC);
             saveResult = { saveStat, saveDC, d20, d20rolls: d2 == null ? null : [d1, d2], mod, total, rollMode };
+            // Résistance légendaire : la créature cible transforme un JS raté en réussite.
+            if (!passed) {
+              const _lr = _beastLegendaryResistSave(curTgtData);
+              if (_lr.flipped) {
+                passed = true; saveResult.legendary = true;
+                _beastFxNotes.push(_lr.note);
+                targetWrite = targetWrite.then(() => updateDoc(_tokRef(curTgtData.id), _lr.patch));
+              }
+            }
           }
           applyCondition = !passed;
           techniqueEffects.push({
@@ -12004,6 +12478,41 @@ async function _vttRollAttack() {
           });
         }
       }
+      // ── DoT d'arme naturelle (venin, saignement) : un seul par cible (Q2) ──
+      // Buff `type:'dot'` qui tick en début de round (vtt-combat-turns.js) et
+      // remplace tout DoT existant. Save « annule » éventuel pré-roulé. Durée
+      // bornée à round 1 min (comme _buffShared) pour éviter un tick perpétuel.
+      const _beastDot = _beastFired.find(r => r.k === 'dot' && r.f);
+      if (_beastDot) {
+        let applyDot = true;
+        if (_beastDot.js?.stat) applyDot = !_beastImpactSave(curTgtData, _beastDot.js.stat, _beastDot.js.dd).passed;
+        if (applyDot) {
+          const _dotRound = VS.session?.combat?.round ?? 0;
+          const _dotBase  = Math.max(1, _dotRound);
+          const _dotDur   = Math.max(1, parseInt(_beastDot.duree, 10) || 3);
+          const dotBuff = {
+            type: 'dot', icon: '🩸', formula: String(_beastDot.f),
+            sortLabel: opt.label || 'Venin',
+            startRound: _dotRound, totalDuration: _dotDur,
+            expiresAtRound: _dotBase + _dotDur - 1,
+            casterId: srcId || null, countInStats: opt?.countInStats !== false,
+            ...(_beastDot.type ? { element: _beastDot.type } : {}),
+          };
+          targetWrite = targetWrite.then(async () => {
+            const before = curTgtData.buffs || [];
+            const next = [...before.filter(b => b.type !== 'dot'), dotBuff];
+            _vttPatchTokenOptimistically(curTgtData.id, { buffs: next });
+            await updateDoc(_tokRef(curTgtData.id), { buffs: next }).catch(error => {
+              _vttPatchTokenOptimistically(curTgtData.id, { buffs: before });
+              throw error;
+            });
+          });
+          _beastFxNotes.push(`🩸 ${lCurTgt.displayName ?? curTgtData.name ?? 'Cible'} : DoT ${_beastDot.f}/tour`);
+        } else {
+          _beastFxNotes.push(`🩸 ${lCurTgt.displayName ?? curTgtData.name ?? 'Cible'} résiste (dégâts persistants)`);
+        }
+      }
+
       targetWritePromises.push(targetWrite);
 
       targetResults.push({
@@ -12052,6 +12561,15 @@ async function _vttRollAttack() {
     // ── Combos post-attaque (Lacération, Déplacement, Drain, Concentration) ──
     const _mods = opt.mods || null;
     const modNotes = []; // notes textuelles pour la notif/log
+    if (_beastFxNotes.length) modNotes.push(..._beastFxNotes);
+    // Explosions (trait `explose`) des créatures tombées à 0 : AoE autour d'elles.
+    if (_beastExplosions.length) {
+      const _expRound = VS.session?.combat?.round ?? 0;
+      for (const { owner, explose } of _beastExplosions) {
+        const _n = await _vttBeastAoe(owner, explose, _expRound, { damageSave: true, label: 'explosion', icon: '💥' });
+        if (_n && _n.length) modNotes.push(..._n);
+      }
+    }
     const concentrationLogs = [];
 
     // ── États post-attaque : invisibilité consommée + contrecoup de technique ──
@@ -12226,6 +12744,30 @@ async function _vttRollAttack() {
           const capLabel = baseCap < rawHeal ? ` · cap ${baseCap}` : '';
           modNotes.push(`🩸 Drain ${pctLabel}%${capLabel} → +${healAmt} PV (${srcLive.displayName ?? src.name})`);
         }
+      }
+    }
+
+    // ── Drain d'arme naturelle de créature : soin de l'attaquant (hors mods joueur) ──
+    if (_beastDrainHeal > 0) {
+      const srcLive = _live(src);
+      const srcHp = srcLive.displayHp ?? 20;
+      const srcHpMax = srcLive.displayHpMax ?? 20;
+      const newSrcHp = Math.min(srcHpMax, srcHp + _beastDrainHeal);
+      if (newSrcHp > srcHp) {
+        await _setHp(src, newSrcHp);
+        modNotes.push(`🩸 Drain → +${newSrcHp - srcHp} PV (${srcLive.displayName ?? src.name})`);
+      }
+    }
+
+    // ── Riposte (trait touchee d'une cible créature touchée) : blesse l'attaquant. ──
+    // Dégâts bruts (comme une aura). Lu après le drain pour un PV à jour.
+    if (_beastRiposteDmg > 0 && src) {
+      const srcLive = _live(src);
+      const srcHp = srcLive.displayHp ?? 20;
+      const newSrcHp = Math.max(0, srcHp - _beastRiposteDmg);
+      if (newSrcHp !== srcHp) {
+        await _setHp(src, newSrcHp);
+        modNotes.push(`⚔️ Riposte → −${srcHp - newSrcHp} PV (${srcLive.displayName ?? src.name})`);
       }
     }
 
@@ -13261,6 +13803,9 @@ function _initListeners() {
     _renderWeatherBtn();
     _applyWeather();
     _renderCombatTracker();
+    // Changement de round → re-render du chat : les boutons « Bouclier réactif »
+    // sont bornés au round courant, ceux du round précédent doivent disparaître.
+    if (previousRound !== (VS.session?.combat?.round ?? 0)) _rebuildChatLog();
     _renderMjRulerRemote(VS.session.mjRuler, { fromSession: true, confirmed: !snap.metadata.fromCache });
     _renderShortRest();
     _checkShortRestAutoApply();
@@ -15531,6 +16076,14 @@ function _conditionsAttackMods(srcToken, tgtToken, opt) {
     if (eff.attackBy === 'adv') { hasAdv = true; reasons.push(`+adv (${CONDITION_BY_ID[c.id].label} sur lanceur)`); }
     if (eff.attackBy === 'dis') { hasDis = true; reasons.push(`+dis (${CONDITION_BY_ID[c.id].label} sur lanceur)`); }
   }
+  // Attaquant créature : traits « Tant que… » offensifs (avantage/désavantage à ses
+  // attaques), selon la portée (contact/distance/toutes) et le contexte d'attaque.
+  const _atkTm = _beastAtkTraitMods(srcToken, tgtToken, opt);
+  if (_atkTm) {
+    const _bn = (srcToken?.beastId && VS.bestiary?.[srcToken.beastId]?.nom) || 'créature';
+    if (_atkTm.adv.some(a => beastAttackScopeMatches(a.portee, { isMelee }))) { hasAdv = true; reasons.push(`+adv (${_bn} : trait)`); }
+    if (_atkTm.dis.some(a => beastAttackScopeMatches(a.portee, { isMelee }))) { hasDis = true; reasons.push(`+dis (${_bn} : trait)`); }
+  }
   // Cible : ses états affectent les attaques entrantes
   for (const c of (tgtToken?.conditions || [])) {
     if (!isActive(c)) continue;
@@ -15542,6 +16095,22 @@ function _conditionsAttackMods(srcToken, tgtToken, opt) {
     if (isMelee && eff.attackAgainstMelee === 'dis')  { hasDis = true; reasons.push(`+dis (CaC vs ${CONDITION_BY_ID[c.id].label})`); }
     if (!isMelee && eff.attackAgainstRanged === 'adv'){ hasAdv = true; reasons.push(`+adv (dist. vs ${CONDITION_BY_ID[c.id].label})`); }
     if (!isMelee && eff.attackAgainstRanged === 'dis'){ hasDis = true; reasons.push(`+dis (dist. vs ${CONDITION_BY_ID[c.id].label})`); }
+  }
+  // Cible créature : formes d'attaque (Défenses) — l'attaque entrante a un
+  // avantage/désavantage selon sa nature (contact/distance/sort/non magique).
+  const _beast = tgtToken?.beastId ? VS.bestiary?.[tgtToken.beastId] : null;
+  if (_beast?.formesAttaque) {
+    const fm = formeAttackMods(_beast.formesAttaque, {
+      isMelee,
+      isSpell: opt?.sortIdx !== undefined,
+      isMagicWeapon: !!opt?.isMagicWeapon,
+    });
+    const _flbl = { contact: 'au contact', distance: 'à distance', sorts: 'sort', nonMagique: 'arme non magique' };
+    const _bn = _beast.nom || 'créature';
+    for (const { key, rel } of fm.formes) {
+      if (rel === 'adv') { hasAdv = true; reasons.push(`+adv (${_bn} : ${_flbl[key] || key})`); }
+      else if (rel === 'dis') { hasDis = true; reasons.push(`+dis (${_bn} : ${_flbl[key] || key})`); }
+    }
   }
   return { hasAdv, hasDis, reasons };
 }
@@ -15615,6 +16184,14 @@ export function _findUsableReactiveShield(dtok, rank) {
 async function _vttShieldCancelAttack(logId) {
   const m = (_chatMsgs || []).find(x => x.id === logId);
   if (!m || m.shieldCancelled) return;
+  // Réaction bornée au ROUND COURANT : une réaction interrompt un coup du round en
+  // cours, pas un coup d'un round passé (sinon soin rétroactif). Garde-fou autoritaire
+  // au cas où un bouton serait resté affiché après un changement de round. Hors combat
+  // (round 0) ou log sans round : pas de borne (comportement « dernier coup »).
+  const _round = VS.session?.combat?.round ?? 0;
+  if (_round > 0 && Number.isFinite(m.round) && m.round !== _round) {
+    showNotif('Trop tard : ce coup est d\'un round précédent', 'info'); return;
+  }
   const dtok = VS.tokens[m.defenderTokenId]?.data;
   if (!dtok) { showNotif('Cible introuvable sur la carte', 'error'); return; }
   if (!STATE.isAdmin && !_canControlToken(dtok)) { showNotif('Ce n\'est pas ta cible', 'info'); return; }
@@ -15646,6 +16223,15 @@ async function _vttShieldCancelAttack(logId) {
       shieldCancelled: true, shieldCancelledBy: STATE.user?.uid || null,
       shieldSpell: pick.spell.nom || 'Bouclier réactif',
     });
+    // Économie d'action : réaction du porteur consommée → pastille ⚡ (tracker +
+    // inspector), comme _markActionUsed. Informatif, non bloquant : le MJ voit
+    // qu'une réaction a servi ce round sans que rien ne soit interdit.
+    if (VS.session?.combat?.active && !dtok.reactionThisTurn) {
+      const rp = _stampTurn(dtok, { reactionThisTurn: true });
+      Object.assign(dtok, rp);
+      if (VS.selected === dtok.id) _renderInspectorSoon();
+      updateDoc(_tokRef(dtok.id), rp).catch(() => {});
+    }
     showNotif(`🛡 ${pick.spell.nom || 'Bouclier réactif'} — coup annulé · +${restore} PV (−${pick.cost} ${costLbl})`, 'success');
   } catch (e) {
     console.error('[vtt] shield cancel', e);

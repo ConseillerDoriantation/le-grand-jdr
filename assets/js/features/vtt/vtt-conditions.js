@@ -15,6 +15,7 @@ import { _esc } from '../../shared/html.js';
 import { getMod, statShort } from '../../shared/char-stats.js';
 import { openModal, pushModal, closeModalDirect } from '../../shared/modal.js';
 import { CONDITION_DEFAULT_LIBRARY } from '../../shared/conditions.js';
+import { etatMatches } from '../../shared/creature-rules.js';
 import { _tokRef } from './vtt-refs.js';
 import { _live } from './vtt-effective.js';
 import { _renderInspectorSoon } from './vtt-inspector.js';
@@ -210,9 +211,9 @@ export async function _vttConditionApply(tokenId, condId, element = '') {
   }
   const aggroName = aggroTokenId ? _tokName(aggroTokenId) : '';
   const label = _condLabel(lib, element, aggroName);
-  // Immunité (fiche → onglet Capacités) : la cible ne subit pas l'état du tout.
-  const _chApply = _resChar(t);
-  if (Array.isArray(_chApply?.resistances) && _chApply.resistances.some(r => r.k === 'imm' && _etatResMatch(r, condId, lib))) {
+  // Immunité (perso : fiche → Capacités ; créature : Défenses → États) : la cible
+  // ne subit pas l'état du tout.
+  if (etatResistanceEntry(t, condId, lib)?.k === 'imm') {
     showNotif(`🛡 Cible immunisée à ${lib.icon} ${lib.label} — état non appliqué`, 'info');
     closeModalDirect();
     return;
@@ -285,14 +286,12 @@ export async function _vttConditionRemove(tokenId, idx) {
 }
 
 // Une résistance d'état de la fiche correspond-elle à cet état posé ?
-// Match par id OU par libellé (robuste aux librairies d'états différentes).
-function _cNorm(s) { return String(s || '').trim().toLowerCase(); }
+// Match par id OU par libellé (robuste aux librairies d'états différentes). Cœur
+// d'appariement partagé dans `creature-rules.js` (etatMatches) + l'alias par id
+// de la librairie d'états (CONDITION_BY_ID[r.t]).
 function _etatResMatch(r, condId, lib) {
   if (!r || r.cat !== 'etat') return false;
-  if (r.t === condId) return true;
-  const lbl = _cNorm(lib?.label);
-  if (!lbl) return false;
-  return _cNorm(r.label) === lbl || _cNorm(CONDITION_BY_ID[r.t]?.label) === lbl;
+  return etatMatches(r, condId, [lib?.label, CONDITION_BY_ID[r.t]?.label]);
 }
 
 // Doc perso frais pour lire les résistances (VS.characters → repli STATE.characters).
@@ -300,6 +299,25 @@ function _resChar(t) {
   if (!t?.characterId) return null;
   return VS.characters?.[t.characterId]
     || (Array.isArray(STATE.characters) ? STATE.characters.find(x => x.id === t.characterId) : null);
+}
+
+// Entrée de résistance d'ÉTAT applicable à un token, toutes natures confondues :
+// personnage (`resistances` cat 'etat') PUIS créature (`VS.bestiary[beastId].resistEtats`,
+// forme {t, k, label} sans `cat`). Renvoie l'entrée {k:'imm'|'res'|'vul', …} ou null.
+// Factorise les 3 sites de résistance d'état (ici, vtt-spell-effects, vtt.js).
+export function etatResistanceEntry(token, condId, lib) {
+  const alias = r => [lib?.label, CONDITION_BY_ID[r.t]?.label];
+  const ch = _resChar(token);
+  if (Array.isArray(ch?.resistances)) {
+    const e = ch.resistances.find(r => r.cat === 'etat' && etatMatches(r, condId, alias(r)));
+    if (e) return e;
+  }
+  const beast = token?.beastId ? VS.bestiary?.[token.beastId] : null;
+  if (Array.isArray(beast?.resistEtats)) {
+    const e = beast.resistEtats.find(r => etatMatches(r, condId, alias(r)));
+    if (e) return e;
+  }
+  return null;
 }
 
 // Combine deux modes de lancer (avantage/désavantage) — opposés = annulés.
@@ -326,10 +344,9 @@ export async function _vttConditionSave(tokenId, idx, button = null) {
   const statSrc = ch || np || { stats: {} };
   const modVal = ch || np ? mod(statSrc) : 0;
   const conditionMode = _conditionStatRollMode(t, statKey, 'save');
-  // Maîtrise d'état de la fiche (onglet Capacités, c.resistances cat 'etat') :
+  // Maîtrise d'état (perso : fiche → Capacités ; créature : Défenses → États) :
   // immunité = réussite garantie (aucun jet) · résistance = avantage · vulnérabilité = désavantage.
-  const _resCh = _resChar(t);
-  const _etatRes = Array.isArray(_resCh?.resistances) ? _resCh.resistances.find(r => _etatResMatch(r, cond.id, lib)) : null;
+  const _etatRes = etatResistanceEntry(t, cond.id, lib);
   if (_etatRes?.k === 'imm') {
     const statLbl0 = statShort(statKey) || statKey;
     showNotif(`🛡 Immunisé contre « ${lib?.label || cond.id} » — réussite automatique, état retiré`, 'success');

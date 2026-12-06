@@ -135,8 +135,8 @@ test('2e passe : présence, notes, accusés de lecture et KO ennemi sans écritu
   assert.match(vtt, /void _msFlushNoteDrafts\(\);/);
   // Chat : accusé de lecture seulement s'il y a un message plus récent.
   assert.match(chat, /if \(_latestAt\(convoId\) <= \(Number\(_readsSaved\[convoId\]\) \|\| 0\)\) return;/);
-  // Ennemi à 0 PV : PV + « Inconscient » dans le même updateDoc.
-  assert.match(vtt, /\{ hp:newHp, \.\.\.\(downedConds \? \{ conditions: downedConds \} : \{\}\) \}/);
+  // Ennemi à 0 PV : PV + « Inconscient » (+ suivi `sauf` + usages riposte/zero) dans le même updateDoc.
+  assert.match(vtt, /\{ hp:newHp, \.\.\.\(downedConds \? \{ conditions: downedConds \} : \{\}\), \.\.\.\(_dmgTypesPatch \|\| \{\}\), \.\.\.\(_usePatch \|\| \{\}\) \}/);
   assert.match(vtt, /\.\.\.\(downed \? \{ conditions: downed \} : \{\}\) \}\);/);
 });
 
