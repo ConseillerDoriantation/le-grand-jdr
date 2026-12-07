@@ -102,11 +102,9 @@ import { weaponHands } from '../shared/weapon-family.js';
 import { editEquipSlot } from './characters/equipment.js';
 
 import {
-  
   toggleNote, addNote, editNoteTitle, saveNote, deleteNote,
   refreshOrDisplay,
   addCompteRow, deleteCompteRow, saveCompteField,
-  
   addMaitrise, editMaitrise, saveMaitrise, deleteMaitrise,
   previewXpBar, saveXpDirect, addXpDelta,
   allocStatPoint, addXpFromInput, levelUpChar, adjVitalBase, toggleCompteHist,

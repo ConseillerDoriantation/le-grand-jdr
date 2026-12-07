@@ -1,0 +1,64 @@
+import { resolveEquippedInventoryIndices, syncEquipmentAfterInventoryMutation } from './equipment-utils.js';
+import { inventoryHistoryPayload, makeInventoryHistoryEntry } from './inventory-history.js';
+
+const quantity = item => item.qte == null || item.qte === '' ? 1 : Number(item.qte);
+const signature = item => JSON.stringify(item, (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
+
+// Ne groupe que des copies exactes, pour ne pas troquer un exemplaire amélioré
+// contre son homonyme. Les anciennes piles multi-unités restent individuelles.
+export function bastionDepositGroups(character) {
+  const worn = new Set(resolveEquippedInventoryIndices(character).values());
+  const groups = new Map();
+  (character.inventaire || []).forEach((item, index) => {
+    if (!item || worn.has(index)) return;
+    const qty = quantity(item);
+    if (!item.nom || !Number.isSafeInteger(qty) || qty < 1) return;
+    const key = `${qty > 1 ? index : ''}|${signature(item)}`;
+    const group = groups.get(key) || { key, item, totalQte: 0, indices: [] };
+    group.totalQte += qty;
+    group.indices.push(index);
+    groups.set(key, group);
+  });
+  return [...groups.values()];
+}
+
+export class BastionChestError extends Error {}
+
+export function planBastionDeposit({ bastion, character, key, amount, available, actorUid, id, now = Date.now() }) {
+  const group = bastionDepositGroups(character).find(entry => entry.key === key);
+  if (!group || !Number.isSafeInteger(amount) || amount < 1 || amount > group.totalQte) {
+    throw new BastionChestError('Quantité indisponible. Vérifie que l’objet est toujours rangé dans ton inventaire.');
+  }
+  if (amount > available) throw new BastionChestError('Pas assez de place dans le coffre. Réduis la quantité.');
+
+  const item = group.item;
+  const unitQty = quantity(item);
+  const sourceIndex = group.indices[0];
+  const removed = unitQty === 1 ? group.indices.slice(0, amount) : (unitQty === amount ? [sourceIndex] : []);
+  const dropIndices = new Set(removed);
+  const inventaire = character.inventaire.flatMap((entry, index) => dropIndices.has(index) ? [] : [
+    index === sourceIndex && unitQty > 1 ? { ...entry, qte: unitQty - amount } : entry,
+  ]);
+  const equipment = removed.length ? syncEquipmentAfterInventoryMutation(character, removed) : null;
+  const deposit = { id, uid: actorUid, charId: character.id, sourceIndex, amount };
+  const week = bastion.semaine ?? 1;
+  const entry = {
+    id, nom: item.nom, emoji: String(item.icone || '📦').slice(0, 32), quantite: amount,
+    source: `🎒 ${character.nom || '?'}`.slice(0, 100), weekAdded: week,
+    originalItem: { ...item, qte: 1 },
+  };
+  const historique = [{ week, type: 'depot_item', msg: `📥 ${character.nom || 'Un héros'} dépose ${amount}× ${item.nom}`.slice(0, 280), ts: now, transferId: id },
+    ...(bastion.historique || []).slice(0, 29)];
+  return {
+    bastionPatch: { coffre: [...(bastion.coffre || []), entry], historique, lastItemDeposit: deposit },
+    character: {
+      inventaire,
+      ...(equipment?.changed ? { equipement: equipment.equipement, statsBonus: equipment.statsBonus } : {}),
+      ...inventoryHistoryPayload(character, makeInventoryHistoryEntry('send', item, amount, {
+        id, at: now, actorUid, source: 'Bastion', targetName: bastion.nom,
+      })),
+    },
+    message: `${amount} × ${item.nom} déposé au coffre.`,
+  };
+}

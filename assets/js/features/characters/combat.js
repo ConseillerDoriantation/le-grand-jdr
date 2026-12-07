@@ -8,7 +8,6 @@ import { loadDamageTypes, getMagicTypes } from '../../shared/damage-types.js';
 import { criticalEffectFormulaLabel } from '../../shared/character-rules.js';
 import {
   loadCombatStyles, detectCombatStyle,
-  
   _getTraits, getArmorTypeMeta, getArmorSetChipText, getArmorSetData,
   getWeaponToucherParts, getWeaponDegatsParts, getMainWeapon,
 } from './data.js';
