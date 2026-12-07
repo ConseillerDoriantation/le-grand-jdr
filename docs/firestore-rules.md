@@ -779,6 +779,12 @@ service cloud.firestore {
           && isPremiumAdventure(adventureId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dispo']);
       }
+      // Index groupé du catalogue (data/shop-index.js) : publié par le client MJ,
+      // lu par les joueurs à la place de toute la collection shop (~490 lectures).
+      match /shopIndex/{id} {
+        allow read:  if premiumFeatureAllowed(adventureId);
+        allow write: if premiumFeatureWriteAllowed(adventureId);
+      }
       // Contenus longs (livres, lettres…) séparés du catalogue : ils ne sont lus
       // qu'à l'ouverture depuis l'inventaire et n'alourdissent plus la boutique.
       match /shopContent/{id} {

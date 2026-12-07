@@ -37,6 +37,8 @@ import {
   Timestamp,
   serverTimestamp,
 } from '../config/firebase.js';
+import { STATE } from '../core/state.js';
+import { subscribeShopIndex, scheduleShopIndexPublish } from './shop-index.js';
 
 // ── Scope aventure ─────────────────────────────
 let _adventureId = null;
@@ -295,7 +297,10 @@ function _primeCol(col) {
         try { o.cb(data); } catch (e) { console.error('[firestore] observer error', e); }
       });
     };
-    entry.unsub = onSnapshot(
+    // Boutique : le MJ écoute la collection et publie l'index groupé ; les joueurs
+    // lisent l'index (1 + 1 à 3 docs au lieu de ~490), repli collection sinon.
+    const shopBase = col === 'shop' ? path.slice(0, -'/shop'.length) : null;
+    const listenCollection = () => onSnapshot(
       collection(db, path),
       snap => {
         entry.data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -309,6 +314,7 @@ function _primeCol(col) {
         entry.firstReceived = true;
         _notify(entry.data);          // updates live à chaque snapshot fiable
         _resolveOnce(entry.data);
+        if (shopBase && STATE.isAdmin) scheduleShopIndexPublish(shopBase, entry.data);
       },
       err => {
         entry.failed = true;
@@ -322,6 +328,14 @@ function _primeCol(col) {
         _resolveOnce([]);
       }
     );
+    entry.unsub = shopBase && !STATE.isAdmin
+      ? subscribeShopIndex(shopBase, items => {
+        entry.data = items;
+        entry.firstReceived = true;
+        _notify(entry.data);
+        _resolveOnce(entry.data);
+      }, listenCollection)
+      : listenCollection();
     // Filet ANTI-BLOCAGE : une collection VIDE en ligne (aventure neuve) peut ne
     // jamais recevoir de snapshot "fiable" → sans ça la page reste en chargement
     // infini. On débloque après un délai avec ce qu'on a (souvent []) ; l'observer
@@ -672,7 +686,7 @@ export const CAMPAIGN_EXPORT_COLLECTIONS = [
   'story', 'story_meta', 'story_histories', 'quests',
   'places', 'place_types', 'organizations', 'map_lieux',
   'world', 'informations', 'tutorial', 'settings',
-  'shop', 'shopCategories', 'shopContent',
+  'shop', 'shopCategories', 'shopContent', 'shopIndex',
   'bestiary', 'bestiary_meta',
   'collection', 'collectionSettings', 'collection_secret',
   'achievements', 'achievements_meta', 'achievements_secret',

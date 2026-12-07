@@ -846,7 +846,7 @@ export async function deleteAdventure(adventureId) {
   }
 
   const SUBCOLLECTIONS = [
-    'shop', 'shopCategories', 'shopContent', 'story', 'story_meta',
+    'shop', 'shopCategories', 'shopContent', 'shopIndex', 'story', 'story_meta',
     'places', 'organizations', 'place_types', 'map_lieux',
     'npcs', 'npc_affinites', 'settings',
     'achievements', 'achievements_meta',
