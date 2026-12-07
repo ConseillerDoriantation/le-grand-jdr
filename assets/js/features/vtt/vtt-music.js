@@ -7,7 +7,7 @@
 // _killAudio (teardown), handlers _vtt* (registre VTT_ACTIONS).
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { db, doc, collection, addDoc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, Timestamp, writeBatch } from '../../config/firebase.js';
+import { db, doc, collection, addDoc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, Timestamp, writeBatch, deleteField } from '../../config/firebase.js';
 import Sortable from '../../vendor/sortable.esm.js';
 import { STATE } from '../../core/state.js';
 import { VS, aid } from './vtt-state.js';
@@ -59,6 +59,37 @@ const _sonRef        = id  => doc(db, `adventures/${aid()}/vttSons/${id}`);
 const _playlistsCol  = ()  => collection(db, `adventures/${aid()}/vttPlaylists`);
 const _playlistRef   = id  => doc(db, `adventures/${aid()}/vttPlaylists/${id}`);
 const _musicStateRef = ()  => doc(db, `adventures/${aid()}/vtt/music`);
+
+// ── Index de la bibliothèque de sons (vtt/soundsIndex) ───────────────
+// 1 doc { complete, sounds: { id: { name, url, createdAt, hideTitle?, addedBy? } } } :
+// le panneau Musique lit 1 document au lieu de toute la collection vttSons
+// (≈ 640 lectures facturées). Toute écriture de son passe par _writeSound, qui met
+// le son ET l'index à jour dans le même batch. Index absent ou incomplet (pas de
+// complete:true) → repli sur la collection, et le client MJ reconstruit l'index.
+const _soundsIndexRef = ()  => doc(db, `adventures/${aid()}/vtt/soundsIndex`);
+const _SOUND_INDEX_FIELDS = ['name', 'url', 'createdAt', 'hideTitle', 'addedBy'];
+const _soundIndexEntry = data => Object.fromEntries(
+  _SOUND_INDEX_FIELDS.filter(k => data?.[k] !== undefined).map(k => [k, data[k]]));
+
+// kind : 'add' (id ignoré, nouvel id auto) | 'update' | 'delete'.
+function _writeSound(kind, id, data = {}) {
+  const ref = kind === 'add' ? doc(_sonsCol()) : _sonRef(id);
+  const batch = writeBatch(db);
+  if (kind === 'add') batch.set(ref, data);
+  else if (kind === 'update') batch.update(ref, data);
+  else batch.delete(ref);
+  batch.set(_soundsIndexRef(), {
+    sounds: { [ref.id]: kind === 'delete' ? deleteField() : _soundIndexEntry(data) },
+  }, { merge: true });
+  return batch.commit();
+}
+
+// Reconstruit l'index complet depuis la liste lue dans la collection (MJ, 1 écriture).
+function _rebuildSoundsIndex(list) {
+  const sounds = Object.fromEntries(list.map(snd => [snd.id, _soundIndexEntry(snd)]));
+  return setDoc(_soundsIndexRef(), { complete: true, sounds })
+    .catch(e => console.warn('[vtt music] index des sons non reconstruit:', e?.code || e));
+}
 
 // ── Sprite SVG du panneau (injecté une fois) + helper d'icône ────────
 const _MUSIC_SPRITE = `<svg id="vtt-ms-sprite" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
@@ -126,12 +157,31 @@ function _startMusicCatalogListeners() {
       resolve();
     };
 
-    VS.unsubs.push(onSnapshot(_sonsCol(), snap => {
-      _sounds = _sortSoundsByCreatedAt(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    const applySounds = list => {
+      _sounds = _sortSoundsByCreatedAt(list);
       soundsReady = true;
       if (document.getElementById('vtt-music-panel')?.dataset.open === '1') _renderMusicPanel();
       done();
-    }, err => { console.warn('[vtt music] lecture vttSons refusée/échouée:', err?.code || err); soundsReady = true; done(); }));
+    };
+    // Repli (index absent/incomplet) : collection complète, comme avant ; le MJ
+    // en profite pour écrire l'index → 1 lecture aux prochains chargements.
+    let fromCollection = false;
+    const useCollection = () => {
+      if (fromCollection) return;
+      fromCollection = true;
+      let indexed = false;
+      VS.unsubs.push(onSnapshot(_sonsCol(), snap => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        applySounds(list);
+        if (STATE.isAdmin && !indexed && !snap.metadata.fromCache) { indexed = true; void _rebuildSoundsIndex(list); }
+      }, err => { console.warn('[vtt music] lecture vttSons refusée/échouée:', err?.code || err); soundsReady = true; done(); }));
+    };
+    VS.unsubs.push(onSnapshot(_soundsIndexRef(), snap => {
+      if (fromCollection) return;               // la collection fait foi pour cette session
+      const d = snap.data();
+      if (d?.complete !== true) { useCollection(); return; }
+      applySounds(Object.entries(d.sounds || {}).map(([id, snd]) => ({ id, ...snd })));
+    }, err => { console.warn('[vtt music] index des sons illisible:', err?.code || err); useCollection(); }));
 
     VS.unsubs.push(onSnapshot(_playlistsCol(), snap => {
       _playlists = snap.docs
@@ -1013,7 +1063,7 @@ function _vttMusicToggleSoundTitle(soundId) {
   else if (document.getElementById('vtt-music-panel')?.dataset.open === '1') _renderMusicPanel();
   showNotif(hideTitle ? 'Titre masqué aux joueurs' : 'Titre affiché aux joueurs', 'success');
 
-  updateDoc(_sonRef(soundId), { hideTitle }).catch(error => {
+  _writeSound('update', soundId, { hideTitle }).catch(error => {
     // Échec rare : remettre l'état visible en cohérence avec Firestore.
     if (sound.hideTitle === hideTitle) sound.hideTitle = previous;
     if (_musicState.currentSoundId === soundId && _musicState.currentTitleHidden === hideTitle) {
@@ -1481,7 +1531,7 @@ async function _vttImportGithubRelease() {
 
     for (const a of newAssets) {
       const name = a.name.replace(/\.[^.]+$/, '').replace(/[._-]+/g, ' ').trim();
-      await addDoc(_sonsCol(), { name, url: a.browser_download_url, createdAt: serverTimestamp(), addedBy: STATE.user?.uid||null });
+      await _writeSound('add', null, { name, url: a.browser_download_url, createdAt: serverTimestamp(), addedBy: STATE.user?.uid||null });
     }
     showNotif(`✅ ${newAssets.length} son(s) importé(s)`, 'success');
   } catch(e) {
@@ -1496,7 +1546,7 @@ async function _vttAddSonUrl() {
   if (!url) return;
   const name = (await promptModal('Nom du son :', { title: 'Ajouter un son', default: url.split('/').pop()?.replace(/\.[^.]+$/,'') || 'Son' }))?.trim();
   if (!name) return;
-  await addDoc(_sonsCol(), { name, url, createdAt:serverTimestamp(), addedBy:STATE.user?.uid||null });
+  await _writeSound('add', null, { name, url, createdAt:serverTimestamp(), addedBy:STATE.user?.uid||null });
   showNotif(`✅ "${name}" ajouté`, 'success');
 }
 
@@ -1504,8 +1554,8 @@ async function _vttRenameSound(soundId) {
   const s = _sounds.find(x=>x.id===soundId); if (!s) return;
   const name = (await promptModal('Nom du son :', { title: 'Renommer le son', default: s.name || '', required: true }))?.trim();
   if (!name || name === s.name) return;
-  // Le snapshot vttSons déclenche le re-rendu ; pas de MAJ optimiste nécessaire.
-  await updateDoc(_sonRef(soundId), { name })
+  // Le snapshot (index ou vttSons) déclenche le re-rendu ; pas de MAJ optimiste nécessaire.
+  await _writeSound('update', soundId, { name })
     .catch(err => { console.error('[vtt music] renommage du son:', err); showNotif('Impossible de renommer le son', 'error'); });
 }
 
@@ -1516,7 +1566,7 @@ async function _vttDeleteSound(soundId) {
   if (_musicState.ambienceSoundId===soundId) await _setMusicState({ ambienceSoundId:null });
   for (const pl of _playlists.filter(p=>(p.soundIds||[]).includes(soundId)))
     await updateDoc(_playlistRef(pl.id), { soundIds:(pl.soundIds||[]).filter(id=>id!==soundId) }).catch(()=>{});
-  await deleteDoc(_sonRef(soundId)).catch(()=>{});
+  await _writeSound('delete', soundId).catch(()=>{});
 }
 
 // Teste si une URL audio est encore joignable via un élément Audio (marche en
@@ -1569,7 +1619,7 @@ async function _vttCleanMissingSounds() {
     if (_musicState.ambienceSoundId === s.id) await _setMusicState({ ambienceSoundId:null });
     for (const pl of _playlists.filter(p => (p.soundIds||[]).includes(s.id)))
       await updateDoc(_playlistRef(pl.id), { soundIds:(pl.soundIds||[]).filter(id=>id!==s.id) }).catch(()=>{});
-    if (await deleteDoc(_sonRef(s.id)).then(() => true).catch(() => false)) removed++;
+    if (await _writeSound('delete', s.id).then(() => true).catch(() => false)) removed++;
   }
   showNotif(`🧹 ${removed} son(s) supprimé(s).`, 'success');
 }
