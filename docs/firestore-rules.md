@@ -1,3 +1,8 @@
+# Règles Firestore
+
+À publier dans la console Firebase (Firestore › Règles) : copier **tout le bloc ci-dessous** avec son bouton « copier » (sans les lignes ```).
+
+```js
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -1417,3 +1422,4 @@ service cloud.firestore {
     }
   }
 }
+```
