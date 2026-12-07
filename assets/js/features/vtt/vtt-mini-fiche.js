@@ -46,11 +46,11 @@ import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../../shared
 import { recyclableTraits } from '../../shared/trait-recycling.js';
 import { bumpSkill } from '../../shared/stats.js';
 import { _chrRef, _logCol } from './vtt-refs.js'; // refs Firestore perso + log VTT (leaf)
-import { _STAT_COLOR, _VTT_RUNE_META, _MS_BONUS_BUFF } from './vtt-constants.js'; // constantes pures (leaf)
+import { _STAT_COLOR, _VTT_RUNE_META } from './vtt-constants.js'; // constantes pures (leaf)
 import { _vttPanelError } from './vtt-utils.js'; // frontière d'erreur (leaf)
 import { isCharacterGrantedToUid, resolveCharacterControlToken } from './vtt-token-control.js';
 import { _effectDisplay, _vttSortDmgFormula,
-         _vttSortSoinFormula, _vttAmpDispCircleSize, _vttSpellActionMode, _vttDisplayRunes,
+         _vttSortSoinFormula, _vttSpellActionMode, _vttDisplayRunes,
          } from './vtt-spell-display.js'; // formules de sorts (leaf — mini-fiche découplée de vtt.js)
 import { spellCostRes, spellVM, _calcSortMana } from '../characters/spells-calc.js'; // ressource de coût + régén PM
 import { _renderPresenceCol } from './vtt-presence.js'; // circ. (toggle mini → refresh colonne)
@@ -164,17 +164,6 @@ function _msWeaponUsesTwoHands(item = {}) {
 function _msSigned(value) {
   const number = Number(value) || 0;
   return `${number >= 0 ? '+' : ''}${number}`;
-}
-
-// Chips propres d'un objet (Sac) : bonus de stats + CA/VIT (vert/rouge) et
-// traits (violet). Mêmes données que _msEquipContributionHtml, style épuré.
-function _msItemChips(item = {}) {
-  const parts = [];
-  _msEquipStatBonuses(item).forEach(s => parts.push(`<span class="vtt-ms-chip ${s.value > 0 ? 'pos' : 'neg'}">${s.abbr} ${s.value > 0 ? '+' : ''}${s.value}</span>`));
-  const ca = parseInt(item.ca) || 0; if (ca) parts.push(`<span class="vtt-ms-chip pos">CA ${ca > 0 ? '+' : ''}${ca}</span>`);
-  const vit = parseInt(item.vitesse ?? item.vit ?? item.bonusVitesse) || 0; if (vit) parts.push(`<span class="vtt-ms-chip ${vit > 0 ? 'pos' : 'neg'}">VIT ${vit > 0 ? '+' : ''}${vit}</span>`);
-  _msEquipTraits(item).forEach(t => parts.push(`<span class="vtt-ms-chip trait" title="${_esc(t)}">${_esc(t)}</span>`));
-  return parts.length ? `<div class="vtt-ms-chips">${parts.join('')}</div>` : '';
 }
 
 function _msBuildEquipItem(slot, item, invIndex) {
@@ -641,7 +630,6 @@ function _vttMsEquipPicker(charId, uid, invIndex) {
   const c = VS.characters[charId]; if (!c) return;
   invIndex = parseInt(invIndex);
   const item = (c.inventaire||[])[invIndex]; if (!item) return;
-  const equip = c.equipement||{};
   // Seuls les slots compatibles avec cet item (sans check "usedElsewhere" pour qu'on puisse déplacer)
   const slots = _msSlots().filter(s => _msItemFitsSlot(item, s.id, {}, invIndex));
   if (!slots.length) { showNotif('Aucun slot compatible pour cet objet', 'info'); return; }
@@ -1575,9 +1563,6 @@ function _msTabInventaire(c, uid, canEdit) {
 
   const _rarColor = rar => _msRarityMeta({ rarete: rar }).color;
 
-  // Barre de filtre dès 4 objets : recherche toujours dispo ; puces de catégorie
-  // seulement s'il y en a plusieurs (inutiles sur une seule catégorie).
-  const presentCats = Object.entries(cats).filter(([, g]) => g.length);
   let filterBar = '';
   if (inv.length >= 4) {
     const chips = [
@@ -1723,7 +1708,6 @@ function _msTabCraft(c, uid, canEdit) {
   const cards  = known
     .map(r => ({ r, st: _msRecipeIngrStatus(r, counts) }))
     .sort((a, b) => (b.st.allOk - a.st.allOk) || (a.r.nom || '').localeCompare(b.r.nom || ''));
-  const craftableCount = cards.filter(x => x.st.allOk).length;
 
   const intMod = getMod(c, 'intelligence');
   const header = `<div class="vtt-ms-sect-label">Artisanat · INT ${intMod >= 0 ? '+' + intMod : intMod} contre DD ${_MS_CRAFT_DD}</div>`;

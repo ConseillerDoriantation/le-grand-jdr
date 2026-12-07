@@ -15,7 +15,7 @@ import { agendaSessionTime, isAgendaSessionUpcoming } from '../shared/agenda-ses
 import { calcPalier, calcPVMax, calcPMMax, calcCA, calcOr, getDefaultCharForUser, sortCharactersForDisplay } from '../shared/char-stats.js';
 import { showNotif } from '../shared/notifications.js';
 import { watch, watchDoc } from '../shared/realtime.js';
-import { setDashboardPartyChars, setDashboardQuests } from '../shared/dashboard-session.js';
+import { setDashboardPartyChars } from '../shared/dashboard-session.js';
 import { setTargetCharacter, consumeTargetCharacter } from '../shared/character-navigation.js';
 import { getRouteSub } from '../shared/route.js';
 import { characterAvatarHtml, characterColor, characterPortraitContent } from '../shared/portraits.js';
@@ -474,7 +474,6 @@ const PAGES = {
       const searchCaret = activeSearch ? document.activeElement.selectionStart : null;
       STATE.characters = allChars;
       setDashboardPartyChars(allChars);
-      setDashboardQuests(quests);
       const groupList = groups();
       const sessionList = sessions();
       const hasJoinedGroup = groupList.some(groupJoined);

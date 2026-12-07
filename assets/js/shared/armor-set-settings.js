@@ -2,14 +2,9 @@
 // Firestore: world/armor_sets
 
 import { isTypingTarget } from './typing-target.js';
+import { _esc } from './html.js';
 
 const DOC_ID = 'armor_sets';
-
-const EMPTY_MODIFIERS = Object.freeze({
-  spellPmDelta: 0,
-  toucherBonus: 0,
-  damageReduction: 0,
-});
 
 const STAT_ROLL_TARGETS = Object.freeze([
   ['force', 'FOR'],
@@ -76,12 +71,8 @@ let _loadPromise = null;
 let _draft = [];
 let _diceSkills = [];
 let _adminUiPromise = null;
-let _esc = value => String(value ?? '')
-  .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 let openModal = null;
 let closeModalDirect = null;
-let confirmModal = null;
 let showNotif = null;
 let setModalCloseGuard = null;
 let clearModalCloseGuard = null;
@@ -575,23 +566,6 @@ async function _loadDiceSkills() {
   return _diceSkills;
 }
 
-function _skillOptions(selected = '', usedNames = new Set()) {
-  const selectedKey = _textKey(selected);
-  const options = [];
-  if (selected && !_diceSkills.some(skill => _textKey(skill.name) === selectedKey)) {
-    options.push({ name: selected, stat: '', legacy: true });
-  }
-  _diceSkills.forEach(skill => {
-    const key = _textKey(skill.name);
-    if (key !== selectedKey && usedNames.has(key)) return;
-    options.push(skill);
-  });
-  return `<option value="">Choisir une competence...</option>` + options.map(skill => {
-    const label = `${skill.name}${skill.stat ? ` (${skill.stat})` : ''}${skill.legacy ? ' - ancien nom' : ''}`;
-    return `<option value="${_esc(skill.name)}" ${_textKey(skill.name) === selectedKey ? 'selected' : ''}>${_esc(label)}</option>`;
-  }).join('');
-}
-
 // ══════════════════════════════════════════════════════════════════════════════
 // MODALE « TYPES D'ARMURE & SETS » v2 — UI maître/détail + PALIERS (partie B).
 // Édite le modèle `tiers`/`cumulative`. Le moteur (armorSetAppliedTiers,
@@ -908,11 +882,9 @@ function _renderAdmin() {
 
 async function _ensureAdminUi() {
   if (_adminUiPromise) return _adminUiPromise;
-  _adminUiPromise = Promise.all([import('./html.js'), import('./modal.js'), import('./notifications.js')]).then(([html, modal, notifications]) => {
-    _esc = html._esc;
+  _adminUiPromise = Promise.all([import('./modal.js'), import('./notifications.js')]).then(([modal, notifications]) => {
     openModal = modal.openModal;
     closeModalDirect = modal.closeModalDirect;
-    confirmModal = modal.confirmModal;
     setModalCloseGuard = modal.setModalCloseGuard;
     clearModalCloseGuard = modal.clearModalCloseGuard;
     showNotif = notifications.showNotif;

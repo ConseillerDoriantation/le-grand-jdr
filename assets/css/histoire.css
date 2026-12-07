@@ -1,3 +1,118 @@
+/* ── Trame : personnalisation des axes (MJ, couleur + drag & drop) ── */
+.axe-order-help {
+  margin: 0 0 .8rem;
+  color: var(--text-dim);
+  font-size: .8rem;
+  line-height: 1.5;
+}
+.axe-order-list { display: flex; flex-direction: column; gap: 6px; }
+.axe-order-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 11px; border-radius: 9px;
+  background: var(--bg-elevated, rgba(255,255,255,.03));
+  border: 1px solid var(--border);
+  border-left-color: color-mix(in srgb, var(--axe-color) 70%, var(--border));
+}
+.axe-order-grip {
+  cursor: grab; color: var(--text-dim); font-size: 1rem; line-height: 1;
+  user-select: none; flex-shrink: 0;
+}
+.axe-order-grip:active { cursor: grabbing; }
+.axe-order-dot {
+  width: 11px; height: 11px; border-radius: 50%; flex-shrink: 0;
+  background: var(--axe-color);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--axe-color) 16%, transparent);
+}
+.axe-order-name { font-size: .86rem; font-weight: 600; color: var(--text); flex: 1; min-width: 0; }
+.axe-order-colors {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.axe-order-palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(0,0,0,.12);
+}
+.axe-order-swatch {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.16);
+  cursor: pointer;
+  transition: transform .12s, border-color .12s, box-shadow .12s;
+}
+.axe-order-swatch:hover { transform: scale(1.12); }
+.axe-order-swatch.is-active {
+  border-color: #fff;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--swatch) 45%, transparent);
+}
+.axe-order-swatch.is-active::after {
+  content: '✓';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #10151f;
+  font-size: 12px;
+  font-weight: 1000;
+  text-shadow: 0 1px rgba(255,255,255,.35);
+}
+.axe-order-custom-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 3px 9px 3px 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(255,255,255,.025);
+  color: var(--text-muted);
+  font-size: .72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.axe-order-custom-wrap:hover,
+.axe-order-custom-wrap.is-active {
+  border-color: color-mix(in srgb, var(--axe-color) 58%, var(--border));
+  background: color-mix(in srgb, var(--axe-color) 10%, transparent);
+  color: var(--text);
+}
+.axe-order-color {
+  width: 26px;
+  height: 24px;
+  padding: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.axe-order-color::-webkit-color-swatch-wrapper { padding: 0; }
+.axe-order-color::-webkit-color-swatch { border: 0; border-radius: 5px; }
+.axe-order-color::-moz-color-swatch { border: 0; border-radius: 5px; }
+.axe-order-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: .5rem;
+  margin-top: 1rem;
+}
+@media (max-width: 520px) {
+  .axe-order-row { gap: 8px; padding: 8px; flex-wrap: wrap; }
+  .axe-order-colors { width: 100%; padding-left: 27px; }
+  .axe-order-palette { flex: 1; justify-content: space-between; }
+  .axe-order-custom-wrap { padding-right: 4px; }
+  .axe-order-custom-wrap span { display: none; }
+}
+
 /* ══════════════════════════════════════════════════════════════════════════════
    HISTOIRE.CSS — Éditeur de mission intégré
    ══════════════════════════════════════════════════════════════════════════════ */
@@ -161,10 +276,7 @@
 .hist-toolbar {
   display: flex;
   align-items: center;
-  gap: .3rem;
-  padding: .45rem 1.2rem;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-panel);
   flex-shrink: 0;
   flex-wrap: wrap;
   overflow-x: auto;
@@ -174,14 +286,10 @@
 .hist-toolbar-group {
   display: flex;
   align-items: center;
-  gap: 2px;
 }
 
 .hist-toolbar-sep {
   width: 1px;
-  height: 20px;
-  background: var(--border-strong);
-  margin: 0 .3rem;
   flex-shrink: 0;
 }
 
@@ -235,8 +343,6 @@
 .hist-toolbar-tags {
   display: flex;
   align-items: center;
-  gap: .35rem;
-  margin-left: auto;
   flex-wrap: wrap;
 }
 
@@ -363,7 +469,6 @@
 .hist-editor-wrap {
   flex: 1;
   overflow-y: auto;
-  padding: 2.5rem 3rem;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -376,15 +481,10 @@
 }
 
 .hist-editor {
-  max-width: 780px;
   width: 100%;
   margin: 0 auto;
   min-height: 100%;
   outline: none;
-  font-size: 1rem;
-  line-height: 1.8;
-  color: var(--text);
-  caret-color: var(--gold);
 }
 
 /* Placeholder */
@@ -397,23 +497,9 @@
 
 /* Typographie de l'éditeur */
 .hist-editor h2 {
-  font-family: 'Cinzel', serif;
-  font-size: 1.4rem;
   font-weight: 700;
-  color: var(--gold);
-  margin: 1.8rem 0 .6rem;
-  letter-spacing: .06em;
   border-bottom: 1px solid rgba(232,184,75,.2);
   padding-bottom: .3rem;
-}
-
-.hist-editor h3 {
-  font-family: 'Cinzel', serif;
-  font-size: 1.1rem;
-  font-weight: 600;
-  color: var(--text);
-  margin: 1.4rem 0 .4rem;
-  letter-spacing: .04em;
 }
 
 .hist-editor p,
@@ -422,13 +508,7 @@
 }
 
 .hist-editor blockquote {
-  border-left: 3px solid var(--gold);
-  margin: 1rem 0;
-  padding: .5rem 1.2rem;
-  color: var(--text-muted);
   font-style: italic;
-  background: rgba(232,184,75,.05);
-  border-radius: 0 8px 8px 0;
 }
 
 .hist-editor ul {
@@ -439,9 +519,7 @@
 .hist-editor ul li { margin-bottom: .3rem; }
 
 .hist-editor hr {
-  border: none;
   border-top: 1px solid var(--border-strong);
-  margin: 1.8rem 0;
 }
 
 .hist-editor strong { color: var(--text); }
@@ -465,12 +543,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: .35rem 1.2rem;
   border-top: 1px solid var(--border);
-  background: var(--bg-panel);
   flex-shrink: 0;
-  font-size: .72rem;
-  color: var(--text-dim);
 }
 
 .hist-tip {
@@ -485,10 +559,7 @@
   width: 280px;
   max-height: 340px;
   overflow-y: auto;
-  background: var(--bg-panel);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  box-shadow: 0 8px 32px rgba(0,0,0,.45);
   pointer-events: auto;
 }
 
@@ -2156,7 +2227,6 @@ body .modal:has(.dsa-shell) > #modal-body { height: 100%; min-height: 0; padding
   max-width: 160px;
 }
 .mv-group-member-name {
-  font-size: 0.72rem; color: var(--text-soft);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 

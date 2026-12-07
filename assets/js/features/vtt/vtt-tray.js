@@ -397,7 +397,6 @@ export function _renderTrayImpl() {
           return ((la.displayHp ?? 1) / Math.max(1, la.displayHpMax ?? 1)) - ((lb.displayHp ?? 1) / Math.max(1, lb.displayHpMax ?? 1));
         });
       } else enemies = sortTokensByName(enemies);
-      const multi = [players, npcs, enemies].filter(g => g.length).length > 1;
       const grp = (label, items) => !items.length ? ''
         : `<div class="vtt-scene-token-group"><label>${label}</label><div>${items.map(mkItem).join('')}</div></div>`;
       scEl.innerHTML = grp('Joueurs', players) + grp('PNJ', npcs) + grp('Ennemis', enemies);
@@ -406,13 +405,6 @@ export function _renderTrayImpl() {
 
   const reEl = document.getElementById('vtt-reserve-body');
   if (reEl) {
-    const counts = {
-      all: reserve.length,
-      online: reserve.filter(t => t.type === 'player' && isOnline(t.ownerId)).length,
-      offline: reserve.filter(t => t.type === 'player' && !isOnline(t.ownerId)).length,
-      npc: reserve.filter(t => t.type === 'npc').length,
-      elsewhere: reserve.filter(t => t.pageId && t.pageId !== VS.activePage?.id).length,
-    };
     const showReserve = _distributionFilter !== 'bestiary';
     const filterMatch = t => {
       if (_distributionFilter === 'player') return t.type === 'player';

@@ -506,7 +506,6 @@ function _addOpenDoorVisual(K, group, g, k) {
     stroke:VTT_STRUCTURE_STYLE.wood, strokeWidth:1.5*k, dash:[3*k,5*k], opacity:.55,
   });
   const leafPoints = _openDoorLeafPoints(g, k);
-  const leafEnd = leafPoints.slice(2);
   _addStructureLine(K, group, leafPoints, { stroke:VTT_STRUCTURE_STYLE.casing, strokeWidth:11.2*k });
   _addStructureLine(K, group, leafPoints, { stroke:VTT_STRUCTURE_STYLE.wood, strokeWidth:8*k });
   const start = Math.atan2(g.uy, g.ux);
@@ -1336,7 +1335,6 @@ function _showCtxMenu(id) {
 
   // Position écran
   const p  = _stage.getPointerPosition() || { x: 0, y: 0 };
-  const sc = _stage.scaleX(), sp = _stage.position();
   const rect = _stage.container().getBoundingClientRect();
   const sx = p.x + rect.left;
   const sy = p.y + rect.top;

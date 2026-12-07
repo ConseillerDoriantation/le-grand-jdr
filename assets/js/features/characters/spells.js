@@ -27,6 +27,9 @@ import { spellCastFacts, spellFacts, spellEffectLines } from './spell-facts.js';
 import { getRouteSub, setRouteSub } from '../../shared/route.js';
 import { captureViewContext, restoreViewContextAfterRender } from '../../shared/view-context.js';
 
+// Icône composée (« 🛡️💥 ») : classe qui réduit la police pour tenir dans la case.
+const _GRAPH = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('fr', { granularity: 'grapheme' }) : null;
+const _icoMulti = (icon) => (_GRAPH ? [..._GRAPH.segment(String(icon || ''))].length : 1) > 1 ? ' is-multi' : '';
 // Ressource de coût lisible d'un sort (label court : PM / PV / Or / —).
 const _sortResLabel = (s) => spellCostRes(s).label;
 
@@ -503,6 +506,10 @@ async function _sortsToggleDeck(i) {
     showNotif('Ce sort est toujours prêt et ne consomme aucun emplacement.', 'info');
     return;
   }
+  if (!s.actif && _spellIncomplete(s, c)) {
+    showNotif('Composition incomplète (⚠) : complète ce sort avant de le préparer.', 'error');
+    return;
+  }
   const validated = STATE.isAdmin || _isNpcSpellHost(c) || _sortValidationState(s) === 'ok';
   const deckMax = calcDeckMax(c);
   if (!s.actif && validated && !deckHasRoomFor(s, c.deck_sorts, deckMax)) {
@@ -902,9 +909,9 @@ function _renderSortsDeckStrip(c, allSorts, deckMax, pmDelta) {
   const slots = Array.from({ length: slotCount }, (_, k) => {
     const e = normal[k];
     if (!e) return `<span class="cs-grim-slot is-empty" title="Emplacement libre"></span>`;
-    return `<button type="button" class="cs-grim-slot ${k >= deckMax ? 'is-over' : ''}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')}" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`;
+    return `<button type="button" class="cs-grim-slot ${k >= deckMax ? 'is-over' : ''}${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')}" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`;
   }).join('');
-  const alwaysSlots = always.map(e => `<button type="button" class="cs-grim-slot is-always" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')} · toujours prêt" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`).join('');
+  const alwaysSlots = always.map(e => `<button type="button" class="cs-grim-slot is-always${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')} · toujours prêt" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`).join('');
   // Σ ne totalise que les sorts payés en PM : ils partagent la même réserve.
   const pmSum = prepared.reduce((a, { s }) => a + (spellCostRes(s).id === 'pm' ? _effectiveSortPm(s, pmDelta) : 0), 0);
   const pmMax = calcPMMax(c);
@@ -1183,7 +1190,7 @@ async function _sortsPrepareVisible() {
   const room = Number.isFinite(deckMax) ? Math.max(0, deckMax - activeCount) : Infinity;
   const candidates = _sortsVisibleIndices.filter(idx => {
     const s = sorts[idx];
-    return s && !s.actif && (STATE.isAdmin || _sortValidationState(s) === 'ok');
+    return s && !s.actif && (STATE.isAdmin || _sortValidationState(s) === 'ok') && !_spellIncomplete(s, c);
   });
   const always = candidates.filter(idx => isAlwaysPreparedSpell(sorts[idx]));
   const normal = candidates.filter(idx => !isAlwaysPreparedSpell(sorts[idx])).slice(0, room);
@@ -1352,7 +1359,7 @@ function _spellEffectChips(s, c) {
           : stateId
             ? '⚠ État introuvable'
             : '⚠ État non défini';
-      chips.push({ icon:'⛓', val: lbl, color:'#8b5cf6', lbl:'État infligé à l\'ennemi (Affliction)' });
+      chips.push({ icon:'⛓', val: lbl, color:'#8b5cf6', lbl:'État infligé à l\'ennemi (Affliction)', incomplete: !etat && !stateId });
     } else {
       // Mode DoT : formule scalée
       const dot = _calcAfflictionDot(s);
@@ -1371,7 +1378,7 @@ function _spellEffectChips(s, c) {
           chips.push({ icon:'✨', val: etat ? `${etat.icon || ''} ${etat.label}` : '⚠ État', color:'#e8b84b', lbl:'État bénéfique sur l\'allié (Enchantement)' });
         });
       } else {
-        chips.push({ icon:'✨', val: '⚠ État non défini', color:'#e8b84b', lbl:'Enchantement : aucun état défini' });
+        chips.push({ icon:'✨', val: '⚠ État non défini', color:'#e8b84b', lbl:'Enchantement : aucun état défini', incomplete: true });
       }
     } else if (enchantMode === 'toucher' || enchantMode === 'deplacement') {
       const nbP   = runesAll.filter(r => r === 'Puissance').length;
@@ -1481,7 +1488,7 @@ function _renderSpellRow(s, i, c, canEdit, { pmDelta = 0, deckMax = Infinity, se
   return `<div class="cs-grim-row${selected ? ' is-sel' : ''}${s.actif ? ' is-actif' : ''}${!npcHost && vs !== 'ok' ? ` is-${vs}` : ''}" data-sort-idx="${i}">
     ${canDrag ? `<span class="cs-grim-drag" title="Glisser pour déplacer le sort" aria-hidden="true">⠿</span>` : ''}
     <button type="button" class="cs-grim-pick" data-action="_sortsSelect" data-idx="${i}" aria-pressed="${selected}">
-      <span class="cs-grim-ic" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
+      <span class="cs-grim-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
       <span class="cs-grim-txt">
         <span class="cs-grim-name"><span class="cs-grim-name-tx">${_esc(s.nom || 'Sans nom')}</span>${status}</span>
         <span class="cs-grim-cast-facts">${castFacts}</span>
@@ -1493,6 +1500,10 @@ function _renderSpellRow(s, i, c, canEdit, { pmDelta = 0, deckMax = Infinity, se
     ${_renderSpellDeckBtn(s, i, c, canEdit, deckMax)}
   </div>`;
 }
+
+// Composition incomplète (ex. Enchantement sans état) : effet nul, donc pas préparable.
+// Drapeau posé par _spellEffectChips (pas le texte affiché : un état peut s'appeler « … non défini »).
+const _spellIncomplete = (s, c) => _spellEffectChips(s, c).some(ch => ch.incomplete);
 
 // Bouton Deck d'une ligne. Deck plein → mode « Remplacer » (cf. _sortsToggleDeck).
 function _renderSpellDeckBtn(s, i, c, canEdit, deckMax, { full = false } = {}) {
@@ -1508,6 +1519,9 @@ function _renderSpellDeckBtn(s, i, c, canEdit, deckMax, { full = false } = {}) {
   const vs = _sortValidationState(s);
   if (!STATE.isAdmin && !_isNpcSpellHost(c) && vs !== 'ok') {
     return `<span class="cs-grim-tg is-locked" title="Le MJ doit valider ce sort avant que tu puisses le préparer">${vs === 'no' ? 'Refusé' : 'En attente'}</span>`;
+  }
+  if (_spellIncomplete(s, c)) {
+    return `<span class="cs-grim-tg is-locked" title="Composition incomplète (⚠) : complète le sort avant de le préparer">⚠ À compléter</span>`;
   }
   const room = deckHasRoomFor(s, c.deck_sorts, deckMax);
   return `<button type="button" class="cs-grim-tg" data-action="_sortsToggleDeck" data-idx="${i}" aria-pressed="false"${room ? '' : ' title="Deck plein : tu choisiras le sort à remplacer"'}>${full ? '⚡ Préparer' : 'Préparer'}</button>`;
@@ -1573,7 +1587,7 @@ function _renderSpellSheet(s, i, c, canEdit) {
   return `<aside class="cs-grim-sheet" aria-label="Fiche du sort ${_esc(s.nom || '')}" data-sort-idx="${i}" data-scroll-key="cs-grim-sheet-${_esc(String(s.id || i))}">
     <button type="button" class="cs-grim-sheet-x" data-action="_sortsCloseSheet" aria-label="Fermer la fiche">✕</button>
     <header class="cs-grim-sh-head">
-      <span class="cs-grim-sh-ic" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
+      <span class="cs-grim-sh-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
       <div class="cs-grim-sh-id">
         ${canEdit
           ? `<label class="cs-grim-fld"><span>Nom</span><input id="cs-grim-name" type="text" value="${_esc(s.nom || '')}" maxlength="80" autocomplete="off"

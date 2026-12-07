@@ -8,7 +8,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { loadCollection, addToCol, updateInCol, batchSaveInCol } from '../data/firestore.js';
 import { confirmDelete } from '../shared/crud.js';
-import { openModal, closeModal, confirmModal } from "../shared/modal.js";
+import { openModal, confirmModal } from "../shared/modal.js";
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import PAGES from './pages.js';
@@ -33,19 +33,6 @@ const TABS = [
   { id:'armure',     emoji:'🛡️', label:'Armures' },
   { id:'bijou',      emoji:'💍', label:'Bijoux' },
 ];
-// Types « craft » liés à un objet boutique : créés depuis la Boutique, pas
-// directement (l'objet produit existe déjà comme article).
-const CRAFT_TYPES = ['arme', 'armure', 'bijou'];
-// Onglets qui proposent une création directe (tout sauf "Tout" et les crafts).
-const CREATE_RECIPES = TABS.filter(t => t.id !== 'all' && !CRAFT_TYPES.includes(t.id));
-// Sous-titre du sélecteur de type dans le picker de création MJ.
-const CREATE_DESC = {
-  cuisine:    'Préparation, durée, ingrédients et effet de groupe.',
-  potion:     'Ingrédients, préparation et effet individuel.',
-  forge:      'Matériaux, préparation et objet forgé.',
-  orfevre:    'Matériaux précieux, préparation et bijou ouvragé.',
-  confection: 'Étoffes, préparation et pièce confectionnée.',
-};
 
 const MATERIALS = {
   'matMyst': 'Matériaux mystiques',
@@ -88,24 +75,8 @@ async function _ensureRecipeData() {
 function _myUid()   { return STATE.user?.uid || ''; }
 function _isAdmin() { return !!STATE.isAdmin; }
 
-function _visible() {
-  const uid        = _myUid();
-  const regular    = _isAdmin() ? STORE.all : STORE.all.filter(r => (r.acces || []).includes(uid));
-  const converted  = STORE.shopItems.map(_shopToRecipe).filter(Boolean);
-  const shopVis    = _isAdmin() ? converted : converted.filter(r => (r.acces || []).includes(uid));
-  return [...regular, ...shopVis];
-}
-
 function _findShopItem(id) { return STORE.shopItems.find(i => i.id === id) || null; }
 function _findShopCat(id) { return STORE.shopCats.find(c => c.id === id) || null; }
-
-const SHOP_TEMPLATE_LABELS = {
-  arme: "Arme",
-  armure: "Armure",
-  bijou: "Bijou",
-  classique: "Classique",
-  libre: "Libre",
-};
 
 
 // ── Conversion item boutique → recette ───────────────────────────────────────

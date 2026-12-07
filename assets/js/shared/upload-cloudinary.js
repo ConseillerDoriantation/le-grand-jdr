@@ -14,6 +14,7 @@
 // Les URLs ImgBB déjà stockées en Firestore restent fonctionnelles : on ne
 // touche que le point d'upload, pas les données existantes.
 // ══════════════════════════════════════════════════════════════════════
+import { _esc } from './html.js';
 
 // ══════════════════════════════════════════════════════════════════════
 // BASCULE GLOBALE — false = Cloudinary désactivé (mode gratuit base64/URL).
@@ -24,7 +25,6 @@
 // et les call sites recommenceront à uploader via Cloudinary.
 // ══════════════════════════════════════════════════════════════════════
 export { CLOUDINARY_ENABLED, isCloudinaryUrl } from './media-hosting.js';
-import { CLOUDINARY_ENABLED } from './media-hosting.js';
 
 const LS_CLOUD  = 'cloudinary-cloud-name';
 const LS_PRESET = 'cloudinary-upload-preset';
@@ -208,8 +208,3 @@ export function openCloudinaryConfigModal() {
 }
 
 // Escape minimal pour les attributs HTML (évite injection si une valeur contient des quotes).
-function _esc(s) {
-  return String(s ?? '').replace(/[&<>"']/g, c => ({
-    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;',
-  })[c]);
-}

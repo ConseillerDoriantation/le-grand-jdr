@@ -5,8 +5,8 @@
 import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { updateInCol } from '../data/firestore.js';
-import { _esc, _norm } from '../shared/html.js';
-import { charSession } from '../shared/char-session.js';
+import { _esc, _norm, loadingHtml } from '../shared/html.js';
+import { charSession, charTabGuard } from '../shared/char-session.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
 import { characterOriginalPhotoFor } from '../shared/character-media.js';
@@ -42,15 +42,11 @@ import {
   getArmorTypeMeta,
   getArmorSetChipText,
   getArmorSetData,
+  getMainWeapon,
   getWeaponToucherParts,
   getWeaponDegatsParts,
 } from './characters/data.js';
 import { getArmorSetDefinition, armorSetAppliedTiers } from '../shared/armor-set-settings.js';
-
-import {
-  renderCharDeck, bindSortCardsDnd,
-  addSort, editSort, clearSpellHost,
-} from './characters/spells.js';
 
 import { toggleCharElement, setFavoriteElement } from './characters/combat.js';
 import {
@@ -106,11 +102,9 @@ import { weaponHands } from '../shared/weapon-family.js';
 import { editEquipSlot } from './characters/equipment.js';
 
 import {
-  renderCharCarac, renderCharNotes,
   toggleNote, addNote, editNoteTitle, saveNote, deleteNote,
-  renderCharCompte, refreshOrDisplay,
+  refreshOrDisplay,
   addCompteRow, deleteCompteRow, saveCompteField,
-  renderCharMaitrises,
   addMaitrise, editMaitrise, saveMaitrise, deleteMaitrise,
   previewXpBar, saveXpDirect, addXpDelta,
   allocStatPoint, addXpFromInput, levelUpChar, adjVitalBase, toggleCompteHist,
@@ -143,19 +137,31 @@ import {
 
 import { openCharExportMenu } from './characters/export.js';
 
-import { quickViewChar } from './characters/quick-view.js';
 import { loadDamageTypes, getDamageTypeRules, getMagicTypes } from '../shared/damage-types.js';
 import { getAttackMissEffect } from '../shared/damage-type-rules.js';
 import { resolveWeaponDamageContext } from '../shared/weapon-damage-context.js';
 import { combatStyleRuleLabels } from '../shared/combat-styles.js';
-import Sortable from '../vendor/sortable.esm.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
+
+// Onglet Sorts : spells.js et ses dépendances absentes du reste de la fiche
+// (7 fichiers, ≈ 390 Ko bruts) chargés à sa première
+// ouverture, pas à l'affichage de la fiche (onglet par défaut : Combat).
+// Sans effet de bord : l'hôte du moteur de sorts (perso ou PNJ) est réglé au rendu
+// de l'onglet. Les actions addSort/editSort appartiennent à spells.js (registerActions).
+let _spellsMod = null;
+let _spellsLoading = null;
+function _loadSpells() {
+  _spellsLoading ||= import('./characters/spells.js').then(
+    m => (_spellsMod = m),
+    err => { _spellsLoading = null; throw err; },  // nouvel essai au prochain rendu
+  );
+  return _spellsLoading;
+}
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
 let _combatTabCache = { styles: null, dmgTypes: null };
 let _combatTabUi = { charId: '', open: null };
-let _currentTopTab   = 'combat';
 let _inventoryCatalogRefreshQueued = false;
 
 // Palette d'auras — constante partagée par renderCharSheet et setCharAura
@@ -1542,7 +1548,7 @@ function renderCharSheet(c, keepTab) {
   _removeIdentityPopover();
   const area = document.getElementById('char-sheet-area');
   if (!area) return;
-  clearSpellHost();   // fiche perso affichée → moteur de sorts sur STATE.activeChar (annule un éventuel override PNJ)
+  _spellsMod?.clearSpellHost();   // fiche perso affichée → moteur de sorts sur STATE.activeChar (annule un éventuel override PNJ)
   if (c?.id) recordRecentNavigation({ type: 'character', id: c.id, title: c.nom || '' });
   const previousCharId = charSession.getCurrentChar()?.id;
   const sheetViewContext = previousCharId === c?.id
@@ -1557,7 +1563,6 @@ function renderCharSheet(c, keepTab) {
   // et un re-render qui relit getCurrentChar() divergeaient → « faut refresh ».
   STATE.activeChar = c;
   charSession.set(c, canEdit, v3Tab);
-  _currentTopTab = v3Tab;
   setRouteSub('characters', _characterRouteSub(c.id, v3Tab));
 
   // ── Valeurs dérivées ──────────────────────────
@@ -1642,7 +1647,11 @@ function _renderTabV3(tab, c, canEdit) {
   const renders = {
     combat:    () => renderCharCombatV3(c, canEdit),
     capacites: () => renderCharCapacites(c, canEdit),
-    sorts:     () => renderCharDeck(c, canEdit),
+    sorts:     () => {
+      if (!_spellsMod) return loadingHtml('Chargement des sorts…');
+      _spellsMod.clearSpellHost();   // onglet Sorts de la fiche → moteur sur le perso, pas un PNJ resté hôte
+      return _spellsMod.renderCharDeck(c, canEdit);
+    },
     inv:     () => renderCharInventaire(c, canEdit),
     compte:  () => renderCharLedger(c, canEdit),
     journal: () => renderCharJournal(c, canEdit, sub),
@@ -1661,7 +1670,16 @@ function _renderTabV3(tab, c, canEdit) {
   }
   if (tab === 'journal' && sub === 'notes') { bindQuillEditors(area, { onUserEdit: scheduleNoteAutosave }); _bindNotesDnd(c, canEdit); }
   if (tab === 'journal' && sub === 'quetes') _bindQuetesDnd(c, canEdit);
-  if (tab === 'sorts') { _bindSortsCatDrag(c, canEdit); bindSortCardsDnd(c, canEdit); }
+  if (tab === 'sorts' && _spellsMod) { _bindSortsCatDrag(c, canEdit); _spellsMod.bindSortCardsDnd(c, canEdit); }
+  if (tab === 'sorts' && !_spellsMod) {
+    // Après l'import, relire la fiche et les droits COURANTS : un snapshot a pu
+    // remplacer l'objet `c` pendant le chargement (sinon un glisser-déposer
+    // réécrirait un deck périmé).
+    const still = charTabGuard('sorts');
+    _loadSpells().then(() => {
+      if (still()) _renderTabV3('sorts', charSession.getCurrentChar(), charSession.getCanEditChar());
+    }, () => { if (still()) showNotif('Impossible de charger les sorts. Recharge la page.', 'error'); });
+  }
   if (tab === 'inv' && !isInventoryCatalogReady() && !_inventoryCatalogRefreshQueued) {
     _inventoryCatalogRefreshQueued = true;
     ensureInventoryCatalog().finally(() => {
@@ -2228,7 +2246,6 @@ function showCharTab(tab, el, { syncRoute = true } = {}) {
     if (scrollTop > 0) _scrollByTab.set(_scrollKey(prevChar, prevLeaf), scrollTop);
   }
 
-  _currentTopTab  = v3;
   charSession.set(charSession.getCurrentChar(), charSession.getCanEditChar(), v3);
   // L'URL suit l'onglet affiché (le perso, lui, ne change pas ici → prevChar).
   if (prevChar && syncRoute) setRouteSub('characters', _characterRouteSub(prevChar, v3));
@@ -2523,9 +2540,7 @@ registerActions({
   editInvItem:              (btn)   => editInvItem(Number(btn.dataset.idx)),
 
   // Sorts
-  addSort:                  ()      => addSort(),
   toggleSort:               (btn)   => toggleSort(Number(btn.dataset.idx), btn),
-  editSort:                 (btn)   => editSort(Number(btn.dataset.idx)),
   duplicateSort:            (btn)   => duplicateSort(Number(btn.dataset.idx)),
   setSortValidation:        (btn)   => setSortValidation(Number(btn.dataset.idx), btn.dataset.val),
   deleteSort:               (btn)   => deleteSort(Number(btn.dataset.idx)),

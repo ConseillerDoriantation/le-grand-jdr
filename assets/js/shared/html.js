@@ -7,9 +7,10 @@
 /**
  * Échappe les caractères spéciaux HTML.
  * Utilisé pour insérer des valeurs dans du HTML généré dynamiquement.
+ * null/undefined → '' (jamais le texte « null »).
  */
 export function _esc(v = '') {
-  return String(v)
+  return String(v ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

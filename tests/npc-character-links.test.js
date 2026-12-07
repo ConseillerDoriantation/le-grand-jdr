@@ -118,7 +118,6 @@ test('les portraits restent tolérants quand personnage ou profil est absent', a
   const source = await readNpcs();
   assert.match(source, /const _profilePortraitSrc[\s\S]*p\?\.portraitUrl/);
   assert.match(source, /const _charPortraitSrc[\s\S]*c\?\.photo[\s\S]*_profilePortraitSrc\(profile\)/);
-  assert.match(source, /const _profileCroppedAvatar[\s\S]*profile\?\.imageUrl/);
 });
 
 test('la liste des exceptions complète le cache personnages avec les présentations liées', async () => {

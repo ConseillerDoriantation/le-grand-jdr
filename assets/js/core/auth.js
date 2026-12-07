@@ -388,7 +388,7 @@ export function syncEmailVerifyBanner(user) {
   if (_verifyBanner) return;
   // Même habillage que le bandeau « Nouvelle version » (layout.css).
   const banner = document.createElement('aside');
-  banner.className = 'global-update-status is-visible';
+  banner.className = 'global-update-status is-visible is-email';
   banner.setAttribute('role', 'status');
   banner.innerHTML = `
     <span class="global-update-icon" aria-hidden="true">✉</span>
@@ -405,6 +405,8 @@ export function syncEmailVerifyBanner(user) {
       await sendVerificationLink(current);
       sendBtn.textContent = 'Envoyé';
       showNotif(`Lien de confirmation envoyé à ${current.email}.`, 'success');
+      // Mail perdu ou filtré : nouveau renvoi possible après 30 s.
+      setTimeout(() => { sendBtn.disabled = false; sendBtn.textContent = 'Renvoyer'; }, 30_000);
     } catch (error) {
       sendBtn.disabled = false;
       sendBtn.textContent = 'Renvoyer';
@@ -422,17 +424,30 @@ export function syncEmailVerifyBanner(user) {
 // Retour sur l'onglet (après avoir cliqué le lien dans la boîte mail) :
 // relit l'état du compte, puis rafraîchit le jeton pour que les règles voient
 // email_verified = true sans reconnexion. Appel Auth seulement, 0 lecture Firestore.
+// Indépendant du bandeau : le fermer ne doit pas empêcher le jeton d'être rafraîchi.
+// Même compte = même instance : une déconnexion/reconnexion en crée une nouvelle.
+let _recheckRunning = false;
+let _tokenStaleFor = null;   // adresse confirmée mais jeton pas encore rafraîchi (réseau coupé)
 async function _recheckVerified() {
   const user = auth.currentUser;
-  if (!_verifyBanner || !user || document.hidden) return;
+  if (_recheckRunning || document.hidden || !user) return;
+  if (!needsEmailVerification(user) && _tokenStaleFor !== user) return;
+  _recheckRunning = true;
   try {
-    await user.reload();
-    if (!auth.currentUser?.emailVerified) return;
-    await auth.currentUser.getIdToken(true);
-    syncEmailVerifyBanner(auth.currentUser);
+    if (_tokenStaleFor !== user) {
+      await user.reload();
+      if (auth.currentUser !== user || !user.emailVerified) return;   // changé de compte entre-temps
+      _tokenStaleFor = user;
+    }
+    await user.getIdToken(true);
+    _tokenStaleFor = null;
+    if (auth.currentUser !== user) return;
+    syncEmailVerifyBanner(user);
     showNotif('Adresse e-mail confirmée.', 'success');
   } catch (error) {
     console.warn('[auth] vérification e-mail :', error?.code || error);
+  } finally {
+    _recheckRunning = false;
   }
 }
 
@@ -442,7 +457,11 @@ export function initAuth() {
   if (_verifyWatchBound) return;
   _verifyWatchBound = true;
   onAuthStateChanged(auth, syncEmailVerifyBanner);
+  // Retour sur l'onglet, sur la fenêtre (lien ouvert dans une autre fenêtre restée
+  // visible) ou retour du réseau (jeton à retenter). Garde de concurrence incluse.
   document.addEventListener('visibilitychange', _recheckVerified);
+  window.addEventListener('focus', _recheckVerified);
+  window.addEventListener('online', _recheckVerified);
 }
 
 if (document.readyState === 'loading') {

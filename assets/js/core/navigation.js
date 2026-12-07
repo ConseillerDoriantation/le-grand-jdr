@@ -114,8 +114,14 @@ async function _ensurePageDocumentStores(page) {
 // Les autres features chargent uniquement leurs feuilles dédiées.
 // free-page.css : pages qui affichent/éditent des pages libres (bio, Guide,
 // diaporama, joueurs) — attendu avant rendu, replacé à sa position de cascade.
+// Les feuilles extraites de features.css restent avant les styles de texte enrichi.
+const FEATURE_CSS_BEFORE = {
+  'achievements.css': 'rich-text.css',
+  'world.css': 'rich-text.css',
+};
 const FEATURE_CSS = {
   dashboard:  ['quests.css', 'bastion.css', 'dashboard.css'],
+  achievements: ['achievements.css'],
   collection: ['collection.css'],
   // shop.css : les modales admin rendues depuis la fiche perso (types de dégâts,
   // formats d'arme, styles de combat, matrices de sorts) réutilisent les styles
@@ -137,7 +143,7 @@ const FEATURE_CSS = {
   histoire:   ['histoire.css'],
   // Composant modal partagé `.mn-*` (hero/champs/footer) défini dans histoire.css
   // et réutilisé par ces pages → sinon leur modale s'affiche sans style.
-  world:      ['histoire.css', 'free-page.css'],
+  world:      ['histoire.css', 'free-page.css', 'world.css'],
   diapo:      ['diapo.css', 'free-page.css'],
   players:    ['histoire.css', 'players.css', 'free-page.css'],
   // agenda.css : le bandeau du Bastion est construit avec les classes partagées
@@ -156,7 +162,7 @@ const FEATURE_CSS = {
 };
 export function _ensureFeatureCss(page) {
   const files = FEATURE_CSS[page];
-  return files ? Promise.all(files.map(file => ensureStylesheet(file))) : Promise.resolve();
+  return files ? Promise.all(files.map(file => ensureStylesheet(file, { before: FEATURE_CSS_BEFORE[file] }))) : Promise.resolve();
 }
 
 // ── Deep-link : une page = une URL (#page[/sous-route]) ───────────────────
@@ -217,6 +223,13 @@ export async function confirmDiscardUnsavedChanges() {
 async function _canLeaveCurrentPage() {
   if (!STATE.currentPage) return true;
   return confirmDiscardUnsavedChanges();
+}
+
+// Actions d'auth : import dynamique (module déjà en mémoire dès le boot) plutôt
+// que statique — auth.js → layout.js → navigation.js formerait un cycle.
+// Avant : globals window.doLogin… posés par app.js, référencés implicitement.
+function _authAction(name, ...args) {
+  return () => import('./auth.js').then(m => m[name](...args));
 }
 
 function _runStandaloneAction(el, task) {
@@ -493,11 +506,11 @@ export function initEventDelegation() {
     // Actions auth déléguées + registry central
     const actionBtn = e.target.closest('[data-action]');
     const action = actionBtn?.dataset.action;
-    if (action === 'logout')            { _runStandaloneAction(actionBtn, doLogout); return; }
-    if (action === 'login')             { e.preventDefault(); _runStandaloneAction(actionBtn, doLogin); return; }
-    if (action === 'register')          { e.preventDefault(); _runStandaloneAction(actionBtn, doRegister); return; }
-    if (action === 'auth-tab-login')    { switchAuthTab('login');           return; }
-    if (action === 'auth-tab-register') { switchAuthTab('register');        return; }
+    if (action === 'logout')            { _runStandaloneAction(actionBtn, _authAction('doLogout')); return; }
+    if (action === 'login')             { e.preventDefault(); _runStandaloneAction(actionBtn, _authAction('doLogin')); return; }
+    if (action === 'register')          { e.preventDefault(); _runStandaloneAction(actionBtn, _authAction('doRegister')); return; }
+    if (action === 'auth-tab-login')    { _authAction('switchAuthTab', 'login')();    return; }
+    if (action === 'auth-tab-register') { _authAction('switchAuthTab', 'register')(); return; }
     if (action === 'toggle-pw') {
       const btn = e.target.closest('[data-action="toggle-pw"]');
       const input = btn && document.getElementById(btn.dataset.target);

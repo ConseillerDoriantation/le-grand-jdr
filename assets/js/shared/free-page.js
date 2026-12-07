@@ -100,14 +100,6 @@ function _ensureFreePageAssets() {
   document.head.appendChild(link);
 }
 _ensureFreePageAssets();
-const SHAPE_COLOR_PRESETS = [
-  { name: 'Bleu nuit', value: '#263957' },
-  { name: 'Or', value: '#6f5620' },
-  { name: 'Vert', value: '#1f5a49' },
-  { name: 'Rouge', value: '#713044' },
-  { name: 'Violet', value: '#4a3475' },
-  { name: 'Clair', value: '#dce9ff' },
-];
 const DEFAULT_CHART_ITEMS = [
   { label: 'Force', value: 12, color: '#6aa7ff', note: '' },
   { label: 'Sagesse', value: 8, color: '#57d7b0', note: '' },
@@ -119,21 +111,6 @@ const DEFAULT_SHAPE_STROKE = '#6aa7ff';
 const DEFAULT_PAGE_BG = '#0b121d';
 const GRID_SIZES = [5, 10, 20, 25, 50];
 const EDITOR_ZOOMS = [60, 75, 90, 100, 125, 150, 175, 200];
-const PAGE_BACKGROUND_PRESETS = [
-  { name: 'Nuit', value: '#0b121d' },
-  { name: 'Ardoise', value: '#111827' },
-  { name: 'Encre bleue', value: '#0f1f35' },
-  { name: 'Indigo', value: '#1b1740' },
-  { name: 'Violet profond', value: '#2a1744' },
-  { name: 'Bordeaux', value: '#331523' },
-  { name: 'Foret', value: '#0f2a22' },
-  { name: 'Ocean', value: '#0a2a38' },
-  { name: 'Cuivre sombre', value: '#352315' },
-  { name: 'Parchemin', value: '#efe0bd' },
-  { name: 'Brume', value: '#dce6f3' },
-  { name: 'Noir', value: '#05070c' },
-  { name: 'Blanc', value: '#f8fafc' },
-];
 const POPUP_TEMPLATE_IDS = new Set(['center', 'left', 'right', 'round', 'triple', 'blank', 'side-image', 'notice', 'table', 'quote', 'dark']);
 const POPUP_LAYOUTS = new Set(['center', 'left', 'right', 'round', 'triple']);
 const NAV_STYLES = new Set(['bar', 'menu']);
@@ -1454,7 +1431,6 @@ function handleEditorClick(editor, event) {
   const command = event.target.closest('[data-fpe-command]');
   const textColor = event.target.closest('[data-fpe-text-color]')?.dataset.fpeTextColor;
   if (blockEl) {
-    const block = editor.__freePageState.blocks.find((item) => item.id === blockEl.dataset.fpeBlock);
     if (!event.target.closest('[data-fpe-content]')) {
       editor.__freePageTextRange = null;
       editor.__freePageInlineTarget = null;
@@ -1560,7 +1536,6 @@ function handleContextMenu(editor, event) {
   const navEl = event.target.closest('[data-fpe-nav-block]');
   if (!stage && !blockEl) return;
   event.preventDefault();
-  const block = editor.__freePageState.blocks.find((item) => item.id === blockEl?.dataset.fpeBlock);
   if (blockEl) {
     const selectedIds = new Set(editor.__freePageSelectedIds || []);
     if (!selectedIds.has(blockEl.dataset.fpeBlock)) setSelected(editor, blockEl.dataset.fpeBlock);

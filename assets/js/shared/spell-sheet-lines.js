@@ -12,6 +12,7 @@
 // du dessus (sinon on recliquerait au mauvais endroit). Les inclusions/exclusions
 // se font par prédicat, jamais par réordonnancement.
 // ══════════════════════════════════════════════════════════════════════════════
+import { _esc } from './html.js';
 
 export const ACTION_RUNE = 'Déclenchement';
 
@@ -243,9 +244,6 @@ const SEG_ACTION = {
   zoneShape: '_selectZoneShape',
   actionMode:'_selectActionMode',
 };
-const _esc = (v = '') => String(v)
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 /**
  * Rendu PUR des lignes de la fiche « lire = régler » à partir de computeSheetLines.

@@ -31,7 +31,7 @@ let _musicSoundLoads     = new Map(); // soundId → Promise lecture doc ciblée
 let _audioEl       = null;   // HTMLAudioElement actif
 let _musicSearch   = ''; // filtre texte de recherche, persisté en session
 let _musicSel      = 'all'; // sélection du rail : 'all' | 'pool' | <playlistId>
-let _musicResizeObs = null; // ResizeObserver → bascule .compact selon la largeur
+ // ResizeObserver → bascule .compact selon la largeur
 let _musicCloseOut = null;
 let _musicProgTimer = null;
 let _musicSortables = [];   // instances Sortable actives

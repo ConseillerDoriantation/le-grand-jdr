@@ -5,6 +5,7 @@ import {
   firestoreMetricsSnapshot,
   mergeUsageHistory,
   metricCollectionName,
+  pickSessionEntry,
   recordFirestoreRead,
   recordFirestoreWrite,
   resetFirestoreMetrics,
@@ -42,7 +43,7 @@ test('le diagnostic regroupe les accès par collection, documents confondus', ()
   assert.equal(metricCollectionName(''), 'inconnu');
 
   const { byCollection } = firestoreMetricsSnapshot();
-  assert.deepEqual(byCollection[0], { collection: 'vttTokens', reads: 4, initialReads: 0, writes: 5, cacheReads: 0, docs: 3 });
+  assert.deepEqual(byCollection[0], { collection: 'vttTokens', reads: 4, initialReads: 0, liveReads: 4, oneShotReads: 0, writes: 5, cacheReads: 0, docs: 3 });
   assert.equal(byCollection[1].collection, 'stats');
   assert.equal(byCollection[1].writes, 1);
 });
@@ -62,7 +63,44 @@ test("l'historique de séance distingue remplissage initial et deltas en direct"
   assert.equal(entry.endedAt, '2026-12-05T20:00:00.000Z');
   // Trié par lectures : les tokens (20) avant les personnages (7).
   assert.deepEqual(entry.top.map(r => r.collection), ['vttTokens', 'characters']);
-  assert.deepEqual(entry.top[1], { collection: 'characters', reads: 7, initialReads: 5, liveReads: 2, writes: 2 });
+  assert.deepEqual(entry.top[1], { collection: 'characters', reads: 7, initialReads: 5, liveReads: 2, oneShotReads: 0, writes: 2 });
+});
+
+test("les lectures ponctuelles ne sont pas comptées comme du direct", () => {
+  resetFirestoreMetrics();
+  recordFirestoreRead('adventures/a/npcs', 4);                                    // getDocs à l'ouverture d'un écran
+  recordFirestoreRead('adventures/a/npcs', 4);                                    // … rouvert
+  recordFirestoreRead('adventures/a/characters', 3, { listener: true, initial: true });
+  recordFirestoreRead('adventures/a/characters', 1, { listener: true });         // vrai changement en direct
+  const entry = usageHistoryEntry(firestoreMetricsSnapshot());
+  assert.equal(entry.reads, 12);
+  assert.equal(entry.initialReads, 3);
+  assert.equal(entry.liveReads, 1);
+  assert.equal(entry.oneShotReads, 8);
+  assert.equal(entry.initialReads + entry.liveReads + entry.oneShotReads, entry.reads);
+  assert.deepEqual(entry.top.find(r => r.collection === 'npcs'), { collection: 'npcs', reads: 8, initialReads: 0, liveReads: 0, oneShotReads: 8, writes: 0 });
+});
+
+test("la séance retenue est le chargement le plus gourmand des dernières 24 h, même après un rechargement", () => {
+  const now = Date.parse('2026-12-06T01:00:00Z');
+  const partie = { startedAt: 'p', endedAt: '2026-12-05T23:30:00Z', reads: 30000, writes: 900 };
+  const rechargement = { startedAt: 'r', endedAt: '2026-12-06T00:59:00Z', reads: 13, writes: 0 };
+  const ancienne = { startedAt: 'a', endedAt: '2026-12-01T22:00:00Z', reads: 50000, writes: 1000 };
+  assert.equal(pickSessionEntry([ancienne, partie, rechargement], now), partie);
+  assert.equal(pickSessionEntry([ancienne], now), null);
+  assert.equal(pickSessionEntry('corrompu', now), null);
+  // fin datée dans le futur (horloge reculée) : ignorée
+  assert.equal(pickSessionEntry([{ startedAt: 'f', endedAt: '2026-12-07T00:00:00Z', reads: 99999, writes: 0 }, partie], now), partie);
+});
+
+test("« initial » sans abonnement reste une lecture ponctuelle (sources exclusives)", () => {
+  resetFirestoreMetrics();
+  recordFirestoreRead('adventures/a/npcs', 2, { initial: true });
+  const snap = firestoreMetricsSnapshot();
+  assert.equal(snap.reads, 2);
+  assert.equal(snap.oneShotReads, 2);
+  assert.equal(snap.initialListenerReads, 0);
+  assert.equal(snap.liveListenerReads, 0);
 });
 
 test("l'historique remplace la séance en cours et ne garde que les dernières", () => {

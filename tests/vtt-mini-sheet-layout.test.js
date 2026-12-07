@@ -61,7 +61,8 @@ test('la poignée redimensionne la variable réellement utilisée par la mini-fi
   assert.match(miniSheet, /aria-label="Redimensionner la mini-fiche"/);
   assert.match(miniSheet, /root\.style\.setProperty\('--vtt-mini-w'/);
   assert.doesNotMatch(miniSheet, /style\.setProperty\('--vtt-ms-w'/);
-  assert.match(css, /\.vtt-ms-resize\s*\{[^}]*width:\s*16px;[^}]*cursor:\s*ew-resize;/s);
+  // Valeurs effectives (la règle finale, en !important, l'emporte sur les précédentes).
+  assert.match(css, /\.vtt-ms-resize\s*\{[^}]*width:\s*10px\s*!important;[^}]*cursor:\s*ew-resize;/s);
   assert.match(css, /\.vtt-ms-resize::after\s*\{[^}]*content:'⋮'/s);
 });
 
@@ -265,7 +266,7 @@ test('l’en-tête affiche classe titre et XP sans élément parasite', () => {
   assert.doesNotMatch(miniSheet, /class="vtt-ms-online-dot /);
   assert.match(miniSheet, /class="vtt-ms-xp-summary"><b>/);
   assert.doesNotMatch(miniSheet, /vtt-ms-xp-summary"><span>[\s\S]*?<i>/);
-  assert.match(css, /\.vtt-ms-xp-summary > b\s*\{[^}]*color:\s*#f3f6fb/);
+  assert.match(css, /\.vtt-ms-xp-summary\s*>\s*b\s*\{[^}]*color:\s*var\(--text-soft\)/);
   assert.match(css, /\.vtt-ms-xp-summary > span\s*\{[^}]*color:\s*#687991/);
 });
 

@@ -215,7 +215,6 @@ function _shopIcon(name, cls = 'shc-svg') {
 let _cats  = [];
 let _items = [];
 let _shopReadableDraft = null;
-let _shopSousTypes = [];
 let _shopCharactersScope = '';
 let _shopCharactersLoad = null;
 let _shopInventorySyncScope = '';
@@ -317,7 +316,6 @@ async function loadShopData() {
   _weaponFormats = weaponFormats;
   _cats.sort((a,b) => (a.ordre||0)-(b.ordre||0));
   _items.sort(compareManualOrder);
-  _shopSousTypes = [...new Set(_items.filter(i=>i.sousType).map(i=>i.sousType))].sort();
   _rebuildShopSearchIndex();
   _persistLegacyShopTemplates(cats, items);
 }
@@ -3232,7 +3230,6 @@ async function _shopLoadDiceSkills() {
 function _shopRenderSkillChipHTML(skillName, val) {
   const v = parseInt(val) || 0;
   const sign = '';
-  const col = v > 0 ? '#22c38e' : v < 0 ? '#ef4444' : 'var(--text-dim)';
   return `<span class="sh-skill-chip" data-skill="${_esc(skillName)}" data-val="${v}"
       style="display:inline-flex;align-items:center;gap:.35rem;padding:.25rem .55rem;
              background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:999px;
@@ -4257,22 +4254,6 @@ function _buildFieldsHtml(tpl,item) {
           </div>`).join('')}
         </div>
         <input class="input-field si-trait-new" id="si-trait-new" placeholder="Nouveau trait… (Entrée pour ajouter, virgules pour plusieurs)" autocomplete="off">
-      </div>`;
-    } else if(f.type==='dispo'){
-      // Quantité en stock + case « Illimité » (dispo = -1). Restauré : le
-      // renderer avait sauté lors du refactor, cassant l'option illimité.
-      const cur = item?.dispo;
-      const isInf = cur === undefined || cur === null || cur === '' || parseInt(cur) < 0;
-      const num = isInf ? '' : (parseInt(cur) || 0);
-      html+=`<div class="form-group"><label>${f.label}</label>
-        <div style="display:flex;align-items:center;gap:.6rem">
-          <input type="number" class="input-field" id="si-dispo" min="0" value="${num}" placeholder="Quantité en stock" style="flex:1" ${isInf?'disabled':''}>
-          <label style="display:flex;align-items:center;gap:.35rem;white-space:nowrap;cursor:pointer;font-size:.85rem">
-            <input type="checkbox" id="si-dispo-infini" ${isInf?'checked':''}
-              data-toggle-disable="si-dispo">
-            ♾️ Illimité
-          </label>
-        </div>
       </div>`;
     } else {
       if (f.type === 'autocomplete') {

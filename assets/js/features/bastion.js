@@ -686,7 +686,7 @@ function _attachListener() {
 // ══════════════════════════════════════════════════════════════════════════════
 async function _bastionBuild(slug) {
   if (!STATE.isAdmin) return;
-  const b = { ...STORE.bastion } || _defaultBastion();
+  const b = { ...(STORE.bastion || _defaultBastion()) };
   const def = _getRoomDef(slug);
   if (!def) return;
 
@@ -2094,15 +2094,13 @@ function _bastionRunPreview() {
       }
     }
     // Productions
-    let weekOr = 0, weekItems = 0;
     for (const slug of Object.keys(b.salles || {})) {
       const s = b.salles[slug];
       if (!s.niveau || s.weeksLeftToBuild > 0) continue;
       const def = _getRoomDef(slug);
       const nv = _getNiveauData(def, s.niveau);
       if (!nv?.prod) continue;
-      if (nv.prod.or > 0) { b.or = (b.or || 0) + nv.prod.or; weekOr += nv.prod.or; }
-      (nv.prod.items || []).forEach(it => { weekItems += (it.q || 1); });
+      if (nv.prod.or > 0) b.or = (b.or || 0) + nv.prod.or;
     }
     // Salaires
     const totalSalaires = (b.personnel || []).reduce((s, e) => s + (parseInt(e.salaire) || 0), 0);
@@ -2209,7 +2207,6 @@ function _bastionOpenTransfer(direction) {
   // Liste déjà triée par _eligibleChars (joueur alpha → ★ par défaut → nom).
   // Default = le perso ★ de l'utilisateur, sinon son premier, sinon le premier de la liste.
   const defaultChar = getDefaultCharForUser(chars, STATE.user?.uid) || chars[0];
-  const bastionOr = STORE.bastion?.or || 0;
   const titre = isDeposit ? '💰 Verser au Bastion' : '💸 Retirer du Trésor commun';
   const cta   = isDeposit ? 'Verser' : 'Retirer';
   const cls   = isDeposit ? 'btn-gold' : 'btn-outline';
@@ -2562,8 +2559,6 @@ function _renderHeader(b) {
   const hasChar = chars.length > 0;
   const bastionOr = b.or || 0;
 
-  // Compteurs d'onglets.
-  const catalog = _getRoomCatalog(b);
   const projects = _roomProjects(b);
   const activePosts = _wallAllPosts().filter(p => p.status !== 'cancelled').length;
   const unread = _bastionWallUnread();
@@ -3482,7 +3477,6 @@ function _bastionShowQuest(id) {
 // Colonne droite du Mur : quêtes ouvertes (quêtes MJ lecture seule + posts type
 // Quête) et offres/demandes. Clic = défilement + surbrillance du post concerné.
 function _renderWallSidebar(b) {
-  const isMj = STATE.isAdmin;
   const active = _wallAllPosts().filter(p => p.status === 'active');
   const questPosts = active.filter(p => p.type === 'quete');
   const offers = active.filter(p => p.type === 'offre' || p.type === 'demande');

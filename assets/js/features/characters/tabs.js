@@ -484,8 +484,6 @@ export function renderCharCompte(c, canEdit) {
       ${visible.map((r,i) => renderRow(r, hidden.length + i, type, canEdit)).join('')}`;
   };
 
-  const otherChars = (STATE.characters||[]).filter(x => x.id !== c.id && x.nom);
-
   return `<div class="cs-section">
     <div class="cs-section-title">💰 Livret de Compte
       <button class="cs-send-gold-btn" data-action="openSendGoldModal" data-id="${c.id}" title="Envoyer de l'or à un autre personnage">↗ Envoyer de l'or</button>

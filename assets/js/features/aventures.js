@@ -337,8 +337,8 @@ function _renderInvitations() {
           (adv.description ? ' · ' + _esc(adv.description) : '') +
         '</span></div>' +
         '<div class="av-invite-actions">' +
-          '<button class="av-btn is-quiet" data-action="_advDeclineInvitation" data-id="' + adv.id + '">Refuser</button>' +
-          '<button class="av-btn is-primary" data-action="_advAcceptInvitation" data-id="' + adv.id + '">Rejoindre</button>' +
+          '<button class="av-btn is-quiet" data-action="_advDeclineInvitation" data-id="' + _esc(adv.id) + '">Refuser</button>' +
+          '<button class="av-btn is-primary" data-action="_advAcceptInvitation" data-id="' + _esc(adv.id) + '">Rejoindre</button>' +
         '</div>' +
       '</article>';
     }).join('') +
@@ -386,7 +386,7 @@ function _renderAdventureList(adventures) {
       const session = _nextSession(adv);
       const char = _characterOf(adv, STATE.user?.uid);
       const role = _role(adv);
-      return '<button type="button" class="av-row' + (selected ? ' is-selected' : '') + (active ? ' is-active' : '') + '" data-action="_advSelect" data-id="' + adv.id + '" data-nav-page="aventures" data-nav-sub="' + adv.id + '">' +
+      return '<button type="button" class="av-row' + (selected ? ' is-selected' : '') + (active ? ' is-active' : '') + '" data-action="_advSelect" data-id="' + _esc(adv.id) + '" data-nav-page="aventures" data-nav-sub="' + _esc(adv.id) + '">' +
         '<span class="av-row-main">' + _emblem(adv, 'is-small') +
           '<span><strong>' + _esc(adv.nom || 'Aventure sans nom') + '</strong>' +
           (active ? '<em>Active</em>' : '') +
@@ -418,7 +418,7 @@ function _renderDetail(adv) {
   const playIcon = '<svg class="av-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
   const primary = current
     ? '<button class="av-btn is-primary" data-navigate="' + (enabled.includes('vtt') ? 'vtt' : 'dashboard') + '">' + playIcon + (enabled.includes('vtt') ? 'Jouer' : 'Ouvrir') + '</button>'
-    : '<button class="av-btn is-primary" data-action="pickAdventure" data-id="' + adv.id + '">' + playIcon + 'Entrer</button>';
+    : '<button class="av-btn is-primary" data-action="pickAdventure" data-id="' + _esc(adv.id) + '">' + playIcon + 'Entrer</button>';
   return '<aside class="av-detail" style="--adventure-color:' + _esc(_colorOf(adv)) + '">' +
     '<button type="button" class="av-detail-close" aria-label="Fermer le détail" data-action="_advCloseDetail">Fermer</button>' +
     '<header class="av-detail-head">' + _emblem(adv) +
@@ -447,11 +447,11 @@ function _renderDetail(adv) {
           const feature = TOGGLEABLE_FEATURES.find(item => item.key === key);
           return '<span>' + _esc(feature?.label || key) + '</span>';
         }).join('') + '</div></section>' : '') +
-      (leaving ? '<section class="av-leave-confirm"><strong>Quitter ' + _esc(adv.nom || 'cette aventure') + ' ?</strong><p>Ton personnage et son contenu seront définitivement supprimés.</p><div><button class="av-btn is-danger" data-action="_advLeaveConfirm" data-id="' + adv.id + '">Quitter et supprimer</button><button class="av-btn is-quiet" data-action="_advLeaveCancel">Annuler</button></div></section>' : '') +
+      (leaving ? '<section class="av-leave-confirm"><strong>Quitter ' + _esc(adv.nom || 'cette aventure') + ' ?</strong><p>Ton personnage et son contenu seront définitivement supprimés.</p><div><button class="av-btn is-danger" data-action="_advLeaveConfirm" data-id="' + _esc(adv.id) + '">Quitter et supprimer</button><button class="av-btn is-quiet" data-action="_advLeaveCancel">Annuler</button></div></section>' : '') +
     '</div>' +
     '<footer class="av-detail-actions">' + primary +
-      (canManage ? '<button class="av-btn is-secondary" data-action="openManageAdventureModal" data-id="' + adv.id + '">Gérer</button>' : '') +
-      (canLeave && !leaving ? '<button class="av-btn is-detail-danger" data-action="_advLeaveAsk" data-id="' + adv.id + '">Quitter</button>' : '') +
+      (canManage ? '<button class="av-btn is-secondary" data-action="openManageAdventureModal" data-id="' + _esc(adv.id) + '">Gérer</button>' : '') +
+      (canLeave && !leaving ? '<button class="av-btn is-detail-danger" data-action="_advLeaveAsk" data-id="' + _esc(adv.id) + '">Quitter</button>' : '') +
     '</footer>' +
   '</aside>';
 }
@@ -580,7 +580,7 @@ function _managePresentation(adv) {
     '<label class="av-field"><span>Nom</span><input id="adv-edit-nom" value="' + _esc(adv.nom || '') + '" maxlength="60" data-input="_advEditPreview"></label>' +
     '<div class="av-field"><span>Couleur de l’emblème</span>' + _colorButtons('adv-edit-color', color) + '</div>' +
     '<label class="av-field"><span>Description</span><textarea id="adv-edit-desc" rows="5">' + _esc(adv.description || '') + '</textarea></label>' +
-    '<div class="av-pane-actions"><button class="av-btn is-primary" data-action="_advSaveMeta" data-id="' + adv.id + '">Enregistrer</button></div>' +
+    '<div class="av-pane-actions"><button class="av-btn is-primary" data-action="_advSaveMeta" data-id="' + _esc(adv.id) + '">Enregistrer</button></div>' +
   '</section>';
 }
 
@@ -592,18 +592,18 @@ function _manageMembers(adv, context) {
     return '<div class="av-manage-member">' + _avatar(adv, uid) +
       '<div><strong>' + _esc(_nameOf(adv, uid)) + '</strong><small>' + (creator ? 'Créateur' : (admin ? 'MJ' : 'Joueur')) + '</small></div>' +
       '<div class="av-member-buttons">' +
-        (replacement && !creator ? '<button data-action="_advRelink" data-adv-id="' + adv.id + '" data-old-uid="' + uid + '" data-new-uid="' + replacement + '">Réassocier</button>' : '') +
-        (!admin && !creator ? '<button data-action="_advPromote" data-adv-id="' + adv.id + '" data-uid="' + uid + '">Nommer MJ</button>' : '') +
-        (!creator ? '<button class="is-danger" data-action="_advRemove" data-adv-id="' + adv.id + '" data-uid="' + uid + '">Retirer</button>' : '') +
+        (replacement && !creator ? '<button data-action="_advRelink" data-adv-id="' + _esc(adv.id) + '" data-old-uid="' + _esc(uid) + '" data-new-uid="' + _esc(replacement) + '">Réassocier</button>' : '') +
+        (!admin && !creator ? '<button data-action="_advPromote" data-adv-id="' + _esc(adv.id) + '" data-uid="' + _esc(uid) + '">Nommer MJ</button>' : '') +
+        (!creator ? '<button class="is-danger" data-action="_advRemove" data-adv-id="' + _esc(adv.id) + '" data-uid="' + _esc(uid) + '">Retirer</button>' : '') +
       '</div></div>';
   }).join('');
   const pending = _pendingEmails(adv);
   return '<section class="av-manage-pane">' +
     '<div class="av-pane-title"><div><span>Membres</span><h3>Accès à l’aventure</h3></div><b>' + context.members.length + '</b></div>' +
     '<div class="av-members-list">' + (memberRows || '<p class="av-muted">Aucun membre.</p>') + '</div>' +
-    '<div class="av-invite-form"><label class="av-field"><span>Inviter par email</span><div><input type="email" id="adv-invite-email" placeholder="email@exemple.com" inputmode="email" autocomplete="email"><button class="av-btn is-primary" data-action="_advInvite" data-id="' + adv.id + '">Inviter</button></div></label></div>' +
+    '<div class="av-invite-form"><label class="av-field"><span>Inviter par email</span><div><input type="email" id="adv-invite-email" placeholder="email@exemple.com" inputmode="email" autocomplete="email"><button class="av-btn is-primary" data-action="_advInvite" data-id="' + _esc(adv.id) + '">Inviter</button></div></label></div>' +
     (pending.length ? '<div class="av-pending-list"><h4>Invitations en attente</h4>' + pending.map(email =>
-      '<div><span>' + _esc(email) + '</span><button data-action="_advCancelInvite" data-adv-id="' + adv.id + '" data-email="' + _esc(email) + '">Annuler</button></div>'
+      '<div><span>' + _esc(email) + '</span><button data-action="_advCancelInvite" data-adv-id="' + _esc(adv.id) + '" data-email="' + _esc(email) + '">Annuler</button></div>'
     ).join('') + '</div>' : '') +
   '</section>';
 }
@@ -615,7 +615,7 @@ function _managePages(adv) {
     '<p class="av-pane-intro">Choisis les sections accessibles dans cette aventure. Chaque changement est enregistré immédiatement.</p>' +
     '<div class="av-feature-grid">' + TOGGLEABLE_FEATURES.map(feature => {
       const locked = isPremiumFeature(feature.key) && !isFeatureAllowedByPlan(feature.key, STATE.profile, adv);
-      return '<button type="button" class="av-feature-toggle' + (enabled.has(feature.key) ? ' is-on' : '') + (locked ? ' is-premium-locked' : '') + '" data-action="_advToggleFeature" data-adv-id="' + adv.id + '" data-feature="' + feature.key + '" aria-pressed="' + enabled.has(feature.key) + '"' + (locked ? ' aria-disabled="true"' : '') + '>' +
+      return '<button type="button" class="av-feature-toggle' + (enabled.has(feature.key) ? ' is-on' : '') + (locked ? ' is-premium-locked' : '') + '" data-action="_advToggleFeature" data-adv-id="' + _esc(adv.id) + '" data-feature="' + feature.key + '" aria-pressed="' + enabled.has(feature.key) + '"' + (locked ? ' aria-disabled="true"' : '') + '>' +
         '<span class="av-feature-mark">' + _esc(String(feature.label || feature.key).charAt(0)) + '</span><strong>' + _esc(feature.label) + '</strong>' +
         (locked ? '<small>Premium</small>' : '') + '<i aria-hidden="true"></i>' +
       '</button>';
@@ -628,16 +628,16 @@ function _manageBackup(adv) {
     '<div class="av-pane-title"><div><span>Sauvegarde</span><h3>Backup JSON</h3></div></div>' +
     '<p class="av-pane-intro">Exporte une copie complète de la campagne ou restaure les données d’une sauvegarde existante.</p>' +
     '<div class="av-backup-cards">' +
-      '<article><strong>Exporter la campagne</strong><p>Crée un fichier JSON contenant les documents de l’aventure.</p><button class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advExport" data-id="' + adv.id + '">' + (locked ? 'Premium requis' : 'Exporter') + '</button></article>' +
-      '<article><strong>Restaurer un backup</strong><p>Réécrit les documents présents dans le fichier sans supprimer les autres.</p><button class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advImport" data-id="' + adv.id + '">' + (locked ? 'Premium requis' : 'Restaurer') + '</button></article>' +
+      '<article><strong>Exporter la campagne</strong><p>Crée un fichier JSON contenant les documents de l’aventure.</p><button class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advExport" data-id="' + _esc(adv.id) + '">' + (locked ? 'Premium requis' : 'Exporter') + '</button></article>' +
+      '<article><strong>Restaurer un backup</strong><p>Réécrit les documents présents dans le fichier sans supprimer les autres.</p><button class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advImport" data-id="' + _esc(adv.id) + '">' + (locked ? 'Premium requis' : 'Restaurer') + '</button></article>' +
     '</div></section>';
 }
 
 function _manageDanger(adv) {
   return '<section class="av-manage-pane">' +
     '<div class="av-pane-title"><div><span>Zone sensible</span><h3>Archivage et suppression</h3></div></div>' +
-    '<div class="av-danger-card"><div><strong>' + (_isArchived(adv) ? 'Réactiver l’aventure' : 'Archiver l’aventure') + '</strong><p>' + (_isArchived(adv) ? 'L’aventure réapparaîtra dans la liste principale.' : 'L’aventure reste accessible depuis le filtre Archivées.') + '</p></div><button class="av-btn" data-action="_advArchive" data-id="' + adv.id + '">' + (_isArchived(adv) ? 'Réactiver' : 'Archiver') + '</button></div>' +
-    (STATE.isSuperAdmin ? '<div class="av-danger-card is-destructive"><div><strong>Supprimer définitivement</strong><p>Saisis exactement le nom de l’aventure pour confirmer.</p><input id="adv-delete-name" placeholder="' + _esc(adv.nom || '') + '"></div><button class="av-btn is-danger" data-action="_advDelete" data-id="' + adv.id + '">Supprimer</button></div>' : '') +
+    '<div class="av-danger-card"><div><strong>' + (_isArchived(adv) ? 'Réactiver l’aventure' : 'Archiver l’aventure') + '</strong><p>' + (_isArchived(adv) ? 'L’aventure réapparaîtra dans la liste principale.' : 'L’aventure reste accessible depuis le filtre Archivées.') + '</p></div><button class="av-btn" data-action="_advArchive" data-id="' + _esc(adv.id) + '">' + (_isArchived(adv) ? 'Réactiver' : 'Archiver') + '</button></div>' +
+    (STATE.isSuperAdmin ? '<div class="av-danger-card is-destructive"><div><strong>Supprimer définitivement</strong><p>Saisis exactement le nom de l’aventure pour confirmer.</p><input id="adv-delete-name" placeholder="' + _esc(adv.nom || '') + '"></div><button class="av-btn is-danger" data-action="_advDelete" data-id="' + _esc(adv.id) + '">Supprimer</button></div>' : '') +
   '</section>';
 }
 
