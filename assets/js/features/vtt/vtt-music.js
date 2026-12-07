@@ -1182,8 +1182,10 @@ function _syncAmbience(ms) {
   }
   const sound = _sounds.find(s => s.id === id);
   if (!sound) {
-    // Joueur (ou catalogue pas encore prêt) : charge le son ciblé puis réessaie.
-    const loader = STATE.isAdmin
+    // Catalogue pas encore ouvert (joueur, ou MJ sans le panneau Musique) : 1 lecture
+    // pour le son ciblé au lieu de toute la bibliothèque (≈ 640 docs). Le catalogue
+    // complet ne se charge qu'à l'ouverture du panneau.
+    const loader = _musicCatalogStarted
       ? _startMusicCatalogListeners().then(() => _sounds.find(s => s.id === id) || null)
       : _loadMusicSoundById(id);
     loader.then(found => { if (found && _musicState?.ambienceSoundId === id) _syncAmbience(_musicState); });
@@ -1271,7 +1273,7 @@ function _syncMusicPlayback(ms) {
 
   const sound = _sounds.find(s=>s.id===ms.currentSoundId);
   if (!sound) {
-    const loader = STATE.isAdmin
+    const loader = _musicCatalogStarted
       ? _startMusicCatalogListeners().then(() => _sounds.find(s => s.id === ms.currentSoundId) || null)
       : _loadMusicSoundById(ms.currentSoundId);
     loader.then(found => {
