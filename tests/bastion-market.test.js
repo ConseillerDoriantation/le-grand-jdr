@@ -298,6 +298,20 @@ test('adjuger : objet au gagnant, or bloqué au vendeur ; refus sans offre, obje
   assert.throws(() => planMarketClose({ post: withBid(150), seller: s, winner: null }), { code: 'bidder' });
 });
 
+test('adjuger une ancienne enchère remet l’objet en dépôt, sans retirer un exemplaire au vendeur', () => {
+  const current = withBid(150);
+  const post = { ...current, listing: { ...current.listing, v: 1, items: [{ ...ring, upgrades: { statBonus: { fo: 1 } } }] } };
+  const s = { ...freeSeller(), inventaire: [] };
+  const plan = planMarketClose({ post, seller: s, winner: kael(), expectedBid: 150 });
+  assert.equal(plan.winnerPatch.inventaire.at(-1).nom, ring.nom);
+  assert.deepEqual(plan.winnerPatch.inventaire.at(-1).upgrades, { statBonus: { fo: 1 } });
+  assert.equal(plan.sellerPatch.inventaire, undefined);
+  assert.equal(plan.winnerPatch.compte, undefined);
+  assert.equal(calcOr({ compte: plan.sellerPatch.compte }), 250);
+  assert.equal(plan.postPatch.status, 'resolved');
+  assert.throws(() => planMarketClose({ post: { ...post, ...plan.postPatch }, seller: s, winner: kael() }), { code: 'sold' });
+});
+
 test('achat immédiat tant qu’aucune offre ne l’atteint ; retrait = offre remboursée', () => {
   const plan = planMarketPurchase({ post: withBid(150), buyer: buyer(), seller: freeSeller(), prevBidder: kael(), buyerUid: 'u-borin', now: H, date: 'd' });
   assert.equal(calcOr({ compte: plan.buyerPatch.compte }), 20);

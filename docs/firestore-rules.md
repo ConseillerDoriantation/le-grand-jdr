@@ -372,6 +372,63 @@ function bastionGoldTransferAllowed(adventureId, bastionId, before, after) {
     charTransfer.get('direction', '') == transfer.direction;
 }
 
+// Dépôt d'objet uniquement : le coffre conserve ses lignes existantes et
+// ajoute la copie d'un objet retiré de la fiche dans la même transaction.
+function bastionItemDepositAllowed(adventureId, before, after) {
+  let deposit = after.get('lastItemDeposit', {});
+  let charId = deposit.get('charId', '');
+  let charPath = /databases/$(database)/documents/adventures/$(adventureId)/characters/$(charId);
+  let chest = before.get('coffre', []);
+  let nextChest = after.get('coffre', []);
+  let history = before.get('historique', []);
+  let nextHistory = after.get('historique', []);
+  return after.diff(before).affectedKeys().hasOnly(['coffre', 'historique', 'lastItemDeposit']) &&
+    deposit.get('id', '') is string && deposit.id != '' &&
+    deposit.id != before.get('lastItemDeposit', {}).get('id', '') &&
+    deposit.get('uid', '') == request.auth.uid &&
+    deposit.get('amount', 0) is int && deposit.amount > 0 &&
+    deposit.get('sourceIndex', -1) is int && deposit.sourceIndex >= 0 &&
+    charId is string && charId != '' && canControlAdventureCharacter(adventureId, charId) &&
+    nextChest is list && nextChest.size() == chest.size() + 1 &&
+    nextHistory is list && nextHistory.size() > 0 &&
+    nextHistory[0].get('transferId', '') == deposit.id && nextHistory[0].get('type', '') == 'depot_item' &&
+    nextHistory[0].get('msg', '').size() <= 280 &&
+    nextHistory == [nextHistory[0]].concat(history.size() > 29 ? history[0:29] : history) &&
+    bastionItemDepositContentAllowed(get(charPath).data, getAfter(charPath).data, deposit, chest, nextChest);
+}
+function bastionItemDepositContentAllowed(before, after, deposit, chest, nextChest) {
+  let inventory = before.get('inventaire', []);
+  let nextInventory = after.get('inventaire', []);
+  let index = deposit.sourceIndex;
+  let entry = nextChest[chest.size()];
+  let item = inventory[index];
+  return nextInventory is list &&
+    after.diff(before).affectedKeys().hasOnly(['inventaire', 'inventoryHistory', 'equipement', 'statsBonus']) &&
+    nextChest == chest.concat([entry]) &&
+    entry.keys().hasOnly(['id', 'nom', 'emoji', 'quantite', 'source', 'weekAdded', 'originalItem']) &&
+    entry.get('id', '') == deposit.id && entry.get('quantite', 0) == deposit.amount &&
+    entry.get('nom', '') != '' && entry.nom == item.get('nom', '') &&
+    entry.get('source', '').size() <= 100 && entry.get('emoji', '').size() <= 32 &&
+    entry.get('originalItem', {}) is map && entry.originalItem.get('qte', 0) == 1 &&
+    entry.originalItem.diff(item).affectedKeys().hasOnly(['qte']) &&
+    bastionItemDepositDebitAllowed(inventory, nextInventory, index, item, deposit.amount);
+}
+function bastionItemDepositDebitAllowed(before, after, index, item, amount) {
+  let rawQty = item.get('qte', null);
+  let qty = rawQty == null || rawQty == '' ? 1 : int(rawQty);
+  let prefix = index == 0 ? [] : before[0:index];
+  let suffix = index + 1 == before.size() ? [] : before[index + 1:before.size()];
+  return (qty == 1 && before.size() - after.size() == amount &&
+      before.removeAll([item]) == after.removeAll([item])) ||
+    (qty > 1 && amount <= qty && (
+      (qty == amount && after == prefix.concat(suffix)) ||
+      (qty > amount && after.size() == before.size() &&
+        after[index].get('qte', 0) == qty - amount &&
+        after[index].diff(item).affectedKeys().hasOnly(['qte']) &&
+        after == prefix.concat([after[index]]).concat(suffix))
+    ));
+}
+
 function bastionInvestmentCreateAllowed(adventureId) {
   let data = request.resource.data;
   return data.get('uid', '') == request.auth.uid
@@ -567,14 +624,16 @@ function marketBidAllowed(adventureId, before, after) {
          (before.listing.get('bid', null) == null || after.listing.bid.amount > before.listing.bid.amount) &&
          after.listing.get('bidCount', 0) == before.listing.get('bidCount', 0) + 1;
 }
-// Adjudication : le vendeur (auteur) accepte la meilleure offre quand il le
+// Adjudication : l'auteur ou le propriétaire du personnage vendeur accepte la meilleure offre quand il le
 // décide ; l'annonce passe « vendue » au nom du meilleur enchérisseur. L'objet
 // et l'or passent par la clause « Don entre membres », dans la même transaction.
-function marketAdjudicateAllowed(before, after) {
+function marketAdjudicateAllowed(adventureId, before, after) {
   return isMarketListing(before) &&
          before.listing.get('mode', 'fixed') == 'auction' &&
          before.get('status', 'active') == 'active' &&
-         before.get('uid', '') == request.auth.uid &&
+         (before.get('uid', '') == request.auth.uid ||
+           (before.listing.get('sellerCharId', before.get('charId', '')) == before.get('charId', '') &&
+            ownsAdventureCharacter(adventureId, before.get('charId', '')))) &&
          before.listing.get('bid', null) is map &&
          after.diff(before).affectedKeys().hasOnly(['status', 'listing', 'updatedAt']) &&
          after.get('status', '') == 'resolved' &&
@@ -776,6 +835,7 @@ match /adventures/{adventureId} {
     allow list: if isAdvAdmin(adventureId);
     allow create, delete: if isAdvAdmin(adventureId);
     allow update: if isAdvAdmin(adventureId) ||
+      (canUseBastion(adventureId, id) && bastionItemDepositAllowed(adventureId, resource.data, request.resource.data)) ||
       (canUseBastion(adventureId, id) && bastionGoldTransferAllowed(adventureId, id, resource.data, request.resource.data));
   }
   // Cagnotte ciblée des salles : un document cumulé par joueur/personnage/salle.
@@ -846,7 +906,7 @@ match /adventures/{adventureId} {
         .hasOnly(['reactions', 'commentCount', 'updatedAt']) ||
       marketPurchaseAllowed(resource.data, request.resource.data) ||
       marketBidAllowed(adventureId, resource.data, request.resource.data) ||
-      marketAdjudicateAllowed(resource.data, request.resource.data)
+      marketAdjudicateAllowed(adventureId, resource.data, request.resource.data)
     );
     allow delete: if inAdventure(adventureId) && (
       isAdvAdmin(adventureId) || resource.data.get('uid', '') == request.auth.uid

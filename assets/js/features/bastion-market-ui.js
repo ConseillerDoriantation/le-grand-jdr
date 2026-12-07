@@ -166,6 +166,10 @@ function _views() {
 }
 const _isMine = view => !!view && view.sellerUid === _uid();
 const _canManage = view => _isMine(view) || !!STATE.isAdmin;
+const _canAdjudicate = (view, seller = _char(view.sellerCharId)) => !!STATE.isAdmin
+  || (!!_uid() && (view.authorUid === _uid() || (view.authorCharId === view.sellerCharId && seller?.uid === _uid())));
+const _isSellerAuction = view => view.auction && !STATE.isAdmin && _canAdjudicate(view);
+const _isMyListing = view => _isMine(view) || _isSellerAuction(view);
 
 // Acheteur = personnage « Je joue » du Bastion (sinon le personnage principal).
 function _buyer() {
@@ -282,8 +286,8 @@ function _bidButtons(view, cls = '') {
 
 // Bouton « Adjuger » (vendeur ou MJ) : désactivé, avec la raison, si l'objet
 // n'est pas rangé chez le vendeur.
-function _adjudicateButton(view, cls = 'bs-w-go', label = 'Adjuger') {
-  if (!view.auction || !view.bid) return '';
+function _adjudicateButton(view, cls = 'bs-w-go', label = 'Accepter l’offre') {
+  if (!view.auction || !view.bid || !_canAdjudicate(view)) return '';
   const warn = _availWarn(view);
   return warn
     ? `<button type="button" class="bs-w-btn ${cls}" disabled title="${_esc(warn)}">${label} · ${_esc(_gold(view.bid.amount))}</button>`
@@ -306,7 +310,9 @@ export function marketWallBlockHtml(post) {
   const chips = itemChips(item).map(_chipHtml).join('');
   let actions = '';
   if (view.state === 'open') {
-    actions = _isMine(view) ? _sellerButtons(view, 'bs-w-sm') : view.auction ? _bidButtons(view, 'bs-w-sm') : _buyButton(view, 'bs-w-sm');
+    actions = _isMine(view) ? _sellerButtons(view, 'bs-w-sm')
+      : _isSellerAuction(view) ? _adjudicateButton(view, 'bs-w-go bs-w-sm')
+      : view.auction ? _bidButtons(view, 'bs-w-sm') : _buyButton(view, 'bs-w-sm');
   } else {
     actions = `<span class="bs-mk-state is-${view.state}">${_stateLine(view)}</span>`;
   }
@@ -373,8 +379,8 @@ function _listHtml(all) {
   const closed = all.filter(view => view.state !== 'open' && _matches(view))
     .sort((a, b) => (b.soldAt || b.ts) - (a.soldAt || a.ts)).slice(0, 30);
   const filtering = MK.ui.family !== 'all' || !!MK.ui.query;
-  const forSale = open.filter(view => !_isMine(view));
-  const mine = open.filter(_isMine);
+  const forSale = open.filter(view => !_isMyListing(view));
+  const mine = open.filter(_isMyListing);
   const emptyForSale = all.some(view => view.state === 'open')
     ? (filtering ? 'Aucune vente ne correspond.' : 'Aucune vente d’un autre aventurier pour l’instant.')
     : 'Le marché est vide. Mets un objet en vente : il apparaîtra ici et sur le mur.';
@@ -407,8 +413,8 @@ function _sheetActions(view) {
   const buyer = _buyer();
   let main = '';
   let hint = '';
-  if (_isMine(view)) {
-    main = _sellerButtons(view);
+  if (_isMine(view) || _isSellerAuction(view)) {
+    main = _isMine(view) ? _sellerButtons(view) : _adjudicateButton(view);
     hint = _availWarn(view) || (!view.auction ? 'Ta vente : l’objet reste dans ton inventaire jusqu’à l’achat.'
       : view.bid ? `Adjuge quand l’offre te convient : l’objet part à ${_esc(view.bid.name)} et ${_esc(_gold(view.bid.amount))} arrivent dans ta bourse.`
         : 'Ton enchère : l’objet reste dans ton inventaire jusqu’à ce que tu l’adjuges.');
@@ -494,8 +500,8 @@ function _summarySheetHtml(all) {
       <span class="bs-mk-status">Sélectionne un objet pour voir sa fiche et le comparer à ton équipement.</span>
     </header>
     <div class="bs-mk-facts">
-      ${_fact('En vente', open.filter(view => !_isMine(view)).length)}
-      ${_fact('Mes ventes', open.filter(_isMine).length)}
+      ${_fact('En vente', open.filter(view => !_isMyListing(view)).length)}
+      ${_fact('Mes ventes', open.filter(_isMyListing).length)}
       ${_fact('Ventes conclues', sold.length)}
       ${buyer ? _fact(`Bourse de ${buyer.nom || '?'}`, _gold(calcOr(buyer))) : ''}
     </div>
@@ -696,13 +702,13 @@ async function _adjudicate(id, shownAmount) {
   const post = _post(id);
   const view = post ? marketListingView(post) : null;
   if (!view || view.state !== 'open' || !view.auction || !view.bid) { showNotif('Aucune offre à accepter.', 'error'); return; }
-  if (!_canManage(view)) { showNotif('Seul le vendeur (ou le MJ) peut adjuger cette enchère.', 'error'); return; }
+  if (!_canAdjudicate(view)) { showNotif('Seul le vendeur (ou le MJ) peut adjuger cette enchère.', 'error'); return; }
   const expectedBid = Number(shownAmount) || view.bid.amount;
   const ok = await confirmModal(`Adjuger <b>${_esc(_lot(view))}</b> à <b>${_esc(view.bid.name)}</b> pour <b>${_esc(_gold(expectedBid))}</b> ?<br>
-    <span style="display:inline-block;margin-top:.45rem">L’objet quitte l’inventaire de ${_esc(view.sellerName)} et l’or arrive dans sa bourse.</span>`, {
+    <span style="display:inline-block;margin-top:.45rem">${view.escrow ? 'L’objet en dépôt rejoint le gagnant' : `L’objet quitte l’inventaire de ${_esc(view.sellerName)}`} et l’or arrive dans la bourse du vendeur.</span>`, {
     title: 'Adjuger l’enchère', confirmLabel: `Adjuger · ${_gold(expectedBid)}`, danger: false, icon: '⚖',
   }).catch(() => false);
-  if (!ok) return;
+  if (!ok || MK.busy) return;
   MK.busy = true;
   try {
     const winnerId = view.bid.charId;
@@ -711,6 +717,7 @@ async function _adjudicate(id, shownAmount) {
       { col: 'characters', id: view.sellerCharId },
       { col: 'characters', id: winnerId },
     ], ([freshPost, freshSeller, freshWinner]) => {
+      if (freshPost && !_canAdjudicate(marketListingView(freshPost), freshSeller)) throw new MarketError('seller', 'Ce personnage ne peut plus adjuger cette enchère.');
       const result = planMarketClose({
         post: freshPost, seller: freshSeller, winner: freshWinner, expectedBid, now: Date.now(), date: _today(), actor: _actor(),
       });

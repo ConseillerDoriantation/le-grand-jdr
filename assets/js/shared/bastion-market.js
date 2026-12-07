@@ -76,6 +76,8 @@ export function marketListingView(post = {}) {
     unitPrice: Math.round(price / qty * 100) / 100,
     name: String(item.nom || listing.name || 'Objet'),
     rarity: itemRarity(item),
+    authorUid: String(post.uid || ''),
+    authorCharId: String(post.charId || ''),
     sellerUid: String(listing.sellerUid || post.uid || ''),
     sellerCharId: String(listing.sellerCharId || post.charId || ''),
     sellerName: String(post.charName || post.author || 'Personnage'),
@@ -425,26 +427,33 @@ export function planMarketClose({ post, seller, winner, expectedBid = null, now 
   }
   if (!seller) throw new MarketError('seller', 'Le personnage vendeur n’existe plus.');
   if (!winner) throw new MarketError('bidder', 'Le personnage de la meilleure offre n’existe plus : retire l’enchère.');
+  if (seller.id !== view.sellerCharId || winner.id === seller.id) throw new MarketError('changed', 'Le vendeur ou l’enchérisseur ne correspond plus à l’annonce.');
   const lot = _lotLabel(view);
   const sellerName = String(seller.nom || view.sellerName).slice(0, 80);
-  const { inventory, free, worn } = _units(seller, view.item);
-  if (free.length < view.qty) {
-    throw free.length + worn.length >= view.qty
-      ? new MarketError('worn', `${sellerName} porte encore cet objet : il faut le déséquiper pour l’adjuger.`)
-      : new MarketError('missing', `${sellerName} n’a plus cet objet : retire l’enchère, l’offre sera remboursée.`);
+  let sold = view.items;
+  let sellerInventory = null;
+  if (!view.escrow) {
+    const { inventory, free, worn } = _units(seller, view.item);
+    if (free.length < view.qty) {
+      throw free.length + worn.length >= view.qty
+        ? new MarketError('worn', `${sellerName} porte encore cet objet : il faut le déséquiper pour l’adjuger.`)
+        : new MarketError('missing', `${sellerName} n’a plus cet objet : retire l’enchère, l’offre sera remboursée.`);
+    }
+    const taken = new Set(free.slice(0, view.qty).map(m => m.index));
+    sold = inventory.filter((_, i) => taken.has(i));
+    sellerInventory = inventory.filter((_, i) => !taken.has(i));
   }
-  const taken = new Set(free.slice(0, view.qty).map(m => m.index));
   const winnerName = view.bid.name;
   return {
     view,
     winnerPatch: {
-      inventaire: [...(Array.isArray(winner.inventaire) ? winner.inventaire : []), ..._copies(inventory.filter((_, i) => taken.has(i)))],
+      inventaire: [...(Array.isArray(winner.inventaire) ? winner.inventaire : []), ..._copies(sold)],
       ...inventoryHistoryPayload(winner, [makeInventoryHistoryEntry('receive', view.item, view.qty, {
         ...actor, at: now, source: MARKET_SOURCE, targetName: sellerName, note: `Enchère · ${_gold(view.bid.amount)}`,
       })]),
     },
     sellerPatch: {
-      inventaire: inventory.filter((_, i) => !taken.has(i)),
+      ...(sellerInventory ? { inventaire: sellerInventory } : {}),
       compte: marketLedgerPayload(seller, view.bid.amount, `Enchère · ${lot} → ${winnerName}`, date),
       ...inventoryHistoryPayload(seller, [makeInventoryHistoryEntry('sell', view.item, view.qty, {
         ...actor, at: now, source: MARKET_SOURCE, targetName: winnerName, note: `+${_gold(view.bid.amount)}`,

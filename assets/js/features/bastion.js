@@ -26,7 +26,7 @@ import { timeAgo } from '../shared/relative-time.js';
 import { openModal, closeModal, confirmModal, modalSection } from '../shared/modal.js';
 import { _esc, _norm, appSplashHtml, skeletonHtml } from '../shared/html.js';
 import { calcOr, getDefaultCharForUser } from '../shared/char-stats.js';
-import { getVisibleCharacters } from '../shared/character-state.js';
+import { canControlCharacter, getVisibleCharacters } from '../shared/character-state.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
 import { pickImageFile, compressDataUrl } from '../shared/image-upload.js';
 import { applyEmotes, linkify } from './chat/chat-format.js';
@@ -49,6 +49,7 @@ import {
 } from '../shared/bastion-wall.js';
 import { buildGoldAccount } from '../shared/economy.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../shared/inventory-history.js';
+import { BastionChestError, bastionDepositGroups, planBastionDeposit } from '../shared/bastion-chest.js';
 import { shouldRestoreLegacyBastionCatalog } from '../shared/bastion-catalog.js';
 import { bastionEqualShare, bastionRoomProjects, roomFundingPlan, roomInvestmentAvailable, roomInvestmentContributors as investmentContributors } from '../shared/bastion-investments.js';
 import { bastionSignalSnapshot, chooseBastion, updateBastionDirectory, waitForBastionScope, touchBastionWallActivity, refreshBastionWallDot } from '../shared/bastion-signal.js';
@@ -471,9 +472,10 @@ function _addHistorique(b, type, msg) {
 
 function _addToCoffre(b, item, source) {
   // On regroupe par shopItemId si présent, sinon par nom
-  const matchKey = (c) => item.shopItemId
+  // Une production ne doit pas hériter des améliorations d'un dépôt joueur.
+  const matchKey = (c) => !String(c.source || '').startsWith('🎒 ') && (item.shopItemId
     ? c.originalItem?.itemId === item.shopItemId
-    : c.nom === item.nom && !c.originalItem?.itemId;
+    : c.nom === item.nom && !c.originalItem?.itemId);
   const existing = (b.coffre || []).find(matchKey);
   if (existing) {
     existing.quantite = (existing.quantite || 0) + (item.q || 1);
@@ -1024,9 +1026,9 @@ async function _bastionSaveAccess(button) {
 // ACTIONS — Inventaire (déposer / retirer un objet)
 // ══════════════════════════════════════════════════════════════════════════════
 function _bastionOpenDeposit() {
-  if (!STATE.isAdmin || !STORE.bastion) return;
-  let chars = _eligibleChars().filter(c => (c.inventaire || []).length > 0);
-  if (!chars.length) { showNotif('Aucun personnage avec inventaire.', 'error'); return; }
+  if (!STORE.bastion || !STORE.bastionId) return;
+  const chars = _eligibleChars().filter(c => bastionDepositGroups(c).length);
+  if (!chars.length) { showNotif('Aucun objet rangé à déposer.', 'info'); return; }
 
   const capacity = _bastionCapacity(STORE.bastion);
   const used = _bastionInvCount(STORE.bastion);
@@ -1041,7 +1043,7 @@ function _bastionOpenDeposit() {
       <div class="form-group" style="margin:0 0 .6rem">
         <label>Depuis le personnage</label>
         <select class="input-field" id="bas-dep-char" data-change="_bastionRefreshDepositItems">
-          ${chars.map(c => `<option value="${c.id}"${c.id === defaultChar.id ? ' selected' : ''}>${_esc(c.nom || '?')}</option>`).join('')}
+          ${chars.map(c => `<option value="${_esc(c.id)}"${c.id === defaultChar.id ? ' selected' : ''}>${_esc(c.nom || '?')}</option>`).join('')}
         </select>
       </div>
       <div class="form-group" style="margin:0 0 .6rem">
@@ -1055,7 +1057,7 @@ function _bastionOpenDeposit() {
           <button type="button" class="btn btn-outline btn-sm" data-action="_bastionFillDepositMax">Tout</button>
         </div>
       </div>`)}
-    <button class="btn btn-gold" style="width:100%" data-action="_bastionDoDeposit">📥 Déposer</button>
+    <button class="btn btn-gold" style="width:100%" data-action="_bastionDoDeposit" data-bastion-id="${_esc(STORE.bastionId)}">📥 Déposer</button>
   `, { subtitle: 'Transférer un objet vers le coffre commun', accent: '#f4c430' });
   _bastionRefreshDepositItems();
 }
@@ -1064,107 +1066,69 @@ function _bastionFillDepositMax() {
   if (qte && qte.max) qte.value = qte.max;
 }
 
-// Regroupe l'inventaire par (itemId + nom) — même algo que la fiche perso.
-// Renvoie [{ key, item: template, totalQte, indices: [realIdx,...] }]
-function _groupInventaire(inv) {
-  const grouped = [];
-  (inv || []).forEach((item, realIdx) => {
-    const key = (item.itemId || '') + '||' + (item.nom || '');
-    let g = grouped.find(x => x.key === key);
-    if (!g) {
-      g = { key, item: { ...item, qte: 0 }, totalQte: 0, indices: [] };
-      grouped.push(g);
-    }
-    g.totalQte += parseInt(item.qte) || 1;
-    g.indices.push(realIdx);
-  });
-  return grouped;
-}
-
-// Buffer module-level : regroupements actifs dans la modal de dépôt
-
 function _bastionRefreshDepositItems() {
   const charId = document.getElementById('bas-dep-char')?.value;
-  const char = (STATE.characters || []).find(c => c.id === charId);
+  const char = _eligibleChars().find(c => c.id === charId);
   const sel = document.getElementById('bas-dep-item');
-  if (!sel || !char) return;
-  STORE.depositGroups = _groupInventaire(char.inventaire);
+  if (!sel) return;
+  STORE.depositGroups = char ? bastionDepositGroups(char) : [];
   sel.innerHTML = STORE.depositGroups.length
-    ? STORE.depositGroups.map((g, i) => `<option value="${i}">${_esc(g.item.nom || '?')} ×${g.totalQte}${g.item.rarete ? ` (${g.item.rarete})` : ''}</option>`).join('')
-    : `<option value="">-- Inventaire vide --</option>`;
+    ? STORE.depositGroups.map((g, i) => `<option value="${i}">${_esc(g.item.nom || '?')} ×${g.totalQte}${g.item.rarete ? ` (${_esc(g.item.rarete)})` : ''}</option>`).join('')
+    : `<option value="">Aucun objet rangé</option>`;
   _bastionRefreshDepositMax();
 }
 function _bastionRefreshDepositMax() {
   const gi = parseInt(document.getElementById('bas-dep-item')?.value);
   const qte = document.getElementById('bas-dep-qte');
   const info = document.getElementById('bas-dep-info');
-  if (!qte || isNaN(gi)) return;
-  const group = STORE.depositGroups[gi];
-  if (!group) return;
-  const maxQte = group.totalQte;
+  if (!qte) return;
+  const maxQte = Math.max(0, Math.min(STORE.depositGroups[gi]?.totalQte || 0, _bastionCapacity(STORE.bastion) - _bastionInvCount(STORE.bastion)));
   qte.max = maxQte;
-  qte.value = maxQte;
-  if (info) info.textContent = `(stack disponible : ${maxQte})`;
+  qte.value = maxQte || '';
+  qte.disabled = !maxQte;
+  const submit = document.querySelector('[data-action="_bastionDoDeposit"]');
+  if (submit) submit.disabled = !maxQte;
+  if (info) info.textContent = maxQte ? `(maximum : ${maxQte})` : '';
 }
 
-async function _bastionChestTransfer(char, plan) {
+async function _bastionChestTransfer(char, plan, { deposit = false } = {}) {
   const { bastionId } = STORE;
-  if (!STATE.isAdmin || !bastionId || !char || STORE.transferInProgress) return;
+  if (!bastionId || !canControlCharacter(char) || (!deposit && !STATE.isAdmin) || STORE.transferInProgress) return;
   STORE.transferInProgress = true;
   try {
     const result = await runDocsTransaction([
       { col: 'bastion', id: bastionId }, { col: 'characters', id: char.id },
     ], ([raw, freshChar]) => {
       if (!freshChar || !raw) throw new Error('Données du transfert introuvables.');
+      if (!canControlCharacter(freshChar)) throw new BastionChestError('Ce personnage ne peut pas effectuer ce transfert.');
       const { bastion: b } = _normalizeBastionDoc(raw, bastionId);
       const change = plan(b, freshChar);
       return { result: change, writes: [
-        { col: 'bastion', id: bastionId, data: { coffre: b.coffre, historique: b.historique } },
+        { col: 'bastion', id: bastionId, data: change.bastionPatch || { coffre: b.coffre, historique: b.historique } },
         { col: 'characters', id: char.id, data: change.character },
       ] };
     });
     Object.assign(char, result.character);
     closeModal();
     showNotif(result.message, 'success');
-  } catch (error) { notifySaveError(error); }
+  } catch (error) {
+    if (error instanceof BastionChestError) showNotif(error.message, 'error');
+    else notifySaveError(error, deposit && error?.code === 'permission-denied' ? 'Dépôt refusé : vérifie l’accès au Bastion et la mise à jour des règles du coffre.' : undefined);
+  }
   finally { STORE.transferInProgress = false; }
 }
 
-async function _bastionDoDeposit() {
+async function _bastionDoDeposit(button) {
+  if (button.dataset.bastionId !== STORE.bastionId) { showNotif('Le Bastion a changé. Rouvre le dépôt.', 'error'); return; }
   const charId = document.getElementById('bas-dep-char')?.value;
   const char = _eligibleChars().find(c => c.id === charId);
   const groupKey = STORE.depositGroups[parseInt(document.getElementById('bas-dep-item')?.value)]?.key;
-  const qte = parseInt(document.getElementById('bas-dep-qte')?.value) || 0;
-  if (!char || !groupKey || qte <= 0) { showNotif('Sélection invalide.', 'error'); return; }
-  const itemId = newDocId('bastion');
-  await _bastionChestTransfer(char, (b, freshChar) => {
-    const inventaire = [...(freshChar.inventaire || [])];
-    const group = _groupInventaire(inventaire).find(entry => entry.key === groupKey);
-    if (!group || qte > group.totalQte) throw new Error('Quantité indisponible.');
-    if (_bastionInvCount(b) + qte > _bastionCapacity(b)) throw new Error('Coffre plein.');
-    let remaining = qte;
-    for (const index of [...group.indices].reverse()) {
-      if (remaining === 0) break;
-      const entry = inventaire[index];
-      const qty = parseInt(entry.qte) || 1;
-      const take = Math.min(qty, remaining);
-      if (take === qty) inventaire.splice(index, 1);
-      else inventaire[index] = { ...entry, qte: qty - take };
-      remaining -= take;
-    }
-    const item = group.item;
-    const existing = (b.coffre || []).find(c => c.nom === item.nom && (c.originalItem?.itemId || '') === (item.itemId || ''));
-    if (existing) { existing.quantite = (Number(existing.quantite) || 0) + qte; existing.weekAdded = b.semaine; }
-    else b.coffre = [...(b.coffre || []), {
-      id: itemId, nom: item.nom, emoji: item.icone || '📦', quantite: qte, source: `🎒 ${freshChar.nom || '?'}`,
-      weekAdded: b.semaine, originalItem: { ...item, qte: 1 },
-    }];
-    _addHistorique(b, 'depot_item', `📥 ${freshChar.nom || 'Un héros'} dépose ${qte}× ${item.nom || '?'}`);
-    const history = inventoryHistoryPayload(freshChar, makeInventoryHistoryEntry('send', item, qte, {
-      actorUid: STATE.user?.uid || '', source: 'Bastion', targetName: b.nom,
-    }));
-    return { character: { inventaire, ...history }, message: `${qte} × ${item.nom} déposé au coffre.` };
-  });
+  const amount = Number(document.getElementById('bas-dep-qte')?.value);
+  if (!char || !groupKey || !Number.isSafeInteger(amount) || amount <= 0) { showNotif('Sélection invalide.', 'error'); return; }
+  const id = newDocId('bastion'), actorUid = STATE.user?.uid || '', now = Date.now();
+  await _bastionChestTransfer(char, (b, freshChar) => planBastionDeposit({
+    bastion: b, character: { ...freshChar, id: char.id }, key: groupKey, amount, available: _bastionCapacity(b) - _bastionInvCount(b), actorUid, id, now,
+  }), { deposit: true });
 }
 
 async function _bastionDoWithdraw(coffreId) {
@@ -2968,6 +2932,7 @@ function _renderCoffre(b) {
   const isFull = used >= capacity;
   const chars = _eligibleChars();
   const hasEligibleChar = chars.length > 0;
+  const canDepositItems = hasEligibleChar;
   const canMoveItems = STATE.isAdmin && hasEligibleChar;
   const scope = _bastionScopeChar();
   const prod = _bastionProductionSummary(b);
@@ -3000,7 +2965,7 @@ function _renderCoffre(b) {
     <div class="bs-w-fchips">
       ${CATS.filter(k => k === 'all' || counts[k] > 0).map(k => `<button class="bs-w-fchip${STORE.coffreFilter === k ? ' on' : ''}"${_COFFRE_CATS[k] ? ` style="--tc:${_COFFRE_CATS[k].c}"` : ''} data-action="_bastionSetCoffreFilter" data-filter="${k}">${_COFFRE_CATS[k] ? '<i></i>' : ''}${CAT_LABEL(k)}<span>${counts[k]}</span></button>`).join('')}
     </div>
-    ${canMoveItems ? `<button class="bs-w-btn bs-w-go bs-v-deposit" data-action="_bastionOpenDeposit" ${isFull ? 'disabled title="Coffre plein — améliore l\'Entrepôt"' : ''}>＋ Déposer un objet</button>` : '<small class="bs-access-note">Les transferts d’objets sont gérés par le MJ.</small>'}
+    ${canDepositItems ? `<button class="bs-w-btn bs-w-go bs-v-deposit" data-action="_bastionOpenDeposit" ${isFull ? 'disabled title="Coffre plein — améliore l\'Entrepôt"' : ''}>＋ Déposer un objet</button>` : ''}
   </div>`;
 
   // Filtrage + tri.
@@ -3039,7 +3004,7 @@ function _renderCoffre(b) {
   </div>`;
 
   // Besace du perso courant + mouvements récents (historique hors admin).
-  const besace = canMoveItems && scope ? _groupInventaire(scope.inventaire) : [];
+  const besace = canDepositItems && scope ? bastionDepositGroups(scope) : [];
   const besaceHtml = besace.length
     ? besace.map(g => `<div class="bs-v-mv"><span class="bs-v-mv-ic">${_esc(g.item.icone || g.item.emoji || '📦')}</span><span class="bs-v-mv-tx">${_esc(g.item.nom || '?')}<small>×${g.totalQte}${g.item.rarete ? ` · ${_esc(g.item.rarete)}` : ''}</small></span><button class="bs-w-btn bs-w-sm" data-action="_bastionOpenDeposit"${isFull ? ' disabled' : ''}>Déposer</button></div>`).join('')
     : `<p class="bs-side-empty">Inventaire vide.</p>`;
@@ -3051,7 +3016,7 @@ function _renderCoffre(b) {
   return `<div class="bs-v-layout">
     <div class="bs-v-main">${band}${tools}${table}</div>
     <aside class="bs-mur-side">
-      ${canMoveItems ? `<div class="bs-side-card"><h3 class="bs-side-h">🎒 Ma besace${scope ? ` · ${_esc(scope.nom)}` : ''} <span>${besace.length}</span></h3>${besaceHtml}</div>` : ''}
+      ${canDepositItems ? `<div class="bs-side-card"><h3 class="bs-side-h">🎒 Ma besace${scope ? ` · ${_esc(scope.nom)}` : ''} <span>${besace.length}</span></h3>${besaceHtml}</div>` : ''}
       <div class="bs-side-card"><h3 class="bs-side-h">🔁 Mouvements récents</h3>${movesHtml}</div>
     </aside>
   </div>`;
@@ -4095,7 +4060,7 @@ registerActions({
   _bastionSaveIdentite:     () => _bastionSaveIdentite(),
   _bastionResetAll:         () => _bastionResetAll(),
   _bastionFillDepositMax:   () => _bastionFillDepositMax(),
-  _bastionDoDeposit:        () => _bastionDoDeposit(),
+  _bastionDoDeposit:        (btn) => _bastionDoDeposit(btn),
   _bastionDoWithdraw:       (btn) => _bastionDoWithdraw(btn.dataset.id),
   _bastionEditRoom:         (btn) => _bastionEditRoom(btn.dataset.slug),
   _bastionReturnToCatalog:  (btn) => _bastionReturnToCatalog(btn.dataset.slug),
