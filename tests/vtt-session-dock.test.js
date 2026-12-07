@@ -98,7 +98,7 @@ test('une musique active reprend après actualisation sans recréer son lecteur'
 
 test('les commandes musicales répondent avant le retour Firestore', () => {
   assert.match(music, /function _setMusicState\(patch\) \{[\s\S]*?_syncMusicPlayback\(\{ \.\.\._musicState, \.\.\.patch \}\);[\s\S]*?setDoc\(_musicStateRef\(\), patch/);
-  assert.match(music, /sound\.hideTitle = hideTitle;[\s\S]*?_setMusicState\(\{ currentTitleHidden: hideTitle \}\);[\s\S]*?updateDoc\(_sonRef\(soundId\), \{ hideTitle \}\)\.catch/);
+  assert.match(music, /sound\.hideTitle = hideTitle;[\s\S]*?_setMusicState\(\{ currentTitleHidden: hideTitle \}\);[\s\S]*?_writeSound\('update', soundId, \{ hideTitle \}\)\.catch/);
 });
 
 test('un effet sonore ponctuel se superpose sans remplacer la musique ni l’ambiance', () => {
