@@ -31,7 +31,6 @@ import { _MAP_IMG_DEPS, _renderAllTokens, _renderAnnotLayer, _clearHL, _deselect
 import { isTemporarySummonToken, reserveSummonTokens } from './vtt-summon-utils.js';
 import { controlledCharacterTokens, invocableCharacterTokens } from './vtt-token-control.js';
 
-let _trayFilter       = 'all'; // filtre actif : 'all'|'player'|'npc'|'enemy'
 let _traySearch       = '';    // filtre texte appliqué à la réserve
 let _reserveFilter    = (() => { try { const value = localStorage.getItem('vtt-reserve-filter') || 'all'; return value === 'online' ? 'player' : value; } catch { return 'all'; } })();
 let _bstSearch        = '';    // filtre texte appliqué au bestiaire
@@ -69,7 +68,6 @@ export function _resetTraySearch() { _traySearch = ''; }
 // ═══════════════════════════════════════════════════════════════════
 // TRAY — panneau latéral MJ
 // ═══════════════════════════════════════════════════════════════════
-export function _vttTrayFilter(f) { _trayFilter = f; _renderTraySoon(); }
 export function _vttTraySearch(v) { _traySearch = String(v || ''); _renderTraySoon(); }
 export function _vttTrayClearSearch() { _traySearch = ''; _renderTraySoon(); }
 export function _vttDistributionSearch(v) {

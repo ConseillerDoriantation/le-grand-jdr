@@ -15,7 +15,6 @@ import { _select } from './vtt.js';           // sélection token (transverse)
 import { normalizeTokenTurnOrder, tokenHealthMeta } from './vtt-token-visual.js';
 import { canControlCharacter } from '../../shared/character-state.js';
 
-let _combatTab = 'allies'; // 'allies' (joueurs + PNJ) | 'enemies' (MJ only)
 // Popover « ordre détaillé » du ruban : réutilise _trackerRow (réordonner / tour
 // actif / flags). Ouvert au clic sur le Round. Sera replié dans le panneau
 // glissant en phase 5.
@@ -237,12 +236,6 @@ function _vttToggleOrderPanel() {
   _showOrder = !_showOrder;
   _renderCombatTracker();
 }
-function _vttCombatTab(tab) {
-  if (tab !== 'allies' && tab !== 'enemies') return;
-  if (tab === 'enemies' && !STATE.isAdmin) return;
-  _combatTab = tab;
-  _renderCombatTracker();
-}
 function _vttTrackerFocus(tokId) {
   // Centrer/sélectionner le token cliqué
   const t = VS.tokens[tokId]?.data;
@@ -258,7 +251,6 @@ export {
   _trackerPortrait,
   _trackerRow,
   _iniEntry,
-  _vttCombatTab,
   _vttToggleOrderPanel,
   _vttTrackerFocus,
 };

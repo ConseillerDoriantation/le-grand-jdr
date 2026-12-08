@@ -10,7 +10,6 @@ import { isTypingTarget } from '../../shared/typing-target.js';
 import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { registerActions } from '../../core/actions.js';
-import Sortable from '../../vendor/sortable.esm.js';
 import { getDocData, getDocDataSilent, saveDoc, replaceDoc, loadCollection, subscribeCollection, subscribeDoc, addToCol } from '../../data/firestore.js';
 import {
   db,
@@ -26,13 +25,12 @@ import {
   deleteField,
   query,
   where,
-  limit,
 } from '../../config/firebase.js';
 import { getMod, getModFromScore, calcPVMax, calcPMMax, calcGardeMax, calcPalier, getMaitriseBonus, statShort, computeEquipStatsBonus, calcOr } from '../../shared/char-stats.js';
 import { useGold } from '../../shared/economy.js';
 import { calcCriticalEffectTotal, criticalEffectFormulaLabel } from '../../shared/character-rules.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../../shared/inventory-history.js';
-import { getArmorSetData, getMainWeapon, getItemTraits, getEquippedSourceItem, resolveEquippedInventoryIndices, getCharDamageProfile, getCharFullDamageProfile } from '../../shared/equipment-utils.js';
+import { getArmorSetData, getMainWeapon, getItemTraits, getEquippedSourceItem, resolveEquippedInventoryIndices, getCharFullDamageProfile } from '../../shared/equipment-utils.js';
 import { getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
 import { buildProjectionPatch, switchBuild } from '../../shared/character-builds.js';
 import { loadWeaponFormats } from '../../shared/weapon-formats.js';
@@ -100,7 +98,7 @@ import {
   _annotCol,
   _annotRef,
 } from './vtt-refs.js';
-import { CELL, CELL_M, TYPE_COLOR, hpColor, _STAT_KEY, _STAT_COLOR, _STAT_RGB, _VTT_RUNE_META, _MS_BONUS_BUFF } from './vtt-constants.js';
+import { CELL, CELL_M, TYPE_COLOR, _VTT_RUNE_META, _MS_BONUS_BUFF } from './vtt-constants.js';
 import { _drawGrid, _loadKonva, _stageToWorld, _renderMapImages, _buildTokenVisual, _buildAnnotVisual, vttLowFx, setVttLowFx, _stripShadows } from './vtt-render.js';
 import { fogHasUnlimitedVision, fogVisionRadiusCells, vttCanvasPixelRatio, vttPinchCameraTransform } from './vtt-fog-performance.js';
 import { vttStructureLegendSvg, vttWallState } from './vtt-wall-utils.js';
@@ -193,9 +191,7 @@ import {
   _renderTraySoon,
   _renderPageTabs,
   _switchPage,
-  _trayTab,
   _resetTraySearch,
-  _vttTrayFilter,
   _vttTraySearch,
   _vttTrayClearSearch,
   _vttBstSearch,
@@ -235,7 +231,7 @@ import {
 } from './vtt-tray.js';
 import {
   VTT_ACTION_RUNE, _parseDice, _maxDice, _maxEffectDisplay, _effectDisplay,
-  _vttSortDmgFormula, _vttSortSoinFormula, _vttAmpDispCircleSize, _vttSpellActionMode,
+  _vttSortDmgFormula, _vttSortSoinFormula, _vttSpellActionMode,
   _vttDisplayRunes,
 } from './vtt-spell-display.js';
 import { spellCostRes, _calcSortMana } from '../characters/spells-calc.js';
@@ -287,7 +283,7 @@ import {
 } from './vtt-timer.js';
 import { _renderWeatherBtn, _applyWeather, _vttWeatherToggle, _vttSetWeather } from './vtt-weather.js';
 import {
-  _renderCombatTracker, _renderCombatTrackerSoon, _vttCombatTab, _vttTrackerFocus, _vttToggleOrderPanel,
+  _renderCombatTracker, _renderCombatTrackerSoon, _vttTrackerFocus, _vttToggleOrderPanel,
 } from './vtt-combat-tracker.js';
 import {
   _startPresence, _resetPresence, _renderSessionBtn, _renderPresenceCol, _vttToggleSessionLive,
@@ -295,7 +291,7 @@ import {
 } from './vtt-presence.js';
 import {
   _renderMiniSheet, _vttToggleMiniSheet, _vttSelectMiniChar, _msCanEdit, _msCanEditVitals, _msFlushNoteDrafts,
-  _vttMsTab, _vttMsStyleToggle, _vttMsToggleCap, _vttMsToggleHistory, _vttMsAttackSlot, _vttMsAddNote, _vttMsToggleNote,
+  _vttMsTab, _vttMsStyleToggle, _vttMsToggleCap, _vttMsToggleHistory, _vttMsAddNote, _vttMsToggleNote,
   _vttMsDeleteNote, _vttMsEquip, _vttMsUnequip, _vttMsUnequipAll, _vttMsEquipPicker,
   _vttMsSlotChange, _vttMsDeleteItem, _vttMsConsumeItem, _vttMsRecycle, _vttMsSendPicker, _vttMsConfirmSend,
   _vttMsInvSearch, _vttMsInvCat, _vttMsInvClear, _vttMsSortSearch, _vttMsSortCat,
@@ -342,17 +338,6 @@ function _vttResolveArg(token, el) {
   if (/^-?\d+$/.test(token))      return parseInt(token, 10);
   if (/^-?\d*\.\d+$/.test(token)) return parseFloat(token);
   return token;
-}
-// Helper : ferme la modal avant d'appeler fn(...args). Utilisable via data-vtt-fn.
-function _vttCloseAnd(fnName, ...args) {
-  if (typeof closeModal === 'function') closeModal();
-  const fn = VTT_ACTIONS?.[fnName] || window[fnName];
-  if (typeof fn !== 'function') {
-    console.warn('[vtt] action introuvable apres fermeture modale:', fnName);
-    return;
-  }
-  const result = fn(...args);
-  if (result?.catch) result.catch(e => console.error('[vtt] action modale:', fnName, e));
 }
 
 // [_vttToggleLogDetail → vtt-chat.js (importé en haut)]
@@ -547,9 +532,6 @@ let _rangeTouchPreviewKey = null;
 // Quand _aimOpt est posée, un clic sur un token résout l'action sur cette cible.
 export let _aimOpt     = null;   // option pré-choisie en attente de cible
 let _aimSrcId   = null;   // token source de la visée
-let _actBar     = null;   // barre d'action DOM ancrée au token sélectionné
-let _actBarSrc  = null;   // srcId courant de la barre d'action
-let _actBarRAF  = 0;      // rAF de re-positionnement de la barre
 let _mtCtx      = null; // contexte multi-cibles actif { srcId, opt, optIdx, targets[], maxTargets, lines Map }
 let _mtBroadcasting = false; // évite un write active:false si rien n'a été diffusé
 let _mtPending  = null; // cibles validées en attente du roll : string[]
@@ -561,7 +543,6 @@ let _selfCells  = [];   // cases Konva cliquables (losange Manhattan)
 // [VS.selectedMulti → VS.selectedMulti] (défaut dans vtt-state.js)
 let _multiDragOrigin= null;        // { [id]: {x,y} } positions au début du drag groupé
 let _middlePanActive= false;       // true pendant le pan caméra au clic molette
-let _suppressTokenClickUntil = 0;   // bloque le click synthétique après clic droit/molette
 // [_autoSyncDone → vtt-autosync.js]
 // [VS.weaponFormats / VS.damageTypes → VS.weaponFormats / VS.damageTypes (vtt-state.js)]
 let _spellMatrices = null;   // cache matrices MJ (armes invoquées, combos config)
@@ -1221,7 +1202,6 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
     const roll = Math.floor(Math.random() * 20) + 1;
     const tot = roll + sagMod;
     const success = roll === 20 || (roll !== 1 && tot >= dd);
-    const rollStr = `JS Sa ${roll}${sagMod>=0?'+':''}${sagMod}=${tot} vs DD${dd}`;
     if (success) {
       await logConcentration({ cond, lib, roll, total: tot, dd, passed: true });
     } else {
@@ -4083,13 +4063,6 @@ async function _vttUndoMove(id) {
 /** Parse "2d6+3", "1d8", "1d4-1" → lance et retourne le total. */
 // [_parseDice → vtt-spell-display.js (importé en haut)]
 
-function _rollDice(formula) {
-  const p = _parseDice(formula);
-  if (!p) return Math.max(1, parseInt(formula)||1);
-  let total = 0;
-  for (let i=0; i<p.n; i++) total += Math.floor(Math.random()*p.sides)+1;
-  return total + p.mod;
-}
 /** Variante détaillée : retourne aussi les rolls individuels et le mod.
  *  Utile pour afficher "1d4(3) +2 = 5" dans les logs. */
 export function _rollDiceDetailed(formula) {
@@ -7209,8 +7182,6 @@ let _actModalReturn = null;
 const _multiCastFree = new Map();
 // Sorts gratuits one-shot (déclenchement d'un sort suspendu) — Set<"${tokenId}_${sortIdx}">
 const _freeNextCast = new Set();
-// Flag : true pendant l'exécution d'un sort suspendu (évite la re-suspension en boucle)
-let _suspendedTriggerActive = false;
 
 /** Affiche le modal de sélection d'attaque. */
 // _execAttack ouvre le sélecteur d'action.
@@ -7582,7 +7553,6 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   ];
 
   // Rendu d'un bouton option — card avec stats pills bien lisibles
-  const _pill = (cls, html) => `<span class="vtt-aopt-pill ${cls}">${html}</span>`;
   const _actionKind = (o) => {
     const raw = String(o?.actionType || o?.actionMode || o?.modeAction || o?._itemAction?.actionType || o?._itemAction?.actionMode || '').toLowerCase();
     if (raw.includes('bonus')) return 'bonus';
@@ -7593,8 +7563,6 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     const dist     = noTgt ? null : _tokenAttackDistance(src, tgt, o.portee);
     const canHit   = noTgt ? true : dist <= o.portee;
     const onCooldown = (o.cooldownRemaining || 0) > 0;
-    const isHeal   = !!o.isHeal;
-    const isUtil   = !!(o.isCaSort || o.isUtil);
     const stack    = o._itemAction?.stackCount > 1 && o._itemAction?.consommable
                        ? `<span class="vtt-aopt-stack">×${o._itemAction.stackCount}</span>` : '';
     const desc     = (o.actionDescription || '').trim();
@@ -10149,7 +10117,6 @@ async function _zoneValidate(finalize = true) {
     }
   }
 
-  const { optIdx } = _zoneCtx;
   const _finalTargets = _zoneCtx._finalTargets || targets;   // union (multi-zones) ou cibles de l'unique zone
   _zoneClear();
 
@@ -13016,8 +12983,6 @@ async function _vttRollAttack() {
     if (opt.sortIdx !== undefined) {
       _freeNextCast.delete(`${srcId}_${opt.sortIdx}`);
     }
-    // Reset du flag de déclenchement de sort suspendu (le cast est terminé)
-    _suspendedTriggerActive = false;
     _cleanup();
   }
 }
@@ -17274,63 +17239,9 @@ async function _vttPromoteImprovised(tokenId, destination = '') {
 }
 
 // ── Création d'ennemis personnalisés ────────────────────────────────
+// Ancienne action « Créer un ennemi » : ouvre désormais l'improvisation.
 function _vttCreateEnemy() {
   return _vttImproviser();
-  /* ancienne modale conservée ci-dessous pour compatibilité des anciennes actions */
-  openModal('👹 Créer un ennemi', `
-    <div class="vtt-form">
-      <div class="form-group"><label>Nom</label>
-        <input id="ve-name" type="text" placeholder="ex : Gobelin" autofocus></div>
-      <div class="vtt-form-row">
-        <div class="form-group"><label>PV Max</label>
-          <input id="ve-hp" type="number" value="20" min="1"></div>
-        <div class="form-group"><label>CA / Défense</label>
-          <input id="ve-ca" type="number" value="10" min="0"></div>
-      </div>
-      <div class="vtt-form-row">
-        <div class="form-group"><label>⚔️ Dégâts (dés)</label>
-          <input id="ve-atk" type="text" value="1d6" placeholder="1d6, 2d4+2…"></div>
-        <div class="form-group"><label>🏃 Mouvement</label>
-          <input id="ve-mv" type="number" value="4" min="1"></div>
-      </div>
-      <div class="vtt-form-row">
-        <div class="form-group"><label>🎯 Portée (cases)</label>
-          <input id="ve-range" type="number" value="1" min="1"></div>
-        <div class="form-group"><label>Nombre à créer</label>
-          <input id="ve-count" type="number" value="1" min="1" max="20"></div>
-      </div>
-      <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem">
-        <button class="btn-secondary" data-action="close-modal">Annuler</button>
-        <button class="btn-primary" data-vtt-fn="_vttConfirmCreateEnemy">Créer</button>
-      </div>
-    </div>`);
-}
-async function _vttConfirmCreateEnemy() {
-  const name  = (document.getElementById('ve-name')?.value||'').trim() || 'Ennemi';
-  const hp    = Math.max(1, parseInt(document.getElementById('ve-hp')?.value)||20);
-  const ca    = parseInt(document.getElementById('ve-ca')?.value)||10;
-  const atk   = document.getElementById('ve-atk')?.value.trim()||'1d6';
-  const mv    = Math.max(1, parseInt(document.getElementById('ve-mv')?.value)||4);
-  const range = Math.max(1, parseInt(document.getElementById('ve-range')?.value)||1);
-  const count = Math.min(20, Math.max(1, parseInt(document.getElementById('ve-count')?.value)||1));
-  closeModalDirect();
-  const batch = writeBatch(db);
-  for (let i=0; i<count; i++) {
-    const ref = doc(_toksCol());
-    batch.set(ref, {
-      name: count>1 ? `${name} ${i+1}` : name,
-      type: 'enemy', characterId: null, npcId: null, ownerId: null,
-      pageId: VS.activePage?.id||null,
-      col: VS.activePage ? Math.min(VS.activePage.cols-1, Math.floor(VS.activePage.cols/2)+i) : i,
-      row: VS.activePage ? Math.floor(VS.activePage.rows/2) : 0,
-      visible: true,
-      hp, hpMax: hp, attackDice: atk, defense: ca, movement: mv, range,
-      imageUrl: null, movedThisTurn: false, attackedThisTurn: false, bonusActionThisTurn: false, reactionThisTurn: false,
-      createdAt: serverTimestamp(),
-    });
-  }
-  await batch.commit().catch(()=>showNotif('Erreur création','error'));
-  showNotif(`👹 ${count>1?`${count} ennemis créés`:'Ennemi créé'} !`,'success');
 }
 
 // Créer une nouvelle instance indépendante d'un ennemi (PV séparés)
@@ -17876,11 +17787,8 @@ function _keyHandler(e) {
 // empilés deviennent inutilisables. On les transforme alors en un panneau à
 // onglets — un seul visible, pleine hauteur — sans ajouter de fenêtre. Choix
 // mémorisé. Sur grand écran, le CSS ignore cet état et garde les deux empilés.
-let _rcolView = 'inspector';
-try { const v = localStorage.getItem('vtt-rcol-view'); if (v === 'chat' || v === 'inspector') _rcolView = v; } catch {}
 function _vttRcolView(view) {
   if (view !== 'chat' && view !== 'inspector') return;
-  _rcolView = view;
   try { localStorage.setItem('vtt-rcol-view', view); } catch {}
   const col = document.getElementById('vtt-right-col');
   if (col) col.dataset.rcolView = view;
@@ -18577,7 +18485,6 @@ export const VTT_ACTIONS = {
   _vttFinderPick,
   _vttChatFilter,
   _vttChatShowNew,
-  _vttMsAttackSlot,
   _vttUndoDraw,
   _vttRedoDraw,
   _invPickToggle,
@@ -18640,8 +18547,6 @@ export const VTT_ACTIONS = {
   _vttClearAoptSearch,
   _vttClearBuffs,
   _vttClearReserveSummons,
-  _vttCloseAnd,
-  _vttCombatTab,
   _vttConditionAdd,
   _vttConditionApply,
   _vttConditionConfig,
@@ -18656,7 +18561,6 @@ export const VTT_ACTIONS = {
   _vttConfirmAddBuff,
   _vttSyncAddBuffRows,
   _vttConfirmAddPage,
-  _vttConfirmCreateEnemy,
   _vttConfirmEditPage,
   _vttPremiumInfo,
   _vttCourir,
@@ -18949,7 +18853,6 @@ export const VTT_ACTIONS = {
   _vttTool,
   _vttTrackerFocus,
   _vttTrayClearSearch,
-  _vttTrayFilter,
   _vttTraySearch,
   _vttBstSearch,
   _vttBstClearSearch,
