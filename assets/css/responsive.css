@@ -475,12 +475,9 @@
 
   /* Bestiaire : cartes et panel */
   .bst-panel-slot  { max-width: 100% !important; }
-  .bst-panel-body  { padding: 14px 14px 32px; }
-  .bst-section-title { font-size: .8rem; }
 
   /* ── 3. Overflow horizontal — protection au niveau des conteneurs ── */
   .main-content,
-  .bst-page,
   .app-layout    { max-width: 100%; }
 
   /* ── 4. Inputs numériques — pleine largeur sur mobile ── */
@@ -633,55 +630,16 @@
 
 /* En-têtes métiers : même géométrie, sans effet de "hero" disparate. */
 
-#main-content[data-page="bestiaire"] .bst-title-cluster {
-  display: none !important;
-}
-
-#main-content[data-page="bestiaire"] .bst-shell-head {
-  justify-content: flex-end;
-}
-
-#main-content[data-page="bestiaire"] .bst-shell-head:not(:has(.bst-head-actions > *)) {
-  display: none;
-}
-
 #main-content[data-page="world"] .world-atlas,
 #main-content[data-page="players"] .pp-page {
   gap: 0;
 }
 
-#main-content[data-page="bestiaire"] .bst-title-cluster p {
-  margin-top: 3px;
-  color: var(--text-muted);
-  font-size: .76rem;
-  font-style: normal;
-  line-height: 1.35;
-}
-
-#main-content[data-page="bestiaire"] .bst-shell-head {
-  align-items: center;
-  min-height: 0;
-  margin: 0 0 8px !important;
-  padding: 0 !important;
-  border: 0;
-}
-
 /* La mission active reste un contenu ; l'etat vide n'a pas besoin d'un titre. */
 #main-content[data-page="story"] .trame-banner--empty { display: none; }
 
-#main-content[data-page="bestiaire"] .bst-kicker {
-  margin-bottom: 2px;
-  color: var(--text-dim);
-  font-size: .56rem;
-  letter-spacing: .1em;
-}
-
 @media (max-width: 768px) {
   #main-content[data-page] { --app-page-gutter: 0px; }
-
-  #main-content[data-page="bestiaire"] .bst-shell-head {
-    align-items: flex-start;
-  }
 
   #main-content[data-page="agenda"] .ag-hero-actions,
   #main-content[data-page="bastion"] .bs-hero-actions { justify-content: flex-start; }
