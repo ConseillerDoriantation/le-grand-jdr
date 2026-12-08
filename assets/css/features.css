@@ -542,8 +542,8 @@
 
 /* Annule le max-width global pour utiliser tout l'écran */
 .hall-root {
-  max-width:100% !important;
-  margin:0 !important;
+  max-width:100%;
+  margin:0;
 }
 .hall-root.ach-drop-active::after { content:'Déposez pour créer un haut-fait'; position:fixed; z-index:999; inset:18px; display:grid; place-items:center; border:2px dashed #7eb0ff; border-radius:18px; background:rgba(5,12,23,.86); color:#dceaff; font-family:var(--font-display,'Cinzel',serif); font-size:22px; letter-spacing:.02em; pointer-events:none; backdrop-filter:blur(7px); }
 
@@ -3941,7 +3941,7 @@ body .modal:has(.achm) .achm-head { margin-bottom:8px; }
 .ach-rail { top:74px; right:14px; bottom:20px; width:46px; z-index:30; }
 .ach-rail-track { inset:0 0 0 auto; width:46px; }
 .ach-rail-line { top:0; right:14px; bottom:0; width:2px; border-radius:2px; background:var(--border-md); }
-.ach-rail-thumb { top:0 !important; right:11px; width:8px; min-height:22px; border:0; border-radius:5px; background:var(--gold-2,#7eb0ff); opacity:.9; box-shadow:0 0 10px rgba(126,176,255,.36); will-change:transform; }
+.ach-rail-thumb { top:0; right:11px; width:8px; min-height:22px; border:0; border-radius:5px; background:var(--gold-2,#7eb0ff); opacity:.9; box-shadow:0 0 10px rgba(126,176,255,.36); will-change:transform; }
 .ach-rail button { right:10px; min-height:2px; width:18px; justify-content:flex-end; }
 .ach-rail button .ach-rail-tick { order:0; width:10px; height:2px; margin:0; border-radius:2px; background:var(--text-dim); box-shadow:none; opacity:.55; }
 .ach-rail button.is-band .ach-rail-tick { width:14px; opacity:.9; }
