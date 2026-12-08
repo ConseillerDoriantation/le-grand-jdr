@@ -21,9 +21,12 @@
 // supprimer). Edit/delete/réactions/gestion nécessitent les règles Firestore MAJ.
 // ══════════════════════════════════════════════════════════════════════════════
 import {
-  db, collection, query, where, orderBy, limit, onSnapshot, addDoc, updateDoc,
-  serverTimestamp, doc, getDoc, getDocFromCache, setDoc, deleteDoc, deleteField,
-} from '../config/firebase.js';
+  watchMyConvos, watchConvoMessages, watchTyping, watchChatReadsOf,
+  loadChatReads, loadChatImage, loadUserProfile,
+  sendChatMessage, addChatImage, editChatMessage, setChatReaction, deleteChatMessage, deleteChatImage,
+  createGroupConvo, createDmConvo, updateConvo, bumpConvoPreview, deleteConvo,
+  saveChatRead, writeTyping, saveMemberProfiles,
+} from '../data/chat-repo.js';
 import { getCurrentAdventureId, getDocData, subscribeCollection } from '../data/firestore.js';
 import { PRESENCE_TTL_MS } from '../shared/presence-ttl.js';
 import { STATE } from '../core/state.js';
@@ -105,16 +108,8 @@ const _chatIcon = (name, cls = '') => `<svg class="chat-ic${cls ? ` ${cls}` : ''
 
 // ── Refs ──────────────────────────────────────────────────────────────────────
 const _adv = () => getCurrentAdventureId();
-const _msgsCol  = () => { const a = _adv(); return a ? collection(db, 'adventures', a, 'chatMessages') : null; };
-const _convosCol = () => { const a = _adv(); return a ? collection(db, 'adventures', a, 'chatConvos') : null; };
-const _convoRef = (id) => { const a = _adv(); return a ? doc(db, 'adventures', a, 'chatConvos', id) : null; };
-const _msgRef   = (id) => { const a = _adv(); return a ? doc(db, 'adventures', a, 'chatMessages', id) : null; };
-const _imgsCol  = () => { const a = _adv(); return a ? collection(db, 'adventures', a, 'chatImages') : null; };
-const _imgRef   = (id) => { const a = _adv(); return a ? doc(db, 'adventures', a, 'chatImages', id) : null; };
-const _readRef  = () => { const a = _adv(); return (a && _uid) ? doc(db, 'adventures', a, 'chatReads', _uid) : null; };
-const _readsRefOf = (u) => { const a = _adv(); return (a && u) ? doc(db, 'adventures', a, 'chatReads', u) : null; };
-const _typingCol = () => { const a = _adv(); return a ? collection(db, 'adventures', a, 'chatTyping') : null; };
-const _typingRef = () => { const a = _adv(); return (a && _uid) ? doc(db, 'adventures', a, 'chatTyping', _uid) : null; };
+// Accès Firestore : data/chat-repo.js (suppose une aventure → garde _adv()).
+const _canWrite = () => !!(_adv() && _uid);
 const _dmId = (a, b) => 'dm_' + [a, b].sort().join('_');   // id déterministe → 1 DM par paire
 const _atMillis = (m) => (m?.at?.toMillis ? m.at.toMillis() : (Number(m?.at) || 0));
 const _lastMillis = (g) => (g?.lastAt?.toMillis ? g.lastAt.toMillis() : (Number(g?.lastAt) || 0));
@@ -141,16 +136,14 @@ export async function initChat(uid) {
   _mount();
 
   _readsSaved = {};
-  try { const s = await getDoc(_readRef()); const d = s.data() || {}; _reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; _readsSaved = { ..._reads }; }
+  try { const d = await loadChatReads(_uid); _reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; _readsSaved = { ..._reads }; }
   catch { _reads = {}; }
 
   _advLimit = HISTORY;
   _subscribeAdv();
 
-  const ccol = _convosCol();
-  if (ccol && _uid) _unsubGroups = onSnapshot(
-    query(ccol, where('members', 'array-contains', _uid)),
-    snap => { _groups = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).sort((a, b) => _lastMillis(b) - _lastMillis(a)); _onData('groups'); },
+  if (_canWrite()) _unsubGroups = watchMyConvos(_uid,
+    list => { _groups = list.sort((a, b) => _lastMillis(b) - _lastMillis(a)); _onData('groups'); },
     err => console.warn('[chat] groups', err?.code || err),
   );
 }
@@ -317,19 +310,17 @@ function _updateOnlineDots() {
 // Abonnements messages (avec limite paginée). Re-souscrits par « charger plus ».
 function _subscribeAdv() {
   if (_unsubAdv) { try { _unsubAdv(); } catch {} _unsubAdv = null; }
-  const mcol = _msgsCol(); if (!mcol) return;
-  _unsubAdv = onSnapshot(
-    query(mcol, where('convoId', '==', ADV), orderBy('at', 'desc'), limit(_advLimit)),
-    snap => { _advMsgs = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).reverse(); _onData(ADV); },
+  if (!_adv()) return;
+  _unsubAdv = watchConvoMessages(ADV, _advLimit,
+    list => { _advMsgs = list; _onData(ADV); },
     err => console.warn('[chat] adv', err?.code, err?.message || err),
   );
 }
 function _subscribeConvo(id) {
   if (_unsubConvo) { try { _unsubConvo(); } catch {} _unsubConvo = null; }
-  const mcol = _msgsCol(); if (!mcol) return;
-  _unsubConvo = onSnapshot(
-    query(mcol, where('convoId', '==', id), orderBy('at', 'desc'), limit(_convoLimit)),
-    snap => { _convoMsgs = snap.docs.map(d => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })).reverse(); _onData('convo'); },
+  if (!_adv()) return;
+  _unsubConvo = watchConvoMessages(id, _convoLimit,
+    list => { _convoMsgs = list; _onData('convo'); },
     err => console.warn('[chat] convo', err?.code, err?.message || err),
   );
 }
@@ -859,9 +850,8 @@ async function _healMembers(members) {
   const patch = {}; let changed = false, ghostFound = false;
   for (const u of toCheck) {
     try {
-      const snap = await getDoc(doc(db, 'users', u));
-      if (!snap.exists()) { _ghosts.add(u); ghostFound = true; continue; }   // compte supprimé
-      const d = snap.data() || {};
+      const d = await loadUserProfile(u);
+      if (!d) { _ghosts.add(u); ghostFound = true; continue; }   // compte supprimé
       const entry = { pseudo: d.pseudo || d.email || '', email: d.email || '', avatarIcon: d.avatarIcon || '' };
       profiles[u] = { ...(typeof profiles[u] === 'object' && profiles[u] ? profiles[u] : {}), ...entry };
       patch[`memberProfiles.${u}`] = profiles[u];
@@ -869,7 +859,7 @@ async function _healMembers(members) {
     } catch { /* accès refusé → on ignore, la liste reste bonne */ }
   }
   if (_open && _sheet) _renderSheet();
-  if (changed) updateDoc(doc(db, 'adventures', adv.id), patch).catch(() => {});
+  if (changed) saveMemberProfiles(adv.id, patch).catch(() => {});
   void ghostFound;
 }
 
@@ -939,11 +929,10 @@ function _teardownConvo() {
 // ── « écrit… » (typing) — quota strict : 1 doc/joueur, write throttlé à 4 s,
 // suspendu si onglet caché, listener seulement quand une conv est ouverte. ──
 function _subscribeTyping(convoId) {
-  const col = _typingCol(); if (!col) return;
-  _unsubTyping = onSnapshot(col, snap => {
+  if (!_adv()) return;
+  _unsubTyping = watchTyping(list => {
     const now = Date.now();
-    _typing = snap.docs
-      .map(d => ({ uid: d.id, ...d.data({ serverTimestamps: 'estimate' }) }))
+    _typing = list
       .filter(t => t.uid !== _uid && t.convoId === convoId && _atMillis({ at: t.at }) > now - 6000)
       .map(t => t.uid);
     _renderTyping();
@@ -954,8 +943,7 @@ function _signalTyping() {
   const now = Date.now();
   if (now - _typingWroteAt > 4000) {   // throttle : jamais par frappe
     _typingWroteAt = now;
-    const ref = _typingRef();
-    if (ref) setDoc(ref, { convoId: _openId, at: serverTimestamp() }).catch(() => {});
+    if (_canWrite()) writeTyping(_uid, _openId).catch(() => {});
   }
   clearTimeout(_typingClearTimer);
   // Arrêt de frappe : aucune écriture « effacer » (les lecteurs expirent déjà
@@ -966,8 +954,7 @@ function _clearTyping() {
   clearTimeout(_typingClearTimer);
   if (!_typingWroteAt) return;
   _typingWroteAt = 0;
-  const ref = _typingRef();
-  if (ref) setDoc(ref, { convoId: '', at: 0 }).catch(() => {});
+  if (_canWrite()) writeTyping(_uid, '').catch(() => {});
 }
 function _renderTyping() {
   const el = document.getElementById('chat-typing'); if (!el) return;
@@ -983,9 +970,9 @@ function _renderTyping() {
 // ── « Vu » (DM) : on écoute le doc chatReads de l'AUTRE (1 listener). ──
 function _subscribeReads(convoId) {
   const other = _otherDmUid(_convoById(convoId)); if (!other) return;
-  const ref = _readsRefOf(other); if (!ref) return;
-  _unsubReads = onSnapshot(ref, snap => {
-    _otherReads = Number(snap.data()?.[convoId]) || 0;
+  if (!_adv()) return;
+  _unsubReads = watchChatReadsOf(other, data => {
+    _otherReads = Number(data[convoId]) || 0;
     if (_view === 'convo' && _openId === convoId) _renderMessages();
   }, err => console.warn('[chat] reads', err?.code || err));
 }
@@ -1000,39 +987,33 @@ async function chatCreateGroup() {
   const picked = [...document.querySelectorAll('#chat-members input:checked')].map(c => c.value);
   if (!picked.length) { showNotif('Choisis au moins un membre.', 'error'); return; }
   if (picked.length === 1) { await chatStartDm({ dataset: { uid: picked[0] } }); _sheet = null; _renderSheet(); return; }
-  const ccol = _convosCol(); if (!ccol) return;
+  if (!_adv()) return;
   const members = [...new Set([_uid, ...picked])];
   const groupName = name || picked.map(_nameOf).join(', ');
   try {
-    const ref = await addDoc(ccol, {
-      type: 'group', name: groupName, members, createdBy: _uid,
-      lastText: '', lastSenderName: '', lastSenderId: '', lastAt: serverTimestamp(),
-    });
+    const groupId = await createGroupConvo({ type: 'group', name: groupName, members, createdBy: _uid });
     showNotif('Groupe créé.', 'success');
     // Ouvre directement le nouveau groupe (le listener le fera aussi apparaître dans la liste)
     _sheet = null;
-    _switchConversation(ref.id);
+    _switchConversation(groupId);
   } catch (e) { console.warn('[chat] createGroup', e?.code || e); showNotif('Création impossible (règles Firestore ?).', 'error'); }
 }
 
 function _senderName() { return STATE.profile?.pseudo || STATE.user?.email?.split('@')[0] || 'Joueur'; }
 // Met à jour l'aperçu du dernier message (groupe/DM) pour la liste + non-lus.
 function _bumpConvoPreview(preview, senderName) {
-  if (_openId === ADV) return;
-  const ref = _convoRef(_openId);
-  if (ref) updateDoc(ref, { lastText: preview, lastSenderName: senderName, lastSenderId: _uid, lastAt: serverTimestamp() }).catch(() => {});
+  _bumpConvoPreviewFor(_openId, preview, senderName);
 }
 function _bumpConvoPreviewFor(convoId, preview, senderName) {
-  if (convoId === ADV) return;
-  const ref = _convoRef(convoId);
-  if (ref) updateDoc(ref, { lastText: preview, lastSenderName: senderName, lastSenderId: _uid, lastAt: serverTimestamp() }).catch(() => {});
+  if (convoId === ADV || !_adv()) return;
+  bumpConvoPreview(convoId, preview, senderName, _uid).catch(() => {});
 }
 async function _sendTextTo(convoId, text) {
   text = String(text || '').trim();
-  const col = _msgsCol(); if (!text || !convoId || !col || !_uid) return false;
+  if (!text || !convoId || !_canWrite()) return false;
   const senderName = _senderName();
   try {
-    await addDoc(col, { convoId, text, senderId: _uid, senderName, at: serverTimestamp() });
+    await sendChatMessage({ convoId, text, senderId: _uid, senderName });
     _bumpConvoPreviewFor(convoId, text, senderName);
     return true;
   } catch (error) {
@@ -1046,14 +1027,14 @@ async function _sendTextTo(convoId, text) {
 async function _sendText(text, preview) {
   text = (text || '').trim();
   if (!text || !_openId) return false;
-  const col = _msgsCol(); if (!col || !_uid) return false;
+  if (!_canWrite()) return false;
   const senderName = _senderName();
   const reply = _replyTo; _clearReply();
-  const msg = { convoId: _openId, text, senderId: _uid, senderName, at: serverTimestamp() };
+  const msg = { convoId: _openId, text, senderId: _uid, senderName };
   if (reply) msg.replyTo = reply;
   _clearTyping();
   try {
-    await addDoc(col, msg);
+    await sendChatMessage(msg);
     _bumpConvoPreview(preview || text, senderName);
     return true;
   } catch (e) {
@@ -1081,14 +1062,14 @@ async function _send() {
   else _clearDraft();
 }
 async function _sendRoll(roll) {
-  const col = _msgsCol(); if (!col || !_openId || !_uid) return;
+  if (!_canWrite() || !_openId) return;
   const senderName = _senderName();
   const fallback = `🎲 ${roll.expr} = ${roll.total}`;
   const reply = _replyTo; _clearReply();
-  const msg = { convoId: _openId, text: fallback, roll, senderId: _uid, senderName, at: serverTimestamp() };
+  const msg = { convoId: _openId, text: fallback, roll, senderId: _uid, senderName };
   if (reply) msg.replyTo = reply;
   _clearTyping();
-  try { await addDoc(col, msg); _bumpConvoPreview(fallback, senderName); }
+  try { await sendChatMessage(msg); _bumpConvoPreview(fallback, senderName); }
   catch (e) { console.warn('[chat] roll', e?.code || e); showNotif('Jet non envoyé — règles Firestore ?', 'error'); }
 }
 
@@ -1101,7 +1082,7 @@ async function _sendRoll(roll) {
 // inline restent rendus tels quels.
 async function _sendImage(file) {
   if (!file || !_openId) return;
-  const col = _msgsCol(), icol = _imgsCol(); if (!col || !icol || !_uid) return;
+  if (!_canWrite()) return;
   let image;
   try { image = await uploadJpeg(file, { max: 1000, quality: 0.72 }); }
   catch { showNotif('Image invalide.', 'error'); return; }
@@ -1110,11 +1091,11 @@ async function _sendImage(file) {
   const reply = _replyTo; _clearReply();
   try {
     const imageName = String(file.name || 'image.jpg').slice(0, 120);
-    const imgRef = await addDoc(icol, { convoId: _openId, data: image, imageName, senderId: _uid, at: serverTimestamp() });
-    _imgCache.set(imgRef.id, image);   // affichage immédiat sans relire
-    const msg = { convoId: _openId, text: '', imageId: imgRef.id, imageName, senderId: _uid, senderName, at: serverTimestamp() };
+    const imageId = await addChatImage({ convoId: _openId, data: image, imageName, senderId: _uid });
+    _imgCache.set(imageId, image);   // affichage immédiat sans relire
+    const msg = { convoId: _openId, text: '', imageId, imageName, senderId: _uid, senderName };
     if (reply) msg.replyTo = reply;
-    await addDoc(col, msg);
+    await sendChatMessage(msg);
     _bumpConvoPreview('📷 Image', senderName);
   } catch (e) { console.warn('[chat] img', e?.code || e); showNotif('Image non envoyée — règles Firestore ?', 'error'); }
 }
@@ -1123,11 +1104,8 @@ async function _sendImage(file) {
 // → serveur (1 lecture, une seule fois par session).
 async function _getImage(id) {
   if (_imgCache.has(id)) return _imgCache.get(id);
-  const ref = _imgRef(id); if (!ref) return null;
-  let snap = null;
-  try { snap = await getDocFromCache(ref); } catch { /* pas encore en cache */ }
-  if (!snap || !snap.exists()) { try { snap = await getDoc(ref); } catch { return null; } }
-  const data = snap?.data()?.data || null;
+  if (!_adv()) return null;
+  const data = await loadChatImage(id);
   if (data) _imgCache.set(id, data);
   return data;
 }
@@ -1162,10 +1140,10 @@ async function _markRead(convoId) {
   // Quota : aucun message depuis le dernier accusé ENREGISTRÉ → rien à écrire
   // (ouvrir/fermer la bulle ne coûte plus d'écriture ; non-lus et « Vu » inchangés).
   if (_latestAt(convoId) <= (Number(_readsSaved[convoId]) || 0)) return;
-  const ref = _readRef(); if (!ref) return;
+  if (!_canWrite()) return;
   const value = _reads[convoId];
   try {
-    await setDoc(ref, { [convoId]: value }, { merge: true });
+    await saveChatRead(_uid, convoId, value);
     _readsSaved[convoId] = Math.max(Number(_readsSaved[convoId]) || 0, value);
   } catch { /* non bloquant */ }
 }
@@ -1179,13 +1157,12 @@ async function chatStartDm(btn) {
   // On NE lit PAS le doc : lire un doc inexistant fait échouer la règle read
   // (resource == null) → permission-denied. Sinon on le CRÉE (règle create OK).
   if (_convoById(id)) { chatOpenConvo({ dataset: { convo: id } }); return; }
-  const ref = _convoRef(id); if (!ref) return;
+  if (!_adv()) return;
   try {
-    await setDoc(ref, {
+    await createDmConvo(id, {
       // members TRIÉS : la règle Firestore vérifie cid == 'dm_'+members[0]+'_'+members[1]
       // (anti-squattage : l'id d'un DM doit correspondre exactement à sa paire).
       type: 'dm', name: '', members: [_uid, other].sort(), createdBy: _uid,
-      lastText: '', lastSenderName: '', lastSenderId: '', lastAt: serverTimestamp(),
     });
     // Optimiste : présent tout de suite (le listener le confirmera).
     _groups = [{ id, type: 'dm', members: [_uid, other], name: '', lastAt: 0 }, ..._groups];
@@ -1210,9 +1187,8 @@ async function chatReact(btn) {
   const msgs = _openId === ADV ? _advMsgs : _convoMsgs;
   const m = msgs.find(x => x.id === id); if (!m || m.deleted) return;
   const cur = (m.reactions || {})[_uid] || '';
-  const ref = _msgRef(id); if (!ref) return;
-  const field = `reactions.${_uid}`;
-  try { await updateDoc(ref, { [field]: cur === emo ? deleteField() : emo }); }
+  if (!_adv()) return;
+  try { await setChatReaction(id, _uid, cur === emo ? '' : emo); }
   catch (e) { console.warn('[chat] react', e?.code || e); showNotif('Réaction refusée — règles Firestore ?', 'error'); }
 }
 
@@ -1235,15 +1211,15 @@ function _cancelEditUi() { _editingId = null; document.getElementById('chat-edit
 function chatCancelEdit() { _cancelEditUi(); _clearComposer(); }
 
 async function _saveEdit(text) {
-  const id = _editingId; const ref = _msgRef(id); if (!ref) return;
+  const id = _editingId; if (!id || !_adv()) return;
   try {
-    await updateDoc(ref, { text, editedAt: serverTimestamp() });
+    await editChatMessage(id, text);
     _cancelEditUi();
     _clearComposer();
     // Si c'était le dernier message d'un groupe/DM, met l'aperçu à jour.
     if (_openId !== ADV) {
       const msgs = _convoMsgs; const last = msgs[msgs.length - 1];
-      if (last && last.id === id) { const r = _convoRef(_openId); if (r) updateDoc(r, { lastText: text }).catch(() => {}); }
+      if (last && last.id === id) updateConvo(_openId, { lastText: text }).catch(() => {});
     }
   } catch (e) { console.warn('[chat] edit', e?.code || e); showNotif('Modification refusée — règles Firestore ?', 'error'); }
 }
@@ -1261,10 +1237,10 @@ async function chatDeleteMsg(btn) {
   }
   _deleteArmedId = null; clearTimeout(_deleteArmTimer); _closeMsgMenu();
   if (_editingId === id) chatCancelEdit();
-  const ref = _msgRef(id); if (!ref) return;
+  if (!_adv()) return;
   try {
-    await deleteDoc(ref);   // vraie suppression : le message disparaît
-    if (m.imageId) { const ir = _imgRef(m.imageId); if (ir) deleteDoc(ir).catch(() => {}); }   // blob orphelin
+    await deleteChatMessage(id);   // vraie suppression : le message disparaît
+    if (m.imageId) deleteChatImage(m.imageId).catch(() => {});   // blob orphelin
   }
   catch (e) { console.warn('[chat] del', e?.code || e); showNotif('Suppression refusée — règles Firestore ?', 'error'); }
 }
@@ -1276,14 +1252,14 @@ function chatManageBack() { _sheet = null; _renderSheet(); _renderHead(); }
 async function chatRenameGroup() {
   const name = (document.getElementById('chat-mng-name')?.value || '').trim();
   if (!name) { showNotif('Le nom ne peut pas être vide.', 'error'); return; }
-  const ref = _convoRef(_openId); if (!ref) return;
-  try { await updateDoc(ref, { name }); showNotif('Groupe renommé.', 'success'); }
+  if (!_adv()) return;
+  try { await updateConvo(_openId, { name }); showNotif('Groupe renommé.', 'success'); }
   catch (e) { console.warn('[chat] rename', e?.code || e); showNotif('Renommage refusé — règles Firestore ?', 'error'); }
 }
 
 async function _updateMembers(members, okMsg) {
-  const ref = _convoRef(_openId); if (!ref) return;
-  try { await updateDoc(ref, { members }); showNotif(okMsg, 'success'); }
+  if (!_adv()) return;
+  try { await updateConvo(_openId, { members }); showNotif(okMsg, 'success'); }
   catch (e) { console.warn('[chat] members', e?.code || e); showNotif('Modification refusée — règles Firestore ?', 'error'); }
 }
 async function chatAddMember(btn) {
@@ -1298,9 +1274,9 @@ async function chatRemoveMember(btn) {
 async function chatLeaveGroup() {
   const g = _convoById(_openId); if (!g) return;
   if (!await confirmModal('Quitter ce groupe ?')) return;
-  const ref = _convoRef(_openId); if (!ref) return;
+  if (!_adv()) return;
   try {
-    await updateDoc(ref, { members: (g.members || []).filter(x => x !== _uid) });
+    await updateConvo(_openId, { members: (g.members || []).filter(x => x !== _uid) });
     _sheet = null; _switchConversation(ADV);
     showNotif('Tu as quitté le groupe.', 'success');
   } catch (e) { console.warn('[chat] leave', e?.code || e); showNotif('Impossible de quitter — règles Firestore ?', 'error'); }
@@ -1308,9 +1284,9 @@ async function chatLeaveGroup() {
 async function chatDeleteGroup() {
   const g = _convoById(_openId); if (!g || g.createdBy !== _uid) return;
   if (!await confirmModal('Supprimer définitivement ce groupe ?')) return;
-  const ref = _convoRef(_openId); if (!ref) return;
+  if (!_adv()) return;
   try {
-    await deleteDoc(ref);
+    await deleteConvo(_openId);
     _sheet = null; _switchConversation(ADV);
     showNotif('Groupe supprimé.', 'success');
   } catch (e) { console.warn('[chat] delGroup', e?.code || e); showNotif('Suppression refusée — règles Firestore ?', 'error'); }
