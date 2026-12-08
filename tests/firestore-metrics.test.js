@@ -10,6 +10,7 @@ import {
   recordFirestoreWrite,
   resetFirestoreMetrics,
   usageHistoryEntry,
+  writeShape,
 } from '../assets/js/shared/firestore-metrics.js';
 
 test('le diagnostic Firestore sépare réseau, cache et écritures sans écrire en base', () => {
@@ -109,4 +110,25 @@ test("l'historique remplace la séance en cours et ne garde que les dernières",
   assert.deepEqual(mergeUsageHistory([a], { startedAt: 'a', reads: 9 }), [{ startedAt: 'a', reads: 9 }]);
   assert.deepEqual(mergeUsageHistory([a, b], { startedAt: 'c', reads: 3 }, 2).map(e => e.startedAt), ['b', 'c']);
   assert.deepEqual(mergeUsageHistory('corrompu', b), [b]);
+});
+
+test('les écritures sont ventilées par action (collection + champs touchés)', () => {
+  resetFirestoreMetrics();
+  assert.equal(writeShape('update', { row: 2, col: 1 }), 'update col,row');
+  assert.equal(writeShape('update', 'hp', 3, 'conditions', []), 'update conditions,hp');
+  assert.equal(writeShape('merge', { a: 1, b: 1, c: 1, d: 1, e: 1, f: 1, g: 1, h: 1 }), 'merge a,b,c,d,e,f,+2');
+  assert.equal(writeShape('delete', { ignored: 1 }), 'delete');
+
+  recordFirestoreWrite('adventures/a/vttTokens/t1', 1, 'update col,row');
+  recordFirestoreWrite('adventures/a/vttTokens/t2', 1, 'update col,row');
+  recordFirestoreWrite('adventures/a/vttTokens/t1', 1, 'update hp');
+  recordFirestoreWrite('adventures/a/stats/main', 1);
+
+  const { byWrite, writes } = firestoreMetricsSnapshot();
+  assert.equal(writes, 4);
+  assert.deepEqual(byWrite[0], { collection: 'vttTokens', shape: 'update col,row', writes: 2 });
+  assert.ok(byWrite.some(row => row.collection === 'stats' && row.shape === '?'));
+  assert.deepEqual(usageHistoryEntry().topWrites[0], byWrite[0]);
+  resetFirestoreMetrics();
+  assert.equal(firestoreMetricsSnapshot().byWrite.length, 0);
 });

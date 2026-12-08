@@ -26,7 +26,7 @@ import { initializeFirestore,
          increment, deleteField,
          serverTimestamp, Timestamp } from 'firebase/firestore';
 import { firebaseConfig }          from './firebase-config.js';
-import { recordFirestoreRead, recordFirestoreWrite } from '../shared/firestore-metrics.js';
+import { recordFirestoreRead, recordFirestoreWrite, writeShape } from '../shared/firestore-metrics.js';
 
 const app  = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -87,27 +87,30 @@ async function getDocsFromServer(ref) {
   return snapshot;
 }
 
+// set + { merge } (ou mergeFields) = écriture partielle : forme 'merge'.
+const _setKind = options => (options?.merge || options?.mergeFields ? 'merge' : 'set');
+
 async function setDoc(ref, ...args) {
   const result = await sdkSetDoc(ref, ...args);
-  recordFirestoreWrite(_metricPath(ref), 1);
+  recordFirestoreWrite(_metricPath(ref), 1, writeShape(_setKind(args[1]), args[0]));
   return result;
 }
 
 async function addDoc(ref, ...args) {
   const result = await sdkAddDoc(ref, ...args);
-  recordFirestoreWrite(_metricPath(ref), 1);
+  recordFirestoreWrite(_metricPath(ref), 1, writeShape('add', args[0]));
   return result;
 }
 
 async function updateDoc(ref, ...args) {
   const result = await sdkUpdateDoc(ref, ...args);
-  recordFirestoreWrite(_metricPath(ref), 1);
+  recordFirestoreWrite(_metricPath(ref), 1, writeShape('update', ...args));
   return result;
 }
 
 async function deleteDoc(ref) {
   const result = await sdkDeleteDoc(ref);
-  recordFirestoreWrite(_metricPath(ref), 1);
+  recordFirestoreWrite(_metricPath(ref), 1, 'delete');
   return result;
 }
 
@@ -135,14 +138,12 @@ function writeBatch(firestore) {
   const batch = sdkWriteBatch(firestore);
   const writes = [];
   const wrapped = {
-    set(ref, ...args) { writes.push(_metricPath(ref)); batch.set(ref, ...args); return wrapped; },
-    update(ref, ...args) { writes.push(_metricPath(ref)); batch.update(ref, ...args); return wrapped; },
-    delete(ref) { writes.push(_metricPath(ref)); batch.delete(ref); return wrapped; },
+    set(ref, ...args) { writes.push([_metricPath(ref), writeShape(_setKind(args[1]), args[0])]); batch.set(ref, ...args); return wrapped; },
+    update(ref, ...args) { writes.push([_metricPath(ref), writeShape('update', ...args)]); batch.update(ref, ...args); return wrapped; },
+    delete(ref) { writes.push([_metricPath(ref), 'delete']); batch.delete(ref); return wrapped; },
     async commit() {
       const result = await batch.commit();
-      const counts = new Map();
-      writes.forEach(path => counts.set(path, (counts.get(path) || 0) + 1));
-      counts.forEach((count, path) => recordFirestoreWrite(path, count));
+      writes.forEach(([path, shape]) => recordFirestoreWrite(path, 1, shape));
       return result;
     },
   };
@@ -159,16 +160,14 @@ function runTransaction(firestore, updateFunction, options) {
       recordFirestoreRead(_metricPath(ref), 1);
       return snapshot;
     };
-    wrapped.set = (ref, ...args) => { attemptWrites.push(_metricPath(ref)); transaction.set(ref, ...args); return wrapped; };
-    wrapped.update = (ref, ...args) => { attemptWrites.push(_metricPath(ref)); transaction.update(ref, ...args); return wrapped; };
-    wrapped.delete = ref => { attemptWrites.push(_metricPath(ref)); transaction.delete(ref); return wrapped; };
+    wrapped.set = (ref, ...args) => { attemptWrites.push([_metricPath(ref), writeShape(_setKind(args[1]), args[0])]); transaction.set(ref, ...args); return wrapped; };
+    wrapped.update = (ref, ...args) => { attemptWrites.push([_metricPath(ref), writeShape('update', ...args)]); transaction.update(ref, ...args); return wrapped; };
+    wrapped.delete = ref => { attemptWrites.push([_metricPath(ref), 'delete']); transaction.delete(ref); return wrapped; };
     const result = await updateFunction(wrapped);
     committedWrites = attemptWrites;
     return result;
   }, options).then(result => {
-    const counts = new Map();
-    committedWrites.forEach(path => counts.set(path, (counts.get(path) || 0) + 1));
-    counts.forEach((count, path) => recordFirestoreWrite(path, count));
+    committedWrites.forEach(([path, shape]) => recordFirestoreWrite(path, 1, shape));
     return result;
   });
 }

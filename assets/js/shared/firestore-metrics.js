@@ -10,6 +10,10 @@ let _startedAt = Date.now();
 //  - oneShotReads         : lectures ponctuelles (getDoc/getDocs, transactions).
 const _totals = { reads: 0, writes: 0, cacheReads: 0, initialListenerReads: 0, liveListenerReads: 0, oneShotReads: 0, listenerSnapshots: 0 };
 const _paths = new Map();
+// Écritures ventilées par « forme » : collection + type d'opération + champs
+// touchés (ex. vttTokens · update col,row). Repère l'ACTION qui coûte : chaque
+// écriture d'un doc abonné est relue par chaque client connecté.
+const _writeShapes = new Map();
 let _lastBurstWarningAt = 0;
 const _recent = [];
 
@@ -65,11 +69,33 @@ export function recordFirestoreRead(path, count = 1, { cache = false, listener =
   }
 }
 
-export function recordFirestoreWrite(path, count = 1) {
+const SHAPE_MAX_FIELDS = 6;
+
+// Forme d'une écriture à partir des arguments du SDK. kind : set | merge | update |
+// add | delete. update accepte un objet ou des paires (champ, valeur, champ, valeur…).
+export function writeShape(kind, data, ...rest) {
+  let fields = [];
+  if (kind === 'update' && typeof data === 'string') {
+    fields = [data, ...rest.filter((_, i) => i % 2 === 1)].map(String);
+  } else if (data && typeof data === 'object' && kind !== 'delete') {
+    fields = Object.keys(data);
+  }
+  fields = [...new Set(fields)].sort();
+  const shown = fields.slice(0, SHAPE_MAX_FIELDS).join(',');
+  const more = fields.length > SHAPE_MAX_FIELDS ? `,+${fields.length - SHAPE_MAX_FIELDS}` : '';
+  return shown ? `${kind} ${shown}${more}` : kind;
+}
+
+export function recordFirestoreWrite(path, count = 1, shape = '') {
   const safeCount = Math.max(0, Math.trunc(Number(count) || 0));
   if (!safeCount) return;
   _totals.writes += safeCount;
   _bucket(path).writes += safeCount;
+  const collection = metricCollectionName(path);
+  const key = `${collection}|${shape || '?'}`;
+  const entry = _writeShapes.get(key) || { collection, shape: shape || '?', writes: 0 };
+  entry.writes += safeCount;
+  _writeShapes.set(key, entry);
   _remember('write', path, safeCount);
 }
 
@@ -102,6 +128,9 @@ export function firestoreMetricsSnapshot() {
   }
   const byCollection = [...collections.values()]
     .sort((a, b) => (b.writes - a.writes) || (b.reads - a.reads) || a.collection.localeCompare(b.collection));
+  const byWrite = [..._writeShapes.values()]
+    .map(entry => ({ ...entry }))
+    .sort((a, b) => (b.writes - a.writes) || a.collection.localeCompare(b.collection) || a.shape.localeCompare(b.shape));
   return {
     startedAt: new Date(_startedAt).toISOString(),
     elapsedMinutes: Math.max(0, Math.round((Date.now() - _startedAt) / 6000) / 10),
@@ -109,6 +138,7 @@ export function firestoreMetricsSnapshot() {
     lastMinute: _recent.reduce((sum, entry) => sum + entry.count, 0),
     byCollection,
     byPath,
+    byWrite,
     note: 'Estimation client : la console Firebase reste la source de facturation officielle.',
   };
 }
@@ -124,6 +154,7 @@ export function resetFirestoreMetrics() {
   _totals.oneShotReads = 0;
   _totals.listenerSnapshots = 0;
   _paths.clear();
+  _writeShapes.clear();
   _recent.length = 0;
 }
 
@@ -134,6 +165,7 @@ export function resetFirestoreMetrics() {
 const HISTORY_KEY = 'firebaseUsage.history';
 const HISTORY_MAX = 10;
 const HISTORY_TOP = 30;   // assez pour qu'une collection active en combat ne soit pas masquée
+const HISTORY_TOP_WRITES = 20;
 let _savedTotal = -1;
 
 // Résumé compact d'un instantané : totaux + collections les plus lues.
@@ -155,6 +187,7 @@ export function usageHistoryEntry(snapshot = firestoreMetricsSnapshot(), now = D
     oneShotReads: snapshot.oneShotReads || 0,
     writes: snapshot.writes,
     top,
+    topWrites: (snapshot.byWrite || []).slice(0, HISTORY_TOP_WRITES),
   };
 }
 
@@ -198,6 +231,8 @@ if (typeof window !== 'undefined') {
   api.reset = resetFirestoreMetrics;
   api.print = () => console.table(firestoreMetricsSnapshot().byCollection);
   api.printDocs = () => console.table(firestoreMetricsSnapshot().byPath);
+  // printWrites() : écritures par action (collection + champs modifiés).
+  api.printWrites = () => console.table(firestoreMetricsSnapshot().byWrite);
   // history() : tous les chargements gardés (la colonne `actuel` marque celui-ci).
   // history(i) : détail d'un chargement (-1 = le plus récent, souvent l'actuel).
   api.history = (index) => {
@@ -206,7 +241,7 @@ if (typeof window !== 'undefined') {
     const current = new Date(_startedAt).toISOString();
     if (index == null) { console.table(list.map(({ top, ...row }) => ({ ...row, actuel: row.startedAt === current }))); return list; }
     const entry = list.at(index);
-    if (entry) console.table(entry.top);
+    if (entry) { console.table(entry.top); if (entry.topWrites?.length) console.table(entry.topWrites); }
     return entry;
   };
   // seance() : la séance à analyser après une partie (voir pickSessionEntry).
@@ -216,6 +251,7 @@ if (typeof window !== 'undefined') {
     if (!entry) { console.info('[firebase] aucune séance enregistrée dans les dernières 24 h.'); return null; }
     console.info(`[firebase] séance du ${new Date(entry.startedAt).toLocaleString('fr-FR')} · ${entry.minutes} min · ${entry.reads} lectures (ouverture ${entry.initialReads}, direct ${entry.liveReads ?? '?'}, ponctuelles ${entry.oneShotReads ?? '?'}) · ${entry.writes} écritures`);
     console.table(entry.top);
+    if (entry.topWrites?.length) console.table(entry.topWrites);
     return entry;
   };
   api.clearHistory = () => { lsJson.remove(HISTORY_KEY); _savedTotal = -1; };
