@@ -304,36 +304,14 @@ export function _renderInspectorImpl(t) {
   const _r = VS.session?.combat?.round ?? 0;
   const _effectIsActive = effect => effect?.expiresAtRound == null || _r === 0 || _r <= effect.expiresAtRound;
 
-  // ── Helpers rendu stats ──────────────────────────────────────────
-  const _bar = (lbl, cur, max, col, editHtml='', actionHtml='') => {
-    const pct = max > 0 ? Math.round(Math.max(0, cur) / max * 100) : 0;
-    const val = editHtml
-      ? editHtml + '<span style="color:var(--text-muted)"> / '+max+'</span>'
-      : '<span>'+cur+' / '+max+'</span>';
-    return '<div class="vtt-ins-bar-row'+(actionHtml?' has-action':'')+'">' +
-      '<span class="vtt-ins-bar-lbl">'+lbl+'</span>' +
-      '<div class="vtt-ins-bar-track"><div class="vtt-ins-bar-fill" style="width:'+pct+'%;background:'+col+'"></div></div>' +
-      '<span class="vtt-ins-bar-val">'+val+'</span>' +
-      actionHtml +
-    '</div>';
-  };
   // Précalcul du bloc stats (évite l'imbrication de backticks dans le template)
-  // vitalsHtml = barres PV/PM (épinglées sous le header) · coreStatsHtml = onglet Stats
-  let vitalsHtml = '', turnStatsHtml = '', coreStatsHtml = '';
+  // coreStatsHtml = onglet Stats
+  let turnStatsHtml = '', coreStatsHtml = '';
   if (!STATE.isAdmin && t.type === 'enemy' && t.beastId) {
     const track    = VS.bstTracker[t.beastId] || {};
     const pvMax    = track.pvActuel !== undefined ? parseInt(track.pvActuel) : null;
-    const pvCur    = ld.displayHp !== null ? ld.displayHp : pvMax;
-    const pvPct    = pvMax > 0 ? Math.round((pvCur??pvMax) / pvMax * 100) : 0;
-    const pvBarCol = pvPct > 50 ? '#22c38e' : pvPct > 25 ? '#f59e0b' : '#ef4444';
     const caLabel  = track.caEstimee  !== undefined && track.caEstimee  !== '' ? String(track.caEstimee)  : '?';
     const vitLabel = track.vitEstimee !== undefined && track.vitEstimee !== '' ? String(track.vitEstimee)+' cases' : '?';
-    vitalsHtml =
-      '<div class="vtt-ins-bars">' +
-        (pvMax !== null
-          ? _bar('PV', pvCur??pvMax, pvMax, pvBarCol)
-          : '<div class="vtt-ins-bar-row"><span class="vtt-ins-bar-lbl">PV</span><span style="color:var(--text-muted);font-size:.75rem;grid-column:2/-1">inconnus</span></div>') +
-      '</div>';
     coreStatsHtml =
       `<div class="vtt-ins-player-hint">${_insIcon('book')}<span>Ce que tu sais de cette créature. Tes estimations sont partagées avec ton Bestiaire.</span></div>` +
       '<div class="vtt-stat-grid vtt-stat-grid--estimates">' +
@@ -342,8 +320,6 @@ export function _renderInspectorImpl(t) {
         `<div class="vtt-stat-card"><div class="vtt-stat-card-hd">${_insIcon('effects')}PV estimés</div><div class="vtt-stat-card-v">${pvMax !== null ? _esc(String(pvMax)) : '?'}</div></div>` +
       '</div>';
   } else {
-    const pm     = ld.displayPm    ?? null;
-    const pmMax  = ld.displayPmMax ?? null;
     const npcCombat = t.npcId ? _npcCombat(VS.npcs[t.npcId]) : {};
     const npcWeapon = npcCombat.weapon || {};
     const atkLabel = t.npcId
@@ -351,18 +327,6 @@ export function _renderInspectorImpl(t) {
       : (ld.displayAttackDice || (ld.displayAttack??5));
     const _canEditToken = _canControlToken(t);
     const _inCombat = !!VS.session?.combat?.active;
-    const pvEditHtml = (_canEditToken && hpKnown)
-      ? '<input class="vtt-ins-input" type="number" value="'+hp+'" min="0" max="'+hpm+'" data-vtt-fn="_vttSetHp" data-vtt-on="change" data-vtt-args="'+t.id+'|$value">'
-      : null;
-    const pvMaxHtml = (_canEditToken && hpKnown)
-      ? '<button type="button" class="vtt-ins-max-btn" data-vtt-fn="_vttSetHp" data-vtt-args="'+t.id+'|'+hpm+'" title="Rétablir tous les PV">Max</button>'
-      : '';
-    const pmEditHtml = (_canEditToken && pm !== null && pmMax !== null)
-      ? '<input class="vtt-ins-input" type="number" value="'+pm+'" min="0" max="'+pmMax+'" data-vtt-fn="_vttSetPm" data-vtt-on="change" data-vtt-args="'+t.id+'|$value">'
-      : null;
-    const pmMaxHtml = (_canEditToken && pm !== null && pmMax !== null)
-      ? '<button type="button" class="vtt-ins-max-btn" data-vtt-fn="_vttSetPm" data-vtt-args="'+t.id+'|'+pmMax+'" title="Rétablir tous les PM">Max</button>'
-      : '';
     // Bonus manuels « du tour » via les BUFFS du token. ld.display* les inclut
     // DÉJÀ (move_bonus / ca / range_bonus) → ne pas re-additionner. Le badge
     // affiche juste la part manuelle. Éditable par qui contrôle le token.
@@ -372,11 +336,6 @@ export function _renderInspectorImpl(t) {
           `<button class="vtt-ins-stat-step" data-vtt-fn="_vttTokenBonus" data-vtt-args="${t.id}|${k}|-1" title="−1">−</button>`+
           `<button class="vtt-ins-stat-step" data-vtt-fn="_vttTokenBonus" data-vtt-args="${t.id}|${k}|1" title="+1">+</button>`+
         `</span>` : '';
-    vitalsHtml =
-      '<div class="vtt-ins-bars">' +
-        _bar('PV', hp, hpm, hpCol, pvEditHtml, pvMaxHtml) +
-        (pm !== null && pmMax !== null ? _bar('PM', pm, pmMax, '#b47fff', pmEditHtml, pmMaxHtml) : '') +
-      '</div>';
     coreStatsHtml = (() => {
       const baseMvt = ld.displayMovement ?? 6;   // inclut déjà le buff move_bonus manuel
       const maxMvt  = baseMvt + (t.bonusMvt||0);
