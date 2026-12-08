@@ -157,11 +157,9 @@ export function _resetRuler() {
 }
 
 // Diffusion de la règle du MJ (visible par tous les joueurs via VS.session.mjRuler).
-// Throttle pour lisser les écritures Firestore (1 écriture/s au plus, lue par
-// chaque joueur : la règle paraît un peu plus saccadée chez eux, la position
-// finale reste exacte) ; protocole (fin `final`, pas d'effacement à
-// l'expiration) décrit dans vtt-ruler-sync.js.
-const MJ_RULER_THROTTLE = 1000;
+// Throttle pour lisser les écritures Firestore ; protocole (fin `final`, pas
+// d'effacement à l'expiration) décrit dans vtt-ruler-sync.js.
+const MJ_RULER_THROTTLE = 600;
 let _mjRulerLastWrite = 0;
 let _mjRulerPendingTimer = null;
 let _mjRulerPendingPayload = null;
