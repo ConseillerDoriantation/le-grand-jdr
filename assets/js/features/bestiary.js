@@ -2802,7 +2802,6 @@ function _bstRefreshResults() {
   _bstFocusIdx = -1;
 }
 
-function _bstSearch(val) { STORE.searchVal = val; _render(); } // legacy
 function _bstSetType(type) { STORE.filterType = type || ''; _render(); }
 function _bstSetPrep(prep) { STORE.filterPrep = prep || ''; _render(); }
 // Segmenté Vue MJ / Vue joueur (admin). MJ → carnet propre, reset du filtre prépa.
@@ -2991,32 +2990,6 @@ function _bstToggleRowCertainty(el) {
   _saveTracker();
   _bstResyncPanel();
   _bstReplaceCard(id);
-}
-
-function _bstAdjust(id, type, delta) {
-  const c = STORE.creatures.find(x=>x.id===id); if (!c) return;
-  if (!STORE.tracker[id]) STORE.tracker[id] = {};
-  const curKey = type==='pv'?'pvActuel':'pmActuel';
-  // Vue MJ : connaÃ®t le max et le respecte. Vue joueur (ou MJ consultant un joueur) : pas de borne max.
-  const max    = _isAdminView() ? (parseInt(c[type==='pv'?'pvMax':'pmMax'])||0) : null;
-  const cur    = STORE.tracker[id][curKey] !== undefined ? parseInt(STORE.tracker[id][curKey]) : (max ?? 0);
-  const newVal = max !== null ? Math.max(0, Math.min(max, cur + delta)) : Math.max(0, cur + delta);
-  STORE.tracker[id][curKey] = newVal;
-
-  const input = document.getElementById(`bst-${type}-${id}`);
-  const bar   = document.getElementById(`bst-${type}bar-${id}`);
-  if (input) input.value = newVal;
-  if (bar && max) {
-    const pct = Math.round(newVal/max*100);
-    bar.style.width = pct+'%';
-  }
-  if (_isAdminView() && max && type === 'pv') {
-    const cardBar = [...document.querySelectorAll('.bst-card')]
-      .find(card => card.dataset.beastId === id)
-      ?.querySelector('.bst-card-pv-fill');
-    if (cardBar) { cardBar.style.width = Math.round(newVal/max*100)+'%'; }
-  }
-  _saveTracker();
 }
 
 function _bstSetStat(id, key, val) {
