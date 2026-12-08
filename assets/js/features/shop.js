@@ -38,6 +38,7 @@ import {
   _getRareteNum, _getItemStatFilterKeys,
 } from './shop-item-stats.js';
 import { openWeaponFormatsAdmin } from './characters/data.js';
+import { relationsCompactionPatch } from './characters/relations-utils.js';
 import { syncEquipmentAfterInventoryMutation, normalizeStatKey as _normalizeStatKey, getWeaponDamageStatKeys as _getDegatsStats, isWeaponLikeItem } from '../shared/equipment-utils.js';
 import { autocompleteHTML, initAutocomplete } from '../shared/autocomplete.js';
 import { bindScopedActions } from '../shared/scoped-actions.js';
@@ -2199,6 +2200,9 @@ async function _commitPurchaseDraft(draft, { toast = true } = {}) {
     inventoryHistory: historyPatch.inventoryHistory,
     compte,
     ...(equipSync.changed ? { equipement: equipSync.equipement, statsBonus: equipSync.statsBonus } : {}),
+    // Fiche alourdie par d'anciennes copies de portraits PNJ (> 1 Mio) :
+    // l'achat l'allège dans la même écriture, sans attendre la migration.
+    ...relationsCompactionPatch(char),
   };
   const updates = [{ col: 'characters', id: char.id, data: payload }];
   draft.stockDeltas.forEach((delta, itemId) => {

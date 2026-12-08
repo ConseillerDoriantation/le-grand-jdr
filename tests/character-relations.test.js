@@ -8,6 +8,7 @@ import {
   compactRelations,
   pendingRelations,
   relationImage,
+  relationsCompactionPatch,
   relationsNeedCompaction,
   relationKind,
   relationNameMatch,
@@ -120,4 +121,20 @@ test('les écritures de relations ne recopient plus le portrait PNJ', () => {
   assert.doesNotMatch(npcs, /img:\s*n\.imageUrl/);
   assert.match(relations, /c\.relations = compactRelations\(/);
   assert.match(firestore, /relationsNeedCompaction\(c\.relations\)/);
+});
+
+test('l’achat allège la fiche dans la même écriture si elle porte encore des portraits PNJ', () => {
+  const heavy = { relations: [{ nom: 'Mila', npcId: 'npc-1', img: 'data:image/jpeg;base64,AAAA', note: 'Pacte' }] };
+  assert.deepEqual(relationsCompactionPatch(heavy), { relations: [{ nom: 'Mila', npcId: 'npc-1', note: 'Pacte' }] });
+  assert.deepEqual(relationsCompactionPatch({ relations: [{ nom: 'Libre', img: 'libre.png' }] }), {});
+  assert.deepEqual(relationsCompactionPatch({ relations: [{ nom: 'Mila', npcId: 'npc-1' }] }), {});
+  assert.deepEqual(relationsCompactionPatch(null), {});
+
+  const shop = readFileSync(new URL('../assets/js/features/shop.js', import.meta.url), 'utf8');
+  const commit = shop.slice(shop.indexOf('async function _commitPurchaseDraft'), shop.indexOf('function _cartAdd'));
+  assert.match(commit, /const payload = \{[\s\S]*\.\.\.relationsCompactionPatch\(char\),[\s\S]*\};\s*const updates = \[\{ col: 'characters'/);
+
+  const firestore = readFileSync(new URL('../assets/js/data/firestore.js', import.meta.url), 'utf8');
+  assert.match(firestore, /\.then\(\(\) => \{\s*c\.relations = relations;/, 'mémoire allégée seulement après succès');
+  assert.match(firestore, /permission-denied'\) _relationsCompactAttempted\.delete\(relKey\)/);
 });
