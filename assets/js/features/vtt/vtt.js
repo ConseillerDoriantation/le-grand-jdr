@@ -14155,6 +14155,7 @@ function _initListeners() {
     if (_sceneHiddenTimer) clearTimeout(_sceneHiddenTimer);
     _sceneHiddenTimer = null;
     if (document.hidden) {
+      _flushKeyboardMovesNow();
       _sceneHiddenTimer = setTimeout(() => {
         _sceneHiddenTimer = null;
         if (!document.hidden) return;
@@ -14488,9 +14489,13 @@ async function _vttCourir(id) {
 // Le canvas bouge immédiatement. Les répétitions clavier sont ensuite regroupées
 // dans une seule écriture Firestore (avec un envoi intermédiaire lors d'un appui
 // prolongé), ce qui évite que la latence réseau ralentisse les déplacements.
+// Quota : chaque écriture est relue par chaque client connecté. 300 ms d'arrêt
+// (au lieu de 85) regroupent un déplacement case par case (appuis espacés de
+// ~150-250 ms) en une seule écriture ; seul l'affichage chez les AUTRES joueurs
+// arrive ~0,2 s plus tard. Le mouvement local et ses règles sont inchangés.
 const _keyboardOptimisticMoves = new Map();
 const KEYBOARD_REMOTE_SYNC_MS = 600;
-const KEYBOARD_IDLE_COMMIT_MS = 85;
+const KEYBOARD_IDLE_COMMIT_MS = 300;
 let _keyboardFlushTimer = null;
 let _keyboardRangeTimer = null;
 let _keyboardFogTimer = null;
@@ -14510,8 +14515,8 @@ function _resetKeyboardMovement({ persist=false } = {}) {
   if (_keyboardFlushTimer) clearTimeout(_keyboardFlushTimer);
   if (_keyboardRangeTimer) clearTimeout(_keyboardRangeTimer);
   if (_keyboardFogTimer) clearTimeout(_keyboardFogTimer);
-  // Une navigation dans les 85 ms suivant un appui ne doit pas perdre le
-  // dernier pas. Les écritures Firestore du client restent ordonnées, y compris
+  // Une navigation dans les KEYBOARD_IDLE_COMMIT_MS suivant un appui ne doit
+  // pas perdre le dernier pas. Les écritures Firestore du client restent ordonnées, y compris
   // si un précédent batch est encore en transit.
   if (persist && _keyboardOptimisticMoves.size) {
     const batch=writeBatch(db);
@@ -14543,6 +14548,15 @@ function _scheduleKeyboardFogRefresh() {
     _keyboardFogTimer=null;
     if (VS.activePage) fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   }, 50);
+}
+
+// Envoi immédiat de ce qui attend (onglet masqué, fermeture) : la fenêtre de
+// regroupement ne doit jamais laisser un pas non synchronisé.
+function _flushKeyboardMovesNow() {
+  if (!_keyboardOptimisticMoves.size) return;
+  if (_keyboardFlushTimer) clearTimeout(_keyboardFlushTimer);
+  _keyboardFlushTimer=null;
+  void _flushKeyboardMoves();
 }
 
 function _scheduleKeyboardFlush() {
@@ -16435,7 +16449,7 @@ function _flushVitalBurst(key) {
 function _flushVitalBursts() {
   return Promise.all([..._vitalBursts.keys()].map(_flushVitalBurst));
 }
-if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { void _flushVitalBursts(); });
+if (typeof window !== 'undefined') window.addEventListener('pagehide', () => { _flushKeyboardMovesNow(); void _flushVitalBursts(); });
 
 function _vttAdjustVital(tokenId, kind, delta) {
   const t = VS.tokens[tokenId]?.data;
