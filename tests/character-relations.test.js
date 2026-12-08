@@ -4,7 +4,11 @@ import { readFileSync } from 'node:fs';
 
 import {
   cleanRelationLabel,
+  compactRelation,
+  compactRelations,
   pendingRelations,
+  relationImage,
+  relationsNeedCompaction,
   relationKind,
   relationNameMatch,
   sortRelations,
@@ -77,4 +81,43 @@ test('le lien Réseau ouvre les liens déclarés et garde une route partageable 
   assert.match(relations, /data-nav-sub=\"relations\/characters\/\$\{encodeURIComponent\(c\.id\)\}\/declared\"/);
   assert.match(players, /selected \|\| '\/_'[^\n]*\/declared/);
   assert.match(players, /second !== '_'/);
+});
+
+test('une relation PNJ ne garde pas de copie du portrait, sans rien perdre d’autre', () => {
+  const heavy = `data:image/jpeg;base64,${'A'.repeat(50_000)}`;
+  const relations = [
+    { nom: 'Mila', npcId: 'npc-1', img: heavy, sent: 'lien', sentiment: 'Pacte', note: 'Dette de sang', role: 'Sœur' },
+    { nom: 'Compagnon', charId: 'pc-1', img: '', sent: 'allie' },
+    { nom: 'Inconnu', img: 'https://exemple.test/libre.png', note: 'Sans fiche' },
+  ];
+  assert.equal(relationsNeedCompaction(relations), true);
+  const compacted = compactRelations(relations);
+  assert.deepEqual(compacted[0], { nom: 'Mila', npcId: 'npc-1', sent: 'lien', sentiment: 'Pacte', note: 'Dette de sang', role: 'Sœur' });
+  assert.equal(compacted[1], relations[1], 'relation PJ inchangée');
+  assert.equal(compacted[2], relations[2], 'image d’une relation libre conservée');
+  assert.equal(relations[0].img, heavy, 'pas de mutation de la source');
+  assert.ok(JSON.stringify(compacted).length < 500);
+  assert.equal(relationsNeedCompaction(compacted), false);
+  assert.equal(compactRelations(compacted), compacted, 'idempotent : même tableau');
+  assert.equal(compactRelation(null), null);
+});
+
+test('le portrait d’une relation PNJ est lu sur la fiche PNJ, copie historique en repli', () => {
+  const npcs = new Map([['npc-1', { id: 'npc-1', imageUrl: 'data:image/jpeg;base64,PNJ' }]]);
+  const getNpc = id => npcs.get(id) || null;
+  assert.equal(relationImage({ npcId: 'npc-1' }, getNpc), 'data:image/jpeg;base64,PNJ');
+  assert.equal(relationImage({ npcId: 'npc-1', img: 'ancienne' }, getNpc), 'data:image/jpeg;base64,PNJ');
+  assert.equal(relationImage({ npcId: 'absent', img: 'ancienne' }, getNpc), 'ancienne');
+  assert.equal(relationImage({ npcId: 'absent' }, getNpc), '');
+  assert.equal(relationImage({ nom: 'Libre', img: 'libre.png' }, getNpc), 'libre.png');
+});
+
+test('les écritures de relations ne recopient plus le portrait PNJ', () => {
+  const relations = readFileSync(new URL('../assets/js/features/characters/relations.js', import.meta.url), 'utf8');
+  const npcs = readFileSync(new URL('../assets/js/features/npcs.js', import.meta.url), 'utf8');
+  const firestore = readFileSync(new URL('../assets/js/data/firestore.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(relations, /img:\s*kind === 'npc'/);
+  assert.doesNotMatch(npcs, /img:\s*n\.imageUrl/);
+  assert.match(relations, /c\.relations = compactRelations\(/);
+  assert.match(firestore, /relationsNeedCompaction\(c\.relations\)/);
 });

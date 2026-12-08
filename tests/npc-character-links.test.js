@@ -48,7 +48,9 @@ test('le ressenti utilise npc_affinites avec reprise de characters.relations', a
   assert.match(source, /function _npcFeelingFor[\s\S]*feelingSent[\s\S]*character\?\.relations[\s\S]*r\?\.npcId[\s\S]*=== npcKey/);
   assert.match(source, /async function _npcSaveFeeling[\s\S]*trySave\('npc_affinites', entry\.id, affinityPatch\)/);
   assert.match(source, /saveDoc\('characters', charId, \{ relations \}\)/);
-  assert.match(source, /npcId, nom: n\.nom \|\| 'PNJ', img: n\.imageUrl/);
+  // Le portrait PNJ n'est plus recopié dans la fiche personnage (limite 1 Mio).
+  assert.match(source, /compactRelation\(\{\s*\.\.\.\(previous \|\| \{\}\), npcId, nom: n\.nom \|\| 'PNJ',/);
+  assert.doesNotMatch(source, /img: n\.imageUrl/);
 });
 
 test('le journal des événements est visible mais non éditable côté joueur', async () => {
