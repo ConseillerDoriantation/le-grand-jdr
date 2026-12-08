@@ -310,7 +310,7 @@
 .pp-gallery-group > header small { color: var(--pp-dim); font-size: 10.5px; }
 .pp-gallery-group.is-mine > header h2 { color: #7eb0ff; }
 .pp-gallery-grid,.pp-gallery-grid--all { grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); }
-.pp-gallery-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--pp-border) !important; border-radius: 14px; background: var(--pp-surface) !important; text-align: left; transition: transform .15s,border-color .15s,opacity .15s; }
+.pp-gallery-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--pp-border) !important; border-radius: 14px; background: var(--pp-surface); text-align: left; transition: transform .15s,border-color .15s,opacity .15s; }
 .pp-gallery-card-open { width: 100%; min-width: 0; display: flex; flex: 1; flex-direction: column; padding: 0; background: transparent; text-align: left; }
 .pp-gallery-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--pp-accent) 50%, transparent) !important; }
 .pp-gallery-card.is-selected { border-color: color-mix(in srgb, var(--pp-accent) 70%, transparent) !important; box-shadow: 0 0 0 1px color-mix(in srgb, var(--pp-accent) 50%, transparent); }

@@ -1483,14 +1483,14 @@ body .modal:has(> #modal-body > .si-image-crop-dialog) > #modal-body {
 }
 .sh-page--v2 .sh-topbar-character {
   position: relative; z-index: 3;
-  display: flex !important; align-items: center;
+  display: flex; align-items: center;
   flex: 0 0 auto; min-width: 0;
-  visibility: visible !important; opacity: 1 !important;
+  visibility: visible; opacity: 1;
 }
 .sh-page--v2 .sh-topbar-character .sh-char-strip {
-  display: inline-flex !important;
+  display: inline-flex;
   flex: 0 0 auto;
-  visibility: visible !important; opacity: 1 !important;
+  visibility: visible; opacity: 1;
 }
 
 /* ── Accès majeurs : Atelier + Artisan ── */
@@ -1535,13 +1535,13 @@ body .modal:has(> #modal-body > .si-image-crop-dialog) > #modal-body {
 .main-content > .sh-page,
 .main-content > .sh-page--v2,
 body .main-content > .sh-page--v2 {
-  max-width: none !important;
-  width: 100% !important;
+  max-width: none;
+  width: 100%;
 }
 .sh-page--v2 {
-  max-width: 2400px !important;
-  width: 100% !important;
-  margin: 0 auto !important;
+  max-width: 2400px;
+  width: 100%;
+  margin: 0 auto;
 }
 
 /* ────────────────────────────────────────────────────────────
@@ -2300,9 +2300,9 @@ body .main-content > .sh-page--v2 {
 .sh-page--v2,
 .main-content > .sh-page--v2,
 body .main-content > .sh-page--v2 {
-  width: 100% !important;
-  max-width: none !important;
-  margin: 0 !important;
+  width: 100%;
+  max-width: none;
+  margin: 0;
   padding: 0 0 60px !important;
 }
 

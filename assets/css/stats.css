@@ -1494,7 +1494,7 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
 
 /* ══ REFONTE v3 — retours : pleine largeur, roster multi-colonnes, barre affinée ══ */
 /* Contenu VRAIMENT pleine largeur → bandeau collé à la sidebar + plus d'écart à droite */
-#stats-root, .main-content > .stats-root { max-width: none !important; width: 100% !important; margin: 0 !important; }
+#stats-root, .main-content > .stats-root { max-width: none; width: 100%; margin: 0; }
 .stats-topbar-in { max-width: none; margin: 0; }
 .stats-wrap { max-width: none; margin: 0; padding: 0 24px 40px; }
 
