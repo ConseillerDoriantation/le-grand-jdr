@@ -35,7 +35,7 @@ test('la présence est limitée au VTT et ses lecteurs ne restent pas actifs glo
 
 test('les interactions continues limitent les écritures tout en forçant leur état final', () => {
   assert.match(vtt, /const KEYBOARD_REMOTE_SYNC_MS = 600/);
-  assert.match(ruler, /const MJ_RULER_THROTTLE = 600/);
+  assert.match(ruler, /const MJ_RULER_THROTTLE = 1000/);
   assert.match(ruler, /export function _endRuler\(\) \{[\s\S]*?_flushMjRulerBroadcast\(\{ final: true \}\)/);
 });
 
@@ -211,7 +211,9 @@ test('la pastille du Mur du Bastion reste à l’écoute après une navigation',
 });
 
 test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absence au retour', () => {
-  // Registre commun avec tokens/dessins : coupure après 2 min, reprise au retour.
+  // Registre commun avec tokens/dessins : coupure après 1 min, reprise au retour.
+  assert.match(vtt, /const VTT_HIDDEN_PAUSE_MS = 60_000;/);
+  assert.match(vtt, /_pauseVttStreams\(\);\n\s*\}, VTT_HIDDEN_PAUSE_MS\);/);
   assert.match(vtt, /_clearSceneSubscriptions\(\);\n\s*_pauseVttStreams\(\);/);
   assert.match(vtt, /_rebindSceneSubscriptions\?\.\(\);\n\s*_resumeVttStreams\(\);/);
   assert.match(vtt, /function _initListeners\(\) \{\n  _clearVttStreams\(\);\n  VS\.unsubs\.push\(_clearVttStreams\);/);

@@ -13700,10 +13700,11 @@ export function _applyTurnEpoch(epoch) {
   if (VS.selected) _renderInspectorSoon();
 }
 
-// Flux visuels coupés après 2 min d'onglet masqué puis rebranchés au retour
+// Flux visuels coupés après 1 min d'onglet masqué (VTT_HIDDEN_PAUSE_MS) puis rebranchés au retour
 // (comme tokens et dessins). Quota : un onglet masqué payait chaque écriture des
 // docs chauds (tour, règle MJ, visée, pings, émotes, brouillard) ; au retour, le
 // jeton de reprise (< 30 min) ne facture qu'une fois chaque doc modifié.
+const VTT_HIDDEN_PAUSE_MS = 60_000;
 let _pausableStreams = [];   // { start: () => unsubscribe, unsub }
 function _watchVttStream(start, { pausable = true } = {}) {
   if (!pausable) { VS.unsubs.push(start()); return; }
@@ -14169,7 +14170,7 @@ function _initListeners() {
   _rebindSceneSubscriptions();
 
   // Une table laissée dans un onglet masqué ne doit pas consommer indéfiniment
-  // les flux les plus volumineux. Après 2 minutes, tokens et dessins sont mis en
+  // les flux les plus volumineux. Après 1 minute, tokens et dessins sont mis en
   // pause puis resynchronisés automatiquement au retour sur l'onglet.
   // Les flux visuels pausables (_watchVttStream) suivent le même cycle.
   const onSceneVisibilityChange = () => {
@@ -14182,7 +14183,7 @@ function _initListeners() {
         if (!document.hidden) return;
         _clearSceneSubscriptions();
         _pauseVttStreams();
-      }, 120_000);
+      }, VTT_HIDDEN_PAUSE_MS);
       return;
     }
     if (!_sceneTokenUnsubs.length && !_sceneAnnotUnsub) _rebindSceneSubscriptions?.();
