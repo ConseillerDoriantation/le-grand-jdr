@@ -41,6 +41,17 @@ export function relationsNeedCompaction(list) {
   return Array.isArray(list) && list.some(rel => _hasStoredNpcImage(rel) && !!rel.img);
 }
 
+/**
+ * Patch à joindre à une écriture de la fiche : `{ relations }` allégées si la
+ * fiche porte encore des copies de portraits PNJ, sinon `{}`. Une fiche proche
+ * de 1 Mio refuse toute écriture : l'écriture qui l'allège doit être la même.
+ */
+export function relationsCompactionPatch(character) {
+  return relationsNeedCompaction(character?.relations)
+    ? { relations: compactRelations(character.relations) }
+    : {};
+}
+
 /** Portrait d'une relation PNJ/libre : fiche PNJ d'abord, copie historique en repli. */
 export function relationImage(rel, getNpc = () => null) {
   if (!rel) return '';

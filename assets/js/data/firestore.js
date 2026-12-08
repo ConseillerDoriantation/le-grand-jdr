@@ -1422,13 +1422,19 @@ export async function loadChars(uid = null) {
       if (_relationsCompactAttempted.has(relKey)) continue;
       _relationsCompactAttempted.add(relKey);
       const relations = compactRelations(c.relations);
-      c.relations = relations;
+      // La copie locale n'est allégée qu'une fois l'écriture acceptée. Un échec
+      // passager est retenté au prochain loadChars ; un refus de droits (fiche
+      // d'un autre joueur) ne l'est pas : le propriétaire ou le MJ s'en chargera.
       updateDoc(doc(db, path, c.id), { relations })
         .then(() => {
+          c.relations = relations;
           _cachePatchUpdate(path, c.id, { relations });
-          console.debug(`[rel] compacted relations for ${c.nom || c.id}`);
+          console.info(`[rel] relations allégées pour ${c.nom || c.id}`);
         })
-        .catch(e => console.debug(`[rel] silent compact failed for ${c.id}:`, e?.code));
+        .catch(e => {
+          if (e?.code !== 'permission-denied') _relationsCompactAttempted.delete(relKey);
+          console.debug(`[rel] compactage refusé pour ${c.id}:`, e?.code);
+        });
     }
   } catch (e) { console.debug('[rel] relations utility load failed:', e); }
 
