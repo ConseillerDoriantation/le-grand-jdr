@@ -2799,7 +2799,6 @@ export function _select(id, { quiet = false } = {}) {
   VS.layers.token.batchDraw();
   const data=VS.tokens[id]?.data;
   _renderInspector(data??null);
-  if (!quiet && data) _vttFocusInspectorIfTabbed();
   // Clic sur un token allié/propre : portée de déplacement (bleu) + portée d'attaque (rouge).
   // `quiet` (auto-sélection à l'arrivée sur la carte) : on N'ARME PAS les portées ni
   // la visée — juste la fiche + l'anneau — pour ne pas noyer la carte de surbrillances
@@ -8722,8 +8721,6 @@ function _vttPickOpt(srcId, tgtId, idx) {
   const _touchBuff = _touchBuffOf(src);
   const atkBase = (opt.toucher !== null && opt.toucher !== undefined ? opt.toucher : (lS.displayAttack ?? 5)) + _touchBuff;
   const sn      = n => n>0?`+${n}`:n<0?`${n}`:'';
-  const tag     = (txt, col='var(--text-dim)') =>
-    `<span style="font-size:.6rem;color:${col};margin-left:.05rem">(${txt})</span>`;
 
   // ── Cellule formule : ligne principale "dés +TOTAL" + petite légende du détail ──
   // Évite les longues lignes "1d6 +6 (Int) +2 (Maîtrise)" qui cassaient la mise en
@@ -17783,30 +17780,9 @@ function _keyHandler(e) {
 // ═══════════════════════════════════════════════════════════════════
 // HTML
 // ═══════════════════════════════════════════════════════════════════
-// Rail droit : sur écran à faible hauteur, l'inspecteur (Token/Jets) et le chat
-// empilés deviennent inutilisables. On les transforme alors en un panneau à
-// onglets — un seul visible, pleine hauteur — sans ajouter de fenêtre. Choix
-// mémorisé. Sur grand écran, le CSS ignore cet état et garde les deux empilés.
-function _vttRcolView(view) {
-  if (view !== 'chat' && view !== 'inspector') return;
-  try { localStorage.setItem('vtt-rcol-view', view); } catch {}
-  const col = document.getElementById('vtt-right-col');
-  if (col) col.dataset.rcolView = view;
-  document.querySelectorAll('.vtt-rcol-tab').forEach(b =>
-    b.classList.toggle('active', b.dataset.vttArgs === view));
-  // Voir le chat = tout est lu → on retire la pastille « non lu ».
-  if (view === 'chat') {
-    document.querySelector('.vtt-rcol-tab[data-vtt-args="chat"]')?.classList.remove('has-unread');
-  }
-  // Voir Token/Jets = l'alerte combat est prise en compte → on la retire.
-  if (view === 'inspector') {
-    document.querySelector('.vtt-rcol-tab[data-vtt-args="inspector"]')?.classList.remove('has-alert');
-  }
-}
-
 // ── Panneau glissant : fiche/chat (right-col) + réserve (tray MJ) ──────────
 // Fermé par défaut → la carte occupe toute la largeur. Ouvert par les boutons
-// onglets de bord. Réutilise _vttRcolView et l'onglet courant du tray.
+// onglets de bord. Réutilise l'onglet courant du tray.
 let _slideOpen = false;
 let _slideUnread = 0;
 let _slidePeekTimer = null;
@@ -17830,7 +17806,6 @@ function _vttSlide(arg) {
   _slideOpen = true;
   slide.classList.add('open');
   slide.setAttribute('aria-hidden', 'false');
-  _vttRcolView('chat');
   _slideUnread = 0;
   _vttRemoveChatPeek();
   if (_slideInitialChatPending) {
@@ -17987,18 +17962,6 @@ document.addEventListener('keydown', (e) => {
   try { if (_vttIsTypingTarget(e.target)) return; } catch {}
   _vttSlideClose();
 });
-
-// Petit écran (rail en onglets) : sélectionner un token amène son panneau
-// Token/Jets devant, comme on s'y attend. Ne fait rien sur grand écran (barre
-// masquée) et n'interrompt jamais une saisie de chat en cours.
-function _vttFocusInspectorIfTabbed() {
-  const col = document.getElementById('vtt-right-col');
-  if (!col || col.dataset.rcolView === 'inspector') return;
-  const tabs = col.querySelector('.vtt-rcol-tabs');
-  if (!tabs || getComputedStyle(tabs).display === 'none') return;
-  if (document.activeElement?.id === 'vtt-chat-input') return;
-  _vttRcolView('inspector');
-}
 
 function _buildHtml() {
   const mj=STATE.isAdmin;
@@ -18637,7 +18600,6 @@ export const VTT_ACTIONS = {
   _vttInsToggleManage,
   _vttInsPurge,
   _vttOpenSource,
-  _vttRcolView,
   _vttSkillFilter,
   _vttSkillFilterClear,
   _vttSwitchCharacterBuild,

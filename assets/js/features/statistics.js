@@ -8,7 +8,7 @@ import { loadChars, loadCollection, loadCollectionAfter, getCachedCollection, ge
 import { _esc, _norm, loadingHtml } from '../shared/html.js';
 import { loadStats, peekStats, applyStatsLegacyRollup, resetStats, deleteCharStats, deleteCharDateStats, deleteDateStats, deleteMissionStats, correctDateCombatStats, setSessionMission } from '../shared/stats.js';
 import { aggregateActionAverages, aggregateSkillAverages, aggregateVttRollDetails, combatAverages, mergeTrackedCombatStats, mergeTrackedSkillStats, mergeVttRollDetails, normalizeSkillStats, topStatTies, vttLogTimeMs } from '../shared/stats-analysis.js';
-import { MVP_AXIS_GUIDE, MVP_SCORING_GUIDE, mvpCalibrationRows, scoreMvpView } from '../shared/stats-mvp.js';
+import { MVP_AXIS_GUIDE, mvpCalibrationRows, scoreMvpView } from '../shared/stats-mvp.js';
 import { statsBalance, statsInsights, statsRecords, statsSessionTotal, statsSpotlight, suggestStatsSessionLink } from '../shared/stats-insights.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { copyText } from '../shared/clipboard.js';
@@ -128,10 +128,10 @@ function _statsShowAllChars() {
 }
 let _statsVisualSummary = null;        // données du dernier rendu pour export image
 let _statsVisualSummaryEnricher = null;// compléments lourds calculés uniquement lors de l'export
-let _statsCmpMetric = 'dmgDealt';      // métrique du graphique comparatif (par perso)
-let _statsCmpType   = 'bars';          // type du comparatif : 'bars' | 'pie'
+      // métrique du graphique comparatif (par perso)
+          // type du comparatif : 'bars' | 'pie'
 let _statsEvoMetric = 'dmgDealt';      // métrique du comparatif missions/groupes
-let _statsAnalysisMode = 'overview';   // 'overview' | 'compare'
+   // 'overview' | 'compare'
 let _statsTab = 'summary';             // summary|sessions|characters|dice|data|activity
 const _STATS_TABS = ['summary', 'sessions', 'characters', 'dice', 'data', 'activity'];
 // Onglets réservés au MJ (Données : corrections · Activité : connexions et implication).
@@ -149,7 +149,7 @@ let _statsDrawerTab = 'profile';       // profile | sessions | dice | compare
 let _statsDiceKind = 'all';            // all | skills | attacks
 let _statsDrawerKeyboardBound = false;
 let _statsRollSort = { table: 'skills', key: 'count', dir: -1 }; // tri des tableaux Jets & moyennes
-let _statsRythmeView = 'timeline';     // vue du rythme : 'timeline' (barres) | 'pie' (camembert répartition)
+     // vue du rythme : 'timeline' (barres) | 'pie' (camembert répartition)
 let _statsEvolutionMode = 'total';     // total | participant (graphique du résumé)
 let _statsCompareKind = 'players';     // 'players' | 'groups'
 const _statsCompareSelection = { players: [], groups: [] };
@@ -522,7 +522,6 @@ const _STATS_METRICS = {
   attacksAvoided: { lbl: 'Attaques évitées', color: '#7fb0ff' },
   rolls:      { lbl: 'Jets de compétence',  color: '#7fb0ff' },
 };
-const _statsMetricVal = (r, key) => key === 'rolls' ? r.sRolls : (r.combat[key] || 0);
 const _STATS_AWARD_PREF_KEY = 'lgj.stats.hiddenAwards';
 const _STATS_AWARD_CATALOG = [
   ['dmg', 'Plus gros frappeur'],
@@ -619,23 +618,6 @@ const _statsFmtDate = (sessionKey) => {
   const [y, m, d] = date.split('-');
   return `${d}/${m}/${y}`;
 };
-
-// Jauge circulaire (donut) — pct 0-100 + couleur d'accent. Optionnellement un
-// sous-label. Utilisée pour le taux de réussite (héro + carte perso).
-function _statsGauge(pct, color = '#22c38e', size = 92, stroke = 9, sub = '') {
-  const r = size / 2 - stroke, cx = size / 2;
-  const circ = 2 * Math.PI * r;
-  const off = circ * (1 - Math.max(0, Math.min(100, _statsNum(pct))) / 100);
-  const big = Math.round(size * 0.24);
-  return `<svg class="stats-gauge" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">
-    <circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="var(--border)" stroke-width="${stroke}"/>
-    <circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round"
-      stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 ${cx} ${cx})"/>
-    <text x="${cx}" y="${sub ? cx - big * 0.28 : cx}" text-anchor="middle" dominant-baseline="central"
-      class="stats-gauge-val" style="font-size:${big}px">${_statsNum(pct)}%</text>
-    ${sub ? `<text x="${cx}" y="${cx + big * 0.62}" text-anchor="middle" dominant-baseline="central" class="stats-gauge-sub" style="font-size:${Math.round(size * 0.1)}px">${sub}</text>` : ''}
-  </svg>`;
-}
 
 // Mini-histogramme du handoff : une barre par séance, sans dépendance graphique.
 function _statsMiniBars(vals) {
@@ -967,31 +949,6 @@ function _statsAggregateRows(rows = []) {
   return { combat, skills, actionCombat, actionExtras, combatActionCount, hitRate };
 }
 
-// Classement top 5 homogène (sorts / compétences / émotes).
-function _statsPodium(title, entries, render, opts = {}) {
-  const rdr = render || ((l) => _esc(l));
-  const labelOf = (e) => Array.isArray(e) ? e[0] : e?.n;
-  const countOf = (e) => Array.isArray(e) ? e[1] : e?.c;
-  const body = entries.length
-    ? entries.slice(0, 5).map((e, i) => {
-      const label = labelOf(e);
-      const meta = opts.meta ? opts.meta(e, i) : '';
-      return `<div class="stats-pod-row${i === 0 ? ' is-first' : ''}">
-        <span class="stats-pod-rank">${i + 1}</span>
-        <span class="stats-pod-main"><span class="stats-pod-name">${rdr(label)}</span>${meta}</span>
-        <span class="stats-pod-n"><b>${countOf(e) || 0}</b><small>fois</small></span>
-      </div>`;
-    }).join('')
-    : '<div class="stats-pod-empty">Aucune donnée</div>';
-  return `<section class="stats-pod" style="--pod-accent:${opts.accent || '#7fb0ff'}">
-    <div class="stats-pod-head">
-      <span class="stats-pod-icon">${opts.icon || '🏅'}</span>
-      <span class="stats-pod-title">${title}<small>Top 5</small></span>
-    </div>
-    <div class="stats-pod-list">${body}</div>
-  </section>`;
-}
-
 function _statsBindRenderedInteractions(root) {
   _statsUnbindMvpOutsideClose();
   _statsUnbindNavSpy();
@@ -1263,7 +1220,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const renderOverview = _statsTab === 'summary';
   const renderSessions = _statsTab === 'sessions';
   const renderRanking = _statsTab === 'characters';
-  const renderPlayers = false;
   const renderRolls = _statsTab === 'dice';
   const renderAudit = _statsTab === 'data' && STATE.isAdmin;
   const comparableAggregate = (entry) => {
@@ -1291,14 +1247,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const groupCompare = (renderOverview || renderRanking)
     ? groupCompareOptions.map(comparableAggregate).filter(g => g.active)
     : [];
-  const missionCompareSource = isAct && selectedAct ? selectedAct.missions : missions;
-  const missionCompare = renderOverview && !selectedMissionId && !dateKey
-    ? missionCompareSource.map(m => comparableAggregate({
-        key: m.id,
-        label: m.name,
-        dates: _statsMissionDates(m.id),
-      })).filter(m => m.active)
-    : [];
 
   const unlinkedDates = _statsUnlinkedDates(allDates);
   const groupsBar = selectedMissionId && groupOptions.length && (dateKey || groupOptions.length > 1) ? `<div class="stats-chips stats-groups">
@@ -1315,25 +1263,9 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const groupScopeText = activeGroupNames.length ? activeGroupNames.join(', ') : '';
 
   const shareBtn = rows.length ? `<button class="stats-share-btn" data-action="_statsShare" title="Préparer un récapitulatif à partager"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Partager</span></button>` : '';
-  const manageStatus = unlinkedDates.length
-    ? `<span class="stats-tool-state is-pending" aria-hidden="true">${unlinkedDates.length}</span>`
-    : allDates.length
-      ? '<span class="stats-tool-state is-ok" aria-hidden="true">✓</span>'
-      : '<span class="stats-tool-state is-empty" aria-hidden="true">0</span>';
-  const manageTitle = unlinkedDates.length
-    ? `${unlinkedDates.length} séance${unlinkedDates.length > 1 ? 's' : ''} à relier à une mission`
-    : allDates.length
-      ? 'Toutes les séances datées sont reliées à une mission'
-      : 'Aucune séance datée à relier pour le moment';
-  const manageStateClass = unlinkedDates.length ? ' has-pending' : (allDates.length ? ' is-complete' : ' is-empty');
   const toolsBar = shareBtn ? `<div class="stats-tools" role="group" aria-label="Actions sur les statistiques">${shareBtn}</div>` : '';
   // ── Barre sticky (refonte) : périmètre 3 selects + popover joueurs + onglets ──
-  const scopeKicker = dateKey ? `Séance du ${_statsSessionLabel(dateKey)}`
-    : isMission ? (selectedMission?.name || 'Mission')
-    : isAct ? (selectedAct?.label || 'Acte')
-    : 'Toute la campagne';
   const _scOpt = (v, l, cur) => `<option value="${_esc(v)}"${v === cur ? ' selected' : ''}>${_esc(l)}</option>`;
-  const missionOpts = (isAct && selectedAct ? selectedAct.missions : missions);
   const sessionOpts = selectedMissionId ? selectedMissionDates
     : (isAct && selectedAct ? selectedActDates : allDates);
   const scopeBar = `<nav class="stats-scope stats-breadcrumb" aria-label="Périmètre statistique">
@@ -1496,9 +1428,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     });
   };
   const spellTally = tallyWithContributors(r => r.spells);
-  const skillTally = tallyWithContributors(r => r.perSkill.map(s => ({ n: s.sk, c: s.rolls })));
   const emoteTally = tallyWithContributors(r => r.emotes);
-  const topSkill = skillTally[0];
 
   const metricLeaders = key => topStatTies(rows, row => row.combat[key]);
   const dmgLeaders = metricLeaders('dmgDealt');
@@ -1521,7 +1451,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const rollLeaders = topStatTies(rows, row => row.sRolls);
   // Le panneau d'audit historique attend encore un personnage unique ; la carte
   // Temps forts, elle, affiche bien tous les ex æquo.
-  const topMage = mageLeaders.winners[0];
   // MVP V2 : chaque personnage est mesuré sur des repères absolus. Le filtre
   // « joueurs » intervient seulement après le calcul et la composition des
   // groupes n'a aucune influence sur les scores individuels.
@@ -1617,119 +1546,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     </div>`;
   };
 
-  const charBlock = (r) => {
-    const cm = r.combat;
-    const combatMean = combatAverages(cm);
-    const skillMean = r.skillAverages || aggregateSkillAverages([r]);
-    const combatActions = aggregateActionAverages({}, r.actionCombat, r.actionExtras);
-    const allActions = r.actionAverages || aggregateActionAverages(skillMean, r.actionCombat, r.actionExtras);
-    const rhr = cm.attacks ? Math.round(cm.hits / cm.attacks * 100) : null;
-    const avoidRate = cm.attacksTaken ? Math.round(cm.attacksAvoided / cm.attacksTaken * 100) : null;
-    const quickMetric = (icon, value, label, color) => `<span class="stats-char-kpi">
-      <b${color ? ` style="color:${color}"` : ''}>${Number(value || 0).toLocaleString('fr-FR')}</b><small>${icon} ${label}</small>
-    </span>`;
-    const fact = (label, value, color = '') => `<span class="stats-char-fact">
-      <small>${label}</small><b${color ? ` style="color:${color}"` : ''}>${value}</b>
-    </span>`;
-    const skillHtml = r.perSkill.length ? `
-      <div class="stats-skills">
-        ${r.perSkill.slice(0, 6).map(s => `
-          <div class="stats-skill-row">
-            <span class="stats-skill-name">${_esc(s.sk)}</span>
-            <span class="stats-skill-bar"><span style="width:${r.sRolls ? Math.round((s.rolls / r.sRolls) * 100) : 0}%"></span></span>
-            <span class="stats-skill-n" title="${s.trackedRolls ? `${s.trackedRolls} jet(s) détaillé(s) sur ${s.rolls}` : 'Moyenne disponible à partir des prochains jets'}">
-              ${s.resultAvg != null ? `<b>${statsAvg(s.resultAvg)}</b> moy.` : '— moy.'} · ${s.rolls} jet${s.rolls > 1 ? 's' : ''}${s.crits ? ` · 💥${s.crits}` : ''}${s.fumbles ? ` · 💔${s.fumbles}` : ''}
-            </span>
-          </div>`).join('')}
-      </div>` : '';
-    const favsHtml = _statsFavoritesHtml(r.spells, r.emotes);
-    const dateBtn = r.hasDates
-      ? `<button class="stats-char-btn" data-action="_statsCharDates" data-id="${r.id}" title="Voir les statistiques séance par séance">📅 Séances</button>`
-      : '';
-    const delBtn = STATE.isAdmin
-      ? (dateKey
-          ? `<button class="stats-char-btn stats-char-del" data-action="_statsDelChar" data-id="${r.id}" data-date="${_esc(dateKey)}" data-name="${_esc(r.name)}" title="Supprimer uniquement les statistiques de ce personnage pour la séance du ${_statsSessionLabel(dateKey)}">🗑 Cette séance</button>`
-          : `<button class="stats-char-btn stats-char-del" data-action="_statsDelChar" data-id="${r.id}" data-name="${_esc(r.name)}" title="Supprimer toutes les statistiques de ce personnage, sur toute la campagne">🗑 Toutes ses stats</button>`)
-      : '';
-    const char = STATE.characters?.find(x => x.id === r.id) || { nom: r.name };
-    const avatar = characterAvatarHtml(char, { size: 38, className: 'stats-char-av', title: r.name });
-    const ring = rhr != null
-      ? `<span class="stats-char-ring" title="${cm.hits} attaque${cm.hits > 1 ? 's' : ''} réussie${cm.hits > 1 ? 's' : ''} sur ${cm.attacks}">${_statsGauge(rhr, '#22c38e', 42, 5)}<span class="stats-char-rate-txt">${cm.hits}/${cm.attacks}<br>touches</span></span>`
-      : `<span class="stats-char-ring stats-char-no-rate">—<small>aucune<br>attaque</small></span>`;
-    const charKey = `character:${r.id}`;
-    const isOpen = _statsDrawerState.get(charKey) || false;
-    return `<details class="stats-char" data-drawer-key="${_esc(charKey)}"${isOpen ? ' open' : ''}>
-      <summary class="stats-char-summary">
-        <span class="stats-char-id">${avatar}<span><b class="stats-char-name">${_esc(r.name)}</b><small>${cm.attacks} attaque${cm.attacks > 1 ? 's' : ''} · ${r.sRolls} jet${r.sRolls > 1 ? 's' : ''}</small></span></span>
-        <span class="stats-char-kpis">
-          ${quickMetric('🗡️', cm.dmgDealt, 'Dégâts', '#c9b6ff')}
-          ${quickMetric('💚', cm.heal, 'Soin', '#4fd3a6')}
-          ${quickMetric('🔮', cm.spellsCast, 'Sorts', '#bca0ff')}
-          ${quickMetric('🎲', r.sRolls, 'Jets', '#7fb0ff')}
-          ${quickMetric('🛡️', cm.dmgTaken, 'Subis', '#a7b4c4')}
-        </span>
-        ${ring}
-        <span class="stats-char-chevron" aria-hidden="true">⌄</span>
-      </summary>
-      <div class="stats-char-body">
-        <div class="stats-char-detail-grid">
-          <section class="stats-char-detail">
-            <h4>⚔️ Combat</h4>
-            <div class="stats-char-facts">
-              ${fact('Attaques tentées', cm.attacks)}
-              ${fact('Attaques réussies', `${cm.hits}/${cm.attacks}`, '#22c38e')}
-              ${fact('Taux de touche', rhr == null ? '—' : `${rhr}%`, '#22c38e')}
-              ${fact('Dégâts infligés', cm.dmgDealt, '#c9b6ff')}
-              ${fact(combatMean.damageAverageEstimated ? 'Dégâts / touche' : 'Dégâts moyens', statsAvg(combatMean.damageAverage), '#c9b6ff')}
-              ${fact('Plus gros coup', cm.biggestHit, '#ff8b6b')}
-              ${fact('KO infligés', cm.kosDealt, '#ef4444')}
-            </div>
-          </section>
-          <section class="stats-char-detail">
-            <h4>🛡️ Protection</h4>
-            <div class="stats-char-facts">
-              ${fact('Attaques subies', cm.attacksTaken)}
-              ${fact('Coups parés / esquivés', cm.attacksAvoided, '#76a9ff')}
-              ${fact('Taux d’évitement', avoidRate == null ? '—' : `${avoidRate}%`, '#76a9ff')}
-              ${fact('Dégâts encaissés', cm.dmgTaken)}
-              ${fact('Plus gros coup subi', cm.biggestTaken)}
-              ${fact('Fois mis KO', cm.kosTaken)}
-            </div>
-          </section>
-          <section class="stats-char-detail">
-            <h4>🔮 Magie &amp; soutien</h4>
-            <div class="stats-char-facts">
-              ${fact('Sorts lancés', cm.spellsCast, '#bca0ff')}
-              ${fact('Sorts tactiques', cm.tacticalSpells)}
-              ${fact('Soutien', cm.supportSpells, '#4fd3a6')}
-              ${fact('Contrôle', cm.controlSpells)}
-              ${fact('PM dépensés', cm.pmSpent)}
-              ${fact('Soin produit', cm.heal, '#4fd3a6')}
-              ${fact('Mana rendu', cm.manaHealed, '#76a9ff')}
-              ${fact('Émotes', r.emoteTotal)}
-            </div>
-          </section>
-          <section class="stats-char-detail">
-            <h4>🎲 Jets &amp; critiques</h4>
-            <div class="stats-char-facts">
-              ${fact('Jets de compétence', skillMean.rolls, '#7fb0ff')}
-              ${fact('Actions de combat', r.combatActionCount ?? '…', '#ff9d7a')}
-              ${fact('Tous les jets', allActions.rolls)}
-              ${fact('Chance au dé', allActions.naturalAvg == null ? '—' : `${statsAvg(allActions.naturalAvg)}/20`, '#4fd3a6')}
-              ${fact('Résultat moyen', statsAvg(allActions.resultAvg), '#7fb0ff')}
-              ${fact('Réussites critiques', allActions.crits, '#f4c430')}
-              ${fact('Échecs critiques', allActions.fumbles, '#ff6b6b')}
-            </div>
-          </section>
-          ${skillHtml ? `<section class="stats-char-detail stats-char-detail--skills"><h4>🎲 Compétences</h4>${skillHtml}</section>` : ''}
-        </div>
-        ${(dateBtn || delBtn) ? `<div class="stats-char-actions">${dateBtn}${delBtn}</div>` : ''}
-      </div>
-    </details>`;
-  };
 
-  const combatTitle = dateKey ? `⚔️ Combat — séance du ${_statsSessionLabel(dateKey)}`
-    : isMission ? `⚔️ Combat — ${_esc(missionName)}` : '⚔️ Combat (table)';
   const awardCards = [
     award('dmg', '🗡️', 'Plus gros frappeur', dmgLeaders.winners, `${dmgLeaders.value} dmg`, '#f4c430'),
     award('bigHit', '💥', 'Plus gros coup', bigHitLeaders.winners, `${bigHitLeaders.value} dmg`, '#ff8b6b'),
@@ -1774,18 +1591,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   });
   _statsLastSummary = sumLines.join('\n');
 
-  const heroMetric = (v, l, c) => `<div class="stats-hm"><span class="stats-hm-v" style="color:${c}">${v}</span><span class="stats-hm-l">${l}</span></div>`;
-  const drawer = (title, body, { open = false, count = '', key = title, className = '' } = {}) => {
-    if (!body) return '';
-    const drawerKey = String(key || title);
-    const shouldOpen = _statsDrawerState.has(drawerKey) ? _statsDrawerState.get(drawerKey) : open;
-    const extraClass = className ? ` ${_esc(className)}` : '';
-    return `
-    <details class="stats-drawer${extraClass}" data-drawer-key="${_esc(drawerKey)}"${shouldOpen ? ' open' : ''}>
-      <summary><span>${title}</span>${count ? `<small>${count}</small>` : ''}</summary>
-      <div class="stats-drawer-body">${body}</div>
-    </details>`;
-  };
   const contextItems = [];
   if (mvpUnitRows.length > 1) contextItems.push(`MVP V2 : médiane de ${mvpUnitRows.length} mission${mvpUnitRows.length > 1 ? 's' : ''} (le nombre de séances d'une mission n'influe pas), repères calibrés et rendements décroissants sans plafond dur.`);
   else contextItems.push('MVP V2 : mission scorée comme une unité (indépendante du nombre de séances), repères calibrés et rendements décroissants sans plafond dur.');
@@ -1797,10 +1602,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   if (actionMean.rolls && (actionMean.coverage < 100 || actionMean.resultCoverage < 100)) {
     contextItems.push(`Moyennes : ${actionMean.resultTrackedRolls}/${actionMean.rolls} jets disposent de leur résultat final détaillé.`);
   }
-  const contextSec = renderOverview && contextItems.length ? `
-    <section class="stats-context">
-      ${contextItems.slice(0, 4).map(x => `<span>${_esc(x)}</span>`).join('')}
-    </section>` : '';
   // MVP désigné à la main par le MJ pour la vue courante (override du calcul).
   const _mvpOverrideId = _statsMvpOverrides[_statsMvpScopeKey(_statsScope)] || '';
   const _mvpOverrideRow = _mvpOverrideId
@@ -1821,7 +1622,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
         ${STATE.isAdmin ? '<button class="stats-mvp-chosen-reset" data-action="_statsMvpClearOverride">↩ Calcul auto</button>' : ''}
       </div>`
     : '';
-  let mvpDetailSec = '';
   const mvpSec = renderOverview && mvps.length ? (() => {
     const mvpParts = (leader) => {
       const details = leader.impactDetails || {};
@@ -1844,81 +1644,13 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     const parts = [];
     if (mvps.length === 1) parts.push(...mvpParts(mvps[0]));
     else mvps.forEach(leader => parts.push(`${_esc(leader.name)} · ${mvpParts(leader).slice(0, 3).join(' · ') || 'impact équilibré'}`));
-    const title = mvps.length > 1 ? "MVP d'impact V2 ex æquo" : "MVP d'impact V2";
-    const leadersHtml = mvps.map(leader => `<div class="stats-mvp-leader">
-      ${_statsAvatar(leader.id, leader.name, 42)}
-      <div><span class="stats-mvp-eyebrow">${title}</span><b>${_esc(leader.name)}</b></div>
-    </div>`).join('');
-    const fmtPts = (v) => {
-      const abs = Math.abs(v);
-      const txt = Number.isInteger(abs) ? String(abs) : abs.toFixed(1).replace(/\.0$/, '');
-      return `${v >= 0 ? '+' : '-'}${txt}`;
-    };
     const detailLeaders = impactRows.slice(0, Math.max(4, mvps.length));
     if (!_statsMvpDetailId || !detailLeaders.some(leader => leader.id === _statsMvpDetailId)) {
       _statsMvpDetailId = detailLeaders[0]?.id || '';
     }
     const activeDetailLeader = detailLeaders.find(leader => leader.id === _statsMvpDetailId) || detailLeaders[0];
-    const detailTabsHtml = detailLeaders.length > 1 ? `<div class="stats-mvp-tabs">
-      ${detailLeaders.map((leader, index) => {
-        const details = leader.impactDetails || { score: leader.impact || 0 };
-        return `<button type="button" class="${leader.id === activeDetailLeader?.id ? 'active' : ''}" data-action="_statsMvpDetailPick" data-id="${_esc(leader.id)}">
-          ${_statsAvatar(leader.id, leader.name, 22)}
-          <span>${_esc(leader.name)}<small>${leader.impactEligible === false ? 'Provisoire' : index === 0 ? 'MVP' : `#${index + 1}`}</small></span>
-          <b>${details.score}</b>
-        </button>`;
-      }).join('')}
-    </div>` : '';
-    const calcHtml = activeDetailLeader ? (() => {
-      const leader = activeDetailLeader;
-      const index = Math.max(0, detailLeaders.findIndex(x => x.id === leader.id));
-      const details = leader.impactDetails || { entries: [], gained: 0, lost: 0, score: leader.impact || 0 };
-      const fmtNum = (v) => Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
-      const calcRow = (e) => {
-        const unit = Math.abs(e.points / Math.max(1, e.count));
-        const formula = e.count === 1 ? fmtPts(e.points) : `${e.points < 0 ? '-' : '+'}${e.count} × ${fmtNum(unit)}`;
-        const axisMeta = Number.isFinite(Number(e.normalized))
-          ? `<span class="stats-mvp-axis-meta">
-              <small>${details.mode === 'campaign' ? 'Indice médian' : 'Indice après rendements'} <b>${fmtNum(e.normalized)}</b></small>
-              ${details.mode === 'campaign'
-                ? `<small>Niveau médian <b>${fmtNum(e.baseNormalized)}%</b></small><small>Historique <b>${details.sessionCount || 1} séance${(details.sessionCount || 1) > 1 ? 's' : ''}</b></small>`
-                : `<small>Niveau du repère <b>${fmtNum(e.baseNormalized)}%</b></small><small>Repère fixe <b>${fmtNum(e.reference)}</b></small>`}
-              <small>Axe #${e.axisRank || 1} <b>${Math.round((e.dampener ?? 1) * 100)}%</b></small>
-            </span>`
-          : `<span class="stats-mvp-calc-formula">${e.formula || formula}</span>`;
-        const subRows = Array.isArray(e.children) && e.children.length
-          ? `<div class="stats-mvp-calc-subrows">${e.children.map(part => {
-              const sign = part.points >= 0 ? '+' : '-';
-              return `<span><i>${part.icon || ''}</i><b>${_esc(part.label)}</b><em>${fmtNum(part.count)} × ${fmtNum(Math.abs(part.coef || 0))}</em><strong>${sign}${fmtNum(Math.abs(part.points || 0))}</strong></span>`;
-            }).join('')}</div>`
-          : '';
-        return `<div class="stats-mvp-calc-row">
-          <span class="stats-mvp-calc-main"><b>${e.icon}</b><span>${_esc(e.label)}</span></span>
-          ${axisMeta}
-          <strong>${fmtPts(e.points)}</strong>
-          ${subRows}
-        </div>`;
-      };
-      const calcGroup = (title, entries, cls) => `<div class="stats-mvp-calc-group ${cls}">
-        <div class="stats-mvp-calc-group-title">${title}</div>
-        <div class="stats-mvp-calc-rows">${entries.length ? entries.map(calcRow).join('') : '<div class="stats-mvp-calc-empty">Aucun</div>'}</div>
-      </div>`;
-      const gainedEntries = details.entries.filter(e => e.points > 0);
-      const confidence = details.confidence || { label: 'Provisoire', reason: 'couverture inconnue' };
-      return `<div class="stats-mvp-calc">
-        <div class="stats-mvp-calc-head">
-          <div class="stats-mvp-calc-name">${_esc(leader.name)}${index === 0 ? ' · MVP' : ` · candidat #${index + 1}`}</div>
-          <div class="stats-mvp-calc-net">${details.score}<span>impact</span></div>
-        </div>
-        <div class="stats-mvp-calc-total">
-          <span>Confiance <b>${_esc(confidence.label)}</b> · ${_esc(confidence.reason || '')}</span>
-        </div>
-        ${calcGroup('Axes d\'impact', gainedEntries, 'is-gain')}
-      </div>`;
-    })() : '';
     // Refonte (étape 5) : le drawer verbeux est remplacé par les axes affichés
     // directement dans la carte + le bandeau des candidats (bascule la fiche).
-    mvpDetailSec = '';
     const lead = activeDetailLeader || mvps[0];
     const leadDetails = lead?.impactDetails || { entries: [], score: lead?.impact || 0 };
     const isTopLead = detailLeaders[0]?.id === lead?.id;
@@ -1938,7 +1670,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     // Les quatre axes restent visibles, même à zéro : leur absence était une
     // des raisons pour lesquelles les joueurs ne comprenaient pas le calcul.
     const axes = [...(leadDetails.entries || [])].sort((a, b) => (a.axisRank || 9) - (b.axisRank || 9));
-    const axesMax = Math.max(...axes.map(axisPerf), 1);
     const axesHtml = axes.map(a => {
       const perf = axisPerf(a);
       const guide = MVP_AXIS_GUIDE[a.key] || {};
@@ -1952,51 +1683,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
       <span class="stats-axe-weight">${Number(a.points || 0) >= .5 ? `+${fmtMvpNum(a.points)}` : '—'}</span>
     </div>`;
     }).join('');
-    const detailedAxesHtml = axes.map(axis => {
-      const guide = MVP_AXIS_GUIDE[axis.key] || {};
-      const currentParts = leadDetails.mode === 'campaign'
-        ? ''
-        : (axis.children || []).map(part => `<span>
-            <i>${part.icon || '•'}</i>
-            <b>${_esc(part.label)}</b>
-            <em>${fmtMvpNum(part.count)} × ${fmtMvpNum(part.coef)}</em>
-            <strong>${fmtMvpNum(part.points)} pts bruts</strong>
-          </span>`).join('');
-      const weightPct = Math.round((axis.dampener ?? 0) * 100);
-      return `<article class="stats-mvp-rule-axis stats-mvp-rule-axis--${_esc(axis.key)}">
-        <header><span>${axis.icon || '•'}</span><div><b>${_esc(axis.label)}</b><small>${_esc(guide.summary || '')}</small></div></header>
-        <div class="stats-mvp-rule-formula">${_esc(axisFormula(axis.key))}</div>
-        ${guide.note ? `<p>${_esc(guide.note)}</p>` : ''}
-        ${currentParts ? `<div class="stats-mvp-rule-parts">${currentParts}</div>` : ''}
-        <div class="stats-mvp-rule-chain">
-          <span><small>${leadDetails.mode === 'campaign' ? 'Contribution médiane' : 'Contribution brute'}</small><b>${fmtMvpNum(axis.raw)}</b></span>
-          <i>→</i><span><small>Repère de la vue</small><b>${fmtMvpNum(axis.reference)}</b></span>
-          <i>→</i><span><small>Niveau du repère</small><b>${fmtMvpNum(axis.baseNormalized)}%</b></span>
-          <i>→</i><span><small>Après rendements</small><b>${fmtMvpNum(axis.normalized)}</b></span>
-          <i>→</i><span><small>Axe #${axis.axisRank || 1} · poids ${weightPct}%</small><b>${fmtPts(axis.points)}</b></span>
-        </div>
-      </article>`;
-    }).join('');
-    const weightsLabel = MVP_SCORING_GUIDE.axisWeights.map((weight, index) => `axe #${index + 1} : ${Math.round(weight * 100)} %`).join(' · ');
-    const capsLabel = MVP_SCORING_GUIDE.softCaps.map((tier, index, tiers) => {
-      const start = index ? tiers[index - 1].upTo : 0;
-      return Number.isFinite(tier.upTo)
-        ? `${start}–${tier.upTo} à ${Math.round(tier.multiplier * 100)} %`
-        : `au-delà de ${start} à ${Math.round(tier.multiplier * 100)} %`;
-    }).join(' · ');
-    const mvpExplanationHtml = `<details class="stats-mvp-rules">
-      <summary><span><b>Comment ce score est-il calculé ?</b><small>Formules, repères et poids des quatre axes</small></span><i>⌄</i></summary>
-      <div class="stats-mvp-rules-body">
-        <div class="stats-mvp-rule-intro">
-          <p><b>1.</b> Les actions produisent des points bruts dans un seul axe. <b>2.</b> Ce total est comparé au repère de la vue : atteindre le repère donne un indice 100. <b>3.</b> Les rendements deviennent progressivement plus faibles au-dessus de 100. <b>4.</b> Les axes du personnage sont classés, puis pondérés avant addition.</p>
-          <span><b>Poids :</b> ${_esc(weightsLabel)}</span>
-          <span><b>Rendements :</b> ${_esc(capsLabel)}</span>
-          <span><b>Repères :</b> médiane des contributions positives quand au moins ${MVP_SCORING_GUIDE.minimumCalibrationSamples} profils sont disponibles ; sinon valeurs stables par défaut.</span>
-          ${leadDetails.mode === 'campaign' ? `<span><b>Vue actuelle :</b> chaque mission compte comme une unité ; le score affiché utilise la médiane de ${leadDetails.sessionCount || 1} mission${(leadDetails.sessionCount || 1) > 1 ? 's' : ''}, pas leur cumul.</span>` : '<span><b>Vue actuelle :</b> les valeurs ci-dessous correspondent directement à la mission ou séance affichée.</span>'}
-        </div>
-        <div class="stats-mvp-rule-grid">${detailedAxesHtml}</div>
-      </div>
-    </details>`;
     const runnersHtml = detailLeaders.length > 1 ? `<div class="stats-mvp-runners">
       ${detailLeaders.slice(0, 4).map((p, i) => `<button type="button" class="stats-runner${p.id === lead?.id ? ' on' : ''}" data-action="_statsMvpDetailPick" data-id="${_esc(p.id)}">
         ${_statsAvatar(p.id, p.name, 24)}<span>${_esc(p.name)}<em>${i === 0 ? 'MVP' : '#' + (i + 1)}</em></span><b>${p.impactDetails?.score ?? p.impact}</b>
@@ -2016,66 +1702,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
       <div class="stats-mvp-footer">${runnersHtml}<button type="button" data-action="_statsMvpExplain"><span aria-hidden="true">ⓘ</span> Comment c’est calculé ?</button></div>
     </div>`;
   })() : '';
-  const groupMax = {
-    dmg: Math.max(1, ...groupCompare.map(g => (g.combat.dmgDealt || 0) / Math.max(1, g.count))),
-    heal: Math.max(1, ...groupCompare.map(g => (g.combat.heal || 0) / Math.max(1, g.count))),
-    spells: Math.max(1, ...groupCompare.map(g => (g.combat.spellsCast || 0) / Math.max(1, g.count))),
-    rolls: Math.max(1, ...groupCompare.map(g => (g.skills.rolls || 0) / Math.max(1, g.count))),
-    hit: Math.max(1, ...groupCompare.map(g => g.hitRate || 0)),
-  };
-  const groupMetricLine = (ic, lbl, val, max, col, suffix = '', sessions = 1, normalize = true) => {
-    const base = normalize ? (_statsNum(val) / Math.max(1, sessions)) : _statsNum(val);
-    const avg = normalize && sessions > 1 ? `<small>${Number.isInteger(base) ? base : base.toFixed(1)}/séance</small>` : '';
-    return `<div class="stats-group-metric" style="--gm:${col}">
-    <span class="stats-group-metric-lbl"><span>${ic}</span>${lbl}</span>
-    <span class="stats-group-metric-bar"><span style="width:${Math.max(3, Math.round((base / max) * 100))}%"></span></span>
-    <b>${val}${suffix}${avg}</b>
-  </div>`;
-  };
-  const groupSessionItem = (x) => `<div class="stats-group-session">
-    <div class="stats-group-session-main">
-      <span class="stats-time-date">📅 ${_statsSessionLabel(x.d)}</span>
-      <span class="stats-time-avatars">${x.rows.slice(0, 6).map(r => _statsAvatar(r.id, r.name, 18)).join('')}</span>
-    </div>
-    <div class="stats-time-metrics">
-      <span>🗡️ ${x.combat.dmgDealt}</span>
-      <span>💚 ${x.combat.heal}</span>
-      <span>🔮 ${x.combat.spellsCast}</span>
-      <span>🎲 ${x.skills.rolls}</span>
-    </div>
-  </div>`;
-  const missionGroupsSec = renderRanking && groupCompare.length ? `
-    <section class="stats-sec">
-      <div class="stats-sec-hd">👥 Groupes & séances</div>
-      <div class="stats-mission-groups">
-        ${groupCompare.map(g => {
-          const sessions = [...g.dates].sort().map(d => {
-            const dateRowsRaw = _statsRowsFor([d]);
-            const dateRows = (sel && sel.size) ? dateRowsRaw.filter(r => sel.has(r.id)) : dateRowsRaw;
-            const agg = _statsAggregateRows(dateRows);
-            return { d, rows: dateRows, ...agg };
-          }).filter(x => x.rows.length || x.combat.attacks || x.skills.rolls);
-          return `<div class="stats-group-card stats-group-card--merged">
-            <div class="stats-group-hd">
-              <div class="stats-group-title" title="${_esc(g.label)}">👥 ${_esc(g.label)}</div>
-              <span class="stats-group-count">📅 ${g.count}</span>
-            </div>
-            <div class="stats-group-roster">
-              <span class="stats-group-roster-lbl">Participants</span>
-              <span class="stats-group-members">${g.quest ? _statsGroupMembersMiniHtml(g.quest) : g.rows.slice(0, 5).map(r => _statsAvatar(r.id, r.name, 18)).join('')}</span>
-            </div>
-            <div class="stats-group-metrics">
-              ${groupMetricLine('🗡️', 'Dégâts', g.combat.dmgDealt, groupMax.dmg, '#c9b6ff', '', g.count)}
-              ${groupMetricLine('💚', 'Soin', g.combat.heal, groupMax.heal, '#4fd3a6', '', g.count)}
-              ${groupMetricLine('🔮', 'Sorts', g.combat.spellsCast, groupMax.spells, '#bca0ff', '', g.count)}
-              ${groupMetricLine('🎲', 'Jets', g.skills.rolls, groupMax.rolls, '#7fb0ff', '', g.count)}
-              ${groupMetricLine('🎯', 'Touche', g.hitRate, groupMax.hit, '#22c38e', '%', 1, false)}
-            </div>
-            ${sessions.length ? drawer('Séances jouées', `<div class="stats-group-sessions">${sessions.map(groupSessionItem).join('')}</div>`, { key: `group-sessions:${g.key}`, count: `${sessions.length}` }) : ''}
-          </div>`;
-        }).join('')}
-      </div>
-    </section>` : '';
   _statsVisualSummary = {
     scopeLabel,
     hitRate,
@@ -2127,89 +1753,10 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   };
 
   // ── Sections (recomposées en colonnes plus bas) ──
-  const emoteTotal = rows.reduce((s, r) => s + r.emoteTotal, 0);
-  const detailRow = (ic, lbl, val, hint = '') => `<div class="stats-detail-row">
-    <span>${ic} ${lbl}${hint ? `<small>${hint}</small>` : ''}</span><b>${val}</b>
-  </div>`;
-  const detailPanel = (title, rowsHtml) => `<section class="stats-detail-panel">
-    <div class="stats-detail-title">${title}</div>
-    <div class="stats-detail-rows">${rowsHtml}</div>
-  </section>`;
-  const combatSec = renderAudit ? detailPanel(combatTitle, [
-    detailRow('⚔️', 'Attaques', GC.attacks),
-    detailRow('🎯', 'Taux de réussite', `${hitRate}%`),
-    detailRow('D20', 'Jet naturel moyen', statsAvg(combatMean.attackNaturalAverage)),
-    detailRow('∑', 'Jet final moyen', statsAvg(combatMean.attackResultAverage)),
-    detailRow('🗡️', 'Dégâts infligés', GC.dmgDealt),
-    detailRow('💥', 'Réussites critiques', GC.crits),
-    detailRow('💔', 'Échecs critiques', GC.fumbles),
-    detailRow('🛡️', 'Dégâts subis', GC.dmgTaken),
-    detailRow('🧾', 'Surplus ignoré', GC.damageTakenCorrection, 'dégâts théoriques au-delà des PV réellement perdus'),
-    detailRow('🧱', 'Attaques subies', GC.attacksTaken, 'nouvelles stats'),
-    detailRow('🛡️', 'Attaques évitées', GC.attacksAvoided, 'nouvelles stats'),
-    detailRow('☠️', 'KO infligés', GC.kosDealt),
-    detailRow('💀', 'Fois mis KO', GC.kosTaken),
-  ].join('')) : '';
-  const magicSec = renderAudit ? detailPanel('🔮 Magie & soutien', [
-    detailRow('🔮', 'Sorts lancés', GC.spellsCast),
-    detailRow('✨', 'Sorts tactiques', GC.tacticalSpells),
-    detailRow('🛡️', 'Soutien appliqué', GC.supportSpells),
-    detailRow('💀', 'Afflictions appliquées', GC.afflictionSpells),
-    detailRow('🌀', 'Contrôles appliqués', GC.controlSpells, 'nouvelle statistique'),
-    detailRow('🔋', 'PM dépensés', GC.pmSpent),
-    detailRow('💚', 'Soin prodigué', GC.heal),
-    detailRow('🧙', 'Lanceur le + actif', topMage ? _esc(topMage.name) : '—'),
-  ].join('')) : '';
-  const competencesSec = renderAudit ? detailPanel('🎲 Compétences & RP', [
-    detailRow('🎲', 'Jets de compétence', GS.rolls),
-    detailRow('💥', 'Réussites critiques', GS.crits),
-    detailRow('💔', 'Échecs critiques', GS.fumbles),
-    detailRow('💬', 'Émotes utilisées', emoteTotal),
-    detailRow('🏅', 'Compétence la + jouée', topSkill ? _esc(topSkill.n) : '—'),
-  ].join('')) : '';
-  const podiumMeta = (e) => e.contributor ? `<span class="stats-pod-caster" title="${_esc((e.contributors || []).map(c => `${c.name} ×${c.count}`).join(' · '))}">
-    <span class="stats-pod-caster-avatars">${(e.contributors || []).slice(0, 4).map(c => _statsAvatar(c.id, c.name, 18)).join('')}${(e.contributors || []).length > 4 ? `<span class="stats-pod-more">+${(e.contributors || []).length - 4}</span>` : ''}</span>
-    <span>${_esc(e.contributor.name)}${(e.contributors || []).length > 1 ? ` +${(e.contributors || []).length - 1}` : ''}</span>${e.contributor.count !== e.c ? `<small>×${e.contributor.count}</small>` : ''}
-  </span>` : '';
-  const palmaresSec = _statsTab === 'ranking' && (spellTally.length || emoteTally.length || skillTally.length) ? `
-    <section class="stats-sec">
-      <div class="stats-podiums">
-        ${_statsPodium('Sorts lancés', spellTally, null, { icon: '🔮', accent: '#bca0ff', meta: podiumMeta })}
-        ${_statsPodium('Compétences jouées', skillTally, null, { icon: '🎲', accent: '#7fb0ff', meta: podiumMeta })}
-        ${_statsPodium('Émotes utilisées', emoteTally, (l) => _statsEmoteHtml(l, 'stats-emote-sm'), { icon: '😄', accent: '#4fd3a6', meta: podiumMeta })}
-      </div>
-    </section>` : '';
 
-  const detailedKpisHtml = renderAudit
-    ? `<div class="stats-detail-grid">${combatSec}${magicSec}${competencesSec}</div>`
-    : '';
-  const sortedRows = renderPlayers
-    ? [...rows].sort((a, b) => (b.combat.attacks + b.sRolls) - (a.combat.attacks + a.sRolls))
-    : [];
-  const charsHtml = renderPlayers ? `<section class="stats-sec stats-roster-sec">
-    <div class="stats-chars">${sortedRows.map(charBlock).join('')}</div>
-  </section>` : '';
-  const statChip = (ic, value, label, color) => `<div class="stats-score-chip" style="--sc:${color}">
-    <span>${ic}</span><b>${value}</b><small>${label}</small>
-  </div>`;
   const scopeDateCount = Array.isArray(scopeDates) ? scopeDates.length : allDates.length;
-  const averageCard = (icon, value, label, sample, color, suffix = '') => `<article class="stats-average-card" style="--avg:${color}">
-    <span class="stats-average-icon">${icon}</span>
-    <span class="stats-average-copy"><small>${label}</small><b>${statsAvg(value)}${value == null ? '' : suffix}</b><em>${sample}</em></span>
-  </article>`;
-  const actionBreakdown = [
-    GS.rolls ? `${GS.rolls} compétence${GS.rolls > 1 ? 's' : ''}` : '',
-    aggregate.actionCombat.attacks ? `${aggregate.actionCombat.attacks} attaque${aggregate.actionCombat.attacks > 1 ? 's' : ''}` : '',
-    actionMean.supplementalRolls ? `${actionMean.supplementalRolls} soin${actionMean.supplementalRolls > 1 ? 's' : ''}/soutien` : '',
-  ].filter(Boolean).join(' + ') || 'Aucune action au d20';
   // ── Jets & moyennes : compétences, combat, puis vue réellement globale. ──
   const _luckInline = (v) => { const n = Number(v); if (!Number.isFinite(n)) return '<span class="stats-tbl-z">—</span>'; const cls = n > 10.5 ? 'is-lucky' : n < 10.5 ? 'is-unlucky' : 'is-even'; return `<span class="stats-luck ${cls}">${statsAvg(n)}<small>/20</small></span>`; };
-  const combatActionMean = aggregateActionAverages({}, aggregate.actionCombat, aggregate.actionExtras);
-  const _rollMetric = (label, value, hint, color) => `<span class="stats-roll-metric" style="--rm:${color}"><small>${label}</small><b>${value}</b><em>${hint}</em></span>`;
-  const _rollGroup = (icon, title, subtitle, values, color) => `<article class="stats-roll-group" style="--rg:${color}">
-    <header><span>${icon}</span><div><b>${title}</b><small>${subtitle}</small></div></header>
-    <div>${values.join('')}</div>
-  </article>`;
   const _sortRollRows = (items, table, getters) => {
     const active = _statsRollSort.table === table;
     const key = active && getters[_statsRollSort.key] ? _statsRollSort.key : 'count';
@@ -2237,28 +1784,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     <td class="on">${statsAvg(s.resultAvg)}</td>
     <td><span style="color:var(--amber)">💥 ${s.crits}</span> <span class="stats-dim">${s.critRate || 0}%</span> &nbsp; <span style="color:var(--crimson)">💔 ${s.fumbles}</span> <span class="stats-dim">${s.fumbleRate || 0}%</span></td>
   </tr>`).join('') : '';
-  const combatRowsRaw = rows.map(row => ({
-    ...row,
-    combatActions: aggregateActionAverages({}, row.actionCombat, row.actionExtras),
-    actionCount: row.combatActionCount,
-  })).filter(row => (row.actionCount ?? row.combatActions.rolls) > 0);
-  const combatGetters = {
-    name: r => r.name, count: r => r.actionCount ?? r.combatActions.rolls, natural: r => r.combatActions.naturalAvg ?? -1,
-    result: r => r.combatActions.resultAvg ?? -1, crits: r => r.combatActions.crits + r.combatActions.fumbles,
-  };
-  const combatRows = _sortRollRows(combatRowsRaw, 'combat', combatGetters);
-  const _combatMax = Math.max(...combatRows.map(r => r.actionCount ?? r.combatActions.rolls), 1);
-  const averageCombatRows = renderRolls ? combatRows.map(r => {
-    const a = r.combatActions;
-    const actionCount = r.actionCount ?? a.rolls;
-    return `<tr>
-      <td class="stats-td-who"><span class="stats-who-in">${_statsAvatar(r.id, r.name, 22)}<b>${_esc(r.name)}</b></span></td>
-      <td><span class="stats-cellbar" style="--mc:#ff9d7a"><i style="width:${Math.round(actionCount / _combatMax * 100)}%"></i><b>${actionCount}</b></span></td>
-      <td>${_luckInline(a.naturalAvg)}</td>
-      <td class="on">${statsAvg(a.resultAvg)}</td>
-      <td><span style="color:var(--amber)">💥 ${a.crits}</span> <span class="stats-dim">${a.critRate || 0}%</span> &nbsp; <span style="color:var(--crimson)">💔 ${a.fumbles}</span> <span class="stats-dim">${a.fumbleRate || 0}%</span></td>
-    </tr>`;
-  }).join('') : '';
   const skillHist = Array.isArray(GS.hist) ? GS.hist : Array(20).fill(0);
   const attackHist = Array.from({ length: 20 }, (_, index) => rows.reduce((sum, row) =>
     sum + Number(row.actionCombat?.attackHist?.[index] || 0) + Number(row.actionExtras?.hist?.[index] || 0), 0));
@@ -2318,7 +1843,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   ];
   const _statsKpi = (short, value, label, color, pick, metricKey) => {
     const vals = kpiSeries.map(pick);
-    const n = vals.length;
     const referenceValues = dateKey ? allDates.filter(key => key !== dateKey).map(key => {
       const dateRows = _statsRowsFor([key]);
       return pick(_statsAggregateRows((sel && sel.size) ? dateRows.filter(row => sel.has(row.id)) : dateRows));
@@ -2336,16 +1860,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
       ${_statsMiniBars(vals)}
     </button>`;
   };
-  const heroSec = renderOverview ? `<section class="stats-board">
-    <div class="stats-bd-id">
-      <div class="stats-bd-copy">
-        <span class="stats-bd-k">${dateKey ? 'Récap de séance' : 'Bilan'}</span>
-        <h2>${_esc(scopeLabel)}</h2>
-        <p>${scopeDateCount} s&eacute;ance${scopeDateCount > 1 ? 's' : ''} &middot; ${rows.length} personnage${rows.length > 1 ? 's' : ''}${dateKey ? ` · ${_esc(_statsMissionOf(dateKey) || 'Mission non renseignée')}` : ''}</p>
-      </div>
-    </div>
-    <div class="stats-kpis">${KPI_DEFS.map(d => _statsKpi(...d)).join('')}</div>
-  </section>` : '';
 
   // ── Rythme de campagne (refonte, étape 6) : évolution par séance + missions ──
   const evoKey = _STATS_METRICS[_statsEvoMetric] ? _statsEvoMetric : 'dmgDealt';
@@ -2386,51 +1900,11 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     <div class="stats-chart-hd"><div><b>Évolution par séance</b><small>${chronoSessions.length} séances · cliquer pour ouvrir le récap</small></div><div class="stats-chart-ctrl">${rythmeToggle}${_statsMetricSelect(evoKey, '_statsEvoMetric')}</div></div>
     ${rythmeBody}
   </div>` : '';
-  const missionRythme = renderOverview ? missionCompare
-    .map(m => ({ label: m.label, key: m.key, n: m.count, avg: m.count ? Math.round(_statsSessMetric(m, evoKey) / m.count) : 0 }))
-    .filter(m => m.n).sort((a, b) => b.avg - a.avg) : [];
-  const mRythmeMax = Math.max(...missionRythme.map(m => m.avg), 1);
-  const missionsSec = missionRythme.length ? `<div class="stats-surface stats-chart">
-    <div class="stats-chart-hd"><div><b>Rendement par mission</b><small>Moyenne par séance suivie</small></div></div>
-    <div class="stats-mbars">${missionRythme.map(m => `<button type="button" class="stats-mbar" data-action="_statsSetScope" data-scope="mission:${_esc(m.key)}" style="--mc:${evoM.color}">
-      <div class="stats-mb-l"><b>${_esc(m.label)}</b><small>${m.n} séance${m.n > 1 ? 's' : ''}</small><span class="stats-mb-track"><i style="width:${Math.round(m.avg / mRythmeMax * 100)}%"></i></span></div>
-      <div class="stats-mb-v"><b>${_kpiNum(m.avg)}</b><small>/ séance</small></div></button>`).join('')}</div>
-  </div>` : '';
   const rythmeSec = renderOverview && timelineSec ? `<section class="stats-v2-evolution">
     <div class="stats-v2-block-title"><div><span>Tendance</span><h3>Évolution par séance · ${_esc(evoM.lbl)}</h3></div></div>
     ${timelineSec}
   </section>` : '';
 
-  const spotlightHtml = renderOverview ? `<section class="stats-surface" id="temps-forts">
-    <div class="stats-surface-head">
-      <div><span>R&eacute;sum&eacute; de performance</span><h3>Temps forts</h3></div>
-      <div class="stats-sec-tools">${mvpMjBtn}${awardTotal ? `<button class="stats-sec-tool" data-action="_statsAwardsConfig" title="Choisir les distinctions affich&eacute;es">&#9881;</button>` : ''}</div>
-    </div>
-    <div class="stats-spotlight-grid">
-      <div class="stats-mvp-stack">
-        ${mvpChosenSec}
-        ${_mvpOverrideRow ? '<p class="stats-mvp-auto-note">Classement automatique (indicatif) :</p>' : ''}
-        ${mvpSec || '<div class="stats-empty-inline">Pas de MVP marquant pour cette vue — activité trop faible pour départager équitablement.</div>'}
-        ${mvpDetailSec || ''}
-      </div>
-      <div class="stats-spotlight-awards">
-        ${awardsHtml ? `<div class="stats-trophies stats-trophies--all">${awardsHtml}</div>` : '<div class="stats-empty-inline">Aucune distinction visible pour cette vue.</div>'}
-      </div>
-    </div>
-  </section>` : '';
-  const palmaresHtml = palmaresSec ? `<section class="stats-surface stats-surface--compact">
-    <div class="stats-surface-head"><div><span>Classements</span><h3>Palmar&egrave;s</h3></div></div>
-    ${palmaresSec}
-  </section>` : '';
-  const rosterHtml = renderPlayers ? `<section class="stats-surface" id="personnages">
-    <div class="stats-surface-head"><div><span>D&eacute;tail des contributions</span><h3>Joueurs</h3></div><small>${rows.length} fiche${rows.length > 1 ? 's' : ''}</small></div>
-    ${charsHtml}
-  </section>` : '';
-  const detailsHtml = renderAudit ? `<section class="stats-sec" id="donnees">
-    <div class="stats-surface-head"><div><span>Donn&eacute;es source</span><h3>Audit des compteurs</h3></div><small>${_esc(scopeLabel)}</small></div>
-    ${detailedKpisHtml}
-  </section>` : '';
-  const groupsHtml = missionGroupsSec ? `<div id="groupes">${missionGroupsSec}</div>` : '';
 
   // ── Tableau de classement triable (refonte, étape 3) ──
   // Colonnes : accès à la donnée + couleur de métrique. La colonne triée reçoit
@@ -2482,36 +1956,6 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
       </tr>`; }).join('')}</tbody>
     </table></div>
   </section>` : '';
-
-  // ── Face-à-face : 2 personnages, 9 métriques en barres miroir (étape 8) ──
-  const DUEL_ICONS = { attacks: '⚔️', hitRate: '🎯', dmg: '🗡️', heal: '💚', spells: '🔮', rolls: '🎲', taken: '🛡️', ko: '☠️', impact: '⭐' };
-  let duelSec = '';
-  if (renderRanking && impactRows.length >= 2) {
-    let pair = (_statsCompareSelection.players || []).filter(id => impactRows.some(r => r.id === id));
-    if (pair.length < 2 || pair[0] === pair[1]) pair = rankRows.slice(0, 2).map(r => r.id);
-    const A = impactRows.find(r => r.id === pair[0]) || rankRows[0];
-    const B = impactRows.find(r => r.id === pair[1] && r.id !== A.id) || rankRows.find(r => r.id !== A.id) || rankRows[1];
-    const duelOpts = (cur, other) => impactRows.map(r => `<option value="${_esc(r.id)}"${r.id === cur ? ' selected' : ''}${r.id === other ? ' disabled' : ''}>${_esc(r.name)}</option>`).join('');
-    const duelRows = RANK_COLS.map(([k, l, col]) => {
-      const a = rankGet[k](A) || 0, b = rankGet[k](B) || 0, mx = Math.max(a, b, 1), sfx = k === 'hitRate' ? '%' : '';
-      return `<div class="stats-duel-row" style="--dc:${col}">
-        <span class="stats-duel-v stats-duel-v--l${a > b ? ' win' : ''}"><b>${rankNum(a)}${sfx}</b><span class="stats-duel-tk"><i style="width:${Math.round(a / mx * 100)}%"></i></span></span>
-        <span class="stats-duel-m">${DUEL_ICONS[k] || '•'} ${l}</span>
-        <span class="stats-duel-v${b > a ? ' win' : ''}"><span class="stats-duel-tk"><i style="width:${Math.round(b / mx * 100)}%"></i></span><b>${rankNum(b)}${sfx}</b></span>
-      </div>`;
-    }).join('');
-    duelSec = `<section class="stats-surface stats-duel-sec">
-      <div class="stats-surface-head"><div><span>Face-à-face</span><h3>Comparer deux personnages</h3></div></div>
-      <div class="stats-duel">
-        <div class="stats-duel-hd">
-          <div class="stats-duel-p">${_statsAvatar(A.id, A.name, 36)}<select class="stats-duel-sel" data-change="_statsDuelPick" data-slot="0">${duelOpts(A.id, B.id)}</select></div>
-          <span class="stats-duel-vs">VS</span>
-          <div class="stats-duel-p stats-duel-p--r"><select class="stats-duel-sel" data-change="_statsDuelPick" data-slot="1">${duelOpts(B.id, A.id)}</select>${_statsAvatar(B.id, B.name, 36)}</div>
-        </div>
-        ${duelRows}
-      </div>
-    </section>`;
-  }
 
   const sessionModels = _statsSessionModels(Array.isArray(scopeDates) ? scopeDates : allDates, sel);
   const insights = statsInsights(sessionModels);
@@ -3373,8 +2817,6 @@ registerActions({
     if (!_statsLastSummary) return;
     openModal('Partager les statistiques', `<div class="stats-v2-share"><span class="stats-v2-share-kicker">Aperçu Discord</span><pre>${_esc(_statsLastSummary)}</pre><div><button type="button" data-action="_statsExport">Copier le texte</button><button type="button" class="is-primary" data-action="_statsExportImage">Télécharger le visuel</button></div></div>`, { subtitle: 'Un seul récapitulatif, deux formats', accent: '#4f8cff' });
   },
-  // Rythme : bascule barres d'évolution ↔ camembert de répartition.
-  _statsRythmeView: (btn) => { _statsRythmeView = btn.dataset.view === 'pie' ? 'pie' : 'timeline'; _statsRender(_statsScope); },
   // Tri du tableau de classement : re-clic sur la même colonne inverse le sens.
   _statsSortRank: (btn) => {
     const key = btn.dataset.key;
@@ -3451,30 +2893,14 @@ registerActions({
     const missionScope = _statsGroupMissionId ? `mission:${_statsGroupMissionId}` : _statsScope;
     _statsRender(missionScope);
   },
-  // Métriques des graphiques (comparatif / évolution).
-  _statsCmpMetric: (el) => { _statsCmpMetric = el.value; _statsRender(_statsScope); },
+  // Métrique du graphique d'évolution.
   _statsEvoMetric: (el) => { _statsEvoMetric = el.value; _statsRender(_statsScope); },
   _statsEvolutionMode: (btn) => {
     _statsEvolutionMode = btn.dataset.mode === 'participant' ? 'participant' : 'total';
     _statsRender(_statsScope);
   },
-  // Type du graphique comparatif : barres ↔ camembert.
-  _statsCmpType: (btn) => { _statsCmpType = btn.dataset.type === 'pie' ? 'pie' : 'bars'; _statsRender(_statsScope); },
-  _statsAnalysisMode: (btn) => {
-    _statsAnalysisMode = btn.dataset.mode === 'compare' ? 'compare' : 'overview';
-    _statsRender(_statsScope);
-  },
   _statsCompareKind: (btn) => {
     _statsCompareKind = btn.dataset.kind === 'groups' ? 'groups' : 'players';
-    _statsRender(_statsScope);
-  },
-  // Face-à-face (refonte) : choix d'un des deux personnages comparés.
-  _statsDuelPick: (el) => {
-    const slot = Number(el.dataset.slot);
-    if (slot !== 0 && slot !== 1) return;
-    const pair = [...(_statsCompareSelection.players || [])];
-    pair[slot] = el.value || '';
-    _statsCompareSelection.players = pair;
     _statsRender(_statsScope);
   },
   _statsComparePick: (el) => {
