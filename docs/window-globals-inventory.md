@@ -257,23 +257,24 @@ flux encore bases sur `data-action`, les modules lazy et les anciens handlers.
 - `closeModalDirect` importe depuis `shared/modal.js` au lieu de `window.closeModalDirect`.
 - Raison : le VTT a son propre dispatcher `data-vtt-fn` qui lit depuis `window`. Convertir les definitions en fonctions locales et centraliser les exports dans un bloc Object.assign rend le contrat public explicite, au lieu de 181 assignments disperses. Le dispatcher lui-meme peut etre migre vers un registre local lors d une prochaine passe.
 
-## Etat courant apres v22
+### v23 - Derniers ponts applicatifs (2026-12-08)
 
-Les occurrences restantes de `window.` sont maintenant majoritairement des APIs navigateur natives ou Konva : `scrollTo`, `scrollY`, `getSelection`, `addEventListener/removeEventListener`, `open`, `print`, `close`, `innerWidth/innerHeight`, `window.Konva`.
+- Apres passe : 322 occurrences (hors vendor).
+- `app.js` : suppression de `Object.assign(window, { switchAuthTab, doLogin, doRegister, doLogout, navigate, openModal, closeModal, closeModalDirect, showNotif, toggleTheme })`. Aucun handler inline ni module ne les lisait (tout passe par `data-action` et imports ES) ; seuls les imports encore utilises sont gardes.
+- `data/firestore.js` : le gestionnaire d erreur importe `showNotif` depuis `shared/notifications.js` au lieu de lire `window.showNotif` (pas de cycle : notifications n importe que state et local-storage).
+- `features/players.js` : `window.openCharacterSheetFromShowcase` supprime (consomme seulement en local).
+- `features/chat.js` : test mort de `window._vttIsTypingTarget` retire (le VTT ne l expose plus depuis son registre local).
+- `features/admin-console.js` : les deux essais `window[fn]` de `_adminLazyOpen` retires ; l ouverture passe par l export du module charge ou le dispatch `data-action`.
+- `_vttSaveEmote` (point 3 de l ordre precedent) avait deja disparu avec l extraction de `vtt-emote-admin.js`.
+- Verifie dans le navigateur : ecran de connexion charge sans erreur, bascule Connexion / Creer un compte OK, plus aucun de ces noms sur `window`.
 
-Ponts applicatifs restants a traiter en priorite basse :
+## Etat courant apres v23
 
-- `assets/js/data/firestore.js` : fallback `window.showNotif` dans le gestionnaire d'erreur.
-- `assets/js/features/players.js` : `window.openCharacterSheetFromShowcase`, pont public pour ouverture de fiche depuis la vitrine.
-- `assets/js/features/vtt/vtt.js` : `window._vttSaveEmote`, closure de compat liee a la modale d'emotes.
+Les occurrences restantes de `window.` sont des APIs navigateur natives ou de bibliotheques : `addEventListener/removeEventListener`, `Konva`, `Quill`, `innerWidth/innerHeight`, `getSelection`, `scrollTo/scrollY/scrollBy`, `matchMedia`, `location`, `open`, `print`, `gtag/dataLayer` (mesure d audience), `AudioContext`.
 
-## Ordre recommande
+Seul global applicatif volontaire : `window.firebaseUsage` (`shared/firestore-metrics.js`), API de diagnostic a appeler depuis la console du navigateur.
 
-1. Remplacer `window.openCharacterSheetFromShowcase` par un export ES + import dynamique chez ses consommateurs reels.
-2. Retirer le fallback `window.showNotif` de `data/firestore.js` au profit d'un import direct ou d'un callback injecte.
-3. Sortir `_vttSaveEmote` de sa closure ou l'enregistrer uniquement dans `VTT_ACTIONS`.
-
-Ces points sont nettement moins prioritaires que les regles Firestore, la performance CSS et les tests. Ne pas toucher aux usages navigateur natifs.
+Plus de pont applicatif a migrer. Ne pas toucher aux usages navigateur natifs.
 
 ## Garde-fous
 

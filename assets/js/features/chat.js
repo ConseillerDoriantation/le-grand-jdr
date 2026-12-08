@@ -583,7 +583,6 @@ function _onComposerKeydown(e) {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); _send(); }
 }
 function _isTypingTarget(target = document.activeElement) {
-  if (typeof window._vttIsTypingTarget === 'function' && window._vttIsTypingTarget(target)) return true;
   return !!target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/i.test(target.tagName));
 }
 function _bindKeyboard() {

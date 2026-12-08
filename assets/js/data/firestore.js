@@ -39,6 +39,7 @@ import {
   increment,
 } from '../config/firebase.js';
 import { STATE } from '../core/state.js';
+import { showNotif as notify } from '../shared/notifications.js';
 import { subscribeCollectionIndex, scheduleCollectionIndexPublish } from './collection-index.js';
 
 // Collections lues par les joueurs via un index groupé (collection-index.js) :
@@ -626,8 +627,7 @@ function _handleFirestoreError(e, ctx, { silent = false } = {}) {
   if (silent) console.debug(`[firestore] optional operation unavailable: ${ctx}`, e?.code || e);
   else console.error(`[firestore] ${ctx}`, e);
 
-  const notify = window.showNotif;
-  if (!notify || silent) return;
+  if (silent) return;
 
   const code = e?.code || '';
 

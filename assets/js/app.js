@@ -2,27 +2,14 @@
 
 import { pickAdventure, openCreateAdventureModal, acceptAdventureInvitation, declineAdventureInvitation } from './core/init.js';
 
-import {
-  initAuth,
-  switchAuthTab,
-  doLogin,
-  doRegister,
-  doLogout,
-} from './core/auth.js';
+import { initAuth } from './core/auth.js';
 
-import {
-  navigate,
-  initEventDelegation,
-} from './core/navigation.js';
+import { initEventDelegation } from './core/navigation.js';
 import { registerActions } from './core/actions.js';
 
-import {
-  openModal,
-  closeModal,
-  closeModalDirect,
-} from './shared/modal.js';
+import { closeModal, closeModalDirect } from './shared/modal.js';
 
-import { showNotif }              from './shared/notifications.js';
+import './shared/notifications.js';
 import { openAdventureSwitcher }  from './core/layout.js';
 import { initTheme, toggleTheme } from './shared/theme.js';
 import { initGlobalQol } from './shared/global-qol.js';
@@ -67,20 +54,6 @@ async function openQuickView(id, list) {
     console.error('[quick-view] load failed:', e);
   }
 }
-
-// ── Exposition sur window EN PREMIER ─────────────────────────────────────────
-Object.assign(window, {
-  switchAuthTab,
-  doLogin,
-  doRegister,
-  doLogout,
-  navigate,
-  openModal,
-  closeModal,
-  closeModalDirect,
-  showNotif,
-  toggleTheme,
-});
 
 // Actions globales déléguées (boutons statiques d'index.html / layout)
 registerActions({
