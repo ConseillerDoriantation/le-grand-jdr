@@ -929,7 +929,7 @@ function _teardownConvo() {
 // suspendu si onglet caché, listener seulement quand une conv est ouverte. ──
 function _subscribeTyping(convoId) {
   if (!_adv()) return;
-  _unsubTyping = watchTyping(list => {
+  _unsubTyping = watchTyping(convoId, list => {
     const now = Date.now();
     _typing = list
       .filter(t => t.uid !== _uid && t.convoId === convoId && _atMillis({ at: t.at }) > now - 6000)

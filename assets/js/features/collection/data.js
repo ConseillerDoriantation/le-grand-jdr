@@ -6,6 +6,7 @@ import {
   loadCollection,
   replaceDoc,
   saveDoc,
+  useFullCollection,
 } from '../../data/firestore.js';
 import { compressDataUrl } from '../../shared/image-upload.js';
 
@@ -306,6 +307,8 @@ async function migrateLegacy(settings, secret, publicItems) {
 }
 
 export async function loadCollectionStore({ admin = STATE.isAdmin } = {}) {
+  // Page d'édition : le MJ lit la collection complète, pas l'index.
+  if (admin) useFullCollection('collection');
   const [settings, publicItems, secretItems] = await Promise.all([
     loadCollection('collectionSettings').catch(() => []),
     loadCollection('collection').catch(() => []),

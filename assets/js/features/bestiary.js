@@ -4,7 +4,7 @@
 // âœ“ Joueur : galerie + suivi personnel (PV/PM live, notes)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 import { isTypingTarget } from '../shared/typing-target.js';
-import { loadCollection, getCachedCollection, loadChars, addToCol, updateInCol, getDocData, saveDoc, replaceDoc, batchUpdateInCol } from '../data/firestore.js';
+import { loadCollection, getCachedCollection, loadChars, addToCol, updateInCol, getDocData, saveDoc, replaceDoc, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
 import { trySave, confirmDelete } from '../shared/crud.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { openModal, closeModal, popModal, confirmModal, promptModal } from '../shared/modal.js';
@@ -1531,6 +1531,8 @@ function _renderDamageMatrixPanel(c, types) {
 // BANDEAU AVATARS â€” sÃ©lecteur de vue (MJ â†” joueur)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 export async function renderBestiary() {
+  // Page d'édition : le MJ lit la collection complète, pas l'index.
+  useFullCollection('bestiary');
   const content = document.getElementById('main-content');
   content.innerHTML = `<div style="text-align:center;padding:3rem;color:var(--text-dim)"><div style="font-size:2rem">...</div></div>`;
   const target = consumeTargetEntity('bestiary');
