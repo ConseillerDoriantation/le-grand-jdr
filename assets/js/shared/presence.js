@@ -29,6 +29,7 @@ let _uid          = null;
 let _onUnload     = null;
 let _onVisibility = null;
 let _onPageChange = null;
+let _onFocus      = null;
 let _lastWriteAt  = 0;
 let _announced    = false;
 let _pendingWrite = Promise.resolve();
@@ -83,10 +84,22 @@ export function startPresence(advId, uid) {
     else { _pauseHeartbeat(); void _withdraw(); }
   };
 
+  // Arrivée = écriture immédiate (premier passage, retour après > HEARTBEAT_MS).
+  // Filet : après une mise en veille de la machine, le minuteur peut être resté
+  // figé alors que la présence a expiré côté lecture. Au retour sur la fenêtre,
+  // un dernier battement trop ancien relance l'écriture tout de suite.
+  const syncFresh = () => {
+    if (_timer && Date.now() - _lastWriteAt >= HEARTBEAT_MS) _pauseHeartbeat();
+    syncPage();
+  };
+
   // En arrière-plan on suspend seulement le timer : l'entrée expirera côté
   // lecture après PRESENCE_TTL_MS, sans ajouter un delete + set à chaque changement d'onglet.
-  _onVisibility = () => { document.hidden ? _pauseHeartbeat() : syncPage(); };
+  _onVisibility = () => { document.hidden ? _pauseHeartbeat() : syncFresh(); };
   document.addEventListener('visibilitychange', _onVisibility);
+  _onFocus = syncFresh;
+  window.addEventListener('focus', _onFocus);
+  window.addEventListener('pageshow', _onFocus);
   _onPageChange = syncPage;
   document.addEventListener('app:page-changed', _onPageChange);
   syncPage();
@@ -99,6 +112,7 @@ export function stopPresence() {
   _pauseHeartbeat();
   if (_onVisibility) { document.removeEventListener('visibilitychange', _onVisibility); _onVisibility = null; }
   if (_onPageChange) { document.removeEventListener('app:page-changed', _onPageChange); _onPageChange = null; }
+  if (_onFocus)      { window.removeEventListener('focus', _onFocus); window.removeEventListener('pageshow', _onFocus); _onFocus = null; }
   if (_onUnload)     { window.removeEventListener('beforeunload', _onUnload); _onUnload = null; }
   const removal = _withdraw();
   _uid = null;
