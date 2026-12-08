@@ -6,8 +6,9 @@ import { _esc } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import {
-  RELATION_LEVELS, cleanRelationLabel, normalizeRelationText, pendingRelations,
-  reciprocalRelation, relationKind, relationLevel, relationNameMatch, sortRelations,
+  RELATION_LEVELS, cleanRelationLabel, compactRelation, compactRelations, normalizeRelationText,
+  pendingRelations, reciprocalRelation, relationImage, relationKind, relationLevel, relationNameMatch,
+  sortRelations,
 } from './relations-utils.js';
 
 const SUGGESTIONS = ['Ami fidèle', 'Famille', 'Mentor', 'Rival', 'Dette', 'Pacte'];
@@ -111,8 +112,14 @@ function _chip(level) {
   return `<span class="rl-lv" style="--lc:${item.color}"><i></i>${item.label}</span>`;
 }
 
+// Portrait PNJ lu sur sa fiche (non recopié dans la relation, cf. compactRelation).
+function _npcById(id) {
+  const npcs = _npcCandidates || getCachedCollection('npcs') || [];
+  return npcs.find(npc => npc?.id === id) || null;
+}
+
 function _avatar(view) {
-  const image = view.kind === 'pc' ? characterPortraitSrc(view.target) : view.rel.img;
+  const image = view.kind === 'pc' ? characterPortraitSrc(view.target) : relationImage(view.rel, _npcById);
   const color = view.kind === 'pc' ? (view.target?.auraColor || _color(view.name)) : _color(view.name);
   const classes = ['rl-av', view.kind === 'npc' ? 'npc' : '', view.kind === 'free' ? 'free' : '', image ? 'img' : ''].filter(Boolean).join(' ');
   return `<span class="${classes}" style="--c:${_esc(color)}${image ? `;--img:url('${_esc(image)}')` : ''}" role="img" aria-label="${_esc(view.name)}">${image ? '' : _esc(_initial(view.name))}</span>`;
@@ -312,6 +319,10 @@ function _inner(c, canEdit) {
 }
 
 export function renderCharRelations(c, canEdit) {
+  // Les portraits PNJ viennent de la collection `npcs` (session-live une fois chargée).
+  if (!_npcCandidates && !getCachedCollection('npcs') && (c.relations || []).some(rel => rel?.npcId)) {
+    _ensureCandidates().then(() => _rerender()).catch(() => {});
+  }
   return `<div class="rl" id="char-relations" data-char-id="${_esc(c.id)}">${_inner(c, canEdit)}</div>`;
 }
 
@@ -397,7 +408,8 @@ async function _ensureCandidates() {
 }
 
 async function _persist(c, before, { quiet = false } = {}) {
-  const payload = (c.relations || []).map(rel => ({ ...rel }));
+  c.relations = compactRelations(c.relations || []);
+  const payload = c.relations.map(rel => ({ ...rel }));
   _syncCharacter(c);
   try {
     await updateInCol('characters', c.id, { relations: payload });
@@ -421,7 +433,8 @@ async function _persistTextFields(c, index, originals) {
   const relation = c.relations?.[index];
   if (!relation) return;
   const attempted = Object.fromEntries(Object.keys(originals).map(field => [field, relation[field] ?? '']));
-  const payload = (c.relations || []).map(rel => ({ ...rel }));
+  c.relations = compactRelations(c.relations || []);
+  const payload = c.relations.map(rel => ({ ...rel }));
   try {
     await updateInCol('characters', c.id, { relations: payload });
     const saved = document.querySelector('#char-relations [data-rel-saved]');
@@ -601,7 +614,7 @@ async function _addTarget(kind, id) {
   const item = kind === 'pc' ? (STATE.characters || []).find(char => char.id === id) : (_npcCandidates || []).find(npc => npc.id === id);
   if (!item) return;
   const before = (c.relations || []).map(rel => ({ ...rel }));
-  const relation = { nom: item.nom || '', role: kind === 'npc' ? (item.role || '') : '', sent: '', sentiment: '', note: '', npcId: kind === 'npc' ? id : '', charId: kind === 'pc' ? id : '', img: kind === 'npc' ? (item.imageUrl || '') : '' };
+  const relation = compactRelation({ nom: item.nom || '', role: kind === 'npc' ? (item.role || '') : '', sent: '', sentiment: '', note: '', npcId: kind === 'npc' ? id : '', charId: kind === 'pc' ? id : '', img: '' });
   c.relations = [...(c.relations || []), relation]; _syncCharacter(c); ui.open = c.relations.length - 1; _pin(c, ui);
   _rerender({ focus: `[data-rel-idx="${ui.open}"] .rl-scale .rl-sc`, scrollIndex: ui.open });
   await _persist(c, before);
@@ -627,7 +640,7 @@ export async function _csRelLink(el) {
   const item = kind === 'pc' ? (STATE.characters || []).find(char => char.id === id) : (_npcCandidates || []).find(npc => npc.id === id);
   if (!item) return;
   const before = c.relations.map(entry => ({ ...entry })); const old = { ...rel };
-  c.relations[index] = { ...rel, nom: item.nom || rel.nom, img: kind === 'npc' ? (item.imageUrl || '') : '', role: rel.role || (kind === 'npc' ? item.role || '' : ''), charId: kind === 'pc' ? id : '', npcId: kind === 'npc' ? id : '' };
+  c.relations[index] = compactRelation({ ...rel, nom: item.nom || rel.nom, img: '', role: rel.role || (kind === 'npc' ? item.role || '' : ''), charId: kind === 'pc' ? id : '', npcId: kind === 'npc' ? id : '' });
   _syncCharacter(c); ui.linkQ = ''; ui.order = null; ui.flash = index; _rerender();
   if (!await _persist(c, before)) return;
   showNotif(`Relation liée à la fiche de ${item.nom}.`, 'success', { duration: 6500, action: { label: 'Annuler', onClick: async () => {

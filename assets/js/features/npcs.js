@@ -45,6 +45,7 @@ import { loadDamageTypes } from '../shared/damage-types.js';
 import { getDeckUsage } from '../shared/spell-deck.js';
 import { loadRarities, getRarities, RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
 import { _getTraits } from './characters/data.js';
+import { compactRelation, compactRelations } from './characters/relations-utils.js';
 import { listPlaces } from './map/data/places.repo.js';
 import { listOrganizations } from './map/data/organizations.repo.js';
 import { pickImageFile, compressDataUrl } from '../shared/image-upload.js';
@@ -4161,15 +4162,16 @@ async function _npcSaveFeeling(el) {
   if (!STATE.isAdmin && !_npcCharacterAssignedToUid(character, STATE.user?.uid)) return;
   const choiceAction = !el?.tagName;
   const previousRelations = Array.isArray(character.relations) ? character.relations : [];
-  const relations = previousRelations.slice();
+  // Sans copie du portrait PNJ (lu sur sa fiche) : cf. compactRelation.
+  const relations = compactRelations(previousRelations).slice();
   const index = relations.findIndex(r => r?.npcId === npcId);
   const previous = index >= 0 ? relations[index] : null;
   const value = (el.value || '').trim();
-  const next = {
-    ...(previous || {}), npcId, nom: n.nom || 'PNJ', img: n.imageUrl || '',
+  const next = compactRelation({
+    ...(previous || {}), npcId, nom: n.nom || 'PNJ',
     sent: previous?.sent || '', sentiment: previous?.sentiment || '', note: previous?.note || '',
     [field]: value,
-  };
+  });
   if (!next.sent && !next.sentiment && !next.note && !next.role) {
     if (index >= 0) relations.splice(index, 1);
   } else if (index >= 0) relations[index] = next;

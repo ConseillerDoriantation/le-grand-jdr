@@ -1332,6 +1332,7 @@ export async function deleteFromAdventureCol(adventureId, col, id) {
 // ── Spécifique personnages ─────────────────────
 const _inventoryNormAttempted = new Set();
 const _lacerationMigrAttempted = new Set();
+const _relationsCompactAttempted = new Set();
 
 // Personnages d'UNE aventure donnée (par id), sans toucher au scope courant.
 // Filtre optionnel sur `uid`. Utilise l'index single-field AUTOMATIQUE sur `uid`
@@ -1408,6 +1409,28 @@ export async function loadChars(uid = null) {
         .catch(e => console.debug(`[lac] silent migrate failed for ${c.id}:`, e?.code));
     }
   } catch (e) { console.debug('[lac] migration utility load failed:', e); }
+
+  // Migration silencieuse : les relations liées à un PNJ ne recopient plus son
+  // portrait base64 (≈ 50 Ko chacun → fiche > 1 Mio, toute écriture refusée).
+  // Seule la copie est retirée : l'image reste sur la fiche PNJ.
+  // Idempotente : ne s'exécute que sur les fiches qui portent encore ces copies.
+  try {
+    const { compactRelations, relationsNeedCompaction } = await import('../features/characters/relations-utils.js');
+    for (const c of chars) {
+      if (!relationsNeedCompaction(c.relations)) continue;
+      const relKey = `rel:${path}:${c.id}`;
+      if (_relationsCompactAttempted.has(relKey)) continue;
+      _relationsCompactAttempted.add(relKey);
+      const relations = compactRelations(c.relations);
+      c.relations = relations;
+      updateDoc(doc(db, path, c.id), { relations })
+        .then(() => {
+          _cachePatchUpdate(path, c.id, { relations });
+          console.debug(`[rel] compacted relations for ${c.nom || c.id}`);
+        })
+        .catch(e => console.debug(`[rel] silent compact failed for ${c.id}:`, e?.code));
+    }
+  } catch (e) { console.debug('[rel] relations utility load failed:', e); }
 
   return chars;
 }

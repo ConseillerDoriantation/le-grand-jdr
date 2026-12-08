@@ -16,6 +16,37 @@ export function relationKind(rel, getChar = () => null) {
   return 'free';
 }
 
+// Le portrait d'un PNJ vit sur sa fiche (`npcs/{id}.imageUrl`, souvent un
+// base64 de ~50 Ko). Le recopier dans chaque relation gonflait la fiche
+// personnage jusqu'à la limite de 1 Mio de Firestore : une relation liée à un
+// PNJ ne stocke donc que son `npcId`, l'image est résolue à l'affichage.
+function _hasStoredNpcImage(rel) {
+  return !!(rel && typeof rel === 'object' && rel.npcId && Object.hasOwn(rel, 'img'));
+}
+
+export function compactRelation(rel) {
+  if (!_hasStoredNpcImage(rel)) return rel;
+  const { img, ...rest } = rel;
+  return rest;
+}
+
+/** Retourne le tableau d'origine si rien n'est à retirer (idempotent). */
+export function compactRelations(list) {
+  if (!Array.isArray(list) || !list.some(_hasStoredNpcImage)) return list;
+  return list.map(compactRelation);
+}
+
+/** True si une relation liée à un PNJ porte encore une copie de son portrait. */
+export function relationsNeedCompaction(list) {
+  return Array.isArray(list) && list.some(rel => _hasStoredNpcImage(rel) && !!rel.img);
+}
+
+/** Portrait d'une relation PNJ/libre : fiche PNJ d'abord, copie historique en repli. */
+export function relationImage(rel, getNpc = () => null) {
+  if (!rel) return '';
+  return (rel.npcId && getNpc(rel.npcId)?.imageUrl) || rel.img || '';
+}
+
 export function relationLevel(sent) {
   const index = RELATION_LEVELS.findIndex(level => level.key === String(sent || ''));
   return index < 0 ? null : index;
