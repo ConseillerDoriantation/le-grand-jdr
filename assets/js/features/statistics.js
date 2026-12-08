@@ -132,8 +132,11 @@ let _statsCmpMetric = 'dmgDealt';      // métrique du graphique comparatif (par
 let _statsCmpType   = 'bars';          // type du comparatif : 'bars' | 'pie'
 let _statsEvoMetric = 'dmgDealt';      // métrique du comparatif missions/groupes
 let _statsAnalysisMode = 'overview';   // 'overview' | 'compare'
-let _statsTab = 'summary';             // summary|sessions|characters|dice|data
-const _STATS_TABS = ['summary', 'sessions', 'characters', 'dice', 'data'];
+let _statsTab = 'summary';             // summary|sessions|characters|dice|data|activity
+const _STATS_TABS = ['summary', 'sessions', 'characters', 'dice', 'data', 'activity'];
+// Onglets réservés au MJ (Données : corrections · Activité : connexions et implication).
+const _STATS_ADMIN_TABS = new Set(['data', 'activity']);
+const _statsTabAllowed = (tab) => _STATS_TABS.includes(tab) && (!_STATS_ADMIN_TABS.has(tab) || STATE.isAdmin);
 const _STATS_TAB_ALIASES = { overview: 'summary', ranking: 'characters', players: 'characters', rolls: 'dice', audit: 'data' };
 let _statsPopOpen = false;             // popover « joueurs ciblés » ouvert (persisté entre rendus)
 let _statsMissionPopOpen = false;      // popover « Mission » (avec images) ouvert
@@ -1391,19 +1394,32 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
       <div class="stats-pop-list">${popRows.map(r => `<button class="stats-pop-item${sel && sel.has(r.id) ? ' on' : ''}" data-action="_statsTogglePlayer" data-id="${r.id}">${_statsAvatar(r.id, r.name, 20)}<span>${_esc(r.name)}</span><i class="stats-player-check"></i></button>`).join('')}</div>
     </div>
   </div>` : '';
-  const tabDefs = [['summary', 'Résumé'], ['sessions', 'Séances'], ['characters', 'Personnages'], ['dice', 'Dés'], ...(STATE.isAdmin ? [['data', 'Données']] : [])];
+  const tabDefs = [['summary', 'Résumé'], ['sessions', 'Séances'], ['characters', 'Personnages'], ['dice', 'Dés'], ...(STATE.isAdmin ? [['data', 'Données'], ['activity', 'Activité']] : [])];
   const tabCounts = { sessions: allDates.length, characters: rows.length, data: unlinkedDates.length };
   const tabsBar = `<div class="stats-tabs">${tabDefs.map(([k, l]) => `<button class="stats-tab${_statsTab === k ? ' on' : ''}" data-action="_statsSetTab" data-tab="${k}" data-nav-page="statistiques" data-nav-sub="${k}">${l}${tabCounts[k] ? `<span class="stats-tab-cnt">${tabCounts[k]}</span>` : ''}</button>`).join('')}</div>`;
+  // L'onglet Activité ne dépend ni du périmètre ni des joueurs ciblés : barre réduite.
+  const activityTab = _statsTab === 'activity' && STATE.isAdmin;
   const controls = `<div class="stats-topbar stats-topbar-v2"><div class="stats-topbar-in">
     <div class="stats-topbar-row">
       <div class="stats-brand"><h1>Statistiques</h1></div>
-      ${scopeBar}
+      ${activityTab ? '' : scopeBar}
       <div class="stats-spacer"></div>
-      ${playersPop}
-      ${toolsBar}
+      ${activityTab ? '' : playersPop}
+      ${activityTab ? '' : toolsBar}
     </div>
     ${tabsBar}
   </div></div>`;
+
+  if (activityTab) {
+    root.innerHTML = `${controls}<div class="stats-wrap"><div class="stats-views"><div class="stats-view on" data-view="activity"><div id="stats-activity-root"></div></div></div></div>`;
+    if (bind) {
+      _statsBindRenderedInteractions(root);
+      import('./stats-activity.js')
+        .then(m => { const host = root.querySelector('#stats-activity-root'); if (host) m.mountStatsActivity(host); })
+        .catch(e => console.warn('[stats] onglet Activité indisponible', e?.message || e));
+    }
+    return;
+  }
 
   // Bannière : séance (mission + groupe, éditable MJ) OU mission (agrégée).
   const partsHtml = allRows.map(r => `<span class="stats-sb-part" title="${_esc(r.name)}">${_statsAvatar(r.id, r.name, 30)}</span>`).join('');
@@ -2585,7 +2601,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
 // changé : le conteneur racine, le scroll et les autres onglets restent intacts.
 function _statsRefreshEnrichedView(scope) {
   const root = document.getElementById('stats-root');
-  if (!root) return;
+  if (!root || _statsTab === 'activity') return;
   const renderedTab = _statsTab;
   const pageScroll = window.scrollY;
   const tabsScroll = root.querySelector('.stats-tabs')?.scrollLeft || 0;
@@ -2786,8 +2802,7 @@ Object.assign(PAGES, {
   async statistiques() {
     const routeTab = getRouteSub('statistiques');
     const resolvedTab = _STATS_TAB_ALIASES[routeTab] || routeTab;
-    _statsTab = _STATS_TABS.includes(resolvedTab) && (resolvedTab !== 'data' || STATE.isAdmin)
-      ? resolvedTab : 'summary';
+    _statsTab = _statsTabAllowed(resolvedTab) ? resolvedTab : 'summary';
     if (routeTab !== _statsTab) setRouteSub('statistiques', _statsTab, { replace: true });
     const content = document.getElementById('main-content');
     content.innerHTML = `<div id="stats-root" class="stats-root">${loadingHtml('Chargement des statistiques…')}</div>`;
@@ -3262,7 +3277,7 @@ registerActions({
   // restent en mémoire, donc aucun nouvel accès réseau n'est déclenché.
   _statsSetTab: (btn) => {
     const tab = _STATS_TAB_ALIASES[btn.dataset.tab] || btn.dataset.tab;
-    if (!_STATS_TABS.includes(tab) || tab === _statsTab || (tab === 'data' && !STATE.isAdmin)) return;
+    if (!_statsTabAllowed(tab) || tab === _statsTab) return;
     _statsTab = tab;
     setRouteSub('statistiques', tab);
     _statsRender(_statsScope);
@@ -3659,7 +3674,7 @@ registerActions({
 document.addEventListener('app:route-sub-changed', (event) => {
   const { page, sub } = event.detail || {};
   const statsSub = _STATS_TAB_ALIASES[sub] || sub;
-  if (page === 'statistiques' && document.getElementById('stats-root') && _STATS_TABS.includes(statsSub) && (statsSub !== 'data' || STATE.isAdmin)) {
+  if (page === 'statistiques' && document.getElementById('stats-root') && _statsTabAllowed(statsSub)) {
     event.preventDefault();
     _statsTab = statsSub;
     _statsRender(_statsScope);

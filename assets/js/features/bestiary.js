@@ -31,6 +31,7 @@ import { loadConditionLibrary } from '../shared/conditions.js';
 import { calcCriticalEffectTotal } from '../shared/character-rules.js';
 import { lsJson } from '../shared/local-storage.js';
 import { naturalWeaponDamageFormula } from '../shared/bestiary-combat.js';
+import { BST_STAT_FIELD, carnetCertaintyKey, carnetHasValue, carnetIsCertain, carnetProgress, carnetRelGuess, carnetSlotValue } from '../shared/bestiary-carnet.js';
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogAutoPlural, catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
@@ -1063,22 +1064,12 @@ function _beastMatchesFilters(c, { search = STORE.searchVal, type = STORE.filter
   return matchSearch && matchType && matchRang && _beastMatchesPrep(c, prep);
 }
 
-// ── Carnet joueur : complétion (calcul pur, aucune écriture) ────────────────
-// Le total de trous est dérivé de la créature réelle. Les clés = exactement
-// celles écrites par la fiche à trous (mêmes que le modèle actuel).
-const BST_STAT_CARNET = ['pvActuel', 'pmActuel', 'caEstimee', 'vitEstimee', 'xpEstimee'];
-// Une estimation de stat n'existe que si le MJ a renseigné la valeur réelle
-// (>0). PM vide / « - » → pas de trou, pas comptée. (Idem relations : seulement
-// celles que la créature possède réellement.)
-const BST_STAT_FIELD = { pvActuel: 'pvMax', pmActuel: 'pmMax', caEstimee: 'ca', vitEstimee: 'vitesse', xpEstimee: 'dangerositeXp' };
+// ── Carnet joueur : complétion (calcul pur dans shared/bestiary-carnet.js) ──
 // Estimation joueur des relations aux dégâts (MÊME présentation que le MJ : une
 // ligne par type + segment exclusif), mais stockée dans le CARNET du joueur
 // (tracker.relGuess = { faiblesses:[ids], resistances:[…], immunites:[…], absorptions:[…] }),
 // jamais dans la créature. Le joueur devine ; le MJ garde la vérité.
-function _bstRelGuess(cid) {
-  const g = STORE.tracker[cid]?.relGuess;
-  return g && typeof g === 'object' ? g : {};
-}
+function _bstRelGuess(cid) { return carnetRelGuess(STORE.tracker[cid]); }
 function _bstPlayerRelOf(cid, tid) {
   const g = _bstRelGuess(cid);
   return _BST_REL_SEG.find(s => s.k && (g[s.k] || []).includes(tid)) || _BST_REL_SEG.find(s => !s.k);
@@ -1098,54 +1089,11 @@ function _bstSetPlayerRel(el) {
 
 function _bstStatDefined(c, statKey) { return parseInt(c[BST_STAT_FIELD[statKey]]) > 0; }
 function _bstRelDefined(c, r) { return Array.isArray(c[r.key]) && c[r.key].length > 0; }
-function _bstGetSlot(cid, key, scope) {
-  const t = STORE.tracker[cid];
-  if (!t) return '';
-  if (scope === 'stat') return t[key] ?? '';
-  return t.deductions?.[key] ?? '';
-}
-function _bstHasSlotValue(cid, key, scope) {
-  const value = _bstGetSlot(cid, key, scope);
-  return value !== null && value !== undefined && String(value).trim() !== ''
-    && (scope !== 'stat' || Number(value) !== 0);
-}
-const _bstCertaintyKey = (scope, key) => `${scope}:${key}`;
-function _bstIsCertain(cid, key, scope) {
-  return STORE.tracker[cid]?.certainties?.[_bstCertaintyKey(scope, key)] === true;
-}
-function _bstCarnetKeys(c) {
-  const ks = BST_STAT_CARNET.filter(k => _bstStatDefined(c, k)).map(k => ({ key: k, scope: 'stat' }));
-  (c.armesNaturelles || []).forEach((a, i) => ['nom', 'toucher', 'degats', 'portee', 'effet']
-    .forEach(f => ks.push({ key: `arme_${f}_${a.id || `idx_${i}`}`, scope: 'ded' })));
-  (c.actions || []).forEach((a, i) => ['nom', 'toucher', 'degats', 'portee', 'effet']
-    .forEach(f => ks.push({ key: `act_${f}_${a.id || `idx_${i}`}`, scope: 'ded' })));
-  (c.traits || []).forEach((_, i) => ['nom', 'desc'].forEach(f => ks.push({ key: `tr_${f}_${i}`, scope: 'ded' })));
-  (c.butins || []).forEach((_, i) => ['nom', 'qte'].forEach(f => ks.push({ key: `but_${f}_${i}`, scope: 'ded' })));
-  if (String(c.or || '').trim()) ['nom', 'qte'].forEach(f => ks.push({ key: `but_${f}_or`, scope: 'ded' }));
-  // Défenses v3 : un seul trou libre « Particularités » (formes d'attaque + états
-  // observés). Dénominateur constant (+1), quelle que soit la richesse mécanique.
-  ks.push({ key: 'dmg_particularites', scope: 'ded' });
-  // Les relations aux dégâts sont désormais estimées par SEGMENT (tracker.relGuess),
-  // plus par slot texte → comptées à part dans _bstCarnetPct.
-  return ks;
-}
-function _bstCarnetPct(c) {
-  const ks = _bstCarnetKeys(c);
-  const filledKeys = ks.filter(k => _bstHasSlotValue(c.id, k.key, k.scope));
-  let filled = filledKeys.length;
-  const confirmed = filledKeys.filter(k => _bstIsCertain(c.id, k.key, k.scope)).length;
-  let total = ks.length;
-  // Relations aux dégâts : Y = type-relations posées par le MJ à découvrir ; X = combien
-  // le joueur a estimées (bornées à Y). Les segments n'ont pas d'état « sûr ».
-  const target = _BST_REL_KEYS.reduce((n, k) => n + ((Array.isArray(c[k]) ? c[k] : []).length), 0);
-  if (target > 0) {
-    const g = _bstRelGuess(c.id);
-    const guessed = _BST_REL_KEYS.reduce((n, k) => n + ((Array.isArray(g[k]) ? g[k] : []).length), 0);
-    total += target;
-    filled += Math.min(guessed, target);
-  }
-  return { pct: total ? Math.round(filled / total * 100) : 0, filled, confirmed, total };
-}
+function _bstGetSlot(cid, key, scope) { return carnetSlotValue(STORE.tracker[cid], key, scope); }
+function _bstHasSlotValue(cid, key, scope) { return carnetHasValue(STORE.tracker[cid], key, scope); }
+const _bstCertaintyKey = carnetCertaintyKey;
+function _bstIsCertain(cid, key, scope) { return carnetIsCertain(STORE.tracker[cid], key, scope); }
+function _bstCarnetPct(c) { return carnetProgress(c, STORE.tracker[c.id]); }
 function _bstCarnetColor(p) {
   return p >= 80 ? 'var(--emerald)' : p >= 35 ? 'var(--amber)' : p > 0 ? 'var(--ember)' : 'var(--text-dim)';
 }

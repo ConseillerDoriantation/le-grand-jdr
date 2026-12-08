@@ -2928,3 +2928,95 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
   .stats-root .stats-v2-dice-people article > small { display:none; }
   .stats-root .stats-v2-danger { align-items:flex-start; flex-direction:column; }
 }
+
+/* ── Onglet Activité (MJ) — features/stats-activity.js ─────────────────────── */
+.stats-root .stats-act { display:flex; flex-direction:column; gap:14px; padding:16px 22px 28px; }
+.stats-root .stats-act-tools { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.stats-root .stats-act-tools > small { color:var(--text-dim); font-size:10px; }
+.stats-root .stats-act-btn { height:30px; padding:0 12px; border:1px solid var(--border-md); border-radius:8px; background:var(--surface-2); color:var(--text); font-size:11px; font-weight:650; cursor:pointer; }
+.stats-root .stats-act-btn:hover:not(:disabled) { border-color:var(--blue); }
+.stats-root .stats-act-btn:disabled { opacity:.5; cursor:progress; }
+.stats-root .stats-act-link { border:0; background:none; color:var(--text-dim); font-size:10px; cursor:pointer; }
+.stats-root .stats-act-link:hover { color:var(--text); }
+.stats-root .stats-act-kpis { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; }
+.stats-root .stats-act-kpi { display:flex; flex-direction:column; gap:3px; padding:12px 14px; border:1px solid var(--border); border-radius:12px; background:var(--surface-1); }
+.stats-root .stats-act-kpi span { color:var(--text-dim); font-size:9px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; }
+.stats-root .stats-act-kpi b { font:600 20px/1.2 var(--font-display); }
+.stats-root .stats-act-kpi small { color:var(--text-dim); font-size:10px; }
+.stats-root .stats-act-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+.stats-root .stats-act-wide { grid-column:1/-1; }
+.stats-root .stats-act-card-body { padding:12px 16px 14px; }
+.stats-root .stats-act-empty { margin:0; padding:12px 16px; color:var(--text-dim); font-size:11px; }
+.stats-root .stats-act-dim { color:var(--text-dim); }
+.stats-root .stats-act-note { margin:0; color:var(--text-dim); font-size:10px; line-height:1.5; }
+.stats-root .stats-act-hint { margin:0; padding:10px 14px; border:1px dashed var(--border-md); border-radius:10px; color:var(--text-muted); font-size:11px; line-height:1.5; }
+
+/* Carte de chaleur : barres (joueurs/jour) + une ligne par joueur */
+.stats-root .stats-act-heat { display:grid; gap:3px 2px; align-items:center; padding:14px 16px 6px; }
+.stats-root .stats-act-who { overflow:hidden; padding-right:8px; font-size:11px; font-weight:600; text-overflow:ellipsis; white-space:nowrap; }
+.stats-root .stats-act-who.is-head { align-self:end; color:var(--text-dim); font-size:9.5px; font-weight:700; }
+.stats-root .stats-act-who em, .stats-root .stats-act-tag { padding:1px 5px; border-radius:999px; background:var(--surface-2); color:var(--text-dim); font-size:8.5px; font-style:normal; font-weight:700; }
+.stats-root .stats-act-bar { position:relative; display:flex; align-items:flex-end; justify-content:center; height:46px; }
+.stats-root .stats-act-bar::before { content:""; position:absolute; inset:auto 1px 0; height:var(--h); min-height:0; border-radius:3px 3px 1px 1px; background:color-mix(in srgb, var(--blue) 70%, transparent); }
+.stats-root .stats-act-bar b { position:relative; margin-bottom:2px; color:var(--text); font-size:8.5px; font-weight:700; }
+.stats-root .stats-act-cell { display:block; height:16px; border-radius:3px; background:var(--surface-2); }
+.stats-root .stats-act-cell.is-we:not([class*=" l"]) { background:color-mix(in srgb, var(--surface-2) 70%, var(--surface-3)); }
+.stats-root .stats-act-cell.l1 { background:color-mix(in srgb, var(--emerald) 28%, var(--surface-2)); }
+.stats-root .stats-act-cell.l2 { background:color-mix(in srgb, var(--emerald) 52%, var(--surface-2)); }
+.stats-root .stats-act-cell.l3 { background:color-mix(in srgb, var(--emerald) 76%, var(--surface-2)); }
+.stats-root .stats-act-cell.l4 { background:var(--emerald); }
+.stats-root .stats-act-heat > small { color:var(--text-dim); font-size:8.5px; text-align:center; }
+.stats-root .stats-act-legend { display:flex; align-items:center; gap:4px; padding:6px 16px 12px; color:var(--text-dim); font-size:9.5px; }
+.stats-root .stats-act-legend .stats-act-cell { width:14px; height:12px; }
+.stats-root .stats-act-legend small { margin-left:8px; font-size:9px; }
+
+/* Pages les plus fréquentées */
+.stats-root .stats-act-pages { display:flex; flex-direction:column; gap:7px; padding:12px 16px 14px; }
+.stats-root .stats-act-page { display:grid; grid-template-columns:minmax(90px,140px) minmax(0,1fr) 62px 74px; align-items:center; gap:10px; font-size:11px; }
+.stats-root .stats-act-page > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.stats-root .stats-act-page > i, .stats-root .stats-act-rk-bar { display:block; height:8px; border-radius:6px; background:var(--surface-2); overflow:hidden; }
+.stats-root .stats-act-page > i > b, .stats-root .stats-act-rk-bar > b { display:block; height:100%; border-radius:6px; background:var(--blue); }
+.stats-root .stats-act-page > strong { font-size:11px; text-align:right; }
+.stats-root .stats-act-page > small { color:var(--text-dim); font-size:9.5px; text-align:right; }
+
+/* Heures d'activité */
+.stats-root .stats-act-hours { display:grid; grid-template-columns:repeat(24,minmax(0,1fr)); align-items:end; gap:3px; height:120px; padding:14px 16px 4px; }
+.stats-root .stats-act-hours i { display:block; height:max(var(--h), 2px); border-radius:3px 3px 1px 1px; background:color-mix(in srgb, var(--blue) 55%, var(--surface-2)); }
+.stats-root .stats-act-hours i.is-peak { background:var(--blue); }
+.stats-root .stats-act-hours-axis { display:flex; justify-content:space-between; padding:0 16px 12px; color:var(--text-dim); font-size:9px; }
+
+/* Tableau joueurs */
+.stats-root .stats-act-table-wrap { overflow-x:auto; }
+.stats-root .stats-act-table { width:100%; border-collapse:collapse; font-size:11px; }
+.stats-root .stats-act-table th { padding:9px 12px; border-bottom:1px solid var(--border); color:var(--text-dim); font-size:9px; font-weight:800; letter-spacing:.08em; text-align:left; text-transform:uppercase; white-space:nowrap; }
+.stats-root .stats-act-table td { padding:9px 12px; border-bottom:1px solid var(--border); white-space:nowrap; }
+.stats-root .stats-act-table td small { color:var(--text-dim); }
+.stats-root .stats-act-table tr:last-child td { border-bottom:0; }
+.stats-root .stats-act-table tr.is-idle td { color:var(--text-dim); }
+.stats-root .stats-act-favs { display:flex; gap:4px; }
+.stats-root .stats-act-never { margin:0; padding:10px 14px 12px; border-top:1px solid var(--border); color:var(--text-dim); font-size:10.5px; line-height:1.6; }
+.stats-root .stats-act-never b { margin-right:6px; color:var(--text-muted); font-weight:650; }
+.stats-root .stats-act-favs em { padding:2px 7px; border-radius:999px; background:var(--surface-2); font-size:9.5px; font-style:normal; }
+
+/* Classements (carnets, journaux) */
+.stats-root .stats-act-rank { display:flex; flex-direction:column; gap:9px; margin:0; padding:0; list-style:none; }
+.stats-root .stats-act-rank li { display:grid; grid-template-columns:20px 120px minmax(0,1fr) 44px; grid-template-areas:"pos name bar val" ". sub sub sub"; align-items:center; gap:2px 9px; }
+.stats-root .stats-act-rank li:has(> .stats-act-rk-name:nth-child(3)) { grid-template-columns:20px 22px 110px minmax(0,1fr) 44px; grid-template-areas:"pos av name bar val" ". . sub sub sub"; }
+.stats-root .stats-act-pos { grid-area:pos; color:var(--text-dim); font-size:10px; font-weight:700; text-align:center; }
+.stats-root .stats-act-rank li > div { grid-area:av; }
+.stats-root .stats-act-rk-name { grid-area:name; display:flex; flex-direction:column; min-width:0; overflow:hidden; font-size:11.5px; font-weight:650; text-overflow:ellipsis; white-space:nowrap; }
+.stats-root .stats-act-rk-name small { color:var(--text-dim); font-size:9px; font-weight:500; }
+.stats-root .stats-act-rk-bar { grid-area:bar; }
+.stats-root .stats-act-rank li > strong { grid-area:val; font-size:11.5px; text-align:right; }
+.stats-root .stats-act-rank li > small { grid-area:sub; color:var(--text-dim); font-size:9.5px; }
+.stats-root .stats-act-rank li:nth-child(1) .stats-act-rk-bar > b { background:var(--gold, #e8b84b); }
+.stats-root .stats-act-ondemand { display:flex; flex-direction:column; align-items:flex-start; gap:10px; }
+.stats-root .stats-act-ondemand p { margin:0; color:var(--text-dim); font-size:11px; line-height:1.5; }
+
+@media (max-width:900px) {
+  .stats-root .stats-act { padding:12px 12px 24px; }
+  .stats-root .stats-act-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .stats-root .stats-act-grid { grid-template-columns:1fr; }
+  .stats-root .stats-act-page { grid-template-columns:minmax(80px,110px) minmax(0,1fr) 56px; }
+  .stats-root .stats-act-page > small { display:none; }
+}
