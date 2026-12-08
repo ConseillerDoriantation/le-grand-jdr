@@ -98,10 +98,10 @@ test('les boutons ±1 PV/PM n’écrivent qu’une fois par rafale de clics', ()
   assert.match(vtt, /async function _vttSetHp\(tokenId,hp\) \{\n[^\n]*\n  _takeVitalBurst\(tokenId, 'PV'\);/);
 });
 
-test('la présence bat toutes les 180 s et tous les lecteurs partagent la même expiration', () => {
-  assert.match(sharedPresence, /const HEARTBEAT_MS = 180_000;/);
+test('la présence bat toutes les 8 min et tous les lecteurs partagent la même expiration', () => {
+  assert.match(sharedPresence, /const HEARTBEAT_MS = 480_000;/);
   const ttl = readSource(new URL('../assets/js/shared/presence-ttl.js', import.meta.url));
-  assert.match(ttl, /export const PRESENCE_TTL_MS = 300_000;/);
+  assert.match(ttl, /export const PRESENCE_TTL_MS = 600_000;/);
   const readers = {
     chat, presence, tray, pages,
     rest: readSource(new URL('../assets/js/features/vtt/vtt-rest.js', import.meta.url)),

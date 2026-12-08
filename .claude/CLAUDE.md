@@ -68,7 +68,7 @@ Cache déjà en place (ne pas réinventer) :
 Réflexes avant tout accès :
 - S'abonner via `watchPageCollection`/`watchPageDoc` : si session-live, zéro nouveau listener.
 - Écriture pendant drag/slider/saisie → commit au `dragend`/`change`/blur ou debounce, **jamais par frame/keystroke** (réf. tokens VTT).
-- Timer/heartbeat/autosave → **suspendre quand `document.hidden`** (réf. `shared/presence.js`). La présence expire à 120 s côté lecture.
+- Timer/heartbeat/autosave → **suspendre quand `document.hidden`** (réf. `shared/presence.js`). La présence bat toutes les 8 min et expire à 10 min côté lecture (`shared/presence-ttl.js`).
 - Collection abonnée = bornée ; éphémères (pings, reactions) keyées par uid (1 doc/joueur).
 - Filtrer côté client sur le cache live (`loadCollectionWhere`) plutôt que multiplier les `where` serveur.
 - Une modif de données/permissions peut nécessiter une MAJ des règles Firestore → le rappeler.
