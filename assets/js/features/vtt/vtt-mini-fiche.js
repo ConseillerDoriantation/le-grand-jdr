@@ -65,7 +65,6 @@ import { combatStyleRuleLabels, detectCombatStyle, splitStyleLabel } from '../..
 
 let _miniTab = 'combat'; // onglet actif de la mini-fiche (état local)
 let _msSac   = 'obj';    // sous-onglet du Sac : 'obj' | 'craft'
-let _msAttackSlot = null; // arme affichée dans Combat (principale / secondaire)
 let _miniRosterUid = null; // joueur dont on affiche personnages possédés + délégués
 let _msStyleOpen = false;
 let _msOpenCap = null;
@@ -286,7 +285,6 @@ function _msIco(name, cls = 'vtt-ms-ic') {
 // ─── Handlers exposés ────────────────────────────────────────────
 
 function _vttMsTab(tab) { _miniTab = tab; _msPop = null; if (VS.miniUid) _renderMiniSheet(VS.miniUid); }
-function _vttMsAttackSlot(slotId) { _msAttackSlot = slotId; if (VS.miniUid) _renderMiniSheet(VS.miniUid); }
 function _vttMsStyleToggle() { _msStyleOpen = !_msStyleOpen; if (VS.miniUid) _renderMiniSheet(VS.miniUid); }
 function _vttMsToggleCap(idx) { idx = parseInt(idx); _msOpenCap = _msOpenCap === idx ? null : idx; if (VS.miniUid) _renderMiniSheet(VS.miniUid); }
 function _vttMsToggleHistory() { _msHistoryOpen = !_msHistoryOpen; if (VS.miniUid) _renderMiniSheet(VS.miniUid); }
@@ -2665,7 +2663,6 @@ export {
   _vttMsStyleToggle,
   _vttMsToggleCap,
   _vttMsToggleHistory,
-  _vttMsAttackSlot,
   _vttMsToggleNote,
   _vttMsUnequip,
   _vttMsUnequipAll,

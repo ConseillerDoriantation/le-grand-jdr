@@ -285,15 +285,6 @@ export async function _vttConditionRemove(tokenId, idx) {
   if (lib) showNotif(`${lib.icon} ${_condLabel(lib, removed.element, removed.aggroName)} retiré`, 'info');
 }
 
-// Une résistance d'état de la fiche correspond-elle à cet état posé ?
-// Match par id OU par libellé (robuste aux librairies d'états différentes). Cœur
-// d'appariement partagé dans `creature-rules.js` (etatMatches) + l'alias par id
-// de la librairie d'états (CONDITION_BY_ID[r.t]).
-function _etatResMatch(r, condId, lib) {
-  if (!r || r.cat !== 'etat') return false;
-  return etatMatches(r, condId, [lib?.label, CONDITION_BY_ID[r.t]?.label]);
-}
-
 // Doc perso frais pour lire les résistances (VS.characters → repli STATE.characters).
 function _resChar(t) {
   if (!t?.characterId) return null;
