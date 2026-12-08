@@ -21,6 +21,7 @@ import {
 
 import { setCurrentAdventure, primeSessionData } from '../data/firestore.js';
 import { startPresence } from '../shared/presence.js';
+import { startActivityTracker } from '../shared/activity-tracker.js';
 import { initBastionWallSignal } from '../shared/bastion-signal.js';
 import { teardownCharacterPages } from '../shared/character-pages.js';
 import { teardownWorldPages } from '../shared/world-pages.js';
@@ -416,6 +417,9 @@ export async function selectAdventure(adv) {
 
   // Heartbeat de présence pour cette aventure
   if (uid) startPresence(selected.id, uid);
+
+  // Activité (stats MJ) : compteurs locaux, ≤ 1 écriture / 15 min, aucune lecture.
+  if (uid) startActivityTracker(selected.id, uid);
 
   // Chat flottant de l'aventure (bulle en bas à droite, sur toutes les pages)
   // Import différé : chat.js (~100 Ko) ne pèse pas sur l'écran de connexion.

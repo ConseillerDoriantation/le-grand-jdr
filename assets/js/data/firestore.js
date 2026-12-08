@@ -36,6 +36,7 @@ import {
   runTransaction,
   Timestamp,
   serverTimestamp,
+  increment,
 } from '../config/firebase.js';
 import { STATE } from '../core/state.js';
 import { subscribeCollectionIndex, scheduleCollectionIndexPublish } from './collection-index.js';
@@ -701,7 +702,7 @@ export function getCachedCollection(col) {
 // Liste EXPLICITE des sous-collections DURABLES à sauvegarder. Le SDK client ne
 // peut pas énumérer les sous-collections d'un document → en ajouter une nouvelle
 // au métier IMPLIQUE de l'ajouter ici, sinon elle sort du backup.
-// Exclus volontairement : éphémères / temps réel (vttPings, presence, vttCasting,
+// Exclus volontairement : éphémères / temps réel (vttPings, presence, activity, vttCasting,
 // vttEmoteReactions, bestiary_tracker, vttLogGm) et le journal volumineux vttLog
 // (passer includeLog:true pour l'inclure).
 export const CAMPAIGN_EXPORT_COLLECTIONS = [
@@ -968,6 +969,9 @@ export const getDocDataSilent = (col, id) => _readDoc(col, id, { silent: true })
 
 // Valeur d'horloge serveur sans obliger les features à contourner la couche data.
 export const serverTimestampValue = () => serverTimestamp();
+
+// Incrément atomique côté serveur (compteurs additionnés sans lecture préalable).
+export const incrementValue = (n = 1) => increment(n);
 
 // ── Écritures ──────────────────────────────────
 // Avec un listener live actif sur la collection/doc, Firestore propage

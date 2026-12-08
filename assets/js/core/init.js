@@ -39,6 +39,7 @@ import {
 } from "./adventure.js";
 import { unwatchAll } from "../shared/realtime.js";
 import { stopPresence } from "../shared/presence.js";
+import { stopActivityTracker } from "../shared/activity-tracker.js";
 import { releaseSessionData } from "../data/firestore.js";
 import { initErrorSensor } from "../shared/error-sensor.js";
 import { initSaveStatus } from "../shared/save-status.js";
@@ -124,6 +125,7 @@ onAuthStateChanged(auth, async (user) => {
     unwatchAll();
     releaseSessionData();
     stopPresence();
+    stopActivityTracker();
     setUser(null);
     setProfile(null);
     setAdmin(false);

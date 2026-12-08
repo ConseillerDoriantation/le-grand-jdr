@@ -1295,6 +1295,16 @@ service cloud.firestore {
         allow delete: if (inAdventure(adventureId) && uid == request.auth.uid)
           || isAdvAdmin(adventureId);
       }
+      // Activité (onglet Statistiques › Activité, MJ) : 1 doc par joueur (id = uid),
+      // compteurs par jour envoyés par incréments (shared/activity-tracker.js).
+      // Lecture : MJ uniquement · Écriture : chacun son propre doc, champs bornés.
+      match /activity/{uid} {
+        allow read:   if isAdvAdmin(adventureId);
+        allow create, update: if inAdventure(adventureId) && uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'pseudo', 'lastSeen', 'days'])
+          && request.resource.data.uid == uid;
+        allow delete: if isAdvAdmin(adventureId);
+      }
       // Réactions émotes : 1 doc par joueur (setDoc écrase). Le token affiché doit
       // appartenir à l'émetteur ou lui avoir été explicitement délégué : masquer le
       // bouton côté client ne suffirait pas à empêcher un tokenId forgé.
