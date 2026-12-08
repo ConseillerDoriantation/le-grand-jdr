@@ -1012,7 +1012,6 @@ html:not([data-theme="light"]) .vtt-root {
 .vtt-session-tools {
   flex: none;
   background: color-mix(in srgb, var(--surface-1) 92%, transparent);
-  -webkit-backdrop-filter: blur(10px);
 }
 /* ≤900px : le pupitre passe pleine largeur en bas → on remonte le dock d'outils
    en haut-centre pour éviter le recouvrement. */
@@ -1640,7 +1639,6 @@ html:not([data-theme="light"]) .vtt-root {
 .vtt-ins-stats {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: .3rem;
 }
 .vtt-ins-stat {
   border: 1px solid var(--border);
@@ -6171,8 +6169,6 @@ html:not([data-theme="light"]) .vtt-root {
 .vtt-ms-header {
   border-bottom: 1px solid var(--border);
   position: sticky; top: 0;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--gold) 9%, var(--bg-panel)) 0%, var(--bg-panel) 100%);
   z-index: 2;
 }
 .vtt-ms-avatar {
@@ -9317,10 +9313,6 @@ html:not([data-theme="light"]) .vtt-root {
   box-shadow: 0 0 0 3px rgba(240,191,87,.12), 0 8px 20px rgba(0,0,0,.25);
 }
 
-.vtt-ms-header {
-  background:
-    linear-gradient(180deg, rgba(240,191,87,.12), rgba(8,14,25,.92));
-}
 
 /* Mini-feuille personnage : cockpit latéral permanent.
    Largeur pilotée par --vtt-mini-w, partagée avec le décalage du dock ci-dessous
@@ -11529,7 +11521,7 @@ button.vtt-ms-portrait { padding:0; border:0; background:none; cursor:pointer; }
 /* Équipement : emplacements pleins + libres */
 .vtt-ms-eqs { display:flex; flex-direction:column; }
 .vtt-ms-eq { display:flex; gap:9px; width:100%; text-align:left; cursor:pointer; transition:border-color .12s; }
-.vtt-ms-eq-ic { flex:none; background:var(--bg-panel); }
+.vtt-ms-eq-ic { flex:none; }
 .vtt-ms-eq-b { flex:1; min-width:0; flex-direction:column; }
 .vtt-ms-eq-free { display:flex; align-items:center; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
 .vtt-ms-eq-free > span { font-size:10px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-dim,var(--text-muted)); font-weight:600; }

@@ -1812,7 +1812,7 @@ body .modal:has(.sh-admin-modal.is-ach-categories) {
   display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
 }
 .ach-desc {
-  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;
+  display:-webkit-box; 
 }
 
 /* Vue par mission */

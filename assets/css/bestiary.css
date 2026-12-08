@@ -93,8 +93,8 @@
 .bst-gridnote b { color: var(--text-soft); font-weight: 500; }
 .bst-gridnote .kb { display: inline-grid; place-items: center; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 5px; border: 1px solid var(--border-md); font-size: 9.5px; font-weight: 600; color: var(--text-muted); }
 .bst-view-banner { margin: 0 2px 12px; }
-.bst-view-banner button { height: 26px; border-radius: var(--r-full); border: 1px solid var(--border-md); background: none; color: var(--text-muted); font: inherit; font-size: 11.5px; cursor: pointer; }
-.bst-view-banner button:hover { color: var(--text); border-color: var(--border-strong); }
+.bst-view-banner button { height: 26px; font: inherit; }
+.bst-view-banner button:hover { color: var(--text); }
 
 .bst-bulkbar {
   position: sticky; top: calc(var(--bst-top-h) + 8px); z-index: 32;
@@ -952,7 +952,6 @@ textarea.bst-deduct-input {
 .bst-view-banner button {
   border-radius: 8px;
   border: 1px solid var(--border-md);
-  padding: .58rem .82rem;
   color: var(--text-soft);
   background: rgba(255,255,255,.035);
   font-weight: 800;
