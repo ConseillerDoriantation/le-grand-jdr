@@ -14501,7 +14501,6 @@ body:has(#vtt-slide-edge) .chat-edge-tab { display: none; }
 .vtt-ms-carried-link:hover { border-color:var(--border-bright); color:var(--text); }.vtt-ms-forge-link:hover{background:var(--gold-glow);color:var(--gold-2,var(--gold))}
 .vtt-ms-carried-link .vtt-ms-ic,.vtt-ms-forge-link .vtt-ms-ic { width:12px; height:12px; }
 .vtt-ms-forge-link { margin-left:auto; }
-.vtt-mini-panel .vtt-ms-it:hover { background:color-mix(in srgb,var(--surface-3) 60%,var(--surface-2)); }
 .vtt-ms-it-img { background:color-mix(in srgb,var(--rar,#7a8fa8) 14%,var(--surface-3)); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--rar,#7a8fa8) 38%,transparent); }
 .vtt-ms-it-nm>span:first-child { color:var(--rar,var(--text)); }
 .vtt-ms-setrow { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 8px; padding:8px 11px; border:1px solid var(--border); border-radius:12px; background:var(--surface-sunken); }
