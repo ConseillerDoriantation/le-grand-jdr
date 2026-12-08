@@ -1,0 +1,96 @@
+# Audit Firestore — décembre 2026
+
+But : lister ce qui coûte encore des lectures/écritures Firestore et ce qu'il
+reste à gagner, **sans changer les règles métier ni la sécurité** (pas de
+Realtime Database : ses règles ne savent pas vérifier l'appartenance à une
+aventure).
+
+Mesure de référence : une grosse séance côté MJ (291 min), relevée avec
+`firebaseUsage()` **avant** les PR #683 → #689.
+
+| Poste | Lectures | Écritures | Nature |
+|---|---:|---:|---|
+| Total client MJ | 6 468 | 1 024 | |
+| `vttTokens` | 3 016 | 553 | récurrent (fan-out : 1 écriture = 1 lecture par client à l'écoute) |
+| `vttSons` | 640 | — | ponctuel (repli : index des sons pas encore écrit) |
+| `shop` | 490 | — | ponctuel (chargement à froid MJ, collection complète) |
+| `vttLog` | 472 | — | récurrent (fan-out du journal) |
+| `presence` | 378 | — | récurrent (battement toutes les 3 min à l'époque) |
+| `vttPings` | 269 | — | récurrent (pings, 1 doc/joueur) |
+| `achievements` | 148 | — | ponctuel (chargement à froid MJ) |
+
+## 1. Déjà en place (ne pas refaire)
+
+Couche données (`data/firestore.js`) :
+- listeners **session-live** (1 `onSnapshot` par collection/doc pour toute la
+  session, 0 lecture de plus d'une page à l'autre) ; cache TTL mémoire pour le
+  reste ; cache IndexedDB à froid ; coalescing des lectures en vol ;
+- **index groupés** (`shopIndex`, achievements, bestiary, story, collection) :
+  les joueurs lisent 1 document au lieu de la collection ;
+- `settings/dashboardSummary` : le dashboard joueur ne lit plus
+  Trame/Hauts-faits/Collection ;
+- `vtt/soundsIndex` : la bibliothèque de sons tient en 1 document. Les 640
+  lectures de la séance de référence venaient du repli (index absent) ; le MJ
+  écrit l'index au premier chargement complet, le coût ne se reproduit pas.
+
+VTT et présence (PR #683 → #689) :
+| PR | Changement | Effet attendu |
+|---|---|---|
+| #683 | Mesure des écritures par forme (`firebaseUsage().printWrites()`) | outil de diagnostic, 0 coût |
+| #684 | Déplacements clavier regroupés (commit après 300 ms d'arrêt, vidage à l'onglet masqué / `pagehide`) | une rafale de flèches = 1 écriture au lieu d'une par appui |
+| #685 | Attaque : PV + états + types de dégâts de la cible en **1** écriture | −1 écriture par cible touchée qui consomme un état |
+| #686 | Coût de l'action (PM/mana) + action utilisée sur la source en **1** écriture (`vtt-patch-batcher.js`) | −1 écriture par action payante |
+| #687-#688 | Présence : battement 3 → 15 min, expiration 20 min | ≈ −80 % des écritures de présence et de leur fan-out |
+| #689 | Présence écrite tout de suite au retour sur l'onglet si le dernier battement est périmé | corrige l'arrivée « invisible » sans coût en plus |
+
+Déjà présents avant : époque de tour (aucune écriture de token au reset de
+round), règle MJ limitée à 1 écriture / 600 ms, flux visuels (pings, casts,
+réactions, pages, tokens, dessins) mis en pause après 2 min d'onglet masqué,
+rafales de PV/PM différées.
+
+## 2. Ce qui reste — leviers classés
+
+Le gros du coût restant est **le fan-out des tokens** : chaque déplacement,
+PV, état… est une écriture lue par chaque client présent. Il est fixé par les
+règles métier (tout le monde voit la table en direct) : on est proche du
+plancher. Les leviers restants valent chacun quelques pourcents.
+
+| # | Levier | Gain estimé | Effort | Risque | Respecte les contraintes |
+|---|---|---|---|---|---|
+| L1 | **MJ : lire l'index** des collections indexées réservées au MJ en écriture (achievements, bestiary, story, collection) au lieu de la collection complète ; ne charger le document complet qu'à l'édition | ≈ 240 lectures par chargement à froid MJ (≈ 1 fois par séance) | moyen | moyen : l'index est aujourd'hui publié à partir de la collection complète du MJ ; il faudrait le patcher entrée par entrée à l'écriture. Règles : écriture admin seulement, donc aucun autre écrivain à suivre (hors co-MJ) | oui |
+| L2 | **Boutique : sortir le stock** (`dispo`, écrit par les joueurs à l'achat) dans un document à part, pour que le MJ puisse lui aussi lire `shopIndex` | ≈ 490 lectures par chargement à froid MJ | élevé : touche la transaction d'achat, le Marché et l'export | moyen-élevé | oui, mais migration de données |
+| L3 | Règle MJ : 600 → 1 000 ms entre deux écritures | ≈ −40 % des écritures de règle MJ et de leur fan-out | trivial | UX : la règle paraît un peu plus saccadée chez les joueurs | oui |
+| L4 | Pause des flux après 60 s d'onglet masqué au lieu de 120 s | faible, dépend du nombre d'onglets laissés en fond | trivial | faible | oui |
+| L5 | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
+
+Recommandation : **L3 + L4** si un petit gain sans chantier suffit ; **L1**
+est le seul levier de taille correcte qui reste sans migration. L2 ne vaut
+le coup que si la boutique grossit encore.
+
+## 3. Écartés (avec la raison)
+
+- **Realtime Database pour l'éphémère** (pings, présence, règle) : ses règles
+  ne vérifient pas l'appartenance à l'aventure → sécurité dégradée. Refusé.
+- **Dédupliquer les deux abonnements tokens** (scène `pageId==` + base MJ
+  `type in [player,npc]` / joueur `ownerId==`) : types de tokens ouverts,
+  anciens tokens sans `pageId`, compteurs « ailleurs » du tray qui en
+  dépendent ; facturation du recouvrement incertaine. Risque de régression
+  supérieur au gain.
+- **Mettre en pause le journal VTT** (`vttLog`, limite 60 + 20 MJ) quand
+  l'onglet est masqué : au retour, la ré-écoute refacture les entrées arrivées
+  entre-temps (elles sont dans la fenêtre des 60), et **toute** la fenêtre si
+  l'absence dépasse 30 min. Gain nul, voire négatif. Laissé tel quel.
+- **PV des PJ locaux au token pendant le combat** : casse la synchro en direct
+  de la fiche → change une règle métier.
+- **Statistiques** (≈ 4-5 petits documents par visite, déjà en cache TTL) :
+  négligeable.
+- `npc_affinites`, `bastionAnnonces`, `availabilities` (TTL 5 min) : relus à
+  chaque visite après expiration, mais petits et bornés ; à revoir seulement si
+  une mesure les fait remonter.
+
+## 4. Vérifier après la prochaine séance
+
+Relever `firebaseUsage().seance()` puis `firebaseUsage().printWrites()` côté
+MJ et comparer aux chiffres du tableau ci-dessus : `presence`, `vttTokens`
+(écritures) et `vttSons` doivent avoir baissé nettement ; `shop` et
+`achievements` restent identiques (ponctuels, voir L1/L2).
