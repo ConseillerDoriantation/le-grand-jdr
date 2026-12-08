@@ -11958,6 +11958,10 @@ async function _vttRollAttack() {
       let newHp = curHp;
       let hpBeforeApplied = curHp;
       let targetWrite = Promise.resolve();
+      // Écriture des PV d'une créature du bestiaire, différée jusqu'au calcul des
+      // états consommés par le coup : PV + états partent en UNE écriture du token
+      // au lieu de deux (quota : chaque écriture est relue par chaque client).
+      let deferredTokenHpWrite = null;
       // Valeur AVANT interaction du profil de la créature (pour log "10 → 5").
       let dmgPre = dmgTotal;
       let dmgReduction = 0;
@@ -12177,15 +12181,17 @@ async function _vttRollAttack() {
             curTgtData.beastTraitCombatKey = _combatKey;
             curTgtData.beastTraitUses = _uses;
           }
-          targetWrite = updateDoc(_tokRef(curTgtData.id), { hp:newHp, ...(downedConds ? { conditions: downedConds } : {}), ...(_dmgTypesPatch || {}), ...(_usePatch || {}) })
-            .then(() => { if (downedConds) _notifyDowned(curTgtData, newHp); })
-            .catch(error=>{
+          deferredTokenHpWrite = {
+            patch: { hp:newHp, ...(downedConds ? { conditions: downedConds } : {}), ...(_dmgTypesPatch || {}), ...(_usePatch || {}) },
+            done: () => { if (downedConds) _notifyDowned(curTgtData, newHp); },
+            fail: error => {
               curTgtData.hp=realCur;
               if (downedConds) curTgtData.conditions = condsBeforeDowned;
               _restoreEnemyHpEstimate(curTgtData,previousEstimate);
               _patchHpOptimistically(curTgtData,realCur);
               throw error;
-            });
+            },
+          };
         } else {
           // Le registre VTT contient aussi les personnages des autres joueurs.
           // STATE.characters peut être volontairement limité au compte courant :
@@ -12282,14 +12288,25 @@ async function _vttRollAttack() {
           // Le retrait (notamment Invisible après un coup reçu) doit être visible
           // immédiatement ; le snapshot Firestore ne fait ensuite que confirmer.
           _vttPatchTokenOptimistically(curTgtData.id, { conditions: remaining });
-          targetWrite = targetWrite.then(async () => {
-            // _syncDownedCondition peut avoir ajouté Inconscient entre-temps :
-            // repartir de l'état le plus récent et ne retirer que les effets consommés.
-            const currentConditions = curTgtData.conditions || [];
-            const nextConditions = currentConditions.filter(c => !isConsumedNow(c));
-            await updateDoc(_tokRef(curTgtData.id), { conditions: nextConditions }).catch(() => {});
-          });
+          if (deferredTokenHpWrite) {
+            // Créature : `remaining` part avec les PV (Inconscient auto inclus, déjà
+            // posé dans curTgtData.conditions avant le filtrage).
+            deferredTokenHpWrite.patch.conditions = remaining;
+          } else {
+            targetWrite = targetWrite.then(async () => {
+              // _syncDownedCondition peut avoir ajouté Inconscient entre-temps :
+              // repartir de l'état le plus récent et ne retirer que les effets consommés.
+              const currentConditions = curTgtData.conditions || [];
+              const nextConditions = currentConditions.filter(c => !isConsumedNow(c));
+              await updateDoc(_tokRef(curTgtData.id), { conditions: nextConditions }).catch(() => {});
+            });
+          }
         }
+      }
+      if (deferredTokenHpWrite) {
+        const { patch, done, fail } = deferredTokenHpWrite;
+        deferredTokenHpWrite = null;
+        targetWrite = updateDoc(_tokRef(curTgtData.id), patch).then(done).catch(fail);
       }
 
       // Effets tactiques structurés : état (avec JS éventuel) et déplacement.
