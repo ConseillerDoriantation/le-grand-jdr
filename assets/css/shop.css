@@ -32,7 +32,6 @@
 .sh-artisan-page .art-item-search { border-color:#26374e; }
 .sh-artisan-page .art-item-group-title span { color:#465872; }
 .sh-artisan-page .art-item-card { transition:background .15s,border-color .15s,transform .15s; }
-.sh-artisan-page .art-item-card.is-active { background:#15243a; border-color:#4f82c7; }
 .sh-artisan-page .art-item-card.is-flash { animation:art-halo 1.2s ease; }
 @keyframes art-halo { 0%,100%{box-shadow:none} 35%{box-shadow:0 0 0 3px rgba(49,210,160,.2),0 0 22px rgba(49,210,160,.3)} }
 .sh-artisan-page .art-mini-meter i { border-radius:2px; }
