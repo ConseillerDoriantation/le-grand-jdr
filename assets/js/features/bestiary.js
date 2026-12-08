@@ -26,7 +26,7 @@ import { makeSortable } from '../shared/sortable-helper.js';
 import { spellActionCardHtml } from '../shared/spell-action-card.js';
 import { DAMAGE_RELATIONS } from '../shared/damage-profile.js';
 import { FORMS, HIT_REL, DMG_REL, ETAT_REL, PROFILS, ON, HIT_FX, USAGE, RIDER_TPL, CR_STATS, statAbbr, hitFx, odds, fmtP, parseDice, testAttack, makeCreatureText,
-  WHEN, TFX, fxAllowed, traitTag, pvThreshold, TRAIT_TPL, whenDef, tfxDef, beastAttackRiderWarnings } from '../shared/creature-rules.js';
+  WHEN, fxAllowed, traitTag, pvThreshold, TRAIT_TPL, whenDef, tfxDef, beastAttackRiderWarnings } from '../shared/creature-rules.js';
 import { loadConditionLibrary } from '../shared/conditions.js';
 import { calcCriticalEffectTotal } from '../shared/character-rules.js';
 import { lsJson } from '../shared/local-storage.js';
@@ -1088,7 +1088,6 @@ function _bstSetPlayerRel(el) {
 }
 
 function _bstStatDefined(c, statKey) { return parseInt(c[BST_STAT_FIELD[statKey]]) > 0; }
-function _bstRelDefined(c, r) { return Array.isArray(c[r.key]) && c[r.key].length > 0; }
 function _bstGetSlot(cid, key, scope) { return carnetSlotValue(STORE.tracker[cid], key, scope); }
 function _bstHasSlotValue(cid, key, scope) { return carnetHasValue(STORE.tracker[cid], key, scope); }
 const _bstCertaintyKey = carnetCertaintyKey;
@@ -2367,7 +2366,6 @@ function _renderPanel(c) {
   const STAT = [['pv', 'PV', 'pvActuel'], ['pm', 'PM', 'pmActuel'], ['ca', 'CA', 'caEstimee'], ['vt', 'Vit.', 'vitEstimee'], ['xp', 'XP', 'xpEstimee']];
   const statDefs = STAT.filter(([, , key]) => _bstStatDefined(c, key));   // seules les stats réellement renseignées par le MJ
   const statFilled = statDefs.filter(([, , key]) => _bstGetSlot(cid, key, 'stat')).length;
-  const relDefs = DAMAGE_RELATIONS.filter(r => _bstRelDefined(c, r));
   const dmgTypes = STORE.damageTypes || [];   // pastilles de types pour deviner les relations
 
   // Carte d'attaque « observée » : même look que la carte MJ (ligne résolue),
