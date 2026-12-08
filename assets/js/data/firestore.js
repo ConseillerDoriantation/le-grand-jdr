@@ -40,7 +40,7 @@ import {
 } from '../config/firebase.js';
 import { STATE } from '../core/state.js';
 import { showNotif as notify } from '../shared/notifications.js';
-import { subscribeCollectionIndex, scheduleCollectionIndexPublish } from './collection-index.js';
+import { subscribeCollectionIndex, scheduleCollectionIndexPublish, forgetCollectionIndexPublish } from './collection-index.js';
 
 // Collections lues par les joueurs via un index groupé (collection-index.js) :
 // 1 + quelques docs au lieu d'1 lecture par document. Toutes ne sont écrites que
@@ -57,6 +57,14 @@ const _indexPathOf = (col, path) => (
   _INDEXED_COLLECTIONS[col] && path.startsWith('adventures/')
     ? `${path.slice(0, -col.length)}${_INDEXED_COLLECTIONS[col]}` : null
 );
+// Le MJ lit lui aussi l'index de ces collections (écrites par le MJ seulement) :
+// dashboard, VTT, Ctrl+K, statistiques… n'ont besoin que de la liste. Il repasse
+// sur la collection complète, qui republie l'index, dès qu'il écrit dedans ou
+// ouvre la page qui l'édite (useFullCollection) : un formulaire ne part jamais
+// d'un index qui serait en retard. La boutique en est exclue (stock écrit par
+// les joueurs : le MJ doit voir la collection pour republier l'index).
+const _ADMIN_INDEX_READS = new Set(['achievements', 'bestiary', 'story', 'collection']);
+const _fullCollectionWanted = new Set(); // chemins que le MJ doit lire en entier
 
 // ── Scope aventure ─────────────────────────────
 let _adventureId = null;
@@ -200,8 +208,9 @@ function _afterWrite(path) {
   // MJ : une écriture sur une collection indexée (VTT, palette…) doit atteindre
   // l'index même si sa page n'a jamais été ouverte → on démarre l'abonnement
   // session-live, qui republie l'index (1 lecture de la collection par session).
-  if (STATE.isAdmin && _indexPathOf(col, path) && path === _colPath(col) && !_liveCollections.has(path)) {
-    void _primeCol(col);
+  if (STATE.isAdmin && _indexPathOf(col, path) && path === _colPath(col)) {
+    useFullCollection(col);
+    if (!_liveCollections.has(path)) void _primeCol(col);
   }
   if (typeof document === 'undefined') return;
   document.dispatchEvent(new CustomEvent('app:data-written', {
@@ -340,6 +349,7 @@ function _primeCol(col) {
         _notify(entry.data);          // updates live à chaque snapshot fiable
         _resolveOnce(entry.data);
         if (indexPath && STATE.isAdmin) scheduleCollectionIndexPublish(indexPath, entry.data);
+        if (entry.onFullData && (!snap.metadata.fromCache || !navigator.onLine)) entry.onFullData();
       },
       err => {
         entry.failed = true;
@@ -353,7 +363,9 @@ function _primeCol(col) {
         _resolveOnce([]);
       }
     );
-    entry.unsub = indexPath && !STATE.isAdmin
+    const readIndex = indexPath && (!STATE.isAdmin
+      || (_ADMIN_INDEX_READS.has(col) && !_fullCollectionWanted.has(path)));
+    entry.unsub = readIndex
       ? subscribeCollectionIndex(indexPath, items => {
         entry.data = items;
         entry.firstReceived = true;
@@ -361,6 +373,21 @@ function _primeCol(col) {
         _resolveOnce(entry.data);
       }, listenCollection)
       : listenCollection();
+    // MJ sur l'index : bascule vers la collection complète à la demande. Le
+    // nouvel écouteur démarre avant l'arrêt de l'ancien (cache local conservé).
+    if (readIndex && STATE.isAdmin) {
+      entry.toFull = () => {
+        entry.toFull = null;
+        // loadCollection attend la 1re réponse serveur de la collection (filet 6 s).
+        entry.fullReady = new Promise(done => {
+          const timer = setTimeout(() => entry.onFullData?.(), 6000);
+          entry.onFullData = () => { clearTimeout(timer); entry.onFullData = null; done(); };
+        });
+        const stopIndex = entry.unsub;
+        entry.unsub = listenCollection();
+        stopIndex?.();
+      };
+    }
     // Filet ANTI-BLOCAGE : une collection VIDE en ligne (aventure neuve) peut ne
     // jamais recevoir de snapshot "fiable" → sans ça la page reste en chargement
     // infini. On débloque après un délai avec ce qu'on a (souvent []) ; l'observer
@@ -373,6 +400,16 @@ function _primeCol(col) {
     }, 6000);
   });
   return entry.ready;
+}
+
+// MJ : lire `col` en entier (page d'édition ouverte, écriture). Sans effet pour
+// un joueur ou une collection sans index. Le listener déjà actif bascule.
+export function useFullCollection(col) {
+  if (!STATE.isAdmin || !_ADMIN_INDEX_READS.has(col)) return;
+  const path = _colPath(col);
+  if (!_indexPathOf(col, path)) return;
+  _fullCollectionWanted.add(path);
+  _liveCollections.get(path)?.toFull?.();
 }
 
 function _primeDoc(col, id) {
@@ -662,6 +699,7 @@ export async function loadCollection(col, { silent = false } = {}) {
   }
   if (live && !live.failed) {
     if (!live.firstReceived) await live.ready;
+    if (live.fullReady) await live.fullReady;
     return live.data;
   }
 
@@ -809,6 +847,18 @@ export async function importAdventure(advId, payload, { onProgress } = {}) {
       } catch (e) {
         failed.push({ col, error: e?.code || e?.message || String(e) });
       }
+    }
+    // La restauration n'efface pas les documents absents du backup : l'index
+    // restauré peut ne plus coller à la collection. On le retire ; le prochain
+    // client MJ le republie depuis la collection (lecteurs : repli collection).
+    for (const col of cols) {
+      const indexCol = _INDEXED_COLLECTIONS[col];
+      if (!indexCol) continue;
+      const indexPath = `adventures/${advId}/${indexCol}`;
+      forgetCollectionIndexPublish(indexPath);
+      await deleteDoc(doc(db, `${indexPath}/main`)).catch(e => {
+        failed.push({ col: indexCol, error: e?.code || e?.message || String(e) });
+      });
     }
     return { written, skipped, collections: cols.length, failed };
   });

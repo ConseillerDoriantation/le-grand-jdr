@@ -32,9 +32,11 @@ export function watchConvoMessages(convoId, max, onList, onError) {
     query(_col('chatMessages'), where('convoId', '==', convoId), orderBy('at', 'desc'), limit(max)),
     snap => onList(_rows(snap).reverse()), onError);
 }
-// Indicateurs « écrit… » : 1 doc par joueur (id = uid).
-export function watchTyping(onList, onError) {
-  return onSnapshot(_col('chatTyping'), snap => onList(_rows(snap, 'uid')), onError);
+// Indicateurs « écrit… » de la conversation ouverte : 1 doc par joueur (id = uid).
+// Filtré côté serveur : la frappe dans une autre conversation n'est pas facturée.
+export function watchTyping(convoId, onList, onError) {
+  return onSnapshot(query(_col('chatTyping'), where('convoId', '==', convoId)),
+    snap => onList(_rows(snap, 'uid')), onError);
 }
 // Accusés de lecture d'un joueur (pour le « Vu » des MP).
 export function watchChatReadsOf(uid, onData, onError) {

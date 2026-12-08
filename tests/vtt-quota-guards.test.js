@@ -232,3 +232,9 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   assert.match(layout, /if \(!document\.hidden \|\| !_sessionUnsub\) return;\n\s*try \{ _sessionUnsub\(\); \} catch \{\}/);
   assert.match(layout, /else if \(_sessionAdventureId && !_sessionUnsub\) \{\n\s*_startSessionWatch\(\);/);
 });
+
+test('l’indicateur « écrit… » n’écoute que la conversation ouverte', () => {
+  const repo = readSource(new URL('../assets/js/data/chat-repo.js', import.meta.url));
+  assert.match(repo, /export function watchTyping\(convoId, onList, onError\) \{\n\s*return onSnapshot\(query\(_col\('chatTyping'\), where\('convoId', '==', convoId\)\),/);
+  assert.match(chat, /_unsubTyping = watchTyping\(convoId, list => \{/);
+});

@@ -21,7 +21,7 @@ const PUBLISH_DELAY_MS = 3000;
 const MAX_PARTS = 12;
 const _ref = (indexPath, id) => doc(db, `${indexPath}/${id}`);
 
-// ── Lecture (joueurs) ────────────────────────────────────────────────────────
+// ── Lecture (joueurs, et MJ hors pages d'édition) ────────────────────────────────────────────────────────
 // indexPath = `adventures/{aid}/{indexCol}`. onList(items) reçoit la liste
 // complète (même forme que la collection) ; useCollection() démarre
 // l'abonnement historique et renvoie sa fonction de désabonnement.
@@ -119,6 +119,14 @@ if (typeof document !== 'undefined') {
   // Onglet masqué/fermé : publier tout de suite ce qui attendait (sinon l'index
   // resterait périmé jusqu'au prochain passage d'un MJ).
   document.addEventListener('visibilitychange', () => { if (document.hidden) _flushAll(); });
+}
+
+// Index retiré (restauration) : oublier ce qu'on croyait publié, sinon une
+// liste identique ne serait jamais republiée.
+export function forgetCollectionIndexPublish(indexPath) {
+  const st = _publishers.get(indexPath);
+  if (st?.timer) clearTimeout(st.timer);
+  _publishers.delete(indexPath);
 }
 
 // Appelé à chaque liste fiable de la collection côté MJ.

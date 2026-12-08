@@ -4,7 +4,7 @@
 // ✓ Upload + recadrage d'image canvas 4:3 (identique aux hauts-faits)
 // ✓ Liens inter-missions (flèches SVG entre axes différents)
 // ══════════════════════════════════════════════════════════════════════════════
-import { loadCollection, addToCol, updateInCol, saveDoc, deleteFromCol, getDocData, getCachedCollection } from '../data/firestore.js';
+import { loadCollection, addToCol, updateInCol, saveDoc, deleteFromCol, getDocData, getCachedCollection, useFullCollection } from '../data/firestore.js';
 import { confirmDelete, tryDoc } from '../shared/crud.js';
 import { navigate, _ensureFeatureCss } from '../core/navigation.js';
 import { openModal, pushModal, popModal, closeModal, closeModalDirect, confirmModal } from '../shared/modal.js';
@@ -668,6 +668,8 @@ function _renderMissionGroupSummary(groups) {
 // Bannière cinéma · Cockpit (anneau + minis + prochaine) · Acts · Controls · View
 // ══════════════════════════════════════════════════════════════════════════════
 async function renderStory() {
+  // Page d'édition : le MJ lit la collection complète, pas l'index.
+  useFullCollection('story');
   const content = document.getElementById('main-content');
   STORE.axeMap = {};
 

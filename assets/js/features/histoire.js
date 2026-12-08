@@ -6,7 +6,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { isTypingTarget } from '../shared/typing-target.js';
-import { getDocData, saveDoc, loadCollection, batchSaveInCol } from '../data/firestore.js';
+import { getDocData, saveDoc, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
 import { openModal, closeModalDirect, setModalCloseGuard } from '../shared/modal.js';
 import { STATE } from '../core/state.js';
 import { _esc, _norm, loadingHtml } from '../shared/html.js';
@@ -112,6 +112,8 @@ let _desAdminUid = 0;
 
 // ── Entrée principale ─────────────────────────────────────────────────────────
 async function renderHistoire() {
+  // Page d'édition : le MJ lit la collection complète, pas l'index.
+  useFullCollection('story');
   const ctx = getHistoireCtx();
   _missionId    = ctx.id    || null;
   _missionTitre = ctx.titre || 'Mission';

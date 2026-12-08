@@ -7,7 +7,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { bindGallerySort, mergeGalleryCategoryOrder, moveGalleryCard } from '../shared/achievement-gallery-sort.js';
 import { confirmDelete, tryDoc } from '../shared/crud.js';
-import { loadCollection, deleteFromCol, getDocData, saveDoc, updateInCol, batchUpdateInCol } from '../data/firestore.js';
+import { loadCollection, deleteFromCol, getDocData, saveDoc, updateInCol, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { openModal, closeModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
@@ -3652,6 +3652,8 @@ export async function openAchievementLightbox(id) {
 // ── OVERRIDE PAGES.ACHIEVEMENTS ───────────────────────────────────────────────
 const _origPage = PAGES.achievements.bind(PAGES);
 PAGES.achievements = async function() {
+  // Page d'édition : le MJ lit la collection complète, pas l'index.
+  useFullCollection('achievements');
   _achDisconnectGalleryResize();
   _achRenderedContentEl=null;
   _achLastRenderSignature='';
