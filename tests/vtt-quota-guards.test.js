@@ -211,7 +211,9 @@ test('la pastille du Mur du Bastion reste à l’écoute après une navigation',
 });
 
 test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absence au retour', () => {
-  // Registre commun avec tokens/dessins : coupure après 2 min, reprise au retour.
+  // Registre commun avec tokens/dessins : coupure après 1 min, reprise au retour.
+  assert.match(vtt, /const VTT_HIDDEN_PAUSE_MS = 60_000;/);
+  assert.match(vtt, /_pauseVttStreams\(\);\n\s*\}, VTT_HIDDEN_PAUSE_MS\);/);
   assert.match(vtt, /_clearSceneSubscriptions\(\);\n\s*_pauseVttStreams\(\);/);
   assert.match(vtt, /_rebindSceneSubscriptions\?\.\(\);\n\s*_resumeVttStreams\(\);/);
   assert.match(vtt, /function _initListeners\(\) \{\n  _clearVttStreams\(\);\n  VS\.unsubs\.push\(_clearVttStreams\);/);

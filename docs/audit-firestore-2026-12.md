@@ -45,7 +45,7 @@ VTT et présence (PR #683 → #689) :
 
 Déjà présents avant : époque de tour (aucune écriture de token au reset de
 round), règle MJ limitée à 1 écriture / 600 ms, flux visuels (pings, casts,
-réactions, pages, tokens, dessins) mis en pause après 2 min d'onglet masqué,
+réactions, pages, tokens, dessins) mis en pause après 2 min d'onglet masqué (1 min depuis L4),
 rafales de PV/PM différées.
 
 ## 2. Ce qui reste — leviers classés
@@ -59,11 +59,12 @@ plancher. Les leviers restants valent chacun quelques pourcents.
 |---|---|---|---|---|---|
 | L1 | **MJ : lire l'index** des collections indexées réservées au MJ en écriture (achievements, bestiary, story, collection) au lieu de la collection complète ; ne charger le document complet qu'à l'édition | ≈ 240 lectures par chargement à froid MJ (≈ 1 fois par séance) | moyen | moyen : l'index est aujourd'hui publié à partir de la collection complète du MJ ; il faudrait le patcher entrée par entrée à l'écriture. Règles : écriture admin seulement, donc aucun autre écrivain à suivre (hors co-MJ) | oui |
 | L2 | **Boutique : sortir le stock** (`dispo`, écrit par les joueurs à l'achat) dans un document à part, pour que le MJ puisse lui aussi lire `shopIndex` | ≈ 490 lectures par chargement à froid MJ | élevé : touche la transaction d'achat, le Marché et l'export | moyen-élevé | oui, mais migration de données |
-| L3 | Règle MJ : 600 → 1 000 ms entre deux écritures | ≈ −40 % des écritures de règle MJ et de leur fan-out | trivial | UX : la règle paraît un peu plus saccadée chez les joueurs | oui |
-| L4 | Pause des flux après 60 s d'onglet masqué au lieu de 120 s | faible, dépend du nombre d'onglets laissés en fond | trivial | faible | oui |
+| L3 (écarté) | Règle MJ : 600 → 1 000 ms entre deux écritures | ≈ −40 % des écritures de règle MJ et de leur fan-out | trivial | UX : la règle paraît un peu plus saccadée chez les joueurs | oui |
+| L4 ✅ | Pause des flux après 60 s d'onglet masqué au lieu de 120 s | faible, dépend du nombre d'onglets laissés en fond | trivial | faible | oui |
 | L5 | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
 
-Recommandation : **L3 + L4** si un petit gain sans chantier suffit ; **L1**
+L4 est appliqué (`VTT_HIDDEN_PAUSE_MS` dans `vtt.js`). L3 est écarté
+(décision MJ : garder la règle fluide chez les joueurs). **L1**
 est le seul levier de taille correcte qui reste sans migration. L2 ne vaut
 le coup que si la boutique grossit encore.
 
