@@ -58,7 +58,7 @@ export async function pickAdventure(adventureId) {
   if (!adv) return;
   if (!await confirmDiscardUnsavedChanges()) return false;
   localStorage.setItem(LAST_ADV_KEY, adventureId);
-  await selectAdventure(adv);
+  if (!await selectAdventure(adv)) return false;
   const { hideAdventurePicker } = await import('./layout.js');
   hideAdventurePicker();
   showAppLoading();
@@ -84,7 +84,7 @@ export async function acceptAdventureInvitation(adventureId) {
     const joined = await acceptInvitation(inv);
     _pendingInvitations = _pendingInvitations.filter(a => a.id !== adventureId);
     localStorage.setItem(LAST_ADV_KEY, joined.id);
-    await selectAdventure(joined);
+    if (!await selectAdventure(joined)) return;
     const { hideAdventurePicker } = await import('./layout.js');
     hideAdventurePicker();
     showAppLoading();
@@ -146,6 +146,7 @@ onAuthStateChanged(auth, async (user) => {
       pseudo: user.email?.split('@')[0] || 'Aventurier',
     });
   }
+  if (STATE.user !== user) return;   // déconnexion pendant le chargement du profil
 
   // Super-admin = rôle serveur users/{uid}.isAdmin. Pas de bootstrap par email côté client.
   const isSuperAdmin = STATE.profile?.isAdmin === true;
@@ -180,6 +181,9 @@ onAuthStateChanged(auth, async (user) => {
 //   – sur échec persistant : écran "Réessayer", JAMAIS "En attente d'invitation".
 // Exposée pour pouvoir être rappelée par le bouton "Réessayer".
 async function loadAndRouteAdventures(user) {
+  // Déconnexion (ou autre compte) pendant une attente : ce chargement ne doit
+  // plus rien afficher ni sélectionner — l'écran de connexion est déjà là.
+  const stale = () => STATE.user !== user;
   showAppLoading('Chargement de tes aventures…');
 
   // Le token peut ne pas encore être attaché à la 1re requête juste après login.
@@ -196,6 +200,7 @@ async function loadAndRouteAdventures(user) {
         try { await user.getIdToken(true); } catch (_) { /* force refresh token */ }
       }
     }
+    if (stale()) return;
   }
 
   // Erreur réseau/permission persistante : le joueur est peut-être bien membre.
@@ -206,6 +211,7 @@ async function loadAndRouteAdventures(user) {
   }
 
   adventures = await repairCurrentUserAdventureLinks(adventures);
+  if (stale()) return;
   setAdventures(adventures);
 
   // Invitations en attente (l'utilisateur est invité mais pas encore membre).
@@ -213,6 +219,7 @@ async function loadAndRouteAdventures(user) {
   try {
     _pendingInvitations = await loadUserInvitations(STATE.profile?.email || user.email);
   } catch (_) { _pendingInvitations = []; }
+  if (stale()) return;
 
   if (adventures.length === 0) {
     // Sélecteur vide : invitations à accepter, sinon création (tous) / "En attente".
@@ -228,7 +235,7 @@ async function loadAndRouteAdventures(user) {
   }
 
   if (adventures.length === 1) {
-    await selectAdventure(adventures[0]);
+    if (!await selectAdventure(adventures[0])) return;
     showAppLoading();
     await navigate(consumeBootPage(), { historyMode: 'replace' });
     return;
@@ -238,7 +245,7 @@ async function loadAndRouteAdventures(user) {
   const lastId  = localStorage.getItem(LAST_ADV_KEY);
   const lastAdv = lastId && adventures.find(a => a.id === lastId);
   if (lastAdv) {
-    await selectAdventure(lastAdv);
+    if (!await selectAdventure(lastAdv)) return;
     showAppLoading();
     await navigate(consumeBootPage(), { historyMode: 'replace' });
     return;

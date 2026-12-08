@@ -713,7 +713,7 @@ async function acceptHubInvitation(id) {
     _hub.invitations = (_hub.invitations || []).filter(item => item.id !== id);
     _hub.selectedId = id;
     localStorage.setItem('jdr-last-adventure', id);
-    await selectAdventure(joined);
+    if (!await selectAdventure(joined)) return;
     showNotif('Invitation acceptée.', 'success');
     await navigate('dashboard');
   } catch (error) {
@@ -867,7 +867,7 @@ async function leaveAdventure(advId) {
   const adv = STATE.adventures.find(item => item.id === advId);
   if (!adv || adv.createdBy === STATE.user?.uid) return;
   try {
-    if (STATE.adventure?.id !== advId) await selectAdventure(adv);
+    if (STATE.adventure?.id !== advId && !await selectAdventure(adv)) return;
     const characters = await loadMyCharacters(advId);
     if (characters.length) {
       const { purgeCharacter } = await import('./characters/forms.js');

@@ -45,6 +45,10 @@ import { DEFAULT_ENABLED } from '../shared/features.js';
 
 // Montage différé du chat : invalidé à la déconnexion (cf. selectAdventure).
 let _chatInitToken = 0;
+// Sélection en cours : une déconnexion (STATE.user change) ou une autre sélection
+// pendant les lectures de selectAdventure annule la suite (abonnements, présence,
+// chat). selectAdventure renvoie alors false et l'appelant ne doit rien afficher.
+let _selectionSeq = 0;
 document.addEventListener('app:session-releasing', () => { _chatInitToken++; });
 
 function _invalidateScopedCaches() {
@@ -348,7 +352,9 @@ export async function repairCurrentUserAdventureLinks(adventures = []) {
 }
 
 export async function selectAdventure(adv) {
-  const uid = STATE.user?.uid;
+  const selection = ++_selectionSeq;
+  const user = STATE.user;
+  const uid = user?.uid;
   let selected = adv;
   if (uid && adv?.createdBy === uid && hasPremiumAccess() && adv.premiumAccess !== true) {
     selected = {
@@ -401,6 +407,7 @@ export async function selectAdventure(adv) {
     loadSpellSystem().catch(e =>
       console.warn('[adventure] systeme de sorts non charge', e?.code || e)),
   ]);
+  if (selection !== _selectionSeq || STATE.user !== user) return false;
 
   // Démarre les listeners session-live (1 onSnapshot/collection partagée
   // par toutes les pages — coupe la majorité des lectures pour la session).
@@ -431,6 +438,7 @@ export async function selectAdventure(adv) {
       .then(m => m.startDashboardSummaryMaintainer())
       .catch(e => console.warn('[adventure] résumé du dashboard indisponible', e?.message || e));
   }
+  return true;
 }
 
 // ── Créer une aventure ──────────────────────────
