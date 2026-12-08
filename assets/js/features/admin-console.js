@@ -785,9 +785,7 @@ registerActions({
     if (cssPage) {
       try { const { _ensureFeatureCss } = await import('../core/navigation.js'); await _ensureFeatureCss(cssPage); } catch {}
     }
-    if (window[fn]) { window[fn](); return; }
     const loaded = await import(`./${mod}.js`);
-    if (window[fn]) { window[fn](); return; }
     if (typeof loaded?.[fn] === 'function') { loaded[fn](); return; }
     const proxy = document.createElement('button');
     proxy.dataset.action = fn;

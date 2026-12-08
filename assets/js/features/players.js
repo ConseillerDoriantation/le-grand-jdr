@@ -2745,4 +2745,3 @@ async function openCharacterSheetFromShowcase(charId) {
 // ── Override + exports ────────────────────────────────────────────────────────
 PAGES.players = renderPlayersPage;
 
-window.openCharacterSheetFromShowcase = openCharacterSheetFromShowcase;

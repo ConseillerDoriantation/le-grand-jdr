@@ -38,7 +38,7 @@ HTML/chaînes `html.js` · Toast `notifications.js` (`showNotif`) · Modale `mod
 1. **Global (cible propre)** : HTML `data-action="x"` / `data-change` / `data-input` → la feature fait `registerActions({ x: (btn, event) => … })` ; dispatch dans `navigation.js`.
 2. **Scopé par préfixe** (shop, bestiary, players) : `bindScopedActions('sh', handlers)` + HTML `data-sh-action="open"` (option `data-sh-on="input"`). Voir `shared/scoped-actions.js`.
 3. **VTT** : dispatcher propre `data-vtt-fn` + registre local `VTT_ACTIONS` dans `features/vtt/vtt.js` ; quelques fallbacks `window.*` subsistent uniquement pour compat ciblée.
-4. **Legacy** : compat de données + quelques ponts applicatifs `window.*` suivis dans `docs/window-globals-inventory.md`. Les usages navigateur natifs (`scrollTo`, `getSelection`, `addEventListener`, `Konva`) ne sont pas une dette à supprimer.
+4. **Legacy** : compat de données. Plus aucun pont applicatif `window.*` (historique dans `docs/window-globals-inventory.md`) : n'en pas réintroduire, passer par `registerActions`/imports ES. Les usages navigateur natifs (`scrollTo`, `getSelection`, `addEventListener`, `Konva`) ne sont pas une dette à supprimer.
 
 ## Méthode de travail
 1. Lire l'existant et les fichiers liés avant de conclure.
