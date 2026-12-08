@@ -2762,16 +2762,36 @@ function _spellMasteryControlHtml(s, context) {
   </div>`;
 }
 
+// Course à l'ouverture : la forge charge ses référentiels avant de s'afficher.
+// Si une autre ouverture démarre entre-temps (double clic, navigation ‹ ›) ou si
+// l'hôte des sorts change (fiche perso ouverte après « Modifier » sur un PNJ),
+// cette ouverture est abandonnée. La sauvegarde revérifie l'hôte.
+let _sortOpenSeq = 0;
+let _sortEditHostKey = '';
+function _spellHostKey() {
+  const c = _getCurrentSpellChar();
+  return c ? `${spellHostCollection(c)}/${c.id || ''}` : '';
+}
+function _sortHostUnchanged() {
+  if (_spellHostKey() === _sortEditHostKey) return true;
+  showNotif('La fiche affichée a changé pendant l’édition : sort non enregistré. Rouvre la forge depuis la bonne fiche.', 'warning');
+  return false;
+}
+
 export async function openSortModal(idx, s) {
+  const openSeq = ++_sortOpenSeq;
+  const hostKey = _spellHostKey();
+  const [allTypes, matrices, , conditions] = await Promise.all([
+    loadDamageTypes(), loadSpellMatrices(), loadSpellSystem(), loadConditionLibrary(), _ensureConsumableCatalog(),
+  ]);
+  if (openSeq !== _sortOpenSeq || _spellHostKey() !== hostKey) return;
+  _sortEditHostKey = hostKey;
   _rezPrevLit = new Set();   // réinitialise l'anim d'ignition à chaque ouverture
   // Bandeau avant/après : uniquement quand un JOUEUR édite un sort DÉJÀ validé
   // (l'admin pilote la validation lui-même → pas de retour automatique en attente).
   _sortEditWasOk = idx >= 0 && !STATE.isAdmin && _sortValidationState(s) === 'ok';
   _sortEditBaseline = null;   // capturé au mount (après stabilisation des dropdowns)
   _sortEditIdx = idx;
-  const [allTypes, matrices, , conditions] = await Promise.all([
-    loadDamageTypes(), loadSpellMatrices(), loadSpellSystem(), loadConditionLibrary(), _ensureConsumableCatalog(),
-  ]);
   // Caches globaux utilisés par _getSortCA, _calcSortSoin, suggestions...
   setSpellCaches(matrices, allTypes);
   _conditionsLibCache = Array.isArray(conditions) ? conditions : [];
@@ -5509,6 +5529,7 @@ let _sortSaving = false;
 
 async function _saveClassicSort(idx, btn = null) {
   if (_sortSaving) return false;
+  if (!_itemEditCtx && !_sortHostUnchanged()) return false;
   if (!_requireSortName()) return false;
 
   const effect = document.getElementById('s-classic-effect')?.value || 'damage';
@@ -5634,6 +5655,7 @@ export async function saveSort(idx, btn = null) {
   // Si on édite une action d'item (depuis le shop), on aiguille vers le bon save
   if (_itemEditCtx) return _saveItemSpell();
   if (_sortSaving) return false;
+  if (!_sortHostUnchanged()) return false;
   const hasName = _requireSortName();
   const hasNoyau = _requireNoyauSelection();
   if (!hasName || !hasNoyau) return false;
