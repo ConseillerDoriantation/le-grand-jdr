@@ -104,6 +104,7 @@ import { fogHasUnlimitedVision, fogVisionRadiusCells, vttCanvasPixelRatio, vttPi
 import { vttStructureLegendSvg, vttWallState } from './vtt-wall-utils.js';
 import { tokenActiveEffects, tokenDeltaMeta, tokenDetailLevel, tokenEffectsSignature, tokenFootprintIntersectsZone, tokenFootprintMeta, tokenHiddenHealthRatio, tokenMovementMeta, tokenNameParts, tokenOrdinal, tokenRelationTone, tokenResourceArcs, tokenVisibleHealthMeta } from './vtt-token-visual.js';
 import { TURN_EPOCH_ENABLED, TURN_FLAG_RESET, sessionTurnEpoch, normalizeTurnFlags, stampTurnPatch, turnFlagsStale, hasTurnFlags } from './vtt-turn-flags.js';
+import { createPatchBatcher } from './vtt-patch-batcher.js';
 import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange } from './vtt-summon-utils.js';
 import { attackRollHitsTarget, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
 import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode } from './vtt-condition-rules.js';
@@ -10541,6 +10542,9 @@ async function _vttRollAttack() {
     : null;
   const _pmPayerNpcId = !_pmPayerCharId && src.npcId ? src.npcId : null;
   const _costRes = _optCostRes(opt);
+  // Coût en PM porté par le token (invocation, créature à mana) et marquage de
+  // l'action partent ensemble (Promise.all) : une seule écriture du lanceur.
+  const _srcTokenUpdate = createPatchBatcher(patch => updateDoc(_tokRef(srcId), patch));
   const _deductCost = async (resource, amount, label = opt.label) => {
     const cost = Math.max(0, parseInt(amount, 10) || 0);
     if (cost <= 0 || resource === 'none') return;
@@ -10565,7 +10569,7 @@ async function _vttRollAttack() {
       };
       Object.assign(_pmPayerToken, patch);
       _patchShape(srcId);
-      await updateDoc(_tokRef(srcId), patch).catch(error => {
+      await _srcTokenUpdate(patch).catch(error => {
         Object.assign(_pmPayerToken, { pm: curPm, pmCombat: curCmb });
         _patchShape(srcId);
         throw error;
@@ -10604,7 +10608,7 @@ async function _vttRollAttack() {
       };
       Object.assign(src, patch);
       _patchShape(srcId);
-      await updateDoc(_tokRef(srcId), patch).catch(error => {
+      await _srcTokenUpdate(patch).catch(error => {
         Object.assign(src, { pm: curPm, pmCombat: curCmb });
         _patchShape(srcId);
         throw error;
@@ -10720,7 +10724,7 @@ async function _vttRollAttack() {
     const previous = Object.fromEntries(Object.keys(stamped).map(key => [key, src[key]]));
     Object.assign(src, stamped);
     if (VS.selected === src.id) _renderInspectorSoon();
-    await updateDoc(_tokRef(src.id), stamped).catch(error => {
+    await _srcTokenUpdate(stamped).catch(error => {
       Object.assign(src, previous);
       if (VS.selected === src.id) _renderInspectorSoon();
       throw error;
