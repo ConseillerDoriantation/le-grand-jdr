@@ -2,28 +2,28 @@
 // PRESENCE.JS — Présence sur la table virtuelle
 //
 // Écrit un doc adventures/{advId}/presence/{uid} avec { uid, pseudo, lastSeen }
-// toutes les 8 min uniquement tant que le joueur est réellement sur la page VTT.
+// toutes les 15 min uniquement tant que le joueur est réellement sur la page VTT.
 // L'admin lit cette collection sur son dashboard pour voir qui est autour de la table.
 //
 // Économie de quota : sélectionner une aventure ne démarre plus un heartbeat global.
 // Un onglet laissé sur Personnage, Boutique, Stats… toute la journée ne produit donc
 // aucune écriture de présence, ni les lectures en cascade chez les autres joueurs.
 // Le côté lecture (dashboard + VTT + chat) expire les entrées au-delà de
-// PRESENCE_TTL_MS (presence-ttl.js, 10 min), donc un joueur en arrière-plan
+// PRESENCE_TTL_MS (presence-ttl.js, 20 min), donc un joueur en arrière-plan
 // disparaît proprement et réapparaît dès qu'il revient.
 // ══════════════════════════════════════════════════════════════════════════════
 import { saveDoc, deleteFromCol, serverTimestampValue } from '../data/firestore.js';
 import { STATE } from '../core/state.js';
 
 // Quota : la présence est le seul coût d'écriture continu (1 écriture/joueur/
-// battement pendant toute la séance), relue par chaque client connecté. 8 min
-// (après 90 s puis 180 s) : ~60 % de lectures de présence en moins qu'à 180 s.
-// L'expiration lecture (presence-ttl.js, 10 min) garde 2 min de marge sur un battement.
+// battement pendant toute la séance), relue par chaque client connecté. 15 min
+// (après 90 s, 180 s puis 8 min) : ~80 % de lectures de présence en moins qu'à 180 s.
+// L'expiration lecture (presence-ttl.js, 20 min) garde 5 min de marge sur un battement.
 // Contrepartie assumée : un onglet planté ou laissé en arrière-plan reste
-// « présent » (liste, tray, quorum du court repos) jusqu'à 10 min.
+// « présent » (liste, tray, quorum du court repos) jusqu'à 20 min.
 // Une sortie normale (autre page, déconnexion, fermeture) retire la présence tout
 // de suite ; seul un onglet planté reste « présent » au plus PRESENCE_TTL_MS.
-const HEARTBEAT_MS = 480_000;
+const HEARTBEAT_MS = 900_000;
 let _timer        = null;
 let _uid          = null;
 let _onUnload     = null;
