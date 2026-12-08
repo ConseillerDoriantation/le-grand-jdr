@@ -798,6 +798,9 @@ service cloud.firestore {
       }
       match /shopCategories/{id}    { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       match /story/{id}             { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
+      // Index groupés (data/collection-index.js) : MÊME lecture que la collection
+      // source, écrits par le client MJ.
+      match /storyIndex/{id}        { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /story_meta/{id}        { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /places/{id}            { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /organizations/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
@@ -818,6 +821,7 @@ service cloud.firestore {
       match /npc_affinites/{id}     { allow read: if inAdventure(adventureId); allow write: if (!(id in ['npc_affinite_types', 'npc_affinite_seuils', 'npc_org_icons']) && inAdventure(adventureId)) || isAdvAdmin(adventureId); }
       match /settings/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /achievements/{id}      { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
+      match /achievementsIndex/{id} { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       match /achievements_meta/{id} { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       // Hauts-faits SECRETS (prophéties / twists) : sous-collection MJ-only.
       // Sortis de `achievements` pour ne PAS être téléchargés par les joueurs
@@ -825,6 +829,7 @@ service cloud.firestore {
       // seulement filtré dans l'UI). Révéler = déplacer le doc vers `achievements`.
       match /achievements_secret/{id} { allow read, write: if premiumFeatureWriteAllowed(adventureId); }
       match /bestiary/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
+      match /bestiaryIndex/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /bestiary_meta/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       // Carnet de bestiaire : 1 doc par joueur (id = uid). Le joueur n'écrit que le
       // sien ; le MJ écrit tous les carnets (vue « en tant que »). Le cas joueur est
@@ -832,6 +837,7 @@ service cloud.firestore {
       // pour un joueur, à chaque sauvegarde de son carnet sinon).
       match /bestiary_tracker/{id}  { allow read: if inAdventure(adventureId); allow write: if (id == request.auth.uid && inAdventure(adventureId)) || isAdvAdmin(adventureId); }
       match /collection/{id}        { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
+      match /collectionIndex/{id}   { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       match /collectionSettings/{id}{ allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       // Contenu SECRET des cartes (recto / nom / défi des cartes non révélées) :
       // sous-collection MJ-only. Le doc public `collection/{id}` ne contient que la

@@ -1,6 +1,6 @@
-// Logique pure de l'index groupé de la boutique (testée sous Node, aucun import).
-// Index = adventures/{aid}/shopIndex/main { complete, rev, parts:[{ id, rev }], count }
-//       + shopIndex/{partId} { rev, items:[objets complets avec id] }.
+// Logique pure de l'index groupé d'une collection (testée sous Node, aucun import).
+// Index = adventures/{aid}/{indexCol}/main { complete, rev, parts:[{ id, rev }], count }
+//       + {indexCol}/{partId} { rev, items:[objets complets avec id] }.
 // Chaque morceau a sa propre empreinte : seuls les morceaux modifiés sont réécrits
 // (et relus par les joueurs) quand un objet change.
 // Un document Firestore est limité à 1 Mio : les objets sont répartis en morceaux
@@ -26,13 +26,13 @@ export function catalogRev(items) {
 }
 
 // Répartit les objets en morceaux ≤ maxBytes (un objet seul trop gros → erreur :
-// on garde alors la collection, cf. buildShopIndex).
+// on garde alors la collection, cf. buildCollectionIndex).
 export function splitItems(items, maxBytes = PART_MAX_BYTES) {
   const parts = [];
   let cur = [], size = 0;
   for (const item of items) {
     const b = _bytes(item) + 1;
-    if (b > maxBytes) throw new Error(`objet de boutique trop lourd pour l'index (${item?.id}, ${b} o)`);
+    if (b > maxBytes) throw new Error(`document trop lourd pour l'index (${item?.id}, ${b} o)`);
     if (cur.length && size + b > maxBytes) { parts.push(cur); cur = []; size = 0; }
     cur.push(item); size += b;
   }
@@ -41,7 +41,7 @@ export function splitItems(items, maxBytes = PART_MAX_BYTES) {
 }
 
 // Docs à écrire pour publier `items` : { main, parts:[{ id, data }] }.
-export function buildShopIndex(items, maxBytes = PART_MAX_BYTES) {
+export function buildCollectionIndex(items, maxBytes = PART_MAX_BYTES) {
   // Même ordre que la collection (Firestore trie les documents par id).
   const sorted = [...(items || [])].sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
   const rev = catalogRev(sorted);
@@ -55,7 +55,7 @@ export function buildShopIndex(items, maxBytes = PART_MAX_BYTES) {
 
 // Reconstitue la liste depuis main + morceaux reçus ; null tant que l'ensemble
 // n'est pas cohérent (morceau manquant ou d'une autre révision).
-export function assembleShopIndex(main, partsById) {
+export function assembleCollectionIndex(main, partsById) {
   if (main?.complete !== true || !Array.isArray(main.parts)) return null;
   const items = [];
   for (const { id, rev } of main.parts) {

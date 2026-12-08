@@ -38,7 +38,23 @@ import {
   serverTimestamp,
 } from '../config/firebase.js';
 import { STATE } from '../core/state.js';
-import { subscribeShopIndex, scheduleShopIndexPublish } from './shop-index.js';
+import { subscribeCollectionIndex, scheduleCollectionIndexPublish } from './collection-index.js';
+
+// Collections lues par les joueurs via un index groupé (collection-index.js) :
+// 1 + quelques docs au lieu d'1 lecture par document. Toutes ne sont écrites que
+// par le MJ (sauf le stock de la boutique) ; la règle de lecture de l'index doit
+// être celle de la collection (docs/firestore-rules.md).
+const _INDEXED_COLLECTIONS = {
+  shop: 'shopIndex',
+  achievements: 'achievementsIndex',
+  bestiary: 'bestiaryIndex',
+  story: 'storyIndex',
+  collection: 'collectionIndex',
+};
+const _indexPathOf = (col, path) => (
+  _INDEXED_COLLECTIONS[col] && path.startsWith('adventures/')
+    ? `${path.slice(0, -col.length)}${_INDEXED_COLLECTIONS[col]}` : null
+);
 
 // ── Scope aventure ─────────────────────────────
 let _adventureId = null;
@@ -178,9 +194,16 @@ function _cacheInvalidateWhere(path) {
 // résumé du dashboard tenu par le MJ s'y accroche).
 function _afterWrite(path) {
   _cacheInvalidateWhere(path);
+  const col = String(path).split('/').pop();
+  // MJ : une écriture sur une collection indexée (VTT, palette…) doit atteindre
+  // l'index même si sa page n'a jamais été ouverte → on démarre l'abonnement
+  // session-live, qui republie l'index (1 lecture de la collection par session).
+  if (STATE.isAdmin && _indexPathOf(col, path) && path === _colPath(col) && !_liveCollections.has(path)) {
+    void _primeCol(col);
+  }
   if (typeof document === 'undefined') return;
   document.dispatchEvent(new CustomEvent('app:data-written', {
-    detail: { path, col: String(path).split('/').pop() },
+    detail: { path, col },
   }));
 }
 
@@ -297,9 +320,9 @@ function _primeCol(col) {
         try { o.cb(data); } catch (e) { console.error('[firestore] observer error', e); }
       });
     };
-    // Boutique : le MJ écoute la collection et publie l'index groupé ; les joueurs
-    // lisent l'index (1 + 1 à 3 docs au lieu de ~490), repli collection sinon.
-    const shopBase = col === 'shop' ? path.slice(0, -'/shop'.length) : null;
+    // Collection indexée : le MJ écoute la collection et publie l'index groupé ;
+    // les joueurs lisent l'index (1 + quelques docs), repli collection sinon.
+    const indexPath = _indexPathOf(col, path);
     const listenCollection = () => onSnapshot(
       collection(db, path),
       snap => {
@@ -314,7 +337,7 @@ function _primeCol(col) {
         entry.firstReceived = true;
         _notify(entry.data);          // updates live à chaque snapshot fiable
         _resolveOnce(entry.data);
-        if (shopBase && STATE.isAdmin) scheduleShopIndexPublish(shopBase, entry.data);
+        if (indexPath && STATE.isAdmin) scheduleCollectionIndexPublish(indexPath, entry.data);
       },
       err => {
         entry.failed = true;
@@ -328,8 +351,8 @@ function _primeCol(col) {
         _resolveOnce([]);
       }
     );
-    entry.unsub = shopBase && !STATE.isAdmin
-      ? subscribeShopIndex(shopBase, items => {
+    entry.unsub = indexPath && !STATE.isAdmin
+      ? subscribeCollectionIndex(indexPath, items => {
         entry.data = items;
         entry.firstReceived = true;
         _notify(entry.data);
@@ -683,13 +706,13 @@ export function getCachedCollection(col) {
 // (passer includeLog:true pour l'inclure).
 export const CAMPAIGN_EXPORT_COLLECTIONS = [
   'characters', 'npcs', 'npc_affinites',
-  'story', 'story_meta', 'story_histories', 'quests',
+  'story', 'story_meta', 'story_histories', 'storyIndex', 'quests',
   'places', 'place_types', 'organizations', 'map_lieux',
   'world', 'informations', 'tutorial', 'settings',
   'shop', 'shopCategories', 'shopContent', 'shopIndex',
-  'bestiary', 'bestiary_meta',
-  'collection', 'collectionSettings', 'collection_secret',
-  'achievements', 'achievements_meta', 'achievements_secret',
+  'bestiary', 'bestiary_meta', 'bestiaryIndex',
+  'collection', 'collectionSettings', 'collection_secret', 'collectionIndex',
+  'achievements', 'achievements_meta', 'achievements_secret', 'achievementsIndex',
   'recettes', 'recipes', 'combat_styles', 'order',
   'bastion', 'bastionDirectory', 'bastionInvestments', 'bastionScopedInvestments', 'players', 'agenda_session', 'availabilities', 'statsRollups',
   'vtt', 'vttPages', 'vttAnnotations', 'vttTokens', 'vttSons', 'vttPlaylists',

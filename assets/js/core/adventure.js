@@ -846,12 +846,12 @@ export async function deleteAdventure(adventureId) {
   }
 
   const SUBCOLLECTIONS = [
-    'shop', 'shopCategories', 'shopContent', 'shopIndex', 'story', 'story_meta',
+    'shop', 'shopCategories', 'shopContent', 'shopIndex', 'story', 'story_meta', 'storyIndex',
     'places', 'organizations', 'place_types', 'map_lieux',
     'npcs', 'npc_affinites', 'settings',
-    'achievements', 'achievements_meta',
-    'bestiary', 'bestiary_meta', 'bestiary_tracker', 'bestiaire',
-    'collection', 'collectionSettings',
+    'achievements', 'achievements_meta', 'achievementsIndex',
+    'bestiary', 'bestiary_meta', 'bestiary_tracker', 'bestiaire', 'bestiaryIndex',
+    'collection', 'collectionSettings', 'collectionIndex',
     'players', 'world',
     'recettes', 'recipes', 'combat_styles', 'order',
     'bastionScopedInvestments', 'bastionInvestments', 'bastion', 'bastionDirectory', 'characters', 'statsRollups',
