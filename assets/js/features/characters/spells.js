@@ -3,7 +3,7 @@ import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
 import { trySave } from '../../shared/crud.js';
 import { loadCollection } from '../../data/firestore.js';
-import { openModal, closeModal, pushModal, popModal, closeModalDirect, updateModalContent, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
+import { openModal, closeModal, pushModal, closeModalDirect, updateModalContent, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { _esc, _nl2br, _norm } from '../../shared/html.js';
 import { calcDeckMax, calcPMMax, getMaitriseBonus as getSharedMaitriseBonus, statShort } from '../../shared/char-stats.js';
@@ -31,7 +31,6 @@ import { captureViewContext, restoreViewContextAfterRender } from '../../shared/
 const _GRAPH = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('fr', { granularity: 'grapheme' }) : null;
 const _icoMulti = (icon) => (_GRAPH ? [..._GRAPH.segment(String(icon || ''))].length : 1) > 1 ? ' is-multi' : '';
 // Ressource de coût lisible d'un sort (label court : PM / PV / Or / —).
-const _sortResLabel = (s) => spellCostRes(s).label;
 
 // Le système MJ limite les ressources proposées aux nouveaux sorts. Une
 // ressource désactivée reste néanmoins visible sur un ancien sort qui l'utilise.
@@ -2802,7 +2801,6 @@ export async function openSortModal(idx, s) {
   const selectedCostResource = _sortCostResourceId(s || {}, idx);
   // Tous les types de dégâts restent la source globale des noyaux.
   // L'accès joueur aux noyaux magiques est ensuite filtré par personnage (c.elements).
-  const RUNES = RUNE_META; // alias local pour compat ascendante
   _sortModalBaseline = null;   // inerte tant que le baseline n'est pas capturé (mount)
 
   const runesSrc = s?.runes||[];
@@ -2875,8 +2873,6 @@ export async function openSortModal(idx, s) {
   const hasEnchant  = runesSrc.includes('Enchantement');
   const hasProt     = runesSrc.includes('Protection');
   const hasInvoc    = runesSrc.includes('Invocation') && !runesSrc.includes('Affliction') && !hasEnchant;
-  const ivStats     = s?.invocation?.stats || {};                  // overrides sauvegardés
-  const ivDerived   = _calcInvocationStats({ runes: runesSrc });   // valeurs dérivées (placeholders)
   const enchantModeForEdit = 'etat';
   const enchantEtatForEdit = s?.enchantEtatId
     || ((s?.enchantMode || 'etat') === 'dmg' ? 'empowered'
@@ -2892,23 +2888,11 @@ export async function openSortModal(idx, s) {
     { v:'defensif',   label:'🛡️ Soutien',   color:'#22c38e' },
     { v:'utilitaire', label:'✨ Utilitaire', color:'#b47fff' },
   ];
-  const typeBtnsHtml = TYPE_CFG.map(t => {
-    const isSel = typesInit.includes(t.v);
-    return `<button type="button" id="s-type-${t.v}"
-      data-action="_toggleSortType" data-type="${t.v}"
-      style="flex:1;padding:.4rem .3rem;border-radius:8px;font-size:.75rem;cursor:pointer;
-      border:2px solid ${isSel?t.color:'var(--border)'};
-      background:${isSel?t.color+'20':'var(--bg-elevated)'};
-      color:${isSel?t.color:'var(--text-dim)'};
-      font-weight:${isSel?'700':'400'};transition:all .15s">${t.label}</button>`;
-  }).join('');
 
   // Amplification : mode Zone | Déplacement (calqué sur Protection soin/CA)
   const hasAmp   = runesSrc.includes('Amplification');
   const nbAmp    = runesSrc.filter(r => r === 'Amplification').length;
   const ampMode  = s?.ampMode || 'zone';
-  const hasDisp  = runesSrc.includes('Dispersion');
-  const hasInv   = runesSrc.includes('Invocation');
   const hasActionRune = (_runeCountsEdit[ACTION_RUNE] || 0) > 0;
   const actionMode = _actionModeEdit || 'reaction';
   const actionModeBtnsHtml = [
@@ -4877,12 +4861,6 @@ function _pickSpellSuggestion(cat, encoded) {
 
 // Compat ascendante : si du code legacy appelle encore _applySpellSuggest,
 // on tente de prendre la 1ère suggestion disponible.
-function _applySpellSuggest(cat) {
-  const list = document.getElementById(`s-${cat}-suggest-list`);
-  const firstBtn = list?.querySelector('.cs-spell-suggest-btn');
-  if (firstBtn) firstBtn.click();
-}
-
 /**
  * Sélectionne un slot pour Enchantement ou Affliction.
  * groupId : 'enchant' ou 'affliction'
