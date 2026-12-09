@@ -704,6 +704,20 @@ export function freePageToLegacyHtml(raw) {
     .join('');
 }
 
+// Aplatit le texte lisible sans recopier la mise en page ni dévoiler de diapos
+// cachées/verrouillées. Le deck d'origine reste intact.
+export function freePageToReadableTextHtml(raw) {
+  const pages = hasDeck(raw)
+    ? raw.slides.filter(slide => slide && !slide.hidden && !slideRequiresPassword(slide)).map(slide => slide.page || slide)
+    : hasSingleFreePage(raw) ? [raw] : [];
+  return pages.flatMap(page => (Array.isArray(page.blocks) ? page.blocks : [])
+    .filter(block => block?.type === 'text' && !block.hidden && block.content)
+    .sort((a, b) => (a.y || 0) - (b.y || 0) || (a.x || 0) - (b.x || 0) || (a.z || 0) - (b.z || 0))
+    .map(block => sanitizeRichTextHtml(block.content)))
+    .filter(Boolean)
+    .join('<p><br></p>');
+}
+
 // Texte cherchable d'un deck : diapos visibles et non protégées par mot de passe,
 // blocs texte visibles (un extrait de recherche ne doit rien révéler de verrouillé).
 export function freePageSearchText(raw) {
@@ -725,7 +739,7 @@ function defaultReaderSlide(deck) {
 }
 
 function slideRequiresPassword(slide) {
-  return Boolean(slide?.requirePassword && slide.password);
+  return Boolean((slide?.requirePassword ?? true) && slide?.password);
 }
 
 function slidePasswordHash(value) {

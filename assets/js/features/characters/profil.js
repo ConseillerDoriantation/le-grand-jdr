@@ -19,11 +19,13 @@ import { showNotif } from '../../shared/notifications.js';
 import { getCharacterById } from '../../shared/character-state.js';
 import { promptModal } from '../../shared/modal.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
+import { quillEditorHtml, bindQuillEditors, getQuillHtml, markQuillSaved } from '../../shared/rich-text-quill.js';
 import { renderCharProfil, getProfilCacheRef as _profilCache } from './tabs.js';
-import { bioPageFor, saveCharacterPage, setCachedBioPage, onCharacterPagesChange } from '../../shared/character-pages.js';
+import { saveCharacterProfileBio, onCharacterPagesChange } from '../../shared/character-pages.js';
 
 // État module-local
 let _csV3EditingBio = null;
+const PROFILE_BIO_EDITOR_ID = 'profil-bio-rt';
 
 // Ré-render la fiche quand les bios déportées (characterPages) arrivent — mais
 // jamais pendant une édition (l'éditeur porte l'état non enregistré).
@@ -35,7 +37,7 @@ function _ensureBioReactivity() {
     if (_csV3EditingBio) return;
     const c = STATE.activeChar;
     if (c && charSession.getCurrentCharTab?.() === 'profil') {
-      try { charSession.renderTab('profil', c, true); } catch (_) {}
+      try { charSession.renderTab('profil', c, charSession.getCanEditChar?.() ?? false); } catch (_) {}
     }
   });
 }
@@ -126,16 +128,15 @@ function _mergeIdentityDefaults(arr) {
   return out;
 }
 
-// Bio : free-page.js (≈ 320 Ko) chargé à la première ouverture de l'onglet Profil,
-// pas à l'affichage de la fiche.
-let _fp = null;
-let _fpLoading = null;
-function _loadFreePage() {
-  _fpLoading ||= import('../../shared/free-page.js').then(
-    m => (_fp = m),
-    err => { _fpLoading = null; throw err; },  // nouvel essai au prochain rendu
+// Le convertisseur des anciennes diapos reste chargé seulement sur Profil.
+let _biography = null;
+let _biographyLoading = null;
+function _loadBiography() {
+  _biographyLoading ||= import('../../shared/character-biography.js').then(
+    m => (_biography = m),
+    err => { _biographyLoading = null; throw err; },
   );
-  return _fpLoading;
+  return _biographyLoading;
 }
 
 export function renderCharProfilV3(c, canEdit) {
@@ -149,8 +150,7 @@ export function renderCharProfilV3(c, canEdit) {
   const identity = _mergeIdentityDefaults(c.identity);
   const presCache = _profilCache?.[c.id] || null;
   const canManageIllustration = STATE.isAdmin;
-  const bioHtml = presCache?.content || c.bio || '';
-  const bioPage = bioPageFor(c) || presCache?.bioPage || null;
+  const bioHtml = _biography?.characterBiographyHtml(c, presCache) ?? '';
   // Source de vérité des traits = c.tags (le V3 écrit dessus via updateInCol
   // 'characters'). On ne lit presCache.tags QUE si c.tags est absent : sinon un
   // `tags:[]` périmé du doc players (truthy !) masquait les traits enregistrés.
@@ -228,45 +228,38 @@ export function renderCharProfilV3(c, canEdit) {
     </div>`;
   }).join('');
 
-  // Bio : page libre structurée. L'ancien HTML est importé dans un premier bloc
-  // à la première édition, sans migration destructive du contenu existant.
   const editingBio = _csV3EditingBio === c.id;
   // Verrou d'édition de la bio : le MJ édite toujours ; le joueur propriétaire
   // seulement si le MJ l'y autorise (défaut = autorisé, pas de régression).
   const bioLocked = c.bioLocked === true;
   const canEditBio = _bioEditable(c);
   const bioLockToggle = STATE.isAdmin
-    ? `<label class="profil-bio-lock" title="Autoriser le joueur (propriétaire) à composer sa biographie">
+    ? `<label class="profil-bio-lock" title="Autoriser le joueur (propriétaire) à modifier sa biographie">
         <input type="checkbox" ${bioLocked ? '' : 'checked'} data-action="csV3ToggleBioLock" data-id="${c.id}">
         <span>Le joueur peut modifier la biographie</span>
       </label>`
     : '';
-  if (!_fp) {
+  if (!_biography) {
     // Rendu différé : seulement si la même fiche est encore affichée sur Profil,
     // avec l'objet et les droits COURANTS (un snapshot a pu remplacer `c`).
     const still = charTabGuard('profil');
-    _loadFreePage().then(() => {
+    _loadBiography().then(() => {
       if (still()) charSession.renderTab('profil', charSession.getCurrentChar(), charSession.getCanEditChar());
     }, () => { if (still()) showNotif('Impossible de charger la biographie. Recharge la page.', 'error'); });
   }
-  const bioBlockHtml = !_fp ? loadingHtml('Chargement de la biographie…', { compact: true }) : `${editingBio && canEditBio
+  const bioBlockHtml = !_biography ? loadingHtml('Chargement de la biographie…', { compact: true }) : `${editingBio && canEditBio
     ? `<div class="profil-bio-edit">
-        ${_fp.freePageEditorHtml({ id: 'profil-bio-page', page: bioPage, legacyHtml: bioHtml })}
-        <div class="profil-bio-savebar">
-          <span>La composition sera visible de la même façon sur la page Joueurs.</span>
-          <div class="profil-bio-saveactions">
-          <button class="btn btn-gold btn-sm" data-action="csV3SaveBioRt" data-free-page-save data-id="${c.id}">Enregistrer</button>
+        ${quillEditorHtml({ id: PROFILE_BIO_EDITOR_ID, html: bioHtml, minHeight: 220, placeholder: 'Décris ton personnage…' })}
+        <div class="profil-bio-saveactions">
+          <button class="btn btn-gold btn-sm" data-action="csV3SaveBioRt" data-id="${c.id}">Enregistrer</button>
           <button class="btn btn-outline btn-sm" data-action="csV3CancelBio" data-id="${c.id}">Annuler</button>
-          </div>
         </div>
       </div>`
-    : `${_fp.hasFreePage(bioPage)
-        ? _fp.renderFreePageHtml({ page: bioPage, className: 'profil-free-page' })
-        : bioHtml
-          ? richTextContentHtml({ html: bioHtml, className: 'profil-text' })
-        : `<div class="profil-text"><p style="color:var(--text-dim);font-style:italic">${canEditBio ? 'Clique sur « Composer la biographie » pour la rédiger.' : 'Aucune biographie publique.'}</p></div>`}
+    : `${bioHtml
+        ? richTextContentHtml({ html: bioHtml, className: 'profil-text' })
+        : `<div class="profil-text"><p style="color:var(--text-dim);font-style:italic">Aucune biographie renseignée.</p></div>`}
       ${canEditBio ? `<button class="section-action" style="align-self:flex-start;margin-top:6px"
-        data-action="csV3EnterBioEdit" data-id="${c.id}">Composer la biographie</button>` : ''}`}${bioLockToggle}`;
+        data-action="csV3EnterBioEdit" data-id="${c.id}">Modifier la biographie</button>` : ''}`}${bioLockToggle}`;
   const quoteHtml = canEdit
     ? `<label class="profil-quote-block">
         <span class="profil-field-label">Citation</span>
@@ -479,96 +472,39 @@ export function _csV3CancelBio(charId) {
   const c = getCharacterById(charId); if (!c) return;
   charSession.renderTab('profil', c, true);
 }
-// Firestore plafonne un document à 1 048 576 octets. Marge de sécurité sous la
-// limite (noms de champs + surcoût non comptés par JSON.stringify).
-const BIO_DOC_SAFE_BYTES = 1_000_000;
-const _utf8Len = (str) => new TextEncoder().encode(str).length;
-// Taille approx du doc perso résultant avec la nouvelle bio appliquée.
-const _projectedCharDocBytes = (c, extra) => _utf8Len(JSON.stringify({ ...c, ...extra }));
+export async function _csV3SaveBioRt(charId, button) {
+  const c = getCharacterById(charId);
+  if (!c || _csV3EditingBio !== charId || button.disabled) return;
+  if (!_bioEditable(c)) return showNotif('La modification de la biographie est réservée au MJ pour ce personnage.', 'error');
+  const editor = button.closest('.profil-bio-edit')?.querySelector('.ql-editor');
+  if (!editor) return showNotif('Éditeur de biographie indisponible.', 'error');
+  const html = getQuillHtml(PROFILE_BIO_EDITOR_ID);
+  const tooBig = 'Biographie trop lourde pour être enregistrée. Réduis le poids des images ou retire-en une.';
+  if (new TextEncoder().encode(html).length > 1_000_000) return showNotif(tooBig, 'error');
 
-// Recompresse progressivement les images du deck pour tenir sous `budget`
-// (mesuré par `measure`). Jamais d'écriture vouée à l'échec.
-async function _fitFreePage(bioPage, budget, measure) {
-  let bytes = measure(bioPage), shrunk = false;
-  if (bytes <= budget) return { bioPage, bytes, fitted: true, shrunk };
-  for (const opts of [{ max: 900, quality: .6 }, { max: 720, quality: .5 }, { max: 560, quality: .42 }]) {
-    bioPage = await _fp.compressFreePageImages(bioPage, opts); shrunk = true;
-    bytes = measure(bioPage);
-    if (bytes <= budget) return { bioPage, bytes, fitted: true, shrunk };
-  }
-  return { bioPage, bytes, fitted: false, shrunk };
-}
-
-const _tooBigMsg = (bytes) =>
-  `Cette biographie est trop lourde (~${Math.round(bytes / 1024)} Ko pour une limite de ~${Math.round(BIO_DOC_SAFE_BYTES / 1024)} Ko). Retire une image ou une diapo.`;
-
-function _isPermissionDenied(e) {
-  return String(e?.code || '') === 'permission-denied'
-    || /permission|insufficient|denied/i.test(String(e?.message || ''));
-}
-
-export async function _csV3SaveBioRt(charId) {
-  const c = getCharacterById(charId); if (!c) return;
-  if (!_bioEditable(c)) { _csV3EditingBio = null; return showNotif('La modification de la biographie est réservée au MJ pour ce personnage.', 'error'); }
-  const { getFreePageData, freePageToLegacyHtml } = await _loadFreePage();
-  const bioPage0 = getFreePageData(document.getElementById('profil-bio-page'));
-  if (!bioPage0) return showNotif('Editeur de biographie indisponible.', 'error');
-
-  // ── Chemin 1 : document dédié characterPages/{charId} (budget 1 Mo propre) ──
-  const fit = await _fitFreePage(bioPage0, BIO_DOC_SAFE_BYTES, (bp) => _utf8Len(JSON.stringify({ bioPage: bp })));
-  if (!fit.fitted) return showNotif(_tooBigMsg(fit.bytes), 'error');
-  let bioPage = fit.bioPage;
-  let html = freePageToLegacyHtml(bioPage);
+  button.disabled = true;
   try {
-    await saveCharacterPage(charId, bioPage);                                 // bio dans SON doc
-    await updateInCol('characters', charId, { bio: html, bioPage: null });     // efface le lourd legacy → le doc perso rétrécit
-    c.bio = html; c.bioPage = null; setCachedBioPage(charId, bioPage);
-    const presCache = _profilCache?.[charId];
-    if (presCache?.id) {
-      try { await updateInCol('players', presCache.id, { content: html, bioPage: null }); presCache.content = html; presCache.bioPage = null; }
-      catch (e) { console.warn('[bio→pres sync]', e); }
-    }
-    if (fit.shrunk) showNotif('Images recompressées pour tenir dans la limite Firestore.', 'info');
-    _csV3EditingBio = null;
-    showNotif('Biographie enregistrée.', 'success');
-    charSession.renderTab('profil', c, true);
-    return;
+    await saveCharacterProfileBio(charId, html);
   } catch (e) {
-    if (!_isPermissionDenied(e)) { console.error('[bio page save]', e); return showNotif('La biographie n\'a pas pu être enregistrée.', 'error'); }
-    console.warn('[bio page save] écriture characterPages refusée (règle Firestore non déployée ?) → repli sur le doc perso', e);
+    console.error('[profil bio save]', e);
+    const message = String(e?.message || '');
+    return showNotif(/exceeds the maximum allowed size|1,048,576/i.test(message)
+      ? tooBig : 'La biographie n’a pas pu être enregistrée.', 'error');
+  } finally {
+    button.disabled = false;
   }
-
-  // ── Chemin 2 (repli) : bio SUR le doc perso, garde-fou sur le DOCUMENT ENTIER ──
-  // Actif tant que la règle characterPages n'est pas déployée : rien ne casse.
-  const fitDoc = await _fitFreePage(bioPage0, BIO_DOC_SAFE_BYTES, (bp) => _projectedCharDocBytes(c, { bio: freePageToLegacyHtml(bp), bioPage: bp }));
-  if (!fitDoc.fitted) return showNotif(_tooBigMsg(fitDoc.bytes), 'error');
-  bioPage = fitDoc.bioPage;
-  html = freePageToLegacyHtml(bioPage);
-  try {
-    await updateInCol('characters', charId, { bio: html, bioPage });
-  } catch (e) {
-    console.error('[bio page save]', e);
-    return showNotif(isFirestoreDocumentSizeError(e) ? 'Biographie trop lourde pour Firestore. Retire une image ou une diapo.' : 'La biographie n\'a pas pu être enregistrée.', 'error');
-  }
-  c.bio = html; c.bioPage = bioPage; setCachedBioPage(charId, bioPage);
-  const presCache = _profilCache?.[charId];
-  if (presCache?.id) {
-    try { await updateInCol('players', presCache.id, { content: html, bioPage }); presCache.content = html; presCache.bioPage = bioPage; }
-    catch (e) { console.warn('[bio→pres sync]', e); }
-  }
-  if (fitDoc.shrunk) showNotif('Images recompressées pour tenir dans la limite Firestore.', 'info');
-  _csV3EditingBio = null;
   showNotif('Biographie enregistrée.', 'success');
+  if (!editor.isConnected || getQuillHtml(PROFILE_BIO_EDITOR_ID) !== html) return;
+  markQuillSaved(PROFILE_BIO_EDITOR_ID);
+  _csV3EditingBio = null;
   charSession.renderTab('profil', c, true);
 }
 
-function isFirestoreDocumentSizeError(error) {
-  const message = String(error?.message || error || '').toLowerCase();
-  return message.includes('exceeds the maximum allowed size') || message.includes('1,048,576');
-}
-
 export function bindCharProfilV3(root) {
-  _fp?.bindFreePageEditor(root);   // l'éditeur n'est rendu qu'une fois le module chargé
+  bindQuillEditors(root).catch(e => {
+    console.error('[profil bio editor]', e);
+    showNotif('L’éditeur de biographie n’a pas pu être chargé.', 'error');
+  });
 }
 
 export async function _csV3SaveVisibility(charId, key, value) {

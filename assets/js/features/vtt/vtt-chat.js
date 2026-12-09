@@ -19,6 +19,7 @@ import { _applyEmotes } from './vtt-emotes.js'; // leaf émotes
 import { _live } from './vtt-effective.js';
 import { combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from './vtt-chat-visibility.js';
 import { combatHpDeltas, replayCombatHpEstimates } from './vtt-hp-estimates.js';
+import { removedCharacterRefs, redactRemovedCharacterFromLog } from '../../shared/character-removal.js';
 
 // État chat (déplacé de vtt.js)
 export let _chatMsgs = [];   // derniers messages rendus (lookup "répondre" + bouclier/undo côté vtt.js)
@@ -239,13 +240,18 @@ export function _vttDiscardOptimisticCombatLog(id) {
 /** Publie n'importe quel résultat d'action VTT sans faire attendre son rendu.
  * Le listener remplace ensuite l'entrée locale grâce au même id Firestore. */
 export async function _vttPublishOptimisticLog(payload, { errorMessage = 'L’action a été appliquée, mais son message n’a pas pu être enregistré.' } = {}) {
+  // Round de combat au moment du log (0 hors combat). Sert à borner la réaction
+  // Bouclier réactif au round courant : le joueur peut annuler n'importe quel coup
+  // du round en cours, pas seulement le dernier (cf. _rebuildChatLog / _vttShieldCancelAttack).
+  const _logRound = VS.session?.combat?.round ?? 0;
   const sessionPayload = VS.session?.live && VS.session?.statsSessionKey
     ? {
+        round: _logRound,
         ...payload,
         statsSessionKey: VS.session.statsSessionKey,
         statsSessionDate: VS.session.statsSessionDate || '',
       }
-    : payload;
+    : { round: _logRound, ...payload };
   const logRef = doc(_logCol());
   _vttShowOptimisticCombatLog(logRef.id, sessionPayload);
   try {
@@ -335,6 +341,8 @@ export function _renderChatLogImpl(msgs) {
   // Défense en profondeur : les jets cachés ne parviennent déjà plus aux joueurs
   // (collection vttLogGm non abonnée + règles), ce filtre reste un garde-fou UI.
   if (!STATE.isAdmin) msgs = msgs.filter(m => !m.gmOnly);
+  const removed = removedCharacterRefs(VS.session?.removedCharacters);
+  if (removed.characters.size) msgs = msgs.map(msg => redactRemovedCharacterFromLog(msg, removed));
   _chatMsgs = msgs;   // pour le lookup "Répondre"
   const allMsgs = msgs;
   const categoryOf = type => _CHAT_TYPES.combat.has(type) ? 'combat'
@@ -363,7 +371,7 @@ export function _renderChatLogImpl(msgs) {
   }
 
   // Bouclier réactif : repère le DERNIER coup reçu (damageant, non annulé) par
-  // chaque token → seul ce log porte le bouton « Annuler ».
+  // chaque token → repli hors combat / anciens logs sans round.
   const _lastHitLogId = {};
   const _lastHitMs = {};
   for (const m of allMsgs) {
@@ -371,6 +379,14 @@ export function _renderChatLogImpl(msgs) {
     const t = m.createdAt?.toMillis?.() ?? Infinity; // timestamp en attente = le plus récent
     if (t >= (_lastHitMs[m.defenderTokenId] ?? -1)) { _lastHitMs[m.defenderTokenId] = t; _lastHitLogId[m.defenderTokenId] = m.id; }
   }
+  // En combat, le joueur peut réagir à N'IMPORTE QUEL coup non annulé du ROUND
+  // COURANT (il choisit lequel annuler), pas seulement le dernier. Hors combat
+  // (round 0) ou sur un ancien log sans `round`, on retombe sur « dernier coup ».
+  const _combatRound = VS.session?.combat?.round ?? 0;
+  const _shieldEligibleLog = (m) =>
+    (_combatRound > 0 && Number.isFinite(m.round))
+      ? m.round === _combatRound
+      : _lastHitLogId[m.defenderTokenId] === m.id;
 
   // MJ : bouton « ↩ Annuler l'action » sur les logs portant un snapshot d'undo.
   const _undoBtn = (m) => {
@@ -699,9 +715,9 @@ export function _renderChatLogImpl(msgs) {
     if (m.shieldCancelled) {
       shieldHtml = `<div class="vtt-log-shield-done">🛡 Coup annulé (bouclier réactif) · +${m.dmgTotal} PV rendus</div>`;
     } else if (!isHeal && (m.dmgTotal || 0) > 0 && m.defenderTokenId
-               && _lastHitLogId[m.defenderTokenId] === m.id) {
-      // Seulement sur le DERNIER coup reçu par cette cible, pour son contrôleur,
-      // et s'il possède un sort Bouclier réactif utilisable (palier + PM).
+               && _shieldEligibleLog(m)) {
+      // Coup du round courant (ou dernier coup hors combat) reçu par cette cible,
+      // pour son contrôleur, s'il a un sort Bouclier réactif utilisable (palier + ressource).
       const dtok = VS.tokens[m.defenderTokenId]?.data;
       if (dtok && (STATE.isAdmin || _canControlToken(dtok))
           && _findUsableReactiveShield(dtok, m.attackerRank || 'classique')) {

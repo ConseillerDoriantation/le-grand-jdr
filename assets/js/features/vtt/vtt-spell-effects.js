@@ -19,7 +19,7 @@ import { _live, _scaledEnchantConditionFields } from './vtt-effective.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _vttPickAggroHolder, etatResistanceEntry } from './vtt-conditions.js';
 import { bumpHeal } from '../../shared/stats.js';
-import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _conditionStatRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
+import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _savingThrowRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
 
 /** Applique les buffs d'enchantement (mode Dégâts arme OU mode État sur allié). */
 export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
@@ -159,12 +159,6 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
   }));
 }
 
-// Combinaison de modes de lancer (avantage/désavantage) — opposés = annulés.
-function _seCombineMode(a, b) {
-  const na = a && a !== 'normal' ? a : ''; const nb = b && b !== 'normal' ? b : '';
-  if (!na) return nb || 'normal'; if (!nb) return na; if (na === nb) return na; return 'normal';
-}
-
 /** Applique une affliction : JS Sa de la cible, buff selon slot si échec. */
 // Libellé d'une faiblesse d'élément (« Faiblesse Lumière »).
 const _weakLbl = (elementId) => `Faiblesse ${(VS.damageTypes || []).find(t => t.id === elementId)?.label || 'élément'}`;
@@ -215,7 +209,6 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
   const targetWrites = Promise.all(targetIds.map(async tid => {
     const td = VS.tokens[tid]?.data; if (!td) return;
     const saveMod = _tokenStatMod(td, aff.saveStat);
-    const conditionMode = _conditionStatRollMode(td, aff.saveStat, 'save');
     // Maîtrise d'état de la CIBLE (fiche → onglet Capacités) : immunité = résiste
     // d'office, résistance = avantage, vulnérabilité = désavantage au JS.
     const _etatLib = (mode === 'etat' && aff.etatId) ? CONDITION_BY_ID[aff.etatId] : null;
@@ -224,7 +217,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
     // vul = désavantage au JS.
     const _etatRes = mode === 'etat' ? etatResistanceEntry(td, aff.etatId, _etatLib) : null;
     const _immune = _etatRes?.k === 'imm';
-    const effMode = _seCombineMode(conditionMode, _etatRes?.k === 'res' ? 'advantage' : _etatRes?.k === 'vul' ? 'disadvantage' : '');
+    const effMode = _savingThrowRollMode(td, aff.saveStat, _etatRes);
     const firstRoll = Math.floor(Math.random() * 20) + 1;
     const secondRoll = effMode === 'advantage' || effMode === 'disadvantage'
       ? Math.floor(Math.random() * 20) + 1 : null;
