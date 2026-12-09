@@ -1,6 +1,7 @@
 import { getCurrentAdventureId, getDocData, saveDoc } from '../data/firestore.js';
 import { normalizeWeaponTechnique } from './weapon-techniques.js';
 import { normalizeWeaponDefaults } from './weapon-family.js';
+import { foldText } from './html.js';
 export { normalizeWeaponTechnique } from './weapon-techniques.js';
 
 // ══════════════════════════════════════════════
@@ -66,7 +67,7 @@ function _defaultWeaponFormatsForAdventure() {
 function _initialTechniquesForFormat(format, fallback = {}) {
   if (Array.isArray(format.techniques)) return format.techniques;
   if (Array.isArray(fallback.techniques)) return fallback.techniques;
-  const label = String(format.label || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const label = foldText(format.label || '');
   const physicalRanged = format.isMagic !== true
     && /distance|ranged|tir/.test(label)
     && /phys|arme/.test(label);

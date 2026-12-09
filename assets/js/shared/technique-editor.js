@@ -28,7 +28,7 @@ export function makeTechniqueEditor(cfg = {}) {
     const { step = 1, min = 0, max = 99, pre = '', suf = '', zero = false, disp } = o;
     const show = disp ? disp(val) : `${pre}${val}${suf}`;
     const a = `data-wf-step="${field}" data-step="${step}" data-min="${min}" data-max="${max}" data-zero="${zero ? 1 : 0}"`;
-    return `<div class="wf-stp"><button type="button" ${a} data-dir="-1">−</button><span>${esc(show)}</span><button type="button" ${a} data-dir="1">+</button></div>`;
+    return `<div class="wf-stp"><button aria-label="Diminuer" type="button" ${a} data-dir="-1">−</button><span>${esc(show)}</span><button aria-label="Augmenter" type="button" ${a} data-dir="1">+</button></div>`;
   }
   const segF = (field, val, opts) => `<div class="wf-seg">${opts.map(([v, l]) => `<button type="button" class="${val === v ? 'on' : ''}" data-wf-fxset="${field}:${v}">${esc(l)}</button>`).join('')}</div>`;
   const selF = (field, val, opts, empty) => `<select class="wf-sel sans" data-wf-fx="${field}">${empty != null ? `<option value="">${esc(empty)}</option>` : ''}${opts.map(([v, l]) => `<option value="${esc(v)}"${val === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;

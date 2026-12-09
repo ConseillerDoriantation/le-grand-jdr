@@ -83,7 +83,7 @@ export function renderCharEquip(c, canEdit) {
     html += `<div class="cs-weap-card${item.isDefault ? ' cs-weap-card--default' : ''}">
       <div class="cs-weap-card-hdr">
         <span class="cs-weap-slot-lbl">${slotDef.icon} ${slotDef.label}</span>
-        ${canEdit ? `<button class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>` : ''}
+        ${canEdit ? `<button aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>` : ''}
       </div>`;
 
     if (item.nom) {
@@ -204,7 +204,7 @@ export function renderCharEquip(c, canEdit) {
     return `<div class="cs-armor-card${item.nom?' cs-armor-card--on':''}">
       <div class="cs-armor-card-hdr">
         <span class="cs-armor-card-slot">${slotDef.icon} ${slotDef.label}</span>
-        ${canEdit?`<button class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>`:''}
+        ${canEdit?`<button aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>`:''}
       </div>
       <span class="cs-armor-card-nom">${item.nom||'—'}</span>
       ${armorTypeMeta.label||statBonuses.length||caBonus?`<div class="cs-armor-card-badges">
@@ -320,12 +320,8 @@ export async function toggleCharElement(charId, elemId) {
   if (charSession.getCurrentChar()?.id === c.id) charSession.set(c, charSession.getCanEditChar(), charSession.getCurrentCharTab());
   await updateInCol('characters', charId, { elements: elems });
   // ── Mise à jour immédiate de l'UI (sans attendre un re-render complet) ──
-  // 1. Toggle visuel direct des chips V3 (.elem-chip[data-elem-id="..."])
-  document.querySelectorAll(`.elem-chip[data-elem-id="${elemId}"]`).forEach(chip => {
-    chip.classList.toggle('on', idx < 0);   // si on vient d'ajouter (idx était -1) → on
-  });
-  // 2. Re-render full du tab Combat V3 si on est dessus (pour rafraîchir les
-  //    autres affichages dépendants : style de combat, sorts, etc.)
+  // Re-render du tab Combat V3 si on est dessus (chips d'élément, style de
+  // combat, sorts et autres affichages dépendants).
   if (charSession.getCurrentCharTab() === 'combat') {
     charSession.renderTab('combat', c, charSession.getCanEditChar());
   } else {
@@ -335,7 +331,7 @@ export async function toggleCharElement(charId, elemId) {
       const magicTypes = getMagicTypes(allTypes);
       const el = document.getElementById(`cs-elements-${charId}`);
       if (el) el.innerHTML = _renderElementAccessHtml(c, magicTypes, true);
-    } catch {}
+    } catch (err) { console.warn('[combat] affichage des accès élémentaires', err); }
   }
   showNotif('Éléments mis à jour.', 'success');
 }

@@ -1221,7 +1221,7 @@ function _ouvrirHandout() {
         </div>
         <div style="display:flex;gap:8px;align-items:flex-start;flex-shrink:0">
           <button class="hist-handout-action" data-action="_histHandoutCopy">📋 Copier le texte</button>
-          <button class="hist-handout-action hist-handout-close" data-action="_histHandoutDismiss">✕</button>
+          <button aria-label="Fermer" class="hist-handout-action hist-handout-close" data-action="_histHandoutDismiss">✕</button>
         </div>
       </div>
       <div class="hist-handout-body">${content}</div>

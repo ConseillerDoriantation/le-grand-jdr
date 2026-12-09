@@ -14,7 +14,7 @@
 import { addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, foldText } from '../../shared/html.js';
 import { VS } from './vtt-state.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _logGmCol } from './vtt-refs.js';
@@ -249,7 +249,7 @@ function _renderDicePanel() {
   const query = _diceQuery.trim();
 
   // Compétences filtrées par la barre de commande (sauf si une formule est détectée).
-  const _fold = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const _fold = foldText;
   const nq = _fold(query);
   const visSkills = (hasSkills && !detected)
     ? skills.filter(s => !nq || _fold(s.name).includes(nq))
@@ -322,7 +322,7 @@ function _renderDicePanel() {
           <i class="vtt-hi-ico">${h.simulated ? '🧪' : h.kind === 'skill' ? '🎯' : '🎲'}</i>
           <span class="vtt-hi-f">${h.actorName ? `<small>${_esc(h.actorName)}</small> · ` : ''}${h.kind === 'skill' ? _esc(h.label || 'Compétence') : 'Jet libre'}<b>${_esc(h.formulaStr || '')}</b></span>
           <span class="vtt-hi-t${h.crit ? ' crit' : h.fail ? ' fail' : ''}">${h.total}</span>
-          <span class="vtt-hi-re" data-vtt-fn="_vttDiceRerollHistory" data-vtt-args="${i}" title="${h.actorId && h.actorId === who?.id ? 'Relancer avec le même lanceur' : 'Recharger sans lancer'}">🔁</span>
+          <span class="vtt-hi-re" data-vtt-fn="_vttDiceRerollHistory" role="button" data-vtt-args="${i}" title="${h.actorId && h.actorId === who?.id ? 'Relancer avec le même lanceur' : 'Recharger sans lancer'}">🔁</span>
         </button>`).join('')}</div>
     </section>` : '';
 
@@ -357,9 +357,9 @@ function _renderDicePanel() {
             `<button type="button" data-m="${m}" class="${VS.rollMode === m ? 'on' : ''}" data-vtt-fn="_vttDiceMode" data-vtt-args="${m}" title="${t}" aria-pressed="${VS.rollMode === m}">${s}</button>`).join('')}
         </div>
         <div class="vtt-dice-bonus${bonus ? ' set' : ''}" title="Bonus contextuel">
-          <button type="button" data-vtt-fn="_vttDiceBonusStep" data-vtt-args="-1">−</button>
+          <button aria-label="Diminuer le bonus" type="button" data-vtt-fn="_vttDiceBonusStep" data-vtt-args="-1">−</button>
           <input id="vtt-bonus-val" type="number" value="${bonus}" min="-20" max="20" data-vtt-fn="_vttDiceBonusSet" data-vtt-on="input" data-vtt-args="$value">
-          <button type="button" data-vtt-fn="_vttDiceBonusStep" data-vtt-args="1">＋</button>
+          <button aria-label="Augmenter le bonus" type="button" data-vtt-fn="_vttDiceBonusStep" data-vtt-args="1">＋</button>
         </div>
         ${isMj ? (VS.rollSimulated
           ? `<span class="vtt-dice-public-lock" title="Un dé simulé est toujours visible par tous">👁 Public</span>`

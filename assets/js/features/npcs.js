@@ -360,7 +360,7 @@ let _aftFormState = { editingId: '', emoji: EMOJI_PRESET[0], couleur: TYPE_COLOR
 let _npcView = 'mj';
 let _npcPreviewUid = '';
 let _npcCreatePending = false;
-let _npcCollapsedGroups = new Set(lsJson.get('npc:collapsed-groups', []));
+const _npcCollapsedGroups = new Set(lsJson.get('npc:collapsed-groups', []));
 let _npcCrossFilter = 'notables';
 let _npcCrossSearch = '';
 let _npcCrossSort = 'name';
@@ -926,7 +926,7 @@ function _renderNpcRedesignHeader(n, playerView) {
           ? `${n.role ? `<span class="npc-rd-field">${_npcUiIcon('role')}${_esc(n.role)}</span>` : ''}${n.lieu ? `<span class="npc-rd-field">${_npcUiIcon('pin')}${_esc(n.lieu)}</span>` : ''}${orgs.map(o => `<span>${_orgIcon(o)} ${_esc(o)}</span>`).join('')}`
           : `<label class="npc-rd-field">${_npcUiIcon('role')}<input class="npc-inline" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="role" value="${_esc(n.role || '')}" placeholder="Rôle"></label>
              <label class="npc-rd-field">${_npcUiIcon('pin')}<input class="npc-inline" list="npc-rd-places" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="lieu" value="${_esc(n.lieu || '')}" placeholder="Lieu"></label>
-             ${orgs.map(o => `<span class="npc-rd-orgchip">${_orgIcon(o)} ${_esc(o)} <button type="button" data-action="npcRemoveOrg" data-id="${_esc(n.id)}" data-org="${_esc(o)}">×</button></span>`).join('')}
+             ${orgs.map(o => `<span class="npc-rd-orgchip">${_orgIcon(o)} ${_esc(o)} <button aria-label="Retirer de l’organisation" type="button" data-action="npcRemoveOrg" data-id="${_esc(n.id)}" data-org="${_esc(o)}">×</button></span>`).join('')}
              <label class="npc-rd-field npc-rd-addorg">${_npcUiIcon('plus')}<input class="npc-inline" list="npc-rd-orgs" data-change="npcAddOrg" data-id="${_esc(n.id)}" placeholder="Organisation"></label>`}
       </div>
       <div class="npc-rd-statusline">
@@ -1149,7 +1149,7 @@ function _renderNpcCombatRedesign(n) {
   const initiative = _npcEffectiveMod(n, 'dexterite');
   const statSpent = Object.values(n.statsLevelUps || {}).reduce((sum, value) => sum + (parseInt(value, 10) || 0), 0);
   const statBudget = Math.max(0, (parseInt(n.niveau, 10) || 1) - 1);
-  const resource = (kind, label, current, max, field) => `<div class="npc-rd-current"><div><span>${label}</span><b>${current} / ${max}</b></div><div class="npc-rd-meter"><i style="width:${max ? Math.round(current / max * 100) : 0}%"></i></div><div><button type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="-1">−</button><button type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="1">＋</button><button type="button" data-action="npcResetCurrent" data-id="${_esc(n.id)}" data-field="${field}">↺</button></div></div>`;
+  const resource = (kind, label, current, max, field) => `<div class="npc-rd-current"><div><span>${label}</span><b>${current} / ${max}</b></div><div class="npc-rd-meter"><i style="width:${max ? Math.round(current / max * 100) : 0}%"></i></div><div><button aria-label="Diminuer" type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="-1">−</button><button aria-label="Augmenter" type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="1">＋</button><button aria-label="Remettre au maximum" type="button" data-action="npcResetCurrent" data-id="${_esc(n.id)}" data-field="${field}">↺</button></div></div>`;
   const hp = Math.max(0, Math.min(totals.pv, Number.isFinite(Number(n.hp)) ? Number(n.hp) : totals.pv));
   const pm = Math.max(0, Math.min(totals.pm, Number.isFinite(Number(n.pmCurrent)) ? Number(n.pmCurrent) : totals.pm));
   return `<section class="npc-rd-combat-strip">${[
@@ -1847,7 +1847,7 @@ function _npcRerenderEquipPicker({ focusSearch = false, caret = null } = {}) {
     const next = document.querySelector('.npc-equip-search');
     if (!next) return;
     next.focus();
-    if (caret != null) try { next.setSelectionRange(caret, caret); } catch {}
+    if (caret != null) try { next.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
   });
 }
 
@@ -1957,7 +1957,7 @@ function _renderManualEquipHtml(n, def, item) {
       </div>
     </section>` : '';
   return `
-    <form class="npc-equip-manual" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" onsubmit="return false">
+    <form class="npc-equip-manual" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}">
       <div class="npc-manual-intro">
         <span class="npc-manual-intro-icon">${def.icon}</span>
         <div><b>${_esc(def.slot)}</b><span>Équipement propre à ${_esc(n.nom || 'ce PNJ')} · aucun article boutique ne sera créé.</span></div>
@@ -2142,7 +2142,7 @@ function _npcBonusChips(item = {}, def = {}) {
   if (caTotal) chips.push({ lbl: `CA ${caTotal > 0 ? '+' : ''}${caTotal}`, cls: 'derived-tone derived-ca' });
   NPC_STATS.forEach(s => {
     let v = 0;
-    try { v = getItemStatBonus(item, s.key); } catch {}
+    try { v = getItemStatBonus(item, s.key); } catch (err) { console.debug('[npcs] bonus de stat d’objet', err); }
     if (v) chips.push({ lbl: `${s.short} ${v > 0 ? '+' : ''}${v}`, cls: `${v > 0 ? 'pos' : 'neg'} ${_npcStatTone(s.key)}` });
   });
   [['pvMaxBonus', 'PV'], ['pmMaxBonus', 'PM'], ['vitesseBonus', 'Vit.'], ['initiativeBonus', 'Init.']].forEach(([key, label]) => {
@@ -2679,7 +2679,7 @@ function _getAffiniteTypesManagerHtml() {
 }
 
 function _destroyAffiniteTypesSortable() {
-  try { _affiniteTypesSortable?.destroy?.(); } catch {}
+  try { _affiniteTypesSortable?.destroy?.(); } catch { /* déjà détruit */ }
   _affiniteTypesSortable = null;
 }
 

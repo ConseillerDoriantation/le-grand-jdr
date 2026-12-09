@@ -242,7 +242,7 @@ export function _vttLibMoveMenu(imgId, evt) {
   popup.id = 'vtt-lib-move-popup';
   popup.className = 'vtt-lib-move-popup';
   popup.innerHTML = VS.mapLib.folders.map(f =>
-    `<div class="vtt-lib-move-opt" data-vtt-fn="_vttLibMoveToAndClose" data-vtt-args="${imgId}|${f.id}">📁 ${_esc(f.name)}</div>`
+    `<div class="vtt-lib-move-opt" data-vtt-fn="_vttLibMoveToAndClose" role="button" data-vtt-args="${imgId}|${f.id}">📁 ${_esc(f.name)}</div>`
   ).join('') || '<div style="padding:.4rem;font-size:.75rem;color:var(--text-dim)">Aucun dossier</div>';
   const rect = evt.currentTarget.getBoundingClientRect();
   popup.style.top  = (rect.bottom + 4) + 'px';

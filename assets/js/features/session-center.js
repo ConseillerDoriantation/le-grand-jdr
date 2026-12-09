@@ -4,7 +4,7 @@ import { registerActions } from '../core/actions.js';
 import {
   saveDoc,
 } from '../data/firestore.js';
-import { _esc } from '../shared/html.js';
+import { _esc, foldText } from '../shared/html.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { dedupeQuestParticipants } from '../shared/participants.js';
 import { isFeatureEnabled } from '../shared/features.js';
@@ -13,6 +13,7 @@ import { confirmModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { agendaSessionTime, confirmedAgendaSessions, removeAgendaSession } from '../shared/agenda-sessions.js';
 import PAGES, { requestStatsScope } from './pages.js';
+import { localDayKey } from '../shared/format.js';
 
 const SLOT_META = {
   m: { label: 'Matin', hours: '9h-13h' },
@@ -27,7 +28,7 @@ const AVAIL_META = {
   '': { label: 'Non renseigné', cls: 'missing' },
 };
 
-let STORE = {
+const STORE = {
   rootId: 'dashboard-session-center',
   adventureId: '',
   loaded: false,
@@ -42,9 +43,7 @@ let STORE = {
 };
 
 function _todayKey() {
-  const d = new Date();
-  const pad = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return localDayKey();
 }
 
 function _dateLabel(dateKey, { short = false } = {}) {
@@ -269,11 +268,7 @@ function _issuesFor(session, participants, availCounts) {
 }
 
 function _normKey(value = '') {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
+  return foldText(value || '').trim();
 }
 
 function _isTerminalOutcome(value = '') {

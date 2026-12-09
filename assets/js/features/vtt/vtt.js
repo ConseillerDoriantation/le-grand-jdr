@@ -7,6 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { isTypingTarget } from '../../shared/typing-target.js';
+import { setActionPending, clearActionPending } from '../../shared/action-pending.js';
 import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { registerActions } from '../../core/actions.js';
@@ -437,30 +438,6 @@ function _vttHasCopyableTextSelection() {
   return !!selection && !selection.isCollapsed && selection.toString().length > 0;
 }
 
-function _vttSetActionPending(el) {
-  if (!el || el.dataset.actionPending === 'true') return false;
-  el.dataset.actionPending = 'true';
-  el.dataset.pendingWasDisabled = el.disabled ? 'true' : 'false';
-  el.setAttribute('aria-busy', 'true');
-  if ('disabled' in el) el.disabled = true;
-  el.classList.add('is-action-pending');
-  el._pendingTimer = setTimeout(() => {
-    if (el.dataset.actionPending === 'true') el.classList.add('is-action-pending-visible');
-  }, 180);
-  return true;
-}
-
-function _vttClearActionPending(el) {
-  clearTimeout(el?._pendingTimer);
-  if (!el || el.dataset.actionPending !== 'true') return;
-  delete el._pendingTimer;
-  if ('disabled' in el && el.dataset.pendingWasDisabled !== 'true') el.disabled = false;
-  delete el.dataset.pendingWasDisabled;
-  delete el.dataset.actionPending;
-  el.removeAttribute('aria-busy');
-  el.classList.remove('is-action-pending', 'is-action-pending-visible');
-}
-
 function _vttReportActionFailure(action, error) {
   console.error(`[vtt] action ${action}`, error);
   showNotif('Action impossible — réessaie dans un instant.', 'error');
@@ -496,11 +473,11 @@ function _vttBindDispatch() {
       const output = fn(...args);
       if (output && typeof output.then === 'function') {
         const showPending = expectedOn === 'click' || expectedOn === 'keydown-enter';
-        if (showPending) _vttSetActionPending(el);
+        if (showPending) setActionPending(el);
         Promise.resolve(output)
           .catch(error => _vttReportActionFailure(el.dataset.vttFn, error))
           .finally(() => {
-            if (showPending) _vttClearActionPending(el);
+            if (showPending) clearActionPending(el);
           });
       }
     } catch (error) {
@@ -518,7 +495,7 @@ _vttBindDispatch();
 
 // ── État module ─────────────────────────────────────────────────────
 let _resizeObs = null;   // VS.stage, VS.layers, VS.unsubs → VS (cœur Konva/teardown partagé)
-let _bestiaryLoads = new Map(); // beastId → Promise lecture doc ciblée
+const _bestiaryLoads = new Map(); // beastId → Promise lecture doc ciblée
 let _bestiaryCatalogLoaded = false;
 let _bestiaryCatalogPromise = null;
 let _bstTrackerLoaded = false;  // tracker joueur lu au moins une fois (cf. _saveBstTracker)
@@ -572,13 +549,13 @@ const _renderedReactions = new Set();
 // [CELL_M → vtt-constants.js ; état/fonctions règle → vtt-ruler.js]
 let _annotations      = {};   // id → { data, shape }
 let _selectedAnnotId  = null; // id de l'annotation sélectionnée (sélection simple)
-let _selectedAnnotIds = new Set(); // multi-sélection annotations
+const _selectedAnnotIds = new Set(); // multi-sélection annotations
 let _vttClipboard = { tokens: [], annots: [] }; // presse-papier Ctrl+C/V (mémoire de session)
 let _annotTransformer = null; // Konva Transformer pour resize/rotation
 let _annotMovePassthrough = false; // les cases de mouvement priment temporairement sur les dessins
 let _annotGroupDragOrigins = null; // { [id]: {x,y} } pour déplacement groupé annotations
 let _regiePlacement = null; // placement ponctuel depuis la Distribution (groupe / figurants)
-let _skipAnnotRebuild = new Set(); // ids dont le onSnapshot doit sauter le rebuild (transform local)
+const _skipAnnotRebuild = new Set(); // ids dont le onSnapshot doit sauter le rebuild (transform local)
 
 // Marquee (lasso rectangle)
 let _marqueeActive  = false;
@@ -603,7 +580,7 @@ let _drawShape    = 'pencil'; // 'pencil'|'line'|'rect'|'circle'|'poly'|'eraser'
 let _drawFill     = false;
 const _VTT_TOOL_PANEL_STORAGE = 'vtt-tool-panels-v1';
 let _vttToolPanel = null;
-let _vttToolPanelCollapsed = lsJson.get(_VTT_TOOL_PANEL_STORAGE, {});
+const _vttToolPanelCollapsed = lsJson.get(_VTT_TOOL_PANEL_STORAGE, {});
 let _vttStructureHelp = false;
 let _vttFogActiveTool = 'wall';
 
@@ -2878,13 +2855,13 @@ function _hideActBar() { _hideActionHud(); }
 // Replié = barre fine (en-tête token seul) → la carte est rendue ; déplié =
 // cartes d'action visibles. Distinct du ✕ (qui ferme tout le tiroir).
 let _hudCollapsed = false;
-try { _hudCollapsed = localStorage.getItem('vtt-hud-collapsed') === '1'; } catch {}
+try { _hudCollapsed = localStorage.getItem('vtt-hud-collapsed') === '1'; } catch { /* stockage indisponible */ }
 function _applyHudCollapsed() {
   document.getElementById('vtt-action-hud')?.classList.toggle('is-collapsed', _hudCollapsed);
 }
 function _vttToggleHudCollapse() {
   _hudCollapsed = !_hudCollapsed;
-  try { localStorage.setItem('vtt-hud-collapsed', _hudCollapsed ? '1' : '0'); } catch {}
+  try { localStorage.setItem('vtt-hud-collapsed', _hudCollapsed ? '1' : '0'); } catch { /* stockage indisponible */ }
   _applyHudCollapsed();
 }
 // Conteneur du HUD : overlay absolu en bas du container Konva (créé à la volée).
@@ -3422,7 +3399,7 @@ function _rangeLegend() {
   legend.querySelector('button').addEventListener('click', event => {
     event.stopPropagation();
     const active = _rangePathMode() !== 'path';
-    try { localStorage.setItem(RANGE_PATH_MODE_KEY, active ? '1' : '0'); } catch {}
+    try { localStorage.setItem(RANGE_PATH_MODE_KEY, active ? '1' : '0'); } catch { /* stockage indisponible */ }
     _refreshRanges(state.token.id, VS.tokens[state.token.id]?.data);
   });
   wrap.appendChild(legend); state.legend = legend;
@@ -3636,7 +3613,7 @@ function _emoteRetire(rec) {
   clearTimeout(rec.timer);
   const g = rec.group, K = window.Konva;
   if (_emoteStacks[rec.tokenId] === rec) _emoteStacks[rec.tokenId] = null;
-  if (!g || g.getStage() === null) { try { g?.destroy(); } catch {} VS.layers.ping?.batchDraw(); return; }
+  if (!g || g.getStage() === null) { try { g?.destroy(); } catch { /* déjà détruit */ } VS.layers.ping?.batchDraw(); return; }
   g.to({ y: g.y() - CELL * 0.5, opacity: 0, scaleX: g.scaleX() * 0.85, scaleY: g.scaleY() * 0.85,
     duration: 0.4, easing: K.Easings.EaseIn,
     onFinish: () => { g.destroy(); VS.layers.ping?.batchDraw(); } });
@@ -10244,7 +10221,7 @@ function _emitOneZoneFx(v) {
         },
       }, { merge: true }).catch(() => {});
     }
-  } catch {}
+  } catch (err) { console.warn('[vtt] effet visuel de sort', err); }
 }
 
 /** Overlay Konva des cases d'une zone, qui apparaît puis s'estompe (~1,7 s). */
@@ -10264,8 +10241,8 @@ function _playZoneCellImpact(zonePx, color) {
 }
 
 // Sceaux déjà rejoués (par uid → dernier n) pour ne pas rejouer un même cast.
-let _seenSigilFire = {};
-let _seenTechniqueFire = {};
+const _seenSigilFire = {};
+const _seenTechniqueFire = {};
 
 /** Joue le sceau runique sur un token (coords logiques → suit pan/zoom). */
 function _playSigilForToken(tokenId, sigil) {
@@ -10470,7 +10447,7 @@ async function _vttRollAttack() {
   // Sort à ZONE : l'empreinte a été différée à _zoneValidate → on la dessine ET
   // on la diffuse à tous MAINTENANT, à l'ENVOI de la résolution (pas à l'ouverture
   // de la modale). opt est propre à ce cast → aucune empreinte parasite ailleurs.
-  if (opt?._zoneFx) { try { opt._zoneFx(); } catch {} opt._zoneFx = null; }
+  if (opt?._zoneFx) { try { opt._zoneFx(); } catch { /* effet déjà retiré */ } opt._zoneFx = null; }
 
   // `let` : une technique « avec l'avantage seulement » est retirée au moment du
   // jet si le mode final n'est pas l'avantage (voir plus bas).
@@ -10521,7 +10498,7 @@ async function _vttRollAttack() {
           },
         }, { merge: true }).catch(() => {});
       }
-    } catch {}
+    } catch (err) { console.warn('[vtt] effet visuel de sort', err); }
   }
   // Snapshot pré-action pour l'annulation MJ (attaché aux logs de l'action).
   const _undoSnap = _captureUndoSnapshot(srcId, [...targetIds, ...potentialSplashTargetIds]);
@@ -11786,7 +11763,7 @@ async function _vttRollAttack() {
             techniqueFire: { n, pageId: VS.activePage?.id || null, areas: techniqueAreas },
           }, { merge: true }).catch(() => {});
         }
-      } catch {}
+      } catch (err) { console.warn('[vtt] effet visuel de technique', err); }
     }
 
     // ── Bonus dégâts depuis buff d'enchantement arme actif sur le lanceur ──
@@ -11963,7 +11940,7 @@ async function _vttRollAttack() {
       // au lieu de deux (quota : chaque écriture est relue par chaque client).
       let deferredTokenHpWrite = null;
       // Valeur AVANT interaction du profil de la créature (pour log "10 → 5").
-      let dmgPre = dmgTotal;
+      const dmgPre = dmgTotal;
       let dmgReduction = 0;
       let dmgReductionLabel = null;
       let damageBreakdown = [];
@@ -13025,7 +13002,7 @@ export function _renderAllTokens() {
   VS.layers.token?.batchDraw();
   // La fiche reflète le token sélectionné (MJ) ou, à défaut, le personnage du
   // joueur — tenue à jour à chaque re-rendu large des tokens.
-  try { _renderInspectorSoon(); } catch {}
+  try { _renderInspectorSoon(); } catch (err) { console.warn('[vtt] rendu de l’inspecteur', err); }
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -13642,7 +13619,7 @@ function _syncPlayerNpcWatch() {
   let removed = false;
   for (const [id, unsub] of _playerNpcSubs) {
     if (needed.has(id)) continue;
-    try { unsub(); } catch {}
+    try { unsub(); } catch { /* déjà désabonné */ }
     _playerNpcSubs.delete(id);
     if (_playerNpcDocs.delete(id)) removed = true;
   }
@@ -13657,7 +13634,7 @@ function _syncPlayerNpcWatch() {
   if (removed) _playerNpcApply([..._playerNpcDocs.values()]);
 }
 function _stopPlayerNpcWatch() {
-  for (const unsub of _playerNpcSubs.values()) { try { unsub(); } catch {} }
+  for (const unsub of _playerNpcSubs.values()) { try { unsub(); } catch { /* déjà désabonné */ } }
   _playerNpcSubs.clear();
   _playerNpcDocs.clear();
   _playerNpcApply = null;
@@ -13705,7 +13682,7 @@ function _watchVttStream(start, { pausable = true } = {}) {
 }
 function _pauseVttStreams() {
   for (const stream of _pausableStreams) {
-    try { stream.unsub?.(); } catch {}
+    try { stream.unsub?.(); } catch { /* déjà désabonné */ }
     stream.unsub = null;
   }
 }
@@ -13717,16 +13694,16 @@ function _clearVttStreams() {
   _pausableStreams = [];
 }
 
-let _sceneTokenUnsubs = [];   // tokens de la scène active (réabonné à chaque changement de scène)
-let _baseTokenUnsubs = [];    // réserve (+ joueurs/PNJ de toutes les scènes côté MJ) : indépendants de la scène
+const _sceneTokenUnsubs = [];   // tokens de la scène active (réabonné à chaque changement de scène)
+const _baseTokenUnsubs = [];    // réserve (+ joueurs/PNJ de toutes les scènes côté MJ) : indépendants de la scène
 let _sceneAnnotUnsub = null;
 let _rebindSceneSubscriptions = null;
 let _sceneHiddenTimer = null;
 
 function _clearSceneSubscriptions() {
-  _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch {} });
-  _baseTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch {} });
-  if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch {} _sceneAnnotUnsub = null; }
+  _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
+  _baseTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
+  if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
 }
 
 // Appelé par le panneau de scènes après avoir changé VS.activePage. Les joueurs
@@ -14104,8 +14081,8 @@ function _initListeners() {
   const inBaseScope = d => STATE.isAdmin ? isCastToken(d) : (!d?.pageId && isMine(d));
   _rebindSceneSubscriptions = () => {
     const pageId = VS.activePage?.id;
-    _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch {} });
-    if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch {} _sceneAnnotUnsub = null; }
+    _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
+    if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
 
     // Retire du cache local les tokens qui ne relèvent plus d'aucun flux (scène quittée).
     for (const [id, entry] of Object.entries(VS.tokens)) {
@@ -15054,8 +15031,8 @@ function _vttPgFogMode(pfx) {
 }
 function _vttPgDimensions(pfx, changedAxis = '') {
   const cEl = document.getElementById(pfx+'cols'), rEl = document.getElementById(pfx+'rows');
-  let c = Math.max(8, Math.min(200, parseInt(cEl?.value) || 8));
-  let r = Math.max(8, Math.min(200, parseInt(rEl?.value) || 8));
+  const c = Math.max(8, Math.min(200, parseInt(cEl?.value) || 8));
+  const r = Math.max(8, Math.min(200, parseInt(rEl?.value) || 8));
   const map = document.getElementById(pfx+'preview-map');
   const meta = document.getElementById(pfx+'preview-meta');
   if (changedAxis && changedAxis !== 'fit') _vttPgSetFit(pfx, false);
@@ -15119,7 +15096,7 @@ function _sceneGridGuess(image, probedRatio = 0) {
 }
 function _scenePrettyName(value = '') {
   let decoded = String(value || '');
-  try { decoded = decodeURIComponent(decoded); } catch {}
+  try { decoded = decodeURIComponent(decoded); } catch { /* déjà décodé */ }
   return decoded
     .replace(/\.[a-z0-9]{2,5}(?:\?.*)?$/i, '')
     .replace(/\b\d{1,3}\s*[x×]\s*\d{1,3}\b/ig, '')
@@ -16876,7 +16853,7 @@ function _vttRenderDelegateModalBody(tokenId, search = '') {
       ? `<img src="${_esc(m.photo)}" alt="">`
       : `<span class="vtt-deleg-portrait-initial">${_esc(initials)}</span>`;
     return `<div class="vtt-deleg-row ${active?'is-on':''}" data-uid="${m.uid}"
-        data-action="_vttToggleTokenDelegate" data-token-id="${tokenId}" data-uid2="${m.uid}">
+        data-action="_vttToggleTokenDelegate" role="button" data-token-id="${tokenId}" data-uid2="${m.uid}">
       <div class="vtt-deleg-portrait" data-aura="${_esc(m.aura)}">${portraitHtml}</div>
       <div class="vtt-deleg-body">
         <div class="vtt-deleg-pseudo">
@@ -16947,7 +16924,7 @@ function _vttFilterDelegates(tokenId, value) {
     const el = document.getElementById('vtt-deleg-search');
     if (el) {
       el.focus();
-      try { el.setSelectionRange(el.value.length, el.value.length); } catch {}
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* input sans sélection (type number…) */ }
     }
   });
 }
@@ -17997,7 +17974,7 @@ function _vttDistributionPin() {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !_slideOpen || _slidePinned) return;
   if (_aimOpt) return;
-  try { if (_vttIsTypingTarget(e.target)) return; } catch {}
+  try { if (_vttIsTypingTarget(e.target)) return; } catch { /* cible sans élément */ }
   _vttSlideClose();
 });
 
@@ -18242,7 +18219,7 @@ function _vttToolbarMarkup() {
           <button class="vtt-structure-kind" data-fog-tool="door" data-vtt-fn="_vttFogTool" data-vtt-args="door"><i class="door"></i><span><b>Porte</b><small>Fermée puis ouvrable</small></span></button>
           <button class="vtt-structure-kind" data-fog-tool="window" data-vtt-fn="_vttFogTool" data-vtt-args="window"><i class="window"></i><span><b>Vitre</b><small>Vision libre, passage bloqué</small></span></button>
         </div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Lumière</span><div class="vtt-fog-toggle-row"><span><b>Éclairage dynamique</b><small data-fog-status>Coupé — carte entièrement visible</small></span><button id="vtt-fog-toggle" class="vtt-switch" data-vtt-fn="_vttToggleFog" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-fog-toggle-row vtt-fog-toggle-row--sub"><span><b>Vision illimitée</b><small data-vision-status>3 cases autour du groupe</small></span><button id="vtt-vision-unlimited-toggle" class="vtt-switch" data-vtt-fn="_vttToggleVisionUnlimited" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-tool-chip-row">${fogChip('light','Source')}</div></div>
+        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Lumière</span><div class="vtt-fog-toggle-row"><span><b>Éclairage dynamique</b><small data-fog-status>Coupé — carte entièrement visible</small></span><button aria-label="Éclairage dynamique" id="vtt-fog-toggle" class="vtt-switch" data-vtt-fn="_vttToggleFog" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-fog-toggle-row vtt-fog-toggle-row--sub"><span><b>Vision illimitée</b><small data-vision-status>3 cases autour du groupe</small></span><button aria-label="Vision illimitée" id="vtt-vision-unlimited-toggle" class="vtt-switch" data-vtt-fn="_vttToggleVisionUnlimited" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-tool-chip-row">${fogChip('light','Source')}</div></div>
         <div class="vtt-tool-section"><span class="vtt-tool-section-label">Verrous côté joueurs</span><div class="vtt-tool-segment vtt-lock-visibility"><button data-lock-visibility="always" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="always">Toujours visibles</button><button data-lock-visibility="discover" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="discover">À découvrir</button></div></div>
         <div class="vtt-tool-section"><span class="vtt-tool-section-label">Brouillard</span><div class="vtt-tool-chip-row">${fogChip('hide','Cacher')}${fogChip('reveal','Révéler')}<button id="vtt-fog-clear-btn" class="vtt-tool-chip danger" data-vtt-fn="_vttFogClearOps">Vider</button></div></div>
         <div class="vtt-tool-actions vtt-structure-actions">${fogChip('eraser','Gomme')}<span></span><button id="vtt-fog-undo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogUndo" title="Annuler">${_vttToolIcon('undo')}</button><button id="vtt-fog-redo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogRedo" title="Rétablir">${_vttToolIcon('redo')}</button><button id="vtt-structure-help-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttStructureHelpToggle" title="Aide">${_vttToolIcon('help')}</button></div>
@@ -18423,7 +18400,7 @@ export const VTT_ACTIONS = {
   _vttStructureHelpToggle,
   _vttDismissRotate: () => {
     _vttRotateDismissed = true;
-    try { sessionStorage.setItem('vtt-rotate-dismissed', '1'); } catch {}
+    try { sessionStorage.setItem('vtt-rotate-dismissed', '1'); } catch { /* stockage indisponible */ }
     document.querySelectorAll('.vtt-rotate-prompt').forEach(el => el.classList.add('dismissed'));
   },
   _vttActBarCat,
@@ -18441,14 +18418,14 @@ export const VTT_ACTIONS = {
     const on = vttLowFx();
     try {
       window.Konva.pixelRatio = on ? 1 : vttCanvasPixelRatio(window.devicePixelRatio, navigator.deviceMemory, navigator.hardwareConcurrency);
-      VS.stage?.getLayers?.().forEach(l => { try { l.getCanvas().setPixelRatio(window.Konva.pixelRatio); l.getHitCanvas?.()?.setPixelRatio(window.Konva.pixelRatio); } catch {} });
-    } catch {}
+      VS.stage?.getLayers?.().forEach(l => { try { l.getCanvas().setPixelRatio(window.Konva.pixelRatio); l.getHitCanvas?.()?.setPixelRatio(window.Konva.pixelRatio); } catch { /* couche sans canvas */ } });
+    } catch (err) { console.warn('[vtt] changement de qualité graphique', err); }
     // Reconstruit tokens ET annotations : à l'activation, leurs ombres (shadowBlur,
     // très coûteuses sous Firefox) sont coupées au build ; à la désactivation, elles
     // reviennent. Puis balayage global du stage pour couper les ombres restantes.
-    try { _renderAllTokens(); } catch {}
-    try { _renderAnnotLayer(); } catch {}
-    if (on) { try { _stripShadows(VS.stage); } catch {} }
+    try { _renderAllTokens(); } catch (err) { console.warn('[vtt] rendu des tokens', err); }
+    try { _renderAnnotLayer(); } catch (err) { console.warn('[vtt] rendu des annotations', err); }
+    if (on) { try { _stripShadows(VS.stage); } catch (err) { console.warn('[vtt] retrait des ombres', err); } }
     VS.stage?.batchDraw?.();
     document.getElementById('vtt-root')?.toggleAttribute('data-vtt-lowfx', on);  // coupe les backdrop-filter (CSS)
     const b = document.querySelector('.vtt-tool-float-tools [data-vtt-fn="_vttToggleLowFx"]');

@@ -12,16 +12,17 @@
 // activity-tracker.js. Le MJ lit la collection à la demande (1 lecture / joueur).
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { localDayKey } from './format.js';
+
 export const ACTIVITY_COL = 'activity';
 export const ACTIVITY_IDLE_MS = 10 * 60_000;     // sans saisie depuis 10 min → inactif
 export const ACTIVITY_SESSION_GAP_MS = 30 * 60_000; // reprise après 30 min → nouvelle connexion
 
-const _pad = (n) => String(n).padStart(2, '0');
 
 // Jour LOCAL (pas UTC) : une séance du soir reste sur la bonne date.
 export function activityDayKey(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
-  return `${d.getFullYear()}-${_pad(d.getMonth() + 1)}-${_pad(d.getDate())}`;
+  return localDayKey(d);
 }
 
 // Clé de page sûre pour un champ Firestore (pas de point, pas de slash).

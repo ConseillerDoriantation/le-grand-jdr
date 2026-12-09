@@ -11,7 +11,7 @@ import { openModal, pushModal, popModal, closeModal, closeModalDirect, confirmMo
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { _esc, _nl2br } from '../shared/html.js';
+import { _esc, _nl2br, foldText } from '../shared/html.js';
 import PAGES, { requestStatsScope } from './pages.js';
 import { sortCharactersForDisplay, getMyCharacters } from '../shared/char-stats.js';
 import { setHistoireCtx } from '../shared/histoire-ctx.js';
@@ -80,7 +80,7 @@ function getStoryPrefs() {
 }
 function setStoryPrefs(patch) {
   try { localStorage.setItem(STORY_PREFS_KEY, JSON.stringify({ ...getStoryPrefs(), ...patch })); }
-  catch {}
+  catch { /* stockage indisponible */ }
 }
 
 const STORY_VIEWS = ['carte', 'saga', 'list'];
@@ -179,7 +179,7 @@ function itemProgress(item) {
 // Normalisation pour recherche : minuscules + sans accents
 // "Étoile" → "etoile", "Mystères" → "mysteres", "œuf" → "œuf" (non transformé mais OK)
 function _normalize(s) {
-  return (s || '').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return foldText(s || '');
 }
 
 function _storyOpenMissionStats(missionId) {
@@ -804,7 +804,7 @@ async function renderStory() {
         <label class="search">
           <input type="text" id="st-search" placeholder="Rechercher un titre, un axe, un lieu… (sans accents OK)"
             value="${_esc(prefs.search)}" data-input="_stOnSearch" aria-label="Rechercher une mission">
-          ${prefs.search ? `<span class="search-clear" data-action="_stSetFilter" data-key="search" data-val="" title="Effacer">✕</span>` : ''}
+          ${prefs.search ? `<span class="search-clear" data-action="_stSetFilter" role="button" data-key="search" data-val="" title="Effacer">✕</span>` : ''}
         </label>
         <select class="statut-select" data-change="_stSetStatut" aria-label="Filtrer par statut">
           <option value="">Tous les statuts</option>
@@ -898,7 +898,7 @@ function _stOnSearch(el) {
     const next = document.getElementById('st-search');
     if (next) {
       next.focus();
-      try { next.setSelectionRange(caret, caret); } catch {}
+      try { next.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
     }
   });
 }
@@ -1641,7 +1641,7 @@ function openAxeOrder() {
   `);
   const list = document.getElementById('axe-order-list');
   if (list) {
-    try { _axeOrderSortable?.destroy(); } catch {}
+    try { _axeOrderSortable?.destroy(); } catch { /* déjà détruit */ }
     _axeOrderSortable = makeSortable(list, {
       prefix: 'cs', draggable: '.axe-order-row', handle: '.axe-order-grip', delay: 60,
     });

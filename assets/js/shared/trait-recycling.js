@@ -2,11 +2,8 @@
 // Les traits restent des chaînes pour préserver tous les consommateurs actuels ;
 // `nonRecyclableTraits` ne contient que les noms explicitement verrouillés.
 
-const normalize = value => String(value || '')
-  .trim()
-  .normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '')
-  .toLocaleLowerCase('fr');
+import { foldText } from './html.js';
+const normalize = value => foldText(value || '').trim();
 
 export function nonRecyclableTraitNames(item = {}) {
   const traits = Array.isArray(item.traits) ? item.traits.map(String).filter(Boolean) : [];

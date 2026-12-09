@@ -24,7 +24,7 @@ import { watchRecent, watchDoc } from '../shared/realtime.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { openModal, closeModal, confirmModal, modalSection } from '../shared/modal.js';
-import { _esc, _norm, appSplashHtml, skeletonHtml } from '../shared/html.js';
+import { _esc, _norm, appSplashHtml, skeletonHtml, slugify } from '../shared/html.js';
 import { calcOr, getDefaultCharForUser } from '../shared/char-stats.js';
 import { canControlCharacter, getVisibleCharacters } from '../shared/character-state.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
@@ -60,6 +60,7 @@ import {
   initBastionMarket, isEscrowListing, isMarketListing, marketOpenCount, marketSideLabel, marketWallBlockHtml,
   renderMarketTab, resetBastionMarket, startMarketFeed, withdrawMarketListing,
 } from './bastion-market-ui.js';
+import { jsonClone as _clone } from '../shared/clone.js';
 
 
 const STORE = {
@@ -251,10 +252,6 @@ function _defaultBastion() {
     roomCatalogVersion: ROOM_CATALOG_VERSION,
     createdAt: Date.now(),
   };
-}
-
-function _clone(value) {
-  return JSON.parse(JSON.stringify(value));
 }
 
 function _isLegacyBastionAdventure() {
@@ -450,7 +447,7 @@ function _repairBastionText(value = '') {
       const bytes = Uint8Array.from([...text], ch => ch.codePointAt(0));
       const fixed = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (_mojibakeScore(fixed) < _mojibakeScore(text)) return fixed;
-    } catch (_) {}
+    } catch { /* pas du mojibake : texte gardé tel quel */ }
   }
 
   const replacements = [
@@ -1956,7 +1953,7 @@ async function _bastionOpenHire(roomSlug) {
     const portrait = n.imageUrl
       ? `<img src="${_esc(n.imageUrl)}" alt="${_esc(n.nom || '')}" class="bs-hire-card-img">`
       : `<span class="bs-hire-card-init">${(n.nom||'?')[0].toUpperCase()}</span>`;
-    return `<div class="bs-hire-card" data-npc-id="${n.id}" data-action="_bastionSelectHireCard" data-id="${n.id}">
+    return `<div class="bs-hire-card" data-npc-id="${n.id}" data-action="_bastionSelectHireCard" role="button" data-id="${n.id}">
       <div class="bs-hire-card-av">${portrait}</div>
       <div class="bs-hire-card-body">
         <div class="bs-hire-card-name">${_esc(n.nom || '?')}</div>
@@ -2176,16 +2173,14 @@ function _bastionExportJSON() {
     bastion: STORE.bastion,
   };
   const date = new Date().toISOString().slice(0, 10);
-  const slug = (STORE.bastion.nom || 'bastion')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'bastion';
+  const slug = slugify(STORE.bastion.nom || 'bastion') || 'bastion';
   const filename = `${slug}-${date}.json`;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = filename;
   document.body.appendChild(a); a.click();
-  setTimeout(() => { try { document.body.removeChild(a); } catch {} URL.revokeObjectURL(url); }, 100);
+  setTimeout(() => { try { document.body.removeChild(a); } catch { /* lien déjà retiré */ } URL.revokeObjectURL(url); }, 100);
   showNotif(`💾 ${filename} téléchargé`, 'success');
 }
 
@@ -2201,7 +2196,7 @@ function _eligibleChars() {
 function _bastionOpenTransfer(direction) {
   // direction = 'deposit' | 'withdraw'
   const isDeposit = direction === 'deposit';
-  let chars = _eligibleChars();
+  const chars = _eligibleChars();
   if (!chars.length) { showNotif('Aucun personnage disponible.', 'error'); return; }
 
   // Sélection par défaut : perso du user, sinon premier
@@ -2977,7 +2972,7 @@ function _renderCoffre(b) {
     const maxQ = item.quantite || 1;
     const takeRow = open ? `<div class="bs-v-take">
       <span class="bs-v-take-lbl">Prendre</span>
-      <span class="bs-v-step"><button data-action="_bastionCoffreQty" data-delta="-1" data-max="${maxQ}">−</button><span>${STORE.takeQty}</span><button data-action="_bastionCoffreQty" data-delta="1" data-max="${maxQ}">+</button></span>
+      <span class="bs-v-step"><button aria-label="Diminuer" data-action="_bastionCoffreQty" data-delta="-1" data-max="${maxQ}">−</button><span>${STORE.takeQty}</span><button aria-label="Augmenter" data-action="_bastionCoffreQty" data-delta="1" data-max="${maxQ}">+</button></span>
       <span class="bs-v-take-info">sur ${maxQ} · va à <b>${_esc(scope?.nom || '?')}</b></span>
       <select class="input-field bs-v-take-char" id="bas-wd-char" aria-label="Personnage destinataire">${chars.map(c => `<option value="${c.id}"${scope && c.id === scope.id ? ' selected' : ''}>${_esc(c.nom || '?')}</option>`).join('')}</select>
       <input type="hidden" id="bas-wd-qte" value="${STORE.takeQty}">

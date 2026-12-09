@@ -4,6 +4,7 @@ import {
   conditionSpellRunes,
   mergeConditionLibrary,
 } from './conditions.js';
+import { foldText } from './html.js';
 
 export const CONDITION_ADMIN_STATS = [
   ['force', 'For'], ['dexterite', 'Dex'], ['constitution', 'Con'],
@@ -112,7 +113,7 @@ export function conditionAdminOtherEffects(condition = {}) {
   return Object.keys(condition.effects || {}).filter(key => !EFFECT_BY_KEY[key] && !ADVANCED_EFFECT_KEYS.has(key));
 }
 
-const _fold = value => String(value || '').toLocaleLowerCase('fr').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const _fold = value => foldText(value || '');
 export const conditionAdminDiceValid = value => /^(\d+d\d+|\d+)([+-]\d+)?$/i.test(String(value || '').replace(/\s/g, ''));
 
 export function conditionAdminIssue(condition = {}, draft = []) {

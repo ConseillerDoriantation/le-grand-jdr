@@ -17,6 +17,7 @@ import {
   getInventoryItemResaleValue,
   getInventoryItemImage,
   getInventoryReadableDocument,
+  inventoryHistoryActor,
 } from '../../shared/inventory-utils.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 import {
@@ -51,6 +52,7 @@ import {
 } from '../../shared/item-facts.js';
 
 import { canControlCharacter, getCharacterById } from '../../shared/character-state.js';
+import { goldLabel as _ivGold } from '../../shared/format.js';
 let _charInvSearch = '';
 let _invSelected = '';
 let _invSheetOpen = false; // panneau de la fiche ouvert (écran étroit)
@@ -122,13 +124,6 @@ export function getInventoryCatalogItem(itemId) {
 
 function _renderInventoryChar(c, tab = 'inventaire') {
   charSession.renderSheet?.(c, tab || charSession.getCurrentCharTab() || 'inventaire');
-}
-
-function _inventoryHistoryActor() {
-  return {
-    actorUid: STATE.user?.uid || '',
-    actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-  };
 }
 
 function _patchInventoryHistoryLocal(c, history) {
@@ -326,7 +321,6 @@ function _ivOrder(recentMap) {
 
 const _ivQty = item => parseInt(item?.quantite || item?.qte || 1) || 1;
 const _ivSigned = itemSigned;
-const _ivGold = n => `${Number(n || 0).toLocaleString('fr-FR')} or`;
 const _ivB64 = indices => btoa(JSON.stringify(indices));
 const _ivCatalog = item => getInventoryCatalogItem(item?.itemId);
 // Revente d'un exemplaire : prix de reprise + part de ses améliorations au tarif actuel.
@@ -890,10 +884,10 @@ export async function openSellInvModal(charId, indicesB64, prixVente, nom) {
       <div class="invm-qty">
         <label>Quantité</label>
         <div class="invm-stepper">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="-1" data-max="${maxQte}" data-context="sell">−</button>
+          <button aria-label="Diminuer" type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="-1" data-max="${maxQte}" data-context="sell">−</button>
           <input type="number" id="sell-qty" min="1" max="${maxQte}" value="1"
             data-input="_sellRefreshTotal" data-prix="${prixVente}" data-max="${maxQte}">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="1" data-max="${maxQte}" data-context="sell">+</button>
+          <button aria-label="Augmenter" type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="1" data-max="${maxQte}" data-context="sell">+</button>
         </div>
         <div class="invm-total">
           <span class="invm-total-lbl">Total</span>
@@ -967,7 +961,7 @@ export async function sellInvItemBulk(charId, indicesB64, prixVente) {
 
     const equipSync = syncEquipmentAfterInventoryMutation(c, indicesToSell);
     const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('sell', item, qty, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Inventaire',
       note: `${totalPrix + refundTotal} or`,
     }));
@@ -1043,9 +1037,9 @@ export function openDeleteInvModal(charId, indicesB64, nom) {
       <div class="invm-qty">
         <label>Quantité</label>
         <div class="invm-stepper">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="-1" data-max="${maxQte}">−</button>
+          <button aria-label="Diminuer" type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="-1" data-max="${maxQte}">−</button>
           <input type="number" id="del-qty" min="1" max="${maxQte}" value="1">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="1" data-max="${maxQte}">+</button>
+          <button aria-label="Augmenter" type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="1" data-max="${maxQte}">+</button>
         </div>
       </div>
 
@@ -1079,7 +1073,7 @@ export async function deleteInvItemBulk(charId, indicesB64) {
   sorted.forEach(idx => inv.splice(idx, 1));
   const equipSync = syncEquipmentAfterInventoryMutation(c, removedIndices);
   const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('delete', removedItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Inventaire',
   }));
   const payload = { inventaire: inv, ...historyPatch };
@@ -1257,9 +1251,9 @@ export async function openSendInvModal(charId, indicesB64OrIndex, nomOrUnused) {
       <div class="invm-qty">
         <label>Quantité à envoyer</label>
         <div class="invm-stepper">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="-1" data-max="${maxQte}">−</button>
+          <button aria-label="Diminuer" type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="-1" data-max="${maxQte}">−</button>
           <input type="number" id="send-qty" min="1" max="${maxQte}" value="1">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="1" data-max="${maxQte}">+</button>
+          <button aria-label="Augmenter" type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="1" data-max="${maxQte}">+</button>
         </div>
       </div>` : ''}
 
@@ -1310,12 +1304,12 @@ export async function sendInvItem(fromCharId, indicesB64) {
 
   const equipSync = syncEquipmentAfterInventoryMutation(fromChar, toSend);
   const fromHistoryPatch = inventoryHistoryPayload(fromChar, makeInventoryHistoryEntry('send', firstItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Inventaire',
     targetName: toChar.nom || '',
   }));
   const toHistoryPatch = inventoryHistoryPayload(toChar, makeInventoryHistoryEntry('receive', firstItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: fromChar.nom || 'Inventaire',
     targetName: fromChar.nom || '',
   }));
@@ -1472,7 +1466,7 @@ export async function sendGoldTo(fromCharId, toCharId, amount, motif = '', refs 
     await useGold(fromCharId, +montant, '↻ Rollback transfert échoué', { charObj: fromChar, refreshUI: false });
     return { ok: false, error: credit.error || 'Transfert échoué — débit annulé.' };
   }
-  try { charSession.refresh(fromChar); } catch {}
+  try { charSession.refresh(fromChar); } catch (err) { console.warn('[inventory] rafraîchissement de la fiche', err); }
   return { ok: true, fromChar, toChar, newBalance: debit.newBalance };
 }
 
@@ -1590,11 +1584,11 @@ export async function addInvItem() {
         <div id="loot-sel-nom" style="font-weight:700;font-size:.86rem;color:var(--text);
           min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
         <div style="display:flex;align-items:center;gap:.3rem;flex-shrink:0">
-          <button data-action="_lootQte" data-delta="-1"
+          <button aria-label="Diminuer" data-action="_lootQte" data-delta="-1"
             style="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:1.1rem;color:var(--text);line-height:1">−</button>
           <input type="number" id="loot-qte" value="1" min="1"
             style="width:48px;text-align:center;font-size:.9rem;font-weight:700;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:4px 0">
-          <button data-action="_lootQte" data-delta="1"
+          <button aria-label="Augmenter" data-action="_lootQte" data-delta="1"
             style="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:1.1rem;color:var(--text);line-height:1">+</button>
         </div>
       </div>
@@ -1677,7 +1671,7 @@ export async function saveInvItemFromShop() {
     inv.push({ ...baseEntry, quantite: 1 });
   }
   const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('add', baseEntry, qte, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Butin',
   }));
   c.inventaire = inv;
@@ -1731,7 +1725,7 @@ export async function saveInvItem(idx) {
   }
   const historyPatch = idx < 0
     ? inventoryHistoryPayload(c, makeInventoryHistoryEntry('add', baseItem, qte, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Creation manuelle',
     }))
     : {};
@@ -1810,7 +1804,7 @@ function _rerenderInventoryView({ focusSearch = false, viewState = null } = {}) 
     const input = document.querySelector('.iv-search input[type="search"]');
     if (!input) return;
     input.focus({ preventScroll: true });
-    try { input.setSelectionRange(caret, caret); } catch {}
+    try { input.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
   });
 }
 
@@ -1849,7 +1843,7 @@ async function _invConsumeOne(charId, indicesB64) {
     equipSync = syncEquipmentAfterInventoryMutation(c, [index]);
   }
   const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('consume', item, 1, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Ceinture',
   }));
   const payload = { inventaire: inv, ...historyPatch };

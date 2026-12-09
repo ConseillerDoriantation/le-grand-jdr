@@ -276,9 +276,9 @@ async function _doLogout() {
     document.dispatchEvent(new CustomEvent('app:session-releasing', {
       detail: { reason: 'logout' },
     }));
-    try { unwatchAll(); } catch {}
-    try { releaseSessionData(); } catch {}
-    try { await stopPresence(); } catch {}
+    try { unwatchAll(); } catch (err) { console.warn('[auth] nettoyage à la déconnexion', err); }
+    try { releaseSessionData(); } catch (err) { console.warn('[auth] nettoyage à la déconnexion', err); }
+    try { await stopPresence(); } catch (err) { console.warn('[auth] nettoyage à la déconnexion', err); }
     await signOut(auth);
     return true;
   } catch (error) {
@@ -414,7 +414,7 @@ export function syncEmailVerifyBanner(user) {
     }
   });
   banner.querySelector('[data-verify-dismiss]').addEventListener('click', () => {
-    try { sessionStorage.setItem(VERIFY_DISMISS_KEY, user.uid); } catch {}
+    try { sessionStorage.setItem(VERIFY_DISMISS_KEY, user.uid); } catch { /* stockage indisponible */ }
     syncEmailVerifyBanner(null);
   });
   document.body.appendChild(banner);

@@ -31,11 +31,11 @@ export function recordRecentNavigation(entry) {
 
   try {
     localStorage.setItem(_storageKey(), JSON.stringify(next));
-  } catch {}
+  } catch { /* stockage indisponible */ }
 }
 
 export function clearRecentNavigation() {
   try {
     localStorage.removeItem(_storageKey());
-  } catch {}
+  } catch { /* stockage indisponible */ }
 }

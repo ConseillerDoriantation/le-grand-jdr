@@ -29,7 +29,7 @@
   cursor: pointer;
   font-size: .82rem;
   line-height: 1;
-  transition: background .12s, color .12s, border-color .12s;
+  transition: background var(--dur-quick), color var(--dur-quick), border-color var(--dur-quick);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -545,7 +545,7 @@ body.rte-table-resize-row * { cursor: row-resize !important; }
   color: var(--text);
   cursor: pointer;
   font-size: .92rem;
-  transition: background .12s, border-color .12s;
+  transition: background var(--dur-quick), border-color var(--dur-quick);
 }
 .rte-font-item:hover,
 .rte-size-item:hover,

@@ -66,13 +66,13 @@
   background: var(--gold-glow); border: 1px solid oklch(72% 0.14 52 / 0.4);
   border-radius: 5px; color: var(--gold);
   font-size: .95rem; font-weight: 700; cursor: pointer;
-  padding: 0; transition: background .12s, transform .12s;
+  padding: 0; transition: background var(--dur-quick), transform var(--dur-quick);
 }
 .vtt-loot-shop-add:hover { background: oklch(72% 0.14 52 / 0.3); }
 .vtt-loot-shop-add--ok {
   background: oklch(70% 0.16 145 / 0.25) !important;
   border-color: oklch(70% 0.16 145 / 0.5) !important;
-  color: var(--emerald) !important;
+  color: var(--emerald-tx) !important;
   transform: scale(1.1);
 }
 .vtt-loot-empty-list {

@@ -21,6 +21,7 @@ import {
   _calcAfflictionDot, _autoSourceAfflictionDot, _calcEnchantDegats,
   _hasLaceration, _calcLaceration, _calcChance, _calcDrainPct, _calcConcentrationDD, _calcAfflictionDD, scaleSpellDiceFormula,
 } from '../../shared/spell-math.js';
+import { foldText } from '../../shared/html.js';
 export {
   _calcAfflictionDot, _autoSourceAfflictionDot, _calcEnchantDegats,
   _hasLaceration, _calcLaceration, _calcDrainPct, _calcAfflictionDD,
@@ -101,7 +102,7 @@ function _conditionMeta(id, fallback = {}) {
   };
 }
 
-function _afflictionStateId(s = {}) {
+export function _afflictionStateId(s = {}) {
   return spellConditionId(s.afflictionEtatId
     || s.afflictionStateId
     || s.afflictionConditionId
@@ -697,9 +698,7 @@ export function noyauTypesFor(s) {
   // stocké sous forme de libellé libre ("Feu", "Feu 🔥", etc.).
   const legacyLabel = String(s?.noyau || '').trim();
   if (!legacyLabel) return [];
-  const norm = value => String(value || '')
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().trim();
+  const norm = value => foldText(value || '').trim();
   const legacyNorm = norm(legacyLabel);
   const matched = types.find(t => {
     const label = norm(t.label || t.nom);

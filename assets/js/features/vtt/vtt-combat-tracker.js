@@ -56,7 +56,7 @@ function _trackerRow(t, index=0, total=1, turnPosition=index+1) {
     ? `<button type="button" class="vct-pill vct-pill--toggle ${active ? "vct-pill--on" : ""}" data-vtt-fn="_vttToggleTurnFlag" data-vtt-args="${t.id}|${field}" title="${title} — cliquer pour modifier">${icon} ${active ? "✓" : "·"}</button>`
     : `<span class="vct-pill ${active ? "vct-pill--on" : ""}" title="${title}">${icon} ${active ? "✓" : "·"}</span>`;
   return `
-    <div class="vct-row ${cls} ${isActive?'vct-row--active':''}" data-tok="${t.id}" data-vtt-fn="_vttTrackerFocus" data-vtt-args="${t.id}" title="Cliquer pour centrer sur ce token">
+    <div class="vct-row ${cls} ${isActive?'vct-row--active':''}" data-tok="${t.id}" data-vtt-fn="_vttTrackerFocus" role="button" data-vtt-args="${t.id}" title="Cliquer pour centrer sur ce token">
       ${_trackerPortrait(ld, t)}
       <div class="vct-info">
         <div class="vct-name"><span class="vct-order-rank" title="Position dans l’ordre de passage">${turnPosition}</span><span class="vct-name-text">${name}</span>${isActive?'<span class="vct-active-label">Tour actif</span>':''}</div>
@@ -241,7 +241,7 @@ function _vttTrackerFocus(tokId) {
   const t = VS.tokens[tokId]?.data;
   if (!t) return;
   if (STATE.isAdmin || t.type !== 'enemy') {
-    try { _select(tokId); } catch {}
+    try { _select(tokId); } catch (err) { console.warn('[vtt-combat-tracker] sélection du token', err); }
   }
 }
 

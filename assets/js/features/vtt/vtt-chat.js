@@ -20,6 +20,7 @@ import { _live } from './vtt-effective.js';
 import { combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from './vtt-chat-visibility.js';
 import { combatHpDeltas, replayCombatHpEstimates } from './vtt-hp-estimates.js';
 import { removedCharacterRefs, redactRemovedCharacterFromLog } from '../../shared/character-removal.js';
+import { formatClock } from '../../shared/format.js';
 
 // État chat (déplacé de vtt.js)
 export let _chatMsgs = [];   // derniers messages rendus (lookup "répondre" + bouclier/undo côté vtt.js)
@@ -108,7 +109,7 @@ export function _vttRefreshChatPortraits() {
 }
 export function _vttChatFilter(filter) {
   _chatFilter = ['all', 'combat', 'rolls', 'messages'].includes(filter) ? filter : 'all';
-  try { localStorage.setItem('vtt-chat-filter', _chatFilter); } catch {}
+  try { localStorage.setItem('vtt-chat-filter', _chatFilter); } catch { /* stockage indisponible */ }
   _chatStuck = true;
   _renderChatLog(_chatMsgs);
 }
@@ -1302,7 +1303,7 @@ export function _renderChatLogImpl(msgs) {
     const ts = _ts(m);
     const currentTime = m.createdAt?.toMillis?.() || null;
     const separator = currentTime && (!previousTime || currentTime - previousTime >= 300_000)
-      ? `<div class="vtt-chat-time-sep"><span>${new Date(currentTime).toLocaleTimeString('fr-FR', { hour:'2-digit', minute:'2-digit' })}</span></div>` : '';
+      ? `<div class="vtt-chat-time-sep"><span>${formatClock(currentTime)}</span></div>` : '';
     let html;
     if (m.type === 'attack')          html = renderAttack(m, i, ts);
     else if (m.type === 'attack-multi')    html = renderMultiAttack(m, i, ts);

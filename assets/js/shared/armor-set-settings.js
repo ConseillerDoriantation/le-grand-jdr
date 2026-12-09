@@ -2,7 +2,8 @@
 // Firestore: world/armor_sets
 
 import { isTypingTarget } from './typing-target.js';
-import { _esc } from './html.js';
+import { _esc, foldText } from './html.js';
+import { jsonClone as _clone } from './clone.js';
 
 const DOC_ID = 'armor_sets';
 
@@ -77,7 +78,6 @@ let showNotif = null;
 let setModalCloseGuard = null;
 let clearModalCloseGuard = null;
 
-const _clone = value => JSON.parse(JSON.stringify(value));
 const _num = value => {
   const n = parseInt(value, 10);
   return Number.isFinite(n) ? n : 0;
@@ -108,11 +108,7 @@ const _safeColor = (value, fallback = '#9ca3af') => {
   return /^#[0-9a-f]{6}$/i.test(raw) ? raw : fallback;
 };
 const _renameKey = value => normalizeArmorSetKey(value);
-const _textKey = value => String(value || '')
-  .trim()
-  .toLowerCase()
-  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  .replace(/\s+/g, ' ');
+const _textKey = value => foldText(value || '').trim().replace(/\s+/g, ' ');
 
 function _emptyRollImpact() {
   return { statModes: {}, skillModes: [] };
@@ -297,12 +293,7 @@ export function armorSetAggregateAtCount(set = {}, count = 0, maxPieces = Infini
 }
 
 export function normalizeArmorSetKey(value = '') {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/\s+/g, '_')
-    .replace(/[^a-z0-9_-]/g, '');
+  return foldText(value || '').trim().replace(/\s+/g, '_').replace(/[^a-z0-9_-]/g, '');
 }
 
 function _normalizeSet(raw = {}, index = 0) {
@@ -554,7 +545,7 @@ async function _loadDiceSkills() {
         .filter(skill => skill.name);
       return _diceSkills;
     }
-  } catch (_) {}
+  } catch (err) { console.warn('[armor-set-settings] chargement des compétences de dés', err); }
   try {
     const { DICE_SKILLS_DEFAULT } = await import('./dice-skills.js');
     _diceSkills = (DICE_SKILLS_DEFAULT || [])

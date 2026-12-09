@@ -2,7 +2,10 @@
 # Pre-commit — check unique du repo (aucun build, Node uniquement).
 #   1. node --check sur chaque .js stagé      → erreurs de syntaxe
 #   2. git diff --cached --check              → espaces parasites + marqueurs de conflit (<<<<<<< )
-#   3. node --test                            → suite de tests (tests/*.test.js)
+#   3. ESLint sur les .js stagés (0 erreur, 0 avertissement) → import manquant, catch muet…
+#   4. node tools/css-vars.mjs --strict       → variable CSS lue sans repli et jamais définie
+#   5. node tools/css-tokens.mjs --strict     → valeur CSS en dur identique à un token (taille, durée, z-index)
+#   6. node --test                            → suite de tests (tests/*.test.js)
 # Bypass ponctuel : git commit --no-verify
 set -e
 
@@ -29,7 +32,36 @@ if ! git diff --cached --check; then
   fail=1
 fi
 
-# --- 3. Suite de tests ---
+# --- 3. Lint des JS stagés (seulement les fichiers touchés : rapide) ---
+# Saute si les devDependencies ne sont pas installées (npm install).
+lint_files=$(printf '%s\n' "$js_files" | grep -E '^(assets/js/|sw\.js$)' | grep -v '^assets/js/vendor/' || true)
+if [ -n "$lint_files" ]; then
+  if [ -f node_modules/eslint/bin/eslint.js ]; then
+    # shellcheck disable=SC2086 # chemins du repo, sans espace
+    if ! node node_modules/eslint/bin/eslint.js --max-warnings 0 $lint_files; then
+      echo "  ❌ lint : corrige les erreurs/avertissements ci-dessus"
+      fail=1
+    fi
+  else
+    echo "  ⚠️  lint sauté : lance 'npm install' une fois pour l'activer"
+  fi
+fi
+
+# --- 4. Variables CSS jamais définies ---
+if ! node tools/css-vars.mjs --strict >/dev/null; then
+  node tools/css-vars.mjs
+  echo "  ❌ variable CSS lue sans repli et définie nulle part (ou ajoute un repli var(--x, …))"
+  fail=1
+fi
+
+# --- 5. Valeurs en dur qui ont un token ---
+if ! node tools/css-tokens.mjs --strict >/dev/null; then
+  node tools/css-tokens.mjs | sed -n '1,/^Valeurs en dur restantes/p' | sed '$d'
+  echo "  ❌ valeur CSS identique à un token : node tools/css-tokens.mjs --fix"
+  fail=1
+fi
+
+# --- 6. Suite de tests ---
 if ! node --test; then
   echo "  ❌ tests en échec"
   fail=1

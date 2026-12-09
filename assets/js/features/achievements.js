@@ -11,7 +11,7 @@ import { loadCollection, deleteFromCol, getDocData, saveDoc, updateInCol, batchU
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { openModal, closeModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
-import { _esc } from '../shared/html.js';
+import { _esc, foldText, slugify } from '../shared/html.js';
 import { STATE } from '../core/state.js';
 import { _ensureFeatureCss, navigate } from '../core/navigation.js';
 import { attachDropAndResize } from '../shared/image-crop.js';
@@ -29,6 +29,7 @@ import { registerActions } from '../core/actions.js';
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
+import { localDayKey } from '../shared/format.js';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 const DEFAULT_ACH_CATS = [
@@ -40,13 +41,7 @@ let ACH_CATS = DEFAULT_ACH_CATS.map(c => ({ ...c }));
 const ACH_CAT_PALETTE = ['#4f8cff', '#e8b84b', '#22c38e', '#b47fff', '#ff5a7e', '#55d6aa', '#f97316', '#f8fafc'];
 
 function _achCategoryId(value = '') {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '') || `categorie_${Date.now()}`;
+  return slugify(value || '', '_') || `categorie_${Date.now()}`;
 }
 
 function _normalizeAchCategory(raw = {}, index = 0) {
@@ -180,7 +175,7 @@ let _achRailThumbHeight = 0;
 let _achImageWarmCleanup = null;
 let _achChronicle = null;
 let _achChronicleModel = null;
-let _achChronicleChapterById = new Map();
+const _achChronicleChapterById = new Map();
 let _achChronicleCrumb = null;
 let _achChronicleDropTarget = null;
 
@@ -850,7 +845,7 @@ function _achLightboxRelatedHtml(item) {
 
 // Normalisation recherche : minuscules sans accents
 function _normalize(s) {
-  return (s || '').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return foldText(s || '');
 }
 
 // ── Sélecteur custom d'élément de Trame (vignette + titre + méta) ─────────────
@@ -2313,7 +2308,7 @@ function parseDate(str) {
   // "15 mars 2024" — mois en lettres (avec ou sans accent)
   m = s.match(/(\d{1,2})\s+([A-Za-zÀ-ÿ]+)\.?\s+(\d{2,4})/);
   if (m) {
-    const moisKey = m[2].toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const moisKey = foldText(m[2]);
     const moisIdx = _MOIS[moisKey] ?? _MOIS[m[2].toLowerCase()];
     if (moisIdx == null) return 0;
     let y = +m[3]; if (y < 100) y += 2000;
@@ -2325,8 +2320,7 @@ function parseDate(str) {
 
 // ── helpers date : ISO (stockage / input) vs FR (affichage) ──────────────────
 function _todayISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return localDayKey();
 }
 function _achImageFormatLabel(width, height) {
   const ratio = Number(width) / Math.max(1, Number(height));
@@ -2348,8 +2342,7 @@ function _achImageFormatLabel(width, height) {
 function _toISO(str) {
   const ts = parseDate(str);
   if (!ts) return '';
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return localDayKey(new Date(ts));
 }
 function _formatDateFr(str) {
   const ts = parseDate(str);
@@ -3707,7 +3700,7 @@ export async function openAchievementLightbox(id) {
       STORE.publicItems = await loadCollection('achievements');
       if (STATE.isAdmin) STORE.secretItems = await loadCollection('achievements_secret').catch(() => []);
       STORE.items = _composeItems();
-    } catch {}
+    } catch (err) { console.warn('[achievements] chargement des hauts-faits', err); }
   }
   _achOpenLightbox(id);
 }

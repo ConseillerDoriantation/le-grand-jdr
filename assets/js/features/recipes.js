@@ -526,7 +526,7 @@ function _rcCbOptions(kind) {
   const ingredientCombo = _rcIsIngredientCombo(kind);
   const editedIndex = _rcIngredientComboIndex(kind);
   const used = new Set(ingredientCombo ? (r.ingredients || []).map((g, index) => index === editedIndex ? '' : g.shopItemId).filter(Boolean) : []);
-  let L = STORE.shopItems.filter(s => !used.has(s.id) && (!q || _norm(`${s.nom} ${_rcShopCatLabel(s)}`).includes(q)));
+  const L = STORE.shopItems.filter(s => !used.has(s.id) && (!q || _norm(`${s.nom} ${_rcShopCatLabel(s)}`).includes(q)));
   const pri = s => { const comp = _rcIngredientish(s) ? 0 : 1; return ingredientCombo ? comp : 1 - comp; };
   L.sort((a, b) => pri(a) - pri(b) || String(a.nom || '').localeCompare(String(b.nom || ''), 'fr'));
   const opts = L.slice(0, 8).map(s => ({ id: s.id, label: s.nom, sub: `${_rcShopCatLabel(s)} · ${s.prix || 0} or` }));
@@ -574,7 +574,7 @@ function _rcDetailMJ(r) {
       ${lockShop ? `<div class="rc-obj"><span class="rc-obj-i">${_esc((o?.nom || '?')[0])}</span><span class="rc-obj-n"><b>${_esc(o?.nom || r.nom)}</b><small>Objet de la boutique</small></span></div>`
       : `<div class="rc-seg" role="radiogroup"><button role="radio" aria-checked="${mode === 'obj'}" class="${mode === 'obj' ? 'on' : ''}" data-a="mode" data-m="obj">Un objet</button><button role="radio" aria-checked="${mode === 'eff'}" class="${mode === 'eff' ? 'on' : ''}" data-a="mode" data-m="eff">Un effet en jeu</button></div>
       ${mode === 'obj' ? (o && RC.cb !== 'res' ? `<div class="rc-obj"><span class="rc-obj-i">${_esc((o.nom || '?')[0])}</span><span class="rc-obj-n"><b>${_esc(o.nom)}</b><small>${_esc(_rcShopCatLabel(o))} · ${o.prix || 0} or · ajouté à l’inventaire</small></span>
-          <span class="rc-step"><button data-a="pqty" data-d="-1" ${(r.quantiteProduite || 1) <= 1 ? 'disabled' : ''}>−</button><b>×${r.quantiteProduite || 1}</b><button data-a="pqty" data-d="1">+</button></span>
+          <span class="rc-step"><button data-a="pqty" data-d="-1" ${(r.quantiteProduite || 1) <= 1 ? 'disabled' : ''}>−</button><b>×${r.quantiteProduite || 1}</b><button aria-label="Augmenter" data-a="pqty" data-d="1">+</button></span>
           <button class="rc-btn ghost sm" data-a="chres">Changer</button></div>` : _rcCbHtml('res', 'Chercher l’objet produit…'))
         : `<textarea class="rc-ta" data-f="effet" rows="4" placeholder="Ce qui se passe en jeu quand la recette réussit.">${_esc(r.effet)}</textarea>`}`}
     </section>
@@ -645,7 +645,7 @@ function _rcRender(focus) {
   if (det) det.innerHTML = _rcDetailHtml();
   const rr = list?.querySelector('.rc-rows'); if (rr) rr.scrollTop = ls; if (det) det.scrollTop = ds;
   m.querySelectorAll('[data-view]').forEach(b => { b.classList.toggle('on', b.dataset.view === RC.view); b.hidden = !canToggle; });
-  if (focus) { const el = m.querySelector(focus); if (el) { el.focus(); if (el.setSelectionRange && el.value != null) try { el.setSelectionRange(el.value.length, el.value.length); } catch {} } }
+  if (focus) { const el = m.querySelector(focus); if (el) { el.focus(); if (el.setSelectionRange && el.value != null) try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* input sans sélection (type number…) */ } } }
 }
 function _rcRenderCb() {
   const k = RC.cb, box = document.querySelector(`[data-cb="${k}"]`); if (!box) return;

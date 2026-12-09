@@ -4,6 +4,7 @@ import { _esc } from './html.js';
 import { sanitizeRichTextHtml } from './rich-text.js';
 import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal } from './upload-cloudinary.js';
 import { showNotif } from './notifications.js';
+import { promptModal } from './modal.js';
 import { STATE } from '../core/state.js';
 import { ASSET_VERSION } from '../core/version.js';
 import { loadCollection } from '../data/firestore.js';
@@ -114,7 +115,7 @@ function swatches(values, attr) {
 }
 
 function popoversHtml(canImage) {
-  const tableGrid = Array.from({ length: 48 }, (_, i) => `<button type="button" data-rtq-table-size="${Math.floor(i / 8) + 1}x${i % 8 + 1}"></button>`).join('');
+  const tableGrid = Array.from({ length: 48 }, (_, i) => `<button aria-label="Tableau ${Math.floor(i / 8) + 1} × ${i % 8 + 1}" type="button" data-rtq-table-size="${Math.floor(i / 8) + 1}x${i % 8 + 1}"></button>`).join('');
   const menuItem = (attrs, mark, label, detail = '') => `<button type="button" class="rtq-menu-item" ${attrs}><span class="rtq-menu-mark">${mark}</span><span><b>${label}</b>${detail ? `<small>${detail}</small>` : ''}</span></button>`;
   return `<div class="rtq-pop" data-rtq-pop="style" hidden>
       <button class="rtq-menu-item" data-rtq-line="paragraph"><span>Paragraphe</span><kbd>Ctrl Alt 0</kbd></button>
@@ -298,7 +299,7 @@ function openFind(s) { closePops(s); const bar = s.wrap.querySelector('[data-rtq
 function doFind(s, direction = 0) { const bar = s.wrap.querySelector('[data-rtq-find]'), query = bar.querySelector('[data-rtq-find-input]').value; s.findMatches = []; if (query) { const raw = s.quill.getText(), text = s.findCase ? raw : raw.toLowerCase(), needle = s.findCase ? query : query.toLowerCase(); let at = 0; while ((at = text.indexOf(needle, at)) !== -1 && s.findMatches.length < 500) { s.findMatches.push(at); at += Math.max(1, needle.length); } } if (direction && s.findMatches.length) s.findIndex = (s.findIndex + direction + s.findMatches.length) % s.findMatches.length; else s.findIndex = Math.min(s.findIndex || 0, Math.max(0, s.findMatches.length - 1)); bar.querySelector('[data-rtq-find-count]').textContent = s.findMatches.length ? `${s.findIndex + 1} / ${s.findMatches.length}` : '0 / 0'; if (s.findMatches.length) s.quill.setSelection(s.findMatches[s.findIndex], query.length, 'silent'); }
 function replaceFound(s, all) { const bar = s.wrap.querySelector('[data-rtq-find]'), query = bar.querySelector('[data-rtq-find-input]').value, value = bar.querySelector('[data-rtq-replace-input]').value; if (!query || !s.findMatches?.length) return; const indexes = all ? [...s.findMatches].reverse() : [s.findMatches[s.findIndex]]; indexes.forEach(at => { s.quill.deleteText(at, query.length, 'user'); s.quill.insertText(at, value, 'user'); }); doFind(s); }
 
-async function uploadImage(s, file, range = rangeOf(s)) { if (!file?.type?.startsWith('image/') || !STATE.isAdmin) return; if (!hasCloudinaryConfig()) { showNotif('Configure Cloudinary (🔑) pour insérer des images', 'info'); try { openCloudinaryConfigModal(); } catch {} return; } try { showNotif('⏳ Upload de l’image…', 'info'); const { url } = await uploadCloudinary(file, { folder: 'rich-text', tags: ['rich-text'] }); s.quill.insertEmbed(range.index, 'image', url, 'user'); s.quill.setSelection(range.index + 1, 0, 'silent'); showNotif('Image insérée', 'success'); } catch (e) { showNotif(`Upload image échoué : ${e?.message || ''}`, 'error'); } }
+async function uploadImage(s, file, range = rangeOf(s)) { if (!file?.type?.startsWith('image/') || !STATE.isAdmin) return; if (!hasCloudinaryConfig()) { showNotif('Configure Cloudinary (🔑) pour insérer des images', 'info'); try { openCloudinaryConfigModal(); } catch (err) { console.warn('[rich-text-quill] ouverture de la config Cloudinary', err); } return; } try { showNotif('⏳ Upload de l’image…', 'info'); const { url } = await uploadCloudinary(file, { folder: 'rich-text', tags: ['rich-text'] }); s.quill.insertEmbed(range.index, 'image', url, 'user'); s.quill.setSelection(range.index + 1, 0, 'silent'); showNotif('Image insérée', 'success'); } catch (e) { showNotif(`Upload image échoué : ${e?.message || ''}`, 'error'); } }
 function toggleFocus(s) { s.wrap.classList.toggle('is-focus'); document.documentElement.classList.toggle('rtq-focus-open', s.wrap.classList.contains('is-focus')); s.quill.focus(); closePops(s); }
 function selectionUi(s, range) {
   if (range) {
@@ -585,7 +586,7 @@ function bindUi(s) {
     const op = t.closest('[data-rtq-table-op]'); if (op) { clearTableSelection(s); q.getModule('table')?.[op.dataset.rtqTableOp]?.(); markDirty(s); return; }
     const imageSize = t.closest('[data-rtq-image-size]'); if (imageSize && s.activeImage) { s.activeImage.classList.remove('rt-img-s', 'rt-img-m', 'rt-img-l'); s.activeImage.classList.add(`rt-img-${imageSize.dataset.rtqImageSize}`); q.update('user'); return; }
     const imageAlign = t.closest('[data-rtq-image-align]'); if (imageAlign && s.activeImage) { s.activeImage.dataset.align = imageAlign.dataset.rtqImageAlign; q.update('user'); return; }
-    if (t.closest('[data-rtq-image-alt]') && s.activeImage) { const alt = prompt('Texte alternatif', s.activeImage.alt || ''); if (alt != null) { s.activeImage.alt = alt; q.update('user'); } return; }
+    if (t.closest('[data-rtq-image-alt]') && s.activeImage) { const img = s.activeImage; void promptModal('Décris l’image pour les lecteurs d’écran (laisser vide si décorative).', { title: 'Texte alternatif', default: img.alt || '' }).then(alt => { if (alt != null) { img.alt = alt.trim(); q.update('user'); } }); return; }
     if (t.closest('[data-rtq-image-delete]') && s.activeImage) { s.activeImage.remove(); q.update('user'); updateContext(s); return; }
     const dice = t.closest('.rt-dice'); if (dice) { document.dispatchEvent(new CustomEvent('app:rich-text-dice', { detail: { formula: dice.dataset.dice, source: 'rich-text' } })); return; }
     if (t.closest('.ql-editor')) { if (!t.closest('td,th')) clearTableSelection(s); closePops(s); updateContext(s, t); }

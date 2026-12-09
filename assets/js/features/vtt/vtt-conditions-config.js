@@ -3,7 +3,7 @@
 import { STATE } from '../../core/state.js';
 import { saveDoc } from '../../data/firestore.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, foldText } from '../../shared/html.js';
 import {
   CONDITION_DEFAULT_LIBRARY, CONDITION_BALANCE_VERSION,
   clearConditionLibraryCache,
@@ -39,7 +39,7 @@ let _state = null;
 let _destroyActive = null;
 
 const _plural = (count, singular, plural = `${singular}s`) => `${count} ${count > 1 ? plural : singular}`;
-const _fold = value => String(value || '').toLocaleLowerCase('fr').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const _fold = value => foldText(value || '');
 const _icon = name => {
   const paths = {
     close: '<path d="M18 6 6 18M6 6l12 12"/>',
@@ -172,7 +172,7 @@ function _renderList() {
   host.innerHTML = rows.join('') || `<p class="vtt-cc-empty">Aucun état${_state.query ? ` pour « ${_esc(_state.query)} »` : ''}.</p>`;
 }
 
-const _stepper = (field, value, placeholder = '—', disabled = false) => `<span class="vtt-cc-stepper${disabled ? ' is-disabled' : ''}"><button type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|-1"${disabled ? ' disabled' : ''}>−</button><input type="number" value="${value ?? ''}" placeholder="${placeholder}" data-vtt-fn="_vttConditionConfigInput" data-vtt-on="input" data-vtt-args="${field}|$this"${disabled ? ' disabled' : ''}><button type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|1"${disabled ? ' disabled' : ''}>+</button></span>`;
+const _stepper = (field, value, placeholder = '—', disabled = false) => `<span class="vtt-cc-stepper${disabled ? ' is-disabled' : ''}"><button aria-label="Diminuer" type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|-1"${disabled ? ' disabled' : ''}>−</button><input type="number" value="${value ?? ''}" placeholder="${placeholder}" data-vtt-fn="_vttConditionConfigInput" data-vtt-on="input" data-vtt-args="${field}|$this"${disabled ? ' disabled' : ''}><button aria-label="Augmenter" type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|1"${disabled ? ' disabled' : ''}>+</button></span>`;
 
 function _saveText(condition) {
   return condition.defaultSaveStat
@@ -388,8 +388,8 @@ async function _save({ closeAfter = false } = {}) {
     const live = cloneConditionAdminList(_state.draft);
     _setConditionLibrary(live); _rebuildConditionIndex();
     _state.saved = cloneConditionAdminList(live); _state.history = []; _state.softTag = ''; _state.askClose = false;
-    try { _renderAllTokens(); } catch {}
-    try { _renderInspectorSoon(); } catch {}
+    try { _renderAllTokens(); } catch (err) { console.warn('[vtt-conditions-config] rafraîchissement des tokens', err); }
+    try { _renderInspectorSoon(); } catch (err) { console.warn('[vtt-conditions-config] rafraîchissement de l’inspecteur', err); }
     showNotif('Réglages des états enregistrés', 'success');
     if (closeAfter) { _destroy(); clearModalCloseGuard(); closeModalDirect(); }
     else { _state.saving = false; _render(); }

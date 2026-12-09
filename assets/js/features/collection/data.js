@@ -9,13 +9,14 @@ import {
   useFullCollection,
 } from '../../data/firestore.js';
 import { compressDataUrl } from '../../shared/image-upload.js';
+import { deepClone as clone } from '../../shared/clone.js';
+import { localDayKey } from '../../shared/format.js';
 
 const DEFAULT_FIELD = { id: 'defi', nom: 'Défi', type: 'long', vis: 'pj' };
 const VALID_MODELS = new Set(['carte', 'objet', 'document', 'image', 'fragments']);
 const VALID_STATES = new Set(['cache', 'pret', 'revele']);
 
 const cleanId = value => String(value || '').replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 96);
-const clone = value => structuredClone(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const FIRESTORE_SAFE_BYTES = 900_000;
 const FIRESTORE_SAFE_BATCH_BYTES = 8_000_000;
@@ -216,7 +217,7 @@ export function readLastVisit(shelfId) {
 }
 
 export function markVisited(shelfId) {
-  try { localStorage.setItem(localVisitKey(shelfId), new Date().toISOString().slice(0, 10)); } catch { /* localStorage indisponible */ }
+  try { localStorage.setItem(localVisitKey(shelfId), localDayKey()); } catch { /* localStorage indisponible */ }
 }
 
 function legacyBacks(settings = []) {

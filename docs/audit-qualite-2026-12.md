@@ -1,0 +1,195 @@
+# Audit qualité du code — décembre 2026
+
+**Objectif** : un code sans copies à dix endroits, lisible, dont les erreurs se voient, et qui reste facile à modifier. Complète la section 5 de `audit-technique-2026-12.md` (code mort, lint, CSS mort : déjà traités) en se concentrant sur la **duplication**, les **bugs silencieux** et le **design system**.
+
+Légende : ✅ fait dans cette PR · 🛠 à faire · ⚠️ bug réel (pas seulement du ménage)
+
+Dernière mise à jour : 9 décembre 2026.
+
+---
+
+## 0. En un coup d'œil
+
+| Domaine | État | Priorité |
+|---|---|---|
+| Lint JS (ESLint) | ✅ 0 erreur, 0 avertissement, règles `prefer-const` + `eqeqeq` ajoutées | — |
+| Tests | ✅ 1 353, tous verts | — |
+| Duplication JS : copies exactes | ✅ 6 supprimées (dispatchers d'actions, 4 helpers) | — |
+| Handlers inline bloqués par la CSP | ✅ 2 retirés ⚠️ | — |
+| Variables CSS jamais définies | ✅ 23 → 0 (tokens ajoutés, 28 règles mortes retirées) ⚠️ | — |
+| Duplication JS : mêmes helpers réécrits | ✅ accents/slugs ×37, clones ×18, or/heure/jour ×18 unifiés ; toasts gardés (justifié) | — |
+| Erreurs avalées (`catch {}` vides) | ✅ 147 → 0 ; règle `no-empty` active | — |
+| Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 lot 1 fait : 1 615 valeurs passées en token, contrôle CI ; restent 170 tailles, 583 hex de thème, 1 309 `!important` | 4 |
+| Accessibilité des templates | ✅ 29 pseudo-boutons accessibles au clavier, 60 boutons nommés, `prompt()` remplacé | — |
+| Fichiers géants | 🛠 `vtt.js` 18 900 lignes, `characters.css` 13 300, `vtt.css` 14 900 | au fil de l'eau |
+
+L'architecture de fond est saine (couche données unique, registre d'actions, CSS chargé à la demande, modules purs testés). Les problèmes viennent surtout d'**helpers réécrits localement** au lieu d'être importés, et d'un **design system défini mais peu utilisé**.
+
+---
+
+## 1. ✅ Fait dans cette PR
+
+### Duplication supprimée (comportement inchangé)
+| Copie | Avant | Après |
+|---|---|---|
+| État « action en cours » (bouton désactivé, `aria-busy`, événement `app:action-settled`, toast d'échec) | 3 copies : `core/actions.js`, `shared/scoped-actions.js`, `features/vtt/vtt.js` | `shared/action-pending.js` (`runActionHandler`, `setActionPending`, `clearActionPending`) |
+| Auteur d'une ligne d'historique d'inventaire (`actorUid`/`actorName`) | `inventory.js` + `shop.js` | `inventoryHistoryActor(user)` dans `shared/inventory-utils.js` |
+| Identifiant d'état d'une affliction de sort | `spells.js` + `spells-calc.js` | exporté par `spells-calc.js` |
+| Combinaison avantage/désavantage | `vtt-conditions.js` + `vtt-spell-effects.js` | exporté par `vtt-conditions.js` |
+| « il y a X min » de l'Agenda | réécrit à la main | `timeAgo` de `shared/relative-time.js` (lit aussi les dates ISO) |
+
+Vérifié dans le navigateur : les 11 modules touchés se chargent ; dispatchers global et scopé : bouton désactivé pendant la promesse, second clic ignoré, état rendu à la fin, événement de fin émis ; 0 erreur console.
+
+### ⚠️ Handlers inline refusés par la CSP
+La CSP (`script-src` sans `'unsafe-inline'`) **refuse** tout attribut `onclick=`, `onkeydown=`… Ils ne s'exécutent jamais et lèvent une erreur CSP à chaque déclenchement.
+- `vtt-mini-fiche.js` : « Entrée valide le montant » du Compte ne marchait pas → remplacé par un écouteur délégué.
+- `npcs.js` : `onsubmit="return false"` du formulaire d'équipement manuel → retiré (le formulaire n'a ni bouton submit ni soumission implicite possible).
+- Il n'en reste **aucun** (`grep -rnoE '\son[a-z]+="' assets/js index.html`).
+
+### Lint plus strict
+- `prefer-const` : 34 `let` jamais réassignés passés en `const` (correctif automatique d'ESLint, qui ne convertit que si aucune réassignation n'existe, + 3 déclarations multiples scindées à la main).
+- `eqeqeq` (mode `smart`, `== null` reste permis) : 3 `==` corrigés dans `agenda-view.js`.
+- Un test qui lisait `let _cart` dans le source accepte désormais `const`.
+
+### Nouvel outil : `node tools/css-vars.mjs`
+Liste les variables CSS lues sans repli et définies nulle part (CSS, HTML, `style="--x:…"` des templates, `setProperty`). Voir section 2.
+
+---
+
+## 2. ✅ Variables CSS jamais définies (bugs d'affichage silencieux)
+
+### Le problème
+`background: var(--surface-4)` avec `--surface-4` défini nulle part rend la déclaration invalide : le navigateur prend la valeur héritée ou initiale, **sans erreur**. Exemple : les interrupteurs de la fiche et du VTT (`.eqs-sw`, `.at-sw`, `.wf-sw`, `.ss2-switch`, `.vtt-ins-switch`) avaient une **piste transparente** à l'état « éteint » : seul le rond blanc était visible.
+
+### ✅ Fait — 23 → 0
+| Variable | Correction |
+|---|---|
+| `--surface-4`, `--blue-light`, `--teal`, `--teal-dim`, `--amber-tx` | **Ajoutées à `tokens.css`**, thème nuit et thème jour (intention claire : un cran de surface au-dessus de `--surface-3`, un bleu et un ambre lisibles en texte, une couleur sarcelle) |
+| `--font-ui` / `--font-title` | `--font-body` / `--font-display` |
+| `--bg` | toujours en repli de `--surface-sunken` (défini) : repli inutile retiré |
+| `--bg-base` | `--surface-page` (Histoire), `--surface-sunken` (onglets et champs des matrices de sorts) |
+| `--text-primary` / `--text-secondary` / `--border-subtle` | `--text` / `--text-muted` / `--border` (aide des raccourcis) |
+| `--spell-violet` / `--spell-gold` | `--arcane` / `--amber` (cartes de sort ; le liseré « préparé » est enfin doré) |
+| `--neg` | `--crimson` (badge « Vulnérable ») |
+| `--vital-c`, `--t-color`, `--rez-c`, `--elem-*`, `--hero-col`, `--pod-accent` | Lues seulement par des **règles mortes** (classes rendues par aucun template) : 28 règles retirées (`.vtt-ms-vital*`, `.vtt-token-ring`, `.cs-v3 .elem-chip`, `.inv-card-hero-icon`, `.stats-pod-icon`, 4 `@keyframes` orphelines) + le bloc JS mort qui cherchait `.elem-chip[data-elem-id]` |
+
+Vérifié dans le navigateur, thèmes nuit et jour : composants rendus avec les vraies feuilles, valeurs calculées résolues, contraste lisible (dont l'ambre « Immunité » en thème jour).
+
+**Angle mort de `css-unused`** : ces règles mortes lui échappaient, parce qu'un nom de classe cité ailleurs dans le JS (un `querySelector` mort, un préfixe dynamique `` `vtt-ms-${x}` ``) suffit à la garder « vivante ».
+
+---
+
+## 3. Priorité 2 — Mêmes helpers réécrits à la main
+
+Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques), mais **la même intention codée N fois avec de petites variantes** — le pire cas pour la maintenance : on corrige une copie, les autres gardent le bug.
+
+| Intention | Copies | Helper existant ou à créer | Piège |
+|---|---|---|---|
+| ✅ Minuscules sans accents, et slugs (« Épée longue » → `epee-longue`) | 37 recopies dans 31 fichiers | **Fait** : `foldText` et `slugify` dans `shared/html.js` (`_norm` s'appuie dessus), testés (`tests/text-fold.test.js`) ; chaque site garde ses étapes propres (`.trim()`, espaces…) | Équivalence vérifiée sur des entrées piégeuses. Seul reste `spell-validation.js#_labelKey`, de sémantique différente (ne garde que les lettres) |
+| ✅ Clone profond | 18 copies (helpers locaux ou inline) | **Fait** : `shared/clone.js` → `jsonClone` (sémantique « données », 13 sites) et `deepClone` (`structuredClone`, 5 sites) ; chaque site garde sa sémantique | ≈ 80 appels inline `JSON.parse(JSON.stringify(…))` restent : à remplacer au fil des retouches |
+| Toast « … · Annuler » | 4 : `agenda.js`, `collection/runtime.js`, `histoire.js`, `vtt-conditions-config.js` | **Gardés, volontairement** | Ce n'est pas le même besoin que `showNotif` : toasts dans le pied d'une modale d'admin (Histoire, conditions VTT), ou propres à une sous-app au style dédié (Agenda, Collection, qui empile 3 toasts). `showNotif` les déplacerait en haut d'écran et remplirait l'historique des notifications |
+| ✅ Formatage or / heure / jour | Or : `_fmtOr`, `_fmtPo`, `formatGold` et 3 `${…} or` ; heure `HH:MM` ×4 ; clé de jour locale `AAAA-MM-JJ` ×9 ; « … PO » de l'artisan ×2 | **Fait** : `shared/format.js` (`formatGold`, `goldLabel`, `formatClock`, `localDayKey`), testé (`tests/format.test.js`) ; `formatPo` exporté par `artisan-sim.js`. ⚠️ Bug corrigé : l'Artisan, le démontage (mini-fiche VTT) et la Collection dataient avec `toISOString()` (jour UTC) → la veille entre 0 h et 2 h | L'or s'affiche partout avec au plus 2 décimales (avant : 3 dans la boutique et le butin). Laissés : les ≈ 40 `toLocaleString('fr-FR')` et appels de date natifs (options propres à chaque écran, pas de logique copiée) ; les convertisseurs de timestamp (`toMillis`, `vttLogTimeMs`, `_ms`…) dont les cas limites diffèrent (0, `NaN`, `null`, sentinelles) ; les `toISOString().slice(0, 10)` des noms de fichiers d'export et de la chronique (UTC voulu) |
+| « il y a X » | 1 restante : `aventures.js#_relativeDay` (jours calendaires, à garder) | `shared/relative-time.js` | — |
+| `String(n).padStart(2,'0')` | 6 (`pad`) | `format.js#pad2` | — |
+| Taille UTF-8 d'une chaîne | 3 (`_utf8Len` : profil, diapo, world) | `html.js#utf8Length` | — |
+| Pluriel « 3 objets » | 3 (`_plural`) | `html.js#plural` | `spell-system` a une signature différente |
+| Identifiant aléatoire | 5 (`uid`, `_uid`) | `crypto.randomUUID()` + repli, dans un helper | Préfixes (`fp-`, `em_`) à conserver |
+| `clamp` | 6 | — | Sémantiques différentes (coercition `Number()||0` ou non) : unifier seulement les identiques |
+| Store « pages live » (cache + prêt + écouteurs) | `character-pages.js` ≡ `world-pages.js` | `createLivePageStore(col)` | Faible gain, à faire si un 3ᵉ apparaît |
+| Admin chargé à la demande (`_ensureAdminUi`) | `character-rules.js` ≡ `equipment-slots.js` | — | Lie des variables de module : factoriser seulement avec un 3ᵉ cas |
+| Tiroirs latéraux + voile | ≥ 6 (`stats-v2-drawer`, `bs2-drawer`, `shc-detail`, `vtt-finder`, `cmd-palette`, `acfg-sim`) | `shared/modal.js` ne gère que les modales centrées | Un `openDrawer()` partagé (focus, Échap, voile) éviterait la 7ᵉ copie |
+
+**Règle pour le nouveau code** : avant d'écrire une fonction de 1 à 5 lignes sur des chaînes, nombres ou dates, chercher dans `shared/html.js`, `shared/relative-time.js`, `shared/local-storage.js`, `shared/notifications.js`, `shared/modal.js`.
+
+---
+
+## 4. Priorité 3 — Bonnes pratiques JS
+
+| Constat | Mesure | Action |
+|---|---|---|
+| ✅ `catch {}` vides | 147 → **0** | **Fait** : 103 silences voulus portent un commentaire (stockage indisponible, déjà désabonné, input sans sélection…) ; 44 erreurs cachées (rendu, calcul, chargement, écriture Firestore) sont journalisées : `console.warn` (36), `console.debug` dans les calculs par objet (8). Règle ESLint `no-empty` active : un nouveau `catch {}` muet fait échouer le lint |
+| ✅ Accès Firestore hors de `data/firestore.js` | `shared/stats.js` | **Examiné : exception assumée, documentée dans CLAUDE.md.** Il écrit des `increment()` dans un document capturé au début du tampon (90 s) ou relu d'un journal local après plantage, parfois d'une autre aventure ; `saveDoc`/`updateInCol` visent l'aventure courante et recopient le patch (avec ses `increment()`) dans le cache mémoire. Ses écritures de résumé (`statsRollups`) passent déjà par la couche. `error-sensor.js`, `account.js` (`auth`) et `shop.js` (`deleteField`) restent acceptables |
+| `<button>` sans `type` | 976 / 2 419 | Toujours `type="button"` : dans un `<form>`, le défaut est `submit` |
+| `style="…"` dans les templates JS | ≈ 1 300 | Classe CSS, ou variable CSS seule (`style="--c:${x}"`) pour une valeur dynamique |
+| `prompt()` natif | `rich-text-quill.js` (texte alternatif d'image) | `promptModal` de `shared/modal.js` |
+| `innerHTML` | 527 affectations | OK si la valeur passe par `_esc` ; la CSP bloque les scripts injectés. Pas d'action globale |
+| 4 systèmes de câblage d'UI | `data-action`, `data-xx-action`, `data-vtt-fn`, écouteurs directs | Pas de migration de masse ; le nouveau code utilise `registerActions` / `bindScopedActions` |
+
+---
+
+## 5. Priorité 4 — Design system CSS
+
+### Mesure
+`node tools/css-tokens.mjs` donne l'état à jour (valeurs en dur par échelle, hex de thème, points de rupture).
+
+| Échelle | Avant | Après le lot 1 | Reste en dur |
+|---|---|---|---|
+| Tailles de police `--fs-*` | 0 utilisation | **661** | 4 879 (170 valeurs distinctes, px et rem mêlés) |
+| Durées `--dur-*` | 0 utilisation | **942** (+ `--dur-quick` 0.12s, la plus employée avec 0.15s) | 625 (.1s, .14s, .16s, .18s, .2s…) |
+| Couches `z-index` `--z-*` | 30 | **42** | 47 valeurs ≥ 500 sans token (830 à 100 020) |
+| Hex identiques à un token qui change en thème jour | 583 | 583 | à traiter au cas par cas (voir plus bas) |
+| Points de rupture | — | — | 69 largeurs `@media` distinctes |
+
+### ✅ Lot 1 — valeurs identiques à un token (aucun changement de rendu)
+- `tools/css-tokens.mjs --fix` remplace toute valeur **exactement égale** à un token : taille de police en px (pas les rem : la racine varie de 16 à 19 px), **première** durée de chaque transition/animation (jamais le délai), couche z-index ≥ 999. 1 615 remplacements dans 35 feuilles.
+- Preuve : chaque `var()` réinjecté avec la valeur de son token redonne le fichier d'origine à l'identique (0 différence sur 35 fichiers) ; dans le navigateur, les 1 637 déclarations à token des 35 feuilles sont toutes conservées et chaque token se calcule à la valeur d'avant.
+- Exclus : `character-print-sheet.css`, chargé seul dans la fenêtre d'impression (sans `tokens.css`, un `var()` y serait invalide).
+- **Garde-fou** : `css-tokens --strict` dans le hook et la CI refuse une nouvelle valeur en dur identique à un token (`--fix` la corrige).
+
+### ✅ Lot 2 — couleurs du thème jour, mesurées au contraste réel
+- Outil : `tools/contrast-scan.js` (snippet de console) liste les textes sous 4.5:1 dans les deux thèmes.
+- `--gold-2` n'avait pas de valeur jour (#7eb0ff : 1.7:1 sur le fond jour, 352 usages dont 279 en texte) → `#1d4ed8` (5.2 à 6.7:1). Mesuré sur 6 pages : 13 sortes de textes illisibles corrigées, 0 nouvelle. Deux survols de la boutique qui forçaient un texte foncé passent en blanc le jour.
+- Toast « Nouvelle version disponible » : fond de nuit en `rgba()` → variante jour.
+- `--text-dim` jour `#5b6b7f` → `#536276` (4.24 → 4.84:1 sur le fond de page).
+- **Texte / remplissage** : `--amber` et `--emerald` n'ont pas de valeur jour et servent aussi de fonds vifs. Règle : `color:` lit `--amber-tx` / `--emerald-tx` (identiques la nuit, `#8a5a00` / `#036b4f` le jour, ≥ 4.6:1), les fonds gardent `--amber` / `--emerald`. 244 déclarations converties (simulées puis mesurées sur 13 pages : 0 régression). **`vtt.css` exclu** (68 déclarations) : textes en partie sur des voiles sombres au-dessus de la carte, à mesurer dans le VTT avant de convertir.
+- **Page Joueurs** : `--bg` n'existe nulle part, le repli `#080d15` restait le fond même le jour sous un texte qui suit le thème (1.25:1). Palette locale passée en variables (`--pp-bg`, `--pp-avatar`, `#7eb0ff` → `--gold-2`, nuit identique) + variante jour. Galerie : 7 → 2 sortes de textes sous le seuil.
+- **Statistiques** : palette `--s2-*` de nuit sous des panneaux qui suivent le thème (titres à 1.04:1) → variante jour.
+- **Contenu riche affiché** (bios, trame, fiches) : lisait les variables de l'éditeur (`--rtq-*`), définies seulement dans l'éditeur → replis de nuit ; variante jour hors éditeur.
+- **Hauts-faits** : filtres joueurs/mission et boutons actifs (bleus pâles ≈ 1.1:1) → variante jour.
+- Mesure finale (sortes de textes sous le seuil, jour) : fiche perso 13 → 7, Hauts-faits 9 → 3, Joueurs 9 → 2 ; nuit inchangée partout.
+- **Reste** : couleurs venues des données (couleur de joueur, KPI des stats écrits en `style=""` par le JS : à adapter côté JS), couleurs saisies par les auteurs dans le contenu riche, couleurs de rareté et de forme d'arme en dur (fiche, boutique), libellé de menu actif à 4.05:1, `vtt.css`. Collection et éditeur Quill = îlots sombres voulus (décision de design). Nuit : `--pp-dim` à 3.28:1 (Joueurs), bouton primaire blanc sur `#4f8cff` à 3.22:1.
+
+### Reste à faire, dans l'ordre
+1. **Couleurs qui ne suivent pas le thème jour** (583 hex identiques à `--text`, `--gold`, `--crimson`…). Le compte de hex n'est qu'un indice : des fonds de nuit sont aussi écrits en `rgba()` (ex. le toast « Nouvelle version disponible », illisible en thème jour). La mesure fiable est le **contraste réel** de chaque texte sur son fond, page par page, dans les deux thèmes (couper les transitions avant de mesurer : dans un onglet en arrière-plan elles restent figées sur leur valeur de départ). Le remplacement change le thème jour, donc **pas d'automatisation** : composant par composant, en vérifiant les deux thèmes (un texte clair sur une image sombre doit rester clair).
+2. **Typographie** : l'échelle `--fs-*` (12/14/16/20/26/34) ne colle pas à l'usage réel, dense (11 px ×704, 11,5 ×560, 12,5 ×439, 10,5 ×445). Choisir 8 tailles réelles, puis arrondir feuille par feuille avec vérification visuelle.
+3. **z-index** : 47 couches ad hoc (12 000, 22 000, 100 000…) à rattacher à l'échelle `--z-*` après analyse de qui recouvre quoi.
+4. **Points de rupture** : 69 largeurs ; cible 4 ou 5 documentées dans `tokens.css` (les variables ne marchent pas dans `@media`).
+5. `!important` : **1 309** (vtt 295, characters 254, histoire 169, features 107, shop 105) — baisser en corrigeant la spécificité, au fil des retouches.
+6. Taille : `vtt.css` 14 900 lignes, `characters.css` 13 300 — à découper par panneau / onglet.
+
+---
+
+## 6. ✅ Accessibilité des templates
+
+`shared/a11y.js` fait déjà le gros du travail à l'exécution : tout élément `role="button"` reçoit `tabindex` et réagit à Entrée/Espace, et un bouton icône seule reprend son `title` comme `aria-label`. Les correctifs se limitent donc aux templates qui ne lui donnaient pas prise.
+
+| Constat | Avant | Fait | Laissé volontairement |
+|---|---|---|---|
+| Éléments non-bouton cliquables | 42 | **29** reçoivent `role="button"` (lignes, cartes, onglets, chips éditables ; posé dans la condition quand l'action l'est) ; l'interrupteur de sort de la mini-fiche annonce son état (`aria-pressed`) | 14 : fonds de modale cliquables (une touche Échap ou un bouton Fermer existent), wrappers `data-sh-action="stop"`, racine de délégation de la Collection, cellules `<td>` éditables des PNJ (un `role` casserait le tableau), barre de progression musicale (position de la souris) |
+| Boutons sans nom accessible | 68 détectés | **60** reçoivent un `aria-label` (− / + → « Diminuer » / « Augmenter », ✕ → « Fermer », ✏️, 🗑️, ↺, interrupteurs sans texte, pastilles de couleur, grille de tableau de l'éditeur) | 8 : exemples en commentaire, contenu posé dynamiquement, interrupteurs déjà nommés par leur `<label>` |
+| `<img>` sans `alt` | 7 | — | Faux positifs : tous dans des commentaires. L'image cliquable du Bestiaire a maintenant `alt="Agrandir l’image"` |
+| `href="#"` | 4 | Fil d'Ariane de la carte : `preventDefault` ajouté (un clic ajoutait `#` à l'URL) | Les 3 autres l'annulaient déjà |
+| `prompt()` natif | 1 (`rich-text-quill.js`, texte alternatif d'image) | Remplacé par `promptModal` (modale empilée, fonctionne dans une modale) | — |
+
+---
+
+## 7. Outils et commandes
+
+| Contrôle | Commande |
+|---|---|
+| Lint JS | `npm run lint` (après `npm install`) |
+| Tests | `node --test` |
+| CSS mort | `node tools/css-unused.mjs` |
+| CSS en double / écrasé | `node tools/css-dupes.mjs` (`--overridden`) |
+| **Variables CSS non définies** | `node tools/css-vars.mjs` (nouveau) |
+| **Adoption des tokens** | `node tools/css-tokens.mjs` (`--fix`, `--strict`) |
+| Handlers inline (refusés par la CSP) | `grep -rnoE '\son[a-z]+="' assets/js index.html` → doit rester vide |
+
+✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict`**, **`css-tokens.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
+
+✅ **CI GitHub Actions** (`.github/workflows/quality.yml`) : `npm ci`, lint (`--max-warnings 0`), `css-vars --strict`, `css-tokens --strict` et `node --test` sur chaque PR et chaque push sur `main`, fuseau `Europe/Paris`. Contrairement au hook, elle couvre tout le dépôt et ne se contourne pas. Pour la rendre bloquante : règle de protection de `main` (Settings → Branches) exigeant le check « Qualité / check ».
+
+## 8. Méthode
+- Duplication : extraction des fonctions de tous les modules, comparaison des corps normalisés (copies exactes) puis des noms et des motifs (mêmes intentions). Seules les copies **strictement équivalentes** ont été fusionnées ici ; les variantes sont listées avec leur piège.
+- CSS : comptage sur les feuilles sans commentaires ; variables croisées entre CSS, HTML et templates JS.
+- Corrections d'affichage (section 2) vérifiées à l'œil dans les deux thèmes, sur les composants rendus avec les vraies feuilles CSS.

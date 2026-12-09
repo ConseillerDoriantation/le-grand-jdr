@@ -50,7 +50,7 @@ test('le héros et les sections de l établi reprennent la hiérarchie de la maq
 });
 
 test('la colonne Équipement reprend la densité et les proportions de la maquette', () => {
-  assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-category \{[^}]*height:28px;[^}]*border-radius:8px;[^}]*font-size:12px/);
+  assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-category \{[^}]*height:28px;[^}]*border-radius:8px;[^}]*font-size:var\(--fs-xs\)/);
   assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-card \{[^}]*grid-template-columns:40px minmax\(0,1fr\) auto/);
   assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-visual \{[^}]*width:40px;[^}]*height:40px/);
   assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-name \{[^}]*font-size:13px;[^}]*font-weight:600/);

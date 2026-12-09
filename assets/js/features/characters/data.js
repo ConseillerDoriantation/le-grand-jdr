@@ -7,7 +7,7 @@ import { loadWeaponFormats, saveWeaponFormats, normalizeWeaponTechnique, normali
 import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, invalidateDamageTypesCache, DEFAULT_RULES } from '../../shared/damage-types.js';
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary } from '../../shared/conditions.js';
 import { loadSpellMatrices, saveSpellMatrices, SPELL_SLOTS, SLOT_LABELS, COMBO_IDS, COMBO_DEFAULTS } from '../../shared/spell-matrices.js';
-import { _esc, modStr } from '../../shared/html.js';
+import { _esc, modStr, foldText } from '../../shared/html.js';
 import { getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
 import { openCharacterRulesAdmin } from '../../shared/character-rules.js';
 import { openEquipmentSlotsAdmin, getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
@@ -79,7 +79,7 @@ let _csUndo = [], _csTypes = [];
 const _CS_COLORS = ['#4f8cff', '#38bdf8', '#22c38e', '#14b8a6', '#b47fff', '#ec4899', '#ff6b6b', '#f59e0b', '#e8b84b', '#facc15', '#a78bfa', '#6366f1', '#9ca3af'];
 const _csClone = list => normalizeCombatStyles((list || []).map(s => JSON.parse(JSON.stringify(s))));
 const _csCur = () => _csDraft.find(s => s.id === _csSelId) || _csDraft[0] || null;
-const _csKey = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const _csKey = s => foldText(s || '').trim();
 const _csIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;
 const _csSplit = splitStyleLabel;
 const _csJoin = joinStyleLabel;
@@ -217,7 +217,7 @@ function _csEditorHtml() {
 }
 function _csStp(field, val, min, max) {
   const a = `data-cs-step="${field}" data-min="${min}" data-max="${max}"`;
-  return `<div class="wf-stp"><button type="button" ${a} data-dir="-1">−</button><span>${val} c</span><button type="button" ${a} data-dir="1">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" ${a} data-dir="-1">−</button><span>${val} c</span><button aria-label="Augmenter" type="button" ${a} data-dir="1">+</button></div>`;
 }
 // Bannières d'alerte (calculées sur le brouillon à chaque rendu).
 function _csAlertsHtml(s) {
@@ -355,7 +355,7 @@ function _csMount() {
     if (d.csMains != null) { _csPush(); if (s) s.condMains = d.csMains; return _csRender(); }
     if (d.csRange != null) { _csPush(); if (s) s.condRange = d.csRange; return _csRender(); }
     if (d.csRule) { _csPush(); const [k, v] = d.csRule.split(':'); if (s) { s.rules = s.rules || {}; s.rules[k] = v; } return _csRender(); }
-    if (d.csStep) { _csPush(); const f = d.csStep; if (s) { s.rules = s.rules || {}; let v = (parseInt(s.rules[f], 10) || 0) + (+d.dir); s.rules[f] = Math.max(+d.min, Math.min(+d.max, v)); } return _csRender(); }
+    if (d.csStep) { _csPush(); const f = d.csStep; if (s) { s.rules = s.rules || {}; const v = (parseInt(s.rules[f], 10) || 0) + (+d.dir); s.rules[f] = Math.max(+d.min, Math.min(+d.max, v)); } return _csRender(); }
     if ('csEmoji' in d) { _csEmoji = !_csEmoji; return _csRenderMain(); }
     if ('csPick' in d) { _csPush(); if (s) { const sp = _csSplit(s.label); s.label = _csJoin(d.csPick, sp.name); } _csEmoji = false; return _csRender(); }
     if ('csUndo' in d) { return _csPopUndo(); }
@@ -430,7 +430,7 @@ let _wfOpenTech = null;  // id de la technique ouverte (accordéon)
 let _wfAsk = null;       // 'close' | 'del' | null
 let _wfFxMenu = false;   // menu « ajouter un modificateur » ouvert
 let _wfAddMenu = false;  // menu « ajouter une technique » ouvert
-let _wfSim = { atk: 5, ca: 14, mod: 3, adv: false }; // hypothèses de simulation (non persisté)
+const _wfSim = { atk: 5, ca: 14, mod: 3, adv: false }; // hypothèses de simulation (non persisté)
 let _wfSimNormal = false; // aperçu joueur : « Attaque normale » sélectionnée
 let _wfMounted = false;
 
@@ -629,7 +629,7 @@ function _wfProfileHtml(f) {
     <div class="wf-pf"><span>Carac de toucher</span><select class="wf-sel sans" data-wf-toucher>${statOpt(d.toucherStat || '')}</select></div>
     <div class="wf-pf"><span>Maniement</span><div class="wf-seg">${[['', 'Libre'], ...WEAPON_HANDS_OPTIONS.map(v => [v, v])].map(([v, l]) => `<button type="button" class="${(d.mains || '') === v ? 'on' : ''}" data-wf-mains="${v}">${l}</button>`).join('')}</div></div>
     <div class="wf-pf"><span>Portée</span><input class="wf-fi sans" value="${_esc(d.portee || '')}" maxlength="30" placeholder="1, 18/54…" data-wf-portee></div>
-    <div class="wf-pf"><span>Bonus de CA</span><div class="wf-stp"><button type="button" data-wf-ca="-1">−</button><span>${d.caBonus > 0 ? '+' : ''}${d.caBonus || 0}</span><button type="button" data-wf-ca="1">+</button></div></div>
+    <div class="wf-pf"><span>Bonus de CA</span><div class="wf-stp"><button aria-label="Diminuer" type="button" data-wf-ca="-1">−</button><span>${d.caBonus > 0 ? '+' : ''}${d.caBonus || 0}</span><button aria-label="Augmenter" type="button" data-wf-ca="1">+</button></div></div>
   </div>
   <p class="wf-pline">Sur l’arme : <b>${_esc(weaponDefaultsSummary(d, statShort) || 'aucun pré-remplissage')}</b>. Une valeur saisie à la main n’est jamais écrasée.</p>`;
 }
@@ -658,7 +658,7 @@ function _wfTechniquesHtml(f) {
 const _wfPct = p => `${Math.round(p * 100)}%`;
 const _wfSg1 = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.0', '')}`;
 function _wfSimStp(field, val, { min, max, pre = '' } = {}) {
-  return `<div class="wf-stp"><button type="button" data-wf-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button type="button" data-wf-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" data-wf-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button aria-label="Augmenter" type="button" data-wf-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
 }
 function _wfCmpRow(label, a, b, fmt, better) {
   const cls = b > a ? (better === 'up' ? 'up' : 'dn') : b < a ? (better === 'up' ? 'dn' : 'up') : '';
@@ -679,7 +679,7 @@ function _wfSimHtml() {
     <span>Bonus d'attaque</span>${_wfSimStp('atk', P.atk, { min: -5, max: 20, pre: P.atk > 0 ? '+' : '' })}
     <span>CA de la cible</span>${_wfSimStp('ca', P.ca, { min: 5, max: 30 })}
     <span>Mod. de carac</span>${_wfSimStp('mod', P.mod, { min: -3, max: 12, pre: P.mod > 0 ? '+' : '' })}
-    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button type="button" class="wf-sw${P.adv ? ' on' : ''}" data-wf-simadv role="switch" aria-checked="${P.adv}"></button></label>
+    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button aria-label="Avantage" type="button" class="wf-sw${P.adv ? ' on' : ''}" data-wf-simadv role="switch" aria-checked="${P.adv}"></button></label>
   </div>`;
 
   if (simT) {
@@ -999,7 +999,7 @@ const _DT_DEGATS_RE = /^\d*d\d+(?:[+-]\d+)?$/i;
 
 const _dtClone = list => (list || []).map(t => normalizeDamageType({ ...t }));
 const _dtCur = () => _dtDraft.find(t => t.id === _dtSelId) || _dtDraft[0] || null;
-const _dtKey = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const _dtKey = s => foldText(s || '').trim();
 
 // ── Icônes (sprite partagé avec .wf) : réutilise #wf-* ──
 const _dtIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;
@@ -1116,7 +1116,7 @@ function _dtRulesHtml(t) {
   if (me !== 'none') h += rl('↳ Pour les attaques', 'Si ton système distingue magie et physique', _dtSeg('rules.missScope', scope, [['always', 'Toutes'], ['magic', 'Magiques'], ['physical', 'Physiques']]), true);
   h += rl('Pénétration d’armure', 'Part de la CA de la cible ignorée au toucher', _dtStp('rules.armorPen', r.armorPen || 0, { min: 0, max: 100, step: 5, suf: '%' }));
   h += rl('Bonus de dégâts', 'Ajouté à chaque jet, critique compris', _dtStp('rules.dmgBonus', r.dmgBonus || 0, { min: -10, max: 10, pre: (r.dmgBonus || 0) > 0 ? '+' : '' }));
-  h += rl('Émet de la lumière', 'Une source lumineuse de cet élément', `<button type="button" class="wf-sw${damageTypeEmitsLight(t) ? ' on' : ''}" data-dt-light role="switch" aria-checked="${damageTypeEmitsLight(t)}"></button>`);
+  h += rl('Émet de la lumière', 'Une source lumineuse de cet élément', `<button aria-label="Émet de la lumière" type="button" class="wf-sw${damageTypeEmitsLight(t) ? ' on' : ''}" data-dt-light role="switch" aria-checked="${damageTypeEmitsLight(t)}"></button>`);
   h += `</div>`;
   const sum = _dtRuleSummary(t);
   h += `<p class="wf-pline">En jeu : <b>${_esc(sum || 'aucune règle')}</b>${sum ? '' : ' · se comporte comme un type neutre, à la D&D'}.</p>`;
@@ -1206,7 +1206,7 @@ function _dtBestiaryHtml(t) {
 
 // ── Simulation (colonne droite) ──
 function _dtSimStp(field, val, { min, max, pre = '' } = {}) {
-  return `<div class="wf-stp"><button type="button" data-dt-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button type="button" data-dt-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" data-dt-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button aria-label="Augmenter" type="button" data-dt-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
 }
 function _dtActiveRules(rules) {
   const r = rules || {}, out = [];
@@ -1234,8 +1234,8 @@ function _dtSimHtml() {
     <span>Bonus d'attaque</span>${_dtSimStp('atk', _dtSim.atk, { min: -5, max: 20, pre: _dtSim.atk > 0 ? '+' : '' })}
     <span>CA de la cible</span>${_dtSimStp('ca', _dtSim.ca, { min: 5, max: 30 })}
     <span>Mod. de carac</span>${_dtSimStp('mod', _dtSim.mod, { min: -3, max: 12, pre: _dtSim.mod > 0 ? '+' : '' })}
-    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button type="button" class="wf-sw${_dtSim.adv ? ' on' : ''}" data-dt-simadv role="switch" aria-checked="${_dtSim.adv}"></button></label>
-    ${restrictive ? `<span>Attaque magique</span><label class="wf-mini" style="justify-content:flex-end"><button type="button" class="wf-sw${_dtSim.magic ? ' on' : ''}" data-dt-simmagic role="switch" aria-checked="${_dtSim.magic}"></button></label>` : ''}
+    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button aria-label="Avantage" type="button" class="wf-sw${_dtSim.adv ? ' on' : ''}" data-dt-simadv role="switch" aria-checked="${_dtSim.adv}"></button></label>
+    ${restrictive ? `<span>Attaque magique</span><label class="wf-mini" style="justify-content:flex-end"><button aria-label="Attaque magique" type="button" class="wf-sw${_dtSim.magic ? ' on' : ''}" data-dt-simmagic role="switch" aria-checked="${_dtSim.magic}"></button></label>` : ''}
   </div>`;
   // Cible (affinité)
   h += `<div class="wf-sec"><span class="wf-lbl">Cible</span><div class="wf-seg" style="flex-wrap:wrap">${_DT_AFFINITIES.map(a => `<button type="button" class="${_dtSimAff === a.key ? 'on' : ''}" data-dt-aff="${a.key}">${_esc(a.label)}</button>`).join('')}</div></div>`;
@@ -1332,7 +1332,7 @@ function _renderDamageTypesModal() {
 function _dtStp(field, val, o = {}) {
   const { step = 1, min = 0, max = 99, pre = '', suf = '' } = o;
   const a = `data-dt-step="${field}" data-step="${step}" data-min="${min}" data-max="${max}"`;
-  return `<div class="wf-stp"><button type="button" ${a} data-dir="-1">−</button><span>${pre}${val}${suf}</span><button type="button" ${a} data-dir="1">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" ${a} data-dir="-1">−</button><span>${pre}${val}${suf}</span><button aria-label="Augmenter" type="button" ${a} data-dir="1">+</button></div>`;
 }
 function _dtSeg(field, val, opts) { return `<div class="wf-seg">${opts.map(([v, l]) => `<button type="button" class="${val === v ? 'on' : ''}" data-dt-set="${field}:${v}">${_esc(l)}</button>`).join('')}</div>`; }
 
@@ -1497,7 +1497,7 @@ function _renderSpellMatricesModal(types) {
     return `<button type="button" data-action="_switchSpellMatrixTab" data-tab="${t.id}"
       style="flex:1;padding:.5rem .4rem;border-radius:8px 8px 0 0;font-size:.78rem;cursor:pointer;
         border:1px solid var(--border);border-bottom:none;
-        background:${active?'var(--bg-elevated)':'var(--bg-base)'};
+        background:${active?'var(--bg-elevated)':'var(--surface-sunken)'};
         color:${active?'var(--text)':'var(--text-dim)'};
         font-weight:${active?'700':'400'};margin-bottom:-1px">${t.label}</button>`;
   }).join('');
@@ -1525,14 +1525,14 @@ function _renderSpellMatricesModal(types) {
               CA /rune
               <input type="number" min="0" max="10" step="1" value="${mod}"
                 data-change="_setSpellMatrixCAMod" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--bg-base);
+                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
                 border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
             </label>
             <label style="display:flex;align-items:center;gap:.25rem;font-size:.72rem;color:var(--text-dim)" title="Dégâts retirés à chaque coup reçu, par rune Protection en mode Réduction">
               Réd. /rune
               <input type="number" min="0" max="10" step="1" value="${red}"
                 data-change="_setSpellMatrixRedStep" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--bg-base);
+                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
                 border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
             </label>
             <input class="input-field" placeholder="Note (ex: désavantage à distance contre la cible)"
@@ -1634,7 +1634,7 @@ function _renderSpellMatricesModal(types) {
                 <input type="number" min="1" max="30" placeholder="1"
                   value="${a.portee||''}"
                   data-input="_setSpellMatrixArm" data-tid="${t.id}" data-arm="portee"
-                  style="font-size:.76rem;padding:.25rem .4rem;background:var(--bg-base);
+                  style="font-size:.76rem;padding:.25rem .4rem;background:var(--surface-sunken);
                   border:1px solid var(--border);border-radius:5px;color:var(--text);text-align:center">
               </label>
               <label style="display:flex;flex-direction:column;gap:.1rem">

@@ -410,7 +410,7 @@ const _nextTick = () => new Promise(r => requestAnimationFrame(() => requestAnim
 function _highlight(selector) {
   const el = document.querySelector(selector);
   if (!el) return;
-  try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch {}
+  try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { /* défilement non géré */ }
   el.classList.add('cmd-palette-flash');
   setTimeout(() => el.classList.remove('cmd-palette-flash'), 1800);
 }

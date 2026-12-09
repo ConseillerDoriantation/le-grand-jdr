@@ -6,7 +6,7 @@
 import { STATE } from '../../core/state.js';
 import { registerActions } from '../../core/actions.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, _nl2br } from '../../shared/html.js';
+import { _esc, _nl2br, slugify } from '../../shared/html.js';
 import { characterPortraitContent } from '../../shared/portraits.js';
 import {
   getMod, calcCA, calcVitesse, calcPVMax, calcPMMax, calcOr, calcPalier,
@@ -25,13 +25,11 @@ function _downloadBlob(filename, blob) {
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  setTimeout(() => { try { document.body.removeChild(a); } catch {} URL.revokeObjectURL(url); }, 100);
+  setTimeout(() => { try { document.body.removeChild(a); } catch { /* lien déjà retiré */ } URL.revokeObjectURL(url); }, 100);
 }
 
 function _slug(s) {
-  return String(s || 'sans-nom')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'fiche';
+  return slugify(s || 'sans-nom') || 'fiche';
 }
 
 function _findChar(charId) {
@@ -167,8 +165,8 @@ function _buildWeapons(c) {
             const statKey = item.statAttaque === 'dexterite' ? 'dexterite'
                           : item.statAttaque === 'intelligence' ? 'intelligence' : 'force';
             let tStr = '—', dStr = '—';
-            try { const tp = getWeaponToucherParts(c, item, statKey); if (tp?.roll) tStr = tp.roll; } catch {}
-            try { const dp = getWeaponDegatsParts(c, item, statKey); if (dp?.roll) dStr = dp.roll; } catch {}
+            try { const tp = getWeaponToucherParts(c, item, statKey); if (tp?.roll) tStr = tp.roll; } catch (err) { console.debug('[export] jet de toucher', err); }
+            try { const dp = getWeaponDegatsParts(c, item, statKey); if (dp?.roll) dStr = dp.roll; } catch (err) { console.debug('[export] jet de dégâts', err); }
             return `<tr>
               <td class="ps-td-muted">${_esc(slot)}</td>
               <td><strong>${_esc(item.nom)}</strong>${item.degatsType ? ` <span class="ps-td-muted">· ${_esc(item.degatsType)}</span>` : ''}</td>

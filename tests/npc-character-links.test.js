@@ -174,7 +174,7 @@ test('les statuts, réglages et regards croisés reprennent les composants du ha
   assert.match(source, />Direct<\/button>[\s\S]*>Par événements<\/button>/);
   assert.match(source, /function _renderNpcDistributions[\s\S]*npc-rd-dist-bar[\s\S]*is-inherited/);
   assert.match(source, /npc-rd-inline-scale npc-rd-inline-scale--six/);
-  assert.match(css, /\.npc-rd-segment button \{[\s\S]*font-size: 12px;[\s\S]*font-weight: 500/);
+  assert.match(css, /\.npc-rd-segment button \{[\s\S]*font-size: var\(--fs-xs\);[\s\S]*font-weight: 500/);
   assert.match(css, /\.npc-rd-distribution \{[\s\S]*grid-template-columns: auto minmax\(0, 1fr\)/);
   assert.match(css, /\.npc-rd-cross-head, \.npc-rd-cross-summary \{[\s\S]*minmax\(150px, \.85fr\)[\s\S]*minmax\(0, 1\.5fr\)/);
 });

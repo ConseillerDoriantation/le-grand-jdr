@@ -1,5 +1,6 @@
 import { getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from './equipment-slots.js';
 import { weaponFamilyLabels, weaponHands, weaponRangeKind } from './weapon-family.js';
+import { foldText } from './html.js';
 
 const RANGE_KINDS = new Set(['cac', 'distance']);
 
@@ -19,10 +20,7 @@ export function defaultCombatStyles() {
 }
 
 function _plain(value = '') {
-  return String(value)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+  return foldText(String(value));
 }
 
 function _legacyOpportunityMode(style) {

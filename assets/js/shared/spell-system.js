@@ -1,4 +1,5 @@
 import { _esc } from './html.js';
+import { jsonClone as _clone } from './clone.js';
 // Adventure-scoped spell creation mode. Firestore: world/spell_system.
 // Le fallback `runes` ne concerne que les aventures historiques sans document.
 
@@ -61,7 +62,6 @@ let _ssAsk = null;
 let _ssSaving = false;
 const _ssInvalidCells = new Set();
 
-const _clone = value => JSON.parse(JSON.stringify(value));
 const _plural = (count, word) => `${count} ${word}${count > 1 ? 's' : ''}`;
 const _rateLabel = value => String(value).replace('.', ',');
 const _resource = id => ALL_RESOURCES.find(resource => resource.res === id) || SPELL_COST_COLS[0];

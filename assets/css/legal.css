@@ -50,7 +50,7 @@
 .consent-setting { display:flex; align-items:center; justify-content:space-between; gap:20px; padding:16px 0; border-top:1px solid var(--border); }
 .consent-setting p { margin:4px 0 0; color:var(--text-muted); font-size:.82rem; }
 .consent-setting input { width:22px; height:22px; accent-color:var(--gold); flex:none; }
-.consent-required { color:var(--emerald); font-size:.75rem; font-weight:700; white-space:nowrap; }
+.consent-required { color:var(--emerald-tx); font-size:.75rem; font-weight:700; white-space:nowrap; }
 .consent-settings__actions { justify-content:flex-end; padding-top:18px; border-top:1px solid var(--border); }
 
 .auth-legal { margin-top:1rem; display:flex; justify-content:center; flex-wrap:wrap; gap:8px 14px; color:var(--text-muted); font-size:.72rem; }

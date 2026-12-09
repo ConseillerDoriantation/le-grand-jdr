@@ -15,8 +15,8 @@ import { _esc } from './html.js';
 import { DEFAULT_CRAFT_CONFIG } from './craft-engine.js';
 
 let _cfg = null;
-let _skills = [];
-let _shopItems = [];
+const _skills = [];
+const _shopItems = [];
 const PALIERS = [1, 2, 3];
 const STARS = { 1: '★', 2: '★★', 3: '★★★' };
 

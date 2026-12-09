@@ -10,7 +10,7 @@
 import { db, updateDoc, writeBatch, addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
-import { _esc, _norm, loadingHtml } from '../../shared/html.js';
+import { _esc, _norm, loadingHtml, foldText } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { openModal, confirmModal } from '../../shared/modal.js';
 import { buildInventoryEquipPatch, getArmorSetData, getCharFullDamageProfile, syncEquipmentAfterInventoryMutation, _getTraits } from '../../shared/equipment-utils.js';
@@ -62,6 +62,7 @@ import { deckHasRoomFor, getDeckUsage, isAlwaysPreparedSpell, spellValidationSta
 import { lsJson } from '../../shared/local-storage.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { combatStyleRuleLabels, detectCombatStyle, splitStyleLabel } from '../../shared/combat-styles.js';
+import { localDayKey } from '../../shared/format.js';
 
 let _miniTab = 'combat'; // onglet actif de la mini-fiche (état local)
 let _msSac   = 'obj';    // sous-onglet du Sac : 'obj' | 'craft'
@@ -143,8 +144,7 @@ function _msEquipContributionHtml(item = {}, opts = {}) {
 }
 
 function _msRarityMeta(item = {}) {
-  const raw = String(item.rarete || item.rarity || '').trim().toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s-]+/g, '_');
+  const raw = foldText(item.rarete || item.rarity || '').trim().replace(/[\s-]+/g, '_');
   const map = {
     '1': ['Commun', '#9ca3af'], commun: ['Commun', '#9ca3af'], commune: ['Commun', '#9ca3af'],
     '2': ['Peu commun', '#22c38e'], peu_commun: ['Peu commun', '#22c38e'], peu_commune: ['Peu commun', '#22c38e'],
@@ -471,6 +471,8 @@ function _msInitPop() {
     _msClosePop();
   }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && _msPop) { e.preventDefault(); e.stopImmediatePropagation(); _msClosePop(); } }, true);
+  // Entrée valide le montant du Compte (ex-onkeydown inline, refusé par la CSP).
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('.vtt-ms-tx-inp.amt')) e.target.blur(); });
 }
 function _msPopHtml(c, uid) {
   const p = _msPop; if (!p) return '';
@@ -834,7 +836,7 @@ async function _vttMsRecycle(charId, uid, invIndex) {
   if (!cat) { showNotif('Cet objet ne peut pas être démonté.', 'info'); return; }
 
   await _msEnsureShop();
-  try { await Promise.all([loadCraftSettings(), loadUpgradeSettings()]); } catch {}
+  try { await Promise.all([loadCraftSettings(), loadUpgradeSettings()]); } catch (err) { console.warn('[vtt-mini-fiche] chargement des réglages d’artisanat', err); }
   const cfg = getCraftSettings();
   const upgradeCfg = getUpgradeSettings();
   const cost = Math.max(0, Number(upgradeCfg.trait?.deconstructCost) || 0);
@@ -912,7 +914,7 @@ async function _vttMsRecycle(charId, uid, invIndex) {
   if (cost > 0) {
     const compte = { recettes: [], depenses: [], ...(c.compte || {}) };
     c.compte = { ...compte, depenses: [...(compte.depenses || []), {
-      date: new Date().toISOString().slice(0, 10), libelle: `Démontage : ${item.nom || 'objet'}`, montant: cost,
+      date: localDayKey(), libelle: `Démontage : ${item.nom || 'objet'}`, montant: cost,
     }] };
   }
   _msPop = null;
@@ -1265,7 +1267,7 @@ function _vttSpellCardHtml(s, i, c, uid, canEdit, deckCount = 0, deckMax = Infin
   const toggle = alwaysPrepared
     ? '<div class="toggle on is-always" title="Toujours prêt · aucun emplacement consommé"></div>'
     : canEdit
-    ? `<div class="toggle ${s.actif?'on':''} ${(!canActivate && !s.actif)?'is-locked':''}" data-vtt-fn="_vttToggleMsSort" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}"></div>`
+    ? `<div class="toggle ${s.actif?'on':''} ${(!canActivate && !s.actif)?'is-locked':''}" data-vtt-fn="_vttToggleMsSort" role="button" aria-pressed="${s.actif ? 'true' : 'false'}" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}"></div>`
     : `<div class="toggle ${s.actif?'on':''}"></div>`;
   return `<article class="cs-spellcard ${s.actif?'is-actif':''} ${alwaysPrepared?'is-always-prepared':''} ${vs==='no'?'is-refused':''}" style="--type-col:${typeCol}"
       data-name="${_esc(_norm(s.nom||''))}" data-cat="${_esc(s.catId||'__none')}" data-actif="${s.actif?1:0}">
@@ -1336,7 +1338,7 @@ function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax) {
   }
   const filterType = types.includes('offensif') ? 'off' : types.includes('defensif') ? 'def' : 'uti';
   return `<div class="vtt-ms-sp${open ? ' open' : ''}${s.actif ? ' on' : ''}" style="--tc:${typeCol}" data-name="${_esc(_norm(s.nom || ''))}" data-cat="${_esc(s.catId || '__none')}" data-type="${filterType}" data-actif="${s.actif ? 1 : 0}">
-    <div class="vtt-ms-sp-row" data-vtt-fn="_vttMsToggleSpell" data-vtt-args="${s.id || i}">
+    <div class="vtt-ms-sp-row" data-vtt-fn="_vttMsToggleSpell" role="button" data-vtt-args="${s.id || i}">
       <span class="vtt-ms-sp-ico">${s.icon ? _esc(s.icon) : '✦'}</span>
       <div class="vtt-ms-sp-b"><div class="vtt-ms-sp-nm"><span>${_esc(s.nom || 'Sans nom')}</span>${badges}</div><div class="vtt-ms-sp-meta"><span class="vtt-ms-sp-act ${acfg[2]}" style="--ac:${acfg[1]}">${acfg[0]}</span><span class="vtt-ms-sp-cost-label${cost.costReduced ? ' reduced' : ''}" title="${cost.costReduced ? `Coût de base ${cost.pmBase} ${_esc(cost.resLabel)}` : 'Coût du sort'}">${costHtml}</span></div></div>
       <div class="vtt-ms-sp-main"${primary ? ` style="--fxc:${primary.color}" title="${_esc(primary.lbl || '')}"` : ''}><b>${primary ? `${primary.icon} ${_esc(primary.val)}` : '—'}</b></div>
@@ -1428,7 +1430,7 @@ function _msTabCompte(c, uid, canEdit, { compact = false } = {}) {
 
   const addForm = canEdit ? `<div class="vtt-ms-tx-add">
       <input id="vtt-ms-cpt-lib" class="vtt-ms-tx-inp" type="text" placeholder="Libellé (ex. Vente potion)" maxlength="60">
-      <input id="vtt-ms-cpt-amt" class="vtt-ms-tx-inp amt" type="number" min="1" step="1" placeholder="Montant" inputmode="numeric" onkeydown="if(event.key==='Enter')this.blur()">
+      <input id="vtt-ms-cpt-amt" class="vtt-ms-tx-inp amt" type="number" min="1" step="1" placeholder="Montant" inputmode="numeric">
     </div>
     <div class="vtt-ms-tx-btns">
       <button class="vtt-ms-tx-btn pos" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|1">+ Recette</button>
@@ -1635,7 +1637,7 @@ let _msCraftRecipes = null;   // recettes chargées (array) | null = pas encore 
 let _msCraftLoading = false;
 let _msCraftShop    = null;   // items boutique (chargés à la demande : recettes + images du sac)
 let _msCraftConfirm = null;   // id de recette en confirmation inline
-let _msCraftResult  = {};     // id de recette → { win, txt } affiché 6 s sur la carte
+const _msCraftResult  = {};     // id de recette → { win, txt } affiché 6 s sur la carte
 let _msShopLoading  = false;
 
 // Charge le catalogue boutique une fois (cache session) pour résoudre les images
@@ -2184,7 +2186,7 @@ async function _forgeRun() {
   _forgeBusy = false;
 
   // 5) Jet de compétence (stats) + log VTT (visible à la table).
-  try { await bumpSkill(c.id, c.nom || '', comp.disc ? `Forge · ${comp.disc}` : 'Forge', { natural: d20, total: res.roll.total, crit: d20 === 20, fumble: d20 === 1 }); } catch {}
+  try { await bumpSkill(c.id, c.nom || '', comp.disc ? `Forge · ${comp.disc}` : 'Forge', { natural: d20, total: res.roll.total, crit: d20 === 20, fumble: d20 === 1 }); } catch (err) { console.warn('[vtt-mini-fiche] statistique du jet de forge', err); }
   const authorName = STATE.profile?.pseudo || STATE.profile?.prenom || c.nom || 'Joueur';
   addDoc(_logCol(), {
     type: 'craft', authorId: STATE.user?.uid || null, authorName, characterId: charId || null,

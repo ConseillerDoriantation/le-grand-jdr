@@ -2,6 +2,7 @@
 // modale MJ, au rendu du chat et aux tests de compatibilité des alias.
 
 import { githubPagesUrl } from './github-folder.js';
+import { foldText } from './html.js';
 
 export const EMOTE_NAME_MAX = 32;
 export const EMOTE_NAME_RE = /^[a-z0-9_]{1,32}$/;
@@ -20,10 +21,7 @@ export function resolveEmoteImageUrl(value) {
 }
 
 export function sanitizeEmoteName(value) {
-  return String(value || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+  return foldText(value || '')
     .replace(/[\s.\-]+/g, '_')
     .replace(/[^a-z0-9_]/g, '')
     .replace(/^_+|_+$/g, '')

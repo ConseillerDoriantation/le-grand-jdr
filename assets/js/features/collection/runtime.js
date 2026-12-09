@@ -5,7 +5,8 @@ import { compressDataUrl, readImageFileAsDataUrl, uploadJpeg } from '../../share
 import { attachPanZoomCrop, panZoomCropHTML } from '../../shared/image-crop.js';
 import { showNotif } from '../../shared/notifications.js';
 import { loadCollectionStore, markVisited, persistStore, snapshotStore } from './data.js';
-import { _esc as esc } from '../../shared/html.js';
+import { _esc as esc, foldText } from '../../shared/html.js';
+import { localDayKey } from '../../shared/format.js';
 
 let _initialized = false;
 let _savedSnapshot = { shelves: [], backs: [], items: [] };
@@ -33,14 +34,14 @@ const D = { backs: [], shelves: [], items: [], lastVisit: '' };
 const S = Object.assign({ view: 'mj', shelf: 'destin', size: 'm', closed: {} },
   (() => { try { return JSON.parse(localStorage.getItem(LS()) || '{}'); } catch (e) { return {}; } })(),
   { sel: [], anchor: null, q: '', flt: 'all', xp: null, drawer: null, dosPick: null, flip: {}, modal: null });
-const persist = () => { try { localStorage.setItem(LS(), JSON.stringify({ view: S.view, shelf: S.shelf, size: S.size, closed: S.closed })); } catch (e) {} };
+const persist = () => { try { localStorage.setItem(LS(), JSON.stringify({ view: S.view, shelf: S.shelf, size: S.size, closed: S.closed })); } catch { /* stockage indisponible */ } };
 const A = {}, IN = {}, CH = {};
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const norm = foldText;
 const uid = () => Math.random().toString(36).slice(2, 8);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDayKey();
 const fmtDate = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }); } catch (e) { return d; } };
 const ROMAN = 'I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI XVII XVIII XIX XX XXI XXII XXIII XXIV XXV XXVI XXVII XXVIII XXIX XXX XXXI XXXII XXXIII XXXIV XXXV XXXVI'.split(' ');
 const roman = n => ROMAN[n - 1] || String(n);
@@ -177,11 +178,11 @@ function renderShelves() {
 }
 function keep(fn) {
   const a = document.activeElement, k = a?.dataset?.k; let s = null, e = null;
-  try { s = a.selectionStart; e = a.selectionEnd; } catch (x) {}
+  try { s = a.selectionStart; e = a.selectionEnd; } catch { /* input sans sélection (type number…) */ }
   fn();
   if (!k) return;
   const n = document.querySelector(`[data-k="${CSS.escape(k)}"]`);
-  if (n && n !== document.activeElement) { n.focus({ preventScroll: true }); try { if (s != null) n.setSelectionRange(s, e); } catch (x) {} }
+  if (n && n !== document.activeElement) { n.focus({ preventScroll: true }); try { if (s != null) n.setSelectionRange(s, e); } catch { /* input sans sélection (type number…) */ } }
 }
 
 /* ── toasts, enregistrement, annulation ──────────────────── */

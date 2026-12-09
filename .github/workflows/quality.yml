@@ -1,0 +1,45 @@
+# Contrôle qualité : mêmes vérifications que le hook .githooks/pre-commit,
+# mais sur tout le dépôt et impossibles à contourner (--no-verify).
+# Le site n'a pas de build : ce workflow ne déploie rien, il ne fait que vérifier.
+name: Qualité
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TZ: Europe/Paris   # même fuseau que les joueurs : les clés de jour locales en dépendent
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Dépendances de dev (eslint, globals)
+        run: npm ci
+
+      - name: Lint JS (0 erreur, 0 avertissement)
+        run: npm run lint -- --max-warnings 0
+
+      - name: Variables CSS lues sans repli et jamais définies
+        run: node tools/css-vars.mjs --strict
+
+      - name: Valeurs CSS en dur identiques à un token (taille, durée, z-index)
+        run: node tools/css-tokens.mjs --strict
+
+      - name: Tests
+        run: node --test

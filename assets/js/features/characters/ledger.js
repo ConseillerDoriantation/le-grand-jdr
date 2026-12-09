@@ -12,6 +12,8 @@ import {
   endOfDayBalances, filterLedger, flattenLedger, ledgerRawBalance,
   ledgerSuggestions, parseLedgerDate, validateLedgerDelete, validateLedgerEdit,
 } from '../../shared/ledger-logic.js';
+import { deepClone as clone } from '../../shared/clone.js';
+import { formatGold } from '../../shared/format.js';
 
 const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', send: '<path d="M7 17 17 7M8 7h9v9"/>',
@@ -49,12 +51,9 @@ const COMPOSER = {
   sub: { title: "Retirer de l'or", help: "Auberge, services, pots-de-vin… Les achats de la Boutique et de l'Artisan s'inscrivent tout seuls.", placeholder: 'Ex. Auberge du Pont-Levis' },
   send: { title: "Envoyer de l'or", help: "L'or quitte ta bourse et arrive aussitôt dans celle du destinataire.", placeholder: 'Ex. Part du butin' },
 };
-const NUMBER_FORMAT = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
-const formatGold = value => NUMBER_FORMAT.format(Math.round((Number(value) || 0) * 100) / 100);
 const roundGold = value => Math.round((Number(value) || 0) * 100) / 100;
 const parseAmount = value => { const parsed = Number.parseFloat(String(value ?? '').replace(/[\s\u202f\u00a0]/g, '').replace(',', '.')); return Number.isFinite(parsed) ? roundGold(Math.abs(parsed)) : 0; };
 const cleanAmount = value => String(value || '').replace(/[^\d.,]/g, '').replace(/[.,](?=.*[.,])/g, '');
-const clone = value => typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value));
 const two = value => String(value).padStart(2, '0');
 const todayIso = () => { const date = new Date(); return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`; };
 const dateFromKey = key => new Date(Math.floor(key / 10000), Math.floor(key / 100) % 100 - 1, key % 100);
@@ -77,7 +76,7 @@ function syncCharacter(character) {
 function refreshBalance(character) {
   const value = formatGold(calcOr(character));
   document.querySelectorAll('.cs-or-amount, .or-card-amount').forEach(el => { el.textContent = value; });
-  try { charSession.refresh(character); } catch {}
+  try { charSession.refresh(character); } catch (err) { console.warn('[ledger] rafraîchissement de la fiche', err); }
 }
 function rerender(charId, focusId = '', animateFrom = null) {
   const character = freshCharacter(charId);

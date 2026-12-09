@@ -10,7 +10,6 @@
 // par le routeur après rendu), getCurrentJournalSub, et les handlers câblés par
 // characters.js (registre data-action / data-change / data-blur).
 // ══════════════════════════════════════════════════════════════════════════════
-import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { updateInCol } from '../../data/firestore.js';
 import { _esc } from '../../shared/html.js';
@@ -203,7 +202,7 @@ function _markSorting(evt, on = true) {
 // on bascule l'état validé en glissant une quête d'une liste à l'autre.
 let _questsSortables = [];
 function _bindQuetesDnd(c, canEdit) {
-  _questsSortables.forEach(s => { try { s.destroy(); } catch {} });
+  _questsSortables.forEach(s => { try { s.destroy(); } catch { /* déjà détruit */ } });
   _questsSortables = [];
   if (!canEdit) return;
   const area = document.getElementById('char-tab-content'); if (!area) return;
@@ -345,7 +344,7 @@ function renderCharNotesV3(c, canEdit) {
 // Poignée ⠿ dans l'en-tête (n'interfère pas avec l'édition du titre/contenu).
 let _notesSortable = null;
 function _bindNotesDnd(c, canEdit) {
-  try { _notesSortable?.destroy(); } catch {}
+  try { _notesSortable?.destroy(); } catch { /* déjà détruit */ }
   _notesSortable = null;
   if (!canEdit) return;
   const area = document.getElementById('char-tab-content'); if (!area) return;

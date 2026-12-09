@@ -18,6 +18,7 @@ import { DAMAGE_RELATIONS } from '../shared/damage-profile.js';
 import {
   getShopItemEditableText, normalizeShopItemForTemplate, SHOP_TEMPLATE_MANAGED_FIELDS,
   shopItemToInvEntry, syncInventoryEntryFromShop,
+  inventoryHistoryActor,
 } from '../shared/inventory-utils.js';
 import { sanitizeRichTextHtml } from '../shared/rich-text.js';
 import { bindQuillEditors, getQuillHtml, markQuillSaved, quillEditorHtml } from '../shared/rich-text-quill.js';
@@ -61,6 +62,8 @@ import {
   equipmentSlotAcceptsItem, getEquipmentItemOptions, getEquipmentSlot,
   getEquipmentSlots, resolveEquipmentSlotForItem,
 } from '../shared/equipment-slots.js';
+import { deepClone } from '../shared/clone.js';
+import { formatGold as _fmtOr } from '../shared/format.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS — remplace les onclick/oninput/onchange inline
@@ -74,13 +77,6 @@ document.addEventListener('keydown', _shopCatKeydown, true);
 document.addEventListener('paste', _shopCatPaste);
 
 // ══════════════════════════════════════════════════════════════════════════════
-function _inventoryHistoryActor() {
-  return {
-    actorUid: STATE.user?.uid || '',
-    actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-  };
-}
-
 // TEMPLATES DE CHAMPS PAR TYPE DE BOUTIQUE
 // ══════════════════════════════════════════════════════════════════════════════
 const TEMPLATES = {
@@ -239,18 +235,18 @@ const PAGE_SIZE = 24; // divisible par 2, 3, 4 et 6 colonnes
 
 // Filtres actifs (multi-sélection)
 let _filterSearch = '';
-let _filterTags   = new Set(); // valeurs de tags actifs
+const _filterTags   = new Set(); // valeurs de tags actifs
 let _filterSort   = localStorage.getItem('shop_sort') || 'ordre'; // ordre | nom | prix_asc | prix_desc | rarete
 // ── Smart filters (refonte boutique — lot 3) ────────────────────────────────
 // Ensemble de chips actives parmi : fav | payable | boost | upgrade | new.
 // Les filtres se cumulent en AND ; les compteurs sont recalculés à chaque render.
-let _smartFilters = new Set();
+const _smartFilters = new Set();
 
 // Panier local : aucun document Firestore supplémentaire et aucun listener.
 // Il est volontairement vidé au changement de personnage pour éviter qu'un
 // achat soit payé par le mauvais personnage.
-let _cart = new Map();       // itemId → quantité
-let _cartTrades = new Set(); // slots d'équipement repris au paiement
+const _cart = new Map();       // itemId → quantité
+const _cartTrades = new Set(); // slots d'équipement repris au paiement
 let _cartOpen = false;
 let _detailItemId = null;
 
@@ -282,7 +278,7 @@ const CHAR_SMART_KINDS = new Set(['payable', 'boost', 'upgrade']);
 // Vue : 'grille' (cartes) | 'liste' (tableau dense). Reprend l'ancien réglage
 // « Liste » des tweaks s'il existait. Le panneau Filtres garde son état ouvert.
 function _lsGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
-function _lsSet(key, val) { try { localStorage.setItem(key, val); } catch {} }
+function _lsSet(key, val) { try { localStorage.setItem(key, val); } catch { /* stockage indisponible */ } }
 let _shopView = (() => {
   const v = _lsGet('shop_view');
   if (v === 'grille' || v === 'liste') return v;
@@ -1633,18 +1629,14 @@ function _itemDeltas(item, char) {
   }
   ITEM_STAT_META.forEach(m => {
     let cb = 0, nb = 0;
-    try { cb = cur ? getItemStatBonus(cur, m.full) : 0; } catch {}
-    try { nb = getItemStatBonus(item, m.full); } catch {}
+    try { cb = cur ? getItemStatBonus(cur, m.full) : 0; } catch (err) { console.debug('[shop] bonus de stat d’objet', err); }
+    try { nb = getItemStatBonus(item, m.full); } catch (err) { console.debug('[shop] bonus de stat d’objet', err); }
     if (nb !== cb) diffs.push({ lbl: m.short, before: cb, after: nb, d: nb - cb });
   });
   const curCa  = (parseInt(cur?.ca) || 0) + (parseInt(cur?.caBonus) || 0);
   const itemCa = (parseInt(item.ca) || 0) + (parseInt(item.caBonus) || 0);
   if (itemCa !== curCa) diffs.push({ lbl: 'CA', before: curCa, after: itemCa, d: itemCa - curCa });
   return { slot, current: cur, diffs, gain: shopUpgradeGain(diffs) };
-}
-
-function _fmtOr(n) {
-  return (Number(n) || 0).toLocaleString('fr-FR');
 }
 
 // Bouton panier partagé carte ↔ liste ↔ fiche. Une ligne déjà ajoutée devient
@@ -1919,7 +1911,7 @@ async function _sellCurrentEquipForShop(slot, draft = null) {
     draft.tradeIndices.add(invIndex);
     draft.reprises += prixVente;
     draft.history.push(makeInventoryHistoryEntry('sell', invItem, 1, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Boutique',
       note: `${prixVente} or`,
     }));
@@ -2167,7 +2159,7 @@ function _applyPurchase(char, item, qty, draft = _newPurchaseDraft(char)) {
   });
   for (let i = 0; i < qty; i++) draft.inventory.push({ ...invItem });
   draft.history.push(makeInventoryHistoryEntry('add', invItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Boutique',
     note: `${prix * qty} or`,
   }));
@@ -2494,7 +2486,7 @@ export async function sellInvItemFromShop(charId, invIndex, opts = {}) {
     inv.splice(invIndex, 1);
     const equipSync = syncEquipmentAfterInventoryMutation(c, [invIndex]);
     const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('sell', item, 1, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Boutique',
       note: `${prixVente} or`,
     }));
@@ -3219,7 +3211,7 @@ async function _shopLoadDiceSkills() {
       _shopDiceSkillsCache = doc.skills;
       return _shopDiceSkillsCache;
     }
-  } catch {}
+  } catch (err) { console.warn('[shop] chargement des compétences de dés', err); }
   // Fallback : liste par défaut
   try {
     const mod = await import('../shared/dice-skills.js');
@@ -3525,7 +3517,7 @@ function _siBonusCount(item = {}) {
 
 function _siStepperHtml(label, field, value) {
   const num = Number(value) || 0;
-  return `<div class="si-stepper${num > 0 ? ' is-positive' : num < 0 ? ' is-negative' : ''}"><span>${label}</span><button type="button" data-sh-action="editorStep" data-field="${field}" data-delta="-1">−</button><input type="number" id="si-${field}" value="${num}"><button type="button" data-sh-action="editorStep" data-field="${field}" data-delta="1">＋</button></div>`;
+  return `<div class="si-stepper${num > 0 ? ' is-positive' : num < 0 ? ' is-negative' : ''}"><span>${label}</span><button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="${field}" data-delta="-1">−</button><input type="number" id="si-${field}" value="${num}"><button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="${field}" data-delta="1">＋</button></div>`;
 }
 
 function _siBonusHtml(item) {
@@ -3567,9 +3559,9 @@ function _siCommerceHtml(item, tplKey) {
     </label>
     <div class="si-field si-commerce-stock"><span>Stock</span><div>
       <div class="si-stock-stepper${infinite ? ' is-disabled' : ''}">
-        <button type="button" data-sh-action="editorStep" data-field="dispo" data-delta="-1" ${infinite ? 'disabled' : ''}>−</button>
+        <button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="dispo" data-delta="-1" ${infinite ? 'disabled' : ''}>−</button>
         <input type="number" id="si-dispo" value="${stock}" min="0" inputmode="numeric" ${infinite ? 'disabled' : ''}>
-        <button type="button" data-sh-action="editorStep" data-field="dispo" data-delta="1" ${infinite ? 'disabled' : ''}>＋</button>
+        <button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="dispo" data-delta="1" ${infinite ? 'disabled' : ''}>＋</button>
       </div>
       <input type="checkbox" id="si-dispo-infini" ${infinite ? 'checked' : ''} hidden>
       <button type="button" id="si-dispo-infini-btn" class="si-infinite-toggle${infinite ? ' is-on' : ''}" data-sh-action="dispoInfiniBtn" aria-pressed="${infinite}"><i></i><span>∞ Illimité</span></button>
@@ -4192,7 +4184,7 @@ function _buildFieldsHtml(tpl,item) {
       const parsed = _parseLegacyStats(item||{});
       html+=`<div class="form-group sh-field-full"><label>${f.label}</label>
         <div class="sh-bonus-row">
-          ${ITEM_STATS.map(stat=>`<div class="si-stepper"><span>${stat.short}</span><button type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="-1">−</button><input type="number" id="si-${stat.store}" value="${parsed[stat.store]||0}"><button type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="1">＋</button></div>`).join('')}
+          ${ITEM_STATS.map(stat=>`<div class="si-stepper"><span>${stat.short}</span><button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="-1">−</button><input type="number" id="si-${stat.store}" value="${parsed[stat.store]||0}"><button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="1">＋</button></div>`).join('')}
         </div>
       </div>`;
     } else if(f.type==='derived_bonus_grid'){
@@ -4206,7 +4198,7 @@ function _buildFieldsHtml(tpl,item) {
       ];
       html+=`<div class="form-group sh-field-full"><label>${f.label} <span style="font-size:.7rem;color:var(--text-dim);font-weight:400">— ajoutés au calcul de base quand l'objet est équipé</span></label>
         <div class="sh-bonus-row">
-          ${D.map(d=>`<div class="si-stepper" title="${d.label}"><span>${d.icon} ${d.short}</span><button type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="-1">−</button><input type="number" id="si-${d.id}" value="${item?.[d.id]||0}"><button type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="1">＋</button></div>`).join('')}
+          ${D.map(d=>`<div class="si-stepper" title="${d.label}"><span>${d.icon} ${d.short}</span><button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="-1">−</button><input type="number" id="si-${d.id}" value="${item?.[d.id]||0}"><button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="1">＋</button></div>`).join('')}
         </div>
       </div>`;
     } else if(f.type==='skill_bonus_grid'){
@@ -4228,7 +4220,7 @@ function _buildFieldsHtml(tpl,item) {
           </select>
           <input type="number" class="input-field" id="si-skill-val" placeholder="+1" min="-10" max="10"
             style="width:80px;text-align:center">
-          <button type="button" class="btn btn-outline btn-sm" data-sh-action="skillAdd">＋</button>
+          <button aria-label="Ajouter une compétence" type="button" class="btn btn-outline btn-sm" data-sh-action="skillAdd">＋</button>
         </div>
       </div>`;
       // Le HTML n'est pas encore dans le DOM (on construit la string).
@@ -4662,7 +4654,7 @@ async function saveShopItem(itemId, { createAnother = false } = {}) {
       } else if (f.type === 'damage_with_stat') {
         data.degats = document.getElementById('si-degats')?.value.trim() || '';
         let statsArr = [];
-        try { statsArr = JSON.parse(document.getElementById('si-degats-stats-data')?.value || '[]'); } catch {}
+        try { statsArr = JSON.parse(document.getElementById('si-degats-stats-data')?.value || '[]'); } catch { /* valeur illisible : liste vide */ }
         statsArr = statsArr.map(_normalizeStatKey).filter(Boolean);
         data.degatsStats = statsArr;
         data.degatsStat = statsArr[0] || '';
@@ -5142,7 +5134,7 @@ function _renderAtelierDoll() {
     return `<button type="button" class="at3-slot${item ? '' : ' is-empty'}${changed ? ' is-changed' : ''}${active ? ' is-active' : ''}${locked ? ' is-locked' : ''}"
       ${area ? `style="grid-area:${area};--rar:${rare.color || 'var(--border-md)'}"` : `style="--rar:${rare.color || 'var(--border-md)'}"`}
       data-sh-action="atelierSelectSlot" data-slot="${_esc(slot.id)}" ${locked ? 'disabled' : ''}>
-      ${changed && !locked ? `<span class="at3-slot-undo" data-sh-action="atelierRevertSlot" data-slot="${_esc(slot.id)}" title="Revenir à l'équipement actuel">${_shopIcon('undo')}</span>` : ''}
+      ${changed && !locked ? `<span class="at3-slot-undo" data-sh-action="atelierRevertSlot" role="button" data-slot="${_esc(slot.id)}" title="Revenir à l'équipement actuel">${_shopIcon('undo')}</span>` : ''}
       <span class="at3-slot-icon"${visual.image ? ` style="background-image:url('${_esc(visual.image)}')"` : ''}>${locked ? _shopIcon('lock') : visual.image ? '' : _esc(visual.glyph)}</span>
       <small>${_esc(slot.label)}</small><b>${locked ? '2 mains' : item?.nom ? _esc(item.nom) : 'Vide'}</b>
     </button>`;
@@ -5257,7 +5249,7 @@ function _renderAtelierItems() {
   const owned = _atelierOwnedCounts();
   const equipped = _atelierEquippedIds();
   const q = _norm(_atelier.q);
-  let rows = _atelierItemsForSlot(slot.id)
+  const rows = _atelierItemsForSlot(slot.id)
     .filter(item => !q || _searchIncludes(_itemSearchText(item), q))
     .filter(item => _atelier.src === 'all' || (_atelier.src === 'own' ? owned.has(item.id) || Object.values(equipped).includes(item.id) : !owned.has(item.id) && !Object.values(equipped).includes(item.id)))
     .map(item => ({ item, ..._atelierCandidateInfo(item.id) }));
@@ -5313,7 +5305,7 @@ function _renderAtelier() {
   else if (focused) requestAnimationFrame(() => {
     const input = document.getElementById('atelier-search');
     input?.focus();
-    try { input?.setSelectionRange(caret, caret); } catch {}
+    try { input?.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
   });
 }
 
@@ -5349,9 +5341,7 @@ async function _atelierSaveBuild() {
 async function _atelierDeleteBuild(buildId = _atelier.buildId) {
   const c = _getActiveShopChar();
   if (!c || buildId === 'equip') return;
-  const clone = value => (typeof structuredClone === 'function'
-    ? structuredClone(value)
-    : JSON.parse(JSON.stringify(value)));
+  const clone = deepClone;
   const wasActive = buildId === _atelier.buildId;
   const savedIndex = (c.shopBuilds || []).findIndex(build => build.id === buildId);
   const localIndex = _atelier.localBuilds.findIndex(build => build.id === buildId);
@@ -5796,7 +5786,7 @@ Object.assign(shHandlers, {
   },
   editorDamageStat: (el) => {
     const hidden = document.getElementById('si-degats-stats-data'); if (!hidden) return;
-    let values = []; try { values = JSON.parse(hidden.value || '[]'); } catch {}
+    let values = []; try { values = JSON.parse(hidden.value || '[]'); } catch { /* valeur illisible : liste vide */ }
     const key = el.dataset.value;
     values = values.includes(key) ? values.filter(value => value !== key) : [...values, key];
     hidden.value = JSON.stringify(values);

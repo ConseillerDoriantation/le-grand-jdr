@@ -160,7 +160,7 @@ function _loadSpells() {
 }
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
-let _combatTabCache = { styles: null, dmgTypes: null };
+const _combatTabCache = { styles: null, dmgTypes: null };
 let _combatTabUi = { charId: '', open: null };
 let _inventoryCatalogRefreshQueued = false;
 
@@ -1007,9 +1007,9 @@ function _identityVitalBreakdownHtml(c, canEdit) {
   return `<div class="ids-vital-detail" data-vital-detail="${key}">
     <div class="ids-vital-detail-head"><b>${shortLabel}<br>maximum</b><span>${_esc(d.identityFormula)}</span></div>
     <div class="ids-base-row"><span>${shortLabel} de base</span>${canEdit ? `<div>
-      <button data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="-1">−</button>
+      <button aria-label="Diminuer" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="-1">−</button>
       <button class="ids-base-value" data-action="inlineEditNum" data-id="${c.id}" data-field="${d.baseField}" data-min="1" data-max="999">${d.baseValue}</button>
-      <button data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="1">+</button>
+      <button aria-label="Augmenter" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="1">+</button>
     </div>` : `<b>${d.baseValue}</b>`}</div>
     ${(d.identityItems || []).map(item => `<div class="ids-calc-row"><span>${_esc(item.label)}</span><b>${_esc(item.value)}</b></div>`).join('')}
     <div class="ids-vital-total"><span>Total</span><b>${_esc(String(d.result))}</b></div>
@@ -1146,7 +1146,7 @@ let _portraitGallerySortable = null;
 function _initPortraitGallerySortable(c) {
   const host = document.getElementById(`ids-gal-grid-${c.id}`);
   if (!host) return;
-  try { _portraitGallerySortable?.destroy(); } catch {}
+  try { _portraitGallerySortable?.destroy(); } catch { /* déjà détruit */ }
   _portraitGallerySortable = makeSortable(host, {
     prefix: 'char-portrait',
     draggable: '.ids-gal-item',
@@ -1200,7 +1200,7 @@ let _characterTitlesSortable = null;
 function _initCharacterTitlesSortable(c) {
   const host = document.getElementById(`identity-title-list-${c.id}`);
   if (!host) return;
-  try { _characterTitlesSortable?.destroy(); } catch {}
+  try { _characterTitlesSortable?.destroy(); } catch { /* déjà détruit */ }
   _characterTitlesSortable = makeSortable(host, {
     prefix: 'char-title',
     draggable: '.ids-title-item',
@@ -1703,7 +1703,7 @@ function _renderTabV3(tab, c, canEdit) {
 let _sortsCatSortable = null;
 function _bindSortsCatDrag(c, canEdit) {
   // Détruit le précédent Sortable s'il existe (évite les leaks au re-render)
-  try { _sortsCatSortable?.destroy(); } catch {}
+  try { _sortsCatSortable?.destroy(); } catch { /* déjà détruit */ }
   _sortsCatSortable = null;
   if (!canEdit) return;
   const wrap = document.getElementById('cs-sort-cats-wrap');
@@ -1774,7 +1774,7 @@ function _itemBonusBadges(it = {}) {
   // getItemStatBonus gère tous les alias ET les upgrades (upgrades.statBonus).
   Object.entries(_ITEM_STAT_LABELS).forEach(([fullKey, lbl]) => {
     let b = 0;
-    try { b = getItemStatBonus(it, fullKey); } catch {}
+    try { b = getItemStatBonus(it, fullKey); } catch (err) { console.debug('[characters] bonus de stat d’objet', err); }
     if (b) out.push({ lbl: `${lbl} ${b>0?'+':''}${b}`, cls: `stat-tone stat-${fullKey}` });
   });
   // Dérivés : applique le palier Artisan (upgrades.effectBonus) sur les positifs.
@@ -1829,7 +1829,7 @@ function renderCharCombatV3(c, canEdit) {
     const effect = getAttackMissEffect({ damageTypeId: context.damageTypeId, isMagicWeapon: context.isMagic, typeRules: rules }, damageTypes);
     return effect === 'half' ? { tone: 'arc', label: '½ dégâts' } : { tone: 'muted', label: '0 dégât' };
   };
-  let activeStyle = null; try { activeStyle = detectCombatStyle?.(c, styles); } catch {}
+  let activeStyle = null; try { activeStyle = detectCombatStyle?.(c, styles); } catch (err) { console.debug('[characters] détection du style de combat', err); }
   const styleColor = activeStyle?.couleur || activeStyle?.color || '#7a8fa8';
   const styleName = activeStyle ? plainStyleName(activeStyle) : 'Aucun style';
   const styleRules = activeStyle ? combatStyleRuleLabels(activeStyle) : [];
@@ -1850,7 +1850,7 @@ function renderCharCombatV3(c, canEdit) {
       const after = detectCombatStyle?.(hypo, styles);
       const afterN = after ? plainStyleName(after) : '';
       if (afterN && afterN !== before) sty = `Style : ${before || '—'} → ${afterN}`;
-    } catch {}
+    } catch (err) { console.debug('[characters] détection du style de combat', err); }
     const warn = (slot === primarySlot && weaponHands(item) === 2 && equip[secondarySlot]?.nom) ? `Range ${equip[secondarySlot].nom}` : '';
     return { line: parts.join(''), sty, warn };
   };

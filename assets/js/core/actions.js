@@ -4,65 +4,14 @@
 // Le dispatcher est appelé par navigation.js
 // ══════════════════════════════════════════════
 
+import { runActionHandler } from '../shared/action-pending.js';
+
 const ACTIONS = {};
 
-function _dispatchSettled(el, action, ok, error = null) {
-  if (typeof document.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
-  document.dispatchEvent(new CustomEvent('app:action-settled', {
-    detail: { element: el, action, ok, error },
-  }));
-}
-
-function _setPending(el) {
-  if (!el || el.dataset.actionPending === 'true') return false;
-  el.dataset.actionPending = 'true';
-  el.dataset.pendingWasDisabled = el.disabled ? 'true' : 'false';
-  el.setAttribute('aria-busy', 'true');
-  if ('disabled' in el) el.disabled = true;
-  el.classList.add('is-action-pending');
-  el._pendingTimer = setTimeout(() => {
-    if (el.dataset.actionPending === 'true') el.classList.add('is-action-pending-visible');
-  }, 180);
-  return true;
-}
-
-function _clearPending(el) {
-  if (!el) return;
-  clearTimeout(el._pendingTimer);
-  delete el._pendingTimer;
-  if ('disabled' in el && el.dataset.pendingWasDisabled !== 'true') el.disabled = false;
-  delete el.dataset.pendingWasDisabled;
-  delete el.dataset.actionPending;
-  el.removeAttribute('aria-busy');
-  el.classList.remove('is-action-pending', 'is-action-pending-visible');
-}
-
 // Un handler `async` qui échoue rendait un rejet que personne n'attendait :
-// aucune trace visible, le clic semblait simplement « ne rien faire ». On
-// signale désormais l'échec (console + toast) pour toutes les actions.
-function _runHandler(handler, el, event, action) {
-  const fail = (err) => {
-    console.error(`[action] ${action}`, err);
-    _dispatchSettled(el, action, false, err);
-    import('../shared/notifications.js')
-      .then(({ showNotif }) => showNotif('Action impossible — voir la console.', 'error'))
-      .catch(() => {});
-  };
-  try {
-    const out = handler(el, event);
-    if (out && typeof out.then === 'function') {
-      _setPending(el);
-      Promise.resolve(out)
-        .then(result => _dispatchSettled(el, action, result !== false))
-        .catch(fail)
-        .finally(() => _clearPending(el));
-    } else {
-      _dispatchSettled(el, action, out !== false);
-    }
-  } catch (err) {
-    fail(err);
-  }
-}
+// aucune trace visible, le clic semblait simplement « ne rien faire ». L'échec
+// est signalé (console + toast) pour toutes les actions : voir action-pending.js.
+const _runHandler = (handler, el, event, action) => runActionHandler(handler, el, event, action, { tag: 'action' });
 
 /**
  * Enregistre un ensemble d'actions depuis une feature.

@@ -13,7 +13,7 @@ import {
 import { bindScopedActions } from '../shared/scoped-actions.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
-import { _esc } from '../shared/html.js';
+import { _esc, foldText } from '../shared/html.js';
 import { attachDropAndCrop } from '../shared/image-crop.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { getMyCharacters } from '../shared/char-stats.js';
@@ -50,7 +50,7 @@ const ICONS = {
 };
 const icon = (name, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 const initials = (value = '') => value.trim().charAt(0).toUpperCase() || 'M';
-const norm = (value = '') => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const norm = foldText;
 const plural = (n, one, many = `${one}s`) => n > 1 ? many : one;
 
 const MM = {
@@ -241,7 +241,7 @@ function propertiesHtml(item) {
     ${editable ? propertyRow('Type', `<div class="mm-segment"><button class="${item.type !== 'event' ? 'on' : ''}" data-mm-action="type" data-value="mission">Mission</button><button class="${item.type === 'event' ? 'on' : ''}" data-mm-action="type" data-value="event">Événement</button></div>`) : ''}
     ${propertyRow('Axe', valueButton('axis', item.axe ? `<i class="mm-dot" style="background:${axisColor(item.axe)}"></i>${_esc(item.axe)}` : '', 'Aucun axe'))}
     ${propertyRow('Acte', valueButton('act', _esc(item.acte || 'Acte I'), 'Acte I'))}
-    ${editable ? propertyRow('Ordre', `<div class="mm-step"><button data-mm-action="order" data-delta="-1">−</button><b>${Number(item.ordre) || 0}</b><button data-mm-action="order" data-delta="1">+</button></div>`) : ''}
+    ${editable ? propertyRow('Ordre', `<div class="mm-step"><button aria-label="Diminuer l’ordre" data-mm-action="order" data-delta="-1">−</button><b>${Number(item.ordre) || 0}</b><button aria-label="Augmenter l’ordre" data-mm-action="order" data-delta="1">+</button></div>`) : ''}
     ${propertyRow('Date', editable ? `<input class="ed-in" value="${_esc(item.date || '')}" placeholder="Session, date…" data-mm-action="commit" data-mm-on="change" data-field="date">` : `<span class="mm-property-value"><span>${_esc(item.date || '—')}</span></span>`)}
     ${propertyRow('Lieu', editable ? `<input class="ed-in" value="${_esc(item.lieu || '')}" placeholder="Où ça se passe" data-mm-action="commit" data-mm-on="change" data-field="lieu">` : `<span class="mm-property-value"><span>${_esc(item.lieu || '—')}</span></span>`)}
     ${editable ? propertyRow('Visibilité', `<button class="mm-switch-wrap" data-mm-action="visibility"><span class="mm-switch${item.visibleJoueurs !== false ? ' on' : ''}"><i></i></span>${item.visibleJoueurs !== false ? 'Joueurs' : 'MJ seulement'}</button>`) : ''}

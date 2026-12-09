@@ -169,7 +169,7 @@
   font-size: 0.82rem;
   font-weight: 500;
   cursor: pointer;
-  transition: all 0.25s;
+  transition: all var(--dur-base);
   border-radius: 6px;
 }
 
@@ -223,7 +223,7 @@
   font-size: 0.85rem;
   letter-spacing: 0.06em;
   cursor: pointer;
-  transition: all 0.25s;
+  transition: all var(--dur-base);
   text-transform: uppercase;
   box-shadow: 0 4px 20px rgba(226, 185, 111, 0.25);
 }
@@ -294,7 +294,7 @@
   font-size: 0.85rem;
   letter-spacing: 0.03em;
   cursor: pointer;
-  transition: all 0.25s;
+  transition: all var(--dur-base);
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
 }
 
@@ -345,7 +345,7 @@
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  transition: color 0.15s, background 0.15s;
+  transition: color var(--dur-fast), background var(--dur-fast);
 }
 .pw-toggle:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
 .pw-toggle:focus-visible { outline: 2px solid rgba(226, 185, 111, 0.5); outline-offset: 1px; }

@@ -23,6 +23,7 @@ import {
   armorSetAggregateAtCount,
   normalizeArmorSetKey,
 } from './armor-set-settings.js';
+import { foldText } from './html.js';
 
 // ── Arme par défaut (mains nues) ──────────────────────────────────────────────
 export const DEFAULT_UNARMED = Object.freeze({
@@ -108,11 +109,7 @@ export const _getTraits = getItemTraits;
 // -- Stats d'arme ---------------------------------------------------------------
 
 export function normalizeStatKey(value = '') {
-  const raw = String(value || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/^\+/, '');
+  const raw = foldText(value || '').trim().replace(/^\+/, '');
   if (!raw) return '';
   const map = {
     for: 'force', force: 'force', str: 'force',
@@ -385,8 +382,7 @@ export function normalizeArmorType(type = '') {
 
 // 2. Repli historique : anciennes fiches stockant « legere », « heavy »…
 function _legacyArmorType(type = '') {
-  const raw = String(type || '').trim().toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const raw = foldText(type || '').trim();
   if (!raw) return '';
   if (['leger', 'legere', 'light'].includes(raw)) return 'Légère';
   if (['intermediaire', 'medium', 'mid'].includes(raw)) return 'Intermédiaire';

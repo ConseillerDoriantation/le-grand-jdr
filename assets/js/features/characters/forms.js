@@ -19,6 +19,7 @@ import { makeSortable } from '../../shared/sortable-helper.js';
 import PAGES from '../pages.js';
 
 import { getCharacterById } from '../../shared/character-state.js';
+import { deepClone } from '../../shared/clone.js';
 let _newCharOwners = [];
 let _editTitres = [];
 let _titresSortable = null;
@@ -372,9 +373,7 @@ export async function duplicateSort(idx) {
   const prev = [...(c.deck_sorts||[])];
   const sorts = [...prev];
   const src = sorts[idx]; if (!src) return;
-  const clone = (typeof structuredClone === 'function')
-    ? structuredClone(src)
-    : JSON.parse(JSON.stringify(src));
+  const clone = deepClone(src);
   clone.id = spellUid();
   clone.nom = `${(src.nom || 'Sort').trim() || 'Sort'} (copie)`;
   clone.actif = false;
@@ -749,7 +748,7 @@ function _syncTitresFromDom() {
 function _initTitresSortable() {
   const list = document.getElementById('titres-list');
   if (!list) return;
-  try { _titresSortable?.destroy(); } catch {}
+  try { _titresSortable?.destroy(); } catch { /* déjà détruit */ }
   _titresSortable = makeSortable(list, {
     prefix: 'titre',
     handle: '.cs-titre-drag',

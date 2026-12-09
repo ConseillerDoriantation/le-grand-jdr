@@ -5,6 +5,7 @@ import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { isTypingTarget } from '../shared/typing-target.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { _esc } from '../shared/html.js';
+import { timeAgo } from '../shared/relative-time.js';
 import { confirmModal } from '../shared/modal.js';
 import { characterPortraitSrc } from '../shared/portraits.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
@@ -13,6 +14,7 @@ import { mergeRecurringPreset } from './agenda-utils.js';
 import { AGENDA_DAYS, AGENDA_SLOTS, createAgendaPlan } from './agenda-plan.js';
 import { agendaClass as cls, agendaMarkup as markup, createAgendaView } from './agenda-view.js';
 import PAGES from './pages.js';
+import { deepClone as clone } from '../shared/clone.js';
 
 let _ag, U, L, V;
 let bound = false;
@@ -37,7 +39,6 @@ const identity = uid => {
   _idMemo?.set(uid, key);
   return key;
 };
-const clone = value => structuredClone(value);
 const json = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const same = (a, b) => json(a) === json(b);
@@ -206,11 +207,7 @@ function plan(doc = _ag.nextSession) {
     pseudo: u => _userForUid(u)?.pseudo || _availabilityForUid(u)?.pseudo || (u === uid ? STATE.profile?.pseudo : '') || '?',
   });
 }
-function ago(ts) {
-  const n = Math.floor((Date.now() - (ts?.toMillis?.() ?? Number(ts))) / 60000);
-  if (!Number.isFinite(n)) return 'à une date inconnue';
-  return n < 1 ? 'à l’instant' : n < 60 ? 'il y a ' + n + ' min' : n < 1440 ? 'il y a ' + Math.floor(n / 60) + ' h' : 'il y a ' + Math.floor(n / 1440) + ' j';
-}
+const ago = ts => timeAgo(ts, { invalid: 'à une date inconnue', prefix: 'il y a ' });
 function refreshView() {
   withRenderMemo(() => {
     L = plan();

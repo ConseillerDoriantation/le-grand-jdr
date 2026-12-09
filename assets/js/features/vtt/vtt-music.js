@@ -27,7 +27,7 @@ let _musicState    = {};     // état Firestore courant
 let _musicCatalogStarted = false;
 let _musicCatalogLoading = false;
 let _musicCatalogReady   = null;
-let _musicSoundLoads     = new Map(); // soundId → Promise lecture doc ciblée
+const _musicSoundLoads     = new Map(); // soundId → Promise lecture doc ciblée
 let _audioEl       = null;   // HTMLAudioElement actif
 let _musicSearch   = ''; // filtre texte de recherche, persisté en session
 let _musicSel      = 'all'; // sélection du rail : 'all' | 'pool' | <playlistId>
@@ -649,7 +649,7 @@ function _renderRail() {
   const poolCount = _sounds.filter(s => !used.has(s.id)).length;
   const railRow = (sel, name, color, count, icon, plId) => {
     const playing = plId && _musicState.playing && _musicState.currentPlaylistId === plId && !_musicState.paused;
-    return `<div class="pl${_musicSel === sel ? ' sel' : ''}" data-vtt-fn="_vttMusicSelectRail" data-vtt-args="${sel}"${plId ? ` data-drop="${plId}" data-pl-id="${plId}"` : ''} tabindex="0">
+    return `<div class="pl${_musicSel === sel ? ' sel' : ''}" data-vtt-fn="_vttMusicSelectRail" role="button" data-vtt-args="${sel}"${plId ? ` data-drop="${plId}" data-pl-id="${plId}"` : ''} tabindex="0">
       ${plId ? `<span class="pl-grip" title="Déplacer la catégorie" aria-label="Déplacer la catégorie">${_mi('grip')}</span>` : ''}
       ${icon ? _mi(icon) : `<span class="dot" style="background:${color || '#6366f1'}"></span>`}
       <span class="nm">${_esc(name)}</span>${playing ? _MS_WAVE : ''}<span class="ct">${count}</span>
@@ -1209,7 +1209,7 @@ function _fadeOutAndDispose(el, ms) {
   if (!el) return;
   if (el._endedHandler) el.removeEventListener('ended', el._endedHandler);
   if (el._errorHandler) el.removeEventListener('error', el._errorHandler);
-  _fade(el, 0, ms, () => { try { el.pause(); el.src = ''; } catch {} });
+  _fade(el, 0, ms, () => { try { el.pause(); el.src = ''; } catch { /* lecteur déjà arrêté */ } });
 }
 
 // Fondu de sortie de la piste principale courante, puis nettoyage.
@@ -1580,7 +1580,7 @@ function _probeSoundUrl(url, timeoutMs = 10000) {
     const finish = (v) => {
       if (done) return; done = true; clearTimeout(t);
       a.onloadedmetadata = a.oncanplay = a.onerror = null;
-      try { a.src = ''; a.removeAttribute('src'); a.load(); } catch {}
+      try { a.src = ''; a.removeAttribute('src'); a.load(); } catch { /* lecteur déjà arrêté */ }
       resolve(v);
     };
     const t = setTimeout(() => finish('timeout'), timeoutMs);
@@ -1717,7 +1717,7 @@ async function _vttAddSoundToPlaylist(plId, soundId) {
     showNotif(`✅ « ${sound.name} » ajouté à ${pl.name}`, 'success');
   } catch (error) {
     pl.soundIds = previousIds;
-    try { _renderMusicPanel(); } catch {}
+    try { _renderMusicPanel(); } catch (err) { console.warn('[vtt-music] rendu du panneau musique', err); }
     console.error('[vtt music] ajout à la playlist:', error);
     // Surface la raison réelle (permission-denied, not-found, hors-ligne…) pour diagnostiquer.
     const why = error?.code || error?.message || String(error);
