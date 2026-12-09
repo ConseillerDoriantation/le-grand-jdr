@@ -707,7 +707,7 @@ function _atCtlHtml(set, ti, fi, f) {
   return _atStpHtml(ti, fi, f);
 }
 function _atKsub(f) {
-  if (f.kind === 'roll') return f.target?.startsWith('skill:') ? 'Prioritaire sur la règle de carac' : 'Tous les jets de cette carac';
+  if (f.kind === 'roll') return f.target?.startsWith('skill:') ? 'Prioritaire sur la règle de carac' : 'Tests et sauvegardes de cette carac';
   if (f.kind === 'pm') return f.value < 0 ? 'Réduction' : 'Surcoût';
   if (f.kind === 'save') return 'Ajouté au jet de sauvegarde';
   if (f.kind === 'resist') return 'Dégâts de ce type réduits de moitié';

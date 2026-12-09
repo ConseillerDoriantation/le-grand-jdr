@@ -429,19 +429,30 @@ export async function setSortValidation(idx, status, note) {
 // ══════════════════════════════════════════════
 // LIFECYCLE — création / suppression
 // ══════════════════════════════════════════════
+let _characterDeletionRunning = false;
 export async function deleteChar(id) {
-  if (!await confirmModal('Supprimer ce personnage ? Toutes ses références (trame, hauts-faits, PNJ, quêtes, bastion) seront également nettoyées.')) return;
-
-  // Suppression + cascades factorisées dans purgeCharacter (réutilisé par « Quitter
-  // l'aventure »). La suppression principale peut échouer (règles/réseau) → on stoppe.
+  if (!STATE.isAdmin) return showNotif('Demande au MJ de supprimer cette fiche : lui seul peut nettoyer toutes ses références.', 'info');
+  if (_characterDeletionRunning) return;
+  _characterDeletionRunning = true;
+  const adventureId = STATE.adventure?.id;
   try {
-    await purgeCharacter(id);
+    if (!await confirmModal(
+      'Supprimer définitivement la fiche, son inventaire et ses notes ? Ses liens dans l’aventure seront retirés. Les textes écrits et les historiques partagés ne sont pas effacés.',
+      { title: 'Supprimer le personnage', confirmLabel: 'Supprimer définitivement', danger: true },
+    )) return;
+    if (STATE.adventure?.id !== adventureId) throw new Error('L’aventure active a changé. Aucune donnée n’a été supprimée.');
+    showNotif('Vérification des références du personnage…', 'info');
+    const { purgeAdventureCharacter } = await import('../../shared/character-cleanup.js');
+    await purgeAdventureCharacter(id);
   } catch (e) {
-    notifySaveError(e);
-    showNotif("Suppression refusée — vérifie les règles Firestore (suppression autorisée au propriétaire et au MJ).", 'error');
+    console.error('[deleteChar]', e);
+    showNotif(e?.code
+      ? 'Suppression refusée : la fiche et ses références n’ont pas été supprimées.'
+      : (e?.message || 'Échec de la suppression.'), 'error');
     return;
-  }
+  } finally { _characterDeletionRunning = false; }
 
+  if (STATE.adventure?.id !== adventureId) return;
   // ── Reset de l'état actif si on vient de supprimer le perso affiché ────────
   // Évite un « ghost » : la fiche supprimée pointée par STATE.activeChar.
   if (STATE.activeChar?.id === id)   STATE.activeChar = null;
@@ -454,9 +465,8 @@ export async function deleteChar(id) {
   PAGES.characters();
 }
 
-// Suppression du perso + cascades de nettoyage (best-effort), sans UI ni confirm.
-// Réutilisé par deleteChar (confirm/refresh) et par « Quitter l'aventure ». La
-// suppression principale laisse remonter son erreur ; les cascades sont non bloquantes.
+// Chemin historique « Quitter l'aventure » : un joueur peut partir sans avoir
+// les droits MJ sur les données des autres. Ne pas utiliser pour deleteChar.
 export async function purgeCharacter(id) {
   await deleteFromCol('characters', id);
 
