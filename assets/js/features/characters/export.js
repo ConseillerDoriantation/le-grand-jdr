@@ -25,7 +25,7 @@ function _downloadBlob(filename, blob) {
   a.download = filename;
   document.body.appendChild(a);
   a.click();
-  setTimeout(() => { try { document.body.removeChild(a); } catch {} URL.revokeObjectURL(url); }, 100);
+  setTimeout(() => { try { document.body.removeChild(a); } catch { /* lien déjà retiré */ } URL.revokeObjectURL(url); }, 100);
 }
 
 function _slug(s) {
@@ -165,8 +165,8 @@ function _buildWeapons(c) {
             const statKey = item.statAttaque === 'dexterite' ? 'dexterite'
                           : item.statAttaque === 'intelligence' ? 'intelligence' : 'force';
             let tStr = '—', dStr = '—';
-            try { const tp = getWeaponToucherParts(c, item, statKey); if (tp?.roll) tStr = tp.roll; } catch {}
-            try { const dp = getWeaponDegatsParts(c, item, statKey); if (dp?.roll) dStr = dp.roll; } catch {}
+            try { const tp = getWeaponToucherParts(c, item, statKey); if (tp?.roll) tStr = tp.roll; } catch (err) { console.debug('[export] jet de toucher', err); }
+            try { const dp = getWeaponDegatsParts(c, item, statKey); if (dp?.roll) dStr = dp.roll; } catch (err) { console.debug('[export] jet de dégâts', err); }
             return `<tr>
               <td class="ps-td-muted">${_esc(slot)}</td>
               <td><strong>${_esc(item.nom)}</strong>${item.degatsType ? ` <span class="ps-td-muted">· ${_esc(item.degatsType)}</span>` : ''}</td>

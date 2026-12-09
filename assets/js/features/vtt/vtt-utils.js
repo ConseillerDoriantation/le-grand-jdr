@@ -20,7 +20,7 @@ export function _vttPanelError(label, e, elId) {
   reportError(e, { boundary: 'vtt:' + label });
   if (!_vttPanelErrSeen.has(label)) {
     _vttPanelErrSeen.add(label);
-    try { showNotif(`⚠ Panneau « ${label} » en erreur — le reste de la table continue (détail en console).`, 'error'); } catch {}
+    try { showNotif(`⚠ Panneau « ${label} » en erreur — le reste de la table continue (détail en console).`, 'error'); } catch { /* toast indisponible : l’erreur est déjà en console */ }
   }
   if (elId) {
     const el = document.getElementById(elId);

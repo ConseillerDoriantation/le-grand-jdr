@@ -738,7 +738,7 @@ function _syncTitresFromDom() {
 function _initTitresSortable() {
   const list = document.getElementById('titres-list');
   if (!list) return;
-  try { _titresSortable?.destroy(); } catch {}
+  try { _titresSortable?.destroy(); } catch { /* déjà détruit */ }
   _titresSortable = makeSortable(list, {
     prefix: 'titre',
     handle: '.cs-titre-drag',

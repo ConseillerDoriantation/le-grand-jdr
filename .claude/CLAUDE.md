@@ -9,6 +9,8 @@ App web de gestion de campagne JDR multi-joueurs. Réponses **directement exploi
 - **CSS mort** : `node tools/css-unused.mjs` (rapport, `--verbose`) / `--write --all` (purge des règles dont tous les sélecteurs sont morts). Classe construite dynamiquement → préfixe `foo${` ou suffixe littéral pour rester détectée.
 - **Variables CSS non définies** : `node tools/css-vars.mjs` (lues sans repli, définies nulle part = déclaration ignorée en silence).
 - **Pas de handler inline** (`onclick=`, `onkeydown=`…) : la CSP les refuse, ils ne s'exécutent jamais.
+- **Pas de `catch {}` muet** (ESLint `no-empty`) : commentaire si le silence est voulu (`catch { /* stockage indisponible */ }`), sinon `console.warn('[module] contexte', err)`.
+- **Hook pre-commit** `.githooks/pre-commit` (syntaxe, lint des .js stagés, `css-vars --strict`, tests) : `git config core.hooksPath .githooks` pour l'activer.
 - **Cache des assets** : toute modif CSS → `node tools/bump-assets.mjs` (bump `ASSET_VERSION` de `core/version.js` + les `?v=` d'index.html, jamais à la main). **Interdit** de versionner un import JS (`from './x.js?v=…'`) : deux URLs = module chargé en double.
 - Droits admin côté client (`STATE.isAdmin`) = **confort UI, jamais une sécurité**. La vraie protection = règles Firestore.
 

@@ -33,13 +33,13 @@ export function initCharacterPages() {
     _ready = true;
     _resolveReady?.();
     _resolveReady = null;
-    _listeners.forEach((fn) => { try { fn(); } catch (_) {} });
+    _listeners.forEach((fn) => { try { fn(); } catch (err) { console.warn('[character-pages] abonné en erreur', err); } });
   });
   return _readyPromise;
 }
 
 export function teardownCharacterPages() {
-  try { _unsub?.(); } catch (_) {}
+  try { _unsub?.(); } catch { /* déjà désabonné */ }
   _unsub = null;
   _resolveReady?.();
   _resolveReady = null;

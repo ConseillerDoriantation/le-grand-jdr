@@ -77,7 +77,7 @@ function syncCharacter(character) {
 function refreshBalance(character) {
   const value = formatGold(calcOr(character));
   document.querySelectorAll('.cs-or-amount, .or-card-amount').forEach(el => { el.textContent = value; });
-  try { charSession.refresh(character); } catch {}
+  try { charSession.refresh(character); } catch (err) { console.warn('[ledger] rafraîchissement de la fiche', err); }
 }
 function rerender(charId, focusId = '', animateFrom = null) {
   const character = freshCharacter(charId);

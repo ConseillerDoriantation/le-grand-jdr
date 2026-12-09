@@ -1847,7 +1847,7 @@ function _npcRerenderEquipPicker({ focusSearch = false, caret = null } = {}) {
     const next = document.querySelector('.npc-equip-search');
     if (!next) return;
     next.focus();
-    if (caret != null) try { next.setSelectionRange(caret, caret); } catch {}
+    if (caret != null) try { next.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
   });
 }
 
@@ -2142,7 +2142,7 @@ function _npcBonusChips(item = {}, def = {}) {
   if (caTotal) chips.push({ lbl: `CA ${caTotal > 0 ? '+' : ''}${caTotal}`, cls: 'derived-tone derived-ca' });
   NPC_STATS.forEach(s => {
     let v = 0;
-    try { v = getItemStatBonus(item, s.key); } catch {}
+    try { v = getItemStatBonus(item, s.key); } catch (err) { console.debug('[npcs] bonus de stat d’objet', err); }
     if (v) chips.push({ lbl: `${s.short} ${v > 0 ? '+' : ''}${v}`, cls: `${v > 0 ? 'pos' : 'neg'} ${_npcStatTone(s.key)}` });
   });
   [['pvMaxBonus', 'PV'], ['pmMaxBonus', 'PM'], ['vitesseBonus', 'Vit.'], ['initiativeBonus', 'Init.']].forEach(([key, label]) => {
@@ -2679,7 +2679,7 @@ function _getAffiniteTypesManagerHtml() {
 }
 
 function _destroyAffiniteTypesSortable() {
-  try { _affiniteTypesSortable?.destroy?.(); } catch {}
+  try { _affiniteTypesSortable?.destroy?.(); } catch { /* déjà détruit */ }
   _affiniteTypesSortable = null;
 }
 

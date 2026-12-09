@@ -65,7 +65,7 @@ function applyConsent(value) {
 
 function saveConsent(analytics) {
   const value = { version:CONSENT_VERSION, analytics:analytics === true, savedAt:new Date().toISOString() };
-  try { localStorage.setItem(CONSENT_KEY, JSON.stringify(value)); } catch {}
+  try { localStorage.setItem(CONSENT_KEY, JSON.stringify(value)); } catch { /* stockage indisponible */ }
   applyConsent(value);
   document.getElementById('consent-banner')?.remove();
   document.getElementById('consent-settings')?.remove();

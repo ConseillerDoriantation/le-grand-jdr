@@ -1209,7 +1209,7 @@ function _fadeOutAndDispose(el, ms) {
   if (!el) return;
   if (el._endedHandler) el.removeEventListener('ended', el._endedHandler);
   if (el._errorHandler) el.removeEventListener('error', el._errorHandler);
-  _fade(el, 0, ms, () => { try { el.pause(); el.src = ''; } catch {} });
+  _fade(el, 0, ms, () => { try { el.pause(); el.src = ''; } catch { /* lecteur déjà arrêté */ } });
 }
 
 // Fondu de sortie de la piste principale courante, puis nettoyage.
@@ -1580,7 +1580,7 @@ function _probeSoundUrl(url, timeoutMs = 10000) {
     const finish = (v) => {
       if (done) return; done = true; clearTimeout(t);
       a.onloadedmetadata = a.oncanplay = a.onerror = null;
-      try { a.src = ''; a.removeAttribute('src'); a.load(); } catch {}
+      try { a.src = ''; a.removeAttribute('src'); a.load(); } catch { /* lecteur déjà arrêté */ }
       resolve(v);
     };
     const t = setTimeout(() => finish('timeout'), timeoutMs);
@@ -1717,7 +1717,7 @@ async function _vttAddSoundToPlaylist(plId, soundId) {
     showNotif(`✅ « ${sound.name} » ajouté à ${pl.name}`, 'success');
   } catch (error) {
     pl.soundIds = previousIds;
-    try { _renderMusicPanel(); } catch {}
+    try { _renderMusicPanel(); } catch (err) { console.warn('[vtt-music] rendu du panneau musique', err); }
     console.error('[vtt music] ajout à la playlist:', error);
     // Surface la raison réelle (permission-denied, not-found, hors-ligne…) pour diagnostiquer.
     const why = error?.code || error?.message || String(error);

@@ -102,7 +102,7 @@ function _ensureWorldReactivity() {
   _worldReactivityBound = true;
   onWorldPagesChange(() => {
     if (_editingContentId) return;
-    if (document.getElementById('world-main-content')) { try { renderWorld(); } catch (_) {} }
+    if (document.getElementById('world-main-content')) { try { renderWorld(); } catch (err) { console.warn('[world] rendu du Guide', err); } }
   });
 }
 
@@ -808,7 +808,7 @@ function _bindNavDrag() {
 }
 
 function _destroySortables() {
-  _sortables.forEach(s => { try { s.destroy(); } catch {} });
+  _sortables.forEach(s => { try { s.destroy(); } catch { /* déjà détruit */ } });
   _sortables = [];
 }
 

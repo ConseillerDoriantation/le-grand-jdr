@@ -1304,7 +1304,7 @@ function isRichTextCommandActive(cmd, range) {
     return !!elementFromNode(range.startContainer)?.closest?.(BLOCK_COMMAND_TAGS[cmd]);
   }
 
-  try { return document.queryCommandState(cmd); } catch {}
+  try { return document.queryCommandState(cmd); } catch { /* commande non gérée par ce navigateur */ }
   return false;
 }
 
@@ -2588,9 +2588,9 @@ function applyRichTextHighlight(editor, color) {
 
   const value = color === 'initial' ? 'transparent' : color;
   let applied = false;
-  try { applied = document.execCommand('hiliteColor', false, value); } catch {}
+  try { applied = document.execCommand('hiliteColor', false, value); } catch { /* commande non gérée par ce navigateur */ }
   if (!applied) {
-    try { document.execCommand('backColor', false, value); } catch {}
+    try { document.execCommand('backColor', false, value); } catch { /* commande non gérée par ce navigateur */ }
   }
 }
 

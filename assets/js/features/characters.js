@@ -1146,7 +1146,7 @@ let _portraitGallerySortable = null;
 function _initPortraitGallerySortable(c) {
   const host = document.getElementById(`ids-gal-grid-${c.id}`);
   if (!host) return;
-  try { _portraitGallerySortable?.destroy(); } catch {}
+  try { _portraitGallerySortable?.destroy(); } catch { /* déjà détruit */ }
   _portraitGallerySortable = makeSortable(host, {
     prefix: 'char-portrait',
     draggable: '.ids-gal-item',
@@ -1200,7 +1200,7 @@ let _characterTitlesSortable = null;
 function _initCharacterTitlesSortable(c) {
   const host = document.getElementById(`identity-title-list-${c.id}`);
   if (!host) return;
-  try { _characterTitlesSortable?.destroy(); } catch {}
+  try { _characterTitlesSortable?.destroy(); } catch { /* déjà détruit */ }
   _characterTitlesSortable = makeSortable(host, {
     prefix: 'char-title',
     draggable: '.ids-title-item',
@@ -1703,7 +1703,7 @@ function _renderTabV3(tab, c, canEdit) {
 let _sortsCatSortable = null;
 function _bindSortsCatDrag(c, canEdit) {
   // Détruit le précédent Sortable s'il existe (évite les leaks au re-render)
-  try { _sortsCatSortable?.destroy(); } catch {}
+  try { _sortsCatSortable?.destroy(); } catch { /* déjà détruit */ }
   _sortsCatSortable = null;
   if (!canEdit) return;
   const wrap = document.getElementById('cs-sort-cats-wrap');
@@ -1774,7 +1774,7 @@ function _itemBonusBadges(it = {}) {
   // getItemStatBonus gère tous les alias ET les upgrades (upgrades.statBonus).
   Object.entries(_ITEM_STAT_LABELS).forEach(([fullKey, lbl]) => {
     let b = 0;
-    try { b = getItemStatBonus(it, fullKey); } catch {}
+    try { b = getItemStatBonus(it, fullKey); } catch (err) { console.debug('[characters] bonus de stat d’objet', err); }
     if (b) out.push({ lbl: `${lbl} ${b>0?'+':''}${b}`, cls: `stat-tone stat-${fullKey}` });
   });
   // Dérivés : applique le palier Artisan (upgrades.effectBonus) sur les positifs.
@@ -1829,7 +1829,7 @@ function renderCharCombatV3(c, canEdit) {
     const effect = getAttackMissEffect({ damageTypeId: context.damageTypeId, isMagicWeapon: context.isMagic, typeRules: rules }, damageTypes);
     return effect === 'half' ? { tone: 'arc', label: '½ dégâts' } : { tone: 'muted', label: '0 dégât' };
   };
-  let activeStyle = null; try { activeStyle = detectCombatStyle?.(c, styles); } catch {}
+  let activeStyle = null; try { activeStyle = detectCombatStyle?.(c, styles); } catch (err) { console.debug('[characters] détection du style de combat', err); }
   const styleColor = activeStyle?.couleur || activeStyle?.color || '#7a8fa8';
   const styleName = activeStyle ? plainStyleName(activeStyle) : 'Aucun style';
   const styleRules = activeStyle ? combatStyleRuleLabels(activeStyle) : [];
@@ -1850,7 +1850,7 @@ function renderCharCombatV3(c, canEdit) {
       const after = detectCombatStyle?.(hypo, styles);
       const afterN = after ? plainStyleName(after) : '';
       if (afterN && afterN !== before) sty = `Style : ${before || '—'} → ${afterN}`;
-    } catch {}
+    } catch (err) { console.debug('[characters] détection du style de combat', err); }
     const warn = (slot === primarySlot && weaponHands(item) === 2 && equip[secondarySlot]?.nom) ? `Range ${equip[secondarySlot].nom}` : '';
     return { line: parts.join(''), sty, warn };
   };

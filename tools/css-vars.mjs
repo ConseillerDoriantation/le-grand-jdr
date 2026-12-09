@@ -5,6 +5,7 @@
 //   node tools/css-vars.mjs            → variables lues sans repli et jamais définies
 //   node tools/css-vars.mjs --verbose  → + variables jamais définies mais toujours
 //                                        lues avec un repli (`var(--x, …)`)
+//   node tools/css-vars.mjs --strict   → code de sortie 1 s'il en reste (pre-commit)
 //
 // Une variable lue par `var(--x)` sans repli et définie nulle part rend la
 // déclaration invalide : le navigateur la remplace par la valeur héritée ou
@@ -56,4 +57,4 @@ if (verbose) {
   console.log(`\nJamais définies, toujours lues avec un repli : ${fallbackOnly.length}`);
   console.log('  ' + fallbackOnly.join(' '));
 }
-process.exitCode = 0;
+process.exitCode = process.argv.includes('--strict') && missing.length ? 1 : 0;

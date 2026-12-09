@@ -107,7 +107,7 @@ export function _vttRefreshChatPortraits() {
 }
 export function _vttChatFilter(filter) {
   _chatFilter = ['all', 'combat', 'rolls', 'messages'].includes(filter) ? filter : 'all';
-  try { localStorage.setItem('vtt-chat-filter', _chatFilter); } catch {}
+  try { localStorage.setItem('vtt-chat-filter', _chatFilter); } catch { /* stockage indisponible */ }
   _chatStuck = true;
   _renderChatLog(_chatMsgs);
 }

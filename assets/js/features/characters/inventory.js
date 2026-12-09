@@ -1466,7 +1466,7 @@ export async function sendGoldTo(fromCharId, toCharId, amount, motif = '', refs 
     await useGold(fromCharId, +montant, '↻ Rollback transfert échoué', { charObj: fromChar, refreshUI: false });
     return { ok: false, error: credit.error || 'Transfert échoué — débit annulé.' };
   }
-  try { charSession.refresh(fromChar); } catch {}
+  try { charSession.refresh(fromChar); } catch (err) { console.warn('[inventory] rafraîchissement de la fiche', err); }
   return { ok: true, fromChar, toChar, newBalance: debit.newBalance };
 }
 
@@ -1804,7 +1804,7 @@ function _rerenderInventoryView({ focusSearch = false, viewState = null } = {}) 
     const input = document.querySelector('.iv-search input[type="search"]');
     if (!input) return;
     input.focus({ preventScroll: true });
-    try { input.setSelectionRange(caret, caret); } catch {}
+    try { input.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
   });
 }
 

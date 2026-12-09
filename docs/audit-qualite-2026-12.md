@@ -18,7 +18,7 @@ Dernière mise à jour : 9 décembre 2026.
 | Handlers inline bloqués par la CSP | ✅ 2 retirés ⚠️ | — |
 | Variables CSS jamais définies | ✅ 23 → 0 (tokens ajoutés, 28 règles mortes retirées) ⚠️ | — |
 | Duplication JS : mêmes helpers réécrits | ✅ accents/slugs ×37 et clones ×18 unifiés ; toasts gardés (justifié) · 🛠 formats nombres/dates | 3 |
-| Erreurs avalées (`catch {}` vides) | 🛠 147 | 3 |
+| Erreurs avalées (`catch {}` vides) | ✅ 147 → 0 ; règle `no-empty` active | — |
 | Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 215 tailles de police, 3 503 hex, 1 309 `!important` | 4 |
 | Accessibilité des templates | 🛠 25 éléments cliquables sans clavier, ≈ 58 boutons icône sans libellé | 4 |
 | Fichiers géants | 🛠 `vtt.js` 18 900 lignes, `characters.css` 13 300, `vtt.css` 14 900 | au fil de l'eau |
@@ -107,7 +107,7 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 
 | Constat | Mesure | Action |
 |---|---|---|
-| `catch {}` vides | **147** (vtt 26, vtt-tray 13, chat 11, layout 9) ; ≈ 30 autour de `localStorage` (légitimes) | Les autres : au minimum `console.debug('[module] …', e)`. Activer `no-empty` (avec `allowEmptyCatch: false`) quand le compte est bas |
+| ✅ `catch {}` vides | 147 → **0** | **Fait** : 103 silences voulus portent un commentaire (stockage indisponible, déjà désabonné, input sans sélection…) ; 44 erreurs cachées (rendu, calcul, chargement, écriture Firestore) sont journalisées : `console.warn` (36), `console.debug` dans les calculs par objet (8). Règle ESLint `no-empty` active : un nouveau `catch {}` muet fait échouer le lint |
 | Accès Firestore hors de `data/firestore.js` | `shared/stats.js` (`getDoc`, `setDoc`, `runTransaction`) | Passer par `getDocData` / `saveDoc` / `runDocsTransaction`. `error-sensor.js` (capteur bas niveau), `account.js` (`auth`) et `shop.js` (`deleteField`) sont acceptables |
 | `<button>` sans `type` | 976 / 2 419 | Toujours `type="button"` : dans un `<form>`, le défaut est `submit` |
 | `style="…"` dans les templates JS | ≈ 1 300 | Classe CSS, ou variable CSS seule (`style="--c:${x}"`) pour une valeur dynamique |
@@ -167,7 +167,7 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | **Variables CSS non définies** | `node tools/css-vars.mjs` (nouveau) |
 | Handlers inline (refusés par la CSP) | `grep -rnoE '\son[a-z]+="' assets/js index.html` → doit rester vide |
 
-**Proposé** : ajouter `npm run lint` et `node tools/css-vars.mjs` (à 0 désormais) au hook `.githooks/pre-commit`, qui ne lance aujourd'hui que la syntaxe et les tests.
+✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
 
 ## 8. Méthode
 - Duplication : extraction des fonctions de tous les modules, comparaison des corps normalisés (copies exactes) puis des noms et des motifs (mêmes intentions). Seules les copies **strictement équivalentes** ont été fusionnées ici ; les variantes sont listées avec leur piège.

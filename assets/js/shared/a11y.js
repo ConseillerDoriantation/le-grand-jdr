@@ -59,7 +59,7 @@ let _started = false;
 function _init() {
   if (_started) return;
   _started = true;
-  try { _sweep(document.body); } catch {}
+  try { _sweep(document.body); } catch (err) { console.warn('[a11y] balayage d’accessibilité', err); }
   try {
     new MutationObserver((muts) => {
       for (const m of muts) {

@@ -388,8 +388,8 @@ async function _save({ closeAfter = false } = {}) {
     const live = cloneConditionAdminList(_state.draft);
     _setConditionLibrary(live); _rebuildConditionIndex();
     _state.saved = cloneConditionAdminList(live); _state.history = []; _state.softTag = ''; _state.askClose = false;
-    try { _renderAllTokens(); } catch {}
-    try { _renderInspectorSoon(); } catch {}
+    try { _renderAllTokens(); } catch (err) { console.warn('[vtt-conditions-config] rafraîchissement des tokens', err); }
+    try { _renderInspectorSoon(); } catch (err) { console.warn('[vtt-conditions-config] rafraîchissement de l’inspecteur', err); }
     showNotif('Réglages des états enregistrés', 'success');
     if (closeAfter) { _destroy(); clearModalCloseGuard(); closeModalDirect(); }
     else { _state.saving = false; _render(); }

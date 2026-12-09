@@ -85,7 +85,7 @@ export function vttLowFx() { return true; }
 // Conservé pour compat d'import (plus de bouton) : sans effet tant que vttLowFx
 // est forcé à true.
 export function setVttLowFx(on) {
-  try { localStorage.setItem('vtt.lowFx', on ? '1' : '0'); } catch {}
+  try { localStorage.setItem('vtt.lowFx', on ? '1' : '0'); } catch { /* stockage indisponible */ }
 }
 
 function _addTokenPortrait(portrait, fallback, src, radius) {
@@ -709,5 +709,5 @@ export function _stripShadows(node) {
     const nodes = typeof node.find === 'function' ? node.find('Shape') : [node];
     nodes.forEach(n => n.shadowEnabled && n.shadowEnabled(false));
     if (node.shadowEnabled && typeof node.find !== 'function') node.shadowEnabled(false);
-  } catch {}
+  } catch (err) { console.warn('[vtt-render] retrait des ombres', err); }
 }

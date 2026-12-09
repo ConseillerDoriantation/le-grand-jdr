@@ -80,7 +80,7 @@ function getStoryPrefs() {
 }
 function setStoryPrefs(patch) {
   try { localStorage.setItem(STORY_PREFS_KEY, JSON.stringify({ ...getStoryPrefs(), ...patch })); }
-  catch {}
+  catch { /* stockage indisponible */ }
 }
 
 const STORY_VIEWS = ['carte', 'saga', 'list'];
@@ -898,7 +898,7 @@ function _stOnSearch(el) {
     const next = document.getElementById('st-search');
     if (next) {
       next.focus();
-      try { next.setSelectionRange(caret, caret); } catch {}
+      try { next.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
     }
   });
 }
@@ -1641,7 +1641,7 @@ function openAxeOrder() {
   `);
   const list = document.getElementById('axe-order-list');
   if (list) {
-    try { _axeOrderSortable?.destroy(); } catch {}
+    try { _axeOrderSortable?.destroy(); } catch { /* déjà détruit */ }
     _axeOrderSortable = makeSortable(list, {
       prefix: 'cs', draggable: '.axe-order-row', handle: '.axe-order-grip', delay: 60,
     });

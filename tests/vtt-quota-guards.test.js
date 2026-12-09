@@ -229,7 +229,7 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   // Jamais en pause : musique (audio en arrière-plan) et journal (aucun gain).
   assert.doesNotMatch(vtt, /_watchVttStream\(\(\) => onSnapshot\(_musicStateRef/);
   // La sidebar écoute le même doc de session : elle doit suivre, sinon la cible reste active.
-  assert.match(layout, /if \(!document\.hidden \|\| !_sessionUnsub\) return;\n\s*try \{ _sessionUnsub\(\); \} catch \{\}/);
+  assert.match(layout, /if \(!document\.hidden \|\| !_sessionUnsub\) return;\n\s*try \{ _sessionUnsub\(\); \} catch \{[^}]*\}/);
   assert.match(layout, /else if \(_sessionAdventureId && !_sessionUnsub\) \{\n\s*_startSessionWatch\(\);/);
 });
 

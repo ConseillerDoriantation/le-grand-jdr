@@ -199,14 +199,14 @@ function _lastPreview() {
   return best;
 }
 function _maybeRequestNotifPerm() {
-  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch {}
+  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch { /* permission de notification refusée */ }
 }
 // Popup navigateur : seulement onglet caché + permission accordée + son non coupé.
 function _desktopNotify() {
   try {
     if (_muted || !document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
     const n = new Notification('Le Grand JDR — messagerie', { body: _lastPreview() || 'Nouveau message', tag: 'grandjdr-chat' });
-    n.onclick = () => { try { window.focus(); } catch {} n.close(); };
+    n.onclick = () => { try { window.focus(); } catch { /* focus de fenêtre refusé */ } n.close(); };
   } catch { /* best-effort */ }
 }
 // Bip court (WebAudio, sans asset). Coupé si mute ; best-effort (autoplay).
@@ -275,7 +275,7 @@ function _showEcho(event) {
   });
 }
 function _teardownListeners() {
-  [_unsubAdv, _unsubGroups, _unsubConvo, _unsubTyping, _unsubReads, _unsubPresence].forEach(u => { if (u) try { u(); } catch {} });
+  [_unsubAdv, _unsubGroups, _unsubConvo, _unsubTyping, _unsubReads, _unsubPresence].forEach(u => { if (u) try { u(); } catch { /* déjà désabonné */ } });
   _unsubAdv = _unsubGroups = _unsubConvo = _unsubTyping = _unsubReads = _unsubPresence = null;
   clearTimeout(_typingClearTimer); clearTimeout(_typingRenderTimer);
 }
@@ -296,7 +296,7 @@ function _subscribePresence() {
   });
 }
 function _teardownPresence() {
-  if (_unsubPresence) { try { _unsubPresence(); } catch {} _unsubPresence = null; }
+  if (_unsubPresence) { try { _unsubPresence(); } catch { /* déjà désabonné */ } _unsubPresence = null; }
   _online = new Set();
 }
 // Bascule la pastille sur les avatars déjà rendus (sans re-render → cases cochées préservées).
@@ -309,7 +309,7 @@ function _updateOnlineDots() {
 
 // Abonnements messages (avec limite paginée). Re-souscrits par « charger plus ».
 function _subscribeAdv() {
-  if (_unsubAdv) { try { _unsubAdv(); } catch {} _unsubAdv = null; }
+  if (_unsubAdv) { try { _unsubAdv(); } catch { /* déjà désabonné */ } _unsubAdv = null; }
   if (!_adv()) return;
   _unsubAdv = watchConvoMessages(ADV, _advLimit,
     list => { _advMsgs = list; _onData(ADV); },
@@ -317,7 +317,7 @@ function _subscribeAdv() {
   );
 }
 function _subscribeConvo(id) {
-  if (_unsubConvo) { try { _unsubConvo(); } catch {} _unsubConvo = null; }
+  if (_unsubConvo) { try { _unsubConvo(); } catch { /* déjà désabonné */ } _unsubConvo = null; }
   if (!_adv()) return;
   _unsubConvo = watchConvoMessages(id, _convoLimit,
     list => { _convoMsgs = list; _onData('convo'); },
@@ -915,9 +915,9 @@ function _switchConversation(id, silent = false) {
   if (!silent) setTimeout(() => document.getElementById('chat-input')?.focus(), 0);
 }
 function _teardownConvo() {
-  if (_unsubConvo) { try { _unsubConvo(); } catch {} _unsubConvo = null; }
-  if (_unsubTyping) { try { _unsubTyping(); } catch {} _unsubTyping = null; }
-  if (_unsubReads) { try { _unsubReads(); } catch {} _unsubReads = null; }
+  if (_unsubConvo) { try { _unsubConvo(); } catch { /* déjà désabonné */ } _unsubConvo = null; }
+  if (_unsubTyping) { try { _unsubTyping(); } catch { /* déjà désabonné */ } _unsubTyping = null; }
+  if (_unsubReads) { try { _unsubReads(); } catch { /* déjà désabonné */ } _unsubReads = null; }
   _convoMsgs = []; _typing = []; _otherReads = 0; _lastRenderedLastId = null;
   clearTimeout(_typingClearTimer); clearTimeout(_typingRenderTimer);
   if (_typingWroteAt) _clearTyping();   // signale qu'on n'écrit plus
@@ -1577,8 +1577,8 @@ function _saveDraft() {
     if (t) localStorage.setItem(_draftKey(), t); else localStorage.removeItem(_draftKey());
   } catch { /* localStorage indispo */ }
 }
-function _restoreDraft() { try { const d = _openId && localStorage.getItem(_draftKey()); if (d) _setComposer(d); } catch {} }
-function _clearDraft() { try { localStorage.removeItem(_draftKey()); } catch {} }
+function _restoreDraft() { try { const d = _openId && localStorage.getItem(_draftKey()); if (d) _setComposer(d); } catch { /* stockage indisponible */ } }
+function _clearDraft() { try { localStorage.removeItem(_draftKey()); } catch { /* stockage indisponible */ } }
 function chatToggleMute() {
   _muted = !_muted;
   localStorage.setItem('chat-muted', _muted ? '1' : '0');

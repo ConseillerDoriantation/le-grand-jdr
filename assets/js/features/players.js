@@ -1845,7 +1845,7 @@ Object.assign(ppHandlers, {
       const next = document.querySelector('[data-pp-action="search"]');
       if (next) {
         next.focus();
-        try { next.setSelectionRange(caret, caret); } catch {}
+        try { next.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
       }
     });
   },

@@ -2293,7 +2293,7 @@ function _bstRestoreFocusState(root, state) {
   if ('value' in el && state.value !== undefined) el.value = state.value;
   el.focus?.({ preventScroll: true });
   if (state.start !== null && typeof el.setSelectionRange === 'function') {
-    try { el.setSelectionRange(state.start, state.end ?? state.start); } catch {}
+    try { el.setSelectionRange(state.start, state.end ?? state.start); } catch { /* input sans sélection (type number…) */ }
   }
 }
 

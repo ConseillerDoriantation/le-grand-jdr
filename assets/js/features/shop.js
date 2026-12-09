@@ -277,7 +277,7 @@ const CHAR_SMART_KINDS = new Set(['payable', 'boost', 'upgrade']);
 // Vue : 'grille' (cartes) | 'liste' (tableau dense). Reprend l'ancien réglage
 // « Liste » des tweaks s'il existait. Le panneau Filtres garde son état ouvert.
 function _lsGet(key) { try { return localStorage.getItem(key); } catch { return null; } }
-function _lsSet(key, val) { try { localStorage.setItem(key, val); } catch {} }
+function _lsSet(key, val) { try { localStorage.setItem(key, val); } catch { /* stockage indisponible */ } }
 let _shopView = (() => {
   const v = _lsGet('shop_view');
   if (v === 'grille' || v === 'liste') return v;
@@ -1628,8 +1628,8 @@ function _itemDeltas(item, char) {
   }
   ITEM_STAT_META.forEach(m => {
     let cb = 0, nb = 0;
-    try { cb = cur ? getItemStatBonus(cur, m.full) : 0; } catch {}
-    try { nb = getItemStatBonus(item, m.full); } catch {}
+    try { cb = cur ? getItemStatBonus(cur, m.full) : 0; } catch (err) { console.debug('[shop] bonus de stat d’objet', err); }
+    try { nb = getItemStatBonus(item, m.full); } catch (err) { console.debug('[shop] bonus de stat d’objet', err); }
     if (nb !== cb) diffs.push({ lbl: m.short, before: cb, after: nb, d: nb - cb });
   });
   const curCa  = (parseInt(cur?.ca) || 0) + (parseInt(cur?.caBonus) || 0);
@@ -3214,7 +3214,7 @@ async function _shopLoadDiceSkills() {
       _shopDiceSkillsCache = doc.skills;
       return _shopDiceSkillsCache;
     }
-  } catch {}
+  } catch (err) { console.warn('[shop] chargement des compétences de dés', err); }
   // Fallback : liste par défaut
   try {
     const mod = await import('../shared/dice-skills.js');
@@ -4657,7 +4657,7 @@ async function saveShopItem(itemId, { createAnother = false } = {}) {
       } else if (f.type === 'damage_with_stat') {
         data.degats = document.getElementById('si-degats')?.value.trim() || '';
         let statsArr = [];
-        try { statsArr = JSON.parse(document.getElementById('si-degats-stats-data')?.value || '[]'); } catch {}
+        try { statsArr = JSON.parse(document.getElementById('si-degats-stats-data')?.value || '[]'); } catch { /* valeur illisible : liste vide */ }
         statsArr = statsArr.map(_normalizeStatKey).filter(Boolean);
         data.degatsStats = statsArr;
         data.degatsStat = statsArr[0] || '';
@@ -5308,7 +5308,7 @@ function _renderAtelier() {
   else if (focused) requestAnimationFrame(() => {
     const input = document.getElementById('atelier-search');
     input?.focus();
-    try { input?.setSelectionRange(caret, caret); } catch {}
+    try { input?.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
   });
 }
 
@@ -5789,7 +5789,7 @@ Object.assign(shHandlers, {
   },
   editorDamageStat: (el) => {
     const hidden = document.getElementById('si-degats-stats-data'); if (!hidden) return;
-    let values = []; try { values = JSON.parse(hidden.value || '[]'); } catch {}
+    let values = []; try { values = JSON.parse(hidden.value || '[]'); } catch { /* valeur illisible : liste vide */ }
     const key = el.dataset.value;
     values = values.includes(key) ? values.filter(value => value !== key) : [...values, key];
     hidden.value = JSON.stringify(values);

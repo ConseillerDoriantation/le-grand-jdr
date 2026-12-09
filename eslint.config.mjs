@@ -42,6 +42,9 @@ export default [
       'no-var': 'warn',
       'prefer-const': ['warn', { destructuring: 'all' }],
       'eqeqeq': ['warn', 'smart'], // `== null` reste permis (null ou undefined)
+      // `catch {}` muet interdit : soit un commentaire dit pourquoi le silence est voulu
+      // (`catch { /* stockage indisponible */ }`), soit l'erreur est journalisée.
+      'no-empty': 'warn',
     },
   },
   { files: ['sw.js'], languageOptions: { sourceType: 'script', globals: { ...globals.serviceworker } } },

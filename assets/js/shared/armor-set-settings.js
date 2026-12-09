@@ -545,7 +545,7 @@ async function _loadDiceSkills() {
         .filter(skill => skill.name);
       return _diceSkills;
     }
-  } catch (_) {}
+  } catch (err) { console.warn('[armor-set-settings] chargement des compétences de dés', err); }
   try {
     const { DICE_SKILLS_DEFAULT } = await import('./dice-skills.js');
     _diceSkills = (DICE_SKILLS_DEFAULT || [])

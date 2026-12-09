@@ -645,7 +645,7 @@ function _rcRender(focus) {
   if (det) det.innerHTML = _rcDetailHtml();
   const rr = list?.querySelector('.rc-rows'); if (rr) rr.scrollTop = ls; if (det) det.scrollTop = ds;
   m.querySelectorAll('[data-view]').forEach(b => { b.classList.toggle('on', b.dataset.view === RC.view); b.hidden = !canToggle; });
-  if (focus) { const el = m.querySelector(focus); if (el) { el.focus(); if (el.setSelectionRange && el.value != null) try { el.setSelectionRange(el.value.length, el.value.length); } catch {} } }
+  if (focus) { const el = m.querySelector(focus); if (el) { el.focus(); if (el.setSelectionRange && el.value != null) try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* input sans sélection (type number…) */ } } }
 }
 function _rcRenderCb() {
   const k = RC.cb, box = document.querySelector(`[data-cb="${k}"]`); if (!box) return;

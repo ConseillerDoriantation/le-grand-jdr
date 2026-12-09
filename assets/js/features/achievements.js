@@ -3638,7 +3638,7 @@ export async function openAchievementLightbox(id) {
       STORE.publicItems = await loadCollection('achievements');
       if (STATE.isAdmin) STORE.secretItems = await loadCollection('achievements_secret').catch(() => []);
       STORE.items = _composeItems();
-    } catch {}
+    } catch (err) { console.warn('[achievements] chargement des hauts-faits', err); }
   }
   _achOpenLightbox(id);
 }
