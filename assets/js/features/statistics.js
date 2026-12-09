@@ -156,7 +156,7 @@ const _statsCompareSelection = { players: [], groups: [] };
 let _statsMissionPickerSearch = '';
 let _statsQuests    = [];              // groupes de mission (collection quests) pour libellés/portraits
 let _statsStory     = [];              // missions de la Trame pour ordre/titres du sélecteur stats
-let _statsDrawerState = new Map();     // key → état ouvert/fermé des onglets stats durant la session
+const _statsDrawerState = new Map();     // key → état ouvert/fermé des onglets stats durant la session
 
 let _statsPopCloserBound = false;      // listener global de fermeture du popover joueurs (une fois)
 let _statsMvpDetailId = '';            // candidat actuellement affiche dans le detail MVP
@@ -3054,7 +3054,8 @@ registerActions({
     wrap(`Statistiques — ${s.scopeLabel}`, 56, 112, 760, 34);
     round(930, 46, 180, 180, 90); ctx.fillStyle = 'rgba(34,195,142,.18)'; ctx.fill();
     text(`${s.hitRate}%`, 974, 135, 44, '#22c38e', '900'); text('réussite', 978, 166, 19, '#9fb0c7', '700');
-    let x = 56, y = 210;
+    const x = 56;
+    let y = 210;
     s.metrics.forEach(([label, value, color], i) => {
       const cx = x + (i % 5) * 214;
       round(cx, y, 190, 105, 16); ctx.fillStyle = 'rgba(9,18,32,.78)'; ctx.fill();

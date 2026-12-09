@@ -173,7 +173,8 @@ export async function _vttRollSkill(skillName, stat, explicitId) {
 
   let simulatedCursor = 0;
   const nextD20 = () => simulated ? simulatedNaturals[simulatedCursor++] : d20();
-  let d1 = nextD20(), d2, roll;
+  const d1 = nextD20();
+  let d2, roll;
   if (effectiveRollMode === 'advantage')    { d2 = nextD20(); roll = Math.max(d1, d2); }
   else if (effectiveRollMode === 'disadvantage') { d2 = nextD20(); roll = Math.min(d1, d2); }
   else                              { roll = d1; }

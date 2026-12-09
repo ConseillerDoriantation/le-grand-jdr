@@ -2200,7 +2200,7 @@ function _eligibleChars() {
 function _bastionOpenTransfer(direction) {
   // direction = 'deposit' | 'withdraw'
   const isDeposit = direction === 'deposit';
-  let chars = _eligibleChars();
+  const chars = _eligibleChars();
   if (!chars.length) { showNotif('Aucun personnage disponible.', 'error'); return; }
 
   // Sélection par défaut : perso du user, sinon premier

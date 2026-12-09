@@ -17,6 +17,7 @@ import {
   getInventoryItemResaleValue,
   getInventoryItemImage,
   getInventoryReadableDocument,
+  inventoryHistoryActor,
 } from '../../shared/inventory-utils.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 import {
@@ -122,13 +123,6 @@ export function getInventoryCatalogItem(itemId) {
 
 function _renderInventoryChar(c, tab = 'inventaire') {
   charSession.renderSheet?.(c, tab || charSession.getCurrentCharTab() || 'inventaire');
-}
-
-function _inventoryHistoryActor() {
-  return {
-    actorUid: STATE.user?.uid || '',
-    actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-  };
 }
 
 function _patchInventoryHistoryLocal(c, history) {
@@ -967,7 +961,7 @@ export async function sellInvItemBulk(charId, indicesB64, prixVente) {
 
     const equipSync = syncEquipmentAfterInventoryMutation(c, indicesToSell);
     const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('sell', item, qty, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Inventaire',
       note: `${totalPrix + refundTotal} or`,
     }));
@@ -1079,7 +1073,7 @@ export async function deleteInvItemBulk(charId, indicesB64) {
   sorted.forEach(idx => inv.splice(idx, 1));
   const equipSync = syncEquipmentAfterInventoryMutation(c, removedIndices);
   const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('delete', removedItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Inventaire',
   }));
   const payload = { inventaire: inv, ...historyPatch };
@@ -1310,12 +1304,12 @@ export async function sendInvItem(fromCharId, indicesB64) {
 
   const equipSync = syncEquipmentAfterInventoryMutation(fromChar, toSend);
   const fromHistoryPatch = inventoryHistoryPayload(fromChar, makeInventoryHistoryEntry('send', firstItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Inventaire',
     targetName: toChar.nom || '',
   }));
   const toHistoryPatch = inventoryHistoryPayload(toChar, makeInventoryHistoryEntry('receive', firstItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: fromChar.nom || 'Inventaire',
     targetName: fromChar.nom || '',
   }));
@@ -1677,7 +1671,7 @@ export async function saveInvItemFromShop() {
     inv.push({ ...baseEntry, quantite: 1 });
   }
   const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('add', baseEntry, qte, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Butin',
   }));
   c.inventaire = inv;
@@ -1731,7 +1725,7 @@ export async function saveInvItem(idx) {
   }
   const historyPatch = idx < 0
     ? inventoryHistoryPayload(c, makeInventoryHistoryEntry('add', baseItem, qte, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Creation manuelle',
     }))
     : {};
@@ -1849,7 +1843,7 @@ async function _invConsumeOne(charId, indicesB64) {
     equipSync = syncEquipmentAfterInventoryMutation(c, [index]);
   }
   const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('consume', item, 1, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Ceinture',
   }));
   const payload = { inventaire: inv, ...historyPatch };

@@ -6,7 +6,7 @@ const shop = fs.readFileSync(new URL('../assets/js/features/shop.js', import.met
 const css = fs.readFileSync(new URL('../assets/css/shop.css', import.meta.url), 'utf8');
 
 test('le catalogue expose un panier local avec paiement groupé atomique', () => {
-  assert.match(shop, /let _cart = new Map\(\)/);
+  assert.match(shop, /(?:let|const) _cart = new Map\(\)/);
   assert.match(shop, /function _applyPurchase\(char, item, qty, draft/);
   assert.match(shop, /await batchUpdateInCol\(updates\)/);
   assert.match(shop, /data-sh-action="cartPay"/);

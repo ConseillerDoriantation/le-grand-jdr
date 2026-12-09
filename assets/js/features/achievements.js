@@ -177,7 +177,7 @@ let _achRailThumbHeight = 0;
 let _achImageWarmCleanup = null;
 let _achChronicle = null;
 let _achChronicleModel = null;
-let _achChronicleChapterById = new Map();
+const _achChronicleChapterById = new Map();
 let _achChronicleCrumb = null;
 let _achChronicleDropTarget = null;
 

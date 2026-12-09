@@ -277,7 +277,8 @@ export function bindChronicle(root, compact, model, { getScroll, getInset, categ
       lens.style.width = `${Math.min(100 - left, width)}%`;
     }
 
-    let lo = 0, hi = points.length, threshold = top + inset + 60;
+    const threshold = top + inset + 60;
+    let lo = 0, hi = points.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
       if (points[mid].bottom > threshold) hi = mid;

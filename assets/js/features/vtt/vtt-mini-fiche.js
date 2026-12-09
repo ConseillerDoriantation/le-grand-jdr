@@ -471,6 +471,8 @@ function _msInitPop() {
     _msClosePop();
   }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && _msPop) { e.preventDefault(); e.stopImmediatePropagation(); _msClosePop(); } }, true);
+  // Entrée valide le montant du Compte (ex-onkeydown inline, refusé par la CSP).
+  document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('.vtt-ms-tx-inp.amt')) e.target.blur(); });
 }
 function _msPopHtml(c, uid) {
   const p = _msPop; if (!p) return '';
@@ -1428,7 +1430,7 @@ function _msTabCompte(c, uid, canEdit, { compact = false } = {}) {
 
   const addForm = canEdit ? `<div class="vtt-ms-tx-add">
       <input id="vtt-ms-cpt-lib" class="vtt-ms-tx-inp" type="text" placeholder="Libellé (ex. Vente potion)" maxlength="60">
-      <input id="vtt-ms-cpt-amt" class="vtt-ms-tx-inp amt" type="number" min="1" step="1" placeholder="Montant" inputmode="numeric" onkeydown="if(event.key==='Enter')this.blur()">
+      <input id="vtt-ms-cpt-amt" class="vtt-ms-tx-inp amt" type="number" min="1" step="1" placeholder="Montant" inputmode="numeric">
     </div>
     <div class="vtt-ms-tx-btns">
       <button class="vtt-ms-tx-btn pos" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|1">+ Recette</button>
@@ -1635,7 +1637,7 @@ let _msCraftRecipes = null;   // recettes chargées (array) | null = pas encore 
 let _msCraftLoading = false;
 let _msCraftShop    = null;   // items boutique (chargés à la demande : recettes + images du sac)
 let _msCraftConfirm = null;   // id de recette en confirmation inline
-let _msCraftResult  = {};     // id de recette → { win, txt } affiché 6 s sur la carte
+const _msCraftResult  = {};     // id de recette → { win, txt } affiché 6 s sur la carte
 let _msShopLoading  = false;
 
 // Charge le catalogue boutique une fois (cache session) pour résoudre les images

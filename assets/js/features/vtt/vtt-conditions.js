@@ -312,7 +312,7 @@ export function etatResistanceEntry(token, condId, lib) {
 }
 
 // Combine deux modes de lancer (avantage/désavantage) — opposés = annulés.
-function _combineSaveMode(a, b) {
+export function _combineSaveMode(a, b) {
   const na = a && a !== 'normal' ? a : '';
   const nb = b && b !== 'normal' ? b : '';
   if (!na) return nb || 'normal';

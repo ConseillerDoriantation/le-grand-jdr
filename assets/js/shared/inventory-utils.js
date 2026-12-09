@@ -15,6 +15,14 @@
  *
  * Idempotent : si tout est déjà à qte=1, retourne le tableau d'origine inchangé.
  */
+/** Auteur d'une ligne d'historique d'inventaire (champs actorUid/actorName). */
+export function inventoryHistoryActor(user) {
+  return {
+    actorUid: user?.uid || '',
+    actorName: user?.pseudo || user?.displayName || user?.email || '',
+  };
+}
+
 export function normalizeInventaire(inv) {
   if (!Array.isArray(inv)) return inv;
   // Détecte la nécessité de normaliser (un seul passage)

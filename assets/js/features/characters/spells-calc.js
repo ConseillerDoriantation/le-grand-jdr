@@ -101,7 +101,7 @@ function _conditionMeta(id, fallback = {}) {
   };
 }
 
-function _afflictionStateId(s = {}) {
+export function _afflictionStateId(s = {}) {
   return spellConditionId(s.afflictionEtatId
     || s.afflictionStateId
     || s.afflictionConditionId

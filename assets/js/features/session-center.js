@@ -27,7 +27,7 @@ const AVAIL_META = {
   '': { label: 'Non renseigné', cls: 'missing' },
 };
 
-let STORE = {
+const STORE = {
   rootId: 'dashboard-session-center',
   adventureId: '',
   loaded: false,

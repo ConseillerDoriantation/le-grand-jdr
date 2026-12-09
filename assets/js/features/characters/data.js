@@ -355,7 +355,7 @@ function _csMount() {
     if (d.csMains != null) { _csPush(); if (s) s.condMains = d.csMains; return _csRender(); }
     if (d.csRange != null) { _csPush(); if (s) s.condRange = d.csRange; return _csRender(); }
     if (d.csRule) { _csPush(); const [k, v] = d.csRule.split(':'); if (s) { s.rules = s.rules || {}; s.rules[k] = v; } return _csRender(); }
-    if (d.csStep) { _csPush(); const f = d.csStep; if (s) { s.rules = s.rules || {}; let v = (parseInt(s.rules[f], 10) || 0) + (+d.dir); s.rules[f] = Math.max(+d.min, Math.min(+d.max, v)); } return _csRender(); }
+    if (d.csStep) { _csPush(); const f = d.csStep; if (s) { s.rules = s.rules || {}; const v = (parseInt(s.rules[f], 10) || 0) + (+d.dir); s.rules[f] = Math.max(+d.min, Math.min(+d.max, v)); } return _csRender(); }
     if ('csEmoji' in d) { _csEmoji = !_csEmoji; return _csRenderMain(); }
     if ('csPick' in d) { _csPush(); if (s) { const sp = _csSplit(s.label); s.label = _csJoin(d.csPick, sp.name); } _csEmoji = false; return _csRender(); }
     if ('csUndo' in d) { return _csPopUndo(); }
@@ -430,7 +430,7 @@ let _wfOpenTech = null;  // id de la technique ouverte (accordéon)
 let _wfAsk = null;       // 'close' | 'del' | null
 let _wfFxMenu = false;   // menu « ajouter un modificateur » ouvert
 let _wfAddMenu = false;  // menu « ajouter une technique » ouvert
-let _wfSim = { atk: 5, ca: 14, mod: 3, adv: false }; // hypothèses de simulation (non persisté)
+const _wfSim = { atk: 5, ca: 14, mod: 3, adv: false }; // hypothèses de simulation (non persisté)
 let _wfSimNormal = false; // aperçu joueur : « Attaque normale » sélectionnée
 let _wfMounted = false;
 
