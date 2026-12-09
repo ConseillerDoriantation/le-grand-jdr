@@ -172,6 +172,8 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 
 ✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
 
+✅ **CI GitHub Actions** (`.github/workflows/quality.yml`) : `npm ci`, lint (`--max-warnings 0`), `css-vars --strict` et `node --test` sur chaque PR et chaque push sur `main`, fuseau `Europe/Paris`. Contrairement au hook, elle couvre tout le dépôt et ne se contourne pas. Pour la rendre bloquante : règle de protection de `main` (Settings → Branches) exigeant le check « Qualité / check ».
+
 ## 8. Méthode
 - Duplication : extraction des fonctions de tous les modules, comparaison des corps normalisés (copies exactes) puis des noms et des motifs (mêmes intentions). Seules les copies **strictement équivalentes** ont été fusionnées ici ; les variantes sont listées avec leur piège.
 - CSS : comptage sur les feuilles sans commentaires ; variables croisées entre CSS, HTML et templates JS.

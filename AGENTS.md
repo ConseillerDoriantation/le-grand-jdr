@@ -7,7 +7,7 @@ App web de gestion de campagne JDR multi-joueurs. Réponses **directement exploi
 - Doit rester déployable tel quel : pas de build, framework ou dépendance lourde sans demande explicite.
 - Issu d'un refactor monolithe → modulaire. Reste du legacy (`onclick` inline ; cible = `data-action` + délégation). Le fonctionnement prime sur la pureté archi.
 - **Pas de `catch {}` muet** (ESLint `no-empty`) : commentaire si le silence est voulu (`catch { /* stockage indisponible */ }`), sinon `console.warn('[module] contexte', err)`.
-- **Hook pre-commit** `.githooks/pre-commit` (syntaxe, lint des .js stagés, `css-vars --strict`, tests) : `git config core.hooksPath .githooks` pour l'activer.
+- **Hook pre-commit** `.githooks/pre-commit` (syntaxe, lint des .js stagés, `css-vars --strict`, tests) : `git config core.hooksPath .githooks` pour l'activer. **CI** `.github/workflows/quality.yml` : les mêmes contrôles sur tout le dépôt à chaque PR et push sur `main` (TZ Europe/Paris).
 - Droits admin côté client (`STATE.isAdmin`) = **confort UI, jamais une sécurité**. La vraie protection = règles Firestore.
 
 ## Carte du repo
