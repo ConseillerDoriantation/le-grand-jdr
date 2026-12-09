@@ -16,7 +16,7 @@ Dernière mise à jour : 9 décembre 2026.
 | Tests | ✅ 1 350, tous verts | — |
 | Duplication JS : copies exactes | ✅ 6 supprimées (dispatchers d'actions, 4 helpers) | — |
 | Handlers inline bloqués par la CSP | ✅ 2 retirés ⚠️ | — |
-| **Variables CSS jamais définies** | 🛠 **23**, lues sans repli ⚠️ | **1** |
+| Variables CSS jamais définies | ✅ 23 → 0 (tokens ajoutés, 28 règles mortes retirées) ⚠️ | — |
 | Duplication JS : mêmes helpers réécrits | 🛠 accents ×39, clone ×13, toasts ×4, formats ×3… | **2** |
 | Erreurs avalées (`catch {}` vides) | 🛠 147 | 3 |
 | Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 215 tailles de police, 3 503 hex, 1 309 `!important` | 4 |
@@ -56,30 +56,26 @@ Liste les variables CSS lues sans repli et définies nulle part (CSS, HTML, `sty
 
 ---
 
-## 2. ⚠️ Priorité 1 — Variables CSS jamais définies (bugs d'affichage silencieux)
+## 2. ✅ Variables CSS jamais définies (bugs d'affichage silencieux)
 
 ### Le problème
-`background: var(--surface-4)` avec `--surface-4` défini nulle part rend la déclaration invalide : le navigateur prend la valeur héritée ou initiale, **sans erreur**. Exemple concret : les interrupteurs `.eqs-sw` et `.at-sw` (fiche personnage) ont un **fond transparent** à l'état « off ».
+`background: var(--surface-4)` avec `--surface-4` défini nulle part rend la déclaration invalide : le navigateur prend la valeur héritée ou initiale, **sans erreur**. Exemple : les interrupteurs de la fiche et du VTT (`.eqs-sw`, `.at-sw`, `.wf-sw`, `.ss2-switch`, `.vtt-ins-switch`) avaient une **piste transparente** à l'état « éteint » : seul le rond blanc était visible.
 
-### À faire 🛠
-Chaque cas demande un coup d'œil visuel (jour **et** nuit), d'où une PR séparée. Correspondance proposée :
+### ✅ Fait — 23 → 0
+| Variable | Correction |
+|---|---|
+| `--surface-4`, `--blue-light`, `--teal`, `--teal-dim`, `--amber-tx` | **Ajoutées à `tokens.css`**, thème nuit et thème jour (intention claire : un cran de surface au-dessus de `--surface-3`, un bleu et un ambre lisibles en texte, une couleur sarcelle) |
+| `--font-ui` / `--font-title` | `--font-body` / `--font-display` |
+| `--bg` | toujours en repli de `--surface-sunken` (défini) : repli inutile retiré |
+| `--bg-base` | `--surface-page` (Histoire), `--surface-sunken` (onglets et champs des matrices de sorts) |
+| `--text-primary` / `--text-secondary` / `--border-subtle` | `--text` / `--text-muted` / `--border` (aide des raccourcis) |
+| `--spell-violet` / `--spell-gold` | `--arcane` / `--amber` (cartes de sort ; le liseré « préparé » est enfin doré) |
+| `--neg` | `--crimson` (badge « Vulnérable ») |
+| `--vital-c`, `--t-color`, `--rez-c`, `--elem-*`, `--hero-col`, `--pod-accent` | Lues seulement par des **règles mortes** (classes rendues par aucun template) : 28 règles retirées (`.vtt-ms-vital*`, `.vtt-token-ring`, `.cs-v3 .elem-chip`, `.inv-card-hero-icon`, `.stats-pod-icon`, 4 `@keyframes` orphelines) + le bloc JS mort qui cherchait `.elem-chip[data-elem-id]` |
 
-| Variable manquante | Fichiers | Remplacer par |
-|---|---|---|
-| `--surface-4` | characters, features, shop, vtt | `--surface-3` (ou un nouveau token si le contraste manque) |
-| `--font-ui` | histoire, vtt | `--font-body` |
-| `--font-title` | characters | `--font-display` |
-| `--bg` (6 lectures sans repli) | vtt | `--bg-dark` |
-| `--bg-base` | histoire, `characters/data.js` | `--bg-deep` |
-| `--text-primary` / `--text-secondary` / `--border-subtle` | layout | `--text` / `--text-soft` / `--border` |
-| `--blue-light` | vtt (16) | `--gold-2` (même bleu clair `#7eb0ff`) |
-| `--teal`, `--teal-dim` | vtt (17) | `--emerald`, `--emerald-dim` (ou créer `--teal` dans `tokens.css`) |
-| `--amber-tx`, `--neg` | vtt | `--amber`, `--crimson` |
-| Variables « locales » jamais posées : `--vital-c`, `--t-color`, `--rez-c`, `--elem-bg/bd/c`, `--hero-col`, `--spell-violet`, `--spell-gold`, `--pod-accent` | characters, vtt, stats | Vérifier si le sélecteur est encore rendu (ex. `.vtt-ms-vital-card` n'apparaît plus dans aucun template) : supprimer la règle morte, sinon poser la variable dans le template ou la règle parente |
+Vérifié dans le navigateur, thèmes nuit et jour : composants rendus avec les vraies feuilles, valeurs calculées résolues, contraste lisible (dont l'ambre « Immunité » en thème jour).
 
-Contrôle : `node tools/css-vars.mjs` doit tomber à 0. À ajouter ensuite au pre-commit.
-
-**Angle mort de `css-unused`** à connaître : un préfixe dynamique large (`` `vtt-ms-${x}` ``) garde vivante toute la famille `vtt-ms-*`, d'où des règles mortes non détectées comme `.vtt-ms-vital-card`.
+**Angle mort de `css-unused`** : ces règles mortes lui échappaient, parce qu'un nom de classe cité ailleurs dans le JS (un `querySelector` mort, un préfixe dynamique `` `vtt-ms-${x}` ``) suffit à la garder « vivante ».
 
 ---
 
@@ -171,9 +167,9 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | **Variables CSS non définies** | `node tools/css-vars.mjs` (nouveau) |
 | Handlers inline (refusés par la CSP) | `grep -rnoE '\son[a-z]+="' assets/js index.html` → doit rester vide |
 
-**Proposé** : ajouter `npm run lint` et `node tools/css-vars.mjs` (une fois à 0) au hook `.githooks/pre-commit`, qui ne lance aujourd'hui que la syntaxe et les tests.
+**Proposé** : ajouter `npm run lint` et `node tools/css-vars.mjs` (à 0 désormais) au hook `.githooks/pre-commit`, qui ne lance aujourd'hui que la syntaxe et les tests.
 
 ## 8. Méthode
 - Duplication : extraction des fonctions de tous les modules, comparaison des corps normalisés (copies exactes) puis des noms et des motifs (mêmes intentions). Seules les copies **strictement équivalentes** ont été fusionnées ici ; les variantes sont listées avec leur piège.
 - CSS : comptage sur les feuilles sans commentaires ; variables croisées entre CSS, HTML et templates JS.
-- Aucun changement visuel dans cette PR : les corrections d'affichage (section 2) demandent une vérification à l'œil, dans les deux thèmes.
+- Corrections d'affichage (section 2) vérifiées à l'œil dans les deux thèmes, sur les composants rendus avec les vraies feuilles CSS.

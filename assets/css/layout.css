@@ -1679,14 +1679,14 @@ body.is-modal-open { overflow:hidden; }
 .global-shortcuts-grid section {
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: 8px;
   background: rgba(8, 15, 27, .48);
 }
 
 .global-shortcuts-grid h3 {
   margin: 0 0 8px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
   font-size: .72rem;
   text-transform: uppercase;
 }
@@ -1702,7 +1702,7 @@ body.is-modal-open { overflow:hidden; }
 .global-shortcuts-grid section > div > span {
   min-width: 0;
   margin-right: auto;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: .86rem;
 }
 

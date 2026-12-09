@@ -1664,15 +1664,6 @@ input[type=number].input-field::-webkit-outer-spin-button {
 
 /* ── Cartes allumées : bordure vive, halo pulsé, sweep lumineux ── */
 
-@keyframes cs-rez-ignite {
-  0%   { transform: scale(0.92); box-shadow: 0 0 0 0 color-mix(in srgb, var(--rez-c) 60%, transparent); }
-  45%  { transform: scale(1.03); box-shadow: 0 0 24px 5px color-mix(in srgb, var(--rez-c) 55%, transparent); }
-  100% { transform: scale(1);    box-shadow: 0 0 10px 0 color-mix(in srgb, var(--rez-c) 22%, transparent); }
-}
-@keyframes cs-rez-pulse {
-  0%, 100% { box-shadow: 0 0 8px 0 color-mix(in srgb, var(--rez-c) 16%, transparent); }
-  50%      { box-shadow: 0 0 15px 1px color-mix(in srgb, var(--rez-c) 32%, transparent); }
-}
 @keyframes cs-rez-sweep {
   0%       { left: -60%; }
   55%, 100% { left: 130%; }
@@ -6197,24 +6188,6 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
 
 /* Colonne "Maîtrises d'armes" (jumelée à la carte Éléments dans combat-footer). */
 
-.cs-v3 .elem-chip {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 4px 10px; border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: .7rem; font-weight: 600;
-  cursor: pointer;
-  transition: all .12s;
-}
-.cs-v3 .elem-chip.on {
-  background: var(--elem-bg);
-  border-color: var(--elem-bd);
-  color: var(--elem-c);
-}
-.cs-v3 .elem-chip:hover { transform: translateY(-1px); }
-.cs-v3 .elem-chip.is-static { cursor: default; }
-.cs-v3 .elem-chip.is-static:hover { transform: none; }
 
 /* Combat — Maîtrises */
 
@@ -6295,12 +6268,6 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
   font-family: var(--font-body); font-weight: 600;
 }
 
-.cs-v3 .inv-card-hero-icon {
-  width: 23px;
-  color: var(--hero-col);
-  font-size: 1rem;
-  text-align: center;
-}
 
 .cs-v3 .inv-card-actions {
   display: flex;
@@ -8412,7 +8379,7 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
   top: 8px;
   gap: 7px;
   padding: 7px;
-  border-color: color-mix(in srgb, var(--spell-violet) 20%, var(--border));
+  border-color: color-mix(in srgb, var(--arcane) 20%, var(--border));
   border-radius: 13px;
   background: color-mix(in srgb, var(--surface-sunken, #111827) 88%, transparent);
   box-shadow: 0 13px 28px -24px #000;
@@ -8442,7 +8409,7 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
 
 /* Catégories = rayons du grimoire */
 .cs-v3 .cs-sort-cat-block {
-  border: 1px solid color-mix(in srgb, var(--cat-col, var(--spell-violet)) 22%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--cat-col, var(--arcane)) 22%, var(--border));
 }
 .cs-v3 .cs-sort-cat-block.is-default { opacity: 1; }
 
@@ -8453,12 +8420,12 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
   gap: 8px;
   padding: 13px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--type-col, var(--spell-violet)) 24%, var(--border));
-  border-top: 2px solid var(--type-col, var(--spell-violet));
+  border: 1px solid color-mix(in srgb, var(--type-col, var(--arcane)) 24%, var(--border));
+  border-top: 2px solid var(--type-col, var(--arcane));
   border-left-width: 1px;
   border-radius: 13px;
   background:
-    radial-gradient(circle at 92% 0, color-mix(in srgb, var(--type-col, var(--spell-violet)) 12%, transparent), transparent 34%),
+    radial-gradient(circle at 92% 0, color-mix(in srgb, var(--type-col, var(--arcane)) 12%, transparent), transparent 34%),
     linear-gradient(145deg, rgba(255,255,255,.042), rgba(255,255,255,.012));
   box-shadow: 0 12px 25px -24px #000, inset 0 1px rgba(255,255,255,.035);
 }
@@ -8474,12 +8441,12 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
 }
 .cs-v3 .cs-spellcard:hover {
   transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--type-col, var(--spell-violet)) 58%, var(--border));
+  border-color: color-mix(in srgb, var(--type-col, var(--arcane)) 58%, var(--border));
   box-shadow: 0 18px 34px -25px color-mix(in srgb, var(--type-col, #000) 55%, #000);
 }
 .cs-v3 .cs-spellcard.is-actif {
-  border-color: color-mix(in srgb, var(--spell-gold) 48%, var(--type-col, #888));
-  border-top-color: var(--spell-gold);
+  border-color: color-mix(in srgb, var(--amber) 48%, var(--type-col, #888));
+  border-top-color: var(--amber);
   background:
     radial-gradient(circle at 92% 0, rgba(241,199,91,.13), transparent 36%),
     color-mix(in srgb, var(--type-col, #888) 5%, var(--surface-3));
@@ -10110,7 +10077,7 @@ body .modal:has(.inv-history-modal-shell) {
   display: block;
   margin-top: 3px;
   color: var(--text);
-  font-family: var(--font-title);
+  font-family: var(--font-display);
   font-size: 1.1rem;
 }
 

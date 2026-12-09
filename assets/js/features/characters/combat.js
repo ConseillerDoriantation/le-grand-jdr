@@ -320,12 +320,8 @@ export async function toggleCharElement(charId, elemId) {
   if (charSession.getCurrentChar()?.id === c.id) charSession.set(c, charSession.getCanEditChar(), charSession.getCurrentCharTab());
   await updateInCol('characters', charId, { elements: elems });
   // ── Mise à jour immédiate de l'UI (sans attendre un re-render complet) ──
-  // 1. Toggle visuel direct des chips V3 (.elem-chip[data-elem-id="..."])
-  document.querySelectorAll(`.elem-chip[data-elem-id="${elemId}"]`).forEach(chip => {
-    chip.classList.toggle('on', idx < 0);   // si on vient d'ajouter (idx était -1) → on
-  });
-  // 2. Re-render full du tab Combat V3 si on est dessus (pour rafraîchir les
-  //    autres affichages dépendants : style de combat, sorts, etc.)
+  // Re-render du tab Combat V3 si on est dessus (chips d'élément, style de
+  // combat, sorts et autres affichages dépendants).
   if (charSession.getCurrentCharTab() === 'combat') {
     charSession.renderTab('combat', c, charSession.getCanEditChar());
   } else {

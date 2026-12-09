@@ -1497,7 +1497,7 @@ function _renderSpellMatricesModal(types) {
     return `<button type="button" data-action="_switchSpellMatrixTab" data-tab="${t.id}"
       style="flex:1;padding:.5rem .4rem;border-radius:8px 8px 0 0;font-size:.78rem;cursor:pointer;
         border:1px solid var(--border);border-bottom:none;
-        background:${active?'var(--bg-elevated)':'var(--bg-base)'};
+        background:${active?'var(--bg-elevated)':'var(--surface-sunken)'};
         color:${active?'var(--text)':'var(--text-dim)'};
         font-weight:${active?'700':'400'};margin-bottom:-1px">${t.label}</button>`;
   }).join('');
@@ -1525,14 +1525,14 @@ function _renderSpellMatricesModal(types) {
               CA /rune
               <input type="number" min="0" max="10" step="1" value="${mod}"
                 data-change="_setSpellMatrixCAMod" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--bg-base);
+                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
                 border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
             </label>
             <label style="display:flex;align-items:center;gap:.25rem;font-size:.72rem;color:var(--text-dim)" title="Dégâts retirés à chaque coup reçu, par rune Protection en mode Réduction">
               Réd. /rune
               <input type="number" min="0" max="10" step="1" value="${red}"
                 data-change="_setSpellMatrixRedStep" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--bg-base);
+                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
                 border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
             </label>
             <input class="input-field" placeholder="Note (ex: désavantage à distance contre la cible)"
@@ -1634,7 +1634,7 @@ function _renderSpellMatricesModal(types) {
                 <input type="number" min="1" max="30" placeholder="1"
                   value="${a.portee||''}"
                   data-input="_setSpellMatrixArm" data-tid="${t.id}" data-arm="portee"
-                  style="font-size:.76rem;padding:.25rem .4rem;background:var(--bg-base);
+                  style="font-size:.76rem;padding:.25rem .4rem;background:var(--surface-sunken);
                   border:1px solid var(--border);border-radius:5px;color:var(--text);text-align:center">
               </label>
               <label style="display:flex;flex-direction:column;gap:.1rem">

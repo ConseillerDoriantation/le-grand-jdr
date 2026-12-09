@@ -123,7 +123,7 @@
   flex-direction: column;
   height: calc(100vh - 56px); /* plein écran moins le header mobile */
   max-height: calc(100vh - 56px);
-  background: var(--bg-base);
+  background: var(--surface-page);
   border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border);
@@ -2118,7 +2118,7 @@ body .modal:has(.dsa-shell) > #modal-body { height: 100%; min-height: 0; padding
 .mv-section-actions .btn {
   min-height: 30px;
   padding: 5px 10px;
-  font-family: var(--font-ui);
+  font-family: var(--font-body);
   font-size: 0.68rem;
   white-space: nowrap;
 }
