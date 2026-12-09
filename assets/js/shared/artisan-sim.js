@@ -6,7 +6,9 @@ import { rarityCapFromTable, DEFAULT_RING_CAPS } from './rarity-caps.js';
 import { ARTISAN_CATEGORIES } from './artisan-settings-model.js';
 
 const clampTier = value => Math.max(1, Math.min(3, parseInt(value, 10) || 1));
-const po = value => `${Math.max(0, Math.round(Number(value) || 0)).toLocaleString('fr-FR')} PO`;
+/** Prix d'artisan : « 1 200 PO » (entier, jamais négatif). */
+export const formatPo = value => `${Math.max(0, Math.round(Number(value) || 0)).toLocaleString('fr-FR')} PO`;
+const po = formatPo;
 const stars = value => '★'.repeat(Math.max(1, parseInt(value, 10) || 1));
 const sum = values => (values || []).reduce((total, value) => total + (Number(value) || 0), 0);
 const recipeFor = (view, category, tier) => view.recipes?.[category]?.[clampTier(tier)] || {};

@@ -63,6 +63,7 @@ import {
   getEquipmentSlots, resolveEquipmentSlotForItem,
 } from '../shared/equipment-slots.js';
 import { deepClone } from '../shared/clone.js';
+import { formatGold as _fmtOr } from '../shared/format.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS — remplace les onclick/oninput/onchange inline
@@ -1636,10 +1637,6 @@ function _itemDeltas(item, char) {
   const itemCa = (parseInt(item.ca) || 0) + (parseInt(item.caBonus) || 0);
   if (itemCa !== curCa) diffs.push({ lbl: 'CA', before: curCa, after: itemCa, d: itemCa - curCa });
   return { slot, current: cur, diffs, gain: shopUpgradeGain(diffs) };
-}
-
-function _fmtOr(n) {
-  return (Number(n) || 0).toLocaleString('fr-FR');
 }
 
 // Bouton panier partagé carte ↔ liste ↔ fiche. Une ligne déjà ajoutée devient

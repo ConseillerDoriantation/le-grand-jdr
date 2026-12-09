@@ -52,6 +52,7 @@ import {
 } from '../../shared/item-facts.js';
 
 import { canControlCharacter, getCharacterById } from '../../shared/character-state.js';
+import { goldLabel as _ivGold } from '../../shared/format.js';
 let _charInvSearch = '';
 let _invSelected = '';
 let _invSheetOpen = false; // panneau de la fiche ouvert (écran étroit)
@@ -320,7 +321,6 @@ function _ivOrder(recentMap) {
 
 const _ivQty = item => parseInt(item?.quantite || item?.qte || 1) || 1;
 const _ivSigned = itemSigned;
-const _ivGold = n => `${Number(n || 0).toLocaleString('fr-FR')} or`;
 const _ivB64 = indices => btoa(JSON.stringify(indices));
 const _ivCatalog = item => getInventoryCatalogItem(item?.itemId);
 // Revente d'un exemplaire : prix de reprise + part de ses améliorations au tarif actuel.

@@ -27,6 +27,7 @@ import { calcOr } from './char-stats.js';
 import { resolveEquippedInventoryIndices } from './equipment-utils.js';
 import { makeInventoryHistoryEntry, inventoryHistoryPayload } from './inventory-history.js';
 import { isQuestItem, itemGroupKey, itemRarity } from './item-facts.js';
+import { goldLabel as _gold } from './format.js';
 
 export const MARKET_PRICE_MAX = 1_000_000;
 export const MARKET_QTY_MAX = 50;
@@ -40,7 +41,6 @@ export class MarketError extends Error {
   }
 }
 
-const _gold = n => `${Number(n || 0).toLocaleString('fr-FR')} or`;
 
 // Même clé de regroupement que l'Inventaire v11 : une ligne du sac = un lot.
 export const marketItemKey = itemGroupKey;

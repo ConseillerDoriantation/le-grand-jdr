@@ -28,6 +28,7 @@ import { registerActions } from '../core/actions.js';
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
+import { localDayKey } from '../shared/format.js';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 const DEFAULT_ACH_CATS = [
@@ -2284,8 +2285,7 @@ function parseDate(str) {
 
 // ── helpers date : ISO (stockage / input) vs FR (affichage) ──────────────────
 function _todayISO() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return localDayKey();
 }
 function _achImageFormatLabel(width, height) {
   const ratio = Number(width) / Math.max(1, Number(height));
@@ -2307,8 +2307,7 @@ function _achImageFormatLabel(width, height) {
 function _toISO(str) {
   const ts = parseDate(str);
   if (!ts) return '';
-  const d = new Date(ts);
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  return localDayKey(new Date(ts));
 }
 function _formatDateFr(str) {
   const ts = parseDate(str);

@@ -17,7 +17,7 @@ import {
   mergeArtisanSettings, splitArtisanSettings, diffArtisanSettings,
 } from './artisan-settings-model.js';
 import { ARTISAN_PRESETS, applyEconomyPreset } from './artisan-presets.js';
-import { simulateArtisan, craftSay, failSay, refSay, disSay, resSay } from './artisan-sim.js';
+import { simulateArtisan, craftSay, failSay, refSay, disSay, resSay, formatPo as po } from './artisan-sim.js';
 import { jsonClone as clone } from './clone.js';
 
 const TABS = [
@@ -40,7 +40,6 @@ function put(root, path, value) {
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const round10 = value => Math.round((Number(value) || 0) / 10) * 10;
 const stars = value => '★'.repeat(Math.max(1, parseInt(value, 10) || 1));
-const po = value => `${Math.max(0, Math.round(Number(value) || 0)).toLocaleString('fr-FR')} PO`;
 
 let saved = null;
 let draft = null;

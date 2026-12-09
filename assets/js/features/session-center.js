@@ -13,6 +13,7 @@ import { confirmModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { agendaSessionTime, confirmedAgendaSessions, removeAgendaSession } from '../shared/agenda-sessions.js';
 import PAGES, { requestStatsScope } from './pages.js';
+import { localDayKey } from '../shared/format.js';
 
 const SLOT_META = {
   m: { label: 'Matin', hours: '9h-13h' },
@@ -42,9 +43,7 @@ const STORE = {
 };
 
 function _todayKey() {
-  const d = new Date();
-  const pad = n => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return localDayKey();
 }
 
 function _dateLabel(dateKey, { short = false } = {}) {

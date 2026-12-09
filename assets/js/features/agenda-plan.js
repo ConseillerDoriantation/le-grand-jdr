@@ -1,6 +1,7 @@
 // Calculs du calendrier glissant et mutations des séances, sans DOM ni Firestore.
 import { agendaSessionTime, validAgendaTime, isAgendaSessionConfirmed, isAgendaSessionUpcoming, moveAgendaSession, removeAgendaSession } from '../shared/agenda-sessions.js';
 import { calendarDayDiff as dayDistance } from './agenda-utils.js';
+import { localDayKey } from '../shared/format.js';
 
 export const AGENDA_SLOTS = [
   { id:'m', label:'Matin',      short:'M', hours:'9h–13h',  times:['09:30','10:00','10:30','11:00'], def:'10:00' },
@@ -13,8 +14,7 @@ export const AGENDA_DAYS = [
   { id:'sun', label:'Dim', long:'dimanche' },
 ];
 
-const pad = n => String(n).padStart(2, '0');
-const toIso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const toIso = d => localDayKey(d);
 const fromIso = s => { const [y, m, d] = String(s).split('-').map(Number); return new Date(y, m - 1, d, 12); };
 const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
 const WD = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];

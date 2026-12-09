@@ -6,6 +6,7 @@ import { attachPanZoomCrop, panZoomCropHTML } from '../../shared/image-crop.js';
 import { showNotif } from '../../shared/notifications.js';
 import { loadCollectionStore, markVisited, persistStore, snapshotStore } from './data.js';
 import { _esc as esc, foldText } from '../../shared/html.js';
+import { localDayKey } from '../../shared/format.js';
 
 let _initialized = false;
 let _savedSnapshot = { shelves: [], backs: [], items: [] };
@@ -40,7 +41,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const norm = foldText;
 const uid = () => Math.random().toString(36).slice(2, 8);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDayKey();
 const fmtDate = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }); } catch (e) { return d; } };
 const ROMAN = 'I II III IV V VI VII VIII IX X XI XII XIII XIV XV XVI XVII XVIII XIX XX XXI XXII XXIII XXIV XXV XXVI XXVII XXVIII XXIX XXX XXXI XXXII XXXIII XXXIV XXXV XXXVI'.split(' ');
 const roman = n => ROMAN[n - 1] || String(n);

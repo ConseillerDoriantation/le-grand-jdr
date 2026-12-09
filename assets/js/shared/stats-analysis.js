@@ -2,6 +2,8 @@
 // Les champs `tracked*` séparent les nouveaux jets détaillés des anciens
 // compteurs, afin de ne jamais présenter une moyenne historique inventée.
 
+import { localDayKey } from './format.js';
+
 const num = (value) => Number(value) || 0;
 const finite = value => value !== null && value !== '' && Number.isFinite(Number(value));
 const emptyD20Histogram = () => Array(20).fill(0);
@@ -42,8 +44,7 @@ export function vttLogDateKey(value) {
   const time = vttLogTimeMs(value);
   const date = time == null ? null : new Date(time);
   if (!date || Number.isNaN(date.getTime())) return '';
-  const pad = n => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return localDayKey(date);
 }
 
 const _COMBAT_ACTION_TYPES = new Set(['attack', 'attack-multi', 'cast', 'affliction-cast']);

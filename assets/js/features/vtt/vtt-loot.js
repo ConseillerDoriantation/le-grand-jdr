@@ -26,6 +26,7 @@ import { _showCtxMenu } from './vtt-utils.js';
 import { _chrRef } from './vtt-refs.js';   // ref Firestore perso (leaf)
 import { _shortRestPresentUids, _shortRestPresentNames } from './vtt-rest.js'; // quorum présence (réutilisé)
 import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
+import { formatGold as _fmtPo } from '../../shared/format.js';
 
 // Quantité « prenable » d'une entrée de butin : objets → qty, or → amount.
 const _lootCount = (item) => item?.kind === 'gold' ? (item.amount || 0) : (item.qty || 0);
@@ -40,7 +41,6 @@ let _rarByVal = {};   // valeur numérique → { value, name, color }
 function _refreshRarities() { _rarByVal = {}; for (const r of getRarities()) _rarByVal[r.value] = r; }
 const _rarColor = (rareteVal) => _rarByVal[_getRareteNum(rareteVal)]?.color || 'var(--text-dim)';
 const _rarLabel = (rareteVal) => _rarByVal[_getRareteNum(rareteVal)]?.name || '';
-const _fmtPo = (n) => Number(n || 0).toLocaleString('fr-FR');
 
 // ── Sprite SVG (préfixe `il-` pour ne pas entrer en collision avec la Régie) ──
 const _LOOT_SPRITE = `<svg id="vtt-loot-sprite" width="0" height="0" style="position:absolute" aria-hidden="true"><defs>

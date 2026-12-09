@@ -41,6 +41,7 @@ import {
 import { _esc } from '../shared/html.js';
 import { CHAT_REACTIONS as REACTIONS, EMOJI_CATEGORIES as EMOJI_CATS } from '../shared/emoji-catalog.js';
 import { normalizeEmoteCatalog } from '../shared/emote-admin.js';
+import { formatClock } from '../shared/format.js';
 
 const ADV = 'adventure';   // id de la conversation d'aventure
 const HISTORY = 40;
@@ -626,7 +627,7 @@ function _formatTime(ms) {
   const d = new Date(ms), now = new Date();
   const day0 = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day0(now) - day0(d)) / 86400000);
-  if (diff === 0) return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (diff === 0) return formatClock(d);
   if (diff === 1) return 'Hier';
   return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
 }
@@ -768,7 +769,7 @@ const _rollCardHtml     = rollCardHtml;
 
 function _msgRow(m, grouped = false) {
   const mine = m.senderId === _uid;
-  const time = new Date(_atMillis(m) || Date.now()).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const time = formatClock(_atMillis(m) || Date.now());
   const authorName = m.senderName || _nameOf(m.senderId) || '?';
   const identity = _chatIdentity(m.senderId, authorName);
   const av = grouped

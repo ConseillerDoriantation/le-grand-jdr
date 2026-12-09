@@ -22,6 +22,7 @@ import { lsJson } from './local-storage.js';
 import { getDocDataSilent, subscribeRecentCollection } from '../data/firestore.js';
 import { subscribeRecentWhere } from '../data/firestore-queries.js';
 import { captureViewContext, restoreViewContext } from './view-context.js';
+import { formatClock } from './format.js';
 
 let _initialized = false;
 let _onlineTimer = null;
@@ -286,7 +287,7 @@ function _notificationTime(timestamp) {
   const date = new Date(Number(timestamp) || Date.now());
   const today = new Date();
   if (date.toDateString() === today.toDateString()) {
-    return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+    return formatClock(date);
   }
   return date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
 }

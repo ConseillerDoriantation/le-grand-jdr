@@ -43,6 +43,7 @@ import {
   sumStatsSessionsRaw as _sumByDatesRaw,
   removeStatsSessionsFromData,
 } from './stats-session-data.js';
+import { localDayKey } from './format.js';
 
 function _statsRef() {
   const aid = getCurrentAdventureId();   // id canonique (même source que le VTT)
@@ -75,8 +76,7 @@ async function _patchStatsRollup(patch) {
 // Jour local YYYY-MM-DD. Les données historiques l'utilisent comme clé ; les
 // nouvelles séances VTT disposent en plus d'un identifiant unique par démarrage.
 export function statsDateKey(d = new Date()) {
-  const z = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+  return localDayKey(d);
 }
 
 // Une date n'est pas une identité de séance : plusieurs groupes peuvent jouer
