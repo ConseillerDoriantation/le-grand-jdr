@@ -4047,6 +4047,9 @@ body .main-content > .sh-page--v2 {
 .shcat-footer button.ghost { border-color: transparent; background: transparent; color: var(--text-muted); }
 .shcat-footer button.primary { border-color: var(--gold); background: var(--gold); color: #fff; }
 .shcat-footer button.primary:hover:not(:disabled) { border-color: var(--gold-2); background: var(--gold-2); color: #06101f; }
+/* Thème jour : --gold-2 y est un bleu foncé → texte clair au survol (le #06101f ne se lit que sur le bleu clair de nuit). */
+[data-theme="light"] .shcat-footer button.primary:hover:not(:disabled),
+[data-theme="light"] .si-editor-footer button.primary:hover:not(:disabled) { color: #fff; }
 .shcat-footer button.primary kbd { border-color: rgba(255,255,255,.2); background: rgba(0,0,0,.2); color: inherit; }
 .shcat-footer button.shcat-delete-arm { color: var(--crimson); }
 .shcat-footer button.shcat-delete-confirm { border-color: var(--crimson); background: var(--crimson); color: #fff; }

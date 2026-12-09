@@ -207,6 +207,10 @@
   --gold:        #2563eb;
   --gold-light:  #3b82f6;
   --gold-dark:   #1d4ed8;
+  /* Accent « texte » : la valeur nuit #7eb0ff tombait à 1.7:1 sur le fond jour
+     (352 usages, dont 279 en couleur de texte). Fond au survol des boutons
+     primaires (texte #fff) : 6.7:1 au lieu de 2.2:1. */
+  --gold-2:      #1d4ed8;
   --gold-glow:   rgba(37, 99, 235, 0.10);
   --crimson:       #dc2626;
   --crimson-light: #ef4444;
@@ -233,7 +237,7 @@
   /* Contraste relevé en thème jour : #64748b/#94a3b8 sur fond clair (~#f5f7fa)
      tombaient sous le seuil AA (≈4:1 et ≈2:1). Assombris pour rester lisibles. */
   --text-muted: #475569;
-  --text-dim:   #5b6b7f;
+  --text-dim:   #536276;   /* ≥ 4.5:1 sur le fond de page, les zones creusées et les cartes (#5b6b7f : 4.24 sur la page) */
   --shadow:      rgba(15,23,42,0.06);
   --shadow-card: 0 1px 3px rgba(15,23,42,0.05), 0 0 0 1px rgba(15,23,42,0.04);
   --shadow-soft: 0 4px 18px rgba(15,23,42,0.08);

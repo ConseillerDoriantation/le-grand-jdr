@@ -2047,6 +2047,11 @@ body:has(#global-update-status.is-visible) .global-update-status.is-email { tran
 }
 .global-update-status button:hover { background: rgba(105, 168, 255, .25); }
 .global-update-status .global-update-dismiss { width: 28px; padding: 0; border-color: transparent; background: transparent; color: var(--text-muted); font-size: 1rem; }
+/* Thème jour : fond et accents de nuit écrits en dur ci-dessus → texte foncé sur fond foncé. */
+[data-theme="light"] .global-update-status { border-color: var(--border-bright); background: var(--bg-elevated); box-shadow: var(--elev-3); }
+[data-theme="light"] .global-update-icon { background: var(--gold-glow); color: var(--gold); }
+[data-theme="light"] .global-update-status button { border-color: var(--border-bright); background: var(--gold-glow); color: var(--gold-dark); }
+[data-theme="light"] .global-update-status .global-update-dismiss { border-color: transparent; background: transparent; color: var(--text-muted); }
 
 html[data-ui-text="large"] { font-size: 17px; }
 html[data-ui-motion="reduced"] *,
