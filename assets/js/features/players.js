@@ -2,7 +2,7 @@
 // PLAYERS.JS — Roster de campagne
 //
 // Registre maître/détail des personnages de l'aventure, complété par une
-// galerie groupée par joueur et une carte des relations d'aventure.
+// galerie de personnages et une carte des relations d'aventure.
 //
 // Admin : drag pour réordonner, toggle visibilité, modal de création/édition
 // avec illustration cropable et confidentialité des infos de jeu.
@@ -125,10 +125,8 @@ const STORE = {
   items:         [],     // dataset assemblé (perso + presentation)
   activeId:      '',     // id de l'item ouvert en fiche (vide = sommaire)
   filterSearch:  '',
-  sortBy:        'ordre',   // 'ordre' (custom MJ) | 'nom' | 'niveau' | 'joueur' | 'classe'
   viewMode:      'gallery', // 'register' | 'gallery' | 'relations'
   detailSection: 'presentation',
-  grouped:       true,
   collapsedGroups: {},
   mobileDetail:  false,
   chroniqueExpanded: {},
@@ -182,14 +180,12 @@ const _getLocalOrdre = () => lsJson.get(_LS_KEY, null);
 const _setLocalOrdre = ids => lsJson.set(_LS_KEY, ids);
 const _savedView = lsJson.get(_VIEW_LS_KEY, {}) || {};
 STORE.activeId = String(_savedView.activeId || '');
-STORE.grouped = _savedView.grouped !== false;
 STORE.collapsedGroups = _savedView.collapsedGroups && typeof _savedView.collapsedGroups === 'object'
   ? _savedView.collapsedGroups
   : {};
 function _saveViewState() {
   lsJson.set(_VIEW_LS_KEY, {
     activeId: STORE.activeId,
-    grouped: STORE.grouped,
     collapsedGroups: STORE.collapsedGroups,
   });
 }
@@ -406,36 +402,19 @@ function _applyFilters(items) {
     }
     return true;
   });
-  if (STORE.grouped) {
-    filtered.sort((a, b) => {
-      const aMine = a.ownerUid && a.ownerUid === STATE.user?.uid;
-      const bMine = b.ownerUid && b.ownerUid === STATE.user?.uid;
-      if (aMine !== bMine) return aMine ? -1 : 1;
-      const byPlayer = (a.joueur || 'Sans joueur').localeCompare(b.joueur || 'Sans joueur', 'fr', { sensitivity: 'base' });
-      if (byPlayer) return byPlayer;
-      const byMain = Number(Boolean(b.char?.isDefault)) - Number(Boolean(a.char?.isDefault));
-      if (byMain) return byMain;
-      return (Number(b.level) || 0) - (Number(a.level) || 0)
-        || a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' });
-    });
-    return filtered;
-  }
-
-  // Hors regroupement, le tri alphabétique est le comportement normal. Le tri
-  // manuel reste disponible pour le MJ afin de conserver le drag historique.
-  const sortBy = STORE.sortBy;
-  if (!sortBy || sortBy === 'nom') {
-    filtered.sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' }));
-  } else if (sortBy !== 'ordre') {
-    const cmp = {
-      nom:     (a, b) => a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' }),
-      niveau:  (a, b) => (b.level || 0) - (a.level || 0) || a.nom.localeCompare(b.nom, 'fr'),
-      joueur:  (a, b) => (a.joueur || '').localeCompare(b.joueur || '', 'fr') || a.nom.localeCompare(b.nom, 'fr'),
-      classe:  (a, b) => (a.classe || '').localeCompare(b.classe || '', 'fr') || a.nom.localeCompare(b.nom, 'fr'),
-    }[sortBy];
-    if (cmp) filtered.sort(cmp);
-  }
-  return filtered;
+  // La galerie respecte l'ordre de la collection, y compris pendant une recherche.
+  if (STORE.viewMode === 'gallery') return filtered;
+  return filtered.sort((a, b) => {
+    const aMine = Boolean(a.ownerUid && a.ownerUid === STATE.user?.uid);
+    const bMine = Boolean(b.ownerUid && b.ownerUid === STATE.user?.uid);
+    if (aMine !== bMine) return aMine ? -1 : 1;
+    const byPlayer = (a.joueur || 'Sans joueur').localeCompare(b.joueur || 'Sans joueur', 'fr', { sensitivity: 'base' });
+    if (byPlayer) return byPlayer;
+    const byMain = Number(Boolean(b.char?.isDefault)) - Number(Boolean(a.char?.isDefault));
+    if (byMain) return byMain;
+    return (Number(b.level) || 0) - (Number(a.level) || 0)
+      || a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' });
+  });
 }
 
 // ── Calcul des missions du PJ (pour la chronologie de fiche) ─────────────────
@@ -953,7 +932,7 @@ function _renderRosterSearch() {
 
 function _renderRegisterList(items) {
   const row = item => {
-    const subtitle = [item.classe, item.race, STORE.grouped ? '' : item.joueur].filter(Boolean).join(' · ');
+    const subtitle = [item.classe, item.race].filter(Boolean).join(' · ');
     return `<div class="pp-register-row-wrap" data-pp-id="${_esc(item.id)}">
       <button type="button" class="pp-register-row ${item.id === STORE.activeId ? 'is-selected' : ''}" data-pp-action="selectItem" data-id="${_esc(item.id)}" aria-current="${item.id === STORE.activeId}">
         ${_portrait(item)}
@@ -994,22 +973,24 @@ function _identityRows(item) {
 }
 
 function _presentationHtml(item) {
-  const narrative = item.afficherBio && item.content
-    ? richTextContentHtml({ html: item.content, className: 'pp-rich-content' })
-    : '';
+  const empty = `<div class="pp-presentation-empty"><span>${_ppIcon('book')}</span><p>${item.afficherBio ? 'Pas encore de présentation.' : 'Présentation masquée.'}</p>${_canManageItem(item) ? `<button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}">Modifier la présentation</button>` : ''}</div>`;
+  const narrative = item.afficherBio && item.content?.trim()
+    ? richTextContentHtml({ html: item.content, className: 'pp-rich-content', fallback: empty })
+    : empty;
   const identity = item.afficherIdentite ? _identityRows(item) : [];
-  const stats = item.afficherStats ? item.stats : [];
+  const stats = item.afficherStats ? item.stats || [] : [];
   const best = stats.length ? Math.max(...stats.map(s => Number(s.value) || 0)) : 0;
   const equipment = item.afficherEquip && item.char ? getEquipmentSlots().map(slot => {
     const equipped = item.char.equipement?.[slot.id];
     return equipped?.nom ? { slot: slot.label, name: equipped.nom } : null;
   }).filter(Boolean) : [];
-  return `<div class="pp-detail-columns"><article class="pp-detail-bio">${narrative || `<div class="pp-roster-empty">${_ppIcon('book')}<p>${item.afficherBio ? 'Pas encore de présentation.' : 'Présentation masquée.'}</p>${_canManageItem(item) ? `<button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}">Modifier la présentation</button>` : ''}</div>`}</article>
-    <aside class="pp-detail-aside">
+  const hasAside = Boolean(identity.length || stats.length || equipment.length);
+  return `<div class="pp-presentation-layout${hasAside ? ' has-aside' : ''}"><article class="pp-detail-bio">${narrative}</article>
+    ${hasAside ? `<aside class="pp-detail-aside pp-presentation-aside" aria-label="Informations du personnage">
       ${identity.length ? `<section><h3>Identité</h3><dl>${identity.map(row => `<dt>${_esc(row.key)}</dt><dd>${_esc(row.value)}</dd>`).join('')}</dl></section>` : ''}
       ${stats.length ? `<section><h3>Caractéristiques</h3><div class="pp-detail-stats">${stats.map(stat => { const mod = getModFromScore(Number(stat.value) || 0); return `<div class="${Number(stat.value) === best ? 'is-best' : ''}" style="--stat:${stat.color || _accentColor(item.nom)}"><span>${_esc(stat.label.slice(0, 3).toUpperCase())}</span><b>${stat.value}</b><em>${modStr(mod)}</em></div>`; }).join('')}</div></section>` : ''}
       ${equipment.length ? `<section><h3>Équipement</h3><ul class="pp-detail-equipment">${equipment.map(row => `<li><span>${_esc(row.slot)}</span><b>${_esc(row.name)}</b></li>`).join('')}</ul></section>` : ''}
-    </aside>
+    </aside>` : ''}
   </div>`;
 }
 
@@ -1107,25 +1088,21 @@ function _renderRegisterDetail(item, items) {
 
 function _renderGalleryScreen(items) {
   const groupByKey = new Map(_playerGroups(STORE.items).map(group => [group.key, group]));
-  const canReorder = STATE.isAdmin && !STORE.grouped;
+  const canReorder = STATE.isAdmin;
   const card = item => {
     const group = groupByKey.get(_playerKey(item));
     const canManage = _canManageItem(item);
     return `<article class="pp-gallery-card ${item.id === STORE.activeId ? 'is-selected' : ''}" data-pp-id="${_esc(item.id)}" style="--pp-accent:${_accentColor(item.nom)}">
       <button type="button" class="pp-gallery-card-open" data-pp-action="openRegister" data-id="${_esc(item.id)}" aria-label="Ouvrir ${_esc(item.nom)}">
         <span class="pp-gallery-image">${_portrait(item, 'pp-gallery-portrait')}<em>${item.level}</em>${item.visible === false ? `<i title="Masqué">${_ppIcon('lock')}</i>` : ''}${item.char?.isDefault ? `<span class="pp-gallery-main" title="Personnage principal">${_ppIcon('star')}</span>` : ''}${canReorder ? `<span class="pp-gallery-drag" title="Réordonner" aria-label="Réordonner">${_ppIcon('grip')}</span>` : ''}</span>
-        <span class="pp-gallery-copy"><b>${_esc(item.nom)}</b><small>${_esc([item.classe, item.race].filter(Boolean).join(' · '))}</small>${!STORE.grouped && group ? `<span class="pp-gallery-player">${_playerAvatar(group)}${_esc(group.name)}</span>` : ''}</span>
+        <span class="pp-gallery-copy"><b>${_esc(item.nom)}</b><small>${_esc([item.classe, item.race].filter(Boolean).join(' · '))}</small>${group ? `<span class="pp-gallery-player">${_playerAvatar(group)}${_esc(group.name)}</span>` : ''}</span>
       </button>
       ${canManage ? `<span class="pp-gallery-quick-actions"><button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}" title="Modifier ${_esc(item.nom)}" aria-label="Modifier ${_esc(item.nom)}">${_ppIcon('edit')}</button><button type="button" class="${item.visible === false ? 'is-hidden' : ''}" data-pp-action="toggleVisible" data-id="${_esc(item.id)}" title="${item.visible === false ? 'Publier' : 'Masquer'} ${_esc(item.nom)}" aria-label="${item.visible === false ? 'Publier' : 'Masquer'} ${_esc(item.nom)}">${_ppIcon(item.visible === false ? 'eyeOff' : 'eye')}</button></span>` : ''}
     </article>`;
   };
-  const grouped = _playerGroups(items).map(group => `<section class="pp-gallery-group ${group.key === STATE.user?.uid ? 'is-mine' : ''}">
-    <header>${_playerAvatar(group)}<div><h2>${_esc(_playerGroupLabel(group))}</h2><small>${group.items.length} personnage${group.items.length !== 1 ? 's' : ''}</small></div></header>
-    <div class="pp-gallery-grid">${group.items.map(card).join('')}</div>
-  </section>`).join('');
   return `<div class="pp-gallery-screen">
-    <div class="pp-gallery-toolbar">${_renderRosterSearch()}<div class="pp-gallery-toolbar-row"><span>${items.length} personnage${items.length !== 1 ? 's' : ''}</span>${canReorder ? `<span class="pp-gallery-order-hint">${_ppIcon('grip')} Glisser pour réordonner</span>` : ''}<label><input type="checkbox" data-pp-action="toggleGrouped" data-pp-on="change" ${STORE.grouped ? 'checked' : ''}> Grouper par joueur</label></div></div>
-    ${items.length ? (STORE.grouped ? grouped : `<div id="pp-gallery-grid" class="pp-gallery-grid pp-gallery-grid--all">${items.map(card).join('')}</div>`) : `<div class="pp-roster-empty">Aucun personnage.<button type="button" data-pp-action="resetFilters">Réinitialiser les filtres</button></div>`}
+    <div class="pp-gallery-toolbar">${_renderRosterSearch()}<div class="pp-gallery-toolbar-row"><span>${items.length} personnage${items.length !== 1 ? 's' : ''}</span>${canReorder ? `<span class="pp-gallery-order-hint">${_ppIcon('grip')} Glisser pour réordonner</span>` : ''}</div></div>
+    ${items.length ? `<div id="pp-gallery-grid" class="pp-gallery-grid">${items.map(card).join('')}</div>` : `<div class="pp-roster-empty">Aucun personnage.<button type="button" data-pp-action="resetFilters">Réinitialiser les filtres</button></div>`}
   </div>`;
 }
 
@@ -1859,18 +1836,11 @@ Object.assign(ppHandlers, {
     });
   },
   clearSearch:   ()   => { STORE.filterSearch = ''; _refreshView(); },
-  setSort:       (el) => { STORE.sortBy = el.value; _refreshView(); },
   setViewMode:   (el) => {
     STORE.viewMode = el.dataset.mode || 'gallery';
     if (STORE.viewMode === 'register') STORE.detailSection = 'presentation';
-    if (STORE.viewMode === 'gallery' && !STORE.grouped) STORE.sortBy = 'ordre';
     STORE.mobileDetail = false;
     _syncPlayersRoute();
-    _refreshView();
-  },
-  toggleGrouped: (el) => {
-    STORE.grouped = Boolean(el.checked);
-    if (!STORE.grouped) STORE.sortBy = STORE.viewMode === 'gallery' ? 'ordre' : 'nom';
     _refreshView();
   },
   togglePlayerGroup: (el) => {
@@ -1958,15 +1928,7 @@ async function _persistRosterOrder(container) {
   // Quand la galerie est filtrée, seules les positions occupées par le
   // sous-ensemble visible sont remplacées. Les personnages masqués par le
   // filtre gardent ainsi leur place relative.
-  const localOrder = _getLocalOrdre() || [];
-  const rank = item => {
-    const stored = Number(item.ordre);
-    if (Number.isFinite(stored) && stored !== 999) return stored;
-    const localIndex = localOrder.indexOf(item.id);
-    return localIndex >= 0 ? localIndex + 1 : Number.MAX_SAFE_INTEGER;
-  };
-  const ordered = [...STORE.items].sort((a, b) => rank(a) - rank(b)
-    || a.nom.localeCompare(b.nom, 'fr', { sensitivity: 'base' }));
+  const ordered = [...STORE.items];
   const movedSet = new Set(movedIds);
   const slots = ordered.map((item, index) => movedSet.has(item.id) ? index : -1).filter(index => index >= 0);
   const byId = new Map(STORE.items.map(item => [item.id, item]));
@@ -1981,14 +1943,15 @@ async function _persistRosterOrder(container) {
     }
     item.ordre = ordre;
   });
-  _setLocalOrdre(ordered.filter(Boolean).map(item => item.id));
+  STORE.items = ordered;
+  _setLocalOrdre(ordered.map(item => item.id));
   await Promise.all(writes);
 }
 
 function _initSortable() {
   _ppSortable?.destroy();
   _ppSortable = null;
-  if (!STATE.isAdmin || STORE.viewMode !== 'gallery' || STORE.grouped || STORE.sortBy !== 'ordre') return;
+  if (!STATE.isAdmin || STORE.viewMode !== 'gallery') return;
   const list = document.getElementById('pp-gallery-grid');
   if (!list) return;
   _ppSortable = makeSortable(list, {

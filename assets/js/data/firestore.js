@@ -40,6 +40,7 @@ import {
   serverTimestamp,
   increment,
 } from '../config/firebase.js';
+import { achievementDiscussionCollection, isAchievementDiscussionCollection } from '../shared/achievement-discussion.js';
 import { STATE } from '../core/state.js';
 import { showNotif as notify } from '../shared/notifications.js';
 import { subscribeCollectionIndex, scheduleCollectionIndexPublish, forgetCollectionIndexPublish } from './collection-index.js';
@@ -605,7 +606,7 @@ export function subscribeCollection(col, callback) {
 
 // Listener temps réel borné pour les flux chronologiques (mur, journal…).
 // Il évite de maintenir une collection sociale entière en mémoire au fil des ans.
-export function subscribeRecentCollection(col, callback, { field = 'ts', max = 80, silent = false } = {}) {
+export function subscribeRecentCollection(col, callback, { field = 'ts', max = 80, silent = false, onError } = {}) {
   const path = _colPath(col);
   const safeField = String(field || 'ts');
   const safeMax = Math.max(1, Math.min(200, Math.trunc(Number(max) || 80)));
@@ -613,6 +614,7 @@ export function subscribeRecentCollection(col, callback, { field = 'ts', max = 8
     query(collection(db, path), orderBy(safeField, 'desc'), limit(safeMax)),
     snap => callback(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
     err => {
+      if (onError) { onError(err); return; }
       if (silent) console.debug(`[firestore] optional subscription unavailable: ${path}`, err?.code || err);
       else _handleFirestoreError(err, `subscribeRecentCollection(${path})`);
       try { callback([]); } catch (e) { console.error('[firestore] callback error', e); }
@@ -780,6 +782,25 @@ export async function exportAdventure(advId, { includeLog = false } = {}) {
     }
   }));
 
+  // Les discussions sont des sous-collections par haut-fait : elles ne sont
+  // jamais lues en masse par la galerie, seulement ici lors d'un export MJ.
+  const discussions = [...new Set([...(collections.achievements || []), ...(collections.achievements_secret || [])]
+    .map(item => achievementDiscussionCollection(item.id)).filter(Boolean))];
+  const readDiscussion = async col => {
+    const snapshot = await getDocs(collection(db, `adventures/${advId}/${col}`));
+    if (!snapshot.empty) collections[col] = snapshot.docs.map(record => ({ ...record.data(), id: record.id }));
+  };
+  if (discussions.length) {
+    try {
+      // Vérifier une fois que les nouvelles règles sont déployées avant de
+      // lancer les autres lectures, en particulier sur les anciens projets.
+      await readDiscussion(discussions[0]);
+      for (let i = 1; i < discussions.length; i += 12) await Promise.all(discussions.slice(i, i + 12).map(readDiscussion));
+    } catch (error) {
+      console.warn('[firestore] Export des discussions de hauts-faits indisponible', error?.code || error);
+    }
+  }
+
   return {
     type: 'le-grand-jdr.campaign',
     version: 1,
@@ -828,6 +849,9 @@ export async function importAdventure(advId, payload, { onProgress } = {}) {
     const allowed = new Set([...CAMPAIGN_EXPORT_COLLECTIONS, 'vttLog']);
     const cols = Object.keys(payload.collections)
       .filter(c => allowed.has(c) && !_RESTORE_SKIP.has(c));
+    // Restaurer les fiches avant leurs discussions, même si les clés JSON
+    // sont réordonnées. N'accepter que les chemins de discussions connus.
+    cols.push(...Object.keys(payload.collections).filter(isAchievementDiscussionCollection));
 
     let written = 0, skipped = 0;
     const failed = [];

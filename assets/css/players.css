@@ -39,18 +39,6 @@
   color: var(--fiche-accent, #9cc2ff);
 }
 
-.pp-rich-content,
-.pp-bio-legacy {
-  color: var(--text);
-  font-size: .96rem;
-  line-height: 1.78;
-  max-width: 82ch;
-}
-.pp-rich-content p,
-.pp-bio-legacy p {
-  margin: .55rem 0;
-}
-
 @media (max-width: 680px) {
   .pp-fiche-toolbar {
     grid-template-columns: 1fr;
@@ -217,8 +205,31 @@
 .pp-detail-section-head p { margin: 3px 0 0; color: var(--pp-muted); font-size: 11.5px; }
 .pp-detail-section > .pp-roster-empty { min-height: 132px; }
 .pp-detail-columns { display: grid; grid-template-columns: minmax(0,1fr) 280px; align-items: start; gap: 32px; }
-.pp-detail-bio { max-width: 68ch; color: var(--text-soft); font-size: 14.5px; line-height: 1.7; }
-.pp-detail-bio > :first-child > p:first-child::first-letter,.pp-detail-bio > p:first-child::first-letter { float: left; margin: 4px 8px 0 0; color: var(--text); font: 600 2.6em/.9 'Cinzel', serif; }
+
+/* Présentation : une surface de lecture continue, taille calculée dans le registre. */
+#pp-section-presentation { container: pp-presentation / inline-size; }
+.pp-presentation-layout { display: grid; grid-template-columns: minmax(0,1fr); align-items: start; gap: 20px; padding-block-start: 12px; border-block-start: 1px solid var(--pp-border); }
+@container pp-presentation (min-width: 780px) {
+  .pp-presentation-layout.has-aside { grid-template-columns: minmax(0,1fr) clamp(220px,24%,280px); gap: clamp(22px,3cqi,40px); }
+}
+.pp-detail-bio { min-width: 0; }
+.pp-detail-bio > .pp-rich-content { --rtq-accent-2: var(--gold-2); max-inline-size: 118ch; color: var(--text-soft); font-size: 15px; line-height: 1.75; word-break: normal; }
+/* Pas de reset des styles des blocs saisis (espaces, retraits, alignement, polices). */
+.pp-detail-bio > .pp-rich-content > :where(p,ul,ol,blockquote,pre) { margin-block: 0 .82em; }
+.pp-detail-bio > .pp-rich-content > :where(h1,h2,h3,h4) { margin-block: 1.2em .45em; }
+.pp-detail-bio > .pp-rich-content > :where(:first-child) { margin-block-start: 0; }
+.pp-detail-bio > .pp-rich-content > :where(:last-child) { margin-block-end: 0; }
+.pp-detail-bio .rte-table-wrap { max-inline-size: 100%; }
+.pp-presentation-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding-block: 8px; white-space: normal; color: var(--text-muted); font: 500 13px/1.4 var(--font-body,Inter,sans-serif); }
+.pp-presentation-empty > span { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--surface-2); color: var(--gold-2); }
+.pp-presentation-empty p { margin: 0; }
+.pp-presentation-empty > button { padding: 5px 9px; border: 1px solid var(--border-md); border-radius: 7px; background: var(--surface-2); color: var(--text-soft); font-size: 12px; }
+.pp-presentation-empty > button:hover { color: var(--text); background: var(--surface-3); }
+.pp-presentation-layout .pp-presentation-aside { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,205px),1fr)); align-items: start; min-width: 0; gap: 9px; }
+.pp-presentation-aside > section { min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-1); overflow-wrap: anywhere; }
+.pp-presentation-aside > section h3 { color: var(--text-muted); }
+.pp-presentation-aside > section dl { grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); }
+
 .pp-detail-aside { display: flex; flex-direction: column; gap: 18px; }
 .pp-detail-aside section { display: flex; flex-direction: column; gap: 8px; }
 .pp-detail-aside h3,.pp-detail-never h3,.pp-relations-side > h3 { margin: 0; color: var(--pp-dim); font-size: 10.5px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
@@ -288,19 +299,9 @@
 .pp-gallery-toolbar { position: sticky; top: 0; z-index: 4; display: flex; flex-direction: column; gap: 8px; padding: 14px 0 10px; border-bottom: 1px solid var(--pp-border); background: var(--bg, #080d15); }
 .pp-gallery-toolbar .pp-roster-filters { max-width: 720px; }
 .pp-gallery-toolbar-row { display: flex; align-items: center; gap: 10px; color: var(--pp-dim); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
-.pp-gallery-toolbar-row label { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--pp-muted); font-size: 11.5px; font-weight: 500; letter-spacing: 0; text-transform: none; cursor: pointer; }
-.pp-gallery-toolbar-row input { accent-color: var(--blue, #4f8cff); }
 .pp-gallery-order-hint { display: inline-flex; align-items: center; gap: 5px; color: var(--pp-muted); font-size: 11px; font-weight: 550; letter-spacing: 0; text-transform: none; }
 .pp-gallery-order-hint .pp-icon { width: 12px; height: 12px; }
-.pp-gallery-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(260px,1fr)); gap: clamp(12px,1vw,18px); margin-top: 16px; }
-.pp-gallery-group { padding-top: 20px; }
-.pp-gallery-group + .pp-gallery-group { margin-top: 8px; border-top: 1px solid var(--pp-border); }
-.pp-gallery-group > header { display: flex; align-items: center; gap: 9px; }
-.pp-gallery-group > header .pp-player-avatar { width: 28px; height: 28px; }
-.pp-gallery-group > header h2 { margin: 0; color: var(--text-soft); font-size: 13px; font-weight: 750; }
-.pp-gallery-group > header small { color: var(--pp-dim); font-size: 10.5px; }
-.pp-gallery-group.is-mine > header h2 { color: #7eb0ff; }
-.pp-gallery-grid,.pp-gallery-grid--all { grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); }
+.pp-gallery-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); gap: clamp(12px,1vw,18px); margin-top: 16px; }
 .pp-gallery-card { position: relative; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--pp-border) !important; border-radius: 14px; background: var(--pp-surface); text-align: left; transition: transform .15s,border-color .15s,opacity .15s; }
 .pp-gallery-card-open { width: 100%; min-width: 0; display: flex; flex: 1; flex-direction: column; padding: 0; background: transparent; text-align: left; }
 .pp-gallery-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--pp-accent) 50%, transparent) !important; }

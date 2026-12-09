@@ -13,6 +13,26 @@ export function mergeGalleryCategoryOrder(globalOrder, allIds, categoryIds, orde
   return full.map(id => categoryIds.has(id) ? local[i++] : id);
 }
 
+// Les rangs de la vue « Tous » départagent une date, sans toucher à l'ordre
+// des catégories ni déplacer les cartes d'une autre date.
+export function moveGalleryCardWithinDay(items, rank, visibleIds, dayOf, source, target, after, { descending = false } = {}) {
+  const sourceItem = items.find(item => item.id === source);
+  const targetItem = items.find(item => item.id === target);
+  if (!sourceItem || !targetItem || dayOf(sourceItem) !== dayOf(targetItem)) return rank;
+  const day = dayOf(sourceItem);
+  const peers = items.filter(item => dayOf(item) === day).map(item => item.id);
+  const peerIds = new Set(peers);
+  const current = [...new Set([...rank.filter(id => peerIds.has(id)), ...peers])];
+  const visible = current.filter(id => visibleIds.has(id));
+  // Le stockage reste dans le sens ancien → récent. L'emplacement sous le
+  // pointeur est inversé lorsque l'utilisateur consulte le sens opposé.
+  const moved = moveGalleryCard(visible, source, target, descending ? !after : after);
+  if (moved === visible) return rank;
+  const ordered = mergeGalleryCategoryOrder(current, peers, new Set(visible), moved);
+  const allIds = new Set(items.map(item => item.id));
+  return [...rank.filter(id => allIds.has(id) && !peerIds.has(id)), ...ordered];
+}
+
 /**
  * Geste local à une Fresque : les tuiles absolues ne bougent pas sous le
  * pointeur. On marque la destination et on recompose la grille au dépôt.
@@ -22,6 +42,8 @@ export function bindGallerySort(grid, { scrollHost, onMove, onCancel }) {
   const { signal } = abort;
   let drag = null, frame = 0;
   const listen = (element, type, listener) => element.addEventListener(type, listener, { signal });
+  const canDrop = (source, target) => source !== target && target?.parentElement === grid
+    && Boolean(source.dataset.achSortGroup) && source.dataset.achSortGroup === target.dataset.achSortGroup;
   const clearMarker = () => {
     if (drag?.target) delete drag.target.dataset.achInsert;
   };
@@ -44,7 +66,7 @@ export function bindGallerySort(grid, { scrollHost, onMove, onCancel }) {
     const el = document.elementFromPoint(x, y);
     const hit = el?.closest('.ach-item');
     const bounds = grid.getBoundingClientRect();
-    let target = hit && hit !== card && hit.parentElement === grid ? hit : null;
+    let target = canDrop(card, hit) ? hit : null;
     if (!target && (!hit || hit === card) && x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom) {
       // Dans une gouttière ou une fin de rangée, viser la tuile la plus proche.
       // Ne pas substituer une cible si le pointeur est toujours sur la source,
@@ -52,7 +74,7 @@ export function bindGallerySort(grid, { scrollHost, onMove, onCancel }) {
       if (!hit && el && grid.contains(el)) {
         let best = Infinity;
         for (const tile of drag.tiles) {
-          if (tile === card) continue;
+          if (!canDrop(card, tile)) continue;
           const r = tile.getBoundingClientRect();
           const dx = Math.max(r.left - x, 0, x - r.right), dy = Math.max(r.top - y, 0, y - r.bottom);
           const distance = dx * dx + dy * dy;
@@ -139,7 +161,7 @@ export function bindGallerySort(grid, { scrollHost, onMove, onCancel }) {
     const card = handle.closest('.ach-item');
     const after = event.key === 'ArrowRight' || event.key === 'ArrowDown';
     const other = after ? card.nextElementSibling : card.previousElementSibling;
-    if (other?.dataset.achId) onMove(card.dataset.achId, other.dataset.achId, after, true);
+    if (canDrop(card, other)) onMove(card.dataset.achId, other.dataset.achId, after, true);
   });
   return () => { abort.abort(); stop(); };
 }
