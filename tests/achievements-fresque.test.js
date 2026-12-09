@@ -105,3 +105,10 @@ test('les contrôles et les overlays utilisent le format du handoff', () => {
   assert.match(css, /\.achm-section--illustration \{ order:1/);
   assert.doesNotMatch(feature, /fitFrameToImage/);
 });
+
+test('la visionneuse borne la hauteur des portraits et zoome depuis leur taille affichée', () => {
+  assert.match(css, /#ach-lightbox \.ach-lb-frame\s*\{[^}]*grid-template-rows:minmax\(0,1fr\);/);
+  assert.match(css, /#ach-lightbox \.ach-lb-frame\s*\{[^}]*grid-template-columns:minmax\(0,1fr\);\s*grid-template-rows:minmax\(0,1fr\) auto/);
+  assert.match(css, /\.ach-lb-image-rich\s*\{\s*width:auto; height:auto; max-width:100%; max-height:100%; object-fit:contain/);
+  assert.match(feature, /const fitted = mediaImg\.getBoundingClientRect\(\);[\s\S]*focusY = \(event\.clientY - fitted\.top\) \/ fitted\.height/);
+});

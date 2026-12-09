@@ -706,6 +706,7 @@ function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
       return _statsNum(kind === 'taken' ? combat.manualDamageTaken : combat.manualDamageDealt) > 0;
     };
     const isCharacterLogExcluded = (charId, date, log) => {
+      if (Object.hasOwn(_statsData?.removedCharacters || {}, charId)) return true;
       const charStats = _statsData?.chars?.[charId] || {};
       const recordedDates = [...Object.keys(charStats.byDate || {}), ...Object.keys(charStats.bySession || {})];
       // En vue campagne, ne jamais ressusciter depuis le journal des essais VTT,

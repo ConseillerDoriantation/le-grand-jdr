@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-global.document ??= { addEventListener() {} };
+global.document ??= {
+  addEventListener() {},
+  createElement: () => ({ innerHTML: '', content: { querySelectorAll: () => [] } }),
+  createTreeWalker: () => ({ nextNode: () => false }),
+};
 
-const { normalizeFreePage } = await import('../assets/js/shared/free-page.js');
+const { normalizeFreePage, freePageToReadableTextHtml } = await import('../assets/js/shared/free-page.js');
 
 function deck(format) {
   return {
@@ -45,4 +49,24 @@ test('revenir au format classique conserve exactement les tailles', () => {
     { width: block.w, height: block.h, fontSize: block.fontSize },
     { width: 300, height: 100, fontSize: 18 },
   );
+});
+
+test('la biographie enrichie reprend le texte des diapos dans l’ordre sans exposer de blocs privés', () => {
+  const block = (content, extra = {}) => ({ type: 'text', content, ...extra });
+  const page = (...blocks) => ({ version: 1, blocks });
+  const raw = {
+    version: 2,
+    slides: [
+      { page: page(block('<p>Suite</p>', { y: 80 }), block('<p><em>Début</em></p>', { y: 20 }),
+        block('bloc caché', { hidden: true }), { type: 'image', src: 'portrait.png' }) },
+      { hidden: true, page: page(block('diapo cachée')) },
+      { requirePassword: true, password: 'secret', page: page(block('diapo verrouillée')) },
+      { password: 'legacy', page: page(block('ancienne diapo verrouillée')) },
+      { page: page(block('<p>Fin</p>')) },
+    ],
+  };
+  const original = structuredClone(raw);
+  assert.equal(freePageToReadableTextHtml(raw), '<p><em>Début</em></p><p><br></p><p>Suite</p><p><br></p><p>Fin</p>');
+  assert.deepEqual(raw, original);
+  assert.equal(freePageToReadableTextHtml(page(block('<p>Ancienne bio</p>'))), '<p>Ancienne bio</p>');
 });

@@ -1,5 +1,5 @@
 // ══════════════════════════════════════════════════════════════════════════════
-// CHARACTER-PAGES.JS — Stockage de la bio « diapo » DANS SON PROPRE DOCUMENT.
+// CHARACTER-PAGES.JS — Stockage des biographies DANS LEUR PROPRE DOCUMENT.
 //
 // Firestore plafonne un document à 1 Mo. La bio (free-page, images base64) vivait
 // sur le doc perso, à côté de l'inventaire/builds → un deck riche faisait dépasser
@@ -10,12 +10,14 @@
 // `character.bioPage` (legacy) et `bioPageFor` y retombe. La migration est
 // automatique au 1er enregistrement (déplacement + effacement du champ legacy).
 //
+// Le texte partagé par Profil et Joueurs coexiste avec les anciennes diapos,
+// conservées sans les réécrire.
 // Session-live : `characterPages` est dans _LAZY_SESSION_COLLECTIONS (0 lecture
 // en plus après le 1er snapshot). Un seul abonnement par session d'aventure.
 // ══════════════════════════════════════════════════════════════════════════════
-import { subscribeCollection, saveDoc } from '../data/firestore.js';
+import { subscribeCollection, saveDoc, batchSaveInCol } from '../data/firestore.js';
 
-const _cache = new Map(); // charId -> bioPage (deck), depuis le snapshot session-live
+const _cache = new Map(); // charId -> doc, depuis le snapshot session-live
 let _ready = false;
 let _unsub = null;
 let _readyPromise = Promise.resolve();
@@ -29,7 +31,7 @@ export function initCharacterPages() {
   _readyPromise = new Promise(resolve => { _resolveReady = resolve; });
   _unsub = subscribeCollection('characterPages', (docs) => {
     _cache.clear();
-    (docs || []).forEach((d) => { if (d?.id) _cache.set(d.id, d.bioPage || null); });
+    (docs || []).forEach((d) => { if (d?.id) _cache.set(d.id, d); });
     _ready = true;
     _resolveReady?.();
     _resolveReady = null;
@@ -59,18 +61,39 @@ export function onCharacterPagesChange(fn) {
 // (perso non encore migré, ou cache pas encore prêt → on ne perd jamais la bio).
 export function bioPageFor(char) {
   if (!char) return null;
-  if (_ready && _cache.has(char.id)) return _cache.get(char.id) || null;
+  const doc = _ready ? _cache.get(char.id) : null;
+  if (doc && Object.hasOwn(doc, 'bioPage')) return doc.bioPage || null;
   return char.bioPage || null;
 }
 
+// undefined = pas encore de texte Profil ; '' = biographie vidée volontairement.
+export function profileBioHtmlFor(charId) {
+  return _cache.get(charId)?.profileBioHtml;
+}
+
 // Patch local immédiat (rendu sans attendre le prochain snapshot).
-export function setCachedBioPage(charId, bioPage) {
-  _cache.set(charId, bioPage || null);
+function patchCachedPage(charId, fields) {
+  _cache.set(charId, { ..._cache.get(charId), ...fields });
 }
 
 // Écrit la bio dans son doc dédié. Peut lever (ex. permission-denied si la règle
 // Firestore n'est pas encore déployée) → l'appelant gère le repli.
 export async function saveCharacterPage(charId, bioPage) {
-  await saveDoc('characterPages', charId, { bioPage: bioPage || null, updatedAt: Date.now() });
-  setCachedBioPage(charId, bioPage);
+  const fields = { bioPage: bioPage || null, updatedAt: Date.now() };
+  await saveDoc('characterPages', charId, fields);
+  patchCachedPage(charId, fields);
+}
+
+export async function saveCharacterProfileBio(charId, html, { presentation } = {}) {
+  const fields = { profileBioHtml: html, updatedAt: Date.now() };
+  if (presentation) {
+    // Publier la bio et enregistrer ses réglages de visibilité ensemble.
+    await batchSaveInCol([
+      { col: 'characterPages', id: charId, data: fields },
+      { col: 'players', ...presentation },
+    ]);
+  } else {
+    await saveDoc('characterPages', charId, fields);
+  }
+  patchCachedPage(charId, fields);
 }

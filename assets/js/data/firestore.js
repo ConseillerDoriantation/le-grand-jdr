@@ -24,6 +24,7 @@ import {
   getDoc,
   collection,
   getDocs,
+  getDocsFromServer,
   addDoc,
   updateDoc,
   deleteDoc,
@@ -34,6 +35,7 @@ import {
   limit,
   writeBatch,
   runTransaction,
+  deleteField,
   Timestamp,
   serverTimestamp,
   increment,
@@ -1282,6 +1284,51 @@ export async function deleteFromCol(col, id) {
     } catch (e) {
       _handleFirestoreError(e, `deleteFromCol(${path}/${id})`);
       throw e;
+    }
+  });
+}
+
+// Seulement pour une suppression confirmée : ne jamais confondre un résultat
+// vide avec un cache hors ligne ou une lecture refusée.
+export async function readAdventureCleanupRecords(adventureId, col, { id, filter } = {}) {
+  const path = `adventures/${adventureId}/${col}`;
+  if (id) {
+    const snapshot = await getDoc(doc(db, path, id));
+    if (snapshot.metadata.fromCache) throw new Error('Connexion requise pour vérifier les données liées.');
+    return snapshot.exists() ? snapshot.data() : null;
+  }
+  const ref = collection(db, path);
+  const snapshot = await getDocsFromServer(filter ? query(ref, where(...filter)) : ref);
+  return snapshot.docs.map(record => ({ ...record.data(), id: record.id }));
+}
+
+export const cleanupDeleteField = () => deleteField();
+
+// Un seul commit : aucun nettoyage de références ne peut aboutir si la
+// suppression de la fiche (ou une autre écriture du lot) est refusée.
+export async function commitAdventureCleanup(adventureId, changes) {
+  if (!adventureId || _adventureId !== adventureId) throw new Error('L’aventure active a changé.');
+  if (changes.length > 500) throw new Error('Trop de références pour une suppression en un seul lot. Aucune donnée n’a été supprimée.');
+  return _trackWrite('Suppression du personnage', async () => {
+    const batch = writeBatch(db);
+    for (const { col, id, type, data } of changes) {
+      const ref = doc(db, `adventures/${adventureId}/${col}`, id);
+      if (type === 'delete') batch.delete(ref);
+      else if (type === 'merge') batch.set(ref, data, { merge: true });
+      else batch.update(ref, data);
+    }
+    await batch.commit();
+    for (const { col, id, type, data } of changes) {
+      const path = `adventures/${adventureId}/${col}`;
+      if (type === 'delete') _cachePatchDelete(path, id);
+      else if (col === 'stats' || col === 'vtt' || col === 'statsRollups') {
+        // Les chemins imbriqués et FieldValue n'ont pas d'équivalent dans
+        // le patch superficiel du cache. Les snapshots actifs restent maîtres.
+        _afterWrite(path);
+        _cache.delete(`${path}:all`);
+        _cache.delete(`${path}:${id}`);
+      } else if (type === 'merge') _cachePatchSave(path, id, data);
+      else _cachePatchUpdate(path, id, data);
     }
   });
 }

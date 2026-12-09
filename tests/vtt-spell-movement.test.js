@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 const spells = readFileSync(new URL('../assets/js/features/characters/spells.js', import.meta.url), 'utf8');
 const vtt = readFileSync(new URL('../assets/js/features/vtt/vtt.js', import.meta.url), 'utf8');
@@ -18,6 +19,28 @@ test('les anciens sorts de déplacement utilisent Dextérité DD 11 par défaut'
   assert.match(vtt, /parseInt\(s\.deplacement\?\.saveDC, 10\) \|\| 11/);
   assert.match(vtt, /_vttRollMovementSave\(tgt, opt, d\)/);
   assert.match(vtt, /passed: d20 === 20 \|\| \(d20 !== 1 && total >= saveDC\)/);
+});
+
+test('une sauvegarde de déplacement avec désavantage garde le plus bas des deux d20', async () => {
+  const body = vtt.match(/^async function _vttRollMovementSave\([\s\S]*?^\}/m)?.[0];
+  assert.ok(body);
+  const dice = [16, 5];
+  const roll = runInNewContext(`${body}\n_vttRollMovementSave`, {
+    Math: { max: Math.max, min: Math.min, floor: Math.floor, random: () => (dice.shift() - 0.5) / 20 },
+    _savingThrowRollMode: (_target, stat) => {
+      assert.equal(stat, 'dexterite');
+      return 'disadvantage';
+    },
+    _characterForToken: () => null,
+    _tokenStatMod: () => 2,
+    _consumeLuckyReroll: async () => null,
+  });
+  const result = await roll({ id: 'target' }, {}, {});
+  assert.equal(result.d20, 5);
+  assert.equal(result.total, 7);
+  assert.equal(result.passed, false);
+  assert.deepEqual([...result.d20rolls], [16, 5]);
+  assert.equal(result.rollMode, 'disadvantage');
 });
 
 test('les déplacements publient le lancement, le résultat et restent annulables', () => {

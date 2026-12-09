@@ -19,6 +19,7 @@ import { buildFresqueLayout } from '../shared/justified-layout.js';
 import { buildChronicle } from './achievements-chronicle-model.js';
 import { bindChronicle, chroniclePreset, renderChronicle } from './achievements-chronicle.js';
 import { resolveHorizontalSwipe } from '../shared/lightbox-layout.js';
+import { isTypingTarget } from '../shared/typing-target.js';
 import { getMyCharacters, sortCharactersForDisplay } from '../shared/char-stats.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { lsJson } from '../shared/local-storage.js';
@@ -907,7 +908,7 @@ function _achContribOptionHtml(character, selectedIds) {
 }
 
 async function _achOpenMission(id) {
-  document.getElementById('ach-lightbox')?.remove();
+  _achDismissLightbox();
   await _ensureFeatureCss('story');
   const { openStoryDetail } = await import('./story.js');
   openStoryDetail(id);
@@ -934,6 +935,7 @@ export async function openAchievementsForMission(missionId, view = 'galerie') {
 }
 
 export function openAchievementModal(id = null, preset = {}) {
+  _achDismissLightbox();
   const ex = id ? (STORE.items || []).find(a => a.id === id) : null;
   // Éléments de Trame liables : missions ET événements
   const trame = (STORE.missions || [])
@@ -1902,7 +1904,7 @@ function _installAchievementKeyboard() {
       _achToggleBulkMode();
       return;
     }
-    const editing = event.target?.matches?.('input, textarea, select, [contenteditable="true"]');
+    const editing = isTypingTarget(event.target);
     if (!editing && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       document.getElementById('ach-search-input')?.focus();
@@ -3278,7 +3280,7 @@ function _achMiniCrumb(id) {
 }
 function _achFocusMissionGroup(missionId) {
   if (!missionId) return;
-  document.getElementById('ach-lightbox')?.remove();
+  _achDismissLightbox();
   STORE.missionFilter = missionId;
   STORE.view = 'missions';
   _achSavePreferences();
@@ -3289,7 +3291,6 @@ function _achFocusMissionGroup(missionId) {
 };
 function _achCreateForMission(missionId) {
   if (!STATE.isAdmin || !missionId) return;
-  document.getElementById('ach-lightbox')?.remove();
   const mission = (STORE.missions || []).find(item => item.id === missionId);
   openAchievementModal(null, { missionId, date: _toISO(mission?.date) || _todayISO() });
 };
@@ -3299,16 +3300,11 @@ function _achCreateAtTail(missionId, date) {
 }
 function _achEditFromLightbox(itemId) {
   if (!STATE.isAdmin || !itemId) return;
-  const overlay = document.getElementById('ach-lightbox');
-  overlay?.dispatchEvent(new Event('ach-lb-teardown'));
-  overlay?.remove();
   editAchievement(itemId);
 };
 function _achDeleteFromLightbox(itemId) {
   if (!STATE.isAdmin || !itemId) return;
-  const overlay = document.getElementById('ach-lightbox');
-  overlay?.dispatchEvent(new Event('ach-lb-teardown'));
-  overlay?.remove();
+  _achDismissLightbox();
   deleteAchievement(itemId);
 };
 
@@ -3317,6 +3313,21 @@ function _achClearLightboxKeyHandler() {
   if (!_achLightboxKeyHandler) return;
   document.removeEventListener('keydown', _achLightboxKeyHandler);
   _achLightboxKeyHandler = null;
+}
+
+function _achStopLightboxControls() {
+  clearTimeout(_achSlideshowTimer);
+  _achSlideshowTimer = null;
+  _achClearLightboxKeyHandler();
+}
+
+function _achDismissLightbox() {
+  // Retirer le DOM ne désabonne pas le raccourci de document ni le diaporama.
+  _achStopLightboxControls();
+  const overlay = document.getElementById('ach-lightbox');
+  overlay?.dispatchEvent(new Event('ach-lb-teardown'));
+  overlay?.remove();
+  _achLightboxReturnId = '';
 }
 
 function _achLightboxStripHtml(items, activeId) {
@@ -3461,15 +3472,15 @@ function _achOpenLightbox(itemId) {
   overlay.addEventListener('touchcancel', () => { swipeStart = null; }, { passive: true });
 
   const close = () => {
-    if (_achSlideshowTimer) { clearTimeout(_achSlideshowTimer); _achSlideshowTimer = null; }
-    _achClearLightboxKeyHandler();
+    _achStopLightboxControls();
     overlay.dispatchEvent(new Event('ach-lb-teardown'));
     overlay.style.opacity = '0';
     const returnId = overlay.dataset.itemId || _achLightboxReturnId;
+    _achLightboxReturnId = '';
     setTimeout(() => {
+      if (!overlay.isConnected) return;
       overlay.remove();
       _achRestoreLightboxTile(returnId);
-      _achLightboxReturnId = '';
     }, 160);
   };
   // Les actions de la fiche sont déléguées au document via `data-action`.
@@ -3520,29 +3531,33 @@ function _achOpenLightbox(itemId) {
     // Un glissement (pan) vient de se terminer → ne pas dézoomer.
     if (_panMoved) { _panMoved = false; return; }
 
-    const zoomed = mediaEl.classList.toggle('is-zoomed');
-    mediaImg.title = zoomed ? 'Cliquer pour dézoomer' : 'Cliquer pour zoomer';
-    if (!zoomed) {
+    if (mediaEl.classList.contains('is-zoomed')) {
+      mediaEl.classList.remove('is-zoomed');
+      mediaImg.title = 'Cliquer pour zoomer';
       mediaImg.style.removeProperty('width');
       mediaImg.style.removeProperty('height');
       mediaEl.scrollTo({ left: 0, top: 0 });
       return;
     }
 
-    const bounds = mediaEl.getBoundingClientRect();
-    const imageRatio = mediaImg.naturalWidth / mediaImg.naturalHeight || 1;
-    const frameRatio = bounds.width / bounds.height || 1;
-    const fittedWidth = imageRatio >= frameRatio ? bounds.width : bounds.height * imageRatio;
-    const fittedHeight = imageRatio >= frameRatio ? bounds.width / imageRatio : bounds.height;
+    // Partir du rectangle du visuel tel qu'affiché, pas de la zone avec ses
+    // marges autour : sur un portrait, le clic peut être loin du bord du cadre.
+    const fitted = mediaImg.getBoundingClientRect();
+    if (!mediaImg.naturalWidth || !fitted.width || !fitted.height) return;
     const zoomFactor = 2;
-    const focusX = bounds.width ? (event.clientX - bounds.left) / bounds.width : .5;
-    const focusY = bounds.height ? (event.clientY - bounds.top) / bounds.height : .5;
+    const focusX = (event.clientX - fitted.left) / fitted.width;
+    const focusY = (event.clientY - fitted.top) / fitted.height;
 
-    mediaImg.style.width = `${Math.round(fittedWidth * zoomFactor)}px`;
-    mediaImg.style.height = `${Math.round(fittedHeight * zoomFactor)}px`;
+    mediaEl.classList.add('is-zoomed');
+    mediaImg.title = 'Cliquer pour dézoomer';
+    mediaImg.style.width = `${fitted.width * zoomFactor}px`;
+    mediaImg.style.height = `${fitted.height * zoomFactor}px`;
     requestAnimationFrame(() => {
-      mediaEl.scrollLeft = Math.max(0, focusX * mediaImg.scrollWidth - bounds.width / 2);
-      mediaEl.scrollTop = Math.max(0, focusY * mediaImg.scrollHeight - bounds.height / 2);
+      if (!mediaEl.classList.contains('is-zoomed')) return;
+      const bounds = mediaEl.getBoundingClientRect();
+      const enlarged = mediaImg.getBoundingClientRect();
+      mediaEl.scrollLeft += enlarged.left + focusX * enlarged.width - (bounds.left + bounds.width / 2);
+      mediaEl.scrollTop += enlarged.top + focusY * enlarged.height - (bounds.top + bounds.height / 2);
     });
   });
   overlay.querySelector('.ach-lb-close').addEventListener('click', e => { e.stopPropagation(); close(); });
@@ -3551,8 +3566,9 @@ function _achOpenLightbox(itemId) {
     _achOpenLightbox(btn.dataset.id);
   }));
   _achLightboxKeyHandler = (e) => {
+    if (!overlay.isConnected || e.defaultPrevented || e.isComposing || isTypingTarget(e.target)) return;
     if (e.key === 'Escape') return close();
-    if (e.key === ' ') { e.preventDefault(); _achToggleSlideshow(); return; }
+    if (e.key === ' ' && !e.target?.closest?.('button, a[href]')) { e.preventDefault(); _achToggleSlideshow(); return; }
     if (e.key === 'ArrowLeft' && prevItem) {
       e.preventDefault();
       _achOpenLightbox(prevItem.id);
@@ -3745,6 +3761,7 @@ document.addEventListener('app:route-sub-changed', (event) => {
 
 document.addEventListener('app:page-changed', (event) => {
   const page = event.detail?.page || event.detail?.to || '';
+  if (page) _achDismissLightbox();
   if (_achPageActive && page && page !== 'achievements') {
     STORE.lastSeen = new Date().toISOString();
     _achSavePreferences();
