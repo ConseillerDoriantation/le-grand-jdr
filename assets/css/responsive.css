@@ -81,7 +81,7 @@
   transform: translateX(-50%) scaleX(0);
   transform-origin: center;
   opacity: 0;
-  transition: transform .25s cubic-bezier(.34,1.56,.64,1), opacity .2s ease;
+  transition: transform var(--dur-base) cubic-bezier(.34,1.56,.64,1), opacity .2s ease;
 }
 .bottom-nav-item .bn-icon {
   width: 22px;

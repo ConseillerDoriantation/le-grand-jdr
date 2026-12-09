@@ -415,7 +415,7 @@
   line-height: 1.15;
   text-align: left;
   cursor: pointer;
-  transition: background .12s, border-color .12s;
+  transition: background var(--dur-quick), border-color var(--dur-quick);
 }
 .free-page-font-item:hover { background: rgba(126,176,255,.12); border-color: rgba(126,176,255,.28); }
 .free-page-font-item.is-active {
@@ -511,7 +511,7 @@
   color: rgba(126,176,255,.7);
   font-size: .9rem;
   transform: rotate(0deg);
-  transition: transform .15s ease;
+  transition: transform var(--dur-fast) ease;
 }
 
 .free-page-color-disclosure[open] .free-page-color-disclosure-value b {
@@ -754,7 +754,7 @@
   color: var(--text-dim, #7a8699);
   font: 700 .66rem/1 'Outfit', sans-serif;
   white-space: nowrap;
-  transition: color .15s, border-color .15s, background .15s;
+  transition: color var(--dur-fast), border-color var(--dur-fast), background var(--dur-fast);
 }
 .free-page-weight.is-warn {
   color: #f0c65a; border-color: rgba(240,198,90,.5); background: rgba(240,198,90,.08);
@@ -986,7 +986,7 @@
   appearance: none;
   background: rgba(255,255,255,.15);
   cursor: pointer;
-  transition: background .15s;
+  transition: background var(--dur-fast);
 }
 
 .free-page-toggle input::after {
@@ -998,7 +998,7 @@
   height: 12px;
   border-radius: 50%;
   background: #eef2fb;
-  transition: transform .15s;
+  transition: transform var(--dur-fast);
 }
 
 .free-page-toggle input:checked {
@@ -1101,7 +1101,7 @@
   appearance: none;
   background: rgba(255,255,255,.15);
   cursor: pointer;
-  transition: background .15s;
+  transition: background var(--dur-fast);
 }
 
 .free-page-deck-toggle input::after,
@@ -1114,7 +1114,7 @@
   height: 12px;
   border-radius: 50%;
   background: #eef2fb;
-  transition: transform .15s;
+  transition: transform var(--dur-fast);
 }
 
 .free-page-deck-toggle input:checked,
@@ -2055,7 +2055,7 @@
   appearance: none;
   background: rgba(255,255,255,.14);
   cursor: pointer;
-  transition: background .15s;
+  transition: background var(--dur-fast);
 }
 
 .free-page-nav-slide input::after {
@@ -2067,7 +2067,7 @@
   height: 12px;
   border-radius: 50%;
   background: #eef2fb;
-  transition: transform .15s;
+  transition: transform var(--dur-fast);
 }
 
 .free-page-nav-slide input:checked {
@@ -2093,7 +2093,7 @@
   appearance: none;
   background: rgba(255,255,255,.13);
   cursor: pointer;
-  transition: background .15s;
+  transition: background var(--dur-fast);
 }
 
 .free-page-inspector-check input::after {
@@ -2105,7 +2105,7 @@
   height: 14px;
   border-radius: 50%;
   background: #e8eef9;
-  transition: transform .15s;
+  transition: transform var(--dur-fast);
 }
 
 .free-page-inspector-check input:checked {
@@ -3019,7 +3019,7 @@
 }
 
 .free-page-block[data-fpe-reader-action="label"]:hover {
-  z-index: 999 !important;
+  z-index: var(--z-picker) !important;
 }
 
 .free-page-editor .free-page-block {
@@ -4010,7 +4010,7 @@
 .free-page-popup {
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  z-index: var(--z-lightbox);
   display: grid;
   place-items: center;
   padding: 24px;

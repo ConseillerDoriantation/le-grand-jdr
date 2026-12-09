@@ -10,7 +10,7 @@
   justify-content: center;
   align-items: flex-start;
   padding-top: clamp(48px, 12vh, 140px);
-  animation: cmd-fade-in .12s ease;
+  animation: cmd-fade-in var(--dur-quick) ease;
 }
 
 @keyframes cmd-fade-in {

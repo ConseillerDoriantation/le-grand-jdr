@@ -86,7 +86,7 @@
   border-radius: 14px;
   padding: .9rem 1.1rem;
   cursor: pointer;
-  transition: background .15s, border-color .15s, transform .12s;
+  transition: background var(--dur-fast), border-color var(--dur-fast), transform var(--dur-quick);
 }
 .adv-card:hover {
   background: var(--bg-card2);
@@ -197,7 +197,7 @@
   border-radius: 20px;
   padding: .28rem .85rem;
   cursor: pointer;
-  transition: background .15s, color .15s;
+  transition: background var(--dur-fast), color var(--dur-fast);
   max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -251,7 +251,7 @@
   gap: .6rem;
   padding: .6rem .75rem;
   border-radius: 10px;
-  transition: background .12s;
+  transition: background var(--dur-quick);
 }
 .adv-switch-row:hover:not(.adv-switch-row--active) { background: var(--bg-elevated); }
 .adv-switch-row--active { background: var(--bg-elevated); opacity: .65; }

@@ -95,7 +95,7 @@ test('l’éditeur remplace les onglets par une page structurée et un aperçu l
   assert.match(css, /\.si-editor-library > button\s*\{[^}]*height:\s*28px/s);
   assert.match(css, /\.si-action-card\s*\{[^}]*background:\s*var\(--surface-sunken/s);
   assert.match(css, /\.si-action-edit\s*\{[^}]*border-radius:\s*999px/s);
-  assert.match(css, /\.si-action-edit\s*\{[^}]*height:\s*28px[^}]*font-size:\s*12px !important/s);
+  assert.match(css, /\.si-action-edit\s*\{[^}]*height:\s*28px[^}]*font-size:\s*var\(--fs-xs\) !important/s);
   assert.match(css, /\.si-action-new\s*\{[^}]*height:\s*38px[^}]*font-size:\s*12\.5px !important/s);
   assert.match(css, /\.si-consumable-toggle\s*\{[^}]*height:\s*34px[^}]*font-size:\s*12\.5px !important/s);
   assert.match(css, /\.si-combat-touch \.si-segment--stats\s*\{[^}]*flex-wrap:\s*nowrap/s);

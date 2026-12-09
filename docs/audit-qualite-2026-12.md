@@ -19,7 +19,7 @@ Dernière mise à jour : 9 décembre 2026.
 | Variables CSS jamais définies | ✅ 23 → 0 (tokens ajoutés, 28 règles mortes retirées) ⚠️ | — |
 | Duplication JS : mêmes helpers réécrits | ✅ accents/slugs ×37, clones ×18, or/heure/jour ×18 unifiés ; toasts gardés (justifié) | — |
 | Erreurs avalées (`catch {}` vides) | ✅ 147 → 0 ; règle `no-empty` active | — |
-| Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 215 tailles de police, 3 503 hex, 1 309 `!important` | 4 |
+| Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 lot 1 fait : 1 615 valeurs passées en token, contrôle CI ; restent 170 tailles, 583 hex de thème, 1 309 `!important` | 4 |
 | Accessibilité des templates | ✅ 29 pseudo-boutons accessibles au clavier, 60 boutons nommés, `prompt()` remplacé | — |
 | Fichiers géants | 🛠 `vtt.js` 18 900 lignes, `characters.css` 13 300, `vtt.css` 14 900 | au fil de l'eau |
 
@@ -119,29 +119,30 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 
 ## 5. Priorité 4 — Design system CSS
 
-### Le problème
-`tokens.css` définit une échelle propre (`--space-*`, `--fs-*`, `--fw-*`, `--dur-*`, `--z-*`, `--r-*`), mais elle est **presque inutilisée** :
+### Mesure
+`node tools/css-tokens.mjs` donne l'état à jour (valeurs en dur par échelle, hex de thème, points de rupture).
 
-| Échelle | Tokens définis | Utilisations | Valeurs en dur |
+| Échelle | Avant | Après le lot 1 | Reste en dur |
 |---|---|---|---|
-| Tailles de police `--fs-*` | 6 | **0** | **215 valeurs distinctes** (12px ×464, 11px ×412, 11.5px ×330, .72rem ×199…) |
-| Espacements `--space-*` | 11 | 1 | — |
-| Durées `--dur-*` | 5 | 0 | 366 `transition` distinctes |
-| `z-index` `--z-*` | 13 | 30 | 429 valeurs littérales, 121 distinctes |
-| Rayons `--r-*` | 6 | ≈ 435 | 104 valeurs distinctes |
+| Tailles de police `--fs-*` | 0 utilisation | **661** | 4 879 (170 valeurs distinctes, px et rem mêlés) |
+| Durées `--dur-*` | 0 utilisation | **942** (+ `--dur-quick` 0.12s, la plus employée avec 0.15s) | 625 (.1s, .14s, .16s, .18s, .2s…) |
+| Couches `z-index` `--z-*` | 30 | **42** | 47 valeurs ≥ 500 sans token (830 à 100 020) |
+| Hex identiques à un token qui change en thème jour | 583 | 583 | à traiter au cas par cas (voir plus bas) |
+| Points de rupture | — | — | 69 largeurs `@media` distinctes |
 
-### Couleurs en dur qui ne suivent pas le thème jour
-3 503 couleurs hex, dont des **copies exactes de tokens** : `#7eb0ff` (= `--gold-2`) ×141, `#4f8cff` (= `--gold`) ×130, `#f4c430` (= `--amber`) ×95, `#22c38e` (= `--emerald`) ×82, `#c8d4e8` (= `--text-soft`) ×76, `#eef2fb` (= `--text`) ×70, `#ff5a7e` (= `--crimson`) ×62. En thème jour, ces valeurs restent celles du thème nuit. **Pas de remplacement automatique** : un texte clair sur une image sombre doit rester clair dans les deux thèmes. Remplacer au fil des retouches, en vérifiant les deux thèmes.
+### ✅ Lot 1 — valeurs identiques à un token (aucun changement de rendu)
+- `tools/css-tokens.mjs --fix` remplace toute valeur **exactement égale** à un token : taille de police en px (pas les rem : la racine varie de 16 à 19 px), **première** durée de chaque transition/animation (jamais le délai), couche z-index ≥ 999. 1 615 remplacements dans 35 feuilles.
+- Preuve : chaque `var()` réinjecté avec la valeur de son token redonne le fichier d'origine à l'identique (0 différence sur 35 fichiers) ; dans le navigateur, les 1 637 déclarations à token des 35 feuilles sont toutes conservées et chaque token se calcule à la valeur d'avant.
+- Exclus : `character-print-sheet.css`, chargé seul dans la fenêtre d'impression (sans `tokens.css`, un `var()` y serait invalide).
+- **Garde-fou** : `css-tokens --strict` dans le hook et la CI refuse une nouvelle valeur en dur identique à un token (`--fix` la corrige).
 
-### Autres indicateurs
-- `!important` : **1 309** (vtt 295, characters 254, histoire 169, features 107, shop 105). Baisser en corrigeant la spécificité.
-- Points de rupture : **120 `@media` distincts** (760, 720, 768, 640, 620, 600, 560 px…, écrits avec et sans espace). Cible : 4 ou 5 valeurs documentées dans `tokens.css` (les variables CSS ne marchent pas dans `@media` : les écrire en commentaire et s'y tenir).
-- Taille : `vtt.css` 14 900 lignes, `characters.css` 13 300 : à découper par panneau / onglet (déjà prévu côté performance).
-
-### Ordre recommandé
-1. Variables non définies (section 2).
-2. Remplacer les hex **identiques** à un token dans les composants qui doivent suivre le thème (texte, bordures, fonds de carte).
-3. Typographie : choisir 6 à 8 tailles, mapper les 215 valeurs en les arrondissant feuille par feuille (vérification visuelle obligatoire).
+### Reste à faire, dans l'ordre
+1. **Couleurs qui ne suivent pas le thème jour** (583 hex identiques à `--text`, `--gold`, `--crimson`…). Le compte de hex n'est qu'un indice : des fonds de nuit sont aussi écrits en `rgba()` (ex. le toast « Nouvelle version disponible », illisible en thème jour). La mesure fiable est le **contraste réel** de chaque texte sur son fond, page par page, dans les deux thèmes (couper les transitions avant de mesurer : dans un onglet en arrière-plan elles restent figées sur leur valeur de départ). Le remplacement change le thème jour, donc **pas d'automatisation** : composant par composant, en vérifiant les deux thèmes (un texte clair sur une image sombre doit rester clair).
+2. **Typographie** : l'échelle `--fs-*` (12/14/16/20/26/34) ne colle pas à l'usage réel, dense (11 px ×704, 11,5 ×560, 12,5 ×439, 10,5 ×445). Choisir 8 tailles réelles, puis arrondir feuille par feuille avec vérification visuelle.
+3. **z-index** : 47 couches ad hoc (12 000, 22 000, 100 000…) à rattacher à l'échelle `--z-*` après analyse de qui recouvre quoi.
+4. **Points de rupture** : 69 largeurs ; cible 4 ou 5 documentées dans `tokens.css` (les variables ne marchent pas dans `@media`).
+5. `!important` : **1 309** (vtt 295, characters 254, histoire 169, features 107, shop 105) — baisser en corrigeant la spécificité, au fil des retouches.
+6. Taille : `vtt.css` 14 900 lignes, `characters.css` 13 300 — à découper par panneau / onglet.
 
 ---
 
@@ -168,11 +169,12 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | CSS mort | `node tools/css-unused.mjs` |
 | CSS en double / écrasé | `node tools/css-dupes.mjs` (`--overridden`) |
 | **Variables CSS non définies** | `node tools/css-vars.mjs` (nouveau) |
+| **Adoption des tokens** | `node tools/css-tokens.mjs` (`--fix`, `--strict`) |
 | Handlers inline (refusés par la CSP) | `grep -rnoE '\son[a-z]+="' assets/js index.html` → doit rester vide |
 
-✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
+✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict`**, **`css-tokens.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
 
-✅ **CI GitHub Actions** (`.github/workflows/quality.yml`) : `npm ci`, lint (`--max-warnings 0`), `css-vars --strict` et `node --test` sur chaque PR et chaque push sur `main`, fuseau `Europe/Paris`. Contrairement au hook, elle couvre tout le dépôt et ne se contourne pas. Pour la rendre bloquante : règle de protection de `main` (Settings → Branches) exigeant le check « Qualité / check ».
+✅ **CI GitHub Actions** (`.github/workflows/quality.yml`) : `npm ci`, lint (`--max-warnings 0`), `css-vars --strict`, `css-tokens --strict` et `node --test` sur chaque PR et chaque push sur `main`, fuseau `Europe/Paris`. Contrairement au hook, elle couvre tout le dépôt et ne se contourne pas. Pour la rendre bloquante : règle de protection de `main` (Settings → Branches) exigeant le check « Qualité / check ».
 
 ## 8. Méthode
 - Duplication : extraction des fonctions de tous les modules, comparaison des corps normalisés (copies exactes) puis des noms et des motifs (mêmes intentions). Seules les copies **strictement équivalentes** ont été fusionnées ici ; les variantes sont listées avec leur piège.

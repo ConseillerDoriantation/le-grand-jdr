@@ -128,7 +128,7 @@ body::before {
   background-size: auto, auto, 60px 52px;
   pointer-events: none;
   z-index: 0;
-  transition: opacity 0.25s;
+  transition: opacity var(--dur-base);
 }
 [data-theme="light"] body::before {
   opacity: 0;
@@ -165,7 +165,7 @@ img {
   position: fixed; top: 8px; left: 8px; z-index: 100001;
   padding: .5rem .9rem; border-radius: 8px;
   background: #4f8cff; color: #fff; font-weight: 700; font-size: .85rem;
-  transform: translateY(-150%); transition: transform .15s;
+  transform: translateY(-150%); transition: transform var(--dur-fast);
 }
 .skip-link:focus { transform: translateY(0); }
 
