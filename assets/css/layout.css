@@ -720,7 +720,7 @@ html, body { min-height:100%; }
   font-size: 9.5px;
   letter-spacing: .1em;
   text-transform: uppercase;
-  color: var(--amber);
+  color: var(--amber-tx);
 }
 .sidebar-profile-caret { width: 14px; height: 14px; flex: none; color: var(--text-dim); stroke: currentColor; }
 
@@ -1044,7 +1044,7 @@ html, body { min-height:100%; }
 
 /* ── Lignes de quêtes ──────────────────────────── */
 
-.dash-quest-dot--on { color: var(--emerald); }
+.dash-quest-dot--on { color: var(--emerald-tx); }
 
 /* ── Stat chips MJ ─────────────────────────────── */
 

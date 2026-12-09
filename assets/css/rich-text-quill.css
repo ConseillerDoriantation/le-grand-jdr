@@ -253,3 +253,19 @@ html.rtq-focus-open { overflow: hidden; }
   .rtq-pop, .rtq-bubble, .rtq-context { animation: rtq-pop-in .14s cubic-bezier(.22, 1, .36, 1); transform-origin: top left; }
   @keyframes rtq-pop-in { from { opacity: 0; transform: translateY(-3px); } }
 }
+
+/* Thème jour : le contenu riche AFFICHÉ hors de l'éditeur (bios, trame, fiches) lit
+   les variables --rtq-* de l'éditeur, définies seulement dans .rtq-wrap → replis de
+   nuit (citations, liens, bordures pâles sur fond clair). L'éditeur reste un bloc sombre. */
+[data-theme="light"] .rtc:not(.rtq-wrap .rtc) {
+  --rtq-text: var(--text);
+  --rtq-soft: var(--text-soft);
+  --rtq-muted: var(--text-muted);
+  --rtq-dim: var(--text-dim);
+  --rtq-accent-2: var(--gold-2);
+  --rtq-surface-2: var(--surface-2);
+  --rtq-surface-3: var(--surface-3);
+  --rtq-border: var(--border-md);
+  --rtq-border-soft: var(--border);
+  --rtq-border-strong: var(--border-strong);
+}

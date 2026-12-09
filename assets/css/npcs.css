@@ -37,7 +37,7 @@
 .npc-rd-brand, .npc-rd-toptools { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .npc-rd-brand strong { font: 700 1.45rem/1 Georgia, serif; letter-spacing: .04em; }
 .npc-rd-brand span { color: var(--text-muted); font-size: .68rem; font-weight: 700; letter-spacing: .13em; white-space: nowrap; }
-.npc-rd-saved { color: var(--emerald); font-size: .72rem; opacity: 0; transform: translateY(2px); transition: .18s; }
+.npc-rd-saved { color: var(--emerald-tx); font-size: .72rem; opacity: 0; transform: translateY(2px); transition: .18s; }
 .npc-rd-saved.is-on { opacity: 1; transform: none; }
 .npc-rd-segment { display: inline-flex; align-items: center; gap: 0; padding: 2px; border: 1px solid var(--rd-line); border-radius: 999px; background: var(--surface-1); }
 .npc-rd-segment button { height: 26px; min-height: 26px; padding: 0 12px; border: 0; border-radius: 999px; color: var(--text-muted); background: transparent; font-family: var(--font-body, sans-serif); font-size: var(--fs-xs); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color .16s, background .16s; }
@@ -116,7 +116,7 @@
 .npc-rd-posture > span:last-child { color: var(--text-muted); }
 .npc-rd-level b, .npc-rd-posture b { color: var(--text); }
 .npc-rd-head-actions { align-self: start; display: flex; align-items: center; gap: 7px; }
-.npc-rd-visible, .npc-rd-delete { height: 34px; border: 1px solid var(--rd-line); border-radius: 11px; color: var(--emerald); background: rgba(34,195,142,.08); padding: 0 12px; font-size: .7rem; font-weight: 800; cursor: pointer; }
+.npc-rd-visible, .npc-rd-delete { height: 34px; border: 1px solid var(--rd-line); border-radius: 11px; color: var(--emerald-tx); background: rgba(34,195,142,.08); padding: 0 12px; font-size: .7rem; font-weight: 800; cursor: pointer; }
 .npc-rd-visible { display: inline-flex; align-items: center; gap: 7px; }
 .npc-rd-visible.is-hidden { color: var(--text-soft); background: var(--surface-2); }
 .npc-rd-delete { width: 34px; display: grid; place-items: center; padding: 0; color: var(--text-muted); background: transparent; transition: color var(--dur-fast), background var(--dur-fast), border-color var(--dur-fast); }
@@ -147,7 +147,7 @@
 .npc-rd-bastion-toggle { cursor: pointer; }
 .npc-rd-bastion-toggle i { position: relative; width: 29px; height: 17px; flex: 0 0 auto; border-radius: 999px; background: var(--border-strong); transition: background .16s; }
 .npc-rd-bastion-toggle i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 11px; height: 11px; border-radius: 50%; background: var(--text-soft); transition: transform .16s, background .16s; }
-.npc-rd-bastion-toggle.is-on, .npc-rd-bastion-state.is-on { color: var(--emerald); border-color: rgba(34, 195, 142, .35); background: rgba(34, 195, 142, .07); }
+.npc-rd-bastion-toggle.is-on, .npc-rd-bastion-state.is-on { color: var(--emerald-tx); border-color: rgba(34, 195, 142, .35); background: rgba(34, 195, 142, .07); }
 .npc-rd-bastion-toggle.is-on i { background: rgba(34, 195, 142, .48); }
 .npc-rd-bastion-toggle.is-on i::after { transform: translateX(12px); background: var(--emerald); }
 .npc-rd-bastion-activities { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 13px; }
@@ -205,7 +205,7 @@
 .npc-rd-event-deltas { display: inline-flex; flex: 0 0 auto; gap: 0; padding: 2px; border: 1px solid var(--rd-line); border-radius: 999px; background: var(--surface-1); }
 .npc-rd-event-deltas button { min-width: 34px; height: 28px; border: 0; border-radius: 999px; color: var(--text-muted); background: transparent; padding: 0 6px; font-size: .68rem; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }
 .npc-rd-event-deltas button.is-neg { color: var(--crimson-light); }
-.npc-rd-event-deltas button.is-pos { color: var(--emerald); }
+.npc-rd-event-deltas button.is-pos { color: var(--emerald-tx); }
 .npc-rd-event-deltas button.is-on { background: var(--surface-3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-dim) 8%, transparent); }
 .npc-rd-event-delta-custom { position: relative; }
 .npc-rd-event-delta-custom::after { content: ''; position: absolute; right: 5px; bottom: 4px; width: 4px; height: 4px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; opacity: .55; }
@@ -221,7 +221,7 @@
 .npc-rd-event-edit:focus-visible { outline: 1px solid rgba(79, 140, 255, .65); outline-offset: 2px; }
 .npc-rd-delta { justify-self: start; min-width: 38px; border-radius: 999px; color: var(--text-muted); background: var(--surface-3); padding: 2px 7px; font-size: .66rem; font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
 .npc-rd-delta.is-neg { color: var(--crimson-light); background: rgba(255, 90, 126, .14); }
-.npc-rd-delta.is-pos { color: var(--emerald); background: rgba(34, 195, 142, .14); }
+.npc-rd-delta.is-pos { color: var(--emerald-tx); background: rgba(34, 195, 142, .14); }
 .npc-rd-event-text { min-width: 0; overflow: hidden; color: var(--text-soft); padding: 5px 4px; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .npc-rd-event-date { border-radius: 6px; padding: 5px 6px; }
 .npc-rd-event-edit:hover { color: #fff; background: rgba(79, 140, 255, .08); }
@@ -374,7 +374,7 @@ button.npc-rd-typechip.is-pick.is-on { color: color-mix(in srgb, var(--tc) 50%, 
 .npc-rd-portrait-choice { width: 100%; display: grid; gap: 0; border: 0; color: var(--text-soft); background: transparent; padding: 0; text-align: left; cursor: pointer; }
 .npc-rd-portrait-choice img { width: 100%; aspect-ratio: 1.25; display: block; object-fit: cover; object-position: center top; background: var(--surface-sunken); }
 .npc-rd-portrait-choice span { min-width: 0; height: 34px; display: flex; align-items: center; overflow: hidden; padding: 0 34px 0 10px; font-size: 11px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
-.npc-rd-portrait-card.is-active .npc-rd-portrait-choice span { color: var(--emerald); }
+.npc-rd-portrait-card.is-active .npc-rd-portrait-choice span { color: var(--emerald-tx); }
 .npc-rd-portrait-remove { position: absolute; right: 5px; bottom: 4px; width: 27px; height: 27px; display: grid; place-items: center; border: 0; border-radius: 8px; color: var(--text-muted); background: transparent; cursor: pointer; }
 .npc-rd-portrait-remove:hover { color: var(--crimson-light); background: rgba(255,90,126,.12); }
 .npc-rd-portrait-remove .npc-rd-icon { width: 13px; height: 13px; }

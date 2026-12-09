@@ -80,7 +80,7 @@
 .ag-save-status { font-size: 11px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
 .ag-save-status.is-pending { color: var(--text-dim); }
 .ag-save-status.is-saving  { color: var(--gold-2); }
-.ag-save-status.is-saved   { color: var(--emerald); }
+.ag-save-status.is-saved   { color: var(--emerald-tx); }
 .ag-save-status.is-error   { color: var(--crimson); }
 
 /* ── CALENDRIER ──────────────────────────────────────────────────────────── */
@@ -98,7 +98,7 @@
 .ag-c-bar { display: flex; flex-direction: column; gap: 5px; }
 
 .ag-c-bar small { font-size: 10.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
-.ag-c-bar small b { color: var(--emerald); font-weight: 600; }
+.ag-c-bar small b { color: var(--emerald-tx); font-weight: 600; }
 
 /* ── COMPARATEUR ─────────────────────────────────────────────────────────── */
 

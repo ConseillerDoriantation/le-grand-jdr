@@ -37,6 +37,9 @@
   --amber:       #f4c430;
   --amber-dim:   rgba(244,196,48,0.18);
   --amber-tx:    var(--amber);   /* ambre lisible en texte (foncé en thème jour) */
+  --emerald-tx:  var(--emerald); /* émeraude lisible en texte (foncé en thème jour) */
+  /* Règle : `color:` utilise --amber-tx / --emerald-tx ; --amber / --emerald restent
+     pour les remplissages (fonds, barres, bordures) qui gardent leur teinte vive. */
 
   /* Trame — statuts de mission (handoff STORY.md) */
   --st-cours:    #7eb0ff;  --st-cours-glow:    rgba(126,176,255,0.20);
@@ -256,7 +259,8 @@
   --blue-light: #1d4ed8;
   --teal:      #0f766e;
   --teal-dim:  rgba(15,118,110,0.12);
-  --amber-tx:  #a16207;
+  --amber-tx:  #8a5a00;   /* ≥ 4.6:1 sur tous les fonds jour (#a16207 : 3.8 sur la page) */
+  --emerald-tx:#036b4f;   /* ≥ 5:1 sur tous les fonds jour (#22c38e nuit : ≈ 2:1) */
 
   /* Surfaces sémantiques — valeurs jour (mêmes tons gris bleutés que les
      overrides existants, mais centralisés ici). Espacement/typo = partagés. */

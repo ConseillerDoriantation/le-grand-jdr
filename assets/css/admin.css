@@ -25,7 +25,7 @@
 .cmj-btn.pri:hover { filter: brightness(1.1); }
 .cmj-btn.gh { border: 1px solid var(--border-md); color: var(--text-soft); background: var(--surface-2); }
 .cmj-btn.gh:hover { color: var(--text); border-color: var(--border-strong); }
-.cmj-btn.ok { background: color-mix(in srgb, var(--emerald) 16%, transparent); color: var(--emerald); border: 1px solid color-mix(in srgb, var(--emerald) 35%, transparent); }
+.cmj-btn.ok { background: color-mix(in srgb, var(--emerald) 16%, transparent); color: var(--emerald-tx); border: 1px solid color-mix(in srgb, var(--emerald) 35%, transparent); }
 .cmj-btn.ok:hover { background: color-mix(in srgb, var(--emerald) 24%, transparent); }
 .cmj-btn .cmj-ic { width: 14px; height: 14px; }
 .cmj-search { position: relative; display: flex; align-items: center; flex: 1; max-width: 360px; }
@@ -63,7 +63,7 @@
 .cmj-sh .cmj-ic { color: var(--text-muted); }
 .cmj-sh h3 { font-size: 13px; font-weight: 700; margin: 0; }
 .cmj-sh .cmj-c { font-size: 11.5px; font-weight: 700; color: var(--text-dim); }
-.cmj-sh .cmj-tagauto { font-size: 10.5px; font-weight: 700; color: var(--emerald); }
+.cmj-sh .cmj-tagauto { font-size: 10.5px; font-weight: 700; color: var(--emerald-tx); }
 .cmj-rows { border-radius: 14px; border: 1px solid var(--border-md); background: var(--surface-1); overflow: hidden; }
 .cmj-row { border-top: 1px solid var(--border); transition: opacity var(--dur-base), background var(--dur-fast); }
 .cmj-row:first-child { border-top: 0; }
@@ -80,7 +80,7 @@
 .cmj-rt small { display: block; font-size: var(--fs-xs); color: var(--text-muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cmj-pill { font-size: 10px; font-weight: 700; letter-spacing: .04em; padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 .cmj-pill.red { background: color-mix(in srgb, var(--crimson) 14%, transparent); color: var(--crimson); }
-.cmj-pill.amb { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber); }
+.cmj-pill.amb { background: color-mix(in srgb, var(--amber) 14%, transparent); color: var(--amber-tx); }
 
 .cmj-pill.blu { background: var(--gold-glow); color: var(--gold-2); }
 .cmj-pill.mut { background: var(--surface-3); color: var(--text-muted); }
@@ -100,7 +100,7 @@
 .cmj-row.flash { animation: cmjFl 1.4s var(--ease); }
 @keyframes cmjFl { 0%, 40% { background: var(--gold-glow); } 100% { background: transparent; } }
 .cmj-empty { padding: 56px 24px; border-radius: 16px; border: 1px dashed var(--border-md); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.cmj-empty .cmj-ok { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--emerald) 14%, transparent); color: var(--emerald); margin-bottom: 4px; }
+.cmj-empty .cmj-ok { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--emerald) 14%, transparent); color: var(--emerald-tx); margin-bottom: 4px; }
 .cmj-empty .cmj-ok .cmj-ic { width: 22px; height: 22px; }
 .cmj-empty h3 { font-family: var(--font-display); font-size: 17px; font-weight: 600; margin: 0; }
 .cmj-empty p { font-size: 12.5px; color: var(--text-muted); max-width: 44ch; }
