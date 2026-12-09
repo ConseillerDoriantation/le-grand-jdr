@@ -30,7 +30,7 @@ export function vttSessionDockButton({ key, id = '', action, label, tipTitle, ti
   const tooltip = tipTitle
     ? `<span class="vtt-session-tooltip" role="tooltip"><b>${tipTitle}</b><span class="vtt-session-tooltip-detail">${tipDetail || ''}</span></span>`
     : '';
-  return `<button class="vtt-session-dock-btn vtt-${key}-trigger${primary ? ' primary' : ''}"${idAttr} data-dock-key="${key}" data-vtt-fn="${action}" aria-label="${label}" aria-expanded="false" aria-controls="${controlsId}">
+  return `<button type="button" class="vtt-session-dock-btn vtt-${key}-trigger${primary ? ' primary' : ''}"${idAttr} data-dock-key="${key}" data-vtt-fn="${action}" aria-label="${label}" aria-expanded="false" aria-controls="${controlsId}">
     <span class="vtt-session-dock-icon">${vttSessionDockIcon(key)}${key === 'music' ? '<span class="vtt-session-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span>' : ''}${iconExtra}</span>
     <small>${key === 'music' ? '<i class="vtt-session-live-dot" aria-hidden="true"></i>' : ''}<span>${label}</span></small>
     ${tooltip}

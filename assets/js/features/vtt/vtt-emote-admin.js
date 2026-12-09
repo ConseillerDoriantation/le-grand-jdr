@@ -1,4 +1,4 @@
-import { _esc } from '../../shared/html.js';
+import { _esc, plural as _plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
 import { uploadPng } from '../../shared/image-upload.js';
@@ -31,7 +31,6 @@ const _persisted = list => list.map(item => ({
   id: String(item.id || ''), name: sanitizeEmoteName(item.name), url: String(item.url || ''),
   ...(item.aliases?.length ? { aliases: [...item.aliases] } : {}),
 }));
-const _plural = (count, singular, plural = `${singular}s`) => `${count} ${count > 1 ? plural : singular}`;
 const _uid = () => globalThis.crypto?.randomUUID?.() || `em_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
 function _emoteStatsMap(data) {

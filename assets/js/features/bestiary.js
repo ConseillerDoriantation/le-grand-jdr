@@ -35,10 +35,11 @@ import { BST_STAT_FIELD, carnetCertaintyKey, carnetHasValue, carnetIsCertain, ca
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogAutoPlural, catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
+import { jsonClone } from '../shared/clone.js';
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // DÃ‰LÃ‰GATION D'Ã‰VÃ‰NEMENTS â€” remplace les onclick/oninput/onchange inline
-// Pattern : <button data-bst-action="open" data-id="â€¦">â€¦</button>
+// Pattern : <button type="button" data-bst-action="open" data-id="â€¦">â€¦</button>
 // + bstHandlers.open = (el) => _bstOpen(el.dataset.id)
 // Un seul listener par type d'Ã©vÃ©nement, idempotent, scope module.
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -506,7 +507,7 @@ function _bstRiderEditor(c, a, r, j) {
   }[r.k]?.() || '';
   return `<div class="bst-ride">
     <div class="bst-arme-sent"><span class="bst-rk">Quand</span>${sel('quand', ON.map(x => [x.k, x.lbl]), r.quand)}${r.quand === 'marge' ? `${num('marge', r.marge)}<span>ou plus</span>` : ''}
-      <button class="bst-arme-ic dngr bst-rx" data-bst-action="rmRider" ${base} title="Retirer cet effet" aria-label="Retirer cet effet">×</button></div>
+      <button type="button" class="bst-arme-ic dngr bst-rx" data-bst-action="rmRider" ${base} title="Retirer cet effet" aria-label="Retirer cet effet">×</button></div>
     <div class="bst-arme-sent"><span class="bst-rk">Alors</span>${sel('k', HIT_FX.map(x => [x.k, x.lbl]), r.k)}${what}</div>
     ${d.save ? `<div class="bst-arme-sent"><span class="bst-rk">Résiste</span>${sel('js.stat', [['', 'sans jet de sauvegarde'], ...CR_STATS.map(([k, l]) => [k, `JS ${l}`])], r.js?.stat || '')}
       ${r.js?.stat ? `<span>DD</span>${num('js.dd', r.js.dd)}${sel('js.ok', d.half ? [['annule', 'réussi : rien'], ['moitie', 'réussi : moitié']] : [['annule', 'réussi : rien']], r.js.ok)}` : ''}</div>` : ''}
@@ -567,9 +568,9 @@ function _bstRenderArmeRow(a = {}, cid, idx) {
     <div class="bst-arme-h">
       <input class="bst-arme-nm" data-f="nom" value="${_esc(a.nom || '')}" placeholder="Nom de l’attaque" ${inA}>
       <input class="bst-arme-dice" data-f="degats" value="${_esc(a.degats || '')}" placeholder="1d6" ${inA}>
-      <button class="bst-arme-ic bst-roll" data-bst-action="armeTest" data-id="${cid}" data-aid="${a.id}" title="Jet d’essai contre la cible type" aria-label="Jet d’essai">⚄</button>
-      <button class="bst-arme-ic" data-bst-action="dupArme" data-id="${cid}" data-aid="${a.id}" title="Dupliquer" aria-label="Dupliquer l’attaque">⧉</button>
-      <button class="bst-arme-ic dngr" data-bst-action="removeArme" data-id="${cid}" data-aid="${a.id}" title="Retirer" aria-label="Retirer l’attaque">×</button>
+      <button type="button" class="bst-arme-ic bst-roll" data-bst-action="armeTest" data-id="${cid}" data-aid="${a.id}" title="Jet d’essai contre la cible type" aria-label="Jet d’essai">⚄</button>
+      <button type="button" class="bst-arme-ic" data-bst-action="dupArme" data-id="${cid}" data-aid="${a.id}" title="Dupliquer" aria-label="Dupliquer l’attaque">⧉</button>
+      <button type="button" class="bst-arme-ic dngr" data-bst-action="removeArme" data-id="${cid}" data-aid="${a.id}" title="Retirer" aria-label="Retirer l’attaque">×</button>
     </div>
     <div class="bst-arme-line" data-arme-line="${a.id}">${_bstArmeLine(c, a)}</div>
     ${!op ? `<div data-arme-rids="${a.id}">${_bstRidersLine(c, a, T)}</div>` : ''}
@@ -591,7 +592,7 @@ function _bstRenderArmeRow(a = {}, cid, idx) {
       <button type="button" class="bst-raddr${_bstRiderMenuAid === a.id ? ' on' : ''}" data-bst-action="riderMenu" data-id="${cid}" data-aid="${a.id}">+ effet à l’impact</button>
       <div class="bst-arme-brk">Jet de dégâts : <b data-arme-brk="${a.id}">${_esc(r.parts || '—')}</b></div>
     </div>
-    <button class="bst-arme-more" data-bst-action="toggleArme" data-id="${cid}" data-aid="${a.id}" aria-expanded="${op}">${op ? '⌃ replier' : '⌄ régler le détail'}</button>
+    <button type="button" class="bst-arme-more" data-bst-action="toggleArme" data-id="${cid}" data-aid="${a.id}" aria-expanded="${op}">${op ? '⌃ replier' : '⌄ régler le détail'}</button>
   </div>`;
 }
 
@@ -612,7 +613,7 @@ function _bstAddArmeFromTpl(cid, i) {
   const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
   const tpl = ARMES_TPL[i]; if (!tpl) return;
   const armes = Array.isArray(c.armesNaturelles) ? [...c.armesNaturelles] : [];
-  const a = { degatsFlat: 0, toucherFlat: 0, toucherAuto: false, info: '', ...JSON.parse(JSON.stringify(tpl.a)), id: _bstUuid() };
+  const a = { degatsFlat: 0, toucherFlat: 0, toucherAuto: false, info: '', ...jsonClone(tpl.a), id: _bstUuid() };
   a.toucherStat = a.toucherStat || a.degatsStat || 'force';
   // Replie le type de dégâts sur un type existant de la base si le gabarit en cite un absent.
   const types = STORE.damageTypes || [];
@@ -625,7 +626,7 @@ function _bstAddArmeFromTpl(cid, i) {
 function _bstDupArme(cid, aid) {
   const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
   const src = (c.armesNaturelles || []).find(a => a.id === aid); if (!src) return;
-  const cp = { ...JSON.parse(JSON.stringify(src)), id: _bstUuid(), nom: `${src.nom || 'Attaque'} (bis)` };
+  const cp = { ...jsonClone(src), id: _bstUuid(), nom: `${src.nom || 'Attaque'} (bis)` };
   const arr = [...c.armesNaturelles]; arr.splice(arr.indexOf(src) + 1, 0, cp);
   c.armesNaturelles = arr; _bstArmeOpen.add(cp.id);
   _bstDrawer = { cid, kind: 'arme', id: cp.id };
@@ -732,8 +733,8 @@ function _bstAddRider(cid, aid, i) {
   const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
   const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a) return;
   const r = i >= 0
-    ? JSON.parse(JSON.stringify(RIDER_TPL[i].r))
-    : { quand: 'touche', k: 'etat', ...JSON.parse(JSON.stringify(hitFx('etat').def)) };
+    ? jsonClone(RIDER_TPL[i].r)
+    : { quand: 'touche', k: 'etat', ...jsonClone(hitFx('etat').def) };
   a.effets = [...(a.effets || []), r];
   _bstRiderMenuAid = null;
   _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
@@ -761,7 +762,7 @@ function _bstSaveRider(el) {
   else if (path === 'k') {
     r.k = raw;
     Object.keys(r).forEach(kk => { if (!['quand', 'k', 'marge'].includes(kk)) delete r[kk]; });
-    Object.assign(r, JSON.parse(JSON.stringify(hitFx(raw).def || {})));
+    Object.assign(r, jsonClone(hitFx(raw).def || {}));
   } else r[path] = raw;
   _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
   if (el.tagName === 'SELECT') { _bstResyncPanel(); return; }
@@ -804,8 +805,8 @@ function _bstTraitGauge(c, q) {
 function _bstTraitFxChips(c, t, ti, T) {
   const fx = t.fx || [];
   return `${fx.map((f, fi) => `<span class="bst-tfxc${_bstTraitEd?.k === 'fx' && _bstTraitEd.ti === ti && _bstTraitEd.fi === fi ? ' on' : ''}" data-bst-action="edFx" role="button" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Modifier">${_esc(T.tfxTxt(f))}
-      <button class="bst-tfxx" data-bst-action="rmFx" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Retirer cet effet" aria-label="Retirer cet effet">×</button></span>`).join('')}
-    <button class="bst-tfxadd" data-bst-action="addFx" data-id="${c.id}" data-ti="${ti}">+ effet</button>`;
+      <button type="button" class="bst-tfxx" data-bst-action="rmFx" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Retirer cet effet" aria-label="Retirer cet effet">×</button></span>`).join('')}
+    <button type="button" class="bst-tfxadd" data-bst-action="addFx" data-id="${c.id}" data-ti="${ti}">+ effet</button>`;
 }
 // Éditeur « Quand » : select déclencheur (optgroups) + paramètres. Selects =
 // change → resync ; nombres = input → patch jauge + libellé, focus préservé.
@@ -870,7 +871,7 @@ function _bstTraitCard(c, t, ti, T) {
   return `<div class="bst-tr ${tag}">
     <div class="bst-tr-h"><input class="bst-tr-nm" value="${_esc(t.nom || '')}" placeholder="Nom du trait" data-bst-action="saveTrait" data-bst-on="input" data-tf="nom" ${base}>
       <span class="bst-ttag ${tag}" title="${_BST_TRAIT_TAG[tag][1]}">${_BST_TRAIT_TAG[tag][0]}</span>
-      <button class="bst-arme-ic dngr" data-bst-action="rmTrait" ${base} title="Retirer" aria-label="Retirer le trait">×</button></div>
+      <button type="button" class="bst-arme-ic dngr" data-bst-action="rmTrait" ${base} title="Retirer" aria-label="Retirer le trait">×</button></div>
     ${fx.length ? `<div class="bst-tqa">
       <span class="bst-tqk">Quand</span>
       <div class="bst-tqv"><button type="button" class="bst-twhen${edW ? ' on' : ''}" data-bst-action="edWhen" ${base}>${_esc(T.whenTxt(q))}</button>
@@ -900,7 +901,7 @@ function _bstTraitArr(c) { return Array.isArray(c.traits) ? c.traits : []; }
 function _bstAddTrait(cid, i) {
   const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
   const tpl = i >= 0 ? TRAIT_TPL[i] : TRAIT_TPL[TRAIT_TPL.length - 1]; // dernier = « Trait libre »
-  const t = JSON.parse(JSON.stringify(tpl.t));
+  const t = jsonClone(tpl.t);
   c.traits = [..._bstTraitArr(c), t];
   _bstTraitMenuCid = null;
   _bstDrawer = { cid, kind: 'trait', ti: c.traits.length - 1 };
@@ -939,7 +940,7 @@ function _bstGiveFx(cid, ti) {
   const t = _bstTraitArr(c)[ti]; if (!t) return;
   if (!t.quand) t.quand = { k: 'toujours' };
   const first = fxAllowed(t.quand.k)[0] || tfxDef('rd');
-  t.fx = [{ k: first.k, ...JSON.parse(JSON.stringify(first.def || {})) }];
+  t.fx = [{ k: first.k, ...jsonClone(first.def || {}) }];
   _bstTraitEd = { cid, ti, k: 'fx', fi: 0 };
   _bstQueueSave(cid, { traits: c.traits });
   _bstResyncPanel();
@@ -949,7 +950,7 @@ function _bstAddFx(cid, ti) {
   const t = _bstTraitArr(c)[ti]; if (!t) return;
   const allowed = fxAllowed(t.quand?.k);
   const first = allowed[0] || tfxDef('rd');
-  t.fx = [...(t.fx || []), { k: first.k, ...JSON.parse(JSON.stringify(first.def || {})) }];
+  t.fx = [...(t.fx || []), { k: first.k, ...jsonClone(first.def || {}) }];
   _bstTraitEd = { cid, ti, k: 'fx', fi: t.fx.length - 1 };
   _bstQueueSave(cid, { traits: c.traits });
   _bstResyncPanel();
@@ -970,7 +971,7 @@ function _bstSaveWhen(el) {
   const ti = parseInt(el.dataset.ti), t = _bstTraitArr(c)[ti]; if (!t) return;
   const q = t.quand || (t.quand = { k: 'toujours' });
   const path = el.dataset.wf, raw = el.type === 'number' ? (parseInt(el.value) || 0) : el.value;
-  if (path === 'k') { t.quand = { k: raw, ...JSON.parse(JSON.stringify(whenDef(raw).def || {})) }; }
+  if (path === 'k') { t.quand = { k: raw, ...jsonClone(whenDef(raw).def || {}) }; }
   else q[path] = raw;
   _bstQueueSave(el.dataset.id, { traits: c.traits });
   if (el.tagName === 'SELECT') { _bstResyncPanel(); return; }
@@ -990,7 +991,7 @@ function _bstSaveFx(el) {
   else if (path === 'k') {
     f.k = raw;
     Object.keys(f).forEach(kk => { if (kk !== 'k') delete f[kk]; });
-    Object.assign(f, JSON.parse(JSON.stringify(tfxDef(raw).def || {})));
+    Object.assign(f, jsonClone(tfxDef(raw).def || {}));
   } else f[path] = raw;
   _bstQueueSave(el.dataset.id, { traits: c.traits });
   if (el.tagName === 'SELECT') { _bstResyncPanel(); return; }
@@ -1486,7 +1487,7 @@ function _bstApplyProfil(c, i) {
   c.immunites   = keepT(t.immunites);
   c.resistances = keepT(t.resistances);
   c.faiblesses  = keepT(t.faiblesses);
-  c.formesAttaque = p.formes ? JSON.parse(JSON.stringify(p.formes)) : {};
+  c.formesAttaque = p.formes ? jsonClone(p.formes) : {};
   c.resistEtats = Object.entries(p.etats || {}).filter(([id]) => cset.has(id))
     .map(([id, k]) => ({ t: id, k, label: conds.find(x => x.id === id)?.label || id }));
   _bstQueueSave(c.id, {
@@ -1932,14 +1933,14 @@ function _bstOpenCtx(x, y, c) {
   const m = document.getElementById('bst-ctx'); if (!m) return;
   const admin = _isAdminView();
   m.innerHTML = `<div class="bst-ctx-h"><b>${_esc(c.nom || '?')}</b>${_esc(_rankStyle(c.rang || _defaultRankId()).label)}</div>
-    <button data-bst-action="open" data-id="${_esc(c.id)}"><i>›</i>Ouvrir la fiche</button>
+    <button type="button" data-bst-action="open" data-id="${_esc(c.id)}"><i>›</i>Ouvrir la fiche</button>
     ${admin ? `
-      <button data-bst-action="openImage" data-id="${_esc(c.id)}"><i>▣</i>${c.imageUrl ? 'Changer' : 'Ajouter'} l'illustration</button>
-      ${c.imageUrl ? `<button data-bst-action="removeImage" data-id="${_esc(c.id)}"><i>▢</i>Retirer l'illustration</button>` : ''}
-      <button data-bst-action="duplicateBeast" data-id="${_esc(c.id)}"><i>⧉</i>Dupliquer</button>
-      <button data-bst-action="quickToggleHidden" data-id="${_esc(c.id)}"><i>${c.hidden ? '◉' : '◒'}</i>${c.hidden ? 'Rendre visible' : 'Cacher aux joueurs'}</button>
-      <hr><button class="dngr" data-bst-action="deleteBeast" data-id="${_esc(c.id)}"><i>⌫</i>Supprimer</button>`
-    : `<button data-bst-action="clearCarnet" data-id="${_esc(c.id)}"><i>⌫</i>Effacer mes notes</button>`}`;
+      <button type="button" data-bst-action="openImage" data-id="${_esc(c.id)}"><i>▣</i>${c.imageUrl ? 'Changer' : 'Ajouter'} l'illustration</button>
+      ${c.imageUrl ? `<button type="button" data-bst-action="removeImage" data-id="${_esc(c.id)}"><i>▢</i>Retirer l'illustration</button>` : ''}
+      <button type="button" data-bst-action="duplicateBeast" data-id="${_esc(c.id)}"><i>⧉</i>Dupliquer</button>
+      <button type="button" data-bst-action="quickToggleHidden" data-id="${_esc(c.id)}"><i>${c.hidden ? '◉' : '◒'}</i>${c.hidden ? 'Rendre visible' : 'Cacher aux joueurs'}</button>
+      <hr><button type="button" class="dngr" data-bst-action="deleteBeast" data-id="${_esc(c.id)}"><i>⌫</i>Supprimer</button>`
+    : `<button type="button" data-bst-action="clearCarnet" data-id="${_esc(c.id)}"><i>⌫</i>Effacer mes notes</button>`}`;
   m.classList.add('on');
   const r = m.getBoundingClientRect();
   m.style.left = Math.min(x, window.innerWidth - r.width - 10) + 'px';
@@ -2156,27 +2157,27 @@ function _render() {
       <option value="__new__">+ Nouveau recueil…</option>
     </select></div>` : '';
   const roleSeg = STATE.isAdmin ? `<div class="bst-segm">
-    <button data-bst-action="setRole" data-role="mj" class="${STORE.role !== 'player' ? 'on' : ''}">Vue MJ</button>
-    <button data-bst-action="setRole" data-role="player" class="${STORE.role === 'player' ? 'on' : ''}">Vue joueur</button>
+    <button type="button" data-bst-action="setRole" data-role="mj" class="${STORE.role !== 'player' ? 'on' : ''}">Vue MJ</button>
+    <button type="button" data-bst-action="setRole" data-role="player" class="${STORE.role === 'player' ? 'on' : ''}">Vue joueur</button>
   </div>` : '';
   const cur = STORE.playersList.find(p => p.uid === STORE.viewAsUid) || null;
   const asPlayerSel = (STATE.isAdmin && STORE.role === 'player' && STORE.playersList.length) ? `
     <details class="bst-asp">
       <summary class="bst-asp-btn">${_bstPlayerAvatar(cur)}<span>${cur ? `Carnet de ${_esc(cur.pseudo)}` : 'Mon propre carnet'}</span><i>▾</i></summary>
       <div class="bst-asp-pop">
-        <button data-bst-action="pickPlayer" data-uid=""${!cur ? ' class="on"' : ''}>${_bstPlayerAvatar(null)}<span>Mon propre carnet</span></button>
-        ${STORE.playersList.map(p => `<button data-bst-action="pickPlayer" data-uid="${_esc(p.uid)}"${p.uid === STORE.viewAsUid ? ' class="on"' : ''}>${_bstPlayerAvatar(p)}<span>Carnet de ${_esc(p.pseudo)}</span></button>`).join('')}
+        <button type="button" data-bst-action="pickPlayer" data-uid=""${!cur ? ' class="on"' : ''}>${_bstPlayerAvatar(null)}<span>Mon propre carnet</span></button>
+        ${STORE.playersList.map(p => `<button type="button" data-bst-action="pickPlayer" data-uid="${_esc(p.uid)}"${p.uid === STORE.viewAsUid ? ' class="on"' : ''}>${_bstPlayerAvatar(p)}<span>Carnet de ${_esc(p.pseudo)}</span></button>`).join('')}
       </div>
     </details>` : '';
   const headActs = admin ? `
-    <button class="bst-pill" data-action="openBestiaryRanksAdmin">Rangs</button>
-    <button class="bst-pill" data-bst-action="exportBeasts">Exporter</button>
-    <button class="bst-pill${_bstBulkMode ? ' is-on' : ''}" data-bst-action="bulkMode" aria-pressed="${_bstBulkMode}">${_bstBulkMode ? '✓ Terminer' : '☑ Sélectionner'}</button>
-    <button class="bst-pill go" data-bst-action="createDraft">+ Créature</button>` : '';
+    <button type="button" class="bst-pill" data-action="openBestiaryRanksAdmin">Rangs</button>
+    <button type="button" class="bst-pill" data-bst-action="exportBeasts">Exporter</button>
+    <button type="button" class="bst-pill${_bstBulkMode ? ' is-on' : ''}" data-bst-action="bulkMode" aria-pressed="${_bstBulkMode}">${_bstBulkMode ? '✓ Terminer' : '☑ Sélectionner'}</button>
+    <button type="button" class="bst-pill go" data-bst-action="createDraft">+ Créature</button>` : '';
 
   const rangSeg = `<div class="bst-fseg">
-    <button data-bst-action="setRang" data-rang="" class="${STORE.filterRang === '' ? 'on' : ''}">Tous rangs <em>${pool.length}</em></button>
-    ${BESTIARY_RANKS.map(r => `<button data-bst-action="setRang" data-rang="${_esc(r.id)}" class="${STORE.filterRang === r.id ? 'on' : ''}" style="--tone:${r.color}"><i></i>${_esc(r.plural || r.label)} <em>${byRang[r.id] || 0}</em></button>`).join('')}
+    <button type="button" data-bst-action="setRang" data-rang="" class="${STORE.filterRang === '' ? 'on' : ''}">Tous rangs <em>${pool.length}</em></button>
+    ${BESTIARY_RANKS.map(r => `<button type="button" data-bst-action="setRang" data-rang="${_esc(r.id)}" class="${STORE.filterRang === r.id ? 'on' : ''}" style="--tone:${r.color}"><i></i>${_esc(r.plural || r.label)} <em>${byRang[r.id] || 0}</em></button>`).join('')}
   </div>`;
   const typeSel = `<select class="bst-fsel${STORE.filterType ? ' on' : ''}" data-bst-action="setType" data-bst-on="change" aria-label="Type">
     <option value="">Tous les types</option>
@@ -2189,19 +2190,19 @@ function _render() {
     const nTodo = pool.filter(c => _beastMatchesPrep(c, 'todo')).length;
     const nHidden = pool.filter(c => _beastMatchesPrep(c, 'hidden')).length;
     counterBar = `<div class="bst-prep">
-      <button data-bst-action="setPrep" data-prep="" class="${STORE.filterPrep === '' ? 'on' : ''}" style="--pc:var(--text-soft)"><b>${pool.length}</b> fiches</button>
-      <button data-bst-action="setPrep" data-prep="ready" class="${STORE.filterPrep === 'ready' ? 'on' : ''}" style="--pc:var(--emerald)"><i></i><b>${nReady}</b> prêtes</button>
-      <button data-bst-action="setPrep" data-prep="todo" class="${STORE.filterPrep === 'todo' ? 'on' : ''}" style="--pc:var(--crimson)"><i></i><b>${nTodo}</b> injouables</button>
-      <button data-bst-action="setPrep" data-prep="hidden" class="${STORE.filterPrep === 'hidden' ? 'on' : ''}" style="--pc:var(--arcane)"><i></i><b>${nHidden}</b> cachées</button>
+      <button type="button" data-bst-action="setPrep" data-prep="" class="${STORE.filterPrep === '' ? 'on' : ''}" style="--pc:var(--text-soft)"><b>${pool.length}</b> fiches</button>
+      <button type="button" data-bst-action="setPrep" data-prep="ready" class="${STORE.filterPrep === 'ready' ? 'on' : ''}" style="--pc:var(--emerald)"><i></i><b>${nReady}</b> prêtes</button>
+      <button type="button" data-bst-action="setPrep" data-prep="todo" class="${STORE.filterPrep === 'todo' ? 'on' : ''}" style="--pc:var(--crimson)"><i></i><b>${nTodo}</b> injouables</button>
+      <button type="button" data-bst-action="setPrep" data-prep="hidden" class="${STORE.filterPrep === 'hidden' ? 'on' : ''}" style="--pc:var(--arcane)"><i></i><b>${nHidden}</b> cachées</button>
     </div>`;
   } else {
     const tot = pool.reduce((a, c) => { const k = _bstCarnetPct(c); return { f: a.f + k.filled, t: a.t + k.total }; }, { f: 0, t: 0 });
     const p = tot.t ? Math.round(tot.f / tot.t * 100) : 0;
     const seen = pool.filter(c => _bstCarnetPct(c).filled > 0).length;
     counterBar = `<div class="bst-prep">
-      <button class="on" style="--pc:var(--text-soft)"><b>${pool.length}</b> créatures</button>
-      <button style="--pc:${_bstCarnetColor(p)}"><i></i><b>${seen}</b> rencontrées</button>
-      <button style="--pc:${_bstCarnetColor(p)}"><b>${p}%</b> de carnet</button>
+      <button type="button" class="on" style="--pc:var(--text-soft)"><b>${pool.length}</b> créatures</button>
+      <button type="button" style="--pc:${_bstCarnetColor(p)}"><i></i><b>${seen}</b> rencontrées</button>
+      <button type="button" style="--pc:${_bstCarnetColor(p)}"><b>${p}%</b> de carnet</button>
     </div>`;
   }
 
@@ -2228,7 +2229,7 @@ function _render() {
       </div>
     </div>
     <div class="bst-wrap">
-      ${_isViewingPlayer() ? `<div class="bst-view-banner"><span>Vue joueur</span><b>${_esc(STORE.playersList.find(p => p.uid === STORE.viewAsUid)?.pseudo || 'joueur')}</b><button data-bst-action="viewAs" data-uid="">Revenir à mon carnet</button></div>` : ''}
+      ${_isViewingPlayer() ? `<div class="bst-view-banner"><span>Vue joueur</span><b>${_esc(STORE.playersList.find(p => p.uid === STORE.viewAsUid)?.pseudo || 'joueur')}</b><button type="button" data-bst-action="viewAs" data-uid="">Revenir à mon carnet</button></div>` : ''}
       ${_bstBulkBarHtml(filtered)}
       <div class="bst-gridnote">${_bstGridnoteHtml(admin, canReorder, hasFilters)}</div>
       <div class="bst-main ${STORE.activeId ? '' : 'solo'}" id="bst-main">
@@ -2261,11 +2262,11 @@ function _render() {
 // Morceaux de la barre de filtres / grille, partagés par _render et par la mise
 // à jour ciblée de la recherche (_bstRefreshResults).
 function _bstSearchAffordanceHtml() {
-  return STORE.searchVal ? `<button class="clr" data-bst-action="clearSearch" title="Effacer">×</button>` : `<kbd>/</kbd>`;
+  return STORE.searchVal ? `<button type="button" class="clr" data-bst-action="clearSearch" title="Effacer">×</button>` : `<kbd>/</kbd>`;
 }
 function _bstFilterCountHtml(count, hasFilters) {
   return `<span class="bst-fcnt"><b>${count}</b> affichée${count > 1 ? 's' : ''}</span>
-          ${hasFilters ? `<button class="bst-freset" data-bst-action="resetFilters">Tout réinitialiser</button>` : ''}`;
+          ${hasFilters ? `<button type="button" class="bst-freset" data-bst-action="resetFilters">Tout réinitialiser</button>` : ''}`;
 }
 function _bstGridnoteHtml(admin, canReorder, hasFilters) {
   const reorderHint = canReorder
@@ -2364,14 +2365,14 @@ function _bstPanelShell(c, rs, SEC, bodyHtml, isMJ) {
     <div class="bst-pn-hero">
       ${c.imageUrl ? `<img src="${_esc(c.imageUrl)}" alt="Portrait de ${_esc(c.nom || 'la créature')}" decoding="async">` : `<span class="bst-pn-e">${_esc(c.emoji || '❓')}</span>`}
       ${isMJ ? `<span class="bst-pn-badge">MJ</span>` : ''}
-      <button class="bst-pn-x" data-bst-action="close" title="Fermer">×</button>
+      <button type="button" class="bst-pn-x" data-bst-action="close" title="Fermer">×</button>
       <div class="bst-pn-id">
         <span class="bst-pn-rk"><i></i>${_esc(rs.label)}${c.hidden && isMJ ? ' · cachée' : ''}</span>
         <span class="bst-pn-nm">${_esc(c.nom || '?')}</span>
         <span class="bst-pn-mt">${_esc([c.type, c.environnement].filter(Boolean).join(' · ') || 'Sans classification')}${c.niveau ? ` · niveau ${_esc(c.niveau)}` : ''}</span>
       </div>
     </div>
-    <nav class="bst-pnav">${SEC.map(([id, lbl]) => `<button data-bst-sec="${id}">${_esc(lbl)}</button>`).join('')}</nav>
+    <nav class="bst-pnav">${SEC.map(([id, lbl]) => `<button type="button" data-bst-sec="${id}">${_esc(lbl)}</button>`).join('')}</nav>
     <div class="bst-pn-b">${bodyHtml}</div>
   </div>`;
 }
@@ -2528,8 +2529,8 @@ function _renderPanelAdmin(c, rs) {
         ? `<img src="${_esc(c.imageUrl)}" alt="Agrandir l’image" role="button" style="cursor:pointer" data-bst-action="openImage" data-id="${c.id}">`
         : `<input class="bst-pn-e bst-pn-e-in" value="${_esc(c.emoji || '')}" maxlength="4" placeholder="❓" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="emoji" title="Emoji — ou ▣ Illustration pour une image" aria-label="Emoji">`}
       <span class="bst-pn-badge">MJ</span>
-      <button class="bst-pn-imgedit" data-bst-action="openImage" data-id="${c.id}" title="Changer l'illustration">▣ Illustration</button>
-      <button class="bst-pn-x" data-bst-action="close" title="Fermer">×</button>
+      <button type="button" class="bst-pn-imgedit" data-bst-action="openImage" data-id="${c.id}" title="Changer l'illustration">▣ Illustration</button>
+      <button type="button" class="bst-pn-x" data-bst-action="close" title="Fermer">×</button>
       <div class="bst-pn-id">
         <div class="bst-pn-rangrow">
           ${BESTIARY_RANKS.map(rst => { const active = (c.rang || _defaultRankId()) === rst.id;
@@ -2568,11 +2569,11 @@ function _renderPanelAdmin(c, rs) {
       <div class="bst-zh bst-zh-atk"><b>⚔ Ce qu'elle fait</b><span>Ses attaques et capacités : ses jets à elle.</span></div>
       <div class="bst-sc-h"><b>Attaques naturelles</b><em>${armes.length}</em>
         <span class="bst-tgt" title="Cible de référence des probabilités">cible type · CA <input type="number" class="bst-arme-n" data-bst-action="tgtSet" data-bst-on="change" data-k="ca" value="${_bstTgt().ca}"> JS <input type="number" class="bst-arme-n" data-bst-action="tgtSet" data-bst-on="change" data-k="js" value="${_bstTgt().js}"></span>
-        <button class="add" data-bst-action="addArme" data-id="${c.id}">+ Ajouter</button></div>
+        <button type="button" class="add" data-bst-action="addArme" data-id="${c.id}">+ Ajouter</button></div>
       <div class="bst-def-profils bst-arme-gabarits"><span>Gabarits</span>${ARMES_TPL.map((t, i) =>
         `<button type="button" class="bst-def-prof" data-bst-action="tplArme" data-i="${i}" data-id="${c.id}" title="Créer « ${_esc(t.a.nom)} » (${_esc(t.a.degats)}) en un clic">${_esc(t.lbl)}</button>`).join('')}</div>
       <div class="bst-elns">${armes.map(a => _bstArmeLineRow(c, a)).join('') || `<div class="bst-blind">Aucune attaque — un gabarit ci-dessus la rend jouable au VTT en un clic.</div>`}</div>
-      <div class="bst-sc-h" style="margin-top:13px"><b>Actions</b><em data-bst-count="${c.id}-actions">${acts.length}</em><button class="add" data-bst-action="addAction">+ Ajouter</button></div>
+      <div class="bst-sc-h" style="margin-top:13px"><b>Actions</b><em data-bst-count="${c.id}-actions">${acts.length}</em><button type="button" class="add" data-bst-action="addAction">+ Ajouter</button></div>
       <div id="bst-p-actions-${c.id}" class="bst-p-rows bst-actions-host">${_bstRenderActionsList()}</div>
     </section>`;
 
@@ -2580,7 +2581,7 @@ function _renderPanelAdmin(c, rs) {
   const _liveTr = traits.filter(t => (t.fx || []).length).length;
   const _trMenu = _bstTraitMenuCid === c.id;
   const traitsSec = `
-    <section class="bst-sc bst-sc-atk" id="s-traits"><div class="bst-sc-h"><b>Capacités &amp; traits</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button class="add${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${c.id}">${_trMenu ? 'Fermer' : '+ Ajouter'}</button></div>
+    <section class="bst-sc bst-sc-atk" id="s-traits"><div class="bst-sc-h"><b>Capacités &amp; traits</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button type="button" class="add${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${c.id}">${_trMenu ? 'Fermer' : '+ Ajouter'}</button></div>
       ${_trMenu ? _bstTraitMenuHtml(c, _T) : ''}
       <div class="bst-elns">${traits.map((t, i) => _bstTraitLineRow(c, t, i)).join('') || `<div class="bst-blind">Aucune. « + Ajouter » propose des règles prêtes à l’emploi.</div>`}</div>
     </section>`;
@@ -2591,7 +2592,7 @@ function _renderPanelAdmin(c, rs) {
   const lootSec = `
     <section class="bst-sc" id="s-loot"><div class="bst-sc-h"><b>Butin</b>
         <em>${_lootN} ligne${_lootN > 1 ? 's' : ''}${_sure ? ` · ${_sure} garantie${_sure > 1 ? 's' : ''}` : ''}</em>
-        <button class="add" data-bst-action="pickerOpen" data-id="${c.id}">+ Objet</button></div>
+        <button type="button" class="add" data-bst-action="pickerOpen" data-id="${c.id}">+ Objet</button></div>
       <div class="bst-e6jeton"><span>Jeton (cases)</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenW">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenW || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>×</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenH">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenH || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
       <div class="bst-lhead"><span>Objet</span><span>Qté</span><span>Chance</span></div>
       <div class="bst-loot">
@@ -2599,17 +2600,17 @@ function _renderPanelAdmin(c, rs) {
         <div id="bst-p-butins-${c.id}" class="bst-p-rows bst-loot-items">${butins.map((b, i) => _bstLootRow(b, c.id, i)).join('')}</div>
       </div>
       ${butins.length ? '' : `<div class="bst-blind" style="margin-top:6px">Aucun objet — « + Objet » pour en ajouter depuis la boutique.</div>`}
-      <div class="bst-drawbar"><button class="bst-draw" data-bst-action="drawLoot" data-id="${c.id}">⚄ Tirer le butin</button>${_bstDrawResult && _bstDrawResult.id === c.id ? `<span class="bst-drawr">${_esc(_bstDrawResult.txt)}</span>` : `<span class="bst-dmg-note" style="margin:0">vérifie ce qui tombe vraiment</span>`}</div>
-      <div class="bst-pn-foot"><button class="bst-btn-delete" style="width:100%" data-bst-action="deleteBeast" data-id="${c.id}">Supprimer cette créature</button></div>
+      <div class="bst-drawbar"><button type="button" class="bst-draw" data-bst-action="drawLoot" data-id="${c.id}">⚄ Tirer le butin</button>${_bstDrawResult && _bstDrawResult.id === c.id ? `<span class="bst-drawr">${_esc(_bstDrawResult.txt)}</span>` : `<span class="bst-dmg-note" style="margin:0">vérifie ce qui tombe vraiment</span>`}</div>
+      <div class="bst-pn-foot"><button type="button" class="bst-btn-delete" style="width:100%" data-bst-action="deleteBeast" data-id="${c.id}">Supprimer cette créature</button></div>
     </section>`;
 
   return `<div class="bst-pn" style="--rc:${rs.color}">
     ${heroHtml}
     <nav class="bst-pnav">
-      <button data-bst-sec="s-stats">Fiche</button>
-      <button data-bst-sec="s-atk">Ce qu'elle fait</button>
-      <button data-bst-sec="s-dmg">Quand on l'attaque</button>
-      <button data-bst-sec="s-loot">Butin</button>
+      <button type="button" data-bst-sec="s-stats">Fiche</button>
+      <button type="button" data-bst-sec="s-atk">Ce qu'elle fait</button>
+      <button type="button" data-bst-sec="s-dmg">Quand on l'attaque</button>
+      <button type="button" data-bst-sec="s-loot">Butin</button>
     </nav>
     <div class="bst-pn-b">
       ${statsSec}${atkSec}${traitsSec}${dmgSec}${lootSec}
@@ -2825,7 +2826,7 @@ async function _bstDuplicateBeast(id) {
   const source = STORE.creatures.find(c => c.id === id);
   if (!source) return;
   const col = STORE.currentCol || 'bestiary';
-  const copy = JSON.parse(JSON.stringify(source));
+  const copy = jsonClone(source);
   delete copy.id;
   copy.nom = `${source.nom || 'Creature'} (copie)`;
   copy.hidden = true;
@@ -3033,8 +3034,8 @@ function _bstShowCropModal(dataUrl, id) {
   openModal('🖼 Cadrer l’illustration', `
     ${panZoomCropHTML({ idPrefix: 'bst-crop', viewW: 320, viewH: 240 })}
     <div style="display:flex;gap:.6rem;justify-content:flex-end;width:320px;max-width:100%;margin:.8rem auto 0">
-      <button class="btn btn-outline" id="bst-crop-cancel">Annuler</button>
-      <button class="btn btn-gold" id="bst-crop-save">✅ Enregistrer</button>
+      <button type="button" class="btn btn-outline" id="bst-crop-cancel">Annuler</button>
+      <button type="button" class="btn btn-gold" id="bst-crop-save">✅ Enregistrer</button>
     </div>
   `, { subtitle: 'Zoome et déplace pour cadrer (ratio 4:3)', accent: '#4f8cff' });
   requestAnimationFrame(() => {

@@ -13,7 +13,7 @@ import {
   ledgerSuggestions, parseLedgerDate, validateLedgerDelete, validateLedgerEdit,
 } from '../../shared/ledger-logic.js';
 import { deepClone as clone } from '../../shared/clone.js';
-import { formatGold } from '../../shared/format.js';
+import { formatGold, localDayKey, pad2 } from '../../shared/format.js';
 
 const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', send: '<path d="M7 17 17 7M8 7h9v9"/>',
@@ -54,10 +54,9 @@ const COMPOSER = {
 const roundGold = value => Math.round((Number(value) || 0) * 100) / 100;
 const parseAmount = value => { const parsed = Number.parseFloat(String(value ?? '').replace(/[\s\u202f\u00a0]/g, '').replace(',', '.')); return Number.isFinite(parsed) ? roundGold(Math.abs(parsed)) : 0; };
 const cleanAmount = value => String(value || '').replace(/[^\d.,]/g, '').replace(/[.,](?=.*[.,])/g, '');
-const two = value => String(value).padStart(2, '0');
-const todayIso = () => { const date = new Date(); return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`; };
+const todayIso = () => localDayKey();
 const dateFromKey = key => new Date(Math.floor(key / 10000), Math.floor(key / 100) % 100 - 1, key % 100);
-const dateToIso = value => { const p = parseLedgerDate(value); return p ? `${p.y}-${two(p.mo)}-${two(p.d)}` : ''; };
+const dateToIso = value => { const p = parseLedgerDate(value); return p ? `${p.y}-${pad2(p.mo)}-${pad2(p.d)}` : ''; };
 const blankDraft = date => ({ amount: '', reason: '', date: date || todayIso(), dateOpen: false, recipient: '' });
 
 let ui = { charId: '', mode: '', draft: blankDraft(), filter: { kind: 'all', src: 'all', q: '', limit: 25 }, open: '', edit: null, targets: [], targetsLoaded: false, loadingTargets: false, flash: '' };

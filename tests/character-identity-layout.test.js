@@ -213,7 +213,7 @@ test('les builds se créent, changent et se suppriment depuis la fiche sans moda
 
 test('les modes lecture et mobile restent sûrs', () => {
   assert.match(sidebar, /\$\{canEdit \? `<div class="ids-tools"/);
-  assert.match(sidebar, /\$\{STATE\.isAdmin \? `<button class="ids-owner"/);
+  assert.match(sidebar, /\$\{STATE\.isAdmin \? `<button type="button" class="ids-owner"/);
   assert.match(css, /@media \(max-width: 1080px\)[\s\S]*?\.cs-v3 \.id-side\.ids \{[^}]*position: relative !important;[^}]*top: auto !important;[^}]*max-height: none;[^}]*overflow: visible;[^}]*\}/);
   assert.doesNotMatch(sidebar, /class="xp-block"/);
   assert.doesNotMatch(sidebar, /class="or-card"/);

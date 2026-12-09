@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { foldText, slugify, _norm } from '../assets/js/shared/html.js';
+import { foldText, slugify, _norm, plural, utf8Length } from '../assets/js/shared/html.js';
 
 test('foldText : minuscules sans accents, espaces et ponctuation intacts', () => {
   assert.equal(foldText('Épée Longue'), 'epee longue');
@@ -21,4 +21,18 @@ test('slugify : identifiant ASCII, séparateur au choix, vide si rien d’utilis
 test('_norm : recherche, ligatures dépliées et bords rognés', () => {
   assert.equal(_norm('  Œuvre Ægis '), 'oeuvre aegis');
   assert.equal(_norm('Mystères'), 'mysteres');
+});
+
+test('plural : règle française (0 et 1 au singulier), pluriel irrégulier possible', () => {
+  assert.equal(plural(0, 'sort'), '0 sort');
+  assert.equal(plural(1, 'sort'), '1 sort');
+  assert.equal(plural(3, 'sort'), '3 sorts');
+  assert.equal(plural(2, 'émote ajoutée', 'émotes ajoutées'), '2 émotes ajoutées');
+});
+
+test('utf8Length : octets UTF-8 (ce que compte Firestore), pas la longueur JS', () => {
+  assert.equal(utf8Length('abc'), 3);
+  assert.equal(utf8Length('é'), 2);
+  assert.equal(utf8Length('🐉'), 4);
+  assert.equal(utf8Length(null), 0);
 });

@@ -21,7 +21,7 @@
  */
 export function emptyStateHtml(icon = '', message = '', action = null) {
   const btn = action?.label
-    ? `<button class="btn btn-gold btn-sm" style="margin-top:.85rem" ${action.attrs || ''}>${action.label}</button>`
+    ? `<button type="button" class="btn btn-gold btn-sm" style="margin-top:.85rem" ${action.attrs || ''}>${action.label}</button>`
     : '';
   return `<div class="empty-state"><div class="icon">${icon}</div><p>${message}</p>${btn}</div>`;
 }

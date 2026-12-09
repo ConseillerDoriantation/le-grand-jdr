@@ -4,6 +4,7 @@
 import { confirmModal } from './modal.js';
 import { updateInCol, addToCol, deleteFromCol, saveDoc } from '../data/firestore.js';
 import { notifySaveError, showNotif } from './notifications.js';
+import { jsonClone } from './clone.js';
 
 /**
  * Affiche une confirmation puis supprime le document si confirmé.
@@ -20,7 +21,7 @@ export async function confirmDelete(col, id, message, opts = {}) {
     if (snapshot) {
       const restoreData = typeof structuredClone === 'function'
         ? structuredClone(snapshot)
-        : JSON.parse(JSON.stringify(snapshot));
+        : jsonClone(snapshot);
       delete restoreData.id;
       showNotif(successMessage, 'success', {
         duration: 7000,

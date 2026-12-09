@@ -143,6 +143,7 @@ import { resolveWeaponDamageContext } from '../shared/weapon-damage-context.js';
 import { combatStyleRuleLabels } from '../shared/combat-styles.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
+import { jsonClone } from '../shared/clone.js';
 
 // Onglet Sorts : spells.js et ses dépendances absentes du reste de la fiche
 // (7 fichiers, ≈ 390 Ko bruts) chargés à sa première
@@ -515,9 +516,9 @@ function toggleCharDerivative(btn) {
     <div class="ids-vital-total"><span>Total</span><b>${_esc(String(d.result))}</b></div>
     ${key === 'or' ? `<div class="ids-brk-a">
       ${canControlCharacter(getCharacterById(btn.dataset.id) || charSession.getCurrentChar())
-        ? `<button class="ids-btn gold" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="add">＋ Ajouter</button>
-          <button class="ids-btn" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="sub">− Retirer</button>
-          <button class="ids-btn" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="send">↗ Envoyer</button>`
+        ? `<button type="button" class="ids-btn gold" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="add">＋ Ajouter</button>
+          <button type="button" class="ids-btn" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="sub">− Retirer</button>
+          <button type="button" class="ids-btn" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="send">↗ Envoyer</button>`
         : ''}
     </div>` : ''}`;
   panel.classList.add('on');
@@ -891,7 +892,7 @@ function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
     const full      = _esc(STAT_FULL[st.key] || st.key);
 
     const baseDetail = (canEdit && isAdmin)
-      ? `<button class="stat-detail-edit" data-action="inlineEditStat" data-id="${c.id}" data-key="${st.key}" title="MJ — modifier la base">base <b class="js-stat-base">${pureBase}</b> ✎</button>`
+      ? `<button type="button" class="stat-detail-edit" data-action="inlineEditStat" data-id="${c.id}" data-key="${st.key}" title="MJ — modifier la base">base <b class="js-stat-base">${pureBase}</b> ✎</button>`
       : `<span>base <b class="js-stat-base">${pureBase}</b></span>`;
     // Niveau : afficher +N pour les non-éditeurs ; les éditeurs ont le stepper.
     const nivInline = (!canEdit && lvlUp > 0) ? `<span>niv <b>+${lvlUp}</b></span>` : '';
@@ -899,9 +900,9 @@ function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
     // aux bornes). Remplace l'ancien « clic sur la tuile » peu découvrable.
     const nivStepper = canEdit
       ? `<div class="stat-lvl-ctrls" role="group" aria-label="Points de niveau — ${full}">
-          <button class="stat-lvl-btn minus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="-1"${canMinus ? '' : ' disabled'} title="Retirer 1 point de niveau" aria-label="Retirer 1 point de niveau sur ${full}">−</button>
+          <button type="button" class="stat-lvl-btn minus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="-1"${canMinus ? '' : ' disabled'} title="Retirer 1 point de niveau" aria-label="Retirer 1 point de niveau sur ${full}">−</button>
           <span class="stat-lvl-val" title="Points de niveau alloués"><small>niv</small> <b>${lvlUp > 0 ? '+' : ''}${lvlUp}</b></span>
-          <button class="stat-lvl-btn plus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="1"${canPlus ? '' : ' disabled'} title="Dépenser 1 point de niveau" aria-label="Ajouter 1 point de niveau sur ${full}">+</button>
+          <button type="button" class="stat-lvl-btn plus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="1"${canPlus ? '' : ' disabled'} title="Dépenser 1 point de niveau" aria-label="Ajouter 1 point de niveau sur ${full}">+</button>
         </div>`
       : '';
 
@@ -930,7 +931,7 @@ function _buildTabsHtml(c, v3Tab) {
     { k: 'compte',  ico: 'coin',        lbl: 'Bourse' },
     { k: 'journal', ico: 'book',        lbl: 'Journal' },
     { k: 'profil',  ico: 'user-circle', lbl: 'Profil' },
-  ].map(t => `<button class="tab-v3 ${t.k===v3Tab?'active':''}" id="cs-tab-${t.k}"
+  ].map(t => `<button type="button" class="tab-v3 ${t.k===v3Tab?'active':''}" id="cs-tab-${t.k}"
     role="tab" aria-selected="${t.k===v3Tab?'true':'false'}" aria-controls="char-tab-content"
     tabindex="${t.k===v3Tab?'0':'-1'}"
     data-tab-v3="${t.k}" data-action="showCharTab" data-tab="${t.k}"
@@ -971,29 +972,29 @@ function _identityPopoverHtml(c, canEdit, { xpCur, xpPalier, xpPct }) {
       <span class="ids-pop-kicker">Aura</span>
       <p class="ids-aura-help">Couleur de l'anneau d'expérience autour du portrait.</p>
       <div class="ids-aura">
-        ${Object.entries(AURA_PALETTE).map(([key, color]) => `<button class="ids-dot${!isCustom && (c.aura || 'blue') === key ? ' active' : ''}"
+        ${Object.entries(AURA_PALETTE).map(([key, color]) => `<button type="button" class="ids-dot${!isCustom && (c.aura || 'blue') === key ? ' active' : ''}"
           style="--dot-c:${color}" data-aura-key="${key}" data-action="setCharAura" data-id="${c.id}" title="${key}"></button>`).join('')}
         <label class="ids-dot custom${isCustom ? ' active' : ''}" style="--dot-c:${_auraHex(c)}" title="Couleur personnalisée">
           <input type="color" value="${_auraHex(c)}" data-change="setCharAuraColor" data-id="${c.id}">
         </label>
       </div>
-      ${c.photo ? `<div class="ids-pop-divider"></div><button class="ids-photo-remove" data-action="delete-character-photo" data-charid="${c.id}">Retirer la photo</button>` : ''}
+      ${c.photo ? `<div class="ids-pop-divider"></div><button type="button" class="ids-photo-remove" data-action="delete-character-photo" data-charid="${c.id}">Retirer la photo</button>` : ''}
     </section>`;
   }
   const ready = xpPalier > 0 && xpCur >= xpPalier;
   return `<section class="ids-pop ids-pop-xp" role="dialog" aria-label="Progression du personnage">
-    <header><b>Progression</b><button data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
+    <header><b>Progression</b><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
     <div class="ids-xp-pop-head"><span>Niveau ${c.niveau || 1}</span><b>${xpPct}%</b></div>
     <div class="ids-xp-track"><i style="width:${xpPct}%"></i></div>
     <p class="ids-xp-current-line">${canEdit
-      ? `<button class="ids-xp-current" data-action="inlineEditNum" data-id="${c.id}" data-field="exp" data-min="0" data-max="999999" title="Modifier l’XP actuel">${_identityNumber(xpCur)}</button>`
+      ? `<button type="button" class="ids-xp-current" data-action="inlineEditNum" data-id="${c.id}" data-field="exp" data-min="0" data-max="999999" title="Modifier l’XP actuel">${_identityNumber(xpCur)}</button>`
       : `<b>${_identityNumber(xpCur)}</b>`}<span>/ ${_identityNumber(xpPalier)} XP</span></p>
-    ${canEdit ? `<div class="ids-xp-add"><input type="number" id="xp-add-input-${c.id}" placeholder="Gain d'XP" data-char-id="${c.id}" data-xp-input data-enter-click="#xp-add-button-${c.id}" aria-label="Ajouter de l'expérience"><button id="xp-add-button-${c.id}" data-action="addXpDelta" data-id="${c.id}">Ajouter</button></div>
-    ${ready ? `<button class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}">Niveau ${(c.niveau || 1) + 1}<small>Garde ${xpCur - xpPalier} XP</small></button>` : ''}` : ''}
+    ${canEdit ? `<div class="ids-xp-add"><input type="number" id="xp-add-input-${c.id}" placeholder="Gain d'XP" data-char-id="${c.id}" data-xp-input data-enter-click="#xp-add-button-${c.id}" aria-label="Ajouter de l'expérience"><button type="button" id="xp-add-button-${c.id}" data-action="addXpDelta" data-id="${c.id}">Ajouter</button></div>
+    ${ready ? `<button type="button" class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}">Niveau ${(c.niveau || 1) + 1}<small>Garde ${xpCur - xpPalier} XP</small></button>` : ''}` : ''}
     ${STATE.isAdmin ? `<div class="ids-manual-level"><span>Niveau manuel</span><div>
-      <button data-action="adjustIdentityLevel" data-id="${c.id}" data-delta="-1" aria-label="Baisser le niveau">−</button>
-      <button class="ids-level-value" data-action="inlineEditNum" data-id="${c.id}" data-field="niveau" data-min="1" data-max="20" title="Saisir le niveau">${c.niveau || 1}</button>
-      <button data-action="adjustIdentityLevel" data-id="${c.id}" data-delta="1" aria-label="Monter le niveau">+</button>
+      <button type="button" data-action="adjustIdentityLevel" data-id="${c.id}" data-delta="-1" aria-label="Baisser le niveau">−</button>
+      <button type="button" class="ids-level-value" data-action="inlineEditNum" data-id="${c.id}" data-field="niveau" data-min="1" data-max="20" title="Saisir le niveau">${c.niveau || 1}</button>
+      <button type="button" data-action="adjustIdentityLevel" data-id="${c.id}" data-delta="1" aria-label="Monter le niveau">+</button>
     </div></div>` : ''}
   </section>`;
 }
@@ -1007,9 +1008,9 @@ function _identityVitalBreakdownHtml(c, canEdit) {
   return `<div class="ids-vital-detail" data-vital-detail="${key}">
     <div class="ids-vital-detail-head"><b>${shortLabel}<br>maximum</b><span>${_esc(d.identityFormula)}</span></div>
     <div class="ids-base-row"><span>${shortLabel} de base</span>${canEdit ? `<div>
-      <button aria-label="Diminuer" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="-1">−</button>
-      <button class="ids-base-value" data-action="inlineEditNum" data-id="${c.id}" data-field="${d.baseField}" data-min="1" data-max="999">${d.baseValue}</button>
-      <button aria-label="Augmenter" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="1">+</button>
+      <button type="button" aria-label="Diminuer" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="-1">−</button>
+      <button type="button" class="ids-base-value" data-action="inlineEditNum" data-id="${c.id}" data-field="${d.baseField}" data-min="1" data-max="999">${d.baseValue}</button>
+      <button type="button" aria-label="Augmenter" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="1">+</button>
     </div>` : `<b>${d.baseValue}</b>`}</div>
     ${(d.identityItems || []).map(item => `<div class="ids-calc-row"><span>${_esc(item.label)}</span><b>${_esc(item.value)}</b></div>`).join('')}
     <div class="ids-vital-total"><span>Total</span><b>${_esc(String(d.result))}</b></div>
@@ -1024,15 +1025,15 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
   const ready = xpPalier > 0 && xpCur >= xpPalier;
   const classRace = [c.classe, c.race].filter(Boolean).map(_esc).join(' · ') || 'Identité à compléter';
   const vital = (key, label, current, max, percent, barClass) => `<div class="ids-vital ${key}${percent < 25 ? ' danger' : ''}"${key === 'pv' ? ' id="vital-hp"' : ''}>
-    <div class="ids-vital-head"><div class="ids-vital-value"><span>${label}</span>${canEdit ? `<button id="${key}-val" data-action="editVital" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-id="${c.id}" title="Saisir la valeur exacte">${current}</button>` : `<b id="${key}-val">${current}</b>`}<em>/ ${max}</em>${key === 'pv' && percent < 25 ? '<mark>Critique</mark>' : ''}</div>${canEdit ? `<div class="ids-step"><button data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="-1" data-id="${c.id}" aria-label="Retirer 1 ${label}">−</button><button data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="1" data-id="${c.id}" aria-label="Ajouter 1 ${label}">＋</button></div>` : ''}</div>
+    <div class="ids-vital-head"><div class="ids-vital-value"><span>${label}</span>${canEdit ? `<button type="button" id="${key}-val" data-action="editVital" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-id="${c.id}" title="Saisir la valeur exacte">${current}</button>` : `<b id="${key}-val">${current}</b>`}<em>/ ${max}</em>${key === 'pv' && percent < 25 ? '<mark>Critique</mark>' : ''}</div>${canEdit ? `<div class="ids-step"><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="-1" data-id="${c.id}" aria-label="Retirer 1 ${label}">−</button><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="1" data-id="${c.id}" aria-label="Ajouter 1 ${label}">＋</button></div>` : ''}</div>
     <div class="vital-bar ids-vital-bar"><div class="${barClass}" id="${key}-bar" style="width:${percent}%"></div></div>
-    <div class="ids-vital-foot"><button data-action="toggleIdentityVitalBreakdown" data-calc="${key}" data-id="${c.id}">Base <b>${key === 'pv' ? (c.pvBase || 10) : (c.pmBase || 10)}</b> · calcul du max</button></div>
+    <div class="ids-vital-foot"><button type="button" data-action="toggleIdentityVitalBreakdown" data-calc="${key}" data-id="${c.id}">Base <b>${key === 'pv' ? (c.pvBase || 10) : (c.pmBase || 10)}</b> · calcul du max</button></div>
   </div>`;
 
   return `<aside class="id-side ids" id="cs-sidebar" data-aura="${c.auraColor ? 'custom' : (c.aura || 'blue')}">
     <div class="ids-top">
-      ${STATE.isAdmin ? `<button class="ids-owner" data-action="reassignCharOwner" data-id="${c.id}" title="Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>` : `<span class="ids-owner readonly" title="Propriétaire : ${_esc(owner.label)}"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></span>`}
-      ${canEdit ? `<div class="ids-tools"><button class="${c.isDefault ? 'on' : ''}" data-action="_setDefaultCharacter" data-id="${c.id}" title="Personnage favori">${c.isDefault ? '★' : '☆'}</button><button data-action="openCharExportMenu" data-id="${c.id}" title="Exporter">⇩</button><button class="danger" data-action="deleteChar" data-id="${c.id}" title="Supprimer">⌫</button></div>` : ''}
+      ${STATE.isAdmin ? `<button type="button" class="ids-owner" data-action="reassignCharOwner" data-id="${c.id}" title="Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>` : `<span class="ids-owner readonly" title="Propriétaire : ${_esc(owner.label)}"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></span>`}
+      ${canEdit ? `<div class="ids-tools"><button type="button" class="${c.isDefault ? 'on' : ''}" data-action="_setDefaultCharacter" data-id="${c.id}" title="Personnage favori">${c.isDefault ? '★' : '☆'}</button><button type="button" data-action="openCharExportMenu" data-id="${c.id}" title="Exporter">⇩</button><button type="button" class="danger" data-action="deleteChar" data-id="${c.id}" title="Supprimer">⌫</button></div>` : ''}
     </div>
 
     <div class="ids-hero">
@@ -1041,9 +1042,9 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
         ${canEdit
           ? `<button type="button" class="ids-portrait-in is-clickable" data-action="toggleIdentityPopover" data-popover="portraits" data-id="${c.id}" data-character-photo-drop="${c.id}" title="Galerie de portraits — cliquer ou déposer une image" aria-label="Galerie de portraits de ${_esc(c.nom || 'ce personnage')}">${characterPortraitContent(c, { fallbackTag: 'span' })}<span class="ids-portrait-hover">${c.photo ? '🖼️ Portraits' : '＋ Ajouter'}</span></button>`
           : `<div class="ids-portrait-in">${characterPortraitContent(c, { fallbackTag: 'span' })}</div>`}
-        ${canEdit ? `<button class="ids-portrait-edit ids-aura-button" style="--dot-c:${_auraHex(c)}" data-action="toggleIdentityPopover" data-popover="aura" data-id="${c.id}" title="Aura du personnage" aria-label="Modifier l'aura"></button>` : ''}
+        ${canEdit ? `<button type="button" class="ids-portrait-edit ids-aura-button" style="--dot-c:${_auraHex(c)}" data-action="toggleIdentityPopover" data-popover="aura" data-id="${c.id}" title="Aura du personnage" aria-label="Modifier l'aura"></button>` : ''}
       </div>
-      <button class="ids-level${ready ? ' is-ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}" title="Expérience et niveau"><small>NIV.</small><b>${c.niveau || 1}</b></button>
+      <button type="button" class="ids-level${ready ? ' is-ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}" title="Expérience et niveau"><small>NIV.</small><b>${c.niveau || 1}</b></button>
       <div class="ids-copy">
         ${canEdit
           ? `<input class="ids-inline ids-name" data-change="identityInlineCommit" data-id="${c.id}" data-field="nom" data-original="${_esc(c.nom || '')}" value="${_esc(c.nom || '')}" maxlength="80" placeholder="Nom du personnage" aria-label="Nom du personnage" autocomplete="off">
@@ -1055,7 +1056,7 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>` : `<span class="ids-life is-${lifeStatus}" title="État du personnage"><i aria-hidden="true"></i><span>${lifeStatusLabel}</span></span>`}
         ${_characterTitlesHtml(c, canEdit)}
-        <button class="ids-xp-line${ready ? ' ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}">${ready ? `<b>Niveau ${(c.niveau || 1) + 1} prêt</b><span>· gérer</span>` : `<b>${_identityNumber(xpCur)}</b><span>/ ${_identityNumber(xpPalier)} XP · encore ${_identityNumber(Math.max(0, xpPalier - xpCur))}</span>`}</button>
+        <button type="button" class="ids-xp-line${ready ? ' ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}">${ready ? `<b>Niveau ${(c.niveau || 1) + 1} prêt</b><span>· gérer</span>` : `<b>${_identityNumber(xpCur)}</b><span>/ ${_identityNumber(xpPalier)} XP · encore ${_identityNumber(Math.max(0, xpPalier - xpCur))}</span>`}</button>
       </div>
     </div>
 
@@ -1069,10 +1070,10 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
 
     <section class="ids-section">
       <div class="ids-facts">
-        <button data-action="toggleCharDerivative" data-calc="ca" data-id="${c.id}"><b>${calcCA(c)}</b><span>CA</span></button>
-        <button data-action="toggleCharDerivative" data-calc="speed" data-id="${c.id}"><b>${calcVitesse(c)}<small>m</small></b><span>Vitesse</span></button>
-        <button data-action="toggleCharDerivative" data-calc="deck" data-id="${c.id}" title="${deckFree ? `${deckFree} sort${deckFree > 1 ? 's' : ''} toujours prêt${deckFree > 1 ? 's' : ''}` : ''}"><b>${deckActifs}<small>/${deckMax}</small></b><span>Deck</span></button>
-        <button data-action="toggleCharDerivative" data-calc="or" data-id="${c.id}"><b class="or-card-amount">${calcOr(c)}</b><span>Or</span></button>
+        <button type="button" data-action="toggleCharDerivative" data-calc="ca" data-id="${c.id}"><b>${calcCA(c)}</b><span>CA</span></button>
+        <button type="button" data-action="toggleCharDerivative" data-calc="speed" data-id="${c.id}"><b>${calcVitesse(c)}<small>m</small></b><span>Vitesse</span></button>
+        <button type="button" data-action="toggleCharDerivative" data-calc="deck" data-id="${c.id}" title="${deckFree ? `${deckFree} sort${deckFree > 1 ? 's' : ''} toujours prêt${deckFree > 1 ? 's' : ''}` : ''}"><b>${deckActifs}<small>/${deckMax}</small></b><span>Deck</span></button>
+        <button type="button" data-action="toggleCharDerivative" data-calc="or" data-id="${c.id}"><b class="or-card-amount">${calcOr(c)}</b><span>Or</span></button>
       </div>
       <div class="brk cs-brk ids-breakdown" id="cs-brk-panel"></div>
     </section>
@@ -1097,21 +1098,21 @@ function _buildBuildSwitcherHtml(c, canEdit) {
 function _buildBuildManagerHtml(c) {
   const { builds, activeBuildId } = normalizeCharacterBuilds(c);
   return `<section class="ids-pop ids-pop-builds" role="dialog" aria-label="Gestion des builds">
-    <header><div><b>Builds</b><small>${builds.length} configuration${builds.length > 1 ? 's' : ''}</small></div><button data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
+    <header><div><b>Builds</b><small>${builds.length} configuration${builds.length > 1 ? 's' : ''}</small></div><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
     <p>Le build actif définit le portrait, l’équipement et les statistiques de base.</p>
     <div class="ids-build-options">
       ${builds.map((build, index) => {
         const isActive = build.id === activeBuildId;
         const name = build.name || `Build ${index + 1}`;
         return `<div class="ids-build-option${isActive ? ' is-active' : ''}">
-          <button class="ids-build-activate" data-action="switchCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" ${isActive ? 'disabled' : ''} title="${isActive ? 'Build actif' : 'Activer ce build'}" aria-label="${isActive ? 'Build actif' : `Activer ${_esc(name)}`}">${isActive ? '✓' : ''}</button>
+          <button type="button" class="ids-build-activate" data-action="switchCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" ${isActive ? 'disabled' : ''} title="${isActive ? 'Build actif' : 'Activer ce build'}" aria-label="${isActive ? 'Build actif' : `Activer ${_esc(name)}`}">${isActive ? '✓' : ''}</button>
           <label><input value="${_esc(name)}" data-build-name="${_esc(build.id)}" maxlength="32" aria-label="Nom du build">${isActive ? '<small>Actif</small>' : ''}</label>
-          <button class="ids-build-save" data-action="renameCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" title="Enregistrer le nom" aria-label="Enregistrer le nom">✓</button>
-          <button class="ids-build-delete" data-action="deleteCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" ${builds.length <= 1 ? 'disabled' : ''} title="${builds.length <= 1 ? 'Le dernier build ne peut pas être supprimé' : 'Supprimer ce build'}" aria-label="Supprimer ce build">×</button>
+          <button type="button" class="ids-build-save" data-action="renameCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" title="Enregistrer le nom" aria-label="Enregistrer le nom">✓</button>
+          <button type="button" class="ids-build-delete" data-action="deleteCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" ${builds.length <= 1 ? 'disabled' : ''} title="${builds.length <= 1 ? 'Le dernier build ne peut pas être supprimé' : 'Supprimer ce build'}" aria-label="Supprimer ce build">×</button>
         </div>`;
       }).join('')}
     </div>
-    <button class="ids-build-create" data-action="createCharacterBuild" data-id="${c.id}"><b>+</b><span>Nouveau build<small>Copie la configuration actuelle</small></span></button>
+    <button type="button" class="ids-build-create" data-action="createCharacterBuild" data-id="${c.id}"><b>+</b><span>Nouveau build<small>Copie la configuration actuelle</small></span></button>
   </section>`;
 }
 
@@ -1130,15 +1131,15 @@ function _buildPortraitGalleryHtml(c) {
               ${isCur ? '<figcaption>Affiché</figcaption>' : ''}
             </button>
             <span class="ids-gal-handle" title="Glisser pour réordonner" aria-hidden="true">⠿</span>
-            <button class="ids-gal-del" data-action="removeCharacterPortrait" data-id="${c.id}" data-portrait-id="${_esc(p.id)}" title="Retirer ce portrait" aria-label="Retirer ce portrait">×</button>
+            <button type="button" class="ids-gal-del" data-action="removeCharacterPortrait" data-id="${c.id}" data-portrait-id="${_esc(p.id)}" title="Retirer ce portrait" aria-label="Retirer ce portrait">×</button>
           </figure>`;
         }).join('')}</div>`
       : '<p class="ids-gal-empty">Aucun portrait pour l’instant. Ajoute-en un : clique sur une vignette pour l’équiper, et retrouve-les dans les avatars de ton compte.</p>';
   return `<section class="ids-pop ids-pop-portraits" role="dialog" aria-label="Galerie de portraits">
-    <header><div><b>Portraits</b><small>${portraits == null ? '…' : `${portraits.length}/${CHARACTER_PORTRAITS_MAX}`}</small></div><button data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
+    <header><div><b>Portraits</b><small>${portraits == null ? '…' : `${portraits.length}/${CHARACTER_PORTRAITS_MAX}`}</small></div><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
     ${portraits?.length ? '<p class="ids-gal-hint">Clique = portrait affiché · glisse ⠿ = réordonner · aussi dispo dans les avatars du compte.</p>' : ''}
     ${body}
-    <button class="ids-gal-add" data-action="open-character-photo" data-charid="${c.id}"${atMax ? ' disabled title="Galerie pleine : retire un portrait"' : ''}><b>+</b><span>Ajouter un portrait<small>Upload → cadrage</small></span></button>
+    <button type="button" class="ids-gal-add" data-action="open-character-photo" data-charid="${c.id}"${atMax ? ' disabled title="Galerie pleine : retire un portrait"' : ''}><b>+</b><span>Ajouter un portrait<small>Upload → cadrage</small></span></button>
   </section>`;
 }
 
@@ -1188,7 +1189,7 @@ function _characterTitlesHtml(c, canEdit, values = c.titres) {
       ${titres.map((titre, index) => `<div class="ids-title-item">
         <span class="ids-title-handle" title="Glisser pour réordonner" aria-hidden="true">⠿</span>
         <input class="ids-inline" data-change="identityTitleCommit" data-id="${c.id}" data-identity-title data-index="${index}" data-original="${_esc(titre)}" value="${_esc(titre)}" maxlength="80" aria-label="Titre ${index + 1}">
-        <button data-action="identityRemoveTitle" data-id="${c.id}" data-index="${index}" title="Retirer ce titre" aria-label="Retirer ce titre">×</button>
+        <button type="button" data-action="identityRemoveTitle" data-id="${c.id}" data-index="${index}" title="Retirer ce titre" aria-label="Retirer ce titre">×</button>
       </div>`).join('')}
     </div>
     <input class="ids-inline ids-title-new" id="identity-title-new-${_esc(c.id)}" data-change="identityAddTitle" data-id="${c.id}" placeholder="+ titre" maxlength="80" aria-label="Ajouter un titre">
@@ -1501,7 +1502,7 @@ function _syncIdentityXpPopover(c) {
   }
   if (!levelUp) {
     const manual = popover.querySelector('.ids-manual-level');
-    manual?.insertAdjacentHTML('beforebegin', `<button class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}"></button>`);
+    manual?.insertAdjacentHTML('beforebegin', `<button type="button" class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}"></button>`);
     levelUp = popover.querySelector('.ids-levelup');
   }
   if (levelUp) levelUp.innerHTML = `Niveau ${level + 1}<small>Garde ${xpCur - xpPalier} XP</small>`;
@@ -2154,7 +2155,7 @@ async function deleteCharacterBuild(charId, buildId) {
   if (!c) return;
   const cloneState = value => (typeof structuredClone === 'function'
     ? structuredClone(value)
-    : JSON.parse(JSON.stringify(value)));
+    : jsonClone(value));
   const normalized = normalizeCharacterBuilds(c);
   const deleted = normalized.builds.find(build => build.id === buildId);
   const before = cloneState(normalized);

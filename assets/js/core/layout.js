@@ -35,7 +35,7 @@ export function openAdventureSwitcher() {
           ${isCurrent ? '<span style="font-size:.75rem;color:var(--gold)">● Actuelle</span>' : ''}
         </div>`;
       }).join('')}
-      <button class="btn btn-outline btn-sm" style="margin-top:.4rem" data-action="_layoutCloseModal">Fermer</button>
+      <button type="button" class="btn btn-outline btn-sm" style="margin-top:.4rem" data-action="_layoutCloseModal">Fermer</button>
     </div>
   `);
 }
@@ -201,8 +201,8 @@ export function showAdventureLoadError(onRetry) {
         Impossible de charger tes aventures pour le moment.<br>
         Vérifie ta connexion — tes aventures sont sûrement toujours là.
       </p>
-      <button class="btn btn-gold" id="adv-retry-btn">🔄 Réessayer</button>
-      <button class="btn btn-outline btn-sm" data-action="logout" style="margin-top:8px">Se déconnecter</button>
+      <button type="button" class="btn btn-gold" id="adv-retry-btn">🔄 Réessayer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="logout" style="margin-top:8px">Se déconnecter</button>
     </div>`;
   const btn = document.getElementById('adv-retry-btn');
   if (btn && onRetry) {
@@ -331,7 +331,7 @@ function _renderAdventurePicker(adventures, invitations = []) {
     // Aucune aventure : d'abord les invitations à traiter, sinon création (ouverte à tous).
     body.innerHTML = invitesHtml
       ? `${invitesHtml}<div class="adv-picker-footer">
-           <button class="btn btn-outline btn-sm" data-action="openCreateAdventureModal">+ Nouvelle aventure</button>
+           <button type="button" class="btn btn-outline btn-sm" data-action="openCreateAdventureModal">+ Nouvelle aventure</button>
          </div>`
       : _renderWaiting(pseudo);
     return;
@@ -344,7 +344,7 @@ function _renderAdventurePicker(adventures, invitations = []) {
       ${adventures.map(a => _renderAdvCard(a)).join('')}
     </div>
     <div class="adv-picker-footer">
-      <button class="btn btn-outline btn-sm" data-action="openCreateAdventureModal">+ Nouvelle aventure</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="openCreateAdventureModal">+ Nouvelle aventure</button>
     </div>
   `;
 }
@@ -364,8 +364,8 @@ function _renderInvitations(invitations = []) {
               ${inv.description ? `<div class="adv-card-desc">${_esc(inv.description)}</div>` : ''}
             </div>
             <div class="adv-invite-actions">
-              <button class="btn btn-gold btn-sm" data-action="acceptInvitation" data-id="${_esc(inv.id)}">Accepter</button>
-              <button class="btn btn-outline btn-sm" data-action="declineInvitation" data-id="${_esc(inv.id)}">Refuser</button>
+              <button type="button" class="btn btn-gold btn-sm" data-action="acceptInvitation" data-id="${_esc(inv.id)}">Accepter</button>
+              <button type="button" class="btn btn-outline btn-sm" data-action="declineInvitation" data-id="${_esc(inv.id)}">Refuser</button>
             </div>
           </div>`).join('')}
       </div>
@@ -401,7 +401,7 @@ function _renderWaiting(pseudo) {
         Bonjour ${pseudo} ! Tu n'es encore invité·e dans aucune aventure.<br>
         Demande à ton Maître de Jeu de t'y ajouter.
       </p>
-      <button class="btn btn-outline btn-sm" data-action="logout">Se déconnecter</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="logout">Se déconnecter</button>
     </div>
   `;
 }

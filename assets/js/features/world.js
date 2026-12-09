@@ -20,7 +20,7 @@ import {
 import { attachDropAndCrop } from '../shared/image-crop.js';
 import {
   freePageEditorHtml, bindFreePageEditor, getFreePageData,
-  renderFreePageHtml, hasFreePage, freePageSearchText, compressFreePageImages,
+  renderFreePageHtml, hasFreePage, freePageSearchText, fitFreePageToDoc,
   hasUnsavedFreePageChanges, fitFreePageEditorIfOverflowing,
 } from '../shared/free-page.js';
 import {
@@ -82,17 +82,6 @@ let _tocObserver  = null;     // scroll-spy du plan « Sur cette page »
 // Firestore plafonne un doc à 1 048 576 octets. Chaque section a son propre doc
 // worldPages/{id} → budget dédié. Marge de sécurité + recompression auto.
 const WORLD_PAGE_SAFE_BYTES = 1_000_000;
-const _utf8Len = (str) => new TextEncoder().encode(str).length;
-async function _fitWorldPage(page) {
-  let bytes = _utf8Len(JSON.stringify({ page })), shrunk = false;
-  if (bytes <= WORLD_PAGE_SAFE_BYTES) return { page, bytes, fitted: true, shrunk };
-  for (const opts of [{ max: 900, quality: .6 }, { max: 720, quality: .5 }, { max: 560, quality: .42 }]) {
-    page = await compressFreePageImages(page, opts); shrunk = true;
-    bytes = _utf8Len(JSON.stringify({ page }));
-    if (bytes <= WORLD_PAGE_SAFE_BYTES) return { page, bytes, fitted: true, shrunk };
-  }
-  return { page, bytes, fitted: false, shrunk };
-}
 
 // Re-render le Guide quand les contenus déportés (worldPages) arrivent — jamais
 // pendant une édition (l'éditeur porte l'état non enregistré).
@@ -429,7 +418,7 @@ function _renderCategoryGroup(cat, collapsed) {
 }
 
 // ── Nav item ──────────────────────────────────────────────────────────────────
-// <div> (et non <button>) : SortableJS ignore les glisser démarrés sur un bouton.
+// <div> (et non <button type="button">) : SortableJS ignore les glisser démarrés sur un bouton.
 // L'activation clavier est gérée par _bindNavKeyboard.
 function _renderNavItem(s) {
   const isActive = s.id === STORE.activeId;
@@ -766,7 +755,7 @@ async function worldSaveContent(id) {
   }
   const page = getFreePageData(document.getElementById(`world-page-${id}`));
   if (!page) return showNotif('Éditeur de contenu indisponible.', 'error');
-  const fit = await _fitWorldPage(page);
+  const fit = await fitFreePageToDoc(page, WORLD_PAGE_SAFE_BYTES);
   if (!fit.fitted) {
     return showNotif(`Ce contenu est trop lourd (~${Math.round(fit.bytes / 1024)} Ko pour une limite de ~${Math.round(WORLD_PAGE_SAFE_BYTES / 1024)} Ko). Retire une image ou une diapo.`, 'error');
   }

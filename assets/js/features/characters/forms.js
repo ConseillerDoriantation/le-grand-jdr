@@ -294,7 +294,7 @@ function openQueteModal(idx = null) {
       <div class="form-group" style="margin:0 0 .6rem"><label>Récompense</label><input class="input-field" id="q-reward" value="${_esc(q?.recompense || '')}" placeholder="+500 XP · 80 or"></div>
       <label class="form-group" style="margin:0 0 .6rem;display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="q-urgent" ${q?.urgent ? 'checked' : ''} style="width:auto"><span>⚠️ Urgente (mise en avant)</span></label>
       <div class="form-group" style="margin:0"><label>Description</label><textarea class="input-field" id="q-desc" rows="3" placeholder="Objectif...">${_esc(q?.description || '')}</textarea></div>`)}
-    <button class="btn btn-gold" style="width:100%;margin-top:1rem" data-action="saveQuete" data-idx="${editIdx ?? ''}">${q ? 'Enregistrer' : 'Ajouter'}</button>
+    <button type="button" class="btn btn-gold" style="width:100%;margin-top:1rem" data-action="saveQuete" data-idx="${editIdx ?? ''}">${q ? 'Enregistrer' : 'Ajouter'}</button>
   `, { subtitle: q ? 'Mise à jour de l’objectif' : 'Nouvel objectif pour le personnage' });
 }
 
@@ -658,9 +658,9 @@ async function _openCharOwnerPicker() {
       </div>
     </div>
     <div style="display:flex;gap:.5rem;align-items:center;margin-top:1.1rem">
-      <button class="btn btn-outline btn-sm" data-action="cancelNewChar">Annuler</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="cancelNewChar">Annuler</button>
       <div style="flex:1"></div>
-      <button class="btn btn-gold" data-action="confirmNewChar">Créer le personnage</button>
+      <button type="button" class="btn btn-gold" data-action="confirmNewChar">Créer le personnage</button>
     </div>
   `, { subtitle: 'Rattacher la fiche à un compte joueur', accent: '#22c38e' });
 }
@@ -699,9 +699,9 @@ async function reassignCharOwner(charId) {
       </div>
     </div>
     <div style="display:flex;gap:.5rem;align-items:center;margin-top:1.1rem">
-      <button class="btn btn-outline btn-sm" data-action="cancelNewChar">Annuler</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="cancelNewChar">Annuler</button>
       <div style="flex:1"></div>
-      <button class="btn btn-gold" data-action="confirmReassignChar" data-id="${charId}">Réassigner</button>
+      <button type="button" class="btn btn-gold" data-action="confirmReassignChar" data-id="${charId}">Réassigner</button>
     </div>`, { subtitle: 'Changer le compte propriétaire', accent: '#4f8cff' });
 }
 
@@ -732,7 +732,7 @@ function _titresListHtml() {
       <span class="cs-titre-drag" title="Glisser pour réordonner">⠿</span>
       <input class="cs-titre-input" type="text" value="${_esc(t)}" placeholder="Titre…" autocomplete="off"
         data-enter="blur">
-      <button class="cs-titre-del" data-action="removeTitre" title="Retirer ce titre">✕</button>
+      <button type="button" class="cs-titre-del" data-action="removeTitre" title="Retirer ce titre">✕</button>
     </div>`).join('');
 }
 

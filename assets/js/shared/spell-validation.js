@@ -21,6 +21,7 @@
 
 import { getAfflictionMode, usesSpellMastery } from './spell-runes.js';
 import { normalizeInvocationSelection } from './invocation-stats.js';
+import { jsonClone } from './clone.js';
 
 const ACTION_LBL = { action: 'Action', action_bonus: 'Action bonus', reaction: 'Réaction' };
 const TYPE_LBL = { offensif: 'Offensif', defensif: 'Soutien', utilitaire: 'Utilitaire' };
@@ -252,5 +253,5 @@ export function spellPlaySnapshot(s = {}) {
     const sel = normalizeInvocationSelection(s.invocation);
     out.invocation = { mode: sel.mode, ids: sel.ids, ...(s.invocation.max != null ? { max: s.invocation.max } : {}) };
   }
-  return JSON.parse(JSON.stringify(out));
+  return jsonClone(out);
 }

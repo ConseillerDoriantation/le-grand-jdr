@@ -47,7 +47,7 @@ import { getRouteSub, setRouteSub } from '../shared/route.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS (cohérent bestiary/shop, voir shared/scoped-actions.js)
-// Pattern : <button data-pp-action="open" data-id="…">…</button>
+// Pattern : <button type="button" data-pp-action="open" data-id="…">…</button>
 // ══════════════════════════════════════════════════════════════════════════════
 const ppHandlers = {};
 bindScopedActions('pp', ppHandlers);

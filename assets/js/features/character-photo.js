@@ -63,8 +63,8 @@ function _showCropModal(dataUrl, charId) {
     ${panZoomCropHTML({ idPrefix: 'crop', viewSize: VIEW_SIZE })}
     <div style="display:flex;gap:.6rem;justify-content:flex-end;
       width:${VIEW_SIZE}px;margin:.8rem auto 0">
-      <button class="btn btn-outline" id="char-photo-cancel">Annuler</button>
-      <button class="btn btn-gold" id="char-photo-save">✅ Enregistrer</button>
+      <button type="button" class="btn btn-outline" id="char-photo-cancel">Annuler</button>
+      <button type="button" class="btn btn-gold" id="char-photo-save">✅ Enregistrer</button>
     </div>
   `, { subtitle: 'Zoome et déplace pour cadrer', accent: '#4f8cff' });
 

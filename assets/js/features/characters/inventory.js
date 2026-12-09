@@ -53,6 +53,7 @@ import {
 
 import { canControlCharacter, getCharacterById } from '../../shared/character-state.js';
 import { goldLabel as _ivGold } from '../../shared/format.js';
+import { jsonClone } from '../../shared/clone.js';
 let _charInvSearch = '';
 let _invSelected = '';
 let _invSheetOpen = false; // panneau de la fiche ouvert (écran étroit)
@@ -76,7 +77,7 @@ const _cloneInvState = value => {
   if (value == null) return value;
   return typeof structuredClone === 'function'
     ? structuredClone(value)
-    : JSON.parse(JSON.stringify(value));
+    : jsonClone(value);
 };
 const _sameInvState = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 
@@ -191,7 +192,7 @@ export function renderInventoryHistory(c, opts = {}) {
 
 export function inventoryHistoryButton(c) {
   const count = Array.isArray(c?.inventoryHistory) ? c.inventoryHistory.length : 0;
-  return `<button class="inv-history-trigger" data-action="openInventoryHistoryModal" data-id="${_esc(c?.id || '')}" title="Voir les ajouts, suppressions et objets consommés">
+  return `<button type="button" class="inv-history-trigger" data-action="openInventoryHistoryModal" data-id="${_esc(c?.id || '')}" title="Voir les ajouts, suppressions et objets consommés">
     <span aria-hidden="true">↺</span>
     <b>Historique</b>
     <em>${count}</em>
@@ -226,7 +227,7 @@ export function openInventoryHistoryModal(charId) {
       <div class="inv-history-stats">${countBadges}</div>
       ${renderInventoryHistory(c)}
       <div class="inv-history-modal-foot">
-        <button class="btn btn-outline btn-sm" data-action="close-modal">Fermer</button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Fermer</button>
       </div>
     </div>
   `, {
@@ -679,7 +680,7 @@ export function renderCharInventaire(c, canEdit) {
   return `<div class="iv${width && width < _IV_NARROW ? ' is-narrow' : ''}${_invSheetOpen ? ' is-sheet-open' : ''}">
     <div class="iv-bar">
       <label class="iv-search"><span aria-hidden="true">🔍</span><input type="search" value="${_esc(_charInvSearch)}" placeholder="Chercher un objet…  ( / )" data-input="_charInvSearch" autocomplete="off" aria-label="Rechercher dans l’inventaire"></label>
-      ${canEdit ? `<button class="iv-btn" data-action="addInvItem" data-id="${_esc(c.id)}">+ Ajouter</button>` : ''}
+      ${canEdit ? `<button type="button" class="iv-btn" data-action="addInvItem" data-id="${_esc(c.id)}">+ Ajouter</button>` : ''}
       ${isFeatureEnabled('recettes') ? recipeBookButton(c) : ''}
       ${inventoryHistoryButton(c)}
       <button type="button" class="iv-btn iv-sum" data-action="_invSelect" data-key="">Résumé</button>
@@ -769,7 +770,7 @@ export async function openInventoryReadableContent(charId, indicesB64) {
       </header>
       ${richTextContentHtml({ html: documentData.html, className: 'inv-reader-content' })}
       <footer class="inv-reader-footer">
-        <button class="btn btn-primary" data-action="closeInventoryReader">Retour à l'objet</button>
+        <button type="button" class="btn btn-primary" data-action="closeInventoryReader">Retour à l'objet</button>
       </footer>
     </article>
   `, null, {
@@ -897,10 +898,10 @@ export async function openSellInvModal(charId, indicesB64, prixVente, nom) {
       </div>
 
       <footer class="invm-actions">
-        <button class="invm-btn invm-btn-primary invm-btn-gold" data-action="sellInvItemBulk" data-id="${charId}" data-indices="${indicesB64}" data-prix="${prixVente}">
+        <button type="button" class="invm-btn invm-btn-primary invm-btn-gold" data-action="sellInvItemBulk" data-id="${charId}" data-indices="${indicesB64}" data-prix="${prixVente}">
           💰 Vendre${hasEquipped?' (déséquiper)':''}
         </button>
-        <button class="invm-btn invm-btn-outline" data-action="close-modal">Annuler</button>
+        <button type="button" class="invm-btn invm-btn-outline" data-action="close-modal">Annuler</button>
       </footer>
     </div>
   `);
@@ -1044,9 +1045,9 @@ export function openDeleteInvModal(charId, indicesB64, nom) {
       </div>
 
       <footer class="invm-actions">
-        <button class="invm-btn invm-btn-primary invm-btn-danger"
+        <button type="button" class="invm-btn invm-btn-primary invm-btn-danger"
           data-action="deleteInvItemBulk" data-id="${charId}" data-indices="${indicesB64}">🗑️ Supprimer</button>
-        <button class="invm-btn invm-btn-outline" data-action="close-modal">Annuler</button>
+        <button type="button" class="invm-btn invm-btn-outline" data-action="close-modal">Annuler</button>
       </footer>
     </div>
   `);
@@ -1264,8 +1265,8 @@ export async function openSendInvModal(charId, indicesB64OrIndex, nomOrUnused) {
       </div>
 
       <footer class="invm-actions">
-        <button class="invm-btn invm-btn-primary invm-btn-arcane" data-action="sendInvItem" data-id="${charId}" data-indices="${b64}">📤 Envoyer</button>
-        <button class="invm-btn invm-btn-outline" data-action="close-modal">Annuler</button>
+        <button type="button" class="invm-btn invm-btn-primary invm-btn-arcane" data-action="sendInvItem" data-id="${charId}" data-indices="${b64}">📤 Envoyer</button>
+        <button type="button" class="invm-btn invm-btn-outline" data-action="close-modal">Annuler</button>
       </footer>
     </div>
   `);
@@ -1404,8 +1405,8 @@ export async function openSendGoldModal(charId) {
       <input type="text" class="input-field" id="gold-reason" maxlength="80"
         placeholder="Motif facultatif" style="margin-top:.45rem">`)}
     <div style="display:flex;gap:.5rem">
-      <button class="btn btn-gold" style="flex:1" data-action="sendGold" data-id="${charId}">💰 Envoyer</button>
-      <button class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
+      <button type="button" class="btn btn-gold" style="flex:1" data-action="sendGold" data-id="${charId}">💰 Envoyer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
     </div>
   `, { subtitle: 'Transférer de l\'or à un autre personnage', accent: '#f4c430' });
 }
@@ -1529,7 +1530,7 @@ export async function addInvItem() {
     const rc = rc_arr[r] || 'var(--border)';
     const sel = _lootSelId === item.id;
     const desc = item.description || item.effet || '';
-    return `<button data-action="_lootSelect" data-id="${item.id}" id="loot-card-${item.id}"
+    return `<button type="button" data-action="_lootSelect" data-id="${item.id}" id="loot-card-${item.id}"
       style="display:flex;flex-direction:column;gap:2px;text-align:left;padding:.5rem .65rem;
         border-radius:8px;border:1px solid ${sel ? rc : 'var(--border)'};
         background:${sel ? `${rc}20` : 'var(--bg-elevated)'};cursor:pointer;transition:all .12s;width:100%">
@@ -1561,11 +1562,11 @@ export async function addInvItem() {
      color:${active ? 'var(--gold)' : 'var(--text-muted)'}`;
 
   const recentPill = hasRecents
-    ? `<button id="loot-pill-__recent__" data-action="_lootSetCat" data-cat="__recent__" style="${pillStyle(false)}">⏱️ Récents</button>`
+    ? `<button type="button" id="loot-pill-__recent__" data-action="_lootSetCat" data-cat="__recent__" style="${pillStyle(false)}">⏱️ Récents</button>`
     : '';
   const catPills = shopCats
     .filter(cat => shopItems.some(i => i.categorieId === cat.id))
-    .map(cat => `<button id="loot-pill-${cat.id}" data-action="_lootSetCat" data-cat="${cat.id}" style="${pillStyle(false)}">${_esc(cat.nom)}</button>`)
+    .map(cat => `<button type="button" id="loot-pill-${cat.id}" data-action="_lootSetCat" data-cat="${cat.id}" style="${pillStyle(false)}">${_esc(cat.nom)}</button>`)
     .join('');
 
   openModal('🎁 Butin — Ajouter un objet', `
@@ -1584,18 +1585,18 @@ export async function addInvItem() {
         <div id="loot-sel-nom" style="font-weight:700;font-size:.86rem;color:var(--text);
           min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
         <div style="display:flex;align-items:center;gap:.3rem;flex-shrink:0">
-          <button aria-label="Diminuer" data-action="_lootQte" data-delta="-1"
+          <button type="button" aria-label="Diminuer" data-action="_lootQte" data-delta="-1"
             style="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:1.1rem;color:var(--text);line-height:1">−</button>
           <input type="number" id="loot-qte" value="1" min="1"
             style="width:48px;text-align:center;font-size:.9rem;font-weight:700;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:4px 0">
-          <button aria-label="Augmenter" data-action="_lootQte" data-delta="1"
+          <button type="button" aria-label="Augmenter" data-action="_lootQte" data-delta="1"
             style="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:1.1rem;color:var(--text);line-height:1">+</button>
         </div>
       </div>
     </div>
     <div style="display:flex;gap:.4rem">
-      <button class="btn btn-gold" style="flex:1" data-action="saveInvItemFromShop">✓ Ajouter</button>
-      <button class="btn btn-outline btn-sm" data-action="close-modal">Fermer</button>
+      <button type="button" class="btn btn-gold" style="flex:1" data-action="saveInvItemFromShop">✓ Ajouter</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Fermer</button>
     </div>
   `, { subtitle: 'Choisis un objet de la boutique à ajouter', accent: '#f4c430' });
   setTimeout(() => document.getElementById('loot-search')?.focus(), 60);
@@ -1700,7 +1701,7 @@ export function editInvItem(idx) {
       <div class="form-group"><label>Quantité</label><input class="input-field" id="inv-qte" value="${item.qte||1}"></div>
     </div>
     <div class="form-group"><label>Description</label><textarea class="input-field" id="inv-desc" rows="3">${item.description||''}</textarea></div>
-    <button class="btn btn-gold" style="width:100%;margin-top:1rem" data-action="saveInvItem" data-idx="${idx}">Enregistrer</button>
+    <button type="button" class="btn btn-gold" style="width:100%;margin-top:1rem" data-action="saveInvItem" data-idx="${idx}">Enregistrer</button>
   `);
 }
 

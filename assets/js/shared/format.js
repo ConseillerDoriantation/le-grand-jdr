@@ -5,6 +5,7 @@
 //                   la valeur est illisible (jamais « NaN »).
 //   goldLabel(v)    « 1 234,5 or »
 //   formatClock(v)  « 21:07 » (Date, millisecondes ou chaîne ISO)
+//   pad2(n)         « 07 » : deux chiffres (minutes, jours, numéros de chapitre)
 //   localDayKey(d)  « 2026-12-09 » : jour LOCAL, pas UTC. `toISOString()` donne
 //                   la veille entre minuit et 2 h en France : à éviter pour dater.
 // ══════════════════════════════════════════════════════════════════════════════
@@ -24,7 +25,10 @@ export function formatClock(value) {
   return date.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 }
 
+export function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
 export function localDayKey(date = new Date()) {
-  const pad = n => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }

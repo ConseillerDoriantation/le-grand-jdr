@@ -3,7 +3,7 @@
 import { STATE } from '../../core/state.js';
 import { saveDoc } from '../../data/firestore.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, foldText } from '../../shared/html.js';
+import { _esc, foldText, plural as _plural } from '../../shared/html.js';
 import {
   CONDITION_DEFAULT_LIBRARY, CONDITION_BALANCE_VERSION,
   clearConditionLibraryCache,
@@ -38,7 +38,6 @@ const STAT_LABELS = Object.fromEntries(CONDITION_ADMIN_STATS);
 let _state = null;
 let _destroyActive = null;
 
-const _plural = (count, singular, plural = `${singular}s`) => `${count} ${count > 1 ? plural : singular}`;
 const _fold = value => foldText(value || '');
 const _icon = name => {
   const paths = {

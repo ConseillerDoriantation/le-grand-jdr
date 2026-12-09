@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { _esc } from '../assets/js/shared/html.js';
 import {
-  linkify, applyEmotes, applyMentions, mentionsToTokens, dayLabel, rollDice, rollCardHtml,
+  linkify, applyEmotes, applyMentions, mentionsToTokens, dayLabel, calendarDaysAgo, rollDice, rollCardHtml,
 } from '../assets/js/features/chat/chat-format.js';
 
 const EMOTES = [{ name: 'rire', url: 'https://cdn.example.com/rire.png' }];
@@ -133,4 +133,11 @@ test('rollCardHtml : affiche le total et le détail des dés', () => {
 test('rollCardHtml : distingue les réussites et échecs critiques du d20', () => {
   assert.match(rollCardHtml(rollDice('1d20', () => .999)), /chat-roll--crit[\s\S]*Réussite critique/);
   assert.match(rollCardHtml(rollDice('1d20', () => 0)), /chat-roll--fumble[\s\S]*Échec critique/);
+});
+
+test('calendarDaysAgo : jours calendaires locaux, pas des tranches de 24 h', () => {
+  const now = new Date(2026, 11, 9, 0, 30).getTime();
+  assert.equal(calendarDaysAgo(new Date(2026, 11, 9, 0, 5).getTime(), now), 0);
+  assert.equal(calendarDaysAgo(new Date(2026, 11, 8, 23, 50).getTime(), now), 1);
+  assert.equal(calendarDaysAgo(new Date(2026, 11, 1, 12).getTime(), now), 8);
 });

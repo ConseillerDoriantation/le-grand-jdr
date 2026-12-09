@@ -185,17 +185,17 @@ function shellHTML() {
           </div>
 
           <div class="map-controls">
-            <button data-toolbar="zoom-in" title="Zoom +">+</button>
-            <button data-toolbar="zoom-out" title="Zoom −">−</button>
-            <button data-toolbar="reset" title="Réinitialiser">⌂</button>
+            <button type="button" data-toolbar="zoom-in" title="Zoom +">+</button>
+            <button type="button" data-toolbar="zoom-out" title="Zoom −">−</button>
+            <button type="button" data-toolbar="reset" title="Réinitialiser">⌂</button>
           </div>
 
           ${isAdmin ? `
           <div class="map-admin-bar">
-            <button data-toolbar="new-place">📍 Nouveau lieu</button>
-            <button data-toolbar="fog">🌫️ Fog</button>
-            <button data-toolbar="player-preview">👁️ Vue joueur</button>
-            <button data-toolbar="settings">⚙️ Paramètres</button>
+            <button type="button" data-toolbar="new-place">📍 Nouveau lieu</button>
+            <button type="button" data-toolbar="fog">🌫️ Fog</button>
+            <button type="button" data-toolbar="player-preview">👁️ Vue joueur</button>
+            <button type="button" data-toolbar="settings">⚙️ Paramètres</button>
           </div>
           <div class="map-mode-hint" id="map-mode-hint" hidden></div>
           ` : ''}
@@ -230,7 +230,7 @@ function renderFilters(container) {
   if (!wrap) return;
   wrap.innerHTML = state.types
     .filter(t => state.places.some(p => p.type === t.id))
-    .map(t => `<button class="map-chip map-chip--filter${state.filters.types.has(t.id) ? ' is-active' : ''}" data-filter-type="${t.id}" style="--chip:${t.color}">${t.icon} ${_esc(t.label)}</button>`)
+    .map(t => `<button type="button" class="map-chip map-chip--filter${state.filters.types.has(t.id) ? ' is-active' : ''}" data-filter-type="${t.id}" style="--chip:${t.color}">${t.icon} ${_esc(t.label)}</button>`)
     .join('');
 }
 

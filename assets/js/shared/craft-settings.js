@@ -125,7 +125,7 @@ function _renderModal() {
         <h2>Réglages du craft</h2>
         <small>Disciplines, compétences et paliers · s'applique immédiatement</small>
       </div>
-      <button class="sh-admin-close" data-action="_craftStgClose" title="Fermer">✕</button>
+      <button type="button" class="sh-admin-close" data-action="_craftStgClose" title="Fermer">✕</button>
     </div>
     <div class="sh-admin-body">
 
@@ -200,10 +200,10 @@ function _renderModal() {
 
     </div>
     <div class="sh-admin-footer">
-      <button class="btn btn-outline btn-sm" data-action="_craftStgReset">↻ Restaurer défauts</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="_craftStgReset">↻ Restaurer défauts</button>
       <div class="sh-admin-footer-spacer"></div>
-      <button class="btn btn-outline btn-sm" data-action="_craftStgClose">Annuler</button>
-      <button class="btn btn-gold btn-sm" data-action="_craftStgSave">💾 Enregistrer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="_craftStgClose">Annuler</button>
+      <button type="button" class="btn btn-gold btn-sm" data-action="_craftStgSave">💾 Enregistrer</button>
     </div>
   </div>`);
 }
