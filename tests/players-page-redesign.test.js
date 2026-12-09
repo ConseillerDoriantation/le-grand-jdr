@@ -41,7 +41,7 @@ test('le responsive passe de la liste au détail sous 860 px', () => {
 });
 
 test('le CSS Joueurs est chargé seulement avec la feature', () => {
-  assert.match(navigation, /players:\s*\['histoire\.css', 'players\.css', 'free-page\.css'\]/);
+  assert.match(navigation, /players:\s*\['histoire\.css', 'players\.css'\]/);
   assert.doesNotMatch(players, /subscribeCollection\('presence'/);
 });
 
@@ -52,12 +52,12 @@ test('la chronique dépend uniquement des groupes encore existants du personnage
   assert.doesNotMatch(players, /\(mission\.participants \|\| \[\]\)\.forEach/);
 });
 
-test('le diaporama reste compact dans la fiche et propose le vrai plein écran', () => {
-  assert.match(players, /renderFreePageHtml\(\{ page: item\.bioPage, className: 'pp-free-page', keyboard: true \}\)/);
-  assert.match(players, /data-pp-action="fullscreenPresentation"/);
-  assert.match(css, /\.pp-detail-columns\.is-slideshow\s*\{\s*grid-template-columns:\s*minmax\(0,1fr\) 280px/);
-  assert.match(css, /max-width:\s*860px/);
-  assert.match(css, /\.pp-free-page:fullscreen/);
+test('la présentation et son éditeur utilisent le même texte enrichi, sans diaporama', () => {
+  assert.match(players, /content:\s*characterBiographyHtml\(char, pres\)/);
+  assert.match(players, /item\.afficherBio && item\.content\s*\? richTextContentHtml/);
+  assert.match(players, /function _ppBiographyEditorHtml\(char, presentation\) \{\s*const html = characterBiographyHtml\(char, presentation\)/);
+  assert.match(players, /linkedChar && bioHtml !== null[\s\S]*?saveCharacterProfileBio\(charId, bioHtml/);
+  assert.doesNotMatch(players, /renderFreePageHtml|fullscreenPresentation/);
 });
 
 test('la lightbox garde les flèches pour sa propre galerie', () => {

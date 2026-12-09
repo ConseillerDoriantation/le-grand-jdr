@@ -1,4 +1,5 @@
 import { isDirectAttackOption } from './vtt-attack-rules.js';
+import { getArmorSetRollModeFor } from '../../shared/armor-set-settings.js';
 
 const _list = value => Array.isArray(value) ? value : (value ? [value] : []);
 
@@ -46,12 +47,12 @@ export function conditionConsumedByAttack(effects = {}, { attacker = false, hit 
     : (hit && (effects.breakOnHit === true || effects.consumedByAttackAgainst === true));
 }
 
-/** Avantage/désavantage accordé par les états pour un test ou un JS de stat. */
-export function conditionStatRollMode(activeConditions = [], statKey = '', kind = 'check') {
+/** Avantage/désavantage des états et des autres sources de ce jet. */
+export function conditionStatRollMode(activeConditions = [], statKey = '', kind = 'check', otherModes = []) {
   const advKey = kind === 'save' ? 'saveAdvantageStats' : 'checkAdvantageStats';
   const disKey = kind === 'save' ? 'saveDisadvantageStats' : 'checkDisadvantageStats';
-  let advantage = false;
-  let disadvantage = false;
+  let advantage = otherModes.includes('advantage');
+  let disadvantage = otherModes.includes('disadvantage');
   activeConditions.forEach(entry => {
     const effects = entry?.lib?.effects || entry?.effects || {};
     if (_list(effects[advKey]).map(String).includes(statKey)) advantage = true;
@@ -61,4 +62,11 @@ export function conditionStatRollMode(activeConditions = [], statKey = '', kind 
   if (advantage) return 'advantage';
   if (disadvantage) return 'disadvantage';
   return '';
+}
+
+/** Une règle d'armure sur la caractéristique vaut aussi pour sa sauvegarde. */
+export function savingThrowRollMode(activeConditions, statKey, { armorSet, resistance } = {}) {
+  const armorMode = getArmorSetRollModeFor(armorSet, { stat: statKey });
+  const resistanceMode = resistance?.k === 'res' ? 'advantage' : resistance?.k === 'vul' ? 'disadvantage' : '';
+  return conditionStatRollMode(activeConditions, statKey, 'save', [armorMode, resistanceMode]) || 'normal';
 }

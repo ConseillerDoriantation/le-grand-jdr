@@ -7,7 +7,11 @@ import {
   conditionDamageFormula,
   conditionDamageReductionApplies,
   conditionStatRollMode,
+  savingThrowRollMode,
 } from '../assets/js/features/vtt/vtt-condition-rules.js';
+import { getArmorSetData } from '../assets/js/shared/equipment-utils.js';
+import { LEGACY_EQUIPMENT_SLOTS, setEquipmentSlotsForTests } from '../assets/js/shared/equipment-slots.js';
+import { setArmorSetSettingsForTests } from '../assets/js/shared/armor-set-settings.js';
 
 const rageEffects = {
   dmgDealtBonus: '2',
@@ -66,6 +70,33 @@ test('Rage donne l’avantage aux tests et JS de Force sans ignorer un désavant
     rage,
     { lib: { effects: { checkDisadvantageStats: ['force'] } } },
   ], 'force', 'check'), 'normal');
+});
+
+test('les sauvegardes lisent le palier d’armure configuré, pas le nom de l’armure', () => {
+  setEquipmentSlotsForTests(LEGACY_EQUIPMENT_SLOTS);
+  setArmorSetSettingsForTests([{
+    id: 'acier', type: 'Acier', enabled: true, tiers: [
+      { pieces: 1, effects: [{ kind: 'roll', target: 'skill:Discrétion', mode: 'disadvantage' }] },
+      { pieces: 2, effects: [{ kind: 'roll', target: 'stat:dexterite', mode: 'disadvantage' }] },
+    ],
+  }]);
+  const first = { Torse: { nom: 'Plastron', typeArmure: 'Acier' } };
+  const partial = getArmorSetData({ equipement: first });
+  const active = getArmorSetData({ equipement: { ...first, Bottes: { nom: 'Grèves', typeArmure: 'Acier' } } });
+  assert.equal(savingThrowRollMode([], 'dexterite', { armorSet: partial }), 'normal');
+  assert.equal(savingThrowRollMode([], 'dexterite', { armorSet: active }), 'disadvantage');
+  assert.equal(savingThrowRollMode([], 'force', { armorSet: active }), 'normal');
+});
+
+test('la maîtrise et les états compensent le désavantage d’armure sans empiler les modes', () => {
+  const armorSet = { rollImpact: { statModes: { dexterite: 'disadvantage' } } };
+  const advantage = { effects: { saveAdvantageStats: ['dexterite'] } };
+  const disadvantage = { effects: { saveDisadvantageStats: ['dexterite'] } };
+  assert.equal(savingThrowRollMode([], 'dexterite', { armorSet, resistance: { k: 'res' } }), 'normal');
+  assert.equal(savingThrowRollMode([advantage], 'dexterite', { armorSet }), 'normal');
+  assert.equal(savingThrowRollMode([advantage, disadvantage], 'dexterite', { armorSet }), 'normal');
+  assert.equal(savingThrowRollMode([advantage], 'dexterite', { armorSet, resistance: { k: 'vul' } }), 'normal');
+  assert.equal(savingThrowRollMode([disadvantage], 'dexterite', { armorSet }), 'disadvantage');
 });
 
 test('Invisible se dissipe après une attaque portée ou un coup reçu', () => {

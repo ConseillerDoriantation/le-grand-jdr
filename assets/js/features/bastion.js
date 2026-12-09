@@ -54,6 +54,7 @@ import { shouldRestoreLegacyBastionCatalog } from '../shared/bastion-catalog.js'
 import { bastionEqualShare, bastionRoomProjects, roomFundingPlan, roomInvestmentAvailable, roomInvestmentContributors as investmentContributors } from '../shared/bastion-investments.js';
 import { bastionSignalSnapshot, chooseBastion, updateBastionDirectory, waitForBastionScope, touchBastionWallActivity, refreshBastionWallDot } from '../shared/bastion-signal.js';
 import { BASTION_DIRECTORY, LEGACY_BASTION_ID, MAX_BASTIONS, bastionAccessMap, bastionDirectoryEntries, bastionInvestmentScope } from '../shared/bastion-access.js';
+import { REMOVED_CHARACTER_NAME } from '../shared/character-removal.js';
 import { normalizeEmoteCatalog } from '../shared/emote-admin.js';
 import {
   initBastionMarket, isEscrowListing, isMarketListing, marketOpenCount, marketSideLabel, marketWallBlockHtml,
@@ -3324,6 +3325,10 @@ function _wallComposer() {
 }
 
 function _wallCommentHtml(comment, post) {
+  if (comment.charId && !comment.charId.startsWith('user:') && Array.isArray(STATE.characters)
+    && !STATE.characters.some(char => char.id === comment.charId)) {
+    comment = { ...comment, charName: REMOVED_CHARACTER_NAME, charImage: '' };
+  }
   const canDelete = STATE.isAdmin || comment.uid === STATE.user?.uid;
   const isEditing = _wallUi.editCommentId === comment.id;
   return `<div class="bs-w-cmt">

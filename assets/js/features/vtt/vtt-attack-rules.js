@@ -26,6 +26,16 @@ export function attackRollHitsTarget({ hitTotal = 0, targetCA = 10, autoHit = fa
   return Number(hitTotal) >= Number(targetCA);
 }
 
+/** Filtre les cibles d'une zone avant le test géométrique de leur empreinte. */
+export function canTargetZoneToken(token, option, { isCaster, pageId, isAdmin }) {
+  if (!token || token.pageId !== pageId || (!token.visible && !isAdmin)) return false;
+  // Le lanceur est toujours son propre allié, même si son token est de type ennemi.
+  if (isCaster) return Boolean((option.isHeal && !option.isMana) || option.isRegen);
+  if (option.friendlyOnly && token.type === 'enemy') return false;
+  if (option.hostileOnly && token.type !== 'enemy') return false;
+  return true;
+}
+
 /**
  * Distance tactique utilisée par les portées du VTT.
  * À portée 1, les huit cases adjacentes sont autorisées (diagonales incluses).
