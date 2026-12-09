@@ -319,6 +319,24 @@
 .bst-mini2 { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 8px; font-size: 11px; color: var(--text-dim); }
 .bst-mini2 input, .bst-mini2 select { width: 56px; height: 26px; padding: 0 6px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-xs); font: inherit; font-size: 12px; text-align: center; outline: 0; color: var(--text); }
 .bst-mini2 select { width: 48px; }
+/* Fiche v6 portée : méta (Niv), 6 tuiles, caracs 3 colonnes avec modificateurs */
+.bst-e6meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.bst-e6lvl { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-muted); }
+.bst-e6lvl input { width: 54px; height: 26px; padding: 0 6px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-xs); font: inherit; font-size: 13px; font-weight: 600; text-align: center; outline: 0; color: var(--text); -moz-appearance: textfield; }
+.bst-e6lvl input::-webkit-outer-spin-button, .bst-e6lvl input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.bst-stats6 { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; margin-top: 12px; }
+.bst-cars3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.bst-e6car { display: flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-sunken); cursor: text; }
+.bst-e6car span { font-size: 10.5px; font-weight: 700; color: var(--text-muted); letter-spacing: .06em; }
+.bst-e6car input { width: 100%; min-width: 0; background: none; border: 0; outline: 0; font: inherit; font-size: 14px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; color: var(--text); -moz-appearance: textfield; }
+.bst-e6car input::-webkit-outer-spin-button, .bst-e6car input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.bst-e6car b { font-size: 11.5px; min-width: 22px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-dim); font-weight: 600; }
+.bst-e6car b.pos { color: var(--emerald); } .bst-e6car b.neg { color: var(--crimson); } .bst-e6car b.zero { color: var(--text-dim); }
+.bst-e6desc { margin-top: 10px; }
+.bst-e6jeton { display: flex; align-items: center; gap: 7px; margin: 8px 0 4px; font-size: 11.5px; color: var(--text-muted); }
+.bst-e6jeton select { height: 26px; padding: 0 6px; background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--r-xs); font: inherit; font-size: 12px; text-align: center; outline: 0; color: var(--text); }
+.bst-pn-e-in { font-size: 52px; line-height: 1; width: 1.6em; text-align: center; background: none; border: 0; outline: 0; color: inherit; filter: drop-shadow(0 6px 14px rgba(0,0,0,.55)); border-radius: var(--r-sm); }
+.bst-pn-e-in:focus { background: rgba(255,255,255,.06); }
 .bst-warns { display: flex; flex-wrap: wrap; gap: 5px; }
 .bst-warns span { font-size: 10.5px; padding: 3px 9px; border-radius: var(--r-full); background: color-mix(in srgb, var(--amber) 12%, transparent); color: var(--amber); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--amber) 22%, transparent); }
 .bst-warns span.hard { background: color-mix(in srgb, var(--crimson) 13%, transparent); color: var(--crimson-light); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--crimson) 26%, transparent); }
@@ -1173,3 +1191,67 @@ body .modal:has(.sh-admin-modal.is-bestiary-ranks) {
 .bst-tsauf button { height: 22px; padding: 0 8px; border-radius: var(--r-full); border: 1px solid var(--border-md); background: var(--surface-2); font: inherit; font-size: 10.5px; color: var(--text-dim); cursor: pointer; transition: all .14s; }
 .bst-tsauf button:hover { color: var(--text-soft); }
 .bst-tsauf button.on { border-color: var(--ember); color: var(--ember); background: color-mix(in srgb, var(--ember) 13%, transparent); }
+
+/* ── Fiche MJ : cadrage offensif (⚔) vs défensif (🛡) + garde-fou (v6) ───────── */
+.bst-zh { display: flex; flex-direction: column; gap: 1px; margin: 0 0 9px; }
+.bst-zh b { font-size: 12px; letter-spacing: .07em; text-transform: uppercase; font-weight: 700; }
+.bst-zh span { font-size: 12px; color: var(--text-muted); line-height: 1.35; }
+.bst-zh-atk b { color: var(--ember, #ff9544); }
+.bst-zh-def b { color: var(--gold-2, #ffd27a); }
+.bst-sc-def { background: rgba(79, 140, 255, .06); margin: 0 -15px; padding: 16px 15px; border-radius: 0; border-top: 1px solid rgba(79, 140, 255, .22); border-bottom: 1px solid rgba(79, 140, 255, .22); }
+.bst-tr-cross { margin-top: 8px; padding: 8px 10px; border-radius: 9px; background: rgba(79, 140, 255, .08); border: 1px solid rgba(79, 140, 255, .22); font-size: 12px; color: var(--text-soft); line-height: 1.4; text-wrap: pretty; }
+.bst-tr-cross b { color: var(--text); }
+.bst-lnk { color: var(--gold-2, #ffd27a); font-weight: 600; font-size: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.bst-lnk:hover { text-decoration: underline; }
+.bst-flash { animation: bstFlash 1.6s ease; }
+@keyframes bstFlash { 15%, 55% { box-shadow: 0 0 0 2px var(--gold, #ffcf70), 0 0 0 7px rgba(255, 207, 112, .25); } }
+
+/* ── Lignes compactes (⚔) : nom + ligne résolue → ouvrent le tiroir ──────────── */
+.bst-elns { display: flex; flex-direction: column; margin: 2px -8px 0; }
+.bst-eln { position: relative; display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 8px 26px 8px 9px; border-radius: 10px; background: none; border: 0; cursor: pointer; transition: background .14s; }
+.bst-eln:hover { background: var(--surface-2); }
+.bst-eln-t { font-size: 12.5px; color: var(--text-soft); line-height: 1.45; }
+.bst-eln-t b { color: var(--text); }
+.bst-eln-t i { color: var(--text-muted); font-style: italic; }
+.bst-eln-line { color: var(--text-muted); }
+.bst-eln-fx { display: block; font-size: 11.5px; color: var(--ember, #ff9544); padding-left: 11px; line-height: 1.4; }
+.bst-eln-chev { position: absolute; right: 9px; top: 12px; font-style: normal; color: var(--text-dim); font-size: 17px; }
+.bst-eln:hover .bst-eln-chev { color: var(--text); }
+
+/* ── Tiroir d'édition plein panneau ──────────────────────────────────────────── */
+.bst-pn-drawer { display: flex; flex-direction: column; height: 100%; }
+.bst-pn-bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px 9px 6px; border-bottom: 1px solid var(--border); background: var(--surface-sunken); }
+.bst-pn-back { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 12.5px; font-weight: 500; color: var(--text-soft); padding: 5px 9px; border-radius: 8px; background: none; border: 0; cursor: pointer; }
+.bst-pn-back span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bst-pn-back:hover { background: var(--surface-2); color: var(--text); }
+.bst-pn-kick { flex: none; font-size: 10.5px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--ember, #ff9544); }
+.bst-pn-drawfoot { flex: none; display: flex; justify-content: flex-end; padding: 9px 12px; border-top: 1px solid var(--border); background: var(--surface-1); }
+.bst-done { height: 30px; padding: 0 16px; border-radius: var(--r-full, 999px); background: var(--gold); color: #fff; font-size: 12.5px; font-weight: 600; border: 0; cursor: pointer; }
+.bst-done:hover { background: var(--gold-2); }
+.bst-drawer-one .bst-arme-more { display: none; }
+.bst-drawer-one .bst-arme-card, .bst-drawer-one .bst-tr { margin: 0; }
+
+/* ── Défenses en puces (toujours éditable, sans onglets) ─────────────────────── */
+.bst-def-h { font-size: 12px; font-weight: 600; color: var(--text); margin: 14px 0 5px; }
+.bst-def-none { font-size: 12px; color: var(--text-muted); text-wrap: pretty; margin: 2px 0; }
+.bst-def-rr { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 8px; align-items: start; padding: 5px 0; }
+.bst-def-rr + .bst-def-rr { border-top: 1px solid var(--border); }
+.bst-def-rl2 b { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: var(--text); text-transform: none; letter-spacing: 0; }
+.bst-def-rl2 b::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--pc); flex: none; }
+.bst-def-rl2 small { display: block; font-size: 10px; color: var(--text-muted); line-height: 1.3; padding-left: 13px; text-transform: none; letter-spacing: 0; }
+.bst-def-chips2 { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-height: 28px; }
+.bst-def-chip2 { display: inline-flex; align-items: center; height: 26px; padding: 0 2px 0 10px; border-radius: var(--r-full, 999px); font-size: 12px; font-weight: 500; background: color-mix(in srgb, var(--pc) 16%, var(--surface-2)); border: 1px solid color-mix(in srgb, var(--pc) 42%, transparent); white-space: nowrap; }
+.bst-def-chip2 button { width: 20px; height: 20px; border-radius: 50%; color: var(--text-muted); font-size: 14px; line-height: 1; display: grid; place-items: center; background: none; border: 0; cursor: pointer; }
+.bst-def-chip2 button:hover { background: rgba(255, 255, 255, .08); color: var(--text); }
+.bst-def-add { height: 26px; padding: 0 6px; border-radius: var(--r-full, 999px); background: transparent; border: 1px dashed var(--border-strong); color: var(--text-muted); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.bst-def-add:hover { color: var(--text); border-color: var(--gold-2, #ffd27a); }
+.bst-def-fr2 { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; }
+.bst-def-fr2 + .bst-def-fr2 { border-top: 1px solid var(--border); }
+.bst-def-frm { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.bst-def-frm > b { font-size: 12.5px; }
+.bst-def-fs { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; color: var(--text-soft); }
+.bst-def-fsel { height: 26px; padding: 0 8px; border-radius: 7px; background: var(--surface-3); border: 1px solid var(--border-md); font: inherit; font-size: 12px; color: var(--text); cursor: pointer; }
+.bst-def-fx2 { flex: none; width: 24px; height: 24px; border-radius: 7px; color: var(--text-dim); font-size: 15px; display: grid; place-items: center; background: none; border: 0; cursor: pointer; }
+.bst-def-fx2:hover { background: rgba(255, 90, 126, .12); color: var(--crimson); }
+.bst-def-prof.clr { border-color: transparent; color: var(--text-dim); }
+.bst-def-prof.clr:hover { color: var(--crimson); background: rgba(255, 90, 126, .08); }

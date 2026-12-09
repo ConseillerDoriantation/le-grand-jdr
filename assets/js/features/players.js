@@ -17,12 +17,13 @@ let _ppEditingPlayer = null;
 import { STATE } from '../core/state.js';
 import { navigate } from '../core/navigation.js';
 import { charSession } from '../shared/char-session.js';
-import { bioPageFor } from '../shared/character-pages.js';
+import { onCharacterPagesChange, saveCharacterProfileBio } from '../shared/character-pages.js';
+import { characterBiographyHtml } from '../shared/character-biography.js';
 import { loadCollection, updateInCol } from '../data/firestore.js';
 import { openModal, closeModalDirect, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import PAGES from './pages.js';
-import { _esc, _nl2br, _norm, _initials, normalizeImageUrl } from '../shared/html.js';
+import { _esc, _norm, _initials, normalizeImageUrl } from '../shared/html.js';
 import {
   calcCA,
   calcPVMax,
@@ -39,7 +40,6 @@ import { bindImageUploadDropZone, uploadJpeg } from '../shared/image-upload.js';
 import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal, CLOUDINARY_ENABLED } from '../shared/upload-cloudinary.js';
 import { lsJson } from '../shared/local-storage.js';
 import { richTextContentHtml } from '../shared/rich-text.js';
-import { hasFreePage, renderFreePageHtml } from '../shared/free-page.js';
 import { quillEditorHtml, getQuillHtml, bindQuillEditors } from '../shared/rich-text-quill.js';
 import { bindScopedActions } from '../shared/scoped-actions.js';
 import { getEquipmentSlots } from '../shared/equipment-slots.js';
@@ -114,6 +114,9 @@ let _ppModalImageUrl = '';
 let _ppModalVisible = true;
 let _ppModalPreview = 'card';
 let _ppModalDirty = false;
+let _ppBioDirty = false;
+let _ppBioCharId = '';
+let _ppSavingPresentation = false;
 let _ppModalConfirm = '';
 let _ppModalCleanup = null;
 const PP_GALLERY_MAX = 12;         // pas de limite stricte de taille : on stocke des URLs
@@ -305,7 +308,7 @@ function _buildRecord(char = null, pres = null) {
     // Séparé de char?.photoX/Y pour que le PJ puisse avoir un cadrage différent
     // dans sa fiche perso vs sa card de présentation.
     initials:       _initials(nom),
-    content:        pres?.content || '',         // rich text HTML
+    content:        characterBiographyHtml(char, pres),
     // Traits = c.tags (source écrite par l'éditeur V3) ; pres.tags (doc players)
     // n'est qu'un fallback legacy — sinon un tags:[] périmé masquait les traits.
     tags:           Array.isArray(char?.tags) ? char.tags : (pres?.tags || []),
@@ -339,13 +342,11 @@ function _buildRecord(char = null, pres = null) {
     afficherEquip:     show('afficherEquip', true),   // équipement
     afficherIdentite:  show('afficherIdentite', true), // Âge / Taille / Yeux…
     afficherCitation:  show('afficherCitation', true), // « citation »
-    afficherBio:       show('afficherBio', true),      // biographie rich-text
+    afficherBio:       show('afficherBio', char?.afficherBio !== false),
     afficherTags:      show('afficherTags', true),     // traits de caractère
     // Champs nouveaux propagés depuis le character doc
     quote:    char?.quote || '',
     identity: Array.isArray(char?.identity) ? char.identity : [],
-    bio:            pres?.bio?.trim() || char?.bio || '',
-    bioPage:        bioPageFor(char) || char?.bioPage || pres?.bioPage || null,
     // Vitaux calculés
     pvActuel:       char?.pvActuel ?? null,
     pvMax:          char ? calcPVMax(char) : null,
@@ -993,13 +994,8 @@ function _identityRows(item) {
 }
 
 function _presentationHtml(item) {
-  const isSlideshow = item.afficherBio && hasFreePage(item.bioPage);
-  const narrative = item.afficherBio
-    ? (isSlideshow
-      ? renderFreePageHtml({ page: item.bioPage, className: 'pp-free-page', keyboard: true })
-      : item.content
-        ? richTextContentHtml({ html: item.content, className: 'pp-rich-content' })
-        : item.bio ? `<div class="pp-bio-legacy">${_nl2br(item.bio)}</div>` : '')
+  const narrative = item.afficherBio && item.content
+    ? richTextContentHtml({ html: item.content, className: 'pp-rich-content' })
     : '';
   const identity = item.afficherIdentite ? _identityRows(item) : [];
   const stats = item.afficherStats ? item.stats : [];
@@ -1008,7 +1004,7 @@ function _presentationHtml(item) {
     const equipped = item.char.equipement?.[slot.id];
     return equipped?.nom ? { slot: slot.label, name: equipped.nom } : null;
   }).filter(Boolean) : [];
-  return `<div class="pp-detail-columns ${isSlideshow ? 'is-slideshow' : ''}"><article class="pp-detail-bio ${isSlideshow ? 'is-slideshow' : ''}">${isSlideshow ? `<div class="pp-slideshow-toolbar"><span>Présentation</span><button type="button" data-pp-action="fullscreenPresentation">${_ppIcon('external')} Plein écran</button></div>` : ''}${narrative || `<div class="pp-roster-empty">${_ppIcon('book')}<p>${item.afficherBio ? 'Pas encore de présentation.' : 'Présentation masquée.'}</p>${_canManageItem(item) ? `<button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}">Rédiger la présentation</button>` : ''}</div>`}</article>
+  return `<div class="pp-detail-columns"><article class="pp-detail-bio">${narrative || `<div class="pp-roster-empty">${_ppIcon('book')}<p>${item.afficherBio ? 'Pas encore de présentation.' : 'Présentation masquée.'}</p>${_canManageItem(item) ? `<button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}">Modifier la présentation</button>` : ''}</div>`}</article>
     <aside class="pp-detail-aside">
       ${identity.length ? `<section><h3>Identité</h3><dl>${identity.map(row => `<dt>${_esc(row.key)}</dt><dd>${_esc(row.value)}</dd>`).join('')}</dl></section>` : ''}
       ${stats.length ? `<section><h3>Caractéristiques</h3><div class="pp-detail-stats">${stats.map(stat => { const mod = getModFromScore(Number(stat.value) || 0); return `<div class="${Number(stat.value) === best ? 'is-best' : ''}" style="--stat:${stat.color || _accentColor(item.nom)}"><span>${_esc(stat.label.slice(0, 3).toUpperCase())}</span><b>${stat.value}</b><em>${modStr(mod)}</em></div>`; }).join('')}</div></section>` : ''}
@@ -1616,6 +1612,19 @@ function _refreshView(options = {}) {
   _initSortable();
 }
 
+onCharacterPagesChange(() => {
+  if (STATE.currentPage !== 'players' || !document.querySelector('.pp-roster-page')) return;
+  const presentations = new Map(STORE.presentations.map(pres => [pres.id, pres]));
+  let activeChanged = false;
+  STORE.items = STORE.items.map(item => {
+    const content = characterBiographyHtml(item.char, presentations.get(item.presentationId));
+    if (item.content === content) return item;
+    if (item.id === STORE.activeId) activeChanged = true;
+    return { ...item, content };
+  });
+  if (activeChanged && STORE.viewMode === 'register') _refreshView({ restoreSection: true });
+});
+
 function _visibleRegisterItems() {
   const items = _applyFilters(STORE.items);
   if (STORE.filterSearch.trim()) return _playerGroups(items).flatMap(group => group.items);
@@ -1872,15 +1881,6 @@ Object.assign(ppHandlers, {
     _refreshView({ restoreSection: true });
   },
   jumpDetailSection: (el) => _scrollDetailSection(el.dataset.section),
-  fullscreenPresentation: (el) => {
-    const reader = el.closest('.pp-detail-bio')?.querySelector('[data-free-page-reader]');
-    if (!reader) return;
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.();
-      return;
-    }
-    reader.requestFullscreen?.().catch(() => showNotif('Plein écran indisponible.', 'info'));
-  },
   stepItem:      (el) => _stepRoster(Number(el.dataset.step) || 0),
   openCharacter: (el) => openCharacterSheetFromShowcase(el.dataset.charId),
   toggleChronique: (el) => {
@@ -2039,8 +2039,30 @@ const _PP_VIS_GROUPS = [
 const _PP_VIS_ENTRIES = _PP_VIS_GROUPS.flatMap(group => group.items);
 
 function _ppModalChar() {
-  const id = document.getElementById('pp-char-id')?.value || _ppEditingPlayer?.charId || '';
+  const id = document.getElementById('pp-char-id')?.value ?? _ppEditingPlayer?.charId ?? '';
   return STORE.characters.find(char => char.id === id) || null;
+}
+
+function _ppBioIsLocked(char) {
+  return !STATE.isAdmin && char?.bioLocked === true;
+}
+
+function _ppBiographyEditorHtml(char, presentation) {
+  const html = characterBiographyHtml(char, presentation);
+  if (_ppBioIsLocked(char)) {
+    return `<p class="pp-mn-hint">Le MJ a verrouillé la modification de la biographie.</p>
+      ${richTextContentHtml({ html, className: 'pp-rich-content' })}`;
+  }
+  return quillEditorHtml({ id: 'pp-content', html, minHeight: 210, placeholder: 'Décris ton personnage…' });
+}
+
+function _ppBindBiographyEditor(host) {
+  return bindQuillEditors(host, { onUserEdit: () => {
+    _ppBioDirty = true;
+    _ppMarkModalDirty();
+    _ppModalWordCount();
+    _ppRenderModalPreview();
+  } });
 }
 
 function _ppModalFlag(key) {
@@ -2063,7 +2085,7 @@ function _ppModalPreviewItem(char) {
 }
 
 function _ppModalWordCount() {
-  const text = document.querySelector('#pp-content .ql-editor')?.textContent?.trim() || '';
+  const text = document.querySelector('#pp-bio-editor .ql-editor, #pp-bio-editor .pp-rich-content')?.textContent?.trim() || '';
   const words = text ? text.split(/\s+/).length : 0;
   const target = document.getElementById('pp-mn-word-count');
   if (target) target.textContent = `${words} mot${words > 1 ? 's' : ''}`;
@@ -2118,7 +2140,9 @@ function _ppRenderModalPreview() {
     const equipped = char.equipement?.[slot.id];
     return equipped?.nom ? { slot: slot.label, name: equipped.nom } : null;
   }).filter(Boolean) : [];
-  const plain = _plainExcerpt(getQuillHtml('pp-content') || _ppEditingPlayer?.content || '', 170);
+  const plain = _plainExcerpt(document.querySelector('#pp-bio-editor .ql-editor')
+    ? getQuillHtml('pp-content')
+    : characterBiographyHtml(char, _ppEditingPlayer), 170);
   const card = `<div class="pp-mn-pv-card ${_ppModalVisible ? '' : 'is-hidden'}"><div class="pp-mn-pv-image">${_portrait(item, 'pp-gallery-portrait')}${_ppModalFlag('afficherNiveau') ? `<em data-v="afficherNiveau">Niv. ${level}</em>` : ''}${_ppModalVisible ? '' : `<span>${_ppIcon('lock')} Masqué</span>`}</div><div class="pp-mn-pv-copy"><b>${_esc(item.nom)}</b><small>${_esc([char?.classe, char?.race].filter(Boolean).join(' · '))}</small><i>${_esc(char?.ownerPseudo || 'Sans joueur')}</i></div></div>`;
   const vitals = [
     _ppModalFlag('afficherPV') ? `<span data-v="afficherPV"><i>PV</i><b>${char?.pvActuel ?? calcPVMax(char || {})}/${calcPVMax(char || {})}</b></span>` : '',
@@ -2144,6 +2168,8 @@ async function openPlayerPresentModal(player = null) {
   _ppModalVisible = player?.visible !== false;
   _ppModalPreview = globalThis.matchMedia?.('(max-width: 900px)')?.matches ? 'card' : 'sheet';
   _ppModalDirty = false;
+  _ppBioDirty = false;
+  _ppBioCharId = curCharId;
   _ppModalConfirm = '';
   _ppGallery = rawGallery.filter(photo => _ppModalImageUrl || !photo?.portrait);
   if (_ppModalImageUrl && !_ppGallery.some(photo => photo?.portrait)) _ppGallery.unshift({ portrait: true });
@@ -2154,7 +2180,7 @@ async function openPlayerPresentModal(player = null) {
   const visibilityHtml = _PP_VIS_GROUPS.map(group => `<div class="pp-mn-vis-group">
     <h4>${_esc(group.label)}${group.note ? `<small>${_ppIcon('lock')} ${_esc(group.note)}</small>` : ''}</h4>
     <div class="pp-mn-vis-list">${group.items.map(item => {
-      const checked = player?.[item.key] !== undefined ? player[item.key] : item.def;
+      const checked = player?.[item.key] ?? (item.key === 'afficherBio' ? (linkedChar?.afficherBio ?? item.def) : item.def);
       return `<button type="button" class="pp-mn-vis-pill ${checked ? 'is-on' : ''}" data-vis-key="${item.key}" data-vis-input="${item.id}" aria-pressed="${checked}">
         <span class="pp-mn-vis-icons" aria-hidden="true">${_ppIcon('eye', 'pp-icon is-visible')}${_ppIcon('eyeOff', 'pp-icon is-hidden')}</span><span>${_esc(item.label)}</span>
       </button><input class="pp-mn-vis-input" type="checkbox" id="${item.id}" ${checked ? 'checked' : ''} tabindex="-1" aria-hidden="true">`;
@@ -2194,7 +2220,7 @@ async function openPlayerPresentModal(player = null) {
 
         <section class="pp-mn-block">
           <div class="pp-mn-block-head"><h3>Présentation</h3><span id="pp-mn-word-count" class="pp-mn-hint">0 mot</span></div>
-          ${quillEditorHtml({ id: 'pp-content', html: player?.content || player?.bio || '', minHeight: 210, placeholder: 'Décris librement ce personnage…' })}
+          <div id="pp-bio-editor">${_ppBiographyEditorHtml(linkedChar, player)}</div>
         </section>
 
         <section class="pp-mn-block">
@@ -2213,22 +2239,28 @@ async function openPlayerPresentModal(player = null) {
   </div>`);
 
   const shell = document.querySelector('.pp-mn-shell');
-  await bindQuillEditors(shell, { onUserEdit: () => {
-    _ppMarkModalDirty();
-    _ppModalWordCount();
-    _ppRenderModalPreview();
-  } });
+  const bioEditor = shell?.querySelector('#pp-bio-editor');
+  await _ppBindBiographyEditor(bioEditor);
   _renderGalleryEditor();
   _ppRenderCropEditor();
   _ppRenderModalFooter();
   _ppModalWordCount();
   _ppRenderModalPreview();
 
-  const onChange = event => {
+  const onChange = async event => {
     if (event.target.id === 'pp-char-id') {
+      if (_ppBioDirty || _ppSavingPresentation) {
+        event.target.value = _ppBioCharId;
+        if (_ppBioDirty && !_ppSavingPresentation) showNotif('Enregistre la biographie avant de changer de personnage.', 'info');
+        return;
+      }
+      _ppBioCharId = event.target.value;
       _ppUpdateModalHeader();
-      _ppRenderModalPreview();
       _ppMarkModalDirty();
+      bioEditor.innerHTML = _ppBiographyEditorHtml(_ppModalChar(), _ppEditingPlayer);
+      await _ppBindBiographyEditor(bioEditor);
+      _ppModalWordCount();
+      _ppRenderModalPreview();
     }
   };
   const onClick = event => {
@@ -2280,7 +2312,7 @@ async function openPlayerPresentModal(player = null) {
     _ppRenderModalFooter();
     return true;
   });
-  (player ? document.querySelector('#pp-content .ql-editor') : document.getElementById('pp-char-id'))?.focus();
+  (player ? bioEditor?.querySelector('.ql-editor') : document.getElementById('pp-char-id'))?.focus();
 }
 
 function _renderGalleryEditor() {
@@ -2516,18 +2548,24 @@ Object.assign(ppHandlers, {
 });
 
 async function _savePlayerPresent(id = '') {
+  if (_ppSavingPresentation) return;
   const charId = document.getElementById('pp-char-id')?.value || '';
   const linkedChar = STORE.characters.find(char => char.id === charId);
   if (!STATE.isAdmin && !_canManageCharacter(linkedChar)) {
     showNotif('Tu ne peux modifier que la présentation de ton personnage.', 'error');
     return;
   }
+  if (_ppBioDirty && (_ppBioIsLocked(linkedChar) || _ppBioCharId !== charId)) {
+    showNotif('Cette biographie ne peut pas être modifiée.', 'error');
+    return;
+  }
+  const bioHtml = _ppBioDirty ? getQuillHtml('pp-content') : null;
   const existing = id ? STORE.presentations.find(p => p.id === id) : null;
   const imageUrl = _ppModalImageUrl;
   const cardCrop = imageUrl ? (_ppModalCropParams() || existing?.cardCrop || null) : null;
   const data = {
       charId,
-      content:        getQuillHtml('pp-content'),
+      ...(!linkedChar && bioHtml !== null ? { bioHtml } : {}),
       imageUrl,
       cardCrop,
       ordre:          existing?.ordre ?? 999,
@@ -2545,7 +2583,23 @@ async function _savePlayerPresent(id = '') {
       afficherTags:      document.getElementById('pp-show-tags')?.checked      ?? true,
       gallery:        _ppGallery.slice(0, PP_GALLERY_MAX),
   };
-  if (!await tryUpsert('players', id || null, data)) return;
+  _ppSavingPresentation = true;
+  try {
+    if (linkedChar && bioHtml !== null) {
+      await saveCharacterProfileBio(charId, bioHtml, {
+        presentation: {
+          id: id || crypto.randomUUID(),
+          data: id ? data : { ...data, createdAt: new Date().toISOString() },
+        },
+      });
+    } else if (!await tryUpsert('players', id || null, data)) return;
+  } catch (error) {
+    console.error('[players] sauvegarde de la biographie', error);
+    showNotif('La présentation n’a pas pu être enregistrée. Tes modifications sont toujours dans l’éditeur.', 'error');
+    return;
+  } finally {
+    _ppSavingPresentation = false;
+  }
   _ppModalDirty = false;
   clearModalCloseGuard();
   closeModalDirect();

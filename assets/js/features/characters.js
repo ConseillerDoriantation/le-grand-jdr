@@ -2497,7 +2497,7 @@ registerActions({
   csV3AddProfilTagFromInput:(btn)   => _csV3AddProfilTagFromInput(btn.dataset.id),
   csV3AddProfilTag:         (btn)   => _csV3AddProfilTag(btn.dataset.id, btn.dataset.tag),
   csV3RenameIdentity:       (btn)   => _csV3RenameIdentity(btn.dataset.id, btn.dataset.key),
-  csV3SaveBioRt:            (btn)   => _csV3SaveBioRt(btn.dataset.id),
+  csV3SaveBioRt:            (btn)   => _csV3SaveBioRt(btn.dataset.id, btn),
   csV3CancelBio:            (btn)   => _csV3CancelBio(btn.dataset.id),
   csV3EnterBioEdit:         (btn)   => _csV3EnterBioEdit(btn.dataset.id),
   csV3ToggleBioLock:        (btn)   => csV3ToggleBioLock(btn.dataset.id),
