@@ -100,7 +100,7 @@ export function renderCharCarac(c, canEdit) {
       </div>
       <div class="cs-carac-cell">
         <span class="cs-carac-chip cs-carac-chip--base ${isMJ?'cs-editable':''}"
-              ${isMJ?`data-action="inlineEditStat" data-id="${c.id}" data-key="${st.key}" title="Modifier la base (MJ)"`:''}>
+              ${isMJ?`data-action="inlineEditStat" role="button" data-id="${c.id}" data-key="${st.key}" title="Modifier la base (MJ)"`:''}>
           ${base}
         </span>
       </div>
@@ -155,7 +155,7 @@ export function renderCharCarac(c, canEdit) {
           <span class="cs-vital-base-row">
             ${canEdit?`<button class="cs-lvl-btn cs-lvl-btn--minus" data-action="_adjVitalBase" data-id="${c.id}" data-field="${baseField}" data-delta="-1" title="Diminuer la base">−</button>`:''}
             <span class="cs-vital-part-val ${canEdit?'cs-vital-base-val--edit':''}"
-                  ${canEdit?`data-action="inlineEditNum" data-id="${c.id}" data-field="${baseField}" data-min="1" data-max="999" title="Cliquer pour saisir la base"`:''}>${base}</span>
+                  ${canEdit?`data-action="inlineEditNum" role="button" data-id="${c.id}" data-field="${baseField}" data-min="1" data-max="999" title="Cliquer pour saisir la base"`:''}>${base}</span>
             ${canEdit?`<button class="cs-lvl-btn cs-lvl-btn--plus" data-action="_adjVitalBase" data-id="${c.id}" data-field="${baseField}" data-delta="1" title="Augmenter la base">+</button>`:''}
           </span>
         </span>
@@ -223,13 +223,13 @@ export function renderCharCarac(c, canEdit) {
             <span class="cs-vital-part cs-vital-part--base">
               <span class="cs-vital-part-lbl">Plafond</span>
               <span class="cs-vital-part-val ${canEdit ? 'cs-vital-base-val--edit' : ''}"
-                    ${canEdit ? `data-action="inlineEditNum" data-id="${c.id}" data-field="gardeMax" data-min="0" data-max="99" title="Plafond de Garde · 0 = mécanique désactivée"` : ''}>${gardeMaxV}</span>
+                    ${canEdit ? `data-action="inlineEditNum" role="button" data-id="${c.id}" data-field="gardeMax" data-min="0" data-max="99" title="Plafond de Garde · 0 = mécanique désactivée"` : ''}>${gardeMaxV}</span>
             </span>
             ${on ? `<span class="cs-vital-op">·</span>
             <span class="cs-vital-part">
               <span class="cs-vital-part-lbl">Réserve</span>
               <span class="cs-vital-part-val ${canEdit ? 'cs-vital-base-val--edit' : ''}"
-                    ${canEdit ? `data-action="inlineEditNum" data-id="${c.id}" data-field="garde" data-min="0" data-max="${gardeMaxV}" title="Réserve de Garde actuelle"` : ''}>${gardeCur}</span>
+                    ${canEdit ? `data-action="inlineEditNum" role="button" data-id="${c.id}" data-field="garde" data-min="0" data-max="${gardeMaxV}" title="Réserve de Garde actuelle"` : ''}>${gardeCur}</span>
             </span>` : ''}
           </div>
           <div class="cs-vital-help">${on
@@ -296,7 +296,7 @@ export function renderCharNotes(c, canEdit) {
     notes.forEach((note, i) => {
       const isOpen = _openNote === i;
       html += `<div class="cs-note-card">
-        <div class="cs-note-header" data-action="toggleNote" data-idx="${i}">
+        <div class="cs-note-header" data-action="toggleNote" role="button" data-idx="${i}">
           <div class="cs-note-meta">
             <span class="cs-note-icon">📄</span>
             <span class="cs-note-title">${note.titre||'Note sans titre'}</span>
@@ -460,7 +460,7 @@ export function renderCharCompte(c, canEdit) {
           data-change="saveCompteField" data-compte-type="${type}" data-idx="${i}" data-field="montant"
           data-enter="blur"><span class="cs-compte-or-lbl">or</span>
       </td>
-      <td><button class="btn-icon" data-action="deleteCompteRow" data-compte-type="${type}" data-idx="${i}">🗑️</button></td>
+      <td><button aria-label="Supprimer la ligne" class="btn-icon" data-action="deleteCompteRow" data-compte-type="${type}" data-idx="${i}">🗑️</button></td>
     </tr>`;
   };
 

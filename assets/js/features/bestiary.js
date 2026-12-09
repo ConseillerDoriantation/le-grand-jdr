@@ -757,7 +757,7 @@ function _bstTraitGauge(c, q) {
 // Pastilles « Alors » : un effet = une puce éditable + « + effet ».
 function _bstTraitFxChips(c, t, ti, T) {
   const fx = t.fx || [];
-  return `${fx.map((f, fi) => `<span class="bst-tfxc${_bstTraitEd?.k === 'fx' && _bstTraitEd.ti === ti && _bstTraitEd.fi === fi ? ' on' : ''}" data-bst-action="edFx" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Modifier">${_esc(T.tfxTxt(f))}
+  return `${fx.map((f, fi) => `<span class="bst-tfxc${_bstTraitEd?.k === 'fx' && _bstTraitEd.ti === ti && _bstTraitEd.fi === fi ? ' on' : ''}" data-bst-action="edFx" role="button" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Modifier">${_esc(T.tfxTxt(f))}
       <button class="bst-tfxx" data-bst-action="rmFx" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Retirer cet effet" aria-label="Retirer cet effet">×</button></span>`).join('')}
     <button class="bst-tfxadd" data-bst-action="addFx" data-id="${c.id}" data-ti="${ti}">+ effet</button>`;
 }
@@ -2464,8 +2464,8 @@ function _renderPanelAdmin(c, rs) {
   const heroHtml = `
     <div class="bst-pn-hero">
       ${c.imageUrl
-        ? `<img src="${_esc(c.imageUrl)}" alt="" style="cursor:pointer" data-bst-action="openImage" data-id="${c.id}">`
-        : `<span class="bst-pn-e" style="cursor:pointer" data-bst-action="openImage" data-id="${c.id}">${_esc(c.emoji || '❓')}</span>`}
+        ? `<img src="${_esc(c.imageUrl)}" alt="Agrandir l’image" role="button" style="cursor:pointer" data-bst-action="openImage" data-id="${c.id}">`
+        : `<span class="bst-pn-e" style="cursor:pointer" data-bst-action="openImage" role="button" aria-label="Agrandir l’image" data-id="${c.id}">${_esc(c.emoji || '❓')}</span>`}
       <span class="bst-pn-badge">MJ</span>
       <button class="bst-pn-imgedit" data-bst-action="openImage" data-id="${c.id}" title="Changer l'illustration">▣ Illustration</button>
       <button class="bst-pn-x" data-bst-action="close" title="Fermer">×</button>

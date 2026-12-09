@@ -804,7 +804,7 @@ async function renderStory() {
         <label class="search">
           <input type="text" id="st-search" placeholder="Rechercher un titre, un axe, un lieu… (sans accents OK)"
             value="${_esc(prefs.search)}" data-input="_stOnSearch" aria-label="Rechercher une mission">
-          ${prefs.search ? `<span class="search-clear" data-action="_stSetFilter" data-key="search" data-val="" title="Effacer">✕</span>` : ''}
+          ${prefs.search ? `<span class="search-clear" data-action="_stSetFilter" role="button" data-key="search" data-val="" title="Effacer">✕</span>` : ''}
         </label>
         <select class="statut-select" data-change="_stSetStatut" aria-label="Filtrer par statut">
           <option value="">Tous les statuts</option>

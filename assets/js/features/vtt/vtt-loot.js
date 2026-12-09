@@ -473,7 +473,7 @@ function _lootCreatures() {
 
 function _lootCatItem(i) {
   const n = _basket[i.id] || 0, own = _inStash(i.id);
-  return `<div class="vtt-loot-ci${n ? ' in' : ''}" data-vtt-fn="_vttLootCataAdd" data-vtt-args="${i.id}"><i class="vtt-loot-dot" style="background:${_rarColor(i.rarete)}"></i>
+  return `<div class="vtt-loot-ci${n ? ' in' : ''}" data-vtt-fn="_vttLootCataAdd" role="button" data-vtt-args="${i.id}"><i class="vtt-loot-dot" style="background:${_rarColor(i.rarete)}"></i>
     <span class="vtt-loot-name"><b>${_esc(i.nom)}</b><small>${_esc([_catName(i), _rarLabel(i.rarete)].filter(Boolean).join(' · '))}</small></span>
     <span class="vtt-loot-ci-right">${own ? `<span class="vtt-loot-own" title="Déjà en réserve">×${own} en réserve</span>` : ''}<span class="vtt-loot-pr">${i.prix ? _fmtPo(i.prix) + ' po' : '—'}</span></span>
     ${n ? _lootStepperBk(i.id, n) : `<span class="vtt-loot-add">${_li('plus')}</span>`}</div>`;

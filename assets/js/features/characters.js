@@ -1007,9 +1007,9 @@ function _identityVitalBreakdownHtml(c, canEdit) {
   return `<div class="ids-vital-detail" data-vital-detail="${key}">
     <div class="ids-vital-detail-head"><b>${shortLabel}<br>maximum</b><span>${_esc(d.identityFormula)}</span></div>
     <div class="ids-base-row"><span>${shortLabel} de base</span>${canEdit ? `<div>
-      <button data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="-1">−</button>
+      <button aria-label="Diminuer" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="-1">−</button>
       <button class="ids-base-value" data-action="inlineEditNum" data-id="${c.id}" data-field="${d.baseField}" data-min="1" data-max="999">${d.baseValue}</button>
-      <button data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="1">+</button>
+      <button aria-label="Augmenter" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="1">+</button>
     </div>` : `<b>${d.baseValue}</b>`}</div>
     ${(d.identityItems || []).map(item => `<div class="ids-calc-row"><span>${_esc(item.label)}</span><b>${_esc(item.value)}</b></div>`).join('')}
     <div class="ids-vital-total"><span>Total</span><b>${_esc(String(d.result))}</b></div>

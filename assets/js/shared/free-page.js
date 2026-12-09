@@ -4886,7 +4886,7 @@ function colorPickerHtml(field, selected = '#eef2fb', { compact = false, fallbac
   const recent = TEXT_RECENT_COLORS.map((color) => {
     const safe = safeColor(color, fallback);
     const none = safe === '#eef2fb' ? ' title="Blanc"' : '';
-    return `<button type="button" class="free-page-color-dot ${safe.toLowerCase() === safeSelected ? 'is-active' : ''}" ${fieldAttr}="${_esc(field)}" value="${_esc(safe)}" style="--fpe-dot:${_esc(safe)}"${none}></button>`;
+    return `<button aria-label="Couleur ${_esc(safe)}" type="button" class="free-page-color-dot ${safe.toLowerCase() === safeSelected ? 'is-active' : ''}" ${fieldAttr}="${_esc(field)}" value="${_esc(safe)}" style="--fpe-dot:${_esc(safe)}"${none}></button>`;
   }).join('');
   const safeValue = safeColor(selected, fallback);
   return `<div class="free-page-color-picker ${compact ? 'is-compact' : ''}" data-fpe-color-picker>

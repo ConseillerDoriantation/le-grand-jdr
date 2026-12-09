@@ -20,7 +20,7 @@ Dernière mise à jour : 9 décembre 2026.
 | Duplication JS : mêmes helpers réécrits | ✅ accents/slugs ×37 et clones ×18 unifiés ; toasts gardés (justifié) · 🛠 formats nombres/dates | 3 |
 | Erreurs avalées (`catch {}` vides) | ✅ 147 → 0 ; règle `no-empty` active | — |
 | Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 215 tailles de police, 3 503 hex, 1 309 `!important` | 4 |
-| Accessibilité des templates | 🛠 25 éléments cliquables sans clavier, ≈ 58 boutons icône sans libellé | 4 |
+| Accessibilité des templates | ✅ 29 pseudo-boutons accessibles au clavier, 60 boutons nommés, `prompt()` remplacé | — |
 | Fichiers géants | 🛠 `vtt.js` 18 900 lignes, `characters.css` 13 300, `vtt.css` 14 900 | au fil de l'eau |
 
 L'architecture de fond est saine (couche données unique, registre d'actions, CSS chargé à la demande, modules purs testés). Les problèmes viennent surtout d'**helpers réécrits localement** au lieu d'être importés, et d'un **design system défini mais peu utilisé**.
@@ -108,7 +108,7 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | Constat | Mesure | Action |
 |---|---|---|
 | ✅ `catch {}` vides | 147 → **0** | **Fait** : 103 silences voulus portent un commentaire (stockage indisponible, déjà désabonné, input sans sélection…) ; 44 erreurs cachées (rendu, calcul, chargement, écriture Firestore) sont journalisées : `console.warn` (36), `console.debug` dans les calculs par objet (8). Règle ESLint `no-empty` active : un nouveau `catch {}` muet fait échouer le lint |
-| Accès Firestore hors de `data/firestore.js` | `shared/stats.js` (`getDoc`, `setDoc`, `runTransaction`) | Passer par `getDocData` / `saveDoc` / `runDocsTransaction`. `error-sensor.js` (capteur bas niveau), `account.js` (`auth`) et `shop.js` (`deleteField`) sont acceptables |
+| ✅ Accès Firestore hors de `data/firestore.js` | `shared/stats.js` | **Examiné : exception assumée, documentée dans CLAUDE.md.** Il écrit des `increment()` dans un document capturé au début du tampon (90 s) ou relu d'un journal local après plantage, parfois d'une autre aventure ; `saveDoc`/`updateInCol` visent l'aventure courante et recopient le patch (avec ses `increment()`) dans le cache mémoire. Ses écritures de résumé (`statsRollups`) passent déjà par la couche. `error-sensor.js`, `account.js` (`auth`) et `shop.js` (`deleteField`) restent acceptables |
 | `<button>` sans `type` | 976 / 2 419 | Toujours `type="button"` : dans un `<form>`, le défaut est `submit` |
 | `style="…"` dans les templates JS | ≈ 1 300 | Classe CSS, ou variable CSS seule (`style="--c:${x}"`) pour une valeur dynamique |
 | `prompt()` natif | `rich-text-quill.js` (texte alternatif d'image) | `promptModal` de `shared/modal.js` |
@@ -145,14 +145,17 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 
 ---
 
-## 6. Priorité 4 — Accessibilité des templates
+## 6. ✅ Accessibilité des templates
 
-| Constat | Mesure | Action |
-|---|---|---|
-| Éléments non-bouton cliquables (`<div data-action>`, `<span>`, `<li>`…) | 25, dont 3 avec `role`/`tabindex` | Passer en `<button type="button">`, sinon ajouter `role="button" tabindex="0"` + Entrée/Espace |
-| Boutons icône sans `aria-label` ni `title` | ≈ 58 (estimation) | Ajouter `aria-label` |
-| `<img>` sans `alt` | 7 / 164 | `alt=""` si décorative |
-| `href="#"` | 4 | `<button>` si ce n'est pas une navigation |
+`shared/a11y.js` fait déjà le gros du travail à l'exécution : tout élément `role="button"` reçoit `tabindex` et réagit à Entrée/Espace, et un bouton icône seule reprend son `title` comme `aria-label`. Les correctifs se limitent donc aux templates qui ne lui donnaient pas prise.
+
+| Constat | Avant | Fait | Laissé volontairement |
+|---|---|---|---|
+| Éléments non-bouton cliquables | 42 | **29** reçoivent `role="button"` (lignes, cartes, onglets, chips éditables ; posé dans la condition quand l'action l'est) ; l'interrupteur de sort de la mini-fiche annonce son état (`aria-pressed`) | 14 : fonds de modale cliquables (une touche Échap ou un bouton Fermer existent), wrappers `data-sh-action="stop"`, racine de délégation de la Collection, cellules `<td>` éditables des PNJ (un `role` casserait le tableau), barre de progression musicale (position de la souris) |
+| Boutons sans nom accessible | 68 détectés | **60** reçoivent un `aria-label` (− / + → « Diminuer » / « Augmenter », ✕ → « Fermer », ✏️, 🗑️, ↺, interrupteurs sans texte, pastilles de couleur, grille de tableau de l'éditeur) | 8 : exemples en commentaire, contenu posé dynamiquement, interrupteurs déjà nommés par leur `<label>` |
+| `<img>` sans `alt` | 7 | — | Faux positifs : tous dans des commentaires. L'image cliquable du Bestiaire a maintenant `alt="Agrandir l’image"` |
+| `href="#"` | 4 | Fil d'Ariane de la carte : `preventDefault` ajouté (un clic ajoutait `#` à l'URL) | Les 3 autres l'annulaient déjà |
+| `prompt()` natif | 1 (`rich-text-quill.js`, texte alternatif d'image) | Remplacé par `promptModal` (modale empilée, fonctionne dans une modale) | — |
 
 ---
 

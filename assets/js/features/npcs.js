@@ -926,7 +926,7 @@ function _renderNpcRedesignHeader(n, playerView) {
           ? `${n.role ? `<span class="npc-rd-field">${_npcUiIcon('role')}${_esc(n.role)}</span>` : ''}${n.lieu ? `<span class="npc-rd-field">${_npcUiIcon('pin')}${_esc(n.lieu)}</span>` : ''}${orgs.map(o => `<span>${_orgIcon(o)} ${_esc(o)}</span>`).join('')}`
           : `<label class="npc-rd-field">${_npcUiIcon('role')}<input class="npc-inline" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="role" value="${_esc(n.role || '')}" placeholder="Rôle"></label>
              <label class="npc-rd-field">${_npcUiIcon('pin')}<input class="npc-inline" list="npc-rd-places" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="lieu" value="${_esc(n.lieu || '')}" placeholder="Lieu"></label>
-             ${orgs.map(o => `<span class="npc-rd-orgchip">${_orgIcon(o)} ${_esc(o)} <button type="button" data-action="npcRemoveOrg" data-id="${_esc(n.id)}" data-org="${_esc(o)}">×</button></span>`).join('')}
+             ${orgs.map(o => `<span class="npc-rd-orgchip">${_orgIcon(o)} ${_esc(o)} <button aria-label="Retirer de l’organisation" type="button" data-action="npcRemoveOrg" data-id="${_esc(n.id)}" data-org="${_esc(o)}">×</button></span>`).join('')}
              <label class="npc-rd-field npc-rd-addorg">${_npcUiIcon('plus')}<input class="npc-inline" list="npc-rd-orgs" data-change="npcAddOrg" data-id="${_esc(n.id)}" placeholder="Organisation"></label>`}
       </div>
       <div class="npc-rd-statusline">
@@ -1149,7 +1149,7 @@ function _renderNpcCombatRedesign(n) {
   const initiative = _npcEffectiveMod(n, 'dexterite');
   const statSpent = Object.values(n.statsLevelUps || {}).reduce((sum, value) => sum + (parseInt(value, 10) || 0), 0);
   const statBudget = Math.max(0, (parseInt(n.niveau, 10) || 1) - 1);
-  const resource = (kind, label, current, max, field) => `<div class="npc-rd-current"><div><span>${label}</span><b>${current} / ${max}</b></div><div class="npc-rd-meter"><i style="width:${max ? Math.round(current / max * 100) : 0}%"></i></div><div><button type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="-1">−</button><button type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="1">＋</button><button type="button" data-action="npcResetCurrent" data-id="${_esc(n.id)}" data-field="${field}">↺</button></div></div>`;
+  const resource = (kind, label, current, max, field) => `<div class="npc-rd-current"><div><span>${label}</span><b>${current} / ${max}</b></div><div class="npc-rd-meter"><i style="width:${max ? Math.round(current / max * 100) : 0}%"></i></div><div><button aria-label="Diminuer" type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="-1">−</button><button aria-label="Augmenter" type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="1">＋</button><button aria-label="Remettre au maximum" type="button" data-action="npcResetCurrent" data-id="${_esc(n.id)}" data-field="${field}">↺</button></div></div>`;
   const hp = Math.max(0, Math.min(totals.pv, Number.isFinite(Number(n.hp)) ? Number(n.hp) : totals.pv));
   const pm = Math.max(0, Math.min(totals.pm, Number.isFinite(Number(n.pmCurrent)) ? Number(n.pmCurrent) : totals.pm));
   return `<section class="npc-rd-combat-strip">${[

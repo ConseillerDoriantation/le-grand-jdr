@@ -83,7 +83,7 @@ export function renderCharEquip(c, canEdit) {
     html += `<div class="cs-weap-card${item.isDefault ? ' cs-weap-card--default' : ''}">
       <div class="cs-weap-card-hdr">
         <span class="cs-weap-slot-lbl">${slotDef.icon} ${slotDef.label}</span>
-        ${canEdit ? `<button class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>` : ''}
+        ${canEdit ? `<button aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>` : ''}
       </div>`;
 
     if (item.nom) {
@@ -204,7 +204,7 @@ export function renderCharEquip(c, canEdit) {
     return `<div class="cs-armor-card${item.nom?' cs-armor-card--on':''}">
       <div class="cs-armor-card-hdr">
         <span class="cs-armor-card-slot">${slotDef.icon} ${slotDef.label}</span>
-        ${canEdit?`<button class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>`:''}
+        ${canEdit?`<button aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>`:''}
       </div>
       <span class="cs-armor-card-nom">${item.nom||'—'}</span>
       ${armorTypeMeta.label||statBonuses.length||caBonus?`<div class="cs-armor-card-badges">

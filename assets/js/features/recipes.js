@@ -574,7 +574,7 @@ function _rcDetailMJ(r) {
       ${lockShop ? `<div class="rc-obj"><span class="rc-obj-i">${_esc((o?.nom || '?')[0])}</span><span class="rc-obj-n"><b>${_esc(o?.nom || r.nom)}</b><small>Objet de la boutique</small></span></div>`
       : `<div class="rc-seg" role="radiogroup"><button role="radio" aria-checked="${mode === 'obj'}" class="${mode === 'obj' ? 'on' : ''}" data-a="mode" data-m="obj">Un objet</button><button role="radio" aria-checked="${mode === 'eff'}" class="${mode === 'eff' ? 'on' : ''}" data-a="mode" data-m="eff">Un effet en jeu</button></div>
       ${mode === 'obj' ? (o && RC.cb !== 'res' ? `<div class="rc-obj"><span class="rc-obj-i">${_esc((o.nom || '?')[0])}</span><span class="rc-obj-n"><b>${_esc(o.nom)}</b><small>${_esc(_rcShopCatLabel(o))} · ${o.prix || 0} or · ajouté à l’inventaire</small></span>
-          <span class="rc-step"><button data-a="pqty" data-d="-1" ${(r.quantiteProduite || 1) <= 1 ? 'disabled' : ''}>−</button><b>×${r.quantiteProduite || 1}</b><button data-a="pqty" data-d="1">+</button></span>
+          <span class="rc-step"><button data-a="pqty" data-d="-1" ${(r.quantiteProduite || 1) <= 1 ? 'disabled' : ''}>−</button><b>×${r.quantiteProduite || 1}</b><button aria-label="Augmenter" data-a="pqty" data-d="1">+</button></span>
           <button class="rc-btn ghost sm" data-a="chres">Changer</button></div>` : _rcCbHtml('res', 'Chercher l’objet produit…'))
         : `<textarea class="rc-ta" data-f="effet" rows="4" placeholder="Ce qui se passe en jeu quand la recette réussit.">${_esc(r.effet)}</textarea>`}`}
     </section>

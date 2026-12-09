@@ -4,6 +4,7 @@ import { _esc } from './html.js';
 import { sanitizeRichTextHtml } from './rich-text.js';
 import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal } from './upload-cloudinary.js';
 import { showNotif } from './notifications.js';
+import { promptModal } from './modal.js';
 import { STATE } from '../core/state.js';
 import { ASSET_VERSION } from '../core/version.js';
 import { loadCollection } from '../data/firestore.js';
@@ -114,7 +115,7 @@ function swatches(values, attr) {
 }
 
 function popoversHtml(canImage) {
-  const tableGrid = Array.from({ length: 48 }, (_, i) => `<button type="button" data-rtq-table-size="${Math.floor(i / 8) + 1}x${i % 8 + 1}"></button>`).join('');
+  const tableGrid = Array.from({ length: 48 }, (_, i) => `<button aria-label="Tableau ${Math.floor(i / 8) + 1} × ${i % 8 + 1}" type="button" data-rtq-table-size="${Math.floor(i / 8) + 1}x${i % 8 + 1}"></button>`).join('');
   const menuItem = (attrs, mark, label, detail = '') => `<button type="button" class="rtq-menu-item" ${attrs}><span class="rtq-menu-mark">${mark}</span><span><b>${label}</b>${detail ? `<small>${detail}</small>` : ''}</span></button>`;
   return `<div class="rtq-pop" data-rtq-pop="style" hidden>
       <button class="rtq-menu-item" data-rtq-line="paragraph"><span>Paragraphe</span><kbd>Ctrl Alt 0</kbd></button>
@@ -585,7 +586,7 @@ function bindUi(s) {
     const op = t.closest('[data-rtq-table-op]'); if (op) { clearTableSelection(s); q.getModule('table')?.[op.dataset.rtqTableOp]?.(); markDirty(s); return; }
     const imageSize = t.closest('[data-rtq-image-size]'); if (imageSize && s.activeImage) { s.activeImage.classList.remove('rt-img-s', 'rt-img-m', 'rt-img-l'); s.activeImage.classList.add(`rt-img-${imageSize.dataset.rtqImageSize}`); q.update('user'); return; }
     const imageAlign = t.closest('[data-rtq-image-align]'); if (imageAlign && s.activeImage) { s.activeImage.dataset.align = imageAlign.dataset.rtqImageAlign; q.update('user'); return; }
-    if (t.closest('[data-rtq-image-alt]') && s.activeImage) { const alt = prompt('Texte alternatif', s.activeImage.alt || ''); if (alt != null) { s.activeImage.alt = alt; q.update('user'); } return; }
+    if (t.closest('[data-rtq-image-alt]') && s.activeImage) { const img = s.activeImage; void promptModal('Décris l’image pour les lecteurs d’écran (laisser vide si décorative).', { title: 'Texte alternatif', default: img.alt || '' }).then(alt => { if (alt != null) { img.alt = alt.trim(); q.update('user'); } }); return; }
     if (t.closest('[data-rtq-image-delete]') && s.activeImage) { s.activeImage.remove(); q.update('user'); updateContext(s); return; }
     const dice = t.closest('.rt-dice'); if (dice) { document.dispatchEvent(new CustomEvent('app:rich-text-dice', { detail: { formula: dice.dataset.dice, source: 'rich-text' } })); return; }
     if (t.closest('.ql-editor')) { if (!t.closest('td,th')) clearTableSelection(s); closePops(s); updateContext(s, t); }

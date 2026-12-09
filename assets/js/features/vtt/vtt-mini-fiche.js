@@ -1266,7 +1266,7 @@ function _vttSpellCardHtml(s, i, c, uid, canEdit, deckCount = 0, deckMax = Infin
   const toggle = alwaysPrepared
     ? '<div class="toggle on is-always" title="Toujours prêt · aucun emplacement consommé"></div>'
     : canEdit
-    ? `<div class="toggle ${s.actif?'on':''} ${(!canActivate && !s.actif)?'is-locked':''}" data-vtt-fn="_vttToggleMsSort" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}"></div>`
+    ? `<div class="toggle ${s.actif?'on':''} ${(!canActivate && !s.actif)?'is-locked':''}" data-vtt-fn="_vttToggleMsSort" role="button" aria-pressed="${s.actif ? 'true' : 'false'}" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}"></div>`
     : `<div class="toggle ${s.actif?'on':''}"></div>`;
   return `<article class="cs-spellcard ${s.actif?'is-actif':''} ${alwaysPrepared?'is-always-prepared':''} ${vs==='no'?'is-refused':''}" style="--type-col:${typeCol}"
       data-name="${_esc(_norm(s.nom||''))}" data-cat="${_esc(s.catId||'__none')}" data-actif="${s.actif?1:0}">
@@ -1337,7 +1337,7 @@ function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax) {
   }
   const filterType = types.includes('offensif') ? 'off' : types.includes('defensif') ? 'def' : 'uti';
   return `<div class="vtt-ms-sp${open ? ' open' : ''}${s.actif ? ' on' : ''}" style="--tc:${typeCol}" data-name="${_esc(_norm(s.nom || ''))}" data-cat="${_esc(s.catId || '__none')}" data-type="${filterType}" data-actif="${s.actif ? 1 : 0}">
-    <div class="vtt-ms-sp-row" data-vtt-fn="_vttMsToggleSpell" data-vtt-args="${s.id || i}">
+    <div class="vtt-ms-sp-row" data-vtt-fn="_vttMsToggleSpell" role="button" data-vtt-args="${s.id || i}">
       <span class="vtt-ms-sp-ico">${s.icon ? _esc(s.icon) : '✦'}</span>
       <div class="vtt-ms-sp-b"><div class="vtt-ms-sp-nm"><span>${_esc(s.nom || 'Sans nom')}</span>${badges}</div><div class="vtt-ms-sp-meta"><span class="vtt-ms-sp-act ${acfg[2]}" style="--ac:${acfg[1]}">${acfg[0]}</span><span class="vtt-ms-sp-cost-label${cost.costReduced ? ' reduced' : ''}" title="${cost.costReduced ? `Coût de base ${cost.pmBase} ${_esc(cost.resLabel)}` : 'Coût du sort'}">${costHtml}</span></div></div>
       <div class="vtt-ms-sp-main"${primary ? ` style="--fxc:${primary.color}" title="${_esc(primary.lbl || '')}"` : ''}><b>${primary ? `${primary.icon} ${_esc(primary.val)}` : '—'}</b></div>

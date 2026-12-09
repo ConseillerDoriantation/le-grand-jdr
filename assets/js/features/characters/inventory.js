@@ -884,10 +884,10 @@ export async function openSellInvModal(charId, indicesB64, prixVente, nom) {
       <div class="invm-qty">
         <label>Quantité</label>
         <div class="invm-stepper">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="-1" data-max="${maxQte}" data-context="sell">−</button>
+          <button aria-label="Diminuer" type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="-1" data-max="${maxQte}" data-context="sell">−</button>
           <input type="number" id="sell-qty" min="1" max="${maxQte}" value="1"
             data-input="_sellRefreshTotal" data-prix="${prixVente}" data-max="${maxQte}">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="1" data-max="${maxQte}" data-context="sell">+</button>
+          <button aria-label="Augmenter" type="button" class="invm-step" data-action="_invmStep" data-input="sell-qty" data-delta="1" data-max="${maxQte}" data-context="sell">+</button>
         </div>
         <div class="invm-total">
           <span class="invm-total-lbl">Total</span>
@@ -1037,9 +1037,9 @@ export function openDeleteInvModal(charId, indicesB64, nom) {
       <div class="invm-qty">
         <label>Quantité</label>
         <div class="invm-stepper">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="-1" data-max="${maxQte}">−</button>
+          <button aria-label="Diminuer" type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="-1" data-max="${maxQte}">−</button>
           <input type="number" id="del-qty" min="1" max="${maxQte}" value="1">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="1" data-max="${maxQte}">+</button>
+          <button aria-label="Augmenter" type="button" class="invm-step" data-action="_invmStep" data-input="del-qty" data-delta="1" data-max="${maxQte}">+</button>
         </div>
       </div>
 
@@ -1251,9 +1251,9 @@ export async function openSendInvModal(charId, indicesB64OrIndex, nomOrUnused) {
       <div class="invm-qty">
         <label>Quantité à envoyer</label>
         <div class="invm-stepper">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="-1" data-max="${maxQte}">−</button>
+          <button aria-label="Diminuer" type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="-1" data-max="${maxQte}">−</button>
           <input type="number" id="send-qty" min="1" max="${maxQte}" value="1">
-          <button type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="1" data-max="${maxQte}">+</button>
+          <button aria-label="Augmenter" type="button" class="invm-step" data-action="_invmStep" data-input="send-qty" data-delta="1" data-max="${maxQte}">+</button>
         </div>
       </div>` : ''}
 
@@ -1584,11 +1584,11 @@ export async function addInvItem() {
         <div id="loot-sel-nom" style="font-weight:700;font-size:.86rem;color:var(--text);
           min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
         <div style="display:flex;align-items:center;gap:.3rem;flex-shrink:0">
-          <button data-action="_lootQte" data-delta="-1"
+          <button aria-label="Diminuer" data-action="_lootQte" data-delta="-1"
             style="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:1.1rem;color:var(--text);line-height:1">−</button>
           <input type="number" id="loot-qte" value="1" min="1"
             style="width:48px;text-align:center;font-size:.9rem;font-weight:700;background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:4px 0">
-          <button data-action="_lootQte" data-delta="1"
+          <button aria-label="Augmenter" data-action="_lootQte" data-delta="1"
             style="width:28px;height:28px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);cursor:pointer;font-size:1.1rem;color:var(--text);line-height:1">+</button>
         </div>
       </div>
