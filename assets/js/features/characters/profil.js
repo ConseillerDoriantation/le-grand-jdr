@@ -37,7 +37,7 @@ function _ensureBioReactivity() {
     if (_csV3EditingBio) return;
     const c = STATE.activeChar;
     if (c && charSession.getCurrentCharTab?.() === 'profil') {
-      try { charSession.renderTab('profil', c, charSession.getCanEditChar?.() ?? false); } catch (_) {}
+      try { charSession.renderTab('profil', c, charSession.getCanEditChar?.() ?? false); } catch (err) { console.warn('[profil] rendu du profil', err); }
     }
   });
 }
@@ -143,7 +143,7 @@ export function renderCharProfilV3(c, canEdit) {
   _ensureBioReactivity();
   // Bootstrap pres cache pour récupérer la bio rich-text
   if (!(c.id in _profilCache)) {
-    try { renderCharProfil(c, canEdit); } catch {}
+    try { renderCharProfil(c, canEdit); } catch (err) { console.warn('[profil] rendu du profil', err); }
   }
 
   const quote = c.quote || '';

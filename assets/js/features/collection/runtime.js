@@ -33,7 +33,7 @@ const D = { backs: [], shelves: [], items: [], lastVisit: '' };
 const S = Object.assign({ view: 'mj', shelf: 'destin', size: 'm', closed: {} },
   (() => { try { return JSON.parse(localStorage.getItem(LS()) || '{}'); } catch (e) { return {}; } })(),
   { sel: [], anchor: null, q: '', flt: 'all', xp: null, drawer: null, dosPick: null, flip: {}, modal: null });
-const persist = () => { try { localStorage.setItem(LS(), JSON.stringify({ view: S.view, shelf: S.shelf, size: S.size, closed: S.closed })); } catch (e) {} };
+const persist = () => { try { localStorage.setItem(LS(), JSON.stringify({ view: S.view, shelf: S.shelf, size: S.size, closed: S.closed })); } catch { /* stockage indisponible */ } };
 const A = {}, IN = {}, CH = {};
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -177,11 +177,11 @@ function renderShelves() {
 }
 function keep(fn) {
   const a = document.activeElement, k = a?.dataset?.k; let s = null, e = null;
-  try { s = a.selectionStart; e = a.selectionEnd; } catch (x) {}
+  try { s = a.selectionStart; e = a.selectionEnd; } catch { /* input sans sélection (type number…) */ }
   fn();
   if (!k) return;
   const n = document.querySelector(`[data-k="${CSS.escape(k)}"]`);
-  if (n && n !== document.activeElement) { n.focus({ preventScroll: true }); try { if (s != null) n.setSelectionRange(s, e); } catch (x) {} }
+  if (n && n !== document.activeElement) { n.focus({ preventScroll: true }); try { if (s != null) n.setSelectionRange(s, e); } catch { /* input sans sélection (type number…) */ } }
 }
 
 /* ── toasts, enregistrement, annulation ──────────────────── */

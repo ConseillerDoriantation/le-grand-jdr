@@ -1054,7 +1054,7 @@ registerActions({
       const live = document.querySelector('[data-input="_advSearch"]');
       if (!live) return;
       live.focus({ preventScroll: true });
-      try { live.setSelectionRange(start, end); } catch {}
+      try { live.setSelectionRange(start, end); } catch { /* input sans sélection (type number…) */ }
     });
   },
   _advSelect: button => {

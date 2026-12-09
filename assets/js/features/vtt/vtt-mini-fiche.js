@@ -835,7 +835,7 @@ async function _vttMsRecycle(charId, uid, invIndex) {
   if (!cat) { showNotif('Cet objet ne peut pas être démonté.', 'info'); return; }
 
   await _msEnsureShop();
-  try { await Promise.all([loadCraftSettings(), loadUpgradeSettings()]); } catch {}
+  try { await Promise.all([loadCraftSettings(), loadUpgradeSettings()]); } catch (err) { console.warn('[vtt-mini-fiche] chargement des réglages d’artisanat', err); }
   const cfg = getCraftSettings();
   const upgradeCfg = getUpgradeSettings();
   const cost = Math.max(0, Number(upgradeCfg.trait?.deconstructCost) || 0);
@@ -2185,7 +2185,7 @@ async function _forgeRun() {
   _forgeBusy = false;
 
   // 5) Jet de compétence (stats) + log VTT (visible à la table).
-  try { await bumpSkill(c.id, c.nom || '', comp.disc ? `Forge · ${comp.disc}` : 'Forge', { natural: d20, total: res.roll.total, crit: d20 === 20, fumble: d20 === 1 }); } catch {}
+  try { await bumpSkill(c.id, c.nom || '', comp.disc ? `Forge · ${comp.disc}` : 'Forge', { natural: d20, total: res.roll.total, crit: d20 === 20, fumble: d20 === 1 }); } catch (err) { console.warn('[vtt-mini-fiche] statistique du jet de forge', err); }
   const authorName = STATE.profile?.pseudo || STATE.profile?.prenom || c.nom || 'Joueur';
   addDoc(_logCol(), {
     type: 'craft', authorId: STATE.user?.uid || null, authorName, characterId: charId || null,

@@ -590,7 +590,7 @@ function _statsLoadAwardPrefs() {
   } catch { _statsHiddenAwards = new Set(['mage', 'emotes', 'rolls']); }
 }
 function _statsSaveAwardPrefs() {
-  try { localStorage.setItem(_STATS_AWARD_PREF_KEY, JSON.stringify([..._statsHiddenAwards])); } catch {}
+  try { localStorage.setItem(_STATS_AWARD_PREF_KEY, JSON.stringify([..._statsHiddenAwards])); } catch { /* stockage indisponible */ }
 }
 
 function _statsNormCombat(cm = {}) {

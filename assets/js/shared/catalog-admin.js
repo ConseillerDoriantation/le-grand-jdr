@@ -50,7 +50,7 @@ function _derivedColor(item, color) {
 }
 
 function _destroySortable() {
-  try { _sortable?.destroy?.(); } catch {}
+  try { _sortable?.destroy?.(); } catch { /* déjà détruit */ }
   _sortable = null;
 }
 

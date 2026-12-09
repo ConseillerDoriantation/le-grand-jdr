@@ -551,9 +551,9 @@ export function primeSessionData() {
 // Tear down tous les listeners session + vide le cache.
 // Appelé : changement d'aventure, logout.
 export function releaseSessionData() {
-  _liveCollections.forEach(entry => { try { entry.unsub?.(); } catch (_) {} });
+  _liveCollections.forEach(entry => { try { entry.unsub?.(); } catch { /* déjà désabonné */ } });
   _liveCollections.clear();
-  _liveDocs.forEach(entry => { try { entry.unsub?.(); } catch (_) {} });
+  _liveDocs.forEach(entry => { try { entry.unsub?.(); } catch { /* déjà désabonné */ } });
   _liveDocs.clear();
   _inflight.clear();
   _cache.clear();

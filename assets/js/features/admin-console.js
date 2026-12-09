@@ -291,7 +291,7 @@ function _cmjOpen(vm) {
 }
 function _cmjSetTab(id, { syncRoute = true } = {}) {
   if (!['todo', 'players', 'settings'].includes(id)) return;
-  _cmjState.tab = id; try { localStorage.setItem(_CMJ_TAB_KEY, id); } catch {}
+  _cmjState.tab = id; try { localStorage.setItem(_CMJ_TAB_KEY, id); } catch { /* stockage indisponible */ }
   if (syncRoute) setRouteSub('admin', id);
   _cmjState.refocus = null; _cmjRender(); window.scrollTo(0, 0);
 }
@@ -391,7 +391,7 @@ function _cmjRenderSettings() {
 function _cmjAfterRender() {
   if (_cmjState.refocus) {
     const el = document.getElementById(_cmjState.refocus);
-    if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch {} }
+    if (el) { el.focus(); try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* input sans sélection (type number…) */ } }
     _cmjState.refocus = null;
   }
 }
@@ -433,7 +433,7 @@ function _cmjMount() {
     if (t.hasAttribute('data-cmj-autoall')) { return _cmjRepairAll(); }
     if (t.dataset.cmjPf) { _cmjState.pf = t.dataset.cmjPf; return _cmjRender(); }
     if (t.dataset.cmjPsort) { _cmjState.psort = t.dataset.cmjPsort; return _cmjRender(); }
-    if (t.dataset.cmjGoto) { _cmjState.sec = 'all'; _cmjState.tab = 'todo'; try { localStorage.setItem(_CMJ_TAB_KEY, 'todo'); } catch {} setRouteSub('admin', 'todo'); _cmjState.cur = _cmjVisible().findIndex(i => i.id === t.dataset.cmjGoto); _cmjRender(); const r = document.querySelector(`.cmj-row[data-id="${CSS.escape(t.dataset.cmjGoto)}"]`); if (r) { r.classList.add('flash'); r.querySelector('.cmj-rw')?.focus({ preventScroll: false }); } return; }
+    if (t.dataset.cmjGoto) { _cmjState.sec = 'all'; _cmjState.tab = 'todo'; try { localStorage.setItem(_CMJ_TAB_KEY, 'todo'); } catch { /* stockage indisponible */ } setRouteSub('admin', 'todo'); _cmjState.cur = _cmjVisible().findIndex(i => i.id === t.dataset.cmjGoto); _cmjRender(); const r = document.querySelector(`.cmj-row[data-id="${CSS.escape(t.dataset.cmjGoto)}"]`); if (r) { r.classList.add('flash'); r.querySelector('.cmj-rw')?.focus({ preventScroll: false }); } return; }
     if (t.classList.contains('cmj-rw') && !e.target.closest('button')) { _cmjState.cur = +t.dataset.cmjIdx; _cmjMoveCur(0); const id = t.parentElement.dataset.id; if (_cmjVisible().find(i => i.id === id)?.spell) _cmjToggle(id); }
   });
   document.addEventListener('input', e => {
@@ -783,7 +783,7 @@ registerActions({
     // charge la feuille correspondante AVANT d'ouvrir (sinon modale sans style).
     const cssPage = { 'characters': 'characters', 'histoire': 'histoire', 'vtt/vtt': 'vtt', '../shared/rarity': 'shop', '../shared/artisan-settings': 'shop' }[mod];
     if (cssPage) {
-      try { const { _ensureFeatureCss } = await import('../core/navigation.js'); await _ensureFeatureCss(cssPage); } catch {}
+      try { const { _ensureFeatureCss } = await import('../core/navigation.js'); await _ensureFeatureCss(cssPage); } catch (err) { console.warn('[admin-console] chargement du CSS de la page', err); }
     }
     const loaded = await import(`./${mod}.js`);
     if (typeof loaded?.[fn] === 'function') { loaded[fn](); return; }
@@ -793,7 +793,7 @@ registerActions({
   },
   // File de validation des sorts (tous les persos) : styles de la fiche perso + module à la demande.
   _openSpellReview: async (btn) => {
-    try { const { _ensureFeatureCss } = await import('../core/navigation.js'); await _ensureFeatureCss('characters'); } catch {}
+    try { const { _ensureFeatureCss } = await import('../core/navigation.js'); await _ensureFeatureCss('characters'); } catch (err) { console.warn('[admin-console] chargement du CSS de la page', err); }
     const { openSpellReview } = await import('./characters/spell-review.js');
     openSpellReview({ charId: btn.dataset.charId, spellId: btn.dataset.spellId, idx: Number(btn.dataset.idx) });
   },

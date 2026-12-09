@@ -331,7 +331,7 @@ export async function toggleCharElement(charId, elemId) {
       const magicTypes = getMagicTypes(allTypes);
       const el = document.getElementById(`cs-elements-${charId}`);
       if (el) el.innerHTML = _renderElementAccessHtml(c, magicTypes, true);
-    } catch {}
+    } catch (err) { console.warn('[combat] affichage des accès élémentaires', err); }
   }
   showNotif('Éléments mis à jour.', 'success');
 }

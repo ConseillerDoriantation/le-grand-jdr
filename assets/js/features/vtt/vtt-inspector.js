@@ -227,7 +227,7 @@ export function _renderInspector(t) {
     // La désélection MJ doit immédiatement remplacer les modificateurs de l'ancien
     // token par les jets neutres MJ, même si _renderInspectorImpl sort tôt.
     if (document.getElementById('vtt-dice-panel')?.dataset.open === '1') {
-      try { _renderDicePanel(); } catch {}
+      try { _renderDicePanel(); } catch (err) { console.warn('[vtt-inspector] rendu du panneau de dés', err); }
     }
     return result;
   }

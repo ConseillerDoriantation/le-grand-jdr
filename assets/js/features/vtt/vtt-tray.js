@@ -44,11 +44,11 @@ let _reelCompact      = (() => { try { return localStorage.getItem('vtt-bar-mode
 let _reelSortable     = null;
 let _reelPopoverSortables = [];
 let _reelPopoverOutsideHandler = null;
-const _savePageFolderFilter = () => { try { localStorage.setItem('vtt-page-folder-filter', _pageFolderFilter); } catch {} };
+const _savePageFolderFilter = () => { try { localStorage.setItem('vtt-page-folder-filter', _pageFolderFilter); } catch { /* stockage indisponible */ } };
 const _pageFoldClosed = (() => { // dossiers de pages repliés (persistés)
   try { return new Set(JSON.parse(localStorage.getItem('vtt-page-folds') || '[]')); } catch { return new Set(); }
 })();
-const _savePageFolds = () => { try { localStorage.setItem('vtt-page-folds', JSON.stringify([..._pageFoldClosed])); } catch {} };
+const _savePageFolds = () => { try { localStorage.setItem('vtt-page-folds', JSON.stringify([..._pageFoldClosed])); } catch { /* stockage indisponible */ } };
 // Sous-sections togglables (en ligne reste toujours visible) — persistées
 // par navigateur via localStorage, défaut : repliées (le MJ regarde d'abord
 // les joueurs présents).
@@ -56,8 +56,8 @@ const _loadTrayPref = (k, dflt = false) => {
   try { const v = localStorage.getItem('vtt-tray-' + k); return v == null ? dflt : v === '1'; }
   catch { return dflt; }
 }
-const _saveTrayPref = (k, v) => { try { localStorage.setItem('vtt-tray-' + k, v ? '1' : '0'); } catch {} };
-const _saveReserveFilter = () => { try { localStorage.setItem('vtt-reserve-filter', _reserveFilter); } catch {} };
+const _saveTrayPref = (k, v) => { try { localStorage.setItem('vtt-tray-' + k, v ? '1' : '0'); } catch { /* stockage indisponible */ } };
+const _saveReserveFilter = () => { try { localStorage.setItem('vtt-reserve-filter', _reserveFilter); } catch { /* stockage indisponible */ } };
 let _trayOnOpen  = _loadTrayPref('on', true); // « En ligne » ouvert par défaut (joueurs présents à invoquer)
 let _trayOffOpen = _loadTrayPref('off');
 let _trayNpcOpen = _loadTrayPref('npc');
@@ -83,7 +83,7 @@ export function _vttDistributionFilter(filter) {
 export function _vttReserveFilter(f) { _reserveFilter = f || 'all'; _saveReserveFilter(); _renderTraySoon(); }
 export function _vttReserveLayout(layout) {
   _reserveLayout = layout === 'list' ? 'list' : 'grid';
-  try { localStorage.setItem('vtt-reserve-layout', _reserveLayout); } catch {}
+  try { localStorage.setItem('vtt-reserve-layout', _reserveLayout); } catch { /* stockage indisponible */ }
   _renderTraySoon();
 }
 export function _vttReservePick(id, event = null) {
@@ -174,7 +174,7 @@ export function _vttBstClearSearch() { _bstSearch = ''; _renderTraySoon(); }
 // Onglets du panneau MJ (Scènes / Réserve / Bestiaire / Images) — affiche une vue à la fois.
 export function _vttTrayTab(tab) {
   _trayTab = tab;
-  try { localStorage.setItem('vtt-tray-tab', tab); } catch (_) {}
+  try { localStorage.setItem('vtt-tray-tab', tab); } catch { /* stockage indisponible */ }
   document.querySelectorAll('#vtt-tray .vtt-tray-tab').forEach((b) => {
     const active = b.dataset.tab === tab;
     b.classList.toggle('active', active);
@@ -477,7 +477,7 @@ export function _renderTrayImpl() {
 
   if (focusedSearch != null) {
     const inp = document.querySelector(`.vtt-tray-search-input[data-search="${focusedSearch}"]`);
-    if (inp) { inp.focus(); if (caretPos != null) { try { inp.setSelectionRange(caretPos, caretPos); } catch (_) {} } }
+    if (inp) { inp.focus(); if (caretPos != null) { try { inp.setSelectionRange(caretPos, caretPos); } catch { /* input sans sélection (type number…) */ } } }
   }
 
   // Restaure le défilement après tous les rebuilds de la vue Scènes (clampé si la
@@ -751,7 +751,7 @@ export function _renderPageList() {
 
   if (searchFocused) {
     const inp = document.getElementById('vtt-page-search');
-    if (inp) { inp.focus(); if (caretPos != null) { try { inp.setSelectionRange(caretPos, caretPos); } catch {} } }
+    if (inp) { inp.focus(); if (caretPos != null) { try { inp.setSelectionRange(caretPos, caretPos); } catch { /* input sans sélection (type number…) */ } } }
   }
   const _newList = el.querySelector('.vtt-page-list');
   if (_newList) _newList.scrollTop = _listTop;
@@ -761,7 +761,7 @@ export function _renderPageList() {
 
 let _pageSortables = [];
 export function _destroyPageSortables() {
-  _pageSortables.forEach(s => { try { s.destroy(); } catch {} });
+  _pageSortables.forEach(s => { try { s.destroy(); } catch { /* déjà détruit */ } });
   _pageSortables = [];
 }
 // Initialise le drag & drop : pages (entre dossiers) + dossiers (réordonner).
@@ -845,14 +845,14 @@ export function _vttReelFolderMenu(event) {
 export function _vttReelToggle() {
   _closeScenePopover();
   _reelCompact = !_reelCompact;
-  try { localStorage.setItem('vtt-bar-mode', _reelCompact ? 'compact' : 'strip'); } catch {}
+  try { localStorage.setItem('vtt-bar-mode', _reelCompact ? 'compact' : 'strip'); } catch { /* stockage indisponible */ }
   _renderPageTabs();
 }
 
 function _closeScenePopover() {
   const popover = document.getElementById('vtt-scene-popover');
   if (popover) popover.hidden = true;
-  _reelPopoverSortables.forEach(sortable => { try { sortable.destroy(); } catch {} });
+  _reelPopoverSortables.forEach(sortable => { try { sortable.destroy(); } catch { /* déjà détruit */ } });
   _reelPopoverSortables = [];
   if (_reelPopoverOutsideHandler) {
     document.removeEventListener('pointerdown', _reelPopoverOutsideHandler, true);
@@ -909,7 +909,7 @@ export function _vttReelAll() {
   popover.innerHTML = `<div class="vtt-scene-popover-head"><h3>Scènes</h3><label class="vtt-scene-popover-search">${searchIcon}<input type="search" placeholder="Rechercher une scène, un dossier…" data-vtt-fn="_vttScenePopoverSearch" data-vtt-on="input" data-vtt-args="$value"></label><button type="button" class="vtt-scene-popover-new" data-vtt-fn="_vttAddPage">${plusIcon}Nouvelle</button><button type="button" class="vtt-scene-popover-close" data-vtt-fn="_vttReelAll" aria-label="Fermer">×</button></div>
     <div class="vtt-scene-popover-body"><div class="vtt-scene-popover-folders">${grouped.map(group => `<section class="vtt-scene-popover-folder" data-folder="${encodeURIComponent(group.folder)}"><h4><i>⋮⋮</i><span>${_esc(_pageFolderLabel(group.folder))}</span><b>${group.pages.length}</b><em></em></h4><div class="vtt-scene-popover-grid">${group.pages.map(sceneCard).join('')}</div></section>`).join('')}</div><div class="vtt-scene-popover-empty" hidden>Aucune scène ne correspond.<button type="button" data-vtt-fn="_vttAddPage">${plusIcon}Créer une scène</button></div></div>`;
   popover.hidden = false;
-  _reelPopoverSortables.forEach(sortable => { try { sortable.destroy(); } catch {} });
+  _reelPopoverSortables.forEach(sortable => { try { sortable.destroy(); } catch { /* déjà détruit */ } });
   _reelPopoverSortables = [];
   const persistPages = async () => {
     const batch = writeBatch(db);
@@ -1023,7 +1023,7 @@ export function _renderSceneReel() {
   el.innerHTML = `<button type="button" class="vtt-reel-folder" data-vtt-fn="_vttReelFolderMenu" data-vtt-args="$event" title="Changer de dossier"><small>Dossier · ${currentFolderCount}</small><span>${folderIcon}<b>${_esc(currentFolderLabel)}</b>${downIcon}</span></button>
     <div class="vtt-reel-track" id="vtt-reel-track">${cards}<button type="button" class="vtt-reel-new" data-vtt-fn="_vttAddPage"${_pageFolderFilter === 'all' ? '' : ` data-vtt-args="${encodeURIComponent(_pageFolderFilter)}"`}><span>＋</span><b>Nouvelle scène</b></button></div>
     <div class="vtt-reel-tools"><button type="button" data-vtt-fn="_vttReelAll" title="Toutes les scènes">${gridIcon}</button><button type="button" data-vtt-fn="_vttReelToggle" title="Réduire la pellicule">${upIcon}</button></div>`;
-  try { _reelSortable?.destroy(); } catch {}
+  try { _reelSortable?.destroy(); } catch { /* déjà détruit */ }
   _reelSortable = null;
   const track = document.getElementById('vtt-reel-track');
   if (track && pages.length > 1) {

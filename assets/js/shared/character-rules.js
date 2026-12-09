@@ -552,7 +552,7 @@ function _crRefreshLive() {
 }
 
 /* ── Actions ── */
-function _crSelect(path) { _activeFormulaPath = path; _crMore = false; try { localStorage.setItem('cr-active-formula', path); } catch {} _crRenderAll(); }
+function _crSelect(path) { _activeFormulaPath = path; _crMore = false; try { localStorage.setItem('cr-active-formula', path); } catch { /* stockage indisponible */ } _crRenderAll(); }
 function _crInsertAt(text, wrapTpl) {
   const ta = document.getElementById('cr-src'); if (!ta) return;
   const s = ta.selectionStart ?? ta.value.length, e = ta.selectionEnd ?? s, sel = ta.value.slice(s, e);
@@ -611,7 +611,7 @@ function _crMount() {
       const p = document.querySelector('.cr-ctx p'); if (p) { p.className = _crLimitsBad() ? 'err' : ''; p.textContent = _crLimitsBad() ? 'Le plancher doit être inférieur ou égal au plafond.' : 'Le résultat est borné entre ces deux valeurs. Laisse vide pour ne pas limiter.'; }
     }
     else if ('crBase' in d) { _draft.armorBases.none = Number(t.value) || 0; _crRefreshLive(); }
-    else if (d.crTv) { const m = _formulaMeta(); _crTest[m.key] = { ...(_crTest[m.key] || {}), [d.crTv]: Number(t.value) || 0 }; const id = t.id; _crRefreshLive(); const n = document.getElementById(id); if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch {} } }
+    else if (d.crTv) { const m = _formulaMeta(); _crTest[m.key] = { ...(_crTest[m.key] || {}), [d.crTv]: Number(t.value) || 0 }; const id = t.id; _crRefreshLive(); const n = document.getElementById(id); if (n) { n.focus(); try { n.setSelectionRange(n.value.length, n.value.length); } catch { /* input sans sélection (type number…) */ } } }
   });
   document.addEventListener('keydown', e => {
     if (!document.querySelector('.cr')) return;
@@ -641,7 +641,7 @@ export async function openCharacterRulesAdmin() {
   await loadCharacterRules();
   _draft = _clone(getCharacterRules());
   _crTest = {};
-  let stored = ''; try { stored = localStorage.getItem('cr-active-formula') || ''; } catch {}
+  let stored = ''; try { stored = localStorage.getItem('cr-active-formula') || ''; } catch { /* stockage indisponible */ }
   _activeFormulaPath = ALL_FORMULA_META.some(m => _formulaPath(m) === stored) ? stored : 'modifier.formula';
   _renderRulesModal();
 }

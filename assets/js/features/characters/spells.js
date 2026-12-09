@@ -546,7 +546,7 @@ async function _sortsReplaceWith(outIdx) {
 // re-render (pour rafraîchir les data-sort-idx, sinon une 2ᵉ dépose serait fausse).
 let _sortCardSortables = [];
 export function bindSortCardsDnd(c, canEdit) {
-  _sortCardSortables.forEach(s => { try { s.destroy(); } catch {} });
+  _sortCardSortables.forEach(s => { try { s.destroy(); } catch { /* déjà détruit */ } });
   _sortCardSortables = [];
   if (!canEdit || _sortsHasActiveOrderFilter()) return;
   document.querySelectorAll('.cs-grim-rows').forEach(grid => {

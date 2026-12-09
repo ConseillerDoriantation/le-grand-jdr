@@ -2855,13 +2855,13 @@ function _hideActBar() { _hideActionHud(); }
 // Replié = barre fine (en-tête token seul) → la carte est rendue ; déplié =
 // cartes d'action visibles. Distinct du ✕ (qui ferme tout le tiroir).
 let _hudCollapsed = false;
-try { _hudCollapsed = localStorage.getItem('vtt-hud-collapsed') === '1'; } catch {}
+try { _hudCollapsed = localStorage.getItem('vtt-hud-collapsed') === '1'; } catch { /* stockage indisponible */ }
 function _applyHudCollapsed() {
   document.getElementById('vtt-action-hud')?.classList.toggle('is-collapsed', _hudCollapsed);
 }
 function _vttToggleHudCollapse() {
   _hudCollapsed = !_hudCollapsed;
-  try { localStorage.setItem('vtt-hud-collapsed', _hudCollapsed ? '1' : '0'); } catch {}
+  try { localStorage.setItem('vtt-hud-collapsed', _hudCollapsed ? '1' : '0'); } catch { /* stockage indisponible */ }
   _applyHudCollapsed();
 }
 // Conteneur du HUD : overlay absolu en bas du container Konva (créé à la volée).
@@ -3399,7 +3399,7 @@ function _rangeLegend() {
   legend.querySelector('button').addEventListener('click', event => {
     event.stopPropagation();
     const active = _rangePathMode() !== 'path';
-    try { localStorage.setItem(RANGE_PATH_MODE_KEY, active ? '1' : '0'); } catch {}
+    try { localStorage.setItem(RANGE_PATH_MODE_KEY, active ? '1' : '0'); } catch { /* stockage indisponible */ }
     _refreshRanges(state.token.id, VS.tokens[state.token.id]?.data);
   });
   wrap.appendChild(legend); state.legend = legend;
@@ -3613,7 +3613,7 @@ function _emoteRetire(rec) {
   clearTimeout(rec.timer);
   const g = rec.group, K = window.Konva;
   if (_emoteStacks[rec.tokenId] === rec) _emoteStacks[rec.tokenId] = null;
-  if (!g || g.getStage() === null) { try { g?.destroy(); } catch {} VS.layers.ping?.batchDraw(); return; }
+  if (!g || g.getStage() === null) { try { g?.destroy(); } catch { /* déjà détruit */ } VS.layers.ping?.batchDraw(); return; }
   g.to({ y: g.y() - CELL * 0.5, opacity: 0, scaleX: g.scaleX() * 0.85, scaleY: g.scaleY() * 0.85,
     duration: 0.4, easing: K.Easings.EaseIn,
     onFinish: () => { g.destroy(); VS.layers.ping?.batchDraw(); } });
@@ -10221,7 +10221,7 @@ function _emitOneZoneFx(v) {
         },
       }, { merge: true }).catch(() => {});
     }
-  } catch {}
+  } catch (err) { console.warn('[vtt] effet visuel de sort', err); }
 }
 
 /** Overlay Konva des cases d'une zone, qui apparaît puis s'estompe (~1,7 s). */
@@ -10447,7 +10447,7 @@ async function _vttRollAttack() {
   // Sort à ZONE : l'empreinte a été différée à _zoneValidate → on la dessine ET
   // on la diffuse à tous MAINTENANT, à l'ENVOI de la résolution (pas à l'ouverture
   // de la modale). opt est propre à ce cast → aucune empreinte parasite ailleurs.
-  if (opt?._zoneFx) { try { opt._zoneFx(); } catch {} opt._zoneFx = null; }
+  if (opt?._zoneFx) { try { opt._zoneFx(); } catch { /* effet déjà retiré */ } opt._zoneFx = null; }
 
   // `let` : une technique « avec l'avantage seulement » est retirée au moment du
   // jet si le mode final n'est pas l'avantage (voir plus bas).
@@ -10498,7 +10498,7 @@ async function _vttRollAttack() {
           },
         }, { merge: true }).catch(() => {});
       }
-    } catch {}
+    } catch (err) { console.warn('[vtt] effet visuel de sort', err); }
   }
   // Snapshot pré-action pour l'annulation MJ (attaché aux logs de l'action).
   const _undoSnap = _captureUndoSnapshot(srcId, [...targetIds, ...potentialSplashTargetIds]);
@@ -11763,7 +11763,7 @@ async function _vttRollAttack() {
             techniqueFire: { n, pageId: VS.activePage?.id || null, areas: techniqueAreas },
           }, { merge: true }).catch(() => {});
         }
-      } catch {}
+      } catch (err) { console.warn('[vtt] effet visuel de technique', err); }
     }
 
     // ── Bonus dégâts depuis buff d'enchantement arme actif sur le lanceur ──
@@ -13002,7 +13002,7 @@ export function _renderAllTokens() {
   VS.layers.token?.batchDraw();
   // La fiche reflète le token sélectionné (MJ) ou, à défaut, le personnage du
   // joueur — tenue à jour à chaque re-rendu large des tokens.
-  try { _renderInspectorSoon(); } catch {}
+  try { _renderInspectorSoon(); } catch (err) { console.warn('[vtt] rendu de l’inspecteur', err); }
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -13619,7 +13619,7 @@ function _syncPlayerNpcWatch() {
   let removed = false;
   for (const [id, unsub] of _playerNpcSubs) {
     if (needed.has(id)) continue;
-    try { unsub(); } catch {}
+    try { unsub(); } catch { /* déjà désabonné */ }
     _playerNpcSubs.delete(id);
     if (_playerNpcDocs.delete(id)) removed = true;
   }
@@ -13634,7 +13634,7 @@ function _syncPlayerNpcWatch() {
   if (removed) _playerNpcApply([..._playerNpcDocs.values()]);
 }
 function _stopPlayerNpcWatch() {
-  for (const unsub of _playerNpcSubs.values()) { try { unsub(); } catch {} }
+  for (const unsub of _playerNpcSubs.values()) { try { unsub(); } catch { /* déjà désabonné */ } }
   _playerNpcSubs.clear();
   _playerNpcDocs.clear();
   _playerNpcApply = null;
@@ -13682,7 +13682,7 @@ function _watchVttStream(start, { pausable = true } = {}) {
 }
 function _pauseVttStreams() {
   for (const stream of _pausableStreams) {
-    try { stream.unsub?.(); } catch {}
+    try { stream.unsub?.(); } catch { /* déjà désabonné */ }
     stream.unsub = null;
   }
 }
@@ -13701,9 +13701,9 @@ let _rebindSceneSubscriptions = null;
 let _sceneHiddenTimer = null;
 
 function _clearSceneSubscriptions() {
-  _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch {} });
-  _baseTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch {} });
-  if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch {} _sceneAnnotUnsub = null; }
+  _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
+  _baseTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
+  if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
 }
 
 // Appelé par le panneau de scènes après avoir changé VS.activePage. Les joueurs
@@ -14081,8 +14081,8 @@ function _initListeners() {
   const inBaseScope = d => STATE.isAdmin ? isCastToken(d) : (!d?.pageId && isMine(d));
   _rebindSceneSubscriptions = () => {
     const pageId = VS.activePage?.id;
-    _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch {} });
-    if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch {} _sceneAnnotUnsub = null; }
+    _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
+    if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
 
     // Retire du cache local les tokens qui ne relèvent plus d'aucun flux (scène quittée).
     for (const [id, entry] of Object.entries(VS.tokens)) {
@@ -15096,7 +15096,7 @@ function _sceneGridGuess(image, probedRatio = 0) {
 }
 function _scenePrettyName(value = '') {
   let decoded = String(value || '');
-  try { decoded = decodeURIComponent(decoded); } catch {}
+  try { decoded = decodeURIComponent(decoded); } catch { /* déjà décodé */ }
   return decoded
     .replace(/\.[a-z0-9]{2,5}(?:\?.*)?$/i, '')
     .replace(/\b\d{1,3}\s*[x×]\s*\d{1,3}\b/ig, '')
@@ -16924,7 +16924,7 @@ function _vttFilterDelegates(tokenId, value) {
     const el = document.getElementById('vtt-deleg-search');
     if (el) {
       el.focus();
-      try { el.setSelectionRange(el.value.length, el.value.length); } catch {}
+      try { el.setSelectionRange(el.value.length, el.value.length); } catch { /* input sans sélection (type number…) */ }
     }
   });
 }
@@ -17974,7 +17974,7 @@ function _vttDistributionPin() {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !_slideOpen || _slidePinned) return;
   if (_aimOpt) return;
-  try { if (_vttIsTypingTarget(e.target)) return; } catch {}
+  try { if (_vttIsTypingTarget(e.target)) return; } catch { /* cible sans élément */ }
   _vttSlideClose();
 });
 
@@ -18400,7 +18400,7 @@ export const VTT_ACTIONS = {
   _vttStructureHelpToggle,
   _vttDismissRotate: () => {
     _vttRotateDismissed = true;
-    try { sessionStorage.setItem('vtt-rotate-dismissed', '1'); } catch {}
+    try { sessionStorage.setItem('vtt-rotate-dismissed', '1'); } catch { /* stockage indisponible */ }
     document.querySelectorAll('.vtt-rotate-prompt').forEach(el => el.classList.add('dismissed'));
   },
   _vttActBarCat,
@@ -18418,14 +18418,14 @@ export const VTT_ACTIONS = {
     const on = vttLowFx();
     try {
       window.Konva.pixelRatio = on ? 1 : vttCanvasPixelRatio(window.devicePixelRatio, navigator.deviceMemory, navigator.hardwareConcurrency);
-      VS.stage?.getLayers?.().forEach(l => { try { l.getCanvas().setPixelRatio(window.Konva.pixelRatio); l.getHitCanvas?.()?.setPixelRatio(window.Konva.pixelRatio); } catch {} });
-    } catch {}
+      VS.stage?.getLayers?.().forEach(l => { try { l.getCanvas().setPixelRatio(window.Konva.pixelRatio); l.getHitCanvas?.()?.setPixelRatio(window.Konva.pixelRatio); } catch { /* couche sans canvas */ } });
+    } catch (err) { console.warn('[vtt] changement de qualité graphique', err); }
     // Reconstruit tokens ET annotations : à l'activation, leurs ombres (shadowBlur,
     // très coûteuses sous Firefox) sont coupées au build ; à la désactivation, elles
     // reviennent. Puis balayage global du stage pour couper les ombres restantes.
-    try { _renderAllTokens(); } catch {}
-    try { _renderAnnotLayer(); } catch {}
-    if (on) { try { _stripShadows(VS.stage); } catch {} }
+    try { _renderAllTokens(); } catch (err) { console.warn('[vtt] rendu des tokens', err); }
+    try { _renderAnnotLayer(); } catch (err) { console.warn('[vtt] rendu des annotations', err); }
+    if (on) { try { _stripShadows(VS.stage); } catch (err) { console.warn('[vtt] retrait des ombres', err); } }
     VS.stage?.batchDraw?.();
     document.getElementById('vtt-root')?.toggleAttribute('data-vtt-lowfx', on);  // coupe les backdrop-filter (CSS)
     const b = document.querySelector('.vtt-tool-float-tools [data-vtt-fn="_vttToggleLowFx"]');

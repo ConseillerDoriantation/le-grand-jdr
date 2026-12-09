@@ -241,7 +241,7 @@ function _vttTrackerFocus(tokId) {
   const t = VS.tokens[tokId]?.data;
   if (!t) return;
   if (STATE.isAdmin || t.type !== 'enemy') {
-    try { _select(tokId); } catch {}
+    try { _select(tokId); } catch (err) { console.warn('[vtt-combat-tracker] sélection du token', err); }
   }
 }
 

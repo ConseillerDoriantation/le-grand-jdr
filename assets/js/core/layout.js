@@ -129,7 +129,7 @@ function _initSidebarExpansion() {
 function _initCollapsibleSections() {
   const KEY = 'jdr-sidebar-sections';
   let state = {};
-  try { state = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+  try { state = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* stockage indisponible */ }
 
   const sections = document.querySelectorAll('details.sidebar-section[data-section]');
   sections.forEach((sec) => {
@@ -140,9 +140,9 @@ function _initCollapsibleSections() {
     sec.dataset.collapsibleBound = '1';
     sec.addEventListener('toggle', () => {
       let s = {};
-      try { s = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch {}
+      try { s = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* stockage indisponible */ }
       s[id] = sec.open;
-      try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
+      try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* stockage indisponible */ }
     });
   });
 }
@@ -427,7 +427,7 @@ function _readPins() {
     return Array.isArray(a) ? a.filter(x => typeof x === 'string') : PINS_DEFAULT.slice();
   } catch { return PINS_DEFAULT.slice(); }
 }
-function _writePins(a) { try { localStorage.setItem(LS_PINS, JSON.stringify(a)); } catch {} }
+function _writePins(a) { try { localStorage.setItem(LS_PINS, JSON.stringify(a)); } catch { /* stockage indisponible */ } }
 
 // Registre id → { label, iconHref, section } construit depuis le markup réel
 // (source unique de vérité) + les deux pages spéciales (sigil / CTA).
@@ -531,7 +531,7 @@ function _toggleRail() {
   if (!sb) return;
   const on = !sb.classList.contains('rail');
   _applyRail(on);
-  try { localStorage.setItem(LS_RAIL, on ? '1' : '0'); } catch {}
+  try { localStorage.setItem(LS_RAIL, on ? '1' : '0'); } catch { /* stockage indisponible */ }
 }
 
 // ── Menu de profil (s'ouvre vers le haut, accessible en rail) ─────────────
@@ -594,7 +594,7 @@ function _renderPlayCTA() {
     : 'Jouer maintenant, ouvrir la table virtuelle');
 }
 function _stopSessionWatch() {
-  try { _sessionUnsub?.(); } catch {}
+  try { _sessionUnsub?.(); } catch { /* déjà désabonné */ }
   _sessionUnsub = null;
   _sessionAdventureId = null;
   _sessionLive = false;
@@ -611,7 +611,7 @@ function _startSessionWatch() {
         _sessionLive = !!(d && d.live);
         _renderPlayCTA();
       });
-    } catch {}
+    } catch (err) { console.warn('[layout] abonnement à la session VTT', err); }
   }
 }
 
@@ -631,7 +631,7 @@ document.addEventListener('visibilitychange', () => {
     _sessionHiddenTimer = setTimeout(() => {
       _sessionHiddenTimer = null;
       if (!document.hidden || !_sessionUnsub) return;
-      try { _sessionUnsub(); } catch {}
+      try { _sessionUnsub(); } catch { /* déjà désabonné */ }
       _sessionUnsub = null;
     }, 120_000);
   } else if (_sessionAdventureId && !_sessionUnsub) {
@@ -648,7 +648,7 @@ function _initSidebar() {
   _renderSidebarPins();
   _refreshStars();
   let rail = false;
-  try { rail = localStorage.getItem(LS_RAIL) === '1'; } catch {}
+  try { rail = localStorage.getItem(LS_RAIL) === '1'; } catch { /* stockage indisponible */ }
   _applyRail(rail);
   _startSessionWatch();
   _renderPlayCTA();

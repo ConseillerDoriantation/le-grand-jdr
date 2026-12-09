@@ -71,7 +71,7 @@ async function _applyGold(charId, entries, opts = {}) {
     // Applique aussi le extra payload localement pour rester en phase
     if (opts.extraPayload) Object.assign(c, opts.extraPayload);
     if (opts.refreshUI !== false) {
-      try { charSession.refresh(c); } catch {}
+      try { charSession.refresh(c); } catch (err) { console.warn('[economy] rafraîchissement de la fiche', err); }
     }
     return { ok: true, newBalance: calcOr(c) };
   } catch (e) {

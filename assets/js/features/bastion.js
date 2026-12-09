@@ -447,7 +447,7 @@ function _repairBastionText(value = '') {
       const bytes = Uint8Array.from([...text], ch => ch.codePointAt(0));
       const fixed = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       if (_mojibakeScore(fixed) < _mojibakeScore(text)) return fixed;
-    } catch (_) {}
+    } catch { /* pas du mojibake : texte gardé tel quel */ }
   }
 
   const replacements = [
@@ -2180,7 +2180,7 @@ function _bastionExportJSON() {
   const a = document.createElement('a');
   a.href = url; a.download = filename;
   document.body.appendChild(a); a.click();
-  setTimeout(() => { try { document.body.removeChild(a); } catch {} URL.revokeObjectURL(url); }, 100);
+  setTimeout(() => { try { document.body.removeChild(a); } catch { /* lien déjà retiré */ } URL.revokeObjectURL(url); }, 100);
   showNotif(`💾 ${filename} téléchargé`, 'success');
 }
 
