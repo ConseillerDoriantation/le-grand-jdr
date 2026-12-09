@@ -1,0 +1,239 @@
+import { STATE } from '../core/state.js';
+import { deleteFromCol, getCurrentAdventureId, getDocDataSilent, saveDoc, serverTimestampValue, subscribeRecentCollection } from '../data/firestore.js';
+import { subscribeRecentWhere } from '../data/firestore-queries.js';
+import {
+  ACH_COMMENT_MAX_LENGTH, ACH_REACTIONS, ACH_RECENT_COMMENTS,
+  achievementDiscussionCollection, achievementEmoteName, achievementReactionCounts, achievementReactionId,
+} from '../shared/achievement-discussion.js';
+import { avatarSrcOf } from '../shared/avatar.js';
+import { createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName } from '../shared/emote-admin.js';
+import { _esc } from '../shared/html.js';
+import { notifySaveError } from '../shared/notifications.js';
+
+export function achievementDiscussionHtml(item) {
+  if (!STATE.user?.uid || item.secret || !achievementDiscussionCollection(item.id)) return '';
+  return `<section class="ach-discussion" aria-label="Réactions et commentaires">
+    <h3 class="ach-lb-section-title">Réactions</h3>
+    <div class="ach-discussion-emote-chips" data-ach-emote-chips aria-label="Émotes utilisées"></div>
+    <div class="ach-discussion-reactions" aria-label="Réagir à ce haut-fait">
+      ${ACH_REACTIONS.map(([emoji, label]) => `<button type="button" data-ach-react="${_esc(emoji)}" aria-label="${_esc(label)}" aria-pressed="false" title="${_esc(label)}" disabled><span aria-hidden="true">${_esc(emoji)}</span><small hidden></small></button>`).join('')}
+    </div>
+    <details class="ach-discussion-emotes">
+      <summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 9.5a3 3 0 0 0 5 0M6 6.5h.01M10 6.5h.01"/></svg> Émotes de l’aventure</summary>
+      <div class="ach-discussion-emote-panel">
+        <input type="search" maxlength="64" data-ach-emote-search aria-label="Rechercher une émote" placeholder="Rechercher une émote…" autocomplete="off">
+        <div class="ach-discussion-emote-grid" data-ach-emote-grid></div>
+      </div>
+    </details>
+    <p class="ach-discussion-status" data-ach-reaction-error hidden></p>
+    <h3 class="ach-lb-section-title">Commentaires</h3>
+    <div class="ach-discussion-comments" data-ach-comments><p class="ach-discussion-status">Chargement…</p></div>
+    <form class="ach-discussion-form">
+      <textarea name="comment" rows="2" maxlength="${ACH_COMMENT_MAX_LENGTH}" required aria-label="Écrire un commentaire" placeholder="Écrire un commentaire…"></textarea>
+      <button type="submit" disabled>Publier</button>
+    </form>
+  </section>`;
+}
+
+function emoteButtonHtml(value, emote, { chip = false } = {}) {
+  const name = achievementEmoteName(value);
+  const label = name.replaceAll('_', ' ');
+  const caption = `<span class="ach-discussion-emote-label" aria-hidden="true">${_esc(label)}</span>`;
+  return `<button type="button" data-ach-react="${_esc(value)}" aria-label="${_esc(label)}" title="${_esc(label)}" aria-pressed="false" disabled>${emote
+    ? `<img src="${_esc(emote.url)}" alt=""${chip ? '' : ' loading="lazy"'} decoding="async">`
+    : '<span class="ach-discussion-emote-placeholder" aria-hidden="true">☺</span>'}${chip ? '<small></small>' : caption}</button>`;
+}
+
+function authorProfile(uid) {
+  return (uid === STATE.user?.uid ? STATE.profile : STATE.adventure?.memberProfiles?.[uid]) || {};
+}
+
+function commentHtml(comment, uid) {
+  const profile = authorProfile(comment.authorId);
+  const name = profile.pseudo || (STATE.characters || []).find(char => char.uid === comment.authorId)?.ownerPseudo || 'Membre de l’aventure';
+  const time = comment.createdAt?.toDate?.();
+  const own = comment.authorId === uid;
+  return `<article class="ach-discussion-comment">
+    <img src="${_esc(avatarSrcOf(profile))}" alt="" loading="lazy" decoding="async">
+    <div>
+      <header><strong>${_esc(name)}</strong>${time ? `<time datetime="${_esc(time.toISOString())}">${_esc(time.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }))}</time>` : ''}
+        ${own || STATE.isAdmin ? `<button type="button" data-ach-remove-comment="${_esc(comment.id)}" aria-label="Supprimer le commentaire" title="Supprimer">×</button>` : ''}
+      </header>
+      <p>${_esc(comment.text)}</p>
+    </div>
+  </article>`;
+}
+
+// Le panneau vit avec la visionneuse : aucun chargement sur la galerie,
+// aucun listener sur le haut-fait précédent, ni pendant le diaporama.
+export function bindAchievementDiscussion(overlay, item) {
+  const host = overlay.querySelector('.ach-discussion');
+  const uid = STATE.user?.uid;
+  const adventureId = getCurrentAdventureId();
+  const col = achievementDiscussionCollection(item.id);
+  if (!host || !adventureId || !uid || !col || item.secret) return;
+  const picker = host.querySelector('.ach-discussion-emotes');
+  const emoteSearch = host.querySelector('[data-ach-emote-search]');
+  const emoteGrid = host.querySelector('[data-ach-emote-grid]');
+  const emoteChips = host.querySelector('[data-ach-emote-chips]');
+  const reactionError = host.querySelector('[data-ach-reaction-error]');
+  const list = host.querySelector('[data-ach-comments]');
+  const form = host.querySelector('form');
+  const input = form.elements.comment;
+  const publish = form.querySelector('button');
+  let subscriptions = [], listening = false, disposed = false;
+  let commentRows = [], currentReaction = '', reactionsReady = false, commentsReady = false;
+  let reactionRows = [], reactionCounts = new Map(), emotes = null, emoteLoad = null;
+  let emoteLookup = new Map(), chipsHtml = '';
+  let writingReaction = false, writingComment = false;
+  const inContext = () => !disposed && overlay.isConnected && adventureId === getCurrentAdventureId() && uid === STATE.user?.uid;
+  const syncButtons = () => {
+    host.querySelectorAll('[data-ach-react]').forEach(button => {
+      const value = button.dataset.achReact;
+      button.disabled = !listening || !reactionsReady || writingReaction;
+      button.setAttribute('aria-pressed', String(currentReaction === value));
+      const badge = button.querySelector('small');
+      if (badge) {
+        const count = reactionCounts.get(value) || 0;
+        badge.textContent = String(count);
+        badge.hidden = count === 0;
+        button.setAttribute('aria-label', count ? `${button.title} · ${count} réaction${count > 1 ? 's' : ''}` : button.title);
+      }
+    });
+    publish.disabled = !listening || !commentsReady || writingComment;
+  };
+  const refreshReactions = () => {
+    const { counts, mine } = achievementReactionCounts(reactionRows, uid, value => {
+      const match = emoteLookup.get(achievementEmoteName(value));
+      return match ? `:${match.name}:` : value;
+    });
+    reactionCounts = counts;
+    currentReaction = mine;
+    const html = [...counts.keys()].filter(achievementEmoteName).sort()
+      .map(value => emoteButtonHtml(value, emoteLookup.get(achievementEmoteName(value)), { chip: true })).join('');
+    if (html !== chipsHtml) { emoteChips.innerHTML = html; chipsHtml = html; }
+    syncButtons();
+  };
+  const renderPicker = () => {
+    if (!picker.open) return;
+    const query = sanitizeEmoteName(emoteSearch.value);
+    const visible = (emotes || []).filter(emote => [emote.name, ...emote.aliases].some(name => name.includes(query)));
+    emoteGrid.innerHTML = visible.length ? visible.map(emote => emoteButtonHtml(`:${emote.name}:`, emote)).join('')
+      : `<p class="ach-discussion-status">${!emotes ? 'Chargement des émotes…' : emotes.length ? 'Aucune émote trouvée.' : 'Aucune émote dans cette aventure.'}</p>`;
+    syncButtons();
+  };
+  const loadEmotes = () => {
+    if (emotes || emoteLoad) return;
+    emoteLoad = getDocDataSilent('world', 'vtt_emotes').then(data => {
+      if (!inContext()) return;
+      emotes = normalizeEmoteCatalog(data?.emotes);
+      emoteLookup = createEmoteLookup(emotes);
+      refreshReactions();
+      renderPicker();
+    }).finally(() => { emoteLoad = null; });
+  };
+  const stop = () => {
+    listening = false;
+    subscriptions.splice(0).forEach(unsubscribe => unsubscribe());
+    syncButtons();
+  };
+  const sync = () => {
+    if (!inContext() || document.hidden || overlay.classList.contains('is-slideshow')) { stop(); return; }
+    if (listening) return;
+    reactionsReady = commentsReady = false;
+    reactionError.hidden = true;
+    listening = true;
+    syncButtons();
+    subscriptions = [
+      subscribeRecentWhere(col, { field: 'kind', value: 'reaction' }, { orderField: null, max: 200 }, rows => {
+        if (!inContext() || !listening) return;
+        reactionRows = rows;
+        reactionsReady = true;
+        refreshReactions();
+        if (rows.some(row => achievementEmoteName(row.emoji))) loadEmotes();
+      }, { onUnavailable: () => {
+        if (!inContext() || !listening) return;
+        reactionError.hidden = false;
+        reactionError.textContent = 'Réactions indisponibles pour le moment.';
+      } }),
+      subscribeRecentCollection(col, rows => {
+        if (!inContext() || !listening) return;
+        commentRows = rows.filter(row => row.kind === 'comment');
+        list.innerHTML = commentRows.length ? commentRows.map(row => commentHtml(row, uid)).join('')
+          : '<p class="ach-discussion-status">Aucun commentaire pour le moment.</p>';
+        if (commentRows.length === ACH_RECENT_COMMENTS) list.insertAdjacentHTML('beforeend', `<p class="ach-discussion-status">${ACH_RECENT_COMMENTS} commentaires récents affichés.</p>`);
+        commentsReady = true;
+        syncButtons();
+      }, { field: 'createdAt', max: ACH_RECENT_COMMENTS, onError: () => {
+        if (inContext() && listening) list.innerHTML = '<p class="ach-discussion-status">Commentaires indisponibles pour le moment.</p>';
+      } }),
+    ];
+  };
+
+  picker.addEventListener('toggle', () => {
+    if (!picker.open || !inContext() || !listening) return;
+    loadEmotes();
+    renderPicker();
+  });
+  picker.addEventListener('keydown', event => {
+    if (!picker.open || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    picker.open = false;
+    picker.querySelector('summary').focus();
+  });
+  emoteSearch.addEventListener('input', renderPicker);
+  host.addEventListener('click', async event => {
+    const reaction = event.target.closest('[data-ach-react]');
+    if (reaction && inContext() && listening && reactionsReady && !writingReaction) {
+      const emoji = reaction.dataset.achReact;
+      const name = achievementEmoteName(emoji);
+      if (!ACH_REACTIONS.some(([value]) => value === emoji) &&
+          !(name && (emoteLookup.has(name) || reactionCounts.has(emoji)))) return;
+      const fromPicker = emoteGrid.contains(reaction);
+      const id = achievementReactionId(uid);
+      writingReaction = true;
+      syncButtons();
+      try {
+        if (currentReaction === emoji) { await deleteFromCol(col, id); currentReaction = ''; }
+        else { await saveDoc(col, id, { kind: 'reaction', authorId: uid, emoji }); currentReaction = emoji; }
+        if (fromPicker && inContext() && picker.open) {
+          picker.open = false;
+          picker.querySelector('summary').focus({ preventScroll: true });
+        }
+      } catch (error) { notifySaveError(error); }
+      finally { writingReaction = false; if (inContext()) syncButtons(); }
+      return;
+    }
+
+    const remove = event.target.closest('[data-ach-remove-comment]');
+    if (!remove || !inContext() || !listening || remove.disabled) return;
+    const comment = commentRows.find(row => row.id === remove.dataset.achRemoveComment);
+    if (!comment || (comment.authorId !== uid && !STATE.isAdmin)) return;
+    remove.disabled = true;
+    try { await deleteFromCol(col, comment.id); }
+    catch (error) { notifySaveError(error); remove.disabled = false; }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || text.length > ACH_COMMENT_MAX_LENGTH || !inContext() || !listening || !commentsReady || writingComment) return;
+    writingComment = true;
+    syncButtons();
+    try {
+      await saveDoc(col, crypto.randomUUID(), { kind: 'comment', authorId: uid, text, createdAt: serverTimestampValue() });
+      if (inContext() && input.value.trim() === text) input.value = '';
+    } catch (error) { notifySaveError(error); }
+    finally { writingComment = false; if (inContext()) syncButtons(); }
+  });
+
+  document.addEventListener('visibilitychange', sync);
+  overlay.addEventListener('ach-lb-discussion-visibility', sync);
+  overlay.addEventListener('ach-lb-teardown', () => {
+    disposed = true;
+    document.removeEventListener('visibilitychange', sync);
+    overlay.removeEventListener('ach-lb-discussion-visibility', sync);
+    stop();
+  }, { once: true });
+  sync();
+}

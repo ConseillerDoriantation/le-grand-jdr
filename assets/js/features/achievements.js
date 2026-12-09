@@ -5,7 +5,7 @@
 // ✓ Tri manuel d'une catégorie, ordre persisté dans Firestore
 // ✓ Ordre partagé pour tous les utilisateurs
 // ══════════════════════════════════════════════════════════════════════════════
-import { bindGallerySort, mergeGalleryCategoryOrder, moveGalleryCard } from '../shared/achievement-gallery-sort.js';
+import { bindGallerySort, mergeGalleryCategoryOrder, moveGalleryCard, moveGalleryCardWithinDay } from '../shared/achievement-gallery-sort.js';
 import { confirmDelete, tryDoc } from '../shared/crud.js';
 import { loadCollection, deleteFromCol, getDocData, saveDoc, updateInCol, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
@@ -17,6 +17,7 @@ import { _ensureFeatureCss, navigate } from '../core/navigation.js';
 import { attachDropAndResize } from '../shared/image-crop.js';
 import { buildFresqueLayout } from '../shared/justified-layout.js';
 import { buildChronicle } from './achievements-chronicle-model.js';
+import { achievementDiscussionHtml, bindAchievementDiscussion } from './achievements-discussion.js';
 import { bindChronicle, chroniclePreset, renderChronicle } from './achievements-chronicle.js';
 import { resolveHorizontalSwipe } from '../shared/lightbox-layout.js';
 import { isTypingTarget } from '../shared/typing-target.js';
@@ -110,6 +111,7 @@ const STORE = {
   galleryOrder:  'asc',     // 'asc' | 'desc'
   lastSeen:      '',
   order:         [],        // miroir de l'ordre Firestore
+  sameDayOrder:  [],        // ordre secondaire pour les cartes de la même date
 };
 
 let _achSortCleanup = null;
@@ -626,6 +628,7 @@ function _achBindRail() {
   };
   const down = event => {
     if (event.button !== 0) return;
+    event.preventDefault(); // empêcher la sélection des libellés de date pendant le glisser
     track.setPointerCapture?.(event.pointerId);
     seek(event.clientY);
   };
@@ -1506,11 +1509,11 @@ async function deleteAchievement(id) {
 }
 
 // ── ORDRE ─────────────────────────────────────────────────────────────────────
-async function _loadOrder() {
-  const doc = await getDocData('achievements_meta', 'order');
-  return Array.isArray(doc?.order) ? doc.order : [];
-}
+const _achOrderIds = value => Array.isArray(value) ? value : [];
+const _loadOrderDoc = () => getDocData('achievements_meta', 'order');
+const _loadOrder = async () => _achOrderIds((await _loadOrderDoc())?.order);
 const _saveOrder = (order) => tryDoc('achievements_meta', 'order', { order });
+const _saveSameDayOrder = (sameDayOrder) => tryDoc('achievements_meta', 'order', { sameDayOrder });
 function _applyOrder(items, order) {
   if (!order.length) return items;
   const map     = Object.fromEntries(items.map(a => [a.id, a]));
@@ -1538,13 +1541,17 @@ function _storeUpsert(id, payload) {
 }
 
 function _sortAchievementsByDate(items, desc = false) {
+  const ranks = new Map(STORE.sameDayOrder.map((id, rank) => [id, rank]));
+  const endRank = STORE.sameDayOrder.length;
+  const tie = (a, b) => (ranks.get(a.item.id) ?? endRank) - (ranks.get(b.item.id) ?? endRank) || a.idx - b.idx;
+  const compareTie = (a, b) => desc ? tie(b, a) : tie(a, b);
   return [...items]
     .map((item, idx) => ({ item, idx, ts: parseDate(item.date) }))
     .sort((a, b) => {
-      if (!a.ts && !b.ts) return a.idx - b.idx;
+      if (!a.ts && !b.ts) return compareTie(a, b);
       if (!a.ts) return 1;
       if (!b.ts) return -1;
-      return desc ? b.ts - a.ts || a.idx - b.idx : a.ts - b.ts || a.idx - b.idx;
+      return (desc ? b.ts - a.ts : a.ts - b.ts) || compareTie(a, b);
     })
     .map(entry => entry.item);
 }
@@ -1745,7 +1752,7 @@ function _achRenderSignature() {
   return JSON.stringify([
     STORE.filter, STORE.missionFilter, STORE.view, STORE.search,
     STORE.timelineDesc, STORE.timelineMode, STORE.group, STORE.density, STORE.galleryOrder, STORE.lastSeen,
-    STORE.charMatchMode, _achSelectedCharIds(), STORE.order,
+    STORE.charMatchMode, _achSelectedCharIds(), STORE.order, STORE.sameDayOrder,
     _achBulkMode, [..._achBulkSelected].sort(),
     ACH_CATS.map(cat=>[cat.id,cat.label,cat.emoji,cat.color]), items, missions,
   ]);
@@ -1859,28 +1866,42 @@ function _achEndGallerySort() {
   else void _achRelayoutGallery();
 }
 
-async function _persistCategoryMove(catId, source, target, after, keyboard = false) {
+async function _persistGalleryMove(catId, canvas, source, target, after, keyboard = false) {
   if (_achSortSaving) return;
   if (!STATE.isAdmin || STORE.filter !== catId || !_achCanManualSortCurrentGallery()) { _achEndGallerySort(); return; }
   const items = STORE.items || [];
-  const category = items.filter(item => (item.categorie || _achDefaultCategoryId()) === catId).map(item => item.id);
-  const order = moveGalleryCard(category, source, target, after);
-  if (order === category) { _achEndGallerySort(); return; }
-  const merged = mergeGalleryCategoryOrder(STORE.order || [], items.map(item => item.id), new Set(category), order);
+  const sameDay = catId === 'all';
+  let merged;
+  if (sameDay) {
+    const visibleIds = new Set((_achGalleryCanvases.get(canvas)?.items || []).map(item => item.id));
+    merged = moveGalleryCardWithinDay(items, STORE.sameDayOrder, visibleIds, _achGalleryDay, source, target, after, {
+      descending: STORE.galleryOrder === 'desc',
+    });
+    if (merged === STORE.sameDayOrder) { _achEndGallerySort(); return; }
+  } else {
+    const category = items.filter(item => (item.categorie || _achDefaultCategoryId()) === catId).map(item => item.id);
+    const order = moveGalleryCard(category, source, target, after);
+    if (order === category) { _achEndGallerySort(); return; }
+    merged = mergeGalleryCategoryOrder(STORE.order || [], items.map(item => item.id), new Set(category), order);
+  }
   const content = document.getElementById('ach-content');
   const anchor = _achCaptureViewportAnchor();
   _achSortSaving = true;
   _achLocalMutationDepth += 1;
   try {
-    if (!await _saveOrder(merged)) { _achEndGallerySort(); return; }
+    const saved = await (sameDay ? _saveSameDayOrder(merged) : _saveOrder(merged));
+    if (!saved) { _achEndGallerySort(); return; }
     if (!content?.isConnected) return;
-    STORE.order = merged;
-    STORE.items = _composeItems();
+    if (sameDay) STORE.sameDayOrder = merged;
+    else {
+      STORE.order = merged;
+      STORE.items = _composeItems();
+    }
     _achDragRefreshPending = false;
     const stillInCategory = STORE.view === 'galerie' && STORE.filter === catId;
     await _achRenderContentPreserveViewport({ force: true }, stillInCategory ? anchor : null);
     if (keyboard && stillInCategory) content.querySelector(`[data-ach-id="${CSS.escape(source)}"] [data-ach-drag]`)?.focus({ preventScroll: true });
-    showNotif('Ordre de la catégorie enregistré.', 'success');
+    showNotif(sameDay ? 'Ordre des hauts-faits de la même date enregistré.' : 'Ordre de la catégorie enregistré.', 'success');
   } catch (error) {
     _achEndGallerySort();
     notifySaveError(error);
@@ -1933,11 +1954,13 @@ function setupAchievementsDnd(catId) {
   _destroyAchievementSortables();
   const grid = document.getElementById('ach-gallery');
   if (!STATE.isAdmin || !catId || !grid) return;
-  _achSortCleanup = bindGallerySort(grid, {
+  const canvases = STORE.group === 'none' ? [grid] : [...grid.querySelectorAll('.ach-chapter-canvas')];
+  const cleanups = canvases.filter(canvas => canvas.querySelector('[data-ach-sort-group]')).map(canvas => bindGallerySort(canvas, {
     scrollHost: _achCurrentScrollHost,
-    onMove: (source, target, after, keyboard) => void _persistCategoryMove(catId, source, target, after, keyboard),
+    onMove: (source, target, after, keyboard) => void _persistGalleryMove(catId, canvas, source, target, after, keyboard),
     onCancel: _achEndGallerySort,
-  });
+  }));
+  _achSortCleanup = () => cleanups.forEach(cleanup => cleanup());
 }
 
 // ── LIGHTBOX IMAGE ────────────────────────────────────────────────────────────
@@ -1961,7 +1984,7 @@ function _achMeasureImageRatio(imageUrl, fallback = 4 / 3) {
 }
 
 // ── HTML d'une carte galerie ──────────────────────────────────────────────────
-function _achCardHTML(item, isAdmin) {
+function _achCardHTML(item, isAdmin, canSort = false) {
   const CHAR_COLS = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'];
   const chars     = sortCharactersForDisplay(STATE.characters || []);
   const contribs  = [...new Set(item.contributeurs || [])].map(id => chars.find(c => c.id === id)).filter(Boolean);
@@ -1978,8 +2001,8 @@ function _achCardHTML(item, isAdmin) {
       }).join('')}
     </div>` : '';
 
-  const handle = isAdmin && _achCanManualSortCurrentGallery()
-    ? `<button type="button" class="ach-tile-action ach-sort-handle" data-ach-drag="${_esc(item.titre || 'Haut-Fait')}" title="Glisser pour déplacer · flèches au clavier" aria-label="Déplacer ${_esc(item.titre || 'ce haut-fait')}">⠿</button>` : '';
+  const handle = isAdmin && canSort
+    ? `<button type="button" class="ach-tile-action ach-sort-handle" data-ach-drag="${_esc(item.titre || 'Haut-Fait')}" title="${STORE.filter === 'all' ? 'Réordonner à la même date' : 'Glisser pour déplacer'} · flèches au clavier" aria-label="Déplacer ${_esc(item.titre || 'ce haut-fait')}">⠿</button>` : '';
   const adminHtml = isAdmin && !_achBulkMode ? `<div class="ach-admin-btns">
     ${handle}
     <button class="ach-tile-action${item.featured ? ' is-on' : ''}" data-action="_achToggleFeatured" data-id="${item.id}" data-stop-propagation title="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}" aria-label="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}">★</button>
@@ -2022,7 +2045,7 @@ function _achBuildGalleryLayout(catId, items, container) {
   const layout = buildFresqueLayout(items.map(item => ({
     ...item, ratio: item.imageUrl ? (_achRatioCache.get(item.imageUrl) || Number(item.aspectRatio) || 4 / 3) : 1,
   })), {
-    width: containerW, height: targetH, gap, preserveOrder: catId !== 'all',
+    width: containerW, height: targetH, gap, preserveOrder: catId !== 'all' || STORE.sameDayOrder.length > 0,
   });
   return { ...layout, gap };
 }
@@ -2037,15 +2060,25 @@ async function _achRenderJustified(catId, items, container, preset = {}) {
   const layout = _achBuildGalleryLayout(catId, items, container);
   _achGalleryCanvases.set(container, { catId, items: items.slice(), preset });
   const isAdmin = STATE.isAdmin;
+  const canSort = isAdmin && _achCanManualSortCurrentGallery();
+  const counts = new Map();
+  if (canSort && catId === 'all') items.forEach(item => {
+    const day = _achGalleryDay(item);
+    counts.set(day, (counts.get(day) || 0) + 1);
+  });
   container.style.height = `${layout.height}px`;
   container.style.setProperty('--ach-gap', `${layout.gap}px`);
   container.innerHTML = layout.cells.map(cell => {
     const item = cell.item, category = _achCategoryFor(item), selected = _achBulkSelected.has(item.id);
+    const day = canSort && catId === 'all' ? _achGalleryDay(item) : '';
+    const sortGroup = !canSort ? '' : catId === 'all'
+      ? ((counts.get(day) || 0) > 1 ? day : '')
+      : (items.length > 1 ? catId : '');
     return `<div class="ach-item${item.featured ? ' is-featured' : ''}${_achIsNew(item) ? ' is-new' : ''}${_achBulkMode ? ' is-bulk' : ''}${selected ? ' is-selected' : ''}${item.imageUrl ? '' : ' no-image'}" data-ach-id="${_esc(item.id)}"
       role="button" tabindex="0" data-ach-open-card aria-label="${_achBulkMode ? (selected ? 'Retirer' : 'Ajouter') : 'Ouvrir'} le Haut-Fait ${_esc(item.titre || 'Haut-Fait')}${item.featured ? ' · À la une' : ''}"
       aria-pressed="${_achBulkMode ? String(selected) : 'false'}"
       style="${_achGalleryCellStyle(cell)};--c:${category.color};--c-glow:${category.glow};--c-line:${category.line}"
-      data-action="${_achBulkMode ? '_achToggleBulkSelection' : '_achOpenLightbox'}" data-id="${_esc(item.id)}">${_achCardHTML(item, isAdmin)}</div>`;
+      data-action="${_achBulkMode ? '_achToggleBulkSelection' : '_achOpenLightbox'}" data-id="${_esc(item.id)}"${sortGroup ? ` data-ach-sort-group="${_esc(sortGroup)}"` : ''}>${_achCardHTML(item, isAdmin, !!sortGroup)}</div>`;
   }).join('') + _achGalleryTailHtml(layout.tail, preset);
   _achInvalidateCardPositionCache();
 }
@@ -2169,12 +2202,13 @@ async function _achRenderGallerySections(items, root, { still = null } = {}) {
 }
 
 function _achCanManualSortCurrentGallery() {
-  return (STORE.filter || 'all') !== 'all'
-    && STORE.view === 'galerie' && STORE.group === 'none' && !_achBulkMode
-    && (STORE.missionFilter || 'all') === 'all'
-    && !_achSelectedCharIds().length
-    && !_normalize(STORE.search || '');
+  if (STORE.view !== 'galerie' || _achBulkMode) return false;
+  if ((STORE.filter || 'all') === 'all') return true;
+  return STORE.group === 'none' && (STORE.missionFilter || 'all') === 'all'
+    && !_achSelectedCharIds().length && !_normalize(STORE.search || '');
 }
+
+const _achGalleryDay = item => _toISO(item?.date) || 'sans-date';
 
 function _achPatchVisibleCard(id, previousIds = [], previousRatio = 0) {
   if ((STORE.view || 'galerie') !== 'galerie') return false;
@@ -2182,6 +2216,9 @@ function _achPatchVisibleCard(id, previousIds = [], previousRatio = 0) {
   const card=gallery?.querySelector(`[data-ach-id="${CSS.escape(id)}"]`);
   const item=(STORE.items || []).find(entry=>entry.id===id);
   if (!gallery || !card || !item) return false;
+  const canvasItems = _achGalleryCanvases.get(card.parentElement)?.items;
+  const index = canvasItems?.findIndex(entry => entry.id === id);
+  if (STORE.filter === 'all' && index >= 0 && _achGalleryDay(canvasItems[index]) !== _achGalleryDay(item)) return false;
 
   const nextItems=_achFilteredItemsForCurrentState({ ordered:true });
   const nextIds=nextItems.map(entry=>entry.id);
@@ -2194,10 +2231,8 @@ function _achPatchVisibleCard(id, previousIds = [], previousRatio = 0) {
   card.style.setProperty('--c',cat.color);
   card.style.setProperty('--c-glow',cat.glow);
   card.style.setProperty('--c-line',cat.line);
-  card.innerHTML=_achCardHTML(item,STATE.isAdmin);
+  card.innerHTML=_achCardHTML(item,STATE.isAdmin,card.hasAttribute('data-ach-sort-group'));
   _achHydrateLazyImages(card);
-  const canvasItems = _achGalleryCanvases.get(card.parentElement)?.items;
-  const index = canvasItems?.findIndex(entry => entry.id === id);
   if (index >= 0) canvasItems[index] = item;
   STORE.lightboxItems=Object.fromEntries((STATE.isAdmin ? STORE.items : STORE.items.filter(entry=>!entry.secret)).map(entry=>[entry.id,entry]));
   _refreshAchievementCounters();
@@ -2219,7 +2254,7 @@ async function _achRelayoutGallery() {
   await _achRenderGallerySections(_achFilteredItemsForCurrentState({ ordered:true }), gallery);
   _achWarmCardPositionCache(gallery);
   _achInstallImageWarmup(gallery);
-  setupAchievementsDnd(STORE.group === 'none' && _achCanManualSortCurrentGallery() ? STORE.filter : null);
+  setupAchievementsDnd(_achCanManualSortCurrentGallery() ? STORE.filter : null);
   requestAnimationFrame(()=>_achRestoreViewportAnchor(anchor));
 }
 
@@ -2918,8 +2953,13 @@ async function _achRenderContent({ force=false } = {}) {
   const galleryEl = document.createElement('div');
   galleryEl.id        = 'ach-gallery';
   galleryEl.className = 'ach-justified';
-  const sortHint = isAdmin && canManualSort && filtered.length > 1
-    ? '<p class="ach-manual-hint"><span aria-hidden="true">⠿</span> Ordre de la catégorie · glissez les cartes avec leur poignée.</p>' : '';
+  const canSortSameDate = filter === 'all' && canManualSort && _achChapterGroups(filtered).some(({ items }) =>
+    new Set(items.map(_achGalleryDay)).size < items.length
+  );
+  const sortHint = isAdmin && canManualSort && (filter === 'all' ? canSortSameDate : filtered.length > 1)
+    ? `<p class="ach-manual-hint"><span aria-hidden="true">⠿</span> ${filter === 'all'
+      ? 'Même date · glissez les cartes avec leur poignée pour les réordonner.'
+      : 'Ordre de la catégorie · glissez les cartes avec leur poignée.'}</p>` : '';
   contentEl.innerHTML = missionContextHtml + bulkBarHtml + _achNewBannerHtml(filtered) + sortHint;
   contentEl.appendChild(galleryEl);
 
@@ -3058,6 +3098,7 @@ function _achAdvanceSlideshow() {
     clearTimeout(_achSlideshowTimer);
     _achSlideshowTimer = null;
     overlay?.classList.remove('is-slideshow');
+    overlay?.dispatchEvent(new Event('ach-lb-discussion-visibility'));
     overlay?.querySelector('.ach-lb-slideshow')?.classList.remove('active');
     if (overlay) {
       const chronicle = STORE.view === 'timeline';
@@ -3081,15 +3122,18 @@ function _achAdvanceSlideshow() {
   _achOpenLightbox(next.id);
 }
 function _achToggleSlideshow() {
+  const overlay = document.getElementById('ach-lightbox');
   if (_achSlideshowTimer) {
     clearTimeout(_achSlideshowTimer);
     _achSlideshowTimer = null;
     document.querySelector('.ach-lb-slideshow')?.classList.remove('active');
-    document.getElementById('ach-lightbox')?.classList.remove('is-slideshow');
+    overlay?.classList.remove('is-slideshow');
+    overlay?.dispatchEvent(new Event('ach-lb-discussion-visibility'));
     return;
   }
   document.querySelector('.ach-lb-slideshow')?.classList.add('active');
-  document.getElementById('ach-lightbox')?.classList.add('is-slideshow');
+  overlay?.classList.add('is-slideshow');
+  overlay?.dispatchEvent(new Event('ach-lb-discussion-visibility'));
   _achSlideshowTimer = -1;
   _achScheduleSlideshow();
 }
@@ -3434,6 +3478,7 @@ function _achOpenLightbox(itemId) {
         ${contribsHtml || '<div class="ach-lb-muted">Aucun contributeur renseigné.</div>'}
         ${_achLightboxRelatedHtml(item)}
         ${adminTools}
+        ${achievementDiscussionHtml(item)}
       </aside>
     </div>
     ${prevItem ? `<button class="ach-lb-nav ach-lb-nav--prev" type="button" data-action="_achOpenLightbox" data-id="${_esc(prevItem.id)}" data-stop-propagation title="${_esc(prevItem.titre || 'Haut-fait precedent')}">&lsaquo;</button>` : ''}
@@ -3445,7 +3490,7 @@ function _achOpenLightbox(itemId) {
 
   let swipeStart = null;
   overlay.addEventListener('touchstart', event => {
-    if (event.touches.length !== 1 || event.target?.closest?.('button, a, input, textarea, select, .ach-lb-media.is-zoomed')) {
+    if (event.touches.length !== 1 || event.target?.closest?.('button, a, input, textarea, select, .ach-discussion, .ach-lb-media.is-zoomed')) {
       swipeStart = null;
       return;
     }
@@ -3567,6 +3612,7 @@ function _achOpenLightbox(itemId) {
   _achLightboxKeyHandler = (e) => {
     if (!overlay.isConnected || e.defaultPrevented || e.isComposing || isTypingTarget(e.target)) return;
     if (e.key === 'Escape') return close();
+    if (e.target?.closest?.('.ach-discussion')) return;
     if (e.key === ' ' && !e.target?.closest?.('button, a[href]')) { e.preventDefault(); _achToggleSlideshow(); return; }
     if (e.key === 'ArrowLeft' && prevItem) {
       e.preventDefault();
@@ -3579,6 +3625,7 @@ function _achOpenLightbox(itemId) {
   };
   document.addEventListener('keydown', _achLightboxKeyHandler);
   document.body.appendChild(overlay);
+  bindAchievementDiscussion(overlay, item);
   if (_achSlideshowTimer) _achScheduleSlideshow();
   requestAnimationFrame(() => overlay.querySelector('.ach-lb-strip button.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
 }
@@ -3671,9 +3718,9 @@ PAGES.achievements = async function() {
   _achRestorePreferences();
   const routeView = getRouteSub('achievements');
   if (['galerie', 'timeline', 'missions'].includes(routeView)) STORE.view = routeView;
-  let [items, order, story] = await Promise.all([
+  let [items, orderDoc, story] = await Promise.all([
     loadCollection('achievements'),
-    _loadOrder(),
+    _loadOrderDoc(),
     loadCollection('story').catch(() => []),
     _loadAchievementCategories(),
   ]);
@@ -3698,7 +3745,8 @@ PAGES.achievements = async function() {
     }
   }
 
-  STORE.order       = order;
+  STORE.order       = _achOrderIds(orderDoc?.order);
+  STORE.sameDayOrder = _achOrderIds(orderDoc?.sameDayOrder);
   STORE.publicItems = items || [];
   STORE.items       = _composeItems();
   STORE.missions    = (story || []).filter(item => item.type === 'mission' || item.type === 'event');
@@ -3733,7 +3781,8 @@ PAGES.achievements = async function() {
   });
 
   watchPageDoc('ach-order', 'achievements_meta', 'order', 'achievements', doc => {
-    STORE.order = Array.isArray(doc?.order) ? doc.order : [];
+    STORE.order = _achOrderIds(doc?.order);
+    STORE.sameDayOrder = _achOrderIds(doc?.sameDayOrder);
     STORE.items = _composeItems();
     _achRenderAfterSnapshot();
   });
@@ -3786,6 +3835,8 @@ document.addEventListener('app:page-changed', (event) => {
     _achScrollHandler = null;
   }
 });
+
+document.addEventListener('app:session-releasing', _achDismissLightbox);
 
 registerActions({
   _achToggleBulkMode:    ()    => _achToggleBulkMode(),
