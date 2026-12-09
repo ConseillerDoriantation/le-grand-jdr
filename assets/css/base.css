@@ -162,7 +162,7 @@ img {
 
 /* Lien d'évitement « Aller au contenu » (visible seulement au focus clavier). */
 .skip-link {
-  position: fixed; top: 8px; left: 8px; z-index: 100001;
+  position: fixed; top: 8px; left: 8px; z-index: calc(var(--z-top) + 1);
   padding: .5rem .9rem; border-radius: 8px;
   background: #4f8cff; color: #fff; font-weight: 700; font-size: .85rem;
   transform: translateY(-150%); transition: transform var(--dur-fast);

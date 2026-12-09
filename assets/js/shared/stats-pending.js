@@ -11,7 +11,7 @@
 // Les chaînes (nom du personnage) sont conservées telles quelles (dernière gagne).
 // ══════════════════════════════════════════════════════════════════════════════
 
-const _isPlain = v => !!v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+import { isPlainObject as _isPlain } from './clone.js';
 
 export function createStatsPending() {
   return { inc: {}, max: {} };

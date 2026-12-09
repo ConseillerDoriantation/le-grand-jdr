@@ -4,7 +4,7 @@ import { getCurrentAdventureId, getDocData, loadCollection } from '../data/fires
 import { waitForBastionScope } from './bastion-signal.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { _esc } from './html.js';
+import { _esc, plural } from './html.js';
 import { openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard } from './modal.js';
 import { showNotif } from './notifications.js';
 import { loadRarities, getRarities } from './rarity.js';
@@ -150,7 +150,7 @@ function renderBases() {
   const families = ARTISAN_FAMILIES.filter(f => f.cats.length);
   const matrix = `<div class="acfg-table-wrap"><table class="acfg-matrix"><thead><tr><th>Catégorie</th>${ARTISAN_DISCIPLINES.map(d => {
     const count = Object.values(draft.cats).filter(value => value === d.id).length;
-    return `<th style="--disc:${d.color}"><div class="acfg-disc-head"><b>${d.icon} ${d.label}</b><span>${count} catégorie${count > 1 ? 's' : ''}</span></div>${select(`disc.${d.id}.skill`, draft.disc[d.id].skill, skillOptions(draft.disc[d.id].skill))}${select(`disc.${d.id}.room`, draft.disc[d.id].room, roomOptions(draft.disc[d.id].room))}</th>`;
+    return `<th style="--disc:${d.color}"><div class="acfg-disc-head"><b>${d.icon} ${d.label}</b><span>${plural(count, 'catégorie')}</span></div>${select(`disc.${d.id}.skill`, draft.disc[d.id].skill, skillOptions(draft.disc[d.id].skill))}${select(`disc.${d.id}.room`, draft.disc[d.id].room, roomOptions(draft.disc[d.id].room))}</th>`;
   }).join('')}</tr></thead><tbody>${families.map(family => `<tr class="acfg-family"><th colspan="4">${family.icon} ${family.label}${family.note ? `<small>${family.note}</small>` : ''}</th></tr>${family.cats.map(cat => `<tr><td><b>${categoryLabel(cat)}</b><small>${ARTISAN_CATEGORIES[cat].example}</small></td>${ARTISAN_DISCIPLINES.map(d => `<td><button type="button" class="acfg-dot${draft.cats[cat] === d.id ? ' is-active' : ''}${!same(saved.cats[cat], draft.cats[cat]) && draft.cats[cat] === d.id ? ' is-modified' : ''}" style="--disc:${d.color}" data-action="_artCfgSet" data-path="cats.${cat}" data-value="&quot;${d.id}&quot;" aria-label="${d.label}"></button></td>`).join('')}</tr>`).join('')}`).join('')}<tr class="acfg-family"><th colspan="4">✦ Objets magiques <small>Non fabricables · traits seulement</small></th></tr></tbody></table></div>`;
   const rarities = rarityList();
   const ladder = `<div class="acfg-ladder">${rarities.map(r => `<div class="acfg-rung" style="--rarity:${_esc(r.color || '#8a9bb4')}"><i>${stars(r.value)}</i><span>${_esc(r.name)}</span></div>`).join('')}<div class="acfg-lane is-craft" style="grid-column:1/${Math.min(draft.craft.maxTier, rarities.length) + 1}">Fabrication · jusqu’à ${stars(draft.craft.maxTier)}</div><div class="acfg-lane is-reforge" style="grid-column:2/${rarities.length + 1}">Reforge · ${stars(2)} → ${stars(rarities.at(-1)?.value || 5)}</div></div>`;
@@ -187,7 +187,7 @@ function renderFabriquer() {
   }).join('')}</tr>`).join('')}`).join('')}</tbody></table></div>`;
   const fillCount = missingRecipeCount();
   return block('Paliers de fabrication', 'Le DD et la quantité par défaut s’appliquent à toutes les recettes du palier.', `<div class="acfg-table-wrap"><table class="acfg-tier-table"><thead><tr><th>Rareté</th><th>DD du jet</th><th>Matériaux par défaut</th></tr></thead><tbody>${tierRows}</tbody></table></div>${example(craftSay(result))}`)
-    + (fillCount ? `<div class="acfg-alert"><b>${fillCount} recette${fillCount > 1 ? 's' : ''} peut être complétée automatiquement.</b><button type="button" class="acfg-link" data-action="_artCfgFillAll">Compléter automatiquement</button></div>` : '')
+    + (fillCount ? `<div class="acfg-alert"><b>${plural(fillCount, 'recette')} peut être complétée automatiquement.</b><button type="button" class="acfg-link" data-action="_artCfgFillAll">Compléter automatiquement</button></div>` : '')
     + block('Recettes', 'Même nom de base, même catégorie de matériau : les variantes de rareté sont proposées en priorité.', recipes)
     + block('En cas d’échec', 'Choisis la part des matériaux rendue au personnage.', `${range('craft.fail', draft.craft.fail, 'Matériaux rendus')}${example(failSay(result))}`);
 }
@@ -260,7 +260,7 @@ function renderTab() {
   const tab = TABS.find(entry => entry.id === activeTab) || TABS[0];
   const render = { bases: renderBases, fabriquer: renderFabriquer, ameliorer: renderAmeliorer, reforger: renderReforger, demonter: renderDemonter }[tab.id];
   const warnings = warningMap()[tab.id];
-  const alert = warnings.length ? `<div class="acfg-alert"><b>${warnings.length} point${warnings.length > 1 ? 's' : ''} à régler</b><span>${_esc(warnings.slice(0, 4).join(' · '))}${warnings.length > 4 ? ` · +${warnings.length - 4}` : ''}</span></div>` : '';
+  const alert = warnings.length ? `<div class="acfg-alert"><b>${plural(warnings.length, 'point')} à régler</b><span>${_esc(warnings.slice(0, 4).join(' · '))}${warnings.length > 4 ? ` · +${warnings.length - 4}` : ''}</span></div>` : '';
   return `<div class="acfg-content-head"><span>${tab.number === '◆' ? 'Commun à tout' : `Étape ${tab.number}`}</span><h2>${tab.label}</h2><p>${tab.lead}</p></div>${alert}${render()}`;
 }
 
@@ -304,7 +304,7 @@ function valueOf(path, value) {
 function differences() { return diffArtisanSettings(saved, draft); }
 function renderChanges() {
   const diffs = differences();
-  return `<div class="acfg-change-wrap"><button type="button" class="acfg-change${diffs.length ? ' has-changes' : ''}" data-action="_artCfgChanges" ${diffs.length ? '' : 'disabled'}>${diffs.length ? `<i></i>${diffs.length} modification${diffs.length > 1 ? 's' : ''}` : 'Aucune modification'}</button><div class="acfg-change-pop${changesOpen && diffs.length ? ' is-open' : ''}"><h4>Non enregistré</h4><ul>${diffs.map(diff => `<li><span>${_esc(labelOf(diff.path))}</span><span><s>${_esc(valueOf(diff.path, diff.from))}</s> → <b>${_esc(valueOf(diff.path, diff.to))}</b></span><button aria-label="Annuler cette modification" type="button" data-action="_artCfgUndo" data-path="${_esc(diff.path)}">↺</button></li>`).join('')}</ul></div></div>`;
+  return `<div class="acfg-change-wrap"><button type="button" class="acfg-change${diffs.length ? ' has-changes' : ''}" data-action="_artCfgChanges" ${diffs.length ? '' : 'disabled'}>${diffs.length ? `<i></i>${plural(diffs.length, 'modification')}` : 'Aucune modification'}</button><div class="acfg-change-pop${changesOpen && diffs.length ? ' is-open' : ''}"><h4>Non enregistré</h4><ul>${diffs.map(diff => `<li><span>${_esc(labelOf(diff.path))}</span><span><s>${_esc(valueOf(diff.path, diff.from))}</s> → <b>${_esc(valueOf(diff.path, diff.to))}</b></span><button aria-label="Annuler cette modification" type="button" data-action="_artCfgUndo" data-path="${_esc(diff.path)}">↺</button></li>`).join('')}</ul></div></div>`;
 }
 function renderShell() {
   return `<div class="acfg"><header class="acfg-head"><div class="acfg-head-icon">⚒</div><div><h2>Artisanat</h2><small>Boutique · Gérer · réglages de l’aventure</small></div><span class="acfg-spacer"></span><div class="acfg-preset"><button type="button" class="acfg-btn" data-action="_artCfgPresetMenu">Économie type⌄</button><div class="acfg-preset-menu"><p>Les recettes, disciplines et plafonds ne bougent pas.</p>${ARTISAN_PRESETS.map(p => `<button type="button" data-action="_artCfgPreset" data-preset="${p.id}"><b>${p.label}</b><small>${p.hint}</small></button>`).join('')}</div></div><button type="button" class="acfg-btn acfg-sim-button" data-action="_artCfgSimToggle">Simulateur</button><button aria-label="Fermer" type="button" class="acfg-close" data-action="_artCfgClose">✕</button></header><div class="acfg-body">${renderNav()}<main class="acfg-content">${renderTab()}</main>${renderSimulator()}</div><footer class="acfg-footer"><button type="button" class="acfg-btn is-ghost" data-action="_artCfgReset">↻ Valeurs par défaut</button><span class="acfg-spacer"></span>${renderChanges()}<button type="button" class="acfg-btn" data-action="_artCfgCancel">Annuler</button><button type="button" class="acfg-btn is-primary" data-action="_artCfgSave" ${differences().length ? '' : 'disabled'}>Enregistrer</button></footer><div class="acfg-toast"></div><div class="acfg-sim-backdrop" data-action="_artCfgSimToggle"></div></div>`;
@@ -417,7 +417,7 @@ registerActions({
     if (grid.mode === 'formule') recomputeGrid(el.dataset.grid); render();
   },
   _artCfgFill: el => { const before = clone(draft); for (let tier = 1; tier <= draft.craft.maxTier; tier++) { if (draft.recipes?.[el.dataset.cat]?.[tier]?.mat) continue; const match = recipeAutoCandidate(el.dataset.cat, tier); if (match) put(draft, `recipes.${el.dataset.cat}.${tier}.mat`, match.id); } render(); toast('Recettes de la ligne complétées.', () => { draft = before; render(); }); },
-  _artCfgFillAll: () => { const before = clone(draft); let count = 0; for (const cat of Object.keys(ARTISAN_CATEGORIES)) for (let tier = 1; tier <= draft.craft.maxTier; tier++) { if (draft.recipes?.[cat]?.[tier]?.mat) continue; const match = recipeAutoCandidate(cat, tier); if (match) { put(draft, `recipes.${cat}.${tier}.mat`, match.id); count++; } } render(); toast(`${count} recette${count > 1 ? 's' : ''} complétée${count > 1 ? 's' : ''}.`, () => { draft = before; render(); }); },
+  _artCfgFillAll: () => { const before = clone(draft); let count = 0; for (const cat of Object.keys(ARTISAN_CATEGORIES)) for (let tier = 1; tier <= draft.craft.maxTier; tier++) { if (draft.recipes?.[cat]?.[tier]?.mat) continue; const match = recipeAutoCandidate(cat, tier); if (match) { put(draft, `recipes.${cat}.${tier}.mat`, match.id); count++; } } render(); toast(`${plural(count, 'recette')} complétée${count > 1 ? 's' : ''}.`, () => { draft = before; render(); }); },
   _artCfgPresetMenu: el => el.closest('.acfg-preset')?.classList.toggle('is-open'),
   _artCfgPreset: el => { const before = clone(draft); draft = applyEconomyPreset(draft, el.dataset.preset); render(); toast(`Économie « ${ARTISAN_PRESETS.find(p => p.id === el.dataset.preset)?.label} » appliquée.`, () => { draft = before; render(); }); },
   _artCfgChanges: () => { changesOpen = !changesOpen; renderPartial(); },

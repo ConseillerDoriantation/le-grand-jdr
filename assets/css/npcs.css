@@ -658,7 +658,7 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 
 /* Lightbox image pleine (non cadrée) — accessible à tous, joueurs compris. */
 .npc-img-lightbox {
-  position: fixed; inset: 0; z-index: 10001;
+  position: fixed; inset: 0; z-index: calc(var(--z-lightbox) + 1);
   display: flex; align-items: center; justify-content: center;
   padding: 2.5vh; background: rgba(0,0,0,.86); cursor: zoom-out;
   animation: npcLbFade var(--dur-quick) ease-out;

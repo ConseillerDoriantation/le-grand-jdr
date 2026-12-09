@@ -23,7 +23,7 @@
 .diapo-shell.is-editing .diapo-topbar {
   position: sticky;
   top: 4px;
-  z-index: 23000;
+  z-index: calc(var(--z-free-page-bar) + 1000);
   align-items: center;
   padding: 10px 12px;
   border: 1px solid rgba(126,176,255,.2);

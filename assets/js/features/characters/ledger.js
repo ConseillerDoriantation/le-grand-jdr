@@ -1,7 +1,7 @@
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { updateInCol } from '../../data/firestore.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { calcOr } from '../../shared/char-stats.js';
 import { getCharacterById } from '../../shared/character-state.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -150,7 +150,7 @@ function purseHtml(character, entries, canEdit) {
   return `<section class="cpt-purse"${ui.mode ? ` data-mode="${ui.mode}"` : ''} aria-label="Bourse"><div class="cpt-pt"><div><span class="cpt-k">${icon('coin')}Dans ta bourse</span><div class="cpt-num"><b id="cptBalance">${formatGold(balance)}</b><i>or</i></div><p class="cpt-last">${last ? `Dernier mouvement ${relativeDay(last.key)} · ${_esc(last.title)} <span class="${last.sign > 0 ? 'up' : ''}">${last.sign > 0 ? '+' : '−'}${formatGold(last.amount)}</span>` : "Aucun mouvement pour l'instant."}</p></div>${canEdit ? `<div class="cpt-acts">${action('add', 'plus', 'Ajouter')}${action('sub', 'minus', 'Retirer', balance <= 0)}${action('send', 'send', 'Envoyer', balance <= 0)}</div>` : `<p class="cpt-ro">${icon('lock')}Fiche d'un autre joueur : seuls son propriétaire et le MJ peuvent modifier la bourse.</p>`}</div>${canEdit ? composerHtml(character, entries) : ''}</section>`;
 }
 function filterSummary(entries, filtered) {
-  if (!activeFilters()) return `${entries.length} mouvement${entries.length > 1 ? 's' : ''}`;
+  if (!activeFilters()) return `${plural(entries.length, 'mouvement')}`;
   if (!filtered.length) return `Aucun sur ${entries.length}<button type="button" class="cpt-lnk2" data-action="ledgerClearFilters" data-id="${_esc(ui.charId)}">Effacer les filtres</button>`;
   const net = roundGold(filtered.reduce((sum, e) => sum + e.sign * e.amount, 0));
   return `<b>${filtered.length}</b> sur ${entries.length} · ${net >= 0 ? '+' : '−'}${formatGold(Math.abs(net))} or au total<button type="button" class="cpt-lnk2" data-action="ledgerClearFilters" data-id="${_esc(ui.charId)}">Effacer les filtres</button>`;
@@ -183,7 +183,7 @@ function historyListHtml(character, entries, filtered, canEdit) {
   const flush = () => { if (currentKey === undefined) return; const net = nets.get(currentKey) || 0; html += `<section class="cpt-day"><header class="cpt-dh">${dayHeading(currentKey)}<span class="net${net > 0 ? ' up' : ''}">${net > 0 ? '+' : net < 0 ? '−' : ''}${formatGold(Math.abs(net))}</span>${activeFilters() ? '' : `<span class="bal" title="Solde en fin de journée">· solde <b>${formatGold(Math.max(0, balances.get(currentKey) || 0))}</b> or</span>`}</header><ul class="cpt-rows">${rows}</ul></section>`; rows = ''; };
   visible.forEach(e => { if (e.key !== currentKey) { flush(); currentKey = e.key; } rows += rowHtml(character, e, canEdit); }); flush();
   const remaining = filtered.length - visible.length;
-  return `<div class="cpt-days">${html}</div>${remaining > 0 ? `<button type="button" class="cpt-more" data-action="csV3LedgerMore" data-id="${_esc(character.id)}">Afficher ${Math.min(25, remaining)} de plus<em>· ${remaining} restant${remaining > 1 ? 's' : ''}</em></button>` : ''}`;
+  return `<div class="cpt-days">${html}</div>${remaining > 0 ? `<button type="button" class="cpt-more" data-action="csV3LedgerMore" data-id="${_esc(character.id)}">Afficher ${Math.min(25, remaining)} de plus<em>· ${plural(remaining, 'restant')}</em></button>` : ''}`;
 }
 function historyHtml(character, entries, canEdit) {
   if (!entries.length) return `<section class="cpt-h" aria-label="Historique"><div class="cpt-hh"><h3>Historique</h3></div><div class="cpt-empty">${icon('coin')}<b>Pas encore de mouvement</b><p>Achats, ventes, butin et échanges s'inscriront ici tout seuls.${canEdit ? " Commence par l'or de départ de ton personnage." : ''}</p>${canEdit ? `<button type="button" class="cpt-btn pri add" data-action="ledgerStartBalance" data-id="${_esc(character.id)}">${icon('plus')}Ajouter l'or de départ</button>` : ''}</div></section>`;

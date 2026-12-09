@@ -5,7 +5,7 @@
 import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { updateInCol } from '../data/firestore.js';
-import { _esc, _norm, loadingHtml } from '../shared/html.js';
+import { _esc, _norm, loadingHtml, plural } from '../shared/html.js';
 import { charSession, charTabGuard } from '../shared/char-session.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
@@ -144,6 +144,7 @@ import { combatStyleRuleLabels } from '../shared/combat-styles.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { jsonClone } from '../shared/clone.js';
+import { signedNumber as signed } from '../shared/format.js';
 
 // Onglet Sorts : spells.js et ses dépendances absentes du reste de la fiche
 // (7 fichiers, ≈ 390 Ko bruts) chargés à sa première
@@ -407,7 +408,7 @@ function _computeCharCalculation(btn) {
     const penalty = Math.min(0, intMod);
     const usage = getDeckUsage(c.deck_sorts);
     title = 'Capacité du deck';
-    result = `${usage.used} / ${calcDeckMax(c)}${usage.free ? ` + ${usage.free} libre${usage.free > 1 ? 's' : ''}` : ''}`;
+    result = `${usage.used} / ${calcDeckMax(c)}${usage.free ? ` + ${plural(usage.free, 'libre')}` : ''}`;
     rows = [
       _calcRow('Capacité de base', 3),
       _calcRow('Malus d’Intelligence', modStr(penalty)),
@@ -686,7 +687,7 @@ function _charPickAccountsHtml(owners, total) {
   const buttons = owners.map(o =>
     `<button type="button" class="cs-charpick-account" data-acct="${_esc(o.key)}" data-action="charPickAccount" aria-pressed="false">
       <img class="cs-charpick-account-avatar" src="${_esc(avatarSrcOf(o.profile))}" alt="" loading="lazy" decoding="async">
-      <span class="cs-charpick-account-body"><b>${_esc(o.label)}</b><small>${o.count} personnage${o.count > 1 ? 's' : ''}</small></span>
+      <span class="cs-charpick-account-body"><b>${_esc(o.label)}</b><small>${plural(o.count, 'personnage')}</small></span>
       <span class="cs-charpick-account-count" aria-hidden="true">${o.count}</span>
     </button>`
   ).join('');
@@ -861,7 +862,6 @@ function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
     t.total += value + equipment;
     return t;
   }, { base: 0, level: 0, equipment: 0, total: 0 });
-  const signed = v => v > 0 ? `+${v}` : String(v);
   const summaryHtml = `<div class="stats-summary" title="Somme des six caractéristiques">
     <div class="stats-summary-title"><span>Points de caractéristiques</span><strong>${summary.total}</strong></div>
     <div class="stats-summary-formula" aria-label="Base ${summary.base}, niveau ${summary.level}, équipement ${summary.equipment}, total ${summary.total}">
@@ -1072,7 +1072,7 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
       <div class="ids-facts">
         <button type="button" data-action="toggleCharDerivative" data-calc="ca" data-id="${c.id}"><b>${calcCA(c)}</b><span>CA</span></button>
         <button type="button" data-action="toggleCharDerivative" data-calc="speed" data-id="${c.id}"><b>${calcVitesse(c)}<small>m</small></b><span>Vitesse</span></button>
-        <button type="button" data-action="toggleCharDerivative" data-calc="deck" data-id="${c.id}" title="${deckFree ? `${deckFree} sort${deckFree > 1 ? 's' : ''} toujours prêt${deckFree > 1 ? 's' : ''}` : ''}"><b>${deckActifs}<small>/${deckMax}</small></b><span>Deck</span></button>
+        <button type="button" data-action="toggleCharDerivative" data-calc="deck" data-id="${c.id}" title="${deckFree ? `${plural(deckFree, 'sort')} toujours prêt${deckFree > 1 ? 's' : ''}` : ''}"><b>${deckActifs}<small>/${deckMax}</small></b><span>Deck</span></button>
         <button type="button" data-action="toggleCharDerivative" data-calc="or" data-id="${c.id}"><b class="or-card-amount">${calcOr(c)}</b><span>Or</span></button>
       </div>
       <div class="brk cs-brk ids-breakdown" id="cs-brk-panel"></div>
@@ -1098,7 +1098,7 @@ function _buildBuildSwitcherHtml(c, canEdit) {
 function _buildBuildManagerHtml(c) {
   const { builds, activeBuildId } = normalizeCharacterBuilds(c);
   return `<section class="ids-pop ids-pop-builds" role="dialog" aria-label="Gestion des builds">
-    <header><div><b>Builds</b><small>${builds.length} configuration${builds.length > 1 ? 's' : ''}</small></div><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
+    <header><div><b>Builds</b><small>${plural(builds.length, 'configuration')}</small></div><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
     <p>Le build actif définit le portrait, l’équipement et les statistiques de base.</p>
     <div class="ids-build-options">
       ${builds.map((build, index) => {
@@ -1879,7 +1879,7 @@ function renderCharCombatV3(c, canEdit) {
     const item = currentItem(slot);
     if (!item?.nom) {
       const n = weaponCandidates(slot).length;
-      const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2"><div class="fs-empty">Rien en main · ${n} objet${n > 1 ? 's' : ''} compatible${n > 1 ? 's' : ''}</div></span><span class="fs-c3"><span class="fs-act">Équiper…</span></span></button>`;
+      const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2"><div class="fs-empty">Rien en main · ${plural(n, 'objet')} compatible${n > 1 ? 's' : ''}</div></span><span class="fs-c3"><span class="fs-act">Équiper…</span></span></button>`;
       return row + (isOpen ? wDetail(slot) : '');
     }
     const rare = rarityOf(slot, item), dmg = degatsOf(item), hit = toucherOf(item);
@@ -1939,7 +1939,7 @@ function renderCharCombatV3(c, canEdit) {
     const c1 = `<span class="fs-c1"><span class="fs-ico">${esc(slotDef.icon || '✦')}</span>${esc(slotDef.label)}</span>`;
     if (!item?.nom) {
       const n = armorCandidates(slot).length;
-      const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2"><div class="fs-empty">Vide · ${n} objet${n > 1 ? 's' : ''} compatible${n > 1 ? 's' : ''}</div></span><span class="fs-c3"><span class="fs-act">Équiper…</span></span></button>`;
+      const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2"><div class="fs-empty">Vide · ${plural(n, 'objet')} compatible${n > 1 ? 's' : ''}</div></span><span class="fs-c3"><span class="fs-act">Équiper…</span></span></button>`;
       return row + (isOpen ? aDetail(slot) : '');
     }
     const rare = rarityOf(slot, item);
@@ -1980,9 +1980,9 @@ function renderCharCombatV3(c, canEdit) {
     const effect = active ? getArmorSetChipText({ isActive: true, modifiers: active.modifiers }, { includeNames: false }) : 'aucun bonus pour l’instant';
     const nextP = tiers.map(t => Math.min(t.pieces, N)).filter(p => p > count).sort((a, b) => a - b)[0];
     const col = getArmorTypeMeta(mat)?.color || '#7a8fa8';
-    const sub2 = `${count} pièce${count > 1 ? 's' : ''} sur ${N} emplacement${N > 1 ? 's' : ''} d'armure${nextP ? ` · prochain palier à ${nextP}` : (reached.length ? ' · palier maximal' : '')}`;
+    const sub2 = `${plural(count, 'pièce')} sur ${plural(N, 'emplacement')} d'armure${nextP ? ` · prochain palier à ${nextP}` : (reached.length ? ' · palier maximal' : '')}`;
     const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}"><span class="fs-c1"><span class="fs-mat" style="--mc:${esc(col)}"><i></i></span>${esc(mat)}</span><span class="fs-c2"><div class="fs-sub">${esc(effect)}</div><div class="fs-sub">${esc(sub2)}</div></span><span class="fs-c3"><div class="fs-v"><small>Pièces</small><b>${count}/${N}</b></div></span></button>`;
-    const tierList = tiers.slice().sort((a, b) => a.pieces - b.pieces).map(t => { const p = Math.min(t.pieces, N); const ok = reachedPieces.has(p); return `<li><i>${ok ? '✓' : '○'}</i><span>${p} pièce${p > 1 ? 's' : ''}${ok ? ' · atteint' : ''}</span></li>`; }).join('');
+    const tierList = tiers.slice().sort((a, b) => a.pieces - b.pieces).map(t => { const p = Math.min(t.pieces, N); const ok = reachedPieces.has(p); return `<li><i>${ok ? '✓' : '○'}</i><span>${plural(p, 'pièce')}${ok ? ' · atteint' : ''}</span></li>`; }).join('');
     return row + (isOpen ? `<div class="fs-x"><div class="fs-xcols"><div class="fs-xb"><div class="fs-xh">Paliers</div><ul class="fs-list">${tierList || '<li>Aucun palier configuré.</li>'}</ul></div></div></div>` : '');
   }
   // Les ensembles sont relatifs aux pièces portées : on les montre dans la
@@ -2001,7 +2001,7 @@ function renderCharCombatV3(c, canEdit) {
       ? `<input class="fs-in" data-change="saveCombatMasteryName" data-idx="${i}" value="${esc(name === 'Sans type' ? '' : name)}" placeholder="Type d'arme, ex. Épées longues"><input class="fs-in" data-change="saveCombatMasteryNote" data-idx="${i}" value="${esc(m.note || '')}" placeholder="Note : où, avec qui…" style="font-weight:400;font-size:12px">`
       : `<b>${esc(name)}</b>${m.note ? `<small>${esc(m.note)}</small>` : ''}`;
     const step = mj ? `<div class="fs-step"><button type="button" data-action="stepCombatMastery" data-idx="${i}" data-delta="-1" ${level <= 0 ? 'disabled' : ''}>−</button><button type="button" data-action="stepCombatMastery" data-idx="${i}" data-delta="1" ${level >= 5 ? 'disabled' : ''}>+</button><button type="button" data-action="deleteMaitrise" data-idx="${i}" title="Supprimer">×</button></div>` : '';
-    return `<div class="fs-mrow"><div class="fs-mname">${nameCell}</div><div class="fs-mlv"><span class="fs-dots">${dots}</span><span class="fs-mb">${level ? `+${level} dégât${level > 1 ? 's' : ''}` : 'Initié'}</span>${inHand ? '<span class="fs-mb fs-on">en main</span>' : ''}</div>${step}</div>`;
+    return `<div class="fs-mrow"><div class="fs-mname">${nameCell}</div><div class="fs-mlv"><span class="fs-dots">${dots}</span><span class="fs-mb">${level ? `+${plural(level, 'dégât')}` : 'Initié'}</span>${inHand ? '<span class="fs-mb fs-on">en main</span>' : ''}</div>${step}</div>`;
   }
   const masterySection = `<section class="fs-sec"><div class="fs-h"><h3>Maîtrises d'arme</h3>${mj ? '<button type="button" class="fs-add" data-action="addMaitrise">+ Ajouter une maîtrise</button>' : ''}</div>${(c.maitrises || []).length ? (c.maitrises || []).map(masteryRow).join('') : '<p class="fs-note fs-pad">Aucune maîtrise.</p>'}</section>`;
 

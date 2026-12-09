@@ -1,7 +1,8 @@
 // Per-adventure character calculation rules.
 // Firestore: world/character_rules
-import { _esc } from './html.js';
+import { _esc, plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
+import { loadAdminUi } from './admin-ui.js';
 
 const DOC_ID = 'character_rules';
 
@@ -129,7 +130,6 @@ let _loadPromise = null;
 let _draft = null;
 let _baseRules = DEFAULT_CHARACTER_RULES;
 let _activeFormulaPath = 'modifier.formula';
-let _adminUiPromise = null;
 let openModal = null;
 let closeModalDirect = null;
 let setModalCloseGuard = null;
@@ -531,7 +531,7 @@ function _crFootHtml() {
     return `<span class="cr-ask">${_crConfirm === 'reset' ? 'Remettre toutes les formules et limites par défaut ?' : `Fermer sans enregistrer ${n > 1 ? `les ${n} modifications` : 'la modification'} ?`}</span><span class="cr-sp"></span><button type="button" class="cr-btn gh" data-cr-cancel>Non, revenir</button><button type="button" class="cr-btn dg" data-cr-yes>${_crConfirm === 'reset' ? 'Tout restaurer' : 'Fermer sans enregistrer'}</button>`;
   }
   return `<button type="button" class="cr-btn tx" data-cr-resetall ${_crAllDefault() ? 'disabled' : ''}>${_crIcon('undo')}Tout restaurer</button><span class="cr-sp"></span>
-    ${bad ? `<span class="cr-info ko">${_crIcon('alert')}${bad} formule${bad > 1 ? 's' : ''} à corriger</span>` : n ? `<span class="cr-info"><i class="cr-dot"></i>${n} modification${n > 1 ? 's' : ''} non enregistrée${n > 1 ? 's' : ''}</span>` : '<span class="cr-info">Tout est enregistré</span>'}
+    ${bad ? `<span class="cr-info ko">${_crIcon('alert')}${plural(bad, 'formule')} à corriger</span>` : n ? `<span class="cr-info"><i class="cr-dot"></i>${plural(n, 'modification')} non enregistrée${n > 1 ? 's' : ''}</span>` : '<span class="cr-info">Tout est enregistré</span>'}
     <button type="button" class="cr-btn gh" data-cr-close>Annuler</button><button type="button" class="cr-btn pri" data-cr-save ${bad || !n ? 'disabled' : ''} title="${bad ? 'Corrige les formules signalées' : 'Ctrl + S'}">Enregistrer</button>`;
 }
 function _crRenderRail() { const el = document.getElementById('cr-rail'); if (el) el.innerHTML = _crRailHtml(); }
@@ -647,16 +647,5 @@ export async function openCharacterRulesAdmin() {
 }
 
 async function _ensureAdminUi() {
-  if (_adminUiPromise) return _adminUiPromise;
-  _adminUiPromise = Promise.all([
-    import('./modal.js'),
-    import('./notifications.js'),
-  ]).then(([modal, notifications]) => {
-    openModal = modal.openModal;
-    closeModalDirect = modal.closeModalDirect;
-    setModalCloseGuard = modal.setModalCloseGuard;
-    clearModalCloseGuard = modal.clearModalCloseGuard;
-    showNotif = notifications.showNotif;
-  });
-  return _adminUiPromise;
+  ({ openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard, showNotif } = await loadAdminUi());
 }

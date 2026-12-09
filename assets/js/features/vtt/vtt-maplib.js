@@ -7,7 +7,7 @@
 // ==============================================================================
 import { VS, aid } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { promptModal } from '../../shared/modal.js';
 import { db, doc, setDoc, updateDoc } from '../../config/firebase.js';
@@ -151,7 +151,7 @@ export async function _vttLibCleanDuplicates() {
   try {
     await _saveMapLib();
     _renderLibSection();
-    showNotif(`🧹 ${cleaned.removed} doublon${cleaned.removed > 1 ? 's' : ''} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success');
+    showNotif(`🧹 ${plural(cleaned.removed, 'doublon')} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success');
   } catch (error) {
     console.error('[vtt] nettoyage bibliothèque', error);
     showNotif('Impossible de nettoyer la bibliothèque.', 'error');
@@ -200,8 +200,8 @@ export async function _vttLibImportGithub() {
     await _saveMapLib();
     _renderLibSection();
     const details = [
-      added.length ? `${added.length} image${added.length > 1 ? 's' : ''} importée${added.length > 1 ? 's' : ''}` : '',
-      cleaned.removed ? `${cleaned.removed} doublon${cleaned.removed > 1 ? 's' : ''} supprimé${cleaned.removed > 1 ? 's' : ''}` : '',
+      added.length ? `${plural(added.length, 'image')} importée${added.length > 1 ? 's' : ''}` : '',
+      cleaned.removed ? `${plural(cleaned.removed, 'doublon')} supprimé${cleaned.removed > 1 ? 's' : ''}` : '',
     ].filter(Boolean).join(' · ');
     showNotif(`✅ ${details}`, 'success');
   } catch (error) {

@@ -1734,7 +1734,7 @@ body.is-modal-open { overflow:hidden; }
 
 .global-caps-lock-hint {
   position: fixed;
-  z-index: 12010;
+  z-index: calc(var(--z-status) + 210);
   padding: 6px 9px;
   border: 1px solid rgba(242, 200, 107, .38);
   border-radius: 6px;
@@ -1932,7 +1932,7 @@ body.is-modal-open { overflow:hidden; }
 /* État réseau global, visible uniquement lorsqu'il apporte une information. */
 .global-network-status {
   position: fixed;
-  z-index: 12000;
+  z-index: calc(var(--z-status) + 200);
   top: 12px;
   left: 50%;
   display: flex;
@@ -1968,7 +1968,7 @@ body.is-modal-open { overflow:hidden; }
    listener ni lecture supplémentaire. Reste discret hors sauvegarde/erreur. */
 .global-sync-status {
   position: fixed;
-  z-index: 11800;
+  z-index: var(--z-status);
   left: calc(var(--sidebar-width) + 14px);
   bottom: 18px;
   display: flex;
@@ -2008,7 +2008,7 @@ body.is-modal-open { overflow:hidden; }
    la main, notamment lorsqu'un formulaire ou un éditeur est encore ouvert. */
 .global-update-status {
   position: fixed;
-  z-index: 12100;
+  z-index: calc(var(--z-status) + 300);
   top: 12px;
   right: 14px;
   display: grid;
@@ -2082,7 +2082,7 @@ html[data-ui-motion="reduced"] *::after {
 
 .global-back-top {
   position: fixed;
-  z-index: 850;
+  z-index: var(--z-back-top);
   right: 76px;
   bottom: 22px;
   display: grid;

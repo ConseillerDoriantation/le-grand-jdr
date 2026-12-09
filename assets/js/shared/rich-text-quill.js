@@ -1,6 +1,6 @@
 // Éditeur enrichi partagé basé sur Quill 2.
 // L'API publique est stable : les appelants manipulent toujours du HTML.
-import { _esc } from './html.js';
+import { _esc, plural } from './html.js';
 import { sanitizeRichTextHtml } from './rich-text.js';
 import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal } from './upload-cloudinary.js';
 import { showNotif } from './notifications.js';
@@ -208,7 +208,7 @@ function position(pop, anchor, wrap) {
 }
 function openMenu(s, name, anchor) { const pop = s.wrap.querySelector(`[data-rtq-pop="${name}"]`); if (!pop) return; const open = !pop.hidden; s.lastRange = s.quill.getSelection() || s.lastRange; closePops(s); if (!open) { position(pop, anchor, s.wrap); anchor.classList.add('is-active'); } }
 function markDirty(s) { s.wrap.dataset.quillDirty = 'true'; const el = s.wrap.querySelector('[data-rtq-status]'); if (el) el.textContent = 'Modifications non enregistrées'; updateCount(s); }
-function updateCount(s) { const text = s.quill.getText().trim(); const words = text ? text.split(/\s+/u).length : 0; s.wrap.querySelector('[data-rtq-count]').textContent = `${words} mot${words > 1 ? 's' : ''}`; const reading = s.wrap.querySelector('[data-rtq-reading]'); if (reading) reading.textContent = words > 60 ? `~${Math.max(1, Math.ceil(words / 220))} min de lecture` : ''; }
+function updateCount(s) { const text = s.quill.getText().trim(); const words = text ? text.split(/\s+/u).length : 0; s.wrap.querySelector('[data-rtq-count]').textContent = `${plural(words, 'mot')}`; const reading = s.wrap.querySelector('[data-rtq-reading]'); if (reading) reading.textContent = words > 60 ? `~${Math.max(1, Math.ceil(words / 220))} min de lecture` : ''; }
 
 function lineFormat(s, value) {
   const r = rangeOf(s); const q = s.quill;

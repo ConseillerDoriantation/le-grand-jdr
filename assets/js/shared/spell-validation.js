@@ -22,6 +22,7 @@
 import { getAfflictionMode, usesSpellMastery } from './spell-runes.js';
 import { normalizeInvocationSelection } from './invocation-stats.js';
 import { jsonClone } from './clone.js';
+import { plural } from './html.js';
 
 const ACTION_LBL = { action: 'Action', action_bonus: 'Action bonus', reaction: 'Réaction' };
 const TYPE_LBL = { offensif: 'Offensif', defensif: 'Soutien', utilitaire: 'Utilitaire' };
@@ -36,7 +37,7 @@ const TARGET_LBL = { enemy: 'Ennemi', ally: 'Allié', self: 'Lanceur', any: 'Tou
 
 const _str = v => String(v ?? '').trim();
 const _auto = v => _str(v) || 'Auto';
-const _tours = n => `${n} tour${n > 1 ? 's' : ''}`;
+const _tours = n => `${plural(n, 'tour')}`;
 const _stat = v => (v ? (STAT_LBL[v] || v) : 'Auto');
 const _state = (id, opts) => (id ? ((opts.stateLabel && opts.stateLabel(id)) || id) : '');
 
@@ -57,7 +58,7 @@ function _invocationText(s) {
   if (!s.invocation) return 'Aucune';
   const sel = normalizeInvocationSelection(s.invocation);
   const scope = sel.mode === 'selected'
-    ? `${sel.ids.length} créature${sel.ids.length > 1 ? 's' : ''} choisie${sel.ids.length > 1 ? 's' : ''}`
+    ? `${plural(sel.ids.length, 'créature')} choisie${sel.ids.length > 1 ? 's' : ''}`
     : 'Toute la bibliothèque';
   return s.invocation.max != null ? `${scope} · ${s.invocation.max} max` : scope;
 }

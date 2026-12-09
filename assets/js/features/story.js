@@ -11,7 +11,7 @@ import { openModal, pushModal, popModal, closeModal, closeModalDirect, confirmMo
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { _esc, _nl2br, foldText } from '../shared/html.js';
+import { _esc, _nl2br, foldText, plural } from '../shared/html.js';
 import { pad2 as _pad2 } from '../shared/format.js';
 import PAGES, { requestStatsScope } from './pages.js';
 import { sortCharactersForDisplay, getMyCharacters } from '../shared/char-stats.js';
@@ -326,7 +326,7 @@ function _storyGroupCardHtml(g, missionId) {
       <div class="mv-group-members">${membersHtml}</div>
       <button type="button" class="mv-group-addbtn" data-action="_stGroupOpenMemberPicker" data-id="${g.id}" data-mission="${missionId}" ${availableCount ? '' : 'disabled'}>
         <span>＋ Ajouter un personnage</span>
-        <small>${availableCount ? `${availableCount} disponible${availableCount > 1 ? 's' : ''}` : 'Groupe complet'}</small>
+        <small>${availableCount ? `${plural(availableCount, 'disponible')}` : 'Groupe complet'}</small>
       </button>
       <textarea class="mv-group-notesinp" rows="${Math.max(2, Math.min(6, notes.length || 2))}" placeholder="Notes de réussite (une par ligne)..." ${dc('notesReussite')}>${_esc(g.notesReussite || '')}</textarea>
       ${notesHtml ? `<div class="mv-group-notes-preview">${notesHtml}</div>` : ''}
@@ -516,7 +516,7 @@ function _stGroupOpenMemberPicker(btn) {
       <div class="mv-picker-head">
         <div>
           <strong>${_esc(q.titre || 'Groupe')}</strong>
-          <span>${chars.length} personnage${chars.length > 1 ? 's' : ''} disponible${chars.length > 1 ? 's' : ''}</span>
+          <span>${plural(chars.length, 'personnage')} disponible${chars.length > 1 ? 's' : ''}</span>
         </div>
         <input class="mv-picker-search" type="search" placeholder="Rechercher un personnage ou un joueur..."
           dir="ltr" autocomplete="off" spellcheck="false" data-modal-initial-focus>

@@ -6,7 +6,7 @@ import { batchUpdateInCol, loadCollection, getCachedCollection, getDocDataSilent
 import { trySave } from '../../shared/crud.js';
 import { openModal, pushModal, closeModal, modalSection } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
-import { _esc, _norm } from '../../shared/html.js';
+import { _esc, _norm, plural } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { RARETE_NAMES, _rareteColor } from '../../shared/rarity.js';
 import { statShort, calcOr, getItemEffectText } from '../../shared/char-stats.js';
@@ -222,7 +222,7 @@ export function openInventoryHistoryModal(charId) {
           <span>Inventaire</span>
           <strong>${_esc(c.nom || 'Personnage')}</strong>
         </div>
-        <small>${history.length ? `${history.length} mouvement${history.length > 1 ? 's' : ''} enregistre${history.length > 1 ? 's' : ''}` : 'Aucun mouvement enregistre'}</small>
+        <small>${history.length ? `${plural(history.length, 'mouvement')} enregistre${history.length > 1 ? 's' : ''}` : 'Aucun mouvement enregistre'}</small>
       </div>
       <div class="inv-history-stats">${countBadges}</div>
       ${renderInventoryHistory(c)}
@@ -422,7 +422,7 @@ function _ivFreeRowHtml(c, m, slot) {
   const sel = _invSelected === key;
   return `<div class="iv-row is-free${sel ? ' is-sel' : ''}">
     <button type="button" class="iv-pick" data-action="_invSelect" data-key="${_esc(key)}" aria-pressed="${sel}">${head}
-      <span class="iv-txt"><span class="iv-name"><em>Libre</em></span><span class="iv-line">${n ? `${n} objet${n > 1 ? 's' : ''} compatible${n > 1 ? 's' : ''} dans le sac` : 'Aucun objet compatible dans le sac'}</span></span>
+      <span class="iv-txt"><span class="iv-name"><em>Libre</em></span><span class="iv-line">${n ? `${plural(n, 'objet')} compatible${n > 1 ? 's' : ''} dans le sac` : 'Aucun objet compatible dans le sac'}</span></span>
     </button>
   </div>`;
 }

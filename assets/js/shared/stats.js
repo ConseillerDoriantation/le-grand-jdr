@@ -44,6 +44,7 @@ import {
   removeStatsSessionsFromData,
 } from './stats-session-data.js';
 import { localDayKey } from './format.js';
+import { randomId } from './ids.js';
 
 function _statsRef() {
   const aid = getCurrentAdventureId();   // id canonique (même source que le VTT)
@@ -134,10 +135,7 @@ let _pendingSince = 0;
 let _flushTimer = null;
 let _journalKey = null;      // copie locale de CE tampon, capturée au 1er ajout
 
-const _TAB_ID = (() => {
-  try { return crypto.randomUUID(); }
-  catch { return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`; }
-})();
+const _TAB_ID = randomId();
 
 export function flushStats() {
   clearTimeout(_flushTimer);

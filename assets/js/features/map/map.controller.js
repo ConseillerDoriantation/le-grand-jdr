@@ -30,9 +30,9 @@ import { STATE } from '../../core/state.js';
 import { showNotif } from '../../shared/notifications.js';
 import { confirmModal } from '../../shared/modal.js';
 import { _esc } from '../../shared/html.js';
+import { ensureStylesheet } from '../../shared/stylesheet.js';
 
 let rootContainer = null;
-let stylesReady = null;
 let initSequence = 0;
 
 // ── Entrée publique ──────────────────────────────────────────────────────────
@@ -532,15 +532,8 @@ function hideHint() {
 
 // ── Styles (injectés une seule fois) ─────────────────────────────────────────
 
+// Versionnée et dédoublonnée comme les autres feuilles ; un échec réseau
+// n'empêche pas la carte de s'afficher.
 function injectStyles() {
-  if (stylesReady) return stylesReady;
-  stylesReady = new Promise(resolve => {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'assets/js/features/map/map.css';
-    // En cas d'échec réseau, on n'empêche pas la carte de s'afficher.
-    link.onload = link.onerror = () => resolve();
-    document.head.appendChild(link);
-  });
-  return stylesReady;
+  return ensureStylesheet('map.css');
 }

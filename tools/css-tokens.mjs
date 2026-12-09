@@ -4,8 +4,11 @@
 //
 //   node tools/css-tokens.mjs           → rapport : valeurs en dur restantes par échelle
 //   node tools/css-tokens.mjs --strict  → code de sortie 1 si une valeur en dur est
-//                                         IDENTIQUE à un token (pre-commit, CI)
+//                                         IDENTIQUE à un token, ou un z-index ≥ 500
+//                                         en dur (pre-commit, CI)
 //   node tools/css-tokens.mjs --fix     → remplace ces valeurs par var(--token)
+//   node tools/css-tokens.mjs --media   → + détail des @media hors de l'échelle
+//                                         `@breakpoints` déclarée en tête de tokens.css
 //
 // « Identique » = même valeur exacte, donc remplacement sans aucun changement de
 // rendu : taille de police en px (pas les rem : la racine varie de 16 à 19 px),
@@ -26,6 +29,10 @@ const CSS_DIR = path.join(ROOT, 'assets', 'css');
 const EXCLUDED = new Set(['tokens.css', 'character-print-sheet.css']);
 const strict = process.argv.includes('--strict');
 const fix = process.argv.includes('--fix');
+const mediaDetail = process.argv.includes('--media');
+const BREAKPOINTS = new Set((fs.readFileSync(path.join(CSS_DIR, 'tokens.css'), 'utf8')
+  .match(/@breakpoints ([\d ]+)/)?.[1] || '').trim().split(/\s+/).map(Number));
+const offScale = new Map(); // largeur → nombre de requêtes
 
 // ── Tokens (thème nuit = :root, et noms redéfinis par le thème jour) ──────────
 const tokensSrc = fs.readFileSync(path.join(CSS_DIR, 'tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -102,7 +109,12 @@ for (const file of files) {
   }
   for (const m of code.matchAll(/z-index\s*:\s*(\d+)/g)) if (+m[1] >= 500) totals.zLiteral++;
   for (const m of code.matchAll(/#[0-9a-f]{6}\b/gi)) if (THEME_HEX.has(m[0].toLowerCase())) totals.hex++;
-  for (const m of code.matchAll(/@media[^{]*?(?:min|max)-width\s*:\s*(\d+)px/g)) totals.media.add(m[1]);
+  for (const m of code.matchAll(/@media[^{]*?(min|max)-width\s*:\s*(\d+)px/g)) {
+    totals.media.add(m[2]);
+    // min-width: 769px = complément de max-width: 768px : sur l'échelle.
+    const width = Number(m[2]) - (m[1] === 'min' ? 1 : 0);
+    if (!BREAKPOINTS.has(width) && Number(m[2]) < 1600) offScale.set(m[2], (offScale.get(m[2]) || 0) + 1);
+  }
 }
 
 const sum = kind => [...exact.values()].reduce((n, c) => n + (c[kind] || 0), 0);
@@ -115,5 +127,10 @@ console.log(`  font-size px/rem/em     ${totals.fontLiteral} (${totals.fontDisti
 console.log(`  durées                  ${totals.durLiteral}`);
 console.log(`  z-index ≥ 500           ${totals.zLiteral}`);
 console.log(`  hex = token de thème    ${totals.hex} (ne suivent pas le thème jour)`);
-console.log(`  points de rupture       ${totals.media.size} largeurs @media distinctes`);
-process.exitCode = strict && !fix && exactTotal ? 1 : 0;
+console.log(`  points de rupture       ${totals.media.size} largeurs @media distinctes, `
+  + `${[...offScale.values()].reduce((a, b) => a + b, 0)} requêtes hors de l'échelle ${[...BREAKPOINTS].join('/')}`);
+if (mediaDetail) console.log('    ' + [...offScale].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w}px ×${n}`).join(' · '));
+// Couches globales : toutes rattachées à une famille --z-* depuis le lot 4 → une
+// nouvelle valeur en dur ≥ 500 échoue aussi en --strict.
+if (strict && totals.zLiteral) console.log('  ❌ z-index ≥ 500 en dur : utiliser une couche --z-* de tokens.css (calc(var(--z-x) + n))');
+process.exitCode = strict && !fix && (exactTotal || totals.zLiteral) ? 1 : 0;

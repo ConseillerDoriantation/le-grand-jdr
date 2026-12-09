@@ -8,7 +8,7 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _esc, _searchIncludes } from '../../shared/html.js';
+import { _esc, _searchIncludes, plural } from '../../shared/html.js';
 import { computeEquipSkillBonus, statShort, calcCA, calcGardeMax } from '../../shared/char-stats.js';
 import { normalizeCharacterBuilds } from '../../shared/character-builds.js';
 import { getCharacterDelegates } from '../../shared/character-state.js';
@@ -762,7 +762,7 @@ export function _renderInspectorImpl(t) {
   const _rankLabel = { classique:'Classique', elite:'Élite', boss:'Boss' }[_rankKey];
   const _sections = [
     { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl },
-    { k:'effets', title:'États', sub:_effectCount ? `${_effectCount} actif${_effectCount > 1 ? 's' : ''}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin,
+    { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin,
       actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button type="button" class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
     { k:'gerer', title:'Gérer', sub:_esc(ld.displayName ?? t.name), html:_sendPageHtml + (t.type !== 'enemy' ? _delegateHtml : '') + _sourceLinksHtml + _footerHtml, allowed:_canManage },
     { k:'bestiaire', title:ld.displayName ?? t.name, sub:`<span class="vtt-creat-rang vtt-creat-rang--${_rankKey}">${_rankLabel}</span>`, html:_creatureHtml, allowed:STATE.isAdmin && !!t.beastId,

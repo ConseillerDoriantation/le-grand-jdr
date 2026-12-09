@@ -7,7 +7,7 @@ import { loadWeaponFormats, saveWeaponFormats, normalizeWeaponTechnique, normali
 import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, invalidateDamageTypesCache, DEFAULT_RULES } from '../../shared/damage-types.js';
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary } from '../../shared/conditions.js';
 import { loadSpellMatrices, saveSpellMatrices, SPELL_SLOTS, SLOT_LABELS, COMBO_IDS, COMBO_DEFAULTS } from '../../shared/spell-matrices.js';
-import { _esc, modStr, foldText } from '../../shared/html.js';
+import { _esc, modStr, foldText, plural } from '../../shared/html.js';
 import { getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
 import { openCharacterRulesAdmin } from '../../shared/character-rules.js';
 import { openEquipmentSlotsAdmin, getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
@@ -154,7 +154,7 @@ function _csListHtml() {
   if (auto.map(s => s.id).join('|') !== _csDraft.map(s => s.id).join('|')) {
     h += `<div class="cs-auto"><b>Ordre automatique</b><p>Trier du plus spécifique au plus général (attrape-tout en dernier).</p><button type="button" class="wf-btn gh sm" data-cs-autoorder>Réordonner</button></div>`;
   }
-  if (_csCov.gaps > 0) h += `<p class="cs-gaps">${_csCov.gaps} combinaison${_csCov.gaps > 1 ? 's' : ''} d'armes sans style.</p>`;
+  if (_csCov.gaps > 0) h += `<p class="cs-gaps">${plural(_csCov.gaps, 'combinaison')} d'armes sans style.</p>`;
   return h;
 }
 
@@ -200,7 +200,7 @@ function _csEditorHtml() {
   h += _csAlertsHtml(s);
   // Déclencheur
   const wins = _csCov.wins[s.id] || 0, matched = _csCov.matches[s.id] || 0, nm = _csCharsOf(s.id);
-  const stat = `Retenu pour <b>${wins}</b> combinaison${wins > 1 ? 's' : ''}${matched - wins > 0 ? ` · ${matched - wins} prise${matched - wins > 1 ? 's' : ''} par un autre` : ''} · personnages : ${nm.length ? _esc(nm.join(', ')) : 'aucun'}`;
+  const stat = `Retenu pour <b>${wins}</b> combinaison${wins > 1 ? 's' : ''}${matched - wins > 0 ? ` · ${plural(matched - wins, 'prise')} par un autre` : ''} · personnages : ${nm.length ? _esc(nm.join(', ')) : 'aucun'}`;
   h += `<div class="wf-sec"><span class="wf-lbl">Déclencheur</span><div class="cs-hands">${_csHandCard(s, 'condPrincipale', 'Main principale')}${_csHandCard(s, 'condSecondaire', 'Main secondaire')}</div><p class="wf-pline">Retenu quand : <b>${_esc(_csRowSub(s))}</b>. Liste vide = indifférent · plusieurs valeurs = OU.</p><p class="wf-pline">${stat}.</p></div>`;
   // Règles automatiques
   h += `<div class="wf-sec"><span class="wf-lbl">Règles automatiques</span><div class="dt-rules">`;
@@ -256,7 +256,7 @@ function _csFootHtml() {
     const detail = affected.length ? affected.slice(0, 6).join(' · ') + (affected.length > 6 ? '…' : '') : 'Aucun personnage ne l\'utilise.';
     return `<span class="wf-ask">Supprimer « ${_esc(_csSplit(s?.label).name) || 'Sans nom'} » ?<small>${detail}</small></span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-cs-keep>Annuler</button><button type="button" class="wf-btn dg" data-cs-delok>Supprimer</button>`;
   }
-  const info = bad.length ? `<span class="wf-info ko">${bad.length} style${bad.length > 1 ? 's' : ''} à corriger</span>` : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>` : '<span class="wf-info">À jour</span>';
+  const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'style')} à corriger</span>` : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>` : '<span class="wf-info">À jour</span>';
   return `${info}<span class="wf-sp"></span><button type="button" class="wf-btn tx" data-cs-undo ${_csUndo.length ? '' : 'disabled'}>${_csIc('undo')}Annuler</button><button type="button" class="wf-btn tx" data-cs-revert ${dirty ? '' : 'disabled'}>Tout rétablir</button><button type="button" class="wf-btn pri" data-cs-save ${dirty && !bad.length ? '' : 'disabled'}>Enregistrer</button>`;
 }
 
@@ -546,7 +546,7 @@ function _wfMigrationHtml() {
     ${step(!legacy.length, legacy.length
       ? `Réattribuer les techniques des anciens formats, puis supprimer : ${legacy.map(f => _esc(f.label)).join(', ')}.`
       : 'Aucun ancien format restant.')}
-    ${untyped.length ? `<p style="color:var(--amber)">⚠️ ${untyped.length} arme${untyped.length > 1 ? 's' : ''} sans type reconnu : ${untyped.slice(0, 10).map(i => _esc(i.nom || '?')).join(', ')}${untyped.length > 10 ? '…' : ''}</p>` : ''}
+    ${untyped.length ? `<p style="color:var(--amber)">⚠️ ${plural(untyped.length, 'arme')} sans type reconnu : ${untyped.slice(0, 10).map(i => _esc(i.nom || '?')).join(', ')}${untyped.length > 10 ? '…' : ''}</p>` : ''}
   </div>`;
 }
 
@@ -561,7 +561,7 @@ async function _wfMigImport() {
   });
   await saveWeaponFormats(_wfDraft);
   _weaponFormats = _wfCloneList(_wfDraft);
-  showNotif(`${missing.length} type${missing.length > 1 ? 's' : ''} d’arme créé${missing.length > 1 ? 's' : ''}.`, 'success');
+  showNotif(`${plural(missing.length, 'type')} d’arme créé${missing.length > 1 ? 's' : ''}.`, 'success');
   _wfRender();
 }
 
@@ -585,7 +585,7 @@ function _wfRowSub(f) {
   if (_wfIsLegacy(f)) return 'Ancien format';
   const n = (f.techniques || []).length;
   const deg = f.defaults?.degats || '';
-  return [deg, `${n} technique${n > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+  return [deg, `${plural(n, 'technique')}`].filter(Boolean).join(' · ');
 }
 function _wfListHtml() {
   const groups = [
@@ -747,8 +747,8 @@ function _wfMainHtml() {
   const color = _wfIsLegacy(f) ? 'var(--amber)' : f.isMagic ? 'var(--arcane)' : 'var(--gold)';
   const st = e.includes('name') ? ['ko', 'Donne un nom au type.']
     : e.includes('dupname') ? ['ko', 'Un autre type porte déjà ce nom.']
-      : locked ? ['', `${cnt} arme${cnt > 1 ? 's' : ''} · duplique pour créer une variante (le renommage d’un type utilisé viendra plus tard)`]
-        : ['', [cnt ? `${cnt} arme${cnt > 1 ? 's' : ''} de la boutique` : 'Aucune arme', f.isMagic ? 'dégâts selon l’élément de l’arme' : 'dégâts physiques'].join(' · ')];
+      : locked ? ['', `${plural(cnt, 'arme')} · duplique pour créer une variante (le renommage d’un type utilisé viendra plus tard)`]
+        : ['', [cnt ? `${plural(cnt, 'arme')} de la boutique` : 'Aucune arme', f.isMagic ? 'dégâts selon l’élément de l’arme' : 'dégâts physiques'].join(' · ')];
 
   let h = `<div class="wf-eh" style="--c:${color}">
     <div class="wf-nat">${natWord}</div>
@@ -769,7 +769,7 @@ function _wfMainHtml() {
     const targets = _wfDraft.filter(o => o !== f && !_wfIsLegacy(o));
     const n = (f.techniques || []).length;
     h += `<div class="wf-banner">${n
-      ? `<div><b>Ancien format.</b> Ses ${n} technique${n > 1 ? 's' : ''} doivent rejoindre un vrai type.</div>${targets.length ? `<select class="wf-sel sans" id="wf-movetgt">${targets.map(o => `<option value="${_esc(o.id)}">${_esc(o.label)}</option>`).join('')}</select><button type="button" class="wf-btn gh sm" data-wf-movetechs>Déplacer ${n} technique${n > 1 ? 's' : ''}</button>` : ''}`
+      ? `<div><b>Ancien format.</b> Ses ${plural(n, 'technique')} doivent rejoindre un vrai type.</div>${targets.length ? `<select class="wf-sel sans" id="wf-movetgt">${targets.map(o => `<option value="${_esc(o.id)}">${_esc(o.label)}</option>`).join('')}</select><button type="button" class="wf-btn gh sm" data-wf-movetechs>Déplacer ${plural(n, 'technique')}</button>` : ''}`
       : `<div><b>Ce format est vide.</b></div><button type="button" class="wf-btn gh sm" data-wf-del>Supprimer le format</button>`}</div>`;
   }
 
@@ -783,9 +783,9 @@ function _wfFootHtml() {
   if (_wfAsk === 'close') return `<span class="wf-ask">Abandonner les modifications ?</span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-wf-keep>Continuer l’édition</button><button type="button" class="wf-btn gh" data-wf-discard>Abandonner</button>`;
   if (_wfAsk === 'del') {
     const f = _wfCur(), c = _wfCount(f), n = (f?.techniques || []).length;
-    return `<span class="wf-ask">Supprimer « ${_esc(f?.label) || 'Sans nom'} » ?<small>${[c ? `${c} arme${c > 1 ? 's' : ''} perdront leur type` : '', n ? `${n} technique${n > 1 ? 's' : ''} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ') || 'Aucune arme concernée.'}</small></span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-wf-keep>Annuler</button><button type="button" class="wf-btn dg" data-wf-delok>Supprimer</button>`;
+    return `<span class="wf-ask">Supprimer « ${_esc(f?.label) || 'Sans nom'} » ?<small>${[c ? `${plural(c, 'arme')} perdront leur type` : '', n ? `${plural(n, 'technique')} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ') || 'Aucune arme concernée.'}</small></span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-wf-keep>Annuler</button><button type="button" class="wf-btn dg" data-wf-delok>Supprimer</button>`;
   }
-  const info = bad.length ? `<span class="wf-info ko">${bad.length} type${bad.length > 1 ? 's' : ''} à corriger</span>`
+  const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'type')} à corriger</span>`
     : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>`
       : '<span class="wf-info">À jour</span>';
   return `<button type="button" class="wf-btn gh sm" data-wf-dmgtypes>⚡ Types de dégâts…</button>${info}<span class="wf-sp"></span>
@@ -1085,7 +1085,7 @@ function _dtListHtml() {
       const u = _dtUsage(t.id), total = u.w + u.s;
       const mark = err ? '<span class="wf-err" title="À corriger"></span>'
         : dirty ? '<span class="wf-dirty" title="Modifié"></span>'
-          : (total ? `<span class="wf-cnt" title="${u.w} arme${u.w > 1 ? 's' : ''} et ${u.s} sort${u.s > 1 ? 's' : ''}">${total}</span>` : '');
+          : (total ? `<span class="wf-cnt" title="${plural(u.w, 'arme')} et ${plural(u.s, 'sort')}">${total}</span>` : '');
       return `<button type="button" class="wf-row dt-row${t.id === _dtSelId ? ' on' : ''}" style="--c:${_esc(t.color || '#9ca3af')}" data-dt-sel="${_esc(t.id)}">
         <span class="dt-pastille">${t.icon ? _esc(t.icon) : '·'}</span>
         <span style="min-width:0"><span class="wf-nm">${_esc(t.label) || '<i style=\"color:var(--crimson)\">Sans nom</i>'}</span><span class="wf-sub">${_esc(_dtRowSub(t))}</span></span>
@@ -1153,7 +1153,7 @@ function _dtMainHtml() {
   const color = t.color || '#9ca3af';
   const st = e.includes('name') ? ['ko', 'Nom vide.']
     : e.includes('dupname') ? ['ko', 'Nom déjà pris.']
-      : ['', `${(u.w + u.s) ? `Utilisé par ${u.w} arme${u.w > 1 ? 's' : ''} et ${u.s} sort${u.s > 1 ? 's' : ''}` : 'Pas encore utilisé'}${isPhys ? ' · type de repli quand rien n’est précisé' : ''}`];
+      : ['', `${(u.w + u.s) ? `Utilisé par ${plural(u.w, 'arme')} et ${plural(u.s, 'sort')}` : 'Pas encore utilisé'}${isPhys ? ' · type de repli quand rien n’est précisé' : ''}`];
   let h = `<div class="wf-eh" style="--c:${_esc(color)}">
     <div class="dt-emoji-wrap"><button type="button" class="dt-emoji-btn" data-dt-emoji aria-label="Icône">${t.icon ? _esc(t.icon) : '<span class="dt-emoji-ph">+</span>'}</button>${_dtEmoji ? _dtEmojiPopHtml(t) : ''}</div>
     <div class="wf-t"><input class="wf-name${e.includes('name') || e.includes('dupname') ? ' bad' : ''}" id="dt-name" value="${_esc(t.label)}" placeholder="Ex. Feu, Acide, Psychique" data-dt-name><small class="${st[0]}">${_esc(st[1])}</small></div>
@@ -1302,9 +1302,9 @@ function _dtFootHtml() {
     const t = _dtCur(), u = _dtUsage(t.id), used = u.w + u.s, n = (t?.techniques || []).length;
     const others = _dtDraft.filter(o => o !== t);
     const replSel = used ? `<select class="wf-sel sans" id="dt-replace">${others.map(o => `<option value="${_esc(o.id)}"${o.id === _dtReplaceId ? ' selected' : ''}>${_esc(o.label)}</option>`).join('')}</select>` : '';
-    return `<span class="wf-ask">Supprimer « ${_esc(t?.label) || 'Sans nom'} » ?<small>${[used ? `${u.w} arme${u.w > 1 ? 's' : ''} et ${u.s} sort${u.s > 1 ? 's' : ''} basculeront vers le type choisi` : 'Aucun usage', n ? `${n} technique${n > 1 ? 's' : ''} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</small></span>${replSel}<span class="wf-sp"></span><button type="button" class="wf-btn tx" data-dt-keep>Annuler</button><button type="button" class="wf-btn dg" data-dt-delok>Supprimer</button>`;
+    return `<span class="wf-ask">Supprimer « ${_esc(t?.label) || 'Sans nom'} » ?<small>${[used ? `${plural(u.w, 'arme')} et ${plural(u.s, 'sort')} basculeront vers le type choisi` : 'Aucun usage', n ? `${plural(n, 'technique')} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</small></span>${replSel}<span class="wf-sp"></span><button type="button" class="wf-btn tx" data-dt-keep>Annuler</button><button type="button" class="wf-btn dg" data-dt-delok>Supprimer</button>`;
   }
-  const info = bad.length ? `<span class="wf-info ko">${bad.length} type${bad.length > 1 ? 's' : ''} à corriger</span>`
+  const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'type')} à corriger</span>`
     : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>`
       : '<span class="wf-info">À jour</span>';
   return `<button type="button" class="wf-btn gh sm" data-dt-weapons>⚔️ Types d’arme…</button>${info}<span class="wf-sp"></span>
@@ -1380,7 +1380,7 @@ async function _dtSave() {
   _dtSaved = _dtClone(draft);
   _dtPendingReassign = [];
   if (!_dtCur()) _dtSelId = _dtDraft[0]?.id || null;
-  showNotif(reassigned ? `Types enregistrés · ${reassigned} arme${reassigned > 1 ? 's' : ''} rebasculée${reassigned > 1 ? 's' : ''}.` : 'Types de dégâts enregistrés.', 'success');
+  showNotif(reassigned ? `Types enregistrés · ${plural(reassigned, 'arme')} rebasculée${reassigned > 1 ? 's' : ''}.` : 'Types de dégâts enregistrés.', 'success');
   _dtRender();
   _dtBuildUsage();
 }

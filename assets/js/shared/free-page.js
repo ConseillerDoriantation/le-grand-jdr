@@ -1,4 +1,4 @@
-import { _esc, utf8Length } from './html.js';
+import { _esc, utf8Length, plural } from './html.js';
 import { sanitizeRichTextHtml } from './rich-text.js';
 import { compressDataUrl, pickImageFile } from './image-upload.js';
 import { showNotif } from './notifications.js';
@@ -1204,7 +1204,7 @@ function handleDocumentCopy(event) {
   try {
     event.clipboardData?.setData('application/x-grimorium-blocks', JSON.stringify(payload));
     if (payload.blocks.length === 1) event.clipboardData?.setData('application/x-grimorium-block', JSON.stringify(payload.blocks[0]));
-    event.clipboardData?.setData('text/plain', `[${payload.blocks.length} bloc${payload.blocks.length > 1 ? 's' : ''} Grimorium]`);
+    event.clipboardData?.setData('text/plain', `[${plural(payload.blocks.length, 'bloc')} Grimorium]`);
   } catch { /* clipboard fallback interne */ }
   event.preventDefault();
   syncToolbar(editor);

@@ -11,7 +11,7 @@ import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
 import { updateDoc, serverTimestamp } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { getMod, statShort } from '../../shared/char-stats.js';
 import { openModal, pushModal, closeModalDirect } from '../../shared/modal.js';
 import { CONDITION_DEFAULT_LIBRARY } from '../../shared/conditions.js';
@@ -47,7 +47,7 @@ function _conditionRuleMeta(condition = {}) {
   }
   if (Number(condition.defaultDuration) > 0) {
     const duration = Number(condition.defaultDuration);
-    rows.push(`<span>⏳ ${duration} tour${duration > 1 ? 's' : ''} par défaut</span>`);
+    rows.push(`<span>⏳ ${plural(duration, 'tour')} par défaut</span>`);
   }
   return rows.join('');
 }

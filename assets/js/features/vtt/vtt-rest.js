@@ -10,7 +10,7 @@ import { setDoc, updateDoc } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { VS } from './vtt-state.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { calcPVMax, calcPMMax } from '../../shared/char-stats.js';
 import { showNotif } from '../../shared/notifications.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
@@ -262,8 +262,8 @@ function _renderShortRest() {
   const tooltipDetail = trigger.querySelector('.vtt-session-tooltip-detail');
   if (tooltipTitle) tooltipTitle.textContent = sr.vote ? 'Vote de court repos' : 'Court repos';
   if (tooltipDetail) tooltipDetail.textContent = sr.vote
-    ? `${votedCount} joueur${votedCount > 1 ? 's' : ''} sur ${presentCount || '?'} ont voté`
-    : rem ? `${rem} restant${rem > 1 ? 's' : ''} sur ${max}` : 'Plus aucun disponible';
+    ? `${plural(votedCount, 'joueur')} sur ${presentCount || '?'} ont voté`
+    : rem ? `${plural(rem, 'restant')} sur ${max}` : 'Plus aucun disponible';
   trigger.classList.toggle('dim', rem === 0 && !sr.vote);
   trigger.classList.toggle('vtt-rest-trigger--out',    rem === 0);
   trigger.classList.toggle('vtt-rest-trigger--voting', !!sr.vote);
@@ -288,7 +288,7 @@ function _renderShortRest() {
     ? Array.from({ length: max }, (_, index) => `<span class="vtt-rest-pip${index < used ? ' used' : ''}${sr.vote && index === used ? ' pending' : ''}">${index < used ? '' : vttSessionDockIcon('rest')}</span>`).join('')
     : '<span class="vtt-rest-aside">Aucun repos prévu</span>';
   const banner = _shortRestFlash
-    ? `<div class="vtt-rest-banner ok">${vttSessionDockIcon('check')}<div><b>Court repos pris${_shortRestFlash.forced ? ' · forcé par le MJ' : ''}</b><span>${_shortRestFlash.count} personnage${_shortRestFlash.count > 1 ? 's' : ''} régénéré${_shortRestFlash.count > 1 ? 's' : ''} · +${_shortRestFlash.hp} PV · +${_shortRestFlash.pm} PM au total</span></div></div>`
+    ? `<div class="vtt-rest-banner ok">${vttSessionDockIcon('check')}<div><b>Court repos pris${_shortRestFlash.forced ? ' · forcé par le MJ' : ''}</b><span>${plural(_shortRestFlash.count, 'personnage')} régénéré${_shortRestFlash.count > 1 ? 's' : ''} · +${_shortRestFlash.hp} PV · +${_shortRestFlash.pm} PM au total</span></div></div>`
     : sr.vote
       ? `<div class="vtt-rest-banner vote"><div><b>Vote en cours</b><span>${voted.length} / ${present.length || '?'} · unanimité requise</span></div><div class="vtt-rest-vote-bar">${present.map(ownerId => `<i class="${voted.includes(ownerId) ? 'on' : ''}"></i>`).join('')}</div></div>`
       : rem === 0

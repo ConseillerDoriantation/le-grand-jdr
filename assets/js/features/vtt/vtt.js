@@ -75,7 +75,7 @@ import {
   fogCanRedo,
 } from './vtt-fog.js';
 import { openModal, closeModalDirect, confirmModal, updateModalContent, promptModal, setModalCloseGuard } from '../../shared/modal.js';
-import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl } from '../../shared/html.js';
+import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl, plural } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { endBastionSessionGoldReminder, refreshBastionSessionGoldReminder } from '../../shared/bastion-session-reminder.js';
 import { hasAdventurePremiumAccess } from '../../shared/premium.js';
@@ -303,6 +303,8 @@ import {
   _vttMsSac, _vttMsPop, _vttMsToggleSpell, _vttMsKeyToggle, _vttMsEscape, _vttMsFocusSearch,
 } from './vtt-mini-fiche.js';
 import { jsonClone } from '../../shared/clone.js';
+import { signedNumber } from '../../shared/format.js';
+import { randomId } from '../../shared/ids.js';
 
 let _vttDelegSearch = '';
 
@@ -644,7 +646,7 @@ export const _numOr = (value, fallback = null) => {
   const n = parseInt(value, 10);
   return Number.isFinite(n) ? n : fallback;
 }
-export const _signed = n => n > 0 ? `+${n}` : `${n}`;
+export { signedNumber as _signed };
 const _npcStatScore = (npc, key) => {
   const base = _numOr(npc?.stats?.[key], 10);
   const equipBonus = computeEquipStatsBonus(npc?.equipement || {})[key] || 0;
@@ -2907,7 +2909,7 @@ function _vttAimOpt(srcId, idx) {
   const opt = _atkOptsCache[`${srcId}__`]?.[+idx];
   if (!opt) return;
   if ((opt.cooldownRemaining || 0) > 0) {
-    showNotif(`Sort en recharge (${opt.cooldownRemaining} tour${opt.cooldownRemaining > 1 ? 's' : ''}).`, 'warning');
+    showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
     return;
   }
   closeModalDirect();
@@ -5168,14 +5170,14 @@ async function _vttCastPushPull(srcId, tgtId, opt, d) {
   const moved = save.passed ? 0 : await _vttApplyDeplacement(src, tgt, d.mode, d.cells);
   await _vttPublishMovementSave(tgt, opt, save,
     save.passed ? 'Déplacement forcé' : moved > 0
-      ? `${verb} de ${moved} case${moved > 1 ? 's' : ''}`
+      ? `${verb} de ${plural(moved, 'case')}`
       : 'Déplacement bloqué par un obstacle').catch(() => {});
   if (save.passed) {
     showNotif(`🛡 ${tgtName} résiste à ${opt.label}`, 'info');
     return;
   }
   showNotif(moved > 0
-    ? `${verb} de ${moved} case${moved > 1 ? 's' : ''} — ${tgtName}`
+    ? `${verb} de ${plural(moved, 'case')} — ${tgtName}`
     : `${tgtName} n'a pas pu être déplacée (obstacle)`, moved > 0 ? 'success' : 'info');
 }
 
@@ -5254,7 +5256,7 @@ function _startSelfMove(srcId, opt, cells, swap = false) {
   });
   VS.layers.grid.batchDraw();
   _showSelfHud();
-  showNotif(`Clic sur une case (≤ ${mv} case${mv > 1 ? 's' : ''})${_selfCtx.swapIds.size ? ' ou sur un token doré pour échanger' : ''}`, 'info');
+  showNotif(`Clic sur une case (≤ ${plural(mv, 'case')})${_selfCtx.swapIds.size ? ' ou sur un token doré pour échanger' : ''}`, 'info');
 }
 
 // Échange de place lanceur ↔ token cliqué (sort de déplacement Soi autorisé à échanger).
@@ -5332,9 +5334,9 @@ async function _selfMoveTo(col, row) {
   }
   _vttSetTokenGridPosition(src, col, row);
   await _vttPublishMovementCast(src, [srcId], opt, undo,
-    `${castRoll.d20 == null ? '✅ Réussite automatique' : `🎲 ${castRoll.d20}${castRoll.crit ? ' 💥 RC' : ''}`} · 🏃 déplacement réussi de ${dist} case${dist > 1 ? 's' : ''}`,
+    `${castRoll.d20 == null ? '✅ Réussite automatique' : `🎲 ${castRoll.d20}${castRoll.crit ? ' 💥 RC' : ''}`} · 🏃 déplacement réussi de ${plural(dist, 'case')}`,
     castRoll, statsDelta).catch(() => {});
-  showNotif(`🏃 ${name} se déplace de ${dist} case${dist > 1 ? 's' : ''} (${opt.label})`, 'success');
+  showNotif(`🏃 ${name} se déplace de ${plural(dist, 'case')} (${opt.label})`, 'success');
 }
 
 // ══ Sorts Lumière ═══════════════════════════════════════════════════════════
@@ -5472,7 +5474,7 @@ function _startLightPlacement(srcId, opt) {
   layer.add(preview);
   layer.batchDraw();
   _showSelfHud();
-  showNotif(`💡 Clic sur une case jaune (lumière posée, rayon ${radius}) ou sur un token doré (+${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage) · ≤ ${range} case${range > 1 ? 's' : ''}`, 'info');
+  showNotif(`💡 Clic sur une case jaune (lumière posée, rayon ${radius}) ou sur un token doré (+${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage) · ≤ ${plural(range, 'case')}`, 'info');
 }
 
 // Bonus d'éclairage d'une lumière posée sur un token : 3 m (en cases, arrondi haut).
@@ -5536,7 +5538,7 @@ function _showSelfHud() {
   hud.innerHTML = `
     <div class="vtt-mt-hud-header">
       <span>${opt.isLight ? '💡' : '🏃'} ${_esc(opt.label || 'Déplacement')}</span>
-      <span class="vtt-mt-hud-count" style="color:#4f8cff;background:rgba(79,140,255,.12);border-color:rgba(79,140,255,.35)">↔ ${_selfCtx.cells} case${_selfCtx.cells > 1 ? 's' : ''} max</span>
+      <span class="vtt-mt-hud-count" style="color:#4f8cff;background:rgba(79,140,255,.12);border-color:rgba(79,140,255,.35)">↔ ${plural(_selfCtx.cells, 'case')} max</span>
     </div>
     <div class="vtt-zone-hint">Clic sur une case${_selfCtx.lightIds ? ' ou un token doré (lumière portée)' : _selfCtx.swapIds?.size ? ' ou un token doré (échange)' : ''} · <kbd>Échap</kbd> = annuler</div>
     <div class="vtt-mt-hud-actions">
@@ -5656,8 +5658,7 @@ function _hasStatsDelta(delta) {
 
 function _ensureStatsActionId(opt = {}) {
   if (!opt._statsActionId) {
-    opt._statsActionId = globalThis.crypto?.randomUUID?.()
-      || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    opt._statsActionId = randomId();
   }
   return opt._statsActionId;
 }
@@ -7267,8 +7268,8 @@ function _vttSpellPills(o, { includeTraits = true } = {}) {
   const isHeal = !!o.isHeal;
   const isUtil = !!(o.isCaSort || o.isUtil);
   const isEnchant = !!o.isEnchant;
-  if (o.cooldownRemaining > 0) pills.push(_vttAoptPill('cooldown', `⏳ Recharge ${o.cooldownRemaining} tour${o.cooldownRemaining > 1 ? 's' : ''}`));
-  else if (o.cooldownTurns > 0) pills.push(_vttAoptPill('cooldown ready', `↻ Recharge ${o.cooldownTurns} tour${o.cooldownTurns > 1 ? 's' : ''}`));
+  if (o.cooldownRemaining > 0) pills.push(_vttAoptPill('cooldown', `⏳ Recharge ${plural(o.cooldownRemaining, 'tour')}`));
+  else if (o.cooldownTurns > 0) pills.push(_vttAoptPill('cooldown ready', `↻ Recharge ${plural(o.cooldownTurns, 'tour')}`));
   const isFriendly = isEnchant || isHeal || o.isRegen || o.friendlyOnly;
   const isHostile  = !!o.isAffliction || !!o.hostileOnly;
   if (targetSelf) {
@@ -7308,7 +7309,7 @@ function _vttSpellPills(o, { includeTraits = true } = {}) {
     pills.push(`<span class="vtt-aopt-pill heal" style="color:#22c38e;border-color:#22c38e66;background:#22c38e1a">💚 ${_esc(_effectDisplay(o, o.dice || '2d4/tour'))}</span>`);
   } else if (o.isInvocation) {
     const maxInv = o.mods?.invocation?.maxInvocations || o.mods?.invocation?.nbInvocations || 1;
-    pills.push(`<span class="vtt-aopt-pill" style="color:#f3d27d;border-color:#a1620766;background:#a162071a">🐾 ${maxInv} invocation${maxInv > 1 ? 's' : ''}</span>`);
+    pills.push(`<span class="vtt-aopt-pill" style="color:#f3d27d;border-color:#a1620766;background:#a162071a">🐾 ${plural(maxInv, 'invocation')}</span>`);
   } else if (o.isAffliction) {
     const elemIcon = o.afflictionElementIcon || '💀';
     const elemCol  = o.afflictionElementColor || '#ef4444';
@@ -7961,7 +7962,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
         ${sourceFace}
         <span class="vtt-aopt-banner-arrow">→</span>
         ${targetFace}
-        <span class="vtt-aopt-banner-dist" title="${selfTarget ? 'Action sur soi' : 'Distance source → cible'}">${selfTarget ? '◉ Sur soi' : `📏 ${dist} case${dist > 1 ? 's' : ''} · à portée`}</span>
+        <span class="vtt-aopt-banner-dist" title="${selfTarget ? 'Action sur soi' : 'Distance source → cible'}">${selfTarget ? '◉ Sur soi' : `📏 ${plural(dist, 'case')} · à portée`}</span>
       </div>
       ${(resGaugesHtml || econPips) ? `<div class="vtt-aopt-banner-res" style="flex-direction:column;align-items:stretch;gap:8px">${resGaugesHtml}${econPips}</div>` : ''}
     </div>
@@ -8428,7 +8429,7 @@ function _weaponTechniqueEffectParts(technique) {
   }
   if (technique.defenseBonus > 0) parts.push(`CA cible +${technique.defenseBonus}`);
   if (technique.attackModifier) parts.push(`${technique.attackModifier > 0 ? '+' : ''}${technique.attackModifier} au toucher`);
-  if (technique.extraWeaponDice > 0) parts.push(`+${technique.extraWeaponDice} dé${technique.extraWeaponDice > 1 ? 's' : ''} d'arme`);
+  if (technique.extraWeaponDice > 0) parts.push(`+${plural(technique.extraWeaponDice, 'dé')} d'arme`);
   if (technique.extraDamageFormula) parts.push(`+${technique.extraDamageFormula}`);
   if (technique.addWeaponModifier) parts.push('+ mod. de l’arme');
   if (technique.extraDamageFlat > 0) parts.push(`+${technique.extraDamageFlat} dégâts`);
@@ -8616,7 +8617,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
   const opt = _atkOptsCache[`${srcId}__${tgtId}`]?.[+idx];
   if (!opt) return;
   if ((opt.cooldownRemaining || 0) > 0) {
-    showNotif(`Sort en recharge (${opt.cooldownRemaining} tour${opt.cooldownRemaining > 1 ? 's' : ''}).`, 'warning');
+    showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
     return;
   }
   // Mémorise la modale d'action pour pouvoir y revenir si on annule le sort à une
@@ -8754,7 +8755,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
 
   // Bloc central conditionnel selon le type
   const isCastOnly = opt.isCaSort || opt.isUtil;
-  const btnColor   = opt.isHeal ? '#22c38e' : isCastOnly ? '#b47fff' : 'var(--gold,#f59e0b)';
+  const btnColor   = opt.isHeal ? '#22c38e' : isCastOnly ? '#b47fff' : 'var(--gold)';
   const btnFg      = opt.isHeal || isCastOnly ? '#fff' : '#1a1a1a';
   const btnLabel   = opt.isMana ? '💙 Régénérer !' : opt.isHeal ? '💚 Soigner !' : isCastOnly ? '✨ Activer !' : '🎲 Lancer !';
   // Champ de tiroir « Ajuster » (label + stepper). Ids INCHANGÉS : _vttRollAttack les
@@ -8858,7 +8859,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
   const _selfCast = tgtId === srcId;
   const _srcName = _esc(lS?.displayName ?? src?.name ?? 'Lanceur');
   const _tgtName = _esc((allTargets && allTargets.length > 1) ? `${allTargets.length} cibles` : (lT?.displayName ?? tgt?.name ?? 'Cible'));
-  const _distTxt = _selfCast ? 'sur soi' : `${dist} case${dist > 1 ? 's' : ''}`;
+  const _distTxt = _selfCast ? 'sur soi' : `${plural(dist, 'case')}`;
   const _kindRaw = String(opt.actionType || opt.actionMode || opt.modeAction || opt._itemAction?.actionType || '').toLowerCase();
   const _typeTag = _kindRaw.includes('bonus') ? 'Action bonus' : (_kindRaw.includes('reac') || _kindRaw.includes('réac')) ? 'Réaction' : 'Action';
 
@@ -9352,7 +9353,7 @@ function _mtRefreshHud() {
     </div>
     <div class="vtt-mt-hud-chips">
       ${names.map(n => `<span class="vtt-mt-chip vtt-mt-chip--sel">${_esc(n)}</span>`).join('')}
-      ${remaining > 0 ? `<span class="vtt-mt-chip vtt-mt-chip--empty">+${remaining} cible${remaining > 1 ? 's' : ''}</span>` : ''}
+      ${remaining > 0 ? `<span class="vtt-mt-chip vtt-mt-chip--empty">+${plural(remaining, 'cible')}</span>` : ''}
     </div>
     <div class="vtt-mt-hud-hint">Cliquez sur les tokens cibles · Entrée = valider</div>
     <div class="vtt-mt-hud-actions">
@@ -9992,11 +9993,11 @@ async function _zoneValidate(finalize = true) {
       authorName: STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
       casterName: srcD ? (_live(srcD).displayName ?? srcD.name) : '?',
       characterImage: srcD ? _combatLogImage(_live(srcD).displayImage) : null,
-      targetName: `${total} invocation${total > 1 ? 's' : ''}`,
-      optLabel: opt.label, castEffect: `🐾 ${total} invocation${total > 1 ? 's' : ''} placée${total > 1 ? 's' : ''}`,
+      targetName: `${plural(total, 'invocation')}`,
+      optLabel: opt.label, castEffect: `🐾 ${plural(total, 'invocation')} placée${total > 1 ? 's' : ''}`,
       createdAt: serverTimestamp(),
     }).catch(() => {});
-    showNotif(`🐾 ${total} invocation${total > 1 ? 's' : ''} placée${total > 1 ? 's' : ''}`, 'success');
+    showNotif(`🐾 ${plural(total, 'invocation')} placée${total > 1 ? 's' : ''}`, 'success');
     _zoneClear();
     return;
   }
@@ -10040,11 +10041,11 @@ async function _zoneValidate(finalize = true) {
       authorName: STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
       casterName: _srcD ? (_live(_srcD).displayName ?? _srcD.name) : '?',
       characterImage: _srcD ? _combatLogImage(_live(_srcD).displayImage) : null,
-      targetName: `${total} sentinelle${total > 1 ? 's' : ''}`,
-      optLabel: opt.label, castEffect: `🪤 ${total} sentinelle${total > 1 ? 's' : ''} posée${total > 1 ? 's' : ''}`,
+      targetName: `${plural(total, 'sentinelle')}`,
+      optLabel: opt.label, castEffect: `🪤 ${plural(total, 'sentinelle')} posée${total > 1 ? 's' : ''}`,
       createdAt: serverTimestamp(),
     }).catch(() => {});
-    showNotif(`🪤 ${total} sentinelle${total > 1 ? 's' : ''} posée${total > 1 ? 's' : ''}`, 'success');
+    showNotif(`🪤 ${plural(total, 'sentinelle')} posée${total > 1 ? 's' : ''}`, 'success');
     // Si aucune cible présente, on s'arrête là (sentinelles posées, pas d'attaque)
     if (!targets.length) {
       opt._zoneFx?.(); opt._zoneFx = null;   // sentinelle posée = résolution → empreinte maintenant
@@ -10437,7 +10438,7 @@ async function _vttRollAttack() {
     const _chg = beastChargeTrait(VS.bestiary?.[src.beastId]?.traits);
     if (_chg && (opt?.portee || 1) <= 1) {
       opt.charge = await confirmModal(
-        `Élan d'au moins ${_chg.cases} case${_chg.cases > 1 ? 's' : ''} vers la cible avant de frapper ?`,
+        `Élan d'au moins ${plural(_chg.cases, 'case')} vers la cible avant de frapper ?`,
         { title: _chg.nom || 'Charge', icon: '🐗', confirmLabel: 'Charge !', cancelLabel: 'Attaque normale', danger: false },
       );
     } else {
@@ -12954,7 +12955,7 @@ async function _vttRollAttack() {
         ).length;
         const techResult = !technique.triggered
           ? `${technique.icon} ${technique.label} · déclencheur non rempli`
-          : `${technique.icon} ${technique.label}${technique.damageBonus > 0 ? ` +${technique.damageBonus}` : ''}${splashCount ? ` · zone sur ${splashCount} cible${splashCount > 1 ? 's' : ''}` : ''}`;
+          : `${technique.icon} ${technique.label}${technique.damageBonus > 0 ? ` +${technique.damageBonus}` : ''}${splashCount ? ` · zone sur ${plural(splashCount, 'cible')}` : ''}`;
         notifParts.unshift(techResult);
         if (technique.triggered && technique.onHitEffect) notifParts.push(`Effet : ${technique.onHitEffect}`);
       }
@@ -13283,8 +13284,8 @@ async function _deleteAnnotsWithUndo(ids) {
 
   _deselectAnnot();
   const count = removed.length;
-  const suffix = failures.length ? ` · ${failures.length} échec${failures.length > 1 ? 's' : ''}` : '';
-  showNotif(`${count} dessin${count > 1 ? 's' : ''} supprimé${count > 1 ? 's' : ''}${suffix}.`, failures.length ? 'warning' : 'success', {
+  const suffix = failures.length ? ` · ${plural(failures.length, 'échec')}` : '';
+  showNotif(`${plural(count, 'dessin')} supprimé${count > 1 ? 's' : ''}${suffix}.`, failures.length ? 'warning' : 'success', {
     duration: 7000,
     action: {
       label: '↶ Annuler',
@@ -14230,7 +14231,7 @@ function _initListeners() {
       // récent fait depuis un autre onglet.
       if (cleaned.removed && !snap.metadata.fromCache && !_mapLibCleanupWrite) {
         _mapLibCleanupWrite = _saveMapLib()
-          .then(() => showNotif(`🧹 Bibliothèque nettoyée : ${cleaned.removed} doublon${cleaned.removed > 1 ? 's' : ''} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success'))
+          .then(() => showNotif(`🧹 Bibliothèque nettoyée : ${plural(cleaned.removed, 'doublon')} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success'))
           .catch(error => console.error('[vtt] nettoyage automatique bibliothèque', error))
           .finally(() => { _mapLibCleanupWrite = null; });
       }
@@ -15058,7 +15059,7 @@ function _vttPgDimensions(pfx, changedAxis = '') {
     const heightM = Math.round(r * CELL_M * 10) / 10;
     const bounds = _vttPgImageBounds(pfx);
     const sourceSize = bounds
-      ? `${bounds.imageCount} image${bounds.imageCount > 1 ? 's' : ''} · emprise jusqu’à ${Math.ceil(bounds.maxRight)} × ${Math.ceil(bounds.maxBottom)} cases`
+      ? `${plural(bounds.imageCount, 'image')} · emprise jusqu’à ${Math.ceil(bounds.maxRight)} × ${Math.ceil(bounds.maxBottom)} cases`
       : `Repère image : ${c * CELL} × ${r * CELL} px à ${CELL} px/case`;
     meta.innerHTML = `<strong>${c} × ${r} cases</strong><span>${orientation} · ${widthM} × ${heightM} m</span><small>${sourceSize}</small>`;
   }
@@ -15127,7 +15128,7 @@ function _sceneDraftLibraryHtml(images, selected) {
     const used = _sceneDraftUsage(image);
     const title = _scenePrettyName(image.name || image.sourcePath) || 'Carte';
     return `<button type="button" class="vtt-scene-map-choice${image.id === selected?.id ? ' active' : ''}" data-vtt-fn="_vttSceneDraftPick" data-vtt-args="${_esc(image.id)}" data-scene-map-folder="${_esc(image.folderId || 'root')}" data-scene-map-search="${_esc(`${image.name || ''} ${image.sourcePath || ''}`.toLowerCase())}" title="${_esc(image.sourcePath || image.name || title)}">
-      <span class="vtt-scene-map-image"><img src="${_esc(url)}" alt="" loading="lazy" decoding="async"></span><span class="vtt-scene-map-meta"><b>${_esc(title)}</b><small>${guess.cols} × ${guess.rows}${guess.detected ? ' · détecté' : ''}${used ? ` · ${used} scène${used > 1 ? 's' : ''}` : ''}</small></span>
+      <span class="vtt-scene-map-image"><img src="${_esc(url)}" alt="" loading="lazy" decoding="async"></span><span class="vtt-scene-map-meta"><b>${_esc(title)}</b><small>${guess.cols} × ${guess.rows}${guess.detected ? ' · détecté' : ''}${used ? ` · ${plural(used, 'scène')}` : ''}</small></span>
     </button>`;
   };
   return `<label class="vtt-scene-library-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><input type="search" placeholder="Rechercher une carte…" value="${_esc(_sceneDraftQuery)}" autocomplete="off" data-modal-initial-focus data-vtt-fn="_vttSceneDraftSearch" data-vtt-on="input" data-vtt-args="$value"></label>
@@ -15620,7 +15621,7 @@ async function _vttCommitRegiePlacement(cell) {
       const sendAfter = placement.sendAfterPageId;
       _vttCancelRegiePlacement();
       if (sendAfter) await _vttSendToPage(sendAfter);
-      showNotif(`${placement.ids.length} joueur${placement.ids.length > 1 ? 's' : ''} amené${placement.ids.length > 1 ? 's' : ''}.`, 'success');
+      showNotif(`${plural(placement.ids.length, 'joueur')} amené${placement.ids.length > 1 ? 's' : ''}.`, 'success');
     } catch (error) {
       console.error('[vtt] placement groupe', error);
       showNotif('Impossible de placer le groupe.', 'error');
@@ -15651,7 +15652,7 @@ async function _vttCommitRegiePlacement(cell) {
       if (placement.index >= placement.count) {
         _vttCancelRegiePlacement();
         _vttCloseImproviser();
-        showNotif(`${placement.count} figurant${placement.count > 1 ? 's' : ''} placé${placement.count > 1 ? 's' : ''}.`, 'success');
+        showNotif(`${plural(placement.count, 'figurant')} placé${placement.count > 1 ? 's' : ''}.`, 'success');
       } else _vttRefreshRegiePlacement();
     } catch (error) {
       console.error('[vtt] placement figurant', error);
@@ -15762,7 +15763,7 @@ async function _vttInvokeMyToken(tokenId) {
   );
   if (!reserve.length) { showNotif('Ton personnage est déjà sur la carte.','info'); return; }
   const tok = tokenId ? reserve.find(t => t.id === tokenId) : (reserve.length === 1 ? reserve[0] : null);
-  if (!tok) { _vttMyTokenPicker(reserve, '_vttInvokeMyToken', '🧑 Quel personnage invoquer ?', '<span style="color:var(--gold-2,#7eb0ff)">🧑 Invoquer</span>'); return; }
+  if (!tok) { _vttMyTokenPicker(reserve, '_vttInvokeMyToken', '🧑 Quel personnage invoquer ?', '<span style="color:var(--gold-2)">🧑 Invoquer</span>'); return; }
   if (tokenId) closeModalDirect();
   const cC = Math.floor(VS.activePage.cols/2), cR = Math.floor(VS.activePage.rows/2);
   await updateDoc(_tokRef(tok.id),{pageId:VS.activePage.id,col:cC,row:cR,visible:true})
@@ -15811,10 +15812,10 @@ async function _vttSendTokensToReserve(ids) {
   }
 
   _deselect();
-  const suffix = failures.length ? ` · ${failures.length} échec${failures.length > 1 ? 's' : ''}` : '';
+  const suffix = failures.length ? ` · ${plural(failures.length, 'échec')}` : '';
   const parts = [];
-  if (reserved.length) parts.push(`${reserved.length} token${reserved.length > 1 ? 's' : ''} placé${reserved.length > 1 ? 's' : ''} en réserve`);
-  if (dismissed.length) parts.push(`${dismissed.length} invocation${dismissed.length > 1 ? 's' : ''} dissipée${dismissed.length > 1 ? 's' : ''}`);
+  if (reserved.length) parts.push(`${plural(reserved.length, 'token')} placé${reserved.length > 1 ? 's' : ''} en réserve`);
+  if (dismissed.length) parts.push(`${plural(dismissed.length, 'invocation')} dissipée${dismissed.length > 1 ? 's' : ''}`);
   showNotif(`${parts.join(' · ')}${suffix}.`, failures.length ? 'warning' : 'success', reserved.length ? {
     duration: 7000,
     action: {
@@ -15855,7 +15856,7 @@ async function _cleanupReserveSummons({ notify = false } = {}) {
     if (blocked.some(token => token.id === VS.selected)) _deselect();
     _renderTraySoon();
     if (notify) {
-      showNotif(`🧹 ${blocked.length} invocation${blocked.length > 1 ? 's' : ''} bloquée${blocked.length > 1 ? 's' : ''} supprimée${blocked.length > 1 ? 's' : ''}.`, 'success');
+      showNotif(`🧹 ${plural(blocked.length, 'invocation')} bloquée${blocked.length > 1 ? 's' : ''} supprimée${blocked.length > 1 ? 's' : ''}.`, 'success');
     }
     return blocked.length;
   } catch (error) {
@@ -15873,7 +15874,7 @@ async function _vttClearReserveSummons() {
   if (!blocked.length) return showNotif('Aucune invocation bloquée dans la réserve.', 'info');
   const count = blocked.length;
   const confirmed = await confirmModal(
-    `Dissiper ${count} invocation${count > 1 ? 's' : ''} bloquée${count > 1 ? 's' : ''} dans la réserve ?<br><br><span style="opacity:.75;font-size:.86em">Les personnages et PNJ permanents ne seront pas touchés.</span>`,
+    `Dissiper ${plural(count, 'invocation')} bloquée${count > 1 ? 's' : ''} dans la réserve ?<br><br><span style="opacity:.75;font-size:.86em">Les personnages et PNJ permanents ne seront pas touchés.</span>`,
     { title:'Nettoyer la réserve', confirmLabel:'Dissiper', danger:true },
   );
   if (confirmed) await _cleanupReserveSummons({ notify:true });
@@ -15940,7 +15941,7 @@ export async function _vttClearBuffs(id, { confirm = true } = {}) {
   if (!previous.length) return;
   if (confirm) {
     const accepted = await confirmModal(
-      `Supprimer les ${previous.length} effet${previous.length > 1 ? 's' : ''} actif${previous.length > 1 ? 's' : ''} de ce token ?`,
+      `Supprimer les ${plural(previous.length, 'effet')} actif${previous.length > 1 ? 's' : ''} de ce token ?`,
       { title: 'Purger les effets', confirmLabel: 'Purger', danger: true, icon: '🗑️' },
     );
     if (!accepted) return;
@@ -17192,7 +17193,7 @@ async function _vttConfirmImprovised() {
     const ref = doc(_toksCol());
     batch.set(ref, { name:count > 1 ? `${name} ${index + 1}` : name, role, improvised:true, type, characterId:null, npcId:null, beastId:null, ownerId:null, pageId:VS.activePage.id, col:Math.min(VS.activePage.cols - 1, Math.floor(VS.activePage.cols / 2) + index), row:Math.floor(VS.activePage.rows / 2), visible, hp:stats[0], hpMax:stats[0], defense:stats[1], attackDice:type === 'enemy' ? '1d6' : null, movement:4, range:1, imageUrl:null, movedThisTurn:false, attackedThisTurn:false, bonusActionThisTurn:false, reactionThisTurn:false, createdAt:serverTimestamp() });
   }
-  try { await batch.commit(); _vttCloseImproviser(); showNotif(`${count} figurant${count > 1 ? 's' : ''} placé${count > 1 ? 's' : ''}.`, 'success'); }
+  try { await batch.commit(); _vttCloseImproviser(); showNotif(`${plural(count, 'figurant')} placé${count > 1 ? 's' : ''}.`, 'success'); }
   catch (error) { console.error('[vtt] improvisation', error); showNotif('Impossible de placer le figurant.', 'error'); }
 }
 
@@ -17453,8 +17454,8 @@ function _vttCopySelection() {
   if (!tokens.length && !annots.length) return false;
   _vttClipboard = { tokens, annots };
   const parts = [];
-  if (tokens.length) parts.push(`${tokens.length} token${tokens.length > 1 ? 's' : ''}`);
-  if (annots.length) parts.push(`${annots.length} dessin${annots.length > 1 ? 's' : ''}`);
+  if (tokens.length) parts.push(`${plural(tokens.length, 'token')}`);
+  if (annots.length) parts.push(`${plural(annots.length, 'dessin')}`);
   showNotif(`📋 Copié : ${parts.join(' + ')}`, 'info');
   return true;
 }
@@ -17503,8 +17504,8 @@ async function _vttPasteClipboard() {
   }
 
   const parts = [];
-  if (nTok)   parts.push(`${nTok} token${nTok > 1 ? 's' : ''}`);
-  if (nAnnot) parts.push(`${nAnnot} dessin${nAnnot > 1 ? 's' : ''}`);
+  if (nTok)   parts.push(`${plural(nTok, 'token')}`);
+  if (nAnnot) parts.push(`${plural(nAnnot, 'dessin')}`);
   if (parts.length) showNotif(`📌 Collé : ${parts.join(' + ')}`, 'success');
 }
 
@@ -17865,7 +17866,7 @@ function _vttRefreshSlideShell({ ping = false } = {}) {
   root.dataset.slideOpen = _slideOpen ? '1' : '';
   const onlineCount = _vttOnlinePlayerCount();
   const title = document.getElementById('vtt-slide-title');
-  if (title) title.innerHTML = `Chat &amp; jets<small>${onlineCount} joueur${onlineCount > 1 ? 's' : ''} en ligne</small>`;
+  if (title) title.innerHTML = `Chat &amp; jets<small>${plural(onlineCount, 'joueur')} en ligne</small>`;
   document.querySelectorAll('.vtt-slide-edge-btn').forEach(btn => {
     const active = _slideOpen && btn.dataset.edgeMode === 'chat';
     btn.classList.toggle('active', active);

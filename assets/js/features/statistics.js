@@ -5,7 +5,7 @@
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { loadChars, loadCollection, loadCollectionAfter, getCachedCollection, getDocData, getDocDataSilent, replaceDoc, saveDoc, claimDocumentLease, clearDocumentLease } from '../data/firestore.js';
-import { _esc, _norm, loadingHtml } from '../shared/html.js';
+import { _esc, _norm, loadingHtml, plural } from '../shared/html.js';
 import { loadStats, peekStats, applyStatsLegacyRollup, resetStats, deleteCharStats, deleteCharDateStats, deleteDateStats, deleteMissionStats, correctDateCombatStats, setSessionMission } from '../shared/stats.js';
 import { aggregateActionAverages, aggregateSkillAverages, aggregateVttRollDetails, combatAverages, mergeTrackedCombatStats, mergeTrackedSkillStats, mergeVttRollDetails, normalizeSkillStats, topStatTies, vttLogTimeMs } from '../shared/stats-analysis.js';
 import { MVP_AXIS_GUIDE, mvpCalibrationRows, scoreMvpView } from '../shared/stats-mvp.js';
@@ -19,6 +19,7 @@ import { canControlCharacter, getControlledCharacters } from '../shared/characte
 import { dedupeQuestParticipants } from '../shared/participants.js';
 import { createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName } from '../shared/emote-admin.js';
 import PAGES, { takeRequestedStatsScope } from './pages.js';
+import { randomId } from '../shared/ids.js';
 
 // ── Statistiques : état léger pour la vue « par séance » (évite une relecture) ──
 let _statsData = null;                 // dernier doc stats chargé (pour la modale par date)
@@ -792,8 +793,7 @@ function _statsRollupReady(rollup) {
 
 function _statsRollupLeaseOwner() {
   const uid = STATE.user?.uid || 'anonymous';
-  try { return `${uid}:${crypto.randomUUID()}`; }
-  catch { return `${uid}:${Date.now()}:${Math.random().toString(36).slice(2)}`; }
+  return `${uid}:${randomId()}`;
 }
 
 async function _statsClaimRollupLease() {
@@ -1043,7 +1043,7 @@ function _statsSessionsV2Html(sessionKeys, selectedIds = null) {
     return `<article class="stats-v2-session${session.missionId ? '' : ' is-pending'}">
       <button type="button" class="stats-v2-session-main" data-action="_statsOpenSessionSummary" data-scope="${_esc(session.key)}">
         <time><small>${_esc(date.weekday)}.</small><b>${_esc(date.date)}</b></time>
-        <span class="stats-v2-session-copy"><b>${_esc(session.missionId ? (session.groupLabel || 'Groupe non renseigné') : 'Groupe à préciser')}</b><small>${time ? `${_esc(time.replace(':', ' h '))} · ` : ''}${session.rows.length} joueur${session.rows.length > 1 ? 's' : ''}${!session.missionId ? ' · À relier' : ''}</small></span>
+        <span class="stats-v2-session-copy"><b>${_esc(session.missionId ? (session.groupLabel || 'Groupe non renseigné') : 'Groupe à préciser')}</b><small>${time ? `${_esc(time.replace(':', ' h '))} · ` : ''}${plural(session.rows.length, 'joueur')}${!session.missionId ? ' · À relier' : ''}</small></span>
         <span class="stats-v2-participants">${participants}${extraParticipants ? `<i>+${extraParticipants}</i>` : ''}</span>
         <span class="stats-v2-session-metric is-dmg"><b>${session.total.dmg || '—'}</b><small>Dégâts</small></span>
         <span class="stats-v2-session-metric is-ko"><b>${session.total.ko || '—'}</b><small>KO</small></span>
@@ -1070,7 +1070,7 @@ function _statsSessionsV2Html(sessionKeys, selectedIds = null) {
     return `<section class="stats-v2-mission-session">
       <header class="stats-v2-mission-session-head">
         ${_statsMissionArtHtml(mission || { name }, 38)}
-        <span class="stats-v2-mission-session-copy"><b>${_esc(name)}</b><small>${list.length} séance${list.length > 1 ? 's' : ''} · ${total.dmg.toLocaleString('fr-FR')} dégâts · ${total.ko.toLocaleString('fr-FR')} KO · ${total.down.toLocaleString('fr-FR')} PJ à terre</small></span>
+        <span class="stats-v2-mission-session-copy"><b>${_esc(name)}</b><small>${plural(list.length, 'séance')} · ${total.dmg.toLocaleString('fr-FR')} dégâts · ${total.ko.toLocaleString('fr-FR')} KO · ${total.down.toLocaleString('fr-FR')} PJ à terre</small></span>
         <span class="stats-v2-mission-groups">${groups.map((group, index) => `<i style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</i>`).join('')}</span>
         <button type="button" data-action="_statsSetScope" data-scope="mission:${_esc(mission?.id || list[0]?.missionId || '')}">Bilan <span>›</span></button>
       </header>${list.map(row).join('')}
@@ -1083,11 +1083,11 @@ function _statsSessionsV2Html(sessionKeys, selectedIds = null) {
     ? (pending.length ? `<div class="stats-v2-pending stats-v2-pending--only">${pending.map(row).join('')}</div>` : '<p class="stats-empty-inline">Toutes les séances sont reliées.</p>')
     : (_statsSessionsMode === 'chrono' ? chronoBody : missionBody);
   return `<section class="stats-v2-section">
-    <header class="stats-v2-title"><div><h2>Journal des séances</h2><small>${sessions.length} séance${sessions.length > 1 ? 's' : ''}</small></div><nav>
+    <header class="stats-v2-title"><div><h2>Journal des séances</h2><small>${plural(sessions.length, 'séance')}</small></div><nav>
       ${STATE.isAdmin && pending.length ? `<button type="button" class="stats-v2-pending-filter${_statsSessionsPendingOnly ? ' on' : ''}" data-action="_statsSessionsPending">△ À relier · ${pending.length}</button>` : ''}
       <span class="stats-v2-session-modes"><button type="button" class="${_statsSessionsMode === 'mission' ? 'on' : ''}" data-action="_statsSessionsMode" data-mode="mission">Par mission</button><button type="button" class="${_statsSessionsMode === 'chrono' ? 'on' : ''}" data-action="_statsSessionsMode" data-mode="chrono">Chronologique</button></span>
     </nav></header>
-    ${showPending && !_statsSessionsPendingOnly ? `<div class="stats-v2-pending"><header><span class="stats-v2-pending-icon">△</span><span><b>Séances à relier</b><small>Elles comptent dans la campagne mais dans aucune mission, aucun acte ni aucun MVP de mission.</small></span><em>${pending.length} séance${pending.length > 1 ? 's' : ''}</em></header>${pending.map(row).join('')}</div>` : ''}
+    ${showPending && !_statsSessionsPendingOnly ? `<div class="stats-v2-pending"><header><span class="stats-v2-pending-icon">△</span><span><b>Séances à relier</b><small>Elles comptent dans la campagne mais dans aucune mission, aucun acte ni aucun MVP de mission.</small></span><em>${plural(pending.length, 'séance')}</em></header>${pending.map(row).join('')}</div>` : ''}
     <div class="stats-v2-session-groups">${body || '<p class="stats-empty-inline">Aucune séance sur ce périmètre.</p>'}</div>
   </section>`;
 }
@@ -1102,7 +1102,7 @@ function _statsDataV2Html(sessionKeys) {
   const hiddenCount = tracked.filter(([id]) => _statsHiddenChars.has(id)).length;
   const deadVisible = tracked.filter(([id]) => _statsIsDeadChar(id) && !_statsHiddenChars.has(id)).length;
   const hideTools = (deadVisible || hiddenCount)
-    ? `<div class="stats-data-hide-tools">${deadVisible ? `<button type="button" data-action="_statsHideAllDead">💀 Masquer les ${deadVisible} mort${deadVisible > 1 ? 's' : ''}</button>` : ''}${hiddenCount ? `<button type="button" data-action="_statsShowAllChars">👁 Tout réafficher (${hiddenCount})</button>` : ''}</div>`
+    ? `<div class="stats-data-hide-tools">${deadVisible ? `<button type="button" data-action="_statsHideAllDead">💀 Masquer les ${plural(deadVisible, 'mort')}</button>` : ''}${hiddenCount ? `<button type="button" data-action="_statsShowAllChars">👁 Tout réafficher (${hiddenCount})</button>` : ''}</div>`
     : '';
   const detailed = _statsLegacyRollups?.['*']?.relevantLogs || 0;
   const totalRolls = _statsRowsFor(null).reduce((sum, row) => sum + Number(row.actionAverages?.rolls || 0), 0);
@@ -1141,14 +1141,14 @@ function _statsDataV2Html(sessionKeys) {
   return `<section class="stats-v2-section stats-v2-data">
     <header class="stats-v2-page-head"><div><h2>Données</h2><span>MJ uniquement</span></div><p>Les filtres de la page ne suppriment jamais rien. Chaque suppression annonce son périmètre avant confirmation.</p></header>
     <div class="stats-v2-health">
-      <button type="button" data-action="_statsSetTab" data-tab="sessions" class="${pending.length ? 'is-warn' : 'is-ok'}"><i>⌁</i><span><b>${pending.length ? `${pending.length} séance${pending.length > 1 ? 's' : ''} à relier` : 'Associations à jour'}</b><small>${pending.length ? 'Sans mission, elles ne comptent dans aucun bilan d’acte ou de mission.' : 'Toutes les séances sont reliées à une mission.'}</small></span></button>
+      <button type="button" data-action="_statsSetTab" data-tab="sessions" class="${pending.length ? 'is-warn' : 'is-ok'}"><i>⌁</i><span><b>${pending.length ? `${plural(pending.length, 'séance')} à relier` : 'Associations à jour'}</b><small>${pending.length ? 'Sans mission, elles ne comptent dans aucun bilan d’acte ou de mission.' : 'Toutes les séances sont reliées à une mission.'}</small></span></button>
       <div class="${coverage < 70 ? 'is-warn' : 'is-ok'}"><i>▦</i><span><b>${coverage}% des jets détaillés</b><small>${Number(detailed).toLocaleString('fr-FR')} jets ont leur d20 enregistré. Les moyennes ignorent les autres, sans rien inventer.</small></span></div>
-      <div class="${outsideRoster.length ? 'is-warn' : 'is-ok'}"><i>${outsideRoster.length ? '!' : '✓'}</i><span><b>${outsideRoster.length ? `${outsideRoster.length} personnage${outsideRoster.length > 1 ? 's' : ''} hors roster` : 'Roster cohérent'}</b><small>${outsideRoster.length ? outsideRoster.map(([, char]) => char.name).filter(Boolean).join(', ') : 'Aucun personnage inconnu dans les statistiques.'}</small></span></div>
+      <div class="${outsideRoster.length ? 'is-warn' : 'is-ok'}"><i>${outsideRoster.length ? '!' : '✓'}</i><span><b>${outsideRoster.length ? `${plural(outsideRoster.length, 'personnage')} hors roster` : 'Roster cohérent'}</b><small>${outsideRoster.length ? outsideRoster.map(([, char]) => char.name).filter(Boolean).join(', ') : 'Aucun personnage inconnu dans les statistiques.'}</small></span></div>
     </div>
-    <section class="stats-v2-data-card"><header><div><span>Séances</span><h3>Séances enregistrées</h3></div><small>${sessionKeys.length} séance${sessionKeys.length > 1 ? 's' : ''} · même date = heure affichée</small></header><div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Séance</th><th>Mission · groupe</th><th>Participants</th><th>Correction</th><th>Actions</th></tr></thead><tbody>${sessionModels.map(sessionRow).join('') || '<tr><td colspan="5" class="stats-tbl-z">Aucune séance enregistrée.</td></tr>'}</tbody></table></div></section>
-    <section class="stats-v2-data-card"><header><div><span>Personnages</span><h3>Personnages suivis</h3></div><small>Masquer retire un personnage de toutes les vues (liste, MVP, classements) sans effacer ses données — réversible. Supprimer efface ses statistiques, jamais le personnage.${hiddenCount ? ` · <b>${hiddenCount} masqué${hiddenCount > 1 ? 's' : ''}</b>` : ''}</small></header>${hideTools}<div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Personnage</th><th>Joueur·se</th><th>Séances</th><th>Dernière séance</th><th>État</th><th></th></tr></thead><tbody>${tracked.map(charRow).join('') || '<tr><td colspan="6" class="stats-tbl-z">Aucun personnage suivi.</td></tr>'}</tbody></table></div></section>
+    <section class="stats-v2-data-card"><header><div><span>Séances</span><h3>Séances enregistrées</h3></div><small>${plural(sessionKeys.length, 'séance')} · même date = heure affichée</small></header><div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Séance</th><th>Mission · groupe</th><th>Participants</th><th>Correction</th><th>Actions</th></tr></thead><tbody>${sessionModels.map(sessionRow).join('') || '<tr><td colspan="5" class="stats-tbl-z">Aucune séance enregistrée.</td></tr>'}</tbody></table></div></section>
+    <section class="stats-v2-data-card"><header><div><span>Personnages</span><h3>Personnages suivis</h3></div><small>Masquer retire un personnage de toutes les vues (liste, MVP, classements) sans effacer ses données — réversible. Supprimer efface ses statistiques, jamais le personnage.${hiddenCount ? ` · <b>${plural(hiddenCount, 'masqué')}</b>` : ''}</small></header>${hideTools}<div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Personnage</th><th>Joueur·se</th><th>Séances</th><th>Dernière séance</th><th>État</th><th></th></tr></thead><tbody>${tracked.map(charRow).join('') || '<tr><td colspan="6" class="stats-tbl-z">Aucun personnage suivi.</td></tr>'}</tbody></table></div></section>
     <details class="stats-v2-raw"><summary><span>⌄</span><b>Compteurs bruts</b><small>· toute la campagne — ancien onglet « Audit »</small></summary><div class="stats-v2-raw-grid">${rawGroup('Combat', [['Attaques', aggregate.combat.attacks], ['Touches', aggregate.combat.hits], ['Dégâts infligés', aggregate.combat.dmgDealt], ['KO infligés', aggregate.combat.kosDealt], ['Dégâts subis', aggregate.combat.dmgTaken], ['Fois mis KO', aggregate.combat.kosTaken]])}${rawGroup('Magie & soutien', [['Sorts lancés', aggregate.combat.spellsCast], ['Soutiens', aggregate.combat.supportSpells], ['Contrôles', aggregate.combat.controlSpells], ['PM dépensés', aggregate.combat.pmSpent], ['Soin prodigué', aggregate.combat.heal]])}${rawGroup('Compétences & RP', [['Jets de compétence', aggregate.skills.rolls], ['Critiques', aggregate.skills.crits], ['Échecs critiques', aggregate.skills.fumbles], ['Journal détaillé', detailed], ['Personnages', tracked.length], ['Séances', sessionKeys.length]])}</div></details>
-    <section class="stats-v2-danger"><div><span>Zone de danger</span><h3>Effacer toutes les statistiques</h3><p>Efface les statistiques de <b>${tracked.length} personnage${tracked.length > 1 ? 's' : ''}</b> sur <b>${sessionKeys.length} séance${sessionKeys.length > 1 ? 's' : ''}</b>. Les personnages, missions, groupes et scènes VTT sont conservés.</p></div><button type="button" data-action="_statsResetAsk">⌫ Tout effacer…</button></section>
+    <section class="stats-v2-danger"><div><span>Zone de danger</span><h3>Effacer toutes les statistiques</h3><p>Efface les statistiques de <b>${plural(tracked.length, 'personnage')}</b> sur <b>${plural(sessionKeys.length, 'séance')}</b>. Les personnages, missions, groupes et scènes VTT sont conservés.</p></div><button type="button" data-action="_statsResetAsk">⌫ Tout effacer…</button></section>
   </section>`;
 }
 
@@ -1166,7 +1166,7 @@ function _statsDrawerV2Html(rows, sessionKeys) {
   const other = compareRows.find(item => item.id === compareId) || compareRows[0];
   const compare = other ? `<label class="stats-v2-compare-pick">Comparer avec<select data-change="_statsDrawerCompare">${compareRows.map(item => `<option value="${_esc(item.id)}"${item.id === other.id ? ' selected' : ''}>${_esc(item.name)}</option>`).join('')}</select></label><div class="stats-v2-compare">${[['Dégâts','dmgDealt'],['KO','kosDealt'],['Soin','heal'],['Encaissé','dmgTaken'],['Évitées','attacksAvoided']].map(([label,key]) => `<div><b>${row.combat[key] || 0}</b><span>${label}</span><b>${other.combat[key] || 0}</b></div>`).join('')}</div>` : '<p>Aucun autre personnage à comparer.</p>';
   const panes = { profile, sessions, dice, compare };
-  return `<aside class="stats-v2-drawer" aria-label="Fiche statistique de ${_esc(row.name)}"><header>${characterAvatarHtml(char, { size: 48, className: 'stats-v2-drawer-avatar' })}<span><small>Fiche statistique</small><h2>${_esc(row.name)}</h2><em>${playedKeys.length} séance${playedKeys.length > 1 ? 's' : ''} jouée${playedKeys.length > 1 ? 's' : ''}</em></span><div class="stats-v2-drawer-nav"><button type="button" data-action="_statsDrawerStep" data-step="-1" aria-label="Personnage précédent">‹</button><button type="button" data-action="_statsDrawerStep" data-step="1" aria-label="Personnage suivant">›</button><button type="button" data-action="_statsDrawerClose" aria-label="Fermer">×</button></div></header><nav>${[['profile','Profil'],['sessions','Séances'],['dice','Dés'],['compare','Comparer']].map(([id,label]) => `<button type="button" class="${_statsDrawerTab === id ? 'on' : ''}" data-action="_statsDrawerTab" data-tab="${id}">${label}</button>`).join('')}</nav><div class="stats-v2-drawer-body">${panes[_statsDrawerTab] || profile}</div></aside><button type="button" class="stats-v2-drawer-scrim" data-action="_statsDrawerClose" aria-label="Fermer la fiche"></button>`;
+  return `<aside class="stats-v2-drawer" aria-label="Fiche statistique de ${_esc(row.name)}"><header>${characterAvatarHtml(char, { size: 48, className: 'stats-v2-drawer-avatar' })}<span><small>Fiche statistique</small><h2>${_esc(row.name)}</h2><em>${plural(playedKeys.length, 'séance')} jouée${playedKeys.length > 1 ? 's' : ''}</em></span><div class="stats-v2-drawer-nav"><button type="button" data-action="_statsDrawerStep" data-step="-1" aria-label="Personnage précédent">‹</button><button type="button" data-action="_statsDrawerStep" data-step="1" aria-label="Personnage suivant">›</button><button type="button" data-action="_statsDrawerClose" aria-label="Fermer">×</button></div></header><nav>${[['profile','Profil'],['sessions','Séances'],['dice','Dés'],['compare','Comparer']].map(([id,label]) => `<button type="button" class="${_statsDrawerTab === id ? 'on' : ''}" data-action="_statsDrawerTab" data-tab="${id}">${label}</button>`).join('')}</nav><div class="stats-v2-drawer-body">${panes[_statsDrawerTab] || profile}</div></aside><button type="button" class="stats-v2-drawer-scrim" data-action="_statsDrawerClose" aria-label="Fermer la fiche"></button>`;
 }
 
 // Rendu complet de la page pour un scope (réutilisé au changement de séance).
@@ -1253,7 +1253,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const groupsBar = selectedMissionId && groupOptions.length && (dateKey || groupOptions.length > 1) ? `<div class="stats-chips stats-groups">
     <span class="stats-chips-lbl">Groupes</span>
     ${!dateKey && groupOptions.length > 1 ? `<button type="button" class="stats-chip${!_statsGroupSel || !_statsGroupSel.size ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="__all">Tous</button>` : ''}
-    ${groupOptions.map(g => `<button type="button" class="stats-chip stats-chip-group${dateKey || _statsGroupSel?.has(g.key) ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="${_esc(g.key)}" title="${_esc(g.label)} · ${g.count} séance${g.count > 1 ? 's' : ''}">
+    ${groupOptions.map(g => `<button type="button" class="stats-chip stats-chip-group${dateKey || _statsGroupSel?.has(g.key) ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="${_esc(g.key)}" title="${_esc(g.label)} · ${plural(g.count, 'séance')}">
       <span class="stats-chip-group-main"><span>${_esc(g.label)}</span><small>${g.count}</small></span>
       ${g.quest ? `<span class="stats-chip-group-members">${_statsGroupMembersMiniHtml(g.quest)}</span>` : ''}
     </button>`).join('')}
@@ -1310,7 +1310,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const activeShortcut = shortcutGroups.find(group => selectionMatches(group.ids));
   const mineShortcutActive = selectionMatches(mineIds);
   const selectedRows = sel?.size ? popRows.filter(row => sel.has(row.id)) : popRows;
-  const playerFilterLabel = !sel?.size ? 'Tous' : mineShortcutActive ? 'Mes personnages' : activeShortcut?.label || `${sel.size} personnage${sel.size > 1 ? 's' : ''}`;
+  const playerFilterLabel = !sel?.size ? 'Tous' : mineShortcutActive ? 'Mes personnages' : activeShortcut?.label || `${plural(sel.size, 'personnage')}`;
   const playersPop = popRows.length ? `<div class="stats-pop${_statsPopOpen ? ' open' : ''}">
     <button type="button" class="stats-pill${sel && sel.size ? ' on' : ''}" data-action="_statsPlayersPop">
       <span class="stats-avstack">${selectedRows.slice(0, 3).map(r => _statsAvatar(r.id, r.name, 20)).join('')}</span>
@@ -1376,13 +1376,13 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     </div>`;
   })() : isAct && selectedAct ? `<div class="stats-session-banner">
       <div class="stats-sb-info">
-        <div class="stats-sb-date">📖 Acte — ${scopeDates.length} séance${scopeDates.length > 1 ? 's' : ''} agrégée${scopeDates.length > 1 ? 's' : ''}</div>
-        <div class="stats-sb-mission">${_esc(selectedAct.label)} <span class="stats-sb-group">· ${selectedAct.missions.length} mission${selectedAct.missions.length > 1 ? 's' : ''}</span></div>
+        <div class="stats-sb-date">📖 Acte — ${plural(scopeDates.length, 'séance')} agrégée${scopeDates.length > 1 ? 's' : ''}</div>
+        <div class="stats-sb-mission">${_esc(selectedAct.label)} <span class="stats-sb-group">· ${plural(selectedAct.missions.length, 'mission')}</span></div>
       </div>
       ${partsHtml ? `<div class="stats-sb-parts" title="Participants">${partsHtml}</div>` : ''}
     </div>` : isMission ? `<div class="stats-session-banner">
       <div class="stats-sb-info">
-        <div class="stats-sb-date">🎯 Mission — ${scopeDates.length} séance${scopeDates.length > 1 ? 's' : ''} agrégée${scopeDates.length > 1 ? 's' : ''}</div>
+        <div class="stats-sb-date">🎯 Mission — ${plural(scopeDates.length, 'séance')} agrégée${scopeDates.length > 1 ? 's' : ''}</div>
         <div class="stats-sb-mission">${_esc(missionName)}${groupScopeText ? ` <span class="stats-sb-group">· 👥 ${_esc(groupScopeText)}</span>` : ''}</div>
       </div>
       ${partsHtml ? `<div class="stats-sb-parts" title="Participants">${partsHtml}</div>` : ''}
@@ -1556,12 +1556,12 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     award('heal', '💚', 'Ange gardien', healLeaders.winners, `${healLeaders.value} PV`, '#4fd3a6'),
     award('mage', '🧙', 'Sorts lancés', mageLeaders.winners, `${mageLeaders.value} sorts`, '#bca0ff'),
     award('tank', '🪨', 'L’Increvable', tankLeaders.winners, `${tankLeaders.value} dmg`, '#9aa0aa'),
-    award('parry', '🛡️', 'Le Rempart', parryLeaders.winners, `${parryLeaders.value} évitée${parryLeaders.value > 1 ? 's' : ''}`, '#76a9ff'),
+    award('parry', '🛡️', 'Le Rempart', parryLeaders.winners, `${plural(parryLeaders.value, 'évitée')}`, '#76a9ff'),
     award('emotes', '💬', 'Émotes envoyées', emoteLeaders.winners, `${emoteLeaders.value} émotes`, '#4f8cff'),
     award('rolls', '🎲', 'Jets de dés', rollLeaders.winners, `${rollLeaders.value} jets`, '#7fb0ff'),
-    award('crit', '🌟', 'Béni des dés', critLeaders.winners, `${critLeaders.value} critique${critLeaders.value > 1 ? 's' : ''}`, '#f4c430'),
+    award('crit', '🌟', 'Béni des dés', critLeaders.winners, `${plural(critLeaders.value, 'critique')}`, '#f4c430'),
     award('luck', '🍀', 'Insolente chance', luckLeaders.winners, luckLeaders.value ? `${Number(luckLeaders.value).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} moy. d20` : '', '#31d2a0'),
-    award('fumble', '🤡', 'Maudit', fumbleLeaders.winners, `${fumbleLeaders.value} échec${fumbleLeaders.value > 1 ? 's' : ''}`, '#ff6b6b'),
+    award('fumble', '🤡', 'Maudit', fumbleLeaders.winners, `${plural(fumbleLeaders.value, 'échec')}`, '#ff6b6b'),
   ].filter(Boolean);
   const awardsHtml = awardCards.join('');
 
@@ -1593,12 +1593,12 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   _statsLastSummary = sumLines.join('\n');
 
   const contextItems = [];
-  if (mvpUnitRows.length > 1) contextItems.push(`MVP V2 : médiane de ${mvpUnitRows.length} mission${mvpUnitRows.length > 1 ? 's' : ''} (le nombre de séances d'une mission n'influe pas), repères calibrés et rendements décroissants sans plafond dur.`);
+  if (mvpUnitRows.length > 1) contextItems.push(`MVP V2 : médiane de ${plural(mvpUnitRows.length, 'mission')} (le nombre de séances d'une mission n'influe pas), repères calibrés et rendements décroissants sans plafond dur.`);
   else contextItems.push('MVP V2 : mission scorée comme une unité (indépendante du nombre de séances), repères calibrés et rendements décroissants sans plafond dur.');
   if (groupCompare.length > 1) contextItems.push('Comparaison des groupes normalisée par séance.');
-  if (isAct && selectedAct) contextItems.push(`${selectedAct.missions.length} mission${selectedAct.missions.length > 1 ? 's' : ''} agrégée${selectedAct.missions.length > 1 ? 's' : ''} dans cet acte.`);
-  if (!selectedMissionId && !isAct && unlinkedDates.length) contextItems.push(`${unlinkedDates.length} séance${unlinkedDates.length > 1 ? 's' : ''} non reliée${unlinkedDates.length > 1 ? 's' : ''} à une mission.`);
-  if (selectedMissionId && selectedMissionDates.length) contextItems.push(`${selectedMissionDates.length} séance${selectedMissionDates.length > 1 ? 's' : ''} liée${selectedMissionDates.length > 1 ? 's' : ''} à cette mission.`);
+  if (isAct && selectedAct) contextItems.push(`${plural(selectedAct.missions.length, 'mission')} agrégée${selectedAct.missions.length > 1 ? 's' : ''} dans cet acte.`);
+  if (!selectedMissionId && !isAct && unlinkedDates.length) contextItems.push(`${plural(unlinkedDates.length, 'séance')} non reliée${unlinkedDates.length > 1 ? 's' : ''} à une mission.`);
+  if (selectedMissionId && selectedMissionDates.length) contextItems.push(`${plural(selectedMissionDates.length, 'séance')} liée${selectedMissionDates.length > 1 ? 's' : ''} à cette mission.`);
   if ((GC.attacksTaken || 0) === 0 && (GC.attacksAvoided || 0) === 0) contextItems.push('Attaques subies/évitées : nouvelles stats, non rétroactives.');
   if (actionMean.rolls && (actionMean.coverage < 100 || actionMean.resultCoverage < 100)) {
     contextItems.push(`Moyennes : ${actionMean.resultTrackedRolls}/${actionMean.rolls} jets disposent de leur résultat final détaillé.`);
@@ -1814,7 +1814,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     </div>
     ${dicePeopleHtml}
     ${_avgNote}
-    <section class="stats-v2-dice-card stats-v2-skills"><header><div><span>Compétences</span><h3>Par compétence</h3></div><small>${_skillsSorted.length} compétence${_skillsSorted.length > 1 ? 's' : ''} jouée${_skillsSorted.length > 1 ? 's' : ''}</small></header><div class="stats-tbl-wrap"><table class="stats-tbl">
+    <section class="stats-v2-dice-card stats-v2-skills"><header><div><span>Compétences</span><h3>Par compétence</h3></div><small>${plural(_skillsSorted.length, 'compétence')} jouée${_skillsSorted.length > 1 ? 's' : ''}</small></header><div class="stats-tbl-wrap"><table class="stats-tbl">
       <thead><tr>${_rollTh('skills', 'name', 'Compétence', 'stats-th-who')}${_rollTh('skills', 'count', 'Nombre')}${_rollTh('skills', 'natural', 'Chance au dé')}${_rollTh('skills', 'result', 'Résultat moyen')}${_rollTh('skills', 'crits', 'Crit. / échecs')}</tr></thead>
       <tbody>${averageSkillRows || '<tr><td colspan="5" class="stats-tbl-z" style="text-align:center;padding:16px">Aucun jet de compétence sur ce périmètre.</td></tr>'}</tbody>
     </table></div></section>
@@ -2015,7 +2015,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     <div class="stats-v2-summary-copy">
       <span>${dateKey ? `Récap de séance · ${_esc(_statsSessionLabel(dateKey))}` : isMission ? 'Bilan de mission' : isAct ? 'Bilan d’acte' : 'Bilan de campagne'}</span>
       <h2>${_esc(dateKey ? (_statsMissionOf(dateKey) || 'Séance non reliée') : scopeLabel.replace(/^./, letter => letter.toUpperCase()))}</h2>
-      <div class="stats-v2-summary-meta">${dateKey ? `${summaryGroups.map((group, index) => `<em style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</em>`).join('')}<i></i><span class="stats-v2-participants">${rows.slice(0, 7).map(row => _statsAvatar(row.id, row.name, 22)).join('')}</span><b>${rows.length} participant${rows.length > 1 ? 's' : ''}</b>` : `<b>${scopeDateCount} séance${scopeDateCount > 1 ? 's' : ''}</b><i></i><b>${rows.length} personnage${rows.length > 1 ? 's' : ''}</b>${summaryGroups.map((group, index) => `<em style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</em>`).join('')}${summaryDates.length ? `<i></i><small>${_esc(_statsFmtDate(summaryDates[0]))} → ${_esc(_statsFmtDate(summaryDates.at(-1)))}</small>` : ''}`}</div>
+      <div class="stats-v2-summary-meta">${dateKey ? `${summaryGroups.map((group, index) => `<em style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</em>`).join('')}<i></i><span class="stats-v2-participants">${rows.slice(0, 7).map(row => _statsAvatar(row.id, row.name, 22)).join('')}</span><b>${plural(rows.length, 'participant')}</b>` : `<b>${plural(scopeDateCount, 'séance')}</b><i></i><b>${plural(rows.length, 'personnage')}</b>${summaryGroups.map((group, index) => `<em style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</em>`).join('')}${summaryDates.length ? `<i></i><small>${_esc(_statsFmtDate(summaryDates[0]))} → ${_esc(_statsFmtDate(summaryDates.at(-1)))}</small>` : ''}`}</div>
       ${summaryNav}
     </div>
     ${insightsHtml || '<section class="stats-v2-insights"><span>Faits marquants</span><p><i></i>Les faits marquants apparaîtront après les premières séances.</p></section>'}
@@ -2194,7 +2194,7 @@ function _statsOpenManageModal() {
     </div>`;
   };
   const healthHtml = pendingDates.length
-    ? `<div class="stats-mng-health is-pending"><span class="stats-mng-health-icon">🔗</span><span><strong>${pendingDates.length} séance${pendingDates.length > 1 ? 's' : ''} à relier</strong><small>Ces statistiques existent, mais ne sont rattachées à aucune mission de la Trame.</small></span></div>`
+    ? `<div class="stats-mng-health is-pending"><span class="stats-mng-health-icon">🔗</span><span><strong>${plural(pendingDates.length, 'séance')} à relier</strong><small>Ces statistiques existent, mais ne sont rattachées à aucune mission de la Trame.</small></span></div>`
     : dates.length
       ? `<div class="stats-mng-health is-ok"><span class="stats-mng-health-icon">✓</span><span><strong>Associations à jour</strong><small>Toutes les séances contenant des statistiques sont reliées à une mission.</small></span></div>`
       : `<div class="stats-mng-health is-empty"><span class="stats-mng-health-icon">0</span><span><strong>Aucune séance datée</strong><small>Les séances à relier apparaîtront ici dès que des statistiques auront été enregistrées.</small></span></div>`;
@@ -2210,7 +2210,7 @@ function _statsOpenManageModal() {
     <div class="stats-mng-hd"><span>Masquer des personnages des stats</span><b>${_statsHiddenChars.size}</b></div>
     <p class="stats-mng-hide-note">Un personnage masqué disparaît de toutes les vues (liste, MVP, classements) sans que ses données soient supprimées. Réversible quand tu veux.</p>
     ${(deadVisible || _statsHiddenChars.size) ? `<div class="stats-mng-hide-tools">
-      ${deadVisible ? `<button type="button" class="stats-mng-link" data-action="_statsHideAllDead">💀 Masquer les ${deadVisible} mort${deadVisible > 1 ? 's' : ''}</button>` : ''}
+      ${deadVisible ? `<button type="button" class="stats-mng-link" data-action="_statsHideAllDead">💀 Masquer les ${plural(deadVisible, 'mort')}</button>` : ''}
       ${_statsHiddenChars.size ? `<button type="button" class="stats-mng-link" data-action="_statsShowAllChars">👁 Tout réafficher</button>` : ''}
     </div>` : ''}
     ${hideableChars.map(hideRow).join('')}
@@ -2233,7 +2233,7 @@ function _statsOpenManageModal() {
       <div class="stats-mng-danger">
         <div class="stats-mng-hd">⚠ Suppression globale</div>
         <strong class="stats-mng-danger-title">${adventureName}</strong>
-        <p>Efface les statistiques de <b>${trackedChars} personnage${trackedChars > 1 ? 's' : ''}</b>, <b>${dates.length} séance${dates.length > 1 ? 's' : ''}</b>${missions.length ? ` et <b>${missions.length} mission${missions.length > 1 ? 's' : ''}</b>` : ''}${linkedGroups ? `, pour <b>${linkedGroups} groupe${linkedGroups > 1 ? 's' : ''}</b>` : ''}. Les personnages, missions, groupes, inventaires et scènes VTT sont conservés.</p>
+        <p>Efface les statistiques de <b>${plural(trackedChars, 'personnage')}</b>, <b>${plural(dates.length, 'séance')}</b>${missions.length ? ` et <b>${plural(missions.length, 'mission')}</b>` : ''}${linkedGroups ? `, pour <b>${plural(linkedGroups, 'groupe')}</b>` : ''}. Les personnages, missions, groupes, inventaires et scènes VTT sont conservés.</p>
         <button type="button" class="stats-mng-reset" data-action="_statsResetAsk">🗑 Effacer toutes les statistiques de l'aventure…</button>
       </div>
     </div>`, { subtitle: 'Relier les séances aux missions · supprimer des données ciblées', accent: '#4f8cff' });
@@ -2464,7 +2464,7 @@ registerActions({
     const val = await promptModal(`
       <span class="stats-reset-warning">Cette action ignore les filtres actuellement affichés.</span>
       Elle effacera définitivement les compteurs de jets, combats, dégâts, soins, sorts, PM, émotes et les liens séance–mission de <strong>${adventureName}</strong>.
-      <span class="stats-reset-scope">Périmètre : ${trackedChars} personnage${trackedChars > 1 ? 's' : ''} · ${dates.length} séance${dates.length > 1 ? 's' : ''} · ${missions.length} mission${missions.length > 1 ? 's' : ''}</span>
+      <span class="stats-reset-scope">Périmètre : ${plural(trackedChars, 'personnage')} · ${plural(dates.length, 'séance')} · ${plural(missions.length, 'mission')}</span>
       <span class="stats-reset-kept">Les personnages, missions, groupes, inventaires et scènes VTT ne seront pas supprimés.</span>
       Tape <strong>EFFACER</strong> pour confirmer.`, {
       title: '🗑 Effacer toutes les statistiques', placeholder: 'EFFACER', confirmLabel: 'Effacer définitivement', required: true, danger: true,
@@ -2586,7 +2586,7 @@ registerActions({
       </details>`;
     }).join('') : '<div class="stats-empty">Aucune séance enregistrée.</div>';
     openModal(`📅 ${_esc(name)}`, `<div class="stats-dates">${body}</div>`, {
-      subtitle: `${dates.length} séance${dates.length > 1 ? 's' : ''} enregistrée${dates.length > 1 ? 's' : ''}`,
+      subtitle: `${plural(dates.length, 'séance')} enregistrée${dates.length > 1 ? 's' : ''}`,
       accent: '#7fb0ff',
     });
   },

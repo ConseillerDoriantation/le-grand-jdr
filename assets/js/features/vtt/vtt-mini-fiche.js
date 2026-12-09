@@ -10,7 +10,7 @@
 import { db, updateDoc, writeBatch, addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
-import { _esc, _norm, loadingHtml, foldText } from '../../shared/html.js';
+import { _esc, _norm, loadingHtml, foldText, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { openModal, confirmModal } from '../../shared/modal.js';
 import { buildInventoryEquipPatch, getArmorSetData, getCharFullDamageProfile, syncEquipmentAfterInventoryMutation, _getTraits } from '../../shared/equipment-utils.js';
@@ -419,8 +419,8 @@ function _msRingHtml(c, size = 58) {
   const p = palier > 0 ? Math.min(1, xp / palier) : 0;
   const r = size / 2 - 2.5, L = 2 * Math.PI * r, up = _msXpUp(c);
   return `<svg class="vtt-ms-ring${up ? ' up' : ''}" viewBox="0 0 ${size} ${size}" aria-hidden="true">
-    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--border-md,var(--border))" stroke-width="3"/>
-    <circle class="fill" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${up ? '#f59e0b' : 'var(--arcane,#9d6fff)'}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${(L * p).toFixed(1)} ${L.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+    <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="var(--border-md)" stroke-width="3"/>
+    <circle class="fill" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${up ? '#f59e0b' : 'var(--arcane)'}" stroke-width="3" stroke-linecap="round" stroke-dasharray="${(L * p).toFixed(1)} ${L.toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
   </svg>`;
 }
 function _msStatsFixedHtml(c) {
@@ -1005,7 +1005,7 @@ function _msTabCombat(c, uid, canEdit) {
   const deckMax = calcDeckMax(c);
   const defenses = `<div class="vtt-ms-defenses">
     <div class="vtt-ms-defense" title="Classe d’armure calculée · équipement et ensemble inclus">${_msIco('shield')}<span><b>${calcCA(c)}</b><small>Armure</small></span></div>
-    <div class="vtt-ms-defense" title="${deckUsage.used} sort${deckUsage.used > 1 ? 's' : ''} préparé${deckUsage.used > 1 ? 's' : ''} sur ${deckMax}">${_msIco('sorts')}<span><b>${deckUsage.used}/${deckMax}</b><small>Deck</small></span></div>
+    <div class="vtt-ms-defense" title="${plural(deckUsage.used, 'sort')} préparé${deckUsage.used > 1 ? 's' : ''} sur ${deckMax}">${_msIco('sorts')}<span><b>${deckUsage.used}/${deckMax}</b><small>Deck</small></span></div>
     <div class="vtt-ms-defense" title="Vitesse calculée · équipement et effets inclus">${_msIco('move')}<span><b>${calcVitesse(c)} m</b><small>Vitesse</small></span></div>
   </div>`;
   const activeStyle = detectCombatStyle(c, VS.combatStyles || [], VS.weaponFormats || []);
@@ -1180,7 +1180,7 @@ function _vttSpellChips(s, c) {
   }
   if (isClassic && s.classicEffect === 'summon') {
     const maxInv = Math.max(1, parseInt(s.invocation?.max ?? s.classicInvocationCount) || 1);
-    chips.push({ icon:'🐾', val:`${maxInv} invocation${maxInv > 1 ? 's' : ''}`, color:'#a16207', lbl:'Créature invoquée' });
+    chips.push({ icon:'🐾', val:`${plural(maxInv, 'invocation')}`, color:'#a16207', lbl:'Créature invoquée' });
   }
   if (isClassic && s.classicStateId) {
     chips.push({
@@ -1576,9 +1576,9 @@ function _msTabInventaire(c, uid, canEdit) {
     filterBar = _msFilterBar('inv', chips, _msInvQuery);
   } else { _msInvCat = 'all'; _msInvQuery = ''; }
 
-  let html = _msTabIntro('inv', 'Sac', `${totalUnitsAll}`, `${equippedCount} équipé${equippedCount > 1 ? 's' : ''}`)
+  let html = _msTabIntro('inv', 'Sac', `${totalUnitsAll}`, `${plural(equippedCount, 'équipé')}`)
     + filterBar
-    + `<button type="button" class="vtt-ms-carried-link" data-vtt-fn="_vttMsTab" data-vtt-args="combat">${equippedCount} objet${equippedCount > 1 ? 's' : ''} porté${equippedCount > 1 ? 's' : ''} · détail dans Combat ${_msIco('out')}</button>`
+    + `<button type="button" class="vtt-ms-carried-link" data-vtt-fn="_vttMsTab" data-vtt-args="combat">${plural(equippedCount, 'objet')} porté${equippedCount > 1 ? 's' : ''} · détail dans Combat ${_msIco('out')}</button>`
     + '<div class="vtt-ms-inv">';
   for (const [cat, groups] of Object.entries(cats)) {
     if (!groups.length) continue;

@@ -7,7 +7,7 @@
 import { _buildSortResume, _calcSortCibles, _calcSortDuree, _calcSortZone, _getSortAction, _needsDureeBase, noyauTypesFor, spellCostRes, spellVM } from './spells-calc.js';
 import { getBestEquippedWeaponRange, getMainWeapon } from '../../shared/equipment-utils.js';
 import { getSpellCastConsumable, spellCastRangeLabel } from '../../shared/spell-cast-requirements.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { _VTT_RUNE_META } from '../vtt/vtt-constants.js';   // icône + couleur de chaque rune (héritages compris)
 
 const ACTION_LBL = { action: 'Action', action_bonus: 'Action bonus', reaction: 'Réaction' };
@@ -37,7 +37,7 @@ export function spellFacts(s, c, pmDelta = 0) {
         ? { k: 'Zone', v: `${s.zoneW}×${s.zoneH} cases` }
         : { k: 'Cible', v: { enemy: '1 ennemi', ally: '1 allié', self: 'Lanceur', any: 'Au choix' }[s.classicTarget] || '1 cible' });
       const d = parseInt(s.classicDuration) || 0;
-      facts.push({ k: 'Durée', v: d ? `${d} tour${d > 1 ? 's' : ''}` : 'Instantané' });
+      facts.push({ k: 'Durée', v: d ? `${plural(d, 'tour')}` : 'Instantané' });
     } else {
       const zone = _calcSortZone(s);
       facts.push(zone ? { k: 'Zone', v: `${zone.w}×${zone.h} cases` } : { k: 'Cibles', v: `${_calcSortCibles(s) || 1}` });

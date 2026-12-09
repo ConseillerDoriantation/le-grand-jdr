@@ -19,6 +19,7 @@ import { isFeatureEnabled } from './features.js';
 import { bastionWallSeenKey } from './bastion-wall.js';
 import { bastionRoomProjects } from './bastion-investments.js';
 import { accessibleBastions, BASTION_DIRECTORY, bastionInvestmentScope, selectBastion } from './bastion-access.js';
+import { plural } from './html.js';
 
 let _lastActivityAt = 0;
 let _unsubActivity = null;
@@ -134,7 +135,7 @@ export function refreshBastionWallDot() {
   document.querySelectorAll('.bastion-nav-count').forEach((el) => {
     el.textContent = String(count);
     el.hidden = has || count < 1;
-    el.setAttribute('aria-label', `${count} chantier${count > 1 ? 's' : ''} ouvert${count > 1 ? 's' : ''}`);
+    el.setAttribute('aria-label', `${plural(count, 'chantier')} ouvert${count > 1 ? 's' : ''}`);
   });
   document.dispatchEvent(new CustomEvent('app:bastion-signal-changed'));
 }

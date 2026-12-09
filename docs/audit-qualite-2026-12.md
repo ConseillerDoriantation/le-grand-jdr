@@ -13,7 +13,7 @@ Dernière mise à jour : 9 décembre 2026.
 | Domaine | État | Priorité |
 |---|---|---|
 | Lint JS (ESLint) | ✅ 0 erreur, 0 avertissement, règles `prefer-const` + `eqeqeq` ajoutées | — |
-| Tests | ✅ 1 388, tous verts (+ `markup-hygiene.test.js` : boutons typés, aucun handler inline) | — |
+| Tests | ✅ 1 392, tous verts (+ `markup-hygiene.test.js` : boutons typés, aucun handler inline) | — |
 | Duplication JS : copies exactes | ✅ 6 supprimées (dispatchers d'actions, 4 helpers) | — |
 | Handlers inline bloqués par la CSP | ✅ 2 retirés ⚠️ | — |
 | Variables CSS jamais définies | ✅ 23 → 0 (tokens ajoutés, 28 règles mortes retirées) ⚠️ | — |
@@ -22,6 +22,9 @@ Dernière mise à jour : 9 décembre 2026.
 | `<button>` sans `type` (valent `submit` dans un `<form>`) | ✅ 1 023 → 0, test de non-régression | — |
 | Replis `var(--token, #hex)` inutiles (valeurs de nuit figées) | ✅ 1 281 → 0, contrôlé par le hook et la CI | — |
 | Copies de helpers (lot 3) | ✅ clone JSON ×42, `plural` ×4, `pad2` ×5, taille UTF-8 ×3, ajustement des pages libres ×2 | — |
+| Copies de helpers (lot 4) | ✅ pluriels en ligne ×322, signe ×5, identifiants aléatoires ×6, stores de pages ×2, admin à la demande ×3 | — |
+| Couches z-index en dur | ✅ 47 → 0, rattachées à des familles `--z-*`, refusées en `--strict` | — |
+| Points de rupture | 🛠 échelle déclarée (`@breakpoints` de `tokens.css`), 268 requêtes hors échelle à migrer écran par écran | 5 |
 | Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 lots 1-2 faits : 1 615 valeurs passées en token, contrôle CI ; restent 170 tailles, 439 hex de thème, 1 310 `!important` | 4 |
 | Accessibilité des templates | ✅ 29 pseudo-boutons accessibles au clavier, 60 boutons nommés, `prompt()` remplacé | — |
 | Fichiers géants | 🛠 `vtt.js` 18 900 lignes, `characters.css` 13 300, `vtt.css` 14 900 | au fil de l'eau |
@@ -94,11 +97,61 @@ Sans `type`, un bouton vaut `submit` : posé dans un `<form>`, un clic (ouvrir u
 ### Restent (repérés par cette passe)
 | Constat | Mesure | Piste |
 |---|---|---|
-| Pluriels écrits en ligne `${n > 1 ? 's' : ''}` | ≈ 470 | `plural()` dans le nouveau code et au fil des retouches ; pas de remplacement de masse (souvent au milieu d'une phrase accordée) |
-| Signe d'un nombre (`+3`) | 6 helpers (`_signed`, `signed`, `_fmtSigned`) + `modStr` | Sémantiques différentes (`+0` ou `0`, `−` typographique ou `-`) : unifier seulement les identiques |
-| Identifiant aléatoire | 5 (`uid`, `_uid`) | `crypto.randomUUID()` + repli dans un helper, préfixes conservés |
-| `_isPlain` | 2 identiques (`stats-journal`, `stats-pending`) | Une ligne, gain faible |
-| Repli `var(--x, …)` dans les templates JS | 16 | Même règle que le CSS, à la main |
+| ✅ Pluriels écrits en ligne `${n > 1 ? 's' : ''}` | ≈ 470 | **Lot 4** : 322 convertis ; restent les accords en milieu de phrase |
+| ✅ Signe d'un nombre (`+3`) | 6 helpers + `modStr` | **Lot 4** : 5 identiques → `signedNumber` |
+| ✅ Identifiant aléatoire | 6 replis UUID | **Lot 4** : `randomId()` |
+| ✅ `_isPlain` | 2 | **Lot 4** : `isPlainObject` |
+| ✅ Repli `var(--x, …)` dans les templates JS | 16 | **Lot 4** : 11 retirés (les 5 autres visaient des variables locales, ou vivaient dans `map.css`, désormais contrôlée) |
+
+---
+
+## 1 ter. ✅ Lot 4 — points restants
+
+### Copies supprimées (comportement inchangé)
+| Copie | Avant | Après |
+|---|---|---|
+| Pluriels écrits en ligne `${n} mot${n > 1 ? 's' : ''}` | 322 dans 52 fichiers | `plural(n, 'mot')` (même sortie, octet pour octet). Seules les expressions qui lient plus fort que `>` ont été converties : avec `a \|\| b` ou un ternaire, l'original ne comparait qu'une partie de l'expression. Restent ≈ 150 accords au milieu d'une phrase (« trouvée${n > 1 ? 's' : ''} »), lisibles tels quels |
+| Signe d'un nombre (`+3`, `0`, `-2`) | 5 helpers identiques (`characters`, `shop`, `npcs`, `vtt`, `vtt-chat`) | `signedNumber` de `shared/format.js` ; une valeur illisible donne `0` (avant : `null` ou `NaN` dans 3 copies). Gardés : `modStr` (`+0`), `_fmtSigned` des sorts (`+0`, `parseInt`), `condition-admin` (signe moins typographique), `shop-item-editor` (`parseInt`) |
+| UUID avec repli | 6 (`statistics`, `stats`, `recipes`, `vtt`, `vtt-music`, émotes) | `randomId()` de `shared/ids.js`. Les identifiants à préfixe ou horodatage (`bld_…`, `c_<ts>_…`, ≈ 30) restent écrits sur place : leur format est déjà stocké en base |
+| Store « pages live » (abonnement, promesse « prêt », rappels) | `character-pages.js` ≡ `world-pages.js` | `createLivePageStore(col, { mapDoc })` de `shared/live-page-store.js` ; API publique inchangée |
+| Modales et toasts chargés à l'ouverture d'un écran MJ | 3 copies (`character-rules`, `equipment-slots`, `armor-set-settings`) | `loadAdminUi()` de `shared/admin-ui.js` (les modules restent purs à l'import, testés sous Node). `spell-system.js` garde le sien : il charge aussi Firestore et enregistre ses actions |
+| `_isPlain` | 2 (`stats-journal`, `stats-pending`) | `isPlainObject` de `shared/clone.js` |
+
+### Feuille de la Carte remise dans le rang
+`features/map/map.css` vivait hors de `assets/css` et se chargeait par un `<link>` écrit à la main, **sans `?v=`** (aucun bump ne l'invalidait) et **hors de tous les outils CSS** (mort, tokens, replis). Déplacée en `assets/css/map.css`, chargée par `ensureStylesheet('map.css')` : versionnée, dédoublonnée. Au passage : 14 durées identiques à un token, 4 replis inutiles, 1 règle morte (`.map-panel__hint`).
+
+### z-index : 47 couches en dur → 0
+Chaque couche est rattachée à une famille déclarée dans `tokens.css`, à **valeur identique** (`calc(var(--z-chat) + 10)` = 840), vérifié dans le navigateur sur les 39 expressions distinctes. La carte de qui recouvre quoi se lit maintenant au même endroit :
+
+| Famille | Base | Contenu |
+|---|---|---|
+| `--z-chat` | 830 | messagerie : onglet, échos, tiroir, menus (830-855) |
+| `--z-back-top` | 850 | bouton « haut de page » |
+| `--z-page-drawer` | 940 | tiroir des Statistiques |
+| `--z-cart` | 1080 | panier et fiche produit de la boutique |
+| `--z-floating` | 1200 | bulles et menus flottants en page (1200-1450) |
+| `--z-free-page` | 4500 | éditeur de pages libres, calques de scène (4500-7000) |
+| `--z-lightbox` + n | 10000 | commandes de visionneuse, bandeau de consentement, éditeur Quill actif |
+| `--z-status` | 11800 | bandeaux d'état : synchro, réseau, Verr. Maj, mise à jour |
+| `--z-free-page-menu` / `-bar` | 12000 / 22000 | éditeur de pages libres : menu contextuel, barre d'outils et popovers, barre du Diaporama |
+| `--z-top` | 100000 | invite de rotation du VTT, lien d'évitement |
+
+**Garde-fou** : `css-tokens --strict` refuse désormais tout `z-index` ≥ 500 en dur. **À vérifier** (observé, non corrigé) : le panier et la fiche produit (1080-1090) passent au-dessus des modales (1000) ; aucune modale n'est ouverte depuis le panier aujourd'hui, mais une future le serait dessous.
+
+### Points de rupture : échelle déclarée
+`tokens.css` déclare l'échelle en tête (`@breakpoints 480 640 768 900 1100 1280`, 768 étant la bascule de l'app vers la barre du bas) et `node tools/css-tokens.mjs --media` liste les 268 requêtes hors échelle (760 ×44, 720 ×30, 560 ×22…). **Pas de migration de masse** : passer de 760 à 768 change la mise en page de 761 à 768 px. Chaque écran migre quand on le retouche, en vérifiant la mise en page aux largeurs touchées.
+
+### Écarté : un `openDrawer()` partagé
+Les 6 tiroirs ne partagent pas de code à extraire : chacun est un gabarit **déclaratif** rendu par sa page à partir de son état (`detailOpen`, `STORE.room`, `_cartOpen`…), avec son voile en `<button>` et sa fermeture par action. Un helper impératif (focus, Échap, voile) obligerait à réécrire les 6 écrans pour un gain nul en lignes : à reconsidérer seulement pour un tiroir **nouveau**.
+
+### Restent, et pourquoi
+| Point | Ce qui bloque |
+|---|---|
+| Couleurs du thème jour (439 hex, `vtt.css`, couleurs venues des données) | Mesure du **contraste réel** page par page, connecté, dans les deux thèmes (`tools/contrast-scan.js`) : impossible sans session |
+| Typographie (171 tailles, 4 900 déclarations) | **Décision de design** : choisir ≈ 8 tailles réelles, puis arrondir avec vérification visuelle |
+| `!important` (1 310) | Chaque retrait dépend de la spécificité de règles concurrentes : au fil des retouches, avec contrôle visuel |
+| `style="…"` dans les templates (≈ 1 300) | Beaucoup sont des valeurs dynamiques légitimes (`--c:${couleur}`) ; les autres migrent avec leur écran |
+| Fichiers géants (`vtt.js` 18 900 lignes, `vtt.css` 14 800, `characters.css` 13 300) | Découpage par panneau quand on y travaille : un découpage à froid ferait un diff illisible sans gain de comportement |
 
 ---
 
@@ -139,11 +192,11 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | ✅ `String(n).padStart(2,'0')` | 5 | **Fait** : `format.js#pad2` | Restent des `padStart` en ligne dans des templates (lisibles tels quels) |
 | ✅ Taille UTF-8 d'une chaîne | 3 | **Fait** : `html.js#utf8Length` | `collection/data.js` et `collection-index-model.js` gardent leur repli sans `TextEncoder` (exécutés aussi hors navigateur) |
 | ✅ Pluriel « 3 objets » | 4 helpers | **Fait** : `html.js#plural` | La Chronologie (`n === 1`, donc « 0 jours ») et `story-mission-sheet` (mot seul) gardent le leur |
-| Identifiant aléatoire | 5 (`uid`, `_uid`) | `crypto.randomUUID()` + repli, dans un helper | Préfixes (`fp-`, `em_`) à conserver |
+| ✅ Identifiant aléatoire | 6 replis UUID | **Fait** (lot 4) : `shared/ids.js#randomId` | Identifiants à préfixe ou horodatage conservés (format stocké) |
 | `clamp` | 6 | — | Sémantiques différentes (coercition `Number()||0` ou non) : unifier seulement les identiques |
-| Store « pages live » (cache + prêt + écouteurs) | `character-pages.js` ≡ `world-pages.js` | `createLivePageStore(col)` | Faible gain, à faire si un 3ᵉ apparaît |
-| Admin chargé à la demande (`_ensureAdminUi`) | `character-rules.js` ≡ `equipment-slots.js` | — | Lie des variables de module : factoriser seulement avec un 3ᵉ cas |
-| Tiroirs latéraux + voile | ≥ 6 (`stats-v2-drawer`, `bs2-drawer`, `shc-detail`, `vtt-finder`, `cmd-palette`, `acfg-sim`) | `shared/modal.js` ne gère que les modales centrées | Un `openDrawer()` partagé (focus, Échap, voile) éviterait la 7ᵉ copie |
+| ✅ Store « pages live » (cache + prêt + écouteurs) | `character-pages.js` ≡ `world-pages.js` | **Fait** (lot 4) : `shared/live-page-store.js` | — |
+| ✅ Admin chargé à la demande (`_ensureAdminUi`) | 3 (le 3ᵉ : `armor-set-settings.js`) | **Fait** (lot 4) : `shared/admin-ui.js#loadAdminUi` | — |
+| ❌ Tiroirs latéraux + voile | ≥ 6 | **Écarté** (lot 4) | Gabarits déclaratifs rendus par chaque page, sans code commun à extraire (voir 1 ter) |
 
 **Règle pour le nouveau code** : avant d'écrire une fonction de 1 à 5 lignes sur des chaînes, nombres ou dates, chercher dans `shared/html.js`, `shared/relative-time.js`, `shared/local-storage.js`, `shared/notifications.js`, `shared/modal.js`.
 
@@ -172,7 +225,7 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 |---|---|---|---|
 | Tailles de police `--fs-*` | 0 utilisation | **661** | 4 879 (170 valeurs distinctes, px et rem mêlés) |
 | Durées `--dur-*` | 0 utilisation | **942** (+ `--dur-quick` 0.12s, la plus employée avec 0.15s) | 625 (.1s, .14s, .16s, .18s, .2s…) |
-| Couches `z-index` `--z-*` | 30 | **42** | 47 valeurs ≥ 500 sans token (830 à 100 020) |
+| Couches `z-index` `--z-*` | 30 | **42** → 89 (lot 4) | 0 valeur ≥ 500 sans token |
 | Hex identiques à un token qui change en thème jour | 583 | 439 (après retrait des replis `var()` inutiles, lot 3) | à traiter au cas par cas (voir plus bas) |
 | Points de rupture | — | — | 69 largeurs `@media` distinctes |
 
@@ -198,8 +251,8 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 ### Reste à faire, dans l'ordre
 1. **Couleurs qui ne suivent pas le thème jour** (583 hex identiques à `--text`, `--gold`, `--crimson`…). Le compte de hex n'est qu'un indice : des fonds de nuit sont aussi écrits en `rgba()` (ex. le toast « Nouvelle version disponible », illisible en thème jour). La mesure fiable est le **contraste réel** de chaque texte sur son fond, page par page, dans les deux thèmes (couper les transitions avant de mesurer : dans un onglet en arrière-plan elles restent figées sur leur valeur de départ). Le remplacement change le thème jour, donc **pas d'automatisation** : composant par composant, en vérifiant les deux thèmes (un texte clair sur une image sombre doit rester clair).
 2. **Typographie** : l'échelle `--fs-*` (12/14/16/20/26/34) ne colle pas à l'usage réel, dense (11 px ×704, 11,5 ×560, 12,5 ×439, 10,5 ×445). Choisir 8 tailles réelles, puis arrondir feuille par feuille avec vérification visuelle.
-3. **z-index** : 47 couches ad hoc (12 000, 22 000, 100 000…) à rattacher à l'échelle `--z-*` après analyse de qui recouvre quoi.
-4. **Points de rupture** : 69 largeurs ; cible 4 ou 5 documentées dans `tokens.css` (les variables ne marchent pas dans `@media`).
+3. ✅ **z-index** : les 47 couches ad hoc sont rattachées à des familles `--z-*` (lot 4, voir 1 ter).
+4. **Points de rupture** : échelle déclarée dans `tokens.css` (lot 4) ; 268 requêtes hors échelle, `css-tokens --media` les liste. Migration écran par écran.
 5. `!important` : **1 309** (vtt 295, characters 254, histoire 169, features 107, shop 105) — baisser en corrigeant la spécificité, au fil des retouches.
 6. Taille : `vtt.css` 14 900 lignes, `characters.css` 13 300 — à découper par panneau / onglet.
 
@@ -230,7 +283,7 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | **Variables CSS non définies** | `node tools/css-vars.mjs` |
 | **Replis `var()` inutiles** | `node tools/css-vars.mjs --fallbacks` (`--fix-fallbacks` les retire) |
 | **Boutons sans type, handlers inline** | `node --test tests/markup-hygiene.test.js` |
-| **Adoption des tokens** | `node tools/css-tokens.mjs` (`--fix`, `--strict`) |
+| **Adoption des tokens** | `node tools/css-tokens.mjs` (`--fix`, `--strict`, `--media` pour les points de rupture hors échelle) |
 
 ✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict --fallbacks`**, **`css-tokens.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
 

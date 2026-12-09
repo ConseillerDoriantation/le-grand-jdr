@@ -19,6 +19,8 @@ import { canControlCharacter } from '../shared/character-state.js';
 import { loadWeaponFormats } from '../shared/weapon-formats.js';
 import { normalizeWeaponFamilyKey, resolveWeaponFamily } from '../shared/weapon-family.js';
 import { jsonClone } from '../shared/clone.js';
+import { randomId } from '../shared/ids.js';
+import { plural } from '../shared/html.js';
 
 // ── État local ─────────────────────────────────────────────────────────────────
 
@@ -439,13 +441,13 @@ async function _rcImportFile(file, input) {
     const free = inspectedRecipes.reduce((total, recipe) => total + recipe.ingredients.filter(ingredient => !ingredient.shopItemId).length, 0);
     const total = rows.length + shopRows.length;
     const ok = await confirmModal(
-      `<b>${total} recette${total > 1 ? 's' : ''}</b> à importer.<br>${linked} ingrédient${linked > 1 ? 's' : ''} relié${linked > 1 ? 's' : ''} à la boutique${free ? ` · ${free} conservé${free > 1 ? 's' : ''} comme libre${free > 1 ? 's' : ''}` : ''}.`,
+      `<b>${plural(total, 'recette')}</b> à importer.<br>${plural(linked, 'ingrédient')} relié${linked > 1 ? 's' : ''} à la boutique${free ? ` · ${plural(free, 'conservé')} comme libre${free > 1 ? 's' : ''}` : ''}.`,
       { title: 'Importer des recettes', confirmLabel: 'Importer', danger: false, icon: '⇩' },
     );
     if (!ok) return;
 
     const imported = allImportedRecipes.map((recipe, index) => ({
-      id: globalThis.crypto?.randomUUID?.() || `recipe_${Date.now().toString(36)}_${index}_${Math.random().toString(36).slice(2, 8)}`,
+      id: randomId(),
       ...recipe,
     }));
     const shopWrites = shopImports.filter(entry => entry.shopItemId).map(({ row, shopItemId, recipeMeta }) => ({

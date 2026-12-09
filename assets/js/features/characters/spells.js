@@ -5,7 +5,7 @@ import { trySave } from '../../shared/crud.js';
 import { loadCollection } from '../../data/firestore.js';
 import { openModal, closeModal, pushModal, closeModalDirect, updateModalContent, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
-import { _esc, _nl2br, _norm } from '../../shared/html.js';
+import { _esc, _nl2br, _norm, plural } from '../../shared/html.js';
 import { calcDeckMax, calcPMMax, getMaitriseBonus as getSharedMaitriseBonus, statShort } from '../../shared/char-stats.js';
 import { deckHasRoomFor, getDeckUsage, isAlwaysPreparedSpell, spellValidationState as _sortValidationState } from '../../shared/spell-deck.js';
 import { loadDamageTypes } from '../../shared/damage-types.js';
@@ -127,9 +127,9 @@ function buildLineCtx(lines, s, c) {
         // Nom + effet de l'état choisi affichés directement (le joueur comprend ce
         // que fait le buff sans deviner depuis le seul intitulé).
         const em = s?.enchantEtatId ? _spellConditionMeta(s.enchantEtatId) : null;
-        const extra = n > 1 ? ` · +${n - 1} autre${n - 1 > 1 ? 's' : ''}` : '';
+        const extra = n > 1 ? ` · +${plural(n - 1, 'autre')}` : '';
         ctx.ench = {
-          value: em ? `${em.icon || ''} ${em.label}`.trim() : `${n} état${n > 1 ? 's' : ''} sur allié`,
+          value: em ? `${em.icon || ''} ${em.label}`.trim() : `${plural(n, 'état')} sur allié`,
           text: true,
           source: (li('Enchantement') || 'Buff allié · 2 tours') + extra,
           color: em?.color || '#e8b84b',
@@ -165,7 +165,7 @@ function buildLineCtx(lines, s, c) {
           const d = _zoneDims(shp, counts.Amplification || 1) || { w: 0, h: 0 };
           const nom = shp === 'cross' ? 'Croix' : shp === 'cone' ? 'Cône' : shp === 'ring' ? 'Anneau' : shp === 'line' ? 'Ligne' : 'Zone';
           const cells = _zoneCellCount(shp, d.w, d.h);
-          const val = shp === 'rect' ? `Zone ${d.w}×${d.h}` : `${nom} · ${cells} case${cells > 1 ? 's' : ''}`;
+          const val = shp === 'rect' ? `Zone ${d.w}×${d.h}` : `${nom} · ${plural(cells, 'case')}`;
           ctx.amp = { value: val, text: true, source: 'Zone dimensionnée par l’Amplification', color: '#4f8cff' };
         }
         break;
@@ -758,7 +758,7 @@ export function renderCharDeck(c, canEdit) {
         <button type="button" class="cs-grim-cat-toggle" data-action="_sortsToggleCat" data-id="${cat.id}" aria-expanded="${!isCollapsed}">
           <span class="cs-grim-cat-dot" style="--c:${cat.couleur}" aria-hidden="true"></span>
           <span class="cs-grim-cat-name">${_esc(cat.nom)}</span>
-          <span class="cs-grim-cat-count">${entries.length} sort${entries.length > 1 ? 's' : ''}${prepared ? ` · ${prepared} préparé${prepared > 1 ? 's' : ''}` : ''}</span>
+          <span class="cs-grim-cat-count">${plural(entries.length, 'sort')}${prepared ? ` · ${plural(prepared, 'préparé')}` : ''}</span>
           <span class="cs-grim-cat-chev" aria-hidden="true">${isCollapsed ? '▸' : '▾'}</span>
         </button>
       </div>` : '';
@@ -919,7 +919,7 @@ function _renderSortsDeckStrip(c, allSorts, deckMax, pmDelta) {
 function _renderSortsTodoNotice(todoCount) {
   if (STATE.isAdmin) {
     return `<div class="cs-grim-notice">
-      <span>${todoCount ? `${todoCount} sort${todoCount > 1 ? 's' : ''} à trancher pour ce personnage : ouvre sa fiche pour valider ou refuser.` : 'Aucun sort en attente pour ce personnage.'}</span>
+      <span>${todoCount ? `${plural(todoCount, 'sort')} à trancher pour ce personnage : ouvre sa fiche pour valider ou refuser.` : 'Aucun sort en attente pour ce personnage.'}</span>
       <button type="button" class="cs-grim-btn" data-action="_sortsOpenReview">File de validation (tous les persos)</button>
     </div>`;
   }
@@ -1194,7 +1194,7 @@ async function _sortsPrepareVisible() {
   })) return;
   selected.forEach(idx => { sorts[idx].actif = true; });
   const limited = candidates.length > selected.length;
-  await _sortsCommitBulk(c, sorts, `${selected.length} sort${selected.length > 1 ? 's' : ''} préparé${selected.length > 1 ? 's' : ''}${limited ? ' · capacité du deck atteinte' : ''}.`);
+  await _sortsCommitBulk(c, sorts, `${plural(selected.length, 'sort')} préparé${selected.length > 1 ? 's' : ''}${limited ? ' · capacité du deck atteinte' : ''}.`);
 }
 
 async function _sortsUnprepareVisible() {
@@ -1302,7 +1302,7 @@ function _spellEffectChips(s, c) {
     chips.push({ icon:'💚', val:_calcSortSoin(s, c), color:'#22c38e', lbl:'Soin' });
   } else if (isClassic && s.classicEffect === 'summon') {
     const maxInv = Math.max(1, parseInt(s.invocation?.max ?? s.classicInvocationCount) || 1);
-    chips.push({ icon:'🐾', val:`${maxInv} invocation${maxInv > 1 ? 's' : ''}`, color:'#a16207', lbl:'Créature invoquée' });
+    chips.push({ icon:'🐾', val:`${plural(maxInv, 'invocation')}`, color:'#a16207', lbl:'Créature invoquée' });
   } else if (isClassic && s.classicEffect === 'utility' && s.effet) {
     chips.push({ icon:'✨', val:s.effet, color:'#b47fff', lbl:'Effet utilitaire' });
   }
@@ -2456,10 +2456,10 @@ function _refreshClassicSpellForm() {
     preview.innerHTML = `
       <div><strong>${_esc(action)}</strong><span>${spell.pm} PM</span></div>
       <p>${_esc(effectText)}</p>
-      <small>Portée ${spell.portee} case${spell.portee > 1 ? 's' : ''}${_esc(zoneText)}${spell.classicDuration ? ` · ${spell.classicDuration} tour${spell.classicDuration > 1 ? 's' : ''}` : ' · instantané'}</small>
+      <small>Portée ${plural(spell.portee, 'case')}${_esc(zoneText)}${spell.classicDuration ? ` · ${plural(spell.classicDuration, 'tour')}` : ' · instantané'}</small>
       ${condition ? `<small>${_esc(`${condition.icon || ''} ${condition.label}`)}${spell.classicStateDC ? ` · JS ${_esc(spell.classicStateSaveStat)} DD ${spell.classicStateDC}` : ''}</small>` : ''}
-      ${spell.classicEffect === 'summon' ? `<small>${spell.invocation?.mode === 'selected' ? `${spell.invocation.ids.length} invocation${spell.invocation.ids.length > 1 ? 's' : ''} autorisée${spell.invocation.ids.length > 1 ? 's' : ''}` : 'Toutes les invocations autorisées'}</small>` : ''}
-      ${spell.cooldownTurns ? `<small>Recharge : ${spell.cooldownTurns} tour${spell.cooldownTurns > 1 ? 's' : ''}</small>` : ''}`;
+      ${spell.classicEffect === 'summon' ? `<small>${spell.invocation?.mode === 'selected' ? `${plural(spell.invocation.ids.length, 'invocation')} autorisée${spell.invocation.ids.length > 1 ? 's' : ''}` : 'Toutes les invocations autorisées'}</small>` : ''}
+      ${spell.cooldownTurns ? `<small>Recharge : ${plural(spell.cooldownTurns, 'tour')}</small>` : ''}`;
   }
 }
 
@@ -2535,7 +2535,7 @@ function _renderInvocationAssignment(invocation = {}, { classic = false } = {}) 
       </div>`}
     </div>
     <div class="classic-inv-foot">
-      <span data-inv-summary>${selection.mode === 'all' ? 'Toutes les invocations sont autorisées.' : `${validCount} invocation${validCount > 1 ? 's' : ''} autorisée${validCount > 1 ? 's' : ''}.`}</span>
+      <span data-inv-summary>${selection.mode === 'all' ? 'Toutes les invocations sont autorisées.' : `${plural(validCount, 'invocation')} autorisée${validCount > 1 ? 's' : ''}.`}</span>
       <button type="button" class="btn btn-outline btn-sm" data-action="openInvocationLibrary">Gérer la bibliothèque</button>
     </div>
   </div>`;
@@ -2568,7 +2568,7 @@ function _refreshInvocationAssignment(el) {
   const summary = root.querySelector('[data-inv-summary]');
   if (summary) summary.textContent = mode === 'all'
     ? 'Toutes les invocations sont autorisées.'
-    : `${count} invocation${count > 1 ? 's' : ''} autorisée${count > 1 ? 's' : ''}.`;
+    : `${plural(count, 'invocation')} autorisée${count > 1 ? 's' : ''}.`;
   if (root.dataset.invAssignment === 'classic') _refreshClassicSpellForm();
   else _updateSortPreview();
 }
@@ -3825,7 +3825,7 @@ function _renderInvSelectBody() {
     <div class="cs-invsel-hd">Ce sort peut placer jusqu'à <b>${nbInv}</b> invocation${nbInv>1?'s':''} par lancement. Choisis les créatures auxquelles il donne accès.</div>
     <div class="cs-invsel-scope" role="group" aria-label="Invocations autorisées">
       <button type="button" class="cs-invsel-scope-btn${selection.mode === 'all' ? ' is-on' : ''}" data-action="_setInvSelectMode" data-mode="all" aria-pressed="${selection.mode === 'all'}"><b>🌐 Toutes</b><small>Toute la bibliothèque</small></button>
-      <button type="button" class="cs-invsel-scope-btn${selection.mode === 'selected' ? ' is-on' : ''}" data-action="_setInvSelectMode" data-mode="selected" aria-pressed="${selection.mode === 'selected'}"><b>🐾 Sélection</b><small>${selCount} autorisée${selCount > 1 ? 's' : ''}</small></button>
+      <button type="button" class="cs-invsel-scope-btn${selection.mode === 'selected' ? ' is-on' : ''}" data-action="_setInvSelectMode" data-mode="selected" aria-pressed="${selection.mode === 'selected'}"><b>🐾 Sélection</b><small>${plural(selCount, 'autorisée')}</small></button>
     </div>
     ${selection.mode === 'selected'
       ? (lib.length ? `<div class="cs-invsel-list">${cards}</div>`

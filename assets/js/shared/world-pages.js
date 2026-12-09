@@ -14,50 +14,22 @@
 // Session-live via _LAZY_SESSION_COLLECTIONS (0 lecture en plus). Miroir de
 // shared/character-pages.js.
 // ══════════════════════════════════════════════════════════════════════════════
-import { subscribeCollection, saveDoc, deleteFromCol } from '../data/firestore.js';
+import { saveDoc, deleteFromCol } from '../data/firestore.js';
+import { createLivePageStore } from './live-page-store.js';
 
-const _cache = new Map(); // sectionId -> page (deck free-page)
-let _ready = false;
-let _unsub = null;
-let _readyPromise = Promise.resolve();
-let _resolveReady = null;
-const _listeners = new Set();
+const _store = createLivePageStore('worldPages', { label: 'world-pages', mapDoc: d => d.page || null });
+const _cache = _store.cache; // sectionId -> page (deck free-page)
 
 // Monté uniquement à la première ouverture du Guide.
-export function initWorldPages() {
-  if (_unsub) return _readyPromise;
-  _readyPromise = new Promise(resolve => { _resolveReady = resolve; });
-  _unsub = subscribeCollection('worldPages', (docs) => {
-    _cache.clear();
-    (docs || []).forEach((d) => { if (d?.id) _cache.set(d.id, d.page || null); });
-    _ready = true;
-    _resolveReady?.();
-    _resolveReady = null;
-    _listeners.forEach((fn) => { try { fn(); } catch (err) { console.warn('[world-pages] abonné en erreur', err); } });
-  });
-  return _readyPromise;
-}
-
-export function teardownWorldPages() {
-  try { _unsub?.(); } catch { /* déjà désabonné */ }
-  _unsub = null;
-  _resolveReady?.();
-  _resolveReady = null;
-  _readyPromise = Promise.resolve();
-  _ready = false;
-  _cache.clear();
-}
-
-export function onWorldPagesChange(fn) {
-  _listeners.add(fn);
-  return () => _listeners.delete(fn);
-}
+export function initWorldPages() { return _store.init(); }
+export function teardownWorldPages() { return _store.teardown(); }
+export function onWorldPagesChange(fn) { return _store.onChange(fn); }
 
 // Deck effectif d'une section : le doc dédié en priorité, sinon rien (le legacy
 // `contenu` HTML est géré côté world.js, hors de ce store).
 export function worldPageFor(sectionId) {
   if (!sectionId) return null;
-  if (_ready && _cache.has(sectionId)) return _cache.get(sectionId) || null;
+  if (_store.isReady() && _cache.has(sectionId)) return _cache.get(sectionId) || null;
   return null;
 }
 

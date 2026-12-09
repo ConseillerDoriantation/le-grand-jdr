@@ -9,6 +9,7 @@ import {
   sanitizeEmoteName, normalizeEmote, uniqueEmoteName, emoteCatalogIssues,
   finalizeEmoteDraft, dedupeEmoteImports, dataUrlBytes,
 } from '../../shared/emote-admin.js';
+import { randomId as _uid } from '../../shared/ids.js';
 
 const LIMIT_BYTES = 1024 * 1024;
 const HEAVY_BYTES = 40 * 1024;
@@ -31,7 +32,6 @@ const _persisted = list => list.map(item => ({
   id: String(item.id || ''), name: sanitizeEmoteName(item.name), url: String(item.url || ''),
   ...(item.aliases?.length ? { aliases: [...item.aliases] } : {}),
 }));
-const _uid = () => globalThis.crypto?.randomUUID?.() || `em_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
 function _emoteStatsMap(data) {
   const totals = new Map();
@@ -309,7 +309,7 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
         state.draft.push(...items); state.selected = new Set(items.map(item => item.id)); state.anchor = items[0].id;
         state.query = ''; state.filter = 'all'; state.menu = false;
       });
-      showNotif(`${_plural(added.length, 'émote importée', 'émotes importées')}${skipped ? ` · ${skipped} ignorée${skipped > 1 ? 's' : ''}` : ''}`, 'success', { action: { label: 'Annuler', onClick: undo } });
+      showNotif(`${_plural(added.length, 'émote importée', 'émotes importées')}${skipped ? ` · ${_plural(skipped, 'ignorée')}` : ''}`, 'success', { action: { label: 'Annuler', onClick: undo } });
     } catch (error) { showNotif(error.message || 'Import GitHub impossible', 'error'); }
   }
 

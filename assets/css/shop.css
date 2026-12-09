@@ -1975,7 +1975,7 @@ body .main-content > .sh-page--v2 {
 
 /* Popover de sélection d'emoji (ancré au body, positionné en JS) */
 .dt-emoji-pop {
-  position: fixed; z-index: 1200; width: 264px; max-height: 300px; overflow-y: auto;
+  position: fixed; z-index: var(--z-floating); width: 264px; max-height: 300px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 8px; padding: 10px;
   background: var(--bg-card); border: 1px solid var(--border-md);
   border-radius: 14px; box-shadow: var(--elev-4);
@@ -3501,7 +3501,7 @@ body .main-content > .sh-page--v2 {
 
 .shc-commerce { display: contents; }
 .shc-detail-scrim {
-  position: fixed; inset: 0; z-index: 1090;
+  position: fixed; inset: 0; z-index: calc(var(--z-cart) + 10);
   background: color-mix(in srgb, var(--surface-page) 42%, transparent);
   opacity: 0; pointer-events: none; transition: opacity .2s;
 }
@@ -3575,7 +3575,7 @@ body .main-content > .sh-page--v2 {
 
 /* Panier flottant. */
 .shc-cart-fab {
-  position: fixed; right: 22px; bottom: 20px; z-index: 1080;
+  position: fixed; right: 22px; bottom: 20px; z-index: var(--z-cart);
   display: flex; align-items: center; gap: 9px; height: 50px; padding: 0 8px 0 16px;
   border: 1px solid color-mix(in srgb, var(--amber) 42%, transparent); border-radius: var(--r-full);
   background: var(--surface-2); color: var(--text); box-shadow: var(--elev-3); font-weight: 700; cursor: pointer;
@@ -3586,7 +3586,7 @@ body .main-content > .sh-page--v2 {
 .shc-cart-fab.is-bump { animation: shc-cart-bump var(--dur-slow) var(--ease-out); }
 @keyframes shc-cart-bump { 40% { transform: scale(1.07); } }
 .shc-cart-panel {
-  position: fixed; right: 22px; bottom: 80px; z-index: 1081;
+  position: fixed; right: 22px; bottom: 80px; z-index: calc(var(--z-cart) + 1);
   width: min(380px, calc(100vw - 24px)); max-height: calc(100vh - 180px);
   display: flex; flex-direction: column;
   overflow: hidden; border: 1px solid var(--border-md); border-radius: 18px;
@@ -3827,7 +3827,7 @@ body .main-content > .sh-page--v2 {
 .at3-picker-foot .shc-svg { width: 14px; height: 14px; }
 .at3-empty { padding: 20px 14px; color: var(--text-muted); font-size: var(--fs-xs); text-align: center; }
 .at3-build-menu {
-  position: fixed; z-index: 1200; width: 172px; padding: 5px;
+  position: fixed; z-index: var(--z-floating); width: 172px; padding: 5px;
   border: 1px solid var(--border-md); border-radius: 11px; background: var(--surface-3); box-shadow: var(--elev-3);
 }
 .at3-build-menu button {
