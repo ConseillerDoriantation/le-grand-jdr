@@ -50,9 +50,17 @@ export function subscribeCollectionIndex(indexPath, onList, useCollection) {
     if (items) onList(items);
   };
 
-  mainUnsub = onSnapshot(_ref(indexPath, 'main'), snap => {
-    // Cache local vide : attendre la réponse du serveur avant de conclure.
-    if (!snap.exists() && snap.metadata.fromCache) return;
+  let mainJson;
+  // includeMetadataChanges : un `main` absent déjà vu par le cache IndexedDB est
+  // d'abord livré « absent (cache) », puis la confirmation serveur n'est qu'un
+  // changement de métadonnées, jamais livré sans cette option → le repli sur la
+  // collection ne partait jamais et la page restait vide (hauts-faits, Trame…).
+  mainUnsub = onSnapshot(_ref(indexPath, 'main'), { includeMetadataChanges: true }, snap => {
+    // Absent du cache en ligne : attendre la réponse du serveur avant de conclure.
+    if (!snap.exists() && snap.metadata.fromCache && navigator.onLine) return;
+    const json = JSON.stringify(snap.data() ?? null);
+    if (json === mainJson) return; // métadonnées seules : rien à refaire
+    mainJson = json;
     main = snap.data() || null;
     if (main?.complete !== true || !Array.isArray(main.parts)) { toCollection(); return; }
     const ids = new Set(main.parts.map(p => p.id));
