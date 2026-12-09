@@ -14,7 +14,7 @@
 import { addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, foldText } from '../../shared/html.js';
 import { VS } from './vtt-state.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _logGmCol } from './vtt-refs.js';
@@ -249,7 +249,7 @@ function _renderDicePanel() {
   const query = _diceQuery.trim();
 
   // Compétences filtrées par la barre de commande (sauf si une formule est détectée).
-  const _fold = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  const _fold = foldText;
   const nq = _fold(query);
   const visSkills = (hasSkills && !detected)
     ? skills.filter(s => !nq || _fold(s.name).includes(nq))

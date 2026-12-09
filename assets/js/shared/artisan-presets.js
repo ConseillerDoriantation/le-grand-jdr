@@ -3,6 +3,7 @@
 
 import { mergeArtisanSettings, DEFAULT_ARTISAN_UPGRADE } from './artisan-settings-model.js';
 import { DEFAULT_CRAFT_CONFIG } from './craft-engine.js';
+import { jsonClone as clone } from './clone.js';
 
 export const ARTISAN_PRESETS = [
   { id: 'genereux', label: 'Généreuse', hint: 'Tarifs −40 %, DD −2, pertes réduites', factor: .6, dd: -2, fail: 50, dis: 75, resale: 40, reforge: 30 },
@@ -10,7 +11,6 @@ export const ARTISAN_PRESETS = [
   { id: 'rare', label: 'Rare', hint: 'Tarifs +50 %, DD +2, ressources exigeantes', factor: 1.5, dd: 2, fail: 0, dis: 25, resale: 0, reforge: 75 },
 ];
 
-const clone = value => JSON.parse(JSON.stringify(value));
 const round10 = value => Math.round((Number(value) || 0) / 10) * 10;
 
 export function applyEconomyPreset(merged, id) {

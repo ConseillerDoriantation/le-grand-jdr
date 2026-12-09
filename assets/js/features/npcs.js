@@ -360,7 +360,7 @@ let _aftFormState = { editingId: '', emoji: EMOJI_PRESET[0], couleur: TYPE_COLOR
 let _npcView = 'mj';
 let _npcPreviewUid = '';
 let _npcCreatePending = false;
-let _npcCollapsedGroups = new Set(lsJson.get('npc:collapsed-groups', []));
+const _npcCollapsedGroups = new Set(lsJson.get('npc:collapsed-groups', []));
 let _npcCrossFilter = 'notables';
 let _npcCrossSearch = '';
 let _npcCrossSort = 'name';
@@ -1957,7 +1957,7 @@ function _renderManualEquipHtml(n, def, item) {
       </div>
     </section>` : '';
   return `
-    <form class="npc-equip-manual" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" onsubmit="return false">
+    <form class="npc-equip-manual" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}">
       <div class="npc-manual-intro">
         <span class="npc-manual-intro-icon">${def.icon}</span>
         <div><b>${_esc(def.slot)}</b><span>Équipement propre à ${_esc(n.nom || 'ce PNJ')} · aucun article boutique ne sera créé.</span></div>

@@ -6,7 +6,7 @@
 import { STATE } from '../../core/state.js';
 import { registerActions } from '../../core/actions.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, _nl2br } from '../../shared/html.js';
+import { _esc, _nl2br, slugify } from '../../shared/html.js';
 import { characterPortraitContent } from '../../shared/portraits.js';
 import {
   getMod, calcCA, calcVitesse, calcPVMax, calcPMMax, calcOr, calcPalier,
@@ -29,9 +29,7 @@ function _downloadBlob(filename, blob) {
 }
 
 function _slug(s) {
-  return String(s || 'sans-nom')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'fiche';
+  return slugify(s || 'sans-nom') || 'fiche';
 }
 
 function _findChar(charId) {

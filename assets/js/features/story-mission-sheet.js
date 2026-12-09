@@ -13,7 +13,7 @@ import {
 import { bindScopedActions } from '../shared/scoped-actions.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
-import { _esc } from '../shared/html.js';
+import { _esc, foldText } from '../shared/html.js';
 import { attachDropAndCrop } from '../shared/image-crop.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { getMyCharacters } from '../shared/char-stats.js';
@@ -50,7 +50,7 @@ const ICONS = {
 };
 const icon = (name, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
 const initials = (value = '') => value.trim().charAt(0).toUpperCase() || 'M';
-const norm = (value = '') => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const norm = foldText;
 const plural = (n, one, many = `${one}s`) => n > 1 ? many : one;
 
 const MM = {

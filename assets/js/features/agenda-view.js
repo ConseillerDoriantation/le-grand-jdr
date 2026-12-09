@@ -226,7 +226,7 @@ export function createAgendaView(L, D, U) {
     if (st === 'new' && dd >= 0) {
       const poll = L.poll(g).props.length;
       h += `<div class="pop-ft"><button type="button" class="hb ${risky ? 'warn' : 'pri'}" data-a="program">${risky ? 'Programmer quand même' : 'Programmer'}</button><button type="button" class="hb" data-a="propose">${poll ? `Ajouter au sondage (${poll + 1})` : 'Proposer au groupe'}</button>
-        <label class="rep">Répéter<select data-change="repeat"><option value="0"${U.popRepeat == 0 ? ' selected' : ''}>Une fois</option><option value="7"${U.popRepeat == 7 ? ' selected' : ''}>Chaque semaine ×4</option><option value="14"${U.popRepeat == 14 ? ' selected' : ''}>Toutes les 2 sem. ×4</option></select></label></div>
+        <label class="rep">Répéter<select data-change="repeat"><option value="0"${Number(U.popRepeat) === 0 ? ' selected' : ''}>Une fois</option><option value="7"${Number(U.popRepeat) === 7 ? ' selected' : ''}>Chaque semaine ×4</option><option value="14"${Number(U.popRepeat) === 14 ? ' selected' : ''}>Toutes les 2 sem. ×4</option></select></label></div>
         <p class="pop-hint">« Proposer » envoie la date aux joueurs : ils répondent d’un clic, tu confirmes ensuite.</p>`;
     } else if (st === 'prop') {
       const others = L.poll(g).props.length - 1;

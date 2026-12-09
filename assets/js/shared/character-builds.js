@@ -2,6 +2,7 @@ import { updateInCol } from '../data/firestore.js';
 import { computeEquipStatsBonus } from './char-stats.js';
 import { saveCharacterPage } from './character-pages.js';
 import { compactActiveBuildForStorage } from './character-build-storage.js';
+import { jsonClone as clone } from './clone.js';
 
 export const BUILD_FIELDS = [
   'photo', 'photoOriginal', 'photoZoom', 'photoX', 'photoY',
@@ -11,7 +12,6 @@ export const BUILD_FIELDS = [
 ];
 
 const DEFAULT_BUILD_ID = 'main';
-const clone = (v) => (v == null ? v : JSON.parse(JSON.stringify(v)));
 const nowId = () => `b${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const pick = (obj, key, fallback) => Object.prototype.hasOwnProperty.call(obj || {}, key) ? obj[key] : fallback;
 

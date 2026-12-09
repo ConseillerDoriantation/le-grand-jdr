@@ -1009,13 +1009,6 @@ body .modal:has(.stats-mng) {
 
 /* ── Palmarès : trois classements unifiés dans le tiroir ── */
 
-.stats-pod-icon {
-  width: 30px; height: 30px; flex-shrink: 0;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--pod-accent) 13%, transparent);
-  border: 1px solid color-mix(in srgb, var(--pod-accent) 28%, transparent);
-}
 
 /* ── Par personnage : grille responsive, détail à la demande ── */
 

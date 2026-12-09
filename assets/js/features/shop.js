@@ -18,6 +18,7 @@ import { DAMAGE_RELATIONS } from '../shared/damage-profile.js';
 import {
   getShopItemEditableText, normalizeShopItemForTemplate, SHOP_TEMPLATE_MANAGED_FIELDS,
   shopItemToInvEntry, syncInventoryEntryFromShop,
+  inventoryHistoryActor,
 } from '../shared/inventory-utils.js';
 import { sanitizeRichTextHtml } from '../shared/rich-text.js';
 import { bindQuillEditors, getQuillHtml, markQuillSaved, quillEditorHtml } from '../shared/rich-text-quill.js';
@@ -61,6 +62,7 @@ import {
   equipmentSlotAcceptsItem, getEquipmentItemOptions, getEquipmentSlot,
   getEquipmentSlots, resolveEquipmentSlotForItem,
 } from '../shared/equipment-slots.js';
+import { deepClone } from '../shared/clone.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS — remplace les onclick/oninput/onchange inline
@@ -74,13 +76,6 @@ document.addEventListener('keydown', _shopCatKeydown, true);
 document.addEventListener('paste', _shopCatPaste);
 
 // ══════════════════════════════════════════════════════════════════════════════
-function _inventoryHistoryActor() {
-  return {
-    actorUid: STATE.user?.uid || '',
-    actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-  };
-}
-
 // TEMPLATES DE CHAMPS PAR TYPE DE BOUTIQUE
 // ══════════════════════════════════════════════════════════════════════════════
 const TEMPLATES = {
@@ -239,18 +234,18 @@ const PAGE_SIZE = 24; // divisible par 2, 3, 4 et 6 colonnes
 
 // Filtres actifs (multi-sélection)
 let _filterSearch = '';
-let _filterTags   = new Set(); // valeurs de tags actifs
+const _filterTags   = new Set(); // valeurs de tags actifs
 let _filterSort   = localStorage.getItem('shop_sort') || 'ordre'; // ordre | nom | prix_asc | prix_desc | rarete
 // ── Smart filters (refonte boutique — lot 3) ────────────────────────────────
 // Ensemble de chips actives parmi : fav | payable | boost | upgrade | new.
 // Les filtres se cumulent en AND ; les compteurs sont recalculés à chaque render.
-let _smartFilters = new Set();
+const _smartFilters = new Set();
 
 // Panier local : aucun document Firestore supplémentaire et aucun listener.
 // Il est volontairement vidé au changement de personnage pour éviter qu'un
 // achat soit payé par le mauvais personnage.
-let _cart = new Map();       // itemId → quantité
-let _cartTrades = new Set(); // slots d'équipement repris au paiement
+const _cart = new Map();       // itemId → quantité
+const _cartTrades = new Set(); // slots d'équipement repris au paiement
 let _cartOpen = false;
 let _detailItemId = null;
 
@@ -1919,7 +1914,7 @@ async function _sellCurrentEquipForShop(slot, draft = null) {
     draft.tradeIndices.add(invIndex);
     draft.reprises += prixVente;
     draft.history.push(makeInventoryHistoryEntry('sell', invItem, 1, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Boutique',
       note: `${prixVente} or`,
     }));
@@ -2167,7 +2162,7 @@ function _applyPurchase(char, item, qty, draft = _newPurchaseDraft(char)) {
   });
   for (let i = 0; i < qty; i++) draft.inventory.push({ ...invItem });
   draft.history.push(makeInventoryHistoryEntry('add', invItem, qty, {
-    ..._inventoryHistoryActor(),
+    ...inventoryHistoryActor(STATE.user),
     source: 'Boutique',
     note: `${prix * qty} or`,
   }));
@@ -2494,7 +2489,7 @@ export async function sellInvItemFromShop(charId, invIndex, opts = {}) {
     inv.splice(invIndex, 1);
     const equipSync = syncEquipmentAfterInventoryMutation(c, [invIndex]);
     const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('sell', item, 1, {
-      ..._inventoryHistoryActor(),
+      ...inventoryHistoryActor(STATE.user),
       source: 'Boutique',
       note: `${prixVente} or`,
     }));
@@ -5257,7 +5252,7 @@ function _renderAtelierItems() {
   const owned = _atelierOwnedCounts();
   const equipped = _atelierEquippedIds();
   const q = _norm(_atelier.q);
-  let rows = _atelierItemsForSlot(slot.id)
+  const rows = _atelierItemsForSlot(slot.id)
     .filter(item => !q || _searchIncludes(_itemSearchText(item), q))
     .filter(item => _atelier.src === 'all' || (_atelier.src === 'own' ? owned.has(item.id) || Object.values(equipped).includes(item.id) : !owned.has(item.id) && !Object.values(equipped).includes(item.id)))
     .map(item => ({ item, ..._atelierCandidateInfo(item.id) }));
@@ -5349,9 +5344,7 @@ async function _atelierSaveBuild() {
 async function _atelierDeleteBuild(buildId = _atelier.buildId) {
   const c = _getActiveShopChar();
   if (!c || buildId === 'equip') return;
-  const clone = value => (typeof structuredClone === 'function'
-    ? structuredClone(value)
-    : JSON.parse(JSON.stringify(value)));
+  const clone = deepClone;
   const wasActive = buildId === _atelier.buildId;
   const savedIndex = (c.shopBuilds || []).findIndex(build => build.id === buildId);
   const localIndex = _atelier.localBuilds.findIndex(build => build.id === buildId);

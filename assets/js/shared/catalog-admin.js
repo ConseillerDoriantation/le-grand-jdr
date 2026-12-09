@@ -4,12 +4,12 @@ import { showNotif } from './notifications.js';
 import { _esc } from './html.js';
 import { makeSortable } from './sortable-helper.js';
 import { catalogAutoPlural, catalogCloseColors, catalogItemErrors } from './catalog-admin-utils.js';
+import { jsonClone as _clone } from './clone.js';
 
 let _state = null;
 let _sortable = null;
 let _idCounter = 0;
 
-const _clone = value => JSON.parse(JSON.stringify(value));
 const _countLabel = (count, words) => `${count} ${count > 1 ? words[1] : words[0]}`;
 function _firstGrapheme(value = '') {
   const text = String(value || '').trim();

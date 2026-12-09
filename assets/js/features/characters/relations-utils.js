@@ -1,3 +1,5 @@
+import { foldText } from '../../shared/html.js';
+
 export const RELATION_LEVELS = [
   { key: 'ennemi', label: 'Hostile', color: '#ff4757', description: 'Cherche activement à nuire' },
   { key: 'mefiance', label: 'Méfiant', color: '#ff9f43', description: 'Prudent, peu coopératif' },
@@ -7,7 +9,7 @@ export const RELATION_LEVELS = [
 ];
 
 export function normalizeRelationText(value) {
-  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  return foldText(value || '').trim();
 }
 
 export function relationKind(rel, getChar = () => null) {

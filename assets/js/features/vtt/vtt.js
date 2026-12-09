@@ -7,6 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { isTypingTarget } from '../../shared/typing-target.js';
+import { setActionPending, clearActionPending } from '../../shared/action-pending.js';
 import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { registerActions } from '../../core/actions.js';
@@ -437,30 +438,6 @@ function _vttHasCopyableTextSelection() {
   return !!selection && !selection.isCollapsed && selection.toString().length > 0;
 }
 
-function _vttSetActionPending(el) {
-  if (!el || el.dataset.actionPending === 'true') return false;
-  el.dataset.actionPending = 'true';
-  el.dataset.pendingWasDisabled = el.disabled ? 'true' : 'false';
-  el.setAttribute('aria-busy', 'true');
-  if ('disabled' in el) el.disabled = true;
-  el.classList.add('is-action-pending');
-  el._pendingTimer = setTimeout(() => {
-    if (el.dataset.actionPending === 'true') el.classList.add('is-action-pending-visible');
-  }, 180);
-  return true;
-}
-
-function _vttClearActionPending(el) {
-  clearTimeout(el?._pendingTimer);
-  if (!el || el.dataset.actionPending !== 'true') return;
-  delete el._pendingTimer;
-  if ('disabled' in el && el.dataset.pendingWasDisabled !== 'true') el.disabled = false;
-  delete el.dataset.pendingWasDisabled;
-  delete el.dataset.actionPending;
-  el.removeAttribute('aria-busy');
-  el.classList.remove('is-action-pending', 'is-action-pending-visible');
-}
-
 function _vttReportActionFailure(action, error) {
   console.error(`[vtt] action ${action}`, error);
   showNotif('Action impossible — réessaie dans un instant.', 'error');
@@ -496,11 +473,11 @@ function _vttBindDispatch() {
       const output = fn(...args);
       if (output && typeof output.then === 'function') {
         const showPending = expectedOn === 'click' || expectedOn === 'keydown-enter';
-        if (showPending) _vttSetActionPending(el);
+        if (showPending) setActionPending(el);
         Promise.resolve(output)
           .catch(error => _vttReportActionFailure(el.dataset.vttFn, error))
           .finally(() => {
-            if (showPending) _vttClearActionPending(el);
+            if (showPending) clearActionPending(el);
           });
       }
     } catch (error) {
@@ -518,7 +495,7 @@ _vttBindDispatch();
 
 // ── État module ─────────────────────────────────────────────────────
 let _resizeObs = null;   // VS.stage, VS.layers, VS.unsubs → VS (cœur Konva/teardown partagé)
-let _bestiaryLoads = new Map(); // beastId → Promise lecture doc ciblée
+const _bestiaryLoads = new Map(); // beastId → Promise lecture doc ciblée
 let _bestiaryCatalogLoaded = false;
 let _bestiaryCatalogPromise = null;
 let _bstTrackerLoaded = false;  // tracker joueur lu au moins une fois (cf. _saveBstTracker)
@@ -572,13 +549,13 @@ const _renderedReactions = new Set();
 // [CELL_M → vtt-constants.js ; état/fonctions règle → vtt-ruler.js]
 let _annotations      = {};   // id → { data, shape }
 let _selectedAnnotId  = null; // id de l'annotation sélectionnée (sélection simple)
-let _selectedAnnotIds = new Set(); // multi-sélection annotations
+const _selectedAnnotIds = new Set(); // multi-sélection annotations
 let _vttClipboard = { tokens: [], annots: [] }; // presse-papier Ctrl+C/V (mémoire de session)
 let _annotTransformer = null; // Konva Transformer pour resize/rotation
 let _annotMovePassthrough = false; // les cases de mouvement priment temporairement sur les dessins
 let _annotGroupDragOrigins = null; // { [id]: {x,y} } pour déplacement groupé annotations
 let _regiePlacement = null; // placement ponctuel depuis la Distribution (groupe / figurants)
-let _skipAnnotRebuild = new Set(); // ids dont le onSnapshot doit sauter le rebuild (transform local)
+const _skipAnnotRebuild = new Set(); // ids dont le onSnapshot doit sauter le rebuild (transform local)
 
 // Marquee (lasso rectangle)
 let _marqueeActive  = false;
@@ -603,7 +580,7 @@ let _drawShape    = 'pencil'; // 'pencil'|'line'|'rect'|'circle'|'poly'|'eraser'
 let _drawFill     = false;
 const _VTT_TOOL_PANEL_STORAGE = 'vtt-tool-panels-v1';
 let _vttToolPanel = null;
-let _vttToolPanelCollapsed = lsJson.get(_VTT_TOOL_PANEL_STORAGE, {});
+const _vttToolPanelCollapsed = lsJson.get(_VTT_TOOL_PANEL_STORAGE, {});
 let _vttStructureHelp = false;
 let _vttFogActiveTool = 'wall';
 
@@ -10264,8 +10241,8 @@ function _playZoneCellImpact(zonePx, color) {
 }
 
 // Sceaux déjà rejoués (par uid → dernier n) pour ne pas rejouer un même cast.
-let _seenSigilFire = {};
-let _seenTechniqueFire = {};
+const _seenSigilFire = {};
+const _seenTechniqueFire = {};
 
 /** Joue le sceau runique sur un token (coords logiques → suit pan/zoom). */
 function _playSigilForToken(tokenId, sigil) {
@@ -11963,7 +11940,7 @@ async function _vttRollAttack() {
       // au lieu de deux (quota : chaque écriture est relue par chaque client).
       let deferredTokenHpWrite = null;
       // Valeur AVANT interaction du profil de la créature (pour log "10 → 5").
-      let dmgPre = dmgTotal;
+      const dmgPre = dmgTotal;
       let dmgReduction = 0;
       let dmgReductionLabel = null;
       let damageBreakdown = [];
@@ -13717,8 +13694,8 @@ function _clearVttStreams() {
   _pausableStreams = [];
 }
 
-let _sceneTokenUnsubs = [];   // tokens de la scène active (réabonné à chaque changement de scène)
-let _baseTokenUnsubs = [];    // réserve (+ joueurs/PNJ de toutes les scènes côté MJ) : indépendants de la scène
+const _sceneTokenUnsubs = [];   // tokens de la scène active (réabonné à chaque changement de scène)
+const _baseTokenUnsubs = [];    // réserve (+ joueurs/PNJ de toutes les scènes côté MJ) : indépendants de la scène
 let _sceneAnnotUnsub = null;
 let _rebindSceneSubscriptions = null;
 let _sceneHiddenTimer = null;
@@ -15054,8 +15031,8 @@ function _vttPgFogMode(pfx) {
 }
 function _vttPgDimensions(pfx, changedAxis = '') {
   const cEl = document.getElementById(pfx+'cols'), rEl = document.getElementById(pfx+'rows');
-  let c = Math.max(8, Math.min(200, parseInt(cEl?.value) || 8));
-  let r = Math.max(8, Math.min(200, parseInt(rEl?.value) || 8));
+  const c = Math.max(8, Math.min(200, parseInt(cEl?.value) || 8));
+  const r = Math.max(8, Math.min(200, parseInt(rEl?.value) || 8));
   const map = document.getElementById(pfx+'preview-map');
   const meta = document.getElementById(pfx+'preview-meta');
   if (changedAxis && changedAxis !== 'fit') _vttPgSetFit(pfx, false);

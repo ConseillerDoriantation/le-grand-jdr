@@ -1,6 +1,7 @@
 // Logique pure du livre de compte des personnages.
 // Aucun accès DOM / Firestore : ce module peut être testé directement sous Node.
 
+import { foldText } from './html.js';
 const SOURCE_LABELS = {
   shop: 'Boutique',
   artisan: 'Artisan',
@@ -14,11 +15,7 @@ const SOURCE_LABELS = {
 
 const _round = value => Math.round((Number(value) || 0) * 100) / 100;
 const _amount = value => Math.abs(Number.parseFloat(value) || 0);
-const _normalize = value => String(value || '')
-  .normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '')
-  .replace(/\s+/g, '')
-  .toLowerCase();
+const _normalize = value => foldText(value || '').replace(/\s+/g, '');
 const _capitalize = value => value ? value[0].toUpperCase() + value.slice(1) : value;
 const _de = name => /^[aeiouyhàâäéèêëîïôöûü]/i.test(name) ? `d'${name}` : `de ${name}`;
 

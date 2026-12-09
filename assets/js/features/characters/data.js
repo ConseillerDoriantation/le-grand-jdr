@@ -7,7 +7,7 @@ import { loadWeaponFormats, saveWeaponFormats, normalizeWeaponTechnique, normali
 import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, invalidateDamageTypesCache, DEFAULT_RULES } from '../../shared/damage-types.js';
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary } from '../../shared/conditions.js';
 import { loadSpellMatrices, saveSpellMatrices, SPELL_SLOTS, SLOT_LABELS, COMBO_IDS, COMBO_DEFAULTS } from '../../shared/spell-matrices.js';
-import { _esc, modStr } from '../../shared/html.js';
+import { _esc, modStr, foldText } from '../../shared/html.js';
 import { getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
 import { openCharacterRulesAdmin } from '../../shared/character-rules.js';
 import { openEquipmentSlotsAdmin, getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
@@ -79,7 +79,7 @@ let _csUndo = [], _csTypes = [];
 const _CS_COLORS = ['#4f8cff', '#38bdf8', '#22c38e', '#14b8a6', '#b47fff', '#ec4899', '#ff6b6b', '#f59e0b', '#e8b84b', '#facc15', '#a78bfa', '#6366f1', '#9ca3af'];
 const _csClone = list => normalizeCombatStyles((list || []).map(s => JSON.parse(JSON.stringify(s))));
 const _csCur = () => _csDraft.find(s => s.id === _csSelId) || _csDraft[0] || null;
-const _csKey = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const _csKey = s => foldText(s || '').trim();
 const _csIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;
 const _csSplit = splitStyleLabel;
 const _csJoin = joinStyleLabel;
@@ -355,7 +355,7 @@ function _csMount() {
     if (d.csMains != null) { _csPush(); if (s) s.condMains = d.csMains; return _csRender(); }
     if (d.csRange != null) { _csPush(); if (s) s.condRange = d.csRange; return _csRender(); }
     if (d.csRule) { _csPush(); const [k, v] = d.csRule.split(':'); if (s) { s.rules = s.rules || {}; s.rules[k] = v; } return _csRender(); }
-    if (d.csStep) { _csPush(); const f = d.csStep; if (s) { s.rules = s.rules || {}; let v = (parseInt(s.rules[f], 10) || 0) + (+d.dir); s.rules[f] = Math.max(+d.min, Math.min(+d.max, v)); } return _csRender(); }
+    if (d.csStep) { _csPush(); const f = d.csStep; if (s) { s.rules = s.rules || {}; const v = (parseInt(s.rules[f], 10) || 0) + (+d.dir); s.rules[f] = Math.max(+d.min, Math.min(+d.max, v)); } return _csRender(); }
     if ('csEmoji' in d) { _csEmoji = !_csEmoji; return _csRenderMain(); }
     if ('csPick' in d) { _csPush(); if (s) { const sp = _csSplit(s.label); s.label = _csJoin(d.csPick, sp.name); } _csEmoji = false; return _csRender(); }
     if ('csUndo' in d) { return _csPopUndo(); }
@@ -430,7 +430,7 @@ let _wfOpenTech = null;  // id de la technique ouverte (accordéon)
 let _wfAsk = null;       // 'close' | 'del' | null
 let _wfFxMenu = false;   // menu « ajouter un modificateur » ouvert
 let _wfAddMenu = false;  // menu « ajouter une technique » ouvert
-let _wfSim = { atk: 5, ca: 14, mod: 3, adv: false }; // hypothèses de simulation (non persisté)
+const _wfSim = { atk: 5, ca: 14, mod: 3, adv: false }; // hypothèses de simulation (non persisté)
 let _wfSimNormal = false; // aperçu joueur : « Attaque normale » sélectionnée
 let _wfMounted = false;
 
@@ -999,7 +999,7 @@ const _DT_DEGATS_RE = /^\d*d\d+(?:[+-]\d+)?$/i;
 
 const _dtClone = list => (list || []).map(t => normalizeDamageType({ ...t }));
 const _dtCur = () => _dtDraft.find(t => t.id === _dtSelId) || _dtDraft[0] || null;
-const _dtKey = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const _dtKey = s => foldText(s || '').trim();
 
 // ── Icônes (sprite partagé avec .wf) : réutilise #wf-* ──
 const _dtIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;
@@ -1497,7 +1497,7 @@ function _renderSpellMatricesModal(types) {
     return `<button type="button" data-action="_switchSpellMatrixTab" data-tab="${t.id}"
       style="flex:1;padding:.5rem .4rem;border-radius:8px 8px 0 0;font-size:.78rem;cursor:pointer;
         border:1px solid var(--border);border-bottom:none;
-        background:${active?'var(--bg-elevated)':'var(--bg-base)'};
+        background:${active?'var(--bg-elevated)':'var(--surface-sunken)'};
         color:${active?'var(--text)':'var(--text-dim)'};
         font-weight:${active?'700':'400'};margin-bottom:-1px">${t.label}</button>`;
   }).join('');
@@ -1525,14 +1525,14 @@ function _renderSpellMatricesModal(types) {
               CA /rune
               <input type="number" min="0" max="10" step="1" value="${mod}"
                 data-change="_setSpellMatrixCAMod" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--bg-base);
+                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
                 border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
             </label>
             <label style="display:flex;align-items:center;gap:.25rem;font-size:.72rem;color:var(--text-dim)" title="Dégâts retirés à chaque coup reçu, par rune Protection en mode Réduction">
               Réd. /rune
               <input type="number" min="0" max="10" step="1" value="${red}"
                 data-change="_setSpellMatrixRedStep" data-tid="${t.id}"
-                style="width:48px;padding:.2rem;text-align:center;background:var(--bg-base);
+                style="width:48px;padding:.2rem;text-align:center;background:var(--surface-sunken);
                 border:1px solid var(--border);border-radius:5px;color:var(--text);font-size:.85rem">
             </label>
             <input class="input-field" placeholder="Note (ex: désavantage à distance contre la cible)"
@@ -1634,7 +1634,7 @@ function _renderSpellMatricesModal(types) {
                 <input type="number" min="1" max="30" placeholder="1"
                   value="${a.portee||''}"
                   data-input="_setSpellMatrixArm" data-tid="${t.id}" data-arm="portee"
-                  style="font-size:.76rem;padding:.25rem .4rem;background:var(--bg-base);
+                  style="font-size:.76rem;padding:.25rem .4rem;background:var(--surface-sunken);
                   border:1px solid var(--border);border-radius:5px;color:var(--text);text-align:center">
               </label>
               <label style="display:flex;flex-direction:column;gap:.1rem">

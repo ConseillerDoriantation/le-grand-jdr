@@ -1,6 +1,7 @@
 // Per-adventure character calculation rules.
 // Firestore: world/character_rules
 import { _esc } from './html.js';
+import { jsonClone as _clone } from './clone.js';
 
 const DOC_ID = 'character_rules';
 
@@ -135,7 +136,6 @@ let setModalCloseGuard = null;
 let clearModalCloseGuard = null;
 let showNotif = null;
 
-const _clone = value => JSON.parse(JSON.stringify(value));
 const _finiteOr = (value, fallback) => Number.isFinite(Number(value)) ? Number(value) : fallback;
 const _limitOrNull = value => value === '' || value == null ? null : _finiteOr(value, null);
 

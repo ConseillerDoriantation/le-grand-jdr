@@ -17,9 +17,9 @@ import { makeSortable } from '../../shared/sortable-helper.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { pickImageFile } from '../../shared/image-upload.js';
 import { panZoomCropHTML, attachPanZoomCrop } from '../../shared/image-crop.js';
-import { resolveSpellModifierStat, usesArmorSetBonuses, usesSpellMastery, lightSpellRadius, getAfflictionMode, spellConditionId, getProtectionModes, getProtectionRestoreMode, protectionSplitAllowed, isProtectionMultiMode, protectionRunesFor } from '../../shared/spell-runes.js';
+import { resolveSpellModifierStat, usesArmorSetBonuses, usesSpellMastery, lightSpellRadius, getAfflictionMode, getProtectionModes, getProtectionRestoreMode, protectionSplitAllowed, isProtectionMultiMode, protectionRunesFor } from '../../shared/spell-runes.js';
 import { calculateInvocationDerivedStats, getPreparedInvocationActions, INVOCATION_ABILITIES, INVOCATION_DEFAULT_STATS, invocationStatModifier, normalizeInvocationSelection, normalizeInvocationStats } from '../../shared/invocation-stats.js';
-import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneDims, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes } from './spells-calc.js';
+import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneDims, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, _afflictionStateId } from './spells-calc.js';
 import { computeSheetLines, renderSheetLines } from '../../shared/spell-sheet-lines.js';
 import { shouldTrackSpellStats } from '../../shared/spell-stats-policy.js';
 import { spellPlayChanges, spellPlayDiff, spellPlaySnapshot } from '../../shared/spell-validation.js';
@@ -143,7 +143,7 @@ function buildLineCtx(lines, s, c) {
         else if (am === 'dot') ctx.affl = { value: _calcAfflictionDot(s), source: _autoSourceAfflictionDot(s), color: '#e8894b' };
         else if (am === 'etat') {
           // Nom + effet de l'état infligé (crucial pour les joueurs qui lisent le sort).
-          const id = _spellAfflictionStateId(s);
+          const id = _afflictionStateId(s);
           const meta = id ? _spellConditionMeta(id, { label: s.afflictionEtatLabel, icon: s.afflictionEtatIcon }) : null;
           const dd = 11 + 2 * ((counts.Affliction || 1) - 1);
           ctx.affl = {
@@ -416,15 +416,6 @@ function _spellConditionMeta(id, fallback = {}) {
     icon: fallback.icon || '',
     color: fallback.color || '',
   };
-}
-
-function _spellAfflictionStateId(s = {}) {
-  return spellConditionId(s.afflictionEtatId
-    || s.afflictionStateId
-    || s.afflictionConditionId
-    || (s.afflictionMode === 'etat' ? (s.classicStateId || '') : '')
-    || (s.afflictionMode === 'faiblesse' ? 'faiblesse' : '')
-    || '');
 }
 
 function _conditionSelectSnapshot(selectId) {
@@ -1346,7 +1337,7 @@ function _spellEffectChips(s, c) {
   } else if (hasAfflictionDebuff && !activeIds.has('regeneration')) {
     if (afflictionMode === 'etat') {
       // Mode État : on affiche TOUJOURS un chip état, jamais DoT
-      const stateId = _spellAfflictionStateId(s);
+      const stateId = _afflictionStateId(s);
       const etat = _spellConditionMeta(stateId, {
         label: s.afflictionEtatLabel || s.afflictionStateLabel || s.classicStateLabel,
         icon: s.afflictionEtatIcon || s.afflictionStateIcon || s.classicStateIcon,
@@ -3186,7 +3177,7 @@ export async function openSortModal(idx, s) {
         <select class="input-field" id="s-affliction-etat">
           <option value="">— Aucun (effet libre uniquement) —</option>
         </select>
-        <input type="hidden" id="s-affliction-etat-saved" value="${s ? _spellAfflictionStateId(s) : ''}">
+        <input type="hidden" id="s-affliction-etat-saved" value="${s ? _afflictionStateId(s) : ''}">
       </div>
 
       <!-- Lacération mode : frappe l'attaque de base + réduit la CA de la cible -->

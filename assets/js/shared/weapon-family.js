@@ -7,10 +7,9 @@
 // Module pur (aucun accès Firestore) : testable sous Node.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { foldText } from './html.js';
 export function normalizeWeaponFamilyKey(value = '') {
-  return String(value || '')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase().replace(/\s+/g, ' ').trim();
+  return foldText(value || '').replace(/\s+/g, ' ').trim();
 }
 
 /** Type d'arme (entrée de la liste des formats) d'une arme, ou null. */

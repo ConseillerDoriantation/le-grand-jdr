@@ -1,4 +1,5 @@
 import { DICE_SKILLS_DEFAULT } from './dice-skills.js';
+import { foldText } from './html.js';
 
 export const DICE_SKILL_STATS = [
   { key: 'FOR', label: 'Force', color: '#ef4444' },
@@ -22,8 +23,7 @@ export const DICE_SKILL_SUGGESTIONS = {
 };
 
 export function diceSkillKey(value = '') {
-  return String(value).toLocaleLowerCase('fr').normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+  return foldText(String(value)).replace(/\s+/g, ' ').trim();
 }
 
 const DEFAULT_STATS = Object.fromEntries(DICE_SKILLS_DEFAULT.map(skill => [diceSkillKey(skill.name), skill.stat]));

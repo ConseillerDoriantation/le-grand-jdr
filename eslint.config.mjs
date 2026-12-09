@@ -40,6 +40,8 @@ export default [
       'no-unused-vars': ['warn', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true, varsIgnorePattern: '^_$' }],
       'no-useless-catch': 'warn',
       'no-var': 'warn',
+      'prefer-const': ['warn', { destructuring: 'all' }],
+      'eqeqeq': ['warn', 'smart'], // `== null` reste permis (null ou undefined)
     },
   },
   { files: ['sw.js'], languageOptions: { sourceType: 'script', globals: { ...globals.serviceworker } } },

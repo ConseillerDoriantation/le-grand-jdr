@@ -118,7 +118,7 @@ export function initMultiAutocomplete(id, options = [], { initialValues = [], on
 
   // add/remove sont référencés par le dropdown via closure — déclarés en `let`
   // pour que les callbacks puissent les invoquer une fois assignés ci-dessous.
-  let add, remove;
+  let add, remove; // eslint-disable-line prefer-const
 
   const { hide } = _attachDropdown({
     input, list,

@@ -3,7 +3,7 @@
 import { STATE } from '../../core/state.js';
 import { saveDoc } from '../../data/firestore.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, foldText } from '../../shared/html.js';
 import {
   CONDITION_DEFAULT_LIBRARY, CONDITION_BALANCE_VERSION,
   clearConditionLibraryCache,
@@ -39,7 +39,7 @@ let _state = null;
 let _destroyActive = null;
 
 const _plural = (count, singular, plural = `${singular}s`) => `${count} ${count > 1 ? plural : singular}`;
-const _fold = value => String(value || '').toLocaleLowerCase('fr').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const _fold = value => foldText(value || '');
 const _icon = name => {
   const paths = {
     close: '<path d="M18 6 6 18M6 6l12 12"/>',

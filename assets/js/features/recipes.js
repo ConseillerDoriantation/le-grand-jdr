@@ -526,7 +526,7 @@ function _rcCbOptions(kind) {
   const ingredientCombo = _rcIsIngredientCombo(kind);
   const editedIndex = _rcIngredientComboIndex(kind);
   const used = new Set(ingredientCombo ? (r.ingredients || []).map((g, index) => index === editedIndex ? '' : g.shopItemId).filter(Boolean) : []);
-  let L = STORE.shopItems.filter(s => !used.has(s.id) && (!q || _norm(`${s.nom} ${_rcShopCatLabel(s)}`).includes(q)));
+  const L = STORE.shopItems.filter(s => !used.has(s.id) && (!q || _norm(`${s.nom} ${_rcShopCatLabel(s)}`).includes(q)));
   const pri = s => { const comp = _rcIngredientish(s) ? 0 : 1; return ingredientCombo ? comp : 1 - comp; };
   L.sort((a, b) => pri(a) - pri(b) || String(a.nom || '').localeCompare(String(b.nom || ''), 'fr'));
   const opts = L.slice(0, 8).map(s => ({ id: s.id, label: s.nom, sub: `${_rcShopCatLabel(s)} · ${s.prix || 0} or` }));

@@ -36,6 +36,7 @@
   --emerald-dim: rgba(34,195,142,0.18);
   --amber:       #f4c430;
   --amber-dim:   rgba(244,196,48,0.18);
+  --amber-tx:    var(--amber);   /* ambre lisible en texte (foncé en thème jour) */
 
   /* Trame — statuts de mission (handoff STORY.md) */
   --st-cours:    #7eb0ff;  --st-cours-glow:    rgba(126,176,255,0.20);
@@ -79,6 +80,9 @@
   --green-dim: rgba(34,195,142,0.16);
   --blue:      #6aa7ff;
   --blue-dim:  rgba(106,167,255,0.16);
+  --blue-light: #9cc5ff;   /* texte bleu sur fond --blue-dim */
+  --teal:      #3ccbb6;
+  --teal-dim:  rgba(60,203,182,0.16);
   --radius:         18px;
   --radius-lg:      26px;
   --r-xs:   6px;
@@ -128,6 +132,7 @@
   --surface-1:      #0d1520;   /* carte / panneau */
   --surface-2:      #111b2a;   /* bloc surélevé DANS une carte */
   --surface-3:      #1a2535;   /* élément le plus haut (popover, actif) */
+  --surface-4:      #263349;   /* piste d'interrupteur éteint, segment actif */
   --on-surface:        var(--text);        /* texte principal sur surface */
   --on-surface-muted:  var(--text-muted);  /* texte secondaire */
 
@@ -243,6 +248,10 @@
   --green-dim: rgba(5,150,105,0.12);
   --blue:      #2563eb;
   --blue-dim:  rgba(37,99,235,0.10);
+  --blue-light: #1d4ed8;
+  --teal:      #0f766e;
+  --teal-dim:  rgba(15,118,110,0.12);
+  --amber-tx:  #a16207;
 
   /* Surfaces sémantiques — valeurs jour (mêmes tons gris bleutés que les
      overrides existants, mais centralisés ici). Espacement/typo = partagés. */
@@ -251,6 +260,7 @@
   --surface-1:      #eef1f5;
   --surface-2:      #f3f4f7;
   --surface-3:      #f5f7fa;
+  --surface-4:      #d3d9e3;
 }
 
 /* ══════════════════════════════════════════════════

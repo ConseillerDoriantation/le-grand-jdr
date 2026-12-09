@@ -160,7 +160,7 @@ function _loadSpells() {
 }
 
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
-let _combatTabCache = { styles: null, dmgTypes: null };
+const _combatTabCache = { styles: null, dmgTypes: null };
 let _combatTabUi = { charId: '', open: null };
 let _inventoryCatalogRefreshQueued = false;
 

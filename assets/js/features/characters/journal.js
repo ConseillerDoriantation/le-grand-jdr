@@ -10,7 +10,6 @@
 // par le routeur après rendu), getCurrentJournalSub, et les handlers câblés par
 // characters.js (registre data-action / data-change / data-blur).
 // ══════════════════════════════════════════════════════════════════════════════
-import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { updateInCol } from '../../data/firestore.js';
 import { _esc } from '../../shared/html.js';

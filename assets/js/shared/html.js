@@ -38,16 +38,30 @@ export function eyeIcon(off = false) {
 }
 
 /**
+ * Minuscules sans accents (« Épée » → « epee »). Ne touche ni aux espaces ni à
+ * la ponctuation : base des clés de comparaison, à compléter par l'appelant
+ * (`.trim()`, `.replace(/\s+/g, ' ')`…). null/undefined → ''.
+ */
+export function foldText(v = '') {
+  return String(v ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/**
+ * Identifiant ASCII : « Épée longue » → « epee-longue » (séparateur au choix).
+ * Peut renvoyer '' (aucun caractère utilisable) : l'appelant fournit le repli.
+ */
+export function slugify(v = '', sep = '-') {
+  let out = foldText(v).replace(/[^a-z0-9]+/g, sep);
+  if (out.startsWith(sep)) out = out.slice(sep.length);
+  if (out.endsWith(sep)) out = out.slice(0, -sep.length);
+  return out;
+}
+
+/**
  * Normalise une chaîne pour la recherche : minuscules, sans accents.
  */
 export function _norm(v = '') {
-  return String(v || '')
-    .trim()
-    .toLowerCase()
-    .replace(/œ/g, 'oe')
-    .replace(/æ/g, 'ae')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
+  return foldText(String(v || '').trim().toLowerCase().replace(/œ/g, 'oe').replace(/æ/g, 'ae'));
 }
 
 function _normLoose(v = '') {
