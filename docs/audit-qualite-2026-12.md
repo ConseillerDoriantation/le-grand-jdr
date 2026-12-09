@@ -136,6 +136,19 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 - Exclus : `character-print-sheet.css`, chargé seul dans la fenêtre d'impression (sans `tokens.css`, un `var()` y serait invalide).
 - **Garde-fou** : `css-tokens --strict` dans le hook et la CI refuse une nouvelle valeur en dur identique à un token (`--fix` la corrige).
 
+### ✅ Lot 2 — couleurs du thème jour, mesurées au contraste réel
+- Outil : `tools/contrast-scan.js` (snippet de console) liste les textes sous 4.5:1 dans les deux thèmes.
+- `--gold-2` n'avait pas de valeur jour (#7eb0ff : 1.7:1 sur le fond jour, 352 usages dont 279 en texte) → `#1d4ed8` (5.2 à 6.7:1). Mesuré sur 6 pages : 13 sortes de textes illisibles corrigées, 0 nouvelle. Deux survols de la boutique qui forçaient un texte foncé passent en blanc le jour.
+- Toast « Nouvelle version disponible » : fond de nuit en `rgba()` → variante jour.
+- `--text-dim` jour `#5b6b7f` → `#536276` (4.24 → 4.84:1 sur le fond de page).
+- **Texte / remplissage** : `--amber` et `--emerald` n'ont pas de valeur jour et servent aussi de fonds vifs. Règle : `color:` lit `--amber-tx` / `--emerald-tx` (identiques la nuit, `#8a5a00` / `#036b4f` le jour, ≥ 4.6:1), les fonds gardent `--amber` / `--emerald`. 244 déclarations converties (simulées puis mesurées sur 13 pages : 0 régression). **`vtt.css` exclu** (68 déclarations) : textes en partie sur des voiles sombres au-dessus de la carte, à mesurer dans le VTT avant de convertir.
+- **Page Joueurs** : `--bg` n'existe nulle part, le repli `#080d15` restait le fond même le jour sous un texte qui suit le thème (1.25:1). Palette locale passée en variables (`--pp-bg`, `--pp-avatar`, `#7eb0ff` → `--gold-2`, nuit identique) + variante jour. Galerie : 7 → 2 sortes de textes sous le seuil.
+- **Statistiques** : palette `--s2-*` de nuit sous des panneaux qui suivent le thème (titres à 1.04:1) → variante jour.
+- **Contenu riche affiché** (bios, trame, fiches) : lisait les variables de l'éditeur (`--rtq-*`), définies seulement dans l'éditeur → replis de nuit ; variante jour hors éditeur.
+- **Hauts-faits** : filtres joueurs/mission et boutons actifs (bleus pâles ≈ 1.1:1) → variante jour.
+- Mesure finale (sortes de textes sous le seuil, jour) : fiche perso 13 → 7, Hauts-faits 9 → 3, Joueurs 9 → 2 ; nuit inchangée partout.
+- **Reste** : couleurs venues des données (couleur de joueur, KPI des stats écrits en `style=""` par le JS : à adapter côté JS), couleurs saisies par les auteurs dans le contenu riche, couleurs de rareté et de forme d'arme en dur (fiche, boutique), libellé de menu actif à 4.05:1, `vtt.css`. Collection et éditeur Quill = îlots sombres voulus (décision de design). Nuit : `--pp-dim` à 3.28:1 (Joueurs), bouton primaire blanc sur `#4f8cff` à 3.22:1.
+
 ### Reste à faire, dans l'ordre
 1. **Couleurs qui ne suivent pas le thème jour** (583 hex identiques à `--text`, `--gold`, `--crimson`…). Le compte de hex n'est qu'un indice : des fonds de nuit sont aussi écrits en `rgba()` (ex. le toast « Nouvelle version disponible », illisible en thème jour). La mesure fiable est le **contraste réel** de chaque texte sur son fond, page par page, dans les deux thèmes (couper les transitions avant de mesurer : dans un onglet en arrière-plan elles restent figées sur leur valeur de départ). Le remplacement change le thème jour, donc **pas d'automatisation** : composant par composant, en vérifiant les deux thèmes (un texte clair sur une image sombre doit rester clair).
 2. **Typographie** : l'échelle `--fs-*` (12/14/16/20/26/34) ne colle pas à l'usage réel, dense (11 px ×704, 11,5 ×560, 12,5 ×439, 10,5 ×445). Choisir 8 tailles réelles, puis arrondir feuille par feuille avec vérification visuelle.

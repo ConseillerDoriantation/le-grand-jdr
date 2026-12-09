@@ -72,7 +72,7 @@
 .vtt-loot-shop-add--ok {
   background: oklch(70% 0.16 145 / 0.25) !important;
   border-color: oklch(70% 0.16 145 / 0.5) !important;
-  color: var(--emerald) !important;
+  color: var(--emerald-tx) !important;
   transform: scale(1.1);
 }
 .vtt-loot-empty-list {

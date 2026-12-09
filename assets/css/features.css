@@ -883,7 +883,7 @@ body .modal:has(.rka) > #modal-body { height:auto !important; min-height:0 !impo
 .rka-row:hover .rka-actions button,.rka-row:focus-within .rka-actions button,.rka-row.on .rka-actions button { opacity:1; }
 .rka-add { display:flex; align-items:center; justify-content:center; width:100%; height:37px; margin-top:-2px; border:1px dashed var(--border-md) !important; border-radius:11px; color:var(--text-muted); background:transparent; font-size:11.5px !important; font-weight:650 !important; }
 .rka-add:hover { color:var(--text); border-color:var(--border-strong) !important; background:var(--surface-2); }
-.rka-warning { color:var(--amber); font-size:10.5px; line-height:1.4; }
+.rka-warning { color:var(--amber-tx); font-size:10.5px; line-height:1.4; }
 .rka-sortable-ghost { opacity:.35; }
 .rka-sortable-chosen { background:var(--surface-3); }
 .rka-sortable-drag { box-shadow:0 12px 30px rgba(0,0,0,.45); }
@@ -1693,6 +1693,16 @@ body .modal:has(.sh-admin-modal.is-ach-categories) {
   border-color:rgba(126,176,255,.45);
   color:#bcd4ff;
 }
+/* Thème jour : bleus et verts pâles écrits pour un fond de nuit (≈ 1.1:1 sur fond clair). */
+[data-theme="light"] .ach-player-picker-all,
+[data-theme="light"] .ach-player-option-all { border-color:var(--border-accent); background:var(--gold-glow); color:var(--gold-2); }
+[data-theme="light"] .ach-player-clear.active,
+[data-theme="light"] .ach-player-mine.active,
+[data-theme="light"] .ach-player-mode button.active,
+[data-theme="light"] .ach-option-group button.active,
+[data-theme="light"] .ach-order-btn.active { border-color:var(--border-bright); background:var(--gold-glow); color:var(--gold-2); }
+[data-theme="light"] .ach-mission-option.active .ach-mission-option-count { color:var(--emerald-tx); }
+[data-theme="light"] .ach-mission-act { background:var(--bg-elevated); }
 .ach-player-mine span {
   display:inline-flex;
   align-items:center;
@@ -3359,7 +3369,7 @@ body.ach-dragging * { cursor:grabbing !important; }
   font-size: var(--fs-xs);
   white-space: nowrap;
 }
-.world-editor-status.is-dirty { color: var(--amber); }
+.world-editor-status.is-dirty { color: var(--amber-tx); }
 .world-section-actions .pill.primary.is-dirty {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 35%, transparent);
 }

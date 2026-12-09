@@ -61,7 +61,7 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-for { display: flex; align-items: center; gap: 6px; margin-left: auto; font-size: .68rem; color: var(--text-muted); }
 .rc-for select { background: var(--surface-2); border: 1px solid var(--border-md); border-radius: var(--r-sm); color: var(--text); font: 500 .74rem var(--font-body); padding: 4px 6px; outline: none; max-width: 150px; }
 .rc-tog { margin-left: auto; border: 1px solid var(--border-md); background: var(--surface-2); color: var(--text-muted); font: 600 .7rem var(--font-body); padding: 5px 12px; border-radius: var(--r-full); cursor: pointer; }
-.rc-tog.on { color: var(--emerald); border-color: rgba(34, 195, 142, .45); background: rgba(34, 195, 142, .08); }
+.rc-tog.on { color: var(--emerald-tx); border-color: rgba(34, 195, 142, .45); background: rgba(34, 195, 142, .08); }
 .rc-forhint { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; padding: 7px 10px; border-radius: var(--r-sm); background: var(--gold-glow, rgba(79,140,255,.14)); font-size: .74rem; color: var(--text-soft); }
 .rc-rows { flex: 1; overflow: auto; padding: 0 6px 10px; }
 .rc-row { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: var(--r-sm); cursor: pointer; outline: none; }
@@ -73,7 +73,7 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-rn b { font-size: .84rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-rn small { font-size: .72rem; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rc-dimtxt { color: var(--text-dim); font-style: italic; font-weight: 500; }
-.rc-warn { color: var(--amber, #f4c430); }
+.rc-warn { color: var(--amber-tx); }
 .rc-avs { display: flex; align-items: center; flex: none; }
 .rc-avs .rc-av + .rc-av { margin-left: -6px; }
 .rc-avs em { font-style: normal; font-size: .64rem; color: var(--text-muted); margin-left: 4px; }
@@ -81,7 +81,7 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .rc-av.sm { width: 20px; height: 20px; font-size: .58rem; }
 .rc-nobody { font-size: .68rem; color: var(--text-dim); flex: none; }
-.rc-ready { flex: none; font-size: .66rem; font-weight: 600; color: var(--emerald); }
+.rc-ready { flex: none; font-size: .66rem; font-weight: 600; color: var(--emerald-tx); }
 .rc-miss { flex: none; font-size: .66rem; color: var(--text-muted); }
 .rc-grant { flex: none; width: 24px; height: 24px; border-radius: 7px; border: 1.5px solid var(--border-strong); background: none; color: #fff; font-weight: 700; font-size: .78rem; cursor: pointer; display: grid; place-items: center; }
 .rc-grant:hover { border-color: var(--gold-2); }
@@ -111,7 +111,7 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-name:disabled { opacity: 1; border-color: transparent; }
 .rc-name::placeholder { color: var(--text-dim); }
 .rc-dh-r { display: flex; align-items: center; gap: 2px; flex: none; }
-.rc-saved { font-size: .7rem; color: var(--emerald); margin-right: 6px; white-space: nowrap; }
+.rc-saved { font-size: .7rem; color: var(--emerald-tx); margin-right: 6px; white-space: nowrap; }
 .rc-saved.busy { color: var(--text-dim); }
 .rc-saved.err { color: var(--crimson-light); }
 .rc-shopnote { font-size: .76rem; color: var(--text-muted); padding: 8px 11px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--border); margin-top: -6px; }
@@ -153,7 +153,7 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-opt b { font-size: .8rem; font-weight: 600; }
 .rc-opt small { font-size: .68rem; color: var(--text-muted); }
 .rc-opt.act, .rc-opt:hover { background: var(--gold-glow, rgba(79, 140, 255, .16)); }
-.rc-opt.free b { color: var(--amber, #f4c430); }
+.rc-opt.free b { color: var(--amber-tx); }
 .rc-opt.none { cursor: default; color: var(--text-dim); font-size: .76rem; background: none; }
 .rc-seg { display: flex; padding: 3px; border-radius: var(--r-sm); background: var(--surface-sunken); border: 1px solid var(--border); }
 .rc-seg button { flex: 1; border: 0; background: none; color: var(--text-muted); font: 600 .74rem var(--font-body); padding: 6px 8px; border-radius: 7px; cursor: pointer; }
@@ -184,12 +184,12 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-desc { display: flex; flex-direction: column; }
 
 .rc-status { padding: 10px 14px; border-radius: var(--r-sm); font-size: .82rem; margin-top: -6px; }
-.rc-status.ok { background: rgba(34, 195, 142, .1); color: var(--emerald); }
+.rc-status.ok { background: rgba(34, 195, 142, .1); color: var(--emerald-tx); }
 .rc-status.ko { background: var(--surface-2); color: var(--text-soft); }
 .rc-ing.ro { padding: 7px 10px; }
 .rc-have { flex: none; min-width: 44px; font-size: .92rem; font-variant-numeric: tabular-nums; }
 .rc-have i { font-style: normal; font-size: .74rem; color: var(--text-dim); }
-.rc-have.ok { color: var(--emerald); } .rc-have.ko { color: var(--crimson-light); }
+.rc-have.ok { color: var(--emerald-tx); } .rc-have.ko { color: var(--crimson-light); }
 .rc-eff { margin: 0; font-size: .86rem; line-height: 1.55; color: var(--text-soft); text-wrap: pretty; }
 .rc-lore { margin: 0; font: italic .98rem/1.5 var(--font-edito, var(--font-display)); color: var(--text-soft); max-width: 64ch; }
 .rc-pfoot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 14px; border-top: 1px solid var(--border-md); }
@@ -197,7 +197,7 @@ body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !
 .rc-also .rc-av { box-shadow: 0 0 0 2px var(--surface-1); }
 .rc-send { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border-bright); }
 .rc-send > b { font-size: .84rem; }
-.rc-warnbox { margin: 0; font-size: .76rem; color: var(--amber, #f4c430); }
+.rc-warnbox { margin: 0; font-size: .76rem; color: var(--amber-tx); }
 .rc-sendacts { display: flex; justify-content: flex-end; gap: 6px; }
 
 @container (max-width: 720px) { #rcDetail .rc-eq { grid-template-columns: minmax(0, 1fr); } #rcDetail .rc-arrow { transform: rotate(90deg); height: 14px; line-height: 14px; } }
