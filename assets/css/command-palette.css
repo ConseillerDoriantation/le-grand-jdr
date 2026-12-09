@@ -34,7 +34,7 @@
   flex-direction: column;
   background: var(--bg-card);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 12px);
+  border-radius: var(--radius-lg);
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255,255,255,0.02);
   overflow: hidden;
   animation: cmd-slide-in .16s cubic-bezier(0.22, 0.61, 0.36, 1);
@@ -52,7 +52,7 @@
   gap: .6rem;
   padding: .85rem 1rem;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-elevated, var(--bg-card));
+  background: var(--bg-elevated);
 }
 
 .cmd-palette-icon {
@@ -141,7 +141,7 @@
 
 .cmd-palette-row.is-active {
   background: rgba(232, 184, 75, 0.10); /* doré subtil */
-  border-left-color: var(--gold, #e8b84b);
+  border-left-color: var(--gold);
 }
 
 .cmd-palette-row-icon {
@@ -215,7 +215,7 @@
   gap: 1.1rem;
   padding: .55rem 1rem;
   border-top: 1px solid var(--border);
-  background: var(--bg-elevated, var(--bg-card));
+  background: var(--bg-elevated);
   font-size: .72rem;
   color: var(--text-dim);
   flex-wrap: wrap;

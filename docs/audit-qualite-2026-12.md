@@ -13,13 +13,16 @@ Dernière mise à jour : 9 décembre 2026.
 | Domaine | État | Priorité |
 |---|---|---|
 | Lint JS (ESLint) | ✅ 0 erreur, 0 avertissement, règles `prefer-const` + `eqeqeq` ajoutées | — |
-| Tests | ✅ 1 353, tous verts | — |
+| Tests | ✅ 1 388, tous verts (+ `markup-hygiene.test.js` : boutons typés, aucun handler inline) | — |
 | Duplication JS : copies exactes | ✅ 6 supprimées (dispatchers d'actions, 4 helpers) | — |
 | Handlers inline bloqués par la CSP | ✅ 2 retirés ⚠️ | — |
 | Variables CSS jamais définies | ✅ 23 → 0 (tokens ajoutés, 28 règles mortes retirées) ⚠️ | — |
 | Duplication JS : mêmes helpers réécrits | ✅ accents/slugs ×37, clones ×18, or/heure/jour ×18 unifiés ; toasts gardés (justifié) | — |
 | Erreurs avalées (`catch {}` vides) | ✅ 147 → 0 ; règle `no-empty` active | — |
-| Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 lot 1 fait : 1 615 valeurs passées en token, contrôle CI ; restent 170 tailles, 583 hex de thème, 1 309 `!important` | 4 |
+| `<button>` sans `type` (valent `submit` dans un `<form>`) | ✅ 1 023 → 0, test de non-régression | — |
+| Replis `var(--token, #hex)` inutiles (valeurs de nuit figées) | ✅ 1 281 → 0, contrôlé par le hook et la CI | — |
+| Copies de helpers (lot 3) | ✅ clone JSON ×42, `plural` ×4, `pad2` ×5, taille UTF-8 ×3, ajustement des pages libres ×2 | — |
+| Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 lots 1-2 faits : 1 615 valeurs passées en token, contrôle CI ; restent 170 tailles, 439 hex de thème, 1 310 `!important` | 4 |
 | Accessibilité des templates | ✅ 29 pseudo-boutons accessibles au clavier, 60 boutons nommés, `prompt()` remplacé | — |
 | Fichiers géants | 🛠 `vtt.js` 18 900 lignes, `characters.css` 13 300, `vtt.css` 14 900 | au fil de l'eau |
 
@@ -53,6 +56,49 @@ La CSP (`script-src` sans `'unsafe-inline'`) **refuse** tout attribut `onclick=`
 
 ### Nouvel outil : `node tools/css-vars.mjs`
 Liste les variables CSS lues sans repli et définies nulle part (CSS, HTML, `style="--x:…"` des templates, `setProperty`). Voir section 2.
+
+---
+
+## 1 bis. ✅ Lot 3 — audit général (suite)
+
+Nouvelle passe complète : lint (0), tests (verts), CSS mort, variables, tokens, puis détection des fonctions recopiées (corps normalisés identiques + helpers homonymes définis dans 3 fichiers ou plus). Les grosses copies avaient déjà été traitées ; ce lot vise ce qui restait de **mécanique et sûr**, et pose des **garde-fous** pour que ça ne revienne pas.
+
+### ⚠️ Bugs corrigés
+| Bug | Cause | Correctif |
+|---|---|---|
+| Hauts-faits : les dates de début/fin d'un chapitre (en-tête « 3 mars — 9 avril ») affichaient **la veille** | `new Date(minuit local).toISOString()` = 23 h UTC la veille, en France | `localDayKey()` de `shared/format.js` |
+| 404, mentions légales, CGU, page d'action d'auth : `tokens.css`, `base.css`, `legal.css`, `auth.css` chargés en `?v=20260919` depuis trois mois | `tools/bump-assets.mjs` ne mettait à jour qu'`index.html` (et le service worker purge les autres versions d'un même fichier à chaque visite) | L'outil met à jour les 5 pages HTML |
+
+### `<button>` sans `type` : 1 023 → 0
+Sans `type`, un bouton vaut `submit` : posé dans un `<form>`, un clic (ouvrir un menu, retirer une ligne) soumettrait le formulaire. Ajout de `type="button"` par un script qui analyse chaque balise en sautant les `${…}` (1 017 balises, multi-lignes comprises), plus 5 à la main ; les 8 balises dont des attributs viennent d'une variable (`${base}`, `${attrs}`…) ont été vérifiées à la main. Le seul bouton qui soumettait **volontairement** un formulaire sans le dire (réponse rapide de la messagerie) porte maintenant `type="submit"`. Aucun sélecteur CSS ni JS ne dépendait de l'absence de `type`.
+**Garde-fou** : `tests/markup-hygiene.test.js` échoue sur tout nouveau `<button>` sans type, et sur tout handler inline (`onclick=`…, refusé par la CSP).
+
+### Replis `var()` inutiles : 1 281 → 0
+`var(--text, #e8edf4)` alors que `tokens.css` définit `--text` sur `:root` : le repli ne sert **jamais**, et il ment (valeur de nuit recopiée, qui ne suit ni le thème jour ni les retouches du token : `--gold-2` avait 90 replis à l'ancienne valeur). `node tools/css-vars.mjs --fix-fallbacks` les retire (22 feuilles, `vtt.css` 573) ; `character-print-sheet.css` est exclue (chargée seule dans la fenêtre d'impression). Vérifié dans le navigateur : les 162 tokens de `:root` se résolvent dans les deux thèmes, rendu identique par construction. Effet de bord utile : le compteur « hex de thème » de `css-tokens` passe de 705 à 439, ces replis y étaient comptés.
+**Garde-fou** : `css-vars --strict --fallbacks` dans le hook et la CI.
+
+### Copies supprimées (comportement inchangé)
+| Copie | Avant | Après |
+|---|---|---|
+| `JSON.parse(JSON.stringify(x))` | 42 appels inline dans 16 fichiers | `jsonClone` de `shared/clone.js` (même sémantique ; `undefined` ne lève plus d'exception) |
+| Ajustement d'une page libre sous 1 Mo (mesure + recompression par paliers) | `diapo.js#_fitDiapo` ≡ `world.js#_fitWorldPage` | `fitFreePageToDoc(page, safeBytes)` dans `shared/free-page.js` |
+| « 3 sorts » / « 1 sort » | 4 `_plural` identiques (conditions VTT, émotes, système de sorts, Histoire) | `plural(n, singulier, pluriel?)` de `shared/html.js`, testé |
+| Taille UTF-8 | 3 (`diapo`, `world`, `free-page`) | `utf8Length` de `shared/html.js`, testé |
+| Deux chiffres (`07`) | 5 (`_pad2`, `two`, `pad`) | `pad2` de `shared/format.js`, testé |
+| Jour local du Compte (`todayIso`) | réécrit à la main | `localDayKey` |
+| Écart en jours calendaires de la messagerie | 2 (`chat.js`, `chat-format.js`) | `calendarDaysAgo` de `chat-format.js`, testé |
+
+### CSS mort
+39 règles du Bestiaire (`bst-def-*` d'une ancienne grille de défenses, `bst-ca6`, `bst-mini2`…) et `pp-bio-legacy` (Joueurs, Personnages) : ≈ 5 Ko retirés par `css-unused --write --all`.
+
+### Restent (repérés par cette passe)
+| Constat | Mesure | Piste |
+|---|---|---|
+| Pluriels écrits en ligne `${n > 1 ? 's' : ''}` | ≈ 470 | `plural()` dans le nouveau code et au fil des retouches ; pas de remplacement de masse (souvent au milieu d'une phrase accordée) |
+| Signe d'un nombre (`+3`) | 6 helpers (`_signed`, `signed`, `_fmtSigned`) + `modStr` | Sémantiques différentes (`+0` ou `0`, `−` typographique ou `-`) : unifier seulement les identiques |
+| Identifiant aléatoire | 5 (`uid`, `_uid`) | `crypto.randomUUID()` + repli dans un helper, préfixes conservés |
+| `_isPlain` | 2 identiques (`stats-journal`, `stats-pending`) | Une ligne, gain faible |
+| Repli `var(--x, …)` dans les templates JS | 16 | Même règle que le CSS, à la main |
 
 ---
 
@@ -90,9 +136,9 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | Toast « … · Annuler » | 4 : `agenda.js`, `collection/runtime.js`, `histoire.js`, `vtt-conditions-config.js` | **Gardés, volontairement** | Ce n'est pas le même besoin que `showNotif` : toasts dans le pied d'une modale d'admin (Histoire, conditions VTT), ou propres à une sous-app au style dédié (Agenda, Collection, qui empile 3 toasts). `showNotif` les déplacerait en haut d'écran et remplirait l'historique des notifications |
 | ✅ Formatage or / heure / jour | Or : `_fmtOr`, `_fmtPo`, `formatGold` et 3 `${…} or` ; heure `HH:MM` ×4 ; clé de jour locale `AAAA-MM-JJ` ×9 ; « … PO » de l'artisan ×2 | **Fait** : `shared/format.js` (`formatGold`, `goldLabel`, `formatClock`, `localDayKey`), testé (`tests/format.test.js`) ; `formatPo` exporté par `artisan-sim.js`. ⚠️ Bug corrigé : l'Artisan, le démontage (mini-fiche VTT) et la Collection dataient avec `toISOString()` (jour UTC) → la veille entre 0 h et 2 h | L'or s'affiche partout avec au plus 2 décimales (avant : 3 dans la boutique et le butin). Laissés : les ≈ 40 `toLocaleString('fr-FR')` et appels de date natifs (options propres à chaque écran, pas de logique copiée) ; les convertisseurs de timestamp (`toMillis`, `vttLogTimeMs`, `_ms`…) dont les cas limites diffèrent (0, `NaN`, `null`, sentinelles) ; les `toISOString().slice(0, 10)` des noms de fichiers d'export et de la chronique (UTC voulu) |
 | « il y a X » | 1 restante : `aventures.js#_relativeDay` (jours calendaires, à garder) | `shared/relative-time.js` | — |
-| `String(n).padStart(2,'0')` | 6 (`pad`) | `format.js#pad2` | — |
-| Taille UTF-8 d'une chaîne | 3 (`_utf8Len` : profil, diapo, world) | `html.js#utf8Length` | — |
-| Pluriel « 3 objets » | 3 (`_plural`) | `html.js#plural` | `spell-system` a une signature différente |
+| ✅ `String(n).padStart(2,'0')` | 5 | **Fait** : `format.js#pad2` | Restent des `padStart` en ligne dans des templates (lisibles tels quels) |
+| ✅ Taille UTF-8 d'une chaîne | 3 | **Fait** : `html.js#utf8Length` | `collection/data.js` et `collection-index-model.js` gardent leur repli sans `TextEncoder` (exécutés aussi hors navigateur) |
+| ✅ Pluriel « 3 objets » | 4 helpers | **Fait** : `html.js#plural` | La Chronologie (`n === 1`, donc « 0 jours ») et `story-mission-sheet` (mot seul) gardent le leur |
 | Identifiant aléatoire | 5 (`uid`, `_uid`) | `crypto.randomUUID()` + repli, dans un helper | Préfixes (`fp-`, `em_`) à conserver |
 | `clamp` | 6 | — | Sémantiques différentes (coercition `Number()||0` ou non) : unifier seulement les identiques |
 | Store « pages live » (cache + prêt + écouteurs) | `character-pages.js` ≡ `world-pages.js` | `createLivePageStore(col)` | Faible gain, à faire si un 3ᵉ apparaît |
@@ -109,8 +155,8 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 |---|---|---|
 | ✅ `catch {}` vides | 147 → **0** | **Fait** : 103 silences voulus portent un commentaire (stockage indisponible, déjà désabonné, input sans sélection…) ; 44 erreurs cachées (rendu, calcul, chargement, écriture Firestore) sont journalisées : `console.warn` (36), `console.debug` dans les calculs par objet (8). Règle ESLint `no-empty` active : un nouveau `catch {}` muet fait échouer le lint |
 | ✅ Accès Firestore hors de `data/firestore.js` | `shared/stats.js` | **Examiné : exception assumée, documentée dans CLAUDE.md.** Il écrit des `increment()` dans un document capturé au début du tampon (90 s) ou relu d'un journal local après plantage, parfois d'une autre aventure ; `saveDoc`/`updateInCol` visent l'aventure courante et recopient le patch (avec ses `increment()`) dans le cache mémoire. Ses écritures de résumé (`statsRollups`) passent déjà par la couche. `error-sensor.js`, `account.js` (`auth`) et `shop.js` (`deleteField`) restent acceptables |
-| `<button>` sans `type` | 976 / 2 419 | Toujours `type="button"` : dans un `<form>`, le défaut est `submit` |
-| `style="…"` dans les templates JS | ≈ 1 300 | Classe CSS, ou variable CSS seule (`style="--c:${x}"`) pour une valeur dynamique |
+| ✅ `<button>` sans `type` | 1 023 → 0 | **Fait** (lot 3), test de non-régression |
+| `style="…"` dans les templates JS | ≈ 1 295 | Classe CSS, ou variable CSS seule (`style="--c:${x}"`) pour une valeur dynamique |
 | `prompt()` natif | `rich-text-quill.js` (texte alternatif d'image) | `promptModal` de `shared/modal.js` |
 | `innerHTML` | 527 affectations | OK si la valeur passe par `_esc` ; la CSP bloque les scripts injectés. Pas d'action globale |
 | 4 systèmes de câblage d'UI | `data-action`, `data-xx-action`, `data-vtt-fn`, écouteurs directs | Pas de migration de masse ; le nouveau code utilise `registerActions` / `bindScopedActions` |
@@ -127,7 +173,7 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | Tailles de police `--fs-*` | 0 utilisation | **661** | 4 879 (170 valeurs distinctes, px et rem mêlés) |
 | Durées `--dur-*` | 0 utilisation | **942** (+ `--dur-quick` 0.12s, la plus employée avec 0.15s) | 625 (.1s, .14s, .16s, .18s, .2s…) |
 | Couches `z-index` `--z-*` | 30 | **42** | 47 valeurs ≥ 500 sans token (830 à 100 020) |
-| Hex identiques à un token qui change en thème jour | 583 | 583 | à traiter au cas par cas (voir plus bas) |
+| Hex identiques à un token qui change en thème jour | 583 | 439 (après retrait des replis `var()` inutiles, lot 3) | à traiter au cas par cas (voir plus bas) |
 | Points de rupture | — | — | 69 largeurs `@media` distinctes |
 
 ### ✅ Lot 1 — valeurs identiques à un token (aucun changement de rendu)
@@ -181,13 +227,14 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 | Tests | `node --test` |
 | CSS mort | `node tools/css-unused.mjs` |
 | CSS en double / écrasé | `node tools/css-dupes.mjs` (`--overridden`) |
-| **Variables CSS non définies** | `node tools/css-vars.mjs` (nouveau) |
+| **Variables CSS non définies** | `node tools/css-vars.mjs` |
+| **Replis `var()` inutiles** | `node tools/css-vars.mjs --fallbacks` (`--fix-fallbacks` les retire) |
+| **Boutons sans type, handlers inline** | `node --test tests/markup-hygiene.test.js` |
 | **Adoption des tokens** | `node tools/css-tokens.mjs` (`--fix`, `--strict`) |
-| Handlers inline (refusés par la CSP) | `grep -rnoE '\son[a-z]+="' assets/js index.html` → doit rester vide |
 
-✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict`**, **`css-tokens.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
+✅ **Hook `.githooks/pre-commit`** : syntaxe, espaces, **ESLint sur les .js stagés** (`--max-warnings 0`), **`css-vars.mjs --strict --fallbacks`**, **`css-tokens.mjs --strict`**, puis tests. Pour l'activer sur une copie du repo : `git config core.hooksPath .githooks`.
 
-✅ **CI GitHub Actions** (`.github/workflows/quality.yml`) : `npm ci`, lint (`--max-warnings 0`), `css-vars --strict`, `css-tokens --strict` et `node --test` sur chaque PR et chaque push sur `main`, fuseau `Europe/Paris`. Contrairement au hook, elle couvre tout le dépôt et ne se contourne pas. Pour la rendre bloquante : règle de protection de `main` (Settings → Branches) exigeant le check « Qualité / check ».
+✅ **CI GitHub Actions** (`.github/workflows/quality.yml`) : `npm ci`, lint (`--max-warnings 0`), `css-vars --strict --fallbacks`, `css-tokens --strict` et `node --test` sur chaque PR et chaque push sur `main`, fuseau `Europe/Paris`. Contrairement au hook, elle couvre tout le dépôt et ne se contourne pas. Pour la rendre bloquante : règle de protection de `main` (Settings → Branches) exigeant le check « Qualité / check ».
 
 ## 8. Méthode
 - Duplication : extraction des fonctions de tous les modules, comparaison des corps normalisés (copies exactes) puis des noms et des motifs (mêmes intentions). Seules les copies **strictement équivalentes** ont été fusionnées ici ; les variantes sont listées avec leur piège.
