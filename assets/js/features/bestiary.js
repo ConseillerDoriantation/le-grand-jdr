@@ -26,7 +26,7 @@ import { makeSortable } from '../shared/sortable-helper.js';
 import { spellActionCardHtml } from '../shared/spell-action-card.js';
 import { DAMAGE_RELATIONS } from '../shared/damage-profile.js';
 import { FORMS, HIT_REL, DMG_REL, ETAT_REL, PROFILS, ON, HIT_FX, USAGE, RIDER_TPL, CR_STATS, statAbbr, hitFx, odds, fmtP, parseDice, testAttack, makeCreatureText,
-  WHEN, fxAllowed, traitTag, pvThreshold, TRAIT_TPL, whenDef, tfxDef, beastAttackRiderWarnings } from '../shared/creature-rules.js';
+  WHEN, fxAllowed, traitTag, pvThreshold, TRAIT_TPL, whenDef, tfxDef, beastAttackRiderWarnings, ARMES_TPL } from '../shared/creature-rules.js';
 import { loadConditionLibrary } from '../shared/conditions.js';
 import { calcCriticalEffectTotal } from '../shared/character-rules.js';
 import { lsJson } from '../shared/local-storage.js';
@@ -86,13 +86,15 @@ function _bstSyncRoute({ replace = false } = {}) {
 
 // ── Refonte fiche MJ (v2) — état local des sections éditables ─────────────────
 let _bstDmgEdit  = false;         // Défenses : mode édition (segments) vs lecture
-let _bstDmgTab   = 'types';       // Défenses, onglet actif en édition : types | formes | etats
 const _bstArmeOpen = new Set();   // ids d'armes dépliées (tiroir « régler le détail »)
 let _bstRiderMenuAid = null;      // arme dont le menu « + effet à l'impact » est ouvert
 const _bstTest = {};              // dernier jet d'essai ⚄ par arme (id → résultat testAttack)
 let _bstDrawResult = null;        // dernier tirage d'essai du butin { id, txt }
 let _bstTraitEd = null;           // éditeur ouvert d'un trait : { cid, ti, k:'when'|'fx', fi }
 let _bstTraitMenuCid = null;      // créature dont le menu « + Ajouter » un trait est ouvert
+// Tiroir d'édition (v6) : clic sur une ligne d'arme/capacité → éditeur plein panneau.
+// { cid, kind:'arme', id } ou { cid, kind:'trait', ti }. null = vue fiche (4 sections).
+let _bstDrawer = null;
 
 // Re-render du panneau actif en préservant le scroll du corps (clics structurels :
 // segments, profils, ajout/suppression d'arme, pastille de chance, tirage…).
@@ -432,6 +434,25 @@ function _bstArmeLine(c, a) {
     ${a.info ? `<span class="bst-arme-inf">▸ ${_esc(a.info)}</span>` : ''}`;
 }
 
+// Ligne compacte (v6) : nom + ligne résolue + résumé des effets → ouvre le tiroir.
+function _bstArmeLineRow(c, a) {
+  const T = _bstTxtOf();
+  const fx = (a.effets || []).map(x => `<span class="bst-eln-fx">↳ ${_esc(T.riderWhen(x))} : ${_esc(T.riderWhat(x))}${x.js?.stat && hitFx(x.k).save ? ` · ${_esc(T.jsTxt(x.js))}` : ''}</span>`).join('');
+  return `<button type="button" class="bst-eln" data-bst-action="openArme" data-id="${c.id}" data-aid="${a.id}">
+    <span class="bst-eln-t"><b>${_esc(a.nom || 'Sans nom')}</b> <span class="bst-eln-line">${_bstArmeLine(c, a)}</span></span>${fx}
+    <i class="bst-eln-chev">›</i></button>`;
+}
+// Ligne compacte d'une capacité/trait → ouvre le tiroir.
+function _bstTraitLineRow(c, t, ti) {
+  const T = _bstTxtOf(), tag = traitTag(t), fx = t.fx || [];
+  const body = fx.length
+    ? _esc(`${T.whenTxt(t.quand || { k: 'toujours' })} → ${fx.map(f => T.tfxTxt(f)).join(' · ')}`)
+    : `<i>${_esc(_bstTraitDesc(t) || 'texte seul')}</i>`;
+  return `<button type="button" class="bst-eln" data-bst-action="openTrait" data-id="${c.id}" data-ti="${ti}">
+    <span class="bst-eln-t"><b>${_esc(t.nom || 'Sans nom')}</b> ${body}${t.usages ? ` · ${t.usages}×/combat` : ''} <span class="bst-ttag ${tag}">${_BST_TRAIT_TAG[tag][0]}</span></span>
+    <i class="bst-eln-chev">›</i></button>`;
+}
+
 // ── Attaques v3 : cible type + effets à l'impact (probabilités via creature-rules) ──
 // Cible type (CA / bonus JS) : référence des % et des jets d'essai, persistée.
 const _bstTgt = () => { const t = lsJson.get('bst_tgt', {}) || {}; return { ca: Number.isFinite(+t.ca) ? +t.ca : 13, js: Number.isFinite(+t.js) ? +t.js : 0 }; };
@@ -582,6 +603,22 @@ function _bstAddArme(cid) {
   const a = { id: _bstUuid(), nom: '', degats: '1d6', degatsStat: 'force', degatsFlat: 0, toucherStat: 'force', toucherFlat: 0, toucherAuto: false,
     portee: last?.portee || 'contact', format: last?.format || 'physique', damageTypeId: last?.damageTypeId || 'physique', info: '' };
   armes.push(a); c.armesNaturelles = armes; _bstArmeOpen.add(a.id);
+  _bstDrawer = { cid, kind: 'arme', id: a.id };
+  _bstQueueSave(cid, { armesNaturelles: armes });
+  _bstResyncPanel();
+}
+// Crée une arme naturelle depuis un gabarit (ARMES_TPL) : jouable en un clic.
+function _bstAddArmeFromTpl(cid, i) {
+  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const tpl = ARMES_TPL[i]; if (!tpl) return;
+  const armes = Array.isArray(c.armesNaturelles) ? [...c.armesNaturelles] : [];
+  const a = { degatsFlat: 0, toucherFlat: 0, toucherAuto: false, info: '', ...JSON.parse(JSON.stringify(tpl.a)), id: _bstUuid() };
+  a.toucherStat = a.toucherStat || a.degatsStat || 'force';
+  // Replie le type de dégâts sur un type existant de la base si le gabarit en cite un absent.
+  const types = STORE.damageTypes || [];
+  if (!types.some(t => t.id === a.damageTypeId)) a.damageTypeId = types[0]?.id || 'physique';
+  armes.push(a); c.armesNaturelles = armes; _bstArmeOpen.add(a.id);
+  _bstDrawer = { cid, kind: 'arme', id: a.id };
   _bstQueueSave(cid, { armesNaturelles: armes });
   _bstResyncPanel();
 }
@@ -591,6 +628,7 @@ function _bstDupArme(cid, aid) {
   const cp = { ...JSON.parse(JSON.stringify(src)), id: _bstUuid(), nom: `${src.nom || 'Attaque'} (bis)` };
   const arr = [...c.armesNaturelles]; arr.splice(arr.indexOf(src) + 1, 0, cp);
   c.armesNaturelles = arr; _bstArmeOpen.add(cp.id);
+  _bstDrawer = { cid, kind: 'arme', id: cp.id };
   _bstQueueSave(cid, { armesNaturelles: arr });
   _bstResyncPanel();
 }
@@ -610,6 +648,7 @@ function _bstRemoveArme(cid, btn) {
   const aid = btn?.dataset?.aid || btn?.closest?.('.bst-arme-card')?.dataset.armeId;
   c.armesNaturelles = (c.armesNaturelles || []).filter(a => a.id !== aid);
   _bstArmeOpen.delete(aid);
+  if (_bstDrawer?.kind === 'arme' && _bstDrawer.id === aid) _bstDrawer = null;
   if (cid === _bstActionsCreatureId && !c.armesNaturelles.find(a => a.id === _bstActionsArmeIdCtx)) {
     _bstActionsArmeIdCtx = c.armesNaturelles[0]?.id || null;
   }
@@ -628,7 +667,7 @@ function _bstSaveArmes(cid, srcEl) {
   // Les sous-objets effets/usage ne sont PAS dans le scrape DOM : on les repêche
   // en mémoire (par id) pour ne pas les perdre à chaque frappe des champs plats.
   const prevById = Object.fromEntries((c?.armesNaturelles || []).map(x => [x.id, x]));
-  const armes = rows.map(r => {
+  const scraped = rows.map(r => {
     const flatD = parseInt(r.querySelector('[data-f=degatsFlat]')?.value);
     const flatT = parseInt(r.querySelector('[data-f=toucherFlat]')?.value);
     const prev = prevById[r.dataset.armeId] || {};
@@ -649,6 +688,13 @@ function _bstSaveArmes(cid, srcEl) {
       ...(prev.usage && prev.usage.k && prev.usage.k !== 'volonte' ? { usage: prev.usage } : {}),
     };
   }).filter(a => a.nom || a.degats);
+  // Vue fiche = toutes les cartes présentes → remplace (contrat inchangé). Tiroir =
+  // une seule carte → fusionne par id pour ne pas perdre les autres armes.
+  let armes = scraped;
+  if (c && rows.length < (c.armesNaturelles || []).length) {
+    const byId = Object.fromEntries(scraped.map(a => [a.id, a]));
+    armes = (c.armesNaturelles || []).map(a => byId[a.id] || a);
+  }
   if (c) c.armesNaturelles = armes;
   _bstQueueSave(cid, { armesNaturelles: armes });
   if (cid === _bstActionsCreatureId && !armes.find(a => a.id === _bstActionsArmeIdCtx)) {
@@ -836,6 +882,7 @@ function _bstTraitCard(c, t, ti, T) {
         <button type="button" data-bst-action="traitUses" data-d="-1" ${base} title="Moins" aria-label="Moins">−</button><b>${t.usages || '∞'}</b>
         <button type="button" data-bst-action="traitUses" data-d="1" ${base} title="Plus" aria-label="Plus">+</button><span>${t.usages ? 'fois par combat' : 'sans limite'}</span></div></div>` : ''}
     </div>` : `<button type="button" class="bst-tgive" data-bst-action="giveFx" ${base}>+ lui donner un effet en jeu</button>`}
+    ${fx.some(f => f.k === 'avantage' || f.k === 'desavantage') ? `<div class="bst-tr-cross">Ceci change <b>ses</b> jets d'attaque à elle. Pour un avantage/désavantage à <b>ceux qui l'attaquent</b>, c'est une défense. <button type="button" class="bst-lnk" data-bst-action="gotoDef" data-id="${c.id}">Régler dans « Quand on l'attaque » ›</button></div>` : ''}
     <input class="bst-tr-d" value="${_esc(_bstTraitDesc(t))}" placeholder="Ce que ça raconte à la table…" data-bst-action="saveTrait" data-bst-on="input" data-tf="desc" ${base}>
   </div>`;
 }
@@ -856,6 +903,7 @@ function _bstAddTrait(cid, i) {
   const t = JSON.parse(JSON.stringify(tpl.t));
   c.traits = [..._bstTraitArr(c), t];
   _bstTraitMenuCid = null;
+  _bstDrawer = { cid, kind: 'trait', ti: c.traits.length - 1 };
   _bstQueueSave(cid, { traits: c.traits });
   _bstResyncPanel();
 }
@@ -863,6 +911,7 @@ function _bstRmTrait(cid, ti) {
   const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
   const arr = [..._bstTraitArr(c)]; arr.splice(ti, 1); c.traits = arr;
   if (_bstTraitEd?.cid === cid) _bstTraitEd = null;
+  if (_bstDrawer?.kind === 'trait' && _bstDrawer.cid === cid) _bstDrawer = null;
   _bstQueueSave(cid, { traits: arr });
   _bstResyncPanel();
 }
@@ -1457,68 +1506,53 @@ function _renderDamageMatrixPanel(c, types) {
   const etatsX = (c.resistEtats || []).filter(r => r.k);
   const n = typesX.length + formsX.length + etatsX.length;
   const head = `<div class="bst-sc-h"><b>Défenses</b>
-    <em>${n ? `${n} particularité${n > 1 ? 's' : ''}` : 'standard'}</em>
-    <button class="add bst-dmg-editbtn" data-bst-action="dmgEdit" data-id="${c.id}" aria-pressed="${_bstDmgEdit}">${_bstDmgEdit ? 'Terminer' : 'Modifier'}</button></div>`;
+    <em>${n ? `${n} particularité${n > 1 ? 's' : ''}` : 'standard'}</em></div>`;
 
-  if (!_bstDmgEdit) {
-    const badge = (list, v) => { const r = list.find(x => x.v === v); return r && r.v ? `<b style="--pc:${r.c}">${r.g}</b>` : ''; };
-    const rows = [
-      typesX.length ? ['Dégâts', typesX.map(({ t, r }) => `<span class="bst-def-chip" style="--pc:${r.color}" title="${_esc(r.label)} — ${_esc(r.rule)}"><b>${r.g}</b>${_esc(t.label)}</span>`).join('')] : null,
-      formsX.length ? ['Attaques', formsX.map(({ f, o }) => `<span class="bst-def-chip bst-def-fchip" title="${_esc(f.lbl)} : ${_esc(T.formTxt(o))}"><i>${f.ico}</i>${_esc(f.lbl)}${badge(HIT_REL, o.toucher)}${badge(DMG_REL, o.degats)}</span>`).join('')] : null,
-      etatsX.length ? ['États', etatsX.map(x => { const r = ETAT_REL.find(e => e.v === x.k); const cd = conds.find(y => y.id === x.t); return `<span class="bst-def-chip" style="--pc:${r?.c || ''}" title="${_esc(r?.lbl || '')}"><b>${r?.g || ''}</b>${cd ? `${cd.icon || ''} ${_esc(cd.label)}` : _esc(x.label || x.t)}</span>`; }).join('')] : null,
-    ].filter(Boolean);
-    const read = rows.length
-      ? `<div class="bst-def-rows">${rows.map(([l, h]) => `<div class="bst-def-row"><span class="bst-def-rl">${l}</span><div class="bst-def-chips">${h}</div></div>`).join('')}</div>
-         <div class="bst-dmg-note">Tout le reste la blesse et l’affecte normalement.</div>`
-      : `<div class="bst-dmg-note bst-dmg-none">Aucune particularité — dégâts, attaques et états passent normalement.</div>`;
-    return head + read;
-  }
+  // Ajout d'une entrée via menu déroulant (＋). Opts vide = pas de menu.
+  const addSel = (action, extra, opts, lbl) => opts.length
+    ? `<select class="bst-def-add" data-bst-action="${action}" data-bst-on="change" data-id="${c.id}"${extra}><option value="">${lbl}</option>${opts.map(([k, l]) => `<option value="${_esc(k)}">${_esc(l)}</option>`).join('')}</select>` : '';
 
-  // Édition : profils (3 axes d'un coup) + onglets + corps de l'onglet actif.
-  const tab = _bstDmgTab || 'types';
-  const seg = (list, cur, attrs) => `<div class="bst-def-seg" role="group">${list.map(s => `<button type="button" class="${s.v === (cur || '') ? 'on' : ''}" style="--pc:${s.c}" ${attrs} data-v="${s.v}" aria-pressed="${s.v === (cur || '')}" aria-label="${_esc(s.lbl)}" title="${_esc(s.lbl)}">${s.g}</button>`).join('')}</div>`;
-  const tabBtn = (k, lbl, cnt) => `<button type="button" class="${tab === k ? 'on' : ''}" data-bst-action="dmgTab" data-k="${k}" data-id="${c.id}" aria-pressed="${tab === k}">${lbl}${cnt ? `<em>${cnt}</em>` : ''}</button>`;
+  const profs = `<div class="bst-def-profils"><span>Profil</span>${PROFILS.filter(p => p.types || p.etats || p.formes).map(p =>
+    `<button type="button" class="bst-def-prof" data-bst-action="applyProfil" data-i="${PROFILS.indexOf(p)}" data-id="${c.id}">${_esc(p.lbl)}</button>`).join('')}<button type="button" class="bst-def-prof clr" data-bst-action="profClear" data-id="${c.id}">Effacer</button></div>`;
 
-  let body = '';
-  if (tab === 'types') {
-    body = `<div class="bst-dmg-types">${types.map(t => {
-      const cur = _bstRelOf(c, t.id);
-      return `<div class="bst-dmg-trow${cur.k ? ' on' : ''}" style="--pc:${cur.color}">
-        <span class="bst-dmg-tname"><i>${_esc(t.icon || '◆')}</i>${_esc(t.label)}</span>
-        <div class="bst-dmg-seg" role="group" aria-label="Relation aux dégâts ${_esc(t.label)}">
-          ${_BST_REL_SEG.map(s => `<button type="button" class="${s === cur ? 'on' : ''}" style="--pc:${s.color}"
-            data-bst-action="setRel" data-id="${c.id}" data-t="${t.id}" data-k="${s.k || ''}"
-            aria-pressed="${s === cur}" aria-label="${_esc(t.label)} : ${_esc((s.label || '').toLowerCase())}, ${_esc(s.rule)}"
-            title="${_esc(s.label)} — ${_esc(s.rule)}">${s.g}</button>`).join('')}
-        </div></div>`;
-    }).join('')}</div>`;
-  } else if (tab === 'formes') {
-    body = `<div class="bst-def-fhead"><span></span><span>Pour la toucher</span><span>Dégâts subis</span></div>
-      <div class="bst-dmg-types">${FORMS.map(f => {
-        const o = _bstFormOf(c, f.k), on = o.toucher || o.degats;
-        const col = (DMG_REL.find(r => r.v && r.v === o.degats) || HIT_REL.find(r => r.v && r.v === o.toucher) || {}).c || 'transparent';
-        return `<div class="bst-dmg-trow bst-def-frow${on ? ' on' : ''}" style="--pc:${col}">
-          <span class="bst-dmg-tname"><i>${f.ico}</i>${_esc(f.lbl)}</span>
-          ${f.hit ? seg(HIT_REL, o.toucher, `data-bst-action="setForm" data-id="${c.id}" data-f="${f.k}" data-ax="toucher"`) : `<span class="bst-def-na">jet de sauvegarde</span>`}
-          ${seg(DMG_REL, o.degats, `data-bst-action="setForm" data-id="${c.id}" data-f="${f.k}" data-ax="degats"`)}</div>`;
-      }).join('')}</div>
-      <div class="bst-dmg-note">Se combine avec le profil par type : l’immunité l’emporte, une résistance et une faiblesse s’annulent, deux résistances ne se cumulent pas.</div>`;
-  } else if (tab === 'etats') {
-    body = conds.length
-      ? `<div class="bst-def-egrid">${conds.map(cd => {
-          const k = _bstEtatOf(c, cd.id), r = ETAT_REL.find(x => x.v === k);
-          return `<div class="bst-def-ecell${k ? ' on' : ''}" style="--pc:${r?.c || ''}">
-            <span class="bst-dmg-tname"><i>${cd.icon || ''}</i>${_esc(cd.label)}</span>
-            ${seg(ETAT_REL, k, `data-bst-action="setEtatRel" data-id="${c.id}" data-t="${cd.id}"`)}</div>`;
-        }).join('')}</div>
-        <div class="bst-dmg-note">∅ jamais affectée · av. avantage au jet de sauvegarde · dés. désavantage. Même règle que les résistances d’état des personnages.</div>`
-      : `<div class="bst-dmg-note">Bibliothèque d’états indisponible.</div>`;
-  }
+  // Libellés/indices calqués sur la maquette v6 (adjectif + règle courte).
+  const REL_META = { immunites: ['Immunisée', 'aucun dégât'], resistances: ['Résiste', 'dégâts divisés par 2'], faiblesses: ['Faiblesse', 'dégâts doublés'], absorptions: ['Absorbe', 'ces dégâts la soignent'] };
+  const ETAT_META = { imm: ['Immunisée', 'jamais affectée'], res: ['Résiste', 'avantage à son jet de sauvegarde'], vul: ['Vulnérable', 'désavantage à son jet de sauvegarde'] };
 
-  const profs = `<div class="bst-def-profils"><span>Profils</span>${PROFILS.map((p, i) =>
-    `<button type="button" class="bst-def-prof" data-bst-action="applyProfil" data-i="${i}" data-id="${c.id}">${_esc(p.lbl)}</button>`).join('')}</div>`;
-  const tabs = `<div class="bst-def-tabs" role="tablist">${tabBtn('types', 'Types de dégâts', typesX.length)}${tabBtn('formes', 'Formes d’attaque', formsX.length)}${tabBtn('etats', 'États', etatsX.length)}</div>`;
-  return head + profs + tabs + body;
+  // Types de dégâts : une ligne par relation, puces + menu d'ajout.
+  const typeRows = _BST_REL_SEG.filter(s => s.k).map(s => {
+    const list = (c[s.k] || []);
+    const meta = REL_META[s.k] || [s.label, s.rule];
+    const chips = list.map(id => `<span class="bst-def-chip2" style="--pc:${s.color}">${_esc(T.tl(id))}<button type="button" data-bst-action="relDel" data-id="${c.id}" data-t="${id}" aria-label="Retirer">×</button></span>`).join('');
+    const add = addSel('relAdd', ` data-k="${s.k}"`, types.filter(t => !list.includes(t.id)).map(t => [t.id, t.label]), '＋');
+    return `<div class="bst-def-rr"><div class="bst-def-rl2" style="--pc:${s.color}"><b>${_esc(meta[0])}</b><small>${_esc(meta[1])}</small></div><div class="bst-def-chips2">${chips}${add}</div></div>`;
+  }).join('');
+
+  // Formes d'attaque configurées (toucher + dégâts) + menu d'ajout.
+  const configured = FORMS.filter(f => { const o = _bstFormOf(c, f.k); return o.toucher || o.degats; });
+  const HIT_SEL = HIT_REL.map(r => ({ v: r.v, l: r.v === 'dis' ? 'désavantage' : r.v === 'adv' ? 'avantage' : 'normal' }));
+  const DMG_SEL = DMG_REL.map(r => ({ v: r.v, l: r.v === 'imm' ? 'annulés' : r.v === 'res' ? '½ (résiste)' : r.v === 'vul' ? '×2 (faiblesse)' : 'normaux' }));
+  const fsel = (f, ax, opts, cur) => `<select class="bst-def-fsel" data-bst-action="formSet" data-bst-on="change" data-id="${c.id}" data-f="${f.k}" data-ax="${ax}">${opts.map(r => `<option value="${r.v}"${(cur || '') === r.v ? ' selected' : ''}>${_esc(r.l)}</option>`).join('')}</select>`;
+  const formRows = configured.map(f => {
+    const o = _bstFormOf(c, f.k);
+    const tou = f.hit ? `<span>pour la toucher</span>${fsel(f, 'toucher', HIT_SEL, o.toucher)}` : '<span class="bst-def-na">jet de sauvegarde</span>';
+    return `<div class="bst-def-fr2"><div class="bst-def-frm"><b>${f.ico} ${_esc(f.lbl)}</b><div class="bst-def-fs">${tou}<span>· dégâts</span>${fsel(f, 'degats', DMG_SEL, o.degats)}</div></div><button type="button" class="bst-def-fx2" data-bst-action="formDel" data-id="${c.id}" data-f="${f.k}" aria-label="Retirer">×</button></div>`;
+  }).join('');
+  const formAdd = addSel('formAdd', '', FORMS.filter(f => !configured.includes(f)).map(f => [f.k, `${f.ico} ${f.lbl}`]), '＋ Ajouter une règle');
+
+  // États : une ligne par relation (Immunisée / Résiste / Vulnérable).
+  const etatRows = ETAT_REL.filter(r => r.v).map(r => {
+    const list = (c.resistEtats || []).filter(x => x.k === r.v);
+    const chips = list.map(x => { const cd = conds.find(y => y.id === x.t); const lbl = cd ? `${cd.icon || ''} ${cd.label}` : (x.label || x.t); return `<span class="bst-def-chip2" style="--pc:${r.c}">${_esc(lbl)}<button type="button" data-bst-action="etatDel" data-id="${c.id}" data-t="${x.t}" aria-label="Retirer">×</button></span>`; }).join('');
+    const add = addSel('etatAdd', ` data-k="${r.v}"`, conds.filter(cd => !list.some(x => x.t === cd.id)).map(cd => [cd.id, `${cd.icon || ''} ${cd.label}`]), '＋');
+    const meta = ETAT_META[r.v] || [r.short || r.lbl, ''];
+    return `<div class="bst-def-rr"><div class="bst-def-rl2" style="--pc:${r.c}"><b>${_esc(meta[0])}</b>${meta[1] ? `<small>${_esc(meta[1])}</small>` : ''}</div><div class="bst-def-chips2">${chips}${add}</div></div>`;
+  }).join('');
+
+  return head + profs
+    + `<h4 class="bst-def-h">Selon le type de dégâts</h4>${typeRows}`
+    + `<h4 class="bst-def-h">Selon la façon dont on l'attaque</h4>${formRows || `<p class="bst-def-none">Ex. une nuée : désavantage pour la toucher à distance.</p>`}<div class="bst-def-chips2" style="margin-top:6px">${formAdd}</div>`
+    + `<h4 class="bst-def-h">Selon l'état qu'on tente de lui infliger</h4>${conds.length ? etatRows : `<p class="bst-def-none">Bibliothèque d'états indisponible.</p>`}`;
 }
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
@@ -2442,7 +2476,34 @@ function _renderPanel(c) {
   return _bstPanelShell(c, rs, SEC, body, false);
 }
 
+// Corps du tiroir d'édition : une seule arme (carte dépliée) ou une seule capacité.
+// Réutilise les éditeurs éprouvés (_bstRenderArmeRow / _bstTraitCard) tels quels.
+function _bstRenderDrawerBody(c) {
+  if (_bstDrawer.kind === 'arme') {
+    const i = (c.armesNaturelles || []).findIndex(a => a.id === _bstDrawer.id);
+    if (i < 0) return '';
+    _bstArmeOpen.add(_bstDrawer.id);
+    return `<div id="bst-p-armes-${c.id}" class="bst-p-rows bst-drawer-one">${_bstRenderArmeRow(c.armesNaturelles[i], c.id, i)}</div>`;
+  }
+  const ti = _bstDrawer.ti, t = (c.traits || [])[ti];
+  if (!t) return '';
+  return `<div id="bst-p-traits-${c.id}" class="bst-p-rows bst-drawer-one">${_bstTraitCard(c, t, ti, _bstTxtOf())}</div>`;
+}
+
 function _renderPanelAdmin(c, rs) {
+  // Tiroir ouvert sur cette créature : éditeur plein panneau (‹ retour), sections masquées.
+  if (_bstDrawer && _bstDrawer.cid === c.id) {
+    const body = _bstRenderDrawerBody(c);
+    if (body) {
+      const kick = _bstDrawer.kind === 'arme' ? 'Attaque' : 'Capacité';
+      return `<div class="bst-pn bst-pn-drawer" style="--rc:${rs.color}">
+        <div class="bst-pn-bar"><button type="button" class="bst-pn-back" data-bst-action="drawerBack">‹ <span>${_esc(c.emoji || '')} ${_esc(c.nom || 'Créature')}</span></button><span class="bst-pn-kick">${kick}</span></div>
+        <div class="bst-pn-b">${body}</div>
+        <div class="bst-pn-drawfoot"><button type="button" class="bst-done" data-bst-action="drawerBack">Terminé</button></div>
+      </div>`;
+    }
+    _bstDrawer = null;   // item introuvable → retombe sur la fiche
+  }
   const types = STORE.damageTypes || [];
   const traits = Array.isArray(c.traits) ? c.traits : [];
   const butins = Array.isArray(c.butins) ? c.butins : [];
@@ -2465,7 +2526,7 @@ function _renderPanelAdmin(c, rs) {
     <div class="bst-pn-hero">
       ${c.imageUrl
         ? `<img src="${_esc(c.imageUrl)}" alt="" style="cursor:pointer" data-bst-action="openImage" data-id="${c.id}">`
-        : `<span class="bst-pn-e" style="cursor:pointer" data-bst-action="openImage" data-id="${c.id}">${_esc(c.emoji || '❓')}</span>`}
+        : `<input class="bst-pn-e bst-pn-e-in" value="${_esc(c.emoji || '')}" maxlength="4" placeholder="❓" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="emoji" title="Emoji — ou ▣ Illustration pour une image" aria-label="Emoji">`}
       <span class="bst-pn-badge">MJ</span>
       <button class="bst-pn-imgedit" data-bst-action="openImage" data-id="${c.id}" title="Changer l'illustration">▣ Illustration</button>
       <button class="bst-pn-x" data-bst-action="close" title="Fermer">×</button>
@@ -2485,36 +2546,32 @@ function _renderPanelAdmin(c, rs) {
     </div>`;
 
   const statField = (cls, lbl, field, val) => `<div class="bst-st ${cls}${val ? '' : ' void'}"><small>${lbl}</small><input type="number" min="0" value="${val || ''}" placeholder="0" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="${field}"></div>`;
-  const caracField = (lbl, key) => { const { txt, cls } = modOf(c[key]); return `<div class="bst-ca6"><input type="number" min="0" value="${c[key] || ''}" placeholder="–" data-bst-action="updateCarac" data-bst-on="input" data-id="${c.id}" data-key="${key}"><em class="${cls}" data-bst-mod="${c.id}-${key}">${txt}</em><small>${lbl}</small></div>`; };
+  const caracField = (lbl, key) => { const { txt, cls } = modOf(c[key]); return `<label class="bst-e6car"><span>${lbl}</span><input type="number" min="0" value="${c[key] || ''}" placeholder="–" data-bst-action="updateCarac" data-bst-on="input" data-id="${c.id}" data-key="${key}"><b class="${cls}" data-bst-mod="${c.id}-${key}">${txt}</b></label>`; };
 
   // ── Sections (ordre MJ) ──────────────────────────────────────────────────
   const statsSec = `
-    <section class="bst-sc" id="s-stats"><div class="bst-sc-h"><b>Fiche technique</b><em>utilisée par le VTT</em></div>
-      <div class="bst-stats5">${statField('pv', 'PV', 'pvMax', c.pvMax)}${statField('pm', 'PM', 'pmMax', c.pmMax)}${statField('ca', 'CA', 'ca', c.ca)}${statField('vt', 'Vit.', 'vitesse', c.vitesse)}${statField('xp', 'XP', 'dangerositeXp', c.dangerositeXp)}</div>
-      <div class="bst-mini2">
-        <span>Niveau / FP</span><input type="number" value="${c.niveau || ''}" placeholder="–" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="niveau">
-        <span>Init.</span><input type="number" value="${c.initiative || ''}" placeholder="–" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="initiative">
-        <span>Emoji</span><input value="${_esc(c.emoji || '❓')}" style="width:44px" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="emoji">
-        <span>Token</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenW">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenW || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select>
-        <span>×</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenH">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenH || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select>
-      </div>
-      <div class="bst-ca6row">${caracField('FOR', 'force')}${caracField('DEX', 'dexterite')}${caracField('CON', 'constitution')}${caracField('INT', 'intelligence')}${caracField('SAG', 'sagesse')}${caracField('CHA', 'charisme')}</div>
+    <section class="bst-sc" id="s-stats">
+      <div class="bst-e6meta"><label class="bst-e6lvl">Niv.<input type="number" value="${c.niveau || ''}" placeholder="–" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="niveau"></label></div>
+      <div class="bst-stats6">${statField('pv', 'PV', 'pvMax', c.pvMax)}${statField('ca', 'CA', 'ca', c.ca)}${statField('vt', 'Vit.', 'vitesse', c.vitesse)}${statField('in', 'Init.', 'initiative', c.initiative)}${statField('pm', 'PM', 'pmMax', c.pmMax)}${statField('xp', 'XP', 'dangerositeXp', c.dangerositeXp)}</div>
+      <div class="bst-cars3">${caracField('FOR', 'force')}${caracField('DEX', 'dexterite')}${caracField('CON', 'constitution')}${caracField('INT', 'intelligence')}${caracField('SAG', 'sagesse')}${caracField('CHA', 'charisme')}</div>
       ${al.length ? `<div class="bst-sc-h" style="margin-top:13px"><b>À vérifier</b><em>${al.length}</em></div><div class="bst-warns">${al.map(a => `<span class="${a.level === 'hard' ? 'hard' : ''}">${_esc(a.label)}</span>`).join('')}</div>` : ''}
-    </section>`;
-
-  const descSec = `
-    <section class="bst-sc" id="s-desc"><div class="bst-sc-h"><b>Description</b></div>
-      <textarea class="bst-panel-textarea" placeholder="Apparence, comportement, lore…" rows="3" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="description">${_esc(c.description || '')}</textarea>
+      <textarea class="bst-panel-textarea bst-e6desc" placeholder="Apparence, comportement, lore…" rows="2" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="description">${_esc(c.description || '')}</textarea>
     </section>`;
 
   const dmgSec = `
-    <section class="bst-sc" id="s-dmg">${_renderDamageMatrixPanel(c, types)}</section>`;
+    <section class="bst-sc bst-sc-def" id="s-dmg">
+      <div class="bst-zh bst-zh-def"><b>🛡 Quand on l'attaque</b><span>S'applique à ceux qui la visent, jamais à ses propres attaques.</span></div>
+      ${_renderDamageMatrixPanel(c, types)}</section>`;
 
   const atkSec = `
-    <section class="bst-sc" id="s-atk"><div class="bst-sc-h"><b>Attaques naturelles</b><em>${armes.length}</em>
+    <section class="bst-sc bst-sc-atk" id="s-atk">
+      <div class="bst-zh bst-zh-atk"><b>⚔ Ce qu'elle fait</b><span>Ses attaques et capacités : ses jets à elle.</span></div>
+      <div class="bst-sc-h"><b>Attaques naturelles</b><em>${armes.length}</em>
         <span class="bst-tgt" title="Cible de référence des probabilités">cible type · CA <input type="number" class="bst-arme-n" data-bst-action="tgtSet" data-bst-on="change" data-k="ca" value="${_bstTgt().ca}"> JS <input type="number" class="bst-arme-n" data-bst-action="tgtSet" data-bst-on="change" data-k="js" value="${_bstTgt().js}"></span>
         <button class="add" data-bst-action="addArme" data-id="${c.id}">+ Ajouter</button></div>
-      <div id="bst-p-armes-${c.id}" class="bst-p-rows">${armes.map((a, i) => _bstRenderArmeRow(a, c.id, i)).join('') || `<div class="bst-blind">Aucune attaque — « + Ajouter » la rend jouable au VTT.</div>`}</div>
+      <div class="bst-def-profils bst-arme-gabarits"><span>Gabarits</span>${ARMES_TPL.map((t, i) =>
+        `<button type="button" class="bst-def-prof" data-bst-action="tplArme" data-i="${i}" data-id="${c.id}" title="Créer « ${_esc(t.a.nom)} » (${_esc(t.a.degats)}) en un clic">${_esc(t.lbl)}</button>`).join('')}</div>
+      <div class="bst-elns">${armes.map(a => _bstArmeLineRow(c, a)).join('') || `<div class="bst-blind">Aucune attaque — un gabarit ci-dessus la rend jouable au VTT en un clic.</div>`}</div>
       <div class="bst-sc-h" style="margin-top:13px"><b>Actions</b><em data-bst-count="${c.id}-actions">${acts.length}</em><button class="add" data-bst-action="addAction">+ Ajouter</button></div>
       <div id="bst-p-actions-${c.id}" class="bst-p-rows bst-actions-host">${_bstRenderActionsList()}</div>
     </section>`;
@@ -2523,9 +2580,9 @@ function _renderPanelAdmin(c, rs) {
   const _liveTr = traits.filter(t => (t.fx || []).length).length;
   const _trMenu = _bstTraitMenuCid === c.id;
   const traitsSec = `
-    <section class="bst-sc" id="s-traits"><div class="bst-sc-h"><b>Traits &amp; règles</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button class="add${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${c.id}">${_trMenu ? 'Fermer' : '+ Ajouter'}</button></div>
+    <section class="bst-sc bst-sc-atk" id="s-traits"><div class="bst-sc-h"><b>Capacités &amp; traits</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button class="add${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${c.id}">${_trMenu ? 'Fermer' : '+ Ajouter'}</button></div>
       ${_trMenu ? _bstTraitMenuHtml(c, _T) : ''}
-      <div id="bst-p-traits-${c.id}" class="bst-p-rows">${traits.map((t, i) => _bstTraitCard(c, t, i, _T)).join('') || `<div class="bst-blind">Aucun trait. « + Ajouter » propose des règles prêtes à l’emploi.</div>`}</div>
+      <div class="bst-elns">${traits.map((t, i) => _bstTraitLineRow(c, t, i)).join('') || `<div class="bst-blind">Aucune. « + Ajouter » propose des règles prêtes à l’emploi.</div>`}</div>
     </section>`;
 
   const _hasOr = !!String(c.or || '').trim();
@@ -2535,6 +2592,7 @@ function _renderPanelAdmin(c, rs) {
     <section class="bst-sc" id="s-loot"><div class="bst-sc-h"><b>Butin</b>
         <em>${_lootN} ligne${_lootN > 1 ? 's' : ''}${_sure ? ` · ${_sure} garantie${_sure > 1 ? 's' : ''}` : ''}</em>
         <button class="add" data-bst-action="pickerOpen" data-id="${c.id}">+ Objet</button></div>
+      <div class="bst-e6jeton"><span>Jeton (cases)</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenW">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenW || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>×</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenH">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenH || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
       <div class="bst-lhead"><span>Objet</span><span>Qté</span><span>Chance</span></div>
       <div class="bst-loot">
         ${_bstLootOrRow(c)}
@@ -2548,15 +2606,13 @@ function _renderPanelAdmin(c, rs) {
   return `<div class="bst-pn" style="--rc:${rs.color}">
     ${heroHtml}
     <nav class="bst-pnav">
-      <button data-bst-sec="s-stats">Stats</button>
-      <button data-bst-sec="s-desc">Description</button>
-      <button data-bst-sec="s-dmg">Dégâts</button>
-      <button data-bst-sec="s-atk">Attaques</button>
-      <button data-bst-sec="s-traits">Traits</button>
+      <button data-bst-sec="s-stats">Fiche</button>
+      <button data-bst-sec="s-atk">Ce qu'elle fait</button>
+      <button data-bst-sec="s-dmg">Quand on l'attaque</button>
       <button data-bst-sec="s-loot">Butin</button>
     </nav>
     <div class="bst-pn-b">
-      ${statsSec}${descSec}${dmgSec}${atkSec}${traitsSec}${lootSec}
+      ${statsSec}${atkSec}${traitsSec}${dmgSec}${lootSec}
     </div>
   </div>`;
 }
@@ -2638,11 +2694,13 @@ export function openBestiaryEntry(id) {
 
 function _bstOpen(id, { syncRoute = true, replace = false } = {}) {
   if (_bstDragBlockClick) return;
+  _bstDrawer = null; _bstTraitEd = null;   // pas de tiroir résiduel d'une autre fiche
   STORE.activeId = STORE.activeId === id ? null : id;
   if (syncRoute) _bstSyncRoute({ replace });
   _syncActivePanel();
 }
 function _bstClose({ syncRoute = true, replace = false } = {}) {
+  _bstDrawer = null; _bstTraitEd = null;
   STORE.activeId = null;
   if (syncRoute) _bstSyncRoute({ replace });
   _syncActivePanel();
@@ -3247,11 +3305,26 @@ Object.assign(bstHandlers, {
   selectRang:     (el) => _bstSelectRangPanel(el.dataset.id, el.dataset.rang),
   toggleHidden:   (el) => _bstToggleHidden(el.dataset.id),
   dmgEdit:        ()   => { _bstDmgEdit = !_bstDmgEdit; _bstResyncPanel(); },
-  dmgTab:         (el) => { _bstDmgTab = el.dataset.k || 'types'; _bstResyncPanel(); },
   setRel:         (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetRel(c, el.dataset.t, el.dataset.k || null); _bstResyncPanel(); } },
   setForm:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; const cur = _bstFormOf(c, el.dataset.f)[el.dataset.ax] || ''; _bstSetForm(c, el.dataset.f, el.dataset.ax, cur === el.dataset.v ? '' : el.dataset.v); _bstResyncPanel(); },
   setEtatRel:     (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; const cur = _bstEtatOf(c, el.dataset.t); const cd = (STORE.conditions || []).find(x => x.id === el.dataset.t); _bstSetEtatRel(c, el.dataset.t, cur === el.dataset.v ? '' : el.dataset.v, cd?.label); _bstResyncPanel(); },
   applyProfil:    (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstApplyProfil(c, parseInt(el.dataset.i)); _bstResyncPanel(); } },
+  gotoDef:        ()   => { _bstScrollToSection('s-dmg'); const s = document.getElementById('s-dmg'); if (s) { s.classList.remove('bst-flash'); void s.offsetWidth; s.classList.add('bst-flash'); } },
+
+  // Tiroir d'édition (v6) : ouvrir une arme / une capacité ; retour à la fiche.
+  openArme:       (el) => { _bstDrawer = { cid: el.dataset.id, kind: 'arme', id: el.dataset.aid }; _bstResyncPanel(); },
+  openTrait:      (el) => { _bstDrawer = { cid: el.dataset.id, kind: 'trait', ti: parseInt(el.dataset.ti) }; _bstResyncPanel(); },
+  drawerBack:     ()   => { _bstDrawer = null; _bstTraitEd = null; _bstResyncPanel(); },
+
+  // Défenses en puces : types / formes / états par menu d'ajout + retrait.
+  relAdd:         (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c && el.value) { _bstSetRel(c, el.value, el.dataset.k); _bstResyncPanel(); } },
+  relDel:         (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetRel(c, el.dataset.t, null); _bstResyncPanel(); } },
+  formSet:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetForm(c, el.dataset.f, el.dataset.ax, el.value || ''); _bstResyncPanel(); } },
+  formAdd:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c || !el.value) return; const f = FORMS.find(x => x.k === el.value); _bstSetForm(c, el.value, f && f.hit ? 'toucher' : 'degats', f && f.hit ? 'dis' : 'vul'); _bstResyncPanel(); },
+  formDel:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; _bstSetForm(c, el.dataset.f, 'toucher', ''); _bstSetForm(c, el.dataset.f, 'degats', ''); _bstResyncPanel(); },
+  etatAdd:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c || !el.value) return; const cd = (STORE.conditions || []).find(x => x.id === el.value); _bstSetEtatRel(c, el.value, el.dataset.k, cd?.label); _bstResyncPanel(); },
+  etatDel:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetEtatRel(c, el.dataset.t, '', null); _bstResyncPanel(); } },
+  profClear:      (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; Object.assign(c, { absorptions: [], immunites: [], resistances: [], faiblesses: [], formesAttaque: {}, resistEtats: [] }); _bstQueueSave(c.id, { absorptions: [], immunites: [], resistances: [], faiblesses: [], formesAttaque: {}, resistEtats: [] }); _bstResyncPanel(); showNotif('Défenses effacées', 'success'); },
 
   // Attaques v3 : cible type, usage, effets à l'impact
   tgtSet:         (el) => { _bstSetTgt({ [el.dataset.k]: parseInt(el.value) || 0 }); _bstResyncPanel(); },
@@ -3291,6 +3364,7 @@ Object.assign(bstHandlers, {
 
   // Sections dynamiques (armes / actions / traits / butins)
   addArme:        (el) => _bstAddArme(el.dataset.id),
+  tplArme:        (el) => _bstAddArmeFromTpl(el.dataset.id, parseInt(el.dataset.i, 10)),
   saveArmes:      (el) => _bstSaveArmes(el.dataset.id, el),
   removeArme:     (el) => _bstRemoveArme(el.dataset.id, el),
   dupArme:        (el) => _bstDupArme(el.dataset.id, el.dataset.aid),

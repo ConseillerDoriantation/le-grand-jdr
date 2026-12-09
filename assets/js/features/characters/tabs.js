@@ -356,36 +356,69 @@ export async function editNoteTitle(idx) {
   });
 }
 
-export async function saveNote(idx, { silent = false } = {}) {
-  const c = STATE.activeChar; if(!c) return;
-  const html = getQuillHtml(`note-area-${idx}`);
-  if (!c.notesList?.[idx]) return;
-  c.notesList[idx].contenu = html;
-  // Aligne la référence relue par le rendu (getCurrentChar) + le cache, sinon un
-  // re-render (replier la note) relit un ancien objet et le contenu « revient ».
+// Évite qu'un repli de la note relise une ancienne référence de la fiche.
+export function syncCharNotes(c) {
   const cur = charSession.getCurrentChar();
   if (cur && cur !== c && cur.id === c.id) cur.notesList = c.notesList;
+  const active = STATE.activeChar;
+  if (active && active !== c && active.id === c.id) active.notesList = c.notesList;
   const inList = (STATE.characters || []).find(x => x.id === c.id);
   if (inList && inList !== c) inList.notesList = c.notesList;
-  if (await trySave('characters', c.id, {notesList: c.notesList})) {
-    markQuillSaved(`note-area-${idx}`);
-    if (!silent) showNotif('Note enregistrée !','success');
-  }
 }
 
-// Autosave des notes : sauvegarde silencieuse debouncée après la dernière frappe.
-// Le bouton « 💾 Enregistrer » reste dispo (sauvegarde immédiate). L'index est
-// dérivé de l'id de l'éditeur (`note-area-N`). Un timer par note (édition
-// simultanée possible).
+const _noteEditor = id => document.querySelector(`[data-rtq-id="${id}"]`);
 const _noteAutosaveTimers = new Map();
+const _noteWrites = new Map();
+export async function saveNote(idx, { silent = false } = {}) {
+  const c = charSession.getCurrentChar() || STATE.activeChar;
+  if (!Number.isInteger(idx) || !c?.notesList?.[idx] || !charSession.getCanEditChar()) return false;
+  const editorId = `note-area-${idx}`;
+  const editor = _noteEditor(editorId);
+  const titleInput = document.getElementById(`note-modal-title-${idx}`);
+  if (!editor && !titleInput) return false;
+  clearTimeout(_noteAutosaveTimers.get(editorId));
+  _noteAutosaveTimers.delete(editorId);
+
+  // Capture les deux champs au même instant pour les enregistrer ensemble.
+  const title = titleInput ? (titleInput.value.trim() || 'Note sans titre') : undefined;
+  const html = editor?.querySelector('.ql-editor') ? getQuillHtml(editorId) : undefined;
+  const key = `${c.id}:${idx}`;
+  // Une sauvegarde manuelle peut arriver alors que l'autosave est en vol.
+  const pendingWrite = _noteWrites.get(key);
+  const write = (async () => {
+    await pendingWrite;
+    const note = c.notesList?.[idx];
+    if (!note) return false;
+    const titleChanged = title !== undefined && title !== note.titre;
+    const contentChanged = html !== undefined && html !== (note.contenu || '');
+    if (titleChanged || contentChanged) {
+      const notesList = [...c.notesList];
+      notesList[idx] = { ...note, ...(titleChanged ? { titre: title } : {}), ...(contentChanged ? { contenu: html } : {}) };
+      if (!await trySave('characters', c.id, { notesList })) return false;
+      c.notesList = notesList;
+      syncCharNotes(c);
+    }
+    if (html !== undefined && editor.isConnected && getQuillHtml(editorId) === html) markQuillSaved(editorId);
+    if (!silent) showNotif('Note enregistrée !', 'success');
+    return true;
+  })();
+  _noteWrites.set(key, write);
+  try { return await write; }
+  finally { if (_noteWrites.get(key) === write) _noteWrites.delete(key); }
+}
+
+// Même chemin de sauvegarde pour le titre, le contenu et le bouton Enregistrer.
 export function scheduleNoteAutosave(id) {
   const m = /^note-area-(\d+)$/.exec(id || '');
   if (!m) return;
-  const key = id;
-  clearTimeout(_noteAutosaveTimers.get(key));
-  _noteAutosaveTimers.set(key, setTimeout(() => {
-    _noteAutosaveTimers.delete(key);
-    saveNote(Number(m[1]), { silent: true });
+  const editor = _noteEditor(id);
+  const charId = charSession.getCurrentChar()?.id;
+  clearTimeout(_noteAutosaveTimers.get(id));
+  _noteAutosaveTimers.set(id, setTimeout(() => {
+    _noteAutosaveTimers.delete(id);
+    if (!document.hidden && editor?.isConnected && charSession.getCurrentChar()?.id === charId) {
+      saveNote(Number(m[1]), { silent: true });
+    }
   }, 1200));
 }
 

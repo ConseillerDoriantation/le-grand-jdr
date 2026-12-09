@@ -33,6 +33,7 @@ import {
   statsJournalPrefix, statsJournalKey, serializeStatsJournal, parseStatsJournal, statsJournalReplayDelay,
 } from './stats-journal.js';
 import { patchStatsRollupScopes } from './stats-analysis.js';
+import { hideRemovedCharacterStats } from './character-removal.js';
 import { buildCombatCorrectionDeltas } from './stats-corrections.js';
 import {
   createStatsPending, isStatsPendingEmpty, addStatsIncrement, addStatsMax, buildStatsPatch,
@@ -234,8 +235,15 @@ export async function loadStats() {
   if (!ref) return null;
   const snap = await getDoc(ref).catch(() => null);
   const d = snap?.exists() ? snap.data() : null;
-  _mem = d || {};
-  return d;
+  _mem = hideRemovedCharacterStats(d) || {};
+  return d ? _mem : null;
+}
+
+// La suppression a déjà été validée en base. Invalide aussi le miroir local,
+// sans relecture ni nouvelle écriture Firestore.
+export function forgetRemovedCharacterStats(adventureId, charId) {
+  if (getCurrentAdventureId() !== adventureId || !_mem) return;
+  _mem = hideRemovedCharacterStats({ ..._mem, removedCharacters: { ..._mem.removedCharacters, [charId]: true } });
 }
 
 // Remise à zéro de toutes les statistiques de l'aventure (MJ).

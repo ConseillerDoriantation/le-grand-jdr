@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { attackRollHitsTarget, gridDistanceForRange, receivesOffensiveDamageBonus } from '../assets/js/features/vtt/vtt-attack-rules.js';
+import { attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from '../assets/js/features/vtt/vtt-attack-rules.js';
 
 test('Renforcé s’applique à l’attaque de base d’une invocation', () => {
   assert.equal(receivesOffensiveDamageBonus({ id:'summon_attack', actionType:'action' }), true);
@@ -25,6 +25,26 @@ test('une explosion compare le jet commun à la CA individuelle de chaque cible'
   assert.equal(attackRollHitsTarget({ hitTotal: 12, targetCA: 20 }), false);
   assert.equal(attackRollHitsTarget({ hitTotal: 30, targetCA: 1, isFumble: true }), false);
   assert.equal(attackRollHitsTarget({ hitTotal: 1, targetCA: 20, autoHit: true }), true);
+});
+
+test('les soins et régénérations de PV peuvent cibler leur lanceur dans la zone', () => {
+  const caster = { pageId: 'arena', visible: true, type: 'enemy' };
+  const context = { isCaster: true, pageId: 'arena', isAdmin: true };
+  assert.equal(canTargetZoneToken(caster, { isHeal: true, friendlyOnly: true }, context), true);
+  assert.equal(canTargetZoneToken(caster, { isRegen: true }, context), true);
+  assert.equal(canTargetZoneToken(caster, { hostileOnly: true }, context), false);
+  assert.equal(canTargetZoneToken(caster, { isHeal: true, isMana: true }, context), false);
+});
+
+test('le ciblage de zone conserve la scène, la visibilité et les filtres des autres cibles', () => {
+  const target = { pageId: 'arena', visible: true, type: 'enemy' };
+  const context = { isCaster: false, pageId: 'arena', isAdmin: false };
+  const heal = { isHeal: true, friendlyOnly: true };
+  assert.equal(canTargetZoneToken(target, heal, context), false);
+  assert.equal(canTargetZoneToken({ ...target, type: 'player' }, heal, context), true);
+  assert.equal(canTargetZoneToken(target, { hostileOnly: true }, context), true);
+  assert.equal(canTargetZoneToken({ ...target, visible: false }, {}, context), false);
+  assert.equal(canTargetZoneToken({ ...target, pageId: 'other' }, heal, { ...context, isCaster: true }), false);
 });
 
 test('une invocation à portée 1 accepte les huit cases adjacentes', () => {

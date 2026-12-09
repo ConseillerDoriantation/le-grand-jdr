@@ -107,8 +107,8 @@ import { tokenActiveEffects, tokenDeltaMeta, tokenDetailLevel, tokenEffectsSigna
 import { TURN_EPOCH_ENABLED, TURN_FLAG_RESET, sessionTurnEpoch, normalizeTurnFlags, stampTurnPatch, turnFlagsStale, hasTurnFlags } from './vtt-turn-flags.js';
 import { createPatchBatcher } from './vtt-patch-batcher.js';
 import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange } from './vtt-summon-utils.js';
-import { attackRollHitsTarget, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
-import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode } from './vtt-condition-rules.js';
+import { attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
+import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
 import { planGroupGridStep } from './vtt-group-movement.js';
 import { rangeApproach, rangeAttackCells, rangeContour, rangeMoveCells, rangeStairs, rangeWallHit, rangeLPaths } from './vtt-range-utils.js';
 import { invocableCharacterTokens, resolveCharacterControlToken } from './vtt-token-control.js';
@@ -4984,12 +4984,12 @@ async function _vttRollSelfMovement(src, opt) {
 async function _vttRollMovementSave(target, opt, movement) {
   const saveStat = movement.saveStat || 'dexterite';
   const saveDC = Math.max(1, Math.min(40, parseInt(movement.saveDC, 10) || 11));
-  const conditionMode = _conditionStatRollMode(target, saveStat, 'save') || 'normal';
+  const rollMode = _savingThrowRollMode(target, saveStat);
   const d1 = Math.floor(Math.random() * 20) + 1;
-  const d2 = conditionMode === 'advantage' || conditionMode === 'disadvantage'
+  const d2 = rollMode === 'advantage' || rollMode === 'disadvantage'
     ? Math.floor(Math.random() * 20) + 1 : null;
-  let d20 = conditionMode === 'advantage' ? Math.max(d1, d2)
-    : conditionMode === 'disadvantage' ? Math.min(d1, d2) : d1;
+  let d20 = rollMode === 'advantage' ? Math.max(d1, d2)
+    : rollMode === 'disadvantage' ? Math.min(d1, d2) : d1;
   const character = _characterForToken(target);
   const setSaveBonus = character ? (getArmorSetData(character).modifiers.saveBonus?.[saveStat] || 0) : 0;
   const mod = _tokenStatMod(target, saveStat) + setSaveBonus;
@@ -4999,19 +4999,19 @@ async function _vttRollMovementSave(target, opt, movement) {
   return {
     saveStat, saveDC, mod, d20, total,
     d20rolls: luck ? [d1, ...(d2 == null ? [] : [d2]), luck.reroll] : (d2 == null ? null : [d1, d2]),
-    rollMode: conditionMode,
+    rollMode,
     passed: d20 === 20 || (d20 !== 1 && total >= saveDC),
   };
 }
 
 // Jet de sauvegarde synchrone pour un effet d'arme de créature à l'impact
-// (bonus avec JS, hors pipeline technique). Honore avantage/désavantage d'état et
-// le bonus de set d'armure ; pas de relance de chance (effet secondaire).
+// (bonus avec JS, hors pipeline technique). Honore les états et les effets
+// d'armure ; pas de relance de chance (effet secondaire).
 // Réussite = nat 20, ou total ≥ DD hors nat 1.
 function _beastImpactSave(target, stat, dc) {
   const saveStat = stat || 'constitution';
   const saveDC = Math.max(1, Math.min(40, parseInt(dc, 10) || 12));
-  const mode = _conditionStatRollMode(target, saveStat, 'save') || 'normal';
+  const mode = _savingThrowRollMode(target, saveStat);
   const d1 = Math.floor(Math.random() * 20) + 1;
   const d2 = (mode === 'advantage' || mode === 'disadvantage') ? Math.floor(Math.random() * 20) + 1 : null;
   const d20 = mode === 'advantage' ? Math.max(d1, d2) : mode === 'disadvantage' ? Math.min(d1, d2) : d1;
@@ -9841,12 +9841,8 @@ async function _zoneValidate(finalize = true) {
   const _zLay = _zShape === 'cone' ? _coneLayout(srcId, x, y, wPx, hPx, _zoneCtx?.coneDirManual || _zoneCtx?.coneDirEff) : { w: wPx, h: hPx, dir: null };
   const _zoneHit = { x, y, width: _zLay.w, height: _zLay.h, shape: _zShape, cellSize: CELL, coneDir: _zLay.dir };
   const targets = Object.entries(VS.tokens)
-    .filter(([, e]) => {
-      if (!e.data || e.data.pageId !== VS.activePage?.id) return false;
-      if (e.data.id === srcId) return false;   // le lanceur ne subit JAMAIS sa propre zone
-      if (!e.data.visible && !STATE.isAdmin) return false;
-      if (opt.friendlyOnly && e.data.type === 'enemy') return false;
-      if (opt.hostileOnly && e.data.type !== 'enemy') return false;
+    .filter(([id, e]) => {
+      if (!canTargetZoneToken(e.data, opt, { isCaster: id === srcId, pageId: VS.activePage?.id, isAdmin: STATE.isAdmin })) return false;
       const dims = _tokenDims(e.data);
       return tokenFootprintIntersectsZone(
         { col: e.data.col, row: e.data.row, width: dims.w, height: dims.h },
@@ -12360,10 +12356,7 @@ async function _vttRollAttack() {
           let passed = immune;
           let saveResult = null;
           if (!immune && saveStat && saveDC > 0) {
-            const rawBaseMode = _conditionStatRollMode(curTgtData, saveStat, 'save');
-            const baseMode = rawBaseMode === 'normal' ? '' : rawBaseMode;
-            const resistanceMode = resistance?.k === 'res' ? 'advantage' : resistance?.k === 'vul' ? 'disadvantage' : '';
-            const rollMode = baseMode && resistanceMode && baseMode !== resistanceMode ? 'normal' : (resistanceMode || baseMode || 'normal');
+            const rollMode = _savingThrowRollMode(curTgtData, saveStat, resistance);
             const d1 = Math.floor(Math.random() * 20) + 1;
             const d2 = rollMode === 'advantage' || rollMode === 'disadvantage' ? Math.floor(Math.random() * 20) + 1 : null;
             const d20 = rollMode === 'advantage' ? Math.max(d1, d2) : rollMode === 'disadvantage' ? Math.min(d1, d2) : d1;
@@ -13767,6 +13760,7 @@ function _initListeners() {
     // Changement de round → re-render du chat : les boutons « Bouclier réactif »
     // sont bornés au round courant, ceux du round précédent doivent disparaître.
     if (previousRound !== (VS.session?.combat?.round ?? 0)) _rebuildChatLog();
+    else if (JSON.stringify(previousSession?.removedCharacters) !== JSON.stringify(VS.session.removedCharacters)) _rebuildChatLog();
     _renderMjRulerRemote(VS.session.mjRuler, { fromSession: true, confirmed: !snap.metadata.fromCache });
     _renderShortRest();
     _checkShortRestAutoApply();
@@ -16032,6 +16026,14 @@ export function _activeConditionsOf(token) {
 /** Mode de jet apporté par les états pour une caractéristique donnée. */
 export function _conditionStatRollMode(token, statKey, kind = 'check') {
   return conditionStatRollMode(_activeConditionsOf(token), statKey, kind);
+}
+
+export function _savingThrowRollMode(token, statKey, resistance) {
+  // Les créatures et invocations ne portent pas implicitement l'armure de leur propriétaire.
+  const wearer = token?.npcId ? VS.npcs[token.npcId]
+    : token?.beastId || token?.summonKind ? null : _characterForToken(token);
+  const armorSet = wearer ? getArmorSetData(wearer) : undefined;
+  return savingThrowRollMode(_activeConditionsOf(token), statKey, { armorSet, resistance });
 }
 
 /** Helper : retourne les modificateurs avantage/désavantage d'un attaquant et d'une cible
