@@ -86,7 +86,6 @@ function _bstSyncRoute({ replace = false } = {}) {
 
 // ── Refonte fiche MJ (v2) — état local des sections éditables ─────────────────
 let _bstDmgEdit  = false;         // Défenses : mode édition (segments) vs lecture
-let _bstDmgTab   = 'types';       // Défenses, onglet actif en édition : types | formes | etats
 const _bstArmeOpen = new Set();   // ids d'armes dépliées (tiroir « régler le détail »)
 let _bstRiderMenuAid = null;      // arme dont le menu « + effet à l'impact » est ouvert
 const _bstTest = {};              // dernier jet d'essai ⚄ par arme (id → résultat testAttack)
@@ -3306,7 +3305,6 @@ Object.assign(bstHandlers, {
   selectRang:     (el) => _bstSelectRangPanel(el.dataset.id, el.dataset.rang),
   toggleHidden:   (el) => _bstToggleHidden(el.dataset.id),
   dmgEdit:        ()   => { _bstDmgEdit = !_bstDmgEdit; _bstResyncPanel(); },
-  dmgTab:         (el) => { _bstDmgTab = el.dataset.k || 'types'; _bstResyncPanel(); },
   setRel:         (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetRel(c, el.dataset.t, el.dataset.k || null); _bstResyncPanel(); } },
   setForm:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; const cur = _bstFormOf(c, el.dataset.f)[el.dataset.ax] || ''; _bstSetForm(c, el.dataset.f, el.dataset.ax, cur === el.dataset.v ? '' : el.dataset.v); _bstResyncPanel(); },
   setEtatRel:     (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; const cur = _bstEtatOf(c, el.dataset.t); const cd = (STORE.conditions || []).find(x => x.id === el.dataset.t); _bstSetEtatRel(c, el.dataset.t, cur === el.dataset.v ? '' : el.dataset.v, cd?.label); _bstResyncPanel(); },
