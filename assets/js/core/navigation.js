@@ -145,7 +145,7 @@ const FEATURE_CSS = {
   // et réutilisé par ces pages → sinon leur modale s'affiche sans style.
   world:      ['histoire.css', 'free-page.css', 'world.css'],
   diapo:      ['diapo.css', 'free-page.css'],
-  players:    ['histoire.css', 'players.css', 'free-page.css'],
+  players:    ['histoire.css', 'players.css'],
   // agenda.css : le bandeau du Bastion est construit avec les classes partagées
   // `.ag-top`/`.ag-scope`/`.ag-menu`/`.ag-tabs` (entièrement scopées `.ag-*`) →
   // sinon le bandeau s'affiche sans mise en forme. bastion.css garde ses ajouts `bs-*`.

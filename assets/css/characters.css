@@ -5556,20 +5556,11 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
 .cs-v3 .profil-side-card h4 { margin: 0 0 10px; font-size: .68rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--text-muted); }
 .cs-v3 .profil-bio-card .profil-text { width: 100%; max-width: none; margin: 0; box-sizing: border-box; }
 .cs-v3 .profil-bio-card .section-action { margin-top: 10px !important; }
-.cs-v3 .profil-bio-card:has(.free-page-editor) {
-  padding: 12px;
-}
-.cs-v3 .profil-bio-card:has(.free-page-editor) > h4 {
-  margin: 0 0 8px;
-}
-.cs-v3 .profil-bio-savebar {
+.cs-v3 .profil-bio-saveactions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 7px;
   margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
 }
 /* Interrupteur MJ : autoriser le joueur à composer sa bio (admin-only) */
 .cs-v3 .profil-bio-lock {
@@ -5580,25 +5571,8 @@ mark.rl-mk { background:color-mix(in srgb,var(--amber) 32%,transparent); color:i
 }
 .cs-v3 .profil-bio-lock input { accent-color: var(--amber, #f4c430); cursor: pointer; }
 .cs-v3 .profil-bio-lock:hover { border-color: rgba(244,196,48,.4); color: var(--text); }
-.cs-v3 .profil-bio-savebar > span {
-  color: var(--text-dim);
-  font-size: .7rem;
-}
-.cs-v3 .profil-bio-saveactions {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  flex: 0 0 auto;
-}
-.cs-v3 .profil-free-page {
-  width: 100%;
-  min-width: 0;
-  min-height: 220px;
-}
 @media (max-width: 760px) {
   .cs-v3 .profil-layout.is-bio-editing .profil-meta-stack { grid-template-columns: 1fr; }
-  .cs-v3 .profil-bio-savebar { align-items: stretch; flex-direction: column; }
-  .cs-v3 .profil-bio-saveactions { width: 100%; }
   .cs-v3 .profil-bio-saveactions .btn { flex: 1; }
 }
 .cs-v3 .profil-fact {

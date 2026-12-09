@@ -20,7 +20,7 @@ import { _tokRef } from './vtt-refs.js';
 import { _live } from './vtt-effective.js';
 import { _renderInspectorSoon } from './vtt-inspector.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
-import { CONDITION_LIBRARY, CONDITION_BY_ID, _loadConditionsOverrides, _consumeLuckyReroll, _conditionStatRollMode, _vttConditionsBeforeStateApplication, _vttPatchTokenOptimistically, _vttLogTargetFields } from './vtt.js';
+import { CONDITION_LIBRARY, CONDITION_BY_ID, _loadConditionsOverrides, _consumeLuckyReroll, _savingThrowRollMode, _vttConditionsBeforeStateApplication, _vttPatchTokenOptimistically, _vttLogTargetFields } from './vtt.js';
 
 function getVttConditionLibrary() {
   return CONDITION_LIBRARY.map(c => ({
@@ -311,16 +311,6 @@ export function etatResistanceEntry(token, condId, lib) {
   return null;
 }
 
-// Combine deux modes de lancer (avantage/désavantage) — opposés = annulés.
-export function _combineSaveMode(a, b) {
-  const na = a && a !== 'normal' ? a : '';
-  const nb = b && b !== 'normal' ? b : '';
-  if (!na) return nb || 'normal';
-  if (!nb) return na;
-  if (na === nb) return na;
-  return 'normal';
-}
-
 /** Lance un jet de sauvegarde pour tenter de finir l'état. */
 export async function _vttConditionSave(tokenId, idx, button = null) {
   const t = VS.tokens[tokenId]?.data; if (!t) return;
@@ -334,7 +324,6 @@ export async function _vttConditionSave(tokenId, idx, button = null) {
   const np = t.npcId ? VS.npcs[t.npcId] : null;
   const statSrc = ch || np || { stats: {} };
   const modVal = ch || np ? mod(statSrc) : 0;
-  const conditionMode = _conditionStatRollMode(t, statKey, 'save');
   // Maîtrise d'état (perso : fiche → Capacités ; créature : Défenses → États) :
   // immunité = réussite garantie (aucun jet) · résistance = avantage · vulnérabilité = désavantage.
   const _etatRes = etatResistanceEntry(t, cond.id, lib);
@@ -364,8 +353,7 @@ export async function _vttConditionSave(tokenId, idx, button = null) {
     }
     return;
   }
-  const _etatMode = _etatRes?.k === 'res' ? 'advantage' : _etatRes?.k === 'vul' ? 'disadvantage' : '';
-  const effMode = _combineSaveMode(conditionMode, _etatMode);
+  const effMode = _savingThrowRollMode(t, statKey, _etatRes);
   const firstD20 = Math.floor(Math.random()*20)+1;
   const secondD20 = effMode === 'advantage' || effMode === 'disadvantage'
     ? Math.floor(Math.random()*20)+1 : null;

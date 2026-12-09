@@ -17,9 +17,9 @@ import { showNotif } from '../../shared/notifications.js';
 import { _tokRef } from './vtt-refs.js';
 import { _live, _scaledEnchantConditionFields } from './vtt-effective.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
-import { _vttPickAggroHolder, etatResistanceEntry, _combineSaveMode } from './vtt-conditions.js';
+import { _vttPickAggroHolder, etatResistanceEntry } from './vtt-conditions.js';
 import { bumpHeal } from '../../shared/stats.js';
-import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _conditionStatRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
+import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _savingThrowRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
 
 /** Applique les buffs d'enchantement (mode Dégâts arme OU mode État sur allié). */
 export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
@@ -209,7 +209,6 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
   const targetWrites = Promise.all(targetIds.map(async tid => {
     const td = VS.tokens[tid]?.data; if (!td) return;
     const saveMod = _tokenStatMod(td, aff.saveStat);
-    const conditionMode = _conditionStatRollMode(td, aff.saveStat, 'save');
     // Maîtrise d'état de la CIBLE (fiche → onglet Capacités) : immunité = résiste
     // d'office, résistance = avantage, vulnérabilité = désavantage au JS.
     const _etatLib = (mode === 'etat' && aff.etatId) ? CONDITION_BY_ID[aff.etatId] : null;
@@ -218,7 +217,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
     // vul = désavantage au JS.
     const _etatRes = mode === 'etat' ? etatResistanceEntry(td, aff.etatId, _etatLib) : null;
     const _immune = _etatRes?.k === 'imm';
-    const effMode = _combineSaveMode(conditionMode, _etatRes?.k === 'res' ? 'advantage' : _etatRes?.k === 'vul' ? 'disadvantage' : '');
+    const effMode = _savingThrowRollMode(td, aff.saveStat, _etatRes);
     const firstRoll = Math.floor(Math.random() * 20) + 1;
     const secondRoll = effMode === 'advantage' || effMode === 'disadvantage'
       ? Math.floor(Math.random() * 20) + 1 : null;

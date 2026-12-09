@@ -433,6 +433,18 @@ export const PROFILS = [
   { lbl: 'Aucun' },
 ];
 
+// Gabarits d'arme naturelle : créent une attaque jouable en un clic. `a` suit la forme
+// de données de l'app (`damageTypeId`, `portee` texte, `usage`). L'appelant replie
+// `damageTypeId` sur un type existant si absent de la base.
+export const ARMES_TPL = [
+  { lbl: 'Griffes',    a: { nom: 'Griffes', degats: '1d6', degatsStat: 'force', toucherStat: 'force', portee: 'contact', format: 'physique', damageTypeId: 'tranchant' } },
+  { lbl: 'Morsure',    a: { nom: 'Morsure', degats: '1d8', degatsStat: 'force', toucherStat: 'force', portee: 'contact', format: 'physique', damageTypeId: 'perforant' } },
+  { lbl: 'Écrasement', a: { nom: 'Écrasement', degats: '2d6', degatsStat: 'force', toucherStat: 'force', portee: 'contact', format: 'physique', damageTypeId: 'contondant' } },
+  { lbl: 'Souffle',    a: { nom: 'Souffle', degats: '3d6', degatsStat: 'constitution', toucherAuto: true, portee: 'cône 6 m', format: 'magique', damageTypeId: 'feu', usage: { k: 'recharge', v: 5 } } },
+  { lbl: 'Projectile', a: { nom: 'Crachat', degats: '1d6', degatsStat: 'dexterite', toucherStat: 'dexterite', portee: '18 m', format: 'physique', damageTypeId: 'acide' } },
+  { lbl: 'Décharge',   a: { nom: 'Décharge arcanique', degats: '2d6', degatsStat: 'intelligence', toucherStat: 'intelligence', portee: '12 m', format: 'magique', damageTypeId: 'force' } },
+];
+
 // ══════════════════════════════════════════════════════════════════════════════
 // MATH PURE — probabilités et jet d'essai. AUCUNE dépendance externe.
 // d20 : 1 rate toujours, 20 touche toujours.

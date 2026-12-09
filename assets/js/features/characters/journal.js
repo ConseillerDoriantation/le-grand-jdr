@@ -10,7 +10,6 @@
 // par le routeur après rendu), getCurrentJournalSub, et les handlers câblés par
 // characters.js (registre data-action / data-change / data-blur).
 // ══════════════════════════════════════════════════════════════════════════════
-import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { updateInCol } from '../../data/firestore.js';
 import { _esc } from '../../shared/html.js';
@@ -21,7 +20,7 @@ import {
 } from '../../shared/modal.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
 import { quillEditorHtml, bindQuillEditors } from '../../shared/rich-text-quill.js';
-import { saveNote, scheduleNoteAutosave } from './tabs.js';
+import { saveNote, scheduleNoteAutosave, syncCharNotes } from './tabs.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 // Échelle partagée Relations / PNJ (clés historiques conservées) :
 // {k:'ennemi',lbl:'Hostile'}, {k:'mefiance',lbl:'Méfiant'}, {k:'neutre',lbl:'Neutre'},
@@ -383,21 +382,8 @@ async function _onNotesReordered(c) {
 }
 
 async function _flushOpenNote() {
-  if (!Number.isInteger(_openNote)) return;
-  const c = charSession.getCurrentChar();
-  const note = c?.notesList?.[_openNote];
-  const editor = document.getElementById(`note-area-${_openNote}`);
-  if (!note || !editor) return;
-  const titleInput = document.getElementById(`note-modal-title-${_openNote}`);
-  const nextTitle = titleInput?.value.trim() || 'Note sans titre';
-  const titleChanged = !!titleInput && note.titre !== nextTitle;
-  const contentChanged = editor.closest('.rtq-wrap')?.dataset.quillDirty === 'true';
-  if (titleChanged) {
-    note.titre = nextTitle;
-    _syncCharNotes(c);
-  }
-  if (!titleChanged && !contentChanged) return;
-  await saveNote(_openNote, { silent: true });
+  if (!Number.isInteger(_openNote) || !document.getElementById(`note-modal-title-${_openNote}`)) return true;
+  return saveNote(_openNote, { silent: true });
 }
 
 function _openNoteModal(c, idx, canEdit) {
@@ -413,6 +399,7 @@ function _openNoteModal(c, idx, canEdit) {
     return true;
   });
   if (canEdit) {
+    document.getElementById(`note-modal-title-${idx}`)?.addEventListener('input', () => scheduleNoteAutosave(`note-area-${idx}`));
     requestAnimationFrame(() => {
       const body = document.getElementById('modal-body');
       if (body) bindQuillEditors(body, { onUserEdit: scheduleNoteAutosave });
@@ -421,14 +408,15 @@ function _openNoteModal(c, idx, canEdit) {
 }
 
 async function _csV3ToggleNote(idx) {
-  await _flushOpenNote();
+  if (!await _flushOpenNote()) return;
   const c = charSession.getCurrentChar(); if (!c) return;
   _openNoteModal(c, idx, charSession.getCanEditChar());
 }
 
 async function _csV3SaveOpenNote() {
-  if (!Number.isInteger(_openNote)) return;
-  await _flushOpenNote();
+  const idx = _openNote;
+  if (!Number.isInteger(idx) || !await _flushOpenNote()) return;
+  _refreshNoteOverview(idx, charSession.getCurrentChar()?.notesList?.[idx]);
   showNotif('Note enregistrée.', 'success');
 }
 
@@ -450,24 +438,23 @@ async function _csV3CloseNote() {
   if (_closingNoteModal) return;
   _closingNoteModal = true;
   const closingIdx = _openNote;
-  try { await _flushOpenNote(); }
-  finally {
+  try {
+    if (!await _flushOpenNote()) return;
     const c = charSession.getCurrentChar();
     _refreshNoteOverview(closingIdx, c?.notesList?.[closingIdx]);
     _openNote = null;
     clearModalCloseGuard();
     closeModalDirect();
-    _closingNoteModal = false;
-  }
+  } finally { _closingNoteModal = false; }
 }
 
 async function _csV3AddNote() {
-  await _flushOpenNote();
+  if (!await _flushOpenNote()) return;
   const c = charSession.getCurrentChar(); if (!c) return;
   const notes = Array.isArray(c.notesList) ? [...c.notesList] : [];
   notes.push({ titre: 'Nouvelle note', contenu: '', date: new Date().toLocaleDateString('fr-FR') });
   c.notesList = notes;
-  _syncCharNotes(c);
+  syncCharNotes(c);
   _openNote = notes.length - 1;
   _currentJournalSub = 'notes';
   charSession.renderTab('journal', c, charSession.getCanEditChar());
@@ -482,11 +469,11 @@ async function _csV3DeleteNote(idx) {
   if (!await confirmModal(`Supprimer la note <b>${_esc(c.notesList[idx].titre || 'sans titre')}</b> ?`, {
     title: 'Supprimer la note', confirmLabel: 'Supprimer', icon: '🗑️', danger: true,
   })) return;
-  if (_openNote !== idx) await _flushOpenNote();
+  if (_openNote !== idx && !await _flushOpenNote()) return;
   const notes = [...c.notesList];
   notes.splice(idx, 1);
   c.notesList = notes;
-  _syncCharNotes(c);
+  syncCharNotes(c);
   if (_openNote === idx) _openNote = null;
   else if (Number.isInteger(_openNote) && idx < _openNote) _openNote -= 1;
   _currentJournalSub = 'notes';
@@ -496,18 +483,6 @@ async function _csV3DeleteNote(idx) {
     showNotif('Note supprimée.', 'success');
   } catch (e) { console.error('[note delete]', e); showNotif('Erreur lors de la suppression.', 'error'); }
 }
-// Aligne la liste de notes sur la référence de perso que le rendu relit
-// (getCurrentChar) + l'entrée du cache STATE.characters. Sans ça, un re-render
-// (ouvrir/replier une note) relisait un ancien objet et le titre/contenu
-// « revenait » tant qu'on n'avait pas rechargé la page.
-function _syncCharNotes(c) {
-  if (!c?.id) return;
-  const cur = charSession.getCurrentChar();
-  if (cur && cur !== c && cur.id === c.id) cur.notesList = c.notesList;
-  const inList = (STATE.characters || []).find(x => x.id === c.id);
-  if (inList && inList !== c) inList.notesList = c.notesList;
-}
-
 export {
   renderCharJournal,
   _bindNotesDnd, _bindQuetesDnd,
