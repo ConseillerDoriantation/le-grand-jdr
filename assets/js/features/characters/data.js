@@ -217,7 +217,7 @@ function _csEditorHtml() {
 }
 function _csStp(field, val, min, max) {
   const a = `data-cs-step="${field}" data-min="${min}" data-max="${max}"`;
-  return `<div class="wf-stp"><button type="button" ${a} data-dir="-1">−</button><span>${val} c</span><button type="button" ${a} data-dir="1">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" ${a} data-dir="-1">−</button><span>${val} c</span><button aria-label="Augmenter" type="button" ${a} data-dir="1">+</button></div>`;
 }
 // Bannières d'alerte (calculées sur le brouillon à chaque rendu).
 function _csAlertsHtml(s) {
@@ -629,7 +629,7 @@ function _wfProfileHtml(f) {
     <div class="wf-pf"><span>Carac de toucher</span><select class="wf-sel sans" data-wf-toucher>${statOpt(d.toucherStat || '')}</select></div>
     <div class="wf-pf"><span>Maniement</span><div class="wf-seg">${[['', 'Libre'], ...WEAPON_HANDS_OPTIONS.map(v => [v, v])].map(([v, l]) => `<button type="button" class="${(d.mains || '') === v ? 'on' : ''}" data-wf-mains="${v}">${l}</button>`).join('')}</div></div>
     <div class="wf-pf"><span>Portée</span><input class="wf-fi sans" value="${_esc(d.portee || '')}" maxlength="30" placeholder="1, 18/54…" data-wf-portee></div>
-    <div class="wf-pf"><span>Bonus de CA</span><div class="wf-stp"><button type="button" data-wf-ca="-1">−</button><span>${d.caBonus > 0 ? '+' : ''}${d.caBonus || 0}</span><button type="button" data-wf-ca="1">+</button></div></div>
+    <div class="wf-pf"><span>Bonus de CA</span><div class="wf-stp"><button aria-label="Diminuer" type="button" data-wf-ca="-1">−</button><span>${d.caBonus > 0 ? '+' : ''}${d.caBonus || 0}</span><button aria-label="Augmenter" type="button" data-wf-ca="1">+</button></div></div>
   </div>
   <p class="wf-pline">Sur l’arme : <b>${_esc(weaponDefaultsSummary(d, statShort) || 'aucun pré-remplissage')}</b>. Une valeur saisie à la main n’est jamais écrasée.</p>`;
 }
@@ -658,7 +658,7 @@ function _wfTechniquesHtml(f) {
 const _wfPct = p => `${Math.round(p * 100)}%`;
 const _wfSg1 = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.0', '')}`;
 function _wfSimStp(field, val, { min, max, pre = '' } = {}) {
-  return `<div class="wf-stp"><button type="button" data-wf-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button type="button" data-wf-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" data-wf-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button aria-label="Augmenter" type="button" data-wf-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
 }
 function _wfCmpRow(label, a, b, fmt, better) {
   const cls = b > a ? (better === 'up' ? 'up' : 'dn') : b < a ? (better === 'up' ? 'dn' : 'up') : '';
@@ -679,7 +679,7 @@ function _wfSimHtml() {
     <span>Bonus d'attaque</span>${_wfSimStp('atk', P.atk, { min: -5, max: 20, pre: P.atk > 0 ? '+' : '' })}
     <span>CA de la cible</span>${_wfSimStp('ca', P.ca, { min: 5, max: 30 })}
     <span>Mod. de carac</span>${_wfSimStp('mod', P.mod, { min: -3, max: 12, pre: P.mod > 0 ? '+' : '' })}
-    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button type="button" class="wf-sw${P.adv ? ' on' : ''}" data-wf-simadv role="switch" aria-checked="${P.adv}"></button></label>
+    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button aria-label="Avantage" type="button" class="wf-sw${P.adv ? ' on' : ''}" data-wf-simadv role="switch" aria-checked="${P.adv}"></button></label>
   </div>`;
 
   if (simT) {
@@ -1116,7 +1116,7 @@ function _dtRulesHtml(t) {
   if (me !== 'none') h += rl('↳ Pour les attaques', 'Si ton système distingue magie et physique', _dtSeg('rules.missScope', scope, [['always', 'Toutes'], ['magic', 'Magiques'], ['physical', 'Physiques']]), true);
   h += rl('Pénétration d’armure', 'Part de la CA de la cible ignorée au toucher', _dtStp('rules.armorPen', r.armorPen || 0, { min: 0, max: 100, step: 5, suf: '%' }));
   h += rl('Bonus de dégâts', 'Ajouté à chaque jet, critique compris', _dtStp('rules.dmgBonus', r.dmgBonus || 0, { min: -10, max: 10, pre: (r.dmgBonus || 0) > 0 ? '+' : '' }));
-  h += rl('Émet de la lumière', 'Une source lumineuse de cet élément', `<button type="button" class="wf-sw${damageTypeEmitsLight(t) ? ' on' : ''}" data-dt-light role="switch" aria-checked="${damageTypeEmitsLight(t)}"></button>`);
+  h += rl('Émet de la lumière', 'Une source lumineuse de cet élément', `<button aria-label="Émet de la lumière" type="button" class="wf-sw${damageTypeEmitsLight(t) ? ' on' : ''}" data-dt-light role="switch" aria-checked="${damageTypeEmitsLight(t)}"></button>`);
   h += `</div>`;
   const sum = _dtRuleSummary(t);
   h += `<p class="wf-pline">En jeu : <b>${_esc(sum || 'aucune règle')}</b>${sum ? '' : ' · se comporte comme un type neutre, à la D&D'}.</p>`;
@@ -1206,7 +1206,7 @@ function _dtBestiaryHtml(t) {
 
 // ── Simulation (colonne droite) ──
 function _dtSimStp(field, val, { min, max, pre = '' } = {}) {
-  return `<div class="wf-stp"><button type="button" data-dt-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button type="button" data-dt-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" data-dt-sim="${field}" data-dir="-1" data-min="${min}" data-max="${max}">−</button><span>${pre}${val}</span><button aria-label="Augmenter" type="button" data-dt-sim="${field}" data-dir="1" data-min="${min}" data-max="${max}">+</button></div>`;
 }
 function _dtActiveRules(rules) {
   const r = rules || {}, out = [];
@@ -1234,8 +1234,8 @@ function _dtSimHtml() {
     <span>Bonus d'attaque</span>${_dtSimStp('atk', _dtSim.atk, { min: -5, max: 20, pre: _dtSim.atk > 0 ? '+' : '' })}
     <span>CA de la cible</span>${_dtSimStp('ca', _dtSim.ca, { min: 5, max: 30 })}
     <span>Mod. de carac</span>${_dtSimStp('mod', _dtSim.mod, { min: -3, max: 12, pre: _dtSim.mod > 0 ? '+' : '' })}
-    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button type="button" class="wf-sw${_dtSim.adv ? ' on' : ''}" data-dt-simadv role="switch" aria-checked="${_dtSim.adv}"></button></label>
-    ${restrictive ? `<span>Attaque magique</span><label class="wf-mini" style="justify-content:flex-end"><button type="button" class="wf-sw${_dtSim.magic ? ' on' : ''}" data-dt-simmagic role="switch" aria-checked="${_dtSim.magic}"></button></label>` : ''}
+    <span>Avantage</span><label class="wf-mini" style="justify-content:flex-end"><button aria-label="Avantage" type="button" class="wf-sw${_dtSim.adv ? ' on' : ''}" data-dt-simadv role="switch" aria-checked="${_dtSim.adv}"></button></label>
+    ${restrictive ? `<span>Attaque magique</span><label class="wf-mini" style="justify-content:flex-end"><button aria-label="Attaque magique" type="button" class="wf-sw${_dtSim.magic ? ' on' : ''}" data-dt-simmagic role="switch" aria-checked="${_dtSim.magic}"></button></label>` : ''}
   </div>`;
   // Cible (affinité)
   h += `<div class="wf-sec"><span class="wf-lbl">Cible</span><div class="wf-seg" style="flex-wrap:wrap">${_DT_AFFINITIES.map(a => `<button type="button" class="${_dtSimAff === a.key ? 'on' : ''}" data-dt-aff="${a.key}">${_esc(a.label)}</button>`).join('')}</div></div>`;
@@ -1332,7 +1332,7 @@ function _renderDamageTypesModal() {
 function _dtStp(field, val, o = {}) {
   const { step = 1, min = 0, max = 99, pre = '', suf = '' } = o;
   const a = `data-dt-step="${field}" data-step="${step}" data-min="${min}" data-max="${max}"`;
-  return `<div class="wf-stp"><button type="button" ${a} data-dir="-1">−</button><span>${pre}${val}${suf}</span><button type="button" ${a} data-dir="1">+</button></div>`;
+  return `<div class="wf-stp"><button aria-label="Diminuer" type="button" ${a} data-dir="-1">−</button><span>${pre}${val}${suf}</span><button aria-label="Augmenter" type="button" ${a} data-dir="1">+</button></div>`;
 }
 function _dtSeg(field, val, opts) { return `<div class="wf-seg">${opts.map(([v, l]) => `<button type="button" class="${val === v ? 'on' : ''}" data-dt-set="${field}:${v}">${_esc(l)}</button>`).join('')}</div>`; }
 

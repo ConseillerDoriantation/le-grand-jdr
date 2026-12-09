@@ -95,7 +95,7 @@ function _rowHtml(item, index) {
   const count = _state.counts[item.id] || 0;
   const plural = config.plural ? `
     <span class="rka-field rka-plural"><input value="${_esc(item.plural || '')}" data-input="_rkaField" data-id="${_esc(item.id)}" data-field="plural" maxlength="32" placeholder="${_esc(catalogAutoPlural(item.label) || 'Pluriel')}" aria-label="Libellé des filtres"><small>${item.plural ? 'Filtre' : 'Filtre · auto'}</small></span>` : '';
-  return `<article class="rka-row${selected ? ' on' : ''}${tone === 'error' ? ' bad' : ''}" style="--c:${_esc(item.color)}" data-action="_rkaSelect" data-id="${_esc(item.id)}">
+  return `<article class="rka-row${selected ? ' on' : ''}${tone === 'error' ? ' bad' : ''}" style="--c:${_esc(item.color)}" data-action="_rkaSelect" role="button" data-id="${_esc(item.id)}">
     <button type="button" class="rka-grip" title="Glisser pour réordonner" aria-label="Réordonner">⠿</button>
     <span class="rka-pop-wrap"><button type="button" class="rka-token" data-action="_rkaPop" data-id="${_esc(item.id)}" aria-expanded="${pop}" title="${config.emoji ? 'Icône et couleur' : 'Couleur'}">${config.emoji ? (_esc(item.emoji) || '<i class="placeholder">+</i>') : '<i></i>'}</button>${pop ? _popoverHtml(item) : ''}</span>
     <span class="rka-field"><input class="${tone === 'error' ? 'bad' : ''}" value="${_esc(item.label || '')}" data-input="_rkaField" data-id="${_esc(item.id)}" data-field="label" maxlength="32" placeholder="Nom ${config.fem ? 'de la catégorie' : 'du rang'}" aria-label="Nom"><small class="${tone === 'error' ? 'error' : ''}">${status}</small></span>

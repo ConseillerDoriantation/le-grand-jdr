@@ -319,7 +319,7 @@ export function _renderTrayImpl() {
     const actionBtn = t.type === 'enemy'
       ? `<button class="vtt-scene-token-remove" data-vtt-fn="_vttDeleteToken" data-vtt-args="${t.id}" title="Supprimer de la scène">×</button>`
       : `<button class="vtt-scene-token-remove" data-vtt-fn="_vttRetireToken" data-vtt-args="${t.id}" title="${isSummon ? 'Dissiper cette invocation' : 'Renvoyer en réserve'}">${isSummon ? '×' : '↩'}</button>`;
-    return `<div class="vtt-scene-token ${VS.selected === t.id ? 'active' : ''}${t.visible === false ? ' is-hidden' : ''}" data-vtt-fn="_vttSelectFromTray" data-vtt-args="${t.id}" title="${_esc(ld.displayName ?? t.name)}${hpKnownL ? ` · PV ${hp}/${hpm}` : ''}${t.visible === false ? ' · Caché aux joueurs' : ''}">
+    return `<div class="vtt-scene-token ${VS.selected === t.id ? 'active' : ''}${t.visible === false ? ' is-hidden' : ''}" data-vtt-fn="_vttSelectFromTray" role="button" data-vtt-args="${t.id}" title="${_esc(ld.displayName ?? t.name)}${hpKnownL ? ` · PV ${hp}/${hpm}` : ''}${t.visible === false ? ' · Caché aux joueurs' : ''}">
       <div class="vtt-scene-token-ring" style="--hp:${Math.round(rat * 100)}%;--hc:${hpKnownL ? hpColor(rat) : '#64748b'};--tc:${TYPE_COLOR[t.type] ?? '#888'}">
       <div class="vtt-tray-dot">
         ${ld.displayImage
@@ -531,7 +531,7 @@ function _pageCard(p, broadcastId, { showFolder = false } = {}) {
     ? `<span title="${stats.players} joueur(s), ${stats.npcs} PNJ, ${stats.enemies} ennemi(s)">♟ ${stats.total}</span>`
     : '';
   const sendIcon = '<svg class="vtt-page-action-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M8 8a5.6 5.6 0 0 0 0 8M16 8a5.6 5.6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>';
-  return `<div class="vtt-page-item ${cls}" data-page-id="${p.id}" data-vtt-fn="_vttSwitchPage" data-vtt-args="${p.id}" title="Ouvrir ${_esc(p.name)}">
+  return `<div class="vtt-page-item ${cls}" data-page-id="${p.id}" data-vtt-fn="_vttSwitchPage" role="button" data-vtt-args="${p.id}" title="Ouvrir ${_esc(p.name)}">
     <span class="vtt-page-item-grip" title="Glisser pour déplacer">⠿</span>
     <div class="vtt-page-thumb ${thumb ? '' : 'is-empty'}">
       ${thumb ? `<img src="${_esc(thumb)}" alt="Aperçu de ${_esc(p.name)}" loading="lazy">` : '<span class="vtt-page-thumb-grid" aria-hidden="true"></span>'}
@@ -714,7 +714,7 @@ export function _renderPageList() {
       const label = _pageFolderLabel(f);
       const closed = !q && _pageFoldClosed.has(f);
       return `<div class="vtt-page-folder${closed?' closed':''}" data-folder="${encodeURIComponent(f)}">
-        <div class="vtt-page-folder-hd" data-vtt-fn="_vttPageFolderToggle" data-vtt-args="${encodeURIComponent(f)}" data-page-folder-context="${encodeURIComponent(f)}" title="Ouvrir ou fermer · clic droit pour les actions">
+        <div class="vtt-page-folder-hd" data-vtt-fn="_vttPageFolderToggle" role="button" data-vtt-args="${encodeURIComponent(f)}" data-page-folder-context="${encodeURIComponent(f)}" title="Ouvrir ou fermer · clic droit pour les actions">
           <span class="vtt-page-folder-grip" title="Glisser pour réordonner">⠿</span>
           <span class="vtt-page-folder-chev">▸</span>
           <span class="vtt-page-folder-name">${_esc(label)}</span>

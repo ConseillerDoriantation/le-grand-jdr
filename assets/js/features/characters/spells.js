@@ -3903,7 +3903,7 @@ function _renderInvocationConfigBody() {
           ].filter(Boolean).join(' · ');
           return `
           <div class="inv-cfg-act">
-            <div class="inv-cfg-act-main" data-action="_invCfgEditAction" data-aidx="${ai}">
+            <div class="inv-cfg-act-main" data-action="_invCfgEditAction" role="button" data-aidx="${ai}">
               <span class="inv-cfg-act-name">🎬 ${_esc(a.nom || 'Action')}</span>
               <span class="inv-cfg-act-meta">${_meta}</span>
             </div>
@@ -3967,7 +3967,7 @@ function _renderInvImageBlock() {
     <div class="cs-inv-img-preview">${_invImageEdit ? `<img src="${_invImageEdit}" alt="">` : '<span>🐾</span>'}</div>
     <div class="cs-inv-img-actions">
       <button type="button" class="btn btn-outline btn-sm" data-action="_invPickImage">${_invImageEdit ? '🔄 Changer' : '⬆ Image'}</button>
-      ${_invImageEdit ? `<button type="button" class="btn btn-outline btn-sm" data-action="_invClearImage">✕</button>` : ''}
+      ${_invImageEdit ? `<button aria-label="Retirer l’image" type="button" class="btn btn-outline btn-sm" data-action="_invClearImage">✕</button>` : ''}
     </div>`;
 }
 function _refreshInvImageBlock() {
@@ -4220,7 +4220,7 @@ function _renderLibInvEditorBody() {
           const _inDeck = preparedSet.has(a);
           const _meta = [_inDeck ? '🃏 Préparé' : 'Hors Deck', _dmg ? `🎲 ${_esc(_dmg)}` : '', (a.runes||[]).length ? `${a.runes.length} rune${a.runes.length>1?'s':''}` : 'sans rune', a.pm ? `💧 ${a.pm} PM` : ''].filter(Boolean).join(' · ');
           return `<div class="inv-cfg-act${_inDeck ? ' is-prepared' : ''}">
-            <div class="inv-cfg-act-main" data-action="_libInvEditAction" data-aidx="${ai}">
+            <div class="inv-cfg-act-main" data-action="_libInvEditAction" role="button" data-aidx="${ai}">
               <span class="inv-cfg-act-name">🎬 ${_esc(a.nom || 'Action')}</span>
               <span class="inv-cfg-act-meta">${_meta}</span>
             </div>

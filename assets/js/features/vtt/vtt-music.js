@@ -649,7 +649,7 @@ function _renderRail() {
   const poolCount = _sounds.filter(s => !used.has(s.id)).length;
   const railRow = (sel, name, color, count, icon, plId) => {
     const playing = plId && _musicState.playing && _musicState.currentPlaylistId === plId && !_musicState.paused;
-    return `<div class="pl${_musicSel === sel ? ' sel' : ''}" data-vtt-fn="_vttMusicSelectRail" data-vtt-args="${sel}"${plId ? ` data-drop="${plId}" data-pl-id="${plId}"` : ''} tabindex="0">
+    return `<div class="pl${_musicSel === sel ? ' sel' : ''}" data-vtt-fn="_vttMusicSelectRail" role="button" data-vtt-args="${sel}"${plId ? ` data-drop="${plId}" data-pl-id="${plId}"` : ''} tabindex="0">
       ${plId ? `<span class="pl-grip" title="Déplacer la catégorie" aria-label="Déplacer la catégorie">${_mi('grip')}</span>` : ''}
       ${icon ? _mi(icon) : `<span class="dot" style="background:${color || '#6366f1'}"></span>`}
       <span class="nm">${_esc(name)}</span>${playing ? _MS_WAVE : ''}<span class="ct">${count}</span>

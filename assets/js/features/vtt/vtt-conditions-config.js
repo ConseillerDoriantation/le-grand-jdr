@@ -172,7 +172,7 @@ function _renderList() {
   host.innerHTML = rows.join('') || `<p class="vtt-cc-empty">Aucun état${_state.query ? ` pour « ${_esc(_state.query)} »` : ''}.</p>`;
 }
 
-const _stepper = (field, value, placeholder = '—', disabled = false) => `<span class="vtt-cc-stepper${disabled ? ' is-disabled' : ''}"><button type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|-1"${disabled ? ' disabled' : ''}>−</button><input type="number" value="${value ?? ''}" placeholder="${placeholder}" data-vtt-fn="_vttConditionConfigInput" data-vtt-on="input" data-vtt-args="${field}|$this"${disabled ? ' disabled' : ''}><button type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|1"${disabled ? ' disabled' : ''}>+</button></span>`;
+const _stepper = (field, value, placeholder = '—', disabled = false) => `<span class="vtt-cc-stepper${disabled ? ' is-disabled' : ''}"><button aria-label="Diminuer" type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|-1"${disabled ? ' disabled' : ''}>−</button><input type="number" value="${value ?? ''}" placeholder="${placeholder}" data-vtt-fn="_vttConditionConfigInput" data-vtt-on="input" data-vtt-args="${field}|$this"${disabled ? ' disabled' : ''}><button aria-label="Augmenter" type="button" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="step|${field}|1"${disabled ? ' disabled' : ''}>+</button></span>`;
 
 function _saveText(condition) {
   return condition.defaultSaveStat

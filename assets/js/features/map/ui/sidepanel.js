@@ -110,6 +110,7 @@ function onClick(e) {
   }
   const actionNode = e.target.closest('[data-action]');
   if (actionNode) {
+    if (actionNode.matches('a[href="#"]')) e.preventDefault();   // fil d'Ariane : pas de saut vers « # »
     emit('panel:action', {
       action: actionNode.dataset.action,
       placeId: actionNode.dataset.placeId,

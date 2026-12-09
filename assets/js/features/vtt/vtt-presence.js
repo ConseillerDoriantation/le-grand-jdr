@@ -165,7 +165,7 @@ function _renderPresenceCol() {
     const isOpen = VS.miniUid === p.uid;
     const isSelf = p.uid === myUid;
     return `<div class="vtt-pres-entry${isOpen?' is-open':''}${isSelf?' is-self':''}"
-      data-vtt-fn="_vttToggleMiniSheet" data-vtt-args="${p.uid}"
+      data-vtt-fn="_vttToggleMiniSheet" role="button" data-vtt-args="${p.uid}"
       title="${p.pseudo}${char?.nom ? ' · '+char.nom : ''}">
       <div class="vtt-pres-avatar"${img?` style="background-image:url('${img}')"`:''}>
         ${img ? '' : `<span>${init}</span>`}

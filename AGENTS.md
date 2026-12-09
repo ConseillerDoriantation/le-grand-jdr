@@ -57,7 +57,7 @@ But : réduire taille/duplication/verbosité **sans changer le comportement obse
 
 ## QUOTA Firestore — priorité absolue (lectures/écritures facturées)
 
-**Toujours passer par `assets/js/data/firestore.js`.** Ne jamais importer `config/firebase.js` dans une feature pour lire/écrire. API : `loadCollection`, `getDocData`, `subscribeCollection`, `saveDoc`, `addToCol`, `updateInCol`, `deleteFromCol`, ou `shared/realtime.js` (`watch`/`watchDoc`/`watchPageCollection`/`watchPageDoc`). Seules exceptions assumées : `vtt.js` / `vtt-fog.js` (temps réel tactique).
+**Toujours passer par `assets/js/data/firestore.js`.** Ne jamais importer `config/firebase.js` dans une feature pour lire/écrire. API : `loadCollection`, `getDocData`, `subscribeCollection`, `saveDoc`, `addToCol`, `updateInCol`, `deleteFromCol`, ou `shared/realtime.js` (`watch`/`watchDoc`/`watchPageCollection`/`watchPageDoc`). Seules exceptions assumées : `vtt.js` / `vtt-fog.js` (temps réel tactique), et `shared/stats.js` (compteurs `increment()` écrits dans un doc capturé avant un éventuel changement d'aventure : voir CLAUDE.md).
 
 Cache déjà en place (ne pas réinventer) :
 1. **Session-live** : un `onSnapshot` unique par collection/doc vivant toute la session → page qui le consomme = **0 lecture en plus**. Couvre `story`, `achievements`, `quests`, `characters`, `collection` + lazy (`shop`, `shopCategories`, `npcs`, `organizations`, `players`) + docs (`bastion/main`, `world/main`, `agenda_session/next`…).

@@ -3520,7 +3520,7 @@ function _siBonusCount(item = {}) {
 
 function _siStepperHtml(label, field, value) {
   const num = Number(value) || 0;
-  return `<div class="si-stepper${num > 0 ? ' is-positive' : num < 0 ? ' is-negative' : ''}"><span>${label}</span><button type="button" data-sh-action="editorStep" data-field="${field}" data-delta="-1">−</button><input type="number" id="si-${field}" value="${num}"><button type="button" data-sh-action="editorStep" data-field="${field}" data-delta="1">＋</button></div>`;
+  return `<div class="si-stepper${num > 0 ? ' is-positive' : num < 0 ? ' is-negative' : ''}"><span>${label}</span><button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="${field}" data-delta="-1">−</button><input type="number" id="si-${field}" value="${num}"><button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="${field}" data-delta="1">＋</button></div>`;
 }
 
 function _siBonusHtml(item) {
@@ -3562,9 +3562,9 @@ function _siCommerceHtml(item, tplKey) {
     </label>
     <div class="si-field si-commerce-stock"><span>Stock</span><div>
       <div class="si-stock-stepper${infinite ? ' is-disabled' : ''}">
-        <button type="button" data-sh-action="editorStep" data-field="dispo" data-delta="-1" ${infinite ? 'disabled' : ''}>−</button>
+        <button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="dispo" data-delta="-1" ${infinite ? 'disabled' : ''}>−</button>
         <input type="number" id="si-dispo" value="${stock}" min="0" inputmode="numeric" ${infinite ? 'disabled' : ''}>
-        <button type="button" data-sh-action="editorStep" data-field="dispo" data-delta="1" ${infinite ? 'disabled' : ''}>＋</button>
+        <button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="dispo" data-delta="1" ${infinite ? 'disabled' : ''}>＋</button>
       </div>
       <input type="checkbox" id="si-dispo-infini" ${infinite ? 'checked' : ''} hidden>
       <button type="button" id="si-dispo-infini-btn" class="si-infinite-toggle${infinite ? ' is-on' : ''}" data-sh-action="dispoInfiniBtn" aria-pressed="${infinite}"><i></i><span>∞ Illimité</span></button>
@@ -4187,7 +4187,7 @@ function _buildFieldsHtml(tpl,item) {
       const parsed = _parseLegacyStats(item||{});
       html+=`<div class="form-group sh-field-full"><label>${f.label}</label>
         <div class="sh-bonus-row">
-          ${ITEM_STATS.map(stat=>`<div class="si-stepper"><span>${stat.short}</span><button type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="-1">−</button><input type="number" id="si-${stat.store}" value="${parsed[stat.store]||0}"><button type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="1">＋</button></div>`).join('')}
+          ${ITEM_STATS.map(stat=>`<div class="si-stepper"><span>${stat.short}</span><button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="-1">−</button><input type="number" id="si-${stat.store}" value="${parsed[stat.store]||0}"><button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="${stat.store}" data-delta="1">＋</button></div>`).join('')}
         </div>
       </div>`;
     } else if(f.type==='derived_bonus_grid'){
@@ -4201,7 +4201,7 @@ function _buildFieldsHtml(tpl,item) {
       ];
       html+=`<div class="form-group sh-field-full"><label>${f.label} <span style="font-size:.7rem;color:var(--text-dim);font-weight:400">— ajoutés au calcul de base quand l'objet est équipé</span></label>
         <div class="sh-bonus-row">
-          ${D.map(d=>`<div class="si-stepper" title="${d.label}"><span>${d.icon} ${d.short}</span><button type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="-1">−</button><input type="number" id="si-${d.id}" value="${item?.[d.id]||0}"><button type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="1">＋</button></div>`).join('')}
+          ${D.map(d=>`<div class="si-stepper" title="${d.label}"><span>${d.icon} ${d.short}</span><button aria-label="Diminuer" type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="-1">−</button><input type="number" id="si-${d.id}" value="${item?.[d.id]||0}"><button aria-label="Augmenter" type="button" data-sh-action="editorStep" data-field="${d.id}" data-delta="1">＋</button></div>`).join('')}
         </div>
       </div>`;
     } else if(f.type==='skill_bonus_grid'){
@@ -4223,7 +4223,7 @@ function _buildFieldsHtml(tpl,item) {
           </select>
           <input type="number" class="input-field" id="si-skill-val" placeholder="+1" min="-10" max="10"
             style="width:80px;text-align:center">
-          <button type="button" class="btn btn-outline btn-sm" data-sh-action="skillAdd">＋</button>
+          <button aria-label="Ajouter une compétence" type="button" class="btn btn-outline btn-sm" data-sh-action="skillAdd">＋</button>
         </div>
       </div>`;
       // Le HTML n'est pas encore dans le DOM (on construit la string).
@@ -5137,7 +5137,7 @@ function _renderAtelierDoll() {
     return `<button type="button" class="at3-slot${item ? '' : ' is-empty'}${changed ? ' is-changed' : ''}${active ? ' is-active' : ''}${locked ? ' is-locked' : ''}"
       ${area ? `style="grid-area:${area};--rar:${rare.color || 'var(--border-md)'}"` : `style="--rar:${rare.color || 'var(--border-md)'}"`}
       data-sh-action="atelierSelectSlot" data-slot="${_esc(slot.id)}" ${locked ? 'disabled' : ''}>
-      ${changed && !locked ? `<span class="at3-slot-undo" data-sh-action="atelierRevertSlot" data-slot="${_esc(slot.id)}" title="Revenir à l'équipement actuel">${_shopIcon('undo')}</span>` : ''}
+      ${changed && !locked ? `<span class="at3-slot-undo" data-sh-action="atelierRevertSlot" role="button" data-slot="${_esc(slot.id)}" title="Revenir à l'équipement actuel">${_shopIcon('undo')}</span>` : ''}
       <span class="at3-slot-icon"${visual.image ? ` style="background-image:url('${_esc(visual.image)}')"` : ''}>${locked ? _shopIcon('lock') : visual.image ? '' : _esc(visual.glyph)}</span>
       <small>${_esc(slot.label)}</small><b>${locked ? '2 mains' : item?.nom ? _esc(item.nom) : 'Vide'}</b>
     </button>`;

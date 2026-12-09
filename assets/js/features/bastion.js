@@ -1953,7 +1953,7 @@ async function _bastionOpenHire(roomSlug) {
     const portrait = n.imageUrl
       ? `<img src="${_esc(n.imageUrl)}" alt="${_esc(n.nom || '')}" class="bs-hire-card-img">`
       : `<span class="bs-hire-card-init">${(n.nom||'?')[0].toUpperCase()}</span>`;
-    return `<div class="bs-hire-card" data-npc-id="${n.id}" data-action="_bastionSelectHireCard" data-id="${n.id}">
+    return `<div class="bs-hire-card" data-npc-id="${n.id}" data-action="_bastionSelectHireCard" role="button" data-id="${n.id}">
       <div class="bs-hire-card-av">${portrait}</div>
       <div class="bs-hire-card-body">
         <div class="bs-hire-card-name">${_esc(n.nom || '?')}</div>
@@ -2972,7 +2972,7 @@ function _renderCoffre(b) {
     const maxQ = item.quantite || 1;
     const takeRow = open ? `<div class="bs-v-take">
       <span class="bs-v-take-lbl">Prendre</span>
-      <span class="bs-v-step"><button data-action="_bastionCoffreQty" data-delta="-1" data-max="${maxQ}">−</button><span>${STORE.takeQty}</span><button data-action="_bastionCoffreQty" data-delta="1" data-max="${maxQ}">+</button></span>
+      <span class="bs-v-step"><button aria-label="Diminuer" data-action="_bastionCoffreQty" data-delta="-1" data-max="${maxQ}">−</button><span>${STORE.takeQty}</span><button aria-label="Augmenter" data-action="_bastionCoffreQty" data-delta="1" data-max="${maxQ}">+</button></span>
       <span class="bs-v-take-info">sur ${maxQ} · va à <b>${_esc(scope?.nom || '?')}</b></span>
       <select class="input-field bs-v-take-char" id="bas-wd-char" aria-label="Personnage destinataire">${chars.map(c => `<option value="${c.id}"${scope && c.id === scope.id ? ' selected' : ''}>${_esc(c.nom || '?')}</option>`).join('')}</select>
       <input type="hidden" id="bas-wd-qte" value="${STORE.takeQty}">
