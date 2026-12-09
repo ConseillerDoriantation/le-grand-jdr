@@ -13,11 +13,11 @@ Dernière mise à jour : 9 décembre 2026.
 | Domaine | État | Priorité |
 |---|---|---|
 | Lint JS (ESLint) | ✅ 0 erreur, 0 avertissement, règles `prefer-const` + `eqeqeq` ajoutées | — |
-| Tests | ✅ 1 350, tous verts | — |
+| Tests | ✅ 1 353, tous verts | — |
 | Duplication JS : copies exactes | ✅ 6 supprimées (dispatchers d'actions, 4 helpers) | — |
 | Handlers inline bloqués par la CSP | ✅ 2 retirés ⚠️ | — |
 | Variables CSS jamais définies | ✅ 23 → 0 (tokens ajoutés, 28 règles mortes retirées) ⚠️ | — |
-| Duplication JS : mêmes helpers réécrits | 🛠 accents ×39, clone ×13, toasts ×4, formats ×3… | **2** |
+| Duplication JS : mêmes helpers réécrits | ✅ accents/slugs ×37 et clones ×18 unifiés ; toasts gardés (justifié) · 🛠 formats nombres/dates | 3 |
 | Erreurs avalées (`catch {}` vides) | 🛠 147 | 3 |
 | Design system CSS (tokens inutilisés, valeurs en dur) | 🛠 215 tailles de police, 3 503 hex, 1 309 `!important` | 4 |
 | Accessibilité des templates | 🛠 25 éléments cliquables sans clavier, ≈ 58 boutons icône sans libellé | 4 |
