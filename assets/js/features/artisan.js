@@ -52,6 +52,7 @@ import {
   statPointUse, possibleActions, isMaxed, dismantlePreview,
   snapshotCharUpgradeState, restoreCharUpgradeState,
 } from '../shared/artisan-logic.js';
+import { localDayKey } from '../shared/format.js';
 
 export { FRAGMENT_CATEGORIES, getItemFragmentCategory };
 
@@ -693,7 +694,7 @@ function _logExpense(c, label, amount) {
   const compte = c.compte || { recettes: [], depenses: [] };
   const depenses = Array.isArray(compte.depenses) ? [...compte.depenses] : [];
   depenses.push({
-    date: new Date().toISOString().slice(0, 10),
+    date: localDayKey(),
     libelle: label,
     montant: amount,
   });
@@ -725,7 +726,7 @@ function _refundGold(c, amount, label) {
   const hasLedger = (compte.recettes?.length || compte.depenses?.length);
   if (hasLedger) {
     const recettes = Array.isArray(compte.recettes) ? [...compte.recettes] : [];
-    recettes.push({ date: new Date().toISOString().slice(0, 10), libelle: label, montant: gain });
+    recettes.push({ date: localDayKey(), libelle: label, montant: gain });
     c.compte = { ...compte, recettes };
   } else {
     c.or = (parseInt(c.or) || 0) + gain;

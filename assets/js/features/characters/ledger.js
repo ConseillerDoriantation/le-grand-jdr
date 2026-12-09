@@ -13,6 +13,7 @@ import {
   ledgerSuggestions, parseLedgerDate, validateLedgerDelete, validateLedgerEdit,
 } from '../../shared/ledger-logic.js';
 import { deepClone as clone } from '../../shared/clone.js';
+import { formatGold } from '../../shared/format.js';
 
 const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', send: '<path d="M7 17 17 7M8 7h9v9"/>',
@@ -50,8 +51,6 @@ const COMPOSER = {
   sub: { title: "Retirer de l'or", help: "Auberge, services, pots-de-vin… Les achats de la Boutique et de l'Artisan s'inscrivent tout seuls.", placeholder: 'Ex. Auberge du Pont-Levis' },
   send: { title: "Envoyer de l'or", help: "L'or quitte ta bourse et arrive aussitôt dans celle du destinataire.", placeholder: 'Ex. Part du butin' },
 };
-const NUMBER_FORMAT = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
-const formatGold = value => NUMBER_FORMAT.format(Math.round((Number(value) || 0) * 100) / 100);
 const roundGold = value => Math.round((Number(value) || 0) * 100) / 100;
 const parseAmount = value => { const parsed = Number.parseFloat(String(value ?? '').replace(/[\s\u202f\u00a0]/g, '').replace(',', '.')); return Number.isFinite(parsed) ? roundGold(Math.abs(parsed)) : 0; };
 const cleanAmount = value => String(value || '').replace(/[^\d.,]/g, '').replace(/[.,](?=.*[.,])/g, '');

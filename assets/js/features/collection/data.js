@@ -10,6 +10,7 @@ import {
 } from '../../data/firestore.js';
 import { compressDataUrl } from '../../shared/image-upload.js';
 import { deepClone as clone } from '../../shared/clone.js';
+import { localDayKey } from '../../shared/format.js';
 
 const DEFAULT_FIELD = { id: 'defi', nom: 'Défi', type: 'long', vis: 'pj' };
 const VALID_MODELS = new Set(['carte', 'objet', 'document', 'image', 'fragments']);
@@ -216,7 +217,7 @@ export function readLastVisit(shelfId) {
 }
 
 export function markVisited(shelfId) {
-  try { localStorage.setItem(localVisitKey(shelfId), new Date().toISOString().slice(0, 10)); } catch { /* localStorage indisponible */ }
+  try { localStorage.setItem(localVisitKey(shelfId), localDayKey()); } catch { /* localStorage indisponible */ }
 }
 
 function legacyBacks(settings = []) {

@@ -145,9 +145,7 @@ function _toDate(value) {
 }
 
 function _todayIso() {
-  const now = new Date();
-  const pad = value => String(value).padStart(2, '0');
-  return now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+  return localDayKey();
 }
 
 function _agendaSessionFor(adv) {
@@ -1007,6 +1005,7 @@ async function relinkAdventurePlayer(advId, oldUid, newUid) {
 }
 
 import PAGES from './pages.js';
+import { localDayKey } from '../shared/format.js';
 PAGES.aventures = renderAventuresPage;
 
 document.addEventListener('app:page-changed', (event) => {

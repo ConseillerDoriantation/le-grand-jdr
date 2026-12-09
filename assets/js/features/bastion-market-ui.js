@@ -42,6 +42,7 @@ import {
   mergeMarketPosts, normalizeMarketPrice, planMarketListing, planMarketPrice, planMarketPurchase,
   planMarketWithdraw, sortMarketViews,
 } from '../shared/bastion-market.js';
+import { goldLabel as _gold } from '../shared/format.js';
 
 export { isMarketListing };
 
@@ -108,7 +109,6 @@ export function startMarketFeed() {
 
 // ── Données ───────────────────────────────────
 const _uid = () => STATE.user?.uid || '';
-const _gold = n => `${Number(n || 0).toLocaleString('fr-FR')} or`;
 const _today = () => new Date().toLocaleDateString('fr-FR');
 const _actor = () => ({
   actorUid: _uid(),

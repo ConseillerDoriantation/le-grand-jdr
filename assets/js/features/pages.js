@@ -28,6 +28,7 @@ import { bastionSignalSnapshot } from '../shared/bastion-signal.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { charSession } from '../shared/char-session.js';
 import { openAdventureSwitcher } from '../core/layout.js';
+import { localDayKey } from '../shared/format.js';
 
 const renderCharSheet   = (...args) => charSession.renderSheet(...args);
 
@@ -114,10 +115,7 @@ const PAGES = {
       paintQueued = true;
       requestAnimationFrame(paint);
     };
-    const todayIso = () => {
-      const date = new Date();
-      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-    };
+    const todayIso = () => localDayKey();
     const parseIso = value => {
       const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ''));
       return match ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null;

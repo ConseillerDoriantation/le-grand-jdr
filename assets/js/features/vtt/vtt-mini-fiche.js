@@ -62,6 +62,7 @@ import { deckHasRoomFor, getDeckUsage, isAlwaysPreparedSpell, spellValidationSta
 import { lsJson } from '../../shared/local-storage.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { combatStyleRuleLabels, detectCombatStyle, splitStyleLabel } from '../../shared/combat-styles.js';
+import { localDayKey } from '../../shared/format.js';
 
 let _miniTab = 'combat'; // onglet actif de la mini-fiche (état local)
 let _msSac   = 'obj';    // sous-onglet du Sac : 'obj' | 'craft'
@@ -913,7 +914,7 @@ async function _vttMsRecycle(charId, uid, invIndex) {
   if (cost > 0) {
     const compte = { recettes: [], depenses: [], ...(c.compte || {}) };
     c.compte = { ...compte, depenses: [...(compte.depenses || []), {
-      date: new Date().toISOString().slice(0, 10), libelle: `Démontage : ${item.nom || 'objet'}`, montant: cost,
+      date: localDayKey(), libelle: `Démontage : ${item.nom || 'objet'}`, montant: cost,
     }] };
   }
   _msPop = null;
