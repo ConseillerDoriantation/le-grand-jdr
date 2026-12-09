@@ -38,5 +38,8 @@ jobs:
       - name: Variables CSS lues sans repli et jamais définies
         run: node tools/css-vars.mjs --strict
 
+      - name: Valeurs CSS en dur identiques à un token (taille, durée, z-index)
+        run: node tools/css-tokens.mjs --strict
+
       - name: Tests
         run: node --test

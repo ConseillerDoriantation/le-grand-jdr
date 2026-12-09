@@ -25,7 +25,7 @@
 .qv-tt{overflow:hidden;color:var(--text-muted);font:italic 500 .98rem/1.25 'Cormorant Garamond',Georgia,serif;text-overflow:ellipsis;white-space:nowrap}
 .qv-xp{margin-top:2px;color:var(--text-dim);font:500 .68rem var(--font-mono)}
 .qv-tools{display:flex;align-items:center;align-self:start;gap:4px}
-.qv-ib{display:grid!important;place-items:center;width:30px;height:30px;border:1px solid var(--border-md)!important;border-radius:50%;background:var(--surface-2)!important;color:var(--text-muted)!important;transition:color .12s,border-color .12s}
+.qv-ib{display:grid!important;place-items:center;width:30px;height:30px;border:1px solid var(--border-md)!important;border-radius:50%;background:var(--surface-2)!important;color:var(--text-muted)!important;transition:color var(--dur-quick),border-color var(--dur-quick)}
 .qv-ib:hover{border-color:var(--border-strong)!important;color:var(--text)!important}
 .qv-ib:disabled{opacity:.35;pointer-events:none}
 .qv-close{margin-left:6px}

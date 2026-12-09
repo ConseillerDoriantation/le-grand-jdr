@@ -163,6 +163,7 @@
   --font-body:    'Inter', system-ui, sans-serif;
   --ease-spring:  cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out:     cubic-bezier(0.0, 0, 0.2, 1);
+  --dur-quick:    0.12s;   /* survols, petits états (la durée la plus employée avec --dur-fast) */
   --dur-fast:     0.15s;
   --dur-base:     0.25s;
   --dur-slow:     0.40s;

@@ -42,7 +42,7 @@
   cursor: pointer;
   font-size: .85rem;
   opacity: .55;
-  transition: opacity .12s, background .12s;
+  transition: opacity var(--dur-quick), background var(--dur-quick);
   padding: 3px 5px;
   border-radius: 6px;
   line-height: 1;

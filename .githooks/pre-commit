@@ -4,7 +4,8 @@
 #   2. git diff --cached --check              → espaces parasites + marqueurs de conflit (<<<<<<< )
 #   3. ESLint sur les .js stagés (0 erreur, 0 avertissement) → import manquant, catch muet…
 #   4. node tools/css-vars.mjs --strict       → variable CSS lue sans repli et jamais définie
-#   5. node --test                            → suite de tests (tests/*.test.js)
+#   5. node tools/css-tokens.mjs --strict     → valeur CSS en dur identique à un token (taille, durée, z-index)
+#   6. node --test                            → suite de tests (tests/*.test.js)
 # Bypass ponctuel : git commit --no-verify
 set -e
 
@@ -53,7 +54,14 @@ if ! node tools/css-vars.mjs --strict >/dev/null; then
   fail=1
 fi
 
-# --- 5. Suite de tests ---
+# --- 5. Valeurs en dur qui ont un token ---
+if ! node tools/css-tokens.mjs --strict >/dev/null; then
+  node tools/css-tokens.mjs | sed -n '1,/^Valeurs en dur restantes/p' | sed '$d'
+  echo "  ❌ valeur CSS identique à un token : node tools/css-tokens.mjs --fix"
+  fail=1
+fi
+
+# --- 6. Suite de tests ---
 if ! node --test; then
   echo "  ❌ tests en échec"
   fail=1

@@ -29,7 +29,7 @@ body .modal:has(.rc-modal) {
 body .modal:has(.rc-modal) > #modal-title { display: none !important; }
 body .modal:has(.rc-modal) > #modal-body { padding: 0 !important; height: auto !important; max-height: none !important; overflow: visible !important; }
 
-.rc-modal { width: 100%; height: min(740px, calc(100vh - 72px)); display: flex; flex-direction: column; background: var(--surface-1); border: 1px solid var(--border-md); border-radius: var(--r-lg, 20px); overflow: hidden; font-size: 14px; line-height: 1.5; color: var(--text); }
+.rc-modal { width: 100%; height: min(740px, calc(100vh - 72px)); display: flex; flex-direction: column; background: var(--surface-1); border: 1px solid var(--border-md); border-radius: var(--r-lg, 20px); overflow: hidden; font-size: var(--fs-sm); line-height: 1.5; color: var(--text); }
 .rc-modal :where(button) { font-family: inherit; }
 .rc-top { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border-md); }
 .rc-top-id { display: flex; flex-direction: column; min-width: 0; }

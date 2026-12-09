@@ -281,7 +281,7 @@
 .sc-details-state { margin-left: auto; padding: 3px 7px; border-radius: 999px; font-size: .57rem; font-weight: 750; white-space: nowrap; }
 .sc-details-state.ready { color: #4fd3a6; background: rgba(34,195,142,.1); }
 .sc-details-state.warn { color: #f7c85c; background: rgba(232,184,75,.11); }
-.sc-details-chevron { color: var(--text-dim); transition: transform .15s ease; }
+.sc-details-chevron { color: var(--text-dim); transition: transform var(--dur-fast) ease; }
 .sc-details[open] .sc-details-chevron { transform: rotate(180deg); }
 
 .sc-workspace {
