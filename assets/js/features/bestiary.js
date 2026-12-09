@@ -12,7 +12,7 @@ import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { _ensureFeatureCss } from '../core/navigation.js';
 import PAGES from './pages.js';
-import { _esc, _norm, _searchIncludes } from '../shared/html.js';
+import { _esc, _norm, _searchIncludes, slugify } from '../shared/html.js';
 import { consumeTargetEntity } from '../shared/entity-navigation.js';
 import { loadDamageTypes } from '../shared/damage-types.js';
 import { sortCharactersForDisplay, modStr } from '../shared/char-stats.js';
@@ -160,13 +160,7 @@ let BESTIARY_RANKS = DEFAULT_BESTIARY_RANKS.map(r => ({ ...r }));
 let RANG_STYLE = Object.fromEntries(BESTIARY_RANKS.map(r => [r.id, r]));
 
 function _rankId(value = '') {
-  return String(value || '')
-    .trim()
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '') || `rang_${Date.now()}`;
+  return slugify(value || '', '_') || `rang_${Date.now()}`;
 }
 
 function _normalizeBestiaryRank(raw = {}, index = 0) {

@@ -11,7 +11,7 @@ import { openModal, pushModal, popModal, closeModal, closeModalDirect, confirmMo
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { _esc, _nl2br } from '../shared/html.js';
+import { _esc, _nl2br, foldText } from '../shared/html.js';
 import PAGES, { requestStatsScope } from './pages.js';
 import { sortCharactersForDisplay, getMyCharacters } from '../shared/char-stats.js';
 import { setHistoireCtx } from '../shared/histoire-ctx.js';
@@ -179,7 +179,7 @@ function itemProgress(item) {
 // Normalisation pour recherche : minuscules + sans accents
 // "Étoile" → "etoile", "Mystères" → "mysteres", "œuf" → "œuf" (non transformé mais OK)
 function _normalize(s) {
-  return (s || '').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  return foldText(s || '');
 }
 
 function _storyOpenMissionStats(missionId) {

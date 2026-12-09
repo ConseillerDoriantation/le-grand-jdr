@@ -1,4 +1,4 @@
-import { _esc } from '../shared/html.js';
+import { _esc, foldText } from '../shared/html.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
 import { DAY, interpolateChronicle } from './achievements-chronicle-model.js';
 
@@ -37,7 +37,7 @@ const hydrate = el => el?.querySelectorAll('img[data-cr-lazy]').forEach(img => {
   if (url) img.src = url;
 });
 const lazyImage = item => `<img ${srcAttr(item.imageUrl)} alt="" loading="lazy" decoding="async" draggable="false" style="object-position:${focus(item)}">`;
-const fold = str => str.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+const fold = foldText;
 const prefersStill = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function chronicleHighlight(value, search) {

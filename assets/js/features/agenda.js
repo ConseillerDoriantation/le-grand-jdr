@@ -14,6 +14,7 @@ import { mergeRecurringPreset } from './agenda-utils.js';
 import { AGENDA_DAYS, AGENDA_SLOTS, createAgendaPlan } from './agenda-plan.js';
 import { agendaClass as cls, agendaMarkup as markup, createAgendaView } from './agenda-view.js';
 import PAGES from './pages.js';
+import { deepClone as clone } from '../shared/clone.js';
 
 let _ag, U, L, V;
 let bound = false;
@@ -38,7 +39,6 @@ const identity = uid => {
   _idMemo?.set(uid, key);
   return key;
 };
-const clone = value => structuredClone(value);
 const json = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const same = (a, b) => json(a) === json(b);

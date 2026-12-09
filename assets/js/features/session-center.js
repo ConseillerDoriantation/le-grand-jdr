@@ -4,7 +4,7 @@ import { registerActions } from '../core/actions.js';
 import {
   saveDoc,
 } from '../data/firestore.js';
-import { _esc } from '../shared/html.js';
+import { _esc, foldText } from '../shared/html.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { dedupeQuestParticipants } from '../shared/participants.js';
 import { isFeatureEnabled } from '../shared/features.js';
@@ -269,11 +269,7 @@ function _issuesFor(session, participants, availCounts) {
 }
 
 function _normKey(value = '') {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
+  return foldText(value || '').trim();
 }
 
 function _isTerminalOutcome(value = '') {

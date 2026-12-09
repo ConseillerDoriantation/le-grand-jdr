@@ -1,3 +1,5 @@
+import { foldText } from './html.js';
+
 const STAT_ALIASES = {
   for: 'force', dex: 'dexterite', con: 'constitution',
   int: 'intelligence', sag: 'sagesse', cha: 'charisme',
@@ -14,7 +16,7 @@ const DERIVED = {
 };
 
 function _plain(value = '') {
-  return String(value).trim().toLocaleLowerCase('fr-FR').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return foldText(String(value)).trim();
 }
 
 function _signed(value) {

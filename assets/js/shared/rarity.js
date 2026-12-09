@@ -3,6 +3,7 @@ import { STATE } from '../core/state.js';
 import { batchSaveInCol, getDocData, loadCollection, saveDoc } from '../data/firestore.js';
 import { catalogReplacementFor } from './catalog-admin-utils.js';
 import { notifySaveError } from './notifications.js';
+import { jsonClone as _clone } from './clone.js';
 
 const RARITY_DOC_ID = 'rarities';
 const RARITY_VERSION = 1;
@@ -160,7 +161,6 @@ let _rarityCatalogOriginal = [];
 let _rarityCatalogUsage = [];
 
 const _rarityCatalogId = value => `rarity_${Math.max(1, parseInt(value) || 1)}`;
-const _clone = value => JSON.parse(JSON.stringify(value));
 
 async function _loadRarityCatalog() {
     await loadRarities();

@@ -10,7 +10,7 @@
 import { db, updateDoc, writeBatch, addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
-import { _esc, _norm, loadingHtml } from '../../shared/html.js';
+import { _esc, _norm, loadingHtml, foldText } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { openModal, confirmModal } from '../../shared/modal.js';
 import { buildInventoryEquipPatch, getArmorSetData, getCharFullDamageProfile, syncEquipmentAfterInventoryMutation, _getTraits } from '../../shared/equipment-utils.js';
@@ -143,8 +143,7 @@ function _msEquipContributionHtml(item = {}, opts = {}) {
 }
 
 function _msRarityMeta(item = {}) {
-  const raw = String(item.rarete || item.rarity || '').trim().toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\s-]+/g, '_');
+  const raw = foldText(item.rarete || item.rarity || '').trim().replace(/[\s-]+/g, '_');
   const map = {
     '1': ['Commun', '#9ca3af'], commun: ['Commun', '#9ca3af'], commune: ['Commun', '#9ca3af'],
     '2': ['Peu commun', '#22c38e'], peu_commun: ['Peu commun', '#22c38e'], peu_commune: ['Peu commun', '#22c38e'],

@@ -7,7 +7,7 @@ import { loadWeaponFormats, saveWeaponFormats, normalizeWeaponTechnique, normali
 import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, invalidateDamageTypesCache, DEFAULT_RULES } from '../../shared/damage-types.js';
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary } from '../../shared/conditions.js';
 import { loadSpellMatrices, saveSpellMatrices, SPELL_SLOTS, SLOT_LABELS, COMBO_IDS, COMBO_DEFAULTS } from '../../shared/spell-matrices.js';
-import { _esc, modStr } from '../../shared/html.js';
+import { _esc, modStr, foldText } from '../../shared/html.js';
 import { getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
 import { openCharacterRulesAdmin } from '../../shared/character-rules.js';
 import { openEquipmentSlotsAdmin, getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
@@ -79,7 +79,7 @@ let _csUndo = [], _csTypes = [];
 const _CS_COLORS = ['#4f8cff', '#38bdf8', '#22c38e', '#14b8a6', '#b47fff', '#ec4899', '#ff6b6b', '#f59e0b', '#e8b84b', '#facc15', '#a78bfa', '#6366f1', '#9ca3af'];
 const _csClone = list => normalizeCombatStyles((list || []).map(s => JSON.parse(JSON.stringify(s))));
 const _csCur = () => _csDraft.find(s => s.id === _csSelId) || _csDraft[0] || null;
-const _csKey = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const _csKey = s => foldText(s || '').trim();
 const _csIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;
 const _csSplit = splitStyleLabel;
 const _csJoin = joinStyleLabel;
@@ -999,7 +999,7 @@ const _DT_DEGATS_RE = /^\d*d\d+(?:[+-]\d+)?$/i;
 
 const _dtClone = list => (list || []).map(t => normalizeDamageType({ ...t }));
 const _dtCur = () => _dtDraft.find(t => t.id === _dtSelId) || _dtDraft[0] || null;
-const _dtKey = s => String(s || '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const _dtKey = s => foldText(s || '').trim();
 
 // ── Icônes (sprite partagé avec .wf) : réutilise #wf-* ──
 const _dtIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;

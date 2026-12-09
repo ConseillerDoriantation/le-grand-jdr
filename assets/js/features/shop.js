@@ -62,6 +62,7 @@ import {
   equipmentSlotAcceptsItem, getEquipmentItemOptions, getEquipmentSlot,
   getEquipmentSlots, resolveEquipmentSlotForItem,
 } from '../shared/equipment-slots.js';
+import { deepClone } from '../shared/clone.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS — remplace les onclick/oninput/onchange inline
@@ -5343,9 +5344,7 @@ async function _atelierSaveBuild() {
 async function _atelierDeleteBuild(buildId = _atelier.buildId) {
   const c = _getActiveShopChar();
   if (!c || buildId === 'equip') return;
-  const clone = value => (typeof structuredClone === 'function'
-    ? structuredClone(value)
-    : JSON.parse(JSON.stringify(value)));
+  const clone = deepClone;
   const wasActive = buildId === _atelier.buildId;
   const savedIndex = (c.shopBuilds || []).findIndex(build => build.id === buildId);
   const localIndex = _atelier.localBuilds.findIndex(build => build.id === buildId);

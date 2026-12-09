@@ -24,7 +24,7 @@ import { watchRecent, watchDoc } from '../shared/realtime.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { openModal, closeModal, confirmModal, modalSection } from '../shared/modal.js';
-import { _esc, _norm, appSplashHtml, skeletonHtml } from '../shared/html.js';
+import { _esc, _norm, appSplashHtml, skeletonHtml, slugify } from '../shared/html.js';
 import { calcOr, getDefaultCharForUser } from '../shared/char-stats.js';
 import { canControlCharacter, getVisibleCharacters } from '../shared/character-state.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
@@ -59,6 +59,7 @@ import {
   initBastionMarket, isEscrowListing, isMarketListing, marketOpenCount, marketSideLabel, marketWallBlockHtml,
   renderMarketTab, resetBastionMarket, startMarketFeed, withdrawMarketListing,
 } from './bastion-market-ui.js';
+import { jsonClone as _clone } from '../shared/clone.js';
 
 
 const STORE = {
@@ -250,10 +251,6 @@ function _defaultBastion() {
     roomCatalogVersion: ROOM_CATALOG_VERSION,
     createdAt: Date.now(),
   };
-}
-
-function _clone(value) {
-  return JSON.parse(JSON.stringify(value));
 }
 
 function _isLegacyBastionAdventure() {
@@ -2175,9 +2172,7 @@ function _bastionExportJSON() {
     bastion: STORE.bastion,
   };
   const date = new Date().toISOString().slice(0, 10);
-  const slug = (STORE.bastion.nom || 'bastion')
-    .normalize('NFD').replace(/[̀-ͯ]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'bastion';
+  const slug = slugify(STORE.bastion.nom || 'bastion') || 'bastion';
   const filename = `${slug}-${date}.json`;
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);

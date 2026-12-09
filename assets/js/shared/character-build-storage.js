@@ -1,6 +1,7 @@
 // Projection compacte des builds dans le document personnage.
 // Helper pur : aucune dépendance Firebase/DOM, afin de garder la règle testable.
 
+import { jsonClone as clone } from './clone.js';
 const ACTIVE_BUILD_ROOT_FIELDS = [
   'photo', 'photoOriginal', 'photoZoom', 'photoX', 'photoY',
   'equipement', 'statsBonus',
@@ -8,7 +9,6 @@ const ACTIVE_BUILD_ROOT_FIELDS = [
   'pvBase', 'pmBase',
 ];
 
-const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
 
 // Un ancien build pouvait conserver un `photoOriginal` proche de 1 Mo. Comme
 // les builds vivent tous dans le même document personnage, quelques portraits

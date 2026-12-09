@@ -5,7 +5,7 @@
 import { STATE } from '../../core/state.js';
 import { registerActions } from '../../core/actions.js';
 import { openModal, closeModalDirect } from '../../shared/modal.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, foldText } from '../../shared/html.js';
 import { characterPortraitContent } from '../../shared/portraits.js';
 import {
   getMod, calcCA, calcVitesse, calcPVMax, calcPMMax, calcPalier, pct,
@@ -107,7 +107,7 @@ function _rarity(item = {}) {
 function _damageType(item = {}) {
   const types = getDamageTypes();
   const raw = String(item.damageTypeId || item.elementId || item.noyauTypeId || item.typeDegats || item.typeDegat || '').trim();
-  const key = raw.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const key = foldText(raw);
   const type = types.find(entry => entry.id === raw || String(entry.label || entry.nom || '').toLowerCase() === raw.toLowerCase());
   if (type) return { label: type.label || type.nom || raw, color: _safeColor(type.color, '#7a8fa8') };
   if (DAMAGE_FALLBACK[key]) return { label: DAMAGE_FALLBACK[key][0], color: DAMAGE_FALLBACK[key][1] };
@@ -197,7 +197,7 @@ function _spellsBlock(c) {
 }
 
 function _norm(value) {
-  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  return foldText(value || '').trim();
 }
 
 function _heldWeaponTokens(c) {

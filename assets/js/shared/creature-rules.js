@@ -16,6 +16,7 @@
 // dégâts persistants de type Poison (mécanique DoT existante, cf. vtt-spell-effects.js).
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { jsonClone } from './clone.js';
 /* ── Stats (abréviations système, fixes) ─────────────────── */
 export const CR_STATS = [
   ['force', 'FOR'], ['dexterite', 'DEX'], ['constitution', 'CON'],
@@ -23,7 +24,7 @@ export const CR_STATS = [
 ];
 export const statAbbr = (k) => (CR_STATS.find(s => s[0] === k) || [k, '—'])[1];
 export const plur = (n, w) => `${n} ${w}${Math.abs(n) > 1 ? 's' : ''}`;
-export const clone = (o) => JSON.parse(JSON.stringify(o ?? null));
+export const clone = (o) => jsonClone(o ?? null);
 
 /* ── Défenses : formes d'attaque + relations ──────────────
    Dans chaque segment : à gauche le plus protégé, à droite le plus vulnérable. */

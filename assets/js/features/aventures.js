@@ -5,7 +5,7 @@ import { registerActions } from '../core/actions.js';
 import { navigate } from '../core/navigation.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
-import { _esc } from '../shared/html.js';
+import { _esc, slugify } from '../shared/html.js';
 import { avatarSrcOf, resolveAvatarUrl } from '../shared/avatar.js';
 import { getDefaultCharForUser } from '../shared/char-stats.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
@@ -748,7 +748,7 @@ async function exportAdventureBackup(advId, button) {
   try {
     const payload = await exportAdventure(advId);
     const total = Object.values(payload.collections).reduce((count, items) => count + items.length, 0);
-    const slug = (adv?.nom || 'campagne').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'campagne';
+    const slug = slugify(adv?.nom || 'campagne') || 'campagne';
     const filename = 'campagne-' + slug + '-' + new Date().toISOString().slice(0, 10) + '.json';
     const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
     const link = document.createElement('a');

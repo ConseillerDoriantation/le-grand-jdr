@@ -5,7 +5,7 @@ import { compressDataUrl, readImageFileAsDataUrl, uploadJpeg } from '../../share
 import { attachPanZoomCrop, panZoomCropHTML } from '../../shared/image-crop.js';
 import { showNotif } from '../../shared/notifications.js';
 import { loadCollectionStore, markVisited, persistStore, snapshotStore } from './data.js';
-import { _esc as esc } from '../../shared/html.js';
+import { _esc as esc, foldText } from '../../shared/html.js';
 
 let _initialized = false;
 let _savedSnapshot = { shelves: [], backs: [], items: [] };
@@ -38,7 +38,7 @@ const A = {}, IN = {}, CH = {};
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const norm = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const norm = foldText;
 const uid = () => Math.random().toString(36).slice(2, 8);
 const today = () => new Date().toISOString().slice(0, 10);
 const fmtDate = d => { try { return new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }); } catch (e) { return d; } };

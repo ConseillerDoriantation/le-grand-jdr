@@ -1,4 +1,6 @@
-const _normalizedLabel = value => String(value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+import { foldText } from './html.js';
+
+const _normalizedLabel = value => foldText(value || '').trim();
 
 export function catalogAutoPlural(label = '') {
   const value = String(label || '').trim();

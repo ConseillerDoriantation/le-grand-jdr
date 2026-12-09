@@ -2,7 +2,8 @@
 // Firestore: world/equipment_slots
 
 import { isTypingTarget } from './typing-target.js';
-import { _esc } from './html.js';
+import { _esc, foldText } from './html.js';
+import { jsonClone as _clone } from './clone.js';
 
 const DOC_ID = 'equipment_slots';
 
@@ -48,7 +49,6 @@ let showNotif = null;
 let setModalCloseGuard = null;
 let clearModalCloseGuard = null;
 
-const _clone = value => JSON.parse(JSON.stringify(value));
 
 function _cleanId(value, fallback = 'slot') {
   const cleaned = String(value || '').trim().replace(/[/.#\[\]]/g, '-');
@@ -134,11 +134,7 @@ export function isWeaponItem(item = {}) {
 }
 
 function _normalizedCategory(value) {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .trim()
-    .toLowerCase();
+  return foldText(value || '').trim();
 }
 
 export function equipmentSlotAcceptsItem(slotOrId, item = {}) {

@@ -12,6 +12,7 @@ import {
   endOfDayBalances, filterLedger, flattenLedger, ledgerRawBalance,
   ledgerSuggestions, parseLedgerDate, validateLedgerDelete, validateLedgerEdit,
 } from '../../shared/ledger-logic.js';
+import { deepClone as clone } from '../../shared/clone.js';
 
 const ICONS = {
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>', send: '<path d="M7 17 17 7M8 7h9v9"/>',
@@ -54,7 +55,6 @@ const formatGold = value => NUMBER_FORMAT.format(Math.round((Number(value) || 0)
 const roundGold = value => Math.round((Number(value) || 0) * 100) / 100;
 const parseAmount = value => { const parsed = Number.parseFloat(String(value ?? '').replace(/[\s\u202f\u00a0]/g, '').replace(',', '.')); return Number.isFinite(parsed) ? roundGold(Math.abs(parsed)) : 0; };
 const cleanAmount = value => String(value || '').replace(/[^\d.,]/g, '').replace(/[.,](?=.*[.,])/g, '');
-const clone = value => typeof structuredClone === 'function' ? structuredClone(value) : JSON.parse(JSON.stringify(value));
 const two = value => String(value).padStart(2, '0');
 const todayIso = () => { const date = new Date(); return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`; };
 const dateFromKey = key => new Date(Math.floor(key / 10000), Math.floor(key / 100) % 100 - 1, key % 100);

@@ -5,6 +5,7 @@
 import { DEFAULT_CRAFT_CONFIG } from './craft-engine.js';
 import { DEFAULT_ARMOR_CAPS, DEFAULT_AMULET_CAPS, DEFAULT_RARITY_CAPS } from './rarity-caps.js';
 import { DEFAULT_REFORGE, mergeReforge } from './reforge.js';
+import { jsonClone as clone } from './clone.js';
 
 export const ARTISAN_DISCIPLINES = [
   { id: 'forge', label: 'Forge', icon: '⚒', color: '#ff9544' },
@@ -31,7 +32,6 @@ export const ARTISAN_CATEGORIES = {
   amulette: { fam: 'amulette', label: 'Amulette', example: '', noun: 'une amulette', fem: true },
 };
 
-const clone = value => JSON.parse(JSON.stringify(value));
 const clamp = (value, min, max) => Math.max(min, Math.min(max, Number(value) || 0));
 const numbered = table => Object.keys(table || {}).map(Number).filter(Number.isFinite).sort((a, b) => a - b).map(k => Math.max(0, Number(table[k]) || 0));
 

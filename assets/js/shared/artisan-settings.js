@@ -18,6 +18,7 @@ import {
 } from './artisan-settings-model.js';
 import { ARTISAN_PRESETS, applyEconomyPreset } from './artisan-presets.js';
 import { simulateArtisan, craftSay, failSay, refSay, disSay, resSay } from './artisan-sim.js';
+import { jsonClone as clone } from './clone.js';
 
 const TABS = [
   { id: 'bases', number: '◆', label: 'Bases', sub: 'Disciplines et raretés', lead: 'Définis une seule fois les règles communes à tout le parcours.' },
@@ -30,7 +31,6 @@ const ROOM_FALLBACK = [
   { slug: 'forge', nom: 'Forge' }, { slug: 'atelier_confection', nom: 'Atelier de confection' },
   { slug: 'atelier_orfevre', nom: 'Atelier d’orfèvre' },
 ];
-const clone = value => JSON.parse(JSON.stringify(value));
 const get = (root, path) => String(path || '').split('.').reduce((value, key) => value?.[key], root);
 function put(root, path, value) {
   const parts = String(path).split('.'); let cursor = root;
