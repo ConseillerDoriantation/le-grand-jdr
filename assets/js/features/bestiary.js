@@ -545,10 +545,11 @@ function _bstRenderArmeRow(a = {}, cid, idx) {
     <div class="bst-ae-blk">
       <div class="bst-ae-bh"><b>Effets sur la cible</b><small>quand ce coup porte</small></div>
       ${(a.effets || []).map((rr, j) => _bstRiderEditor(c, a, rr, j)).join('')}
-      <button type="button" class="bst-ae-add" data-bst-action="addRider" data-i="-1" data-id="${cid}" data-aid="${a.id}">＋ Ajouter un effet</button>
+      ${_bstRiderMenuAid === a.id ? _bstRiderMenuHtml(c, a) : `<div class="bst-ae-addrow"><button type="button" class="bst-ae-add" data-bst-action="addRider" data-i="-1" data-id="${cid}" data-aid="${a.id}">＋ Ajouter un effet</button><button type="button" class="bst-ae-fb bst-ae-tpllink" data-bst-action="riderMenu" data-aid="${a.id}" title="Partir d'un modèle">✨ modèles</button></div>`}
       ${(a.effets || []).length ? `<div class="bst-ae-s bst-ae-tgt"><span>% contre CA</span><input type="number" class="bst-ae-tok" data-bst-action="tgtSet" data-bst-on="change" data-k="ca" value="${tgt.ca}"><span>· JS</span><input type="number" class="bst-ae-tok" data-bst-action="tgtSet" data-bst-on="change" data-k="js" value="${tgt.js}"></div>` : ''}
     </div>
     <label class="bst-ae-field"><span class="bst-ae-l">Note MJ</span><textarea class="bst-ae-note" data-f="info" rows="2" placeholder="Précision libre, non automatisée." ${inA}>${_esc(a.info || '')}</textarea></label>
+    <div class="bst-ae-test"><button type="button" class="bst-ae-fb" data-bst-action="armeTest" data-id="${cid}" data-aid="${a.id}">⚄ Jet d’essai</button>${_bstTest[a.id] ? `<span class="bst-ae-testres">${_bstTestLine(_bstTest[a.id])}</span>` : '<span class="bst-ae-mut">simule une attaque sur une cible type</span>'}</div>
   </div>`;
 }
 
@@ -689,6 +690,13 @@ function _bstUsageV(cid, aid, v) {
   a.usage.v = parseInt(v) || 0;
   _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
 }
+// Galerie de modèles d'effet à l'impact — option SECONDAIRE, ouverte à la demande
+// (le flux principal « ＋ Ajouter un effet » pose un effet vide directement éditable).
+function _bstRiderMenuHtml(c, a) {
+  const tpls = RIDER_TPL.map((x, i) => `<button type="button" class="bst-ae-tpl" data-bst-action="addRider" data-i="${i}" data-id="${c.id}" data-aid="${a.id}"><b>${_esc(x.lbl)}</b><small>${_esc((ON.find(o => o.k === x.r.quand)?.sh || x.r.quand) + ' · ' + hitFx(x.r.k).lbl)}</small></button>`).join('');
+  return `<div class="bst-ae-gal"><div class="bst-ae-bh"><b>Choisir un modèle</b><button type="button" class="bst-ae-cancel" data-bst-action="riderMenu" data-aid="${a.id}">Annuler</button></div>
+    <div class="bst-ae-tpls">${tpls}<button type="button" class="bst-ae-tpl blank" data-bst-action="addRider" data-i="-1" data-id="${c.id}" data-aid="${a.id}"><b>Vide</b><small>à régler soi-même</small></button></div></div>`;
+}
 function _bstAddRider(cid, aid, i) {
   const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
   const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a) return;
@@ -739,6 +747,25 @@ function _bstRunTest(cid, aid) {
   _bstTest[aid] = testAttack(o);
   _bstResyncPanel();
 }
+// Résultat compact d'un jet d'essai ⚄ (pour l'éditeur d'attaque).
+function _bstTestLine(res) {
+  if (!res) return '';
+  const parts = [];
+  if (res.auto) parts.push('touche automatique');
+  else {
+    const dice = (res.d20s || [res.d20]).join(', ');
+    const outcome = res.crit ? 'CRITIQUE' : res.hit ? 'touche' : 'raté';
+    parts.push(`d20 [${dice}] ${_bstSgn(res.bonus || 0)} = <b>${res.total}</b> vs CA ${res.ca} → <b>${outcome}</b>`);
+  }
+  if (res.hit) {
+    parts.push(`<b>${res.dmg}</b> dégât${res.dmg > 1 ? 's' : ''}`);
+    (res.fired || []).forEach(o => {
+      const lbl = hitFx(o.r.k)?.lbl || o.r.k;
+      parts.push(o.save ? `${lbl} : JS ${o.save.ok ? `réussi${o.applied ? ' (½)' : ' → annulé'}` : 'raté'}` : `${lbl}${o.bonus ? ` +${o.bonus}` : ''}`);
+    });
+  }
+  return parts.join(' · ');
+}
 
 // ══════════════════════════════════════════════════════════════════════════════
 // A3 — Traits & règles : cartes QUAND → ALORS. Tous les champs (quand/fx/usages)
@@ -753,99 +780,71 @@ const _BST_TRAIT_TAG = {
 const _BST_TFX_PORTEES = [['toutes', 'à toutes ses attaques'], ['contact', 'seulement au contact'], ['distance', 'seulement à distance']];
 const _bstTraitDesc = (t) => (t.desc ?? t.description ?? '');
 
-// Jauge de PV du déclencheur « pv » (seuil résolu via le module).
-function _bstTraitGauge(c, q) {
-  const max = +c.pvMax || 0;
-  if (!max) return `<span class="bst-tgmeta">PV max non renseignés</span>`;
-  const thr = Math.max(0, Math.min(max, pvThreshold(q, max))), pct = thr / max * 100, le = q.cmp !== 'ge';
-  return `<div class="bst-tgbar"><i style="${le ? `left:0;width:${pct}%` : `left:${pct}%;right:0`}"></i><b style="left:${pct}%"></b></div>
-    <span class="bst-tgmeta">actif à <b>${thr} PV</b> ${le ? 'ou moins' : 'ou plus'} · sur ${max}</span>`;
-}
-// Pastilles « Alors » : un effet = une puce éditable + « + effet ».
-function _bstTraitFxChips(c, t, ti, T) {
-  const fx = t.fx || [];
-  const opts = fxAllowed(t.quand?.k);
-  return `${fx.map((f, fi) => `<span class="bst-tfxc${_bstTraitEd?.k === 'fx' && _bstTraitEd.ti === ti && _bstTraitEd.fi === fi ? ' on' : ''}" data-bst-action="edFx" role="button" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Modifier">${_esc(T.tfxTxt(f))}
-      <button class="bst-tfxx" data-bst-action="rmFx" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" title="Retirer cet effet" aria-label="Retirer cet effet">×</button></span>`).join('')}
-    ${opts.length ? `<select class="bst-tfxadd bst-tfxpick" data-bst-action="addFxPick" data-bst-on="change" data-id="${c.id}" data-ti="${ti}" title="Choisir un effet à ajouter"><option value="">+ effet</option>${opts.map(o => `<option value="${o.k}">${_esc(o.lbl)}</option>`).join('')}</select>` : ''}`;
-}
-// Éditeur « Quand » : select déclencheur (optgroups) + paramètres. Selects =
-// change → resync ; nombres = input → patch jauge + libellé, focus préservé.
-function _bstTraitWhenEditor(c, t, ti) {
-  const q = t.quand || { k: 'toujours' }, base = `data-id="${c.id}" data-ti="${ti}"`;
-  const sel = (f, opts, v, raw) => `<select class="bst-arme-sel" data-bst-action="saveWhen" data-bst-on="change" data-wf="${f}" ${base}>${raw || opts.map(([k, l]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
-  const num = (f, v) => `<input type="number" class="bst-arme-n" value="${_esc(v ?? '')}" data-bst-action="saveWhen" data-bst-on="input" data-wf="${f}" ${base}>`;
-  const opt = (w) => `<option value="${w.k}"${w.k === q.k ? ' selected' : ''}>${_esc(w.lbl)}</option>`;
-  const raw = `<optgroup label="Tant que… — modifie ses stats ou ses coups">${WHEN.filter(w => w.fam === 'mod').map(opt).join('')}</optgroup>`
-    + `<optgroup label="Quand… — réagit à un moment précis">${WHEN.filter(w => w.fam === 'evt').map(opt).join('')}</optgroup>`;
-  let p = '';
-  if (q.k === 'pv') p = `${sel('cmp', [['le', '≤'], ['ge', '≥']], q.cmp)}${num('v', q.v)}${sel('u', [['pct', '% de ses PV max'], ['pv', 'PV']], q.u)}`;
-  else if (q.k === 'cible') p = sel('etat', (STORE.conditions || []).map(x => [x.id, `${x.icon || ''} ${x.label}`]), q.etat);
-  else if (q.k === 'charge') p = `<span>d’au moins</span>${num('cases', q.cases)}<span>case(s)</span>`;
-  else if (q.k === 'touchee') p = sel('portee', [['contact', 'au contact'], ['toute', 'par toute attaque']], q.portee);
-  const w = whenDef(q.k);
-  return `<div class="bst-ride"><div class="bst-arme-sent">${sel('k', null, null, raw)}${p}</div>
-    <div class="bst-tedf"><span>${w.fam === 'mod' ? 'Actif tant que la condition est vraie.' : 'Se déclenche au moment dit ; limitable par combat.'}${w.ask ? ' Le VTT ne peut pas le voir seul : il te demandera.' : ''}</span>
-      <button type="button" class="bst-tok" data-bst-action="edClose">OK</button></div></div>`;
-}
-// Éditeur « Alors » d'un effet : type d'effet (filtré par le déclencheur) + params
-// + éventuel jet de sauvegarde. Même discipline de saisie que les riders.
-function _bstTraitFxEditor(c, t, ti, fi, T) {
+// Seuil de PV résolu d'un déclencheur « pv », en texte court.
+const _bstPvThTxt = (c, q) => { const max = +c.pvMax || 0; if (!max) return 'PV max non renseignés'; const thr = Math.max(0, Math.min(max, pvThreshold(q, max))); return `soit ${q.cmp === 'ge' ? '≥' : '≤'} ${thr} PV`; };
+// Une rangée d'effet « Alors » (toujours dépliée, style éditeur d'attaque v6).
+function _bstTraitFxRow(c, t, ti, fi, T) {
   const f = (t.fx || [])[fi]; if (!f) return '';
   const base = `data-id="${c.id}" data-ti="${ti}" data-fi="${fi}"`;
-  const sel = (fl, opts, v) => `<select class="bst-arme-sel" data-bst-action="saveFx" data-bst-on="change" data-ff="${fl}" ${base}>${opts.map(([k, l]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
-  const num = (fl, v) => `<input type="number" class="bst-arme-n" value="${_esc(v ?? '')}" data-bst-action="saveFx" data-bst-on="input" data-ff="${fl}" ${base}>`;
-  const txt = (fl, v, ph) => `<input class="bst-arme-tx bst-rdice" value="${_esc(v ?? '')}" placeholder="${ph}" data-bst-action="saveFx" data-bst-on="input" data-ff="${fl}" ${base}>`;
+  const sel = (fl, opts, v) => `<select class="bst-ae-tok" data-bst-action="saveFx" data-bst-on="change" data-ff="${fl}" ${base}>${opts.map(([k, l]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
+  const num = (fl, v) => `<input type="number" class="bst-ae-tok" value="${_esc(v ?? '')}" data-bst-action="saveFx" data-bst-on="input" data-ff="${fl}" ${base}>`;
+  const dice = (fl, v, ph) => `<input class="bst-ae-tok dice" value="${_esc(v ?? '')}" placeholder="${ph}" data-bst-action="saveFx" data-bst-on="input" data-ff="${fl}" ${base}>`;
   const types = () => (STORE.damageTypes || []).map(x => [x.id, x.label]);
   const conds = (STORE.conditions || []).map(x => [x.id, `${x.icon || ''} ${x.label}`]);
   const P = {
-    degats:      () => `${txt('f', f.f, '1d6')}${sel('type', [['', 'du type de l’arme'], ...types()], f.type || '')}${sel('portee', _BST_TFX_PORTEES, f.portee)}`,
+    degats:      () => `<span>+</span>${dice('f', f.f, '1d6')}${sel('type', [['', 'du type de l’arme'], ...types()], f.type || '')}${sel('portee', _BST_TFX_PORTEES, f.portee)}`,
     avantage:    () => sel('portee', _BST_TFX_PORTEES, f.portee),
     desavantage: () => sel('portee', _BST_TFX_PORTEES, f.portee),
-    crit:        () => `<span>sur</span>${num('v', f.v)}<span>–20 au d20</span>`,
-    impact:      () => `${sel('etat', conds, f.etat)}<span>pendant</span>${num('duree', f.duree)}<span>tour(s)</span>${sel('portee', _BST_TFX_PORTEES, f.portee)}`,
-    ca:          () => `${num('v', f.v)}<span>(négatif : la baisse)</span>`,
-    rd:          () => `${num('v', f.v)}${sel('t', [['physiques', 'physiques'], ['magiques', 'magiques'], ['de toute source', 'de toute source']], f.t)}`,
-    seuil:       () => `<span>coups de</span>${num('v', f.v)}<span>dégâts ou moins</span>`,
+    crit:        () => `<span>sur</span>${num('v', f.v)}<span>–20</span>`,
+    impact:      () => `${sel('etat', conds, f.etat)}${num('duree', f.duree)}<span>tour(s)</span>${sel('portee', _BST_TFX_PORTEES, f.portee)}`,
+    ca:          () => `${num('v', f.v)}<span>CA (négatif = baisse)</span>`,
+    rd:          () => `<span>−</span>${num('v', f.v)}${sel('t', [['physiques', 'physiques'], ['magiques', 'magiques'], ['de toute source', 'toute source']], f.t)}`,
+    seuil:       () => `<span>ignore ≤</span>${num('v', f.v)}<span>dégâts</span>`,
     vit:         () => `${sel('t', [['Vol', 'Vol'], ['Nage', 'Nage'], ['Escalade', 'Escalade'], ['Fouissement', 'Fouissement']], f.t)}${num('v', f.v)}<span>m</span>`,
-    pm:          () => `<span>−</span>${num('v', f.v)}<span>PM par sort</span>`,
-    regen:       () => `${num('v', f.v)}<span>PV</span></div><div class="bst-arme-sent bst-tsauf"><span class="bst-rk">Bloqué par</span>${(STORE.damageTypes || []).map(d => `<button type="button" class="${(f.sauf || []).includes(d.id) ? 'on' : ''}" data-bst-action="traitSauf" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" data-t="${d.id}">${_esc(d.label)}</button>`).join('')}`,
-    aura:        () => `<span>à</span>${num('rayon', f.rayon)}<span>case(s) :</span>${txt('f', f.f, '1d6')}${sel('type', [['', '—'], ...types()], f.type)}<span>et</span>${sel('etat', [['', 'aucun état'], ...conds], f.etat)}`,
-    riposte:     () => `${txt('f', f.f, '1d4')}${sel('type', types(), f.type)}`,
-    explose:     () => `<span>à</span>${num('rayon', f.rayon)}<span>case(s) :</span>${txt('f', f.f, '3d6')}${sel('type', types(), f.type)}`,
+    pm:          () => `<span>−</span>${num('v', f.v)}<span>PM / sort</span>`,
+    regen:       () => `${num('v', f.v)}<span>PV / tour, sauf :</span>`,
+    aura:        () => `<span>à</span>${num('rayon', f.rayon)}<span>case(s)</span>${dice('f', f.f, '1d6')}${sel('type', [['', '—'], ...types()], f.type)}${sel('etat', [['', 'aucun état'], ...conds], f.etat)}`,
+    riposte:     () => `${dice('f', f.f, '1d4')}${sel('type', types(), f.type)}`,
+    explose:     () => `${dice('f', f.f, '3d6')}${sel('type', types(), f.type)}<span>à</span>${num('rayon', f.rayon)}<span>case(s)</span>`,
   }[f.k];
+  const saufRow = f.k === 'regen' ? `<div class="bst-ae-s">${(STORE.damageTypes || []).map(d => `<button type="button" class="bst-ae-mini${(f.sauf || []).includes(d.id) ? ' on' : ''}" data-bst-action="traitSauf" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" data-t="${d.id}">${_esc(d.label)}</button>`).join('')}</div>` : '';
   const hasJs = ['impact', 'aura', 'explose'].includes(f.k);
-  const jsLine = (half) => `<div class="bst-arme-sent"><span class="bst-rk">Résiste</span>${sel('js.stat', [['', 'sans jet de sauvegarde'], ...CR_STATS.map(([k, l]) => [k, `JS ${l}`])], f.js?.stat || '')}
-    ${f.js?.stat ? `<span>DD</span>${num('js.dd', f.js.dd)}${half ? sel('js.ok', [['annule', 'réussi : rien'], ['moitie', 'réussi : moitié']], f.js.ok) : ''}` : ''}</div>`;
-  return `<div class="bst-ride"><div class="bst-arme-sent">${sel('k', fxAllowed(t.quand?.k).map(x => [x.k, x.lbl]), f.k)}${P ? P() : ''}</div>
-    ${hasJs ? jsLine(f.k !== 'impact') : ''}
-    <div class="bst-tedf"><span>${_esc(T.tfxTxt(f))}</span><button type="button" class="bst-tok" data-bst-action="edClose">OK</button></div></div>`;
+  const half = f.k !== 'impact';
+  const on = !!f.js?.stat;
+  const jsLine = hasJs ? `<div class="bst-ae-s"><label class="bst-ae-ck"><input type="checkbox" data-bst-action="traitFxJs" data-bst-on="change" ${base}${on ? ' checked' : ''}>JS</label>${on
+    ? `${sel('js.stat', CR_STATS.map(([k, l]) => [k, l]), f.js.stat)}<span>DD</span>${num('js.dd', f.js.dd)}${half ? sel('js.ok', [['annule', 'réussi : annule'], ['moitie', 'réussi : moitié']], f.js.ok) : '<span class="bst-ae-mut">réussi : annule</span>'}`
+    : '<span class="bst-ae-mut">aucun jet : l’effet s’applique</span>'}</div>` : '';
+  return `<div class="bst-ae-fx">
+    <div class="bst-ae-s"><b class="bst-ae-fxn">${_esc(tfxDef(f.k).lbl)}</b>${P ? P() : ''}</div>
+    ${saufRow}${jsLine}
+    <button type="button" class="bst-ae-x" data-bst-action="rmFx" ${base} title="Retirer cet effet" aria-label="Retirer">×</button>
+  </div>`;
 }
-// Carte d'un trait : nom + pastille (appliqué/sur demande/texte seul), grille
-// QUAND/ALORS/Limite quand il porte un effet, sinon un appel « + lui donner un
-// effet », puis la description libre.
 function _bstTraitCard(c, t, ti, T) {
-  const tag = traitTag(t), q = t.quand || { k: 'toujours' }, w = whenDef(q.k), fx = t.fx || [];
-  const edW = _bstTraitEd?.k === 'when' && _bstTraitEd.ti === ti;
-  const edF = _bstTraitEd?.k === 'fx' && _bstTraitEd.ti === ti;
+  const q = t.quand, w = q ? whenDef(q.k) : null, fx = t.fx || [];
   const base = `data-id="${c.id}" data-ti="${ti}"`;
-  return `<div class="bst-tr ${tag}">
-    <div class="bst-tr-h"><input class="bst-tr-nm" value="${_esc(t.nom || '')}" placeholder="Nom du trait" data-bst-action="saveTrait" data-bst-on="input" data-tf="nom" ${base}>
-      <span class="bst-ttag ${tag}" title="${_BST_TRAIT_TAG[tag][1]}">${_BST_TRAIT_TAG[tag][0]}</span>
-      <button class="bst-arme-ic dngr" data-bst-action="rmTrait" ${base} title="Retirer" aria-label="Retirer le trait">×</button></div>
-    ${fx.length ? `<div class="bst-tqa">
-      <span class="bst-tqk">Quand</span>
-      <div class="bst-tqv"><button type="button" class="bst-twhen${edW ? ' on' : ''}" data-bst-action="edWhen" ${base}>${_esc(T.whenTxt(q))}</button>
-        ${q.k === 'pv' ? `<div class="bst-tgauge">${_bstTraitGauge(c, q)}</div>` : ''}
-        ${edW ? _bstTraitWhenEditor(c, t, ti) : ''}</div>
-      <span class="bst-tqk">Alors</span>
-      <div class="bst-tqv"><div class="bst-tfxs">${_bstTraitFxChips(c, t, ti, T)}</div>${edF ? _bstTraitFxEditor(c, t, ti, _bstTraitEd.fi, T) : ''}</div>
-      ${w.fam === 'evt' ? `<span class="bst-tqk">Limite</span><div class="bst-tqv"><div class="bst-tuses">
-        <button type="button" data-bst-action="traitUses" data-d="-1" ${base} title="Moins" aria-label="Moins">−</button><b>${t.usages || '∞'}</b>
-        <button type="button" data-bst-action="traitUses" data-d="1" ${base} title="Plus" aria-label="Plus">+</button><span>${t.usages ? 'fois par combat' : 'sans limite'}</span></div></div>` : ''}
-    </div>` : `<button type="button" class="bst-tgive" data-bst-action="giveFx" ${base}>+ lui donner un effet en jeu</button>`}
-    ${fx.some(f => f.k === 'avantage' || f.k === 'desavantage') ? `<div class="bst-tr-cross">Ceci change <b>ses</b> jets d'attaque à elle. Pour un avantage/désavantage à <b>ceux qui l'attaquent</b>, c'est une défense. <button type="button" class="bst-lnk" data-bst-action="gotoDef" data-id="${c.id}">Régler dans « Quand on l'attaque » ›</button></div>` : ''}
-    <input class="bst-tr-d" value="${_esc(_bstTraitDesc(t))}" placeholder="Ce que ça raconte à la table…" data-bst-action="saveTrait" data-bst-on="input" data-tf="desc" ${base}>
+  const optQ = (x) => `<option value="${x.k}"${q?.k === x.k ? ' selected' : ''}>${_esc(x.lbl)}</option>`;
+  const qSel = `<select class="bst-ae-tok" data-bst-action="saveWhen" data-bst-on="change" data-wf="k" ${base}><option value=""${!q ? ' selected' : ''}>Texte seul (aucune règle)</option><optgroup label="Tant que… (continu)">${WHEN.filter(x => x.fam === 'mod').map(optQ).join('')}</optgroup><optgroup label="Quand… (déclencheur)">${WHEN.filter(x => x.fam === 'evt').map(optQ).join('')}</optgroup></select>`;
+  const wSel = (f, opts, v) => `<select class="bst-ae-tok" data-bst-action="saveWhen" data-bst-on="change" data-wf="${f}" ${base}>${opts.map(([k, l]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
+  const wNum = (f, v) => `<input type="number" class="bst-ae-tok" value="${_esc(v ?? '')}" data-bst-action="saveWhen" data-bst-on="input" data-wf="${f}" ${base}>`;
+  let qp = '';
+  if (q?.k === 'pv') qp = `${wSel('cmp', [['le', '≤'], ['ge', '≥']], q.cmp)}${wNum('v', q.v)}${wSel('u', [['pct', '% PV max'], ['pv', 'PV']], q.u)}<span class="bst-ae-mut">${_esc(_bstPvThTxt(c, q))}</span>`;
+  else if (q?.k === 'cible') qp = wSel('etat', (STORE.conditions || []).map(x => [x.id, `${x.icon || ''} ${x.label}`]), q.etat);
+  else if (q?.k === 'charge') qp = `<span>≥</span>${wNum('cases', q.cases)}<span>case(s)</span>`;
+  else if (q?.k === 'touchee') qp = wSel('portee', [['contact', 'au contact'], ['toute', 'par toute attaque']], q.portee);
+  const hint = !q ? 'Rien d’automatique : seul le texte s’affiche.' : (w.fam === 'mod' ? 'Actif tant que la condition est vraie.' : 'Se déclenche à ce moment-là.') + (w.ask ? ' Le VTT le proposera au MJ, qui confirme.' : '');
+  const left = q ? fxAllowed(q.k).filter(f => !fx.some(x => x.k === f.k)) : [];
+  const addFx = (q && left.length) ? `<select class="bst-ae-add bst-ae-addfx" data-bst-action="addFxPick" data-bst-on="change" ${base}><option value="">＋ Ajouter un effet</option>${left.map(f => `<option value="${f.k}">${_esc(f.lbl)}</option>`).join('')}</select>` : '';
+  const cross = fx.some(f => f.k === 'avantage' || f.k === 'desavantage') ? `<div class="bst-tr-cross">Ceci change <b>ses</b> jets d’attaque à elle. Pour un avantage/désavantage à <b>ceux qui l’attaquent</b>, c’est une défense. <button type="button" class="bst-lnk" data-bst-action="gotoDef" data-id="${c.id}">Régler dans « Quand on l’attaque » ›</button></div>` : '';
+  return `<div class="bst-tr-card">
+    <input class="bst-ae-name" value="${_esc(t.nom || '')}" placeholder="Nom de la capacité" data-bst-action="saveTrait" data-bst-on="input" data-tf="nom" ${base}>
+    <div class="bst-ae-form">
+      <span class="bst-ae-l">Quand</span><div class="bst-ae-s">${qSel}${qp}</div>
+      <span></span><p class="bst-ae-hint">${_esc(hint)}</p>
+      ${q && w.fam === 'evt' ? `<span class="bst-ae-l">Limite</span><div class="bst-ae-s"><input type="number" class="bst-ae-tok" value="${t.usages ?? ''}" placeholder="∞" data-bst-action="saveUses" data-bst-on="input" ${base}><span>× par combat</span><span class="bst-ae-mut">vide = illimité</span></div>` : ''}
+    </div>
+    ${q ? `<div class="bst-ae-blk"><div class="bst-ae-bh"><b>Alors</b></div>${fx.map((f, fi) => _bstTraitFxRow(c, t, ti, fi, T)).join('')}${addFx}</div>${cross}` : ''}
+    <label class="bst-ae-field"><span class="bst-ae-l">Texte affiché</span><textarea class="bst-ae-note" data-bst-action="saveTrait" data-bst-on="input" data-tf="desc" rows="2" placeholder="La règle en clair ou une phrase d’ambiance." ${base}>${_esc(_bstTraitDesc(t))}</textarea></label>
   </div>`;
 }
 // Menu de modèles de traits (prêts à l'emploi) + trait libre.
@@ -940,15 +939,20 @@ function _bstRmFx(cid, ti, fi) {
 function _bstSaveWhen(el) {
   const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return;
   const ti = parseInt(el.dataset.ti), t = _bstTraitArr(c)[ti]; if (!t) return;
-  const q = t.quand || (t.quand = { k: 'toujours' });
   const path = el.dataset.wf, raw = el.type === 'number' ? (parseInt(el.value) || 0) : el.value;
-  if (path === 'k') { t.quand = { k: raw, ...JSON.parse(JSON.stringify(whenDef(raw).def || {})) }; }
-  else q[path] = raw;
+  if (path === 'k') {
+    if (!raw) { delete t.quand; t.fx = []; delete t.usages; } // « Texte seul » : plus aucune règle
+    else {
+      t.quand = { k: raw, ...JSON.parse(JSON.stringify(whenDef(raw).def || {})) };
+      const ok = fxAllowed(raw);
+      t.fx = (t.fx || []).filter(f => ok.some(x => x.k === f.k)); // ne garder que les effets compatibles
+      if (!t.fx.length && ok[0]) t.fx = [{ k: ok[0].k, ...JSON.parse(JSON.stringify(ok[0].def || {})) }]; // sinon un premier effet d'office
+      if (whenDef(raw).fam === 'mod') delete t.usages; // « Tant que… » = continu, pas de limite
+    }
+  } else { const q = t.quand || (t.quand = { k: 'toujours' }); q[path] = raw; }
   _bstQueueSave(el.dataset.id, { traits: c.traits });
   if (el.tagName === 'SELECT') { _bstResyncPanel(); return; }
-  const card = el.closest('.bst-tr');
-  const whenBtn = card?.querySelector('.bst-twhen'); if (whenBtn) whenBtn.textContent = _bstTxtOf().whenTxt(t.quand);
-  const gauge = card?.querySelector('.bst-tgauge'); if (gauge && t.quand.k === 'pv') gauge.innerHTML = _bstTraitGauge(c, t.quand);
+  if (t.quand?.k === 'pv') { const mut = el.closest('.bst-ae-s')?.querySelector('.bst-ae-mut'); if (mut) mut.textContent = _bstPvThTxt(c, t.quand); }
 }
 // Édition d'un champ d'effet. Select = structure → resync ; nombre/dés → patch de
 // la pastille concernée + aperçu de l'éditeur (focus préservé).
@@ -2508,9 +2512,8 @@ function _renderPanelAdmin(c, rs) {
       <button class="bst-pn-x" data-bst-action="close" title="Fermer">×</button>
       <div class="bst-pn-id">
         <div class="bst-pn-rangrow">
-          ${BESTIARY_RANKS.map(rst => { const active = (c.rang || _defaultRankId()) === rst.id;
-            return `<button type="button" data-bst-rang-btn="${rst.id}" class="bst-rangchip${active ? ' on' : ''}" style="--rc:${rst.color}" data-bst-action="selectRang" data-id="${c.id}" data-rang="${rst.id}">${_esc(rst.label)}</button>`; }).join('')}
-          <button type="button" class="bst-rangchip bst-hidden-toggle${c.hidden ? ' on' : ''}" style="--rc:var(--arcane)" data-bst-action="toggleHidden" data-id="${c.id}" title="${c.hidden ? 'Cachée aux joueurs — clic pour afficher' : 'Cacher aux joueurs'}">${c.hidden ? '◒ Cachée' : '◉ Visible'}</button>
+          ${(() => { const rst = BESTIARY_RANKS.find(x => x.id === (c.rang || _defaultRankId())) || BESTIARY_RANKS[0]; return `<span class="bst-pn-rk" style="--rc:${rst.color}"><i></i>${_esc(rst.label)}</span>`; })()}
+          ${c.hidden ? '<span class="bst-pn-rk-hidden">· cachée</span>' : ''}
         </div>
         <input class="bst-pn-nm-input" value="${_esc(c.nom || '')}" placeholder="Nom de la créature…" data-bst-action="updateNom" data-bst-on="input" data-id="${c.id}">
         <div class="bst-pn-meta-input">
@@ -2527,7 +2530,13 @@ function _renderPanelAdmin(c, rs) {
   // ── Sections (ordre MJ) ──────────────────────────────────────────────────
   const statsSec = `
     <section class="bst-sc" id="s-stats">
-      <div class="bst-e6meta"><label class="bst-e6lvl">Niv.<input type="number" value="${c.niveau || ''}" placeholder="–" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="niveau"></label></div>
+      <div class="bst-e6meta"><label class="bst-e6lvl">Niv.<input type="number" value="${c.niveau || ''}" placeholder="–" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="niveau"></label>
+        <div class="bst-e6rang">
+          ${BESTIARY_RANKS.map(rst => { const active = (c.rang || _defaultRankId()) === rst.id;
+            return `<button type="button" data-bst-rang-btn="${rst.id}" class="bst-rangchip${active ? ' on' : ''}" style="--rc:${rst.color}" data-bst-action="selectRang" data-id="${c.id}" data-rang="${rst.id}">${_esc(rst.label)}</button>`; }).join('')}
+          <button type="button" class="bst-rangchip bst-hidden-toggle${c.hidden ? ' on' : ''}" style="--rc:var(--arcane)" data-bst-action="toggleHidden" data-id="${c.id}" title="${c.hidden ? 'Cachée aux joueurs — clic pour afficher' : 'Cacher aux joueurs'}">${c.hidden ? '◒ Cachée' : '◉ Visible'}</button>
+        </div>
+      </div>
       <div class="bst-stats6">${statField('pv', 'PV', 'pvMax', c.pvMax)}${statField('ca', 'CA', 'ca', c.ca)}${statField('vt', 'Vit.', 'vitesse', c.vitesse)}${statField('in', 'Init.', 'initiative', c.initiative)}${statField('pm', 'PM', 'pmMax', c.pmMax)}${statField('xp', 'XP', 'dangerositeXp', c.dangerositeXp)}</div>
       <div class="bst-cars3">${caracField('FOR', 'force')}${caracField('DEX', 'dexterite')}${caracField('CON', 'constitution')}${caracField('INT', 'intelligence')}${caracField('SAG', 'sagesse')}${caracField('CHA', 'charisme')}</div>
       ${al.length ? `<div class="bst-sc-h" style="margin-top:13px"><b>À vérifier</b><em>${al.length}</em></div><div class="bst-warns">${al.map(a => `<span class="${a.level === 'hard' ? 'hard' : ''}">${_esc(a.label)}</span>`).join('')}</div>` : ''}
@@ -2553,7 +2562,7 @@ function _renderPanelAdmin(c, rs) {
   const _liveTr = traits.filter(t => (t.fx || []).length).length;
   const _trMenu = _bstTraitMenuCid === c.id;
   const traitsSec = `
-    <section class="bst-sc bst-sc-atk" id="s-traits"><div class="bst-sc-h"><b>Capacités</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button class="add${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${c.id}">${_trMenu ? 'Fermer' : '+ Ajouter'}</button></div>
+    <section class="bst-sc bst-sc-atk" id="s-traits"><div class="bst-sc-h"><b>Capacités</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button class="add" data-bst-action="addTrait" data-i="-1" data-id="${c.id}">+ Ajouter</button><button class="add bst-tpllink${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${c.id}" title="Partir d'un modèle">${_trMenu ? 'Fermer' : '✨ modèles'}</button></div>
       ${_trMenu ? _bstTraitMenuHtml(c, _T) : ''}
       <div class="bst-elns">${traits.map((t, i) => _bstTraitLineRow(c, t, i)).join('') || `<div class="bst-blind">Aucune. « + Ajouter » propose des règles prêtes à l’emploi.</div>`}</div>
     </section>`;
@@ -3327,6 +3336,8 @@ Object.assign(bstHandlers, {
   rmFx:           (el) => _bstRmFx(el.dataset.id, parseInt(el.dataset.ti), parseInt(el.dataset.fi)),
   saveWhen:       (el) => _bstSaveWhen(el),
   saveFx:         (el) => _bstSaveFx(el),
+  traitFxJs:      (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); const t = _bstTraitArr(c)[parseInt(el.dataset.ti)]; const f = (t?.fx || [])[parseInt(el.dataset.fi)]; if (!f) return; f.js = el.checked ? { stat: 'constitution', dd: 12, ok: 'annule' } : null; _bstQueueSave(el.dataset.id, { traits: c.traits }); _bstResyncPanel(); },
+  saveUses:       (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); const t = _bstTraitArr(c)[parseInt(el.dataset.ti)]; if (!t) return; const v = parseInt(el.value); if (Number.isFinite(v) && v > 0) t.usages = v; else delete t.usages; _bstQueueSave(el.dataset.id, { traits: c.traits }); },
   traitUses:      (el) => _bstTraitUses(el.dataset.id, parseInt(el.dataset.ti), parseInt(el.dataset.d)),
   traitSauf:      (el) => _bstTraitSauf(el.dataset.id, parseInt(el.dataset.ti), parseInt(el.dataset.fi), el.dataset.t),
 
