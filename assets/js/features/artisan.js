@@ -508,7 +508,7 @@ function _renderItemList(c) {
         ? `<span class="art-item-possible" title="Possible maintenant : ${_esc(possible.join(', '))}">${possible.length} possible${possible.length > 1 ? 's' : ''}</span>`
         : isMaxed(c, it, { upgrade: getUpgradeSettings(), gold: calcOr(c), freeMode: STORE.mjFreeMode, reforgeEval: reforge })
           ? '<span class="art-item-maxed" title="Plus rien à améliorer sur cette pièce">Au max</span>' : '';
-      return `<button class="art-item-card${active ? ' is-active' : ''}${STORE.flash === idx ? ' is-flash' : ''}" data-action="_artisanSelectItem" data-i="${idx}" style="--art-rarity:${rarityColor}" aria-pressed="${active}">
+      return `<button type="button" class="art-item-card${active ? ' is-active' : ''}${STORE.flash === idx ? ' is-flash' : ''}" data-action="_artisanSelectItem" data-i="${idx}" style="--art-rarity:${rarityColor}" aria-pressed="${active}">
         ${_artisanItemVisual(it, cat)}
         <span class="art-item-card-body">
           <span class="art-item-name">${_esc(it.nom || 'Sans nom')}</span>
@@ -575,7 +575,7 @@ function _renderWorkbench(c) {
       <div class="art-hero-top">
         ${_artisanItemVisual(item, cat, 'art-hero-image')}
         <div class="art-wb-identity"><h2>${_esc(item.nom || 'Sans nom')}</h2><div><span class="art-rarity-pill">${'★'.repeat(Math.min(5, rarity))} ${_esc(rarityName)}</span><span>${_esc(typeDetail)}</span>${equipped ? `<span class="art-equipped-badge">✓ Équipement · ${_esc(equipped.toLowerCase())}</span>` : '<span>Dans ton sac</span>'}</div><div class="art-hero-properties">${_artisanHeroProperties(item)}${_artisanHeroStats(item)}</div></div>
-        <button class="art-wb-hist" data-action="_artisanOpenHistory" data-i="${i}"${historyCount ? '' : ' disabled'}><span aria-hidden="true">↶</span> Historique${historyCount ? `<em>${historyCount}</em>` : ''}</button>
+        <button type="button" class="art-wb-hist" data-action="_artisanOpenHistory" data-i="${i}"${historyCount ? '' : ' disabled'}><span aria-hidden="true">↶</span> Historique${historyCount ? `<em>${historyCount}</em>` : ''}</button>
       </div>
     <div class="art-capacities">
       ${capacity('Traits', `${allTraits.length}/${traitCap}`, traitSub, 'trait', 'art-section-traits')}

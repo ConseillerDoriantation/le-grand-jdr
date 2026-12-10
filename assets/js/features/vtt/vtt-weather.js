@@ -42,12 +42,12 @@ function _renderWeatherBtn() {
   }
   el.style.display = '';
   if (!_weatherOpen) {
-    el.innerHTML = `<button class="vtt-weather-ic" data-vtt-fn="_vttWeatherToggle" title="Météo : ${w.label}">${w.icon}</button>`;
+    el.innerHTML = `<button type="button" class="vtt-weather-ic" data-vtt-fn="_vttWeatherToggle" title="Météo : ${w.label}">${w.icon}</button>`;
     return;
   }
   // Ouvert : rangée de toutes les icônes (l'active surlignée), clic = choix.
   el.innerHTML = `<div class="vtt-weather-pop">${WEATHER.map(o =>
-    `<button class="vtt-weather-ic${o.id === cur ? ' is-active' : ''}" data-vtt-fn="_vttSetWeather" data-vtt-args="${o.id}" title="${o.label}">${o.icon}</button>`
+    `<button type="button" class="vtt-weather-ic${o.id === cur ? ' is-active' : ''}" data-vtt-fn="_vttSetWeather" data-vtt-args="${o.id}" title="${o.label}">${o.icon}</button>`
   ).join('')}</div>`;
 }
 

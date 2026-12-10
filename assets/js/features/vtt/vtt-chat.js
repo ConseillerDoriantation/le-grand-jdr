@@ -395,7 +395,7 @@ export function _renderChatLogImpl(msgs) {
     if (m._optimistic) return '';
     if (m.actionUndone) return `<div class="vtt-log-undone">↩ Action annulée par le MJ</div>`;
     if (!m.undo) return '';
-    return `<button class="vtt-log-undo-btn" data-vtt-fn="_vttUndoAction" data-vtt-args="${m.id}"
+    return `<button type="button" class="vtt-log-undo-btn" data-vtt-fn="_vttUndoAction" data-vtt-args="${m.id}"
       title="Annuler cette action — rend PV/PM, retire les buffs et états posés">↩ Annuler l'action</button>`;
   };
 
@@ -440,7 +440,7 @@ export function _renderChatLogImpl(msgs) {
     return _entityPortrait(entity) || _entityPortrait(token) || m?.characterImage || null;
   };
   const _sourceLink = (args, title = 'Ouvrir la source') => args
-    ? `<button class="vtt-log-source-btn" data-vtt-fn="_vttOpenSource" data-vtt-args="${_esc(args)}" title="${_esc(title)}">↗</button>`
+    ? `<button type="button" class="vtt-log-source-btn" data-vtt-fn="_vttOpenSource" data-vtt-args="${_esc(args)}" title="${_esc(title)}">↗</button>`
     : '';
 
   // Header source ▸ cible avec label optionnel
@@ -464,7 +464,7 @@ export function _renderChatLogImpl(msgs) {
   };
 
   // Bouton de toggle détail (avec écouteur attaché plus bas)
-  const _toggle = (id) => `<button class="vtt-log-toggle" data-detail="${id}">Voir le calcul <span aria-hidden="true">⌄</span></button>`;
+  const _toggle = (id) => `<button type="button" class="vtt-log-toggle" data-detail="${id}">Voir le calcul <span aria-hidden="true">⌄</span></button>`;
 
   const _num = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
   const _signed = (v) => {
@@ -722,7 +722,7 @@ export function _renderChatLogImpl(msgs) {
       const dtok = VS.tokens[m.defenderTokenId]?.data;
       if (dtok && (STATE.isAdmin || _canControlToken(dtok))
           && _findUsableReactiveShield(dtok, m.attackerRank || 'classique')) {
-        shieldHtml = `<button class="vtt-log-shield-btn" data-vtt-fn="_vttShieldCancelAttack" data-vtt-args="${m.id}"
+        shieldHtml = `<button type="button" class="vtt-log-shield-btn" data-vtt-fn="_vttShieldCancelAttack" data-vtt-args="${m.id}"
           title="Annuler ce coup avec ton bouclier réactif — rend ${m.dmgTotal} PV, consomme les PM du sort (non remboursés)">🛡 Annuler (bouclier réactif)</button>`;
       }
     }
@@ -1266,7 +1266,7 @@ export function _renderChatLogImpl(msgs) {
         ${quote}
         <span class="vtt-log-chat-who${isMe?' me':''}">${_esc(m.authorName||'?')} ${_ts(m)}</span>
         <span class="vtt-log-chat-text">${_applyEmotes(_esc(m.text||''))}</span>
-        <button class="vtt-chat-reply-btn" data-vtt-fn="_vttChatReply" data-vtt-args="${m.id}" title="Répondre">↩</button>
+        <button type="button" class="vtt-chat-reply-btn" data-vtt-fn="_vttChatReply" data-vtt-args="${m.id}" title="Répondre">↩</button>
       </div>
     </div>`;
   };
@@ -1420,5 +1420,5 @@ export function _renderChatReplyBar() {
       <span class="vtt-chat-reply-bar-who">↩ Réponse à ${_esc(_chatReplyTo.authorName)}</span>
       <span class="vtt-chat-reply-bar-text">${_esc((_chatReplyTo.text||'').slice(0,80))}</span>
     </div>
-    <button class="vtt-chat-reply-bar-x" data-vtt-fn="_vttChatReplyCancel" title="Annuler">✕</button>`;
+    <button type="button" class="vtt-chat-reply-bar-x" data-vtt-fn="_vttChatReplyCancel" title="Annuler">✕</button>`;
 }

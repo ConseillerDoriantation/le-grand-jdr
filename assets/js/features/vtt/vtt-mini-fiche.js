@@ -63,6 +63,7 @@ import { lsJson } from '../../shared/local-storage.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { combatStyleRuleLabels, detectCombatStyle, splitStyleLabel } from '../../shared/combat-styles.js';
 import { localDayKey } from '../../shared/format.js';
+import { jsonClone } from '../../shared/clone.js';
 
 let _miniTab = 'combat'; // onglet actif de la mini-fiche (état local)
 let _msSac   = 'obj';    // sous-onglet du Sac : 'obj' | 'craft'
@@ -311,7 +312,7 @@ function _msFilterBar(kind, chips, query) {
   const clrFn     = kind === 'inv' ? '_vttMsInvClear' : kind === 'sorts' ? '_vttMsSortClear' : '_vttMsCraftClear';
   // ch.label / ch.color viennent de noms de catégorie saisis par le joueur → échappés.
   const chipsHtml = chips.map(ch =>
-    `<button class="vtt-ms-fchip${activeCat===ch.key?' active':''}"${ch.color?` style="--chip-col:${_esc(ch.color)}"`:''}
+    `<button type="button" class="vtt-ms-fchip${activeCat===ch.key?' active':''}"${ch.color?` style="--chip-col:${_esc(ch.color)}"`:''}
       data-vtt-fn="${catFn}" data-vtt-args="${ch.key}|$this">${_esc(ch.label)}</button>`
   ).join('');
   const ph = kind === 'inv' ? 'Rechercher un objet…' : kind === 'sorts' ? 'Rechercher un sort…' : 'Rechercher…';
@@ -320,7 +321,7 @@ function _msFilterBar(kind, chips, query) {
       <span class="vtt-ms-fsearch-ic">${_msIco('search')}</span>
       <input type="text" class="vtt-ms-fsearch-input" placeholder="${ph}"
         value="${_esc(query)}" data-vtt-fn="${searchFn}" data-vtt-on="input" data-vtt-args="$value">
-      ${query ? `<button class="vtt-ms-fsearch-clr" title="Effacer" data-vtt-fn="${clrFn}">${_msIco('x')}</button>` : '<kbd class="vtt-ms-fsearch-kbd">/</kbd>'}
+      ${query ? `<button type="button" class="vtt-ms-fsearch-clr" title="Effacer" data-vtt-fn="${clrFn}">${_msIco('x')}</button>` : '<kbd class="vtt-ms-fsearch-kbd">/</kbd>'}
     </div>
     ${chipsHtml ? `<div class="vtt-ms-fchips">${chipsHtml}</div>` : ''}
   </div>`;
@@ -441,7 +442,7 @@ function _msTabSac(c, uid, canEdit) {
   if (_msCraftRecipes === null) _msEnsureCraftRecipes();
   if (!hasRecipes) _msSac = 'obj';
   const seg = hasRecipes ? `<div class="vtt-ms-seg">${[['obj', 'Objets', n], ['craft', 'Recettes', craftBadge]].map(([k, l, b]) =>
-    `<button class="${_msSac === k ? 'on' : ''}" data-vtt-fn="_vttMsSac" data-vtt-args="${k}">${l}${b !== '' ? ` <small>${b}</small>` : ''}</button>`).join('')}</div>` : '';
+    `<button type="button" class="${_msSac === k ? 'on' : ''}" data-vtt-fn="_vttMsSac" data-vtt-args="${k}">${l}${b !== '' ? ` <small>${b}</small>` : ''}</button>`).join('')}</div>` : '';
   const body = _msSac === 'craft' ? _msTabCraft(c, uid, canEdit)
     : _msTabInventaire(c, uid, canEdit);
   return _msTabCompte(c, uid, canEdit, { compact: true }) + seg + body;
@@ -485,7 +486,7 @@ function _msPopHtml(c, uid) {
           const initial = _esc((x.nom || '?')[0].toUpperCase());
           const delegated = !STATE.isAdmin && x.uid !== STATE.user?.uid;
           const meta = _esc([x.race, x.classe, x.titreActuel || x.titre].filter(Boolean).join(' · '));
-          return `<button class="vtt-ms-pop-it vtt-ms-pop-char${x.id === c.id ? ' on' : ''}" data-vtt-fn="_vttSelectMiniChar" data-vtt-args="${_esc(x.uid || uid)}|${x.id}">
+          return `<button type="button" class="vtt-ms-pop-it vtt-ms-pop-char${x.id === c.id ? ' on' : ''}" data-vtt-fn="_vttSelectMiniChar" data-vtt-args="${_esc(x.uid || uid)}|${x.id}">
             <span class="vtt-ms-pop-av">${photo ? `<img src="${_esc(photo)}" alt="">` : initial}</span>
             <span class="vtt-ms-pop-char-name"><b>${_esc(x.nom || 'Personnage')}</b><small>${delegated ? '<em class="vtt-ms-pop-delegated">Délégué</em>' : ''}${meta ? `<span>${meta}</span>` : ''}</small></span>
           </button>`;
@@ -531,26 +532,26 @@ function _msPopHtml(c, uid) {
     const item = (c?.inventaire || [])[invIndex];
     const slots = item ? _msSlots().filter(s => _msItemFitsSlot(item, s.id, {}, invIndex)) : [];
     h = `<div class="vtt-ms-pop-lbl">Équiper ${_esc(item?.nom || 'l’objet')}</div>`
-      + (slots.length ? slots.map(s => `<button class="vtt-ms-pop-it" data-vtt-fn="_vttMsEquip" data-vtt-args="${c.id}|${uid}|${s.id}|${invIndex}"><span>${_esc(s.label)}</span><em>${_esc(s.role === 'primaryWeapon' ? 'arme principale' : s.role === 'secondaryWeapon' ? 'arme secondaire' : '')}</em></button>`).join('') : '<div class="vtt-ms-pop-empty">Aucun emplacement compatible.</div>');
+      + (slots.length ? slots.map(s => `<button type="button" class="vtt-ms-pop-it" data-vtt-fn="_vttMsEquip" data-vtt-args="${c.id}|${uid}|${s.id}|${invIndex}"><span>${_esc(s.label)}</span><em>${_esc(s.role === 'primaryWeapon' ? 'arme principale' : s.role === 'secondaryWeapon' ? 'arme secondaire' : '')}</em></button>`).join('') : '<div class="vtt-ms-pop-empty">Aucun emplacement compatible.</div>');
   } else if (p.v === 'xp') {
     const niv = parseInt(c?.niveau) || 1, xp = parseInt(c?.exp) || 0, palier = calcPalier(niv), up = palier > 0 && xp >= palier;
     const canEdit = _msCanEdit(uid, c?.id);
     const pct = palier > 0 ? Math.min(100, Math.round(xp / palier * 100)) : 0;
     h = `<div class="vtt-ms-xp-pop"><div><b>${xp.toLocaleString('fr-FR')}</b><span>/ ${palier.toLocaleString('fr-FR')} XP</span><em>Niv. ${niv}</em></div><i><b style="width:${pct}%"></b></i></div>`
       + (canEdit
-        ? `<div class="vtt-ms-pop-form"><label>XP gagnée<input class="vtt-ms-pop-inp" id="vtt-ms-xp-add" type="number" min="1" placeholder="ex. 150 puis Entrée" data-vtt-fn="_vttMsAddXp" data-vtt-on="keydown-enter" data-vtt-args="${c.id}|${uid}|$value"></label>${up ? `<button class="vtt-ms-pop-btn amber" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}|${uid}">Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : `<div class="vtt-ms-pop-note">Encore ${palier - xp} XP avant le niveau ${niv + 1}.</div>`}</div>`
+        ? `<div class="vtt-ms-pop-form"><label>XP gagnée<input class="vtt-ms-pop-inp" id="vtt-ms-xp-add" type="number" min="1" placeholder="ex. 150 puis Entrée" data-vtt-fn="_vttMsAddXp" data-vtt-on="keydown-enter" data-vtt-args="${c.id}|${uid}|$value"></label>${up ? `<button type="button" class="vtt-ms-pop-btn amber" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}|${uid}">Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : `<div class="vtt-ms-pop-note">Encore ${palier - xp} XP avant le niveau ${niv + 1}.</div>`}</div>`
         : '');
   } else if (p.v === 'gold' && (p.arg === 'in' || p.arg === 'out')) {
     const positive = p.arg === 'in';
     h = `<div class="vtt-ms-pop-lbl">${positive ? 'Ajouter une recette' : 'Ajouter une dépense'}</div>
-      <div class="vtt-ms-pop-form"><label>Libellé<input class="vtt-ms-pop-inp" id="vtt-ms-cpt-lib" type="text" maxlength="60" placeholder="${positive ? 'Vente, récompense…' : 'Auberge, achat…'}"></label><label>Montant<input class="vtt-ms-pop-inp" id="vtt-ms-cpt-amt" type="number" min="1" inputmode="numeric" placeholder="0"></label><button class="vtt-ms-pop-btn ${positive ? '' : 'danger'}" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|${positive ? 1 : -1}">${positive ? 'Ajouter' : 'Dépenser'}</button></div>`;
+      <div class="vtt-ms-pop-form"><label>Libellé<input class="vtt-ms-pop-inp" id="vtt-ms-cpt-lib" type="text" maxlength="60" placeholder="${positive ? 'Vente, récompense…' : 'Auberge, achat…'}"></label><label>Montant<input class="vtt-ms-pop-inp" id="vtt-ms-cpt-amt" type="number" min="1" inputmode="numeric" placeholder="0"></label><button type="button" class="vtt-ms-pop-btn ${positive ? '' : 'danger'}" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|${positive ? 1 : -1}">${positive ? 'Ajouter' : 'Dépenser'}</button></div>`;
   } else if (p.v === 'gold') {
     const solde = calcOr(c);
     const targets = _msPresentTargets(c.id);
     h = `<div class="vtt-ms-pop-lbl">Donner de l'or</div>`
       + (targets.length
         ? `<div class="vtt-ms-pop-form"><label>Montant (solde ${solde})<input class="vtt-ms-pop-inp" id="vtt-ms-gold-amt" type="number" min="1" max="${solde}" value="${Math.min(10, solde) || 1}"></label></div>`
-          + targets.map(t => `<button class="vtt-ms-pop-it" data-vtt-fn="_vttMsConfirmSendGold" data-vtt-args="${_esc(c.id)}|${_esc(uid)}|${_esc(t.charId)}">${_msTargetAvatar(t)}<span>${_esc(t.charNom)}</span><em>${_esc(t.pseudo)}</em></button>`).join('')
+          + targets.map(t => `<button type="button" class="vtt-ms-pop-it" data-vtt-fn="_vttMsConfirmSendGold" data-vtt-args="${_esc(c.id)}|${_esc(uid)}|${_esc(t.charId)}">${_msTargetAvatar(t)}<span>${_esc(t.charNom)}</span><em>${_esc(t.pseudo)}</em></button>`).join('')
         : '<div class="vtt-ms-pop-empty">Aucun autre personnage sur la scène.</div>');
   } else if (p.v === 'send') {
     const inv = c?.inventaire || [];
@@ -561,7 +562,7 @@ function _msPopHtml(c, uid) {
     h = `<div class="vtt-ms-pop-lbl">Donner ${_esc(item?.nom || 'l\'objet')}</div>`
       + (targets.length
         ? `${available > 1 ? `<div class="vtt-ms-pop-form"><label>Quantité disponible : ${available}<input class="vtt-ms-pop-inp" id="vtt-ms-give-qty" type="number" min="1" max="${available}" value="1" inputmode="numeric"></label></div>` : ''}`
-          + targets.map(t => `<button class="vtt-ms-pop-it" data-vtt-fn="_vttMsConfirmSend" data-vtt-args="${_esc(c.id)}|${_esc(uid)}|${_esc(p.arg)}|${_esc(t.charId)}">${_msTargetAvatar(t)}<span>${_esc(t.charNom)}</span><em>${_esc(t.pseudo)}</em></button>`).join('')
+          + targets.map(t => `<button type="button" class="vtt-ms-pop-it" data-vtt-fn="_vttMsConfirmSend" data-vtt-args="${_esc(c.id)}|${_esc(uid)}|${_esc(p.arg)}|${_esc(t.charId)}">${_msTargetAvatar(t)}<span>${_esc(t.charNom)}</span><em>${_esc(t.pseudo)}</em></button>`).join('')
         : '<div class="vtt-ms-pop-empty">Aucun autre personnage sur la scène.</div>');
   }
   const title = p.v === 'xp' ? 'Expérience' : p.v === 'char' ? 'Personnages' : p.v === 'send' ? 'Donner un objet' : p.v === 'gold' ? 'Bourse' : p.v === 'equipto' ? 'Équipement' : p.v === 'slot' ? (_msSlots().find(s => s.id === p.arg)?.label || 'Emplacement') : 'Emplacement';
@@ -890,10 +891,10 @@ async function _vttMsRecycle(charId, uid, invIndex) {
   const prevEquip = { ...(c.equipement || {}) };
   const prevBonus = { ...(c.statsBonus || {}) };
   const prevHist  = Array.isArray(c.inventoryHistory) ? [...c.inventoryHistory] : c.inventoryHistory;
-  const prevFrags = c.traitFragments ? JSON.parse(JSON.stringify(c.traitFragments)) : undefined;
-  const prevCompte = c.compte ? JSON.parse(JSON.stringify(c.compte)) : undefined;
+  const prevFrags = c.traitFragments ? jsonClone(c.traitFragments) : undefined;
+  const prevCompte = c.compte ? jsonClone(c.compte) : undefined;
 
-  const frags = c.traitFragments ? JSON.parse(JSON.stringify(c.traitFragments)) : {};
+  const frags = c.traitFragments ? jsonClone(c.traitFragments) : {};
   if (gainFrags) {
     frags[slot] = frags[slot] || {};
     for (const t of traits) frags[slot][t] = (parseInt(frags[slot][t]) || 0) + 1;
@@ -966,7 +967,7 @@ function _msTabCombat(c, uid, canEdit) {
       return `<div class="vtt-ms-weapon empty">
         <span class="vtt-ms-weapon-tile">${_msIco('combat')}</span>
         <span class="vtt-ms-weapon-empty"><small>${_esc(slot.label)}</small><b>Emplacement libre</b><em>Aucune arme équipée</em></span>
-        ${canEdit ? `<button class="vtt-ms-change" data-vtt-fn="_vttMsPop" data-vtt-args="slot|${_esc(pid)}|${_esc(slot.id)}" data-pid="${_esc(pid)}">Changer</button>` : ''}
+        ${canEdit ? `<button type="button" class="vtt-ms-change" data-vtt-fn="_vttMsPop" data-vtt-args="slot|${_esc(pid)}|${_esc(slot.id)}" data-pid="${_esc(pid)}">Changer</button>` : ''}
       </div>`;
     }
 
@@ -989,7 +990,7 @@ function _msTabCombat(c, uid, canEdit) {
       <header>
         <span class="vtt-ms-weapon-tile">${_msIco(index === 0 ? 'combat' : 'shield')}</span>
         <span class="vtt-ms-weapon-id"><small>${_esc(slot.label)}</small><b>${rarity.label !== 'Commun' ? '<i>◆</i>' : ''}${_esc(weapon.nom)}</b><em>${_esc(meta)}</em></span>
-        ${canEdit ? `<button class="vtt-ms-change${_msPop?.v === 'slot' && _msPop.arg === slot.id ? ' sel' : ''}" data-vtt-fn="_vttMsPop" data-vtt-args="slot|${_esc(pid)}|${_esc(slot.id)}" data-pid="${_esc(pid)}">Changer</button>` : ''}
+        ${canEdit ? `<button type="button" class="vtt-ms-change${_msPop?.v === 'slot' && _msPop.arg === slot.id ? ' sel' : ''}" data-vtt-fn="_vttMsPop" data-vtt-args="slot|${_esc(pid)}|${_esc(slot.id)}" data-pid="${_esc(pid)}">Changer</button>` : ''}
       </header>
       <div class="vtt-ms-weapon-values">
         <div><small>Toucher</small><b>1d20 ${_msSigned(touchTotal)}</b><em>${_esc(hitDetail)}</em></div>
@@ -1010,7 +1011,7 @@ function _msTabCombat(c, uid, canEdit) {
   const activeStyle = detectCombatStyle(c, VS.combatStyles || [], VS.weaponFormats || []);
   const styleParts = activeStyle ? splitStyleLabel(activeStyle.label || '') : null;
   const styleRules = activeStyle ? combatStyleRuleLabels(activeStyle) : [];
-  const styleHtml = activeStyle ? `<div class="vtt-ms-style${_msStyleOpen ? ' open' : ''}" style="--style-c:${_esc(activeStyle.couleur || '#7eb0ff')}"><button data-vtt-fn="_vttMsStyleToggle"><span class="vtt-ms-style-icon">${_esc(styleParts?.icon || '✦')}</span><span><small>Style de combat</small><b>${_esc(styleParts?.name || activeStyle.label || 'Style actif')}</b><em>${styleRules.map(r => _esc(r.label)).join(' · ')}</em></span><i>›</i></button>${_msStyleOpen && activeStyle.description ? `<p>${_esc(activeStyle.description)}</p>` : ''}</div>` : '';
+  const styleHtml = activeStyle ? `<div class="vtt-ms-style${_msStyleOpen ? ' open' : ''}" style="--style-c:${_esc(activeStyle.couleur || '#7eb0ff')}"><button type="button" data-vtt-fn="_vttMsStyleToggle"><span class="vtt-ms-style-icon">${_esc(styleParts?.icon || '✦')}</span><span><small>Style de combat</small><b>${_esc(styleParts?.name || activeStyle.label || 'Style actif')}</b><em>${styleRules.map(r => _esc(r.label)).join(' · ')}</em></span><i>›</i></button>${_msStyleOpen && activeStyle.description ? `<p>${_esc(activeStyle.description)}</p>` : ''}</div>` : '';
 
   return `${defenses}
     <section class="vtt-ms-section"><header><h4>Armes en main</h4></header>
@@ -1047,7 +1048,7 @@ function _msXpSection(c, uid, canEdit) {
           title="XP à ajouter — Entrée pour valider">
       </div>
       <div class="vtt-ms-bar-track"><div class="vtt-ms-bar-fill" style="width:${pct}%;background:#f59e0b"></div></div>
-      ${palier > 0 && xp >= palier ? `<button class="vtt-ms-levelup-btn" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}|${uid}">⬆️ Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : ''}
+      ${palier > 0 && xp >= palier ? `<button type="button" class="vtt-ms-levelup-btn" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}|${uid}">⬆️ Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : ''}
     </div>`;
   }
   return `
@@ -1080,13 +1081,13 @@ function _msTabEquipement(c, uid, canEdit) {
     const source = _msEquipSourceItem(it, inv);
     const chips = _msEquipContributionHtml(source, { label: '' });
     const rarity = _msRarityMeta(source || it);
-    return `<button class="vtt-ms-eq${on(s.id)}" style="--rar:${rarity.color}" ${pa(s.id)}>
+    return `<button type="button" class="vtt-ms-eq${on(s.id)}" style="--rar:${rarity.color}" ${pa(s.id)}>
       <span class="vtt-ms-eq-ic">${sIco(s)}</span>
       <span class="vtt-ms-eq-b"><small>${_esc(s.label)}</small><span class="vtt-ms-eq-nm">${rarity.label !== 'Commun' ? '<i>◆</i>' : ''}${_esc(it.nom)}</span>${chips}</span>
     </button>`;
   }).join('');
   const freeHtml = free.length
-    ? `<div class="vtt-ms-eq-free"><span>Libres</span>${free.map(s => `<button class="vtt-ms-efree${on(s.id)}" ${pa(s.id)} title="Équiper : ${_esc(s.label)}">${canEdit ? _msIco('plus') : ''}${_esc(s.label)}</button>`).join('')}</div>`
+    ? `<div class="vtt-ms-eq-free"><span>Libres</span>${free.map(s => `<button type="button" class="vtt-ms-efree${on(s.id)}" ${pa(s.id)} title="Équiper : ${_esc(s.label)}">${canEdit ? _msIco('plus') : ''}${_esc(s.label)}</button>`).join('')}</div>`
     : '';
   const setDef = setData?.fullType ? getArmorSetDefinition(setData.fullType) : null;
   const setEffect = setDef ? formatArmorSetEffect({ ...setDef, modifiers: setData.modifiers }) : '';
@@ -1126,7 +1127,7 @@ function _msTabCapacites(c) {
   const langs = Array.isArray(c?.langues) ? c.langues : [];
   return `<section class="vtt-ms-section"><header><h4>Sauvegardes</h4><span><i class="vtt-ms-save-dot"></i> maîtrisée</span></header><div class="vtt-ms-saves">${saves}</div>${damage ? `<div class="vtt-ms-res-row"><small>Dégâts</small>${damage}</div>` : ''}</section>
     <section class="vtt-ms-section"><header><h4>Compétences</h4><span>formé · expert</span></header><div class="vtt-ms-skills">${skills.map(skill => `<div class="vtt-ms-skill"><span>${_esc(skill.name)}</span><i>${skill.level === 'expert' ? '◆◆' : skill.level === 'forme' ? '◆' : ''}</i><small style="color:${_STAT_COLOR[skill.stat] || 'var(--text-muted)'}">${_esc(skill.stat || '—')}</small><b class="${skill.total > 0 ? 'pos' : skill.total < 0 ? 'neg' : ''}">${skill.total >= 0 ? '+' : ''}${skill.total}</b></div>`).join('')}</div></section>
-    <section class="vtt-ms-section"><header><h4>Capacités</h4><span>${caps.length}</span></header><div class="vtt-ms-capas">${caps.length ? caps.map((cap, index) => { const open = _msOpenCap === index; const kind = capKinds[cap.kind] || cap.kind || 'Autre'; const detail = [cap.usage, cap.cost].filter(Boolean).join(' · '); return `<div class="vtt-ms-capa${open ? ' open' : ''}"><button data-vtt-fn="_vttMsToggleCap" data-vtt-args="${index}"><span><b>${_esc(cap.nom || 'Capacité')}</b><small><i>${_esc(kind)}</i>${_esc(detail)}</small></span><i>›</i></button>${open && cap.desc ? `<p>${_esc(cap.desc)}</p>` : ''}</div>`; }).join('') : '<div class="vtt-ms-empty">Aucune capacité.</div>'}</div></section>
+    <section class="vtt-ms-section"><header><h4>Capacités</h4><span>${caps.length}</span></header><div class="vtt-ms-capas">${caps.length ? caps.map((cap, index) => { const open = _msOpenCap === index; const kind = capKinds[cap.kind] || cap.kind || 'Autre'; const detail = [cap.usage, cap.cost].filter(Boolean).join(' · '); return `<div class="vtt-ms-capa${open ? ' open' : ''}"><button type="button" data-vtt-fn="_vttMsToggleCap" data-vtt-args="${index}"><span><b>${_esc(cap.nom || 'Capacité')}</b><small><i>${_esc(kind)}</i>${_esc(detail)}</small></span><i>›</i></button>${open && cap.desc ? `<p>${_esc(cap.desc)}</p>` : ''}</div>`; }).join('') : '<div class="vtt-ms-empty">Aucune capacité.</div>'}</div></section>
     ${langs.length ? `<p class="vtt-ms-languages"><small>Langues</small>${langs.map(lang => _esc(typeof lang === 'string' ? lang : `${lang.nom}${lang.niv ? ` (${lang.niv})` : ''}`)).join(' · ')}</p>` : ''}`;
 }
 
@@ -1321,7 +1322,7 @@ function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax) {
   const toggle = alwaysPrepared
     ? '<span class="vtt-ms-sp-tg always" title="Toujours prêt · aucun emplacement"></span>'
     : canEdit
-      ? `<button class="vtt-ms-sp-tg${s.actif ? ' on' : ''}${(!canActivate && !s.actif) ? ' lock' : ''}" data-vtt-fn="_vttToggleMsSort" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}" aria-pressed="${!!s.actif}">${_msIco(!validationAllows ? 'lock' : 'check')}</button>`
+      ? `<button type="button" class="vtt-ms-sp-tg${s.actif ? ' on' : ''}${(!canActivate && !s.actif) ? ' lock' : ''}" data-vtt-fn="_vttToggleMsSort" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}" aria-pressed="${!!s.actif}">${_msIco(!validationAllows ? 'lock' : 'check')}</button>`
       : `<span class="vtt-ms-sp-tg${s.actif ? ' on' : ''}">${s.actif ? _msIco('check') : ''}</span>`;
   const cost = spellVM(s, Number(getArmorSetData(c)?.modifiers?.spellPmDelta) || 0);
   const costHtml = cost.costReduced
@@ -1425,7 +1426,7 @@ function _msTabCompte(c, uid, canEdit, { compact = false } = {}) {
   const purse = `<div class="vtt-ms-purse">
     <span class="vtt-ms-purse-ico">${_msIco('coin')}</span>
     <div class="vtt-ms-purse-v"><b>${solde.toLocaleString('fr-FR')}</b><span>pièces d'or</span></div>
-    ${canEdit ? `<div class="vtt-ms-purse-actions"><button data-vtt-fn="_vttMsPop" data-vtt-args="gold|gold-in|in" data-pid="gold-in" title="Recette">${_msIco('plus')}</button><button data-vtt-fn="_vttMsPop" data-vtt-args="gold|gold-out|out" data-pid="gold-out" title="Dépense">${_msIco('minus')}</button>${solde > 0 ? `<button data-vtt-fn="_vttMsPop" data-vtt-args="gold|gold|give" data-pid="gold" title="Donner">${_msIco('give')}</button>` : ''}</div>` : ''}
+    ${canEdit ? `<div class="vtt-ms-purse-actions"><button type="button" data-vtt-fn="_vttMsPop" data-vtt-args="gold|gold-in|in" data-pid="gold-in" title="Recette">${_msIco('plus')}</button><button type="button" data-vtt-fn="_vttMsPop" data-vtt-args="gold|gold-out|out" data-pid="gold-out" title="Dépense">${_msIco('minus')}</button>${solde > 0 ? `<button type="button" data-vtt-fn="_vttMsPop" data-vtt-args="gold|gold|give" data-pid="gold" title="Donner">${_msIco('give')}</button>` : ''}</div>` : ''}
   </div>`;
 
   const addForm = canEdit ? `<div class="vtt-ms-tx-add">
@@ -1433,8 +1434,8 @@ function _msTabCompte(c, uid, canEdit, { compact = false } = {}) {
       <input id="vtt-ms-cpt-amt" class="vtt-ms-tx-inp amt" type="number" min="1" step="1" placeholder="Montant" inputmode="numeric">
     </div>
     <div class="vtt-ms-tx-btns">
-      <button class="vtt-ms-tx-btn pos" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|1">+ Recette</button>
-      <button class="vtt-ms-tx-btn neg" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|-1">− Dépense</button>
+      <button type="button" class="vtt-ms-tx-btn pos" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|1">+ Recette</button>
+      <button type="button" class="vtt-ms-tx-btn neg" data-vtt-fn="_vttMsCompteAdd" data-vtt-args="${c.id}|${uid}|-1">− Dépense</button>
     </div>` : '';
 
   const visibleHistory = compact && !_msHistoryOpen ? merged.slice(0, 3) : merged;
@@ -1443,11 +1444,11 @@ function _msTabCompte(c, uid, canEdit, { compact = false } = {}) {
         <small>${_esc(e.date || '')}</small>
         <span title="${_esc(e.libelle || '')}">${_esc(e.libelle || '—')}</span>
         <b class="${e.sign > 0 ? 'pos' : 'neg'}">${e.sign > 0 ? '+' : '−'}${e.montant || 0}</b>
-        ${canEdit ? `<button class="vtt-ms-tx-del" data-vtt-fn="_vttMsCompteDel" data-vtt-args="${c.id}|${uid}|${e.type}|${e.idx}" title="Supprimer">${_msIco('trash')}</button>` : ''}
+        ${canEdit ? `<button type="button" class="vtt-ms-tx-del" data-vtt-fn="_vttMsCompteDel" data-vtt-args="${c.id}|${uid}|${e.type}|${e.idx}" title="Supprimer">${_msIco('trash')}</button>` : ''}
       </div>`).join('')
     : '<div class="vtt-ms-empty">Aucun mouvement.</div>';
 
-  const historyToggle = compact && merged.length > 3 ? `<button class="vtt-ms-history-toggle" data-vtt-fn="_vttMsToggleHistory">${_msHistoryOpen ? 'Réduire' : `Historique complet (${merged.length})`}</button>` : '';
+  const historyToggle = compact && merged.length > 3 ? `<button type="button" class="vtt-ms-history-toggle" data-vtt-fn="_vttMsToggleHistory">${_msHistoryOpen ? 'Réduire' : `Historique complet (${merged.length})`}</button>` : '';
   const history = `<div class="vtt-ms-txlist">${hist}</div>${historyToggle}`;
   return compact ? `<div class="vtt-ms-purse-block">${purse}${history}</div>` : `${purse}${addForm}<div class="vtt-ms-sect-label">Historique <em>${merged.length}</em></div>${history}`;
 }
@@ -1577,7 +1578,7 @@ function _msTabInventaire(c, uid, canEdit) {
 
   let html = _msTabIntro('inv', 'Sac', `${totalUnitsAll}`, `${equippedCount} équipé${equippedCount > 1 ? 's' : ''}`)
     + filterBar
-    + `<button class="vtt-ms-carried-link" data-vtt-fn="_vttMsTab" data-vtt-args="combat">${equippedCount} objet${equippedCount > 1 ? 's' : ''} porté${equippedCount > 1 ? 's' : ''} · détail dans Combat ${_msIco('out')}</button>`
+    + `<button type="button" class="vtt-ms-carried-link" data-vtt-fn="_vttMsTab" data-vtt-args="combat">${equippedCount} objet${equippedCount > 1 ? 's' : ''} porté${equippedCount > 1 ? 's' : ''} · détail dans Combat ${_msIco('out')}</button>`
     + '<div class="vtt-ms-inv">';
   for (const [cat, groups] of Object.entries(cats)) {
     if (!groups.length) continue;
@@ -1608,12 +1609,12 @@ function _msTabInventaire(c, uid, canEdit) {
         </div>
         ${total>1?`<span class="vtt-ms-it-q">×${total}</span>`:''}
         ${canEdit?`<div class="vtt-ms-it-acts">
-          ${cat === 'consommable' ? `<button class="vtt-ms-it-btn consume" data-vtt-fn="_vttMsConsumeItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Consommer" aria-label="Consommer">${_msIco('potion')}</button>` : ''}
-          ${isEquipCat && (!isEq || total > 1) ? `<button class="vtt-ms-it-btn" data-vtt-fn="_vttMsEquipPicker" data-vtt-args="${c.id}|${uid}|${idxToEquip}" data-pid="equip-${idxToEquip}" title="Équiper" aria-label="Équiper">${_msIco('equip')}</button>` : ''}
-          ${isEq ? `<button class="vtt-ms-it-btn" data-vtt-fn="_vttMsUnequipAll" data-vtt-args="${c.id}|${uid}|${idxToUnequip}" title="Déséquiper" aria-label="Déséquiper">${_msIco('unlock')}</button>` : ''}
-          <button class="vtt-ms-it-btn" data-vtt-fn="_vttMsPop" data-vtt-args="send|send-${firstIdx}|${firstIdx}" data-pid="send-${firstIdx}" title="Donner" aria-label="Donner">${_msIco('send')}</button>
-          ${craftCategoryForItem(item) ? `<button class="vtt-ms-it-btn" data-vtt-fn="_vttMsRecycle" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Démonter (récupérer matériaux + traits)" aria-label="Démonter">${_msIco('recycle')}</button>` : ''}
-          <button class="vtt-ms-it-btn danger" data-vtt-fn="_vttMsDeleteItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Supprimer" aria-label="Supprimer">${_msIco('trash')}</button>
+          ${cat === 'consommable' ? `<button type="button" class="vtt-ms-it-btn consume" data-vtt-fn="_vttMsConsumeItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Consommer" aria-label="Consommer">${_msIco('potion')}</button>` : ''}
+          ${isEquipCat && (!isEq || total > 1) ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsEquipPicker" data-vtt-args="${c.id}|${uid}|${idxToEquip}" data-pid="equip-${idxToEquip}" title="Équiper" aria-label="Équiper">${_msIco('equip')}</button>` : ''}
+          ${isEq ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsUnequipAll" data-vtt-args="${c.id}|${uid}|${idxToUnequip}" title="Déséquiper" aria-label="Déséquiper">${_msIco('unlock')}</button>` : ''}
+          <button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsPop" data-vtt-args="send|send-${firstIdx}|${firstIdx}" data-pid="send-${firstIdx}" title="Donner" aria-label="Donner">${_msIco('send')}</button>
+          ${craftCategoryForItem(item) ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsRecycle" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Démonter (récupérer matériaux + traits)" aria-label="Démonter">${_msIco('recycle')}</button>` : ''}
+          <button type="button" class="vtt-ms-it-btn danger" data-vtt-fn="_vttMsDeleteItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Supprimer" aria-label="Supprimer">${_msIco('trash')}</button>
         </div>`:''}
       </div>`;
     }
@@ -1698,7 +1699,7 @@ function _msTabCraft(c, uid, canEdit) {
   if (_msCraftRecipes === null) { _msEnsureCraftRecipes(); return loadingHtml('Chargement des recettes…', { compact: true }); }
 
   const forgeBtn = canEdit
-    ? `<button class="vtt-ms-forge-link vtt-forge-entry" data-vtt-fn="_vttForgeOpen" data-vtt-args="${c.id}|${uid}">${_msIco('craft')} Forger un équipement</button>`
+    ? `<button type="button" class="vtt-ms-forge-link vtt-forge-entry" data-vtt-fn="_vttForgeOpen" data-vtt-args="${c.id}|${uid}">${_msIco('craft')} Forger un équipement</button>`
     : '';
 
   const known = _msKnownRecipes(uid);
@@ -1727,8 +1728,8 @@ function _msTabCraft(c, uid, canEdit) {
     const successTxt = r.shopItemId ? 'Réussite : l\'objet va dans le sac.' : 'Réussite : effet à appliquer à la main.';
     const footer = !canEdit ? ''
       : confirming
-        ? `<div class="vtt-ms-craft-ft"><p>Ingrédients consommés même en cas d'échec.</p><button class="vtt-ms-craft-btn ghost" data-vtt-fn="_vttMsCraftCancel">Annuler</button><button class="vtt-ms-craft-btn amber" data-vtt-fn="_vttMsCraft" data-vtt-args="${c.id}|${uid}|${r.id}">Lancer le jet</button></div>`
-        : `<div class="vtt-ms-craft-ft"><p>${successTxt}</p><button class="vtt-ms-craft-btn${canCraft ? ' pri' : ''}" ${canCraft ? `data-vtt-fn="_vttMsCraftAsk" data-vtt-args="${r.id}"` : 'disabled'} title="${st.allOk ? `Jet d'Artisanat (INT) DD ${_MS_CRAFT_DD}` : 'Ingrédients manquants'}">${_msIco('craft')} Crafter</button></div>`;
+        ? `<div class="vtt-ms-craft-ft"><p>Ingrédients consommés même en cas d'échec.</p><button type="button" class="vtt-ms-craft-btn ghost" data-vtt-fn="_vttMsCraftCancel">Annuler</button><button type="button" class="vtt-ms-craft-btn amber" data-vtt-fn="_vttMsCraft" data-vtt-args="${c.id}|${uid}|${r.id}">Lancer le jet</button></div>`
+        : `<div class="vtt-ms-craft-ft"><p>${successTxt}</p><button type="button" class="vtt-ms-craft-btn${canCraft ? ' pri' : ''}" ${canCraft ? `data-vtt-fn="_vttMsCraftAsk" data-vtt-args="${r.id}"` : 'disabled'} title="${st.allOk ? `Jet d'Artisanat (INT) DD ${_MS_CRAFT_DD}` : 'Ingrédients manquants'}">${_msIco('craft')} Crafter</button></div>`;
     return `<div class="vtt-ms-craft-card${st.allOk ? ' craftable' : ''}" data-name="${_esc(searchTxt)}">
       <div class="vtt-ms-craft-hd">
         <span class="vtt-ms-craft-type${st.allOk ? ' ok' : ''}" title="${_esc(r.type || '')}">${icon}</span>
@@ -2080,7 +2081,7 @@ function _renderForge() {
       <label class="vtt-forge-row"><span>Nom</span><input id="forge-name" type="text" maxlength="40" placeholder="Nom de ton objet" value="${_esc(_forge.name)}"></label>
       ${_forgeResult ? `<div class="vtt-ms-craft-res ${_forgeResult.success ? 'win' : 'lose'}">${_esc(_forgeResult.txt)}</div>` : ''}
       <div class="vtt-forge-ft">
-        <button class="vtt-ms-craft-btn${canForge ? ' pri' : ''}" id="forge-run" ${canForge ? '' : 'disabled'} title="${canForge ? 'Lancer le jet d\'Artisanat' : 'Choisis type, matériaux et trait'}">🔨 Forger</button>
+        <button type="button" class="vtt-ms-craft-btn${canForge ? ' pri' : ''}" id="forge-run" ${canForge ? '' : 'disabled'} title="${canForge ? 'Lancer le jet d\'Artisanat' : 'Choisis type, matériaux et trait'}">🔨 Forger</button>
       </div>
     </div>`, { subtitle: 'Craft génératif', accent: '#e8b84b' });
 
@@ -2217,7 +2218,7 @@ function _msTabNotes(c, uid, canEdit) {
     const draft = _msNoteDrafts.get(`${c.id}|${i}`);
     return draft ? { ...note, titre: draft.titre, contenu: draft.contenu } : note;
   });
-  let html = `<div class="vtt-ms-notes"><div class="vtt-ms-notes-head"><span><b>Notes</b><small>${notes.length}</small></span>${canEdit ? `<button class="vtt-ms-note-add" data-vtt-fn="_vttMsAddNote" data-vtt-args="${c.id}|${uid}">${_msIco('plus')} Nouvelle</button>` : ''}</div>`;
+  let html = `<div class="vtt-ms-notes"><div class="vtt-ms-notes-head"><span><b>Notes</b><small>${notes.length}</small></span>${canEdit ? `<button type="button" class="vtt-ms-note-add" data-vtt-fn="_vttMsAddNote" data-vtt-args="${c.id}|${uid}">${_msIco('plus')} Nouvelle</button>` : ''}</div>`;
   if (!notes.length) return html + `<div class="vtt-ms-empty"><b>Aucune note</b><span>Garde ici ce que tu ne veux pas oublier.</span></div></div>`;
   notes.forEach((note, i) => {
     const open = _msOpenNote === i;
@@ -2234,8 +2235,8 @@ function _msTabNotes(c, uid, canEdit) {
       ${canEdit
         ? `<input class="vtt-ms-note-title-inp" id="vtt-ms-nt-t-${i}" data-note-idx="${i}" value="${_esc(note.titre || '')}" placeholder="Titre" maxlength="80" aria-label="Titre de la note">
           <textarea class="vtt-ms-note-area" id="vtt-ms-nt-x-${i}" data-note-idx="${i}" rows="5" placeholder="Écris ici…" aria-label="Contenu de la note">${_esc(_msNoteText(note.contenu))}</textarea>
-          <div class="vtt-ms-note-ft"><span class="vtt-ms-note-status" id="vtt-ms-nt-s-${i}">Enregistrement automatique</span><button class="vtt-ms-note-del" data-vtt-fn="_vttMsDeleteNote" data-vtt-args="${c.id}|${uid}|${i}" title="Supprimer la note">${_msIco('trash')} Supprimer</button><button class="vtt-ms-note-close" data-vtt-fn="_vttMsToggleNote" data-vtt-args="${i}">Fermer</button></div>`
-        : `<b class="vtt-ms-note-title-ro">${_esc(note.titre || 'Sans titre')}</b><p class="vtt-ms-note-content">${_esc(_msNoteText(note.contenu)) || '—'}</p><div class="vtt-ms-note-ft"><span></span><button class="vtt-ms-note-close" data-vtt-fn="_vttMsToggleNote" data-vtt-args="${i}">Fermer</button></div>`}
+          <div class="vtt-ms-note-ft"><span class="vtt-ms-note-status" id="vtt-ms-nt-s-${i}">Enregistrement automatique</span><button type="button" class="vtt-ms-note-del" data-vtt-fn="_vttMsDeleteNote" data-vtt-args="${c.id}|${uid}|${i}" title="Supprimer la note">${_msIco('trash')} Supprimer</button><button type="button" class="vtt-ms-note-close" data-vtt-fn="_vttMsToggleNote" data-vtt-args="${i}">Fermer</button></div>`
+        : `<b class="vtt-ms-note-title-ro">${_esc(note.titre || 'Sans titre')}</b><p class="vtt-ms-note-content">${_esc(_msNoteText(note.contenu)) || '—'}</p><div class="vtt-ms-note-ft"><span></span><button type="button" class="vtt-ms-note-close" data-vtt-fn="_vttMsToggleNote" data-vtt-args="${i}">Fermer</button></div>`}
     </div>`;
   });
   return html + '</div>';
@@ -2415,7 +2416,7 @@ function _renderMiniSheetImpl(uid) {
   const TABS = [['combat', 'Combat', 'combat', ''], ['capa', 'Capacités', 'capa', ''], ...(hasSpells ? [['sorts', 'Sorts', 'sorts', `${du.used}/${deckMax}`]] : []), ['sac', 'Sac', 'inv', invN], ['journal', 'Journal', 'journal', '']];
   if (!TABS.some(([key]) => key === _miniTab)) _miniTab = 'combat';
   const tabBarHtml = `<nav class="vtt-ms-tabbar" role="tablist" aria-label="Sections de la fiche">${TABS.map(([k, l, icon, badge]) =>
-    `<button class="vtt-ms-tab${_miniTab === k ? ' active' : ''}" data-vtt-fn="_vttMsTab" data-vtt-args="${k}" role="tab" aria-selected="${_miniTab === k}">${_msIco(icon)}<span class="vtt-ms-tab-lbl">${l}</span>${badge !== '' ? `<small>${badge}</small>` : ''}</button>`).join('')}</nav>`;
+    `<button type="button" class="vtt-ms-tab${_miniTab === k ? ' active' : ''}" data-vtt-fn="_vttMsTab" data-vtt-args="${k}" role="tab" aria-selected="${_miniTab === k}">${_msIco(icon)}<span class="vtt-ms-tab-lbl">${l}</span>${badge !== '' ? `<small>${badge}</small>` : ''}</button>`).join('')}</nav>`;
 
   const tabHtml =
       _miniTab === 'sorts' ? _msTabSorts(c, uid, canEdit)
@@ -2442,19 +2443,19 @@ function _renderMiniSheetImpl(uid) {
   panel.innerHTML = `
     <div class="vtt-ms-resize" role="separator" aria-orientation="vertical" tabindex="0" title="Glisser pour redimensionner la mini-fiche" aria-label="Redimensionner la mini-fiche"></div>
     <div class="vtt-ms-header">
-      <button class="vtt-ms-portrait${up ? ' up' : ''}" data-vtt-fn="_vttMsPop" data-vtt-args="xp|xp" data-pid="xp" title="XP ${parseInt(c?.exp) || 0} / ${calcPalier(niv)} — gérer">
+      <button type="button" class="vtt-ms-portrait${up ? ' up' : ''}" data-vtt-fn="_vttMsPop" data-vtt-args="xp|xp" data-pid="xp" title="XP ${parseInt(c?.exp) || 0} / ${calcPalier(niv)} — gérer">
         ${_msRingHtml(c)}
         ${img ? `<img class="vtt-ms-avatar" src="${_esc(img)}" alt="">` : `<div class="vtt-ms-avatar-init">${init}</div>`}
         <span class="vtt-ms-niv">Niv. ${niv}${up ? ' ↑' : ''}</span>
       </button>
       <div class="vtt-ms-info">
-        <div class="vtt-ms-name"><span>${_esc(c?.nom || 'Personnage')}</span><button class="vtt-ms-name-sel" data-vtt-fn="_vttMsPop" data-vtt-args="char|char" data-pid="char" title="Changer de personnage">▾</button></div>
+        <div class="vtt-ms-name"><span>${_esc(c?.nom || 'Personnage')}</span><button type="button" class="vtt-ms-name-sel" data-vtt-fn="_vttMsPop" data-vtt-args="char|char" data-pid="char" title="Changer de personnage">▾</button></div>
         ${(identityText || titleText) ? `<div class="vtt-ms-sub">${identityText}${identityText && titleText ? ' · ' : ''}${titleText ? `<i>${_esc(titleText)}</i>` : ''}</div>` : ''}
         <div class="vtt-ms-xp-summary"><b>${xp.toLocaleString('fr-FR')}</b><span>/ ${xpMax.toLocaleString('fr-FR')} XP${STATE.isAdmin && playerLabel ? ` · Joueur : ${_esc(playerLabel)}` : ''}</span></div>
       </div>
       <div class="vtt-ms-head-actions">
-        <button class="vtt-ms-full" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${c.id}|${_miniTab === 'journal' ? 'journal' : _miniTab === 'capa' ? 'capacites' : _miniTab}" title="Ouvrir la fiche complète" aria-label="Ouvrir la fiche complète">${_msIco('out')}</button>
-        <button class="vtt-ms-close" data-vtt-fn="_vttToggleMiniSheet" data-vtt-args="${uid}|${c.id}" title="Fermer · C" aria-label="Fermer la mini-fiche">${_msIco('x')}</button>
+        <button type="button" class="vtt-ms-full" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${c.id}|${_miniTab === 'journal' ? 'journal' : _miniTab === 'capa' ? 'capacites' : _miniTab}" title="Ouvrir la fiche complète" aria-label="Ouvrir la fiche complète">${_msIco('out')}</button>
+        <button type="button" class="vtt-ms-close" data-vtt-fn="_vttToggleMiniSheet" data-vtt-args="${uid}|${c.id}" title="Fermer · C" aria-label="Fermer la mini-fiche">${_msIco('x')}</button>
       </div>
     </div>
     ${roBanner}

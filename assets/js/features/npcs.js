@@ -1244,7 +1244,7 @@ function _renderEmpty() {
     <div class="npc-fiche-empty-ico">👥</div>
     <p style="color:var(--text-dim);font-style:italic">
       ${STATE.isAdmin ? 'Aucun PNJ. Cliquez sur + pour en créer un.' : 'Aucun PNJ disponible.'}</p>
-    ${STATE.isAdmin ? `<button data-action="npcCreate" class="btn btn-gold btn-sm"
+    ${STATE.isAdmin ? `<button type="button" data-action="npcCreate" class="btn btn-gold btn-sm"
       style="margin-top:1rem">+ Créer le premier PNJ</button>` : ''}
   </div>`;
 }
@@ -1484,10 +1484,10 @@ function _npcEditOrgIcon(btn) {
       </div>
       <div class="npc-emoji-free">
         <input type="text" class="input-field" id="npc-emoji-input" maxlength="8" value="${_esc(cur)}" placeholder="…ou colle ton propre emoji" autocomplete="off">
-        <button class="btn btn-gold btn-sm" data-action="npcApplyOrgIconInput" data-org="${_esc(org)}">OK</button>
+        <button type="button" class="btn btn-gold btn-sm" data-action="npcApplyOrgIconInput" data-org="${_esc(org)}">OK</button>
       </div>
       <div class="npc-emoji-foot">
-        <button class="btn btn-outline btn-sm" data-action="npcResetOrgIcon" data-org="${_esc(org)}">↺ Émoji par défaut (🏛️)</button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="npcResetOrgIcon" data-org="${_esc(org)}">↺ Émoji par défaut (🏛️)</button>
       </div>
     </div>`);
 }
@@ -1768,9 +1768,9 @@ function _renderEquipPickerHtml() {
           <div class="npc-equip-picker-current">${current ? `Actuel : <b>${_esc(current.nom || 'Objet équipé')}</b>` : 'Aucun objet équipé'}</div>
         </div>
         <div class="npc-equip-picker-head-actions">
-          <button class="btn btn-outline btn-sm" data-action="npcOpenManualEquip"
+          <button type="button" class="btn btn-outline btn-sm" data-action="npcOpenManualEquip"
             data-npc-id="${_esc(npcId)}" data-slot="${_esc(slot)}">${current ? 'Personnaliser' : 'Créer manuellement'}</button>
-          ${current ? `<button class="btn btn-outline btn-sm is-danger" data-action="npcClearEquipSlot"
+          ${current ? `<button type="button" class="btn btn-outline btn-sm is-danger" data-action="npcClearEquipSlot"
             data-npc-id="${_esc(npcId)}" data-slot="${_esc(slot)}">Retirer</button>` : ''}
         </div>
       </div>
@@ -2198,7 +2198,7 @@ function _renderNpcEquipLikeCharacter(n, equip = {}) {
             <div class="weap-slot">${_npcSlotIcon(def)} ${_esc(_npcSlotLabel(def))}</div>
             <div class="weap-name muted">- Vide -</div>
           </div>
-          <button class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Equiper">&#9998;</button>
+          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Equiper">&#9998;</button>
         </div>
       </div>`;
     }
@@ -2213,8 +2213,8 @@ function _renderNpcEquipLikeCharacter(n, equip = {}) {
         </div>
         <div class="npc-eq-toolbar">
           ${item.format ? `<span class="weap-format">${_esc(item.format)}</span>` : ''}
-          <button class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Changer">&#9998;</button>
-          ${!isDefault && raw.nom ? `<button class="weap-edit is-danger" data-action="npcClearEquipSlot" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Vider">X</button>` : ''}
+          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Changer">&#9998;</button>
+          ${!isDefault && raw.nom ? `<button type="button" class="weap-edit is-danger" data-action="npcClearEquipSlot" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Vider">X</button>` : ''}
         </div>
       </div>
       <div class="weap-rolls">
@@ -2244,7 +2244,7 @@ function _renderNpcEquipLikeCharacter(n, equip = {}) {
       return `<div class="armor-card empty npc-armor-card">
         <div class="armor-slot">
           <span>${_npcSlotIcon(def)} ${_esc(_npcSlotLabel(def))}</span>
-          <button class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Equiper">&#9998;</button>
+          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Equiper">&#9998;</button>
         </div>
         <div class="armor-name muted">- Vide -</div>
       </div>`;
@@ -2260,8 +2260,8 @@ function _renderNpcEquipLikeCharacter(n, equip = {}) {
         <span class="armor-slot-name">${_npcSlotIcon(def)} ${_esc(_npcSlotLabel(def))}</span>
         <span class="armor-slot-right">
           ${typePill}
-          <button class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Changer">&#9998;</button>
-          <button class="weap-edit is-danger" data-action="npcClearEquipSlot" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Vider">X</button>
+          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Changer">&#9998;</button>
+          <button type="button" class="weap-edit is-danger" data-action="npcClearEquipSlot" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Vider">X</button>
         </span>
       </div>
       <div class="armor-name">${_esc(item.nom)}</div>
@@ -2277,7 +2277,7 @@ function _renderNpcEquipLikeCharacter(n, equip = {}) {
       <div class="section npc-equipment-section npc-equipment-section--weapons">
         <div class="section-head">
           <div class="section-title"><span class="ico">&#9876;&#65039;</span> Armes &eacute;quip&eacute;es</div>
-          <button class="section-action" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(primarySlot)}">+ &Eacute;quiper</button>
+          <button type="button" class="section-action" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(primarySlot)}">+ &Eacute;quiper</button>
         </div>
         <div class="weap-grid">${weaponDefs.map(renderWeapon).join('')}</div>
       </div>
@@ -2600,9 +2600,9 @@ export function openAffiniteSeuilsModal() {
     </div>
     ${rows}
     <div style="display:flex;gap:.5rem;margin-top:.85rem">
-      <button class="btn btn-gold" style="flex:1" data-action="saveAffiniteSeuils">Enregistrer</button>
-      <button class="btn btn-outline btn-sm" data-action="resetAffiniteSeuils">Valeurs par défaut</button>
-      <button class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
+      <button type="button" class="btn btn-gold" style="flex:1" data-action="saveAffiniteSeuils">Enregistrer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="resetAffiniteSeuils">Valeurs par défaut</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
     </div>
   `);
 }
@@ -3276,8 +3276,8 @@ function _npcShowCropModal(dataUrl, id) {
   pushModal('Cadrer le portrait', `
     ${panZoomCropHTML({ idPrefix: 'npc-crop', viewSize: 300 })}
     <div style="display:flex;gap:.6rem;justify-content:flex-end;width:300px;margin:.8rem auto 0">
-      <button class="btn btn-outline" id="npc-photo-cancel">Annuler</button>
-      <button class="btn btn-gold" id="npc-photo-save">Ajouter le portrait</button>
+      <button type="button" class="btn btn-outline" id="npc-photo-cancel">Annuler</button>
+      <button type="button" class="btn btn-gold" id="npc-photo-save">Ajouter le portrait</button>
     </div>`, null, { icon: '◉', subtitle: 'Déplacer et zoomer dans le cadre', onDismiss: () => {
       _npcPhotoCrop?.destroy?.(); _npcPhotoCrop = null; _npcPhotoSrc = null;
     }});
@@ -3377,7 +3377,7 @@ function _npcViewPhoto(btn) {
   const ov = document.createElement('div');
   ov.id = 'npc-img-lightbox';
   ov.className = 'npc-img-lightbox';
-  ov.innerHTML = `<img src="${src}" alt="${_esc(n.nom || '')}"><button class="npc-img-lightbox-close" title="Fermer (Échap)">✕</button>`;
+  ov.innerHTML = `<img src="${src}" alt="${_esc(n.nom || '')}"><button type="button" class="npc-img-lightbox-close" title="Fermer (Échap)">✕</button>`;
   const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   ov.addEventListener('click', close);

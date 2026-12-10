@@ -206,7 +206,7 @@ function placeView(place) {
           <h3>${_esc(place.name)}</h3>
           <div class="map-panel__chips">${visLabel}</div>
         </div>
-        <button class="map-panel__close" data-action="close" title="Fermer">×</button>
+        <button type="button" class="map-panel__close" data-action="close" title="Fermer">×</button>
       </header>
 
       ${place.imageUrl ? `<img class="map-panel__image" src="${_esc(place.imageUrl)}" alt="Illustration de ${_esc(place.name || 'ce lieu')}" loading="lazy" decoding="async">` : ''}
@@ -238,9 +238,9 @@ function placeView(place) {
 
       ${admin ? `
       <footer class="map-panel__actions">
-        <button class="map-btn map-btn--sm" data-action="edit-place" data-place-id="${place.id}">Éditer</button>
-        <button class="map-btn map-btn--sm" data-action="reposition" data-place-id="${place.id}">${place.marker ? 'Repositionner' : 'Placer'}</button>
-        <button class="map-btn map-btn--sm map-btn--danger" data-action="delete-place" data-place-id="${place.id}">Supprimer</button>
+        <button type="button" class="map-btn map-btn--sm" data-action="edit-place" data-place-id="${place.id}">Éditer</button>
+        <button type="button" class="map-btn map-btn--sm" data-action="reposition" data-place-id="${place.id}">${place.marker ? 'Repositionner' : 'Placer'}</button>
+        <button type="button" class="map-btn map-btn--sm map-btn--danger" data-action="delete-place" data-place-id="${place.id}">Supprimer</button>
       </footer>` : ''}
     </div>
   `;
@@ -261,7 +261,7 @@ function orgView(org) {
           <div class="map-panel__kicker">${_esc(org.category)}</div>
           <h3>${_esc(org.name)}</h3>
         </div>
-        <button class="map-panel__close" data-action="close" title="Fermer">×</button>
+        <button type="button" class="map-panel__close" data-action="close" title="Fermer">×</button>
       </header>
 
       ${org.imageUrl ? `<img class="map-panel__image" src="${_esc(org.imageUrl)}" alt="Illustration de ${_esc(org.name || 'cette organisation')}" loading="lazy" decoding="async">` : ''}
@@ -279,8 +279,8 @@ function orgView(org) {
 
       ${admin ? `
       <footer class="map-panel__actions">
-        <button class="map-btn map-btn--sm" data-action="edit-org" data-org-id="${org.id}">Éditer</button>
-        <button class="map-btn map-btn--sm map-btn--danger" data-action="delete-org" data-org-id="${org.id}">Supprimer</button>
+        <button type="button" class="map-btn map-btn--sm" data-action="edit-org" data-org-id="${org.id}">Éditer</button>
+        <button type="button" class="map-btn map-btn--sm map-btn--danger" data-action="delete-org" data-org-id="${org.id}">Supprimer</button>
       </footer>` : ''}
     </div>
   `;
@@ -303,7 +303,7 @@ function orgsSection(place, orgs, admin) {
         <li class="map-panel__empty-match">Aucun résultat.</li>
       </ul>`;
   const extra = admin
-    ? `<button class="map-btn map-btn--sm" data-action="new-org" data-place-id="${place.id}">+ Ajouter</button>`
+    ? `<button type="button" class="map-btn map-btn--sm" data-action="new-org" data-place-id="${place.id}">+ Ajouter</button>`
     : '';
   return renderSection({ key, title: 'Organisations', count: orgs.length, body, extra });
 }
@@ -374,7 +374,7 @@ function npcView(npc, placeId) {
           ${npc.role ? `<div class="map-panel__kicker">${_esc(npc.role)}</div>` : ''}
           <h3>${_esc(npc.nom || 'PNJ')}</h3>
         </div>
-        <button class="map-panel__close" data-action="close" title="Fermer">×</button>
+        <button type="button" class="map-panel__close" data-action="close" title="Fermer">×</button>
       </header>
 
       ${npc.lieu ? `<p class="map-panel__summary">📍 ${_esc(npc.lieu)}</p>` : ''}

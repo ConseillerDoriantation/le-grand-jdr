@@ -10,6 +10,7 @@ import { setDoc } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
 import { _esc } from '../../shared/html.js';
+import { pad2 } from '../../shared/format.js';
 import { confirmModal, promptModal } from '../../shared/modal.js';
 import { _sesRef } from './vtt-refs.js';   // ref Firestore session (leaf)
 
@@ -30,8 +31,7 @@ function _timerFmt(ms) {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const ss = s % 60;
-  const pad = n => String(n).padStart(2, '0');
-  return h > 0 ? `${h}:${pad(m)}:${pad(ss)}` : `${pad(m)}:${pad(ss)}`;
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(ss)}` : `${pad2(m)}:${pad2(ss)}`;
 }
 function _renderTimer() {
   const el = document.getElementById('vtt-timer');
@@ -55,9 +55,9 @@ function _renderTimer() {
     ${label ? `<span class="vtt-timer-label" title="${_esc(label)}">${_esc(label)}</span>` : ''}
     ${mj ? `
       <span class="vtt-timer-ctrls">
-        <button class="vtt-timer-btn" data-vtt-fn="_vttTimerToggle" title="${running ? 'Mettre en pause' : (ms > 0 ? 'Reprendre' : 'Démarrer')}">${running ? '⏸' : '▶'}</button>
-        <button class="vtt-timer-btn" data-vtt-fn="_vttTimerReset" title="Réinitialiser">↺</button>
-        <button class="vtt-timer-btn" data-vtt-fn="_vttTimerLabel" title="Modifier le libellé (Combat, Repos, Énigme…)">🏷</button>
+        <button type="button" class="vtt-timer-btn" data-vtt-fn="_vttTimerToggle" title="${running ? 'Mettre en pause' : (ms > 0 ? 'Reprendre' : 'Démarrer')}">${running ? '⏸' : '▶'}</button>
+        <button type="button" class="vtt-timer-btn" data-vtt-fn="_vttTimerReset" title="Réinitialiser">↺</button>
+        <button type="button" class="vtt-timer-btn" data-vtt-fn="_vttTimerLabel" title="Modifier le libellé (Combat, Repos, Énigme…)">🏷</button>
       </span>` : ''}
   `;
 }

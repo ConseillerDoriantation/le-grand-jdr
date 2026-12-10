@@ -28,6 +28,7 @@ import { resolveEquippedInventoryIndices } from './equipment-utils.js';
 import { makeInventoryHistoryEntry, inventoryHistoryPayload } from './inventory-history.js';
 import { isQuestItem, itemGroupKey, itemRarity } from './item-facts.js';
 import { goldLabel as _gold } from './format.js';
+import { jsonClone } from './clone.js';
 
 export const MARKET_PRICE_MAX = 1_000_000;
 export const MARKET_QTY_MAX = 50;
@@ -141,7 +142,7 @@ export function marketLedgerPayload(character, delta, libelle, date) {
 }
 
 const _lotLabel = view => `${view.name}${view.qty > 1 ? ` ×${view.qty}` : ''}`;
-const _copies = items => items.map(item => JSON.parse(JSON.stringify(item)));
+const _copies = items => items.map(item => jsonClone(item));
 
 // Unités du lot dans l'inventaire du vendeur : rangées puis portées.
 // `lot` = clé d'un lot (mise en vente) ou copie affichée d'une vente. Pour une

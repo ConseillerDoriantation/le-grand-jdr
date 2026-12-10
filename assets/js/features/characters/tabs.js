@@ -105,10 +105,10 @@ export function renderCharCarac(c, canEdit) {
         </span>
       </div>
       <div class="cs-carac-cell cs-lvl-controls">
-        ${canEdit ? `<button class="cs-lvl-btn cs-lvl-btn--minus" ${minusDis?'disabled':''}
+        ${canEdit ? `<button type="button" class="cs-lvl-btn cs-lvl-btn--minus" ${minusDis?'disabled':''}
           data-action="_allocStatPoint" data-id="${c.id}" data-key="${st.key}" data-delta="-1" title="Retirer un point">−</button>` : ''}
         <span class="cs-carac-chip cs-carac-chip--lvl${lvlUp>0?' cs-carac-chip--lvl-pos':''}">${lvlStr}</span>
-        ${canEdit ? `<button class="cs-lvl-btn cs-lvl-btn--plus" ${plusDis?'disabled':''}
+        ${canEdit ? `<button type="button" class="cs-lvl-btn cs-lvl-btn--plus" ${plusDis?'disabled':''}
           data-action="_allocStatPoint" data-id="${c.id}" data-key="${st.key}" data-delta="1" title="${plusDis?'Aucun point disponible':'Ajouter un point'}">+</button>` : ''}
       </div>
       <div class="cs-carac-cell">
@@ -153,10 +153,10 @@ export function renderCharCarac(c, canEdit) {
         <span class="cs-vital-part cs-vital-part--base">
           <span class="cs-vital-part-lbl">Base</span>
           <span class="cs-vital-base-row">
-            ${canEdit?`<button class="cs-lvl-btn cs-lvl-btn--minus" data-action="_adjVitalBase" data-id="${c.id}" data-field="${baseField}" data-delta="-1" title="Diminuer la base">−</button>`:''}
+            ${canEdit?`<button type="button" class="cs-lvl-btn cs-lvl-btn--minus" data-action="_adjVitalBase" data-id="${c.id}" data-field="${baseField}" data-delta="-1" title="Diminuer la base">−</button>`:''}
             <span class="cs-vital-part-val ${canEdit?'cs-vital-base-val--edit':''}"
                   ${canEdit?`data-action="inlineEditNum" role="button" data-id="${c.id}" data-field="${baseField}" data-min="1" data-max="999" title="Cliquer pour saisir la base"`:''}>${base}</span>
-            ${canEdit?`<button class="cs-lvl-btn cs-lvl-btn--plus" data-action="_adjVitalBase" data-id="${c.id}" data-field="${baseField}" data-delta="1" title="Augmenter la base">+</button>`:''}
+            ${canEdit?`<button type="button" class="cs-lvl-btn cs-lvl-btn--plus" data-action="_adjVitalBase" data-id="${c.id}" data-field="${baseField}" data-delta="1" title="Augmenter la base">+</button>`:''}
           </span>
         </span>
         <span class="cs-vital-op">+</span>
@@ -260,7 +260,7 @@ export function renderCharCarac(c, canEdit) {
           <label>+ Gagner de l'XP</label>
           <div class="cs-xp-card-add-row">
             <input id="cs-xp-delta-${c.id}" class="cs-xp-delta-input" type="number" min="0" placeholder="XP" title="XP à ajouter">
-            <button class="cs-xp-add-btn" data-action="_csAddXp" data-id="${c.id}">Ajouter</button>
+            <button type="button" class="cs-xp-add-btn" data-action="_csAddXp" data-id="${c.id}">Ajouter</button>
           </div>
         </div>` : ''}
       </div>`;
@@ -287,7 +287,7 @@ export function renderCharNotes(c, canEdit) {
   const notes = c.notesList||[];
   let html = `<div class="cs-section">
     <div class="cs-section-title">📝 Notes
-      ${canEdit?`<button class="btn btn-gold btn-sm" data-action="addNote">+ Nouvelle note</button>`:''}
+      ${canEdit?`<button type="button" class="btn btn-gold btn-sm" data-action="addNote">+ Nouvelle note</button>`:''}
     </div>`;
 
   if (notes.length===0) {
@@ -303,15 +303,15 @@ export function renderCharNotes(c, canEdit) {
             ${note.date?`<span class="cs-note-date">${note.date}</span>`:''}
           </div>
           <div style="display:flex;gap:0.4rem;align-items:center">
-            ${canEdit?`<button class="btn-icon" data-action="editNoteTitle" data-idx="${i}" data-stop-propagation title="Renommer">✏️</button>
-                       <button class="btn-icon" data-action="deleteNote" data-idx="${i}" data-stop-propagation title="Supprimer">🗑️</button>`:''}
+            ${canEdit?`<button type="button" class="btn-icon" data-action="editNoteTitle" data-idx="${i}" data-stop-propagation title="Renommer">✏️</button>
+                       <button type="button" class="btn-icon" data-action="deleteNote" data-idx="${i}" data-stop-propagation title="Supprimer">🗑️</button>`:''}
             <span class="cs-note-chevron">${isOpen?'▲':'▼'}</span>
           </div>
         </div>
         ${isOpen?`<div class="cs-note-body">
           ${canEdit
             ? `${quillEditorHtml({ id: `note-area-${i}`, html: note.contenu || '', placeholder: 'Contenu de la note...', minHeight: 180 })}
-               <button class="btn btn-gold btn-sm" style="margin-top:0.6rem" data-action="saveNote" data-idx="${i}">💾 Enregistrer</button>`
+               <button type="button" class="btn btn-gold btn-sm" style="margin-top:0.6rem" data-action="saveNote" data-idx="${i}">💾 Enregistrer</button>`
             : richTextContentHtml({ html: note.contenu, className: 'cs-note-content', fallback: '<em style="opacity:.5">Aucun contenu.</em>' })
           }
         </div>`:''}
@@ -493,7 +493,7 @@ export function renderCharCompte(c, canEdit) {
           data-change="saveCompteField" data-compte-type="${type}" data-idx="${i}" data-field="montant"
           data-enter="blur"><span class="cs-compte-or-lbl">or</span>
       </td>
-      <td><button aria-label="Supprimer la ligne" class="btn-icon" data-action="deleteCompteRow" data-compte-type="${type}" data-idx="${i}">🗑️</button></td>
+      <td><button type="button" aria-label="Supprimer la ligne" class="btn-icon" data-action="deleteCompteRow" data-compte-type="${type}" data-idx="${i}">🗑️</button></td>
     </tr>`;
   };
 
@@ -508,7 +508,7 @@ export function renderCharCompte(c, canEdit) {
       ${hidden.map((r,i) => renderRow(r, i, type, canEdit, `cs-hist-old-${type}`, 'display:none')).join('')}
       <tr class="cs-hist-expand-row">
         <td colspan="${cols}">
-          <button class="cs-hist-expand-btn" id="cs-hist-btn-${type}"
+          <button type="button" class="cs-hist-expand-btn" id="cs-hist-btn-${type}"
             data-action="_toggleCompteHist" data-compte-type="${type}" data-count="${hidden.length}">
             ↑ Voir les ${hidden.length} entrées précédentes
           </button>
@@ -519,7 +519,7 @@ export function renderCharCompte(c, canEdit) {
 
   return `<div class="cs-section">
     <div class="cs-section-title">💰 Livret de Compte
-      <button class="cs-send-gold-btn" data-action="openSendGoldModal" data-id="${c.id}" title="Envoyer de l'or à un autre personnage">↗ Envoyer de l'or</button>
+      <button type="button" class="cs-send-gold-btn" data-action="openSendGoldModal" data-id="${c.id}" title="Envoyer de l'or à un autre personnage">↗ Envoyer de l'or</button>
     </div>
 
     <div class="cs-solde-bar">
@@ -543,7 +543,7 @@ export function renderCharCompte(c, canEdit) {
       <div class="cs-compte-col">
         <div class="cs-compte-col-header">
           <span class="cs-compte-col-title pos">📈 Recettes</span>
-          ${canEdit?`<button class="btn btn-gold btn-sm" data-action="addCompteRow" data-compte-type="recettes">+ Ajouter</button>`:''}
+          ${canEdit?`<button type="button" class="btn btn-gold btn-sm" data-action="addCompteRow" data-compte-type="recettes">+ Ajouter</button>`:''}
         </div>
         <table class="cs-compte-table">
           <thead><tr>
@@ -562,7 +562,7 @@ export function renderCharCompte(c, canEdit) {
       <div class="cs-compte-col">
         <div class="cs-compte-col-header">
           <span class="cs-compte-col-title neg">📉 Dépenses</span>
-          ${canEdit?`<button class="btn btn-danger btn-sm" style="font-size:0.72rem" data-action="addCompteRow" data-compte-type="depenses">+ Ajouter</button>`:''}
+          ${canEdit?`<button type="button" class="btn btn-danger btn-sm" style="font-size:0.72rem" data-action="addCompteRow" data-compte-type="depenses">+ Ajouter</button>`:''}
         </div>
         <table class="cs-compte-table">
           <thead><tr>
@@ -722,7 +722,7 @@ export function renderCharMaitrises(c, canEdit) {
   let html = `<div class="cs-section cs-section--compact">
     <div class="cs-section-hdr">
       <span class="cs-section-title">⚔️ Maîtrises d'armes</span>
-      ${canEdit ? `<button class="btn btn-gold btn-sm" data-action="addMaitrise">+ Ajouter</button>` : ''}
+      ${canEdit ? `<button type="button" class="btn btn-gold btn-sm" data-action="addMaitrise">+ Ajouter</button>` : ''}
     </div>`;
 
   if (maitrises.length === 0) {
@@ -746,8 +746,8 @@ export function renderCharMaitrises(c, canEdit) {
           ${m.note ? `<div class="cs-mait-card-note">${m.note}</div>` : ''}
         </div>
         ${canEdit ? `<div class="cs-mait-card-actions">
-          <button class="btn-icon" data-action="editMaitrise" data-idx="${i}" title="Modifier">✏️</button>
-          <button class="btn-icon cs-mait-del" data-action="deleteMaitrise" data-idx="${i}" title="Supprimer">🗑️</button>
+          <button type="button" class="btn-icon" data-action="editMaitrise" data-idx="${i}" title="Modifier">✏️</button>
+          <button type="button" class="btn-icon cs-mait-del" data-action="deleteMaitrise" data-idx="${i}" title="Supprimer">🗑️</button>
         </div>` : ''}
       </div>`;
     });
@@ -787,7 +787,7 @@ export async function addMaitrise() {
       <div class="form-group" style="margin:0"><label>Note (optionnel)</label>
         <input class="input-field" id="mait-note" placeholder="Obtenu lors de la mission X...">
       </div>`)}
-    <button class="btn btn-gold" style="width:100%;margin-top:.5rem" data-action="saveMaitrise" data-idx="-1">Ajouter</button>
+    <button type="button" class="btn btn-gold" style="width:100%;margin-top:.5rem" data-action="saveMaitrise" data-idx="-1">Ajouter</button>
   `, { subtitle: 'Bonus aux dégâts selon le niveau' });
 }
 
@@ -807,7 +807,7 @@ export async function editMaitrise(idx) {
       <div class="form-group" style="margin:0"><label>Note (optionnel)</label>
         <input class="input-field" id="mait-note" value="${m.note||''}">
       </div>`)}
-    <button class="btn btn-gold" style="width:100%;margin-top:.5rem" data-action="saveMaitrise" data-idx="${idx}">Enregistrer</button>
+    <button type="button" class="btn btn-gold" style="width:100%;margin-top:.5rem" data-action="saveMaitrise" data-idx="${idx}">Enregistrer</button>
   `, { subtitle: 'Bonus aux dégâts selon le niveau' });
 }
 

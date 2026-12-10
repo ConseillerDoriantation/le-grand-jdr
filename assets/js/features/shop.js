@@ -62,12 +62,12 @@ import {
   equipmentSlotAcceptsItem, getEquipmentItemOptions, getEquipmentSlot,
   getEquipmentSlots, resolveEquipmentSlotForItem,
 } from '../shared/equipment-slots.js';
-import { deepClone } from '../shared/clone.js';
+import { deepClone, jsonClone } from '../shared/clone.js';
 import { formatGold as _fmtOr } from '../shared/format.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS — remplace les onclick/oninput/onchange inline
-// Pattern : <button data-sh-action="open" data-id="…">…</button>
+// Pattern : <button type="button" data-sh-action="open" data-id="…">…</button>
 // + shHandlers.open = (el) => openItemModal(el.dataset.id)
 // ══════════════════════════════════════════════════════════════════════════════
 const shHandlers = {};
@@ -2782,7 +2782,7 @@ function _mountSortables() {
     setTimeout(() => { _dragBlockClick = false; }, 350);
   };
 
-  // Catégories : réordonnées en glissant les liens du rail (des <button> →
+  // Catégories : réordonnées en glissant les liens du rail (des <button type="button"> →
   // pas de filtre « button » ici, le garde-clic évite l'ouverture au lâcher).
   const catRail = document.getElementById('sh-cat-rail');
   if (catRail?.classList.contains('sh-sortable')) {
@@ -3444,7 +3444,7 @@ let _siImageCropper = null;
 let _siPendingImage;
 
 function _siClone(value) {
-  try { return structuredClone(value); } catch { return JSON.parse(JSON.stringify(value || {})); }
+  try { return structuredClone(value); } catch { return jsonClone(value || {}); }
 }
 
 function _siBuildFieldsSubset(tpl, item, fieldIds) {

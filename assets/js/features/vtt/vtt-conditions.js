@@ -112,7 +112,7 @@ export function _vttConditionAdd(tokenId) {
   openModal('⚡ Appliquer un état', `
     <div class="vtt-cond-picker">
       ${CONDITION_LIBRARY.map(c => `
-        <button class="vtt-cond-pick" style="--cond-c:${c.color}"
+        <button type="button" class="vtt-cond-pick" style="--cond-c:${c.color}"
           data-vtt-fn="_vttConditionApply" data-vtt-args="${tokenId}|${c.id}">
           <span class="vtt-cond-pick-ic">${c.icon}</span>
           <div class="vtt-cond-pick-body">
@@ -162,7 +162,7 @@ export function _vttPickAggroHolder(srcId = null, excludeIds = []) {
     pushModal('😡 Provoqué : qui porte l\'aggro ?', `
       <div class="vtt-cond-picker">
         ${candidates.map(d => `
-          <button class="vtt-cond-pick" style="--cond-c:${d.id === srcId ? '#e8b84b' : '#ef4444'}" data-aggro-id="${_esc(d.id)}">
+          <button type="button" class="vtt-cond-pick" style="--cond-c:${d.id === srcId ? '#e8b84b' : '#ef4444'}" data-aggro-id="${_esc(d.id)}">
             <span class="vtt-cond-pick-ic">${d.id === srcId ? '🪄' : d.type === 'enemy' ? '👹' : '🛡️'}</span>
             <div class="vtt-cond-pick-body">
               <div class="vtt-cond-pick-nom">${_esc(_tokName(d.id))}</div>
@@ -181,7 +181,7 @@ function _vttWeaknessElementPicker(tokenId) {
   openModal(`${lib?.icon || '💢'} Faiblesse : choisir l'élément`, types.length ? `
     <div class="vtt-cond-picker">
       ${types.map(d => `
-        <button class="vtt-cond-pick" style="--cond-c:${_esc(d.color || '#f59e0b')}"
+        <button type="button" class="vtt-cond-pick" style="--cond-c:${_esc(d.color || '#f59e0b')}"
           data-vtt-fn="_vttConditionApply" data-vtt-args="${tokenId}|${_WEAK_ID}|${_esc(d.id)}">
           <span class="vtt-cond-pick-ic">${d.icon || '💢'}</span>
           <div class="vtt-cond-pick-body">
@@ -451,7 +451,7 @@ export function _vttConditionEdit(tokenId, idx) {
         <label>Durée (tours restants) <span style="font-size:.7rem;color:var(--text-dim)">— vide = jusqu'à dissipation manuelle</span></label>
         <input type="number" class="input-field" id="ce-turns" value="${turnsLeft}" min="0" max="100" placeholder="∞">
       </div>
-      <button class="btn btn-gold" style="width:100%;margin-top:.5rem"
+      <button type="button" class="btn btn-gold" style="width:100%;margin-top:.5rem"
         data-vtt-fn="_vttConditionEditSave" data-vtt-args="${tokenId}|${idx}">💾 Enregistrer</button>
     </div>
   `);

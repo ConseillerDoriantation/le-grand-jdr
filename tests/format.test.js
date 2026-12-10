@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatGold, goldLabel, formatClock, localDayKey } from '../assets/js/shared/format.js';
+import { formatGold, goldLabel, formatClock, localDayKey, pad2 } from '../assets/js/shared/format.js';
 
 const nbsp = s => s.replace(/[  ]/g, ' ');
 
@@ -25,4 +25,11 @@ test('localDayKey : jour local, pas UTC', () => {
   assert.equal(localDayKey(new Date(2026, 0, 5, 0, 30)), '2026-01-05');
   assert.equal(localDayKey(new Date(2026, 11, 31, 23, 59)), '2026-12-31');
   assert.match(localDayKey(), /^\d{4}-\d{2}-\d{2}$/);
+});
+
+test('pad2 : deux chiffres, nombres plus longs intacts', () => {
+  assert.equal(pad2(7), '07');
+  assert.equal(pad2(0), '00');
+  assert.equal(pad2(12), '12');
+  assert.equal(pad2(123), '123');
 });

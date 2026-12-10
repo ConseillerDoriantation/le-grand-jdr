@@ -5,6 +5,7 @@ import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { isTypingTarget } from '../shared/typing-target.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { _esc } from '../shared/html.js';
+import { pad2 } from '../shared/format.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { confirmModal } from '../shared/modal.js';
 import { characterPortraitSrc } from '../shared/portraits.js';
@@ -452,15 +453,15 @@ function fill(kind, index) {
   changeAvailability(() => cells.forEach(([d, sl]) => _setSlotVal(d, sl, clear ? '' : U.brush)), 'Disponibilités mises à jour');
 }
 function exportIcs(x) {
-  const g = L.group(x.questId), pad = n => String(n).padStart(2, '0');
+  const g = L.group(x.questId);
   const txt = s => String(s || '').replace(/\\/g, '\\\\').replace(/\r?\n|\r/g, '\\n').replace(/[;,]/g, c => '\\' + c);
   const d = x.date.replaceAll('-', ''), [h, m] = agendaSessionTime(x).split(':').map(Number);
   const end = Math.min(23 * 60 + 59, (h + 3) * 60 + m);
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Grimorium//Agenda//FR', 'BEGIN:VEVENT',
     'UID:' + encodeURIComponent(x.questId || 'seance') + '-' + d + '-' + x.slot + '@grimorium',
     'DTSTAMP:' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z',
-    'DTSTART:' + d + 'T' + pad(h) + pad(m) + '00',
-    'DTEND:' + d + 'T' + pad(Math.floor(end / 60)) + pad(end % 60) + '00',
+    'DTSTART:' + d + 'T' + pad2(h) + pad2(m) + '00',
+    'DTEND:' + d + 'T' + pad2(Math.floor(end / 60)) + pad2(end % 60) + '00',
     'SUMMARY:' + txt('Séance · ' + g.titre), 'DESCRIPTION:' + txt(g.mission), 'END:VEVENT', 'END:VCALENDAR', ''];
   const url = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' }));
   const a = document.createElement('a'); a.href = url; a.download = 'seance-' + x.date + '.ics';

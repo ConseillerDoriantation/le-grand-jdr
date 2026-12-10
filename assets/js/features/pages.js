@@ -684,7 +684,7 @@ const PAGES = {
     if (chars.length === 0) {
       html = `${pageHeaderHtml(STATE.isAdmin ? '📜 Tous les Personnages' : '📜 Mes Personnages', 'Gérez vos fiches de personnage')}`
         + emptyStateHtml('📜', 'Aucun personnage. Crée ton premier héros !')
-        + `<div style="margin-bottom:1.5rem"><button class="char-pill-new" data-action="createNewChar">+ Nouveau personnage</button></div>`;
+        + `<div style="margin-bottom:1.5rem"><button type="button" class="char-pill-new" data-action="createNewChar">+ Nouveau personnage</button></div>`;
     } else {
       html = `<div id="char-sheet-area"></div>`;
     }
@@ -819,14 +819,14 @@ const PAGES = {
           </div>
           <span class="hall-command-spacer"></span>
           ${STATE.isAdmin ? `<div class="hall-command-tools">
-            <button class="hall-tool-btn" data-action="_achToggleBulkMode" title="Classer plusieurs hauts-faits" aria-label="Sélectionner plusieurs hauts-faits" aria-pressed="false">
+            <button type="button" class="hall-tool-btn" data-action="_achToggleBulkMode" title="Classer plusieurs hauts-faits" aria-label="Sélectionner plusieurs hauts-faits" aria-pressed="false">
               <span aria-hidden="true">☑</span>
               <span data-ach-bulk-label>Sélectionner</span>
             </button>
-            <button class="hall-tool-btn" data-action="openAchievementCategoriesAdmin" title="Gérer les catégories" aria-label="Gérer les catégories de hauts-faits">
+            <button type="button" class="hall-tool-btn" data-action="openAchievementCategoriesAdmin" title="Gérer les catégories" aria-label="Gérer les catégories de hauts-faits">
               <svg aria-hidden="true"><use href="./assets/img/icons.svg#icon-cog"/></svg>
             </button>
-            <button class="hall-tool-btn hall-tool-btn--primary" data-action="openAchievementModal" title="Ajouter un haut-fait" aria-label="Ajouter un haut-fait">
+            <button type="button" class="hall-tool-btn hall-tool-btn--primary" data-action="openAchievementModal" title="Ajouter un haut-fait" aria-label="Ajouter un haut-fait">
               <span class="hall-tool-plus" aria-hidden="true">+</span>
               <span>Nouveau</span>
               <kbd>N</kbd>
@@ -868,24 +868,24 @@ const PAGES = {
         </div>
         <div class="hall-command-foot">
           <div class="view-toggle" role="tablist" aria-label="Mode d'affichage des hauts-faits">
-            <button class="view-tab${activeView === 'galerie' ? ' active' : ''}" data-action="_achSetView" data-val="galerie" data-nav-page="achievements" data-nav-sub="galerie" role="tab" aria-selected="${activeView === 'galerie'}">▦ Galerie</button>
-            <button class="view-tab${activeView === 'timeline' ? ' active' : ''}" data-action="_achSetView" data-val="timeline" data-nav-page="achievements" data-nav-sub="timeline" role="tab" aria-selected="${activeView === 'timeline'}">⋮ Chronologie</button>
-            <button class="view-tab${activeView === 'missions' ? ' active' : ''}" data-action="_achSetView" data-val="missions" data-nav-page="achievements" data-nav-sub="missions" role="tab" aria-selected="${activeView === 'missions'}">◎ Missions</button>
+            <button type="button" class="view-tab${activeView === 'galerie' ? ' active' : ''}" data-action="_achSetView" data-val="galerie" data-nav-page="achievements" data-nav-sub="galerie" role="tab" aria-selected="${activeView === 'galerie'}">▦ Galerie</button>
+            <button type="button" class="view-tab${activeView === 'timeline' ? ' active' : ''}" data-action="_achSetView" data-val="timeline" data-nav-page="achievements" data-nav-sub="timeline" role="tab" aria-selected="${activeView === 'timeline'}">⋮ Chronologie</button>
+            <button type="button" class="view-tab${activeView === 'missions' ? ' active' : ''}" data-action="_achSetView" data-val="missions" data-nav-page="achievements" data-nav-sub="missions" role="tab" aria-selected="${activeView === 'missions'}">◎ Missions</button>
           </div>
           <div class="ach-view-options ach-gallery-options" aria-label="Options de la fresque">
             <div class="ach-option-group" role="group" aria-label="Chapitres">
               <span>Chapitres</span>
-              <button class="${activeGroup === 'mission' ? 'active' : ''}" data-action="_achSetGroup" data-ach-group="mission">Missions</button>
-              <button class="${activeGroup === 'month' ? 'active' : ''}" data-action="_achSetGroup" data-ach-group="month">Mois</button>
-              <button class="${activeGroup === 'none' ? 'active' : ''}" data-action="_achSetGroup" data-ach-group="none">Aucun</button>
+              <button type="button" class="${activeGroup === 'mission' ? 'active' : ''}" data-action="_achSetGroup" data-ach-group="mission">Missions</button>
+              <button type="button" class="${activeGroup === 'month' ? 'active' : ''}" data-action="_achSetGroup" data-ach-group="month">Mois</button>
+              <button type="button" class="${activeGroup === 'none' ? 'active' : ''}" data-action="_achSetGroup" data-ach-group="none">Aucun</button>
             </div>
             <div class="ach-option-group ach-density" role="group" aria-label="Taille des vignettes">
               <span>Taille</span>
-              <button class="${activeDensity === 's' ? 'active' : ''}" data-action="_achSetDensity" data-ach-density="s" title="Vignettes compactes" aria-label="Vignettes compactes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h3v3H2zM6.5 2h3v3h-3zM11 2h3v3h-3zM2 6.5h3v3H2zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3zM2 11h3v3H2zM6.5 11h3v3h-3zM11 11h3v3h-3z"/></svg></button>
-              <button class="${activeDensity === 'm' ? 'active' : ''}" data-action="_achSetDensity" data-ach-density="m" title="Vignettes confort" aria-label="Vignettes confort"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg></button>
-              <button class="${activeDensity === 'l' ? 'active' : ''}" data-action="_achSetDensity" data-ach-density="l" title="Grandes vignettes" aria-label="Grandes vignettes"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/></svg></button>
+              <button type="button" class="${activeDensity === 's' ? 'active' : ''}" data-action="_achSetDensity" data-ach-density="s" title="Vignettes compactes" aria-label="Vignettes compactes"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h3v3H2zM6.5 2h3v3h-3zM11 2h3v3h-3zM2 6.5h3v3H2zM6.5 6.5h3v3h-3zM11 6.5h3v3h-3zM2 11h3v3H2zM6.5 11h3v3h-3zM11 11h3v3h-3z"/></svg></button>
+              <button type="button" class="${activeDensity === 'm' ? 'active' : ''}" data-action="_achSetDensity" data-ach-density="m" title="Vignettes confort" aria-label="Vignettes confort"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z"/></svg></button>
+              <button type="button" class="${activeDensity === 'l' ? 'active' : ''}" data-action="_achSetDensity" data-ach-density="l" title="Grandes vignettes" aria-label="Grandes vignettes"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/></svg></button>
             </div>
-            <button class="ach-order-btn${activeOrder === 'desc' ? ' active' : ''}" data-action="_achSetGalleryOrder" data-ach-order="${activeOrder === 'desc' ? 'asc' : 'desc'}" aria-pressed="${activeOrder === 'desc'}" title="Inverser l'ordre">${activeOrder === 'desc' ? '↓ Plus récents d’abord' : '↑ Plus anciens d’abord'}</button>
+            <button type="button" class="ach-order-btn${activeOrder === 'desc' ? ' active' : ''}" data-action="_achSetGalleryOrder" data-ach-order="${activeOrder === 'desc' ? 'asc' : 'desc'}" aria-pressed="${activeOrder === 'desc'}" title="Inverser l'ordre">${activeOrder === 'desc' ? '↓ Plus récents d’abord' : '↑ Plus anciens d’abord'}</button>
           </div>
           <div class="ach-view-options ach-chronicle-options" aria-label="Options de la chronologie">
             <div class="ach-option-group" role="group" aria-label="Affichage">

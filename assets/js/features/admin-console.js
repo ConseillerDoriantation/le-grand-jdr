@@ -76,8 +76,8 @@ async function _adminMergeDuplicate(uidsCsv, email = '') {
     </p>
     ${rows}
     <div style="display:flex;gap:.5rem;margin-top:.9rem">
-      <button class="btn btn-gold" style="flex:1" data-action="_adminMergeDuplicateConfirm">Fusionner</button>
-      <button class="btn btn-outline btn-sm" data-action="_adminMergeDuplicateCancel">Annuler</button>
+      <button type="button" class="btn btn-gold" style="flex:1" data-action="_adminMergeDuplicateConfirm">Fusionner</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="_adminMergeDuplicateCancel">Annuler</button>
     </div>
   `, { subtitle: 'Nettoyage des comptes fantômes', accent: '#e8b84b' });
 }

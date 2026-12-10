@@ -64,7 +64,7 @@ test('les éditeurs visibles du guide et de l histoire reçoivent le nouveau ren
   assert.match(featureCss, /width:\s*min\(100%, 1080px\)/);
   assert.match(featureCss, /\.world-section-content\s*\{[^}]*width:\s*min\(100%, 1080px\)/s);
   assert.match(featureCss, /body:has\(\.world-editor--rich\)[^{]*\{[^}]*overflow-x:\s*clip/s);
-  assert.match(featureCss, /\.world-editor--rich \.rtq-toolbar\.ql-toolbar\.ql-snow\s*\{[^}]*top:\s*calc\(var\(--header-height, 64px\) \+ 24px\)/s);
+  assert.match(featureCss, /\.world-editor--rich \.rtq-toolbar\.ql-toolbar\.ql-snow\s*\{[^}]*top:\s*calc\(var\(--header-height\) \+ 24px\)/s);
   assert.match(featureCss, /@media \(min-width: 769px\)[^{]*\{[\s\S]*?\.world-editor--rich \.rtq-toolbar\.ql-toolbar\.ql-snow \{ top: 16px; \}/);
   assert.match(histoire, /className:\s*'hist-editor rtc'/);
   assert.match(histoire, /type:\s*'block'/);

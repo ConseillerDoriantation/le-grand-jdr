@@ -8,7 +8,7 @@ App web de gestion de campagne JDR multi-joueurs. Réponses **directement exploi
 - Issu d'un refactor monolithe → modulaire. Reste du legacy (`onclick` inline ; cible = `data-action` + délégation). Le fonctionnement prime sur la pureté archi.
 - **Tokens du design system** (`assets/css/tokens.css`) : `node tools/css-tokens.mjs` (rapport d'adoption) / `--fix`. Une taille de police en px, une durée de transition/animation ou une couche z-index ≥ 999 **identique** à un token s'écrit `var(--fs-*|--dur-*|--z-*)` (vérifié par le hook et la CI). Couleurs : un hex identique à un token de la palette nuit ne suit pas le thème jour, mais le remplacer change le thème jour → au cas par cas, en vérifiant les deux thèmes.
 - **Pas de `catch {}` muet** (ESLint `no-empty`) : commentaire si le silence est voulu (`catch { /* stockage indisponible */ }`), sinon `console.warn('[module] contexte', err)`.
-- **Hook pre-commit** `.githooks/pre-commit` (syntaxe, lint des .js stagés, `css-vars --strict`, `css-tokens --strict`, tests) : `git config core.hooksPath .githooks` pour l'activer. **CI** `.github/workflows/quality.yml` : les mêmes contrôles sur tout le dépôt à chaque PR et push sur `main` (TZ Europe/Paris).
+- **Hook pre-commit** `.githooks/pre-commit` (syntaxe, lint des .js stagés, `css-vars --strict --fallbacks`, `css-tokens --strict`, tests) : `git config core.hooksPath .githooks` pour l'activer. **CI** `.github/workflows/quality.yml` : les mêmes contrôles sur tout le dépôt à chaque PR et push sur `main` (TZ Europe/Paris).
 - Droits admin côté client (`STATE.isAdmin`) = **confort UI, jamais une sécurité**. La vraie protection = règles Firestore.
 
 ## Carte du repo

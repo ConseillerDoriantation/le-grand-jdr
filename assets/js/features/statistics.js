@@ -1252,8 +1252,8 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const unlinkedDates = _statsUnlinkedDates(allDates);
   const groupsBar = selectedMissionId && groupOptions.length && (dateKey || groupOptions.length > 1) ? `<div class="stats-chips stats-groups">
     <span class="stats-chips-lbl">Groupes</span>
-    ${!dateKey && groupOptions.length > 1 ? `<button class="stats-chip${!_statsGroupSel || !_statsGroupSel.size ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="__all">Tous</button>` : ''}
-    ${groupOptions.map(g => `<button class="stats-chip stats-chip-group${dateKey || _statsGroupSel?.has(g.key) ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="${_esc(g.key)}" title="${_esc(g.label)} · ${g.count} séance${g.count > 1 ? 's' : ''}">
+    ${!dateKey && groupOptions.length > 1 ? `<button type="button" class="stats-chip${!_statsGroupSel || !_statsGroupSel.size ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="__all">Tous</button>` : ''}
+    ${groupOptions.map(g => `<button type="button" class="stats-chip stats-chip-group${dateKey || _statsGroupSel?.has(g.key) ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="${_esc(g.key)}" title="${_esc(g.label)} · ${g.count} séance${g.count > 1 ? 's' : ''}">
       <span class="stats-chip-group-main"><span>${_esc(g.label)}</span><small>${g.count}</small></span>
       ${g.quest ? `<span class="stats-chip-group-members">${_statsGroupMembersMiniHtml(g.quest)}</span>` : ''}
     </button>`).join('')}
@@ -1263,7 +1263,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     : [];
   const groupScopeText = activeGroupNames.length ? activeGroupNames.join(', ') : '';
 
-  const shareBtn = rows.length ? `<button class="stats-share-btn" data-action="_statsShare" title="Préparer un récapitulatif à partager"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Partager</span></button>` : '';
+  const shareBtn = rows.length ? `<button type="button" class="stats-share-btn" data-action="_statsShare" title="Préparer un récapitulatif à partager"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Partager</span></button>` : '';
   const toolsBar = shareBtn ? `<div class="stats-tools" role="group" aria-label="Actions sur les statistiques">${shareBtn}</div>` : '';
   // ── Barre sticky (refonte) : périmètre 3 selects + popover joueurs + onglets ──
   const _scOpt = (v, l, cur) => `<option value="${_esc(v)}"${v === cur ? ' selected' : ''}>${_esc(l)}</option>`;
@@ -1312,24 +1312,24 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const selectedRows = sel?.size ? popRows.filter(row => sel.has(row.id)) : popRows;
   const playerFilterLabel = !sel?.size ? 'Tous' : mineShortcutActive ? 'Mes personnages' : activeShortcut?.label || `${sel.size} personnage${sel.size > 1 ? 's' : ''}`;
   const playersPop = popRows.length ? `<div class="stats-pop${_statsPopOpen ? ' open' : ''}">
-    <button class="stats-pill${sel && sel.size ? ' on' : ''}" data-action="_statsPlayersPop">
+    <button type="button" class="stats-pill${sel && sel.size ? ' on' : ''}" data-action="_statsPlayersPop">
       <span class="stats-avstack">${selectedRows.slice(0, 3).map(r => _statsAvatar(r.id, r.name, 20)).join('')}</span>
       <span>${_esc(playerFilterLabel)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <div class="stats-pop-menu stats-players-menu">
       <div class="stats-pop-section-title">Raccourcis</div>
       <div class="stats-player-shortcuts">
-        <button class="${!sel?.size ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="all">Tous</button>
-        ${mineIds.length ? `<button class="${mineShortcutActive ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="mine" data-ids="${_esc(mineIds.join(','))}">Mes personnages</button>` : ''}
-        ${shortcutGroups.map(group => `<button class="${selectionMatches(group.ids) ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="group" data-ids="${_esc(group.ids.join(','))}"><i style="--gc:${group.color}"></i>${_esc(group.label)}</button>`).join('')}
+        <button type="button" class="${!sel?.size ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="all">Tous</button>
+        ${mineIds.length ? `<button type="button" class="${mineShortcutActive ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="mine" data-ids="${_esc(mineIds.join(','))}">Mes personnages</button>` : ''}
+        ${shortcutGroups.map(group => `<button type="button" class="${selectionMatches(group.ids) ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="group" data-ids="${_esc(group.ids.join(','))}"><i style="--gc:${group.color}"></i>${_esc(group.label)}</button>`).join('')}
       </div>
       <div class="stats-pop-section-title stats-pop-section-title--list"><span>Personnages du périmètre</span><b>${popRows.length}</b></div>
-      <div class="stats-pop-list">${popRows.map(r => `<button class="stats-pop-item${sel && sel.has(r.id) ? ' on' : ''}" data-action="_statsTogglePlayer" data-id="${r.id}">${_statsAvatar(r.id, r.name, 20)}<span>${_esc(r.name)}</span><i class="stats-player-check"></i></button>`).join('')}</div>
+      <div class="stats-pop-list">${popRows.map(r => `<button type="button" class="stats-pop-item${sel && sel.has(r.id) ? ' on' : ''}" data-action="_statsTogglePlayer" data-id="${r.id}">${_statsAvatar(r.id, r.name, 20)}<span>${_esc(r.name)}</span><i class="stats-player-check"></i></button>`).join('')}</div>
     </div>
   </div>` : '';
   const tabDefs = [['summary', 'Résumé'], ['sessions', 'Séances'], ['characters', 'Personnages'], ['dice', 'Dés'], ...(STATE.isAdmin ? [['data', 'Données'], ['activity', 'Activité']] : [])];
   const tabCounts = { sessions: allDates.length, characters: rows.length, data: unlinkedDates.length };
-  const tabsBar = `<div class="stats-tabs">${tabDefs.map(([k, l]) => `<button class="stats-tab${_statsTab === k ? ' on' : ''}" data-action="_statsSetTab" data-tab="${k}" data-nav-page="statistiques" data-nav-sub="${k}">${l}${tabCounts[k] ? `<span class="stats-tab-cnt">${tabCounts[k]}</span>` : ''}</button>`).join('')}</div>`;
+  const tabsBar = `<div class="stats-tabs">${tabDefs.map(([k, l]) => `<button type="button" class="stats-tab${_statsTab === k ? ' on' : ''}" data-action="_statsSetTab" data-tab="${k}" data-nav-page="statistiques" data-nav-sub="${k}">${l}${tabCounts[k] ? `<span class="stats-tab-cnt">${tabCounts[k]}</span>` : ''}</button>`).join('')}</div>`;
   // L'onglet Activité ne dépend ni du périmètre ni des joueurs ciblés : barre réduite.
   const activityTab = _statsTab === 'activity' && STATE.isAdmin;
   const controls = `<div class="stats-topbar stats-topbar-v2"><div class="stats-topbar-in">
@@ -1361,8 +1361,8 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     // Lien mission/groupe : bouton EXPLICITE (le ✎ discret n'était pas trouvé).
     const linkBtn = STATE.isAdmin
       ? (mission
-          ? `<button class="stats-sb-edit" data-action="_statsEditMission" data-scope="${dateKey}" title="Modifier le lien mission / groupe">✎ Modifier</button>`
-          : `<button class="stats-sb-link" data-action="_statsEditMission" data-scope="${dateKey}">🔗 Relier à une mission / un groupe</button>`)
+          ? `<button type="button" class="stats-sb-edit" data-action="_statsEditMission" data-scope="${dateKey}" title="Modifier le lien mission / groupe">✎ Modifier</button>`
+          : `<button type="button" class="stats-sb-link" data-action="_statsEditMission" data-scope="${dateKey}">🔗 Relier à une mission / un groupe</button>`)
       : '';
     const missLine = mission
       ? `🎯 ${_esc(mission)}${group ? ` <span class="stats-sb-group">· 👥 ${_esc(group)}</span>` : ''} ${linkBtn}`
@@ -1614,13 +1614,13 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   // Bouton MJ dans l'EN-TÊTE de la section (pas de carte dans la carte), et bandeau
   // sobre (sans bordure) quand un MVP est choisi à la main.
   const mvpMjBtn = (renderOverview && STATE.isAdmin && rows.length)
-    ? `<button class="stats-sec-tool" data-action="_statsMvpOverridePick" title="Désigner le MVP de ${_mvpScopeNoun} à la main">🏆 MVP</button>`
+    ? `<button type="button" class="stats-sec-tool" data-action="_statsMvpOverridePick" title="Désigner le MVP de ${_mvpScopeNoun} à la main">🏆 MVP</button>`
     : '';
   const mvpChosenSec = (renderOverview && _mvpOverrideRow)
     ? `<div class="stats-mvp-chosen">
         <span class="stats-mvp-chosen-tag">🏆 MVP de ${_mvpScopeNoun} · choisi par le MJ</span>
         <span class="stats-mvp-chosen-who">${_statsAvatar(_mvpOverrideRow.id, _mvpOverrideRow.name, 34)}<b>${_esc(_mvpOverrideRow.name)}</b></span>
-        ${STATE.isAdmin ? '<button class="stats-mvp-chosen-reset" data-action="_statsMvpClearOverride">↩ Calcul auto</button>' : ''}
+        ${STATE.isAdmin ? '<button type="button" class="stats-mvp-chosen-reset" data-action="_statsMvpClearOverride">↩ Calcul auto</button>' : ''}
       </div>`
     : '';
   const mvpSec = renderOverview && mvps.length ? (() => {
@@ -1874,8 +1874,8 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const evoStep = chronoSessions.length > 12 ? 2 : 1;
   const _canTimeline = chronoSessions.length > 1;
   const rythmeToggle = `<div class="stats-segm">
-    <button class="${_statsEvolutionMode === 'total' ? 'on' : ''}" data-action="_statsEvolutionMode" data-mode="total">Total</button>
-    <button class="${_statsEvolutionMode === 'participant' ? 'on' : ''}" data-action="_statsEvolutionMode" data-mode="participant">Par participant</button>
+    <button type="button" class="${_statsEvolutionMode === 'total' ? 'on' : ''}" data-action="_statsEvolutionMode" data-mode="total">Total</button>
+    <button type="button" class="${_statsEvolutionMode === 'participant' ? 'on' : ''}" data-action="_statsEvolutionMode" data-mode="participant">Par participant</button>
   </div>`;
   const missionBands = [];
   chronoSessions.forEach((session, index) => {
@@ -1984,7 +1984,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     ${summaryCard(dateKey ? 'Temps fort de la séance' : 'Temps fort', 'MVP d’impact',
       `${mvpChosenSec}${_mvpOverrideRow ? '<p class="stats-mvp-auto-note">Classement automatique (indicatif) :</p>' : ''}${mvpSec || '<div class="stats-empty-inline">Pas de MVP pour cette vue : l’activité est trop faible pour départager équitablement.</div>'}`,
       { className: 'stats-v2-mvp-card', tool: mvpMjBtn })}
-    ${summaryCard(dateKey ? 'Palmarès de la séance' : 'Palmarès', 'Distinctions', awardsHtml ? `<div class="stats-trophies stats-trophies--all">${awardsHtml}</div>` : '<div class="stats-empty-inline">Aucune distinction visible pour cette vue.</div>', { className: 'stats-v2-awards-card', tool: awardTotal ? '<button class="stats-sec-tool" data-action="_statsAwardsConfig" title="Choisir les distinctions affichées">⚙</button>' : '' })}
+    ${summaryCard(dateKey ? 'Palmarès de la séance' : 'Palmarès', 'Distinctions', awardsHtml ? `<div class="stats-trophies stats-trophies--all">${awardsHtml}</div>` : '<div class="stats-empty-inline">Aucune distinction visible pour cette vue.</div>', { className: 'stats-v2-awards-card', tool: awardTotal ? '<button type="button" class="stats-sec-tool" data-action="_statsAwardsConfig" title="Choisir les distinctions affichées">⚙</button>' : '' })}
   </div>`;
   const campaignBottomRow = `<div class="stats-v2-summary-row stats-v2-summary-row--bottom">${recordsCard}${favoritesCard}</div>`;
   const recapExtra = dateKey && sessionModels[0] ? (() => {
@@ -2179,7 +2179,7 @@ function _statsOpenManageModal() {
   const trackedChars = Object.keys(_statsData?.chars || {}).length;
   const linkedGroups = new Set(Object.values(_statsData?.sessions || {}).map(s => s?.groupId || s?.group).filter(Boolean)).size;
   const adventureName = _esc(STATE.adventure?.nom || 'Aventure courante');
-  const missRow = (m) => `<div class="stats-mng-row"><span class="stats-mng-lbl">🎯 ${_esc(m.name)}</span><button class="stats-mng-del" data-action="_statsDelMission" data-scope="${m.id}" data-name="${_esc(m.name)}">🗑 Supprimer</button></div>`;
+  const missRow = (m) => `<div class="stats-mng-row"><span class="stats-mng-lbl">🎯 ${_esc(m.name)}</span><button type="button" class="stats-mng-del" data-action="_statsDelMission" data-scope="${m.id}" data-name="${_esc(m.name)}">🗑 Supprimer</button></div>`;
   const dateRow = (d) => {
     const mi = _statsMissionOf(d), gr = _statsGroupOf(d), linked = _statsSessionIsLinked(d);
     const label = linked
@@ -2188,8 +2188,8 @@ function _statsOpenManageModal() {
     return `<div class="stats-mng-row${linked ? ' is-linked' : ' is-pending'}">
       <span class="stats-mng-lbl">📅 ${_statsSessionLabel(d)} — ${label}</span>
       <span class="stats-mng-acts">
-        <button class="stats-mng-link" data-action="_statsEditMission" data-scope="${d}">🔗 ${linked ? 'Modifier' : 'Relier'}</button>
-        <button class="stats-mng-del" data-action="_statsDelDate" data-scope="${d}" title="Supprimer uniquement les statistiques de cette séance" aria-label="Supprimer les statistiques de la séance du ${_statsSessionLabel(d)}">🗑 Supprimer</button>
+        <button type="button" class="stats-mng-link" data-action="_statsEditMission" data-scope="${d}">🔗 ${linked ? 'Modifier' : 'Relier'}</button>
+        <button type="button" class="stats-mng-del" data-action="_statsDelDate" data-scope="${d}" title="Supprimer uniquement les statistiques de cette séance" aria-label="Supprimer les statistiques de la séance du ${_statsSessionLabel(d)}">🗑 Supprimer</button>
       </span>
     </div>`;
   };
@@ -2204,14 +2204,14 @@ function _statsOpenManageModal() {
   const deadVisible = hideableChars.filter(c => c.dead && !c.hidden).length;
   const hideRow = (c) => `<div class="stats-mng-row${c.hidden ? ' is-hidden-char' : ''}">
     <span class="stats-mng-lbl">${c.dead ? '💀' : '👤'} ${_esc(c.name)}${c.hidden ? ' — <em>masqué</em>' : ''}</span>
-    <button class="stats-mng-hide" data-action="_statsToggleHideChar" data-id="${_esc(c.id)}">${c.hidden ? '👁 Afficher' : '🚫 Masquer'}</button>
+    <button type="button" class="stats-mng-hide" data-action="_statsToggleHideChar" data-id="${_esc(c.id)}">${c.hidden ? '👁 Afficher' : '🚫 Masquer'}</button>
   </div>`;
   const hideSection = hideableChars.length ? `<div class="stats-mng-sec">
     <div class="stats-mng-hd"><span>Masquer des personnages des stats</span><b>${_statsHiddenChars.size}</b></div>
     <p class="stats-mng-hide-note">Un personnage masqué disparaît de toutes les vues (liste, MVP, classements) sans que ses données soient supprimées. Réversible quand tu veux.</p>
     ${(deadVisible || _statsHiddenChars.size) ? `<div class="stats-mng-hide-tools">
-      ${deadVisible ? `<button class="stats-mng-link" data-action="_statsHideAllDead">💀 Masquer les ${deadVisible} mort${deadVisible > 1 ? 's' : ''}</button>` : ''}
-      ${_statsHiddenChars.size ? `<button class="stats-mng-link" data-action="_statsShowAllChars">👁 Tout réafficher</button>` : ''}
+      ${deadVisible ? `<button type="button" class="stats-mng-link" data-action="_statsHideAllDead">💀 Masquer les ${deadVisible} mort${deadVisible > 1 ? 's' : ''}</button>` : ''}
+      ${_statsHiddenChars.size ? `<button type="button" class="stats-mng-link" data-action="_statsShowAllChars">👁 Tout réafficher</button>` : ''}
     </div>` : ''}
     ${hideableChars.map(hideRow).join('')}
   </div>` : '';
@@ -2234,7 +2234,7 @@ function _statsOpenManageModal() {
         <div class="stats-mng-hd">⚠ Suppression globale</div>
         <strong class="stats-mng-danger-title">${adventureName}</strong>
         <p>Efface les statistiques de <b>${trackedChars} personnage${trackedChars > 1 ? 's' : ''}</b>, <b>${dates.length} séance${dates.length > 1 ? 's' : ''}</b>${missions.length ? ` et <b>${missions.length} mission${missions.length > 1 ? 's' : ''}</b>` : ''}${linkedGroups ? `, pour <b>${linkedGroups} groupe${linkedGroups > 1 ? 's' : ''}</b>` : ''}. Les personnages, missions, groupes, inventaires et scènes VTT sont conservés.</p>
-        <button class="stats-mng-reset" data-action="_statsResetAsk">🗑 Effacer toutes les statistiques de l'aventure…</button>
+        <button type="button" class="stats-mng-reset" data-action="_statsResetAsk">🗑 Effacer toutes les statistiques de l'aventure…</button>
       </div>
     </div>`, { subtitle: 'Relier les séances aux missions · supprimer des données ciblées', accent: '#4f8cff' });
 }
@@ -2989,7 +2989,7 @@ registerActions({
       <div class="stats-award-config">
         <div class="stats-mp-hint">Choisis les distinctions affichées sur la page et dans le récap copié.</div>
         <div class="stats-award-list">${_STATS_AWARD_CATALOG.map(row).join('')}</div>
-        <button class="stats-mng-link stats-award-reset" data-action="_statsShowAllAwards">Tout réafficher</button>
+        <button type="button" class="stats-mng-link stats-award-reset" data-action="_statsShowAllAwards">Tout réafficher</button>
       </div>`, { subtitle: 'Affichage local de cette page', accent: '#f4c430' });
   },
   _statsToggleAward: (el) => {

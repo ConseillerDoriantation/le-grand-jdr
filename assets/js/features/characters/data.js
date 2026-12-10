@@ -19,6 +19,7 @@ import { simulate as _wfSimulate, simBreakEven as _wfBreakEven } from '../../sha
 import { makeTechniqueEditor } from '../../shared/technique-editor.js';
 import { simulateDamageType as _dtSimulate, dtBreakEven as _dtBreakEven, DT_AFFINITIES as _DT_AFFINITIES, dtAffinityMult as _dtAffMult } from '../../shared/damage-sim.js';
 import { DEFAULT_UNARMED, isWeaponLikeItem, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, resolveEquippedInventoryIndices, _getBaseTraits, _getAddedTraits, _getTraits } from '../../shared/equipment-utils.js';
+import { jsonClone } from '../../shared/clone.js';
 export { DEFAULT_UNARMED, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, _getBaseTraits, _getAddedTraits, _getTraits };
 
 // ══════════════════════════════════════════════
@@ -77,7 +78,7 @@ export async function openCombatStylesAdmin() {
 let _csDraft = [], _csSaved = [], _csSelId = null, _csAsk = null, _csEmoji = false, _csMounted = false;
 let _csUndo = [], _csTypes = [];
 const _CS_COLORS = ['#4f8cff', '#38bdf8', '#22c38e', '#14b8a6', '#b47fff', '#ec4899', '#ff6b6b', '#f59e0b', '#e8b84b', '#facc15', '#a78bfa', '#6366f1', '#9ca3af'];
-const _csClone = list => normalizeCombatStyles((list || []).map(s => JSON.parse(JSON.stringify(s))));
+const _csClone = list => normalizeCombatStyles((list || []).map(s => jsonClone(s)));
 const _csCur = () => _csDraft.find(s => s.id === _csSelId) || _csDraft[0] || null;
 const _csKey = s => foldText(s || '').trim();
 const _csIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;
@@ -340,7 +341,7 @@ function _csMount() {
     if (d.csSel != null) { _csSelId = d.csSel; _csEmoji = false; return _csRender(); }
     if ('csAdd' in d) { _csPush(); const id = `style_${Date.now()}`; const color = _CS_COLORS.find(c => !_csDraft.some(o => (o.couleur || '').toLowerCase() === c.toLowerCase())) || _CS_COLORS[0]; _csDraft.push(normalizeCombatStyle({ id, label: '', couleur: color, condPrincipale: ['*'], condSecondaire: [''], condMains: '', condSousTypeS: [], description: '', rules: {} })); _csSelId = id; _csRender(); showNotif('Style ajouté en dernier — remonte-le pour lui donner la priorité.', 'info'); document.getElementById('cs-name')?.focus(); return; }
     if (d.csMv) { _csPush(); const i = _csDraft.indexOf(s), j = i + (+d.csMv); if (_csDraft[j]) { [_csDraft[i], _csDraft[j]] = [_csDraft[j], _csDraft[i]]; } return _csRender(); }
-    if ('csDup' in d) { if (!s) return; _csPush(); const id = `style_${Date.now()}`; const sp = _csSplit(s.label); const copy = normalizeCombatStyle({ ...JSON.parse(JSON.stringify(s)), id, label: _csJoin(sp.icon, `${sp.name} (copie)`) }); _csDraft.splice(_csDraft.indexOf(s) + 1, 0, copy); _csSelId = id; return _csRender(); }
+    if ('csDup' in d) { if (!s) return; _csPush(); const id = `style_${Date.now()}`; const sp = _csSplit(s.label); const copy = normalizeCombatStyle({ ...jsonClone(s), id, label: _csJoin(sp.icon, `${sp.name} (copie)`) }); _csDraft.splice(_csDraft.indexOf(s) + 1, 0, copy); _csSelId = id; return _csRender(); }
     if ('csDel' in d) { _csAsk = 'del'; return _csRenderFoot(); }
     if ('csDelok' in d) { _csPush(); const i = _csDraft.indexOf(s); _csDraft.splice(i, 1); _csSelId = (_csDraft[i] || _csDraft[i - 1])?.id || null; _csAsk = null; return _csRender(); }
     if (d.csColor) { _csPush(); if (s) s.couleur = d.csColor; return _csRender(); }
@@ -856,7 +857,7 @@ function _wfMount() {
     if (d.wfFxset) { const [field, val] = d.wfFxset.split(':'); const o = _ot(); if (o) o[field] = val; return _wfRender(); }
     if (d.wfFxtog) { const field = d.wfFxtog, o = _ot(); if (o) { const cur = field === 'allowWithAbilities' ? o.allowWithAbilities !== false : !!o[field]; o[field] = !cur; } return _wfRender(); }
     if (d.wfStep) { const field = d.wfStep, o = _ot(); if (o) { const step = +d.step || 1, min = +d.min, max = +d.max; let v = (parseInt(o[field], 10) || 0) + (+d.dir) * step; if (d.zero === '1' && v === 0) v += (+d.dir) * step; o[field] = Math.max(min, Math.min(max, v)); } return _wfRender(); }
-    if ('wfDuptech' in d) { const o = _ot(); if (f && o) { const copy = { ...JSON.parse(JSON.stringify(o)), id: `tech_${Date.now()}`, label: `${o.label} (copie)` }; f.techniques.splice(f.techniques.indexOf(o) + 1, 0, copy); _wfOpenTech = copy.id; } return _wfRender(); }
+    if ('wfDuptech' in d) { const o = _ot(); if (f && o) { const copy = { ...jsonClone(o), id: `tech_${Date.now()}`, label: `${o.label} (copie)` }; f.techniques.splice(f.techniques.indexOf(o) + 1, 0, copy); _wfOpenTech = copy.id; } return _wfRender(); }
     if ('wfDeltech' in d) { const o = _ot(); if (f && o) { f.techniques.splice(f.techniques.indexOf(o), 1); _wfOpenTech = null; showNotif('Technique supprimée. « Annuler les modifications » pour revenir.', 'info'); } return _wfRender(); }
     if (d.wfSel != null) { _wfSelId = d.wfSel; _wfOpenTech = _wfCur()?.techniques?.[0]?.id || null; _wfSimNormal = false; return _wfRender(); }
     if ('wfAdd' in d) { const id = `fmt_${Date.now()}`; _wfDraft.push(normalizeWeaponFormat({ id, label: '', isMagic: false, damageType: 'physique', techniques: [] })); _wfSelId = id; _wfOpenTech = null; _wfRender(); document.getElementById('wf-name')?.focus(); return; }
@@ -1405,7 +1406,7 @@ function _dtMount() {
     // ── Éditeur de technique partagé (data-wf-*) ──
     if ('wfFxmenu' in d) { _dtFxMenu = !_dtFxMenu; return _dtRenderMain(); }
     if (d.wfTrig || d.wfFxadd || d.wfFxrm || d.wfFxset || d.wfFxtog || d.wfStep) { _dtFxMenu = false; if (_TE.applyClick(d, _dtOt())) return _dtRender(); return _dtRenderMain(); }
-    if ('wfDuptech' in d) { const o = _dtOt(); if (cur && o) { const copy = { ...JSON.parse(JSON.stringify(o)), id: `dtt_${Date.now()}`, label: `${o.label} (copie)` }; cur.techniques.splice(cur.techniques.indexOf(o) + 1, 0, copy); _dtOpenTech = copy.id; } _dtFxMenu = false; return _dtRender(); }
+    if ('wfDuptech' in d) { const o = _dtOt(); if (cur && o) { const copy = { ...jsonClone(o), id: `dtt_${Date.now()}`, label: `${o.label} (copie)` }; cur.techniques.splice(cur.techniques.indexOf(o) + 1, 0, copy); _dtOpenTech = copy.id; } _dtFxMenu = false; return _dtRender(); }
     if ('wfDeltech' in d) { const o = _dtOt(); if (cur && o) { cur.techniques.splice(cur.techniques.indexOf(o), 1); _dtOpenTech = null; showNotif('Technique supprimée. « Annuler les modifications » pour revenir.', 'info'); } _dtFxMenu = false; return _dtRender(); }
     _dtFxMenu = false;
     if (d.dtSel != null) { _dtSelId = d.dtSel; _dtOpenTech = _dtCur()?.techniques?.[0]?.id || null; _dtEmoji = false; _dtSimNormal = false; _dtBestiaryTarget = null; _dtSimAff = 'normal'; return _dtRender(); }
@@ -1701,8 +1702,8 @@ function _renderSpellMatricesModal(types) {
       ${tabBodyHtml}
     </div>
     <div style="display:flex;gap:.4rem;margin-top:.7rem">
-      <button class="btn btn-outline btn-sm" style="flex:1" data-action="close-modal">Annuler</button>
-      <button class="btn btn-gold btn-sm"    style="flex:2" data-action="_saveSpellMatrices">💾 Enregistrer les matrices</button>
+      <button type="button" class="btn btn-outline btn-sm" style="flex:1" data-action="close-modal">Annuler</button>
+      <button type="button" class="btn btn-gold btn-sm"    style="flex:2" data-action="_saveSpellMatrices">💾 Enregistrer les matrices</button>
     </div>
   `);
 }

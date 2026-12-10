@@ -1,4 +1,4 @@
-import { _esc } from './html.js';
+import { _esc, utf8Length } from './html.js';
 import { sanitizeRichTextHtml } from './rich-text.js';
 import { compressDataUrl, pickImageFile } from './image-upload.js';
 import { showNotif } from './notifications.js';
@@ -994,7 +994,7 @@ function updateFreePageWeight(editor) {
   const badge = editor?.querySelector?.('[data-fpe-weight]');
   if (!badge) return;
   let bytes = 0;
-  try { bytes = new TextEncoder().encode(JSON.stringify(getFreePageData(editor) || {})).length; }
+  try { bytes = utf8Length(JSON.stringify(getFreePageData(editor) || {})); }
   catch { return; }
   badge.textContent = `${Math.round(bytes / 1024)} Ko`;
   const pct = bytes / FREE_PAGE_SAFE_BYTES;
@@ -1117,6 +1117,22 @@ function packImageBlockForStorage(block, assets, srcToAssetId) {
   }
   block.assetId = assetId;
   delete block.src;
+}
+
+// Fait tenir une page libre dans un document Firestore (`{ page }`, plafond 1 Mo) :
+// recompresse ses images par paliers jusqu'à passer sous `safeBytes`. Partagé par
+// le Guide (worldPages/{id}) et le Diaporama (diapo/main), qui ont chacun leur doc.
+// → { page, bytes, fitted, shrunk } ; `fitted: false` = toujours trop lourde.
+export async function fitFreePageToDoc(page, safeBytes = FREE_PAGE_SAFE_BYTES) {
+  const measure = value => utf8Length(JSON.stringify({ page: value }));
+  let bytes = measure(page), shrunk = false;
+  if (bytes <= safeBytes) return { page, bytes, fitted: true, shrunk };
+  for (const opts of [{ max: 900, quality: .6 }, { max: 720, quality: .5 }, { max: 560, quality: .42 }]) {
+    page = await compressFreePageImages(page, opts); shrunk = true;
+    bytes = measure(page);
+    if (bytes <= safeBytes) return { page, bytes, fitted: true, shrunk };
+  }
+  return { page, bytes, fitted: false, shrunk };
 }
 
 // Recompresse toutes les images base64 d'un deck (elles vivent dans deck.assets

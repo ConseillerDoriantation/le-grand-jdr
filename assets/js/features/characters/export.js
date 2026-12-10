@@ -353,14 +353,14 @@ export function openCharExportMenu(charId, btn) {
       <strong>Exporter la fiche</strong>
       <small>Choisissez le format souhaité</small>
     </div>
-    <button class="cs-export-opt" data-action="_exportMenuJSON" data-id="${charId}">
+    <button type="button" class="cs-export-opt" data-action="_exportMenuJSON" data-id="${charId}">
       <span class="cs-export-opt-ico json" aria-hidden="true">JSON</span>
       <span class="cs-export-opt-txt">
         <strong>Sauvegarder les données</strong>
         <small>Copie complète et restaurable du personnage</small>
       </span>
     </button>
-    <button class="cs-export-opt" data-action="_exportMenuPDF" data-id="${charId}">
+    <button type="button" class="cs-export-opt" data-action="_exportMenuPDF" data-id="${charId}">
       <span class="cs-export-opt-ico pdf" aria-hidden="true">PDF</span>
       <span class="cs-export-opt-txt">
         <strong>Imprimer la fiche</strong>

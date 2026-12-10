@@ -3,7 +3,8 @@
 #   1. node --check sur chaque .js stagé      → erreurs de syntaxe
 #   2. git diff --cached --check              → espaces parasites + marqueurs de conflit (<<<<<<< )
 #   3. ESLint sur les .js stagés (0 erreur, 0 avertissement) → import manquant, catch muet…
-#   4. node tools/css-vars.mjs --strict       → variable CSS lue sans repli et jamais définie
+#   4. node tools/css-vars.mjs --strict --fallbacks → variable CSS lue sans repli et jamais définie,
+#                                             ou repli inutile sur un token toujours défini
 #   5. node tools/css-tokens.mjs --strict     → valeur CSS en dur identique à un token (taille, durée, z-index)
 #   6. node --test                            → suite de tests (tests/*.test.js)
 # Bypass ponctuel : git commit --no-verify
@@ -48,9 +49,10 @@ if [ -n "$lint_files" ]; then
 fi
 
 # --- 4. Variables CSS jamais définies ---
-if ! node tools/css-vars.mjs --strict >/dev/null; then
-  node tools/css-vars.mjs
-  echo "  ❌ variable CSS lue sans repli et définie nulle part (ou ajoute un repli var(--x, …))"
+if ! node tools/css-vars.mjs --strict --fallbacks >/dev/null; then
+  node tools/css-vars.mjs --fallbacks
+  echo "  ❌ variable CSS lue sans repli et définie nulle part (ou ajoute un repli var(--x, …)),"
+  echo "     ou repli inutile sur un token de tokens.css : node tools/css-vars.mjs --fix-fallbacks"
   fail=1
 fi
 

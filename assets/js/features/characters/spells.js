@@ -1648,7 +1648,7 @@ function _renderCatManager(cats = []) {
           <input class="cs-catmgr-name" value="${_esc(cat.nom)}" maxlength="40"
             data-change="_renameSortCat" data-idx="${i}" placeholder="Nom de la catégorie">
           <div class="cs-catmgr-colors">${_CAT_COLORS.map(col => swatch(col, '_recolorSortCat', i, cat.couleur === col)).join('')}</div>
-          <button class="btn-icon cs-catmgr-del" data-action="_delSortCat" data-idx="${i}" title="Supprimer (les sorts sont conservés)">🗑️</button>
+          <button type="button" class="btn-icon cs-catmgr-del" data-action="_delSortCat" data-idx="${i}" title="Supprimer (les sorts sont conservés)">🗑️</button>
         </div>`).join('')}
     </div>` : `<div class="cs-catmgr-empty">Aucune catégorie pour l'instant.</div>`}
     <div class="cs-catmgr-new">
@@ -2603,7 +2603,7 @@ async function _openClassicSortModal(idx, s, allTypes) {
           <h2>${idx >= 0 ? 'Modifier le sort' : 'Nouveau sort classique'}</h2>
           <small>Définis directement le résultat en jeu, sans noyaux ni runes d’effet.</small>
         </div>
-        <button class="sh-admin-close" data-action="closeModalDirect" aria-label="Fermer">×</button>
+        <button type="button" class="sh-admin-close" data-action="closeModalDirect" aria-label="Fermer">×</button>
       </div>
       <div class="sh-admin-body">
         ${_sortEditWasOk && !_itemEditCtx ? _revalidateBannerHtml() : ''}
@@ -2695,9 +2695,9 @@ async function _openClassicSortModal(idx, s, allTypes) {
         </div>
       </div>
       <div class="sh-admin-footer">
-        <button class="btn btn-outline btn-sm" data-action="closeModalDirect">Annuler</button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="closeModalDirect">Annuler</button>
         ${_forgeSaveNextHtml(idx, 'btn btn-outline btn-sm')}
-        <button class="btn btn-gold btn-sm" data-action="saveSort" data-idx="${idx}">Enregistrer le sort</button>
+        <button type="button" class="btn btn-gold btn-sm" data-action="saveSort" data-idx="${idx}">Enregistrer le sort</button>
       </div>
     </div>`);
 
@@ -3362,7 +3362,7 @@ export async function openSortModal(idx, s) {
    <footer class="ff">
      <div class="hint" id="s-hint"><kbd>1</kbd>–<kbd>9</kbd> rune · <kbd>⇧</kbd>+chiffre retire · <kbd>⌘S</kbd> enregistrer</div>
      ${_forgeSaveNextHtml(idx, 'save is-next')}
-     <button class="save" data-action="saveSort" data-idx="${idx}">💾 Enregistrer le sort</button>
+     <button type="button" class="save" data-action="saveSort" data-idx="${idx}">💾 Enregistrer le sort</button>
    </footer>
 
    </div><!-- /cs-spell-forge -->
@@ -3814,7 +3814,7 @@ function _renderInvSelectBody() {
     const touch = st.toucher + invocationStatModifier(st, st.toucherStat);
     const damageMod = invocationStatModifier(st, st.degatsStat);
     const on = sel.includes(String(iv.id));
-    return `<button class="cs-invsel-card${on?' is-on':''}" data-action="_toggleInvSelect" data-id="${_esc(iv.id)}">
+    return `<button type="button" class="cs-invsel-card${on?' is-on':''}" data-action="_toggleInvSelect" data-id="${_esc(iv.id)}">
       <span class="cs-invsel-portrait">${iv.image ? `<img src="${iv.image}" alt="">` : '🐾'}</span>
       <span class="cs-invsel-body"><span class="cs-invsel-name">${_esc(iv.nom || 'Invocation')}</span>
       <span class="cs-invsel-stats">⭐ Niv. ${st.niveau} · ❤️ ${derived.pv} · 💧 ${derived.pmMax} · 🛡️ ${derived.ca} · 🃏 ${getPreparedInvocationActions(iv).length}/${derived.deckMax} · 🎯 ${_invSigned(touch)} · ⚔️ ${_esc(st.attaque)}${damageMod ? ` ${_invSigned(damageMod)}` : ''} · 🏹 ${st.portee}</span></span>
@@ -3829,11 +3829,11 @@ function _renderInvSelectBody() {
     </div>
     ${selection.mode === 'selected'
       ? (lib.length ? `<div class="cs-invsel-list">${cards}</div>`
-        : `<div class="cs-invsel-empty">Aucune invocation en bibliothèque.<br><button class="btn btn-gold btn-sm" data-action="openInvocationLibrary" style="margin-top:.5rem">🐾 Créer une invocation</button></div>`)
+        : `<div class="cs-invsel-empty">Aucune invocation en bibliothèque.<br><button type="button" class="btn btn-gold btn-sm" data-action="openInvocationLibrary" style="margin-top:.5rem">🐾 Créer une invocation</button></div>`)
       : `<div class="cs-invsel-all">Le sort utilisera automatiquement toute la bibliothèque actuelle et future.</div>`}
     <div class="cs-invsel-foot">
-      <button class="btn btn-outline btn-sm" data-action="openInvocationLibrary">🐾 Gérer la bibliothèque</button>
-      <button class="btn btn-gold" data-action="closeModalDirect">Terminé</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="openInvocationLibrary">🐾 Gérer la bibliothèque</button>
+      <button type="button" class="btn btn-gold" data-action="closeModalDirect">Terminé</button>
     </div>
   </div>`;
 }
@@ -3889,7 +3889,7 @@ function _renderInvocationConfigBody() {
       <div class="inv-cfg-hint">Les stats et l'image se règlent dans l'éditeur du sort. Ici, conçois les <b>actions</b> de la créature — chacune s'édite avec la modale de sort complète (runes, dégâts, effets…).</div>
       <div class="inv-cfg-actions-hd">
         <span>🎬 Actions de la créature</span>
-        <button class="btn btn-gold btn-sm" data-action="_invCfgAddAction">＋ Nouvelle action</button>
+        <button type="button" class="btn btn-gold btn-sm" data-action="_invCfgAddAction">＋ Nouvelle action</button>
       </div>
       <div class="inv-cfg-list">
         ${acts.length ? acts.map((a, ai) => {
@@ -3907,13 +3907,13 @@ function _renderInvocationConfigBody() {
               <span class="inv-cfg-act-name">🎬 ${_esc(a.nom || 'Action')}</span>
               <span class="inv-cfg-act-meta">${_meta}</span>
             </div>
-            <button class="btn-icon" data-action="_invCfgEditAction" data-aidx="${ai}" title="Modifier">✏️</button>
-            <button class="btn-icon" data-action="_invCfgDeleteAction" data-aidx="${ai}" title="Supprimer">🗑️</button>
+            <button type="button" class="btn-icon" data-action="_invCfgEditAction" data-aidx="${ai}" title="Modifier">✏️</button>
+            <button type="button" class="btn-icon" data-action="_invCfgDeleteAction" data-aidx="${ai}" title="Supprimer">🗑️</button>
           </div>`;
         }).join('') : '<div class="inv-cfg-empty">Aucune action. Crée la première attaque ou capacité de la créature.</div>'}
       </div>
       <div class="inv-cfg-foot">
-        <button class="btn btn-outline" data-action="closeModalDirect">Fermer</button>
+        <button type="button" class="btn btn-outline" data-action="closeModalDirect">Fermer</button>
       </div>
     </div>`;
 }
@@ -4081,8 +4081,8 @@ function _renderInvLibraryBody() {
         <div class="cs-invlib-stats">⭐ Niv. ${st.niveau} · ❤️ ${hpTxt} · 💧 ${derived.pmMax} · 🛡️ ${derived.ca} · 🃏 ${getPreparedInvocationActions(iv).length}/${derived.deckMax} · 🎯 ${_invSigned(touch)} · ⚔️ ${_esc(st.attaque)}${damageMod ? ` ${_invSigned(damageMod)}` : ''} · 🏹 ${st.portee}</div>
       </div>
       <div class="cs-invlib-actions">
-        <button class="btn-icon" data-action="_editLibInv" data-idx="${i}" title="Modifier">✏️</button>
-        <button class="btn-icon" data-action="_deleteLibInv" data-idx="${i}" title="Supprimer">🗑️</button>
+        <button type="button" class="btn-icon" data-action="_editLibInv" data-idx="${i}" title="Modifier">✏️</button>
+        <button type="button" class="btn-icon" data-action="_deleteLibInv" data-idx="${i}" title="Supprimer">🗑️</button>
       </div>
     </div>`;
   }).join('');
@@ -4090,8 +4090,8 @@ function _renderInvLibraryBody() {
     <div class="cs-invlib-hint">Crée tes créatures à l'avance (stats, image, actions). Chaque sort à rune <b>Invocation</b> peut ensuite autoriser toute la bibliothèque ou seulement certaines créatures (1 placée par rune). Chaque invocation garde ses PV/PM entre deux apparitions.</div>
     <div class="cs-invlib-list">${cards || '<div class="cs-invlib-empty">Aucune invocation. Crée ta première créature.</div>'}</div>
     <div class="cs-invlib-foot">
-      <button class="btn btn-gold" data-action="_editLibInv" data-idx="-1">＋ Nouvelle invocation</button>
-      <button class="btn btn-outline" data-action="closeModalDirect">Fermer</button>
+      <button type="button" class="btn btn-gold" data-action="_editLibInv" data-idx="-1">＋ Nouvelle invocation</button>
+      <button type="button" class="btn btn-outline" data-action="closeModalDirect">Fermer</button>
     </div>
   </div>`;
 }
@@ -4212,7 +4212,7 @@ function _renderLibInvEditorBody() {
           <div class="cs-invedit-combat-note">Exemple : avec FOR 14, une attaque <b>1d4 +2</b> utilisant la Force infligera <b>1d4 +2 + FOR(+2)</b>. Le toucher recevra également FOR(+2), en plus du bonus fixe.</div>
         </section>
         <section class="cs-invedit-section cs-invedit-section--actions">
-          <div class="cs-invedit-section-head"><span>4</span><div><b>Sorts et capacités</b><small>Prépare les sorts utilisables dans le VTT. La capacité du Deck dépend du niveau et de l’INT.</small></div><strong id="s-inv-deck-count" class="cs-invedit-deck-count">🃏 ${preparedActions.length}/${derived.deckMax}</strong><button class="btn btn-gold btn-sm" data-action="_libInvAddAction">＋ Nouveau sort</button></div>
+          <div class="cs-invedit-section-head"><span>4</span><div><b>Sorts et capacités</b><small>Prépare les sorts utilisables dans le VTT. La capacité du Deck dépend du niveau et de l’INT.</small></div><strong id="s-inv-deck-count" class="cs-invedit-deck-count">🃏 ${preparedActions.length}/${derived.deckMax}</strong><button type="button" class="btn btn-gold btn-sm" data-action="_libInvAddAction">＋ Nouveau sort</button></div>
           <div class="inv-cfg-list">
         ${acts.length ? acts.map((a, ai) => {
           const _off = _getSortTypes(a).includes('offensif') || _hasLaceration(a);
@@ -4224,9 +4224,9 @@ function _renderLibInvEditorBody() {
               <span class="inv-cfg-act-name">🎬 ${_esc(a.nom || 'Action')}</span>
               <span class="inv-cfg-act-meta">${_meta}</span>
             </div>
-            <button class="cs-invedit-deck-toggle${_inDeck ? ' is-on' : ''}" data-action="_libInvToggleActionPrepared" data-aidx="${ai}" title="${_inDeck ? 'Retirer du Deck' : 'Préparer dans le Deck'}">${_inDeck ? '✓ Deck' : '＋ Deck'}</button>
-            <button class="btn-icon" data-action="_libInvEditAction" data-aidx="${ai}" title="Modifier">✏️</button>
-            <button class="btn-icon" data-action="_libInvDeleteAction" data-aidx="${ai}" title="Supprimer">🗑️</button>
+            <button type="button" class="cs-invedit-deck-toggle${_inDeck ? ' is-on' : ''}" data-action="_libInvToggleActionPrepared" data-aidx="${ai}" title="${_inDeck ? 'Retirer du Deck' : 'Préparer dans le Deck'}">${_inDeck ? '✓ Deck' : '＋ Deck'}</button>
+            <button type="button" class="btn-icon" data-action="_libInvEditAction" data-aidx="${ai}" title="Modifier">✏️</button>
+            <button type="button" class="btn-icon" data-action="_libInvDeleteAction" data-aidx="${ai}" title="Supprimer">🗑️</button>
           </div>`;
         }).join('') : '<div class="inv-cfg-empty"><span>🪄</span><b>Aucun sort connu</b><small>L’invocation pourra toujours utiliser son attaque de base.</small></div>'}
           </div>
@@ -4234,9 +4234,9 @@ function _renderLibInvEditorBody() {
       </main>
     </div>
     <div class="cs-invedit-foot">
-      <button class="btn btn-outline" data-action="_libInvBack">← Bibliothèque</button>
+      <button type="button" class="btn btn-outline" data-action="_libInvBack">← Bibliothèque</button>
       <span>Les bonus de runes ne modifient jamais ces valeurs enregistrées.</span>
-      <button class="btn btn-gold" data-action="_saveLibInv">💾 Enregistrer l’invocation</button>
+      <button type="button" class="btn btn-gold" data-action="_saveLibInv">💾 Enregistrer l’invocation</button>
     </div>
   </div>`;
 }

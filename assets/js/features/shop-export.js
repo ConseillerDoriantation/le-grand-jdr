@@ -47,14 +47,14 @@ export function openShopExport(ctx) {
         <h2>Export / Import boutique</h2>
         <small>Sauvegarde ou restauration des catégories et articles</small>
       </div>
-      <button class="sh-admin-close" data-sh-action="closeModal" title="Fermer">✕</button>
+      <button type="button" class="sh-admin-close" data-sh-action="closeModal" title="Fermer">✕</button>
     </div>
 
     <!-- Onglets style propre -->
     <div class="sh-export-tabs">
-      <button class="sh-export-tab sh-export-tab--active" id="sh-etab-export"
+      <button type="button" class="sh-export-tab sh-export-tab--active" id="sh-etab-export"
         data-sh-action="tabSwitch" data-tab="export">📤 Exporter</button>
-      <button class="sh-export-tab" id="sh-etab-import"
+      <button type="button" class="sh-export-tab" id="sh-etab-import"
         data-sh-action="tabSwitch" data-tab="import">📥 Importer</button>
     </div>
 
@@ -102,13 +102,13 @@ export function openShopExport(ctx) {
     </div>
 
     <div class="sh-admin-footer">
-      <button class="btn btn-outline btn-sm" data-sh-action="closeModal">Fermer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-sh-action="closeModal">Fermer</button>
       <div class="sh-admin-footer-spacer"></div>
       <span id="sh-tab-export-actions">
-        <button class="btn btn-gold btn-sm" data-sh-action="doExport">⬇️ Télécharger</button>
+        <button type="button" class="btn btn-gold btn-sm" data-sh-action="doExport">⬇️ Télécharger</button>
       </span>
       <span id="sh-tab-import-actions" style="display:none">
-        <button class="btn btn-gold btn-sm" id="sh-import-confirm-btn"
+        <button type="button" class="btn btn-gold btn-sm" id="sh-import-confirm-btn"
           data-sh-action="doImport" disabled>📥 Importer</button>
       </span>
     </div>

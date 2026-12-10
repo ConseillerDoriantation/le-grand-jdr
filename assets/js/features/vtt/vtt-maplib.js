@@ -57,11 +57,11 @@ export function _renderLibSection() {
       <span>📁</span>
       <strong>${_esc(f.name)}</strong>
       <span class="vtt-lib-chip-cnt">${cnt}</span>
-      <button class="vtt-icon-btn" data-vtt-fn="_vttLibDelFolder" data-vtt-args="${f.id}" title="Supprimer le dossier">✕</button>
+      <button type="button" class="vtt-icon-btn" data-vtt-fn="_vttLibDelFolder" data-vtt-args="${f.id}" title="Supprimer le dossier">✕</button>
     </div>`;
   }).join('');
   const rootCount = images.filter(i => !i.folderId).length;
-  const clearBtn = `<button class="vtt-tray-search-clr" data-vtt-fn="_vttLibSearchClear" title="Effacer"${_libSearch ? '' : ' hidden'}>✕</button>`;
+  const clearBtn = `<button type="button" class="vtt-tray-search-clr" data-vtt-fn="_vttLibSearchClear" title="Effacer"${_libSearch ? '' : ' hidden'}>✕</button>`;
   const showTools = folders.length > 0 || images.length > 12 || !!_libSearch;
 
   const imgGrid = folderImages.length
@@ -75,10 +75,10 @@ export function _renderLibSection() {
             ${img.sourcePath ? `<div class="vtt-lib-card-src">${_esc(String(img.sourcePath).split('/').slice(-2).join('/'))}</div>` : ''}
           </div>
           <div class="vtt-lib-card-actions">
-            <button class="vtt-lib-card-action primary" data-vtt-fn="_vttLibPlace" data-vtt-args="${img.id}" title="Placer en pleine carte">▶</button>
-            ${folders.length && !_libFolder ? `<button class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveMenu" data-vtt-args="${img.id}|event" title="Déplacer dans un dossier">📁</button>` : ''}
-            ${_libFolder ? `<button class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveRoot" data-vtt-args="${img.id}" title="Retirer du dossier">↩</button>` : ''}
-            <button class="vtt-lib-card-action danger" data-vtt-fn="_vttLibDelImg" data-vtt-args="${img.id}" title="Supprimer">🗑</button>
+            <button type="button" class="vtt-lib-card-action primary" data-vtt-fn="_vttLibPlace" data-vtt-args="${img.id}" title="Placer en pleine carte">▶</button>
+            ${folders.length && !_libFolder ? `<button type="button" class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveMenu" data-vtt-args="${img.id}|event" title="Déplacer dans un dossier">📁</button>` : ''}
+            ${_libFolder ? `<button type="button" class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveRoot" data-vtt-args="${img.id}" title="Retirer du dossier">↩</button>` : ''}
+            <button type="button" class="vtt-lib-card-action danger" data-vtt-fn="_vttLibDelImg" data-vtt-args="${img.id}" title="Supprimer">🗑</button>
           </div>
         </div>`).join('')}</div>
         <div class="vtt-tray-empty" data-lib-empty hidden>Aucune image ne correspond</div>`

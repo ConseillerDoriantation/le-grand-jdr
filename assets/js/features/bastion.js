@@ -731,7 +731,7 @@ async function _bastionBuild(slug) {
 // état d'avant le lancement (niveau actuel inchangé, plus de chantier).
 async function _bastionCancelBuild(slug) {
   if (!STATE.isAdmin) return;
-  const b = JSON.parse(JSON.stringify(STORE.bastion || {}));
+  const b = _clone(STORE.bastion || {});
   const s = b.salles?.[slug];
   if (!s || !(s.weeksLeftToBuild > 0)) { showNotif('Aucune construction en cours ici.', 'error'); return; }
   const def = _getRoomDef(slug, b);
@@ -786,10 +786,10 @@ async function _bastionAdvanceWeek() {
   // Snapshot de l'état AVANT avancée → permet d'annuler la dernière période.
   // On retire l'éventuel snapshot précédent pour éviter l'imbrication récursive
   // (un seul niveau d'annulation conservé).
-  const snapshot = JSON.parse(JSON.stringify(STORE.bastion));
+  const snapshot = _clone(STORE.bastion);
   delete snapshot._undoSnapshot;
 
-  const b = JSON.parse(JSON.stringify(STORE.bastion));
+  const b = _clone(STORE.bastion);
   b.semaine = (b.semaine || 1) + 1;
 
   let totalOrProduit = 0;
@@ -877,7 +877,7 @@ async function _bastionUndoWeek() {
     { title: '↩ Annuler la période', okLabel: '↩ Annuler la période', cancelLabel: 'Garder' }
   ).catch(() => false);
   if (!ok) return;
-  const restored = JSON.parse(JSON.stringify(cur._undoSnapshot));
+  const restored = _clone(cur._undoSnapshot);
   restored.id = cur.id;
   restored._undoSnapshot = null;   // pas de double annulation (merge → null, pas delete)
   await _save(restored);
@@ -897,7 +897,7 @@ async function _bastionEditIdentite() {
         <input class="input-field" id="bas-lieu" value="${_esc(b.lieu||'')}" placeholder="ex: Faubourg sud de Belport"></div>
       <div class="form-group" style="margin:0"><label>Description</label>
         <textarea class="input-field" id="bas-desc" rows="4" placeholder="Histoire, ambiance, particularités…">${_esc(b.description||'')}</textarea></div>`)}
-    <button class="btn btn-gold" style="width:100%" data-action="_bastionSaveIdentite">Enregistrer</button>
+    <button type="button" class="btn btn-gold" style="width:100%" data-action="_bastionSaveIdentite">Enregistrer</button>
 
     <div class="bs-danger-zone">
       <div class="bs-danger-zone-title">⚠ Zone dangereuse</div>
@@ -905,7 +905,7 @@ async function _bastionEditIdentite() {
         Remet le Bastion à zéro : nom par défaut, aucun or, aucune salle, aucun employé, coffre vide, chronique effacée, quêtes et overrides supprimés.<br>
         <strong>À utiliser pour repartir d'une feuille blanche.</strong>
       </p>
-      <button class="btn btn-outline btn-sm bs-danger-btn" data-action="_bastionResetAll">🗑 Réinitialiser tout le Bastion</button>
+      <button type="button" class="btn btn-outline btn-sm bs-danger-btn" data-action="_bastionResetAll">🗑 Réinitialiser tout le Bastion</button>
     </div>
   `, { subtitle: 'Nom, lieu et description du Bastion', accent: '#f4c430' });
 }
@@ -994,7 +994,7 @@ function _bastionManage(create = false) {
     <div class="bs-access-members">${names.map(({ uid, name }) => `<label><input class="bs-access-member" type="checkbox" value="${_esc(uid)}"${entry?.members.includes(uid) ? ' checked' : ''}>${_esc(name)}</label>`).join('') || '<p>Aucun joueur n’a encore rejoint l’aventure.</p>'}</div>
     ${copyAvailable ? '<label class="bs-access-open"><input id="bs-access-copy" type="checkbox" checked> Reprendre le catalogue de salles, sans les niveaux ni les ressources</label>' : ''}
     <small class="bs-access-note">Les MJ gardent accès à tous les Bastions. Le Mur et le Marché sont communs à l’aventure.</small>
-    <footer class="bs-access-actions">${!create ? `<button class="bs-page-btn" data-action="_bastionManageNew">${_bsIcon('plus')}Nouveau Bastion</button>` : ''}<span></span><button class="bs-page-btn" data-action="_bastionCloseModal">Annuler</button><button class="bs-page-btn is-primary" data-action="_bastionSaveAccess" data-id="${_esc(id)}">${create ? 'Créer le Bastion' : 'Enregistrer'}</button></footer>
+    <footer class="bs-access-actions">${!create ? `<button type="button" class="bs-page-btn" data-action="_bastionManageNew">${_bsIcon('plus')}Nouveau Bastion</button>` : ''}<span></span><button type="button" class="bs-page-btn" data-action="_bastionCloseModal">Annuler</button><button type="button" class="bs-page-btn is-primary" data-action="_bastionSaveAccess" data-id="${_esc(id)}">${create ? 'Créer le Bastion' : 'Enregistrer'}</button></footer>
   </div>`, { subtitle: create ? 'Coffre, trésor, personnel et salles indépendants' : 'Définissez qui peut utiliser ce Bastion' });
 }
 
@@ -1058,7 +1058,7 @@ function _bastionOpenDeposit() {
           <button type="button" class="btn btn-outline btn-sm" data-action="_bastionFillDepositMax">Tout</button>
         </div>
       </div>`)}
-    <button class="btn btn-gold" style="width:100%" data-action="_bastionDoDeposit" data-bastion-id="${_esc(STORE.bastionId)}">📥 Déposer</button>
+    <button type="button" class="btn btn-gold" style="width:100%" data-action="_bastionDoDeposit" data-bastion-id="${_esc(STORE.bastionId)}">📥 Déposer</button>
   `, { subtitle: 'Transférer un objet vers le coffre commun', accent: '#f4c430' });
   _bastionRefreshDepositItems();
 }
@@ -1242,7 +1242,7 @@ function _bastionOpenCatalogEditor() {
       </div>
       <div class="bs-room-manager-actions">
         <span>Les changements s’appliquent à tous les joueurs de l’aventure.</span>
-        <button class="btn btn-gold" data-action="_bastionAddCustomRoom">＋ Nouvelle salle</button>
+        <button type="button" class="btn btn-gold" data-action="_bastionAddCustomRoom">＋ Nouvelle salle</button>
       </div>
     </div>
   `, { subtitle: 'Consulte l’état du Bastion et configure chaque plan depuis un seul endroit.', accent: '#f4c430' });
@@ -1563,9 +1563,9 @@ async function _bastionEditRoom(slug) {
         <button type="button" class="btn btn-outline" data-action="_bastionReturnToCatalog" data-slug="${slug}">← Retour</button>
         <div>
           ${def.isCustom
-            ? `<button class="btn btn-outline btn-sm bs-room-editor-danger" data-action="_bastionDeleteCustomRoom" data-slug="${slug}">🗑 Supprimer</button>`
-            : `<button class="btn btn-outline btn-sm" data-action="_bastionResetRoom" data-slug="${slug}">↻ <span class="bs-room-action-full">Restaurer défaut</span><span class="bs-room-action-short">Défaut</span></button>`}
-          <button class="btn btn-gold" data-action="_bastionSaveRoom" data-slug="${slug}"><span class="bs-room-action-full">Enregistrer les changements</span><span class="bs-room-action-short">Enregistrer</span></button>
+            ? `<button type="button" class="btn btn-outline btn-sm bs-room-editor-danger" data-action="_bastionDeleteCustomRoom" data-slug="${slug}">🗑 Supprimer</button>`
+            : `<button type="button" class="btn btn-outline btn-sm" data-action="_bastionResetRoom" data-slug="${slug}">↻ <span class="bs-room-action-full">Restaurer défaut</span><span class="bs-room-action-short">Défaut</span></button>`}
+          <button type="button" class="btn btn-gold" data-action="_bastionSaveRoom" data-slug="${slug}"><span class="bs-room-action-full">Enregistrer les changements</span><span class="bs-room-action-short">Enregistrer</span></button>
         </div>
       </div>
     </div>
@@ -1632,7 +1632,7 @@ function _renderItemPicker(i) {
       <span class="bs-item-nom">${_esc(it.nom || '?')}${cat ? ` <span class="bs-item-cat">${_esc(cat.nom)}</span>` : ''}${it.shopItemId ? '' : ' <span class="bs-item-free">libre</span>'}</span>
       <input type="number" class="input-field bs-item-qty" value="${it.q || 1}" min="1"
         data-change="_bastionEditItemQty" data-i="${i}" data-idx="${idx}">
-      <button class="bs-item-rm" data-action="_bastionRemoveItem" data-i="${i}" data-idx="${idx}" title="Retirer">✕</button>
+      <button type="button" class="bs-item-rm" data-action="_bastionRemoveItem" data-i="${i}" data-idx="${idx}" title="Retirer">✕</button>
     </div>`;
   }).join('') || `<div class="bs-items-empty">Aucun item produit à ce niveau.</div>`;
 
@@ -1871,7 +1871,7 @@ function _bastionOpenPersonnel() {
               ${e.bonus ? `<div class="bs-emp-role" style="font-style:italic">🎁 ${_esc(e.bonus)}</div>` : ''}
               <div class="bs-emp-salary">💰 ${e.salaire || 0} or/période · ⏱ ${since} période</div>
             </div>
-            ${STATE.isAdmin ? `<button class="bs-emp-fire" data-action="_bastionFireEmployee" data-id="${e.id}" title="Renvoyer">✕</button>` : ''}
+            ${STATE.isAdmin ? `<button type="button" class="bs-emp-fire" data-action="_bastionFireEmployee" data-id="${e.id}" title="Renvoyer">✕</button>` : ''}
           </div>`;
         }).join('')
       : '';
@@ -1906,7 +1906,7 @@ function _bastionOpenPersonnel() {
             <div class="bs-emp-role">${_esc(e.role || '')}</div>
             <div class="bs-emp-salary">💰 ${e.salaire || 0} or/période</div>
           </div>
-          ${STATE.isAdmin ? `<button class="bs-emp-fire" data-action="_bastionFireEmployee" data-id="${e.id}" title="Renvoyer">✕</button>` : ''}
+          ${STATE.isAdmin ? `<button type="button" class="bs-emp-fire" data-action="_bastionFireEmployee" data-id="${e.id}" title="Renvoyer">✕</button>` : ''}
         </div>`).join('')}</div>
     </div>` : '';
 
@@ -1995,7 +1995,7 @@ async function _bastionOpenHire(roomSlug) {
     <div class="bs-hire-cards">${cardsHtml}</div>
     <input type="hidden" id="bs-hire-roomSlug" value="${roomSlug}">
     <input type="hidden" id="bs-hire-selected-npc" value="">
-    <button class="btn btn-gold" style="width:100%;margin-top:.6rem" id="bs-hire-submit"
+    <button type="button" class="btn btn-gold" style="width:100%;margin-top:.6rem" id="bs-hire-submit"
       data-action="_bastionDoHire" disabled>Sélectionne un allié</button>
   `);
 }
@@ -2095,7 +2095,7 @@ function _bastionRunPreview() {
   if (n <= 0) { out.innerHTML = ''; return; }
 
   // Snapshot pur (deep copy) puis simulation sans écriture Firestore
-  const b = JSON.parse(JSON.stringify(STORE.bastion));
+  const b = _clone(STORE.bastion);
   const trace = []; // log compact des changements significatifs
 
   for (let w = 1; w <= n; w++) {
@@ -2242,7 +2242,7 @@ function _bastionOpenTransfer(direction) {
       <label>Montant <span id="bas-tx-info" style="font-size:.74rem;color:var(--text-dim);font-weight:400;margin-left:.5rem"></span></label>
       <input type="number" class="input-field" id="bas-tx-montant" min="1" value="50">
     </div>
-    <button class="btn ${cls}" style="width:100%" data-action="_bastionDoTransfer" data-dir="${direction}">${cta}</button>
+    <button type="button" class="btn ${cls}" style="width:100%" data-action="_bastionDoTransfer" data-dir="${direction}">${cta}</button>
   `);
   // Init de l'info "Or disponible"
   _bastionRefreshTransfer(direction);
@@ -2600,20 +2600,20 @@ function _renderHeader(b) {
   const histoCount = (b.historique || []).filter(entry => !_ADMIN_HISTO_TYPES.has(entry.type)).length;
   const menuItems = !hasBastion ? [] : isMj
     ? [
-        `<button data-action="_bastionAdvanceWeek">${_bsIcon('next')}Passer la période</button>`,
-        b._undoSnapshot ? `<button data-action="_bastionUndoWeek">${_bsIcon('undo')}Annuler la période</button>` : '',
+        `<button type="button" data-action="_bastionAdvanceWeek">${_bsIcon('next')}Passer la période</button>`,
+        b._undoSnapshot ? `<button type="button" data-action="_bastionUndoWeek">${_bsIcon('undo')}Annuler la période</button>` : '',
         `<hr class="bs-menu-sep">`,
-        `<button data-action="_bastionEditIdentite">${_bsIcon('edit')}Identité du Bastion</button>`,
-        `<button data-action="_bastionOpenCatalogEditor">${_bsIcon('building')}Éditer les salles</button>`,
-        `<button data-action="_bastionOpenPersonnel">${_bsIcon('users')}Personnel${b.personnel?.length ? ` (${b.personnel.length})` : ''}</button>`,
-        `<button data-action="_bastionOpenQuestEditor">${_bsIcon('quest')}Quêtes du Bastion</button>`,
-        `<button data-action="_bastionOpenPreview">${_bsIcon('preview')}Prévisualiser la période</button>`,
-        `<button data-action="_bastionOpenHistory">${_bsIcon('history')}Historique${histoCount ? ` (${histoCount})` : ''}</button>`,
-        `<button data-action="_bastionExportJSON">${_bsIcon('export')}Exporter (JSON)</button>`,
+        `<button type="button" data-action="_bastionEditIdentite">${_bsIcon('edit')}Identité du Bastion</button>`,
+        `<button type="button" data-action="_bastionOpenCatalogEditor">${_bsIcon('building')}Éditer les salles</button>`,
+        `<button type="button" data-action="_bastionOpenPersonnel">${_bsIcon('users')}Personnel${b.personnel?.length ? ` (${b.personnel.length})` : ''}</button>`,
+        `<button type="button" data-action="_bastionOpenQuestEditor">${_bsIcon('quest')}Quêtes du Bastion</button>`,
+        `<button type="button" data-action="_bastionOpenPreview">${_bsIcon('preview')}Prévisualiser la période</button>`,
+        `<button type="button" data-action="_bastionOpenHistory">${_bsIcon('history')}Historique${histoCount ? ` (${histoCount})` : ''}</button>`,
+        `<button type="button" data-action="_bastionExportJSON">${_bsIcon('export')}Exporter (JSON)</button>`,
       ]
     : [
-        `<button data-action="_bastionOpenPersonnel">${_bsIcon('users')}Personnel${b.personnel?.length ? ` (${b.personnel.length})` : ''}</button>`,
-        `<button data-action="_bastionOpenHistory">${_bsIcon('history')}Historique${histoCount ? ` (${histoCount})` : ''}</button>`,
+        `<button type="button" data-action="_bastionOpenPersonnel">${_bsIcon('users')}Personnel${b.personnel?.length ? ` (${b.personnel.length})` : ''}</button>`,
+        `<button type="button" data-action="_bastionOpenHistory">${_bsIcon('history')}Historique${histoCount ? ` (${histoCount})` : ''}</button>`,
       ];
 
   return `
@@ -2630,11 +2630,11 @@ function _renderHeader(b) {
             ${hasChar ? `<label class="bs-page-character"><small>Je joue</small><select data-change="_bastionSetScopeChar" aria-label="Personnage qui cotise">${chars.map(char => `<option value="${_esc(char.id)}"${char.id === _bastionScopeChar()?.id ? ' selected' : ''}>${_esc(char.nom || '?')}</option>`).join('')}</select></label><span class="bs-page-wallet"><b>${calcOr(_bastionScopeChar())} or</b> bourse</span>` : ''}
           </div>
           <div class="bs-page-actions">
-            ${isMj && STORE.scopeReady && STORE.bastionId ? `<button class="bs-page-btn" data-action="_bastionManage">${_bsIcon('users')}Accès</button>
-              <button class="bs-page-btn" data-action="_bastionManageNew">${_bsIcon('plus')}Nouveau Bastion</button>` : ''}
+            ${isMj && STORE.scopeReady && STORE.bastionId ? `<button type="button" class="bs-page-btn" data-action="_bastionManage">${_bsIcon('users')}Accès</button>
+              <button type="button" class="bs-page-btn" data-action="_bastionManageNew">${_bsIcon('plus')}Nouveau Bastion</button>` : ''}
             ${hasChar && hasBastion ? `
-              <button class="bs-page-btn is-primary" data-action="_bastionOpenTransfer" data-dir="deposit">${_bsIcon('plus')}Verser</button>
-              ${bastionOr > 0 ? `<button class="bs-page-btn" data-action="_bastionOpenTransfer" data-dir="withdraw">${_bsIcon('minus')}Retirer</button>` : ''}
+              <button type="button" class="bs-page-btn is-primary" data-action="_bastionOpenTransfer" data-dir="deposit">${_bsIcon('plus')}Verser</button>
+              ${bastionOr > 0 ? `<button type="button" class="bs-page-btn" data-action="_bastionOpenTransfer" data-dir="withdraw">${_bsIcon('minus')}Retirer</button>` : ''}
             ` : ''}
             ${menuItems.length ? `<details class="ag-menu bs-menu">
               <summary class="ag-menu-btn" title="Actions du Bastion" aria-label="Actions du Bastion">⋯</summary>
@@ -2646,7 +2646,7 @@ function _renderHeader(b) {
           ${_BS_TABS.filter(([k]) => hasBastion || k === 'mur' || k === 'marche').map(([k, icon, lbl]) => {
             const on = k === activeTab;
             const badge = k === 'mur' && unread > 0 ? `<span class="bs-tab-badge">${unread}</span>` : '';
-            return `<button class="ag-tab${on ? ' is-on' : ''}" data-action="_bastionSetTab" data-tab="${k}" data-nav-page="bastion" data-nav-sub="${k}" aria-pressed="${on}"${k === 'mur' || k === 'marche' ? ' title="Commun à toute l’aventure"' : ''}>
+            return `<button type="button" class="ag-tab${on ? ' is-on' : ''}" data-action="_bastionSetTab" data-tab="${k}" data-nav-page="bastion" data-nav-sub="${k}" aria-pressed="${on}"${k === 'mur' || k === 'marche' ? ' title="Commun à toute l’aventure"' : ''}>
               ${_bsIcon(icon)}<span>${lbl}</span>
               <span class="ag-tab-cnt">${tabCounts[k]}</span>${badge}
             </button>`;
@@ -2979,7 +2979,7 @@ function _renderCoffre(b) {
   const band = `<div class="bs-v-band">
     <div class="bs-v-cell">
       <div class="bs-v-kv"><span class="bs-v-lbl">Or du Bastion</span><span class="bs-v-val">${b.or || 0} <small>or</small></span>${prod.or > 0 ? `<span class="bs-v-sub">+${prod.or} or à la fin de la période</span>` : ''}</div>
-      ${hasEligibleChar ? `<div class="bs-v-acts"><button class="bs-w-btn" data-action="_bastionOpenTransfer" data-dir="deposit">Déposer</button>${(b.or || 0) > 0 ? `<button class="bs-w-btn" data-action="_bastionOpenTransfer" data-dir="withdraw">Retirer</button>` : ''}</div>` : ''}
+      ${hasEligibleChar ? `<div class="bs-v-acts"><button type="button" class="bs-w-btn" data-action="_bastionOpenTransfer" data-dir="deposit">Déposer</button>${(b.or || 0) > 0 ? `<button type="button" class="bs-w-btn" data-action="_bastionOpenTransfer" data-dir="withdraw">Retirer</button>` : ''}</div>` : ''}
     </div>
     <div class="bs-v-cell">
       <div class="bs-v-kv"><span class="bs-v-lbl">Capacité</span><span class="bs-v-val">${used} <small>/ ${capacity} places</small></span>
@@ -2994,9 +2994,9 @@ function _renderCoffre(b) {
   const tools = `<div class="bs-v-tools">
     <label class="bs-v-search">🔍<input id="bas-coffre-q" type="search" placeholder="Chercher un objet…" value="${_esc(STORE.coffreSearchRaw)}" data-input="_bastionSetCoffreSearch"></label>
     <div class="bs-w-fchips">
-      ${CATS.filter(k => k === 'all' || counts[k] > 0).map(k => `<button class="bs-w-fchip${STORE.coffreFilter === k ? ' on' : ''}"${_COFFRE_CATS[k] ? ` style="--tc:${_COFFRE_CATS[k].c}"` : ''} data-action="_bastionSetCoffreFilter" data-filter="${k}">${_COFFRE_CATS[k] ? '<i></i>' : ''}${CAT_LABEL(k)}<span>${counts[k]}</span></button>`).join('')}
+      ${CATS.filter(k => k === 'all' || counts[k] > 0).map(k => `<button type="button" class="bs-w-fchip${STORE.coffreFilter === k ? ' on' : ''}"${_COFFRE_CATS[k] ? ` style="--tc:${_COFFRE_CATS[k].c}"` : ''} data-action="_bastionSetCoffreFilter" data-filter="${k}">${_COFFRE_CATS[k] ? '<i></i>' : ''}${CAT_LABEL(k)}<span>${counts[k]}</span></button>`).join('')}
     </div>
-    ${canDepositItems ? `<button class="bs-w-btn bs-w-go bs-v-deposit" data-action="_bastionOpenDeposit" ${isFull ? 'disabled title="Coffre plein — améliore l\'Entrepôt"' : ''}>＋ Déposer un objet</button>` : ''}
+    ${canDepositItems ? `<button type="button" class="bs-w-btn bs-w-go bs-v-deposit" data-action="_bastionOpenDeposit" ${isFull ? 'disabled title="Coffre plein — améliore l\'Entrepôt"' : ''}>＋ Déposer un objet</button>` : ''}
   </div>`;
 
   // Filtrage + tri.
@@ -3014,11 +3014,11 @@ function _renderCoffre(b) {
     const maxQ = item.quantite || 1;
     const takeRow = open ? `<div class="bs-v-take">
       <span class="bs-v-take-lbl">Prendre</span>
-      <span class="bs-v-step"><button aria-label="Diminuer" data-action="_bastionCoffreQty" data-delta="-1" data-max="${maxQ}">−</button><span>${STORE.takeQty}</span><button aria-label="Augmenter" data-action="_bastionCoffreQty" data-delta="1" data-max="${maxQ}">+</button></span>
+      <span class="bs-v-step"><button type="button" aria-label="Diminuer" data-action="_bastionCoffreQty" data-delta="-1" data-max="${maxQ}">−</button><span>${STORE.takeQty}</span><button type="button" aria-label="Augmenter" data-action="_bastionCoffreQty" data-delta="1" data-max="${maxQ}">+</button></span>
       <span class="bs-v-take-info">sur ${maxQ} · va à <b>${_esc(scope?.nom || '?')}</b></span>
       <select class="input-field bs-v-take-char" id="bas-wd-char" aria-label="Personnage destinataire">${chars.map(c => `<option value="${c.id}"${scope && c.id === scope.id ? ' selected' : ''}>${_esc(c.nom || '?')}</option>`).join('')}</select>
       <input type="hidden" id="bas-wd-qte" value="${STORE.takeQty}">
-      <button class="bs-w-btn bs-w-go bs-w-sm" data-action="_bastionCoffreTake" data-id="${_esc(item.id)}">Confirmer</button>
+      <button type="button" class="bs-w-btn bs-w-go bs-w-sm" data-action="_bastionCoffreTake" data-id="${_esc(item.id)}">Confirmer</button>
     </div>` : '';
     return `<div class="bs-v-row${open ? ' open' : ''}">
       <span class="bs-v-ic">${_esc(item.emoji || k.e)}</span>
@@ -3027,7 +3027,7 @@ function _renderCoffre(b) {
       <span class="bs-v-q">×${maxQ}</span>
       <span class="bs-v-by">${_esc(item.source || '—')}</span>
       <span class="bs-v-per">pér. ${item.weekAdded || '?'}</span>
-      <span class="bs-v-act">${canMoveItems ? `<button class="bs-w-btn bs-w-sm" data-action="_bastionCoffreOpen" data-id="${_esc(item.id)}">${open ? 'Annuler' : 'Prendre'}</button>` : ''}</span>
+      <span class="bs-v-act">${canMoveItems ? `<button type="button" class="bs-w-btn bs-w-sm" data-action="_bastionCoffreOpen" data-id="${_esc(item.id)}">${open ? 'Annuler' : 'Prendre'}</button>` : ''}</span>
     </div>${takeRow}`;
   }).join('');
 
@@ -3091,8 +3091,8 @@ function _bastionOpenQuestEditor(questId) {
       <input type="hidden" id="bq-statut" value="${q?.statut || 'ouverte'}">
     </div>
     <div style="display:flex;gap:.5rem">
-      <button class="btn btn-gold" style="flex:1" data-action="_bastionSaveQuest" data-id="${q?.id || ''}">${q ? 'Enregistrer' : 'Créer'}</button>
-      ${q ? `<button class="btn btn-outline btn-sm" style="color:var(--crimson);border-color:rgba(255,90,126,0.40)" data-action="_bastionDeleteQuest" data-id="${q.id}">🗑 Supprimer</button>` : ''}
+      <button type="button" class="btn btn-gold" style="flex:1" data-action="_bastionSaveQuest" data-id="${q?.id || ''}">${q ? 'Enregistrer' : 'Créer'}</button>
+      ${q ? `<button type="button" class="btn btn-outline btn-sm" style="color:var(--crimson);border-color:rgba(255,90,126,0.40)" data-action="_bastionDeleteQuest" data-id="${q.id}">🗑 Supprimer</button>` : ''}
     </div>
   `);
 }
@@ -3165,7 +3165,7 @@ function _renderHistorique(b) {
           <div class="bs-histo-row bs-histo-row--${e.type}">
             <span class="bs-histo-week">P${e.week}</span>
             <span class="bs-histo-msg">${_esc(_repairBastionText(e.msg))}</span>
-            ${isMj ? `<button class="bs-histo-del" data-action="_bastionDeleteHisto" data-idx="${idx}" title="Supprimer cette ligne">🗑</button>` : ''}
+            ${isMj ? `<button type="button" class="bs-histo-del" data-action="_bastionDeleteHisto" data-idx="${idx}" title="Supprimer cette ligne">🗑</button>` : ''}
           </div>`).join('')}
       </div>
     </div>`;
@@ -3183,7 +3183,7 @@ function _bastionOpenHistory() {
 // Supprime une ligne de la chronique (MJ). idx = index dans b.historique complet.
 async function _bastionDeleteHisto(idx) {
   if (!STATE.isAdmin) return;
-  const b = JSON.parse(JSON.stringify(STORE.bastion || {}));
+  const b = _clone(STORE.bastion || {});
   if (!Array.isArray(b.historique) || idx < 0 || idx >= b.historique.length) return;
   b.historique.splice(idx, 1);
   await _save(b);
@@ -3328,7 +3328,7 @@ function _wallComposer() {
   _wallEnsureCharacter();
   const identity = _wallIdentity();
   if (!identity) {
-    return `<div class="bs-w-card bs-w-compose" id="bs-wall-composer"><div class="bs-wall-no-character"><strong>Choisis ton identité</strong><p>Il faut un personnage de cette aventure pour écrire, réagir ou répondre sur le mur.</p><button class="btn btn-outline" data-navigate="characters">Voir mes personnages</button></div></div>`;
+    return `<div class="bs-w-card bs-w-compose" id="bs-wall-composer"><div class="bs-wall-no-character"><strong>Choisis ton identité</strong><p>Il faut un personnage de cette aventure pour écrire, réagir ou répondre sur le mur.</p><button type="button" class="btn btn-outline" data-navigate="characters">Voir mes personnages</button></div></div>`;
   }
   const PH = {
     message: 'Une nouvelle à partager avec le Bastion ?',
@@ -3446,7 +3446,7 @@ function _wallCard(post) {
     </div>
     ${_wallPostEdit(post) || `${post.text ? `<div class="bs-w-post-tx">${_wallText(post.text)}</div>` : ''}${listing ? '' : media}`}
     ${listing ? marketWallBlockHtml(post) : ''}
-    ${comments.length ? `<div class="bs-w-cmts">${comments.slice(replyOpen ? 0 : -1).map(comment => _wallCommentHtml(comment, post)).join('')}${comments.length > 1 && !replyOpen ? `<button class="bs-w-morecmt" data-action="_bastionWallToggleReply" data-id="${_esc(post.id)}">Voir les ${comments.length} réponses</button>` : ''}</div>` : ''}
+    ${comments.length ? `<div class="bs-w-cmts">${comments.slice(replyOpen ? 0 : -1).map(comment => _wallCommentHtml(comment, post)).join('')}${comments.length > 1 && !replyOpen ? `<button type="button" class="bs-w-morecmt" data-action="_bastionWallToggleReply" data-id="${_esc(post.id)}">Voir les ${comments.length} réponses</button>` : ''}</div>` : ''}
     ${replyOpen && identity && !post.legacy ? `<div class="bs-w-reply">${_wallAvatar(identity, 28)}<textarea rows="1" maxlength="1200" data-input="_bastionWallReplyDraft" data-id="${_esc(post.id)}" placeholder="Répondre à ${_esc(author.charName)}…">${_esc(_wallUi.replyDrafts.get(post.id) || '')}</textarea><button type="button" class="bs-w-btn" data-action="_bastionWallReply" data-id="${_esc(post.id)}">Envoyer</button></div>` : ''}
     ${_wallReactionPicker(post.id)}
     <div class="bs-w-post-ft">
@@ -3487,7 +3487,7 @@ function _renderAnnonces() {
   return `<div class="bs-w-feedwrap">
     ${_wallComposer()}
     ${filters}
-    <div class="bs-w-feed">${visible.map(_wallCard).join('') || `<div class="bs-w-card bs-w-empty">${emptyState}</div>`}${filtered.length > visible.length ? `<button class="bs-w-more" data-action="_bastionWallMore">Afficher ${Math.min(12, filtered.length - visible.length)} publications de plus</button>` : ''}</div>
+    <div class="bs-w-feed">${visible.map(_wallCard).join('') || `<div class="bs-w-card bs-w-empty">${emptyState}</div>`}${filtered.length > visible.length ? `<button type="button" class="bs-w-more" data-action="_bastionWallMore">Afficher ${Math.min(12, filtered.length - visible.length)} publications de plus</button>` : ''}</div>
   </div>`;
 }
 
@@ -3512,7 +3512,7 @@ function _bastionShowQuest(id) {
       <div class="bs-quest-view-statut" style="--c:${st.color}">${st.emoji} ${st.lbl}</div>
       <p class="bs-quest-view-desc"${q.description ? '' : ' style="color:var(--text-dim)"'}>${q.description ? _esc(q.description) : 'Aucune description fournie.'}</p>
       ${q.recompense ? `<div class="bs-quest-view-reward">🎁 ${_esc(q.recompense)}</div>` : ''}
-      ${STATE.isAdmin ? `<button class="btn btn-outline" style="width:100%;margin-top:.7rem" data-action="_bastionOpenQuestEditor" data-id="${_esc(q.id)}">✏️ Modifier la quête</button>` : ''}
+      ${STATE.isAdmin ? `<button type="button" class="btn btn-outline" style="width:100%;margin-top:.7rem" data-action="_bastionOpenQuestEditor" data-id="${_esc(q.id)}">✏️ Modifier la quête</button>` : ''}
     </div>
   `, { accent: st.color });
 }

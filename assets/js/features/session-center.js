@@ -231,7 +231,7 @@ function _sessionSelectorHtml() {
   return `<div class="sc-selector" role="tablist" aria-label="Choisir une séance">
     ${STORE.sessions.slice(0, 14).map(session => {
       const status = _sessionStatusMeta(session);
-      return `<button class="sc-session-tab ${session.key === STORE.selectedKey ? 'active' : ''}"
+      return `<button type="button" class="sc-session-tab ${session.key === STORE.selectedKey ? 'active' : ''}"
         role="tab" aria-selected="${session.key === STORE.selectedKey}"
         data-action="_scSelectSession" data-key="${_esc(session.key)}">
         <span class="sc-session-tab-date">${_esc(_dateLabel(session.date, { short: true }))}</span>
@@ -349,7 +349,7 @@ function _journalActions(session) {
 }
 
 function _journalActionHtml(action) {
-  return `<button class="sc-journal-action ${action.tone || ''}" data-action="${action.action}" ${action.attrs || ''}>
+  return `<button type="button" class="sc-journal-action ${action.tone || ''}" data-action="${action.action}" ${action.attrs || ''}>
     <span>${_esc(action.label)}</span>
     <small>${_esc(action.note || '')}</small>
   </button>`;
@@ -478,8 +478,8 @@ function _renderSelectedSession() {
           <p>Planifie une date, relie un groupe à sa mission, puis le récapitulatif se remplira automatiquement après le VTT.</p>
         </div>
         <div class="sc-empty-actions">
-          ${isFeatureEnabled('agenda') ? '<button class="sc-empty-primary" data-action="_scNavigate" data-page="agenda">Planifier une séance</button>' : ''}
-          ${isFeatureEnabled('story') ? '<button class="sc-empty-secondary" data-action="_scNavigate" data-page="story">Préparer la trame</button>' : ''}
+          ${isFeatureEnabled('agenda') ? '<button type="button" class="sc-empty-primary" data-action="_scNavigate" data-page="agenda">Planifier une séance</button>' : ''}
+          ${isFeatureEnabled('story') ? '<button type="button" class="sc-empty-secondary" data-action="_scNavigate" data-page="story">Préparer la trame</button>' : ''}
         </div>
       </div>`;
     return;
@@ -540,15 +540,15 @@ function _renderSelectedSession() {
         ${conclusionHtml}
       </div>
       <div class="sc-primary-actions">
-        ${feature('vtt') ? `<button class="sc-enter-table" data-action="_scNavigate" data-page="vtt">
+        ${feature('vtt') ? `<button type="button" class="sc-enter-table" data-action="_scNavigate" data-page="vtt">
           <span class="sc-enter-table-icon" aria-hidden="true">▶</span>
           <span class="sc-enter-table-copy">
             <small>Table VTT</small>
             <strong>Entrer dans la table</strong>
           </span>
         </button>` : ''}
-        ${session.missionId && feature('story') ? `<button class="btn btn-outline" data-action="_scOpenMission" data-id="${_esc(session.missionId)}">Voir la mission</button>` : ''}
-        ${STATE.isAdmin && session.source === 'agenda' ? `<button class="btn btn-outline sc-remove-session" data-action="_scRemoveSession"
+        ${session.missionId && feature('story') ? `<button type="button" class="btn btn-outline" data-action="_scOpenMission" data-id="${_esc(session.missionId)}">Voir la mission</button>` : ''}
+        ${STATE.isAdmin && session.source === 'agenda' ? `<button type="button" class="btn btn-outline sc-remove-session" data-action="_scRemoveSession"
           data-quest-id="${_esc(session.raw?.questId || '')}" data-date="${_esc(session.raw?.date || '')}" data-slot="${_esc(session.raw?.slot || '')}">
           Retirer la programmation
         </button>` : ''}
@@ -565,14 +565,14 @@ function _renderSelectedSession() {
       <section class="sc-pane sc-pane-prep">
         <header><span>Préparation</span><small>Avant la séance</small></header>
         <div class="sc-checks">
-          <button class="${session.missionId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
+          <button type="button" class="${session.missionId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
             <span>${session.missionId ? '✓' : '!'}</span><b>Mission</b><small>${_esc(session.missionLabel)}</small>
           </button>
-          <button class="${session.groupId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
+          <button type="button" class="${session.groupId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
             <span>${session.groupId ? '✓' : '!'}</span><b>Groupe</b><small>${_esc(session.groupLabel)}</small>
           </button>
           ${session.status === 'planned' || session.status === 'today' ? `
-          <button class="${availCounts.no ? 'warning' : availCounts.missing ? 'missing' : 'done'}" data-action="_scNavigate" data-page="agenda" ${feature('agenda') ? '' : 'disabled'}>
+          <button type="button" class="${availCounts.no ? 'warning' : availCounts.missing ? 'missing' : 'done'}" data-action="_scNavigate" data-page="agenda" ${feature('agenda') ? '' : 'disabled'}>
             <span>${availCounts.no ? '!' : availCounts.missing ? '…' : '✓'}</span><b>Disponibilités</b>
             <small>${availCounts.ok} disponibles · ${availCounts.maybe} incertains · ${availCounts.missing} sans réponse</small>
           </button>` : ''}
@@ -599,7 +599,7 @@ function _renderSelectedSession() {
       <section class="sc-health ${issues.length ? 'has-issues' : 'is-ready'}">
       <header><span>${issues.length ? 'Points à vérifier' : 'Séance correctement reliée'}</span><small>${issues.length ? `${issues.length} action${issues.length > 1 ? 's' : ''}` : 'Aucune incohérence détectée'}</small></header>
       ${issues.length ? `<div class="sc-issues">${issues.map(issue => `
-        <button data-action="${issue.action === 'stats' ? '_scOpenStats' : issue.action === 'story' ? '_scOpenMission' : '_scNavigate'}"
+        <button type="button" data-action="${issue.action === 'stats' ? '_scOpenStats' : issue.action === 'story' ? '_scOpenMission' : '_scNavigate'}"
           ${issue.action === 'stats' ? `data-date="${_esc(session.date)}"` : issue.action === 'story' ? `data-id="${_esc(session.missionId)}"` : `data-page="${issue.action}"`}>
           <span>!</span>${_esc(issue.text)}<b>Corriger →</b>
         </button>`).join('')}</div>` : ''}
