@@ -61,9 +61,10 @@ plancher. Les leviers restants valent chacun quelques pourcents.
 | L2 | **Boutique : sortir le stock** (`dispo`, écrit par les joueurs à l'achat) dans un document à part, pour que le MJ puisse lui aussi lire `shopIndex` | ≈ 490 lectures par chargement à froid MJ | élevé : touche la transaction d'achat, le Marché et l'export | moyen-élevé | oui, mais migration de données |
 | L3 (écarté) | Règle MJ : 600 → 1 000 ms entre deux écritures | ≈ −40 % des écritures de règle MJ et de leur fan-out | trivial | UX : la règle paraît un peu plus saccadée chez les joueurs | oui |
 | L4 ✅ | Pause des flux après 60 s d'onglet masqué au lieu de 120 s | faible, dépend du nombre d'onglets laissés en fond | trivial | faible | oui |
+| L6 ✅ | **Discussions des hauts-faits** : réactions + commentaires écoutés seulement après 700 ms sur un haut-fait de la visionneuse | ≈ 6 lectures par haut-fait passé aux flèches/miniatures (2 requêtes, ≥ 1 lecture même vides, + lectures des règles) | trivial | faible : « Chargement… » 0,7 s de plus | oui |
 | L5 ✅ | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
 
-L1, L4 et L5 sont appliqués (`useFullCollection` dans `data/firestore.js`,
+L1, L4, L5 et L6 sont appliqués (`SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
 `VTT_HIDDEN_PAUSE_MS` dans `vtt.js`, `watchTyping(convoId)` dans `data/chat-repo.js`). L3 est écarté
 (décision MJ : garder la règle fluide chez les joueurs). L2 ne vaut le coup
 que si la boutique grossit encore.
