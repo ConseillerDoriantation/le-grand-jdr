@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { bastionDepositGroups, planBastionDeposit } from '../assets/js/shared/bastion-chest.js';
+import { bastionChestDocumentItem, bastionDepositGroups, planBastionDeposit } from '../assets/js/shared/bastion-chest.js';
+import { getInventoryReadableDocument } from '../assets/js/shared/inventory-utils.js';
 
 const potion = { itemId: 'potion', nom: 'Potion', qte: '1' };
 const ring = { itemId: 'ring', nom: 'Anneau', template: 'bijou', slotBijou: 'Anneau', qte: 1 };
@@ -38,6 +39,68 @@ test('coffre : dépôt partiel/total d’une pile, refus si le coffre ou l’inv
   assert.throws(() => plan({ character, amount: 3, available: 2 }), /place/);
   assert.throws(() => plan({ character, amount: 2.5 }), /Quantité/);
   assert.throws(() => plan({ character, amount: 6 }), /Quantité/);
+});
+
+test('coffre : le lecteur retrouve le document du catalogue ou le texte déposé avec l’objet', async () => {
+  const source = await readFile(new URL('../assets/js/shared/item-document-reader.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function loadItemDocument');
+  const end = source.indexOf('export function openItemDocumentReader', start);
+  const factory = new Function('getInventoryReadableDocument', 'getDocDataSilent', `${source.slice(start, end)}\nreturn loadItemDocument;`);
+  const reads = [];
+  const load = factory(getInventoryReadableDocument, async (...path) => {
+    reads.push(path);
+    return { title: 'Traité', html: '<p>Version du catalogue</p>' };
+  });
+  const chest = { id: 'ligne-du-coffre', nom: 'Livre', originalItem: { itemId: 'livre', hasReadableContent: true } };
+  assert.deepEqual(await load(bastionChestDocumentItem(chest)), { title: 'Traité', html: '<p>Version du catalogue</p>' });
+  const legacy = { id: 'ancien', originalItem: { nom: 'Lettre', readableContent: '<p>Texte local</p>' } };
+  assert.deepEqual(await load(bastionChestDocumentItem(legacy)), { title: 'Lettre', html: '<p>Texte local</p>' });
+  assert.equal(await load(bastionChestDocumentItem({ id: 'non-lisible', nom: 'Lanterne' })), null);
+  assert.deepEqual(reads, [['shopContent', 'livre']]);
+  assert.equal(bastionChestDocumentItem({ id: 'ligne', shopItemId: 'ancien-livre' }).itemId, 'ancien-livre');
+});
+
+test('coffre : la lecture s’ouvre pour un joueur et ne s’ouvre pas si l’objet a quitté le coffre', async () => {
+  const source = await readFile(new URL('../assets/js/features/bastion.js', import.meta.url), 'utf8');
+  const start = source.indexOf('let _chestReaderRequest');
+  const end = source.indexOf('function _renderCoffre(', start);
+  const factory = new Function('STORE', 'STATE', '_bsGetTab', 'bastionChestDocumentItem', '_findShopItem', 'loadItemDocument',
+    'openItemDocumentReader', 'showNotif', `${source.slice(start, end)}\nreturn _bastionReadChestItem;`);
+  const entry = { id: 'deposited', nom: 'Lettre', originalItem: { readableContent: '<p>Bonjour</p>' } };
+  const store = { bastionId: 'chest', bastion: { nom: 'Tour', coffre: [entry] } };
+  const open = [], notes = [];
+  const read = factory(store, { isAdmin: false, currentPage: 'bastion', adventure: { id: 'adv' } }, () => 'coffre',
+    bastionChestDocumentItem, () => null, async item => ({ title: item.nom, html: item.readableContent }),
+    opts => open.push(opts), message => notes.push(message));
+  await read('deposited');
+  assert.equal(open[0].content.html, '<p>Bonjour</p>');
+  assert.equal(open[0].returnLabel, 'Retour au coffre');
+  const pending = read('deposited');
+  store.bastion.coffre = [];
+  await pending;
+  assert.equal(open.length, 1);
+  assert.match(notes[0], /plus dans le coffre/);
+});
+
+test('Ma besace dépose une unité de la ligne exacte sans ouvrir la modale', async () => {
+  const source = await readFile(new URL('../assets/js/features/bastion.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function _bastionDepositFromBag');
+  const end = source.indexOf('async function _bastionDoWithdraw', start);
+  const factory = new Function('STORE', 'STATE', '_bastionScopeChar', '_bastionDepositItem', '_bsGetTab', '_renderPage',
+    `${source.slice(start, end)}\nreturn _bastionDepositFromBag;`);
+  const groups = bastionDepositGroups({ ...actor, equipement: {} });
+  const store = { bastionId: 'chest', bagDeposit: { bastionId: 'chest', charId: actor.id, groups } };
+  const calls = [];
+  const click = factory(store, { adventure: { id: 'adv' }, currentPage: 'bastion' }, () => actor,
+    async (char, key, amount, success) => { calls.push([char.id, key, amount]); success(); }, () => 'coffre', () => {});
+  const button = { isConnected: true, dataset: { index: '2' } };
+  await click(button);
+  assert.deepEqual(calls, [[actor.id, groups.find(group => group.item === improved).key, 1]]);
+  assert.equal(button.disabled, false);
+  store.bastionId = 'different';
+  await click(button);
+  assert.equal(calls.length, 1);
+  assert.match(source, /data-action="_bastionDepositFromBag" data-index=/);
 });
 
 test('Bastion : le dépôt joueur lie coffre et inventaire sans ouvrir les retraits', async () => {

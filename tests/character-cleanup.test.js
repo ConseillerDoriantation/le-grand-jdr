@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { planCharacterCleanup } from '../assets/js/shared/character-cleanup-plan.js';
-import { hideRemovedCharacterStats, removedCharacterRefs, redactRemovedCharacterFromLog } from '../assets/js/shared/character-removal.js';
+import { hideRemovedCharacterStats, planQuestCharacterCleanup, removedCharacterRefs, redactRemovedCharacterFromLog } from '../assets/js/shared/character-removal.js';
 
 const name = 'Personnage supprimé';
 
@@ -65,6 +65,74 @@ test('une meilleure offre engagée bloque la suppression au lieu de perdre l’o
   };
   assert.throws(() => planCharacterCleanup('gone', { bids: [listing] }), /enchère en cours/);
   assert.throws(() => planCharacterCleanup('stay', { legacyWall: { items: [listing] } }), /enchère en cours/);
+});
+
+test('réparer les groupes retire la fiche absente, pas le groupe ni un autre personnage du même compte', () => {
+  const kept = { charId: 'live', uid: 'shared', nom: 'Même nom' };
+  const existing = { uid: 'shared', nom: 'Inscription sans fiche' };
+  const group = { nom: 'Équipe', membres: ['gone', 'live'], reussite: 80 };
+  assert.deepEqual(planQuestCharacterCleanup(['gone'], {
+    quests: [
+      { id: 'group', participants: [{ charId: 'gone', uid: 'shared', nom: 'Même nom' }, kept, existing] },
+      { id: 'solo', participants: ['gone'], bilan: 'Terminé' },
+      { id: 'unaffected', participants: [{ charId: 'still-here', uid: 'gone' }] },
+    ],
+    story: [{ id: 'mission', participants: [{ id: 'gone' }, { id: 'live' }], groupes: [null, group] }],
+  }), [
+    { type: 'update', col: 'quests', id: 'group', data: { participants: [kept, existing] } },
+    { type: 'update', col: 'quests', id: 'solo', data: { participants: [] } },
+    { type: 'update', col: 'story', id: 'mission', data: { participants: [{ id: 'live' }], groupes: [null, { ...group, membres: ['live'] }] } },
+  ]);
+});
+
+test('le départ nettoie les participations au même commit que les fiches du compte', async () => {
+  const source = readFileSync(new URL('../assets/js/data/firestore.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function deleteAdventureCharactersAndQuestLinks(');
+  const end = source.indexOf('async function _commitAdventureCleanupBatch(', start);
+  const factory = new Function('readAdventureCleanupRecords', 'planQuestCharacterCleanup', '_commitAdventureCleanupBatch',
+    `${source.slice(start, end)}\nreturn deleteAdventureCharactersAndQuestLinks;`);
+  const reads = [], batches = [];
+  const kept = { charId: 'other', uid: 'member' };
+  const remove = factory(async (...args) => {
+    reads.push(args);
+    return [{ id: 'group', participants: [kept, { charId: 'one' }, { charId: 'two' }] }];
+  }, planQuestCharacterCleanup, async (...args) => { batches.push(args); });
+  await remove('adventure', ['one', 'two']);
+  assert.deepEqual(reads, [['adventure', 'quests']]);
+  assert.deepEqual(batches[0].slice(0, 2), ['adventure', [
+    { type: 'update', col: 'quests', id: 'group', data: { participants: [kept] } },
+    { type: 'delete', col: 'characters', id: 'one' },
+    { type: 'delete', col: 'characters', id: 'two' },
+  ]]);
+  assert.equal(batches.length, 1);
+  const denied = factory(async () => { throw new Error('Données indisponibles'); }, planQuestCharacterCleanup, () => assert.fail('Aucune fiche ne doit être supprimée'));
+  await assert.rejects(denied('adventure', ['one']), /indisponibles/);
+});
+
+test('la réparation ciblée de la Console MJ confirme l’absence sur le serveur avant toute écriture', async () => {
+  const source = readFileSync(new URL('../assets/js/features/admin-console.js', import.meta.url), 'utf8');
+  const start = source.indexOf('async function _adminRepairQuestParticipants(');
+  const end = source.indexOf('async function _adminRepairVttData(', start);
+  const factory = new Function('STATE', 'getCurrentAdventureId', 'confirmModal', 'readAdventureCleanupRecords', 'planQuestCharacterCleanup',
+    'commitAdventureCleanup', 'showNotif', 'notifySaveError', `${source.slice(start, end)}\nreturn _adminRepairQuestParticipants;`);
+  const reads = [], batches = [];
+  let exists = true;
+  const repair = factory({ isAdmin: true, adventure: { id: 'adv' } }, () => 'adv', async () => true,
+    async (advId, col, { id } = {}) => {
+      reads.push([advId, col, id]);
+      if (col === 'characters') return exists ? { id } : null;
+      if (col === 'quests') return [{ id: 'q1', participants: [{ charId: 'gone' }, { charId: 'stay' }] }];
+      return [{ id: 'm1', participants: [{ id: 'gone' }] }];
+    }, planQuestCharacterCleanup, async (_adv, changes) => { batches.push(changes); }, () => {}, error => assert.fail(error.message));
+  await repair('gone');
+  assert.deepEqual(reads, [['adv', 'characters', 'gone']]);
+  assert.equal(batches.length, 0);
+  exists = false;
+  await repair('gone');
+  assert.deepEqual(batches, [[
+    { type: 'update', col: 'quests', id: 'q1', data: { participants: [{ charId: 'stay' }] } },
+    { type: 'update', col: 'story', id: 'm1', data: { participants: [] } },
+  ]]);
 });
 
 test('une cible supprimée ne s’affiche plus dans le journal VTT, sans effacer le jet du reste du groupe', () => {
