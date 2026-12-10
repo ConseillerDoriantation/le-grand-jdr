@@ -66,6 +66,10 @@ function commentHtml(comment, uid) {
 
 // Le panneau vit avec la visionneuse : aucun chargement sur la galerie,
 // aucun listener sur le haut-fait précédent, ni pendant le diaporama.
+// Abonnement différé : chaque ouverture coûte ≈ 6 lectures même vide (2 requêtes
+// + lectures des règles) ; parcourir la visionneuse aux flèches n'en coûte aucune.
+const SUBSCRIBE_DELAY_MS = 700;
+
 export function bindAchievementDiscussion(overlay, item) {
   const host = overlay.querySelector('.ach-discussion');
   const uid = STATE.user?.uid;
@@ -81,7 +85,7 @@ export function bindAchievementDiscussion(overlay, item) {
   const form = host.querySelector('form');
   const input = form.elements.comment;
   const publish = form.querySelector('button');
-  let subscriptions = [], listening = false, disposed = false;
+  let subscriptions = [], listening = false, disposed = false, startTimer = null;
   let commentRows = [], currentReaction = '', reactionsReady = false, commentsReady = false;
   let reactionRows = [], reactionCounts = new Map(), emotes = null, emoteLoad = null;
   let emoteLookup = new Map(), chipsHtml = '';
@@ -139,7 +143,7 @@ export function bindAchievementDiscussion(overlay, item) {
   };
   const sync = () => {
     if (!inContext() || document.hidden || overlay.classList.contains('is-slideshow')) { stop(); return; }
-    if (listening) return;
+    if (listening || startTimer) return;
     reactionsReady = commentsReady = false;
     reactionError.hidden = true;
     listening = true;
@@ -168,6 +172,8 @@ export function bindAchievementDiscussion(overlay, item) {
         if (inContext() && listening) list.innerHTML = '<p class="ach-discussion-status">Commentaires indisponibles pour le moment.</p>';
       } }),
     ];
+    // Sélecteur ouvert pendant l'attente de l'abonnement : son `toggle` a été ignoré.
+    if (picker.open) { loadEmotes(); renderPicker(); }
   };
 
   picker.addEventListener('toggle', () => {
@@ -231,9 +237,11 @@ export function bindAchievementDiscussion(overlay, item) {
   overlay.addEventListener('ach-lb-discussion-visibility', sync);
   overlay.addEventListener('ach-lb-teardown', () => {
     disposed = true;
+    clearTimeout(startTimer);
+    startTimer = null;
     document.removeEventListener('visibilitychange', sync);
     overlay.removeEventListener('ach-lb-discussion-visibility', sync);
     stop();
   }, { once: true });
-  sync();
+  startTimer = setTimeout(() => { startTimer = null; sync(); }, SUBSCRIBE_DELAY_MS);
 }

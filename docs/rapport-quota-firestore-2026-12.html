@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quota Firestore — gains estimés (décembre 2026)</title>
+<style>
+  :root {
+    --surface: #ffffff; --panel: #f6f6f4; --ink: #191919; --ink-2: #666666; --rule: #e3e3e0;
+    --s1: #257de0; --s1-soft: rgba(37, 125, 224, .14); --ok: #2f7d4f; --warn: #a35b00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface: #191919; --panel: #222221; --ink: #efefef; --ink-2: #9c9c9c; --rule: #333331;
+      --s1: #338ced; --s1-soft: rgba(51, 140, 237, .18); --ok: #5cbf86; --warn: #e0a050;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 19px; margin: 40px 0 8px; padding-top: 16px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 15px; margin: 20px 0 6px; }
+  p, li { color: var(--ink); }
+  .sub { color: var(--ink-2); margin: 0 0 24px; }
+  .muted { color: var(--ink-2); font-size: 13px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 20px 0; }
+  .tile { background: var(--panel); border-radius: 10px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .tile span { color: var(--ink-2); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0 4px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { color: var(--ink-2); font-weight: 600; font-size: 13px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chart-wrap { position: relative; background: var(--panel); border-radius: 10px; padding: 16px 16px 8px; margin: 12px 0; }
+  .chart-title { font-weight: 600; margin: 0 0 2px; }
+  .chart-note { color: var(--ink-2); font-size: 13px; margin: 0 0 8px; }
+  svg text { fill: var(--ink); font: 13px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  svg .axis text { fill: var(--ink-2); font-size: 12px; }
+  svg .grid line { stroke: var(--rule); }
+  svg .bar { fill: var(--s1); }
+  svg .whisker { stroke: var(--ink-2); stroke-width: 2; }
+  svg .hit { fill: transparent; cursor: default; }
+  svg .row:hover .bar { filter: brightness(1.12); }
+  .tip { position: absolute; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0,0,0,.18); opacity: 0; transition: opacity .12s; max-width: 280px; }
+  .tip b { display: block; }
+  .tag { display: inline-block; font-size: 12px; padding: 1px 7px; border-radius: 999px; background: var(--s1-soft); color: var(--ink); white-space: nowrap; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); }
+  details { margin: 8px 0; }
+  summary { cursor: pointer; color: var(--ink-2); font-size: 13px; }
+  code { font-size: 13px; background: var(--panel); padding: 0 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Quota Firestore — gains estimés</h1>
+  <p class="sub">Le Grand JDR · PR #711 (branche <code>claude/ach-discussion-delay</code>) · 10 décembre 2026 · estimations, pas des mesures</p>
+
+  <p><strong>En bref :</strong> les leviers de cette PR retirent environ <strong>125 à 575 lectures</strong> et <strong>4 à 36 écritures</strong> par séance, plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Cette PR traite surtout la « longue traîne » et corrige deux défauts du cache.</p>
+
+  <div class="tiles">
+    <div class="tile"><b>125 – 575</b><span>lectures en moins par séance (cette PR)</span></div>
+    <div class="tile"><b>4 – 36</b><span>écritures en moins par séance (cette PR)</span></div>
+    <div class="tile"><b>300 – 450</b><span>lectures en moins par export de campagne sans discussions</span></div>
+    <div class="tile"><b>≈ 0,3 – 2,3 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
+  </div>
+
+  <h3>Hypothèses</h3>
+  <ul class="muted">
+    <li>Une séance de 3 à 4 h avec <strong>6 joueurs et 1 MJ</strong>, soit 7 clients. Toute écriture dans une collection écoutée par tous est relue par chacun (fan-out ≈ 7 lectures).</li>
+    <li>Facturation : une requête vide coûte au moins 1 lecture ; les <code>get()</code>/<code>exists()</code> des règles comptent comme lectures ; un listener rouvert dans les 30 min avec son jeton de reprise ne paie que les documents changés.</li>
+    <li>Les fourchettes dépendent des usages (hauts-faits parcourus, dépôts au Bastion, scènes rouvertes). Seule la séance MJ de référence (291 min, avant les PR #683 à #689) a été mesurée : 6 468 lectures et 1 024 écritures côté MJ.</li>
+    <li>Pour vérifier : <code>firebaseUsage().seance()</code> dans la console, et le relevé Firebase d'une séance réelle.</li>
+  </ul>
+
+  <h2>1. Leviers de cette PR — lectures évitées par séance</h2>
+  <div class="chart-wrap" id="chart-pr">
+    <p class="chart-title">Lectures Firestore évitées par séance, par levier (estimation)</p>
+    <p class="chart-note">Barre = milieu de la fourchette · trait = fourchette basse à haute · 6 joueurs + 1 MJ, séance de 3 à 4 h</p>
+    <svg role="img" aria-labelledby="chart-pr-desc"></svg>
+    <p id="chart-pr-desc" class="muted">Le tableau ci-dessous donne les mêmes valeurs.</p>
+    <div class="tip" aria-hidden="true"></div>
+  </div>
+
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Lectures / séance</th><th class="n">Écritures / séance</th><th>Hypothèse de calcul</th></tr></thead>
+    <tbody id="table-pr"></tbody>
+  </table>
+
+  <h3>Hors séance</h3>
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Gain</th><th>Hypothèse</th></tr></thead>
+    <tbody>
+      <tr><td>L7</td><td>Export de campagne : discussions des hauts-faits seulement si la case est cochée</td><td class="n">300 – 450 lectures / export</td><td>100 à 150 hauts-faits × environ 3 lectures (1 requête, même vide, plus les règles)</td></tr>
+      <tr><td>L10</td><td>Activité des joueurs : jours de plus de 120 j purgés sans lecture</td><td class="n">taille du doc bornée</td><td>Sinon environ 1 Ko par jour actif sans fin : bande passante de la lecture MJ et plafond de 1 Mio par document. Pas de lecture en moins.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>2. Corrections du cache (fiabilité, pas de gain de quota)</h2>
+  <ul>
+    <li><strong>L11 — écritures à sentinelles</strong> (<code>increment</code>, <code>serverTimestamp</code>, <code>deleteField</code>) : le cache mémoire était patché avec la sentinelle elle-même et servait une donnée fausse jusqu'à la fin du TTL. Désormais, le doc et la liste en cache sont oubliés. Le coût est au plus une relecture au prochain chargement.
+      <br><span class="muted">Rectificatif : j'avais écrit que « Actualiser » de l'onglet Activité renvoyait une copie périmée. C'est faux : <code>activity</code> n'a pas de TTL et n'est donc jamais mis en cache. Le correctif reste utile pour les collections à TTL écrites avec des sentinelles.</span></li>
+    <li><strong>Génération par chemin</strong> (revue Codex) : une lecture partie avant une écriture ne remplit plus le cache à son retour. Avant, elle pouvait y remettre l'état d'avant l'écriture pour tout le TTL (jusqu'à 30 min).</li>
+  </ul>
+
+  <h2>3. Revue par Codex</h2>
+  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 411 tests, tous réussis.</p>
+  <table>
+    <thead><tr><th>Revue</th><th>Constats</th><th>Suite donnée</th></tr></thead>
+    <tbody>
+      <tr><td>1re revue (L6 à L11)</td><td>6 importants, 3 mineurs</td><td class="ok">Les 9 sont corrigés (commit <code>4287d63f</code>).</td></tr>
+      <tr><td>Audit des leviers restants</td><td>10 leviers classés</td><td>3 retenus (L12, L13, L14), plus L15 de mon côté. Seul L12 a passé la 2e revue ; les autres sont en section 5.</td></tr>
+      <tr><td>2e revue (corrections + L12 à L15)</td><td>3 importants, 3 mineurs</td><td class="ok">Tous traités : L13, L14 et L15 abandonnés (donnée périmée possible pour quelques lectures), export partiel signalé pour toute collection illisible, file des lectures en vol fiabilisée, plafond de 15 min de l'activité revérifié entre onglets.</td></tr>
+    </tbody>
+  </table>
+  <details><summary>Leviers abandonnés après la 2e revue</summary>
+    <ul class="muted">
+      <li><strong>L13</strong> (court repos : ne pas réécrire une fiche au plein) : chez le MJ, une fiche peut paraître pleine alors qu'une blessure toute récente n'est pas encore arrivée. Le repos serait alors consommé sans soin.</li>
+      <li><strong>L14</strong> (lire une mission depuis la liste en cache de la carte) : l'éditeur pourrait ouvrir une version modifiée entre-temps dans un autre onglet, puis la réécrire en changeant de mission.</li>
+      <li><strong>L15</strong> (réglages des Statistiques en cache 5 min) : <code>statsHidden</code> est réécrit en entier depuis la copie locale, donc un 2e onglet MJ pourrait annuler un masquage.</li>
+    </ul>
+  </details>
+  <details><summary>Détail des 9 constats de la 1re revue</summary>
+    <ul class="muted">
+      <li>Ma besace : un clic était perdu pendant un transfert en cours → il est maintenant signalé.</li>
+      <li>Ma besace : un dépôt groupé échouait entièrement alors qu'une partie tenait → la quantité est ramenée à ce qui tient, dans la transaction.</li>
+      <li>Ma besace : une rafale survivait à un changement de personnage ou de Bastion → elle est envoyée vers sa cible d'origine.</li>
+      <li>Activité : une horloge client en avance pouvait purger des jours encore affichés → la date vient de l'en-tête HTTP <code>Date</code> du site, sans lecture Firestore.</li>
+      <li>Lecteur de document : un objet marqué « a un texte » alors que le catalogue disait non → la lecture se fait quand même dans ce cas.</li>
+      <li>Cache : une lecture en vol pouvait repeupler le cache après invalidation → génération par chemin.</li>
+      <li>Hauts-faits : le sélecteur d'émotes ouvert pendant les 700 ms restait vide → il se remplit au démarrage de l'abonnement.</li>
+      <li>Export : le texte annonçait une « copie complète » et un échec de lecture passait en silence → texte exact, et une sauvegarde partielle est signalée dans le fichier et dans le toast.</li>
+      <li>Accessibilité : le compteur ×N n'était pas annoncé → le nom accessible du bouton donne la quantité.</li>
+    </ul>
+  </details>
+
+  <h2>4. Pour situer : ce qui était déjà gagné avant</h2>
+  <table>
+    <thead><tr><th>Changement</th><th class="n">Effet estimé</th><th>Base</th></tr></thead>
+    <tbody>
+      <tr><td>Présence : battement toutes les 3 min → 15 min (PR #687, #688)</td><td class="n">≈ −80 % des écritures de présence et de leur fan-out</td><td>378 lectures <code>presence</code> sur la séance MJ de référence</td></tr>
+      <tr><td>Index des sons <code>vtt/soundsIndex</code></td><td class="n">640 → 1 lecture</td><td>Une seule fois : les 640 lectures venaient du repli sans index.</td></tr>
+      <tr><td>Index boutique <code>shopIndex</code> pour les joueurs</td><td class="n">≈ 490 → 2 à 4 lectures par chargement à froid</td><td>Par joueur ; le MJ lit encore la collection complète (voir L2).</td></tr>
+      <tr><td>L1 : le MJ lit les index (hauts-faits, bestiaire, trame, collection)</td><td class="n">≈ 240 lectures par séance MJ</td><td>Quand le MJ n'ouvre pas ces pages d'édition.</td></tr>
+      <tr><td>VTT : déplacements clavier, attaque et coût d'action groupés (PR #684 à #686)</td><td class="n">−1 écriture (× fan-out) par action concernée</td><td>Sur les 553 écritures <code>vttTokens</code>, relues par chaque client.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>5. Ce qui reste à gagner (non fait)</h2>
+  <p class="muted">Estimations de l'audit Codex, à confirmer sur une séance. Les lignes ne s'additionnent pas toutes : la messagerie (fils et pagination) et la carte (index et liste en cache) se recouvrent en partie.</p>
+  <table>
+    <thead><tr><th>Levier</th><th class="n">Gain estimé</th><th>Risque</th><th>Pourquoi pas maintenant</th></tr></thead>
+    <tbody>
+      <tr><td>L2 — Boutique MJ : sortir le stock (<code>dispo</code>) dans un document à part</td><td class="n">≈ 490 lectures par chargement à froid MJ</td><td class="warn">élevé</td><td>Touche la transaction d'achat, le Marché, l'export et la restauration ; demande une migration.</td></tr>
+      <tr><td>Messagerie : garder 30 s le dernier fil privé fermé</td><td class="n">60 – 320 lectures / séance</td><td>moyen</td><td>Le gain réel dépend du jeton de reprise ; à mesurer avant.</td></tr>
+      <tr><td>Carte MJ : index compact mission → lieux</td><td class="n">58 – 237 lectures par chargement hors TTL</td><td>moyen</td><td>Nouvel index à tenir à l'import, à la restauration et à la suppression.</td></tr>
+      <tr><td>Messagerie : « Charger plus » par curseur au lieu de relire la 1re fenêtre</td><td class="n">40 – 120 lectures par fil exploré</td><td>moyen</td><td>Plages disjointes à garder réactives (éditions, réactions).</td></tr>
+      <tr><td>Règles VTT : tester les champs avant la fiche liée</td><td class="n">20 – 80 lectures de règles / séance</td><td>faible</td><td>Demande de modifier et redéployer les règles Firestore (à faire depuis la console).</td></tr>
+      <tr><td>VTT : fin de concentration en 1 écriture au lieu de 2</td><td class="n">3 – 8 écritures + 21 – 56 lectures</td><td>moyen</td><td>L'ordre de la cascade des effets est délicat.</td></tr>
+      <tr><td>Court repos, mission depuis la liste, réglages des Statistiques (L13 à L15)</td><td class="n">≈ 25 – 90 lectures / séance</td><td>moyen</td><td>Écartés après la revue Codex : il faut d'abord une lecture fraîche ou une transaction, ce qui mange le gain.</td></tr>
+      <tr><td>Documents optionnels absents (ex. <code>story_meta/axes</code>) : mémoriser l'absence</td><td class="n">3 – 8 lectures</td><td>faible</td><td>Gain marginal ; une création distante resterait masquée pendant le TTL.</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
+</main>
+
+<script>
+  // Lectures évitées par séance : [id, libellé, bas, haut, écritures, hypothèse]
+  const PR = [
+    ['L6', 'Discussions des hauts-faits', 60, 180, '—', '10 à 30 hauts-faits passés aux flèches dans la séance (tous clients) × ≈ 6 lectures (2 requêtes, même vides, + règles)'],
+    ['L8', 'Ma besace (Bastion) : clics groupés', 30, 250, '4 – 36', '1 à 3 piles de 3 à 10 unités : (N−1) × (2 lectures + 2 écritures + ≈ 12 lectures de fan-out sur bastion/main et characters)'],
+    ['L12', 'VTT : scène déjà écoutée', 30, 125, '—', '3 à 5 réouvertures de la scène affichée × 10 à 25 tokens et dessins (selon le jeton de reprise)'],
+    ['L9', '« Lire » un document d\'objet', 5, 20, '—', '5 à 20 ouvertures d\'un texte déjà présent dans l\'objet ou le catalogue × 1 lecture'],
+  ];
+  const fmt = n => n.toLocaleString('fr-FR');
+
+  document.getElementById('table-pr').innerHTML = PR.map(([id, label, lo, hi, w, hyp]) =>
+    `<tr><td>${id}</td><td>${label}</td><td class="n">${fmt(lo)} – ${fmt(hi)}</td><td class="n">${w}</td><td class="muted">${hyp}</td></tr>`).join('') +
+    `<tr><td></td><td><strong>Total</strong></td><td class="n"><strong>${fmt(PR.reduce((s, r) => s + r[2], 0))} – ${fmt(PR.reduce((s, r) => s + r[3], 0))}</strong></td><td class="n"><strong>4 – 36</strong></td><td></td></tr>`;
+
+  function drawChart() {
+    const wrap = document.getElementById('chart-pr');
+    const svg = wrap.querySelector('svg');
+    const tip = wrap.querySelector('.tip');
+    const W = Math.max(320, wrap.clientWidth - 32);
+    const labelW = Math.min(260, W * 0.42), rowH = 34, top = 6, axisH = 26;
+    const H = top + PR.length * rowH + axisH;
+    const max = 260, x0 = labelW + 8, plotW = W - x0 - 46;
+    const sx = v => x0 + (v / max) * plotW;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('width', W); svg.setAttribute('height', H);
+    const ticks = [0, 50, 100, 150, 200, 250];
+    let out = '<g class="grid">' + ticks.map(t => `<line x1="${sx(t)}" x2="${sx(t)}" y1="${top}" y2="${top + PR.length * rowH}"/>`).join('') + '</g>';
+    out += '<g class="axis">' + ticks.map(t => `<text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${t}</text>`).join('') + '</g>';
+    PR.forEach(([id, label, lo, hi], i) => {
+      const y = top + i * rowH, mid = (lo + hi) / 2, cy = y + rowH / 2;
+      const bw = Math.max(2, sx(mid) - x0);
+      out += `<g class="row" data-i="${i}">
+        <text x="${labelW}" y="${cy + 4}" text-anchor="end">${id} · ${label}</text>
+        <path class="bar" d="M${x0},${cy - 8} h${bw - 4} a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-${bw - 4} z"/>
+        <line class="whisker" x1="${sx(lo)}" x2="${sx(hi)}" y1="${cy}" y2="${cy}"/>
+        <line class="whisker" x1="${sx(lo)}" x2="${sx(lo)}" y1="${cy - 5}" y2="${cy + 5}"/>
+        <line class="whisker" x1="${sx(hi)}" x2="${sx(hi)}" y1="${cy - 5}" y2="${cy + 5}"/>
+        <text x="${sx(hi) + 6}" y="${cy + 4}" class="val" style="fill:var(--ink-2);font-size:12px">${Math.round(mid)}</text>
+        <rect class="hit" x="0" y="${y}" width="${W}" height="${rowH}"/>
+      </g>`;
+    });
+    svg.innerHTML = out;
+    svg.querySelectorAll('.row').forEach(g => {
+      const [id, label, lo, hi, w, hyp] = PR[+g.dataset.i];
+      g.addEventListener('mousemove', e => {
+        const r = wrap.getBoundingClientRect();
+        tip.innerHTML = `<b>${id} · ${label}</b>${fmt(lo)} à ${fmt(hi)} lectures / séance${w !== '—' ? `<br>${w} écritures / séance` : ''}<br><span style="color:var(--ink-2)">${hyp}</span>`;
+        tip.style.opacity = 1;
+        const left = Math.min(e.clientX - r.left + 14, r.width - 290);
+        tip.style.left = Math.max(8, left) + 'px';
+        tip.style.top = (e.clientY - r.top + 14) + 'px';
+      });
+      g.addEventListener('mouseleave', () => { tip.style.opacity = 0; });
+    });
+  }
+  drawChart();
+  addEventListener('resize', drawChart);
+</script>
+</body>
+</html>

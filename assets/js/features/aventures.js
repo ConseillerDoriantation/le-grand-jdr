@@ -624,9 +624,11 @@ function _manageBackup(adv) {
   const locked = !hasAdventurePremiumAccess(adv);
   return '<section class="av-manage-pane">' +
     '<div class="av-pane-title"><div><span>Sauvegarde</span><h3>Backup JSON</h3></div></div>' +
-    '<p class="av-pane-intro">Exporte une copie complète de la campagne ou restaure les données d’une sauvegarde existante.</p>' +
+    '<p class="av-pane-intro">Exporte une copie de la campagne (réactions et commentaires des hauts-faits seulement si tu coches la case) ou restaure les données d’une sauvegarde existante.</p>' +
     '<div class="av-backup-cards">' +
-      '<article><strong>Exporter la campagne</strong><p>Crée un fichier JSON contenant les documents de l’aventure.</p><button type="button" class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advExport" data-id="' + _esc(adv.id) + '">' + (locked ? 'Premium requis' : 'Exporter') + '</button></article>' +
+      '<article><strong>Exporter la campagne</strong><p>Crée un fichier JSON contenant les documents de l’aventure.</p>' +
+        '<label class="av-backup-option"><input type="checkbox" id="adv-export-discussions"' + (locked ? ' disabled' : '') + '> Inclure les réactions et commentaires des hauts-faits <small>(≈ 3 lectures par haut-fait)</small></label>' +
+        '<button type="button" class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advExport" data-id="' + _esc(adv.id) + '">' + (locked ? 'Premium requis' : 'Exporter') + '</button></article>' +
       '<article><strong>Restaurer un backup</strong><p>Réécrit les documents présents dans le fichier sans supprimer les autres.</p><button type="button" class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advImport" data-id="' + _esc(adv.id) + '">' + (locked ? 'Premium requis' : 'Restaurer') + '</button></article>' +
     '</div></section>';
 }
@@ -744,7 +746,8 @@ async function exportAdventureBackup(advId, button) {
     button.textContent = 'Export en cours…';
   }
   try {
-    const payload = await exportAdventure(advId);
+    const includeDiscussions = document.getElementById('adv-export-discussions')?.checked === true;
+    const payload = await exportAdventure(advId, { includeDiscussions });
     const total = Object.values(payload.collections).reduce((count, items) => count + items.length, 0);
     const slug = slugify(adv?.nom || 'campagne') || 'campagne';
     const filename = 'campagne-' + slug + '-' + new Date().toISOString().slice(0, 10) + '.json';
@@ -758,7 +761,9 @@ async function exportAdventureBackup(advId, button) {
       link.remove();
       URL.revokeObjectURL(url);
     }, 100);
-    showNotif(filename + ' — ' + total + ' document(s) sauvegardé(s).', 'success');
+    const unreadable = (payload.omitted || []).filter(name => name.endsWith(':error')).map(name => name.slice(0, -6));
+    if (unreadable.length) showNotif(filename + ' — sauvegarde PARTIELLE : illisible(s) : ' + unreadable.join(', ') + ' (' + total + ' document(s)).', 'error');
+    else showNotif(filename + ' — ' + total + ' document(s) sauvegardé(s)' + (includeDiscussions ? '' : ', sans les discussions des hauts-faits') + '.', 'success');
   } catch (error) {
     showNotif('Échec de l’export : ' + error.message, 'error');
   } finally {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   activityDayKey, activityPageKey, addActivity, mergeActivity, isActivityEmpty,
   buildActivityPayload, activityDayRange, summarizeActivity,
+  activityPrunePlan, ACTIVITY_KEEP_DAYS, ACTIVITY_PRUNE_START,
 } from '../assets/js/shared/activity-log.js';
 
 test('la clé de jour suit la date locale', () => {
@@ -77,4 +78,42 @@ test('le résumé MJ agrège joueurs, jours, pages et heures sur la période', (
   assert.deepEqual(summary.pages[0], { page: 'vtt', minutes: 110, views: 1, players: 2 });
   assert.equal(summary.hours[21], 90);
   assert.equal(summary.hours[22], 30);
+});
+
+test('purge : jours au-delà de la rétention supprimés par lots, sans repartir de zéro', () => {
+  assert.ok(ACTIVITY_KEEP_DAYS > 90, 'la plus grande plage de l’onglet (90 j) reste complète');
+  // Avant la fin de la première période de rétention : rien à supprimer.
+  const early = activityPrunePlan('', new Date(2027, 0, 10, 12));
+  assert.deepEqual(early.days, []);
+  assert.equal(early.through, ACTIVITY_PRUNE_START);
+
+  // 7/12 + 120 j + 3 → les 3 premiers jours enregistrés partent.
+  const now = new Date(2026, 11, 7 + ACTIVITY_KEEP_DAYS + 3, 9);
+  const first = activityPrunePlan('', now);
+  assert.deepEqual(first.days, ['2026-12-08', '2026-12-09', '2026-12-10']);
+  assert.equal(first.cutoff, '2026-12-10');
+  assert.equal(first.through, '2026-12-10');
+  assert.deepEqual(activityPrunePlan(first.through, now).days, []);
+  assert.deepEqual(activityPrunePlan('n’importe quoi', now).days, first.days);
+
+  // Longue absence : rattrapage borné, repris à l'envoi suivant (passage d'année compris).
+  const late = new Date(2028, 0, 15, 9);
+  const batch = activityPrunePlan('2026-12-20', late, { max: 31 });
+  assert.equal(batch.days.length, 31);
+  assert.equal(batch.days[0], '2026-12-21');
+  assert.equal(batch.days[11], '2027-01-01');
+  assert.equal(activityPrunePlan(batch.through, late).days[0], '2027-01-21');
+});
+
+test('purge : date du serveur web, jamais l’horloge locale seule ; verrou posé avant toute attente', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const tracker = (await readFile(new URL('../assets/js/shared/activity-tracker.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const flush = tracker.slice(tracker.indexOf('async function _flush'), tracker.indexOf('function _tick'));
+  assert.ok(flush.indexOf('_flushing = true') < flush.indexOf('await _serverNow()'), 'verrou avant l’attente');
+  assert.ok(flush.indexOf('await _serverNow()') < flush.indexOf('const state = _read();'), 'tampon relu après l’attente');
+  assert.match(flush, /const prune = serverNow \? activityPrunePlan\(state\.prunedThrough, serverNow\) : null;/);
+  // Plafond de 15 min revérifié après l'attente (un autre onglet a pu envoyer).
+  assert.equal((flush.match(/if \(!force && Date\.now\(\) - (first|state)\.lastFlushAt < FLUSH_MS\) return;/g) || []).length, 2);
+  assert.match(tracker, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store' \}\)/);
+  assert.match(tracker, /Date\.parse\(res\.headers\.get\('date'\) \|\| ''\)/);
 });

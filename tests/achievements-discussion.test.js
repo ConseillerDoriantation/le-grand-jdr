@@ -14,6 +14,9 @@ const source = readFileSync(new URL('../assets/js/features/achievements-discussi
 function viewer() {
   let slideshow = false;
   const calls = [], writes = [], errors = [], reads = [];
+  const timers = new Map();
+  let timerId = 0;
+  const runTimers = () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } };
   const input = { value: '' }, publish = {};
   const badge = {}, button = { title: 'Bravo', dataset: { achReact: '👍' }, setAttribute(key, value) { this[key] = value; }, querySelector: () => badge };
   const emote = { ...button, dataset: { achReact: ':victoire:' }, querySelector: () => null };
@@ -41,6 +44,7 @@ function viewer() {
   };
   const { achievementDiscussionHtml, bindAchievementDiscussion } = runInNewContext(`${source}\n({ achievementDiscussionHtml, bindAchievementDiscussion });`, {
     ...helpers, _esc, avatarSrcOf, createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName, document, crypto: { randomUUID: () => 'comment-1' },
+    setTimeout: fn => { timers.set(++timerId, fn); return timerId; }, clearTimeout: id => { timers.delete(id); },
     STATE: { user: { uid: 'member' }, profile: { pseudo: 'Maëlle' }, adventure: { memberProfiles: { other: { pseudo: 'Léa' } } } },
     getCurrentAdventureId: () => 'game',
     getDocDataSilent: async (col, id) => {
@@ -56,7 +60,9 @@ function viewer() {
   return {
     calls, writes, errors, reads, document, overlay, input, list, publish, button, badge, picker, emote, emoteGrid, emoteChips,
     html: achievementDiscussionHtml,
-    mount: item => bindAchievementDiscussion(overlay, { id: 'public-123', ...item }),
+    // Par défaut, l'abonnement différé est déclenché tout de suite.
+    mount: (item, { wait = true } = {}) => { bindAchievementDiscussion(overlay, { id: 'public-123', ...item }); if (wait) runTimers(); },
+    runTimers,
     slideshow: (on) => { slideshow = on; overlay.dispatchEvent(new Event('ach-lb-discussion-visibility')); },
     submit: () => form.dispatchEvent(new Event('submit', { cancelable: true })),
     openPicker: () => { picker.open = true; picker.dispatchEvent(new Event('toggle')); },
@@ -88,6 +94,38 @@ test('la discussion d’un haut-fait public est chargée uniquement dans son ape
   assert.ok(view.calls.every(call => call.ended));
   view.document.dispatchEvent(new Event('visibilitychange'));
   assert.equal(view.calls.length, 4);
+});
+
+test('parcourir la visionneuse sans s’arrêter sur un haut-fait n’ouvre aucun abonnement', () => {
+  const view = viewer();
+  view.mount({}, { wait: false });
+  assert.equal(view.calls.length, 0);
+  view.document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(view.calls.length, 0);
+  view.overlay.dispatchEvent(new Event('ach-lb-teardown'));
+  view.runTimers();
+  assert.equal(view.calls.length, 0);
+
+  const staying = viewer();
+  staying.mount({}, { wait: false });
+  staying.document.hidden = true;
+  staying.runTimers();
+  assert.equal(staying.calls.length, 0);
+  staying.document.hidden = false;
+  staying.document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(staying.calls.length, 2);
+});
+
+test('le sélecteur d’émotes ouvert pendant l’attente se remplit au démarrage de l’abonnement', async () => {
+  const view = viewer();
+  view.mount({}, { wait: false });
+  view.openPicker();
+  await setImmediate();
+  assert.deepEqual(view.reads, []);
+  view.runTimers();
+  await setImmediate();
+  assert.deepEqual(view.reads, ['world/vtt_emotes']);
+  assert.match(view.emoteGrid.innerHTML, /data-ach-react=":victoire:"/);
 });
 
 test('un membre peut publier du texte échappé sans perdre son brouillon ni cumuler ses réactions', async () => {
