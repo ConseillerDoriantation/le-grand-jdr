@@ -5,7 +5,7 @@
 import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { registerActions, dispatchAction } from '../core/actions.js';
-import { loadCollection, loadCollectionWhere, getCachedCollection, saveDoc, updateInCol, deleteFromCol } from '../data/firestore.js';
+import { loadCollection, loadCollectionWhere, getCachedCollection, saveDoc, updateInCol, deleteFromCol, getCurrentAdventureId, readAdventureCleanupRecords, commitAdventureCleanup } from '../data/firestore.js';
 import { _esc, _norm } from '../shared/html.js';
 import { isFeatureEnabled } from '../shared/features.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
@@ -13,6 +13,7 @@ import { confirmModal, openModal, closeModalDirect } from '../shared/modal.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { resolveAvatarUrl } from '../shared/avatar.js';
 import { dedupeQuestParticipants, questParticipantFromChar } from '../shared/participants.js';
+import { planQuestCharacterCleanup } from '../shared/character-removal.js';
 import { loadAllUsers, relinkPlayerAccount } from '../core/adventure.js';
 import PAGES from './pages.js';
 
@@ -101,45 +102,66 @@ async function _adminMergeDuplicateConfirm() {
   }
 }
 
-async function _adminRepairQuestParticipants() {
-  if (!STATE.isAdmin) return;
+async function _adminRepairQuestParticipants(removedId = '') {
+  const adv = STATE.adventure;
+  const adventureId = getCurrentAdventureId();
+  if (!STATE.isAdmin || !adventureId || adv?.id !== adventureId || removedId.includes('/')) return;
   const ok = await confirmModal(
-    `Réparer les participants de quête quand c'est sûr ?<br><br><span style="opacity:.8;font-size:.88em">Remplace les anciens UID relinkés, recale les participants sur l'UID de leur personnage, retire les entrées sans compte/personnage exploitable et dédoublonne.</span>`,
+    removedId
+      ? 'Vérifier que ce personnage a bien été supprimé, puis le retirer des groupes et missions qui le référencent ? Les autres participants et les groupes seront conservés.'
+      : 'Réparer les participants de quête ? Les comptes réassociés seront corrigés, les doublons retirés et les personnages absents retirés des groupes et de la Trame.',
     { title: 'Réparer les quêtes', confirmLabel: 'Réparer', danger: false, icon: '📌' }
   ).catch(() => false);
-  if (!ok) return;
+  if (!ok || getCurrentAdventureId() !== adventureId || !STATE.isAdmin) return;
 
-  const adv = STATE.adventure || {};
-  const memberUids = new Set([...(adv.accessList || []), ...(adv.players || []), ...(adv.admins || [])]);
-  const accountRelinks = adv.accountRelinks || {};
-  const absorbedUids = new Set(Object.keys(accountRelinks));
-  const charById = new Map((STATE.characters || []).map(c => [c.id, c]));
-  const quests = getCachedCollection('quests') || await loadCollection('quests').catch(() => []);
-  let fixed = 0;
-
-  for (const q of quests || []) {
-    const before = Array.isArray(q?.participants) ? q.participants : [];
-    if (!q?.id || !before.length) continue;
-    const normalized = [];
-    for (const raw of before) {
-      const p = raw || {};
-      const char = p.charId ? charById.get(p.charId) : null;
-      let uid = accountRelinks[p.uid] || p.uid || '';
-      if (char?.uid) uid = char.uid;
-      if (!uid || absorbedUids.has(uid) || !memberUids.has(uid)) continue;
-      if (p.charId && !char) continue;
-      normalized.push(char
-        ? questParticipantFromChar(char, uid)
-        : { ...p, uid, nom: p.nom || '?' });
+  const read = (col, opts) => readAdventureCleanupRecords(adventureId, col, opts);
+  try {
+    let changes;
+    if (removedId) {
+      // Une alerte peut venir d'un cache incomplet : aucune suppression tant
+      // que le serveur ne confirme pas que la fiche est effectivement absente.
+      if (await read('characters', { id: removedId })) {
+        showNotif('Cette fiche existe toujours. Aucun lien n’a été retiré.', 'info');
+        return;
+      }
+      const [quests, story] = await Promise.all([read('quests'), read('story')]);
+      changes = planQuestCharacterCleanup([removedId], { quests, story });
+    } else {
+      const [characters, quests] = await Promise.all([read('characters'), read('quests')]);
+      const charById = new Map(characters.map(char => [char.id, char]));
+      const removedIds = new Set(quests.flatMap(q => Array.isArray(q.participants) ? q.participants : [])
+        .map(p => p?.charId).filter(id => typeof id === 'string' && id && !charById.has(id)));
+      const story = removedIds.size ? await read('story') : [];
+      const references = planQuestCharacterCleanup(removedIds, { quests, story });
+      const byQuest = new Map(references.filter(change => change.col === 'quests').map(change => [change.id, change]));
+      const memberUids = new Set([adv.createdBy, ...(adv.accessList || []), ...(adv.players || []), ...(adv.admins || [])].filter(Boolean));
+      const accountRelinks = adv.accountRelinks || {};
+      for (const q of quests) {
+        const before = byQuest.get(q.id)?.data.participants || q.participants;
+        if (!Array.isArray(before) || !before.length) continue;
+        const normalized = before.flatMap(p => {
+          if (typeof p === 'string') return [p];
+          if (!p || typeof p !== 'object') return [];
+          const char = charById.get(p.charId);
+          const uid = char?.uid || accountRelinks[p.uid] || p.uid || '';
+          if (!uid || Object.hasOwn(accountRelinks, uid) || !memberUids.has(uid)) return char ? [p] : [];
+          return [p.uid === uid ? p : char ? { ...p, ...questParticipantFromChar(char, uid) } : { ...p, uid }];
+        });
+        const deduped = new Set(dedupeQuestParticipants(normalized));
+        const after = normalized.filter(p => typeof p === 'string' || deduped.has(p));
+        if (JSON.stringify(before) !== JSON.stringify(after)) byQuest.set(q.id, { type: 'update', col: 'quests', id: q.id, data: { participants: after } });
+      }
+      changes = [...byQuest.values(), ...references.filter(change => change.col === 'story')];
     }
-    const after = dedupeQuestParticipants(normalized);
-    if (JSON.stringify(before) === JSON.stringify(after)) continue;
-    await saveDoc('quests', q.id, { participants: after });
-    fixed++;
+    await commitAdventureCleanup(adventureId, changes, { label: 'Réparation des participants de quête' });
+    const groups = changes.filter(change => change.col === 'quests').length;
+    const missions = changes.length - groups;
+    showNotif(changes.length ? `Réparation terminée · ${groups} groupe(s), ${missions} mission(s).` : 'Aucune référence à réparer.', changes.length ? 'success' : 'info');
+    if (STATE.currentPage === 'admin' && getCurrentAdventureId() === adventureId) await PAGES.admin();
+  } catch (error) {
+    console.warn('[admin-console] réparation des participants', error);
+    notifySaveError(error);
   }
-
-  showNotif(fixed ? `${fixed} groupe(s) de quête réparé(s).` : 'Aucune quête à réparer.', fixed ? 'success' : 'info');
-  await PAGES.admin();
 }
 
 async function _adminRepairVttData() {
@@ -602,7 +624,7 @@ Object.assign(PAGES, {
           questParticipantIssues.push({ q, title: 'Participant hors aventure', text: `${q.titre || 'Groupe'} · ${p?.nom || userLabel(uid)}` });
         }
         if (p?.charId && !char) {
-          questParticipantIssues.push({ q, title: 'Personnage de quête introuvable', text: `${q.titre || 'Groupe'} · ${p?.nom || p.charId}` });
+          questParticipantIssues.push({ q, removedId: p.charId, title: 'Personnage de quête introuvable', text: `${q.titre || 'Groupe'} · ${p?.nom || p.charId}` });
         } else if (char?.uid && uid && accountRelinks[uid] !== char.uid && char.uid !== uid) {
           questParticipantIssues.push({ q, title: 'Compte/personnage incohérents', text: `${q.titre || 'Groupe'} · ${p?.nom || char.nom || userLabel(uid)}` });
         }
@@ -686,7 +708,7 @@ Object.assign(PAGES, {
     });
     questParticipantIssues.forEach((i, n) => items.push({
       id: `quest:${n}`, sec: 'quetes', tone: 'warn', title: i.title, detail: i.text,
-      act: 'Réparer', auto: true, attrs: 'data-action="_adminRepairQuestParticipants"',
+      act: 'Réparer', auto: true, attrs: `data-action="_adminRepairQuestParticipants"${i.removedId ? ` data-char-id="${_esc(i.removedId)}"` : ''}`,
     }));
     tokenIssues.forEach((i, n) => {
       const danger = /sans personnage/i.test(i.title || '');
@@ -773,7 +795,7 @@ Object.assign(PAGES, {
 
 registerActions({
   _adminValidateSpell:   (btn) => _adminValidateSpell(btn.dataset.id, btn.dataset.idx),
-  _adminRepairQuestParticipants: () => _adminRepairQuestParticipants(),
+  _adminRepairQuestParticipants: (btn) => _adminRepairQuestParticipants(btn.dataset.charId),
   _adminRepairVttData:           () => _adminRepairVttData(),
   // Admin lazy-load tools
   _adminLazyOpen:        async (btn) => {
