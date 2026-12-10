@@ -8,7 +8,7 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { DAMAGE_INTERACTIONS } from '../../shared/damage-profile.js';
 import { onSnapshot, query, orderBy, limit, doc, setDoc, serverTimestamp } from '../../config/firebase.js';
@@ -20,7 +20,7 @@ import { _live } from './vtt-effective.js';
 import { combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from './vtt-chat-visibility.js';
 import { combatHpDeltas, replayCombatHpEstimates } from './vtt-hp-estimates.js';
 import { removedCharacterRefs, redactRemovedCharacterFromLog } from '../../shared/character-removal.js';
-import { formatClock } from '../../shared/format.js';
+import { formatClock, signedNumber as _signed } from '../../shared/format.js';
 
 // État chat (déplacé de vtt.js)
 export let _chatMsgs = [];   // derniers messages rendus (lookup "répondre" + bouclier/undo côté vtt.js)
@@ -467,10 +467,6 @@ export function _renderChatLogImpl(msgs) {
   const _toggle = (id) => `<button type="button" class="vtt-log-toggle" data-detail="${id}">Voir le calcul <span aria-hidden="true">⌄</span></button>`;
 
   const _num = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
-  const _signed = (v) => {
-    const n = _num(v, 0);
-    return n > 0 ? `+${n}` : n < 0 ? `${n}` : '0';
-  };
   const _diceTotal = (det, fallback = null) => {
     if (det?.total != null) return _num(det.total, 0);
     if (Array.isArray(det?.rolls)) return det.rolls.reduce((a, b) => a + _num(b, 0), 0) + _num(det.mod, 0);
@@ -835,7 +831,7 @@ export function _renderChatLogImpl(msgs) {
         }
         if (technique.blastRadius > 0) {
           const shape = { square:'Carré', circle:'Cercle', line:'Ligne', cone:'Cône' }[technique.areaShape] || 'Zone';
-          rows.push(_row(`${_esc(technique.label)} · ${shape}`, `<strong>${technique.blastRadius} case${technique.blastRadius > 1 ? 's' : ''}</strong>`, { op: '💥', muted: true }));
+          rows.push(_row(`${_esc(technique.label)} · ${shape}`, `<strong>${plural(technique.blastRadius, 'case')}</strong>`, { op: '💥', muted: true }));
         }
         if (technique.criticalMode === 'double' && m.isCrit) rows.push(_row(`${_esc(technique.label)} · critique`, `<strong>×2</strong>`, { op: '💥', muted: true }));
         if (technique.resourceType !== 'none' && technique.resourceCost > 0) rows.push(_row(`${_esc(technique.label)} · coût`, `<strong>−${technique.resourceCost} ${_esc(String(technique.resourceType).toUpperCase())}</strong>`, { op: '◇', muted: true }));
@@ -857,7 +853,7 @@ export function _renderChatLogImpl(msgs) {
           const status = effect.immune ? 'Immunisé' : effect.applied ? 'Appliqué' : 'Résisté';
           rows.push(_row(`${_esc(effect.icon || '✨')} ${_esc(effect.label)}${suffix}`, `<strong>${status}</strong>`, { op: effect.applied ? '✓' : '🛡', muted: !effect.applied }));
         } else if (effect.type === 'movement') {
-          rows.push(_row(`${_esc(effect.icon || '💨')} ${_esc(effect.label)}${suffix}`, `<strong>${effect.distance} case${effect.distance > 1 ? 's' : ''}</strong>`, { op: '↔', muted: true }));
+          rows.push(_row(`${_esc(effect.icon || '💨')} ${_esc(effect.label)}${suffix}`, `<strong>${plural(effect.distance, 'case')}</strong>`, { op: '↔', muted: true }));
         }
       }
 

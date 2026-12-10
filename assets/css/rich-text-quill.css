@@ -229,7 +229,7 @@
 .rt-check li[data-checked='true']::before { content: '✓'; border-color: #22c38e; background: #22c38e; color: #fff; font-size: .8em; font-weight: 800; line-height: 1.05em; text-align: center; }
 
 /* Mode concentration. */
-.rtq-wrap.is-focus { position: fixed; inset: 0; z-index: 10020; border: 0; border-radius: 0; background: var(--rtq-page); }
+.rtq-wrap.is-focus { position: fixed; inset: 0; z-index: calc(var(--z-lightbox) + 20); border: 0; border-radius: 0; background: var(--rtq-page); }
 .rtq-wrap.is-focus .rtq-toolbar { justify-content: center; border-radius: 0; }
 .rtq-wrap.is-focus .ql-container { flex: 1; overflow-y: auto; }
 .rtq-wrap.is-focus .ql-editor { width: min(100%, 720px); min-height: calc(100vh - 82px); margin: 0 auto; padding: 48px 24px 30vh; font-size: var(--fs-base); }

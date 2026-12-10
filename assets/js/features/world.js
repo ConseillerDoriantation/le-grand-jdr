@@ -11,7 +11,7 @@ import { getDocData } from '../data/firestore.js';
 import { tryDoc } from '../shared/crud.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
-import { _esc, _nl2br, _norm, _searchIncludes } from '../shared/html.js';
+import { _esc, _nl2br, _norm, _searchIncludes, plural } from '../shared/html.js';
 import { lsJson } from '../shared/local-storage.js';
 import { richTextContentHtml } from '../shared/rich-text.js';
 import {
@@ -231,7 +231,7 @@ function _sectionMeta(s) {
     const deck = worldPageFor(s.id);
     if (!hasFreePage(deck)) return '';
     const n = Array.isArray(deck.slides) ? deck.slides.filter(sl => !sl?.hidden).length : 1;
-    return `Diaporama · ${n} diapo${n > 1 ? 's' : ''}`;
+    return `Diaporama · ${plural(n, 'diapo')}`;
   }
   const words = _sectionText(s).split(' ').filter(Boolean).length;
   if (!words) return '';
@@ -372,9 +372,9 @@ function _onReaderKeydown(e) {
 // ── Sommaire ──────────────────────────────────────────────────────────────────
 function _navCountLabel() {
   const { visibleSections } = _worldVisibleData();
-  if (!_searchQuery) return `${visibleSections.length} entrée${visibleSections.length > 1 ? 's' : ''}`;
+  if (!_searchQuery) return `${plural(visibleSections.length, 'entrée')}`;
   const n = visibleSections.filter(_matchesSearch).length;
-  return `${n} résultat${n > 1 ? 's' : ''}`;
+  return `${plural(n, 'résultat')}`;
 }
 
 function _renderNavList() {

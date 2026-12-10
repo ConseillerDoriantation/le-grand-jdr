@@ -290,7 +290,7 @@ export function previewShopImport(input) {
       if (preview) preview.innerHTML = `
         <div class="sh-admin-section" style="margin-top:10px">
           <div class="sh-admin-section-title">
-            <span style="color:var(--emerald, #22c38e)">✓ ${data.categories.length} catégorie${data.categories.length>1?'s':''} trouvée${data.categories.length>1?'s':''}</span>
+            <span style="color:var(--emerald)">✓ ${data.categories.length} catégorie${data.categories.length>1?'s':''} trouvée${data.categories.length>1?'s':''}</span>
           </div>
           <p class="sh-admin-section-hint">Coche celles à importer :</p>
           <div class="sh-export-cat-list">${rows}</div>
@@ -299,7 +299,7 @@ export function previewShopImport(input) {
     } catch {
       if (preview) preview.innerHTML = `
         <div class="sh-admin-section" style="margin-top:10px;border-color:rgba(255,90,126,.30);background:rgba(255,90,126,.06)">
-          <p style="color:var(--crimson-light, #ff8ca7);font-size:.82rem;margin:0">
+          <p style="color:var(--crimson-light);font-size:.82rem;margin:0">
             ⚠️ Fichier invalide. Utilise un JSON exporté depuis cette boutique.
           </p>
         </div>`;

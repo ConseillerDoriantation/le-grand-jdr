@@ -19,7 +19,7 @@ import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { isFeatureEnabled } from '../shared/features.js';
 import PAGES from './pages.js';
-import { _esc, _norm, _searchIncludes } from '../shared/html.js';
+import { _esc, _norm, _searchIncludes, plural } from '../shared/html.js';
 import { consumeTargetEntity } from '../shared/entity-navigation.js';
 import { recordRecentNavigation } from '../shared/recent-navigation.js';
 import { getItemStatBonus, sortCharactersForDisplay, getModFromScore,
@@ -56,6 +56,7 @@ import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { lsJson } from '../shared/local-storage.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { getArmorTypeOptions } from '../shared/armor-set-settings.js';
+import { signedNumber as _signedNum } from '../shared/format.js';
 
 // ── Stats PNJ (admin) ────────────────────────────────────────────────────────
 // Les vitales/caractéristiques saisies sont les valeurs DE BASE. Les objets
@@ -135,7 +136,6 @@ const NPC_ACTIVITES = [
 const _actLabel = (slug) => NPC_ACTIVITES.find(([s]) => s === slug)?.[1] ?? slug;
 
 const _modStr = (v) => { const m = getModFromScore(Number(v) || 8); return m >= 0 ? `+${m}` : String(m); };
-const _signedNum = (n) => n > 0 ? `+${n}` : String(n);
 const _npcBaseStats = (n = {}) => ({ ...NPC_BASE_STATS, ...(n.stats || {}) });
 const _npcBaseVital = (n = {}, key) => {
   const raw = key === 'pv' ? (n?.pvBase ?? n?.pv)
@@ -997,7 +997,7 @@ function _renderNpcPosture(n) {
       <div class="npc-rd-posture-mode"><span>Réglage</span><div class="npc-rd-segment"><button type="button" class="${_affiniteMode(n) === 'groupe' ? 'is-on' : ''}" data-action="npcSetAffiniteMode" data-id="${_esc(n.id)}" data-mode="groupe">Direct</button><button type="button" class="${_affiniteMode(n) === 'valeur' ? 'is-on' : ''}" data-action="npcSetAffiniteMode" data-id="${_esc(n.id)}" data-mode="valeur">Par événements</button></div>${_affiniteMode(n) === 'valeur' ? `<button type="button" class="npc-rd-seuils" data-action="openAffiniteSeuilsModal">${_npcUiIcon('cog')} Seuils</button>` : ''}</div>
     </div>
     <div class="npc-rd-scale">${AFFINITE.map((item, idx) => `<button type="button" class="${idx === level ? 'is-on' : ''}" style="--scale:${item.couleur}" data-action="npcSetAffiniteNiveau" data-id="${_esc(n.id)}" data-niveau="${idx}" ${_affiniteMode(n) === 'valeur' ? 'disabled' : ''}><span><i></i><b>${item.label}</b></span>${_affiniteMode(n) === 'valeur' ? `<small>${thresholdLabel(idx)}</small>` : ''}</button>`).join('')}</div>
-    <div class="npc-rd-posture-summary">${_renderNpcLevelChip(level)}<span>${af.desc}</span>${_affiniteMode(n) === 'valeur' ? `<span class="npc-rd-posture-value">valeur <b>${currentValue >= 0 ? '+' : ''}${currentValue}</b> · prochain palier : ${nextThresholdText}</span>` : ''}<small>${_npcUiIcon('users')} vaut pour <b>${inherited}</b> perso${inherited > 1 ? 's' : ''} sur ${_npcLinkableCharacters().length}${exceptionCount ? ` · ${exceptionCount} exception${exceptionCount > 1 ? 's' : ''}` : ''}</small></div>
+    <div class="npc-rd-posture-summary">${_renderNpcLevelChip(level)}<span>${af.desc}</span>${_affiniteMode(n) === 'valeur' ? `<span class="npc-rd-posture-value">valeur <b>${currentValue >= 0 ? '+' : ''}${currentValue}</b> · prochain palier : ${nextThresholdText}</span>` : ''}<small>${_npcUiIcon('users')} vaut pour <b>${inherited}</b> perso${inherited > 1 ? 's' : ''} sur ${_npcLinkableCharacters().length}${exceptionCount ? ` · ${plural(exceptionCount, 'exception')}` : ''}</small></div>
     <textarea class="npc-inline npc-rd-posture-note" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="affinite.note" placeholder="Note de posture…">${_esc(aff.note || '')}</textarea>
     <div class="npc-rd-journal"><div class="npc-rd-journal-title"><b>${_npcUiIcon('clock')} Journal de la relation</b><span>${_affiniteMode(n) === 'valeur' ? 'Chaque événement déplace la valeur.' : 'En réglage direct, le journal garde la trace sans déplacer la posture.'}</span></div>
       <div class="npc-rd-event-form">
@@ -1160,7 +1160,7 @@ function _renderNpcCombatRedesign(n) {
       ['Initiative', _signedNum(initiative), 'DEX'], ['Toucher', _signedNum(weapon.touch), weapon.touchStatLabel],
       ['Dégâts', weapon.damage, weapon.weapon?.nom || 'Sans arme'], ['Deck', `${deck.used}/${calcDeckMax(n)}`, 'sorts préparés'],
     ].map(([label, value, sub]) => `<div><small>${label}</small><b>${value}</b><span>${_esc(sub)}</span></div>`).join('')}</section>
-    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Niveau & ressources</h2><p>${statBudget - statSpent >= 0 ? `${statBudget - statSpent} point${statBudget - statSpent > 1 ? 's' : ''} à répartir` : `${statSpent - statBudget} point${statSpent - statBudget > 1 ? 's' : ''} en trop`}</p></div><label class="npc-rd-level-input">Niveau <input class="npc-inline" type="number" min="1" max="99" value="${Math.max(1, parseInt(n.niveau, 10) || 1)}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="niveau"></label></div>
+    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Niveau & ressources</h2><p>${statBudget - statSpent >= 0 ? `${plural(statBudget - statSpent, 'point')} à répartir` : `${plural(statSpent - statBudget, 'point')} en trop`}</p></div><label class="npc-rd-level-input">Niveau <input class="npc-inline" type="number" min="1" max="99" value="${Math.max(1, parseInt(n.niveau, 10) || 1)}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="niveau"></label></div>
       <div class="npc-rd-base-res"><label>PV de base<input class="npc-inline" type="number" min="1" value="${_npcBaseVital(n, 'pv')}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="pvBase"><small>max ${totals.pv}</small></label><label>PM de base<input class="npc-inline" type="number" min="0" value="${_npcBaseVital(n, 'pm')}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="pmBase"><small>max ${totals.pm}</small></label></div>
       <div class="npc-rd-current-grid">${resource('hp', 'PV actuels · VTT', hp, totals.pv, 'hp')}${resource('pm', 'PM actuels · VTT', pm, totals.pm, 'pmCurrent')}</div>
     </section>
@@ -1707,8 +1707,8 @@ function _npcEquipCardHtml(item, def, current, npcId, slot) {
   const extra = [
     ...statBonuses,
     ...derived,
-    skillCount ? { label: `${skillCount} compétence${skillCount > 1 ? 's' : ''}`, cls: 'is-skill' } : null,
-    profileCount ? { label: `${profileCount} protection${profileCount > 1 ? 's' : ''}`, cls: 'is-protection' } : null,
+    skillCount ? { label: `${plural(skillCount, 'compétence')}`, cls: 'is-skill' } : null,
+    profileCount ? { label: `${plural(profileCount, 'protection')}`, cls: 'is-protection' } : null,
   ].filter(Boolean);
   const effect = item.particularite || item.effet || item.description || '';
   const commerce = [item.dispo, item.prix != null && item.prix !== '' ? `${item.prix} 🪙` : ''].filter(Boolean).join(' · ');
@@ -1785,7 +1785,7 @@ function _renderEquipPickerHtml() {
       <div class="npc-equip-filter-panel${filtersOpen ? '' : ' is-collapsed'}">
         <div class="npc-equip-filter-head">
           <button type="button" class="npc-equip-filter-toggle" data-action="npcEquipPickerToggleFilters" aria-expanded="${filtersOpen ? 'true' : 'false'}">
-            <span>${filtersOpen ? '▾' : '▸'}</span><strong>Filtres${activeFilters.length ? ` · ${activeFilters.length} actif${activeFilters.length > 1 ? 's' : ''}` : ''}</strong>
+            <span>${filtersOpen ? '▾' : '▸'}</span><strong>Filtres${activeFilters.length ? ` · ${plural(activeFilters.length, 'actif')}` : ''}</strong>
           </button>
           ${filtersOpen ? (activeFilters.length ? `<button type="button" data-action="npcEquipPickerReset">Tout réinitialiser</button>` : '<span>Combine plusieurs critères</span>') : '<span>Type, rareté, stats, dégâts…</span>'}
         </div>
@@ -2664,7 +2664,7 @@ function _getAffiniteTypesManagerHtml() {
     const builtin = type.id === DEFAULT_AFFINITE_TYPE.id;
     return `<div class="npc-rd-type-row${s.editingId === type.id ? ' is-editing' : ''}${builtin ? ' is-builtin' : ''}" style="--tc:${_esc(type.couleur || TYPE_COLORS[0])}" data-type-id="${_esc(type.id)}" data-sortable="${!builtin}">
       ${builtin ? '<span class="npc-rd-type-drag is-locked" title="Type système">••</span>' : '<span class="npc-rd-type-drag" title="Glisser pour réordonner" aria-label="Glisser pour réordonner">⠿</span>'}
-      <span class="npc-rd-typechip">${_esc(type.emoji || '✨')} ${_esc(_displayText(type.label))}</span><small>${usage} lien${usage > 1 ? 's' : ''}${builtin ? ' · par défaut' : ''}</small><span class="npc-rd-type-row-actions">${builtin ? '' : `<button type="button" data-action="_aftEditType" data-id="${_esc(type.id)}" title="Modifier ${_esc(type.label)}" aria-label="Modifier ${_esc(type.label)}">${_npcUiIcon('edit')}</button><button type="button" class="is-danger" data-action="deleteAffiniteType" data-id="${_esc(type.id)}" title="Supprimer ${_esc(type.label)}" aria-label="Supprimer ${_esc(type.label)}">${_npcUiIcon('trash')}</button>`}</span></div>`;
+      <span class="npc-rd-typechip">${_esc(type.emoji || '✨')} ${_esc(_displayText(type.label))}</span><small>${plural(usage, 'lien')}${builtin ? ' · par défaut' : ''}</small><span class="npc-rd-type-row-actions">${builtin ? '' : `<button type="button" data-action="_aftEditType" data-id="${_esc(type.id)}" title="Modifier ${_esc(type.label)}" aria-label="Modifier ${_esc(type.label)}">${_npcUiIcon('edit')}</button><button type="button" class="is-danger" data-action="deleteAffiniteType" data-id="${_esc(type.id)}" title="Supprimer ${_esc(type.label)}" aria-label="Supprimer ${_esc(type.label)}">${_npcUiIcon('trash')}</button>`}</span></div>`;
   }).join('');
   return `<div class="npc-rd-types-modal">
     <p>La nature d’une exception : Mentor, Rival, Dette… Ces mêmes types sont proposés aux joueurs pour décrire leur ressenti, avec une étiquette libre possible.</p>
@@ -2993,7 +2993,7 @@ export async function deleteAffiniteType(typeId) {
   const type = _affiniteTypes.find(item => item.id === typeId);
   if (!type) return;
   const affected = _affiPerso.filter(link => link.typeId === typeId).map(link => ({ ...link }));
-  if (!await confirmModal(`Supprimer « ${type.label} » ?${affected.length ? ` Le type sera retiré de ${affected.length} lien${affected.length > 1 ? 's' : ''}.` : ''}`, { title: 'Supprimer le type de relation' })) return;
+  if (!await confirmModal(`Supprimer « ${type.label} » ?${affected.length ? ` Le type sera retiré de ${plural(affected.length, 'lien')}.` : ''}`, { title: 'Supprimer le type de relation' })) return;
   const previousTypes = _affiniteTypes.map(item => ({ ...item }));
   const nextTypes = _affiniteTypes.filter(item => item.id !== typeId);
   const updates = [

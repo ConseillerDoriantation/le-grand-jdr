@@ -2,7 +2,7 @@ import { STATE } from '../../core/state.js';
 import { getCachedCollection, loadCollection, updateInCol } from '../../data/firestore.js';
 import { charSession } from '../../shared/char-session.js';
 import { getCharacterById } from '../../shared/character-state.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import {
@@ -344,7 +344,7 @@ function _syncJournalTab(c, canEdit) {
     tab.appendChild(badge);
   }
   badge.textContent = String(pending);
-  badge.title = `${pending} lien${pending > 1 ? 's' : ''} sans réponse`;
+  badge.title = `${plural(pending, 'lien')} sans réponse`;
 }
 
 function _rerender({ focus = '', preserveSelection = false, scrollIndex = null } = {}) {

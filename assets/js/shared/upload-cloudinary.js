@@ -176,7 +176,7 @@ export function openCloudinaryConfigModal() {
 
     <div class="sh-admin-footer">
       ${isConfigured
-        ? '<button type="button" class="btn btn-outline btn-sm" id="cl-reset" style="color:var(--crimson-light,#ff8ca7);border-color:rgba(255,90,126,.3)">↺ Réinitialiser</button>'
+        ? '<button type="button" class="btn btn-outline btn-sm" id="cl-reset" style="color:var(--crimson-light);border-color:rgba(255,90,126,.3)">↺ Réinitialiser</button>'
         : ''}
       <div class="sh-admin-footer-spacer"></div>
       <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>

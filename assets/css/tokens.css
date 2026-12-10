@@ -2,6 +2,14 @@
    TOKENS — Système de design
    Mode nuit  : :root  (défaut)
    Mode jour  : [data-theme="light"]
+
+   Points de rupture — les var() ne marchent pas dans @media, d'où cette liste :
+   @breakpoints 480 640 768 900 1100 1280
+     480 téléphone · 640 grand téléphone · 768 bascule de l'app (barre du bas,
+     ≤ 768 / ≥ 769) · 900 tablette · 1100 portable · 1280 bureau. Paliers de la
+     racine ≥ 1600 : responsive.css. Tout NOUVEAU @media prend une de ces largeurs ;
+     les anciennes (`node tools/css-tokens.mjs`) migrent écran par écran, en
+     vérifiant la mise en page aux largeurs touchées.
 ═══════════════════════════════════════════════════ */
 
 :root {
@@ -162,6 +170,19 @@
   --z-modal-stacked2:2100;
   --z-overlay:       9999;   /* toasts, notif, palette, splash, popups */
   --z-lightbox:     10000;   /* visionneuse plein écran */
+  /* Couches propres à une fonction, rattachées par famille (valeurs historiques
+     conservées : chaque règle écrit calc(var(--z-famille) + n)). À lire avec
+     l'échelle ci-dessus pour savoir qui recouvre quoi. */
+  --z-chat:           830;   /* messagerie : onglet, échos, tiroir, menus (830-855) */
+  --z-back-top:       850;   /* bouton « haut de page » */
+  --z-page-drawer:    940;   /* tiroir latéral d'une page (Statistiques) */
+  --z-cart:          1080;   /* panier et fiche produit de la boutique (1080-1090) */
+  --z-floating:      1200;   /* bulles et menus flottants en page (1200-1450) */
+  --z-free-page:     4500;   /* éditeur de pages libres : calques de scène (4500-7000) */
+  --z-status:       11800;   /* bandeaux d'état : synchro, réseau, Verr. Maj, mise à jour */
+  --z-free-page-menu: 12000; /* éditeur de pages libres : menu contextuel */
+  --z-free-page-bar:  22000; /* éditeur de pages libres : barre d'outils, ses popovers, barre du Diaporama */
+  --z-top:         100000;   /* au-dessus de tout : invite de rotation VTT, lien d'évitement */
   --font-display: 'Cinzel', 'Palatino Linotype', serif;
   --font-body:    'Inter', system-ui, sans-serif;
   --ease-spring:  cubic-bezier(0.22, 1, 0.36, 1);

@@ -176,7 +176,7 @@
 .cr-next-b small { display:block; margin-top:3px; font-size:12.5px; }
 .cr-end { margin-top:44px; }
 .hall-root.ach-drop-active.ach-drop-on-session::after { display:none; }
-#ach-chronicle-drop:not([hidden]) { position:fixed; z-index:1201; bottom:26px; left:50%; translate:-50% 0; max-width:calc(100% - 32px); padding:13px 20px; border:1px dashed #7eb0ff; border-radius:14px; background:#192d4a; color:#dceaff; pointer-events:none; font-size:13px; font-weight:600; box-shadow:0 12px 30px #0005; }
+#ach-chronicle-drop:not([hidden]) { position:fixed; z-index:calc(var(--z-floating) + 1); bottom:26px; left:50%; translate:-50% 0; max-width:calc(100% - 32px); padding:13px 20px; border:1px dashed #7eb0ff; border-radius:14px; background:#192d4a; color:#dceaff; pointer-events:none; font-size:13px; font-weight:600; box-shadow:0 12px 30px #0005; }
 .cr.is-sm { --gut:112px; }
 .cr.is-sm .cr-ses { --ny:29px; }
 .cr.is-sm .cr-ses .cr-g { padding:12px 18px 10px 0; }

@@ -11,7 +11,7 @@
 import { db, doc, onSnapshot, setDoc, updateDoc } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { VS, aid } from './vtt-state.js';
-import { _esc, _norm, loadingHtml } from '../../shared/html.js';
+import { _esc, _norm, loadingHtml, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { getShopItemById, loadShopData } from '../../shared/shop-picker.js';
 import { getRarities, loadRarities } from '../../shared/rarity.js';
@@ -106,7 +106,7 @@ function _refreshLootDockTrigger({ markSeen = false } = {}) {
   const badge = trigger.querySelector('.vtt-session-dock-badge');
   if (badge) { badge.textContent = String(unseen); badge.hidden = unseen === 0; }
   const detail = trigger.querySelector('.vtt-session-tooltip-detail');
-  if (detail) detail.textContent = unseen ? `${unseen} objet${unseen > 1 ? 's' : ''} à répartir` : 'Réserve du groupe';
+  if (detail) detail.textContent = unseen ? `${plural(unseen, 'objet')} à répartir` : 'Réserve du groupe';
 }
 
 // ── État UI (local, non persisté sauf mention) ──────────────────────
@@ -331,7 +331,7 @@ function _lootHeader(mj) {
   const n = _loot.loot.length;
   const gold = _lootGold('loot');
   const live = mj && (n || gold)
-    ? `<span class="vtt-loot-pill live"><i></i>${n} objet${n > 1 ? 's' : ''}${gold ? ` + ${_fmtPo(gold)} po` : ''} sur la table</span>` : '';
+    ? `<span class="vtt-loot-pill live"><i></i>${plural(n, 'objet')}${gold ? ` + ${_fmtPo(gold)} po` : ''} sur la table</span>` : '';
   return `<header class="vtt-loot-hd">
     <h2>${mj ? 'Butin' : 'Butin'}</h2>${live}<span class="vtt-loot-grow"></span>
     <button type="button" class="vtt-loot-ib" data-vtt-fn="_vttToggleLoot" data-tip="Fermer · Échap">${_li('x')}</button>
@@ -931,7 +931,7 @@ async function _vttLootBasketSend(zone) {
   }
   _basket = {}; _creatureDraws = {}; _lootView = 'main';
   _renderLootPanel();
-  showNotif(zone === 'loot' ? `Posé sur la table (${added} objet${added > 1 ? 's' : ''})` : `Ajouté à la réserve (${added} objet${added > 1 ? 's' : ''})`, 'success');
+  showNotif(zone === 'loot' ? `Posé sur la table (${plural(added, 'objet')})` : `Ajouté à la réserve (${plural(added, 'objet')})`, 'success');
 }
 
 // ── Créatures de la scène → panier ──────────────────────────────────

@@ -1,4 +1,6 @@
 // Valeurs communes au grimoire et au VTT. Pas de lecture du catalogue.
+
+import { plural } from './html.js';
 export function resolveSpellCastRange(spell, fallback = 1) {
   const explicit = parseInt(spell?.portee);
   return Number.isFinite(explicit) ? explicit : fallback;
@@ -10,7 +12,7 @@ export function spellTargetsCaster(spell) {
 
 export function spellCastRangeLabel(spell, fallback = 1) {
   const range = resolveSpellCastRange(spell, fallback);
-  return spellTargetsCaster(spell) || range === 0 ? 'Sur soi' : `${range} case${range > 1 ? 's' : ''}`;
+  return spellTargetsCaster(spell) || range === 0 ? 'Sur soi' : `${plural(range, 'case')}`;
 }
 
 export function getSpellCastConsumable(spell) {

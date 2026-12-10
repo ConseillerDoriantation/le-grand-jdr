@@ -56,6 +56,6 @@ test('le déplacement personnel lance un d20 et annonce réussite ou échec crit
   assert.match(vtt, /async function _vttRollSelfMovement/);
   assert.match(vtt, /fumble: d20 === 1/);
   assert.match(vtt, /Échec critique \(d20 = 1\) — déplacement personnel raté/);
-  assert.match(vtt, /déplacement réussi de \$\{dist\}/);
+  assert.match(vtt, /déplacement réussi de \$\{plural\(dist, 'case'\)\}/);
   assert.match(vtt, /Échec critique \(d20 = 1\) — échange de place raté/);
 });

@@ -12,7 +12,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { charSession } from '../../shared/char-session.js';
 import { updateInCol } from '../../data/firestore.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import {
   openModal, closeModalDirect, confirmModal,
@@ -94,7 +94,7 @@ function renderCharJournal(c, canEdit, sub = 'notes') {
           <span class="journal-tab-icon">📜</span><span>Quêtes</span><span class="journal-tab-count">${counts.quetes}</span>
         </button>
         <button type="button" class="journal-tab ${subTab==='relations'?'on':''}" ${subTab==='relations'?'aria-current="page"':''} data-action="csV3JournalSub" data-sub="relations">
-          <span class="journal-tab-icon">👥</span><span>Relations</span><span class="journal-tab-count">${counts.relations}</span>${pendingCount ? `<span class="journal-tab-pending" title="${pendingCount} lien${pendingCount > 1 ? 's' : ''} sans réponse">${pendingCount}</span>` : ''}
+          <span class="journal-tab-icon">👥</span><span>Relations</span><span class="journal-tab-count">${counts.relations}</span>${pendingCount ? `<span class="journal-tab-pending" title="${plural(pendingCount, 'lien')} sans réponse">${pendingCount}</span>` : ''}
         </button>
       </nav>
       ${actionHtml}

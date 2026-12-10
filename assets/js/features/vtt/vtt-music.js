@@ -18,6 +18,7 @@ import { _showCtxMenu } from './vtt-utils.js';   // menu contextuel générique 
 import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
 import { createVttAudioPreferences } from './vtt-audio-preferences.js';
 import { musicResumePosition as _musicResumePosition, restoreMusicTimeline as _restoreMusicTimeline } from './vtt-music-timeline.js';
+import { randomId } from '../../shared/ids.js';
 
 // ── État local musique ──────────────────────────────────────────────
 // — Musique / sons
@@ -1027,8 +1028,7 @@ async function _vttPlayAmbience(soundId) {
 // même fichier restent deux lectures distinctes sur tous les clients.
 function _vttPlayOneShot(soundId) {
   if (!STATE.isAdmin || !soundId) return Promise.resolve();
-  const requestId = globalThis.crypto?.randomUUID?.()
-    || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const requestId = randomId();
   const oneShot = { soundId, requestId, requestedAt: Date.now() };
 
   // Lecture locale immédiate, avant le retour réseau. Le marqueur empêche

@@ -295,7 +295,7 @@ export function renderCharProfilV3(c, canEdit) {
               <button type="button" class="section-action" style="flex:1" data-action="openProfilImageUpload" data-id="${c.id}">
                 ${presCache?.imageUrl ? '🔄 Changer' : '📷 Upload image'}
               </button>
-              ${presCache?.imageUrl ? `<button type="button" class="section-action" style="color:var(--crimson-light,#ff8ca7);border-color:rgba(255,90,126,.3)" data-action="removeProfilImage" data-id="${c.id}" title="Retirer">✕</button>` : ''}
+              ${presCache?.imageUrl ? `<button type="button" class="section-action" style="color:var(--crimson-light);border-color:rgba(255,90,126,.3)" data-action="removeProfilImage" data-id="${c.id}" title="Retirer">✕</button>` : ''}
             </div>` : ''}
           </div>
         </div>

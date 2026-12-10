@@ -15,7 +15,7 @@ import { VS } from './vtt-state.js';
 import Sortable from '../../vendor/sortable.esm.js';
 import { db, setDoc, updateDoc, writeBatch } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, _searchIncludes, normalizeImageUrl } from '../../shared/html.js';
+import { _esc, _searchIncludes, normalizeImageUrl, plural } from '../../shared/html.js';
 import { promptModal } from '../../shared/modal.js';
 import { resolveMapImageUrl } from './vtt-map-library-utils.js';
 import { _sesRef, _pgRef, _tokRef } from './vtt-refs.js';
@@ -123,7 +123,7 @@ async function _placeReserveTokens(ids) {
     return updateDoc(_tokRef(id), { pageId:VS.activePage.id, col:cell.col, row:cell.row, visible:true });
   }));
   const failed = results.filter(result => result.status === 'rejected').length;
-  if (failed) showNotif(`${failed} placement${failed > 1 ? 's' : ''} impossible${failed > 1 ? 's' : ''}.`, 'error');
+  if (failed) showNotif(`${plural(failed, 'placement')} impossible${failed > 1 ? 's' : ''}.`, 'error');
   _reservePicked.clear();
   _renderTraySoon();
 }
@@ -154,7 +154,7 @@ export async function _vttRevealPageTokens() {
   };
   try {
     await setVisible(true);
-    showNotif(`${hidden.length} token${hidden.length > 1 ? 's' : ''} révélé${hidden.length > 1 ? 's' : ''}.`, 'success', {
+    showNotif(`${plural(hidden.length, 'token')} révélé${hidden.length > 1 ? 's' : ''}.`, 'success', {
       duration: 7000,
       action: {
         label: 'Annuler',
@@ -433,7 +433,7 @@ export function _renderTrayImpl() {
     const selectionBar = _reservePicked.size ? `<div class="vtt-res-selection"><span><b>${_reservePicked.size}</b> sélectionné${_reservePicked.size > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttReserveClearPicked">Annuler</button><button type="button" class="primary" data-vtt-fn="_vttReservePlacePicked">＋ Placer</button></div>` : '';
     reEl.hidden = !showReserve;
     _setHtmlIfChanged(reEl, showReserve ? `
-      ${blockedSummons.length ? `<div class="vtt-res-summon-warning"><span>🐾 ${blockedSummons.length} invocation${blockedSummons.length > 1 ? 's' : ''} bloquée${blockedSummons.length > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttClearReserveSummons">Dissiper</button></div>` : ''}
+      ${blockedSummons.length ? `<div class="vtt-res-summon-warning"><span>🐾 ${plural(blockedSummons.length, 'invocation')} bloquée${blockedSummons.length > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttClearReserveSummons">Dissiper</button></div>` : ''}
       <div class="vtt-res-scroll vtt-res-cards is-list${_reservePicked.size ? ' is-selecting' : ''}">${list}</div>
       ${selectionBar}` : '');
 
@@ -442,7 +442,7 @@ export function _renderTrayImpl() {
       const onlineReserve = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId));
       const pageNames = [...new Set(onlineReserve.map(token => VS.pages?.[token.pageId]?.name).filter(Boolean))];
       bringEl.hidden = !onlineReserveCount || !['all','player'].includes(_distributionFilter);
-      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${onlineReserveCount} joueur${onlineReserveCount > 1 ? 's' : ''} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
+      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${plural(onlineReserveCount, 'joueur')} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
     }
   }
 
@@ -543,7 +543,7 @@ function _pageCard(p, broadcastId, { showFolder = false } = {}) {
       <div class="vtt-page-item-meta">
         ${showFolder ? `<span class="is-folder">${_esc(_pageFolderLabel(p.folder))}</span>` : ''}
         <span>${p.cols||24} × ${p.rows||18}</span>
-        <span>${bgCount ? `${bgCount} carte${bgCount > 1 ? 's' : ''}` : 'Sans carte'}</span>
+        <span>${bgCount ? `${plural(bgCount, 'carte')}` : 'Sans carte'}</span>
         ${tokenSummary}
       </div>
       <div class="vtt-page-item-status">${status}</div>
@@ -718,7 +718,7 @@ export function _renderPageList() {
           <span class="vtt-page-folder-grip" title="Glisser pour réordonner">⠿</span>
           <span class="vtt-page-folder-chev">▸</span>
           <span class="vtt-page-folder-name">${_esc(label)}</span>
-          <span class="vtt-page-folder-count">${rows.length} scène${rows.length > 1 ? 's' : ''}</span>
+          <span class="vtt-page-folder-count">${plural(rows.length, 'scène')}</span>
           <button type="button" class="vtt-page-folder-add" data-vtt-fn="_vttAddPage" data-vtt-args="${encodeURIComponent(f)}" title="Ajouter une scène dans ${_esc(label)}" aria-label="Ajouter une scène dans ${_esc(label)}">＋</button>
         </div>
         <div class="vtt-page-folder-body" data-folder="${encodeURIComponent(f)}">${rows.map(p => _pageCard(p, broadcastId)).join('')}</div>
@@ -1112,7 +1112,7 @@ export async function _vttPageFolderRename(encodedFolder = '') {
     _pageFolderFilter = _pageFolderFilter === folder ? next : _pageFolderFilter;
     _savePageFolds();
     _savePageFolderFilter();
-    showNotif(`${pages.length} scène${pages.length > 1 ? 's' : ''} rangée${pages.length > 1 ? 's' : ''} dans « ${next} ».`, 'success');
+    showNotif(`${plural(pages.length, 'scène')} rangée${pages.length > 1 ? 's' : ''} dans « ${next} ».`, 'success');
   } catch (error) {
     console.error('[vtt] renommage dossier de scènes', error);
     showNotif('Impossible de renommer ce dossier.', 'error');

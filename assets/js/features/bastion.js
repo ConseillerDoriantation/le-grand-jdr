@@ -24,7 +24,7 @@ import { watchRecent, watchDoc } from '../shared/realtime.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { openModal, closeModal, confirmModal, modalSection } from '../shared/modal.js';
-import { _esc, _norm, appSplashHtml, skeletonHtml, slugify } from '../shared/html.js';
+import { _esc, _norm, appSplashHtml, skeletonHtml, slugify, plural } from '../shared/html.js';
 import { calcOr, getDefaultCharForUser } from '../shared/char-stats.js';
 import { canControlCharacter, getVisibleCharacters } from '../shared/character-state.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
@@ -850,7 +850,7 @@ async function _bastionAdvanceWeek() {
   let msg = `📅 Période ${b.semaine}. `;
   const parts = [];
   if (totalOrProduit > 0) parts.push(`+${totalOrProduit} or`);
-  if (totalItemsProduits > 0) parts.push(`+${totalItemsProduits} item${totalItemsProduits > 1 ? 's' : ''}`);
+  if (totalItemsProduits > 0) parts.push(`+${plural(totalItemsProduits, 'item')}`);
   if (totalSalaires > 0) parts.push(`−${totalSalaires} or salaires`);
   if (events.length) parts.push(events.join(' · '));
   msg += parts.length ? parts.join(', ') : 'aucune production.';
@@ -860,7 +860,7 @@ async function _bastionAdvanceWeek() {
   await _save(b);
   const summary = [
     totalOrProduit > 0 ? `+${totalOrProduit} or` : null,
-    totalItemsProduits > 0 ? `+${totalItemsProduits} item${totalItemsProduits > 1 ? 's' : ''}` : null,
+    totalItemsProduits > 0 ? `+${plural(totalItemsProduits, 'item')}` : null,
     totalSalaires > 0 ? `−${totalSalaires} salaires` : null,
   ].filter(Boolean).join(' · ') || 'aucune production';
   showNotif(`▶ Période ${b.semaine} — ${summary}`, 'success');
@@ -1876,7 +1876,7 @@ function _bastionOpenPersonnel() {
         }).join('')
       : '';
     const empty = filled < slots
-      ? `<div class="bs-perso-empty-slot">⊕ ${slots - filled} slot${slots - filled > 1 ? 's' : ''} libre${slots - filled > 1 ? 's' : ''}</div>`
+      ? `<div class="bs-perso-empty-slot">⊕ ${plural(slots - filled, 'slot')} libre${slots - filled > 1 ? 's' : ''}</div>`
       : '';
     return `<div class="bs-perso-room bs-perso-room--${status}" style="--c:${def?.color || 'var(--border)'}">
       <div class="bs-perso-room-hd">
@@ -2150,8 +2150,8 @@ function _bastionRunPreview() {
 
   const delta = (cur, init, label) => {
     const d = cur - init;
-    const sign = d > 0 ? `<span style="color:var(--emerald,#22c38e)">+${d}</span>`
-               : d < 0 ? `<span style="color:var(--crimson,#ff5a7e)">${d}</span>`
+    const sign = d > 0 ? `<span style="color:var(--emerald)">+${d}</span>`
+               : d < 0 ? `<span style="color:var(--crimson)">${d}</span>`
                : `<span style="color:var(--text-dim)">±0</span>`;
     return `<strong>${cur}</strong> ${label} ${sign}`;
   };
@@ -2767,7 +2767,7 @@ function _renderBastionBenefits(b) {
   const production = _bastionProductionSummary(b);
   const benefits = _roomActiveBenefits(b);
   const group = (title, items, application) => items.length ? `<section><div class="bs2-benefit-title"><span>${title}</span>${_roomApplicationTag(application)}</div>${items.map(item => `<div class="bs2-benefit"><span class="bs2-room-icon">${_esc(item.def.emoji || '🏠')}</span><p>${_esc(item.data?.bonus || 'Bonus actif')}<small>${_esc(item.def.nom)} ${item.def.unlimited ? '' : _roomLevelLabel(item.def, item.level)}</small></p></div>`).join('')}</section>` : '';
-  return `<aside class="bs2-benefits"><header><h3>Ce que le Bastion vous apporte</h3><p>${benefits.length} avantage${benefits.length > 1 ? 's' : ''} actif${benefits.length > 1 ? 's' : ''}</p></header><div class="bs2-production">${production.or ? `<span class="bs2-pill is-gold">+${production.or} or / période</span>` : ''}${production.items.map(item => `<span class="bs2-pill">${_esc(item.emoji || '📦')} ${_esc(item.nom)}${item.q > 1 ? ` ×${item.q}` : ''}</span>`).join('') || (!production.or ? '<span class="bs2-muted">Aucune production cette période.</span>' : '')}</div>${group('Déjà appliqués', benefits.filter(item => item.application === 'auto'), 'auto')}${group(STATE.isAdmin ? 'À rappeler en session' : 'À demander au MJ', benefits.filter(item => item.application !== 'auto'), 'session')}</aside>`;
+  return `<aside class="bs2-benefits"><header><h3>Ce que le Bastion vous apporte</h3><p>${plural(benefits.length, 'avantage')} actif${benefits.length > 1 ? 's' : ''}</p></header><div class="bs2-production">${production.or ? `<span class="bs2-pill is-gold">+${production.or} or / période</span>` : ''}${production.items.map(item => `<span class="bs2-pill">${_esc(item.emoji || '📦')} ${_esc(item.nom)}${item.q > 1 ? ` ×${item.q}` : ''}</span>`).join('') || (!production.or ? '<span class="bs2-muted">Aucune production cette période.</span>' : '')}</div>${group('Déjà appliqués', benefits.filter(item => item.application === 'auto'), 'auto')}${group(STATE.isAdmin ? 'À rappeler en session' : 'À demander au MJ', benefits.filter(item => item.application !== 'auto'), 'session')}</aside>`;
 }
 
 function _roomTilePips(def, b) {
@@ -2818,7 +2818,7 @@ function _renderRoomDrawer(def, b) {
   let funding = '<p class="bs2-muted">Niveau maximum atteint.</p>';
   if (building) {
     const room = b.salles[def.slug];
-    funding = `<div class="bs2-building-card"><b>Niveau ${_roomLevelLabel(def, room.targetNiveau)} en construction</b><span>Ouvre dans ${room.weeksLeftToBuild} période${room.weeksLeftToBuild > 1 ? 's' : ''}</span>${STATE.isAdmin ? `<button type="button" class="bs2-btn" data-action="_bastionCancelBuild" data-slug="${_esc(def.slug)}">Annuler le chantier</button>` : ''}</div>`;
+    funding = `<div class="bs2-building-card"><b>Niveau ${_roomLevelLabel(def, room.targetNiveau)} en construction</b><span>Ouvre dans ${plural(room.weeksLeftToBuild, 'période')}</span>${STATE.isAdmin ? `<button type="button" class="bs2-btn" data-action="_bastionCancelBuild" data-slug="${_esc(def.slug)}">Annuler le chantier</button>` : ''}</div>`;
   } else if (project) {
     funding = `<span class="bs2-eyebrow">${invested > 0 ? 'Cotisation en cours' : 'Ouvrir le chantier'} · niveau ${_roomLevelLabel(def, level + 1)}</span><div class="bs2-drawer-amount"><b>${project.invested}</b> / ${project.cost} or</div>${_roomSegmentedBar(project)}${invested > 0 ? _roomContributors(project) : ''}${project.remaining > 0 ? _roomInvestButtons(project) : (STATE.isAdmin ? `<button type="button" class="bs2-btn is-success" data-action="_bastionBuild" data-slug="${_esc(def.slug)}">Lancer le chantier</button>` : '<div class="bs2-funded"><span><b>Financé.</b> En attente du MJ.</span></div>')}`;
   }
@@ -2853,7 +2853,7 @@ function _renderRooms(b) {
   const selected = catalog.find(def => def.slug === STORE.roomSel) || null;
   return `<section class="bs2-rooms"><div class="bs2-overview"><div class="bs2-projects"><div class="bs2-section-heading"><div><h2>Chantiers en cours</h2><p>${projects.length ? `Chacun cotise où il veut. ${totalRemaining} or suffisent à tout financer.` : 'Aucune cotisation ouverte. Choisissez une salle ci-dessous.'}</p></div></div>${building.map(def => {
     const room = b.salles[def.slug];
-    return `<button type="button" class="bs2-building" style="--room:${def.color || '#7eb0ff'}" data-action="_bastionSelectRoom" data-slug="${_esc(def.slug)}"><span class="bs2-room-icon">${_esc(def.emoji || '🏠')}</span><span><b>${_esc(def.nom)} ${_roomLevelLabel(def, room.targetNiveau)}</b> en construction</span><em>ouvre dans ${room.weeksLeftToBuild} période${room.weeksLeftToBuild > 1 ? 's' : ''}</em></button>`;
+    return `<button type="button" class="bs2-building" style="--room:${def.color || '#7eb0ff'}" data-action="_bastionSelectRoom" data-slug="${_esc(def.slug)}"><span class="bs2-room-icon">${_esc(def.emoji || '🏠')}</span><span><b>${_esc(def.nom)} ${_roomLevelLabel(def, room.targetNiveau)}</b> en construction</span><em>ouvre dans ${plural(room.weeksLeftToBuild, 'période')}</em></button>`;
   }).join('')}${projects.slice(0, 2).map(project => _renderRoomProjectCard(project, project.slug === closestOpen?.slug)).join('') || '<div class="bs2-empty">Aucun chantier. Une première cotisation fera apparaître la salle ici.</div>'}${projects.length > 2 ? `<div class="bs2-project-list">${projects.slice(2).map(_renderRoomProjectRow).join('')}</div>` : ''}</div>${_renderBastionBenefits(b)}</div><div class="bs2-all"><div class="bs2-section-heading"><div><h2>Toutes les salles</h2><p>Cotiser dans une salle ouvre son chantier.</p></div>${STATE.isAdmin ? `<button type="button" class="bs2-btn" data-action="_bastionAddCustomRoom">+ Nouvelle salle</button>` : ''}</div><div class="bs2-grid">${catalog.map(def => _renderRoomTile(def, b)).join('')}</div></div>${_renderRoomDrawer(selected, b)}</section>`;
 }
 
@@ -2865,8 +2865,8 @@ async function _bastionResetRooms() {
   if (!built) { showNotif('Aucune salle à réinitialiser.', 'error'); return; }
 
   const empCount = (STORE.bastion?.personnel || []).length;
-  const detail = `Va effacer la construction de ${built} salle${built > 1 ? 's' : ''}.\n` +
-    (empCount > 0 ? `\n⚠ Les ${empCount} employé${empCount > 1 ? 's' : ''} resteront en place mais deviendront « Non assignés ».\n` : '') +
+  const detail = `Va effacer la construction de ${plural(built, 'salle')}.\n` +
+    (empCount > 0 ? `\n⚠ Les ${plural(empCount, 'employé')} resteront en place mais deviendront « Non assignés ».\n` : '') +
     `\nLe coffre, l'or et la chronique sont conservés.`;
 
   const ok = await confirmModal(detail, {
@@ -2983,7 +2983,7 @@ function _renderCoffre(b) {
     </div>
     <div class="bs-v-cell">
       <div class="bs-v-kv"><span class="bs-v-lbl">Capacité</span><span class="bs-v-val">${used} <small>/ ${capacity} places</small></span>
-        <div class="bs-v-bar" style="--bc:${nearFull ? 'var(--crimson, #ff5a7e)' : 'var(--gold)'}"><i style="width:${pct}%"></i></div>
+        <div class="bs-v-bar" style="--bc:${nearFull ? 'var(--crimson)' : 'var(--gold)'}"><i style="width:${pct}%"></i></div>
         <span class="bs-v-sub">Entrepôt niv. ${entrepotNiv} · <a data-action="_bastionCoffreExpand">agrandir</a></span></div>
     </div>
   </div>`;

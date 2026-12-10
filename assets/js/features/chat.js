@@ -38,7 +38,7 @@ import { uploadJpeg } from '../shared/image-upload.js';
 import {
   linkify, applyEmotes, applyMentions, mentionsToTokens, dayLabel, calendarDaysAgo, rollDice, rollCardHtml,
 } from './chat/chat-format.js';
-import { _esc } from '../shared/html.js';
+import { _esc, plural } from '../shared/html.js';
 import { CHAT_REACTIONS as REACTIONS, EMOJI_CATEGORIES as EMOJI_CATS } from '../shared/emoji-catalog.js';
 import { normalizeEmoteCatalog } from '../shared/emote-admin.js';
 import { formatClock } from '../shared/format.js';
@@ -462,7 +462,7 @@ function _renderTab() {
   tab.style.top = `${_tabY}%`;
   tab.innerHTML = `${_chatIcon('chat')}${total ? `<b class="chat-tab-count${mention ? ' is-mention' : ''}">${total > 99 ? '99+' : total}</b>` : ''}
     ${unreadIds.length ? `<span class="chat-tab-avatars">${unreadIds.slice(0, 3).map(id => _conversationIconHtml(id, 'is-tab')).join('')}</span>` : ''}<i></i>`;
-  tab.title = total ? `${total} message${total > 1 ? 's' : ''} non lu${total > 1 ? 's' : ''} — Entrée pour ouvrir` : 'Messagerie — Entrée pour ouvrir';
+  tab.title = total ? `${plural(total, 'message')} non lu${total > 1 ? 's' : ''} — Entrée pour ouvrir` : 'Messagerie — Entrée pour ouvrir';
   const echoes = document.getElementById('chat-echoes'); if (echoes) echoes.style.top = `${_tabY}%`;
   // VTT : la languette est masquée (CSS) et remplacée par le bouton « Messages » de la table.
   const vttBtn = document.querySelector('.vtt-slide-edge-btn[data-edge-mode="messages"]');
@@ -522,7 +522,7 @@ function _renderHead() {
   const online = members.filter(uid => uid === _uid || _isOnline(uid)).length;
   const subtitle = g?.type === 'dm'
     ? (_isOnline(otherUid) ? '<span class="chat-head-online"></span>En ligne' : 'Hors ligne')
-    : `${members.length} membre${members.length > 1 ? 's' : ''} · ${online} en ligne`;
+    : `${plural(members.length, 'membre')} · ${online} en ligne`;
   const avatars = g?.type === 'dm' ? '' : `<span class="chat-head-avatars">${members.filter(uid => uid !== _uid).slice(0, 5).map(uid => `<img src="${_esc(avatarSrcOf(_profileOf(uid)))}" alt="" class="${_isOnline(uid) ? 'is-online' : ''}" data-online-uid="${_esc(uid)}">`).join('')}</span>`;
   head.innerHTML = `<div class="chat-head-title"><h2>${_esc(title)}</h2><p>${subtitle}</p></div>${avatars}
     <button type="button" class="chat-head-btn${_searchOpen ? ' is-active' : ''}" data-action="chatSearchToggle" title="Rechercher (Ctrl+F)" aria-label="Rechercher">${_chatIcon('search')}</button>
@@ -684,7 +684,7 @@ function _renderMessages() {
   }
   list.innerHTML = html;
   const count = document.getElementById('chat-search-count');
-  if (count) count.textContent = q ? `${msgs.length} résultat${msgs.length > 1 ? 's' : ''}` : '';
+  if (count) count.textContent = q ? `${plural(msgs.length, 'résultat')}` : '';
 
   if (q) { list.scrollTop = 0; }
   else if (!prevHeight && list.querySelector('.chat-unread-line')) {
@@ -748,7 +748,7 @@ function _reactionsHtml(m) {
   if (!emojis.length) return '';
   const mine = r[_uid] || '';
   return `<span class="chat-msg-reacts">${emojis.map(e =>
-    `<button type="button" class="chat-react-chip${e === mine ? ' is-mine' : ''}" data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="${_esc(e)}" aria-label="${_esc(`${e} · ${counts[e]} réaction${counts[e] > 1 ? 's' : ''}`)}">${e}<span>${counts[e]}</span></button>`
+    `<button type="button" class="chat-react-chip${e === mine ? ' is-mine' : ''}" data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="${_esc(e)}" aria-label="${_esc(`${e} · ${plural(counts[e], 'réaction')}`)}">${e}<span>${counts[e]}</span></button>`
   ).join('')}</span>`;
 }
 

@@ -4,7 +4,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { state, on, emit, getPlaceById, getOrgById, getOrgsOfPlace, getNpcById, getNpcsOfPlace, getMissionsOfPlace, getTypeMeta } from '../map.state.js';
-import { _esc, _norm } from '../../../shared/html.js';
+import { _esc, _norm, plural } from '../../../shared/html.js';
 import { STATE } from '../../../core/state.js';
 import { setHistoireCtx } from '../../../shared/histoire-ctx.js';
 
@@ -173,8 +173,8 @@ function emptyView() {
   return `
     <div class="map-panel map-panel--empty">
       <h3>Carte du monde</h3>
-      <p class="map-dim">${nbPlaces} lieu${nbPlaces > 1 ? 'x' : ''} · ${nbOrgs} organisation${nbOrgs > 1 ? 's' : ''}</p>
-      <p class="map-dim map-small">${nbPlaced} placé${nbPlaced > 1 ? 's' : ''} sur la carte</p>
+      <p class="map-dim">${nbPlaces} lieu${nbPlaces > 1 ? 'x' : ''} · ${plural(nbOrgs, 'organisation')}</p>
+      <p class="map-dim map-small">${plural(nbPlaced, 'placé')} sur la carte</p>
       <p class="map-dim map-small map-hint">Cliquez sur un marqueur pour en savoir plus.</p>
     </div>
   `;

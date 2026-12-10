@@ -12,7 +12,7 @@ import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { _ensureFeatureCss } from '../core/navigation.js';
 import PAGES from './pages.js';
-import { _esc, _norm, _searchIncludes, slugify } from '../shared/html.js';
+import { _esc, _norm, _searchIncludes, slugify, plural as fmtPlural } from '../shared/html.js';
 import { consumeTargetEntity } from '../shared/entity-navigation.js';
 import { loadDamageTypes } from '../shared/damage-types.js';
 import { sortCharactersForDisplay, modStr } from '../shared/char-stats.js';
@@ -1483,7 +1483,7 @@ function _renderDamageMatrixPanel(c, types) {
   const etatsX = (c.resistEtats || []).filter(r => r.k);
   const n = typesX.length + formsX.length + etatsX.length;
   const head = `<div class="bst-sc-h"><b>Défenses</b>
-    <em>${n ? `${n} particularité${n > 1 ? 's' : ''}` : 'standard'}</em></div>`;
+    <em>${n ? `${fmtPlural(n, 'particularité')}` : 'standard'}</em></div>`;
 
   // Ajout d'une entrée via menu déroulant (＋). Opts vide = pas de menu.
   const addSel = (action, extra, opts, lbl) => opts.length
@@ -2422,7 +2422,7 @@ function _renderPanel(c) {
       ${acts.map((a, i) => obsRow('act', a.id || `idx_${i}`, i, 'Action')).join('')}
       ${!armes.length && !acts.length ? `<div class="bst-blind">Elle n'a jamais attaqué devant toi.</div>` : ''}
     </section>
-    <section class="bst-sc" id="s-traits"><div class="bst-sc-h"><b>Traits devinés</b><em>${traits.length} soupçonné${traits.length > 1 ? 's' : ''}</em></div>
+    <section class="bst-sc" id="s-traits"><div class="bst-sc-h"><b>Traits devinés</b><em>${fmtPlural(traits.length, 'soupçonné')}</em></div>
       ${traits.length ? traits.map((_, i) => { const ks = [`tr_nom_${i}`, `tr_desc_${i}`]; const done = ks.every(kk => _bstGetSlot(cid, kk, 'ded')); return `<div class="bst-jrow${done ? ' done' : ''}"><div class="bst-jrow-t"><span class="ix">Trait ${i + 1}</span>${_bstSlot(cid, ks[0], 'ded', { wide: true, strong: true, ph: 'Nom du trait', hole: 'non identifié', noCert: true })}${_bstRowCertBtn(cid, ks, 'ded')}</div><div class="bst-jrow-e"><em>Ce que ça fait</em>${_bstSlot(cid, ks[1], 'ded', { wide: true, ph: 'description…', hole: 'rien noté', noCert: true })}</div></div>`; }).join('') : `<div class="bst-blind">Aucun trait particulier remarqué.</div>`}
     </section>
     <section class="bst-sc" id="s-loot"><div class="bst-sc-h"><b>Butin supposé</b><em>${butins.length}${hasOr ? ' + or' : ''} à deviner</em></div>
@@ -2573,7 +2573,7 @@ function _renderPanelAdmin(c, rs) {
   const _lootN = butins.length + (_hasOr ? 1 : 0);
   const lootSec = `
     <section class="bst-sc" id="s-loot"><div class="bst-sc-h"><b>Butin</b>
-        <em>${_lootN} ligne${_lootN > 1 ? 's' : ''}${_sure ? ` · ${_sure} garantie${_sure > 1 ? 's' : ''}` : ''}</em>
+        <em>${fmtPlural(_lootN, 'ligne')}${_sure ? ` · ${fmtPlural(_sure, 'garantie')}` : ''}</em>
         <button type="button" class="add" data-bst-action="pickerOpen" data-id="${c.id}">+ Objet</button></div>
       <div class="bst-e6jeton"><span>Jeton (cases)</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenW">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenW || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>×</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenH">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenH || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
       <div class="bst-lhead"><span>Objet</span><span>Qté</span><span>Chance</span></div>
@@ -3084,7 +3084,7 @@ async function _bstExportDocument() {
     a.download = `bestiaire-${new Date().toISOString().slice(0, 10)}.html`;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
-    showNotif(`Bestiaire exporte (${list.length} creature${list.length > 1 ? 's' : ''}).`, 'success');
+    showNotif(`Bestiaire exporte (${fmtPlural(list.length, 'creature')}).`, 'success');
   } catch (e) {
     console.error('[bestiaire] export', e);
     showNotif("Echec de l'export", 'error');
@@ -3225,7 +3225,7 @@ function _bstBuildExportHtml(list) {
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8">`
     + `<meta name="viewport" content="width=device-width,initial-scale=1">`
     + `<title>Bestiaire (${list.length})</title><style>${css}</style></head>`
-    + `<body><header><h1>Bestiaire</h1><p>${list.length} creature${list.length > 1 ? 's' : ''} - exporte le ${e(new Date().toLocaleDateString('fr-FR'))}</p></header>`
+    + `<body><header><h1>Bestiaire</h1><p>${fmtPlural(list.length, 'creature')} - exporte le ${e(new Date().toLocaleDateString('fr-FR'))}</p></header>`
     + `${list.map(card).join('')}`
     + `<details class="data"><summary>Donnees structurees (JSON) - pour analyse automatique</summary><pre>${jsonEmbed}</pre></details>`
     + `<script type="application/json" id="bestiaire-data">${jsonEmbed}</script>`
@@ -3261,7 +3261,7 @@ Object.assign(bstHandlers, {
     const rank = el.value;
     if (!rank || !RANG_STYLE[rank]) return;
     const label = _rankStyle(rank).label;
-    _bstApplyBulk('rang', rank, count => `${count} créature${count > 1 ? 's' : ''} passée${count > 1 ? 's' : ''} au rang « ${label} ».`);
+    _bstApplyBulk('rang', rank, count => `${fmtPlural(count, 'créature')} passée${count > 1 ? 's' : ''} au rang « ${label} ».`);
   },
   bulkVisibility: () => {
     const selected = _bstBulkItems();

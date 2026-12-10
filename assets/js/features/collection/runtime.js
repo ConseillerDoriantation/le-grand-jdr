@@ -5,7 +5,7 @@ import { compressDataUrl, readImageFileAsDataUrl, uploadJpeg } from '../../share
 import { attachPanZoomCrop, panZoomCropHTML } from '../../shared/image-crop.js';
 import { showNotif } from '../../shared/notifications.js';
 import { loadCollectionStore, markVisited, persistStore, snapshotStore } from './data.js';
-import { _esc as esc, foldText } from '../../shared/html.js';
+import { _esc as esc, foldText, plural } from '../../shared/html.js';
 import { localDayKey } from '../../shared/format.js';
 
 let _initialized = false;
@@ -801,7 +801,7 @@ function secChp(sh) {
 function secDos(sh) {
   const use = id => D.shelves.reduce((n, s) => n + (s.dos === id ? 1 : 0) + s.series.filter(x => x.dos === id).length, 0) + D.items.filter(i => i.dos === id).length;
   return `<section class="sx" id="sx-dos"><h4>Dos</h4><p class="hint">${sh.modele === 'carte' ? 'Montré tant qu’une carte est cachée, et quand on la retourne.' : 'Facultatif : remplace un élément caché. Sans dos, un motif du modèle est utilisé.'} Bibliothèque partagée entre collections ; clic = dos par défaut de celle-ci. Une série ou un élément peut avoir le sien.</p>
-    <div class="backs">${D.backs.map(b => { const u = use(b.id), on = sh.dos === b.id; return `<div class="bk ${on ? 'on' : ''}"><button type="button" class="bk-i" data-a="s-dos" data-v="${b.id}" title="${on ? 'Dos par défaut. Cliquer pour retirer.' : 'Utiliser par défaut'}"><img src="${esc(b.url)}" alt="">${on ? `<span class="bk-on">${ic('check')}</span>` : ''}</button><span class="bk-n">${esc(b.nom)}</span><small>${u} usage${u > 1 ? 's' : ''}</small><button type="button" class="bk-x" data-a="bk-del" data-v="${b.id}" title="Retirer de la bibliothèque">${ic('x')}</button></div>`; }).join('')}<button type="button" class="bk add" data-a="bk-add">${ic('upload')}<span>Importer</span></button></div></section>`;
+    <div class="backs">${D.backs.map(b => { const u = use(b.id), on = sh.dos === b.id; return `<div class="bk ${on ? 'on' : ''}"><button type="button" class="bk-i" data-a="s-dos" data-v="${b.id}" title="${on ? 'Dos par défaut. Cliquer pour retirer.' : 'Utiliser par défaut'}"><img src="${esc(b.url)}" alt="">${on ? `<span class="bk-on">${ic('check')}</span>` : ''}</button><span class="bk-n">${esc(b.nom)}</span><small>${plural(u, 'usage')}</small><button type="button" class="bk-x" data-a="bk-del" data-v="${b.id}" title="Retirer de la bibliothèque">${ic('x')}</button></div>`; }).join('')}<button type="button" class="bk add" data-a="bk-add">${ic('upload')}<span>Importer</span></button></div></section>`;
 }
 const secDel = sh => `<section class="sx danger-z"><button type="button" class="btn sm danger" data-a="s-del">${ic('trash')} Supprimer la collection</button><span class="hint">${itemsOf(sh).length} éléments. Annulable quelques secondes.</span></section>`;
 

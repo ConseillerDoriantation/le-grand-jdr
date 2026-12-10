@@ -9,7 +9,7 @@
 .free-page-toolbar {
   position: sticky;
   top: 4px;
-  z-index: 22000;
+  z-index: var(--z-free-page-bar);
   display: block;
   min-height: 48px;
   padding: 7px 9px;
@@ -91,7 +91,7 @@
   position: absolute;
   top: 48px;
   left: 286px;
-  z-index: 22100;
+  z-index: calc(var(--z-free-page-bar) + 100);
   display: grid;
   grid-template-columns: repeat(5, 34px);
   gap: 6px;
@@ -108,7 +108,7 @@
   position: absolute;
   top: 48px;
   left: 342px;
-  z-index: 22110;
+  z-index: calc(var(--z-free-page-bar) + 110);
   display: grid;
   grid-template-columns: repeat(3, 34px);
   gap: 7px;
@@ -366,7 +366,7 @@
   position: absolute;
   top: 48px;
   left: 420px;
-  z-index: 22120;
+  z-index: calc(var(--z-free-page-bar) + 120);
   width: 286px;
   box-sizing: border-box;
   padding: 10px;
@@ -381,7 +381,7 @@
   position: absolute;
   top: 48px;
   left: 260px;
-  z-index: 22120;
+  z-index: calc(var(--z-free-page-bar) + 120);
   width: 260px;
   max-height: 340px;
   overflow-y: auto;
@@ -2225,7 +2225,7 @@
   content: '';
   position: absolute;
   inset: 6%;
-  z-index: 4500;
+  z-index: var(--z-free-page);
   border: 1px dashed rgba(232, 198, 106, .5);
   border-radius: 4px;
   box-shadow: 0 0 0 9999px rgba(232, 198, 106, .025);
@@ -2249,7 +2249,7 @@
 .free-page-inline-popup {
   position: absolute;
   inset: 0;
-  z-index: 5000;
+  z-index: calc(var(--z-free-page) + 500);
   overflow: hidden;
   pointer-events: auto;
 }
@@ -2457,7 +2457,7 @@
 .free-page-stage-nav {
   position: absolute;
   box-sizing: border-box;
-  z-index: 1400;
+  z-index: calc(var(--z-floating) + 200);
   max-width: 100%;
   --fpe-nav-bg: rgba(7,12,21,.86);
   --fpe-nav-panel: rgba(7,12,21,.96);
@@ -2809,7 +2809,7 @@
 
 .free-page-floating-tooltip {
   position: fixed;
-  z-index: 20000;
+  z-index: calc(var(--z-free-page-bar) - 2000);
   width: max-content;
   max-width: min(340px, calc(100vw - 20px));
   padding: 9px 11px;
@@ -3049,7 +3049,7 @@
    passent aux vraies poignées dessous (routées via elementsFromPoint). */
 .free-page-sel-overlay {
   position: absolute;
-  z-index: 6000;
+  z-index: calc(var(--z-free-page) + 1500);
   pointer-events: none;
   box-sizing: border-box;
 }
@@ -3185,7 +3185,7 @@
 .free-page-block--image:active .free-page-image { cursor: grabbing; }
 
 .free-page-block--image.is-cropping {
-  z-index: 4900 !important;
+  z-index: calc(var(--z-free-page) + 400) !important;
   border-color: #8f72ff;
   box-shadow: 0 0 0 1px rgba(143,114,255,.3), 0 12px 28px rgba(0,0,0,.28);
 }
@@ -3987,7 +3987,7 @@
 
 .free-page-context-menu {
   position: fixed;
-  z-index: 12000;
+  z-index: var(--z-free-page-menu);
   display: grid;
   min-width: 168px;
   padding: 5px;
@@ -3999,7 +3999,7 @@
 
 .free-page-marquee {
   position: absolute;
-  z-index: 7000;
+  z-index: calc(var(--z-free-page) + 2500);
   box-sizing: border-box;
   border: 1px solid rgba(106,167,255,.82);
   border-radius: 4px;

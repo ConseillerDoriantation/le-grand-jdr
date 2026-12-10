@@ -23,7 +23,7 @@ import { loadCollection, updateInCol } from '../data/firestore.js';
 import { openModal, closeModalDirect, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import PAGES from './pages.js';
-import { _esc, _norm, _initials, normalizeImageUrl } from '../shared/html.js';
+import { _esc, _norm, _initials, normalizeImageUrl, plural } from '../shared/html.js';
 import {
   calcCA,
   calcPVMax,
@@ -1258,7 +1258,7 @@ function _renderRelationSide(graph) {
           `<span class="pp-rel-dir" style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}"><i></i><span class="pp-rel-dir-who">${_esc(d.fromLabel)} <span class="pp-rel-dir-arrow">→</span> ${_esc(d.toLabel)}</span><b>${_esc(d.label)}</b></span>`).join('');
         return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span class="pp-rel-duo-head">${aLabel} <i class="${edge.n >= 2 ? 'is-recip' : 'is-oneway'}"></i> ${bLabel}</span><em class="pp-rel-dirs">${rows}</em></button>`;
       }
-      return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span>${aLabel}</span><i></i><span>${bLabel}</span><em>${edge.n} aventure${edge.n > 1 ? 's' : ''}</em></button>`;
+      return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span>${aLabel}</span><i></i><span>${bLabel}</span><em>${plural(edge.n, 'aventure')}</em></button>`;
     }).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré pour le moment.' : 'Aucun duo pour le moment.'}</p>`}</div>
     ${bridges.length ? `<h3>${_ppIcon('relations')} Ponts entre tablées</h3><div class="pp-rel-chips">${bridges.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}"><i></i>${_esc(node.label)}</button>`).join('')}</div><p class="pp-rel-muted">Ces ${STORE.relMode === 'players' ? 'joueurs' : 'personnages'} ont partagé des aventures avec plusieurs tablées.</p>` : ''}`;
 }
@@ -1276,7 +1276,7 @@ function _renderRelationsScreen(items) {
         <label class="pp-relations-search">${_ppIcon('search')}<input type="search" placeholder="Trouver un ${STORE.relSource === 'declared' || STORE.relMode !== 'players' ? 'personnage' : 'joueur'}…" value="${_esc(STORE.relQuery)}" autocomplete="off" data-pp-action="relationSearch" data-pp-on="input"></label>
         ${STORE.relSource === 'declared'
           ? `<label class="pp-relations-min"><span>Afficher</span><input type="range" min="1" max="2" step="1" value="${Math.min(STORE.relMin, 2)}" data-pp-action="relationMin" data-pp-on="input"><output>${STORE.relMin >= 2 ? 'réciproques' : 'tous'}</output></label>`
-          : `<label class="pp-relations-min"><span>Liens d’au moins</span><input type="range" min="1" max="4" step="1" value="${STORE.relMin}" data-pp-action="relationMin" data-pp-on="input"><output>${STORE.relMin} aventure${STORE.relMin > 1 ? 's' : ''}</output></label>`}
+          : `<label class="pp-relations-min"><span>Liens d’au moins</span><input type="range" min="1" max="4" step="1" value="${STORE.relMin}" data-pp-action="relationMin" data-pp-on="input"><output>${plural(STORE.relMin, 'aventure')}</output></label>`}
       </div>
       <div class="pp-relations-stage" data-pp-action="relationClear">${graph.nodes.length ? _relationSvg(graph) : '<div class="pp-roster-empty">Aucun personnage à afficher.</div>'}<div class="pp-relations-zoom" aria-label="Navigation dans le réseau"><button type="button" data-pp-action="relationZoom" data-factor="1.25" aria-label="Dézoomer">−</button><button type="button" data-pp-action="relationResetView" aria-label="Recentrer le réseau" title="Recentrer">${_ppIcon('reset')}</button><button type="button" data-pp-action="relationZoom" data-factor="0.8" aria-label="Zoomer">+</button></div><div class="pp-relations-legend">${STORE.relSource === 'declared'
       ? `<span><i class="is-arrows"></i>flèche = sens du lien</span><span><i class="is-solid"></i>réciproque</span><span><i class="is-dashed"></i>à sens unique</span><span><i class="is-weight" style="background:#5dd5a8"></i>vert = amical</span><span><i class="is-weight" style="background:#ff8ca7"></i>rouge = hostile</span>`
@@ -1817,7 +1817,7 @@ Object.assign(ppHandlers, {
   relationMin: (el) => {
     STORE.relMin = Math.max(1, Math.min(4, Number(el.value) || 1));
     const output = el.nextElementSibling;
-    if (output) output.textContent = `${STORE.relMin} aventure${STORE.relMin > 1 ? 's' : ''}`;
+    if (output) output.textContent = `${plural(STORE.relMin, 'aventure')}`;
     _refreshRelationGraph({ syncRoute: false });
   },
   mobileBack:    () => { STORE.mobileDetail = false; _refreshView(); },
@@ -2051,7 +2051,7 @@ function _ppModalWordCount() {
   const text = document.querySelector('#pp-bio-editor .ql-editor, #pp-bio-editor .pp-rich-content')?.textContent?.trim() || '';
   const words = text ? text.split(/\s+/).length : 0;
   const target = document.getElementById('pp-mn-word-count');
-  if (target) target.textContent = `${words} mot${words > 1 ? 's' : ''}`;
+  if (target) target.textContent = `${plural(words, 'mot')}`;
 }
 
 function _ppMarkModalDirty() {
