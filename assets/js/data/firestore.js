@@ -1051,6 +1051,9 @@ export const serverTimestampValue = () => serverTimestamp();
 // Incrément atomique côté serveur (compteurs additionnés sans lecture préalable).
 export const incrementValue = (n = 1) => increment(n);
 
+// Suppression d'un champ dans un setDoc(merge) / updateDoc (ex. jour d'activité expiré).
+export const deleteFieldValue = () => deleteField();
+
 // ── Écritures ──────────────────────────────────
 // Avec un listener live actif sur la collection/doc, Firestore propage
 // l'écriture localement via latency-compensation : les observers sont

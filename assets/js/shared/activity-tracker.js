@@ -11,12 +11,12 @@
 // ouvert la nuit ne gonfle pas les chiffres. Le minuteur s'arrête quand
 // l'onglet est masqué.
 // ══════════════════════════════════════════════════════════════════════════════
-import { saveDoc, incrementValue, serverTimestampValue, getCurrentAdventureId } from '../data/firestore.js';
+import { saveDoc, incrementValue, deleteFieldValue, serverTimestampValue, getCurrentAdventureId } from '../data/firestore.js';
 import { STATE } from '../core/state.js';
 import { lsJson } from './local-storage.js';
 import {
   ACTIVITY_COL, ACTIVITY_IDLE_MS, ACTIVITY_SESSION_GAP_MS,
-  activityDayKey, addActivity, mergeActivity, isActivityEmpty, buildActivityPayload,
+  activityDayKey, addActivity, mergeActivity, isActivityEmpty, buildActivityPayload, activityPrunePlan,
 } from './activity-log.js';
 
 const TICK_MS = 60_000;
@@ -34,8 +34,8 @@ const _key = () => `jdr-activity:${_adv}:${_uid}`;
 const _read = () => {
   const state = lsJson.get(_key(), null);
   return state && typeof state === 'object'
-    ? { pending: state.pending || {}, lastFlushAt: Number(state.lastFlushAt) || 0, lastActiveAt: Number(state.lastActiveAt) || 0 }
-    : { pending: {}, lastFlushAt: 0, lastActiveAt: 0 };
+    ? { pending: state.pending || {}, lastFlushAt: Number(state.lastFlushAt) || 0, lastActiveAt: Number(state.lastActiveAt) || 0, prunedThrough: String(state.prunedThrough || '') }
+    : { pending: {}, lastFlushAt: 0, lastActiveAt: 0, prunedThrough: '' };
 };
 const _write = (state) => lsJson.set(_key(), state);
 
@@ -64,6 +64,11 @@ async function _flush({ force = false } = {}) {
   if (isActivityEmpty(state.pending)) return;
   if (!force && Date.now() - state.lastFlushAt < FLUSH_MS) return;
   const batch = state.pending;
+  // Jours expirés : supprimés du doc dans ce même envoi ; un tampon resté en
+  // localStorage plus longtemps que la rétention n'est pas renvoyé.
+  const prune = activityPrunePlan(state.prunedThrough);
+  Object.keys(batch).forEach(day => { if (day <= prune.cutoff) delete batch[day]; });
+  if (isActivityEmpty(batch)) { _write({ ...state, pending: {} }); return; }
   // Le tampon est vidé AVANT l'envoi : une fois confiée au SDK (file d'écritures
   // persistée), l'écriture n'est plus à nous. En cas d'échec, on la remet en file.
   _write({ ...state, pending: {}, lastFlushAt: Date.now() });
@@ -71,12 +76,15 @@ async function _flush({ force = false } = {}) {
   const uid = _uid;
   const adv = _adv;
   try {
+    const payload = buildActivityPayload(batch, incrementValue);
+    prune.days.forEach(day => { payload.days[day] = deleteFieldValue(); });
     await saveDoc(ACTIVITY_COL, uid, {
       uid,
       pseudo: STATE.profile?.pseudo || STATE.user?.email?.split('@')[0] || '?',
       lastSeen: serverTimestampValue(),
-      ...buildActivityPayload(batch, incrementValue),
+      ...payload,
     }, { silent: true });
+    if (prune.days.length && adv === _adv && uid === _uid) _write({ ..._read(), prunedThrough: prune.through });
   } catch {
     if (adv === _adv && uid === _uid) {
       const current = _read();

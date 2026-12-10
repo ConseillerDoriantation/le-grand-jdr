@@ -17,6 +17,12 @@ import { localDayKey } from './format.js';
 export const ACTIVITY_COL = 'activity';
 export const ACTIVITY_IDLE_MS = 10 * 60_000;     // sans saisie depuis 10 min → inactif
 export const ACTIVITY_SESSION_GAP_MS = 30 * 60_000; // reprise après 30 min → nouvelle connexion
+// Rétention : > plus grande plage de l'onglet Activité (90 j). Au-delà, les jours
+// sont supprimés du doc, sans lecture, dans l'envoi suivant (activityPrunePlan).
+export const ACTIVITY_KEEP_DAYS = 120;
+// Veille du premier jour jamais enregistré (onglet livré le 8/12/2026) : rien à purger avant.
+export const ACTIVITY_PRUNE_START = '2026-12-07';
+const ACTIVITY_PRUNE_MAX = 31; // jours supprimés au plus par envoi (rattrapage progressif)
 
 
 // Jour LOCAL (pas UTC) : une séance du soir reste sur la bonne date.
@@ -69,6 +75,24 @@ export function mergeActivity(target, source) {
 
 export function isActivityEmpty(pending) {
   return !Object.values(pending || {}).some(bucket => bucket && (bucket.s || bucket.m || Object.keys(bucket.n || {}).length));
+}
+
+// Jours à supprimer du doc à cet envoi, sans le lire : ceux qui suivent le
+// curseur `prunedThrough` (dernier jour déjà supprimé, gardé en localStorage)
+// jusqu'à `cutoff` (aujourd'hui − keepDays), au plus `max`. Supprimer un champ
+// absent ne coûte rien : un autre appareil peut rejouer la même plage.
+export function activityPrunePlan(prunedThrough, now = Date.now(), { keepDays = ACTIVITY_KEEP_DAYS, max = ACTIVITY_PRUNE_MAX } = {}) {
+  const base = new Date(now);
+  const cutoff = activityDayKey(new Date(base.getFullYear(), base.getMonth(), base.getDate() - keepDays));
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(prunedThrough || '') && prunedThrough > ACTIVITY_PRUNE_START ? prunedThrough : ACTIVITY_PRUNE_START;
+  const [y, m, d] = from.split('-').map(Number);
+  const days = [];
+  for (let i = 1; days.length < max; i += 1) {
+    const key = activityDayKey(new Date(y, m - 1, d + i));
+    if (key > cutoff) break;
+    days.push(key);
+  }
+  return { cutoff, days, through: days.at(-1) || from };
 }
 
 // Transforme les compteurs en charge utile setDoc(merge) : chaque feuille devient
