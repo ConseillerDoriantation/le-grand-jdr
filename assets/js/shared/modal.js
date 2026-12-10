@@ -378,7 +378,7 @@ export function confirmModal(message, {
         <div id="cm-message" style="font-size:.92rem;color:var(--text-soft);line-height:1.55;
           max-width:320px">${message}</div>
         <div style="display:flex;gap:.6rem;margin-top:.25rem;width:100%">
-          <button id="cm-confirm"
+          <button type="button" id="cm-confirm"
             style="flex:1;padding:.55rem 1rem;border-radius:10px;cursor:pointer;
               font-size:.87rem;font-weight:700;
               border:1px solid ${btnBorder};
@@ -387,7 +387,7 @@ export function confirmModal(message, {
             data-hov-bg="${danger ? 'rgba(255,107,107,.22)' : 'rgba(79,140,255,.22)'}">
             ${confirmLabel}
           </button>
-          <button id="cm-cancel"
+          <button type="button" id="cm-cancel"
             data-modal-initial-focus
             style="flex:1;padding:.55rem 1rem;border-radius:10px;cursor:pointer;
               font-size:.87rem;font-weight:600;
@@ -492,12 +492,12 @@ export function promptModal(label, {
         ${label ? `<label id="pm-label" for="pm-input" style="font-size:.9rem;color:var(--text-soft);line-height:1.5">${label}</label>` : ''}
         ${field}
         <div style="display:flex;gap:.6rem;margin-top:.1rem">
-          <button id="pm-confirm"
+          <button type="button" id="pm-confirm"
             style="flex:1;padding:.55rem 1rem;border-radius:10px;cursor:pointer;font-size:.87rem;
               font-weight:700;border:1px solid ${btnBorder};
               background:${btnBg};color:${btnColor};transition:background .12s,opacity .12s"
             data-hov-bg="${danger ? 'rgba(255,107,107,.22)' : 'rgba(79,140,255,.22)'}">${confirmLabel}</button>
-          <button id="pm-cancel"
+          <button type="button" id="pm-cancel"
             style="flex:1;padding:.55rem 1rem;border-radius:10px;cursor:pointer;font-size:.87rem;
               font-weight:600;border:1px solid var(--border-strong);
               background:var(--bg-elevated);color:var(--text-muted);transition:background .12s"

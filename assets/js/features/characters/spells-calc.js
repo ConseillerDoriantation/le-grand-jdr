@@ -21,7 +21,7 @@ import {
   _calcAfflictionDot, _autoSourceAfflictionDot, _calcEnchantDegats,
   _hasLaceration, _calcLaceration, _calcChance, _calcDrainPct, _calcConcentrationDD, _calcAfflictionDD, scaleSpellDiceFormula,
 } from '../../shared/spell-math.js';
-import { foldText } from '../../shared/html.js';
+import { foldText, plural } from '../../shared/html.js';
 export {
   _calcAfflictionDot, _autoSourceAfflictionDot, _calcEnchantDegats,
   _hasLaceration, _calcLaceration, _calcDrainPct, _calcAfflictionDD,
@@ -948,7 +948,7 @@ function _buildClassicSortResume(s) {
   const duration = Math.max(0, parseInt(s?.classicDuration ?? s?.dureeBase) || 0);
   lines.push({
     icon: '',
-    label: `${action} · ${duration ? `Persistant ${duration} tour${duration > 1 ? 's' : ''}` : 'Instantané'}`,
+    label: `${action} · ${duration ? `Persistant ${plural(duration, 'tour')}` : 'Instantané'}`,
     detail: s?.cooldownTurns ? `Recharge : ${parseInt(s.cooldownTurns) || 0} tour(s)` : '',
   });
 
@@ -964,8 +964,8 @@ function _buildClassicSortResume(s) {
     const selected = Array.isArray(s?.invocation?.ids) ? s.invocation.ids.filter(Boolean).length : 0;
     lines.push({
       icon:'🐾',
-      label:`${maxInv} invocation${maxInv > 1 ? 's' : ''}`,
-      detail:selected ? `${selected} présélectionnée${selected > 1 ? 's' : ''} · placement libre dans la portée` : 'Choix au lancement · placement libre dans la portée',
+      label:`${plural(maxInv, 'invocation')}`,
+      detail:selected ? `${plural(selected, 'présélectionnée')} · placement libre dans la portée` : 'Choix au lancement · placement libre dans la portée',
     });
   } else {
     lines.push({ icon:'✨', label:s?.effet || 'Effet utilitaire', detail:'Aucun dégât ni soin automatique' });
@@ -1197,7 +1197,7 @@ export function _buildSortResume(s, c) {
         baseLbl,
         nbDur > 0 ? `+${runeBonus} (Durée ×${nbDur})` : '',
       ].filter(Boolean).join(' · ');
-      lines.push({ icon:'⏱️', label:`${duree} tour${duree > 1 ? 's' : ''}`, detail });
+      lines.push({ icon:'⏱️', label:`${plural(duree, 'tour')}`, detail });
     }
   }
 
@@ -1250,12 +1250,12 @@ export function _buildSortResume(s, c) {
         const auto = base + nbAmp;
         const manual = Number.isFinite(parseInt(s.enchantStateMoveBonus)) ? parseInt(s.enchantStateMoveBonus) : null;
         const bonus = manual != null ? manual : auto;
-        detailParts.push(`+${bonus} case${bonus > 1 ? 's' : ''} de déplacement${manual != null && manual !== auto ? ' · naturel' : ''}`);
+        detailParts.push(`+${plural(bonus, 'case')} de déplacement${manual != null && manual !== auto ? ' · naturel' : ''}`);
       }
       if (eff.rangeBonus != null) {
         const base = Number.isFinite(parseInt(eff.rangeBonus)) ? parseInt(eff.rangeBonus) : 0;
         const bonus = base + nbAmp;
-        detailParts.push(`+${bonus} case${bonus > 1 ? 's' : ''} de portée d'attaque`);
+        detailParts.push(`+${plural(bonus, 'case')} de portée d'attaque`);
       }
       if (eff.attackBy === 'adv') detailParts.push('avantage aux attaques');
       if (eff.attackAgainstRanged === 'dis') detailParts.push('désavantage aux attaques à distance contre la cible');

@@ -11,7 +11,7 @@ import { loadCollection, deleteFromCol, getDocData, saveDoc, updateInCol, batchU
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { openModal, closeModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
-import { _esc, foldText, slugify } from '../shared/html.js';
+import { _esc, foldText, slugify, plural as fmtPlural } from '../shared/html.js';
 import { STATE } from '../core/state.js';
 import { _ensureFeatureCss, navigate } from '../core/navigation.js';
 import { attachDropAndResize } from '../shared/image-crop.js';
@@ -29,7 +29,7 @@ import { registerActions } from '../core/actions.js';
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
-import { localDayKey } from '../shared/format.js';
+import { localDayKey, textColor } from '../shared/format.js';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 const DEFAULT_ACH_CATS = [
@@ -891,7 +891,7 @@ function _achPickOptionsHtml(items, selectedId) {
 
 const ACH_CONTRIB_COLORS = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'];
 function _achContribCountLabel(count) {
-  return count > 0 ? `${count} sélectionné${count > 1 ? 's' : ''}` : 'Aucun sélectionné';
+  return count > 0 ? `${fmtPlural(count, 'sélectionné')}` : 'Aucun sélectionné';
 }
 function _achContribOptionHtml(character, selectedIds) {
   const name = character.nom || '?';
@@ -981,7 +981,7 @@ export function openAchievementModal(id = null, preset = {}) {
     <div class="achm">
       ${preset.context ? `<p class="achm-chronicle-context">${_esc(preset.context)}</p>` : ''}
 
-      ${preset.series && _achSeries.files.length ? `<div class="ach-series"><div><strong>Création en série</strong><span>${_achSeries.files.length} image${_achSeries.files.length > 1 ? 's' : ''} restante${_achSeries.files.length > 1 ? 's' : ''}</span></div><div class="ach-series-queue">${_achSeries.files.slice(0, 7).map((file, index) => `<span class="${index === 0 ? 'active' : ''}" title="${_esc(file.name || `Image ${index + 1}`)}"><img src="${_esc(_achSeriesPreview(file))}" alt=""><b>${index + 1}</b></span>`).join('')}</div><button data-action="_achSkipSeriesImage">Ignorer cette image</button></div>` : ''}
+      ${preset.series && _achSeries.files.length ? `<div class="ach-series"><div><strong>Création en série</strong><span>${fmtPlural(_achSeries.files.length, 'image')} restante${_achSeries.files.length > 1 ? 's' : ''}</span></div><div class="ach-series-queue">${_achSeries.files.slice(0, 7).map((file, index) => `<span class="${index === 0 ? 'active' : ''}" title="${_esc(file.name || `Image ${index + 1}`)}"><img src="${_esc(_achSeriesPreview(file))}" alt=""><b>${index + 1}</b></span>`).join('')}</div><button type="button" data-action="_achSkipSeriesImage">Ignorer cette image</button></div>` : ''}
 
       <div class="achm-scroll">
 
@@ -1671,7 +1671,7 @@ async function _achApplyBulkCategory(categoryId) {
     _achPatchCategoriesLocally(after);
     _achBulkSelected.clear();
     await _achRenderContentPreserveViewport({ force: true });
-    showNotif(`${selected.length} haut${selected.length > 1 ? 's' : ''}-fait${selected.length > 1 ? 's' : ''} classé${selected.length > 1 ? 's' : ''} dans ${category?.label || 'la catégorie'}.`, 'success', {
+    showNotif(`${fmtPlural(selected.length, 'haut')}-fait${selected.length > 1 ? 's' : ''} classé${selected.length > 1 ? 's' : ''} dans ${category?.label || 'la catégorie'}.`, 'success', {
       duration: 8000,
       action: {
         label: '↶ Annuler',
@@ -1730,7 +1730,7 @@ async function _achBulkFeatured() {
     _achPatchFeaturedLocally(updates);
     _achBulkSelected.clear();
     await _achRenderContentPreserveViewport({ force: true });
-    showNotif(`${selected.length} haut${selected.length > 1 ? 's' : ''}-fait${selected.length > 1 ? 's' : ''} ${featured ? 'mis à la une' : 'retirés de la une'}.`, 'success');
+    showNotif(`${fmtPlural(selected.length, 'haut')}-fait${selected.length > 1 ? 's' : ''} ${featured ? 'mis à la une' : 'retirés de la une'}.`, 'success');
   } catch (error) { notifySaveError(error); }
   finally { _achLocalMutationDepth = Math.max(0, _achLocalMutationDepth - 1); }
 }
@@ -2005,8 +2005,8 @@ function _achCardHTML(item, isAdmin, canSort = false) {
     ? `<button type="button" class="ach-tile-action ach-sort-handle" data-ach-drag="${_esc(item.titre || 'Haut-Fait')}" title="${STORE.filter === 'all' ? 'Réordonner à la même date' : 'Glisser pour déplacer'} · flèches au clavier" aria-label="Déplacer ${_esc(item.titre || 'ce haut-fait')}">⠿</button>` : '';
   const adminHtml = isAdmin && !_achBulkMode ? `<div class="ach-admin-btns">
     ${handle}
-    <button class="ach-tile-action${item.featured ? ' is-on' : ''}" data-action="_achToggleFeatured" data-id="${item.id}" data-stop-propagation title="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}" aria-label="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}">★</button>
-    <button class="ach-tile-action" data-action="editAchievement" data-id="${item.id}" data-stop-propagation title="Modifier" aria-label="Modifier">✎</button>
+    <button type="button" class="ach-tile-action${item.featured ? ' is-on' : ''}" data-action="_achToggleFeatured" data-id="${item.id}" data-stop-propagation title="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}" aria-label="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}">★</button>
+    <button type="button" class="ach-tile-action" data-action="editAchievement" data-id="${item.id}" data-stop-propagation title="Modifier" aria-label="Modifier">✎</button>
   </div>` : '';
 
   const imageHtml = item.imageUrl
@@ -2148,14 +2148,14 @@ function _achChapterHeaderHtml(group, index) {
   const title = STORE.group === 'month' ? _achMonthLabel(group.key) : (mission?.titre || 'Interlude');
   const overline = STORE.group === 'mission' ? (mission?.acte || 'Hors Trame') : `Chapitre ${index + 1}`;
   const dates = group.items.map(item => parseDate(item.date)).filter(Boolean).sort((a, b) => a - b);
-  const range = dates.length ? `${_formatDateFr(new Date(dates[0]).toISOString().slice(0, 10))}${dates.length > 1 ? ` — ${_formatDateFr(new Date(dates.at(-1)).toISOString().slice(0, 10))}` : ''}` : '';
+  const range = dates.length ? `${_formatDateFr(localDayKey(new Date(dates[0])))}${dates.length > 1 ? ` — ${_formatDateFr(localDayKey(new Date(dates.at(-1))))}` : ''}` : '';
   const contributorIds = [...new Set(group.items.flatMap(item => item.contributeurs || []))].slice(0, 5);
   const contributors = contributorIds.map(id => (STATE.characters || []).find(character => character.id === id)).filter(Boolean);
   return `<header class="ach-chapter-head"${mission?.imageUrl ? ` style="--chapter-art:url('${_esc(mission.imageUrl)}')"` : ''}>
     <div class="ach-chapter-art">${mission?.imageUrl ? `<img src="${_esc(mission.imageUrl)}" alt="">` : '<span>✦</span>'}</div>
-    <div class="ach-chapter-copy"><small>${_esc(overline)}</small><h2>${_esc(title)}</h2><p>${_esc(range)}${range ? ' · ' : ''}${group.items.length} souvenir${group.items.length > 1 ? 's' : ''}</p></div>
+    <div class="ach-chapter-copy"><small>${_esc(overline)}</small><h2>${_esc(title)}</h2><p>${_esc(range)}${range ? ' · ' : ''}${fmtPlural(group.items.length, 'souvenir')}</p></div>
     <div class="ach-chapter-avatars">${contributors.map(character => characterAvatarHtml(character, { className: 'ach-chapter-avatar' })).join('')}</div>
-    ${STATE.isAdmin ? `<button class="ach-chapter-add" data-action="${mission ? '_achCreateForMission' : 'openAchievementModal'}"${mission ? ` data-mission-id="${_esc(mission.id)}"` : ''}>+ Ajouter</button>` : ''}
+    ${STATE.isAdmin ? `<button type="button" class="ach-chapter-add" data-action="${mission ? '_achCreateForMission' : 'openAchievementModal'}"${mission ? ` data-mission-id="${_esc(mission.id)}"` : ''}>+ Ajouter</button>` : ''}
   </header>`;
 }
 
@@ -2373,7 +2373,7 @@ function _achMissionContextHtml(missionFilter, count) {
     <div class="ach-mission-context-main">
       <small>${_esc(meta)}</small>
       <strong>${_esc(title)}</strong>
-      <em>${count} haut${count > 1 ? 's' : ''}-fait${count > 1 ? 's' : ''} affiche${count > 1 ? 's' : ''}</em>
+      <em>${fmtPlural(count, 'haut')}-fait${count > 1 ? 's' : ''} affiche${count > 1 ? 's' : ''}</em>
     </div>
     <div class="ach-mission-context-actions">
       <button type="button" data-action="_achSetMissionFilter" data-mission-id="all">Tout revoir</button>
@@ -2443,7 +2443,7 @@ function _renderMissionGroups(items) {
 
   const backHtml = isIsolated ? `<div class="ach-mission-return">
     <button type="button" data-action="_achSetMissionFilter" data-mission-id="all">← Toutes les missions</button>
-    <span>${groups.length ? `${groups[0].items.length} haut${groups[0].items.length > 1 ? 's' : ''}-fait${groups[0].items.length > 1 ? 's' : ''} affiché${groups[0].items.length > 1 ? 's' : ''}` : 'Aucun haut-fait affiché'}</span>
+    <span>${groups.length ? `${fmtPlural(groups[0].items.length, 'haut')}-fait${groups[0].items.length > 1 ? 's' : ''} affiché${groups[0].items.length > 1 ? 's' : ''}` : 'Aucun haut-fait affiché'}</span>
   </div>` : '';
 
   return `${backHtml}<div class="ach-mission-board">
@@ -2477,7 +2477,7 @@ function _renderMissionGroups(items) {
           <span class="ach-mission-group-main">
             <small>${mission ? (mission.type === 'event' ? 'Événement de Trame' : 'Mission de Trame') : 'Non classés'}</small>
             <strong>${_esc(title)}</strong>
-            <em>${_esc(meta || 'Trame')} · ${count} haut${count > 1 ? 's' : ''}-fait${count > 1 ? 's' : ''}${latestDate ? ` · dernier : ${_esc(latestDate)}` : ''}</em>
+            <em>${_esc(meta || 'Trame')} · ${fmtPlural(count, 'haut')}-fait${count > 1 ? 's' : ''}${latestDate ? ` · dernier : ${_esc(latestDate)}` : ''}</em>
           </span>
           <span class="ach-mission-group-actions">
             ${mission ? `<button type="button" class="ach-mission-group-btn" data-action="_achOpenMission" data-id="${_esc(mission.id)}">Mission</button>` : ''}
@@ -2610,7 +2610,7 @@ function _achRenderControlsExtras() {
           </label>` : ''}
           <button type="button" class="ach-mission-option${missionFilter === 'all' ? ' active' : ''}" data-action="_achSetMissionFilter" data-mission-id="all">
             <span class="ach-mission-option-icon">✦</span>
-            <span class="ach-mission-option-main"><b>Toutes les missions</b><small>${missionBase.length} haut${missionBase.length > 1 ? 's' : ''}-fait${missionBase.length > 1 ? 's' : ''}</small></span>
+            <span class="ach-mission-option-main"><b>Toutes les missions</b><small>${fmtPlural(missionBase.length, 'haut')}-fait${missionBase.length > 1 ? 's' : ''}</small></span>
             <span class="ach-mission-option-count">${missionBase.length}</span>
           </button>
           ${noMissionCount || missionFilter === '__none' ? `<button type="button" class="ach-mission-option${missionFilter === '__none' ? ' active' : ''}" data-action="_achSetMissionFilter" data-mission-id="__none">
@@ -2674,7 +2674,7 @@ function _achRenderControlsExtras() {
             <span class="ach-player-option-all">Tous</span>
             <span class="ach-player-option-main">
               <strong>Tous les joueurs</strong>
-              <small>${visible.length} haut${visible.length > 1 ? 's' : ''}-fait${visible.length > 1 ? 's' : ''}</small>
+              <small>${fmtPlural(visible.length, 'haut')}-fait${visible.length > 1 ? 's' : ''}</small>
             </span>
             <span class="ach-player-option-count">${visible.length}</span>
             <span class="ach-player-option-check">${selectedIds.length ? '+' : '✓'}</span>
@@ -2696,7 +2696,7 @@ function _achRenderControlsExtras() {
             })}
             <span class="ach-player-option-main">
               <strong>${_esc(c.nom||'?')}</strong>
-              <small>${count ? `${count} haut${count > 1 ? 's' : ''}-fait${count > 1 ? 's' : ''}` : 'Aucun pour le moment'}</small>
+              <small>${count ? `${fmtPlural(count, 'haut')}-fait${count > 1 ? 's' : ''}` : 'Aucun pour le moment'}</small>
             </span>
             <span class="ach-player-option-count">${count}</span>
             <span class="ach-player-option-check">${isOn ? '✓' : '+'}</span>
@@ -2728,7 +2728,7 @@ function _achNewBannerHtml(items) {
     const category = _achCategoryFor(item);
     return `<span>${item.imageUrl ? `<img src="${_esc(item.imageUrl)}" alt="">` : _esc(item.emoji || category.emoji)}</span>`;
   }).join('');
-  return `<aside class="ach-new-banner"><div class="ach-new-stack">${previews}</div><div class="ach-new-copy"><strong>${fresh.length} nouveau${fresh.length > 1 ? 'x' : ''} haut${fresh.length > 1 ? 's' : ''}-fait${fresh.length > 1 ? 's' : ''}</strong><small> depuis ta dernière visite${mission?.titre ? ` · ${_esc(mission.titre)}` : ''}</small></div><button data-action="_achShowNew" data-id="${_esc(first.id)}">Voir</button><button data-action="_achMarkSeen">Marquer comme vus</button></aside>`;
+  return `<aside class="ach-new-banner"><div class="ach-new-stack">${previews}</div><div class="ach-new-copy"><strong>${fresh.length} nouveau${fresh.length > 1 ? 'x' : ''} haut${fresh.length > 1 ? 's' : ''}-fait${fresh.length > 1 ? 's' : ''}</strong><small> depuis ta dernière visite${mission?.titre ? ` · ${_esc(mission.titre)}` : ''}</small></div><button type="button" data-action="_achShowNew" data-id="${_esc(first.id)}">Voir</button><button type="button" data-action="_achMarkSeen">Marquer comme vus</button></aside>`;
 }
 
 function _achDisposeChronicle() {
@@ -2816,7 +2816,7 @@ function _achRailHtml(items) {
         const art = marker.item.imageUrl
           ? `<span class="ach-rail-tip-art"><img ${_achImgSrcAttr(marker.item.imageUrl)} alt=""></span>`
           : `<span class="ach-rail-tip-art">${_esc(marker.item.emoji || category.emoji)}</span>`;
-        return `${marker.showBand ? `<b class="ach-rail-year" style="--rail-y:${position}%">${_esc(marker.band)}</b>` : ''}<button class="${marker.showBand ? 'is-band ' : ''}${marker.fresh ? 'is-new' : ''}" style="--rail-y:${position}%" data-action="_achRailJump" data-id="${_esc(marker.item.id)}" data-ach-rail-id="${_esc(marker.item.id)}" title="${_esc(marker.label)}"><span class="ach-rail-tick"></span><em class="ach-rail-tip">${art}<span><small>${_esc(marker.band)}</small><b>${_esc(marker.label)}</b></span></em></button>`;
+        return `${marker.showBand ? `<b class="ach-rail-year" style="--rail-y:${position}%">${_esc(marker.band)}</b>` : ''}<button type="button" class="${marker.showBand ? 'is-band ' : ''}${marker.fresh ? 'is-new' : ''}" style="--rail-y:${position}%" data-action="_achRailJump" data-id="${_esc(marker.item.id)}" data-ach-rail-id="${_esc(marker.item.id)}" title="${_esc(marker.label)}"><span class="ach-rail-tick"></span><em class="ach-rail-tip">${art}<span><small>${_esc(marker.band)}</small><b>${_esc(marker.label)}</b></span></em></button>`;
       }).join('')}
     </div>
   </nav>`;
@@ -2830,7 +2830,7 @@ function _achEndHtml(items = []) {
   const characters = new Set(items.flatMap(item => item.contributeurs || [])).size;
   const filtered = (STORE.filter || 'all') !== 'all' || (STORE.missionFilter || 'all') !== 'all' || _achSelectedCharIds().length || !!(STORE.search || '').trim();
   const reverse = (STORE.filter || 'all') === 'all' && STORE.galleryOrder === 'desc';
-  return `<footer class="ach-fresque-end"><span>✦</span><strong>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</strong><p>${items.length} souvenir${items.length > 1 ? 's' : ''}${months ? ` · ${months} mois d’aventure` : ''}${characters ? ` · ${characters} personnage${characters > 1 ? 's' : ''}` : ''}</p><div>${STATE.isAdmin && !reverse ? '<button class="is-primary" data-action="openAchievementModal">+ Ajouter la suite</button>' : ''}${filtered ? '<button data-action="_achResetFilters">Voir toute la galerie</button>' : ''}<button data-action="_achScrollTop">Revenir au début</button></div></footer>`;
+  return `<footer class="ach-fresque-end"><span>✦</span><strong>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</strong><p>${fmtPlural(items.length, 'souvenir')}${months ? ` · ${months} mois d’aventure` : ''}${characters ? ` · ${fmtPlural(characters, 'personnage')}` : ''}</p><div>${STATE.isAdmin && !reverse ? '<button type="button" class="is-primary" data-action="openAchievementModal">+ Ajouter la suite</button>' : ''}${filtered ? '<button type="button" data-action="_achResetFilters">Voir toute la galerie</button>' : ''}<button type="button" data-action="_achScrollTop">Revenir au début</button></div></footer>`;
 }
 
 // ── Rendu du contenu (filtre + vue) ──────────────────────────────────────────
@@ -2921,10 +2921,10 @@ async function _achRenderContent({ force=false } = {}) {
     else if (charName) { title = `Aucun haut-fait`; sub = `pour « ${_esc(charName)} »`; }
     const hasActiveFilters = filter !== 'all' || missionFilter !== 'all' || selectedCharIds.length > 0 || !!search;
     const resetAction = hasActiveFilters
-      ? `<button class="btn btn-outline btn-sm" data-action="_achResetFilters">Réinitialiser les filtres</button>`
+      ? `<button type="button" class="btn btn-outline btn-sm" data-action="_achResetFilters">Réinitialiser les filtres</button>`
       : '';
     const createAction = STATE.isAdmin && !search
-      ? `<button class="btn btn-gold btn-sm" data-action="openAchievementModal">＋ Créer un haut-fait</button>`
+      ? `<button type="button" class="btn btn-gold btn-sm" data-action="openAchievementModal">＋ Créer un haut-fait</button>`
       : '';
     contentEl.innerHTML = `
       ${missionContextHtml}
@@ -3103,7 +3103,7 @@ function _achAdvanceSlideshow() {
     if (overlay) {
       const chronicle = STORE.view === 'timeline';
       const reverse = chronicle ? STORE.timelineDesc : STORE.galleryOrder === 'desc';
-      overlay.insertAdjacentHTML('beforeend', `<div class="ach-lb-card ach-lb-card--end"><div><small>${chronicle ? 'Fin de la chronique' : 'Fin de la fresque'}</small><h2>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</h2><p>${items.length} souvenir${items.length > 1 ? 's' : ''} parcouru${items.length > 1 ? 's' : ''}</p><button type="button" data-action="_achRestartSlideshow">Recommencer</button></div></div>`);
+      overlay.insertAdjacentHTML('beforeend', `<div class="ach-lb-card ach-lb-card--end"><div><small>${chronicle ? 'Fin de la chronique' : 'Fin de la fresque'}</small><h2>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</h2><p>${fmtPlural(items.length, 'souvenir')} parcouru${items.length > 1 ? 's' : ''}</p><button type="button" data-action="_achRestartSlideshow">Recommencer</button></div></div>`);
     }
     return;
   }
@@ -3388,7 +3388,7 @@ function _achLightboxStripHtml(items, activeId) {
     const separator = group && group !== previousGroup ? `<span class="ach-lb-strip-separator" title="${_esc(label)}"></span>` : '';
     previousGroup = group;
     const category = _achCategoryFor(entry);
-    return `${separator}<button class="${entry.id === activeId ? 'active' : ''}" data-action="_achOpenLightbox" data-id="${_esc(entry.id)}" data-stop-propagation title="${_esc(entry.titre || 'Haut-Fait')}">${entry.imageUrl ? `<img src="${_esc(entry.imageUrl)}" alt="" loading="lazy" decoding="async">` : `<span>${entry.emoji || category.emoji}</span>`}</button>`;
+    return `${separator}<button type="button" class="${entry.id === activeId ? 'active' : ''}" data-action="_achOpenLightbox" data-id="${_esc(entry.id)}" data-stop-propagation title="${_esc(entry.titre || 'Haut-Fait')}">${entry.imageUrl ? `<img src="${_esc(entry.imageUrl)}" alt="" loading="lazy" decoding="async">` : `<span>${entry.emoji || category.emoji}</span>`}</button>`;
   }).join('');
 }
 
@@ -3450,7 +3450,8 @@ function _achOpenLightbox(itemId) {
   </div>` : '';
   const overlay = document.createElement('div');
   overlay.id = 'ach-lightbox';
-  overlay.className = `ach-lightbox-rich${_achSlideshowTimer ? ' is-slideshow' : ''}`;
+  // theme-night : visionneuse sur fond noir dans les deux thèmes (tokens.css).
+  overlay.className = `ach-lightbox-rich theme-night${_achSlideshowTimer ? ' is-slideshow' : ''}`;
   overlay.dataset.itemId = item.id;
   const crumbArt = mission?.imageUrl
     ? `<span class="ach-lb-crumb-art"><img src="${_esc(mission.imageUrl)}" alt=""></span>`
@@ -3460,7 +3461,7 @@ function _achOpenLightbox(itemId) {
       <div class="ach-lb-crumb">${crumbArt}<span><small>${_esc(mission?.acte || 'Galerie')}</small><b>${_esc(mission?.titre || 'Hauts-Faits')}</b></span></div>
       <strong class="ach-lb-position">${navIndex + 1} / ${navItems.length}</strong>
       <span class="ach-lb-spacer"></span>
-      <button class="ach-lb-slideshow${_achSlideshowTimer ? ' active' : ''}" data-action="_achToggleSlideshow" data-stop-propagation>▶ <span>Diaporama</span></button>
+      <button type="button" class="ach-lb-slideshow${_achSlideshowTimer ? ' active' : ''}" data-action="_achToggleSlideshow" data-stop-propagation>▶ <span>Diaporama</span></button>
       <button class="ach-lb-close" type="button" aria-label="Fermer" title="Fermer (Échap)">×</button>
     </header>
     <div class="ach-lb-frame" style="--c:${cat.color};--c-glow:${cat.glow};--c-line:${cat.line}">
@@ -3470,7 +3471,7 @@ function _achOpenLightbox(itemId) {
           : `<div class="ach-lb-empty-rich">${item.emoji || cat.emoji}</div>`}
       </div>
       <aside class="ach-lb-info${item.imageUrl ? '' : ' is-empty'}">
-        <div class="ach-lb-cat" style="background:${cat.glow};border-color:${cat.line};color:${cat.color}">${cat.emoji} ${cat.label}</div>
+        <div class="ach-lb-cat" style="background:${cat.glow};border-color:${cat.line};color:${textColor(cat.color)}">${cat.emoji} ${cat.label}</div>
         <div class="ach-lb-title">${_esc(item.titre || 'Haut-Fait')}</div>
         <div class="ach-lb-meta-line">${dateDisplay ? `<span class="ach-lb-date">${_esc(dateDisplay)}</span>` : ''}${secretHtml}</div>
         ${item.description ? `<div class="ach-lb-desc">${_esc(item.description)}</div>` : ''}

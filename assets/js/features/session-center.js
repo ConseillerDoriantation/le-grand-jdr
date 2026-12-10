@@ -4,7 +4,7 @@ import { registerActions } from '../core/actions.js';
 import {
   saveDoc,
 } from '../data/firestore.js';
-import { _esc, foldText } from '../shared/html.js';
+import { _esc, foldText, plural } from '../shared/html.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { dedupeQuestParticipants } from '../shared/participants.js';
 import { isFeatureEnabled } from '../shared/features.js';
@@ -231,7 +231,7 @@ function _sessionSelectorHtml() {
   return `<div class="sc-selector" role="tablist" aria-label="Choisir une séance">
     ${STORE.sessions.slice(0, 14).map(session => {
       const status = _sessionStatusMeta(session);
-      return `<button class="sc-session-tab ${session.key === STORE.selectedKey ? 'active' : ''}"
+      return `<button type="button" class="sc-session-tab ${session.key === STORE.selectedKey ? 'active' : ''}"
         role="tab" aria-selected="${session.key === STORE.selectedKey}"
         data-action="_scSelectSession" data-key="${_esc(session.key)}">
         <span class="sc-session-tab-date">${_esc(_dateLabel(session.date, { short: true }))}</span>
@@ -259,7 +259,7 @@ function _issuesFor(session, participants, availCounts) {
   else if (!session.groupId) issues.push({ text: 'Groupe non relié', action: 'story' });
   if (!participants.length) issues.push({ text: 'Aucun participant', action: 'story' });
   if (session.status === 'planned' && participants.length && availCounts.missing) {
-    issues.push({ text: `${availCounts.missing} disponibilité${availCounts.missing > 1 ? 's' : ''} manquante${availCounts.missing > 1 ? 's' : ''}`, action: 'agenda' });
+    issues.push({ text: `${plural(availCounts.missing, 'disponibilité')} manquante${availCounts.missing > 1 ? 's' : ''}`, action: 'agenda' });
   }
   if (session.status === 'completed' && !session.missionId) {
     issues.push({ text: 'Statistiques à relier', action: 'stats' });
@@ -349,7 +349,7 @@ function _journalActions(session) {
 }
 
 function _journalActionHtml(action) {
-  return `<button class="sc-journal-action ${action.tone || ''}" data-action="${action.action}" ${action.attrs || ''}>
+  return `<button type="button" class="sc-journal-action ${action.tone || ''}" data-action="${action.action}" ${action.attrs || ''}>
     <span>${_esc(action.label)}</span>
     <small>${_esc(action.note || '')}</small>
   </button>`;
@@ -376,7 +376,7 @@ function _nextDecision(session, participants, availCounts, issues, closure) {
     if (availCounts.missing || availCounts.no) {
       return {
         label: 'Verrouiller le groupe',
-        text: `${availCounts.missing} sans réponse · ${availCounts.no} indisponible${availCounts.no > 1 ? 's' : ''}`,
+        text: `${availCounts.missing} sans réponse · ${plural(availCounts.no, 'indisponible')}`,
         detail: 'La prochaine action utile est de confirmer qui joue vraiment.',
         tone: 'blue',
       };
@@ -435,7 +435,7 @@ function _sessionDecisionHtml(session, participants, availCounts, issues) {
   const rows = [
     _decisionStatus('Mission', session.missionId ? session.missionLabel : 'Non reliée', !!session.missionId),
     _decisionStatus('Groupe', session.orphanedGroup ? 'Groupe supprimé' : session.groupId ? session.groupLabel : 'Non relié', !!session.groupId && !session.orphanedGroup, session.orphanedGroup ? 'warn' : ''),
-    _decisionStatus('Participants', participants.length ? `${participants.length} personnage${participants.length > 1 ? 's' : ''}` : 'Aucun personnage', !!participants.length),
+    _decisionStatus('Participants', participants.length ? `${plural(participants.length, 'personnage')}` : 'Aucun personnage', !!participants.length),
     hasAvailTarget
       ? _decisionStatus('Disponibilités', `${availCounts.ok} ok · ${availCounts.maybe} incertain · ${availCounts.missing} absent`, !availCounts.missing && !availCounts.no, availCounts.no ? 'warn' : '')
       : _decisionStatus('Trace VTT', session.hasStats ? 'Récapitulatif disponible' : 'Aucune donnée reliée', session.hasStats, session.status === 'past' ? 'warn' : ''),
@@ -478,8 +478,8 @@ function _renderSelectedSession() {
           <p>Planifie une date, relie un groupe à sa mission, puis le récapitulatif se remplira automatiquement après le VTT.</p>
         </div>
         <div class="sc-empty-actions">
-          ${isFeatureEnabled('agenda') ? '<button class="sc-empty-primary" data-action="_scNavigate" data-page="agenda">Planifier une séance</button>' : ''}
-          ${isFeatureEnabled('story') ? '<button class="sc-empty-secondary" data-action="_scNavigate" data-page="story">Préparer la trame</button>' : ''}
+          ${isFeatureEnabled('agenda') ? '<button type="button" class="sc-empty-primary" data-action="_scNavigate" data-page="agenda">Planifier une séance</button>' : ''}
+          ${isFeatureEnabled('story') ? '<button type="button" class="sc-empty-secondary" data-action="_scNavigate" data-page="story">Préparer la trame</button>' : ''}
         </div>
       </div>`;
     return;
@@ -535,20 +535,20 @@ function _renderSelectedSession() {
         <div class="sc-context-group">
           <span>${_esc(session.groupLabel)}${session.orphanedGroup ? ' · supprimé' : ''}</span>
           <span class="sc-avatar-stack">${participants.slice(0, 6).map(p => _avatarHtml(p, 30)).join('')}</span>
-          <span>${participants.length} participant${participants.length > 1 ? 's' : ''}</span>
+          <span>${plural(participants.length, 'participant')}</span>
         </div>
         ${conclusionHtml}
       </div>
       <div class="sc-primary-actions">
-        ${feature('vtt') ? `<button class="sc-enter-table" data-action="_scNavigate" data-page="vtt">
+        ${feature('vtt') ? `<button type="button" class="sc-enter-table" data-action="_scNavigate" data-page="vtt">
           <span class="sc-enter-table-icon" aria-hidden="true">▶</span>
           <span class="sc-enter-table-copy">
             <small>Table VTT</small>
             <strong>Entrer dans la table</strong>
           </span>
         </button>` : ''}
-        ${session.missionId && feature('story') ? `<button class="btn btn-outline" data-action="_scOpenMission" data-id="${_esc(session.missionId)}">Voir la mission</button>` : ''}
-        ${STATE.isAdmin && session.source === 'agenda' ? `<button class="btn btn-outline sc-remove-session" data-action="_scRemoveSession"
+        ${session.missionId && feature('story') ? `<button type="button" class="btn btn-outline" data-action="_scOpenMission" data-id="${_esc(session.missionId)}">Voir la mission</button>` : ''}
+        ${STATE.isAdmin && session.source === 'agenda' ? `<button type="button" class="btn btn-outline sc-remove-session" data-action="_scRemoveSession"
           data-quest-id="${_esc(session.raw?.questId || '')}" data-date="${_esc(session.raw?.date || '')}" data-slot="${_esc(session.raw?.slot || '')}">
           Retirer la programmation
         </button>` : ''}
@@ -557,22 +557,22 @@ function _renderSelectedSession() {
 
     <details class="sc-details">
       <summary>
-        <span class="sc-details-copy"><strong>Détails de la séance</strong><small>${participants.length} participant${participants.length > 1 ? 's' : ''} · ${session.hasStats ? 'récap disponible' : 'préparation en cours'}</small></span>
-        <span class="sc-details-state ${issues.length ? 'warn' : 'ready'}">${issues.length ? `${issues.length} point${issues.length > 1 ? 's' : ''} à vérifier` : 'Tout est relié'}</span>
+        <span class="sc-details-copy"><strong>Détails de la séance</strong><small>${plural(participants.length, 'participant')} · ${session.hasStats ? 'récap disponible' : 'préparation en cours'}</small></span>
+        <span class="sc-details-state ${issues.length ? 'warn' : 'ready'}">${issues.length ? `${plural(issues.length, 'point')} à vérifier` : 'Tout est relié'}</span>
         <span class="sc-details-chevron" aria-hidden="true">⌄</span>
       </summary>
       <div class="sc-workspace">
       <section class="sc-pane sc-pane-prep">
         <header><span>Préparation</span><small>Avant la séance</small></header>
         <div class="sc-checks">
-          <button class="${session.missionId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
+          <button type="button" class="${session.missionId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
             <span>${session.missionId ? '✓' : '!'}</span><b>Mission</b><small>${_esc(session.missionLabel)}</small>
           </button>
-          <button class="${session.groupId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
+          <button type="button" class="${session.groupId ? 'done' : 'missing'}" data-action="_scOpenMission" data-id="${_esc(session.missionId)}" ${session.missionId && feature('story') ? '' : 'disabled'}>
             <span>${session.groupId ? '✓' : '!'}</span><b>Groupe</b><small>${_esc(session.groupLabel)}</small>
           </button>
           ${session.status === 'planned' || session.status === 'today' ? `
-          <button class="${availCounts.no ? 'warning' : availCounts.missing ? 'missing' : 'done'}" data-action="_scNavigate" data-page="agenda" ${feature('agenda') ? '' : 'disabled'}>
+          <button type="button" class="${availCounts.no ? 'warning' : availCounts.missing ? 'missing' : 'done'}" data-action="_scNavigate" data-page="agenda" ${feature('agenda') ? '' : 'disabled'}>
             <span>${availCounts.no ? '!' : availCounts.missing ? '…' : '✓'}</span><b>Disponibilités</b>
             <small>${availCounts.ok} disponibles · ${availCounts.maybe} incertains · ${availCounts.missing} sans réponse</small>
           </button>` : ''}
@@ -580,7 +580,7 @@ function _renderSelectedSession() {
       </section>
 
       <section class="sc-pane sc-pane-party">
-        <header><span>Participants</span><small>${participants.length} personnage${participants.length > 1 ? 's' : ''}</small></header>
+        <header><span>Participants</span><small>${plural(participants.length, 'personnage')}</small></header>
         <div class="sc-participants">
           ${participantRows || '<div class="sc-pane-empty">Aucun personnage relié à ce groupe.</div>'}
         </div>
@@ -597,9 +597,9 @@ function _renderSelectedSession() {
       </div>
 
       <section class="sc-health ${issues.length ? 'has-issues' : 'is-ready'}">
-      <header><span>${issues.length ? 'Points à vérifier' : 'Séance correctement reliée'}</span><small>${issues.length ? `${issues.length} action${issues.length > 1 ? 's' : ''}` : 'Aucune incohérence détectée'}</small></header>
+      <header><span>${issues.length ? 'Points à vérifier' : 'Séance correctement reliée'}</span><small>${issues.length ? `${plural(issues.length, 'action')}` : 'Aucune incohérence détectée'}</small></header>
       ${issues.length ? `<div class="sc-issues">${issues.map(issue => `
-        <button data-action="${issue.action === 'stats' ? '_scOpenStats' : issue.action === 'story' ? '_scOpenMission' : '_scNavigate'}"
+        <button type="button" data-action="${issue.action === 'stats' ? '_scOpenStats' : issue.action === 'story' ? '_scOpenMission' : '_scNavigate'}"
           ${issue.action === 'stats' ? `data-date="${_esc(session.date)}"` : issue.action === 'story' ? `data-id="${_esc(session.missionId)}"` : `data-page="${issue.action}"`}>
           <span>!</span>${_esc(issue.text)}<b>Corriger →</b>
         </button>`).join('')}</div>` : ''}

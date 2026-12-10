@@ -1143,3 +1143,10 @@
   .av-member-buttons { grid-column: 1 / -1; justify-content: flex-end; }
   .av-modal-footer { align-items: stretch; }
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .av-emblem { color: oklch(from color-mix(in srgb, var(--adventure-color) 72%, white) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .av-detail-role { color: oklch(from color-mix(in srgb, var(--adventure-color) 65%, #a9bdd8) min(l, var(--tx-cap)) c h); }

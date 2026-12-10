@@ -14,8 +14,9 @@
 // donc orphelin.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { isPlainObject as _isPlain } from './clone.js';
+
 const JOURNAL_VERSION = 1;
-const _isPlain = v => !!v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
 
 export function statsJournalPrefix(uid) {
   return `stats-pending:${uid || 'anon'}:`;

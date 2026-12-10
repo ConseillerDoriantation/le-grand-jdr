@@ -2,8 +2,9 @@
 // Firestore: world/armor_sets
 
 import { isTypingTarget } from './typing-target.js';
-import { _esc, foldText } from './html.js';
+import { _esc, foldText, plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
+import { loadAdminUi } from './admin-ui.js';
 
 const DOC_ID = 'armor_sets';
 
@@ -71,7 +72,6 @@ let _baseSets = LEGACY_ARMOR_SETS;
 let _loadPromise = null;
 let _draft = [];
 let _diceSkills = [];
-let _adminUiPromise = null;
 let openModal = null;
 let closeModalDirect = null;
 let showNotif = null;
@@ -663,7 +663,7 @@ const _atMergedEffects = (s, count, max) => _atModifiersToEffects(armorSetAggreg
 function _atListHtml() {
   return `<span class="at-lbl">Types</span>` + _draft.map(s => {
     const err = _atErrs(s).length, dirty = _atDirty(s), cnt = _atCount(s), fx = _atFxCount(s), tiers = (s.tiers || []).length;
-    const sub = s.enabled === false ? 'Inactif' : fx ? `${tiers} palier${tiers > 1 ? 's' : ''} · ${fx} effet${fx > 1 ? 's' : ''}` : 'Type boutique, sans effet';
+    const sub = s.enabled === false ? 'Inactif' : fx ? `${plural(tiers, 'palier')} · ${plural(fx, 'effet')}` : 'Type boutique, sans effet';
     const mark = err ? '<span class="at-err" title="À corriger"></span>' : dirty ? '<span class="at-dirty" title="Modifié"></span>' : (cnt == null ? '' : `<span class="at-cnt" title="Objets boutique">${cnt}</span>`);
     return `<div class="at-row${s.id === _atSelId ? ' on' : ''}${s.enabled === false ? ' off' : ''}" style="--c:${_esc(s.color)}" role="button" tabindex="0" data-at-sel="${_esc(s.id)}"><span class="at-dot"></span><span style="min-width:0"><span class="at-nm">${_esc(s.type) || '<i style="color:var(--crimson)">Sans nom</i>'}</span><span class="at-sub">${_esc(sub)}</span></span>${mark}</div>`;
   }).join('')
@@ -714,7 +714,7 @@ function _atMainHtml() {
   const st = e.includes('name') ? ['ko', 'Donne un nom au type.']
     : e.includes('dupname') ? ['ko', 'Un autre type porte déjà ce nom.']
       : (o && o.type && _atKey(o.type) !== _atKey(s.type) && n) ? ['warn', `Renommage : ${n} objets, personnages et contenus seront mis à jour à l’enregistrement.`]
-        : ['', n == null ? '' : n ? `Utilisé par ${n} objet${n > 1 ? 's' : ''} de la boutique` : 'Aucun objet de la boutique n’utilise encore ce type'];
+        : ['', n == null ? '' : n ? `Utilisé par ${plural(n, 'objet')} de la boutique` : 'Aucun objet de la boutique n’utilise encore ce type'];
   const simCount = _atSim.filter(x => x === 'me').length;
   const liveTiers = new Set(armorSetAppliedTiers(s, simCount, _atMax));
   let h = `<div class="at-eh" style="--c:${_esc(s.color)}"><div class="at-colr"><button type="button" class="at-colr-b" data-at-col aria-label="Couleur du type"><span></span></button><div class="at-colr-m"${_atColOpen ? '' : ' hidden'}>${ARMOR_SET_COLORS.map(([c]) => `<button type="button" style="--c:${c}" class="${c.toLowerCase() === String(s.color).toLowerCase() ? 'on' : ''}" data-at-color="${c}" aria-label="${c}"></button>`).join('')}<label class="at-colr-free" title="Couleur libre"><input type="color" value="${_esc(_safeColor(s.color))}" data-at-colorfree><span style="--c:${_esc(s.color)}"></span></label></div></div><div class="at-t"><input class="at-name${e.includes('name') || e.includes('dupname') ? ' bad' : ''}" id="at-fName" value="${_esc(s.type)}" placeholder="Ex. Légère, Runique, Tissu" aria-label="Nom du type"><small class="${st[0]}" id="at-nameSt">${_esc(st[1])}</small></div><div class="at-acts"><label class="at-mini"><button type="button" class="at-sw${s.enabled !== false ? ' on' : ''}" data-at-tog role="switch" aria-checked="${s.enabled !== false}" aria-label="Actif"></button>${s.enabled !== false ? 'Actif' : 'Inactif'}</label><button type="button" class="at-ib" data-at-mv="-1" title="Monter" ${i <= 0 ? 'disabled' : ''}>${_atIc('up')}</button><button type="button" class="at-ib" data-at-mv="1" title="Descendre" ${i >= _draft.length - 1 ? 'disabled' : ''}>${_atIc('down')}</button><button type="button" class="at-ib" data-at-dup title="Dupliquer">${_atIc('dup')}</button><button type="button" class="at-ib del" data-at-del title="Supprimer">${_atIc('trash')}</button></div></div>`;
@@ -723,7 +723,7 @@ function _atMainHtml() {
   order.forEach(([t, ti]) => {
     const dup = e.includes('tier' + ti), used = new Set(t.effects.map(f => f.kind));
     const eff = Math.min(t.pieces, _atMax);
-    h += `<div class="at-tier${liveTiers.has(t) ? ' live' : ''}${dup ? ' bad' : ''}" style="--c:${_esc(s.color)}"><div class="at-tier-h"><div class="at-pips" role="group" aria-label="Pièces requises">${_atSlotLabels.map((_, p) => `<button type="button" class="at-pip${p < eff ? ' on' : ''}" data-at-pip="${ti}:${p + 1}" title="${p + 1} pièce${p ? 's' : ''}">${p + 1}</button>`).join('')}</div><div><b>${eff === _atMax ? 'Set complet' : `${eff} pièce${eff > 1 ? 's' : ''}`}</b>${dup ? '<small class="ko">Deux paliers au même seuil</small>' : `<small>${eff}/${_atMax} pièces ${_esc(s.type) || ''}</small>`}</div><span class="at-sp"></span>${liveTiers.has(t) ? '<span class="at-live-tag">Actif dans la simulation</span>' : ''}<button type="button" class="at-rm" data-at-rmtier="${ti}" title="Supprimer le palier">${_atIc('x')}</button></div><div class="at-fx">`;
+    h += `<div class="at-tier${liveTiers.has(t) ? ' live' : ''}${dup ? ' bad' : ''}" style="--c:${_esc(s.color)}"><div class="at-tier-h"><div class="at-pips" role="group" aria-label="Pièces requises">${_atSlotLabels.map((_, p) => `<button type="button" class="at-pip${p < eff ? ' on' : ''}" data-at-pip="${ti}:${p + 1}" title="${p + 1} pièce${p ? 's' : ''}">${p + 1}</button>`).join('')}</div><div><b>${eff === _atMax ? 'Set complet' : `${plural(eff, 'pièce')}`}</b>${dup ? '<small class="ko">Deux paliers au même seuil</small>' : `<small>${eff}/${_atMax} pièces ${_esc(s.type) || ''}</small>`}</div><span class="at-sp"></span>${liveTiers.has(t) ? '<span class="at-live-tag">Actif dans la simulation</span>' : ''}<button type="button" class="at-rm" data-at-rmtier="${ti}" title="Supprimer le palier">${_atIc('x')}</button></div><div class="at-fx">`;
     h += t.effects.length ? t.effects.map((f, fi) => `<div class="at-e"><span class="at-badge ${_atBadgeCls(f)}">${_AT_BADGE[f.kind]}</span><span class="at-k">${_AT_KINDS[f.kind]?.n || f.kind}<small>${_esc(_atKsub(f))}</small></span><span class="at-ctl">${_atCtlHtml(s, ti, fi, f)}</span><button type="button" class="at-rm" data-at-rmfx="${ti}:${fi}" title="Retirer">${_atIc('x')}</button></div>`).join('') : '<div class="at-empty-fx">Aucun effet sur ce palier.</div>';
     h += `</div><div class="at-tier-f"><button type="button" class="at-addfx" data-at-menu="${ti}">${_atIc('plus')}Ajouter un effet</button>${_atMenuTi === ti ? `<div class="at-fxm">${Object.entries(_AT_KINDS).map(([k, v]) => `<button type="button" data-at-addfx="${ti}:${k}" ${!v.multi && used.has(k) ? 'disabled' : ''}><span class="at-badge">${v.b}</span><span><b>${v.n}</b><small>${_esc(v.d)}</small></span></button>`).join('')}</div>` : ''}</div></div>`;
   });
@@ -760,8 +760,8 @@ function _atSimHtml() {
 function _atFootHtml() {
   const bad = _atAllErr(), n = _atChanges(), dirty = _atAnyDirty();
   if (_atAsk === 'close') return `<span class="at-ask">Abandonner les modifications ?</span><span class="at-sp"></span><button type="button" class="at-btn tx" data-at-keep>Continuer l’édition</button><button type="button" class="at-btn gh" data-at-discard>Abandonner</button>`;
-  if (_atAsk === 'del') { const s = _atCur(), c = _atCount(s); return `<span class="at-ask">Supprimer « ${_esc(s?.type) || 'Sans nom'} » ?<small>${c ? `${c} objet${c > 1 ? 's' : ''} garderont ce type, sans effet de set.` : (c === 0 ? 'Aucun objet n’utilise ce type.' : '')}</small></span><span class="at-sp"></span><button type="button" class="at-btn tx" data-at-keep>Annuler</button><button type="button" class="at-btn dg" data-at-delok>Supprimer</button>`; }
-  const info = bad.length ? `<span class="at-info ko">${bad.length} type${bad.length > 1 ? 's' : ''} à corriger</span>` : dirty ? `<span class="at-info"><span class="at-dot"></span>${n ? `${n} type${n > 1 ? 's' : ''} modifié${n > 1 ? 's' : ''}` : 'Ordre modifié'}, non enregistré</span>` : '<span class="at-info">À jour</span>';
+  if (_atAsk === 'del') { const s = _atCur(), c = _atCount(s); return `<span class="at-ask">Supprimer « ${_esc(s?.type) || 'Sans nom'} » ?<small>${c ? `${plural(c, 'objet')} garderont ce type, sans effet de set.` : (c === 0 ? 'Aucun objet n’utilise ce type.' : '')}</small></span><span class="at-sp"></span><button type="button" class="at-btn tx" data-at-keep>Annuler</button><button type="button" class="at-btn dg" data-at-delok>Supprimer</button>`; }
+  const info = bad.length ? `<span class="at-info ko">${plural(bad.length, 'type')} à corriger</span>` : dirty ? `<span class="at-info"><span class="at-dot"></span>${n ? `${plural(n, 'type')} modifié${n > 1 ? 's' : ''}` : 'Ordre modifié'}, non enregistré</span>` : '<span class="at-info">À jour</span>';
   return `${info}<span class="at-sp"></span><button type="button" class="at-btn tx" data-at-revert ${dirty ? '' : 'disabled'}>${_atIc('undo')}Annuler les modifications</button><button type="button" class="at-btn pri" data-at-save ${dirty && !bad.length ? '' : 'disabled'}>Enregistrer</button>`;
 }
 function _atRenderList() { const el = document.getElementById('at-list'); if (el) el.innerHTML = _atListHtml(); }
@@ -789,7 +789,7 @@ async function _atSave() {
     _draft = _clone(getArmorSetSettings().sets || []);
     _atSaved = _clone(_draft);
     if (!_atCur()) _atSelId = _draft[0]?.id || null;
-    showNotif(renames.size ? `Types enregistrés. ${renames.size} renommage${renames.size > 1 ? 's' : ''} propagé${renames.size > 1 ? 's' : ''} dans ${updated} document${updated > 1 ? 's' : ''}.` : 'Types et bonus de set enregistrés.', 'success');
+    showNotif(renames.size ? `Types enregistrés. ${plural(renames.size, 'renommage')} propagé${renames.size > 1 ? 's' : ''} dans ${plural(updated, 'document')}.` : 'Types et bonus de set enregistrés.', 'success');
     _atRender();
   } catch (error) { showNotif(error?.message || 'Erreur de sauvegarde.', 'error'); }
 }
@@ -838,7 +838,7 @@ function _atMount() {
       _atRenderList(); _atRenderSim(); _atRenderFoot();
       const e = _atErrs(s); ev.target.classList.toggle('bad', e.includes('name') || e.includes('dupname'));
       const stEl = document.getElementById('at-nameSt'), o = _atSaved.find(x => x.id === s.id), n = _atCount(s);
-      const st = e.includes('name') ? ['ko', 'Donne un nom au type.'] : e.includes('dupname') ? ['ko', 'Un autre type porte déjà ce nom.'] : (o && _atKey(o.type) !== _atKey(s.type) && n) ? ['warn', `Renommage : ${n} objets, personnages et contenus seront mis à jour à l’enregistrement.`] : ['', n == null ? '' : n ? `Utilisé par ${n} objet${n > 1 ? 's' : ''} de la boutique` : 'Aucun objet de la boutique n’utilise encore ce type'];
+      const st = e.includes('name') ? ['ko', 'Donne un nom au type.'] : e.includes('dupname') ? ['ko', 'Un autre type porte déjà ce nom.'] : (o && _atKey(o.type) !== _atKey(s.type) && n) ? ['warn', `Renommage : ${n} objets, personnages et contenus seront mis à jour à l’enregistrement.`] : ['', n == null ? '' : n ? `Utilisé par ${plural(n, 'objet')} de la boutique` : 'Aucun objet de la boutique n’utilise encore ce type'];
       if (stEl) { stEl.className = st[0]; stEl.textContent = st[1]; }
     } else if (ev.target.id === 'at-fDesc') { s.description = ev.target.value; _atRenderList(); _atRenderFoot(); }
     else if (ev.target.hasAttribute('data-at-colorfree')) { s.color = _safeColor(ev.target.value, s.color); _atRenderList(); _atRenderSim(); document.querySelector('.at-eh')?.style.setProperty('--c', s.color); }
@@ -872,15 +872,7 @@ function _renderAdmin() {
 }
 
 async function _ensureAdminUi() {
-  if (_adminUiPromise) return _adminUiPromise;
-  _adminUiPromise = Promise.all([import('./modal.js'), import('./notifications.js')]).then(([modal, notifications]) => {
-    openModal = modal.openModal;
-    closeModalDirect = modal.closeModalDirect;
-    setModalCloseGuard = modal.setModalCloseGuard;
-    clearModalCloseGuard = modal.clearModalCloseGuard;
-    showNotif = notifications.showNotif;
-  });
-  return _adminUiPromise;
+  ({ openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard, showNotif } = await loadAdminUi());
 }
 
 export async function openArmorSetsAdmin() {

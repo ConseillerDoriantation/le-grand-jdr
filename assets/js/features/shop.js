@@ -6,7 +6,7 @@ import { openModal, pushModal, popModal, updateModalContent, closeModalDirect, c
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { RARETE_NAMES, _rareteColor, buildRaretePicker, loadRarities, getRarities, openRaritiesAdmin } from '../shared/rarity.js';
-import { _esc, _norm, _searchIncludes, loadingHtml, eyeIcon } from '../shared/html.js';
+import { _esc, _norm, _searchIncludes, loadingHtml, eyeIcon, plural } from '../shared/html.js';
 import { lsJson } from '../shared/local-storage.js';
 import { calcOr, computeEquipStatsBonus, getItemStatBonus, getMaitriseBonus, calcCA, calcPVMax, calcPMMax, calcVitesse, ITEM_STAT_META, statShort as _statShort, getDefaultCharForUser } from '../shared/char-stats.js';
 import { useGold } from '../shared/economy.js';
@@ -62,12 +62,12 @@ import {
   equipmentSlotAcceptsItem, getEquipmentItemOptions, getEquipmentSlot,
   getEquipmentSlots, resolveEquipmentSlotForItem,
 } from '../shared/equipment-slots.js';
-import { deepClone } from '../shared/clone.js';
-import { formatGold as _fmtOr } from '../shared/format.js';
+import { deepClone, jsonClone } from '../shared/clone.js';
+import { formatGold as _fmtOr, signedNumber as signed } from '../shared/format.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS — remplace les onclick/oninput/onchange inline
-// Pattern : <button data-sh-action="open" data-id="…">…</button>
+// Pattern : <button type="button" data-sh-action="open" data-id="…">…</button>
 // + shHandlers.open = (el) => openItemModal(el.dataset.id)
 // ══════════════════════════════════════════════════════════════════════════════
 const shHandlers = {};
@@ -2186,7 +2186,7 @@ async function _commitPurchaseDraft(draft, { toast = true } = {}) {
   }
   const equipSync = syncEquipmentAfterInventoryMutation(char, removed);
   const historyPatch = inventoryHistoryPayload(char, draft.history);
-  const compte = _accountPayloadForPurchase(char, -total, `Achat : ${draft.count} article${draft.count > 1 ? 's' : ''}`);
+  const compte = _accountPayloadForPurchase(char, -total, `Achat : ${plural(draft.count, 'article')}`);
   const payload = {
     inventaire: draft.inventory,
     inventoryHistory: historyPatch.inventoryHistory,
@@ -2217,7 +2217,7 @@ async function _commitPurchaseDraft(draft, { toast = true } = {}) {
   });
   if (toast) {
     const money = total >= 0 ? `−${_fmtOr(total)}` : `+${_fmtOr(Math.abs(total))}`;
-    showNotif(`${draft.count} article${draft.count > 1 ? 's' : ''} ajouté${draft.count > 1 ? 's' : ''} à l’inventaire · ${money} or`, 'success');
+    showNotif(`${plural(draft.count, 'article')} ajouté${draft.count > 1 ? 's' : ''} à l’inventaire · ${money} or`, 'success');
   }
   return { ok: true, total, count: draft.count, newBalance: calcOr(char) };
 }
@@ -2359,7 +2359,7 @@ function _shHistoryBuild(filter) {
         ${chars.length > 6 ? `<label class="sh-hist-pick-search"><span aria-hidden="true">⌕</span><input type="search" placeholder="Rechercher un joueur…" data-sh-action="histPickSearch" data-sh-on="input" autocomplete="off"></label>` : ''}
         <button type="button" class="sh-hist-pick-opt${isAll ? ' is-on' : ''}" data-sh-action="historyScope" data-scope="__all">
           <span class="sh-hist-pick-av sh-hist-pick-av--all">🌍</span>
-          <span class="sh-hist-pick-opt-main"><strong>Tous les joueurs</strong><small>${chars.length} perso${chars.length > 1 ? 's' : ''}</small></span>
+          <span class="sh-hist-pick-opt-main"><strong>Tous les joueurs</strong><small>${plural(chars.length, 'perso')}</small></span>
           <span class="sh-hist-pick-opt-check">${isAll ? '✓' : ''}</span>
         </button>
         ${chars.map(ch => `
@@ -2782,7 +2782,7 @@ function _mountSortables() {
     setTimeout(() => { _dragBlockClick = false; }, 350);
   };
 
-  // Catégories : réordonnées en glissant les liens du rail (des <button> →
+  // Catégories : réordonnées en glissant les liens du rail (des <button type="button"> →
   // pas de filtre « button » ici, le garde-clic évite l'ouverture au lâcher).
   const catRail = document.getElementById('sh-cat-rail');
   if (catRail?.classList.contains('sh-sortable')) {
@@ -2901,7 +2901,7 @@ function _catDeleteFooterHtml(state) {
   const count = _catEditorCount(state.id);
   const options = _cats.filter(cat => cat.id !== state.id).map(cat => `<option value="${_esc(cat.id)}"${state.destination === cat.id ? ' selected' : ''}>${_esc(cat.emoji || _catEmoji(cat.nom))} ${_esc(cat.nom || 'Catégorie')}</option>`).join('');
   return `<div class="shcat-delete-copy">${count
-    ? `<span>Ses <b>${count} article${count > 1 ? 's' : ''}</b> iront dans</span><select data-sh-action="catDeleteDestination" data-sh-on="change"><option value="">📦 Non classé</option>${options}</select>`
+    ? `<span>Ses <b>${plural(count, 'article')}</b> iront dans</span><select data-sh-action="catDeleteDestination" data-sh-on="change"><option value="">📦 Non classé</option>${options}</select>`
     : '<span>Cette catégorie est vide.</span>'}</div>
     <span class="shcat-footer-spacer"></span>
     <button type="button" class="ghost" data-sh-action="catDeleteCancel">Garder</button>
@@ -2945,7 +2945,7 @@ function _catEditorHtml() {
         <section class="shcat-field"><div class="shcat-field-label"><b>Illustration</b><small>optionnelle · fond de la catégorie sur l’accueil</small></div>
           <div class="shcat-drop${state.image ? ' has-image' : ''}" tabindex="0" role="button" data-sh-action="catImageZone" aria-label="${state.image ? 'Cliquer pour placer le point focal' : 'Ajouter une illustration'}">
             ${state.image ? `<img src="${_esc(state.image)}" alt="" style="object-position:${focus.x}% ${focus.y}%"><span class="shcat-focus" style="left:${focus.x}%;top:${focus.y}%"></span>
-              <div class="shcat-image-actions"><button type="button" data-sh-action="catPickImage">${_shopIcon('swap', 'shcat-icon')} Remplacer</button><button type="button" data-sh-action="catRemoveImage">${_shopIcon('trash', 'shcat-icon')} Retirer</button></div><span class="shcat-image-tip">Clique pour cadrer</span>`
+              <div class="shcat-image-actions theme-night"><button type="button" data-sh-action="catPickImage">${_shopIcon('swap', 'shcat-icon')} Remplacer</button><button type="button" data-sh-action="catRemoveImage">${_shopIcon('trash', 'shcat-icon')} Retirer</button></div><span class="shcat-image-tip theme-night">Clique pour cadrer</span>`
               : `<p>${_shopIcon('image', 'shcat-image-icon')}<span>Glisse une image, colle-la (<kbd>Ctrl</kbd>+<kbd>V</kbd>) ou clique</span><small>JPG, PNG, WebP · recadrée en 16:9</small></p>`}
           </div><input type="file" id="shcat-file" accept="image/*" hidden data-sh-action="catImageFile" data-sh-on="change">
         </section>
@@ -3049,7 +3049,7 @@ async function deleteCat(catId, { destination = '', confirmed = false } = {}) {
     const affected = _items.filter(item => item.categorieId === catId);
     const n = affected.length;
     const message = n > 0
-      ? `Supprimer cette catégorie ? Ses ${n} article${n > 1 ? 's' : ''} passeront dans « Non classé » et ne seront pas supprimés.`
+      ? `Supprimer cette catégorie ? Ses ${plural(n, 'article')} passeront dans « Non classé » et ne seront pas supprimés.`
       : 'Supprimer cette catégorie ?';
     if (!confirmed && !await confirmModal(message, { title: 'Confirmation de suppression', confirmLabel: 'Supprimer', danger: true })) return false;
     const validDestination = destination && _cats.some(entry => entry.id === destination && entry.id !== catId) ? destination : '';
@@ -3058,7 +3058,7 @@ async function deleteCat(catId, { destination = '', confirmed = false } = {}) {
       confirmed: true,
       snapshot: cat,
       title: 'Confirmation de suppression',
-      successMessage: n > 0 ? `Catégorie supprimée · ${n} article${n > 1 ? 's' : ''} conservé${n > 1 ? 's' : ''}.` : 'Catégorie supprimée.',
+      successMessage: n > 0 ? `Catégorie supprimée · ${plural(n, 'article')} conservé${n > 1 ? 's' : ''}.` : 'Catégorie supprimée.',
       onRestore: async () => { if (affected.length) await _catBatchMove(affected, catId); renderShop(); },
     });
     if (!deleted) {
@@ -3444,7 +3444,7 @@ let _siImageCropper = null;
 let _siPendingImage;
 
 function _siClone(value) {
-  try { return structuredClone(value); } catch { return JSON.parse(JSON.stringify(value || {})); }
+  try { return structuredClone(value); } catch { return jsonClone(value || {}); }
 }
 
 function _siBuildFieldsSubset(tpl, item, fieldIds) {
@@ -3638,11 +3638,11 @@ function _siSectionSummary(section, item = {}) {
   if (section === 'bonus') { const count = _siBonusCount(item); return count ? `${count} bonus` : ''; }
   if (section === 'traits') {
     const count = Array.isArray(item.traits) ? item.traits.filter(Boolean).length : 0;
-    return count ? `${count} trait${count > 1 ? 's' : ''}` : '';
+    return count ? `${plural(count, 'trait')}` : '';
   }
   if (section === 'actions') {
     const count = _shopActionsCache.length || (Array.isArray(item.actions) ? item.actions.length : 0);
-    return count ? `${count} action${count > 1 ? 's' : ''}` : '';
+    return count ? `${plural(count, 'action')}` : '';
   }
   if (section === 'commerce') {
     const stock = Number(item.dispo);
@@ -3679,7 +3679,6 @@ function _siPreviewHtml(item) {
   const rarityColor = _rareteColor(rarityName) || 'var(--text-muted)';
   const tpl = item?.template || 'classique';
   const stock = Number(item?.dispo);
-  const signed = value => `${Number(value) > 0 ? '+' : ''}${Number(value) || 0}`;
   const damageStats = _getDegatsStats(item || {});
   let subtype = [];
   let mainValue = '';
@@ -3721,8 +3720,8 @@ function _siPreviewHtml(item) {
   const traitsCount = Array.isArray(item?.traits) ? item.traits.filter(Boolean).length : 0;
   const actionsCount = Array.isArray(item?.actions) ? item.actions.length : 0;
   const metadata = [
-    traitsCount ? `${traitsCount} trait${traitsCount > 1 ? 's' : ''}` : '',
-    actionsCount ? `${actionsCount} action${actionsCount > 1 ? 's' : ''}` : '',
+    traitsCount ? `${plural(traitsCount, 'trait')}` : '',
+    actionsCount ? `${plural(actionsCount, 'action')}` : '',
     item?.consommable ? 'consommable' : '',
   ].filter(Boolean);
   const description = !['arme', 'armure', 'bijou'].includes(tpl) ? String(item?.effet || item?.description || '').trim() : '';
@@ -3754,7 +3753,7 @@ function _siQuickResultsHtml(value) {
   const parsed = parseShopItemQuickEntry(value, { rarities: getRarities(), weaponFormats: _weaponFormats, damageTypes: _shopDamageTypes || [], template: _siEditorState?.draft?.template });
   if (!parsed.length) return `<span>Sépare les informations par des virgules : nom, type, dés, rareté, bonus, prix, stock…</span>`;
   const count = parsed.filter(x => !x.bad).length;
-  return `<div>${parsed.map(x => `<i class="${x.bad ? 'bad' : ''}">${_esc(x.label)}</i>`).join('')}</div><button type="button" data-sh-action="editorApplyQuick" ${count ? '' : 'disabled'}>Appliquer ${count} champ${count > 1 ? 's' : ''} <kbd>↵</kbd></button>`;
+  return `<div>${parsed.map(x => `<i class="${x.bad ? 'bad' : ''}">${_esc(x.label)}</i>`).join('')}</div><button type="button" data-sh-action="editorApplyQuick" ${count ? '' : 'disabled'}>Appliquer ${plural(count, 'champ')} <kbd>↵</kbd></button>`;
 }
 
 function _siQuickHtml() {
@@ -3857,7 +3856,7 @@ function _siRefreshLive({ refreshPreview = true } = {}) {
   if (dirty) dirty.innerHTML = !_siEditorState.itemId
     ? ''
     : changes
-      ? `<i class="is-warn"></i>${changes} modification${changes > 1 ? 's' : ''} non enregistrée${changes > 1 ? 's' : ''}`
+      ? `<i class="is-warn"></i>${plural(changes, 'modification')} non enregistrée${changes > 1 ? 's' : ''}`
       : '<i class="is-ok"></i>Aucune modification';
   const save = document.getElementById('si-editor-save');
   const saveNew = document.getElementById('si-editor-save-new');
@@ -4064,7 +4063,7 @@ function _siApplyQuick() {
   state.draft.damageProfile = relationsToDamageProfile(relations);
   state.quick = '';
   _siRenderEditorPanels();
-  showNotif(`${parsed.length} champ${parsed.length > 1 ? 's' : ''} appliqué${parsed.length > 1 ? 's' : ''}.`, 'success');
+  showNotif(`${plural(parsed.length, 'champ')} appliqué${parsed.length > 1 ? 's' : ''}.`, 'success');
   requestAnimationFrame(() => document.getElementById('si-quick-input')?.focus({ preventScroll: true }));
 }
 
@@ -4526,7 +4525,7 @@ function _siOpenImageCropper(dataUrl, previewId, hiddenId) {
       </div>
       <div class="si-image-crop-stage">
         ${panZoomCropHTML({ idPrefix: 'si-image-crop', viewW: cropW, viewH: cropH, hint: false })}
-        <div id="si-image-crop-status" class="si-image-crop-status is-loading" role="status"><i></i><span>Chargement de l’image…</span></div>
+        <div id="si-image-crop-status" class="si-image-crop-status theme-night is-loading" role="status"><i></i><span>Chargement de l’image…</span></div>
       </div>
       <div class="si-image-crop-presets" aria-label="Modes de cadrage">
         <button type="button" id="si-image-crop-contain">Image entière</button>
@@ -4847,7 +4846,7 @@ async function _syncCharactersWithCatalog(catalogById, { notify = false } = {}) 
   }
   if (updates.length) {
     await Promise.all(updates);
-    if (notify) showNotif(`${updates.length} personnage${updates.length > 1 ? 's' : ''} actualisé${updates.length > 1 ? 's' : ''}.`, 'success');
+    if (notify) showNotif(`${plural(updates.length, 'personnage')} actualisé${updates.length > 1 ? 's' : ''}.`, 'success');
   }
   return updates.length;
 }
@@ -4859,7 +4858,7 @@ async function _syncAllLinkedInventoryCopies() {
   const promise = _syncCharactersWithCatalog(new Map(_items.map(item => [item.id, item])))
     .then(count => {
       _shopInventorySyncScope = scope;
-      if (count) showNotif(`${count} inventaire${count > 1 ? 's' : ''} remis à jour.`, 'success');
+      if (count) showNotif(`${plural(count, 'inventaire')} remis à jour.`, 'success');
     })
     .finally(() => {
       if (_shopInventorySyncPromise?.scope === scope) _shopInventorySyncPromise = null;
@@ -5415,7 +5414,7 @@ function _atelierToCart() {
   });
   if (_atelier.resale) money.replaced.forEach(entry => _cartTrades.add(entry.slot));
   if (!added) { showNotif('Aucun article disponible à envoyer au panier.', 'error'); return; }
-  showNotif(`${added} article${added > 1 ? 's' : ''} envoyé${added > 1 ? 's' : ''} au panier${_atelier.resale && money.replaced.length ? ' · reprises incluses' : ''}.`, 'success');
+  showNotif(`${plural(added, 'article')} envoyé${added > 1 ? 's' : ''} au panier${_atelier.resale && money.replaced.length ? ' · reprises incluses' : ''}.`, 'success');
   renderShop();
 }
 
@@ -5636,7 +5635,7 @@ Object.assign(shHandlers, {
       : (_cats.find(cat => cat.id === categoryId)?.nom || 'la catégorie');
     _applyBulkShopPatch(
       () => ({ categorieId: categoryId === '__uncategorized__' ? '' : categoryId }),
-      count => `${count} article${count > 1 ? 's' : ''} déplacé${count > 1 ? 's' : ''} vers « ${targetName} ».`,
+      count => `${plural(count, 'article')} déplacé${count > 1 ? 's' : ''} vers « ${targetName} ».`,
     );
   },
   bulkVisibility: () => {
@@ -5644,7 +5643,7 @@ Object.assign(shHandlers, {
     const masque = !selected.every(item => !!item.masque);
     _applyBulkShopPatch(
       () => ({ masque }),
-      count => `${count} article${count > 1 ? 's' : ''} ${masque ? 'masqué' : 'rendu visible'}${count > 1 ? 's' : ''}.`,
+      count => `${plural(count, 'article')} ${masque ? 'masqué' : 'rendu visible'}${count > 1 ? 's' : ''}.`,
     );
   },
   toggleFilters:  (el) => {

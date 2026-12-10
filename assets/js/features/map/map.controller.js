@@ -30,9 +30,9 @@ import { STATE } from '../../core/state.js';
 import { showNotif } from '../../shared/notifications.js';
 import { confirmModal } from '../../shared/modal.js';
 import { _esc } from '../../shared/html.js';
+import { ensureStylesheet } from '../../shared/stylesheet.js';
 
 let rootContainer = null;
-let stylesReady = null;
 let initSequence = 0;
 
 // ── Entrée publique ──────────────────────────────────────────────────────────
@@ -185,17 +185,17 @@ function shellHTML() {
           </div>
 
           <div class="map-controls">
-            <button data-toolbar="zoom-in" title="Zoom +">+</button>
-            <button data-toolbar="zoom-out" title="Zoom −">−</button>
-            <button data-toolbar="reset" title="Réinitialiser">⌂</button>
+            <button type="button" data-toolbar="zoom-in" title="Zoom +">+</button>
+            <button type="button" data-toolbar="zoom-out" title="Zoom −">−</button>
+            <button type="button" data-toolbar="reset" title="Réinitialiser">⌂</button>
           </div>
 
           ${isAdmin ? `
           <div class="map-admin-bar">
-            <button data-toolbar="new-place">📍 Nouveau lieu</button>
-            <button data-toolbar="fog">🌫️ Fog</button>
-            <button data-toolbar="player-preview">👁️ Vue joueur</button>
-            <button data-toolbar="settings">⚙️ Paramètres</button>
+            <button type="button" data-toolbar="new-place">📍 Nouveau lieu</button>
+            <button type="button" data-toolbar="fog">🌫️ Fog</button>
+            <button type="button" data-toolbar="player-preview">👁️ Vue joueur</button>
+            <button type="button" data-toolbar="settings">⚙️ Paramètres</button>
           </div>
           <div class="map-mode-hint" id="map-mode-hint" hidden></div>
           ` : ''}
@@ -230,7 +230,7 @@ function renderFilters(container) {
   if (!wrap) return;
   wrap.innerHTML = state.types
     .filter(t => state.places.some(p => p.type === t.id))
-    .map(t => `<button class="map-chip map-chip--filter${state.filters.types.has(t.id) ? ' is-active' : ''}" data-filter-type="${t.id}" style="--chip:${t.color}">${t.icon} ${_esc(t.label)}</button>`)
+    .map(t => `<button type="button" class="map-chip map-chip--filter${state.filters.types.has(t.id) ? ' is-active' : ''}" data-filter-type="${t.id}" style="--chip:${t.color}">${t.icon} ${_esc(t.label)}</button>`)
     .join('');
 }
 
@@ -532,15 +532,8 @@ function hideHint() {
 
 // ── Styles (injectés une seule fois) ─────────────────────────────────────────
 
+// Versionnée et dédoublonnée comme les autres feuilles ; un échec réseau
+// n'empêche pas la carte de s'afficher.
 function injectStyles() {
-  if (stylesReady) return stylesReady;
-  stylesReady = new Promise(resolve => {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'assets/js/features/map/map.css';
-    // En cas d'échec réseau, on n'empêche pas la carte de s'afficher.
-    link.onload = link.onerror = () => resolve();
-    document.head.appendChild(link);
-  });
-  return stylesReady;
+  return ensureStylesheet('map.css');
 }

@@ -16,7 +16,7 @@ import { weaponHands, weaponHandsLabel } from '../shared/weapon-family.js';
 import { trySave } from '../shared/crud.js';
 import { openModal, pushModal, closeModalDirect, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
-import { _esc, _norm, _searchIncludes } from '../shared/html.js';
+import { _esc, _norm, _searchIncludes, plural } from '../shared/html.js';
 import {
   calcOr,
   getItemBaseStatBonus,
@@ -319,7 +319,7 @@ function _renderArtisanModal() {
     <div class="art-shell">
       <section class="art-panel art-equipment-pane">
         <div class="art-panel-head">
-          <h2>Équipement<small>${_getEligibleItems(c).length} pièce${_getEligibleItems(c).length > 1 ? 's' : ''} améliorable${_getEligibleItems(c).length > 1 ? 's' : ''}</small></h2>
+          <h2>Équipement<small>${plural(_getEligibleItems(c).length, 'pièce')} améliorable${_getEligibleItems(c).length > 1 ? 's' : ''}</small></h2>
         </div>
         ${_renderItemFilters(c)}
         <div id="art-inline-item-list">${_renderItemList(c)}</div>
@@ -424,7 +424,7 @@ function _itemSummary(item) {
     .filter(([, v]) => v > 0)
     .map(([s, v]) => `+${v}${s}`).join(' ');
   const parts = [];
-  if (slotCount > 0) parts.push(`${totalTraits}/${slotCount} trait${slotCount > 1 ? 's' : ''}`);
+  if (slotCount > 0) parts.push(`${totalTraits}/${plural(slotCount, 'trait')}`);
   if (upBonus) parts.push(upBonus);
   return parts.join(' · ');
 }
@@ -505,10 +505,10 @@ function _renderItemList(c) {
       const meter = (used, cap, familyCap, tone) => familyCap > 0 ? `<span class="art-mini-meter is-${tone}" title="${tone === 'trait' ? 'Traits' : 'Points de stats'} : ${used}/${cap}">${Array.from({ length: familyCap }, (_, k) => `<i class="${k < used ? 'is-used' : k < cap ? 'is-free' : 'is-locked'}"></i>`).join('')}</span>` : '';
       const type = it.format || it.typeArmure || it.slotBijou || meta?.label || cat;
       const status = possible.length
-        ? `<span class="art-item-possible" title="Possible maintenant : ${_esc(possible.join(', '))}">${possible.length} possible${possible.length > 1 ? 's' : ''}</span>`
+        ? `<span class="art-item-possible" title="Possible maintenant : ${_esc(possible.join(', '))}">${plural(possible.length, 'possible')}</span>`
         : isMaxed(c, it, { upgrade: getUpgradeSettings(), gold: calcOr(c), freeMode: STORE.mjFreeMode, reforgeEval: reforge })
           ? '<span class="art-item-maxed" title="Plus rien à améliorer sur cette pièce">Au max</span>' : '';
-      return `<button class="art-item-card${active ? ' is-active' : ''}${STORE.flash === idx ? ' is-flash' : ''}" data-action="_artisanSelectItem" data-i="${idx}" style="--art-rarity:${rarityColor}" aria-pressed="${active}">
+      return `<button type="button" class="art-item-card${active ? ' is-active' : ''}${STORE.flash === idx ? ' is-flash' : ''}" data-action="_artisanSelectItem" data-i="${idx}" style="--art-rarity:${rarityColor}" aria-pressed="${active}">
         ${_artisanItemVisual(it, cat)}
         <span class="art-item-card-body">
           <span class="art-item-name">${_esc(it.nom || 'Sans nom')}</span>
@@ -561,11 +561,11 @@ function _renderWorkbench(c) {
   };
   const capacity = (label, value, sub, tone, target) => `<button type="button" class="art-capacity is-${tone}" data-action="_artisanScrollSection" data-target="${target}"><span class="art-capacity-label"><i aria-hidden="true"></i>${label}</span>${capacityValue(value)}<span class="art-capacity-sub">${sub}</span></button>`;
   const traitSub = traitCap > allTraits.length
-    ? `${traitCap - allTraits.length} libre${traitCap - allTraits.length > 1 ? 's' : ''}${traitUnlock ? ` · +1 en ${RARETE_NAMES[traitUnlock] || traitUnlock}` : ''}`
+    ? `${plural(traitCap - allTraits.length, 'libre')}${traitUnlock ? ` · +1 en ${RARETE_NAMES[traitUnlock] || traitUnlock}` : ''}`
     : traitUnlock ? `+1 en ${RARETE_NAMES[traitUnlock] || traitUnlock}` : 'Capacité atteinte';
   const statValue = statCap ? `${statUsed}/${statCap}` : '—';
   const statSub = statCap > statUsed
-    ? `${statCap - statUsed} disponible${statCap - statUsed > 1 ? 's' : ''}${statUnlock ? ` · +1 en ${RARETE_NAMES[statUnlock] || statUnlock}` : ''}`
+    ? `${plural(statCap - statUsed, 'disponible')}${statUnlock ? ` · +1 en ${RARETE_NAMES[statUnlock] || statUnlock}` : ''}`
     : statUnlock ? `+1 en ${RARETE_NAMES[statUnlock] || statUnlock}` : statCap ? 'Capacité atteinte' : 'Non applicable';
   const nextRarity = _reforgeContext(item, c).ev.target;
   const raritySub = nextRarity ? (nextGain === nextRarity ? `Débloque de la capacité en ${RARETE_NAMES[nextRarity] || nextRarity}` : `Prochaine : ${RARETE_NAMES[nextRarity] || nextRarity}`) : 'Rareté maximale';
@@ -575,7 +575,7 @@ function _renderWorkbench(c) {
       <div class="art-hero-top">
         ${_artisanItemVisual(item, cat, 'art-hero-image')}
         <div class="art-wb-identity"><h2>${_esc(item.nom || 'Sans nom')}</h2><div><span class="art-rarity-pill">${'★'.repeat(Math.min(5, rarity))} ${_esc(rarityName)}</span><span>${_esc(typeDetail)}</span>${equipped ? `<span class="art-equipped-badge">✓ Équipement · ${_esc(equipped.toLowerCase())}</span>` : '<span>Dans ton sac</span>'}</div><div class="art-hero-properties">${_artisanHeroProperties(item)}${_artisanHeroStats(item)}</div></div>
-        <button class="art-wb-hist" data-action="_artisanOpenHistory" data-i="${i}"${historyCount ? '' : ' disabled'}><span aria-hidden="true">↶</span> Historique${historyCount ? `<em>${historyCount}</em>` : ''}</button>
+        <button type="button" class="art-wb-hist" data-action="_artisanOpenHistory" data-i="${i}"${historyCount ? '' : ' disabled'}><span aria-hidden="true">↶</span> Historique${historyCount ? `<em>${historyCount}</em>` : ''}</button>
       </div>
     <div class="art-capacities">
       ${capacity('Traits', `${allTraits.length}/${traitCap}`, traitSub, 'trait', 'art-section-traits')}
@@ -971,7 +971,7 @@ function _renderReforgeSection(item, invIndex, c) {
   const nextTraits = traitCapAt(item, ev.target, getUpgradeSettings());
   const currentStats = statCapAt(item, current, getUpgradeSettings());
   const nextStats = statCapAt(item, ev.target, getUpgradeSettings());
-  const gains = [nextTraits > currentTraits ? `+${nextTraits - currentTraits} emplacement${nextTraits - currentTraits > 1 ? 's' : ''} de trait` : '', nextStats > currentStats ? `+${nextStats - currentStats} point${nextStats - currentStats > 1 ? 's' : ''} de stats` : ''].filter(Boolean);
+  const gains = [nextTraits > currentTraits ? `+${plural(nextTraits - currentTraits, 'emplacement')} de trait` : '', nextStats > currentStats ? `+${plural(nextStats - currentStats, 'point')} de stats` : ''].filter(Boolean);
   const ladder = getRarities().map(rarity => {
     const traits = getItemTraitsSlotCountPure({ ...item, rarete: rarity.value }, getUpgradeSettings());
     const stats = statCapAt(item, rarity.value, getUpgradeSettings());
@@ -983,7 +983,7 @@ function _renderReforgeSection(item, invIndex, c) {
   const gainText = gains.length
     ? `<p class="art-reforge-gain"><span>→</span>En ${_esc(targetName)} : <b>${gains.join(' et ')}</b>. Tes améliorations sont conservées.</p>`
     : `<p class="art-section-hint"><span>i</span>${gainRarity ? `Rien de plus en ${_esc(targetName)} : le prochain gain arrive en ${_esc(RARETE_NAMES[gainRarity] || gainRarity)}.` : 'Rien à débloquer : cette pièce a atteint les limites de sa famille. La reforge ne changerait que la rareté.'}</p>`;
-  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-reforge">★</span><span><h3>Reforge</h3><p>Monte la rareté de la pièce. Cette opération est définitive.</p></span><em class="art-section-state is-reforge" style="--rarity:${targetColor}">${_esc(targetName)}</em></header><div class="art-operation-body"><div class="art-reforge-ladder">${ladder}</div>${gainText}<div class="art-requirements"><b>Pour passer en ${_esc(targetName)}</b>${roomLine}${matLines}${goldLine}</div><div class="art-operation-actions"><small>Définitif.</small><button type="button" class="${useful ? 'is-primary' : 'is-secondary'}" data-action="_artisanReforge" data-i="${invIndex}"${allow ? '' : ' disabled'}>${allow ? `Reforger en ${_esc(targetName)}${free ? ' · Gratuit (MJ)' : ev.goldCost ? ` · ${ev.goldCost} or` : ''}` : `Il manque ${missing} condition${missing > 1 ? 's' : ''}`}</button></div></div></section>`;
+  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-reforge">★</span><span><h3>Reforge</h3><p>Monte la rareté de la pièce. Cette opération est définitive.</p></span><em class="art-section-state is-reforge" style="--rarity:${targetColor}">${_esc(targetName)}</em></header><div class="art-operation-body"><div class="art-reforge-ladder">${ladder}</div>${gainText}<div class="art-requirements"><b>Pour passer en ${_esc(targetName)}</b>${roomLine}${matLines}${goldLine}</div><div class="art-operation-actions"><small>Définitif.</small><button type="button" class="${useful ? 'is-primary' : 'is-secondary'}" data-action="_artisanReforge" data-i="${invIndex}"${allow ? '' : ' disabled'}>${allow ? `Reforger en ${_esc(targetName)}${free ? ' · Gratuit (MJ)' : ev.goldCost ? ` · ${ev.goldCost} or` : ''}` : `Il manque ${plural(missing, 'condition')}`}</button></div></div></section>`;
 }
 
 async function _artisanReforge(invIndex) {
@@ -1059,7 +1059,7 @@ function _renderTraitsSection(item, invIndex, c, cat) {
   }).join('') : '<p class="art-section-empty">Cette pièce ne possède aucun emplacement de trait.</p>';
   const freeSlots = Math.max(0, slotCount - totalUsed);
   const state = freeSlots > 0
-    ? [`${freeSlots} libre${freeSlots > 1 ? 's' : ''}`, 'is-open']
+    ? [`${plural(freeSlots, 'libre')}`, 'is-open']
     : totalUsed >= slotCount && !unlockRarity(item, 'traits', slotCount + 1, s)
       ? ['Complet', 'is-complete']
       : ['Reforge possible', ''];
@@ -1533,8 +1533,8 @@ function _renderRingStats(item, invIndex, c) {
   const available = Math.max(0, cap - total);
   const empty = native.length === 0
     ? '<p class="art-section-empty">Cet anneau ne porte aucune statistique à approfondir — il s’améliore par son trait.</p>'
-    : `<p class="art-section-hint"><span>i</span>Les ${cap} point${cap > 1 ? 's' : ''} autorisé${cap > 1 ? 's' : ''} en ${_esc(RARETE_NAMES[item.rarete] || 'cette rareté')} sont placés.${nextUnlock ? ` Reforge en ${_esc(RARETE_NAMES[nextUnlock] || nextUnlock)} pour un point supplémentaire.` : ''}</p>`;
-  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>L’anneau approfondit uniquement les caractéristiques qu’il porte déjà.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${available} disponible${available > 1 ? 's' : ''}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, s.ring || {})}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Cumul possible, mais ${perStatMax} point${perStatMax > 1 ? 's' : ''} max sur une même caractéristique de l’anneau.</small><div class="art-stat-choices">${choices}</div></div>` : empty}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, 'Anneau', 'stat')}</div></section>`;
+    : `<p class="art-section-hint"><span>i</span>Les ${plural(cap, 'point')} autorisé${cap > 1 ? 's' : ''} en ${_esc(RARETE_NAMES[item.rarete] || 'cette rareté')} sont placés.${nextUnlock ? ` Reforge en ${_esc(RARETE_NAMES[nextUnlock] || nextUnlock)} pour un point supplémentaire.` : ''}</p>`;
+  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>L’anneau approfondit uniquement les caractéristiques qu’il porte déjà.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, s.ring || {})}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Cumul possible, mais ${plural(perStatMax, 'point')} max sur une même caractéristique de l’anneau.</small><div class="art-stat-choices">${choices}</div></div>` : empty}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, 'Anneau', 'stat')}</div></section>`;
 }
 
 // Message « complet » des points de stats : distingue « plafond de cette rareté
@@ -1546,7 +1546,7 @@ function _statCapHint(cap, item, nextUnlock) {
     ? ` Reforge en ${_esc(RARETE_NAMES[nextUnlock] || nextUnlock)} pour ${cap ? 'un point supplémentaire' : 'débloquer un premier point'}.`
     : (cap ? '' : ' Plafond maximal atteint.');
   return cap
-    ? `Les ${cap} point${cap > 1 ? 's' : ''} autorisé${cap > 1 ? 's' : ''} en ${rar} sont placés.${reforge}`
+    ? `Les ${plural(cap, 'point')} autorisé${cap > 1 ? 's' : ''} en ${rar} sont placés.${reforge}`
     : `Aucun point de stat à cette rareté — c’est la rareté qui bride cette pièce.${reforge}`;
 }
 
@@ -1568,7 +1568,7 @@ function _renderAmuletStats(item, invIndex, c) {
   const familyCap = statCapAt(item, 5, s);
   const choices = ITEM_STAT_META.map(meta => _statChoice(meta, item, invIndex, 'amulet', cost, usedSet.has(meta.full))).join('');
   const available = Math.max(0, cap - usedPoints);
-  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Une caractéristique différente à chaque amélioration.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${available} disponible${available > 1 ? 's' : ''}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, usedPoints, cap, familyCap, s.amulet || {})}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Les caractéristiques déjà présentes ou améliorées sont indisponibles.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${usedPoints >= cap ? _statCapHint(cap, item, unlockRarity(item, 'stats', cap + 1, s)) : 'Toutes les caractéristiques différentes ont déjà été améliorées.'}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, getItemFragmentCategory(item), 'stat')}</div></section>`;
+  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Une caractéristique différente à chaque amélioration.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, usedPoints, cap, familyCap, s.amulet || {})}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Les caractéristiques déjà présentes ou améliorées sont indisponibles.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${usedPoints >= cap ? _statCapHint(cap, item, unlockRarity(item, 'stats', cap + 1, s)) : 'Toutes les caractéristiques différentes ont déjà été améliorées.'}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, getItemFragmentCategory(item), 'stat')}</div></section>`;
 }
 
 function _renderWeaponStats(item, invIndex, c) {
@@ -1585,7 +1585,7 @@ function _renderWeaponStats(item, invIndex, c) {
   const choices = ITEM_STAT_META.map(meta => _statChoice(meta, item, invIndex, 'weapon', cost)).join('');
   const nextUnlock = unlockRarity(item, 'stats', cap + 1, s);
   const available = Math.max(0, cap - total);
-  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Choisis où placer chaque point accordé à cette arme.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${available} disponible${available > 1 ? 's' : ''}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, tariff)}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Tu peux cumuler plusieurs points sur la même caractéristique.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${_statCapHint(cap, item, nextUnlock)}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, 'arme', 'stat')}</div></section>`;
+  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Choisis où placer chaque point accordé à cette arme.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, tariff)}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Tu peux cumuler plusieurs points sur la même caractéristique.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${_statCapHint(cap, item, nextUnlock)}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, 'arme', 'stat')}</div></section>`;
 }
 
 // ══════════════════════════════════════════════
@@ -1607,7 +1607,7 @@ function _renderArmorStats(item, invIndex, c) {
   const choices = ITEM_STAT_META.map(meta => _statChoice(meta, item, invIndex, 'armor', cost, getItemUpgradeStatBonus(item, meta.full) >= perStatMax)).join('');
   const nextUnlock = unlockRarity(item, 'stats', cap + 1, s);
   const available = Math.max(0, cap - total);
-  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Choisis où placer chaque point accordé à cette armure.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${available} disponible${available > 1 ? 's' : ''}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, tariff)}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Cumul possible, mais ${perStatMax} point${perStatMax > 1 ? 's' : ''} max sur une même caractéristique.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${_statCapHint(cap, item, nextUnlock)}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, getItemFragmentCategory(item), 'stat')}</div></section>`;
+  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Choisis où placer chaque point accordé à cette armure.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, tariff)}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Cumul possible, mais ${plural(perStatMax, 'point')} max sur une même caractéristique.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${_statCapHint(cap, item, nextUnlock)}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, getItemFragmentCategory(item), 'stat')}</div></section>`;
 }
 
 // Liste des points de stats AJOUTÉS à l'Artisan, chacun retirable (jamais les
@@ -1682,12 +1682,12 @@ async function _artisanRingAddPoint(invIndex, statFullKey) {
   const s = getUpgradeSettings();
   const cap = statCapAt(item, item.rarete, s);
   const total = statPointUse(item);
-  if (total >= cap) { showNotif(`Plafond atteint (${cap} point${cap > 1 ? 's' : ''}).`, 'error'); return; }
+  if (total >= cap) { showNotif(`Plafond atteint (${plural(cap, 'point')}).`, 'error'); return; }
 
   // Anti-dump : profondeur max ajoutée sur cette stat native (comme l'armure).
   const perStatMax = Math.max(1, parseInt(s.caps?.ringStatMax) || 3);
   const curStat = parseInt(item.upgrades?.statBonus?.[meta.store]) || 0;
-  if (curStat >= perStatMax) { showNotif(`${perStatMax} point${perStatMax > 1 ? 's' : ''} max sur une même stat.`, 'error'); return; }
+  if (curStat >= perStatMax) { showNotif(`${plural(perStatMax, 'point')} max sur une même stat.`, 'error'); return; }
 
   const slotN = total + 1;
   const cost = s.ring?.[slotN] || 0;
@@ -1823,11 +1823,11 @@ async function _artisanArmorAddPoint(invIndex, statFullKey) {
   const s = getUpgradeSettings();
   const cap = statCapAt(item, item.rarete, s);
   const total = statPointUse(item);
-  if (total >= cap) { showNotif(`Plafond atteint (${cap} point${cap > 1 ? 's' : ''}).`, 'error'); return; }
+  if (total >= cap) { showNotif(`Plafond atteint (${plural(cap, 'point')}).`, 'error'); return; }
 
   const perStatMax = Math.max(1, parseInt(s.caps?.armorStatMax) || 3);
   const curStat = getItemUpgradeStatBonus(item, meta.full);
-  if (curStat >= perStatMax) { showNotif(`${perStatMax} point${perStatMax > 1 ? 's' : ''} max sur ${meta.label} pour une armure.`, 'error'); return; }
+  if (curStat >= perStatMax) { showNotif(`${plural(perStatMax, 'point')} max sur ${meta.label} pour une armure.`, 'error'); return; }
 
   const slotN = total + 1;
   const cost = s.armor?.[slotN] || 0;

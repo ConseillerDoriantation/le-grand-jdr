@@ -11,7 +11,7 @@ import { getDocData } from '../data/firestore.js';
 import { tryDoc } from '../shared/crud.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
-import { _esc, _nl2br, _norm, _searchIncludes } from '../shared/html.js';
+import { _esc, _nl2br, _norm, _searchIncludes, plural } from '../shared/html.js';
 import { lsJson } from '../shared/local-storage.js';
 import { richTextContentHtml } from '../shared/rich-text.js';
 import {
@@ -20,7 +20,7 @@ import {
 import { attachDropAndCrop } from '../shared/image-crop.js';
 import {
   freePageEditorHtml, bindFreePageEditor, getFreePageData,
-  renderFreePageHtml, hasFreePage, freePageSearchText, compressFreePageImages,
+  renderFreePageHtml, hasFreePage, freePageSearchText, fitFreePageToDoc,
   hasUnsavedFreePageChanges, fitFreePageEditorIfOverflowing,
 } from '../shared/free-page.js';
 import {
@@ -82,17 +82,6 @@ let _tocObserver  = null;     // scroll-spy du plan « Sur cette page »
 // Firestore plafonne un doc à 1 048 576 octets. Chaque section a son propre doc
 // worldPages/{id} → budget dédié. Marge de sécurité + recompression auto.
 const WORLD_PAGE_SAFE_BYTES = 1_000_000;
-const _utf8Len = (str) => new TextEncoder().encode(str).length;
-async function _fitWorldPage(page) {
-  let bytes = _utf8Len(JSON.stringify({ page })), shrunk = false;
-  if (bytes <= WORLD_PAGE_SAFE_BYTES) return { page, bytes, fitted: true, shrunk };
-  for (const opts of [{ max: 900, quality: .6 }, { max: 720, quality: .5 }, { max: 560, quality: .42 }]) {
-    page = await compressFreePageImages(page, opts); shrunk = true;
-    bytes = _utf8Len(JSON.stringify({ page }));
-    if (bytes <= WORLD_PAGE_SAFE_BYTES) return { page, bytes, fitted: true, shrunk };
-  }
-  return { page, bytes, fitted: false, shrunk };
-}
 
 // Re-render le Guide quand les contenus déportés (worldPages) arrivent — jamais
 // pendant une édition (l'éditeur porte l'état non enregistré).
@@ -242,7 +231,7 @@ function _sectionMeta(s) {
     const deck = worldPageFor(s.id);
     if (!hasFreePage(deck)) return '';
     const n = Array.isArray(deck.slides) ? deck.slides.filter(sl => !sl?.hidden).length : 1;
-    return `Diaporama · ${n} diapo${n > 1 ? 's' : ''}`;
+    return `Diaporama · ${plural(n, 'diapo')}`;
   }
   const words = _sectionText(s).split(' ').filter(Boolean).length;
   if (!words) return '';
@@ -383,9 +372,9 @@ function _onReaderKeydown(e) {
 // ── Sommaire ──────────────────────────────────────────────────────────────────
 function _navCountLabel() {
   const { visibleSections } = _worldVisibleData();
-  if (!_searchQuery) return `${visibleSections.length} entrée${visibleSections.length > 1 ? 's' : ''}`;
+  if (!_searchQuery) return `${plural(visibleSections.length, 'entrée')}`;
   const n = visibleSections.filter(_matchesSearch).length;
-  return `${n} résultat${n > 1 ? 's' : ''}`;
+  return `${plural(n, 'résultat')}`;
 }
 
 function _renderNavList() {
@@ -429,7 +418,7 @@ function _renderCategoryGroup(cat, collapsed) {
 }
 
 // ── Nav item ──────────────────────────────────────────────────────────────────
-// <div> (et non <button>) : SortableJS ignore les glisser démarrés sur un bouton.
+// <div> (et non <button type="button">) : SortableJS ignore les glisser démarrés sur un bouton.
 // L'activation clavier est gérée par _bindNavKeyboard.
 function _renderNavItem(s) {
   const isActive = s.id === STORE.activeId;
@@ -766,7 +755,7 @@ async function worldSaveContent(id) {
   }
   const page = getFreePageData(document.getElementById(`world-page-${id}`));
   if (!page) return showNotif('Éditeur de contenu indisponible.', 'error');
-  const fit = await _fitWorldPage(page);
+  const fit = await fitFreePageToDoc(page, WORLD_PAGE_SAFE_BYTES);
   if (!fit.fitted) {
     return showNotif(`Ce contenu est trop lourd (~${Math.round(fit.bytes / 1024)} Ko pour une limite de ~${Math.round(WORLD_PAGE_SAFE_BYTES / 1024)} Ko). Retire une image ou une diapo.`, 'error');
   }
@@ -851,7 +840,7 @@ function openWorldSectionModal(id = null, presetCatId = null) {
 
       <div id="wi-img-drop" class="mn-hero-drop" title="Cliquer ou déposer une image">
         <div id="wi-img-preview" style="display:none"></div>
-        <div class="mn-hero-drop-hint">
+        <div class="mn-hero-drop-hint theme-night">
           <span class="mn-hero-drop-icon">🖼️</span>
           <span>Glisser une image ou cliquer</span>
           ${s?.imageUrl ? `<button type="button" id="wi-img-clear"

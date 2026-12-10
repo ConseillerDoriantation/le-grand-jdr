@@ -50,11 +50,16 @@ export function mentionsToTokens(escaped, nameOf = (u) => u) {
     `<span class="chat-mention" contenteditable="false" data-uid="${_esc(uid)}">@${_esc(nameOf(uid))}</span>`);
 }
 
+/** Jours calendaires (locaux) entre `ms` et `now` : 0 aujourd'hui, 1 hier. */
+export function calendarDaysAgo(ms, now = Date.now()) {
+  const day0 = (x) => { const t = new Date(x); return new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime(); };
+  return Math.round((day0(now) - day0(ms)) / 86400000);
+}
+
 /** Libellé de jour pour les séparateurs de date. `now` injectable (tests). */
 export function dayLabel(ms, now = Date.now()) {
-  const d = new Date(ms), n = new Date(now);
-  const day0 = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day0(n) - day0(d)) / 86400000);
+  const d = new Date(ms);
+  const diff = calendarDaysAgo(ms, now);
   if (diff === 0) return "Aujourd'hui";
   if (diff === 1) return 'Hier';
   return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });

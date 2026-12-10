@@ -399,7 +399,7 @@ export function closeMoreMenu() {
 }
 
 // ── Ouverture dans un nouvel onglet ───────────
-// Les cibles de nav sont des <button>/<div> (pas des <a href>) : le navigateur ne
+// Les cibles de nav sont des <button type="button">/<div> (pas des <a href>) : le navigateur ne
 // sait pas les ouvrir seul. On reproduit son comportement natif (clic molette,
 // Ctrl/⌘+clic) en ouvrant le deep-link correspondant. Deux marqueurs :
 //   `data-navigate="shop"`          → une page (sidebar, bottom-nav, « Plus », dashboard) ;
@@ -544,7 +544,7 @@ export function initEventDelegation() {
       return;
     }
     // Activation clavier des cibles de navigation non natives (<a> sans href, <div>).
-    // Les <button> gèrent Entrée/Espace nativement (→ event click).
+    // Les <button type="button"> gèrent Entrée/Espace nativement (→ event click).
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
       const el = e.target.closest('[data-navigate]');
       if (el && el.tagName !== 'BUTTON') {
@@ -559,7 +559,7 @@ export function initEventDelegation() {
 }
 
 // Rend focusables/activables au clavier les cibles de nav qui ne sont pas des
-// <button> natifs (sidebar : <a> sans href, ligne de marque <div>).
+// <button type="button"> natifs (sidebar : <a> sans href, ligne de marque <div>).
 function _initNavA11y() {
   document.querySelectorAll('[data-navigate]').forEach((el) => {
     if (el.tagName === 'BUTTON') return;
@@ -638,7 +638,7 @@ function _renderPageError(page, err) {
       <div style="font-size:.88rem;color:var(--text-muted);max-width:360px;line-height:1.6">
         ${detail}
       </div>
-      <button data-navigate="${page}"
+      <button type="button" data-navigate="${page}"
         style="margin-top:.5rem;padding:.5rem 1.5rem;border-radius:10px;cursor:pointer;
           font-size:.85rem;font-weight:600;border:1px solid var(--border-strong);
           background:var(--bg-elevated);color:var(--text-muted);transition:background .12s"

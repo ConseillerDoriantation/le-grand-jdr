@@ -12,7 +12,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { charSession } from '../../shared/char-session.js';
 import { updateInCol } from '../../data/firestore.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import {
   openModal, closeModalDirect, confirmModal,
@@ -94,7 +94,7 @@ function renderCharJournal(c, canEdit, sub = 'notes') {
           <span class="journal-tab-icon">📜</span><span>Quêtes</span><span class="journal-tab-count">${counts.quetes}</span>
         </button>
         <button type="button" class="journal-tab ${subTab==='relations'?'on':''}" ${subTab==='relations'?'aria-current="page"':''} data-action="csV3JournalSub" data-sub="relations">
-          <span class="journal-tab-icon">👥</span><span>Relations</span><span class="journal-tab-count">${counts.relations}</span>${pendingCount ? `<span class="journal-tab-pending" title="${pendingCount} lien${pendingCount > 1 ? 's' : ''} sans réponse">${pendingCount}</span>` : ''}
+          <span class="journal-tab-icon">👥</span><span>Relations</span><span class="journal-tab-count">${counts.relations}</span>${pendingCount ? `<span class="journal-tab-pending" title="${plural(pendingCount, 'lien')} sans réponse">${pendingCount}</span>` : ''}
         </button>
       </nav>
       ${actionHtml}
@@ -154,9 +154,9 @@ function renderJournalQuetes(c, canEdit) {
         </div>
         <div class="quest-head-right">
           ${canEdit ? `<div class="quest-actions">
-            <button class="btn-icon" data-action="toggleQuete" data-idx="${idx}" title="${validee?'Rouvrir':'Marquer comme validée'}">${validee?'↺':'✔️'}</button>
-            <button class="btn-icon" data-action="editQuete" data-idx="${idx}" title="Modifier">✏️</button>
-            <button class="btn-icon" data-action="deleteQuete" data-idx="${idx}" title="Supprimer" style="color:#ff8ca7">🗑️</button>
+            <button type="button" class="btn-icon" data-action="toggleQuete" data-idx="${idx}" title="${validee?'Rouvrir':'Marquer comme validée'}">${validee?'↺':'✔️'}</button>
+            <button type="button" class="btn-icon" data-action="editQuete" data-idx="${idx}" title="Modifier">✏️</button>
+            <button type="button" class="btn-icon" data-action="deleteQuete" data-idx="${idx}" title="Supprimer" style="color:#ff8ca7">🗑️</button>
           </div>` : ''}
         </div>
       </header>
@@ -265,7 +265,7 @@ function _notePresentation(note = {}, index, canEdit) {
     : catKey === 'objet' ? '◆'
     : '✎';
   const tag = canEdit
-    ? `<button class="note-v3-tag ${catM ? catM.cls : 'is-empty'}" data-action="csV3CycleNoteCat" data-idx="${index}" data-stop-propagation title="Catégorie — cliquer pour changer">${catM ? catM.lbl : '＋ tag'}</button>`
+    ? `<button type="button" class="note-v3-tag ${catM ? catM.cls : 'is-empty'}" data-action="csV3CycleNoteCat" data-idx="${index}" data-stop-propagation title="Catégorie — cliquer pour changer">${catM ? catM.lbl : '＋ tag'}</button>`
     : (catM ? `<span class="note-v3-tag ${catM.cls}">${catM.lbl}</span>` : '');
   return { titre, date, catKey, excerpt, marker, tag };
 }
@@ -281,8 +281,8 @@ function _renderNoteOverview(note, index, canEdit) {
       ${view.tag}
       ${view.date ? `<span class="note-v3-date">${_esc(view.date)}</span>` : ''}
       <span class="note-v3-head-acts">
-        ${canEdit ? `<button class="note-v3-del" data-action="csV3DeleteNote" data-idx="${index}" data-stop-propagation title="Supprimer">🗑️</button>` : ''}
-        <button class="note-v3-toggle" data-action="csV3ToggleNote" data-idx="${index}" title="Ouvrir" aria-expanded="false">⌄</button>
+        ${canEdit ? `<button type="button" class="note-v3-del" data-action="csV3DeleteNote" data-idx="${index}" data-stop-propagation title="Supprimer">🗑️</button>` : ''}
+        <button type="button" class="note-v3-toggle" data-action="csV3ToggleNote" data-idx="${index}" title="Ouvrir" aria-expanded="false">⌄</button>
       </span>
     </header>
     <button type="button" class="note-v3-preview" data-action="csV3ToggleNote" data-idx="${index}">

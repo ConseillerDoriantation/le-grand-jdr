@@ -11,7 +11,7 @@
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { loadCollection, getDocData } from '../data/firestore.js';
-import { _esc, loadingHtml } from '../shared/html.js';
+import { _esc, loadingHtml, plural } from '../shared/html.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { ACTIVITY_COL, summarizeActivity } from '../shared/activity-log.js';
@@ -126,7 +126,7 @@ function _heatmap(summary, names, admins) {
   const cols = `grid-template-columns:minmax(96px,150px) repeat(${days.length}, minmax(0,1fr))`;
   const showDay = (key, i) => days.length <= 31 || _dayDate(key).getDate() === 1 || i === days.length - 1;
   const weekend = (key) => [0, 6].includes(_dayDate(key).getDay());
-  const bars = days.map(d => `<i class="stats-act-bar${weekend(d.day) ? ' is-we' : ''}" style="--h:${Math.round(d.players / maxPlayers * 100)}%" title="${_esc(`${_dayLabel(d.day)} · ${d.players} joueur${d.players > 1 ? 's' : ''} · ${_fmtMinutes(d.minutes)}`)}">${d.players ? `<b>${d.players}</b>` : ''}</i>`).join('');
+  const bars = days.map(d => `<i class="stats-act-bar${weekend(d.day) ? ' is-we' : ''}" style="--h:${Math.round(d.players / maxPlayers * 100)}%" title="${_esc(`${_dayLabel(d.day)} · ${plural(d.players, 'joueur')} · ${_fmtMinutes(d.minutes)}`)}">${d.players ? `<b>${d.players}</b>` : ''}</i>`).join('');
   const playersRows = summary.players.filter(p => p.activeDays > 0).map(p => {
     const name = names.get(p.uid) || p.pseudo || p.uid.slice(0, 6);
     const cells = days.map(d => {
@@ -154,7 +154,7 @@ function _pages(summary) {
   const total = Math.max(1, summary.pages.reduce((s, p) => s + p.minutes, 0));
   return `<article class="stats-v2-data-card">
     <header><div><span>Navigation</span><h3>Pages les plus fréquentées</h3></div><small>temps passé · ouvertures</small></header>
-    <div class="stats-act-pages">${rows.map(p => `<div class="stats-act-page" title="${_esc(`${p.players} joueur${p.players > 1 ? 's' : ''} · ${p.views} ouverture${p.views > 1 ? 's' : ''}`)}">
+    <div class="stats-act-pages">${rows.map(p => `<div class="stats-act-page" title="${_esc(`${plural(p.players, 'joueur')} · ${plural(p.views, 'ouverture')}`)}">
       <span>${_esc(_pageLabel(p.page))}</span>
       <i><b style="width:${Math.max(2, Math.round(p.minutes / max * 100))}%"></b></i>
       <strong>${_fmtMinutes(p.minutes)}</strong><small>${Math.round(p.minutes / total * 100)} % · ${p.views}×</small>
@@ -202,7 +202,7 @@ function _playersTable(summary, names, admins) {
     ? `<p class="stats-act-never"><b>Jamais vus depuis la mise en place (${never.length})</b> ${never.map(name => _esc(name)).join(' · ')}</p>`
     : '';
   return `<article class="stats-v2-data-card stats-act-wide">
-    <header><div><span>Détail</span><h3>Joueurs</h3></div><small>${rows.length} joueur${rows.length > 1 ? 's' : ''} mesuré${rows.length > 1 ? 's' : ''}</small></header>
+    <header><div><span>Détail</span><h3>Joueurs</h3></div><small>${plural(rows.length, 'joueur')} mesuré${rows.length > 1 ? 's' : ''}</small></header>
     ${table}${neverHtml}
   </article>`;
 }
@@ -223,7 +223,7 @@ function _carnetsCard(names) {
     body = _rankList(state.rows, row => `<span class="stats-act-rk-name">${_esc(names.get(row.uid) || row.uid.slice(0, 6))}</span>
       <i class="stats-act-rk-bar"><b style="width:${row.pct}%"></b></i>
       <strong>${row.pct} %</strong>
-      <small>${row.met}/${state.creatures} rencontrées · ${row.complete} complet${row.complete > 1 ? 's' : ''} · ${row.confirmed} sûr${row.confirmed > 1 ? 's' : ''}</small>`);
+      <small>${row.met}/${state.creatures} rencontrées · ${plural(row.complete, 'complet')} · ${plural(row.confirmed, 'sûr')}</small>`);
   }
   const tool = state.rows && !state.loading
     ? `<button type="button" class="stats-act-link" data-action="_statsActCarnets" title="Relire les carnets (≈ ${state.reads} lectures)">↻ ${_esc(timeAgo(state.loadedAt, { prefix: 'il y a ' }))}</button>` : '';
@@ -253,7 +253,7 @@ function _journalCard(admins) {
     ? _rankList(rows, r => `${characterAvatarHtml(r.c, { size: 22, title: false })}<span class="stats-act-rk-name">${_esc(r.c.nom || '?')}<small>${_esc(r.c.ownerPseudo || '')}</small></span>
       <i class="stats-act-rk-bar"><b style="width:${Math.round(r.score / max * 100)}%"></b></i>
       <strong>${r.score}</strong>
-      <small>${r.notes} note${r.notes > 1 ? 's' : ''} · ${r.quests} quête${r.quests > 1 ? 's' : ''} · ${r.relations} relation${r.relations > 1 ? 's' : ''} · bio ${r.words} mots</small>`)
+      <small>${plural(r.notes, 'note')} · ${plural(r.quests, 'quête')} · ${plural(r.relations, 'relation')} · bio ${r.words} mots</small>`)
     : '<p class="stats-act-empty">Aucun journal de personnage rempli pour l’instant.</p>';
   return `<article class="stats-v2-data-card">
     <header><div><span>Implication</span><h3>Journal des personnages</h3></div><small title="1 point par note, quête ou relation, +1 par tranche de 100 mots de biographie">Score ⓘ</small></header>
@@ -271,7 +271,7 @@ function _render() {
     <nav class="stats-act-tools">
       <span class="stats-segm">${RANGES.map(n => `<button type="button" class="${_range === n ? 'on' : ''}" data-action="_statsActRange" data-range="${n}">${n} j</button>`).join('')}</span>
       <button type="button" class="stats-act-btn" data-action="_statsActRefresh"${_activity.loading ? ' disabled' : ''}>↻ Actualiser</button>
-      ${fresh ? `<small title="${_activity.docs.length} lecture${_activity.docs.length > 1 ? 's' : ''} par actualisation">màj ${_esc(timeAgo(_activity.loadedAt, { prefix: 'il y a ' }))}</small>` : ''}
+      ${fresh ? `<small title="${plural(_activity.docs.length, 'lecture')} par actualisation">màj ${_esc(timeAgo(_activity.loadedAt, { prefix: 'il y a ' }))}</small>` : ''}
     </nav>
   </header>`;
   if (!fresh) {

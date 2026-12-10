@@ -1,11 +1,12 @@
 import { _esc } from './html.js';
+import { textColor } from './format.js';
 
 export function spellTypeBadges(types = [], { className = '', stylePrefix = '' } = {}) {
   return types.map(t => {
     const col = t === 'offensif' ? '#ff6b6b' : t === 'defensif' ? '#22c38e' : '#b47fff';
     return className
       ? '<span class="' + className + '" style="' + stylePrefix + col + '">' + _esc(t) + '</span>'
-      : '<span style="font-size:.6rem;font-weight:700;padding:.1rem .4rem;border-radius:999px;color:' + col + ';background:' + col + '1a;border:1px solid ' + col + '55">' + _esc(t) + '</span>';
+      : '<span style="font-size:.6rem;font-weight:700;padding:.1rem .4rem;border-radius:999px;color:' + textColor(col) + ';background:' + col + '1a;border:1px solid ' + col + '55">' + _esc(t) + '</span>';
   }).join(' ');
 }
 

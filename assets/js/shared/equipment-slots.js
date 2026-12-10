@@ -2,8 +2,9 @@
 // Firestore: world/equipment_slots
 
 import { isTypingTarget } from './typing-target.js';
-import { _esc, foldText } from './html.js';
+import { _esc, foldText, plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
+import { loadAdminUi } from './admin-ui.js';
 
 const DOC_ID = 'equipment_slots';
 
@@ -42,7 +43,6 @@ let _slots = null;
 let _baseSlots = LEGACY_EQUIPMENT_SLOTS;
 let _loadPromise = null;
 let _draft = [];
-let _adminUiPromise = null;
 let openModal = null;
 let closeModalDirect = null;
 let showNotif = null;
@@ -289,7 +289,7 @@ function _eqsMainHtml() {
     const n = _eqsCount(s.kind, s.itemValue);
     const hint = e.includes('cat') ? 'Choisis la catégorie d’objet que ce slot accepte.'
       : n == null ? ''
-        : n > 0 ? `${n} objet${n > 1 ? 's' : ''} de la boutique ${n > 1 ? 'correspondent' : 'correspond'} à « ${_esc(s.itemValue)} ».`
+        : n > 0 ? `${plural(n, 'objet')} de la boutique ${n > 1 ? 'correspondent' : 'correspond'} à « ${_esc(s.itemValue)} ».`
           : `Aucun objet n’a encore la catégorie « ${_esc(s.itemValue)} ». Les objets créés avec cette catégorie iront ici.`;
     h += `<div class="eqs-fld"><span class="eqs-lbl">Catégorie</span><div><input class="eqs-inp${e.includes('cat') ? ' bad' : ''}" id="eqs-fCat" value="${_esc(s.itemValue)}" placeholder="Ex. ${_esc(EQS_CATS[s.kind][0])}"><div class="eqs-chips">${EQS_CATS[s.kind].map(c => { const cc = _eqsCount(s.kind, c); return `<button type="button" class="eqs-chip${c === s.itemValue ? ' on' : ''}" data-eqs-cat="${_esc(c)}">${_esc(c)}${cc == null ? '' : `<i>${cc}</i>`}</button>`; }).join('')}</div>${hint ? `<p class="eqs-hint${e.includes('cat') ? ' ko' : ''}">${hint}</p>` : (e.includes('cat') ? '<p class="eqs-hint ko">Choisis la catégorie d’objet que ce slot accepte.</p>' : '')}</div></div>`;
   }
@@ -299,7 +299,7 @@ function _eqsMainHtml() {
   }
   h += `<div class="eqs-fld"><span class="eqs-lbl">Visibilité</span><div class="eqs-vis"><button type="button" class="eqs-sw${s.enabled !== false ? ' on' : ''}" data-eqs-tog role="switch" aria-checked="${s.enabled !== false}" aria-label="Visible"></button><span>${s.enabled !== false ? 'Visible sur les fiches et dans la boutique' : 'Masqué (réactivable à tout moment)'}</span></div></div>`;
   const vis = _draft.filter(o => o.enabled !== false);
-  h += `<div class="eqs-sep"></div><div class="eqs-prev"><div class="eqs-prev-h"><span class="eqs-lbl">Aperçu sur la fiche</span><small>${vis.length} emplacement${vis.length > 1 ? 's' : ''} visible${vis.length > 1 ? 's' : ''}</small></div><div class="eqs-sheet">${vis.map(o => `<div class="eqs-tile${o === s ? ' on' : ''}" data-eqs-sel="${_esc(o.id)}"><span class="eqs-g">${_esc(o.icon)}</span><span>${_esc(o.label) || 'Sans nom'}</span></div>`).join('') || '<div class="eqs-none">Aucun emplacement visible : la fiche n’aurait pas d’équipement.</div>'}</div></div>`;
+  h += `<div class="eqs-sep"></div><div class="eqs-prev"><div class="eqs-prev-h"><span class="eqs-lbl">Aperçu sur la fiche</span><small>${plural(vis.length, 'emplacement')} visible${vis.length > 1 ? 's' : ''}</small></div><div class="eqs-sheet">${vis.map(o => `<div class="eqs-tile${o === s ? ' on' : ''}" data-eqs-sel="${_esc(o.id)}"><span class="eqs-g">${_esc(o.icon)}</span><span>${_esc(o.label) || 'Sans nom'}</span></div>`).join('') || '<div class="eqs-none">Aucun emplacement visible : la fiche n’aurait pas d’équipement.</div>'}</div></div>`;
   return h;
 }
 function _eqsFootHtml() {
@@ -307,8 +307,8 @@ function _eqsFootHtml() {
   if (_eqsAsk) return `<span class="eqs-ask">Abandonner les modifications ?</span><span class="eqs-sp"></span><button type="button" class="eqs-btn tx" data-eqs-keep>Continuer l’édition</button><button type="button" class="eqs-btn gh" data-eqs-discard>Abandonner</button>`;
   let info;
   if (noVis) info = '<span class="eqs-info ko">Active au moins un emplacement.</span>';
-  else if (bad.length) info = `<span class="eqs-info ko">${bad.length} emplacement${bad.length > 1 ? 's' : ''} à corriger</span>`;
-  else if (dirty) info = `<span class="eqs-info"><span class="eqs-dot"></span>${n ? `${n} modification${n > 1 ? 's' : ''}` : 'Ordre modifié'} non enregistrée${n > 1 ? 's' : ''}</span>`;
+  else if (bad.length) info = `<span class="eqs-info ko">${plural(bad.length, 'emplacement')} à corriger</span>`;
+  else if (dirty) info = `<span class="eqs-info"><span class="eqs-dot"></span>${n ? `${plural(n, 'modification')}` : 'Ordre modifié'} non enregistrée${n > 1 ? 's' : ''}</span>`;
   else info = '<span class="eqs-info">À jour</span>';
   return `${info}<span class="eqs-sp"></span><button type="button" class="eqs-btn tx" data-eqs-revert ${dirty ? '' : 'disabled'}>${_eqsIc('undo')}Annuler les modifications</button><button type="button" class="eqs-btn pri" data-eqs-save ${dirty && !bad.length && !noVis ? '' : 'disabled'}>Enregistrer</button>`;
 }
@@ -428,17 +428,7 @@ function _renderAdmin() {
 }
 
 async function _ensureAdminUi() {
-  if (_adminUiPromise) return _adminUiPromise;
-  _adminUiPromise = Promise.all([
-    import('./modal.js'), import('./notifications.js'),
-  ]).then(([modal, notifications]) => {
-    openModal = modal.openModal;
-    closeModalDirect = modal.closeModalDirect;
-    setModalCloseGuard = modal.setModalCloseGuard;
-    clearModalCloseGuard = modal.clearModalCloseGuard;
-    showNotif = notifications.showNotif;
-  });
-  return _adminUiPromise;
+  ({ openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard, showNotif } = await loadAdminUi());
 }
 
 export async function openEquipmentSlotsAdmin() {

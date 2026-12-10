@@ -477,3 +477,14 @@ button.ag-v2-fr:hover{box-shadow:0 0 0 1.5px var(--text-soft)}
   .ag-v2-ph-art img{object-position:50% 24%!important}
   .ag-v2-root:not(.ag-v2-paint-armed) [data-paint]:not(.ag-v2-is-locked){touch-action:pan-y}
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .ag-v2-sb.ag-v2-is-prop,
+:where([data-theme="light"]) .ag-v2-lg-b.ag-v2-is-prop { color: oklch(from var(--gc,var(--gold-2)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ag-v2-ph-main .ag-v2-k b { color: oklch(from var(--gct,var(--gc)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ag-v2-pr-d { color: oklch(from var(--gct,var(--gc)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ag-v2-tip-s { color: oklch(from var(--gc,var(--gold-2)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ag-v2-ph-art>span { color: oklch(from var(--gc) min(l, var(--tx-cap)) c h); }

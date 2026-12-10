@@ -11,7 +11,8 @@ import { openModal, pushModal, popModal, closeModal, closeModalDirect, confirmMo
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { _esc, _nl2br, foldText } from '../shared/html.js';
+import { _esc, _nl2br, foldText, plural } from '../shared/html.js';
+import { pad2 as _pad2 } from '../shared/format.js';
 import PAGES, { requestStatsScope } from './pages.js';
 import { sortCharactersForDisplay, getMyCharacters } from '../shared/char-stats.js';
 import { setHistoireCtx } from '../shared/histoire-ctx.js';
@@ -300,7 +301,7 @@ function _storyGroupCardHtml(g, missionId) {
     ? parts.map(p => `<div class="mv-group-member">
         ${av(p)}
         <span class="mv-group-member-name">${_esc(p.nom || '')}</span>
-        ${isAdmin ? `<button class="mv-group-memx" data-action="_stGroupRemoveMember" data-id="${g.id}" data-mission="${missionId}" data-char="${_esc(p.charId || '')}" data-uid="${_esc(p.uid || '')}" title="Retirer">×</button>` : ''}
+        ${isAdmin ? `<button type="button" class="mv-group-memx" data-action="_stGroupRemoveMember" data-id="${g.id}" data-mission="${missionId}" data-char="${_esc(p.charId || '')}" data-uid="${_esc(p.uid || '')}" title="Retirer">×</button>` : ''}
       </div>`).join('')
     : `<div class="mv-empty-small">Aucun membre.</div>`;
 
@@ -312,7 +313,7 @@ function _storyGroupCardHtml(g, missionId) {
       <header class="mv-group-head">
         <input class="mv-group-name-inp" value="${_esc(g.titre || '')}" placeholder="Nom du groupe" ${dc('titre')}>
         <span class="mv-group-outcome" style="--oc:${o.color}">${o.icon} ${o.label}</span>
-        <button class="mv-group-iconbtn mv-group-iconbtn--del" data-action="_stGroupDelete" data-id="${g.id}" data-mission="${missionId}" title="Supprimer le groupe">🗑️</button>
+        <button type="button" class="mv-group-iconbtn mv-group-iconbtn--del" data-action="_stGroupDelete" data-id="${g.id}" data-mission="${missionId}" title="Supprimer le groupe">🗑️</button>
       </header>
       <div class="mv-group-editrow">
         <label>Statut<select class="mv-group-sel" ${dc('statut')}>
@@ -325,7 +326,7 @@ function _storyGroupCardHtml(g, missionId) {
       <div class="mv-group-members">${membersHtml}</div>
       <button type="button" class="mv-group-addbtn" data-action="_stGroupOpenMemberPicker" data-id="${g.id}" data-mission="${missionId}" ${availableCount ? '' : 'disabled'}>
         <span>＋ Ajouter un personnage</span>
-        <small>${availableCount ? `${availableCount} disponible${availableCount > 1 ? 's' : ''}` : 'Groupe complet'}</small>
+        <small>${availableCount ? `${plural(availableCount, 'disponible')}` : 'Groupe complet'}</small>
       </button>
       <textarea class="mv-group-notesinp" rows="${Math.max(2, Math.min(6, notes.length || 2))}" placeholder="Notes de réussite (une par ligne)..." ${dc('notesReussite')}>${_esc(g.notesReussite || '')}</textarea>
       ${notesHtml ? `<div class="mv-group-notes-preview">${notesHtml}</div>` : ''}
@@ -347,7 +348,7 @@ function _storyGroupCardHtml(g, missionId) {
     ${gr > 0 ? `<div class="mv-group-bar"><div class="mv-group-bar-fill" style="width:${gr}%"></div></div>` : ''}
     ${notesHtml}
     ${g.recompense ? `<div class="mv-group-reward"><span class="mv-group-reward-icon">🏆</span><span>${_esc(g.recompense)}</span></div>` : ''}
-    ${canJoin ? `<button class="btn btn-sm ${joined ? 'btn-outline' : 'btn-gold'} mv-group-join" data-action="_stGroupJoin" data-id="${g.id}" data-mission="${missionId}">${joined ? '✓ Quitter' : '＋ Rejoindre'}</button>` : ''}
+    ${canJoin ? `<button type="button" class="btn btn-sm ${joined ? 'btn-outline' : 'btn-gold'} mv-group-join" data-action="_stGroupJoin" data-id="${g.id}" data-mission="${missionId}">${joined ? '✓ Quitter' : '＋ Rejoindre'}</button>` : ''}
   </article>`;
 }
 
@@ -433,7 +434,7 @@ function _stGroupPickCharModal(questId, missionId, charList) {
   const rows = charList.map(c => {
     const av = characterAvatarHtml(c, { size: 38, border: 'none', background: 'rgba(79,140,255,.18)', color: 'var(--gold)' });
     const sub = [c.classe, c.race].filter(Boolean).join(' · ');
-    return `<button class="btn btn-outline" style="display:flex;align-items:center;gap:.75rem;padding:.6rem .9rem;text-align:left;width:100%"
+    return `<button type="button" class="btn btn-outline" style="display:flex;align-items:center;gap:.75rem;padding:.6rem .9rem;text-align:left;width:100%"
         data-action="_stGroupPickChar" data-id="${_esc(questId)}" data-mission="${_esc(missionId)}" data-char="${_esc(c.id)}">
         ${av}
         <div style="min-width:0">
@@ -445,7 +446,7 @@ function _stGroupPickCharModal(questId, missionId, charList) {
   openModal('Quel personnage rejoint ce groupe ?', `
     <div style="display:flex;flex-direction:column;gap:.45rem">${rows}</div>
     <div style="margin-top:.75rem;text-align:right">
-      <button class="btn btn-outline btn-sm" data-action="_stOpenAfterClose" data-id="${_esc(missionId)}">Annuler</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="_stOpenAfterClose" data-id="${_esc(missionId)}">Annuler</button>
     </div>`);
 }
 
@@ -515,7 +516,7 @@ function _stGroupOpenMemberPicker(btn) {
       <div class="mv-picker-head">
         <div>
           <strong>${_esc(q.titre || 'Groupe')}</strong>
-          <span>${chars.length} personnage${chars.length > 1 ? 's' : ''} disponible${chars.length > 1 ? 's' : ''}</span>
+          <span>${plural(chars.length, 'personnage')} disponible${chars.length > 1 ? 's' : ''}</span>
         </div>
         <input class="mv-picker-search" type="search" placeholder="Rechercher un personnage ou un joueur..."
           dir="ltr" autocomplete="off" spellcheck="false" data-modal-initial-focus>
@@ -775,22 +776,22 @@ async function renderStory() {
         <div class="brand"><h1>La Trame</h1><small>${_esc(activeActe)}</small></div>
         <div class="spacer"></div>
         ${!STATE.isAdmin ? `<div class="scope" role="group" aria-label="Missions affichées">
-          <button class="${!personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="all" aria-pressed="${!personalScope}"><span aria-hidden="true">&#9776;</span> Toute la trame</button>
-          <button class="${personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="mine" aria-pressed="${personalScope}"><span aria-hidden="true">&#9673;</span> Mes missions <em>${playerMissionIds.size}</em></button>
+          <button type="button" class="${!personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="all" aria-pressed="${!personalScope}"><span aria-hidden="true">&#9776;</span> Toute la trame</button>
+          <button type="button" class="${personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="mine" aria-pressed="${personalScope}"><span aria-hidden="true">&#9673;</span> Mes missions <em>${playerMissionIds.size}</em></button>
         </div>` : ''}
-        ${STATE.isAdmin && axes.length ? `<button class="pill" data-action="openAxeOrder" title="Personnaliser les couleurs et l'ordre des axes narratifs">◉ Axes</button>` : ''}
-        ${_legacyGroups ? `<button class="pill" data-action="_stMigrateGroups" title="Convertir les anciens groupes (membres) en groupes rejoignables">⟳ Migrer</button>` : ''}
-        ${STATE.isAdmin ? `<button class="pill primary" data-action="openStoryModal">＋ Nouvelle mission</button>` : ''}
+        ${STATE.isAdmin && axes.length ? `<button type="button" class="pill" data-action="openAxeOrder" title="Personnaliser les couleurs et l'ordre des axes narratifs">◉ Axes</button>` : ''}
+        ${_legacyGroups ? `<button type="button" class="pill" data-action="_stMigrateGroups" title="Convertir les anciens groupes (membres) en groupes rejoignables">⟳ Migrer</button>` : ''}
+        ${STATE.isAdmin ? `<button type="button" class="pill primary" data-action="openStoryModal">＋ Nouvelle mission</button>` : ''}
       </div>
       <div class="tabs" role="tablist" aria-label="Actes">
         ${allActes.map(acte => {
           const active = acte === activeActe;
           const n = scopedItems.filter(i => (i.acte || 'Acte I') === acte).length;
           // data-acte + délégation : robuste aux apostrophes / guillemets dans le nom
-          return `<button class="tab ${active ? 'active' : ''}" role="tab" aria-selected="${active}"
+          return `<button type="button" class="tab ${active ? 'active' : ''}" role="tab" aria-selected="${active}"
             data-acte="${_esc(acte)}" data-action="_stSwitchActe" data-nav-page="story" data-nav-sub="${_storyRouteSub(prefs.view, acte)}">${_esc(acte)}<span class="tab-badge">${n}</span></button>`;
         }).join('')}
-        ${STATE.isAdmin ? `<button class="tab-new" data-action="openNewActeModal">＋ Acte</button>` : ''}
+        ${STATE.isAdmin ? `<button type="button" class="tab-new" data-action="openNewActeModal">＋ Acte</button>` : ''}
       </div>
     </div></div>
 
@@ -812,9 +813,9 @@ async function renderStory() {
         </select>
         <span class="count">${filteredItems.length} mission${filteredItems.length>1?'s':''}</span>
         <div class="views" role="tablist" aria-label="Mode d'affichage de la trame">
-          <button class="${prefs.view==='carte'?'on':''}" data-action="_stSetView" data-view="carte" data-nav-page="story" data-nav-sub="${_storyRouteSub('carte', activeActe)}" role="tab" aria-selected="${prefs.view === 'carte'}">Carte</button>
-          <button class="${prefs.view==='saga'?'on':''}" data-action="_stSetView" data-view="saga" data-nav-page="story" data-nav-sub="${_storyRouteSub('saga', activeActe)}" role="tab" aria-selected="${prefs.view === 'saga'}">Saga</button>
-          <button class="${prefs.view==='list'?'on':''}" data-action="_stSetView" data-view="list" data-nav-page="story" data-nav-sub="${_storyRouteSub('list', activeActe)}" role="tab" aria-selected="${prefs.view === 'list'}">Liste</button>
+          <button type="button" class="${prefs.view==='carte'?'on':''}" data-action="_stSetView" data-view="carte" data-nav-page="story" data-nav-sub="${_storyRouteSub('carte', activeActe)}" role="tab" aria-selected="${prefs.view === 'carte'}">Carte</button>
+          <button type="button" class="${prefs.view==='saga'?'on':''}" data-action="_stSetView" data-view="saga" data-nav-page="story" data-nav-sub="${_storyRouteSub('saga', activeActe)}" role="tab" aria-selected="${prefs.view === 'saga'}">Saga</button>
+          <button type="button" class="${prefs.view==='list'?'on':''}" data-action="_stSetView" data-view="list" data-nav-page="story" data-nav-sub="${_storyRouteSub('list', activeActe)}" role="tab" aria-selected="${prefs.view === 'list'}">Liste</button>
         </div>
       </div>
 
@@ -829,8 +830,8 @@ async function renderStory() {
                 ? "Tu n'as participé à aucune mission de cet acte."
                 : `Aucune mission pour ${_esc(activeActe)}.`}</b>
             ${qNorm || prefs.statut
-              ? `<button class="pill" data-action="_stResetFilters">↺ Réinitialiser</button>`
-              : (STATE.isAdmin ? `<button class="pill primary" data-action="openStoryModal">＋ Ajouter la première</button>` : '')}
+              ? `<button type="button" class="pill" data-action="_stResetFilters">↺ Réinitialiser</button>`
+              : (STATE.isAdmin ? `<button type="button" class="pill primary" data-action="openStoryModal">＋ Ajouter la première</button>` : '')}
           </div>` :
           (() => {
             // Wrap chaque vue : si UNE mission corrompue plante le renderer, on
@@ -852,8 +853,8 @@ async function renderStory() {
                 </p>
                 <p style="font-size:.7rem;color:var(--text-dim);opacity:.6;margin-top:.25rem;font-family:monospace">${_esc(err?.message || String(err))}</p>
                 <div style="display:flex;gap:.4rem;justify-content:center;margin-top:.5rem;flex-wrap:wrap">
-                  <button class="pill" data-action="_stSetView" data-view="list">📋 Vue Liste</button>
-                  <button class="pill" data-action="_stResetFilters">↺ Réinitialiser filtres</button>
+                  <button type="button" class="pill" data-action="_stSetView" data-view="list">📋 Vue Liste</button>
+                  <button type="button" class="pill" data-action="_stResetFilters">↺ Réinitialiser filtres</button>
                 </div>
               </div>`;
             }
@@ -929,7 +930,7 @@ function _renderHero(hero, activeActe, counts, progPct, ringFill, ringC, nextMis
         ${hero.lieu ? `<span>📍 ${_esc(hero.lieu)}</span>` : ''}
         <span style="color:${st.color}">${st.icon} ${_esc(hero.statut || 'En attente')}</span>
       </div>
-      <button class="hero-open" data-action="openStoryDetail" data-id="${hero.id}">Ouvrir la mission →</button>` : ''}
+      <button type="button" class="hero-open" data-action="openStoryDetail" data-id="${hero.id}">Ouvrir la mission →</button>` : ''}
     </div>
     <div class="cockpit">
       <div class="ring-wrap" title="${counts.term}/${counts.total} terminées">
@@ -947,7 +948,7 @@ function _renderHero(hero, activeActe, counts, progPct, ringFill, ringC, nextMis
         <div class="mini"><i style="background:${cfg['Terminée'].color}"></i>${counts.term} Réussies</div>
         ${counts.echec ? `<div class="mini"><i style="background:${cfg['Échouée'].color}"></i>${counts.echec} Échouées</div>` : ''}
       </div>
-      ${nextMission ? `<button class="cockpit-next" data-action="openStoryDetail" data-id="${nextMission.id}">
+      ${nextMission ? `<button type="button" class="cockpit-next" data-action="openStoryDetail" data-id="${nextMission.id}">
         <div class="cockpit-next-ico">⇒</div>
         <div class="cockpit-next-copy">
           <em>Prochaine étape</em>
@@ -1092,7 +1093,7 @@ function _renderMapView(missions) {
   const ruler = ordres.map((o, c) => {
     const date = missions.find(m => TM_POS[m.id]?.col === c && m.date)?.date || '';
     return `<div class="tm-rc${c===nowCol?' now':''}" style="left:${c*COL}px;width:${COL}px">
-      <b>Ch. ${String(c+1).padStart(2,'0')}</b>${c===nowCol ? '<em>En jeu</em>' : date ? `<span>${_esc(date)}</span>` : ''}</div>`;
+      <b>Ch. ${_pad2(c+1)}</b>${c===nowCol ? '<em>En jeu</em>' : date ? `<span>${_esc(date)}</span>` : ''}</div>`;
   }).join('');
 
   // 8) Colonne des axes (sticky left).
@@ -1110,7 +1111,7 @@ function _renderMapView(missions) {
     const k = _tmKey(m), l = lanes[p.lane];
     const mine = _tmMine(m, myIds);
     const arc = k === 'live' ? `<svg class="tm-arc" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100" stroke-dasharray="${itemProgress(m)} 100"/></svg>` : '';
-    return `<button class="tm-st k-${k}${m.type==='event'?' ev':''}${mine?' me':''}" data-id="${_esc(m.id)}" data-lane="${p.lane}" style="left:${p.x}px;top:${p.y}px;--axe:${l.color}" aria-label="${_esc(m.titre||'Sans titre')} — ${_esc(m.statut||'En attente')}">
+    return `<button type="button" class="tm-st k-${k}${m.type==='event'?' ev':''}${mine?' me':''}" data-id="${_esc(m.id)}" data-lane="${p.lane}" style="left:${p.x}px;top:${p.y}px;--axe:${l.color}" aria-label="${_esc(m.titre||'Sans titre')} — ${_esc(m.statut||'En attente')}">
       <span class="tm-dot">${arc}<i>${k==='done'?'✓':k==='fail'?'✕':''}</i></span>
       <span class="tm-lab" style="width:${COL-22}px"><b>${_esc(m.titre||'Sans titre')}</b>${m.date?`<small>${_esc(m.date)}</small>`:''}</span>
     </button>`;
@@ -1120,12 +1121,12 @@ function _renderMapView(missions) {
   return `<div class="tm" style="--col:${COL}px">
     <div class="tm-bar">
       <div class="tm-zoom">
-        <button data-tmz="-1" title="Resserrer" ${zi===0?'disabled':''}>−</button>
+        <button type="button" data-tmz="-1" title="Resserrer" ${zi===0?'disabled':''}>−</button>
         <span>${Math.round(d*100)}%</span>
-        <button data-tmz="1" title="Espacer" ${zi===TM_DENS.length-1?'disabled':''}>+</button>
+        <button type="button" data-tmz="1" title="Espacer" ${zi===TM_DENS.length-1?'disabled':''}>+</button>
       </div>
-      <button class="tm-btn" data-tmfit>Ajuster</button>
-      ${nowCol >= 0 ? `<button class="tm-btn" data-tmnow>Aller à l'en-jeu</button>` : ''}
+      <button type="button" class="tm-btn" data-tmfit>Ajuster</button>
+      ${nowCol >= 0 ? `<button type="button" class="tm-btn" data-tmnow>Aller à l'en-jeu</button>` : ''}
       <span class="tm-sp"></span>
       <div class="tm-legend">
         <span><i class="lg k-done"></i>Terminée</span>
@@ -1293,7 +1294,6 @@ function _initMapInteractions() {
 // VUES SAGA & LISTE v2 (handoff Trame v2 — Chronique retirée)
 // Mêmes données filtrées que la Carte, numérotation de chapitres commune (_chMap).
 // ══════════════════════════════════════════════════════════════════════════════
-const _pad2 = n => String(n).padStart(2, '0');
 
 // Numérotation commune aux 3 vues : une valeur d'`ordre` = un chapitre.
 function _chMap(missions) {
@@ -1363,7 +1363,7 @@ function _sgSection(l, ch) {
       <h2>${_esc(l.label)}</h2>
       <span class="sg-n">${l.done} / ${l.list.length} terminée${l.done > 1 ? 's' : ''}</span>
       <span class="sg-bar"><i style="width:${pct}%"></i></span>
-      <div class="sg-nav"><button data-sgs="-1" aria-label="Défiler vers la gauche">‹</button><button data-sgs="1" aria-label="Défiler vers la droite">›</button></div>
+      <div class="sg-nav"><button type="button" data-sgs="-1" aria-label="Défiler vers la gauche">‹</button><button type="button" data-sgs="1" aria-label="Défiler vers la droite">›</button></div>
     </header>
     <div class="sg-rail">${items.map(it => Array.isArray(it)
       ? `<div class="sg-later">${it.map(m => _sgCard(m, ch, open, myIds, charById)).join('')}</div>`
@@ -1375,11 +1375,11 @@ function _sgSection(l, ch) {
 function _sgCard(m, ch, open, myIds, charById) {
   const k = _tmKey(m), n = ch.get(m.ordre || 0), s = stCfg(m), on = open && open.id === m.id ? ' open' : '';
   const ev = m.type === 'event' ? ' · Événement' : '';
-  if (k === 'todo' && !m.imageUrl) return `<button class="sg-c todo${on}" data-sg="${_esc(m.id)}" aria-expanded="${!!on}">
+  if (k === 'todo' && !m.imageUrl) return `<button type="button" class="sg-c todo${on}" data-sg="${_esc(m.id)}" aria-expanded="${!!on}">
       <span class="sg-ch">Ch. ${_pad2(n)}${ev}</span><b>${_esc(m.titre || 'Sans titre')}</b>
     </button>`;
   const prog = itemProgress(m), mine = _tmMine(m, myIds);
-  return `<button class="sg-c k-${k}${on}" data-sg="${_esc(m.id)}" style="--st:${s.color}" aria-expanded="${!!on}">
+  return `<button type="button" class="sg-c k-${k}${on}" data-sg="${_esc(m.id)}" style="--st:${s.color}" aria-expanded="${!!on}">
     <span class="sg-cov">${_cover(m, n)}
       <span class="sg-tag">${s.icon} ${_esc(m.statut || 'En attente')}${k === 'live' ? ` · ${prog}%` : ''}</span>
       ${mine ? '<span class="sg-me">Toi</span>' : ''}
@@ -1414,13 +1414,13 @@ function _sgReader(m, l, ch, myIds, charById) {
       </div>` : ''}
     </div>
     <div class="sg-rd-act">
-      <button class="sg-rd-x" data-sgclose aria-label="Replier">×</button>
+      <button type="button" class="sg-rd-x" data-sgclose aria-label="Replier">×</button>
       <span class="sg-sp"></span>
       <div class="sg-rd-step">
-        <button data-sg="${prev ? _esc(prev.id) : ''}" ${prev ? '' : 'disabled'} title="${prev ? _esc(prev.titre || '') : ''}">‹ Précédente</button>
-        <button data-sg="${next ? _esc(next.id) : ''}" ${next ? '' : 'disabled'} title="${next ? _esc(next.titre || '') : ''}">Suivante ›</button>
+        <button type="button" data-sg="${prev ? _esc(prev.id) : ''}" ${prev ? '' : 'disabled'} title="${prev ? _esc(prev.titre || '') : ''}">‹ Précédente</button>
+        <button type="button" data-sg="${next ? _esc(next.id) : ''}" ${next ? '' : 'disabled'} title="${next ? _esc(next.titre || '') : ''}">Suivante ›</button>
       </div>
-      <button class="sg-rd-open" data-sgopen="${_esc(m.id)}">Ouvrir la fiche</button>
+      <button type="button" class="sg-rd-open" data-sgopen="${_esc(m.id)}">Ouvrir la fiche</button>
     </div>
   </article>`;
 }
@@ -1527,7 +1527,7 @@ function _renderListView(missions) {
 
   const head = _LS_COLS.map(([k, l]) => {
     const on = sort.k === k;
-    return `<button class="c-${k}${on ? ' on' : ''}" data-lsort="${k}" aria-sort="${on ? (sort.d > 0 ? 'ascending' : 'descending') : 'none'}">${l}<i>${on ? (sort.d > 0 ? '↑' : '↓') : ''}</i></button>`;
+    return `<button type="button" class="c-${k}${on ? ' on' : ''}" data-lsort="${k}" aria-sort="${on ? (sort.d > 0 ? 'ascending' : 'descending') : 'none'}">${l}<i>${on ? (sort.d > 0 ? '↑' : '↓') : ''}</i></button>`;
   }).join('');
 
   const row = m => {
@@ -1546,7 +1546,7 @@ function _renderListView(missions) {
   };
 
   return `<div class="ls">
-    <div class="ls-tools"><span>Regrouper par</span><div class="ls-seg">${_LS_GROUPS.map(([k, l]) => `<button class="${grp === k ? 'on' : ''}" data-lgrp="${k}">${l}</button>`).join('')}</div></div>
+    <div class="ls-tools"><span>Regrouper par</span><div class="ls-seg">${_LS_GROUPS.map(([k, l]) => `<button type="button" class="${grp === k ? 'on' : ''}" data-lgrp="${k}">${l}</button>`).join('')}</div></div>
     <div class="ls-t" role="table"><div class="ls-in">
       <div class="ls-r ls-hd" role="row">${head}</div>
       ${blocks.map(b => `${b.label ? `<div class="ls-gh">${b.sw ? `<i style="background:${b.sw}"></i>` : ''}${_esc(b.label)}<span>${b.rows.length}</span></div>` : ''}${b.rows.map(row).join('')}`).join('')}
@@ -1635,8 +1635,8 @@ function openAxeOrder() {
         </div>`).join('')}
     </div>
     <div class="axe-order-actions">
-      <button class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
-      <button class="btn btn-gold btn-sm" data-action="saveAxeOrder">💾 Enregistrer les axes</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
+      <button type="button" class="btn btn-gold btn-sm" data-action="saveAxeOrder">💾 Enregistrer les axes</button>
     </div>
   `);
   const list = document.getElementById('axe-order-list');
@@ -1761,7 +1761,7 @@ function openNewActeModal(){
       <label>Nom de l'acte</label>
       <input class="input-field" id="new-acte-name" placeholder="Acte II">
     </div>
-    <button class="btn btn-gold" style="width:100%;margin-top:.5rem"
+    <button type="button" class="btn btn-gold" style="width:100%;margin-top:.5rem"
       data-action="_createNewActe">Créer</button>
   `);
 }

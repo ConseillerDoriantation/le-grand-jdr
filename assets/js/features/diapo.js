@@ -19,7 +19,7 @@ import { showNotif } from '../shared/notifications.js';
 import { confirmModal } from '../shared/modal.js';
 import {
   freePageEditorHtml, bindFreePageEditor, getFreePageData,
-  renderFreePageHtml, hasFreePage, hasUnsavedFreePageChanges, compressFreePageImages,
+  renderFreePageHtml, hasFreePage, hasUnsavedFreePageChanges, fitFreePageToDoc,
 } from '../shared/free-page.js';
 
 const DOC_ID = 'main';
@@ -28,17 +28,6 @@ let _deck = null;
 
 // Firestore plafonne un doc à 1 048 576 octets ; le diaporama a son doc dédié.
 const SAFE_BYTES = 1_000_000;
-const _utf8Len = (s) => new TextEncoder().encode(s).length;
-async function _fitDiapo(page) {
-  let bytes = _utf8Len(JSON.stringify({ page })), shrunk = false;
-  if (bytes <= SAFE_BYTES) return { page, bytes, fitted: true, shrunk };
-  for (const opts of [{ max: 900, quality: .6 }, { max: 720, quality: .5 }, { max: 560, quality: .42 }]) {
-    page = await compressFreePageImages(page, opts); shrunk = true;
-    bytes = _utf8Len(JSON.stringify({ page }));
-    if (bytes <= SAFE_BYTES) return { page, bytes, fitted: true, shrunk };
-  }
-  return { page, bytes, fitted: false, shrunk };
-}
 
 async function renderDiapo() {
   const content = document.getElementById('main-content');
@@ -58,8 +47,8 @@ function _renderShell() {
         <div class="diapo-title"><span class="diapo-kicker">Diaporama</span><h1>Édition</h1></div>
         <div class="diapo-actions">
           <span class="diapo-save-status" data-free-page-save-status>Tout est enregistré</span>
-          <button class="btn btn-outline btn-sm" data-action="diapoCancel">Annuler</button>
-          <button class="btn btn-gold diapo-save-btn" data-action="diapoSave" data-free-page-save title="Enregistrer (Ctrl+S)">
+          <button type="button" class="btn btn-outline btn-sm" data-action="diapoCancel">Annuler</button>
+          <button type="button" class="btn btn-gold diapo-save-btn" data-action="diapoSave" data-free-page-save title="Enregistrer (Ctrl+S)">
             <span aria-hidden="true">💾</span><span>Enregistrer les modifications</span><kbd>Ctrl S</kbd>
           </button>
         </div>
@@ -74,8 +63,8 @@ function _renderShell() {
     ${showTopbar ? `<div class="diapo-topbar">
       <div class="diapo-title"><span class="diapo-kicker">Diaporama</span><h1>Diapo</h1></div>
       <div class="diapo-actions">
-        ${hasContent ? `<button class="btn btn-outline btn-sm" data-action="diapoFullscreen" title="Présenter en plein écran (← → pour naviguer)">⛶ Plein écran</button>` : ''}
-        ${isAdmin ? `<button class="btn btn-gold btn-sm" data-action="diapoEdit">${hasContent ? '🖉 Modifier' : '＋ Composer le diaporama'}</button>` : ''}
+        ${hasContent ? `<button type="button" class="btn btn-outline btn-sm" data-action="diapoFullscreen" title="Présenter en plein écran (← → pour naviguer)">⛶ Plein écran</button>` : ''}
+        ${isAdmin ? `<button type="button" class="btn btn-gold btn-sm" data-action="diapoEdit">${hasContent ? '🖉 Modifier' : '＋ Composer le diaporama'}</button>` : ''}
       </div>
     </div>` : ''}
     <div class="diapo-stage" id="diapo-stage">
@@ -126,7 +115,7 @@ async function diapoSave() {
   if (!STATE.isAdmin) return;
   const page = getFreePageData(document.getElementById('diapo-editor'));
   if (!page) return showNotif('Éditeur de diaporama indisponible.', 'error');
-  const fit = await _fitDiapo(page);
+  const fit = await fitFreePageToDoc(page, SAFE_BYTES);
   if (!fit.fitted) {
     return showNotif(`Ce diaporama est trop lourd (~${Math.round(fit.bytes / 1024)} Ko pour une limite de ~${Math.round(SAFE_BYTES / 1024)} Ko). Retire une image ou une diapo.`, 'error');
   }

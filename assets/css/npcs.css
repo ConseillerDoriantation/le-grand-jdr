@@ -40,7 +40,7 @@
 .npc-rd-saved { color: var(--emerald-tx); font-size: .72rem; opacity: 0; transform: translateY(2px); transition: .18s; }
 .npc-rd-saved.is-on { opacity: 1; transform: none; }
 .npc-rd-segment { display: inline-flex; align-items: center; gap: 0; padding: 2px; border: 1px solid var(--rd-line); border-radius: 999px; background: var(--surface-1); }
-.npc-rd-segment button { height: 26px; min-height: 26px; padding: 0 12px; border: 0; border-radius: 999px; color: var(--text-muted); background: transparent; font-family: var(--font-body, sans-serif); font-size: var(--fs-xs); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color .16s, background .16s; }
+.npc-rd-segment button { height: 26px; min-height: 26px; padding: 0 12px; border: 0; border-radius: 999px; color: var(--text-muted); background: transparent; font-family: var(--font-body); font-size: var(--fs-xs); font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color .16s, background .16s; }
 .npc-rd-segment button:hover { color: var(--text); }
 .npc-rd-segment button.is-on { color: var(--text); background: var(--surface-3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text-dim) 10%, transparent); }
 .npc-rd-topbtn, .npc-rd-player-select { min-height: 34px; border: 1px solid var(--rd-line); border-radius: 12px; color: var(--text-soft); background: var(--surface-2); padding: 0 12px; font-size: .75rem; font-weight: 700; }
@@ -49,7 +49,7 @@
 .npc-rd-workspace { width: 100%; display: grid; grid-template-columns: 330px minmax(0, 1fr); align-items: start; gap: 20px; max-width: none; margin: 0; padding: 18px 24px 90px; }
 .npc-rd-roster { position: sticky; top: 76px; height: calc(100vh - 94px); min-height: 520px; display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--rd-line); border-radius: 18px; background: var(--surface-1); }
 .npc-rd-new { margin: 14px 14px 8px; min-height: 40px; display: flex; align-items: center; justify-content: space-between; padding: 0 13px; border: 1px dashed rgba(79, 140, 255, .42); border-radius: 11px; color: var(--gold-2); background: rgba(79, 140, 255, .055); font-size: .78rem; font-weight: 800; cursor: pointer; }
-.npc-rd-page kbd { min-width: 18px; padding: 2px 5px; border: 1px solid color-mix(in srgb, var(--text-dim) 18%, transparent); border-radius: 4px; color: var(--text-muted); background: var(--surface-2); font-family: var(--font-body, sans-serif); font-size: 10px; font-weight: 600; line-height: 1; text-align: center; }
+.npc-rd-page kbd { min-width: 18px; padding: 2px 5px; border: 1px solid color-mix(in srgb, var(--text-dim) 18%, transparent); border-radius: 4px; color: var(--text-muted); background: var(--surface-2); font-family: var(--font-body); font-size: 10px; font-weight: 600; line-height: 1; text-align: center; }
 .npc-rd-search { margin: 6px 14px 8px; height: 38px; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid var(--rd-line); border-radius: 10px; color: var(--text-muted); background: var(--surface-1); }
 .npc-rd-search input { min-width: 0; border: 0; outline: 0; color: var(--text); background: transparent; font-size: .76rem; }
 .npc-rd-selects { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding: 0 14px 9px; }
@@ -502,7 +502,7 @@ button.npc-rd-typechip.is-pick.is-on { color: color-mix(in srgb, var(--tc) 50%, 
   background: rgba(255,255,255,.05); border: 1px solid var(--border); transition: background var(--dur-quick), transform .1s;
 }
 .npc-emoji-opt:hover { background: rgba(255,255,255,.14); transform: scale(1.08); }
-.npc-emoji-opt.is-on { border-color: var(--gold, #d4af37); background: rgba(212,175,55,.18); }
+.npc-emoji-opt.is-on { border-color: var(--gold); background: rgba(212,175,55,.18); }
 .npc-emoji-free { display: flex; gap: .5rem; align-items: center; }
 .npc-emoji-free .input-field { flex: 1; min-width: 0; }
 .npc-emoji-foot { display: flex; justify-content: flex-end; }
@@ -635,30 +635,9 @@ input.npc-inline[type=number]::-webkit-inner-spin-button { -webkit-appearance: n
 
 textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; font-size: .84rem; }
 
-/* Portrait cliquable (upload direct) */
-
-/* Boîte du portrait : permet de superposer le badge « agrandir » en sibling du
-   bouton (donc non rogné par son overflow:hidden). */
-
-.npc-portrait-edit {
-  position: absolute; top: -6px; right: -6px; z-index: 3;
-  width: 24px; height: 24px; border-radius: 50%; padding: 0;
-  display: flex; align-items: center; justify-content: center;
-  font-size: .72rem; line-height: 1; cursor: pointer;
-  border: 1px solid var(--border); box-shadow: 0 1px 4px rgba(0,0,0,.45);
-  opacity: .82; transition: opacity var(--dur-fast), transform var(--dur-fast);
-}
-.npc-portrait-edit:hover { opacity: 1; transform: scale(1.12); }
-
-.npc-portrait-edit {
-  background: rgba(8, 13, 22, .92);
-  border-color: rgba(232, 184, 75, .38);
-  color: var(--gold, #e8b84b);
-}
-
 /* Lightbox image pleine (non cadrée) — accessible à tous, joueurs compris. */
 .npc-img-lightbox {
-  position: fixed; inset: 0; z-index: 10001;
+  position: fixed; inset: 0; z-index: calc(var(--z-lightbox) + 1);
   display: flex; align-items: center; justify-content: center;
   padding: 2.5vh; background: rgba(0,0,0,.86); cursor: zoom-out;
   animation: npcLbFade var(--dur-quick) ease-out;
@@ -1002,7 +981,7 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 .npc-linkmodal-head { display: flex; align-items: center; gap: 9px; margin-bottom: 10px; font-weight: 800; font-size: .92rem; color: var(--text); }
 .npc-linkmodal-num {
   width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--gold, #e8b84b); color: #20160a; font-size: .8rem; font-weight: 900;
+  background: var(--gold); color: #20160a; font-size: .8rem; font-weight: 900;
 }
 .npc-linkmodal-search {
   width: 100%; box-sizing: border-box; margin-bottom: 10px; padding: 9px 12px;
@@ -1017,8 +996,8 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
   padding: 10px 6px; border-radius: 12px; border: 1px solid var(--border); background: rgba(255,255,255,.02); color: var(--text);
   transition: border-color var(--dur-quick), background var(--dur-quick), transform .1s;
 }
-.npc-linkmodal-tile:hover { border-color: color-mix(in srgb, var(--blue, #4f8cff), transparent 40%); background: rgba(79,140,255,.06); transform: translateY(-2px); }
-.npc-linkmodal-tile.is-sel { border-color: var(--gold, #e8b84b); background: rgba(232,184,75,.12); box-shadow: 0 0 0 1px var(--gold, #e8b84b) inset; }
+.npc-linkmodal-tile:hover { border-color: color-mix(in srgb, var(--blue), transparent 40%); background: rgba(79,140,255,.06); transform: translateY(-2px); }
+.npc-linkmodal-tile.is-sel { border-color: var(--gold); background: rgba(232,184,75,.12); box-shadow: 0 0 0 1px var(--gold) inset; }
 .npc-linkmodal-av { width: 54px; height: 54px; border-radius: 50%; overflow: hidden; display: flex; }
 .npc-linkmodal-av > * { width: 100% !important; height: 100% !important; border-radius: 50% !important; object-fit: cover; }
 .npc-linkmodal-nm { font-weight: 800; font-size: .78rem; line-height: 1.1; }
@@ -1434,3 +1413,22 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 }
 
 .npc-rd-cross-editor.is-player { grid-template-columns: 1fr; }
+
+/* Thème jour : initiales et pastilles claires sur une surface qui suit le thème. */
+[data-theme="light"] .npc-rd-row-avatar i,
+[data-theme="light"] .npc-rd-portrait { color: var(--text); }
+/* Îlots sombres (theme-night) faits de couches translucides : en thème jour, la
+   modale claire transparaît. Fond opaque de nuit (var() résolu dans l'îlot). */
+[data-theme="light"] .npc-equip-picker.theme-night,
+[data-theme="light"] .npc-equip-manual.theme-night { padding: .75rem; border-radius: var(--r-md); background: var(--surface-1); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .npc-rd-levelchip { color: oklch(from color-mix(in srgb, var(--lv) 70%, white) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-rd-typechip { color: oklch(from color-mix(in srgb, var(--tc) 55%, #fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) button.npc-rd-typechip.is-pick.is-on { color: oklch(from color-mix(in srgb, var(--tc) 50%, #fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-af-val { color: oklch(from var(--af) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-linkmodal-type { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-equip-rarity { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }

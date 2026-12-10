@@ -11,7 +11,7 @@
 import { db, doc, onSnapshot, setDoc, updateDoc } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { VS, aid } from './vtt-state.js';
-import { _esc, _norm, loadingHtml } from '../../shared/html.js';
+import { _esc, _norm, loadingHtml, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { getShopItemById, loadShopData } from '../../shared/shop-picker.js';
 import { getRarities, loadRarities } from '../../shared/rarity.js';
@@ -106,7 +106,7 @@ function _refreshLootDockTrigger({ markSeen = false } = {}) {
   const badge = trigger.querySelector('.vtt-session-dock-badge');
   if (badge) { badge.textContent = String(unseen); badge.hidden = unseen === 0; }
   const detail = trigger.querySelector('.vtt-session-tooltip-detail');
-  if (detail) detail.textContent = unseen ? `${unseen} objet${unseen > 1 ? 's' : ''} à répartir` : 'Réserve du groupe';
+  if (detail) detail.textContent = unseen ? `${plural(unseen, 'objet')} à répartir` : 'Réserve du groupe';
 }
 
 // ── État UI (local, non persisté sauf mention) ──────────────────────
@@ -322,19 +322,19 @@ function _lootHeader(mj) {
   if (mj && _lootView === 'cata') {
     const bk = _basketCount();
     return `<header class="vtt-loot-hd">
-      <button class="vtt-loot-back" data-vtt-fn="_vttLootCataBack">${_li('back')}Butin</button>
+      <button type="button" class="vtt-loot-back" data-vtt-fn="_vttLootCataBack">${_li('back')}Butin</button>
       <h2>Catalogue</h2><span class="vtt-loot-grow"></span>
       ${bk ? `<span class="vtt-loot-pill">${bk} dans le panier</span>` : ''}
-      <button class="vtt-loot-ib" data-vtt-fn="_vttToggleLoot" data-tip="Fermer">${_li('x')}</button>
+      <button type="button" class="vtt-loot-ib" data-vtt-fn="_vttToggleLoot" data-tip="Fermer">${_li('x')}</button>
     </header>`;
   }
   const n = _loot.loot.length;
   const gold = _lootGold('loot');
   const live = mj && (n || gold)
-    ? `<span class="vtt-loot-pill live"><i></i>${n} objet${n > 1 ? 's' : ''}${gold ? ` + ${_fmtPo(gold)} po` : ''} sur la table</span>` : '';
+    ? `<span class="vtt-loot-pill live"><i></i>${plural(n, 'objet')}${gold ? ` + ${_fmtPo(gold)} po` : ''} sur la table</span>` : '';
   return `<header class="vtt-loot-hd">
     <h2>${mj ? 'Butin' : 'Butin'}</h2>${live}<span class="vtt-loot-grow"></span>
-    <button class="vtt-loot-ib" data-vtt-fn="_vttToggleLoot" data-tip="Fermer · Échap">${_li('x')}</button>
+    <button type="button" class="vtt-loot-ib" data-vtt-fn="_vttToggleLoot" data-tip="Fermer · Échap">${_li('x')}</button>
   </header>`;
 }
 
@@ -355,18 +355,18 @@ function _lootPurse(zone) {
     const valid = _goldVal !== '' && r != null && (editing ? r >= 0 : r > 0);
     return `<div class="vtt-loot-purse"><span class="vtt-loot-coin">${_li('coin')}</span>
       <div class="vtt-loot-gform"><input id="vtt-loot-gval" inputmode="numeric" placeholder="200 ou 5d4+10" value="${_esc(_goldVal)}" autocomplete="off"><small>${info}</small></div>
-      <button class="vtt-loot-btn sm" data-vtt-fn="_vttLootGoldOk" ${valid ? '' : 'disabled'}>${editing ? 'Enregistrer' : 'Ajouter'}</button>
-      <button class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldCancel" data-tip="Annuler">${_li('x')}</button></div>`;
+      <button type="button" class="vtt-loot-btn sm" data-vtt-fn="_vttLootGoldOk" ${valid ? '' : 'disabled'}>${editing ? 'Enregistrer' : 'Ajouter'}</button>
+      <button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldCancel" data-tip="Annuler">${_li('x')}</button></div>`;
   }
   const amt = a
     ? `<b>${_fmtPo(a)}</b><span>pièces d'or</span>`
     : `<b>${zone === 'stash' ? 'Pas d\'or en réserve' : 'Pas d\'or sur la table'}</b>`;
   let acts = '';
-  if (mj && zone === 'stash') acts = `<button class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldEdit" data-vtt-args="stash|add" data-tip="Ajouter de l'or (nombre ou dés)">${_li('plus')}</button>${a ? `<button class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldEdit" data-vtt-args="stash|set" data-tip="Modifier le montant">${_li('edit')}</button><button class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldMove" data-vtt-args="stash" data-tip="Tout poser sur la table">${_li('right')}</button><button class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootGoldRemove" data-vtt-args="stash" data-tip="Supprimer l'or">${_li('trash')}</button>` : ''}`;
-  else if (mj && zone === 'loot' && a) acts = `<button class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldEdit" data-vtt-args="loot|set" data-tip="Modifier le montant">${_li('edit')}</button><button class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldMove" data-vtt-args="loot" data-tip="Remettre en réserve">${_li('left')}</button><button class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldSplit" data-tip="Partager en parts égales entre les présents">${_li('scale')}</button><button class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootGoldRemove" data-vtt-args="loot" data-tip="Supprimer l'or">${_li('trash')}</button>`;
+  if (mj && zone === 'stash') acts = `<button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldEdit" data-vtt-args="stash|add" data-tip="Ajouter de l'or (nombre ou dés)">${_li('plus')}</button>${a ? `<button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldEdit" data-vtt-args="stash|set" data-tip="Modifier le montant">${_li('edit')}</button><button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldMove" data-vtt-args="stash" data-tip="Tout poser sur la table">${_li('right')}</button><button type="button" class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootGoldRemove" data-vtt-args="stash" data-tip="Supprimer l'or">${_li('trash')}</button>` : ''}`;
+  else if (mj && zone === 'loot' && a) acts = `<button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldEdit" data-vtt-args="loot|set" data-tip="Modifier le montant">${_li('edit')}</button><button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldMove" data-vtt-args="loot" data-tip="Remettre en réserve">${_li('left')}</button><button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootGoldSplit" data-tip="Partager en parts égales entre les présents">${_li('scale')}</button><button type="button" class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootGoldRemove" data-vtt-args="loot" data-tip="Supprimer l'or">${_li('trash')}</button>`;
   else if (!mj && zone === 'loot' && a) {
     const g = _loot.loot.find(e => e.kind === 'gold');
-    acts = g ? `<button class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootToggleTake" data-vtt-args="${g.id}">Prendre</button>` : '';
+    acts = g ? `<button type="button" class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootToggleTake" data-vtt-args="${g.id}">Prendre</button>` : '';
   }
   return `<div class="vtt-loot-purse${a ? '' : ' empty'}${_flash === 'gold' ? ' flash' : ''}"><span class="vtt-loot-coin">${_li('coin')}</span><div class="vtt-loot-amt">${amt}</div>${acts}</div>`;
 }
@@ -384,7 +384,7 @@ function _goldRange(str) {
 
 // ── Ligne d'objet (réserve/table) ───────────────────────────────────
 function _lootStepperQty(id, v, min, max) {
-  return `<span class="vtt-loot-qstep"><button data-vtt-fn="_vttLootQtyStep" data-vtt-args="${id}|-1" ${v <= min ? 'disabled' : ''}>${_li('minus')}</button><label class="vtt-loot-qfield"><input id="vtt-loot-qty-input" class="vtt-loot-qinput" data-loot-qty-input="${_esc(id)}" type="number" inputmode="numeric" step="1" min="${min}"${max != null ? ` max="${max}"` : ''} value="${v}" aria-label="Quantité">${max != null ? `<em>/${max}</em>` : ''}</label><button data-vtt-fn="_vttLootQtyStep" data-vtt-args="${id}|1" ${max != null && v >= max ? 'disabled' : ''}>${_li('plus')}</button></span>`;
+  return `<span class="vtt-loot-qstep"><button type="button" data-vtt-fn="_vttLootQtyStep" data-vtt-args="${id}|-1" ${v <= min ? 'disabled' : ''}>${_li('minus')}</button><label class="vtt-loot-qfield"><input id="vtt-loot-qty-input" class="vtt-loot-qinput" data-loot-qty-input="${_esc(id)}" type="number" inputmode="numeric" step="1" min="${min}"${max != null ? ` max="${max}"` : ''} value="${v}" aria-label="Quantité">${max != null ? `<em>/${max}</em>` : ''}</label><button type="button" data-vtt-fn="_vttLootQtyStep" data-vtt-args="${id}|1" ${max != null && v >= max ? 'disabled' : ''}>${_li('plus')}</button></span>`;
 }
 function _lootRow(item, zone) {
   const mj = STATE.isAdmin;
@@ -394,15 +394,15 @@ function _lootRow(item, zone) {
   const sub = [catL, _rarLabel(item.rarete)].filter(Boolean).join(' · ');
   let acts = '';
   if (zone === 'stash') {
-    acts = `${item.qty > 1 ? `<button class="vtt-loot-ib sm one go" data-vtt-fn="_vttLootMove1" data-vtt-args="${item.id}" title="En poser un seul">1${_li('right')}</button>` : ''}<button class="vtt-loot-ib sm go" data-vtt-fn="_vttLootMove" data-vtt-args="${item.id}|stash" title="Poser sur la table">${_li('right')}</button><button class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootRemoveStash" data-vtt-args="${item.id}" title="Supprimer">${_li('trash')}</button>`;
+    acts = `${item.qty > 1 ? `<button type="button" class="vtt-loot-ib sm one go" data-vtt-fn="_vttLootMove1" data-vtt-args="${item.id}" title="En poser un seul">1${_li('right')}</button>` : ''}<button type="button" class="vtt-loot-ib sm go" data-vtt-fn="_vttLootMove" data-vtt-args="${item.id}|stash" title="Poser sur la table">${_li('right')}</button><button type="button" class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootRemoveStash" data-vtt-args="${item.id}" title="Supprimer">${_li('trash')}</button>`;
   } else if (!voteOpen) {
-    acts = `<button class="vtt-loot-ib sm go" data-vtt-fn="_vttLootMove" data-vtt-args="${item.id}|loot" title="Remettre en réserve">${_li('left')}</button><button class="vtt-loot-ib sm go" data-vtt-fn="_vttLootOpenVote" data-vtt-args="${item.id}" title="Répartir (les joueurs demandent)">${_li('scale')}</button><button class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootRemoveLoot" data-vtt-args="${item.id}" title="Supprimer">${_li('trash')}</button>`;
+    acts = `<button type="button" class="vtt-loot-ib sm go" data-vtt-fn="_vttLootMove" data-vtt-args="${item.id}|loot" title="Remettre en réserve">${_li('left')}</button><button type="button" class="vtt-loot-ib sm go" data-vtt-fn="_vttLootOpenVote" data-vtt-args="${item.id}" title="Répartir (les joueurs demandent)">${_li('scale')}</button><button type="button" class="vtt-loot-ib sm danger" data-vtt-fn="_vttLootRemoveLoot" data-vtt-args="${item.id}" title="Supprimer">${_li('trash')}</button>`;
   }
   const qtyCell = voteOpen
     ? `<span class="vtt-loot-pill voting">${_li('scale')}×${item.qty}</span>`
     : (_qtyEdit === item.id && mj
       ? _lootStepperQty(item.id, item.qty, 1)
-      : `<button class="vtt-loot-qb" data-vtt-fn="_vttLootQtyEdit" data-vtt-args="${item.id}" ${mj ? '' : 'disabled'} title="Modifier la quantité">×${item.qty}</button>`);
+      : `<button type="button" class="vtt-loot-qb" data-vtt-fn="_vttLootQtyEdit" data-vtt-args="${item.id}" ${mj ? '' : 'disabled'} title="Modifier la quantité">×${item.qty}</button>`);
   const inline = zone === 'loot' && voteOpen
     ? `<div class="vtt-loot-vote" id="vtt-vote-inline-${item.id}"></div>`
     : (zone === 'loot' ? `<div class="vtt-loot-take-inline" id="vtt-take-inline-${item.id}" style="display:none"></div>` : '');
@@ -419,9 +419,9 @@ function _lootMainMJ() {
   const res = _qaOpen ? _qaResults() : [];
   const { q, n } = _parseQa(_qa);
   const drop = _qaOpen && q ? `<div class="vtt-loot-qa-res">${res.length
-    ? res.map((i, k) => `<button class="vtt-loot-qa-row${k === _qaIdx ? ' hi' : ''}" data-vtt-fn="_vttLootQaPick" data-vtt-args="${i.id}"><i class="vtt-loot-dot" style="background:${_rarColor(i.rarete)}"></i><b>${_hl(i.nom, q)}</b><small>${_esc(_catName(i))}</small></button>`).join('')
+    ? res.map((i, k) => `<button type="button" class="vtt-loot-qa-row${k === _qaIdx ? ' hi' : ''}" data-vtt-fn="_vttLootQaPick" data-vtt-args="${i.id}"><i class="vtt-loot-dot" style="background:${_rarColor(i.rarete)}"></i><b>${_hl(i.nom, q)}</b><small>${_esc(_catName(i))}</small></button>`).join('')
     : `<div class="vtt-loot-empty" style="padding:14px">Rien dans la boutique pour « ${_esc(q)} »</div>`}
-    <div class="vtt-loot-qa-foot"><span><kbd>↵</kbd> ajouter ×${n}</span><span>« potion x3 » pour la quantité</span><span class="vtt-loot-grow"></span><button data-vtt-fn="_vttLootOpenShop">Catalogue</button></div></div>` : '';
+    <div class="vtt-loot-qa-foot"><span><kbd>↵</kbd> ajouter ×${n}</span><span>« potion x3 » pour la quantité</span><span class="vtt-loot-grow"></span><button type="button" data-vtt-fn="_vttLootOpenShop">Catalogue</button></div></div>` : '';
 
   const stashItems = _lootItems('stash');
   const lootItems  = _lootItems('loot');
@@ -431,16 +431,16 @@ function _lootMainMJ() {
   return `<div class="vtt-loot-cols">
     <div class="vtt-loot-col stash" data-dz="stash">
       <div class="vtt-loot-col-hd"><span class="ic">${_li('lock')}</span><span class="tt"><b>Réserve MJ</b><small>Invisible aux joueurs</small></span>
-        <button class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootOpenShop">${_li('book')}Catalogue</button>
-        <button class="vtt-loot-ib sm" data-vtt-fn="_vttLootStashMenu" data-vtt-args="$event" data-tip="Plus" aria-haspopup="menu">${_li('more')}</button></div>
+        <button type="button" class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootOpenShop">${_li('book')}Catalogue</button>
+        <button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootStashMenu" data-vtt-args="$event" data-tip="Plus" aria-haspopup="menu">${_li('more')}</button></div>
       <div class="vtt-loot-qadd"><label class="vtt-loot-search">${_li('search')}<input id="vtt-loot-qa" type="search" placeholder="Ajouter un objet…" value="${_esc(_qa)}" autocomplete="off">${_qa && n > 1 ? `<span class="qn">×${n}</span>` : '<kbd>/</kbd>'}</label>${drop}</div>
       ${_lootPurse('stash')}
-      <div class="vtt-loot-lbl">Objets · ${_lootQtySum('stash')}<span class="vtt-loot-grow"></span>${stashItems.length ? `<button class="vtt-loot-btn sm ghost xs" data-vtt-fn="_vttLootRevealAll">Tout poser ${_li('right')}</button>` : ''}</div>
+      <div class="vtt-loot-lbl">Objets · ${_lootQtySum('stash')}<span class="vtt-loot-grow"></span>${stashItems.length ? `<button type="button" class="vtt-loot-btn sm ghost xs" data-vtt-fn="_vttLootRevealAll">Tout poser ${_li('right')}</button>` : ''}</div>
       <div class="vtt-loot-list" id="vtt-stash-list" data-sc="stash">${stashHtml}</div>
     </div>
     <div class="vtt-loot-col loot" data-dz="loot">
       <div class="vtt-loot-col-hd"><span class="ic">${_li('eye')}</span><span class="tt"><b>Sur la table</b><small>Visible par les joueurs · ils se servent</small></span>
-        <button class="vtt-loot-ib sm" data-vtt-fn="_vttLootTableMenu" data-vtt-args="$event" data-tip="Plus" aria-haspopup="menu">${_li('more')}</button></div>
+        <button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootTableMenu" data-vtt-args="$event" data-tip="Plus" aria-haspopup="menu">${_li('more')}</button></div>
       ${_lootPurse('loot')}
       <div class="vtt-loot-lbl">Objets · ${_lootQtySum('loot')}</div>
       <div class="vtt-loot-list" id="vtt-loot-list" data-sc="loot">${lootHtml}</div>
@@ -479,7 +479,7 @@ function _lootCatItem(i) {
     ${n ? _lootStepperBk(i.id, n) : `<span class="vtt-loot-add">${_li('plus')}</span>`}</div>`;
 }
 function _lootStepperBk(id, v) {
-  return `<span class="vtt-loot-qstep"><button data-vtt-fn="_vttLootBasketStep" data-vtt-args="${id}|-1">${_li('minus')}</button><label class="vtt-loot-qfield"><input class="vtt-loot-qinput" data-loot-basket-input="${_esc(id)}" type="number" inputmode="numeric" step="1" min="1" value="${v}" aria-label="Quantité à ajouter"></label><button data-vtt-fn="_vttLootBasketStep" data-vtt-args="${id}|1">${_li('plus')}</button></span>`;
+  return `<span class="vtt-loot-qstep"><button type="button" data-vtt-fn="_vttLootBasketStep" data-vtt-args="${id}|-1">${_li('minus')}</button><label class="vtt-loot-qfield"><input class="vtt-loot-qinput" data-loot-basket-input="${_esc(id)}" type="number" inputmode="numeric" step="1" min="1" value="${v}" aria-label="Quantité à ajouter"></label><button type="button" data-vtt-fn="_vttLootBasketStep" data-vtt-args="${id}|1">${_li('plus')}</button></span>`;
 }
 function _lootCreatureCard(c) {
   const d = _creatureDraws[c.beastId];
@@ -489,8 +489,8 @@ function _lootCreatureCard(c) {
     return `<div class="vtt-loot-cr-row"><i class="vtt-loot-dot" style="background:${_rarColor(it?.rarete)}"></i><span>${_esc(it?.nom || b.nom || 'Objet')}</span><span class="ch${ch === '100%' ? ' sure' : ''}">${_esc(ch)}</span><span class="qq">${_esc(String(b.quantite || '1'))}${c.n > 1 ? ' ×' + c.n : ''}</span></div>`;
   }).join('');
   return `<div class="vtt-loot-cr"><div class="vtt-loot-cr-hd"><span class="av">${_esc((c.nom || '?')[0])}</span><span class="tt"><b>${_esc(c.nom)}${c.n > 1 ? ` ×${c.n}` : ''}</b><small>Sur la carte${c.or ? ` · or ${_esc(c.or)}` : ''}</small></span>
-    <button class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootCreatureAll" data-vtt-args="${c.beastId}" title="Tout ajouter au panier, sans tirage">${_li('plus')}Tout</button>
-    <button class="vtt-loot-btn sm" data-vtt-fn="_vttLootCreatureDraw" data-vtt-args="${c.beastId}">${_li('dice')}Tirer le butin</button></div>
+    <button type="button" class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootCreatureAll" data-vtt-args="${c.beastId}" title="Tout ajouter au panier, sans tirage">${_li('plus')}Tout</button>
+    <button type="button" class="vtt-loot-btn sm" data-vtt-fn="_vttLootCreatureDraw" data-vtt-args="${c.beastId}">${_li('dice')}Tirer le butin</button></div>
     ${rows}${d ? `<div class="vtt-loot-cr-res">Tombé : <b>${_esc(d)}</b> → ajouté au panier</div>` : ''}</div>`;
 }
 
@@ -511,19 +511,19 @@ function _lootCatalogue() {
     body = `<div class="vtt-loot-lbl">${title}</div>` + (list.length ? list.map(_lootCatItem).join('') : `<div class="vtt-loot-empty">Aucun objet ne correspond.</div>`);
   }
 
-  const rp = (id, nm, count, icon) => `<button class="vtt-loot-pl${_cSel === id && !q ? ' sel' : ''}" data-vtt-fn="_vttLootCataSel" data-vtt-args="${id}">${_li(icon)}<span class="nm">${nm}</span><span class="ct">${count}</span></button>`;
+  const rp = (id, nm, count, icon) => `<button type="button" class="vtt-loot-pl${_cSel === id && !q ? ' sel' : ''}" data-vtt-fn="_vttLootCataSel" data-vtt-args="${id}">${_li(icon)}<span class="nm">${nm}</span><span class="ct">${count}</span></button>`;
   const cats = Object.values(_shopCatMap);
   const rail = `<aside class="vtt-loot-rail"><div class="vtt-loot-rail-hd">Sources</div><div class="vtt-loot-pls">
     ${rp('recent', 'Récents', _recentIds().length, 'clock')}${rp('crea', 'Créatures de la scène', _lootCreatures().length, 'swords')}<div class="vtt-loot-pl-sep"></div>${rp('all', 'Tout le catalogue', _shopItems.length, 'book')}
     ${cats.map(c => rp(c.id, _esc(c.nom || '?'), _shopItems.filter(i => i.categorieId === c.id).length, 'tag')).join('')}</div></aside>`;
 
-  const rars = (_cSel === 'crea' && !q) ? '' : `<div class="vtt-loot-rars"><button class="vtt-loot-chip${!_cRar ? ' on' : ''}" data-vtt-fn="_vttLootCataRar" data-vtt-args="">Toutes raretés</button>${getRarities().map(r => `<button class="vtt-loot-chip${Number(_cRar) === r.value ? ' on' : ''}" data-vtt-fn="_vttLootCataRar" data-vtt-args="${r.value}"><i class="vtt-loot-dot" style="background:${r.color}"></i>${_esc(r.name)}</button>`).join('')}</div>`;
+  const rars = (_cSel === 'crea' && !q) ? '' : `<div class="vtt-loot-rars"><button type="button" class="vtt-loot-chip${!_cRar ? ' on' : ''}" data-vtt-fn="_vttLootCataRar" data-vtt-args="">Toutes raretés</button>${getRarities().map(r => `<button type="button" class="vtt-loot-chip${Number(_cRar) === r.value ? ' on' : ''}" data-vtt-fn="_vttLootCataRar" data-vtt-args="${r.value}"><i class="vtt-loot-dot" style="background:${r.color}"></i>${_esc(r.name)}</button>`).join('')}</div>`;
 
   const bk = Object.entries(_basket).filter(([, n]) => n > 0);
-  const chips = bk.map(([k, n]) => `<span class="vtt-loot-bkc">${k === 'gold' ? `${_fmtPo(n)} po` : `${_esc(_shopItem(k)?.nom || 'Objet')} ×${n}`}<button data-vtt-fn="_vttLootBasketRemove" data-vtt-args="${k}" aria-label="Retirer">${_li('x')}</button></span>`).join('');
+  const chips = bk.map(([k, n]) => `<span class="vtt-loot-bkc">${k === 'gold' ? `${_fmtPo(n)} po` : `${_esc(_shopItem(k)?.nom || 'Objet')} ×${n}`}<button type="button" data-vtt-fn="_vttLootBasketRemove" data-vtt-args="${k}" aria-label="Retirer">${_li('x')}</button></span>`).join('');
   const items = _basketCount();
   const basket = bk.length
-    ? `<div class="vtt-loot-bk"><b>Panier</b><div class="vtt-loot-bk-chips">${chips}</div></div><button class="vtt-loot-ib sm" data-vtt-fn="_vttLootBasketClear" data-tip="Vider le panier">${_li('trash')}</button><button class="vtt-loot-btn ghost" data-vtt-fn="_vttLootBasketSend" data-vtt-args="loot">${_li('eye')}Poser sur la table</button><button class="vtt-loot-btn" data-vtt-fn="_vttLootBasketSend" data-vtt-args="stash">${_li('lock')}Mettre en réserve${items ? ` (${items})` : ''}</button>`
+    ? `<div class="vtt-loot-bk"><b>Panier</b><div class="vtt-loot-bk-chips">${chips}</div></div><button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootBasketClear" data-tip="Vider le panier">${_li('trash')}</button><button type="button" class="vtt-loot-btn ghost" data-vtt-fn="_vttLootBasketSend" data-vtt-args="loot">${_li('eye')}Poser sur la table</button><button type="button" class="vtt-loot-btn" data-vtt-fn="_vttLootBasketSend" data-vtt-args="stash">${_li('lock')}Mettre en réserve${items ? ` (${items})` : ''}</button>`
     : `<span class="vtt-loot-bk-hint">Clique sur les objets pour les ajouter au panier, puis envoie-les d'un coup dans la réserve ou sur la table.</span>`;
 
   return `<div class="vtt-loot-cata">${rail}
@@ -541,7 +541,7 @@ function _lootPlayer() {
   if (!_lootMe) _lootMe = myChars[0]?.id || null;
 
   const who = myChars.length > 1
-    ? `<div class="vtt-loot-who"><span>Pour</span><div class="vtt-loot-seg">${myChars.map(c => `<button class="${_lootMe === c.id ? 'on' : ''}" data-vtt-fn="_vttLootSetMe" data-vtt-args="${c.id}">${_esc(c.nom || c.pseudo || '?')}</button>`).join('')}</div></div>`
+    ? `<div class="vtt-loot-who"><span>Pour</span><div class="vtt-loot-seg">${myChars.map(c => `<button type="button" class="${_lootMe === c.id ? 'on' : ''}" data-vtt-fn="_vttLootSetMe" data-vtt-args="${c.id}">${_esc(c.nom || c.pseudo || '?')}</button>`).join('')}</div></div>`
     : '';
 
   const gold = _lootGold('loot');
@@ -555,7 +555,7 @@ function _lootPlayer() {
     const voteOpen = !!e.vote?.open;
     const right = voteOpen
       ? `<span class="vtt-loot-pill voting">${_li('scale')}×${e.qty}</span>`
-      : `<span class="vtt-loot-plq"><span class="vtt-loot-qb">×${e.qty}</span><button class="vtt-loot-ib sm" data-vtt-fn="_vttLootOpenVote" data-vtt-args="${e.id}" title="Répartir entre les joueurs">${_li('scale')}</button><button class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootToggleTake" data-vtt-args="${e.id}">Prendre</button></span>`;
+      : `<span class="vtt-loot-plq"><span class="vtt-loot-qb">×${e.qty}</span><button type="button" class="vtt-loot-ib sm" data-vtt-fn="_vttLootOpenVote" data-vtt-args="${e.id}" title="Répartir entre les joueurs">${_li('scale')}</button><button type="button" class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootToggleTake" data-vtt-args="${e.id}">Prendre</button></span>`;
     const inline = voteOpen ? `<div class="vtt-loot-vote" id="vtt-vote-inline-${e.id}"></div>` : `<div class="vtt-loot-take-inline" id="vtt-take-inline-${e.id}" style="display:none"></div>`;
     return `<div class="vtt-loot-row-wrap${voteOpen ? ' voting' : ''}" data-id="${e.id}"><div class="vtt-loot-row pl-it"><i class="vtt-loot-dot" style="background:${_rarColor(e.rarete)}"></i><span class="vtt-loot-name"><b>${_esc(e.nom)}</b><small>${_esc([_catName(e), _rarLabel(e.rarete)].filter(Boolean).join(' · '))}</small></span><span class="vtt-loot-acts"></span>${right}</div>${inline}</div>`;
   }).join('');
@@ -931,7 +931,7 @@ async function _vttLootBasketSend(zone) {
   }
   _basket = {}; _creatureDraws = {}; _lootView = 'main';
   _renderLootPanel();
-  showNotif(zone === 'loot' ? `Posé sur la table (${added} objet${added > 1 ? 's' : ''})` : `Ajouté à la réserve (${added} objet${added > 1 ? 's' : ''})`, 'success');
+  showNotif(zone === 'loot' ? `Posé sur la table (${plural(added, 'objet')})` : `Ajouté à la réserve (${plural(added, 'objet')})`, 'success');
 }
 
 // ── Créatures de la scène → panier ──────────────────────────────────
@@ -1070,14 +1070,14 @@ function _renderLootTake(id) {
   el.innerHTML = `
     <div class="vtt-loot-take-row">
       <div class="vtt-loot-stepper">
-        <button class="vtt-loot-step" data-vtt-fn="_vttLootTakeStep" data-vtt-args="${id}|-1" ${st.qty <= 1 ? 'disabled' : ''}>−</button>
+        <button type="button" class="vtt-loot-step" data-vtt-fn="_vttLootTakeStep" data-vtt-args="${id}|-1" ${st.qty <= 1 ? 'disabled' : ''}>−</button>
         <span class="vtt-loot-step-val">${st.qty}<span class="vtt-loot-step-max">/${max}</span></span>
-        <button class="vtt-loot-step" data-vtt-fn="_vttLootTakeStep" data-vtt-args="${id}|1" ${st.qty >= max ? 'disabled' : ''}>+</button>
+        <button type="button" class="vtt-loot-step" data-vtt-fn="_vttLootTakeStep" data-vtt-args="${id}|1" ${st.qty >= max ? 'disabled' : ''}>+</button>
       </div>
-      ${max > 1 ? `<button class="vtt-loot-step-all" data-vtt-fn="_vttLootTakeStep" data-vtt-args="${id}|max" ${st.qty >= max ? 'disabled' : ''}>Tout</button>` : ''}
+      ${max > 1 ? `<button type="button" class="vtt-loot-step-all" data-vtt-fn="_vttLootTakeStep" data-vtt-args="${id}|max" ${st.qty >= max ? 'disabled' : ''}>Tout</button>` : ''}
       <span class="vtt-loot-grow"></span>
-      <button class="vtt-loot-take-cancel" data-vtt-fn="_vttLootToggleTake" data-vtt-args="${id}" title="Annuler">✕</button>
-      <button class="vtt-loot-take-go" data-vtt-fn="_vttLootConfirmTake" data-vtt-args="${id}">${isGold ? `Prendre ${st.qty} po` : `Prendre ×${st.qty}`}</button>
+      <button type="button" class="vtt-loot-take-cancel" data-vtt-fn="_vttLootToggleTake" data-vtt-args="${id}" title="Annuler">✕</button>
+      <button type="button" class="vtt-loot-take-go" data-vtt-fn="_vttLootConfirmTake" data-vtt-args="${id}">${isGold ? `Prendre ${st.qty} po` : `Prendre ×${st.qty}`}</button>
     </div>`;
 }
 
@@ -1284,8 +1284,8 @@ function _renderLootVote(id) {
     if (myClaim && !editing) {
       mine = `<div class="vtt-loot-claim-done">
         <span>Tu demandes <b>${isGold ? `${myClaim.qty} or` : `×${myClaim.qty}`}</b></span>
-        <button class="vtt-loot-step-all" data-vtt-fn="_vttLootClaimEdit" data-vtt-args="${id}">Modifier</button>
-        <button class="vtt-loot-take-cancel" data-vtt-fn="_vttLootClaimWithdraw" data-vtt-args="${id}" title="Retirer ma demande">✕</button>
+        <button type="button" class="vtt-loot-step-all" data-vtt-fn="_vttLootClaimEdit" data-vtt-args="${id}">Modifier</button>
+        <button type="button" class="vtt-loot-take-cancel" data-vtt-fn="_vttLootClaimWithdraw" data-vtt-args="${id}" title="Retirer ma demande">✕</button>
       </div>`;
     } else {
       const st = _lootClaimState[id] || (_lootClaimState[id] = {
@@ -1295,13 +1295,13 @@ function _renderLootVote(id) {
       st.qty = Math.max(0, Math.min(dispo, st.qty || 0));
       mine = `<div class="vtt-loot-take-row">
           <div class="vtt-loot-stepper">
-            <button class="vtt-loot-step" data-vtt-fn="_vttLootClaimStep" data-vtt-args="${id}|-1" ${st.qty <= 0 ? 'disabled' : ''}>−</button>
+            <button type="button" class="vtt-loot-step" data-vtt-fn="_vttLootClaimStep" data-vtt-args="${id}|-1" ${st.qty <= 0 ? 'disabled' : ''}>−</button>
             <span class="vtt-loot-step-val">${st.qty}<span class="vtt-loot-step-max">/${dispo}</span></span>
-            <button class="vtt-loot-step" data-vtt-fn="_vttLootClaimStep" data-vtt-args="${id}|1" ${st.qty >= dispo ? 'disabled' : ''}>+</button>
+            <button type="button" class="vtt-loot-step" data-vtt-fn="_vttLootClaimStep" data-vtt-args="${id}|1" ${st.qty >= dispo ? 'disabled' : ''}>+</button>
           </div>
-          ${dispo > 1 ? `<button class="vtt-loot-step-all" data-vtt-fn="_vttLootClaimStep" data-vtt-args="${id}|max">Tout</button>` : ''}
+          ${dispo > 1 ? `<button type="button" class="vtt-loot-step-all" data-vtt-fn="_vttLootClaimStep" data-vtt-args="${id}|max">Tout</button>` : ''}
           <span class="vtt-loot-grow"></span>
-          <button class="vtt-loot-take-go" data-vtt-fn="_vttLootClaimSubmit" data-vtt-args="${id}">${st.qty > 0 ? (isGold ? `Demander ${st.qty} or` : `Demander ×${st.qty}`) : 'Passer mon tour'}</button>
+          <button type="button" class="vtt-loot-take-go" data-vtt-fn="_vttLootClaimSubmit" data-vtt-args="${id}">${st.qty > 0 ? (isGold ? `Demander ${st.qty} or` : `Demander ×${st.qty}`) : 'Passer mon tour'}</button>
         </div>`;
     }
   } else if (!onPage && !mj) {
@@ -1315,8 +1315,8 @@ function _renderLootVote(id) {
     <div class="vtt-rest-voters">${voterList || '<div class="vtt-rest-help">Aucun joueur sur la map.</div>'}</div>
     ${mine}
     ${mj ? `<div class="vtt-loot-vote-mj">
-      <button class="vtt-rest-btn vtt-rest-btn--force" data-vtt-fn="_vttLootForceDistribute" data-vtt-args="${id}">${_li('scale')}Forcer la répartition</button>
-      <button class="vtt-rest-btn vtt-rest-btn--cancel" data-vtt-fn="_vttLootCloseVote" data-vtt-args="${id}">✕ Annuler</button>
+      <button type="button" class="vtt-rest-btn vtt-rest-btn--force" data-vtt-fn="_vttLootForceDistribute" data-vtt-args="${id}">${_li('scale')}Forcer la répartition</button>
+      <button type="button" class="vtt-rest-btn vtt-rest-btn--cancel" data-vtt-fn="_vttLootCloseVote" data-vtt-args="${id}">✕ Annuler</button>
     </div>` : ''}
   `;
 }

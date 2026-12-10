@@ -5,6 +5,7 @@ import {
   mergeConditionLibrary,
 } from './conditions.js';
 import { foldText } from './html.js';
+import { jsonClone } from './clone.js';
 
 export const CONDITION_ADMIN_STATS = [
   ['force', 'For'], ['dexterite', 'Dex'], ['constitution', 'Con'],
@@ -67,7 +68,7 @@ const ADVANCED_EFFECT_KEYS = new Set(Object.values(CONDITION_EFFECT_LINKED).flat
 const DEFAULT_BY_ID = Object.fromEntries(mergeConditionLibrary([]).map(condition => [condition.id, condition]));
 const STAT_LABELS = Object.fromEntries(CONDITION_ADMIN_STATS);
 
-export const cloneConditionAdmin = condition => JSON.parse(JSON.stringify(condition || {}));
+export const cloneConditionAdmin = condition => jsonClone(condition || {});
 export const cloneConditionAdminList = list => (Array.isArray(list) ? list : []).map(cloneConditionAdmin);
 export const conditionAdminIsCustom = condition => !CONDITION_DEFAULT_IDS.has(condition?.id);
 

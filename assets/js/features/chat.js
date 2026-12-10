@@ -36,9 +36,9 @@ import { confirmModal } from '../shared/modal.js';
 import { avatarSrcOf } from '../shared/avatar.js';
 import { uploadJpeg } from '../shared/image-upload.js';
 import {
-  linkify, applyEmotes, applyMentions, mentionsToTokens, dayLabel, rollDice, rollCardHtml,
+  linkify, applyEmotes, applyMentions, mentionsToTokens, dayLabel, calendarDaysAgo, rollDice, rollCardHtml,
 } from './chat/chat-format.js';
-import { _esc } from '../shared/html.js';
+import { _esc, plural } from '../shared/html.js';
 import { CHAT_REACTIONS as REACTIONS, EMOJI_CATEGORIES as EMOJI_CATS } from '../shared/emoji-catalog.js';
 import { normalizeEmoteCatalog } from '../shared/emote-admin.js';
 import { formatClock } from '../shared/format.js';
@@ -255,7 +255,7 @@ function _showEcho(event) {
   el.innerHTML = `${_conversationIconHtml(event.convoId, 'chat-ci--echo')}
     <div class="chat-echo-copy"><span><b>${_esc(event.senderName || _nameOf(event.senderId))}</b>${event.convoId === ADV || g?.type === 'dm' ? '' : ` · ${_esc(title)}`}</span><p>${_esc(event.text)}</p></div>
     <button type="button" class="chat-echo-close" aria-label="Ignorer">${_chatIcon('close')}</button>
-    <form class="chat-echo-reply"><input maxlength="1000" placeholder="Répondre…" aria-label="Réponse rapide"><button aria-label="Envoyer">${_chatIcon('send')}</button></form>`;
+    <form class="chat-echo-reply"><input maxlength="1000" placeholder="Répondre…" aria-label="Réponse rapide"><button type="submit" aria-label="Envoyer">${_chatIcon('send')}</button></form>`;
   host.prepend(el);
   while (host.children.length > 3) host.lastElementChild?.remove();
   let timer = null;
@@ -343,7 +343,8 @@ function _onData(source) {
 // ── Montage ───────────────────────────────────────────────────────────────────
 function _mount() {
   let el = document.getElementById('chat-widget');
-  if (!el) { el = document.createElement('div'); el.id = 'chat-widget'; document.body.appendChild(el); }
+  // theme-night : le tiroir est un îlot sombre, y compris en thème jour (tokens.css).
+  if (!el) { el = document.createElement('div'); el.id = 'chat-widget'; el.className = 'theme-night'; document.body.appendChild(el); }
   el.innerHTML = `<button type="button" class="chat-edge-tab" id="chat-edge-tab" aria-label="Ouvrir la messagerie"></button>
     <div class="chat-echoes" id="chat-echoes" aria-live="polite"></div>
     <aside class="chat-drawer" id="chat-drawer" role="dialog" aria-label="Messagerie" aria-hidden="true"></aside>`;
@@ -356,7 +357,7 @@ function _panelShell(title, headLeft, body, foot = '', headRight = '', subtitle 
   return `<div class="chat-panel chat-panel--${_esc(_view)}" role="dialog" aria-label="Discussions">
     <div class="chat-head">
       <span class="chat-head-left">${headLeft}<span class="chat-head-copy"><span class="chat-head-title">${_esc(title)}</span>${subtitle ? `<span class="chat-head-subtitle">${_esc(subtitle)}</span>` : ''}</span></span>
-      <span class="chat-head-right">${headRight}<button class="chat-close" data-action="chatToggle" aria-label="Fermer">✕</button></span>
+      <span class="chat-head-right">${headRight}<button type="button" class="chat-close" data-action="chatToggle" aria-label="Fermer">✕</button></span>
     </div>
     ${body}${foot}
   </div>`;
@@ -400,12 +401,12 @@ function _renderList() {
        <div class="chat-list-search">
          <span class="chat-list-search-ico">🔎</span>
          <input id="chat-list-search" value="${_esc(_listQ)}" placeholder="Rechercher une discussion..." autocomplete="off">
-         ${_listQ ? '<button class="chat-list-clear" data-action="chatClearListSearch" aria-label="Effacer la recherche">✕</button>' : ''}
+         ${_listQ ? '<button type="button" class="chat-list-clear" data-action="chatClearListSearch" aria-label="Effacer la recherche">✕</button>' : ''}
        </div>
      </div>
      <div class="chat-convo-list">${rows}</div>`,
-    `<div class="chat-list-foot"><button class="chat-newbtn" data-action="chatNew">＋ Nouvelle discussion</button></div>`,
-    `<button class="chat-gear" data-action="chatToggleMute" title="${_muted ? 'Activer le son' : 'Couper le son'}" aria-label="Son des notifications">${_muted ? '🔕' : '🔔'}</button>`,
+    `<div class="chat-list-foot"><button type="button" class="chat-newbtn" data-action="chatNew">＋ Nouvelle discussion</button></div>`,
+    `<button type="button" class="chat-gear" data-action="chatToggleMute" title="${_muted ? 'Activer le son' : 'Couper le son'}" aria-label="Son des notifications">${_muted ? '🔕' : '🔔'}</button>`,
     unread ? `${unread} non lu${unread > 1 ? 's' : ''}` : 'Aventure et messages privés');
   const search = el.querySelector('#chat-list-search');
   search?.addEventListener('input', (e) => {
@@ -420,7 +421,7 @@ function _renderList() {
 function _convoRow(id, icon, name, preview, badge, opts = {}) {
   const b = badge === '•' ? '<span class="chat-conv-dot"></span>'
           : (badge > 0 ? `<span class="chat-badge chat-badge--inline">${badge > 99 ? '99+' : badge}</span>` : '');
-  return `<button class="chat-conv${opts.featured ? ' chat-conv--featured' : ''}" data-action="chatOpenConvo" data-convo="${_esc(id)}">
+  return `<button type="button" class="chat-conv${opts.featured ? ' chat-conv--featured' : ''}" data-action="chatOpenConvo" data-convo="${_esc(id)}">
     <span class="chat-conv-ico${opts.online ? ' is-online' : ''}">${icon}</span>
     <span class="chat-conv-body">
       <span class="chat-conv-top"><span class="chat-conv-name">${_esc(name)}</span>${opts.time ? `<span class="chat-conv-time">${_esc(opts.time)}</span>` : ''}</span>
@@ -462,7 +463,7 @@ function _renderTab() {
   tab.style.top = `${_tabY}%`;
   tab.innerHTML = `${_chatIcon('chat')}${total ? `<b class="chat-tab-count${mention ? ' is-mention' : ''}">${total > 99 ? '99+' : total}</b>` : ''}
     ${unreadIds.length ? `<span class="chat-tab-avatars">${unreadIds.slice(0, 3).map(id => _conversationIconHtml(id, 'is-tab')).join('')}</span>` : ''}<i></i>`;
-  tab.title = total ? `${total} message${total > 1 ? 's' : ''} non lu${total > 1 ? 's' : ''} — Entrée pour ouvrir` : 'Messagerie — Entrée pour ouvrir';
+  tab.title = total ? `${plural(total, 'message')} non lu${total > 1 ? 's' : ''} — Entrée pour ouvrir` : 'Messagerie — Entrée pour ouvrir';
   const echoes = document.getElementById('chat-echoes'); if (echoes) echoes.style.top = `${_tabY}%`;
   // VTT : la languette est masquée (CSS) et remplacée par le bouton « Messages » de la table.
   const vttBtn = document.querySelector('.vtt-slide-edge-btn[data-edge-mode="messages"]');
@@ -522,7 +523,7 @@ function _renderHead() {
   const online = members.filter(uid => uid === _uid || _isOnline(uid)).length;
   const subtitle = g?.type === 'dm'
     ? (_isOnline(otherUid) ? '<span class="chat-head-online"></span>En ligne' : 'Hors ligne')
-    : `${members.length} membre${members.length > 1 ? 's' : ''} · ${online} en ligne`;
+    : `${plural(members.length, 'membre')} · ${online} en ligne`;
   const avatars = g?.type === 'dm' ? '' : `<span class="chat-head-avatars">${members.filter(uid => uid !== _uid).slice(0, 5).map(uid => `<img src="${_esc(avatarSrcOf(_profileOf(uid)))}" alt="" class="${_isOnline(uid) ? 'is-online' : ''}" data-online-uid="${_esc(uid)}">`).join('')}</span>`;
   head.innerHTML = `<div class="chat-head-title"><h2>${_esc(title)}</h2><p>${subtitle}</p></div>${avatars}
     <button type="button" class="chat-head-btn${_searchOpen ? ' is-active' : ''}" data-action="chatSearchToggle" title="Rechercher (Ctrl+F)" aria-label="Rechercher">${_chatIcon('search')}</button>
@@ -624,9 +625,8 @@ function _bindKeyboard() {
 const _dayLabel = (ms) => dayLabel(ms);
 function _formatTime(ms) {
   if (!ms) return '';
-  const d = new Date(ms), now = new Date();
-  const day0 = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  const diff = Math.round((day0(now) - day0(d)) / 86400000);
+  const d = new Date(ms);
+  const diff = calendarDaysAgo(ms);
   if (diff === 0) return formatClock(d);
   if (diff === 1) return 'Hier';
   return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
@@ -660,7 +660,7 @@ function _renderMessages() {
       html += `<div class="chat-thread-intro">${_conversationIconHtml(_openId, 'is-intro')}<h3>${_esc(title)}</h3><p>${_esc(intro)}</p></div>`;
     }
     // Il y a peut-être plus ancien si on a atteint la limite courante.
-    if (!q && all.length >= curLimit) html += `<button class="chat-load-more" data-action="chatLoadMore">⤒ Messages plus anciens</button>`;
+    if (!q && all.length >= curLimit) html += `<button type="button" class="chat-load-more" data-action="chatLoadMore">⤒ Messages plus anciens</button>`;
     let prevDay = '', prevSender = null, prevAt = 0, unreadLine = false;
     for (const m of msgs) {
       const at = _atMillis(m) || Date.now();
@@ -685,7 +685,7 @@ function _renderMessages() {
   }
   list.innerHTML = html;
   const count = document.getElementById('chat-search-count');
-  if (count) count.textContent = q ? `${msgs.length} résultat${msgs.length > 1 ? 's' : ''}` : '';
+  if (count) count.textContent = q ? `${plural(msgs.length, 'résultat')}` : '';
 
   if (q) { list.scrollTop = 0; }
   else if (!prevHeight && list.querySelector('.chat-unread-line')) {
@@ -749,7 +749,7 @@ function _reactionsHtml(m) {
   if (!emojis.length) return '';
   const mine = r[_uid] || '';
   return `<span class="chat-msg-reacts">${emojis.map(e =>
-    `<button class="chat-react-chip${e === mine ? ' is-mine' : ''}" data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="${_esc(e)}" aria-label="${_esc(`${e} · ${counts[e]} réaction${counts[e] > 1 ? 's' : ''}`)}">${e}<span>${counts[e]}</span></button>`
+    `<button type="button" class="chat-react-chip${e === mine ? ' is-mine' : ''}" data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="${_esc(e)}" aria-label="${_esc(`${e} · ${plural(counts[e], 'réaction')}`)}">${e}<span>${counts[e]}</span></button>`
   ).join('')}</span>`;
 }
 
@@ -793,7 +793,7 @@ function _msgRow(m, grouped = false) {
   // dernier capturait l'URL du src des <img> d'émote (→ src cassé, 404).
   const txt = m.text ? `<span class="chat-msg-btext">${_applyMentions(_applyChatEmotes(_linkify(_esc(m.text))))}</span>` : '';
   const mentionsMe = !mine && _uid && (m.text || '').includes(`@[${_uid}]`);
-  const quickActions = `<span class="chat-msg-actions"><button data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="👍" aria-label="Réagir 👍">👍</button><button data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="😂" aria-label="Réagir 😂">😂</button><button data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="❤️" aria-label="Réagir ❤️">❤️</button><button data-action="chatMsgMenu" data-msg="${_esc(m.id)}" aria-label="Autres réactions">${_chatIcon('smile')}</button><i></i><button data-action="chatReplyMsg" data-msg="${_esc(m.id)}" aria-label="Répondre">${_chatIcon('reply')}</button>${mine && m.text ? `<button data-action="chatEditMsg" data-msg="${_esc(m.id)}" aria-label="Modifier">${_chatIcon('edit')}</button>` : ''}${mine || STATE.isAdmin ? `<button data-action="chatDeleteMsg" data-msg="${_esc(m.id)}" aria-label="Supprimer">${_deleteArmedId === m.id ? 'Supprimer ?' : _chatIcon('trash')}</button>` : ''}</span>`;
+  const quickActions = `<span class="chat-msg-actions"><button type="button" data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="👍" aria-label="Réagir 👍">👍</button><button type="button" data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="😂" aria-label="Réagir 😂">😂</button><button type="button" data-action="chatReact" data-msg="${_esc(m.id)}" data-emo="❤️" aria-label="Réagir ❤️">❤️</button><button type="button" data-action="chatMsgMenu" data-msg="${_esc(m.id)}" aria-label="Autres réactions">${_chatIcon('smile')}</button><i></i><button type="button" data-action="chatReplyMsg" data-msg="${_esc(m.id)}" aria-label="Répondre">${_chatIcon('reply')}</button>${mine && m.text ? `<button type="button" data-action="chatEditMsg" data-msg="${_esc(m.id)}" aria-label="Modifier">${_chatIcon('edit')}</button>` : ''}${mine || STATE.isAdmin ? `<button type="button" data-action="chatDeleteMsg" data-msg="${_esc(m.id)}" aria-label="Supprimer">${_deleteArmedId === m.id ? 'Supprimer ?' : _chatIcon('trash')}</button>` : ''}</span>`;
   return `<div class="chat-msg chat-msg--compact${mine ? ' chat-msg--mine' : ''}${mentionsMe ? ' chat-msg--mention' : ''}${grpCls}" data-mid="${_esc(m.id)}">${av}<span class="chat-msg-content">${author}${quote}<span class="chat-msg-bubble${((m.image || m.imageId) && !m.text) || m.roll ? ' chat-msg-bubble--media' : ''}">${m.roll ? _rollCardHtml(m.roll) : `${img}${txt}`}${edited}</span>${_reactionsHtml(m)}</span>${quickActions}</div>`;
 }
 
@@ -1310,13 +1310,13 @@ function chatMsgMenu(btn) {
   const m = msgs.find(x => x.id === id); if (!m || m.deleted) return;
   const mine = m.senderId === _uid;
   const pop = document.createElement('div');
-  pop.id = 'chat-msg-menu'; pop.className = 'chat-msg-menu'; pop.dataset.msg = id;
+  pop.id = 'chat-msg-menu'; pop.className = 'chat-msg-menu theme-night'; pop.dataset.msg = id;
   pop.innerHTML = `
     <div class="chat-msg-menu-reacts">${REACTIONS.map(e =>
-      `<button class="chat-act-emo" data-action="chatReact" data-msg="${_esc(id)}" data-emo="${e}" title="Réagir ${e}">${e}</button>`).join('')}</div>
-    <button class="chat-msg-menu-item" data-action="chatReplyMsg" data-msg="${_esc(id)}">↩︎ Répondre</button>
-    ${mine ? `<button class="chat-msg-menu-item" data-action="chatEditMsg" data-msg="${_esc(id)}">✏️ Modifier</button>` : ''}
-    ${(mine || STATE.isAdmin) ? `<button class="chat-msg-menu-item" data-action="chatDeleteMsg" data-msg="${_esc(id)}">🗑️ Supprimer${!mine ? ' (MJ)' : ''}</button>` : ''}`;
+      `<button type="button" class="chat-act-emo" data-action="chatReact" data-msg="${_esc(id)}" data-emo="${e}" title="Réagir ${e}">${e}</button>`).join('')}</div>
+    <button type="button" class="chat-msg-menu-item" data-action="chatReplyMsg" data-msg="${_esc(id)}">↩︎ Répondre</button>
+    ${mine ? `<button type="button" class="chat-msg-menu-item" data-action="chatEditMsg" data-msg="${_esc(id)}">✏️ Modifier</button>` : ''}
+    ${(mine || STATE.isAdmin) ? `<button type="button" class="chat-msg-menu-item" data-action="chatDeleteMsg" data-msg="${_esc(id)}">🗑️ Supprimer${!mine ? ' (MJ)' : ''}</button>` : ''}`;
   document.body.appendChild(pop);
   const r = btn.getBoundingClientRect();
   const w = pop.offsetWidth || 220, h = pop.offsetHeight || 40;
@@ -1363,7 +1363,7 @@ function chatEmojiToggle() {
   if (document.getElementById('chat-emoji-pop')) { _closeEmojiPop(); return; }
   const btn = _emojiBtn(); if (!btn) return;
   const pop = document.createElement('div');
-  pop.id = 'chat-emoji-pop'; pop.className = 'chat-emoji-pop';
+  pop.id = 'chat-emoji-pop'; pop.className = 'chat-emoji-pop theme-night';
   pop.innerHTML = _emojiPickerHtml();
   document.body.appendChild(pop);
   btn.classList.add('is-open');
@@ -1384,7 +1384,7 @@ function chatDiceToggle() {
   if (document.getElementById('chat-dice-pop')) { _closeDicePop(); return; }
   const btn = document.querySelector('[data-action="chatDiceToggle"]'); if (!btn) return;
   const pop = document.createElement('div');
-  pop.id = 'chat-dice-pop'; pop.className = 'chat-dice-pop';
+  pop.id = 'chat-dice-pop'; pop.className = 'chat-dice-pop theme-night';
   pop.innerHTML = `<h4>Lancer rapide</h4><div>${[4, 6, 8, 10, 12, 20, 100].map(faces => `<button type="button" data-action="chatQuickRoll" data-die="${faces}">d${faces}</button>`).join('')}</div><p>Ou tape <code>/roll 2d6+3</code> dans le message.</p>`;
   document.body.appendChild(pop);
   const rect = btn.getBoundingClientRect(), width = pop.offsetWidth || 300, height = pop.offsetHeight || 120;
@@ -1476,7 +1476,7 @@ function _renderMentionMenu(mq) {
   _mentionQ = mq; _mentionIndex = 0;
   const el = _composerEl(); if (!el) return;
   const pop = document.createElement('div');
-  pop.id = 'chat-mention-menu'; pop.className = 'chat-mention-menu';
+  pop.id = 'chat-mention-menu'; pop.className = 'chat-mention-menu theme-night';
   pop.innerHTML = members.map((x, index) =>
     `<button type="button" class="chat-mention-item${index === 0 ? ' is-active' : ''}" data-action="chatPickMention" data-uid="${_esc(x.u)}">
        <img class="chat-member-av" src="${_esc(avatarSrcOf(_profileOf(x.u)))}" alt="">

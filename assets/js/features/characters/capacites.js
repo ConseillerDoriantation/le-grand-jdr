@@ -102,7 +102,7 @@ function _hdr(icon, title, hint, addFn) {
   return `<div class="cs-section-hdr">
     <span class="cs-section-title">${icon} ${title}</span>
     ${hint ? `<span class="cs-hint">${hint}</span>` : ''}
-    ${addFn ? `<button class="cs-inv-action-btn" data-action="${addFn}" data-id="${STATE.activeChar?.id || ''}">＋ Ajouter</button>` : ''}
+    ${addFn ? `<button type="button" class="cs-inv-action-btn" data-action="${addFn}" data-id="${STATE.activeChar?.id || ''}">＋ Ajouter</button>` : ''}
   </div>`;
 }
 
@@ -111,14 +111,14 @@ function _sectionResist(c, canEdit) {
   const etats = _arr(c, 'resistances').filter(r => r.cat === 'etat');
   const chip = (r, meta) => {
     const k = RES_KINDS[r.k] || RES_KINDS.res;
-    return `<span class="resist-chip ${k.cls}" title="${k.lbl}${r.src ? ' · ' + r.src : ''}">${meta.ico} ${_esc(meta.label)} <b>${k.lbl}</b>${r.src === 'équip.' ? '<i class="resist-src">🛡️</i>' : (canEdit && r.src !== 'équip.' ? `<button class="resist-x" data-action="capRemoveResist" data-t="${_esc(r.t)}" data-cat="degat" data-stop-propagation title="Retirer">✕</button>` : '')}</span>`;
+    return `<span class="resist-chip ${k.cls}" title="${k.lbl}${r.src ? ' · ' + r.src : ''}">${meta.ico} ${_esc(meta.label)} <b>${k.lbl}</b>${r.src === 'équip.' ? '<i class="resist-src">🛡️</i>' : (canEdit && r.src !== 'équip.' ? `<button type="button" class="resist-x" data-action="capRemoveResist" data-t="${_esc(r.t)}" data-cat="degat" data-stop-propagation title="Retirer">✕</button>` : '')}</span>`;
   };
   const dmgChips = dmg.length ? dmg.map(r => chip(r, _dmgMeta(r.t))).join('') : `<span class="cs-caps-empty">Aucune résistance aux dégâts.</span>`;
   const etatChips = etats.length
     ? etats.map(r => {
         const k = RES_KINDS[r.k] || RES_KINDS.res;
         const meta = _etatMeta(r.t);
-        return `<span class="resist-chip ${k.cls}" title="${k.lbl}">${meta.ico} ${_esc(meta.label)} <b>${k.lbl}</b>${canEdit ? `<button class="resist-x" data-action="capRemoveResist" data-t="${_esc(r.t)}" data-cat="etat" data-stop-propagation title="Retirer">✕</button>` : ''}</span>`;
+        return `<span class="resist-chip ${k.cls}" title="${k.lbl}">${meta.ico} ${_esc(meta.label)} <b>${k.lbl}</b>${canEdit ? `<button type="button" class="resist-x" data-action="capRemoveResist" data-t="${_esc(r.t)}" data-cat="etat" data-stop-propagation title="Retirer">✕</button>` : ''}</span>`;
       }).join('')
     : `<span class="cs-caps-empty">Aucune résistance aux états.</span>`;
   return `<section class="cs-section cs-section--compact">
@@ -137,8 +137,8 @@ function _sectionCapacites(c, canEdit) {
         <span class="capa-kind">${km.ico} ${km.label}</span>
         ${cap.usage ? `<span class="capa-usage">${_esc(cap.usage)}</span>` : ''}
         ${canEdit ? `<span class="capa-acts">
-          <button class="capa-x" data-action="capEditCapacite" data-idx="${i}" data-id="${c.id}" title="Modifier">✎</button>
-          <button class="capa-x" data-action="capRemoveCapacite" data-idx="${i}" data-id="${c.id}" title="Supprimer">✕</button>
+          <button type="button" class="capa-x" data-action="capEditCapacite" data-idx="${i}" data-id="${c.id}" title="Modifier">✎</button>
+          <button type="button" class="capa-x" data-action="capRemoveCapacite" data-idx="${i}" data-id="${c.id}" title="Supprimer">✕</button>
         </span>` : ''}
       </div>
       <div class="capa-name">${_esc(cap.nom || 'Sans nom')}</div>
@@ -184,7 +184,7 @@ function _sectionLangues(c, canEdit) {
     const niv = LANG_NIV[l.niv] ? l.niv : 'courant';
     return `<span class="lang-chip lvl-${niv === 'natif' ? 'natif' : niv === 'courant' ? 'fluent' : 'lit'}">
       <b>${_esc(l.nom || '')}</b><span>${_esc(niv)}</span>
-      ${canEdit ? `<button class="resist-x" data-action="capRemoveLangue" data-idx="${i}" data-id="${c.id}" data-stop-propagation title="Retirer">✕</button>` : ''}
+      ${canEdit ? `<button type="button" class="resist-x" data-action="capRemoveLangue" data-idx="${i}" data-id="${c.id}" data-stop-propagation title="Retirer">✕</button>` : ''}
     </span>`;
   }).join('') : `<span class="cs-caps-empty">Aucune langue.</span>`;
   return `<section class="cs-section cs-section--compact">
@@ -264,8 +264,8 @@ function _capForm(title, fields, onSave) {
     return `<label class="cap-form-row"><span>${_esc(f.label)}</span><input type="text" id="${id}" value="${_esc(f.value || '')}" ${f.placeholder ? `placeholder="${_esc(f.placeholder)}"` : ''}></label>`;
   }).join('')) +
     `<div class="cap-form-foot">
-      <button class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
-      <button class="btn btn-gold btn-sm" id="cap-form-save">Enregistrer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Annuler</button>
+      <button type="button" class="btn btn-gold btn-sm" id="cap-form-save">Enregistrer</button>
     </div>`;
   openModal(title, body);
   const saveBtn = document.getElementById('cap-form-save');
@@ -309,7 +309,7 @@ function _resistPickerHtml(c) {
     <p class="res-pick-hint">Clique une cible pour cycler : <b class="res">Résistance</b> → <b class="imm">Immunité</b> → <b class="imm">Absorption</b> → <b class="vul">Vulnérabilité</b> → aucun. Les 🛡️ viennent de l'équipement.</p>
     <div class="res-pick-grp"><span class="cs-spellnav-label">Types de dégâts</span><div class="res-pick-grid">${dmg}</div></div>
     <div class="res-pick-grp"><span class="cs-spellnav-label">États <small>(pas d'absorption)</small></span><div class="res-pick-grid">${etat}</div></div>
-    <div class="cap-form-foot"><button class="btn btn-gold btn-sm" data-action="close-modal">Fermer</button></div>
+    <div class="cap-form-foot"><button type="button" class="btn btn-gold btn-sm" data-action="close-modal">Fermer</button></div>
   </div>`;
 }
 

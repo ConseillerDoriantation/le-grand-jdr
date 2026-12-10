@@ -75,7 +75,7 @@ import {
   fogCanRedo,
 } from './vtt-fog.js';
 import { openModal, closeModalDirect, confirmModal, updateModalContent, promptModal, setModalCloseGuard } from '../../shared/modal.js';
-import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl } from '../../shared/html.js';
+import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl, plural } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { endBastionSessionGoldReminder, refreshBastionSessionGoldReminder } from '../../shared/bastion-session-reminder.js';
 import { hasAdventurePremiumAccess } from '../../shared/premium.js';
@@ -302,6 +302,9 @@ import {
   _vttMsSendGoldPicker, _vttMsConfirmSendGold,
   _vttMsSac, _vttMsPop, _vttMsToggleSpell, _vttMsKeyToggle, _vttMsEscape, _vttMsFocusSearch,
 } from './vtt-mini-fiche.js';
+import { jsonClone } from '../../shared/clone.js';
+import { signedNumber } from '../../shared/format.js';
+import { randomId } from '../../shared/ids.js';
 
 let _vttDelegSearch = '';
 
@@ -314,7 +317,7 @@ const MAX_SCALE   = 4;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS — dispatcher générique pour vtt.js
-// Pattern : <button data-vtt-fn="_vttFoo" data-vtt-args="arg1|arg2">…</button>
+// Pattern : <button type="button" data-vtt-fn="_vttFoo" data-vtt-args="arg1|arg2">…</button>
 //   - data-vtt-fn   : nom de la fonction (sur `window`)
 //   - data-vtt-args : args séparés par "|" (vide pour appel sans args)
 //   - data-vtt-on   : type d'event ('click' par défaut, sinon 'input'/'change')
@@ -643,7 +646,7 @@ export const _numOr = (value, fallback = null) => {
   const n = parseInt(value, 10);
   return Number.isFinite(n) ? n : fallback;
 }
-export const _signed = n => n > 0 ? `+${n}` : `${n}`;
+export { signedNumber as _signed };
 const _npcStatScore = (npc, key) => {
   const base = _numOr(npc?.stats?.[key], 10);
   const equipBonus = computeEquipStatsBonus(npc?.equipement || {})[key] || 0;
@@ -2906,7 +2909,7 @@ function _vttAimOpt(srcId, idx) {
   const opt = _atkOptsCache[`${srcId}__`]?.[+idx];
   if (!opt) return;
   if ((opt.cooldownRemaining || 0) > 0) {
-    showNotif(`Sort en recharge (${opt.cooldownRemaining} tour${opt.cooldownRemaining > 1 ? 's' : ''}).`, 'warning');
+    showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
     return;
   }
   closeModalDirect();
@@ -2965,7 +2968,7 @@ function _showAimHud(opt) {
     </div>
     <div class="vtt-mt-hud-hint">Clique une cible à portée · <kbd>Échap</kbd> = annuler</div>
     <div class="vtt-mt-hud-actions">
-      <button class="vtt-mt-btn-cancel" data-vtt-fn="_aimCancel">✕ Annuler</button>
+      <button type="button" class="vtt-mt-btn-cancel" data-vtt-fn="_aimCancel">✕ Annuler</button>
     </div>`;
   const onKey = e => { if (!_vttIsTypingTarget(e.target) && e.key === 'Escape') _aimCancel(); };
   document.addEventListener('keydown', onKey);
@@ -5167,14 +5170,14 @@ async function _vttCastPushPull(srcId, tgtId, opt, d) {
   const moved = save.passed ? 0 : await _vttApplyDeplacement(src, tgt, d.mode, d.cells);
   await _vttPublishMovementSave(tgt, opt, save,
     save.passed ? 'Déplacement forcé' : moved > 0
-      ? `${verb} de ${moved} case${moved > 1 ? 's' : ''}`
+      ? `${verb} de ${plural(moved, 'case')}`
       : 'Déplacement bloqué par un obstacle').catch(() => {});
   if (save.passed) {
     showNotif(`🛡 ${tgtName} résiste à ${opt.label}`, 'info');
     return;
   }
   showNotif(moved > 0
-    ? `${verb} de ${moved} case${moved > 1 ? 's' : ''} — ${tgtName}`
+    ? `${verb} de ${plural(moved, 'case')} — ${tgtName}`
     : `${tgtName} n'a pas pu être déplacée (obstacle)`, moved > 0 ? 'success' : 'info');
 }
 
@@ -5253,7 +5256,7 @@ function _startSelfMove(srcId, opt, cells, swap = false) {
   });
   VS.layers.grid.batchDraw();
   _showSelfHud();
-  showNotif(`Clic sur une case (≤ ${mv} case${mv > 1 ? 's' : ''})${_selfCtx.swapIds.size ? ' ou sur un token doré pour échanger' : ''}`, 'info');
+  showNotif(`Clic sur une case (≤ ${plural(mv, 'case')})${_selfCtx.swapIds.size ? ' ou sur un token doré pour échanger' : ''}`, 'info');
 }
 
 // Échange de place lanceur ↔ token cliqué (sort de déplacement Soi autorisé à échanger).
@@ -5331,9 +5334,9 @@ async function _selfMoveTo(col, row) {
   }
   _vttSetTokenGridPosition(src, col, row);
   await _vttPublishMovementCast(src, [srcId], opt, undo,
-    `${castRoll.d20 == null ? '✅ Réussite automatique' : `🎲 ${castRoll.d20}${castRoll.crit ? ' 💥 RC' : ''}`} · 🏃 déplacement réussi de ${dist} case${dist > 1 ? 's' : ''}`,
+    `${castRoll.d20 == null ? '✅ Réussite automatique' : `🎲 ${castRoll.d20}${castRoll.crit ? ' 💥 RC' : ''}`} · 🏃 déplacement réussi de ${plural(dist, 'case')}`,
     castRoll, statsDelta).catch(() => {});
-  showNotif(`🏃 ${name} se déplace de ${dist} case${dist > 1 ? 's' : ''} (${opt.label})`, 'success');
+  showNotif(`🏃 ${name} se déplace de ${plural(dist, 'case')} (${opt.label})`, 'success');
 }
 
 // ══ Sorts Lumière ═══════════════════════════════════════════════════════════
@@ -5471,7 +5474,7 @@ function _startLightPlacement(srcId, opt) {
   layer.add(preview);
   layer.batchDraw();
   _showSelfHud();
-  showNotif(`💡 Clic sur une case jaune (lumière posée, rayon ${radius}) ou sur un token doré (+${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage) · ≤ ${range} case${range > 1 ? 's' : ''}`, 'info');
+  showNotif(`💡 Clic sur une case jaune (lumière posée, rayon ${radius}) ou sur un token doré (+${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage) · ≤ ${plural(range, 'case')}`, 'info');
 }
 
 // Bonus d'éclairage d'une lumière posée sur un token : 3 m (en cases, arrondi haut).
@@ -5535,11 +5538,11 @@ function _showSelfHud() {
   hud.innerHTML = `
     <div class="vtt-mt-hud-header">
       <span>${opt.isLight ? '💡' : '🏃'} ${_esc(opt.label || 'Déplacement')}</span>
-      <span class="vtt-mt-hud-count" style="color:#4f8cff;background:rgba(79,140,255,.12);border-color:rgba(79,140,255,.35)">↔ ${_selfCtx.cells} case${_selfCtx.cells > 1 ? 's' : ''} max</span>
+      <span class="vtt-mt-hud-count" style="color:#4f8cff;background:rgba(79,140,255,.12);border-color:rgba(79,140,255,.35)">↔ ${plural(_selfCtx.cells, 'case')} max</span>
     </div>
     <div class="vtt-zone-hint">Clic sur une case${_selfCtx.lightIds ? ' ou un token doré (lumière portée)' : _selfCtx.swapIds?.size ? ' ou un token doré (échange)' : ''} · <kbd>Échap</kbd> = annuler</div>
     <div class="vtt-mt-hud-actions">
-      <button class="vtt-mt-btn-cancel" data-vtt-fn="_selfMoveCancel">✕ Annuler</button>
+      <button type="button" class="vtt-mt-btn-cancel" data-vtt-fn="_selfMoveCancel">✕ Annuler</button>
     </div>`;
   const onKey = e => { if (!_vttIsTypingTarget(e.target) && e.key === 'Escape') _selfMoveCancel(); };
   document.addEventListener('keydown', onKey);
@@ -5583,7 +5586,7 @@ function _renderInvPickBody() {
     const on = sel.has(id);
     const full = st.max > 1 && !on && sel.size >= st.max;
     const hp = (iv.currentHp != null && iv.stats?.pv != null && parseInt(iv.currentHp) < parseInt(iv.stats.pv)) ? `${iv.currentHp}/${iv.stats.pv}` : (iv.stats?.pv ?? '?');
-    return `<button class="cs-invsel-card${on?' is-on':''}" data-vtt-fn="_invPickToggle" data-vtt-args="${_esc(id)}" aria-pressed="${on}" ${full?'disabled':''}>
+    return `<button type="button" class="cs-invsel-card${on?' is-on':''}" data-vtt-fn="_invPickToggle" data-vtt-args="${_esc(id)}" aria-pressed="${on}" ${full?'disabled':''}>
       <span class="cs-invsel-portrait">${iv.image ? `<img src="${iv.image}" alt="">` : '🐾'}</span>
       <span class="cs-invsel-body"><span class="cs-invsel-name">${_esc(iv.nom||'Invocation')}</span>
       <span class="cs-invsel-stats">❤️ ${hp} · 🛡️ ${iv.stats?.ca ?? 10} · ⚔️ ${_esc(iv.stats?.attaque||'1d4 +2')}</span></span>
@@ -5594,8 +5597,8 @@ function _renderInvPickBody() {
     <div class="cs-invsel-hd">Choisis jusqu'à <b>${st.max}</b> invocation(s) — <b>${sel.size}/${st.max}</b></div>
     <div class="cs-invsel-list">${cards}</div>
     <div class="cs-invsel-foot">
-      <button class="btn btn-outline btn-sm" data-vtt-fn="_invPickCancel">Annuler</button>
-      <button class="btn btn-gold" data-vtt-fn="_invPickConfirm" ${sel.size?'':'disabled'}>🐾 Invoquer (${sel.size})</button>
+      <button type="button" class="btn btn-outline btn-sm" data-vtt-fn="_invPickCancel">Annuler</button>
+      <button type="button" class="btn btn-gold" data-vtt-fn="_invPickConfirm" ${sel.size?'':'disabled'}>🐾 Invoquer (${sel.size})</button>
     </div>
   </div>`;
 }
@@ -5655,8 +5658,7 @@ function _hasStatsDelta(delta) {
 
 function _ensureStatsActionId(opt = {}) {
   if (!opt._statsActionId) {
-    opt._statsActionId = globalThis.crypto?.randomUUID?.()
-      || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    opt._statsActionId = randomId();
   }
   return opt._statsActionId;
 }
@@ -7240,8 +7242,8 @@ function _captureUndoSnapshot(srcId, targetIds, { positionIds = [], cooldownIds 
         : null,
       pm: _effectiveTokenPm(t),
       pmCombat: t.pmCombat ?? _effectiveTokenPm(t),
-      buffs: Array.isArray(t.buffs) ? JSON.parse(JSON.stringify(t.buffs)) : [],
-      conditions: Array.isArray(t.conditions) ? JSON.parse(JSON.stringify(t.conditions)) : [],
+      buffs: Array.isArray(t.buffs) ? jsonClone(t.buffs) : [],
+      conditions: Array.isArray(t.conditions) ? jsonClone(t.conditions) : [],
     };
     if (t.characterId) addChar(t.characterId);
   }
@@ -7266,8 +7268,8 @@ function _vttSpellPills(o, { includeTraits = true } = {}) {
   const isHeal = !!o.isHeal;
   const isUtil = !!(o.isCaSort || o.isUtil);
   const isEnchant = !!o.isEnchant;
-  if (o.cooldownRemaining > 0) pills.push(_vttAoptPill('cooldown', `⏳ Recharge ${o.cooldownRemaining} tour${o.cooldownRemaining > 1 ? 's' : ''}`));
-  else if (o.cooldownTurns > 0) pills.push(_vttAoptPill('cooldown ready', `↻ Recharge ${o.cooldownTurns} tour${o.cooldownTurns > 1 ? 's' : ''}`));
+  if (o.cooldownRemaining > 0) pills.push(_vttAoptPill('cooldown', `⏳ Recharge ${plural(o.cooldownRemaining, 'tour')}`));
+  else if (o.cooldownTurns > 0) pills.push(_vttAoptPill('cooldown ready', `↻ Recharge ${plural(o.cooldownTurns, 'tour')}`));
   const isFriendly = isEnchant || isHeal || o.isRegen || o.friendlyOnly;
   const isHostile  = !!o.isAffliction || !!o.hostileOnly;
   if (targetSelf) {
@@ -7307,7 +7309,7 @@ function _vttSpellPills(o, { includeTraits = true } = {}) {
     pills.push(`<span class="vtt-aopt-pill heal" style="color:#22c38e;border-color:#22c38e66;background:#22c38e1a">💚 ${_esc(_effectDisplay(o, o.dice || '2d4/tour'))}</span>`);
   } else if (o.isInvocation) {
     const maxInv = o.mods?.invocation?.maxInvocations || o.mods?.invocation?.nbInvocations || 1;
-    pills.push(`<span class="vtt-aopt-pill" style="color:#f3d27d;border-color:#a1620766;background:#a162071a">🐾 ${maxInv} invocation${maxInv > 1 ? 's' : ''}</span>`);
+    pills.push(`<span class="vtt-aopt-pill" style="color:#f3d27d;border-color:#a1620766;background:#a162071a">🐾 ${plural(maxInv, 'invocation')}</span>`);
   } else if (o.isAffliction) {
     const elemIcon = o.afflictionElementIcon || '💀';
     const elemCol  = o.afflictionElementColor || '#ef4444';
@@ -7901,7 +7903,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     const img = live?.displayImage || token?.imageUrl || '';
     const initial = String(name || '?').trim().slice(0, 1).toUpperCase() || '?';
     return `<span class="vtt-aopt-actor ${tone}">
-      <span class="vtt-aopt-actor-avatar">
+      <span class="vtt-aopt-actor-avatar theme-night">
         ${img ? `<img src="${_esc(img)}" alt="">` : `<b>${_esc(initial)}</b>`}
       </span>
       <span class="vtt-aopt-actor-copy">
@@ -7913,7 +7915,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   const sourceFace = _tokenFace(src, lS, 'Lanceur');
   const targetFace = noTgt
     ? `<span class="vtt-aopt-actor vtt-aopt-actor--pending">
-        <span class="vtt-aopt-actor-avatar">?</span>
+        <span class="vtt-aopt-actor-avatar theme-night">?</span>
         <span class="vtt-aopt-actor-copy"><small>Cible</small><strong>À choisir</strong></span>
       </span>`
     : _tokenFace(tgt, lT, selfTarget ? 'Sur soi' : 'Cible', 'vtt-aopt-actor--target');
@@ -7960,7 +7962,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
         ${sourceFace}
         <span class="vtt-aopt-banner-arrow">→</span>
         ${targetFace}
-        <span class="vtt-aopt-banner-dist" title="${selfTarget ? 'Action sur soi' : 'Distance source → cible'}">${selfTarget ? '◉ Sur soi' : `📏 ${dist} case${dist > 1 ? 's' : ''} · à portée`}</span>
+        <span class="vtt-aopt-banner-dist" title="${selfTarget ? 'Action sur soi' : 'Distance source → cible'}">${selfTarget ? '◉ Sur soi' : `📏 ${plural(dist, 'case')} · à portée`}</span>
       </div>
       ${(resGaugesHtml || econPips) ? `<div class="vtt-aopt-banner-res" style="flex-direction:column;align-items:stretch;gap:8px">${resGaugesHtml}${econPips}</div>` : ''}
     </div>
@@ -7985,7 +7987,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       <div class="vtt-aopt-footer">
         <span class="vtt-aopt-footer-recap" data-aopt-recap>Choisis une action — survole pour prévisualiser son coût.</span>
         <span class="vtt-aopt-footer-keys" aria-hidden="true"><span><kbd>1</kbd>–<kbd>9</kbd> choisir</span><span><kbd>↑↓</kbd> naviguer</span><span><kbd>⏎</kbd> lancer</span></span>
-        <button class="btn-secondary" data-vtt-fn="_closeActionModal">Annuler</button>
+        <button type="button" class="btn-secondary" data-vtt-fn="_closeActionModal">Annuler</button>
         <button type="button" class="btn-primary vtt-aopt-launch" data-aopt-launch disabled>Lancer</button>
       </div>
     </div>`);
@@ -8427,7 +8429,7 @@ function _weaponTechniqueEffectParts(technique) {
   }
   if (technique.defenseBonus > 0) parts.push(`CA cible +${technique.defenseBonus}`);
   if (technique.attackModifier) parts.push(`${technique.attackModifier > 0 ? '+' : ''}${technique.attackModifier} au toucher`);
-  if (technique.extraWeaponDice > 0) parts.push(`+${technique.extraWeaponDice} dé${technique.extraWeaponDice > 1 ? 's' : ''} d'arme`);
+  if (technique.extraWeaponDice > 0) parts.push(`+${plural(technique.extraWeaponDice, 'dé')} d'arme`);
   if (technique.extraDamageFormula) parts.push(`+${technique.extraDamageFormula}`);
   if (technique.addWeaponModifier) parts.push('+ mod. de l’arme');
   if (technique.extraDamageFlat > 0) parts.push(`+${technique.extraDamageFlat} dégâts`);
@@ -8615,7 +8617,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
   const opt = _atkOptsCache[`${srcId}__${tgtId}`]?.[+idx];
   if (!opt) return;
   if ((opt.cooldownRemaining || 0) > 0) {
-    showNotif(`Sort en recharge (${opt.cooldownRemaining} tour${opt.cooldownRemaining > 1 ? 's' : ''}).`, 'warning');
+    showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
     return;
   }
   // Mémorise la modale d'action pour pouvoir y revenir si on annule le sort à une
@@ -8753,7 +8755,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
 
   // Bloc central conditionnel selon le type
   const isCastOnly = opt.isCaSort || opt.isUtil;
-  const btnColor   = opt.isHeal ? '#22c38e' : isCastOnly ? '#b47fff' : 'var(--gold,#f59e0b)';
+  const btnColor   = opt.isHeal ? '#22c38e' : isCastOnly ? '#b47fff' : 'var(--gold)';
   const btnFg      = opt.isHeal || isCastOnly ? '#fff' : '#1a1a1a';
   const btnLabel   = opt.isMana ? '💙 Régénérer !' : opt.isHeal ? '💚 Soigner !' : isCastOnly ? '✨ Activer !' : '🎲 Lancer !';
   // Champ de tiroir « Ajuster » (label + stepper). Ids INCHANGÉS : _vttRollAttack les
@@ -8857,7 +8859,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
   const _selfCast = tgtId === srcId;
   const _srcName = _esc(lS?.displayName ?? src?.name ?? 'Lanceur');
   const _tgtName = _esc((allTargets && allTargets.length > 1) ? `${allTargets.length} cibles` : (lT?.displayName ?? tgt?.name ?? 'Cible'));
-  const _distTxt = _selfCast ? 'sur soi' : `${dist} case${dist > 1 ? 's' : ''}`;
+  const _distTxt = _selfCast ? 'sur soi' : `${plural(dist, 'case')}`;
   const _kindRaw = String(opt.actionType || opt.actionMode || opt.modeAction || opt._itemAction?.actionType || '').toLowerCase();
   const _typeTag = _kindRaw.includes('bonus') ? 'Action bonus' : (_kindRaw.includes('reac') || _kindRaw.includes('réac')) ? 'Réaction' : 'Action';
 
@@ -9351,12 +9353,12 @@ function _mtRefreshHud() {
     </div>
     <div class="vtt-mt-hud-chips">
       ${names.map(n => `<span class="vtt-mt-chip vtt-mt-chip--sel">${_esc(n)}</span>`).join('')}
-      ${remaining > 0 ? `<span class="vtt-mt-chip vtt-mt-chip--empty">+${remaining} cible${remaining > 1 ? 's' : ''}</span>` : ''}
+      ${remaining > 0 ? `<span class="vtt-mt-chip vtt-mt-chip--empty">+${plural(remaining, 'cible')}</span>` : ''}
     </div>
     <div class="vtt-mt-hud-hint">Cliquez sur les tokens cibles · Entrée = valider</div>
     <div class="vtt-mt-hud-actions">
-      <button class="vtt-mt-btn-cancel" data-vtt-fn="_mtCancel">✕ Annuler</button>
-      <button class="vtt-mt-btn-validate" data-vtt-fn="_mtValidate"
+      <button type="button" class="vtt-mt-btn-cancel" data-vtt-fn="_mtCancel">✕ Annuler</button>
+      <button type="button" class="vtt-mt-btn-validate" data-vtt-fn="_mtValidate"
         ${targets.length === 0 ? 'disabled' : ''}>✓ Valider (${targets.length})</button>
     </div>`;
   document.body.appendChild(div);
@@ -9639,8 +9641,8 @@ function _showZoneHud() {
         : `Déplacez · Clic = poser/reprendre · <kbd>R</kbd> = tourner · <kbd>Entrée</kbd> = valider`}
     </div>
     <div class="vtt-mt-hud-actions">
-      <button class="vtt-mt-btn-cancel"   data-vtt-fn="_zoneCancel">✕ Annuler</button>
-      <button class="vtt-mt-btn-validate" data-vtt-fn="_zoneValidate">✓ Valider${multi ? ` (${done}/${total})` : ''}</button>
+      <button type="button" class="vtt-mt-btn-cancel"   data-vtt-fn="_zoneCancel">✕ Annuler</button>
+      <button type="button" class="vtt-mt-btn-validate" data-vtt-fn="_zoneValidate">✓ Valider${multi ? ` (${done}/${total})` : ''}</button>
     </div>`;
   const onKey = e => {
     if (_vttIsTypingTarget(e.target)) return;
@@ -9991,11 +9993,11 @@ async function _zoneValidate(finalize = true) {
       authorName: STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
       casterName: srcD ? (_live(srcD).displayName ?? srcD.name) : '?',
       characterImage: srcD ? _combatLogImage(_live(srcD).displayImage) : null,
-      targetName: `${total} invocation${total > 1 ? 's' : ''}`,
-      optLabel: opt.label, castEffect: `🐾 ${total} invocation${total > 1 ? 's' : ''} placée${total > 1 ? 's' : ''}`,
+      targetName: `${plural(total, 'invocation')}`,
+      optLabel: opt.label, castEffect: `🐾 ${plural(total, 'invocation')} placée${total > 1 ? 's' : ''}`,
       createdAt: serverTimestamp(),
     }).catch(() => {});
-    showNotif(`🐾 ${total} invocation${total > 1 ? 's' : ''} placée${total > 1 ? 's' : ''}`, 'success');
+    showNotif(`🐾 ${plural(total, 'invocation')} placée${total > 1 ? 's' : ''}`, 'success');
     _zoneClear();
     return;
   }
@@ -10039,11 +10041,11 @@ async function _zoneValidate(finalize = true) {
       authorName: STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
       casterName: _srcD ? (_live(_srcD).displayName ?? _srcD.name) : '?',
       characterImage: _srcD ? _combatLogImage(_live(_srcD).displayImage) : null,
-      targetName: `${total} sentinelle${total > 1 ? 's' : ''}`,
-      optLabel: opt.label, castEffect: `🪤 ${total} sentinelle${total > 1 ? 's' : ''} posée${total > 1 ? 's' : ''}`,
+      targetName: `${plural(total, 'sentinelle')}`,
+      optLabel: opt.label, castEffect: `🪤 ${plural(total, 'sentinelle')} posée${total > 1 ? 's' : ''}`,
       createdAt: serverTimestamp(),
     }).catch(() => {});
-    showNotif(`🪤 ${total} sentinelle${total > 1 ? 's' : ''} posée${total > 1 ? 's' : ''}`, 'success');
+    showNotif(`🪤 ${plural(total, 'sentinelle')} posée${total > 1 ? 's' : ''}`, 'success');
     // Si aucune cible présente, on s'arrête là (sentinelles posées, pas d'attaque)
     if (!targets.length) {
       opt._zoneFx?.(); opt._zoneFx = null;   // sentinelle posée = résolution → empreinte maintenant
@@ -10436,7 +10438,7 @@ async function _vttRollAttack() {
     const _chg = beastChargeTrait(VS.bestiary?.[src.beastId]?.traits);
     if (_chg && (opt?.portee || 1) <= 1) {
       opt.charge = await confirmModal(
-        `Élan d'au moins ${_chg.cases} case${_chg.cases > 1 ? 's' : ''} vers la cible avant de frapper ?`,
+        `Élan d'au moins ${plural(_chg.cases, 'case')} vers la cible avant de frapper ?`,
         { title: _chg.nom || 'Charge', icon: '🐗', confirmLabel: 'Charge !', cancelLabel: 'Attaque normale', danger: false },
       );
     } else {
@@ -12953,7 +12955,7 @@ async function _vttRollAttack() {
         ).length;
         const techResult = !technique.triggered
           ? `${technique.icon} ${technique.label} · déclencheur non rempli`
-          : `${technique.icon} ${technique.label}${technique.damageBonus > 0 ? ` +${technique.damageBonus}` : ''}${splashCount ? ` · zone sur ${splashCount} cible${splashCount > 1 ? 's' : ''}` : ''}`;
+          : `${technique.icon} ${technique.label}${technique.damageBonus > 0 ? ` +${technique.damageBonus}` : ''}${splashCount ? ` · zone sur ${plural(splashCount, 'cible')}` : ''}`;
         notifParts.unshift(techResult);
         if (technique.triggered && technique.onHitEffect) notifParts.push(`Effet : ${technique.onHitEffect}`);
       }
@@ -13282,8 +13284,8 @@ async function _deleteAnnotsWithUndo(ids) {
 
   _deselectAnnot();
   const count = removed.length;
-  const suffix = failures.length ? ` · ${failures.length} échec${failures.length > 1 ? 's' : ''}` : '';
-  showNotif(`${count} dessin${count > 1 ? 's' : ''} supprimé${count > 1 ? 's' : ''}${suffix}.`, failures.length ? 'warning' : 'success', {
+  const suffix = failures.length ? ` · ${plural(failures.length, 'échec')}` : '';
+  showNotif(`${plural(count, 'dessin')} supprimé${count > 1 ? 's' : ''}${suffix}.`, failures.length ? 'warning' : 'success', {
     duration: 7000,
     action: {
       label: '↶ Annuler',
@@ -14242,7 +14244,7 @@ function _initListeners() {
       // récent fait depuis un autre onglet.
       if (cleaned.removed && !snap.metadata.fromCache && !_mapLibCleanupWrite) {
         _mapLibCleanupWrite = _saveMapLib()
-          .then(() => showNotif(`🧹 Bibliothèque nettoyée : ${cleaned.removed} doublon${cleaned.removed > 1 ? 's' : ''} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success'))
+          .then(() => showNotif(`🧹 Bibliothèque nettoyée : ${plural(cleaned.removed, 'doublon')} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success'))
           .catch(error => console.error('[vtt] nettoyage automatique bibliothèque', error))
           .finally(() => { _mapLibCleanupWrite = null; });
       }
@@ -15070,7 +15072,7 @@ function _vttPgDimensions(pfx, changedAxis = '') {
     const heightM = Math.round(r * CELL_M * 10) / 10;
     const bounds = _vttPgImageBounds(pfx);
     const sourceSize = bounds
-      ? `${bounds.imageCount} image${bounds.imageCount > 1 ? 's' : ''} · emprise jusqu’à ${Math.ceil(bounds.maxRight)} × ${Math.ceil(bounds.maxBottom)} cases`
+      ? `${plural(bounds.imageCount, 'image')} · emprise jusqu’à ${Math.ceil(bounds.maxRight)} × ${Math.ceil(bounds.maxBottom)} cases`
       : `Repère image : ${c * CELL} × ${r * CELL} px à ${CELL} px/case`;
     meta.innerHTML = `<strong>${c} × ${r} cases</strong><span>${orientation} · ${widthM} × ${heightM} m</span><small>${sourceSize}</small>`;
   }
@@ -15139,7 +15141,7 @@ function _sceneDraftLibraryHtml(images, selected) {
     const used = _sceneDraftUsage(image);
     const title = _scenePrettyName(image.name || image.sourcePath) || 'Carte';
     return `<button type="button" class="vtt-scene-map-choice${image.id === selected?.id ? ' active' : ''}" data-vtt-fn="_vttSceneDraftPick" data-vtt-args="${_esc(image.id)}" data-scene-map-folder="${_esc(image.folderId || 'root')}" data-scene-map-search="${_esc(`${image.name || ''} ${image.sourcePath || ''}`.toLowerCase())}" title="${_esc(image.sourcePath || image.name || title)}">
-      <span class="vtt-scene-map-image"><img src="${_esc(url)}" alt="" loading="lazy" decoding="async"></span><span class="vtt-scene-map-meta"><b>${_esc(title)}</b><small>${guess.cols} × ${guess.rows}${guess.detected ? ' · détecté' : ''}${used ? ` · ${used} scène${used > 1 ? 's' : ''}` : ''}</small></span>
+      <span class="vtt-scene-map-image"><img src="${_esc(url)}" alt="" loading="lazy" decoding="async"></span><span class="vtt-scene-map-meta"><b>${_esc(title)}</b><small>${guess.cols} × ${guess.rows}${guess.detected ? ' · détecté' : ''}${used ? ` · ${plural(used, 'scène')}` : ''}</small></span>
     </button>`;
   };
   return `<label class="vtt-scene-library-search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><input type="search" placeholder="Rechercher une carte…" value="${_esc(_sceneDraftQuery)}" autocomplete="off" data-modal-initial-focus data-vtt-fn="_vttSceneDraftSearch" data-vtt-on="input" data-vtt-args="$value"></label>
@@ -15425,8 +15427,8 @@ function _vttEditPage(id) {
   openModal('✏️ Modifier la scène', `
     ${_pgModalBody('vpe-', { name:p.name, folder:p.folder||'', cols:p.cols||24, rows:p.rows||18, fog:!!p.fogEnabled, visionUnlimited:!!p.visionUnlimited, mapImages:p.backgroundImages||[] })}
     <div class="vtt-pgm-actions">
-      <button class="btn-secondary" data-action="close-modal">Annuler</button>
-      <button class="btn-primary" data-vtt-fn="_vttConfirmEditPage" data-vtt-args="${id}">Enregistrer</button>
+      <button type="button" class="btn-secondary" data-action="close-modal">Annuler</button>
+      <button type="button" class="btn-primary" data-vtt-fn="_vttConfirmEditPage" data-vtt-args="${id}">Enregistrer</button>
     </div>`, { subtitle:'Dimensions, rangement et options de jeu', accent:'#7eb0ff' });
   _vttPgInit('vpe-');
 }
@@ -15632,7 +15634,7 @@ async function _vttCommitRegiePlacement(cell) {
       const sendAfter = placement.sendAfterPageId;
       _vttCancelRegiePlacement();
       if (sendAfter) await _vttSendToPage(sendAfter);
-      showNotif(`${placement.ids.length} joueur${placement.ids.length > 1 ? 's' : ''} amené${placement.ids.length > 1 ? 's' : ''}.`, 'success');
+      showNotif(`${plural(placement.ids.length, 'joueur')} amené${placement.ids.length > 1 ? 's' : ''}.`, 'success');
     } catch (error) {
       console.error('[vtt] placement groupe', error);
       showNotif('Impossible de placer le groupe.', 'error');
@@ -15663,7 +15665,7 @@ async function _vttCommitRegiePlacement(cell) {
       if (placement.index >= placement.count) {
         _vttCancelRegiePlacement();
         _vttCloseImproviser();
-        showNotif(`${placement.count} figurant${placement.count > 1 ? 's' : ''} placé${placement.count > 1 ? 's' : ''}.`, 'success');
+        showNotif(`${plural(placement.count, 'figurant')} placé${placement.count > 1 ? 's' : ''}.`, 'success');
       } else _vttRefreshRegiePlacement();
     } catch (error) {
       console.error('[vtt] placement figurant', error);
@@ -15774,7 +15776,7 @@ async function _vttInvokeMyToken(tokenId) {
   );
   if (!reserve.length) { showNotif('Ton personnage est déjà sur la carte.','info'); return; }
   const tok = tokenId ? reserve.find(t => t.id === tokenId) : (reserve.length === 1 ? reserve[0] : null);
-  if (!tok) { _vttMyTokenPicker(reserve, '_vttInvokeMyToken', '🧑 Quel personnage invoquer ?', '<span style="color:var(--gold-2,#7eb0ff)">🧑 Invoquer</span>'); return; }
+  if (!tok) { _vttMyTokenPicker(reserve, '_vttInvokeMyToken', '🧑 Quel personnage invoquer ?', '<span style="color:var(--gold-2)">🧑 Invoquer</span>'); return; }
   if (tokenId) closeModalDirect();
   const cC = Math.floor(VS.activePage.cols/2), cR = Math.floor(VS.activePage.rows/2);
   await updateDoc(_tokRef(tok.id),{pageId:VS.activePage.id,col:cC,row:cR,visible:true})
@@ -15823,10 +15825,10 @@ async function _vttSendTokensToReserve(ids) {
   }
 
   _deselect();
-  const suffix = failures.length ? ` · ${failures.length} échec${failures.length > 1 ? 's' : ''}` : '';
+  const suffix = failures.length ? ` · ${plural(failures.length, 'échec')}` : '';
   const parts = [];
-  if (reserved.length) parts.push(`${reserved.length} token${reserved.length > 1 ? 's' : ''} placé${reserved.length > 1 ? 's' : ''} en réserve`);
-  if (dismissed.length) parts.push(`${dismissed.length} invocation${dismissed.length > 1 ? 's' : ''} dissipée${dismissed.length > 1 ? 's' : ''}`);
+  if (reserved.length) parts.push(`${plural(reserved.length, 'token')} placé${reserved.length > 1 ? 's' : ''} en réserve`);
+  if (dismissed.length) parts.push(`${plural(dismissed.length, 'invocation')} dissipée${dismissed.length > 1 ? 's' : ''}`);
   showNotif(`${parts.join(' · ')}${suffix}.`, failures.length ? 'warning' : 'success', reserved.length ? {
     duration: 7000,
     action: {
@@ -15867,7 +15869,7 @@ async function _cleanupReserveSummons({ notify = false } = {}) {
     if (blocked.some(token => token.id === VS.selected)) _deselect();
     _renderTraySoon();
     if (notify) {
-      showNotif(`🧹 ${blocked.length} invocation${blocked.length > 1 ? 's' : ''} bloquée${blocked.length > 1 ? 's' : ''} supprimée${blocked.length > 1 ? 's' : ''}.`, 'success');
+      showNotif(`🧹 ${plural(blocked.length, 'invocation')} bloquée${blocked.length > 1 ? 's' : ''} supprimée${blocked.length > 1 ? 's' : ''}.`, 'success');
     }
     return blocked.length;
   } catch (error) {
@@ -15885,7 +15887,7 @@ async function _vttClearReserveSummons() {
   if (!blocked.length) return showNotif('Aucune invocation bloquée dans la réserve.', 'info');
   const count = blocked.length;
   const confirmed = await confirmModal(
-    `Dissiper ${count} invocation${count > 1 ? 's' : ''} bloquée${count > 1 ? 's' : ''} dans la réserve ?<br><br><span style="opacity:.75;font-size:.86em">Les personnages et PNJ permanents ne seront pas touchés.</span>`,
+    `Dissiper ${plural(count, 'invocation')} bloquée${count > 1 ? 's' : ''} dans la réserve ?<br><br><span style="opacity:.75;font-size:.86em">Les personnages et PNJ permanents ne seront pas touchés.</span>`,
     { title:'Nettoyer la réserve', confirmLabel:'Dissiper', danger:true },
   );
   if (confirmed) await _cleanupReserveSummons({ notify:true });
@@ -15900,7 +15902,7 @@ function _vttMyTokenPicker(toks, fn, title, actionHtml) {
     const av = img
       ? `<img src="${_esc(img)}" alt="" style="width:38px;height:38px;border-radius:9px;object-fit:cover;flex-shrink:0">`
       : `<div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:rgba(79,140,255,.15);border:1px solid rgba(79,140,255,.3);font-weight:700;flex-shrink:0">${(name[0]||'?').toUpperCase()}</div>`;
-    return `<button class="vtt-btn-sm" style="display:flex;align-items:center;gap:10px;width:100%;justify-content:flex-start;padding:8px 11px;height:auto"
+    return `<button type="button" class="vtt-btn-sm" style="display:flex;align-items:center;gap:10px;width:100%;justify-content:flex-start;padding:8px 11px;height:auto"
       data-vtt-fn="${fn}" data-vtt-args="${_esc(t.id)}">
       ${av}<span style="flex:1;text-align:left;font-size:.85rem">${name}</span>${actionHtml}
     </button>`;
@@ -15952,7 +15954,7 @@ export async function _vttClearBuffs(id, { confirm = true } = {}) {
   if (!previous.length) return;
   if (confirm) {
     const accepted = await confirmModal(
-      `Supprimer les ${previous.length} effet${previous.length > 1 ? 's' : ''} actif${previous.length > 1 ? 's' : ''} de ce token ?`,
+      `Supprimer les ${plural(previous.length, 'effet')} actif${previous.length > 1 ? 's' : ''} de ce token ?`,
       { title: 'Purger les effets', confirmLabel: 'Purger', danger: true, icon: '🗑️' },
     );
     if (!accepted) return;
@@ -16334,7 +16336,7 @@ async function _vttAddBuffPrompt(tokenId) {
         <label>Durée (tours · vide = permanent)</label>
         <input id="vab-dur" class="input-field" type="number" value="2" min="0">
       </div>
-      <button class="btn btn-gold" data-vtt-fn="_vttConfirmAddBuff" data-vtt-args="${tokenId}">Ajouter</button>
+      <button type="button" class="btn btn-gold" data-vtt-fn="_vttConfirmAddBuff" data-vtt-args="${tokenId}">Ajouter</button>
     </div>
   `);
 }
@@ -16906,10 +16908,10 @@ function _vttRenderDelegateModalBody(tokenId, search = '') {
           <b>${ghosts.length} compte${ghosts.length>1?'s':''} orphelin${ghosts.length>1?'s':''}</b>
           <span>résidus de base de données — masqués de la liste.</span>
         </div>
-        <button class="btn btn-outline btn-sm"
+        <button type="button" class="btn btn-outline btn-sm"
           data-action="_vttCleanGhostMembers" title="Retirer ces UIDs de l'aventure">Nettoyer</button>
       </div>` : ''}
-    <button class="btn btn-outline btn-sm vtt-deleg-close" data-action="_vttDelegClose">Fermer</button>`;
+    <button type="button" class="btn btn-outline btn-sm vtt-deleg-close" data-action="_vttDelegClose">Fermer</button>`;
 }
 
 function _vttOpenTokenDelegatesModal(tokenId) {
@@ -17100,8 +17102,8 @@ function _openStatsModal(t) {
         Laisser vide pour utiliser les stats calculées depuis la fiche de personnage.
       </small>
       <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem">
-        <button class="btn-secondary" data-action="close-modal">Annuler</button>
-        <button class="btn-primary" data-vtt-fn="_vttSaveStats" data-vtt-args="${t.id}">💾 Enregistrer</button>
+        <button type="button" class="btn-secondary" data-action="close-modal">Annuler</button>
+        <button type="button" class="btn-primary" data-vtt-fn="_vttSaveStats" data-vtt-args="${t.id}">💾 Enregistrer</button>
       </div>
     </div>`);
 }
@@ -17204,7 +17206,7 @@ async function _vttConfirmImprovised() {
     const ref = doc(_toksCol());
     batch.set(ref, { name:count > 1 ? `${name} ${index + 1}` : name, role, improvised:true, type, characterId:null, npcId:null, beastId:null, ownerId:null, pageId:VS.activePage.id, col:Math.min(VS.activePage.cols - 1, Math.floor(VS.activePage.cols / 2) + index), row:Math.floor(VS.activePage.rows / 2), visible, hp:stats[0], hpMax:stats[0], defense:stats[1], attackDice:type === 'enemy' ? '1d6' : null, movement:4, range:1, imageUrl:null, movedThisTurn:false, attackedThisTurn:false, bonusActionThisTurn:false, reactionThisTurn:false, createdAt:serverTimestamp() });
   }
-  try { await batch.commit(); _vttCloseImproviser(); showNotif(`${count} figurant${count > 1 ? 's' : ''} placé${count > 1 ? 's' : ''}.`, 'success'); }
+  try { await batch.commit(); _vttCloseImproviser(); showNotif(`${plural(count, 'figurant')} placé${count > 1 ? 's' : ''}.`, 'success'); }
   catch (error) { console.error('[vtt] improvisation', error); showNotif('Impossible de placer le figurant.', 'error'); }
 }
 
@@ -17465,8 +17467,8 @@ function _vttCopySelection() {
   if (!tokens.length && !annots.length) return false;
   _vttClipboard = { tokens, annots };
   const parts = [];
-  if (tokens.length) parts.push(`${tokens.length} token${tokens.length > 1 ? 's' : ''}`);
-  if (annots.length) parts.push(`${annots.length} dessin${annots.length > 1 ? 's' : ''}`);
+  if (tokens.length) parts.push(`${plural(tokens.length, 'token')}`);
+  if (annots.length) parts.push(`${plural(annots.length, 'dessin')}`);
   showNotif(`📋 Copié : ${parts.join(' + ')}`, 'info');
   return true;
 }
@@ -17515,8 +17517,8 @@ async function _vttPasteClipboard() {
   }
 
   const parts = [];
-  if (nTok)   parts.push(`${nTok} token${nTok > 1 ? 's' : ''}`);
-  if (nAnnot) parts.push(`${nAnnot} dessin${nAnnot > 1 ? 's' : ''}`);
+  if (nTok)   parts.push(`${plural(nTok, 'token')}`);
+  if (nAnnot) parts.push(`${plural(nAnnot, 'dessin')}`);
   if (parts.length) showNotif(`📌 Collé : ${parts.join(' + ')}`, 'success');
 }
 
@@ -17877,7 +17879,7 @@ function _vttRefreshSlideShell({ ping = false } = {}) {
   root.dataset.slideOpen = _slideOpen ? '1' : '';
   const onlineCount = _vttOnlinePlayerCount();
   const title = document.getElementById('vtt-slide-title');
-  if (title) title.innerHTML = `Chat &amp; jets<small>${onlineCount} joueur${onlineCount > 1 ? 's' : ''} en ligne</small>`;
+  if (title) title.innerHTML = `Chat &amp; jets<small>${plural(onlineCount, 'joueur')} en ligne</small>`;
   document.querySelectorAll('.vtt-slide-edge-btn').forEach(btn => {
     const active = _slideOpen && btn.dataset.edgeMode === 'chat';
     btn.classList.toggle('active', active);
@@ -18004,7 +18006,7 @@ function _buildHtml() {
     <nav id="vtt-page-tabs" class="vtt-scenes vtt-page-tabs" aria-label="Scènes"></nav>
     <span class="vtt-band-grow"></span>
     ${mj ? `<button type="button" class="vtt-regie-search" data-vtt-fn="_vttFinderOpen" title="Rechercher dans la table (Ctrl K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span>Rechercher</span><kbd>Ctrl K</kbd></button>` : ''}
-    ${mj ? `<button class="vtt-canvas-control vtt-session-btn" id="vtt-session-btn" data-vtt-fn="_vttToggleSessionLive" title="Démarrer la session et prévenir les joueurs qui rejoignent">
+    ${mj ? `<button type="button" class="vtt-canvas-control vtt-session-btn" id="vtt-session-btn" data-vtt-fn="_vttToggleSessionLive" title="Démarrer la session et prévenir les joueurs qui rejoignent">
       <span class="vtt-canvas-ctl-icon" aria-hidden="true">▶</span><span class="vtt-canvas-ctl-copy"><strong>Session</strong><small>Démarrer</small></span>
     </button>` : ''}
     <div id="vtt-timer" class="vtt-timer" aria-live="polite"></div>
@@ -18063,11 +18065,11 @@ function _buildHtml() {
 
     <!-- ── Onglets de bord : toujours accessibles, sans recouvrir la carte ── -->
     <nav class="vtt-slide-edge" id="vtt-slide-edge" aria-label="Panneaux de la table">
-      <button class="vtt-slide-edge-btn" data-edge-mode="chat" data-vtt-fn="_vttSlide" data-vtt-args="chat" aria-pressed="false" title="Table : chat et jets de dés de la partie" aria-label="Chat et jets de la table">
+      <button type="button" class="vtt-slide-edge-btn" data-edge-mode="chat" data-vtt-fn="_vttSlide" data-vtt-args="chat" aria-pressed="false" title="Table : chat et jets de dés de la partie" aria-label="Chat et jets de la table">
         <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/></svg><small>Table</small><b id="vtt-edge-chat-count" class="vtt-edge-badge" hidden>0</b>
       </button>
       <!-- Messagerie globale (aventure, groupes, MP) : remplace ici la languette flottante de chat.js. -->
-      <button class="vtt-slide-edge-btn" data-edge-mode="messages" data-vtt-fn="_vttToggleMessages" aria-pressed="false" title="Messagerie : aventure, groupes et messages privés" aria-label="Messagerie">
+      <button type="button" class="vtt-slide-edge-btn" data-edge-mode="messages" data-vtt-fn="_vttToggleMessages" aria-pressed="false" title="Messagerie : aventure, groupes et messages privés" aria-label="Messagerie">
         <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><small>Messages</small><b id="vtt-edge-msg-count" class="vtt-edge-badge" hidden>0</b>
       </button>
     </nav>
@@ -18076,8 +18078,8 @@ function _buildHtml() {
     <aside class="vtt-slide" id="vtt-slide" data-slide="sheet" aria-hidden="true">
       <div class="vtt-slide-hd">
         <h2 id="vtt-slide-title">Chat &amp; jets<small>0 joueur en ligne</small></h2>
-        <button class="vtt-slide-pin" id="vtt-slide-pin" data-vtt-fn="_vttSlidePin" title="Épingler le panneau à droite de la table" aria-label="Épingler le panneau" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6M10 4v5l-2 4h8l-2-4V4M12 17v3"/></svg></button>
-        <button class="vtt-slide-x" data-vtt-fn="_vttSlideClose" title="Fermer (Échap)" aria-label="Fermer le panneau"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        <button type="button" class="vtt-slide-pin" id="vtt-slide-pin" data-vtt-fn="_vttSlidePin" title="Épingler le panneau à droite de la table" aria-label="Épingler le panneau" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6M10 4v5l-2 4h8l-2-4V4M12 17v3"/></svg></button>
+        <button type="button" class="vtt-slide-x" data-vtt-fn="_vttSlideClose" title="Fermer (Échap)" aria-label="Fermer le panneau"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
       <div class="vtt-slide-body">
     <div class="vtt-right-col vtt-right-col--chatonly" id="vtt-right-col">
@@ -18090,7 +18092,7 @@ function _buildHtml() {
           <input type="text" id="vtt-chat-input" class="vtt-chat-input" placeholder="Message…"
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             data-vtt-fn="_vttSendChat" data-vtt-on="keydown-enter">
-          <button class="vtt-chat-send" data-vtt-fn="_vttSendChat" title="Envoyer" aria-label="Envoyer">➤</button>
+          <button type="button" class="vtt-chat-send" data-vtt-fn="_vttSendChat" title="Envoyer" aria-label="Envoyer">➤</button>
         </div>
       </div>
     </div>
@@ -18167,7 +18169,7 @@ export function _vttLogSingleTargetFields(targetIds = []) {
 let _vttRotateDismissed = (() => { try { return sessionStorage.getItem('vtt-rotate-dismissed') === '1'; } catch { return false; } })();
 
 function _vttRailButton(id, label, shortcut, description, { tool = '', panel = '', active = false, extra = '' } = {}) {
-  return `<button class="vtt-tool${active ? ' active' : ''}${extra ? ` ${extra}` : ''}"
+  return `<button type="button" class="vtt-tool${active ? ' active' : ''}${extra ? ` ${extra}` : ''}"
       ${tool ? `data-tool="${tool}" data-vtt-fn="_vttTool" data-vtt-args="${tool}" aria-pressed="${active}"` : ''}
       ${panel ? `data-tool-panel="${panel}"` : ''}
       ${!tool && id === 'center' ? 'data-vtt-fn="_vttCenterOnMyToken"' : ''}
@@ -18180,15 +18182,15 @@ function _vttRailButton(id, label, shortcut, description, { tool = '', panel = '
 
 function _vttPanelHeader(panel, title, shortcut, collapsible = true) {
   return `<header class="vtt-tool-panel-head"><h3>${title}</h3>${shortcut ? `<kbd>${shortcut}</kbd>` : ''}<span class="vtt-tool-panel-spacer"></span>
-    ${collapsible ? `<button class="vtt-tool-panel-icon" data-vtt-fn="_vttToolPanelToggle" data-vtt-args="${panel}" data-vtt-panel-collapse="${panel}" aria-label="Replier">${_vttToolIcon('min')}</button>` : ''}
-    <button class="vtt-tool-panel-icon" data-vtt-fn="_vttToolPanelClose" data-vtt-args="${panel}" aria-label="Fermer">${_vttToolIcon('x')}</button>
+    ${collapsible ? `<button type="button" class="vtt-tool-panel-icon" data-vtt-fn="_vttToolPanelToggle" data-vtt-args="${panel}" data-vtt-panel-collapse="${panel}" aria-label="Replier">${_vttToolIcon('min')}</button>` : ''}
+    <button type="button" class="vtt-tool-panel-icon" data-vtt-fn="_vttToolPanelClose" data-vtt-args="${panel}" aria-label="Fermer">${_vttToolIcon('x')}</button>
   </header>`;
 }
 
 function _vttToolbarMarkup() {
   const colors = ['#ef4444','#ff8c42','#f59e0b','#ffe600','#22c38e','#14b8a6','#4f8cff','#8b5cf6','#b47fff','#ec4899','#ffffff','#9ca3af','#1a1a2e'];
-  const shape = (id, label) => `<button class="vtt-draw-btn${_drawShape === id ? ' active' : ''}" id="vtt-ds-${id}" data-vtt-fn="_vttDrawShape" data-vtt-args="${id}" aria-label="${label}" title="${label}">${_vttToolIcon(id)}</button>`;
-  const fogChip = (id, label) => `<button class="vtt-tool-chip${_vttFogActiveTool === id ? ' active' : ''}" data-fog-tool="${id}" data-vtt-fn="_vttFogTool" data-vtt-args="${id}">${_vttToolIcon(id)}<span>${label}</span></button>`;
+  const shape = (id, label) => `<button type="button" class="vtt-draw-btn${_drawShape === id ? ' active' : ''}" id="vtt-ds-${id}" data-vtt-fn="_vttDrawShape" data-vtt-args="${id}" aria-label="${label}" title="${label}">${_vttToolIcon(id)}</button>`;
+  const fogChip = (id, label) => `<button type="button" class="vtt-tool-chip${_vttFogActiveTool === id ? ' active' : ''}" data-fog-tool="${id}" data-vtt-fn="_vttFogTool" data-vtt-args="${id}">${_vttToolIcon(id)}<span>${label}</span></button>`;
   const shortcutRow = (label, keys) => `<li><span>${label}</span><span>${keys.map(key => `<kbd>${key}</kbd>`).join('<i>+</i>')}</span></li>`;
   const legendRow = (kind, label, detail) => `<li class="vtt-map-legend-row"><span class="vtt-map-legend-icon">${vttStructureLegendSvg(kind)}</span><span><b>${label}</b><small>${detail}</small></span></li>`;
   return `<div class="vtt-tool-shell">
@@ -18199,7 +18201,7 @@ function _vttToolbarMarkup() {
         ${_vttRailButton('draw','Dessin','D','Annoter la carte avec des formes et des couleurs.',{tool:'draw',panel:'draw'})}
         ${STATE.isAdmin ? (_vttAdvancedPremium()
           ? _vttRailButton('walls','Structure','M','Murs, portes, vitres, lumière et brouillard.',{tool:'walls',panel:'walls'})
-          : `<button class="vtt-tool vtt-tool-premium" data-vtt-fn="_vttPremiumInfo" aria-label="Structure Premium">${_vttToolIcon('walls')}<span class="vtt-tool-key">M</span><span class="vtt-tool-tooltip"><span><strong>Structure</strong><kbd>M</kbd></span><small>Disponible avec le VTT avancé Premium.</small></span></button>`) : ''}
+          : `<button type="button" class="vtt-tool vtt-tool-premium" data-vtt-fn="_vttPremiumInfo" aria-label="Structure Premium">${_vttToolIcon('walls')}<span class="vtt-tool-key">M</span><span class="vtt-tool-tooltip"><span><strong>Structure</strong><kbd>M</kbd></span><small>Disponible avec le VTT avancé Premium.</small></span></button>`) : ''}
       </div>
       <div class="vtt-tool-group">${_vttRailButton('center','Recentrer','X','Ramène la vue sur ton personnage.')}</div>
       <div class="vtt-tool-group">
@@ -18217,9 +18219,9 @@ function _vttToolbarMarkup() {
       ${_vttPanelHeader('draw','Dessin','D')}
       <div class="vtt-tool-panel-body">
         <div class="vtt-tool-section"><span class="vtt-tool-section-label">Forme</span><div class="vtt-tool-segment vtt-draw-shapes">${shape('pencil','Crayon libre')}${shape('line','Ligne')}${shape('rect','Rectangle')}${shape('circle','Cercle')}${shape('poly','Polygone')}${shape('eraser','Gomme')}</div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Couleur</span><div class="vtt-draw-colors">${colors.map(color => `<button class="vtt-draw-color${color === _drawColor ? ' active' : ''}" data-color="${color}" data-vtt-fn="_vttDrawColor" data-vtt-args="${color}" style="--draw-color:${color}" aria-label="Couleur ${color}"></button>`).join('')}</div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Trait</span><div class="vtt-tool-segment vtt-draw-widths">${[2,4,6,10,16].map(width => `<button class="vtt-draw-wbtn${width === _drawWidth ? ' active' : ''}" data-w="${width}" data-vtt-fn="_vttDrawWidth" data-vtt-args="${width}" aria-label="Trait ${width} pixels"><span style="width:${Math.min(width + 2, 16)}px;height:${Math.min(width + 2, 16)}px"></span></button>`).join('')}</div></div>
-        <div class="vtt-tool-actions"><button class="vtt-tool-chip" id="vtt-draw-fill-btn" data-vtt-fn="_vttToggleDrawFill" aria-pressed="false">${_vttToolIcon('fill')}<span>Remplir</span></button><span></span><button class="vtt-tool-panel-icon" id="vtt-draw-undo-btn" data-vtt-fn="_vttUndoDraw" title="Annuler (Ctrl+Z)">${_vttToolIcon('undo')}</button><button class="vtt-tool-panel-icon" id="vtt-draw-redo-btn" data-vtt-fn="_vttRedoDraw" title="Rétablir (Ctrl+Y)">${_vttToolIcon('redo')}</button>${STATE.isAdmin ? `<button class="vtt-tool-panel-icon danger" data-vtt-fn="_vttClearAnnots" title="Effacer les annotations">${_vttToolIcon('trash')}</button>` : ''}</div>
+        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Couleur</span><div class="vtt-draw-colors">${colors.map(color => `<button type="button" class="vtt-draw-color${color === _drawColor ? ' active' : ''}" data-color="${color}" data-vtt-fn="_vttDrawColor" data-vtt-args="${color}" style="--draw-color:${color}" aria-label="Couleur ${color}"></button>`).join('')}</div></div>
+        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Trait</span><div class="vtt-tool-segment vtt-draw-widths">${[2,4,6,10,16].map(width => `<button type="button" class="vtt-draw-wbtn${width === _drawWidth ? ' active' : ''}" data-w="${width}" data-vtt-fn="_vttDrawWidth" data-vtt-args="${width}" aria-label="Trait ${width} pixels"><span style="width:${Math.min(width + 2, 16)}px;height:${Math.min(width + 2, 16)}px"></span></button>`).join('')}</div></div>
+        <div class="vtt-tool-actions"><button type="button" class="vtt-tool-chip" id="vtt-draw-fill-btn" data-vtt-fn="_vttToggleDrawFill" aria-pressed="false">${_vttToolIcon('fill')}<span>Remplir</span></button><span></span><button type="button" class="vtt-tool-panel-icon" id="vtt-draw-undo-btn" data-vtt-fn="_vttUndoDraw" title="Annuler (Ctrl+Z)">${_vttToolIcon('undo')}</button><button type="button" class="vtt-tool-panel-icon" id="vtt-draw-redo-btn" data-vtt-fn="_vttRedoDraw" title="Rétablir (Ctrl+Y)">${_vttToolIcon('redo')}</button>${STATE.isAdmin ? `<button type="button" class="vtt-tool-panel-icon danger" data-vtt-fn="_vttClearAnnots" title="Effacer les annotations">${_vttToolIcon('trash')}</button>` : ''}</div>
       </div>
       <footer class="vtt-tool-panel-foot" data-vtt-tool-hint></footer>
     </section>
@@ -18228,14 +18230,14 @@ function _vttToolbarMarkup() {
       ${_vttPanelHeader('walls','Structure','M')}
       <div class="vtt-tool-panel-body">
         <div class="vtt-tool-section"><span class="vtt-tool-section-label">Tracer</span><div class="vtt-structure-kinds">
-          <button class="vtt-structure-kind active" data-fog-tool="wall" data-vtt-fn="_vttFogTool" data-vtt-args="wall"><i class="wall"></i><span><b>Mur</b><small>Bloque vue et passage</small></span></button>
-          <button class="vtt-structure-kind" data-fog-tool="door" data-vtt-fn="_vttFogTool" data-vtt-args="door"><i class="door"></i><span><b>Porte</b><small>Fermée puis ouvrable</small></span></button>
-          <button class="vtt-structure-kind" data-fog-tool="window" data-vtt-fn="_vttFogTool" data-vtt-args="window"><i class="window"></i><span><b>Vitre</b><small>Vision libre, passage bloqué</small></span></button>
+          <button type="button" class="vtt-structure-kind active" data-fog-tool="wall" data-vtt-fn="_vttFogTool" data-vtt-args="wall"><i class="wall"></i><span><b>Mur</b><small>Bloque vue et passage</small></span></button>
+          <button type="button" class="vtt-structure-kind" data-fog-tool="door" data-vtt-fn="_vttFogTool" data-vtt-args="door"><i class="door"></i><span><b>Porte</b><small>Fermée puis ouvrable</small></span></button>
+          <button type="button" class="vtt-structure-kind" data-fog-tool="window" data-vtt-fn="_vttFogTool" data-vtt-args="window"><i class="window"></i><span><b>Vitre</b><small>Vision libre, passage bloqué</small></span></button>
         </div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Lumière</span><div class="vtt-fog-toggle-row"><span><b>Éclairage dynamique</b><small data-fog-status>Coupé — carte entièrement visible</small></span><button aria-label="Éclairage dynamique" id="vtt-fog-toggle" class="vtt-switch" data-vtt-fn="_vttToggleFog" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-fog-toggle-row vtt-fog-toggle-row--sub"><span><b>Vision illimitée</b><small data-vision-status>3 cases autour du groupe</small></span><button aria-label="Vision illimitée" id="vtt-vision-unlimited-toggle" class="vtt-switch" data-vtt-fn="_vttToggleVisionUnlimited" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-tool-chip-row">${fogChip('light','Source')}</div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Verrous côté joueurs</span><div class="vtt-tool-segment vtt-lock-visibility"><button data-lock-visibility="always" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="always">Toujours visibles</button><button data-lock-visibility="discover" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="discover">À découvrir</button></div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Brouillard</span><div class="vtt-tool-chip-row">${fogChip('hide','Cacher')}${fogChip('reveal','Révéler')}<button id="vtt-fog-clear-btn" class="vtt-tool-chip danger" data-vtt-fn="_vttFogClearOps">Vider</button></div></div>
-        <div class="vtt-tool-actions vtt-structure-actions">${fogChip('eraser','Gomme')}<span></span><button id="vtt-fog-undo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogUndo" title="Annuler">${_vttToolIcon('undo')}</button><button id="vtt-fog-redo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogRedo" title="Rétablir">${_vttToolIcon('redo')}</button><button id="vtt-structure-help-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttStructureHelpToggle" title="Aide">${_vttToolIcon('help')}</button></div>
+        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Lumière</span><div class="vtt-fog-toggle-row"><span><b>Éclairage dynamique</b><small data-fog-status>Coupé — carte entièrement visible</small></span><button type="button" aria-label="Éclairage dynamique" id="vtt-fog-toggle" class="vtt-switch" data-vtt-fn="_vttToggleFog" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-fog-toggle-row vtt-fog-toggle-row--sub"><span><b>Vision illimitée</b><small data-vision-status>3 cases autour du groupe</small></span><button type="button" aria-label="Vision illimitée" id="vtt-vision-unlimited-toggle" class="vtt-switch" data-vtt-fn="_vttToggleVisionUnlimited" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-tool-chip-row">${fogChip('light','Source')}</div></div>
+        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Verrous côté joueurs</span><div class="vtt-tool-segment vtt-lock-visibility"><button type="button" data-lock-visibility="always" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="always">Toujours visibles</button><button type="button" data-lock-visibility="discover" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="discover">À découvrir</button></div></div>
+        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Brouillard</span><div class="vtt-tool-chip-row">${fogChip('hide','Cacher')}${fogChip('reveal','Révéler')}<button type="button" id="vtt-fog-clear-btn" class="vtt-tool-chip danger" data-vtt-fn="_vttFogClearOps">Vider</button></div></div>
+        <div class="vtt-tool-actions vtt-structure-actions">${fogChip('eraser','Gomme')}<span></span><button type="button" id="vtt-fog-undo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogUndo" title="Annuler">${_vttToolIcon('undo')}</button><button type="button" id="vtt-fog-redo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogRedo" title="Rétablir">${_vttToolIcon('redo')}</button><button type="button" id="vtt-structure-help-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttStructureHelpToggle" title="Aide">${_vttToolIcon('help')}</button></div>
         <div id="vtt-structure-help" class="vtt-structure-help"><p><kbd>Shift</kbd> tracé libre · <kbd>Alt</kbd> précision ×2</p><p>Hors édition, clique une porte ou une vitre pour l’ouvrir.</p><p><i class="ok"></i> raccordé <i class="bad"></i> isolé <i class="snap"></i> aimantation</p></div>
       </div>
       <footer class="vtt-tool-panel-foot" data-vtt-tool-hint></footer>
@@ -18266,7 +18268,7 @@ async function _vttMountTable(content) {
   VS.damageTypes = damageTypes;
   VS.combatStyles = normalizeCombatStyles(combatStylesDoc?.styles || defaultCombatStyles());
   content.innerHTML=_buildHtml();
-  content.insertAdjacentHTML('beforeend', `<div class="vtt-rotate-prompt${_vttRotateDismissed ? ' dismissed' : ''}" aria-hidden="true"><div class="vtt-rotate-phone">📱</div><div class="vtt-rotate-title">Tourne ton téléphone</div><div class="vtt-rotate-text">La Table Virtuelle est plus confortable en mode paysage.</div><button class="vtt-rotate-dismiss" data-vtt-fn="_vttDismissRotate">Utiliser quand même</button></div>`);
+  content.insertAdjacentHTML('beforeend', `<div class="vtt-rotate-prompt${_vttRotateDismissed ? ' dismissed' : ''}" aria-hidden="true"><div class="vtt-rotate-phone">📱</div><div class="vtt-rotate-title">Tourne ton téléphone</div><div class="vtt-rotate-text">La Table Virtuelle est plus confortable en mode paysage.</div><button type="button" class="vtt-rotate-dismiss" data-vtt-fn="_vttDismissRotate">Utiliser quand même</button></div>`);
   const wrap=document.getElementById('vtt-canvas-wrap');
   if (!wrap) return;
   _initCanvas(wrap);
@@ -18274,7 +18276,7 @@ async function _vttMountTable(content) {
   _vttToolPanel = null;
   const _tf = document.createElement('div');
   _tf.className = 'vtt-tool-float';
-  _tf.innerHTML = `${STATE.isAdmin ? `<div class="vtt-canvas-quickbar" role="toolbar" aria-label="Commandes de la session"><button class="vtt-canvas-control vtt-map-lock" id="vtt-map-mode-btn" data-vtt-fn="_vttToggleMapMode" title="Images verrouillées — cliquer pour modifier leur placement" aria-label="Déverrouiller les images" aria-pressed="false" data-locked="true"><span class="vtt-canvas-ctl-icon" aria-hidden="true">🔒</span><span class="vtt-canvas-ctl-copy"><strong>Images</strong><small>Verrouillées</small></span></button></div>` : ''}${_vttToolbarMarkup()}`;
+  _tf.innerHTML = `${STATE.isAdmin ? `<div class="vtt-canvas-quickbar" role="toolbar" aria-label="Commandes de la session"><button type="button" class="vtt-canvas-control vtt-map-lock" id="vtt-map-mode-btn" data-vtt-fn="_vttToggleMapMode" title="Images verrouillées — cliquer pour modifier leur placement" aria-label="Déverrouiller les images" aria-pressed="false" data-locked="true"><span class="vtt-canvas-ctl-icon" aria-hidden="true">🔒</span><span class="vtt-canvas-ctl-copy"><strong>Images</strong><small>Verrouillées</small></span></button></div>` : ''}${_vttToolbarMarkup()}`;
   wrap.appendChild(_tf);
   _vttRefreshToolPanels();
   const repositionToolPanel = () => _vttPositionToolPanel();
@@ -18299,7 +18301,7 @@ async function _vttMountTable(content) {
   _rf.className = 'vtt-rest-float';
   _rf.innerHTML = `
     <div class="vtt-rest-panel" id="vtt-rest-panel" data-open="0" style="display:none" role="dialog" aria-label="Court repos du groupe" aria-hidden="true">
-      <div class="vtt-rest-header"><h2>Court repos<small>Rend ½ PV et ½ PM max (arrondi sup.) aux personnages présents</small></h2><button class="vtt-rest-close" data-vtt-fn="_vttToggleShortRest" aria-label="Fermer le panneau de repos">${vttSessionDockIcon('x')}</button></div>
+      <div class="vtt-rest-header"><h2>Court repos<small>Rend ½ PV et ½ PM max (arrondi sup.) aux personnages présents</small></h2><button type="button" class="vtt-rest-close" data-vtt-fn="_vttToggleShortRest" aria-label="Fermer le panneau de repos">${vttSessionDockIcon('x')}</button></div>
       <div class="vtt-rest-body" id="vtt-rest-body"></div>
     </div>
     <i class="vtt-session-pop-arrow" data-for="rest" hidden aria-hidden="true"></i>

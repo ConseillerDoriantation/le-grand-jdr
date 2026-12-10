@@ -180,7 +180,7 @@ export function renderCharProfilV3(c, canEdit) {
   const tagChips = tags.map(t => {
     const [bg, bd, col] = _v3TagColor(t);
     const removeBtn = canEdit
-      ? `<button class="profil-tag-x" title="Retirer" data-action="csV3RemoveProfilTag" data-id="${c.id}" data-tag="${_esc(t)}">×</button>`
+      ? `<button type="button" class="profil-tag-x" title="Retirer" data-action="csV3RemoveProfilTag" data-id="${c.id}" data-tag="${_esc(t)}">×</button>`
       : '';
     return `<span class="profil-tag" style="--tag-bg:${bg};--tag-bd:${bd};--tag-c:${col}">${_esc(t)}${removeBtn}</span>`;
   }).join('');
@@ -193,7 +193,7 @@ export function renderCharProfilV3(c, canEdit) {
             placeholder="${tagsFull ? `Maximum ${TAG_MAX_V3} traits atteint` : 'Ajouter un trait personnalisé…'}"
             maxlength="24" ${tagsFull?'disabled':''}
             data-enter-click="[data-action=csV3AddProfilTagFromInput]" data-esc="clear-blur">
-          <button class="profil-tag-add-btn" ${tagsFull?'disabled':''}
+          <button type="button" class="profil-tag-add-btn" ${tagsFull?'disabled':''}
             data-action="csV3AddProfilTagFromInput" data-id="${c.id}">Ajouter</button>
         </div>
         <details class="profil-tag-suggest-details">
@@ -201,7 +201,7 @@ export function renderCharProfilV3(c, canEdit) {
           <div class="profil-tag-suggest-row">
             ${V3_TAG_SUGGESTIONS.map(s => {
               const used = tagsLow.includes(s.toLowerCase());
-              return `<button class="profil-tag-suggest ${used?'is-used':''}" ${used||tagsFull?'disabled':''}
+              return `<button type="button" class="profil-tag-suggest ${used?'is-used':''}" ${used||tagsFull?'disabled':''}
                 data-action="csV3AddProfilTag" data-id="${c.id}" data-tag="${_esc(s)}">${_esc(s)}</button>`;
             }).join('')}
           </div>
@@ -251,14 +251,14 @@ export function renderCharProfilV3(c, canEdit) {
     ? `<div class="profil-bio-edit">
         ${quillEditorHtml({ id: PROFILE_BIO_EDITOR_ID, html: bioHtml, minHeight: 220, placeholder: 'Décris ton personnage…' })}
         <div class="profil-bio-saveactions">
-          <button class="btn btn-gold btn-sm" data-action="csV3SaveBioRt" data-id="${c.id}">Enregistrer</button>
-          <button class="btn btn-outline btn-sm" data-action="csV3CancelBio" data-id="${c.id}">Annuler</button>
+          <button type="button" class="btn btn-gold btn-sm" data-action="csV3SaveBioRt" data-id="${c.id}">Enregistrer</button>
+          <button type="button" class="btn btn-outline btn-sm" data-action="csV3CancelBio" data-id="${c.id}">Annuler</button>
         </div>
       </div>`
     : `${bioHtml
         ? richTextContentHtml({ html: bioHtml, className: 'profil-text' })
         : `<div class="profil-text"><p style="color:var(--text-dim);font-style:italic">Aucune biographie renseignée.</p></div>`}
-      ${canEditBio ? `<button class="section-action" style="align-self:flex-start;margin-top:6px"
+      ${canEditBio ? `<button type="button" class="section-action" style="align-self:flex-start;margin-top:6px"
         data-action="csV3EnterBioEdit" data-id="${c.id}">Modifier la biographie</button>` : ''}`}${bioLockToggle}`;
   const quoteHtml = canEdit
     ? `<label class="profil-quote-block">
@@ -292,10 +292,10 @@ export function renderCharProfilV3(c, canEdit) {
           <div class="profil-illu-meta">
             <div class="profil-img-hint">L'image apparaît sur la page Joueurs comme illustration grand format du personnage.</div>
             ${canManageIllustration ? `<div class="profil-img-actions">
-              <button class="section-action" style="flex:1" data-action="openProfilImageUpload" data-id="${c.id}">
+              <button type="button" class="section-action" style="flex:1" data-action="openProfilImageUpload" data-id="${c.id}">
                 ${presCache?.imageUrl ? '🔄 Changer' : '📷 Upload image'}
               </button>
-              ${presCache?.imageUrl ? `<button class="section-action" style="color:var(--crimson-light,#ff8ca7);border-color:rgba(255,90,126,.3)" data-action="removeProfilImage" data-id="${c.id}" title="Retirer">✕</button>` : ''}
+              ${presCache?.imageUrl ? `<button type="button" class="section-action" style="color:var(--crimson-light);border-color:rgba(255,90,126,.3)" data-action="removeProfilImage" data-id="${c.id}" title="Retirer">✕</button>` : ''}
             </div>` : ''}
           </div>
         </div>
@@ -323,7 +323,7 @@ export function renderCharProfilV3(c, canEdit) {
         <div class="profil-side-card profil-identity-card">
           <h4>📜 Identité</h4>
           <div class="profil-facts-grid">${identityHtml}</div>
-          ${canEdit ? `<button class="section-action" style="margin-top:.6rem;width:100%" data-action="csV3AddFact" data-id="${c.id}">＋ Champ personnalisé</button>` : ''}
+          ${canEdit ? `<button type="button" class="section-action" style="margin-top:.6rem;width:100%" data-action="csV3AddFact" data-id="${c.id}">＋ Champ personnalisé</button>` : ''}
         </div>
       </div>
     </div>

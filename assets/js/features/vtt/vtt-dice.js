@@ -14,7 +14,7 @@
 import { addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, foldText } from '../../shared/html.js';
+import { _esc, foldText, plural } from '../../shared/html.js';
 import { VS } from './vtt-state.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _logGmCol } from './vtt-refs.js';
@@ -310,7 +310,7 @@ function _renderDicePanel() {
       <div class="vtt-dice-sec-hd"><span>Dés libres</span>${_hasDice() ? `<button type="button" class="vtt-dice-sec-btn vtt-dice-sec-btn--danger" data-vtt-fn="_vttDiceClear">Vider</button>` : ''}</div>
       <div class="vtt-dice-grid">${_ALL_DICE.map(f => {
         const cnt = _diceFormula[f] || 0; const lbl = f === 100 ? '%' : f;
-        const selectedLabel = cnt ? ` · ${cnt} sélectionné${cnt > 1 ? 's' : ''}` : '';
+        const selectedLabel = cnt ? ` · ${plural(cnt, 'sélectionné')}` : '';
         return `<button type="button" class="vtt-dice-die-btn${cnt ? ' active' : ''}" data-die="${f}" data-vtt-fn="_vttDiceAddDie" data-vtt-args="${f}" aria-pressed="${cnt > 0}" aria-label="d${lbl}${selectedLabel}" title="Clic gauche : +1 d${lbl} · clic droit : −1">d${lbl}${cnt ? `<span class="vtt-dice-die-cnt" aria-hidden="true">×${cnt}</span>` : ''}</button>`;
       }).join('')}</div>
     </section>` : '';

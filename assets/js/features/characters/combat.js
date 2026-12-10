@@ -83,7 +83,7 @@ export function renderCharEquip(c, canEdit) {
     html += `<div class="cs-weap-card${item.isDefault ? ' cs-weap-card--default' : ''}">
       <div class="cs-weap-card-hdr">
         <span class="cs-weap-slot-lbl">${slotDef.icon} ${slotDef.label}</span>
-        ${canEdit ? `<button aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>` : ''}
+        ${canEdit ? `<button type="button" aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>` : ''}
       </div>`;
 
     if (item.nom) {
@@ -110,20 +110,20 @@ export function renderCharEquip(c, canEdit) {
       <div class="cs-weap-rolls">
         <div class="cs-weap-roll-block">
           <span class="cs-weap-roll-lbl">Toucher</span>
-          <button class="cs-weap-roll-val cs-weap-toucher cs-calc-link" data-action="openCharCalculation"
+          <button type="button" class="cs-weap-roll-val cs-weap-toucher cs-calc-link" data-action="openCharCalculation"
             data-calc="weapon-touch" data-slot="${slot}" data-id="${c.id}" title="Voir le calcul du toucher">${tp.roll}</button>
           ${toucherSub ? `<span class="cs-weap-roll-sub">${toucherSub}</span>` : ''}
         </div>
         <div class="cs-weap-roll-sep"></div>
         <div class="cs-weap-roll-block">
           <span class="cs-weap-roll-lbl">Dégâts</span>
-          <button class="cs-weap-roll-val cs-weap-dmg cs-calc-link" data-action="openCharCalculation"
+          <button type="button" class="cs-weap-roll-val cs-weap-dmg cs-calc-link" data-action="openCharCalculation"
             data-calc="weapon-damage" data-slot="${slot}" data-id="${c.id}" title="Voir le calcul des dégâts">${dp ? dp.roll : '—'}</button>
           ${degatsSub ? `<span class="cs-weap-roll-sub">${degatsSub}</span>` : ''}
         </div>
       </div>
       ${item.portee || statBonuses.length ? `<div class="cs-weap-meta">
-        ${item.portee ? `<button class="cs-weap-portee cs-calc-link" data-action="openCharCalculation"
+        ${item.portee ? `<button type="button" class="cs-weap-portee cs-calc-link" data-action="openCharCalculation"
           data-calc="weapon-range" data-slot="${slot}" data-id="${c.id}" title="Voir l’origine de la portée">↗ ${item.portee}</button>` : ''}
         ${statBonuses.map(_characterEquipStatBadge).join('')}
       </div>` : ''}
@@ -160,8 +160,8 @@ export function renderCharEquip(c, canEdit) {
     const style  = detectCombatStyle(c, styles);
     if (!style) {
       el.innerHTML = STATE.isAdmin ? `<div class="cs-admin-row" style="margin:.3rem 0 0">
-        <button data-action="openCombatStylesAdmin" class="btn btn-outline btn-sm">⚙️ Styles</button>
-        <button data-action="openWeaponFormatsAdmin" class="btn btn-outline btn-sm">⚙️ Types d’arme</button>
+        <button type="button" data-action="openCombatStylesAdmin" class="btn btn-outline btn-sm">⚙️ Styles</button>
+        <button type="button" data-action="openWeaponFormatsAdmin" class="btn btn-outline btn-sm">⚙️ Types d’arme</button>
       </div>` : '';
       return;
     }
@@ -173,8 +173,8 @@ export function renderCharEquip(c, canEdit) {
             <span class="cs-style-label">${style.label}</span>
           </div>
           ${STATE.isAdmin ? `<div class="cs-admin-row">
-            <button data-action="openCombatStylesAdmin" class="btn btn-outline btn-sm">⚙️ Styles</button>
-            <button data-action="openWeaponFormatsAdmin" class="btn btn-outline btn-sm">⚙️ Types d’arme</button>
+            <button type="button" data-action="openCombatStylesAdmin" class="btn btn-outline btn-sm">⚙️ Styles</button>
+            <button type="button" data-action="openWeaponFormatsAdmin" class="btn btn-outline btn-sm">⚙️ Types d’arme</button>
           </div>` : ''}
         </div>
         <p class="cs-style-desc">${style.description}</p>
@@ -204,7 +204,7 @@ export function renderCharEquip(c, canEdit) {
     return `<div class="cs-armor-card${item.nom?' cs-armor-card--on':''}">
       <div class="cs-armor-card-hdr">
         <span class="cs-armor-card-slot">${slotDef.icon} ${slotDef.label}</span>
-        ${canEdit?`<button aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>`:''}
+        ${canEdit?`<button type="button" aria-label="Modifier l’équipement" class="cs-weap-edit" data-action="editEquipSlot" data-slot="${slot}">✏️</button>`:''}
       </div>
       <span class="cs-armor-card-nom">${item.nom||'—'}</span>
       ${armorTypeMeta.label||statBonuses.length||caBonus?`<div class="cs-armor-card-badges">
@@ -248,7 +248,7 @@ export function renderCharEquip(c, canEdit) {
   html += `<div class="cs-section cs-section--compact">
     <div class="cs-section-hdr">
       <span class="cs-section-title">🛡️ Armures & Accessoires</span>
-      ${STATE.isAdmin ? '<button class="btn btn-outline btn-sm" data-action="openArmorSetsAdmin">🧩 Sets</button>' : ''}
+      ${STATE.isAdmin ? '<button type="button" class="btn btn-outline btn-sm" data-action="openArmorSetsAdmin">🧩 Sets</button>' : ''}
       ${totalBadges.length ? `<span class="cs-equip-total" title="Bonus cumulés de l’équipement">
         ${totalBadges.map(({ key, value }) => `<span class="cs-cbadge ${key === 'ca' ? 'derived-tone derived-ca' : `stat-tone stat-${statFull[key]}`}">${statDisplay[key] || key.toUpperCase()} ${value > 0 ? '+' : ''}${value}</span>`).join('')}
       </span>` : ''}
