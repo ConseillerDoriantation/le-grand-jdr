@@ -57,6 +57,13 @@ test('coffre : le lecteur retrouve le document du catalogue ou le texte déposé
   assert.deepEqual(await load(bastionChestDocumentItem(legacy)), { title: 'Lettre', html: '<p>Texte local</p>' });
   assert.equal(await load(bastionChestDocumentItem({ id: 'non-lisible', nom: 'Lanterne' })), null);
   assert.deepEqual(reads, [['shopContent', 'livre']]);
+  // Sans drapeau : texte dans l'objet ou le catalogue, aucune lecture facturée.
+  const inline = { itemId: 'lettre', nom: 'Lettre', readableContent: '<p>Texte local</p>' };
+  assert.deepEqual(await load(inline, { id: 'lettre', readableContent: '<p>Catalogue</p>' }), { title: 'Lettre', html: '<p>Catalogue</p>' });
+  assert.deepEqual(await load(inline), { title: 'Lettre', html: '<p>Texte local</p>' });
+  // Le catalogue fait foi : contenu retiré depuis l'achat → pas de lecture.
+  assert.equal(await load({ itemId: 'livre', nom: 'Livre', hasReadableContent: true }, { id: 'livre', hasReadableContent: false }), null);
+  assert.deepEqual(reads, [['shopContent', 'livre']]);
   assert.equal(bastionChestDocumentItem({ id: 'ligne', shopItemId: 'ancien-livre' }).itemId, 'ancien-livre');
 });
 
