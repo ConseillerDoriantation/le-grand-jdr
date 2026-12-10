@@ -49,7 +49,9 @@ import {
 } from '../shared/bastion-wall.js';
 import { buildGoldAccount } from '../shared/economy.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../shared/inventory-history.js';
-import { BastionChestError, bastionDepositGroups, planBastionDeposit } from '../shared/bastion-chest.js';
+import { BastionChestError, bastionChestDocumentItem, bastionDepositGroups, planBastionDeposit } from '../shared/bastion-chest.js';
+import { getInventoryReadableDocument } from '../shared/inventory-utils.js';
+import { loadItemDocument, openItemDocumentReader } from '../shared/item-document-reader.js';
 import { shouldRestoreLegacyBastionCatalog } from '../shared/bastion-catalog.js';
 import { bastionEqualShare, bastionRoomProjects, roomFundingPlan, roomInvestmentAvailable, roomInvestmentContributors as investmentContributors } from '../shared/bastion-investments.js';
 import { bastionSignalSnapshot, chooseBastion, updateBastionDirectory, waitForBastionScope, touchBastionWallActivity, refreshBastionWallDot } from '../shared/bastion-signal.js';
@@ -70,6 +72,7 @@ const STORE = {
   scopeReady:     false,
   rawBastion:     undefined,
   depositGroups:  [],            // groupes de dépôt actifs
+  bagDeposit:     null,          // lignes exactes actuellement proposées dans Ma besace
   editingItems:   [[], [], []],  // items en édition dans les 3 niveaux
   pickerFilters:  {},            // { [niveauIdx]: { cat, search } }
   shopItemsCache: null,          // cache items boutique (lazy)
@@ -1089,7 +1092,7 @@ function _bastionRefreshDepositMax() {
   if (info) info.textContent = maxQte ? `(maximum : ${maxQte})` : '';
 }
 
-async function _bastionChestTransfer(char, plan, { deposit = false } = {}) {
+async function _bastionChestTransfer(char, plan, { deposit = false, onSuccess } = {}) {
   const { bastionId } = STORE;
   if (!bastionId || !canControlCharacter(char) || (!deposit && !STATE.isAdmin) || STORE.transferInProgress) return;
   STORE.transferInProgress = true;
@@ -1107,7 +1110,7 @@ async function _bastionChestTransfer(char, plan, { deposit = false } = {}) {
       ] };
     });
     Object.assign(char, result.character);
-    closeModal();
+    onSuccess?.();
     showNotif(result.message, 'success');
   } catch (error) {
     if (error instanceof BastionChestError) showNotif(error.message, 'error');
@@ -1123,10 +1126,31 @@ async function _bastionDoDeposit(button) {
   const groupKey = STORE.depositGroups[parseInt(document.getElementById('bas-dep-item')?.value)]?.key;
   const amount = Number(document.getElementById('bas-dep-qte')?.value);
   if (!char || !groupKey || !Number.isSafeInteger(amount) || amount <= 0) { showNotif('Sélection invalide.', 'error'); return; }
+  await _bastionDepositItem(char, groupKey, amount, () => { if (button.isConnected) closeModal(); });
+}
+
+async function _bastionDepositItem(char, groupKey, amount, onSuccess) {
   const id = newDocId('bastion'), actorUid = STATE.user?.uid || '', now = Date.now();
   await _bastionChestTransfer(char, (b, freshChar) => planBastionDeposit({
     bastion: b, character: { ...freshChar, id: char.id }, key: groupKey, amount, available: _bastionCapacity(b) - _bastionInvCount(b), actorUid, id, now,
-  }), { deposit: true });
+  }), { deposit: true, onSuccess });
+}
+
+async function _bastionDepositFromBag(button) {
+  const { bagDeposit, bastionId } = STORE;
+  const adventureId = STATE.adventure?.id;
+  if (!button.isConnected || !adventureId || !bagDeposit || bagDeposit.bastionId !== bastionId || STORE.transferInProgress) return;
+  const char = _bastionScopeChar();
+  const group = bagDeposit.groups[Number(button.dataset.index)];
+  if (!char || char.id !== bagDeposit.charId || !group) return;
+  button.disabled = true;
+  try {
+    // Un clic transfère une unité de la ligne exacte, y compris si plusieurs
+    // variantes d'un même objet partagent le même nom.
+    await _bastionDepositItem(char, group.key, 1, () => {
+      if (STATE.currentPage === 'bastion' && STATE.adventure?.id === adventureId && STORE.bastionId === bastionId && _bsGetTab() === 'coffre') _renderPage();
+    });
+  } finally { if (button.isConnected) button.disabled = false; }
 }
 
 async function _bastionDoWithdraw(coffreId) {
@@ -2914,6 +2938,22 @@ async function _bastionCoffreTake(id) {
 }
 function _bastionCoffreExpand() { STORE.roomSel = 'entrepot'; _bastionSetTab('salles'); }
 
+let _chestReaderRequest = 0;
+async function _bastionReadChestItem(id) {
+  const entry = STORE.bastion?.coffre?.find(item => item.id === id);
+  if (!entry || STATE.currentPage !== 'bastion' || _bsGetTab() !== 'coffre') return;
+  const item = bastionChestDocumentItem(entry);
+  const adventureId = STATE.adventure?.id;
+  const bastionId = STORE.bastionId;
+  const request = ++_chestReaderRequest;
+  const content = await loadItemDocument(item, _findShopItem(item.itemId));
+  if (request !== _chestReaderRequest || STATE.adventure?.id !== adventureId || STORE.bastionId !== bastionId ||
+      STATE.currentPage !== 'bastion' || _bsGetTab() !== 'coffre') return;
+  if (!STORE.bastion?.coffre?.some(item => item.id === id)) { showNotif('Cet objet n’est plus dans le coffre.', 'info'); return; }
+  if (!content) { showNotif('Aucun texte à lire pour cet objet.', 'info'); return; }
+  openItemDocumentReader({ item, content, context: `Document du coffre · ${STORE.bastion.nom || 'Bastion'}`, returnLabel: 'Retour au coffre' });
+}
+
 function _renderCoffre(b) {
   const coffre = (b.coffre || []);
   const capacity = _bastionCapacity(b);
@@ -2968,6 +3008,8 @@ function _renderCoffre(b) {
 
   const rows = filtered.map(item => {
     const k = _COFFRE_CATS[_coffreItemCategory(item)] || _COFFRE_CATS.autre;
+    const documentItem = bastionChestDocumentItem(item);
+    const readable = getInventoryReadableDocument(documentItem, _findShopItem(documentItem.itemId));
     const open = canMoveItems && STORE.coffreOpen === item.id;
     const maxQ = item.quantite || 1;
     const takeRow = open ? `<div class="bs-v-take">
@@ -2980,7 +3022,7 @@ function _renderCoffre(b) {
     </div>` : '';
     return `<div class="bs-v-row${open ? ' open' : ''}">
       <span class="bs-v-ic">${_esc(item.emoji || k.e)}</span>
-      <span class="bs-v-nm">${_esc(item.nom)}</span>
+      ${readable ? `<button type="button" class="bs-v-read" data-action="_bastionReadChestItem" data-id="${_esc(item.id)}" aria-label="Lire ${_esc(item.nom)}" title="Lire ${_esc(item.nom)}"><span class="bs-v-nm">${_esc(item.nom)}</span><span class="bs-v-read-tag" aria-hidden="true">Lire</span></button>` : `<span class="bs-v-nm">${_esc(item.nom)}</span>`}
       <span class="bs-v-cat"><span class="bs-w-chip t" style="--tc:${k.c}"><i></i>${k.l}</span></span>
       <span class="bs-v-q">×${maxQ}</span>
       <span class="bs-v-by">${_esc(item.source || '—')}</span>
@@ -2996,8 +3038,9 @@ function _renderCoffre(b) {
 
   // Besace du perso courant + mouvements récents (historique hors admin).
   const besace = canDepositItems && scope ? bastionDepositGroups(scope) : [];
+  STORE.bagDeposit = besace.length ? { bastionId: STORE.bastionId, charId: scope.id, groups: besace } : null;
   const besaceHtml = besace.length
-    ? besace.map(g => `<div class="bs-v-mv"><span class="bs-v-mv-ic">${_esc(g.item.icone || g.item.emoji || '📦')}</span><span class="bs-v-mv-tx">${_esc(g.item.nom || '?')}<small>×${g.totalQte}${g.item.rarete ? ` · ${_esc(g.item.rarete)}` : ''}</small></span><button type="button" class="bs-w-btn bs-w-sm" data-action="_bastionOpenDeposit"${isFull ? ' disabled' : ''}>Déposer</button></div>`).join('')
+    ? besace.map((g, index) => `<div class="bs-v-mv"><span class="bs-v-mv-ic">${_esc(g.item.icone || g.item.emoji || '📦')}</span><span class="bs-v-mv-tx">${_esc(g.item.nom || '?')}<small>×${g.totalQte}${g.item.rarete ? ` · ${_esc(g.item.rarete)}` : ''}</small></span><button type="button" class="bs-w-btn bs-w-sm" data-action="_bastionDepositFromBag" data-index="${index}" title="${isFull ? 'Coffre plein' : 'Déposer une unité'}" aria-label="Déposer une unité : ${_esc(g.item.nom || 'objet')}"${isFull ? ' disabled' : ''}>Déposer</button></div>`).join('')
     : `<p class="bs-side-empty">Inventaire vide.</p>`;
   const moves = (b.historique || []).filter(e => !_ADMIN_HISTO_TYPES.has(e.type)).slice(0, 10);
   const movesHtml = moves.length
@@ -4090,6 +4133,7 @@ registerActions({
   _bastionCancelBuild:      (btn) => _bastionCancelBuild(btn.dataset.slug),
   _bastionResetRooms:       () => _bastionResetRooms(),
   _bastionOpenDeposit:      () => _bastionOpenDeposit(),
+  _bastionDepositFromBag:   (btn) => _bastionDepositFromBag(btn),
   _bastionSetTab:           (btn) => _bastionSetTab(btn.dataset.tab),
   _bastionSelectRoom:       (btn) => _bastionSelectRoom(btn.dataset.slug),
   _bastionCloseRoom:        () => _bastionCloseRoom(),
@@ -4097,6 +4141,7 @@ registerActions({
   _bastionShowQuest:        (btn) => _bastionShowQuest(btn.dataset.id),
   _bastionSetCoffreFilter:  (btn) => _bastionSetCoffreFilter(btn.dataset.filter),
   _bastionCoffreOpen:       (btn) => _bastionCoffreOpen(btn.dataset.id),
+  _bastionReadChestItem:    (btn) => _bastionReadChestItem(btn.dataset.id),
   _bastionCoffreQty:        (btn) => _bastionCoffreQty(btn.dataset.delta, btn.dataset.max),
   _bastionCoffreTake:       (btn) => _bastionCoffreTake(btn.dataset.id),
   _bastionCoffreExpand:     () => _bastionCoffreExpand(),

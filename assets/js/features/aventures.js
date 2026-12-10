@@ -868,14 +868,8 @@ async function leaveAdventure(advId) {
     if (STATE.adventure?.id !== advId && !await selectAdventure(adv)) return;
     const characters = await loadMyCharacters(advId);
     if (characters.length) {
-      const { purgeCharacter } = await import('./characters/forms.js');
-      for (const character of characters) {
-        try {
-          await purgeCharacter(character.id);
-        } catch (error) {
-          console.warn('[leaveAdventure] purge ignorée', character.id, error?.code || error);
-        }
-      }
+      const { purgeCharacters } = await import('./characters/forms.js');
+      await purgeCharacters(characters.map(character => character.id));
     }
     await removeSelfFromAdventure(advId);
     unwatchAll();

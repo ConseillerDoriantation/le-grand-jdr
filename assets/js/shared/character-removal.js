@@ -2,6 +2,47 @@
 // message entier. Un ancien jet de zone peut concerner plusieurs personnages.
 export const REMOVED_CHARACTER_NAME = 'Personnage supprimé';
 
+// Les quêtes modernes utilisent { charId, uid }, la Trame des { id } ou des
+// chaînes. Ne jamais identifier un personnage par le compte, partagé par ses PJ.
+function participantCharacterId(entry) {
+  return typeof entry === 'string' ? entry
+    : entry?.charId || entry?.characterId || entry?.persoId || entry?.linkedCharId || entry?.id;
+}
+
+export function planQuestCharacterCleanup(ids, { quests = [], story = [] } = {}) {
+  const removed = new Set(ids);
+  if (!removed.size) return [];
+  const changes = [];
+  const clean = (record, fields) => {
+    const data = {};
+    for (const field of fields) {
+      const entries = record?.[field];
+      if (!Array.isArray(entries)) continue;
+      const kept = entries.filter(entry => !removed.has(participantCharacterId(entry)));
+      if (kept.length !== entries.length) data[field] = kept;
+    }
+    return data;
+  };
+  const add = (col, id, data) => {
+    if (id && Object.keys(data).length) changes.push({ type: 'update', col, id, data });
+  };
+  const fields = ['participants', 'membres'];
+  for (const quest of quests) add('quests', quest?.id, clean(quest, ['participants']));
+  for (const mission of story) {
+    const data = clean(mission, fields);
+    const groups = mission?.groupes;
+    if (Array.isArray(groups)) {
+      const next = groups.map(group => {
+        const patch = clean(group, fields);
+        return Object.keys(patch).length ? { ...group, ...patch } : group;
+      });
+      if (next.some((group, i) => group !== groups[i])) data.groupes = next;
+    }
+    add('story', mission?.id, data);
+  }
+  return changes;
+}
+
 export function removedCharacterRefs(records = {}) {
   return {
     characters: new Set(Object.keys(records || {})),

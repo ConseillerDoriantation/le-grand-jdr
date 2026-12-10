@@ -2,9 +2,9 @@ import { isTypingTarget } from '../../shared/typing-target.js';
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
-import { batchUpdateInCol, loadCollection, getCachedCollection, getDocDataSilent } from '../../data/firestore.js';
+import { batchUpdateInCol, loadCollection, getCachedCollection } from '../../data/firestore.js';
 import { trySave } from '../../shared/crud.js';
-import { openModal, pushModal, closeModal, modalSection } from '../../shared/modal.js';
+import { openModal, closeModal, modalSection } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { _esc, _norm, plural } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
@@ -19,7 +19,7 @@ import {
   getInventoryReadableDocument,
   inventoryHistoryActor,
 } from '../../shared/inventory-utils.js';
-import { richTextContentHtml } from '../../shared/rich-text.js';
+import { loadItemDocument, openItemDocumentReader } from '../../shared/item-document-reader.js';
 import {
   inventoryHistoryPayload,
   inventoryHistoryTypeMeta,
@@ -747,36 +747,13 @@ export async function openInventoryReadableContent(charId, indicesB64) {
   }
 
   await ensureInventoryCatalog();
-  const catalogItem = getInventoryCatalogItem(item.itemId);
-  const metadata = getInventoryReadableDocument(item, catalogItem);
-  const stored = item.itemId ? await getDocDataSilent('shopContent', item.itemId) : null;
-  const documentData = stored?.html
-    ? {
-        title: String(stored.title || metadata?.title || item.nom || 'Document'),
-        html: String(stored.html || ''),
-      }
-    : metadata;
-  if (!documentData) {
+  const content = await loadItemDocument(item, getInventoryCatalogItem(item.itemId));
+  if (!content) {
     showNotif("Cet objet ne contient aucun texte à lire.", 'info');
     return;
   }
 
-  pushModal(`📖 ${documentData.title}`, `
-    <article class="inv-reader">
-      <header class="inv-reader-head">
-        <span class="inv-reader-kicker">Document possédé par ${_esc(c.nom || 'ce personnage')}</span>
-        <h2>${_esc(documentData.title)}</h2>
-        <p>${_esc(item.nom || 'Objet')}</p>
-      </header>
-      ${richTextContentHtml({ html: documentData.html, className: 'inv-reader-content' })}
-      <footer class="inv-reader-footer">
-        <button type="button" class="btn btn-primary" data-action="closeInventoryReader">Retour à l'objet</button>
-      </footer>
-    </article>
-  `, null, {
-    subtitle: item.nom || 'Lecture',
-    accent: '#9d6fff',
-  });
+  openItemDocumentReader({ item, content, context: `Document possédé par ${c.nom || 'ce personnage'}`, returnLabel: 'Retour à l’objet', stacked: true });
 }
 
 export async function saveInvPersonalLine(charId, indicesB64, sourceEl = null) {
@@ -1879,7 +1856,6 @@ registerActions({
   saveInvItemFromShop: ()    => saveInvItemFromShop(),
   saveInvPersonalLine: (el) => saveInvPersonalLine(el.dataset.id, el.dataset.indices, el),
   openInventoryReadableContent: (el) => openInventoryReadableContent(el.dataset.id, el.dataset.indices),
-  closeInventoryReader: () => closeModal(),
   saveInvItem:         (btn) => saveInvItem(Number(btn.dataset.idx)),
   _lootSelect:         (btn) => _lootSelect(btn.dataset.id),
   _lootSetCat:         (btn) => _lootSetCat(btn.dataset.cat),
