@@ -510,15 +510,6 @@ body.bst-dragging * { cursor: grabbing !important; }
 
 /* ═══ ÉDITION INLINE (panneau MJ) ════════════════════════════════════════ */
 
-/* Bouton 📷 sur le hero pour ouvrir la modal image */
-.bst-panel-img-edit {
-  position: absolute; bottom: 12px; right: 12px; z-index: 3;
-  width: 32px; height: 32px; border-radius: 50%;
-  background: rgba(8,13,21,0.78); backdrop-filter: blur(8px);
-  border: 1px solid var(--border-md); color: var(--text);
-  cursor: pointer; display: flex; align-items: center; justify-content: center;
-  padding: 0; transition: all var(--dur-fast);
-}
 .bst-icon {
   width: 16px;
   height: 16px;
@@ -529,11 +520,6 @@ body.bst-dragging * { cursor: grabbing !important; }
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
-}
-.bst-panel-img-edit .bst-icon { width: 17px; height: 17px; }
-.bst-panel-img-edit:hover {
-  background: rgba(180,127,255,0.25); border-color: var(--arcane);
-  transform: scale(1.06);
 }
 
 /* Sélecteur de rang dans le hero */
@@ -1295,3 +1281,18 @@ select.bst-ae-addfx { text-align: center; text-align-last: center; padding: 0 10
 .bst-def-fx2:hover { background: rgba(255, 90, 126, .12); color: var(--crimson); }
 .bst-def-prof.clr { border-color: transparent; color: var(--text-dim); }
 .bst-def-prof.clr:hover { color: var(--crimson); background: rgba(255, 90, 126, .08); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .bst-prep button b { color: oklch(from var(--pc, var(--text-soft)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-ring b { color: oklch(from var(--kc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-pn-rk { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-rangchip.on { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-carnet .cring b { color: oklch(from var(--kc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-st > b { color: oklch(from var(--sc, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-st input { color: oklch(from var(--sc, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-dmg-seg button.on { color: oklch(from var(--pc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bst-card-icon-btn:hover,
+:where([data-theme="light"]) .bst-card-icon-btn.active { color: oklch(from var(--accent) min(l, var(--tx-cap)) c h); }

@@ -147,7 +147,7 @@ Les 6 tiroirs ne partagent pas de code à extraire : chacun est un gabarit **dé
 ### Restent, et pourquoi
 | Point | Ce qui bloque |
 |---|---|
-| Couleurs du thème jour (439 hex, `vtt.css`, couleurs venues des données) | Mesure du **contraste réel** page par page, connecté, dans les deux thèmes (`tools/contrast-scan.js`) : impossible sans session |
+| Couleurs du thème jour : données (couleur de joueur, KPI), rareté et forme d'arme, `vtt.css` | Lot 5 : composants sombres → îlots `.theme-night` (24 → 0). Lot 6 : couleurs de données plafonnées par `--tx-cap` (12 → 0), `vtt.css` en `--*-tx`, défauts de nuit. Reste : mesure connecté (`contrastScan`) |
 | Typographie (171 tailles, 4 900 déclarations) | **Décision de design** : choisir ≈ 8 tailles réelles, puis arrondir avec vérification visuelle |
 | `!important` (1 310) | Chaque retrait dépend de la spécificité de règles concurrentes : au fil des retouches, avec contrôle visuel |
 | `style="…"` dans les templates (≈ 1 300) | Beaucoup sont des valeurs dynamiques légitimes (`--c:${couleur}`) ; les autres migrent avec leur écran |
@@ -248,8 +248,40 @@ Ce n'est pas du copier-coller exact (l'outil ne trouve que 12 corps identiques),
 - Mesure finale (sortes de textes sous le seuil, jour) : fiche perso 13 → 7, Hauts-faits 9 → 3, Joueurs 9 → 2 ; nuit inchangée partout.
 - **Reste** : couleurs venues des données (couleur de joueur, KPI des stats écrits en `style=""` par le JS : à adapter côté JS), couleurs saisies par les auteurs dans le contenu riche, couleurs de rareté et de forme d'arme en dur (fiche, boutique), libellé de menu actif à 4.05:1, `vtt.css`. Collection et éditeur Quill = îlots sombres voulus (décision de design). Nuit : `--pp-dim` à 3.28:1 (Joueurs), bouton primaire blanc sur `#4f8cff` à 3.22:1.
 
+### ✅ Lot 5 — îlots sombres (`.theme-night`)
+**Cause** : beaucoup de composants sont dessinés en sombre (fond fixe `#0d1520`, `rgba(8,13,21,.8)`…) mais écrivent leur texte avec les tokens (`var(--text)`, `var(--text-dim)`), qui passent au foncé en thème jour → texte foncé sur fond sombre (1.1 à 3:1). Le compte de hex ne le voit pas : c'est le **mélange** fond fixe / texte de thème qui casse.
+
+**Mécanisme** : `tokens.css` déclare la palette de nuit sur `:root, .theme-night`. Le thème jour ne redéfinit les tokens que sur `<html>` : un élément `.theme-night` les redéclare avec les valeurs de nuit, que tout son sous-arbre hérite. `base.css` y relance aussi `color: var(--text)` (sinon un texte sans couleur propre hérite de la couleur déjà calculée hors de l'îlot) et `color-scheme: dark`.
+
+**Règle** :
+- fond **fixé en sombre** → `theme-night` sur la racine du composant (son fond ne bouge pas, son texte s'aligne : c'est la plus petite correction, pas une refonte) ;
+- fond qui **suit le thème** → le texte suit aussi (variante jour, ou `--*-tx` pour un texte coloré) ;
+- îlot fait de couches **translucides** → fond opaque `var(--surface-1)` en thème jour seulement (le `var()` y vaut la nuit), sinon la modale claire transparaît.
+
+**Appliqué** :
+- **Îlots** : messagerie (tiroir, languette, échos, 4 menus flottants) ; éditeur de pages libres (racine + 5 calques ouverts sur `<body>`) ; visionneuse des Hauts-faits ; sélecteur d'équipement et formulaire manuel des PNJ ; menu du brouillard VTT ; infobulle de relation (Joueurs) ; voiles sur image (actions et indice d'image de la boutique, recadrage, légende de galerie, indice du héros du Guide) ; pastilles de dossier VTT, sélecteur des Statistiques, initiales et avatars sombres du VTT.
+- **Variante jour** : bandeaux réseau et synchro (même traitement que le toast « Nouvelle version »).
+- **Texte clair fixe sur surface de thème** (initiales, pastilles, segments actifs) : variante jour ; nouveaux tokens `--arcane-tx` (`#6d28d9`) et `--crimson-tx` (`#b91c1c`) sur le modèle de `--amber-tx`.
+- Messagerie, nuit comprise : gris secondaire `#62718a` (3.71:1) → `var(--text-dim)` de l'îlot (5.52:1).
+- 3 règles mortes que l'outil ne voyait pas (suffixe dynamique `${x}-edit`) : `.pp-card-image-wrap`, `.npc-portrait-edit`, `.bst-panel-img-edit`.
+
+**Mesure** (`contrastScan(racine)`, scanner désormais chargeable par `<script>` : la CSP refuse `eval`) : messagerie rendue avec des messages factices, 0 texte sous le seuil dans les deux thèmes (avant : « Aucun message » à 2.95:1 le jour, gris secondaire à 3.71:1 jour et nuit) ; 14 composants montés avec leurs vraies feuilles sur une surface de modale : **24 textes sous le seuil en jour → 0**, nuit 0 → 0. **Non vérifié connecté** : les mêmes écrans avec de vraies données.
+
+**Reste** : traité au lot 6 ci-dessous, sauf les couleurs saisies dans le contenu riche (choix de l'auteur). Le compteur « hex = token de thème » (439) compte aussi les îlots, où le hex fixe est voulu : ce n'est plus un indicateur de défaut.
+
+### ✅ Lot 6 — couleurs venues des données, ambre/émeraude du VTT, défauts de nuit
+**Cause** : une couleur de donnée (rareté, joueur, groupe, stat, type de dégâts, forme d'arme…) est posée par le JS dans une variable (`--rar`, `--c`, `--rc`…) ou un `style="color:…"`. Choisies pour la nuit, ces teintes sont claires : `#f4c430` en texte fait 1.45:1 sur fond clair.
+
+**Mécanisme** : token `--tx-cap` (1 la nuit et dans les îlots, `.48` le jour) et `color: oklch(from <couleur> min(l, var(--tx-cap)) c h)` : **même teinte, même saturation, luminosité plafonnée** (oklch l ≤ .48 ⇒ ≥ 4.5:1 sur les fonds jour). Une seule règle couvre toutes les couleurs, y compris celles que le MJ choisit (raretés, types de dégâts).
+- **CSS** : 146 règles dont le texte prend une variable posée par le JS reçoivent une variante `:where([data-theme="light"]) <sélecteur>` en fin de feuille (17 feuilles). `:where()` garde la spécificité d'origine : un `:hover`, un `.is-off` ou une règle plus précise gardent la main. Exclues : `vtt.css`, `chat.css`, pages libres et contenu riche (îlots ou couleurs d'auteur), règles sur fond sombre fixe, règles qui ont déjà une variante jour.
+- **JS** : `textColor(c)` (`shared/format.js`, testé) pour les `style="color:${…}"` de données : Hauts-faits, fiche (style de combat, raretés), sorts (portée, zone, forme), PNJ, Trame, carte d'action de sort. Hors VTT (fond sombre).
+
+**Aussi** : `vtt.css` ambre/émeraude en texte → `--amber-tx` / `--emerald-tx` (64 règles, aucune sur fond sombre fixe ; identiques la nuit) ; menu actif `--gold` → `--gold-dark` le jour (4.0 → 4.9:1) ; nuit : `--pp-dim` `#56657a` → `#74859d` (2.9-3.3 → ≥ 4.6:1), bouton `.btn-gold` en dégradé `#3a73eb → --gold-dark` (texte blanc 2.6-3.2 → ≥ 4.3:1).
+
+**Mesure** (`contrastScan`) : 15 composants à couleur de donnée montés avec 5 couleurs claires réelles : **12 textes sous le seuil en jour → 0**, nuit 0 → 0 ; bouton, menu actif, gris du Roster, pastilles VTT : 0 dans les deux thèmes ; dans un îlot, `--tx-cap` revaut 1 (couleur de nuit intacte). **Non vérifié connecté.**
+
 ### Reste à faire, dans l'ordre
-1. **Couleurs qui ne suivent pas le thème jour** (583 hex identiques à `--text`, `--gold`, `--crimson`…). Le compte de hex n'est qu'un indice : des fonds de nuit sont aussi écrits en `rgba()` (ex. le toast « Nouvelle version disponible », illisible en thème jour). La mesure fiable est le **contraste réel** de chaque texte sur son fond, page par page, dans les deux thèmes (couper les transitions avant de mesurer : dans un onglet en arrière-plan elles restent figées sur leur valeur de départ). Le remplacement change le thème jour, donc **pas d'automatisation** : composant par composant, en vérifiant les deux thèmes (un texte clair sur une image sombre doit rester clair).
+1. **Couleurs qui ne suivent pas le thème jour** — composants sombres traités en îlots (lot 5), couleurs de données plafonnées (lot 6). Reste : mesure connectée page par page (583 hex identiques à `--text`, `--gold`, `--crimson`…). Le compte de hex n'est qu'un indice : des fonds de nuit sont aussi écrits en `rgba()` (ex. le toast « Nouvelle version disponible », illisible en thème jour). La mesure fiable est le **contraste réel** de chaque texte sur son fond, page par page, dans les deux thèmes (couper les transitions avant de mesurer : dans un onglet en arrière-plan elles restent figées sur leur valeur de départ). Le remplacement change le thème jour, donc **pas d'automatisation** : composant par composant, en vérifiant les deux thèmes (un texte clair sur une image sombre doit rester clair).
 2. **Typographie** : l'échelle `--fs-*` (12/14/16/20/26/34) ne colle pas à l'usage réel, dense (11 px ×704, 11,5 ×560, 12,5 ×439, 10,5 ×445). Choisir 8 tailles réelles, puis arrondir feuille par feuille avec vérification visuelle.
 3. ✅ **z-index** : les 47 couches ad hoc sont rattachées à des familles `--z-*` (lot 4, voir 1 ter).
 4. **Points de rupture** : échelle déclarée dans `tokens.css` (lot 4) ; 268 requêtes hors échelle, `css-tokens --media` les liste. Migration écran par écran.

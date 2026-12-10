@@ -635,27 +635,6 @@ input.npc-inline[type=number]::-webkit-inner-spin-button { -webkit-appearance: n
 
 textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; font-size: .84rem; }
 
-/* Portrait cliquable (upload direct) */
-
-/* Boîte du portrait : permet de superposer le badge « agrandir » en sibling du
-   bouton (donc non rogné par son overflow:hidden). */
-
-.npc-portrait-edit {
-  position: absolute; top: -6px; right: -6px; z-index: 3;
-  width: 24px; height: 24px; border-radius: 50%; padding: 0;
-  display: flex; align-items: center; justify-content: center;
-  font-size: .72rem; line-height: 1; cursor: pointer;
-  border: 1px solid var(--border); box-shadow: 0 1px 4px rgba(0,0,0,.45);
-  opacity: .82; transition: opacity var(--dur-fast), transform var(--dur-fast);
-}
-.npc-portrait-edit:hover { opacity: 1; transform: scale(1.12); }
-
-.npc-portrait-edit {
-  background: rgba(8, 13, 22, .92);
-  border-color: rgba(232, 184, 75, .38);
-  color: var(--gold);
-}
-
 /* Lightbox image pleine (non cadrée) — accessible à tous, joueurs compris. */
 .npc-img-lightbox {
   position: fixed; inset: 0; z-index: calc(var(--z-lightbox) + 1);
@@ -1434,3 +1413,22 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
 }
 
 .npc-rd-cross-editor.is-player { grid-template-columns: 1fr; }
+
+/* Thème jour : initiales et pastilles claires sur une surface qui suit le thème. */
+[data-theme="light"] .npc-rd-row-avatar i,
+[data-theme="light"] .npc-rd-portrait { color: var(--text); }
+/* Îlots sombres (theme-night) faits de couches translucides : en thème jour, la
+   modale claire transparaît. Fond opaque de nuit (var() résolu dans l'îlot). */
+[data-theme="light"] .npc-equip-picker.theme-night,
+[data-theme="light"] .npc-equip-manual.theme-night { padding: .75rem; border-radius: var(--r-md); background: var(--surface-1); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .npc-rd-levelchip { color: oklch(from color-mix(in srgb, var(--lv) 70%, white) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-rd-typechip { color: oklch(from color-mix(in srgb, var(--tc) 55%, #fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) button.npc-rd-typechip.is-pick.is-on { color: oklch(from color-mix(in srgb, var(--tc) 50%, #fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-af-val { color: oklch(from var(--af) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-linkmodal-type { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-equip-rarity { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }

@@ -2502,3 +2502,21 @@ body .modal:has(.dsa-shell) > #modal-body { height: 100%; min-height: 0; padding
   }
 
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .mm-badge { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .mm-segment button.on { color: oklch(from var(--outcome,var(--gold-2)) min(l, var(--tx-cap)) c h) !important; }
+:where([data-theme="light"]) .mm-status-grid button i { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .hist-toolbar .rte-color-toggle.rte-color-toggle--active { color: oklch(from var(--rte-current-color) min(l, var(--tx-cap)) c h) !important; }
+:where([data-theme="light"]) .hist-toolbar .rte-color-toggle.rte-color-toggle--active .rte-color-letter { color: oklch(from var(--rte-current-color) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .hist-picker-item:hover,
+:where([data-theme="light"]) .hist-picker-item.active { color: oklch(from var(--tag-color, #4f8cff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sg-cov-n { color: oklch(from color-mix(in srgb, var(--axe) 50%, transparent) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sg-tag { color: oklch(from var(--st) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ls-r .c-statut em { color: oklch(from var(--st) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .mv-avatar span { color: oklch(from var(--col, var(--amber-tx)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .mv-group-pct { color: oklch(from var(--gr-color) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .mv-group-outcome { color: oklch(from var(--oc) min(l, var(--tx-cap)) c h); }

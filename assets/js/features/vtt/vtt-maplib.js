@@ -56,7 +56,7 @@ export function _renderLibSection() {
     return `<div class="vtt-lib-folder-chip ${_libFolder === f.id ? 'active' : ''}" role="button" tabindex="0" data-vtt-fn="_vttLibOpenFolder" data-vtt-args="${f.id}" title="${_esc(f.name)}">
       <span>📁</span>
       <strong>${_esc(f.name)}</strong>
-      <span class="vtt-lib-chip-cnt">${cnt}</span>
+      <span class="vtt-lib-chip-cnt theme-night">${cnt}</span>
       <button type="button" class="vtt-icon-btn" data-vtt-fn="_vttLibDelFolder" data-vtt-args="${f.id}" title="Supprimer le dossier">✕</button>
     </div>`;
   }).join('');
@@ -100,7 +100,7 @@ export function _renderLibSection() {
       </div>
       <div class="vtt-lib-folder-row">
         <div class="vtt-lib-folder-chip ${!_libFolder ? 'active' : ''}" role="button" tabindex="0" data-vtt-fn="_vttLibOpenFolder" data-vtt-args="null">
-          <span>⌂</span><strong>Racine</strong><span class="vtt-lib-chip-cnt">${rootCount}</span>
+          <span>⌂</span><strong>Racine</strong><span class="vtt-lib-chip-cnt theme-night">${rootCount}</span>
         </div>
         ${folderChips}
       </div>` : ''}

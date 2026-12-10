@@ -52,3 +52,16 @@
 @container (max-width:900px){.db-hero-main{grid-template-columns:minmax(0,1fr);gap:22px;min-height:0}.db-cast{align-items:flex-start}.db-cast-row{padding:0}.db-cast-card{width:76px;margin-left:8px;transform:none;border-radius:12px}.db-cast-card>b{font-size:.66rem;left:7px;right:7px}.db-hero-art{inset:0}.db-hero::before{background:linear-gradient(90deg,rgba(10,15,24,.94) 10%,rgba(10,15,24,.66) 65%,rgba(10,15,24,.5)),linear-gradient(0deg,rgba(8,12,20,.85),transparent 50%),radial-gradient(55% 110% at 0 100%,color-mix(in srgb,var(--gc) 30%,transparent),transparent 70%)}}
 @container (max-width:760px){.db-roster-table .hide-760{display:none}.db-roster-tools .sp{display:none}.db-roster-search{flex:1;width:auto}}
 @container (max-width:560px){.db{padding-inline:12px}.db-me{margin-left:0}.db-roster-table .hide-560{display:none}.db-roster-grid{grid-template-columns:minmax(0,1fr)}.db-hero-main{padding:22px 20px}.db-cast{align-self:stretch}.db-cast-row{width:100%}.db-cast-card{flex:1 1 0;width:auto;min-width:0;max-width:76px}.db-cast-card:nth-child(n+6){display:none}.db-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.db-fact b{white-space:normal}.db-hero-next{grid-template-columns:minmax(0,1fr)}.db-next-k{padding:12px 20px 2px}.db-next{border-left:0!important;border-top:1px solid rgba(255,255,255,.07)!important;padding:10px 20px}.db-hero-chars{grid-template-columns:minmax(0,1fr)}.db-hero-char-in{grid-template-columns:104px minmax(0,1fr)}}
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .db-hero-sub svg { color: oklch(from color-mix(in srgb,var(--gc) 70%,#fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .db-fact>svg { color: oklch(from color-mix(in srgb,var(--gc) 65%,#fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .db-cast-card .ini { color: oklch(from color-mix(in srgb,var(--ac) 65%,#fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .db-next-date small { color: oklch(from color-mix(in srgb,var(--gc) 65%,#fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .db-hero-char-portrait .ini { color: oklch(from color-mix(in srgb,var(--ac) 70%,var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .db-chip.grp { color: oklch(from color-mix(in srgb,var(--gc) 70%,var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .db-roster-meta>span { color: oklch(from color-mix(in srgb,var(--gc) 72%,var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .db-ty { color: oklch(from var(--t) min(l, var(--tx-cap)) c h); }

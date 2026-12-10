@@ -2197,3 +2197,15 @@
 .bs-mk-row-warn { font-style: normal; color: var(--amber-tx); }
 .bs-mk-price .bs-mk-auc-ic { font-style: normal; margin-right: 5px; font-size: 11px; color: var(--amber-tx); }
 .bs-mk-lead { font-size: var(--fs-xs); font-weight: 600; color: var(--emerald-tx); white-space: nowrap; }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .bs-quest-view-statut { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bs-w-chip.t { color: oklch(from color-mix(in srgb, var(--tc) 70%, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bs-perso-room-niv { color: oklch(from var(--c, var(--text-dim)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bs-annonce-type.active { color: oklch(from var(--ac, var(--gold)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bs-overview-icon { color: oklch(from var(--tone) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) :is(.bs-mk-row, .bs-mk-lot, .bs-mk-pick-row)[data-r] .bs-mk-name b { color: oklch(from var(--mk-rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .bs-mk-kicker b { color: oklch(from var(--mk-rc, var(--text-soft)) min(l, var(--tx-cap)) c h); }

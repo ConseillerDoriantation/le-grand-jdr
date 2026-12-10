@@ -13203,3 +13203,49 @@ button.cpt-row:hover .cpt-chev,button.cpt-row:focus-visible .cpt-chev,.cpt-li.op
   .cpt-ed-f>* { flex:1 1 100%; } .cpt-ed .cpt-amt,.cpt-ed .cpt-dt { width:100%; } .cpt-to { flex:1 1 100%; }
 }
 @media (prefers-reduced-motion:reduce) { .cpt * { animation:none!important; transition:none!important; } }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .cs-cbadge[style*="--armor-type-color"] { color: oklch(from var(--armor-type-color) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-style-label { color: oklch(from var(--style-col) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-set-effect { color: oklch(from var(--set-col) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-mait-card-bonus { color: oklch(from var(--mc, var(--text-dim)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-sort-sstat { color: oklch(from var(--c, var(--text-muted)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-set-row-label { color: oklch(from var(--set-col, #4f8cff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .cs-player-char.active .char-pill-name { color: oklch(from var(--av-c, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .capa-kind { color: oklch(from var(--cap-c, var(--text-muted)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .invm-target-av span { color: oklch(from var(--tc, var(--gold-2)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .profil-tag { color: oklch(from var(--tag-c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .set-badge.active[style*="--set-col"] b,
+:where([data-theme="light"]) .cs-v3 .set-badge.active[style*="--set-col"] .set-badge-ico { color: oklch(from var(--set-col) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .armor-type-pill[style*="--armor-type-color"] { color: oklch(from var(--armor-type-color) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .cs-spellcard-act { color: oklch(from var(--c, var(--text-dim)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .cs-spellcard-hero-val { color: oklch(from color-mix(in srgb, var(--c, #ccc) 72%, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .cs-runechip { color: oklch(from color-mix(in srgb, var(--c, #ccc) 65%, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-invedit-ability > span { color: oklch(from var(--stat-color) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .is-cards .cs-spellcard:not(.is-open) .cs-spellcard-hero-val { color: oklch(from color-mix(in srgb, var(--c, #ccc) 82%, white) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-forge2 .el.pri:before { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-forge2 .rn.on .rn-c { color: oklch(from color-mix(in srgb,var(--c) 58%,var(--text-soft)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-forge2 .rn-q { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .ids-build-option label small { color: oklch(from var(--aura) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .ids-build-create > b { color: oklch(from var(--aura) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .ids-gal-add > b { color: oklch(from var(--aura) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .cb-leg span { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .fs-name.r { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .at-pc .at-seg button.on.me { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .at-live-tag { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .wf-nat { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ss2-rate > b { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ss2-grid-head > span:not(:first-child) { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ss2-cell.modified { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ss2-cell.read-only { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .dt-best-h b { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-char-s { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .dt-pastille { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .dt-emoji-ph { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .iv-kicker b { color: oklch(from var(--iv-rc, var(--text-soft)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cs-v3 .iv-legend span { color: oklch(from var(--iv-rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cpt-chip .cpt-ic { color: oklch(from var(--sc,currentColor) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .cpt-src { color: oklch(from var(--sc) min(l, var(--tx-cap)) c h); }

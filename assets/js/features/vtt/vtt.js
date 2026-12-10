@@ -7903,7 +7903,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     const img = live?.displayImage || token?.imageUrl || '';
     const initial = String(name || '?').trim().slice(0, 1).toUpperCase() || '?';
     return `<span class="vtt-aopt-actor ${tone}">
-      <span class="vtt-aopt-actor-avatar">
+      <span class="vtt-aopt-actor-avatar theme-night">
         ${img ? `<img src="${_esc(img)}" alt="">` : `<b>${_esc(initial)}</b>`}
       </span>
       <span class="vtt-aopt-actor-copy">
@@ -7915,7 +7915,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   const sourceFace = _tokenFace(src, lS, 'Lanceur');
   const targetFace = noTgt
     ? `<span class="vtt-aopt-actor vtt-aopt-actor--pending">
-        <span class="vtt-aopt-actor-avatar">?</span>
+        <span class="vtt-aopt-actor-avatar theme-night">?</span>
         <span class="vtt-aopt-actor-copy"><small>Cible</small><strong>À choisir</strong></span>
       </span>`
     : _tokenFace(tgt, lT, selfTarget ? 'Sur soi' : 'Cible', 'vtt-aopt-actor--target');

@@ -56,7 +56,7 @@ import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { lsJson } from '../shared/local-storage.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { getArmorTypeOptions } from '../shared/armor-set-settings.js';
-import { signedNumber as _signedNum } from '../shared/format.js';
+import { signedNumber as _signedNum, textColor } from '../shared/format.js';
 
 // ── Stats PNJ (admin) ────────────────────────────────────────────────────────
 // Les vitales/caractéristiques saisies sont les valeurs DE BASE. Les objets
@@ -1761,7 +1761,7 @@ function _renderEquipPickerHtml() {
   const activeFilters = Object.entries(filters || {}).filter(([, value]) => value);
 
   return `
-    <div class="npc-equip-picker">
+    <div class="npc-equip-picker theme-night">
       <div class="npc-equip-picker-head">
         <div>
           <div class="npc-equip-picker-slot">${def.icon} ${_esc(def.slot)}</div>
@@ -1957,7 +1957,7 @@ function _renderManualEquipHtml(n, def, item) {
       </div>
     </section>` : '';
   return `
-    <form class="npc-equip-manual" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}">
+    <form class="npc-equip-manual theme-night" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}">
       <div class="npc-manual-intro">
         <span class="npc-manual-intro-icon">${def.icon}</span>
         <div><b>${_esc(def.slot)}</b><span>Équipement propre à ${_esc(n.nom || 'ce PNJ')} · aucun article boutique ne sera créé.</span></div>
@@ -2586,7 +2586,7 @@ export function openAffiniteSeuilsModal() {
       <div style="display:flex;align-items:center;gap:.6rem;padding:.4rem .55rem;
         background:${a.bg};border:1px solid ${a.border};border-radius:8px;margin-bottom:.4rem">
         <span style="font-size:1rem">${a.icon}</span>
-        <span style="flex:1;font-size:.82rem;font-weight:600;color:${a.couleur}">${a.label}</span>
+        <span style="flex:1;font-size:.82rem;font-weight:600;color:${textColor(a.couleur)}">${a.label}</span>
         <span style="font-size:.7rem;color:var(--text-dim)">à partir de</span>
         <input type="number" id="afs-${key}" class="input-field" value="${s[key] ?? SEUILS_DEFAULT[key]}"
           style="width:90px;text-align:center;font-weight:700">

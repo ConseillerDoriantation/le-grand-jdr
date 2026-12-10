@@ -6,6 +6,10 @@
 // leur fond réel est sous 4.5:1 (3:1 pour un gros texte), avec la couleur, le
 // fond calculé et un extrait du texte. Rien n'est écrit ni enregistré.
 //
+// Chargé par <script src="tools/contrast-scan.js"> (la CSP refuse eval), il
+// expose aussi globalThis.contrastScan(racine?) : mesure limitée à un sous-arbre
+// (sélecteur ou élément), pour contrôler un composant monté à la main.
+//
 // Pourquoi pas un simple compte de hex (`node tools/css-tokens.mjs`) : un fond
 // de nuit peut être écrit en rgba(), hérité d'une variable locale ou d'un
 // repli var(--x, #hex) ; seul le rendu dit si un texte est lisible.
@@ -19,7 +23,8 @@
 // - texte posé sur une image ou un dégradé ignoré (fond non calculable) : à
 //   regarder à l'œil.
 // ══════════════════════════════════════════════════════════════════════════════
-(() => {
+(globalThis.contrastScan = (scope) => {
+  const root = typeof scope === 'string' ? document.querySelector(scope) : (scope || document.body);
   const parse = c => {
     const m = c.match(/rgba?\(([^)]+)\)/);
     if (!m) return null;
@@ -55,7 +60,7 @@
   };
   const measure = () => {
     const out = new Map();
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let t; (t = walker.nextNode());) {
       if (!/[\p{L}\p{N}]/u.test(t.nodeValue)) continue;
       const el = t.parentElement;

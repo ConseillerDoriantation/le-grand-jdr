@@ -9,6 +9,8 @@
 //   signedNumber(v) « +3 », « -2 », « 0 » : bonus, modificateurs (illisible → « 0 »)
 //   localDayKey(d)  « 2026-12-09 » : jour LOCAL, pas UTC. `toISOString()` donne
 //                   la veille entre minuit et 2 h en France : à éviter pour dater.
+//   textColor(c)    couleur de donnée (rareté, joueur, stat) en couleur de TEXTE :
+//                   même teinte, luminosité plafonnée par --tx-cap (thème jour).
 // ══════════════════════════════════════════════════════════════════════════════
 
 const GOLD_FORMAT = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 2 });
@@ -37,4 +39,9 @@ export function pad2(value) {
 
 export function localDayKey(date = new Date()) {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+/** Couleur de donnée → couleur de texte lisible dans les deux thèmes (cf. --tx-cap de tokens.css). */
+export function textColor(color) {
+  return color ? `oklch(from ${color} min(l, var(--tx-cap)) c h)` : '';
 }

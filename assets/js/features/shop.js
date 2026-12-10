@@ -2945,7 +2945,7 @@ function _catEditorHtml() {
         <section class="shcat-field"><div class="shcat-field-label"><b>Illustration</b><small>optionnelle · fond de la catégorie sur l’accueil</small></div>
           <div class="shcat-drop${state.image ? ' has-image' : ''}" tabindex="0" role="button" data-sh-action="catImageZone" aria-label="${state.image ? 'Cliquer pour placer le point focal' : 'Ajouter une illustration'}">
             ${state.image ? `<img src="${_esc(state.image)}" alt="" style="object-position:${focus.x}% ${focus.y}%"><span class="shcat-focus" style="left:${focus.x}%;top:${focus.y}%"></span>
-              <div class="shcat-image-actions"><button type="button" data-sh-action="catPickImage">${_shopIcon('swap', 'shcat-icon')} Remplacer</button><button type="button" data-sh-action="catRemoveImage">${_shopIcon('trash', 'shcat-icon')} Retirer</button></div><span class="shcat-image-tip">Clique pour cadrer</span>`
+              <div class="shcat-image-actions theme-night"><button type="button" data-sh-action="catPickImage">${_shopIcon('swap', 'shcat-icon')} Remplacer</button><button type="button" data-sh-action="catRemoveImage">${_shopIcon('trash', 'shcat-icon')} Retirer</button></div><span class="shcat-image-tip theme-night">Clique pour cadrer</span>`
               : `<p>${_shopIcon('image', 'shcat-image-icon')}<span>Glisse une image, colle-la (<kbd>Ctrl</kbd>+<kbd>V</kbd>) ou clique</span><small>JPG, PNG, WebP · recadrée en 16:9</small></p>`}
           </div><input type="file" id="shcat-file" accept="image/*" hidden data-sh-action="catImageFile" data-sh-on="change">
         </section>
@@ -4525,7 +4525,7 @@ function _siOpenImageCropper(dataUrl, previewId, hiddenId) {
       </div>
       <div class="si-image-crop-stage">
         ${panZoomCropHTML({ idPrefix: 'si-image-crop', viewW: cropW, viewH: cropH, hint: false })}
-        <div id="si-image-crop-status" class="si-image-crop-status is-loading" role="status"><i></i><span>Chargement de l’image…</span></div>
+        <div id="si-image-crop-status" class="si-image-crop-status theme-night is-loading" role="status"><i></i><span>Chargement de l’image…</span></div>
       </div>
       <div class="si-image-crop-presets" aria-label="Modes de cadrage">
         <button type="button" id="si-image-crop-contain">Image entière</button>

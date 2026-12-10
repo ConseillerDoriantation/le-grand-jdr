@@ -144,7 +144,7 @@ import { combatStyleRuleLabels } from '../shared/combat-styles.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { jsonClone } from '../shared/clone.js';
-import { signedNumber as signed } from '../shared/format.js';
+import { signedNumber as signed, textColor } from '../shared/format.js';
 
 // Onglet Sorts : spells.js et ses dépendances absentes du reste de la fiche
 // (7 fichiers, ≈ 390 Ko bruts) chargés à sa première
@@ -1863,7 +1863,7 @@ function renderCharCombatV3(c, canEdit) {
   const dl = rows => `<dl class="fs-dl">${rows.filter(Boolean).map(([dt, dd, strong]) => `<dt>${esc(dt)}</dt><dd>${strong ? `<b>${esc(dd)}</b>` : esc(dd)}</dd>`).join('')}</dl>`;
   const traitsBlock = item => { const t = _getTraits(sourceItem(item?._slot, item)) || _getTraits(item) || []; const parts = [...t]; if (item?.particularite) parts.push(item.particularite); return parts.length ? `<div class="fs-traits">${parts.map(x => `<span>${esc(x)}</span>`).join('')}</div>` : ''; };
   const fsName = (name, lvl) => `<div class="fs-name${notable(lvl) ? ' r' : ''}"${notable(lvl) ? ` style="--rc:${_rareteColor(RARETE_NAMES[lvl])}"` : ''}>${gem(lvl)}${esc(name)}</div>`;
-  const candName = (name, lvl) => `<b${notable(lvl) ? ` style="--rc:${_rareteColor(RARETE_NAMES[lvl])};color:var(--rc)"` : ''}>${gem(lvl)}${esc(name)}</b>`;
+  const candName = (name, lvl) => `<b${notable(lvl) ? ` style="--rc:${_rareteColor(RARETE_NAMES[lvl])};color:${textColor('var(--rc)')}"` : ''}>${gem(lvl)}${esc(name)}</b>`;
   const equipBtn = (index, slot, label = 'Équiper') => canEdit ? `<button type="button" class="cs-grim-btn cbx-sm" data-action="equipInventoryItem" data-index="${index}" data-slot="${esc(slot)}" data-render-tab="combat">${label}</button>` : '';
   // Même langage visuel que l'inventaire : chaque bonus garde sa couleur métier
   // et devient une pill lisible au lieu d'être noyé dans le sous-texte gris.
@@ -1915,7 +1915,7 @@ function renderCharCombatV3(c, canEdit) {
   function styleRow() {
     const key = 'style', isOpen = open === key;
     const rules = styleRules.map(r => esc(r.label)).join(' · ');
-    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}"><span class="fs-c1"><span class="fs-ico">🎯</span>Style de combat</span><span class="fs-c2"><div class="fs-name" style="--rc:${esc(styleColor)};color:var(--rc)">${esc(styleName)}</div>${rules ? `<div class="fs-sub">${rules}</div>` : ''}</span><span class="fs-c3"></span></button>`;
+    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}"><span class="fs-c1"><span class="fs-ico">🎯</span>Style de combat</span><span class="fs-c2"><div class="fs-name" style="--rc:${esc(styleColor)};color:${textColor('var(--rc)')}">${esc(styleName)}</div>${rules ? `<div class="fs-sub">${rules}</div>` : ''}</span><span class="fs-c3"></span></button>`;
     return row + (isOpen ? styleDetail() : '');
   }
   function styleDetail() {

@@ -14,6 +14,7 @@ import { emptyStateHtml } from '../shared/list-renderer.js';
 import { showNotif } from '../shared/notifications.js';
 import { copyText } from '../shared/clipboard.js';
 import { lsJson } from '../shared/local-storage.js';
+import { textColor } from '../shared/format.js';
 import { DICE_SKILLS_DEFAULT, DICE_SKILLS_STORAGE_KEY } from '../shared/dice-skills.js';
 import {
   DICE_SKILL_STATS,
@@ -480,7 +481,7 @@ function _renderDicePickerContent() {
         data-pick-dice-idx="${i}">
         <span class="hist-picker-dot" style="background:#f59e0b"></span>
         <span style="flex:1">${_esc(s.name)}</span>
-        ${s.stat ? `<span style="font-size:.68rem;font-weight:700;color:${col};padding:0 4px;border-radius:3px;background:${col}18">${_esc(s.stat)}</span>` : ''}
+        ${s.stat ? `<span style="font-size:.68rem;font-weight:700;color:${textColor(col)};padding:0 4px;border-radius:3px;background:${col}18">${_esc(s.stat)}</span>` : ''}
       </div>`;
     }).join('');
   }

@@ -818,11 +818,13 @@ export function renderFreePageHtml({ page, legacyHtml = '', className = '', keyb
   </div>`;
 }
 
+// theme-night : l'éditeur (panneaux, barre, menus) est sombre par conception,
+// y compris en thème jour ; ses calques ouverts sur <body> portent la même classe.
 export function freePageEditorHtml({ id = 'free-page-editor', page, legacyHtml = '' } = {}) {
   const deck = normalizeFreePageDeck(page, { legacyHtml });
   const normalized = deck.slides.find((slide) => slide.id === deck.activeSlideId)?.page || deck.slides[0].page;
   const grid = normalizeDeckGrid(deck.grid);
-  return `<div class="free-page-editor" id="${_esc(id)}" data-free-page-editor tabindex="-1" style="--free-page-ratio:${normalized.width}/${normalized.height};--free-page-editor-width-scale:${formatEditorWidthScale(deck.format)};--free-page-editor-zoom:1">
+  return `<div class="free-page-editor theme-night" id="${_esc(id)}" data-free-page-editor tabindex="-1" style="--free-page-ratio:${normalized.width}/${normalized.height};--free-page-editor-width-scale:${formatEditorWidthScale(deck.format)};--free-page-editor-zoom:1">
     <textarea data-fpe-initial hidden>${_esc(JSON.stringify(deck))}</textarea>
     <div class="free-page-toolbar" role="toolbar" aria-label="Outils de composition">
       <div class="free-page-toolbar-main">
@@ -5518,7 +5520,7 @@ function openFreePagePreview(editor) {
   const page = normalizeSingleFreePage(slide.page);
   closeFreePageModal();
   const overlay = document.createElement('div');
-  overlay.className = 'free-page-popup free-page-popup--preview';
+  overlay.className = 'free-page-popup free-page-popup--preview theme-night';
   overlay.dataset.freePagePopup = '1';
   overlay.tabIndex = -1;
   overlay.innerHTML = `<div class="free-page-preview-card">
@@ -5551,7 +5553,7 @@ function openPopupTemplateModal(editor) {
   if (!block) return;
   closeFreePageModal();
   const overlay = document.createElement('div');
-  overlay.className = 'free-page-popup free-page-popup--designer';
+  overlay.className = 'free-page-popup free-page-popup--designer theme-night';
   overlay.dataset.freePagePopup = '1';
   overlay.innerHTML = `<div class="free-page-designer-card free-page-template-card">
     <button type="button" class="free-page-popup-close" data-fpe-popup-action="close" aria-label="Fermer">&times;</button>
@@ -5579,7 +5581,7 @@ function openPopupManageModal(editor) {
   if (!interaction.page) return openPopupTemplateModal(editor);
   closeFreePageModal();
   const overlay = document.createElement('div');
-  overlay.className = 'free-page-popup free-page-popup--designer';
+  overlay.className = 'free-page-popup free-page-popup--designer theme-night';
   overlay.dataset.freePagePopup = '1';
   overlay.innerHTML = `<div class="free-page-designer-card free-page-window-card">
     <button type="button" class="free-page-popup-close" data-fpe-popup-action="close" aria-label="Fermer">&times;</button>
@@ -5881,7 +5883,7 @@ function showReaderTooltip(block) {
   if (!text) return;
   hideReaderTooltip();
   const tooltip = document.createElement('div');
-  tooltip.className = 'free-page-floating-tooltip';
+  tooltip.className = 'free-page-floating-tooltip theme-night';
   tooltip.innerHTML = sanitizeRichTextHtml(text);
   document.body.appendChild(tooltip);
   activeReaderTooltip = tooltip;
@@ -5905,7 +5907,7 @@ function showFreePagePopupPage(page, layout = 'center', hostStage = null, frame 
     hostStage.querySelector('[data-free-page-reader-popup]')?.remove();
     const safeFrame = normalizePopupFrame(frame, safeLayout);
     const layer = document.createElement('div');
-    layer.className = `free-page-inline-popup free-page-inline-popup--${safeLayout} free-page-reader-popup-layer`;
+    layer.className = `free-page-inline-popup free-page-inline-popup--${safeLayout} free-page-reader-popup-layer theme-night`;
     layer.dataset.freePageReaderPopup = '1';
     layer.innerHTML = `<div class="free-page-inline-backdrop" aria-hidden="true"></div><div class="free-page-inline-window" style="${popupFrameStyle(safeFrame, DEFAULT_HEIGHT)}"><button type="button" class="free-page-popup-close" aria-label="Fermer">&times;</button>${renderFreePageHtml({ page: hasFreePage(page) ? page : defaultPopupPage(safeLayout), className: 'free-page-popup-reader' })}</div>`;
     layer.addEventListener('click', (event) => {
@@ -5915,7 +5917,7 @@ function showFreePagePopupPage(page, layout = 'center', hostStage = null, frame 
     return;
   }
   const overlay = document.createElement('div');
-  overlay.className = `free-page-popup free-page-popup--layout-${safeLayout}`;
+  overlay.className = `free-page-popup free-page-popup--layout-${safeLayout} theme-night`;
   overlay.dataset.freePagePopup = '1';
   overlay.innerHTML = `<div class="free-page-popup-viewport"><div class="free-page-popup-card free-page-popup-card--page"><button type="button" class="free-page-popup-close" aria-label="Fermer">&times;</button>${renderFreePageHtml({ page: hasFreePage(page) ? page : defaultPopupPage(), className: 'free-page-popup-reader' })}</div></div>`;
   overlay.addEventListener('click', (event) => { if (event.target === overlay || event.target.closest('.free-page-popup-close')) overlay.remove(); });

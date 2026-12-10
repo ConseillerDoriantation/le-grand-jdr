@@ -171,3 +171,9 @@
   .cmj-search { max-width: none; }
 }
 @media (prefers-reduced-motion: reduce) { .cmj * { transition: none !important; animation: none !important; } }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .cmj-sic { color: oklch(from var(--a) min(l, var(--tx-cap)) c h); }

@@ -101,40 +101,6 @@
 .pp-card.is-hidden { opacity: .55; }
 .pp-card.is-locked { filter: grayscale(.3); }
 
-/* ── Image (78% de la hauteur) — ratio 3:4 portrait ─────────────────── */
-.pp-card-image-wrap {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 4 / 5;       /* l'image domine la card */
-  overflow: hidden;
-  background: linear-gradient(135deg,
-    color-mix(in srgb, var(--card-accent, #888) 22%, transparent),
-    color-mix(in srgb, var(--card-accent, #888) 6%, transparent));
-}
-/* L'image est positionnée via styles inline (left/top/width %) calculés depuis
-   les coords du crop, OU en fallback object-fit:cover. Les transitions et le
-   hover-zoom s'appliquent quel que soit le mode. */
-
-/* Overlay reveal au hover : indication "Voir la fiche" + glow accent */
-.pp-card-image-wrap::after {
-  content: 'Voir la fiche';
-  position: absolute; left: 50%; bottom: 12px;
-  transform: translate(-50%, 8px);
-  background: rgba(0,0,0,.8); backdrop-filter: blur(6px);
-  border: 1px solid var(--card-accent, var(--gold));
-  color: var(--card-accent, var(--gold));
-  font-family: 'Cinzel', serif;
-  font-size: .65rem; font-weight: 700; letter-spacing: 1.2px;
-  padding: 4px 12px; border-radius: 999px;
-  opacity: 0; pointer-events: none;
-  transition: opacity var(--dur-base), transform var(--dur-base);
-  white-space: nowrap;
-  z-index: 4;
-}
-.pp-card:hover .pp-card-image-wrap::after {
-  opacity: 1; transform: translate(-50%, 0);
-}
-
 /* Badges flottants sur l'image */
 
 /* ── Panel info (bas de la card, style fiche identité) ───────────────── */
@@ -4368,6 +4334,23 @@ body .modal:has(.achm) .achm-actions { padding:14px 18px; border-top:1px solid v
 .value-tip .is-total span { color: var(--text); font-weight: 600; }
 .value-tip .is-total b { color: var(--gold); }
 .value-tip .is-note b { font-size: 10.5px; font-weight: 400; color: var(--text-dim); white-space: normal; }
+
+/* Thème jour : texte clair fixe posé sur une surface qui suit le thème. */
+[data-theme="light"] .ach-new-stack span { color: var(--gold); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .hall-filter-num { color: oklch(from var(--c, #7eb0ff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-player-option.active .ach-player-option-count { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-player-option.active .ach-player-option-check { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-mission-group-cats span { color: oklch(from var(--c, #7eb0ff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .achm-cat:hover { color: oklch(from var(--cc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .achm-cat.is-active { color: oklch(from var(--cc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .achm-contrib.is-active { color: oklch(from var(--cc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-img-empty small { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-lb-contrib { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
 
 /* Lecteur de documents partagé par l'inventaire et le coffre du Bastion. */
 .inv-reader { display: flex; flex-direction: column; gap: 18px; min-width: 0; }

@@ -39,7 +39,7 @@ function _trackerPortrait(ld, t) {
   const url = ld.displayImage || null;
   if (url) return `<img class="vct-photo" src="${url}" alt="">`;
   const init = ((ld.displayName || t.name || '?').trim()[0] || '?').toUpperCase();
-  return `<div class="vct-photo vct-photo-init">${init}</div>`;
+  return `<div class="vct-photo vct-photo-init theme-night">${init}</div>`;
 }
 function _trackerRow(t, index=0, total=1, turnPosition=index+1) {
   const ld = _live(t);

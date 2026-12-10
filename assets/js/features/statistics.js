@@ -629,7 +629,7 @@ function _statsMiniBars(vals) {
 
 // Sélecteur de métrique (comparatif / évolution) — data-change → re-render.
 function _statsMetricSelect(cur, action) {
-  return `<select class="stats-chart-sel" data-change="${action}">
+  return `<select class="stats-chart-sel theme-night" data-change="${action}">
     ${Object.entries(_STATS_METRICS).map(([k, m]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${m.lbl}</option>`).join('')}</select>`;
 }
 

@@ -2258,3 +2258,16 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
   .stats-root .stats-act-page { grid-template-columns:minmax(80px,110px) minmax(0,1fr) 56px; }
   .stats-root .stats-act-page > small { display:none; }
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .stats-score-chip span { color: oklch(from var(--sc, #7fb0ff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .stats-score-chip b { color: oklch(from color-mix(in srgb, var(--sc, #7fb0ff) 70%, white) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .stats-average-icon { color: oklch(from var(--avg) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .stats-trophy-val b { color: oklch(from var(--tc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .stats-tl-tip b { color: oklch(from var(--mc, var(--gold)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .stats-root .stats-v2-kpi-strip .stats-kpi-v { color: oklch(from var(--mc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .stats-root .stats-v2-awards-card .stats-trophy-val b { color: oklch(from var(--tc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .stats-root .stats-v2-mission-groups i { color: oklch(from color-mix(in srgb,var(--gc) 80%,white) min(l, var(--tx-cap)) c h); }

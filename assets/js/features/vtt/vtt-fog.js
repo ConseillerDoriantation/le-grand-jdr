@@ -1341,7 +1341,7 @@ function _showCtxMenu(id) {
 
   const menu = document.createElement('div');
   menu.id = 'fog-ctx-menu';
-  menu.className = 'vtt-fog-ctx';
+  menu.className = 'vtt-fog-ctx theme-night';
   menu.setAttribute('role', 'dialog');
   menu.setAttribute('aria-label', wall ? 'Réglages de la structure' : light ? 'Réglages de la lumière' : 'Réglages du brouillard');
   Object.assign(menu.style, {
