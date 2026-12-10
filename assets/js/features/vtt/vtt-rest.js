@@ -167,6 +167,9 @@ async function _applyShortRestOnce({ forced = false } = {}) {
     const curPm = Math.max(0, Number(c.pmActuel ?? c.pm) || 0);
     const newHp = Math.min(maxHp, curHp + Math.ceil(maxHp / 2));
     const newPm = Math.min(maxPm, curPm + Math.ceil(maxPm / 2));
+    // Fiche déjà au plein (les 3 champs stockés tels quels) : aucune écriture,
+    // donc aucune relecture par chaque client qui écoute `characters`.
+    if (c.hp === newHp && c.pm === newPm && c.pmActuel === newPm) return null;
     return updateDoc(_chrRef(c.id), { hp: newHp, pm: newPm, pmActuel: newPm }).catch(() => {});
   }));
   const newCount = (sr.count || 0) + 1;

@@ -143,6 +143,12 @@ const _DOC_CACHE_TTL = {
   shopContent: {
     '*':              30 * 60_000,
   },
+  settings: {
+    // Réglages des Statistiques, écrits par le MJ seul (cache patché chez lui) :
+    // revenir sur la page ne les relit plus. Un joueur voit un changement ≤ 5 min.
+    mvpOverrides:      5 * 60_000,
+    statsHidden:       5 * 60_000,
+  },
   recettes: {
     main:             30 * 60_000,
   },
@@ -1054,9 +1060,13 @@ async function _readDoc(col, id, { silent } = {}) {
     return found ? { ...found } : null;
   }
 
-  // 3. Cache TTL
+  // 3. Cache TTL du doc, puis de la liste complète (ex. la carte a chargé
+  // `story_histories` : ouvrir une mission ne la relit pas). Seule une entrée
+  // présente sert : un doc absent de la liste est quand même demandé au serveur.
   const cached = _cacheGet(liveKey);
   if (cached) return cached;
+  const fromList = _cacheGet(`${path}:all`)?.find(d => d.id === id);
+  if (fromList) return { ...fromList };
 
   // 4. Coalescing + fetch
   if (_inflight.has(liveKey)) return _inflight.get(liveKey);

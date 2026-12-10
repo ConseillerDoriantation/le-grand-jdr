@@ -13697,6 +13697,7 @@ function _clearVttStreams() {
 const _sceneTokenUnsubs = [];   // tokens de la scène active (réabonné à chaque changement de scène)
 const _baseTokenUnsubs = [];    // réserve (+ joueurs/PNJ de toutes les scènes côté MJ) : indépendants de la scène
 let _sceneAnnotUnsub = null;
+let _sceneBoundPageId = null;   // scène servie par les flux ci-dessus (null : aucun flux actif)
 let _rebindSceneSubscriptions = null;
 let _sceneHiddenTimer = null;
 
@@ -13704,6 +13705,7 @@ function _clearSceneSubscriptions() {
   _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
   _baseTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
   if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
+  _sceneBoundPageId = null;
 }
 
 // Appelé par le panneau de scènes après avoir changé VS.activePage. Les joueurs
@@ -14081,6 +14083,16 @@ function _initListeners() {
   const inBaseScope = d => STATE.isAdmin ? isCastToken(d) : (!d?.pageId && isMine(d));
   _rebindSceneSubscriptions = () => {
     const pageId = VS.activePage?.id;
+    // Quota : « changer » vers la scène déjà écoutée (re-clic, pellicule d'une
+    // seule scène, scène créée puis ouverte) garde les flux en place au lieu de
+    // relancer les deux requêtes. Seule la sélection de dessin est remise à zéro.
+    if (pageId && pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && _baseTokenUnsubs.length) {
+      _selectedAnnotId = null;
+      _selectedAnnotIds.clear();
+      _annotTransformer?.nodes([]);
+      return;
+    }
+    _sceneBoundPageId = null;
     _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
     if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
 
@@ -14095,7 +14107,7 @@ function _initListeners() {
       _sceneTokenUnsubs.push(onSnapshot(
         query(_toksCol(), where('pageId', '==', pageId)),
         makeTokensHandler(d => d.pageId === pageId),
-        () => {},
+        () => { _sceneBoundPageId = null; }, // flux en erreur : le prochain changement le relance
       ));
     }
     if (!_baseTokenUnsubs.length) {
@@ -14128,8 +14140,9 @@ function _initListeners() {
       _sceneAnnotUnsub = onSnapshot(
         query(_annotCol(), where('pageId', '==', pageId)),
         onAnnotationsSnapshot,
-        () => {},
+        () => { _sceneBoundPageId = null; },
       );
+      _sceneBoundPageId = pageId;
     }
   };
   VS.unsubs.push(() => {

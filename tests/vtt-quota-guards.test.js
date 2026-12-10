@@ -238,3 +238,20 @@ test('l’indicateur « écrit… » n’écoute que la conversation ouverte', (
   assert.match(repo, /export function watchTyping\(convoId, onList, onError\) \{\n\s*return onSnapshot\(query\(_col\('chatTyping'\), where\('convoId', '==', convoId\)\),/);
   assert.match(chat, /_unsubTyping = watchTyping\(convoId, list => \{/);
 });
+
+test('rouvrir la scène déjà écoutée ne relance ni la requête des tokens ni celle des dessins', () => {
+  const rebind = vtt.slice(vtt.indexOf('_rebindSceneSubscriptions = () => {'), vtt.indexOf('VS.unsubs.push(() => {', vtt.indexOf('_rebindSceneSubscriptions = () => {')));
+  const guard = rebind.indexOf('pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && _baseTokenUnsubs.length');
+  assert.ok(guard > 0 && guard < rebind.indexOf('_sceneTokenUnsubs.splice(0)'), 'garde avant le désabonnement');
+  assert.match(rebind, /_sceneBoundPageId = pageId;\n\s*\}\n\s*\};\s*$/);
+  // Erreur de flux ou arrêt (onglet masqué, sortie) : la garde ne retient plus de flux mort.
+  assert.equal((rebind.match(/\(\) => \{ _sceneBoundPageId = null; \}/g) || []).length, 2);
+  assert.match(vtt, /function _clearSceneSubscriptions\(\) \{[\s\S]*?_sceneBoundPageId = null;\n\}/);
+});
+
+test('le court repos n’écrit pas les fiches déjà au plein', () => {
+  const rest = readSource(new URL('../assets/js/features/vtt/vtt-rest.js', import.meta.url));
+  const write = rest.indexOf("return updateDoc(_chrRef(c.id), { hp: newHp, pm: newPm, pmActuel: newPm })");
+  const skip = rest.indexOf('if (c.hp === newHp && c.pm === newPm && c.pmActuel === newPm) return null;');
+  assert.ok(skip > 0 && skip < write);
+});
