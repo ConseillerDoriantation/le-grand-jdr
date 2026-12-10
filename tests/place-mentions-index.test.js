@@ -57,17 +57,20 @@ test('le cache fusionne les maps imbriquées comme setDoc(merge)', () => {
   const { _mergeDeep } = new Function(`${firestore.slice(start, end)}\nreturn { _mergeDeep };`)();
   const base = { complete: true, missions: { a: ['p1'], b: ['p2'] }, list: [1, 2] };
   assert.deepEqual(_mergeDeep(base, { missions: { b: [] }, list: [3] }), { complete: true, missions: { a: ['p1'], b: [] }, list: [3] });
+  assert.deepEqual(_mergeDeep(base, { missions: {} }).missions, {}, 'map vide = remplacement');
   assert.deepEqual(base.missions, { a: ['p1'], b: ['p2'] }, 'base intacte');
   const date = new Date(0);
   assert.equal(_mergeDeep({ at: { x: 1 } }, { at: date }).at, date, 'objet non ordinaire remplacé tel quel');
   assert.match(firestore, /const data = _mergeDeep\(single\?\.data \|\| \{\}, partial\);/);
 });
 
-test('éditeur de mission : rien n’est écrit sans changement ; l’index ne suit que les mentions', () => {
-  const save = histoire.slice(histoire.indexOf('async function _saveNow()'), histoire.indexOf('function _setSaveStatus'));
-  assert.ok(save.indexOf("if (content === _savedHtml) { _setSaveStatus('saved'); return; }") < save.indexOf("saveDoc('story_histories'"));
-  assert.match(save, /if \(missionId === _missionId && !samePlaceIds\(placeIds, _savedPlaceIds\)\)/);
-  assert.match(save, /\.then\(\(\) => \{ if \(missionId === _missionId\) _savedPlaceIds = placeIds; \}\)/);
+test('éditeur de mission : rien n’est écrit sans changement ; historique et index dans un même commit', () => {
+  const save = histoire.slice(histoire.indexOf('let _saveChain'), histoire.indexOf('function _setSaveStatus'));
+  assert.match(save, /_saveChain = _saveChain\.then\(_saveNowSerial, _saveNowSerial\);/);
+  assert.match(save, /if \(!_missionId \|\| _missionLoading\) return;/);
+  assert.ok(save.indexOf("if (content === _savedHtml) { _setSaveStatus('saved'); return; }") < save.indexOf('await batchSaveInCol(['));
+  assert.match(save, /const withIndex = !_savedIndexSynced \|\| !samePlaceIds\(placeIds, _savedPlaceIds\);/);
+  assert.doesNotMatch(save, /saveDoc\(/, 'pas d’écriture séparée de l’index');
   // Référence posée au chargement initial et à chaque changement de mission.
   assert.equal((histoire.match(/\n\s*_markSaved\(\);/g) || []).length, 2);
 });

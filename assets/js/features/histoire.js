@@ -6,7 +6,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { isTypingTarget } from '../shared/typing-target.js';
-import { getDocData, saveDoc, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
+import { getDocData, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
 import { openModal, closeModalDirect, setModalCloseGuard } from '../shared/modal.js';
 import { STATE } from '../core/state.js';
 import { _esc, _norm, loadingHtml, plural as _desPlural } from '../shared/html.js';
@@ -91,6 +91,8 @@ let _saveTimer    = null;
 // réécrit que si elles changent.
 let _savedHtml     = '';
 let _savedPlaceIds = [];
+let _savedIndexSynced = false; // index des mentions déjà écrit pendant cette session d'édition
+let _missionLoading = false;   // « Chargement… » affiché : rien à sauvegarder
 let _allMissions  = [];      // toutes les missions de l'aventure
 let _sidebarOpen  = true;
 let _editorAbort = null;
@@ -280,6 +282,7 @@ function _markSaved() {
   const editor = document.getElementById('hist-editor');
   _savedHtml = editor ? sanitizeRichTextHtml(editor.innerHTML) : '';
   _savedPlaceIds = extractPlaceIds(_savedHtml);
+  _savedIndexSynced = false;
 }
 
 // ── Liaison éditeur ───────────────────────────────────────────────────────────
@@ -734,6 +737,7 @@ async function _switchHistMission(id, titre, acte) {
 
   // Charger et afficher le nouveau contenu
   const editor = document.getElementById('hist-editor');
+  _missionLoading = true;
   if (editor) editor.innerHTML = loadingHtml('Chargement…');
 
   const histDoc = await getDocData('story_histories', id).catch(() => null);
@@ -742,6 +746,7 @@ async function _switchHistMission(id, titre, acte) {
     editor.focus();
   }
   _markSaved();
+  _missionLoading = false;
 
   _setSaveStatus('saved');
   _updateWordCount();
@@ -1261,8 +1266,17 @@ function _schedSave() {
   _saveTimer = setTimeout(_saveNow, 1800);
 }
 
-async function _saveNow() {
-  if (!_missionId) return;
+// Sauvegardes en file : une sauvegarde attend la précédente, puis compare le
+// contenu ACTUEL à la dernière version confirmée (une annulation faite pendant
+// une écriture lente est donc bien renvoyée).
+let _saveChain = Promise.resolve();
+function _saveNow() {
+  _saveChain = _saveChain.then(_saveNowSerial, _saveNowSerial);
+  return _saveChain;
+}
+
+async function _saveNowSerial() {
+  if (!_missionId || _missionLoading) return;
   const editor = document.getElementById('hist-editor');
   if (!editor) return;
   const missionId = _missionId;
@@ -1270,23 +1284,27 @@ async function _saveNow() {
   // Quota : changer de mission ou quitter sans rien modifier n'écrit rien.
   if (content === _savedHtml) { _setSaveStatus('saved'); return; }
 
+  // Index des mentions (carte MJ) écrit dans le MÊME commit que l'historique :
+  // à la 1re sauvegarde de la session d'édition (recale un index laissé par un
+  // autre onglet), puis seulement quand les mentions changent.
+  const placeIds = extractPlaceIds(content);
+  const withIndex = !_savedIndexSynced || !samePlaceIds(placeIds, _savedPlaceIds);
   _setSaveStatus('saving');
   try {
-    await saveDoc('story_histories', missionId, {
-      content,
-      missionId,
-      missionTitre: _missionTitre,
-      updatedAt:    new Date().toISOString(),
-    });
-    // Cache patché automatiquement par saveDoc — pas besoin d'invalider.
-    if (missionId === _missionId) _savedHtml = content;
-    const placeIds = extractPlaceIds(content);
-    if (missionId === _missionId && !samePlaceIds(placeIds, _savedPlaceIds)) {
-      // Index lu par la carte MJ (1 lecture au lieu d'une par mission). En
-      // échec, la référence reste l'ancienne : la sauvegarde suivante réessaie.
-      saveDoc(...PLACE_MENTIONS_DOC, { missions: { [missionId]: placeIds } }, { silent: true })
-        .then(() => { if (missionId === _missionId) _savedPlaceIds = placeIds; })
-        .catch(err => console.warn('[histoire] index des mentions non mis à jour', err?.code || err));
+    await batchSaveInCol([
+      { col: 'story_histories', id: missionId, data: {
+        content,
+        missionId,
+        missionTitre: _missionTitre,
+        updatedAt:    new Date().toISOString(),
+      } },
+      ...(withIndex ? [{ col: PLACE_MENTIONS_DOC[0], id: PLACE_MENTIONS_DOC[1], data: { missions: { [missionId]: placeIds } } }] : []),
+    ]);
+    // Cache patché automatiquement — pas besoin d'invalider.
+    if (missionId === _missionId) {
+      _savedHtml = content;
+      _savedPlaceIds = placeIds;
+      _savedIndexSynced = true;
     }
     _setSaveStatus('saved');
   } catch (e) {

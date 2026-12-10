@@ -289,7 +289,9 @@ const _isPlainObject = v => v !== null && typeof v === 'object' && Object.getPro
 function _mergeDeep(base, partial) {
   const out = { ...base };
   for (const [key, value] of Object.entries(partial)) {
-    out[key] = _isPlainObject(value) && _isPlainObject(base?.[key]) ? _mergeDeep(base[key], value) : value;
+    // Map vide : Firestore la pose telle quelle (remplacement), pas de fusion.
+    const merge = _isPlainObject(value) && Object.keys(value).length && _isPlainObject(base?.[key]);
+    out[key] = merge ? _mergeDeep(base[key], value) : value;
   }
   return out;
 }
@@ -941,7 +943,11 @@ export async function importAdventure(advId, payload, { onProgress } = {}) {
       await deleteDoc(doc(db, `adventures/${advId}/story_meta/placeMentions`)).catch(e => {
         failed.push({ col: 'story_meta/placeMentions', error: e?.code || e?.message || String(e) });
       });
-      _cache.delete(`adventures/${advId}/story_meta:placeMentions`);
+      // Historiques en cache = état d'avant la restauration : la carte ne doit
+      // pas republier l'index à partir d'eux.
+      for (const key of [..._cache.keys()]) {
+        if (key === `adventures/${advId}/story_meta:placeMentions` || key.startsWith(`adventures/${advId}/story_histories:`)) _cache.delete(key);
+      }
     }
     for (const col of cols) {
       const indexCol = _INDEXED_COLLECTIONS[col];
