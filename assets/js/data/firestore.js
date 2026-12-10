@@ -143,12 +143,6 @@ const _DOC_CACHE_TTL = {
   shopContent: {
     '*':              30 * 60_000,
   },
-  settings: {
-    // Réglages des Statistiques, écrits par le MJ seul (cache patché chez lui) :
-    // revenir sur la page ne les relit plus. Un joueur voit un changement ≤ 5 min.
-    mvpOverrides:      5 * 60_000,
-    statsHidden:       5 * 60_000,
-  },
   recettes: {
     main:             30 * 60_000,
   },
@@ -756,6 +750,7 @@ export async function loadCollection(col, { silent = false } = {}) {
   // 4. Fetch (servi du cache IndexedDB de Firestore si dispo)
   const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDocs(collection(db, path));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -765,7 +760,7 @@ export async function loadCollection(col, { silent = false } = {}) {
       _handleFirestoreError(e, `loadCollection(${path})`, { silent });
       return [];
     } finally {
-      _inflight.delete(key);
+      if (_inflight.get(key) === promise) _inflight.delete(key);
     }
   })();
   _inflight.set(key, promise);
@@ -811,6 +806,7 @@ export async function exportAdventure(advId, { includeLog = false, includeDiscus
 
   const rootSnap = await getDoc(doc(db, 'adventures', advId));
   const collections = {};
+  const failedCols = [];
   await Promise.all(cols.map(async (col) => {
     try {
       const snap = await getDocs(collection(db, `adventures/${advId}/${col}`));
@@ -818,13 +814,15 @@ export async function exportAdventure(advId, { includeLog = false, includeDiscus
     } catch (e) {
       _handleFirestoreError(e, `exportAdventure(${col})`);
       collections[col] = [];
+      failedCols.push(col);
     }
   }));
 
   // Les discussions sont des sous-collections par haut-fait : elles ne sont
   // jamais lues en masse par la galerie, seulement ici lors d'un export MJ, et
   // sur demande : 1 requête par haut-fait (≥ 1 lecture même vide + règles).
-  let discussionsFailed = false;
+  // Liste des hauts-faits illisible : leurs discussions ne peuvent pas être tentées.
+  let discussionsFailed = includeDiscussions && failedCols.some(col => col === 'achievements' || col === 'achievements_secret');
   const discussions = !includeDiscussions ? [] : [...new Set([...(collections.achievements || []), ...(collections.achievements_secret || [])]
     .map(item => achievementDiscussionCollection(item.id)).filter(Boolean))];
   const readDiscussion = async col => {
@@ -850,8 +848,13 @@ export async function exportAdventure(advId, { includeLog = false, includeDiscus
     adventureId: advId,
     adventure: rootSnap.exists() ? { id: rootSnap.id, ...rootSnap.data() } : null,
     collections,
-    // Contenu volontairement absent ou illisible : le fichier le dit lui-même.
-    ...(includeDiscussions && !discussionsFailed ? {} : { omitted: [discussionsFailed ? 'achievementDiscussions:error' : 'achievementDiscussions'] }),
+    // Contenu volontairement absent (`nom`) ou illisible (`nom:error`) : le
+    // fichier le dit lui-même.
+    ...(() => {
+      const omitted = failedCols.map(col => `${col}:error`);
+      if (!includeDiscussions || discussionsFailed) omitted.push(discussionsFailed ? 'achievementDiscussions:error' : 'achievementDiscussions');
+      return omitted.length ? { omitted } : {};
+    })(),
   };
 }
 
@@ -956,6 +959,7 @@ export async function loadCollectionWhere(col, field, op, value) {
   if (_inflight.has(key)) return _inflight.get(key);
   const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDocs(query(collection(db, path), where(field, op, value)));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -965,7 +969,7 @@ export async function loadCollectionWhere(col, field, op, value) {
       _handleFirestoreError(e, `loadCollectionWhere(${path})`);
       return [];
     } finally {
-      _inflight.delete(key);
+      if (_inflight.get(key) === promise) _inflight.delete(key);
     }
   })();
   _inflight.set(key, promise);
@@ -1004,6 +1008,7 @@ export async function loadRecentCollection(col, { field = 'createdAt', max = 500
   if (_inflight.has(key)) return _inflight.get(key);
   const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDocs(query(collection(db, path), orderBy(safeField, 'desc'), limit(safeMax)));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -1013,7 +1018,7 @@ export async function loadRecentCollection(col, { field = 'createdAt', max = 500
       _handleFirestoreError(e, `loadRecentCollection(${path})`);
       return [];
     } finally {
-      _inflight.delete(key);
+      if (_inflight.get(key) === promise) _inflight.delete(key);
     }
   })();
   _inflight.set(key, promise);
@@ -1060,18 +1065,15 @@ async function _readDoc(col, id, { silent } = {}) {
     return found ? { ...found } : null;
   }
 
-  // 3. Cache TTL du doc, puis de la liste complète (ex. la carte a chargé
-  // `story_histories` : ouvrir une mission ne la relit pas). Seule une entrée
-  // présente sert : un doc absent de la liste est quand même demandé au serveur.
+  // 3. Cache TTL
   const cached = _cacheGet(liveKey);
   if (cached) return cached;
-  const fromList = _cacheGet(`${path}:all`)?.find(d => d.id === id);
-  if (fromList) return { ...fromList };
 
   // 4. Coalescing + fetch
   if (_inflight.has(liveKey)) return _inflight.get(liveKey);
   const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDoc(doc(db, path, id));
       const data = snap.exists() ? snap.data() : null;
@@ -1082,7 +1084,7 @@ async function _readDoc(col, id, { silent } = {}) {
       else        _handleFirestoreError(e, `getDocData(${path}/${id})`);
       return null;
     } finally {
-      _inflight.delete(liveKey);
+      if (_inflight.get(liveKey) === promise) _inflight.delete(liveKey);
     }
   })();
   _inflight.set(liveKey, promise);

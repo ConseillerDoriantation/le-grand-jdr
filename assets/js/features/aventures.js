@@ -761,8 +761,8 @@ async function exportAdventureBackup(advId, button) {
       link.remove();
       URL.revokeObjectURL(url);
     }, 100);
-    const discussionsError = (payload.omitted || []).includes('achievementDiscussions:error');
-    if (discussionsError) showNotif(filename + ' — sauvegarde PARTIELLE : les discussions des hauts-faits n’ont pas pu être lues (' + total + ' document(s)).', 'error');
+    const unreadable = (payload.omitted || []).filter(name => name.endsWith(':error')).map(name => name.slice(0, -6));
+    if (unreadable.length) showNotif(filename + ' — sauvegarde PARTIELLE : illisible(s) : ' + unreadable.join(', ') + ' (' + total + ' document(s)).', 'error');
     else showNotif(filename + ' — ' + total + ' document(s) sauvegardé(s)' + (includeDiscussions ? '' : ', sans les discussions des hauts-faits') + '.', 'success');
   } catch (error) {
     showNotif('Échec de l’export : ' + error.message, 'error');

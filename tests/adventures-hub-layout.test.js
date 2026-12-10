@@ -95,7 +95,9 @@ test('l’export ne lit les discussions des hauts-faits que sur demande', () => 
   assert.match(source, /id="adv-export-discussions"(?![^>]*checked)/);
   assert.match(source, /exportAdventure\(advId, \{ includeDiscussions \}\)/);
   // Le fichier et le toast signalent une sauvegarde sans discussions ou partielle.
-  assert.match(data, /omitted: \[discussionsFailed \? 'achievementDiscussions:error' : 'achievementDiscussions'\]/);
+  assert.match(data, /const omitted = failedCols\.map\(col => `\$\{col\}:error`\);/);
+  assert.match(data, /failedCols\.push\(col\);/);
+  assert.match(data, /let discussionsFailed = includeDiscussions && failedCols\.some\(/);
   assert.match(source, /sauvegarde PARTIELLE/);
   assert.doesNotMatch(source, /copie complète de la campagne/);
 });

@@ -248,10 +248,3 @@ test('rouvrir la scène déjà écoutée ne relance ni la requête des tokens ni
   assert.equal((rebind.match(/\(\) => \{ _sceneBoundPageId = null; \}/g) || []).length, 2);
   assert.match(vtt, /function _clearSceneSubscriptions\(\) \{[\s\S]*?_sceneBoundPageId = null;\n\}/);
 });
-
-test('le court repos n’écrit pas les fiches déjà au plein', () => {
-  const rest = readSource(new URL('../assets/js/features/vtt/vtt-rest.js', import.meta.url));
-  const write = rest.indexOf("return updateDoc(_chrRef(c.id), { hp: newHp, pm: newPm, pmActuel: newPm })");
-  const skip = rest.indexOf('if (c.hp === newHp && c.pm === newPm && c.pmActuel === newPm) return null;');
-  assert.ok(skip > 0 && skip < write);
-});

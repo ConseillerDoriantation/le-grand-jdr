@@ -112,6 +112,8 @@ test('purge : date du serveur web, jamais l’horloge locale seule ; verrou pos�
   assert.ok(flush.indexOf('_flushing = true') < flush.indexOf('await _serverNow()'), 'verrou avant l’attente');
   assert.ok(flush.indexOf('await _serverNow()') < flush.indexOf('const state = _read();'), 'tampon relu après l’attente');
   assert.match(flush, /const prune = serverNow \? activityPrunePlan\(state\.prunedThrough, serverNow\) : null;/);
+  // Plafond de 15 min revérifié après l'attente (un autre onglet a pu envoyer).
+  assert.equal((flush.match(/if \(!force && Date\.now\(\) - (first|state)\.lastFlushAt < FLUSH_MS\) return;/g) || []).length, 2);
   assert.match(tracker, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store' \}\)/);
   assert.match(tracker, /Date\.parse\(res\.headers\.get\('date'\) \|\| ''\)/);
 });

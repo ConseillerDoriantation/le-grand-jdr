@@ -38,15 +38,7 @@ test('une lecture partie avant une écriture ne remplit plus le cache à son ret
   assert.match(firestore, /for \(const key of \[\.\.\._inflight\.keys\(\)\]\) if \(key\.startsWith\(`\$\{path\}:`\)\) _inflight\.delete\(key\);/);
 });
 
-test('lire un doc réutilise la liste complète encore en cache (entrée présente seulement)', () => {
-  const readDoc = firestore.slice(firestore.indexOf('async function _readDoc('), firestore.indexOf('export const getDocData'));
-  const fromList = readDoc.indexOf("const fromList = _cacheGet(`${path}:all`)?.find(d => d.id === id);");
-  assert.ok(fromList > readDoc.indexOf('const cached = _cacheGet(liveKey);'));
-  assert.ok(fromList < readDoc.indexOf('await getDoc('));
-  assert.match(readDoc, /if \(fromList\) return \{ \.\.\.fromList \};/);
-});
-
-test('les réglages des Statistiques ont un cache court, pas le cumul relu-modifié-écrit', () => {
-  assert.match(firestore, /settings: \{[\s\S]*?mvpOverrides:\s+5 \* 60_000,\n\s*statsHidden:\s+5 \* 60_000,/);
-  assert.doesNotMatch(firestore, /statsRollups:\s+\{/);
+test('une lecture en vol terminée n’efface pas la suivante de _inflight', () => {
+  assert.equal((firestore.match(/if \(_inflight\.get\((key|liveKey)\) === promise\) _inflight\.delete\(\1\);/g) || []).length, 4);
+  assert.doesNotMatch(firestore, /\n\s+_inflight\.delete\((key|liveKey)\);\n\s+\}\n\s+\}\)\(\);/);
 });

@@ -89,6 +89,8 @@ async function _flush({ force = false } = {}) {
     const serverNow = activityPrunePlan(first.prunedThrough).days.length ? await _serverNow() : null;
     if (adv !== _adv || uid !== _uid) return;
     const state = _read(); // relu après l'attente : d'autres minutes ont pu s'ajouter
+    // Un autre onglet a pu envoyer pendant l'attente : le plafond vaut pour tous.
+    if (!force && Date.now() - state.lastFlushAt < FLUSH_MS) return;
     const batch = state.pending;
     const prune = serverNow ? activityPrunePlan(state.prunedThrough, serverNow) : null;
     if (prune) Object.keys(batch).forEach(day => { if (day <= prune.cutoff) delete batch[day]; });
