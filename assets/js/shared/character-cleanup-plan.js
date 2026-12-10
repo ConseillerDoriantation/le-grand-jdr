@@ -1,5 +1,5 @@
 import { isMarketListing, marketListingView } from './bastion-market.js';
-import { REMOVED_CHARACTER_NAME } from './character-removal.js';
+import { planQuestCharacterCleanup, REMOVED_CHARACTER_NAME } from './character-removal.js';
 
 const list = value => Array.isArray(value) ? value : [];
 const uniqueDocs = (...lists) => [...new Map(lists.flat().map(doc => [doc.id, doc])).values()];
@@ -41,14 +41,7 @@ export function planCharacterCleanup(id, records, { portraitsId, deleteValue, pr
   for (const char of list(records.characters)) {
     if (char.id !== id) update('characters', char.id, removeFrom({}, char, ['relations'], rel => rel?.charId === id));
   }
-  for (const quest of list(records.quests)) update('quests', quest.id, removeFrom({}, quest, ['participants']));
-  for (const mission of list(records.story)) {
-    const patch = removeFrom({}, mission, ['participants', 'membres']);
-    if (list(mission.groupes).some(group => list(group?.membres).some(belongs) || list(group?.participants).some(belongs))) {
-      patch.groupes = mission.groupes.map(group => ({ ...group, ...removeFrom({}, group, ['membres', 'participants']) }));
-    }
-    update('story', mission.id, patch);
-  }
+  changes.push(...planQuestCharacterCleanup([id], { quests: list(records.quests), story: list(records.story) }));
   for (const col of ['achievements', 'achievements_secret']) {
     for (const doc of list(records[col])) update(col, doc.id, removeFrom({}, doc, ['contributeurs', 'by']));
   }

@@ -21,7 +21,7 @@ import {
   loadCharsForAdventure,
   loadAdventureCollection,
   updateInAdventureCol,
-  deleteFromAdventureCol,
+  deleteAdventureCharactersAndQuestLinks,
 } from '../data/firestore.js';
 
 import { openModal, closeModal, promptModal } from '../shared/modal.js';
@@ -89,9 +89,7 @@ async function _purgeCharactersFromAdventure(adventureId, chars = []) {
   const needsShop = combinedInventory.some(i => i.source === 'boutique' && i.itemId);
   const shopDocs = needsShop ? await loadAdventureCollection(adventureId, 'shop') : [];
   const totalOr = await _liquidateAdventureInventory(adventureId, combinedInventory, shopDocs);
-  for (const character of chars) {
-    await deleteFromAdventureCol(adventureId, 'characters', character.id);
-  }
+  await deleteAdventureCharactersAndQuestLinks(adventureId, chars.map(character => character.id));
   if (STATE.adventure?.id === adventureId) {
     const ids = new Set(chars.map(c => c.id));
     STATE.characters = (STATE.characters || []).filter(c => !ids.has(c.id));

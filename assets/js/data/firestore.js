@@ -41,6 +41,7 @@ import {
   increment,
 } from '../config/firebase.js';
 import { achievementDiscussionCollection, isAchievementDiscussionCollection } from '../shared/achievement-discussion.js';
+import { planQuestCharacterCleanup } from '../shared/character-removal.js';
 import { STATE } from '../core/state.js';
 import { showNotif as notify } from '../shared/notifications.js';
 import { subscribeCollectionIndex, scheduleCollectionIndexPublish, forgetCollectionIndexPublish } from './collection-index.js';
@@ -1312,17 +1313,19 @@ export async function deleteFromCol(col, id) {
   });
 }
 
-// Seulement pour une suppression confirmée : ne jamais confondre un résultat
+// Pour une suppression ou réparation confirmée : ne jamais confondre un résultat
 // vide avec un cache hors ligne ou une lecture refusée.
 export async function readAdventureCleanupRecords(adventureId, col, { id, filter } = {}) {
   const path = `adventures/${adventureId}/${col}`;
   if (id) {
     const snapshot = await getDoc(doc(db, path, id));
     if (snapshot.metadata.fromCache) throw new Error('Connexion requise pour vérifier les données liées.');
+    if (snapshot.metadata.hasPendingWrites) throw new Error('Attends la fin des enregistrements avant de réessayer.');
     return snapshot.exists() ? snapshot.data() : null;
   }
   const ref = collection(db, path);
   const snapshot = await getDocsFromServer(filter ? query(ref, where(...filter)) : ref);
+  if (snapshot.docs.some(record => record.metadata.hasPendingWrites)) throw new Error('Attends la fin des enregistrements avant de réessayer.');
   return snapshot.docs.map(record => ({ ...record.data(), id: record.id }));
 }
 
@@ -1330,10 +1333,27 @@ export const cleanupDeleteField = () => deleteField();
 
 // Un seul commit : aucun nettoyage de références ne peut aboutir si la
 // suppression de la fiche (ou une autre écriture du lot) est refusée.
-export async function commitAdventureCleanup(adventureId, changes) {
+export async function commitAdventureCleanup(adventureId, changes, { label = 'Suppression du personnage' } = {}) {
   if (!adventureId || _adventureId !== adventureId) throw new Error('L’aventure active a changé.');
-  if (changes.length > 500) throw new Error('Trop de références pour une suppression en un seul lot. Aucune donnée n’a été supprimée.');
-  return _trackWrite('Suppression du personnage', async () => {
+  return _commitAdventureCleanupBatch(adventureId, changes, label);
+}
+
+// Départ / suppression de compte : un joueur peut écrire les participants des
+// quêtes dans son aventure, mais pas les missions story réservées au MJ.
+export async function deleteAdventureCharactersAndQuestLinks(adventureId, characterIds) {
+  const ids = [...new Set(characterIds)];
+  if (!ids.length) return;
+  if (!adventureId || ids.some(id => typeof id !== 'string' || !id || id.includes('/'))) throw new Error('Personnage ou aventure introuvable.');
+  const quests = await readAdventureCleanupRecords(adventureId, 'quests');
+  const changes = planQuestCharacterCleanup(ids, { quests });
+  for (const id of ids) changes.push({ type: 'delete', col: 'characters', id });
+  await _commitAdventureCleanupBatch(adventureId, changes, 'Suppression des personnages et de leurs groupes');
+}
+
+async function _commitAdventureCleanupBatch(adventureId, changes, label) {
+  if (!changes.length) return;
+  if (changes.length > 500) throw new Error('Trop de références pour un seul lot. Aucune donnée n’a été modifiée.');
+  return _trackWrite(label, async () => {
     const batch = writeBatch(db);
     for (const { col, id, type, data } of changes) {
       const ref = doc(db, `adventures/${adventureId}/${col}`, id);
