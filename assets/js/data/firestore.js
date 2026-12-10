@@ -282,6 +282,20 @@ function _cachePatchUpdate(path, id, partial) {
   }
 }
 
+// setDoc(merge: true) fusionne les maps imbriquées champ par champ (les
+// tableaux et autres valeurs sont remplacés) : le cache doit faire de même,
+// sinon `{ missions: { a } }` y effacerait les autres clés de `missions`.
+const _isPlainObject = v => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+function _mergeDeep(base, partial) {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(partial)) {
+    // Map vide : Firestore la pose telle quelle (remplacement), pas de fusion.
+    const merge = _isPlainObject(value) && Object.keys(value).length && _isPlainObject(base?.[key]);
+    out[key] = merge ? _mergeDeep(base[key], value) : value;
+  }
+  return out;
+}
+
 function _cachePatchSave(path, id, partial) {
   if (_hasFieldSentinel(partial)) { _cacheForgetDoc(path, id); return; }
   _afterWrite(path);
@@ -290,13 +304,13 @@ function _cachePatchSave(path, id, partial) {
   if (all) {
     const found = all.data.some(d => d.id === id);
     const data = found
-      ? all.data.map(d => d.id === id ? { ...d, ...partial } : d)
+      ? all.data.map(d => d.id === id ? _mergeDeep(d, partial) : d)
       : [...all.data, { id, ...partial }];
     _cache.set(allKey, { data, ts: all.ts });
   }
   const singleKey = `${path}:${id}`;
   const single = _cache.get(singleKey);
-  const data = { ...(single?.data || {}), ...partial };
+  const data = _mergeDeep(single?.data || {}, partial);
   if (single) _cache.set(singleKey, { data, ts: single.ts });
   else _cacheSet(singleKey, data);
 }
@@ -924,6 +938,17 @@ export async function importAdventure(advId, payload, { onProgress } = {}) {
     // La restauration n'efface pas les documents absents du backup : l'index
     // restauré peut ne plus coller à la collection. On le retire ; le prochain
     // client MJ le republie depuis la collection (lecteurs : repli collection).
+    // Idem pour l'index des mentions @lieu de la carte (shared/place-mentions.js).
+    if (cols.includes('story_histories') || cols.includes('story_meta')) {
+      await deleteDoc(doc(db, `adventures/${advId}/story_meta/placeMentions`)).catch(e => {
+        failed.push({ col: 'story_meta/placeMentions', error: e?.code || e?.message || String(e) });
+      });
+      // Historiques en cache = état d'avant la restauration : la carte ne doit
+      // pas republier l'index à partir d'eux.
+      for (const key of [..._cache.keys()]) {
+        if (key === `adventures/${advId}/story_meta:placeMentions` || key.startsWith(`adventures/${advId}/story_histories:`)) _cache.delete(key);
+      }
+    }
     for (const col of cols) {
       const indexCol = _INDEXED_COLLECTIONS[col];
       if (!indexCol) continue;

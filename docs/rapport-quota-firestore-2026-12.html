@@ -153,14 +153,25 @@
     <tbody>
       <tr><td>L2 — Boutique MJ : sortir le stock (<code>dispo</code>) dans un document à part</td><td class="n">≈ 490 lectures par chargement à froid MJ</td><td class="warn">élevé</td><td>Touche la transaction d'achat, le Marché, l'export et la restauration ; demande une migration.</td></tr>
       <tr><td>Messagerie : garder 30 s le dernier fil privé fermé</td><td class="n">60 – 320 lectures / séance</td><td>moyen</td><td>Le gain réel dépend du jeton de reprise ; à mesurer avant.</td></tr>
-      <tr><td>Carte MJ : index compact mission → lieux</td><td class="n">58 – 237 lectures par chargement hors TTL</td><td>moyen</td><td>Nouvel index à tenir à l'import, à la restauration et à la suppression.</td></tr>
       <tr><td>Messagerie : « Charger plus » par curseur au lieu de relire la 1re fenêtre</td><td class="n">40 – 120 lectures par fil exploré</td><td>moyen</td><td>Plages disjointes à garder réactives (éditions, réactions).</td></tr>
       <tr><td>Règles VTT : tester les champs avant la fiche liée</td><td class="n">20 – 80 lectures de règles / séance</td><td>faible</td><td>Demande de modifier et redéployer les règles Firestore (à faire depuis la console).</td></tr>
-      <tr><td>VTT : fin de concentration en 1 écriture au lieu de 2</td><td class="n">3 – 8 écritures + 21 – 56 lectures</td><td>moyen</td><td>L'ordre de la cascade des effets est délicat.</td></tr>
       <tr><td>Court repos, mission depuis la liste, réglages des Statistiques (L13 à L15)</td><td class="n">≈ 25 – 90 lectures / séance</td><td>moyen</td><td>Écartés après la revue Codex : il faut d'abord une lecture fraîche ou une transaction, ce qui mange le gain.</td></tr>
       <tr><td>Documents optionnels absents (ex. <code>story_meta/axes</code>) : mémoriser l'absence</td><td class="n">3 – 8 lectures</td><td>faible</td><td>Gain marginal ; une création distante resterait masquée pendant le TTL.</td></tr>
     </tbody>
   </table>
+  <h2>6. Lot suivant (PR <code>claude/firestore-quota-5</code>)</h2>
+  <p>Ce lot est fait après la fusion des PR #704, #705, #708, #709 et #711. Il a été relu par Codex : 3 constats importants et 1 mineur, tous corrigés avant la PR.</p>
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Gain estimé</th><th>Hypothèse</th></tr></thead>
+    <tbody>
+      <tr><td>L16</td><td>Carte MJ : index des mentions @lieu (<code>story_meta/placeMentions</code>) au lieu de tous les historiques</td><td class="n">≈ 30 – 80 lectures → 1 par chargement</td><td>30 à 80 missions. 2 à 3 chargements de la carte après expiration du cache de 30 min, soit ≈ 58 à 237 lectures par séance MJ. La 1re visite reconstruit l'index une fois.</td></tr>
+      <tr><td>L17</td><td>Éditeur de mission : pas d'écriture quand rien n'a changé</td><td class="n">1 écriture par changement de mission</td><td>5 à 20 changements de mission sans modification par séance de préparation.</td></tr>
+      <tr><td>L19</td><td>VTT : rupture de concentration en 1 écriture au lieu de 2</td><td class="n">1 écriture + ≈ 7 lectures par rupture mixte</td><td>3 à 8 cas par séance, soit 3 à 8 écritures et 21 à 56 lectures.</td></tr>
+      <tr><td>L18</td><td>Cache : fusion profonde après <code>saveDoc</code>, comme <code>setDoc(merge)</code></td><td class="n">correction</td><td>Avant, une map imbriquée écrite en partie effaçait ses autres clés dans la copie en cache.</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Avec ce lot, on gagne environ 80 à 290 lectures et 8 à 28 écritures de plus par séance (préparation MJ incluse).</p>
+
   <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
 </main>
 

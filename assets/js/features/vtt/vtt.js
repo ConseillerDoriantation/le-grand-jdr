@@ -1191,8 +1191,11 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
     }
   }
 
+  // Buffs en sursis et conditions rompues : UNE écriture sur la cible (elle
+  // est relue par chaque client), puis la cascade des effets liés.
+  const concentrationPatch = {};
   if (graceBuffs.length) {
-    const remaining = (liveTd.buffs || []).map(b => {
+    concentrationPatch.buffs = (liveTd.buffs || []).map(b => {
       if (!graceBuffs.includes(b)) return b;
       const { canalisePersistant, concentrationDD, ...rest } = b;
       return {
@@ -1203,11 +1206,14 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
         concentrationGrace: true,
       };
     });
-    await updateDoc(_tokRef(liveTd.id), { buffs: remaining }).catch(() => {});
   }
   if (removedConditions.length) {
-    const remainingConditions = (liveTd.conditions || []).filter(c => !removedConditions.includes(c));
-    await updateDoc(_tokRef(liveTd.id), { conditions: remainingConditions }).catch(() => {});
+    concentrationPatch.conditions = (liveTd.conditions || []).filter(c => !removedConditions.includes(c));
+  }
+  if (Object.keys(concentrationPatch).length) {
+    await updateDoc(_tokRef(liveTd.id), concentrationPatch).catch(() => {});
+  }
+  if (removedConditions.length) {
     for (const cond of removedConditions) {
       if (cond?.concentrationSpell) {
         await _vttBreakConcentrationEffects(liveTd.id, cond);
