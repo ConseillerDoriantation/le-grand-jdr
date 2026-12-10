@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 const players = readFileSync(new URL('../assets/js/features/players.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../assets/css/players.css', import.meta.url), 'utf8');
@@ -11,6 +12,28 @@ test('la page Joueurs ouvre la galerie et conserve le registre maître-détail',
   assert.match(players, /pp-register-layout/);
   assert.match(css, /grid-template-columns:\s*290px minmax\(0,\s*1fr\)/);
   assert.doesNotMatch(players, /viewMode: STORE\.viewMode/);
+});
+
+test('sans sous-route Joueurs revient à la galerie, tout en restaurant les liens et le registre explicites', async () => {
+  const store = { detailSection: 'presentation' };
+  const rendered = [];
+  let sub = 'register/p1/companions';
+  const render = runInNewContext(`
+    ${players.slice(players.indexOf('const _PLAYER_VIEWS'), players.indexOf('document.addEventListener(\'app:route-sub-changed\''))}
+    ${players.slice(players.indexOf('export async function renderPlayersPage()') + 7, players.indexOf('let _detailSectionObserver'))}
+    renderPlayersPage;
+  `, {
+    STORE: store, STATE: { user: { uid: 'user' } }, document: { getElementById: () => ({}) },
+    getRouteSub: () => sub, setRouteSub: () => {}, _bindRosterKeyboard: () => {}, _initSortable: () => {},
+    loadCollection: async () => [], _buildDataset: () => [{ id: 'p1', ownerUid: 'user' }],
+    _renderView: () => rendered.push([store.viewMode, store.detailSection]),
+  });
+  await render();
+  sub = 'relations/players';
+  await render();
+  sub = '';
+  await render();
+  assert.deepEqual(rendered, [['register', 'companions'], ['relations', 'presentation'], ['gallery', 'presentation']]);
 });
 
 test('les trois vues et les quatre sections continues partagent la même sélection', () => {
@@ -54,10 +77,32 @@ test('la chronique dépend uniquement des groupes encore existants du personnage
 
 test('la présentation et son éditeur utilisent le même texte enrichi, sans diaporama', () => {
   assert.match(players, /content:\s*characterBiographyHtml\(char, pres\)/);
-  assert.match(players, /item\.afficherBio && item\.content\s*\? richTextContentHtml/);
+  assert.match(players, /item\.afficherBio && item\.content\?\.trim\(\)\s*\? richTextContentHtml/);
   assert.match(players, /function _ppBiographyEditorHtml\(char, presentation\) \{\s*const html = characterBiographyHtml\(char, presentation\)/);
   assert.match(players, /linkedChar && bioHtml !== null[\s\S]*?saveCharacterProfileBio\(charId, bioHtml/);
   assert.doesNotMatch(players, /renderFreePageHtml|fullscreenPresentation/);
+});
+
+test('la présentation garde le contenu enrichi et n’affiche pas de colonne vide', () => {
+  const bio = '<h2>Origines</h2><p>Une <em>ancienne</em> histoire.<br>En deux lignes.</p><blockquote>Un serment.</blockquote><ul><li>Un indice</li></ul>';
+  const render = runInNewContext(`
+    ${players.slice(players.indexOf('function _identityRows('), players.indexOf('function _missionStatus('))}
+    _presentationHtml;
+  `, {
+    _ppIcon: () => '', _esc: value => value, _canManageItem: () => false,
+    richTextContentHtml: ({ html, className }) => `<div class="rte-content rtc ${className}">${html}</div>`,
+  });
+  const item = { afficherBio: true, content: bio, identity: [['Lieu', 'Le port']] };
+  const alone = render(item);
+  assert.ok(alone.includes(bio));
+  assert.doesNotMatch(alone, /<aside|has-aside/);
+  const withIdentity = render({ ...item, afficherIdentite: true });
+  assert.match(withIdentity, /pp-presentation-layout has-aside/);
+  assert.match(withIdentity, /<dd>Le port<\/dd>/);
+  const hidden = render({ ...item, afficherBio: false });
+  assert.doesNotMatch(hidden, /<h2>Origines/);
+  assert.match(hidden, /Présentation masquée/);
+  assert.doesNotMatch(css, /\.pp-detail-bio[^\n]*::first-letter/);
 });
 
 test('la lightbox garde les flèches pour sa propre galerie', () => {
@@ -68,9 +113,8 @@ test('la lightbox garde les flèches pour sa propre galerie', () => {
 
 test('la galerie utilise une grille adaptative et retrouve son tri manuel', () => {
   assert.match(players, /class="pp-gallery-toolbar"/);
-  assert.match(players, /Grouper par joueur/);
   assert.match(players, /class="pp-gallery-grid"/);
-  assert.match(players, /class="pp-gallery-group/);
+  assert.doesNotMatch(players, /Grouper par joueur|toggleGrouped|STORE\.grouped|_savedView\.grouped|pp-gallery-group/);
   assert.match(css, /\.pp-gallery-screen \{[^}]*width: 100%;[^}]*padding: 0 clamp\(16px,2vw,36px\)/);
   assert.match(css, /repeat\(auto-fill,minmax\(230px,1fr\)\)/);
   assert.match(players, /pp-gallery-main/);
@@ -83,6 +127,26 @@ test('la galerie utilise une grille adaptative et retrouve son tri manuel', () =
   assert.match(players, /handle: '\.pp-gallery-drag'/);
   assert.match(players, /filter: 'a, input, select, textarea/);
   assert.match(players, /await _persistRosterOrder\(list\)/);
+});
+
+test('un tri manuel filtré reste visible après recherche sans déplacer les autres cartes', async () => {
+  const store = { viewMode: 'gallery', filterSearch: 'mage', items: [
+    { id: 'a', nom: 'A', classe: 'Mage', ordre: 1 },
+    { id: 'b', nom: 'B', classe: 'Guerrier', ordre: 2 },
+    { id: 'c', nom: 'C', classe: 'Mage', ordre: 3 },
+  ] };
+  let savedOrder;
+  const { _applyFilters, _persistRosterOrder } = runInNewContext(`
+    ${players.slice(players.indexOf('function _applyFilters'), players.indexOf('function _computeRecentMissions'))}
+    ${players.slice(players.indexOf('async function _persistRosterOrder'), players.indexOf('function _initSortable'))}
+    ({ _applyFilters, _persistRosterOrder });
+  `, { STORE: store, _norm: value => value.toLowerCase(), _setLocalOrdre: ids => { savedOrder = Array.from(ids); } });
+  assert.deepEqual(Array.from(_applyFilters(store.items), item => item.id), ['a', 'c']);
+  await _persistRosterOrder({ querySelectorAll: () => ['c', 'a'].map(ppId => ({ dataset: { ppId } })) });
+  assert.deepEqual(savedOrder, ['c', 'b', 'a']);
+  assert.deepEqual(Array.from(_applyFilters(store.items), item => item.id), ['c', 'a']);
+  store.filterSearch = '';
+  assert.deepEqual(Array.from(_applyFilters(store.items), item => item.id), savedOrder);
 });
 
 test('la vue Liens utilise le réseau déterministe et ouvre les compagnons', () => {

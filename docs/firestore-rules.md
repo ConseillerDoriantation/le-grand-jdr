@@ -820,7 +820,48 @@ service cloud.firestore {
       // (npcs.js) : réservés au MJ pour qu'un membre ne puisse pas les écraser.
       match /npc_affinites/{id}     { allow read: if inAdventure(adventureId); allow write: if (!(id in ['npc_affinite_types', 'npc_affinite_seuils', 'npc_org_icons']) && inAdventure(adventureId)) || isAdvAdmin(adventureId); }
       match /settings/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
-      match /achievements/{id}      { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
+      match /achievements/{id} {
+        allow read: if premiumFeatureAllowed(adventureId);
+        allow write: if premiumFeatureWriteAllowed(adventureId);
+
+        match /discussion/{entryId} {
+          function canReadAchievementDiscussion() {
+            let parent = /databases/$(database)/documents/adventures/$(adventureId)/achievements/$(id);
+            return premiumFeatureAllowed(adventureId) &&
+              ((exists(parent) && get(parent).data.get('secret', false) != true) ||
+               isAdvAdmin(adventureId));
+          }
+          function validReaction(data) {
+            return data.kind == 'reaction' &&
+              data.keys().hasOnly(['kind', 'authorId', 'emoji']) &&
+              data.authorId is string && data.authorId.size() > 0 &&
+              entryId == 'reaction-' + data.authorId &&
+              data.emoji is string &&
+              (data.emoji in ['👍', '❤️', '😂', '🔥', '🎉'] ||
+               data.emoji.matches(':[a-z0-9_]{1,32}:'));
+          }
+          function validComment(data) {
+            return data.kind == 'comment' &&
+              data.keys().hasOnly(['kind', 'authorId', 'text', 'createdAt']) &&
+              data.authorId is string && data.authorId.size() > 0 &&
+              !entryId.matches('reaction-.*') &&
+              data.text is string && data.text.size() > 0 && data.text.size() <= 1000 &&
+              data.createdAt is timestamp;
+          }
+          allow read: if canReadAchievementDiscussion();
+          allow create: if canReadAchievementDiscussion() &&
+            (validReaction(request.resource.data) || validComment(request.resource.data)) &&
+            ((request.resource.data.authorId == request.auth.uid &&
+              (request.resource.data.kind == 'reaction' || request.resource.data.createdAt == request.time)) ||
+             isAdvAdmin(adventureId));
+          // Un auteur met à jour sa propre réaction ; le MJ peut restaurer un backup.
+          allow update: if canReadAchievementDiscussion() &&
+            ((validReaction(request.resource.data) && request.resource.data.authorId == request.auth.uid) ||
+             (isAdvAdmin(adventureId) && (validReaction(request.resource.data) || validComment(request.resource.data))));
+          allow delete: if canReadAchievementDiscussion() &&
+            (resource.data.authorId == request.auth.uid || isAdvAdmin(adventureId));
+        }
+      }
       match /achievementsIndex/{id} { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       match /achievements_meta/{id} { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       // Hauts-faits SECRETS (prophéties / twists) : sous-collection MJ-only.
