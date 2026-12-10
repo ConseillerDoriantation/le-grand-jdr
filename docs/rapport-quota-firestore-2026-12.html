@@ -54,15 +54,15 @@
 <body>
 <main>
   <h1>Quota Firestore — gains estimés</h1>
-  <p class="sub">Le Grand JDR · PR #711 (branche <code>claude/ach-discussion-delay</code>) · 10 décembre 2026 · estimations, pas des mesures</p>
+  <p class="sub">Le Grand JDR · PR #711 et #712, fusionnées dans <code>main</code> le 10 décembre 2026 · estimations, pas des mesures</p>
 
-  <p><strong>En bref :</strong> les leviers de cette PR retirent environ <strong>125 à 575 lectures</strong> et <strong>4 à 36 écritures</strong> par séance, plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Cette PR traite surtout la « longue traîne » et corrige deux défauts du cache.</p>
+  <p><strong>En bref :</strong> les leviers des PR #711 et #712 retirent environ <strong>205 à 870 lectures</strong> et <strong>12 à 64 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces deux PR traitent surtout la « longue traîne » et corrigent trois défauts du cache.</p>
 
   <div class="tiles">
-    <div class="tile"><b>125 – 575</b><span>lectures en moins par séance (cette PR)</span></div>
-    <div class="tile"><b>4 – 36</b><span>écritures en moins par séance (cette PR)</span></div>
+    <div class="tile"><b>≈ 205 – 870</b><span>lectures en moins par séance (#711 + #712)</span></div>
+    <div class="tile"><b>12 – 64</b><span>écritures en moins par séance (#711 + #712)</span></div>
     <div class="tile"><b>300 – 450</b><span>lectures en moins par export de campagne sans discussions</span></div>
-    <div class="tile"><b>≈ 0,3 – 2,3 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
+    <div class="tile"><b>≈ 0,5 – 3,5 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
   </div>
 
   <h3>Hypothèses</h3>
@@ -73,7 +73,7 @@
     <li>Pour vérifier : <code>firebaseUsage().seance()</code> dans la console, et le relevé Firebase d'une séance réelle.</li>
   </ul>
 
-  <h2>1. Leviers de cette PR — lectures évitées par séance</h2>
+  <h2>1. Leviers appliqués (#711 et #712) — lectures évitées par séance</h2>
   <div class="chart-wrap" id="chart-pr">
     <p class="chart-title">Lectures Firestore évitées par séance, par levier (estimation)</p>
     <p class="chart-note">Barre = milieu de la fourchette · trait = fourchette basse à haute · 6 joueurs + 1 MJ, séance de 3 à 4 h</p>
@@ -83,7 +83,7 @@
   </div>
 
   <table>
-    <thead><tr><th>#</th><th>Levier</th><th class="n">Lectures / séance</th><th class="n">Écritures / séance</th><th>Hypothèse de calcul</th></tr></thead>
+    <thead><tr><th>#</th><th>PR</th><th>Levier</th><th class="n">Lectures / séance</th><th class="n">Écritures / séance</th><th>Hypothèse de calcul</th></tr></thead>
     <tbody id="table-pr"></tbody>
   </table>
 
@@ -101,16 +101,18 @@
     <li><strong>L11 — écritures à sentinelles</strong> (<code>increment</code>, <code>serverTimestamp</code>, <code>deleteField</code>) : le cache mémoire était patché avec la sentinelle elle-même et servait une donnée fausse jusqu'à la fin du TTL. Désormais, le doc et la liste en cache sont oubliés. Le coût est au plus une relecture au prochain chargement.
       <br><span class="muted">Rectificatif : j'avais écrit que « Actualiser » de l'onglet Activité renvoyait une copie périmée. C'est faux : <code>activity</code> n'a pas de TTL et n'est donc jamais mis en cache. Le correctif reste utile pour les collections à TTL écrites avec des sentinelles.</span></li>
     <li><strong>Génération par chemin</strong> (revue Codex) : une lecture partie avant une écriture ne remplit plus le cache à son retour. Avant, elle pouvait y remettre l'état d'avant l'écriture pour tout le TTL (jusqu'à 30 min).</li>
+    <li><strong>L18 — fusion profonde</strong> (#712) : après un <code>saveDoc</code>, les maps imbriquées sont fusionnées dans le cache comme Firestore le fait avec <code>setDoc(merge)</code>. Avant, écrire <code>{ missions: { a } }</code> effaçait les autres clés de <code>missions</code> dans la copie en cache. Une map vide remplace l'ancienne, comme côté serveur.</li>
   </ul>
 
   <h2>3. Revue par Codex</h2>
-  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 411 tests, tous réussis.</p>
+  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 432 tests, tous réussis.</p>
   <table>
     <thead><tr><th>Revue</th><th>Constats</th><th>Suite donnée</th></tr></thead>
     <tbody>
       <tr><td>1re revue (L6 à L11)</td><td>6 importants, 3 mineurs</td><td class="ok">Les 9 sont corrigés (commit <code>4287d63f</code>).</td></tr>
       <tr><td>Audit des leviers restants</td><td>10 leviers classés</td><td>3 retenus (L12, L13, L14), plus L15 de mon côté. Seul L12 a passé la 2e revue ; les autres sont en section 5.</td></tr>
       <tr><td>2e revue (corrections + L12 à L15)</td><td>3 importants, 3 mineurs</td><td class="ok">Tous traités : L13, L14 et L15 abandonnés (donnée périmée possible pour quelques lectures), export partiel signalé pour toute collection illisible, file des lectures en vol fiabilisée, plafond de 15 min de l'activité revérifié entre onglets.</td></tr>
+      <tr><td>3e revue (#712 : L16 à L19)</td><td>3 importants, 1 mineur</td><td class="ok">Tous corrigés avant la PR : historique et index des mentions écrits dans un même commit, sauvegardes de l'éditeur en file, cache des historiques vidé à la restauration, map vide traitée comme un remplacement.</td></tr>
     </tbody>
   </table>
   <details><summary>Leviers abandonnés après la 2e revue</summary>
@@ -118,6 +120,14 @@
       <li><strong>L13</strong> (court repos : ne pas réécrire une fiche au plein) : chez le MJ, une fiche peut paraître pleine alors qu'une blessure toute récente n'est pas encore arrivée. Le repos serait alors consommé sans soin.</li>
       <li><strong>L14</strong> (lire une mission depuis la liste en cache de la carte) : l'éditeur pourrait ouvrir une version modifiée entre-temps dans un autre onglet, puis la réécrire en changeant de mission.</li>
       <li><strong>L15</strong> (réglages des Statistiques en cache 5 min) : <code>statsHidden</code> est réécrit en entier depuis la copie locale, donc un 2e onglet MJ pourrait annuler un masquage.</li>
+    </ul>
+  </details>
+  <details><summary>Détail des 4 constats de la 3e revue</summary>
+    <ul class="muted">
+      <li>Index des mentions : si son écriture échouait après celle de l'historique, la carte restait en retard ; un onglet resté sur une ancienne version pouvait aussi le désaccorder → historique et index écrits dans le même commit, et l'index est réécrit à la 1re sauvegarde de chaque session d'édition.</li>
+      <li>Restauration : la carte pouvait republier un index « complet » à partir d'historiques encore en cache → ce cache est vidé avec l'index.</li>
+      <li>Éditeur : une annulation faite pendant une sauvegarde lente pouvait être perdue → sauvegardes en file, chacune comparée à la dernière version confirmée.</li>
+      <li>Cache : une map vide gardait ses anciennes clés → elle les remplace, comme Firestore.</li>
     </ul>
   </details>
   <details><summary>Détail des 9 constats de la 1re revue</summary>
@@ -159,8 +169,8 @@
       <tr><td>Documents optionnels absents (ex. <code>story_meta/axes</code>) : mémoriser l'absence</td><td class="n">3 – 8 lectures</td><td>faible</td><td>Gain marginal ; une création distante resterait masquée pendant le TTL.</td></tr>
     </tbody>
   </table>
-  <h2>6. Lot suivant (PR <code>claude/firestore-quota-5</code>)</h2>
-  <p>Ce lot est fait après la fusion des PR #704, #705, #708, #709 et #711. Il a été relu par Codex : 3 constats importants et 1 mineur, tous corrigés avant la PR.</p>
+  <h2>6. Détail du 2e lot (PR #712, fusionnée)</h2>
+  <p>Ce lot a été fait après la fusion des PR #704, #705, #708, #709 et #711. Codex l'a relu (3e revue, section 3). Ses gains sont déjà comptés dans les totaux et le graphique de la section 1.</p>
   <table>
     <thead><tr><th>#</th><th>Levier</th><th class="n">Gain estimé</th><th>Hypothèse</th></tr></thead>
     <tbody>
@@ -170,24 +180,28 @@
       <tr><td>L18</td><td>Cache : fusion profonde après <code>saveDoc</code>, comme <code>setDoc(merge)</code></td><td class="n">correction</td><td>Avant, une map imbriquée écrite en partie effaçait ses autres clés dans la copie en cache.</td></tr>
     </tbody>
   </table>
-  <p class="muted">Avec ce lot, on gagne environ 80 à 290 lectures et 8 à 28 écritures de plus par séance (préparation MJ incluse).</p>
+  <p class="muted">Part de ce lot : environ 80 à 290 lectures et 8 à 28 écritures en moins par séance, préparation MJ comprise.</p>
 
   <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
 </main>
 
 <script>
-  // Lectures évitées par séance : [id, libellé, bas, haut, écritures, hypothèse]
+  // Lectures évitées par séance : [id, libellé, bas, haut, écritures, hypothèse, PR]
   const PR = [
-    ['L6', 'Discussions des hauts-faits', 60, 180, '—', '10 à 30 hauts-faits passés aux flèches dans la séance (tous clients) × ≈ 6 lectures (2 requêtes, même vides, + règles)'],
-    ['L8', 'Ma besace (Bastion) : clics groupés', 30, 250, '4 – 36', '1 à 3 piles de 3 à 10 unités : (N−1) × (2 lectures + 2 écritures + ≈ 12 lectures de fan-out sur bastion/main et characters)'],
-    ['L12', 'VTT : scène déjà écoutée', 30, 125, '—', '3 à 5 réouvertures de la scène affichée × 10 à 25 tokens et dessins (selon le jeton de reprise)'],
-    ['L9', '« Lire » un document d\'objet', 5, 20, '—', '5 à 20 ouvertures d\'un texte déjà présent dans l\'objet ou le catalogue × 1 lecture'],
+    ['L16', 'Carte MJ : index des mentions @lieu', 58, 237, '—', '30 à 80 missions × 2 à 3 chargements de la carte hors cache (30 min) : 1 lecture au lieu d\'une par mission', '#712'],
+    ['L6', 'Discussions des hauts-faits', 60, 180, '—', '10 à 30 hauts-faits passés aux flèches dans la séance (tous clients) × ≈ 6 lectures (2 requêtes, même vides, + règles)', '#711'],
+    ['L8', 'Ma besace (Bastion) : clics groupés', 30, 250, '4 – 36', '1 à 3 piles de 3 à 10 unités : (N−1) × (2 lectures + 2 écritures + ≈ 12 lectures de fan-out sur bastion/main et characters)', '#711'],
+    ['L12', 'VTT : scène déjà écoutée', 30, 125, '—', '3 à 5 réouvertures de la scène affichée × 10 à 25 tokens et dessins (selon le jeton de reprise)', '#711'],
+    ['L19', 'VTT : concentration en 1 écriture', 21, 56, '3 – 8', '3 à 8 ruptures mixtes (buffs + conditions) : 1 écriture et ≈ 7 relectures de fan-out en moins chacune', '#712'],
+    ['L9', '« Lire » un document d\'objet', 5, 20, '—', '5 à 20 ouvertures d\'un texte déjà présent dans l\'objet ou le catalogue × 1 lecture', '#711'],
+    ['L17', 'Éditeur de mission : pas d\'écriture à vide', 0, 0, '5 – 20', '5 à 20 changements de mission sans modification (préparation MJ) : 1 écriture chacun', '#712'],
   ];
+  const CHART = PR.filter(r => r[3] > 0).sort((a, b) => (b[2] + b[3]) - (a[2] + a[3]));
   const fmt = n => n.toLocaleString('fr-FR');
 
-  document.getElementById('table-pr').innerHTML = PR.map(([id, label, lo, hi, w, hyp]) =>
-    `<tr><td>${id}</td><td>${label}</td><td class="n">${fmt(lo)} – ${fmt(hi)}</td><td class="n">${w}</td><td class="muted">${hyp}</td></tr>`).join('') +
-    `<tr><td></td><td><strong>Total</strong></td><td class="n"><strong>${fmt(PR.reduce((s, r) => s + r[2], 0))} – ${fmt(PR.reduce((s, r) => s + r[3], 0))}</strong></td><td class="n"><strong>4 – 36</strong></td><td></td></tr>`;
+  document.getElementById('table-pr').innerHTML = PR.map(([id, label, lo, hi, w, hyp, pr]) =>
+    `<tr><td>${id}</td><td><span class="tag">${pr}</span></td><td>${label}</td><td class="n">${hi ? `${fmt(lo)} – ${fmt(hi)}` : '—'}</td><td class="n">${w}</td><td class="muted">${hyp}</td></tr>`).join('') +
+    `<tr><td></td><td></td><td><strong>Total</strong></td><td class="n"><strong>${fmt(PR.reduce((s, r) => s + r[2], 0))} – ${fmt(PR.reduce((s, r) => s + r[3], 0))}</strong></td><td class="n"><strong>12 – 64</strong></td><td></td></tr>`;
 
   function drawChart() {
     const wrap = document.getElementById('chart-pr');
@@ -195,15 +209,15 @@
     const tip = wrap.querySelector('.tip');
     const W = Math.max(320, wrap.clientWidth - 32);
     const labelW = Math.min(260, W * 0.42), rowH = 34, top = 6, axisH = 26;
-    const H = top + PR.length * rowH + axisH;
+    const H = top + CHART.length * rowH + axisH;
     const max = 260, x0 = labelW + 8, plotW = W - x0 - 46;
     const sx = v => x0 + (v / max) * plotW;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('width', W); svg.setAttribute('height', H);
     const ticks = [0, 50, 100, 150, 200, 250];
-    let out = '<g class="grid">' + ticks.map(t => `<line x1="${sx(t)}" x2="${sx(t)}" y1="${top}" y2="${top + PR.length * rowH}"/>`).join('') + '</g>';
+    let out = '<g class="grid">' + ticks.map(t => `<line x1="${sx(t)}" x2="${sx(t)}" y1="${top}" y2="${top + CHART.length * rowH}"/>`).join('') + '</g>';
     out += '<g class="axis">' + ticks.map(t => `<text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${t}</text>`).join('') + '</g>';
-    PR.forEach(([id, label, lo, hi], i) => {
+    CHART.forEach(([id, label, lo, hi], i) => {
       const y = top + i * rowH, mid = (lo + hi) / 2, cy = y + rowH / 2;
       const bw = Math.max(2, sx(mid) - x0);
       out += `<g class="row" data-i="${i}">
@@ -218,10 +232,10 @@
     });
     svg.innerHTML = out;
     svg.querySelectorAll('.row').forEach(g => {
-      const [id, label, lo, hi, w, hyp] = PR[+g.dataset.i];
+      const [id, label, lo, hi, w, hyp, pr] = CHART[+g.dataset.i];
       g.addEventListener('mousemove', e => {
         const r = wrap.getBoundingClientRect();
-        tip.innerHTML = `<b>${id} · ${label}</b>${fmt(lo)} à ${fmt(hi)} lectures / séance${w !== '—' ? `<br>${w} écritures / séance` : ''}<br><span style="color:var(--ink-2)">${hyp}</span>`;
+        tip.innerHTML = `<b>${id} · ${label} (${pr})</b>${fmt(lo)} à ${fmt(hi)} lectures / séance${w !== '—' ? `<br>${w} écritures / séance` : ''}<br><span style="color:var(--ink-2)">${hyp}</span>`;
         tip.style.opacity = 1;
         const left = Math.min(e.clientX - r.left + 14, r.width - 290);
         tip.style.left = Math.max(8, left) + 'px';
