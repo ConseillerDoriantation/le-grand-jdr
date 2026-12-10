@@ -29,7 +29,7 @@ import { registerActions } from '../core/actions.js';
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
-import { localDayKey } from '../shared/format.js';
+import { localDayKey, textColor } from '../shared/format.js';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 const DEFAULT_ACH_CATS = [
@@ -3471,7 +3471,7 @@ function _achOpenLightbox(itemId) {
           : `<div class="ach-lb-empty-rich">${item.emoji || cat.emoji}</div>`}
       </div>
       <aside class="ach-lb-info${item.imageUrl ? '' : ' is-empty'}">
-        <div class="ach-lb-cat" style="background:${cat.glow};border-color:${cat.line};color:${cat.color}">${cat.emoji} ${cat.label}</div>
+        <div class="ach-lb-cat" style="background:${cat.glow};border-color:${cat.line};color:${textColor(cat.color)}">${cat.emoji} ${cat.label}</div>
         <div class="ach-lb-title">${_esc(item.titre || 'Haut-Fait')}</div>
         <div class="ach-lb-meta-line">${dateDisplay ? `<span class="ach-lb-date">${_esc(dateDisplay)}</span>` : ''}${secretHtml}</div>
         ${item.description ? `<div class="ach-lb-desc">${_esc(item.description)}</div>` : ''}

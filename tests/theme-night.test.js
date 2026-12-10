@@ -26,3 +26,11 @@ test('les composants sombres par conception portent .theme-night', () => {
   ];
   for (const [file, pattern] of islands) assert.match(read(file), pattern, file);
 });
+
+// Couleurs de données (rareté, joueur, stat) : luminosité plafonnée le jour,
+// intacte la nuit et dans les îlots (--tx-cap redéclaré par `:root, .theme-night`).
+test('--tx-cap : 1 la nuit et dans les îlots, plafond le jour', () => {
+  const tokens = read('assets/css/tokens.css');
+  assert.match(tokens, /^:root, \.theme-night \{[^}]*--tx-cap:\s*1;/m);
+  assert.match(tokens, /^\[data-theme="light"\] \{[^}]*--tx-cap:\s*\.48;/m);
+});

@@ -271,3 +271,9 @@
   .cr-act .cr-main,.cr.is-sm .cr-act .cr-main { padding:4px 0 8px 8px; }
   .cr-gap .cr-main { padding-left:8px; }
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .cr-e-k { color: oklch(from color-mix(in srgb,var(--c) 80%,var(--text)) min(l, var(--tx-cap)) c h); }

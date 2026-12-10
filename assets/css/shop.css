@@ -4895,3 +4895,36 @@ body .sh-artisan-page .art-equipment-pane .art-item-maxed {
 
 /* Thème jour : initiales claires sur une surface qui suit le thème. */
 [data-theme="light"] .at3-portrait > span { color: var(--text); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .si-editor .si-name-input { color: oklch(from var(--si-rarity, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .si-rarity-row button.is-on { color: oklch(from var(--si-rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .si-preview-rarity { color: oklch(from var(--si-rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .si-preview-chips span { color: oklch(from var(--si-chip) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .shc-chip-ico { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .shc-rar { color: oklch(from var(--rar) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .shc-bonus { color: oklch(from var(--stat) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .shc-shelf-icon { color: oklch(from var(--shelf) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .shc-detail-rarity,
+:where([data-theme="light"]) .shc-detail-owned { color: oklch(from var(--rar) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .at3-derived-key .shc-svg { color: oklch(from var(--metric) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .at3-stat-key { color: oklch(from var(--stat) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .acfg-rung i { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .acfg-rarity { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .acfg-rarity-pick button { color: oklch(from color-mix(in srgb,var(--rarity) 55%,var(--text-dim)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .acfg-rarity-pick button.is-active { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-reforge-step i { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-item-rarity i { color: oklch(from var(--art-rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-rarity-pill { color: oklch(from var(--art-rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-hero-stat { color: oklch(from var(--stat) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-capacity.is-rarity strong { color: oklch(from var(--art-rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-section-state.is-reforge { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-stat-step.is-done b { color: oklch(from var(--stat,#43d3a6) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-stat-choice span { color: oklch(from var(--stat) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-reforge-step>em { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .sh-artisan-page .art-reforge-step>i { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) body .sh-artisan-page .art-capacity.is-rarity .art-capacity-label i { color: oklch(from var(--art-rarity) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) body .sh-artisan-page .art-capacity.is-rarity strong { color: oklch(from var(--art-rarity) min(l, var(--tx-cap)) c h); }

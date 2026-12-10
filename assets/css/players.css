@@ -59,7 +59,7 @@
   --pp-border: rgba(255,255,255,.07);
   --pp-border-md: rgba(255,255,255,.11);
   --pp-muted: #7a8fa8;
-  --pp-dim: #56657a;
+  --pp-dim: #74859d;     /* ≥ 4.6:1 sur --pp-bg, --pp-surface, --pp-surface-2 (#56657a : 2.9-3.3) */
   --pp-bg: #080d15;       /* ex-repli de var(--bg) : --bg n'est défini nulle part */
   --pp-avatar: #223047;
   height: calc(100dvh - 72px);
@@ -555,7 +555,7 @@ body .modal:has(.pp-mn-shell) > #modal-body {
   --pp-border: rgba(255,255,255,.07);
   --pp-border-md: rgba(255,255,255,.11);
   --pp-muted: #7a8fa8;
-  --pp-dim: #56657a;
+  --pp-dim: #74859d;     /* ≥ 4.6:1 sur --pp-bg, --pp-surface, --pp-surface-2 (#56657a : 2.9-3.3) */
   --pp-bg: #080d15;       /* ex-repli de var(--bg) : --bg n'est défini nulle part */
   --pp-avatar: #223047;
   width: 100%;
@@ -778,3 +778,13 @@ body .modal:has(.pp-mn-shell) > #modal-body {
 .pp-rel-duos.is-declared em.pp-rel-dirs { font: inherit; color: var(--text); }
 .pp-rel-duos.is-declared .pp-rel-dir { font-size: 11px; }
 .pp-rel-dir-arrow { color: var(--pp-muted); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .pp-detail-portrait b { color: oklch(from color-mix(in srgb, var(--pp-accent) 50%, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .pp-gallery-portrait b { color: oklch(from color-mix(in srgb, var(--pp-accent) 50%, var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .pp-rel-table-banner button { color: oklch(from var(--rel-color) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .pp-mn-pv-stats em { color: oklch(from color-mix(in srgb,var(--pp-stat,#7eb0ff) 78%,#fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .pp-rel-dir[style*="--sc"] b { color: oklch(from var(--sc) min(l, var(--tx-cap)) c h); }

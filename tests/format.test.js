@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatGold, goldLabel, formatClock, localDayKey, pad2 } from '../assets/js/shared/format.js';
+import { formatGold, goldLabel, formatClock, localDayKey, pad2, textColor } from '../assets/js/shared/format.js';
 
 const nbsp = s => s.replace(/[  ]/g, ' ');
 
@@ -32,4 +32,11 @@ test('pad2 : deux chiffres, nombres plus longs intacts', () => {
   assert.equal(pad2(0), '00');
   assert.equal(pad2(12), '12');
   assert.equal(pad2(123), '123');
+});
+
+test('textColor : même teinte, luminosité plafonnée par --tx-cap', () => {
+  assert.equal(textColor('#f4c430'), 'oklch(from #f4c430 min(l, var(--tx-cap)) c h)');
+  assert.equal(textColor('var(--rc)'), 'oklch(from var(--rc) min(l, var(--tx-cap)) c h)');
+  assert.equal(textColor(''), '');
+  assert.equal(textColor(undefined), '');
 });

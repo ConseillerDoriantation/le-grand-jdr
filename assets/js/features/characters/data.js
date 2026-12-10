@@ -20,6 +20,7 @@ import { makeTechniqueEditor } from '../../shared/technique-editor.js';
 import { simulateDamageType as _dtSimulate, dtBreakEven as _dtBreakEven, DT_AFFINITIES as _DT_AFFINITIES, dtAffinityMult as _dtAffMult } from '../../shared/damage-sim.js';
 import { DEFAULT_UNARMED, isWeaponLikeItem, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, resolveEquippedInventoryIndices, _getBaseTraits, _getAddedTraits, _getTraits } from '../../shared/equipment-utils.js';
 import { jsonClone } from '../../shared/clone.js';
+import { textColor } from '../../shared/format.js';
 export { DEFAULT_UNARMED, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, _getBaseTraits, _getAddedTraits, _getTraits };
 
 // ══════════════════════════════════════════════
@@ -1521,7 +1522,7 @@ function _renderSpellMatricesModal(types) {
           const note = ov.note || '';
           return `<div style="display:flex;align-items:center;gap:.5rem;background:var(--bg-elevated);
             border:1px solid var(--border);border-radius:7px;padding:.4rem .6rem">
-            <span style="min-width:120px;font-size:.85rem;color:${t.color||'var(--text)'};font-weight:600">${t.icon||''} ${_esc(t.label)}</span>
+            <span style="min-width:120px;font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:600">${t.icon||''} ${_esc(t.label)}</span>
             <label style="display:flex;align-items:center;gap:.25rem;font-size:.72rem;color:var(--text-dim)">
               CA /rune
               <input type="number" min="0" max="10" step="1" value="${mod}"
@@ -1596,7 +1597,7 @@ function _renderSpellMatricesModal(types) {
           const a = _spellMatricesDraft.combo_arms[t.id] || {};
           return `<div style="background:var(--bg-elevated);border:1px solid var(--border);
             border-radius:8px;padding:.5rem .7rem">
-            <div style="font-size:.85rem;color:${t.color||'var(--text)'};font-weight:700;margin-bottom:.4rem">
+            <div style="font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:700;margin-bottom:.4rem">
               ${t.icon||''} ${_esc(t.label)}
             </div>
             <div style="display:grid;grid-template-columns:1.4fr .9fr 1fr 1fr .6fr 1.6fr;gap:.35rem;align-items:end">
@@ -1666,7 +1667,7 @@ function _renderSpellMatricesModal(types) {
           const row = _spellMatricesDraft[catKey][t.id] || {};
           return `<div style="background:var(--bg-elevated);border:1px solid var(--border);
             border-radius:8px;padding:.5rem .7rem">
-            <div style="font-size:.85rem;color:${t.color||'var(--text)'};font-weight:700;margin-bottom:.4rem">
+            <div style="font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:700;margin-bottom:.4rem">
               ${t.icon||''} ${_esc(t.label)}
             </div>
             <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:.35rem">

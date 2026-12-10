@@ -1421,3 +1421,14 @@ textarea.npc-inline { resize: vertical; min-height: 2.4em; line-height: 1.6; fon
    modale claire transparaît. Fond opaque de nuit (var() résolu dans l'îlot). */
 [data-theme="light"] .npc-equip-picker.theme-night,
 [data-theme="light"] .npc-equip-manual.theme-night { padding: .75rem; border-radius: var(--r-md); background: var(--surface-1); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .npc-rd-levelchip { color: oklch(from color-mix(in srgb, var(--lv) 70%, white) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-rd-typechip { color: oklch(from color-mix(in srgb, var(--tc) 55%, #fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) button.npc-rd-typechip.is-pick.is-on { color: oklch(from color-mix(in srgb, var(--tc) 50%, #fff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-af-val { color: oklch(from var(--af) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-linkmodal-type { color: oklch(from var(--rc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .npc-equip-rarity { color: oklch(from var(--rarity) min(l, var(--tx-cap)) c h); }

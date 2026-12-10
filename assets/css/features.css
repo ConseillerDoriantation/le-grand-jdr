@@ -4337,3 +4337,17 @@ body .modal:has(.achm) .achm-actions { padding:14px 18px; border-top:1px solid v
 
 /* Thème jour : texte clair fixe posé sur une surface qui suit le thème. */
 [data-theme="light"] .ach-new-stack span { color: var(--gold); }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .hall-filter-num { color: oklch(from var(--c, #7eb0ff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-player-option.active .ach-player-option-count { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-player-option.active .ach-player-option-check { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-mission-group-cats span { color: oklch(from var(--c, #7eb0ff) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .achm-cat:hover { color: oklch(from var(--cc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .achm-cat.is-active { color: oklch(from var(--cc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .achm-contrib.is-active { color: oklch(from var(--cc) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-img-empty small { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .ach-lb-contrib { color: oklch(from var(--c) min(l, var(--tx-cap)) c h); }

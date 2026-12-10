@@ -1211,7 +1211,7 @@ select.input-field { cursor:pointer; }
   transform:translateY(1px);
 }
 .btn-gold {
-  background: linear-gradient(180deg, #6ea5ff 0%, var(--gold) 100%);
+  background: linear-gradient(180deg, #3a73eb 0%, var(--gold-dark) 100%); /* texte blanc ≥ 4.3:1 (#6ea5ff → --gold : 2.6-3.2) */
   border-color:rgba(79,140,255,0.28);
   color:white;
   box-shadow: 0 16px 34px rgba(79,140,255,0.22);
@@ -2193,3 +2193,10 @@ html[data-ui-motion="reduced"] *::after {
   background: color-mix(in srgb, var(--amber) 14%, var(--surface-1));
   border-color: color-mix(in srgb, var(--amber) 46%, var(--border-md));
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .modal-section-title { color: oklch(from var(--modal-accent, var(--gold)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .global-notification-clear { color: oklch(from var(--accent, #76a9ff) min(l, var(--tx-cap)) c h); }

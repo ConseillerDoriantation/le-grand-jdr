@@ -52,6 +52,10 @@
   --emerald-tx:  var(--emerald); /* émeraude lisible en texte (foncé en thème jour) */
   --arcane-tx:   var(--arcane-light); /* violet lisible en texte (foncé en thème jour) */
   --crimson-tx:  var(--crimson-light); /* rouge lisible en texte, y compris sur fond teinté */
+  /* Plafond de luminosité d'un texte coloré par une donnée (rareté, joueur, stat) :
+     color: oklch(from <couleur> min(l, var(--tx-cap)) c h). 1 = aucun effet (nuit,
+     îlots) ; le thème jour l'abaisse. Côté JS : textColor() de shared/format.js. */
+  --tx-cap:      1;
   /* Règle : `color:` utilise --amber-tx / --emerald-tx ; --amber / --emerald restent
      pour les remplissages (fonds, barres, bordures) qui gardent leur teinte vive. */
 
@@ -290,6 +294,7 @@
   --emerald-tx:#036b4f;   /* ≥ 5:1 sur tous les fonds jour (#22c38e nuit : ≈ 2:1) */
   --arcane-tx: #6d28d9;   /* ≥ 4.8:1, même sur un fond teinté violet à 28 % */
   --crimson-tx:#b91c1c;   /* ≥ 4.8:1 sur un fond teinté rouge à 20 % (#dc2626 : 3.6) */
+  --tx-cap:    .48;       /* oklch l ≤ .48 ⇒ ≥ 4.5:1 sur les fonds jour, même teinte */
 
   /* Surfaces sémantiques — valeurs jour (mêmes tons gris bleutés que les
      overrides existants, mais centralisés ici). Espacement/typo = partagés. */
@@ -336,7 +341,7 @@
   background: rgba(0,0,0,0.05) !important;
 }
 [data-theme="light"] .nav-item.active {
-  color: var(--gold) !important;
+  color: var(--gold-dark) !important; /* ≥ 4.9:1 sur le voile bleu (--gold : 4.0) */
   background: rgba(37,99,235,0.09) !important;
 }
 

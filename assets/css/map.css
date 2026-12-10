@@ -755,3 +755,9 @@
   border-color: var(--border-bright);
   color: var(--gold);
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .map-chip--filter.is-active { color: oklch(from var(--chip) min(l, var(--tx-cap)) c h); }

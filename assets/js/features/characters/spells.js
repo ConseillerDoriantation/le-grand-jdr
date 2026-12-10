@@ -26,6 +26,7 @@ import { spellPlayChanges, spellPlayDiff, spellPlaySnapshot } from '../../shared
 import { spellCastFacts, spellFacts, spellEffectLines } from './spell-facts.js';
 import { getRouteSub, setRouteSub } from '../../shared/route.js';
 import { captureViewContext, restoreViewContextAfterRender } from '../../shared/view-context.js';
+import { textColor } from '../../shared/format.js';
 
 // Icône composée (« 🛡️💥 ») : classe qui réduit la police pour tenir dans la case.
 const _GRAPH = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('fr', { granularity: 'grapheme' }) : null;
@@ -2896,7 +2897,7 @@ export async function openSortModal(idx, s) {
       style="flex:1;padding:.42rem .35rem;border-radius:8px;cursor:pointer;transition:all .15s;
       border:2px solid ${sel?opt.col:'var(--border)'};
       background:${sel?opt.col+'18':'var(--bg-elevated)'};text-align:center">
-      <div style="font-size:.76rem;font-weight:700;color:${sel?opt.col:'var(--text-dim)'}">${opt.label}</div>
+      <div style="font-size:.76rem;font-weight:700;color:${sel?textColor(opt.col):'var(--text-dim)'}">${opt.label}</div>
       <div style="font-size:.64rem;color:var(--text-dim);margin-top:.08rem">${opt.detail}</div>
     </button>`;
   }).join('');
@@ -2913,7 +2914,7 @@ export async function openSortModal(idx, s) {
       style="flex:1;padding:.3rem .2rem;border-radius:7px;font-size:.72rem;cursor:pointer;transition:all .15s;
         border:2px solid ${sel?opt.col:'var(--border)'};
         background:${sel?opt.col+'20':'var(--bg-elevated)'};
-        color:${sel?opt.col:'var(--text-dim)'};
+        color:${sel?textColor(opt.col):'var(--text-dim)'};
         font-weight:${sel?'700':'400'}">${opt.label}</button>`;
   }).join('');
 
@@ -3028,7 +3029,7 @@ export async function openSortModal(idx, s) {
               style="flex:1;padding:.45rem .4rem;border-radius:8px;cursor:pointer;transition:all .15s;
               border:2px solid ${sel?opt.color:'var(--border)'};
               background:${sel?opt.color+'18':'var(--bg-elevated)'};text-align:center">
-              <div style="font-size:.78rem;font-weight:700;color:${sel?opt.color:'var(--text-dim)'}">${opt.label}</div>
+              <div style="font-size:.78rem;font-weight:700;color:${sel?textColor(opt.color):'var(--text-dim)'}">${opt.label}</div>
               <div style="font-size:.65rem;color:var(--text-dim);margin-top:.08rem">${opt.detail}</div>
             </button>`;
           }).join('')}
@@ -3218,7 +3219,7 @@ export async function openSortModal(idx, s) {
               style="flex:1;padding:.45rem .4rem;border-radius:8px;cursor:pointer;transition:all .15s;
               border:2px solid ${sel?opt.color:'var(--border)'};
               background:${sel?opt.color+'18':'var(--bg-elevated)'};text-align:center">
-              <div style="font-size:.78rem;font-weight:700;color:${sel?opt.color:'var(--text-dim)'}">${opt.label}</div>
+              <div style="font-size:.78rem;font-weight:700;color:${sel?textColor(opt.color):'var(--text-dim)'}">${opt.label}</div>
               <div style="font-size:.65rem;color:var(--text-dim);margin-top:.08rem">${opt.detail}</div>
             </button>`;
           }).join('')}
@@ -4412,7 +4413,7 @@ function _selectDeplMode(mode) {
     const active = v === mode;
     btn.style.borderColor = active ? col : 'var(--border)';
     btn.style.background  = active ? col+'20' : 'var(--bg-elevated)';
-    btn.style.color       = active ? col : 'var(--text-dim)';
+    btn.style.color       = active ? textColor(col) : 'var(--text-dim)';
     btn.style.fontWeight  = active ? '700' : '400';
   });
   _updateSortPreview();
@@ -4433,7 +4434,7 @@ function _selectAmpMode(mode) {
     const active = v === mode;
     btn.style.borderColor = active ? col : 'var(--border)';
     btn.style.background  = active ? col+'18' : 'var(--bg-elevated)';
-    const t = btn.querySelector('div'); if (t) t.style.color = active ? col : 'var(--text-dim)';
+    const t = btn.querySelector('div'); if (t) t.style.color = active ? textColor(col) : 'var(--text-dim)';
   });
   if (mode === 'deplacement') _selectDeplMode(_deplModeEdit || 'self');
   _refreshConditionalSections();   // masque/affiche Dégâts selon le mode
@@ -4452,7 +4453,7 @@ function _selectZoneShape(shape) {
     const col = SHAPE_COL[btn.dataset.val] || '#4f8cff';
     btn.style.borderColor = active ? col : 'var(--border)';
     btn.style.background  = active ? col + '18' : 'var(--bg-elevated)';
-    btn.style.color       = active ? col : 'var(--text-dim)';
+    btn.style.color       = active ? textColor(col) : 'var(--text-dim)';
   });
   _updateSortPreview();
 }
@@ -4471,7 +4472,7 @@ function _selectActionMode(mode) {
     btn.style.borderColor = active ? col : 'var(--border)';
     btn.style.background = active ? col + '18' : 'var(--bg-elevated)';
     const t = btn.querySelector('div');
-    if (t) t.style.color = active ? col : 'var(--text-dim)';
+    if (t) t.style.color = active ? textColor(col) : 'var(--text-dim)';
   });
   _refreshRunesSection?.(ACTION_RUNE);
   _updateSortPreview();
@@ -4514,7 +4515,7 @@ function _selectProtMode(mode) {
     const active = v === mode;
     btn.style.borderColor = active ? col : 'var(--border)';
     btn.style.background  = active ? col+'18' : 'var(--bg-elevated)';
-    btn.querySelector('div').style.color = active ? col : 'var(--text-dim)';
+    btn.querySelector('div').style.color = active ? textColor(col) : 'var(--text-dim)';
   });
   // Section Durée base : visible si Protection mode CA actif
   const dureeSec = document.getElementById('s-duree-base-section');
