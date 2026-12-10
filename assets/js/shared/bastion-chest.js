@@ -5,6 +5,19 @@ const quantity = item => item.qte == null || item.qte === '' ? 1 : Number(item.q
 const signature = item => JSON.stringify(item, (_, value) => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value);
 
+// `id` identifie la ligne du coffre, pas l'article du catalogue. Les anciens
+// dépôts ou productions peuvent porter la référence hors du snapshot original.
+export function bastionChestDocumentItem(entry) {
+  const original = entry.originalItem || entry;
+  return {
+    itemId: original.itemId || entry.itemId || entry.shopItemId || '',
+    nom: original.nom || entry.nom,
+    readableTitle: original.readableTitle || entry.readableTitle,
+    readableContent: original.readableContent || entry.readableContent,
+    hasReadableContent: original.hasReadableContent === true || entry.hasReadableContent === true,
+  };
+}
+
 // Ne groupe que des copies exactes, pour ne pas troquer un exemplaire amélioré
 // contre son homonyme. Les anciennes piles multi-unités restent individuelles.
 export function bastionDepositGroups(character) {

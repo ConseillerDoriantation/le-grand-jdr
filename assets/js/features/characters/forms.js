@@ -2,7 +2,8 @@ import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { setTargetCharacter } from '../../shared/character-navigation.js';
 import { registerActions } from '../../core/actions.js';
-import { addToCol, updateInCol, deleteFromCol, loadCollectionWhere, loadCollection } from '../../data/firestore.js';
+import { addToCol, updateInCol, deleteFromCol, loadCollectionWhere, loadCollection, deleteAdventureCharactersAndQuestLinks } from '../../data/firestore.js';
+import { planQuestCharacterCleanup } from '../../shared/character-removal.js';
 import { trySave } from '../../shared/crud.js';
 import { openModal, closeModal, confirmModal, modalSection } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
@@ -466,9 +467,16 @@ export async function deleteChar(id) {
 
 // Chemin historique « Quitter l'aventure » : un joueur peut partir sans avoir
 // les droits MJ sur les données des autres. Ne pas utiliser pour deleteChar.
-export async function purgeCharacter(id) {
-  await deleteFromCol('characters', id);
+export async function purgeCharacters(ids) {
+  const adventureId = STATE.adventure?.id;
+  await deleteAdventureCharactersAndQuestLinks(adventureId, ids);
+  for (const id of ids) {
+    if (STATE.adventure?.id !== adventureId) return;
+    await _purgeDeletedCharacterReferences(id, adventureId);
+  }
+}
 
+async function _purgeDeletedCharacterReferences(id, adventureId) {
   // ── Cascades de nettoyage (best-effort, non bloquantes) ───────────────────
   // Chaque bloc est isolé : un refus de règle (ex: joueur sans droit sur une
   // collection MJ) ne doit pas empêcher les autres nettoyages ni la réussite
@@ -480,30 +488,14 @@ export async function purgeCharacter(id) {
       await Promise.all(linked.map(p => deleteFromCol('players', p.id)));
     } catch (e2) { console.warn('[deleteChar] cascade players :', e2); }
 
-    // ── quests — retirer des participants ─────────────────────────────────────
-    try {
-      const quests = await loadCollection('quests');
-      await Promise.all(quests.map(q => {
-        const parts = q.participants || [];
-        if (!parts.includes(id)) return;
-        return updateInCol('quests', q.id, { participants: parts.filter(x => x !== id) });
-      }));
-    } catch (e2) { console.warn('[deleteChar] cascade quests :', e2); }
-
     // ── story — retirer des groupes de missions ───────────────────────────────
-    try {
-      const stories = await loadCollection('story');
-      await Promise.all(stories.map(s => {
-        if (!s.groupes?.length) return;
-        const updated = s.groupes.map(g => ({
-          ...g,
-          membres: (g.membres || []).filter(mid => mid !== id),
-        }));
-        const changed = updated.some((g, i) => g.membres.length !== (s.groupes[i]?.membres||[]).length);
-        if (!changed) return;
-        return updateInCol('story', s.id, { groupes: updated });
-      }));
-    } catch (e2) { console.warn('[deleteChar] cascade story :', e2); }
+    if (STATE.isAdmin) {
+      try {
+        const story = await loadCollection('story');
+        if (STATE.adventure?.id !== adventureId) return;
+        await Promise.all(planQuestCharacterCleanup([id], { story }).map(change => updateInCol('story', change.id, change.data)));
+      } catch (e2) { console.warn('[deleteChar] cascade story :', e2); }
+    }
 
     // ── achievements — retirer des contributeurs ──────────────────────────────
     try {
