@@ -4,8 +4,9 @@
 //
 //   node tools/css-tokens.mjs           → rapport : valeurs en dur restantes par échelle
 //   node tools/css-tokens.mjs --strict  → code de sortie 1 si une valeur en dur est
-//                                         IDENTIQUE à un token, ou un z-index ≥ 500
-//                                         en dur (pre-commit, CI)
+//                                         IDENTIQUE à un token, une taille de police
+//                                         en px à ≤ 0,5 px d'un cran de l'échelle,
+//                                         ou un z-index ≥ 500 en dur (pre-commit, CI)
 //   node tools/css-tokens.mjs --fix     → remplace ces valeurs par var(--token)
 //   node tools/css-tokens.mjs --media   → + détail des @media hors de l'échelle
 //                                         `@breakpoints` déclarée en tête de tokens.css
@@ -14,6 +15,8 @@
 // rendu : taille de police en px (pas les rem : la racine varie de 16 à 19 px),
 // durée de transition/animation (la 1re durée d'un élément = sa durée, jamais son
 // délai), couche z-index globale (≥ 999 ; les petits z-index locaux restent).
+// Taille à ≤ 0,5 px d'un cran (11.5px, 12.5px…) : pas de remplacement auto (ça
+// change le rendu d'un demi-pixel), mais --strict la refuse : prendre le cran.
 // Couleurs : rapport seulement. Un hex identique à un token de la palette nuit ne
 // suit pas le thème jour, mais le remplacer CHANGE le thème jour (un texte clair
 // sur une image sombre doit le rester) : à traiter composant par composant.
@@ -93,6 +96,7 @@ function rewriteCss(css, hit) {
 // ── Mesures ───────────────────────────────────────────────────────────────────
 const files = fs.readdirSync(CSS_DIR).filter(f => f.endsWith('.css') && !EXCLUDED.has(f)).sort();
 const exact = new Map(); // fichier → { échelle: n }
+const nearFont = []; // tailles px à ≤ 0,5 px d'un cran (hors valeur exacte)
 const totals = { fontLiteral: 0, fontDistinct: new Set(), durLiteral: 0, zLiteral: 0, hex: 0, media: new Set() };
 for (const file of files) {
   const full = path.join(CSS_DIR, file);
@@ -103,7 +107,11 @@ for (const file of files) {
   if (fix && next !== css) fs.writeFileSync(full, next);
 
   const code = (fix ? next : css).replace(/\/\*[\s\S]*?\*\//g, '');
-  for (const m of code.matchAll(/font-size\s*:\s*(\d*\.?\d+(?:px|r?em))/g)) { totals.fontLiteral++; totals.fontDistinct.add(m[1]); }
+  for (const m of code.matchAll(/font-size\s*:\s*(\d*\.?\d+(?:px|r?em))/g)) {
+    totals.fontLiteral++; totals.fontDistinct.add(m[1]);
+    const px = /px$/.test(m[1]) ? parseFloat(m[1]) : null;
+    if (px != null && !FONT.has(px) && [...FONT.keys()].some(s => Math.abs(s - px) <= 0.5)) nearFont.push(`${file} ${m[1]}`);
+  }
   for (const m of code.matchAll(/(?:transition|animation)(?:-duration)?\s*:([^;{}]*)/g)) {
     totals.durLiteral += splitTop(m[1]).filter(item => TIME.test(item)).length;
   }
@@ -132,5 +140,6 @@ console.log(`  points de rupture       ${totals.media.size} largeurs @media dist
 if (mediaDetail) console.log('    ' + [...offScale].sort((a, b) => b[1] - a[1]).map(([w, n]) => `${w}px ×${n}`).join(' · '));
 // Couches globales : toutes rattachées à une famille --z-* depuis le lot 4 → une
 // nouvelle valeur en dur ≥ 500 échoue aussi en --strict.
+if (nearFont.length) console.log(`  ❌ font-size à ≤ 0,5 px d'un cran --fs-* : ${nearFont.length} (${nearFont.slice(0, 5).join(', ')}${nearFont.length > 5 ? '…' : ''}) — prendre le token`);
 if (strict && totals.zLiteral) console.log('  ❌ z-index ≥ 500 en dur : utiliser une couche --z-* de tokens.css (calc(var(--z-x) + n))');
-process.exitCode = strict && !fix && (exactTotal || totals.zLiteral) ? 1 : 0;
+process.exitCode = strict && !fix && (exactTotal || totals.zLiteral || nearFont.length) ? 1 : 0;

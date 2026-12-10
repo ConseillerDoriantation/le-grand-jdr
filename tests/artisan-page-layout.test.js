@@ -53,7 +53,7 @@ test('la colonne Équipement reprend la densité et les proportions de la maquet
   assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-category \{[^}]*height:28px;[^}]*border-radius:8px;[^}]*font-size:var\(--fs-xs\)/);
   assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-card \{[^}]*grid-template-columns:40px minmax\(0,1fr\) auto/);
   assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-visual \{[^}]*width:40px;[^}]*height:40px/);
-  assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-name \{[^}]*font-size:13px;[^}]*font-weight:600/);
+  assert.match(css, /body \.sh-artisan-page \.art-equipment-pane \.art-item-name \{[^}]*font-size:var\(--fs-dense\);[^}]*font-weight:600/);
   assert.match(css, /body \.sh-artisan-page \.art-equipment-pane #art-inline-item-list \{[^}]*overflow-y:auto/);
 });
 

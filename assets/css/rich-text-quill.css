@@ -36,7 +36,7 @@
 .rtq-toolbar .rtq-style:hover, .rtq-toolbar .rtq-style.is-active { border-color: var(--rtq-border-strong); color: var(--rtq-text); }
 .rtq-style .rtq-ico, .rtq-toolbar .rtq-aa .rtq-ico, .rtq-toolbar [data-rtq-menu='align'] .rtq-ico:last-child { width: 10px; height: 10px; opacity: .65; }
 .rtq-toolbar [data-rtq-menu='align'] .rtq-ico:first-child { width: 16px; height: 16px; opacity: 1; }
-.rtq-toolbar .rtq-aa { width: 36px; flex-basis: 36px; padding-inline: 4px; font-size: 11px; letter-spacing: -.25px; }
+.rtq-toolbar .rtq-aa { width: 36px; flex-basis: 36px; padding-inline: 4px; font-size: var(--fs-2xs); letter-spacing: -.25px; }
 .rtq-color-letter { position: relative; display: grid; place-items: center; width: 18px; height: 23px; font: 700 15px/1 Georgia, serif; }
 .rtq-color-letter i { position: absolute; right: 1px; bottom: 1px; left: 1px; height: 3px; border-radius: 2px; background: var(--rtq-soft); }
 .rtq-toolbar .rtq-insert { width: auto; flex-basis: auto; padding-inline: 7px 9px; }
@@ -80,19 +80,19 @@
   position: absolute; z-index: 30; min-width: 200px; padding: 6px; border: 1px solid var(--rtq-border-strong); border-radius: 12px;
   background: var(--rtq-surface-3); color: var(--rtq-text); box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
 }
-.rtq-pop h4 { margin: 0; padding: 6px 8px 4px; color: var(--rtq-dim); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.rtq-pop h4 { margin: 0; padding: 6px 8px 4px; color: var(--rtq-dim); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .rtq-menu-item {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 7px 8px; border: 0; border-radius: 8px;
   background: transparent; color: var(--rtq-soft); text-align: left; font: 400 13px/1.3 var(--font-body); cursor: pointer;
 }
 .rtq-menu-item:hover, .rtq-menu-item.is-selected, .rtq-menu-item.is-active { background: var(--rtq-surface-4); color: var(--rtq-text); }
 .rtq-menu-item > span:nth-last-child(1) { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.rtq-menu-item b { font-size: 13px; font-weight: 600; }
-.rtq-menu-item small { margin-top: 1px; overflow: hidden; color: var(--rtq-dim); font-size: 11.5px; text-overflow: ellipsis; white-space: nowrap; }
+.rtq-menu-item b { font-size: var(--fs-dense); font-weight: 600; }
+.rtq-menu-item small { margin-top: 1px; overflow: hidden; color: var(--rtq-dim); font-size: var(--fs-xs); text-overflow: ellipsis; white-space: nowrap; }
 .rtq-menu-item kbd { margin-left: auto; }
 .rtq-menu-mark {
   display: inline-flex !important; flex: 0 0 28px !important; align-items: center; justify-content: center; width: 28px; height: 28px;
-  border: 1px solid var(--rtq-border); border-radius: 8px; background: var(--rtq-surface-2); color: var(--rtq-muted); font-size: 11px; font-weight: 700;
+  border: 1px solid var(--rtq-border); border-radius: 8px; background: var(--rtq-surface-2); color: var(--rtq-muted); font-size: var(--fs-2xs); font-weight: 700;
 }
 .rtq-menu-mark .rtq-ico { width: 15px; height: 15px; }
 .rtq-preview-h2 { color: var(--rtq-text); font: 600 17px/1.2 var(--font-display); }
@@ -108,7 +108,7 @@
 .rtq-menu-item[data-rtq-tone='dice'] { --rtq-tone: #34d6a0; }
 .rtq-menu-item[data-rtq-tone='mention'], .rtq-menu-item[data-rtq-tone='image'] { --rtq-tone: #8497b0; }
 .rtq-pop--results { width: 340px; max-height: 390px; overflow: hidden; }
-.rtq-avatar { display: inline-flex !important; flex: 0 0 28px !important; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: rgb(79 140 255 / 20%); color: var(--rtq-accent-2); font-size: 11px; font-weight: 800; }
+.rtq-avatar { display: inline-flex !important; flex: 0 0 28px !important; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: rgb(79 140 255 / 20%); color: var(--rtq-accent-2); font-size: var(--fs-2xs); font-weight: 800; }
 .rtq-avatar[data-kind='joueur'] { background: rgb(236 72 153 / 17%); color: #f083c2; }
 .rtq-avatar[data-kind='pnj'] { background: rgb(240 164 107 / 16%); color: #f0a46b; }
 .rtq-avatar[data-kind='objet'] { border-radius: 8px; background: rgb(244 196 48 / 14%); color: #f4c430; }
@@ -139,7 +139,7 @@
 .rtq-table-options label { display: inline-flex; align-items: center; gap: 6px; color: var(--rtq-muted); font-size: var(--fs-xs); cursor: pointer; }
 .rtq-table-options input { width: 14px; height: 14px; margin: 0; accent-color: var(--rtq-accent); }
 .rtq-pop--form { width: min(340px, calc(100% - 16px)); }
-.rtq-pop--form label { display: flex; flex-direction: column; gap: 5px; padding: 6px; color: var(--rtq-muted); font-size: 11.5px; }
+.rtq-pop--form label { display: flex; flex-direction: column; gap: 5px; padding: 6px; color: var(--rtq-muted); font-size: var(--fs-xs); }
 .rtq-pop--form input, .rtq-find input { height: 32px; min-width: 0; padding: 0 10px; border: 1px solid var(--rtq-border); border-radius: 8px; outline: 0; background: var(--rtq-sunken); color: var(--rtq-text); font: 400 12.5px/1 var(--font-body); }
 .rtq-pop--form input:focus, .rtq-find input:focus { border-color: var(--rtq-accent); }
 .rtq-pop--form > div { display: flex; justify-content: flex-end; gap: 6px; padding: 5px 6px 6px; }
@@ -152,8 +152,8 @@
 .rtq-bubble, .rtq-context { display: flex; align-items: center; gap: 1px; min-width: 0; padding: 4px; border-radius: 11px; background: var(--rtq-surface-4); }
 .rtq-bubble button, .rtq-context button { width: 28px; height: 28px; flex-basis: 28px; color: var(--rtq-soft); }
 .rtq-context { max-width: calc(100% - 16px); }
-.rtq-context button { width: auto; flex-basis: auto; padding-inline: 8px; font-size: 11px; }
-.rtq-context span { padding-inline: 5px; color: var(--rtq-dim); font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.rtq-context button { width: auto; flex-basis: auto; padding-inline: 8px; font-size: var(--fs-2xs); }
+.rtq-context span { padding-inline: 5px; color: var(--rtq-dim); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
 .rtq-context button.is-danger { color: #ff5a7e; }
 .rtq-context--table { max-width: min(760px, calc(100% - 16px)); overflow-x: auto; scrollbar-width: thin; }
 .rtq-context--table > i { align-self: stretch; flex: 0 0 1px; width: 1px; margin: 3px 2px; background: var(--rtq-border); }
@@ -164,15 +164,15 @@
 .rtq-find-field { display: flex; flex: 1 1 180px; align-items: center; gap: 6px; min-width: 0; height: 32px; padding: 0 4px 0 9px; border: 1px solid var(--rtq-border); border-radius: 8px; background: var(--rtq-surface); color: var(--rtq-dim); }
 .rtq-find-field:focus-within { border-color: var(--rtq-accent); }
 .rtq-find-field input { flex: 1; height: 30px; padding: 0; border: 0; background: transparent; }
-.rtq-find-field > span { min-width: 40px; font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
+.rtq-find-field > span { min-width: 40px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; text-align: center; white-space: nowrap; }
 .rtq-find button { height: 30px; padding: 0 9px; border: 0; border-radius: 8px; background: transparent; color: var(--rtq-muted); font: 600 12px/1 var(--font-body); cursor: pointer; }
 .rtq-find button:hover, .rtq-find button.is-active { background: var(--rtq-surface-3); color: var(--rtq-text); }
-.rtq-find-field button { height: 23px; min-width: 27px; padding-inline: 5px; font-size: 11px; }
+.rtq-find-field button { height: 23px; min-width: 27px; padding-inline: 5px; font-size: var(--fs-2xs); }
 .rtq-find .rtq-ico { width: 15px; height: 15px; }
 .rtq-find-text { border: 1px solid var(--rtq-border) !important; background: var(--rtq-surface-2) !important; }
 
 /* Typographie partagée édition / lecture. */
-.rtc { color: var(--rtq-soft, var(--text-soft)); font-size: 14.5px; line-height: 1.7; }
+.rtc { color: var(--rtq-soft, var(--text-soft)); font-size: var(--fs-sm); line-height: 1.7; }
 .rtc > * + * { margin-top: .7em; }
 .rtc h2 { clear: both; margin: 1.3em 0 0; color: var(--rtq-text, var(--text)); font: 600 1.45em/1.3 var(--font-display); letter-spacing: .01em; }
 .rtc h3 { clear: both; margin: 1.2em 0 0; color: var(--rtq-text, var(--text)); font-size: 1.05em; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }

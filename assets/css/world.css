@@ -33,7 +33,7 @@
   box-shadow: none;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-dense);
 }
 .world-search input::placeholder { color: var(--text-dim); }
 
@@ -98,7 +98,7 @@
 }
 .world-nav-head span {
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
 }
 
 .world-nav-list {
@@ -119,7 +119,7 @@
   padding: 10px 14px 12px;
   border-top: 1px solid var(--border);
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.35;
 }
 .world-nav-foot svg { flex-shrink: 0; }
@@ -208,7 +208,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 800;
   letter-spacing: .08em;
   text-overflow: ellipsis;
@@ -222,7 +222,7 @@
   border: 1px solid var(--border-md);
   border-radius: 999px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   text-align: center;
 }
@@ -312,7 +312,7 @@
 }
 .world-nav-title {
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -322,7 +322,7 @@
 .world-nav-snippet {
   overflow: hidden;
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -458,7 +458,7 @@
 }
 .world-section-meta {
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-dense);
 }
 .world-hidden-badge {
   display: inline-flex;
@@ -513,7 +513,7 @@
   background: transparent;
   color: var(--text-soft);
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: var(--fs-dense);
   white-space: nowrap;
 }
 .world-toc-chip:hover { color: var(--text); }
@@ -564,14 +564,14 @@
 }
 .world-pager-link small {
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   letter-spacing: .08em;
   text-transform: uppercase;
 }
 .world-pager-link strong {
   overflow: hidden;
-  font-size: 14.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -601,7 +601,7 @@
 .world-toc { display: none; }
 .world-toc-label {
   color: var(--text-dim);
-  font-size: 11px;
+  font-size: var(--fs-2xs);
   font-weight: 800;
   letter-spacing: .1em;
   text-transform: uppercase;
@@ -619,11 +619,11 @@
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  font-size: 13px;
+  font-size: var(--fs-dense);
   line-height: 1.35;
   text-align: left;
 }
-.world-toc-link.is-sub { padding-left: 25px; font-size: 12.5px; }
+.world-toc-link.is-sub { padding-left: 25px; font-size: var(--fs-dense); }
 .world-toc-link:hover { color: var(--text); }
 .world-toc-link.is-active {
   border-left-color: var(--gold);
@@ -833,7 +833,7 @@
 .world-nav-mobile-text small {
   overflow: hidden;
   color: var(--text-dim);
-  font-size: 10.5px;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   letter-spacing: .08em;
   text-overflow: ellipsis;
@@ -842,7 +842,7 @@
 }
 .world-nav-mobile-text strong {
   overflow: hidden;
-  font-size: 14.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -27,7 +27,7 @@
 .ag-menu-btn {
   list-style: none; cursor: pointer; width: 34px; height: 34px; border-radius: var(--r-full);
   border: 1px solid var(--border-md); background: var(--surface-1); color: var(--text-muted);
-  display: inline-flex; align-items: center; justify-content: center; font-size: 18px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; font-size: var(--fs-md); line-height: 1;
 }
 .ag-menu-btn::-webkit-details-marker { display: none; }
 .ag-menu[open] .ag-menu-btn { color: var(--text); border-color: var(--border-strong); }
@@ -39,14 +39,14 @@
 }
 .ag-menu-pop button {
   text-align: left; padding: 8px 10px; border-radius: 8px; border: 0; background: none;
-  color: var(--text-soft); font: inherit; font-size: 12.5px; cursor: pointer;
+  color: var(--text-soft); font: inherit; font-size: var(--fs-dense); cursor: pointer;
 }
 .ag-menu-pop button:hover { background: var(--surface-2); color: var(--text); }
 
 .ag-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .ag-tabs::-webkit-scrollbar { display: none; }
 .ag-tab {
-  position: relative; padding: 11px 16px 13px; font-size: 13.5px; font-weight: 500;
+  position: relative; padding: 11px 16px 13px; font-size: var(--fs-sm); font-weight: 500;
   color: var(--text-muted); white-space: nowrap; background: none; border: 0; cursor: pointer;
   display: flex; align-items: center; gap: 8px; transition: color .18s;
 }
@@ -57,7 +57,7 @@
   border-radius: 2px 2px 0 0; background: var(--gold);
 }
 .ag-tab-cnt {
-  font-size: 10.5px; padding: 1px 6px; border-radius: var(--r-full);
+  font-size: var(--fs-2xs); padding: 1px 6px; border-radius: var(--r-full);
   background: var(--surface-2); color: var(--text-dim); font-variant-numeric: tabular-nums;
 }
 .ag-tab.is-on .ag-tab-cnt { background: var(--gold-glow); color: var(--gold-2); }
@@ -77,7 +77,7 @@
 
 /* ── PINCEAU ─────────────────────────────────────────────────────────────── */
 
-.ag-save-status { font-size: 11px; font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
+.ag-save-status { font-size: var(--fs-2xs); font-weight: 600; white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
 .ag-save-status.is-pending { color: var(--text-dim); }
 .ag-save-status.is-saving  { color: var(--gold-2); }
 .ag-save-status.is-saved   { color: var(--emerald-tx); }
@@ -97,7 +97,7 @@
 
 .ag-c-bar { display: flex; flex-direction: column; gap: 5px; }
 
-.ag-c-bar small { font-size: 10.5px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.ag-c-bar small { font-size: var(--fs-2xs); color: var(--text-dim); font-variant-numeric: tabular-nums; }
 .ag-c-bar small b { color: var(--emerald-tx); font-weight: 600; }
 
 /* ── COMPARATEUR ─────────────────────────────────────────────────────────── */
