@@ -207,7 +207,14 @@ function _cacheInvalidateWhere(path) {
 // Toute écriture réussie de cette couche passe par un _cachePatch* : on y
 // invalide les requêtes `where` et on signale la collection modifiée (le
 // résumé du dashboard tenu par le MJ s'y accroche).
+// Génération par chemin : une écriture la fait avancer, et une lecture partie
+// AVANT ne remplit plus le cache à son retour (elle y remettrait l'état
+// d'avant l'écriture pour tout le TTL). Le résultat est quand même renvoyé.
+const _pathGen = new Map();
+const _genOf = path => _pathGen.get(path) || 0;
+
 function _afterWrite(path) {
+  _pathGen.set(path, _genOf(path) + 1);
   _cacheInvalidateWhere(path);
   const col = String(path).split('/').pop();
   // MJ : une écriture sur une collection indexée (VTT, palette…) doit atteindre
@@ -238,6 +245,8 @@ function _cacheForgetDoc(path, id) {
   _afterWrite(path);
   _cache.delete(`${path}:all`);
   _cache.delete(`${path}:${id}`);
+  // Une lecture en vol date d'avant l'écriture : ne plus la partager.
+  for (const key of [..._inflight.keys()]) if (key.startsWith(`${path}:`)) _inflight.delete(key);
 }
 
 function _cachePatchAdd(path, docData) {
@@ -739,11 +748,12 @@ export async function loadCollection(col, { silent = false } = {}) {
   if (_inflight.has(key)) return _inflight.get(key);
 
   // 4. Fetch (servi du cache IndexedDB de Firestore si dispo)
+  const gen = _genOf(path);
   const promise = (async () => {
     try {
       const snap = await getDocs(collection(db, path));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      _cacheSet(key, data);
+      if (_genOf(path) === gen) _cacheSet(key, data);
       return data;
     } catch (e) {
       _handleFirestoreError(e, `loadCollection(${path})`, { silent });
@@ -808,6 +818,7 @@ export async function exportAdventure(advId, { includeLog = false, includeDiscus
   // Les discussions sont des sous-collections par haut-fait : elles ne sont
   // jamais lues en masse par la galerie, seulement ici lors d'un export MJ, et
   // sur demande : 1 requête par haut-fait (≥ 1 lecture même vide + règles).
+  let discussionsFailed = false;
   const discussions = !includeDiscussions ? [] : [...new Set([...(collections.achievements || []), ...(collections.achievements_secret || [])]
     .map(item => achievementDiscussionCollection(item.id)).filter(Boolean))];
   const readDiscussion = async col => {
@@ -822,6 +833,7 @@ export async function exportAdventure(advId, { includeLog = false, includeDiscus
       for (let i = 1; i < discussions.length; i += 12) await Promise.all(discussions.slice(i, i + 12).map(readDiscussion));
     } catch (error) {
       console.warn('[firestore] Export des discussions de hauts-faits indisponible', error?.code || error);
+      discussionsFailed = true;
     }
   }
 
@@ -832,6 +844,8 @@ export async function exportAdventure(advId, { includeLog = false, includeDiscus
     adventureId: advId,
     adventure: rootSnap.exists() ? { id: rootSnap.id, ...rootSnap.data() } : null,
     collections,
+    // Contenu volontairement absent ou illisible : le fichier le dit lui-même.
+    ...(includeDiscussions && !discussionsFailed ? {} : { omitted: [discussionsFailed ? 'achievementDiscussions:error' : 'achievementDiscussions'] }),
   };
 }
 
@@ -934,11 +948,12 @@ export async function loadCollectionWhere(col, field, op, value) {
   const cached = _cacheGet(key);
   if (cached) return cached;
   if (_inflight.has(key)) return _inflight.get(key);
+  const gen = _genOf(path);
   const promise = (async () => {
     try {
       const snap = await getDocs(query(collection(db, path), where(field, op, value)));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      _cacheSet(key, data);
+      if (_genOf(path) === gen) _cacheSet(key, data);
       return data;
     } catch (e) {
       _handleFirestoreError(e, `loadCollectionWhere(${path})`);
@@ -981,11 +996,12 @@ export async function loadRecentCollection(col, { field = 'createdAt', max = 500
   const cached = _cacheGet(key);
   if (cached) return cached;
   if (_inflight.has(key)) return _inflight.get(key);
+  const gen = _genOf(path);
   const promise = (async () => {
     try {
       const snap = await getDocs(query(collection(db, path), orderBy(safeField, 'desc'), limit(safeMax)));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      _cacheSet(key, data);
+      if (_genOf(path) === gen) _cacheSet(key, data);
       return data;
     } catch (e) {
       _handleFirestoreError(e, `loadRecentCollection(${path})`);
@@ -1044,11 +1060,12 @@ async function _readDoc(col, id, { silent } = {}) {
 
   // 4. Coalescing + fetch
   if (_inflight.has(liveKey)) return _inflight.get(liveKey);
+  const gen = _genOf(path);
   const promise = (async () => {
     try {
       const snap = await getDoc(doc(db, path, id));
       const data = snap.exists() ? snap.data() : null;
-      if (data) _cacheSet(liveKey, data);
+      if (data && _genOf(path) === gen) _cacheSet(liveKey, data);
       return data;
     } catch (e) {
       if (silent) console.debug(`[firestore] silent read failed: ${path}/${id}`, e?.code || e);

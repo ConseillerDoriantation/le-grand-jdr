@@ -172,6 +172,8 @@ export function bindAchievementDiscussion(overlay, item) {
         if (inContext() && listening) list.innerHTML = '<p class="ach-discussion-status">Commentaires indisponibles pour le moment.</p>';
       } }),
     ];
+    // Sélecteur ouvert pendant l'attente de l'abonnement : son `toggle` a été ignoré.
+    if (picker.open) { loadEmotes(); renderPicker(); }
   };
 
   picker.addEventListener('toggle', () => {

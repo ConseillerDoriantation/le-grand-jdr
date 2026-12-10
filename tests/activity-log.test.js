@@ -104,3 +104,14 @@ test('purge : jours au-delà de la rétention supprimés par lots, sans repartir
   assert.equal(batch.days[11], '2027-01-01');
   assert.equal(activityPrunePlan(batch.through, late).days[0], '2027-01-21');
 });
+
+test('purge : date du serveur web, jamais l’horloge locale seule ; verrou posé avant toute attente', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const tracker = (await readFile(new URL('../assets/js/shared/activity-tracker.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
+  const flush = tracker.slice(tracker.indexOf('async function _flush'), tracker.indexOf('function _tick'));
+  assert.ok(flush.indexOf('_flushing = true') < flush.indexOf('await _serverNow()'), 'verrou avant l’attente');
+  assert.ok(flush.indexOf('await _serverNow()') < flush.indexOf('const state = _read();'), 'tampon relu après l’attente');
+  assert.match(flush, /const prune = serverNow \? activityPrunePlan\(state\.prunedThrough, serverNow\) : null;/);
+  assert.match(tracker, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store' \}\)/);
+  assert.match(tracker, /Date\.parse\(res\.headers\.get\('date'\) \|\| ''\)/);
+});

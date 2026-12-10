@@ -966,6 +966,7 @@ async function _writeBastionDirectory(id, change, writes = []) {
 function _bastionChoose(id) {
   if (id === STORE.bastionId || STORE.transferInProgress || STORE.investmentInProgress) return;
   if (!bastionSignalSnapshot().choices.some(entry => entry.id === id)) return;
+  _bastionFlushBagDeposit(); // les clics en attente partent vers le Bastion où ils ont été faits
   STORE.roomSel = null;
   if (getRouteSub('bastion').startsWith('room:')) setRouteSub('bastion', 'salles', { replace: true });
   chooseBastion(id);
@@ -1092,9 +1093,11 @@ function _bastionRefreshDepositMax() {
   if (info) info.textContent = maxQte ? `(maximum : ${maxQte})` : '';
 }
 
-async function _bastionChestTransfer(char, plan, { deposit = false, onSuccess } = {}) {
-  const { bastionId } = STORE;
-  if (!bastionId || !canControlCharacter(char) || (!deposit && !STATE.isAdmin) || STORE.transferInProgress) return;
+// bastionId : par défaut le Bastion affiché ; un dépôt groupé de Ma besace
+// passe celui où les clics ont été faits (il a pu changer pendant l'attente).
+async function _bastionChestTransfer(char, plan, { deposit = false, onSuccess, bastionId = STORE.bastionId } = {}) {
+  if (!bastionId || !canControlCharacter(char) || (!deposit && !STATE.isAdmin)) return;
+  if (STORE.transferInProgress) return 'busy';
   STORE.transferInProgress = true;
   try {
     const result = await runDocsTransaction([
@@ -1129,11 +1132,21 @@ async function _bastionDoDeposit(button) {
   await _bastionDepositItem(char, groupKey, amount, () => { if (button.isConnected) closeModal(); });
 }
 
-async function _bastionDepositItem(char, groupKey, amount, onSuccess) {
+// upTo (Ma besace) : la quantité demandée est un plafond, ramené dans la
+// transaction à ce que l'inventaire et le coffre relus permettent encore.
+// La modale garde la validation stricte de la quantité saisie.
+async function _bastionDepositItem(char, groupKey, amount, onSuccess, { upTo = false, bastionId } = {}) {
   const id = newDocId('bastion'), actorUid = STATE.user?.uid || '', now = Date.now();
-  await _bastionChestTransfer(char, (b, freshChar) => planBastionDeposit({
-    bastion: b, character: { ...freshChar, id: char.id }, key: groupKey, amount, available: _bastionCapacity(b) - _bastionInvCount(b), actorUid, id, now,
-  }), { deposit: true, onSuccess });
+  return _bastionChestTransfer(char, (b, freshChar) => {
+    const available = _bastionCapacity(b) - _bastionInvCount(b);
+    let qty = amount;
+    if (upTo) {
+      const group = bastionDepositGroups(freshChar).find(entry => entry.key === groupKey);
+      if (group) qty = Math.min(qty, group.totalQte);
+      if (available >= 1) qty = Math.min(qty, available);
+    }
+    return planBastionDeposit({ bastion: b, character: { ...freshChar, id: char.id }, key: groupKey, amount: qty, available, actorUid, id, now });
+  }, { deposit: true, onSuccess, ...(bastionId ? { bastionId } : {}) });
 }
 
 // Un clic = une unité de la ligne exacte (variantes de même nom comprises).
@@ -1156,9 +1169,11 @@ function _bastionDepositFromBag(button) {
     _bagBurst = { adventureId, bastionId, char, key: group.key, amount: 0, button, label: button.textContent, timer: null };
   }
   const burst = _bagBurst;
+  burst.ariaLabel ??= button.getAttribute('aria-label');
   const room = _bastionCapacity(STORE.bastion) - _bastionInvCount(STORE.bastion);
   burst.amount = Math.min(burst.amount + 1, group.totalQte, Math.max(room, 1));
   button.textContent = `Déposer ×${burst.amount}`;
+  button.setAttribute('aria-label', `Déposer ${burst.amount} unité${burst.amount > 1 ? 's' : ''} : ${group.item.nom || 'objet'}`);
   if (burst.amount >= group.totalQte || burst.amount >= room) { _bastionFlushBagDeposit(); return; }
   clearTimeout(burst.timer);
   burst.timer = setTimeout(_bastionFlushBagDeposit, BAG_DEPOSIT_BURST_MS);
@@ -1173,16 +1188,19 @@ function _bastionFlushBagDeposit() {
   button.disabled = true;
   const stillHere = () => STATE.adventure?.id === adventureId && STORE.bastionId === bastionId;
   _bagDepositChain = _bagDepositChain.then(async () => {
-    // Bastion ou aventure changés pendant l'attente : rien n'est déposé.
-    if (!stillHere()) return;
-    await _bastionDepositItem(char, key, amount, () => {
+    // Aventure quittée pendant l'attente : rien n'est déposé. Un changement de
+    // Bastion ou de personnage, lui, envoie les clics vers leur cible d'origine.
+    if (STATE.adventure?.id !== adventureId) return;
+    const status = await _bastionDepositItem(char, key, amount, () => {
       if (STATE.currentPage === 'bastion' && stillHere() && _bsGetTab() === 'coffre') _renderPage();
-    });
+    }, { upTo: true, bastionId });
+    if (status === 'busy') showNotif('Dépôt non envoyé : un autre transfert du coffre était en cours. Réessaie.', 'info');
   }).catch(error => console.warn('[bastion] dépôt depuis la besace', error))
     .finally(() => {
       if (!button.isConnected) return;
       button.disabled = false;
       button.textContent = burst.label;
+      if (burst.ariaLabel) button.setAttribute('aria-label', burst.ariaLabel);
     });
 }
 
@@ -2594,6 +2612,7 @@ function _bastionScopeChar() {
 
 function _bastionSetScopeChar(value) {
   if (!_eligibleChars().some(char => char.id === value)) return;
+  if (value !== _bastionScopeChar()?.id) _bastionFlushBagDeposit(); // idem pour le personnage
   _wallUi.charId = value;
   _renderPage();
 }

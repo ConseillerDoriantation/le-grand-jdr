@@ -58,38 +58,60 @@ function _touch() {
   return state;
 }
 
+// Heure du serveur web (en-tête `Date`, à la seconde) : référence indépendante
+// de l'horloge du joueur, sans lecture Firestore.
+async function _serverNow() {
+  try {
+    const res = await fetch(location.href, { method: 'HEAD', cache: 'no-store' });
+    const ms = Date.parse(res.headers.get('date') || '');
+    return Number.isFinite(ms) ? ms : null;
+  } catch (err) {
+    console.debug('[activity] heure serveur indisponible', err);
+    return null;
+  }
+}
+
 async function _flush({ force = false } = {}) {
   if (_flushing || !_uid || !_adv || getCurrentAdventureId() !== _adv) return;
-  const state = _read();
-  if (isActivityEmpty(state.pending)) return;
-  if (!force && Date.now() - state.lastFlushAt < FLUSH_MS) return;
-  const batch = state.pending;
-  // Jours expirés : supprimés du doc dans ce même envoi ; un tampon resté en
-  // localStorage plus longtemps que la rétention n'est pas renvoyé.
-  const prune = activityPrunePlan(state.prunedThrough);
-  Object.keys(batch).forEach(day => { if (day <= prune.cutoff) delete batch[day]; });
-  if (isActivityEmpty(batch)) { _write({ ...state, pending: {} }); return; }
-  // Le tampon est vidé AVANT l'envoi : une fois confiée au SDK (file d'écritures
-  // persistée), l'écriture n'est plus à nous. En cas d'échec, on la remet en file.
-  _write({ ...state, pending: {}, lastFlushAt: Date.now() });
-  _flushing = true;
+  const first = _read();
+  if (isActivityEmpty(first.pending)) return;
+  if (!force && Date.now() - first.lastFlushAt < FLUSH_MS) return;
+  _flushing = true; // avant toute attente : un 2e envoi ne doit pas repartir avec le même tampon
   const uid = _uid;
   const adv = _adv;
   try {
-    const payload = buildActivityPayload(batch, incrementValue);
-    prune.days.forEach(day => { payload.days[day] = deleteFieldValue(); });
-    await saveDoc(ACTIVITY_COL, uid, {
-      uid,
-      pseudo: STATE.profile?.pseudo || STATE.user?.email?.split('@')[0] || '?',
-      lastSeen: serverTimestampValue(),
-      ...payload,
-    }, { silent: true });
-    if (prune.days.length && adv === _adv && uid === _uid) _write({ ..._read(), prunedThrough: prune.through });
-  } catch {
-    if (adv === _adv && uid === _uid) {
-      const current = _read();
-      mergeActivity(current.pending, batch);
-      _write(current);
+    // Jours expirés : supprimés du doc dans ce même envoi ; un tampon resté en
+    // localStorage plus longtemps que la rétention n'est pas renvoyé. Dès que
+    // l'horloge locale annonce une purge (≈ 1 fois par jour), la date est
+    // reprise de l'en-tête HTTP `Date` du site (0 lecture Firestore) : une
+    // horloge déréglée n'efface jamais de jours encore affichés au MJ ; sans
+    // heure serveur, pas de purge.
+    const serverNow = activityPrunePlan(first.prunedThrough).days.length ? await _serverNow() : null;
+    if (adv !== _adv || uid !== _uid) return;
+    const state = _read(); // relu après l'attente : d'autres minutes ont pu s'ajouter
+    const batch = state.pending;
+    const prune = serverNow ? activityPrunePlan(state.prunedThrough, serverNow) : null;
+    if (prune) Object.keys(batch).forEach(day => { if (day <= prune.cutoff) delete batch[day]; });
+    if (isActivityEmpty(batch)) { _write({ ...state, pending: {} }); return; }
+    // Le tampon est vidé AVANT l'envoi : une fois confiée au SDK (file d'écritures
+    // persistée), l'écriture n'est plus à nous. En cas d'échec, on la remet en file.
+    _write({ ...state, pending: {}, lastFlushAt: Date.now() });
+    try {
+      const payload = buildActivityPayload(batch, incrementValue);
+      prune?.days.forEach(day => { payload.days[day] = deleteFieldValue(); });
+      await saveDoc(ACTIVITY_COL, uid, {
+        uid,
+        pseudo: STATE.profile?.pseudo || STATE.user?.email?.split('@')[0] || '?',
+        lastSeen: serverTimestampValue(),
+        ...payload,
+      }, { silent: true });
+      if (prune?.days.length && adv === _adv && uid === _uid) _write({ ..._read(), prunedThrough: prune.through });
+    } catch {
+      if (adv === _adv && uid === _uid) {
+        const current = _read();
+        mergeActivity(current.pending, batch);
+        _write(current);
+      }
     }
   } finally {
     _flushing = false;

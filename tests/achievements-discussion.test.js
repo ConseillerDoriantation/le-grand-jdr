@@ -116,6 +116,18 @@ test('parcourir la visionneuse sans s’arrêter sur un haut-fait n’ouvre aucu
   assert.equal(staying.calls.length, 2);
 });
 
+test('le sélecteur d’émotes ouvert pendant l’attente se remplit au démarrage de l’abonnement', async () => {
+  const view = viewer();
+  view.mount({}, { wait: false });
+  view.openPicker();
+  await setImmediate();
+  assert.deepEqual(view.reads, []);
+  view.runTimers();
+  await setImmediate();
+  assert.deepEqual(view.reads, ['world/vtt_emotes']);
+  assert.match(view.emoteGrid.innerHTML, /data-ach-react=":victoire:"/);
+});
+
 test('un membre peut publier du texte échappé sans perdre son brouillon ni cumuler ses réactions', async () => {
   const view = viewer(), path = 'achievements/public-123/discussion';
   view.mount();

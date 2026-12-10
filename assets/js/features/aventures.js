@@ -624,7 +624,7 @@ function _manageBackup(adv) {
   const locked = !hasAdventurePremiumAccess(adv);
   return '<section class="av-manage-pane">' +
     '<div class="av-pane-title"><div><span>Sauvegarde</span><h3>Backup JSON</h3></div></div>' +
-    '<p class="av-pane-intro">Exporte une copie complète de la campagne ou restaure les données d’une sauvegarde existante.</p>' +
+    '<p class="av-pane-intro">Exporte une copie de la campagne (réactions et commentaires des hauts-faits seulement si tu coches la case) ou restaure les données d’une sauvegarde existante.</p>' +
     '<div class="av-backup-cards">' +
       '<article><strong>Exporter la campagne</strong><p>Crée un fichier JSON contenant les documents de l’aventure.</p>' +
         '<label class="av-backup-option"><input type="checkbox" id="adv-export-discussions"' + (locked ? ' disabled' : '') + '> Inclure les réactions et commentaires des hauts-faits <small>(≈ 3 lectures par haut-fait)</small></label>' +
@@ -761,7 +761,9 @@ async function exportAdventureBackup(advId, button) {
       link.remove();
       URL.revokeObjectURL(url);
     }, 100);
-    showNotif(filename + ' — ' + total + ' document(s) sauvegardé(s)' + (includeDiscussions ? '' : ', sans les discussions des hauts-faits') + '.', 'success');
+    const discussionsError = (payload.omitted || []).includes('achievementDiscussions:error');
+    if (discussionsError) showNotif(filename + ' — sauvegarde PARTIELLE : les discussions des hauts-faits n’ont pas pu être lues (' + total + ' document(s)).', 'error');
+    else showNotif(filename + ' — ' + total + ' document(s) sauvegardé(s)' + (includeDiscussions ? '' : ', sans les discussions des hauts-faits') + '.', 'success');
   } catch (error) {
     showNotif('Échec de l’export : ' + error.message, 'error');
   } finally {

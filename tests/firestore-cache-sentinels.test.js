@@ -28,3 +28,12 @@ test('les quatre patchs du cache oublient le doc au lieu d’y recopier des sent
   }
   assert.match(firestore, /function _cacheForgetDoc\(path, id\) \{\n\s*_afterWrite\(path\);\n\s*_cache\.delete\(`\$\{path\}:all`\);\n\s*_cache\.delete\(`\$\{path\}:\$\{id\}`\);/);
 });
+
+test('une lecture partie avant une écriture ne remplit plus le cache à son retour', () => {
+  assert.match(firestore, /function _afterWrite\(path\) \{\n\s*_pathGen\.set\(path, _genOf\(path\) \+ 1\);/);
+  // Les quatre lectures avec cache TTL capturent la génération avant d'attendre le serveur.
+  assert.equal((firestore.match(/const gen = _genOf\(path\);\n\s*const promise = \(async \(\) => \{/g) || []).length, 4);
+  assert.equal((firestore.match(/_genOf\(path\) === gen\) _cacheSet\(/g) || []).length, 4);
+  // Après une écriture à sentinelles, une lecture en vol n'est plus partagée.
+  assert.match(firestore, /for \(const key of \[\.\.\._inflight\.keys\(\)\]\) if \(key\.startsWith\(`\$\{path\}:`\)\) _inflight\.delete\(key\);/);
+});
