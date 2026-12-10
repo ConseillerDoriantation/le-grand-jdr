@@ -43,6 +43,7 @@ import PAGES from './pages.js';
 import { getHistoireCtx, setHistoireCtx } from '../shared/histoire-ctx.js';
 import { registerActions } from '../core/actions.js';
 import { jsonClone as _desClone } from '../shared/clone.js';
+import { PLACE_MENTIONS_DOC, extractPlaceIds, samePlaceIds } from '../shared/place-mentions.js';
 
 // ── Config des types de tags ──────────────────────────────────────────────────
 const TAG_TYPES = {
@@ -85,6 +86,11 @@ let _missionId    = null;
 let _missionTitre = '';
 let _missionActe  = '';
 let _saveTimer    = null;
+// Dernier contenu connu en base (chargé ou sauvegardé) et ses mentions @lieu :
+// une sauvegarde sans changement n'écrit rien, l'index des mentions n'est
+// réécrit que si elles changent.
+let _savedHtml     = '';
+let _savedPlaceIds = [];
 let _allMissions  = [];      // toutes les missions de l'aventure
 let _sidebarOpen  = true;
 let _editorAbort = null;
@@ -264,8 +270,16 @@ async function renderHistoire() {
   _bindEditor();
   _bindToolbar();
   _updateToc();
+  _markSaved();
 
   setTimeout(() => document.getElementById('hist-editor')?.focus(), 80);
+}
+
+// Référence = HTML tel que l'éditeur le resérialise (pas la chaîne brute lue).
+function _markSaved() {
+  const editor = document.getElementById('hist-editor');
+  _savedHtml = editor ? sanitizeRichTextHtml(editor.innerHTML) : '';
+  _savedPlaceIds = extractPlaceIds(_savedHtml);
 }
 
 // ── Liaison éditeur ───────────────────────────────────────────────────────────
@@ -727,6 +741,7 @@ async function _switchHistMission(id, titre, acte) {
     editor.innerHTML = sanitizeRichTextHtml(histDoc?.content || '');
     editor.focus();
   }
+  _markSaved();
 
   _setSaveStatus('saved');
   _updateWordCount();
@@ -1250,16 +1265,29 @@ async function _saveNow() {
   if (!_missionId) return;
   const editor = document.getElementById('hist-editor');
   if (!editor) return;
+  const missionId = _missionId;
+  const content = sanitizeRichTextHtml(editor.innerHTML);
+  // Quota : changer de mission ou quitter sans rien modifier n'écrit rien.
+  if (content === _savedHtml) { _setSaveStatus('saved'); return; }
 
   _setSaveStatus('saving');
   try {
-    await saveDoc('story_histories', _missionId, {
-      content:      sanitizeRichTextHtml(editor.innerHTML),
-      missionId:    _missionId,
+    await saveDoc('story_histories', missionId, {
+      content,
+      missionId,
       missionTitre: _missionTitre,
       updatedAt:    new Date().toISOString(),
     });
     // Cache patché automatiquement par saveDoc — pas besoin d'invalider.
+    if (missionId === _missionId) _savedHtml = content;
+    const placeIds = extractPlaceIds(content);
+    if (missionId === _missionId && !samePlaceIds(placeIds, _savedPlaceIds)) {
+      // Index lu par la carte MJ (1 lecture au lieu d'une par mission). En
+      // échec, la référence reste l'ancienne : la sauvegarde suivante réessaie.
+      saveDoc(...PLACE_MENTIONS_DOC, { missions: { [missionId]: placeIds } }, { silent: true })
+        .then(() => { if (missionId === _missionId) _savedPlaceIds = placeIds; })
+        .catch(err => console.warn('[histoire] index des mentions non mis à jour', err?.code || err));
+    }
     _setSaveStatus('saved');
   } catch (e) {
     console.error('[histoire] save failed', e);

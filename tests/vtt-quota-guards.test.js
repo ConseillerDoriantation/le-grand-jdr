@@ -248,3 +248,11 @@ test('rouvrir la scène déjà écoutée ne relance ni la requête des tokens ni
   assert.equal((rebind.match(/\(\) => \{ _sceneBoundPageId = null; \}/g) || []).length, 2);
   assert.match(vtt, /function _clearSceneSubscriptions\(\) \{[\s\S]*?_sceneBoundPageId = null;\n\}/);
 });
+
+test('une rupture de concentration écrit buffs et conditions de la cible en une seule fois', () => {
+  const fn = vtt.slice(vtt.indexOf('export async function _vttTriggerConcentrationSave'), vtt.indexOf('notes.concentrationLogs = deferredLogs;'));
+  assert.equal((fn.match(/updateDoc\(_tokRef\(liveTd\.id\)/g) || []).length, 1);
+  const write = fn.indexOf('await updateDoc(_tokRef(liveTd.id), concentrationPatch)');
+  assert.ok(write > fn.indexOf('concentrationPatch.conditions ='), 'patch complet avant l’écriture');
+  assert.ok(write < fn.indexOf('await _vttBreakConcentrationEffects'), 'cascade après l’écriture');
+});
