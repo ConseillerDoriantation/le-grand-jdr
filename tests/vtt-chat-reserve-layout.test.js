@@ -52,7 +52,7 @@ test('la Distribution propose une liste dense, le groupe et les placements tacti
   assert.match(vtt, /if \(!cell\) \{ _vttArmBestiaryPlacement\(beastId\); return; \}/);
   assert.match(css, /#vtt-reserve-body \.vtt-res-line,[\s\S]*?height:\s*48px;[\s\S]*?display:\s*grid/);
   assert.match(css, /#vtt-reserve-body \.vtt-res-line-dot\s*\{[\s\S]*?width:\s*32px/);
-  assert.match(css, /#vtt-reserve-body \.vtt-res-line-name,[\s\S]*?height:\s*auto;[\s\S]*?min-height:\s*0;[\s\S]*?font-size:\s*11\.5px/);
+  assert.match(css, /#vtt-reserve-body \.vtt-res-line-name,[\s\S]*?height:\s*auto;[\s\S]*?min-height:\s*0;[\s\S]*?font-size:\s*var\(--fs-xs\)/);
   assert.match(css, /#vtt-reserve-body \.vtt-res-line-main,[\s\S]*?gap:\s*0/);
   assert.match(css, /\.vtt-placement-ghost\.is-group/);
   assert.match(css, /\.vtt-placement-ghost\.is-beast/);

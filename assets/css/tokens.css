@@ -131,10 +131,18 @@
   --space-12:  48px;
   --space-16:  64px;
 
-  /* Typographie — échelle modulaire fermée (6 tailles). Pas de taille hors-échelle. */
+  /* Typographie — échelle fermée, tirée de l'usage réel (interface dense : pas de
+     1 px de 9 à 14). Pas de demi-pixel ; une taille à ≤ 0,5 px d'un cran prend le
+     token (css-tokens --strict). Au-delà (15, 17, 19, titres décoratifs) : hors
+     échelle assumé, au cas par cas. */
+  --fs-4xs:   9px;    /* micro-libellés, pastilles */
+  --fs-3xs:   10px;   /* kickers, compteurs */
+  --fs-2xs:   11px;   /* méta, libellés de champ */
   --fs-xs:    12px;   /* labels, kickers, méta */
+  --fs-dense: 13px;   /* corps des panneaux denses */
   --fs-sm:    14px;   /* secondaire, corps dense */
   --fs-base:  16px;   /* corps */
+  --fs-md:    18px;   /* intertitres */
   --fs-lg:    20px;   /* sous-titres */
   --fs-xl:    26px;   /* titres de section */
   --fs-2xl:   34px;   /* titres de page / nom de perso */

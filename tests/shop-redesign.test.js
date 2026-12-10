@@ -90,7 +90,7 @@ test('le pied de la modale suit directement l ordre statut annuler et action pri
   assert.match(shop, /class="ghost" data-sh-action="catClose"/);
   assert.match(shop, /class="primary" data-sh-action="saveCat"/);
   assert.match(css, /\.shcat-footer\s*\{[^}]*min-height:\s*58px[^}]*padding:\s*12px 18px/s);
-  assert.match(css, /\.shcat-footer button\s*\{[^}]*height:\s*34px[^}]*font-size:\s*12\.5px[^}]*font-weight:\s*700/s);
+  assert.match(css, /\.shcat-footer button\s*\{[^}]*height:\s*34px[^}]*font-size:\s*var\(--fs-dense\)[^}]*font-weight:\s*700/s);
 });
 
 test('la catégorie persiste couleur et point focal et refuse les noms en double', () => {

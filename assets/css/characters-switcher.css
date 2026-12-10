@@ -72,7 +72,7 @@
 }
 .cs-v3 .cs-charpick-account-summary-body small {
   color: var(--text-dim);
-  font-size: 9px;
+  font-size: var(--fs-4xs);
   font-weight: 600;
   letter-spacing: .06em;
   text-transform: uppercase;
@@ -87,7 +87,7 @@
   white-space: nowrap;
 }
 .cs-v3 .cs-charpick-account-summary-body b { margin-top: 2px; }
-.cs-v3 .cs-charpick-account-body small { margin-top: 2px; color: var(--text-dim); font-size: 9.5px; }
+.cs-v3 .cs-charpick-account-body small { margin-top: 2px; color: var(--text-dim); font-size: var(--fs-3xs); }
 
 .cs-v3 .cs-charpick-account-summary-count,
 .cs-v3 .cs-charpick-account-count {
@@ -101,7 +101,7 @@
   border-radius: var(--r-full);
   background: var(--surface-sunken);
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: var(--fs-3xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -121,7 +121,7 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--text-muted);
-  font-size: 9.5px;
+  font-size: var(--fs-3xs);
   font-weight: 600;
   letter-spacing: .08em;
   text-transform: uppercase;
@@ -131,7 +131,7 @@
 .cs-v3 .cs-charpick-account-head small,
 .cs-v3 .cs-charpick-character-head small {
   color: var(--text-dim);
-  font-size: 9px;
+  font-size: var(--fs-4xs);
   letter-spacing: .02em;
   text-transform: none;
 }
@@ -174,7 +174,7 @@
   border: 1px dashed var(--border);
   border-radius: 9px;
   color: var(--text-dim);
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   text-align: center;
 }
 .cs-v3 .cs-charpick-empty[hidden] { display: none; }
