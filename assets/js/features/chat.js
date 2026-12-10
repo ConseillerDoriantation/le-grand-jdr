@@ -343,7 +343,8 @@ function _onData(source) {
 // ── Montage ───────────────────────────────────────────────────────────────────
 function _mount() {
   let el = document.getElementById('chat-widget');
-  if (!el) { el = document.createElement('div'); el.id = 'chat-widget'; document.body.appendChild(el); }
+  // theme-night : le tiroir est un îlot sombre, y compris en thème jour (tokens.css).
+  if (!el) { el = document.createElement('div'); el.id = 'chat-widget'; el.className = 'theme-night'; document.body.appendChild(el); }
   el.innerHTML = `<button type="button" class="chat-edge-tab" id="chat-edge-tab" aria-label="Ouvrir la messagerie"></button>
     <div class="chat-echoes" id="chat-echoes" aria-live="polite"></div>
     <aside class="chat-drawer" id="chat-drawer" role="dialog" aria-label="Messagerie" aria-hidden="true"></aside>`;
@@ -1309,7 +1310,7 @@ function chatMsgMenu(btn) {
   const m = msgs.find(x => x.id === id); if (!m || m.deleted) return;
   const mine = m.senderId === _uid;
   const pop = document.createElement('div');
-  pop.id = 'chat-msg-menu'; pop.className = 'chat-msg-menu'; pop.dataset.msg = id;
+  pop.id = 'chat-msg-menu'; pop.className = 'chat-msg-menu theme-night'; pop.dataset.msg = id;
   pop.innerHTML = `
     <div class="chat-msg-menu-reacts">${REACTIONS.map(e =>
       `<button type="button" class="chat-act-emo" data-action="chatReact" data-msg="${_esc(id)}" data-emo="${e}" title="Réagir ${e}">${e}</button>`).join('')}</div>
@@ -1362,7 +1363,7 @@ function chatEmojiToggle() {
   if (document.getElementById('chat-emoji-pop')) { _closeEmojiPop(); return; }
   const btn = _emojiBtn(); if (!btn) return;
   const pop = document.createElement('div');
-  pop.id = 'chat-emoji-pop'; pop.className = 'chat-emoji-pop';
+  pop.id = 'chat-emoji-pop'; pop.className = 'chat-emoji-pop theme-night';
   pop.innerHTML = _emojiPickerHtml();
   document.body.appendChild(pop);
   btn.classList.add('is-open');
@@ -1383,7 +1384,7 @@ function chatDiceToggle() {
   if (document.getElementById('chat-dice-pop')) { _closeDicePop(); return; }
   const btn = document.querySelector('[data-action="chatDiceToggle"]'); if (!btn) return;
   const pop = document.createElement('div');
-  pop.id = 'chat-dice-pop'; pop.className = 'chat-dice-pop';
+  pop.id = 'chat-dice-pop'; pop.className = 'chat-dice-pop theme-night';
   pop.innerHTML = `<h4>Lancer rapide</h4><div>${[4, 6, 8, 10, 12, 20, 100].map(faces => `<button type="button" data-action="chatQuickRoll" data-die="${faces}">d${faces}</button>`).join('')}</div><p>Ou tape <code>/roll 2d6+3</code> dans le message.</p>`;
   document.body.appendChild(pop);
   const rect = btn.getBoundingClientRect(), width = pop.offsetWidth || 300, height = pop.offsetHeight || 120;
@@ -1475,7 +1476,7 @@ function _renderMentionMenu(mq) {
   _mentionQ = mq; _mentionIndex = 0;
   const el = _composerEl(); if (!el) return;
   const pop = document.createElement('div');
-  pop.id = 'chat-mention-menu'; pop.className = 'chat-mention-menu';
+  pop.id = 'chat-mention-menu'; pop.className = 'chat-mention-menu theme-night';
   pop.innerHTML = members.map((x, index) =>
     `<button type="button" class="chat-mention-item${index === 0 ? ' is-active' : ''}" data-action="chatPickMention" data-uid="${_esc(x.u)}">
        <img class="chat-member-av" src="${_esc(avatarSrcOf(_profileOf(x.u)))}" alt="">

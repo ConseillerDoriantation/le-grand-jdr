@@ -14792,3 +14792,11 @@ body .modal:has(.vtt-scene-modal) .vtt-scene-library-grid > [hidden] { display:n
 @media (max-width:700px) {
   .vtt-range-legend { bottom:8px; max-width:calc(100% - 16px); flex-wrap:nowrap; overflow-x:auto; justify-content:flex-start; }
 }
+
+/* Thème jour : texte clair fixe posé sur une surface qui suit le thème. */
+[data-theme="light"] .vtt-log-portrait-lg,
+[data-theme="light"] .vtt-placement-ghost,
+[data-theme="light"] .vtt-improv-avatar { color: var(--text); }
+[data-theme="light"] .vtt-dice-hide.on,
+[data-theme="light"] .vtt-improv-segment button.active.is-npc { color: var(--arcane-tx); }
+[data-theme="light"] .vtt-improv-segment button.active.is-enemy { color: var(--crimson-tx); }

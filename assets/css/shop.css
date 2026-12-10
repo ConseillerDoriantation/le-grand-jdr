@@ -4892,3 +4892,6 @@ body .sh-artisan-page .art-equipment-pane .art-item-maxed {
     max-width:none;
   }
 }
+
+/* Thème jour : initiales claires sur une surface qui suit le thème. */
+[data-theme="light"] .at3-portrait > span { color: var(--text); }

@@ -1029,7 +1029,7 @@ function _companionsHtml(item, items) {
 function _galleryDetailHtml(item) {
   const photos = item.gallery || [];
   const add = _canManageItem(item) ? `<button type="button" class="pp-detail-gallery-add" data-pp-action="editItem" data-id="${_esc(item.id)}">${_ppIcon('plus')}<span>Ajouter</span></button>` : '';
-  return photos.length || add ? `<div class="pp-detail-gallery">${photos.map((photo, index) => `<button type="button" data-pp-action="lightbox" data-pres-id="${_esc(item.presentationId || item.id)}" data-idx="${index}"><img src="${_esc(photo.url || photo.thumb)}" alt="Illustration ${index + 1} de ${_esc(item.nom)}" loading="lazy" decoding="async"><span>${photo.isPortrait ? 'Portrait' : `Illustration ${index + 1}`}</span></button>`).join('')}${add}</div>` : `<div class="pp-roster-empty">${_ppIcon('image')}<p>Aucune illustration.</p></div>`;
+  return photos.length || add ? `<div class="pp-detail-gallery">${photos.map((photo, index) => `<button type="button" data-pp-action="lightbox" data-pres-id="${_esc(item.presentationId || item.id)}" data-idx="${index}"><img src="${_esc(photo.url || photo.thumb)}" alt="Illustration ${index + 1} de ${_esc(item.nom)}" loading="lazy" decoding="async"><span class="theme-night">${photo.isPortrait ? 'Portrait' : `Illustration ${index + 1}`}</span></button>`).join('')}${add}</div>` : `<div class="pp-roster-empty">${_ppIcon('image')}<p>Aucune illustration.</p></div>`;
 }
 
 function _detailSectionHeader(icon, title, count, subtitle) {
@@ -1280,7 +1280,7 @@ function _renderRelationsScreen(items) {
       </div>
       <div class="pp-relations-stage" data-pp-action="relationClear">${graph.nodes.length ? _relationSvg(graph) : '<div class="pp-roster-empty">Aucun personnage à afficher.</div>'}<div class="pp-relations-zoom" aria-label="Navigation dans le réseau"><button type="button" data-pp-action="relationZoom" data-factor="1.25" aria-label="Dézoomer">−</button><button type="button" data-pp-action="relationResetView" aria-label="Recentrer le réseau" title="Recentrer">${_ppIcon('reset')}</button><button type="button" data-pp-action="relationZoom" data-factor="0.8" aria-label="Zoomer">+</button></div><div class="pp-relations-legend">${STORE.relSource === 'declared'
       ? `<span><i class="is-arrows"></i>flèche = sens du lien</span><span><i class="is-solid"></i>réciproque</span><span><i class="is-dashed"></i>à sens unique</span><span><i class="is-weight" style="background:#5dd5a8"></i>vert = amical</span><span><i class="is-weight" style="background:#ff8ca7"></i>rouge = hostile</span>`
-      : `<span><i class="is-solid"></i>même tablée</span><span><i class="is-dashed"></i>entre tablées</span><span><i class="is-weight"></i>épaisseur = aventures partagées</span><span><i class="is-bridge"></i>pont</span>${STORE.relMode === 'characters' ? '<span><i class="is-secondary"></i>perso secondaire</span>' : ''}`}</div><div class="pp-rel-tooltip" role="tooltip"></div></div>
+      : `<span><i class="is-solid"></i>même tablée</span><span><i class="is-dashed"></i>entre tablées</span><span><i class="is-weight"></i>épaisseur = aventures partagées</span><span><i class="is-bridge"></i>pont</span>${STORE.relMode === 'characters' ? '<span><i class="is-secondary"></i>perso secondaire</span>' : ''}`}</div><div class="pp-rel-tooltip theme-night" role="tooltip"></div></div>
     </main>
     <aside class="pp-relations-side">${_renderRelationSide(graph)}</aside>
   </div>`;

@@ -510,15 +510,6 @@ body.bst-dragging * { cursor: grabbing !important; }
 
 /* ═══ ÉDITION INLINE (panneau MJ) ════════════════════════════════════════ */
 
-/* Bouton 📷 sur le hero pour ouvrir la modal image */
-.bst-panel-img-edit {
-  position: absolute; bottom: 12px; right: 12px; z-index: 3;
-  width: 32px; height: 32px; border-radius: 50%;
-  background: rgba(8,13,21,0.78); backdrop-filter: blur(8px);
-  border: 1px solid var(--border-md); color: var(--text);
-  cursor: pointer; display: flex; align-items: center; justify-content: center;
-  padding: 0; transition: all var(--dur-fast);
-}
 .bst-icon {
   width: 16px;
   height: 16px;
@@ -529,11 +520,6 @@ body.bst-dragging * { cursor: grabbing !important; }
   stroke-linecap: round;
   stroke-linejoin: round;
   pointer-events: none;
-}
-.bst-panel-img-edit .bst-icon { width: 17px; height: 17px; }
-.bst-panel-img-edit:hover {
-  background: rgba(180,127,255,0.25); border-color: var(--arcane);
-  transform: scale(1.06);
 }
 
 /* Sélecteur de rang dans le hero */

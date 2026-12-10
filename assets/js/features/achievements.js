@@ -3450,7 +3450,8 @@ function _achOpenLightbox(itemId) {
   </div>` : '';
   const overlay = document.createElement('div');
   overlay.id = 'ach-lightbox';
-  overlay.className = `ach-lightbox-rich${_achSlideshowTimer ? ' is-slideshow' : ''}`;
+  // theme-night : visionneuse sur fond noir dans les deux thèmes (tokens.css).
+  overlay.className = `ach-lightbox-rich theme-night${_achSlideshowTimer ? ' is-slideshow' : ''}`;
   overlay.dataset.itemId = item.id;
   const crumbArt = mission?.imageUrl
     ? `<span class="ach-lb-crumb-art"><img src="${_esc(mission.imageUrl)}" alt=""></span>`

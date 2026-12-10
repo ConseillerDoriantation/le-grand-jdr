@@ -840,7 +840,7 @@ function openWorldSectionModal(id = null, presetCatId = null) {
 
       <div id="wi-img-drop" class="mn-hero-drop" title="Cliquer ou déposer une image">
         <div id="wi-img-preview" style="display:none"></div>
-        <div class="mn-hero-drop-hint">
+        <div class="mn-hero-drop-hint theme-night">
           <span class="mn-hero-drop-icon">🖼️</span>
           <span>Glisser une image ou cliquer</span>
           ${s?.imageUrl ? `<button type="button" id="wi-img-clear"

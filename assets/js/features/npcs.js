@@ -1761,7 +1761,7 @@ function _renderEquipPickerHtml() {
   const activeFilters = Object.entries(filters || {}).filter(([, value]) => value);
 
   return `
-    <div class="npc-equip-picker">
+    <div class="npc-equip-picker theme-night">
       <div class="npc-equip-picker-head">
         <div>
           <div class="npc-equip-picker-slot">${def.icon} ${_esc(def.slot)}</div>
@@ -1957,7 +1957,7 @@ function _renderManualEquipHtml(n, def, item) {
       </div>
     </section>` : '';
   return `
-    <form class="npc-equip-manual" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}">
+    <form class="npc-equip-manual theme-night" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}">
       <div class="npc-manual-intro">
         <span class="npc-manual-intro-icon">${def.icon}</span>
         <div><b>${_esc(def.slot)}</b><span>Équipement propre à ${_esc(n.nom || 'ce PNJ')} · aucun article boutique ne sera créé.</span></div>
