@@ -170,7 +170,7 @@
       <tr><td>L18</td><td>Cache : fusion profonde après <code>saveDoc</code>, comme <code>setDoc(merge)</code></td><td class="n">correction</td><td>Avant, une map imbriquée écrite en partie effaçait ses autres clés dans la copie en cache.</td></tr>
     </tbody>
   </table>
-  <p class="muted">Avec ce lot, on gagne environ 80 à 310 lectures et 8 à 28 écritures de plus par séance (préparation MJ incluse).</p>
+  <p class="muted">Avec ce lot, on gagne environ 80 à 290 lectures et 8 à 28 écritures de plus par séance (préparation MJ incluse).</p>
 
   <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
 </main>
