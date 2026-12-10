@@ -767,7 +767,7 @@ export const CAMPAIGN_EXPORT_COLLECTIONS = [
 // (_adventureId) : fonctionne pour toute aventure que le MJ peut lire, même non
 // sélectionnée. Coût : 1 getDocs/collection + N docs facturés → action manuelle,
 // rare, déclenchée par le MJ. Renvoie un objet sérialisable en JSON.
-export async function exportAdventure(advId, { includeLog = false } = {}) {
+export async function exportAdventure(advId, { includeLog = false, includeDiscussions = false } = {}) {
   if (!advId) throw new Error('exportAdventure: advId manquant');
   const cols = includeLog ? [...CAMPAIGN_EXPORT_COLLECTIONS, 'vttLog'] : CAMPAIGN_EXPORT_COLLECTIONS;
 
@@ -784,8 +784,9 @@ export async function exportAdventure(advId, { includeLog = false } = {}) {
   }));
 
   // Les discussions sont des sous-collections par haut-fait : elles ne sont
-  // jamais lues en masse par la galerie, seulement ici lors d'un export MJ.
-  const discussions = [...new Set([...(collections.achievements || []), ...(collections.achievements_secret || [])]
+  // jamais lues en masse par la galerie, seulement ici lors d'un export MJ, et
+  // sur demande : 1 requête par haut-fait (≥ 1 lecture même vide + règles).
+  const discussions = !includeDiscussions ? [] : [...new Set([...(collections.achievements || []), ...(collections.achievements_secret || [])]
     .map(item => achievementDiscussionCollection(item.id)).filter(Boolean))];
   const readDiscussion = async col => {
     const snapshot = await getDocs(collection(db, `adventures/${advId}/${col}`));

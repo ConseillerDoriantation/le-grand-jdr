@@ -1066,6 +1066,9 @@
 .av-danger-card strong { color: #dce6f3; font-size: 11px; }
 .av-backup-cards p,
 .av-danger-card p { margin: 5px 0 12px; color: #71859f; font-size: 10px; line-height: 1.5; }
+.av-backup-option { display: flex; align-items: baseline; gap: 6px; margin: -4px 0 12px; color: #9fb0c6; font-size: 10px; line-height: 1.4; cursor: pointer; }
+.av-backup-option input { margin: 0; flex: none; }
+.av-backup-option small { color: #71859f; }
 .av-danger-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
