@@ -39,6 +39,7 @@ import {
   Timestamp,
   serverTimestamp,
   increment,
+  FieldValue,
 } from '../config/firebase.js';
 import { achievementDiscussionCollection, isAchievementDiscussionCollection } from '../shared/achievement-discussion.js';
 import { planQuestCharacterCleanup } from '../shared/character-removal.js';
@@ -222,7 +223,25 @@ function _afterWrite(path) {
   }));
 }
 
+// Écriture à sentinelles (incrément, horodatage serveur, suppression de champ) :
+// leur valeur réelle n'est connue que du serveur, et `{ ...doc, ...partial }`
+// remplacerait aussi des maps entières (ex. `days` d'activity/{uid}) par des
+// sentinelles. On oublie alors le doc et la liste en cache : la prochaine
+// lecture repart du serveur au lieu de servir un doc faux.
+function _hasFieldSentinel(value) {
+  if (value instanceof FieldValue) return true;
+  if (Array.isArray(value)) return value.some(_hasFieldSentinel);
+  return !!value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
+    && Object.values(value).some(_hasFieldSentinel);
+}
+function _cacheForgetDoc(path, id) {
+  _afterWrite(path);
+  _cache.delete(`${path}:all`);
+  _cache.delete(`${path}:${id}`);
+}
+
 function _cachePatchAdd(path, docData) {
+  if (_hasFieldSentinel(docData)) { _cacheForgetDoc(path, docData.id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
@@ -240,6 +259,7 @@ function _cachePatchAdd(path, docData) {
 }
 
 function _cachePatchUpdate(path, id, partial) {
+  if (_hasFieldSentinel(partial)) { _cacheForgetDoc(path, id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
@@ -254,6 +274,7 @@ function _cachePatchUpdate(path, id, partial) {
 }
 
 function _cachePatchSave(path, id, partial) {
+  if (_hasFieldSentinel(partial)) { _cacheForgetDoc(path, id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
@@ -272,6 +293,7 @@ function _cachePatchSave(path, id, partial) {
 }
 
 function _cachePatchReplace(path, id, data) {
+  if (_hasFieldSentinel(data)) { _cacheForgetDoc(path, id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
