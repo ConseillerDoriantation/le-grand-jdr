@@ -63,9 +63,10 @@ plancher. Les leviers restants valent chacun quelques pourcents.
 | L4 ✅ | Pause des flux après 60 s d'onglet masqué au lieu de 120 s | faible, dépend du nombre d'onglets laissés en fond | trivial | faible | oui |
 | L6 ✅ | **Discussions des hauts-faits** : réactions + commentaires écoutés seulement après 700 ms sur un haut-fait de la visionneuse | ≈ 6 lectures par haut-fait passé aux flèches/miniatures (2 requêtes, ≥ 1 lecture même vides, + lectures des règles) | trivial | faible : « Chargement… » 0,7 s de plus | oui |
 | L7 ✅ | **Export de campagne** : discussions des hauts-faits exportées seulement si la case « Inclure les réactions et commentaires » est cochée | ≈ 3 lectures par haut-fait et par export (1 requête par haut-fait, ≥ 1 lecture même vide, + règles) | trivial | faible : un backup sans la case ne contient pas les discussions (signalé dans le toast) | oui |
+| L8 ✅ | **Bastion, « Déposer » de Ma besace** : clics rapprochés (600 ms) sur une même ligne regroupés en une transaction ×N | ≈ 2 lectures + 2 écritures (et leur fan-out sur `bastion/main` et `characters`) par unité au-delà de la première | faible | faible : le dépôt part 0,6 s après le dernier clic (immédiat quand la ligne ou la place est épuisée) | oui |
 | L5 ✅ | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
 
-L1, L4, L5, L6 et L7 sont appliqués (`includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
+L1, L4, L5, L6, L7 et L8 sont appliqués (`BAG_DEPOSIT_BURST_MS` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
 `VTT_HIDDEN_PAUSE_MS` dans `vtt.js`, `watchTyping(convoId)` dans `data/chat-repo.js`). L3 est écarté
 (décision MJ : garder la règle fluide chez les joueurs). L2 ne vaut le coup
 que si la boutique grossit encore.

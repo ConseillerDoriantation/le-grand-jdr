@@ -82,24 +82,58 @@ test('coffre : la lecture s’ouvre pour un joueur et ne s’ouvre pas si l’ob
   assert.match(notes[0], /plus dans le coffre/);
 });
 
-test('Ma besace dépose une unité de la ligne exacte sans ouvrir la modale', async () => {
+test('Ma besace dépose la ligne exacte sans modale, clics rapprochés en une transaction', async () => {
   const source = await readFile(new URL('../assets/js/features/bastion.js', import.meta.url), 'utf8');
-  const start = source.indexOf('async function _bastionDepositFromBag');
+  const start = source.indexOf('const BAG_DEPOSIT_BURST_MS');
   const end = source.indexOf('async function _bastionDoWithdraw', start);
+  const timers = new Map();
+  let timerId = 0;
+  const runTimers = () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } };
+  const settle = () => new Promise(resolve => setImmediate(resolve));
   const factory = new Function('STORE', 'STATE', '_bastionScopeChar', '_bastionDepositItem', '_bsGetTab', '_renderPage',
+    '_bastionCapacity', '_bastionInvCount', 'setTimeout', 'clearTimeout',
     `${source.slice(start, end)}\nreturn _bastionDepositFromBag;`);
   const groups = bastionDepositGroups({ ...actor, equipement: {} });
-  const store = { bastionId: 'chest', bagDeposit: { bastionId: 'chest', charId: actor.id, groups } };
+  const potionKey = groups.find(group => group.item === potion).key;
+  const store = { bastionId: 'chest', bastion: {}, bagDeposit: { bastionId: 'chest', charId: actor.id, groups } };
   const calls = [];
   const click = factory(store, { adventure: { id: 'adv' }, currentPage: 'bastion' }, () => actor,
-    async (char, key, amount, success) => { calls.push([char.id, key, amount]); success(); }, () => 'coffre', () => {});
-  const button = { isConnected: true, dataset: { index: '2' } };
-  await click(button);
+    async (char, key, amount, success) => { calls.push([char.id, key, amount]); success(); }, () => 'coffre', () => {},
+    () => 10, () => 0, fn => { timers.set(++timerId, fn); return timerId; }, id => { timers.delete(id); });
+  const button = index => ({ isConnected: true, textContent: 'Déposer', dataset: { index: String(groups.findIndex(group => group.item === index)) } });
+
+  // Ligne d'une seule unité : envoi immédiat.
+  const single = button(improved);
+  click(single);
+  await settle();
   assert.deepEqual(calls, [[actor.id, groups.find(group => group.item === improved).key, 1]]);
-  assert.equal(button.disabled, false);
-  store.bastionId = 'different';
-  await click(button);
+  assert.equal(single.disabled, false);
+  assert.equal(single.textContent, 'Déposer');
+
+  // Deux clics rapprochés sur ×2 : une seule transaction de 2 unités.
+  const pair = button(potion);
+  click(pair);
+  assert.equal(pair.textContent, 'Déposer ×1');
   assert.equal(calls.length, 1);
+  click(pair);
+  await settle();
+  assert.deepEqual(calls.at(-1), [actor.id, potionKey, 2]);
+
+  // Un clic puis l'attente : 1 unité.
+  click(pair);
+  runTimers();
+  await settle();
+  assert.deepEqual(calls.at(-1), [actor.id, potionKey, 1]);
+  assert.equal(calls.length, 3);
+
+  // Bastion changé pendant l'attente : rien n'est déposé.
+  click(pair);
+  store.bastionId = 'different';
+  runTimers();
+  await settle();
+  assert.equal(calls.length, 3);
+  click(pair);
+  assert.equal(timers.size, 0);
   assert.match(source, /data-action="_bastionDepositFromBag" data-index=/);
 });
 

@@ -1136,21 +1136,54 @@ async function _bastionDepositItem(char, groupKey, amount, onSuccess) {
   }), { deposit: true, onSuccess });
 }
 
-async function _bastionDepositFromBag(button) {
+// Un clic = une unité de la ligne exacte (variantes de même nom comprises).
+// Les clics rapprochés sur une même ligne partent en UNE transaction ×N
+// (2 lectures + 2 écritures, relues par chaque client) au lieu de N.
+const BAG_DEPOSIT_BURST_MS = 600;
+let _bagBurst = null;               // { adventureId, bastionId, char, key, amount, button, timer }
+let _bagDepositChain = Promise.resolve();
+
+function _bastionDepositFromBag(button) {
   const { bagDeposit, bastionId } = STORE;
   const adventureId = STATE.adventure?.id;
-  if (!button.isConnected || !adventureId || !bagDeposit || bagDeposit.bastionId !== bastionId || STORE.transferInProgress) return;
+  if (!button.isConnected || button.disabled || !adventureId || !bagDeposit || bagDeposit.bastionId !== bastionId || STORE.transferInProgress) return;
   const char = _bastionScopeChar();
   const group = bagDeposit.groups[Number(button.dataset.index)];
   if (!char || char.id !== bagDeposit.charId || !group) return;
+  const sameLine = _bagBurst && _bagBurst.button === button && _bagBurst.key === group.key && _bagBurst.char.id === char.id;
+  if (!sameLine) {
+    _bastionFlushBagDeposit();
+    _bagBurst = { adventureId, bastionId, char, key: group.key, amount: 0, button, label: button.textContent, timer: null };
+  }
+  const burst = _bagBurst;
+  const room = _bastionCapacity(STORE.bastion) - _bastionInvCount(STORE.bastion);
+  burst.amount = Math.min(burst.amount + 1, group.totalQte, Math.max(room, 1));
+  button.textContent = `Déposer ×${burst.amount}`;
+  if (burst.amount >= group.totalQte || burst.amount >= room) { _bastionFlushBagDeposit(); return; }
+  clearTimeout(burst.timer);
+  burst.timer = setTimeout(_bastionFlushBagDeposit, BAG_DEPOSIT_BURST_MS);
+}
+
+function _bastionFlushBagDeposit() {
+  const burst = _bagBurst;
+  if (!burst) return;
+  _bagBurst = null;
+  clearTimeout(burst.timer);
+  const { adventureId, bastionId, char, key, amount, button } = burst;
   button.disabled = true;
-  try {
-    // Un clic transfère une unité de la ligne exacte, y compris si plusieurs
-    // variantes d'un même objet partagent le même nom.
-    await _bastionDepositItem(char, group.key, 1, () => {
-      if (STATE.currentPage === 'bastion' && STATE.adventure?.id === adventureId && STORE.bastionId === bastionId && _bsGetTab() === 'coffre') _renderPage();
+  const stillHere = () => STATE.adventure?.id === adventureId && STORE.bastionId === bastionId;
+  _bagDepositChain = _bagDepositChain.then(async () => {
+    // Bastion ou aventure changés pendant l'attente : rien n'est déposé.
+    if (!stillHere()) return;
+    await _bastionDepositItem(char, key, amount, () => {
+      if (STATE.currentPage === 'bastion' && stillHere() && _bsGetTab() === 'coffre') _renderPage();
     });
-  } finally { if (button.isConnected) button.disabled = false; }
+  }).catch(error => console.warn('[bastion] dépôt depuis la besace', error))
+    .finally(() => {
+      if (!button.isConnected) return;
+      button.disabled = false;
+      button.textContent = burst.label;
+    });
 }
 
 async function _bastionDoWithdraw(coffreId) {
@@ -3040,7 +3073,7 @@ function _renderCoffre(b) {
   const besace = canDepositItems && scope ? bastionDepositGroups(scope) : [];
   STORE.bagDeposit = besace.length ? { bastionId: STORE.bastionId, charId: scope.id, groups: besace } : null;
   const besaceHtml = besace.length
-    ? besace.map((g, index) => `<div class="bs-v-mv"><span class="bs-v-mv-ic">${_esc(g.item.icone || g.item.emoji || '📦')}</span><span class="bs-v-mv-tx">${_esc(g.item.nom || '?')}<small>×${g.totalQte}${g.item.rarete ? ` · ${_esc(g.item.rarete)}` : ''}</small></span><button type="button" class="bs-w-btn bs-w-sm" data-action="_bastionDepositFromBag" data-index="${index}" title="${isFull ? 'Coffre plein' : 'Déposer une unité'}" aria-label="Déposer une unité : ${_esc(g.item.nom || 'objet')}"${isFull ? ' disabled' : ''}>Déposer</button></div>`).join('')
+    ? besace.map((g, index) => `<div class="bs-v-mv"><span class="bs-v-mv-ic">${_esc(g.item.icone || g.item.emoji || '📦')}</span><span class="bs-v-mv-tx">${_esc(g.item.nom || '?')}<small>×${g.totalQte}${g.item.rarete ? ` · ${_esc(g.item.rarete)}` : ''}</small></span><button type="button" class="bs-w-btn bs-w-sm" data-action="_bastionDepositFromBag" data-index="${index}" title="${isFull ? 'Coffre plein' : 'Déposer une unité (clics rapides : plusieurs unités)'}" aria-label="Déposer une unité : ${_esc(g.item.nom || 'objet')}"${isFull ? ' disabled' : ''}>Déposer</button></div>`).join('')
     : `<p class="bs-side-empty">Inventaire vide.</p>`;
   const moves = (b.historique || []).filter(e => !_ADMIN_HISTO_TYPES.has(e.type)).slice(0, 10);
   const movesHtml = moves.length
