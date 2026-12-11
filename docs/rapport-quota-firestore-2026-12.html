@@ -54,15 +54,15 @@
 <body>
 <main>
   <h1>Quota Firestore — gains estimés</h1>
-  <p class="sub">Le Grand JDR · PR #711 et #712, fusionnées dans <code>main</code> le 10 décembre 2026 · estimations, pas des mesures</p>
+  <p class="sub">Le Grand JDR · PR #711 et #712 (fusionnées le 10 décembre 2026) et #715 (le 11 décembre) · estimations, pas des mesures</p>
 
-  <p><strong>En bref :</strong> les leviers des PR #711 et #712 retirent environ <strong>205 à 870 lectures</strong> et <strong>12 à 64 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces deux PR traitent surtout la « longue traîne » et corrigent trois défauts du cache.</p>
+  <p><strong>En bref :</strong> les leviers des PR #711, #712 et #715 retirent environ <strong>275 à 1 430 lectures</strong> et <strong>12 à 64 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces PR traitent surtout la « longue traîne » et corrigent trois défauts du cache. La #715 (messagerie) en apporte la plus grosse part, mais son gain le plus incertain (L21) reste à mesurer.</p>
 
   <div class="tiles">
-    <div class="tile"><b>≈ 205 – 870</b><span>lectures en moins par séance (#711 + #712)</span></div>
-    <div class="tile"><b>12 – 64</b><span>écritures en moins par séance (#711 + #712)</span></div>
+    <div class="tile"><b>≈ 275 – 1 430</b><span>lectures en moins par séance (#711, #712, #715)</span></div>
+    <div class="tile"><b>12 – 64</b><span>écritures en moins par séance (#711, #712)</span></div>
     <div class="tile"><b>300 – 450</b><span>lectures en moins par export de campagne sans discussions</span></div>
-    <div class="tile"><b>≈ 0,5 – 3,5 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
+    <div class="tile"><b>≈ 0,6 – 5,7 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
   </div>
 
   <h3>Hypothèses</h3>
@@ -73,7 +73,7 @@
     <li>Pour vérifier : <code>firebaseUsage().seance()</code> dans la console, et le relevé Firebase d'une séance réelle.</li>
   </ul>
 
-  <h2>1. Leviers appliqués (#711 et #712) — lectures évitées par séance</h2>
+  <h2>1. Leviers appliqués (#711, #712, #715) — lectures évitées par séance</h2>
   <div class="chart-wrap" id="chart-pr">
     <p class="chart-title">Lectures Firestore évitées par séance, par levier (estimation)</p>
     <p class="chart-note">Barre = milieu de la fourchette · trait = fourchette basse à haute · 6 joueurs + 1 MJ, séance de 3 à 4 h</p>
@@ -96,16 +96,17 @@
     </tbody>
   </table>
 
-  <h2>2. Corrections du cache (fiabilité, pas de gain de quota)</h2>
+  <h2>2. Corrections du cache et de la messagerie (fiabilité, pas de gain de quota)</h2>
   <ul>
     <li><strong>L11 — écritures à sentinelles</strong> (<code>increment</code>, <code>serverTimestamp</code>, <code>deleteField</code>) : le cache mémoire était patché avec la sentinelle elle-même et servait une donnée fausse jusqu'à la fin du TTL. Désormais, le doc et la liste en cache sont oubliés. Le coût est au plus une relecture au prochain chargement.
       <br><span class="muted">Rectificatif : j'avais écrit que « Actualiser » de l'onglet Activité renvoyait une copie périmée. C'est faux : <code>activity</code> n'a pas de TTL et n'est donc jamais mis en cache. Le correctif reste utile pour les collections à TTL écrites avec des sentinelles.</span></li>
     <li><strong>Génération par chemin</strong> (revue Codex) : une lecture partie avant une écriture ne remplit plus le cache à son retour. Avant, elle pouvait y remettre l'état d'avant l'écriture pour tout le TTL (jusqu'à 30 min).</li>
+    <li><strong>Messagerie et changement d'aventure</strong> (#715, défaut antérieur relevé par Codex) : pendant le chargement d'une autre aventure, l'ancien fil restait affiché et un envoi partait dans la nouvelle. La messagerie est maintenant fermée avant le changement.</li>
     <li><strong>L18 — fusion profonde</strong> (#712) : après un <code>saveDoc</code>, les maps imbriquées sont fusionnées dans le cache comme Firestore le fait avec <code>setDoc(merge)</code>. Avant, écrire <code>{ missions: { a } }</code> effaçait les autres clés de <code>missions</code> dans la copie en cache. Une map vide remplace l'ancienne, comme côté serveur.</li>
   </ul>
 
   <h2>3. Revue par Codex</h2>
-  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 432 tests, tous réussis.</p>
+  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 467 tests, tous réussis.</p>
   <table>
     <thead><tr><th>Revue</th><th>Constats</th><th>Suite donnée</th></tr></thead>
     <tbody>
@@ -113,6 +114,7 @@
       <tr><td>Audit des leviers restants</td><td>10 leviers classés</td><td>3 retenus (L12, L13, L14), plus L15 de mon côté. Seul L12 a passé la 2e revue ; les autres sont en section 5.</td></tr>
       <tr><td>2e revue (corrections + L12 à L15)</td><td>3 importants, 3 mineurs</td><td class="ok">Tous traités : L13, L14 et L15 abandonnés (donnée périmée possible pour quelques lectures), export partiel signalé pour toute collection illisible, file des lectures en vol fiabilisée, plafond de 15 min de l'activité revérifié entre onglets.</td></tr>
       <tr><td>3e revue (#712 : L16 à L19)</td><td>3 importants, 1 mineur</td><td class="ok">Tous corrigés avant la PR : historique et index des mentions écrits dans un même commit, sauvegardes de l'éditeur en file, cache des historiques vidé à la restauration, map vide traitée comme un remplacement.</td></tr>
+      <tr><td>4e revue (#715 : L20, L21), en 4 passes</td><td>1re passe : 4 importants, 2 mineurs ; puis 2 + 2, 1 + 2 non clos, 2</td><td class="ok">Tous corrigés avant la fusion : curseur sur un message non confirmé, page ou tête refusée, fenêtre qui ne grandit ni ne rétrécit, ordre Firestore conservé, fil lié à son aventure et à son compte, fil élargi ou en erreur jamais gardé au chaud.</td></tr>
     </tbody>
   </table>
   <details><summary>Leviers abandonnés après la 2e revue</summary>
@@ -120,6 +122,16 @@
       <li><strong>L13</strong> (court repos : ne pas réécrire une fiche au plein) : chez le MJ, une fiche peut paraître pleine alors qu'une blessure toute récente n'est pas encore arrivée. Le repos serait alors consommé sans soin.</li>
       <li><strong>L14</strong> (lire une mission depuis la liste en cache de la carte) : l'éditeur pourrait ouvrir une version modifiée entre-temps dans un autre onglet, puis la réécrire en changeant de mission.</li>
       <li><strong>L15</strong> (réglages des Statistiques en cache 5 min) : <code>statsHidden</code> est réécrit en entier depuis la copie locale, donc un 2e onglet MJ pourrait annuler un masquage.</li>
+    </ul>
+  </details>
+  <details><summary>Détail des constats de la 4e revue (messagerie)</summary>
+    <ul class="muted">
+      <li>Pagination bloquée si le plus ancien message affiché est un envoi pas encore confirmé (curseur refusé par Firestore) → la page attend un horodatage serveur ; une réaction en attente ne bloque plus.</li>
+      <li>Page refusée : le bouton restait mort, ou une page intermédiaire laissait un trou → la page et les plus anciennes sont fermées, puis réessayables.</li>
+      <li>Tête qui glisse : une écoute sans limite, puis une fenêtre qui retombait à 80 → une seule fenêtre bornée couvrant tout l'affiché.</li>
+      <li>Accès retiré : le fil restait affiché, ou était gardé au chaud → lignes effacées, fil jamais gardé en erreur.</li>
+      <li>Initialisation dépassée (autre aventure ou autre compte pendant la lecture des « lus ») → abandonnée sans toucher à l'état.</li>
+      <li>Ancien fil actif pendant un changement d'aventure → messagerie fermée avant (voir section 2).</li>
     </ul>
   </details>
   <details><summary>Détail des 4 constats de la 3e revue</summary>
@@ -157,13 +169,11 @@
   </table>
 
   <h2>5. Ce qui reste à gagner (non fait)</h2>
-  <p class="muted">Estimations de l'audit Codex, à confirmer sur une séance. Les lignes ne s'additionnent pas toutes : la messagerie (fils et pagination) et la carte (index et liste en cache) se recouvrent en partie.</p>
+  <p class="muted">Estimations de l'audit Codex, à confirmer sur une séance. Les deux leviers de la messagerie sont faits (#715, section 7).</p>
   <table>
     <thead><tr><th>Levier</th><th class="n">Gain estimé</th><th>Risque</th><th>Pourquoi pas maintenant</th></tr></thead>
     <tbody>
       <tr><td>L2 — Boutique MJ : sortir le stock (<code>dispo</code>) dans un document à part</td><td class="n">≈ 490 lectures par chargement à froid MJ</td><td class="warn">élevé</td><td>Touche la transaction d'achat, le Marché, l'export et la restauration ; demande une migration.</td></tr>
-      <tr><td>Messagerie : garder 30 s le dernier fil privé fermé</td><td class="n">60 – 320 lectures / séance</td><td>moyen</td><td>Le gain réel dépend du jeton de reprise ; à mesurer avant.</td></tr>
-      <tr><td>Messagerie : « Charger plus » par curseur au lieu de relire la 1re fenêtre</td><td class="n">40 – 120 lectures par fil exploré</td><td>moyen</td><td>Plages disjointes à garder réactives (éditions, réactions).</td></tr>
       <tr><td>Règles VTT : tester les champs avant la fiche liée</td><td class="n">20 – 80 lectures de règles / séance</td><td>faible</td><td>Demande de modifier et redéployer les règles Firestore (à faire depuis la console).</td></tr>
       <tr><td>Court repos, mission depuis la liste, réglages des Statistiques (L13 à L15)</td><td class="n">≈ 25 – 90 lectures / séance</td><td>moyen</td><td>Écartés après la revue Codex : il faut d'abord une lecture fraîche ou une transaction, ce qui mange le gain.</td></tr>
       <tr><td>Documents optionnels absents (ex. <code>story_meta/axes</code>) : mémoriser l'absence</td><td class="n">3 – 8 lectures</td><td>faible</td><td>Gain marginal ; une création distante resterait masquée pendant le TTL.</td></tr>
@@ -182,6 +192,17 @@
   </table>
   <p class="muted">Part de ce lot : environ 80 à 290 lectures et 8 à 28 écritures en moins par séance, préparation MJ comprise.</p>
 
+  <h2>7. Détail du 3e lot (PR #715, fusionnée)</h2>
+  <p>Deux leviers de la messagerie, sortis de la section 5. Codex les a relus en 4 passes (section 3). Leurs gains sont comptés dans les totaux et le graphique de la section 1.</p>
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Gain estimé</th><th>Hypothèse</th></tr></thead>
+    <tbody>
+      <tr><td>L20</td><td>« Messages plus anciens » par curseur : la tête (40 derniers) reste écoutée, chaque clic ajoute une seule page écoutée</td><td class="n">1er clic 80 → 41 lectures, 2e 120 → 41</td><td>1 à 2 fils calmes explorés (MP, groupes) × 1 à 2 clics, soit ≈ 40 à 240 lectures par séance. Dans l'Aventure en plein jeu, le 1er nouveau message fait relire une fois la fenêtre affichée : le gain y tombe presque à zéro.</td></tr>
+      <tr><td>L21</td><td>Dernier fil privé gardé 30 s après l'avoir quitté (aller-retour vers l'Aventure, tiroir refermé puis rouvert)</td><td class="n">2 à 8 lectures par retour</td><td>15 à 40 retours dans les 30 s (tous clients), soit ≈ 30 à 320 lectures. Avec le cache local et le jeton de reprise, une réouverture ne coûte souvent que 1 à 2 lectures (dont la règle <code>chatConvos</code>) ; sans eux, jusqu'à 41. <strong>À mesurer.</strong></td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Part de ce lot : environ 70 à 560 lectures en moins par séance, aucune écriture.</p>
+
   <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
 </main>
 
@@ -193,6 +214,8 @@
     ['L8', 'Ma besace (Bastion) : clics groupés', 30, 250, '4 – 36', '1 à 3 piles de 3 à 10 unités : (N−1) × (2 lectures + 2 écritures + ≈ 12 lectures de fan-out sur bastion/main et characters)', '#711'],
     ['L12', 'VTT : scène déjà écoutée', 30, 125, '—', '3 à 5 réouvertures de la scène affichée × 10 à 25 tokens et dessins (selon le jeton de reprise)', '#711'],
     ['L19', 'VTT : concentration en 1 écriture', 21, 56, '3 – 8', '3 à 8 ruptures mixtes (buffs + conditions) : 1 écriture et ≈ 7 relectures de fan-out en moins chacune', '#712'],
+    ['L21', 'Messagerie : fil privé gardé 30 s', 30, 320, '—', '15 à 40 retours sur un MP dans les 30 s (tous clients) × 2 à 8 lectures selon le jeton de reprise : à mesurer', '#715'],
+    ['L20', 'Messagerie : pagination par curseur', 40, 240, '—', '1 à 2 fils calmes explorés × 1 à 2 clics : 39 puis 79 lectures en moins (≈ 0 dans l\'Aventure en plein jeu)', '#715'],
     ['L9', '« Lire » un document d\'objet', 5, 20, '—', '5 à 20 ouvertures d\'un texte déjà présent dans l\'objet ou le catalogue × 1 lecture', '#711'],
     ['L17', 'Éditeur de mission : pas d\'écriture à vide', 0, 0, '5 – 20', '5 à 20 changements de mission sans modification (préparation MJ) : 1 écriture chacun', '#712'],
   ];
@@ -210,11 +233,11 @@
     const W = Math.max(320, wrap.clientWidth - 32);
     const labelW = Math.min(260, W * 0.42), rowH = 34, top = 6, axisH = 26;
     const H = top + CHART.length * rowH + axisH;
-    const max = 260, x0 = labelW + 8, plotW = W - x0 - 46;
+    const max = Math.ceil(Math.max(...CHART.map(r => r[3])) / 50) * 50 + 10, x0 = labelW + 8, plotW = W - x0 - 46;
     const sx = v => x0 + (v / max) * plotW;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('width', W); svg.setAttribute('height', H);
-    const ticks = [0, 50, 100, 150, 200, 250];
+    const ticks = Array.from({ length: Math.floor(max / 50) + 1 }, (_, i) => i * 50);
     let out = '<g class="grid">' + ticks.map(t => `<line x1="${sx(t)}" x2="${sx(t)}" y1="${top}" y2="${top + CHART.length * rowH}"/>`).join('') + '</g>';
     out += '<g class="axis">' + ticks.map(t => `<text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${t}</text>`).join('') + '</g>';
     CHART.forEach(([id, label, lo, hi], i) => {
