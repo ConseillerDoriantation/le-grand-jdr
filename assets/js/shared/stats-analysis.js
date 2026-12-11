@@ -3,6 +3,7 @@
 // compteurs, afin de ne jamais présenter une moyenne historique inventée.
 
 import { localDayKey } from './format.js';
+import { jsonClone } from './clone.js';
 
 const num = (value) => Number(value) || 0;
 const finite = value => value !== null && value !== '' && Number.isFinite(Number(value));
@@ -422,7 +423,7 @@ export function mergeVttRollDetails(details = []) {
 export function patchStatsRollupScopes(scopes = {}, {
   removeSessions = [], removeCharacter = null, removeCharacterSession = null, manualCorrection = null,
 } = {}) {
-  const next = JSON.parse(JSON.stringify(scopes || {}));
+  const next = jsonClone(scopes || {});
   for (const key of removeSessions || []) if (key && key !== '*') delete next[key];
   const units = () => Object.keys(next).filter(key => key !== '*');
   if (removeCharacter) {

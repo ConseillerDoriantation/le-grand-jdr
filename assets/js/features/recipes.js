@@ -18,6 +18,9 @@ import { formatWeaponDamageText, isWeaponLikeItem } from '../shared/equipment-ut
 import { canControlCharacter } from '../shared/character-state.js';
 import { loadWeaponFormats } from '../shared/weapon-formats.js';
 import { normalizeWeaponFamilyKey, resolveWeaponFamily } from '../shared/weapon-family.js';
+import { jsonClone } from '../shared/clone.js';
+import { randomId } from '../shared/ids.js';
+import { plural } from '../shared/html.js';
 
 // ── État local ─────────────────────────────────────────────────────────────────
 
@@ -181,7 +184,7 @@ function _ingredientState(recipe, counts) {
   });
 }
 export function recipeBookButton(character) {
-  return '<button class="inv-recipe-trigger" data-action="openCharacterRecipeBook" data-id="' + _esc(character?.id || '') + '" title="Voir les recettes connues"><span aria-hidden="true">📖</span><b>Recettes</b></button>';
+  return '<button type="button" class="inv-recipe-trigger" data-action="openCharacterRecipeBook" data-id="' + _esc(character?.id || '') + '" title="Voir les recettes connues"><span aria-hidden="true">📖</span><b>Recettes</b></button>';
 }
 // Points d'entree : ouvrent la modale v2 avec le bon etat initial.
 export function openItemDetailModal(id) { return openRecipesModal({ sel: id }); }
@@ -322,7 +325,7 @@ function _rcResolveShopId(id, name) {
 }
 
 function _rcNormalizeImportedRecipe(source = {}, relatedNames = new Map()) {
-  const copy = JSON.parse(JSON.stringify(source || {}));
+  const copy = jsonClone(source || {});
   delete copy.id;
   Object.keys(copy).forEach(key => { if (key.startsWith('_')) delete copy[key]; });
 
@@ -351,7 +354,7 @@ function _rcNormalizeImportedRecipe(source = {}, relatedNames = new Map()) {
 }
 
 function _rcExportRecipe(source = {}) {
-  const copy = JSON.parse(JSON.stringify(source || {}));
+  const copy = jsonClone(source || {});
   Object.keys(copy).forEach(key => { if (key.startsWith('_')) delete copy[key]; });
   copy.ingredients = (Array.isArray(copy.ingredients) ? copy.ingredients : []).map(ingredient => ({
     ...ingredient,
@@ -369,7 +372,7 @@ function _rcExportBundle() {
     return {
       shopItemId: item.id,
       shopItemName: item.nom || '',
-      recipeMeta: JSON.parse(JSON.stringify(item.recipeMeta || {})),
+      recipeMeta: jsonClone(item.recipeMeta || {}),
       acces: [...(item.acces || [])],
       recipe: _rcExportRecipe(recipe),
     };
@@ -438,13 +441,13 @@ async function _rcImportFile(file, input) {
     const free = inspectedRecipes.reduce((total, recipe) => total + recipe.ingredients.filter(ingredient => !ingredient.shopItemId).length, 0);
     const total = rows.length + shopRows.length;
     const ok = await confirmModal(
-      `<b>${total} recette${total > 1 ? 's' : ''}</b> à importer.<br>${linked} ingrédient${linked > 1 ? 's' : ''} relié${linked > 1 ? 's' : ''} à la boutique${free ? ` · ${free} conservé${free > 1 ? 's' : ''} comme libre${free > 1 ? 's' : ''}` : ''}.`,
+      `<b>${plural(total, 'recette')}</b> à importer.<br>${plural(linked, 'ingrédient')} relié${linked > 1 ? 's' : ''} à la boutique${free ? ` · ${plural(free, 'conservé')} comme libre${free > 1 ? 's' : ''}` : ''}.`,
       { title: 'Importer des recettes', confirmLabel: 'Importer', danger: false, icon: '⇩' },
     );
     if (!ok) return;
 
     const imported = allImportedRecipes.map((recipe, index) => ({
-      id: globalThis.crypto?.randomUUID?.() || `recipe_${Date.now().toString(36)}_${index}_${Math.random().toString(36).slice(2, 8)}`,
+      id: randomId(),
       ...recipe,
     }));
     const shopWrites = shopImports.filter(entry => entry.shopItemId).map(({ row, shopItemId, recipeMeta }) => ({
@@ -495,7 +498,7 @@ function _rcListHtml() {
     const t = _rcT(r.type), inc = mj && _rcIncomplete(r);
     let right = '';
     if (mj) {
-      if (fp) { const on = (r.acces || []).includes(fp.uid); right = `<button class="rc-grant${on ? ' on' : ''}" data-a="grant" data-id="${_esc(r.id)}" title="${on ? 'Connue · retirer' : 'Faire connaître à ' + _esc(fp.perso)}" aria-pressed="${on}">${on ? '✓' : ''}</button>`; }
+      if (fp) { const on = (r.acces || []).includes(fp.uid); right = `<button type="button" class="rc-grant${on ? ' on' : ''}" data-a="grant" data-id="${_esc(r.id)}" title="${on ? 'Connue · retirer' : 'Faire connaître à ' + _esc(fp.perso)}" aria-pressed="${on}">${on ? '✓' : ''}</button>`; }
       else { const ps = (r.acces || []).map(_rcP).filter(Boolean); right = ps.length ? `<span class="rc-avs">${ps.slice(0, 3).map(p => _rcAv(p, 'sm')).join('')}${ps.length > 3 ? `<em>+${ps.length - 3}</em>` : ''}</span>` : '<span class="rc-nobody">Personne</span>'; }
     } else { const st = _rcState(r, RC.meUid); right = st.ready ? '<span class="rc-ready">Fabricable</span>' : `<span class="rc-miss">Il manque ${st.miss.length}</span>`; }
     return `<div class="rc-row${r.id === RC.sel ? ' sel' : ''}" role="button" tabindex="0" data-a="sel" data-id="${_esc(r.id)}">
@@ -505,15 +508,15 @@ function _rcListHtml() {
   return `<div class="rc-lh">
     <label class="rc-search"><span aria-hidden="true">🔍</span><input id="rcQ" type="search" placeholder="${mj ? 'Recette, ingrédient, objet…' : 'Chercher une recette…'}" value="${_esc(RC.q)}" autocomplete="off"></label>
     ${mj ? `<span class="rc-lh-actions">
-      <button class="rc-list-tool" data-a="export" title="Exporter toutes les recettes" aria-label="Exporter toutes les recettes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9m-4 4 4-4 4 4M5 5h14"/></svg></button>
-      <button class="rc-list-tool" data-a="import" title="Importer des recettes" aria-label="Importer des recettes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 19h14"/></svg></button>
-      <button class="rc-list-tool primary" data-a="new" title="Nouvelle recette (N)" aria-label="Nouvelle recette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button type="button" class="rc-list-tool" data-a="export" title="Exporter toutes les recettes" aria-label="Exporter toutes les recettes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9m-4 4 4-4 4 4M5 5h14"/></svg></button>
+      <button type="button" class="rc-list-tool" data-a="import" title="Importer des recettes" aria-label="Importer des recettes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 19h14"/></svg></button>
+      <button type="button" class="rc-list-tool primary" data-a="new" title="Nouvelle recette (N)" aria-label="Nouvelle recette"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
     </span><input id="rcImportFile" type="file" accept="application/json,.json" hidden>` : ''}
   </div>
   <div class="rc-filters">
-    <div class="rc-tf" role="group" aria-label="Type"><button class="${RC.type === 'all' ? 'on' : ''}" data-a="type" data-t="all">Toutes</button>${types.map(t => `<button class="${RC.type === t.id ? 'on' : ''}" data-a="type" data-t="${t.id}" title="${_esc(t.label)}">${t.emoji}</button>`).join('')}</div>
+    <div class="rc-tf" role="group" aria-label="Type"><button type="button" class="${RC.type === 'all' ? 'on' : ''}" data-a="type" data-t="all">Toutes</button>${types.map(t => `<button type="button" class="${RC.type === t.id ? 'on' : ''}" data-a="type" data-t="${t.id}" title="${_esc(t.label)}">${t.emoji}</button>`).join('')}</div>
     ${mj ? `<label class="rc-for" title="Cocher directement les recettes connues d’un joueur"><span>Pour</span><select id="rcFor"><option value="">tous</option>${_rcPlayers().map(p => `<option value="${_esc(p.uid)}"${RC.forUid === p.uid ? ' selected' : ''}>${_esc(p.perso)} (${_esc(p.pseudo)})</option>`).join('')}</select></label>`
-      : `<button class="rc-tog${RC.readyOnly ? ' on' : ''}" data-a="ready" aria-pressed="${RC.readyOnly}">Fabricables</button>`}
+      : `<button type="button" class="rc-tog${RC.readyOnly ? ' on' : ''}" data-a="ready" aria-pressed="${RC.readyOnly}">Fabricables</button>`}
   </div>
   ${fp ? `<div class="rc-forhint">${_rcAv(fp, 'sm')} Cochez les recettes que <b>${_esc(fp.perso)}</b> connaît · ${_rcAll().filter(r => (r.acces || []).includes(fp.uid)).length} connue(s)</div>` : ''}
   <div class="rc-rows">${rows || `<div class="rc-empty">${RC.q || RC.type !== 'all' || RC.readyOnly ? 'Aucune recette ne correspond.' : mj ? 'Aucune recette pour l’instant.' : 'Vous ne connaissez encore aucune recette.'}</div>`}</div>`;
@@ -549,22 +552,22 @@ function _rcDetailMJ(r) {
   const know = (r.acces || []).length, players = _rcPlayers();
   const lockShop = !!r._fromShop;
   return `<div class="rc-dh">
-    <button class="rc-back" data-a="back">← Recettes</button>
+    <button type="button" class="rc-back" data-a="back">← Recettes</button>
     <input class="rc-name" data-f="nom" value="${_esc(r.nom)}" placeholder="Nom de la recette" maxlength="70" aria-label="Nom de la recette"${lockShop ? ' disabled' : ''}>
     <div class="rc-dh-r"><span class="rc-saved" id="rcSaved">✓ Enregistré</span>
-      ${lockShop ? '' : '<button class="rc-ib" data-a="dup" title="Dupliquer">⧉</button><button class="rc-ib danger" data-a="del" title="Supprimer">🗑</button>'}</div>
+      ${lockShop ? '' : '<button type="button" class="rc-ib" data-a="dup" title="Dupliquer">⧉</button><button type="button" class="rc-ib danger" data-a="del" title="Supprimer">🗑</button>'}</div>
   </div>
   ${lockShop ? `<div class="rc-shopnote">Recette d’objet de boutique (${_esc(t.label)}). Nom, type et résultat suivent l’objet ; ingrédients, atelier et accès restent modifiables.</div>`
-    : `<div class="rc-types" role="radiogroup" aria-label="Type de recette">${RC_EDIT_TYPES.map(x => `<button role="radio" aria-checked="${x.id === r.type}" class="${x.id === r.type ? 'on' : ''}" data-a="settype" data-t="${x.id}" title="${_esc(RC_TYPE_HINT[x.id] || '')}">${x.emoji} ${_esc(x.label)}</button>`).join('')}</div>`}
+    : `<div class="rc-types" role="radiogroup" aria-label="Type de recette">${RC_EDIT_TYPES.map(x => `<button type="button" role="radio" aria-checked="${x.id === r.type}" class="${x.id === r.type ? 'on' : ''}" data-a="settype" data-t="${x.id}" title="${_esc(RC_TYPE_HINT[x.id] || '')}">${x.emoji} ${_esc(x.label)}</button>`).join('')}</div>`}
   <div class="rc-eq">
     <section class="rc-col">
       <h4>Ingrédients <span>${(r.ingredients || []).length}</span></h4>
       <div class="rc-ings">${(r.ingredients || []).map((g, i) => { const s = _findShopItem(g.shopItemId), editKey = `ing:${i}`, editing = RC.cb === editKey; return `<div class="rc-ing-group">
         <div class="rc-ing">
-        <span class="rc-step"><button data-a="qty" data-i="${i}" data-d="-1" ${g.quantite <= 1 ? 'disabled' : ''} aria-label="Moins">−</button><b>${g.quantite}</b><button data-a="qty" data-i="${i}" data-d="1" aria-label="Plus">+</button></span>
+        <span class="rc-step"><button type="button" data-a="qty" data-i="${i}" data-d="-1" ${g.quantite <= 1 ? 'disabled' : ''} aria-label="Moins">−</button><b>${g.quantite}</b><button type="button" data-a="qty" data-i="${i}" data-d="1" aria-label="Plus">+</button></span>
         <span class="rc-ing-n"><b>${_esc(g.nom)}</b><small>${s ? `${_esc(_rcShopCatLabel(s))} · ${s.prix || 0} or` : '<span class="rc-warn">Libre · non lié à la boutique</span>'}</small></span>
-        <button class="rc-edit-ing${editing ? ' on' : ''}" data-a="editIng" data-i="${i}" title="${s ? 'Changer l’objet lié' : 'Relier à un objet de la boutique'}" aria-label="${s ? 'Changer l’objet lié' : 'Relier à un objet de la boutique'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16-.8 4 4-.8L18.5 7.9l-3.4-3.4L4 16ZM13.8 5.8l3.4 3.4"/></svg></button>
-        <button class="rc-x" data-a="rmIng" data-i="${i}" title="Retirer">×</button></div>
+        <button type="button" class="rc-edit-ing${editing ? ' on' : ''}" data-a="editIng" data-i="${i}" title="${s ? 'Changer l’objet lié' : 'Relier à un objet de la boutique'}" aria-label="${s ? 'Changer l’objet lié' : 'Relier à un objet de la boutique'}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16-.8 4 4-.8L18.5 7.9l-3.4-3.4L4 16ZM13.8 5.8l3.4 3.4"/></svg></button>
+        <button type="button" class="rc-x" data-a="rmIng" data-i="${i}" title="Retirer">×</button></div>
         ${editing ? _rcCbHtml(editKey, 'Chercher un objet de la boutique…') : ''}</div>`; }).join('') || '<div class="rc-ph">Ajoutez les composants de la boutique nécessaires.</div>'}</div>
       ${_rcCbHtml('ing', '+ Ajouter un ingrédient…')}
     </section>
@@ -572,10 +575,10 @@ function _rcDetailMJ(r) {
     <section class="rc-col">
       <h4>Résultat</h4>
       ${lockShop ? `<div class="rc-obj"><span class="rc-obj-i">${_esc((o?.nom || '?')[0])}</span><span class="rc-obj-n"><b>${_esc(o?.nom || r.nom)}</b><small>Objet de la boutique</small></span></div>`
-      : `<div class="rc-seg" role="radiogroup"><button role="radio" aria-checked="${mode === 'obj'}" class="${mode === 'obj' ? 'on' : ''}" data-a="mode" data-m="obj">Un objet</button><button role="radio" aria-checked="${mode === 'eff'}" class="${mode === 'eff' ? 'on' : ''}" data-a="mode" data-m="eff">Un effet en jeu</button></div>
+      : `<div class="rc-seg" role="radiogroup"><button type="button" role="radio" aria-checked="${mode === 'obj'}" class="${mode === 'obj' ? 'on' : ''}" data-a="mode" data-m="obj">Un objet</button><button type="button" role="radio" aria-checked="${mode === 'eff'}" class="${mode === 'eff' ? 'on' : ''}" data-a="mode" data-m="eff">Un effet en jeu</button></div>
       ${mode === 'obj' ? (o && RC.cb !== 'res' ? `<div class="rc-obj"><span class="rc-obj-i">${_esc((o.nom || '?')[0])}</span><span class="rc-obj-n"><b>${_esc(o.nom)}</b><small>${_esc(_rcShopCatLabel(o))} · ${o.prix || 0} or · ajouté à l’inventaire</small></span>
-          <span class="rc-step"><button data-a="pqty" data-d="-1" ${(r.quantiteProduite || 1) <= 1 ? 'disabled' : ''}>−</button><b>×${r.quantiteProduite || 1}</b><button aria-label="Augmenter" data-a="pqty" data-d="1">+</button></span>
-          <button class="rc-btn ghost sm" data-a="chres">Changer</button></div>` : _rcCbHtml('res', 'Chercher l’objet produit…'))
+          <span class="rc-step"><button type="button" data-a="pqty" data-d="-1" ${(r.quantiteProduite || 1) <= 1 ? 'disabled' : ''}>−</button><b>×${r.quantiteProduite || 1}</b><button type="button" aria-label="Augmenter" data-a="pqty" data-d="1">+</button></span>
+          <button type="button" class="rc-btn ghost sm" data-a="chres">Changer</button></div>` : _rcCbHtml('res', 'Chercher l’objet produit…'))
         : `<textarea class="rc-ta" data-f="effet" rows="4" placeholder="Ce qui se passe en jeu quand la recette réussit.">${_esc(r.effet)}</textarea>`}`}
     </section>
   </div>
@@ -585,8 +588,8 @@ function _rcDetailMJ(r) {
     <datalist id="rcAteliers">${Object.values(RC_ATELIER).map(a => `<option>${_esc(a)}</option>`).join('')}</datalist>
   </div>
   <section class="rc-know">
-    <h4>Connue par <span>${know} / ${players.length}</span><button class="rc-link" data-a="all">${know === players.length && players.length ? 'Retirer à tous' : 'Donner à tous'}</button></h4>
-    <div class="rc-pls">${players.map(p => { const on = (r.acces || []).includes(p.uid), st = _rcState(r, p.uid); return `<button class="rc-pl${on ? ' on' : ''}" style="--c:${p.color}" data-a="acc" data-u="${_esc(p.uid)}" aria-pressed="${on}">${_rcAv(p)}<span><b>${_esc(p.perso)}</b><small>${_esc(p.pseudo)}${on ? (st.ready ? ' · peut la faire' : ` · manque ${st.miss.length}`) : ''}</small></span></button>`; }).join('') || '<p class="rc-ph">Aucun personnage dans l’aventure.</p>'}</div>
+    <h4>Connue par <span>${know} / ${players.length}</span><button type="button" class="rc-link" data-a="all">${know === players.length && players.length ? 'Retirer à tous' : 'Donner à tous'}</button></h4>
+    <div class="rc-pls">${players.map(p => { const on = (r.acces || []).includes(p.uid), st = _rcState(r, p.uid); return `<button type="button" class="rc-pl${on ? ' on' : ''}" style="--c:${p.color}" data-a="acc" data-u="${_esc(p.uid)}" aria-pressed="${on}">${_rcAv(p)}<span><b>${_esc(p.perso)}</b><small>${_esc(p.pseudo)}${on ? (st.ready ? ' · peut la faire' : ` · manque ${st.miss.length}`) : ''}</small></span></button>`; }).join('') || '<p class="rc-ph">Aucun personnage dans l’aventure.</p>'}</div>
   </section>
   <section class="rc-desc"><label>Description <small>visible par les joueurs</small><textarea class="rc-ta" data-f="description" rows="2" placeholder="Origine, anecdote, conditions…">${_esc(r.description)}</textarea></label></section>`;
 }
@@ -599,7 +602,7 @@ function _rcDetailPlayer(r) {
   const canXfer = canControlCharacter(_rcCharForUid(RC.meUid) || {});
   const missTxt = st.miss.map(g => g.owned == null ? `${g.required} ${g.nom} (à voir avec le MJ)` : `${g.required - g.owned} ${g.nom}`).join(', ');
   return `<div class="rc-dh">
-    <button class="rc-back" data-a="back">← Recettes</button>
+    <button type="button" class="rc-back" data-a="back">← Recettes</button>
     <div class="rc-pt"><h2>${_esc(r.nom)}</h2><small>${t.emoji} ${_esc(t.label)} · ${_esc(r.atelierReq || RC_ATELIER[r.type] || '')}${r.duree ? ' · ' + _esc(r.duree) : ''}</small></div>
   </div>
   <div class="rc-status ${st.ready ? 'ok' : 'ko'}">${st.ready ? 'Vous avez tout le nécessaire.' : `Il vous manque : ${_esc(missTxt)}.`}</div>
@@ -616,13 +619,13 @@ function _rcDetailPlayer(r) {
   ${r.description ? `<p class="rc-lore">${_esc(r.description)}</p>` : ''}
   <div class="rc-pfoot">
     <span class="rc-also">${others.length ? `Aussi connue par ${others.map(p => _rcAv(p, 'sm')).join('')}` : 'Vous êtes seul·e à la connaître.'}</span>
-    ${canXfer && targets.length ? `<button class="rc-btn${RC.send ? ' on' : ''}" data-a="send">↗ Transmettre</button>` : ''}
+    ${canXfer && targets.length ? `<button type="button" class="rc-btn${RC.send ? ' on' : ''}" data-a="send">↗ Transmettre</button>` : ''}
   </div>
   ${RC.send && canXfer ? `<div class="rc-send">
     <b>À qui transmettre « ${_esc(r.nom)} » ?</b>
-    <div class="rc-pls">${targets.map(p => `<button class="rc-pl${RC.sendTo === p.uid ? ' on' : ''}" style="--c:${p.color}" data-a="sendTo" data-u="${_esc(p.uid)}" aria-pressed="${RC.sendTo === p.uid}">${_rcAv(p)}<span><b>${_esc(p.perso)}</b><small>${_esc(p.pseudo)}</small></span></button>`).join('')}</div>
+    <div class="rc-pls">${targets.map(p => `<button type="button" class="rc-pl${RC.sendTo === p.uid ? ' on' : ''}" style="--c:${p.color}" data-a="sendTo" data-u="${_esc(p.uid)}" aria-pressed="${RC.sendTo === p.uid}">${_rcAv(p)}<span><b>${_esc(p.perso)}</b><small>${_esc(p.pseudo)}</small></span></button>`).join('')}</div>
     <p class="rc-warnbox">Vous l’oublierez : elle disparaîtra de votre livre.</p>
-    <div class="rc-sendacts"><button class="rc-btn ghost" data-a="sendCancel">Annuler</button><button class="rc-btn pri" data-a="sendGo" ${RC.sendTo ? '' : 'disabled'}>Transmettre${RC.sendTo ? ' à ' + _esc(_rcP(RC.sendTo).perso) : ''}</button></div>
+    <div class="rc-sendacts"><button type="button" class="rc-btn ghost" data-a="sendCancel">Annuler</button><button type="button" class="rc-btn pri" data-a="sendGo" ${RC.sendTo ? '' : 'disabled'}>Transmettre${RC.sendTo ? ' à ' + _esc(_rcP(RC.sendTo).perso) : ''}</button></div>
   </div>` : ''}`;
 }
 function _rcDetailHtml() {
@@ -685,8 +688,8 @@ function _rcBind(m) {
     else if (a === 'export') { _rcExportFile(); return; }
     else if (a === 'import') { document.getElementById('rcImportFile')?.click(); return; }
     else if (a === 'new') { const n = { id: 'rc-new-' + Date.now(), _new: true, type: RC.type !== 'all' && RC_EDIT_TYPES.some(x => x.id === RC.type) ? RC.type : 'potion', nom: '', ingredients: [], shopItemId: '', quantiteProduite: 1, effet: '', duree: '', atelierReq: '', description: '', acces: RC.forUid ? [RC.forUid] : [] }; STORE.all.push(n); RC.sel = n.id; RC.pane = 'detail'; RC.q = ''; _rcRender('.rc-name'); return; }
-    else if (a === 'dup') { const n = { ...JSON.parse(JSON.stringify(r)), id: 'rc-new-' + Date.now(), _new: true, nom: (r.nom || '') + ' (copie)', acces: [] }; delete n._mode; delete n._fromShop; STORE.all.push(n); RC.sel = n.id; _rcRender('.rc-name'); return; }
-    else if (a === 'del') { const snap = JSON.parse(JSON.stringify(r)); const wasNew = r._new; STORE.all = STORE.all.filter(x => x.id !== r.id); RC.sel = _rcVisible()[0]?.id || ''; RC.pane = 'list'; if (!wasNew) confirmDelete('recipes', snap.id, '', { confirmed: true, snapshot: snap, successMessage: `« ${snap.nom || 'Sans nom'} » supprimée`, onRestore: async () => { await _ensureRecipeData(); } }); else _rcUndoToast(`« ${snap.nom || 'Sans nom'} » supprimée`, () => { snap._new = true; STORE.all.push(snap); RC.sel = snap.id; _rcRender(); }); }
+    else if (a === 'dup') { const n = { ...jsonClone(r), id: 'rc-new-' + Date.now(), _new: true, nom: (r.nom || '') + ' (copie)', acces: [] }; delete n._mode; delete n._fromShop; STORE.all.push(n); RC.sel = n.id; _rcRender('.rc-name'); return; }
+    else if (a === 'del') { const snap = jsonClone(r); const wasNew = r._new; STORE.all = STORE.all.filter(x => x.id !== r.id); RC.sel = _rcVisible()[0]?.id || ''; RC.pane = 'list'; if (!wasNew) confirmDelete('recipes', snap.id, '', { confirmed: true, snapshot: snap, successMessage: `« ${snap.nom || 'Sans nom'} » supprimée`, onRestore: async () => { await _ensureRecipeData(); } }); else _rcUndoToast(`« ${snap.nom || 'Sans nom'} » supprimée`, () => { snap._new = true; STORE.all.push(snap); RC.sel = snap.id; _rcRender(); }); }
     else if (a === 'settype') { _rcPersist(r, { type: t.dataset.t }, true); }
     else if (a === 'qty') { const ing = (r.ingredients || []).map((g, k) => k === i ? { ...g, quantite: Math.max(1, (g.quantite || 1) + +t.dataset.d) } : g); _rcPersist(r, { ingredients: ing }, true); }
     else if (a === 'editIng') { const key = `ing:${i}`; RC.cb = RC.cb === key ? null : key; RC.cbQ = RC.cb ? ((r.ingredients || [])[i]?.nom || '') : ''; RC.cbI = 0; _rcRender(RC.cb ? `[data-cbi="${key}"]` : null); return; }
@@ -750,9 +753,9 @@ export async function openRecipesModal({ view, charId = '', forUid = '', access 
     <header class="rc-top">
       <div class="rc-top-id"><h2 id="rcTitle">Recettes</h2><small id="rcSub"></small></div>
       <div class="rc-viewtog" role="group" aria-label="Vue">
-        <button data-view="mj" class="on">MJ</button><button data-view="player">Joueur</button>
+        <button type="button" data-view="mj" class="on">MJ</button><button type="button" data-view="player">Joueur</button>
       </div>
-      <button class="rc-close" data-action="closeModal" aria-label="Fermer">×</button>
+      <button type="button" class="rc-close" data-action="closeModal" aria-label="Fermer">×</button>
     </header>
     <div class="rc-body"><div class="rc-list" id="rcList"></div><div class="rc-detail" id="rcDetail"></div></div>
   </div>`);

@@ -506,7 +506,7 @@ button.ntf-item-main:focus-visible .ntf-item-go { opacity: 1; transform: transla
     transform-origin: top right;
   }
 }
-@media (max-width: 560px) {
+@media (max-width: 640px) {
   .ntf-set-row { grid-template-columns: 28px minmax(0, 1fr); row-gap: 10px; }
   .ntf-seg { grid-column: 1 / -1; width: 100%; }
   .ntf-set-foot { flex-wrap: wrap; }

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../assets/js/shared/character-pages.js', import.meta.url), 'utf8');
 const resolver = readFileSync(new URL('../assets/js/shared/character-biography.js', import.meta.url), 'utf8');
+const liveStore = readFileSync(new URL('../assets/js/shared/live-page-store.js', import.meta.url), 'utf8');
 const withoutModules = code => code.replace(/^import .+$/gm, '').replace(/^export /gm, '');
 
 test('enregistrer ou vider la biographie du Profil ne remplace aucune diapo existante', async () => {
@@ -30,6 +31,7 @@ test('enregistrer ou vider la biographie du Profil ne remplace aucune diapo exis
   };
   const store = new Function('subscribeCollection', 'saveDoc', 'batchSaveInCol',
     'hasFreePage', 'freePageToReadableTextHtml', '_nl2br', `
+    ${withoutModules(liveStore)}
     ${withoutModules(source)}
     ${withoutModules(resolver)}
     return { initCharacterPages, bioPageFor, profileBioHtmlFor, saveCharacterProfileBio, characterBiographyHtml };

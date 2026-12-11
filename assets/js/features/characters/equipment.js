@@ -15,6 +15,7 @@ import {
 } from '../../shared/equipment-slots.js';
 import { weaponHands } from '../../shared/weapon-family.js';
 import { captureInventoryViewState, rerenderInventoryView } from './inventory.js';
+import { jsonClone } from '../../shared/clone.js';
 
 let _equipSelectedMeta = {};
 function _isInventoryTab(tab) {
@@ -63,7 +64,7 @@ export async function equipInventoryItem(invIndex, requestedSlot = '', {
 
   const previousEquipement = c.equipement;
   const previousStatsBonus = c.statsBonus;
-  const previousBuilds = c.builds == null ? c.builds : JSON.parse(JSON.stringify(c.builds));
+  const previousBuilds = c.builds == null ? c.builds : jsonClone(c.builds);
   const previousActiveBuildId = c.activeBuildId;
   c.equipement = change.equipement;
   c.statsBonus = change.statsBonus;
@@ -167,9 +168,9 @@ export function editEquipSlot(slot) {
     }
 
     <div style="display:flex;gap:0.5rem;margin-top:1rem">
-      ${isWeapon ? `<button class="btn btn-gold" style="flex:1" data-action="saveEquipSlot" data-slot="${slot}">Équiper</button>` : ''}
-      ${equippedHasItem ? `<button class="btn btn-danger" ${isWeapon?'':'style="flex:1"'} data-action="clearEquipSlot" data-slot="${slot}">Retirer</button>` : ''}
-      ${!isWeapon && !equippedHasItem ? `<button class="btn btn-outline" style="flex:1" data-action="_eqClose">Fermer</button>` : ''}
+      ${isWeapon ? `<button type="button" class="btn btn-gold" style="flex:1" data-action="saveEquipSlot" data-slot="${slot}">Équiper</button>` : ''}
+      ${equippedHasItem ? `<button type="button" class="btn btn-danger" ${isWeapon?'':'style="flex:1"'} data-action="clearEquipSlot" data-slot="${slot}">Retirer</button>` : ''}
+      ${!isWeapon && !equippedHasItem ? `<button type="button" class="btn btn-outline" style="flex:1" data-action="_eqClose">Fermer</button>` : ''}
     </div>
   `, { subtitle: `Emplacement : ${slot}` });
 

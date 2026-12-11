@@ -39,6 +39,7 @@ import {
   Timestamp,
   serverTimestamp,
   increment,
+  FieldValue,
 } from '../config/firebase.js';
 import { achievementDiscussionCollection, isAchievementDiscussionCollection } from '../shared/achievement-discussion.js';
 import { planQuestCharacterCleanup } from '../shared/character-removal.js';
@@ -206,7 +207,14 @@ function _cacheInvalidateWhere(path) {
 // Toute écriture réussie de cette couche passe par un _cachePatch* : on y
 // invalide les requêtes `where` et on signale la collection modifiée (le
 // résumé du dashboard tenu par le MJ s'y accroche).
+// Génération par chemin : une écriture la fait avancer, et une lecture partie
+// AVANT ne remplit plus le cache à son retour (elle y remettrait l'état
+// d'avant l'écriture pour tout le TTL). Le résultat est quand même renvoyé.
+const _pathGen = new Map();
+const _genOf = path => _pathGen.get(path) || 0;
+
 function _afterWrite(path) {
+  _pathGen.set(path, _genOf(path) + 1);
   _cacheInvalidateWhere(path);
   const col = String(path).split('/').pop();
   // MJ : une écriture sur une collection indexée (VTT, palette…) doit atteindre
@@ -222,7 +230,27 @@ function _afterWrite(path) {
   }));
 }
 
+// Écriture à sentinelles (incrément, horodatage serveur, suppression de champ) :
+// leur valeur réelle n'est connue que du serveur, et `{ ...doc, ...partial }`
+// remplacerait aussi des maps entières (ex. `days` d'activity/{uid}) par des
+// sentinelles. On oublie alors le doc et la liste en cache : la prochaine
+// lecture repart du serveur au lieu de servir un doc faux.
+function _hasFieldSentinel(value) {
+  if (value instanceof FieldValue) return true;
+  if (Array.isArray(value)) return value.some(_hasFieldSentinel);
+  return !!value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype
+    && Object.values(value).some(_hasFieldSentinel);
+}
+function _cacheForgetDoc(path, id) {
+  _afterWrite(path);
+  _cache.delete(`${path}:all`);
+  _cache.delete(`${path}:${id}`);
+  // Une lecture en vol date d'avant l'écriture : ne plus la partager.
+  for (const key of [..._inflight.keys()]) if (key.startsWith(`${path}:`)) _inflight.delete(key);
+}
+
 function _cachePatchAdd(path, docData) {
+  if (_hasFieldSentinel(docData)) { _cacheForgetDoc(path, docData.id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
@@ -240,6 +268,7 @@ function _cachePatchAdd(path, docData) {
 }
 
 function _cachePatchUpdate(path, id, partial) {
+  if (_hasFieldSentinel(partial)) { _cacheForgetDoc(path, id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
@@ -253,25 +282,41 @@ function _cachePatchUpdate(path, id, partial) {
   }
 }
 
+// setDoc(merge: true) fusionne les maps imbriquées champ par champ (les
+// tableaux et autres valeurs sont remplacés) : le cache doit faire de même,
+// sinon `{ missions: { a } }` y effacerait les autres clés de `missions`.
+const _isPlainObject = v => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+function _mergeDeep(base, partial) {
+  const out = { ...base };
+  for (const [key, value] of Object.entries(partial)) {
+    // Map vide : Firestore la pose telle quelle (remplacement), pas de fusion.
+    const merge = _isPlainObject(value) && Object.keys(value).length && _isPlainObject(base?.[key]);
+    out[key] = merge ? _mergeDeep(base[key], value) : value;
+  }
+  return out;
+}
+
 function _cachePatchSave(path, id, partial) {
+  if (_hasFieldSentinel(partial)) { _cacheForgetDoc(path, id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
   if (all) {
     const found = all.data.some(d => d.id === id);
     const data = found
-      ? all.data.map(d => d.id === id ? { ...d, ...partial } : d)
+      ? all.data.map(d => d.id === id ? _mergeDeep(d, partial) : d)
       : [...all.data, { id, ...partial }];
     _cache.set(allKey, { data, ts: all.ts });
   }
   const singleKey = `${path}:${id}`;
   const single = _cache.get(singleKey);
-  const data = { ...(single?.data || {}), ...partial };
+  const data = _mergeDeep(single?.data || {}, partial);
   if (single) _cache.set(singleKey, { data, ts: single.ts });
   else _cacheSet(singleKey, data);
 }
 
 function _cachePatchReplace(path, id, data) {
+  if (_hasFieldSentinel(data)) { _cacheForgetDoc(path, id); return; }
   _afterWrite(path);
   const allKey = `${path}:all`;
   const all = _cache.get(allKey);
@@ -717,17 +762,19 @@ export async function loadCollection(col, { silent = false } = {}) {
   if (_inflight.has(key)) return _inflight.get(key);
 
   // 4. Fetch (servi du cache IndexedDB de Firestore si dispo)
+  const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDocs(collection(db, path));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      _cacheSet(key, data);
+      if (_genOf(path) === gen) _cacheSet(key, data);
       return data;
     } catch (e) {
       _handleFirestoreError(e, `loadCollection(${path})`, { silent });
       return [];
     } finally {
-      _inflight.delete(key);
+      if (_inflight.get(key) === promise) _inflight.delete(key);
     }
   })();
   _inflight.set(key, promise);
@@ -767,12 +814,13 @@ export const CAMPAIGN_EXPORT_COLLECTIONS = [
 // (_adventureId) : fonctionne pour toute aventure que le MJ peut lire, même non
 // sélectionnée. Coût : 1 getDocs/collection + N docs facturés → action manuelle,
 // rare, déclenchée par le MJ. Renvoie un objet sérialisable en JSON.
-export async function exportAdventure(advId, { includeLog = false } = {}) {
+export async function exportAdventure(advId, { includeLog = false, includeDiscussions = false } = {}) {
   if (!advId) throw new Error('exportAdventure: advId manquant');
   const cols = includeLog ? [...CAMPAIGN_EXPORT_COLLECTIONS, 'vttLog'] : CAMPAIGN_EXPORT_COLLECTIONS;
 
   const rootSnap = await getDoc(doc(db, 'adventures', advId));
   const collections = {};
+  const failedCols = [];
   await Promise.all(cols.map(async (col) => {
     try {
       const snap = await getDocs(collection(db, `adventures/${advId}/${col}`));
@@ -780,12 +828,16 @@ export async function exportAdventure(advId, { includeLog = false } = {}) {
     } catch (e) {
       _handleFirestoreError(e, `exportAdventure(${col})`);
       collections[col] = [];
+      failedCols.push(col);
     }
   }));
 
   // Les discussions sont des sous-collections par haut-fait : elles ne sont
-  // jamais lues en masse par la galerie, seulement ici lors d'un export MJ.
-  const discussions = [...new Set([...(collections.achievements || []), ...(collections.achievements_secret || [])]
+  // jamais lues en masse par la galerie, seulement ici lors d'un export MJ, et
+  // sur demande : 1 requête par haut-fait (≥ 1 lecture même vide + règles).
+  // Liste des hauts-faits illisible : leurs discussions ne peuvent pas être tentées.
+  let discussionsFailed = includeDiscussions && failedCols.some(col => col === 'achievements' || col === 'achievements_secret');
+  const discussions = !includeDiscussions ? [] : [...new Set([...(collections.achievements || []), ...(collections.achievements_secret || [])]
     .map(item => achievementDiscussionCollection(item.id)).filter(Boolean))];
   const readDiscussion = async col => {
     const snapshot = await getDocs(collection(db, `adventures/${advId}/${col}`));
@@ -799,6 +851,7 @@ export async function exportAdventure(advId, { includeLog = false } = {}) {
       for (let i = 1; i < discussions.length; i += 12) await Promise.all(discussions.slice(i, i + 12).map(readDiscussion));
     } catch (error) {
       console.warn('[firestore] Export des discussions de hauts-faits indisponible', error?.code || error);
+      discussionsFailed = true;
     }
   }
 
@@ -809,6 +862,13 @@ export async function exportAdventure(advId, { includeLog = false } = {}) {
     adventureId: advId,
     adventure: rootSnap.exists() ? { id: rootSnap.id, ...rootSnap.data() } : null,
     collections,
+    // Contenu volontairement absent (`nom`) ou illisible (`nom:error`) : le
+    // fichier le dit lui-même.
+    ...(() => {
+      const omitted = failedCols.map(col => `${col}:error`);
+      if (!includeDiscussions || discussionsFailed) omitted.push(discussionsFailed ? 'achievementDiscussions:error' : 'achievementDiscussions');
+      return omitted.length ? { omitted } : {};
+    })(),
   };
 }
 
@@ -878,6 +938,17 @@ export async function importAdventure(advId, payload, { onProgress } = {}) {
     // La restauration n'efface pas les documents absents du backup : l'index
     // restauré peut ne plus coller à la collection. On le retire ; le prochain
     // client MJ le republie depuis la collection (lecteurs : repli collection).
+    // Idem pour l'index des mentions @lieu de la carte (shared/place-mentions.js).
+    if (cols.includes('story_histories') || cols.includes('story_meta')) {
+      await deleteDoc(doc(db, `adventures/${advId}/story_meta/placeMentions`)).catch(e => {
+        failed.push({ col: 'story_meta/placeMentions', error: e?.code || e?.message || String(e) });
+      });
+      // Historiques en cache = état d'avant la restauration : la carte ne doit
+      // pas republier l'index à partir d'eux.
+      for (const key of [..._cache.keys()]) {
+        if (key === `adventures/${advId}/story_meta:placeMentions` || key.startsWith(`adventures/${advId}/story_histories:`)) _cache.delete(key);
+      }
+    }
     for (const col of cols) {
       const indexCol = _INDEXED_COLLECTIONS[col];
       if (!indexCol) continue;
@@ -911,17 +982,19 @@ export async function loadCollectionWhere(col, field, op, value) {
   const cached = _cacheGet(key);
   if (cached) return cached;
   if (_inflight.has(key)) return _inflight.get(key);
+  const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDocs(query(collection(db, path), where(field, op, value)));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      _cacheSet(key, data);
+      if (_genOf(path) === gen) _cacheSet(key, data);
       return data;
     } catch (e) {
       _handleFirestoreError(e, `loadCollectionWhere(${path})`);
       return [];
     } finally {
-      _inflight.delete(key);
+      if (_inflight.get(key) === promise) _inflight.delete(key);
     }
   })();
   _inflight.set(key, promise);
@@ -958,17 +1031,19 @@ export async function loadRecentCollection(col, { field = 'createdAt', max = 500
   const cached = _cacheGet(key);
   if (cached) return cached;
   if (_inflight.has(key)) return _inflight.get(key);
+  const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDocs(query(collection(db, path), orderBy(safeField, 'desc'), limit(safeMax)));
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      _cacheSet(key, data);
+      if (_genOf(path) === gen) _cacheSet(key, data);
       return data;
     } catch (e) {
       _handleFirestoreError(e, `loadRecentCollection(${path})`);
       return [];
     } finally {
-      _inflight.delete(key);
+      if (_inflight.get(key) === promise) _inflight.delete(key);
     }
   })();
   _inflight.set(key, promise);
@@ -1021,18 +1096,20 @@ async function _readDoc(col, id, { silent } = {}) {
 
   // 4. Coalescing + fetch
   if (_inflight.has(liveKey)) return _inflight.get(liveKey);
+  const gen = _genOf(path);
   const promise = (async () => {
+    await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDoc(doc(db, path, id));
       const data = snap.exists() ? snap.data() : null;
-      if (data) _cacheSet(liveKey, data);
+      if (data && _genOf(path) === gen) _cacheSet(liveKey, data);
       return data;
     } catch (e) {
       if (silent) console.debug(`[firestore] silent read failed: ${path}/${id}`, e?.code || e);
       else        _handleFirestoreError(e, `getDocData(${path}/${id})`);
       return null;
     } finally {
-      _inflight.delete(liveKey);
+      if (_inflight.get(liveKey) === promise) _inflight.delete(liveKey);
     }
   })();
   _inflight.set(liveKey, promise);
@@ -1049,6 +1126,9 @@ export const serverTimestampValue = () => serverTimestamp();
 
 // Incrément atomique côté serveur (compteurs additionnés sans lecture préalable).
 export const incrementValue = (n = 1) => increment(n);
+
+// Suppression d'un champ dans un setDoc(merge) / updateDoc (ex. jour d'activité expiré).
+export const deleteFieldValue = () => deleteField();
 
 // ── Écritures ──────────────────────────────────
 // Avec un listener live actif sur la collection/doc, Firestore propage

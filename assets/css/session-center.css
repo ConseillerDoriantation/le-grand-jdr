@@ -22,7 +22,7 @@
   text-align: left;
   cursor: pointer;
 }
-.sc-session-tab:hover { border-color: var(--border-strong, var(--border)); color: var(--text); }
+.sc-session-tab:hover { border-color: var(--border-strong); color: var(--text); }
 .sc-session-tab.active {
   border-color: rgba(79,140,255,.48);
   background: rgba(79,140,255,.09);
@@ -125,7 +125,7 @@
   margin: 8px 0 9px;
   overflow-wrap: anywhere;
   color: var(--text);
-  font-family: var(--font-display, 'Cinzel', serif);
+  font-family: var(--font-display);
   font-size: clamp(1.15rem, 2vw, 1.65rem);
   line-height: 1.15;
   letter-spacing: 0;
@@ -436,7 +436,7 @@
 .sc-decision-main h3 {
   margin: 3px 0 5px;
   color: var(--text-soft);
-  font-family: var(--font-display, 'Cinzel', serif);
+  font-family: var(--font-display);
   font-size: 1.02rem;
   letter-spacing: 0;
 }
@@ -539,7 +539,7 @@
   cursor: pointer;
 }
 .sc-journal-action:hover {
-  border-color: var(--border-strong, var(--border));
+  border-color: var(--border-strong);
   background: rgba(79,140,255,.06);
   color: var(--text);
 }
@@ -645,7 +645,7 @@
 .sc-empty h2 {
   margin: 0 0 5px;
   color: var(--text);
-  font-family: var(--font-display, 'Cinzel', serif);
+  font-family: var(--font-display);
   font-size: 1.1rem;
   letter-spacing: 0;
 }
@@ -687,7 +687,7 @@
   color: var(--text-muted);
 }
 .sc-empty-secondary:hover {
-  border-color: var(--border-strong, var(--border));
+  border-color: var(--border-strong);
   background: rgba(255,255,255,.045);
   color: var(--text);
 }

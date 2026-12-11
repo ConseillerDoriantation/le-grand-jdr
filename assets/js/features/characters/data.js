@@ -7,7 +7,7 @@ import { loadWeaponFormats, saveWeaponFormats, normalizeWeaponTechnique, normali
 import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamageType, invalidateDamageTypesCache, DEFAULT_RULES } from '../../shared/damage-types.js';
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary } from '../../shared/conditions.js';
 import { loadSpellMatrices, saveSpellMatrices, SPELL_SLOTS, SLOT_LABELS, COMBO_IDS, COMBO_DEFAULTS } from '../../shared/spell-matrices.js';
-import { _esc, modStr, foldText } from '../../shared/html.js';
+import { _esc, modStr, foldText, plural } from '../../shared/html.js';
 import { getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
 import { openCharacterRulesAdmin } from '../../shared/character-rules.js';
 import { openEquipmentSlotsAdmin, getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
@@ -19,6 +19,8 @@ import { simulate as _wfSimulate, simBreakEven as _wfBreakEven } from '../../sha
 import { makeTechniqueEditor } from '../../shared/technique-editor.js';
 import { simulateDamageType as _dtSimulate, dtBreakEven as _dtBreakEven, DT_AFFINITIES as _DT_AFFINITIES, dtAffinityMult as _dtAffMult } from '../../shared/damage-sim.js';
 import { DEFAULT_UNARMED, isWeaponLikeItem, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, resolveEquippedInventoryIndices, _getBaseTraits, _getAddedTraits, _getTraits } from '../../shared/equipment-utils.js';
+import { jsonClone } from '../../shared/clone.js';
+import { textColor } from '../../shared/format.js';
 export { DEFAULT_UNARMED, getMainWeapon, normalizeArmorType, getArmorTypeMeta, getArmorSetChipText, getArmorSetData, syncEquipmentAfterInventoryMutation, _getBaseTraits, _getAddedTraits, _getTraits };
 
 // ══════════════════════════════════════════════
@@ -77,7 +79,7 @@ export async function openCombatStylesAdmin() {
 let _csDraft = [], _csSaved = [], _csSelId = null, _csAsk = null, _csEmoji = false, _csMounted = false;
 let _csUndo = [], _csTypes = [];
 const _CS_COLORS = ['#4f8cff', '#38bdf8', '#22c38e', '#14b8a6', '#b47fff', '#ec4899', '#ff6b6b', '#f59e0b', '#e8b84b', '#facc15', '#a78bfa', '#6366f1', '#9ca3af'];
-const _csClone = list => normalizeCombatStyles((list || []).map(s => JSON.parse(JSON.stringify(s))));
+const _csClone = list => normalizeCombatStyles((list || []).map(s => jsonClone(s)));
 const _csCur = () => _csDraft.find(s => s.id === _csSelId) || _csDraft[0] || null;
 const _csKey = s => foldText(s || '').trim();
 const _csIc = id => `<svg class="wf-ic"><use href="#wf-${id}"></use></svg>`;
@@ -153,7 +155,7 @@ function _csListHtml() {
   if (auto.map(s => s.id).join('|') !== _csDraft.map(s => s.id).join('|')) {
     h += `<div class="cs-auto"><b>Ordre automatique</b><p>Trier du plus spécifique au plus général (attrape-tout en dernier).</p><button type="button" class="wf-btn gh sm" data-cs-autoorder>Réordonner</button></div>`;
   }
-  if (_csCov.gaps > 0) h += `<p class="cs-gaps">${_csCov.gaps} combinaison${_csCov.gaps > 1 ? 's' : ''} d'armes sans style.</p>`;
+  if (_csCov.gaps > 0) h += `<p class="cs-gaps">${plural(_csCov.gaps, 'combinaison')} d'armes sans style.</p>`;
   return h;
 }
 
@@ -199,7 +201,7 @@ function _csEditorHtml() {
   h += _csAlertsHtml(s);
   // Déclencheur
   const wins = _csCov.wins[s.id] || 0, matched = _csCov.matches[s.id] || 0, nm = _csCharsOf(s.id);
-  const stat = `Retenu pour <b>${wins}</b> combinaison${wins > 1 ? 's' : ''}${matched - wins > 0 ? ` · ${matched - wins} prise${matched - wins > 1 ? 's' : ''} par un autre` : ''} · personnages : ${nm.length ? _esc(nm.join(', ')) : 'aucun'}`;
+  const stat = `Retenu pour <b>${wins}</b> combinaison${wins > 1 ? 's' : ''}${matched - wins > 0 ? ` · ${plural(matched - wins, 'prise')} par un autre` : ''} · personnages : ${nm.length ? _esc(nm.join(', ')) : 'aucun'}`;
   h += `<div class="wf-sec"><span class="wf-lbl">Déclencheur</span><div class="cs-hands">${_csHandCard(s, 'condPrincipale', 'Main principale')}${_csHandCard(s, 'condSecondaire', 'Main secondaire')}</div><p class="wf-pline">Retenu quand : <b>${_esc(_csRowSub(s))}</b>. Liste vide = indifférent · plusieurs valeurs = OU.</p><p class="wf-pline">${stat}.</p></div>`;
   // Règles automatiques
   h += `<div class="wf-sec"><span class="wf-lbl">Règles automatiques</span><div class="dt-rules">`;
@@ -255,7 +257,7 @@ function _csFootHtml() {
     const detail = affected.length ? affected.slice(0, 6).join(' · ') + (affected.length > 6 ? '…' : '') : 'Aucun personnage ne l\'utilise.';
     return `<span class="wf-ask">Supprimer « ${_esc(_csSplit(s?.label).name) || 'Sans nom'} » ?<small>${detail}</small></span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-cs-keep>Annuler</button><button type="button" class="wf-btn dg" data-cs-delok>Supprimer</button>`;
   }
-  const info = bad.length ? `<span class="wf-info ko">${bad.length} style${bad.length > 1 ? 's' : ''} à corriger</span>` : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>` : '<span class="wf-info">À jour</span>';
+  const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'style')} à corriger</span>` : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>` : '<span class="wf-info">À jour</span>';
   return `${info}<span class="wf-sp"></span><button type="button" class="wf-btn tx" data-cs-undo ${_csUndo.length ? '' : 'disabled'}>${_csIc('undo')}Annuler</button><button type="button" class="wf-btn tx" data-cs-revert ${dirty ? '' : 'disabled'}>Tout rétablir</button><button type="button" class="wf-btn pri" data-cs-save ${dirty && !bad.length ? '' : 'disabled'}>Enregistrer</button>`;
 }
 
@@ -340,7 +342,7 @@ function _csMount() {
     if (d.csSel != null) { _csSelId = d.csSel; _csEmoji = false; return _csRender(); }
     if ('csAdd' in d) { _csPush(); const id = `style_${Date.now()}`; const color = _CS_COLORS.find(c => !_csDraft.some(o => (o.couleur || '').toLowerCase() === c.toLowerCase())) || _CS_COLORS[0]; _csDraft.push(normalizeCombatStyle({ id, label: '', couleur: color, condPrincipale: ['*'], condSecondaire: [''], condMains: '', condSousTypeS: [], description: '', rules: {} })); _csSelId = id; _csRender(); showNotif('Style ajouté en dernier — remonte-le pour lui donner la priorité.', 'info'); document.getElementById('cs-name')?.focus(); return; }
     if (d.csMv) { _csPush(); const i = _csDraft.indexOf(s), j = i + (+d.csMv); if (_csDraft[j]) { [_csDraft[i], _csDraft[j]] = [_csDraft[j], _csDraft[i]]; } return _csRender(); }
-    if ('csDup' in d) { if (!s) return; _csPush(); const id = `style_${Date.now()}`; const sp = _csSplit(s.label); const copy = normalizeCombatStyle({ ...JSON.parse(JSON.stringify(s)), id, label: _csJoin(sp.icon, `${sp.name} (copie)`) }); _csDraft.splice(_csDraft.indexOf(s) + 1, 0, copy); _csSelId = id; return _csRender(); }
+    if ('csDup' in d) { if (!s) return; _csPush(); const id = `style_${Date.now()}`; const sp = _csSplit(s.label); const copy = normalizeCombatStyle({ ...jsonClone(s), id, label: _csJoin(sp.icon, `${sp.name} (copie)`) }); _csDraft.splice(_csDraft.indexOf(s) + 1, 0, copy); _csSelId = id; return _csRender(); }
     if ('csDel' in d) { _csAsk = 'del'; return _csRenderFoot(); }
     if ('csDelok' in d) { _csPush(); const i = _csDraft.indexOf(s); _csDraft.splice(i, 1); _csSelId = (_csDraft[i] || _csDraft[i - 1])?.id || null; _csAsk = null; return _csRender(); }
     if (d.csColor) { _csPush(); if (s) s.couleur = d.csColor; return _csRender(); }
@@ -545,7 +547,7 @@ function _wfMigrationHtml() {
     ${step(!legacy.length, legacy.length
       ? `Réattribuer les techniques des anciens formats, puis supprimer : ${legacy.map(f => _esc(f.label)).join(', ')}.`
       : 'Aucun ancien format restant.')}
-    ${untyped.length ? `<p style="color:var(--amber)">⚠️ ${untyped.length} arme${untyped.length > 1 ? 's' : ''} sans type reconnu : ${untyped.slice(0, 10).map(i => _esc(i.nom || '?')).join(', ')}${untyped.length > 10 ? '…' : ''}</p>` : ''}
+    ${untyped.length ? `<p style="color:var(--amber)">⚠️ ${plural(untyped.length, 'arme')} sans type reconnu : ${untyped.slice(0, 10).map(i => _esc(i.nom || '?')).join(', ')}${untyped.length > 10 ? '…' : ''}</p>` : ''}
   </div>`;
 }
 
@@ -560,7 +562,7 @@ async function _wfMigImport() {
   });
   await saveWeaponFormats(_wfDraft);
   _weaponFormats = _wfCloneList(_wfDraft);
-  showNotif(`${missing.length} type${missing.length > 1 ? 's' : ''} d’arme créé${missing.length > 1 ? 's' : ''}.`, 'success');
+  showNotif(`${plural(missing.length, 'type')} d’arme créé${missing.length > 1 ? 's' : ''}.`, 'success');
   _wfRender();
 }
 
@@ -584,7 +586,7 @@ function _wfRowSub(f) {
   if (_wfIsLegacy(f)) return 'Ancien format';
   const n = (f.techniques || []).length;
   const deg = f.defaults?.degats || '';
-  return [deg, `${n} technique${n > 1 ? 's' : ''}`].filter(Boolean).join(' · ');
+  return [deg, `${plural(n, 'technique')}`].filter(Boolean).join(' · ');
 }
 function _wfListHtml() {
   const groups = [
@@ -746,8 +748,8 @@ function _wfMainHtml() {
   const color = _wfIsLegacy(f) ? 'var(--amber)' : f.isMagic ? 'var(--arcane)' : 'var(--gold)';
   const st = e.includes('name') ? ['ko', 'Donne un nom au type.']
     : e.includes('dupname') ? ['ko', 'Un autre type porte déjà ce nom.']
-      : locked ? ['', `${cnt} arme${cnt > 1 ? 's' : ''} · duplique pour créer une variante (le renommage d’un type utilisé viendra plus tard)`]
-        : ['', [cnt ? `${cnt} arme${cnt > 1 ? 's' : ''} de la boutique` : 'Aucune arme', f.isMagic ? 'dégâts selon l’élément de l’arme' : 'dégâts physiques'].join(' · ')];
+      : locked ? ['', `${plural(cnt, 'arme')} · duplique pour créer une variante (le renommage d’un type utilisé viendra plus tard)`]
+        : ['', [cnt ? `${plural(cnt, 'arme')} de la boutique` : 'Aucune arme', f.isMagic ? 'dégâts selon l’élément de l’arme' : 'dégâts physiques'].join(' · ')];
 
   let h = `<div class="wf-eh" style="--c:${color}">
     <div class="wf-nat">${natWord}</div>
@@ -768,7 +770,7 @@ function _wfMainHtml() {
     const targets = _wfDraft.filter(o => o !== f && !_wfIsLegacy(o));
     const n = (f.techniques || []).length;
     h += `<div class="wf-banner">${n
-      ? `<div><b>Ancien format.</b> Ses ${n} technique${n > 1 ? 's' : ''} doivent rejoindre un vrai type.</div>${targets.length ? `<select class="wf-sel sans" id="wf-movetgt">${targets.map(o => `<option value="${_esc(o.id)}">${_esc(o.label)}</option>`).join('')}</select><button type="button" class="wf-btn gh sm" data-wf-movetechs>Déplacer ${n} technique${n > 1 ? 's' : ''}</button>` : ''}`
+      ? `<div><b>Ancien format.</b> Ses ${plural(n, 'technique')} doivent rejoindre un vrai type.</div>${targets.length ? `<select class="wf-sel sans" id="wf-movetgt">${targets.map(o => `<option value="${_esc(o.id)}">${_esc(o.label)}</option>`).join('')}</select><button type="button" class="wf-btn gh sm" data-wf-movetechs>Déplacer ${plural(n, 'technique')}</button>` : ''}`
       : `<div><b>Ce format est vide.</b></div><button type="button" class="wf-btn gh sm" data-wf-del>Supprimer le format</button>`}</div>`;
   }
 
@@ -782,9 +784,9 @@ function _wfFootHtml() {
   if (_wfAsk === 'close') return `<span class="wf-ask">Abandonner les modifications ?</span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-wf-keep>Continuer l’édition</button><button type="button" class="wf-btn gh" data-wf-discard>Abandonner</button>`;
   if (_wfAsk === 'del') {
     const f = _wfCur(), c = _wfCount(f), n = (f?.techniques || []).length;
-    return `<span class="wf-ask">Supprimer « ${_esc(f?.label) || 'Sans nom'} » ?<small>${[c ? `${c} arme${c > 1 ? 's' : ''} perdront leur type` : '', n ? `${n} technique${n > 1 ? 's' : ''} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ') || 'Aucune arme concernée.'}</small></span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-wf-keep>Annuler</button><button type="button" class="wf-btn dg" data-wf-delok>Supprimer</button>`;
+    return `<span class="wf-ask">Supprimer « ${_esc(f?.label) || 'Sans nom'} » ?<small>${[c ? `${plural(c, 'arme')} perdront leur type` : '', n ? `${plural(n, 'technique')} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ') || 'Aucune arme concernée.'}</small></span><span class="wf-sp"></span><button type="button" class="wf-btn tx" data-wf-keep>Annuler</button><button type="button" class="wf-btn dg" data-wf-delok>Supprimer</button>`;
   }
-  const info = bad.length ? `<span class="wf-info ko">${bad.length} type${bad.length > 1 ? 's' : ''} à corriger</span>`
+  const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'type')} à corriger</span>`
     : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>`
       : '<span class="wf-info">À jour</span>';
   return `<button type="button" class="wf-btn gh sm" data-wf-dmgtypes>⚡ Types de dégâts…</button>${info}<span class="wf-sp"></span>
@@ -856,7 +858,7 @@ function _wfMount() {
     if (d.wfFxset) { const [field, val] = d.wfFxset.split(':'); const o = _ot(); if (o) o[field] = val; return _wfRender(); }
     if (d.wfFxtog) { const field = d.wfFxtog, o = _ot(); if (o) { const cur = field === 'allowWithAbilities' ? o.allowWithAbilities !== false : !!o[field]; o[field] = !cur; } return _wfRender(); }
     if (d.wfStep) { const field = d.wfStep, o = _ot(); if (o) { const step = +d.step || 1, min = +d.min, max = +d.max; let v = (parseInt(o[field], 10) || 0) + (+d.dir) * step; if (d.zero === '1' && v === 0) v += (+d.dir) * step; o[field] = Math.max(min, Math.min(max, v)); } return _wfRender(); }
-    if ('wfDuptech' in d) { const o = _ot(); if (f && o) { const copy = { ...JSON.parse(JSON.stringify(o)), id: `tech_${Date.now()}`, label: `${o.label} (copie)` }; f.techniques.splice(f.techniques.indexOf(o) + 1, 0, copy); _wfOpenTech = copy.id; } return _wfRender(); }
+    if ('wfDuptech' in d) { const o = _ot(); if (f && o) { const copy = { ...jsonClone(o), id: `tech_${Date.now()}`, label: `${o.label} (copie)` }; f.techniques.splice(f.techniques.indexOf(o) + 1, 0, copy); _wfOpenTech = copy.id; } return _wfRender(); }
     if ('wfDeltech' in d) { const o = _ot(); if (f && o) { f.techniques.splice(f.techniques.indexOf(o), 1); _wfOpenTech = null; showNotif('Technique supprimée. « Annuler les modifications » pour revenir.', 'info'); } return _wfRender(); }
     if (d.wfSel != null) { _wfSelId = d.wfSel; _wfOpenTech = _wfCur()?.techniques?.[0]?.id || null; _wfSimNormal = false; return _wfRender(); }
     if ('wfAdd' in d) { const id = `fmt_${Date.now()}`; _wfDraft.push(normalizeWeaponFormat({ id, label: '', isMagic: false, damageType: 'physique', techniques: [] })); _wfSelId = id; _wfOpenTech = null; _wfRender(); document.getElementById('wf-name')?.focus(); return; }
@@ -1084,7 +1086,7 @@ function _dtListHtml() {
       const u = _dtUsage(t.id), total = u.w + u.s;
       const mark = err ? '<span class="wf-err" title="À corriger"></span>'
         : dirty ? '<span class="wf-dirty" title="Modifié"></span>'
-          : (total ? `<span class="wf-cnt" title="${u.w} arme${u.w > 1 ? 's' : ''} et ${u.s} sort${u.s > 1 ? 's' : ''}">${total}</span>` : '');
+          : (total ? `<span class="wf-cnt" title="${plural(u.w, 'arme')} et ${plural(u.s, 'sort')}">${total}</span>` : '');
       return `<button type="button" class="wf-row dt-row${t.id === _dtSelId ? ' on' : ''}" style="--c:${_esc(t.color || '#9ca3af')}" data-dt-sel="${_esc(t.id)}">
         <span class="dt-pastille">${t.icon ? _esc(t.icon) : '·'}</span>
         <span style="min-width:0"><span class="wf-nm">${_esc(t.label) || '<i style=\"color:var(--crimson)\">Sans nom</i>'}</span><span class="wf-sub">${_esc(_dtRowSub(t))}</span></span>
@@ -1152,7 +1154,7 @@ function _dtMainHtml() {
   const color = t.color || '#9ca3af';
   const st = e.includes('name') ? ['ko', 'Nom vide.']
     : e.includes('dupname') ? ['ko', 'Nom déjà pris.']
-      : ['', `${(u.w + u.s) ? `Utilisé par ${u.w} arme${u.w > 1 ? 's' : ''} et ${u.s} sort${u.s > 1 ? 's' : ''}` : 'Pas encore utilisé'}${isPhys ? ' · type de repli quand rien n’est précisé' : ''}`];
+      : ['', `${(u.w + u.s) ? `Utilisé par ${plural(u.w, 'arme')} et ${plural(u.s, 'sort')}` : 'Pas encore utilisé'}${isPhys ? ' · type de repli quand rien n’est précisé' : ''}`];
   let h = `<div class="wf-eh" style="--c:${_esc(color)}">
     <div class="dt-emoji-wrap"><button type="button" class="dt-emoji-btn" data-dt-emoji aria-label="Icône">${t.icon ? _esc(t.icon) : '<span class="dt-emoji-ph">+</span>'}</button>${_dtEmoji ? _dtEmojiPopHtml(t) : ''}</div>
     <div class="wf-t"><input class="wf-name${e.includes('name') || e.includes('dupname') ? ' bad' : ''}" id="dt-name" value="${_esc(t.label)}" placeholder="Ex. Feu, Acide, Psychique" data-dt-name><small class="${st[0]}">${_esc(st[1])}</small></div>
@@ -1301,9 +1303,9 @@ function _dtFootHtml() {
     const t = _dtCur(), u = _dtUsage(t.id), used = u.w + u.s, n = (t?.techniques || []).length;
     const others = _dtDraft.filter(o => o !== t);
     const replSel = used ? `<select class="wf-sel sans" id="dt-replace">${others.map(o => `<option value="${_esc(o.id)}"${o.id === _dtReplaceId ? ' selected' : ''}>${_esc(o.label)}</option>`).join('')}</select>` : '';
-    return `<span class="wf-ask">Supprimer « ${_esc(t?.label) || 'Sans nom'} » ?<small>${[used ? `${u.w} arme${u.w > 1 ? 's' : ''} et ${u.s} sort${u.s > 1 ? 's' : ''} basculeront vers le type choisi` : 'Aucun usage', n ? `${n} technique${n > 1 ? 's' : ''} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</small></span>${replSel}<span class="wf-sp"></span><button type="button" class="wf-btn tx" data-dt-keep>Annuler</button><button type="button" class="wf-btn dg" data-dt-delok>Supprimer</button>`;
+    return `<span class="wf-ask">Supprimer « ${_esc(t?.label) || 'Sans nom'} » ?<small>${[used ? `${plural(u.w, 'arme')} et ${plural(u.s, 'sort')} basculeront vers le type choisi` : 'Aucun usage', n ? `${plural(n, 'technique')} supprimée${n > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ')}</small></span>${replSel}<span class="wf-sp"></span><button type="button" class="wf-btn tx" data-dt-keep>Annuler</button><button type="button" class="wf-btn dg" data-dt-delok>Supprimer</button>`;
   }
-  const info = bad.length ? `<span class="wf-info ko">${bad.length} type${bad.length > 1 ? 's' : ''} à corriger</span>`
+  const info = bad.length ? `<span class="wf-info ko">${plural(bad.length, 'type')} à corriger</span>`
     : dirty ? `<span class="wf-info"><span class="wf-dot2"></span>Modifications non enregistrées</span>`
       : '<span class="wf-info">À jour</span>';
   return `<button type="button" class="wf-btn gh sm" data-dt-weapons>⚔️ Types d’arme…</button>${info}<span class="wf-sp"></span>
@@ -1379,7 +1381,7 @@ async function _dtSave() {
   _dtSaved = _dtClone(draft);
   _dtPendingReassign = [];
   if (!_dtCur()) _dtSelId = _dtDraft[0]?.id || null;
-  showNotif(reassigned ? `Types enregistrés · ${reassigned} arme${reassigned > 1 ? 's' : ''} rebasculée${reassigned > 1 ? 's' : ''}.` : 'Types de dégâts enregistrés.', 'success');
+  showNotif(reassigned ? `Types enregistrés · ${plural(reassigned, 'arme')} rebasculée${reassigned > 1 ? 's' : ''}.` : 'Types de dégâts enregistrés.', 'success');
   _dtRender();
   _dtBuildUsage();
 }
@@ -1405,7 +1407,7 @@ function _dtMount() {
     // ── Éditeur de technique partagé (data-wf-*) ──
     if ('wfFxmenu' in d) { _dtFxMenu = !_dtFxMenu; return _dtRenderMain(); }
     if (d.wfTrig || d.wfFxadd || d.wfFxrm || d.wfFxset || d.wfFxtog || d.wfStep) { _dtFxMenu = false; if (_TE.applyClick(d, _dtOt())) return _dtRender(); return _dtRenderMain(); }
-    if ('wfDuptech' in d) { const o = _dtOt(); if (cur && o) { const copy = { ...JSON.parse(JSON.stringify(o)), id: `dtt_${Date.now()}`, label: `${o.label} (copie)` }; cur.techniques.splice(cur.techniques.indexOf(o) + 1, 0, copy); _dtOpenTech = copy.id; } _dtFxMenu = false; return _dtRender(); }
+    if ('wfDuptech' in d) { const o = _dtOt(); if (cur && o) { const copy = { ...jsonClone(o), id: `dtt_${Date.now()}`, label: `${o.label} (copie)` }; cur.techniques.splice(cur.techniques.indexOf(o) + 1, 0, copy); _dtOpenTech = copy.id; } _dtFxMenu = false; return _dtRender(); }
     if ('wfDeltech' in d) { const o = _dtOt(); if (cur && o) { cur.techniques.splice(cur.techniques.indexOf(o), 1); _dtOpenTech = null; showNotif('Technique supprimée. « Annuler les modifications » pour revenir.', 'info'); } _dtFxMenu = false; return _dtRender(); }
     _dtFxMenu = false;
     if (d.dtSel != null) { _dtSelId = d.dtSel; _dtOpenTech = _dtCur()?.techniques?.[0]?.id || null; _dtEmoji = false; _dtSimNormal = false; _dtBestiaryTarget = null; _dtSimAff = 'normal'; return _dtRender(); }
@@ -1520,7 +1522,7 @@ function _renderSpellMatricesModal(types) {
           const note = ov.note || '';
           return `<div style="display:flex;align-items:center;gap:.5rem;background:var(--bg-elevated);
             border:1px solid var(--border);border-radius:7px;padding:.4rem .6rem">
-            <span style="min-width:120px;font-size:.85rem;color:${t.color||'var(--text)'};font-weight:600">${t.icon||''} ${_esc(t.label)}</span>
+            <span style="min-width:120px;font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:600">${t.icon||''} ${_esc(t.label)}</span>
             <label style="display:flex;align-items:center;gap:.25rem;font-size:.72rem;color:var(--text-dim)">
               CA /rune
               <input type="number" min="0" max="10" step="1" value="${mod}"
@@ -1595,7 +1597,7 @@ function _renderSpellMatricesModal(types) {
           const a = _spellMatricesDraft.combo_arms[t.id] || {};
           return `<div style="background:var(--bg-elevated);border:1px solid var(--border);
             border-radius:8px;padding:.5rem .7rem">
-            <div style="font-size:.85rem;color:${t.color||'var(--text)'};font-weight:700;margin-bottom:.4rem">
+            <div style="font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:700;margin-bottom:.4rem">
               ${t.icon||''} ${_esc(t.label)}
             </div>
             <div style="display:grid;grid-template-columns:1.4fr .9fr 1fr 1fr .6fr 1.6fr;gap:.35rem;align-items:end">
@@ -1665,7 +1667,7 @@ function _renderSpellMatricesModal(types) {
           const row = _spellMatricesDraft[catKey][t.id] || {};
           return `<div style="background:var(--bg-elevated);border:1px solid var(--border);
             border-radius:8px;padding:.5rem .7rem">
-            <div style="font-size:.85rem;color:${t.color||'var(--text)'};font-weight:700;margin-bottom:.4rem">
+            <div style="font-size:.85rem;color:${textColor(t.color)||'var(--text)'};font-weight:700;margin-bottom:.4rem">
               ${t.icon||''} ${_esc(t.label)}
             </div>
             <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:.35rem">
@@ -1701,8 +1703,8 @@ function _renderSpellMatricesModal(types) {
       ${tabBodyHtml}
     </div>
     <div style="display:flex;gap:.4rem;margin-top:.7rem">
-      <button class="btn btn-outline btn-sm" style="flex:1" data-action="close-modal">Annuler</button>
-      <button class="btn btn-gold btn-sm"    style="flex:2" data-action="_saveSpellMatrices">💾 Enregistrer les matrices</button>
+      <button type="button" class="btn btn-outline btn-sm" style="flex:1" data-action="close-modal">Annuler</button>
+      <button type="button" class="btn btn-gold btn-sm"    style="flex:2" data-action="_saveSpellMatrices">💾 Enregistrer les matrices</button>
     </div>
   `);
 }

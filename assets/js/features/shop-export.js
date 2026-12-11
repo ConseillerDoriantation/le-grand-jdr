@@ -47,14 +47,14 @@ export function openShopExport(ctx) {
         <h2>Export / Import boutique</h2>
         <small>Sauvegarde ou restauration des catégories et articles</small>
       </div>
-      <button class="sh-admin-close" data-sh-action="closeModal" title="Fermer">✕</button>
+      <button type="button" class="sh-admin-close" data-sh-action="closeModal" title="Fermer">✕</button>
     </div>
 
     <!-- Onglets style propre -->
     <div class="sh-export-tabs">
-      <button class="sh-export-tab sh-export-tab--active" id="sh-etab-export"
+      <button type="button" class="sh-export-tab sh-export-tab--active" id="sh-etab-export"
         data-sh-action="tabSwitch" data-tab="export">📤 Exporter</button>
-      <button class="sh-export-tab" id="sh-etab-import"
+      <button type="button" class="sh-export-tab" id="sh-etab-import"
         data-sh-action="tabSwitch" data-tab="import">📥 Importer</button>
     </div>
 
@@ -102,13 +102,13 @@ export function openShopExport(ctx) {
     </div>
 
     <div class="sh-admin-footer">
-      <button class="btn btn-outline btn-sm" data-sh-action="closeModal">Fermer</button>
+      <button type="button" class="btn btn-outline btn-sm" data-sh-action="closeModal">Fermer</button>
       <div class="sh-admin-footer-spacer"></div>
       <span id="sh-tab-export-actions">
-        <button class="btn btn-gold btn-sm" data-sh-action="doExport">⬇️ Télécharger</button>
+        <button type="button" class="btn btn-gold btn-sm" data-sh-action="doExport">⬇️ Télécharger</button>
       </span>
       <span id="sh-tab-import-actions" style="display:none">
-        <button class="btn btn-gold btn-sm" id="sh-import-confirm-btn"
+        <button type="button" class="btn btn-gold btn-sm" id="sh-import-confirm-btn"
           data-sh-action="doImport" disabled>📥 Importer</button>
       </span>
     </div>
@@ -290,7 +290,7 @@ export function previewShopImport(input) {
       if (preview) preview.innerHTML = `
         <div class="sh-admin-section" style="margin-top:10px">
           <div class="sh-admin-section-title">
-            <span style="color:var(--emerald, #22c38e)">✓ ${data.categories.length} catégorie${data.categories.length>1?'s':''} trouvée${data.categories.length>1?'s':''}</span>
+            <span style="color:var(--emerald)">✓ ${data.categories.length} catégorie${data.categories.length>1?'s':''} trouvée${data.categories.length>1?'s':''}</span>
           </div>
           <p class="sh-admin-section-hint">Coche celles à importer :</p>
           <div class="sh-export-cat-list">${rows}</div>
@@ -299,7 +299,7 @@ export function previewShopImport(input) {
     } catch {
       if (preview) preview.innerHTML = `
         <div class="sh-admin-section" style="margin-top:10px;border-color:rgba(255,90,126,.30);background:rgba(255,90,126,.06)">
-          <p style="color:var(--crimson-light, #ff8ca7);font-size:.82rem;margin:0">
+          <p style="color:var(--crimson-light);font-size:.82rem;margin:0">
             ⚠️ Fichier invalide. Utilise un JSON exporté depuis cette boutique.
           </p>
         </div>`;

@@ -139,3 +139,11 @@
 }
 
 /* Bouton historique d'ouverture depuis certains panneaux de groupe. */
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .qv-own { color: oklch(from color-mix(in srgb,var(--qv-aura) 70%,var(--text)) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .qv-roll.dmg b { color: oklch(from var(--qv-damage) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .qv-dt { color: oklch(from var(--qv-damage) min(l, var(--tx-cap)) c h); }

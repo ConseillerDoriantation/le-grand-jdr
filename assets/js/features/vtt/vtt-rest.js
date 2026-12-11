@@ -10,7 +10,7 @@ import { setDoc, updateDoc } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { VS } from './vtt-state.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { calcPVMax, calcPMMax } from '../../shared/char-stats.js';
 import { showNotif } from '../../shared/notifications.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
@@ -262,8 +262,8 @@ function _renderShortRest() {
   const tooltipDetail = trigger.querySelector('.vtt-session-tooltip-detail');
   if (tooltipTitle) tooltipTitle.textContent = sr.vote ? 'Vote de court repos' : 'Court repos';
   if (tooltipDetail) tooltipDetail.textContent = sr.vote
-    ? `${votedCount} joueur${votedCount > 1 ? 's' : ''} sur ${presentCount || '?'} ont voté`
-    : rem ? `${rem} restant${rem > 1 ? 's' : ''} sur ${max}` : 'Plus aucun disponible';
+    ? `${plural(votedCount, 'joueur')} sur ${presentCount || '?'} ont voté`
+    : rem ? `${plural(rem, 'restant')} sur ${max}` : 'Plus aucun disponible';
   trigger.classList.toggle('dim', rem === 0 && !sr.vote);
   trigger.classList.toggle('vtt-rest-trigger--out',    rem === 0);
   trigger.classList.toggle('vtt-rest-trigger--voting', !!sr.vote);
@@ -288,7 +288,7 @@ function _renderShortRest() {
     ? Array.from({ length: max }, (_, index) => `<span class="vtt-rest-pip${index < used ? ' used' : ''}${sr.vote && index === used ? ' pending' : ''}">${index < used ? '' : vttSessionDockIcon('rest')}</span>`).join('')
     : '<span class="vtt-rest-aside">Aucun repos prévu</span>';
   const banner = _shortRestFlash
-    ? `<div class="vtt-rest-banner ok">${vttSessionDockIcon('check')}<div><b>Court repos pris${_shortRestFlash.forced ? ' · forcé par le MJ' : ''}</b><span>${_shortRestFlash.count} personnage${_shortRestFlash.count > 1 ? 's' : ''} régénéré${_shortRestFlash.count > 1 ? 's' : ''} · +${_shortRestFlash.hp} PV · +${_shortRestFlash.pm} PM au total</span></div></div>`
+    ? `<div class="vtt-rest-banner ok">${vttSessionDockIcon('check')}<div><b>Court repos pris${_shortRestFlash.forced ? ' · forcé par le MJ' : ''}</b><span>${plural(_shortRestFlash.count, 'personnage')} régénéré${_shortRestFlash.count > 1 ? 's' : ''} · +${_shortRestFlash.hp} PV · +${_shortRestFlash.pm} PM au total</span></div></div>`
     : sr.vote
       ? `<div class="vtt-rest-banner vote"><div><b>Vote en cours</b><span>${voted.length} / ${present.length || '?'} · unanimité requise</span></div><div class="vtt-rest-vote-bar">${present.map(ownerId => `<i class="${voted.includes(ownerId) ? 'on' : ''}"></i>`).join('')}</div></div>`
       : rem === 0
@@ -319,13 +319,13 @@ function _renderShortRest() {
     ${absent.length ? `<p class="vtt-rest-aside">Non concerné${absent.length > 1 ? 's' : ''} : ${_esc(absent.join(', '))} — hors ligne.</p>` : ''}
     ${STATE.isAdmin ? `<div class="vtt-rest-mj"><div class="vtt-rest-mj-title">${vttSessionDockIcon('crown')}Maître de jeu</div>
       <div class="vtt-rest-mj-row"><span>Courts repos par aventure<small>${used} déjà pris</small></span><div class="vtt-rest-stepper">
-        <button data-vtt-fn="_vttShortRestSetMax" data-vtt-args="${Math.max(0, max - 1)}" aria-label="Retirer" ${max <= 0 ? 'disabled' : ''}>${vttSessionDockIcon('minus')}</button><b>${max}</b><button data-vtt-fn="_vttShortRestSetMax" data-vtt-args="${Math.min(20, max + 1)}" aria-label="Ajouter" ${max >= 20 ? 'disabled' : ''}>${vttSessionDockIcon('plus')}</button>
-      </div></div><div class="vtt-rest-mj-actions">${rem > 0 ? `<button class="vtt-rest-action primary grow" data-vtt-fn="_vttShortRestForce">${vttSessionDockIcon('bolt')}Forcer le repos</button>` : ''}${sr.vote ? '<button class="vtt-rest-action ghost warn" data-vtt-fn="_vttShortRestCancel">Annuler le vote</button>' : ''}${used > 0 ? `<button class="vtt-rest-action ghost" data-vtt-fn="_vttShortRestResetCount">${vttSessionDockIcon('undo')}Réinitialiser</button>` : ''}</div></div>` : ''}
+        <button type="button" data-vtt-fn="_vttShortRestSetMax" data-vtt-args="${Math.max(0, max - 1)}" aria-label="Retirer" ${max <= 0 ? 'disabled' : ''}>${vttSessionDockIcon('minus')}</button><b>${max}</b><button type="button" data-vtt-fn="_vttShortRestSetMax" data-vtt-args="${Math.min(20, max + 1)}" aria-label="Ajouter" ${max >= 20 ? 'disabled' : ''}>${vttSessionDockIcon('plus')}</button>
+      </div></div><div class="vtt-rest-mj-actions">${rem > 0 ? `<button type="button" class="vtt-rest-action primary grow" data-vtt-fn="_vttShortRestForce">${vttSessionDockIcon('bolt')}Forcer le repos</button>` : ''}${sr.vote ? '<button type="button" class="vtt-rest-action ghost warn" data-vtt-fn="_vttShortRestCancel">Annuler le vote</button>' : ''}${used > 0 ? `<button type="button" class="vtt-rest-action ghost" data-vtt-fn="_vttShortRestResetCount">${vttSessionDockIcon('undo')}Réinitialiser</button>` : ''}</div></div>` : ''}
   </div>${!STATE.isAdmin && rem > 0 ? `<div class="vtt-rest-footer">${!onPage
     ? '<p>Tu n\'as aucun token sur la carte : tu ne participes pas à ce repos.</p>'
     : hasV
-      ? `<button class="vtt-rest-action voted" data-vtt-fn="_vttShortRestUnvote">${vttSessionDockIcon('check')}<span>Tu as voté</span></button><p>Appliqué automatiquement dès que tous les joueurs présents ont voté.</p>`
-      : `<button class="vtt-rest-action primary" data-vtt-fn="_vttShortRestVote">${vttSessionDockIcon('rest')}${sr.vote ? `Rejoindre le vote · ${voted.length}/${present.length}` : 'Voter pour un court repos'}</button><p>${sr.vote ? 'Le repos sera appliqué dès que les joueurs restants auront voté.' : `Le repos est pris quand les ${present.length} joueurs présents ont voté.`}</p>`}</div>` : ''}`;
+      ? `<button type="button" class="vtt-rest-action voted" data-vtt-fn="_vttShortRestUnvote">${vttSessionDockIcon('check')}<span>Tu as voté</span></button><p>Appliqué automatiquement dès que tous les joueurs présents ont voté.</p>`
+      : `<button type="button" class="vtt-rest-action primary" data-vtt-fn="_vttShortRestVote">${vttSessionDockIcon('rest')}${sr.vote ? `Rejoindre le vote · ${voted.length}/${present.length}` : 'Voter pour un court repos'}</button><p>${sr.vote ? 'Le repos sera appliqué dès que les joueurs restants auront voté.' : `Le repos est pris quand les ${present.length} joueurs présents ont voté.`}</p>`}</div>` : ''}`;
   requestAnimationFrame(() => body.querySelectorAll('[data-rest-width]').forEach(bar => { bar.style.width = bar.dataset.restWidth; }));
 }
 

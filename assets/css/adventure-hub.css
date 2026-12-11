@@ -1066,6 +1066,9 @@
 .av-danger-card strong { color: #dce6f3; font-size: 11px; }
 .av-backup-cards p,
 .av-danger-card p { margin: 5px 0 12px; color: #71859f; font-size: 10px; line-height: 1.5; }
+.av-backup-option { display: flex; align-items: baseline; gap: 6px; margin: -4px 0 12px; color: #9fb0c6; font-size: 10px; line-height: 1.4; cursor: pointer; }
+.av-backup-option input { margin: 0; flex: none; }
+.av-backup-option small { color: #71859f; }
 .av-danger-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1140,3 +1143,10 @@
   .av-member-buttons { grid-column: 1 / -1; justify-content: flex-end; }
   .av-modal-footer { align-items: stretch; }
 }
+
+/* Thème jour : textes colorés par une variable posée par le JS (couleur de
+   rareté, de joueur, de stat…). Choisies pour la nuit, les teintes claires
+   deviennent illisibles sur fond clair : même teinte, luminosité plafonnée par
+   --tx-cap (tokens.css). Même spécificité que l'original (:where). */
+:where([data-theme="light"]) .av-emblem { color: oklch(from color-mix(in srgb, var(--adventure-color) 72%, white) min(l, var(--tx-cap)) c h); }
+:where([data-theme="light"]) .av-detail-role { color: oklch(from color-mix(in srgb, var(--adventure-color) 65%, #a9bdd8) min(l, var(--tx-cap)) c h); }

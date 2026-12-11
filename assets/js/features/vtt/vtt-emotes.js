@@ -364,7 +364,7 @@ function _emoteTiles(list, favs) {
     const kbd = isFav && fi < _EMOTE_SHORTCUT_LIMIT ? `<kbd>${fi + 1}</kbd>` : '';
     return `<div class="vtt-emote-tile${isFav ? ' is-favorite' : ''}" data-emote="${safe}" title=":${safe}:">
       <img src="${em.url}" alt=":${safe}:" loading="lazy" draggable="false">${kbd}
-      <button class="vtt-emote-star${isFav ? ' on' : ''}" data-vtt-fn="_vttToggleFav" data-vtt-args="${safe}" title="${isFav ? 'Retirer de la roue' : 'Ajouter à la roue'}" aria-label="${isFav ? 'Retirer cette émote des favoris' : 'Ajouter cette émote aux favoris'}" aria-pressed="${isFav}">${isFav ? '★' : '☆'}</button>
+      <button type="button" class="vtt-emote-star${isFav ? ' on' : ''}" data-vtt-fn="_vttToggleFav" data-vtt-args="${safe}" title="${isFav ? 'Retirer de la roue' : 'Ajouter à la roue'}" aria-label="${isFav ? 'Retirer cette émote des favoris' : 'Ajouter cette émote aux favoris'}" aria-pressed="${isFav}">${isFav ? '★' : '☆'}</button>
     </div>`;
   }).join('');
 }
@@ -381,7 +381,7 @@ function _emoteListFor() {
 function _emoteTabsHtml(list, favs, query) {
   if (query) return `<span class="vtt-emote-tab on">Résultats <small>${list.length}</small></span>`;
   return [['fav', '★ Roue', favs.length], ['rec', 'Récents', _getRecents().length], ['all', 'Toutes', _emotes.length]]
-    .map(([k, l, n]) => `<button class="vtt-emote-tab${_emoteTab === k ? ' on' : ''}" data-vtt-fn="_vttEmoteTab" data-vtt-args="${k}">${l} <small>${n}</small></button>`).join('');
+    .map(([k, l, n]) => `<button type="button" class="vtt-emote-tab${_emoteTab === k ? ' on' : ''}" data-vtt-fn="_vttEmoteTab" data-vtt-args="${k}">${l} <small>${n}</small></button>`).join('');
 }
 
 function _emoteBodyHtml(list, favs, query) {
@@ -415,7 +415,7 @@ export function _renderEmotePicker() {
   const el = document.getElementById('vtt-emote-picker');
   if (!el) return;
   if (!_emotes.length) {
-    el.innerHTML = `<div class="vtt-emote-hd"><h3>Émotes</h3><span class="vtt-emote-grow"></span><button class="vtt-emote-x" data-vtt-fn="_vttToggleEmotePicker" title="Fermer">✕</button></div>
+    el.innerHTML = `<div class="vtt-emote-hd"><h3>Émotes</h3><span class="vtt-emote-grow"></span><button type="button" class="vtt-emote-x" data-vtt-fn="_vttToggleEmotePicker" title="Fermer">✕</button></div>
       <div class="vtt-emote-empty"><b>Aucune émote</b>À configurer dans la Console MJ.</div>`;
     return;
   }
@@ -428,9 +428,9 @@ export function _renderEmotePicker() {
   const emitter = emitterId ? VS.tokens[emitterId]?.data : null;
   const ctrl = _emoteControllable();
   const emitterBtn = emitter
-    ? `<button class="vtt-emote-emitter" data-vtt-fn="_vttEmoteMenu" title="Token qui envoie l'émote">${_emoteAvatar(emitter)}<small>depuis</small><b>${_esc(_emoteTokenName(emitter))}</b>${ctrl.length > 1 ? '<i>▾</i>' : ''}</button>`
-    : `<button class="vtt-emote-emitter" data-vtt-fn="_vttEmoteMenu" title="Aucun token contrôlable"><small>depuis</small><b>—</b></button>`;
-  const item = (x) => `<button class="${x.id === emitterId ? 'on' : ''}" data-vtt-fn="_vttEmotePickEmitter" data-vtt-args="${x.id}">${_emoteAvatar(x.data)}<span>${_esc(_emoteTokenName(x.data))}</span></button>`;
+    ? `<button type="button" class="vtt-emote-emitter" data-vtt-fn="_vttEmoteMenu" title="Token qui envoie l'émote">${_emoteAvatar(emitter)}<small>depuis</small><b>${_esc(_emoteTokenName(emitter))}</b>${ctrl.length > 1 ? '<i>▾</i>' : ''}</button>`
+    : `<button type="button" class="vtt-emote-emitter" data-vtt-fn="_vttEmoteMenu" title="Aucun token contrôlable"><small>depuis</small><b>—</b></button>`;
+  const item = (x) => `<button type="button" class="${x.id === emitterId ? 'on' : ''}" data-vtt-fn="_vttEmotePickEmitter" data-vtt-args="${x.id}">${_emoteAvatar(x.data)}<span>${_esc(_emoteTokenName(x.data))}</span></button>`;
   const mine = ctrl.filter(x => _emoteIsMine(x.data));
   const others = ctrl.filter(x => !_emoteIsMine(x.data));
   const menu = (_emoteMenu && ctrl.length > 1)
@@ -445,7 +445,7 @@ export function _renderEmotePicker() {
   const foot = _emoteFootHtml();
 
   el.innerHTML = `
-    <div class="vtt-emote-hd"><h3>Émotes</h3><div class="vtt-emote-emitwrap">${emitterBtn}${menu}</div><span class="vtt-emote-grow"></span><button class="vtt-emote-x" data-vtt-fn="_vttToggleEmotePicker" title="Fermer · Échap">✕</button></div>
+    <div class="vtt-emote-hd"><h3>Émotes</h3><div class="vtt-emote-emitwrap">${emitterBtn}${menu}</div><span class="vtt-emote-grow"></span><button type="button" class="vtt-emote-x" data-vtt-fn="_vttToggleEmotePicker" title="Fermer · Échap">✕</button></div>
     <div class="vtt-emote-search"><input id="vtt-emote-q" type="text" placeholder="Rechercher une émote…  (Entrée pour envoyer)" autocomplete="off" value="${_esc(_emoteQuery)}"></div>
     <div class="vtt-emote-tabs">${tabs}</div>
     <div class="vtt-emote-body"><div id="vtt-emote-grid">${body}</div></div>

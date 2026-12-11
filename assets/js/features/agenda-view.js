@@ -1,4 +1,4 @@
-import { _esc as esc } from '../shared/html.js';
+import { _esc as esc, plural } from '../shared/html.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 
 export const agendaClass = name => `ag-v2-${name}`;
@@ -310,7 +310,7 @@ export function createAgendaView(L, D, U) {
     return `<section class="pa" style="--gc:${g.c}"><span class="k">Le MJ attend ta réponse</span><div class="pa-hd"><i></i><b>${esc(g.titre)}</b><small>Avec ${esc(mine?.nom || 'Ton personnage')} · ${props.length} dates proposées</small></div>
       ${props.map(x => { const s1 = val(x), src = staged(x) ? 'exp' : L.slotSource(uid, x.date, x.slot);
         return `<div class="pa-row"><div class="pa-when"><b>${cap(fI(x.date))}</b><small>${L.SLOT(x.slot).label} · ${hFr(x.time)}${src === 'rec' ? ' · <em>d’après ta semaine type</em>' : ''}</small></div><div class="pa-seg">${['ok', 'maybe', 'no'].map(v => `<button type="button" class="pa-b is-${v}${s1 === v ? (src === 'exp' ? ' on' : ' soft') : ''}" data-a="ask" data-key="${esc(L.keyOf(x))}" data-v="${v}" aria-pressed="${s1 === v}">${PIP[v]} ${SHORT[v]}</button>`).join('')}</div></div>`; }).join('')}
-      <div class="pa-ft">${pend.length ? `<button type="button" class="hb pri sm" data-a="ask-ok" data-g="${esc(g.id)}" ${can ? '' : 'disabled'}>Confirmer mes réponses</button><small>${pend.length} réponse${pend.length > 1 ? 's' : ''} à confirmer · elles s’inscrivent dans ton calendrier</small>` : '<span class="ok-line">✓ Réponses envoyées au MJ</span><small>Tu peux encore les changer.</small>'}</div></section>`;
+      <div class="pa-ft">${pend.length ? `<button type="button" class="hb pri sm" data-a="ask-ok" data-g="${esc(g.id)}" ${can ? '' : 'disabled'}>Confirmer mes réponses</button><small>${plural(pend.length, 'réponse')} à confirmer · elles s’inscrivent dans ton calendrier</small>` : '<span class="ok-line">✓ Réponses envoyées au MJ</span><small>Tu peux encore les changer.</small>'}</div></section>`;
   }
 
   /* ── Infobulle ─────────────────────────────────────────────────────── */

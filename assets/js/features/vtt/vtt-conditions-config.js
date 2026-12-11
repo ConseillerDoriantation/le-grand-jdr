@@ -3,7 +3,7 @@
 import { STATE } from '../../core/state.js';
 import { saveDoc } from '../../data/firestore.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, foldText } from '../../shared/html.js';
+import { _esc, foldText, plural as _plural } from '../../shared/html.js';
 import {
   CONDITION_DEFAULT_LIBRARY, CONDITION_BALANCE_VERSION,
   clearConditionLibraryCache,
@@ -38,7 +38,6 @@ const STAT_LABELS = Object.fromEntries(CONDITION_ADMIN_STATS);
 let _state = null;
 let _destroyActive = null;
 
-const _plural = (count, singular, plural = `${singular}s`) => `${count} ${count > 1 ? plural : singular}`;
 const _fold = value => foldText(value || '');
 const _icon = name => {
   const paths = {
@@ -297,7 +296,7 @@ function _renderDetail() {
     <section class="vtt-cc-block"><h3>Application</h3>
       <div class="vtt-cc-form-row"><span><b>Jet de sauvegarde</b><small>Pré-rempli à l’application</small></span><div><div class="vtt-cc-segment">${[['', 'Aucun'], ...CONDITION_ADMIN_STATS].map(([stat, label]) => `<button type="button" class="${(condition.defaultSaveStat || '') === stat ? 'is-active' : ''}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="save-stat|${stat}">${label}</button>`).join('')}</div><span class="vtt-cc-inline"><i>DD</i>${_stepper('dc', condition.defaultDC, '—', !condition.defaultSaveStat)}</span></div></div>
       <div class="vtt-cc-form-row"><span><b>Durée par défaut</b><small>En tours de combat</small></span><div>${_stepper('duration', condition.defaultDuration, '∞', !!condition.effects?.consumedByAttackAgainst)}<small>${condition.effects?.consumedByAttackAgainst ? 'Ignorée : consommé au premier coup encaissé.' : condition.defaultDuration ? '' : 'Vide = dissipation manuelle.'}</small></div></div>
-      <div class="vtt-cc-form-row"><span><b>Dans les sorts</b><small>Sélecteurs de la modal de sort</small></span><div><button type="button" class="vtt-cc-toggle${usage.affliction ? ' is-active' : ''}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="usage|affliction"><i></i>Affliction</button><button type="button" class="vtt-cc-toggle${usage.enchantment ? ' is-active' : ''}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="usage|enchantment"><i></i>Enchantement</button>${usage.affliction || usage.enchantment ? `<span class="vtt-cc-inline"><i>Coût</i><span class="vtt-cc-segment">${[1, 2, 3].map(runes => `<button type="button" class="${(condition.spellRunes || 1) === runes ? 'is-active' : ''}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="runes|${runes}">${runes} rune${runes > 1 ? 's' : ''}</button>`).join('')}</span></span>` : ''}</div></div>
+      <div class="vtt-cc-form-row"><span><b>Dans les sorts</b><small>Sélecteurs de la modal de sort</small></span><div><button type="button" class="vtt-cc-toggle${usage.affliction ? ' is-active' : ''}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="usage|affliction"><i></i>Affliction</button><button type="button" class="vtt-cc-toggle${usage.enchantment ? ' is-active' : ''}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="usage|enchantment"><i></i>Enchantement</button>${usage.affliction || usage.enchantment ? `<span class="vtt-cc-inline"><i>Coût</i><span class="vtt-cc-segment">${[1, 2, 3].map(runes => `<button type="button" class="${(condition.spellRunes || 1) === runes ? 'is-active' : ''}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="runes|${runes}">${_plural(runes, 'rune')}</button>`).join('')}</span></span>` : ''}</div></div>
     </section>
     <section class="vtt-cc-block"><h3>Effets automatiques <b>${active.length}</b><span></span><span class="vtt-cc-menu-wrap"><button type="button" class="vtt-cc-btn ghost small" aria-expanded="${_state.effectMenu}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="effect-menu">${_icon('plus')}Ajouter un effet</button>${_state.effectMenu ? _effectMenu(condition) : ''}</span></h3>${active.length ? `<div class="vtt-cc-effects">${active.map(effect => _effectRow(effect, condition)).join('')}</div>` : '<p class="vtt-cc-narrative">Aucun effet appliqué automatiquement en combat.</p>'}${other.length ? `<p class="vtt-cc-preserved">Réglages hors éditeur conservés : ${other.map(key => `<code>${_esc(key)}</code>`).join(', ')}</p>` : ''}</section>
     <section class="vtt-cc-block"><h3>Description<span></span>${mirror ? `<button type="button" class="vtt-cc-mirror" style="--condition-color:${_esc(mirror.color)}" data-vtt-fn="_vttConditionConfigDo" data-vtt-args="select|${_esc(mirror.id)}">Miroir : <i>${_esc(mirror.icon)}</i>${_esc(mirror.label)}</button>` : ''}</h3><textarea class="vtt-cc-input description" rows="4" placeholder="Effet narratif et règles racontées au joueur…" data-vtt-fn="_vttConditionConfigInput" data-vtt-on="input" data-vtt-args="desc|$this">${_esc(condition.desc || '')}</textarea></section>`;

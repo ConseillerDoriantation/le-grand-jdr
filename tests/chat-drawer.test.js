@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 
 const chat = readFileSync(new URL('../assets/js/features/chat.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../assets/css/chat.css', import.meta.url), 'utf8');
+const tokens = readFileSync(new URL('../assets/css/tokens.css', import.meta.url), 'utf8');
 
 test('le chat global utilise une languette mobile et un tiroir à rail permanent', () => {
   assert.match(chat, /class="chat-edge-tab"/);
@@ -42,5 +43,7 @@ test('le tiroir gère épinglage responsive et feuilles internes sans dépasser 
   assert.match(chat, /_sheet === 'manage'/);
   assert.match(css, /body\.chat-drawer-pinned #app\s*\{[^}]*calc\(100% - var\(--chat-drawer-w\)\)/s);
   assert.match(css, /@media \(max-width:\s*559px\)[\s\S]*body\.chat-drawer-pinned #app\s*\{[^}]*width:\s*100%/);
-  assert.match(css, /\.chat-drawer\s*\{[^}]*z-index:\s*840/s);
+  // 840 = --z-chat (830) + 10 : sous les modales (--z-modal 1000).
+  assert.match(css, /\.chat-drawer\s*\{[^}]*z-index:\s*calc\(var\(--z-chat\) \+ 10\)/s);
+  assert.match(tokens, /--z-chat:\s*830;/);
 });

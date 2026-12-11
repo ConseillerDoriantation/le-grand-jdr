@@ -6,7 +6,7 @@ import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { registerActions, dispatchAction } from '../core/actions.js';
 import { loadCollection, loadCollectionWhere, getCachedCollection, saveDoc, updateInCol, deleteFromCol, getCurrentAdventureId, readAdventureCleanupRecords, commitAdventureCleanup } from '../data/firestore.js';
-import { _esc, _norm } from '../shared/html.js';
+import { _esc, _norm, plural } from '../shared/html.js';
 import { isFeatureEnabled } from '../shared/features.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { confirmModal, openModal, closeModalDirect } from '../shared/modal.js';
@@ -64,7 +64,7 @@ async function _adminMergeDuplicate(uidsCsv, email = '') {
       <input type="radio" name="merge-survivor" value="${_esc(uid)}" ${uid === suggested ? 'checked' : ''}>
       <span style="flex:1;min-width:0">
         <b>${_esc(label(uid))}</b>
-        <span style="font-size:.74rem;color:var(--text-dim)"> · ${cc(uid)} perso${cc(uid) > 1 ? 's' : ''}${memberUids.has(uid) ? ' · membre' : ''}${byId.has(uid) ? '' : ' · doc absent'}</span>
+        <span style="font-size:.74rem;color:var(--text-dim)"> · ${plural(cc(uid), 'perso')}${memberUids.has(uid) ? ' · membre' : ''}${byId.has(uid) ? '' : ' · doc absent'}</span>
         <br><span style="font-size:.64rem;color:var(--text-dim);font-family:monospace">${_esc(uid)}</span>
       </span>
     </label>`).join('');
@@ -76,8 +76,8 @@ async function _adminMergeDuplicate(uidsCsv, email = '') {
     </p>
     ${rows}
     <div style="display:flex;gap:.5rem;margin-top:.9rem">
-      <button class="btn btn-gold" style="flex:1" data-action="_adminMergeDuplicateConfirm">Fusionner</button>
-      <button class="btn btn-outline btn-sm" data-action="_adminMergeDuplicateCancel">Annuler</button>
+      <button type="button" class="btn btn-gold" style="flex:1" data-action="_adminMergeDuplicateConfirm">Fusionner</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="_adminMergeDuplicateCancel">Annuler</button>
     </div>
   `, { subtitle: 'Nettoyage des comptes fantômes', accent: '#e8b84b' });
 }
@@ -330,7 +330,7 @@ function _cmjRender() {
   const view = _cmjState.tab === 'players' ? _cmjRenderPlayers() : _cmjState.tab === 'settings' ? _cmjRenderSettings() : _cmjRenderTodo();
   root.innerHTML = `<div class="cmj">${_CMJ_SPRITE}
     <div class="cmj-head">
-      <div class="cmj-brand"><h1>Console MJ</h1><small>${_esc(vm.adventure || 'Aventure')} · ${vm.players.length} membre${vm.players.length > 1 ? 's' : ''}</small></div>
+      <div class="cmj-brand"><h1>Console MJ</h1><small>${_esc(vm.adventure || 'Aventure')} · ${plural(vm.players.length, 'membre')}</small></div>
       <div class="cmj-tabs" role="tablist">${tabsHtml}</div>
     </div>
     <div class="cmj-body">${view}</div>
@@ -370,10 +370,10 @@ function _cmjRenderTodo() {
   }).join('');
   return `<div class="cmj-inbox">
     <aside class="cmj-side"><nav class="cmj-nav" aria-label="Filtrer par sujet">${nav}</nav>
-      ${autos.length ? `<div class="cmj-auto"><span class="cmj-lbl">Correction automatique</span><p><b>${autos.length} point${autos.length > 1 ? 's' : ''}</b> se corrigent sans décision de ta part : participants de groupes et tokens VTT.</p><button type="button" class="cmj-btn pri" data-cmj-autoall>${_cmjIc('wrench')}Tout réparer</button></div>` : ''}
+      ${autos.length ? `<div class="cmj-auto"><span class="cmj-lbl">Correction automatique</span><p><b>${plural(autos.length, 'point')}</b> se corrigent sans décision de ta part : participants de groupes et tokens VTT.</p><button type="button" class="cmj-btn pri" data-cmj-autoall>${_cmjIc('wrench')}Tout réparer</button></div>` : ''}
       <div class="cmj-keys"><span><kbd>↑</kbd><kbd>↓</kbd> naviguer</span><span><kbd>Entrée</kbd> action</span><span><kbd>Espace</kbd> détail du sort</span></div>
     </aside>
-    <div><div class="cmj-ihead"><h2>${vm.items.length} point${vm.items.length > 1 ? 's' : ''} à traiter</h2><small>${autos.length ? `dont ${autos.length} réparable${autos.length > 1 ? 's' : ''} en ${autoOps} opération${autoOps > 1 ? 's' : ''}` : 'chacun demande une décision'}</small></div>${secs}</div>
+    <div><div class="cmj-ihead"><h2>${plural(vm.items.length, 'point')} à traiter</h2><small>${autos.length ? `dont ${plural(autos.length, 'réparable')} en ${plural(autoOps, 'opération')}` : 'chacun demande une décision'}</small></div>${secs}</div>
   </div>`;
 }
 function _cmjRenderPlayers() {
@@ -610,7 +610,7 @@ Object.assign(PAGES, {
         questParticipantIssues.push({
           q,
           title: 'Participants dupliqués',
-          text: `${q.titre || 'Groupe'} · ${parts.length - deduped.length} doublon${parts.length - deduped.length > 1 ? 's' : ''}`,
+          text: `${q.titre || 'Groupe'} · ${plural(parts.length - deduped.length, 'doublon')}`,
         });
       }
       parts.forEach(p => {

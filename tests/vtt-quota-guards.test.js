@@ -238,3 +238,21 @@ test('l’indicateur « écrit… » n’écoute que la conversation ouverte', (
   assert.match(repo, /export function watchTyping\(convoId, onList, onError\) \{\n\s*return onSnapshot\(query\(_col\('chatTyping'\), where\('convoId', '==', convoId\)\),/);
   assert.match(chat, /_unsubTyping = watchTyping\(convoId, list => \{/);
 });
+
+test('rouvrir la scène déjà écoutée ne relance ni la requête des tokens ni celle des dessins', () => {
+  const rebind = vtt.slice(vtt.indexOf('_rebindSceneSubscriptions = () => {'), vtt.indexOf('VS.unsubs.push(() => {', vtt.indexOf('_rebindSceneSubscriptions = () => {')));
+  const guard = rebind.indexOf('pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && _baseTokenUnsubs.length');
+  assert.ok(guard > 0 && guard < rebind.indexOf('_sceneTokenUnsubs.splice(0)'), 'garde avant le désabonnement');
+  assert.match(rebind, /_sceneBoundPageId = pageId;\n\s*\}\n\s*\};\s*$/);
+  // Erreur de flux ou arrêt (onglet masqué, sortie) : la garde ne retient plus de flux mort.
+  assert.equal((rebind.match(/\(\) => \{ _sceneBoundPageId = null; \}/g) || []).length, 2);
+  assert.match(vtt, /function _clearSceneSubscriptions\(\) \{[\s\S]*?_sceneBoundPageId = null;\n\}/);
+});
+
+test('une rupture de concentration écrit buffs et conditions de la cible en une seule fois', () => {
+  const fn = vtt.slice(vtt.indexOf('export async function _vttTriggerConcentrationSave'), vtt.indexOf('notes.concentrationLogs = deferredLogs;'));
+  assert.equal((fn.match(/updateDoc\(_tokRef\(liveTd\.id\)/g) || []).length, 1);
+  const write = fn.indexOf('await updateDoc(_tokRef(liveTd.id), concentrationPatch)');
+  assert.ok(write > fn.indexOf('concentrationPatch.conditions ='), 'patch complet avant l’écriture');
+  assert.ok(write < fn.indexOf('await _vttBreakConcentrationEffects'), 'cascade après l’écriture');
+});

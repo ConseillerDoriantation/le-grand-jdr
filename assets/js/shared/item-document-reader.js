@@ -5,10 +5,16 @@ import { openModal, pushModal } from './modal.js';
 import { richTextContentHtml } from './rich-text.js';
 
 // Aucun contenu long dans les listes : on ne résout que le document ouvert.
+// `shopContent/{itemId}` n'existe que si l'article porte `hasReadableContent` :
+// sans ce drapeau et avec un texte déjà dans l'objet ou le catalogue, la
+// lecture serait facturée pour rien. Repli : l'objet dit avoir un texte que le
+// catalogue ne fournit pas (article retiré, ou drapeau et contenu écrits en
+// deux temps par la boutique) → on lit quand même.
 export async function loadItemDocument(item, catalogItem) {
   const metadata = getInventoryReadableDocument(item, catalogItem);
   if (!metadata) return null;
-  const stored = item.itemId ? await getDocDataSilent('shopContent', item.itemId) : null;
+  const hasStoredContent = catalogItem?.hasReadableContent === true || (item.hasReadableContent === true && !metadata.html);
+  const stored = item.itemId && hasStoredContent ? await getDocDataSilent('shopContent', item.itemId) : null;
   const html = String(stored?.html || '').trim();
   return html ? { title: String(stored?.title || metadata.title), html } : metadata.html ? metadata : null;
 }

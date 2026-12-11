@@ -88,6 +88,21 @@ export function _trunc(v = '', n = 280) {
 }
 
 /**
+ * Taille en octets UTF-8 d'une chaîne (ce que Firestore compte, pas `length`).
+ */
+export function utf8Length(v = '') {
+  return new TextEncoder().encode(String(v ?? '')).length;
+}
+
+/**
+ * « 1 sort », « 3 sorts », « 0 modification » (règle française : pluriel au-delà de 1).
+ * Le pluriel irrégulier se passe en 3ᵉ argument : plural(n, 'émote ajoutée', 'émotes ajoutées').
+ */
+export function plural(count, singular, pluralForm = `${singular}s`) {
+  return `${count} ${count > 1 ? pluralForm : singular}`;
+}
+
+/**
  * Convertit un nombre entier en chiffres romains.
  */
 export function _toRoman(n) {

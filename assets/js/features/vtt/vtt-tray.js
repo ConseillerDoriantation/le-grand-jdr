@@ -15,7 +15,7 @@ import { VS } from './vtt-state.js';
 import Sortable from '../../vendor/sortable.esm.js';
 import { db, setDoc, updateDoc, writeBatch } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, _searchIncludes, normalizeImageUrl } from '../../shared/html.js';
+import { _esc, _searchIncludes, normalizeImageUrl, plural } from '../../shared/html.js';
 import { promptModal } from '../../shared/modal.js';
 import { resolveMapImageUrl } from './vtt-map-library-utils.js';
 import { _sesRef, _pgRef, _tokRef } from './vtt-refs.js';
@@ -123,7 +123,7 @@ async function _placeReserveTokens(ids) {
     return updateDoc(_tokRef(id), { pageId:VS.activePage.id, col:cell.col, row:cell.row, visible:true });
   }));
   const failed = results.filter(result => result.status === 'rejected').length;
-  if (failed) showNotif(`${failed} placement${failed > 1 ? 's' : ''} impossible${failed > 1 ? 's' : ''}.`, 'error');
+  if (failed) showNotif(`${plural(failed, 'placement')} impossible${failed > 1 ? 's' : ''}.`, 'error');
   _reservePicked.clear();
   _renderTraySoon();
 }
@@ -154,7 +154,7 @@ export async function _vttRevealPageTokens() {
   };
   try {
     await setVisible(true);
-    showNotif(`${hidden.length} token${hidden.length > 1 ? 's' : ''} révélé${hidden.length > 1 ? 's' : ''}.`, 'success', {
+    showNotif(`${plural(hidden.length, 'token')} révélé${hidden.length > 1 ? 's' : ''}.`, 'success', {
       duration: 7000,
       action: {
         label: 'Annuler',
@@ -317,8 +317,8 @@ export function _renderTrayImpl() {
     const rat = hpKnownL ? (hpm > 0 ? Math.max(0, hp / hpm) : 1) : 1;
     const isSummon = isTemporarySummonToken(t);
     const actionBtn = t.type === 'enemy'
-      ? `<button class="vtt-scene-token-remove" data-vtt-fn="_vttDeleteToken" data-vtt-args="${t.id}" title="Supprimer de la scène">×</button>`
-      : `<button class="vtt-scene-token-remove" data-vtt-fn="_vttRetireToken" data-vtt-args="${t.id}" title="${isSummon ? 'Dissiper cette invocation' : 'Renvoyer en réserve'}">${isSummon ? '×' : '↩'}</button>`;
+      ? `<button type="button" class="vtt-scene-token-remove" data-vtt-fn="_vttDeleteToken" data-vtt-args="${t.id}" title="Supprimer de la scène">×</button>`
+      : `<button type="button" class="vtt-scene-token-remove" data-vtt-fn="_vttRetireToken" data-vtt-args="${t.id}" title="${isSummon ? 'Dissiper cette invocation' : 'Renvoyer en réserve'}">${isSummon ? '×' : '↩'}</button>`;
     return `<div class="vtt-scene-token ${VS.selected === t.id ? 'active' : ''}${t.visible === false ? ' is-hidden' : ''}" data-vtt-fn="_vttSelectFromTray" role="button" data-vtt-args="${t.id}" title="${_esc(ld.displayName ?? t.name)}${hpKnownL ? ` · PV ${hp}/${hpm}` : ''}${t.visible === false ? ' · Caché aux joueurs' : ''}">
       <div class="vtt-scene-token-ring" style="--hp:${Math.round(rat * 100)}%;--hc:${hpKnownL ? hpColor(rat) : '#64748b'};--tc:${TYPE_COLOR[t.type] ?? '#888'}">
       <div class="vtt-tray-dot">
@@ -430,10 +430,10 @@ export function _renderTrayImpl() {
         + mkBlock('Figurants', improvised)
       : `<div class="vtt-tray-empty">${reserve.length ? 'Aucun résultat' : 'Réserve vide'}</div>`;
     const onlineReserveCount = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId)).length;
-    const selectionBar = _reservePicked.size ? `<div class="vtt-res-selection"><span><b>${_reservePicked.size}</b> sélectionné${_reservePicked.size > 1 ? 's' : ''}</span><button data-vtt-fn="_vttReserveClearPicked">Annuler</button><button class="primary" data-vtt-fn="_vttReservePlacePicked">＋ Placer</button></div>` : '';
+    const selectionBar = _reservePicked.size ? `<div class="vtt-res-selection"><span><b>${_reservePicked.size}</b> sélectionné${_reservePicked.size > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttReserveClearPicked">Annuler</button><button type="button" class="primary" data-vtt-fn="_vttReservePlacePicked">＋ Placer</button></div>` : '';
     reEl.hidden = !showReserve;
     _setHtmlIfChanged(reEl, showReserve ? `
-      ${blockedSummons.length ? `<div class="vtt-res-summon-warning"><span>🐾 ${blockedSummons.length} invocation${blockedSummons.length > 1 ? 's' : ''} bloquée${blockedSummons.length > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttClearReserveSummons">Dissiper</button></div>` : ''}
+      ${blockedSummons.length ? `<div class="vtt-res-summon-warning"><span>🐾 ${plural(blockedSummons.length, 'invocation')} bloquée${blockedSummons.length > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttClearReserveSummons">Dissiper</button></div>` : ''}
       <div class="vtt-res-scroll vtt-res-cards is-list${_reservePicked.size ? ' is-selecting' : ''}">${list}</div>
       ${selectionBar}` : '');
 
@@ -442,7 +442,7 @@ export function _renderTrayImpl() {
       const onlineReserve = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId));
       const pageNames = [...new Set(onlineReserve.map(token => VS.pages?.[token.pageId]?.name).filter(Boolean))];
       bringEl.hidden = !onlineReserveCount || !['all','player'].includes(_distributionFilter);
-      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${onlineReserveCount} joueur${onlineReserveCount > 1 ? 's' : ''} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
+      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${plural(onlineReserveCount, 'joueur')} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
     }
   }
 
@@ -543,14 +543,14 @@ function _pageCard(p, broadcastId, { showFolder = false } = {}) {
       <div class="vtt-page-item-meta">
         ${showFolder ? `<span class="is-folder">${_esc(_pageFolderLabel(p.folder))}</span>` : ''}
         <span>${p.cols||24} × ${p.rows||18}</span>
-        <span>${bgCount ? `${bgCount} carte${bgCount > 1 ? 's' : ''}` : 'Sans carte'}</span>
+        <span>${bgCount ? `${plural(bgCount, 'carte')}` : 'Sans carte'}</span>
         ${tokenSummary}
       </div>
       <div class="vtt-page-item-status">${status}</div>
     </div>
     <div class="vtt-page-item-side">
-      ${isPlayers ? '' : `<button class="vtt-page-item-menu vtt-page-item-send" data-vtt-fn="_vttSendToPage" data-vtt-args="${p.id}" title="Envoyer les joueurs sur cette scène" aria-label="Envoyer les joueurs sur ${_esc(p.name)}">${sendIcon}</button>`}
-      <button class="vtt-page-item-menu" data-vtt-fn="_vttPageMenu" data-vtt-args="$event|${p.id}" title="Autres actions de la scène" aria-label="Actions pour ${_esc(p.name)}" aria-haspopup="menu">•••</button>
+      ${isPlayers ? '' : `<button type="button" class="vtt-page-item-menu vtt-page-item-send" data-vtt-fn="_vttSendToPage" data-vtt-args="${p.id}" title="Envoyer les joueurs sur cette scène" aria-label="Envoyer les joueurs sur ${_esc(p.name)}">${sendIcon}</button>`}
+      <button type="button" class="vtt-page-item-menu" data-vtt-fn="_vttPageMenu" data-vtt-args="$event|${p.id}" title="Autres actions de la scène" aria-label="Actions pour ${_esc(p.name)}" aria-haspopup="menu">•••</button>
     </div>
   </div>`;
 }
@@ -681,11 +681,11 @@ export function _renderPageList() {
       </button>
     </div>`;
   const folderChips = [
-    `<button class="vtt-page-folder-chip ${_pageFolderFilter === 'all' ? 'active' : ''}" data-vtt-fn="_vttPageFolderFilter" data-vtt-args="all">Toutes <b>${all.length}</b></button>`,
+    `<button type="button" class="vtt-page-folder-chip ${_pageFolderFilter === 'all' ? 'active' : ''}" data-vtt-fn="_vttPageFolderFilter" data-vtt-args="all">Toutes <b>${all.length}</b></button>`,
     ...orderedFolders.map(f => {
       const count = all.filter(p => (p.folder||'').trim() === f).length;
       const arg = encodeURIComponent(f);
-      return `<button class="vtt-page-folder-chip ${_pageFolderFilter === f ? 'active' : ''}" data-vtt-fn="_vttPageFolderFilter" data-vtt-args="${arg}" data-page-folder-context="${arg}" title="Filtrer · clic droit pour ajouter une scène">${_esc(_pageFolderLabel(f))} <b>${count}</b></button>`;
+      return `<button type="button" class="vtt-page-folder-chip ${_pageFolderFilter === f ? 'active' : ''}" data-vtt-fn="_vttPageFolderFilter" data-vtt-args="${arg}" data-page-folder-context="${arg}" title="Filtrer · clic droit pour ajouter une scène">${_esc(_pageFolderLabel(f))} <b>${count}</b></button>`;
     })
   ].join('');
 
@@ -718,8 +718,8 @@ export function _renderPageList() {
           <span class="vtt-page-folder-grip" title="Glisser pour réordonner">⠿</span>
           <span class="vtt-page-folder-chev">▸</span>
           <span class="vtt-page-folder-name">${_esc(label)}</span>
-          <span class="vtt-page-folder-count">${rows.length} scène${rows.length > 1 ? 's' : ''}</span>
-          <button class="vtt-page-folder-add" data-vtt-fn="_vttAddPage" data-vtt-args="${encodeURIComponent(f)}" title="Ajouter une scène dans ${_esc(label)}" aria-label="Ajouter une scène dans ${_esc(label)}">＋</button>
+          <span class="vtt-page-folder-count">${plural(rows.length, 'scène')}</span>
+          <button type="button" class="vtt-page-folder-add" data-vtt-fn="_vttAddPage" data-vtt-args="${encodeURIComponent(f)}" title="Ajouter une scène dans ${_esc(label)}" aria-label="Ajouter une scène dans ${_esc(label)}">＋</button>
         </div>
         <div class="vtt-page-folder-body" data-folder="${encodeURIComponent(f)}">${rows.map(p => _pageCard(p, broadcastId)).join('')}</div>
       </div>`;
@@ -735,7 +735,7 @@ export function _renderPageList() {
           <span>${filtered.length === all.length ? all.length : `${filtered.length}/${all.length}`}</span>
         </div>
         <div class="vtt-page-command-actions">
-          <button class="vtt-page-command-add" data-vtt-fn="_vttAddPage" ${_pageFolderFilter === 'all' ? '' : `data-vtt-args="${encodeURIComponent(_pageFolderFilter)}"`} title="Nouvelle scène${_pageFolderFilter === 'all' ? '' : ` dans ${_esc(_pageFolderLabel(_pageFolderFilter))}`}" aria-label="Créer une nouvelle scène"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nouvelle</button>
+          <button type="button" class="vtt-page-command-add" data-vtt-fn="_vttAddPage" ${_pageFolderFilter === 'all' ? '' : `data-vtt-args="${encodeURIComponent(_pageFolderFilter)}"`} title="Nouvelle scène${_pageFolderFilter === 'all' ? '' : ` dans ${_esc(_pageFolderLabel(_pageFolderFilter))}`}" aria-label="Créer une nouvelle scène"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nouvelle</button>
         </div>
       </div>
       <div class="vtt-page-search-row">
@@ -743,7 +743,7 @@ export function _renderPageList() {
         <input type="text" id="vtt-page-search" class="vtt-page-search" placeholder="Rechercher nom, dossier…"
           autocomplete="off" value="${_esc(_pageSearch)}"
           data-vtt-fn="_vttPageSearch" data-vtt-on="input" data-vtt-args="$value">
-        ${_pageSearch?`<button class="vtt-page-search-x" data-vtt-fn="_vttPageSearchClear" title="Effacer">✕</button>`:''}
+        ${_pageSearch?`<button type="button" class="vtt-page-search-x" data-vtt-fn="_vttPageSearchClear" title="Effacer">✕</button>`:''}
       </div>
       <div class="vtt-page-folder-chips">${folderChips}</div>
       <div class="vtt-page-list">${listHtml}</div>
@@ -1112,7 +1112,7 @@ export async function _vttPageFolderRename(encodedFolder = '') {
     _pageFolderFilter = _pageFolderFilter === folder ? next : _pageFolderFilter;
     _savePageFolds();
     _savePageFolderFilter();
-    showNotif(`${pages.length} scène${pages.length > 1 ? 's' : ''} rangée${pages.length > 1 ? 's' : ''} dans « ${next} ».`, 'success');
+    showNotif(`${plural(pages.length, 'scène')} rangée${pages.length > 1 ? 's' : ''} dans « ${next} ».`, 'success');
   } catch (error) {
     console.error('[vtt] renommage dossier de scènes', error);
     showNotif('Impossible de renommer ce dossier.', 'error');
@@ -1177,8 +1177,8 @@ export function _renderPageTabs() {
   const invokeLbl = multi ? '🧑 Invoquer un perso' : '🧑 Invoquer mon token';
   const retireLbl = multi ? '📦 Ranger un perso'   : '📦 Ranger mon token';
   const actionBtn =
-    (canInvoke ? `<button class="vtt-btn-sm" data-vtt-fn="_vttInvokeMyToken" title="Placer un personnage sur cette carte">${invokeLbl}</button>` : '') +
-    (canRetire ? `<button class="vtt-btn-sm" data-vtt-fn="_vttRetireMyToken" title="Retirer un personnage de la carte">${retireLbl}</button>` : '');
+    (canInvoke ? `<button type="button" class="vtt-btn-sm" data-vtt-fn="_vttInvokeMyToken" title="Placer un personnage sur cette carte">${invokeLbl}</button>` : '') +
+    (canRetire ? `<button type="button" class="vtt-btn-sm" data-vtt-fn="_vttRetireMyToken" title="Retirer un personnage de la carte">${retireLbl}</button>` : '');
   paint(`player|${VS.activePage?.id || ''}|${name}|${canInvoke}|${canRetire}|${multi}`, `<span class="vtt-page-current-label">📍 ${_esc(name)}</span>${actionBtn}`);
 }
 

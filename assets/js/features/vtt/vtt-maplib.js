@@ -7,7 +7,7 @@
 // ==============================================================================
 import { VS, aid } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _esc } from '../../shared/html.js';
+import { _esc, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { promptModal } from '../../shared/modal.js';
 import { db, doc, setDoc, updateDoc } from '../../config/firebase.js';
@@ -56,12 +56,12 @@ export function _renderLibSection() {
     return `<div class="vtt-lib-folder-chip ${_libFolder === f.id ? 'active' : ''}" role="button" tabindex="0" data-vtt-fn="_vttLibOpenFolder" data-vtt-args="${f.id}" title="${_esc(f.name)}">
       <span>📁</span>
       <strong>${_esc(f.name)}</strong>
-      <span class="vtt-lib-chip-cnt">${cnt}</span>
-      <button class="vtt-icon-btn" data-vtt-fn="_vttLibDelFolder" data-vtt-args="${f.id}" title="Supprimer le dossier">✕</button>
+      <span class="vtt-lib-chip-cnt theme-night">${cnt}</span>
+      <button type="button" class="vtt-icon-btn" data-vtt-fn="_vttLibDelFolder" data-vtt-args="${f.id}" title="Supprimer le dossier">✕</button>
     </div>`;
   }).join('');
   const rootCount = images.filter(i => !i.folderId).length;
-  const clearBtn = `<button class="vtt-tray-search-clr" data-vtt-fn="_vttLibSearchClear" title="Effacer"${_libSearch ? '' : ' hidden'}>✕</button>`;
+  const clearBtn = `<button type="button" class="vtt-tray-search-clr" data-vtt-fn="_vttLibSearchClear" title="Effacer"${_libSearch ? '' : ' hidden'}>✕</button>`;
   const showTools = folders.length > 0 || images.length > 12 || !!_libSearch;
 
   const imgGrid = folderImages.length
@@ -75,10 +75,10 @@ export function _renderLibSection() {
             ${img.sourcePath ? `<div class="vtt-lib-card-src">${_esc(String(img.sourcePath).split('/').slice(-2).join('/'))}</div>` : ''}
           </div>
           <div class="vtt-lib-card-actions">
-            <button class="vtt-lib-card-action primary" data-vtt-fn="_vttLibPlace" data-vtt-args="${img.id}" title="Placer en pleine carte">▶</button>
-            ${folders.length && !_libFolder ? `<button class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveMenu" data-vtt-args="${img.id}|event" title="Déplacer dans un dossier">📁</button>` : ''}
-            ${_libFolder ? `<button class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveRoot" data-vtt-args="${img.id}" title="Retirer du dossier">↩</button>` : ''}
-            <button class="vtt-lib-card-action danger" data-vtt-fn="_vttLibDelImg" data-vtt-args="${img.id}" title="Supprimer">🗑</button>
+            <button type="button" class="vtt-lib-card-action primary" data-vtt-fn="_vttLibPlace" data-vtt-args="${img.id}" title="Placer en pleine carte">▶</button>
+            ${folders.length && !_libFolder ? `<button type="button" class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveMenu" data-vtt-args="${img.id}|event" title="Déplacer dans un dossier">📁</button>` : ''}
+            ${_libFolder ? `<button type="button" class="vtt-lib-card-action" data-vtt-fn="_vttLibMoveRoot" data-vtt-args="${img.id}" title="Retirer du dossier">↩</button>` : ''}
+            <button type="button" class="vtt-lib-card-action danger" data-vtt-fn="_vttLibDelImg" data-vtt-args="${img.id}" title="Supprimer">🗑</button>
           </div>
         </div>`).join('')}</div>
         <div class="vtt-tray-empty" data-lib-empty hidden>Aucune image ne correspond</div>`
@@ -100,7 +100,7 @@ export function _renderLibSection() {
       </div>
       <div class="vtt-lib-folder-row">
         <div class="vtt-lib-folder-chip ${!_libFolder ? 'active' : ''}" role="button" tabindex="0" data-vtt-fn="_vttLibOpenFolder" data-vtt-args="null">
-          <span>⌂</span><strong>Racine</strong><span class="vtt-lib-chip-cnt">${rootCount}</span>
+          <span>⌂</span><strong>Racine</strong><span class="vtt-lib-chip-cnt theme-night">${rootCount}</span>
         </div>
         ${folderChips}
       </div>` : ''}
@@ -151,7 +151,7 @@ export async function _vttLibCleanDuplicates() {
   try {
     await _saveMapLib();
     _renderLibSection();
-    showNotif(`🧹 ${cleaned.removed} doublon${cleaned.removed > 1 ? 's' : ''} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success');
+    showNotif(`🧹 ${plural(cleaned.removed, 'doublon')} supprimé${cleaned.removed > 1 ? 's' : ''}.`, 'success');
   } catch (error) {
     console.error('[vtt] nettoyage bibliothèque', error);
     showNotif('Impossible de nettoyer la bibliothèque.', 'error');
@@ -200,8 +200,8 @@ export async function _vttLibImportGithub() {
     await _saveMapLib();
     _renderLibSection();
     const details = [
-      added.length ? `${added.length} image${added.length > 1 ? 's' : ''} importée${added.length > 1 ? 's' : ''}` : '',
-      cleaned.removed ? `${cleaned.removed} doublon${cleaned.removed > 1 ? 's' : ''} supprimé${cleaned.removed > 1 ? 's' : ''}` : '',
+      added.length ? `${plural(added.length, 'image')} importée${added.length > 1 ? 's' : ''}` : '',
+      cleaned.removed ? `${plural(cleaned.removed, 'doublon')} supprimé${cleaned.removed > 1 ? 's' : ''}` : '',
     ].filter(Boolean).join(' · ');
     showNotif(`✅ ${details}`, 'success');
   } catch (error) {

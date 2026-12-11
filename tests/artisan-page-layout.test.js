@@ -45,8 +45,8 @@ test('le héros et les sections de l établi reprennent la hiérarchie de la maq
   assert.match(css, /body \.sh-artisan-page \.art-trait-slots \{[^}]*grid-template-columns:repeat\(auto-fill,minmax\(220px,1fr\)\)/);
   assert.match(css, /body \.sh-artisan-page \.art-operation-head h3 \{[^}]*font:600 15px/);
   assert.match(artisan, /weaponHandsLabel\(item\)/);
-  assert.match(artisan, /\$\{freeSlots\} libre/);
-  assert.match(artisan, /\$\{available\} disponible/);
+  assert.match(artisan, /\$\{plural\(freeSlots, 'libre'\)\}/);
+  assert.match(artisan, /\$\{plural\(available, 'disponible'\)\}/);
 });
 
 test('la colonne Équipement reprend la densité et les proportions de la maquette', () => {

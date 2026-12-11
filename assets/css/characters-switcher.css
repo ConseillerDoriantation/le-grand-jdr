@@ -98,7 +98,7 @@
   justify-content: center;
   padding: 0 6px;
   border: 1px solid var(--border);
-  border-radius: var(--r-full, 999px);
+  border-radius: var(--r-full);
   background: var(--surface-sunken);
   color: var(--text-muted);
   font-size: 10px;

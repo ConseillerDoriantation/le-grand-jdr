@@ -127,7 +127,7 @@ function _renderCats() {
   const { cats, activeCat, items } = _state;
   const counts = {};
   items.forEach(it => { const k = it.categorieId || '_'; counts[k] = (counts[k] || 0) + 1; });
-  const pill = (id, label, count) => `<button class="vtt-loot-cat-pill${activeCat === id ? ' active' : ''}"
+  const pill = (id, label, count) => `<button type="button" class="vtt-loot-cat-pill${activeCat === id ? ' active' : ''}"
       data-shop-picker="set-cat" data-cat="${_esc(id)}">${_esc(label)}${count != null ? ` <span class="vtt-loot-cat-count">${count}</span>` : ''}</button>`;
   el.innerHTML = pill('', 'Toutes', items.length) +
     cats.filter(c => counts[c.id]).map(c => pill(c.id, (c.emoji || '') + ' ' + c.nom, counts[c.id])).join('');
@@ -164,7 +164,7 @@ function _renderList() {
       ${cat ? `<span class="vtt-loot-shop-cat">${_esc((cat.emoji || '') + ' ' + cat.nom)}</span>` : ''}
       ${ownedBadge}
       ${qtyInput}
-      <button class="vtt-loot-shop-add" data-shop-picker="pick" data-item-id="${item.id}" title="Ajouter">＋</button>
+      <button type="button" class="vtt-loot-shop-add" data-shop-picker="pick" data-item-id="${item.id}" title="Ajouter">＋</button>
     </div>`;
   }).join('');
 }

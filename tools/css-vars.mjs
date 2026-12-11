@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 // ══════════════════════════════════════════════════════════════════════════════
-// VARIABLES CSS NON DÉFINIES — rapport (ne modifie rien).
+// VARIABLES CSS NON DÉFINIES — rapport ; replis morts (--fix-fallbacks seul modifie).
 //
 //   node tools/css-vars.mjs            → variables lues sans repli et jamais définies
 //   node tools/css-vars.mjs --verbose  → + variables jamais définies mais toujours
 //                                        lues avec un repli (`var(--x, …)`)
 //   node tools/css-vars.mjs --strict   → code de sortie 1 s'il en reste (pre-commit)
+//   node tools/css-vars.mjs --fallbacks      → + replis morts `var(--token, …)` dont
+//                                              le token est défini sur :root (tokens.css)
+//   node tools/css-vars.mjs --fix-fallbacks  → les retire (rendu identique)
 //
 // Une variable lue par `var(--x)` sans repli et définie nulle part rend la
 // déclaration invalide : le navigateur la remplace par la valeur héritée ou
@@ -57,4 +60,37 @@ if (verbose) {
   console.log(`\nJamais définies, toujours lues avec un repli : ${fallbackOnly.length}`);
   console.log('  ' + fallbackOnly.join(' '));
 }
-process.exitCode = process.argv.includes('--strict') && missing.length ? 1 : 0;
+// ── Replis morts : var(--token, …) alors que tokens.css définit --token sur :root ──
+// Le repli ne sert jamais (la variable existe toujours) et finit par mentir : une
+// valeur de nuit recopiée qui ne suit ni le thème jour ni les retouches du token.
+const fallbacks = process.argv.includes('--fallbacks');
+const fixFallbacks = process.argv.includes('--fix-fallbacks');
+let deadFallbacks = 0;
+if (fallbacks || fixFallbacks) {
+  const CSS_DIR = path.join(ROOT, 'assets/css');
+  // Chargée seule dans la fenêtre d'impression, sans tokens.css : ses replis servent.
+  const STANDALONE = new Set(['tokens.css', 'character-print-sheet.css']);
+  const tokensSrc = fs.readFileSync(path.join(CSS_DIR, 'tokens.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const rootBlock = tokensSrc.match(/:root\s*\{([^}]*)\}/)?.[1] || '';
+  const rootTokens = new Set([...rootBlock.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
+  const perFile = [];
+  for (const name of fs.readdirSync(CSS_DIR).filter(f => f.endsWith('.css') && !STANDALONE.has(f))) {
+    const file = path.join(CSS_DIR, name);
+    const src = fs.readFileSync(file, 'utf8');
+    let out = '', i = 0, count = 0;
+    for (const m of src.matchAll(/var\(\s*(--[\w-]+)\s*,/g)) {
+      if (m.index < i || !rootTokens.has(m[1])) continue;
+      let depth = 1, j = m.index + m[0].length;
+      for (; j < src.length && depth; j++) depth += src[j] === '(' ? 1 : src[j] === ')' ? -1 : 0;
+      out += `${src.slice(i, m.index)}var(${m[1]})`;
+      i = j; count++;
+    }
+    if (!count) continue;
+    deadFallbacks += count;
+    perFile.push(`  ${name.padEnd(26)} ${count}`);
+    if (fixFallbacks) fs.writeFileSync(file, out + src.slice(i));
+  }
+  console.log(`\nReplis inutiles (token toujours défini par tokens.css) : ${deadFallbacks}${fixFallbacks ? ' — retirés' : ''}`);
+  if (perFile.length) console.log(perFile.join('\n'));
+}
+process.exitCode = process.argv.includes('--strict') && (missing.length || (fallbacks && deadFallbacks)) ? 1 : 0;

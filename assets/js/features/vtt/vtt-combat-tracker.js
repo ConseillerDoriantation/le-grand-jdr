@@ -39,7 +39,7 @@ function _trackerPortrait(ld, t) {
   const url = ld.displayImage || null;
   if (url) return `<img class="vct-photo" src="${url}" alt="">`;
   const init = ((ld.displayName || t.name || '?').trim()[0] || '?').toUpperCase();
-  return `<div class="vct-photo vct-photo-init">${init}</div>`;
+  return `<div class="vct-photo vct-photo-init theme-night">${init}</div>`;
 }
 function _trackerRow(t, index=0, total=1, turnPosition=index+1) {
   const ld = _live(t);
@@ -135,8 +135,8 @@ function _renderCombatTracker() {
       <div class="vtt-ribbon-round idle"><span>Combat</span><b>${idleRound > 0 ? idleRound : '—'}</b></div>
       <div class="vtt-ribbon-track vtt-ribbon-track--idle">Aucun combat en cours.</div>
       <div class="vtt-ribbon-acts">
-        <button class="vtt-chip" data-vtt-fn="_vttNextRound" title="Passer un tour — fait expirer les états, buffs et invocations à durée, sans lancer le combat">⏭ Tour</button>
-        <button class="vtt-chip vtt-chip--go" data-vtt-fn="_vttToggleCombat" title="Démarrer le combat — reset déplacement et actions de tous les tokens">▶ Démarrer</button>
+        <button type="button" class="vtt-chip" data-vtt-fn="_vttNextRound" title="Passer un tour — fait expirer les états, buffs et invocations à durée, sans lancer le combat">⏭ Tour</button>
+        <button type="button" class="vtt-chip vtt-chip--go" data-vtt-fn="_vttToggleCombat" title="Démarrer le combat — reset déplacement et actions de tous les tokens">▶ Démarrer</button>
       </div>`;
     return;
   }
@@ -203,7 +203,7 @@ function _renderCombatTracker() {
 
   el.innerHTML = `
     ${mine ? '<div class="vtt-ribbon-mineglow"></div>' : ''}
-    <button class="vtt-ribbon-round" data-vtt-fn="_vttToggleOrderPanel" title="Ordre de passage détaillé — réordonner, donner le tour, marquer les actions" aria-expanded="${_showOrder ? 'true' : 'false'}">
+    <button type="button" class="vtt-ribbon-round" data-vtt-fn="_vttToggleOrderPanel" title="Ordre de passage détaillé — réordonner, donner le tour, marquer les actions" aria-expanded="${_showOrder ? 'true' : 'false'}">
       <span>Round</span><b>${round}</b>
     </button>
     <div class="vtt-ribbon-track">${entries}</div>
@@ -214,9 +214,9 @@ function _renderCombatTracker() {
             ${TURN_TIMER_PRESETS.map(s => `<option value="${s}"${s === _turnSec ? ' selected' : ''}>${_fmtDur(s)}</option>`).join('')}
           </select>
         </label>
-        <button class="vtt-chip" data-vtt-fn="_vttNextActiveTurn" title="Mettre en lumière le participant suivant — ne bloque personne">⏭ Suivant</button>
-        <button class="vtt-chip" data-vtt-fn="_vttNextRound" title="Round suivant — reset déplacement et actions">↻ Round</button>
-        <button class="vtt-chip vtt-chip--danger" data-vtt-fn="_vttToggleCombat" title="Terminer le combat">⏹</button>
+        <button type="button" class="vtt-chip" data-vtt-fn="_vttNextActiveTurn" title="Mettre en lumière le participant suivant — ne bloque personne">⏭ Suivant</button>
+        <button type="button" class="vtt-chip" data-vtt-fn="_vttNextRound" title="Round suivant — reset déplacement et actions">↻ Round</button>
+        <button type="button" class="vtt-chip vtt-chip--danger" data-vtt-fn="_vttToggleCombat" title="Terminer le combat">⏹</button>
       </div>` : ''}
     <div class="vtt-ribbon-order" ${_showOrder ? '' : 'hidden'}>
       <div class="vtt-ribbon-order-hd">Ordre de passage détaillé</div>

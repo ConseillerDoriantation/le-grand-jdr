@@ -23,7 +23,7 @@
 .diapo-shell.is-editing .diapo-topbar {
   position: sticky;
   top: 4px;
-  z-index: 23000;
+  z-index: calc(var(--z-free-page-bar) + 1000);
   align-items: center;
   padding: 10px 12px;
   border: 1px solid rgba(126,176,255,.2);
@@ -77,7 +77,7 @@
   text-align: center;
   padding: 52px 16px;
   color: var(--text-dim);
-  border: 1px dashed var(--border-md, rgba(255,255,255,.14));
+  border: 1px dashed var(--border-md);
   border-radius: 14px;
   width: 100%;
 }

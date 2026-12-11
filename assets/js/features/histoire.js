@@ -6,14 +6,15 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { isTypingTarget } from '../shared/typing-target.js';
-import { getDocData, saveDoc, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
+import { getDocData, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
 import { openModal, closeModalDirect, setModalCloseGuard } from '../shared/modal.js';
 import { STATE } from '../core/state.js';
-import { _esc, _norm, loadingHtml } from '../shared/html.js';
+import { _esc, _norm, loadingHtml, plural as _desPlural } from '../shared/html.js';
 import { emptyStateHtml } from '../shared/list-renderer.js';
 import { showNotif } from '../shared/notifications.js';
 import { copyText } from '../shared/clipboard.js';
 import { lsJson } from '../shared/local-storage.js';
+import { textColor } from '../shared/format.js';
 import { DICE_SKILLS_DEFAULT, DICE_SKILLS_STORAGE_KEY } from '../shared/dice-skills.js';
 import {
   DICE_SKILL_STATS,
@@ -41,6 +42,8 @@ import {
 import PAGES from './pages.js';
 import { getHistoireCtx, setHistoireCtx } from '../shared/histoire-ctx.js';
 import { registerActions } from '../core/actions.js';
+import { jsonClone as _desClone } from '../shared/clone.js';
+import { PLACE_MENTIONS_DOC, extractPlaceIds, samePlaceIds } from '../shared/place-mentions.js';
 
 // ── Config des types de tags ──────────────────────────────────────────────────
 const TAG_TYPES = {
@@ -83,6 +86,13 @@ let _missionId    = null;
 let _missionTitre = '';
 let _missionActe  = '';
 let _saveTimer    = null;
+// Dernier contenu connu en base (chargé ou sauvegardé) et ses mentions @lieu :
+// une sauvegarde sans changement n'écrit rien, l'index des mentions n'est
+// réécrit que si elles changent.
+let _savedHtml     = '';
+let _savedPlaceIds = [];
+let _savedIndexSynced = false; // index des mentions déjà écrit pendant cette session d'édition
+let _missionLoading = false;   // « Chargement… » affiché : rien à sauvegarder
 let _allMissions  = [];      // toutes les missions de l'aventure
 let _sidebarOpen  = true;
 let _editorAbort = null;
@@ -155,7 +165,7 @@ async function renderHistoire() {
 
       <!-- Barre de navigation -->
       <div class="hist-topbar">
-        <button class="hist-back" data-navigate="story" title="Retour à la Trame">
+        <button type="button" class="hist-back" data-navigate="story" title="Retour à la Trame">
           <span>←</span> Trame
         </button>
         <div class="hist-topbar-center">
@@ -163,7 +173,7 @@ async function renderHistoire() {
           <span class="hist-titre">${_esc(_missionTitre)}</span>
         </div>
         <div class="hist-topbar-actions">
-          <button class="hist-handout-btn-top" data-action="_ouvrirHandout" title="Aperçu handout joueur">📜 Handout</button>
+          <button type="button" class="hist-handout-btn-top" data-action="_ouvrirHandout" title="Aperçu handout joueur">📜 Handout</button>
           <div class="hist-save-status" id="hist-save-status">
             <span class="hist-save-dot hist-save-dot--saved"></span> Sauvegardé
           </div>
@@ -225,7 +235,7 @@ async function renderHistoire() {
           <div class="hist-sidebar-inner">
             ${_renderSidebarMissions()}
           </div>
-          <button class="hist-sidebar-toggle" id="hist-sidebar-toggle"
+          <button type="button" class="hist-sidebar-toggle" id="hist-sidebar-toggle"
             data-action="_toggleHistSidebar" title="${_sidebarOpen ? 'Réduire' : 'Développer'}">
             ${_sidebarOpen ? '◀' : '▶'}
           </button>
@@ -262,8 +272,17 @@ async function renderHistoire() {
   _bindEditor();
   _bindToolbar();
   _updateToc();
+  _markSaved();
 
   setTimeout(() => document.getElementById('hist-editor')?.focus(), 80);
+}
+
+// Référence = HTML tel que l'éditeur le resérialise (pas la chaîne brute lue).
+function _markSaved() {
+  const editor = document.getElementById('hist-editor');
+  _savedHtml = editor ? sanitizeRichTextHtml(editor.innerHTML) : '';
+  _savedPlaceIds = extractPlaceIds(_savedHtml);
+  _savedIndexSynced = false;
 }
 
 // ── Liaison éditeur ───────────────────────────────────────────────────────────
@@ -444,7 +463,7 @@ function _renderDicePickerContent() {
             style="width:64px;padding:4px 8px;border-radius:6px;border:1px solid var(--border-strong);
             background:var(--bg-card);color:var(--text);font-size:.9rem;outline:none;text-align:center"
           />
-          <button data-pick-confirm
+          <button type="button" data-pick-confirm
             style="padding:4px 12px;border-radius:6px;background:#f59e0b;color:#000;font-size:.82rem;font-weight:600;border:none;cursor:pointer">
             Insérer
           </button>
@@ -479,7 +498,7 @@ function _renderDicePickerContent() {
         data-pick-dice-idx="${i}">
         <span class="hist-picker-dot" style="background:#f59e0b"></span>
         <span style="flex:1">${_esc(s.name)}</span>
-        ${s.stat ? `<span style="font-size:.68rem;font-weight:700;color:${col};padding:0 4px;border-radius:3px;background:${col}18">${_esc(s.stat)}</span>` : ''}
+        ${s.stat ? `<span style="font-size:.68rem;font-weight:700;color:${textColor(col)};padding:0 4px;border-radius:3px;background:${col}18">${_esc(s.stat)}</span>` : ''}
       </div>`;
     }).join('');
   }
@@ -676,7 +695,7 @@ function _renderSidebarMissions() {
     const isCurrentActe = acte === (_missionActe || 'Sans acte');
     const rows = byActe[acte].map(m => {
       const isCurrent = m.id === _missionId;
-      return `<button class="hist-sb-item${isCurrent ? ' hist-sb-item--active' : ''}"
+      return `<button type="button" class="hist-sb-item${isCurrent ? ' hist-sb-item--active' : ''}"
         data-action="_switchHistMission" data-id="${m.id}" data-titre="${_esc(m.titre||'')}" data-acte="${_esc(acte)}">
         <span class="hist-sb-item-title">${_esc(m.titre || '(sans titre)')}</span>
       </button>`;
@@ -718,6 +737,7 @@ async function _switchHistMission(id, titre, acte) {
 
   // Charger et afficher le nouveau contenu
   const editor = document.getElementById('hist-editor');
+  _missionLoading = true;
   if (editor) editor.innerHTML = loadingHtml('Chargement…');
 
   const histDoc = await getDocData('story_histories', id).catch(() => null);
@@ -725,6 +745,8 @@ async function _switchHistMission(id, titre, acte) {
     editor.innerHTML = sanitizeRichTextHtml(histDoc?.content || '');
     editor.focus();
   }
+  _markSaved();
+  _missionLoading = false;
 
   _setSaveStatus('saved');
   _updateWordCount();
@@ -736,8 +758,6 @@ async function _switchHistMission(id, titre, acte) {
 }
 
 // ── Gestion des compétences ───────────────────────────────────────────────────
-const _desClone = value => JSON.parse(JSON.stringify(value));
-const _desPlural = (count, singular, plural = `${singular}s`) => `${count} ${count > 1 ? plural : singular}`;
 const _desNextId = () => `dice-skill-${++_desAdminUid}`;
 
 function _desSavedName(skill) {
@@ -926,17 +946,17 @@ function _renderDesFooter() {
       usage.characters.length ? `${_desPlural(usage.characters.length, 'personnage')} ${usage.characters.length > 1 ? 'perdent' : 'perd'} sa formation (${_esc(usage.characters.join(', '))})` : '',
       usage.items.length ? `${_desPlural(usage.items.length, 'objet')} ${usage.items.length > 1 ? 'perdent' : 'perd'} son bonus (${_esc(usage.items.join(', '))})` : '',
     ].filter(Boolean).join(' · ');
-    host.innerHTML = `<div class="dsa-footer-status"><div class="dsa-question">Supprimer « ${_esc(skill?.name || '')} » ?<small>${details}.</small></div></div><div class="dsa-footer-actions"><button class="dsa-btn is-text" data-action="_desCancelAsk">Annuler</button><button class="dsa-btn is-danger" data-action="_desConfirmAsk">Supprimer</button></div>`;
+    host.innerHTML = `<div class="dsa-footer-status"><div class="dsa-question">Supprimer « ${_esc(skill?.name || '')} » ?<small>${details}.</small></div></div><div class="dsa-footer-actions"><button type="button" class="dsa-btn is-text" data-action="_desCancelAsk">Annuler</button><button type="button" class="dsa-btn is-danger" data-action="_desConfirmAsk">Supprimer</button></div>`;
     return;
   }
   if (ask?.type === 'defaults') {
-    host.innerHTML = `<div class="dsa-footer-status"><div class="dsa-question">Remplacer toute la liste par les ${DICE_SKILLS_DEFAULT.length} jets par défaut ?<small>Les ajouts disparaîtront du brouillon. Rien n’est écrit avant d’enregistrer.</small></div></div><div class="dsa-footer-actions"><button class="dsa-btn is-text" data-action="_desCancelAsk">Annuler</button><button class="dsa-btn is-primary" data-action="_desConfirmAsk">Remplacer</button></div>`;
+    host.innerHTML = `<div class="dsa-footer-status"><div class="dsa-question">Remplacer toute la liste par les ${DICE_SKILLS_DEFAULT.length} jets par défaut ?<small>Les ajouts disparaîtront du brouillon. Rien n’est écrit avant d’enregistrer.</small></div></div><div class="dsa-footer-actions"><button type="button" class="dsa-btn is-text" data-action="_desCancelAsk">Annuler</button><button type="button" class="dsa-btn is-primary" data-action="_desConfirmAsk">Remplacer</button></div>`;
     return;
   }
   const errors = _desAdmin.draft.filter(_desErrors);
   const changes = _desChangeCount();
   if (ask?.type === 'close') {
-    host.innerHTML = `<div class="dsa-footer-status"><div class="dsa-question">${_desPlural(changes, 'modification non enregistrée', 'modifications non enregistrées')}<small>Elles seront perdues si vous fermez maintenant.</small></div></div><div class="dsa-footer-actions"><button class="dsa-btn is-text" data-action="_desCancelAsk">Continuer</button><button class="dsa-btn is-ghost" data-action="_desDiscardClose">Quitter sans enregistrer</button><button class="dsa-btn is-primary" data-action="_desSave" data-close-after="true" ${errors.length ? 'disabled' : ''}>Enregistrer et fermer</button></div>`;
+    host.innerHTML = `<div class="dsa-footer-status"><div class="dsa-question">${_desPlural(changes, 'modification non enregistrée', 'modifications non enregistrées')}<small>Elles seront perdues si vous fermez maintenant.</small></div></div><div class="dsa-footer-actions"><button type="button" class="dsa-btn is-text" data-action="_desCancelAsk">Continuer</button><button type="button" class="dsa-btn is-ghost" data-action="_desDiscardClose">Quitter sans enregistrer</button><button type="button" class="dsa-btn is-primary" data-action="_desSave" data-close-after="true" ${errors.length ? 'disabled' : ''}>Enregistrer et fermer</button></div>`;
     return;
   }
   const renames = _desRenames();
@@ -945,7 +965,7 @@ function _renderDesFooter() {
     : changes
       ? `<span class="dsa-info"><i></i>${_desPlural(changes, 'modification')}${renames.length ? ` · ${renames.map(skill => `${_esc(_desSavedName(skill))} → ${_esc(skill.name.trim())}`).join(', ')} : fiches et objets suivront` : ''}</span>`
       : '<span class="dsa-info">Tout est enregistré</span>';
-  host.innerHTML = `<div class="dsa-footer-status">${info}</div><div class="dsa-footer-actions"><button class="dsa-btn is-text" data-action="_desUndo" ${_desAdmin.history.length ? '' : 'disabled'} title="Ctrl+Z">↶ Annuler</button>${changes ? '<button class="dsa-btn is-text" data-action="_desResetDraft">Tout rétablir</button>' : ''}<button class="dsa-btn is-ghost" data-action="_histDesDismiss">Fermer</button><button class="dsa-btn is-primary" data-action="_desSave" ${!changes || errors.length ? 'disabled' : ''}>Enregistrer</button></div>`;
+  host.innerHTML = `<div class="dsa-footer-status">${info}</div><div class="dsa-footer-actions"><button type="button" class="dsa-btn is-text" data-action="_desUndo" ${_desAdmin.history.length ? '' : 'disabled'} title="Ctrl+Z">↶ Annuler</button>${changes ? '<button type="button" class="dsa-btn is-text" data-action="_desResetDraft">Tout rétablir</button>' : ''}<button type="button" class="dsa-btn is-ghost" data-action="_histDesDismiss">Fermer</button><button type="button" class="dsa-btn is-primary" data-action="_desSave" ${!changes || errors.length ? 'disabled' : ''}>Enregistrer</button></div>`;
 }
 
 function _renderGestionDes() {
@@ -1220,8 +1240,8 @@ function _ouvrirHandout() {
           <div class="hist-handout-meta">${wordCount} mot${wordCount !== 1 ? 's' : ''}</div>
         </div>
         <div style="display:flex;gap:8px;align-items:flex-start;flex-shrink:0">
-          <button class="hist-handout-action" data-action="_histHandoutCopy">📋 Copier le texte</button>
-          <button aria-label="Fermer" class="hist-handout-action hist-handout-close" data-action="_histHandoutDismiss">✕</button>
+          <button type="button" class="hist-handout-action" data-action="_histHandoutCopy">📋 Copier le texte</button>
+          <button type="button" aria-label="Fermer" class="hist-handout-action hist-handout-close" data-action="_histHandoutDismiss">✕</button>
         </div>
       </div>
       <div class="hist-handout-body">${content}</div>
@@ -1246,20 +1266,46 @@ function _schedSave() {
   _saveTimer = setTimeout(_saveNow, 1800);
 }
 
-async function _saveNow() {
-  if (!_missionId) return;
+// Sauvegardes en file : une sauvegarde attend la précédente, puis compare le
+// contenu ACTUEL à la dernière version confirmée (une annulation faite pendant
+// une écriture lente est donc bien renvoyée).
+let _saveChain = Promise.resolve();
+function _saveNow() {
+  _saveChain = _saveChain.then(_saveNowSerial, _saveNowSerial);
+  return _saveChain;
+}
+
+async function _saveNowSerial() {
+  if (!_missionId || _missionLoading) return;
   const editor = document.getElementById('hist-editor');
   if (!editor) return;
+  const missionId = _missionId;
+  const content = sanitizeRichTextHtml(editor.innerHTML);
+  // Quota : changer de mission ou quitter sans rien modifier n'écrit rien.
+  if (content === _savedHtml) { _setSaveStatus('saved'); return; }
 
+  // Index des mentions (carte MJ) écrit dans le MÊME commit que l'historique :
+  // à la 1re sauvegarde de la session d'édition (recale un index laissé par un
+  // autre onglet), puis seulement quand les mentions changent.
+  const placeIds = extractPlaceIds(content);
+  const withIndex = !_savedIndexSynced || !samePlaceIds(placeIds, _savedPlaceIds);
   _setSaveStatus('saving');
   try {
-    await saveDoc('story_histories', _missionId, {
-      content:      sanitizeRichTextHtml(editor.innerHTML),
-      missionId:    _missionId,
-      missionTitre: _missionTitre,
-      updatedAt:    new Date().toISOString(),
-    });
-    // Cache patché automatiquement par saveDoc — pas besoin d'invalider.
+    await batchSaveInCol([
+      { col: 'story_histories', id: missionId, data: {
+        content,
+        missionId,
+        missionTitre: _missionTitre,
+        updatedAt:    new Date().toISOString(),
+      } },
+      ...(withIndex ? [{ col: PLACE_MENTIONS_DOC[0], id: PLACE_MENTIONS_DOC[1], data: { missions: { [missionId]: placeIds } } }] : []),
+    ]);
+    // Cache patché automatiquement — pas besoin d'invalider.
+    if (missionId === _missionId) {
+      _savedHtml = content;
+      _savedPlaceIds = placeIds;
+      _savedIndexSynced = true;
+    }
     _setSaveStatus('saved');
   } catch (e) {
     console.error('[histoire] save failed', e);

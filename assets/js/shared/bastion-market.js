@@ -28,6 +28,8 @@ import { resolveEquippedInventoryIndices } from './equipment-utils.js';
 import { makeInventoryHistoryEntry, inventoryHistoryPayload } from './inventory-history.js';
 import { isQuestItem, itemGroupKey, itemRarity } from './item-facts.js';
 import { goldLabel as _gold } from './format.js';
+import { jsonClone } from './clone.js';
+import { plural } from './html.js';
 
 export const MARKET_PRICE_MAX = 1_000_000;
 export const MARKET_QTY_MAX = 50;
@@ -141,7 +143,7 @@ export function marketLedgerPayload(character, delta, libelle, date) {
 }
 
 const _lotLabel = view => `${view.name}${view.qty > 1 ? ` ×${view.qty}` : ''}`;
-const _copies = items => items.map(item => JSON.parse(JSON.stringify(item)));
+const _copies = items => items.map(item => jsonClone(item));
 
 // Unités du lot dans l'inventaire du vendeur : rangées puis portées.
 // `lot` = clé d'un lot (mise en vente) ou copie affichée d'une vente. Pour une
@@ -190,7 +192,7 @@ export function planMarketListing({ seller, key, qty = 1, price, reserved = 0 } 
   const left = matching.length - Math.max(0, Number(reserved) || 0);
   if (left < wanted) {
     throw new MarketError('missing', left > 0
-      ? `Il ne reste que ${left} exemplaire${left > 1 ? 's' : ''} à proposer (les autres sont déjà en vente).`
+      ? `Il ne reste que ${plural(left, 'exemplaire')} à proposer (les autres sont déjà en vente).`
       : 'Tous tes exemplaires sont déjà en vente.');
   }
   const ordered = [...free, ...worn].slice(0, wanted);

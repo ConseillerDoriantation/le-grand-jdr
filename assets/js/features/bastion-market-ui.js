@@ -16,7 +16,7 @@ import { addToCol, getCachedCollection, loadCollectionWhere } from '../data/fire
 import { newDocId, runDocsTransaction, subscribeWhereEquals } from '../data/firestore-transactions.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { openModal, closeModalDirect, confirmModal, promptModal, updateModalContent } from '../shared/modal.js';
-import { _esc, _searchIncludes } from '../shared/html.js';
+import { _esc, _searchIncludes, plural } from '../shared/html.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { calcOr, getDefaultCharForUser, getItemEffectText, statShort } from '../shared/char-stats.js';
 import { RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
@@ -226,7 +226,7 @@ const _ago = ts => timeAgo(ts, { invalid: '', prefix: 'il y a ' });
 
 // Prix affiché : offre en cours (ou départ) pour une enchère.
 const _shown = view => (view.auction && view.bid ? view.bid.amount : view.price);
-const _bidCount = view => (view.bidCount ? `${view.bidCount} offre${view.bidCount > 1 ? 's' : ''}` : 'aucune offre');
+const _bidCount = view => (view.bidCount ? `${plural(view.bidCount, 'offre')}` : 'aucune offre');
 function _auctionLine(view) {
   if (!view.auction || view.state !== 'open') return '';
   const offer = view.bid ? `Meilleure offre ${_esc(_gold(view.bid.amount))} · ${_esc(view.bid.name)}` : `Départ ${_esc(_gold(view.price))}`;

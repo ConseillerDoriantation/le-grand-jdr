@@ -223,8 +223,8 @@ function _renderForge() {
       <div class="forge-tabs">${tabs}</div>
       <div class="forge-body">${_catBody()}</div>
       <div class="forge-actions">
-        <button class="btn btn-outline btn-sm" data-action="_forgeClose">Annuler</button>
-        <button class="btn btn-gold btn-sm" data-action="_forgeSave">${_forge.editIndex != null ? 'Enregistrer' : 'Créer l’objet'}</button>
+        <button type="button" class="btn btn-outline btn-sm" data-action="_forgeClose">Annuler</button>
+        <button type="button" class="btn btn-gold btn-sm" data-action="_forgeSave">${_forge.editIndex != null ? 'Enregistrer' : 'Créer l’objet'}</button>
       </div>
     </div>`;
   const edition = _forge.editIndex != null;

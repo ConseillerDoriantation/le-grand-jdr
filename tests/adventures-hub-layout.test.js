@@ -87,3 +87,17 @@ test('la nouvelle page ne réintroduit aucun emblème emoji', () => {
   assert.doesNotMatch(source, /\p{Extended_Pictographic}/u);
   assert.match(source, /_monogram/);
 });
+
+test('l’export ne lit les discussions des hauts-faits que sur demande', () => {
+  const data = readFileSync(new URL('../assets/js/data/firestore.js', import.meta.url), 'utf8');
+  assert.match(data, /exportAdventure\(advId, \{ includeLog = false, includeDiscussions = false \} = \{\}\)/);
+  assert.match(data, /const discussions = !includeDiscussions \? \[\] :/);
+  assert.match(source, /id="adv-export-discussions"(?![^>]*checked)/);
+  assert.match(source, /exportAdventure\(advId, \{ includeDiscussions \}\)/);
+  // Le fichier et le toast signalent une sauvegarde sans discussions ou partielle.
+  assert.match(data, /const omitted = failedCols\.map\(col => `\$\{col\}:error`\);/);
+  assert.match(data, /failedCols\.push\(col\);/);
+  assert.match(data, /let discussionsFailed = includeDiscussions && failedCols\.some\(/);
+  assert.match(source, /sauvegarde PARTIELLE/);
+  assert.doesNotMatch(source, /copie complète de la campagne/);
+});

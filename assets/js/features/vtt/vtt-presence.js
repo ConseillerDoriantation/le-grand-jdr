@@ -170,7 +170,7 @@ function _renderPresenceCol() {
       <div class="vtt-pres-avatar"${img?` style="background-image:url('${img}')"`:''}>
         ${img ? '' : `<span>${init}</span>`}
         ${isSelf ? '<div class="vtt-pres-self-dot"></div>' : ''}
-        ${(STATE.isAdmin && !isSelf) ? `<button class="vtt-pres-kick" data-vtt-fn="_vttKickPresence" data-vtt-args="${p.uid}" title="Retirer ${_esc(p.pseudo)} de la présence" aria-label="Retirer de la présence">✕</button>` : ''}
+        ${(STATE.isAdmin && !isSelf) ? `<button type="button" class="vtt-pres-kick" data-vtt-fn="_vttKickPresence" data-vtt-args="${p.uid}" title="Retirer ${_esc(p.pseudo)} de la présence" aria-label="Retirer de la présence">✕</button>` : ''}
       </div>
       <div class="vtt-pres-name">${p.pseudo}</div>
     </div>`;

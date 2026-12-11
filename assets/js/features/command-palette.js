@@ -6,7 +6,7 @@
 
 import { STATE } from '../core/state.js';
 import { loadCollection, loadChars, getCachedCollection } from '../data/firestore.js';
-import { _esc, _norm, _searchIncludes, _trunc, loadingHtml } from '../shared/html.js';
+import { _esc, _norm, _searchIncludes, _trunc, loadingHtml, plural } from '../shared/html.js';
 import { charSession } from '../shared/char-session.js';
 import { navigate } from '../core/navigation.js';
 import { isFeatureEnabled } from '../shared/features.js';
@@ -626,7 +626,7 @@ function _renderList() {
   const input = document.getElementById('cmd-palette-input');
   if (input && activeEl) input.setAttribute('aria-activedescendant', activeEl.id);
   const status = document.getElementById('cmd-palette-status');
-  if (status) status.textContent = `${_results.length} résultat${_results.length > 1 ? 's' : ''}`;
+  if (status) status.textContent = `${plural(_results.length, 'résultat')}`;
 }
 
 function _move(delta) {

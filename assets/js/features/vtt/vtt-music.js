@@ -18,6 +18,7 @@ import { _showCtxMenu } from './vtt-utils.js';   // menu contextuel générique 
 import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
 import { createVttAudioPreferences } from './vtt-audio-preferences.js';
 import { musicResumePosition as _musicResumePosition, restoreMusicTimeline as _restoreMusicTimeline } from './vtt-music-timeline.js';
+import { randomId } from '../../shared/ids.js';
 
 // ── État local musique ──────────────────────────────────────────────
 // — Musique / sons
@@ -316,9 +317,9 @@ function _renderMusicPanel() {
     <h2>${mj ? 'Sons &amp; musique' : 'Musique'}</h2>
     ${live ? '<span class="pill live"><i></i>Diffusé à la table</span>' : ''}
     <span class="grow"></span>
-    ${mj ? `<button class="ib${ms.hideTitle ? ' on' : ''}" data-vtt-fn="_vttMusicToggleHideTitle" data-tip="${ms.hideTitle ? 'Réafficher les titres' : 'Masquer tous les titres'}" aria-label="Masquer les titres">${_mi(ms.hideTitle ? 'eyeoff' : 'eye')}</button>
-    <button class="ib" data-vtt-fn="_vttMusicToolsMenu" data-vtt-args="$event" data-tip="Outils" aria-haspopup="menu" aria-label="Outils">${_mi('more')}</button>` : ''}
-    <button class="ib" data-vtt-fn="_vttToggleMusic" data-tip="Fermer · Échap" aria-label="Fermer">${_mi('x')}</button>
+    ${mj ? `<button type="button" class="ib${ms.hideTitle ? ' on' : ''}" data-vtt-fn="_vttMusicToggleHideTitle" data-tip="${ms.hideTitle ? 'Réafficher les titres' : 'Masquer tous les titres'}" aria-label="Masquer les titres">${_mi(ms.hideTitle ? 'eyeoff' : 'eye')}</button>
+    <button type="button" class="ib" data-vtt-fn="_vttMusicToolsMenu" data-vtt-args="$event" data-tip="Outils" aria-haspopup="menu" aria-label="Outils">${_mi('more')}</button>` : ''}
+    <button type="button" class="ib" data-vtt-fn="_vttToggleMusic" data-tip="Fermer · Échap" aria-label="Fermer">${_mi('x')}</button>
   </header>`;
 
   panel.innerHTML = header + _renderAir(curSound, ms, mj)
@@ -447,9 +448,9 @@ function _openTrackVolume(sound) {
 function _playlistSecHd(p, ms) {
   const active = ms.playing && ms.currentPlaylistId === p.id;
   return `<span class="dot" style="background:${p.color || '#6366f1'}"></span><h3>${_esc(p.name)}</h3>
-    <button class="btn${active ? ' ghost' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${p.id}|false">${_mi(active && !ms.paused ? 'pause' : 'play')}${active ? (ms.paused ? 'Reprendre' : 'En cours') : 'Lire'}</button>
-    <button class="ib${active && ms.shuffle ? ' on' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${p.id}|true" data-tip="Lecture aléatoire">${_mi('shuffle')}</button>
-    <button class="ib" data-vtt-fn="_vttPlaylistCtxMenu" data-vtt-args="$event|${p.id}" data-tip="Renommer, couleur, supprimer" aria-haspopup="menu">${_mi('more')}</button>`;
+    <button type="button" class="btn${active ? ' ghost' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${p.id}|false">${_mi(active && !ms.paused ? 'pause' : 'play')}${active ? (ms.paused ? 'Reprendre' : 'En cours') : 'Lire'}</button>
+    <button type="button" class="ib${active && ms.shuffle ? ' on' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${p.id}|true" data-tip="Lecture aléatoire">${_mi('shuffle')}</button>
+    <button type="button" class="ib" data-vtt-fn="_vttPlaylistCtxMenu" data-vtt-args="$event|${p.id}" data-tip="Renommer, couleur, supprimer" aria-haspopup="menu">${_mi('more')}</button>`;
 }
 
 // Reflet LÉGER de l'état de lecture : ne reconstruit NI la liste des pistes NI
@@ -654,9 +655,9 @@ function _renderRail() {
       ${icon ? _mi(icon) : `<span class="dot" style="background:${color || '#6366f1'}"></span>`}
       <span class="nm">${_esc(name)}</span>${playing ? _MS_WAVE : ''}<span class="ct">${count}</span>
       ${plId ? `<span class="pl-acts">
-        <button class="ib sm" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${plId}|false" data-tip="Lire">${_mi('play')}</button>
-        <button class="ib sm" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${plId}|true" data-tip="Aléatoire">${_mi('shuffle')}</button>
-        <button class="ib sm" data-vtt-fn="_vttPlaylistCtxMenu" data-vtt-args="$event|${plId}" data-tip="Options" aria-haspopup="menu">${_mi('more')}</button>
+        <button type="button" class="ib sm" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${plId}|false" data-tip="Lire">${_mi('play')}</button>
+        <button type="button" class="ib sm" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${plId}|true" data-tip="Aléatoire">${_mi('shuffle')}</button>
+        <button type="button" class="ib sm" data-vtt-fn="_vttPlaylistCtxMenu" data-vtt-args="$event|${plId}" data-tip="Options" aria-haspopup="menu">${_mi('more')}</button>
       </span>` : ''}
     </div>`;
   };
@@ -668,7 +669,7 @@ function _renderRail() {
       <div class="pl-sep"></div>
       ${_playlists.map(p => railRow(p.id, p.name, p.color, (p.soundIds || []).length, null, p.id)).join('')}
     </div>
-    <button class="rail-add" data-vtt-fn="_vttCreatePlaylist">${_mi('plus')}Nouvelle playlist</button>
+    <button type="button" class="rail-add" data-vtt-fn="_vttCreatePlaylist">${_mi('plus')}Nouvelle playlist</button>
   </aside>`;
 }
 
@@ -711,7 +712,7 @@ function _renderTracks() {
 
   const tools = `<div class="tr-hd">
     <label class="search">${_mi('search')}<input id="vtt-music-search" type="search" placeholder="Rechercher un son, une playlist…" value="${_esc(_musicSearch || '')}" autocomplete="off"><kbd>/</kbd></label>
-    ${mj ? `<button class="btn" data-vtt-fn="_vttMusicAddMenu" data-vtt-args="$event" aria-haspopup="menu">${_mi('plus')}Ajouter</button>` : ''}
+    ${mj ? `<button type="button" class="btn" data-vtt-fn="_vttMusicAddMenu" data-vtt-args="$event" aria-haspopup="menu">${_mi('plus')}Ajouter</button>` : ''}
   </div>`;
   return `<div class="tracks">${tools}${head}<div class="list" id="vtt-music-list"${listAttr}>${body}</div></div>`;
 }
@@ -731,11 +732,11 @@ function _trackRow(s, ctx, i, mj) {
     <span class="n"><span class="num">${i + 1}</span><span class="ph">${_mi(isCurrent && !paused ? 'pause' : 'play')}</span>${_MS_WAVE}</span>
     <span class="nm"><span>${_esc(s.name)}</span>${mj && titleHidden ? _mi('eyeoff') : ''}${isAmb ? '<span class="ambtag">AMBIANCE</span>' : ''}</span>
     ${mj ? `<span class="qa">
-      <button class="ib sm" data-vtt-fn="_vttPlayOneShot" data-vtt-args="${s.id}" data-tip="Jouer une fois par-dessus">${_mi('bolt')}</button>
-      <button class="ib sm" data-vtt-fn="_vttPlaySound" data-vtt-args="${s.id}|true" data-tip="Jouer en boucle">${_mi('loop')}</button>
-      <button class="ib sm amb${isAmb ? ' on' : ''}" data-vtt-fn="_vttPlayAmbience" data-vtt-args="${s.id}" data-tip="${isAmb ? "Couper l'ambiance" : 'En ambiance (par-dessus)'}">${_mi('fog')}</button>
-      <button class="ib sm prev${previewing ? ' on' : ''}" data-vtt-fn="_vttPreview" data-vtt-args="${s.id}|$this" data-tip="Pré-écoute (vous seul)">${_mi('phones')}</button>
-      <button class="ib sm" data-vtt-fn="_vttSoundCtxMenu" data-vtt-args="$event|${s.id}${inPlaylist ? '|' + inPlaylist : ''}" data-tip="Plus" aria-haspopup="menu">${_mi('more')}</button>
+      <button type="button" class="ib sm" data-vtt-fn="_vttPlayOneShot" data-vtt-args="${s.id}" data-tip="Jouer une fois par-dessus">${_mi('bolt')}</button>
+      <button type="button" class="ib sm" data-vtt-fn="_vttPlaySound" data-vtt-args="${s.id}|true" data-tip="Jouer en boucle">${_mi('loop')}</button>
+      <button type="button" class="ib sm amb${isAmb ? ' on' : ''}" data-vtt-fn="_vttPlayAmbience" data-vtt-args="${s.id}" data-tip="${isAmb ? "Couper l'ambiance" : 'En ambiance (par-dessus)'}">${_mi('fog')}</button>
+      <button type="button" class="ib sm prev${previewing ? ' on' : ''}" data-vtt-fn="_vttPreview" data-vtt-args="${s.id}|$this" data-tip="Pré-écoute (vous seul)">${_mi('phones')}</button>
+      <button type="button" class="ib sm" data-vtt-fn="_vttSoundCtxMenu" data-vtt-args="$event|${s.id}${inPlaylist ? '|' + inPlaylist : ''}" data-tip="Plus" aria-haspopup="menu">${_mi('more')}</button>
     </span>` : ''}
     <span class="dur">${_msDur(s)}</span>
   </div>`;
@@ -875,15 +876,15 @@ function _renderAir(curSound, ms, mj) {
 
   // L'arrêt reste accessible pendant le chargement ou si le son est absent.
   const ctrls = (mj && ms.playing && ms.currentSoundId) ? `<div class="ctrls">
-      ${pl ? `<button class="ib" data-vtt-fn="_vttMusicPrev" data-tip="Précédent · ←">${_mi('prev')}</button>` : ''}
-      <button class="play" data-vtt-fn="_vttToggleMusicPause" aria-label="${paused ? 'Reprendre' : 'Pause'}">${_mi(paused ? 'play' : 'pause')}</button>
-      ${pl ? `<button class="ib" data-vtt-fn="_vttMusicNext" data-tip="Suivant · →">${_mi('next')}</button>` : ''}
+      ${pl ? `<button type="button" class="ib" data-vtt-fn="_vttMusicPrev" data-tip="Précédent · ←">${_mi('prev')}</button>` : ''}
+      <button type="button" class="play" data-vtt-fn="_vttToggleMusicPause" aria-label="${paused ? 'Reprendre' : 'Pause'}">${_mi(paused ? 'play' : 'pause')}</button>
+      ${pl ? `<button type="button" class="ib" data-vtt-fn="_vttMusicNext" data-tip="Suivant · →">${_mi('next')}</button>` : ''}
       <span class="sep"></span>
       ${pl
-        ? `<button class="ib${ms.shuffle ? ' on' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${pl.id}|true" data-tip="Aléatoire">${_mi('shuffle')}</button>`
-        : `<button class="ib${ms.loop ? ' on' : ''}" data-vtt-fn="_vttToggleLoop" data-tip="Boucle">${_mi('loop')}</button>`}
-      ${curSound ? `<button class="ib${hiddenForSound ? ' on' : ''}" data-vtt-fn="_vttMusicToggleSoundTitle" data-vtt-args="${curSound.id}" data-tip="${hiddenForSound ? 'Afficher le titre aux joueurs' : 'Masquer le titre aux joueurs'}">${_mi(hiddenForSound ? 'eyeoff' : 'eye')}</button>` : ''}
-      <button class="ib" data-vtt-fn="_vttStopMusic" data-tip="Arrêter" aria-label="Arrêter la musique">${_mi('stop')}</button>
+        ? `<button type="button" class="ib${ms.shuffle ? ' on' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${pl.id}|true" data-tip="Aléatoire">${_mi('shuffle')}</button>`
+        : `<button type="button" class="ib${ms.loop ? ' on' : ''}" data-vtt-fn="_vttToggleLoop" data-tip="Boucle">${_mi('loop')}</button>`}
+      ${curSound ? `<button type="button" class="ib${hiddenForSound ? ' on' : ''}" data-vtt-fn="_vttMusicToggleSoundTitle" data-vtt-args="${curSound.id}" data-tip="${hiddenForSound ? 'Afficher le titre aux joueurs' : 'Masquer le titre aux joueurs'}">${_mi(hiddenForSound ? 'eyeoff' : 'eye')}</button>` : ''}
+      <button type="button" class="ib" data-vtt-fn="_vttStopMusic" data-tip="Arrêter" aria-label="Arrêter la musique">${_mi('stop')}</button>
     </div>` : '';
 
   const trackVol = ms.playing && ms.currentSoundId ? _renderTrackVolume(ms.currentSoundId, 'music') : '';
@@ -897,7 +898,7 @@ function _renderAir(curSound, ms, mj) {
     ? `<div class="ch amb"><span class="ch-tag">Ambiance</span><div class="ch-main">
       <div class="amb-row${ambId ? '' : ' idle'}">${ambId ? _MS_WAVE : ''}<b>${ambName}</b></div>
       ${ambId ? _renderTrackVolume(ambId, 'ambience', 'Cette ambiance') : ''}
-    </div>${mj && ambId ? `<button class="ib sm" data-vtt-fn="_vttStopAmbience" data-tip="Couper l'ambiance">${_mi('stop')}</button>` : '<span></span>'}</div>`
+    </div>${mj && ambId ? `<button type="button" class="ib sm" data-vtt-fn="_vttStopAmbience" data-tip="Couper l'ambiance">${_mi('stop')}</button>` : '<span></span>'}</div>`
     : '';
 
   // Les deux volumes généraux restent accessibles, même sans piste active.
@@ -1027,8 +1028,7 @@ async function _vttPlayAmbience(soundId) {
 // même fichier restent deux lectures distinctes sur tous les clients.
 function _vttPlayOneShot(soundId) {
   if (!STATE.isAdmin || !soundId) return Promise.resolve();
-  const requestId = globalThis.crypto?.randomUUID?.()
-    || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const requestId = randomId();
   const oneShot = { soundId, requestId, requestedAt: Date.now() };
 
   // Lecture locale immédiate, avant le retour réseau. Le marqueur empêche
@@ -1648,7 +1648,7 @@ function _plModalBody(name, color, submitFn, submitLabel) {
           </button>`).join('')}
         </div>
       </div>
-      <button class="vtt-pl-modal-submit" data-vtt-fn="${submitFn}">${submitLabel}</button>
+      <button type="button" class="vtt-pl-modal-submit" data-vtt-fn="${submitFn}">${submitLabel}</button>
     </div>`;
 }
 

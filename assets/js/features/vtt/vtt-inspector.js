@@ -8,7 +8,7 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _esc, _searchIncludes } from '../../shared/html.js';
+import { _esc, _searchIncludes, plural } from '../../shared/html.js';
 import { computeEquipSkillBonus, statShort, calcCA, calcGardeMax } from '../../shared/char-stats.js';
 import { normalizeCharacterBuilds } from '../../shared/character-builds.js';
 import { getCharacterDelegates } from '../../shared/character-state.js';
@@ -333,8 +333,8 @@ export function _renderInspectorImpl(t) {
     const _badge = (k) => { const b = _manualBuffVal(t, k); return b ? `<sup class="vtt-ins-bonus ${b>0?'pos':'neg'}">${b>0?'+':''}${b}</sup>` : ''; };
     const _steps = (k) => _canEditToken
       ? `<span class="vtt-ins-stat-steps">`+
-          `<button class="vtt-ins-stat-step" data-vtt-fn="_vttTokenBonus" data-vtt-args="${t.id}|${k}|-1" title="−1">−</button>`+
-          `<button class="vtt-ins-stat-step" data-vtt-fn="_vttTokenBonus" data-vtt-args="${t.id}|${k}|1" title="+1">+</button>`+
+          `<button type="button" class="vtt-ins-stat-step" data-vtt-fn="_vttTokenBonus" data-vtt-args="${t.id}|${k}|-1" title="−1">−</button>`+
+          `<button type="button" class="vtt-ins-stat-step" data-vtt-fn="_vttTokenBonus" data-vtt-args="${t.id}|${k}|1" title="+1">+</button>`+
         `</span>` : '';
     coreStatsHtml = (() => {
       const baseMvt = ld.displayMovement ?? 6;   // inclut déjà le buff move_bonus manuel
@@ -378,7 +378,7 @@ export function _renderInspectorImpl(t) {
         <div class="vtt-stat-turn">
           <div class="vtt-stat-turn-value" style="color:${mvCol}">${rem}<small>/${maxMvt}</small></div>
           <div class="vtt-stat-turn-progress"><span>cases restantes <small>${t.movedCells||0} utilisée${(t.movedCells||0)>1?'s':''} ce tour</small></span><div>${movementCells}</div></div>
-          ${canUndo ? `<button class="vtt-ins-ghost" data-vtt-fn="_vttUndoMove" data-vtt-args="${_esc(t.id)}">${_insIcon('undo')}Annuler</button>` : (t.attackedThisTurn ? '<span class="vtt-ins-chip positive">A attaqué</span>' : '')}
+          ${canUndo ? `<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttUndoMove" data-vtt-args="${_esc(t.id)}">${_insIcon('undo')}Annuler</button>` : (t.attackedThisTurn ? '<span class="vtt-ins-chip positive">A attaqué</span>' : '')}
         </div>
       </section>` : '';
       turnStatsHtml = turnHtml;
@@ -513,15 +513,15 @@ export function _renderInspectorImpl(t) {
                     ${b.quantite ? `<span class="vtt-creat-loot-meta">${_esc(b.quantite)}</span>` : ''}
                     ${b.chance   ? `<span class="vtt-creat-loot-meta">${_esc(b.chance)}</span>`   : ''}
                     ${orphan
-                      ? `<button class="vtt-creat-loot-send" disabled title="Objet supprimé de la boutique">Indisponible</button>`
-                      : `<button class="vtt-creat-loot-send" data-vtt-fn="_vttCreatSendLootToStash" data-vtt-args="${t.beastId}|${i}|$this" title="Envoyer à la réserve MJ">${_insIcon('out')}Réserve</button>`}
+                      ? `<button type="button" class="vtt-creat-loot-send" disabled title="Objet supprimé de la boutique">Indisponible</button>`
+                      : `<button type="button" class="vtt-creat-loot-send" data-vtt-fn="_vttCreatSendLootToStash" data-vtt-args="${t.beastId}|${i}|$this" title="Envoyer à la réserve MJ">${_insIcon('out')}Réserve</button>`}
                   </div>`;
                 }).join('')}
                 ${beast.or ? `<div class="vtt-creat-loot vtt-creat-loot--gold">
                   <span class="vtt-creat-loot-img vtt-creat-loot-img--gold">🪙</span>
                   <span class="vtt-creat-loot-name">Or</span>
                   <span class="vtt-creat-loot-meta">${_esc(beast.or)}</span>
-                  <button class="vtt-creat-loot-send" data-vtt-fn="_vttCreatSendGoldToStash" data-vtt-args="${t.beastId}|$this" title="Lancer l'or (${_esc(beast.or)}) et l'envoyer à la réserve MJ">${_insIcon('dice')}Lancer</button>
+                  <button type="button" class="vtt-creat-loot-send" data-vtt-fn="_vttCreatSendGoldToStash" data-vtt-args="${t.beastId}|$this" title="Lancer l'or (${_esc(beast.or)}) et l'envoyer à la réserve MJ">${_insIcon('dice')}Lancer</button>
                 </div>` : ''}
               </div></details>` : ''}
           </section>`;
@@ -633,9 +633,9 @@ export function _renderInspectorImpl(t) {
         ? `${statShort(cond.saveStat) || cond.saveStat} DD ${cond.saveDC}` : null;
       const ctrls = STATE.isAdmin ? `
         <div class="vtt-effect-actions">
-          ${saveLbl ? `<button class="vtt-effect-save" data-vtt-fn="_vttConditionSave" data-vtt-args="${t.id}|${index}|$this" title="Lancer le jet de sauvegarde">${_insIcon('dice')}JS ${saveLbl}</button>` : ''}
-          <button class="vtt-ins-ghost" data-vtt-fn="_vttConditionEdit" data-vtt-args="${t.id}|${index}">${_insIcon('edit')}Modifier</button>
-          <button class="vtt-ins-ghost danger" data-vtt-fn="_vttConditionRemove" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button>
+          ${saveLbl ? `<button type="button" class="vtt-effect-save" data-vtt-fn="_vttConditionSave" data-vtt-args="${t.id}|${index}|$this" title="Lancer le jet de sauvegarde">${_insIcon('dice')}JS ${saveLbl}</button>` : ''}
+          <button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttConditionEdit" data-vtt-args="${t.id}|${index}">${_insIcon('edit')}Modifier</button>
+          <button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttConditionRemove" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button>
         </div>` : '';
       return `<details class="vtt-effect-item tone-${tone}" name="vtt-token-effects" style="--effect-color:${lib.color}">
         <summary><span class="vtt-effect-icon">${_esc(lib.icon)}</span><span class="vtt-effect-name"><b>${_esc(lib.label)}</b><small><i class="${tone}">État</i>${_esc(lib.desc || '')}</small></span>${_duration(remaining, cond.pendingDuration || remaining, cond.expiresAtRound == null && cond.pendingDuration == null)}</summary>
@@ -649,15 +649,15 @@ export function _renderInspectorImpl(t) {
       const remaining = buff.expiresAtRound != null && _r > 0 ? buff.expiresAtRound - _r + 1 : buff.totalDuration;
       return `<details class="vtt-effect-item tone-${tone}" name="vtt-token-effects" style="--effect-color:${color}">
         <summary><span class="vtt-effect-icon">${_esc(buff.icon || '✨')}</span><span class="vtt-effect-name"><b>${_esc(label)}</b><small><i class="${tone}">Effet</i>${_esc(detail)}</small></span>${_duration(remaining, buff.totalDuration || remaining, buff.canalisePersistant || (buff.expiresAtRound == null && buff.totalDuration == null))}</summary>
-        <div class="vtt-effect-body"><p>${_esc(detail || label)}</p>${buff.source ? `<span>Source : ${_esc(buff.source)}</span>` : ''}${buff.type === 'suspended_spell' ? '<p>La version gratuite du sort est disponible dans tes actions.</p>' : ''}${STATE.isAdmin ? `<div class="vtt-effect-actions"><button class="vtt-ins-ghost danger" data-vtt-fn="_vttRemoveBuff" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button></div>` : ''}</div>
+        <div class="vtt-effect-body"><p>${_esc(detail || label)}</p>${buff.source ? `<span>Source : ${_esc(buff.source)}</span>` : ''}${buff.type === 'suspended_spell' ? '<p>La version gratuite du sort est disponible dans tes actions.</p>' : ''}${STATE.isAdmin ? `<div class="vtt-effect-actions"><button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttRemoveBuff" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button></div>` : ''}</div>
       </details>`;
     }).join('');
     const applied = new Set(_activeConds.map(({ cond }) => cond.id));
     const picker = STATE.isAdmin && _conditionPickerOpen ? `<div class="vtt-condition-picker">
       <div class="vtt-condition-picker-body">
         <input class="vtt-ins-field" type="search" placeholder="Rechercher un état…" data-vtt-fn="_vttInsFilterConditionPicker" data-vtt-on="input" data-vtt-args="$value">
-        <div class="vtt-condition-picker-grid">${Object.values(CONDITION_BY_ID).map(condition => `<button class="vtt-condition-pick" style="--effect-color:${condition.color || '#888'}" data-search="${_esc(String(condition.label || '').toLocaleLowerCase('fr'))}" data-vtt-fn="_vttConditionApply" data-vtt-args="${t.id}|${_esc(condition.id)}" ${applied.has(condition.id) ? 'disabled' : ''}><span>${_esc(condition.icon || '❓')}</span><b>${_esc(condition.label || condition.id)}</b></button>`).join('')}</div>
-        <div class="vtt-condition-picker-foot"><button class="vtt-ins-ghost" data-vtt-fn="_vttAddBuffPrompt" data-vtt-args="${t.id}">${_insIcon('wand')}Effet manuel…</button><button class="vtt-ins-heading-action" data-vtt-fn="_vttConditionConfig">${_insIcon('manage')}Réglages</button></div>
+        <div class="vtt-condition-picker-grid">${Object.values(CONDITION_BY_ID).map(condition => `<button type="button" class="vtt-condition-pick" style="--effect-color:${condition.color || '#888'}" data-search="${_esc(String(condition.label || '').toLocaleLowerCase('fr'))}" data-vtt-fn="_vttConditionApply" data-vtt-args="${t.id}|${_esc(condition.id)}" ${applied.has(condition.id) ? 'disabled' : ''}><span>${_esc(condition.icon || '❓')}</span><b>${_esc(condition.label || condition.id)}</b></button>`).join('')}</div>
+        <div class="vtt-condition-picker-foot"><button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttAddBuffPrompt" data-vtt-args="${t.id}">${_insIcon('wand')}Effet manuel…</button><button type="button" class="vtt-ins-heading-action" data-vtt-fn="_vttConditionConfig">${_insIcon('manage')}Réglages</button></div>
       </div>
     </div>` : '';
     const empty = `<div class="vtt-effect-empty"><b>Aucun état ni effet</b><span>${STATE.isAdmin ? 'Ajoute un état depuis la liste ou applique un sort.' : 'Rien n’affecte ce token pour le moment.'}</span></div>`;
@@ -690,7 +690,7 @@ export function _renderInspectorImpl(t) {
       ? dels.map(u => { const member = memberInfo(u); return `<span class="vtt-delegate-chip">
             ${avatar(member)}
             <span>${_esc(lookupName(u))}</span>
-            <button class="vtt-delegate-x" data-vtt-fn="_vttRemoveTokenDelegate"
+            <button type="button" class="vtt-delegate-x" data-vtt-fn="_vttRemoveTokenDelegate"
               data-vtt-args="${t.id}|${u}" title="Retirer">${_insIcon('close')}</button>
           </span>`; }).join('')
       : '';
@@ -701,10 +701,10 @@ export function _renderInspectorImpl(t) {
       .map(memberInfo)
       .filter(member => member.name && (admins.has(member.uid) || Object.values(VS.characters || {}).some(character => character?.uid === member.uid)));
     const add = candidates.length
-      ? `<button class="vtt-delegate-chip vtt-delegate-add-inline${_manageDelegateOpen ? ' active' : ''}" data-vtt-fn="_vttInsToggleManage" data-vtt-args="delegates">${_insIcon('plus')}Ajouter</button>`
+      ? `<button type="button" class="vtt-delegate-chip vtt-delegate-add-inline${_manageDelegateOpen ? ' active' : ''}" data-vtt-fn="_vttInsToggleManage" data-vtt-args="delegates">${_insIcon('plus')}Ajouter</button>`
       : '';
     const candidateHtml = _manageDelegateOpen && candidates.length
-      ? `<div class="vtt-delegate-candidates">${candidates.map(member => `<button class="vtt-delegate-chip candidate" data-vtt-fn="_vttToggleTokenDelegate" data-vtt-args="${t.id}|${_esc(member.uid)}">${avatar(member)}<span>${_esc(member.name)}</span></button>`).join('')}</div>`
+      ? `<div class="vtt-delegate-candidates">${candidates.map(member => `<button type="button" class="vtt-delegate-chip candidate" data-vtt-fn="_vttToggleTokenDelegate" data-vtt-args="${t.id}|${_esc(member.uid)}">${avatar(member)}<span>${_esc(member.name)}</span></button>`).join('')}</div>`
       : '';
     return `<section class="vtt-ins-drawer-section">
         <div class="vtt-ins-section-heading"><span>Contrôle partagé</span></div>
@@ -715,23 +715,23 @@ export function _renderInspectorImpl(t) {
 
   const _sendPageHtml = STATE.isAdmin ? `
       <section class="vtt-ins-drawer-section">
-        <div class="vtt-ins-presence-row">${_insIcon(t.visible !== false ? 'eye' : 'eyeoff')}<span><b>Visible des joueurs</b><small>${t.visible !== false ? 'Tout le monde voit ce token' : 'Seul le MJ le voit'}</small></span><button class="vtt-ins-switch${t.visible !== false ? ' active' : ''}" data-vtt-fn="_vttToggleVisible" data-vtt-args="${t.id}" role="switch" aria-checked="${t.visible !== false}" aria-label="Visible des joueurs"><i></i></button></div>
-        ${pageTargets.length ? `<div class="vtt-manage-fold"><button class="vtt-manage-row" data-vtt-fn="_vttInsToggleManage" data-vtt-args="pages" aria-expanded="${_manageSendOpen}">${_insIcon('map')}<span><b>Envoyer vers une scène</b><small>Actuellement : ${_esc(VS.pages[t.pageId]?.name || 'Réserve')}</small></span>${_insIcon('chevron', _manageSendOpen ? 'rotated' : '')}</button>${_manageSendOpen ? `<div class="vtt-manage-pages">${pageTargets.map(page => `<button data-vtt-fn="_vttMoveTokenToPage" data-vtt-args="${t.id}|${_esc(page.id)}"><span>${_esc(page.name)}</span><b>Envoyer</b></button>`).join('')}</div>` : ''}</div>` : ''}
+        <div class="vtt-ins-presence-row">${_insIcon(t.visible !== false ? 'eye' : 'eyeoff')}<span><b>Visible des joueurs</b><small>${t.visible !== false ? 'Tout le monde voit ce token' : 'Seul le MJ le voit'}</small></span><button type="button" class="vtt-ins-switch${t.visible !== false ? ' active' : ''}" data-vtt-fn="_vttToggleVisible" data-vtt-args="${t.id}" role="switch" aria-checked="${t.visible !== false}" aria-label="Visible des joueurs"><i></i></button></div>
+        ${pageTargets.length ? `<div class="vtt-manage-fold"><button type="button" class="vtt-manage-row" data-vtt-fn="_vttInsToggleManage" data-vtt-args="pages" aria-expanded="${_manageSendOpen}">${_insIcon('map')}<span><b>Envoyer vers une scène</b><small>Actuellement : ${_esc(VS.pages[t.pageId]?.name || 'Réserve')}</small></span>${_insIcon('chevron', _manageSendOpen ? 'rotated' : '')}</button>${_manageSendOpen ? `<div class="vtt-manage-pages">${pageTargets.map(page => `<button type="button" data-vtt-fn="_vttMoveTokenToPage" data-vtt-args="${t.id}|${_esc(page.id)}"><span>${_esc(page.name)}</span><b>Envoyer</b></button>`).join('')}</div>` : ''}</div>` : ''}
       </section>` : '';
 
   const _sourceLinksHtml = STATE.isAdmin ? (() => {
     const links = [];
     if (t.characterId) {
       const charId = _esc(t.characterId);
-      links.push(`<button class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${charId}|combat" title="Ouvrir la fiche personnage">${_insIcon('user')}<b>Fiche</b></button>`);
-      links.push(`<button class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${charId}|sorts" title="Modifier les sorts du personnage">${_insIcon('wand')}<b>Sorts</b></button>`);
-      links.push(`<button class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${charId}|inv" title="Modifier l'inventaire du personnage">${_insIcon('bag')}<b>Inventaire</b></button>`);
+      links.push(`<button type="button" class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${charId}|combat" title="Ouvrir la fiche personnage">${_insIcon('user')}<b>Fiche</b></button>`);
+      links.push(`<button type="button" class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${charId}|sorts" title="Modifier les sorts du personnage">${_insIcon('wand')}<b>Sorts</b></button>`);
+      links.push(`<button type="button" class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${charId}|inv" title="Modifier l'inventaire du personnage">${_insIcon('bag')}<b>Inventaire</b></button>`);
     } else if (t.npcId) {
-      links.push(`<button class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="npc|${_esc(t.npcId)}" title="Ouvrir la page des PNJ">${_insIcon('user')}<b>Fiche PNJ</b></button>`);
+      links.push(`<button type="button" class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="npc|${_esc(t.npcId)}" title="Ouvrir la page des PNJ">${_insIcon('user')}<b>Fiche PNJ</b></button>`);
     } else if (t.beastId) {
-      links.push(`<button class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="bestiary|${_esc(t.beastId)}" title="Ouvrir le bestiaire">${_insIcon('paw')}<b>Bestiaire</b></button>`);
+      links.push(`<button type="button" class="vtt-source-link" data-vtt-fn="_vttOpenSource" data-vtt-args="bestiary|${_esc(t.beastId)}" title="Ouvrir le bestiaire">${_insIcon('paw')}<b>Bestiaire</b></button>`);
     }
-    links.push(`<button class="vtt-source-link" data-vtt-fn="_vttEditToken" data-vtt-args="${t.id}" title="Modifier les statistiques de combat">${_insIcon('edit')}<b>Stats combat</b></button>`);
+    links.push(`<button type="button" class="vtt-source-link" data-vtt-fn="_vttEditToken" data-vtt-args="${t.id}" title="Modifier les statistiques de combat">${_insIcon('edit')}<b>Stats combat</b></button>`);
     return `<section class="vtt-ins-drawer-section">
         <div class="vtt-ins-section-heading"><span>Ouvrir la source</span></div>
         <div class="vtt-source-links">${links.join('')}</div>
@@ -743,10 +743,10 @@ export function _renderInspectorImpl(t) {
       <section class="vtt-ins-drawer-section">
         <div class="vtt-ins-section-heading"><span>Actions MJ</span></div>
         <div class="vtt-ins-actions">
-          ${VS.session?.combat?.active?`<button class="vtt-ins-ghost" data-vtt-fn="_vttResetTurn" data-vtt-args="${t.id}" title="Réinitialiser le tour de ce token">${_insIcon('turn')}Réinitialiser le tour</button>`:''}
-          ${t.pageId?`<button class="vtt-ins-ghost" data-vtt-fn="_vttRetireToken" data-vtt-args="${t.id}" title="Retirer de la carte">${_insIcon('out')}Retirer de la carte</button>`:''}
-          ${t.improvised ? `<button class="vtt-ins-ghost" data-vtt-fn="_vttPromoteImprovised" data-vtt-args="${t.id}|${t.type === 'enemy' ? 'bestiary' : 'npc'}" title="Conserver durablement ce figurant">★ ${t.type === 'enemy' ? 'Ajouter au bestiaire' : 'Garder dans les PNJ'}</button>` : ''}
-          ${(t.buffs||[]).length?`<button class="vtt-ins-ghost danger${_purgeArmed ? ' armed' : ''}" data-vtt-fn="_vttInsPurge" data-vtt-args="${t.id}" title="Supprimer tous les effets actifs">${_insIcon('trash')}${_purgeArmed ? 'Confirmer la purge' : 'Purger les effets'} <em>${(t.buffs||[]).length}</em></button>`:''}
+          ${VS.session?.combat?.active?`<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttResetTurn" data-vtt-args="${t.id}" title="Réinitialiser le tour de ce token">${_insIcon('turn')}Réinitialiser le tour</button>`:''}
+          ${t.pageId?`<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttRetireToken" data-vtt-args="${t.id}" title="Retirer de la carte">${_insIcon('out')}Retirer de la carte</button>`:''}
+          ${t.improvised ? `<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttPromoteImprovised" data-vtt-args="${t.id}|${t.type === 'enemy' ? 'bestiary' : 'npc'}" title="Conserver durablement ce figurant">★ ${t.type === 'enemy' ? 'Ajouter au bestiaire' : 'Garder dans les PNJ'}</button>` : ''}
+          ${(t.buffs||[]).length?`<button type="button" class="vtt-ins-ghost danger${_purgeArmed ? ' armed' : ''}" data-vtt-fn="_vttInsPurge" data-vtt-args="${t.id}" title="Supprimer tous les effets actifs">${_insIcon('trash')}${_purgeArmed ? 'Confirmer la purge' : 'Purger les effets'} <em>${(t.buffs||[]).length}</em></button>`:''}
         </div>
       </section>` : '';
 
@@ -762,11 +762,11 @@ export function _renderInspectorImpl(t) {
   const _rankLabel = { classique:'Classique', elite:'Élite', boss:'Boss' }[_rankKey];
   const _sections = [
     { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl },
-    { k:'effets', title:'États', sub:_effectCount ? `${_effectCount} actif${_effectCount > 1 ? 's' : ''}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin,
-      actions:`<button class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
+    { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin,
+      actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button type="button" class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
     { k:'gerer', title:'Gérer', sub:_esc(ld.displayName ?? t.name), html:_sendPageHtml + (t.type !== 'enemy' ? _delegateHtml : '') + _sourceLinksHtml + _footerHtml, allowed:_canManage },
     { k:'bestiaire', title:ld.displayName ?? t.name, sub:`<span class="vtt-creat-rang vtt-creat-rang--${_rankKey}">${_rankLabel}</span>`, html:_creatureHtml, allowed:STATE.isAdmin && !!t.beastId,
-      actions:`<button class="vtt-ins-pop-action" data-vtt-fn="_vttOpenSource" data-vtt-args="bestiary|${_esc(t.beastId || '')}">${_insIcon('out')}Ouvrir</button>` },
+      actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttOpenSource" data-vtt-args="bestiary|${_esc(t.beastId || '')}">${_insIcon('out')}Ouvrir</button>` },
     { k:'notes', title:'Mes notes', sub:_esc(ld.displayName ?? t.name), html:_creatureHtml, allowed:!STATE.isAdmin && !!t.beastId },
   ].filter(section => section.allowed && section.html && section.html.trim());
   const _availableSections = new Set(_sections.map(section => section.k));
@@ -786,7 +786,7 @@ export function _renderInspectorImpl(t) {
   const _movement = VS.session?.combat?.active ? _baseMovement + (t.bonusMvt || 0) : _baseMovement;
   const _remaining = VS.session?.combat?.active ? Math.max(0, _movement - (t.movedCells || 0)) : null;
   const _movementColor = _remaining === null ? '' : (_remaining === 0 ? '#f87171' : _remaining <= 2 ? '#f59e0b' : '#4ade80');
-  const _readouts = _ctrl ? `<button class="vtt-fiche-readouts${_insTab === 'stats' ? ' active' : ''}" data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}" title="Statistiques du tour">
+  const _readouts = _ctrl ? `<button type="button" class="vtt-fiche-readouts${_insTab === 'stats' ? ' active' : ''}" data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}" title="Statistiques du tour">
       <span><b${_movementColor ? ` style="color:${_movementColor}"` : ''}>${_remaining === null ? _movement : `${_remaining}<small>/${_movement}</small>`}${_manualBadge('vitesse')}</b><em>Dépl.</em></span>
       <span><b>${_esc(ld.caBadge ?? ld.displayDefense ?? '?')}${_manualBadge('ca')}</b><em>CA</em></span>
       <span><b>${_esc(ld.displayRange ?? 1)}${_manualBadge('portee')}</b><em>Portée</em></span>
@@ -798,18 +798,18 @@ export function _renderInspectorImpl(t) {
   const _shownTiles = _tileItems.length > 4 ? _tileItems.slice(0, 3) : _tileItems;
   const _tile = item => `<span class="vtt-effect-tile ${item.tone}" title="${_esc(item.label)} · ${item.remaining == null ? 'sans fin' : item.remaining === 1 ? 'dernier tour' : `${item.remaining} tours`}">${_esc(item.icon)}${item.remaining != null ? `<em class="${item.remaining === 1 ? 'last' : ''}">${Math.max(1, item.remaining)}</em>` : ''}</span>`;
   const _effectAnchor = _tileItems.length
-    ? `<button class="vtt-fiche-effects${_insTab === 'effets' ? ' active' : ''}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" aria-label="États et effets : ${_tileItems.length}">${_shownTiles.map(_tile).join('')}${_tileItems.length > 4 ? `<span class="vtt-effect-tile more">+${_tileItems.length - 3}</span>` : ''}</button>`
-    : (STATE.isAdmin ? `<button class="vtt-fiche-effects add${_insTab === 'effets' ? ' active' : ''}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" title="Ajouter un état"><span class="vtt-effect-tile add">${_insIcon('plus')}</span><b>État</b></button>` : '');
+    ? `<button type="button" class="vtt-fiche-effects${_insTab === 'effets' ? ' active' : ''}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" aria-label="États et effets : ${_tileItems.length}">${_shownTiles.map(_tile).join('')}${_tileItems.length > 4 ? `<span class="vtt-effect-tile more">+${_tileItems.length - 3}</span>` : ''}</button>`
+    : (STATE.isAdmin ? `<button type="button" class="vtt-fiche-effects add${_insTab === 'effets' ? ' active' : ''}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" title="Ajouter un état"><span class="vtt-effect-tile add">${_insIcon('plus')}</span><b>État</b></button>` : '');
   const _tactic = _readouts || _effectAnchor ? `<div class="vtt-fiche-tactic">${_readouts}${_effectAnchor}</div>` : '';
   const _creatureAction = t.beastId && _availableSections.has(STATE.isAdmin ? 'bestiaire' : 'notes')
     ? (STATE.isAdmin
-      ? `<button class="vtt-who-sheet${_insTab === 'bestiaire' ? ' active' : ''}" data-ins-anchor="bestiaire" data-vtt-fn="_vttInsTab" data-vtt-args="bestiaire" aria-expanded="${_insTab === 'bestiaire'}">${_insIcon('paw')}<b>Bestiaire</b></button>`
-      : `<button class="vtt-who-sheet${_insTab === 'notes' ? ' active' : ''}" data-ins-anchor="notes" data-vtt-fn="_vttInsTab" data-vtt-args="notes" aria-expanded="${_insTab === 'notes'}">${_insIcon('book')}<b>Mes notes</b></button>`)
+      ? `<button type="button" class="vtt-who-sheet${_insTab === 'bestiaire' ? ' active' : ''}" data-ins-anchor="bestiaire" data-vtt-fn="_vttInsTab" data-vtt-args="bestiaire" aria-expanded="${_insTab === 'bestiaire'}">${_insIcon('paw')}<b>Bestiaire</b></button>`
+      : `<button type="button" class="vtt-who-sheet${_insTab === 'notes' ? ' active' : ''}" data-ins-anchor="notes" data-vtt-fn="_vttInsTab" data-vtt-args="notes" aria-expanded="${_insTab === 'notes'}">${_insIcon('book')}<b>Mes notes</b></button>`)
     : '';
-  const _manageButton = _availableSections.has('gerer') ? `<button class="vtt-fiche-more${_insTab === 'gerer' ? ' active' : ''}" data-ins-anchor="gerer" data-vtt-fn="_vttInsTab" data-vtt-args="gerer" aria-expanded="${_insTab === 'gerer'}" title="Gérer le token" aria-label="Gérer le token">${_insIcon('dots')}</button>` : '';
+  const _manageButton = _availableSections.has('gerer') ? `<button type="button" class="vtt-fiche-more${_insTab === 'gerer' ? ' active' : ''}" data-ins-anchor="gerer" data-vtt-fn="_vttInsTab" data-vtt-args="gerer" aria-expanded="${_insTab === 'gerer'}" title="Gérer le token" aria-label="Gérer le token">${_insIcon('dots')}</button>` : '';
   const _panelHtml = _deployed
     ? `<div class="vtt-fiche-panel${_lastAnimatedPopover === _deployed.k ? '' : ' is-opening'}" role="region" aria-label="${_esc(_deployed.title)}">
-         <div class="vtt-fiche-panel-hd"><span><b>${_deployed.title}</b>${_deployed.sub ? `<small>${_deployed.sub}</small>` : ''}</span>${_deployed.actions || ''}<button class="vtt-fiche-panel-x" data-vtt-fn="_vttInsTab" data-vtt-args="${_deployed.k}" title="Replier" aria-label="Replier">${_insIcon('close')}</button></div>
+         <div class="vtt-fiche-panel-hd"><span><b>${_deployed.title}</b>${_deployed.sub ? `<small>${_deployed.sub}</small>` : ''}</span>${_deployed.actions || ''}<button type="button" class="vtt-fiche-panel-x" data-vtt-fn="_vttInsTab" data-vtt-args="${_deployed.k}" title="Replier" aria-label="Replier">${_insIcon('close')}</button></div>
          <div class="vtt-fiche-panel-body">${_deployed.html}</div>
        </div>`
     : '';
