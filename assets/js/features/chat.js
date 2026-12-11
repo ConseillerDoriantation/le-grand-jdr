@@ -43,6 +43,7 @@ import { _esc, plural } from '../shared/html.js';
 import { CHAT_REACTIONS as REACTIONS, EMOJI_CATEGORIES as EMOJI_CATS } from '../shared/emoji-catalog.js';
 import { normalizeEmoteCatalog } from '../shared/emote-admin.js';
 import { formatClock } from '../shared/format.js';
+import { createMessageThread } from './chat/chat-thread.js';
 
 const ADV = 'adventure';   // id de la conversation d'aventure
 const HISTORY = 40;
@@ -56,14 +57,18 @@ let _muted = false, _audioCtx = null, _soundReady = false;   // notif sonore (pa
 let _chatEmotes = [];                              // émotes custom :nom: (world/vtt_emotes)
 let _lastRenderedLastId = null;                    // dernier msg rendu (scroll intelligent)
 let _imgCache = new Map();                         // imageId → dataUrl (session)
-let _advLimit = HISTORY, _convoLimit = HISTORY;    // pagination « charger plus »
+let _advThread = null, _convoThread = null;         // fils paginés (chat/chat-thread.js)
+// Quota : le dernier fil privé fermé reste écouté PARKED_MS. Y revenir (aller-
+// retour vers l'Aventure, tiroir refermé puis rouvert) ne relance pas la requête.
+const PARKED_MS = 30_000;
+let _parked = null;                                // { id, thread, timer } | null
 let _advMsgs = [];                                 // messages Aventure (live session)
 let _groups  = [];                                 // convos de groupe où je suis membre
 let _convoMsgs = [];                               // messages du GROUPE ouvert
 let _reads = {};                                   // convoId → millis lus
 let _readsSaved = {};                              // idem, tel qu'ENREGISTRÉ dans chatReads (quota)
 let _ghosts = new Set();                            // uids confirmés fantômes (compte supprimé) → masqués
-let _unsubAdv = null, _unsubGroups = null, _unsubConvo = null;
+let _unsubGroups = null;
 let _unsubTyping = null, _unsubReads = null;       // « écrit… » (conv ouverte) + « vu » (DM ouvert)
 let _unsubPresence = null, _online = new Set();    // statut en ligne (abonné quand panneau ouvert)
 let _typing = [], _otherReads = 0;                 // uids en train d'écrire · millis lus par l'autre (DM)
@@ -122,8 +127,13 @@ const _groupUnread = (g) => (g.lastSenderId && g.lastSenderId !== _uid && _lastM
 const _totalUnread = () => _advUnread() + _groups.reduce((s, g) => s + _groupUnread(g), 0);
 
 // ── Cycle de vie ──────────────────────────────────────────────────────────────
+// Génération : une initialisation dépassée (déconnexion, autre aventure pendant
+// l'attente de chatReads) ne touche plus à l'état et ne s'abonne pas.
+let _chatGen = 0;
 export async function initChat(uid) {
+  const gen = ++_chatGen;
   _uid = uid || STATE.user?.uid || null;
+  const advAtStart = _adv();
   _teardownListeners();
   _advMsgs = []; _groups = []; _convoMsgs = []; _open = false; _view = 'convo'; _openId = ADV;
   _editingId = null; _ghosts = new Set(); _replyTo = null; _searchOpen = false; _searchQ = '';
@@ -138,14 +148,21 @@ export async function initChat(uid) {
   _mount();
 
   _readsSaved = {};
-  try { const d = await loadChatReads(_uid); _reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; _readsSaved = { ..._reads }; }
-  catch { _reads = {}; }
+  let reads = {};
+  try { const d = await loadChatReads(_uid); reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; }
+  catch { reads = {}; }
+  // Aventure ou compte changés pendant la lecture (le prochain initChat suit).
+  if (gen !== _chatGen || _adv() !== advAtStart || (STATE.user?.uid || null) !== _uid) return;
+  _reads = reads; _readsSaved = { ...reads };
 
-  _advLimit = HISTORY;
   _subscribeAdv();
 
   if (_canWrite()) _unsubGroups = watchMyConvos(_uid,
-    list => { _groups = list.sort((a, b) => _lastMillis(b) - _lastMillis(a)); _onData('groups'); },
+    list => {
+      _groups = list.sort((a, b) => _lastMillis(b) - _lastMillis(a));
+      if (_parked && !_groups.some(g => g.id === _parked.id)) _dropParked();   // plus membre / supprimé
+      _onData('groups');
+    },
     err => console.warn('[chat] groups', err?.code || err),
   );
 }
@@ -155,6 +172,7 @@ export async function initChat(uid) {
 document.addEventListener('app:session-releasing', () => { try { teardownChat(); } catch { /* noop */ } });
 
 export function teardownChat() {
+  _chatGen++;
   _teardownListeners();
   document.getElementById('chat-widget')?.remove();
   document.body.classList.remove('chat-drawer-pinned');
@@ -276,8 +294,10 @@ function _showEcho(event) {
   });
 }
 function _teardownListeners() {
-  [_unsubAdv, _unsubGroups, _unsubConvo, _unsubTyping, _unsubReads, _unsubPresence].forEach(u => { if (u) try { u(); } catch { /* déjà désabonné */ } });
-  _unsubAdv = _unsubGroups = _unsubConvo = _unsubTyping = _unsubReads = _unsubPresence = null;
+  [_unsubGroups, _unsubTyping, _unsubReads, _unsubPresence].forEach(u => { if (u) try { u(); } catch { /* déjà désabonné */ } });
+  _unsubGroups = _unsubTyping = _unsubReads = _unsubPresence = null;
+  _advThread?.stop(); _convoThread?.stop(); _dropParked();
+  _advThread = _convoThread = null;
   clearTimeout(_typingClearTimer); clearTimeout(_typingRenderTimer);
 }
 
@@ -308,22 +328,81 @@ function _updateOnlineDots() {
   if (_open) _renderHead();
 }
 
-// Abonnements messages (avec limite paginée). Re-souscrits par « charger plus ».
+// Abonnements messages : fil paginé (« Messages plus anciens » = 1 page de plus).
+function _newThread(convoId, onChange, onError) {
+  // Fil lié à son aventure : après un changement de portée (avant le prochain
+  // initChat), une page ou une tête élargie n'ouvre rien dans la nouvelle.
+  const adventureId = _adv();
+  const thread = createMessageThread({
+    watch: (range, onList, onErr) => (_adv() === adventureId
+      ? watchConvoMessages(convoId, range, onList, onErr)
+      : () => {}),
+    pageSize: HISTORY,
+    // Message local sans horodatage serveur : pas de curseur possible (une
+    // réaction en attente, elle, ne gêne pas : seul `at` compte).
+    canUseCursor: snap => snap?.get?.('at', { serverTimestamps: 'none' }) != null,
+    onChange: () => onChange(thread),
+    onError: err => onError(thread, err),
+  });
+  return thread;
+}
 function _subscribeAdv() {
-  if (_unsubAdv) { try { _unsubAdv(); } catch { /* déjà désabonné */ } _unsubAdv = null; }
+  _advThread?.stop(); _advThread = null;
   if (!_adv()) return;
-  _unsubAdv = watchConvoMessages(ADV, _advLimit,
-    list => { _advMsgs = list; _onData(ADV); },
-    err => console.warn('[chat] adv', err?.code, err?.message || err),
-  );
+  _advThread = _newThread(ADV,
+    thread => { if (thread !== _advThread) return; _advMsgs = thread.messages(); _onData(ADV); },
+    (thread, err) => {
+      console.warn('[chat] adv', err?.code, err?.message || err);
+      if (thread === _advThread && err?.code === 'permission-denied') {
+        thread.stop();
+        _advMsgs = [];
+        _onData(ADV);
+      }
+    });
+  _advThread.start();
 }
 function _subscribeConvo(id) {
-  if (_unsubConvo) { try { _unsubConvo(); } catch { /* déjà désabonné */ } _unsubConvo = null; }
+  _convoThread?.stop(); _convoThread = null;
   if (!_adv()) return;
-  _unsubConvo = watchConvoMessages(id, _convoLimit,
-    list => { _convoMsgs = list; _onData('convo'); },
-    err => console.warn('[chat] convo', err?.code, err?.message || err),
-  );
+  if (_parked?.id === id) {
+    // Fil gardé au chaud : déjà à jour, aucune requête relancée.
+    const { thread, timer } = _parked;
+    clearTimeout(timer); _parked = null;
+    _convoThread = thread;
+    _convoMsgs = thread.messages();
+    _onData('convo');
+    return;
+  }
+  _convoThread = _newThread(id,
+    thread => { if (thread === _convoThread) { _convoMsgs = thread.messages(); _onData('convo'); } },
+    (thread, err) => {
+      console.warn('[chat] convo', err?.code, err?.message || err);
+      if (_parked?.thread === thread) _dropParked();   // accès perdu pendant l'attente
+      else if (thread === _convoThread && err?.code === 'permission-denied') {
+        // Accès retiré pendant la lecture : plus rien de ce fil n'est affiché.
+        thread.stop();
+        _convoMsgs = [];
+        _onData('convo');
+      }
+    });
+  _convoThread.start();
+}
+// Met de côté le fil privé qu'on quitte (un seul à la fois).
+function _parkConvo() {
+  const thread = _convoThread; _convoThread = null;
+  if (!thread) return;
+  _dropParked();
+  const id = _openId;
+  // Fil en erreur (accès retiré…) : jamais remis au chaud.
+  // Fil élargi par l'historique : fermé plutôt que gardé (il repart à 40).
+  if (!id || id === ADV || thread.failed() || !thread.trimToHead()) { thread.stop(); return; }
+  _parked = { id, thread, timer: setTimeout(_dropParked, PARKED_MS) };
+}
+function _dropParked() {
+  if (!_parked) return;
+  clearTimeout(_parked.timer);
+  _parked.thread.stop();
+  _parked = null;
 }
 
 // Nouveau lot de données reçu (source = ADV | 'groups' | 'convo')
@@ -647,7 +726,7 @@ function _renderMessages() {
   const isNew = lastId && lastId !== _lastRenderedLastId;
 
   let html = '';
-  const curLimit = _openId === ADV ? _advLimit : _convoLimit;
+  const thread = _openId === ADV ? _advThread : _convoThread;
   if (!msgs.length) {
     html = `<div class="chat-empty">${q ? 'Aucun message trouvé.' : 'Aucun message. Lance la discussion !'}</div>`;
   } else {
@@ -660,7 +739,7 @@ function _renderMessages() {
       html += `<div class="chat-thread-intro">${_conversationIconHtml(_openId, 'is-intro')}<h3>${_esc(title)}</h3><p>${_esc(intro)}</p></div>`;
     }
     // Il y a peut-être plus ancien si on a atteint la limite courante.
-    if (!q && all.length >= curLimit) html += `<button type="button" class="chat-load-more" data-action="chatLoadMore">⤒ Messages plus anciens</button>`;
+    if (!q && thread?.hasMore()) html += `<button type="button" class="chat-load-more" data-action="chatLoadMore">⤒ Messages plus anciens</button>`;
     let prevDay = '', prevSender = null, prevAt = 0, unreadLine = false;
     for (const m of msgs) {
       const at = _atMillis(m) || Date.now();
@@ -907,7 +986,6 @@ function _switchConversation(id, silent = false) {
   if (!silent) _renderDrawer();
   if (id === ADV) { _markRead(ADV); }
   else {
-    _convoLimit = HISTORY;
     _subscribeConvo(id);
     _markRead(id);
   }
@@ -916,7 +994,7 @@ function _switchConversation(id, silent = false) {
   if (!silent) setTimeout(() => document.getElementById('chat-input')?.focus(), 0);
 }
 function _teardownConvo() {
-  if (_unsubConvo) { try { _unsubConvo(); } catch { /* déjà désabonné */ } _unsubConvo = null; }
+  _parkConvo();
   if (_unsubTyping) { try { _unsubTyping(); } catch { /* déjà désabonné */ } _unsubTyping = null; }
   if (_unsubReads) { try { _unsubReads(); } catch { /* déjà désabonné */ } _unsubReads = null; }
   _convoMsgs = []; _typing = []; _otherReads = 0; _lastRenderedLastId = null;
@@ -1553,10 +1631,9 @@ function chatScrollBottom() {
   const list = document.getElementById('chat-msgs'); if (list) list.scrollTop = list.scrollHeight;
   _hideNewPill();
 }
-// Charge un lot plus ancien (re-souscription avec limite augmentée).
+// Charge une page plus ancienne (seuls ces messages sont lus).
 function chatLoadMore() {
-  if (_openId === ADV) { _advLimit += HISTORY; _subscribeAdv(); }
-  else if (_openId) { _convoLimit += HISTORY; _subscribeConvo(_openId); }
+  (_openId === ADV ? _advThread : _convoThread)?.loadMore();
 }
 // Clic sur une citation → défile jusqu'au message d'origine + flash.
 function chatJumpTo(btn) {
