@@ -181,6 +181,7 @@
 /* ── Badge aventure dans le header ───────────── */
 .header-center {
   flex: 1;
+  min-width: 0;   /* sinon le badge (nowrap) ne rétrécit pas et pousse cloche/déconnexion hors écran */
   display: flex;
   justify-content: center;
 }
@@ -198,11 +199,14 @@
   padding: .28rem .85rem;
   cursor: pointer;
   transition: background var(--dur-fast), color var(--dur-fast);
-  max-width: 220px;
+  max-width: min(220px, 100%);
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Item flex de .header-center : `block` (et non flex) pour que l'ellipse s'applique au nom. */
+.header-center > .adventure-badge { display: block; }
 .adventure-badge:hover {
   background: var(--bg-card2);
   color: var(--text);

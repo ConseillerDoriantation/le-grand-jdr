@@ -3,8 +3,10 @@
 //
 // Chaque utilisateur choisit, pour chaque catégorie d'événement, un canal :
 //   'off'   → rien
-//   'inapp' → toast + historique 🔔 (pour le chat : pulsation de la bulle)
+//   'inapp' → toast + historique 🔔 (pour le chat : aperçu, son et pulsation de la bulle)
 //   'os'    → en plus, notification bureau quand l'onglet est en arrière-plan
+// + « Ne pas déranger » (pause globale) : plus aucun toast, son ni alerte bureau,
+//   mais l'historique 🔔 continue de tout consigner (cf. notifyEvent).
 //
 // Stockage localStorage par uid (pas Firestore : la permission bureau est déjà
 // propre à l'appareil, et on ne veut aucune lecture/écriture facturée). La
@@ -17,19 +19,20 @@ import { lsJson } from './local-storage.js';
 
 export const NOTIF_CHANNELS = ['off', 'inapp', 'os'];
 
-// Registre des catégories.
+// Registre des catégories (l'ordre est celui des réglages et des filtres du panneau 🔔).
 //   role : 'all' | 'mj' | 'player' — qui voit la catégorie dans ses réglages.
-//   wired: true = déjà reliée à des événements réels (Phase 1) ; false = à venir.
+//   wired: true = reliée à des événements réels ; false = à venir (masquée des réglages).
 //   default: canal par défaut tant que l'utilisateur n'a rien choisi.
+//   desc : ce qui déclenche VRAIMENT la notification (cf. watchers de global-qol.js).
 export const NOTIF_CATEGORIES = [
-  { id: 'chat',         icon: '💬', label: 'Messagerie',        desc: 'Mentions et messages directs',                     role: 'all',    wired: true,  default: 'os' },
+  { id: 'chat',         icon: '💬', label: 'Messagerie',        desc: 'Nouveau message : aperçu à l’écran et son',       role: 'all',    wired: true,  default: 'os' },
   { id: 'bastion',      icon: '🏰', label: 'Mur du Bastion',    desc: 'Ventes, enchères et mentions qui te concernent',   role: 'all',    wired: true,  default: 'inapp' },
-  { id: 'session',      icon: '🗓️', label: 'Séances',           desc: 'Séance programmée, déplacée ou annulée',           role: 'all',    wired: true,  default: 'inapp' },
-  { id: 'loot',         icon: '💰', label: 'Or reçu',           desc: 'Ton personnage reçoit de l’or (hors ventes)',  role: 'all',    wired: true,  default: 'inapp' },
+  { id: 'session',      icon: '🗓️', label: 'Séances',           desc: 'Une séance est programmée ou déplacée',            role: 'all',    wired: true,  default: 'inapp' },
+  { id: 'loot',         icon: '💰', label: 'Or reçu',           desc: 'Ton personnage reçoit de l’or (hors ventes)',      role: 'all',    wired: true,  default: 'inapp' },
   { id: 'achievement',  icon: '🏆', label: 'Hauts-faits',       desc: 'Un nouveau haut-fait est dévoilé',                 role: 'all',    wired: true,  default: 'inapp' },
-  { id: 'quest',        icon: '🧭', label: 'Quêtes terminées',   desc: 'Une de tes quêtes est marquée terminée',           role: 'all',    wired: true,  default: 'inapp' },
-  { id: 'spellReview',  icon: '✨', label: 'Sorts à valider',   desc: 'Un joueur t’envoie un sort à valider',        role: 'mj',     wired: true,  default: 'inapp' },
-  { id: 'availability', icon: '🗓️', label: 'Dispos & sondages', desc: 'Un joueur met à jour ses disponibilités',          role: 'mj',     wired: true,  default: 'inapp' },
+  { id: 'quest',        icon: '🧭', label: 'Quêtes terminées',  desc: 'Une de tes quêtes est marquée terminée',           role: 'all',    wired: true,  default: 'inapp' },
+  { id: 'spellReview',  icon: '✨', label: 'Sorts à valider',   desc: 'Un joueur t’envoie un sort à valider',             role: 'mj',     wired: true,  default: 'inapp' },
+  { id: 'availability', icon: '📋', label: 'Dispos & sondages', desc: 'Un joueur met à jour ses disponibilités',          role: 'mj',     wired: true,  default: 'inapp' },
 ];
 
 const _BY_ID = new Map(NOTIF_CATEGORIES.map(c => [c.id, c]));
@@ -83,15 +86,49 @@ export function setNotifPref(id, value) {
   const prefs = getNotifPrefs();
   prefs[id] = v;
   lsJson.set(_key(), prefs);
-  if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
-    document.dispatchEvent(new CustomEvent('app:notif-prefs-changed', { detail: { id, value: v } }));
-  }
+  _dispatchPrefsChanged({ id, value: v });
   return v;
 }
 
 /** Drapeaux de canal résolus pour une catégorie (lecture directe en runtime). */
 export function resolveChannel(id) {
   return channelFlags(getNotifPref(id), categoryDef(id)?.default || 'inapp');
+}
+
+function _dispatchPrefsChanged(detail) {
+  if (typeof document !== 'undefined' && typeof CustomEvent === 'function') {
+    document.dispatchEvent(new CustomEvent('app:notif-prefs-changed', { detail }));
+  }
+}
+
+/** Une des catégories `cats` s'écarte-t-elle de son canal par défaut ? */
+export function hasCustomNotifPrefs(cats = NOTIF_CATEGORIES) {
+  return cats.some(c => getNotifPref(c.id) !== c.default);
+}
+
+/** Revient aux canaux par défaut de toutes les catégories. */
+export function resetNotifPrefs() {
+  lsJson.remove(_key());
+  _dispatchPrefsChanged({ reset: true });
+}
+
+// ── « Ne pas déranger » (pause globale, même portée : uid + appareil) ─────────
+
+function _pauseKey() {
+  return `jdr-notif-pause:v1:${STATE.user?.uid || 'anonymous'}`;
+}
+
+/** Pause active : aucun toast, son ni alerte bureau (l'historique 🔔 continue). */
+export function isNotifPaused() {
+  return lsJson.get(_pauseKey(), false) === true;
+}
+
+export function setNotifPaused(on) {
+  const paused = !!on;
+  if (paused) lsJson.set(_pauseKey(), true);
+  else lsJson.remove(_pauseKey());
+  _dispatchPrefsChanged({ paused });
+  return paused;
 }
 
 // ── Permission des notifications bureau (OS) ─────────────────────────────────

@@ -9,18 +9,15 @@ import {
   setAutomaticModalCloseGuard,
 } from './modal.js';
 import {
-  clearNotificationHistory,
   fireOsNotification,
-  getNotificationHistory,
-  getUnreadNotificationCount,
-  markNotificationsRead,
   notifyEvent,
+  openNotificationTarget,
   recordNotification,
   showNotif,
   triggerLatestNotificationAction,
 } from './notifications.js';
-import { resolveChannel } from './notification-prefs.js';
-import { openNotificationSettings } from './notification-settings.js';
+import { isNotifPaused, resolveChannel } from './notification-prefs.js';
+import { mountNotificationCenter } from './notification-center.js';
 import { spellValidationState } from './spell-deck.js';
 import { STATE } from '../core/state.js';
 import { lsJson } from './local-storage.js';
@@ -28,7 +25,6 @@ import { getDocDataSilent, subscribeCollection, subscribeDoc, subscribeRecentCol
 import { confirmedAgendaSessions, isAgendaSessionUpcoming, agendaSessionTime } from './agenda-sessions.js';
 import { subscribeRecentWhere } from '../data/firestore-queries.js';
 import { captureViewContext, restoreViewContext } from './view-context.js';
-import { formatClock } from './format.js';
 
 let _initialized = false;
 let _onlineTimer = null;
@@ -289,130 +285,6 @@ function _mountBackToTop() {
   update();
 }
 
-function _notificationTime(timestamp) {
-  const date = new Date(Number(timestamp) || Date.now());
-  const today = new Date();
-  if (date.toDateString() === today.toDateString()) {
-    return formatClock(date);
-  }
-  return date.toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
-}
-
-function _mountNotificationHistory() {
-  const profile = document.getElementById('sidebar-profile');
-  if (!profile || document.getElementById('global-notification-toggle')) return;
-
-  const button = document.createElement('button');
-  button.id = 'global-notification-toggle';
-  button.type = 'button';
-  button.className = 'btn-theme sidebar-theme-btn global-notification-toggle';
-  button.title = 'Notifications récentes';
-  button.setAttribute('aria-label', 'Afficher les notifications récentes');
-  button.setAttribute('aria-expanded', 'false');
-  button.innerHTML = '<span aria-hidden="true">🔔</span><span class="global-notification-count" hidden></span>';
-  const logout = profile.querySelector('.sidebar-profile-logout');
-  profile.insertBefore(button, logout);
-
-  const panel = document.createElement('aside');
-  panel.id = 'global-notification-panel';
-  panel.className = 'global-notification-panel';
-  panel.setAttribute('aria-label', 'Notifications récentes');
-  document.body.appendChild(panel);
-
-  const render = () => {
-    const history = getNotificationHistory();
-    const unread = getUnreadNotificationCount();
-    const count = button.querySelector('.global-notification-count');
-    if (count) {
-      count.textContent = String(Math.min(unread, 99));
-      count.hidden = unread === 0;
-    }
-    button.title = unread ? `Notifications récentes — ${unread} non lue${unread > 1 ? 's' : ''}` : 'Notifications récentes';
-    panel.replaceChildren();
-
-    const header = document.createElement('header');
-    header.className = 'global-notification-head';
-    const title = document.createElement('div');
-    title.innerHTML = '<strong>Notifications</strong><small>Activité récente de cette aventure</small>';
-    const clear = document.createElement('button');
-    clear.type = 'button';
-    clear.className = 'global-notification-clear';
-    clear.textContent = 'Tout effacer';
-    clear.hidden = history.length === 0;
-    clear.addEventListener('click', clearNotificationHistory);
-    const settings = document.createElement('button');
-    settings.type = 'button';
-    settings.className = 'global-notification-settings';
-    settings.title = 'Préférences de notifications';
-    settings.setAttribute('aria-label', 'Préférences de notifications');
-    settings.innerHTML = '<span aria-hidden="true">⚙️</span>';
-    settings.addEventListener('click', (event) => { event.stopPropagation(); close(); openNotificationSettings(); });
-    header.append(title, settings, clear);
-    panel.appendChild(header);
-
-    const list = document.createElement('div');
-    list.className = 'global-notification-list';
-    if (!history.length) {
-      const empty = document.createElement('div');
-      empty.className = 'global-notification-empty';
-      empty.innerHTML = '<span aria-hidden="true">✓</span><strong>Rien à signaler</strong><small>Les prochains retours utiles apparaîtront ici.</small>';
-      list.appendChild(empty);
-    } else {
-      for (const item of history) {
-        const row = document.createElement('article');
-        row.className = `global-notification-item is-${item.type || 'info'}`;
-        const marker = document.createElement('span');
-        marker.className = 'global-notification-marker';
-        marker.textContent = item.type === 'error' ? '!' : item.type === 'warning' ? '⚠' : item.type === 'success' ? '✓' : 'i';
-        const content = document.createElement('div');
-        const message = document.createElement('p');
-        message.textContent = item.message;
-        const time = document.createElement('time');
-        time.dateTime = new Date(item.at).toISOString();
-        time.textContent = _notificationTime(item.at);
-        content.append(message, time);
-        row.append(marker, content);
-        if (item.page) {
-          row.classList.add('is-actionable');
-          row.tabIndex = 0;
-          row.setAttribute('role', 'button');
-          row.title = 'Ouvrir';
-          const open = () => import('../core/navigation.js').then(({ navigate }) => navigate(item.page, { sub: item.sub || null }));
-          row.addEventListener('click', () => { close(); void open(); });
-          row.addEventListener('keydown', event => {
-            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); close(); void open(); }
-          });
-        }
-        list.appendChild(row);
-      }
-    }
-    panel.appendChild(list);
-  };
-
-  const close = () => {
-    panel.classList.remove('is-open');
-    button.setAttribute('aria-expanded', 'false');
-  };
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    const open = panel.classList.toggle('is-open');
-    button.setAttribute('aria-expanded', String(open));
-    if (open) {
-      render();
-      markNotificationsRead();
-    }
-  });
-  panel.addEventListener('click', event => event.stopPropagation());
-  document.addEventListener('click', close);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') close(); });
-  document.addEventListener('app:notifications-changed', render);
-  document.addEventListener('app:adventure-changed', () => {
-    close();
-    render();
-  });
-  render();
-}
-
 let _wallNotificationUnsubs = [];
 
 function _mountBastionWallNotifications() {
@@ -430,7 +302,7 @@ function _mountBastionWallNotifications() {
     let seenAt = 0;
     const deliveredKey = `bastion-wall-notifications:${adventureId}:${uid}`;
     const process = () => {
-      if (!readReady || !events) return;
+      if (!readReady || !events || STATE.user?.uid !== uid || STATE.adventure?.id !== adventureId) return;
       const delivered = new Set(lsJson.get(deliveredKey, []) || []);
       const unseen = events
         .filter(event => event.targetUid === uid && event.actorUid !== uid && Number(event.ts) > seenAt && !delivered.has(event.id))
@@ -451,10 +323,11 @@ function _mountBastionWallNotifications() {
             'auction-unsold': '· enchère terminée',
           }[event.kind] || 'a répondu sur le mur';
           const message = `${event.actorName || 'Un personnage'} ${label}${event.text ? ` : ${event.text}` : ''}`;
-          recordNotification(message, 'info', { id: `wall:${event.id}`, at: event.ts, page: 'bastion', sub: `post:${event.postId}` });
+          recordNotification(message, 'info', { id: `wall:${event.id}`, at: event.ts, page: 'bastion', sub: `post:${event.postId}`, cat: 'bastion' });
         });
       }
-      if (pending.length && (channel.inApp || channel.os)) {
+      // « Ne pas déranger » : l'historique ci-dessus suffit, aucune alerte.
+      if (pending.length && (channel.inApp || channel.os) && !isNotifPaused()) {
         const summary = pending.length === 1 && pending[0].kind === 'sale'
           ? `🪙 Vente conclue : ${pending[0].actorName || 'Un personnage'} a acheté ${pending[0].text || 'votre offre'}.`
           : pending.length === 1 && pending[0].kind === 'outbid'
@@ -462,8 +335,12 @@ function _mountBastionWallNotifications() {
             : pending.length === 1 && pending[0].kind === 'won'
               ? `⚖ Enchère remportée : ${pending[0].text || ''}`
           : pending.length === 1 ? 'Nouveau message pour vous sur le mur du Bastion.' : `${pending.length} nouveaux messages pour vous sur le mur du Bastion.`;
-        if (channel.inApp) showNotif(summary, 'info', { history: false, duration: 5000 });
-        if (channel.os) fireOsNotification({ title: '🏰 Mur du Bastion', body: summary });
+        // Un seul événement → « Voir » ouvre son post ; plusieurs → le mur.
+        const target = { page: 'bastion', sub: pending.length === 1 ? `post:${pending[0].postId}` : '' };
+        if (channel.inApp && !document.hidden) {
+          showNotif(summary, 'info', { duration: 5000, link: { label: 'Voir', onClick: () => openNotificationTarget(target) } });
+        }
+        if (channel.os) fireOsNotification({ title: '🏰 Mur du Bastion', body: summary, target });
       }
       lsJson.set(deliveredKey, [...delivered].slice(-120));
     };
@@ -499,12 +376,14 @@ function _mountBastionWallNotifications() {
 // Le 1er instantané sert de référence silencieuse (pas de spam au chargement).
 let _spellReviewUnsub = null;
 
-function _pendingSpellKeys(characters) {
-  const keys = new Set();
+function _pendingSpells(characters) {
+  const pending = new Map(); // clé perso:sort → noms (pour un message lisible)
   (characters || []).forEach(c => (c?.deck_sorts || []).forEach((s, idx) => {
-    if (spellValidationState(s) === 'pending') keys.add(`${c.id}:${s?.id || `#${idx}`}`);
+    if (spellValidationState(s) === 'pending') {
+      pending.set(`${c.id}:${s?.id || `#${idx}`}`, { char: c.nom || 'Un personnage', spell: s?.nom || 'un sort' });
+    }
   }));
-  return keys;
+  return pending;
 }
 
 function _mountSpellReviewNotifications() {
@@ -514,14 +393,17 @@ function _mountSpellReviewNotifications() {
     if (!STATE.isAdmin || !STATE.user?.uid || !STATE.adventure?.id) return; // file = MJ uniquement
     let known = null; // null = pas encore d'instantané de référence
     _spellReviewUnsub = subscribeCollection('characters', (characters) => {
-      const pending = _pendingSpellKeys(characters);
+      const pending = _pendingSpells(characters);
       if (known === null) { known = pending; return; }
-      const fresh = [...pending].filter(key => !known.has(key));
+      const fresh = [...pending.keys()].filter(key => !known.has(key));
       known = pending;
       if (!fresh.length) return;
+      const first = pending.get(fresh[0]);
       notifyEvent('spellReview', {
-        message: fresh.length === 1 ? '✨ Un sort est à valider.' : `✨ ${fresh.length} sorts sont à valider.`,
+        message: fresh.length === 1 ? `${first.char} envoie « ${first.spell} » à valider.` : `${fresh.length} sorts sont à valider.`,
         type: 'info',
+        page: 'admin',
+        sub: 'todo',
         osTitle: '✨ Sorts à valider',
         osTag: 'grandjdr-spellreview',
         duration: 5000,
@@ -572,8 +454,8 @@ function _mountSessionNotifications() {
       if (!fresh.length) return;
       notifyEvent('session', {
         message: fresh.length === 1
-          ? `🗓️ Séance programmée : ${_sessionLabel(current.get(fresh[0]))}.`
-          : `🗓️ ${fresh.length} séances programmées.`,
+          ? `Séance programmée : ${_sessionLabel(current.get(fresh[0]))}.`
+          : `${fresh.length} séances programmées.`,
         type: 'info',
         page: 'agenda',
         osTitle: '🗓️ Séance programmée',
@@ -612,8 +494,8 @@ function _mountQuestNotifications() {
       if (!done.length) return;
       notifyEvent('quest', {
         message: done.length === 1
-          ? `🧭 Quête terminée : ${done[0][1].nom}.`
-          : `🧭 ${done.length} quêtes terminées.`,
+          ? `Quête terminée : ${done[0][1].nom}.`
+          : `${done.length} quêtes terminées.`,
         type: 'success',
         osTitle: '🧭 Quête terminée',
         osTag: 'grandjdr-quest',
@@ -650,7 +532,7 @@ function _mountLootNotifications() {
     _lootNotifUnsub = subscribeCollection('characters', (chars) => {
       const snap = new Map();
       (chars || []).forEach(c => {
-        if (!c?.id || !aliases.has(c.ownerUid)) return;
+        if (!c?.id || !aliases.has(c.uid || c.ownerUid)) return;
         snap.set(c.id, { gold: _charGold(c), inv: Array.isArray(c.inventaire) ? c.inventaire.length : 0, nom: c.nom || c.name || 'Ton personnage' });
       });
       if (base === null) { base = snap; return; }
@@ -659,14 +541,15 @@ function _mountLootNotifications() {
         const prev = base.get(id);
         if (!prev) return; // perso nouvellement visible → sert de référence, pas de notif
         const delta = cur.gold - prev.gold;
-        if (delta > 0 && cur.inv >= prev.inv) gains.push({ nom: cur.nom, or: delta }); // hausse hors vente
+        if (delta > 0 && cur.inv >= prev.inv) gains.push({ id, nom: cur.nom, or: delta }); // hausse hors vente
       });
       base = snap;
       if (!gains.length) return;
       const total = gains.reduce((sum, g) => sum + g.or, 0);
       notifyEvent('loot', {
-        message: gains.length === 1 ? `💰 ${gains[0].nom} a reçu ${gains[0].or} or.` : `💰 ${total} or reçus.`,
+        message: gains.length === 1 ? `${gains[0].nom} a reçu ${gains[0].or} or.` : `${total} or reçus.`,
         type: 'success',
+        ...(gains.length === 1 ? { page: 'characters', sub: `${gains[0].id}/compte` } : {}),
         osTitle: '💰 Or reçu',
         osTag: 'grandjdr-loot',
         duration: 5000,
@@ -699,9 +582,10 @@ function _mountAchievementNotifications() {
       if (!fresh.length) return;
       notifyEvent('achievement', {
         message: fresh.length === 1
-          ? `🏆 Nouveau haut-fait : ${fresh[0][1]}.`
-          : `🏆 ${fresh.length} nouveaux hauts-faits dévoilés.`,
+          ? `Nouveau haut-fait : ${fresh[0][1]}.`
+          : `${fresh.length} nouveaux hauts-faits dévoilés.`,
         type: 'success',
+        page: 'achievements',
         osTitle: '🏆 Haut-fait',
         osTag: 'grandjdr-achievement',
         duration: 6000,
@@ -738,10 +622,10 @@ function _mountAvailabilityNotifications() {
       if (!updated.length) return;
       notifyEvent('availability', {
         message: updated.length === 1
-          ? `🗓️ ${updated[0][1].who} a mis à jour ses dispos.`
-          : `🗓️ ${updated.length} joueurs ont mis à jour leurs dispos.`,
+          ? `${updated[0][1].who} a mis à jour ses dispos.`
+          : `${updated.length} joueurs ont mis à jour leurs dispos.`,
         page: 'agenda',
-        osTitle: '🗓️ Disponibilités',
+        osTitle: '📋 Disponibilités',
         osTag: 'grandjdr-availability',
         duration: 6000,
       });
@@ -1423,7 +1307,7 @@ export function initGlobalQol() {
   _initDocumentTitles();
   _mountPageAnnouncer();
   _mountBackToTop();
-  _mountNotificationHistory();
+  mountNotificationCenter();
   _mountBastionWallNotifications();
   _mountSpellReviewNotifications();
   _mountSessionNotifications();

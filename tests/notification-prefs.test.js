@@ -60,3 +60,11 @@ test('registre : ids uniques, canaux par défaut valides', () => {
   }
   assert.equal(categoryDef('inconnue'), null);
 });
+
+test('registre : une icône distincte par catégorie (les filtres du panneau 🔔 sont des icônes)', () => {
+  const icons = NOTIF_CATEGORIES.map(c => c.icon);
+  assert.equal(new Set(icons).size, icons.length);
+  for (const c of NOTIF_CATEGORIES) {
+    assert.ok(c.label && c.desc, `${c.id} : libellé et description`);
+  }
+});
