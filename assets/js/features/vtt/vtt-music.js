@@ -170,19 +170,41 @@ function _startMusicCatalogListeners() {
     const useCollection = () => {
       if (fromCollection) return;
       fromCollection = true;
-      let indexed = false;
-      VS.unsubs.push(onSnapshot(_sonsCol(), snap => {
+      let indexed = false, first = true;
+      // includeMetadataChanges : si vttSons est déjà en cache et identique, la
+      // confirmation serveur n'est qu'un changement de métadonnées ; sans elle,
+      // le MJ ne republiait jamais l'index manquant.
+      VS.unsubs.push(onSnapshot(_sonsCol(), { includeMetadataChanges: true }, snap => {
         const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        applySounds(list);
+        if (first || snap.docChanges().length) { first = false; applySounds(list); }
         if (STATE.isAdmin && !indexed && !snap.metadata.fromCache) { indexed = true; void _rebuildSoundsIndex(list); }
       }, err => { console.warn('[vtt music] lecture vttSons refusée/échouée:', err?.code || err); soundsReady = true; done(); }));
     };
-    VS.unsubs.push(onSnapshot(_soundsIndexRef(), snap => {
+    // Quota : le cache IndexedDB peut livrer d'abord un index absent ou ancien
+    // (incomplet). En ligne, on attend la réponse du serveur avant de basculer
+    // sur la collection complète (≈ 1 lecture par son) — comme collection-index.js.
+    // includeMetadataChanges : sinon la confirmation serveur d'un état inchangé
+    // n'est jamais livrée et le repli ne partirait pas.
+    // Serveur injoignable alors que navigator.onLine dit « en ligne » : repli
+    // sur la collection (cache) après SERVER_WAIT_MS plutôt qu'un panneau figé.
+    const SERVER_WAIT_MS = 8000;
+    let indexJson, waitTimer = null;
+    const stopWaiting = () => { clearTimeout(waitTimer); waitTimer = null; };
+    const armWaiting = () => { waitTimer ??= setTimeout(() => { waitTimer = null; useCollection(); }, SERVER_WAIT_MS); };
+    VS.unsubs.push(stopWaiting);
+    armWaiting();   // dès l'écoute : le SDK peut ne rien livrer tant que le serveur ne répond pas
+    VS.unsubs.push(onSnapshot(_soundsIndexRef(), { includeMetadataChanges: true }, snap => {
       if (fromCollection) return;               // la collection fait foi pour cette session
       const d = snap.data();
-      if (d?.complete !== true) { useCollection(); return; }
+      const usable = d?.complete === true;
+      if (!usable && snap.metadata.fromCache && navigator.onLine) { armWaiting(); return; }
+      stopWaiting();
+      const json = JSON.stringify(d ?? null);
+      if (json === indexJson) return;           // métadonnées seules : rien à refaire
+      indexJson = json;
+      if (!usable) { useCollection(); return; }
       applySounds(Object.entries(d.sounds || {}).map(([id, snd]) => ({ id, ...snd })));
-    }, err => { console.warn('[vtt music] index des sons illisible:', err?.code || err); useCollection(); }));
+    }, err => { console.warn('[vtt music] index des sons illisible:', err?.code || err); stopWaiting(); useCollection(); }));
 
     VS.unsubs.push(onSnapshot(_playlistsCol(), snap => {
       _playlists = snap.docs
