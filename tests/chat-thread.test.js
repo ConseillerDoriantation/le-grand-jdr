@@ -203,6 +203,7 @@ test('arrêter le fil ferme tous ses abonnements et ne notifie plus', () => {
   const before = changes();
   thread.stop();
   assert.equal(store.open, 0);
+  assert.equal(thread.hasMore(), false, 'plus de bouton sur un fil arrêté');
   store.change(docs => [...docs, { id: 'm101', at: 101, text: '' }]);
   assert.equal(changes(), before);
 });
@@ -221,6 +222,9 @@ test('chat.js : fil privé gardé 30 s, oublié au changement de compte ou à la
   assert.match(chat, /canUseCursor: snap => snap\?\.get\?\.\('at', \{ serverTimestamps: 'none' \}\) != null,/);
   // Initialisation dépassée : ni état modifié, ni abonnement.
   assert.match(chat, /if \(gen !== _chatGen \|\| _adv\(\) !== advAtStart \|\| \(STATE\.user\?\.uid \|\| null\) !== _uid\) return;\n\s*_reads = reads;/);
+  // Changement d'aventure : chat fermé avant le changement de portée.
+  const adventure = readFileSync(new URL('../assets/js/core/adventure.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(adventure, /_chatModule\?\.teardownChat\(\);\n[\s\S]{0,160}setCurrentAdventure\(selected\.id\);/);
   // Fil lié à son aventure : rien n'est ouvert dans une autre.
   assert.match(chat, /watch: \(range, onList, onErr\) => \(_adv\(\) === adventureId\n/);
   // Plus de limite croissante.

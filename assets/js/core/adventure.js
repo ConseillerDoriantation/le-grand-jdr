@@ -46,6 +46,7 @@ import { DEFAULT_ENABLED } from '../shared/features.js';
 
 // Montage différé du chat : invalidé à la déconnexion (cf. selectAdventure).
 let _chatInitToken = 0;
+let _chatModule = null;   // chat.js une fois chargé (fermé avant un changement d'aventure)
 // Sélection en cours : une déconnexion (STATE.user change) ou une autre sélection
 // pendant les lectures de selectAdventure annule la suite (abonnements, présence,
 // chat). selectAdventure renvoie alors false et l'appelant ne doit rien afficher.
@@ -376,6 +377,11 @@ export async function selectAdventure(adv) {
   // On les vide explicitement avant de changer le scope d'aventure.
   teardownCharacterPages();
   teardownWorldPages();
+  // Messagerie de l'aventure précédente fermée AVANT le changement de portée :
+  // sinon, pendant le chargement, un envoi depuis l'ancien fil partirait dans la
+  // nouvelle aventure (les écritures du chat visent l'aventure courante).
+  _chatInitToken++;
+  _chatModule?.teardownChat();
   // `setCurrentAdventure` tear-down les listeners session de l'aventure
   // précédente avant de changer de scope.
   setCurrentAdventure(selected.id);
@@ -428,7 +434,7 @@ export async function selectAdventure(adv) {
   if (uid) {
     const token = ++_chatInitToken;
     import('../features/chat.js')
-      .then(m => { if (token === _chatInitToken && STATE.user?.uid === uid) m.initChat(uid); })
+      .then(m => { _chatModule = m; if (token === _chatInitToken && STATE.user?.uid === uid) m.initChat(uid); })
       .catch(e => console.warn('[adventure] chat indisponible', e?.message || e));
   }
 

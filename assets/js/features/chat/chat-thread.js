@@ -136,6 +136,7 @@ export function createMessageThread({ watch, pageSize, canUseCursor = () => true
     },
     stop() {
       stopped = true;
+      more = false;
       unsubscribe(head);
       pages.forEach(unsubscribe);
     },
