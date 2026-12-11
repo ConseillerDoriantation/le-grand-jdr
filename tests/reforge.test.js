@@ -114,7 +114,11 @@ test('câblage artisan : section reforge, action, consommation matériaux, +1 ra
   assert.match(artisan, /_consumeMaterials\(inv, materialReq\)/);      // consomme les matériaux
   assert.match(artisan, /op: 'reforge', from: fromName, to: toName/); // tracé dans l'historique
   assert.match(artisan, /STORE\.bastion\?\.salles\?\.\[roomSlug\]\?\.niveau/); // lit le niveau de salle
-  assert.match(artisan, /scaleMaterials\(craftRecipeMaterials\([^)]*\), cfg\?\.materialPercent\)/); // % de la recette
+  assert.match(artisan, /scaleMaterials\([^;]*cfg\?\.materialPercent\)/); // % de la recette
+  // Matériau du palier QUITTÉ, mais quantité du palier VISÉ (on baisse le tier
+  // du matériau, pas le nombre d'unités).
+  assert.match(artisan, /const matTier = Math\.min\(cur, 3\)/);
+  assert.match(artisan, /const qtyTier = Math\.min\(cur \+ 1, 3\)/);
 });
 
 test('admin : part de recette consommée (reforge.pct) éditable dans la modale unifiée', () => {

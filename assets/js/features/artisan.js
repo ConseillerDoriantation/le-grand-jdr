@@ -38,7 +38,7 @@ import { characterAvatarHtml } from '../shared/portraits.js';
 // Catégories de fragments : partagées avec la revente (valeur des améliorations).
 import { FRAGMENT_CATEGORIES, getItemFragmentCategory } from '../shared/upgrade-value.js';
 // Reforge (monter la rareté) — gatée Bastion, Option A. Réutilise le mapping craft.
-import { craftCategoryForItem, craftDiscipline, craftRecycleQty, countInventoryItem } from '../shared/craft-engine.js';
+import { craftCategoryForItem, craftDiscipline, craftRecycleQty, countInventoryItem, craftMaterialQty } from '../shared/craft-engine.js';
 import { craftRecipeMaterials, loadCraftSettings, getCraftSettings } from '../shared/craft-settings.js';
 import { evaluateReforge, scaleMaterials } from '../shared/reforge.js';
 import { getRarities, loadRarities, RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
@@ -925,15 +925,20 @@ function _reforgeContext(item, c) {
   const rarities = getRarities();
   const maxRarete = rarities.length ? Math.max(...rarities.map(r => r.value)) : 5;
   const cur = Math.max(1, parseInt(item.rarete) || 1);
-  // Matériau de reforge = palier QUITTÉ (rareté actuelle), plafonné à 3★.
-  // Reforge vers cur+1 : 1★→2★ consomme du 1★, 2★→3★ du 2★, 3★→4★ et 4★→5★ du 3★.
-  // (Les 3 paliers de matériaux s'étalent ainsi sur toute l'échelle ; le 3★,
-  //  le plus rare, ne gate que le haut de gamme 4★/5★.)
-  const tier = Math.min(cur, 3);  // recettes de craft : paliers 1..3
+  // Matériau de reforge = palier QUITTÉ (rareté actuelle), plafonné à 3★ :
+  //   1★→2★ consomme du 1★, 2★→3★ du 2★, 3★→4★ et 4★→5★ du 3★.
+  // MAIS la QUANTITÉ reste celle du palier VISÉ (poids inchangé vs l'ancien
+  // système) : on abaisse le TIER du matériau, pas le nombre d'unités. Sinon un
+  // 1★→2★ ne coûterait que la quantité du palier 1 (trop peu).
+  const matTier = Math.min(cur, 3);      // identité du matériau (palier quitté)
+  const qtyTier = Math.min(cur + 1, 3);  // quantité (palier visé) — recettes 1..3
   const cfg = upg.reforge;
   // Reforge = fraction de la recette de craft (materialPercent, dial indépendant).
-  const materialReq = category
-    ? scaleMaterials(craftRecipeMaterials(category, tier, craftCfg), cfg?.materialPercent)
+  const baseMats = category ? craftRecipeMaterials(category, matTier, craftCfg) : [];
+  const targetQty = craftRecipeMaterials(category, qtyTier, craftCfg)[0]?.quantite
+    ?? craftMaterialQty(qtyTier, craftCfg);
+  const materialReq = baseMats.length
+    ? scaleMaterials(baseMats.map(m => ({ ...m, quantite: targetQty })), cfg?.materialPercent)
     : [];
   const roomSlug = discipline ? (cfg?.disciplineRoom?.[discipline] || null) : null;
   const roomLevel = roomSlug ? (STORE.bastion?.salles?.[roomSlug]?.niveau || 0) : 0;
