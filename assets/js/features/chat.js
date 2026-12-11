@@ -133,6 +133,7 @@ let _chatGen = 0;
 export async function initChat(uid) {
   const gen = ++_chatGen;
   _uid = uid || STATE.user?.uid || null;
+  const advAtStart = _adv();   // changement de compte : teardownChat fait déjà avancer _chatGen
   _teardownListeners();
   _advMsgs = []; _groups = []; _convoMsgs = []; _open = false; _view = 'convo'; _openId = ADV;
   _editingId = null; _ghosts = new Set(); _replyTo = null; _searchOpen = false; _searchQ = '';
@@ -150,7 +151,8 @@ export async function initChat(uid) {
   let reads = {};
   try { const d = await loadChatReads(_uid); reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; }
   catch { reads = {}; }
-  if (gen !== _chatGen) return;
+  // Aventure changée pendant la lecture (le prochain initChat suit).
+  if (gen !== _chatGen || _adv() !== advAtStart) return;
   _reads = reads; _readsSaved = { ...reads };
 
   _subscribeAdv();
@@ -331,8 +333,9 @@ function _newThread(convoId, onChange, onError) {
   const thread = createMessageThread({
     watch: (range, onList, onErr) => watchConvoMessages(convoId, range, onList, onErr),
     pageSize: HISTORY,
-    // Message local pas encore confirmé : pas de curseur serveur possible.
-    canUseCursor: snap => !snap?.metadata?.hasPendingWrites,
+    // Message local sans horodatage serveur : pas de curseur possible (une
+    // réaction en attente, elle, ne gêne pas : seul `at` compte).
+    canUseCursor: snap => snap?.get?.('at', { serverTimestamps: 'none' }) != null,
     onChange: () => onChange(thread),
     onError: err => onError(thread, err),
   });
@@ -363,6 +366,12 @@ function _subscribeConvo(id) {
     (thread, err) => {
       console.warn('[chat] convo', err?.code, err?.message || err);
       if (_parked?.thread === thread) _dropParked();   // accès perdu pendant l'attente
+      else if (thread === _convoThread && err?.code === 'permission-denied') {
+        // Accès retiré pendant la lecture : plus rien de ce fil n'est affiché.
+        thread.stop();
+        _convoMsgs = [];
+        _onData('convo');
+      }
     });
   _convoThread.start();
 }
@@ -373,8 +382,8 @@ function _parkConvo() {
   _dropParked();
   const id = _openId;
   // Fil en erreur (accès retiré…) : jamais remis au chaud.
-  if (!id || id === ADV || thread.failed()) { thread.stop(); return; }
-  thread.trimToHead();   // l'historique chargé repart à 40, comme avant
+  // Fil élargi par l'historique : fermé plutôt que gardé (il repart à 40).
+  if (!id || id === ADV || thread.failed() || !thread.trimToHead()) { thread.stop(); return; }
   _parked = { id, thread, timer: setTimeout(_dropParked, PARKED_MS) };
 }
 function _dropParked() {

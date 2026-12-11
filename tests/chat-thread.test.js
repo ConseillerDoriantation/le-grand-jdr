@@ -40,6 +40,7 @@ function fakeStore(count) {
       deliver(l, true);
       return () => listeners.delete(l);
     },
+    failWhere(match, code = 'permission-denied') { [...listeners].filter(l => match(l.range)).forEach(l => { listeners.delete(l); l.onError(Object.assign(new Error(code), { code })); }); },
     failAll(code = 'permission-denied') { [...listeners].forEach(l => { listeners.delete(l); l.onError(Object.assign(new Error(code), { code })); }); },
     change(fn) { docs = fn(docs); [...listeners].forEach(l => deliver(l, false)); },
   };
@@ -99,6 +100,51 @@ test('de nouveaux messages font glisser la tête : une fenêtre bornée reprend 
   assert.equal(thread.hasMore(), true);
   thread.loadMore();
   assert.deepEqual(ids(), range(31, 150), 'la pagination repart du bas de la fenêtre');
+});
+
+test('2e glissement après une autre page : la fenêtre ne rétrécit pas', () => {
+  const { store, thread, ids, range } = setup(200);
+  thread.loadMore();                                                    // 121..200
+  store.change(docs => [...docs, { id: 'm201', at: 201, text: '' }]);   // fenêtre 80 : 122..201
+  thread.loadMore();                                                    // + 82..122
+  assert.deepEqual(ids(), range(82, 201));
+  store.change(docs => [...docs, { id: 'm202', at: 202, text: '' }]);
+  assert.equal(store.watches.at(-1).max, 120, '80 + 40 : rien de l’affiché ne disparaît');
+  assert.deepEqual(ids(), range(83, 202));
+});
+
+test('pendant le remplacement de la tête, pas de clic sur l’ancien curseur', () => {
+  const store = fakeStore(100);
+  let deferred = null;
+  const thread = createMessageThread({
+    pageSize: 40,
+    watch: (range, onList, onError) => {
+      if (range.max === 80) { deferred = () => store.watch(range, onList, onError); return () => {}; }
+      return store.watch(range, onList, onError);
+    },
+  });
+  thread.start();
+  thread.loadMore();
+  store.change(docs => [...docs, { id: 'm101', at: 101, text: '' }]);
+  assert.equal(thread.hasMore(), false);
+  assert.equal(thread.loadMore(), false);
+  deferred();
+  assert.equal(thread.hasMore(), true);
+});
+
+test('page intermédiaire refusée : elle et les plus anciennes sont fermées, sans trou', () => {
+  const { store, thread, ids, range } = setup(200);
+  thread.loadMore();                       // 121..161
+  thread.loadMore();                       // 81..121
+  assert.deepEqual(ids(), range(81, 200));
+  assert.equal(store.open, 3);
+  // La 1re page (121..161) est refusée : la 2e (plus ancienne) doit partir aussi.
+  store.failWhere(range => range.startAtDoc?.id === 'm161');
+  assert.deepEqual(ids(), range(161, 200));
+  assert.equal(store.open, 1);
+  assert.equal(thread.hasMore(), true);
+  thread.loadMore();
+  assert.deepEqual(ids(), range(121, 200));
 });
 
 test('l’ordre de la requête est conservé (pas de retri sur l’heure locale)', () => {
@@ -167,9 +213,10 @@ test('chat.js : fil privé gardé 30 s, oublié au changement de compte ou à la
   // Retiré du groupe / conversation supprimée / refus : le fil gardé est fermé.
   assert.match(chat, /if \(_parked && !_groups\.some\(g => g\.id === _parked\.id\)\) _dropParked\(\);/);
   assert.match(chat, /if \(_parked\?\.thread === thread\) _dropParked\(\);/);
-  assert.match(chat, /if \(!id \|\| id === ADV \|\| thread\.failed\(\)\) \{ thread\.stop\(\); return; \}\n\s*thread\.trimToHead\(\);/);
+  assert.match(chat, /if \(!id \|\| id === ADV \|\| thread\.failed\(\) \|\| !thread\.trimToHead\(\)\) \{ thread\.stop\(\); return; \}/);
+  assert.match(chat, /canUseCursor: snap => snap\?\.get\?\.\('at', \{ serverTimestamps: 'none' \}\) != null,/);
   // Initialisation dépassée : ni état modifié, ni abonnement.
-  assert.match(chat, /if \(gen !== _chatGen\) return;\n\s*_reads = reads;/);
+  assert.match(chat, /if \(gen !== _chatGen \|\| _adv\(\) !== advAtStart\) return;\n\s*_reads = reads;/);
   // Plus de limite croissante.
   assert.doesNotMatch(chat, /_advLimit|_convoLimit/);
 });

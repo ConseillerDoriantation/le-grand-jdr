@@ -51,8 +51,9 @@ export function createMessageThread({ watch, pageSize, canUseCursor = () => true
         // La tête a glissé au-delà de la 1re page : une seule fenêtre bornée
         // reprend tout l'affiché. En attendant sa réponse, on garde l'affiché.
         sub.rows = mergeRows([allRows(), rows]);
-        const span = pageSize * (1 + pages.length);
+        const span = sub.max + pageSize * pages.length;
         dropPages();
+        more = false; headOldest = null;   // pas de clic sur l'ancien curseur d'ici la réponse
         subscribeHead(span);
         emit();
         return;
@@ -77,7 +78,7 @@ export function createMessageThread({ watch, pageSize, canUseCursor = () => true
   return {
     start() { if (!head && !stopped) subscribeHead(pageSize); },
     hasMore: () => more,
-    failed: () => failed,
+    failed: () => failed || stopped,
     messages: allRows,
     loadMore() {
       if (stopped || failed || !more) return false;
@@ -86,8 +87,13 @@ export function createMessageThread({ watch, pageSize, canUseCursor = () => true
       // `startAt` inclut le curseur : 1 message en commun avec la page d'avant,
       // pour qu'un message supprimé à la frontière ne crée pas de trou.
       const page = { unsub: null, rows: [], oldest: cursor };
+      // Page en échec : elle et les plus anciennes sont fermées (sinon un clic
+      // suivant chargerait plus ancien en laissant un trou), puis on réessaie.
       const retry = () => {
-        pages = pages.filter(p => p !== page);
+        const index = pages.indexOf(page);
+        if (index < 0) return;
+        pages.slice(index).forEach(unsubscribe);
+        pages = pages.slice(0, index);
         if (!pages.length) firstCursor = null;
         more = true;
       };
@@ -103,8 +109,6 @@ export function createMessageThread({ watch, pageSize, canUseCursor = () => true
           emit();
         }, err => {
           if (stopped || !pages.includes(page)) return;
-          // Page en échec : retirée, le bouton permet de réessayer.
-          unsubscribe(page);
           retry();
           onError?.(err);
           emit();
@@ -116,11 +120,15 @@ export function createMessageThread({ watch, pageSize, canUseCursor = () => true
       }
       return true;
     },
-    // Remise au chaud : seule la tête est gardée (l'historique repart à 40).
+    // Remise au chaud : seule une tête de `pageSize` peut l'être (l'historique
+    // repart à 40). Faux si la tête a été élargie : le fil doit être fermé.
     trimToHead() {
-      if (!pages.length) return;
-      dropPages();
-      more = (head?.rows.length || 0) >= (head?.max || pageSize);
+      if (!head || head.max > pageSize) return false;
+      if (pages.length) {
+        dropPages();
+        more = head.rows.length >= head.max;
+      }
+      return true;
     },
     stop() {
       stopped = true;
