@@ -80,9 +80,12 @@ export function simulateArtisan(view, {
   const upgradeTotal = statCost + traitCost;
   const target = r < maxRarity ? r + 1 : null;
   const targetTier = clampTier(target || r);
-  const targetRecipe = target ? recipeFor(view, category, targetTier) : {};
-  const targetQty = Math.max(1, parseInt(targetRecipe.qty, 10) || craftMaterialQty(targetTier, craftCfg));
-  const scaled = scaleMaterials([{ itemId: targetRecipe.mat || '', quantite: targetQty }], view.reforge.pct)[0];
+  // Reforge : matériau du palier QUITTÉ (= `tier`, min(r,3)) mais QUANTITÉ du
+  // palier VISÉ (targetTier) — on abaisse le tier du matériau, pas le nombre
+  // d'unités (parité avec _reforgeContext dans artisan.js).
+  const reforgeMatRecipe = target ? recipeFor(view, category, tier) : {};
+  const targetQty = Math.max(1, parseInt(recipeFor(view, category, targetTier).qty, 10) || craftMaterialQty(targetTier, craftCfg));
+  const scaled = scaleMaterials([{ itemId: reforgeMatRecipe.mat || '', quantite: targetQty }], view.reforge.pct)[0];
   return {
     category, family, format, rarity: r, tier, noun: cat?.noun || 'un objet magique', feminine: !!cat?.fem, armorBlocked,
     materialId: recipe.mat || '', materialName: materialNames[recipe.mat] || '', quantity,
@@ -98,7 +101,7 @@ export function simulateArtisan(view, {
       room: view.disc?.[view.cats?.[category]]?.room || '',
       level: target ? Math.max(1, parseInt(view.reforge.level?.[target], 10) || 1) : null,
       gold: target ? Math.max(0, Number(view.reforge.gold?.[target]) || 0) : 0,
-      materialId: targetRecipe.mat || '', materialName: materialNames[targetRecipe.mat] || '', quantity: scaled?.quantite || 0,
+      materialId: reforgeMatRecipe.mat || '', materialName: materialNames[reforgeMatRecipe.mat] || '', quantity: scaled?.quantite || 0,
     },
     dismantle: {
       cost: Math.max(0, Number(view.dis.cost) || 0),
