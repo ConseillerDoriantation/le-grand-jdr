@@ -180,8 +180,12 @@ test('tête refusée : fil marqué en échec ; remise au chaud = tête seule', (
   assert.deepEqual(ids(), range(61, 100));
   assert.equal(store.open, 1);
   assert.equal(thread.hasMore(), true);
-  store.failAll();
+  thread.loadMore();
+  assert.equal(store.open, 2);
+  store.failWhere(range => !range.startAtDoc);
   assert.equal(thread.failed(), true);
+  assert.equal(store.open, 0, 'pages fermées avec la tête');
+  assert.equal(thread.hasMore(), false);
   assert.equal(thread.loadMore(), false);
 });
 
@@ -216,7 +220,9 @@ test('chat.js : fil privé gardé 30 s, oublié au changement de compte ou à la
   assert.match(chat, /if \(!id \|\| id === ADV \|\| thread\.failed\(\) \|\| !thread\.trimToHead\(\)\) \{ thread\.stop\(\); return; \}/);
   assert.match(chat, /canUseCursor: snap => snap\?\.get\?\.\('at', \{ serverTimestamps: 'none' \}\) != null,/);
   // Initialisation dépassée : ni état modifié, ni abonnement.
-  assert.match(chat, /if \(gen !== _chatGen \|\| _adv\(\) !== advAtStart\) return;\n\s*_reads = reads;/);
+  assert.match(chat, /if \(gen !== _chatGen \|\| _adv\(\) !== advAtStart \|\| \(STATE\.user\?\.uid \|\| null\) !== _uid\) return;\n\s*_reads = reads;/);
+  // Fil lié à son aventure : rien n'est ouvert dans une autre.
+  assert.match(chat, /watch: \(range, onList, onErr\) => \(_adv\(\) === adventureId\n/);
   // Plus de limite croissante.
   assert.doesNotMatch(chat, /_advLimit|_convoLimit/);
 });

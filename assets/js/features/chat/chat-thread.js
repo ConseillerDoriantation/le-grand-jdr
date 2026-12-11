@@ -64,8 +64,12 @@ export function createMessageThread({ watch, pageSize, canUseCursor = () => true
       emit();
     }, err => {
       if (stopped || head !== sub) return;
+      // Tête perdue : le fil est inutilisable (pages fermées, plus de bouton).
       failed = true;
+      dropPages();
+      more = false;
       onError?.(err);
+      emit();
     });
   }
 

@@ -133,7 +133,7 @@ let _chatGen = 0;
 export async function initChat(uid) {
   const gen = ++_chatGen;
   _uid = uid || STATE.user?.uid || null;
-  const advAtStart = _adv();   // changement de compte : teardownChat fait déjà avancer _chatGen
+  const advAtStart = _adv();
   _teardownListeners();
   _advMsgs = []; _groups = []; _convoMsgs = []; _open = false; _view = 'convo'; _openId = ADV;
   _editingId = null; _ghosts = new Set(); _replyTo = null; _searchOpen = false; _searchQ = '';
@@ -151,8 +151,8 @@ export async function initChat(uid) {
   let reads = {};
   try { const d = await loadChatReads(_uid); reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; }
   catch { reads = {}; }
-  // Aventure changée pendant la lecture (le prochain initChat suit).
-  if (gen !== _chatGen || _adv() !== advAtStart) return;
+  // Aventure ou compte changés pendant la lecture (le prochain initChat suit).
+  if (gen !== _chatGen || _adv() !== advAtStart || (STATE.user?.uid || null) !== _uid) return;
   _reads = reads; _readsSaved = { ...reads };
 
   _subscribeAdv();
@@ -330,8 +330,13 @@ function _updateOnlineDots() {
 
 // Abonnements messages : fil paginé (« Messages plus anciens » = 1 page de plus).
 function _newThread(convoId, onChange, onError) {
+  // Fil lié à son aventure : après un changement de portée (avant le prochain
+  // initChat), une page ou une tête élargie n'ouvre rien dans la nouvelle.
+  const adventureId = _adv();
   const thread = createMessageThread({
-    watch: (range, onList, onErr) => watchConvoMessages(convoId, range, onList, onErr),
+    watch: (range, onList, onErr) => (_adv() === adventureId
+      ? watchConvoMessages(convoId, range, onList, onErr)
+      : () => {}),
     pageSize: HISTORY,
     // Message local sans horodatage serveur : pas de curseur possible (une
     // réaction en attente, elle, ne gêne pas : seul `at` compte).
@@ -346,7 +351,14 @@ function _subscribeAdv() {
   if (!_adv()) return;
   _advThread = _newThread(ADV,
     thread => { if (thread !== _advThread) return; _advMsgs = thread.messages(); _onData(ADV); },
-    (_thread, err) => console.warn('[chat] adv', err?.code, err?.message || err));
+    (thread, err) => {
+      console.warn('[chat] adv', err?.code, err?.message || err);
+      if (thread === _advThread && err?.code === 'permission-denied') {
+        thread.stop();
+        _advMsgs = [];
+        _onData(ADV);
+      }
+    });
   _advThread.start();
 }
 function _subscribeConvo(id) {
