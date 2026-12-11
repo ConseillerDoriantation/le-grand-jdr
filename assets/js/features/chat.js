@@ -31,7 +31,8 @@ import { getCurrentAdventureId, getDocData, subscribeCollection } from '../data/
 import { PRESENCE_TTL_MS } from '../shared/presence-ttl.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { showNotif } from '../shared/notifications.js';
+import { showNotif, fireOsNotification } from '../shared/notifications.js';
+import { resolveChannel } from '../shared/notification-prefs.js';
 import { confirmModal } from '../shared/modal.js';
 import { avatarSrcOf } from '../shared/avatar.js';
 import { uploadJpeg } from '../shared/image-upload.js';
@@ -202,13 +203,12 @@ function _lastPreview() {
 function _maybeRequestNotifPerm() {
   try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch { /* permission de notification refusée */ }
 }
-// Popup navigateur : seulement onglet caché + permission accordée + son non coupé.
+// Popup navigateur : onglet caché + permission accordée + son non coupé + la
+// préférence « Messagerie » de l'utilisateur sur « App + bureau » (prefs par appareil).
+// fireOsNotification gère le reste (API dispo, permission, onglet en arrière-plan).
 function _desktopNotify() {
-  try {
-    if (_muted || !document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
-    const n = new Notification('Le Grand JDR — messagerie', { body: _lastPreview() || 'Nouveau message', tag: 'grandjdr-chat' });
-    n.onclick = () => { try { window.focus(); } catch { /* focus de fenêtre refusé */ } n.close(); };
-  } catch { /* best-effort */ }
+  if (_muted || !resolveChannel('chat').os) return;
+  fireOsNotification({ title: 'Le Grand JDR — messagerie', body: _lastPreview() || 'Nouveau message', tag: 'grandjdr-chat' });
 }
 // Bip court (WebAudio, sans asset). Coupé si mute ; best-effort (autoplay).
 function _beep() {

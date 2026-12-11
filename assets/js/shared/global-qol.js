@@ -10,16 +10,22 @@ import {
 } from './modal.js';
 import {
   clearNotificationHistory,
+  fireOsNotification,
   getNotificationHistory,
   getUnreadNotificationCount,
   markNotificationsRead,
+  notifyEvent,
   recordNotification,
   showNotif,
   triggerLatestNotificationAction,
 } from './notifications.js';
+import { resolveChannel } from './notification-prefs.js';
+import { openNotificationSettings } from './notification-settings.js';
+import { spellValidationState } from './spell-deck.js';
 import { STATE } from '../core/state.js';
 import { lsJson } from './local-storage.js';
-import { getDocDataSilent, subscribeRecentCollection } from '../data/firestore.js';
+import { getDocDataSilent, subscribeCollection, subscribeDoc, subscribeRecentCollection } from '../data/firestore.js';
+import { confirmedAgendaSessions, isAgendaSessionUpcoming, agendaSessionTime } from './agenda-sessions.js';
 import { subscribeRecentWhere } from '../data/firestore-queries.js';
 import { captureViewContext, restoreViewContext } from './view-context.js';
 import { formatClock } from './format.js';
@@ -334,7 +340,14 @@ function _mountNotificationHistory() {
     clear.textContent = 'Tout effacer';
     clear.hidden = history.length === 0;
     clear.addEventListener('click', clearNotificationHistory);
-    header.append(title, clear);
+    const settings = document.createElement('button');
+    settings.type = 'button';
+    settings.className = 'global-notification-settings';
+    settings.title = 'Préférences de notifications';
+    settings.setAttribute('aria-label', 'Préférences de notifications');
+    settings.innerHTML = '<span aria-hidden="true">⚙️</span>';
+    settings.addEventListener('click', (event) => { event.stopPropagation(); close(); openNotificationSettings(); });
+    header.append(title, settings, clear);
     panel.appendChild(header);
 
     const list = document.createElement('div');
@@ -424,30 +437,34 @@ function _mountBastionWallNotifications() {
         .sort((a, b) => Number(a.ts) - Number(b.ts));
       unseen.forEach(event => delivered.add(event.id));
       const pending = unseen.slice(-10);
-      pending.forEach(event => {
-        const label = {
-          mention: 'vous mentionne',
-          sale: 'a acheté votre offre au Marché',
-          bid: 'a enchéri sur votre vente',
-          outbid: 'a surenchéri sur votre offre',
-          won: 'vous adjuge son enchère',
-          'auction-failed': '· enchère annulée',
-          'auction-unsold': '· enchère terminée',
-        }[event.kind] || 'a répondu sur le mur';
-        const message = `${event.actorName || 'Un personnage'} ${label}${event.text ? ` : ${event.text}` : ''}`;
-        recordNotification(message, 'info', { id: `wall:${event.id}`, at: event.ts, page: 'bastion', sub: `post:${event.postId}` });
-      });
-      if (pending.length) showNotif(
-        pending.length === 1 && pending[0].kind === 'sale'
+      // Canal choisi par l'utilisateur pour le Mur du Bastion (prefs par appareil).
+      const channel = resolveChannel('bastion');
+      if (channel.inApp) {
+        pending.forEach(event => {
+          const label = {
+            mention: 'vous mentionne',
+            sale: 'a acheté votre offre au Marché',
+            bid: 'a enchéri sur votre vente',
+            outbid: 'a surenchéri sur votre offre',
+            won: 'vous adjuge son enchère',
+            'auction-failed': '· enchère annulée',
+            'auction-unsold': '· enchère terminée',
+          }[event.kind] || 'a répondu sur le mur';
+          const message = `${event.actorName || 'Un personnage'} ${label}${event.text ? ` : ${event.text}` : ''}`;
+          recordNotification(message, 'info', { id: `wall:${event.id}`, at: event.ts, page: 'bastion', sub: `post:${event.postId}` });
+        });
+      }
+      if (pending.length && (channel.inApp || channel.os)) {
+        const summary = pending.length === 1 && pending[0].kind === 'sale'
           ? `🪙 Vente conclue : ${pending[0].actorName || 'Un personnage'} a acheté ${pending[0].text || 'votre offre'}.`
           : pending.length === 1 && pending[0].kind === 'outbid'
             ? `⚖ ${pending[0].actorName || 'Quelqu’un'} a surenchéri : ${pending[0].text || 'votre offre est battue'}.`
             : pending.length === 1 && pending[0].kind === 'won'
               ? `⚖ Enchère remportée : ${pending[0].text || ''}`
-          : pending.length === 1 ? 'Nouveau message pour vous sur le mur du Bastion.' : `${pending.length} nouveaux messages pour vous sur le mur du Bastion.`,
-        'info',
-        { history: false, duration: 5000 },
-      );
+          : pending.length === 1 ? 'Nouveau message pour vous sur le mur du Bastion.' : `${pending.length} nouveaux messages pour vous sur le mur du Bastion.`;
+        if (channel.inApp) showNotif(summary, 'info', { history: false, duration: 5000 });
+        if (channel.os) fireOsNotification({ title: '🏰 Mur du Bastion', body: summary });
+      }
       lsJson.set(deliveredKey, [...delivered].slice(-120));
     };
     void getDocDataSilent('bastionWallReads', uid).then(read => {
@@ -471,6 +488,264 @@ function _mountBastionWallNotifications() {
           { field: 'ts', max: 100, silent: true }));
       } },
     ));
+  };
+  document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
+  start();
+}
+
+// MJ : prévenir quand de NOUVEAUX sorts arrivent dans la file de validation.
+// 0 lecture (characters est session-live) ; on s'abonne directement (hors
+// realtime.js, dont unwatchAll() couperait l'abonnement à chaque navigation).
+// Le 1er instantané sert de référence silencieuse (pas de spam au chargement).
+let _spellReviewUnsub = null;
+
+function _pendingSpellKeys(characters) {
+  const keys = new Set();
+  (characters || []).forEach(c => (c?.deck_sorts || []).forEach((s, idx) => {
+    if (spellValidationState(s) === 'pending') keys.add(`${c.id}:${s?.id || `#${idx}`}`);
+  }));
+  return keys;
+}
+
+function _mountSpellReviewNotifications() {
+  const stop = () => { _spellReviewUnsub?.(); _spellReviewUnsub = null; };
+  const start = () => {
+    stop();
+    if (!STATE.isAdmin || !STATE.user?.uid || !STATE.adventure?.id) return; // file = MJ uniquement
+    let known = null; // null = pas encore d'instantané de référence
+    _spellReviewUnsub = subscribeCollection('characters', (characters) => {
+      const pending = _pendingSpellKeys(characters);
+      if (known === null) { known = pending; return; }
+      const fresh = [...pending].filter(key => !known.has(key));
+      known = pending;
+      if (!fresh.length) return;
+      notifyEvent('spellReview', {
+        message: fresh.length === 1 ? '✨ Un sort est à valider.' : `✨ ${fresh.length} sorts sont à valider.`,
+        type: 'info',
+        osTitle: '✨ Sorts à valider',
+        osTag: 'grandjdr-spellreview',
+        duration: 5000,
+      });
+    });
+  };
+  document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
+  start();
+}
+
+// Séances : prévenir quand une séance confirmée À VENIR est programmée/déplacée.
+// Source agenda_session/next = session-live (0 lecture). Pertinence sans modèle
+// de groupe : on prévient si participantUids me cite, ou s'il est vide/absent
+// (séance ouverte). 1er instantané = référence silencieuse.
+let _sessionNotifUnsub = null;
+
+function _todayIso() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function _sessionLabel(s) {
+  const parts = String(s?.date || '').split('-').map(Number);
+  const dateTxt = parts.length === 3 && parts.every(Boolean)
+    ? new Date(parts[0], parts[1] - 1, parts[2]).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
+    : (s?.date || '');
+  const slot = { m: 'matin', a: 'après-midi', s: 'soir' }[s?.slot] || '';
+  const time = agendaSessionTime(s);
+  return `${dateTxt}${slot ? ` (${slot}${time ? ` ${time}` : ''})` : ''}`;
+}
+
+function _mountSessionNotifications() {
+  const stop = () => { _sessionNotifUnsub?.(); _sessionNotifUnsub = null; };
+  const start = () => {
+    stop();
+    const uid = STATE.user?.uid;
+    if (!uid || !STATE.adventure?.id) return;
+    let known = null; // null = pas encore d'instantané de référence
+    _sessionNotifUnsub = subscribeDoc('agenda_session', 'next', (doc) => {
+      const today = _todayIso();
+      const mine = confirmedAgendaSessions(doc).filter(s =>
+        isAgendaSessionUpcoming(s, today)
+        && (!Array.isArray(s.participantUids) || !s.participantUids.length || s.participantUids.includes(uid)));
+      const current = new Map(mine.map(s => [`${s.questId}|${s.date}|${s.slot}`, s]));
+      if (known === null) { known = new Set(current.keys()); return; }
+      const fresh = [...current.keys()].filter(key => !known.has(key));
+      known = new Set(current.keys());
+      if (!fresh.length) return;
+      notifyEvent('session', {
+        message: fresh.length === 1
+          ? `🗓️ Séance programmée : ${_sessionLabel(current.get(fresh[0]))}.`
+          : `🗓️ ${fresh.length} séances programmées.`,
+        type: 'info',
+        page: 'agenda',
+        osTitle: '🗓️ Séance programmée',
+        osTag: 'grandjdr-session',
+        duration: 6000,
+      });
+    });
+  };
+  document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
+  start();
+}
+
+// Quêtes : prévenir quand une quête qui me concerne passe à « terminée ».
+// Source quests = session-live (0 lecture une fois amorcée). Pertinence :
+// participants me cite, ou liste vide/absente. 1er instantané = référence.
+let _questNotifUnsub = null;
+
+function _mountQuestNotifications() {
+  const stop = () => { _questNotifUnsub?.(); _questNotifUnsub = null; };
+  const start = () => {
+    stop();
+    const uid = STATE.user?.uid;
+    if (!uid || !STATE.adventure?.id) return;
+    let known = null; // null = pas encore d'instantané de référence ; sinon Map id→statut
+    _questNotifUnsub = subscribeCollection('quests', (quests) => {
+      const mine = new Map();
+      (quests || []).forEach(q => {
+        if (!q?.id) return;
+        const parts = q.participants;
+        if (Array.isArray(parts) && parts.length && !parts.includes(uid)) return; // pas pour moi
+        mine.set(q.id, { statut: q.statut || 'active', nom: q.nom || q.titre || 'Une quête' });
+      });
+      if (known === null) { known = new Map([...mine].map(([id, q]) => [id, q.statut])); return; }
+      const done = [...mine].filter(([id, q]) => q.statut === 'terminee' && known.get(id) !== 'terminee');
+      known = new Map([...mine].map(([id, q]) => [id, q.statut]));
+      if (!done.length) return;
+      notifyEvent('quest', {
+        message: done.length === 1
+          ? `🧭 Quête terminée : ${done[0][1].nom}.`
+          : `🧭 ${done.length} quêtes terminées.`,
+        type: 'success',
+        osTitle: '🧭 Quête terminée',
+        osTag: 'grandjdr-quest',
+        duration: 6000,
+      });
+    });
+  };
+  document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
+  start();
+}
+
+// Or reçu : prévenir un joueur quand l'or d'UN DE SES persos augmente sans vente.
+// Source characters = session-live (0 lecture). calcOr importé à la demande pour
+// ne pas alourdir le démarrage. Heuristique anti-bruit : hausse d'or ignorée si
+// l'inventaire a diminué en même temps (= vente). 1er instantané = référence.
+let _lootNotifUnsub = null;
+let _calcOrFn = null;
+
+function _charGold(c) {
+  try { return Number(_calcOrFn?.(c)) || 0; } catch { return 0; }
+}
+
+function _mountLootNotifications() {
+  const stop = () => { _lootNotifUnsub?.(); _lootNotifUnsub = null; };
+  const start = async () => {
+    stop();
+    const uid = STATE.user?.uid;
+    if (!uid || !STATE.adventure?.id) return;
+    if (!_calcOrFn) {
+      try { ({ calcOr: _calcOrFn } = await import('./char-stats.js')); } catch { return; }
+    }
+    const aliases = new Set([uid, ...(Array.isArray(STATE.profile?.uidAliases) ? STATE.profile.uidAliases : [])]);
+    let base = null; // null = pas encore de référence ; sinon Map charId → {gold, inv}
+    _lootNotifUnsub = subscribeCollection('characters', (chars) => {
+      const snap = new Map();
+      (chars || []).forEach(c => {
+        if (!c?.id || !aliases.has(c.ownerUid)) return;
+        snap.set(c.id, { gold: _charGold(c), inv: Array.isArray(c.inventaire) ? c.inventaire.length : 0, nom: c.nom || c.name || 'Ton personnage' });
+      });
+      if (base === null) { base = snap; return; }
+      const gains = [];
+      snap.forEach((cur, id) => {
+        const prev = base.get(id);
+        if (!prev) return; // perso nouvellement visible → sert de référence, pas de notif
+        const delta = cur.gold - prev.gold;
+        if (delta > 0 && cur.inv >= prev.inv) gains.push({ nom: cur.nom, or: delta }); // hausse hors vente
+      });
+      base = snap;
+      if (!gains.length) return;
+      const total = gains.reduce((sum, g) => sum + g.or, 0);
+      notifyEvent('loot', {
+        message: gains.length === 1 ? `💰 ${gains[0].nom} a reçu ${gains[0].or} or.` : `💰 ${total} or reçus.`,
+        type: 'success',
+        osTitle: '💰 Or reçu',
+        osTag: 'grandjdr-loot',
+        duration: 5000,
+      });
+    });
+  };
+  document.addEventListener('app:adventure-changed', () => { void start(); });
+  void start();
+}
+
+// Hauts-faits : prévenir quand un nouveau haut-fait est dévoilé. Le secret est
+// STRUCTUREL (les joueurs ne lisent que la collection publique `achievements` ;
+// `achievements_secret` est MJ-only et jamais abonnée ici) → aucun risque de
+// fuite. Source `achievements` = lazy session-live (0 lecture une fois amorcée).
+// 1er instantané = référence silencieuse ; un id nouveau = dévoilement.
+let _achNotifUnsub = null;
+
+function _mountAchievementNotifications() {
+  const stop = () => { _achNotifUnsub?.(); _achNotifUnsub = null; };
+  const start = () => {
+    stop();
+    if (!STATE.user?.uid || !STATE.adventure?.id) return;
+    let known = null; // null = pas encore de référence ; sinon Set d'ids connus
+    _achNotifUnsub = subscribeCollection('achievements', (items) => {
+      const now = new Map();
+      (items || []).forEach(a => { if (a?.id) now.set(a.id, a.nom || a.titre || 'Nouveau haut-fait'); });
+      if (known === null) { known = new Set(now.keys()); return; }
+      const fresh = [...now].filter(([id]) => !known.has(id));
+      known = new Set(now.keys());
+      if (!fresh.length) return;
+      notifyEvent('achievement', {
+        message: fresh.length === 1
+          ? `🏆 Nouveau haut-fait : ${fresh[0][1]}.`
+          : `🏆 ${fresh.length} nouveaux hauts-faits dévoilés.`,
+        type: 'success',
+        osTitle: '🏆 Haut-fait',
+        osTag: 'grandjdr-achievement',
+        duration: 6000,
+      });
+    });
+  };
+  document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
+  start();
+}
+
+// Dispos (MJ uniquement) : prévenir quand un joueur met à jour ses dispos.
+// `availabilities` n'est PAS session-live → ce watcher ajoute UN listener, mais
+// MJ-only (1 client) sur une collection bornée au nb de joueurs, et les écritures
+// sont déjà débouncées (agenda.js, 600 ms). 1 doc/joueur (id=uid, champ updatedAt).
+// 1er instantané = référence silencieuse ; une hausse d'updatedAt = mise à jour.
+let _availNotifUnsub = null;
+
+function _mountAvailabilityNotifications() {
+  const stop = () => { _availNotifUnsub?.(); _availNotifUnsub = null; };
+  const start = () => {
+    stop();
+    if (!STATE.isAdmin || !STATE.user?.uid || !STATE.adventure?.id) return;
+    const myUid = STATE.user.uid;
+    let known = null; // null = pas de référence ; sinon Map uid → updatedAt
+    _availNotifUnsub = subscribeCollection('availabilities', (docs) => {
+      const now = new Map();
+      (docs || []).forEach(d => {
+        const uid = d?.uid || d?.id;
+        if (uid) now.set(uid, { at: Number(d.updatedAt) || 0, who: d.pseudo || 'Un joueur' });
+      });
+      if (known === null) { known = new Map([...now].map(([uid, v]) => [uid, v.at])); return; }
+      const updated = [...now].filter(([uid, v]) => uid !== myUid && v.at > (known.get(uid) || 0));
+      known = new Map([...now].map(([uid, v]) => [uid, v.at]));
+      if (!updated.length) return;
+      notifyEvent('availability', {
+        message: updated.length === 1
+          ? `🗓️ ${updated[0][1].who} a mis à jour ses dispos.`
+          : `🗓️ ${updated.length} joueurs ont mis à jour leurs dispos.`,
+        page: 'agenda',
+        osTitle: '🗓️ Disponibilités',
+        osTag: 'grandjdr-availability',
+        duration: 6000,
+      });
+    });
   };
   document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
   start();
@@ -1150,6 +1425,12 @@ export function initGlobalQol() {
   _mountBackToTop();
   _mountNotificationHistory();
   _mountBastionWallNotifications();
+  _mountSpellReviewNotifications();
+  _mountSessionNotifications();
+  _mountQuestNotifications();
+  _mountLootNotifications();
+  _mountAchievementNotifications();
+  _mountAvailabilityNotifications();
   _initModalShortcuts();
   _initModalDirtyGuard();
   _initModalDrafts();

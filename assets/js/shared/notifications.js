@@ -4,6 +4,9 @@
 
 import { STATE } from '../core/state.js';
 import { lsJson } from './local-storage.js';
+import { resolveChannel } from './notification-prefs.js';
+
+const OS_NOTIF_TITLE = 'Le Grand JDR';
 
 let _timer = null;
 let _hideAt = 0;
@@ -172,6 +175,42 @@ export function showNotif(msg, type = 'success', opts = {}) {
   el.appendChild(close);
   el.className   = `notif ${type} show`;
   _scheduleHide(el, toastDuration(type, opts.duration));
+}
+
+/**
+ * Notification bureau (OS), best-effort. Ne s'affiche que si l'API existe, la
+ * permission est accordée ET l'onglet est en arrière-plan (sinon l'in-app suffit).
+ * Renvoie true si une notification a été émise.
+ */
+export function fireOsNotification({ title, body, tag } = {}) {
+  try {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return false;
+    if (!document.hidden) return false;
+    const n = new Notification(title || OS_NOTIF_TITLE, { body: body || '', tag: tag || 'grandjdr' });
+    n.onclick = () => { try { window.focus(); } catch { /* focus refusé */ } n.close(); };
+    return true;
+  } catch { /* best-effort */ return false; }
+}
+
+/**
+ * Événement applicatif routé selon les PRÉFÉRENCES de l'utilisateur (catégorie,
+ * cf. notification-prefs.js). Chemin générique des événements « hors chat » :
+ *   inapp → entrée d'historique 🔔 (+ toast si l'onglet est visible)
+ *   os    → en plus, notification bureau si l'onglet est en arrière-plan
+ * Si l'utilisateur a mis la catégorie sur « Rien », on ne fait rien.
+ * `opts` : { message, type, page, sub, id, osTitle, osBody, osTag, duration }.
+ */
+export function notifyEvent(category, opts = {}) {
+  const message = String(opts.message || '').trim();
+  if (!message) return;
+  const { inApp, os } = resolveChannel(category);
+  if (!inApp && !os) return;
+  const type = opts.type || 'info';
+  if (inApp) {
+    recordNotification(message, type, { id: opts.id, page: opts.page, sub: opts.sub });
+    if (!document.hidden) showNotif(message, type, { history: false, duration: opts.duration });
+  }
+  if (os) fireOsNotification({ title: opts.osTitle || OS_NOTIF_TITLE, body: opts.osBody || message, tag: opts.osTag || `grandjdr-${category}` });
 }
 
 /**
