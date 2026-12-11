@@ -81,7 +81,7 @@ test('artisanat : le simulateur respecte les plafonds d’armure utilisés en je
   const options = { category: 'armureLegere', rarity: 2 };
   const armor = { template: 'armure', typeArmure: 'Légère', slotArmure: 'Torse', rarete: 2 };
   const weapon = { category: 'armeCaC', rarity: 2 };
-  const craft = { recipes: { armureLegere: { 2: { itemId: 'cuir', quantite: 10 } } } };
+  const craft = { maxTier: 2, recipes: { armureLegere: { 2: { itemId: 'cuir', quantite: 10 } } } };
   const draft = mergeArtisanSettings(craft, {
     rarityCaps: { stats: { 2: 0 }, traits: { 2: 0 }, armor: { stats: { 2: 3 }, traits: { 2: 2 } } },
     armor: { 1: 120, 2: 180, 3: 220 },

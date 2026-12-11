@@ -628,6 +628,12 @@
   border-color: rgba(220,38,38,0.20) !important;
   color: #b91c1c !important;
 }
+/* Avertissement : l'ambre nuit (#f2c86b) tombait à ≈ 1,5:1 sur fond jour. */
+[data-theme="light"] .notif.warning {
+  background: rgba(244,196,48,0.16) !important;
+  border-color: rgba(138,90,0,0.22) !important;
+  color: var(--amber-tx) !important;
+}
 
 /* ══════════════════════════════════════════════════
    SCROLLBAR

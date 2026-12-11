@@ -31,7 +31,8 @@ import { getCurrentAdventureId, getDocData, subscribeCollection } from '../data/
 import { PRESENCE_TTL_MS } from '../shared/presence-ttl.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { showNotif } from '../shared/notifications.js';
+import { showNotif, fireOsNotification } from '../shared/notifications.js';
+import { isNotifPaused, resolveChannel } from '../shared/notification-prefs.js';
 import { confirmModal } from '../shared/modal.js';
 import { avatarSrcOf } from '../shared/avatar.js';
 import { uploadJpeg } from '../shared/image-upload.js';
@@ -161,10 +162,13 @@ export function teardownChat() {
 }
 
 // Notifications discrètes (aucune règle Firestore) : pulsation de la bulle
-// quand du NON-LU apparaît (chat fermé ou autre conversation).
+// quand du NON-LU apparaît (chat fermé ou autre conversation). Préférence
+// « Messagerie » sur Rien, ou « Ne pas déranger » : ni pulsation, ni son, ni
+// aperçu, ni bureau (le compteur de non-lus de la bulle reste à jour).
+const _chatAlertsOn = () => resolveChannel('chat').inApp && !isNotifPaused();
 function _notify() {
   const n = _totalUnread();
-  if (n > _prevUnread) {
+  if (n > _prevUnread && _chatAlertsOn()) {
     _pulseBubble();
     if (_soundReady) {
       _beep();
@@ -199,16 +203,12 @@ function _lastPreview() {
   }
   return best;
 }
-function _maybeRequestNotifPerm() {
-  try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch { /* permission de notification refusée */ }
-}
-// Popup navigateur : seulement onglet caché + permission accordée + son non coupé.
+// Popup navigateur : onglet caché + permission accordée + son non coupé + la
+// préférence « Messagerie » de l'utilisateur sur « App + bureau » (prefs par appareil).
+// fireOsNotification gère le reste (API dispo, permission, onglet en arrière-plan).
 function _desktopNotify() {
-  try {
-    if (_muted || !document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
-    const n = new Notification('Le Grand JDR — messagerie', { body: _lastPreview() || 'Nouveau message', tag: 'grandjdr-chat' });
-    n.onclick = () => { try { window.focus(); } catch { /* focus de fenêtre refusé */ } n.close(); };
-  } catch { /* best-effort */ }
+  if (_muted || !resolveChannel('chat').os) return;
+  fireOsNotification({ title: 'Le Grand JDR — messagerie', body: _lastPreview() || 'Nouveau message', tag: 'grandjdr-chat' });
 }
 // Bip court (WebAudio, sans asset). Coupé si mute ; best-effort (autoplay).
 function _beep() {
@@ -875,7 +875,7 @@ function _syncPinnedLayout() {
 }
 function _openDrawer(convoId = null) {
   _open = true; _view = 'convo'; _sheet = null;
-  _maybeRequestNotifPerm(); _subscribePresence(); _clearEchoes();
+  _subscribePresence(); _clearEchoes();
   _switchConversation(convoId || _openId || ADV, true);
   _renderDrawer(); _renderTab(); _syncPinnedLayout();
 }

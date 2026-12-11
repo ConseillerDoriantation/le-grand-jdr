@@ -74,6 +74,14 @@ const QUICK_COMMANDS = [
     aliases: 'affichage texte grand taille lisibilité animation mouvement accessibilité', directAction: 'display-preferences',
   },
   {
+    id: 'notification-settings', label: 'Régler mes notifications', icon: '🔔', page: '',
+    aliases: 'notifications alertes cloche son bureau toast préférences catégories', directAction: 'notification-settings',
+  },
+  {
+    id: 'notification-pause', label: 'Ne pas déranger (activer ou couper)', icon: '🌙', page: '',
+    aliases: 'pause silence muet calme notifications alertes séance', directAction: 'notification-pause',
+  },
+  {
     id: 'new-character', label: 'Créer un personnage', icon: '➕', page: 'characters',
     selector: '[data-action="createNewChar"]', aliases: 'nouveau personnage fiche perso pj',
   },
@@ -450,6 +458,12 @@ async function _executeEntry(entry) {
         if (command?.directAction === 'display-preferences') {
           const { openDisplayPreferences } = await import('../shared/display-preferences.js');
           openDisplayPreferences();
+          return;
+        }
+        if (command?.directAction === 'notification-settings' || command?.directAction === 'notification-pause') {
+          const settings = await import('../shared/notification-settings.js');
+          if (command.directAction === 'notification-pause') settings.toggleNotificationPause();
+          else settings.openNotificationSettings();
           return;
         }
         if (command?.directAction === 'create-adventure') {
