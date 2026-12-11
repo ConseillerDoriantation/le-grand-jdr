@@ -54,15 +54,15 @@
 <body>
 <main>
   <h1>Quota Firestore — gains estimés</h1>
-  <p class="sub">Le Grand JDR · PR #711 et #712 (fusionnées le 10 décembre 2026) et #715 (le 11 décembre) · estimations, pas des mesures</p>
+  <p class="sub">Le Grand JDR · PR #711 et #712 (fusionnées le 10 décembre 2026), #715 et #717 (le 11 décembre) · estimations, pas des mesures</p>
 
-  <p><strong>En bref :</strong> les leviers des PR #711, #712 et #715 retirent environ <strong>275 à 1 430 lectures</strong> et <strong>12 à 64 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces PR traitent surtout la « longue traîne » et corrigent trois défauts du cache. La #715 (messagerie) en apporte la plus grosse part, mais son gain le plus incertain (L21) reste à mesurer.</p>
+  <p><strong>En bref :</strong> les leviers des PR #711, #712, #715 et #717 retirent environ <strong>275 à 2 090 lectures</strong> et <strong>12 à 73 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces PR traitent surtout la « longue traîne » et corrigent trois défauts du cache. La #715 (messagerie) en apporte la plus grosse part, mais son gain le plus incertain (L21) reste à mesurer. La #717 relève surtout le haut de la fourchette : L22 évite jusqu'à 640 lectures quand le cache local d'un client est en retard sur l'index des sons, et rien du tout dans une séance ordinaire.</p>
 
   <div class="tiles">
-    <div class="tile"><b>≈ 275 – 1 430</b><span>lectures en moins par séance (#711, #712, #715)</span></div>
-    <div class="tile"><b>12 – 64</b><span>écritures en moins par séance (#711, #712)</span></div>
+    <div class="tile"><b>≈ 275 – 2 090</b><span>lectures en moins par séance (#711, #712, #715, #717)</span></div>
+    <div class="tile"><b>12 – 73</b><span>écritures en moins par séance (#711, #712, #717)</span></div>
     <div class="tile"><b>300 – 450</b><span>lectures en moins par export de campagne sans discussions</span></div>
-    <div class="tile"><b>≈ 0,6 – 5,7 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
+    <div class="tile"><b>≈ 0,6 – 8,4 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
   </div>
 
   <h3>Hypothèses</h3>
@@ -73,7 +73,7 @@
     <li>Pour vérifier : <code>firebaseUsage().seance()</code> dans la console, et le relevé Firebase d'une séance réelle.</li>
   </ul>
 
-  <h2>1. Leviers appliqués (#711, #712, #715) — lectures évitées par séance</h2>
+  <h2>1. Leviers appliqués (#711, #712, #715, #717) — lectures évitées par séance</h2>
   <div class="chart-wrap" id="chart-pr">
     <p class="chart-title">Lectures Firestore évitées par séance, par levier (estimation)</p>
     <p class="chart-note">Barre = milieu de la fourchette · trait = fourchette basse à haute · 6 joueurs + 1 MJ, séance de 3 à 4 h</p>
@@ -102,11 +102,12 @@
       <br><span class="muted">Rectificatif : j'avais écrit que « Actualiser » de l'onglet Activité renvoyait une copie périmée. C'est faux : <code>activity</code> n'a pas de TTL et n'est donc jamais mis en cache. Le correctif reste utile pour les collections à TTL écrites avec des sentinelles.</span></li>
     <li><strong>Génération par chemin</strong> (revue Codex) : une lecture partie avant une écriture ne remplit plus le cache à son retour. Avant, elle pouvait y remettre l'état d'avant l'écriture pour tout le TTL (jusqu'à 30 min).</li>
     <li><strong>Messagerie et changement d'aventure</strong> (#715, défaut antérieur relevé par Codex) : pendant le chargement d'une autre aventure, l'ancien fil restait affiché et un envoi partait dans la nouvelle. La messagerie est maintenant fermée avant le changement.</li>
+    <li><strong>Index des sons jamais reconstruit</strong> (#717, défaut antérieur relevé par Codex) : quand l'index manquait sur le serveur et que les sons en cache étaient déjà à jour, le MJ ne recevait pas la confirmation du serveur et ne republiait jamais l'index. Chaque entrée au VTT relisait alors toute la sonothèque. La confirmation est maintenant écoutée.</li>
     <li><strong>L18 — fusion profonde</strong> (#712) : après un <code>saveDoc</code>, les maps imbriquées sont fusionnées dans le cache comme Firestore le fait avec <code>setDoc(merge)</code>. Avant, écrire <code>{ missions: { a } }</code> effaçait les autres clés de <code>missions</code> dans la copie en cache. Une map vide remplace l'ancienne, comme côté serveur.</li>
   </ul>
 
   <h2>3. Revue par Codex</h2>
-  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 467 tests, tous réussis.</p>
+  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 470 tests, tous réussis.</p>
   <table>
     <thead><tr><th>Revue</th><th>Constats</th><th>Suite donnée</th></tr></thead>
     <tbody>
@@ -115,6 +116,8 @@
       <tr><td>2e revue (corrections + L12 à L15)</td><td>3 importants, 3 mineurs</td><td class="ok">Tous traités : L13, L14 et L15 abandonnés (donnée périmée possible pour quelques lectures), export partiel signalé pour toute collection illisible, file des lectures en vol fiabilisée, plafond de 15 min de l'activité revérifié entre onglets.</td></tr>
       <tr><td>3e revue (#712 : L16 à L19)</td><td>3 importants, 1 mineur</td><td class="ok">Tous corrigés avant la PR : historique et index des mentions écrits dans un même commit, sauvegardes de l'éditeur en file, cache des historiques vidé à la restauration, map vide traitée comme un remplacement.</td></tr>
       <tr><td>4e revue (#715 : L20, L21), en 4 passes</td><td>1re passe : 4 importants, 2 mineurs ; puis 2 + 2, 1 + 2 non clos, 2</td><td class="ok">Tous corrigés avant la fusion : curseur sur un message non confirmé, page ou tête refusée, fenêtre qui ne grandit ni ne rétrécit, ordre Firestore conservé, fil lié à son aventure et à son compte, fil élargi ou en erreur jamais gardé au chaud.</td></tr>
+      <tr><td>2e audit des leviers restants</td><td>5 leviers classés</td><td>3 retenus (L22, L23, L24) ; le bestiaire groupé et la présence partagée sont écartés (section 5).</td></tr>
+      <tr><td>5e revue (#717 : L22 à L24), en 3 passes</td><td>1re passe : 1 important, 5 moyens ; puis 3, puis 2</td><td class="ok">Corrigés avant la fusion : délai de 8 s armé dès l'écoute (panneau jamais bloqué), sons écoutés avec la confirmation du serveur, accusé relancé une seule fois à la même valeur et jamais devant un plus récent, profils liés à la génération du chat. Trois défauts antérieurs sont seulement notés (section 8).</td></tr>
     </tbody>
   </table>
   <details><summary>Leviers abandonnés après la 2e revue</summary>
@@ -169,7 +172,7 @@
   </table>
 
   <h2>5. Ce qui reste à gagner (non fait)</h2>
-  <p class="muted">Estimations de l'audit Codex, à confirmer sur une séance. Les deux leviers de la messagerie sont faits (#715, section 7).</p>
+  <p class="muted">Estimations de l'audit Codex, à confirmer sur une séance. Les deux leviers de la messagerie sont faits (#715, section 7), ainsi que trois leviers du 2e audit (#717, section 8).</p>
   <table>
     <thead><tr><th>Levier</th><th class="n">Gain estimé</th><th>Risque</th><th>Pourquoi pas maintenant</th></tr></thead>
     <tbody>
@@ -177,6 +180,8 @@
       <tr><td>Règles VTT : tester les champs avant la fiche liée</td><td class="n">20 – 80 lectures de règles / séance</td><td>faible</td><td>Demande de modifier et redéployer les règles Firestore (à faire depuis la console).</td></tr>
       <tr><td>Court repos, mission depuis la liste, réglages des Statistiques (L13 à L15)</td><td class="n">≈ 25 – 90 lectures / séance</td><td>moyen</td><td>Écartés après la revue Codex : il faut d'abord une lecture fraîche ou une transaction, ce qui mange le gain.</td></tr>
       <tr><td>Documents optionnels absents (ex. <code>story_meta/axes</code>) : mémoriser l'absence</td><td class="n">3 – 8 lectures</td><td>faible</td><td>Gain marginal ; une création distante resterait masquée pendant le TTL.</td></tr>
+      <tr><td>Bestiaire du VTT : fiches absentes lues en une requête <code>documentId() in</code></td><td class="n">≈ 48 lectures de règles / séance</td><td>moyen</td><td>Écarté : seules les règles baissent, et seulement si les tokens arrivent groupés. Les fiches restent lues.</td></tr>
+      <tr><td>Présence : une seule écoute partagée entre le chat et le VTT</td><td class="n">0 – 16 lectures / séance</td><td>faible</td><td>Écarté : gain nul si l'écoute reprend sans relecture, à mesurer avant.</td></tr>
     </tbody>
   </table>
   <h2>6. Détail du 2e lot (PR #712, fusionnée)</h2>
@@ -203,12 +208,26 @@
   </table>
   <p class="muted">Part de ce lot : environ 70 à 560 lectures en moins par séance, aucune écriture.</p>
 
+  <h2>8. Détail du 4e lot (PR #717, fusionnée)</h2>
+  <p>Trois leviers tirés du 2e audit de Codex, relus en 3 passes (section 3). Leurs gains sont comptés dans les totaux et le graphique de la section 1.</p>
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Gain estimé</th><th>Hypothèse</th></tr></thead>
+    <tbody>
+      <tr><td>L22</td><td>VTT, index des sons : en ligne, un index absent ou incomplet livré par le cache local attend la réponse du serveur avant de relire toute la sonothèque</td><td class="n">0 – 640 lectures par entrée au VTT</td><td>640 sons. Le gain n'existe que si l'index est à jour sur le serveur mais absent ou ancien dans le cache du navigateur (cache vidé, nouveau poste, autre onglet en retard) ; sinon 0. Évite aussi une republication de l'index par le MJ. Hors ligne, en cas d'erreur ou sans réponse en 8 s, la sonothèque est relue comme avant.</td></tr>
+      <tr><td>L23</td><td>Messagerie : un accusé de lecture déjà en route n'est pas renvoyé (tiroir refermé puis rouvert sur réseau lent)</td><td class="n">1 écriture + 1 à 2 lectures par doublon</td><td>Environ 1 doublon par joueur et par séance : ≈ 6 écritures, 6 lectures de règles et jusqu'à 6 relectures du « Vu » chez le correspondant.</td></tr>
+      <tr><td>L24</td><td>Messagerie (super-admin) : un profil de membre déjà en cours de lecture, ou un compte supprimé, n'est plus relu à chaque affichage</td><td class="n">≤ 6 lectures + 2 écritures par ouverture</td><td>3 profils incomplets et 3 affichages rapprochés ; plus 1 lecture par affichage et par compte supprimé. 0 si les profils sont complets ou si le MJ n'est pas super-admin.</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Part de ce lot : 0 à environ 660 lectures et 0 à 9 écritures en moins par séance. Le haut de la fourchette ne vient que de L22, dans le cas d'un cache en retard.</p>
+  <p class="muted">Défauts antérieurs relevés par Codex et seulement notés : après un repli sur la sonothèque, un index redevenu valide n'est repris qu'à la session suivante ; sans aucune réponse du serveur, le panneau musique attend les sons et les playlists comme avant ; une publication des profils refusée n'est retentée qu'au rechargement.</p>
+
   <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
 </main>
 
 <script>
   // Lectures évitées par séance : [id, libellé, bas, haut, écritures, hypothèse, PR]
   const PR = [
+    ['L22', 'VTT : index des sons (cache)', 0, 640, '0 – 1', '1 client dont le cache local est en retard sur l\'index (cache vidé, nouveau poste) : 640 sons relus évités ; 0 dans une séance ordinaire', '#717'],
     ['L16', 'Carte MJ : index des mentions @lieu', 58, 237, '—', '30 à 80 missions × 2 à 3 chargements de la carte hors cache (30 min) : 1 lecture au lieu d\'une par mission', '#712'],
     ['L6', 'Discussions des hauts-faits', 60, 180, '—', '10 à 30 hauts-faits passés aux flèches dans la séance (tous clients) × ≈ 6 lectures (2 requêtes, même vides, + règles)', '#711'],
     ['L8', 'Ma besace (Bastion) : clics groupés', 30, 250, '4 – 36', '1 à 3 piles de 3 à 10 unités : (N−1) × (2 lectures + 2 écritures + ≈ 12 lectures de fan-out sur bastion/main et characters)', '#711'],
@@ -216,6 +235,8 @@
     ['L19', 'VTT : concentration en 1 écriture', 21, 56, '3 – 8', '3 à 8 ruptures mixtes (buffs + conditions) : 1 écriture et ≈ 7 relectures de fan-out en moins chacune', '#712'],
     ['L21', 'Messagerie : fil privé gardé 30 s', 30, 320, '—', '15 à 40 retours sur un MP dans les 30 s (tous clients) × 2 à 8 lectures selon le jeton de reprise : à mesurer', '#715'],
     ['L20', 'Messagerie : pagination par curseur', 40, 240, '—', '1 à 2 fils calmes explorés × 1 à 2 clics : 39 puis 79 lectures en moins (≈ 0 dans l\'Aventure en plein jeu)', '#715'],
+    ['L23', 'Messagerie : accusé de lecture en route', 0, 12, '0 – 6', 'Environ 1 doublon par joueur (tiroir refermé puis rouvert sur réseau lent) : 1 écriture, 1 lecture de règle et 1 relecture du « Vu » chacun', '#717'],
+    ['L24', 'Messagerie : profils (super-admin)', 0, 10, '0 – 2', '3 profils incomplets × 3 affichages rapprochés, plus les comptes supprimés : 0 si les profils sont complets', '#717'],
     ['L9', '« Lire » un document d\'objet', 5, 20, '—', '5 à 20 ouvertures d\'un texte déjà présent dans l\'objet ou le catalogue × 1 lecture', '#711'],
     ['L17', 'Éditeur de mission : pas d\'écriture à vide', 0, 0, '5 – 20', '5 à 20 changements de mission sans modification (préparation MJ) : 1 écriture chacun', '#712'],
   ];
@@ -224,7 +245,7 @@
 
   document.getElementById('table-pr').innerHTML = PR.map(([id, label, lo, hi, w, hyp, pr]) =>
     `<tr><td>${id}</td><td><span class="tag">${pr}</span></td><td>${label}</td><td class="n">${hi ? `${fmt(lo)} – ${fmt(hi)}` : '—'}</td><td class="n">${w}</td><td class="muted">${hyp}</td></tr>`).join('') +
-    `<tr><td></td><td></td><td><strong>Total</strong></td><td class="n"><strong>${fmt(PR.reduce((s, r) => s + r[2], 0))} – ${fmt(PR.reduce((s, r) => s + r[3], 0))}</strong></td><td class="n"><strong>12 – 64</strong></td><td></td></tr>`;
+    `<tr><td></td><td></td><td><strong>Total</strong></td><td class="n"><strong>${fmt(PR.reduce((s, r) => s + r[2], 0))} – ${fmt(PR.reduce((s, r) => s + r[3], 0))}</strong></td><td class="n"><strong>12 – 73</strong></td><td></td></tr>`;
 
   function drawChart() {
     const wrap = document.getElementById('chart-pr');
@@ -233,16 +254,17 @@
     const W = Math.max(320, wrap.clientWidth - 32);
     const labelW = Math.min(260, W * 0.42), rowH = 34, top = 6, axisH = 26;
     const H = top + CHART.length * rowH + axisH;
-    const max = Math.ceil(Math.max(...CHART.map(r => r[3])) / 50) * 50 + 10, x0 = labelW + 8, plotW = W - x0 - 46;
+    const hiMax = Math.max(...CHART.map(r => r[3])), step = hiMax > 400 ? 100 : 50;
+    const max = Math.ceil(hiMax / step) * step + step / 5, x0 = labelW + 8, plotW = W - x0 - 46;
     const sx = v => x0 + (v / max) * plotW;
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.setAttribute('width', W); svg.setAttribute('height', H);
-    const ticks = Array.from({ length: Math.floor(max / 50) + 1 }, (_, i) => i * 50);
+    const ticks = Array.from({ length: Math.floor(max / step) + 1 }, (_, i) => i * step);
     let out = '<g class="grid">' + ticks.map(t => `<line x1="${sx(t)}" x2="${sx(t)}" y1="${top}" y2="${top + CHART.length * rowH}"/>`).join('') + '</g>';
     out += '<g class="axis">' + ticks.map(t => `<text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${t}</text>`).join('') + '</g>';
     CHART.forEach(([id, label, lo, hi], i) => {
       const y = top + i * rowH, mid = (lo + hi) / 2, cy = y + rowH / 2;
-      const bw = Math.max(2, sx(mid) - x0);
+      const bw = Math.max(5, sx(mid) - x0);
       out += `<g class="row" data-i="${i}">
         <text x="${labelW}" y="${cy + 4}" text-anchor="end">${id} · ${label}</text>
         <path class="bar" d="M${x0},${cy - 8} h${bw - 4} a4,4 0 0 1 4,4 v8 a4,4 0 0 1 -4,4 h-${bw - 4} z"/>
