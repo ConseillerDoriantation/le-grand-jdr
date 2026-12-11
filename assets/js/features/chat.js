@@ -68,6 +68,7 @@ let _convoMsgs = [];                               // messages du GROUPE ouvert
 let _reads = {};                                   // convoId → millis lus
 let _readsSaved = {};                              // idem, tel qu'ENREGISTRÉ dans chatReads (quota)
 let _readsPending = {};                            // accusés en cours d'envoi (pas de doublon sur réseau lent)
+let _readsRetry = new Set();                       // accusés écartés car en route : relancés si l'envoi échoue
 let _ghosts = new Set();                            // uids confirmés fantômes (compte supprimé) → masqués
 let _unsubGroups = null;
 let _unsubTyping = null, _unsubReads = null;       // « écrit… » (conv ouverte) + « vu » (DM ouvert)
@@ -148,7 +149,7 @@ export async function initChat(uid) {
   _prevUnread = 0;
   _mount();
 
-  _readsSaved = {}; _readsPending = {};
+  _readsSaved = {}; _readsPending = {}; _readsRetry = new Set();
   let reads = {};
   try { const d = await loadChatReads(_uid); reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; }
   catch { reads = {}; }
@@ -923,20 +924,23 @@ const _healing = new Set();
 async function _healMembers(members) {
   if (!STATE.isSuperAdmin) return;
   const adv = STATE.adventure; if (!adv?.id) return;
+  const gen = _chatGen;   // autre aventure / compte pendant les lectures → on s'arrête
+  const key = u => `${gen}|${adv.id}|${u}`;
   adv.memberProfiles = adv.memberProfiles || {};
   const profiles = adv.memberProfiles;
   const toCheck = members.filter(u => {
-    if (_ghosts.has(u) || _healing.has(`${adv.id}|${u}`)) return false;   // compte supprimé / déjà en route
+    if (_ghosts.has(u) || _healing.has(key(u))) return false;   // compte supprimé / déjà en route
     const p = profiles[u];
     return !(p && typeof p === 'object' && p.pseudo && p.avatarIcon !== undefined);
   });
   if (!toCheck.length) return;
-  toCheck.forEach(u => _healing.add(`${adv.id}|${u}`));
+  toCheck.forEach(u => _healing.add(key(u)));
   const patch = {}; let changed = false;
   try {
     for (const u of toCheck) {
       try {
         const d = await loadUserProfile(u);
+        if (gen !== _chatGen) return;           // session de chat remplacée : rien à appliquer
         if (!d) { _ghosts.add(u); continue; }   // compte supprimé
         const entry = { pseudo: d.pseudo || d.email || '', email: d.email || '', avatarIcon: d.avatarIcon || '' };
         profiles[u] = { ...(typeof profiles[u] === 'object' && profiles[u] ? profiles[u] : {}), ...entry };
@@ -948,7 +952,7 @@ async function _healMembers(members) {
     if (_open && _sheet && STATE.adventure?.id === adv.id) _renderSheet();
     if (changed) await saveMemberProfiles(adv.id, patch).catch(() => {});
   } finally {
-    toCheck.forEach(u => _healing.delete(`${adv.id}|${u}`));
+    toCheck.forEach(u => _healing.delete(key(u)));
   }
 }
 
@@ -1229,18 +1233,26 @@ async function _markRead(convoId) {
   // (ouvrir/fermer la bulle ne coûte plus d'écriture ; non-lus et « Vu » inchangés).
   // Un accusé déjà en route qui couvre ce message compte aussi (tiroir refermé
   // puis rouvert sur réseau lent) ; un message plus récent garde son envoi.
-  const covered = Math.max(Number(_readsSaved[convoId]) || 0, Number(_readsPending[convoId]) || 0);
-  if (_latestAt(convoId) <= covered) return;
+  const saved = Number(_readsSaved[convoId]) || 0;
+  const latest = _latestAt(convoId);
+  if (latest <= saved) return;
+  if (latest <= (Number(_readsPending[convoId]) || 0)) { _readsRetry.add(convoId); return; }
   if (!_canWrite()) return;
   const value = _reads[convoId];
   const gen = _chatGen;
   _readsPending[convoId] = value;
+  let ok = false;
   try {
     await saveChatRead(_uid, convoId, value);
+    ok = true;
     if (gen === _chatGen) _readsSaved[convoId] = Math.max(Number(_readsSaved[convoId]) || 0, value);
-  } catch { /* non bloquant : le prochain accusé réessaie */ }
+  } catch { /* non bloquant : relancé une fois si une demande a été écartée entre-temps */ }
   finally {
-    if (gen === _chatGen && _readsPending[convoId] === value) delete _readsPending[convoId];
+    if (gen === _chatGen && _readsPending[convoId] === value) {
+      delete _readsPending[convoId];
+      // Une seule relance par demande écartée : pas de boucle si l'échec persiste.
+      if (_readsRetry.delete(convoId) && !ok) void _markRead(convoId);
+    }
   }
 }
 

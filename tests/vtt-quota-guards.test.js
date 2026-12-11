@@ -134,7 +134,7 @@ test('2e passe : présence, notes, accusés de lecture et KO ennemi sans écritu
   assert.match(mini, /notes\[idx\] = \{ \.\.\.notes\[idx\], titre: draft\.titre\.trim\(\) \|\| 'Sans titre', contenu: draft\.contenu \}/);
   assert.match(vtt, /void _msFlushNoteDrafts\(\);/);
   // Chat : accusé de lecture seulement s'il y a un message plus récent.
-  assert.match(chat, /if \(_latestAt\(convoId\) <= covered\) return;/);
+  assert.match(chat, /if \(latest <= saved\) return;/);
   // Ennemi à 0 PV : PV + « Inconscient » (+ suivi `sauf` + usages riposte/zero) dans le même updateDoc.
   assert.match(vtt, /\{ hp:newHp, \.\.\.\(downedConds \? \{ conditions: downedConds \} : \{\}\), \.\.\.\(_dmgTypesPatch \|\| \{\}\), \.\.\.\(_usePatch \|\| \{\}\) \}/);
   assert.match(vtt, /\.\.\.\(downed \? \{ conditions: downed \} : \{\}\) \}\);/);
@@ -260,19 +260,24 @@ test('une rupture de concentration écrit buffs et conditions de la cible en une
 test('index des sons : en ligne, un index absent ou incomplet du cache attend le serveur', () => {
   const music = readSource(new URL('../assets/js/features/vtt/vtt-music.js', import.meta.url));
   assert.match(music, /onSnapshot\(_soundsIndexRef\(\), \{ includeMetadataChanges: true \}, snap => \{/);
-  assert.match(music, /if \(!usable && snap\.metadata\.fromCache && navigator\.onLine\) return;/);
+  assert.match(music, /if \(!usable && snap\.metadata\.fromCache && navigator\.onLine\) \{\n\s*waitTimer \?\?= setTimeout\(\(\) => \{ waitTimer = null; useCollection\(\); \}, SERVER_WAIT_MS\);/);
+  assert.match(music, /VS\.unsubs\.push\(stopWaiting\);/);
+  assert.match(music, /onSnapshot\(_sonsCol\(\), \{ includeMetadataChanges: true \}/);
   assert.match(music, /if \(json === indexJson\) return;/);
   assert.match(music, /if \(!usable\) \{ useCollection\(\); return; \}/);
 });
 
 test('messagerie : un accusé de lecture en route n’est pas renvoyé', () => {
-  assert.match(chat, /Math\.max\(Number\(_readsSaved\[convoId\]\) \|\| 0, Number\(_readsPending\[convoId\]\) \|\| 0\)/);
+  assert.match(chat, /if \(latest <= \(Number\(_readsPending\[convoId\]\) \|\| 0\)\) \{ _readsRetry\.add\(convoId\); return; \}/);
+  assert.match(chat, /if \(_readsRetry\.delete\(convoId\) && !ok\) void _markRead\(convoId\);/);
   assert.match(chat, /_readsPending\[convoId\] = value;/);
-  assert.match(chat, /if \(gen === _chatGen && _readsPending\[convoId\] === value\) delete _readsPending\[convoId\];/);
-  assert.match(chat, /_readsSaved = \{\}; _readsPending = \{\};/);
+  assert.match(chat, /if \(gen === _chatGen && _readsPending\[convoId\] === value\) \{\n\s*delete _readsPending\[convoId\];/);
+  assert.match(chat, /_readsSaved = \{\}; _readsPending = \{\}; _readsRetry = new Set\(\);/);
 });
 
 test('messagerie : profils des membres ni relus ni republiés pendant une réparation en cours', () => {
-  assert.match(chat, /if \(_ghosts\.has\(u\) \|\| _healing\.has\(`\$\{adv\.id\}\|\$\{u\}`\)\) return false;/);
-  assert.match(chat, /toCheck\.forEach\(u => _healing\.delete\(`\$\{adv\.id\}\|\$\{u\}`\)\);/);
+  assert.match(chat, /if \(_ghosts\.has\(u\) \|\| _healing\.has\(key\(u\)\)\) return false;/);
+  assert.match(chat, /const key = u => `\$\{gen\}\|\$\{adv\.id\}\|\$\{u\}`;/);
+  assert.match(chat, /if \(gen !== _chatGen\) return;           \/\/ session de chat remplacée/);
+  assert.match(chat, /toCheck\.forEach\(u => _healing\.delete\(key\(u\)\)\);/);
 });
