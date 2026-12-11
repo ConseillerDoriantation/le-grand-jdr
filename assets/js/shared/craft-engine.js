@@ -12,9 +12,11 @@
 
 /** Configuration par défaut (surchargée par world/craft_config côté app). */
 export const DEFAULT_CRAFT_CONFIG = {
-  // Dernier palier directement fabricable. Les raretés supérieures passent par
-  // la reforge ; le moteur reste volontairement borné à trois recettes.
-  maxTier: 3,
+  // Dernier palier directement FABRICABLE. Par défaut 1★ : on ne forge que du
+  // commun, toutes les raretés supérieures s'obtiennent par la reforge. Le MJ
+  // peut rehausser (jusqu'à ★★★) dans Artisanat › Fabriquer. Les recettes 2★/3★
+  // restent définies car la reforge les consomme (cf. reforge.js).
+  maxTier: 1,
   // Catégorie d'objet → discipline (éditable par le MJ).
   categorieDiscipline: {
     armeCaC: 'forge', armeDist: 'confection', armeMagique: 'orfevre',

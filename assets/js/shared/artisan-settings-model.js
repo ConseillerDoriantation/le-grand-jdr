@@ -127,7 +127,7 @@ export function mergeArtisanSettings(craftStored = {}, upgradeStored = {}) {
     disc,
     cats: clone(craft.categorieDiscipline),
     craft: {
-      maxTier: clamp(craft.maxTier ?? 3, 1, 3),
+      maxTier: clamp(craft.maxTier ?? 1, 1, 3),
       dd: clone(craft.ddParPalier),
       qty: clone(craft.quantiteParPalier),
       fail: Math.round(clamp(craft.refundFractionOnFail, 0, 1) * 100),
