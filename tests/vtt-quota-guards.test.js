@@ -260,7 +260,8 @@ test('une rupture de concentration écrit buffs et conditions de la cible en une
 test('index des sons : en ligne, un index absent ou incomplet du cache attend le serveur', () => {
   const music = readSource(new URL('../assets/js/features/vtt/vtt-music.js', import.meta.url));
   assert.match(music, /onSnapshot\(_soundsIndexRef\(\), \{ includeMetadataChanges: true \}, snap => \{/);
-  assert.match(music, /if \(!usable && snap\.metadata\.fromCache && navigator\.onLine\) \{\n\s*waitTimer \?\?= setTimeout\(\(\) => \{ waitTimer = null; useCollection\(\); \}, SERVER_WAIT_MS\);/);
+  assert.match(music, /if \(!usable && snap\.metadata\.fromCache && navigator\.onLine\) \{ armWaiting\(\); return; \}/);
+  assert.match(music, /VS\.unsubs\.push\(stopWaiting\);\n\s*armWaiting\(\);/);
   assert.match(music, /VS\.unsubs\.push\(stopWaiting\);/);
   assert.match(music, /onSnapshot\(_sonsCol\(\), \{ includeMetadataChanges: true \}/);
   assert.match(music, /if \(json === indexJson\) return;/);
@@ -269,9 +270,9 @@ test('index des sons : en ligne, un index absent ou incomplet du cache attend le
 
 test('messagerie : un accusé de lecture en route n’est pas renvoyé', () => {
   assert.match(chat, /if \(latest <= \(Number\(_readsPending\[convoId\]\) \|\| 0\)\) \{ _readsRetry\.add\(convoId\); return; \}/);
-  assert.match(chat, /if \(_readsRetry\.delete\(convoId\) && !ok\) void _markRead\(convoId\);/);
   assert.match(chat, /_readsPending\[convoId\] = value;/);
-  assert.match(chat, /if \(gen === _chatGen && _readsPending\[convoId\] === value\) \{\n\s*delete _readsPending\[convoId\];/);
+  assert.match(chat, /&& value > \(Number\(_readsSaved\[convoId\]\) \|\| 0\)\) await _sendRead\(convoId, value, gen\);/);
+  assert.match(chat, /if \(gen === _chatGen && _readsPending\[convoId\] === value\) delete _readsPending\[convoId\];/);
   assert.match(chat, /_readsSaved = \{\}; _readsPending = \{\}; _readsRetry = new Set\(\);/);
 });
 

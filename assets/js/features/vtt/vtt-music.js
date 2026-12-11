@@ -190,15 +190,14 @@ function _startMusicCatalogListeners() {
     const SERVER_WAIT_MS = 8000;
     let indexJson, waitTimer = null;
     const stopWaiting = () => { clearTimeout(waitTimer); waitTimer = null; };
+    const armWaiting = () => { waitTimer ??= setTimeout(() => { waitTimer = null; useCollection(); }, SERVER_WAIT_MS); };
     VS.unsubs.push(stopWaiting);
+    armWaiting();   // dès l'écoute : le SDK peut ne rien livrer tant que le serveur ne répond pas
     VS.unsubs.push(onSnapshot(_soundsIndexRef(), { includeMetadataChanges: true }, snap => {
       if (fromCollection) return;               // la collection fait foi pour cette session
       const d = snap.data();
       const usable = d?.complete === true;
-      if (!usable && snap.metadata.fromCache && navigator.onLine) {
-        waitTimer ??= setTimeout(() => { waitTimer = null; useCollection(); }, SERVER_WAIT_MS);
-        return;
-      }
+      if (!usable && snap.metadata.fromCache && navigator.onLine) { armWaiting(); return; }
       stopWaiting();
       const json = JSON.stringify(d ?? null);
       if (json === indexJson) return;           // métadonnées seules : rien à refaire

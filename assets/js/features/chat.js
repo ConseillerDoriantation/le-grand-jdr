@@ -938,6 +938,7 @@ async function _healMembers(members) {
   const patch = {}; let changed = false;
   try {
     for (const u of toCheck) {
+      if (gen !== _chatGen) return;             // session de chat remplacée : rien à appliquer
       try {
         const d = await loadUserProfile(u);
         if (gen !== _chatGen) return;           // session de chat remplacée : rien à appliquer
@@ -948,6 +949,7 @@ async function _healMembers(members) {
         changed = true;
       } catch { /* accès refusé → on ignore, la liste reste bonne */ }
     }
+    if (gen !== _chatGen) return;
     // Le patch vise l'aventure d'origine ; la fiche n'est re-rendue que si on y est encore.
     if (_open && _sheet && STATE.adventure?.id === adv.id) _renderSheet();
     if (changed) await saveMemberProfiles(adv.id, patch).catch(() => {});
@@ -1240,19 +1242,22 @@ async function _markRead(convoId) {
   if (!_canWrite()) return;
   const value = _reads[convoId];
   const gen = _chatGen;
+  const ok = await _sendRead(convoId, value, gen);
+  // Une demande a été écartée pendant l'envoi et il a échoué : on renvoie UNE
+  // fois la même valeur (pas de recalcul, pas de boucle si l'échec persiste).
+  if (gen === _chatGen && _readsRetry.delete(convoId) && !ok
+      && value > (Number(_readsSaved[convoId]) || 0)) await _sendRead(convoId, value, gen);
+}
+async function _sendRead(convoId, value, gen) {
   _readsPending[convoId] = value;
-  let ok = false;
   try {
     await saveChatRead(_uid, convoId, value);
-    ok = true;
     if (gen === _chatGen) _readsSaved[convoId] = Math.max(Number(_readsSaved[convoId]) || 0, value);
-  } catch { /* non bloquant : relancé une fois si une demande a été écartée entre-temps */ }
-  finally {
-    if (gen === _chatGen && _readsPending[convoId] === value) {
-      delete _readsPending[convoId];
-      // Une seule relance par demande écartée : pas de boucle si l'échec persiste.
-      if (_readsRetry.delete(convoId) && !ok) void _markRead(convoId);
-    }
+    return true;
+  } catch {
+    return false;   // non bloquant : l'accusé suivant (ou la relance) réessaie
+  } finally {
+    if (gen === _chatGen && _readsPending[convoId] === value) delete _readsPending[convoId];
   }
 }
 
