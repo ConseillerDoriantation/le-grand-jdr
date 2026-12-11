@@ -67,6 +67,7 @@ let _groups  = [];                                 // convos de groupe où je su
 let _convoMsgs = [];                               // messages du GROUPE ouvert
 let _reads = {};                                   // convoId → millis lus
 let _readsSaved = {};                              // idem, tel qu'ENREGISTRÉ dans chatReads (quota)
+let _readsPending = {};                            // accusés en cours d'envoi (pas de doublon sur réseau lent)
 let _ghosts = new Set();                            // uids confirmés fantômes (compte supprimé) → masqués
 let _unsubGroups = null;
 let _unsubTyping = null, _unsubReads = null;       // « écrit… » (conv ouverte) + « vu » (DM ouvert)
@@ -147,7 +148,7 @@ export async function initChat(uid) {
   _prevUnread = 0;
   _mount();
 
-  _readsSaved = {};
+  _readsSaved = {}; _readsPending = {};
   let reads = {};
   try { const d = await loadChatReads(_uid); reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; }
   catch { reads = {}; }
@@ -916,30 +917,39 @@ function _renderSheet() {
 // super-admin). Un compte SUPPRIMÉ (doc users absent) est marqué fantôme → masqué.
 // Affichage immédiat (mémoire) + persistance best-effort (profite à tous si tu es
 // admin de l'aventure). Sans ça, la liste reste correcte (source = accessList).
+// Profils en cours de lecture (aventure|uid) : la fiche se re-rend à chaque
+// sélection, sans relire ni republier un profil déjà en route.
+const _healing = new Set();
 async function _healMembers(members) {
   if (!STATE.isSuperAdmin) return;
   const adv = STATE.adventure; if (!adv?.id) return;
   adv.memberProfiles = adv.memberProfiles || {};
   const profiles = adv.memberProfiles;
   const toCheck = members.filter(u => {
+    if (_ghosts.has(u) || _healing.has(`${adv.id}|${u}`)) return false;   // compte supprimé / déjà en route
     const p = profiles[u];
     return !(p && typeof p === 'object' && p.pseudo && p.avatarIcon !== undefined);
   });
   if (!toCheck.length) return;
-  const patch = {}; let changed = false, ghostFound = false;
-  for (const u of toCheck) {
-    try {
-      const d = await loadUserProfile(u);
-      if (!d) { _ghosts.add(u); ghostFound = true; continue; }   // compte supprimé
-      const entry = { pseudo: d.pseudo || d.email || '', email: d.email || '', avatarIcon: d.avatarIcon || '' };
-      profiles[u] = { ...(typeof profiles[u] === 'object' && profiles[u] ? profiles[u] : {}), ...entry };
-      patch[`memberProfiles.${u}`] = profiles[u];
-      changed = true;
-    } catch { /* accès refusé → on ignore, la liste reste bonne */ }
+  toCheck.forEach(u => _healing.add(`${adv.id}|${u}`));
+  const patch = {}; let changed = false;
+  try {
+    for (const u of toCheck) {
+      try {
+        const d = await loadUserProfile(u);
+        if (!d) { _ghosts.add(u); continue; }   // compte supprimé
+        const entry = { pseudo: d.pseudo || d.email || '', email: d.email || '', avatarIcon: d.avatarIcon || '' };
+        profiles[u] = { ...(typeof profiles[u] === 'object' && profiles[u] ? profiles[u] : {}), ...entry };
+        patch[`memberProfiles.${u}`] = profiles[u];
+        changed = true;
+      } catch { /* accès refusé → on ignore, la liste reste bonne */ }
+    }
+    // Le patch vise l'aventure d'origine ; la fiche n'est re-rendue que si on y est encore.
+    if (_open && _sheet && STATE.adventure?.id === adv.id) _renderSheet();
+    if (changed) await saveMemberProfiles(adv.id, patch).catch(() => {});
+  } finally {
+    toCheck.forEach(u => _healing.delete(`${adv.id}|${u}`));
   }
-  if (_open && _sheet) _renderSheet();
-  if (changed) saveMemberProfiles(adv.id, patch).catch(() => {});
-  void ghostFound;
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
@@ -1217,13 +1227,21 @@ async function _markRead(convoId) {
   _notify();                       // titre d'onglet à jour après lecture
   // Quota : aucun message depuis le dernier accusé ENREGISTRÉ → rien à écrire
   // (ouvrir/fermer la bulle ne coûte plus d'écriture ; non-lus et « Vu » inchangés).
-  if (_latestAt(convoId) <= (Number(_readsSaved[convoId]) || 0)) return;
+  // Un accusé déjà en route qui couvre ce message compte aussi (tiroir refermé
+  // puis rouvert sur réseau lent) ; un message plus récent garde son envoi.
+  const covered = Math.max(Number(_readsSaved[convoId]) || 0, Number(_readsPending[convoId]) || 0);
+  if (_latestAt(convoId) <= covered) return;
   if (!_canWrite()) return;
   const value = _reads[convoId];
+  const gen = _chatGen;
+  _readsPending[convoId] = value;
   try {
     await saveChatRead(_uid, convoId, value);
-    _readsSaved[convoId] = Math.max(Number(_readsSaved[convoId]) || 0, value);
-  } catch { /* non bloquant */ }
+    if (gen === _chatGen) _readsSaved[convoId] = Math.max(Number(_readsSaved[convoId]) || 0, value);
+  } catch { /* non bloquant : le prochain accusé réessaie */ }
+  finally {
+    if (gen === _chatGen && _readsPending[convoId] === value) delete _readsPending[convoId];
+  }
 }
 
 // ── Messages privés (DM) ────────────────────────────────────────────────────

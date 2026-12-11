@@ -177,10 +177,21 @@ function _startMusicCatalogListeners() {
         if (STATE.isAdmin && !indexed && !snap.metadata.fromCache) { indexed = true; void _rebuildSoundsIndex(list); }
       }, err => { console.warn('[vtt music] lecture vttSons refusée/échouée:', err?.code || err); soundsReady = true; done(); }));
     };
-    VS.unsubs.push(onSnapshot(_soundsIndexRef(), snap => {
+    // Quota : le cache IndexedDB peut livrer d'abord un index absent ou ancien
+    // (incomplet). En ligne, on attend la réponse du serveur avant de basculer
+    // sur la collection complète (≈ 1 lecture par son) — comme collection-index.js.
+    // includeMetadataChanges : sinon la confirmation serveur d'un état inchangé
+    // n'est jamais livrée et le repli ne partirait pas.
+    let indexJson;
+    VS.unsubs.push(onSnapshot(_soundsIndexRef(), { includeMetadataChanges: true }, snap => {
       if (fromCollection) return;               // la collection fait foi pour cette session
       const d = snap.data();
-      if (d?.complete !== true) { useCollection(); return; }
+      const usable = d?.complete === true;
+      if (!usable && snap.metadata.fromCache && navigator.onLine) return;
+      const json = JSON.stringify(d ?? null);
+      if (json === indexJson) return;           // métadonnées seules : rien à refaire
+      indexJson = json;
+      if (!usable) { useCollection(); return; }
       applySounds(Object.entries(d.sounds || {}).map(([id, snd]) => ({ id, ...snd })));
     }, err => { console.warn('[vtt music] index des sons illisible:', err?.code || err); useCollection(); }));
 

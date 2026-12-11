@@ -77,9 +77,12 @@ plancher. Les leviers restants valent chacun quelques pourcents.
 | L19 ✅ | **VTT, rupture de concentration** : buffs en sursis et conditions rompues de la cible en 1 écriture au lieu de 2 | 1 écriture + ~7 relectures par rupture mixte | trivial | faible : la cascade des effets liés part après l'écriture, comme avant | oui |
 | L20 ✅ | **Messagerie, « Messages plus anciens » par curseur** (`features/chat/chat-thread.js`) : la tête (40 derniers) reste écoutée, chaque clic ajoute une page écoutée depuis un curseur au lieu de relancer la requête avec une limite plus grande | 1er clic 80 → 41 lectures, 2e 120 → 41, etc. (≈ 40 à 120 par fil exploré) | moyen | faible : pages réactives (éditions, réactions, suppressions), ordre Firestore conservé ; si de nouveaux messages font glisser la tête au-delà de la 1re page, le fil revient à une fenêtre bornée couvrant l'affiché (relue une fois, comme l'ancien « charger plus ») ; curseur local non confirmé → page différée ; page refusée → réessayable | oui |
 | L21 ✅ | **Messagerie, dernier fil privé gardé 30 s** après l'avoir quitté (aller-retour vers l'Aventure, tiroir refermé puis rouvert) | jusqu'à 40 lectures + la lecture de règle (`chatConvos`) par retour ; avec la persistance IndexedDB et le jeton de reprise, souvent bien moins : **à mesurer** | trivial | faible : un seul fil gardé, tête seule (l'historique chargé repart à 40) ; jamais un fil en erreur ; fermé au changement d'aventure ou de compte, s'il disparaît de mes conversations, ou sur erreur d'accès | oui |
+| L22 ✅ | **VTT, index des sons** (`vtt/soundsIndex`) : en ligne, un index absent ou incomplet livré par le cache IndexedDB attend la réponse du serveur avant de basculer sur `vttSons` complet (`includeMetadataChanges`, comme `collection-index.js`) | 0 à ≈ 640 lectures par entrée au VTT quand l'index existe côté serveur mais pas (ou ancien) dans le cache local ; évite aussi la republication de l'index qui s'ensuivait côté MJ | trivial | faible : index exploitable du cache affiché tout de suite ; hors ligne ou sur erreur, repli sur la collection comme avant | oui |
+| L23 ✅ | **Messagerie, accusés de lecture en route** : un accusé déjà envoyé (pas encore confirmé) qui couvre le dernier message n'est pas renvoyé (tiroir refermé puis rouvert sur réseau lent) | ≈ 1 écriture + lecture de règle par doublon (≈ 6 par séance) | trivial | faible : un message plus récent garde son envoi ; échec → l'accusé suivant réessaie ; remis à zéro avec la génération du chat | oui |
+| L24 ✅ | **Messagerie, réparation des profils** (super-admin) : un profil déjà en cours de lecture ou un compte supprimé n'est plus relu à chaque rendu de la fiche des membres | ≤ 6 lectures + 2 écritures par ouverture concurrente ; 1 lecture par rendu et par compte supprimé | trivial | faible : garde par aventure et uid, levée en fin de traitement (même en erreur) | oui |
 | L5 ✅ | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
 
-L1, L4 à L12 et L16 à L21 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `BAG_DEPOSIT_BURST_MS` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
+L1, L4 à L12 et L16 à L24 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `BAG_DEPOSIT_BURST_MS` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
 `VTT_HIDDEN_PAUSE_MS` dans `vtt.js`, `watchTyping(convoId)` dans `data/chat-repo.js`). L3 est écarté
 (décision MJ : garder la règle fluide chez les joueurs), L13 à L15 aussi (risque de donnée périmée relevé par la revue Codex, pour un gain de quelques lectures). L2 ne vaut le coup
 que si la boutique grossit encore.
@@ -101,6 +104,13 @@ que si la boutique grossit encore.
   de la fiche → change une règle métier.
 - **Statistiques** (≈ 4-5 petits documents par visite, déjà en cache TTL) :
   négligeable.
+- **Bestiaire du VTT en une requête `documentId() in`** au lieu d'un `getDoc`
+  par fiche absente (audit Codex, 2e tour) : seules les lectures de règles
+  baisseraient (≈ 48 par séance, si les tokens arrivent groupés) ; les fiches
+  restent lues. Gain incertain pour un effort moyen.
+- **Présence partagée chat ↔ VTT avec fermeture différée** : le SDK partage
+  déjà la requête quand les deux écrans se recouvrent ; le gain (0 à ≈ 16
+  lectures) dépend d'une reprise facturée qu'il faudrait d'abord mesurer.
 - `npc_affinites`, `bastionAnnonces`, `availabilities` (TTL 5 min) : relus à
   chaque visite après expiration, mais petits et bornés ; à revoir seulement si
   une mesure les fait remonter.
