@@ -271,7 +271,7 @@ test('index des sons : en ligne, un index absent ou incomplet du cache attend le
 test('messagerie : un accusé de lecture en route n’est pas renvoyé', () => {
   assert.match(chat, /if \(latest <= \(Number\(_readsPending\[convoId\]\) \|\| 0\)\) \{ _readsRetry\.add\(convoId\); return; \}/);
   assert.match(chat, /_readsPending\[convoId\] = value;/);
-  assert.match(chat, /&& value > \(Number\(_readsSaved\[convoId\]\) \|\| 0\)\) await _sendRead\(convoId, value, gen\);/);
+  assert.match(chat, /&& !\(\(Number\(_readsPending\[convoId\]\) \|\| 0\) > value\)\) await _sendRead\(convoId, value, gen\);/);
   assert.match(chat, /if \(gen === _chatGen && _readsPending\[convoId\] === value\) delete _readsPending\[convoId\];/);
   assert.match(chat, /_readsSaved = \{\}; _readsPending = \{\}; _readsRetry = new Set\(\);/);
 });

@@ -1244,9 +1244,11 @@ async function _markRead(convoId) {
   const gen = _chatGen;
   const ok = await _sendRead(convoId, value, gen);
   // Une demande a été écartée pendant l'envoi et il a échoué : on renvoie UNE
-  // fois la même valeur (pas de recalcul, pas de boucle si l'échec persiste).
+  // fois la même valeur (pas de recalcul, pas de boucle si l'échec persiste),
+  // sauf si un accusé plus récent est déjà en route (il ne doit pas reculer).
   if (gen === _chatGen && _readsRetry.delete(convoId) && !ok
-      && value > (Number(_readsSaved[convoId]) || 0)) await _sendRead(convoId, value, gen);
+      && value > (Number(_readsSaved[convoId]) || 0)
+      && !((Number(_readsPending[convoId]) || 0) > value)) await _sendRead(convoId, value, gen);
 }
 async function _sendRead(convoId, value, gen) {
   _readsPending[convoId] = value;
