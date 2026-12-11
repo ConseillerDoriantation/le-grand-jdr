@@ -127,7 +127,11 @@ const _groupUnread = (g) => (g.lastSenderId && g.lastSenderId !== _uid && _lastM
 const _totalUnread = () => _advUnread() + _groups.reduce((s, g) => s + _groupUnread(g), 0);
 
 // ── Cycle de vie ──────────────────────────────────────────────────────────────
+// Génération : une initialisation dépassée (déconnexion, autre aventure pendant
+// l'attente de chatReads) ne touche plus à l'état et ne s'abonne pas.
+let _chatGen = 0;
 export async function initChat(uid) {
+  const gen = ++_chatGen;
   _uid = uid || STATE.user?.uid || null;
   _teardownListeners();
   _advMsgs = []; _groups = []; _convoMsgs = []; _open = false; _view = 'convo'; _openId = ADV;
@@ -143,8 +147,11 @@ export async function initChat(uid) {
   _mount();
 
   _readsSaved = {};
-  try { const d = await loadChatReads(_uid); _reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; _readsSaved = { ..._reads }; }
-  catch { _reads = {}; }
+  let reads = {};
+  try { const d = await loadChatReads(_uid); reads = { ...d, [ADV]: Number(d[ADV] ?? d.at) || 0 }; }
+  catch { reads = {}; }
+  if (gen !== _chatGen) return;
+  _reads = reads; _readsSaved = { ...reads };
 
   _subscribeAdv();
 
@@ -163,6 +170,7 @@ export async function initChat(uid) {
 document.addEventListener('app:session-releasing', () => { try { teardownChat(); } catch { /* noop */ } });
 
 export function teardownChat() {
+  _chatGen++;
   _teardownListeners();
   document.getElementById('chat-widget')?.remove();
   document.body.classList.remove('chat-drawer-pinned');
@@ -323,7 +331,8 @@ function _newThread(convoId, onChange, onError) {
   const thread = createMessageThread({
     watch: (range, onList, onErr) => watchConvoMessages(convoId, range, onList, onErr),
     pageSize: HISTORY,
-    atMillis: _atMillis,
+    // Message local pas encore confirmé : pas de curseur serveur possible.
+    canUseCursor: snap => !snap?.metadata?.hasPendingWrites,
     onChange: () => onChange(thread),
     onError: err => onError(thread, err),
   });
@@ -363,7 +372,9 @@ function _parkConvo() {
   if (!thread) return;
   _dropParked();
   const id = _openId;
-  if (!id || id === ADV) { thread.stop(); return; }
+  // Fil en erreur (accès retiré…) : jamais remis au chaud.
+  if (!id || id === ADV || thread.failed()) { thread.stop(); return; }
+  thread.trimToHead();   // l'historique chargé repart à 40, comme avant
   _parked = { id, thread, timer: setTimeout(_dropParked, PARKED_MS) };
 }
 function _dropParked() {

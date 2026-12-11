@@ -10,7 +10,7 @@
 // portée (aventure + uid) avant d'appeler.
 
 import {
-  db, collection, query, where, orderBy, limit, startAt, endAt, onSnapshot, addDoc, updateDoc,
+  db, collection, query, where, orderBy, limit, startAt, onSnapshot, addDoc, updateDoc,
   serverTimestamp, doc, getDoc, getDocFromCache, setDoc, deleteDoc, deleteField,
 } from '../config/firebase.js';
 import { getCurrentAdventureId } from './firestore.js';
@@ -27,11 +27,11 @@ export function watchMyConvos(uid, onList, onError) {
     snap => onList(_rows(snap)), onError);
 }
 // Messages d'une conversation, du plus ancien au plus récent (voir
-// features/chat/chat-thread.js) : les `max` derniers ; `max` à partir du
-// curseur `startAtDoc` (inclus) vers le passé ; ou tous ceux depuis
-// `endAtDoc` (inclus). onList reçoit aussi le curseur du plus ancien.
-export function watchConvoMessages(convoId, { max, startAtDoc, endAtDoc } = {}, onList, onError) {
-  const range = endAtDoc ? [endAt(endAtDoc)] : [...(startAtDoc ? [startAt(startAtDoc)] : []), limit(max)];
+// features/chat/chat-thread.js) : les `max` derniers, ou `max` à partir du
+// curseur `startAtDoc` (inclus) vers le passé. onList reçoit aussi le
+// curseur du plus ancien.
+export function watchConvoMessages(convoId, { max, startAtDoc } = {}, onList, onError) {
+  const range = [...(startAtDoc ? [startAt(startAtDoc)] : []), limit(max)];
   return onSnapshot(
     query(_col('chatMessages'), where('convoId', '==', convoId), orderBy('at', 'desc'), ...range),
     snap => onList(_rows(snap).reverse(), snap.docs[snap.docs.length - 1] || null), onError);
