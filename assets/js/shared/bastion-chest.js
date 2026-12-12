@@ -75,3 +75,39 @@ export function planBastionDeposit({ bastion, character, key, amount, available,
     message: `${amount} × ${item.nom} déposé au coffre.`,
   };
 }
+
+// Copie unitaire rendue à la fiche : l'objet d'origine (dépôt, production liée
+// au catalogue), sinon un objet minimal. Les règles Firestore refont ce calcul.
+export function bastionChestTemplate(entry) {
+  return entry.originalItem ? { ...entry.originalItem, qte: 1 } : { nom: entry.nom, icone: entry.emoji || '📦', qte: 1 };
+}
+
+// Retrait : la ligne perd `amount` unités (disparaît à zéro) et la fiche reçoit
+// autant de copies unitaires. `lastItemWithdraw` (ligne + index) lie les deux
+// écritures pour les règles, comme `lastItemDeposit` pour un dépôt.
+export function planBastionWithdraw({ bastion, character, entryId, amount, actorUid, id, now = Date.now() }) {
+  const chest = bastion.coffre || [];
+  const index = chest.findIndex(entry => entry.id === entryId);
+  const entry = chest[index];
+  const qty = entry?.quantite;
+  if (!entry || !Number.isSafeInteger(amount) || amount < 1 || !Number.isSafeInteger(qty) || amount > qty) {
+    throw new BastionChestError('Quantité indisponible : le coffre a changé. Réessaie.');
+  }
+  const coffre = amount === qty
+    ? chest.filter((_, i) => i !== index)
+    : chest.map((line, i) => i === index ? { ...line, quantite: qty - amount } : line);
+  const item = bastionChestTemplate(entry);
+  const week = bastion.semaine ?? 1;
+  const historique = [{ week, type: 'retrait_item', msg: `📤 ${character.nom || 'Un héros'} retire ${amount}× ${entry.nom || '?'}`.slice(0, 280), ts: now, transferId: id },
+    ...(bastion.historique || []).slice(0, 29)];
+  return {
+    bastionPatch: { coffre, historique, lastItemWithdraw: { id, uid: actorUid, charId: character.id, entryId, chestIndex: index, amount } },
+    character: {
+      inventaire: [...(character.inventaire || []), ...Array.from({ length: amount }, () => ({ ...item }))],
+      ...inventoryHistoryPayload(character, makeInventoryHistoryEntry('receive', item, amount, {
+        id, at: now, actorUid, source: bastion.nom,
+      })),
+    },
+    message: `${amount} × ${entry.nom} récupéré.`,
+  };
+}

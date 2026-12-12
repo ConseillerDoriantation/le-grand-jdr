@@ -450,6 +450,61 @@ service cloud.firestore {
         ));
     }
 
+    // Retrait d'objet : une ligne du coffre perd `amount` unités (disparaît à zéro)
+    // et la fiche reçoit autant de copies unitaires de l'objet d'origine, dans la
+    // même transaction. Le marqueur lastItemWithdraw désigne la ligne (id + index).
+    function bastionItemWithdrawAllowed(adventureId, before, after) {
+      let withdraw = after.get('lastItemWithdraw', {});
+      let charId = withdraw.get('charId', '');
+      let charPath = /databases/$(database)/documents/adventures/$(adventureId)/characters/$(charId);
+      let chest = before.get('coffre', []);
+      let index = withdraw.get('chestIndex', -1);
+      let history = before.get('historique', []);
+      let nextHistory = after.get('historique', []);
+      return after.diff(before).affectedKeys().hasOnly(['coffre', 'historique', 'lastItemWithdraw']) &&
+        withdraw.get('id', '') is string && withdraw.id != '' &&
+        withdraw.id != before.get('lastItemWithdraw', {}).get('id', '') &&
+        withdraw.get('uid', '') == request.auth.uid &&
+        withdraw.get('amount', 0) is int && withdraw.amount > 0 &&
+        index is int && index >= 0 && index < chest.size() &&
+        chest[index].get('id', '') == withdraw.get('entryId', '') &&
+        charId is string && charId != '' && canControlAdventureCharacter(adventureId, charId) &&
+        nextHistory is list && nextHistory.size() > 0 &&
+        nextHistory[0].get('transferId', '') == withdraw.id && nextHistory[0].get('type', '') == 'retrait_item' &&
+        nextHistory[0].get('msg', '').size() <= 280 &&
+        nextHistory == [nextHistory[0]].concat(history.size() > 29 ? history[0:29] : history) &&
+        bastionItemWithdrawChestAllowed(chest, after.get('coffre', []), index, withdraw.amount) &&
+        bastionItemWithdrawCreditAllowed(get(charPath).data, getAfter(charPath).data, chest[index], withdraw.amount);
+    }
+    function bastionItemWithdrawChestAllowed(chest, nextChest, index, amount) {
+      let entry = chest[index];
+      let qty = entry.get('quantite', 0);
+      let prefix = index == 0 ? [] : chest[0:index];
+      let suffix = index + 1 == chest.size() ? [] : chest[index + 1:chest.size()];
+      return qty is int && amount <= qty && nextChest is list && (
+        (qty == amount && nextChest == prefix.concat(suffix)) ||
+        (qty > amount && nextChest.size() == chest.size() &&
+          nextChest[index].get('quantite', 0) == qty - amount &&
+          nextChest[index].diff(entry).affectedKeys().hasOnly(['quantite']) &&
+          nextChest == prefix.concat([nextChest[index]]).concat(suffix))
+      );
+    }
+    // Copies identiques de l'objet d'origine (bastionChestTemplate côté client),
+    // ajoutées en fin d'inventaire sans toucher aux entrées existantes.
+    function bastionItemWithdrawCreditAllowed(before, after, entry, amount) {
+      let inventory = before.get('inventaire', []);
+      let nextInventory = after.get('inventaire', []);
+      let size = inventory.size();
+      let base = entry.get('originalItem', { 'nom': entry.get('nom', ''), 'icone': entry.get('emoji', '📦') });
+      return nextInventory is list &&
+        after.diff(before).affectedKeys().hasOnly(['inventaire', 'inventoryHistory']) &&
+        nextInventory.size() == size + amount &&
+        (size == 0 || nextInventory[0:size] == inventory) &&
+        nextInventory[size].get('qte', 0) == 1 &&
+        nextInventory[size].diff(base).affectedKeys().hasOnly(['qte']) &&
+        nextInventory[size:nextInventory.size()].removeAll([nextInventory[size]]).size() == 0;
+    }
+
     function bastionInvestmentCreateAllowed(adventureId) {
       let data = request.resource.data;
       return data.get('uid', '') == request.auth.uid
@@ -915,6 +970,7 @@ service cloud.firestore {
         allow create, delete: if isAdvAdmin(adventureId);
         allow update: if isAdvAdmin(adventureId) ||
           (canUseBastion(adventureId, id) && bastionItemDepositAllowed(adventureId, resource.data, request.resource.data)) ||
+          (canUseBastion(adventureId, id) && bastionItemWithdrawAllowed(adventureId, resource.data, request.resource.data)) ||
           (canUseBastion(adventureId, id) && bastionGoldTransferAllowed(adventureId, id, resource.data, request.resource.data));
       }
       // Cagnotte ciblée des salles : un document cumulé par joueur/personnage/salle.
