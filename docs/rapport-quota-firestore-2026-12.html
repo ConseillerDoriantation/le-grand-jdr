@@ -54,15 +54,15 @@
 <body>
 <main>
   <h1>Quota Firestore — gains estimés</h1>
-  <p class="sub">Le Grand JDR · PR #711 et #712 (fusionnées le 10 décembre 2026), #715 et #717 (le 11 décembre), #719 et #720 (le 12 décembre) · estimations, pas des mesures</p>
+  <p class="sub">Le Grand JDR · PR #711 et #712 (fusionnées le 10 décembre 2026), #715 et #717 (le 11 décembre), #719, #720 et #724 (le 12 décembre) · estimations, pas des mesures</p>
 
-  <p><strong>En bref :</strong> les leviers des PR #711 à #720 retirent environ <strong>340 à 2 630 lectures</strong> et <strong>12 à 73 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces PR traitent surtout la « longue traîne » et corrigent trois défauts du cache. La #715 (messagerie) en apporte la plus grosse part, mais son gain le plus incertain (L21) reste à mesurer. La #717 relève surtout le haut de la fourchette : L22 évite jusqu'à 640 lectures quand le cache local d'un client est en retard sur l'index des sons, et rien du tout dans une séance ordinaire. La #719 corrige surtout des défauts (cibles figées, doublons de réserve) ; la #720 retire la lecture du doc de session VTT, très souvent réécrit, aux joueurs restés hors de la table (L29), et les lieux et la boutique de la page PNJ côté joueur (L30).</p>
+  <p><strong>En bref :</strong> les leviers des PR #711 à #724 retirent environ <strong>340 à 2 870 lectures</strong> et <strong>12 à 193 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces PR traitent surtout la « longue traîne » et corrigent trois défauts du cache. La #715 (messagerie) en apporte la plus grosse part, mais son gain le plus incertain (L21) reste à mesurer. La #717 relève surtout le haut de la fourchette : L22 évite jusqu'à 640 lectures quand le cache local d'un client est en retard sur l'index des sons, et rien du tout dans une séance ordinaire. La #719 corrige surtout des défauts (cibles figées, doublons de réserve) ; la #720 retire la lecture du doc de session VTT, très souvent réécrit, aux joueurs restés hors de la table (L29), et les lieux et la boutique de la page PNJ côté joueur (L30). La #724 cesse de réécrire l'accusé de lecture du Mur du Bastion à chaque affichage (L34) et corrige surtout des défauts, dont un qui relançait toutes les 2 s une écoute refusée par le serveur (L33).</p>
 
   <div class="tiles">
-    <div class="tile"><b>≈ 340 – 2 630</b><span>lectures en moins par séance (#711 à #720)</span></div>
-    <div class="tile"><b>12 – 73</b><span>écritures en moins par séance (#711, #712, #717)</span></div>
+    <div class="tile"><b>≈ 340 – 2 870</b><span>lectures en moins par séance (#711 à #724)</span></div>
+    <div class="tile"><b>12 – 193</b><span>écritures en moins par séance (#711, #712, #717, #724)</span></div>
     <div class="tile"><b>300 – 450</b><span>lectures en moins par export de campagne sans discussions</span></div>
-    <div class="tile"><b>≈ 0,8 – 10,5 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
+    <div class="tile"><b>≈ 0,8 – 11,5 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
   </div>
 
   <h3>Hypothèses</h3>
@@ -73,7 +73,7 @@
     <li>Pour vérifier : <code>firebaseUsage().seance()</code> dans la console, et le relevé Firebase d'une séance réelle.</li>
   </ul>
 
-  <h2>1. Leviers appliqués (#711 à #720) — lectures évitées par séance</h2>
+  <h2>1. Leviers appliqués (#711 à #724) — lectures évitées par séance</h2>
   <div class="chart-wrap" id="chart-pr">
     <p class="chart-title">Lectures Firestore évitées par séance, par levier (estimation)</p>
     <p class="chart-note">Barre = milieu de la fourchette · trait = fourchette basse à haute · 6 joueurs + 1 MJ, séance de 3 à 4 h</p>
@@ -93,6 +93,7 @@
     <tbody>
       <tr><td>L7</td><td>Export de campagne : discussions des hauts-faits seulement si la case est cochée</td><td class="n">300 – 450 lectures / export</td><td>100 à 150 hauts-faits × environ 3 lectures (1 requête, même vide, plus les règles)</td></tr>
       <tr><td>L32</td><td>Musique, « Nettoyer les sons manquants » : une écriture par playlist touchée (<code>arrayRemove</code>) au lieu d'une par couple son–playlist</td><td class="n">K − P écritures / nettoyage</td><td>Ex. 5 sons manquants dans 2 playlists : 10 → 2 écritures, et leur fan-out. Action de maintenance du MJ (#720).</td></tr>
+      <tr><td>L36</td><td>Carte : le nettoyage d'un lieu ancien format (<code>map_lieux</code>) n'est plus refait à chaque sauvegarde après la migration, et vise l'aventure de la sauvegarde</td><td class="n">1 suppression / sauvegarde</td><td>Une suppression est facturée même sur un document absent. Concerne les lieux migrés que le MJ repositionne ou modifie (#724).</td></tr>
       <tr><td>L10</td><td>Activité des joueurs : jours de plus de 120 j purgés sans lecture</td><td class="n">taille du doc bornée</td><td>Sinon environ 1 Ko par jour actif sans fin : bande passante de la lecture MJ et plafond de 1 Mio par document. Pas de lecture en moins.</td></tr>
     </tbody>
   </table>
@@ -108,11 +109,14 @@
     <li><strong>L27 — présence figée sur son aventure</strong> (#719) : un retrait ou une annonce de présence en attente pouvait viser l'aventure suivante après une bascule.</li>
     <li><strong>L28 — doublons de réserve du VTT</strong> (#719) : le nettoyage et l'auto-synchronisation pouvaient garder chacun un survivant différent et supprimer les deux tokens. Un seul choix du survivant désormais.</li>
     <li><strong>L31 — file d'enregistrement des recettes</strong> (#720, relevé par Codex) : un 2e champ saisi, ou un clic, dans les 500 ms remplaçait le patch en attente, et le 1er champ n'était jamais enregistré. Les champs en attente sont maintenant cumulés, et l'aventure est fixée au moment de la saisie.</li>
+    <li><strong>L33 — reprise des écoutes</strong> (#724, relevé des deux côtés) : après une erreur, le cache local répondait avant le refus du serveur et remettait le délai de reprise à zéro. Une écoute refusée était relancée toutes les 2 s (≈ 1 800 requêtes par heure, par écoute et par client, avec un re-rendu complet de la page) au lieu de 60 s. Le délai ne repart à zéro que sur une réponse du serveur ou après 60 s sans erreur.</li>
+    <li><strong>L35 — file d'édition du bestiaire</strong> (#724, relevé par Codex) : changer de bestiaire ou d'aventure dans les 1,2 s après une modification l'écrivait dans le nouveau bestiaire, ou la perdait. La file est maintenant liée au bestiaire et à l'aventure de la modification.</li>
+    <li><strong>L37 — transfert du coffre rejoué</strong> (#724, relevé par Codex) : si la réponse d'un dépôt ou d'un retrait réussi se perd sur le réseau, Firestore le rejoue, et l'objet était déplacé deux fois (côté MJ surtout, que les règles ne bloquent pas). Le rejeu est reconnu à l'identifiant du transfert et n'écrit plus rien.</li>
     <li><strong>L18 — fusion profonde</strong> (#712) : après un <code>saveDoc</code>, les maps imbriquées sont fusionnées dans le cache comme Firestore le fait avec <code>setDoc(merge)</code>. Avant, écrire <code>{ missions: { a } }</code> effaçait les autres clés de <code>missions</code> dans la copie en cache. Une map vide remplace l'ancienne, comme côté serveur.</li>
   </ul>
 
   <h2>3. Revue par Codex</h2>
-  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 477 tests, tous réussis.</p>
+  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 490 tests, tous réussis.</p>
   <table>
     <thead><tr><th>Revue</th><th>Constats</th><th>Suite donnée</th></tr></thead>
     <tbody>
@@ -125,6 +129,8 @@
       <tr><td>5e revue (#717 : L22 à L24), en 3 passes</td><td>1re passe : 1 important, 5 moyens ; puis 3, puis 2</td><td class="ok">Corrigés avant la fusion : délai de 8 s armé dès l'écoute (panneau jamais bloqué), sons écoutés avec la confirmation du serveur, accusé relancé une seule fois à la même valeur et jamais devant un plus récent, profils liés à la génération du chat. Trois défauts antérieurs sont seulement notés (section 8).</td></tr>
       <tr><td>3e audit + revue (#719 : L25 à L28), en 3 passes</td><td>Audits croisés, puis 3 passes de relecture</td><td class="ok">4 retenus (dont 3 défauts). Écartés : requête <code>or()</code> à la connexion, aperçu dans le lot du message, suppressions en lots, droits dénormalisés… (section 5 de l'audit).</td></tr>
       <tr><td>4e audit + revue (#720 : L29 à L32), en 3 passes</td><td>4 pistes de Codex ; 1re passe : 3 problèmes sur L29, 1 sur les recettes, 1 sur la musique ; puis 4</td><td class="ok">Corrigés avant la fusion : plus d'écriture du statut sur simple absence (valeur périmée possible), recalage par le MJ seulement si les deux docs divergent encore, délai non repoussé par la règle du MJ, aventure dans la clé des recettes, <code>arrayRemove</code> pour ne pas écraser un ajout concurrent. Écartée : la purge d'un personnage en <code>or()</code>.</td></tr>
+      <tr><td>5e audit + contestation croisée (#724 : L33 à L37)</td><td>Audits indépendants (1 piste en commun : L33) ; Codex : 4 pistes sur #722/#723 et 4 défauts ailleurs</td><td class="ok">5 retenus. Ma 1re version de L34 contestée : un critère « dernière activité » seul laissait des publications non lues sur un autre appareil aux horloges décalées, et un envoi refusé n'était plus retenté. Écartés : règles du Bastion réordonnées, Mur écouté toute la session.</td></tr>
+      <tr><td>Revue du diff #724, en 2 passes</td><td>1re passe : 5 défauts + 2 tests trop affirmatifs ; 2e : 3</td><td class="ok">Tous corrigés avant la fusion : visite du Mur détectée par tous les chemins (« Voir l'annonce » du Marché), accusé différé annulé en quittant la page, activité comparée par publication et non par heure, refus ancien sans effet sur l'envoi suivant, rejeu du coffre qui ne recopie que l'inventaire, bestiaire suivant affiché sans attendre.</td></tr>
     </tbody>
   </table>
   <details><summary>Leviers abandonnés après la 2e revue</summary>
@@ -191,6 +197,9 @@
       <tr><td>Purge d'un personnage en requêtes <code>or()</code> (4e audit)</td><td class="n">≈ 12 lectures / purge</td><td>moyen</td><td>Écarté : action rare, chemin destructif, index à valider sur un projet isolé.</td></tr>
       <tr><td>Lieux (<code>places</code>) écoutés toute la session au lieu du cache de 5 min</td><td class="n">lieux × visites de la Carte hors cache</td><td>faible</td><td>À mesurer : nombre de visites hors cache et poids réel des lieux (images ?).</td></tr>
       <tr><td>PNJ du VTT joueur lus depuis la collection <code>npcs</code> déjà écoutée</td><td class="n">≥ 1 lecture par PNJ visible et par entrée au VTT</td><td>moyen</td><td>À mesurer : facturation de deux écoutes qui se recouvrent ; ne jamais conclure à l'absence d'un PNJ depuis un cache incomplet.</td></tr>
+      <tr><td>Mur du Bastion : retour sur la page après plus de 30 min (5e audit)</td><td class="n">jusqu'à ≈ 380 documents / retour à froid</td><td>moyen</td><td>À mesurer : taille réelle des fenêtres (80 publications, 200 réponses, Marché) et facturation d'une écoute rouverte. Variante si les retours courts dominent : garder le fil 30 s comme la messagerie (L21).</td></tr>
+      <tr><td>Non-lus du tableau de bord sur un navigateur neuf (5e audit)</td><td class="n">≤ 80 lectures / démarrage touché</td><td>faible</td><td>À mesurer : la requête part avec un seuil provisoire avant l'accusé de lecture, puis repart avec le bon.</td></tr>
+      <tr><td>Règles d'accès au Bastion : membre testé avant le super-admin</td><td class="n">≈ 1 lecture de règle / joueur et par écoute</td><td>faible</td><td>Écarté : les écritures lisent déjà le profil par une autre clause, et il faudrait republier les règles.</td></tr>
       <tr><td>Présence : une seule écoute partagée entre le chat et le VTT</td><td class="n">0 – 16 lectures / séance</td><td>faible</td><td>Écarté : gain nul si l'écoute reprend sans relecture, à mesurer avant.</td></tr>
     </tbody>
   </table>
@@ -252,12 +261,23 @@
   </table>
   <p class="muted">Part de ce lot : environ 60 à 500 lectures en moins par séance, plus L32 hors séance. Reste : tant que seul un client MJ resté sur l'ancienne version est connecté, la pastille des joueurs peut être fausse jusqu'à son rechargement.</p>
 
+  <h2>11. Détail du 7e lot (PR #724, fusionnée)</h2>
+  <p>Issu du 5e audit : deux audits indépendants, chacun contestant les pistes de l'autre, puis 2 passes de relecture du diff (section 3). Le code récent (#722 coffre du Bastion, #723 reprise des écoutes) a été audité en priorité. Seul L34 est chiffré par séance ; L33, L35 et L37 sont des défauts corrigés (section 2), L36 un gain hors séance (section 1).</p>
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Gain estimé</th><th>Hypothèse</th></tr></thead>
+    <tbody>
+      <tr><td>L34</td><td>Mur du Bastion : l'accusé de lecture (<code>bastionWallReads</code>) part à l'ouverture du Mur, puis seulement sur une activité nouvelle (publication, réponse, réaction), plus depuis l'onglet Coffre</td><td class="n">jusqu'à ≈ 12 écritures / min / joueur sur le Mur</td><td>Avant, chaque affichage du Mur espacé de 5 s (filtre, réaction reçue, « plus de publications », minuteur resté armé) réécrivait l'accusé. 6 joueurs × 0 à 20 affichages sans nouveauté : 0 à 120 écritures, chacune avec 1 lecture de règle et 1 relecture de l'accusé, soit 0 à 240 lectures. Une visite marque toujours tout comme lu, sur tous les appareils. <strong>À mesurer.</strong></td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Part de ce lot : environ 0 à 240 lectures et 0 à 120 écritures en moins par séance, plus L36 hors séance. Les défauts corrigés évitent surtout des coûts en cas d'incident (L33) ou de réseau instable (L37).</p>
+
   <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
 </main>
 
 <script>
   // Lectures évitées par séance : [id, libellé, bas, haut, écritures, hypothèse, PR]
   const PR = [
+    ['L34', 'Mur du Bastion : un accusé par visite', 0, 240, '0 – 120', '6 joueurs × 0 à 20 affichages du Mur sans nouveauté × (1 écriture, 1 lecture de règle, 1 relecture de l\'accusé) : à mesurer', '#724'],
     ['L29', 'Pastille « Jouer » : statut seul hors VTT', 60, 285, '—', '≈ 250 écritures de session × 6 joueurs × 5 à 20 % du temps hors de la table, moins ≈ 14 lectures du statut : à mesurer', '#720'],
     ['L30', 'Page PNJ joueur : ni lieux ni boutique', 0, 215, '—', '0 à 5 visites de joueurs hors cache (5 min) × ≈ 43 lectures (40 lieux, lieux legacy, règles)', '#720'],
     ['L25', 'Messagerie : image + message en un lot', 5, 40, '—', '5 à 20 images × 1 à 2 lectures de règles (aventure, conversation) lues une fois pour les deux créations', '#719'],
@@ -279,7 +299,7 @@
 
   document.getElementById('table-pr').innerHTML = PR.map(([id, label, lo, hi, w, hyp, pr]) =>
     `<tr><td>${id}</td><td><span class="tag">${pr}</span></td><td>${label}</td><td class="n">${hi ? `${fmt(lo)} – ${fmt(hi)}` : '—'}</td><td class="n">${w}</td><td class="muted">${hyp}</td></tr>`).join('') +
-    `<tr><td></td><td></td><td><strong>Total</strong></td><td class="n"><strong>${fmt(PR.reduce((s, r) => s + r[2], 0))} – ${fmt(PR.reduce((s, r) => s + r[3], 0))}</strong></td><td class="n"><strong>12 – 73</strong></td><td></td></tr>`;
+    `<tr><td></td><td></td><td><strong>Total</strong></td><td class="n"><strong>${fmt(PR.reduce((s, r) => s + r[2], 0))} – ${fmt(PR.reduce((s, r) => s + r[3], 0))}</strong></td><td class="n"><strong>12 – 193</strong></td><td></td></tr>`;
 
   function drawChart() {
     const wrap = document.getElementById('chart-pr');
