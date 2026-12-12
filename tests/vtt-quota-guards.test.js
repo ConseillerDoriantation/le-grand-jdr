@@ -282,3 +282,36 @@ test('messagerie : profils des membres ni relus ni republiés pendant une répar
   assert.match(chat, /if \(gen !== _chatGen\) return;           \/\/ session de chat remplacée/);
   assert.match(chat, /toCheck\.forEach\(u => _healing\.delete\(key\(u\)\)\);/);
 });
+
+test('présence : annonce et retrait visent l’aventure capturée au démarrage', () => {
+  assert.match(sharedPresence, /_advId = advId;/);
+  assert.match(sharedPresence, /const uid = _uid, advId = _advId;/);
+  assert.match(sharedPresence, /deleteFromAdventureCol\(advId, 'presence', uid\)/);
+  assert.match(sharedPresence, /getCurrentAdventureId\(\) !== advId \? undefined : saveDoc\('presence'/);
+  assert.doesNotMatch(sharedPresence, /deleteFromCol\('presence'/);
+});
+
+test('messagerie : aperçu et image visent le fil et la génération capturés à l’envoi', () => {
+  assert.doesNotMatch(chat, /_bumpConvoPreview\(/);
+  assert.match(chat, /const _sendTarget = \(\) => \(\{ adv: _adv\(\), uid: _uid \}\);/);
+  assert.match(chat, /bumpConvoPreview\(target\.adv, convoId, preview, senderName, target\.uid\)/);
+  assert.match(chat, /_bumpConvoPreviewFor\(msg\.convoId, preview \|\| text, senderName, target\);/);
+  assert.match(chat, /_bumpConvoPreviewFor\(msg\.convoId, fallback, senderName, target\);/);
+  assert.match(chat, /const convoId = _openId, gen = _chatGen, reply = _replyTo, target = _sendTarget\(\);/);
+  assert.match(chat, /imageId = sent\.imageId;\n\s*_imgCache\.set\(imageId, image\);/);
+  assert.match(chat, /if \(imageId\) _imgCache\.delete\(imageId\);/);
+  const repo = readSource(new URL('../assets/js/data/chat-repo.js', import.meta.url));
+  assert.match(repo, /batch\.set\(imageRef, \{ \.\.\.image, at: serverTimestamp\(\) \}\);\n\s*batch\.set\(doc\(_col\('chatMessages'\)\), \{ \.\.\.msg, imageId: imageRef\.id, at: serverTimestamp\(\) \}\);/);
+});
+
+test('VTT : un seul choix du survivant pour les doublons de réserve', () => {
+  const autosync = readSource(new URL('../assets/js/features/vtt/vtt-autosync.js', import.meta.url));
+  assert.match(autosync, /const duplicateIds = _reserveDuplicateIds\(\);/);
+  assert.match(autosync, /const reserveDupes    = new Set\(_reserveDuplicateIds\(\)\);/);
+  assert.match(autosync, /if \(reserveDupes\.has\(data\.id\)\) \{ hasAnyToken\.add\(key\); continue; \}/);
+  assert.doesNotMatch(autosync, /reserveSeen/);
+  // Changement d'aventure pendant la vérification serveur : lot abandonné.
+  assert.match(autosync, /const gen = _autoSyncGen;\n\s*const toksCol = _toksCol\(\);/);
+  assert.match(autosync, /if \(gen !== _autoSyncGen \|\| _toksCol\(\)\.path !== toksCol\.path\) return;/);
+  assert.match(autosync, /export function _resetAutoSync\(\)  \{ _autoSyncGen\+\+;/);
+});

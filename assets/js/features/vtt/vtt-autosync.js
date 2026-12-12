@@ -14,6 +14,7 @@ import { _tokenEntityKey } from './vtt-utils.js';
 import { _renderTraySoon } from './vtt-tray.js'; // circ. (rendu du tray, runtime)
 
 let _autoSyncDone = false;   // empêche la double-création de tokens
+let _autoSyncGen = 0;        // incrémentée au démontage : invalide une synchro en vol
 export let _charsReady = false;
 let _npcsReady = false, _toksReady = false;
 
@@ -22,7 +23,7 @@ let _npcsReady = false, _toksReady = false;
 export function _markCharsReady() { _charsReady = true; _maybeSyncAutoTokens(); }
 export function _markNpcsReady()  { _npcsReady  = true; _maybeSyncAutoTokens(); }
 export function _markToksReady()  { _toksReady  = true; _maybeSyncAutoTokens(); }
-export function _resetAutoSync()  { _autoSyncDone = false; _charsReady = false; _npcsReady = false; _toksReady = false; }
+export function _resetAutoSync()  { _autoSyncGen++; _autoSyncDone = false; _charsReady = false; _npcsReady = false; _toksReady = false; }
 
 export function _maybeSyncAutoTokens() {
   if (!STATE.isAdmin || _autoSyncDone) return;
@@ -33,9 +34,12 @@ export function _maybeSyncAutoTokens() {
 
 let _reserveCleanupRunning = false;
 
-export async function _cleanupReserveDuplicates() {
-  if (!STATE.isAdmin || _reserveCleanupRunning) return;
-  const seen = new Map();
+// Doublons de réserve (même entité, sans pageId) : SEUL choix du survivant, l'id
+// `auto_` d'abord puis l'ordre des ids. Le nettoyage les supprime ; l'auto-sync,
+// lancée dans le même callback, les ignore (sinon chacun gardait un survivant
+// différent et l'entité perdait ses deux tokens de réserve).
+function _reserveDuplicateIds() {
+  const seen = new Set();
   const duplicateIds = [];
   const reserve = Object.values(VS.tokens)
     .map(e => e.data)
@@ -48,8 +52,14 @@ export async function _cleanupReserveDuplicates() {
   for (const t of reserve) {
     const key = _tokenEntityKey(t);
     if (seen.has(key)) duplicateIds.push(t.id);
-    else seen.set(key, t.id);
+    else seen.add(key);
   }
+  return duplicateIds;
+}
+
+export async function _cleanupReserveDuplicates() {
+  if (!STATE.isAdmin || _reserveCleanupRunning) return;
+  const duplicateIds = _reserveDuplicateIds();
   if (!duplicateIds.length) return;
 
   _reserveCleanupRunning = true;
@@ -67,6 +77,10 @@ export async function _cleanupReserveDuplicates() {
 }
 
 export async function _syncAutoTokens() {
+  // Collection et génération capturées : si le MJ change d'aventure pendant la
+  // vérification serveur, le lot calculé pour l'ancienne n'est jamais envoyé.
+  const gen = _autoSyncGen;
+  const toksCol = _toksCol();
   // ─ 1. Scanner les tokens existants : tokens orphelins + doublons réserve ─
   // Règle : un perso/PNJ peut avoir plusieurs tokens *placés* sur des pages
   // différentes (cf. _vttDuplicateOnPage), mais UN SEUL token en réserve
@@ -74,7 +88,7 @@ export async function _syncAutoTokens() {
   // historiques (multi-tab / multi-admin) avant l'introduction des IDs
   // déterministes ci-dessous.
   const hasAnyToken     = new Set();  // 'c:<id>' | 'n:<id>' : a au moins 1 token
-  const reserveSeen     = new Map();  // 'c:<id>' | 'n:<id>' → 1er token réserve gardé
+  const reserveDupes    = new Set(_reserveDuplicateIds());  // laissés à _cleanupReserveDuplicates
   const toDelete        = [];
   const toFixOwner      = [];         // { id, ownerId } : ownerId désynchro de character.uid
 
@@ -83,6 +97,10 @@ export async function _syncAutoTokens() {
     if (data.characterId) key = 'c:' + data.characterId;
     else if (data.npcId)  key = 'n:' + data.npcId;
     if (!key) continue;
+    // Doublon de réserve : supprimé par le nettoyage (même survivant), donc ni
+    // suppression ni correction ici (un update sur un doc supprimé ferait
+    // échouer tout le lot). L'entité a bien un token : le survivant.
+    if (reserveDupes.has(data.id)) { hasAnyToken.add(key); continue; }
 
     // Orphelin : l'entité a été supprimée → drop quoi qu'il arrive
     if (data.characterId && !VS.characters[data.characterId]) { toDelete.push(data.id); continue; }
@@ -99,11 +117,6 @@ export async function _syncAutoTokens() {
       if ((data.ownerId || null) !== want) toFixOwner.push({ id: data.id, ownerId: want });
     }
 
-    // Doublons réserve : on garde le 1er rencontré, on drop les autres
-    if (!data.pageId) {
-      if (reserveSeen.has(key)) toDelete.push(data.id);
-      else                      reserveSeen.set(key, data);
-    }
   }
 
   // ─ 2. Identifier les entités sans aucun token → à créer ──────────────
@@ -137,7 +150,7 @@ export async function _syncAutoTokens() {
     const checks = await Promise.all(toCreate.map(async entry => {
       try {
         const snap = await getDocs(query(
-          _toksCol(),
+          toksCol,
           where(entry.characterId ? 'characterId' : 'npcId', '==', entry.characterId || entry.npcId),
           limit(1),
         ));
@@ -160,6 +173,9 @@ export async function _syncAutoTokens() {
       }
     }));
     for (let i = toCreate.length - 1; i >= 0; i -= 1) if (!checks[i]) toCreate.splice(i, 1);
+    // VTT démonté, ou portée déjà basculée vers une autre aventure (le démontage
+    // suit le changement de portée) : rien n'est écrit dans l'aventure quittée.
+    if (gen !== _autoSyncGen || _toksCol().path !== toksCol.path) return;
   }
 
   if (!toCreate.length && !toDelete.length && !toFixOwner.length && !toRepair.length) return;
@@ -169,7 +185,7 @@ export async function _syncAutoTokens() {
     // ID déterministe (auto_c_<id> / auto_n_<id>) : si deux syncs concurrents
     // (multi-tab, multi-admin) créent en même temps, `batch.set` écrase au
     // lieu de dupliquer → garantie d'unicité au niveau Firestore.
-    batch.set(doc(_toksCol(), detId), {
+    batch.set(doc(toksCol, detId), {
       ...base,
       pageId: null, col: 0, row: 0,
       visible: false, imageUrl: null,
@@ -179,9 +195,9 @@ export async function _syncAutoTokens() {
       createdAt: serverTimestamp(),
     });
   }
-  for (const id of new Set(toDelete)) batch.delete(_tokRef(id));
-  for (const { id, ownerId } of toFixOwner) batch.update(_tokRef(id), { ownerId });
-  for (const { id, patch } of toRepair) batch.update(_tokRef(id), patch);
+  for (const id of new Set(toDelete)) batch.delete(doc(toksCol, id));
+  for (const { id, ownerId } of toFixOwner) batch.update(doc(toksCol, id), { ownerId });
+  for (const { id, patch } of toRepair) batch.update(doc(toksCol, id), patch);
   await batch.commit().catch(e => console.error('[vtt] auto-sync tokens:', e));
 }
 

@@ -12,7 +12,7 @@
 // PRESENCE_TTL_MS (presence-ttl.js, 20 min), donc un joueur en arrière-plan
 // disparaît proprement et réapparaît dès qu'il revient.
 // ══════════════════════════════════════════════════════════════════════════════
-import { saveDoc, deleteFromCol, serverTimestampValue } from '../data/firestore.js';
+import { saveDoc, deleteFromAdventureCol, getCurrentAdventureId, serverTimestampValue } from '../data/firestore.js';
 import { STATE } from '../core/state.js';
 
 // Quota : la présence est le seul coût d'écriture continu (1 écriture/joueur/
@@ -26,6 +26,7 @@ import { STATE } from '../core/state.js';
 const HEARTBEAT_MS = 900_000;
 let _timer        = null;
 let _uid          = null;
+let _advId        = null;   // aventure visée, capturée au démarrage (jamais relue à l'exécution)
 let _onUnload     = null;
 let _onVisibility = null;
 let _onPageChange = null;
@@ -40,15 +41,16 @@ function _pauseHeartbeat() {
 
 function _withdraw() {
   if (!_uid || !_announced) return Promise.resolve();
-  const uid = _uid;
+  const uid = _uid, advId = _advId;
   _announced = false;
   // La présence est supprimée : un retour au VTT doit la recréer tout de suite,
   // même dans les 10 s (sinon le garde-fou anti-doublon laissait le joueur
   // invisible jusqu'au battement suivant).
   _lastWriteAt = 0;
   // Une suppression lancée après l'écriture en vol évite qu'un setDoc lent ne
-  // recrée la présence juste après avoir quitté le VTT.
-  _pendingWrite = _pendingWrite.catch(() => {}).then(() => deleteFromCol('presence', uid).catch(() => {}));
+  // recrée la présence juste après avoir quitté le VTT. Elle vise l'aventure de
+  // l'annonce : la portée courante a pu changer pendant l'attente.
+  _pendingWrite = _pendingWrite.catch(() => {}).then(() => deleteFromAdventureCol(advId, 'presence', uid).catch(() => {}));
   return _pendingWrite;
 }
 
@@ -56,6 +58,7 @@ export function startPresence(advId, uid) {
   stopPresence();
   if (!advId || !uid) return;
   _uid = uid;
+  _advId = advId;
   const write = () => {
     if (!_uid || document.hidden || STATE.currentPage !== 'vtt') return;
     const now = Date.now();
@@ -63,7 +66,9 @@ export function startPresence(advId, uid) {
     _lastWriteAt = now;
     const pseudo = STATE.profile?.pseudo || STATE.user?.email?.split('@')[0] || '?';
     _announced = true;
-    _pendingWrite = _pendingWrite.catch(() => {}).then(() => saveDoc('presence', uid, {
+    // saveDoc vise l'aventure courante : une annonce restée en file après un
+    // changement d'aventure ne doit pas partir dans la nouvelle.
+    _pendingWrite = _pendingWrite.catch(() => {}).then(() => getCurrentAdventureId() !== advId ? undefined : saveDoc('presence', uid, {
       uid,
       pseudo,
       lastSeen: serverTimestampValue(),
@@ -116,6 +121,7 @@ export function stopPresence() {
   if (_onUnload)     { window.removeEventListener('beforeunload', _onUnload); _onUnload = null; }
   const removal = _withdraw();
   _uid = null;
+  _advId = null;
   _lastWriteAt = 0;
   // La déconnexion peut await cette suppression pendant que l'utilisateur est
   // encore authentifié. Les autres appelants gardent le comportement best-effort.

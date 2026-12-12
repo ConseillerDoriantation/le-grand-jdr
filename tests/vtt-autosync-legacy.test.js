@@ -10,7 +10,7 @@ test('un token historique sans type est réparé au lieu de faire disparaître s
   assert.match(autosync, /const expectedType = entry\.characterId \? 'player' : 'npc';/);
   assert.match(autosync, /if \(data\.type !== expectedType\) patch\.type = expectedType;/);
   assert.match(autosync, /toRepair\.push\(\{ id: existing\.id, patch \}\)/);
-  assert.match(autosync, /for \(const \{ id, patch \} of toRepair\) batch\.update\(_tokRef\(id\), patch\);/);
+  assert.match(autosync, /for \(const \{ id, patch \} of toRepair\) batch\.update\(doc\(toksCol, id\), patch\);/);
 });
 
 test('la réparation conserve le listener borné de la Distribution', () => {
