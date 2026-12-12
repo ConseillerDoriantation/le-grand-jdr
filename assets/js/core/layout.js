@@ -9,7 +9,7 @@ import { CLOUDINARY_ENABLED } from '../shared/upload-cloudinary.js';
 import { isToggleable, isFeatureEnabled } from '../shared/features.js';
 import { avatarSrcOf } from '../shared/avatar.js';
 import { routeUrl } from '../shared/route.js';
-import { subscribeDoc } from '../data/firestore.js';
+import { getCurrentAdventureId, saveDoc, subscribeDoc } from '../data/firestore.js';
 import { openModal } from '../shared/modal.js';
 
 // Masque le splash de boot dès qu'un écran principal est prêt à s'afficher.
@@ -569,7 +569,7 @@ function _closeCtx() { document.getElementById('sidebar-ctx')?.classList.remove(
 // ── CTA « Jouer maintenant » : état déclaré de la séance ────────────────
 let _sessionUnsub = null;
 let _sessionAdventureId = null;
-let _sessionLive = false;   // flag posé par le MJ (vtt/session.live)
+let _sessionLive = false;   // flag posé par le MJ (vtt/status.live, repli vtt/session.live)
 function _renderPlayCTA() {
   const sub = document.getElementById('sidebar-play-sub');
   const dot = document.getElementById('sidebar-play-dot');
@@ -593,12 +593,85 @@ function _renderPlayCTA() {
     ? 'Session en direct, rejoindre la table virtuelle'
     : 'Jouer maintenant, ouvrir la table virtuelle');
 }
-function _stopSessionWatch() {
+// Quota : la pastille lit `vtt/status` (écrit par le MJ, dans le même lot que
+// `vtt/session`, seulement quand il déclare ou termine la séance) et non plus
+// `vtt/session`, réécrit à chaque tour, chaque mesure de la règle du MJ (toutes
+// les 600 ms), chaque minuteur… : hors du VTT, chacune de ces écritures coûtait
+// une lecture par client. Joueur : repli sur `vtt/session` tant que le statut
+// n'existe pas. MJ : il écoute aussi `vtt/session` (cible déjà ouverte par son
+// VTT, où il passe la séance) et recale le statut quand les deux divergent
+// (statut absent, sauvegarde restaurée, bascule faite par un ancien client).
+let _sessionFallbackUnsub = null;
+let _statusDoc;          // undefined : inconnu · null : absent · objet : statut
+let _sessionDocLive;     // undefined : inconnu · booléen : vtt/session.live
+let _statusSyncTimer = null;
+let _statusSyncBusy = false;
+let _statusSyncBlockedFor = null;   // aventure dont le recalage a été refusé
+const STATUS_SYNC_DELAY_MS = 1500;  // laisse arriver le 2e doc d'un même lot
+
+function _applySessionLive() {
+  _sessionLive = _statusDoc ? !!_statusDoc.live : !!_sessionDocLive;
+  _renderPlayCTA();
+}
+function _unsubSessionWatch() {
   try { _sessionUnsub?.(); } catch { /* déjà désabonné */ }
   _sessionUnsub = null;
+  try { _sessionFallbackUnsub?.(); } catch { /* déjà désabonné */ }
+  _sessionFallbackUnsub = null;
+  clearTimeout(_statusSyncTimer);
+  _statusSyncTimer = null;
+  _statusDoc = undefined;
+  _sessionDocLive = undefined;
+}
+function _stopSessionWatch() {
+  _unsubSessionWatch();
+  _statusSyncBlockedFor = null;
   _sessionAdventureId = null;
   _sessionLive = false;
   _renderPlayCTA();
+}
+// MJ : recale `vtt/status` sur `vtt/session`, deux réponses serveur à l'appui
+// (`serverConfirmed`), en ligne, après un délai qui absorbe l'ordre d'arrivée
+// des deux docs d'un même lot. Sans écriture tant qu'ils concordent.
+function _statusOutOfSync(adventureId) {
+  return STATE.isAdmin && navigator.onLine
+    && _sessionAdventureId === adventureId && adventureId === getCurrentAdventureId()
+    && _statusSyncBlockedFor !== adventureId
+    && _statusDoc !== undefined && typeof _sessionDocLive === 'boolean'
+    && (_statusDoc ? !!_statusDoc.live !== _sessionDocLive : _sessionDocLive);
+}
+function _scheduleStatusSync(adventureId) {
+  if (_statusSyncBusy || !_statusOutOfSync(adventureId)) {
+    clearTimeout(_statusSyncTimer);
+    _statusSyncTimer = null;
+    return;
+  }
+  // Délai armé une seule fois : les mises à jour suivantes de vtt/session (règle
+  // du MJ toutes les 600 ms) ne le repoussent pas, le contrôle est refait au terme.
+  if (_statusSyncTimer) return;
+  _statusSyncTimer = setTimeout(() => {
+    _statusSyncTimer = null;
+    if (_statusSyncBusy || !_statusOutOfSync(adventureId)) return;
+    _statusSyncBusy = true;
+    saveDoc('vtt', 'status', { live: _sessionDocLive }, { silent: true })
+      .catch(err => {
+        _statusSyncBlockedFor = adventureId;
+        console.warn('[layout] recalage du statut de séance', err?.code || err);
+      })
+      .finally(() => {
+        _statusSyncBusy = false;
+        if (_sessionAdventureId) _scheduleStatusSync(_sessionAdventureId);
+      });
+  }, STATUS_SYNC_DELAY_MS);
+}
+function _watchSessionDoc(adventureId) {
+  if (_sessionFallbackUnsub) return;
+  _sessionFallbackUnsub = subscribeDoc('vtt', 'session', (d) => {
+    if (_sessionAdventureId !== adventureId) return;
+    _sessionDocLive = !!(d && d.live);
+    _applySessionLive();
+    _scheduleStatusSync(adventureId);
+  }, { serverConfirmed: true });
 }
 function _startSessionWatch() {
   const adventureId = STATE.adventure?.id || null;
@@ -607,11 +680,19 @@ function _startSessionWatch() {
   _sessionAdventureId = adventureId;
   if (!_sessionUnsub) {
     try {
-      _sessionUnsub = subscribeDoc('vtt', 'session', (d) => {
-        _sessionLive = !!(d && d.live);
-        _renderPlayCTA();
-      });
-    } catch (err) { console.warn('[layout] abonnement à la session VTT', err); }
+      _sessionUnsub = subscribeDoc('vtt', 'status', (d) => {
+        if (_sessionAdventureId !== adventureId) return;
+        _statusDoc = d || null;
+        if (!d || STATE.isAdmin) _watchSessionDoc(adventureId);
+        else {
+          try { _sessionFallbackUnsub?.(); } catch { /* déjà désabonné */ }
+          _sessionFallbackUnsub = null;
+          _sessionDocLive = undefined;
+        }
+        _applySessionLive();
+        _scheduleStatusSync(adventureId);
+      }, { serverConfirmed: true, silent: true });
+    } catch (err) { console.warn('[layout] abonnement au statut de séance', err); }
   }
 }
 
@@ -620,9 +701,9 @@ function _startSessionWatch() {
 // logout évite leurs refus Firestore tardifs et les réarme au prochain login.
 document.addEventListener('app:session-releasing', _stopSessionWatch);
 
-// Onglet masqué depuis 2 min : la pastille n'est pas visible, l'abonnement au
-// doc chaud vtt/session (tours, règle du MJ…) est coupé puis rebranché au
-// retour, comme les flux du VTT (sinon il garderait leur cible Firestore active).
+// Onglet masqué depuis 2 min : la pastille n'est pas visible, ses abonnements
+// sont coupés puis rebranchés au retour (le repli sur vtt/session, doc chaud,
+// garderait sinon sa cible Firestore active).
 let _sessionHiddenTimer = null;
 document.addEventListener('visibilitychange', () => {
   clearTimeout(_sessionHiddenTimer);
@@ -631,8 +712,7 @@ document.addEventListener('visibilitychange', () => {
     _sessionHiddenTimer = setTimeout(() => {
       _sessionHiddenTimer = null;
       if (!document.hidden || !_sessionUnsub) return;
-      try { _sessionUnsub(); } catch { /* déjà désabonné */ }
-      _sessionUnsub = null;
+      _unsubSessionWatch();
     }, 120_000);
   } else if (_sessionAdventureId && !_sessionUnsub) {
     _startSessionWatch();

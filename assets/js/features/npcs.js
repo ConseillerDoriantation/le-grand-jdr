@@ -409,16 +409,20 @@ let _equipPickerState = {
 };
 
 // ── Chargement ────────────────────────────────────────────────────────────────
-// `npcs` et `shop` sont session-live → 0 lecture facturée. `npc_affinites` est
-// piloté entièrement par le watch plus bas (collection unique avec docs spéciaux
-// types/seuils + relations PJ↔PNJ). `places` et `organizations` restent un fetch
-// page-scoped (1 lecture initiale, servi du cache IndexedDB sur cache chaud).
+// `npcs`, `organizations` et `shop` sont session-live (0 lecture une fois
+// amorcés). `npc_affinites` est piloté entièrement par le watch plus bas
+// (collection unique avec docs spéciaux types/seuils + relations PJ↔PNJ).
+// `places` reste un fetch page-scoped (cache TTL 5 min). Lieux (autocomplétion
+// du champ Lieu) et boutique (équipement, arme) ne servent qu'à l'édition :
+// jamais lus pour un joueur (quota : `places` + `map_lieux` relus en entier à
+// chaque visite hors TTL ; boutique amorcée seulement par sa page).
 async function _load() {
+  const editor = STATE.isAdmin;
   const [npcs, places, orgs, shopItems, relationCharacters, playerProfiles, weaponFormats, damageTypes, rarities] = await Promise.all([
     loadCollection('npcs'),
-    listPlaces().catch(() => []),
+    editor ? listPlaces().catch(() => []) : [],
     listOrganizations().catch(() => []),
-    loadCollection('shop').catch(() => []),
+    editor ? loadCollection('shop').catch(() => []) : [],
     loadCollection('characters').catch(() => []),
     loadCollection('players').catch(() => []),
     loadWeaponFormats().catch(() => []),

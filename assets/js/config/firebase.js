@@ -23,7 +23,7 @@ import { initializeFirestore,
          writeBatch as sdkWriteBatch, runTransaction as sdkRunTransaction,
          query, where, orderBy, limit, startAt,
          onSnapshot as sdkOnSnapshot,
-         increment, deleteField, FieldValue,
+         increment, deleteField, arrayRemove, FieldValue,
          serverTimestamp, Timestamp } from 'firebase/firestore';
 import { firebaseConfig }          from './firebase-config.js';
 import { recordFirestoreRead, recordFirestoreWrite, writeShape } from '../shared/firestore-metrics.js';
@@ -189,6 +189,6 @@ export {
   writeBatch, runTransaction,
   query, where, orderBy, limit, startAt,
   onSnapshot,
-  increment, deleteField, FieldValue,
+  increment, deleteField, arrayRemove, FieldValue,
   serverTimestamp, Timestamp,
 };
