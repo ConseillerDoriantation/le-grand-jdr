@@ -11,7 +11,7 @@
 
 import {
   db, collection, query, where, orderBy, limit, startAt, onSnapshot, addDoc, updateDoc,
-  serverTimestamp, doc, getDoc, getDocFromCache, setDoc, deleteDoc, deleteField,
+  serverTimestamp, doc, getDoc, getDocFromCache, setDoc, deleteDoc, deleteField, writeBatch,
 } from '../config/firebase.js';
 import { getCurrentAdventureId } from './firestore.js';
 
@@ -69,8 +69,16 @@ export async function loadUserProfile(uid) {
 export async function sendChatMessage(msg) {
   return (await addDoc(_col('chatMessages'), { ...msg, at: serverTimestamp() })).id;
 }
-export async function addChatImage(data) {
-  return (await addDoc(_col('chatImages'), { ...data, at: serverTimestamp() })).id;
+// Image + message en un seul commit : jamais d'image orpheline si le message est
+// refusé, et les documents lus par les règles (aventure, conversation) ne sont
+// facturés qu'une fois pour les deux créations. L'id de l'image est connu avant
+// l'envoi (mise en cache locale avant le 1er snapshot du message).
+export function sendChatImageMessage(image, msg) {
+  const imageRef = doc(_col('chatImages'));
+  const batch = writeBatch(db);
+  batch.set(imageRef, { ...image, at: serverTimestamp() });
+  batch.set(doc(_col('chatMessages')), { ...msg, imageId: imageRef.id, at: serverTimestamp() });
+  return { imageId: imageRef.id, done: batch.commit() };
 }
 export function editChatMessage(id, text) {
   return updateDoc(_ref('chatMessages', id), { text, editedAt: serverTimestamp() });
@@ -91,8 +99,11 @@ export function createDmConvo(id, data) {
   return setDoc(_ref('chatConvos', id), { ...data, ..._emptyPreview() });
 }
 export function updateConvo(id, patch) { return updateDoc(_ref('chatConvos', id), patch); }
-export function bumpConvoPreview(id, lastText, lastSenderName, lastSenderId) {
-  return updateConvo(id, { lastText, lastSenderName, lastSenderId, lastAt: serverTimestamp() });
+// `adventureId` : aventure du message, capturée à l'envoi (la portée courante a pu
+// changer pendant l'attente de l'écriture du message).
+export function bumpConvoPreview(adventureId, id, lastText, lastSenderName, lastSenderId) {
+  return updateDoc(doc(db, 'adventures', adventureId, 'chatConvos', id),
+    { lastText, lastSenderName, lastSenderId, lastAt: serverTimestamp() });
 }
 export function deleteConvo(id) { return deleteDoc(_ref('chatConvos', id)); }
 

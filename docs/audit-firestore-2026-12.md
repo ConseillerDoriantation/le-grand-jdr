@@ -1,7 +1,10 @@
 # Audit Firestore — décembre 2026
 
-But : lister ce qui coûte encore des lectures/écritures Firestore et ce qu'il
-reste à gagner, **sans changer les règles métier ni la sécurité** (pas de
+But : lister ce qui coûte encore des lectures, écritures et suppressions
+Firestore et ce qu'il reste à gagner. Trois garde-fous pour tout levier :
+**règles métier** intactes (aucun bug ni régression), **performances** (aucune
+page plus lente), **qualité du code** (conventions du CLAUDE.md). Chaque levier
+est contesté en binôme avec Codex avant d'être retenu. Ni sécurité dégradée (pas de
 Realtime Database : ses règles ne savent pas vérifier l'appartenance à une
 aventure).
 
@@ -80,9 +83,13 @@ plancher. Les leviers restants valent chacun quelques pourcents.
 | L22 ✅ | **VTT, index des sons** (`vtt/soundsIndex`) : en ligne, un index absent ou incomplet livré par le cache IndexedDB attend la réponse du serveur avant de basculer sur `vttSons` complet (`includeMetadataChanges`, comme `collection-index.js`) | 0 à ≈ 640 lectures par entrée au VTT quand l'index existe côté serveur mais pas (ou ancien) dans le cache local ; évite aussi la republication de l'index qui s'ensuivait côté MJ | trivial | faible : index exploitable du cache affiché tout de suite ; hors ligne, sur erreur ou sans réponse du serveur en 8 s, repli sur la collection comme avant ; le MJ republie l'index même si `vttSons` en cache est déjà à jour (confirmation serveur écoutée). Reste (antérieur) : après un repli, un index redevenu valide n'est repris qu'à la session suivante ; à froid sans réponse serveur, le panneau attend `vttSons`/`vttPlaylists` comme avant | oui |
 | L23 ✅ | **Messagerie, accusés de lecture en route** : un accusé déjà envoyé (pas encore confirmé) qui couvre le dernier message n'est pas renvoyé (tiroir refermé puis rouvert sur réseau lent) | ≈ 1 écriture + lecture de règle par doublon (≈ 6 par séance) | trivial | faible : un message plus récent garde son envoi ; si l'envoi en route échoue alors qu'une demande a été écartée, une relance unique part ; remis à zéro avec la génération du chat | oui |
 | L24 ✅ | **Messagerie, réparation des profils** (super-admin) : un profil déjà en cours de lecture ou un compte supprimé n'est plus relu à chaque rendu de la fiche des membres | ≤ 6 lectures + 2 écritures par ouverture concurrente ; 1 lecture par rendu et par compte supprimé | trivial | faible : garde par génération du chat, aventure et uid, levée en fin de traitement (même en erreur) ; une réponse arrivée après un changement d'aventure ou de compte est ignorée. Reste (antérieur) : une publication des profils refusée n'est pas retentée avant le rechargement | oui |
+| L25 ✅ | **Messagerie, image + message en un lot** (`sendChatImageMessage` dans `data/chat-repo.js`) : l'image et son message sont créés dans le même `writeBatch` | 1 lecture de règle par image du canal Aventure, 2 par image privée (aventure + conversation lues une fois pour les deux créations) ; plus d'image orpheline (1 écriture et 1 suppression éventuelle) si le message est refusé | faible | faible : écritures inchangées (2 par image) ; l'aperçu de la conversation reste envoyé à part, au mieux (dans le lot, son échec bloquerait l'envoi) | oui |
+| L26 ✅ | **Messagerie, cible figée à l'envoi** (défaut) : l'aperçu `chatConvos` relisait le fil ouvert après l'`await` (texte, jet, image) ; l'image relisait le fil entre le blob et le message | correction : un aperçu dans le mauvais fil coûtait 1 écriture + 1 lecture par membre qui suit ce fil, et un badge faux | trivial | faible : fil, aventure, auteur et citation capturés avant l'envoi ; l'aperçu suit le message dans son aventure (le destinataire garde son badge), abandonné seulement si le compte a changé ; une image refusée quitte le cache mémoire | oui |
+| L27 ✅ | **Présence, aventure figée** (défaut) : `saveDoc`/`deleteFromCol` résolvaient l'aventure à l'exécution de la file ; un retrait ou une annonce en attente pouvait viser l'aventure suivante | correction : 1 suppression ou 1 écriture (+ fan-out) mal ciblée par bascule touchée | trivial | faible : retrait par `deleteFromAdventureCol(advId)` ; annonce en file ignorée si l'aventure a changé (la nouvelle présence est annoncée par son propre `startPresence`) | oui |
+| L28 ✅ | **VTT, doublons de réserve** (défaut) : `_cleanupReserveDuplicates` (`auto_` d'abord) et `_syncAutoTokens` (1er rencontré), lancés dans le même callback, pouvaient garder chacun un survivant différent et supprimer les deux tokens | correction : 1 suppression indue (et 1 token de réserve perdu jusqu'au rechargement) par paire de doublons historiques ; 0 sur une table saine | trivial | faible : un seul choix du survivant (`_reserveDuplicateIds`) ; l'auto-sync ignore ces doublons (ni suppression ni correction d'owner, qui ferait échouer son lot sur un doc supprimé). Défaut antérieur corrigé au passage : le lot de l'auto-sync, calculé avant la vérification serveur, est abandonné si le MJ change d'aventure pendant l'attente (collection capturée, génération) | oui |
 | L5 ✅ | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
 
-L1, L4 à L12 et L16 à L24 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `BAG_DEPOSIT_BURST_MS` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
+L1, L4 à L12 et L16 à L28 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `BAG_DEPOSIT_BURST_MS` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
 `VTT_HIDDEN_PAUSE_MS` dans `vtt.js`, `watchTyping(convoId)` dans `data/chat-repo.js`). L3 est écarté
 (décision MJ : garder la règle fluide chez les joueurs), L13 à L15 aussi (risque de donnée périmée relevé par la revue Codex, pour un gain de quelques lectures). L2 ne vaut le coup
 que si la boutique grossit encore.
@@ -114,8 +121,49 @@ que si la boutique grossit encore.
 - `npc_affinites`, `bastionAnnonces`, `availabilities` (TTL 5 min) : relus à
   chaque visite après expiration, mais petits et bornés ; à revoir seulement si
   une mesure les fait remonter.
+- **Connexion : une requête `or()`** (UID + e-mail) au lieu de deux (audit
+  Codex, 3e tour) : ≈ 7 lectures par séance, sur le chemin critique de la
+  connexion ; une branche refusée par les règles (alias d'UID) ferait échouer
+  toute la requête. Risque supérieur au gain.
+- **Aperçu `chatConvos` dans le lot du message** : 1 lecture de règle par envoi
+  privé, mais un aperçu refusé bloquerait l'envoi (aujourd'hui best-effort).
+- **Base de caractéristique inchangée** (`inlineEditStat`) : le chemin
+  reconstruit parfois une base absente ou incohérente et projette le build ;
+  « inchangé » n'est pas un vrai no-op. 0 à quelques écritures par séance.
+- **Tête du canal Aventure réduite tant que le tiroir est fermé** : l'ouverture
+  relancerait une 2e requête de 40 messages ; gain nul ou négatif si les
+  joueurs ouvrent le tiroir.
+- **Borner `vttPages`, `chatConvos` ou le rattrapage `vttLog`** : listes
+  complètes attendues, frontière inclusive des journaux ; un `limit` casserait
+  ces garanties.
+- **Suppressions en lots** : chaque document supprimé reste facturé ; les lots
+  rendraient atomiques des suppressions qui acceptent aujourd'hui un succès
+  partiel (dessins d'un joueur sans droits sur toute la sélection).
+- **Dénormaliser les droits pour éviter des `get()` de règles** : décisions
+  prises sur des droits ou soldes périmés. Refusé.
 
-## 4. Vérifier après la prochaine séance
+## 4. À mesurer avant de faire (3e tour)
+
+- **PNJ côté joueur au VTT** (Codex) : `_syncPlayerNpcWatch` ouvre un
+  `subscribeDoc('npcs', id)` par PNJ visible, même quand le flux session-live
+  `npcs` est déjà ouvert (page PNJ, Carte, Bastion, Ctrl+K). La facturation de
+  deux cibles qui se recouvrent sur un même client n'est pas documentée. Gain
+  plausible : quelques dizaines de lectures par séance. Mesurer d'abord
+  (collection seule puis collection + doc, dans un projet isolé).
+- **Ciblage multi-cibles** : `_mtBroadcast` réécrit `vttCasting/{uid}` à chaque
+  cible ajoutée ou retirée, relu par les 6 autres clients. Regrouper les
+  bascules sur ≈ 300 ms n'économise que si l'on clique vite. Compter d'abord,
+  sur une séance, les publications qu'une telle fenêtre aurait absorbées.
+
+## 5. Défaut hors quota
+
+- **Suppression d'aventure incomplète** (`core/adventure.js`) : la liste des
+  sous-collections omet notamment le chat et le VTT, et la racine est supprimée
+  même si un lot échoue ; les sous-collections restent stockées. La corriger
+  coûtera des lectures et une suppression par document restant : à traiter à
+  part.
+
+## 6. Vérifier après la prochaine séance
 
 Relever `firebaseUsage().seance()` puis `firebaseUsage().printWrites()` côté
 MJ et comparer aux chiffres du tableau ci-dessus : `presence`, `vttTokens`

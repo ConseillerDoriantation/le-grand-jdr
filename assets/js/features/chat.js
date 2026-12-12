@@ -23,7 +23,7 @@
 import {
   watchMyConvos, watchConvoMessages, watchTyping, watchChatReadsOf,
   loadChatReads, loadChatImage, loadUserProfile,
-  sendChatMessage, addChatImage, editChatMessage, setChatReaction, deleteChatMessage, deleteChatImage,
+  sendChatMessage, sendChatImageMessage, editChatMessage, setChatReaction, deleteChatMessage, deleteChatImage,
   createGroupConvo, createDmConvo, updateConvo, bumpConvoPreview, deleteConvo,
   saveChatRead, writeTyping, saveMemberProfiles,
 } from '../data/chat-repo.js';
@@ -1095,20 +1095,21 @@ async function chatCreateGroup() {
 
 function _senderName() { return STATE.profile?.pseudo || STATE.user?.email?.split('@')[0] || 'Joueur'; }
 // Met à jour l'aperçu du dernier message (groupe/DM) pour la liste + non-lus.
-function _bumpConvoPreview(preview, senderName) {
-  _bumpConvoPreviewFor(_openId, preview, senderName);
-}
-function _bumpConvoPreviewFor(convoId, preview, senderName) {
-  if (convoId === ADV || !_adv()) return;
-  bumpConvoPreview(convoId, preview, senderName, _uid).catch(() => {});
+// Cible capturée AVANT l'envoi (`_sendTarget`) : après l'await, le fil ouvert ou
+// l'aventure ont pu changer, mais l'aperçu suit le message (sinon le
+// destinataire perdrait son badge). Abandonné seulement si le compte a changé.
+const _sendTarget = () => ({ adv: _adv(), uid: _uid });
+function _bumpConvoPreviewFor(convoId, preview, senderName, target) {
+  if (convoId === ADV || !target?.adv || !target.uid || (STATE.user?.uid || null) !== target.uid) return;
+  bumpConvoPreview(target.adv, convoId, preview, senderName, target.uid).catch(() => {});
 }
 async function _sendTextTo(convoId, text) {
   text = String(text || '').trim();
   if (!text || !convoId || !_canWrite()) return false;
-  const senderName = _senderName();
+  const senderName = _senderName(), target = _sendTarget();
   try {
     await sendChatMessage({ convoId, text, senderId: _uid, senderName });
-    _bumpConvoPreviewFor(convoId, text, senderName);
+    _bumpConvoPreviewFor(convoId, text, senderName, target);
     return true;
   } catch (error) {
     console.warn('[chat] quick reply', error?.code || error);
@@ -1127,9 +1128,10 @@ async function _sendText(text, preview) {
   const msg = { convoId: _openId, text, senderId: _uid, senderName };
   if (reply) msg.replyTo = reply;
   _clearTyping();
+  const target = _sendTarget();
   try {
     await sendChatMessage(msg);
-    _bumpConvoPreview(preview || text, senderName);
+    _bumpConvoPreviewFor(msg.convoId, preview || text, senderName, target);
     return true;
   } catch (e) {
     console.warn('[chat] send', e?.code || e);
@@ -1163,7 +1165,8 @@ async function _sendRoll(roll) {
   const msg = { convoId: _openId, text: fallback, roll, senderId: _uid, senderName };
   if (reply) msg.replyTo = reply;
   _clearTyping();
-  try { await sendChatMessage(msg); _bumpConvoPreview(fallback, senderName); }
+  const target = _sendTarget();
+  try { await sendChatMessage(msg); _bumpConvoPreviewFor(msg.convoId, fallback, senderName, target); }
   catch (e) { console.warn('[chat] roll', e?.code || e); showNotif('Jet non envoyé — règles Firestore ?', 'error'); }
 }
 
@@ -1177,21 +1180,33 @@ async function _sendRoll(roll) {
 async function _sendImage(file) {
   if (!file || !_openId) return;
   if (!_canWrite()) return;
+  // Fil capturé avant la compression : l'image et son message partent ensemble
+  // dans ce fil, même si l'on en change pendant l'envoi.
+  const convoId = _openId, gen = _chatGen, reply = _replyTo, target = _sendTarget();
   let image;
   try { image = await uploadJpeg(file, { max: 1000, quality: 0.72 }); }
   catch { showNotif('Image invalide.', 'error'); return; }
+  // Aventure ou compte changés pendant la compression : les écritures du chat
+  // viseraient la nouvelle aventure.
+  if (gen !== _chatGen) return;
   if (!image || image.length > 950000) { showNotif('Image trop lourde même compressée.', 'error'); return; }
   const senderName = _senderName();
-  const reply = _replyTo; _clearReply();
+  // La citation capturée part avec l'image ; celle d'un autre fil ouvert entre-temps reste.
+  if (_openId === convoId && _replyTo === reply) _clearReply();
+  let imageId = null;
   try {
     const imageName = String(file.name || 'image.jpg').slice(0, 120);
-    const imageId = await addChatImage({ convoId: _openId, data: image, imageName, senderId: _uid });
-    _imgCache.set(imageId, image);   // affichage immédiat sans relire
-    const msg = { convoId: _openId, text: '', imageId, imageName, senderId: _uid, senderName };
+    const msg = { convoId, text: '', imageName, senderId: _uid, senderName };
     if (reply) msg.replyTo = reply;
-    await sendChatMessage(msg);
-    _bumpConvoPreview('📷 Image', senderName);
-  } catch (e) { console.warn('[chat] img', e?.code || e); showNotif('Image non envoyée — règles Firestore ?', 'error'); }
+    const sent = sendChatImageMessage({ convoId, data: image, imageName, senderId: _uid }, msg);
+    imageId = sent.imageId;
+    _imgCache.set(imageId, image);   // affichage immédiat sans relire
+    await sent.done;
+    _bumpConvoPreviewFor(convoId, '📷 Image', senderName, target);
+  } catch (e) {
+    if (imageId) _imgCache.delete(imageId);   // envoi refusé : pas de blob gardé en mémoire
+    console.warn('[chat] img', e?.code || e); showNotif('Image non envoyée — règles Firestore ?', 'error');
+  }
 }
 
 // Charge une image référencée : mémoire → cache IndexedDB (0 lecture facturée)
