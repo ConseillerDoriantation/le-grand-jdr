@@ -44,11 +44,30 @@ export function initDiagnostics() {
       line: event.lineno,
       column: event.colno,
     });
+    _watchBrokenCache(event.error || event.message);
   });
-  window.addEventListener('unhandledrejection', event => _record('promesse rejetée', event.reason));
+  window.addEventListener('unhandledrejection', event => {
+    _record('promesse rejetée', event.reason);
+    _watchBrokenCache(event.reason);
+  });
   document.addEventListener('app:data-write-state', event => {
     if (event.detail?.state === 'failed') _record('écriture Firestore', event.detail.error);
   });
+  // Écoute interrompue (reprise automatique ou abandon) : visible dans le diagnostic.
+  document.addEventListener('app:firestore-listen-error', event => {
+    const { label, code, retrying } = event.detail || {};
+    _record(retrying ? 'écoute Firestore reprise' : 'écoute Firestore arrêtée', `${label || 'écoute'}`, { code });
+  });
+}
+
+// Cache Firestore bloqué (« INTERNAL ASSERTION FAILED »…) : proposer la
+// réparation. Le module n'est chargé que si le cas se présente.
+const _BROKEN_CACHE = /INTERNAL ASSERTION FAILED|IndexedDbPersistence|database connection is closing/i;
+function _watchBrokenCache(value) {
+  if (!_BROKEN_CACHE.test(String(value?.message || value || ''))) return;
+  import('./local-cache-repair.js')
+    .then(module => { if (module.isBrokenCacheError(value)) module.offerLocalCacheRepair(); })
+    .catch(error => console.warn('[diagnostic] réparation du cache indisponible', error));
 }
 
 export function diagnosticReport() {

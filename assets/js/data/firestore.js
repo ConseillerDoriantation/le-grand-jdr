@@ -28,7 +28,6 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
-  onSnapshot,
   query,
   where,
   orderBy,
@@ -46,6 +45,7 @@ import { planQuestCharacterCleanup } from '../shared/character-removal.js';
 import { STATE } from '../core/state.js';
 import { showNotif as notify } from '../shared/notifications.js';
 import { subscribeCollectionIndex, scheduleCollectionIndexPublish, forgetCollectionIndexPublish } from './collection-index.js';
+import { listenWithRetry } from './listen-retry.js';
 
 // Collections lues par les joueurs via un index groupé (collection-index.js) :
 // 1 + quelques docs au lieu d'1 lecture par document. Toutes ne sont écrites que
@@ -357,6 +357,15 @@ const _liveDocs        = new Map(); // `${path}:${id}` → entry
 //   ready:          Promise<T[]>, // résolue au 1er snapshot
 // }
 
+// Filet ANTI-BLOCAGE des écoutes session : sans réponse fiable dans ce délai,
+// `ready` se résout avec ce qu'on a. En ligne, la confirmation serveur arrive
+// toujours (includeMetadataChanges) : ce délai ne sert qu'à une connexion très
+// lente ou bloquée. 6 s rendaient vide une grosse collection après un vidage
+// du cache (tout revient du serveur) ; les pages lues une fois restaient vides.
+const _LIVE_READY_TIMEOUT_MS = 20000;
+const _OFFLINE_READY_TIMEOUT_MS = 3000;
+const _liveReadyTimeout = () => (navigator.onLine ? _LIVE_READY_TIMEOUT_MS : _OFFLINE_READY_TIMEOUT_MS);
+
 function _primeCol(col) {
   const path = _colPath(col);
   const existing = _liveCollections.get(path);
@@ -383,24 +392,34 @@ function _primeCol(col) {
     // Collection indexée : le MJ écoute la collection et publie l'index groupé ;
     // les joueurs lisent l'index (1 + quelques docs), repli collection sinon.
     const indexPath = _indexPathOf(col, path);
-    const listenCollection = () => onSnapshot(
+    // includeMetadataChanges : un cache VIDE confirmé tel quel par le serveur
+    // n'arrive qu'en changement de métadonnées. Sans l'option, une collection
+    // vide (aventure neuve) ne recevait jamais de réponse « fiable ».
+    const listenCollection = () => listenWithRetry(
       collection(db, path),
+      { includeMetadataChanges: true },
       snap => {
-        entry.data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         // Donnée fiable = snapshot SERVEUR (!fromCache), OU cache non vide, OU
         // hors-ligne réel (le serveur ne répondra pas → on prend ce qu'on a).
-        // Un 1er snapshot cache VIDE en ligne ne débloque PAS immédiatement
-        // (sinon les pages one-shot rendent "0" avant l'arrivée du serveur) —
-        // mais le filet ci-dessous garantit qu'on ne reste jamais bloqué.
-        const trustworthy = !snap.metadata.fromCache || entry.data.length > 0 || !navigator.onLine;
+        // Un 1er snapshot cache VIDE en ligne attend la confirmation serveur.
+        const trustworthy = !snap.metadata.fromCache || snap.size > 0 || !navigator.onLine;
         if (!trustworthy) return;
+        // Métadonnées seules (confirmation serveur, écriture acquittée) : rien à re-rendre.
+        if (entry.firstReceived && !snap.docChanges().length) {
+          if (entry.onFullData && !snap.metadata.fromCache) entry.onFullData();
+          return;
+        }
+        entry.data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         entry.firstReceived = true;
         _notify(entry.data);          // updates live à chaque snapshot fiable
         _resolveOnce(entry.data);
         if (indexPath && STATE.isAdmin) scheduleCollectionIndexPublish(indexPath, entry.data);
         if (entry.onFullData && (!snap.metadata.fromCache || !navigator.onLine)) entry.onFullData();
       },
-      err => {
+      (err, { retrying }) => {
+        // Coupure passagère : l'écoute repart seule ; les données déjà reçues
+        // restent affichées (le filet ci-dessous débloque un 1er chargement).
+        if (retrying) return;
         entry.failed = true;
         // Permission-denied : la règle Firestore peut filtrer cette collection
         // pour ce rôle (ex: joueur sans accès à un doc admin). Pas une erreur.
@@ -410,7 +429,8 @@ function _primeCol(col) {
         entry.firstReceived = true; // débloquer les awaits sur ready
         _notify([]);
         _resolveOnce([]);
-      }
+      },
+      { label: `session ${path}` },
     );
     const readIndex = indexPath && (!STATE.isAdmin
       || (_ADMIN_INDEX_READS.has(col) && !_fullCollectionWanted.has(path)));
@@ -437,16 +457,15 @@ function _primeCol(col) {
         stopIndex?.();
       };
     }
-    // Filet ANTI-BLOCAGE : une collection VIDE en ligne (aventure neuve) peut ne
-    // jamais recevoir de snapshot "fiable" → sans ça la page reste en chargement
-    // infini. On débloque après un délai avec ce qu'on a (souvent []) ; l'observer
+    // Filet ANTI-BLOCAGE : débloque après un délai avec ce qu'on a ; l'observer
     // live continue de mettre à jour si le serveur répond plus tard.
     setTimeout(() => {
       if (resolved) return;
+      console.warn(`[firestore] ${path} : pas de réponse du serveur après ${_liveReadyTimeout() / 1000} s, affichage avec le cache local`);
       entry.firstReceived = true;
       _notify(entry.data);
       _resolveOnce(entry.data);
-    }, 6000);
+    }, _liveReadyTimeout());
   });
   return entry.ready;
 }
@@ -479,45 +498,52 @@ function _primeDoc(col, id) {
 
   entry.ready = new Promise(resolve => {
     let resolved = false;
-    entry.unsub = onSnapshot(
+    let deliveredJson;
+    const notify = () => entry.observers.forEach(o => {
+      try { o.cb(entry.data); } catch (e) { console.error('[firestore] observer error', e); }
+    });
+    // includeMetadataChanges : un doc ABSENT déjà connu du cache n'est confirmé
+    // absent par le serveur que par un changement de métadonnées.
+    entry.unsub = listenWithRetry(
       doc(db, path, id),
+      { includeMetadataChanges: true },
       snap => {
-        entry.data = snap.exists() ? { id: snap.id, ...snap.data() } : null;
         // Fiable = serveur (!fromCache), OU doc présent en cache, OU hors-ligne.
         // Un 1er snapshot cache "absent" en ligne attend la confirmation serveur.
         const trustworthy = !snap.metadata.fromCache || snap.exists() || !navigator.onLine;
         if (!trustworthy) return;
+        const data = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+        // Métadonnées seules : même contenu, aucun re-rendu.
+        const json = JSON.stringify(data);
+        if (entry.firstReceived && json === deliveredJson) return;
+        deliveredJson = json;
+        entry.data = data;
         entry.firstReceived = true;
-        entry.observers.forEach(o => {
-          try { o.cb(entry.data); } catch (e) { console.error('[firestore] observer error', e); }
-        });
+        notify();
         if (!resolved) { resolved = true; resolve(entry.data); }
       },
-      err => {
+      (err, { retrying }) => {
+        if (retrying) return; // l'écoute repart seule, la donnée reçue reste
         entry.failed = true;
         if (err?.code !== 'permission-denied') {
           _handleFirestoreError(err, `primeSessionDoc(${path}/${id})`);
         }
         entry.firstReceived = true;
-        entry.observers.forEach(o => {
-          try { o.cb(null); } catch (e) { console.error('[firestore] observer error', e); }
-        });
+        entry.data = null;
+        notify();
         if (!resolved) { resolved = true; resolve(null); }
-      }
+      },
+      { label: `session ${path}/${id}` },
     );
-    // Filet ANTI-BLOCAGE, identique a celui des collections : un doc session-live
-    // ABSENT en ligne (aventure qui ne l'a jamais configure) ne recoit qu'un
-    // snapshot cache « inexistant », juge non fiable — `ready` n'etait alors
-    // JAMAIS resolue et tout `getDocData` sur ce doc restait suspendu pour de bon.
+    // Filet ANTI-BLOCAGE, identique a celui des collections.
     setTimeout(() => {
       if (resolved) return;
+      console.warn(`[firestore] ${path}/${id} : pas de réponse du serveur après ${_liveReadyTimeout() / 1000} s, affichage avec le cache local`);
       entry.firstReceived = true;
-      entry.observers.forEach(o => {
-        try { o.cb(entry.data); } catch (e) { console.error('[firestore] observer error', e); }
-      });
+      notify();
       resolved = true;
       resolve(entry.data);
-    }, 6000);
+    }, _liveReadyTimeout());
   });
   return entry.ready;
 }
@@ -630,23 +656,30 @@ export function subscribeCollection(col, callback) {
     if (live.firstReceived) Promise.resolve().then(() => callback(live.data));
     return () => live.observers.delete(observer);
   }
-  return onSnapshot(
+  let delivered = false;
+  return listenWithRetry(
     collection(db, path),
+    {},
     snap => {
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       _cacheSet(`${path}:all`, data);
+      delivered = true;
       callback(data);
     },
-    err => {
+    (err, { retrying }) => {
       // Un listener détaché juste avant signOut peut encore recevoir un dernier
       // refus déjà placé dans la file Firestore. Aucun log ni rendu de repli ne
       // doit être déclenché dans ce cas attendu.
       if (_isAuthTeardownPermissionError(err)) return;
-      _handleFirestoreError(err, `subscribeCollection(${path})`);
+      // Coupure passagère après un 1er rendu : l'écoute repart, rien à vider.
+      if (retrying && delivered) return;
+      if (!retrying) _handleFirestoreError(err, `subscribeCollection(${path})`);
       // Débloquer le consommateur (page en attente de son 1er fire) au lieu de le
       // laisser en chargement infini quand l'accès est refusé/indisponible.
+      delivered = true;
       try { callback([]); } catch (e) { console.error('[firestore] callback error', e); }
-    }
+    },
+    { label: `écoute ${path}` },
   );
 }
 
@@ -656,19 +689,29 @@ export function subscribeRecentCollection(col, callback, { field = 'ts', max = 8
   const path = _colPath(col);
   const safeField = String(field || 'ts');
   const safeMax = Math.max(1, Math.min(200, Math.trunc(Number(max) || 80)));
-  return onSnapshot(
+  let delivered = false;
+  return listenWithRetry(
     query(collection(db, path), orderBy(safeField, 'desc'), limit(safeMax)),
-    snap => callback(snap.docs.map(d => ({ id: d.id, ...d.data() }))),
-    err => {
+    {},
+    snap => { delivered = true; callback(snap.docs.map(d => ({ id: d.id, ...d.data() }))); },
+    (err, { retrying }) => {
+      if (retrying) {
+        // L'écoute repart seule : on ne débloque qu'un consommateur encore vide.
+        if (!delivered && !onError) { delivered = true; try { callback([]); } catch (e) { console.error('[firestore] callback error', e); } }
+        return;
+      }
       if (onError) { onError(err); return; }
       if (silent) console.debug(`[firestore] optional subscription unavailable: ${path}`, err?.code || err);
       else _handleFirestoreError(err, `subscribeRecentCollection(${path})`);
       try { callback([]); } catch (e) { console.error('[firestore] callback error', e); }
     },
+    { label: `écoute ${path}` },
   );
 }
 
-export function subscribeDoc(col, id, callback, { silent = false, serverConfirmed = false } = {}) {
+// onError(error, { retrying }) : l'appelant distingue « document absent »
+// (callback(null)) d'une lecture en échec. Sans onError, un échec donne null.
+export function subscribeDoc(col, id, callback, { silent = false, serverConfirmed = false, onError } = {}) {
   const path = _colPath(col);
   const liveKey = `${path}:${id}`;
   let live = _liveDocs.get(liveKey);
@@ -682,20 +725,27 @@ export function subscribeDoc(col, id, callback, { silent = false, serverConfirme
     if (live.firstReceived) Promise.resolve().then(() => callback(live.data));
     return () => live.observers.delete(observer);
   }
-  return onSnapshot(
+  let delivered = false;
+  return listenWithRetry(
     doc(db, path, id),
     { includeMetadataChanges: serverConfirmed },
     snap => {
       if (serverConfirmed && snap.metadata.fromCache && navigator.onLine) return;
       const data = snap.exists() ? { id: snap.id, ...snap.data() } : null;
       if (data) _cacheSet(`${path}:${id}`, data);
+      delivered = true;
       callback(data);
     },
-    err => {
+    (err, { retrying }) => {
       if (_isAuthTeardownPermissionError(err)) return;
-      _handleFirestoreError(err, `subscribeDoc(${path}/${id})`, { silent });
+      if (onError) { onError(err, { retrying }); return; }
+      // Coupure passagère après un 1er rendu : l'écoute repart, rien à vider.
+      if (retrying && delivered) return;
+      if (!retrying) _handleFirestoreError(err, `subscribeDoc(${path}/${id})`, { silent });
+      delivered = true;
       try { callback(null); } catch (e) { console.error('[firestore] callback error', e); }
-    }
+    },
+    { label: `écoute ${path}/${id}` },
   );
 }
 

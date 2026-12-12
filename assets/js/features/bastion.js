@@ -69,6 +69,7 @@ const STORE = {
   bastionId:      '',
   bastionChoices: [],
   scopeReady:     false,
+  bastionError:   '',            // code d'erreur si le Bastion courant est illisible
   rawBastion:     undefined,
   depositGroups:  [],            // groupes de dépôt actifs
   bagDeposit:     null,          // lignes exactes actuellement proposées dans Ma besace
@@ -633,12 +634,15 @@ function _syncBastionScope(snapshot = bastionSignalSnapshot()) {
   }
   STORE.bastionChoices = snapshot.choices;
   STORE.scopeReady = snapshot.ready;
+  STORE.bastionError = snapshot.error || '';
   STORE.investments = [...snapshot.investments];
   if (switched || STORE.rawBastion !== snapshot.bastion || (!STORE.bastion && snapshot.ready && snapshot.bastionId)) {
     const prevWeek = switched ? null : STORE.bastion?.semaine;
     STORE.rawBastion = snapshot.bastion;
     STORE.bastion = null;
-    if (snapshot.ready && snapshot.bastionId && (snapshot.bastion || snapshot.bastionId === LEGACY_BASTION_ID)) {
+    // Bastion « main » absent = jamais créé → valeurs par défaut. Illisible
+    // (snapshot.error) = rien d'affiché ni d'enregistrable : état indisponible.
+    if (snapshot.ready && snapshot.bastionId && (snapshot.bastion || (snapshot.bastionId === LEGACY_BASTION_ID && !snapshot.error))) {
       const { bastion, migrated } = _normalizeBastionDoc(snapshot.bastion, snapshot.bastionId);
       STORE.bastion = bastion;
       STORE.roomSel ||= getRouteSub('bastion').match(/^room:([\w.-]+)$/)?.[1] || null;
@@ -4010,7 +4014,7 @@ function _renderPage() {
       <div class="bs-wrap bs-tab-body" data-tab="${tab}">
         ${unavailable ? `<section class="bs-access-empty">
           <strong>${!STORE.scopeReady ? 'Chargement du Bastion…' : STORE.bastionId ? 'Bastion indisponible' : 'Aucun Bastion attribué'}</strong>
-          <p>${!STORE.scopeReady ? 'Récupération des accès.' : STORE.bastionId ? 'Les données de ce Bastion ne sont pas disponibles pour le moment.' : 'Le MJ peut vous donner accès à un Bastion. Le Mur et le Marché restent accessibles.'}</p>
+          <p>${!STORE.scopeReady ? 'Récupération des accès.' : STORE.bastionId ? (STORE.bastionError ? `Lecture impossible (${_esc(STORE.bastionError)}). Nouvel essai automatique ; si ça dure, recharge la page.` : 'Les données de ce Bastion ne sont pas disponibles pour le moment.') : 'Le MJ peut vous donner accès à un Bastion. Le Mur et le Marché restent accessibles.'}</p>
         </section>` : _bsTabBody(b, tab)}
       </div>
     </div>`;

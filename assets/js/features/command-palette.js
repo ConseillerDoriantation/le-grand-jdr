@@ -70,6 +70,10 @@ const QUICK_COMMANDS = [
     aliases: 'bug erreur console support version connexion diagnostic technique', directAction: 'copy-diagnostic',
   },
   {
+    id: 'repair-local-cache', label: 'Réparer le cache local (pages vides)', icon: '🧹', page: '',
+    aliases: 'cache vide page blanche bug chargement données réparer effacer indexeddb firestore', directAction: 'repair-local-cache',
+  },
+  {
     id: 'display-preferences', label: 'Régler le confort d’affichage', icon: '◐', page: '',
     aliases: 'affichage texte grand taille lisibilité animation mouvement accessibilité', directAction: 'display-preferences',
   },
@@ -453,6 +457,11 @@ async function _executeEntry(entry) {
           } catch {
             showNotif('Impossible de copier le diagnostic.', 'error');
           }
+          return;
+        }
+        if (command?.directAction === 'repair-local-cache') {
+          const { repairLocalCache } = await import('../shared/local-cache-repair.js');
+          await repairLocalCache();
           return;
         }
         if (command?.directAction === 'display-preferences') {
