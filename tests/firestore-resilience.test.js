@@ -22,13 +22,14 @@ async function loadListenRetry() {
     listeners.push(listener);
     return () => { listener.stopped = true; };
   };
-  const factory = new Function('onSnapshot', 'document', 'setTimeout', 'clearTimeout', 'CustomEvent', 'console',
+  const clock = { now: 0 };
+  const factory = new Function('onSnapshot', 'document', 'setTimeout', 'clearTimeout', 'CustomEvent', 'console', 'Date',
     `${body}\nreturn { listenWithRetry, isTransientFirestoreError, retryDelayMs };`);
   const api = factory(onSnapshot, doc, (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
     id => timers.delete(id), class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
-    { warn() {} });
+    { warn() {} }, { now: () => clock.now });
   const runTimers = () => { for (const [id, { fn }] of [...timers]) { timers.delete(id); fn(); } };
-  return { ...api, listeners, timers, doc, runTimers };
+  return { ...api, listeners, timers, doc, runTimers, clock };
 }
 
 test('écoute Firestore : une coupure passagère relance l’écoute, une erreur définitive non', async () => {
@@ -72,6 +73,33 @@ test('écoute Firestore : une coupure passagère relance l’écoute, une erreur
   assert.equal(timers.size, 0);
   stop();
   assert.equal(listeners[2].stopped, false, 'déjà terminée par son erreur');
+});
+
+test('écoute Firestore : l’instantané du cache ne remet pas le délai à zéro, un rétablissement si', async () => {
+  const { listenWithRetry, listeners, timers, runTimers, clock } = await loadListenRetry();
+  const cache = { metadata: { fromCache: true } }, server = { metadata: { fromCache: false } };
+  const fail = (code, lastedMs) => { clock.now += lastedMs; listeners.at(-1).error({ code }); return [...timers.values()][0]?.ms; };
+
+  // Avec métadonnées : refus répété, le cache répond avant chaque erreur, chaque
+  // essai dure 30 s (90 s cumulées) : le délai grandit quand même.
+  listenWithRetry('a', { includeMetadataChanges: true }, () => {}, () => {});
+  const delays = [];
+  for (let i = 0; i < 3; i++) { listeners.at(-1).next(cache); delays.push(fail('internal', 30_000)); runTimers(); }
+  assert.deepEqual(delays, [2000, 4000, 8000]);
+  // Réponse du serveur : rétabli, la coupure suivante repart à 2 s.
+  listeners.at(-1).next(server);
+  assert.equal(fail('unavailable', 1000), 2000);
+  runTimers();
+
+  // Sans métadonnées (une confirmation sans changement est invisible) : seule
+  // une écoute restée 60 s sans erreur remet le délai à zéro.
+  listenWithRetry('b', null, () => {}, () => {});
+  assert.deepEqual(listeners.at(-1).options, {}, 'écoute sans includeMetadataChanges');
+  assert.equal(fail('unavailable', 59_000), 2000);
+  runTimers();
+  assert.equal(fail('unavailable', 59_000), 4000);
+  runTimers();
+  assert.equal(fail('unavailable', 60_000), 2000);
 });
 
 test('écoute Firestore : délais croissants, plafonnés, et quota épuisé espacé', async () => {

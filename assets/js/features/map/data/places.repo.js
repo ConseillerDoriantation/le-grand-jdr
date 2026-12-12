@@ -5,7 +5,7 @@
 // Les écritures vont toujours dans `places`. Une suppression essaie les deux.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { loadCollection, saveDoc, deleteFromCol } from '../../../data/firestore.js';
+import { loadCollection, saveDoc, deleteFromCol, deleteFromAdventureCol, getCurrentAdventureId } from '../../../data/firestore.js';
 
 const NEW_COL = 'places';
 const LEGACY_COL = 'map_lieux';
@@ -24,6 +24,9 @@ export async function listPlaces() {
 }
 
 export async function savePlace(place) {
+  // Aventure figée avant l'écriture : le nettoyage legacy ne vise jamais celle
+  // ouverte entre-temps.
+  const adventureId = getCurrentAdventureId();
   const payload = {
     ...place,
     updatedAt: Date.now(),
@@ -32,9 +35,14 @@ export async function savePlace(place) {
   // On enlève les champs purement UI avant de persister
   delete payload._legacy;
   await saveDoc(NEW_COL, place.id, payload);
-  // Si le lieu venait de l'ancienne collection, on nettoie sa trace legacy
+  // Si le lieu venait de l'ancienne collection, on nettoie sa trace legacy, une
+  // seule fois : l'objet en mémoire n'est plus legacy (sinon chaque nouvelle
+  // sauvegarde, ex. un repositionnement, refacturait la même suppression).
   if (place._legacy) {
-    try { await deleteFromCol(LEGACY_COL, place.id); } catch (_) { /* silencieux */ }
+    try {
+      await deleteFromAdventureCol(adventureId, LEGACY_COL, place.id);
+      place._legacy = false;
+    } catch (_) { /* silencieux : retenté à la prochaine sauvegarde de cet objet */ }
   }
   return payload;
 }

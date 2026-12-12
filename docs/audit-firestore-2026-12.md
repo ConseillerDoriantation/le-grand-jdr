@@ -91,9 +91,14 @@ plancher. Les leviers restants valent chacun quelques pourcents.
 | L30 ✅ | **Page PNJ côté joueur** (`features/npcs.js` `_load`) : lieux (`places` + `map_lieux`, autocomplétion du champ Lieu) et boutique (équipement, arme) lus seulement pour le MJ, Aperçu joueur compris | par visite d'un joueur hors TTL (5 min) : `max(1, lieux) + max(1, lieux legacy)` lectures + les lectures de règle (≈ 43 pour 40 lieux) ; l'index boutique n'est plus amorcé par cette page (reporté à la Boutique) | trivial | faible : le joueur n'affiche que `n.lieu` ; organisations toujours chargées (filtre, regroupement) | oui |
 | L31 ✅ | **Recettes, file d'enregistrement** (défaut, `features/recipes.js` `_rcQueue`) : un 2ᵉ champ saisi ou un clic immédiat dans les 500 ms remplaçait le patch en attente (le 1er champ n'était jamais écrit) ; l'aventure était résolue à l'envoi | correction : champ perdu (puis ressaisi et réécrit), écriture dans l'autre aventure après bascule. Toujours 1 écriture par envoi | trivial | faible : file par `col/id`, champs cumulés, aventure figée et dans la clé de file (`updateInAdventureCol`), deux aventures au même id ne se mélangent pas | oui |
 | L32 ✅ | **Musique, « Nettoyer les sons manquants »** (`vtt-music.js`) : une écriture par playlist touchée au lieu d'une par couple son–playlist | `K − P` écritures (+ fan-out) par nettoyage (ex. 5 sons dans 2 playlists : 10 → 2) | trivial | faible : `arrayRemove` des seuls sons morts (un ajout concurrent est conservé, revue Codex) ; échec d'une playlist signalé ; arrêt musique/ambiance et suppression des sons inchangés (succès partiel par son) | oui |
+| L33 ✅ | **Reprise des écoutes** (défaut, `data/listen-retry.js`, PR #723) : le délai de reprise (2 s → 60 s) était remis à zéro par **tout** instantané, y compris celui du cache local livré à chaque réouverture avant la réponse du serveur | correction : une cible refusée par le serveur avec un code passager était relancée toutes les 2 s (≈ 1 800 essais/h par cible et par client, chacun une nouvelle requête, plus un re-rendu complet de la page) au lieu de 60/h | trivial | faible : remise à zéro sur une réponse du serveur (`!fromCache`) ou si l'écoute a tenu 60 s sans erreur (écoutes sans métadonnées, qui ne voient pas une confirmation sans changement) ; `resource-exhausted` reste à 60 s ; erreurs définitives toujours sans reprise. Reste (revue Codex) : après plusieurs erreurs, le retour peut attendre jusqu'à 60 s même si le réseau revient | oui |
+| L34 ✅ | **Mur du Bastion, accusés de lecture** (`features/bastion.js` `_wallMarkSeen`, relevé par Codex) : `bastionWallReads/{uid}` part au **premier rendu de chaque visite** du Mur (page ouverte ou passage à l'onglet Mur), puis seulement quand le Mur affiche une activité nouvelle (publication, réponse, réaction, modification) ; plus depuis l'onglet Coffre | avant : 1 écriture (+ 1 lecture de règle, + 1 lecture par écoute de cet accusé chez le joueur) à chaque rendu du Mur espacé de 5 s (filtre, saisie, « plus de publications », minuteur resté armé), jusqu'à ≈ 12/min par client | trivial | faible : une visite marque toujours tout comme lu sur tous les appareils (compteur du dashboard, cloche) ; visite détectée au rendu de l'onglet (tous les chemins, « Voir l'annonce » du Marché compris), accusé différé annulé en quittant le Mur ; activité comparée par id et version des publications et réponses (une publication à l'horloge en retard compte) ; pastille et seuil locaux suivent chaque rendu ; refus du dernier envoi → garde relâchée, retenté au rendu suivant (comme L23). Revues Codex : un critère « activité déjà couverte par `lastActivityAt` » faisait diverger les non-lus entre appareils aux horloges décalées ; un minuteur survivant à la sortie consommait la visite suivante | oui |
+| L35 ✅ | **Bestiaire, file d'édition** (défaut, `features/bestiary.js` `_bstQueueSave`, relevé par Codex) : le patch en attente (1,2 s) partait vers le bestiaire et l'aventure **affichés à l'envoi** | correction : changer de bestiaire ou d'aventure pendant l'attente écrivait la créature de même id ailleurs, ou l'écriture était refusée et l'édition perdue | trivial | faible : clé `aventure/collection/id`, champs cumulés, `updateInAdventureCol` ; patch optimiste rejoué au retour seulement si le même bestiaire est affiché ; le rendu en direct n'est suspendu que par une attente du bestiaire affiché (revue Codex : sinon le 1er instantané du bestiaire ouvert ensuite était ignoré). Reste (antérieur) : le tirage de butin et l'annulation d'une action groupée capturent leur cible plus tard | oui |
+| L36 ✅ | **Carte, nettoyage d'un lieu legacy** (`map/data/places.repo.js` `savePlace`, relevé par Codex) : la suppression `map_lieux` vise l'aventure capturée avant l'écriture et n'est plus redemandée par chaque sauvegarde suivante du même objet (repositionnement) | 1 suppression facturée (même sur un document absent) par sauvegarde d'un lieu déjà migré ; 1 suppression mal ciblée par bascule pendant l'écriture | trivial | faible : `deleteFromAdventureCol(advId)` ; `_legacy` retiré de l'objet après un nettoyage réussi, gardé sur échec (retenté par la sauvegarde suivante de cet objet) | oui |
+| L37 ✅ | **Coffre du Bastion, transfert rejoué** (défaut d'intégrité, relevé par Codex) : si la réponse d'un commit réussi se perd (`deadline-exceeded`, `unavailable`), le SDK rejoue la transaction sur les valeurs fraîches ; le plan retirait ou déposait une 2ᵉ fois (le MJ passe la branche admin des règles, sans la garde de marqueur) | 2 écritures (+ leur fan-out, ≈ 14 lectures) et un objet en double ou perdu par rejeu ; 0 en séance saine | trivial | faible : `bastionTransferApplied` (pur, testé) reconnaît l'id du transfert dans `lastItemDeposit`/`lastItemWithdraw` ou l'historique ; rejeu → aucune mutation, succès, inventaire, équipement et historique locaux repris de la lecture du rejeu, sans toucher une édition en cours des PV/PM (revues Codex : sinon « Ma besace » montrait l'objet déjà déposé). La preuve disparaît après 30 entrées d'historique une fois le marqueur remplacé (rejeu immédiat seul couvert) | oui |
 | L5 ✅ | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
 
-L1, L4 à L12 et L16 à L32 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `_bastionConfirmBagDeposit` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
+L1, L4 à L12 et L16 à L37 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `_bastionConfirmBagDeposit` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
 `VTT_HIDDEN_PAUSE_MS` dans `vtt.js`, `watchTyping(convoId)` dans `data/chat-repo.js`). L3 est écarté
 (décision MJ : garder la règle fluide chez les joueurs), L13 à L15 aussi (risque de donnée périmée relevé par la revue Codex, pour un gain de quelques lectures). L2 ne vaut le coup
 que si la boutique grossit encore.
@@ -149,6 +154,14 @@ que si la boutique grossit encore.
   isolé : risque supérieur au gain.
 - **Dénormaliser les droits pour éviter des `get()` de règles** : décisions
   prises sur des droits ou soldes périmés. Refusé.
+- **`canUseBastion` : MJ inscrit puis membre/annuaire avant `isAdmin()`**
+  (audit Codex, 5e tour) : évite `users/{uid}` dans l'expression, mais
+  l'`allow update` du Bastion évalue `isAdvAdmin()` en premier (qui le lit déjà
+  pour un joueur) et l'ordre entre clauses `allow` distinctes n'est pas
+  documenté. Gain limité aux `get`/écoutes (≈ 1 lecture de règle par joueur et
+  par écoute) pour une republication manuelle des règles.
+- **Mur du Bastion écouté toute la session** (5e tour) : paierait aussi chaque
+  publication, réponse et réaction reçue hors du Bastion. Voir « À mesurer ».
 
 ## 4. À mesurer avant de faire (3e tour)
 
@@ -175,6 +188,22 @@ que si la boutique grossit encore.
   même chemin, notification par `docChanges()`, et ne jamais conclure à
   l'absence d'un PNJ depuis un cache incomplet ou le filet de 6 s.
 
+- **Mur du Bastion rouvert à chaque visite** (5e tour) : 4 écoutes
+  page-scoped (80 publications, 200 commentaires, legacy `main`, accusé) + le
+  Marché (≤ 100 offres), jusqu'à ≈ 380 documents à froid. La doc Firebase ne
+  garantit la reprise au différentiel que pour une écoute déconnectée ; après
+  désabonnement explicite, le SDK peut réutiliser la cible persistée, sans
+  garantie. Mesurer la taille réelle des fenêtres, les retours courts (< 30 s)
+  et longs (> 30 min) dans un projet isolé. Si les retours courts dominent :
+  garder la paire posts/commentaires 30 s après le départ (comme L21), sans
+  rendu, accusé ni média hors page, fermée à expiration, erreur, bascule ou
+  déconnexion.
+- **Non-lus du dashboard avec un seuil provisoire** (Codex, 5e tour) : sur un
+  navigateur neuf, la requête `ts > seenAt` part avec `seenAt = 0` avant la
+  réponse de `bastionWallReads`, puis est rouverte avec le bon seuil : jusqu'à
+  80 lectures par démarrage touché. Mesurer la fréquence et le délai du premier
+  compteur juste si l'on attend l'accusé (avec filet hors ligne, comme L22).
+
 ## 5. Défaut hors quota
 
 - **Suppression d'aventure incomplète** (`core/adventure.js`) : la liste des
@@ -187,6 +216,20 @@ que si la boutique grossit encore.
   d'aventure pendant la modale « Terminer la séance » ou pendant le nettoyage
   des sons peut viser la nouvelle aventure (refs résolues après l'attente).
   Capturer l'aventure avant la confirmation et la revérifier après.
+
+- **Relevés par Codex (5e tour), hors quota** :
+  - `_primeCol` (L1) : à la bascule index → collection complète, une réponse
+    serveur sans changement (`docChanges()` vide) n'est pas rendue ; une entrée
+    fantôme de l'index reste dans `entry.data` et `fullReady` se résout avec.
+    Traiter le premier instantané fiable de la collection complète comme une
+    nouvelle source.
+  - `shared/bastion-signal.js` : annuaire, Bastion et cotisations ne sont
+    fermés qu'au prochain `initBastionWallSignal`, après les chargements de la
+    nouvelle aventure ; une mise à jour de l'ancien annuaire peut recalculer la
+    portée avec les chemins de la nouvelle. À brancher sur le cycle de session.
+  - `shared/local-cache-repair.js` : après 4 s d'attente, l'effacement
+    d'IndexedDB part même si des écritures hors ligne restent en file (elles
+    sont perdues) ; le bouton « Réparer » du toast saute la confirmation.
 
 ## 6. Vérifier après la prochaine séance
 

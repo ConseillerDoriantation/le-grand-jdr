@@ -48,7 +48,7 @@ import {
   toggleBastionWallReaction,
 } from '../shared/bastion-wall.js';
 import { buildGoldAccount } from '../shared/economy.js';
-import { BastionChestError, bastionChestDocumentItem, bastionDepositGroups, planBastionDeposit, planBastionWithdraw } from '../shared/bastion-chest.js';
+import { BastionChestError, bastionChestDocumentItem, bastionTransferApplied, bastionDepositGroups, planBastionDeposit, planBastionWithdraw } from '../shared/bastion-chest.js';
 import { getInventoryReadableDocument } from '../shared/inventory-utils.js';
 import { loadItemDocument, openItemDocumentReader } from '../shared/item-document-reader.js';
 import { shouldRestoreLegacyBastionCatalog } from '../shared/bastion-catalog.js';
@@ -539,6 +539,31 @@ const _wallUi = {
 let _wallDraftTimer = null;
 let _wallSeenTimer = null;
 let _wallSeenWriteAt = 0;
+let _wallSeenSig = null;   // contenu du Mur couvert par l'accusé de cette visite (null = aucun)
+let _wallSeenSend = 0;     // numéro du dernier accusé envoyé (un refus ancien ne touche pas au suivant)
+let _wallRenderedTab = null;
+
+// Ouvrir le Mur (page ou onglet, par n'importe quel chemin) est une nouvelle
+// visite : son premier rendu envoie un accusé, comme avant ; les suivants
+// seulement sur activité nouvelle. Quitter le Mur annule l'accusé différé.
+function _wallTrackVisit(tab) {
+  if (tab !== 'mur' || _wallRenderedTab !== 'mur') {
+    clearTimeout(_wallSeenTimer);
+    _wallSeenTimer = null;
+    _wallSeenSig = null;
+  }
+  _wallRenderedTab = tab;
+}
+
+// Activité affichée : publications et réponses par id et version. Une nouvelle
+// publication est vue même si son horodatage (horloge de l'auteur) est plus
+// ancien que la plus récente déjà là.
+function _wallActivitySig(posts, comments) {
+  return [
+    ...posts.map(post => `${post.id}:${post.ts || 0}:${post.updatedAt || 0}`),
+    ...comments.map(comment => `${comment.id}:${comment.ts || 0}:${comment.editedAt || 0}`),
+  ].join('|');
+}
 
 function _wallDraftKey() {
   return `bastion-wall-draft:${STATE.adventure?.id || 'default'}:${STATE.user?.uid || 'anon'}`;
@@ -1098,7 +1123,7 @@ function _bastionRefreshDepositMax() {
 
 // bastionId : par défaut le Bastion affiché ; un dépôt groupé de Ma besace
 // passe celui affiché à l'ouverture de sa confirmation (il a pu changer depuis).
-async function _bastionChestTransfer(char, plan, { deposit = false, onSuccess, bastionId = STORE.bastionId } = {}) {
+async function _bastionChestTransfer(char, plan, { deposit = false, onSuccess, bastionId = STORE.bastionId, transferId = '' } = {}) {
   if (!bastionId || !canControlCharacter(char)) return;
   if (STORE.transferInProgress) return 'busy';
   STORE.transferInProgress = true;
@@ -1108,6 +1133,13 @@ async function _bastionChestTransfer(char, plan, { deposit = false, onSuccess, b
     ], ([raw, freshChar]) => {
       if (!freshChar || !raw) throw new Error('Données du transfert introuvables.');
       if (!canControlCharacter(freshChar)) throw new BastionChestError('Ce personnage ne peut pas effectuer ce transfert.');
+      if (bastionTransferApplied(raw, transferId)) {
+        // Fiche locale reprise de la relecture, champs du transfert seulement
+        // (une édition en cours des PV/PM n'est pas écrasée).
+        const character = Object.fromEntries(['inventaire', 'equipement', 'statsBonus', 'inventoryHistory']
+          .filter(key => key in freshChar).map(key => [key, freshChar[key]]));
+        return { result: { character, message: deposit ? 'Dépôt enregistré.' : 'Retrait enregistré.' }, writes: [] };
+      }
       const { bastion: b } = _normalizeBastionDoc(raw, bastionId);
       const change = plan(b, freshChar);
       return { result: change, writes: [
@@ -1149,7 +1181,7 @@ async function _bastionDepositItem(char, groupKey, amount, onSuccess, { upTo = f
       if (available >= 1) qty = Math.min(qty, available);
     }
     return planBastionDeposit({ bastion: b, character: { ...freshChar, id: char.id }, key: groupKey, amount: qty, available, actorUid, id, now });
-  }, { deposit: true, onSuccess, ...(bastionId ? { bastionId } : {}) });
+  }, { deposit: true, onSuccess, transferId: id, ...(bastionId ? { bastionId } : {}) });
 }
 
 // Ma besace : « Déposer » ouvre une confirmation (objet, quantité). La ligne
@@ -1211,7 +1243,7 @@ async function _bastionDoWithdraw(coffreId) {
   const id = newDocId('bastion'), actorUid = STATE.user?.uid || '', now = Date.now();
   await _bastionChestTransfer(char, (b, freshChar) => planBastionWithdraw({
     bastion: b, character: { ...freshChar, id: char.id }, entryId: coffreId, amount: qte, actorUid, id, now,
-  }));
+  }), { transferId: id });
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2576,6 +2608,10 @@ function _bastionSetTab(tab) {
   _renderPage();
 }
 
+// Toute navigation (sortie du Bastion, changement d'aventure) clôt la visite
+// du Mur : l'accusé différé ne part plus avec les données de l'ancienne visite.
+document.addEventListener('app:page-changed', () => _wallTrackVisit(null));
+
 document.addEventListener('app:route-sub-changed', event => {
   if (event.detail?.page !== 'bastion' || !_BS_TABS.some(([key]) => key === event.detail.sub)) return;
   event.preventDefault();
@@ -3290,26 +3326,41 @@ function _wallPostById(id) {
   return _wallAllPosts().find(post => post.id === id) || null;
 }
 
+// Quota : l'accusé serveur (`bastionWallReads/{uid}`) part au premier rendu de
+// chaque visite du Mur (tout ce qui précède est vu, sur tous les appareils),
+// puis seulement quand le Mur affiche une activité nouvelle (publication,
+// réponse, réaction, modification). Avant, chaque rendu (filtre, saisie, « plus
+// de publications »…) le réécrivait toutes les 5 s, et un minuteur en attente
+// l'écrivait même depuis l'onglet Coffre. Un envoi refusé libère la garde : le
+// rendu suivant le retente. La pastille et le seuil local suivent chaque rendu.
 function _wallMarkSeen() {
-  if (STATE.currentPage !== 'bastion') return;
+  if (STATE.currentPage !== 'bastion' || STORE.tab !== 'mur') return;
   const key = bastionWallSeenKey(STATE.adventure?.id, STATE.user?.uid);
   const seenAt = Date.now();
   const known = Math.max(Number(_wallRead?.seenAt) || 0, _wallSeenWriteAt);
   try { localStorage.setItem(key, String(seenAt)); } catch { /* stockage privé indisponible */ }
   refreshBastionWallDot();   // le mur est vu → masque la pastille de navigation
   if (!STATE.user?.uid) return;
+  const posts = _wallAllPosts();
+  const sig = _wallActivitySig(posts, _wallComments);
+  if (sig === _wallSeenSig) return;
   if (seenAt - known < 5000) {
     clearTimeout(_wallSeenTimer);
-    _wallSeenTimer = setTimeout(_wallMarkSeen, 5050 - (seenAt - known));
+    _wallSeenTimer = setTimeout(() => { _wallSeenTimer = null; _wallMarkSeen(); }, 5050 - (seenAt - known));
     return;
   }
   _wallSeenWriteAt = seenAt;
+  const send = ++_wallSeenSend;
+  _wallSeenSig = sig;
   void saveDoc('bastionWallReads', STATE.user.uid, {
     uid: STATE.user.uid,
     seenAt,
-    lastActivityAt: bastionWallLastActivity(_wallAllPosts(), _wallComments),
+    lastActivityAt: bastionWallLastActivity(posts, _wallComments),
     updatedAt: seenAt,
-  }, { silent: true }).catch(error => console.debug('[bastion] lecture conservée localement', error?.code || error));
+  }, { silent: true }).catch(error => {
+    if (send === _wallSeenSend && _wallSeenSig === sig) _wallSeenSig = null;
+    console.debug('[bastion] lecture conservée localement', error?.code || error);
+  });
 }
 
 function _wallMentionSuggestions() {
@@ -4007,6 +4058,7 @@ function _renderPage() {
   if (!content) return;
   const b = STORE.bastion || _defaultBastion();
   const tab = _bsGetTab();
+  _wallTrackVisit(tab);
   const unavailable = !STORE.bastion && !['mur', 'marche'].includes(tab);
   content.innerHTML = `
     <div class="bs-root-v2 bs-page">
@@ -4031,6 +4083,7 @@ async function renderBastionPage() {
   content.innerHTML = appSplashHtml('Chargement du Bastion…');
 
   const adventureId = STATE.adventure?.id || 'default';
+  _wallTrackVisit(null); // nouvelle visite du Bastion
   if (_wallAdventureId !== adventureId) {
     clearTimeout(_wallSeenTimer);
     _wallSeenWriteAt = 0;

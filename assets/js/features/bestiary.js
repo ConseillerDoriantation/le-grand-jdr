@@ -4,7 +4,7 @@
 // âœ“ Joueur : galerie + suivi personnel (PV/PM live, notes)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 import { isTypingTarget } from '../shared/typing-target.js';
-import { loadCollection, getCachedCollection, loadChars, addToCol, updateInCol, getDocData, saveDoc, replaceDoc, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
+import { loadCollection, getCachedCollection, loadChars, addToCol, updateInCol, updateInAdventureCol, getCurrentAdventureId, getDocData, saveDoc, replaceDoc, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
 import { trySave, confirmDelete } from '../shared/crud.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { openModal, closeModal, popModal, confirmModal, promptModal } from '../shared/modal.js';
@@ -1144,8 +1144,18 @@ function _bstPlayerAvatar(p, size = 22) {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // Ã‰DITION INLINE â€” Panneau admin (auto-save Firestore)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-const _bstPending = {};
+// File d'enregistrement adressée à la modification : aventure et bestiaire
+// figés, clé `aventure/collection/id`, champs cumulés. Changer de bestiaire ou
+// d'aventure pendant l'attente (1,2 s) n'envoie plus le patch dans la nouvelle
+// cible (créature de même id écrasée, ou écriture refusée et édition perdue).
+const _bstPending = new Map(); // clé → { adventureId, col, id, patch }
 let _bstSaveTimer = null;
+const _bstCol = () => STORE.currentCol || 'bestiary';
+const _bstPendingKey = id => `${getCurrentAdventureId()}/${_bstCol()}/${id}`;
+// Édition en attente dans le bestiaire affiché (une attente ailleurs ne doit
+// pas faire ignorer le premier instantané du bestiaire ouvert ensuite).
+const _bstHasPendingHere = () => [..._bstPending.values()]
+  .some(entry => entry.adventureId === getCurrentAdventureId() && entry.col === _bstCol());
 
 function _bstOptimisticPatch(id, patch = {}) {
   const idx = STORE.creatures.findIndex(c => c.id === id);
@@ -1162,14 +1172,12 @@ function _bstReplaceCard(id) {
 }
 
 function _bstFlushSaves() {
-  const col = STORE.currentCol || 'bestiary';
-  const ids = Object.keys(_bstPending);
-  if (!ids.length) return;
-  ids.forEach(id => {
-    const patch = _bstPending[id];
-    delete _bstPending[id];
-    updateInCol(col, id, patch)
+  const entries = [..._bstPending.values()];
+  _bstPending.clear();
+  entries.forEach(({ adventureId, col, id, patch }) => {
+    updateInAdventureCol(adventureId, col, id, patch)
       .then(() => {
+        if (adventureId !== getCurrentAdventureId() || col !== _bstCol()) return;
         const idx = STORE.creatures.findIndex(c => c.id === id);
         if (idx >= 0) Object.assign(STORE.creatures[idx], patch);
       })
@@ -1179,7 +1187,11 @@ function _bstFlushSaves() {
 
 function _bstQueueSave(id, patch) {
   _bstOptimisticPatch(id, patch);
-  _bstPending[id] = { ...(_bstPending[id] || {}), ...patch };
+  const key = _bstPendingKey(id);
+  _bstPending.set(key, {
+    adventureId: getCurrentAdventureId(), col: _bstCol(), id,
+    patch: { ...(_bstPending.get(key)?.patch || {}), ...patch },
+  });
   clearTimeout(_bstSaveTimer);
   _bstSaveTimer = setTimeout(_bstFlushSaves, 1200);
 }
@@ -1801,7 +1813,7 @@ function _bstSig() { return JSON.stringify(STORE.creatures) + '|' + _stableStrin
 // attendre le prochain snapshot (qui arrivera aprÃ¨s la sauvegarde).
 function _bstShouldSkipLiveRender() {
   if (_bstReordering || document.body.classList.contains('bst-dragging')) return true;
-  if (Object.keys(_bstPending).length) return true;
+  if (_bstHasPendingHere()) return true;
   const ae = document.activeElement;
   if (!ae) return false;
   const tag = ae.tagName;
@@ -2064,10 +2076,11 @@ function _bstToggleBulkItem(id) {
 }
 
 function _bstDropPendingField(id, field) {
-  const pending = _bstPending[id];
+  const key = _bstPendingKey(id);
+  const pending = _bstPending.get(key)?.patch;
   if (!pending || !(field in pending)) return;
   delete pending[field];
-  if (!Object.keys(pending).length) delete _bstPending[id];
+  if (!Object.keys(pending).length) _bstPending.delete(key);
 }
 
 async function _bstApplyBulk(field, value, successMessage) {

@@ -38,6 +38,16 @@ export function bastionDepositGroups(character) {
 
 export class BastionChestError extends Error {}
 
+// Transfert déjà appliqué : si la réponse d'un commit réussi se perd (réseau),
+// le SDK rejoue la transaction sur les valeurs fraîches, et le plan retirerait
+// ou déposerait une 2e fois. Son marqueur ou son historique porte alors déjà
+// l'id du transfert (unique par confirmation) : aucune écriture à refaire.
+export function bastionTransferApplied(bastion, id) {
+  if (!id || !bastion) return false;
+  return bastion.lastItemDeposit?.id === id || bastion.lastItemWithdraw?.id === id
+    || (Array.isArray(bastion.historique) && bastion.historique.some(entry => entry?.transferId === id));
+}
+
 export function planBastionDeposit({ bastion, character, key, amount, available, actorUid, id, now = Date.now() }) {
   const group = bastionDepositGroups(character).find(entry => entry.key === key);
   if (!group || !Number.isSafeInteger(amount) || amount < 1 || amount > group.totalQte) {
