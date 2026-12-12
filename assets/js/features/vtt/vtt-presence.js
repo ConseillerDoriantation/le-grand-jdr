@@ -6,7 +6,7 @@
 // unique vit dans shared/presence.js : le VTT ne double plus ses écritures.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { setDoc, deleteDoc, serverTimestamp } from '../../config/firebase.js';
+import { db, deleteDoc, serverTimestamp, writeBatch } from '../../config/firebase.js';
 import { subscribeCollection } from '../../data/firestore.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { STATE } from '../../core/state.js';
@@ -17,7 +17,7 @@ import { confirmModal } from '../../shared/modal.js';
 import { sortCharactersForDisplay } from '../../shared/char-stats.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { makeStatsSessionKey, registerStatsSession, setActiveStatsSession, statsDateKey } from '../../shared/stats.js';
-import { _sesRef, _presenceRef } from './vtt-refs.js';   // refs Firestore (leaf)
+import { _sesRef, _statusRef, _presenceRef } from './vtt-refs.js';   // refs Firestore (leaf)
 import { _renderTraySoon } from './vtt-tray.js';
 import { _renderMiniSheet } from './vtt-mini-fiche.js';
 import { _renderShortRest, _checkShortRestAutoApply } from './vtt-rest.js';
@@ -102,19 +102,26 @@ async function _vttToggleSessionLive() {
   setActiveStatsSession(live ? { key: statsSessionKey, date: statsSessionDate } : null);
   _renderSessionBtn();
   try {
+    // `vtt/status` suit `live` dans le même lot : la pastille « Jouer » des
+    // autres pages le lit à la place de `vtt/session`, doc chaud (core/layout.js).
+    const batch = writeBatch(db);
     if (live) {
-      await setDoc(_sesRef(), {
+      batch.set(_sesRef(), {
         live: true,
         liveSince: serverTimestamp(),
         techniqueSessionKey,
         statsSessionKey,
         statsSessionDate,
       }, { merge: true });
+      batch.set(_statusRef(), { live: true, liveSince: serverTimestamp() }, { merge: true });
+      await batch.commit();
       // Le descriptif améliore les libellés de la page Stats. Les compteurs et
       // les logs portent déjà la clé, donc un échec isolé reste récupérable.
       await registerStatsSession({ key: statsSessionKey, date: statsSessionDate, startedAt });
     } else {
-      await setDoc(_sesRef(), { live: false }, { merge: true });
+      batch.set(_sesRef(), { live: false }, { merge: true });
+      batch.set(_statusRef(), { live: false }, { merge: true });
+      await batch.commit();
     }
     showNotif(live ? '🔴 Session déclarée en cours.' : '⏹ Session terminée.', 'success');
   } catch {

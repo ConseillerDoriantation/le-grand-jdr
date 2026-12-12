@@ -11,6 +11,8 @@ import { db, doc, collection } from '../../config/firebase.js';
 import { aid } from './vtt-state.js';
 
 export const _sesRef        = ()    => doc(db,  `adventures/${aid()}/vtt/session`);
+// Statut de séance (live) seul : lu par la pastille « Jouer » de toutes les pages.
+export const _statusRef     = ()    => doc(db,  `adventures/${aid()}/vtt/status`);
 export const _pgsCol        = ()    => collection(db, `adventures/${aid()}/vttPages`);
 export const _toksCol       = ()    => collection(db, `adventures/${aid()}/vttTokens`);
 export const _pgRef         = (id)  => doc(db, `adventures/${aid()}/vttPages/${id}`);

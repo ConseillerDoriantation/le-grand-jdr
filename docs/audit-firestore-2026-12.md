@@ -87,9 +87,13 @@ plancher. Les leviers restants valent chacun quelques pourcents.
 | L26 ✅ | **Messagerie, cible figée à l'envoi** (défaut) : l'aperçu `chatConvos` relisait le fil ouvert après l'`await` (texte, jet, image) ; l'image relisait le fil entre le blob et le message | correction : un aperçu dans le mauvais fil coûtait 1 écriture + 1 lecture par membre qui suit ce fil, et un badge faux | trivial | faible : fil, aventure, auteur et citation capturés avant l'envoi ; l'aperçu suit le message dans son aventure (le destinataire garde son badge), abandonné seulement si le compte a changé ; une image refusée quitte le cache mémoire | oui |
 | L27 ✅ | **Présence, aventure figée** (défaut) : `saveDoc`/`deleteFromCol` résolvaient l'aventure à l'exécution de la file ; un retrait ou une annonce en attente pouvait viser l'aventure suivante | correction : 1 suppression ou 1 écriture (+ fan-out) mal ciblée par bascule touchée | trivial | faible : retrait par `deleteFromAdventureCol(advId)` ; annonce en file ignorée si l'aventure a changé (la nouvelle présence est annoncée par son propre `startPresence`) | oui |
 | L28 ✅ | **VTT, doublons de réserve** (défaut) : `_cleanupReserveDuplicates` (`auto_` d'abord) et `_syncAutoTokens` (1er rencontré), lancés dans le même callback, pouvaient garder chacun un survivant différent et supprimer les deux tokens | correction : 1 suppression indue (et 1 token de réserve perdu jusqu'au rechargement) par paire de doublons historiques ; 0 sur une table saine | trivial | faible : un seul choix du survivant (`_reserveDuplicateIds`) ; l'auto-sync ignore ces doublons (ni suppression ni correction d'owner, qui ferait échouer son lot sur un doc supprimé). Défaut antérieur corrigé au passage : le lot de l'auto-sync, calculé avant la vérification serveur, est abandonné si le MJ change d'aventure pendant l'attente (collection capturée, génération) | oui |
+| L29 ✅ | **Pastille « Jouer » de la barre latérale** (`core/layout.js`) : elle écoute `vtt/status` (`live`, écrit par le MJ dans le **même lot** que `vtt/session` quand il déclare ou termine la séance) au lieu de `vtt/session`, réécrit à chaque tour de combat, minuteur, vote de repos et mesure de la règle du MJ (toutes les 600 ms) | 1 lecture par écriture de `vtt/session` et par client joueur **hors du VTT** (fiche ouverte en pleine séance, dashboard…) : ≈ 250 écritures de session par séance × part du temps passée hors table. Au VTT : +1 cible `status` (lue au démarrage et à chaque bascule, ≈ 2 par séance) | faible | faible : règle `vtt/{docId}` existante (lecture membres, écriture MJ), rien à publier. Joueur : repli sur `vtt/session` tant que le statut n'existe pas. MJ : écoute aussi `vtt/session` (cible déjà ouverte par son VTT) et **recale** le statut quand les deux divergent (statut absent, sauvegarde restaurée, bascule faite par un ancien client) : en ligne, deux réponses serveur, après 1,5 s, seulement si toujours divergents ; refus → recalage coupé pour l'aventure ; le délai n'est pas repoussé par le flux de la règle. Revue Codex : pas d'écriture d'amorçage sur simple absence (valeur périmée possible). Reste : tant que seul un client MJ sur l'ancien JS est connecté, la pastille des joueurs peut être fausse (jusqu'à son rechargement) ; un recalage croisé entre deux co-MJ peut coûter 1 écriture de plus | oui |
+| L30 ✅ | **Page PNJ côté joueur** (`features/npcs.js` `_load`) : lieux (`places` + `map_lieux`, autocomplétion du champ Lieu) et boutique (équipement, arme) lus seulement pour le MJ, Aperçu joueur compris | par visite d'un joueur hors TTL (5 min) : `max(1, lieux) + max(1, lieux legacy)` lectures + les lectures de règle (≈ 43 pour 40 lieux) ; l'index boutique n'est plus amorcé par cette page (reporté à la Boutique) | trivial | faible : le joueur n'affiche que `n.lieu` ; organisations toujours chargées (filtre, regroupement) | oui |
+| L31 ✅ | **Recettes, file d'enregistrement** (défaut, `features/recipes.js` `_rcQueue`) : un 2ᵉ champ saisi ou un clic immédiat dans les 500 ms remplaçait le patch en attente (le 1er champ n'était jamais écrit) ; l'aventure était résolue à l'envoi | correction : champ perdu (puis ressaisi et réécrit), écriture dans l'autre aventure après bascule. Toujours 1 écriture par envoi | trivial | faible : file par `col/id`, champs cumulés, aventure figée et dans la clé de file (`updateInAdventureCol`), deux aventures au même id ne se mélangent pas | oui |
+| L32 ✅ | **Musique, « Nettoyer les sons manquants »** (`vtt-music.js`) : une écriture par playlist touchée au lieu d'une par couple son–playlist | `K − P` écritures (+ fan-out) par nettoyage (ex. 5 sons dans 2 playlists : 10 → 2) | trivial | faible : `arrayRemove` des seuls sons morts (un ajout concurrent est conservé, revue Codex) ; échec d'une playlist signalé ; arrêt musique/ambiance et suppression des sons inchangés (succès partiel par son) | oui |
 | L5 ✅ | Messagerie : n'écouter que le document « en train d'écrire » de la conversation ouverte au lieu de toute `chatTyping` | faible (petite collection, écoutée seulement conversation ouverte) | faible | faible | oui |
 
-L1, L4 à L12 et L16 à L28 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `BAG_DEPOSIT_BURST_MS` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
+L1, L4 à L12 et L16 à L32 sont appliqués (`_hasFieldSentinel` dans `data/firestore.js`, `activityPrunePlan` dans `shared/activity-log.js`, `loadItemDocument` dans `shared/item-document-reader.js`, `BAG_DEPOSIT_BURST_MS` dans `features/bastion.js`, `includeDiscussions` de `exportAdventure`, `SUBSCRIBE_DELAY_MS` dans `features/achievements-discussion.js`, `useFullCollection` dans `data/firestore.js`,
 `VTT_HIDDEN_PAUSE_MS` dans `vtt.js`, `watchTyping(convoId)` dans `data/chat-repo.js`). L3 est écarté
 (décision MJ : garder la règle fluide chez les joueurs), L13 à L15 aussi (risque de donnée périmée relevé par la revue Codex, pour un gain de quelques lectures). L2 ne vaut le coup
 que si la boutique grossit encore.
@@ -139,6 +143,10 @@ que si la boutique grossit encore.
 - **Suppressions en lots** : chaque document supprimé reste facturé ; les lots
   rendraient atomiques des suppressions qui acceptent aujourd'hui un succès
   partiel (dessins d'un joueur sans droits sur toute la sélection).
+- **Purge d'un personnage en requêtes `or()`** (audit Codex, 4e tour) :
+  10 requêtes filtrées → 4, ≈ 12 lectures par purge. Action rare, chemin
+  destructif (plan de suppression atomique) et index à valider sur un projet
+  isolé : risque supérieur au gain.
 - **Dénormaliser les droits pour éviter des `get()` de règles** : décisions
   prises sur des droits ou soldes périmés. Refusé.
 
@@ -155,6 +163,18 @@ que si la boutique grossit encore.
   bascules sur ≈ 300 ms n'économise que si l'on clique vite. Compter d'abord,
   sur une séance, les publications qu'une telle fenêtre aurait absorbées.
 
+- **`places` en session-live** (4e tour) : hors TTL (5 min), chaque visite de
+  la Carte relit toute la collection. Le listener permanent ne gagne que si
+  `lieux × relectures évitées` dépasse les lieux modifiés livrés entre deux
+  visites ; poids réel des docs (`image` en `data:` ?) inconnu. Mesurer d'abord
+  le nombre de visites hors TTL ; garder `map_lieux` en TTL (legacy, migré à la
+  première sauvegarde).
+- **PNJ VTT sur la collection `npcs` déjà écoutée** (4e tour, précise le point
+  ci-dessus) : si on le fait, opt-in pour `_syncPlayerNpcWatch` seulement,
+  jamais d'amorçage de `npcs` pour ce motif, collection complète non indexée du
+  même chemin, notification par `docChanges()`, et ne jamais conclure à
+  l'absence d'un PNJ depuis un cache incomplet ou le filet de 6 s.
+
 ## 5. Défaut hors quota
 
 - **Suppression d'aventure incomplète** (`core/adventure.js`) : la liste des
@@ -162,6 +182,11 @@ que si la boutique grossit encore.
   même si un lot échoue ; les sous-collections restent stockées. La corriger
   coûtera des lectures et une suppression par document restant : à traiter à
   part.
+
+- **Courses préexistantes relevées par Codex (4e tour)** : une bascule
+  d'aventure pendant la modale « Terminer la séance » ou pendant le nettoyage
+  des sons peut viser la nouvelle aventure (refs résolues après l'attente).
+  Capturer l'aventure avant la confirmation et la revérifier après.
 
 ## 6. Vérifier après la prochaine séance
 

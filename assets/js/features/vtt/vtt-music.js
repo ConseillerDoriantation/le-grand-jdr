@@ -7,7 +7,7 @@
 // _killAudio (teardown), handlers _vtt* (registre VTT_ACTIONS).
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { db, doc, collection, addDoc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, Timestamp, writeBatch, deleteField } from '../../config/firebase.js';
+import { db, doc, collection, addDoc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, Timestamp, writeBatch, deleteField, arrayRemove } from '../../config/firebase.js';
 import Sortable from '../../vendor/sortable.esm.js';
 import { STATE } from '../../core/state.js';
 import { VS, aid } from './vtt-state.js';
@@ -1636,14 +1636,24 @@ async function _vttCleanMissingSounds() {
     { title: '🧹 Nettoyer les sons manquants', confirmLabel: 'Supprimer', icon: '🗑️' });
   if (!ok) return;
   let removed = 0;
+  const deadIds = new Set(dead.map(s => s.id));
+  if (deadIds.has(_musicState.currentSoundId)) await _vttStopMusic();
+  if (deadIds.has(_musicState.ambienceSoundId)) await _setMusicState({ ambienceSoundId:null });
+  // Quota : une écriture par playlist touchée, pas une par couple son–playlist.
+  // `arrayRemove` ne retire que les sons morts (un ajout concurrent est conservé).
+  let playlistFailures = 0;
+  for (const pl of _playlists.filter(p => (p.soundIds||[]).some(id => deadIds.has(id)))) {
+    const ids = (pl.soundIds||[]).filter(id => deadIds.has(id));
+    await updateDoc(_playlistRef(pl.id), { soundIds: arrayRemove(...ids) }).catch(error => {
+      playlistFailures++;
+      console.warn('[vtt-music] nettoyage de playlist', pl.id, error?.code || error);
+    });
+  }
   for (const s of dead) {
-    if (_musicState.currentSoundId === s.id) await _vttStopMusic();
-    if (_musicState.ambienceSoundId === s.id) await _setMusicState({ ambienceSoundId:null });
-    for (const pl of _playlists.filter(p => (p.soundIds||[]).includes(s.id)))
-      await updateDoc(_playlistRef(pl.id), { soundIds:(pl.soundIds||[]).filter(id=>id!==s.id) }).catch(()=>{});
     if (await _writeSound('delete', s.id).then(() => true).catch(() => false)) removed++;
   }
   showNotif(`🧹 ${removed} son(s) supprimé(s).`, 'success');
+  if (playlistFailures) showNotif(`${playlistFailures} playlist(s) n'ont pas pu être nettoyée(s).`, 'warning');
 }
 
 // ── Playlists ───────────────────────────────────────────────────────

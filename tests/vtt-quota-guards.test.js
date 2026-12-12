@@ -228,9 +228,30 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   assert.match(vtt, /onSnapshot\(_castingCol\(\), \{ includeMetadataChanges: true \}, snap => \{\n\s*_renderRemoteCastings\(snap\.docs, !primed\);\n\s*if \(!snap\.metadata\.fromCache\) primed = true;/);
   // Jamais en pause : musique (audio en arrière-plan) et journal (aucun gain).
   assert.doesNotMatch(vtt, /_watchVttStream\(\(\) => onSnapshot\(_musicStateRef/);
-  // La sidebar écoute le même doc de session : elle doit suivre, sinon la cible reste active.
-  assert.match(layout, /if \(!document\.hidden \|\| !_sessionUnsub\) return;\n\s*try \{ _sessionUnsub\(\); \} catch \{[^}]*\}/);
+  // La sidebar (statut, et son repli sur le doc de session) suit la même pause.
+  assert.match(layout, /if \(!document\.hidden \|\| !_sessionUnsub\) return;\n\s*_unsubSessionWatch\(\);/);
+  assert.match(layout, /function _unsubSessionWatch\(\) \{\n\s*try \{ _sessionUnsub\?\.\(\); \} catch \{[^}]*\}\n\s*_sessionUnsub = null;\n\s*try \{ _sessionFallbackUnsub\?\.\(\); \} catch \{[^}]*\}/);
   assert.match(layout, /else if \(_sessionAdventureId && !_sessionUnsub\) \{\n\s*_startSessionWatch\(\);/);
+});
+
+test('la pastille « Jouer » lit vtt/status, pas le doc chaud vtt/session', () => {
+  const presence = readSource(new URL('../assets/js/features/vtt/vtt-presence.js', import.meta.url));
+  // Toutes les pages : le statut seul (écrit au début et à la fin de séance).
+  assert.match(layout, /_sessionUnsub = subscribeDoc\('vtt', 'status', \(d\) => \{/);
+  // Session écoutée par le joueur seulement sans statut ; par le MJ, qui recale le statut.
+  assert.match(layout, /if \(!d \|\| STATE\.isAdmin\) _watchSessionDoc\(adventureId\);/);
+  // Recalage : MJ, en ligne, deux réponses serveur, après délai, seulement s'ils divergent.
+  const outOfSync = layout.slice(layout.indexOf('function _statusOutOfSync('), layout.indexOf('function _scheduleStatusSync('));
+  assert.match(outOfSync, /STATE\.isAdmin && navigator\.onLine/);
+  assert.match(outOfSync, /_statusDoc !== undefined && typeof _sessionDocLive === 'boolean'/);
+  assert.match(outOfSync, /\(_statusDoc \? !!_statusDoc\.live !== _sessionDocLive : _sessionDocLive\)/);
+  assert.match(layout, /saveDoc\('vtt', 'status', \{ live: _sessionDocLive \}, \{ silent: true \}\)/);
+  // Le flux de la règle du MJ ne repousse pas indéfiniment le recalage.
+  assert.match(layout, /if \(_statusSyncTimer\) return;\n\s*_statusSyncTimer = setTimeout\(/);
+  // Le MJ écrit session et statut dans le même lot (jamais l'un sans l'autre).
+  assert.doesNotMatch(presence, /setDoc\(_sesRef\(\)/);
+  assert.match(presence, /batch\.set\(_statusRef\(\), \{ live: true, liveSince: serverTimestamp\(\) \}, \{ merge: true \}\);\n\s*await batch\.commit\(\);/);
+  assert.match(presence, /batch\.set\(_sesRef\(\), \{ live: false \}, \{ merge: true \}\);\n\s*batch\.set\(_statusRef\(\), \{ live: false \}, \{ merge: true \}\);\n\s*await batch\.commit\(\);/);
 });
 
 test('l’indicateur « écrit… » n’écoute que la conversation ouverte', () => {

@@ -6,7 +6,7 @@
 //   { type, nom, duree, effet, description, ingredients:[{nom,quantite}], acces:[uid,...], shopItemId? }
 //   type : 'cuisine' | 'potion' | 'arme' | 'armure' | 'bijou'
 // ══════════════════════════════════════════════════════════════════════════════
-import { loadCollection, addToCol, updateInCol, batchSaveInCol } from '../data/firestore.js';
+import { loadCollection, addToCol, updateInAdventureCol, batchSaveInCol, getCurrentAdventureId } from '../data/firestore.js';
 import { confirmDelete } from '../shared/crud.js';
 import { openModal, confirmModal } from "../shared/modal.js";
 import { showNotif, notifySaveError } from '../shared/notifications.js';
@@ -275,15 +275,29 @@ async function _rcPersist(r, patch, immediate) {
   }
   _rcQueue(r.id, 'recipes', patch, immediate);
 }
+// File par document : les champs en attente sont cumulés (un 2e champ saisi, ou
+// un clic immédiat, dans les 500 ms n'efface plus le 1er de l'écriture) et
+// l'aventure est figée à la modification et fait partie de la clé (une bascule
+// pendant l'attente n'envoie pas le patch dans l'autre aventure, même pour un
+// document de même id). Toujours 1 écriture par envoi.
 function _rcQueue(id, col, patch, immediate) {
+  const adventureId = getCurrentAdventureId();
+  const key = `${adventureId}/${col}/${id}`;
+  const pending = RC.saveTimers.get(key);
+  clearTimeout(pending?.timer);
+  const entry = {
+    adventureId,
+    patch: { ...(pending?.patch || {}), ...patch },
+    timer: null,
+  };
   const run = async () => {
-    RC.saveTimers.delete(id);
-    try { await updateInCol(col, id, patch); _rcSetSaved('ok'); }
+    if (RC.saveTimers.get(key) === entry) RC.saveTimers.delete(key);
+    try { await updateInAdventureCol(entry.adventureId, col, id, entry.patch); _rcSetSaved('ok'); }
     catch (e) { notifySaveError(e); _rcSetSaved('err'); }
   };
-  clearTimeout(RC.saveTimers.get(id));
+  RC.saveTimers.set(key, entry);
   _rcSetSaved('busy');
-  if (immediate) run(); else RC.saveTimers.set(id, setTimeout(run, 500));
+  if (immediate) run(); else entry.timer = setTimeout(run, 500);
 }
 function _rcSetSaved(mode) {
   const el = document.getElementById('rcSaved'); if (!el) return;
