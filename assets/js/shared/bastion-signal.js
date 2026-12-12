@@ -33,6 +33,7 @@ let _ready = false;
 let _session = 0;
 let _scope = 0;
 let _bastion = null;
+let _bastionError = ''; // code d'erreur de lecture du Bastion courant ('' = lu)
 let _investments = [];
 
 // Marque une nouvelle activité du mur (appelé à chaque publication / réponse).
@@ -53,7 +54,7 @@ export function bastionWallHasUnread() {
 }
 
 export function bastionSignalSnapshot() {
-  return { bastion: _bastion, bastionId: _bastionId, investments: _investments, choices: _choices,
+  return { bastion: _bastion, bastionId: _bastionId, error: _bastionError, investments: _investments, choices: _choices,
     directoryReady: _directoryReady, ready: _ready, projects: bastionRoomProjects(_bastion || {}, _investments) };
 }
 
@@ -76,16 +77,29 @@ function setBastionScope(id) {
   _unsubBastion = _unsubInvestments = null;
   _bastionId = id;
   _bastion = null;
+  _bastionError = '';
   _investments = [];
   _ready = !id;
   scopeChanged();
   if (!id) return;
+  // Échec de lecture ≠ Bastion absent : sans cette distinction, un Bastion
+  // « main » illisible s'affichait vide (période 1) et une action MJ pouvait
+  // l'enregistrer par-dessus le vrai. Une coupure passagère se reprend seule.
   _unsubBastion = subscribeDoc('bastion', id, data => {
     if (scope !== _scope) return;
     _bastion = data || null;
+    _bastionError = '';
     _ready = true;
     scopeChanged();
-  }, { silent: true });
+  }, { silent: true, onError: (error, { retrying }) => {
+    if (scope !== _scope) return;
+    console.warn(`[bastion] lecture de ${id} impossible`, error?.code || error);
+    if (_bastion && retrying) return; // la dernière version reçue reste affichée
+    _bastion = null;
+    _bastionError = error?.code || 'unknown';
+    _ready = true;
+    scopeChanged();
+  } });
   const { col, fields } = bastionInvestmentScope(id);
   const onInvestments = data => {
     if (scope !== _scope) return;
@@ -159,6 +173,7 @@ export function initBastionWallSignal() {
   _unsubDirectory = null;
   _lastActivityAt = 0;
   _bastion = null;
+  _bastionError = '';
   _investments = [];
   _directoryReady = false;
   _choices = [];

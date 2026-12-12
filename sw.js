@@ -10,6 +10,13 @@
 // ══════════════════════════════════════════════════════════════════════════════
 const CACHE = 'grimorium-v2';
 
+// Modules JS : jamais servis du cache HTTP sans revalidation. Ils ne sont pas
+// versionnés (?v= interdit : deux URLs = module chargé en double) et GitHub
+// Pages autorise 10 min de cache : juste après un déploiement, un rechargement
+// pouvait mélanger anciens et nouveaux modules (« does not provide an export
+// named… », page vide). Revalidation = requête conditionnelle, 304 sans corps.
+const _revalidate = (req, url) => req.mode !== 'navigate' && url.pathname.endsWith('.js');
+
 async function _notifyUpdateAvailable() {
   const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
   windows.forEach(client => client.postMessage({ type: 'APP_UPDATE_AVAILABLE' }));
@@ -51,7 +58,7 @@ self.addEventListener('fetch', (event) => {
     try {
       const cache = await caches.open(CACHE);
       const detectsDeployment = url.pathname.endsWith('/index.html');
-      const [previous, res] = await Promise.all([cache.match(req), fetch(req)]);
+      const [previous, res] = await Promise.all([cache.match(req), fetch(_revalidate(req, url) ? new Request(req, { cache: 'no-cache' }) : req)]);
       // Ne met en cache que les réponses propres (200, same-origin).
       if (res && res.ok && res.type === 'basic') {
         if (detectsDeployment && await _responseChanged(previous, res)) {

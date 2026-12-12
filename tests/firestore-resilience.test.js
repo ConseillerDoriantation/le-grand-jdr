@@ -1,0 +1,134 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const read = path => readFile(new URL(`../${path}`, import.meta.url), 'utf8').then(text => text.replace(/\r\n/g, '\n'));
+
+// listen-retry.js importe le SDK (import map du navigateur) : on évalue sa
+// source avec un onSnapshot, un document et des minuteurs simulés.
+async function loadListenRetry() {
+  const source = await read('assets/js/data/listen-retry.js');
+  const body = source.slice(source.indexOf('const TRANSIENT_CODES'))
+    .replace(/export function/g, 'function');
+  const listeners = [];
+  const timers = new Map();
+  let timerId = 0;
+  const doc = { hidden: false, handlers: new Set(), events: [],
+    addEventListener(type, fn) { if (type === 'visibilitychange') this.handlers.add(fn); },
+    removeEventListener(type, fn) { if (type === 'visibilitychange') this.handlers.delete(fn); },
+    dispatchEvent(event) { this.events.push(event.detail); } };
+  const onSnapshot = (ref, options, next, error) => {
+    const listener = { ref, options, next, error, stopped: false };
+    listeners.push(listener);
+    return () => { listener.stopped = true; };
+  };
+  const factory = new Function('onSnapshot', 'document', 'setTimeout', 'clearTimeout', 'CustomEvent', 'console',
+    `${body}\nreturn { listenWithRetry, isTransientFirestoreError, retryDelayMs };`);
+  const api = factory(onSnapshot, doc, (fn, ms) => { timers.set(++timerId, { fn, ms }); return timerId; },
+    id => timers.delete(id), class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    { warn() {} });
+  const runTimers = () => { for (const [id, { fn }] of [...timers]) { timers.delete(id); fn(); } };
+  return { ...api, listeners, timers, doc, runTimers };
+}
+
+test('écoute Firestore : une coupure passagère relance l’écoute, une erreur définitive non', async () => {
+  const { listenWithRetry, listeners, timers, doc, runTimers } = await loadListenRetry();
+  const snapshots = [], errors = [];
+  const stop = listenWithRetry('ref', { includeMetadataChanges: true }, snap => snapshots.push(snap),
+    (error, state) => errors.push([error.code, state.retrying]), { label: 'test' });
+  assert.equal(listeners.length, 1);
+  assert.deepEqual(listeners[0].options, { includeMetadataChanges: true });
+
+  listeners[0].next('a');
+  listeners[0].error({ code: 'unavailable' });
+  assert.deepEqual(errors, [['unavailable', true]]);
+  assert.equal([...timers.values()][0].ms, 2000);
+  assert.deepEqual(doc.events.at(-1), { label: 'test', code: 'unavailable', retrying: true });
+  runTimers();
+  assert.equal(listeners.length, 2, 'l’écoute est relancée');
+  listeners[1].next('b');
+  assert.deepEqual(snapshots, ['a', 'b']);
+
+  // Onglet masqué : la reprise attend son retour au premier plan.
+  listeners[1].error({ code: 'internal' });
+  assert.equal([...timers.values()][0].ms, 2000, 'un instantané reçu remet le délai à zéro');
+  doc.hidden = true;
+  runTimers();
+  assert.equal(listeners.length, 2);
+  doc.hidden = false;
+  doc.handlers.forEach(fn => fn());
+  assert.equal(listeners.length, 3);
+  assert.equal(doc.handlers.size, 0);
+
+  // Erreur définitive : rendue à l'appelant, aucune reprise.
+  listeners[2].error({ code: 'permission-denied' });
+  assert.deepEqual(errors.at(-1), ['permission-denied', false]);
+  assert.equal(timers.size, 0);
+
+  // Arrêt pendant une attente : rien ne repart.
+  const stop2 = listenWithRetry('ref2', null, () => {}, () => {});
+  listeners.at(-1).error({ code: 'unavailable' });
+  stop2();
+  assert.equal(timers.size, 0);
+  stop();
+  assert.equal(listeners[2].stopped, false, 'déjà terminée par son erreur');
+});
+
+test('écoute Firestore : délais croissants, plafonnés, et quota épuisé espacé', async () => {
+  const { retryDelayMs, isTransientFirestoreError } = await loadListenRetry();
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 9].map(n => retryDelayMs(n)), [2000, 4000, 8000, 16000, 32000, 60000, 60000]);
+  assert.equal(retryDelayMs(0, { code: 'resource-exhausted' }), 60000);
+  assert.equal(isTransientFirestoreError({ code: 'unavailable' }), true);
+  assert.equal(isTransientFirestoreError({ code: 'permission-denied' }), false);
+  assert.equal(isTransientFirestoreError({ code: 'failed-precondition' }), false);
+  assert.equal(isTransientFirestoreError(new Error('x')), false);
+});
+
+test('cache session : confirmation serveur attendue, coupure sans vidage, filet allongé', async () => {
+  const source = await read('assets/js/data/firestore.js');
+  const primeCol = source.slice(source.indexOf('function _primeCol('), source.indexOf('// MJ : lire `col` en entier'));
+  const primeDoc = source.slice(source.indexOf('function _primeDoc('), source.indexOf('// Liste des collections promues'));
+  for (const block of [primeCol, primeDoc]) {
+    assert.match(block, /listenWithRetry\(/);
+    assert.match(block, /\{ includeMetadataChanges: true \}/);
+    assert.match(block, /if \(retrying\) return;/, 'une coupure passagère ne vide pas les données reçues');
+    assert.match(block, /_liveReadyTimeout\(\)\);/);
+  }
+  assert.match(primeCol, /if \(entry\.firstReceived && !snap\.docChanges\(\)\.length\)/);
+  assert.match(primeDoc, /if \(entry\.firstReceived && json === deliveredJson\) return;/);
+  assert.match(source, /const _LIVE_READY_TIMEOUT_MS = 20000;/);
+  assert.doesNotMatch(source, /\bonSnapshot\(/, 'toutes les écoutes de la couche passent par la reprise');
+  assert.match(source, /if \(retrying && delivered\) return;/);
+});
+
+test('Bastion : une lecture en échec n’affiche plus un Bastion vide enregistrable', async () => {
+  const signal = await read('assets/js/shared/bastion-signal.js');
+  const page = await read('assets/js/features/bastion.js');
+  assert.match(signal, /subscribeDoc\('bastion', id, data => \{[\s\S]*?onError: \(error, \{ retrying \}\) => \{/);
+  assert.match(signal, /_bastionError = error\?\.code \|\| 'unknown';/);
+  assert.match(page, /snapshot\.bastionId === LEGACY_BASTION_ID && !snapshot\.error/);
+  assert.match(page, /Lecture impossible \(\$\{_esc\(STORE\.bastionError\)\}\)/);
+});
+
+test('service worker : les modules JS sont revalidés pour ne jamais mélanger deux versions', async () => {
+  const sw = await read('sw.js');
+  assert.match(sw, /const _revalidate = \(req, url\) => req\.mode !== 'navigate' && url\.pathname\.endsWith\('\.js'\);/);
+  assert.match(sw, /fetch\(_revalidate\(req, url\) \? new Request\(req, \{ cache: 'no-cache' \}\) : req\)/);
+});
+
+test('cache local : erreur de cache bloqué reconnue, réparation proposée et accessible par Ctrl+K', async () => {
+  const repair = await read('assets/js/shared/local-cache-repair.js');
+  const start = repair.indexOf('export function isBrokenCacheError');
+  const isBroken = new Function(`${repair.slice(start, repair.indexOf('let _offered', start)).replace('export ', '')}\nreturn isBrokenCacheError;`)();
+  assert.equal(isBroken(new Error('FIRESTORE (12.14.0) INTERNAL ASSERTION FAILED: Unexpected state')), true);
+  assert.equal(isBroken('Firestore: IndexedDbPersistence failed'), true);
+  assert.equal(isBroken(new Error('Cannot read properties of undefined')), false);
+  assert.match(repair, /waitForPendingWrites\(db\)/);
+  assert.match(repair, /await clearIndexedDbPersistence\(db\);/);
+  const palette = await read('assets/js/features/command-palette.js');
+  assert.match(palette, /directAction: 'repair-local-cache'/);
+  assert.match(palette, /command\?\.directAction === 'repair-local-cache'/);
+  const diagnostics = await read('assets/js/shared/diagnostics.js');
+  assert.match(diagnostics, /app:firestore-listen-error/);
+  assert.match(diagnostics, /import\('\.\/local-cache-repair\.js'\)/);
+});
