@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { bastionChestDocumentItem, bastionDepositGroups, planBastionDeposit } from '../assets/js/shared/bastion-chest.js';
+import { bastionChestDocumentItem, bastionChestTemplate, bastionDepositGroups, planBastionDeposit, planBastionWithdraw } from '../assets/js/shared/bastion-chest.js';
 import { getInventoryReadableDocument } from '../assets/js/shared/inventory-utils.js';
 
 const potion = { itemId: 'potion', nom: 'Potion', qte: '1' };
@@ -91,84 +91,69 @@ test('coffre : la lecture s’ouvre pour un joueur et ne s’ouvre pas si l’ob
   assert.match(notes[0], /plus dans le coffre/);
 });
 
-test('Ma besace dépose la ligne exacte sans modale, clics rapprochés en une transaction', async () => {
+test('Ma besace : « Déposer » demande confirmation, puis dépose la quantité choisie vers le Bastion d’origine', async () => {
   const source = await readFile(new URL('../assets/js/features/bastion.js', import.meta.url), 'utf8');
-  const start = source.indexOf('const BAG_DEPOSIT_BURST_MS');
+  const start = source.indexOf('function _bastionDepositFromBag');
   const end = source.indexOf('async function _bastionDoWithdraw', start);
-  const timers = new Map();
-  let timerId = 0;
-  const runTimers = () => { for (const [id, fn] of [...timers]) { timers.delete(id); fn(); } };
-  const settle = () => new Promise(resolve => setImmediate(resolve));
   const factory = new Function('STORE', 'STATE', '_bastionScopeChar', '_bastionDepositItem', '_bsGetTab', '_renderPage',
-    '_bastionCapacity', '_bastionInvCount', 'setTimeout', 'clearTimeout', 'showNotif',
-    `${source.slice(start, end)}\nreturn { click: _bastionDepositFromBag, flush: _bastionFlushBagDeposit };`);
+    '_bastionCapacity', '_bastionInvCount', 'showNotif', 'openModal', 'closeModal', '_esc', 'document',
+    `${source.slice(start, end)}\nreturn { click: _bastionDepositFromBag, confirm: _bastionConfirmBagDeposit, max: _bastionBagDepositMax };`);
   const groups = bastionDepositGroups({ ...actor, equipement: {} });
-  const potionKey = groups.find(group => group.item === potion).key;
-  const store = { bastionId: 'chest', bastion: {}, bagDeposit: { bastionId: 'chest', charId: actor.id, groups } };
+  const potionIndex = groups.findIndex(group => group.item === potion);
+  const store = { bastionId: 'chest', bastion: { nom: 'Tour' }, bagDeposit: { bastionId: 'chest', charId: actor.id, groups } };
   const state = { adventure: { id: 'adv' }, currentPage: 'bastion' };
-  const calls = [], notes = [];
-  let status;
-  const { click, flush } = factory(store, state, () => actor,
-    async (char, key, amount, success, options) => { calls.push([char.id, key, amount, options]); success(); return status; }, () => 'coffre', () => {},
-    () => 10, () => 0, fn => { timers.set(++timerId, fn); return timerId; }, id => { timers.delete(id); }, message => notes.push(message));
-  const button = item => {
-    const attrs = { 'aria-label': 'Déposer une unité : objet' };
-    return { isConnected: true, textContent: 'Déposer', dataset: { index: String(groups.findIndex(group => group.item === item)) },
-      getAttribute: name => attrs[name], setAttribute: (name, value) => { attrs[name] = value; }, attrs };
-  };
-  const last = () => calls.at(-1).slice(0, 3);
+  const calls = [], notes = [], modals = [];
+  let closed = 0, status, room = 10;
+  const input = { value: '1' };
+  const { click, confirm, max } = factory(store, state, () => actor,
+    async (char, key, amount, success, options) => { calls.push([char.id, key, amount, options]); success(); return status; },
+    () => 'coffre', () => {}, () => room, () => 0, message => notes.push(message),
+    (title, body) => modals.push(body), () => { closed++; }, value => String(value),
+    { getElementById: id => id === 'bas-bag-qte' && modals.at(-1)?.includes('bas-bag-qte') ? input : null });
+  const button = index => ({ isConnected: true, disabled: false, dataset: { index: String(index) } });
 
-  // Ligne d'une seule unité : envoi immédiat, plafond « jusqu'à » vers ce Bastion.
-  const single = button(improved);
-  click(single);
-  await settle();
-  assert.deepEqual(calls, [[actor.id, groups.find(group => group.item === improved).key, 1, { upTo: true, bastionId: 'chest' }]]);
-  assert.equal(single.disabled, false);
-  assert.equal(single.textContent, 'Déposer');
-  assert.equal(single.attrs['aria-label'], 'Déposer une unité : objet');
+  // Le clic n'envoie rien : il ouvre la confirmation avec le choix de quantité.
+  click(button(potionIndex));
+  assert.equal(calls.length, 0);
+  assert.match(modals[0], /bas-bag-qte/);
+  assert.match(modals[0], /_bastionConfirmBagDeposit/);
+  max();
+  assert.equal(input.value, 2);
 
-  // Deux clics rapprochés sur ×2 : une seule transaction de 2 unités, annoncée.
-  const pair = button(potion);
-  click(pair);
-  assert.equal(pair.textContent, 'Déposer ×1');
-  assert.equal(pair.attrs['aria-label'], 'Déposer 1 unité : Potion');
-  assert.equal(calls.length, 1);
-  click(pair);
-  await settle();
-  assert.deepEqual(last(), [actor.id, potionKey, 2]);
-
-  // Un clic puis l'attente : 1 unité.
-  click(pair);
-  runTimers();
-  await settle();
-  assert.deepEqual(last(), [actor.id, potionKey, 1]);
-
-  // Bastion changé pendant l'attente : les clics partent vers le Bastion d'origine.
-  click(pair);
+  // Bastion changé pendant que la modale est ouverte : le dépôt vise celui d'origine.
   store.bastionId = 'different';
-  flush();
-  await settle();
-  assert.deepEqual(calls.at(-1), [actor.id, potionKey, 1, { upTo: true, bastionId: 'chest' }]);
-  assert.equal(calls.length, 4);
-  click(pair);
-  assert.equal(timers.size, 0, 'la besace affichée n’appartient plus au Bastion courant');
+  await confirm(button(0));
+  assert.deepEqual(calls, [[actor.id, groups[potionIndex].key, 2, { upTo: true, bastionId: 'chest' }]]);
+  assert.equal(closed, 1);
+  assert.equal(store.bagConfirm, null);
 
-  // Aventure quittée pendant l'attente : rien n'est déposé.
+  // Une seule unité : pas de champ quantité, confirmation directe d'une unité.
   store.bastionId = 'chest';
-  click(pair);
-  state.adventure = { id: 'autre' };
-  runTimers();
-  await settle();
-  assert.equal(calls.length, 4);
+  const single = groups.findIndex(group => group.item === improved);
+  click(button(single));
+  assert.doesNotMatch(modals.at(-1), /bas-bag-qte/);
+  await confirm(button(0));
+  assert.deepEqual(calls.at(-1).slice(0, 3), [actor.id, groups[single].key, 1]);
 
-  // Un autre transfert occupe le coffre : le joueur est prévenu, rien n'est perdu en silence.
-  state.adventure = { id: 'adv' };
+  // Quantité hors bornes : refus, rien n'est envoyé.
+  click(button(potionIndex));
+  input.value = '3';
+  await confirm(button(0));
+  assert.equal(calls.length, 2);
+  assert.match(notes.at(-1), /entre 1 et 2/);
+
+  // Un autre transfert occupe le coffre : le joueur est prévenu.
+  input.value = '1';
   status = 'busy';
-  click(single);
-  await settle();
+  await confirm(button(0));
   assert.match(notes.at(-1), /autre transfert/);
+
+  // Coffre plein : pas de modale.
+  room = 0;
+  click(button(potionIndex));
+  assert.equal(modals.length, 3);
+  assert.match(notes.at(-1), /Coffre plein/);
   assert.match(source, /data-action="_bastionDepositFromBag" data-index=/);
-  assert.match(source, /_bastionFlushBagDeposit\(\); \/\/ les clics en attente partent vers le Bastion/);
 });
 
 test('Ma besace : la quantité groupée est ramenée dans la transaction à ce qui tient encore', async () => {
@@ -179,13 +164,42 @@ test('Ma besace : la quantité groupée est ramenée dans la transaction à ce q
   assert.match(result.message, /^1 × Potion/);
 });
 
-test('Bastion : le dépôt joueur lie coffre et inventaire sans ouvrir les retraits', async () => {
+test('coffre : retrait partiel ou total d’une ligne vers la fiche, avec marqueur pour les règles', () => {
+  const potionLine = { id: 'p', nom: 'Potion', emoji: '🧪', quantite: 3, source: '🎒 Aria', weekAdded: 1, originalItem: { ...potion, qte: 1 } };
+  const legacy = { id: 'l', nom: 'Lanterne', quantite: 1 };
+  const chestBastion = { ...bastion, coffre: [previous, potionLine, legacy] };
+  const withdraw = (entryId, amount) => planBastionWithdraw({ bastion: chestBastion, character: actor, entryId, amount, actorUid: 'player', id: 'retrait', now: 1 });
+
+  const partial = withdraw('p', 2);
+  assert.deepEqual(partial.bastionPatch.coffre, [previous, { ...potionLine, quantite: 1 }, legacy]);
+  assert.deepEqual(partial.character.inventaire, [...actor.inventaire, { ...potion, qte: 1 }, { ...potion, qte: 1 }]);
+  assert.deepEqual(partial.bastionPatch.lastItemWithdraw, { id: 'retrait', uid: 'player', charId: 'hero', entryId: 'p', chestIndex: 1, amount: 2 });
+  assert.equal(partial.bastionPatch.historique[0].type, 'retrait_item');
+  assert.equal(partial.bastionPatch.historique[0].transferId, 'retrait');
+  assert.equal(partial.character.inventoryHistory[0].type, 'receive');
+  assert.match(partial.message, /^2 × Potion/);
+
+  const total = withdraw('l', 1);
+  assert.deepEqual(total.bastionPatch.coffre, [previous, potionLine]);
+  assert.deepEqual(total.character.inventaire.at(-1), { nom: 'Lanterne', icone: '📦', qte: 1 });
+  assert.deepEqual(bastionChestTemplate(legacy), { nom: 'Lanterne', icone: '📦', qte: 1 });
+  assert.equal(chestBastion.coffre.length, 3, 'le coffre lu n’est pas muté');
+
+  assert.throws(() => withdraw('p', 4), /Quantité/);
+  assert.throws(() => withdraw('p', 0), /Quantité/);
+  assert.throws(() => withdraw('absent', 1), /Quantité/);
+});
+
+test('Bastion : dépôt et retrait joueurs lient coffre et inventaire dans une transaction', async () => {
   const source = await readFile(new URL('../assets/js/features/bastion.js', import.meta.url), 'utf8');
   const rules = await readFile(new URL('../docs/firestore-rules.md', import.meta.url), 'utf8');
   assert.match(source, /canDepositItems \? `<button[^>]*_bastionOpenDeposit/);
-  assert.match(source, /!canControlCharacter\(char\) \|\| \(!deposit && !STATE\.isAdmin\)/);
+  assert.match(source, /const canMoveItems = hasEligibleChar;/);
+  assert.match(source, /if \(!bastionId \|\| !canControlCharacter\(char\)\) return;/);
   assert.match(source, /runDocsTransaction\(\[\s*\{ col: 'bastion', id: bastionId \}, \{ col: 'characters', id: char\.id \}/);
   assert.match(rules, /canUseBastion\(adventureId, id\) && bastionItemDepositAllowed/);
+  assert.match(rules, /canUseBastion\(adventureId, id\) && bastionItemWithdrawAllowed/);
   assert.match(rules, /bastionItemDepositContentAllowed\(get\(charPath\)\.data, getAfter\(charPath\)\.data/);
+  assert.match(rules, /bastionItemWithdrawCreditAllowed\(get\(charPath\)\.data, getAfter\(charPath\)\.data/);
   assert.match(rules, /nextChest == chest\.concat\(\[entry\]\)/);
 });
