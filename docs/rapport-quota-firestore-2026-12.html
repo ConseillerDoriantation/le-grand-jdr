@@ -54,15 +54,15 @@
 <body>
 <main>
   <h1>Quota Firestore — gains estimés</h1>
-  <p class="sub">Le Grand JDR · PR #711 et #712 (fusionnées le 10 décembre 2026), #715 et #717 (le 11 décembre) · estimations, pas des mesures</p>
+  <p class="sub">Le Grand JDR · PR #711 et #712 (fusionnées le 10 décembre 2026), #715 et #717 (le 11 décembre), #719 et #720 (le 12 décembre) · estimations, pas des mesures</p>
 
-  <p><strong>En bref :</strong> les leviers des PR #711, #712, #715 et #717 retirent environ <strong>275 à 2 090 lectures</strong> et <strong>12 à 73 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces PR traitent surtout la « longue traîne » et corrigent trois défauts du cache. La #715 (messagerie) en apporte la plus grosse part, mais son gain le plus incertain (L21) reste à mesurer. La #717 relève surtout le haut de la fourchette : L22 évite jusqu'à 640 lectures quand le cache local d'un client est en retard sur l'index des sons, et rien du tout dans une séance ordinaire.</p>
+  <p><strong>En bref :</strong> les leviers des PR #711 à #720 retirent environ <strong>340 à 2 630 lectures</strong> et <strong>12 à 73 écritures</strong> par séance (préparation MJ comprise), plus 300 à 450 lectures par export de campagne. C'est peu à côté d'une séance entière (25 000 à 45 000 lectures, estimation de l'audit technique). Le gros du coût restant est le fan-out des tokens VTT, fixé par le jeu en direct. Les gros gains de quota étaient déjà acquis avant (présence, index des sons et de la boutique, L1). Ces PR traitent surtout la « longue traîne » et corrigent trois défauts du cache. La #715 (messagerie) en apporte la plus grosse part, mais son gain le plus incertain (L21) reste à mesurer. La #717 relève surtout le haut de la fourchette : L22 évite jusqu'à 640 lectures quand le cache local d'un client est en retard sur l'index des sons, et rien du tout dans une séance ordinaire. La #719 corrige surtout des défauts (cibles figées, doublons de réserve) ; la #720 retire la lecture du doc de session VTT, très souvent réécrit, aux joueurs restés hors de la table (L29), et les lieux et la boutique de la page PNJ côté joueur (L30).</p>
 
   <div class="tiles">
-    <div class="tile"><b>≈ 275 – 2 090</b><span>lectures en moins par séance (#711, #712, #715, #717)</span></div>
+    <div class="tile"><b>≈ 340 – 2 630</b><span>lectures en moins par séance (#711 à #720)</span></div>
     <div class="tile"><b>12 – 73</b><span>écritures en moins par séance (#711, #712, #717)</span></div>
     <div class="tile"><b>300 – 450</b><span>lectures en moins par export de campagne sans discussions</span></div>
-    <div class="tile"><b>≈ 0,6 – 8,4 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
+    <div class="tile"><b>≈ 0,8 – 10,5 %</b><span>d'une séance de 25 000 à 45 000 lectures</span></div>
   </div>
 
   <h3>Hypothèses</h3>
@@ -73,7 +73,7 @@
     <li>Pour vérifier : <code>firebaseUsage().seance()</code> dans la console, et le relevé Firebase d'une séance réelle.</li>
   </ul>
 
-  <h2>1. Leviers appliqués (#711, #712, #715, #717) — lectures évitées par séance</h2>
+  <h2>1. Leviers appliqués (#711 à #720) — lectures évitées par séance</h2>
   <div class="chart-wrap" id="chart-pr">
     <p class="chart-title">Lectures Firestore évitées par séance, par levier (estimation)</p>
     <p class="chart-note">Barre = milieu de la fourchette · trait = fourchette basse à haute · 6 joueurs + 1 MJ, séance de 3 à 4 h</p>
@@ -92,22 +92,27 @@
     <thead><tr><th>#</th><th>Levier</th><th class="n">Gain</th><th>Hypothèse</th></tr></thead>
     <tbody>
       <tr><td>L7</td><td>Export de campagne : discussions des hauts-faits seulement si la case est cochée</td><td class="n">300 – 450 lectures / export</td><td>100 à 150 hauts-faits × environ 3 lectures (1 requête, même vide, plus les règles)</td></tr>
+      <tr><td>L32</td><td>Musique, « Nettoyer les sons manquants » : une écriture par playlist touchée (<code>arrayRemove</code>) au lieu d'une par couple son–playlist</td><td class="n">K − P écritures / nettoyage</td><td>Ex. 5 sons manquants dans 2 playlists : 10 → 2 écritures, et leur fan-out. Action de maintenance du MJ (#720).</td></tr>
       <tr><td>L10</td><td>Activité des joueurs : jours de plus de 120 j purgés sans lecture</td><td class="n">taille du doc bornée</td><td>Sinon environ 1 Ko par jour actif sans fin : bande passante de la lecture MJ et plafond de 1 Mio par document. Pas de lecture en moins.</td></tr>
     </tbody>
   </table>
 
-  <h2>2. Corrections du cache et de la messagerie (fiabilité, pas de gain de quota)</h2>
+  <h2>2. Corrections (fiabilité, pas de gain de quota)</h2>
   <ul>
     <li><strong>L11 — écritures à sentinelles</strong> (<code>increment</code>, <code>serverTimestamp</code>, <code>deleteField</code>) : le cache mémoire était patché avec la sentinelle elle-même et servait une donnée fausse jusqu'à la fin du TTL. Désormais, le doc et la liste en cache sont oubliés. Le coût est au plus une relecture au prochain chargement.
       <br><span class="muted">Rectificatif : j'avais écrit que « Actualiser » de l'onglet Activité renvoyait une copie périmée. C'est faux : <code>activity</code> n'a pas de TTL et n'est donc jamais mis en cache. Le correctif reste utile pour les collections à TTL écrites avec des sentinelles.</span></li>
     <li><strong>Génération par chemin</strong> (revue Codex) : une lecture partie avant une écriture ne remplit plus le cache à son retour. Avant, elle pouvait y remettre l'état d'avant l'écriture pour tout le TTL (jusqu'à 30 min).</li>
     <li><strong>Messagerie et changement d'aventure</strong> (#715, défaut antérieur relevé par Codex) : pendant le chargement d'une autre aventure, l'ancien fil restait affiché et un envoi partait dans la nouvelle. La messagerie est maintenant fermée avant le changement.</li>
     <li><strong>Index des sons jamais reconstruit</strong> (#717, défaut antérieur relevé par Codex) : quand l'index manquait sur le serveur et que les sons en cache étaient déjà à jour, le MJ ne recevait pas la confirmation du serveur et ne republiait jamais l'index. Chaque entrée au VTT relisait alors toute la sonothèque. La confirmation est maintenant écoutée.</li>
+    <li><strong>L26 — cible du chat figée à l'envoi</strong> (#719) : l'aperçu de conversation relisait le fil ouvert après l'envoi. Changer de fil pendant un envoi lent écrivait l'aperçu dans le mauvais fil, avec un badge faux et son fan-out.</li>
+    <li><strong>L27 — présence figée sur son aventure</strong> (#719) : un retrait ou une annonce de présence en attente pouvait viser l'aventure suivante après une bascule.</li>
+    <li><strong>L28 — doublons de réserve du VTT</strong> (#719) : le nettoyage et l'auto-synchronisation pouvaient garder chacun un survivant différent et supprimer les deux tokens. Un seul choix du survivant désormais.</li>
+    <li><strong>L31 — file d'enregistrement des recettes</strong> (#720, relevé par Codex) : un 2e champ saisi, ou un clic, dans les 500 ms remplaçait le patch en attente, et le 1er champ n'était jamais enregistré. Les champs en attente sont maintenant cumulés, et l'aventure est fixée au moment de la saisie.</li>
     <li><strong>L18 — fusion profonde</strong> (#712) : après un <code>saveDoc</code>, les maps imbriquées sont fusionnées dans le cache comme Firestore le fait avec <code>setDoc(merge)</code>. Avant, écrire <code>{ missions: { a } }</code> effaçait les autres clés de <code>missions</code> dans la copie en cache. Une map vide remplace l'ancienne, comme côté serveur.</li>
   </ul>
 
   <h2>3. Revue par Codex</h2>
-  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 470 tests, tous réussis.</p>
+  <p>Chaque changement a été relu par Codex (CLI 0.174, lecture seule), en plus des tests automatiques. La suite compte 1 477 tests, tous réussis.</p>
   <table>
     <thead><tr><th>Revue</th><th>Constats</th><th>Suite donnée</th></tr></thead>
     <tbody>
@@ -118,6 +123,8 @@
       <tr><td>4e revue (#715 : L20, L21), en 4 passes</td><td>1re passe : 4 importants, 2 mineurs ; puis 2 + 2, 1 + 2 non clos, 2</td><td class="ok">Tous corrigés avant la fusion : curseur sur un message non confirmé, page ou tête refusée, fenêtre qui ne grandit ni ne rétrécit, ordre Firestore conservé, fil lié à son aventure et à son compte, fil élargi ou en erreur jamais gardé au chaud.</td></tr>
       <tr><td>2e audit des leviers restants</td><td>5 leviers classés</td><td>3 retenus (L22, L23, L24) ; le bestiaire groupé et la présence partagée sont écartés (section 5).</td></tr>
       <tr><td>5e revue (#717 : L22 à L24), en 3 passes</td><td>1re passe : 1 important, 5 moyens ; puis 3, puis 2</td><td class="ok">Corrigés avant la fusion : délai de 8 s armé dès l'écoute (panneau jamais bloqué), sons écoutés avec la confirmation du serveur, accusé relancé une seule fois à la même valeur et jamais devant un plus récent, profils liés à la génération du chat. Trois défauts antérieurs sont seulement notés (section 8).</td></tr>
+      <tr><td>3e audit + revue (#719 : L25 à L28), en 3 passes</td><td>Audits croisés, puis 3 passes de relecture</td><td class="ok">4 retenus (dont 3 défauts). Écartés : requête <code>or()</code> à la connexion, aperçu dans le lot du message, suppressions en lots, droits dénormalisés… (section 5 de l'audit).</td></tr>
+      <tr><td>4e audit + revue (#720 : L29 à L32), en 3 passes</td><td>4 pistes de Codex ; 1re passe : 3 problèmes sur L29, 1 sur les recettes, 1 sur la musique ; puis 4</td><td class="ok">Corrigés avant la fusion : plus d'écriture du statut sur simple absence (valeur périmée possible), recalage par le MJ seulement si les deux docs divergent encore, délai non repoussé par la règle du MJ, aventure dans la clé des recettes, <code>arrayRemove</code> pour ne pas écraser un ajout concurrent. Écartée : la purge d'un personnage en <code>or()</code>.</td></tr>
     </tbody>
   </table>
   <details><summary>Leviers abandonnés après la 2e revue</summary>
@@ -181,6 +188,9 @@
       <tr><td>Court repos, mission depuis la liste, réglages des Statistiques (L13 à L15)</td><td class="n">≈ 25 – 90 lectures / séance</td><td>moyen</td><td>Écartés après la revue Codex : il faut d'abord une lecture fraîche ou une transaction, ce qui mange le gain.</td></tr>
       <tr><td>Documents optionnels absents (ex. <code>story_meta/axes</code>) : mémoriser l'absence</td><td class="n">3 – 8 lectures</td><td>faible</td><td>Gain marginal ; une création distante resterait masquée pendant le TTL.</td></tr>
       <tr><td>Bestiaire du VTT : fiches absentes lues en une requête <code>documentId() in</code></td><td class="n">≈ 48 lectures de règles / séance</td><td>moyen</td><td>Écarté : seules les règles baissent, et seulement si les tokens arrivent groupés. Les fiches restent lues.</td></tr>
+      <tr><td>Purge d'un personnage en requêtes <code>or()</code> (4e audit)</td><td class="n">≈ 12 lectures / purge</td><td>moyen</td><td>Écarté : action rare, chemin destructif, index à valider sur un projet isolé.</td></tr>
+      <tr><td>Lieux (<code>places</code>) écoutés toute la session au lieu du cache de 5 min</td><td class="n">lieux × visites de la Carte hors cache</td><td>faible</td><td>À mesurer : nombre de visites hors cache et poids réel des lieux (images ?).</td></tr>
+      <tr><td>PNJ du VTT joueur lus depuis la collection <code>npcs</code> déjà écoutée</td><td class="n">≥ 1 lecture par PNJ visible et par entrée au VTT</td><td>moyen</td><td>À mesurer : facturation de deux écoutes qui se recouvrent ; ne jamais conclure à l'absence d'un PNJ depuis un cache incomplet.</td></tr>
       <tr><td>Présence : une seule écoute partagée entre le chat et le VTT</td><td class="n">0 – 16 lectures / séance</td><td>faible</td><td>Écarté : gain nul si l'écoute reprend sans relecture, à mesurer avant.</td></tr>
     </tbody>
   </table>
@@ -221,12 +231,36 @@
   <p class="muted">Part de ce lot : 0 à environ 660 lectures et 0 à 9 écritures en moins par séance. Le haut de la fourchette ne vient que de L22, dans le cas d'un cache en retard.</p>
   <p class="muted">Défauts antérieurs relevés par Codex et seulement notés : après un repli sur la sonothèque, un index redevenu valide n'est repris qu'à la session suivante ; sans aucune réponse du serveur, le panneau musique attend les sons et les playlists comme avant ; une publication des profils refusée n'est retentée qu'au rechargement.</p>
 
+  <h2>9. Détail du 5e lot (PR #719, fusionnée)</h2>
+  <p>Issu du 3e audit croisé avec Codex. Seul L25 réduit le quota ; L26 à L28 sont des défauts corrigés (section 2).</p>
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Gain estimé</th><th>Hypothèse</th></tr></thead>
+    <tbody>
+      <tr><td>L25</td><td>Messagerie : image et message créés dans un même lot</td><td class="n">1 à 2 lectures de règles par image</td><td>5 à 20 images par séance : 1 lecture de règle en moins dans le canal Aventure, 2 en privé (aventure et conversation lues une fois pour les deux créations), soit ≈ 5 à 40 lectures. Plus d'image orpheline (1 écriture et 1 suppression) si le message est refusé.</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Part de ce lot : environ 5 à 40 lectures en moins par séance.</p>
+
+  <h2>10. Détail du 6e lot (PR #720, fusionnée)</h2>
+  <p>Issu du 4e audit croisé avec Codex, relu en 3 passes (section 3). L31 est un défaut corrigé (section 2), L32 un gain hors séance (section 1, « Hors séance »).</p>
+  <table>
+    <thead><tr><th>#</th><th>Levier</th><th class="n">Gain estimé</th><th>Hypothèse</th></tr></thead>
+    <tbody>
+      <tr><td>L29</td><td>Pastille « Jouer » de la barre latérale : elle lit <code>vtt/status</code> (écrit par le MJ, dans le même lot que la session, au début et à la fin de séance) au lieu de <code>vtt/session</code>, réécrit à chaque tour, minuteur et mesure de la règle du MJ (toutes les 600 ms)</td><td class="n">1 lecture par écriture de session et par joueur hors du VTT</td><td>≈ 250 écritures de session par séance × 6 joueurs × 5 à 20 % du temps passé hors de la table (fiche, dashboard), moins ≈ 14 lectures du statut : ≈ 60 à 285 lectures. Le client du MJ recale le statut s'il diverge de la session (statut absent, sauvegarde restaurée). <strong>À mesurer.</strong></td></tr>
+      <tr><td>L30</td><td>Page PNJ côté joueur : lieux (<code>places</code> + <code>map_lieux</code>) et boutique chargés seulement pour l'édition MJ</td><td class="n">≈ 43 lectures par visite hors cache</td><td>0 à 5 visites de joueurs après expiration du cache de 5 min, pour 40 lieux : ≈ 0 à 215 lectures. La boutique n'est plus amorcée par cette page.</td></tr>
+    </tbody>
+  </table>
+  <p class="muted">Part de ce lot : environ 60 à 500 lectures en moins par séance, plus L32 hors séance. Reste : tant que seul un client MJ resté sur l'ancienne version est connecté, la pastille des joueurs peut être fausse jusqu'à son rechargement.</p>
+
   <p class="muted">Le plus gros poste reste le fan-out de <code>vttTokens</code> (3 016 lectures sur la séance de référence). Chaque déplacement ou changement de PV est relu par chaque client : c'est le prix de la table en direct, on est proche du plancher.</p>
 </main>
 
 <script>
   // Lectures évitées par séance : [id, libellé, bas, haut, écritures, hypothèse, PR]
   const PR = [
+    ['L29', 'Pastille « Jouer » : statut seul hors VTT', 60, 285, '—', '≈ 250 écritures de session × 6 joueurs × 5 à 20 % du temps hors de la table, moins ≈ 14 lectures du statut : à mesurer', '#720'],
+    ['L30', 'Page PNJ joueur : ni lieux ni boutique', 0, 215, '—', '0 à 5 visites de joueurs hors cache (5 min) × ≈ 43 lectures (40 lieux, lieux legacy, règles)', '#720'],
+    ['L25', 'Messagerie : image + message en un lot', 5, 40, '—', '5 à 20 images × 1 à 2 lectures de règles (aventure, conversation) lues une fois pour les deux créations', '#719'],
     ['L22', 'VTT : index des sons (cache)', 0, 640, '0 – 1', '1 client dont le cache local est en retard sur l\'index (cache vidé, nouveau poste) : 640 sons relus évités ; 0 dans une séance ordinaire', '#717'],
     ['L16', 'Carte MJ : index des mentions @lieu', 58, 237, '—', '30 à 80 missions × 2 à 3 chargements de la carte hors cache (30 min) : 1 lecture au lieu d\'une par mission', '#712'],
     ['L6', 'Discussions des hauts-faits', 60, 180, '—', '10 à 30 hauts-faits passés aux flèches dans la séance (tous clients) × ≈ 6 lectures (2 requêtes, même vides, + règles)', '#711'],
