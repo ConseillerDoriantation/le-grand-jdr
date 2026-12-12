@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { bastionChestDocumentItem, bastionChestTemplate, bastionDepositGroups, planBastionDeposit, planBastionWithdraw } from '../assets/js/shared/bastion-chest.js';
+import { bastionChestDocumentItem, bastionChestTemplate, bastionTransferApplied, bastionDepositGroups, planBastionDeposit, planBastionWithdraw } from '../assets/js/shared/bastion-chest.js';
 import { getInventoryReadableDocument } from '../assets/js/shared/inventory-utils.js';
 
 const potion = { itemId: 'potion', nom: 'Potion', qte: '1' };
@@ -202,4 +202,16 @@ test('Bastion : dépôt et retrait joueurs lient coffre et inventaire dans une t
   assert.match(rules, /bastionItemDepositContentAllowed\(get\(charPath\)\.data, getAfter\(charPath\)\.data/);
   assert.match(rules, /bastionItemWithdrawCreditAllowed\(get\(charPath\)\.data, getAfter\(charPath\)\.data/);
   assert.match(rules, /nextChest == chest\.concat\(\[entry\]\)/);
+});
+
+test('transfert déjà appliqué : reconnu par son marqueur ou son historique, jamais sans id', () => {
+  const plan = planBastionWithdraw({ bastion: { ...bastion, coffre: [{ id: 'line', nom: 'Potion', quantite: 3 }] }, character: actor, entryId: 'line', amount: 1, actorUid: 'player', id: 'tx1', now: 5 });
+  const after = { ...bastion, ...plan.bastionPatch };
+  assert.equal(bastionTransferApplied(after, 'tx1'), true, 'rejeu du même retrait');
+  assert.equal(bastionTransferApplied(after, 'tx2'), false, 'nouveau transfert');
+  assert.equal(bastionTransferApplied({ historique: [{ transferId: 'tx3' }], lastItemDeposit: { id: 'tx4' } }, 'tx3'), true, 'marqueur remplacé, historique encore là');
+  assert.equal(bastionTransferApplied({ lastItemDeposit: { id: 'tx4' } }, 'tx4'), true);
+  assert.equal(bastionTransferApplied(bastion, ''), false);
+  assert.equal(bastionTransferApplied(null, 'tx1'), false);
+  assert.equal(bastionTransferApplied({ historique: { 0: { transferId: 'tx1' } } }, 'tx1'), false, 'historique non tableau ignoré');
 });

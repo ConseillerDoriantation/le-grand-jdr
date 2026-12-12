@@ -7,7 +7,11 @@
 // passagère relance l'écoute après un délai croissant (2 s → 60 s), suspendu
 // tant que l'onglet est masqué. Une erreur définitive (accès refusé, index
 // manquant…) est rendue à l'appelant, sans reprise.
-// Coût : une reprise ne relit que ce qui a changé depuis le cache local.
+// Coût : chaque reprise est une nouvelle requête, facturée en entier sauf si
+// le SDK réutilise la cible persistée (cache IndexedDB) et son jeton de moins
+// de 30 min : alors seuls les documents changés sont relus. D'où le délai
+// croissant, que seul un vrai rétablissement remet à zéro : une réponse du
+// serveur, ou 60 s sans erreur (pas l'instantané du cache livré à l'ouverture).
 // ══════════════════════════════════════════════════════════════════════════════
 import { onSnapshot } from '../config/firebase.js';
 
@@ -18,6 +22,11 @@ const TRANSIENT_CODES = new Set([
 export function isTransientFirestoreError(error) {
   return TRANSIENT_CODES.has(String(error?.code || ''));
 }
+
+// Une écoute restée sans erreur au moins ce temps est rétablie : la prochaine
+// erreur repart du premier délai (utile aux écoutes sans métadonnées, qui ne
+// voient pas une confirmation du serveur sans changement).
+const STABLE_LISTEN_MS = 60_000;
 
 // Délai avant la n-ième reprise (0 = première) : 2, 4, 8, 16, 32, 60, 60… s.
 // Quota épuisé : au moins une minute, inutile de marteler le serveur.
@@ -34,15 +43,21 @@ export function listenWithRetry(ref, options, onNext, onError, { label = 'écout
   let stopped = false;
   let attempt = 0;
   let waitVisible = null;
+  let startedAt = 0;
 
   const start = () => {
     if (stopped) return;
+    startedAt = Date.now();
     unsub = onSnapshot(ref, options || {}, snapshot => {
-      attempt = 0;
+      // Le cache local répond avant le serveur, même quand celui-ci va refuser :
+      // remettre le délai à zéro sur cet instantané relançait l'écoute toutes
+      // les 2 s (et re-rendait la page) pendant tout l'incident.
+      if (!snapshot?.metadata?.fromCache) attempt = 0;
       onNext(snapshot);
     }, error => {
       unsub = null;
       if (stopped) return;
+      if (Date.now() - startedAt >= STABLE_LISTEN_MS) attempt = 0;
       const retrying = isTransientFirestoreError(error);
       if (retrying) {
         const delay = retryDelayMs(attempt++, error);
