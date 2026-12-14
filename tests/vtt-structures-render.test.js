@@ -47,9 +47,19 @@ test('les structures ignorent la molette, le clic gauche agit et le clic droit o
 });
 
 test('les cibles joueur sont recalculées après la construction du brouillard', () => {
-  assert.match(fog, /_playerFogCanvas = isAdmin \? null : canvas;[\s\S]*if \(!isAdmin\) fogRenderWalls\(page, false\)/);
+  // Seul le vrai client joueur a des cibles interactives, jamais l’aperçu du MJ.
+  assert.match(fog, /const isAdmin = admin && !_sight/);
+  assert.match(fog, /_playerFogCanvas = isAdmin \? null : canvas;[\s\S]*if \(!admin\) fogRenderWalls\(page, false\)/);
   assert.match(fog, /function _playerStructureIsVisible\(g, page = _page\)[\s\S]*_structurePoint\(g, along, normal\)/);
   assert.match(fog, /const canInteract = isAdmin \|\| _playerStructureIsVisible\(g, page\)/);
+});
+test('tester la vision ne remplace ni les pions ni le rôle du MJ', () => {
+  assert.match(fog, /point \? \[point\] : fogSharedVisionTokens\(page, tokens\)/);
+  assert.match(fog, /followGmPlan\(page, admin,/);
+  assert.match(fog, /if \(isAdmin\) drawGmPlan/);
+  const simulate = fog.slice(fog.indexOf('function _leaveSightTest'), fog.indexOf('function _applyTokenVisibility'));
+  assert.doesNotMatch(simulate, /updateDoc|saveDoc|_writeField|monitorPrivateZones/);
+  assert.match(simulate, /fogUpdate\(page, tokens, true\)/);
 });
 
 test('seules les structures ouvrables captent le clic et le battant ouvert reste cliquable', () => {

@@ -50,6 +50,14 @@ test('firstGainRarity ignore les raretés qui ne donnent aucun budget', () => {
   assert.equal(firstGainRarity(sword(4), settings), null);
 });
 
+test('la reforge n’annonce que des places réellement libres, bonus natifs et ajouts compris', () => {
+  const full = { ...sword(1), traits: ['Vigilance', 'Allonge'], statBonuses: { dex: 2 } };
+  assert.equal(firstGainRarity(full, settings), null, '2/2 : passer à 2★ ne libère rien');
+  const twoHand = { ...full, format: '', mains: '2 mains' };
+  assert.equal(firstGainRarity(twoHand, settings), 3, 'le premier gain arrive à 3★');
+  assert.equal(firstGainRarity({ ...twoHand, upgrades: { addedTraits: ['Chance'], statBonus: { force: 1 } } }, settings), 4);
+});
+
 test('anneau : budget de points par rareté, limité à ses stats natives', () => {
   const base = { slotBijou: 'Anneau', rarete: 1, for: 1, dex: 2 };
   // Seules les stats natives sont des cibles (profondeur, pas de nouvelle stat).

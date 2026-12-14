@@ -22,3 +22,17 @@ export function isPlainObject(value) {
 export function deepClone(value) {
   return typeof structuredClone === 'function' ? structuredClone(value) : jsonClone(value);
 }
+
+// Pour les brouillons de données JSON. Firestore peut renvoyer les mêmes
+// champs dans un autre ordre ; en revanche, l'ordre des lignes est significatif.
+export function sameJsonData(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length
+      && a.every((value, i) => sameJsonData(value, b[i]));
+  }
+  if (!isPlainObject(a) || !isPlainObject(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length
+    && keys.every(key => Object.hasOwn(b, key) && sameJsonData(a[key], b[key]));
+}

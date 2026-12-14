@@ -411,6 +411,7 @@ test('beastChargeTrait : premier trait charge actionnable, cases bornées ≥ 1'
   assert.ok(c);
   assert.equal(c.cases, 3);              // le premier
   assert.equal(c.nom, 'Charge');
+  assert.deepEqual(c.fx, traits[0].fx);
   assert.equal(beastChargeTrait([{ quand: { k: 'charge', cases: 4 }, fx: [] }]), null);  // fx vide = texte seul
   assert.equal(beastChargeTrait([{ quand: { k: 'charge' }, fx: [{ k: 'degats' }] }]).cases, 4);  // défaut
   assert.equal(beastChargeTrait([{ quand: { k: 'touchee' }, fx: [{ k: 'riposte' }] }]), null);

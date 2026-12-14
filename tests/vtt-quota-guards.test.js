@@ -27,6 +27,9 @@ test('la présence est limitée au VTT et ses lecteurs ne restent pas actifs glo
   assert.match(sharedPresence, /app:page-changed/);
   assert.doesNotMatch(layout, /subscribeCollection\('presence'/);
   assert.match(presence, /subscribeCollection\('presence'/);
+  assert.match(firestore, /where\('lastSeen', '>', recent\), orderBy\('lastSeen', 'desc'\), limit\(200\)/);
+  assert.match(firestore, /if \(col === 'presence' [^\n]*\) return _subscribePresence\(path, callback\)/);
+  assert.match(firestore, /if \(feed === _presenceFeed && !feed.observers.size\) _stopPresenceFeed\(\);/);
   assert.match(chat, /subscribeCollection\('presence'/);
   assert.doesNotMatch(presence, /setInterval\(_presWrite|_pingRef\(_presUid\)/);
   assert.doesNotMatch(vtt, /d\.data\(\)\.pres/);
@@ -58,8 +61,24 @@ test('entrer dans une aventure ne précharge plus les collections éditoriales l
   assert.doesNotMatch(eagerCollections, /characterPages|worldPages|bestiary/);
   assert.equal(eagerDocs.trim(), '');
   assert.doesNotMatch(adventure, /\binitCharacterPages\(\)|\binitWorldPages\(\)/);
-  assert.match(navigation, /page === 'characters' \|\| page === 'players'[\s\S]*initCharacterPages\(\)/);
+  assert.match(navigation, /if \(page === 'players'\) await initCharacterPages\(\)/);
+  assert.doesNotMatch(navigation, /characters'[^\n]*initCharacterPages/);
   assert.match(navigation, /page === 'world'[\s\S]*initWorldPages\(\)/);
+});
+
+test('parcours courant : profils, messages et catalogue des émotes restent ciblés', () => {
+  const profile = readSource(new URL('../assets/js/features/characters/profil.js', import.meta.url));
+  const repo = readSource(new URL('../assets/js/data/chat-repo.js', import.meta.url));
+  const store = readSource(new URL('../assets/js/shared/live-page-store.js', import.meta.url));
+  assert.match(navigation, /if \(page === 'players'\) await initCharacterPages\(\);/);
+  assert.doesNotMatch(navigation, /'characters'[^\n]*initCharacterPages/);
+  assert.match(profile, /ensureCharacterPage\(c.id\)/);
+  assert.match(store, /subscribeDoc\(collection, id,/);
+  assert.match(store, /subscribeCollection\(collection, \(docs\) => \{\s+stopSingles\(\);/);
+  assert.match(chat, /_subscribeAdv\(_open \? 0 : _reads\[ADV\]\)/);
+  assert.match(chat, /if \(_advPreview\) _subscribeAdv\(\)/);
+  assert.match(repo, /where\('at', '>', new Date\(since\)\)/);
+  assert.match(firestore, /_LAZY_SESSION_DOCS = new Set\(\[[^\]]*'world\/vtt_emotes'/);
 });
 
 test('le VTT ne charge le catalogue complet du bestiaire que si son onglet est ouvert', () => {
@@ -72,6 +91,16 @@ test('le journal MJ ne lit pas deux fois quatre-vingts messages pour en afficher
   assert.match(vttChat, /_PUBLIC_LOG_LIMIT = 60/);
   assert.match(vttChat, /_GM_LOG_LIMIT = 20/);
   assert.doesNotMatch(vttChat, /_logGmCol\(\)[\s\S]{0,80}limit\(80\)/);
+});
+
+test('un seul flux de pions par joueur et pas de réserve intégrale au simple retour en combat', () => {
+  const scene = vtt.slice(vtt.indexOf('_rebindSceneSubscriptions = () => {'), vtt.indexOf('_cancelInkGesture();', vtt.indexOf('_rebindSceneSubscriptions = () => {')));
+  assert.match(scene, /filters\.push\(where\('ownerId', '==', uid\), where\('controlDelegates', 'array-contains', uid\)\)/);
+  assert.match(scene, /or\(\.\.\.filters\)/);
+  assert.equal((scene.match(/onSnapshot\(/g) || []).length, 1);
+  assert.doesNotMatch(vtt, /VS\.session\.live \|\| VS\.session\.combat\?\.active \|\| VS\.session\.shortRest\?\.vote/);
+  assert.match(vttChat, /watchTableCatalog\(_journalKey\(channel\)/);
+  assert.match(vttChat, /STATE\.adventure\?\.id, STATE\.user\?\.uid, 'journal', !!STATE\.isAdmin, channel/);
 });
 
 test('le passage de round et le démarrage du combat ne réécrivent pas les tokens inchangés', () => {
@@ -102,8 +131,10 @@ test('la présence bat toutes les 15 min et tous les lecteurs partagent la même
   assert.match(sharedPresence, /const HEARTBEAT_MS = 900_000;/);
   const ttl = readSource(new URL('../assets/js/shared/presence-ttl.js', import.meta.url));
   assert.match(ttl, /export const PRESENCE_TTL_MS = 1_200_000;/);
+  assert.match(tray, /onlineTokenPlayerId\(token, VS\.characters, VS\.presence, onlineTs\)/);
   const readers = {
-    chat, presence, tray, pages,
+    chat, presence, pages,
+    playerPresence:readSource(new URL('../assets/js/features/vtt/vtt-token-control.js', import.meta.url)),
     rest: readSource(new URL('../assets/js/features/vtt/vtt-rest.js', import.meta.url)),
   };
   for (const [name, src] of Object.entries(readers)) {
@@ -141,11 +172,14 @@ test('2e passe : présence, notes, accusés de lecture et KO ennemi sans écritu
 });
 
 test('3e passe : un token relâché sur sa case et un nombre inchangé ne réécrivent rien', () => {
-  const dragEnd = vtt.slice(vtt.indexOf("g.on('dragend', async () => {"), vtt.indexOf('const _isAttackTargetInRange'));
+  const dragEnd = vtt.slice(vtt.indexOf("g.on('dragend'"), vtt.indexOf('const _isAttackTargetInRange'));
+  assert.match(dragEnd, /if \(_cancelledDrag\(event\)[\s\S]+entry\.shape\.position\(_tokenCenter\(entry\.data\)\)[\s\S]+return;/);
   // Token seul : sortie avant tout updateDoc quand la case n'a pas changé.
-  const sameCell = dragEnd.indexOf('Number(moveCur.col) === c && Number(moveCur.row) === r');
+  const sameCell = dragEnd.indexOf('Number(current.col) === c && Number(current.row) === r');
   assert.ok(sameCell > 0, 'garde « même case » absente du dragend');
-  assert.ok(sameCell < dragEnd.indexOf('await updateDoc(_tokRef(t.id),patch)'));
+  assert.ok(sameCell < dragEnd.indexOf('await _moveTo(t.id,c,r,true)'));
+  const moveTo = vtt.slice(vtt.indexOf('async function _moveTo('), vtt.indexOf('export function _getCombatMoveOrigin'));
+  assert.match(moveTo, /Number\(cur\.col\) === col && Number\(cur\.row\) === row\) return true;[\s\S]+await updateDoc\(_tokRef\(id\), patch\)/);
   // Groupe : les tokens immobiles sont ignorés et un groupe immobile ne commit pas.
   assert.match(dragEnd, /if \(!distance\) continue;\s+const movePatch=\{col:nc,row:nr\};/);
   assert.match(dragEnd, /if \(!moves\.length\) \{[\s\S]{0,400}_multiDragOrigin=null; return;\s+\}\s+const batch=writeBatch\(db\);/);
@@ -166,7 +200,7 @@ test('3e passe : les catalogues secrets du MJ ne sont relus qu’une fois par se
 test('3e passe : la cloche ne lit que les événements du joueur, avec repli sans index', () => {
   const qol = readSource(new URL('../assets/js/shared/global-qol.js', import.meta.url));
   const queries = readSource(new URL('../assets/js/data/firestore-queries.js', import.meta.url));
-  const block = qol.slice(qol.indexOf('function _mountBastionWallNotifications'), qol.indexOf('function _isVisible'));
+  const block = qol.slice(qol.indexOf('function _mountBastionWallNotifications'), qol.indexOf('function _pendingSpells'));
   assert.match(block, /subscribeRecentWhere\('bastionWallNotifications',\s*\{ field: 'targetUid', value: uid \},\s*\{ orderField: 'ts', max: 30 \}/);
   // Repli historique UNIQUEMENT dans onUnavailable (index absent / refus).
   assert.match(block, /onUnavailable: \(\) => \{\s*_wallNotificationUnsubs\.push\(subscribeRecentCollection\('bastionWallNotifications', onEvents,\s*\{ field: 'ts', max: 100, silent: true \}\)\);/);
@@ -218,14 +252,18 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   assert.match(vtt, /_rebindSceneSubscriptions\?\.\(\);\n\s*_resumeVttStreams\(\);/);
   assert.match(vtt, /function _initListeners\(\) \{\n  _clearVttStreams\(\);\n  VS\.unsubs\.push\(_clearVttStreams\);/);
   // Joueur : session, scènes et présence pausables ; le MJ les garde (logique de repos court, auto-synchro).
-  assert.match(vtt, /onSnapshot\(_sesRef\(\)[^\n]*\n\s*\}, \{ pausable: !STATE\.isAdmin \}\);/);
-  assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(_pgsCol\(\)/);
-  assert.match(vtt, /_watchVttStream\(\(\) => \{ _startPresence\(\); return _resetPresence; \}, \{ pausable: !STATE\.isAdmin \}\)/);
+  assert.match(vtt, /const stop = onSnapshot\(_sesRef\(\)[^\n]*\n\s*return \(\) => \{ stop\(\); playerPages\?\.pause\(\); \};\n\s*\}, \{ pausable: !STATE\.isAdmin \}\);/);
+  assert.match(vtt, /const key = catalogKey\('pages'\)[\s\S]*?gmSceneFeed\([\s\S]*?watchTableCatalog\(key/);
+  assert.match(vtt, /if \(startingScene \|\| isSceneReelOpen\(\) \|\| hasTableCatalog\(key\)\) feed\.expand\(\)/);
+  assert.match(vtt, /_gmScenes\?\.sync\(VS\.session\.activePageId\)/);
+  assert.match(vtt, /_baseTokenUnsubs\.push\(watchTableCatalog\(catalogKey\(type\)/);
+  assert.match(vtt, /STATE\.isAdmin \? null : playerSceneFeed\(\(id, publish\) => \{\s*return onSnapshot\(_pgRef\(id\)/);
+  assert.match(vtt, /_watchVttStream\(\(\) => \{ _startPresence\(\(\) => _onlinePlayers\?\.schedule\(\)\); return _resetPresence; \}, \{ pausable: !STATE\.isAdmin \}\)/);
   // Visuels purs, pour tous : visée, pings, émotes.
-  assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(_pingsCol\(\)/);
-  assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(_reactionsCol\(\)/);
+  assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(query\(_pingsCol\(\), where\('createdAt', '>'/);
+  assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(query\(_reactionsCol\(\), where\('createdAt', '>'/);
   // Visée : amorcée jusqu'à la confirmation serveur (montage comme retour) → aucun sceau rejoué.
-  assert.match(vtt, /onSnapshot\(_castingCol\(\), \{ includeMetadataChanges: true \}, snap => \{\n\s*_renderRemoteCastings\(snap\.docs, !primed\);\n\s*if \(!snap\.metadata\.fromCache\) primed = true;/);
+  assert.match(vtt, /query\(_castingCol\(\), where\('updatedAt', '>'[\s\S]*?onSnapshot\(recent, \{ includeMetadataChanges: true \}, snap => \{\n\s*_renderRemoteCastings\(snap\.docs, !primed\);\n\s*if \(!snap\.metadata\.fromCache\) primed = true;/);
   // Jamais en pause : musique (audio en arrière-plan) et journal (aucun gain).
   assert.doesNotMatch(vtt, /_watchVttStream\(\(\) => onSnapshot\(_musicStateRef/);
   // La sidebar (statut, et son repli sur le doc de session) suit la même pause.
@@ -262,12 +300,12 @@ test('l’indicateur « écrit… » n’écoute que la conversation ouverte', (
 
 test('rouvrir la scène déjà écoutée ne relance ni la requête des tokens ni celle des dessins', () => {
   const rebind = vtt.slice(vtt.indexOf('_rebindSceneSubscriptions = () => {'), vtt.indexOf('VS.unsubs.push(() => {', vtt.indexOf('_rebindSceneSubscriptions = () => {')));
-  const guard = rebind.indexOf('pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && _baseTokenUnsubs.length');
+  const guard = rebind.indexOf('pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && (!STATE.isAdmin || _baseTokenUnsubs.length)');
   assert.ok(guard > 0 && guard < rebind.indexOf('_sceneTokenUnsubs.splice(0)'), 'garde avant le désabonnement');
   assert.match(rebind, /_sceneBoundPageId = pageId;\n\s*\}\n\s*\};\s*$/);
   // Erreur de flux ou arrêt (onglet masqué, sortie) : la garde ne retient plus de flux mort.
   assert.equal((rebind.match(/\(\) => \{ _sceneBoundPageId = null; \}/g) || []).length, 2);
-  assert.match(vtt, /function _clearSceneSubscriptions\(\) \{[\s\S]*?_sceneBoundPageId = null;\n\}/);
+  assert.match(vtt, /function _clearSceneSubscriptions\(\) \{[\s\S]*?_sceneSnapshots = null;\n  _sceneBoundPageId = null;\n\}/);
 });
 
 test('une rupture de concentration écrit buffs et conditions de la cible en une seule fois', () => {

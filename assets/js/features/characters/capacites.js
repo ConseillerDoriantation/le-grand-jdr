@@ -12,7 +12,7 @@ import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
 import { updateInCol } from '../../data/firestore.js';
-import { showNotif } from '../../shared/notifications.js';
+import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { openModal, closeModalDirect, modalSection } from '../../shared/modal.js';
 import { _esc } from '../../shared/html.js';
 import { getCharDamageProfile } from '../../shared/equipment-utils.js';
@@ -91,18 +91,20 @@ export function renderCharCapacites(c, canEdit) {
   _bootstrapCaches(c);
   _watchAdventureDiceSkills(c);
   return `<div class="cs-caps">
-    ${_sectionResist(c, canEdit)}
-    ${_sectionCapacites(c, canEdit)}
+    <div class="cs-aptitudes">
+      ${_sectionCapacites(c, canEdit)}
+      ${_sectionResist(c, canEdit)}
+      ${_sectionLangues(c, canEdit)}
+    </div>
     ${_sectionCompetences(c, canEdit)}
-    ${_sectionLangues(c, canEdit)}
   </div>`;
 }
 
 function _hdr(icon, title, hint, addFn) {
   return `<div class="cs-section-hdr">
-    <span class="cs-section-title">${icon} ${title}</span>
+    <span class="cs-section-title"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${icon}"/></svg> ${title}</span>
     ${hint ? `<span class="cs-hint">${hint}</span>` : ''}
-    ${addFn ? `<button type="button" class="cs-inv-action-btn" data-action="${addFn}" data-id="${STATE.activeChar?.id || ''}">＋ Ajouter</button>` : ''}
+    ${addFn ? `<button type="button" class="cs-inv-action-btn" data-action="${addFn}" data-id="${STATE.activeChar?.id || ''}">+ Ajouter</button>` : ''}
   </div>`;
 }
 
@@ -113,16 +115,16 @@ function _sectionResist(c, canEdit) {
     const k = RES_KINDS[r.k] || RES_KINDS.res;
     return `<span class="resist-chip ${k.cls}" title="${k.lbl}${r.src ? ' · ' + r.src : ''}">${meta.ico} ${_esc(meta.label)} <b>${k.lbl}</b>${r.src === 'équip.' ? '<i class="resist-src">🛡️</i>' : (canEdit && r.src !== 'équip.' ? `<button type="button" class="resist-x" data-action="capRemoveResist" data-t="${_esc(r.t)}" data-cat="degat" data-stop-propagation title="Retirer">✕</button>` : '')}</span>`;
   };
-  const dmgChips = dmg.length ? dmg.map(r => chip(r, _dmgMeta(r.t))).join('') : `<span class="cs-caps-empty">Aucune résistance aux dégâts.</span>`;
+  const dmgChips = dmg.length ? dmg.map(r => chip(r, _dmgMeta(r.t))).join('') : `<span class="cs-caps-empty">Aucune</span>`;
   const etatChips = etats.length
     ? etats.map(r => {
         const k = RES_KINDS[r.k] || RES_KINDS.res;
         const meta = _etatMeta(r.t);
         return `<span class="resist-chip ${k.cls}" title="${k.lbl}">${meta.ico} ${_esc(meta.label)} <b>${k.lbl}</b>${canEdit ? `<button type="button" class="resist-x" data-action="capRemoveResist" data-t="${_esc(r.t)}" data-cat="etat" data-stop-propagation title="Retirer">✕</button>` : ''}</span>`;
       }).join('')
-    : `<span class="cs-caps-empty">Aucune résistance aux états.</span>`;
+    : `<span class="cs-caps-empty">Aucune</span>`;
   return `<section class="cs-section cs-section--compact">
-    ${_hdr('🛡️', 'Résistances', 'non cumulables avec l’équipement', canEdit ? 'capAddResist' : '')}
+    ${_hdr('shield', 'Résistances', 'non cumulables avec l’équipement', canEdit ? 'capAddResist' : '')}
     <div class="resist-row"><span class="resist-lbl">Dégâts</span>${dmgChips}</div>
     <div class="resist-row"><span class="resist-lbl">États</span>${etatChips}</div>
   </section>`;
@@ -134,7 +136,7 @@ function _sectionCapacites(c, canEdit) {
     const km = CAP_KINDS[cap.kind] || CAP_KINDS.autre;
     return `<div class="capa-card" style="--cap-c:${km.c}">
       <div class="capa-head">
-        <span class="capa-kind">${km.ico} ${km.label}</span>
+        <span class="capa-kind">${km.label}</span>
         ${cap.usage ? `<span class="capa-usage">${_esc(cap.usage)}</span>` : ''}
         ${canEdit ? `<span class="capa-acts">
           <button type="button" class="capa-x" data-action="capEditCapacite" data-idx="${i}" data-id="${c.id}" title="Modifier">✎</button>
@@ -145,9 +147,9 @@ function _sectionCapacites(c, canEdit) {
       ${cap.desc ? `<div class="capa-desc">${_esc(cap.desc)}</div>` : ''}
       ${cap.cost ? `<div class="capa-cost">Coût : <b>${_esc(cap.cost)}</b></div>` : ''}
     </div>`;
-  }).join('') : `<span class="cs-caps-empty">Aucune capacité ni trait. ${canEdit ? 'Ajoute-en avec ＋.' : ''}</span>`;
+  }).join('') : `<span class="cs-caps-empty">Aucune capacité ni trait.</span>`;
   return `<section class="cs-section cs-section--compact">
-    ${_hdr('🌀', 'Capacités & Traits', 'Classe · Race · Historique', canEdit ? 'capAddCapacite' : '')}
+    ${_hdr('star', 'Capacités et traits', '', canEdit ? 'capAddCapacite' : '')}
     <div class="capa-grid">${cards}</div>
   </section>`;
 }
@@ -164,16 +166,18 @@ function _sectionCompetences(c, canEdit) {
     const modStr = (total >= 0 ? '+' : '') + total;
     const detail = `Base ${base >= 0 ? '+' : ''}${base}${equipB ? ` · équip. ${equipB >= 0 ? '+' : ''}${equipB}` : ''}${SKILL_BONUS[lvl] ? ` · ${lvl === 'expert' ? 'expertise' : 'maîtrise'} +${SKILL_BONUS[lvl]}` : ''}`;
     const title = `${detail}${lvl === 'expert' ? ' · avantage' : ''}${canEdit ? ' — cliquer pour changer le niveau' : ''}`;
-    return `<div class="comp-line ${lvl}" title="${_esc(title)}"${canEdit ? ` data-action="capCycleSkill" data-skill="${_esc(sk.name)}" data-id="${c.id}" role="button" tabindex="0"` : ''}>
-      <span class="comp-dot ${COMP_NIV[lvl].dot}"></span>
-      <span class="comp-name">${_esc(sk.name)}</span>
+    const tag = canEdit ? 'button' : 'div';
+    return `<${tag} class="comp-line ${lvl}" title="${_esc(title)}"${canEdit ? ` type="button" data-action="capCycleSkill" data-skill="${_esc(sk.name)}" data-id="${c.id}"` : ''}>
+      <span class="comp-dot ${COMP_NIV[lvl].dot}" aria-hidden="true"></span>
+      <span class="comp-name">${_esc(sk.name)}${lvl !== 'aucun' ? `<small>${COMP_NIV[lvl].lbl}</small>` : ''}</span>
       <span class="comp-stat">${_esc(sk.stat || 'Libre')}</span>
       <span class="comp-mod">${modStr}</span>
-    </div>`;
+    </${tag}>`;
   };
   const skillList = _capDiceSkills;
   return `<section class="cs-section cs-section--compact">
-    ${_hdr('🎓', 'Jets & Compétences', `${skillList.length} jets d’aventure · ○ non formée · ◐ formée (+2) · ◉ expertise (+2 &amp; avantage)`, '')}
+    ${_hdr('layers', 'Compétences', `<span class="skill-key"><span class="comp-dot forme"></span>Formée +${SKILL_BONUS.forme}</span>
+      <span class="skill-key"><span class="comp-dot expert"></span>Expertise +${SKILL_BONUS.expert} et avantage</span>`, '')}
     <div class="comp-grid">${skillList.length ? skillList.map(line).join('') : '<span class="cs-caps-empty">Aucun jet configuré dans la Console MJ.</span>'}</div>
   </section>`;
 }
@@ -188,7 +192,7 @@ function _sectionLangues(c, canEdit) {
     </span>`;
   }).join('') : `<span class="cs-caps-empty">Aucune langue.</span>`;
   return `<section class="cs-section cs-section--compact">
-    ${_hdr('💬', 'Langues', '', canEdit ? 'capAddLangue' : '')}
+    ${_hdr('globe', 'Langues', '', canEdit ? 'capAddLangue' : '')}
     <div class="lang-row">${chips}</div>
   </section>`;
 }
@@ -240,12 +244,24 @@ function _watchAdventureDiceSkills(c) {
 // PERSISTANCE + RE-RENDER
 // ══════════════════════════════════════════════════════════════════════════
 async function _saveCaps(charId, patch) {
-  const c = getCharacterById(charId);
+  const c = getCharacterById(charId, null);
   if (!c) return;
+  const before = { ...c };
+  const paint = () => {
+    if (charSession.getCurrentChar()?.id === charId && charSession.getCurrentCharTab() === 'capacites') {
+      charSession.renderTab('capacites', c, charSession.getCanEditChar());
+    }
+  };
   Object.assign(c, patch);
-  await updateInCol('characters', charId, patch);
-  if (charSession.getCurrentChar?.()?.id === charId) {
-    charSession.renderTab?.('capacites', c, charSession.getCanEditChar?.());
+  paint();
+  try {
+    await updateInCol('characters', charId, patch);
+  } catch (error) {
+    if (getCharacterById(charId, null) === c) {
+      for (const key of Object.keys(patch)) if (c[key] === patch[key]) c[key] = before[key];
+      paint();
+    }
+    notifySaveError(error);
   }
 }
 

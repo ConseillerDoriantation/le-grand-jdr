@@ -49,8 +49,34 @@ test('la nouvelle feuille dédiée est chargée seulement sur Collection et rest
   assert.match(navigation, /collection:\s*\['collection\.css'\]/);
   assert.equal((navigation.match(/collection:\s*\[/g) || []).length, 1);
   assert.match(css, /@scope \(\.collection-redesign\)/);
-  assert.match(css, /grid-template-columns:minmax\(0,1fr\) 372px/);
-  assert.match(css, /position:sticky/);
+  assert.match(css, /grid-template-columns:minmax\(0,1fr\) clamp\(322px,26%,415px\)/);
+  assert.match(css, /\.insp \{[\s\S]*?position:sticky/);
+  assert.match(css, /@container album \(width <= 845px\)[\s\S]*?\.insp\.has-selection \{[\s\S]*?position:fixed/);
+  assert.match(css, /\.pv-grid \{[^}]*calc\(50% - 6px\)/);
+});
+
+test('la surbrillance et la saisie restent locales, sans démonter la grille ou le champ respectivement', () => {
+  const change = runtime.slice(runtime.indexOf('function reflectSelection('), runtime.indexOf('A.nav ='));
+  assert.doesNotMatch(change, /renderTable\(/);
+  assert.match(change, /setAttribute\('aria-pressed'/);
+  assert.match(runtime, /IN\.q = [^\n]+renderResults\(shelf\(\)\)/);
+  assert.match(runtime, /data-in\]:not\(\[data-in="q"\]\)/);
+});
+
+test('présentation : annuler une révélation restaure et persiste l’état précédent', () => {
+  const close = runtime.slice(runtime.indexOf('function lbClose()'), runtime.indexOf('function lbInfo('));
+  let undo, restored, saves = 0;
+  const previous = { cartes:['ancienne carte'] };
+  const make = new Function('$', 'LB', 'shelf', 'render', 'toast', 'restore', 'saved', 'agr', 'unit', close + '\nreturn lbClose;');
+  const box = { close() {}, classList:{ remove() {} }, replaceChildren() {} };
+  const run = make(() => box, { count:1, before:previous }, () => ({}), () => {},
+    (_, callback) => { if (callback) undo = callback; }, data => { restored = data; }, () => { saves++; },
+    () => 'révélée', () => 'carte');
+  run();
+  assert.equal(saves, 0);
+  undo();
+  assert.deepEqual(restored, previous);
+  assert.equal(saves, 1);
 });
 
 test('la page Collection remplace bien le conteneur principal de l application', () => {

@@ -19,13 +19,15 @@ test('combat v16 : feuille à filets, lignes Emplacement · Objet · Valeurs', (
   }
 });
 
-test('combat v16 : grille à deux colonnes fixes (pas de multicol qui rebondit)', () => {
-  assert.match(css, /\.cs-v3 \.fs \{[^}]*display:\s*grid[^}]*grid-template-columns:\s*1fr 1fr/);
-  assert.match(css, /\.cs-v3 \.fs-col\b/);
+test('combat : deux colonnes indépendantes quand le panneau le permet, une seule sinon', () => {
+  assert.match(css, /\.cs-v3 \.fs \{[^}]*display:\s*grid[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+  assert.match(css, /@container sheet \(min-width: 1016px\)\s*\{\s*\.cs-v3 \.fs \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.doesNotMatch(css, /\.cs-v3 \.fs \{[^}]*auto-(?:fit|fill)/, 'La légende ne doit pas créer de colonnes fantômes.');
+  assert.match(css, /\.cs-v3 \.fs-col\b[^}]*container: equipment-column \/ inline-size/);
   // Plus de colonnes CSS (multicol) qui rééquilibrent au dépliage.
   assert.ok(!/\.cs-v3 \.fs \{[^}]*[;{]\s*columns:/.test(css), 'plus de multicol sur .fs');
-  // Repli en une colonne quand l'espace manque.
-  assert.match(css, /@media \(max-width:\s*1100px\)[\s\S]*?\.cs-v3 \.fs \{ grid-template-columns: 1fr/);
+  // La décision dépend de la place après déduction des deux barres latérales.
+  assert.match(css, /@container equipment-column \(max-width: 640px\)\s*\{\s*\.cs-v3 \.fs-row/);
 });
 
 test('les ensembles d’armure sont intégrés à « Équipement porté » (sous-groupe, pas de section à part)', () => {
@@ -49,7 +51,7 @@ test('combat v16 CSS : filets, accordéon en place, responsive, pas de reliquat 
   assert.match(css, /\.cs-v3 \.fs-row\b/);
   assert.match(css, /\.cs-v3 \.fs-row\.is-open/);
   assert.match(css, /\.cs-v3 \.fs-x\b/);
-  assert.match(css, /@media \(max-width:\s*680px\)[\s\S]*?\.cs-v3 \.fs-row/);
+  assert.match(css, /@container equipment-column \(max-width: 480px\)\s*\{\s*\.cs-v3 \.fs-row\s*\{\s*grid-template-columns: minmax\(0, 1fr\) auto/);
   // Les rareté en losange (partagé Inventaire) et la légende restent.
   assert.match(css, /\.cs-v3 \.cb-gem\s*\{[^}]*rotate\(45deg\)/);
   assert.match(css, /\.cs-v3 \.cb-leg span::before/);

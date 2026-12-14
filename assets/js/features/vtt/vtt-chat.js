@@ -8,24 +8,32 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _esc, plural } from '../../shared/html.js';
+import { _esc, foldText, plural } from '../../shared/html.js';
+import { statsRollContext, recordSavingThrow } from '../../shared/stats.js';
 import { showNotif } from '../../shared/notifications.js';
 import { DAMAGE_INTERACTIONS } from '../../shared/damage-profile.js';
 import { onSnapshot, query, orderBy, limit, doc, setDoc, serverTimestamp } from '../../config/firebase.js';
+import { watchTableCatalog, hasTableCatalog } from '../../data/table-catalog-streams.js';
 import { _logCol, _logGmCol } from './vtt-refs.js';
 import { _vttPanelError } from './vtt-utils.js';
 import { _findUsableReactiveShield, _canControlToken, _vttPatchTokenOptimistically, _vttNotifyChatMessage } from './vtt.js'; // circ. (combat)
 import { _applyEmotes } from './vtt-emotes.js'; // leaf émotes
 import { _live } from './vtt-effective.js';
-import { combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from './vtt-chat-visibility.js';
+import { _STAT_COLOR } from './vtt-constants.js';
+import { isMyTableRoll, combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from './vtt-chat-visibility.js';
 import { combatHpDeltas, replayCombatHpEstimates } from './vtt-hp-estimates.js';
 import { removedCharacterRefs, redactRemovedCharacterFromLog } from '../../shared/character-removal.js';
 import { formatClock, signedNumber as _signed } from '../../shared/format.js';
+import { checkModeLabel } from './vtt-checks.js';
 
 // État chat (déplacé de vtt.js)
 export let _chatMsgs = [];   // derniers messages rendus (lookup "répondre" + bouclier/undo côté vtt.js)
 let _chatReplyTo= null; // message auquel on répond { id, authorName, text }
-let _chatFilter = (() => { try { return localStorage.getItem('vtt-chat-filter') || 'all'; } catch { return 'all'; } })();
+const _validChatFilter = value => ['all', 'mine', 'combat', 'rolls', 'messages'].includes(value) ? value : 'all';
+let _chatFilter = (() => {
+  try { return _validChatFilter(localStorage.getItem('vtt-chat-filter')); }
+  catch { return 'all'; }
+})();
 let _chatStuck = true;
 let _chatNewBelow = 0;
 let _logMain    = [];   // log public (vttLog) — dernier snapshot
@@ -37,6 +45,9 @@ let _chatPortraitSignature = '';
 const _PUBLIC_LOG_LIMIT = 60;
 const _GM_LOG_LIMIT = 20;
 const _RENDERED_LOG_LIMIT = 80;
+const _PREVIEW_PUBLIC = 16;
+const _PREVIEW_GM = 4;
+let _chatWindow = null;
 
 const _CHAT_TYPES = {
   combat: new Set(['attack', 'attack-multi', 'cast', 'affliction-cast', 'save', 'concentration-save', 'dot-tick']),
@@ -107,8 +118,25 @@ export function _vttRefreshChatPortraits() {
   _chatPortraitSignature = signature;
   _renderChatLog(_chatMsgs);
 }
+export function _vttChatSearch(toggle = false) {
+  const box = document.getElementById('vtt-chat-find');
+  const input = document.getElementById('vtt-chat-query');
+  const button = document.getElementById('vtt-chat-find-btn');
+  if (!input || !box || !button) return;
+  if (toggle) {
+    box.hidden = !box.hidden;
+    button.setAttribute('aria-expanded', String(!box.hidden));
+    if (!box.hidden) { input.focus(); return; }
+    button.focus({ preventScroll:true });
+    if (!input.value) return;
+    input.value = '';
+  }
+  _chatStuck = true;
+  _renderChatLog(_chatMsgs);
+}
+
 export function _vttChatFilter(filter) {
-  _chatFilter = ['all', 'combat', 'rolls', 'messages'].includes(filter) ? filter : 'all';
+  _chatFilter = _validChatFilter(filter);
   try { localStorage.setItem('vtt-chat-filter', _chatFilter); } catch { /* stockage indisponible */ }
   _chatStuck = true;
   _renderChatLog(_chatMsgs);
@@ -155,6 +183,15 @@ function _updateNewButton() {
 
 export function _vttResetCombatHpLog() {
   _hpEventLogs.clear();
+  _optimisticTimers.forEach(timer => clearTimeout(timer));
+  _optimisticTimers.clear();
+  _optimisticLogs.clear();
+  _chatMsgs = [];
+  _logMain = [];
+  _logGm = [];
+  _chatReplyTo = null;
+  _chatLastNewestId = null;
+  _chatPortraitSignature = '';
 }
 
 export function _vttRefreshCombatHpEstimates() {
@@ -184,13 +221,20 @@ function _rememberCombatHpLogs(logs) {
 // unsubscribe() est appelé. Le wrapper invalide d'abord l'abonnement côté VTT :
 // aucun snapshot ni refus tardif ne doit alors modifier l'UI ou polluer la
 // console pendant une navigation / déconnexion.
-function _watchWhileActive(source, onNext, onError) {
+function _journalKey(channel) {
+  return JSON.stringify([STATE.adventure?.id, STATE.user?.uid, 'journal', !!STATE.isAdmin, channel]);
+}
+
+function _watchWhileActive(channel, source, onNext, onError) {
   let active = true;
-  const unsubscribe = onSnapshot(
-    source,
-    snapshot => { if (active) onNext(snapshot); },
-    error => { if (active) onError(error); },
-  );
+  const receive = snapshot => { if (active) onNext(snapshot); };
+  const error = cause => { if (active) onError(cause); };
+  // L'aperçu est coupé immédiatement quand l'historique prend le relais.
+  // Pour la fenêtre complète, garder uniquement un flux confirmé, au plus
+  // 20 s et moins de quatre changements pendant une consultation de fiche.
+  const unsubscribe = _chatWindow.full
+    ? watchTableCatalog(_journalKey(channel), (next, fail) => onSnapshot(source, next, fail), receive, error, 20_000)
+    : onSnapshot(source, receive, error);
   return () => {
     active = false;
     unsubscribe();
@@ -253,28 +297,56 @@ export async function _vttPublishOptimisticLog(payload, { errorMessage = 'L’ac
         statsSessionDate: VS.session.statsSessionDate || '',
       }
     : { round: _logRound, ...payload };
+  const saveContext = payload.type === 'save' || payload.type === 'concentration-save' ? statsRollContext() : null;
+  if (saveContext) sessionPayload.statsSave = true;
   const logRef = doc(_logCol());
   _vttShowOptimisticCombatLog(logRef.id, sessionPayload);
   try {
     await setDoc(logRef, sessionPayload);
-    return true;
   } catch (error) {
     _vttDiscardOptimisticCombatLog(logRef.id);
     console.error('[vtt] résultat absent du journal', error);
     showNotif(errorMessage, 'error');
     return false;
   }
+  if (saveContext) recordSavingThrow(sessionPayload, saveContext);
+  return true;
 }
 
-// Souscriptions Firestore au log (publiques + jets cachés MJ). Appelé par vtt.js
-// dans la séquence de montage. Les unsubs sont poussés dans VS.unsubs.
+// Hors combat : un aperçu en direct. Agrandir remplace chaque écoute en
+// place une seule fois ; les annulations et réactions restent synchronisées
+// même pour les anciennes actions. Aucun aller-retour par filtre ou recherche.
 export function _initChatLogSubs() {
-  // Un nouveau montage du VTT commence toujours sur les messages récents, même
-  // si l'utilisateur avait quitté la table en consultant un ancien message.
+  if (_chatWindow) return;
   _chatStuck = true;
   _chatNewBelow = 0;
-  VS.unsubs.push(_watchWhileActive(
-    query(_logCol(), orderBy('createdAt', 'desc'), limit(_PUBLIC_LOG_LIMIT)),
+  const full = !!VS.session?.combat?.active || hasTableCatalog(_journalKey('public')) ||
+    (STATE.isAdmin && hasTableCatalog(_journalKey('mj')));
+  const state = _chatWindow = { full, stop: [] };
+  VS.unsubs.push(() => {
+    state.stop.splice(0).forEach(unsub => unsub());
+    if (_chatWindow === state) _chatWindow = null;
+  });
+  _watchLogWindow(state);
+}
+
+export function _vttChatEarlier() {
+  const state = _chatWindow;
+  if (!state || state.full) return;
+  state.full = true;
+  const btn = document.querySelector('#vtt-chat-log .vtt-chat-earlier');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Chargement de l’historique…';
+    state.review = true;
+  }
+  state.stop.splice(0).forEach(unsub => unsub());
+  _watchLogWindow(state);
+}
+
+function _watchLogWindow(state) {
+  state.stop.push(_watchWhileActive('public',
+    query(_logCol(), orderBy('createdAt', 'desc'), limit(state.full ? _PUBLIC_LOG_LIMIT : _PREVIEW_PUBLIC)),
     snap => {
       _logMain = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       // Un snapshot local peut livrer createdAt=null tant que le Timestamp
@@ -294,8 +366,8 @@ export function _initChatLogSubs() {
     }
   ));
   if (STATE.isAdmin) {
-    VS.unsubs.push(_watchWhileActive(
-      query(_logGmCol(), orderBy('createdAt', 'desc'), limit(_GM_LOG_LIMIT)),
+    state.stop.push(_watchWhileActive('mj',
+      query(_logGmCol(), orderBy('createdAt', 'desc'), limit(state.full ? _GM_LOG_LIMIT : _PREVIEW_GM)),
       snap => { _logGm = snap.docs.map(d => ({ id: d.id, ...d.data() })); _rebuildChatLog(); },
       e => { console.error('[vtt] gm chat listener:', e); }
     ));
@@ -336,6 +408,48 @@ export function _renderChatLog(msgs) {
 // Dernier jet animé : pour n'animer QUE la nouvelle entrée à son arrivée
 // (le log se re-rend en entier → on évite de tout faire rejouer).
 let _chatLastNewestId = null;
+// Rapproche les cartes par identifiant, pas par rang : un décalage de la
+// fenêtre des 80 messages ne remonte pas toutes les images ni les calculs.
+function _patchChatEntries(log, entries) {
+  const keys = new Set(entries.map(entry => entry.key));
+  const existing = new Map();
+  for (const node of Array.from(log.children)) {
+    if (keys.has(node._vttEntry?.key)) existing.set(node._vttEntry.key, node);
+    else node.remove();
+  }
+  const template = document.createElement('template');
+  let cursor = log.firstElementChild;
+  for (const entry of entries) {
+    let node = existing.get(entry.key);
+    if (!node || node._vttEntry.html !== entry.html) {
+      template.innerHTML = entry.html;
+      const next = template.content.firstElementChild;
+      if (!next) continue;
+      if (node?.querySelector('.vtt-log-toggle.is-open')) _setLogDetail(next, true);
+      next._vttEntry = entry;
+      if (node && node === cursor) cursor = node.nextElementSibling;
+      node?.remove();
+      node = next;
+    }
+    if (cursor === node) cursor = cursor.nextElementSibling;
+    else log.insertBefore(node, cursor);
+  }
+}
+
+function _setLogDetail(card, open) {
+  const btn = card.querySelector('.vtt-log-toggle');
+  const panel = card.querySelector('.vtt-log-detail');
+  if (!btn || !panel) return;
+  panel.classList.toggle('is-open',open);
+  btn.classList.toggle('is-open',open);
+  btn.setAttribute('aria-expanded',String(open));
+  const copy = open ? 'Masquer le calcul' : 'Voir le calcul';
+  if (btn.classList.contains('vtt-result-toggle')) {
+    btn.title = copy;
+    btn.setAttribute('aria-label', `Résultat ${btn.querySelector('b').textContent} · ${copy}`);
+  } else btn.innerHTML = `${copy} <span aria-hidden="true">${open ? '⌃' : '⌄'}</span>`;
+}
+
 export function _renderChatLogImpl(msgs) {
   const el = document.getElementById('vtt-chat-log'); if (!el) return;
   const myUid = STATE.user?.uid;
@@ -344,26 +458,61 @@ export function _renderChatLogImpl(msgs) {
   if (!STATE.isAdmin) msgs = msgs.filter(m => !m.gmOnly);
   const removed = removedCharacterRefs(VS.session?.removedCharacters);
   if (removed.characters.size) msgs = msgs.map(msg => redactRemovedCharacterFromLog(msg, removed));
-  _chatMsgs = msgs;   // pour le lookup "Répondre"
+  const lastIds = new Set(_chatMsgs.map(message => message.id));
+  _chatMsgs = msgs;
   const allMsgs = msgs;
   const categoryOf = type => _CHAT_TYPES.combat.has(type) ? 'combat'
     : _CHAT_TYPES.rolls.has(type) ? 'rolls'
       : _CHAT_TYPES.messages.has(type) ? 'messages' : null;
-  const counts = allMsgs.reduce((acc, message) => {
+  // N'indexer que les libellés publics, après filtrage MJ et anonymisation.
+  const queryText = foldText(document.getElementById('vtt-chat-query')?.value || '').trim();
+  const filtered = !queryText ? allMsgs : allMsgs.filter(m => foldText([
+    m.authorName, m.attackerName, m.defenderName, m.characterName, m.charName, m.tokenName,
+    m.optLabel, m.sortLabel, m.rollSkill, m.rollStat, m.rollFormula, m.formula, m.recipeName, m.text,
+  ].filter(Boolean).join(' ')).includes(queryText));
+  const counts = filtered.reduce((acc, message) => {
     acc.all += 1;
+    if (isMyTableRoll(message, myUid)) acc.mine += 1;
     const category = categoryOf(message.type);
     if (category) acc[category] += 1;
     return acc;
-  }, { all:0, combat:0, rolls:0, messages:0 });
+  }, { all:0, mine:0, combat:0, rolls:0, messages:0 });
   const filterEl = document.getElementById('vtt-chat-filters');
-  if (filterEl) filterEl.innerHTML = [
-    ['all', 'Tout'], ['combat', 'Combat'], ['rolls', 'Jets'], ['messages', 'Messages'],
-  ].map(([key, label]) => `<button type="button" class="vtt-chat-filter${_chatFilter === key ? ' active' : ''}" data-vtt-fn="_vttChatFilter" data-vtt-args="${key}">${label}<b>${counts[key]}</b></button>`).join('');
-  const visibleMsgs = _chatFilter === 'all' ? allMsgs : allMsgs.filter(message => categoryOf(message.type) === _chatFilter);
-  const wasAtBottom = _chatStuck || el.scrollHeight - el.scrollTop - el.clientHeight < 34;
+  const filters = [
+    ['all', 'Tout'], ['mine', 'Mes jets'], ['combat', 'Combat'], ['rolls', 'Jets'], ['messages', 'Messages'],
+  ].map(([key, label]) => `<button type="button" class="vtt-chat-filter${_chatFilter === key ? ' active' : ''}" title="${label} · ${counts[key]}" aria-pressed="${_chatFilter === key}" data-vtt-fn="_vttChatFilter" data-vtt-args="${key}">${label}<b>${counts[key]}</b></button>`).join('');
+  if (filterEl && filterEl._vttFilters !== filters) {
+    const focused = filterEl.contains(document.activeElement) && document.activeElement?.dataset.vttArgs;
+    filterEl.innerHTML = filters;
+    filterEl._vttFilters = filters;
+    if (focused) filterEl.querySelector(`[data-vtt-args="${focused}"]`)?.focus({ preventScroll:true });
+  }
+  const visibleMsgs = _chatFilter === 'all' ? filtered : filtered.filter(message =>
+    _chatFilter === 'mine' ? isMyTableRoll(message, myUid) : categoryOf(message.type) === _chatFilter);
+  const reviewing = _chatWindow?.review;
+  const wasAtBottom = !reviewing && (_chatStuck || el.scrollHeight - el.scrollTop - el.clientHeight < 34);
+  if (reviewing) _chatWindow.review = false;
   const previousScrollTop = el.scrollTop;
+  const anchor = !wasAtBottom && Array.from(el.children).find(node =>
+    !node.classList.contains('vtt-chat-earlier') && node.offsetTop + node.offsetHeight > previousScrollTop);
+  const oldY = anchor?.offsetTop;
   if (!el.dataset.stickyBound) {
     el.dataset.stickyBound = '1';
+    el.addEventListener('click', event => {
+      const btn = event.target.closest('.vtt-log-toggle');
+      if (!btn) return;
+      const card = btn.closest('.vtt-log');
+      const open = !btn.classList.contains('is-open');
+      _setLogDetail(card, open);
+      if (open) {
+        _chatStuck = el.scrollHeight - el.scrollTop - el.clientHeight < 34;
+        _updateNewButton();
+        const bounds = el.getBoundingClientRect();
+        const rect = card.getBoundingClientRect();
+        const missing = Math.min(rect.bottom - bounds.bottom + 5, rect.top - bounds.top);
+        if (missing > 0) el.scrollBy({ top:missing, behavior:'instant' });
+      }
+    });
     el.addEventListener('scroll', () => {
       _chatStuck = el.scrollHeight - el.scrollTop - el.clientHeight < 34;
       if (_chatStuck) _chatNewBelow = 0;
@@ -402,16 +551,22 @@ export function _renderChatLogImpl(msgs) {
   // ═══════════════════════════════════════════════════════════════════
   // HELPERS — composants réutilisables pour tous les types de log
   // ═══════════════════════════════════════════════════════════════════
-  const sn  = n => n>0?`+${n}`:n<0?`${n}`:'';
-  const sub = t => `<span style="color:var(--text-dim);font-size:.65rem">(${_esc(t||'')})</span>`;
+  const sub = t => `<small>${_esc(t || '')}</small>`;
 
-  // Portrait 30px : image si dispo, sinon initiale colorée
   const _portrait = (url, name) => url
-    ? `<img class="vtt-log-portrait-lg" src="${_esc(url)}" alt="${_esc(name||'')}" data-img-err="hide">`
-    : `<div class="vtt-log-portrait-lg">${_esc((name||'?')[0].toUpperCase())}</div>`;
-
-  // Acteur = portrait + nom
-  const _actor = (image, name) => `<span class="vtt-log-actor">${_portrait(image, name)}<span class="vtt-log-name">${_esc(name||'?')}</span></span>`;
+    ? `<img class="vtt-log-portrait-lg" src="${_esc(url)}" alt="" data-img-err="hide">`
+    : `<span class="vtt-log-portrait-lg" aria-hidden="true">${_esc((name||'?')[0].toUpperCase())}</span>`;
+  const _actor = (image, name, args) => {
+    const who = _esc(name || '?');
+    const label = `${_portrait(image, name)}<span class="vtt-log-name">${who}</span>`;
+    return args ? `<button type="button" class="vtt-log-actor" data-vtt-fn="_vttOpenSource" data-vtt-args="${_esc(args)}" title="Ouvrir la fiche de ${who}">${label}</button>`
+      : `<span class="vtt-log-actor" title="${who}">${label}</span>`;
+  };
+  // Une colonne de résultat commune aux jets simples et aux résolutions.
+  const _entry = (result, content, skill = false) => `<div class="vtt-ledger">
+    <span class="${skill ? 'vtt-log-skill-die' : 'vtt-log-die'}"><b>${_esc(String(result ?? '?'))}</b></span>
+    <div class="vtt-ledger-copy">${content}</div>
+  </div>`;
   const _sourceArgs = (m, tab = 'combat') => {
     if (!STATE.isAdmin || !m) return '';
     if (m.sourceCharacterId) return `char|${m.sourceCharacterId}|${tab}`;
@@ -446,11 +601,11 @@ export function _renderChatLogImpl(msgs) {
   // Header source ▸ cible avec label optionnel
   const _header = ({ srcImg, srcName, tgtImg, tgtName, label, actionIcon = '', badges = '', ts = '', sourceArgs = '', targetArgs = '' }) => {
     const arrow = tgtName ? `<span class="vtt-log-arrow">→</span>` : '';
-    const tgt = tgtName ? _actor(tgtImg, tgtName) : '';
+    const tgt = tgtName ? _actor(tgtImg, tgtName, targetArgs) : '';
     const lbl = label ? `<span class="vtt-log-label">${_esc(label)}</span>` : '';
     const ico = actionIcon ? `<span class="vtt-log-action-icon" aria-hidden="true">${_esc(actionIcon)}</span>` : '';
     return `<div class="vtt-log-head">
-      ${_actor(srcImg, srcName)}${_sourceLink(sourceArgs)}${arrow}${tgt}${_sourceLink(targetArgs, 'Ouvrir la cible')}
+      ${_actor(srcImg, srcName, sourceArgs)}${arrow}${tgt}
       <span class="vtt-log-meta">${ts}</span>
     </div>${lbl || badges ? `<div class="vtt-log-action-row">${ico}${lbl}${badges}</div>` : ''}`;
   };
@@ -458,13 +613,11 @@ export function _renderChatLogImpl(msgs) {
   // Timestamp HH:MM
   const _ts = m => {
     const ms = m.createdAt?.toMillis?.();
-    if (!ms) return '';
-    const d = new Date(ms);
-    return `<span class="vtt-log-time">${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}</span>`;
+    return ms ? `<span class="vtt-log-time">${formatClock(ms)}</span>` : '';
   };
 
   // Bouton de toggle détail (avec écouteur attaché plus bas)
-  const _toggle = (id) => `<button type="button" class="vtt-log-toggle" data-detail="${id}">Voir le calcul <span aria-hidden="true">⌄</span></button>`;
+  const _toggle = (id) => `<button type="button" class="vtt-log-toggle" aria-expanded="false" aria-controls="${id}" data-detail="${id}">Voir le calcul <span aria-hidden="true">⌄</span></button>`;
 
   const _num = (v, fallback = 0) => Number.isFinite(Number(v)) ? Number(v) : fallback;
   const _diceTotal = (det, fallback = null) => {
@@ -474,8 +627,9 @@ export function _renderChatLogImpl(msgs) {
   };
   const _rollChips = (rolls, kept = null) => {
     if (!Array.isArray(rolls) || !rolls.length) return '';
+    const retained = kept == null ? -1 : rolls.findIndex(value => Number(value) === Number(kept));
     return `<span class="vtt-log-dice-rolls">${rolls.map((r, idx) => {
-      const isDropped = kept != null && rolls.length > 1 && r !== kept && idx !== rolls.indexOf(kept);
+      const isDropped = retained >= 0 && rolls.length > 1 && idx !== retained;
       return `<b class="${isDropped ? 'drop' : ''}">${_esc(r)}</b>`;
     }).join('')}</span>`;
   };
@@ -501,12 +655,38 @@ export function _renderChatLogImpl(msgs) {
   // Ligne de détail (formule + valeur) — finale = surlignée à la couleur du type.
   // Les anciens logs pouvaient contenir des formules très longues : on laisse le
   // libellé passer sur plusieurs lignes, et la valeur reste lisible à droite.
-  const _row = (label, val, { op = '🎲', isFinal = false, muted = false } = {}) => `
+  const _row = (label, val, { isFinal = false, muted = false } = {}) => `
     <div class="vtt-log-detail-row${isFinal ? ' is-final' : ''}">
-      <span class="vtt-log-detail-label${muted ? ' is-muted' : ''}"><span class="op">${op}</span><span class="vtt-log-detail-main">${label}</span></span>
+      <span class="vtt-log-detail-label${muted ? ' is-muted' : ''}"><span class="vtt-log-detail-main">${label}</span></span>
       <span class="vtt-log-detail-val">${val}</span>
     </div>`;
-
+  const _group = label => `<h5 class="vtt-log-detail-title">${_esc(label)}</h5>`;
+  const _plus = (label, amount) => Number(amount)
+    ? _row(_esc(label), `<strong>${_signed(Number(amount))}</strong>`) : '';
+  const _modeRows = m => {
+    const sources = [
+      ['Choix du joueur', m.rollModeRequested],
+      ['Armure', m.rollArmorMode],
+      ['États', m.rollConditionMode],
+      ['Expertise', m.rollSkillLevel === 'expert' ? 'advantage' : ''],
+    ].filter(([, mode]) => mode === 'advantage' || mode === 'disadvantage');
+    if (!sources.length) return '';
+    return sources.map(([reason, mode]) => _row(reason, checkModeLabel(mode), { muted:true })).join('')
+      + (sources.length > 1 ? _row('Mode appliqué', checkModeLabel(m.rollMode)) : '');
+  };
+  const _naturalRow = (raw, rolls) => _row(`Dé naturel ${_d20(raw, rolls)}`, `<strong>${_esc(raw ?? '—')}</strong>`);
+  // Le résultat est la commande de détail. Pas d'action de jeu au clic.
+  const _explained = (id, value, content, rows, title, skill = false) => `<div class="vtt-ledger">
+    <button type="button" class="vtt-log-toggle vtt-result-toggle" aria-expanded="false" aria-controls="d${id}"
+      aria-label="Résultat ${_esc(String(value ?? '?'))} · Voir le calcul" title="Voir le calcul">
+      <b>${_esc(String(value ?? '?'))}</b>
+      <span>${skill ? 'Jet' : 'Total'}<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 6l4 4 4-4" stroke="currentColor" fill="none" stroke-width="1.6"/></svg></span>
+    </button>
+    <div class="vtt-ledger-copy">${content}</div>
+  </div>
+  <div class="vtt-log-detail" id="d${id}">${_group(title)}${rows}
+    ${_row('Résultat', `<strong>${_esc(String(value ?? '?'))}</strong>`, { isFinal:true })}
+  </div>`;
   // Affichage d'un jet de dés : 1d6(4) ou 2d6(3,5) — gras sur les rolls individuels
   const _dice = (det, fallback = '?') => {
     if (det?.rolls?.length) {
@@ -602,12 +782,12 @@ export function _renderChatLogImpl(msgs) {
 
   // Badges avantage / désavantage
   const _advBadge = (mode) => mode === 'adv'
-    ? `<span class="vtt-log-badge vtt-log-badge--adv" title="Avantage">⬆ ADV</span>`
+    ? `<span class="vtt-log-badge vtt-log-badge--adv" title="Avantage">Avantage</span>`
     : mode === 'dis'
-      ? `<span class="vtt-log-badge vtt-log-badge--dis" title="Désavantage">⬇ DIS</span>`
+      ? `<span class="vtt-log-badge vtt-log-badge--dis" title="Désavantage">Désavantage</span>`
       : '';
   const _simulatedBadge = (m) => m?.simulated
-    ? `<span class="vtt-log-badge vtt-log-badge--simulated" title="Valeurs naturelles choisies par le MJ pour un test public">🧪 SIMULÉ MJ</span>`
+    ? `<span class="vtt-log-badge vtt-log-badge--simulated" title="Valeurs naturelles choisies par le MJ pour un test public">SIMULÉ MJ</span>`
     : '';
 
   // ═══════════════════════════════════════════════════════════════════
@@ -638,8 +818,6 @@ export function _renderChatLogImpl(msgs) {
       m.pmCost > 0 ? `<span class="vtt-log-badge vtt-log-badge--pm">−${m.pmCost} PM</span>` : '',
       interactionBadge,
       m.dmgReduction > 0 ? `<span class="vtt-log-badge vtt-log-badge--armor">🛡 −${m.dmgReduction}</span>` : '',
-      isCrit   ? `<span class="vtt-log-badge vtt-log-badge--crit">💥 CRIT</span>` : '',
-      isFumble ? `<span class="vtt-log-badge vtt-log-badge--fumble">💀 FUMBLE</span>` : '',
     ].join('');
 
     const defenderImage = _chatTargetPortrait(m, m.defenderTokenId || m.tokenId);
@@ -653,21 +831,21 @@ export function _renderChatLogImpl(msgs) {
 
     // Une seule composition visuelle : total dans le dé, verdict au centre,
     // effet appliqué à droite. Les calculs détaillés restent dans le volet.
-    let bodyHtml = '';
+    let bodyHtml = '', result;
     if (isHeal) {
       const amount = Math.max(0, Number(m.dmgTotal) || 0);
       const resource = m.isMana ? 'PM' : 'PV';
       const natural = _naturalD20(m.hitD20);
+      result = isFumble ? '—' : `+${amount}`;
       bodyHtml = `<div class="vtt-log-resolution">
-        <span class="vtt-log-die"><b>${isFumble ? '—' : `+${amount}`}</b></span>
         <div class="vtt-log-verdict">
-          <strong>${isFumble ? 'RATÉ' : (isCrit ? 'SOIN CRITIQUE' : (m.isMana ? 'MANA' : 'SOIN'))}</strong>
+          <strong>${isFumble ? 'Échec critique' : (isCrit ? 'Soin critique' : (m.isMana ? 'Mana' : 'Soin'))}</strong>
           <span>${isFumble ? `${m.pmCost || 0} PM consommés` : `<b>+${amount} ${resource}</b> restaurés`}${natural}</span>
         </div>
       </div>`;
     } else {
       const shownCA = _viewCA(m, m.targetCA);
-      const verdict = isCrit ? 'CRITIQUE' : isFumble ? 'MALADRESSE' : isHit ? 'TOUCHÉ' : isHalf ? 'EFFET PARTIEL' : 'RATÉ';
+      const verdict = isCrit ? 'Critique' : isFumble ? 'Maladresse' : isHit ? 'Touché' : isHalf ? 'Effet partiel' : 'Raté';
       const hasEffect = isHit || isHalf || isCrit;
       const targetToken = _chatTargetToken(m, m.defenderTokenId || m.tokenId);
       const visibleDamage = visibleCombatDamage({
@@ -682,13 +860,13 @@ export function _renderChatLogImpl(msgs) {
           : m.newHp === 0 ? 'KO' : isHalf ? '½ DÉGÂTS' : 'DÉGÂTS';
       const damageColor = m.interaction === 'Absorption' ? '#22c38e' : isHalf ? '#b47fff' : '#ff4768';
       const natural = m.hitD20 != null
-        ? ` · nat <span class="vtt-log-natural">${_rollChips(
+        ? ` · Dé <span class="vtt-log-natural">${_rollChips(
             Array.isArray(m.hitD20rolls) && m.hitD20rolls.length ? m.hitD20rolls : [m.hitD20],
             m.hitD20,
           )}</span>`
         : '';
+      result = m.autoHit ? '✓' : m.hitTotal;
       bodyHtml = `<div class="vtt-log-resolution">
-        <span class="vtt-log-die"><b>${m.autoHit ? '✓' : (m.hitTotal ?? '?')}</b></span>
         <div class="vtt-log-verdict">
           <strong>${verdict}</strong>
           <span>${m.autoHit ? 'Touche automatiquement' : `vs CA <b>${shownCA}</b>${natural}`}</span>
@@ -724,8 +902,7 @@ export function _renderChatLogImpl(msgs) {
     }
 
     return `<div class="vtt-log vtt-log--${theme} vtt-log--attack-card">
-      ${head}
-      ${bodyHtml}
+      ${_entry(result, head + bodyHtml)}
       <div class="vtt-log-footer">
         ${_toggle(`d${i}`)}
         <span class="vtt-log-footer-spacer"></span>
@@ -738,21 +915,25 @@ export function _renderChatLogImpl(msgs) {
 
   /** Détail d'une attaque : toucher détaillé + dégâts détaillés (chaque dé visible) */
   const buildAttackDetail = (m, isHeal) => {
-    const rows = [];
+    const rows = [_group(isHeal ? 'Jet de soin' : 'Toucher')];
     const isMana = isHeal && m.isMana;               // régénération de PM (même moteur que le soin)
     const healIco = isMana ? '💙' : '💚';
     const healTotalLbl = isMana ? 'PM régénérés' : 'Soin total';
     // ── TOUCHER ──
-    const d20 = _d20(m.hitD20, m.hitD20rolls);
-    const touchParts = [d20];
-    if (m.hitToucherMod != null && m.hitToucherStatLabel) touchParts.push(`${sn(m.hitToucherMod)}${sub(m.hitToucherStatLabel)}`);
-    if (m.hitToucherSetBonus > 0) touchParts.push(`+${m.hitToucherSetBonus}${sub('Set')}`);
-    if (m.hitTouchBuff > 0) touchParts.push(`+${m.hitTouchBuff}${sub('🎯 Ench')}`);
-    if (m.techniqueAttackModifier) touchParts.push(`${sn(m.techniqueAttackModifier)}${sub('Technique')}`);
-    if (m.hitBonus) touchParts.push(`${sn(m.hitBonus)}${sub('bonus')}`);
-    if (m.extraHitRolls?.length) m.extraHitRolls.forEach(r => touchParts.push(`+${_d20(r, [r])}`));
-    const _caShown = isHeal ? null : _viewCA(m, m.targetCA);
-    rows.push(_row(touchParts.join(' '), `<strong>${m.hitTotal ?? '?'}</strong>${isHeal ? ` <small>vs DD ${m.healDD ?? 2}</small>` : ` <small>vs CA ${_caShown}</small>`}`, { op: '🎯' }));
+    if (m.autoHit) {
+      rows.push(_row('Réussite automatique','Aucun jet de toucher',{ op:'✓' }));
+    } else {
+      rows.push(_naturalRow(m.hitD20, m.hitD20rolls));
+      const stat = m.hitToucherStatLabel ? _num(m.hitToucherMod) : 0;
+      const base = _num(m.hitBase) - stat - _num(m.hitToucherSetBonus);
+      if (!isHeal && m.hitBase != null) rows.push(_plus('Base', base));
+      rows.push(_plus(m.hitToucherStatLabel, stat), _plus('Ensemble', m.hitToucherSetBonus),
+        _plus('Enchantement', m.hitTouchBuff), _plus('Technique', m.techniqueAttackModifier),
+        _plus('Ajustement', m.hitBonus));
+      for (const r of m.extraHitRolls || []) rows.push(_plus('Dé supplémentaire', m.bonusHitDice < 0 ? -r : r));
+      const check = isHeal ? 'Échec sur 1 naturel' : m.targets ? 'Jet commun' : `Contre CA ${_esc(_viewCA(m,m.targetCA))}`;
+      rows.push(_row(check, `<strong>${_esc(m.hitTotal ?? m.hitD20 ?? '—')}</strong>`, { isFinal:true }));
+    }
     for (const technique of _techniques(m)) {
       if (technique.defenseBonus > 0) {
         rows.push(_row(`${_esc(technique.icon || '🎯')} ${_esc(technique.label)} ${sub('difficulté')}`, `<strong>CA +${technique.defenseBonus}</strong>`, { op: '🎯', muted: true }));
@@ -769,6 +950,7 @@ export function _renderChatLogImpl(msgs) {
 
     // ── DÉGÂTS / SOIN ──
     if (m.hit || m.halfDmg || isHeal || m.targets?.some(t => t.hit || t.halfDmg)) {
+      rows.push(_group(isHeal ? healTotalLbl : 'Dégâts'));
       const diceFormula = m.dmgEffectiveDice || m.dmgRawDice || m.dmgFormula || 'dés';
       const baseDetail = m.dmgRollsDetail || _detailFromFlat(m, 'dmg', diceFormula);
       const critDetail = m.critRollsDetail || _detailFromFlat(m, 'crit', diceFormula);
@@ -782,7 +964,7 @@ export function _renderChatLogImpl(msgs) {
       const finalEffectValue = m.dmgPre ?? m.dmgFull ?? m.dmgTotal ?? m.targets?.find(t => t?.dmgTotal != null)?.dmgTotal;
       // Formule critique : affichée en tête du détail (règle appliquée), pas au milieu des jets.
       if (m.isCrit && m.critFormula) {
-        rows.unshift(_row(`Formule critique ${sub(m.critFormula)}`, `<strong>${finalEffectValue ?? '?'}</strong>`, { op: '💥', muted: true }));
+        rows.push(_row('Règle critique', _esc(m.critFormula), { muted:true }));
       }
 
       if (m.isCrit) {
@@ -853,7 +1035,7 @@ export function _renderChatLogImpl(msgs) {
           const status = effect.immune ? 'Immunisé' : effect.applied ? 'Appliqué' : 'Résisté';
           rows.push(_row(`${_esc(effect.icon || '✨')} ${_esc(effect.label)}${suffix}`, `<strong>${status}</strong>`, { op: effect.applied ? '✓' : '🛡', muted: !effect.applied }));
         } else if (effect.type === 'movement') {
-          rows.push(_row(`${_esc(effect.icon || '💨')} ${_esc(effect.label)}${suffix}`, `<strong>${plural(effect.distance, 'case')}</strong>`, { op: '↔', muted: true }));
+          rows.push(_row(`${_esc(effect.icon || '💨')} ${_esc(effect.label)}${suffix}`, `<strong>${effect.distance ? plural(effect.distance, 'case') : 'Bloqué'}</strong>`, { op: '↔', muted: true }));
         }
       }
 
@@ -891,15 +1073,16 @@ export function _renderChatLogImpl(msgs) {
       const hasInter = m.interaction && m.dmgTotal !== (halfVal ?? fullVal);
 
       const isFinalBrut = !halfVal && !hasInter && !hasReduction;
-      rows.push(_row(isHeal ? healTotalLbl : 'Dégâts avant mitigation', `<strong>${fullVal}</strong>`, { op: isHeal ? healIco : '⚔️', isFinal: isFinalBrut }));
+      if (!isFinalBrut) rows.push(_group('Effet sur la cible'));
+      const label = isHeal ? healTotalLbl : m.targets ? 'Dégâts de base' : isFinalBrut ? 'Dégâts' : 'Avant réduction';
+      rows.push(_row(label, `<strong>${_esc(fullVal ?? '—')}</strong>`, { isFinal:isFinalBrut }));
 
       if (halfVal != null && halfVal !== fullVal) {
         rows.push(_row(`Échec : demi-effet`, `<strong>${halfVal}</strong>`, { op: '✦', isFinal: !hasInter && !hasReduction }));
       }
       if (hasInter) {
-        const im = DAMAGE_INTERACTIONS[m.interaction];
         const fmt = m.dmgTotal < 0 ? `+${-m.dmgTotal}` : m.dmgTotal;
-        rows.push(_row(`${im?.icon || '✦'} ${m.interaction}`, `<strong>${fmt}</strong>`, { op: im?.icon || '✦', isFinal: !hasReduction }));
+        rows.push(_row(_esc(m.interaction), `<strong>${_esc(fmt)}</strong>`, { isFinal:!hasReduction }));
       }
       if (hasReduction) {
         const fmt = m.dmgTotal < 0 ? `+${-m.dmgTotal}` : m.dmgTotal;
@@ -920,8 +1103,8 @@ export function _renderChatLogImpl(msgs) {
       _simulatedBadge(m),
       _advBadge(m.advMode),
       _techniqueBadges(m),
-      isCrit   ? `<span class="vtt-log-badge vtt-log-badge--crit">💥 CRIT</span>` : '',
-      isFumble ? `<span class="vtt-log-badge vtt-log-badge--fumble">💀 FUMBLE</span>` : '',
+      isCrit   ? `<span class="vtt-log-badge vtt-log-badge--crit">Critique</span>` : '',
+      isFumble ? `<span class="vtt-log-badge vtt-log-badge--fumble">Échec critique</span>` : '',
     ].join('');
 
     const head = _header({
@@ -934,22 +1117,10 @@ export function _renderChatLogImpl(msgs) {
     const hasSplash = !!m.targets?.some(r => r.techniqueSplash);
     const healTotal = m.healTotal ?? m.targets?.[0]?.dmgTotal ?? 0;
     const natural = _naturalD20(m.hitD20);
-    const body = isHeal
-      ? `<div class="vtt-log-body">
-          <span class="vtt-log-icon">${m.isMana ? '💙' : '💚'}</span>
-          <strong class="vtt-log-result" style="font-size:1.15rem">+${healTotal}</strong>
-          <span class="vtt-log-vs">${m.isMana ? 'PM par cible' : 'PV par cible'} · ${(m.targets || []).length} cibles</span>
-          ${natural}
-          ${isCrit ? `<span class="vtt-log-result-sub" style="color:#f59e0b">critique</span>` : ''}
-        </div>`
-      : `<div class="vtt-log-body">
-          <span class="vtt-log-icon">🎯</span>
-          <strong class="vtt-log-result" style="font-size:1.15rem">${m.hitTotal}</strong>
-          <span class="vtt-log-vs">${hasSplash ? 'jet commun · CA individuelles' : 'contre les CA'}</span>
-          ${natural}
-        </div>`;
-
-    // Liste des cibles avec leur résolution individuelle
+    const result = isHeal ? (isFumble ? '—' : `+${healTotal}`) : m.autoHit ? '✓' : m.hitTotal;
+    const caption = isHeal ? (m.isMana ? 'PM par cible' : 'PV par cible') :
+      hasSplash ? 'Jet commun · CA individuelles' : 'Contre les CA';
+    const body = `<div class="vtt-log-formula">${caption} ${natural}</div>`;
     // CA affichée selon le viewer : MJ = réelle, joueur = estimation perso
     const targets = (m.targets || []).map(r => {
       const baseCol = isHeal ? '#22c38e'
@@ -1001,8 +1172,7 @@ export function _renderChatLogImpl(msgs) {
     }).join('');
 
     return `<div class="vtt-log vtt-log--${theme}">
-      ${head}
-      ${body}
+      ${_entry(result, head + body)}
       <div class="vtt-log-targets">${targets}</div>
       ${_techniqueEffects(m, m.targets?.some(r => !r.techniqueSplash && r.hit))}
       <div class="vtt-log-footer">
@@ -1021,25 +1191,21 @@ export function _renderChatLogImpl(msgs) {
     const natural = _naturalD20(m.castD20);
     const effect = String(m.castEffect || 'Sort activé').replace(/^🎲\s*\d+(?:\s*💥\s*RC)?\s*·\s*/u, '');
     const rollBadge = m.castIsFumble
-      ? `<span class="vtt-log-badge vtt-log-badge--fumble">💀 ÉCHEC CRITIQUE</span>`
+      ? `<span class="vtt-log-badge vtt-log-badge--fumble">Échec critique</span>`
       : m.castIsCrit
-        ? `<span class="vtt-log-badge vtt-log-badge--crit">💥 CRITIQUE</span>`
+        ? `<span class="vtt-log-badge vtt-log-badge--crit">Critique</span>`
         : '';
     const head = _header({
       srcImg: _sourceImage(m), srcName: m.casterName || m.authorName || '?',
       tgtName: m.targetName, label: m.optLabel,
       badges: _simulatedBadge(m) + pmBadge + rollBadge, ts, sourceArgs: _sourceArgs(m, 'sorts'), targetArgs: _targetArgs(m, 'combat'),
     });
-    const body = `<div class="vtt-log-body">
-      <span class="vtt-log-icon">${m.castEC ? '💔' : '✨'}</span>
-      ${natural}
-      <span class="vtt-log-text">${_esc(effect)}</span>
-    </div>`;
+    const body = `<div class="vtt-log-formula">${_esc(effect)} ${natural}</div>`;
     const undo = _undoBtn(m);
     const footer = undo
       ? `<div class="vtt-log-footer"><span class="vtt-log-footer-spacer"></span>${undo}</div>`
       : '';
-    return `<div class="vtt-log vtt-log--cast${m.castEC ? ' vtt-log--cast-ec' : ''}">${head}${body}${footer}</div>`;
+    return `<div class="vtt-log vtt-log--cast${m.castEC ? ' vtt-log--cast-ec' : ''}">${_entry(m.castEC ? '×' : '✦', head + body)}${footer}</div>`;
   };
 
   /** Annonce d'affliction : "A lance Silence sur B" */
@@ -1047,95 +1213,49 @@ export function _renderChatLogImpl(msgs) {
     const head = _header({
       srcImg: _sourceImage(m), srcName: m.casterName || m.authorName || '?',
       tgtName: m.targetName, label: m.optLabel,
-      badges: `<span class="vtt-log-badge" style="color:#c4b5fd;background:rgba(180,127,255,.18)">🛡 JS ${_esc(m.statLabel||'?')} DD ${m.dd}</span>`,
+      badges: `<span class="vtt-log-badge">Sauvegarde ${_esc(m.statLabel||'?')} DD ${_esc(m.dd ?? '?')}</span>`,
       ts, sourceArgs: _sourceArgs(m, 'sorts'), targetArgs: _targetArgs(m, 'combat'),
     });
-    const body = `<div class="vtt-log-body">
-      <span class="vtt-log-icon">🪄</span>
-      <span class="vtt-log-text">Tente d'appliquer ${_esc(m.effectLbl||'')}</span>
-    </div>`;
-    return `<div class="vtt-log vtt-log--aff">${head}${body}</div>`;
+    const body = `<div class="vtt-log-formula">Tente d'appliquer ${_esc(m.effectLbl||'')}</div>`;
+    return `<div class="vtt-log vtt-log--aff">${_entry('✦', head + body)}</div>`;
   };
 
-  /** Jet de sauvegarde */
-  const renderSave = (m, i, ts) => {
-    const passed = !!m.passed;
+  // Les tests à seuil ont les mêmes repères, qu'ils viennent d'un sort,
+  // d'une réaction ou d'une recette. L'immunité n'invente pas de dé.
+  const renderTest = (m, i, ts) => {
+    const craft = m.type === 'craft';
+    const concentration = m.type === 'concentration-save';
+    const immune = !craft && !concentration && !!m.immune;
+    const forced = concentration && !!m.forcedBreak;
+    const passed = immune || (!forced && !!m.passed);
     const theme = passed ? 'saveok' : 'savefail';
-    const modStr = (m.mod >= 0 ? '+' : '') + m.mod;
-    const advBadge = _advBadge(m.rollMode === 'advantage' ? 'adv' : m.rollMode === 'disadvantage' ? 'dis' : null);
-    const badge = m.immune
-      ? `<span class="vtt-log-badge vtt-log-badge--ok">🛡 IMMUNISÉ</span>`
-      : passed
-        ? `<span class="vtt-log-badge vtt-log-badge--ok">✅ RÉUSSI</span>`
-        : `<span class="vtt-log-badge vtt-log-badge--fail">❌ ÉCHEC</span>`;
+    const label = craft ? m.recipeName || 'Artisanat'
+      : concentration ? `Concentration · ${m.sortLabel || 'Sort'}`
+        : m.sortLabel ? `Sauvegarde · ${m.sortLabel}` : `Sauvegarde ${m.statLabel || ''}`;
+    const verdict = immune ? 'Immunisé' : concentration ? (passed ? 'Sort maintenu' : 'Sort rompu')
+      : craft && passed ? 'Fabriqué' : passed ? 'Réussi' : 'Échec';
+    const mode = m.rollMode === 'advantage' ? 'adv' : m.rollMode === 'disadvantage' ? 'dis' : null;
+    const badge = `<span class="vtt-log-badge vtt-log-badge--${passed ? 'ok' : 'fail'}">${verdict}</span>`;
     const head = _header({
-      srcImg: m.characterImage || null, srcName: m.tokenName || '?',
-      label: m.sortLabel ? `JS vs ${m.sortLabel}` : `JS ${m.statLabel||''}`,
-      badges: badge + advBadge, ts, sourceArgs: _targetArgs(m, 'combat'),
+      srcImg:m.characterImage || null, srcName:m.tokenName || m.charName || m.authorName || '?',
+      label, badges:badge + (immune || forced ? '' : _advBadge(mode)), ts,
+      sourceArgs:_targetArgs(m, craft ? 'inv' : 'combat'),
     });
-    if (m.immune) {
-      const bodyI = `<div class="vtt-log-body">
-        <span class="vtt-log-icon">🛡</span>
-        <strong class="vtt-log-result" style="font-size:1.05rem;color:#86efac">Immunisé</strong>
-        ${m.conditionLabel ? `<span class="vtt-log-result-sub" style="color:#86efac;font-weight:700">→ ${_esc(m.conditionLabel)} sans effet</span>` : ''}
-      </div>`;
-      return `<div class="vtt-log vtt-log--saveok">${head}${bodyI}</div>`;
-    }
-    const diceStr = Array.isArray(m.d20rolls) && m.d20rolls.length === 2
-      ? _d20(m.d20, m.d20rolls)
-      : `d20[<strong>${m.d20}</strong>]`;
-    const body = `<div class="vtt-log-body">
-      <span class="vtt-log-icon">🛡</span>
-      <strong class="vtt-log-result" style="font-size:1.15rem">${m.total}</strong>
-      <span class="vtt-log-vs">vs DD ${m.dd}</span>
-      <span class="vtt-log-result-sub">${diceStr} ${modStr}${sub(m.statLabel||'')}</span>
-      ${!passed && m.conditionLabel
-        ? `<span class="vtt-log-result-sub" style="color:#fca5a5;font-weight:700">→ subit ${_esc(m.conditionLabel)}</span>`
-        : passed
-          ? `<span class="vtt-log-result-sub" style="color:#86efac;font-weight:700">→ résiste</span>`
-          : ''}
-    </div>`;
-    return `<div class="vtt-log vtt-log--${theme}">${head}${body}</div>`;
-  };
-
-  /** Jet de concentration */
-  const renderConcentrationSave = (m, i, ts) => {
-    const forced = !!m.forcedBreak;
-    const passed = !!m.passed && !forced;
-    const theme = passed ? 'saveok' : 'savefail';
-    const badge = forced
-      ? `<span class="vtt-log-badge vtt-log-badge--fail">PV À 0</span>`
-      : '';
-    const head = _header({
-      srcImg: m.characterImage || null,
-      srcName: m.tokenName || '?',
-      label: `Concentration · ${m.sortLabel || 'Sort'}`,
-      badges: badge,
-      ts,
-      sourceArgs: _targetArgs(m, 'combat'),
-    });
-    const modStr = (m.mod >= 0 ? '+' : '') + (m.mod ?? 0);
-    const result = forced
-      ? `<strong class="vtt-log-result" style="font-size:1.05rem;color:#ef4444">Concentration rompue</strong>
-         <span class="vtt-log-result-sub">le lanceur tombe à 0 PV</span>`
-      : `<strong class="vtt-log-result" style="font-size:1.15rem;color:${passed ? '#22c38e' : '#ef4444'}">${m.total}</strong>
-         <span class="vtt-log-vs">vs DD ${m.dd}</span>
-         <span class="vtt-log-result-sub">d20[<strong>${m.d20}</strong>] ${modStr}${sub(m.statLabel || 'Sa')}</span>`;
-    const tail = passed
-      ? `<span class="vtt-log-result-sub" style="color:#86efac;font-weight:700">→ sort maintenu</span>`
-      : `<span class="vtt-log-result-sub" style="color:#fca5a5;font-weight:700">→ sort rompu</span>`;
-    const body = `<div class="vtt-log-body">
-      <span class="vtt-log-icon">🧠</span>
-      ${result}
-      ${tail}
-    </div>`;
-    return `<div class="vtt-log vtt-log--${theme}">${head}${body}</div>`;
+    const text = immune ? `${_esc(m.conditionLabel || 'Effet')} sans effet` : forced ? 'Le lanceur tombe à 0 PV'
+      : `${_d20(m.d20, m.d20rolls)} ${_signed(Number(m.mod) || 0)} ${_esc(m.statLabel || '')} · DD <strong>${_esc(m.dd ?? '?')}</strong>${!passed && m.conditionLabel ? ` · ${_esc(m.conditionLabel)}` : ''}`;
+    const body = `<div class="vtt-log-formula">${text}</div>`;
+    const main = immune || forced
+      ? _entry(immune ? '✓' : '—', head + body)
+      : _explained(i, m.total, head + body,
+        _naturalRow(m.d20, m.d20rolls) + _plus(m.statLabel || 'Modificateur', m.mod)
+          + _row('Difficulté', _esc(m.dd ?? '—')), label);
+    return `<div class="vtt-log vtt-log--${theme}">${main}</div>`;
   };
 
   /** Tick DoT */
   const renderDotTick = (m, i, ts) => {
     const isHealTick = !!m.isHeal;
-    const lbl = m.immediate ? 'Proc immédiat' : (isHealTick ? 'Régénération' : 'Tick de round');
+    const lbl = m.immediate ? 'Effet immédiat' : (isHealTick ? 'Régénération' : 'Dégâts périodiques');
     const rollsDetail = (m.rolls || []).map(r => {
       const dicePart = r.rolledDice?.length
         ? `${r.rolledDice.length}d${r.sides}(${r.rolledDice.map(x=>`<strong>${x}</strong>`).join(',')})`
@@ -1150,102 +1270,70 @@ export function _renderChatLogImpl(msgs) {
     const resourceState = m.newHp != null && m.hpMax
       ? _viewRestoredResource(m, false)
       : null;
-    const body = `<div class="vtt-log-body">
-      <span class="vtt-log-icon">${isHealTick ? '💚' : '🩸'}</span>
-      <strong class="vtt-log-result" style="font-size:1.15rem">${isHealTick ? '+' : '−'}${m.total}</strong>
-      <span class="vtt-log-result-sub">PV (${isHealTick ? 'Régénération' : 'DoT'})</span>
-      ${resourceState ? `<span class="vtt-log-vs">→ ${resourceState}</span>` : ''}
-    </div>`;
-    const detailHtml = rollsDetail
-      ? `<div class="vtt-log-detail-row"><span class="vtt-log-detail-label"><span class="op">🎲</span>${rollsDetail}</span><span class="vtt-log-detail-val"><strong>${m.total}</strong></span></div>`
-      : '';
-    const wrapper = detailHtml
-      ? `<div class="vtt-log-detail is-open">${detailHtml}</div>` : '';
-    return `<div class="vtt-log vtt-log--dot">${head}${body}${wrapper}</div>`;
+    const body = `<div class="vtt-log-formula">${rollsDetail}${resourceState ? ` → ${resourceState}` : ''}</div>`;
+    const amount = `${isHealTick ? '+' : '−'}${m.total}`;
+    return `<div class="vtt-log vtt-log--${isHealTick ? 'heal' : 'dot'}">${_entry(amount, head + body)}</div>`;
   };
 
-  /** Jet libre (test de carac) */
-  const renderRoll = (m, i, ts) => {
-    const rollTheme = m.isCrit ? 'crit' : m.isFumble ? 'fumble' : 'roll';
-    const resultCol = m.isCrit ? '#ffd700' : m.isFumble ? '#ef4444' : 'var(--text)';
-    const modStr   = m.rollMod > 0 ? `+${m.rollMod}` : m.rollMod < 0 ? `${m.rollMod}` : '';
-    const bonusStr = m.rollBonus > 0 ? `+${m.rollBonus}` : m.rollBonus < 0 ? `${m.rollBonus}` : '';
-    const equipStr = m.rollEquipBonus > 0 ? `+${m.rollEquipBonus}` : m.rollEquipBonus < 0 ? `${m.rollEquipBonus}` : '';
-    const skillStr = m.rollSkillBonus > 0 ? `+${m.rollSkillBonus}` : m.rollSkillBonus < 0 ? `${m.rollSkillBonus}` : '';
-    const skillLbl = m.rollSkillLevel === 'expert' ? 'expertise' : 'maîtrise';
+  // Même grille pour les tests, les compétences et les dés libres. Sans
+  // seuil de réussite, la somme seule ne permet pas de conclure à un échec.
+  const rollCard = (m, i, ts, { name, total, detail, rows, mode, isCrit, isFumble, sourceArgs }) => {
+    const theme = isCrit ? 'crit' : isFumble ? 'fumble' : 'roll';
     const badges = [
-      m.simulated ? `<span class="vtt-log-badge vtt-log-badge--simulated" title="Valeur naturelle choisie par le MJ pour un test public">🧪 SIMULÉ MJ</span>` : '',
-      m.gmOnly ? `<span class="vtt-log-badge vtt-log-badge--hidden" title="Jet privé — invisible des joueurs">🔒 MJ seul</span>` : '',
-      m.isCrit ? `<span class="vtt-log-badge vtt-log-badge--crit">✨ CRIT</span>` : '',
-      m.isFumble ? `<span class="vtt-log-badge vtt-log-badge--fumble">💀 FUMBLE</span>` : '',
-      _advBadge(m.rollMode === 'advantage' ? 'adv' : m.rollMode === 'disadvantage' ? 'dis' : null),
+      _simulatedBadge(m),
+      isCrit ? '<span class="vtt-log-badge vtt-log-badge--crit">Critique</span>' : '',
+      isFumble ? '<span class="vtt-log-badge vtt-log-badge--fumble">Échec critique</span>' : '',
+      _advBadge(mode === 'advantage' ? 'adv' : mode === 'disadvantage' ? 'dis' : null),
     ].join('');
     const head = _header({
-      srcImg: m.characterImage, srcName: m.characterName || m.authorName || '?',
-      ts,
-      sourceArgs: _targetArgs(m, 'combat'),
+      srcImg:m.characterImage, srcName:m.characterName || m.authorName || '?', ts, sourceArgs,
     });
-    const diceStr = Array.isArray(m.rollDice) && m.rollDice.length === 2
-      ? _d20(m.rollRaw, m.rollDice)
-      : `d20[<strong>${m.rollRaw ?? '?'}</strong>]`;
     const body = `<div class="vtt-log-skill-summary">
-      <span class="vtt-log-skill-die" style="--skill-result-c:${resultCol}"><b>${m.rollResult ?? '?'}</b></span>
-      <span class="vtt-log-skill-copy">
-        <strong>${_esc(m.rollSkill || m.rollFormula || 'Jet')}</strong>
-        <span>${diceStr} ${modStr ? `${modStr}${sub(m.rollStat||'')}` : ''} ${skillStr ? `${skillStr}${sub(skillLbl)}` : ''} ${equipStr ? `${equipStr}${sub('équip.')}` : ''} ${bonusStr ? `${bonusStr}${sub('bonus')}` : ''}</span>
-      </span>
-      ${badges ? `<span class="vtt-log-skill-badges">${badges}</span>` : ''}
-    </div>`;
+      <strong>${_esc(name)}</strong>${badges}
+    </div><div class="vtt-log-formula">${detail}</div>`;
     const privateNote = m.gmOnly
-      ? `<div class="vtt-log-private-note"><span>🔒</span><strong>Jet privé du MJ</strong><em>Invisible pour les joueurs</em></div>`
+      ? '<div class="vtt-log-private-note"><strong>Jet privé du MJ</strong><em>Invisible pour les joueurs</em></div>'
       : '';
-    return `<div class="vtt-log vtt-log--${rollTheme} vtt-log--skill-roll${m.gmOnly ? ' vtt-log--gm-hidden' : ''}">${privateNote}${head}${body}</div>`;
+    const main = rows ? _explained(i, total, head + body, rows, name, true) : _entry(total, head + body, true);
+    return `<div class="vtt-log vtt-log--${theme} vtt-log--skill-roll${m.gmOnly ? ' vtt-log--gm-hidden' : ''}">${privateNote}${main}</div>`;
   };
 
-  /** Jet libre formule (dice-free) */
+  const renderRoll = (m, i, ts) => {
+    const stat = String(m.rollStat || '').toUpperCase();
+    const statColor = Object.hasOwn(_STAT_COLOR, stat) ? _STAT_COLOR[stat] : 'var(--gold-2)';
+    const rows = _modeRows(m) + _naturalRow(m.rollRaw, m.rollDice)
+      + _plus(stat || 'Modificateur', m.rollMod)
+      + _plus(m.rollSkillLevel === 'expert' ? 'Expertise' : 'Maîtrise', m.rollSkillBonus)
+      + _plus('Équipement', m.rollEquipBonus) + _plus('Ajustement', m.rollBonus);
+    const bonus = [m.rollMod, m.rollSkillBonus, m.rollEquipBonus, m.rollBonus].reduce((n, v) => n + _num(v), 0);
+    const statTag = stat ? ` <span class="vtt-log-stat" style="--stat-c:${statColor}">${_esc(stat)}</span>` : '';
+    return rollCard(m, i, ts, {
+      name:m.rollSkill || m.rollFormula || 'Jet', total:m.rollResult, rows,
+      detail:`${_d20(m.rollRaw, m.rollDice)} ${bonus ? _signed(bonus) : ''}${statTag}`,
+      mode:m.rollMode, isCrit:m.isCrit, isFumble:m.isFumble, sourceArgs:_targetArgs(m, 'combat'),
+    });
+  };
+
   const renderDiceFree = (m, i, ts) => {
     const d20Group = (m.groups || []).length === 1 && Number(m.groups[0]?.faces) === 20 ? m.groups[0] : null;
-    const natural = d20Group ? Number(d20Group.kept ?? d20Group.rolls?.[0]) : null;
-    const isCrit = natural === 20;
-    const isFumble = natural === 1;
-    const rollTheme = isCrit ? 'crit' : isFumble ? 'fumble' : 'roll';
-    const totalCol = m.total >= 20 ? '#22c38e' : m.total <= 3 ? '#ef4444' : 'var(--text)';
-    const detail = (m.groups || []).map(g => {
-      if (g.kept != null) {
-        const dropped = g.rolls.find(r=>r!==g.kept) ?? g.rolls[1];
-        return `d${g.faces}[<strong>${g.kept}</strong>&thinsp;<span style="color:var(--text-dim);text-decoration:line-through">${dropped}</span>]`;
-      }
-      return `${g.count}d${g.faces}[${g.rolls.map(r=>`<strong>${r}</strong>`).join(',')}]`;
+    const natural = d20Group?.kept ?? (d20Group?.rolls?.length === 1 ? d20Group.rolls[0] : null);
+    const groups = Array.isArray(m.groups) ? m.groups.filter(g => Array.isArray(g?.rolls)) : [];
+    const detail = groups.map(g => `${g.kept != null ? '' : _esc(g.count || g.rolls.length)}d${_esc(g.faces)}${_rollChips(g.rolls, g.kept)}`);
+    const rows = groups.map((g, index) => {
+      const total = g.kept ?? g.rolls.reduce((sum, roll) => sum + _num(roll), 0);
+      return _row(detail[index], `<strong>${_esc(total)}</strong>`);
+    }).join('') + _plus('Ajustement', m.bonus);
+    if (m.bonus) detail.push(_signed(Number(m.bonus)));
+    const preview = groups.reduce((n, g) => n + g.rolls.length, 0) > 8 ? 'Détail des dés' : detail.join(' ');
+    return rollCard(m, i, ts, {
+      name:m.formula || 'Jet libre', total:m.total, detail:preview, rows,
+      mode:m.mode, isCrit:natural === 20, isFumble:natural === 1,
     });
-    if (m.bonus) detail.push(m.bonus>0 ? `<span style="color:#e8b84b">+${m.bonus}</span>` : `<span style="color:#ef4444">${m.bonus}</span>`);
-    const badges = [
-      m.simulated ? `<span class="vtt-log-badge vtt-log-badge--simulated" title="Valeurs naturelles choisies par le MJ pour un test public">🧪 SIMULÉ MJ</span>` : '',
-      m.gmOnly ? `<span class="vtt-log-badge vtt-log-badge--hidden" title="Jet privé — invisible des joueurs">🔒 MJ seul</span>` : '',
-      isCrit ? `<span class="vtt-log-badge vtt-log-badge--crit">✨ CRIT</span>` : '',
-      isFumble ? `<span class="vtt-log-badge vtt-log-badge--fumble">💀 FUMBLE</span>` : '',
-      m.mode === 'advantage'
-        ? `<span class="vtt-log-badge vtt-log-badge--adv">⬆ ADV</span>`
-        : m.mode === 'disadvantage'
-          ? `<span class="vtt-log-badge vtt-log-badge--dis">⬇ DIS</span>` : '',
-    ].join('');
-    const head = _header({
-      srcImg: m.characterImage || null, srcName: m.characterName || m.authorName || '?',
-      label: m.formula || 'Jet libre', badges, ts,
-    });
-    const body = `<div class="vtt-log-body">
-      <span class="vtt-log-icon">🎲</span>
-      <strong class="vtt-log-result" style="color:${totalCol};font-size:1.3rem">${m.total}</strong>
-      <span class="vtt-log-result-sub">${detail.join(' · ')}</span>
-    </div>`;
-    const privateNote = m.gmOnly
-      ? `<div class="vtt-log-private-note"><span>🔒</span><strong>Jet privé du MJ</strong><em>Invisible pour les joueurs</em></div>`
-      : '';
-    return `<div class="vtt-log vtt-log--${rollTheme}${m.gmOnly ? ' vtt-log--gm-hidden' : ''}">${privateNote}${head}${body}</div>`;
   };
 
   /** Message chat normal */
   const renderChat = (m, previous = null) => {
-    const isMe = m.authorId === myUid;
+    const isMe = !!myUid && m.authorId === myUid;
     const ms = m.createdAt?.toMillis?.() || 0;
     const previousMs = previous?.createdAt?.toMillis?.() || 0;
     const continued = previous?.type === 'chat' && previous.authorId === m.authorId && ms - previousMs < 180_000;
@@ -1262,32 +1350,9 @@ export function _renderChatLogImpl(msgs) {
         ${quote}
         <span class="vtt-log-chat-who${isMe?' me':''}">${_esc(m.authorName||'?')} ${_ts(m)}</span>
         <span class="vtt-log-chat-text">${_applyEmotes(_esc(m.text||''))}</span>
-        <button type="button" class="vtt-chat-reply-btn" data-vtt-fn="_vttChatReply" data-vtt-args="${m.id}" title="Répondre">↩</button>
+        <button type="button" class="vtt-chat-reply-btn" data-vtt-fn="_vttChatReply" data-vtt-args="${_esc(m.id)}" title="Répondre" aria-label="Répondre">↩</button>
       </div>
     </div>`;
-  };
-
-  /** Recette rapide craftée depuis la mini-fiche (jet d'Artisanat) */
-  const renderCraft = (m, i, ts) => {
-    const passed = !!m.passed;
-    const theme = passed ? 'saveok' : 'savefail';
-    const modStr = (m.mod >= 0 ? '+' : '') + m.mod;
-    const badge = passed
-      ? `<span class="vtt-log-badge vtt-log-badge--ok">✅ CRAFTÉ</span>`
-      : `<span class="vtt-log-badge vtt-log-badge--fail">❌ RATÉ</span>`;
-    const head = _header({
-      srcImg: m.characterImage || null, srcName: m.charName || m.authorName || '?',
-      label: `🔨 ${m.recipeName || 'Artisanat'}`,
-      badges: badge, ts,
-      sourceArgs: _targetArgs(m, 'inv'),
-    });
-    const body = `<div class="vtt-log-body">
-      <span class="vtt-log-icon">🔨</span>
-      <strong class="vtt-log-result" style="font-size:1.15rem">${m.total}</strong>
-      <span class="vtt-log-vs">vs DD ${m.dd}</span>
-      <span class="vtt-log-result-sub">d20[<strong>${m.d20}</strong>] ${modStr}${sub(m.statLabel||'')}</span>
-    </div>`;
-    return `<div class="vtt-log vtt-log--${theme}">${head}${body}</div>`;
   };
 
   // ═══════════════════════════════════════════════════════════════════
@@ -1295,8 +1360,12 @@ export function _renderChatLogImpl(msgs) {
   // ═══════════════════════════════════════════════════════════════════
   let previousVisible = null;
   let previousTime = null;
-  el.innerHTML = visibleMsgs.map((m, i) => {
-    const ts = _ts(m);
+  const entries = [];
+  visibleMsgs.forEach((m, index) => {
+    const key = (m.gmOnly ? 'private:' : 'table:') + (m.id || index);
+    const i = _esc(key);
+    const mine = isMyTableRoll(m, myUid);
+    const ts = (mine ? '<span class="vtt-log-mine" title="Tu as lancé ce jet">Toi</span>' : '') + _ts(m);
     const currentTime = m.createdAt?.toMillis?.() || null;
     const separator = currentTime && (!previousTime || currentTime - previousTime >= 300_000)
       ? `<div class="vtt-chat-time-sep"><span>${formatClock(currentTime)}</span></div>` : '';
@@ -1305,26 +1374,38 @@ export function _renderChatLogImpl(msgs) {
     else if (m.type === 'attack-multi')    html = renderMultiAttack(m, i, ts);
     else if (m.type === 'cast')            html = renderCast(m, i, ts);
     else if (m.type === 'affliction-cast') html = renderAfflictionCast(m, i, ts);
-    else if (m.type === 'save')            html = renderSave(m, i, ts);
-    else if (m.type === 'concentration-save') html = renderConcentrationSave(m, i, ts);
+    else if (['save','concentration-save','craft'].includes(m.type)) html = renderTest(m, i, ts);
     else if (m.type === 'dot-tick')        html = renderDotTick(m, i, ts);
     else if (m.type === 'roll')            html = renderRoll(m, i, ts);
     else if (m.type === 'dice-free')       html = renderDiceFree(m, i, ts);
-    else if (m.type === 'craft')           html = renderCraft(m, i, ts);
     else html = renderChat(m, previousVisible);
     previousVisible = m;
     if (currentTime) previousTime = currentTime;
-    return separator + html;
-  }).join('');
+    if (separator) entries.push({ key:'time:'+key, html:separator });
+    entries.push({ key, html });
+  });
+  if (!entries.length) {
+    const message = queryText ? 'Aucun résultat dans les entrées récentes.' : _chatFilter === 'all'
+      ? 'Les messages de la table et les résultats des jets apparaîtront ici.'
+      : _chatFilter === 'mine' ? 'Tu n’as pas encore lancé de dés dans cet historique.' : 'Aucune entrée dans cette catégorie.';
+    entries.push({ key:'empty', html:`<p class="vtt-chat-empty">${message}</p>` });
+  }
+  if (_chatWindow && !_chatWindow.full &&
+      (_logMain.length >= _PREVIEW_PUBLIC || (STATE.isAdmin && _logGm.length >= _PREVIEW_GM))) {
+    entries.unshift({ key: 'history', html: `<button type="button" class="vtt-chat-earlier" data-vtt-fn="_vttChatEarlier">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 15l8-8 8 8"/></svg>Messages précédents</button>` });
+  }
+  _patchChatEntries(el, entries);
   _chatPortraitSignature = _currentChatPortraitSignature();
 
   // Anime UNIQUEMENT le dernier jet quand un NOUVEAU arrive (pas au 1er rendu,
   // pas sur une simple mise à jour). Donne de la vie à chaque résultat de dé.
   const _newest = allMsgs.length ? allMsgs[allMsgs.length - 1] : null;
   const _newestId = _newest ? _newest.id : null;
-  const isNewArrival = !!(_newestId && _chatLastNewestId !== null && _newestId !== _chatLastNewestId);
+  const isNewArrival = !!(_newestId && _chatLastNewestId !== null && !lastIds.has(_newestId));
+  const isVisibleArrival = isNewArrival && visibleMsgs.at(-1)?.id === _newestId;
   if (isNewArrival) {
-    const last = el.lastElementChild;
+    const last = isVisibleArrival ? el.lastElementChild : null;
     if (last) {
       last.classList.add('vtt-log-enter');
       last.addEventListener('animationend', () => last.classList.remove('vtt-log-enter'), { once: true });
@@ -1333,17 +1414,6 @@ export function _renderChatLogImpl(msgs) {
   }
   _chatLastNewestId = _newestId;
 
-  // Wire up detail toggles (clic = ouvre/ferme le panneau associé)
-  el.querySelectorAll('.vtt-log-toggle').forEach(btn => {
-    btn.onclick = () => {
-      const id = btn.dataset.detail;
-      const panel = document.getElementById(id);
-      if (!panel) return;
-      const open = panel.classList.toggle('is-open');
-      btn.classList.toggle('is-open', open);
-      btn.innerHTML = `${open ? 'Masquer' : 'Voir'} le calcul <span aria-hidden="true">${open ? '⌃' : '⌄'}</span>`;
-    };
-  });
 
   if (wasAtBottom) {
     _chatStuck = true;
@@ -1351,8 +1421,8 @@ export function _renderChatLogImpl(msgs) {
     _jumpChatToBottom(el);
   } else {
     _chatStuck = false;
-    el.scrollTop = previousScrollTop;
-    if (isNewArrival) _chatNewBelow += 1;
+    el.scrollTop = reviewing ? 0 : previousScrollTop + (anchor?.isConnected ? anchor.offsetTop - oldY : 0);
+    if (isVisibleArrival) _chatNewBelow += 1;
   }
   _updateNewButton();
 }
@@ -1360,6 +1430,7 @@ export function _renderChatLogImpl(msgs) {
 export async function _vttSendChat() {
   const input=document.getElementById('vtt-chat-input');
   const text=input?.value.trim(); if (!text) return;
+  const draft = input.value;
   input.value='';
   const replyTo = _chatReplyTo;   // capture avant reset
   _vttChatReplyCancel();          // ferme la barre de réponse
@@ -1376,10 +1447,16 @@ export async function _vttSendChat() {
   try {
     const saved = await _vttPublishOptimisticLog(payload, { errorMessage: 'Le message n’a pas pu être envoyé.' });
     if (saved) return;
-    if (input) input.value=text; // restaurer le texte si échec
   } catch(e) {
-    if (input) input.value=text;
     console.error('[vtt] chat send:', e);
+    showNotif('Le message n’a pas pu être envoyé.', 'error');
+  }
+  // Une erreur tardive ne doit pas écraser le message suivant ou une autre partie.
+  if (!input.isConnected || input.value || _chatReplyTo) return;
+  input.value = draft;
+  if (replyTo) {
+    _chatReplyTo = replyTo;
+    _renderChatReplyBar();
   }
 }
 
@@ -1397,7 +1474,7 @@ export function _chatMsgExcerpt(m) {
 }
 export function _vttChatReply(msgId) {
   const m = _chatMsgs.find(x => x.id === msgId);
-  if (!m) return;
+  if (!m || m.gmOnly) return;
   _chatReplyTo = { id: m.id, authorName: m.authorName || '?', text: _chatMsgExcerpt(m) };
   _renderChatReplyBar();
   document.getElementById('vtt-chat-input')?.focus();

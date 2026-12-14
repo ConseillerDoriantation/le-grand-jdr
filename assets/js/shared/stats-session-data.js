@@ -36,7 +36,11 @@ function _subtractStatsTree(target, delta) {
   if (!target || !delta) return;
   for (const [key, value] of Object.entries(delta)) {
     if (typeof value === 'number') {
-      target[key] = Math.max(0, (Number(target[key]) || 0) - value);
+      const remaining = (Number(target[key]) || 0) - value;
+      // Un malus peut laisser un total final négatif. Seuls les compteurs
+      // d'occurrences et de dégâts sont bornés à zéro.
+      const signed = ['resultTotal', 'attackResultTotal', 'supplementalResultTotal'].includes(key);
+      target[key] = signed ? remaining : Math.max(0, remaining);
     } else if (value && typeof value === 'object') {
       if (!target[key] || typeof target[key] !== 'object') target[key] = {};
       _subtractStatsTree(target[key], value);

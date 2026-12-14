@@ -5,7 +5,8 @@ import { registerActions } from '../../core/actions.js';
 import { addToCol, updateInCol, deleteFromCol, loadCollectionWhere, loadCollection, deleteAdventureCharactersAndQuestLinks } from '../../data/firestore.js';
 import { planQuestCharacterCleanup } from '../../shared/character-removal.js';
 import { trySave } from '../../shared/crud.js';
-import { openModal, closeModal, confirmModal, modalSection } from '../../shared/modal.js';
+import { openModal, closeModal, confirmModal } from '../../shared/modal.js';
+import { refreshQuests, editJournalQuest, cancelJournalQuest, getJournalQuestDraft } from './journal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { calcDeckMax, calcPVMax, calcPMMax, pct } from '../../shared/char-stats.js';
 import { deckHasRoomFor, getDeckUsage, isAlwaysPreparedSpell } from '../../shared/spell-deck.js';
@@ -20,7 +21,7 @@ import { makeSortable } from '../../shared/sortable-helper.js';
 import PAGES from '../pages.js';
 
 import { getCharacterById } from '../../shared/character-state.js';
-import { deepClone } from '../../shared/clone.js';
+import { deepClone, sameJsonData } from '../../shared/clone.js';
 let _newCharOwners = [];
 let _editTitres = [];
 let _titresSortable = null;
@@ -51,6 +52,9 @@ function _paintVital(stat, newVal, maxVal) {
     if (valEl) { valEl.textContent = newVal; flashEl(valEl); }
     if (barEl) { barEl.style.width = p + '%'; barEl.className = 'vital-bar-fill ' + (p < 25 ? 'low' : p < 50 ? 'mid' : ''); }
     if (boxEl) boxEl.classList.toggle('danger', p < 25);
+    const mark = boxEl?.querySelector('.ids-vital-value mark');
+    if (mark) mark.hidden = p >= 25;
+    else if (p < 25) boxEl?.querySelector('.ids-vital-value')?.insertAdjacentHTML('beforeend', '<mark>Critique</mark>');
   } else {
     const valEl = document.getElementById('pm-val');
     const barEl = document.getElementById('pm-bar');
@@ -63,6 +67,18 @@ function _paintVital(stat, newVal, maxVal) {
 // sauvegarde et on sérialise les écritures pour qu'une ancienne valeur ne puisse
 // pas arriver après une saisie directe plus récente.
 const _vitalSaves = new Map();
+
+// Ne pas remplacer un champ en cours d’édition ni annuler un clic local
+// que la sauvegarde groupée n’a pas encore envoyé.
+export function syncVitalDisplay(c) {
+  for (const [stat, id, max] of [['pvActuel', 'pv-val', calcPVMax(c)], ['pmActuel', 'pm-val', calcPMMax(c)]]) {
+    const value = _currentVitalValue(c, stat, max);
+    const el = document.getElementById(id);
+    if (!el || _vitalSaves.has(`${c.id}:${stat}`) || el.textContent === String(value)) continue;
+    _paintVital(stat, value, max);
+  }
+}
+
 function _queueVitalSave(stat, charId, value, immediate = false) {
   const key = `${charId}:${stat}`;
   let state = _vitalSaves.get(key);
@@ -234,7 +250,7 @@ export async function toggleQuete(idx) {
   const quetes = previous.map((quete, i) => i === index ? { ...quete, valide: !quete.valide } : quete);
   c.quetes = quetes;
   if (!await trySave('characters',c.id,{quetes})) c.quetes = previous;
-  _renderFormsChar(c, 'quetes');
+  refreshQuests(c);
 }
 
 export async function deleteQuete(idx) {
@@ -247,10 +263,10 @@ export async function deleteQuete(idx) {
   c.quetes = quetes;
   if (!await trySave('characters',c.id,{quetes})) {
     c.quetes = previous;
-    _renderFormsChar(c, 'quetes');
+    refreshQuests(c);
     return;
   }
-  _renderFormsChar(c, 'quetes');
+  refreshQuests(c);
   showNotif(`Quête supprimée — ${removed.nom || 'Sans nom'}`, 'info', {
     duration: 8000,
     action: {
@@ -264,7 +280,7 @@ export async function deleteQuete(idx) {
           c.quetes = current;
           throw new Error('Restauration de la quête impossible');
         }
-        _renderFormsChar(c, 'quetes');
+        refreshQuests(c);
         showNotif('Suppression annulée.', 'success');
       },
     },
@@ -272,44 +288,33 @@ export async function deleteQuete(idx) {
 }
 
 export function addQuete() {
-  openQueteModal();
+  editJournalQuest();
 }
 
 export function editQuete(idx) {
-  openQueteModal(idx);
-}
-
-function openQueteModal(idx = null) {
-  const c = STATE.activeChar; if (!c) return;
-  const editIdx = Number.isInteger(idx) ? idx : null;
-  const q = editIdx != null ? (c.quetes || [])[editIdx] : null;
-  if (editIdx != null && !q) {
-    showNotif('Quête introuvable.', 'error');
-    return;
-  }
-  openModal(q ? '✏️ Modifier la quête' : '📜 Ajouter une quête', `
-    ${modalSection('📜 Détails de la quête', `
-      <div class="form-group" style="margin:0 0 .6rem"><label>Nom</label><input class="input-field" id="q-nom" value="${_esc(q?.nom || '')}" placeholder="La Crypte Maudite..."></div>
-      <div class="form-group" style="margin:0 0 .6rem"><label>Type</label><input class="input-field" id="q-type" value="${_esc(q?.type || '')}" placeholder="Principale, Secondaire..."></div>
-      <div class="form-group" style="margin:0 0 .6rem"><label>Contexte <span style="opacity:.6">(qui · où · quand)</span></label><input class="input-field" id="q-meta" value="${_esc(q?.contexte || '')}" placeholder="Sylvanaras · Bosquet des Echos · pleine lune"></div>
-      <div class="form-group" style="margin:0 0 .6rem"><label>Récompense</label><input class="input-field" id="q-reward" value="${_esc(q?.recompense || '')}" placeholder="+500 XP · 80 or"></div>
-      <label class="form-group" style="margin:0 0 .6rem;display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="q-urgent" ${q?.urgent ? 'checked' : ''} style="width:auto"><span>⚠️ Urgente (mise en avant)</span></label>
-      <div class="form-group" style="margin:0"><label>Description</label><textarea class="input-field" id="q-desc" rows="3" placeholder="Objectif...">${_esc(q?.description || '')}</textarea></div>`)}
-    <button type="button" class="btn btn-gold" style="width:100%;margin-top:1rem" data-action="saveQuete" data-idx="${editIdx ?? ''}">${q ? 'Enregistrer' : 'Ajouter'}</button>
-  `, { subtitle: q ? 'Mise à jour de l’objectif' : 'Nouvel objectif pour le personnage' });
+  editJournalQuest(idx);
 }
 
 export async function saveQuete(idx = null) {
-  const c = STATE.activeChar; if(!c) return;
+  const c = STATE.activeChar;
+  if (!c || !charSession.getCanEditChar() || document.querySelector('.jr-quest-editor')?.dataset.charId !== c.id) return;
+  const title = document.getElementById('q-nom');
+  if (!title?.value.trim()) {
+    title?.focus();
+    showNotif('Donne un nom à la quête.', 'error');
+    return;
+  }
   const editIdx = Number.isInteger(idx) ? idx : null;
   const quetes = Array.isArray(c.quetes) ? [...c.quetes] : [];
+  const draft = getJournalQuestDraft(c);
   const prev = editIdx != null ? quetes[editIdx] : null;
-  if (editIdx != null && !prev) {
-    showNotif('Quête introuvable.', 'error');
+  if (!draft || draft.index !== editIdx) return;
+  if (editIdx != null && (!prev || !sameJsonData(prev, draft.original))) {
+    showNotif('Cette quête a changé pendant la modification. Vérifie son contenu avant de la reprendre.', 'error');
     return;
   }
   const next = {
-    nom: document.getElementById('q-nom')?.value||'?',
+    nom: title.value.trim(),
     type: document.getElementById('q-type')?.value||'',
     contexte: document.getElementById('q-meta')?.value||'',
     recompense: document.getElementById('q-reward')?.value||'',
@@ -319,11 +324,11 @@ export async function saveQuete(idx = null) {
   };
   if (editIdx != null) quetes[editIdx] = { ...prev, ...next };
   else quetes.push(next);
-  c.quetes=quetes;
-  if (await trySave('characters',c.id,{quetes})) {
-    closeModal();
-    showNotif(editIdx != null ? 'Quête modifiée !' : 'Quête ajoutée !','success');
-    _renderFormsChar(c, 'quetes');
+  if (await trySave('characters', c.id, { quetes })) {
+    c.quetes = quetes;
+    draft.saved = true;
+    showNotif(editIdx != null ? 'Quête modifiée.' : 'Quête ajoutée.', 'success');
+    refreshQuests(c, editIdx ?? quetes.length - 1);
   }
 }
 
@@ -790,6 +795,7 @@ export async function saveTitres(charId) {
 // PHOTO
 
 registerActions({
+  cancelQuete:    () => cancelJournalQuest(),
   saveQuete:      (btn) => saveQuete(btn.dataset.idx === '' ? null : Number(btn.dataset.idx)),
   editQuete:      (btn) => editQuete(Number(btn.dataset.idx)),
   addTitre:       ()    => addTitre(),

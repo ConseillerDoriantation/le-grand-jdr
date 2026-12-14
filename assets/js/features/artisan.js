@@ -59,10 +59,10 @@ export { FRAGMENT_CATEGORIES, getItemFragmentCategory };
 const FRAGMENT_CAT_BY_ID = Object.fromEntries(FRAGMENT_CATEGORIES.map(c => [c.id, c]));
 const ARTISAN_FAMILIES = [
   { id: 'all', label: 'Tout', icon: '' },
-  { id: 'weapons', label: 'Armes', icon: '⚔' },
-  { id: 'armor', label: 'Armures', icon: '⬟' },
-  { id: 'jewelry', label: 'Bijoux', icon: '◉' },
-  { id: 'magic', label: 'Objets magiques', icon: '✦' },
+  { id: 'weapons', label: 'Armes', icon: 'swords' },
+  { id: 'armor', label: 'Armures', icon: 'shield' },
+  { id: 'jewelry', label: 'Bijoux', icon: 'coin' },
+  { id: 'magic', label: 'Objets magiques', icon: 'sparkles' },
 ];
 const ARTISAN_STAT_COLORS = {
   force: '#ff6b6b', dexterite: '#4f8cff', constitution: '#22c38e',
@@ -211,6 +211,13 @@ export async function mountArtisanPage(rootId = 'sh-artisan-page', { reset = fal
     STORE.hideEmpty = false;
     STORE.operation = null;
   }
+  const c = _getActiveArtisanChar();
+  const items = _getEligibleItems(c);
+  if (!items.some(({ idx }) => idx === STORE.activeItemIndex)) {
+    const worn = _wornIndices(c);
+    STORE.activeItemIndex = (items.find(({ idx }) => worn.has(idx)) ?? items[0])?.idx ?? null;
+    STORE.operation = null;
+  }
   _renderArtisanModal();
 }
 
@@ -246,9 +253,12 @@ function _renderArtisanModal() {
     return;
   }
 
-  // Portrait plus grand + sous-titre qui identifie le personnage (et son joueur
-  // pour le MJ) → on voit d'un coup d'œil qui on améliore. Le sélecteur déroulant
-  // est utilisé aussi bien en page (onglet boutique) qu'en modale.
+  if (inlineRoot) {
+    _renderInlineArtisan(inlineRoot, c);
+    return;
+  }
+
+  // La modale indépendante dispose de son propre sélecteur.
   const _charAvatar = (ch, size) => characterAvatarHtml(ch, { size, className: 'art-char-avatar', border: '1px solid rgba(255,255,255,.14)' });
   const _charSub = (ch) => (STATE.isAdmin && ch?.ownerPseudo) ? `Joueur · ${_esc(ch.ownerPseudo)}` : 'Personnage à améliorer';
   const charSelect = (chars.length > 1 || STATE.isAdmin)
@@ -309,39 +319,50 @@ function _renderArtisanModal() {
     </div>
   `;
 
-  const mjBanner = STATE.isAdmin ? `<div class="art-mj-banner${STORE.mjFreeMode ? ' is-active' : ''}">
-    <strong>Maître du jeu</strong>
-    <label><input type="checkbox" ${STORE.mjFreeMode ? 'checked' : ''} data-change="_artisanToggleMjFree"><span class="art-mj-switch" aria-hidden="true"><span></span></span><b>Mode gratuit</b></label>
-    <span>${STORE.mjFreeMode ? 'Coûts et conditions ignorés. Les opérations sont marquées MJ dans l’historique.' : 'Les coûts et conditions s’appliquent comme pour le joueur.'}</span>
-  </div>` : '';
-
-  const inlineBody = `${mjBanner}
-    <div class="art-shell">
-      <section class="art-panel art-equipment-pane">
-        <div class="art-panel-head">
-          <h2>Équipement<small>${plural(_getEligibleItems(c).length, 'pièce')} améliorable${_getEligibleItems(c).length > 1 ? 's' : ''}</small></h2>
-        </div>
-        ${_renderItemFilters(c)}
-        <div id="art-inline-item-list">${_renderItemList(c)}</div>
-      </section>
-      <main class="art-workbench-pane">
-        <div id="art-inline-workbench">${_renderWorkbench(c)}</div>
-      </main>
-      <aside class="art-panel art-resources-pane">
-        ${_renderFragmentBag(c, { page: true })}
-      </aside>
-    </div>`;
-
-  if (inlineRoot) {
-    inlineRoot.innerHTML = inlineBody;
-    return;
-  }
-
   openModal('🔨 Amélioration d\'équipement', modalBody,
     { subtitle: 'Choisis un objet à gauche pour l\'améliorer', accent: '#f4c430' });
   const modal = document.getElementById('modal-box');
   modal?.classList.add('modal--artisan');
   if (modal && previousScrollTop > 0) modal.scrollTop = previousScrollTop;
+}
+
+function _renderInlineArtisan(root, c) {
+  const count = _getEligibleItems(c).length;
+  const scroll = root.querySelector('#art-inline-item-list')?.scrollTop || 0;
+  const focus = root.querySelector('.art-item-card:focus')?.dataset.i;
+  const mjBanner = STATE.isAdmin ? `<div class="art-mj-banner${STORE.mjFreeMode ? ' is-active' : ''}">
+    <strong>MJ</strong>
+    <label><input type="checkbox" ${STORE.mjFreeMode ? 'checked' : ''} data-change="_artisanToggleMjFree"><span class="art-mj-switch" aria-hidden="true"><span></span></span><b>Mode gratuit</b></label>
+    <span>${STORE.mjFreeMode ? 'Coûts et conditions ignorés. Les opérations sont marquées MJ dans l’historique.' : 'Tarifs et conditions du joueur.'}</span>
+  </div>` : '';
+
+  root.innerHTML = `${mjBanner}
+    <div class="art-shell">
+      <section class="art-panel art-equipment-pane">
+        <div class="art-panel-head">
+          <h2>Équipement<small>${plural(count, 'pièce')} améliorable${count > 1 ? 's' : ''}</small></h2>
+        </div>
+        ${_renderItemFilters(c)}
+        <div id="art-inline-item-list">${_renderItemList(c)}</div>
+      </section>
+      <section class="art-workbench-pane" aria-label="Établi">
+        <button type="button" class="art-back-list" data-action="_artisanBackList">↑ Changer de pièce</button>
+        <div id="art-inline-workbench">${_renderWorkbench(c)}</div>
+      </section>
+      <aside class="art-panel art-resources-pane">
+        ${_renderFragmentBag(c, { page: true })}
+      </aside>
+    </div>`;
+  const list = root.querySelector('#art-inline-item-list');
+  list.scrollTop = scroll;
+  if (focus != null) list.querySelector(`[data-i="${focus}"]`)?.focus({ preventScroll: true });
+}
+
+function _wornIndices(c) {
+  return new Set(Object.values(c?.equipement || {})
+    .map(eq => eq?.sourceInvIndex)
+    .filter(idx => idx != null && idx !== '')
+    .map(Number).filter(Number.isInteger));
 }
 
 // ── Sac de fragments ────────────────────────────────────────────────
@@ -369,7 +390,8 @@ function _renderItemFilters(c) {
     </div>
     <div class="art-item-categories" role="group" aria-label="Filtrer par famille">
       ${families.map(family => `<button type="button" class="art-item-category${STORE.itemCategory === family.id ? ' is-active' : ''}"
-        data-action="_artisanFilterCategory" data-category="${family.id}" aria-pressed="${STORE.itemCategory === family.id}" title="${_esc(family.label)}">${family.icon ? `<i aria-hidden="true">${family.icon}</i>` : ''}${_esc(family.label)} <span>${counts[family.id] || 0}</span></button>`).join('')}
+        data-action="_artisanFilterCategory" data-category="${family.id}" aria-pressed="${STORE.itemCategory === family.id}"
+        aria-label="${_esc(family.label)} : ${counts[family.id]}" title="${_esc(family.label)}">${family.icon ? `<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${family.icon}"/></svg>` : _esc(family.label)}<span>${counts[family.id]}</span></button>`).join('')}
     </div>
   </div>`;
 }
@@ -486,7 +508,7 @@ function _renderItemList(c) {
     return `<div class="art-empty">Aucun équipement ne correspond à ces filtres.</div>`;
   }
 
-  const equippedIndices = new Set(Object.values(c.equipement || {}).map(eq => Number(eq?.sourceInvIndex)).filter(Number.isInteger));
+  const equippedIndices = _wornIndices(c);
   const maxRarity = Math.max(5, ...getRarities().map(rarity => Number(rarity.value) || 0));
   const row = ({ it, idx, cat }) => {
       const meta = FRAGMENT_CAT_BY_ID[cat];
@@ -546,29 +568,29 @@ function _renderWorkbench(c) {
   const statCap = statCapAt(item, rarity, getUpgradeSettings());
   const statUsed = statPointUse(item);
   const nextGain = firstGainRarity(item, getUpgradeSettings());
-  const equipped = Object.entries(c.equipement || {}).find(([, eq]) => Number(eq?.sourceInvIndex) === i)?.[0] || '';
+  const equipped = Object.entries(c.equipement || {}).find(([, eq]) => eq?.sourceInvIndex != null && eq.sourceInvIndex !== '' && Number(eq.sourceInvIndex) === i)?.[0] || '';
   const rarityName = RARETE_NAMES[rarity] || `Rareté ${rarity}`;
   const rarityColor = _rareteColor(rarityName) || '#8294ad';
   const type = item.format || item.typeArmure || item.slotBijou || meta?.label || cat;
   const typeDetail = cat === 'arme' ? `${type} · ${weaponHandsLabel(item)}` : type;
-  const traitUnlock = unlockRarity(item, 'traits', traitCap + 1, getUpgradeSettings());
-  const statUnlock = unlockRarity(item, 'stats', statCap + 1, getUpgradeSettings());
+  const traitUnlock = unlockRarity(item, 'traits', Math.max(traitCap, allTraits.length) + 1, getUpgradeSettings());
+  const statUnlock = unlockRarity(item, 'stats', Math.max(statCap, statUsed) + 1, getUpgradeSettings());
   const capacityValue = value => {
     const match = String(value).match(/^(\d+)\/(\d+)$/);
     return match
       ? `<strong><span>${match[1]}</span><small>/${match[2]}</small></strong>`
       : `<strong><span>${_esc(value)}</span></strong>`;
   };
-  const capacity = (label, value, sub, tone, target) => `<button type="button" class="art-capacity is-${tone}" data-action="_artisanScrollSection" data-target="${target}"><span class="art-capacity-label"><i aria-hidden="true"></i>${label}</span>${capacityValue(value)}<span class="art-capacity-sub">${sub}</span></button>`;
+  const capacity = (label, value, sub, tone, target) => `<button type="button"${armorBlocked ? ' disabled' : ''} class="art-capacity is-${tone}" data-action="_artisanScrollSection" data-target="${target}"><span class="art-capacity-label"><i aria-hidden="true"></i>${label}</span>${capacityValue(value)}<span class="art-capacity-sub">${armorBlocked ? 'Amélioration désactivée' : sub}</span></button>`;
   const traitSub = traitCap > allTraits.length
-    ? `${plural(traitCap - allTraits.length, 'libre')}${traitUnlock ? ` · +1 en ${RARETE_NAMES[traitUnlock] || traitUnlock}` : ''}`
-    : traitUnlock ? `+1 en ${RARETE_NAMES[traitUnlock] || traitUnlock}` : 'Capacité atteinte';
-  const statValue = statCap ? `${statUsed}/${statCap}` : '—';
+    ? `${plural(traitCap - allTraits.length, 'libre')}${traitUnlock ? ` · +1 en ${_esc(RARETE_NAMES[traitUnlock] || traitUnlock)}` : ''}`
+    : traitUnlock ? `+1 en ${_esc(RARETE_NAMES[traitUnlock] || traitUnlock)}` : 'Capacité atteinte';
+  const statValue = statCap || statUsed ? `${statUsed}/${statCap}` : '—';
   const statSub = statCap > statUsed
-    ? `${plural(statCap - statUsed, 'disponible')}${statUnlock ? ` · +1 en ${RARETE_NAMES[statUnlock] || statUnlock}` : ''}`
-    : statUnlock ? `+1 en ${RARETE_NAMES[statUnlock] || statUnlock}` : statCap ? 'Capacité atteinte' : 'Non applicable';
+    ? `${plural(statCap - statUsed, 'disponible')}${statUnlock ? ` · +1 en ${_esc(RARETE_NAMES[statUnlock] || statUnlock)}` : ''}`
+    : statUnlock ? `+1 en ${_esc(RARETE_NAMES[statUnlock] || statUnlock)}` : statCap || statUsed ? 'Capacité atteinte' : 'Non applicable';
   const nextRarity = _reforgeContext(item, c).ev.target;
-  const raritySub = nextRarity ? (nextGain === nextRarity ? `Débloque de la capacité en ${RARETE_NAMES[nextRarity] || nextRarity}` : `Prochaine : ${RARETE_NAMES[nextRarity] || nextRarity}`) : 'Rareté maximale';
+  const raritySub = nextRarity ? (nextGain === nextRarity ? `Plus de place en ${_esc(RARETE_NAMES[nextRarity] || nextRarity)}` : `Prochaine : ${_esc(RARETE_NAMES[nextRarity] || nextRarity)}`) : 'Rareté maximale';
 
   return `<div class="art-wb">
     <section class="art-panel art-wb-hero" style="--art-rarity:${rarityColor}">
@@ -976,9 +998,9 @@ function _renderReforgeSection(item, invIndex, c) {
   const gainRarity = firstGainRarity(item, getUpgradeSettings());
   const useful = gainRarity === ev.target;
   const current = Math.max(1, parseInt(item.rarete, 10) || 1);
-  const currentTraits = traitCapAt(item, current, getUpgradeSettings());
+  const currentTraits = Math.max(traitCapAt(item, current, getUpgradeSettings()), _getTraits(item).length);
   const nextTraits = traitCapAt(item, ev.target, getUpgradeSettings());
-  const currentStats = statCapAt(item, current, getUpgradeSettings());
+  const currentStats = Math.max(statCapAt(item, current, getUpgradeSettings()), statPointUse(item));
   const nextStats = statCapAt(item, ev.target, getUpgradeSettings());
   const gains = [nextTraits > currentTraits ? `+${plural(nextTraits - currentTraits, 'emplacement')} de trait` : '', nextStats > currentStats ? `+${plural(nextStats - currentStats, 'point')} de stats` : ''].filter(Boolean);
   const ladder = getRarities().map(rarity => {
@@ -1331,11 +1353,26 @@ function _artisanSelectChar(id) {
   _renderArtisanModal();
 };
 
-// Sélection d'un objet dans la colonne gauche → affiche/masque son établi.
 function _artisanSelectItem(invIndex) {
-  STORE.activeItemIndex = (STORE.activeItemIndex === invIndex) ? null : invIndex;
-  STORE.operation = null;
-  _renderArtisanModal();
+  const inline = STORE.inlineRootId;
+  if (!inline || STORE.activeItemIndex !== invIndex) {
+    STORE.activeItemIndex = STORE.activeItemIndex === invIndex ? null : invIndex;
+    STORE.operation = null;
+    _renderArtisanModal();
+  }
+  const back = inline && document.querySelector('.art-back-list');
+  if (back?.offsetWidth) {
+    back.scrollIntoView({ block: 'start' });
+    back.focus({ preventScroll: true });
+  }
+}
+
+function _artisanBackList() {
+  const pane = document.querySelector('.art-equipment-pane');
+  if (!pane) return;
+  pane.scrollIntoView({ block: 'start' });
+  const button = pane.querySelector('.art-item-card.is-active') || pane.querySelector('input');
+  button?.focus({ preventScroll: true });
 }
 
 function _refreshInlineItemList() {
@@ -1352,7 +1389,9 @@ function _artisanFilterItems(value) {
 function _artisanFilterCategory(category) {
   STORE.itemCategory = ARTISAN_FAMILIES.some(family => family.id === category) ? category : 'all';
   document.querySelectorAll('.art-item-category').forEach(btn => {
-    btn.classList.toggle('is-active', btn.dataset.category === STORE.itemCategory);
+    const selected = btn.dataset.category === STORE.itemCategory;
+    btn.classList.toggle('is-active', selected);
+    btn.setAttribute('aria-pressed', String(selected));
   });
   _refreshInlineItemList();
 }
@@ -1500,8 +1539,12 @@ function _statPointSequence(item) {
 }
 
 function _renderStatTrack(item, used, cap, familyCap, tariff = {}) {
+  // Un ancien objet peut avoir un bonus bien supérieur au nombre d'emplacements.
+  // Afficher alors le total par stat, sans fabriquer une case par point.
+  if (used > Math.max(8, familyCap)) return `<div class="art-hero-properties">${_artisanHeroStats(item)}</div>`;
   const sequence = _statPointSequence(item);
-  return `<div class="art-stat-track" style="--steps:${Math.max(1, familyCap)}">${Array.from({ length: Math.max(1, familyCap) }, (_, index) => {
+  const slots = Math.max(1, familyCap, used);
+  return `<div class="art-stat-track" style="--steps:${slots}">${Array.from({ length: slots }, (_, index) => {
     const ordinal = index === 0 ? '1er point' : `${index + 1}e point`;
     if (index < used) {
       const point = sequence[index];
@@ -1538,11 +1581,11 @@ function _renderRingStats(item, invIndex, c) {
 
   const familyCap = statCapAt(item, 5, s);
   const choices = native.map(meta => _statChoice(meta, item, invIndex, 'ring', cost, getItemUpgradeStatBonus(item, meta.full) >= perStatMax)).join('');
-  const nextUnlock = unlockRarity(item, 'stats', cap + 1, s);
+  const nextUnlock = unlockRarity(item, 'stats', Math.max(total, cap) + 1, s);
   const available = Math.max(0, cap - total);
   const empty = native.length === 0
     ? '<p class="art-section-empty">Cet anneau ne porte aucune statistique à approfondir — il s’améliore par son trait.</p>'
-    : `<p class="art-section-hint"><span>i</span>Les ${plural(cap, 'point')} autorisé${cap > 1 ? 's' : ''} en ${_esc(RARETE_NAMES[item.rarete] || 'cette rareté')} sont placés.${nextUnlock ? ` Reforge en ${_esc(RARETE_NAMES[nextUnlock] || nextUnlock)} pour un point supplémentaire.` : ''}</p>`;
+    : `<p class="art-section-hint"><span>i</span>${!anyRoom && total < cap ? 'Toutes les caractéristiques de cet anneau ont atteint leur limite.' : _statCapHint(cap, item, nextUnlock)}</p>`;
   return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>L’anneau approfondit uniquement les caractéristiques qu’il porte déjà.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, s.ring || {})}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Cumul possible, mais ${plural(perStatMax, 'point')} max sur une même caractéristique de l’anneau.</small><div class="art-stat-choices">${choices}</div></div>` : empty}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, 'Anneau', 'stat')}</div></section>`;
 }
 
@@ -1554,9 +1597,11 @@ function _statCapHint(cap, item, nextUnlock) {
   const reforge = nextUnlock
     ? ` Reforge en ${_esc(RARETE_NAMES[nextUnlock] || nextUnlock)} pour ${cap ? 'un point supplémentaire' : 'débloquer un premier point'}.`
     : (cap ? '' : ' Plafond maximal atteint.');
+  const used = statPointUse(item);
+  if (used > cap) return `${plural(used, 'point')} déjà sur la pièce. Limite en ${rar} : ${cap}. Les bonus sont conservés.${reforge}`;
   return cap
-    ? `Les ${plural(cap, 'point')} autorisé${cap > 1 ? 's' : ''} en ${rar} sont placés.${reforge}`
-    : `Aucun point de stat à cette rareté — c’est la rareté qui bride cette pièce.${reforge}`;
+    ? `${cap === 1 ? 'Le point autorisé est placé' : `Les ${cap} points autorisés sont placés`} en ${rar}.${reforge}`
+    : `Aucun point à cette rareté.${reforge}`;
 }
 
 function _renderAmuletStats(item, invIndex, c) {
@@ -1577,7 +1622,7 @@ function _renderAmuletStats(item, invIndex, c) {
   const familyCap = statCapAt(item, 5, s);
   const choices = ITEM_STAT_META.map(meta => _statChoice(meta, item, invIndex, 'amulet', cost, usedSet.has(meta.full))).join('');
   const available = Math.max(0, cap - usedPoints);
-  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Une caractéristique différente à chaque amélioration.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, usedPoints, cap, familyCap, s.amulet || {})}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Les caractéristiques déjà présentes ou améliorées sont indisponibles.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${usedPoints >= cap ? _statCapHint(cap, item, unlockRarity(item, 'stats', cap + 1, s)) : 'Toutes les caractéristiques différentes ont déjà été améliorées.'}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, getItemFragmentCategory(item), 'stat')}</div></section>`;
+  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Une caractéristique différente à chaque amélioration.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, usedPoints, cap, familyCap, s.amulet || {})}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Les caractéristiques déjà présentes ou améliorées sont indisponibles.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${usedPoints >= cap ? _statCapHint(cap, item, unlockRarity(item, 'stats', Math.max(usedPoints, cap) + 1, s)) : 'Toutes les caractéristiques différentes ont déjà été améliorées.'}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, getItemFragmentCategory(item), 'stat')}</div></section>`;
 }
 
 function _renderWeaponStats(item, invIndex, c) {
@@ -1592,7 +1637,7 @@ function _renderWeaponStats(item, invIndex, c) {
 
   const familyCap = statCapAt(item, 5, s);
   const choices = ITEM_STAT_META.map(meta => _statChoice(meta, item, invIndex, 'weapon', cost)).join('');
-  const nextUnlock = unlockRarity(item, 'stats', cap + 1, s);
+  const nextUnlock = unlockRarity(item, 'stats', Math.max(total, cap) + 1, s);
   const available = Math.max(0, cap - total);
   return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Choisis où placer chaque point accordé à cette arme.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, tariff)}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Tu peux cumuler plusieurs points sur la même caractéristique.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${_statCapHint(cap, item, nextUnlock)}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, 'arme', 'stat')}</div></section>`;
 }
@@ -1614,7 +1659,7 @@ function _renderArmorStats(item, invIndex, c) {
   // Anti-dump : pas plus de `armorStatMax` points d'Artisan sur une même stat.
   const perStatMax = Math.max(1, parseInt(s.caps?.armorStatMax) || 3);
   const choices = ITEM_STAT_META.map(meta => _statChoice(meta, item, invIndex, 'armor', cost, getItemUpgradeStatBonus(item, meta.full) >= perStatMax)).join('');
-  const nextUnlock = unlockRarity(item, 'stats', cap + 1, s);
+  const nextUnlock = unlockRarity(item, 'stats', Math.max(total, cap) + 1, s);
   const available = Math.max(0, cap - total);
   return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-stat">●</span><span><h3>Points de stats</h3><p>Choisis où placer chaque point accordé à cette armure.</p></span><em class="art-section-state ${canAdd ? 'is-open' : 'is-complete'}">${canAdd ? `${plural(available, 'disponible')}` : 'Complet'}</em></header><div class="art-operation-body">${_renderStatTrack(item, total, cap, familyCap, tariff)}${canAdd ? `<div class="art-choice-block"><b>Sur quelle caractéristique ?</b><small>Cumul possible, mais ${plural(perStatMax, 'point')} max sur une même caractéristique.</small><div class="art-stat-choices">${choices}</div></div>` : `<p class="art-section-hint"><span>i</span>${_statCapHint(cap, item, nextUnlock)}</p>`}${_renderRemovableStats(item, invIndex)}${_renderOperationPanel(item, invIndex, c, getItemFragmentCategory(item), 'stat')}</div></section>`;
 }
@@ -1864,6 +1909,7 @@ async function _artisanArmorAddPoint(invIndex, statFullKey) {
 registerActions({
   _artisanSelectChar: (el) => _artisanSelectChar(el.dataset.id),
   _artisanSelectItem: (btn) => _artisanSelectItem(Number(btn.dataset.i)),
+  _artisanBackList,
   _artisanFilterItems: (el) => _artisanFilterItems(el.value),
   _artisanFilterCategory: (btn) => _artisanFilterCategory(btn.dataset.category),
   _artisanToggleHideEmpty: () => _artisanToggleHideEmpty(),

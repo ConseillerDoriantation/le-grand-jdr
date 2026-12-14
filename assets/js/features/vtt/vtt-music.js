@@ -8,7 +8,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { db, doc, collection, addDoc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp, Timestamp, writeBatch, deleteField, arrayRemove } from '../../config/firebase.js';
-import Sortable from '../../vendor/sortable.esm.js';
+import { makeSortable } from '../../shared/sortable-helper.js';
 import { STATE } from '../../core/state.js';
 import { VS, aid } from './vtt-state.js';
 import { _esc, _norm } from '../../shared/html.js';
@@ -17,7 +17,7 @@ import { showNotif } from '../../shared/notifications.js';
 import { _showCtxMenu } from './vtt-utils.js';   // menu contextuel générique (leaf)
 import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
 import { createVttAudioPreferences } from './vtt-audio-preferences.js';
-import { musicResumePosition as _musicResumePosition, restoreMusicTimeline as _restoreMusicTimeline } from './vtt-music-timeline.js';
+import { playlistOrder, playlistStep, musicResumePosition as _musicResumePosition, restoreMusicTimeline as _restoreMusicTimeline } from './vtt-music-timeline.js';
 import { randomId } from '../../shared/ids.js';
 
 // ── État local musique ──────────────────────────────────────────────
@@ -34,7 +34,6 @@ let _musicSearch   = ''; // filtre texte de recherche, persisté en session
 let _musicSel      = 'all'; // sélection du rail : 'all' | 'pool' | <playlistId>
  // ResizeObserver → bascule .compact selon la largeur
 let _musicCloseOut = null;
-let _musicProgTimer = null;
 let _musicSortables = [];   // instances Sortable actives
 let _previewEl     = null;  // aperçu local MJ (non diffusé)
 let _ambienceEl    = null;  // 2ᵉ canal : ambiance en boucle, jouée EN PLUS de la musique
@@ -250,7 +249,6 @@ function _closeMusicPanel() {
   trigger?.classList.remove('active');
   trigger?.setAttribute('aria-expanded', 'false');
   if (_musicCloseOut) { document.removeEventListener('mousedown', _musicCloseOut, true); _musicCloseOut=null; }
-  clearInterval(_musicProgTimer); _musicProgTimer=null;
   _musicSortables.forEach(s => s.destroy()); _musicSortables=[];
   _stopMusicDropTracking();
   _stopPreview();
@@ -324,7 +322,7 @@ function _renderMusicPanel() {
   const ms = _musicState;
   const playing = !!(ms.playing && ms.currentSoundId);
   const curSound = playing ? _sounds.find(s => s.id === ms.currentSoundId) : null;
-  const live = playing && !ms.paused;
+  const live = (playing && !ms.paused) || ms.ambienceSoundId;
 
   // Mémorise défilement liste + rail + focus/caret de la recherche (re-render).
   const prevScroll = document.getElementById('vtt-music-list')?.scrollTop || 0;
@@ -336,9 +334,11 @@ function _renderMusicPanel() {
   _applyMusicCompact();
 
   const header = `<header class="vtt-ms-hd">
-    <h2>${mj ? 'Sons &amp; musique' : 'Musique'}</h2>
-    ${live ? '<span class="pill live"><i></i>Diffusé à la table</span>' : ''}
+    <h2>${mj ? 'Diffusion' : 'Musique'}</h2>
+    ${live ? '<span class="pill live"><i></i>En direct</span>' : ''}
     <span class="grow"></span>
+    ${mj ? `<button type="button" class="vtt-ms-lib-switch" aria-pressed="${panel.dataset.library === '1'}">${_mi('note')} Sons</button>
+    <button type="button" class="vtt-ms-mix-switch" aria-pressed="${panel.dataset.mix === '1'}">${_mi('phones')} Volumes</button>` : ''}
     ${mj ? `<button type="button" class="ib${ms.hideTitle ? ' on' : ''}" data-vtt-fn="_vttMusicToggleHideTitle" data-tip="${ms.hideTitle ? 'Réafficher les titres' : 'Masquer tous les titres'}" aria-label="Masquer les titres">${_mi(ms.hideTitle ? 'eyeoff' : 'eye')}</button>
     <button type="button" class="ib" data-vtt-fn="_vttMusicToolsMenu" data-vtt-args="$event" data-tip="Outils" aria-haspopup="menu" aria-label="Outils">${_mi('more')}</button>` : ''}
     <button type="button" class="ib" data-vtt-fn="_vttToggleMusic" data-tip="Fermer · Échap" aria-label="Fermer">${_mi('x')}</button>
@@ -352,11 +352,33 @@ function _renderMusicPanel() {
   // Centralisé pour conserver aussi l'état actif lorsqu'une ambiance seule joue.
   _refreshMusicDockTrigger(ms);
 
-  // Recherche : re-render complet (focus + caret restaurés ci-dessous).
+  const library = panel.querySelector('.vtt-ms-lib-switch');
+  if (library) library.onclick = () => {
+    if (panel.dataset.mix === '1') {
+      panel.dataset.mix = '0';
+      switcher?.setAttribute('aria-pressed', 'false');
+    }
+    panel.dataset.library = panel.dataset.library === '1' ? '0' : '1';
+    library.setAttribute('aria-pressed', String(panel.dataset.library === '1'));
+  };
+  const switcher = panel.querySelector('.vtt-ms-mix-switch');
+  if (switcher) switcher.onclick = () => {
+    if (panel.dataset.library === '1') library.click();
+    panel.dataset.mix = panel.dataset.mix === '1' ? '0' : '1';
+    switcher.setAttribute('aria-pressed', String(panel.dataset.mix === '1'));
+  };
+  // Seule la liste change : ni le champ ni la lecture en cours ne perdent leur état.
   const sf = document.getElementById('vtt-music-search');
   if (sf) {
     sf.value = _musicSearch || '';
-    sf.oninput = e => { _musicSearch = e.target.value; _renderMusicPanel(); };
+    sf.oninput = () => {
+      _musicSearch = sf.value;
+      const tracks = sf.closest('.tracks');
+      tracks.querySelector('.sec-hd')?.remove();
+      tracks.querySelector('.list')?.remove();
+      tracks.insertAdjacentHTML('beforeend', _renderTracks(true));
+      _bindMusicCatalogue(panel);
+    };
   }
   // Mixage personnel : deux canaux généraux et le volume des pistes actives.
   _bindMusicFaders();
@@ -368,39 +390,36 @@ function _renderMusicPanel() {
       if (e.key === 'Escape') e.target.blur();
       return;
     }
-    if (mj && e.key === '/') { e.preventDefault(); document.getElementById('vtt-music-search')?.focus(); return; }
-    if (!_musicState.currentSoundId) return;
+    if (!mj || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (e.key === '/') {
+      e.preventDefault();
+      const search = document.getElementById('vtt-music-search');
+      if (search && !search.getClientRects().length && panel.dataset.library !== '1') library?.click();
+      search?.focus();
+      return;
+    }
+    const bar = e.target.closest('.vtt-music-prog-bar');
+    if (bar && ['Home', 'End', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) _vttSeek(e, bar);
+      return;
+    }
+    if ((e.key === 'Enter' || e.code === 'Space') && e.target.matches('[role="button"]')) {
+      e.preventDefault();
+      if (!e.repeat) e.target.click();
+      return;
+    }
+    if (!_musicState.currentSoundId || (e.code === 'Space' && e.target.closest('button'))) return;
     if (e.code === 'Space') { e.preventDefault(); _vttToggleMusicPause(); }
     else if (e.key === 'ArrowRight' && _musicState.currentPlaylistId) { e.preventDefault(); _vttMusicNext(); }
     else if (e.key === 'ArrowLeft'  && _musicState.currentPlaylistId) { e.preventDefault(); _vttMusicPrev(); }
   };
 
-  // Barre de progression (rafraîchie tant qu'une piste joue).
-  clearInterval(_musicProgTimer);
-  if (_audioEl && !_audioEl.paused) _musicProgTimer = setInterval(_updateMusicProg, 500);
+  _updateMusicProg();
 
   // DnD + clic droit (piste → menu son ; entrée de rail playlist → menu playlist).
-  if (mj) {
-    _initMusicSortable();
-    _bindMusicCategoryDropZones(panel);
-    panel.querySelectorAll('.pl-grip,.t-grip').forEach(grip => {
-      grip.onclick = e => { e.preventDefault(); e.stopPropagation(); };
-    });
-    panel.querySelectorAll('.t[data-sound-id]').forEach(row => {
-      // Clic sur la ligne = lecture, sauf sur un bouton ou juste après un drag.
-      row.onclick = e => {
-        if (_musicDragActive || e.target.closest('button, a, input, .t-grip')) return;
-        _vttPlaySound(row.dataset.soundId, false);
-      };
-      row.oncontextmenu = e => {
-        e.preventDefault();
-        _vttSoundCtxMenu(e, row.dataset.soundId, row.dataset.plctx || undefined);
-      };
-    });
-    panel.querySelectorAll('.pl[data-pl-id]').forEach(el => {
-      el.oncontextmenu = e => { e.preventDefault(); _vttPlaylistCtxMenu(e, el.dataset.plId); };
-    });
-  }
+  if (mj) _bindMusicCatalogue(panel);
 
   // Restaure défilement (liste + rail) + focus/caret de la recherche.
   const list = document.getElementById('vtt-music-list');
@@ -413,6 +432,30 @@ function _renderMusicPanel() {
   }
 }
 
+function _bindMusicCatalogue(panel) {
+  for (const btn of panel.querySelectorAll('button[data-tip]:not([aria-label])')) btn.setAttribute('aria-label', btn.dataset.tip);
+  _initMusicSortable();
+  panel.querySelectorAll('.pl-grip,.t-grip').forEach(grip => {
+    grip.onclick = e => { e.preventDefault(); e.stopPropagation(); };
+  });
+  panel.querySelectorAll('.t[data-sound-id]').forEach(row => {
+    // Clic sur la ligne = lecture, sauf sur un bouton ou juste après un drag.
+    row.onclick = e => {
+      if (_musicDragActive || e.target.closest('button, a, input, .t-grip')) return;
+      if (row.classList.contains('cur')) _vttToggleMusicPause();
+      else if (row.dataset.plctx) _vttPlayPlaylist(row.dataset.plctx, false, row.dataset.soundId);
+      else _vttPlaySound(row.dataset.soundId, false);
+    };
+    row.oncontextmenu = e => {
+      e.preventDefault();
+      _vttSoundCtxMenu(e, row.dataset.soundId, row.dataset.plctx || undefined);
+    };
+  });
+  panel.querySelectorAll('.pl[data-pl-id]').forEach(el => {
+    el.oncontextmenu = e => { e.preventDefault(); _vttPlaylistCtxMenu(e, el.dataset.plId); };
+  });
+}
+
 const _volumeControlSelector = 'input[data-vtt-volume-channel]';
 function _syncVolumeControl(input) {
   const { vttVolumeChannel: channel, vttVolumeSound: soundId } = input.dataset;
@@ -422,7 +465,7 @@ function _syncVolumeControl(input) {
   input.value = pct;
   input.style.setProperty('--v', `${pct}%`);
   const out = input.parentElement.querySelector('output');
-  if (out) out.textContent = soundId ? `${pct}%` : pct;
+  if (out) out.textContent = `${pct}%`;
 }
 
 // Relié après le rendu du panneau, de la zone « à l'antenne », ou du réglage
@@ -470,7 +513,7 @@ function _openTrackVolume(sound) {
 function _playlistSecHd(p, ms) {
   const active = ms.playing && ms.currentPlaylistId === p.id;
   return `<span class="dot" style="background:${p.color || '#6366f1'}"></span><h3>${_esc(p.name)}</h3>
-    <button type="button" class="btn${active ? ' ghost' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${p.id}|false">${_mi(active && !ms.paused ? 'pause' : 'play')}${active ? (ms.paused ? 'Reprendre' : 'En cours') : 'Lire'}</button>
+    <button type="button" class="btn${active ? ' ghost' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${p.id}|false">${_mi(active && !ms.paused ? 'pause' : 'play')}${active ? (ms.paused ? 'Reprendre' : 'Pause') : 'Lire'}</button>
     <button type="button" class="ib${active && ms.shuffle ? ' on' : ''}" data-vtt-fn="_vttPlayPlaylist" data-vtt-args="${p.id}|true" data-tip="Lecture aléatoire">${_mi('shuffle')}</button>
     <button type="button" class="ib" data-vtt-fn="_vttPlaylistCtxMenu" data-vtt-args="$event|${p.id}" data-tip="Renommer, couleur, supprimer" aria-haspopup="menu">${_mi('more')}</button>`;
 }
@@ -491,20 +534,18 @@ function _reflectPlaybackUi() {
   const ms = _musicState;
   const playing = !!(ms.playing && ms.currentSoundId);
   const curSound = playing ? _sounds.find(s => s.id === ms.currentSoundId) : null;
-  const live = playing && !ms.paused;
+  const live = (playing && !ms.paused) || ms.ambienceSoundId;
 
   // 1) Zone « air » (en cours + contrôles + prog + ambiance + faders).
   air.outerHTML = _renderAir(curSound, ms, mj);
   _bindMusicFaders();
-  // La barre de progression a été recréée : relance le rafraîchissement si besoin.
-  clearInterval(_musicProgTimer); _musicProgTimer = null;
-  if (_audioEl && !_audioEl.paused) { _updateMusicProg(); _musicProgTimer = setInterval(_updateMusicProg, 500); }
+  _updateMusicProg();
 
   // 2) En-tête : pastille « Diffusé » + reflet du bouton de la barre de session.
   const hd = panel.querySelector('.vtt-ms-hd');
   if (hd) {
     const existing = hd.querySelector('.pill.live');
-    if (live && !existing) hd.querySelector('h2')?.insertAdjacentHTML('afterend', '<span class="pill live"><i></i>Diffusé à la table</span>');
+    if (live && !existing) hd.querySelector('h2')?.insertAdjacentHTML('afterend', '<span class="pill live"><i></i>En direct</span>');
     else if (!live && existing) existing.remove();
     const hideTitleBtn = hd.querySelector('[data-vtt-fn="_vttMusicToggleHideTitle"]');
     if (hideTitleBtn) {
@@ -522,7 +563,14 @@ function _reflectPlaybackUi() {
     const isCurrent = ms.playing && ms.currentSoundId === id &&
       (inPlaylist ? ms.currentPlaylistId === inPlaylist : true);
     row.classList.toggle('cur', !!isCurrent);
-    row.classList.toggle('isamb', ms.ambienceSoundId === id);
+    const isAmb = ms.ambienceSoundId === id;
+    row.classList.toggle('isamb', isAmb);
+    const ambBtn = row.querySelector('.ib.amb');
+    if (ambBtn) {
+      ambBtn.classList.toggle('on', isAmb);
+      ambBtn.dataset.tip = isAmb ? 'Couper l’ambiance' : 'En ambiance (par-dessus)';
+      ambBtn.setAttribute('aria-label', ambBtn.dataset.tip);
+    }
     const ph = row.querySelector('.n .ph');
     if (ph) ph.innerHTML = _mi(isCurrent && !ms.paused ? 'pause' : 'play');
   });
@@ -562,14 +610,30 @@ function _applyMusicCompact() {
 
 function _setMusicSel(sel) { _musicSel = sel; _musicSearch = ''; _renderMusicPanel(); }
 
+function _trackTiming() {
+  const ms = _musicState;
+  const live = _audioEl?.dataset.soundId === ms.currentSoundId ? _audioEl : null;
+  const duration = live?.duration || _durCache.get(ms.currentSoundId) || _sounds.find(s => s.id === ms.currentSoundId)?.duration;
+  const d = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const c = ms.paused && Number.isFinite(ms.pauseSeconds) ? ms.pauseSeconds : live?.currentTime || 0;
+  return { c, d };
+}
+
 function _updateMusicProg() {
-  if (!_audioEl) return;
+  if (document.hidden || document.getElementById('vtt-music-panel')?.dataset.open !== '1') return;
   const fill = document.getElementById('vtt-music-prog-fill');
   const time = document.getElementById('vtt-music-prog-time');
-  const d = _audioEl.duration || 0;
-  const c = _audioEl.currentTime || 0;
-  if (fill) fill.style.width = d ? `${(c/d)*100}%` : '0%';
-  if (time) time.textContent = `${_fmtTime(c)} / ${_fmtTime(d)}`;
+  const bar = fill?.closest('.vtt-music-prog-bar');
+  if (!bar) return;
+  const { c, d } = _trackTiming();
+  fill.style.width = d ? `${Math.min(100, (c/d)*100)}%` : '0%';
+  time.textContent = `${_fmtTime(c)} / ${d ? _fmtTime(d) : '—'}`;
+  if (STATE.isAdmin) {
+    bar.setAttribute('aria-valuemax', String(Math.floor(d)));
+    bar.setAttribute('aria-valuenow', String(Math.floor(Math.min(c, d))));
+    bar.setAttribute('aria-valuetext', time.textContent);
+    bar.setAttribute('aria-disabled', String(!d));
+  }
 }
 
 function _fmtTime(s) {
@@ -592,7 +656,8 @@ function _msDur(s) {
 // Anti-« clic-lecture » après un glisser-déposer (le clic de fin de drag doit
 // être ignoré). Posé par Sortable onStart, relâché peu après onEnd.
 let _musicDragActive = false;
-let _musicDropPlaylistId = null;
+let _musicDropPlaylist = null;
+const _musicPointerEvents = ['pointermove', 'touchmove'];
 let _musicDraggedSoundId = null;
 let _musicTrackDropMarker = null;
 
@@ -610,41 +675,31 @@ function _markMusicTrackDrop(element, after) {
 }
 
 function _stopMusicDropTracking() {
-  const target = _musicDropPlaylistId;
-  _musicDropPlaylistId = null;
+  _musicPointerEvents.forEach(name => window.removeEventListener(name, _updateMusicPlaylistDropTarget, true));
+  _musicDropPlaylist?.classList.remove('drop');
+  _musicDropPlaylist = null;
   _musicDraggedSoundId = null;
   _clearMusicTrackDropMarker();
-  document.querySelectorAll('.vtt-music-panel .pl.drop').forEach(el => el.classList.remove('drop'));
-  return target;
 }
 
-// Les catégories utilisent le DnD natif comme simples zones de dépôt. Aucun
-// Sortable imbriqué ni listener global de pointeur : le coût reste constant.
-function _bindMusicCategoryDropZones(panel) {
-  _stopMusicDropTracking();
-  panel.querySelectorAll('.pl[data-drop]').forEach(el => {
-    el.ondragover = event => {
-      if (!_musicDraggedSoundId) return;
-      event.preventDefault();
-      el.classList.add('drop');
-    };
-    el.ondragleave = event => {
-      if (!event.relatedTarget || !el.contains(event.relatedTarget)) el.classList.remove('drop');
-    };
-    el.ondrop = event => {
-      if (!_musicDraggedSoundId) return;
-      event.preventDefault();
-      event.stopPropagation();
-      _musicDropPlaylistId = el.dataset.drop || null;
-      el.classList.remove('drop');
-    };
-  });
+function _musicPlaylistUnderPointer(event) {
+  const point = event?.changedTouches?.[0] || event?.touches?.[0] || event;
+  if (!Number.isFinite(point?.clientX) || !Number.isFinite(point?.clientY)) return null;
+  return document.elementFromPoint(point.clientX, point.clientY)?.closest('.vtt-music-panel .pl[data-drop]') || null;
+}
+
+function _updateMusicPlaylistDropTarget(event) {
+  if (!_musicDraggedSoundId) return;
+  const next = _musicPlaylistUnderPointer(event);
+  if (next === _musicDropPlaylist) return;
+  _musicDropPlaylist?.classList.remove('drop');
+  _musicDropPlaylist = next;
+  next?.classList.add('drop');
 }
 
 function _finishMusicDrag() {
-  const target = _stopMusicDropTracking();
+  _stopMusicDropTracking();
   setTimeout(() => { _musicDragActive = false; }, 60);
-  return target;
 }
 
 async function _addMusicSoundToPlaylist(playlistId, soundId) {
@@ -691,12 +746,12 @@ function _renderRail() {
       <div class="pl-sep"></div>
       ${_playlists.map(p => railRow(p.id, p.name, p.color, (p.soundIds || []).length, null, p.id)).join('')}
     </div>
-    <button type="button" class="rail-add" data-vtt-fn="_vttCreatePlaylist">${_mi('plus')}Nouvelle playlist</button>
+    <button type="button" class="rail-add" aria-label="Nouvelle playlist" data-vtt-fn="_vttCreatePlaylist">${_mi('plus')}Nouvelle playlist</button>
   </aside>`;
 }
 
 // Colonne droite : recherche + Ajouter + en-tête de sélection + liste de pistes.
-function _renderTracks() {
+function _renderTracks(resultsOnly = false) {
   const mj = STATE.isAdmin;
   const q = _norm((_musicSearch || '').trim());
   const snd = id => _sounds.find(s => s.id === id);
@@ -725,18 +780,20 @@ function _renderTracks() {
     body = ps.length ? ps.map((s, i) => _trackRow(s, 'pool', i, mj)).join('') : `<div class="empty">Tous les sons sont rangés.</div>`;
   } else {
     const p = _playlists.find(x => x.id === _musicSel);
-    if (!p) { _musicSel = 'all'; return _renderTracks(); }
+    if (!p) { _musicSel = 'all'; return _renderTracks(resultsOnly); }
     head = `<div class="sec-hd">${_playlistSecHd(p, _musicState)}</div>`;
     const sounds = (p.soundIds || []).map(snd).filter(Boolean);
     body = sounds.length ? sounds.map((s, i) => _trackRow(s, p.id, i, mj)).join('') : `<div class="empty">Glissez des sons ici depuis « Tous les sons ».</div>`;
     listAttr = ` data-pl-id="${p.id}"`;
   }
 
+  const results = `${head}<div class="list" id="vtt-music-list"${listAttr}>${body}</div>`;
+  if (resultsOnly) return results;
   const tools = `<div class="tr-hd">
     <label class="search">${_mi('search')}<input id="vtt-music-search" type="search" placeholder="Rechercher un son, une playlist…" value="${_esc(_musicSearch || '')}" autocomplete="off"><kbd>/</kbd></label>
     ${mj ? `<button type="button" class="btn" data-vtt-fn="_vttMusicAddMenu" data-vtt-args="$event" aria-haspopup="menu">${_mi('plus')}Ajouter</button>` : ''}
   </div>`;
-  return `<div class="tracks">${tools}${head}<div class="list" id="vtt-music-list"${listAttr}>${body}</div></div>`;
+  return `<div class="tracks">${tools}${results}</div>`;
 }
 
 // Ligne de piste. ctx : 'all' | 'pool' | <playlistId>. Clic = lecture.
@@ -749,10 +806,10 @@ function _trackRow(s, ctx, i, mj) {
   const isAmb = ms.ambienceSoundId === s.id;
   const titleHidden = s.hideTitle === true;
   const previewing = _previewEl && _previewEl.dataset.soundId === s.id;
-  return `<div class="t${isCurrent ? ' cur' : ''}${isAmb ? ' isamb' : ''}" data-sound-id="${s.id}"${inPlaylist ? ` data-plctx="${inPlaylist}"` : ''} title="${_esc(s.name)}">
+  return `<div class="t${isCurrent ? ' cur' : ''}${isAmb ? ' isamb' : ''}" role="button" tabindex="0" data-sound-id="${s.id}"${inPlaylist ? ` data-plctx="${inPlaylist}"` : ''} title="${_esc(s.name)}">
     ${mj ? `<span class="t-grip" title="Déplacer le titre" aria-label="Déplacer le titre">${_mi('grip')}</span>` : ''}
     <span class="n"><span class="num">${i + 1}</span><span class="ph">${_mi(isCurrent && !paused ? 'pause' : 'play')}</span>${_MS_WAVE}</span>
-    <span class="nm"><span>${_esc(s.name)}</span>${mj && titleHidden ? _mi('eyeoff') : ''}${isAmb ? '<span class="ambtag">AMBIANCE</span>' : ''}</span>
+    <span class="nm"><span>${_esc(s.name)}</span>${mj && titleHidden ? _mi('eyeoff') : ''}</span>
     ${mj ? `<span class="qa">
       <button type="button" class="ib sm" data-vtt-fn="_vttPlayOneShot" data-vtt-args="${s.id}" data-tip="Jouer une fois par-dessus">${_mi('bolt')}</button>
       <button type="button" class="ib sm" data-vtt-fn="_vttPlaySound" data-vtt-args="${s.id}|true" data-tip="Jouer en boucle">${_mi('loop')}</button>
@@ -768,10 +825,9 @@ function _trackRow(s, ctx, i, mj) {
 function _initMusicSortable() {
   _musicSortables.forEach(s => s.destroy()); _musicSortables = [];
   _stopMusicDropTracking();
-  // Le navigateur gère le déplacement natif sur desktop : beaucoup plus fluide
-  // que le clone JS forcé. Sortable conserve automatiquement son fallback tactile.
+  // Le fallback de Sortable laisse la molette disponible pendant le déplacement.
   const dragOpts = {
-    forceFallback: false, fallbackOnBody: true, fallbackClass: 'vtt-ms-drag',
+    fallbackOnBody: true, fallbackClass: 'vtt-ms-drag',
     animation: 100, easing: 'cubic-bezier(.22,.61,.36,1)',
     fallbackTolerance: 4, delay: 100, delayOnTouchOnly: true, touchStartThreshold: 4,
     scrollSensitivity: 48, scrollSpeed: 12, bubbleScroll: false,
@@ -780,7 +836,7 @@ function _initMusicSortable() {
   // Rail : une seule instance pour réordonner les catégories.
   const rail = document.getElementById('vtt-music-rail');
   if (rail) {
-    _musicSortables.push(new Sortable(rail, {
+    _musicSortables.push(makeSortable(rail, {
       ...dragOpts, ghostClass: 'vtt-sort-ghost', chosenClass: 'vtt-sort-chosen',
       draggable: '.pl[data-pl-id]', handle: '.pl-grip', filter: '.ib,.pl-acts',
       scroll: rail, direction: () => rail.closest('.vtt-music-panel')?.classList.contains('compact') ? 'horizontal' : 'vertical',
@@ -812,7 +868,7 @@ function _initMusicSortable() {
   const list = document.getElementById('vtt-music-list');
   const plId = list?.dataset.plId || null;
   if (list) {
-    _musicSortables.push(new Sortable(list, {
+    _musicSortables.push(makeSortable(list, {
       ...dragOpts, animation: 70, ghostClass: 'vtt-sort-ghost', chosenClass: 'vtt-sort-chosen',
       sort: !!plId, scroll: list,
       draggable: '.t[data-sound-id]', handle: '.t-grip', filter: '.ib,.btn,.qa,.grp,.empty,.sec-hd',
@@ -820,6 +876,7 @@ function _initMusicSortable() {
       onStart: evt => {
         _musicDragActive = true;
         _musicDraggedSoundId = evt.item?.dataset?.soundId || null;
+        _musicPointerEvents.forEach(name => window.addEventListener(name, _updateMusicPlaylistDropTarget, { capture: true, passive: true }));
       },
       onMove: (evt, originalEvent) => {
         const related = evt.related;
@@ -841,7 +898,13 @@ function _initMusicSortable() {
         const marker = _musicTrackDropMarker
           ? { soundId:_musicTrackDropMarker.element?.dataset?.soundId, after:_musicTrackDropMarker.after }
           : null;
-        const targetPlaylistId = _finishMusicDrag();
+        // Évalue la catégorie au relâchement, même si la molette a déplacé le
+        // rail sans aucun mouvement intermédiaire de souris.
+        const event = evt.originalEvent;
+        const cancelled = event?.type?.endsWith('cancel');
+        const targetPlaylistId = !cancelled && _musicPlaylistUnderPointer(event)?.dataset.drop;
+        _finishMusicDrag();
+        if (cancelled) return;
         const soundId = evt.item?.dataset?.soundId;
         if (targetPlaylistId && targetPlaylistId !== plId) {
           await _addMusicSoundToPlaylist(targetPlaylistId, soundId);
@@ -881,18 +944,18 @@ function _renderAir(curSound, ms, mj) {
 
   // ── Canal Musique ──
   let title;
-  if (!curSound) title = `<div class="np-title idle"><b>Rien en lecture</b></div>`;
-  else if (!mj && hidden) title = `<div class="np-title">${_MS_WAVE}<b>Ambiance en cours…</b></div>`;
+  if (!curSound) title = `<div class="np-title idle"><b>${ms.playing && ms.currentSoundId ? (paused ? 'Piste en pause' : 'Piste indisponible') : 'Aucune piste'}</b></div>`;
+  else if (!mj && hidden) title = `<div class="np-title">${_MS_WAVE}<b>Titre masqué</b></div>`;
   else title = `<div class="np-title">${_MS_WAVE}<b>${_esc(curSound.name)}</b>${mj && hidden ? `<span class="masked">${_mi('eyeoff')}Masqué</span>` : ''}</div>`;
 
   const src = (curSound && mj)
     ? `<div class="np-src">${pl
-        ? `<span class="dot" style="background:${pl.color || '#6366f1'}"></span>${_esc(pl.name)} <em>· ${(pl.soundIds || []).indexOf(curSound.id) + 1}/${(pl.soundIds || []).length}${ms.shuffle ? ' · aléatoire' : ''}</em>`
+        ? `<span class="dot" style="background:${pl.color || '#6366f1'}"></span>${_esc(pl.name)} <em>· ${(ms.playlistIndex || 0) + 1}/${(pl.soundIds || []).length}${ms.shuffle ? ' · aléatoire' : ''}</em>`
         : `<em>Piste seule${ms.loop ? ' · en boucle' : ''}</em>`}</div>`
     : '';
 
   const prog = curSound ? `<div class="prog">
-      <div class="vtt-music-prog-bar prog-bar"${mj ? ' data-vtt-fn="_vttSeek" data-vtt-args="$event|$this"' : ' style="cursor:default"'}><div><b class="vtt-music-prog-fill" id="vtt-music-prog-fill" style="width:0%"></b></div></div>
+      <div class="vtt-music-prog-bar prog-bar"${mj ? ' role="slider" tabindex="0" aria-label="Position de lecture" aria-valuemin="0" data-vtt-fn="_vttSeek" data-vtt-args="$event|$this"' : ' style="cursor:default"'}><div><b class="vtt-music-prog-fill" id="vtt-music-prog-fill" style="width:0%"></b></div></div>
       <time class="vtt-music-prog-time" id="vtt-music-prog-time">0:00 / 0:00</time>
     </div>` : '';
 
@@ -909,50 +972,49 @@ function _renderAir(curSound, ms, mj) {
       <button type="button" class="ib" data-vtt-fn="_vttStopMusic" data-tip="Arrêter" aria-label="Arrêter la musique">${_mi('stop')}</button>
     </div>` : '';
 
-  const trackVol = ms.playing && ms.currentSoundId ? _renderTrackVolume(ms.currentSoundId, 'music') : '';
-  const music = `<div class="ch music${paused ? ' paused' : ''}"><span class="ch-tag">Musique</span><div class="ch-main">${title}${src}${prog}${trackVol}</div>${ctrls}</div>`;
-
-  // ── Canal Ambiance ── (toujours visible MJ ; joueur : seulement si active)
+  const trackVol = ms.playing && ms.currentSoundId ? _renderTrackVolume(ms.currentSoundId, 'music', 'Piste') : '';
+  const music = `<div class="vtt-ms-channel music${paused ? ' paused' : ''}">
+    <div class="vtt-ms-caption"><span>${paused ? 'En pause' : 'Musique'}</span>${src}</div>
+    ${title}${prog}${ctrls}
+  </div>`;
   const ambId = ms.ambienceSoundId || null;
   const ambSound = ambId ? _sounds.find(s => s.id === ambId) : null;
-  const ambName = ambId ? (mj && ambSound ? _esc(ambSound.name) : 'Ambiance en cours…') : 'Aucune ambiance';
-  const amb = (mj || ambId)
-    ? `<div class="ch amb"><span class="ch-tag">Ambiance</span><div class="ch-main">
-      <div class="amb-row${ambId ? '' : ' idle'}">${ambId ? _MS_WAVE : ''}<b>${ambName}</b></div>
-      ${ambId ? _renderTrackVolume(ambId, 'ambience', 'Cette ambiance') : ''}
-    </div>${mj && ambId ? `<button type="button" class="ib sm" data-vtt-fn="_vttStopAmbience" data-tip="Couper l'ambiance">${_mi('stop')}</button>` : '<span></span>'}</div>`
-    : '';
-
-  // Les deux volumes généraux restent accessibles, même sans piste active.
-  const fader = (id, outId, channel, cls, label, name) => `<div class="fader ${cls}"><output id="${outId}" aria-hidden="true"></output><input type="range" id="${id}" min="0" max="100" step="1" data-vtt-volume-channel="${channel}" aria-label="${name}"><label for="${id}">${label}</label></div>`;
-  const mix = `<div class="mix" role="group" aria-label="Volumes généraux">
-    <small>Volumes généraux</small><div class="mix-faders">
-      ${fader('vtt-music-vol', 'vtt-music-vol-out', 'music', 'm', 'Mus.', 'Volume général de la musique')}
-      ${fader('vtt-music-amb-vol', 'vtt-music-amb-out', 'ambience', 'a', 'Amb.', 'Volume général des ambiances')}
-    </div>
+  const ambName = ambId ? (mj && ambSound ? _esc(ambSound.name) : 'En boucle') : 'Aucune';
+  const amb = `<div class="vtt-ms-channel amb">
+    <span>Ambiance</span>
+    <div class="amb-row${ambId ? '' : ' idle'}">${ambId ? _MS_WAVE : ''}<b>${ambName}</b></div>
+    ${mj && ambId ? `<button type="button" class="ib sm" data-vtt-fn="_vttStopAmbience" aria-label="Couper l’ambiance" data-tip="Couper l’ambiance">${_mi('stop')}</button>` : ''}
   </div>`;
-
+  const master = (id, channel, label) => `<label class="vtt-ms-master ${channel}">
+    <span>${label}</span>
+    <input type="range" id="${id}" min="0" max="100" step="1" data-vtt-volume-channel="${channel}" aria-label="Volume général : ${label}">
+    <output id="${id}-out" aria-hidden="true"></output>
+  </label>`;
+  const mix = `<section class="vtt-ms-mixer" aria-label="Mes volumes">
+    <strong>${_mi('phones')} Mon écoute</strong>
+    <div>${master('vtt-music-vol', 'music', 'Musique')}${trackVol}</div>
+    <div>${master('vtt-music-amb-vol', 'ambience', 'Ambiance')}${ambId ? _renderTrackVolume(ambId, 'ambience', 'Piste') : ''}</div>
+  </section>`;
   return `<div class="air"><div class="air-chs">${music}${amb}</div>${mix}</div>`;
 }
 
 // ── Seek sur clic barre de progression (MJ) ────────────────────────
-// Clic = sauter à la position cliquée. Pour une piste partagée non bouclée,
-// on rediffuse la position à toute la table en réécrivant `startedAt` (le
-// mécanisme de sync existant) + un `seekVersion` qui fait re-seeker les clients
-// déjà en lecture. Boucle / pause → seek local au MJ uniquement.
+// Seul le MJ change la position commune. Pendant une pause, la nouvelle
+// position reste figée jusqu'à la reprise, quel que soit le mode de lecture.
 async function _vttSeek(e, bar) {
-  if (!STATE.isAdmin || !_audioEl || !_audioEl.duration) return;
+  if (!STATE.isAdmin || !_musicState.playing) return;
+  const { c, d } = _trackTiming();
+  if (!d) return;
   const rect = bar.getBoundingClientRect();
-  const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-  const target = ratio * _audioEl.duration;
-  _audioEl.currentTime = target;   // feedback immédiat côté MJ
-  _updateMusicProg();
-  if (_musicState.loop || _musicState.paused) return;   // pas de sync pertinente → local
-  _lastAppliedSeek = (_musicState.seekVersion || 0) + 1; // déjà appliqué localement
-  await _setMusicState({
-    startedAt: Timestamp.fromMillis(Date.now() - Math.round(target * 1000)),
-    seekVersion: _lastAppliedSeek,
-  });
+  const raw = e.key ? ({ Home:0, End:d, ArrowLeft:c-5, ArrowDown:c-5,
+    ArrowRight:c+5, ArrowUp:c+5 }[e.key]) : d * (e.clientX - rect.left) / rect.width;
+  if (!Number.isFinite(raw)) return;
+  const target = Math.max(0, Math.min(d - 0.05, raw));
+  const seekVersion = (_musicState.seekVersion || 0) + 1;
+  await _setMusicState(_musicState.paused
+    ? { pauseSeconds:target, seekVersion }
+    : { startedAt:Timestamp.fromMillis(Date.now() - Math.round(target * 1000)), seekVersion });
+  if (e.key) document.querySelector('#vtt-music-panel [role="slider"].prog-bar')?.focus({ preventScroll:true });
 }
 
 // ── Lecture / contrôles ─────────────────────────────────────────────
@@ -968,55 +1030,40 @@ async function _vttPlaySound(soundId, loop) {
     startedAt:serverTimestamp() });
 }
 
-async function _vttPlayPlaylist(playlistId, shuffle) {
-  const pl = _playlists.find(p=>p.id===playlistId);
-  if (!pl || !pl.soundIds?.length) return;
+async function _vttPlayPlaylist(playlistId, shuffle, startId = null) {
+  const pl = _playlists.find(p => p.id === playlistId);
+  if (!pl?.soundIds?.length) return;
   const ms = _musicState;
-  // Toggle si même playlist + même mode
-  if (ms.playing && ms.currentPlaylistId===playlistId && !!ms.shuffle===!!shuffle)
-    return _vttStopMusic();
-  // Ordre (Fisher-Yates si shuffle)
-  const order = pl.soundIds.map((_,i)=>i);
-  if (shuffle) {
-    for (let i=order.length-1;i>0;i--) {
-      const j=Math.floor(Math.random()*(i+1));
-      [order[i],order[j]]=[order[j],order[i]];
-    }
+  const active = ms.playing && ms.currentPlaylistId === playlistId;
+  // Le bouton lecture pilote la pause ; le bouton aléatoire change seulement la suite.
+  if (active && !startId) {
+    if (!shuffle) return _vttToggleMusicPause();
+    const order = playlistOrder(pl.soundIds, { shuffle:!ms.shuffle, currentId:ms.currentSoundId, slot:ms.playlistIndex });
+    return _setMusicState({ shuffle:!ms.shuffle, shuffleOrder:order });
   }
-  const soundId = pl.soundIds[order[0]];
-  const sound = _sounds.find(s => s.id === soundId);
+  const random = startId ? !!(active && ms.shuffle) : !!shuffle;
+  const order = playlistOrder(pl.soundIds, { shuffle:random });
+  const index = startId ? order.indexOf(pl.soundIds.indexOf(startId)) : order.findIndex(i => _sounds.some(s => s.id === pl.soundIds[i]));
+  const sound = _sounds.find(s => s.id === pl.soundIds[order[index]]);
+  if (!sound) return showNotif('Cette playlist ne contient aucun son disponible.', 'info');
   await _setMusicState({ playing:true, paused:false,
-    currentSoundId:soundId, currentPlaylistId:playlistId,
-    loop:false, shuffle:!!shuffle, shuffleOrder:order, playlistIndex:0,
-    currentTitleHidden:sound?.hideTitle === true,
-    startedAt:serverTimestamp() });
+    currentSoundId:sound.id, currentPlaylistId:playlistId,
+    loop:false, shuffle:random, shuffleOrder:order, playlistIndex:index,
+    currentTitleHidden:sound.hideTitle === true, startedAt:serverTimestamp() });
 }
 
-async function _vttMusicNext() {
+function _stepMusicPlaylist(step) {
   const ms = _musicState;
-  if (!ms.currentPlaylistId) return;
-  const pl = _playlists.find(p=>p.id===ms.currentPlaylistId); if (!pl) return;
-  const order = ms.shuffleOrder || pl.soundIds.map((_,i)=>i);
-  const nextIdx = ((ms.playlistIndex||0) + 1) % order.length;
-  const soundId = pl.soundIds[order[nextIdx]];
-  const sound = _sounds.find(s => s.id === soundId);
-  await _setMusicState({ ...ms, playlistIndex:nextIdx,
-    currentSoundId:soundId, currentTitleHidden:sound?.hideTitle === true,
-    startedAt:serverTimestamp() });
+  const pl = _playlists.find(p => p.id === ms.currentPlaylistId);
+  if (!pl) return;
+  const next = playlistStep(pl.soundIds || [], ms, step, new Set(_sounds.map(s => s.id)));
+  if (!next) return _vttStopMusic();
+  const sound = _sounds.find(s => s.id === next.currentSoundId);
+  return _setMusicState({ ...next, paused:false, currentTitleHidden:sound?.hideTitle === true, startedAt:serverTimestamp() });
 }
 
-async function _vttMusicPrev() {
-  const ms = _musicState;
-  if (!ms.currentPlaylistId) return;
-  const pl = _playlists.find(p=>p.id===ms.currentPlaylistId); if (!pl) return;
-  const order = ms.shuffleOrder || pl.soundIds.map((_,i)=>i);
-  const prevIdx = ((ms.playlistIndex||0) - 1 + order.length) % order.length;
-  const soundId = pl.soundIds[order[prevIdx]];
-  const sound = _sounds.find(s => s.id === soundId);
-  await _setMusicState({ ...ms, playlistIndex:prevIdx,
-    currentSoundId:soundId, currentTitleHidden:sound?.hideTitle === true,
-    startedAt:serverTimestamp() });
-}
+function _vttMusicNext() { return _stepMusicPlaylist(1); }
+function _vttMusicPrev() { return _stepMusicPlaylist(-1); }
 
 // Bascule la boucle du son courant (mode single uniquement — appliquée en direct
 // via _syncMusicPlayback sans redémarrer la piste).
@@ -1027,8 +1074,15 @@ async function _vttToggleLoop() {
 }
 
 async function _vttToggleMusicPause() {
+  if (!_musicState.currentSoundId) return;
   const paused = !_musicState.paused;
-  await _setMusicState({ ..._musicState, paused });
+  const current = _audioEl?.dataset.soundId === _musicState.currentSoundId ? _audioEl : null;
+  const position = paused ? current?.currentTime : (_musicState.pauseSeconds ?? current?.currentTime);
+  // Le temps passé en pause ne doit pas compter comme du temps de lecture.
+  if (!Number.isFinite(position)) return _setMusicState({ paused, pauseSeconds:null });
+  return _setMusicState(paused
+    ? { paused, pauseSeconds:position }
+    : { paused, pauseSeconds:null, startedAt:Timestamp.fromMillis(Date.now() - Math.round(position * 1000)) });
 }
 
 async function _vttStopMusic() {
@@ -1106,7 +1160,6 @@ function _killAudio() {
     if (_audioEl._errorHandler)  _audioEl.removeEventListener('error', _audioEl._errorHandler);
     _audioEl.src=''; _audioEl=null;
   }
-  clearInterval(_musicProgTimer); _musicProgTimer=null;
 }
 
 function _killAmbience() {
@@ -1237,7 +1290,6 @@ function _fadeOutAndDispose(el, ms) {
 // Fondu de sortie de la piste principale courante, puis nettoyage.
 function _fadeOutCurrent(ms) {
   const el = _audioEl;
-  clearInterval(_musicProgTimer); _musicProgTimer = null;
   _audioEl = null;
   _fadeOutAndDispose(el, ms);
 }
@@ -1311,9 +1363,12 @@ function _resetMusicState(keepAudio = false) {
 // puis Firestore propage l'état à la table. S'appuyer seulement sur onSnapshot
 // introduisait plusieurs secondes de latence selon le réseau/cache local.
 function _setMusicState(patch) {
-  if (!aid()) return Promise.resolve();
+  if (!STATE.isAdmin || !aid()) return Promise.resolve();
   _syncMusicPlayback({ ..._musicState, ...patch });
-  setDoc(_musicStateRef(), patch, { merge: true }).catch(() => {});
+  setDoc(_musicStateRef(), patch, { merge: true }).catch(err => {
+    console.warn('[vtt] diffusion', err);
+    showNotif('Diffusion non synchronisée avec la table.', 'error');
+  });
   return Promise.resolve();
 }
 
@@ -1339,6 +1394,7 @@ function _syncMusicPlayback(ms) {
 
   if (ms.paused) {
     if (_audioEl && !_audioEl.paused) _audioEl.pause();
+    if (_audioEl?.dataset.soundId === ms.currentSoundId) _restoreMusicTimeline(_audioEl, ms);
     if (panel?.dataset.open==='1') _reflectPlaybackUi();
     return;
   }
@@ -1365,19 +1421,13 @@ function _syncMusicPlayback(ms) {
     _audioEl.loop = ms.loop ?? false;
     // Au retour du Timestamp résolu (ou après un remontage), le lecteur existe
     // déjà : il doit quand même être recalé s'il était parti de zéro.
-    _restoreMusicTimeline(_audioEl, ms);
+    _restoreMusicTimeline(_audioEl, ms, (ms.seekVersion || 0) !== _lastAppliedSeek);
+    _lastAppliedSeek = ms.seekVersion || 0;
     if (_audioEl.paused) {
       _audioEl.play().then(_disarmAutoplayWhenReady).catch(err => {
         if (err.name === 'NotAllowedError') _armAutoplayResume();
         else console.error('[vtt music] reprise play():', err.name, err.message);
       });
-    }
-    // Seek diffusé par le MJ : on rejoue à la position partagée. Gate par
-    // seekVersion → un seul saut par seek (pas de re-seek à chaque resync).
-    const sv = ms.seekVersion || 0;
-    if (sv !== _lastAppliedSeek) {
-      _lastAppliedSeek = sv;
-      _restoreMusicTimeline(_audioEl, ms, true);
     }
     if (panel?.dataset.open==='1') _reflectPlaybackUi();
     return;
@@ -1385,7 +1435,6 @@ function _syncMusicPlayback(ms) {
 
   // Nouveau son — crossfade avec l'ancien (fondu de sortie) + fondu d'entrée.
   const _prevEl = _audioEl;
-  clearInterval(_musicProgTimer); _musicProgTimer = null;
   const el = new Audio(sound.url);
   el.dataset.soundId = ms.currentSoundId;
   el.dataset.playlistId = playlistId;
@@ -1426,11 +1475,11 @@ function _syncMusicPlayback(ms) {
   };
   el.addEventListener('error', el._errorHandler, {once:true});
 
-  // Démarre le timer de progression seulement quand les métadonnées sont chargées
+  // Rien à minuter hors du panneau : la piste signale sa progression.
+  el.addEventListener('timeupdate', _updateMusicProg);
   el.addEventListener('loadedmetadata', () => {
     if (!isCurrent()) return;
     _updateMusicProg();
-    if (!_musicProgTimer && !_musicState.paused) _musicProgTimer = setInterval(_updateMusicProg, 500);
     // Mémorise la durée du son joué (gratuit) → s'affiche dans la bibliothèque.
     if (el.duration > 0) {
       _durCache.set(el.dataset.soundId, Math.round(el.duration));

@@ -57,3 +57,10 @@ test('les portées supérieures conservent la distance Manhattan', () => {
   assert.equal(gridDistanceForRange(1, 1, 2), 2);
   assert.equal(gridDistanceForRange(2, 1, 3), 3);
 });
+
+test('une zone ne révèle pas aux joueurs les pions masqués par le brouillard', () => {
+  const token = {pageId:'a',visible:true};
+  const context = {pageId:'a', isCaster:false, inSight:false};
+  assert.equal(canTargetZoneToken(token,{},context),false);
+  assert.equal(canTargetZoneToken(token,{}, {...context,isAdmin:true}),true);
+});

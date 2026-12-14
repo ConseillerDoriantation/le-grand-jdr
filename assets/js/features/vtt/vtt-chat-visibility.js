@@ -56,3 +56,12 @@ export function trackedCombatResourceValues({ tracker = null, token = null, esti
     : parsedMax;
   return { current, max:parsedMax };
 }
+
+// En contrôle délégué, l'auteur du lancer et le propriétaire du personnage
+// sont deux personnes différentes. Une sauvegarde de la cible ou un tic
+// automatique sont publiés par le client qui résout l'effet : ne pas les signer.
+const PERSONAL_ROLLS = new Set(['roll','dice-free','attack','attack-multi','cast','affliction-cast','craft']);
+
+export function isMyTableRoll(entry, uid) {
+  return !!uid && entry?.authorId === uid && PERSONAL_ROLLS.has(entry.type);
+}

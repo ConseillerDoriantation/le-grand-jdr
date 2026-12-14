@@ -21,7 +21,7 @@ import {
   _calcAfflictionDot, _autoSourceAfflictionDot, _calcEnchantDegats,
   _hasLaceration, _calcLaceration, _calcChance, _calcDrainPct, _calcConcentrationDD, _calcAfflictionDD, scaleSpellDiceFormula,
 } from '../../shared/spell-math.js';
-import { foldText, plural } from '../../shared/html.js';
+import { _esc, foldText, plural } from '../../shared/html.js';
 export {
   _calcAfflictionDot, _autoSourceAfflictionDot, _calcEnchantDegats,
   _hasLaceration, _calcLaceration, _calcDrainPct, _calcAfflictionDD,
@@ -530,14 +530,17 @@ function _comboResumeLines(activeCombos, comboIds, counts, s) {
 export function _autoSourceDegats(s, c) {
   const mainP   = getMainWeapon(c);
   // Override du sort sur la stat de dégâts (override sort > arme principale)
-  const statKey = resolveSpellModifierStat(s, 'degatsStat', mainP.statAttaque || 'force');
+  const statKey = resolveSpellModifierStat(s, 'degatsStat', mainP.statAttaque || mainP.toucherStat || 'force');
   const statLbl = statKey ? (statShort(statKey) || 'For') : '';
   const nbP     = (s.runes||[]).filter(r => r === 'Puissance').length;
   const srcLbl  = statKey ? (s?.degatsStat ? `stat sort (${statLbl})` : statLbl) : 'sans modificateur';
-  const parts   = [mainP.isDefault ? `Poings ${mainP.degats}` : (mainP.nom || 'arme'), srcLbl];
+  const manual = (s?.degats || '').trim();
+  const custom = manual && manual.toLowerCase() !== '= arme';
+  const weapon = mainP.isDefault ? `Poings ${mainP.degats}` : (mainP.nom || 'arme');
+  const parts = [custom ? `Base ${manual}` : weapon, srcLbl];
   if (nbP > 0) parts.push(`Puissance ×${nbP}`);
   if (!usesSpellMastery(s)) parts.push('sans maîtrise');
-  return `auto · ${parts.join(' + ')}`;
+  return parts.join(' · ');
 }
 export function _autoSourceSoin(s, c) {
   const nbProt = protectionRunesFor(s, 'soin');
@@ -552,11 +555,14 @@ export function _autoSourceSoin(s, c) {
     ? `stat sort (${statLbl})`
     : (isMagic ? `magique · stat arme (${statLbl})` : `physique · Constitution (${statLbl})`);
   const masteryStr = isMagic && statKey && !usesSpellMastery(s) ? ' · sans maîtrise' : '';
-  return nbProt > 0
-    ? `auto · base 1d4 +${nbProt}d4 (Protection) · ${natureStr}${masteryStr}`
-    : `auto · base 1d4 · ${natureStr}${masteryStr}`;
+  const manual = (s?.soin || '').trim();
+  const custom = manual && manual.toLowerCase() !== '= base';
+  if (custom && nbProt && !/^\d+d\d+/i.test(manual)) return 'Soin personnalisé · valeur fixe';
+  const bonus = nbProt ? ` · Protection ×${nbProt}` : '';
+  return `Base ${custom ? manual : '1d4'}${bonus} · ${natureStr}${masteryStr}`;
 }
 export function _autoSourceCA(s) {
+  if (s?.ca?.trim()) return 'Classe d’armure personnalisée';
   const nbProt = protectionRunesFor(s, 'ca');
   const ov = getProtectionCAOverride(_spellMatricesCache, s?.noyauTypeId);
   if (nbProt === 0) return 'auto · CA +2 (2 tours)';
@@ -623,13 +629,13 @@ export function _autoValHtml({ fieldId, label, autoValue, autoSource, currentVal
     <div class="cs-spell-autoval ${hasOverride ? 'is-custom' : ''}">
       <div class="cs-spell-autoval-label">${label}</div>
       <div class="cs-spell-autoval-display" id="${fieldId}-display" style="${hasOverride?'display:none':''}">
-        <span class="cs-spell-autoval-val"    id="${fieldId}-autoval">${autoValue || '—'}</span>
-        <span class="cs-spell-autoval-source" id="${fieldId}-source">${autoSource || ''}</span>
+        <span class="cs-spell-autoval-val"    id="${fieldId}-autoval">${_esc(autoValue || '—')}</span>
+        <span class="cs-spell-autoval-source" id="${fieldId}-source">${_esc(autoSource || '')}</span>
         <button type="button" class="cs-spell-autoval-btn" data-action="_enableSortCustom" data-field="${fieldId}">✏️ Custom</button>
       </div>
       <div class="cs-spell-autoval-edit" id="${fieldId}-edit" style="${hasOverride?'':'display:none'}">
         <div class="cs-spell-autoval-edit-row">
-          <input class="input-field" id="${fieldId}" value="${currentValue||''}" placeholder="${placeholder||''}">
+          <input class="input-field" id="${fieldId}" value="${_esc(currentValue ?? '')}" placeholder="${_esc(placeholder || '')}">
           <button type="button" class="cs-spell-autoval-btn" data-action="_disableSortCustom" data-field="${fieldId}">↺ Auto</button>
         </div>
       </div>
@@ -947,13 +953,13 @@ function _buildClassicSortResume(s) {
   const action = { action:'Action', action_bonus:'Action Bonus', reaction:'Réaction' }[s?.actionMode] || 'Action';
   const duration = Math.max(0, parseInt(s?.classicDuration ?? s?.dureeBase) || 0);
   lines.push({
-    icon: '',
+    kind: 'activation', icon: '',
     label: `${action} · ${duration ? `Persistant ${plural(duration, 'tour')}` : 'Instantané'}`,
     detail: s?.cooldownTurns ? `Recharge : ${parseInt(s.cooldownTurns) || 0} tour(s)` : '',
   });
 
   const target = { enemy:'ennemi', ally:'allié', self:'lanceur', any:'toute cible' }[s?.classicTarget] || 'cible';
-  lines.push({ icon:'🎯', label:`Portée ${Math.max(0, parseInt(s?.portee) || 0)} cases`, detail:`Cible : ${target}` });
+  lines.push({ kind:'range', icon:'🎯', label:`Portée ${Math.max(0, parseInt(s?.portee) || 0)} cases`, detail:`Cible : ${target}` });
 
   if (s?.classicEffect === 'damage' && s?.degats) {
     lines.push({ icon:'⚔️', label:String(s.degats), detail:'Dégâts · formule finale' });
@@ -968,13 +974,13 @@ function _buildClassicSortResume(s) {
       detail:selected ? `${plural(selected, 'présélectionnée')} · placement libre dans la portée` : 'Choix au lancement · placement libre dans la portée',
     });
   } else {
-    lines.push({ icon:'✨', label:s?.effet || 'Effet utilitaire', detail:'Aucun dégât ni soin automatique' });
+    lines.push({ kind:'utility', icon:'✨', label:s?.effet || 'Effet utilitaire', detail:'Aucun dégât ni soin automatique' });
   }
 
   const zone = _calcSortZone(s);
   if (zone) {
     const shape = { rect:'rectangle', cross:'croix', diamond:'cercle sur grille' }[zone.shape || s?.zoneShape] || 'rectangle';
-    lines.push({ icon:'📐', label:`Zone ${zone.w}×${zone.h} cases`, detail:`Forme : ${shape} · zone plaçable` });
+    lines.push({ kind:'zone', icon:'📐', label:`Zone ${zone.w}×${zone.h} cases`, detail:`Forme : ${shape} · zone plaçable` });
   }
 
   const stateId = s?.classicStateId || s?.enchantEtatId || s?.afflictionEtatId;
@@ -994,7 +1000,7 @@ function _buildClassicSortResume(s) {
   }
 
   if (s?.effet && s?.classicEffect !== 'utility') {
-    lines.push({ icon:'📝', label:s.effet, detail:'Description' });
+    lines.push({ kind:'description', icon:'📝', label:s.effet, detail:'Description' });
   }
   return lines;
 }
@@ -1023,12 +1029,12 @@ export function _buildSortResume(s, c) {
                     || !!(s.dureeBase && s.dureeBase >= 2));
   const natureStr = isPersistent ? '⏳ Persistant' : '⏱️ Instantané';
   const concDD = isSuspended ? 0 : _calcConcentrationDD(s);
-  lines.push({ icon: '', label: `${actionStr} · ${natureStr}`, detail: concDD ? `JS Sagesse DD ${concDD} si dégâts reçus · jusqu'à 10 tours` : '' });
+  lines.push({ kind:'activation', icon: '', label: `${actionStr} · ${natureStr}`, detail: concDD ? `JS Sagesse DD ${concDD} si dégâts reçus · jusqu'à 10 tours` : '' });
 
   // Portée du sort = portée de l'arme principale équipée (ou Poings = 1 case)
   const mainWp = getMainWeapon(c);
   const wpPortee = parseInt(mainWp.portee) || 1;
-  lines.push({ icon:'📏', label:`Portée ${wpPortee} cases`, detail: mainWp.isDefault ? 'Poings (mains nues)' : `Arme : ${mainWp.nom}` });
+  lines.push({ kind:'range', icon:'📏', label:`Portée ${wpPortee} cases`, detail: mainWp.isDefault ? 'Poings (mains nues)' : `Arme : ${mainWp.nom}` });
 
   // Combos détectés (centralisés dans SORT_COMBOS, MJ peut activer/désactiver)
   const nbPuiss   = runes.filter(r => r === 'Puissance').length;
@@ -1162,7 +1168,7 @@ export function _buildSortResume(s, c) {
     // Sort de terrain : Amplification seule (sans Puissance ni Protection) → 2 tours par défaut
     const isTerrain = zoneCalc.source === 'runes' && nbPuiss === 0 && nbProt === 0;
     if (isTerrain) zoneDetail += ' · 2 tours par défaut (sort de terrain)';
-    lines.push({ icon:'📐', label:`Zone ${zoneCalc.w}×${zoneCalc.h} cases`, detail: zoneDetail });
+    lines.push({ kind:'zone', icon:'📐', label:`Zone ${zoneCalc.w}×${zoneCalc.h} cases`, detail: zoneDetail });
   }
 
   // Déplacement (soi / pousse / attire) — portée 1 à max (legacy : distance fixe)
@@ -1336,14 +1342,14 @@ export function _buildSortResume(s, c) {
   }
 
   // Concentration (rappel JS si pas déjà mentionné)
-  if (concentration && action !== 'action') {
+  if (!isSuspended && concentration && action !== 'action') {
     const dd = _calcConcentrationDD(s) ?? 11;
-    lines.push({ icon:'🧠', label:'Concentration', detail:`JS Sagesse DD ${dd} si dégâts reçus · jusqu'à 10 tours` });
+    lines.push({ kind:'concentration', icon:'🧠', label:'Concentration', detail:`JS Sagesse DD ${dd} si dégâts reçus · jusqu'à 10 tours` });
   }
 
   // Limite MJ (texte libre)
   if (s.mjNotes && s.mjNotes.trim()) {
-    lines.push({ icon:'🔒', label:'Limite MJ', detail: s.mjNotes.trim() });
+    lines.push({ kind:'mjNote', icon:'🔒', label:'Limite MJ', detail: s.mjNotes.trim() });
   }
 
   return lines;
@@ -1356,7 +1362,8 @@ let _spellEntityOverride = null;
 export function setSpellEntity(entity) { _spellEntityOverride = entity || null; }
 
 export function _getCurrentSpellChar() {
-  return _spellEntityOverride || STATE.activeChar || charSession.getCurrentChar() || null;
+  return _spellEntityOverride || (charSession.getCurrentCharTab() === 'sorts' && charSession.getCurrentChar())
+    || STATE.activeChar || charSession.getCurrentChar() || null;
 }
 
 // ── Présentateur partagé : UNE seule vérité d'affichage pour un sort ─────────

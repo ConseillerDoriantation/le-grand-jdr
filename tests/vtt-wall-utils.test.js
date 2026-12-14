@@ -40,7 +40,7 @@ test('une vitre ouverte laisse aussi passer le déplacement', () => {
 
 test('les structures partagent une palette sobre et une légende géométrique', () => {
   assert.deepEqual(VTT_STRUCTURE_STYLE, {
-    casing:'#05080f', wall:'#b9c3d3', wood:'#c98a3a', glass:'#8fdcff', lock:'#ff5a7e',
+    casing:'#081421', wall:'#a1b3c9', wood:'#ffbe5e', glass:'#69ddff', free:'#61efd2', lock:'#ff5a7e',
   });
   for (const kind of ['wall','door-closed','door-open','window-closed','window-open','locked']) {
     const svg = vttStructureLegendSvg(kind);
@@ -48,4 +48,9 @@ test('les structures partagent une palette sobre et une légende géométrique',
     assert.match(svg, /aria-hidden="true"/);
   }
   assert.match(vttStructureLegendSvg('locked'), /#ff5a7e/);
+  for (const kind of ['door-open','window-open']) {
+    assert.ok(vttStructureLegendSvg(kind).includes(VTT_STRUCTURE_STYLE.free));
+  }
+  assert.ok(vttStructureLegendSvg('door-closed').includes(VTT_STRUCTURE_STYLE.wood));
+  assert.ok(vttStructureLegendSvg('window-closed').includes(VTT_STRUCTURE_STYLE.glass));
 });

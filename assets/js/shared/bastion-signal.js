@@ -49,8 +49,8 @@ function _seenAt() {
   catch { return 0; }
 }
 
-export function bastionWallHasUnread() {
-  return _lastActivityAt > 0 && _lastActivityAt > _seenAt();
+export function bastionWallHasUnread(seenAt = 0) {
+  return _lastActivityAt > Math.max(_seenAt(), Number(seenAt) || 0);
 }
 
 export function bastionSignalSnapshot() {

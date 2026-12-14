@@ -36,7 +36,11 @@ test('quick-view v2 navigue dans la liste d origine au clic et au clavier', () =
   assert.match(source, /event\.key === 'ArrowLeft'[^]*event\.key === 'ArrowRight'/);
   assert.match(source, /masteries\.slice\(0, 5\)/);
   assert.match(pages, /characterIds: \(\) => \(STATE\.isAdmin \? allChars : controlledChars\(\)\)\.map/);
-  assert.match(pages, /quickViewChar\(id, \{ list: _dashUi\?\.characterIds\?\.\(\) \|\| \[\] \}\)/);
+  // Le droit de parcourir une fiche ne suffit pas : elle doit également
+  // apparaître dans les résultats, dans l’ordre où ils sont présentés.
+  assert.match(pages, /const allowed = new Set\(_dashUi\?\.characterIds\?\.\(\) \|\| \[\]\)/);
+  assert.match(pages, /Array\.from\(root\.querySelectorAll\('button\[data-action="_dashQuickChar"\]'\)[^]*?\.filter\(charId => allowed\.has\(charId\)\)/);
+  assert.match(pages, /quickViewChar\(id, \{ list \}\)/);
 });
 
 test('quick-view v2 garde deux colonnes et se replie sous 560 px', () => {

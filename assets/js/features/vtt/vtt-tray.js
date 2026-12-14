@@ -10,37 +10,50 @@
 // appelés à l'exécution, pas au chargement du module.
 // ══════════════════════════════════════════════════════════════════════════════
 import { STATE } from '../../core/state.js';
-import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { VS } from './vtt-state.js';
-import Sortable from '../../vendor/sortable.esm.js';
+import { makeSortable } from '../../shared/sortable-helper.js';
 import { db, setDoc, updateDoc, writeBatch } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _esc, _searchIncludes, normalizeImageUrl, plural } from '../../shared/html.js';
 import { promptModal } from '../../shared/modal.js';
 import { resolveMapImageUrl } from './vtt-map-library-utils.js';
+import { sceneBackdrop } from './vtt-scene-utils.js';
 import { _sesRef, _pgRef, _tokRef } from './vtt-refs.js';
 import { TYPE_COLOR, hpColor } from './vtt-constants.js';
 import { _live } from './vtt-effective.js';
 import { _showCtxMenu, _tokenEntityKey, _vttPanelError } from './vtt-utils.js';
+import { sceneFolders, sameSceneList, sceneOrderChanges, nextSceneOrder } from './vtt-scene-list.js';
+import { NPC_BLOCK, npcMatches } from './vtt-npc-window.js';
 import { _drawGrid, _renderMapImages } from './vtt-render.js';
 import { fogRenderWalls, fogUpdateSoon } from './vtt-fog.js';
 import { _renderCombatTracker } from './vtt-combat-tracker.js';
 import { _renderMjRulerRemote } from './vtt-ruler.js';
-import { _renderLibSection } from './vtt-maplib.js';
-import { _MAP_IMG_DEPS, _renderAllTokens, _renderAnnotLayer, _clearHL, _deselect, _canControlToken, _vttPageChanged, _loadBestiaryCatalog } from './vtt.js';
+import { _MAP_IMG_DEPS, _renderAllTokens, _renderAnnotLayer, _clearHL, _deselect, _canControlToken, _vttPageChanged, _vttPlacementCells, _vttCommitPlacement, _vttBringOnlinePlayers, _loadBestiaryCatalog, _playerReserveStatus, _requestNpcReserve, _requestSceneCatalog } from './vtt.js';
+import { refreshSceneRoster } from './vtt-inspector.js';
 import { isTemporarySummonToken, reserveSummonTokens } from './vtt-summon-utils.js';
-import { controlledCharacterTokens, invocableCharacterTokens } from './vtt-token-control.js';
+import { controlledCharacterTokens, invocableCharacterTokens, onlineTokenPlayerId, tokenPlayerNames } from './vtt-token-control.js';
+import { bandPanel, closeBandPanel, showBandPanel } from './vtt-band-panel.js';
 
 let _traySearch       = '';    // filtre texte appliqué à la réserve
 let _reserveFilter    = (() => { try { const value = localStorage.getItem('vtt-reserve-filter') || 'all'; return value === 'online' ? 'player' : value; } catch { return 'all'; } })();
 let _bstSearch        = '';    // filtre texte appliqué au bestiaire
 let _distributionFilter = 'all'; // all | player | npc | bestiary | improvised
+let _placementView = 'reserve';
+let _catalogsInView = false;
+let _reserveEndObserver = null;
+let _npcLimit = NPC_BLOCK;
+let _searchDelay = null;
+function _stopSearchDelay() {
+  clearTimeout(_searchDelay);
+  _searchDelay = null;
+}
 export let _trayTab          = (() => { try { return localStorage.getItem('vtt-tray-tab') || 'reserve'; } catch { return 'reserve'; } })(); // onglet actif du panneau MJ
 let _reserveLayout = 'grid';
 const _reservePicked = new Set();
 let _pageSearch       = '';    // filtre texte appliqué à la liste des pages
 let _pageFolderFilter = (() => { try { return localStorage.getItem('vtt-page-folder-filter') || 'all'; } catch { return 'all'; } })();
-let _reelCompact      = (() => { try { return localStorage.getItem('vtt-bar-mode') === 'compact'; } catch { return false; } })();
+let _reelCompact      = (() => { try { return localStorage.getItem('vtt-bar-mode') !== 'strip'; } catch { return true; } })();
+export const isSceneReelOpen = () => !_reelCompact;
 let _reelSortable     = null;
 let _reelPopoverSortables = [];
 let _reelPopoverOutsideHandler = null;
@@ -63,7 +76,35 @@ let _trayOffOpen = _loadTrayPref('off');
 let _trayNpcOpen = _loadTrayPref('npc');
 
 // Reset du filtre de recherche réserve (appelé par le teardown de vtt.js).
-export function _resetTraySearch() { _traySearch = ''; }
+export function _resetTraySearch() {
+  _stopSearchDelay();
+  _traySearch = _bstSearch = '';
+  _catalogsInView = false;
+  _npcLimit = NPC_BLOCK;
+  _trayHeld = _trayPending = false;
+  _reserveEndObserver?.disconnect();
+  _reserveEndObserver = null;
+  _distributionFilter = 'all';
+  _placementView = 'reserve';
+  _reservePicked.clear();
+}
+
+// Deux inventaires sans recouvrement, une recherche commune et les mêmes
+// catégories. Un PJ lié déjà placé ne réapparaît pas comme doublon en réserve.
+function _placementType(token) {
+  if (token.improvised) return 'improvised';
+  return token.type === 'enemy' ? 'bestiary' : token.type;
+}
+export function _vttPlacementView(view) {
+  _placementView = view === 'stage' ? 'stage' : 'reserve';
+  _refreshDistributionResults();
+}
+function _refreshDistributionResults() {
+  _npcLimit = NPC_BLOCK;
+  const scroller = document.querySelector('#vtt-distribution .vtt-distribution-scroll');
+  if (scroller) scroller.scrollTop = 0;
+  _renderTraySoon();
+}
 
 // ═══════════════════════════════════════════════════════════════════
 // TRAY — panneau latéral MJ
@@ -73,12 +114,20 @@ export function _vttTrayClearSearch() { _traySearch = ''; _renderTraySoon(); }
 export function _vttDistributionSearch(v) {
   _traySearch = String(v || '');
   _bstSearch = _traySearch;
-  _renderTraySoon();
+  _stopSearchDelay();
+  _searchDelay = setTimeout(() => {
+    _searchDelay = null;
+    if (!document.getElementById('vtt-distribution')?.classList.contains('open')) return;
+    if (_traySearch.trim() && Object.values(VS.tokens).some(({data}) => data?.pageId && !VS.pages[data.pageId])) _requestSceneCatalog();
+    _renderTraySoon();
+  }, 160);
+  _refreshDistributionResults();
 }
 export function _vttDistributionFilter(filter) {
   _distributionFilter = ['player', 'npc', 'bestiary', 'improvised'].includes(filter) ? filter : 'all';
+  if (_distributionFilter === 'all' && _placementView === 'reserve') _catalogsInView = true;
   _reserveFilter = _distributionFilter === 'player' ? 'player' : (_distributionFilter === 'npc' || _distributionFilter === 'improvised' ? 'npc' : 'all');
-  _renderTraySoon();
+  _refreshDistributionResults();
 }
 export function _vttReserveFilter(f) { _reserveFilter = f || 'all'; _saveReserveFilter(); _renderTraySoon(); }
 export function _vttReserveLayout(layout) {
@@ -94,52 +143,43 @@ export function _vttReservePick(id, event = null) {
 }
 export function _vttReserveClearPicked() { _reservePicked.clear(); _renderTraySoon(); }
 
-function _reserveFreeCells(count) {
-  const page = VS.activePage;
-  if (!page) return [];
-  const occupied = new Set(Object.values(VS.tokens || {})
-    .map(entry => entry?.data)
-    .filter(token => token?.pageId === page.id)
-    .map(token => `${token.col || 0},${token.row || 0}`));
-  const result = [];
-  const cx = Math.floor(page.cols / 2), cy = Math.floor(page.rows / 2);
-  for (let radius = 0; result.length < count && radius <= Math.max(page.cols, page.rows); radius++) {
-    for (let dy = -radius; dy <= radius && result.length < count; dy++) {
-      for (let dx = -radius; dx <= radius && result.length < count; dx++) {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) !== radius) continue;
-        const col = cx + dx, row = cy + dy, key = `${col},${row}`;
-        if (col < 0 || row < 0 || col >= page.cols || row >= page.rows || occupied.has(key)) continue;
-        occupied.add(key); result.push({ col, row });
-      }
-    }
-  }
-  return result;
+export function sceneReserve(all = Object.values(VS.tokens).map(entry => entry.data)) {
+  const pageId = VS.activePage?.id;
+  const reserveSeen = new Set(all.filter(t => t.pageId === pageId).map(t => _tokenEntityKey(t)).filter(Boolean));
+  return all.filter(t => {
+    if (t.type === 'enemy' || isTemporarySummonToken(t) || t.pageId === pageId) return false;
+    const key = _tokenEntityKey(t);
+    if (!key) return true;
+    if (reserveSeen.has(key)) return false;
+    reserveSeen.add(key);
+    return true;
+  });
 }
+
+const placing = new Set();
 async function _placeReserveTokens(ids) {
-  if (!STATE.isAdmin || !VS.activePage || !ids.length) return;
-  const cells = _reserveFreeCells(ids.length);
-  const results = await Promise.allSettled(ids.map((id, index) => {
-    const cell = cells[index] || { col:Math.floor(VS.activePage.cols / 2), row:Math.floor(VS.activePage.rows / 2) };
-    return updateDoc(_tokRef(id), { pageId:VS.activePage.id, col:cell.col, row:cell.row, visible:true });
-  }));
-  const failed = results.filter(result => result.status === 'rejected').length;
-  if (failed) showNotif(`${plural(failed, 'placement')} impossible${failed > 1 ? 's' : ''}.`, 'error');
-  _reservePicked.clear();
-  _renderTraySoon();
+  const page = VS.activePage;
+  if (!STATE.isAdmin || !page || !ids.length || ids.some(id => placing.has(id))) return;
+  const valid = new Set(sceneReserve().map(t => t.id));
+  const pending = ids.filter(id => valid.has(id));
+  if (!pending.length) { _renderTraySoon(); return; }
+  const cells = _vttPlacementCells(pending.map(id => VS.tokens[id].data));
+  if (!cells.length) return;
+  pending.forEach(id => placing.add(id));
+  try {
+    const ok = await _vttCommitPlacement(pending, cells);
+    if (ok) pending.forEach(id => _reservePicked.delete(id));
+  } finally {
+    pending.forEach(id => placing.delete(id));
+    _renderTraySoon();
+  }
 }
 export function _vttReserveCard(id, event = null) {
   if (event?.shiftKey) return _vttReservePick(id, event);
   return _placeReserveTokens([id]);
 }
 export function _vttReservePlacePicked() { return _placeReserveTokens([..._reservePicked]); }
-export function _vttPlaceOnlineReserve() {
-  const now = Date.now();
-  const ids = Object.values(VS.tokens || {}).map(entry => entry?.data).filter(token =>
-    token?.type === 'player' && token.pageId !== VS.activePage?.id && token.ownerId
-      && VS.presence[token.ownerId] && now - (VS.presence[token.ownerId].lastSeen || 0) < PRESENCE_TTL_MS
-  ).map(token => token.id);
-  return _placeReserveTokens([...new Set(ids)]);
-}
+export function _vttPlaceOnlineReserve() { return _vttBringOnlinePlayers(); }
 
 export async function _vttRevealPageTokens() {
   if (!STATE.isAdmin || !VS.activePage) return;
@@ -204,8 +244,8 @@ function _bestiaryPanelHtml(bsts, total) {
     ? `<div class="vtt-bst-grid">${bsts.map(b => {
         const { img, pv, ca, vit, family } = b;
         const init = (b.nom || '?')[0].toUpperCase();
-        return `<div class="vtt-bst-tile" role="button" tabindex="0" draggable="true" data-vtt-drag="beast:${b.id}" data-vtt-fn="_vttPlaceFromBestiary" data-vtt-args="${b.id}"
-            title="${_esc(b.nom || 'Créature')} · PV ${pv} · clic = centre · glisser sur la carte = à l'endroit voulu">
+        return `<div class="vtt-bst-tile" role="button" tabindex="0" aria-label="Placer ${_esc(b.nom || 'Créature')}" draggable="true" data-pointer-drag data-pointer-ghost="none" data-vtt-drag="beast:${b.id}" data-vtt-fn="_vttPlaceFromBestiary" data-vtt-args="${b.id}"
+            title="${_esc(b.nom || 'Créature')} · PV ${pv} · cliquer puis poser sur la carte · Échap pour terminer">
           <div class="vtt-bst-portrait">${img ? `<img src="${_esc(img)}" alt="${_esc(b.nom || '')}" loading="lazy">` : `<span class="vtt-bst-icon">${_esc(init)}</span>`}</div>
           <div class="vtt-bst-info">
             <div class="vtt-bst-name">${_esc(b.nom || 'Créature')}</div>
@@ -228,8 +268,37 @@ function _bestiaryPanelHtml(bsts, total) {
     <div class="vtt-bst-scroll">${grid}</div>`;
 }
 
+function _watchReserveEnd(marker, panel) {
+  _reserveEndObserver?.disconnect();
+  _reserveEndObserver = null;
+  if (!marker) return;
+  const reveal = () => {
+    if (!marker.isConnected || !panel.classList.contains('open')) return;
+    if (marker.dataset.reserveEnd === 'npc') _npcLimit += NPC_BLOCK;
+    else if (!_catalogsInView) _catalogsInView = true;
+    else return;
+    _renderTraySoon();
+  };
+  if (!window.IntersectionObserver) { reveal(); return; }
+  _reserveEndObserver = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) reveal();
+  }, { root:panel.querySelector('.vtt-distribution-scroll'), rootMargin:'0px 0px 90px' });
+  _reserveEndObserver.observe(marker);
+}
+
 // Coalesce les rafales de snapshots (chrs/npcs/bsts/toks au mount) → 1 render par tick
 let _trayDirty = false;
+let _trayHeld = false, _trayPending = false;
+
+// Ne pas remplacer sous la souris la ligne qui porte le glisser-déposer.
+// PV, présence et chargements tardifs sont appliqués ensemble au relâchement.
+export function holdTray(active) {
+  _trayHeld = active;
+  if (!active && _trayPending) {
+    _trayPending = false;
+    _renderTraySoon();
+  }
+}
 export function _renderTraySoon() {
   if (_trayDirty) return;
   _trayDirty = true;
@@ -241,20 +310,15 @@ export function _renderTray() {
   catch (e) { _vttPanelError('Panneau MJ', e, 'vtt-tray'); }
 }
 export function _renderTrayImpl() {
+  refreshSceneRoster();
   if (!STATE.isAdmin) { _renderPageTabs(); return; }
-  // La nouvelle Distribution expose le bestiaire en permanence : charge le
-  // catalogue dès que ce panneau existe, sans ajouter de listener Firestore.
-  if (_trayTab === 'bestiary' || document.getElementById('vtt-distribution')) void _loadBestiaryCatalog();
-  // Préserve la position de défilement de la vue Scènes : sans ça, reconstruire
-  // la liste des pages + les tokens de scène (au changement de scène) fait
-  // remonter le panneau tout en haut.
-  const _scenesView = document.querySelector('#vtt-tray .vtt-tray-view[data-view="scenes"]');
-  const _scenesScroll = _scenesView ? _scenesView.scrollTop : 0;
-  _renderPageList();
-  _renderLibSection();
-
+  // Les placements du MJ se reconstruisent à la demande à partir du cache.
+  if (!document.getElementById('vtt-distribution')?.classList.contains('open')) return;
+  if (_trayHeld) { _trayPending = true; return; }
+  const sceneName = document.getElementById('vtt-distribution-scene');
+  if (sceneName) sceneName.textContent = VS.activePage?.name || 'Aucune scène active';
   const onlineTs = Date.now();
-  const isOnline = uid => !!(uid && VS.presence[uid] && onlineTs - (VS.presence[uid].lastSeen || 0) < PRESENCE_TTL_MS);
+  const isOnline = token => !!onlineTokenPlayerId(token, VS.characters, VS.presence, onlineTs);
   const inCombat = !!VS.session?.combat?.active;
   // _live recalcule tout l'état effectif (fiche, buffs, états) à chaque appel ;
   // les tris l'appellent dans leurs comparateurs → des centaines d'appels par rendu.
@@ -268,74 +332,95 @@ export function _renderTrayImpl() {
   const all     = Object.values(VS.tokens).map(e => e.data);
   const onPage  = all.filter(t => t.pageId === VS.activePage?.id);
   const blockedSummons = reserveSummonTokens(all);
-  const reserveSeen = new Set();
-  const reserve = all.filter(t => {
-    // Réserve = persos/PNJ qui ne sont PAS sur la scène courante (sur une autre
-    // page ou non placés) → le MJ peut les (ré)invoquer ici. Les ennemis sont
-    // propres à chaque scène (jamais en réserve).
-    if (t.type === 'enemy' || isTemporarySummonToken(t) || t.pageId === VS.activePage?.id) return false;
-    const key = _tokenEntityKey(t);
-    if (!key) return true;
-    if (reserveSeen.has(key)) return false;
-    reserveSeen.add(key); return true;
-  });
+  const reserve = sceneReserve(all);
   const edgeReserveCount = document.getElementById('vtt-edge-reserve-count');
   if (edgeReserveCount) edgeReserveCount.textContent = String(reserve.length);
-  const distributionCount = document.getElementById('vtt-distribution-count');
-  if (distributionCount) distributionCount.textContent = `${onPage.length} en scène · ${reserve.length} à placer`;
-  const distributionCounts = {
-    all: all.length + Object.keys(VS.bestiary || {}).length,
-    player: all.filter(token => token.type === 'player').length,
-    npc: all.filter(token => token.type === 'npc' && !token.improvised).length,
-    bestiary: Object.keys(VS.bestiary || {}).length,
-    improvised: all.filter(token => !!token.improvised).length,
-  };
-  document.querySelectorAll('[data-vtt-distribution-filter]').forEach(button => {
-    const active = button.dataset.vttDistributionFilter === _distributionFilter;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-    const count = button.querySelector('b');
-    if (count) count.textContent = String(distributionCounts[button.dataset.vttDistributionFilter] || 0);
-  });
-
-  const ae = document.activeElement;
-  const focusedSearch = ae?.classList?.contains('vtt-tray-search-input') ? ae.dataset.search : null;
-  const caretPos = focusedSearch != null ? ae.selectionStart : null;
   const tokenInitial = (token, liveData = live(token)) => String(liveData?.displayName || token?.name || '?').trim().charAt(0).toUpperCase() || '?';
-  const playerLabel = token => {
-    const character = token?.characterId ? VS.characters?.[token.characterId] : null;
-    const profile = token?.ownerId ? STATE.adventure?.memberProfiles?.[token.ownerId] : null;
-    return profile?.pseudo || character?.ownerPseudo || VS.presence?.[token?.ownerId]?.pseudo || 'Joueur';
-  };
+  const playerLabel = token => tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence).owner || 'Joueur';
   const sortTokensByName = tokens => [...tokens].sort((a, b) =>
     (live(a).displayName ?? a.name ?? '').localeCompare(live(b).displayName ?? b.name ?? '', 'fr', { sensitivity:'base' }));
 
-  const mkItem = (t) => {
+  const staged = _placementView === 'stage';
+  const filter = _distributionFilter;
+  // Le premier écran de « Tout » attend les PJ avant que sa hauteur ne
+  // déclenche, à tort, le chargement du bestiaire ou des PNJ plus bas.
+  const players = !staged && (filter === 'all' || filter === 'player') ? _playerReserveStatus() : 'ready';
+  const loadingPlayers = players === 'loading';
+  const lazyTail = !staged && filter === 'all' && !_catalogsInView && !_traySearch.trim();
+  const showBestiary = !staged && !lazyTail && (filter === 'all' || filter === 'bestiary');
+  if (showBestiary && !_searchDelay) void _loadBestiaryCatalog();
+  const npcsWindow = !staged && !lazyTail && ['all','npc','improvised'].includes(filter)
+    ? (_searchDelay ? {pending:true} : _requestNpcReserve(filter, _traySearch, _npcLimit)) : null;
+  const moreNpcs = npcsWindow?.more || npcsWindow?.pending;
+  const marker = players === 'unavailable'
+    ? '<div class="vtt-res-retry" role="status">Personnages indisponibles<button type="button" data-vtt-fn="_vttRetryPlayers">Réessayer</button></div>'
+    : loadingPlayers ? '<div class="vtt-res-group-title" role="status">Chargement des personnages…</div>'
+    : lazyTail ? '<div class="vtt-res-group-title" data-reserve-end>PNJ et bestiaire…</div>'
+    : moreNpcs ? `<div class="vtt-res-group-title" ${npcsWindow.pending ? 'role="status"' : 'data-reserve-end="npc"'}>Chargement des PNJ…</div>` : '';
+  const matches = t => {
+    if (filter !== 'all' && _placementType(t) !== filter) return false;
+    if (lazyTail && t.type !== 'player') return false;
+    if (!_traySearch) return true;
+    const npc = VS.npcs?.[t.npcId];
+    if (npc && npcMatches(npc, _traySearch)) return true;
+    return _searchIncludes([live(t).displayName || t.name, t.role, npc?.role, npc?.lieu,
+      t.type === 'player' && playerLabel(t) || '', VS.pages[t.pageId]?.name].filter(Boolean).join(' '), _traySearch);
+  };
+  const bsts = showBestiary ? Object.values(VS.bestiary || {}).filter(b =>
+    !_bstSearch || _searchIncludes([b.nom, b.type, b.famille, b.categorie].filter(Boolean).join(' '), _bstSearch)) : [];
+  const visibleOnPage = onPage.filter(matches);
+  const searched = reserve.filter(matches);
+  const available = searched.length + bsts.length;
+  const reserveIds = new Set(reserve.map(t => t.id));
+  for (const id of _reservePicked) if (!reserveIds.has(id)) _reservePicked.delete(id);
+  const panel = document.getElementById('vtt-distribution');
+  panel.dataset.view = _placementView;
+  panel.querySelectorAll('.vtt-place-scopes button').forEach(button => {
+    const stage = button.dataset.vttArgs === 'stage';
+    button.setAttribute('aria-pressed', String(stage === staged));
+    button.querySelector('span').textContent = stage ? String(visibleOnPage.length)
+      : players === 'unavailable' ? '—' : loadingPlayers || lazyTail || moreNpcs ? (available ? `${available}+` : '…') : String(available);
+  });
+  panel.querySelectorAll('[data-vtt-distribution-filter]').forEach(button => {
+    const active = button.dataset.vttDistributionFilter === filter;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  const distributionCount = document.getElementById('vtt-distribution-count');
+  if (distributionCount) distributionCount.textContent = staged
+    ? 'Clique sur un nom pour le retrouver sur la carte.'
+    : filter === 'bestiary' ? 'Choisis une créature, puis clique sur ses cases.'
+      : 'Clique pour placer au centre ou glisse sur la carte.';
+  const stageSection = panel.querySelector('.vtt-reserve-stage');
+  if (stageSection) stageSection.hidden = !staged;
+  const create = document.getElementById('vtt-improv-launch');
+  const creator = document.getElementById('vtt-improv-card');
+  if (create) create.hidden = staged || !creator?.hidden || !!_traySearch || ['player','bestiary'].includes(filter);
+
+  const mkItem = t => {
     const ld = live(t);
-    const hpKnownL = ld.displayHp !== null && ld.displayHpMax !== null;
-    const hp = hpKnownL ? ld.displayHp : 0, hpm = hpKnownL ? ld.displayHpMax : 1;
-    const rat = hpKnownL ? (hpm > 0 ? Math.max(0, hp / hpm) : 1) : 1;
-    const isSummon = isTemporarySummonToken(t);
-    const actionBtn = t.type === 'enemy'
-      ? `<button type="button" class="vtt-scene-token-remove" data-vtt-fn="_vttDeleteToken" data-vtt-args="${t.id}" title="Supprimer de la scène">×</button>`
-      : `<button type="button" class="vtt-scene-token-remove" data-vtt-fn="_vttRetireToken" data-vtt-args="${t.id}" title="${isSummon ? 'Dissiper cette invocation' : 'Renvoyer en réserve'}">${isSummon ? '×' : '↩'}</button>`;
-    return `<div class="vtt-scene-token ${VS.selected === t.id ? 'active' : ''}${t.visible === false ? ' is-hidden' : ''}" data-vtt-fn="_vttSelectFromTray" role="button" data-vtt-args="${t.id}" title="${_esc(ld.displayName ?? t.name)}${hpKnownL ? ` · PV ${hp}/${hpm}` : ''}${t.visible === false ? ' · Caché aux joueurs' : ''}">
-      <div class="vtt-scene-token-ring" style="--hp:${Math.round(rat * 100)}%;--hc:${hpKnownL ? hpColor(rat) : '#64748b'};--tc:${TYPE_COLOR[t.type] ?? '#888'}">
-      <div class="vtt-tray-dot">
-        ${ld.displayImage
-          ? `<img src="${ld.displayImage}" alt="${_esc(ld.displayName || '')}" style="width:100%;height:100%;border-radius:50%;object-fit:cover">`
-          : `<span>${_esc(tokenInitial(t, ld))}</span>`}
-      </div>
-      </div>
-      ${t.visible === false ? '<span class="vtt-scene-token-hidden" title="Caché aux joueurs">◉̸</span>' : ''}
-      ${actionBtn}
+    const hpKnown = ld.displayHp != null && ld.displayHpMax > 0;
+    const rat = hpKnown ? Math.max(0, Math.min(1, ld.displayHp / ld.displayHpMax)) : 0;
+    const remove = t.type === 'enemy';
+    const name = _esc(ld.displayName || t.name || 'Sans nom');
+    const id = _esc(t.id);
+    const action = remove ? 'Supprimer de la scène' : isTemporarySummonToken(t) ? 'Dissiper cette invocation' : 'Renvoyer en réserve';
+    const details = [t.visible === false ? 'Caché' : '', hpKnown ? `${ld.displayHp}/${ld.displayHpMax} PV` : ''].filter(Boolean).join(' · ');
+    return `<div class="vtt-place-row${VS.selected === t.id ? ' active' : ''}">
+      <button type="button" class="vtt-place-focus" data-vtt-fn="_vttSelectFromTray" data-vtt-args="${id}" title="Centrer sur ${name}">
+        <span class="vtt-place-avatar" style="--hp:${Math.round(rat * 100)}%;--hc:${hpKnown ? hpColor(rat) : 'var(--border)'}">
+          ${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="" loading="lazy">` : _esc(tokenInitial(t, ld))}
+        </span><span>${name}${details ? `<small>${_esc(details)}</small>` : ''}</span>
+      </button>
+      <button type="button" data-vtt-fn="_vttToggleVisible" data-vtt-args="${id}" title="${t.visible === false ? 'Révéler' : 'Masquer'} ${name}">${t.visible === false ? 'Révéler' : 'Masquer'}</button>
+      <button type="button" class="vtt-place-remove" data-vtt-fn="${remove ? '_vttDeleteToken' : '_vttRetireToken'}" data-vtt-args="${id}" aria-label="${action} : ${name}" title="${action}">${remove ? '×' : '↩'}</button>
     </div>`;
   };
 
   const mkResLine = t => {
     const ld = live(t);
     const col = TYPE_COLOR[t.type] ?? '#888';
-    const online = t.type === 'player' && isOnline(t.ownerId);
+    const online = t.type === 'player' && isOnline(t);
     const pageName = t.pageId && t.pageId !== VS.activePage?.id ? (VS.pages[t.pageId]?.name || 'autre scène') : '';
     const hpKnown = ld.displayHp !== null && ld.displayHpMax !== null;
     const level = t.characterId ? Number(VS.characters?.[t.characterId]?.niveau || VS.characters?.[t.characterId]?.level || 0) : 0;
@@ -346,11 +431,11 @@ export function _renderTrayImpl() {
     const statusDot = t.type === 'player'
       ? `<span class="vtt-res-line-status ${online ? 'is-online' : ''}" title="${online ? 'En ligne' : 'Hors ligne'}"></span>` : '';
     const name = _esc(ld.displayName ?? t.name);
-    return `<div class="vtt-res-line ${pageName ? 'is-elsewhere' : ''}${t.type === 'player' && !online ? ' is-offline' : ''}${_reservePicked.has(t.id) ? ' is-picked' : ''}" role="button" tabindex="0" draggable="true" data-vtt-drag="token:${t.id}" data-vtt-fn="_vttReserveCard" data-vtt-args="${t.id}|$event" title="Placer ${name} (clic · Maj+clic pour sélectionner · glisser sur la carte)">
+    return `<div class="vtt-res-line ${pageName ? 'is-elsewhere' : ''}${t.type === 'player' && !online ? ' is-offline' : ''}${_reservePicked.has(t.id) ? ' is-picked' : ''}" role="button" tabindex="0" aria-label="Placer ${name}" draggable="true" data-pointer-drag data-pointer-ghost="none" data-vtt-drag="token:${t.id}" data-vtt-fn="_vttReserveCard" data-vtt-args="${t.id}|$event" title="Placer ${name} (clic · Maj+clic pour sélectionner · glisser sur la carte)">
       ${pageName ? `<span class="vtt-res-where" title="Actuellement sur ${_esc(pageName)}">sur ${_esc(pageName)}</span>` : ''}
-      <button type="button" class="vtt-res-check" data-vtt-fn="_vttReservePick" data-vtt-args="${t.id}|$event" title="Sélectionner" aria-pressed="${_reservePicked.has(t.id)}">✓</button>
+      <button type="button" class="vtt-res-check" data-vtt-fn="_vttReservePick" data-vtt-args="${t.id}|$event" title="Sélectionner" aria-label="Sélectionner ${name}" aria-pressed="${_reservePicked.has(t.id)}">✓</button>
       <span class="vtt-res-line-dot" style="border-color:${col};color:${col}">
-        ${ld.displayImage ? `<img src="${ld.displayImage}" alt="${name}">` : `<span>${_esc(tokenInitial(t, ld))}</span>`}
+        ${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="" loading="lazy">` : `<span>${_esc(tokenInitial(t, ld))}</span>`}
         ${statusDot}
       </span>
       <span class="vtt-res-line-main">
@@ -365,26 +450,18 @@ export function _renderTrayImpl() {
   };
 
   const scEl = document.getElementById('vtt-scene-tokens');
-  if (scEl) {
+  if (scEl && staged) {
     const countEl = document.getElementById('vtt-scene-token-count');
-    if (countEl) countEl.textContent = String(onPage.length);
-      const revealEl = document.getElementById('vtt-scene-reveal-all');
-      const hiddenCount = onPage.filter(token => token.visible === false).length;
-      if (revealEl) {
-        revealEl.hidden = !hiddenCount;
-        revealEl.innerHTML = `Tout révéler <b>${hiddenCount}</b>`;
-      }
-    const pageEl = document.getElementById('vtt-scene-token-page');
-    if (pageEl) pageEl.textContent = VS.activePage?.name || '';
-    const visibleOnPage = onPage.filter(token => {
-      if (_distributionFilter === 'player') return token.type === 'player';
-      if (_distributionFilter === 'npc') return token.type === 'npc' && !token.improvised;
-      if (_distributionFilter === 'bestiary') return token.type === 'enemy' && !token.improvised;
-      if (_distributionFilter === 'improvised') return !!token.improvised;
-      return true;
-    }).filter(token => !_traySearch || _searchIncludes(`${live(token).displayName ?? token.name ?? ''} ${token.role || ''}`, _traySearch));
+    if (countEl) countEl.textContent = String(visibleOnPage.length);
+    const revealEl = document.getElementById('vtt-scene-reveal-all');
+    const hiddenCount = onPage.filter(token => token.visible === false).length;
+    if (revealEl) {
+      // Ne pas suggérer une révélation limitée aux résultats de la recherche.
+      revealEl.hidden = !hiddenCount || !!_traySearch || filter !== 'all';
+      revealEl.textContent = `Tout révéler (${hiddenCount})`;
+    }
     if (!visibleOnPage.length) {
-      scEl.innerHTML = `<div class="vtt-tray-empty">Aucun token sur cette scène</div>`;
+      _setHtmlIfChanged(scEl, `<div class="vtt-tray-empty">${onPage.length ? 'Aucun résultat sur la scène.' : 'La scène est vide.'}</div>`);
     } else {
       const players = sortTokensByName(visibleOnPage.filter(t => t.type === 'player'));
       const npcs    = sortTokensByName(visibleOnPage.filter(t => t.type === 'npc'));
@@ -396,27 +473,16 @@ export function _renderTrayImpl() {
         });
       } else enemies = sortTokensByName(enemies);
       const grp = (label, items) => !items.length ? ''
-        : `<div class="vtt-scene-token-group"><label>${label}</label><div>${items.map(mkItem).join('')}</div></div>`;
-      scEl.innerHTML = grp('Joueurs', players) + grp('PNJ', npcs) + grp('Ennemis', enemies);
+        : `<div class="vtt-place-group"><div class="vtt-res-group-title">${label} · ${items.length}</div>${items.map(mkItem).join('')}</div>`;
+      _setHtmlIfChanged(scEl, grp('Joueurs', players) + grp('PNJ', npcs) + grp('Adversaires', enemies));
     }
   }
 
   const reEl = document.getElementById('vtt-reserve-body');
   if (reEl) {
-    const showReserve = _distributionFilter !== 'bestiary';
-    const filterMatch = t => {
-      if (_distributionFilter === 'player') return t.type === 'player';
-      if (_distributionFilter === 'npc') return t.type === 'npc' && !t.improvised;
-      if (_distributionFilter === 'improvised') return !!t.improvised;
-      if (_reserveFilter === 'offline') return t.type === 'player' && !isOnline(t.ownerId);
-      if (_reserveFilter === 'elsewhere') return !!(t.pageId && t.pageId !== VS.activePage?.id);
-      return true;
-    };
-    const searched = reserve.filter(t =>
-      filterMatch(t)
-      && (!_traySearch || _searchIncludes(`${live(t).displayName ?? t.name ?? ''} ${t.role || ''} ${VS.npcs?.[t.npcId]?.role || ''} ${VS.npcs?.[t.npcId]?.lieu || ''} ${playerLabel(t)} ${VS.pages[t.pageId]?.name || ''}`, _traySearch)));
-    const presentPlayers = sortTokensByName(searched.filter(t => t.type === 'player' && isOnline(t.ownerId)));
-    const absentPlayers  = sortTokensByName(searched.filter(t => t.type === 'player' && !isOnline(t.ownerId)));
+    const showReserve = !staged && filter !== 'bestiary';
+    const presentPlayers = sortTokensByName(searched.filter(t => t.type === 'player' && isOnline(t)));
+    const absentPlayers  = sortTokensByName(searched.filter(t => t.type === 'player' && !isOnline(t)));
     const npcs           = sortTokensByName(searched.filter(t => t.type === 'npc' && !t.improvised));
     const improvised     = sortTokensByName(searched.filter(t => !!t.improvised));
     const mkBlock = (label, items) => {
@@ -428,30 +494,34 @@ export function _renderTrayImpl() {
         + mkBlock('Joueurs hors ligne', absentPlayers)
         + mkBlock('PNJ', npcs)
         + mkBlock('Figurants', improvised)
-      : `<div class="vtt-tray-empty">${reserve.length ? 'Aucun résultat' : 'Réserve vide'}</div>`;
-    const onlineReserveCount = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId)).length;
+      : bsts.length || marker ? '' : `<div class="vtt-tray-empty">${_traySearch || filter !== 'all' ? 'Aucun résultat à placer.' : 'Tous les personnages sont placés.'}</div>`;
+    const onlineReserveCount = reserve.filter(t => t.type === 'player' && isOnline(t)).length;
     const selectionBar = _reservePicked.size ? `<div class="vtt-res-selection"><span><b>${_reservePicked.size}</b> sélectionné${_reservePicked.size > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttReserveClearPicked">Annuler</button><button type="button" class="primary" data-vtt-fn="_vttReservePlacePicked">＋ Placer</button></div>` : '';
+    const selection = document.getElementById('vtt-placement-selection');
+    if (selection) {
+      selection.hidden = staged || !_reservePicked.size;
+      _setHtmlIfChanged(selection, staged ? '' : selectionBar);
+    }
     reEl.hidden = !showReserve;
     _setHtmlIfChanged(reEl, showReserve ? `
       ${blockedSummons.length ? `<div class="vtt-res-summon-warning"><span>🐾 ${plural(blockedSummons.length, 'invocation')} bloquée${blockedSummons.length > 1 ? 's' : ''}</span><button type="button" data-vtt-fn="_vttClearReserveSummons">Dissiper</button></div>` : ''}
-      <div class="vtt-res-scroll vtt-res-cards is-list${_reservePicked.size ? ' is-selecting' : ''}">${list}</div>
-      ${selectionBar}` : '');
+      <div class="vtt-res-scroll vtt-res-cards is-list${_reservePicked.size ? ' is-selecting' : ''}">${list}${marker}</div>` : '');
+    _watchReserveEnd(reEl.querySelector('[data-reserve-end]'), panel);
 
     const bringEl = document.getElementById('vtt-bring-group');
     if (bringEl) {
-      const onlineReserve = reserve.filter(t => t.type === 'player' && isOnline(t.ownerId));
+      const onlineReserve = reserve.filter(t => t.type === 'player' && isOnline(t));
       const pageNames = [...new Set(onlineReserve.map(token => VS.pages?.[token.pageId]?.name).filter(Boolean))];
-      bringEl.hidden = !onlineReserveCount || !['all','player'].includes(_distributionFilter);
-      bringEl.innerHTML = !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${plural(onlineReserveCount, 'joueur')} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '';
+      bringEl.hidden = staged || !!_traySearch || !onlineReserveCount || !['all','player'].includes(_distributionFilter);
+      _setHtmlIfChanged(bringEl, !bringEl.hidden ? `<div class="vtt-bring-avatars">${onlineReserve.slice(0,4).map(token => { const ld = live(token); const initial = tokenInitial(token, ld); return `<span>${ld.displayImage ? `<img src="${_esc(ld.displayImage)}" alt="">` : _esc(initial)}</span>`; }).join('')}</div><span><b>${plural(onlineReserveCount, 'personnage')} en ligne</b><small>${pageNames.length === 1 ? `sur ${_esc(pageNames[0])}` : pageNames.length > 1 ? `sur ${pageNames.length} autres scènes` : 'à placer sur cette scène'}</small></span><button type="button" data-vtt-fn="_vttBringOnlinePlayers">Amener</button>` : '');
     }
   }
 
   const beEl = document.getElementById('vtt-bestiary-body');
   if (beEl) {
-    const showBestiary = _distributionFilter === 'all' || _distributionFilter === 'bestiary';
-    beEl.hidden = !showBestiary;
-    const bsts = Object.values(VS.bestiary)
-      .filter(b => !_bstSearch || _searchIncludes(b.nom || '', _bstSearch))
+    beEl.hidden = staged || !showBestiary || (!bsts.length && filter !== 'bestiary');
+    if (beEl.hidden) return;
+    const entries = bsts
       .sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr', { sensitivity: 'base' }))
       .map(b => ({
         id: b.id,
@@ -468,21 +538,13 @@ export function _renderTrayImpl() {
     // Firefox plusieurs secondes (« ce script ralentit la page »). On ne reconstruit
     // donc que si ce qui est affiché change (signature légère, sans les images entières).
     const total = Object.keys(VS.bestiary).length;
-    const sig = `${total}§${bsts.map(b => [b.id, b.nom, b.pv, b.ca, b.vit, b.family, b.img.length, b.img.slice(-32)].join('|')).join('§')}`;
+    const sig = JSON.stringify([total, ...entries.map(b => [b.id, b.nom, b.pv, b.ca, b.vit, b.family, b.img.length, b.img.slice(-32)])]);
     if (beEl.__vttSig !== sig) {
       beEl.__vttSig = sig;
-      beEl.innerHTML = _bestiaryPanelHtml(bsts, total);
+      beEl.innerHTML = _bestiaryPanelHtml(entries, total);
     }
   }
 
-  if (focusedSearch != null) {
-    const inp = document.querySelector(`.vtt-tray-search-input[data-search="${focusedSearch}"]`);
-    if (inp) { inp.focus(); if (caretPos != null) { try { inp.setSelectionRange(caretPos, caretPos); } catch { /* input sans sélection (type number…) */ } } }
-  }
-
-  // Restaure le défilement après tous les rebuilds de la vue Scènes (clampé si la
-  // nouvelle scène est plus courte — comportement attendu).
-  if (_scenesView) _scenesView.scrollTop = _scenesScroll;
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -508,6 +570,8 @@ function _pageSmartSort(a, b) {
 
 export function _pageThumbUrl(p) {
   const imgs = Array.isArray(p?.backgroundImages) ? p.backgroundImages : [];
+  const backdrop = sceneBackdrop(imgs);
+  if (backdrop && resolveMapImageUrl(backdrop)) return resolveMapImageUrl(backdrop);
   for (const image of imgs) {
     const resolved = resolveMapImageUrl(image);
     if (resolved) return resolved;
@@ -555,17 +619,31 @@ function _pageCard(p, broadcastId, { showFolder = false } = {}) {
   </div>`;
 }
 
+function sceneCommand(icon, label, action, args) {
+  return { label:`${ri(icon)}<span>${_esc(label)}</span>`, action, args };
+}
+
+const sceneMenuLabel = text => ({label:`<strong class="vtt-scene-menu-heading">${_esc(text)}</strong>`});
+
 export function _pageMenuItems(pageId) {
   const page = VS.pages[pageId];
-  if (!page) return [];
+  if (!page || !STATE.isAdmin) return [];
+  const live = VS.session?.activePageId === pageId;
+  const preview = VS.activePage?.id === pageId;
+  const items = [sceneMenuLabel(page.name || 'Sans nom')];
+  if (!preview) items.push(sceneCommand('eye', live ? 'Rejoindre les joueurs' : 'Ouvrir en privé', '_vttOpenSceneFromPopover', pageId));
+  items.push(sceneCommand('pencil', 'Modifier la scène', '_vttEditPage', pageId));
+  if (!live) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', pageId));
   return [
-    { label:'📡 Envoyer aux joueurs', action:'_vttSendToPage', args:pageId },
-    { label:'▣ Changer la carte…', action:'_vttReplacePageMap', args:pageId },
-    { label:'📁 Déplacer vers…', action:'_vttPageMoveMenu', args:`$event|${pageId}` },
-    { label:'✏️ Modifier la scène', action:'_vttEditPage', args:pageId },
-    { label:'⧉ Dupliquer sans les tokens', action:'_vttDuplicatePage', args:pageId },
+    ...items, '---',
+    sceneCommand('new', 'Ajouter des images…', '_vttAddPageImages', pageId),
+    sceneCommand('scene', 'Remplacer le fond…', '_vttReplacePageMap', pageId),
+    sceneCommand('folder', 'Déplacer vers…', '_vttPageMoveMenu', `$event|${pageId}`),
+    sceneCommand('copy', 'Dupliquer sans les pions', '_vttDuplicatePage', pageId),
     '---',
-    { label:'🗑️ Supprimer la scène', action:'_vttDeletePage', args:pageId },
+    live
+      ? sceneCommand('withdraw', 'Arrêter le partage', '_vttWithdrawPage', pageId)
+      : sceneCommand('trash', 'Supprimer la scène', '_vttDeletePage', pageId),
   ];
 }
 
@@ -574,13 +652,12 @@ export function _vttPageMoveMenu(event, pageId) {
   event?.stopPropagation?.();
   const page = VS.pages?.[pageId];
   if (!page) return;
-  const folders = [...new Set(Object.values(VS.pages || {}).map(item => (item.folder || '').trim()).filter(Boolean))]
-    .sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'}));
-  const rect = event?.currentTarget?.getBoundingClientRect?.();
+  const folders = arrangedScenes().map(g => g.folder).filter(Boolean);
+  const rect = event?.target?.closest?.('button')?.getBoundingClientRect?.();
   _showCtxMenu(event?.clientX || rect?.left || 0, event?.clientY || rect?.bottom || 0, [
-    { label:'Déplacer la scène' },
-    { label:`${!page.folder ? '✓ ' : ''}Sans dossier`, action:'_vttMovePageToFolder', args:`${pageId}|` },
-    ...folders.map(folder => ({ label:`${(page.folder || '').trim() === folder ? '✓ ' : ''}${folder}`, action:'_vttMovePageToFolder', args:`${pageId}|${encodeURIComponent(folder)}` })),
+    sceneMenuLabel(`Déplacer « ${page.name || 'Sans nom'} »`),
+    ...['', ...folders].map(folder => sceneCommand((page.folder || '').trim() === folder ? 'check' : 'folder',
+      _pageFolderLabel(folder), '_vttMovePageToFolder', `${pageId}|${encodeURIComponent(folder)}`)),
   ]);
 }
 
@@ -588,10 +665,10 @@ export async function _vttMovePageToFolder(pageId, encodedFolder = '') {
   const page = VS.pages?.[pageId]; if (!page) return;
   const folder = encodedFolder ? decodeURIComponent(encodedFolder) : '';
   if ((page.folder || '').trim() === folder) return;
-  const siblings = Object.values(VS.pages || {}).filter(item => (item.folder || '').trim() === folder);
+  const order = nextSceneOrder(VS.pages, folder);
   try {
-    await updateDoc(_pgRef(pageId), { folder, order:siblings.length });
-    Object.assign(page, { folder, order:siblings.length });
+    await updateDoc(_pgRef(pageId), { folder, order });
+    Object.assign(page, { folder, order });
     _renderSceneReel();
     showNotif(`Scène déplacée vers « ${_pageFolderLabel(folder)} ».`, 'success');
   } catch (error) {
@@ -603,7 +680,7 @@ export async function _vttMovePageToFolder(pageId, encodedFolder = '') {
 export function _vttPageMenu(e, pageId) {
   e?.preventDefault?.();
   e?.stopPropagation?.();
-  const anchor = e?.target?.closest?.('.vtt-page-item-menu, .vtt-page-item') || e?.currentTarget;
+  const anchor = e?.target?.closest?.('button, [data-page-id]') || e?.currentTarget;
   const rect = anchor?.getBoundingClientRect?.();
   _showCtxMenu(e?.clientX || rect?.left || 0, e?.clientY || rect?.bottom || 0, _pageMenuItems(pageId));
 }
@@ -769,39 +846,33 @@ export function _initPageSortables(el, { pages = true, folders = true } = {}) {
   _destroyPageSortables();
   // Pages : chaque corps de dossier est une zone de dépôt partagée
   if (pages) el.querySelectorAll('.vtt-page-folder-body').forEach(body => {
-    _pageSortables.push(new Sortable(body, {
+    _pageSortables.push(makeSortable(body, {
       group: 'vtt-pages', animation: 150, handle: '.vtt-page-item-grip',
+      filter: '',
       draggable: '.vtt-page-item', ghostClass: 'vtt-page-ghost', fallbackOnBody: true,
-      onEnd: () => _onPageDrop(el),
+      onEnd: ({ item, from, to, oldIndex, newIndex }) => {
+        if (from !== to || oldIndex !== newIndex) return _onPageDrop(el, item.dataset.pageId);
+      },
     }));
   });
   // Dossiers : réordonner via la poignée de l'en-tête (hors recherche / mono-dossier)
   if (folders) {
     const list = el.querySelector('.vtt-page-list');
-    if (list) _pageSortables.push(new Sortable(list, {
+    if (list) _pageSortables.push(makeSortable(list, {
       group: 'vtt-folders', animation: 150, handle: '.vtt-page-folder-grip',
+      filter: '', fallbackOnBody: false,
       draggable: '.vtt-page-folder', ghostClass: 'vtt-page-ghost',
       onEnd: () => _onFolderDrop(el),
     }));
   }
 }
 
-// Persiste folder + order de toutes les pages d'après l'ordre DOM après un drop.
-export async function _onPageDrop(el) {
-  const batch = writeBatch(db);
-  let order = 0, changed = 0;
-  el.querySelectorAll('.vtt-page-folder-body').forEach(body => {
-    const folder = decodeURIComponent(body.dataset.folder || '');
-    body.querySelectorAll('.vtt-page-item').forEach(item => {
-      const id = item.dataset.pageId; const p = VS.pages[id]; if (!p) { order++; return; }
-      if ((p.folder||'') !== folder || (p.order??0) !== order) {
-        batch.update(_pgRef(id), { folder, order });
-        changed++;
-      }
-      order++;
-    });
-  });
-  if (changed) await batch.commit().catch(() => showNotif('Erreur déplacement', 'error'));
+export function _onPageDrop(el, draggedId) {
+  const sections = [...el.querySelectorAll('.vtt-page-folder-body')].map(body => ({
+    folder:decodeURIComponent(body.dataset.folder || ''),
+    ids:[...body.querySelectorAll('.vtt-page-item')].map(item => item.dataset.pageId),
+  }));
+  return _saveSceneOrder(sections, draggedId);
 }
 
 // Persiste l'ordre des dossiers (session.pageFolderOrder) d'après l'ordre DOM.
@@ -830,234 +901,442 @@ export function _vttReelFolderMenu(event) {
   event?.preventDefault?.();
   event?.stopPropagation?.();
   const all = Object.values(VS.pages || {});
-  const ordered = [...new Set([
-    ...(VS.session?.pageFolderOrder || []).filter(Boolean),
-    ...all.map(page => (page.folder || '').trim()).filter(Boolean).sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'})),
-  ])];
-  const rect = event?.currentTarget?.getBoundingClientRect?.();
+  const groups = arrangedScenes();
+  const rect = event?.target?.closest?.('button')?.getBoundingClientRect?.();
   _showCtxMenu(event?.clientX || rect?.left || 0, event?.clientY || rect?.bottom || 0, [
-    { label:`${_pageFolderFilter === 'all' ? '✓ ' : ''}Toutes les scènes · ${all.length}`, action:'_vttReelFolder', args:'all' },
-    ...ordered.map(folder => ({ label:`${_pageFolderFilter === folder ? '✓ ' : ''}${folder} · ${all.filter(page => (page.folder || '').trim() === folder).length}`, action:'_vttReelFolder', args:encodeURIComponent(folder) })),
-    ...(all.some(page => !(page.folder || '').trim()) ? [{ label:`${_pageFolderFilter === '' ? '✓ ' : ''}Sans dossier · ${all.filter(page => !(page.folder || '').trim()).length}`, action:'_vttReelFolder', args:'' }] : []),
+    sceneMenuLabel('Afficher dans le bandeau'),
+    sceneCommand(_pageFolderFilter === 'all' ? 'check' : 'grid', `Toutes les scènes · ${all.length}`, '_vttReelFolder', 'all'),
+    ...groups.map(({folder,pages}) => sceneCommand(_pageFolderFilter === folder ? 'check' : 'folder',
+      `${_pageFolderLabel(folder)} · ${pages.length}`, '_vttReelFolder', encodeURIComponent(folder))),
   ]);
 }
 
 export function _vttReelToggle() {
   _closeScenePopover();
   _reelCompact = !_reelCompact;
+  if (!_reelCompact) _requestSceneCatalog();
   try { localStorage.setItem('vtt-bar-mode', _reelCompact ? 'compact' : 'strip'); } catch { /* stockage indisponible */ }
   _renderPageTabs();
 }
 
-function _closeScenePopover() {
-  const popover = document.getElementById('vtt-scene-popover');
-  if (popover) popover.hidden = true;
-  _reelPopoverSortables.forEach(sortable => { try { sortable.destroy(); } catch { /* déjà détruit */ } });
+const iconPath = {
+  eye:'M2 12S6 5 12 5s10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  withdraw:'M4 4l16 16M2 12s4-7 10-7c5 0 9 5 10 7a19 19 0 0 1-3 4m-3 2c-1 .6-2.5 1-4 1C6 19 2 12 2 12Z',
+  pencil:'m4 16 13-13 4 4L8 20l-5 1zM14 6l4 4', copy:'M9 9h12v12H9zM3 15V3h12',
+  trash:'M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7', check:'m4 12 5 5L20 6',
+  share:'M4 5l16 7-16 7 3-7zm3 7h13', folder:'M3 19V5h7l2 3h9v11z', down:'m6 9 6 6 6-6',
+  left:'m15 6-6 6 6 6', right:'m9 6 6 6-6 6', new:'M12 5v14M5 12h14', close:'M6 6l12 12M6 18 18 6',
+  grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', more:'M5 12h.2M12 12h.2M19 12h.2',
+  scene:'M3 5h18v14H3zM3 15l4-4 4 4 4-5 6 7M7 8h.1', search:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5',
+};
+const ri = key => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${iconPath[key]}"${key === 'more' ? ' stroke-width="3"' : ''}/></svg>`;
+const arrangedScenes = () => sceneFolders(Object.values(VS.pages || {}), VS.session?.pageFolderOrder || []);
+const sceneEntry = page => ({ id:page.id, name:page.name || 'Sans nom', folder:(page.folder || '').trim(), thumb:_pageThumbUrl(page) });
+let _sceneDisplay = null;
+let _reelBounds = null;
+let _libraryDisplay = null;
+let _libraryReturn = null;
+
+function _sceneTile(entry, library = false) {
+  const {name, folder, thumb} = entry;
+  const css = library ? 'vtt-scene-popover' : 'vtt-reel';
+  const id = _esc(entry.id);
+  const title = _esc(name);
+  const details = _esc(folder ? `${folder} · ${name}` : name);
+  return `<article class="${css}-card" data-page-id="${id}"${library ? ` data-scene-search="${details}"` : ''}>
+    <button type="button" class="${css}-open" data-vtt-fn="${library ? '_vttOpenSceneFromPopover' : '_vttSwitchPage'}" data-vtt-args="${id}" title="Aperçu MJ · ${details}" aria-label="Ouvrir ${title}">
+      <span class="vtt-scene-art">${thumb ? `<img loading="lazy" decoding="async" draggable="false" alt="" src="${_esc(thumb)}">` : ri('scene')}</span>
+      <b>${title}</b><em hidden></em>
+    </button>
+    <div class="${css}-actions">
+      ${library ? `<button type="button" class="vtt-reel-send" data-vtt-fn="_vttSendToPage" data-vtt-args="${id}" title="Envoyer les joueurs" aria-label="Envoyer les joueurs sur ${title}">${ri('share')}</button>` : ''}
+      <button type="button" data-vtt-fn="_vttPageMenu" data-vtt-args="$event|${id}" title="Options de la scène" aria-label="Options de ${title}">${ri('more')}</button>
+    </div>
+  </article>`;
+}
+
+function _markScenes(root) {
+  const selected = VS.activePage?.id;
+  const live = VS.session?.activePageId;
+  root.querySelectorAll('article[data-page-id]').forEach(card => {
+    const active = card.dataset.pageId === selected;
+    const players = card.dataset.pageId === live;
+    card.classList.toggle('is-active', active);
+    card.classList.toggle('is-players', players);
+    const open = card.querySelector('button');
+    open.setAttribute('aria-current', String(active));
+    const note = open.querySelector('em');
+    note.textContent = players ? 'Joueurs' : active ? 'Aperçu MJ' : '';
+    note.hidden = !players && !active;
+    open.setAttribute('aria-label', [open.querySelector('b').textContent, note.textContent].filter(Boolean).join(' · '));
+    const send = card.querySelector('.vtt-reel-send');
+    if (send) send.hidden = players;
+  });
+}
+
+function _sceneGestures(root) {
+  root.oncontextmenu = event => {
+    const id = event.target.closest('article[data-page-id]')?.dataset.pageId;
+    if (id) _vttPageMenu(event, id);
+  };
+  root.addEventListener('error', event => {
+    const image = event.target;
+    if (image?.matches?.('.vtt-scene-art img')) image.parentElement.innerHTML = ri('scene');
+  }, {capture:true, signal:_sceneListeners.signal});
+}
+let _sceneListeners = null;
+function _attachSceneGestures(root) {
+  if (!_sceneListeners) _sceneListeners = new AbortController();
+  if (root.oncontextmenu) return;
+  _sceneGestures(root);
+}
+
+function _disposeSceneSortables() {
+  _reelPopoverSortables.forEach(sortable => sortable?.destroy());
   _reelPopoverSortables = [];
+}
+
+function _closeScenePopover({restore = true} = {}) {
+  const panel = document.getElementById('vtt-scene-popover');
+  if (panel && !panel.hidden) {
+    panel.hidden = true;
+    _disposeSceneSortables();
+    panel.replaceChildren();
+    panel.onkeydown = null;
+    panel.onclick = null;
+  }
+  document.querySelectorAll('[aria-controls="vtt-scene-popover"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
   if (_reelPopoverOutsideHandler) {
     document.removeEventListener('pointerdown', _reelPopoverOutsideHandler, true);
     _reelPopoverOutsideHandler = null;
   }
+  if (restore && _libraryReturn?.isConnected) _libraryReturn.focus({preventScroll:true});
+  _libraryDisplay = _libraryReturn = null;
+}
+
+function _disposeReelTrack() {
+  _reelSortable?.destroy();
+  _reelSortable = null;
+  _reelBounds?.disconnect();
+  _reelBounds = null;
+}
+
+export function disposeSceneNav() {
+  _closeScenePopover({restore:false});
+  _disposeReelTrack();
+  _sceneListeners?.abort();
+  _sceneListeners = _sceneDisplay = null;
 }
 
 export async function _vttOpenSceneFromPopover(pageId) {
-  _closeScenePopover();
+  _closeScenePopover({restore:false});
   await _switchPage(pageId);
 }
 
-export function _vttSceneStep(direction = '1') {
-  const pages = Object.values(VS.pages || {})
-    .filter(page => _pageFolderFilter === 'all' || (page.folder || '').trim() === _pageFolderFilter)
-    .sort(_pageSmartSort);
+export async function _vttSceneStep(direction = '1') {
+  if (!await _requestSceneCatalog()) return;
+  const pages = arrangedScenes().filter(group => _pageFolderFilter === 'all' || group.folder === _pageFolderFilter).flatMap(group => group.pages);
   if (!pages.length) return;
-  const index = Math.max(0, pages.findIndex(page => page.id === VS.activePage?.id));
+  const index = pages.findIndex(page => page.id === VS.activePage?.id);
   const step = Number(direction) < 0 ? -1 : 1;
-  _switchPage(pages[(index + step + pages.length) % pages.length].id);
+  _switchPage(pages[index === -1 ? (step > 0 ? 0 : pages.length - 1) : (index + step + pages.length) % pages.length].id);
+}
+
+async function _saveSceneOrder(sections, draggedId) {
+  const changes = sceneOrderChanges(VS.pages || {}, sections, draggedId);
+  if (!changes.length) return;
+  const batch = writeBatch(db);
+  for (const {id, folder, order} of changes) batch.update(_pgRef(id), {folder, order});
+  try { await batch.commit(); }
+  catch (error) {
+    console.error('[vtt] rangement scènes', error);
+    showNotif('Impossible de ranger les scènes.', 'error');
+    _sceneDisplay = _libraryDisplay = null;
+    _renderSceneReel();
+  }
+}
+
+function _sceneGroupRows(groups) {
+  return groups.map(({folder, pages}, i) => `<section class="vtt-scene-popover-folder" data-folder="${encodeURIComponent(folder)}" data-index="${i}">
+    <h4 title="Glisser pour déplacer le dossier"><i aria-hidden="true">⠿</i><span>${_esc(_pageFolderLabel(folder))}</span><b>${pages.length}</b>
+      <button type="button" class="vtt-scene-folder-create" data-vtt-fn="_vttAddPage" data-vtt-args="${encodeURIComponent(folder)}" title="Créer dans ce dossier" aria-label="Créer dans ${_esc(_pageFolderLabel(folder))}">${ri('new')}</button>
+    </h4>
+    <div class="vtt-scene-popover-grid">${pages.map(page => _sceneTile(page, true)).join('')}</div>
+  </section>`).join('');
+}
+
+function _bindLibrarySort(popover) {
+  function persist({item, from, to, oldIndex, newIndex}) {
+    if (from === to && oldIndex === newIndex) return;
+    const sections = [...new Set([from, to])].map(grid => ({
+      folder:decodeURIComponent(grid.closest('[data-folder]').dataset.folder || ''),
+      ids:[...grid.querySelectorAll('[data-page-id]')].map(card => card.dataset.pageId),
+    }));
+    return _saveSceneOrder(sections, item.dataset.pageId);
+  }
+  popover.querySelectorAll('.vtt-scene-popover-grid').forEach(grid => _reelPopoverSortables.push(makeSortable(grid, {
+    filter:'.vtt-scene-popover-actions', preventOnFilter:false, fallbackOnBody:false, direction:'horizontal',
+    group:'vtt-scene-popover-pages', animation:140, draggable:'.vtt-scene-popover-card', onEnd:persist,
+  })));
+  const folders = popover.querySelector('.vtt-scene-popover-folders');
+  _reelPopoverSortables.push(makeSortable(folders, {
+    filter:'button', preventOnFilter:false, fallbackOnBody:false,
+    animation:140, draggable:'.vtt-scene-popover-folder', handle:'h4',
+    onEnd:async ({oldIndex,newIndex}) => {
+      if (oldIndex === newIndex) return;
+      const order = [...folders.children].map(section => decodeURIComponent(section.dataset.folder || '')).filter(Boolean);
+      try { await setDoc(_sesRef(), { pageFolderOrder:order }, { merge:true }); }
+      catch (error) {
+        console.error('[vtt] ordre dossiers', error);
+        showNotif("Impossible d’enregistrer l’ordre des dossiers.", 'error');
+        _libraryDisplay = null;
+        _renderSceneReel();
+      }
+    },
+  }));
+}
+
+function _renderSceneLibrary(panel, list, selected, players) {
+  const prior = _libraryDisplay;
+  const changed = !sameSceneList(prior?.list, list);
+  if (!changed && prior.selected === selected && prior.players === players) return;
+  _libraryDisplay = {list, selected, players};
+  if (changed) {
+    _disposeSceneSortables();
+    const groups = arrangedScenes().map(g => ({folder:g.folder, pages:g.pages.map(sceneEntry)}));
+    const scroller = panel.querySelector('.vtt-scene-popover-body');
+    const y = scroller.scrollTop;
+    const wasFolder = panel.querySelector('[data-jump][aria-pressed=true]')?.dataset.jump;
+    const nav = panel.querySelector('.vtt-scene-directories');
+    nav.innerHTML = [`<button type="button" data-jump="*" aria-pressed="true">${ri('grid')}<span>Toutes</span><b>${list.length}</b></button>`,
+      ...groups.map(({folder,pages}) => `<button type="button" data-jump="${encodeURIComponent(folder)}" aria-pressed="false" title="${_esc(_pageFolderLabel(folder))}">${ri('folder')}<span>${_esc(_pageFolderLabel(folder))}</span><b>${pages.length}</b></button>`),
+    ].join('');
+    nav.hidden = groups.length < 2;
+    panel.querySelector('.vtt-scene-popover-folders').innerHTML = _sceneGroupRows(groups);
+    _bindLibrarySort(panel);
+    _vttScenePopoverSearch(panel.querySelector('input').value, wasFolder);
+    scroller.scrollTop = y;
+  }
+  _markScenes(panel);
 }
 
 export function _vttReelAll() {
   const popover = document.getElementById('vtt-scene-popover');
-  if (!popover) return;
-  if (!popover.hidden) {
-    _closeScenePopover();
-    return;
-  }
-  const pages = Object.values(VS.pages || {});
-  const folderOrder = [...new Set([
-    ...(VS.session?.pageFolderOrder || []).filter(Boolean),
-    ...pages.map(page => (page.folder || '').trim()).filter(Boolean).sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'})),
-    '',
-  ])];
-  const sceneCard = page => {
-    const thumb = _pageThumbUrl(page);
-    const isActive = page.id === VS.activePage?.id;
-    const isPlayers = page.id === VS.session?.activePageId;
-    const sendIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M8 8a5.6 5.6 0 0 0 0 8M16 8a5.6 5.6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>';
-    return `<article class="vtt-scene-popover-card" data-page-id="${page.id}" data-scene-search="${_esc(`${page.name || ''} ${page.folder || ''}`.toLowerCase())}">
-      <button type="button" class="vtt-scene-popover-open${isActive ? ' active' : ''}" data-vtt-fn="_vttOpenSceneFromPopover" data-vtt-args="${page.id}" style="${thumb ? `background-image:url('${_esc(thumb)}')` : ''}">
-        ${isPlayers ? '<small>Joueurs</small>' : ''}<b>${_esc(page.name || 'Scène')}</b>
-      </button>
-      <span class="vtt-scene-popover-actions">${isPlayers ? '' : `<button type="button" data-vtt-fn="_vttSendToPage" data-vtt-args="${page.id}" title="Envoyer les joueurs">${sendIcon}</button>`}<button type="button" data-vtt-fn="_vttPageMenu" data-vtt-args="$event|${page.id}" aria-label="Actions">•••</button></span>
-    </article>`;
-  };
-  const grouped = folderOrder.map(folder => ({
-    folder,
-    pages:pages.filter(page => (page.folder || '').trim() === folder).sort(_pageSmartSort),
-  })).filter(group => group.pages.length);
-  const searchIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>';
-  const plusIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-  popover.innerHTML = `<div class="vtt-scene-popover-head"><h3>Scènes</h3><label class="vtt-scene-popover-search">${searchIcon}<input type="search" placeholder="Rechercher une scène, un dossier…" data-vtt-fn="_vttScenePopoverSearch" data-vtt-on="input" data-vtt-args="$value"></label><button type="button" class="vtt-scene-popover-new" data-vtt-fn="_vttAddPage">${plusIcon}Nouvelle</button><button type="button" class="vtt-scene-popover-close" data-vtt-fn="_vttReelAll" aria-label="Fermer">×</button></div>
-    <div class="vtt-scene-popover-body"><div class="vtt-scene-popover-folders">${grouped.map(group => `<section class="vtt-scene-popover-folder" data-folder="${encodeURIComponent(group.folder)}"><h4><i>⋮⋮</i><span>${_esc(_pageFolderLabel(group.folder))}</span><b>${group.pages.length}</b><em></em></h4><div class="vtt-scene-popover-grid">${group.pages.map(sceneCard).join('')}</div></section>`).join('')}</div><div class="vtt-scene-popover-empty" hidden>Aucune scène ne correspond.<button type="button" data-vtt-fn="_vttAddPage">${plusIcon}Créer une scène</button></div></div>`;
+  if (!popover || !STATE.isAdmin) return;
+  if (!popover.hidden) return _closeScenePopover();
+  _requestSceneCatalog();
+  _libraryReturn = document.activeElement;
+  _attachSceneGestures(popover);
+  popover.innerHTML = `<div class="vtt-scene-popover-head">
+    <h3 id="vtt-library-title">Scènes <span aria-live="polite"></span></h3>
+    <label class="vtt-scene-popover-search">${ri('search')}<input type="search" placeholder="Nom de scène ou dossier" aria-label="Rechercher une scène ou un dossier" data-vtt-fn="_vttScenePopoverSearch" data-vtt-on="input" data-vtt-args="$value"></label>
+    <button type="button" class="vtt-scene-popover-new" data-vtt-fn="_vttAddPage">${ri('new')}Nouvelle scène</button>
+    <button type="button" class="vtt-scene-popover-close" data-vtt-fn="_vttReelAll" aria-label="Fermer">${ri('close')}</button>
+  </div>
+  <div class="vtt-library-content">
+    <nav class="vtt-scene-directories" aria-label="Filtrer par dossier"></nav>
+    <div class="vtt-scene-popover-body">
+      <div class="vtt-scene-popover-folders"></div>
+      <div class="vtt-scene-popover-empty" hidden>Aucune scène ne correspond.<button type="button" data-vtt-fn="_vttAddPage">${ri('new')}Créer une scène</button></div>
+    </div>
+  </div>
+  <footer>${ri('scene')}<span>Ouvrir en privé</span>${ri('share')}<span>Envoyer les joueurs</span><small>Glisser pour classer les scènes et les dossiers</small></footer>`;
   popover.hidden = false;
-  _reelPopoverSortables.forEach(sortable => { try { sortable.destroy(); } catch { /* déjà détruit */ } });
-  _reelPopoverSortables = [];
-  const persistPages = async () => {
-    const batch = writeBatch(db);
-    let changed = 0;
-    popover.querySelectorAll('.vtt-scene-popover-folder').forEach(section => {
-      const folder = decodeURIComponent(section.dataset.folder || '');
-      section.querySelectorAll('.vtt-scene-popover-card[data-page-id]').forEach((card, order) => {
-        const page = VS.pages?.[card.dataset.pageId];
-        if (!page || ((page.folder || '').trim() === folder && (page.order ?? 0) === order)) return;
-        Object.assign(page, { folder, order });
-        batch.update(_pgRef(page.id), { folder, order });
-        changed++;
-      });
-    });
-    if (changed) await batch.commit().catch(error => { console.error('[vtt] rangement scènes', error); showNotif('Impossible de ranger les scènes.', 'error'); });
+  document.querySelectorAll('[aria-controls="vtt-scene-popover"]').forEach(b => b.setAttribute('aria-expanded', 'true'));
+  _renderSceneReel();
+  const field = popover.querySelector('input');
+  popover.onclick = event => {
+    const folder = event.target.closest('[data-jump]');
+    if (folder) _vttScenePopoverSearch(field.value, folder.dataset.jump);
   };
-  popover.querySelectorAll('.vtt-scene-popover-grid').forEach(grid => _reelPopoverSortables.push(new Sortable(grid, {
-    group:'vtt-scene-popover-pages', animation:140, draggable:'.vtt-scene-popover-card', onEnd:persistPages,
-  })));
-  const foldersEl = popover.querySelector('.vtt-scene-popover-folders');
-  if (foldersEl) _reelPopoverSortables.push(new Sortable(foldersEl, {
-    animation:140, draggable:'.vtt-scene-popover-folder', handle:'h4',
-    onEnd:async () => {
-      const order = [...foldersEl.querySelectorAll('.vtt-scene-popover-folder')].map(section => decodeURIComponent(section.dataset.folder || '')).filter(Boolean);
-      await setDoc(_sesRef(), { pageFolderOrder:order }, { merge:true }).catch(error => { console.error('[vtt] ordre dossiers', error); showNotif("Impossible d'enregistrer l'ordre des dossiers.", 'error'); });
-    },
-  }));
-  window.setTimeout(() => {
-    _reelPopoverOutsideHandler = event => {
-      if (popover.hidden || popover.contains(event.target) || event.target?.closest?.('[data-vtt-fn="_vttReelAll"]')) return;
+  popover.onkeydown = event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
       _closeScenePopover();
-    };
-    document.addEventListener('pointerdown', _reelPopoverOutsideHandler, true);
-    popover.querySelector('input')?.focus();
-  }, 0);
+    } else if (event.key === 'Enter' && event.target === field && field.value.trim()) {
+      event.preventDefault();
+      popover.querySelector('.vtt-scene-popover-folder:not([hidden]) article:not([hidden]) .vtt-scene-popover-open')?.click();
+    } else if (event.key === 'Tab') {
+      const buttons = [...popover.querySelectorAll('button:not(:disabled),input')].filter(el => el.getClientRects().length);
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if ((event.shiftKey ? first : last) === event.target) {
+        event.preventDefault();
+        (event.shiftKey ? last : first)?.focus();
+      }
+    }
+  };
+  _reelPopoverOutsideHandler = event => {
+    if (popover.contains(event.target) || event.target?.closest?.('[data-vtt-fn="_vttReelAll"],#vtt-ctx-menu')) return;
+    _closeScenePopover({restore:false});
+  };
+  document.addEventListener('pointerdown', _reelPopoverOutsideHandler, true);
+  field.focus({preventScroll:true});
 }
 
-export function _vttScenePopoverSearch(value) {
-  const q = String(value || '').trim().toLocaleLowerCase('fr');
-  document.querySelectorAll('#vtt-scene-popover [data-scene-search]').forEach(card => {
-    card.hidden = !!q && !String(card.dataset.sceneSearch || '').includes(q);
+export function _vttScenePopoverSearch(value, folder) {
+  const panel = document.getElementById('vtt-scene-popover');
+  if (!panel || panel.hidden) return;
+  const query = String(value || '').trim();
+  const filters = [...panel.querySelectorAll('[data-jump]')];
+  let selected = folder ?? panel.querySelector('[data-jump][aria-pressed=true]')?.dataset.jump;
+  if (!filters.some(button => button.dataset.jump === selected)) selected = '*';
+  for (const button of filters) button.setAttribute('aria-pressed', String(button.dataset.jump === selected));
+  let count = 0;
+  panel.querySelectorAll('.vtt-scene-popover-folder').forEach(section => {
+    let n = 0;
+    for (const card of section.querySelectorAll('[data-scene-search]')) {
+      card.hidden = !!query && !_searchIncludes(card.dataset.sceneSearch, query);
+      if (!card.hidden) n++;
+    }
+    section.querySelector('h4 b').textContent = n;
+    section.hidden = !n || (selected !== '*' && selected !== section.dataset.folder);
+    if (!section.hidden) count += n;
   });
-  document.querySelectorAll('#vtt-scene-popover .vtt-scene-popover-folder').forEach(section => {
-    section.hidden = ![...section.querySelectorAll('[data-scene-search]')].some(card => !card.hidden);
+  const singleFolder = selected !== '*';
+  _reelPopoverSortables.forEach(sortable => {
+    const isFolderList = sortable?.el?.classList.contains('vtt-scene-popover-folders');
+    sortable?.option('disabled', !!query || (singleFolder && isFolderList));
   });
-  const empty = document.querySelector('#vtt-scene-popover .vtt-scene-popover-empty');
-  if (empty) empty.hidden = [...document.querySelectorAll('#vtt-scene-popover [data-scene-search]')].some(card => !card.hidden);
+  panel.toggleAttribute('data-filtered', !!query || singleFolder);
+  panel.querySelector('#vtt-library-title span').textContent = count;
+  panel.querySelector('.vtt-scene-popover-empty').hidden = count !== 0;
+  panel.querySelector('.vtt-scene-popover-body').scrollTop = 0;
+  for (const create of panel.querySelectorAll('.vtt-scene-popover-new,.vtt-scene-popover-empty button')) {
+    create.dataset.vttArgs = selected === '*' ? '' : selected;
+  }
 }
 
 export function _vttRegieMenu(event) {
   event?.preventDefault?.();
   event?.stopPropagation?.();
-  const rect = event?.currentTarget?.getBoundingClientRect?.();
+  const rect = event?.target?.closest?.('button')?.getBoundingClientRect?.();
   const playerPage = VS.pages?.[VS.session?.activePageId];
-  const items = [
-    { label:'📡 Envoyer les joueurs', action:'_vttSendToPage', args:VS.activePage?.id || '' },
-    { label:'♟ Envoyer et amener le groupe', action:'_vttSendAndBring', args:VS.activePage?.id || '' },
-  ];
-  if (playerPage && playerPage.id !== VS.activePage?.id) {
-    items.push('---', { label:`↩ Revenir sur « ${playerPage.name || 'scène joueurs'} »`, action:'_vttSwitchPage', args:playerPage.id });
+  const page = VS.activePage;
+  if (!page || !STATE.isAdmin) return;
+  const items = [sceneMenuLabel(page.name || 'Sans nom')];
+  if (playerPage && playerPage.id !== page.id) {
+    items.push(sceneCommand('left', `Rejoindre les joueurs sur « ${playerPage.name || 'scène joueurs'} »`,
+      '_vttSwitchPage', playerPage.id), '---');
   }
+  if (playerPage?.id !== page.id) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', page.id));
+  items.push(sceneCommand('grid', 'Envoyer avec les pions…', '_vttSendAndBring', page.id));
   _showCtxMenu(event?.clientX || rect?.left || 0, event?.clientY || rect?.bottom || 0, items);
+}
+
+function _alignReel(track, force = false) {
+  if (!track?.isConnected || !track.clientWidth) return;
+  const card = track.querySelector('.is-active');
+  if (!card || !track.firstElementChild) return;
+  const box = track.getBoundingClientRect();
+  const item = card.getBoundingClientRect();
+  if (force || item.left < box.left - 1 || item.right > box.right + 1) {
+    const index = [...track.children].indexOf(card);
+    track.scrollLeft = Math.max(0, index - Math.floor(track.sceneCount / 2)) * track.sceneStep;
+  }
+}
+
+function _sizeReel(el, track) {
+  if (!track.clientWidth || !track.isConnected) return;
+  const gap = parseFloat(getComputedStyle(track).columnGap) || 0;
+  const count = Math.max(1, Math.floor((track.clientWidth + gap) / (166 + gap)));
+  const step = (track.clientWidth + gap) / count;
+  if (step === track.sceneStep && count === track.sceneCount) return;
+  const left = track.sceneStep ? Math.round(track.scrollLeft / track.sceneStep) : 0;
+  const index = [...track.children].findIndex(card => card.classList.contains('is-active'));
+  const keepActive = index >= left && index < left + (track.sceneCount || 0);
+  track.style.setProperty('--scene-step', `${step - gap}px`);
+  track.sceneCount = count;
+  track.sceneStep = step;
+  if (keepActive) _alignReel(track, true);
+  else track.scrollLeft = left * step;
+  _fitReel(el, track);
+}
+
+function _fitReel(el, track) {
+  const max = track.scrollWidth - track.clientWidth;
+  el.querySelector('.vtt-reel-prev').disabled = track.scrollLeft < 1;
+  el.querySelector('.vtt-reel-next').disabled = track.scrollLeft >= max - 1;
 }
 
 export function _renderSceneReel() {
   const el = document.getElementById('vtt-scene-reel');
   if (!el || !STATE.isAdmin) return;
-  const all = Object.values(VS.pages || {}).sort(_pageSmartSort);
-  const folders = [...new Set([
-    ...(VS.session?.pageFolderOrder || []).filter(Boolean),
-    ...all.map(page => (page.folder || '').trim()),
-  ])].filter(folder => all.some(page => (page.folder || '').trim() === folder));
-  if (_pageFolderFilter !== 'all' && !folders.includes(_pageFolderFilter)) _pageFolderFilter = 'all';
-  const pages = all.filter(page => _pageFolderFilter === 'all' || (page.folder || '').trim() === _pageFolderFilter);
-  const currentFolderLabel = _pageFolderFilter === 'all' ? 'Toutes les scènes' : _pageFolderLabel(_pageFolderFilter);
-  const currentFolderCount = _pageFolderFilter === 'all' ? all.length : pages.length;
-  const sendIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M8 8a5.6 5.6 0 0 0 0 8M16 8a5.6 5.6 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>';
-  const folderIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5h6l2-2h9v13h-17z"/></svg>';
-  const downIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>';
-  const gridIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><rect x="14" y="14" width="6" height="6"/></svg>';
-  const upIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 14 5-5 5 5"/></svg>';
-  const cards = pages.map(page => {
-    const thumb = _pageThumbUrl(page);
-    const isMj = page.id === VS.activePage?.id;
-    const isPlayers = page.id === VS.session?.activePageId;
-    return `<article class="vtt-reel-card${isMj ? ' is-active' : ''}${isPlayers ? ' is-players' : ''}" data-page-id="${page.id}">
-      <button type="button" class="vtt-reel-open" data-vtt-fn="_vttSwitchPage" data-vtt-args="${page.id}" style="${thumb ? `background-image:url('${_esc(thumb)}')` : ''}" aria-label="Ouvrir ${_esc(page.name || 'la scène')}"><b>${_esc(page.name || 'Scène')}</b><em${isPlayers ? '' : ' hidden'}>Joueurs</em></button>
-      <span class="vtt-reel-actions"><button type="button" class="vtt-reel-send" data-vtt-fn="_vttSendToPage" data-vtt-args="${page.id}" title="Envoyer les joueurs"${isPlayers ? ' hidden' : ''}>${sendIcon}</button><button type="button" data-vtt-fn="_vttPageMenu" data-vtt-args="$event|${page.id}" title="Actions">•••</button></span>
-    </article>`;
-  }).join('');
+  const hidden = el.hidden;
   el.hidden = _reelCompact;
-  const structureKey = JSON.stringify({
-    filter:_pageFolderFilter,
-    pages:pages.map(page => [page.id, page.name || '', _pageThumbUrl(page), page.order ?? 0, (page.folder || '').trim()]),
-  });
-  if (el.dataset.structureKey === structureKey && el.querySelector('.vtt-reel-track')) {
-    el.querySelectorAll('.vtt-reel-card[data-page-id]').forEach(card => {
-      const isActive = card.dataset.pageId === VS.activePage?.id;
-      const isPlayers = card.dataset.pageId === VS.session?.activePageId;
-      card.classList.toggle('is-active', isActive);
-      card.classList.toggle('is-players', isPlayers);
-      const badge = card.querySelector('.vtt-reel-open em');
-      const send = card.querySelector('.vtt-reel-send');
-      if (badge) badge.hidden = !isPlayers;
-      if (send) send.hidden = isPlayers;
-    });
-    requestAnimationFrame(() => el.querySelector('.vtt-reel-card.is-active')?.scrollIntoView({ behavior:'smooth', block:'nearest', inline:'nearest' }));
+  document.getElementById('vtt-scenes')?.setAttribute('aria-expanded', String(!_reelCompact));
+  const panel = document.getElementById('vtt-scene-popover');
+  const opened = panel && !panel.hidden;
+  if (!opened && _reelCompact) return;
+  const groups = arrangedScenes();
+  const all = groups.flatMap(group => group.pages.map(sceneEntry));
+  const selected = VS.activePage?.id;
+  const players = VS.session?.activePageId;
+  if (opened) _renderSceneLibrary(panel, all, selected, players);
+  if (_reelCompact) return;
+  if (_pageFolderFilter !== 'all' && !groups.some(g => g.folder === _pageFolderFilter)) _pageFolderFilter = 'all';
+  const pages = _pageFolderFilter === 'all' ? all : all.filter(p => p.folder === _pageFolderFilter);
+  const old = _sceneDisplay;
+  const before = el.querySelector('.vtt-reel-track');
+  const moved = old?.selected !== selected;
+  const same = old?.filter === _pageFolderFilter;
+  _sceneDisplay = {list:pages, selected, players, total:all.length, filter:_pageFolderFilter};
+  if (before && same && sameSceneList(old.list, pages)) {
+    if (old.total !== all.length) el.querySelector('.vtt-reel-library b').textContent = all.length;
+    if (moved || old.players !== players) _markScenes(el);
+    if (hidden || moved) _alignReel(before);
     return;
   }
-  el.dataset.structureKey = structureKey;
-  el.innerHTML = `<button type="button" class="vtt-reel-folder" data-vtt-fn="_vttReelFolderMenu" data-vtt-args="$event" title="Changer de dossier"><small>Dossier · ${currentFolderCount}</small><span>${folderIcon}<b>${_esc(currentFolderLabel)}</b>${downIcon}</span></button>
-    <div class="vtt-reel-track" id="vtt-reel-track">${cards}<button type="button" class="vtt-reel-new" data-vtt-fn="_vttAddPage"${_pageFolderFilter === 'all' ? '' : ` data-vtt-args="${encodeURIComponent(_pageFolderFilter)}"`}><span>＋</span><b>Nouvelle scène</b></button></div>
-    <div class="vtt-reel-tools"><button type="button" data-vtt-fn="_vttReelAll" title="Toutes les scènes">${gridIcon}</button><button type="button" data-vtt-fn="_vttReelToggle" title="Réduire la pellicule">${upIcon}</button></div>`;
-  try { _reelSortable?.destroy(); } catch { /* déjà détruit */ }
-  _reelSortable = null;
-  const track = document.getElementById('vtt-reel-track');
-  if (track && pages.length > 1) {
-    _reelSortable = new Sortable(track, {
-      animation: 140,
-      direction: 'horizontal',
-      draggable: '.vtt-reel-card',
-      ghostClass: 'vtt-reel-sortable-ghost',
-      chosenClass: 'vtt-reel-sortable-chosen',
-      onEnd: async () => {
-        const grouped = new Map();
-        track.querySelectorAll('.vtt-reel-card[data-page-id]').forEach(card => {
-          const page = VS.pages?.[card.dataset.pageId];
-          if (!page) return;
-          const folder = (page.folder || '').trim();
-          if (!grouped.has(folder)) grouped.set(folder, []);
-          grouped.get(folder).push(page);
-        });
-        const batch = writeBatch(db);
-        let changed = 0;
-        grouped.forEach(items => items.forEach((page, order) => {
-          if ((page.order ?? 0) === order) return;
-          page.order = order;
-          batch.update(_pgRef(page.id), { order });
-          changed++;
-        }));
-        if (changed) await batch.commit().catch(error => {
-          console.error('[vtt] ordre pellicule', error);
-          showNotif("Impossible d'enregistrer l'ordre des scènes.", 'error');
-        });
+  const pos = before?.scrollLeft || 0;
+  _disposeReelTrack();
+  const current = _pageFolderFilter === 'all' ? 'Dossiers' : _pageFolderLabel(_pageFolderFilter);
+  _attachSceneGestures(el);
+  el.innerHTML = `<div class="vtt-reel-select">
+    <button type="button" class="vtt-reel-folder" data-vtt-fn="_vttReelFolderMenu" data-vtt-args="$event" title="Changer de dossier · ${_esc(current)}" aria-label="Dossier : ${_esc(current)}">${ri('folder')}<b>${_esc(current)}</b>${ri('down')}</button>
+    <button type="button" class="vtt-reel-library" data-vtt-fn="_vttReelAll" aria-label="Toutes les scènes" title="Toutes les scènes" aria-haspopup="dialog" aria-controls="vtt-scene-popover" aria-expanded="${!!opened}">${ri('grid')}<span>Bibliothèque</span><b>${all.length}</b></button>
+  </div>
+  <button type="button" class="vtt-reel-prev" aria-label="Défiler à gauche" aria-controls="vtt-reel-track">${ri('left')}</button>
+  <div class="vtt-reel-track" id="vtt-reel-track">${pages.map(page => _sceneTile(page)).join('')}</div>
+  <button type="button" class="vtt-reel-next" aria-label="Défiler à droite" aria-controls="vtt-reel-track">${ri('right')}</button>
+  <button type="button" class="vtt-reel-new" data-vtt-fn="_vttAddPage" title="Nouvelle scène" aria-label="Nouvelle scène"${_pageFolderFilter === 'all' ? '' : ` data-vtt-args="${encodeURIComponent(_pageFolderFilter)}"`}>${ri('new')}<span>Nouvelle</span></button>`;
+  _markScenes(el);
+  const track = el.querySelector('.vtt-reel-track');
+  _sizeReel(el, track);
+  const move = sign => track.scrollTo({
+    left:(Math.round(track.scrollLeft / track.sceneStep) + sign * track.sceneCount) * track.sceneStep,
+    behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  });
+  el.querySelector('.vtt-reel-prev').onclick = () => move(-1);
+  el.querySelector('.vtt-reel-next').onclick = () => move(1);
+  track.onscroll = () => _fitReel(el, track);
+  _reelBounds = new ResizeObserver(() => _sizeReel(el, track));
+  _reelBounds.observe(track);
+  if (same) track.scrollLeft = pos;
+  // En mode compact la première vignette peut être la seule connue. À
+  // l’arrivée des dossiers, son rang change sans que son id ait changé.
+  // Une pellicule auparavant non défilable n'a pas de position à préserver.
+  if (!same || moved || hidden || old.list.length <= before?.sceneCount) _alignReel(track);
+  _fitReel(el, track);
+  if (pages.length > 1) {
+    _reelSortable = makeSortable(track, {
+      filter:'.vtt-reel-actions', preventOnFilter:false, fallbackOnBody:false, animation:140, direction:'horizontal',
+      draggable:'.vtt-reel-card', ghostClass:'vtt-reel-sortable-ghost', chosenClass:'vtt-reel-sortable-chosen',
+      onEnd:({item, oldIndex, newIndex}) => {
+        if (oldIndex === newIndex) return;
+        const folder = pages[oldIndex]?.folder;
+        if (pages[newIndex]?.folder !== folder) {
+          const cards = new Map([...track.children].map(card => [card.dataset.pageId,card]));
+          for (const page of pages) track.append(cards.get(page.id));
+          showNotif('Pour changer de dossier, déplace la scène dans la bibliothèque.', 'info');
+          return;
+        }
+        const ids = [...track.children].map(card => card.dataset.pageId).filter(id => (VS.pages?.[id]?.folder || '').trim() === folder);
+        return _saveSceneOrder([{folder, ids}], item.dataset.pageId);
       },
     });
   }
-  requestAnimationFrame(() => el.querySelector('.vtt-reel-card.is-active')?.scrollIntoView({ behavior:'smooth', block:'nearest', inline:'nearest' }));
 }
 
 export function _vttPageFoldersMenu(e) {
@@ -1134,56 +1413,126 @@ export function _renderPageTabs() {
     if (el.dataset.renderKey === key) return;
     el.dataset.renderKey = key;
     el.innerHTML = html;
+    const title = STATE.isAdmin && el.querySelector('.vtt-current-scene');
+    if (title && VS.activePage) title.oncontextmenu = event => _vttPageMenu(event, VS.activePage.id);
   };
   if (STATE.isAdmin) {
     const active = VS.activePage;
     const players = VS.pages?.[VS.session?.activePageId];
     const synced = !!(active?.id && active.id === players?.id);
     const root = document.getElementById('vtt-root');
-    root?.toggleAttribute('data-vtt-preview', !synced);
+    root?.toggleAttribute('data-vtt-preview', !!active && !synced);
     if (root) root.dataset.reelCompact = _reelCompact ? '1' : '0';
-    const state = synced
-      ? `<span class="vtt-regie-state is-live${_reelCompact ? ' is-compact' : ''}"><i></i><b>En direct</b>${_reelCompact ? '' : `<em>·</em><strong>${_esc(active?.name || 'Aucune scène')}</strong>`}<small>Les joueurs voient ta scène</small></span>`
-      : `<span class="vtt-regie-state is-preview${_reelCompact ? ' is-compact' : ''}"><i></i><b>Aperçu</b>${_reelCompact ? '' : `<em>·</em><strong>${_esc(active?.name || 'Aucune scène')}</strong>`}<small>Joueurs sur <button type="button" data-vtt-fn="_vttSwitchPage" data-vtt-args="${players?.id || ''}">${_esc(players?.name || 'aucune scène')}</button></small></span><button type="button" class="vtt-regie-send" data-vtt-fn="_vttSendToPage" data-vtt-args="${active?.id || ''}">Envoyer les joueurs</button><button type="button" class="vtt-regie-more" data-vtt-fn="_vttRegieMenu" data-vtt-args="$event" aria-label="Plus d’options">⌄</button>`;
-    if (_reelCompact) {
-      const thumb = _pageThumbUrl(active);
-      const leftIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 7-5 5 5 5"/></svg>';
-      const rightIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 7 5 5-5 5"/></svg>';
-      const downIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>';
-      const stripIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 6v12M16 6v12"/></svg>';
-      paint(`mj|compact|${active?.id || ''}|${active?.name || ''}|${thumb}|${players?.id || ''}|${players?.name || ''}|${synced}`, `<div class="vtt-regie-compact"><button type="button" class="vtt-regie-compact-step" data-vtt-fn="_vttSceneStep" data-vtt-args="-1" aria-label="Scène précédente">${leftIcon}</button><button type="button" data-vtt-fn="_vttReelAll" class="vtt-regie-compact-scene"><span style="${thumb ? `background-image:url('${_esc(thumb)}')` : ''}"></span><b>${_esc(active?.name || 'Aucune scène')}</b>${downIcon}</button><button type="button" class="vtt-regie-compact-step" data-vtt-fn="_vttSceneStep" data-vtt-args="1" aria-label="Scène suivante">${rightIcon}</button><button type="button" class="vtt-regie-compact-expand" data-vtt-fn="_vttReelToggle" title="Afficher la pellicule">${stripIcon}</button></div>${state}`);
-    } else {
-      paint(`mj|strip|${active?.id || ''}|${active?.name || ''}|${players?.id || ''}|${players?.name || ''}|${synced}`, state);
-    }
+    const sceneName = _esc(active?.name || 'Choisir une scène');
+    const status = !active ? 'Scènes de la table' : synced ? 'Partagée avec les joueurs' : 'Aperçu MJ';
+    const scene = `<button type="button" class="vtt-current-scene" data-vtt-fn="_vttReelAll"
+        aria-expanded="false" aria-haspopup="dialog" aria-controls="vtt-scene-popover" title="Toutes les scènes · ${sceneName}">
+      <span><strong>${sceneName}</strong><small><i></i>${synced ? 'Partagée<span class="scene-detail"> avec les joueurs</span>' : status}</small></span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>`;
+    const playerScene = players ? `<button type="button" class="vtt-follow-scene" data-vtt-fn="_vttSwitchPage" data-vtt-args="${_esc(players.id)}" title="Revenir à la scène des joueurs" aria-label="Revenir sur la scène des joueurs : ${_esc(players.name || 'Scène sans nom')}">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 14-5-5 5-5M4 9h11a6 6 0 0 1 0 12h-2"/></svg>
+      <small>Joueurs</small><span>${_esc(players.name || 'Scène sans nom')}</span></button>` : '';
+    const state = !active ? scene : synced
+      ? `<span class="vtt-regie-state is-live${_reelCompact ? ' is-compact' : ''}">${scene}</span>`
+      : `<span class="vtt-regie-state is-preview${_reelCompact ? ' is-compact' : ''}">${scene}</span>
+        <div class="vtt-scene-share">
+          <button type="button" class="vtt-regie-send" data-vtt-fn="_vttSendToPage" data-vtt-args="${_esc(active.id)}" title="Envoyer les joueurs sur cette scène" aria-label="Envoyer les joueurs sur ${sceneName}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l16 7-16 7 3-7zm3 7h13"/></svg><span>Envoyer les joueurs</span></button>
+          <button type="button" class="vtt-regie-more" data-vtt-fn="_vttRegieMenu" data-vtt-args="$event" aria-label="Déplacer le groupe ou rejoindre les joueurs"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+        </div>${playerScene}`;
+    paint(`mj|${_reelCompact}|${active?.id || ''}|${active?.name || ''}|${players?.id || ''}|${players?.name || ''}|${synced}`, state);
     _renderSceneReel();
     return;
   }
-  // Les joueurs ne naviguent pas — ils voient juste le nom de leur page courante
-  const name = VS.activePage?.name ?? '…';
-  const uid  = STATE.user?.uid;
-  // Tous les persos du joueur (un token par personnage) → on raisonne sur
-  // l'ensemble, pas le premier : un joueur multi-persos peut avoir un perso sur
-  // la carte ET un autre en réserve → les deux boutons coexistent.
-  const myToks = uid ? controlledCharacterTokens(VS.tokens, token => _canControlToken(token, uid)) : [];
-  const multi = myToks.length > 1;
-  // Personnages déjà présents sur la scène (placés par le MJ ou soi) : on n'offre
-  // pas de les ré-invoquer, sinon un doublon si un 2ᵉ token du perso traîne en réserve.
-  const canInvoke = !!(VS.activePage && invocableCharacterTokens(
-    VS.tokens,
-    VS.activePage.id,
-    token => _canControlToken(token, uid),
-  ).length);
-  const canRetire = !!(VS.activePage && myToks.some(t => t.pageId === VS.activePage.id));
-  const invokeLbl = multi ? '🧑 Invoquer un perso' : '🧑 Invoquer mon token';
-  const retireLbl = multi ? '📦 Ranger un perso'   : '📦 Ranger mon token';
-  const actionBtn =
-    (canInvoke ? `<button type="button" class="vtt-btn-sm" data-vtt-fn="_vttInvokeMyToken" title="Placer un personnage sur cette carte">${invokeLbl}</button>` : '') +
-    (canRetire ? `<button type="button" class="vtt-btn-sm" data-vtt-fn="_vttRetireMyToken" title="Retirer un personnage de la carte">${retireLbl}</button>` : '');
-  paint(`player|${VS.activePage?.id || ''}|${name}|${canInvoke}|${canRetire}|${multi}`, `<span class="vtt-page-current-label">📍 ${_esc(name)}</span>${actionBtn}`);
+  // Le choix du personnage et les actions de rangement partagent un seul
+  // panneau ancré. Le nom de la scène reste stable quand un pion en sort.
+  if (!VS.activePage) {
+    if (bandPanel('team')) closeBandPanel();
+    const status = document.getElementById('vtt-scene-state')?.dataset.state;
+    const message = status === 'loading' ? 'Synchronisation…' : status === 'unavailable' ? 'Scène indisponible' : 'Aucune scène partagée';
+    paint(`waiting|${message}`, `<span class="vtt-page-current-label"><strong>${message}</strong></span>`);
+    return;
+  }
+  const name = VS.activePage.name || 'Sans nom';
+  paint(`player|${VS.activePage?.id || ''}|${name}|${!!VS.session?.live}`,
+    `<span class="vtt-page-current-label" title="${_esc(name)}">
+      <strong>${_esc(name)}</strong><small>${VS.session?.live ? '<i></i>Session en direct' : 'Scène actuelle'}</small>
+    </span>
+    <button id="vtt-my-team" class="vtt-btn-sm" type="button" aria-expanded="false" aria-haspopup="dialog"
+      aria-controls="vtt-band-panel" data-vtt-fn="_vttMyTeam" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M16 4a4 4 0 0 1 0 7m2 3a6 6 0 0 1 4 6v1"/></svg>
+      <span>Mes personnages</span><strong></strong><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+    </button>`);
+  _refreshMyTeam();
+}
+
+function _myTeam() {
+  const page = VS.activePage?.id;
+  const control = t => _canControlToken(t) && !!t.characterId;
+  const here = page ? controlledCharacterTokens(VS.tokens, control).filter(t => t.pageId === page) : [];
+  const reserve = invocableCharacterTokens(VS.tokens, page, control);
+  return {here,reserve};
+}
+
+function _refreshMyTeam() {
+  const button = document.getElementById('vtt-my-team');
+  if (!button) return;
+  const {here,reserve} = _myTeam();
+  const total = here.length + reserve.length;
+  button.hidden = !total;
+  const label = `Mes personnages · ${here.length} sur la scène · ${reserve.length} en réserve`;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  const number = button.querySelector('strong');
+  if (number.textContent !== String(total)) number.textContent = total;
+  const panel = bandPanel('team');
+  if (!panel) return;
+  if (!total) return closeBandPanel();
+  const player = STATE.user?.uid;
+  function rows(tokens, placed) {
+    if (!tokens.length) return '';
+    const data = tokens.map(t => {
+      const character = VS.characters?.[t.characterId];
+      const live = _live(t);
+      const name = live.displayName || t.name || 'Sans nom';
+      const self = (character?.uid || t.ownerId) === player;
+      const owner = tokenPlayerNames(t, VS.characters, STATE.adventure, VS.presence).owner;
+      const status = self ? 'Mon personnage' : owner ? `Délégué par ${owner}` : 'Contrôle délégué';
+      return {t,name,status,image:live.displayImage,self};
+    }).sort((a,b) => +b.self - +a.self || a.name.localeCompare(b.name,'fr'));
+    return `<h4>${placed ? 'Sur la scène' : 'En réserve'} · ${tokens.length}</h4>` + data.map(({t,name,status,image}) => {
+      const tokenId = _esc(t.id);
+      const identity = `<i>${image ? `<img alt="" src="${_esc(image)}">` : _esc(name[0])}</i>
+        <span><b>${_esc(name)}</b><small>${_esc(status)}${placed && t.visible === false ? ' · Masqué' : ''}</small></span>`;
+      const focus = placed && t.visible !== false;
+      const action = placed ? 'Ranger' : 'Placer';
+      return `<div class="vtt-team-line">
+        ${focus ? `<button type="button" class="vtt-team-actor" data-vtt-fn="_vttSelectFromTray"
+          data-vtt-args="${tokenId}" aria-pressed="${VS.selected === t.id}" title="Sélectionner et centrer sur ${_esc(name)}">
+          ${identity}</button>` : `<div class="vtt-team-actor">${identity}</div>`}
+        <button type="button" class="${placed ? 'vtt-team-retire' : 'vtt-band-main'}"
+          data-vtt-fn="${placed ? '_vttRetireMyToken' : '_vttInvokeMyToken'}"
+          data-vtt-args="${tokenId}" aria-label="${action} ${_esc(name)}">${action}</button></div>`;
+    }).join('');
+  }
+  _setHtmlIfChanged(panel.querySelector('.vtt-team-list'), rows(here,true) + rows(reserve,false));
+}
+
+export function _vttMyTeam() {
+  const button = document.getElementById('vtt-my-team');
+  if (STATE.isAdmin || !button || button.hidden) return;
+  const panel = showBandPanel('team', button, 'Mes personnages', '<div class="vtt-team-list"></div>');
+  if (panel) _refreshMyTeam();
 }
 
 export async function _switchPage(pageId) {
-  const page=VS.pages[pageId]; if (!page) return;
+  if (STATE.isAdmin && !VS.pages[pageId] && !await _requestSceneCatalog()) return;
+  const page = VS.pages[pageId];
+  if (!page || VS.activePage?.id === pageId) return;
+  if (!STATE.isAdmin) {
+    const assigned = VS.session?.playerPages?.[STATE.user?.uid];
+    if (pageId !== (VS.pages[assigned]?.id || VS.session?.activePageId)) return;
+  }
   VS.activePage=page;
   _vttPageChanged();
   // Ne pas détruire VS.layers.map entièrement : VS.imgTr (Transformer) y vit.

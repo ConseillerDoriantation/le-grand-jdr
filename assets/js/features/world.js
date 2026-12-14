@@ -8,6 +8,7 @@
 //   visible,categoryId,contentMode}] } ; diaporamas déportés dans worldPages/{id}
 // ══════════════════════════════════════════════════════════════════════════════
 import { getDocData } from '../data/firestore.js';
+import { openImageLightbox } from '../shared/image-lightbox.js';
 import { tryDoc } from '../shared/crud.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
@@ -91,7 +92,12 @@ function _ensureWorldReactivity() {
   _worldReactivityBound = true;
   onWorldPagesChange(() => {
     if (_editingContentId) return;
-    if (document.getElementById('world-main-content')) { try { renderWorld(); } catch (err) { console.warn('[world] rendu du Guide', err); } }
+    if (!document.getElementById('world-main-content')) return;
+    _plainText.clear();
+    const search = document.getElementById('world-search');
+    if (_searchQuery && search) worldSearch(search);
+    const section = _worldVisibleData().visibleSections.find(s => s.id === STORE.activeId);
+    if (section && section.contentMode !== 'rich') _renderReader(section);
   });
 }
 
@@ -117,7 +123,9 @@ const ICONES = [
 
 // ── Chargement ────────────────────────────────────────────────────────────────
 async function _load() {
+  const adventure = STATE.adventure?.id;
   const doc = await getDocData('world', 'main');
+  if (STATE.adventure?.id !== adventure) return;
   STORE.categories = Array.isArray(doc?.categories) ? doc.categories.filter(c => c?.id) : [];
   STORE.sections   = (doc?.sections || []).filter(s => s?.id);
 
@@ -239,15 +247,6 @@ function _sectionMeta(s) {
   return `≈ ${Math.max(1, Math.round(words / 200))} min de lecture${parts > 1 ? ` · ${parts} parties` : ''}`;
 }
 
-function _worldStats(visibleCats, visibleSections) {
-  const hidden = STORE.categories.filter(c => c.visible === false).length
-    + STORE.sections.filter(s => s.visible === false).length;
-  return [
-    { label: 'Catégories', value: visibleCats.length },
-    { label: 'Sections', value: visibleSections.length },
-    ...(STATE.isAdmin && hidden ? [{ label: 'Masquées', value: hidden, cls: ' is-masked' }] : []),
-  ];
-}
 
 // Icônes au trait (héritent de currentColor). Les emoji restent réservés aux
 // icônes choisies par le MJ pour ses catégories / sections.
@@ -280,15 +279,20 @@ async function renderWorld() {
   _ensureWorldReactivity();
   const content = document.getElementById('main-content');
   // Arrivée sur la page (et non re-rendu après une sauvegarde) → recherche remise à zéro.
-  if (!document.getElementById('world-main-content')) _searchQuery = '';
+  if (!document.getElementById('world-main-content')) {
+    _searchQuery = '';
+    _editingContentId = null;
+  }
   // Le splash pleine page de la navigation reste visible pendant _load (pas de
   // second loader propre — évite le flash splash→spinner, cf. npcs).
+  const adventure = STATE.adventure?.id;
   await _load();
+  if (STATE.currentPage !== 'world' || STATE.adventure?.id !== adventure) return;
   _plainText = new Map();
 
   // Catégories + section active visibles. Pour un joueur, une section dans une
   // catégorie masquée est elle aussi masquée (cohérence nav ↔ contenu).
-  const { visibleCats, visibleSections } = _worldVisibleData();
+  const { visibleSections } = _worldVisibleData();
   const routeSection = getRouteSub('world');
   if (routeSection && visibleSections.some(s => s.id === routeSection)) STORE.activeId = routeSection;
   if (!STORE.activeId || !visibleSections.find(s => s.id === STORE.activeId)) {
@@ -296,50 +300,34 @@ async function renderWorld() {
   }
   if (STORE.activeId && routeSection !== STORE.activeId) setRouteSub('world', STORE.activeId, { replace: true });
   const activeSection = visibleSections.find(s => s.id === STORE.activeId) || null;
-  const activeCat = activeSection ? _worldCategoryFor(activeSection) : null;
-  const stats = _worldStats(visibleCats, visibleSections);
+
 
   content.innerHTML = `
   <div class="world-shell world-atlas">
-    <header class="world-page-top">
-      <div class="world-page-top-in">
-        <div class="world-page-top-row">
-          <div class="world-page-brand">
-            <h1>Guide</h1>
-            <small id="world-page-context">${_esc(activeCat?.nom || 'Atlas de l’aventure')}</small>
-          </div>
-          <label class="world-search">
-            ${_svg(ICO.search, 15)}
-            <input type="search" id="world-search" data-input="worldSearch" value="${_esc(_searchQuery)}"
-              placeholder="Rechercher dans le guide…" aria-label="Rechercher dans le guide" autocomplete="off">
-          </label>
-          <div class="world-page-stats" aria-label="Résumé du Guide">
-            ${stats.map(stat => `
-              <span class="world-page-stat${stat.cls || ''}"><b>${stat.value}</b> ${_esc(stat.label)}</span>`).join('')}
-          </div>
-          ${STATE.isAdmin ? `
-            <div class="world-page-actions">
-              <button type="button" data-action="openWorldSectionModal" class="pill primary">${_svg(ICO.plus, 12)} Nouvelle section</button>
-              <button type="button" data-action="openWorldCategoryModal" class="pill">${_svg(ICO.plus, 12)} Catégorie</button>
-            </div>` : ''}
-        </div>
-      </div>
-    </header>
 
     <div class="world-page-body">
       <div class="world-layout" id="world-layout">
         <aside class="world-sidebar">
           <nav class="world-nav-card" id="world-nav-card" aria-label="Sommaire du guide">
-            <button type="button" class="world-nav-mobile" id="world-nav-mobile"
-              data-action="toggleWorldNavMobile" aria-expanded="false">${_renderMobileNavToggle(activeSection)}</button>
-            <div class="world-nav-panel">
+            <div class="world-mobile-bar">
+              <button type="button" class="world-nav-mobile" id="world-nav-mobile"
+                data-action="toggleWorldNavMobile" aria-controls="world-nav-panel" aria-expanded="false">${_renderMobileNavToggle(activeSection)}</button>
+              <button type="button" class="world-icon-btn" data-action="worldFocusSearch" aria-label="Rechercher dans le guide">${_svg(ICO.search, 17)}</button>
+            </div>
+            <div class="world-nav-panel" id="world-nav-panel">
               <div class="world-nav-head">
-                <div><strong>Sommaire</strong><span id="world-nav-count">${_navCountLabel()}</span></div>
-                ${STATE.isAdmin ? `<button type="button" data-action="openWorldCategoryModal" class="world-icon-btn"
-                  title="Nouvelle catégorie" aria-label="Nouvelle catégorie">${_svg(ICO.plus, 13)}</button>` : ''}
+                <strong>Sommaire</strong><span id="world-nav-count" aria-live="polite">${_navCountLabel()}</span>
               </div>
+              <label class="world-search">
+                ${_svg(ICO.search, 15)}
+                <input type="search" id="world-search" data-input="worldSearch" value="${_esc(_searchQuery)}"
+                  placeholder="Rechercher dans le guide…" aria-label="Rechercher dans le guide" aria-controls="world-nav-list" autocomplete="off">
+              </label>
               <div id="world-nav-list" class="world-nav-list">${_renderNavList()}</div>
-              ${STATE.isAdmin ? `<div class="world-nav-foot">${GRIP}<span>Glisser-déposer pour réordonner ou changer de catégorie.</span></div>` : ''}
+              ${STATE.isAdmin ? `<div class="world-nav-foot">
+                <button type="button" data-action="openWorldSectionModal" class="world-btn is-primary">${_svg(ICO.plus, 14)} Section</button>
+                <button type="button" data-action="openWorldCategoryModal" class="world-btn">${_svg(ICO.plus, 14)} Catégorie</button>
+              </div>` : ''}
             </div>
           </nav>
         </aside>
@@ -359,6 +347,8 @@ async function renderWorld() {
   if (STATE.isAdmin) _bindNavDrag();
   document.getElementById('world-main-content')?.addEventListener('keydown', _onReaderKeydown);
   _afterReaderRender();
+  if (activeSection) _expandCategoryOf(activeSection);
+  _alignWorldNav();
 }
 
 // Ctrl+S dans l'éditeur texte ; le diaporama a déjà le sien (via data-free-page-save).
@@ -451,6 +441,19 @@ function _bindNavKeyboard() {
     e.preventDefault();
     selectWorldSection(item.dataset.id);
   });
+  document.getElementById('world-search')?.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== 'ArrowDown') return;
+    const first = document.querySelector('#world-nav-list .world-cat-group:not(.is-collapsed) .world-nav-item');
+    if (!first) return;
+    e.preventDefault();
+    if (e.key === 'Enter') selectWorldSection(first.dataset.id);
+    else first.focus();
+  });
+  document.getElementById('world-nav-card')?.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !e.currentTarget.classList.contains('is-open')) return;
+    _setMobileNavOpen(false);
+    document.getElementById('world-nav-mobile')?.focus({ preventScroll:true });
+  });
 }
 
 // Barre mobile « où je suis » : replie le sommaire au-dessus du lecteur.
@@ -507,8 +510,8 @@ function worldSearch(input) {
 
 // ── Contenu d'une section ─────────────────────────────────────────────────────
 function _renderSection(s, visibleSections = null) {
-  const isHidden = s.visible === false;
   const cat = _worldCategoryFor(s);
+  const isHidden = s.visible === false || cat?.visible === false;
   const sections = visibleSections || _worldVisibleData().visibleSections;
   const pos = _sectionPosition(s, sections);
   const editing = _editingContentId === s.id;
@@ -518,32 +521,25 @@ function _renderSection(s, visibleSections = null) {
   // data-free-page-shell : Ctrl+S et l'état « non enregistré » du diaporama
   // retrouvent le bouton Enregistrer de l'en-tête.
   return `<article class="world-section-panel${isHidden ? ' is-hidden' : ''}${cover ? ' has-cover' : ''}"${editing ? ' data-free-page-shell' : ''}>
-    ${cover ? `
-      <div class="world-section-cover">
-        <img src="${_esc(s.imageUrl)}" alt="">
-      </div>` : ''}
-
     <header class="world-sec-head">
       <div class="world-sec-headrow">
-        <div class="world-section-titleblock">
-          <div class="world-section-crumb">
-            <span class="world-crumb-chip">${_esc(cat?.icone || '📁')} ${_esc(cat?.nom || 'Catégorie')}</span>
-            ${pos.total > 1 ? `<span>Section ${pos.index} sur ${pos.total}</span>` : ''}
-          </div>
-          <div class="world-section-titleline">
-            <span class="world-section-icon">${_esc(s.icone || '📖')}</span>
-            <h1>${_esc(s.titre || 'Section')}</h1>
-          </div>
-          ${meta ? `<div class="world-section-meta">${_esc(meta)}</div>` : ''}
+        <div class="world-section-crumb">
+          <span>${_esc(cat?.nom || 'Catégorie')}</span>
+          ${pos.total > 1 ? `<span>${pos.index} / ${pos.total}</span>` : ''}
           ${isHidden ? `<span class="world-hidden-badge">${_svg(ICO.lock, 12)} Masquée aux joueurs</span>` : ''}
         </div>
         ${STATE.isAdmin ? `<div class="world-section-actions">${_sectionActionsHtml(s, { editing, slides })}</div>` : ''}
       </div>
+      <h1 tabindex="-1">${_esc(s.titre || 'Section')}</h1>
+      ${meta ? `<div class="world-section-meta">${_esc(meta)}</div>` : ''}
     </header>
 
     ${!editing && !slides ? `<nav class="world-toc-chips" id="world-toc-chips" aria-label="Sur cette page" hidden></nav>` : ''}
 
     <div class="world-sec-body${slides ? ' is-slides' : ''}">
+      ${cover ? `<button type="button" class="world-section-cover" data-action="worldViewArt" aria-label="Agrandir l’illustration de ${_esc(s.titre || 'la section')}">
+        <img src="${_esc(s.imageUrl)}" alt="">
+      </button>` : ''}
       ${_renderSectionBody(s)}
     </div>
 
@@ -571,13 +567,13 @@ function _sectionActionsHtml(s, { editing, slides }) {
   const id = _esc(s.id);
   if (editing) return `
     ${slides ? '<span class="world-editor-status" data-free-page-save-status>Tout est enregistré</span>' : ''}
-    <button type="button" class="pill" data-action="worldCancelContent">Annuler</button>
-    <button type="button" class="pill primary" data-action="worldSaveContent" data-id="${id}"
+    <button type="button" class="world-btn" data-action="worldCancelContent">Annuler</button>
+    <button type="button" class="world-btn is-primary" data-action="worldSaveContent" data-id="${id}"
       data-free-page-save title="Enregistrer (Ctrl+S)">${_svg(ICO.check, 13)} Enregistrer</button>`;
   return `
-    <button type="button" class="pill primary" data-action="worldEditContent" data-id="${id}">${_svg(ICO.pencil, 13)} ${slides ? 'Modifier le diaporama' : 'Modifier le texte'}</button>
-    <button type="button" class="pill" data-action="openWorldSectionModal" data-id="${id}">${_svg(ICO.sliders, 13)} Réglages</button>
-    <button type="button" class="pill world-pill-icon world-pill-danger" data-action="deleteWorldSection" data-id="${id}"
+    <button type="button" class="world-btn is-primary" data-action="worldEditContent" data-id="${id}">${_svg(ICO.pencil, 13)} ${slides ? 'Modifier le diaporama' : 'Modifier le texte'}</button>
+    <button type="button" class="world-btn" data-action="openWorldSectionModal" data-id="${id}">${_svg(ICO.sliders, 13)} Réglages</button>
+    <button type="button" class="world-btn is-danger" data-action="deleteWorldSection" data-id="${id}"
       title="Supprimer la section" aria-label="Supprimer la section">${_svg(ICO.trash, 14)}</button>`;
 }
 
@@ -600,11 +596,32 @@ function _afterReaderRender() {
   const host = document.getElementById('world-main-content');
   document.querySelector('.world-atlas')?.classList.toggle('is-editing', !!_editingContentId);
   _richInitialHtml = null;
+  const art = host?.querySelector('.world-section-cover img');
+  if (art) {
+    const fit = () => {
+      const ratio = art.naturalWidth / art.naturalHeight;
+      art.closest('button').classList.toggle('is-tall', ratio < 1.28);
+    };
+    if (art.complete && art.naturalWidth) fit();
+    else {
+      art.onload = fit;
+      art.onerror = () => { art.closest('button').hidden = true; };
+      if (art.complete) art.onerror();
+    }
+  }
   if (host && _editingContentId) {
     const section = STORE.sections.find(s => s.id === _editingContentId);
     if (_sectionContentMode(section) === 'rich') {
+      const editingId = _editingContentId;
+      const save = host.querySelector('[data-free-page-save]');
+      if (save) save.disabled = true;
       bindQuillEditors(host).then(() => {
-        _richInitialHtml = getQuillHtml(`world-rich-${_editingContentId}`);
+        if (!save?.isConnected || editingId !== _editingContentId) return;
+        _richInitialHtml = getQuillHtml(`world-rich-${editingId}`);
+        save.disabled = false;
+      }).catch(err => {
+        console.warn('[guide] éditeur indisponible', err);
+        if (save?.isConnected) showNotif('L’éditeur n’a pas pu démarrer. Ferme la modification et réessaie.', 'error');
       });
     } else {
       bindFreePageEditor(host);
@@ -648,7 +665,7 @@ function _renderEmpty() {
     <p>
       ${STATE.isAdmin ? 'Aucune section. Crée la première pour partager règles maison et univers.' : 'Aucun contenu disponible pour l\'instant.'}
     </p>
-    ${STATE.isAdmin ? `<button type="button" data-action="openWorldSectionModal" class="pill primary">${_svg(ICO.plus, 12)} Créer la première section</button>` : ''}
+    ${STATE.isAdmin ? `<button type="button" data-action="openWorldSectionModal" class="world-btn is-primary">${_svg(ICO.plus, 12)} Créer la première section</button>` : ''}
   </div>`;
 }
 
@@ -702,34 +719,56 @@ function _renderReader(section) {
   _afterReaderRender();
 }
 
-function selectWorldSection(id, { syncRoute = true } = {}) {
-  const section = STORE.sections.find(s => s.id === id);
-  if (!section) return;
-  _editingContentId = null;   // naviguer quitte l'éditeur de contenu
+async function selectWorldSection(id, { syncRoute = true } = {}) {
+  const section = _worldVisibleData().visibleSections.find(s => s.id === id);
+  const restore = () => {
+    if (!syncRoute && STORE.activeId) setRouteSub('world', STORE.activeId, { replace:true });
+  };
+  if (!section) return restore();
+  if (id === _editingContentId) {
+    _setMobileNavOpen(false);
+    return;
+  }
+  const main = document.getElementById('world-main-content');
+  if (_hasUnsavedContent() && !await _confirmWorldLeave()) return restore();
+  if (!main?.isConnected) return;
+  _editingContentId = null;
   STORE.activeId = id;
   if (syncRoute) setRouteSub('world', id);
-  document.querySelectorAll('[data-nav-id]').forEach(el => {
+  document.querySelectorAll('#world-nav-list [data-nav-id]').forEach(el => {
     const on = el.dataset.navId === id;
     el.classList.toggle('is-active', on);
     if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
   });
   _expandCategoryOf(section);
-  const ctx = document.getElementById('world-page-context');
-  if (ctx) ctx.textContent = _worldCategoryFor(section)?.nom || 'Atlas de l’aventure';
   const mobile = document.getElementById('world-nav-mobile');
   if (mobile) mobile.innerHTML = _renderMobileNavToggle(section);
   _setMobileNavOpen(false);
   _renderReader(section);
+  main.querySelector('h1')?.focus({ preventScroll:true });
+  document.getElementById('world-layout')?.scrollIntoView({ block:'start', behavior:'instant' });
+  _alignWorldNav();
 }
 
-// Précédent / Suivant : même sélection, puis retour en haut du lecteur.
-function worldGoSection(id) {
-  selectWorldSection(id);
-  worldScrollTo('world-main-content');
+function _confirmWorldLeave() {
+  return confirmModal('Les changements en cours seront perdus si tu quittes cet article.', {
+    title:'Modifications non enregistrées', danger:true,
+    confirmLabel:'Abandonner les modifications', cancelLabel:'Continuer la modification',
+  });
+}
+
+function _alignWorldNav() {
+  const list = document.getElementById('world-nav-list');
+  const current = list?.querySelector('[aria-current="page"]');
+  if (!current || !list.clientHeight) return;
+  const frame = list.getBoundingClientRect();
+  const rect = current.getBoundingClientRect();
+  if (rect.top < frame.top || rect.bottom > frame.bottom) list.scrollTop += rect.top - frame.top - 40;
 }
 
 // ── Édition du contenu diapo d'une section (mode plein cadre dans le lecteur) ──
 function worldEditContent(id) {
+  if (!STATE.isAdmin) return;
   _editingContentId = id;
   STORE.activeId = id;
   _renderReader(STORE.sections.find(s => s.id === id));
@@ -737,25 +776,36 @@ function worldEditContent(id) {
 }
 
 async function worldCancelContent() {
-  if (_hasUnsavedContent() && !await confirmModal('Abandonner les modifications non enregistrées ?')) return;
+  if (_hasUnsavedContent() && !await _confirmWorldLeave()) return;
   _editingContentId = null;
   _renderReader(STORE.sections.find(s => s.id === STORE.activeId));
 }
 
 async function worldSaveContent(id) {
+  if (!STATE.isAdmin || _editingContentId !== id) return;
+  const adventure = STATE.adventure?.id;
   const section = STORE.sections.find(s => s.id === id);
   if (!section) return showNotif('Section introuvable.', 'error');
   if (_sectionContentMode(section) === 'rich') {
+    if (_richInitialHtml === null) return;
     const contenu = getQuillHtml(`world-rich-${id}`);
     if (!await _commit(() => { STORE.sections = STORE.sections.map(x => x.id === id ? { ...x, contenu } : x); })) return;
+    if (STATE.adventure?.id !== adventure || _editingContentId !== id || !document.getElementById('world-main-content')) return;
+    if (getQuillHtml(`world-rich-${id}`) !== contenu) {
+      _richInitialHtml = contenu;
+      _plainText.delete(id);
+      return showNotif('Texte enregistré. Les dernières modifications restent à enregistrer.', 'info');
+    }
     _editingContentId = null;
     showNotif('Texte enregistré.', 'success');
-    renderWorld();
+    _refreshWorldAfterContent(id);
     return;
   }
-  const page = getFreePageData(document.getElementById(`world-page-${id}`));
+  const editor = document.getElementById(`world-page-${id}`);
+  const page = getFreePageData(editor);
   if (!page) return showNotif('Éditeur de contenu indisponible.', 'error');
   const fit = await fitFreePageToDoc(page, WORLD_PAGE_SAFE_BYTES);
+  if (!editor.isConnected || STATE.adventure?.id !== adventure || _editingContentId !== id) return;
   if (!fit.fitted) {
     return showNotif(`Ce contenu est trop lourd (~${Math.round(fit.bytes / 1024)} Ko pour une limite de ~${Math.round(WORLD_PAGE_SAFE_BYTES / 1024)} Ko). Retire une image ou une diapo.`, 'error');
   }
@@ -768,11 +818,24 @@ async function worldSaveContent(id) {
       ? 'Écriture refusée : déploie la règle Firestore « worldPages » (voir docs/firestore-rules.md).'
       : 'Le contenu n\'a pas pu être enregistré.', 'error');
   }
+  if (STATE.adventure?.id !== adventure) return;
   setCachedWorldPage(id, fit.page);
+  if (!editor.isConnected || _editingContentId !== id) return;
+  if (JSON.stringify(getFreePageData(editor)) !== JSON.stringify(page)) {
+    return showNotif('Diaporama enregistré. Les dernières modifications restent à enregistrer.', 'info');
+  }
   _editingContentId = null;
   if (fit.shrunk) showNotif('Images recompressées pour tenir dans la limite Firestore.', 'info');
   showNotif('Diaporama enregistré.', 'success');
-  renderWorld();
+  _refreshWorldAfterContent(id);
+}
+
+function _refreshWorldAfterContent(id) {
+  _plainText.delete(id);
+  const field = document.getElementById('world-search');
+  if (field && _searchQuery) worldSearch(field);
+  _renderReader(STORE.sections.find(item => item.id === id));
+  _alignWorldNav();
 }
 
 // ── Drag & drop des sections (SortableJS, cross-catégorie) ────────────────────
@@ -820,127 +883,92 @@ async function _onSectionsReordered() {
 
 // ── Modal création / édition section ─────────────────────────────────────────
 function openWorldSectionModal(id = null, presetCatId = null) {
+  if (!STATE.isAdmin) return;
   const s = id ? STORE.sections.find(sec => sec.id === id) : null;
   if (!STORE.categories.length) { showNotif('Crée d\'abord une catégorie.', 'error'); return; }
-  const selCatId = s?.categoryId || presetCatId || STORE.categories[0]?.id;
+  const selCatId = s?.categoryId || presetCatId || STORE.sections.find(item => item.id === STORE.activeId)?.categoryId || STORE.categories[0]?.id;
   const catOptions = STORE.categories.map(c =>
     `<option value="${_esc(c.id)}" ${c.id === selCatId ? 'selected' : ''}>${_esc(c.icone || '📁')} ${_esc(c.nom || 'Catégorie')}</option>`
   ).join('');
 
-  const selCat  = STORE.categories.find(c => c.id === selCatId);
-  const bgStyle = s?.imageUrl ? `background-image:url('${_esc(s.imageUrl).replace(/'/g,'%27')}')` : '';
-
-  openModal('', `
-  <div class="mn-shell">
-
-    <!-- ════ HERO : bannière image + titre + eyebrow catégorie ════ -->
-    <div class="mn-hero" id="wi-hero">
-      <div class="mn-hero-bg" id="wi-hero-bg" style="${bgStyle}"></div>
-      <div class="mn-hero-fade"></div>
-
-      <div id="wi-img-drop" class="mn-hero-drop" title="Cliquer ou déposer une image">
-        <div id="wi-img-preview" style="display:none"></div>
-        <div class="mn-hero-drop-hint theme-night">
-          <span class="mn-hero-drop-icon">🖼️</span>
-          <span>Glisser une image ou cliquer</span>
-          ${s?.imageUrl ? `<button type="button" id="wi-img-clear"
-            style="background:none;border:none;cursor:pointer;color:#ff8ca7;font-size:.78rem;padding:0 2px"
-            title="Retirer l'image">✕</button>` : '<span id="wi-img-clear" hidden></span>'}
-        </div>
-      </div>
-
-      <div class="mn-hero-content">
-        <div class="mn-hero-eyebrow">
-          <span id="wi-cat-eyebrow">${_esc(selCat?.icone || '📁')} ${_esc(selCat?.nom || 'Catégorie')}</span>
-        </div>
-        <input type="text" class="mn-hero-title" id="wi-titre" value="${_esc(s?.titre||'')}"
-          placeholder="${s ? 'Titre de la section…' : 'Donne un nom à ta section…'}" autocomplete="off">
-      </div>
-
-      <div id="wi-crop-wrap" class="mn-crop-wrap" style="display:none">
-        <canvas id="wi-crop-canvas"></canvas>
-        <div class="mn-crop-bar">
-          <span class="mn-crop-hint">Recadre la bannière</span>
-          <button type="button" class="btn btn-gold btn-sm" id="wi-crop-confirm">✂️ Confirmer</button>
-          <div id="wi-crop-ok" style="display:none;font-size:.75rem"></div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ════ BODY ════ -->
-    <div class="mn-body world-modal-body">
+  openModal(s ? 'Réglages de la section' : 'Nouvelle section', `
+    <div class="world-modal-body">
       <input type="hidden" id="wi-id" value="${_esc(s?.id || '')}">
-
-      <div class="mn-row">
-        <label class="mn-label" for="wi-categorie">Catégorie</label>
-        <select class="input-field" id="wi-categorie" data-change="_worldSyncEyebrow" style="flex:1">${catOptions}</select>
+      <div class="world-form-title">
+        <label>Titre<input type="text" class="input-field" id="wi-titre" value="${_esc(s?.titre || '')}" placeholder="Titre de la section" autocomplete="off"></label>
+        <label>Catégorie<select class="input-field" id="wi-categorie" data-change="worldVisibilityHint">${catOptions}</select></label>
       </div>
-
-      <div class="mn-field">
-        <label class="mn-label">Icône <span class="mn-label-hint">affichée dans la navigation</span></label>
+      <div class="world-form-part">
+        <span>Illustration <small>Facultatif</small></span>
+        <div class="world-art-control">
+          <button type="button" class="world-art-drop" id="wi-img-drop">
+            <span id="wi-img-preview"></span>
+            <span class="world-art-copy"><strong>Choisir une image</strong><small>Cliquer, déposer ou coller</small></span>
+          </button>
+          <button type="button" id="wi-img-clear" class="world-btn is-danger" aria-label="Retirer l’illustration" title="Retirer l’illustration"${s?.imageUrl ? '' : ' hidden'}>${_svg(ICO.trash, 14)}</button>
+        </div>
+        <div id="wi-crop-wrap" style="display:none">
+          <canvas id="wi-crop-canvas"></canvas>
+          <div class="world-crop-row">
+            <small>Ajuste le cadre ou conserve l’image entière.</small>
+            <button type="button" class="world-btn" id="wi-crop-confirm">Appliquer</button>
+          </div>
+        </div>
+      </div>
+      <div class="world-form-part">
+        <span>Icône <small>Dans le sommaire</small></span>
         ${_iconPickerHtml('wi', s?.icone || '📖')}
       </div>
-
-      <div class="mn-field">
-        <label class="mn-label">Présentation du contenu</label>
+      <div class="world-form-part">
+        <span>Format de lecture</span>
         <div class="world-content-mode" role="radiogroup" aria-label="Présentation du contenu">
           <label class="world-content-mode-option">
             <input type="radio" name="wi-content-mode" value="rich" ${_sectionContentMode(s) === 'rich' ? 'checked' : ''}>
-            <span><strong>Texte enrichi</strong><small>Lecture fluide pour du lore, des règles ou des notes.</small></span>
+            <span><strong>Texte enrichi</strong><small>Articles, règles et récits</small></span>
           </label>
           <label class="world-content-mode-option">
             <input type="radio" name="wi-content-mode" value="slides" ${_sectionContentMode(s) === 'slides' ? 'checked' : ''}>
-            <span><strong>Diaporama</strong><small>Mise en page libre, images, graphiques et interactions.</small></span>
+            <span><strong>Diaporama</strong><small>Images et pages interactives</small></span>
           </label>
         </div>
-        <p class="mn-hint world-content-mode-hint">Le changement de mode conserve les deux versions du contenu.</p>
+        <p class="world-content-mode-hint">Tu peux changer de format sans perdre le contenu de l’autre version.</p>
       </div>
 
       ${_hiddenToggleHtml('wi-hidden', s?.visible === false, 'Masquée aux joueurs')}
-    </div>
-
-    <!-- ════ FOOTER ════ -->
-    <div class="mn-footer">
-      <span class="mn-footer-hint">📖 Visible par tous les membres de l'aventure</span>
+      <p class="world-cat-hidden" id="wi-cat-hidden" role="status" hidden>Cette catégorie est masquée : la section restera invisible aux joueurs.</p>
       <div class="world-modal-actions">
-        <button type="button" class="pill" data-action="_worldClose">Annuler</button>
-        <button type="button" class="pill primary" data-action="saveWorldSection">${s ? 'Enregistrer' : 'Créer la section'}</button>
+        <button type="button" class="world-btn" data-action="_worldClose">Annuler</button>
+        <button type="button" class="world-btn is-primary" data-action="saveWorldSection">${s ? 'Enregistrer' : 'Créer la section'}</button>
       </div>
     </div>
-
-  </div>
   `);
-
-  // Upload + crop bannière → met à jour le fond du hero en live (onResult).
+  worldVisibilityHint();
+  document.getElementById('wi-titre')?.focus({ preventScroll:true });
   _wiCropper?.destroy();
   _wiCropper = attachDropAndCrop({
     dropEl:        document.getElementById('wi-img-drop'),
     previewEl:     document.getElementById('wi-img-preview'),
     cropWrapEl:    document.getElementById('wi-crop-wrap'),
     canvasId:      'wi-crop-canvas',
-    statusEl:      document.getElementById('wi-crop-ok'),
+
     confirmBtnEl:  document.getElementById('wi-crop-confirm'),
     clearBtnEl:    document.getElementById('wi-img-clear'),
-    initialUrl:    s?.imageUrl || '',
-    initialRatio:  { w: 16, h: 6 },
-    maxDisplayW:   460,
+    initialUrl:    _esc(s?.imageUrl || ''),
+    startFull:     true,
+    maxDisplayW:   Math.min(540, Math.max(220, document.getElementById('wi-img-drop').clientWidth - 8)),
     previewMaxH:   70,
     output:        { qualities: [0.82, 0.72, 0.60, 0.50] },
-    onResult: (b64) => {
-      const hero = document.getElementById('wi-hero-bg');
-      if (!hero) return;
-      hero.style.backgroundImage = b64 ? `url("${String(b64).replace(/"/g,'%22')}")` : '';
+    onResult: url => {
+      const clear = document.getElementById('wi-img-clear');
+      if (clear) clear.hidden = !url;
     },
   });
 }
 
-// Synchronise l'eyebrow du hero avec la catégorie choisie dans le select
-function _worldSyncEyebrow() {
-  const sel = document.getElementById('wi-categorie');
-  const eye = document.getElementById('wi-cat-eyebrow');
-  if (!sel || !eye) return;
-  const c = STORE.categories.find(cat => cat.id === sel.value);
-  eye.textContent = `${c?.icone || '📁'} ${c?.nom || 'Catégorie'}`;
+function worldVisibilityHint() {
+  const hint = document.getElementById('wi-cat-hidden');
+  const id = document.getElementById('wi-categorie')?.value;
+  if (hint) hint.hidden = STORE.categories.find(cat => cat.id === id)?.visible !== false;
 }
 
 // Sélecteur d'icône + case « masquée » communs aux modales section (wi) et catégorie (wc).
@@ -984,6 +1012,8 @@ async function saveWorldSection() {
 
   // Résoudre l'image : nouveau crop > existante > effacée
   const existing = STORE.sections.find(s => s.id === id);
+  const cropping = document.getElementById('wi-crop-wrap')?.style.display === 'block';
+  if (cropping && !_wiCropper?.confirm()) return showNotif('Attends que l’image soit chargée pour enregistrer.', 'error');
   const cropResult = _wiCropper?.getResult();
   let imageUrl = existing?.imageUrl || '';
   if (typeof cropResult === 'string') imageUrl = cropResult;
@@ -992,7 +1022,7 @@ async function saveWorldSection() {
   // Le contenu n'est plus édité ici (diapo via « Modifier le contenu ») : on
   // préserve l'éventuel contenu legacy HTML jusqu'à sa migration en diapo.
   const contenu = existing?.contenu || '';
-  const section = { id, titre, icone, contenu, imageUrl, visible: !hidden, categoryId, contentMode };
+  const section = { ...existing, id, titre, icone, contenu, imageUrl, visible: !hidden, categoryId, contentMode };
 
   const ok = await _commit(() => {
     const idx = STORE.sections.findIndex(x => x.id === id);
@@ -1001,9 +1031,12 @@ async function saveWorldSection() {
   if (!ok) return;   // modale gardée ouverte (recadrage compris) pour réessayer
   _wiCropper?.destroy(); _wiCropper = null;
   STORE.activeId = id;
+  if (isNew) _searchQuery = '';
+  setRouteSub('world', id, { replace:!isNew });
   closeModal();
   showNotif(isNew ? 'Section créée !' : 'Section mise à jour !', 'success');
-  renderWorld();
+  await renderWorld();
+  if (isNew) document.getElementById('world-layout')?.scrollIntoView({ block:'start', behavior:'instant' });
 }
 
 async function deleteWorldSection(id) {
@@ -1018,26 +1051,27 @@ async function deleteWorldSection(id) {
 
 // ── Modal création / édition CATÉGORIE ────────────────────────────────────────
 function openWorldCategoryModal(id = null) {
+  if (!STATE.isAdmin) return;
   const c = id ? STORE.categories.find(cat => cat.id === id) : null;
 
-  openModal(c ? `✏️ Modifier la catégorie — ${c.nom||''}` : '+ Nouvelle catégorie', `
+  openModal(c ? 'Modifier la catégorie' : 'Nouvelle catégorie', `
     <div class="world-modal-body">
       <input type="hidden" id="wc-id" value="${_esc(c?.id || '')}">
-      <div class="mn-field">
-        <span class="mn-label">Icône</span>
-        ${_iconPickerHtml('wc', c?.icone || '📁')}
-      </div>
-      <div class="mn-field">
-        <label class="mn-label" for="wc-nom">Nom de la catégorie</label>
-        <input class="input-field" id="wc-nom" value="${_esc(c?.nom || '')}" placeholder="Géographie, Histoire, Factions…" autocomplete="off">
+      <label class="world-form-part">Nom de la catégorie
+        <input class="input-field" id="wc-nom" value="${_esc(c?.nom || '')}" placeholder="Géographie, histoire, factions…" autocomplete="off">
+      </label>
+      <div class="world-form-part">
+        <span>Icône</span>
+        ${_iconPickerHtml('wc', c?.icone || '📖')}
       </div>
       ${_hiddenToggleHtml('wc-hidden', c?.visible === false, 'Masquée aux joueurs (cache aussi ses sections)')}
       <div class="world-modal-actions">
-        <button type="button" class="pill" data-action="_worldClose">Annuler</button>
-        <button type="button" class="pill primary" data-action="saveWorldCategory">${c ? 'Enregistrer' : 'Créer la catégorie'}</button>
+        <button type="button" class="world-btn" data-action="_worldClose">Annuler</button>
+        <button type="button" class="world-btn is-primary" data-action="saveWorldCategory">${c ? 'Enregistrer' : 'Créer la catégorie'}</button>
       </div>
     </div>
   `);
+  document.getElementById('wc-nom')?.focus({ preventScroll:true });
 }
 
 async function saveWorldCategory() {
@@ -1093,16 +1127,22 @@ PAGES.world = renderWorld;
 document.addEventListener('app:route-sub-changed', (event) => {
   const { page, sub } = event.detail || {};
   if (page !== 'world' || !document.getElementById('world-main-content')) return;
-  if (!STORE.sections.some(section => section.id === sub)) return;
   event.preventDefault();
   selectWorldSection(sub, { syncRoute: false });
-  worldScrollTo('world-main-content');
 });
 
 registerActions({
   openWorldSectionModal:  (btn) => openWorldSectionModal(btn.dataset.id || undefined, btn.dataset.catId || undefined),
   selectWorldSection:     (btn) => selectWorldSection(btn.dataset.id),
-  worldGoSection:         (btn) => worldGoSection(btn.dataset.id),
+  worldGoSection:         (btn) => selectWorldSection(btn.dataset.id),
+  worldFocusSearch:       () => {
+    _setMobileNavOpen(true);
+    document.getElementById('world-search')?.focus({ preventScroll:true });
+  },
+  worldViewArt:           (btn) => {
+    const art = btn.querySelector('img');
+    if (art) openImageLightbox({ src:art.src, alt:btn.closest('article')?.querySelector('h1')?.textContent });
+  },
   worldScrollTo:          (btn) => worldScrollTo(btn.dataset.id),
   worldSearch:            (input) => worldSearch(input),
   toggleWorldCategory:    (btn) => toggleWorldCategory(btn),
@@ -1116,6 +1156,6 @@ registerActions({
   openWorldCategoryModal: (btn) => openWorldCategoryModal(btn.dataset.id || undefined),
   saveWorldCategory:      ()    => saveWorldCategory(),
   deleteWorldCategory:    (btn) => deleteWorldCategory(btn.dataset.id),
-  _worldSyncEyebrow:      ()    => _worldSyncEyebrow(),
+  worldVisibilityHint,
   _worldClose:            ()    => closeModal(),
 });

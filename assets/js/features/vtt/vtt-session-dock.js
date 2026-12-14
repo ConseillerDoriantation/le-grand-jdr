@@ -66,7 +66,7 @@ export function syncVttSessionDock() {
   const arrow = dock.querySelector(`.vtt-session-pop-arrow[data-for="${key}"]`);
   if (!trigger || !arrow) return;
   const rect = trigger.getBoundingClientRect();
-  arrow.style.left = `${Math.round(rect.left + rect.width / 2)}px`;
+  arrow.style.left = `${Math.round(rect.left - dock.getBoundingClientRect().left + rect.width / 2)}px`;
   arrow.hidden = false;
 }
 

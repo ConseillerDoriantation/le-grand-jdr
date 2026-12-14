@@ -5,7 +5,7 @@
 import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { updateInCol } from '../data/firestore.js';
-import { _esc, _norm, loadingHtml, plural } from '../shared/html.js';
+import { _esc, _norm, _searchIncludes, loadingHtml, plural } from '../shared/html.js';
 import { charSession, charTabGuard } from '../shared/char-session.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
@@ -17,19 +17,25 @@ import {
 import { avatarSrcOf } from '../shared/avatar.js';
 import {
   applyActiveBuild, buildProjectionPatch, createBuild, deleteBuild,
-  getActiveBuild, normalizeCharacterBuilds, renameBuild, saveBuildPatch, switchBuild,
+  getActiveBuild, normalizeCharacterBuilds, patchBuildLocally, renameBuild, saveBuildPatch, switchBuild,
 } from '../shared/character-builds.js';
 import {
   getMod, calcCA, calcVitesse, calcDeckMax, calcPVMax, calcPMMax,
   calcOr, calcPalier, pct, getItemStatBonus, getItemEffectText,
   sortCharactersForDisplay, modStr,
 } from '../shared/char-stats.js';
-import { getCharacterRules } from '../shared/character-rules.js';
+import { sheetBreakdown } from './characters/breakdown.js';
+import { currentFlyout, closeFlyout, placeFlyout, toggleSheetFlyout } from './characters/flyout.js';
 import { getDeckUsage } from '../shared/spell-deck.js';
 import { recordRecentNavigation } from '../shared/recent-navigation.js';
+import { getRecentCharacterIds, pickRecentCharacters, rememberRecentCharacter } from '../shared/recent-characters.js';
 import { openCharacterRecipeBook } from './recipes.js';
 
 import { canControlCharacter, getCharacterById, getVisibleCharacters } from '../shared/character-state.js';
+import { relaySelector } from '../shared/control-relay.js';
+import { isSheetOverview, sheetOverviewHtml, unspentStatPoints } from './characters/overview.js';
+import { openSheetFinder } from './characters/finder.js';
+import { lsJson } from '../shared/local-storage.js';
 // ── Sous-modules ─────────────────────────────────────────────────────────────
 import {
   loadCombatStyles,
@@ -54,28 +60,23 @@ import {
   _csV3LedgerSetSearch, _csV3LedgerSetKind, _csV3LedgerMore,
   ledgerSetMode, ledgerCommit, ledgerToggleRow, ledgerSaveEntry, ledgerDeleteEntry,
   ledgerSetSource, ledgerInputAmount, ledgerInputReason, ledgerInputDate,
-  ledgerSetRecipient, ledgerSetSuggestion, ledgerToggleDate, ledgerStartBalance,
+  ledgerSetRecipient, ledgerSetSuggestion, ledgerFindRecipient, ledgerStartBalance,
   ledgerClearSearch, ledgerClearFilters, ledgerSetEditSign, ledgerEditInput,
   openLedgerMode,
 } from './characters/ledger.js';
 import { renderCharCapacites } from './characters/capacites.js';
 import {
   renderCharJournal, getCurrentJournalSub,
-  _bindNotesDnd, _bindQuetesDnd,
-  _csV3JournalSub, _csV3ToggleNote, _csV3AddNote, _csV3DeleteNote, _csV3CycleNoteCat,
+  bindJournal, releaseJournal, _csJournalFilter, _csJournalRead,
+  _csV3JournalSub, _csV3ToggleNote, _csV3AddNote, _csV3DeleteNote,
   _csV3SaveOpenNote, _csV3CloseNote,
   _csV3AddRelation, _csRelCloseAdd, _csRelSearch, _csRelAddSearch, _csRelLinkSearch,
-  _csRelClearSearch, _csRelReset, _csRelFilter, _csRelSort, _csRelToggle,
-  _csRelSetLevel, _csRelSuggestion, _csRelFieldInput, _csRelFieldBlur,
+  _csRelRetry, _csRelReset, _csRelFilter, _csRelSort, _csRelToggle,
+  _csRelSetLevel, _csRelLabels, _csRelSuggestion, _csRelFieldInput, _csRelFieldBlur,
   _csRelDelete, _csRelPick, _csRelRespond, _csRelPickFree, _csRelLink,
 } from './characters/journal.js';
 import {
-  renderCharProfilV3,
-  _csV3SaveQuote, _csV3SaveIdentityValue, _csV3SaveVisibility,
-  _csV3AddProfilTag, _csV3AddProfilTagFromInput, _csV3RemoveProfilTag,
-  _csV3RenameIdentity, _csV3AddFact,
-  _csV3EnterBioEdit, _csV3CancelBio, _csV3SaveBioRt, csV3ToggleBioLock,
-  bindCharProfilV3,
+  renderCharProfilV3, bindCharProfilV3, releaseCharProfil, profileActions, profileRadarHtml,
 } from './characters/profil.js';
 
 import {
@@ -87,7 +88,8 @@ import {
   editInvItem, saveInvItem,
   saveInvPersonalLine,
   openInventoryHistoryModal,
-  ensureInventoryCatalog, isInventoryCatalogReady, renderCharInventaire,
+  damageSources, ensureInventoryCatalog, isInventoryCatalogReady, renderCharInventaire, sheetInventoryEntries, focusInventoryItem,
+  hydrateSheetArt, sheetItemImage,
 } from './characters/inventory.js';
 import { openCreateItemModal } from './characters/item-forge.js';
 import { RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
@@ -110,9 +112,7 @@ import {
   allocStatPoint, addXpFromInput, levelUpChar, adjVitalBase, toggleCompteHist,
   openProfilImageUpload, removeProfilImage,
   STATS_KEYS,
-  scheduleNoteAutosave,
 } from './characters/tabs.js';
-import { bindQuillEditors } from '../shared/rich-text-quill.js';
 import { registerActions } from '../core/actions.js';
 // URL de la fiche : #characters/<idPerso>/<onglet> — permet le clic molette sur
 // un onglet (nouvel onglet navigateur sur CE perso) et le partage d'un lien direct.
@@ -124,11 +124,11 @@ import {
 
 import {
   inlineEditText, inlineEditNum, inlineEditChip,
-  inlineEditStatFromCard, inlineEditStat,
+  inlineEditStatFromCard, inlineEditStat, saveSheetStats,
 } from './characters/inline-edit.js';
 
 import {
-  adjustStat, editVitalCurrent,
+  adjustStat, editVitalCurrent, syncVitalDisplay,
   toggleSort, toggleQuete, deleteQuete,
   duplicateSort, setSortValidation,
   deleteSort, deleteChar, createNewChar,
@@ -143,8 +143,7 @@ import { resolveWeaponDamageContext } from '../shared/weapon-damage-context.js';
 import { combatStyleRuleLabels } from '../shared/combat-styles.js';
 import { makeSortable } from '../shared/sortable-helper.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
-import { jsonClone } from '../shared/clone.js';
-import { signedNumber as signed, textColor } from '../shared/format.js';
+import { signedNumber as signed, textColor, formatGold } from '../shared/format.js';
 
 // Onglet Sorts : spells.js et ses dépendances absentes du reste de la fiche
 // (7 fichiers, ≈ 390 Ko bruts) chargés à sa première
@@ -164,7 +163,6 @@ function _loadSpells() {
 // Caches partagés Phase 2 — chargés à la demande au 1er affichage Combat
 const _combatTabCache = { styles: null, dmgTypes: null };
 let _combatTabUi = { charId: '', open: null };
-let _inventoryCatalogRefreshQueued = false;
 
 // Palette d'auras — constante partagée par renderCharSheet et setCharAura
 const AURA_PALETTE = {
@@ -183,14 +181,12 @@ let _charCalcAnchor = null;
 const _identityUi = {
   charId: null,
   popover: null,
-  vitalBreakdown: null,
 };
 
 function _identityStateFor(c) {
   if (_identityUi.charId !== c?.id) {
     _identityUi.charId = c?.id || null;
     _identityUi.popover = null;
-    _identityUi.vitalBreakdown = null;
   }
   return _identityUi;
 }
@@ -287,23 +283,6 @@ function _showCharCalculationPopover(anchor, { title, result, rows, note }) {
   }, 0);
 }
 
-function _derivedBonusSources(c, key) {
-  return Object.entries(c?.equipement || {}).flatMap(([slot, item]) => {
-    const base = parseInt(item?.[key]);
-    if (!Number.isFinite(base) || base === 0) return [];
-    const upgrade = base > 0 ? Math.max(0, parseInt(item?.upgrades?.effectBonus) || 0) : 0;
-    return [{ label: item.nom || slot, value: base + upgrade, detail: slot }];
-  });
-}
-
-function _calcEquipmentRows(c, key) {
-  const sources = _derivedBonusSources(c, key);
-  if (!sources.length) return _calcRow('Équipement', '0', 'Aucun bonus actif');
-  return sources.map(source =>
-    _calcRow(source.label, modStr(source.value), source.detail)
-  ).join('');
-}
-
 function _weaponForSlot(c, slot = getPrimaryWeaponSlotId()) {
   const raw = c?.equipement?.[slot] || {};
   return slot === getPrimaryWeaponSlotId() && !raw.nom ? getMainWeapon(c) : raw;
@@ -314,136 +293,11 @@ function _computeCharCalculation(btn) {
   if (!c) return null;
 
   const type = btn.dataset.calc;
-  const level = c.niveau || 1;
   let title = 'Détail du calcul';
   let result = '';
   let rows = '';
   let note = '';
-  let identityRows = '';
-  let baseField = '';
-  let baseValue = null;
-  let identityFormula = '';
-  let identityItems = [];
-
-  if (type === 'pv' || type === 'pm') {
-    const isPv = type === 'pv';
-    const statKey = isPv ? 'constitution' : 'sagesse';
-    const statLabel = isPv ? 'Constitution' : 'Sagesse';
-    const base = c[isPv ? 'pvBase' : 'pmBase'] || 10;
-    const mod = getMod(c, statKey);
-    const progression = mod > 0 ? Math.floor(mod * (level - 1)) : mod;
-    const derivedKey = isPv ? 'pvMaxBonus' : 'pmMaxBonus';
-    title = isPv ? 'Points de Vie maximum' : 'Points de Magie maximum';
-    result = isPv ? calcPVMax(c) : calcPMMax(c);
-    rows = [
-      _calcRow(isPv ? 'PV de base' : 'PM de base', base),
-      _calcRow(`Progression de ${statLabel}`, modStr(progression),
-        mod > 0 ? `${modStr(mod)} × ${level - 1} niveau(x) gagné(s)` : `Malus ${modStr(mod)} appliqué une fois`),
-      _calcEquipmentRows(c, derivedKey),
-    ].join('');
-    identityRows = [
-      _calcRow(`Progression de ${statLabel}`, modStr(progression),
-        mod > 0 ? `${modStr(mod)} × ${level - 1} niveau(x) gagné(s)` : `Malus ${modStr(mod)} appliqué une fois`),
-      _calcEquipmentRows(c, derivedKey),
-    ].join('');
-    baseField = isPv ? 'pvBase' : 'pmBase';
-    baseValue = base;
-    const statShort = isPv ? 'CON' : 'SAG';
-    const levelFactor = mod > 0 ? Math.max(0, level - 1) : 1;
-    identityFormula = `Base + ${statShort} × niveau + talents`;
-    identityItems = [
-      { label: `${statShort} ${modStr(mod)} × niv. ${levelFactor}`, value: modStr(progression) },
-      ..._derivedBonusSources(c, derivedKey).map(source => ({ label: source.label, value: modStr(source.value) })),
-    ];
-    note = `Le modificateur de ${statLabel} provient de la valeur totale de la caractéristique.`;
-  } else if (type === 'ca') {
-    const equip = c.equipement || {};
-    const armorBase = getCharacterRules().armorBases?.none ?? 10;
-    const dex = getMod(c, 'dexterite');
-    const rawCaSources = Object.entries(equip).flatMap(([slot, item]) => {
-      const value = parseInt(item?.ca) || 0;
-      return value ? [{ slot, item, value }] : [];
-    });
-    const secondary = equip[getSecondaryWeaponSlotId()];
-    const secondaryName = (secondary?.sousType || secondary?.nom || '').toLowerCase();
-    const hasShield = secondaryName.includes('bouclier') || secondaryName.includes('shield');
-    const shieldOwnBonus = Number.isFinite(parseInt(secondary?.caBonus)) && parseInt(secondary.caBonus) !== 0;
-    title = 'Classe d’Armure';
-    result = calcCA(c);
-    rows = [
-      _calcRow('Base de CA', armorBase),
-      _calcRow('Modificateur de Dextérité', modStr(dex)),
-      ...rawCaSources.map(({ slot, item, value }) => _calcRow(item.nom || slot, modStr(value), slot)),
-      _calcEquipmentRows(c, 'caBonus'),
-      hasShield && !shieldOwnBonus ? _calcRow('Bouclier', '+2', 'Bonus par défaut') : '',
-    ].join('');
-    identityFormula = 'Base + DEX + équipement';
-    identityItems = [
-      { label: 'Base de CA', value: String(armorBase) },
-      { label: `DEX ${modStr(dex)}`, value: modStr(dex) },
-      ...rawCaSources.map(({ slot, item, value }) => ({ label: item.nom || slot, value: modStr(value) })),
-      ..._derivedBonusSources(c, 'caBonus').map(source => ({ label: source.label, value: modStr(source.value) })),
-      ...(hasShield && !shieldOwnBonus ? [{ label: 'Bouclier', value: '+2' }] : []),
-    ];
-    note = 'La CA additionne une base unique, la Dextérité et les bonus explicites de l’équipement. Le type d’armure sert à classer l’objet, pas à ajouter une CA automatique.';
-  } else if (type === 'speed') {
-    const strength = getMod(c, 'force');
-    title = 'Vitesse';
-    result = `${calcVitesse(c)} m`;
-    rows = [
-      _calcRow('Base', '3 m'),
-      _calcRow('Modificateur de Force', `${modStr(strength)} m`),
-      _calcEquipmentRows(c, 'vitesseBonus'),
-    ].join('');
-    identityFormula = 'Base + FOR + équipement';
-    identityItems = [
-      { label: 'Vitesse de base', value: '3 m' },
-      { label: `FOR ${modStr(strength)}`, value: `${modStr(strength)} m` },
-      ..._derivedBonusSources(c, 'vitesseBonus').map(source => ({ label: source.label, value: `${modStr(source.value)} m` })),
-    ];
-    note = 'La vitesse ne peut pas descendre sous 0 m.';
-  } else if (type === 'deck') {
-    const intMod = getMod(c, 'intelligence');
-    const progression = Math.floor(Math.max(0, intMod) * Math.pow(Math.max(0, level - 1), 0.75));
-    const penalty = Math.min(0, intMod);
-    const usage = getDeckUsage(c.deck_sorts);
-    title = 'Capacité du deck';
-    result = `${usage.used} / ${calcDeckMax(c)}${usage.free ? ` + ${plural(usage.free, 'libre')}` : ''}`;
-    rows = [
-      _calcRow('Capacité de base', 3),
-      _calcRow('Malus d’Intelligence', modStr(penalty)),
-      _calcRow('Progression', modStr(progression), `Intelligence ${modStr(intMod)} · niveau ${level}`),
-      usage.free ? _calcRow('Toujours prêts', usage.free, 'Ne consomment aucun emplacement') : '',
-    ].join('');
-    identityFormula = 'Base + INT + niveau';
-    identityItems = [
-      { label: 'Capacité de base', value: '3' },
-      ...(penalty ? [{ label: 'Malus d’INT', value: modStr(penalty) }] : []),
-      { label: `INT ${modStr(intMod)} · niv. ${level}`, value: modStr(progression) },
-      ...(usage.free ? [{ label: 'Toujours prêts', value: `+${usage.free}` }] : []),
-    ];
-    note = 'Le premier nombre correspond aux emplacements utilisés. Les sorts « Toujours prêts » restent disponibles sans réduire cette capacité.';
-  } else if (type === 'or') {
-    const compte = c.compte || { recettes: [], depenses: [] };
-    const totalR = (compte.recettes || []).reduce((sum, item) => sum + (parseFloat(item?.montant) || 0), 0);
-    const totalD = (compte.depenses || []).reduce((sum, item) => sum + (parseFloat(item?.montant) || 0), 0);
-    title = 'Bourse';
-    result = `${calcOr(c)} or`;
-    rows = totalR > 0 || totalD > 0
-      ? [
-          _calcRow('Gains', `+${Math.round(totalR * 100) / 100} or`),
-          _calcRow('Dépenses', `−${Math.round(totalD * 100) / 100} or`),
-        ].join('')
-      : _calcRow('Or disponible', `${calcOr(c)} or`, 'Solde direct du personnage');
-    identityFormula = 'Gains − dépenses';
-    identityItems = totalR > 0 || totalD > 0
-      ? [
-          { label: 'Gains', value: `+${Math.round(totalR * 100) / 100} or` },
-          { label: 'Dépenses', value: `−${Math.round(totalD * 100) / 100} or` },
-        ]
-      : [{ label: 'Or disponible', value: `${calcOr(c)} or` }];
-    note = 'La bourse correspond aux recettes moins les dépenses enregistrées dans le journal du trésor.';
-  } else if (type?.startsWith('weapon-')) {
+  if (type?.startsWith('weapon-')) {
     const slot = btn.dataset.slot || getPrimaryWeaponSlotId();
     const item = _weaponForSlot(c, slot);
     const fallback = item.statAttaque === 'dexterite'
@@ -489,7 +343,7 @@ function _computeCharCalculation(btn) {
     return null;
   }
 
-  return { title, result, rows, note, identityRows, baseField, baseValue, identityFormula, identityItems };
+  return { title, result, rows, note };
 }
 
 function openCharCalculation(btn) {
@@ -497,32 +351,102 @@ function openCharCalculation(btn) {
   if (data) _showCharCalculationPopover(btn, data);
 }
 
-// Dérivées inline : clic sur une tuile CA/Vit/Deck → détail déplié sous la grille
-// (un seul panneau ouvert ; re-clic referme). PV/PM gardent le popover ancré.
+const flyClose = '<button type="button" class="cs-fly-close" data-fly-close aria-label="Fermer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>';
+
+function _calcContent(c, key, d) {
+  const canEdit = canControlCharacter(c);
+  const base = d.baseField ? `<div class="cs-source">
+    <span>Base ${key.toUpperCase()}</span>
+    ${canEdit ? `<div class="cs-source-adjust">
+      <button type="button" aria-label="Diminuer la base" data-action="_adjVitalBase" data-id="${_esc(c.id)}" data-field="${d.baseField}" data-delta="-1">−</button>
+      <input type="number" value="${d.baseValue}" min="1" max="999" inputmode="numeric" aria-label="Base ${key.toUpperCase()}" data-change="changeSheetBase" data-id="${_esc(c.id)}" data-field="${d.baseField}">
+      <button type="button" aria-label="Augmenter la base" data-action="_adjVitalBase" data-id="${_esc(c.id)}" data-field="${d.baseField}" data-delta="1">+</button>
+    </div>` : `<b>${d.baseValue}</b>`}
+  </div>` : '';
+  return `<header>${d.score ? '' : sheetGlyph(key)}<h3>${_esc(d.title)}</h3>${flyClose}</header>
+    ${d.formula ? `<p class="cs-source-rule">${_esc(d.formula)}</p>` : ''}
+    ${base}
+    <div class="cs-source-list">${_sourceRows(d)}</div>
+    <div class="cs-source-total"><span>${d.totalLabel}</span><b>${_esc(d.result)}</b></div>
+    ${d.score && canEdit ? '<footer><button type="button" data-action="sheetScoreAdjust">Ajuster les caractéristiques</button></footer>' : ''}
+    ${d.note ? `<small>${_esc(d.note)}</small>` : ''}
+    ${key === 'or' && canEdit ? `<footer>
+      <button type="button" data-action="openIdentityLedger" data-id="${_esc(c.id)}" data-mode="add">Ajouter</button>
+      <button type="button" data-action="openIdentityLedger" data-id="${_esc(c.id)}" data-mode="sub">Retirer</button>
+      <button type="button" data-action="openIdentityLedger" data-id="${_esc(c.id)}" data-mode="send">Envoyer</button>
+    </footer>` : ''}`;
+}
+
+function _sourceRows(d) {
+  return d.rows.map(item => `<div class="cs-source"><span>${_esc(item.label)}</span><b>${_esc(String(item.value))}</b></div>`).join('');
+}
+
 function toggleCharDerivative(btn) {
-  const panel = document.getElementById('cs-brk-panel');
-  if (!panel) { openCharCalculation(btn); return; }
-  const key = btn.dataset.calc || '';
-  const isSame = panel.classList.contains('on') && panel.dataset.calc === key;
-  const group = btn.closest('.ids-facts') || btn.closest('.cs-mini-grid');
-  group?.querySelectorAll('.on').forEach(b => b.classList.remove('on'));
-  if (isSame) { panel.classList.remove('on'); panel.dataset.calc = ''; panel.innerHTML = ''; return; }
-  const d = _computeCharCalculation(btn);
-  if (!d) { panel.classList.remove('on'); panel.dataset.calc = ''; panel.innerHTML = ''; return; }
-  btn.classList.add('on');
+  const key = btn.dataset.calc;
+  const c = charSession.getCurrentChar();
+  if (!c || c.id !== btn.dataset.id) return;
+  const d = sheetBreakdown(c, key);
+  if (!d) return;
+  _closeIdentityPopover();
+  const panel = toggleSheetFlyout(`:is(#cs-sidebar,#cs-stats-banner) [data-calc="${key}"]`, {
+    id:'cs-brk-panel', label:d.title, html:_calcContent(c, key, d),
+  });
+  if (!panel) return;
   panel.dataset.calc = key;
-  panel.innerHTML = `
-    <div class="ids-vital-detail-head"><b>${_esc(d.title)}</b><span>${_esc(d.identityFormula || 'Détail du calcul')}</span></div>
-    ${(d.identityItems || []).map(item => `<div class="ids-calc-row"><span>${_esc(item.label)}</span><b>${_esc(item.value)}</b></div>`).join('')}
-    <div class="ids-vital-total"><span>Total</span><b>${_esc(String(d.result))}</b></div>
-    ${key === 'or' ? `<div class="ids-brk-a">
-      ${canControlCharacter(getCharacterById(btn.dataset.id) || charSession.getCurrentChar())
-        ? `<button type="button" class="ids-btn gold" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="add">＋ Ajouter</button>
-          <button type="button" class="ids-btn" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="sub">− Retirer</button>
-          <button type="button" class="ids-btn" data-action="openIdentityLedger" data-id="${_esc(btn.dataset.id)}" data-mode="send">↗ Envoyer</button>`
-        : ''}
-    </div>` : ''}`;
-  panel.classList.add('on');
+  panel.dataset.id = c.id;
+  const input = panel.querySelector('input');
+  if (input) {
+    input.addEventListener('focus', () => input.select());
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+      if (e.key === 'Escape') input.value = input.defaultValue;
+    });
+  }
+  placeFlyout();
+}
+
+function _syncCalc(c) {
+  const panel = currentFlyout();
+  if (!panel?.dataset.calc || panel.dataset.id !== c?.id) return;
+  const d = sheetBreakdown(c, panel.dataset.calc);
+  const input = panel.querySelector('input');
+  if (input) {
+    if (!canControlCharacter(c)) { closeFlyout(); return; }
+    if (input !== document.activeElement) input.value = d.baseValue;
+    input.defaultValue = d.baseValue;
+  }
+  panel.querySelector('.cs-source-list').innerHTML = _sourceRows(d);
+  panel.querySelector('.cs-source-total b').textContent = d.result;
+  placeFlyout();
+}
+
+async function _changeSheetBase(el) {
+  const c = getCharacterById(el.dataset.id);
+  const field = el.dataset.field;
+  if (!c || !canControlCharacter(c) || !['pvBase','pmBase'].includes(field)) return;
+  const before = parseInt(c[field],10) || 10;
+  const desired = el.dataset.delta ? before + Number(el.dataset.delta) : parseInt(el.value, 10);
+  const value = Number.isFinite(desired) ? Math.min(999, Math.max(1, desired)) : before;
+  if (el.tagName === 'INPUT') el.value = value;
+  if (value === before) return;
+  const pending = saveBuildPatch(c.id, c, { [field]:value });
+  const buildId = c.activeBuildId;
+  const refresh = () => {
+    const current = charSession.getCurrentChar();
+    if (current?.id === c.id && current.activeBuildId === buildId && STATE.currentPage === 'characters') {
+      _rerenderIdentity(current);
+    }
+  };
+  refresh();
+  try { await pending; }
+  catch (error) {
+    const latest = getCharacterById(c.id);
+    if (latest?.activeBuildId === buildId && latest[field] === value) {
+      patchBuildLocally(latest, { [field]:before });
+      refresh();
+    }
+    notifySaveError(error);
+  }
 }
 
 function registerCharBlurActions(map) { Object.assign(_charBlurActions, map); }
@@ -585,7 +509,7 @@ function _characterRouteSub(charId, tab) {
 }
 
 function _resolveV3Tab(raw) {
-  if (V3_TABS.includes(raw)) return raw;
+  if (isSheetOverview(raw) || V3_TABS.includes(raw)) return raw;
   return V3_TAB_REMAP[raw] || 'combat';
 }
 
@@ -640,6 +564,8 @@ function _applyAuraVars(c) {
 }
 
 const PLAYER_PORTRAIT_SWITCH_MAX = 5;
+// Raccourcis du bandeau : les dernières fiches ouvertes, hors fiche affichée.
+const RECENT_SWITCH_MAX = 5;
 
 // Pour les joueurs qui ont peu de personnages : tous les choix restent visibles
 // sans ouvrir de menu. Le portrait porte l'action, le nom sert de légende.
@@ -659,8 +585,14 @@ function _playerCharPortraitHtml(ch, activeCharId) {
   </button>`;
 }
 
-// Comptes propriétaires (pour le filtre du sélecteur en vue MJ), avec le profil
-// du joueur (image + pseudo) et ses persos triés.
+// Vivants d'abord, morts en fin de liste (portraits grisés) : on les cherche rarement.
+const _aliveFirst = list => [
+  ...list.filter(c => _characterLifeStatus(c) !== 'dead'),
+  ...list.filter(c => _characterLifeStatus(c) === 'dead'),
+];
+
+// Groupes du trombinoscope en vue MJ : un par compte propriétaire, avec le profil
+// du joueur (image + pseudo). Les persos sans compte rattaché ferment la liste.
 function _charOwners(chars) {
   const profiles = STATE.adventure?.memberProfiles || {};
   const map = new Map();
@@ -674,58 +606,62 @@ function _charOwners(chars) {
     const profile = uid ? (profiles[uid] || {}) : {};
     const sorted = sortCharactersForDisplay(list);
     return {
-      key, profile, chars: sorted, count: sorted.length,
+      key, uid, profile, chars: _aliveFirst(sorted), count: sorted.length,
       label: profile.pseudo || sorted[0]?.ownerPseudo || profile.email || (uid ? 'Compte lié' : 'Sans compte'),
     };
-  }).sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+  }).sort((a, b) => Number(!a.uid) - Number(!b.uid) || a.label.localeCompare(b.label, 'fr'));
 }
 
-// Filtre visuel par compte : liste verticale avec avatar, nom et nombre de
-// personnages. Elle reste lisible même avec beaucoup de joueurs.
-function _charPickAccountsHtml(owners, total) {
-  if (owners.length <= 1) return '';
-  const buttons = owners.map(o =>
-    `<button type="button" class="cs-charpick-account" data-acct="${_esc(o.key)}" data-action="charPickAccount" aria-pressed="false">
-      <img class="cs-charpick-account-avatar" src="${_esc(avatarSrcOf(o.profile))}" alt="" loading="lazy" decoding="async">
-      <span class="cs-charpick-account-body"><b>${_esc(o.label)}</b><small>${plural(o.count, 'personnage')}</small></span>
-      <span class="cs-charpick-account-count" aria-hidden="true">${o.count}</span>
-    </button>`
-  ).join('');
-  return `<details class="cs-charpick-account-filter">
-    <summary class="cs-charpick-account-summary">
-      <span class="cs-charpick-account-summary-avatar" aria-hidden="true"><span>👥</span><img alt="" hidden></span>
-      <span class="cs-charpick-account-summary-body"><small>Compte affiché</small><b>Tous les comptes</b></span>
-      <span class="cs-charpick-account-summary-count">${total}</span>
-      <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
-    </summary>
-    <header class="cs-charpick-account-head"><span>Choisir un compte</span><small>${owners.length} disponibles</small></header>
-    <div class="cs-charpick-account-list">
-      <button type="button" class="cs-charpick-account cs-charpick-account-all active" data-acct="" data-action="charPickAccount" aria-pressed="true">
-        <span class="cs-charpick-account-avatar" aria-hidden="true">👥</span>
-        <span class="cs-charpick-account-body"><b>Tous les comptes</b><small>${total} personnages</small></span>
-        <span class="cs-charpick-account-count" aria-hidden="true">${total}</span>
-      </button>
-      ${buttons}
-    </div>
-  </details>`;
-}
-
-// Une ligne du menu du sélecteur (recherche/filtre par data-attributs).
-function _charPickRowHtml(ch, activeCharId, ownerLabels = new Map()) {
-  const owner = ownerLabels.get(_adminOwnerKey(ch)) || ch.ownerPseudo || (ch.uid ? '' : 'Sans compte');
-  const meta = `Niv.${ch.niveau||1}${ch.classe ? ' · ' + _esc(ch.classe) : ''}`;
-  return `<button type="button" role="option" class="cs-charpick-row${ch.id===activeCharId?' active':''}"
-    data-action="selectChar" data-id="${ch.id}" data-charid="${ch.id}"
-    data-search="${_esc(`${ch.nom || ''} ${owner}`.toLowerCase())}" data-owner="${_esc(_adminOwnerKey(ch))}"
-    aria-selected="${ch.id===activeCharId?'true':'false'}">
-    <span class="char-pill-av" style="--av-c:${_auraColor(ch.aura)}">${characterPortraitContent(ch)}${ch.isDefault?'<span class="char-pill-star">★</span>':''}</span>
-    <span class="cs-charpick-row-body"><b>${_esc(ch.nom || 'Sans nom')}</b><small>${meta}</small></span>
-    ${STATE.isAdmin && owner ? `<span class="cs-charpick-row-owner">${_esc(owner)}</span>` : ''}
+// Portrait cliquable (trombinoscope et raccourcis récents). Clic : afficher la
+// fiche en gardant l'onglet courant. Clic molette ou Ctrl+clic : l'ouvrir dans un
+// nouvel onglet du navigateur (data-nav-sub, comme les onglets de la fiche).
+function _charSwitchTileHtml(ch, activeCharId, { recent = false, ownerLabel = '', tab = 'combat' } = {}) {
+  const name = ch.nom || 'Sans nom';
+  const dead = _characterLifeStatus(ch) === 'dead';
+  const active = ch.id === activeCharId;
+  const meta = [`Niv.${ch.niveau || 1}`, ch.classe, ownerLabel, dead ? 'Mort' : ''].filter(Boolean).join(' · ');
+  const search = recent ? '' : ` data-search="${_esc(_norm([name, ch.classe, ch.race, ownerLabel].filter(Boolean).join(' ')))}"`;
+  return `<button type="button" class="${recent ? 'cs-charpick-recent' : 'cs-roster-tile'}${active ? ' active' : ''}${dead ? ' is-dead' : ''}"
+    data-action="selectChar" data-id="${_esc(ch.id)}"
+    data-nav-page="characters" data-nav-sub="${_esc(`${ch.id}/${tab}`)}"${search}
+    style="--av-c:${_auraHex(ch)}" title="${_esc(`${name} — ${meta}`)}"${recent ? ` aria-label="${_esc(`Afficher ${name}`)}"` : ''}${active ? ' aria-current="true"' : ''}>
+    <span class="char-pill-av" aria-hidden="true">${characterPortraitContent(ch)}</span>
+    <span class="${recent ? 'cs-charpick-recent-name' : 'cs-roster-name'}">${_esc(name)}</span>
   </button>`;
 }
 
+const _rosterCountLabel = (shown, total) => (shown === total
+  ? `${total} personnage${total > 1 ? 's' : ''}`
+  : `${shown} sur ${total}`);
+
+// Trombinoscope : tous les portraits d'un coup d'œil, groupés par compte en vue
+// MJ. Construit à l'ouverture du panneau : données à jour, et la fiche ne paie
+// plus à chaque rendu une liste cachée de tous les portraits.
+function _charRosterHtml(activeCharId, canCreate) {
+  const chars = getVisibleCharacters();
+  const owners = STATE.isAdmin ? _charOwners(chars) : [];
+  const grouped = owners.length > 1;
+  const groups = owners.length ? owners : [{ chars: _aliveFirst(chars) }];
+  const tab = charSession.getCurrentCharTab() || 'combat';
+  const groupsHtml = groups.map(g => `<section class="cs-roster-group" style="--portrait-count:${g.chars.length}">
+      ${grouped ? `<header class="cs-roster-owner">
+        <img src="${_esc(avatarSrcOf(g.profile))}" alt="" loading="lazy" decoding="async">
+        <b title="${_esc(g.label)}">${_esc(g.label)}</b>${g.count > 1 ? `<span>${g.count}</span>` : ''}
+      </header>` : ''}
+      <div class="cs-roster-grid">
+        ${g.chars.map(ch => _charSwitchTileHtml(ch, activeCharId, { ownerLabel: g.label, tab })).join('')}
+      </div>
+    </section>`).join('');
+  return `<div class="cs-roster-head">
+      <input type="search" class="cs-charpick-search" placeholder="Filtrer : nom, classe, joueur…" data-input="charPickSearch" data-no-persist-view aria-label="Filtrer les personnages" autocomplete="off" spellcheck="false" enterkeyhint="go">
+      <span class="cs-roster-count" data-total="${chars.length}" role="status">${_rosterCountLabel(chars.length, chars.length)}</span>
+      ${canCreate ? '<button type="button" class="cs-charpick-new" data-action="createNewChar">＋ Nouveau personnage</button>' : ''}
+    </div>
+    <div class="cs-roster-groups">${groupsHtml}<p class="cs-charpick-empty" hidden>Aucun personnage trouvé.</p></div>`;
+}
+
 function _buildCharSwitchHtml(activeCharId, canEdit) {
-  const switchable = sortCharactersForDisplay(getVisibleCharacters());
+  const switchable = getVisibleCharacters();
 
   // Un joueur avec une petite collection voit immédiatement tous ses portraits.
   // Le MJ conserve le sélecteur avancé, même sur une aventure encore peu remplie.
@@ -739,39 +675,42 @@ function _buildCharSwitchHtml(activeCharId, canEdit) {
     </div>`;
   }
 
-  // Vue MJ ou collection joueur importante → bouton courant + menu
-  // (recherche + filtre par compte + liste). Tient dans le bandeau collant.
+  // Vue MJ ou collection joueur importante → raccourcis vers les fiches récentes
+  // (un clic) + bouton courant qui ouvre le trombinoscope (voir toggleCharPicker).
   const cur = switchable.find(c => c.id === activeCharId) || switchable[0];
-  const owners = STATE.isAdmin ? _charOwners(switchable) : [];
-  const ownerLabels = new Map(owners.map(o => [o.key, o.label]));
-  const accountsHtml = _charPickAccountsHtml(owners, switchable.length);
+  const tab = charSession.getCurrentCharTab() || 'combat';
+  const recents = pickRecentCharacters(getRecentCharacterIds(), switchable, { excludeId: cur?.id, max: RECENT_SWITCH_MAX });
+  // Au premier passage, ne pas laisser toute la barre de sélection vide.
+  const shortcuts = [...recents, ...switchable.filter(ch => ch.id !== cur?.id && !recents.includes(ch))]
+    .slice(0, Math.max(3, recents.length));
+  const recentsHtml = shortcuts.length
+    ? `<div class="cs-charpick-recents" role="group" aria-label="Fiches récentes et raccourcis">
+      ${shortcuts.map(ch => _charSwitchTileHtml(ch, activeCharId, {
+        recent: true, tab, ownerLabel: STATE.isAdmin ? _characterOwnerMeta(ch).label : '',
+      })).join('')}
+    </div>`
+    : '';
   return `<div class="cs-charpick" data-charpick>
-    <button type="button" class="cs-charpick-btn" data-action="toggleCharPicker" aria-haspopup="listbox" aria-expanded="false">
-      <span class="char-pill-av" style="--av-c:${_auraColor(cur?.aura)}">${cur ? characterPortraitContent(cur) : ''}</span>
-      <span class="cs-charpick-cur"><b>${_esc(cur?.nom || '—')}</b><small>Niv.${cur?.niveau||1}${cur?.classe?' · '+_esc(cur.classe):''}${STATE.isAdmin && cur?.ownerPseudo ? ' · '+_esc(cur.ownerPseudo) : ''}</small></span>
+    <button type="button" class="cs-charpick-btn" data-action="toggleCharPicker" aria-haspopup="dialog" aria-expanded="false" aria-controls="cs-roster" title="${_esc(cur?.nom ? `${cur.nom} — Choisir un personnage` : 'Choisir un personnage')}">
+      <svg class="nav-icon cs-pick-group" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg>
+      <span class="cs-pick-title">Personnages</span><span class="cs-pick-total">${switchable.length}</span>
+      ${cur ? `<span class="cs-pick-current"><span class="char-pill-av" aria-hidden="true">${characterPortraitContent(cur)}</span><strong>${_esc(cur.nom || 'Sans nom')}</strong></span>` : ''}
       <svg class="nav-icon cs-charpick-chev" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
     </button>
-    <div class="cs-charpick-menu" hidden role="listbox" aria-label="Choisir un personnage">
-      <div class="cs-charpick-tools">
-        <input type="search" class="cs-charpick-search" placeholder="Personnage ou compte…" data-input="charPickSearch" aria-label="Rechercher un personnage ou un compte">
-      </div>
-      ${accountsHtml}
-      <header class="cs-charpick-character-head"><span>Personnages</span><small><span class="cs-charpick-result-count">${switchable.length}</span> affichés</small></header>
-      <div class="cs-charpick-list">
-        ${switchable.map(ch => _charPickRowHtml(ch, activeCharId, ownerLabels)).join('')}
-      </div>
-      <div class="cs-charpick-empty" hidden>Aucun personnage trouvé.</div>
-      ${canEdit ? `<button type="button" class="cs-charpick-new" data-action="createNewChar">➕ Nouveau personnage</button>` : ''}
-    </div>
+    ${recentsHtml}
+    <div class="cs-charpick-menu cs-roster" id="cs-roster" role="dialog" aria-label="Choisir un personnage" hidden></div>
   </div>`;
 }
 
-// ── Sélecteur de personnage (menu recherche + filtre compte) ─────────────────
-function _closeCharPicker() {
+// ── Sélecteur de personnage : trombinoscope (rempli à l'ouverture) ───────────
+function _closeCharPicker({ focusButton = false } = {}) {
   const btn = document.querySelector('.cs-charpick-btn[aria-expanded="true"]');
   const menu = document.querySelector('.cs-charpick-menu:not([hidden])');
-  if (menu) menu.hidden = true;
-  if (btn) btn.setAttribute('aria-expanded', 'false');
+  if (menu) { menu.hidden = true; menu.innerHTML = ''; }   // libère les portraits
+  if (btn) {
+    btn.setAttribute('aria-expanded', 'false');
+    if (focusButton) btn.focus({ preventScroll: true });
+  }
   document.removeEventListener('pointerdown', _onCharPickOutside, true);
 }
 function _onCharPickOutside(e) {
@@ -780,63 +719,123 @@ function _onCharPickOutside(e) {
 function toggleCharPicker(btn) {
   const menu = btn.parentElement?.querySelector('.cs-charpick-menu');
   if (!menu) return;
-  const willOpen = menu.hidden;
-  menu.hidden = !willOpen;
-  btn.setAttribute('aria-expanded', String(willOpen));
-  document.removeEventListener('pointerdown', _onCharPickOutside, true);
-  if (willOpen) {
-    setTimeout(() => {
-      document.addEventListener('pointerdown', _onCharPickOutside, true);
-      menu.querySelector('.cs-charpick-search')?.focus();
-    }, 0);
+  if (!menu.hidden) { _closeCharPicker(); return; }
+  menu.classList.remove('is-filtering');
+  menu.innerHTML = _charRosterHtml(charSession.getCurrentChar()?.id, charSession.getCanEditChar());
+  menu.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  // Si le panneau défile (petit écran), la fiche affichée est visible d'emblée,
+  // sans faire défiler la page derrière (ce que ferait scrollIntoView).
+  const groups = menu.querySelector('.cs-roster-groups');
+  const active = menu.querySelector('.cs-roster-tile.active');
+  if (groups && active && groups.scrollHeight > groups.clientHeight) {
+    groups.scrollTop = active.offsetTop - (groups.clientHeight - active.offsetHeight) / 2;
+  }
+  document.addEventListener('pointerdown', _onCharPickOutside, true);
+  // Souris et clavier : on peut taper aussitôt. Écran tactile : pas de clavier
+  // virtuel qui viendrait masquer la moitié des portraits.
+  if (window.matchMedia?.('(pointer: fine)').matches) {
+    menu.querySelector('.cs-charpick-search')?.focus({ preventScroll: true });
   }
 }
 function _charPickFilter() {
-  const menu = document.querySelector('.cs-charpick-menu');
+  const menu = document.querySelector('.cs-roster:not([hidden])');
   if (!menu) return;
-  const q = (menu.querySelector('.cs-charpick-search')?.value || '').toLowerCase().trim();
-  const acct = menu.querySelector('.cs-charpick-account.active')?.dataset.acct || '';
-  let visibleCount = 0;
-  menu.querySelectorAll('.cs-charpick-row').forEach(row => {
-    const okName = !q || (row.dataset.search || '').includes(q);
-    const okAcct = !acct || row.dataset.owner === acct;
-    row.hidden = !(okName && okAcct);
-    if (!row.hidden) visibleCount += 1;
+  const q = menu.querySelector('.cs-charpick-search')?.value || '';
+  menu.classList.toggle('is-filtering', !!q.trim());
+  let shown = 0;
+  menu.querySelectorAll('.cs-roster-group').forEach(group => {
+    let inGroup = 0;
+    group.querySelectorAll('.cs-roster-tile').forEach(tile => {
+      tile.hidden = !_searchIncludes(tile.dataset.search || '', q);
+      if (!tile.hidden) inGroup += 1;
+    });
+    group.hidden = inGroup === 0;
+    group.style.setProperty('--portrait-count', inGroup);
+    shown += inGroup;
   });
+  const count = menu.querySelector('.cs-roster-count');
+  if (count) count.textContent = _rosterCountLabel(shown, Number(count.dataset.total) || shown);
   const empty = menu.querySelector('.cs-charpick-empty');
-  const resultCount = menu.querySelector('.cs-charpick-result-count');
-  if (empty) empty.hidden = visibleCount > 0;
-  if (resultCount) resultCount.textContent = String(visibleCount);
+  if (empty) empty.hidden = shown > 0;
+  const groups = menu.querySelector('.cs-roster-groups');
+  if (groups) groups.scrollTop = 0;
 }
-function charPickAccount(btn) {
-  const filter = btn.closest('.cs-charpick-account-filter');
-  filter?.querySelectorAll('.cs-charpick-account').forEach(account => {
-    const active = account === btn;
-    account.classList.toggle('active', active);
-    account.setAttribute('aria-pressed', String(active));
-  });
-  const summary = filter?.querySelector('.cs-charpick-account-summary');
-  const sourceImg = btn.querySelector('img');
-  const summaryImg = summary?.querySelector('img');
-  const summaryIcon = summary?.querySelector('.cs-charpick-account-summary-avatar > span');
-  const label = btn.querySelector('.cs-charpick-account-body b')?.textContent || 'Tous les comptes';
-  const count = btn.querySelector('.cs-charpick-account-count')?.textContent || '';
-  if (summaryImg) {
-    summaryImg.hidden = !sourceImg;
-    if (sourceImg) summaryImg.src = sourceImg.currentSrc || sourceImg.src;
-    else summaryImg.removeAttribute('src');
+
+// Portrait voisin au clavier : ←/→ dans l'ordre, ↑/↓ vers la rangée visuelle
+// voisine (portrait le plus proche horizontalement). null = retour au champ.
+function _rosterNeighbour(tiles, tile, key) {
+  const i = tiles.indexOf(tile);
+  if (key === 'ArrowRight') return tiles[i + 1] || tile;
+  if (key === 'ArrowLeft') return i > 0 ? tiles[i - 1] : null;
+  if (key === 'Home') return tiles[0];
+  if (key === 'End') return tiles[tiles.length - 1];
+  if (key !== 'ArrowDown' && key !== 'ArrowUp') return undefined;
+  const from = tile.getBoundingClientRect();
+  const x = from.left + from.width / 2;
+  let best = null;
+  let bestScore = Infinity;
+  for (const t of tiles) {
+    const r = t.getBoundingClientRect();
+    const dy = key === 'ArrowDown' ? r.top - from.bottom : from.top - r.bottom;
+    if (dy < 0) continue;
+    const score = dy * 1000 + Math.abs(r.left + r.width / 2 - x);
+    if (score < bestScore) { bestScore = score; best = t; }
   }
-  if (summaryIcon) summaryIcon.hidden = !!sourceImg;
-  const summaryLabel = summary?.querySelector('.cs-charpick-account-summary-body b');
-  const summaryCount = summary?.querySelector('.cs-charpick-account-summary-count');
-  if (summaryLabel) summaryLabel.textContent = label;
-  if (summaryCount) summaryCount.textContent = count;
-  if (filter) filter.open = false;
-  _charPickFilter();
+  return best || (key === 'ArrowUp' ? null : tile);
+}
+
+// Clavier du trombinoscope : Entrée ouvre le premier portrait filtré, ↓ entre
+// dans la grille, flèches entre portraits, Échap referme (après avoir vidé le
+// filtre : global-qol efface d'abord un champ de recherche non vide).
+document.addEventListener('keydown', (e) => {
+  const menu = document.querySelector('.cs-roster:not([hidden])');
+  if (!menu || e.defaultPrevented) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    _closeCharPicker({ focusButton: true });
+    return;
+  }
+  const inSearch = e.target.closest?.('.cs-roster .cs-charpick-search');
+  const tile = e.target.closest?.('.cs-roster-tile');
+  if (!inSearch && !tile) return;
+  const tiles = [...menu.querySelectorAll('.cs-roster-tile:not([hidden])')];
+  if (inSearch) {
+    if (e.key === 'Enter') { e.preventDefault(); tiles[0]?.click(); }
+    else if (e.key === 'ArrowDown' && tiles[0]) { e.preventDefault(); tiles[0].focus(); }
+    return;
+  }
+  const next = _rosterNeighbour(tiles, tile, e.key);
+  if (next === undefined) return;
+  e.preventDefault();
+  (next || menu.querySelector('.cs-charpick-search'))?.focus();
+});
+// Un téléphone ne doit pas imposer son choix au plein écran du même compte.
+const _smallSheet = window.matchMedia('(max-width:1100px), (max-height:820px)');
+function _densityKey() { return 'grimorium:compact-sheet:' + STATE.user.uid + (_smallSheet.matches ? ':small' : ''); }
+function _isCompactSheet() { return !!lsJson.get(_densityKey(), _smallSheet.matches); }
+_smallSheet.addEventListener('change', () => {
+  const button = document.querySelector('#char-sheet-area .cs-density');
+  if (button && STATE.user) _setSheetDensity(button, _isCompactSheet());
+});
+function _setSheetDensity(btn, compact) {
+  btn.setAttribute('aria-pressed', String(compact));
+  btn.title = _densityLabel(compact);
+  btn.closest('.cs-v3').dataset.compact = String(compact);
+}
+function _densityLabel(compact) {
+  return compact ? 'Déployer le bandeau' : 'Réduire le bandeau';
 }
 
 // 6 tuiles de statistiques avec segmentation base/niveau/équipement
-function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
+function _discoveryKey() {
+  return 'grimorium:discovery:' + STATE.user.uid;
+}
+
+// Le réglage reste ouvert pendant les mises à jour live de cette fiche.
+let statsEditorId = null;
+function _buildStatTilesHtml(c, canEdit) {
+  const expanded = !!lsJson.get(_discoveryKey(), true);
   const s  = c.stats      || {};
   const sb = c.statsBonus || {};
   const sLvl = c.statsLevelUps || {};
@@ -862,8 +861,16 @@ function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
     t.total += value + equipment;
     return t;
   }, { base: 0, level: 0, equipment: 0, total: 0 });
-  const summaryHtml = `<div class="stats-summary" title="Somme des six caractéristiques">
-    <div class="stats-summary-title"><span>Points de caractéristiques</span><strong>${summary.total}</strong></div>
+  const lvlPointsRemaining = unspentStatPoints(c);
+  const points = canEdit && lvlPointsRemaining > 0;
+  const summaryHtml = `<div class="stats-summary">
+    <button type="button" class="cs-stats-toggle" aria-expanded="${statsEditorId === c.id}" data-action="sheetStatsToggle">
+      <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${canEdit ? 'cog' : 'chart'}"/></svg>
+      <span>${statsEditorId === c.id ? 'Refermer' : canEdit ? 'Ajuster' : 'Détails'}</span>
+      ${points ? `<b title="Points à dépenser">${lvlPointsRemaining} pt${lvlPointsRemaining > 1 ? 's' : ''}</b>` : ''}
+    </button>
+    <div class="stats-summary-title"><span>Caractéristiques</span></div>
+    <button class="cs-discover" type="button" aria-pressed="${expanded}" data-action="toggleStatNames" title="Mode découverte : afficher le nom des caractéristiques">${expanded ? 'Abréger' : 'Noms complets'}</button>
     <div class="stats-summary-formula" aria-label="Base ${summary.base}, niveau ${summary.level}, équipement ${summary.equipment}, total ${summary.total}">
       <span><small>Base</small><b>${summary.base}</b></span><i>+</i>
       <span><small>Niveau</small><b>${signed(summary.level)}</b></span><i>+</i>
@@ -872,10 +879,7 @@ function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
     </div>
   </div>`;
 
-  // Tuile façon maquette : abréviation · total · pastille de mod · détail
-  // « base X · (niv +N) · eq Y ». Allocation : clic sur la tuile = +1 (badge
-  // ambre = points restants) ; la portion « niv +N » cliquable = −1 ; base
-  // éditable par le MJ.
+  // Les six valeurs restent lisibles même quand les réglages sont repliés.
   return summaryHtml + stats.map(st => {
     const totalBase = Number(s[st.key]) || 8;
     const lvlUp     = Number.parseInt(sLvl[st.key], 10) || 0;
@@ -892,27 +896,28 @@ function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
     const full      = _esc(STAT_FULL[st.key] || st.key);
 
     const baseDetail = (canEdit && isAdmin)
-      ? `<button type="button" class="stat-detail-edit" data-action="inlineEditStat" data-id="${c.id}" data-key="${st.key}" title="MJ — modifier la base">base <b class="js-stat-base">${pureBase}</b> ✎</button>`
-      : `<span>base <b class="js-stat-base">${pureBase}</b></span>`;
+      ? `<button type="button" class="stat-detail-edit" data-action="inlineEditStat" data-id="${c.id}" data-key="${st.key}" title="MJ — modifier la base">Base <b class="js-stat-base">${pureBase}</b></button>`
+      : `<span>Base <b class="js-stat-base">${pureBase}</b></span>`;
     // Niveau : afficher +N pour les non-éditeurs ; les éditeurs ont le stepper.
-    const nivInline = (!canEdit && lvlUp > 0) ? `<span>niv <b>+${lvlUp}</b></span>` : '';
+    const nivInline = (!canEdit && lvlUp > 0) ? `<span>Niv. <b>+${lvlUp}</b></span>` : '';
     // Stepper explicite − / + (toujours visible pour l'éditeur ; boutons grisés
     // aux bornes). Remplace l'ancien « clic sur la tuile » peu découvrable.
     const nivStepper = canEdit
       ? `<div class="stat-lvl-ctrls" role="group" aria-label="Points de niveau — ${full}">
           <button type="button" class="stat-lvl-btn minus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="-1"${canMinus ? '' : ' disabled'} title="Retirer 1 point de niveau" aria-label="Retirer 1 point de niveau sur ${full}">−</button>
-          <span class="stat-lvl-val" title="Points de niveau alloués"><small>niv</small> <b>${lvlUp > 0 ? '+' : ''}${lvlUp}</b></span>
+          <span class="stat-lvl-val" title="Points de niveau alloués"><small>Niv.</small> <b>${lvlUp > 0 ? '+' : ''}${lvlUp}</b></span>
           <button type="button" class="stat-lvl-btn plus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="1"${canPlus ? '' : ' disabled'} title="Dépenser 1 point de niveau" aria-label="Ajouter 1 point de niveau sur ${full}">+</button>
         </div>`
       : '';
 
-    return `<div class="stat-tile${canPlus ? ' is-alloc' : ''}" data-stat="${st.key}"
-      title="${full} — base ${pureBase} + niveau +${lvlUp} + équip. ${eqDisp} = ${total}">
-      ${canPlus ? `<span class="stat-alloc" title="${lvlPointsRemaining} point(s) de niveau à dépenser">${lvlPointsRemaining}</span>` : ''}
-      <span class="stat-tile-abbr">${st.abbr}</span>
+    return `<div class="stat-tile" data-stat="${st.key}">
+      <button type="button" class="stat-inspect" data-action="toggleCharDerivative" data-calc="${st.key}"
+        data-id="${_esc(c.id)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel"
+        aria-label="${full} ${total}, modificateur ${mStr}. Voir le calcul"></button>
+      <span class="stat-tile-abbr"><span data-short="${st.abbr}" data-long="${full}">${expanded ? full : st.abbr}</span><abbr class="compact-label" title="${full}">${st.abbr}</abbr></span>
       <span class="stat-tile-total">${total}</span>
       <span class="stat-tile-mod ${mCls}">${mStr}</span>
-      <span class="stat-tile-detail">${baseDetail}${nivInline}<span>eq <b class="${eqCls}">${eqDisp}</b></span></span>
+      <span class="stat-tile-detail">${baseDetail}${nivInline}<span>Équip. <b class="${eqCls}">${eqDisp}</b></span></span>
       ${nivStepper}
     </div>`;
   }).join('');
@@ -920,23 +925,23 @@ function _buildStatTilesHtml(c, canEdit, lvlPointsRemaining) {
 
 // Navigation par onglets v3
 function _buildTabsHtml(c, v3Tab) {
-  // Icône SVG du jeu maison (rendu homogène cross-OS vs émoji ; hérite currentColor).
-  const _ico = (id) => `<svg class="cs-tab-svg" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${id}"/></svg>`;
   const deckUsage = getDeckUsage(c.deck_sorts);
+  const active = isSheetOverview(v3Tab) ? 'apercu' : v3Tab;
   return [
-    { k: 'combat',    ico: 'sword',       lbl: 'Combat' },
-    { k: 'capacites', ico: 'star',        lbl: 'Capacités' },
-    { k: 'sorts',     ico: 'sparkles',    lbl: 'Sorts',      badge: `${deckUsage.used}/${calcDeckMax(c)}${deckUsage.free ? ` +${deckUsage.free}` : ''}` },
-    { k: 'inv',     ico: 'bag',         lbl: 'Inventaire', badge: `${(c.inventaire||[]).length||''}` },
-    { k: 'compte',  ico: 'coin',        lbl: 'Bourse' },
-    { k: 'journal', ico: 'book',        lbl: 'Journal' },
-    { k: 'profil',  ico: 'user-circle', lbl: 'Profil' },
-  ].map(t => `<button type="button" class="tab-v3 ${t.k===v3Tab?'active':''}" id="cs-tab-${t.k}"
-    role="tab" aria-selected="${t.k===v3Tab?'true':'false'}" aria-controls="char-tab-content"
-    tabindex="${t.k===v3Tab?'0':'-1'}"
+    { k: 'apercu', icon: 'layers', lbl: 'Aperçu' },
+    { k: 'combat', icon: 'swords', lbl: 'Combat' },
+    { k: 'capacites', icon: 'star', lbl: 'Capacités' },
+    { k: 'sorts', icon: 'sparkles', lbl: 'Sorts',      badge: `${deckUsage.used}/${calcDeckMax(c)}${deckUsage.free ? ` +${deckUsage.free}` : ''}` },
+    { k: 'inv', icon: 'bag', lbl: 'Inventaire', badge: `${(c.inventaire||[]).length||''}` },
+    { k: 'compte', icon: 'coin', lbl: 'Bourse' },
+    { k: 'journal', icon: 'book', lbl: 'Journal' },
+    { k: 'profil', icon: 'user-circle', lbl: 'Profil' },
+  ].map(t => `<button type="button" class="tab-v3 ${t.k===active?'active':''}" id="cs-tab-${t.k}"
+    role="tab" aria-selected="${t.k===active?'true':'false'}" aria-controls="char-tab-content"
+    tabindex="${t.k===active?'0':'-1'}"
     data-tab-v3="${t.k}" data-action="showCharTab" data-tab="${t.k}"
     data-nav-page="characters" data-nav-sub="${_characterRouteSub(c.id, t.k)}">
-    <span class="tab-ico" aria-hidden="true">${_ico(t.ico)}</span> ${t.lbl}
+    <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${t.icon}"/></svg>${t.lbl}
     ${t.badge?`<span class="tab-badge">${t.badge}</span>`:''}
   </button>`).join('');
 }
@@ -999,23 +1004,17 @@ function _identityPopoverHtml(c, canEdit, { xpCur, xpPalier, xpPct }) {
   </section>`;
 }
 
-function _identityVitalBreakdownHtml(c, canEdit) {
-  const key = _identityStateFor(c).vitalBreakdown;
-  if (!key) return '';
-  const d = _computeCharCalculation({ dataset: { id: c.id, calc: key } });
-  if (!d) return '';
-  const shortLabel = key === 'pv' ? 'PV' : 'PM';
-  return `<div class="ids-vital-detail" data-vital-detail="${key}">
-    <div class="ids-vital-detail-head"><b>${shortLabel}<br>maximum</b><span>${_esc(d.identityFormula)}</span></div>
-    <div class="ids-base-row"><span>${shortLabel} de base</span>${canEdit ? `<div>
-      <button type="button" aria-label="Diminuer" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="-1">−</button>
-      <button type="button" class="ids-base-value" data-action="inlineEditNum" data-id="${c.id}" data-field="${d.baseField}" data-min="1" data-max="999">${d.baseValue}</button>
-      <button type="button" aria-label="Augmenter" data-action="_adjVitalBase" data-id="${c.id}" data-field="${d.baseField}" data-delta="1">+</button>
-    </div>` : `<b>${d.baseValue}</b>`}</div>
-    ${(d.identityItems || []).map(item => `<div class="ids-calc-row"><span>${_esc(item.label)}</span><b>${_esc(item.value)}</b></div>`).join('')}
-    <div class="ids-vital-total"><span>Total</span><b>${_esc(String(d.result))}</b></div>
-  </div>`;
-}
+// Six repères de la feuille, au même trait que la navigation. Les commandes
+// gardent toujours leur libellé et restent utilisables sans les pictogrammes.
+const SHEET_GLYPHS = {
+  pv: 'M12 21C9 19 2 14 2 8.5a5.5 5.5 0 0 1 10-3.1A5.5 5.5 0 0 1 22 8.5C22 14 15 19 12 21Z M6 11h3l1.5-3 3 6 1.5-3h3',
+  pm: 'M12 2 4.5 10 12 22 19.5 10Z M12 2 9 10l3 12 3-12Z M4.5 10h15',
+  ca: 'M12 2 3.5 5v5c0 5 3.3 9.3 8.5 12 5.2-2.7 8.5-7 8.5-12V5Z M12 5.5 7 7.3V10c0 3.1 1.7 6.1 5 8.2Z',
+  speed: 'M3 19.5 7 9a5.5 5.5 0 0 1 4.5-3.5L22 4l-2 4.5-6 1 M19 9l-2.5 4-5.5 1 M15 14l-2.5 3-7 1.5 M3 21l8-10',
+  deck: 'm6 16-2 .4L1.7 5.9 11 3.6 M8 18H6V4h10v2 M10.5 6.5 22 9l-2.8 13-11.5-2.4Z M15.5 11l1.5 3.8-3 2.5-1.6-3.7Z',
+  or: 'M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0Z M21.5 11a9 9 0 0 1-10.4 10.5 M11 7l3 4-3 4-3-4Z',
+};
+const sheetGlyph = key => `<svg class="ids-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="${SHEET_GLYPHS[key]}"/></svg>`;
 
 function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, pmMax, pmPct, xpCur, xpPalier, xpPct, deckActifs, deckFree, deckMax }) {
   _identityStateFor(c);
@@ -1025,57 +1024,59 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
   const ready = xpPalier > 0 && xpCur >= xpPalier;
   const classRace = [c.classe, c.race].filter(Boolean).map(_esc).join(' · ') || 'Identité à compléter';
   const vital = (key, label, current, max, percent, barClass) => `<div class="ids-vital ${key}${percent < 25 ? ' danger' : ''}"${key === 'pv' ? ' id="vital-hp"' : ''}>
-    <div class="ids-vital-head"><div class="ids-vital-value"><span>${label}</span>${canEdit ? `<button type="button" id="${key}-val" data-action="editVital" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-id="${c.id}" title="Saisir la valeur exacte">${current}</button>` : `<b id="${key}-val">${current}</b>`}<em>/ ${max}</em>${key === 'pv' && percent < 25 ? '<mark>Critique</mark>' : ''}</div>${canEdit ? `<div class="ids-step"><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="-1" data-id="${c.id}" aria-label="Retirer 1 ${label}">−</button><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="1" data-id="${c.id}" aria-label="Ajouter 1 ${label}">＋</button></div>` : ''}</div>
+    <div class="ids-vital-head"><div class="ids-vital-value"><span>${sheetGlyph(key)}${label}</span>${canEdit ? `<button type="button" id="${key}-val" data-action="editVital" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-id="${c.id}" title="Saisir la valeur exacte">${current}</button>` : `<b id="${key}-val">${current}</b>`}<em>/ ${max}</em>${key === 'pv' && percent < 25 ? '<mark>Critique</mark>' : ''}</div>${canEdit ? `<div class="ids-step"><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="-1" data-id="${c.id}" aria-label="Retirer 1 ${label}">−</button><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="1" data-id="${c.id}" aria-label="Ajouter 1 ${label}">＋</button></div>` : ''}</div>
     <div class="vital-bar ids-vital-bar"><div class="${barClass}" id="${key}-bar" style="width:${percent}%"></div></div>
-    <div class="ids-vital-foot"><button type="button" data-action="toggleIdentityVitalBreakdown" data-calc="${key}" data-id="${c.id}">Base <b>${key === 'pv' ? (c.pvBase || 10) : (c.pmBase || 10)}</b> · calcul du max</button></div>
+    <div class="ids-vital-foot"><button type="button" data-action="toggleCharDerivative" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel" title="Base et calcul du maximum de ${label}" data-calc="${key}" data-id="${c.id}">Base <b>${key === 'pv' ? (c.pvBase || 10) : (c.pmBase || 10)}</b><span> · calcul du max</span></button></div>
   </div>`;
 
-  return `<aside class="id-side ids" id="cs-sidebar" data-aura="${c.auraColor ? 'custom' : (c.aura || 'blue')}">
-    <div class="ids-top">
-      ${STATE.isAdmin ? `<button type="button" class="ids-owner" data-action="reassignCharOwner" data-id="${c.id}" title="Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>` : `<span class="ids-owner readonly" title="Propriétaire : ${_esc(owner.label)}"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></span>`}
-      ${canEdit ? `<div class="ids-tools"><button type="button" class="${c.isDefault ? 'on' : ''}" data-action="_setDefaultCharacter" data-id="${c.id}" title="Personnage favori">${c.isDefault ? '★' : '☆'}</button><button type="button" data-action="openCharExportMenu" data-id="${c.id}" title="Exporter">⇩</button><button type="button" class="danger" data-action="deleteChar" data-id="${c.id}" title="Supprimer">⌫</button></div>` : ''}
-    </div>
-
+  return `<aside class="id-side ids" id="cs-sidebar" style="--experience:${xpPct}%" data-expanded="false" data-aura="${c.auraColor ? 'custom' : (c.aura || 'blue')}">
     <div class="ids-hero">
       <div class="ids-portrait${ready ? ' is-ready' : ''}${lifeStatus === 'dead' ? ' is-dead' : ''}">
         <svg viewBox="0 0 144 144" aria-label="${xpPct}% d'expérience"><circle class="ids-ring-bg" cx="72" cy="72" r="65"></circle><circle class="ids-ring" cx="72" cy="72" r="65" pathLength="100" stroke-dasharray="${xpPct} ${Math.max(0, 100 - xpPct)}"></circle></svg>
         ${canEdit
-          ? `<button type="button" class="ids-portrait-in is-clickable" data-action="toggleIdentityPopover" data-popover="portraits" data-id="${c.id}" data-character-photo-drop="${c.id}" title="Galerie de portraits — cliquer ou déposer une image" aria-label="Galerie de portraits de ${_esc(c.nom || 'ce personnage')}">${characterPortraitContent(c, { fallbackTag: 'span' })}<span class="ids-portrait-hover">${c.photo ? '🖼️ Portraits' : '＋ Ajouter'}</span></button>`
+          ? `<button type="button" class="ids-portrait-in is-clickable" data-action="toggleIdentityPopover" data-popover="portraits" data-id="${c.id}" data-character-photo-drop="${c.id}" title="Galerie de portraits — cliquer ou déposer une image" aria-label="Galerie de portraits de ${_esc(c.nom || 'ce personnage')}">${characterPortraitContent(c, { fallbackTag: 'span' })}<span class="ids-portrait-hover">${c.photo ? 'Portraits' : 'Ajouter'}</span></button>`
           : `<div class="ids-portrait-in">${characterPortraitContent(c, { fallbackTag: 'span' })}</div>`}
         ${canEdit ? `<button type="button" class="ids-portrait-edit ids-aura-button" style="--dot-c:${_auraHex(c)}" data-action="toggleIdentityPopover" data-popover="aura" data-id="${c.id}" title="Aura du personnage" aria-label="Modifier l'aura"></button>` : ''}
       </div>
-      <button type="button" class="ids-level${ready ? ' is-ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}" title="Expérience et niveau"><small>NIV.</small><b>${c.niveau || 1}</b></button>
       <div class="ids-copy">
-        ${canEdit
-          ? `<input class="ids-inline ids-name" data-change="identityInlineCommit" data-id="${c.id}" data-field="nom" data-original="${_esc(c.nom || '')}" value="${_esc(c.nom || '')}" maxlength="80" placeholder="Nom du personnage" aria-label="Nom du personnage" autocomplete="off">
-            <div class="ids-sub"><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="classe" data-original="${_esc(c.classe || '')}" value="${_esc(c.classe || '')}" maxlength="60" placeholder="Classe" aria-label="Classe" autocomplete="off"><span>·</span><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="race" data-original="${_esc(c.race || '')}" value="${_esc(c.race || '')}" maxlength="60" placeholder="Race" aria-label="Race" autocomplete="off"></div>`
-          : `<h2>${_esc(c.nom || 'Sans nom')}</h2><p>${classRace}</p>`}
+        <div class="ids-top">
+        ${STATE.isAdmin ? `<button type="button" class="ids-owner" data-action="reassignCharOwner" data-id="${c.id}" title="Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>` : `<span class="ids-owner readonly" title="Propriétaire : ${_esc(owner.label)}"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></span>`}
         ${canEdit ? `<button type="button" class="ids-life is-${lifeStatus}" data-action="toggleIdentityPopover" data-popover="status" data-id="${c.id}" title="Modifier l’état du personnage" aria-label="État : ${lifeStatusLabel}. Modifier">
           <i aria-hidden="true"></i>
           <span>${lifeStatusLabel}</span>
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
         </button>` : `<span class="ids-life is-${lifeStatus}" title="État du personnage"><i aria-hidden="true"></i><span>${lifeStatusLabel}</span></span>`}
-        ${_characterTitlesHtml(c, canEdit)}
-        <button type="button" class="ids-xp-line${ready ? ' ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}">${ready ? `<b>Niveau ${(c.niveau || 1) + 1} prêt</b><span>· gérer</span>` : `<b>${_identityNumber(xpCur)}</b><span>/ ${_identityNumber(xpPalier)} XP · encore ${_identityNumber(Math.max(0, xpPalier - xpCur))}</span>`}</button>
+          ${canEdit ? `<button type="button" class="ids-favorite${c.isDefault ? ' on' : ''}" data-action="_setDefaultCharacter" data-id="${c.id}" title="Personnage favori" aria-pressed="${!!c.isDefault}" aria-label="Personnage favori"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${c.isDefault ? 'star-fill' : 'star'}"/></svg></button>` : ''}
+        </div>
+        ${canEdit
+          ? `<div class="ids-name-edit"><h2 aria-hidden="true">${_esc(c.nom || 'Nom du personnage')}</h2>
+              <input class="ids-inline ids-name" title="${_esc(c.nom || 'Nom du personnage')}" data-change="identityInlineCommit" data-id="${c.id}" data-field="nom" data-original="${_esc(c.nom || '')}" value="${_esc(c.nom || '')}" maxlength="80" placeholder="Nom du personnage" aria-label="Nom du personnage" autocomplete="off"></div>
+            <div class="ids-sub"><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="classe" title="${_esc(c.classe || 'Classe')}" data-original="${_esc(c.classe || '')}" value="${_esc(c.classe || '')}" maxlength="60" placeholder="Classe" aria-label="Classe" autocomplete="off"><span>·</span><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="race" title="${_esc(c.race || 'Race')}" data-original="${_esc(c.race || '')}" value="${_esc(c.race || '')}" maxlength="60" placeholder="Race" aria-label="Race" autocomplete="off"></div>`
+          : `<h2 title="${_esc(c.nom || 'Sans nom')}">${_esc(c.nom || 'Sans nom')}</h2><p>${classRace}</p>`}
+      ${_titleLine(c, canEdit)}
+        <div class="ids-context">
+          ${_buildBuildSwitcherHtml(c, canEdit)}
+          <div id="cs-relay">${canEdit ? relaySelector(c, STATE.adventure, STATE.user.uid) : ''}</div>
+        </div>
+      </div>
+      <div class="ids-level-row">
+        <button type="button" class="ids-level${ready ? ' is-ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}" title="Expérience et niveau"><small>Niveau</small><b>${c.niveau || 1}</b></button>
+        <button type="button" class="ids-xp-line${ready ? ' ready' : ''}" data-action="toggleIdentityPopover" title="Progression · ${_identityNumber(Math.max(0, xpPalier - xpCur))} XP restants" data-popover="xp" data-id="${c.id}">${ready ? `<b>Niveau ${(c.niveau || 1) + 1} prêt</b><span>· gérer</span>` : `<b>${_identityNumber(xpCur)}</b><span>/ ${_identityNumber(xpPalier)} XP</span>`}</button>
       </div>
     </div>
-
-    ${_buildBuildSwitcherHtml(c, canEdit)}
 
     <section class="ids-section ids-vitals">
       ${vital('pv', 'PV', pvCur, pvMax, pvPct, hpBarCls)}
       ${vital('pm', 'PM', pmCur, pmMax, pmPct, 'vital-bar-fill')}
-      ${_identityVitalBreakdownHtml(c, canEdit)}
     </section>
 
-    <section class="ids-section">
+    <section class="ids-section ids-loadout">
       <div class="ids-facts">
-        <button type="button" data-action="toggleCharDerivative" data-calc="ca" data-id="${c.id}"><b>${calcCA(c)}</b><span>CA</span></button>
-        <button type="button" data-action="toggleCharDerivative" data-calc="speed" data-id="${c.id}"><b>${calcVitesse(c)}<small>m</small></b><span>Vitesse</span></button>
-        <button type="button" data-action="toggleCharDerivative" data-calc="deck" data-id="${c.id}" title="${deckFree ? `${plural(deckFree, 'sort')} toujours prêt${deckFree > 1 ? 's' : ''}` : ''}"><b>${deckActifs}<small>/${deckMax}</small></b><span>Deck</span></button>
-        <button type="button" data-action="toggleCharDerivative" data-calc="or" data-id="${c.id}"><b class="or-card-amount">${calcOr(c)}</b><span>Or</span></button>
+        <button type="button" data-action="toggleCharDerivative" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel" data-calc="ca" data-id="${c.id}">${sheetGlyph('ca')}<b>${calcCA(c)}</b><span>CA</span></button>
+        <button type="button" data-action="toggleCharDerivative" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel" data-calc="speed" data-id="${c.id}">${sheetGlyph('speed')}<b>${calcVitesse(c)}<small>m</small></b><span>Vitesse</span></button>
+        <button type="button" data-action="toggleCharDerivative" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel" data-calc="deck" data-id="${c.id}" title="${deckFree ? `${plural(deckFree, 'sort')} toujours prêt${deckFree > 1 ? 's' : ''}` : ''}">${sheetGlyph('deck')}<b>${deckActifs}<small>/${deckMax}</small></b><span>Deck</span></button>
+        <button type="button" data-action="toggleCharDerivative" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel" data-calc="or" data-id="${c.id}">${sheetGlyph('or')}<b class="or-card-amount">${formatGold(calcOr(c))}</b><span>Or</span></button>
       </div>
-      <div class="brk cs-brk ids-breakdown" id="cs-brk-panel"></div>
     </section>
   </aside>`;
 }
@@ -1085,35 +1086,99 @@ function _buildBuildSwitcherHtml(c, canEdit) {
   const active = builds.find(b => b.id === activeBuildId) || builds[0];
   if (!canEdit && builds.length <= 1) return '';
   const menuOpen = _identityStateFor(c).popover === 'builds';
-  return `<div class="ids-build${menuOpen ? ' is-open' : ''}" title="${_esc(`${active?.name || 'Principal'} modifie image, équipement, stats et bases PV/PM.`)}">
+  const label = _esc(active.name || 'Principal');
+  return `<div class="ids-build">
     <span>Build</span>
-    <select data-change="switchCharacterBuild" data-id="${c.id}" ${canEdit ? '' : 'disabled'}>
-      ${builds.map(b => `<option value="${_esc(b.id)}" ${b.id === activeBuildId ? 'selected' : ''}>${_esc(b.name || 'Build')}</option>`).join('')}
-    </select>
-    <em>${builds.length}</em>
-    ${canEdit ? `<button type="button" class="ids-build-more${menuOpen ? ' is-open' : ''}" data-action="toggleIdentityPopover" data-popover="builds" data-id="${c.id}" title="Gérer les builds" aria-label="Gérer les builds" aria-expanded="${menuOpen}">⚙</button>` : ''}
+    <button type="button" class="ids-build-more" data-action="toggleIdentityPopover" data-popover="builds" data-id="${_esc(c.id)}"
+      title="${label}" aria-label="Build actif : ${label}${canEdit ? '. Changer ou gérer les builds' : ''}" aria-expanded="${menuOpen}" aria-haspopup="dialog" ${canEdit ? '' : 'disabled'}>
+      <strong>${label}</strong>${canEdit ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>` : ''}
+    </button>
   </div>`;
 }
 
 function _buildBuildManagerHtml(c) {
   const { builds, activeBuildId } = normalizeCharacterBuilds(c);
-  return `<section class="ids-pop ids-pop-builds" role="dialog" aria-label="Gestion des builds">
-    <header><div><b>Builds</b><small>${plural(builds.length, 'configuration')}</small></div><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
-    <p>Le build actif définit le portrait, l’équipement et les statistiques de base.</p>
+  const id = _esc(c.id);
+  const active = builds.find(b => b.id === activeBuildId);
+  const glyph = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+  const close = glyph('M6 6l12 12M18 6 6 18');
+  const pencil = glyph('M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4');
+  const trash = glyph('M3 6h18M9 6V3h6v3m3 0-1 15H7L6 6m4 5v6m4-6v6');
+  const editor = build => `<div class="ids-build-rename" hidden>
+    <input data-build-name="${_esc(build?.id || '')}" maxlength="32" aria-label="Nom du build" autocomplete="off"
+      value="${_esc(build?.name || '')}" placeholder="Nom du build">
+    <button type="button" class="ids-build-save" ${build ? 'data-action="renameCharacterBuild"' : 'data-action="createCharacterBuild"'}
+      data-id="${id}" data-build-id="${_esc(build?.id || '')}">${build ? 'Valider' : 'Créer'}</button>
+    <button type="button" data-action="cancelBuildEdit" title="Annuler" aria-label="Annuler">${close}</button>
+  </div>`;
+  return `<section class="ids-pop ids-pop-builds" role="dialog" aria-label="Changer de build">
+    <header><b>Changer de build</b><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">${close}</button></header>
     <div class="ids-build-options">
       ${builds.map((build, index) => {
         const isActive = build.id === activeBuildId;
-        const name = build.name || `Build ${index + 1}`;
+        const name = _esc(build.name || `Build ${index + 1}`);
+        const equip = Object.values(build.equipement || {}).filter(item => item?.nom);
+        const main = build.equipement?.[getPrimaryWeaponSlotId()]?.nom || equip[0]?.nom || 'Sans équipement';
+        const img = build.photo ? `<img loading="lazy" decoding="async" src="${_esc(build.photo)}" alt="">` : '';
+        const data = `data-id="${id}" data-build-id="${_esc(build.id)}"`;
         return `<div class="ids-build-option${isActive ? ' is-active' : ''}">
-          <button type="button" class="ids-build-activate" data-action="switchCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" ${isActive ? 'disabled' : ''} title="${isActive ? 'Build actif' : 'Activer ce build'}" aria-label="${isActive ? 'Build actif' : `Activer ${_esc(name)}`}">${isActive ? '✓' : ''}</button>
-          <label><input value="${_esc(name)}" data-build-name="${_esc(build.id)}" maxlength="32" aria-label="Nom du build">${isActive ? '<small>Actif</small>' : ''}</label>
-          <button type="button" class="ids-build-save" data-action="renameCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" title="Enregistrer le nom" aria-label="Enregistrer le nom">✓</button>
-          <button type="button" class="ids-build-delete" data-action="deleteCharacterBuild" data-id="${c.id}" data-build-id="${_esc(build.id)}" ${builds.length <= 1 ? 'disabled' : ''} title="${builds.length <= 1 ? 'Le dernier build ne peut pas être supprimé' : 'Supprimer ce build'}" aria-label="Supprimer ce build">×</button>
+          <button type="button" class="ids-build-activate" data-action="switchCharacterBuild" ${data}
+            ${isActive ? 'disabled aria-current="true"' : ''} title="${name} · ${_esc(main)}">
+            <span class="ids-build-face">${img || _esc(build.name?.[0] || '•')}</span>
+            <span class="ids-build-desc"><span><strong>${name}</strong>${isActive ? '<em>Actif</em>' : ''}</span>
+              <small>${_esc(main)}</small>
+              <small>Base · ${build.pvBase} PV · ${build.pmBase} PM</small>
+            </span>
+          </button>
+          <button type="button" class="ids-build-edit" data-action="editBuildName" title="Renommer" aria-label="Renommer ${name}">${pencil}</button>
+          <button type="button" class="ids-build-delete" data-action="deleteCharacterBuild" ${data} ${builds.length <= 1 ? 'disabled' : ''}
+            title="${builds.length <= 1 ? 'Le dernier build ne peut pas être supprimé' : 'Supprimer ce build'}" aria-label="Supprimer ${name}">${trash}</button>
+          ${editor(build)}
         </div>`;
       }).join('')}
     </div>
-    <button type="button" class="ids-build-create" data-action="createCharacterBuild" data-id="${c.id}"><b>+</b><span>Nouveau build<small>Copie la configuration actuelle</small></span></button>
+    <div class="ids-build-new">
+      <button type="button" class="ids-build-create" data-action="editBuildName">${glyph('M12 5v14M5 12h14')} Nouveau build</button>
+      ${editor(null)}
+      <small>Copie de « ${_esc(active?.name || 'Principal')} » : portrait, équipement et caractéristiques.</small>
+    </div>
   </section>`;
+}
+
+function _cancelBuildEdit(btn, focus = true) {
+  const box = btn?.closest('.ids-build-new,.ids-build-option');
+  if (!box) return;
+  box.querySelector('.ids-build-rename').hidden = true;
+  box.classList.remove('is-editing');
+  if (focus) box.querySelector('.ids-build-edit,.ids-build-create')?.focus({ preventScroll:true });
+}
+
+function _editBuildName(btn) {
+  const other = document.querySelector('.ids-pop-builds .ids-build-rename:not([hidden])');
+  if (other) _cancelBuildEdit(other, false);
+  const box = btn.closest('.ids-build-new,.ids-build-option');
+  const edit = box.querySelector('.ids-build-rename');
+  box.classList.add('is-editing');
+  edit.hidden = false;
+  const input = edit.querySelector('input');
+  input.value = input.defaultValue;
+  input.focus({ preventScroll:true });
+  input.select();
+  edit.scrollIntoView({ block:'nearest' });
+}
+
+function _buildName(input, c, id = '') {
+  const value = input?.value.trim();
+  if (!value) {
+    input?.focus(); showNotif('Donne un nom au build.', 'info');
+    return '';
+  }
+  if (normalizeCharacterBuilds(c).builds.some(b => b.id !== id && b.name.trim().localeCompare(value, 'fr', { sensitivity:'accent' }) === 0)) {
+    input.select();
+    showNotif('Ce nom est déjà utilisé par un autre build.', 'info');
+    return '';
+  }
+  return value;
 }
 
 function _buildPortraitGalleryHtml(c) {
@@ -1161,38 +1226,78 @@ function _initPortraitGallerySortable(c) {
   });
 }
 
-function _buildMainColHtml(canEdit, { tilesHtml, tabsHtml, lvlPointsRemaining, v3Tab }) {
+function _buildMainColHtml(v3Tab) {
   return `<section class="main-col">
-
-    <!-- Stats banner 6 tuiles -->
-    <div class="stats-banner" id="cs-stats-banner">
-      ${tilesHtml}
-    </div>
-
-    ${lvlPointsRemaining > 0 && canEdit ? `
-    <div class="alloc-banner">
-      <span>🎯 <b>${lvlPointsRemaining}</b> point${lvlPointsRemaining>1?'s':''} de niveau à dépenser — cliquez sur une caractéristique</span>
-      <span class="alloc-banner-hint">Modificateur recalculé instantanément</span>
-    </div>` : ''}
-
-    <div id="char-tab-content" class="tab-body-v3" role="tabpanel" tabindex="0" aria-labelledby="cs-tab-${v3Tab}"></div>
-
+    <div id="char-tab-content" class="tab-body-v3" role="tabpanel" tabindex="0" aria-labelledby="cs-tab-${isSheetOverview(v3Tab) ? 'apercu' : v3Tab}"></div>
   </section>`;
 }
 
-function _characterTitlesHtml(c, canEdit, values = c.titres) {
-  const titres = Array.isArray(values) ? values : [];
-  if (!titres.length && !canEdit) return '';
-  if (!canEdit) return `<div class="ids-titles">${titres.map(_esc).join('<span aria-hidden="true"> · </span>')}</div>`;
-  return `<div class="ids-title-editor ids-titles">
-    <div class="ids-title-list" id="identity-title-list-${_esc(c.id)}">
-      ${titres.map((titre, index) => `<div class="ids-title-item">
-        <span class="ids-title-handle" title="Glisser pour réordonner" aria-hidden="true">⠿</span>
-        <input class="ids-inline" data-change="identityTitleCommit" data-id="${c.id}" data-identity-title data-index="${index}" data-original="${_esc(titre)}" value="${_esc(titre)}" maxlength="80" aria-label="Titre ${index + 1}">
-        <button type="button" data-action="identityRemoveTitle" data-id="${c.id}" data-index="${index}" title="Retirer ce titre" aria-label="Retirer ce titre">×</button>
-      </div>`).join('')}
-    </div>
-    <input class="ids-inline ids-title-new" id="identity-title-new-${_esc(c.id)}" data-change="identityAddTitle" data-id="${c.id}" placeholder="+ titre" maxlength="80" aria-label="Ajouter un titre">
+function _openSheetTools() {
+  const c = charSession.getCurrentChar();
+  if (!c || !canControlCharacter(c)) return;
+  _closeIdentityPopover();
+  const field = (name, label) => `<label>${label}
+    <input class="ids-inline" data-change="identityInlineCommit" data-field="${name}" data-id="${_esc(c.id)}"
+      data-original="${_esc(c[name] || '')}" value="${_esc(c[name] || '')}" maxlength="${name === 'nom' ? 80 : 60}"
+      autocomplete="off" placeholder="${label}">
+  </label>`;
+  const panel = toggleSheetFlyout('#char-sheet-area .ids-expand', {
+    id:'cs-sheet-tools', label:'Modifier la fiche', alignEnd:true,
+    html:`<header><h3>Modifier la fiche</h3>${flyClose}</header>
+      <div class="cs-tools-fields">${field('nom','Nom du personnage')}${field('classe','Classe')}${field('race','Race')}</div>
+      <h4>Titres</h4>
+      ${_titleManager(c)}
+      <p class="cs-tools-status" role="status">Enregistrement automatique</p>
+      <div class="cs-tools-export"><h4>Exporter</h4>
+        <button type="button" data-action="_exportMenuPDF" data-id="${_esc(c.id)}" title="Imprimer ou enregistrer un PDF">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6z"/></svg>PDF
+        </button>
+        <button type="button" data-action="_exportMenuJSON" data-id="${_esc(c.id)}" title="Sauvegarder les données du personnage">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>JSON
+        </button>
+      </div>
+      <button type="button" class="cs-tools-delete" data-action="deleteChar" data-id="${_esc(c.id)}">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7"/></svg>
+        Supprimer le personnage…
+      </button>`,
+    onClose:() => {
+      _characterTitlesSortable?.destroy();
+      _characterTitlesSortable = null;
+    },
+  });
+  if (!panel) return;
+  panel.dataset.id = c.id;
+  _initCharacterTitlesSortable(c);
+  panel.querySelector('[data-field=nom]').focus({ preventScroll:true });
+}
+
+function _titleItem(c, titre, index) {
+  return `<div class="ids-title-item">
+    <span class="ids-title-handle" title="Glisser pour réordonner" aria-hidden="true">⠿</span>
+    <input class="ids-inline" data-change="identityTitleCommit" data-id="${_esc(c.id)}" data-identity-title data-index="${index}" data-original="${_esc(titre)}" value="${_esc(titre)}" maxlength="80" aria-label="Titre ${index + 1}">
+    <button type="button" data-action="identityRemoveTitle" data-id="${_esc(c.id)}" data-index="${index}" aria-label="Retirer ce titre">×</button>
+  </div>`;
+}
+
+function _titleLine(c, canEdit) {
+  const titles = Array.isArray(c.titres) ? c.titres.join(' · ') : '';
+  if (!canEdit && !titles) return '';
+  return `<div class="ids-titles" data-id="${_esc(c.id)}">
+    ${titles ? `<span title="${_esc(titles)}">${_esc(titles)}</span>` : ''}
+    ${canEdit ? `<button type="button" class="ids-quick-title" data-action="sheetAddTitle" title="Ajouter un titre" aria-label="Ajouter un titre">
+      <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>${titles ? '' : 'Ajouter un titre'}
+    </button>` : ''}
+  </div>`;
+}
+
+function _titleManager(c) {
+  const titres = Array.isArray(c.titres) ? c.titres : [];
+  return `<div class="ids-title-list" id="identity-title-list-${_esc(c.id)}">
+    ${titres.map((title,i) => _titleItem(c,title,i)).join('')}
+  </div>
+  <div class="cs-tools-add">
+    <input class="ids-inline ids-title-new" data-change="identityAddTitle" data-id="${_esc(c.id)}" placeholder="Nouveau titre" maxlength="80" aria-label="Ajouter un titre">
+    <button type="button" data-action="focusTitle" aria-label="Ajouter un titre">+</button>
   </div>`;
 }
 
@@ -1201,28 +1306,16 @@ let _characterTitlesSortable = null;
 function _initCharacterTitlesSortable(c) {
   const host = document.getElementById(`identity-title-list-${c.id}`);
   if (!host) return;
-  try { _characterTitlesSortable?.destroy(); } catch { /* déjà détruit */ }
   _characterTitlesSortable = makeSortable(host, {
     prefix: 'char-title',
     draggable: '.ids-title-item',
     handle: '.ids-title-handle',
     fallbackOnBody: false,
-    onEnd: async () => {
-      const titres = [...host.querySelectorAll('[data-identity-title]')]
-        .map(input => input.value.trim()).filter(Boolean);
-      c.titres = titres;
-      try {
-        await updateInCol('characters', c.id, { titres });
-        _rerenderIdentity(c);
-      } catch (error) {
-        notifySaveError(error);
-        renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-      }
-    },
+    onEnd: () => _saveTitles(host),
   });
 }
 
-function _rerenderIdentity(c, focusSelector = '') {
+function _rerenderIdentity(c) {
   const current = document.getElementById('cs-sidebar');
   if (!current) { renderCharSheet(c, charSession.getCurrentCharTab() || 'combat'); return; }
   const scrollTop = current.scrollTop || 0;
@@ -1247,16 +1340,9 @@ function _rerenderIdentity(c, focusSelector = '') {
   });
   const next = wrap.firstElementChild;
   current.replaceWith(next);
-  if (canControlCharacter(c)) _initCharacterTitlesSortable(c);
-  requestAnimationFrame(() => {
-    const side = document.getElementById('cs-sidebar');
-    if (side) side.scrollTop = scrollTop;
-    if (focusSelector) {
-      const field = side?.querySelector(focusSelector) || document.querySelector(focusSelector);
-      field?.focus();
-      field?.select?.();
-    }
-  });
+  _syncCalc(c);
+  next.scrollTop = scrollTop;
+  placeFlyout();
 }
 
 function _removeIdentityPopover() {
@@ -1269,6 +1355,7 @@ function _removeIdentityPopover() {
 function _paintIdentityPopover(c, btn = null) {
   const ui = _identityStateFor(c);
   const side = document.getElementById('cs-sidebar');
+  side?.querySelector('[data-popover=builds]')?.setAttribute('aria-expanded', String(ui.popover === 'builds'));
   _removeIdentityPopover();
   if (!ui.popover || !side) return;
   const xpCur = c.exp || 0;
@@ -1287,13 +1374,40 @@ function _paintIdentityPopover(c, btn = null) {
     const popover = layer.querySelector('.ids-pop');
     if (!popover) return;
     const anchorSel = { aura: '.ids-aura-button', status: '.ids-life', builds: '.ids-build', portraits: '.ids-portrait', xp: '.ids-level' }[ui.popover];
-    const anchor = (anchorSel && side.querySelector(anchorSel)) || btn || side.querySelector('.ids-portrait');
+    const preferred = anchorSel && side.querySelector(anchorSel);
+    const anchor = preferred?.offsetWidth ? preferred : btn || side.querySelector('.ids-portrait');
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
     const halfWidth = popover.offsetWidth / 2;
     const left = Math.max(halfWidth + 12, Math.min(window.innerWidth - halfWidth - 12, rect.left + rect.width / 2 + 10));
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = `${Math.round(rect.bottom + 8)}px`;
+    if (ui.popover === 'builds') {
+      const room = window.innerHeight - rect.bottom - 20;
+      const below = room >= Math.min(popover.offsetHeight, 280);
+      if (below) popover.style.maxHeight = `${room}px`;
+      else popover.style.top = `${Math.max(12, Math.round(window.innerHeight - popover.offsetHeight - 12))}px`;
+      const first = popover.querySelector('.ids-build-activate:not(:disabled), .ids-build-create');
+      if (btn?.matches(':focus-visible')) first?.focus({ preventScroll:true });
+      popover.addEventListener('keydown', event => {
+        if (event.isComposing || event.defaultPrevented) return;
+        const field = event.target.closest('.ids-build-rename');
+        if (field && event.key === 'Escape') {
+          event.preventDefault(); event.stopPropagation();
+          _cancelBuildEdit(field);
+        } else if (field && event.target.matches('input') && event.key === 'Enter') {
+          event.preventDefault();
+          field.querySelector('.ids-build-save').click();
+        } else if (event.key === 'Escape') {
+          anchor.querySelector('button')?.focus({ preventScroll:true });
+        } else if (!field && ['ArrowDown','ArrowUp'].includes(event.key)) {
+          const options = [...popover.querySelectorAll('.ids-build-activate:not(:disabled),.ids-build-create')];
+          const from = options.indexOf(event.target);
+          event.preventDefault();
+          options[(Math.max(0, from) + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length]?.focus();
+        }
+      });
+    }
     if (ui.popover === 'xp') layer.querySelector(`#xp-add-input-${CSS.escape(c.id)}`)?.focus({ preventScroll: true });
     if (ui.popover === 'portraits') _initPortraitGallerySortable(c);
   });
@@ -1308,8 +1422,12 @@ function _toggleIdentityPopover(btn) {
   // La galerie vit dans un document à part : charge-la à la volée puis redessine.
   if (ui.popover === 'portraits' && getCachedCharacterPortraits(c.id) == null) {
     loadCharacterPortraits(c.id)
-      .then(() => { if (_identityStateFor(c).popover === 'portraits') _paintIdentityPopover(c, btn); })
-      .catch(() => {});
+      .then(() => {
+        if (_identityUi.charId === c.id && _identityUi.popover === 'portraits' && btn.isConnected) {
+          _paintIdentityPopover(c, btn);
+        }
+      })
+      .catch(error => console.warn('[characters] Chargement des portraits', error));
   }
 }
 
@@ -1356,6 +1474,8 @@ async function _removeCharacterPortrait(btn) {
 }
 
 function _identityFieldSaved(input) {
+  const status = input.closest('#cs-sheet-tools')?.querySelector('.cs-tools-status');
+  if (status) status.textContent = 'Modifications enregistrées';
   input.classList.add('is-saved');
   setTimeout(() => input.isConnected && input.classList.remove('is-saved'), 900);
 }
@@ -1369,8 +1489,20 @@ async function _identityInlineCommit(input) {
   if (field === 'nom' && !next) { input.value = previous; return; }
   if (next === previous) return;
   c[field] = next;
-  input.value = next;
-  input.dataset.original = next;
+  const sync = value => {
+    input.value = input.title = input.dataset.original = value;
+    if (charSession.getCurrentChar()?.id !== c.id) return;
+    const fieldInHeader = document.querySelector(`#cs-sidebar input[data-field="${field}"]`);
+    if (!fieldInHeader) return;
+    if (field === 'nom') {
+      const current = document.querySelector('#char-sheet-area .cs-pick-current strong');
+      if (current) current.textContent = value;
+    }
+    fieldInHeader.value = fieldInHeader.title = fieldInHeader.dataset.original = value;
+    const label = fieldInHeader.parentElement.querySelector('h2');
+    if (field === 'nom' && label) label.textContent = value;
+  };
+  sync(next);
   try {
     await updateInCol('characters', c.id, { [field]: next });
     _identityFieldSaved(input);
@@ -1378,73 +1510,113 @@ async function _identityInlineCommit(input) {
       document.querySelectorAll(`#char-pills .char-pill[data-charid="${CSS.escape(c.id)}"] .char-pill-name`).forEach(el => { el.textContent = next; });
     }
   } catch (error) {
-    c[field] = previous;
-    input.value = previous;
-    input.dataset.original = previous;
+    if (c[field] === next) {
+      c[field] = previous;
+      sync(previous);
+    }
     notifySaveError(error);
   }
 }
 
-async function _identityTitleCommit(input) {
+function _identityTitleCommit(input) {
+  input.value = input.value.trim();
+  if (input.value === input.dataset.original) return;
+  const host = input.closest('.ids-title-list');
+  if (input.value) input.dataset.original = input.value;
+  else input.closest('.ids-title-item').remove();
+  return _saveTitles(host);
+}
+
+function _identityAddTitle(input) {
   const c = getCharacterById(input.dataset.id);
-  if (!c || !canControlCharacter(c)) return;
-  const index = Number(input.dataset.index);
-  const previousTitles = [...(c.titres || [])];
-  const next = input.value.trim();
-  if (!next) {
-    c.titres.splice(index, 1);
-    try { await updateInCol('characters', c.id, { titres: c.titres }); }
-    catch (error) { c.titres = previousTitles; notifySaveError(error); }
-    _rerenderIdentity(c);
-    return;
-  }
-  if (next === previousTitles[index]) return;
-  c.titres[index] = next;
-  input.value = next;
-  input.dataset.original = next;
-  try {
-    await updateInCol('characters', c.id, { titres: c.titres });
-    _identityFieldSaved(input);
-  } catch (error) {
-    c.titres = previousTitles;
-    input.value = previousTitles[index] || '';
-    input.dataset.original = input.value;
-    notifySaveError(error);
-  }
-}
-
-async function _identityAddTitle(input) {
-  const c = getCharacterById(input.dataset.id) || charSession.getCurrentChar();
   const title = input.value.trim();
   if (!c || !canControlCharacter(c) || !title) return;
-  if ((c.titres || []).some(item => _norm(item) === _norm(title))) { input.select(); return; }
-  const previousTitles = [...(c.titres || [])];
-  c.titres = [...previousTitles, title];
+  const host = input.closest('#cs-sheet-tools').querySelector('.ids-title-list');
+  if ([...host.querySelectorAll('input')].some(item => _norm(item.value) === _norm(title))) {
+    input.value = '';
+    input.closest('#cs-sheet-tools').querySelector('.cs-tools-status').textContent = 'Ce titre est déjà présent.';
+    return;
+  }
+  input.value = '';
+  host.insertAdjacentHTML('beforeend', _titleItem(c, title, host.children.length));
+  return _saveTitles(host);
+}
+
+function _identityRemoveTitle(btn) {
+  const host = btn.closest('.ids-title-list');
+  btn.closest('.ids-title-item').remove();
+  return _saveTitles(host);
+}
+
+function _quickTitle(btn) {
+  const line = btn.closest('.ids-titles');
+  const character = getCharacterById(line.dataset.id);
+  if (!character || !canControlCharacter(character)) return;
+  closeFlyout();
+  line.insertAdjacentHTML('beforeend', `<form class="ids-title-draft">
+    <input type="text" maxlength="80" autocomplete="off" placeholder="Nouveau titre" aria-label="Nouveau titre" required>
+    <button type="submit" aria-label="Enregistrer le titre" title="Enregistrer (Entrée)">
+      <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>
+    </button>
+    <button type="button" aria-label="Annuler" title="Annuler (Échap)">
+      <svg class="nav-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg>
+    </button>
+  </form>`);
+  const form = line.querySelector('form');
+  const input = form.querySelector('input');
+  const cancel = () => { form.remove(); btn.focus({ preventScroll:true }); };
+  form.querySelector('button[type=button]').addEventListener('click', cancel);
+  form.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); cancel(); }
+  });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const title = input.value.trim();
+    if (!title) return cancel();
+    if (getCharacterById(line.dataset.id)?.titres?.some(t => _norm(t) === _norm(title))) {
+      showNotif('Ce titre est déjà présent.', 'info');
+      input.select();
+      return;
+    }
+    _saveTitles(line, title);
+    document.querySelector('#cs-sidebar .ids-quick-title')?.focus({ preventScroll:true });
+  });
+  input.focus({ preventScroll:true });
+}
+
+async function _saveTitles(host, added = '') {
+  const panel = host.closest('#cs-sheet-tools');
+  const c = getCharacterById((panel || host).dataset.id);
+  if (!c || !canControlCharacter(c)) return;
+  const before = Array.isArray(c.titres) ? c.titres : [];
+  const titres = added ? [...before, added] : [...host.querySelectorAll('.ids-title-item')].map((row, i) => {
+    const input = row.querySelector('input');
+    input.dataset.index = row.querySelector('button').dataset.index = String(i);
+    input.setAttribute('aria-label', `Titre ${i + 1}`);
+    return input.value.trim();
+  }).filter(Boolean);
+  if (titres.length === before.length && titres.every((t,i) => before[i] === t)) return;
+  c.titres = titres;
+  const sync = () => {
+    if (charSession.getCurrentChar()?.id !== c.id) return;
+    const context = document.querySelector('#cs-sidebar .ids-copy .ids-context');
+    context?.parentElement.querySelector('.ids-titles')?.remove();
+    context?.insertAdjacentHTML('beforebegin', _titleLine(c, canControlCharacter(c)));
+    placeFlyout();
+  };
+  sync();
   try {
-    await updateInCol('characters', c.id, { titres: c.titres });
-    _rerenderIdentity(c, `#identity-title-new-${CSS.escape(c.id)}`);
+    await updateInCol('characters', c.id, { titres });
+    if (panel) _identityFieldSaved(host);
+    else if (charSession.getCurrentChar()?.id === c.id) showNotif('Titre ajouté : ' + added, 'success');
   } catch (error) {
-    c.titres = previousTitles;
+    if (c.titres === titres) {
+      c.titres = before;
+      if (panel) host.innerHTML = before.map((title,i) => _titleItem(c,title,i)).join('');
+      sync();
+    }
     notifySaveError(error);
   }
-}
-
-async function _identityRemoveTitle(btn) {
-  const c = getCharacterById(btn.dataset.id) || charSession.getCurrentChar();
-  if (!c || !canControlCharacter(c)) return;
-  const previousTitles = [...(c.titres || [])];
-  c.titres = previousTitles.filter((_, index) => index !== Number(btn.dataset.index));
-  try { await updateInCol('characters', c.id, { titres: c.titres }); }
-  catch (error) { c.titres = previousTitles; notifySaveError(error); }
-  _rerenderIdentity(c);
-}
-
-function _toggleIdentityVitalBreakdown(btn) {
-  const c = getCharacterById(btn.dataset.id) || charSession.getCurrentChar();
-  if (!c) return;
-  const ui = _identityStateFor(c);
-  ui.vitalBreakdown = ui.vitalBreakdown === btn.dataset.calc ? null : btn.dataset.calc;
-  _rerenderIdentity(c);
 }
 
 async function _setCharacterLifeStatus(el) {
@@ -1467,9 +1639,8 @@ async function _setCharacterLifeStatus(el) {
 }
 
 function _closeIdentityPopover() {
-  const c = charSession.getCurrentChar();
-  if (!c) return;
-  _identityStateFor(c).popover = null;
+  document.querySelector('[data-popover=builds]')?.setAttribute('aria-expanded', 'false');
+  _identityUi.popover = null;
   _removeIdentityPopover();
 }
 
@@ -1508,10 +1679,69 @@ function _syncIdentityXpPopover(c) {
   if (levelUp) levelUp.innerHTML = `Niveau ${level + 1}<small>Garde ${xpCur - xpPalier} XP</small>`;
 }
 
+// Une mise à jour de la table ou du MJ ne doit ni fermer un éditeur, ni
+// démonter les menus de la fiche. Ne rafraîchir que les éléments concernés.
+function _syncSheet(previous, c) {
+  const panel = document.getElementById('char-tab-content');
+  if (!panel || panel.dataset.renderedCharId !== c.id || c === previous) return;
+  const changed = key => previous?.[key] !== c[key] && (typeof c[key] !== 'object'
+    || JSON.stringify(previous?.[key]) !== JSON.stringify(c[key]));
+  const tab = charSession.getCurrentCharTab();
+  const canEdit = charSession.getCanEditChar();
+  const equipment = changed('equipement') || changed('activeBuildId');
+  const stats = equipment || ['niveau', 'stats', 'statsBonus', 'statsLevelUps'].some(changed);
+  const items = changed('inventaire');
+  const spells = changed('deck_sorts');
+  const money = changed('or') || changed('compte');
+  const identity = stats || ['nom', 'classe', 'race', 'exp', 'pvBase', 'pmBase', 'photo', 'portraitUrl',
+    'photoX', 'photoY', 'photoZoom', 'titres', 'lifeStatus', 'aura', 'auraColor', 'isDefault', 'uid', 'ownerPseudo'].some(changed);
+  if (identity) {
+    const field = document.querySelector('#cs-sidebar :is(input,textarea,select):focus');
+    if (field) {
+      field.addEventListener('blur', () => requestAnimationFrame(() => {
+        const current = charSession.getCurrentChar();
+        if (current?.id === c.id && panel.isConnected && !document.querySelector('#cs-sidebar :focus')) {
+          _refreshIdentityProgression(current);
+        }
+      }), { once:true });
+    } else _refreshIdentityProgression(c);
+  }
+  if (['hp', 'pm', 'pvActuel', 'pmActuel'].some(changed)) syncVitalDisplay(c);
+  if (money) {
+    const gold = document.querySelector('#cs-sidebar .or-card-amount');
+    if (gold) gold.textContent = formatGold(calcOr(c));
+  }
+  if (changed('controlRelayUid') || changed('controlDelegates')) {
+    const host = document.getElementById('cs-relay');
+    if (host) host.innerHTML = canEdit ? relaySelector(c, STATE.adventure, STATE.user.uid) : '';
+  }
+
+  if (items || spells || stats) {
+    const tabs = document.getElementById('char-tabs-v3');
+    if (tabs) tabs.innerHTML = _buildTabsHtml(c, tab);
+    const deck = document.querySelector('#cs-sidebar [data-calc="deck"] b');
+    if (deck) deck.innerHTML = `${getDeckUsage(c.deck_sorts).used}<small>/${calcDeckMax(c)}</small>`;
+  }
+  if (!identity && (money || items || spells)) _syncCalc(c);
+  if (stats && tab === 'profil') {
+    const radar = panel.querySelector('.pf-radar .radar-wrap');
+    if (radar) radar.outerHTML = profileRadarHtml(c);
+  }
+  if (isSheetOverview(tab) && (items || spells || stats || ['exp', 'notesList', 'quetes'].some(changed))) {
+    _renderTabV3(tab, c, canEdit);
+  } else if ((tab === 'inv' && (items || stats || money))
+    || (stats && ['combat','capacites','sorts'].includes(tab))) {
+    _renderTabV3(tab, c, canEdit);
+  }
+}
+
 function _refreshIdentityProgression(c) {
   if (!c) return;
   _rerenderIdentity(c);
   _syncIdentityXpPopover(c);
+  const stats = document.getElementById('cs-stats-banner');
+  if (stats && !stats.querySelector('input:focus')) stats.innerHTML = _buildStatTilesHtml(c, canControlCharacter(c));
+  placeFlyout();
 }
 
 async function _adjustIdentityLevel(btn) {
@@ -1545,12 +1775,18 @@ async function _identityAddXp(btn) {
 }
 
 function renderCharSheet(c, keepTab) {
-  _identityUi.popover = null;
-  _removeIdentityPopover();
+  closeFlyout();
+  _closeIdentityPopover();
   const area = document.getElementById('char-sheet-area');
   if (!area) return;
   _spellsMod?.clearSpellHost();   // fiche perso affichée → moteur de sorts sur STATE.activeChar (annule un éventuel override PNJ)
-  if (c?.id) recordRecentNavigation({ type: 'character', id: c.id, title: c.nom || '' });
+  if (c?.id) {
+    recordRecentNavigation({ type: 'character', id: c.id, title: c.nom || '' });
+    rememberRecentCharacter(c.id);   // raccourcis « fiches récentes » du sélecteur
+  }
+  if (area.querySelector('#journal-body')) releaseJournal();
+  const profile = area.querySelector('#char-tab-content[data-rendered-tab="profil"]');
+  if (profile) releaseCharProfil(profile, !!keepTab && keepTab !== 'profil');
   const previousCharId = charSession.getCurrentChar()?.id;
   const sheetViewContext = previousCharId === c?.id
     ? captureViewContext(area, { includeWindow: true, includeFocus: true })
@@ -1564,7 +1800,9 @@ function renderCharSheet(c, keepTab) {
   // et un re-render qui relit getCurrentChar() divergeaient → « faut refresh ».
   STATE.activeChar = c;
   charSession.set(c, canEdit, v3Tab);
-  setRouteSub('characters', _characterRouteSub(c.id, v3Tab));
+  // Le routeur a déjà ajouté l’entrée de page. Compléter #characters avec
+  // la première fiche sans intercaler une entrée qui rouvrirait le favori.
+  setRouteSub('characters', _characterRouteSub(c.id, v3Tab), { replace: !area.querySelector('#cs-sidebar') });
 
   // ── Valeurs dérivées ──────────────────────────
   const pvMax  = calcPVMax(c), pmMax = calcPMMax(c);
@@ -1579,44 +1817,54 @@ function renderCharSheet(c, keepTab) {
   const deckMax    = calcDeckMax(c);
   const hpBarCls   = pvPct < 25 ? 'vital-bar-fill low' : pvPct < 50 ? 'vital-bar-fill mid' : 'vital-bar-fill';
 
-  // ── Points de niveau restants ──────────────────
-  const _lvlEarned = Math.max(0, (c.niveau||1) - 1);
-  const _lvlSpent  = ['force','dexterite','intelligence','constitution','sagesse','charisme']
-    .reduce((s,k) => s + (parseInt((c.statsLevelUps||{})[k])||0), 0);
-  const lvlPointsRemaining = _lvlEarned - _lvlSpent;
-
   // ── Sous-composants HTML ───────────────────────
   const charSwitchHtml = _buildCharSwitchHtml(c.id, canEdit);
-  const tilesHtml      = _buildStatTilesHtml(c, canEdit, lvlPointsRemaining);
+  const tilesHtml      = _buildStatTilesHtml(c, canEdit);
   const tabsHtml       = _buildTabsHtml(c, v3Tab);
 
   _identityStateFor(c);
   const sidebarHtml = _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, pmMax, pmPct, xpCur, xpPalier, xpPct, deckActifs, deckFree, deckMax });
-  const mainColHtml = _buildMainColHtml(canEdit, { tilesHtml, tabsHtml, lvlPointsRemaining, v3Tab });
+  const mainColHtml = _buildMainColHtml(v3Tab);
 
-  area.innerHTML = `<div class="cs-v3" style="${_auraStyleVars(c)}">
+  const compact = _isCompactSheet();
+  area.innerHTML = `<div class="cs-v3" data-compact="${compact}" style="${_auraStyleVars(c)}">
   <div class="cs-top">
     <div class="cs-top-in">
       <div class="cs-top-row">
-        <div class="cs-brand"><h1>Personnage</h1>${STATE.adventure?.nom ? `<small>${_esc(STATE.adventure.nom)}</small>` : ''}</div>
-        <span class="cs-top-spacer"></span>
         ${charSwitchHtml}
+        <button type="button" class="cs-find" data-action="sheetFind" aria-haspopup="dialog" aria-keyshortcuts="/" aria-label="Chercher dans la fiche">
+          <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
+          <span>Chercher dans la fiche…</span><kbd>/</kbd>
+        </button>
+        ${canEdit ? `<button type="button" class="ids-expand" data-action="sheetIdentityToggle" aria-expanded="false" aria-controls="cs-sheet-tools" aria-haspopup="dialog" aria-label="Modifier la fiche" title="Identité, titres et export">
+          <svg aria-hidden="true" class="nav-icon" viewBox="0 0 24 24"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Modifier la fiche</span>
+        </button>` : ''}
+        <button type="button" class="cs-density" data-action="sheetDensity" aria-pressed="${compact}"
+          title="${_densityLabel(compact)}" aria-label="Bandeau compact" aria-controls="cs-sidebar">
+          <span>Détails</span><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
+        </button>
       </div>
-      <nav class="tabs-v3" id="char-tabs-v3" role="tablist" aria-label="Sections de la fiche personnage">
-        ${tabsHtml}
-      </nav>
     </div>
   </div>
+  <div class="cs-identity">
+    ${sidebarHtml}
+    <div class="stats-banner${statsEditorId === c.id ? ' stats-open' : ''}" id="cs-stats-banner" role="group" aria-label="Caractéristiques">
+      ${tilesHtml}
+    </div>
+  </div>
+  <nav class="tabs-v3" id="char-tabs-v3" role="tablist" aria-label="Sections de la fiche personnage" data-no-persist-view>
+    ${tabsHtml}
+  </nav>
   <div class="app-shell">
     <div class="sheet">
-      ${sidebarHtml}
       ${mainColHtml}
     </div>
   </div>
 </div>`;
 
-  if (canEdit) _initCharacterTitlesSortable(c);
 
+  area.onscroll = _trackSheetPosition;
+  _trackSheetPosition({ currentTarget:area });
   _renderTabV3(v3Tab, c, canEdit);
 
   restoreViewContextAfterRender(area, sheetViewContext, {
@@ -1643,7 +1891,6 @@ function _renderTabV3(tab, c, canEdit) {
     ? captureViewContext(area, { includeFocus: true })
     : null;
   const savedScroll = samePanel ? _readTabScroll(area) : null;
-  if (samePanel && savedScroll > 0 && c?.id) _scrollByTab.set(_scrollKey(c.id, tab), savedScroll);
   const sub = getCurrentJournalSub() || 'notes';
   const renders = {
     combat:    () => renderCharCombatV3(c, canEdit),
@@ -1658,7 +1905,34 @@ function _renderTabV3(tab, c, canEdit) {
     journal: () => renderCharJournal(c, canEdit, sub),
     profil:  () => renderCharProfilV3(c, canEdit),
   };
-  area.innerHTML = renders[tab]?.() || '';
+  const brief = isSheetOverview(tab);
+  const sheet = area.closest('.cs-v3');
+  if (sheet) {
+    sheet.dataset.section = brief ? 'apercu' : tab;
+    const scopedSearch = tab === 'sorts' || tab === 'inv' || tab === 'journal';
+    sheet.querySelector('.cs-find kbd').hidden = scopedSearch;
+    const find = sheet.querySelector('.cs-find');
+    if (scopedSearch) find.removeAttribute('aria-keyshortcuts');
+    else find.setAttribute('aria-keyshortcuts', '/');
+  }
+  area.setAttribute('aria-labelledby', 'cs-tab-' + (brief ? 'apercu' : tab));
+  if (area.dataset.renderedTab === 'journal') releaseJournal();
+  if (area.dataset.renderedTab === 'profil') releaseCharProfil(area, tab !== 'profil');
+  const content = brief ? sheetOverviewHtml(c, tab, canEdit) : renders[tab]?.() || '';
+  // Pendant la recherche, garder le champ monté (sélection, composition IME).
+  const library = samePanel && tab === 'sorts' && document.activeElement?.id === 'cs-sorts-search'
+    ? area.querySelector('.cs-grim') : null;
+  if (library) {
+    const next = document.createElement('template');
+    next.innerHTML = content;
+    const updated = next.content.querySelector('.cs-grim');
+    if (updated?.querySelector('.cs-grim-body') && library.querySelector('.cs-grim-body')) {
+      for (const selector of ['.cs-grim-body', '.cs-lib-secondary']) {
+        library.querySelector(selector).replaceWith(updated.querySelector(selector));
+      }
+      library.className = updated.className;
+    } else area.innerHTML = content;
+  } else area.innerHTML = content;
   area.dataset.renderedTab = tab;
   area.dataset.renderedCharId = c?.id || '';
   if (!samePanel) {
@@ -1669,8 +1943,7 @@ function _renderTabV3(tab, c, canEdit) {
   if (tab === 'profil') {
     bindCharProfilV3(area);
   }
-  if (tab === 'journal' && sub === 'notes') { bindQuillEditors(area, { onUserEdit: scheduleNoteAutosave }); _bindNotesDnd(c, canEdit); }
-  if (tab === 'journal' && sub === 'quetes') _bindQuetesDnd(c, canEdit);
+  if (tab === 'journal') bindJournal(c, canEdit);
   if (tab === 'sorts' && _spellsMod) { _bindSortsCatDrag(c, canEdit); _spellsMod.bindSortCardsDnd(c, canEdit); }
   if (tab === 'sorts' && !_spellsMod) {
     // Après l'import, relire la fiche et les droits COURANTS : un snapshot a pu
@@ -1681,15 +1954,16 @@ function _renderTabV3(tab, c, canEdit) {
       if (still()) _renderTabV3('sorts', charSession.getCurrentChar(), charSession.getCanEditChar());
     }, () => { if (still()) showNotif('Impossible de charger les sorts. Recharge la page.', 'error'); });
   }
-  if (tab === 'inv' && !isInventoryCatalogReady() && !_inventoryCatalogRefreshQueued) {
-    _inventoryCatalogRefreshQueued = true;
-    ensureInventoryCatalog().finally(() => {
-      _inventoryCatalogRefreshQueued = false;
-      if (charSession.getCurrentChar()?.id === c.id && charSession.getCurrentCharTab() === 'inv') {
-        _renderTabV3('inv', c, canEdit);
+  if (brief || tab === 'combat') hydrateSheetArt(area);
+  if (tab === 'inv' && !isInventoryCatalogReady()) {
+    const still = charTabGuard('inv');
+    ensureInventoryCatalog().then(() => {
+      if (still() && isInventoryCatalogReady()) {
+        _renderTabV3('inv', charSession.getCurrentChar(), charSession.getCanEditChar());
       }
-    });
+    }, err => console.warn('[inventaire] catalogue indisponible', err));
   }
+  _watchSheetReader(area, tab);
   restoreViewContextAfterRender(area, viewContext, {
     includeFocus: true,
     shouldRestore: () => (
@@ -1868,28 +2142,43 @@ function renderCharCombatV3(c, canEdit) {
   // Même langage visuel que l'inventaire : chaque bonus garde sa couleur métier
   // et devient une pill lisible au lieu d'être noyé dans le sous-texte gris.
   const bonusTags = badges => badges.length ? `<div class="fs-bonus-tags">${badges.map(b => `<span class="iv-chip ${esc(b.cls)}">${esc(b.lbl)}</span>`).join('')}</div>` : '';
+  function slotCell(slotDef, type) {
+    const item = sourceItem(slotDef.id, currentItem(slotDef.id));
+    const icon = item?.nom
+      ? sheetItemImage(item, 'fs-thumb', equip[slotDef.id])
+      : `<svg aria-hidden="true" class="nav-icon"><use href="./assets/img/icons.svg#icon-${type}"/></svg>`;
+    return `<span class="fs-c1"><span class="fs-ico">${icon}</span><span class="fs-slot-name">${esc(slotDef.label)}</span></span>`;
+  }
+  function emptySlot(c1, key, n, isOpen) {
+    if (!n) return `<div class="fs-row fs-available" title="Aucun objet compatible dans l’inventaire">
+      ${c1}<span class="fs-c2 fs-empty">Libre</span><span class="fs-c3"></span></div>`;
+    return `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}" aria-expanded="${isOpen}">
+      ${c1}<span class="fs-c2"><span class="fs-empty">${plural(n, 'objet')} compatible${n > 1 ? 's' : ''}</span></span>
+      <span class="fs-c3"><span class="fs-act">${isOpen ? 'Refermer' : canEdit ? 'Équiper' : 'Voir'}</span></span></button>`;
+  }
 
   // ── Armes en main ───────────────────────────────────────────────────────────
   function wRow(slotDef) {
     const slot = slotDef.id, key = 'w:' + slot, isOpen = open === key;
-    const c1 = `<span class="fs-c1"><span class="fs-ico">${esc(slotDef.icon || '⚔️')}</span>${esc(slotDef.label)}</span>`;
+    const c1 = slotCell(slotDef, 'sword');
     if (slot === secondarySlot && weaponHands(currentItem(primarySlot)) === 2) {
       return `<div class="fs-row">${c1}<span class="fs-c2"><div class="fs-sub">Occupée : arme à deux mains.</div></span><span class="fs-c3"></span></div>`;
     }
     const item = currentItem(slot);
     if (!item?.nom) {
       const n = weaponCandidates(slot).length;
-      const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2"><div class="fs-empty">Rien en main · ${plural(n, 'objet')} compatible${n > 1 ? 's' : ''}</div></span><span class="fs-c3"><span class="fs-act">Équiper…</span></span></button>`;
-      return row + (isOpen ? wDetail(slot) : '');
+      return emptySlot(c1, key, n, isOpen) + (n && isOpen ? wDetail(slot) : '');
     }
     const rare = rarityOf(slot, item), dmg = degatsOf(item), hit = toucherOf(item);
     const ctx = damageContextFor(item), type = damageTypes.find(x => x.id === ctx.damageTypeId);
     const sub = [family(item), weaponHands(item) === 2 ? 'deux mains' : 'une main', item.portee, ctx.isMagic ? (type?.label || 'magique') : ''].filter(Boolean).map(esc).join(' · ');
     const live = sourceItem(slot, item);
+    const sources = damageSources(dmg);
     const vals = dmg
-      ? `<div class="fs-v"><small>Toucher</small><b>${esc((hit?.roll || '').replace('1d20', '').trim() || '+0')}</b></div><div class="fs-v"><small>Dégâts</small><b>${esc(dmg.roll)}</b></div>`
+      ? `<div class="fs-v"><small>Toucher</small><b>${esc((hit?.roll || '').replace('1d20', '').trim() || '+0')}</b>${hit?.statLabel ? `<span>${esc(hit.statLabel)}</span>` : ''}</div>
+         <div class="fs-v"><small>Dégâts</small><b>${esc(dmg.roll)}</b>${sources ? `<span>${esc(sources)}</span>` : ''}</div>`
       : `<div class="fs-v"><small>Soutien</small><b>—</b></div>`;
-    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2">${fsName(item.nom, rare.level)}<div class="fs-sub">${sub}</div>${bonusTags(_itemBonusBadges(live))}${traitsBlock(live)}</span><span class="fs-c3">${vals}</span></button>`;
+    const row = `<button type="button" class="fs-row fs-worn${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}" aria-expanded="${isOpen}">${c1}<span class="fs-c2">${fsName(item.nom, rare.level)}<div class="fs-sub">${sub}</div>${bonusTags(_itemBonusBadges(live))}${traitsBlock(live)}</span><span class="fs-c3">${vals}</span></button>`;
     return row + (isOpen ? wDetail(slot) : '');
   }
   function wDetail(slot) {
@@ -1902,7 +2191,7 @@ function renderCharCombatV3(c, canEdit) {
       const ctx = damageContextFor(item), t = damageTypes.find(x => x.id === ctx.damageTypeId), miss = missRuleFor(ctx);
       blocks.push(`<div class="fs-xb"><div class="fs-xh">Calcul</div>${dl([
         ['Toucher', `1d20${hit?.statLabel ? ` · ${hit.statLabel} ${modStr(hit.statMod || 0)}` : ''}${hit?.setBonus ? ` · ensemble ${modStr(hit.setBonus)}` : ''} → ${hit?.roll || '—'}`, true],
-        ['Dégâts', `${item.degats || '—'}${dmg.statLabel ? ` · ${dmg.statLabel} ${modStr(dmg.statMod || 0)}` : ''}${dmg.maitriseBonus ? ` · maîtrise ${modStr(dmg.maitriseBonus)}` : ''} → ${dmg.roll}`, true],
+        ['Dégâts', `${[item.degats || '—', damageSources(dmg)].filter(Boolean).join(' · ')} → ${dmg.roll}`, true],
         ['Type', t?.label || (ctx.isMagic ? 'magique' : 'physique')],
         ['Si la CA résiste', miss.label],
       ])}${ctx.isMagic ? `<p class="fs-note">Arme magique : élément par défaut ${esc(damageTypes.find(x => x.id === (c.favoriteElement || ctx.damageTypeId))?.label || t?.label || '—')}, éléments au choix au VTT.</p>` : ''}</div>`);
@@ -1915,14 +2204,14 @@ function renderCharCombatV3(c, canEdit) {
   function styleRow() {
     const key = 'style', isOpen = open === key;
     const rules = styleRules.map(r => esc(r.label)).join(' · ');
-    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}"><span class="fs-c1"><span class="fs-ico">🎯</span>Style de combat</span><span class="fs-c2"><div class="fs-name" style="--rc:${esc(styleColor)};color:${textColor('var(--rc)')}">${esc(styleName)}</div>${rules ? `<div class="fs-sub">${rules}</div>` : ''}</span><span class="fs-c3"></span></button>`;
+    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}" aria-expanded="${isOpen}"><span class="fs-c1"><span class="fs-ico"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg></span>Style de combat</span><span class="fs-c2"><div class="fs-name" style="--rc:${esc(styleColor)};color:${textColor('var(--rc)')}">${esc(styleName)}</div>${rules ? `<div class="fs-sub">${rules}</div>` : ''}</span><span class="fs-c3"></span></button>`;
     return row + (isOpen ? styleDetail() : '');
   }
   function styleDetail() {
     const activeKey = String(activeStyle?.id || _norm(activeStyle?.label || activeStyle?.name || ''));
     const list = styles.map(s => { const k = String(s?.id || _norm(s?.label || s?.name || '')); const cur = activeKey && k === activeKey;
       const cond = [(s.condPrincipale || []).filter(Boolean).join(', ') || ((s.condPrincipale || []).length ? 'main vide' : 'toute arme'), s.condMains ? `${s.condMains} main${s.condMains === '2' ? 's' : ''}` : '', (s.condSecondaire || []).filter(Boolean).join(', ') || ((s.condSecondaire || []).length ? 'seconde main vide' : '')].filter(Boolean).join(' · ');
-      return `<li><i>${cur ? '✓' : '○'}</i><span><b style="color:${esc(s.couleur || s.color || '#7a8fa8')}">${esc(plainStyleName(s))}</b>${cur ? ' · actif' : ''} — ${esc(cond)}</span></li>`; }).join('');
+      return `<li class="${cur ? 'fs-style-active' : ''}"><i>${cur ? '✓' : '○'}</i><span><b style="color:${esc(textColor(s.couleur || s.color || '#7a8fa8'))}">${esc(plainStyleName(s))}</b>${cur ? ' · actif' : ''} — ${esc(cond)}</span></li>`; }).join('');
     const mainMag = damageContextFor(currentItem(primarySlot)).isMagic;
     return `<div class="fs-x"><div class="fs-xcols"><div class="fs-xb"><div class="fs-xh">Effet</div><p class="fs-note">${esc(activeStyle?.description || 'Style déduit des armes en main.')}</p><p class="fs-note">${mainMag ? 'Arme magique : la moitié des dégâts passe même si la CA résiste.' : 'Arme non magique : aucun dégât si la CA résiste.'}</p></div><div class="fs-xb"><div class="fs-xh">Tous les styles</div><ul class="fs-list">${list}</ul>${mj ? `<div class="fs-xact" style="margin-top:8px"><button type="button" class="cs-grim-btn cbx-sm" data-action="openCombatStylesAdmin">Gérer les styles</button></div>` : ''}</div></div></div>`;
   }
@@ -1936,17 +2225,16 @@ function renderCharCombatV3(c, canEdit) {
   function aRow(slotDef) {
     const slot = slotDef.id, key = 'a:' + slot, isOpen = open === key;
     const item = sourceItem(slot, equip[slot] || {});
-    const c1 = `<span class="fs-c1"><span class="fs-ico">${esc(slotDef.icon || '✦')}</span>${esc(slotDef.label)}</span>`;
+    const c1 = slotCell(slotDef, 'shield');
     if (!item?.nom) {
       const n = armorCandidates(slot).length;
-      const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2"><div class="fs-empty">Vide · ${plural(n, 'objet')} compatible${n > 1 ? 's' : ''}</div></span><span class="fs-c3"><span class="fs-act">Équiper…</span></span></button>`;
-      return row + (isOpen ? aDetail(slot) : '');
+      return emptySlot(c1, key, n, isOpen) + (n && isOpen ? aDetail(slot) : '');
     }
     const rare = rarityOf(slot, item);
     const ca = (parseInt(item.ca) || 0) + (parseInt(item.caBonus) || 0);
     const mat = item.typeArmure ? `<span class="fs-mat" style="--mc:${esc(getArmorTypeMeta(item.typeArmure)?.color || '#7a8fa8')}"><i></i>${esc(item.typeArmure)}${tracked.has(slot) ? ' · ensemble' : ''}</span>` : '';
     const bonus = _itemBonusBadges(item);
-    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}">${c1}<span class="fs-c2">${fsName(item.nom, rare.level)}${mat ? `<div class="fs-sub">${mat}</div>` : ''}${bonusTags(bonus)}${traitsBlock(item)}</span><span class="fs-c3">${ca ? `<div class="fs-v"><small>CA</small><b>+${ca}</b></div>` : ''}</span></button>`;
+    const row = `<button type="button" class="fs-row fs-worn${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}" aria-expanded="${isOpen}">${c1}<span class="fs-c2">${fsName(item.nom, rare.level)}${mat ? `<div class="fs-sub">${mat}</div>` : ''}${bonusTags(bonus)}${traitsBlock(item)}</span><span class="fs-c3">${ca ? `<div class="fs-v"><small>CA</small><b>+${ca}</b></div>` : ''}</span></button>`;
     return row + (isOpen ? aDetail(slot) : '');
   }
   function aDetail(slot) {
@@ -1981,7 +2269,7 @@ function renderCharCombatV3(c, canEdit) {
     const nextP = tiers.map(t => Math.min(t.pieces, N)).filter(p => p > count).sort((a, b) => a - b)[0];
     const col = getArmorTypeMeta(mat)?.color || '#7a8fa8';
     const sub2 = `${plural(count, 'pièce')} sur ${plural(N, 'emplacement')} d'armure${nextP ? ` · prochain palier à ${nextP}` : (reached.length ? ' · palier maximal' : '')}`;
-    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}"><span class="fs-c1"><span class="fs-mat" style="--mc:${esc(col)}"><i></i></span>${esc(mat)}</span><span class="fs-c2"><div class="fs-sub">${esc(effect)}</div><div class="fs-sub">${esc(sub2)}</div></span><span class="fs-c3"><div class="fs-v"><small>Pièces</small><b>${count}/${N}</b></div></span></button>`;
+    const row = `<button type="button" class="fs-row${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}" aria-expanded="${isOpen}"><span class="fs-c1"><span class="fs-mat" style="--mc:${esc(col)}"><i></i></span>${esc(mat)}</span><span class="fs-c2"><div class="fs-sub">${esc(effect)}</div><div class="fs-sub">${esc(sub2)}</div></span><span class="fs-c3"><div class="fs-v"><small>Pièces</small><b>${count}/${N}</b></div></span></button>`;
     const tierList = tiers.slice().sort((a, b) => a.pieces - b.pieces).map(t => { const p = Math.min(t.pieces, N); const ok = reachedPieces.has(p); return `<li><i>${ok ? '✓' : '○'}</i><span>${plural(p, 'pièce')}${ok ? ' · atteint' : ''}</span></li>`; }).join('');
     return row + (isOpen ? `<div class="fs-x"><div class="fs-xcols"><div class="fs-xb"><div class="fs-xh">Paliers</div><ul class="fs-list">${tierList || '<li>Aucun palier configuré.</li>'}</ul></div></div></div>` : '');
   }
@@ -2003,7 +2291,7 @@ function renderCharCombatV3(c, canEdit) {
     const step = mj ? `<div class="fs-step"><button type="button" data-action="stepCombatMastery" data-idx="${i}" data-delta="-1" ${level <= 0 ? 'disabled' : ''}>−</button><button type="button" data-action="stepCombatMastery" data-idx="${i}" data-delta="1" ${level >= 5 ? 'disabled' : ''}>+</button><button type="button" data-action="deleteMaitrise" data-idx="${i}" title="Supprimer">×</button></div>` : '';
     return `<div class="fs-mrow"><div class="fs-mname">${nameCell}</div><div class="fs-mlv"><span class="fs-dots">${dots}</span><span class="fs-mb">${level ? `+${plural(level, 'dégât')}` : 'Initié'}</span>${inHand ? '<span class="fs-mb fs-on">en main</span>' : ''}</div>${step}</div>`;
   }
-  const masterySection = `<section class="fs-sec"><div class="fs-h"><h3>Maîtrises d'arme</h3>${mj ? '<button type="button" class="fs-add" data-action="addMaitrise">+ Ajouter une maîtrise</button>' : ''}</div>${(c.maitrises || []).length ? (c.maitrises || []).map(masteryRow).join('') : '<p class="fs-note fs-pad">Aucune maîtrise.</p>'}</section>`;
+  const masterySection = `<section class="fs-sec"><div class="fs-h"><h3><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-star"/></svg>Maîtrises d'arme</h3>${mj ? '<button type="button" class="fs-add" data-action="addMaitrise">+ Ajouter une maîtrise</button>' : ''}</div>${(c.maitrises || []).length ? (c.maitrises || []).map(masteryRow).join('') : '<p class="fs-note fs-pad">Aucune maîtrise.</p>'}</section>`;
 
   // ── Affinités élémentaires ────────────────────────────────────────────────
   const charElements = c.elements || [];
@@ -2016,12 +2304,12 @@ function renderCharCombatV3(c, canEdit) {
     const fav = canEdit ? `data-action="setFavoriteElement" data-id="${esc(c.id)}" data-elem="${esc(t.id)}"` : '';
     return `<button type="button" class="fs-el${favorite ? ' is-fav' : ''}" ${fav}><i>${favorite ? '★' : '☆'}</i>${esc(t.label)}</button>`;
   }).join('');
-  const elSection = `<section class="fs-sec"><div class="fs-h"><h3>Affinités élémentaires</h3><p>★ proposé par défaut au VTT</p>${mj ? `<button type="button" class="fs-add" data-action="cbElManage">${manage ? 'Terminé' : 'Gérer'}</button>` : ''}</div><div class="fs-els">${elHtml || '<p class="fs-empty" style="padding:2px 3px">Aucun élément accordé.</p>'}</div></section>`;
+  const elSection = `<section class="fs-sec"><div class="fs-h"><h3><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-flame"/></svg>Affinités élémentaires</h3><p>★ proposé par défaut au VTT</p>${mj ? `<button type="button" class="fs-add" data-action="cbElManage">${manage ? 'Terminé' : 'Gérer'}</button>` : ''}</div><div class="fs-els">${elHtml || '<p class="fs-empty" style="padding:2px 3px">Aucun élément accordé.</p>'}</div></section>`;
 
   const legend = `<div class="cb-leg">${RARETE_NAMES.map((n, i) => [n, i]).filter(([n, i]) => i >= 2 && n).map(([n]) => `<span style="--rc:${_rareteColor(n) || '#7a8fa8'}">${esc(n)}</span>`).join('')}</div>`;
 
-  const weaponSection = weaponSlots.length ? `<section class="fs-sec"><div class="fs-h"><h3>Armes en main</h3></div>${weaponSlots.map(wRow).join('')}${styleRow()}</section>` : '';
-  const gearSection = armorSlots.length ? `<section class="fs-sec"><div class="fs-h"><h3>Équipement porté</h3></div>${armorSlots.map(aRow).join('')}${setsBlock}</section>` : '';
+  const weaponSection = weaponSlots.length ? `<section class="fs-sec"><div class="fs-h"><h3><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-sword"/></svg>Armes en main</h3></div>${weaponSlots.map(wRow).join('')}${styleRow()}</section>` : '';
+  const gearSection = armorSlots.length ? `<section class="fs-sec"><div class="fs-h"><h3><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-shield"/></svg>Équipement porté</h3></div>${armorSlots.map(aRow).join('')}${setsBlock}</section>` : '';
 
   // Deux colonnes fixes : chaque section reste dans sa colonne, ouvrir une ligne
   // ne pousse que le contenu de SA colonne (pas de rebond vers l'autre colonne).
@@ -2032,13 +2320,10 @@ function renderCharCombatV3(c, canEdit) {
 
 // ── Allocation ±1 point de niveau sur une stat depuis le stats banner ───────
 async function allocateStat(charId, key, delta = 1) {
-  const c = getCharacterById(charId);
-  if (!c) return;
-  if (!STATS_KEYS.includes(key)) return;
+  const c = getCharacterById(charId, null);
+  if (!c || !STATS_KEYS.includes(key) || ![-1, 1].includes(delta)) return;
 
-  const earned = Math.max(0, (c.niveau||1) - 1);
-  const spent  = STATS_KEYS.reduce((s,k) => s + (parseInt((c.statsLevelUps||{})[k])||0), 0);
-  const remaining = earned - spent;
+  const remaining = unspentStatPoints(c);
   const lvlNow = parseInt((c.statsLevelUps||{})[key]) || 0;
 
   // Garde-fous : ne pas dépasser les points dispos / ne pas descendre sous 0
@@ -2046,13 +2331,11 @@ async function allocateStat(charId, key, delta = 1) {
   if (delta < 0 && lvlNow <= 0)    return;
 
   const stats = { ...(c.stats || {}) };
-  stats[key] = Math.max(1, (stats[key] || 8) + delta);
+  stats[key] = Math.max(1, (Number(stats[key]) || 8) + delta);
   const levelUps = { ...(c.statsLevelUps || {}) };
   levelUps[key] = Math.max(0, lvlNow + delta);
 
-  c.stats = stats; c.statsLevelUps = levelUps;
-  await saveBuildPatch(charId, c, { stats, statsLevelUps: levelUps });
-  renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
+  await saveSheetStats(c, { stats, statsLevelUps: levelUps });
 }
 
 /**
@@ -2095,109 +2378,108 @@ async function _setDefaultCharacter(charId) {
   }
 };
 
-async function _persistCharacterBuildState(c) {
-  const payload = buildProjectionPatch(c, getActiveBuild(c));
-  await updateInCol('characters', c.id, payload);
-  const idx = (STATE.characters || []).findIndex(x => x.id === c.id);
-  if (idx >= 0) STATE.characters[idx] = { ...STATE.characters[idx], ...payload };
-  // Muter en place (ne pas remplacer l'objet) pour préserver l'identité de
-  // STATE.activeChar === charSession.getCurrentChar() (cf. renderCharSheet).
-  if (STATE.activeChar?.id === c.id) Object.assign(STATE.activeChar, payload);
+// Les helpers manipulent une copie de travail. Une erreur de sauvegarde
+// ne doit jamais activer un build uniquement dans la mémoire du navigateur.
+let _buildSaving = false;
+function _buildDraft(id) {
+  const c = charSession.getCurrentChar();
+  if (STATE.currentPage !== 'characters' || _buildSaving || c?.id !== id || !canControlCharacter(c)) return null;
+  return { ...c };
+}
+
+async function _persistCharacterBuildState(c, { nameOnly = false } = {}) {
+  const scope = STATE.adventure?.id;
+  const pop = document.querySelector('.ids-pop-builds');
+  if (pop) pop.inert = true;
+  _buildSaving = true;
+  try {
+    const payload = buildProjectionPatch(c, getActiveBuild(c));
+    await updateInCol('characters', c.id, nameOnly ? { builds:payload.builds } : payload);
+    if (STATE.adventure?.id !== scope) return false;
+    const current = charSession.getCurrentChar();
+    const patch = nameOnly ? { builds:c.builds } : { ...payload, builds:c.builds };
+    for (const char of [getCharacterById(c.id), STATE.activeChar, current]) {
+      if (char?.id === c.id) Object.assign(char, patch);
+    }
+    if (STATE.currentPage !== 'characters' || current?.id !== c.id) return true;
+    if (nameOnly) {
+      _rerenderIdentity(current);
+      if (pop?.isConnected) _paintIdentityPopover(current);
+    } else {
+      renderCharSheet(current, charSession.getCurrentCharTab());
+      document.querySelector('[data-popover=builds]')?.focus({ preventScroll:true });
+    }
+    return true;
+  } catch (error) {
+    notifySaveError(error);
+    return false;
+  } finally {
+    if (pop) pop.inert = false;
+    _buildSaving = false;
+  }
 }
 
 async function switchCharacterBuild(charId, buildId) {
-  const c = getCharacterById(charId);
-  if (!c || !buildId) return;
+  const c = _buildDraft(charId);
+  if (!c || !buildId || c.activeBuildId === buildId) return;
   const target = switchBuild(c, buildId);
-  if (!target) return;
-  try {
-    await _persistCharacterBuildState(c);
-    _closeIdentityPopover();
-    showNotif(`Build actif : ${target.name || 'Build'}`, 'success');
-    renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-  } catch (e) {
-    notifySaveError(e);
-  }
+  if (target && await _persistCharacterBuildState(c)) showNotif(`Build actif : ${target.name}`, 'success');
 }
 
 async function createCharacterBuild(charId) {
-  const c = getCharacterById(charId);
+  const c = _buildDraft(charId);
   if (!c) return;
-  const build = createBuild(c, { fromActive: true });
-  try {
-    await _persistCharacterBuildState(c);
-    _closeIdentityPopover();
-    showNotif(`Build créé : ${build.name}`, 'success');
-    renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-  } catch (e) {
-    notifySaveError(e);
-  }
+  const name = _buildName(document.querySelector('.ids-build-new input'), c);
+  if (!name) return;
+  createBuild(c, { fromActive:true, name });
+  if (await _persistCharacterBuildState(c)) showNotif(`Build créé et activé : ${name}`, 'success');
 }
 
 async function renameCharacterBuild(charId, buildId) {
-  const c = getCharacterById(charId);
+  const c = _buildDraft(charId);
   const input = document.querySelector(`[data-build-name="${CSS.escape(buildId)}"]`);
   if (!c || !input) return;
-  const build = renameBuild(c, buildId, input.value);
-  if (!build) return;
-  try {
-    await _persistCharacterBuildState(c);
+  const name = _buildName(input, c, buildId);
+  if (!name) return;
+  if (name === input.defaultValue) return _cancelBuildEdit(input);
+  if (renameBuild(c, buildId, name) && await _persistCharacterBuildState(c, { nameOnly:true })) {
     showNotif('Build renommé.', 'success');
-    _closeIdentityPopover();
-    renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-  } catch (e) {
-    notifySaveError(e);
   }
 }
 
 async function deleteCharacterBuild(charId, buildId) {
-  const c = getCharacterById(charId);
+  const c = _buildDraft(charId);
   if (!c) return;
-  const cloneState = value => (typeof structuredClone === 'function'
-    ? structuredClone(value)
-    : jsonClone(value));
-  const normalized = normalizeCharacterBuilds(c);
-  const deleted = normalized.builds.find(build => build.id === buildId);
-  const before = cloneState(normalized);
+  const scope = STATE.adventure?.id;
+  const before = normalizeCharacterBuilds(c);
+  const index = before.builds.findIndex(build => build.id === buildId);
+  const deleted = before.builds[index];
+  if (!deleted) return;
   const active = deleteBuild(c, buildId);
   if (!active) {
     showNotif('Impossible de supprimer le dernier build.', 'error');
     return;
   }
-  try {
-    await _persistCharacterBuildState(c);
-    _closeIdentityPopover();
-    showNotif(`Build « ${deleted?.name || 'Sans nom'} » supprimé.`, 'success', {
-      duration: 8000,
-      action: {
-        label: '↶ Annuler',
-        onClick: async () => {
-          const current = cloneState(normalizeCharacterBuilds(c));
-          try {
-            c.builds = cloneState(before.builds);
-            c.activeBuildId = before.activeBuildId;
-            applyActiveBuild(c);
-            await _persistCharacterBuildState(c);
-            renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-            showNotif('Suppression du build annulée.', 'success');
-          } catch (error) {
-            c.builds = cloneState(current.builds);
-            c.activeBuildId = current.activeBuildId;
-            applyActiveBuild(c);
-            renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-            throw error;
-          }
-        },
+  if (!await _persistCharacterBuildState(c)) return;
+  showNotif(`Build « ${deleted.name} » supprimé.`, 'success', {
+    duration:8000, action:{
+      label: '↶ Annuler',
+      onClick: async () => {
+        const current = _buildDraft(charId);
+        if (!current || STATE.adventure?.id !== scope) {
+          showNotif('Reviens sur la fiche concernée pour restaurer le build.', 'info');
+          return;
+        }
+        const { builds, activeBuildId } = normalizeCharacterBuilds(current);
+        if (builds.some(build => build.id === buildId)) return;
+        builds.splice(Math.min(index, builds.length), 0, deleted);
+        current.builds = builds;
+        if (before.activeBuildId === buildId && activeBuildId === active.id) current.activeBuildId = buildId;
+        applyActiveBuild(current);
+        if (await _persistCharacterBuildState(current)) showNotif('Suppression du build annulée.', 'success');
       },
-    });
-    renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-  } catch (e) {
-    c.builds = cloneState(before.builds);
-    c.activeBuildId = before.activeBuildId;
-    applyActiveBuild(c);
-    renderCharSheet(c, charSession.getCurrentCharTab() || 'combat');
-    notifySaveError(e);
-  }
+    },
+  });
 }
 
 async function setCharAura(charId, aura) {
@@ -2219,47 +2501,164 @@ async function setCharAuraColor(charId, hex) {
   _applyAuraVars(c);
 }
 
-// Mémorise la position de scroll par onglet (clé : charId + tab)
-const _scrollByTab = new Map();
-function _scrollKey(charId, tab) { return `${charId || '?'}::${tab}`; }
-function _readTabScroll(area = document.getElementById('char-tab-content')) {
-  return area?.scrollTop || window.scrollY || document.documentElement.scrollTop || 0;
+// En haut de liste, les filtres prennent encore de la place au-dessus de
+// la fiche. En défilant, la fiche récupère cet espace jusqu'au bord des onglets.
+let _railBounds;
+function _fitSheetReader() {
+  const panel = document.getElementById('char-tab-content');
+  if (!panel || !['inv','sorts'].includes(panel.dataset.renderedTab)) return;
+  const body = panel?.querySelector(':scope > .iv .iv-body,:scope > .cs-grim .cs-grim-body');
+  if (!body || _pageScrolls()) return;
+  const top = Math.max(0, Math.ceil(body.getBoundingClientRect().top)) + 'px';
+  if (body.style.getPropertyValue('--list-top') !== top) body.style.setProperty('--list-top', top);
 }
-function _restoreTabScroll(scrollTop) {
-  if (scrollTop == null) return;
+function _watchSheetReader(panel, tab) {
+  _railBounds?.disconnect();
+  if (tab !== 'inv' && tab !== 'sorts') return;
+  _railBounds ||= new ResizeObserver(_fitSheetReader);
+  _railBounds.observe(panel);
+  const identity = panel.closest('.cs-v3').querySelector('.cs-identity');
+  if (identity) _railBounds.observe(identity);
+  _fitSheetReader();
+}
+
+// La fiche défile nativement : la page sur téléphone, sa surface sur ordinateur.
+function _trackSheetPosition({ currentTarget:area }) {
+  const root = area.firstElementChild;
+  _fitSheetReader();
+  const reading = area.scrollTop > 70;
+  if (!root || root.hasAttribute('data-reading') === reading) return;
+  root.toggleAttribute('data-reading', reading);
+  const control = root.querySelector('.cs-density');
+  if (control) control.title = reading ? 'Revenir à l’identité' : _densityLabel(root.dataset.compact === 'true');
+}
+
+const _scrollByTab = new Map();
+const _pageScrolls = () => window.matchMedia('(max-width: 768px)').matches;
+function _scrollKey(charId, tab) { return `${charId || '?'}::${tab}::${_pageScrolls() ? 'page' : 'panel'}`; }
+function _readTabScroll(area = document.getElementById('char-tab-content')) {
+  return _pageScrolls() ? window.scrollY : area?.closest('#char-sheet-area')?.scrollTop || 0;
+}
+// Origine du contenu, indépendante du nombre de lignes de l'identité.
+// La barre reste fixe sur ordinateur, la page entière défile sur mobile.
+function _tabStart() {
+  const identity = document.querySelector('#char-sheet-area .cs-identity');
+  if (!identity) return 0;
+  return _pageScrolls() ? Math.round(window.scrollY + identity.getBoundingClientRect().bottom) : identity.offsetHeight;
+}
+function _restoreTabScroll(scrollTop, immediate = false) {
+  const panel = document.getElementById('char-tab-content');
+  if (!panel) return;
+  const { renderedCharId, renderedTab } = panel.dataset;
+  const restore = () => {
+    if (!panel.isConnected || renderedCharId !== panel.dataset.renderedCharId || renderedTab !== panel.dataset.renderedTab) return;
+    const start = scrollTop == null && !isSheetOverview(renderedTab) ? _tabStart() : 0;
+    if (_pageScrolls()) window.scrollTo({ top:scrollTop ?? start, behavior:'instant' });
+    else {
+      const scroller = panel.closest('#char-sheet-area');
+      if (scroller) scroller.scrollTop = scrollTop ?? start;
+    }
+  };
+  // Placer le nouvel onglet avant que ses imports différés ne capturent
+  // la position de la rubrique précédente. Les simples rafraîchissements
+  // attendent toujours la fin du rendu.
+  if (immediate) restore();
+  else requestAnimationFrame(restore);
+}
+
+// Ouvrir la cible avec ses contrôles habituels (lecture seule comprise).
+// Le sélecteur disparaît avec son hôte si la fiche est remplacée entre-temps.
+async function _sheetJump(c, row) {
+  const panel = document.getElementById('char-tab-content');
+  if (!panel || panel.dataset.renderedCharId !== c.id || charSession.getCurrentChar()?.id !== c.id) return;
+  if (row.tab === 'xp' || row.tab === 'stats') {
+    const target = document.querySelector(row.tab === 'xp' ? '#cs-sidebar .ids-level' : '#cs-stats-banner .cs-stats-toggle');
+    if (!target) return;
+    if (row.tab === 'stats' && target.getAttribute('aria-expanded') !== 'true') target.click();
+    target.scrollIntoView({ block:'center' });
+    target.focus({ preventScroll:true });
+    if (row.tab === 'xp') target.click();
+    return;
+  }
+  if (row.tab === 'inv' && row.key) focusInventoryItem(c, row.key);
+  if (row.tab === 'sorts' && row.idx != null) {
+    STATE.pendingSpellFocus = { charId:c.id, idx:row.idx, spellId:c.deck_sorts[row.idx]?.id };
+  }
+  showCharTab(row.tab);
+  const still = charTabGuard(row.tab);
+  if (row.tab === 'sorts' && !_spellsMod) {
+    try { await _loadSpells(); } catch { return; /* Le rendu de l'onglet signale l'échec. */ }
+    if (!still()) return;
+  }
+  if (row.sub && row.sub !== getCurrentJournalSub()) await _csV3JournalSub(row.sub);
+  if (!still()) return;
+  if (row.sub === 'notes' || row.sub === 'quetes') await _csJournalFilter(true);
+  if (row.sub === 'notes') { _csJournalRead(row.idx); return; }
+  // Après la restitution du scroll de l'onglet, priorité au résultat choisi.
   requestAnimationFrame(() => {
-    const area = document.getElementById('char-tab-content');
-    if (area) area.scrollTop = scrollTop;
-    window.scrollTo({ top: scrollTop, behavior: 'instant' });
+    if (!still() || !panel.isConnected) return;
+    let target;
+    if (row.key) target = panel.querySelector('.iv-sheet');
+    else if (row.tab === 'sorts' && row.idx != null) target = panel.querySelector('.cs-grim-sheet');
+    else if (row.sub === 'quetes') target = panel.querySelector(`[data-quest-idx="${row.idx}"]`);
+    else if (row.tab === 'capacites' && row.idx != null) target = panel.querySelectorAll('.capa-card')[row.idx];
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll:true });
+      target.scrollIntoView({ block:'nearest' });
+      target.classList.add('cs-found');
+      target.addEventListener('blur', () => target.classList.remove('cs-found'), { once:true });
+    } else panel.focus({ preventScroll:true });
   });
 }
 
+function _findInSheet() {
+  const c = charSession.getCurrentChar();
+  if (c) openSheetFinder(c, sheetInventoryEntries(c), row => _sheetJump(c, row));
+}
+
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.repeat
+    || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
+  if (!document.querySelector('#char-sheet-area .cs-find')
+    || document.querySelector('dialog[open], .cs-roster:not([hidden]), #modal-overlay.show, .iv')
+    || document.body.classList.contains('is-modal-open')) return;
+  event.preventDefault();
+  _findInSheet();
+});
+
 function showCharTab(tab, el, { syncRoute = true } = {}) {
-  // V3 : 6 onglets uniquement. Toute valeur legacy est remappée.
+  // Les anciennes URL de l’aperçu restent valides.
   const v3 = _resolveV3Tab(tab);
+  if (_identityUi.popover) _closeIdentityPopover();
+  closeFlyout();
 
   // Mémorise la position de scroll de l'onglet quitté (pour le restituer plus tard)
   const prevLeaf = charSession.getCurrentCharTab();
   const prevChar = charSession.getCurrentChar()?.id;
   if (prevLeaf && prevChar) {
     const area = document.getElementById('char-tab-content');
-    const scrollTop = _readTabScroll(area);
-    if (scrollTop > 0) _scrollByTab.set(_scrollKey(prevChar, prevLeaf), scrollTop);
+    const top = _readTabScroll(area);
+    const start = _tabStart();
+    _scrollByTab.set(_scrollKey(prevChar, prevLeaf),
+      top + 1 >= start ? { offset:Math.max(0, top - start) } : { top });
   }
 
   charSession.set(charSession.getCurrentChar(), charSession.getCanEditChar(), v3);
+  // Le bandeau n'est pas reconstruit à chaque changement d'onglet.
+  document.querySelectorAll('.cs-charpick [data-nav-sub][data-id]').forEach(tile => {
+    tile.dataset.navSub = `${tile.dataset.id}/${v3}`;
+  });
   // L'URL suit l'onglet affiché (le perso, lui, ne change pas ici → prevChar).
   if (prevChar && syncRoute) setRouteSub('characters', _characterRouteSub(prevChar, v3));
 
   // Onglets v3 (nouveau template) — classe active + ARIA (sélection + roving tabindex)
   document.querySelectorAll('#char-tabs-v3 .tab-v3').forEach(t => {
-    const on = t.dataset.tabV3 === v3;
+    const on = t.dataset.tabV3 === (isSheetOverview(v3) ? 'apercu' : v3);
     t.classList.toggle('active', on);
     t.setAttribute('aria-selected', on ? 'true' : 'false');
     t.tabIndex = on ? 0 : -1;
   });
-  // Le panneau pointe vers l'onglet actif (role=tabpanel)
-  document.getElementById('char-tab-content')?.setAttribute('aria-labelledby', `cs-tab-${v3}`);
   // Rétro-compat : les anciennes barres .cs-tab / .cs-subtab si une vieille page tarde à se rafraîchir
   document.querySelectorAll('#char-tabs .cs-tab').forEach(t =>
     t.classList.toggle('active', t.dataset.tab === v3)
@@ -2270,8 +2669,20 @@ function showCharTab(tab, el, { syncRoute = true } = {}) {
   // Restitue le scroll de l'onglet rejoint (si on y était déjà passé)
   const charId = charSession.getCurrentChar()?.id;
   const saved  = charId ? _scrollByTab.get(_scrollKey(charId, v3)) : null;
-  if (saved != null) _restoreTabScroll(saved);
+  _restoreTabScroll(saved?.offset != null ? _tabStart() + saved.offset : saved?.top, true);
 }
+
+// Le routeur remplace la fiche, mais les panneaux flottants sont dans le
+// body. Retour/Avance et la navigation au clavier ne déclenchent pas de clic.
+document.addEventListener('app:page-changed', () => {
+  closeFlyout();
+  if (STATE.currentPage !== 'characters') _railBounds?.disconnect();
+  if (_charCalcPopover) _closeCharCalculationPopover();
+  if (!_identityUi.charId) return;
+  _closeCharPicker();
+  _closeIdentityPopover();
+  _identityStateFor(null);
+});
 
 // Retour/Avance entre deux onglets du même personnage : mise à jour locale,
 // sans démonter la fiche ni réamorcer son abonnement live. Un changement de
@@ -2366,12 +2777,59 @@ async function _saveCombatMasteryName(el) {
 }
 
 registerCharBlurActions({
-  csV3SaveIdentityValue: (el) => _csV3SaveIdentityValue(el.dataset.id, el.dataset.key, el.value),
-  csV3SaveQuote: (el) => { el.classList.toggle('is-empty', !el.value); _csV3SaveQuote(el.dataset.id, el.value); },
   csRelFieldBlur: (el) => _csRelFieldBlur(el),
 });
 
 registerActions({
+  sheetDensity(btn) {
+    const scroller = btn.closest('#char-sheet-area');
+    if (scroller.scrollTop > 0) {
+      scroller.scrollTop = 0;
+      if (btn.getAttribute('aria-pressed') !== 'true') return;
+    }
+    const compact = btn.getAttribute('aria-pressed') !== 'true';
+    _setSheetDensity(btn, compact);
+    lsJson.set(_densityKey(), compact);
+  },
+  sheetFind: _findInSheet,
+  sheetJump(btn) {
+    const { tab, sub, idx, key } = btn.dataset;
+    const c = charSession.getCurrentChar();
+    if (c) return _sheetJump(c, { tab, sub, key, idx:idx == null ? null : Number(idx) });
+  },
+  async sheetAddNote() {
+    const c = charSession.getCurrentChar();
+    if (!c || !charSession.getCanEditChar()) return;
+    showCharTab('journal');
+    const still = charTabGuard('journal');
+    if (getCurrentJournalSub() !== 'notes') await _csV3JournalSub('notes');
+    if (still()) await _csV3AddNote();
+  },
+  sheetIdentityToggle: _openSheetTools,
+  sheetAddTitle: _quickTitle,
+  focusTitle: btn => btn.previousElementSibling.focus(),
+  sheetScoreAdjust() {
+    closeFlyout();
+    const btn = document.querySelector('#cs-stats-banner .cs-stats-toggle');
+    if (btn?.getAttribute('aria-expanded') === 'false') btn.click();
+    btn?.focus({ preventScroll:true });
+  },
+  sheetStatsToggle(btn) {
+    closeFlyout();
+    const open = btn.closest('.stats-banner').classList.toggle('stats-open');
+    statsEditorId = open ? charSession.getCurrentChar()?.id : null;
+    btn.setAttribute('aria-expanded', String(open));
+    btn.querySelector('span').textContent = open ? 'Refermer' : charSession.getCanEditChar() ? 'Ajuster' : 'Détails';
+  },
+  toggleStatNames(btn) {
+    const expanded = btn.getAttribute('aria-pressed') !== 'true';
+    lsJson.set(_discoveryKey(), expanded);
+    btn.setAttribute('aria-pressed', String(expanded));
+    btn.textContent = expanded ? 'Abréger' : 'Noms complets';
+    btn.closest('.stats-banner')?.querySelectorAll('[data-long]').forEach(label => {
+      label.textContent = expanded ? label.dataset.long : label.dataset.short;
+    });
+  },
   // Champs édités (change / input)
   saveXpDirect:            (el)     => saveXpDirect(el.dataset.id, el),
   previewXpBar:            (el)     => previewXpBar(el, Number(el.dataset.palier)),
@@ -2379,19 +2837,19 @@ registerActions({
   ledgerInputAmount:       (el)     => ledgerInputAmount(el),
   ledgerInputReason:       (el)     => ledgerInputReason(el),
   ledgerInputDate:         (el)     => ledgerInputDate(el),
+  ledgerFindRecipient:     (el)     => ledgerFindRecipient(el),
   ledgerEditInput:         (el)     => ledgerEditInput(el),
-  _csQuoteToggleEmpty:     (el)     => el.classList.toggle('is-empty', !el.value),
-  _csV3SaveVisibility:     (el)     => _csV3SaveVisibility(el.dataset.id, el.dataset.key, el.checked),
   saveCombatMasteryNote:   (el)     => _saveCombatMasteryNote(el),
   saveCombatMasteryName:   (el)     => _saveCombatMasteryName(el),
   // Sélection
   selectChar:              (btn)    => selectChar(btn.dataset.id, btn),
-  createNewChar:           ()       => createNewChar(),
+  createNewChar:           ()       => { _closeCharPicker(); return createNewChar(); },
   toggleCharPicker:        (btn)    => toggleCharPicker(btn),
   charPickSearch:          ()       => _charPickFilter(),
-  charPickAccount:         (btn)    => charPickAccount(btn),
   _setDefaultCharacter:    (btn)    => _setDefaultCharacter(btn.dataset.id),
   switchCharacterBuild:    (el)     => switchCharacterBuild(el.dataset.id, el.dataset.buildId || el.value),
+  editBuildName:           btn      => _editBuildName(btn),
+  cancelBuildEdit:         btn      => _cancelBuildEdit(btn),
   createCharacterBuild:    (btn)    => createCharacterBuild(btn.dataset.id),
   renameCharacterBuild:    (btn)    => renameCharacterBuild(btn.dataset.id, btn.dataset.buildId),
   deleteCharacterBuild:    (btn)    => deleteCharacterBuild(btn.dataset.id, btn.dataset.buildId),
@@ -2435,14 +2893,13 @@ registerActions({
   identityRemoveTitle:     (btn)    => _identityRemoveTitle(btn),
   identityLevelUp:         (btn)    => _identityLevelUp(btn),
   adjustIdentityLevel:     (btn)    => _adjustIdentityLevel(btn),
-  toggleIdentityVitalBreakdown: (btn) => _toggleIdentityVitalBreakdown(btn),
   openCharExportMenu:      (btn)    => openCharExportMenu(btn.dataset.id, btn),
-  deleteChar:              (btn)    => deleteChar(btn.dataset.id),
+  deleteChar:              (btn)    => { closeFlyout(); return deleteChar(btn.dataset.id); },
   setCharAura:             (btn)    => setCharAura(btn.dataset.id, btn.dataset.auraKey),
   setCharAuraColor:        (el)     => setCharAuraColor(el.dataset.id, el.value),
   setCharacterLifeStatus:  (btn)    => _setCharacterLifeStatus(btn),
   openSendGoldModal:       (btn)    => openSendGoldModal(btn.dataset.id),
-  openIdentityLedger:      (btn)    => { openLedgerMode(btn.dataset.id, btn.dataset.mode); showCharTab('compte', btn); },
+  openIdentityLedger:      (btn)    => { closeFlyout(); openLedgerMode(btn.dataset.id, btn.dataset.mode); showCharTab('compte', btn); },
 
   // Ledger
   csV3LedgerSetKind:       (btn)    => _csV3LedgerSetKind(btn.dataset.id, btn.dataset.kind),
@@ -2455,7 +2912,6 @@ registerActions({
   ledgerSetSource:         (btn)    => ledgerSetSource(btn),
   ledgerSetRecipient:      (btn)    => ledgerSetRecipient(btn),
   ledgerSetSuggestion:     (btn)    => ledgerSetSuggestion(btn),
-  ledgerToggleDate:        (btn)    => ledgerToggleDate(btn),
   ledgerStartBalance:      (btn)    => ledgerStartBalance(btn),
   ledgerClearSearch:       (btn)    => ledgerClearSearch(btn),
   ledgerClearFilters:      (btn)    => ledgerClearFilters(btn),
@@ -2472,12 +2928,14 @@ registerActions({
   csRelSearch:             (el)     => _csRelSearch(el),
   csRelAddSearch:          (el)     => _csRelAddSearch(el),
   csRelLinkSearch:         (el)     => _csRelLinkSearch(el),
-  csRelClearSearch:        ()       => _csRelClearSearch(),
+  csRelRetry:             ()       => _csRelRetry(),
+  csRelBack:              ()       => _csRelCloseAdd(),
   csRelReset:              ()       => _csRelReset(),
   csRelFilter:             (btn)    => _csRelFilter(btn),
   csRelSort:               (btn)    => _csRelSort(btn),
   csRelToggle:             (btn)    => _csRelToggle(btn),
   csRelSetLevel:           (btn)    => _csRelSetLevel(btn),
+  csRelLabels:             ()       => _csRelLabels(),
   csRelSuggestion:         (btn)    => _csRelSuggestion(btn),
   csRelFieldInput:         (el)     => _csRelFieldInput(el),
   csRelDelete:             (btn)    => _csRelDelete(btn),
@@ -2488,21 +2946,16 @@ registerActions({
   toggleQuete:             (btn)    => toggleQuete(Number(btn.dataset.idx)),
   deleteQuete:             (btn)    => deleteQuete(Number(btn.dataset.idx)),
   csV3ToggleNote:          (btn)    => _csV3ToggleNote(Number(btn.dataset.idx)),
-  csV3CycleNoteCat:        (btn)    => _csV3CycleNoteCat(Number(btn.dataset.idx)),
+  csJournalFilter:        ()       => _csJournalFilter(),
+  csJournalReset:         ()       => _csJournalFilter(true),
+  csReadNote:             (btn)    => _csJournalRead(Number(btn.dataset.idx)),
+  csJournalList:          ()       => _csJournalRead(null),
   csV3SaveOpenNote:        ()       => _csV3SaveOpenNote(),
   csV3CloseNote:           ()       => _csV3CloseNote(),
   deleteNote:              (btn)    => deleteNote(Number(btn.dataset.idx)),
   saveNote:                (btn)    => saveNote(Number(btn.dataset.idx)),
   // Profil
-  csV3RemoveProfilTag:      (btn)   => _csV3RemoveProfilTag(btn.dataset.id, btn.dataset.tag),
-  csV3AddProfilTagFromInput:(btn)   => _csV3AddProfilTagFromInput(btn.dataset.id),
-  csV3AddProfilTag:         (btn)   => _csV3AddProfilTag(btn.dataset.id, btn.dataset.tag),
-  csV3RenameIdentity:       (btn)   => _csV3RenameIdentity(btn.dataset.id, btn.dataset.key),
-  csV3SaveBioRt:            (btn)   => _csV3SaveBioRt(btn.dataset.id, btn),
-  csV3CancelBio:            (btn)   => _csV3CancelBio(btn.dataset.id),
-  csV3EnterBioEdit:         (btn)   => _csV3EnterBioEdit(btn.dataset.id),
-  csV3ToggleBioLock:        (btn)   => csV3ToggleBioLock(btn.dataset.id),
-  csV3AddFact:              (btn)   => _csV3AddFact(btn.dataset.id),
+  ...profileActions,
   openProfilImageUpload:    (btn)   => openProfilImageUpload(btn.dataset.id),
   removeProfilImage:        (btn)   => removeProfilImage(btn.dataset.id),
 
@@ -2556,27 +3009,46 @@ registerActions({
   _csAddXp:                 (btn)   => addXpFromInput(btn.dataset.id),
   _csLevelUp:               (btn)   => levelUpChar(btn.dataset.id),
   _allocStatPoint:          (btn)   => allocStatPoint(btn.dataset.id, btn.dataset.key, Number(btn.dataset.delta)),
-  _adjVitalBase:            (btn)   => adjVitalBase(btn.dataset.id, btn.dataset.field, Number(btn.dataset.delta)),
+  changeSheetBase:          _changeSheetBase,
+  _adjVitalBase:            (btn)   => btn.closest('#cs-brk-panel') ? _changeSheetBase(btn) : adjVitalBase(btn.dataset.id, btn.dataset.field, Number(btn.dataset.delta)),
   saveMaitrise:             (btn)   => saveMaitrise(Number(btn.dataset.idx)),
   deleteMaitrise:           (btn)   => deleteMaitrise(Number(btn.dataset.idx)),
 });
 
-charSession.bindRender(_renderTab, renderCharSheet, refreshOrDisplay);
+charSession.bindRender(_renderTab, renderCharSheet, refreshOrDisplay, _syncSheet);
 
 // Les popovers de l'identité se ferment au clic extérieur sans re-rendre toute
 // la fiche : la cible extérieure reste en place et reçoit normalement son clic.
 document.addEventListener('pointerdown', (e) => {
+  if (STATE.currentPage !== 'characters') return;
+  const menu = document.querySelector('#char-tab-content .sheet-commands details[open]');
+  if (menu && !menu.contains(e.target)) menu.open = false;
   if (!_identityUi.popover) return;
   if (e.target.closest?.('.ids-pop, [data-action="toggleIdentityPopover"]')) return;
-  _identityUi.popover = null;
-  _removeIdentityPopover();
+  _closeIdentityPopover();
 }, true);
 
 // Navigation clavier des onglets de fiche (pattern WAI-ARIA tablist) :
 // ← → bouclent, Home/End vont au premier/dernier, activation automatique au focus.
 // Listener délégué unique (module importé une seule fois en lazy).
 document.addEventListener('keydown', (e) => {
-  const identityInput = e.target.closest?.('#cs-sidebar .ids-inline');
+  if (STATE.currentPage !== 'characters') return;
+  if (e.key === 'Escape' && !document.getElementById('modal-overlay')?.classList.contains('show')) {
+    const menu = document.querySelector('#char-tab-content .sheet-commands details[open]');
+    if (menu) {
+      e.preventDefault();
+      menu.open = false;
+      menu.querySelector('summary')?.focus({ preventScroll:true });
+      return;
+    }
+    const close = document.querySelector('#char-tab-content .cs-grim.is-sheet-open .cs-grim-sheet-x');
+    if (close?.offsetWidth && !e.defaultPrevented && !e.target.closest?.('input,textarea,select,dialog') && !document.querySelector('.cs-fly')) {
+      e.preventDefault();
+      close.click();
+      return;
+    }
+  }
+  const identityInput = e.target.closest?.(':is(#cs-sidebar,#cs-sheet-tools) .ids-inline');
   if (identityInput && e.key === 'Enter') {
     e.preventDefault();
     identityInput.blur();
@@ -2589,11 +3061,8 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape' && _identityUi.popover) {
-    const c = charSession.getCurrentChar();
-    if (!c) return;
     e.preventDefault();
-    _identityUi.popover = null;
-    _removeIdentityPopover();
+    _closeIdentityPopover();
     return;
   }
   const tab = e.target.closest?.('#char-tabs-v3 .tab-v3[role="tab"]');

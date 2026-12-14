@@ -21,9 +21,9 @@ import { initializeFirestore,
          collection, collectionGroup, getDocs as sdkGetDocs, getDocsFromServer as sdkGetDocsFromServer,
          addDoc as sdkAddDoc, updateDoc as sdkUpdateDoc, deleteDoc as sdkDeleteDoc,
          writeBatch as sdkWriteBatch, runTransaction as sdkRunTransaction,
-         query, where, orderBy, limit, startAt,
+         query, where, or, orderBy, limit, startAt,
          onSnapshot as sdkOnSnapshot,
-         increment, deleteField, arrayRemove, FieldValue,
+         increment, deleteField, arrayRemove, arrayUnion, FieldValue,
          serverTimestamp, Timestamp } from 'firebase/firestore';
 import { firebaseConfig }          from './firebase-config.js';
 import { recordFirestoreRead, recordFirestoreWrite, writeShape } from '../shared/firestore-metrics.js';
@@ -187,8 +187,8 @@ export {
   collection, collectionGroup, getDocs, getDocsFromServer,
   addDoc, updateDoc, deleteDoc,
   writeBatch, runTransaction,
-  query, where, orderBy, limit, startAt,
+  query, where, or, orderBy, limit, startAt,
   onSnapshot,
-  increment, deleteField, arrayRemove, FieldValue,
+  increment, deleteField, arrayRemove, arrayUnion, FieldValue,
   serverTimestamp, Timestamp,
 };

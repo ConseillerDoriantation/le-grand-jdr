@@ -6,7 +6,7 @@ const readSource = url => readFileSync(url, 'utf8').replace(/\r\n/g, '\n');
 import {
   TURN_EPOCH_ENABLED, TURN_FLAG_KEYS, TURN_FLAG_RESET,
   sessionTurnEpoch, nextTurnEpoch, hasTurnFlags, turnFlagsStale,
-  normalizeTurnFlags, stampTurnPatch, roundTurnReset,
+  normalizeTurnFlags, stampTurnPatch, roundTurnReset, actionKind, actionTurnField, captureTurnUse, restoreTurnUse,
 } from '../assets/js/features/vtt/vtt-turn-flags.js';
 
 const moved = { id: 't', col: 3, row: 2, movedThisTurn: true, movedCells: 3, moveOrigin: { col: 0, row: 2, round: 4 }, attackedThisTurn: true };
@@ -112,13 +112,14 @@ test('vtt.js et vtt-combat-turns.js passent par l\'époque confirmée et datent 
   assert.match(vtt, /let data=normalizeTurnFlags\(\{id,\.\.\.ch\.doc\.data\(\)\}, _turnEpoch\(\)\);/);
   // Écrivains : drag groupe/seul, _moveTo, annulation, clavier, Courir, action utilisée.
   assert.match(vtt, /patch:_stampTurn\(tokenData, movePatch\)/);
-  assert.match(vtt, /patch=_stampTurn\(moveCur, patch\);/);
-  assert.match(vtt, /patch = _stampTurn\(cur, patch\);/);
-  assert.match(vtt, /const patch = _stampTurn\(token, \{\n\s*col: Number\(origin\.col\)/);
+  // Le drag individuel passe par la même écriture datée que le clic.
+  assert.match(vtt, /await _moveTo\(t\.id,c,r,true\)/);
+  assert.match(vtt, /_preparePointerStep\(cur, _stampTurn\(cur, patch\)\)/);
+  assert.match(vtt, /_preparePointerStep\(token, _stampTurn\(token, \{\n\s*col: Number\(origin\.col\)/);
   assert.match(vtt, /patch:_stampTurn\(move\.token, patch\)/);
   assert.match(vtt, /const patch = _stampTurn\(tok, \{ bonusMvt: bonus, moveOrigin:_combatMoveOrigin\(tok\) \}\);/);
   assert.match(vtt, /bonusMvt: 0,\n\s*moveOrigin: deleteField\(\),/);
-  assert.match(vtt, /bonusMvt: token\.bonusMvt,/);
+  assert.match(vtt, /_restoreRejectedMove\(token, patch, previous\);/);
   assert.match(vtt, /const stamped = _stampTurn\(src, patch\);/);
   // Combat : nouvelle époque écrite avec la session, appliquée après succès.
   assert.equal((turns.match(/const updates = _turnResetPatch\(tokData, epoch\);/g) || []).length, 2);
@@ -137,4 +138,39 @@ test('aucun autre écrivain ne pose un drapeau de tour sans passer par la datati
   const offenders = [...vtt.matchAll(/updateDoc\(_tokRef\([^)]*\),\s*\{([^}]*)\}/g)]
     .filter(m => TURN_FLAG_KEYS.some(key => new RegExp(`\\b${key}\\b`).test(m[1])));
   assert.deepEqual(offenders.map(m => m[0]), []);
+});
+
+test('annuler ne rend que l’action utilisée et ne touche pas aux autres recharges', () => {
+  const combat = {active:true,round:2,turnEpoch:10,techniqueCombatKey:40};
+  const token = {id:'a',attackedThisTurn:true,spellCooldowns:{a:2}};
+  const opt = {actionType:'bonus',cooldownKey:'a',cooldownTurns:3};
+  const use = captureTurnUse(token,opt,{combat});
+  const after = {...token,bonusActionThisTurn:true,spellCooldowns:{a:5,b:7}};
+  assert.equal(actionTurnField('reaction'),'reactionThisTurn');
+  assert.equal(captureTurnUse(token,opt,{}),null);
+  assert.deepEqual(restoreTurnUse(after,use,{combat}),{bonusActionThisTurn:false,spellCooldowns:{a:2,b:7}});
+  const other = captureTurnUse(after,{actionType:'bonus'}, {combat});
+  assert.deepEqual(restoreTurnUse(after,use,{combat},[other]),{spellCooldowns:{a:2,b:7}});
+  assert.deepEqual(restoreTurnUse(after,other,{combat}),{});
+  assert.deepEqual(restoreTurnUse(after,use,{combat},[use]),{});
+  const first = captureTurnUse(token,{actionType:'action'}, {combat});
+  assert.deepEqual(restoreTurnUse(after,first,{combat}),{});
+  assert.deepEqual(restoreTurnUse({...after,id:'b'},use,{combat}),{});
+  for (const change of [{turnEpoch:11},{round:3},{techniqueCombatKey:41},{active:false}]) {
+    assert.deepEqual(restoreTurnUse(after,use,{combat:{...combat,...change}}),{});
+  }
+});
+
+test('la dépense du tour correspond au libellé, y compris les anciens objets', () => {
+  const session = {combat:{active:true}};
+  for (const [opt,kind,field] of [
+    [{actionMode:'action_bonus'},'bonus','bonusActionThisTurn'],
+    [{_itemAction:{actionMode:'Réaction'}},'reaction','reactionThisTurn'],
+    [{modeAction:'bonus'},'bonus','bonusActionThisTurn'],
+    [{actionType:'action',actionMode:'bonus'},'action','attackedThisTurn'],
+    [{},'action','attackedThisTurn'],
+  ]) {
+    assert.equal(actionKind(opt),kind);
+    assert.equal(captureTurnUse({id:'a'},opt,session).field,field);
+  }
 });

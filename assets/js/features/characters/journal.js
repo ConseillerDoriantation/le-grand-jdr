@@ -6,18 +6,16 @@
 // _renderTabV3('journal', …) — 'journal' ∈ V3_TABS ; le routeur lit le sous-onglet
 // courant via getCurrentJournalSub()).
 //
-// Exporte : renderCharJournal (routeur), _bindNotesDnd / _bindQuetesDnd (appelés
-// par le routeur après rendu), getCurrentJournalSub, et les handlers câblés par
-// characters.js (registre data-action / data-change / data-blur).
+// Rendu dans la fiche et édition des notes via le même éditeur que le profil.
 // ══════════════════════════════════════════════════════════════════════════════
+import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
+import { sameJsonData } from '../../shared/clone.js';
 import { updateInCol } from '../../data/firestore.js';
 import { _esc, plural } from '../../shared/html.js';
+import { noteCategories, journalEntries, journalMatches, reorderedJournal } from './journal-index.js';
 import { showNotif } from '../../shared/notifications.js';
-import {
-  openModal, closeModalDirect, confirmModal,
-  setModalCloseGuard, clearModalCloseGuard,
-} from '../../shared/modal.js';
+import { trySave } from '../../shared/crud.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
 import { quillEditorHtml, bindQuillEditors } from '../../shared/rich-text-quill.js';
 import { saveNote, scheduleNoteAutosave, syncCharNotes } from './tabs.js';
@@ -28,42 +26,96 @@ import { richTextContentHtml } from '../../shared/rich-text.js';
 import {
   renderCharRelations, relationPendingCount, bindRelationKeyboard,
   _csV3AddRelation, _csRelCloseAdd, _csRelSearch, _csRelAddSearch, _csRelLinkSearch,
-  _csRelClearSearch, _csRelReset, _csRelFilter, _csRelSort, _csRelToggle,
-  _csRelSetLevel, _csRelSuggestion, _csRelFieldInput, _csRelFieldBlur,
+  _csRelRetry, _csRelReset, _csRelFilter, _csRelSort, _csRelToggle,
+  _csRelSetLevel, _csRelLabels, _csRelSuggestion, _csRelFieldInput, _csRelFieldBlur,
   _csRelDelete, _csRelPick, _csRelRespond, _csRelPickFree, _csRelLink,
 } from './relations.js';
 
 // État module-local (préservé au re-render, comme dans characters.js)
 let _currentJournalSub = 'notes';
 let _openNote = null;
-let _closingNoteModal = false;
 bindRelationKeyboard();
 
 // Sous-onglet Journal courant — lu par le routeur d'onglets de characters.js.
 export function getCurrentJournalSub() { return _currentJournalSub; }
 
-// Catégories de note (puce colorée façon maquette). Cycle au clic.
-const _NOTE_CATS = {
-  notes: { lbl: 'NOTES', cls: '' },
-  lore:  { lbl: 'LORE',  cls: 'lore' },
-  pnj:   { lbl: 'PNJ',   cls: 'pnj' },
-  lieu:  { lbl: 'LIEU',  cls: 'lieu' },
-  objet: { lbl: 'OBJET', cls: 'objet' },
-};
-const _NOTE_CAT_CYCLE = ['', 'notes', 'lore', 'pnj', 'lieu', 'objet'];
+// Naviguer dans le sélecteur ne doit pas abandonner une quête en cours.
+// Pas de persistance sur l'appareil : les brouillons restent propres à la session.
+const _journals = new Map();
+let _journalSession;
+const _journalScope = c => [STATE.user?.uid, STATE.adventure?.id, c?.id].join('|');
+function _state(c) {
+  const session = [STATE.user?.uid, STATE.adventure?.id].join('|');
+  if (session !== _journalSession) {
+    _journals.clear();
+    _journalSession = session;
+  }
+  const scope = _journalScope(c);
+  if (!_journals.has(scope)) {
+    _journals.set(scope, { scope, selected:null, reading:false,
+      notes:{ query:'', filter:'' }, quetes:{ query:'', filter:'' } });
+  }
+  const ui = _journals.get(scope);
+  if (ui.quest?.saved) ui.quest = null;
+  return ui;
+}
 
-async function _csV3CycleNoteCat(idx) {
-  await _flushOpenNote();
-  const c = charSession.getCurrentChar(); if (!c) return;
-  const notes = Array.isArray(c.notesList) ? [...c.notesList] : [];
-  const n = notes[idx]; if (!n) return;
-  const cur = n.categorie || '';
-  notes[idx] = { ...n, categorie: _NOTE_CAT_CYCLE[(_NOTE_CAT_CYCLE.indexOf(cur) + 1) % _NOTE_CAT_CYCLE.length] };
-  c.notesList = notes;
-  _currentJournalSub = 'notes';
-  charSession.renderTab('journal', c, charSession.getCanEditChar());
-  try { await updateInCol('characters', c.id, { notesList: notes }); }
-  catch (e) { console.error('[note cat]', e); showNotif('Erreur d\'enregistrement.', 'error'); }
+const journalIcon = name => `<svg aria-hidden="true" class="nav-icon"><use href="./assets/img/icons.svg#icon-${name}"/></svg>`;
+const grip = '<span class="jr-grip" title="Glisser pour réordonner" aria-hidden="true">⠿</span>';
+const pencil = '<svg aria-hidden="true" class="nav-icon" viewBox="0 0 24 24"><path d="m15 5 4 4M4 20l5-1L21 7l-4-4L5 15z"/></svg>';
+
+function _options(items, selected) {
+  return Object.entries(items).map(([v, label]) => `<option value="${_esc(v)}"${v === selected ? ' selected' : ''}>${_esc(label)}</option>`).join('');
+}
+function _journalTools(c, sub) {
+  const notes = sub === 'notes';
+  if (!(notes ? c.notesList : c.quetes)?.length) return '';
+  const { query, filter } = _state(c)[sub];
+  const options = notes
+    ? { '':'Toutes les catégories', ...noteCategories, none:'Sans catégorie' }
+    : { '':'Toutes les quêtes', urgent:'Prioritaires' };
+  const placeholder = notes ? 'Rechercher dans les notes' : 'Rechercher une quête';
+  return `<div class="jr-tools">
+    <label class="jr-search">${journalIcon('search')}<input type="search" autocomplete="off" data-input="csJournalFilter" aria-label="${placeholder}" placeholder="${placeholder}" value="${_esc(query)}"></label>
+    <select aria-label="${notes ? 'Catégorie de note' : 'Priorité des quêtes'}" data-change="csJournalFilter">${_options(options, filter)}</select>
+  </div>`;
+}
+
+function _journalContent(c, canEdit, sub) {
+  const notes = sub === 'notes';
+  const all = journalEntries(notes ? c.notesList : c.quetes, sub);
+  const draft = !notes && canEdit && _state(c).quest;
+  if (!all.length && !draft) return `<div class="jr-empty">${journalIcon(notes ? 'book' : 'compass')}
+    <h3>${notes ? 'Aucune note' : 'Aucune quête'}</h3>
+    <p>${canEdit ? (notes ? 'Garde une trace des rencontres et des indices de la partie.' : 'Ajoute un objectif pour en suivre la progression.') : 'Ce journal est vide pour le moment.'}</p>
+  </div>`;
+  const { query, filter } = _state(c)[sub];
+  const rows = journalMatches(all, query, filter);
+  if (!rows.length && !draft) return `<div class="jr-empty" role="status"><h3>Aucun résultat</h3>
+    <button type="button" class="jr-btn" data-action="csJournalReset">Effacer les filtres</button></div>`;
+  const canSort = canEdit && !draft && rows.length === all.length;
+  return notes ? renderCharNotesV3(c, rows, canEdit, canSort) : renderJournalQuetes(c, rows, canEdit, canSort);
+}
+
+export async function _csJournalFilter(reset = false) {
+  const c = charSession.getCurrentChar();
+  const sub = _currentJournalSub;
+  const root = document.querySelector('#char-tab-content .journal-shell');
+  if (!root || !c || sub === 'relations') return;
+  if (_openNote != null) {
+    if (!await _flushOpenNote() || !root.isConnected) return;
+    _openNote = null;
+  }
+  const search = root.querySelector('.jr-search input');
+  const kinds = root.querySelector('.jr-tools select');
+  if (!search || !kinds) return;
+  if (reset) { search.value = ''; kinds.value = ''; }
+  const ui = _state(c);
+  ui[sub] = { query:search.value, filter:kinds.value };
+  ui.reading = false;
+  const canEdit = charSession.getCanEditChar();
+  root.querySelector('#journal-body').innerHTML = _journalContent(c, canEdit, sub);
+  bindJournal(c, canEdit);
 }
 
 function renderCharJournal(c, canEdit, sub = 'notes') {
@@ -74,9 +126,7 @@ function renderCharJournal(c, canEdit, sub = 'notes') {
     quetes:    (c.quetes || []).length,
     relations: (c.relations || []).length,
   };
-  const bodyHtml = subTab === 'notes'     ? renderCharNotesV3(c, canEdit)
-                : subTab === 'quetes'    ? renderJournalQuetes(c, canEdit)
-                : renderCharRelations(c, canEdit);
+  const bodyHtml = subTab === 'relations' ? renderCharRelations(c, canEdit) : _journalContent(c, canEdit, subTab);
   const actionHtml = !canEdit ? ''
     : subTab === 'notes'
       ? `<button type="button" class="section-action journal-add" data-action="csV3AddNote"><span>＋</span> Nouvelle note</button>`
@@ -84,19 +134,20 @@ function renderCharJournal(c, canEdit, sub = 'notes') {
         ? `<button type="button" class="section-action journal-add" data-action="addQuete"><span>＋</span> Nouvelle quête</button>`
         : `<button type="button" class="section-action journal-add" data-action="csV3AddRelation" data-id="${c.id}"><span>＋</span> Nouvelle relation</button>`;
 
-  return `<section class="journal-shell">
+  return `<section class="journal-shell" data-section="${subTab}">
     <header class="journal-toolbar">
       <nav class="journal-tabs" aria-label="Sections du journal">
         <button type="button" class="journal-tab ${subTab==='notes'?'on':''}" ${subTab==='notes'?'aria-current="page"':''} data-action="csV3JournalSub" data-sub="notes">
-          <span class="journal-tab-icon">📝</span><span>Notes</span><span class="journal-tab-count">${counts.notes}</span>
+          <span class="journal-tab-icon"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-book"/></svg></span><span>Notes</span><span class="journal-tab-count">${counts.notes}</span>
         </button>
         <button type="button" class="journal-tab ${subTab==='quetes'?'on':''}" ${subTab==='quetes'?'aria-current="page"':''} data-action="csV3JournalSub" data-sub="quetes">
-          <span class="journal-tab-icon">📜</span><span>Quêtes</span><span class="journal-tab-count">${counts.quetes}</span>
+          <span class="journal-tab-icon"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-compass"/></svg></span><span>Quêtes</span><span class="journal-tab-count">${counts.quetes}</span>
         </button>
         <button type="button" class="journal-tab ${subTab==='relations'?'on':''}" ${subTab==='relations'?'aria-current="page"':''} data-action="csV3JournalSub" data-sub="relations">
-          <span class="journal-tab-icon">👥</span><span>Relations</span><span class="journal-tab-count">${counts.relations}</span>${pendingCount ? `<span class="journal-tab-pending" title="${plural(pendingCount, 'lien')} sans réponse">${pendingCount}</span>` : ''}
+          <span class="journal-tab-icon"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg></span><span>Relations</span><span class="journal-tab-count">${counts.relations}</span>${pendingCount ? `<span class="journal-tab-pending" title="${plural(pendingCount, 'lien')} sans réponse">${pendingCount}</span>` : ''}
         </button>
       </nav>
+      ${subTab === 'relations' ? '' : _journalTools(c, subTab)}
       ${actionHtml}
     </header>
     <div id="journal-body" class="journal-body">${bodyHtml}</div>
@@ -104,7 +155,9 @@ function renderCharJournal(c, canEdit, sub = 'notes') {
 }
 
 async function _csV3JournalSub(sub) {
-  if (_currentJournalSub === 'notes' && sub !== 'notes') await _flushOpenNote();
+  if (_currentJournalSub === sub) return;
+  if (_currentJournalSub === 'notes' && !await _flushOpenNote()) return;
+  _openNote = null;
   _currentJournalSub = sub;
   const c = charSession.getCurrentChar(); const canEdit = charSession.getCanEditChar();
   if (!c) return;
@@ -112,305 +165,412 @@ async function _csV3JournalSub(sub) {
   const area = document.getElementById('char-tab-content');
   if (area) {
     area.innerHTML = renderCharJournal(c, canEdit, sub);
-    if (sub === 'notes') { bindQuillEditors(area, { onUserEdit: scheduleNoteAutosave }); _bindNotesDnd(c, canEdit); }
-    if (sub === 'quetes') _bindQuetesDnd(c, canEdit);
+    bindJournal(c, canEdit);
+    area.scrollTop = 0;
     area.querySelector(`.journal-tab[data-sub="${sub}"]`)?.focus({ preventScroll: true });
   }
 }
 
-// Quêtes — schéma réel : { nom, type, description, valide }
-function renderJournalQuetes(c, canEdit) {
-  const quetes = c.quetes || [];
-  if (!quetes.length) {
-    return `<div class="journal-empty">
-      <span class="journal-empty-icon">📜</span>
-      <h3>Aucune quête dans ce journal</h3>
-      <p>${canEdit ? 'Ajoute un objectif, une piste ou une mission pour commencer le suivi.' : 'Les quêtes de ce personnage apparaîtront ici.'}</p>
-      ${canEdit ? '<button type="button" class="section-action" data-action="addQuete">＋ Ajouter une quête</button>' : ''}
+const journalTrash = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M9 6V3h6v3m3 0-1 15H7L6 6m4 5v6m4-6v6"/></svg>';
+
+// Deux listes restent visibles même si l'une est vide (cible de dépôt).
+function _questFields(c, { index, data:q }) {
+  return `
+    <div class="jr-editor jr-quest-editor" data-char-id="${_esc(c.id)}" data-index="${index ?? ''}">
+      <header class="jr-wide jr-edit-head">
+        <strong>${index == null ? 'Nouvelle quête' : 'Modifier la quête'}</strong>
+        <div class="jr-actions">
+          <button type="button" class="jr-btn" data-action="cancelQuete">Annuler</button>
+          <button type="button" class="jr-btn primary" data-action="saveQuete" data-idx="${index ?? ''}">${index == null ? 'Créer la quête' : 'Enregistrer'}</button>
+        </div>
+      </header>
+      <label class="jr-wide">Nom de la quête
+        <input id="q-nom" required value="${_esc(q.nom ?? q.titre ?? '')}" placeholder="Ex. Les disparus du port">
+      </label>
+      <label class="jr-wide">Objectif
+        <textarea id="q-desc" rows="3" placeholder="Que reste-t-il à accomplir ?">${_esc(q?.description || '')}</textarea>
+      </label>
+      <label>Type
+        <input id="q-type" value="${_esc(q?.type || '')}" placeholder="Principale, secondaire…">
+      </label>
+      <label>Récompense
+        <input id="q-reward" value="${_esc(q?.recompense || '')}" placeholder="Ex. 250 XP et 80 or">
+      </label>
+      <label class="jr-wide">Contexte
+        <input id="q-meta" value="${_esc(q?.contexte || '')}" placeholder="Qui, où, quand…">
+      </label>
+      <label class="jr-wide jr-urgent"><input type="checkbox" id="q-urgent" ${q.urgent ? 'checked' : ''}> Prioritaire</label>
     </div>`;
-  }
-  const enCours  = quetes.filter(q => !q.valide);
-  const validees = quetes.filter(q => q.valide);
-  const card = (q) => {
-    const idx = quetes.indexOf(q);
-    const validee = !!q.valide;
-    const urgent = !!q.urgent && !validee;
-    const stateIco = validee
-      ? `<span class="quest-state done" title="Validée">✓</span>`
-      : urgent
-        ? `<span class="quest-state urgent" title="Urgente">⚠</span>`
-        : `<span class="quest-state open" title="En cours">⚔</span>`;
-    return `<article class="quest ${validee?'done':''}${urgent?' is-urgent':''}${canEdit?' is-draggable':''}" data-quest-idx="${idx}">
-      <header class="quest-head">
-        <div class="quest-name-wrap">
-          ${stateIco}
-          <div class="quest-body">
-            <h4 class="quest-name">${_esc(q.nom || 'Quête sans nom')}</h4>
-            ${q.type || q.contexte ? `<div class="quest-meta-row">
-              ${q.type ? `<span class="quest-type">${_esc(q.type)}</span>` : ''}
-              ${q.contexte ? `<span class="quest-context">${_esc(q.contexte)}</span>` : ''}
-            </div>` : ''}
-          </div>
-        </div>
-        <div class="quest-head-right">
-          ${canEdit ? `<div class="quest-actions">
-            <button type="button" class="btn-icon" data-action="toggleQuete" data-idx="${idx}" title="${validee?'Rouvrir':'Marquer comme validée'}">${validee?'↺':'✔️'}</button>
-            <button type="button" class="btn-icon" data-action="editQuete" data-idx="${idx}" title="Modifier">✏️</button>
-            <button type="button" class="btn-icon" data-action="deleteQuete" data-idx="${idx}" title="Supprimer" style="color:#ff8ca7">🗑️</button>
-          </div>` : ''}
-        </div>
-      </header>
-      ${q.description ? `<p class="quest-desc">${_esc(q.description)}</p>` : ''}
-      <footer class="quest-footer">
-        <span class="quest-status-text ${validee ? 'done' : urgent ? 'urgent' : 'open'}">${validee ? 'Quête accomplie' : urgent ? 'Priorité urgente' : 'Objectif en cours'}</span>
-        ${q.recompense ? `<span class="quest-reward"><span>Récompense</span> 🎁 ${_esc(q.recompense)}</span>` : ''}
-      </footer>
-    </article>`;
-  };
-  return `<div class="quest-board">
-    <section class="quest-block quest-block--active">
-      <header class="quest-section-head">
-        <span class="quest-section-icon">⚔️</span>
-        <span class="quest-section-copy"><span class="q-lbl">En cours</span><small>Objectifs suivis par le personnage</small></span>
-        <span class="q-count">${enCours.length}</span>
-      </header>
-      <div class="quest-list" data-quest-list="open">
-        ${enCours.length ? enCours.map(card).join('') : '<div class="quest-column-empty"><span>✓</span><p>Aucune quête en cours.</p></div>'}
-      </div>
-    </section>
-    <section class="quest-block quest-block--done">
-      <header class="quest-section-head">
-        <span class="quest-section-icon is-done">✓</span>
-        <span class="quest-section-copy"><span class="q-lbl done">Accomplies</span><small>Étapes terminées de l'aventure</small></span>
-        <span class="q-count">${validees.length}</span>
-      </header>
-      <div class="quest-list" data-quest-list="done">
-        ${validees.length ? validees.map(card).join('') : '<div class="quest-column-empty"><span>◇</span><p>Aucune quête accomplie.</p></div>'}
-      </div>
-    </section>
-  </div>`;
 }
 
-// Pendant un tri, coupe le survol (translateY) des cartes croisées : il entrait en
-// conflit avec l'animation de Sortable et faisait tressauter la liste.
-function _markSorting(evt, on = true) {
-  evt.from?.closest('.quest-board, .notes-stack')?.classList.toggle('is-sorting', on);
-}
-
-// ── Drag & drop des quêtes (SortableJS) ───────────────────────────────────────
-// Deux listes (En cours / Validées) partagent le même `group` → on réordonne ET
-// on bascule l'état validé en glissant une quête d'une liste à l'autre.
-let _questsSortables = [];
-function _bindQuetesDnd(c, canEdit) {
-  _questsSortables.forEach(s => { try { s.destroy(); } catch { /* déjà détruit */ } });
-  _questsSortables = [];
-  if (!canEdit) return;
-  const area = document.getElementById('char-tab-content'); if (!area) return;
-  area.querySelectorAll('.quest-list').forEach(list => {
-    _questsSortables.push(makeSortable(list, {
-      ghostClass: 'cs-quete-ghost',
-      chosenClass: 'cs-quete-chosen',
-      dragClass: 'cs-quete-drag',
-      group: 'cs-quetes',
-      animation: 160,
-      draggable: '.quest',
-      filter: '.btn-icon, .q-empty',
-      // Garde le clone dans .cs-v3 : les cartes sont stylées via cet ancêtre, sinon
-      // le clone (déplacé dans <body>) perd toute son apparence pendant le drag.
-      fallbackOnBody: false,
-      onStart: _markSorting,
-      onEnd: (evt) => { _markSorting(evt, false); _onQuetesReordered(c); },
-    }));
-  });
-}
-async function _onQuetesReordered(c) {
-  const area = document.getElementById('char-tab-content'); if (!area) return;
-  const old = Array.isArray(c.quetes) ? c.quetes : [];
-  const next = [];
-  // Première liste = « En cours » (valide=false), seconde = « Validées » (valide=true).
-  area.querySelectorAll('.quest-list').forEach(list => {
-    const valide = list.dataset.questList === 'done';
-    list.querySelectorAll('.quest[data-quest-idx]').forEach(el => {
-      const q = old[parseInt(el.dataset.questIdx)];
-      if (q) next.push({ ...q, valide });
-    });
-  });
-  // Garde-fou : si on n'a pas retrouvé toutes les quêtes, on annule (re-render).
-  if (next.length !== old.length) { _csV3JournalSub('quetes'); return; }
-  c.quetes = next;
-  try { await updateInCol('characters', c.id, { quetes: next }); }
-  catch (e) { console.error('[quetes reorder]', e); showNotif('Erreur d\'enregistrement.', 'error'); }
-  _csV3JournalSub('quetes');
-}
-
-// Relations — liste éditable
-// Notes V3 — édition inline du titre + cards repliables + rich-text body
-function _noteExcerpt(html = '', maxLength = 180) {
-  const scratch = document.createElement('div');
-  scratch.innerHTML = String(html);
-  const text = (scratch.textContent || '').replace(/\s+/g, ' ').trim();
-  if (text.length <= maxLength) return text;
-  return `${text.slice(0, maxLength).trimEnd()}…`;
-}
-
-function _notePresentation(note = {}, index, canEdit) {
-  const titre = note.titre || 'Note sans titre';
-  const date = note.date || '';
-  const catM = _NOTE_CATS[note.categorie];
-  const catKey = catM ? note.categorie : 'none';
-  const excerpt = _noteExcerpt(note.contenu || '');
-  const marker = catKey === 'lore' ? '✦'
-    : catKey === 'pnj' ? '♟'
-    : catKey === 'lieu' ? '⌖'
-    : catKey === 'objet' ? '◆'
-    : '✎';
-  const tag = canEdit
-    ? `<button type="button" class="note-v3-tag ${catM ? catM.cls : 'is-empty'}" data-action="csV3CycleNoteCat" data-idx="${index}" data-stop-propagation title="Catégorie — cliquer pour changer">${catM ? catM.lbl : '＋ tag'}</button>`
-    : (catM ? `<span class="note-v3-tag ${catM.cls}">${catM.lbl}</span>` : '');
-  return { titre, date, catKey, excerpt, marker, tag };
-}
-
-function _renderNoteOverview(note, index, canEdit) {
-  const view = _notePresentation(note, index, canEdit);
-  // Titre affiché en entier (2 lignes max) dans la zone cliquable ; il s'édite
-  // dans la note ouverte (modale), un <input> ne pouvant pas passer à la ligne.
-  return `<article class="note-v3 note-v3--${view.catKey}${canEdit ? ' is-draggable' : ''}" data-note-idx="${index}">
-    <header class="note-v3-head">
-      ${canEdit ? '<span class="note-v3-drag" title="Glisser pour réordonner">⠿</span>' : ''}
-      <span class="note-v3-marker" aria-hidden="true">${view.marker}</span>
-      ${view.tag}
-      ${view.date ? `<span class="note-v3-date">${_esc(view.date)}</span>` : ''}
-      <span class="note-v3-head-acts">
-        ${canEdit ? `<button type="button" class="note-v3-del" data-action="csV3DeleteNote" data-idx="${index}" data-stop-propagation title="Supprimer">🗑️</button>` : ''}
-        <button type="button" class="note-v3-toggle" data-action="csV3ToggleNote" data-idx="${index}" title="Ouvrir" aria-expanded="false">⌄</button>
-      </span>
-    </header>
-    <button type="button" class="note-v3-preview" data-action="csV3ToggleNote" data-idx="${index}">
-      <span class="note-v3-titre" title="${_esc(view.titre)}">${_esc(view.titre)}</span>
-      <span class="note-v3-preview-text ${view.excerpt ? '' : 'is-empty'}">${view.excerpt ? _esc(view.excerpt) : 'Cette note ne contient encore aucun texte.'}</span>
-      <span class="note-v3-read">Ouvrir <span>›</span></span>
-    </button>
-  </article>`;
-}
-
-function _renderNoteModal(note, index, canEdit) {
-  const view = _notePresentation(note, index, canEdit);
-  const catM = _NOTE_CATS[note.categorie];
-  return `<div class="cs-v3 note-modal-shell note-v3--${view.catKey}">
-    <div class="note-modal-summary">
-      <span class="note-v3-marker" aria-hidden="true">${view.marker}</span>
-      <div class="note-modal-heading">
-        <span class="note-modal-kicker">${catM ? catM.lbl : 'NOTE'}${view.date ? ` · ${_esc(view.date)}` : ''}</span>
-        ${canEdit
-          ? `<input id="note-modal-title-${index}" class="note-modal-title" type="text" value="${_esc(view.titre)}"
-              data-enter="blur" data-esc="revert-blur" placeholder="Titre de la note" autocomplete="off">`
-          : `<h3 class="note-modal-title-ro">${_esc(view.titre)}</h3>`}
-      </div>
-      ${catM ? `<span class="note-v3-tag ${catM.cls}">${catM.lbl}</span>` : ''}
-    </div>
-    <div class="note-modal-content">
-      <div class="note-modal-content-head">
-        <span>Contenu</span>
-        ${canEdit ? '<small>Enregistrement automatique</small>' : ''}
-      </div>
+function renderJournalQuetes(c, rows, canEdit, canSort) {
+  const draft = canEdit && _state(c).quest;
+  function card({ data:q, title, index:idx }) {
+    if (draft && draft.index === idx) return _questFields(c, draft);
+    const urgent = q.urgent && !q.valide;
+    const label = (q.valide ? 'Rouvrir' : 'Accomplir') + ' : ' + title;
+    const meta = [q.type, q.contexte].filter(Boolean).map(_esc).join(' · ');
+    return `<article class="jr-quest" data-quest-idx="${idx}">
+      ${canSort ? grip : ''}
       ${canEdit
-        ? quillEditorHtml({ id: `note-area-${index}`, html: note.contenu || '', placeholder: 'Écris ta note ici…', minHeight: 340 })
-        : richTextContentHtml({ html: note.contenu, className: 'note-modal-reading', fallback: '<em style="opacity:.5">Aucun contenu.</em>' })}
-    </div>
-    <footer class="note-modal-footer">
-      <span>${canEdit ? 'Les changements sont conservés en fermant la note.' : (view.date ? `Note du ${_esc(view.date)}` : '')}</span>
-      <div>
-        <button type="button" class="btn btn-outline btn-sm" data-action="csV3CloseNote">Fermer</button>
-        ${canEdit ? `<button type="button" class="btn btn-gold btn-sm" data-action="csV3SaveOpenNote">💾 Enregistrer</button>` : ''}
+        ? `<button type="button" class="jr-tick" data-action="toggleQuete" data-idx="${idx}" aria-label="${_esc(label)}" title="${_esc(label)}">${q.valide ? '✓' : ''}</button>`
+        : `<span class="jr-tick">${q.valide ? '✓' : ''}</span>`}
+      <div class="jr-quest-copy">
+        <h4>${_esc(title)}${urgent ? '<span class="jr-priority">Prioritaire</span>' : ''}</h4>
+        ${meta ? `<small>${meta}</small>` : ''}
+        ${q.description ? `<p>${_esc(q.description)}</p>` : ''}
+        ${q.recompense ? `<div class="jr-reward"><span>Récompense</span> ${_esc(q.recompense)}</div>` : ''}
       </div>
-    </footer>
+      ${canEdit ? `<div class="jr-actions">
+        <button type="button" class="jr-btn" data-action="editQuete" data-idx="${idx}" title="Modifier" aria-label="Modifier la quête ${_esc(title)}">${pencil}</button>
+        <button type="button" class="jr-btn jr-remove" data-action="deleteQuete" data-idx="${idx}" title="Supprimer" aria-label="Supprimer la quête ${_esc(title)}">${journalTrash}</button>
+      </div>` : ''}
+    </article>`;
+  }
+  function column(done) {
+    const group = rows.filter(r => !!r.data.valide === done);
+    return `<section class="jr-column">
+      <h3>${done ? 'Accomplies' : 'En cours'} <span>${group.length}</span></h3>
+      <div class="jr-quests" data-quest-list="${done ? 'done' : 'open'}">
+        ${!done && draft && !rows.some(row => row.index === draft.index) ? _questFields(c, draft) : ''}
+        ${group.map(card).join('')}
+        ${group.length || (!done && draft) ? '' : `<p class="jr-placeholder">${done ? 'Aucune quête accomplie.' : 'Aucune quête en cours.'}</p>`}
+      </div>
+    </section>`;
+  }
+  return `<div class="jr-board" data-sortable="${canSort}">${column(false)}${column(true)}</div>`;
+}
+
+export function editJournalQuest(index = null) {
+  const c = charSession.getCurrentChar();
+  const ui = c && _state(c);
+  if (!ui || !charSession.getCanEditChar() || _currentJournalSub !== 'quetes') return;
+  if (ui.quest && ui.quest.index !== index && ui.quest.changed) {
+    showNotif('Enregistre ou annule la quête en cours de modification.', 'info');
+  } else if (ui.quest?.index !== index) {
+    const current = index == null ? {} : c.quetes?.[index];
+    if (!current) return;
+    ui.quest = { index, data:{ ...current }, original:{ ...current } };
+  }
+  _refreshJournal(c);
+  const title = document.getElementById('q-nom');
+  title?.closest('.jr-quest-editor')?.scrollIntoView({ block:'nearest' });
+  title?.focus({ preventScroll:true });
+}
+
+export function cancelJournalQuest() {
+  const c = charSession.getCurrentChar();
+  if (!c || !_state(c).quest) return;
+  const { index } = _state(c).quest;
+  _state(c).quest = null;
+  _refreshJournal(c);
+  const sel = index == null ? '[data-action=addQuete]' : `[data-action=editQuete][data-idx="${index}"]`;
+  document.querySelector(sel)?.focus({ preventScroll:true });
+}
+
+export function getJournalQuestDraft(c) {
+  return c && _state(c).quest;
+}
+
+function _bindQuestEditor(c, root) {
+  const form = root.querySelector('.jr-quest-editor');
+  const draft = _state(c).quest;
+  const shell = root.closest('.journal-shell');
+  for (const control of shell.querySelectorAll('.jr-tools input,.jr-tools select,[data-action=addQuete]')) {
+    control.disabled = !!form;
+  }
+  if (!form || !draft) return;
+  form.addEventListener('input', () => {
+    const value = id => form.querySelector('#q-' + id).value;
+    Object.assign(draft.data, {
+      nom:value('nom'), description:value('desc'), type:value('type'),
+      recompense:value('reward'), contexte:value('meta'), urgent:form.querySelector('#q-urgent').checked,
+    });
+    draft.changed = true;
+    form.dataset.quillDirty = 'true';
+  });
+  form.addEventListener('keydown', e => {
+    if (e.isComposing || e.defaultPrevented) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelJournalQuest();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      form.querySelector('[data-action=saveQuete]')?.click();
+    }
+  });
+  if (draft.changed) form.dataset.quillDirty = 'true';
+  for (const btn of root.querySelectorAll('.jr-quest button')) btn.disabled = true;
+}
+
+// Le tri est suspendu tant que des lignes sont masquées. Les listes sont
+// réindexées dès la fin du geste, avant d'autoriser une nouvelle interaction.
+let _sortables = [];
+export function releaseJournal() {
+  if (_openNote != null) {
+    const ui = _state(charSession.getCurrentChar());
+    saveNote(_openNote, { silent:true, onFailure:draft => {
+      ui.failedNote = draft;
+      recoverNote(charSession.getCurrentChar(), ui, document.getElementById('journal-body'));
+    } });
+    _openNote = null;
+  }
+  _destroySortables();
+}
+function _destroySortables() {
+  _sortables.forEach(s => s?.destroy());
+  _sortables = [];
+}
+export function bindJournal(c, canEdit) {
+  _destroySortables();
+  const root = document.getElementById('journal-body');
+  if (!root || !canEdit) return;
+  const notes = _currentJournalSub === 'notes';
+  if (notes && recoverNote(c, _state(c), root)) return;
+  if (_currentJournalSub === 'quetes') _bindQuestEditor(c, root);
+  const key = notes ? 'notesList' : 'quetes';
+  const entries = c[key];
+  for (const list of root.querySelectorAll('.jr-directory[data-sortable=true], .jr-board[data-sortable=true] .jr-quests')) {
+    _sortables.push(makeSortable(list, {
+      ...(notes ? {} : { group:'cs-quetes' }),
+      ghostClass:'jr-ghost', chosenClass:'jr-chosen', dragClass:'jr-drag',
+      draggable:notes ? '.jr-note' : '.jr-quest', handle:'.jr-grip',
+      animation:160, fallbackOnBody:false,
+      onEnd:evt => {
+        if (evt.from !== evt.to || evt.oldIndex !== evt.newIndex) _saveOrder(root, c, key, entries);
+      },
+    }));
+  }
+}
+
+async function _saveOrder(root, c, key, previous) {
+  const notes = key === 'notesList';
+  const current = charSession.getCurrentChar();
+  if (!root.isConnected || c.id !== current?.id || !charSession.getCanEditChar()) return;
+  const order = notes
+    ? [...root.querySelectorAll('.jr-note')].map(el => ({ index:Number(el.dataset.noteIdx) }))
+    : [...root.querySelectorAll('.jr-quest')].map(el => ({
+      index:Number(el.dataset.questIdx), done:el.closest('[data-quest-list]').dataset.questList === 'done',
+    }));
+  const next = reorderedJournal(previous, order);
+  if (!next || !sameJsonData(current[key], previous)) {
+    charSession.renderTab('journal', current, true);
+    return;
+  }
+  const ui = _state(c);
+  const oldIndex = ui.selected ?? 0;
+  if (notes) ui.selected = order.findIndex(row => row.index === oldIndex);
+  current[key] = next;
+  if (notes) syncCharNotes(current);
+  _refreshJournal(current);
+  try { await updateInCol('characters', c.id, { [key]:next }); }
+  catch (e) {
+    console.error('[journal] tri', e);
+    if (current[key] === next) {
+      current[key] = previous;
+      if (notes) { syncCharNotes(current); ui.selected = oldIndex; }
+      _refreshJournal(current);
+    }
+    showNotif('Le nouvel ordre n’a pas pu être enregistré.', 'error');
+  }
+}
+
+function _refreshJournal(c) {
+  if (charSession.getCurrentChar()?.id !== c.id || charSession.getCurrentCharTab() !== 'journal') return;
+  const root = document.getElementById('journal-body');
+  if (!root || _currentJournalSub === 'relations') return;
+  const canEdit = charSession.getCanEditChar();
+  const before = [...root.querySelectorAll('.jr-directory,.jr-reader,.jr-quests')].map(node => node.scrollTop);
+  root.innerHTML = _journalContent(c, canEdit, _currentJournalSub);
+  bindJournal(c, canEdit);
+  root.querySelectorAll('.jr-directory,.jr-reader,.jr-quests').forEach((el, i) => { el.scrollTop = before[i] || 0; });
+}
+
+export function refreshQuests(c, reveal = null) {
+  if (charSession.getCurrentChar()?.id !== c.id || _currentJournalSub !== 'quetes') return;
+  const count = document.querySelector('.journal-tab[data-sub=quetes] .journal-tab-count');
+  if (!count) return;
+  count.textContent = String(c.quetes?.length || 0);
+  const withSearch = !!document.querySelector('.jr-tools');
+  if (withSearch !== !!c.quetes.length) {
+    _state(c).quetes = { query:'', filter:'' };
+    charSession.renderTab('journal', c, charSession.getCanEditChar());
+  } else if (reveal != null) _csJournalFilter(true);
+  else _refreshJournal(c);
+  if (reveal != null) document.querySelector(`[data-quest-idx="${reveal}"]`)?.scrollIntoView({ block:'nearest' });
+}
+
+function _noteReader(note, index, canEdit) {
+  const title = note.titre || 'Note sans titre';
+  const category = noteCategories[note.categorie] || note.categorie;
+  const meta = [category && `<b>${_esc(category)}</b>`, note.date && _esc(note.date)].filter(Boolean).join(' · ');
+  return `<header>
+    <button class="jr-btn jr-back" type="button" data-action="csJournalList">‹ Notes</button>
+    <span>${meta}</span>
+    ${canEdit ? `<div class="jr-actions">
+      <button class="jr-btn" type="button" data-action="csV3ToggleNote" data-idx="${index}">${pencil} Modifier</button>
+      <button class="jr-btn jr-remove" type="button" aria-label="Supprimer la note" title="Supprimer" data-action="csV3DeleteNote" data-idx="${index}">${journalTrash}</button>
+    </div>` : ''}
+  </header>
+  <h2>${_esc(title)}</h2>
+  ${richTextContentHtml({ html:note.contenu, className:'jr-prose', fallback:'<em>Cette note est vide.</em>' })}`;
+}
+
+function renderCharNotesV3(c, rows, canEdit, canSort) {
+  const ui = _state(c);
+  const selected = rows.find(row => row.index === ui.selected) || rows[0];
+  const listing = rows.map(({ title, category, index, body, data }) => `<div class="jr-note" data-note-idx="${index}">
+    ${canSort ? grip : ''}
+    <button type="button" class="jr-preview" data-action="csReadNote" data-idx="${index}" aria-pressed="${index === selected.index}">
+      <strong>${_esc(title)}</strong>
+      <span>${_esc(body.slice(0,200) || 'Aucun texte')}</span>
+      ${category || data.date ? `<small>${[category,data.date].filter(Boolean).map(_esc).join(' · ')}</small>` : ''}
+    </button>
+  </div>`).join('');
+  return `<div class="jr-notebook" data-reading="${ui.reading}">
+    <div class="jr-directory" data-sortable="${canSort}">${listing}</div>
+    <article class="jr-reader" tabindex="-1">${_noteReader(selected.data, selected.index, canEdit)}</article>
   </div>`;
 }
 
-function renderCharNotesV3(c, canEdit) {
-  const notes = c.notesList || [];
-  if (!notes.length) {
-    return `<div class="journal-empty">
-      <span class="journal-empty-icon">📝</span>
-      <h3>Le carnet est encore vierge</h3>
-      <p>${canEdit ? 'Consigne ici les indices, rencontres et souvenirs importants.' : 'Les notes de ce personnage apparaîtront ici.'}</p>
-      ${canEdit ? '<button type="button" class="section-action" data-action="csV3AddNote">＋ Écrire une note</button>' : ''}
-    </div>`;
+export async function _csJournalRead(idx) {
+  const c = charSession.getCurrentChar();
+  const book = document.querySelector('#journal-body .jr-notebook');
+  if (!book || !c) return;
+  if (_openNote != null) {
+    const previous = _openNote;
+    if (!await _flushOpenNote() || !book.isConnected) return;
+    _refreshNoteOverview(previous, charSession.getCurrentChar()?.notesList?.[previous]);
+    _openNote = null;
+    bindJournal(c, charSession.getCanEditChar());
   }
-  return `<div class="notes-stack notes-stack--gallery">${notes.map((note, index) => _renderNoteOverview(note, index, canEdit)).join('')}</div>`;
+  const ui = _state(c);
+  const reader = book.querySelector('.jr-reader');
+  ui.reading = idx != null;
+  book.dataset.reading = String(ui.reading);
+  if (!ui.reading) {
+    const row = book.querySelector('.jr-preview[aria-pressed=true]');
+    row?.focus({ preventScroll:true });
+    row?.scrollIntoView({ block:'nearest' });
+    return;
+  }
+  if (!c.notesList[idx]) return;
+  ui.selected = idx;
+  delete book.dataset.editing;
+  for (const b of book.querySelectorAll('.jr-preview')) b.setAttribute('aria-pressed', Number(b.dataset.idx) === idx ? 'true' : 'false');
+  reader.innerHTML = _noteReader(c.notesList[idx], idx, charSession.getCanEditChar());
+  reader.scrollTop = 0;
+  if (!book.querySelector('.jr-directory').getClientRects().length) {
+    reader.focus({ preventScroll:true });
+    book.scrollIntoView({ block:'start' });
+  }
 }
 
-// ── Drag & drop des notes (SortableJS) ────────────────────────────────────────
-// Poignée ⠿ dans l'en-tête (n'interfère pas avec l'édition du titre/contenu).
-let _notesSortable = null;
-function _bindNotesDnd(c, canEdit) {
-  try { _notesSortable?.destroy(); } catch { /* déjà détruit */ }
-  _notesSortable = null;
-  if (!canEdit) return;
-  const area = document.getElementById('char-tab-content'); if (!area) return;
-  const stack = area.querySelector('.notes-stack'); if (!stack) return;
-  _notesSortable = makeSortable(stack, {
-    ghostClass: 'cs-note-ghost',
-    chosenClass: 'cs-note-chosen',
-    dragClass: 'cs-note-drag',
-    handle: '.note-v3-drag',
-    draggable: '.note-v3',
-    animation: 160,
-    // Garde le clone dans .cs-v3 (cartes stylées via cet ancêtre) → conserve son
-    // apparence pendant le drag au lieu de devenir un bloc nu.
-    fallbackOnBody: false,
-    onStart: _markSorting,
-    onEnd: (evt) => { _markSorting(evt, false); _onNotesReordered(c); },
-  });
+function _noteEditorHtml(c, note, index) {
+  const options = { '':'Sans catégorie', ...noteCategories };
+  if (note.categorie && !Object.hasOwn(options, note.categorie)) options[note.categorie] = note.categorie;
+  return `<div class="jr-editor jr-note-editor" data-char-id="${_esc(c.id)}">
+    <header>
+      <select id="note-category-${index}" aria-label="Catégorie de note">${_options(options, note.categorie || '')}</select>
+      <span>${_esc(note.date || '')}</span>
+      <div class="jr-actions">
+        <button type="button" class="jr-btn" data-action="csV3CloseNote">Lecture</button>
+        <button type="button" class="jr-btn primary" data-action="csV3SaveOpenNote">Enregistrer</button>
+      </div>
+    </header>
+    <input id="note-title-${index}" type="text" value="${_esc(note.titre || '')}" aria-label="Titre de la note"
+      placeholder="Titre de la note" autocomplete="off">
+    ${quillEditorHtml({ id:`note-area-${index}`, html:note.contenu || '', placeholder:'Écris ta note ici…', minHeight:220 })}
+  </div>`;
 }
-async function _onNotesReordered(c) {
-  const area = document.getElementById('char-tab-content'); if (!area) return;
-  const stack = area.querySelector('.notes-stack'); if (!stack) return;
-  const old = Array.isArray(c.notesList) ? c.notesList : [];
-  const next = [];
-  stack.querySelectorAll('.note-v3[data-note-idx]').forEach(el => {
-    const n = old[parseInt(el.dataset.noteIdx)];
-    if (n) next.push(n);
-  });
-  if (next.length !== old.length) { _currentJournalSub = 'notes'; charSession.renderTab('journal', c, charSession.getCanEditChar()); return; }
-  c.notesList = next;
-  _openNote = null; // les index ont changé → on replie tout
-  try { await updateInCol('characters', c.id, { notesList: next }); }
-  catch (e) { console.error('[notes reorder]', e); showNotif('Erreur d\'enregistrement.', 'error'); }
-  _currentJournalSub = 'notes';
-  charSession.renderTab('journal', c, charSession.getCanEditChar());
+
+// Le journal peut être démonté avant la réponse de sauvegarde.
+// Restaurer sur la même note seulement, jamais sur sa remplaçante après un tri.
+function recoverNote(c, ui, root) {
+  const draft = ui.failedNote;
+  if (!draft || _openNote != null || !root?.isConnected || !charSession.getCanEditChar()
+    || _currentJournalSub !== 'notes' || _journalScope(charSession.getCurrentChar()) !== ui.scope) return false;
+  const list = c.notesList || [];
+  const idx = sameJsonData(list[draft.idx], draft.original) ? draft.idx
+    : list.findIndex(note => sameJsonData(note, draft.original));
+  if (idx === -1) {
+    showNotif('Cette note a changé. Ton brouillon peut être enregistré séparément.', 'warning', {
+      duration:12000, action:{ label:'Sauver une copie', onClick:async () => {
+        const current = charSession.getCurrentChar();
+        if (_journalScope(current) !== ui.scope || !charSession.getCanEditChar()
+          || draft !== ui.failedNote || !await _flushOpenNote()) return;
+        const notesList = [...(current.notesList || []), draft.note];
+        if (!await trySave('characters', current.id, { notesList })) return;
+        current.notesList = notesList;
+        syncCharNotes(current);
+        delete ui.failedNote;
+        ui.selected = notesList.length - 1;
+        if (root.isConnected) _refreshJournal(current);
+        showNotif('Copie enregistrée.', 'success');
+      } },
+    });
+    return false;
+  }
+  if (!root.querySelector('.jr-notebook')) return false;
+  delete ui.failedNote;
+  _editInlineNote(c, idx, draft.note);
+  showNotif('Brouillon récupéré. Enregistre la note pour réessayer.', 'info');
+  return true;
 }
 
 async function _flushOpenNote() {
-  if (!Number.isInteger(_openNote) || !document.getElementById(`note-modal-title-${_openNote}`)) return true;
-  return saveNote(_openNote, { silent: true });
+  if (!Number.isInteger(_openNote) || !document.getElementById(`note-title-${_openNote}`)) return true;
+  return saveNote(_openNote, { silent:true });
 }
 
-function _openNoteModal(c, idx, canEdit) {
-  const note = c?.notesList?.[idx];
-  if (!note) return;
-  _openNote = idx;
-  openModal('📝 Note du journal', _renderNoteModal(note, idx, canEdit), {
-    subtitle: c.nom || 'Personnage',
-    accent: '#6d9fff',
-  });
-  setModalCloseGuard(() => {
-    _csV3CloseNote();
-    return true;
-  });
-  if (canEdit) {
-    document.getElementById(`note-modal-title-${idx}`)?.addEventListener('input', () => scheduleNoteAutosave(`note-area-${idx}`));
-    requestAnimationFrame(() => {
-      const body = document.getElementById('modal-body');
-      if (body) bindQuillEditors(body, { onUserEdit: scheduleNoteAutosave });
+function _editInlineNote(c, idx, recovered) {
+  const note = recovered || c.notesList?.[idx];
+  const book = document.querySelector('#journal-body .jr-notebook');
+  if (!note || !book || !charSession.getCanEditChar()) return;
+  const ui = _state(c);
+  ui.selected = _openNote = idx;
+  ui.reading = true;
+  book.dataset.reading = 'true';
+  book.dataset.editing = 'true';
+  _destroySortables();
+  const reader = book.querySelector('.jr-reader');
+  reader.innerHTML = _noteEditorHtml(c, note, idx);
+  reader.scrollTop = 0;
+  const editor = reader.querySelector('.jr-editor');
+  const title = editor.querySelector('input');
+  const changed = () => {
+    editor.dataset.quillDirty = 'true';
+    scheduleNoteAutosave(`note-area-${idx}`, saved => {
+      if (saved && editor.isConnected) _refreshNoteOverview(idx, charSession.getCurrentChar()?.notesList?.[idx]);
     });
-  }
+  };
+  title.addEventListener('input', changed);
+  editor.querySelector('select').addEventListener('change', changed);
+  editor.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      editor.querySelector('[data-action=csV3SaveOpenNote]')?.click();
+    }
+  });
+  bindQuillEditors(editor, { onUserEdit:changed }).then(() => {
+    if (!recovered || !editor.isConnected) return;
+    editor.dataset.quillDirty = 'true';
+    const wrap = editor.querySelector('.rtq-wrap');
+    if (wrap) wrap.dataset.quillDirty = 'true';
+    const status = wrap?.querySelector('[data-rtq-status]');
+    if (status) status.textContent = 'Brouillon récupéré';
+  }).catch(error => {
+    console.error('[journal] éditeur indisponible', error);
+    if (editor.isConnected) showNotif('Impossible de charger l’éditeur. Le contenu de ta note est conservé.', 'error');
+  });
+  title.focus({ preventScroll:true });
+  if (!book.querySelector('.jr-directory').getClientRects().length) book.scrollIntoView({ block:'start' });
 }
 
 async function _csV3ToggleNote(idx) {
   if (!await _flushOpenNote()) return;
-  const c = charSession.getCurrentChar(); if (!c) return;
-  _openNoteModal(c, idx, charSession.getCanEditChar());
+  const c = charSession.getCurrentChar();
+  if (c) _editInlineNote(c, idx);
 }
 
 async function _csV3SaveOpenNote() {
@@ -421,79 +581,90 @@ async function _csV3SaveOpenNote() {
 }
 
 function _refreshNoteOverview(idx, note) {
-  const card = document.querySelector(`#char-tab-content .note-v3[data-note-idx="${idx}"]`);
-  if (!card || !note) return;
-  const title = note.titre || 'Note sans titre';
-  const titleEl = card.querySelector('.note-v3-titre');
-  if (titleEl) { titleEl.textContent = title; titleEl.title = title; }
-  const excerpt = _noteExcerpt(note.contenu || '');
-  const preview = card.querySelector('.note-v3-preview-text');
-  if (preview) {
-    preview.textContent = excerpt || 'Cette note ne contient encore aucun texte.';
-    preview.classList.toggle('is-empty', !excerpt);
-  }
+  if (!note || _currentJournalSub !== 'notes') return;
+  const row = document.querySelector(`.jr-preview[data-idx="${idx}"]`);
+  if (!row) return;
+  const [{ title, body, category }] = journalEntries([note], 'notes');
+  row.querySelector('strong').textContent = title;
+  row.querySelector('span').textContent = body.slice(0,200) || 'Aucun texte';
+  const meta = row.querySelector('small') || row.appendChild(document.createElement('small'));
+  meta.textContent = [category,note.date].filter(Boolean).join(' · ');
 }
 
 async function _csV3CloseNote() {
-  if (_closingNoteModal) return;
-  _closingNoteModal = true;
-  const closingIdx = _openNote;
-  try {
-    if (!await _flushOpenNote()) return;
-    const c = charSession.getCurrentChar();
-    _refreshNoteOverview(closingIdx, c?.notesList?.[closingIdx]);
-    _openNote = null;
-    clearModalCloseGuard();
-    closeModalDirect();
-  } finally { _closingNoteModal = false; }
+  const idx = _openNote;
+  if (idx == null || !await _flushOpenNote() || idx !== _openNote) return;
+  _openNote = null;
+  const c = charSession.getCurrentChar();
+  if (!c || _currentJournalSub !== 'notes') return;
+  _refreshJournal(c);
+  document.querySelector('.jr-reader [data-action=csV3ToggleNote]')?.focus({ preventScroll:true });
 }
 
 async function _csV3AddNote() {
-  if (!await _flushOpenNote()) return;
+  if (!charSession.getCanEditChar() || !await _flushOpenNote()) return;
   const c = charSession.getCurrentChar(); if (!c) return;
   const notes = Array.isArray(c.notesList) ? [...c.notesList] : [];
   notes.push({ titre: 'Nouvelle note', contenu: '', date: new Date().toLocaleDateString('fr-FR') });
+  if (!await trySave('characters', c.id, { notesList:notes })) return;
   c.notesList = notes;
   syncCharNotes(c);
-  _openNote = notes.length - 1;
-  _currentJournalSub = 'notes';
+  if (charSession.getCurrentChar()?.id !== c.id || _currentJournalSub !== 'notes' || !document.querySelector('.journal-shell')) return;
+  _openNote = null;
+  const ui = _state(c);
+  ui.selected = notes.length - 1;
+  ui.notes = { query:'', filter:'' };
   charSession.renderTab('journal', c, charSession.getCanEditChar());
-  _openNoteModal(c, _openNote, charSession.getCanEditChar());
-  try { await updateInCol('characters', c.id, { notesList: notes }); }
-  catch (e) { console.error('[note add]', e); showNotif('Erreur lors de la création de la note.', 'error'); }
+  _editInlineNote(c, ui.selected);
+  document.getElementById(`note-title-${ui.selected}`)?.select();
+  document.querySelector('.jr-preview[aria-pressed=true]')?.scrollIntoView({ block:'nearest' });
 }
 
 async function _csV3DeleteNote(idx) {
   const c = charSession.getCurrentChar();
-  if (!c?.notesList?.[idx]) return;
-  if (!await confirmModal(`Supprimer la note <b>${_esc(c.notesList[idx].titre || 'sans titre')}</b> ?`, {
-    title: 'Supprimer la note', confirmLabel: 'Supprimer', icon: '🗑️', danger: true,
-  })) return;
-  if (_openNote !== idx && !await _flushOpenNote()) return;
+  if (!charSession.getCanEditChar() || !c?.notesList?.[idx]) return;
+  if (!await _flushOpenNote()) return;
   const notes = [...c.notesList];
-  notes.splice(idx, 1);
+  const scope = _state(c).scope;
+  const [removed] = notes.splice(idx, 1);
+  if (!await trySave('characters', c.id, { notesList:notes })) return;
   c.notesList = notes;
   syncCharNotes(c);
-  if (_openNote === idx) _openNote = null;
-  else if (Number.isInteger(_openNote) && idx < _openNote) _openNote -= 1;
-  _currentJournalSub = 'notes';
-  charSession.renderTab('journal', c, charSession.getCanEditChar());
-  try {
-    await updateInCol('characters', c.id, { notesList: notes });
-    showNotif('Note supprimée.', 'success');
-  } catch (e) { console.error('[note delete]', e); showNotif('Erreur lors de la suppression.', 'error'); }
+  if (charSession.getCurrentChar()?.id === c.id && _currentJournalSub === 'notes' && document.querySelector('.jr-reader')) {
+    _state(c).selected = Math.max(0, Math.min(idx, notes.length - 1));
+    charSession.renderTab('journal', c, charSession.getCanEditChar());
+  }
+  showNotif(`Note supprimée — ${removed.titre || 'Sans titre'}`, 'info', {
+    duration:8000, action:{ label:'Annuler', onClick:async () => {
+      if (_journalScope(charSession.getCurrentChar()) !== scope) {
+        showNotif('Restauration impossible après un changement de fiche.', 'error');
+        return;
+      }
+      const current = charSession.getCurrentChar();
+      if (!await _flushOpenNote()) return;
+      const target = current;
+      const restored = [...target.notesList];
+      restored.splice(Math.min(idx, restored.length), 0, removed);
+      if (!await trySave('characters', c.id, { notesList:restored })) return;
+      target.notesList = restored;
+      syncCharNotes(target);
+      if (_journalScope(charSession.getCurrentChar()) === scope && _currentJournalSub === 'notes' && document.querySelector('.journal-shell')) {
+        _openNote = null;
+        _state(target).selected = idx;
+        charSession.renderTab('journal', target, charSession.getCanEditChar());
+      }
+    }},
+  });
 }
 export {
   renderCharJournal,
-  _bindNotesDnd, _bindQuetesDnd,
   _csV3JournalSub, _csV3ToggleNote, _csV3AddNote, _csV3DeleteNote,
   _csV3SaveOpenNote, _csV3CloseNote,
-  _csV3CycleNoteCat,
 };
 
 export {
   _csV3AddRelation, _csRelCloseAdd, _csRelSearch, _csRelAddSearch, _csRelLinkSearch,
-  _csRelClearSearch, _csRelReset, _csRelFilter, _csRelSort, _csRelToggle,
-  _csRelSetLevel, _csRelSuggestion, _csRelFieldInput, _csRelFieldBlur,
+  _csRelRetry, _csRelReset, _csRelFilter, _csRelSort, _csRelToggle,
+  _csRelSetLevel, _csRelLabels, _csRelSuggestion, _csRelFieldInput, _csRelFieldBlur,
   _csRelDelete, _csRelPick, _csRelRespond, _csRelPickFree, _csRelLink,
 };

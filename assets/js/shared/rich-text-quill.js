@@ -200,11 +200,32 @@ export function quillEditorHtml({ id, html = '', placeholder = '', minHeight = 2
 const rangeOf = s => s.quill.getSelection() || s.lastRange || { index: Math.max(0, s.quill.getLength() - 1), length: 0 };
 function closePops(s, except = '') { s.wrap.querySelectorAll('[data-rtq-pop]').forEach(p => { if (p.dataset.rtqPop !== except) p.hidden = true; }); s.wrap.querySelectorAll('[data-rtq-menu]').forEach(b => b.classList.toggle('is-active', b.dataset.rtqMenu === except)); }
 function position(pop, anchor, wrap) {
-  if (!pop || !anchor) return; pop.hidden = false;
-  const wr = wrap.getBoundingClientRect(); const ar = anchor.left == null ? anchor.getBoundingClientRect() : anchor;
-  pop.style.left = `${Math.min(Math.max(8, ar.left - wr.left), Math.max(8, wr.width - pop.offsetWidth - 8))}px`;
-  let top = ar.bottom - wr.top + 7; if (top + pop.offsetHeight > wrap.clientHeight && ar.top - wr.top > pop.offsetHeight) top = ar.top - wr.top - pop.offsetHeight - 7;
-  pop.style.top = `${Math.max(8, top)}px`;
+  if (!pop || !anchor) return;
+  pop.hidden = false;
+  pop.style.removeProperty('max-height');
+  const box = wrap.getBoundingClientRect();
+  const target = anchor.getBoundingClientRect?.() || anchor;
+  const viewport = window.visualViewport;
+  let top = Math.max(box.top, viewport?.offsetTop || 0) + 6;
+  let bottom = (viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - 8;
+  if (!wrap.classList.contains('is-focus')) {
+    const nav = document.querySelector('.bottom-nav')?.getBoundingClientRect();
+    if (nav?.height && !wrap.closest('.modal-overlay,dialog')) bottom = Math.min(bottom, nav.top - 8);
+    const pane = wrap.closest('.modal-body,.modal-content')?.getBoundingClientRect();
+    if (pane?.height) {
+      top = Math.max(top, pane.top + 6);
+      bottom = Math.min(bottom, pane.bottom - 6);
+    }
+  }
+  const maxLeft = Math.max(6, box.width - pop.offsetWidth - 8);
+  pop.style.left = `${Math.min(Math.max(6, target.left - box.left), maxLeft)}px`;
+  const above = target.top - top - 7;
+  const below = bottom - target.bottom - 7;
+  const flip = pop.offsetHeight > below && above > below;
+  const room = Math.max(98, Math.floor(flip ? above : below));
+  if (pop.offsetHeight > room) pop.style.maxHeight = `${room}px`;
+  const y = flip ? target.top - pop.offsetHeight - 7 : target.bottom + 7;
+  pop.style.top = `${Math.round(Math.max(top, Math.min(y, bottom - pop.offsetHeight)) - box.top)}px`;
 }
 function openMenu(s, name, anchor) { const pop = s.wrap.querySelector(`[data-rtq-pop="${name}"]`); if (!pop) return; const open = !pop.hidden; s.lastRange = s.quill.getSelection() || s.lastRange; closePops(s); if (!open) { position(pop, anchor, s.wrap); anchor.classList.add('is-active'); } }
 function markDirty(s) { s.wrap.dataset.quillDirty = 'true'; const el = s.wrap.querySelector('[data-rtq-status]'); if (el) el.textContent = 'Modifications non enregistrées'; updateCount(s); }

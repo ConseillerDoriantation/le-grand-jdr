@@ -348,13 +348,13 @@ export function beastLegendaryResist(traits) {
 
 // Premier trait `charge` actionnable (fx non vide) d'une créature : élan avant de
 // frapper au contact. `ask:true` → l'appelant demande au MJ si l'attaque est une
-// charge, puis pose `ctx.charge` (lu par beastTraitMods). Renvoie `{cases, nom}|null`.
+// charge, puis pose `ctx.charge` (lu par beastTraitMods). Renvoie `{cases, nom, fx}|null`.
 export function beastChargeTrait(traits) {
   if (!Array.isArray(traits)) return null;
   for (const t of traits) {
     if ((t.quand?.k) !== 'charge') continue;
     if (Array.isArray(t.fx) && t.fx.length) {
-      return { cases: Math.max(1, +t.quand?.cases || 4), nom: t.nom || '' };
+      return { cases: Math.max(1, +t.quand?.cases || 4), nom: t.nom || '', fx: t.fx };
     }
   }
   return null;

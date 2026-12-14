@@ -4,13 +4,20 @@
 // Module feuille partagé : une seule lecture des règles pour les deux écrans.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { _buildSortResume, _calcSortCibles, _calcSortDuree, _calcSortZone, _getSortAction, _needsDureeBase, noyauTypesFor, spellCostRes, spellVM } from './spells-calc.js';
+import { _activeCombos, _buildSortResume, _calcSortCibles, _calcSortDuree, _calcSortZone, _getSortAction, _needsDureeBase, noyauTypesFor, spellCostRes, spellVM } from './spells-calc.js';
 import { getBestEquippedWeaponRange, getMainWeapon } from '../../shared/equipment-utils.js';
 import { getSpellCastConsumable, spellCastRangeLabel } from '../../shared/spell-cast-requirements.js';
 import { _esc, plural } from '../../shared/html.js';
 import { _VTT_RUNE_META } from '../vtt/vtt-constants.js';   // icône + couleur de chaque rune (héritages compris)
 
 const ACTION_LBL = { action: 'Action', action_bonus: 'Action bonus', reaction: 'Réaction' };
+export function spellActivation(s) {
+  const { action, concentration } = _getSortAction(s);
+  // Pour Sort suspendu, cette rune sert au combo, sans concentration à tenir.
+  const sustained = concentration && !_activeCombos(s).some(combo => combo.id === 'sort_suspendu');
+  return { action, concentration: sustained, label: ACTION_LBL[action] || 'Action' };
+}
+
 export function spellCastFacts(s, c) {
   const npc = c?.__spellCol === 'npcs';
   const baseRange = npc ? parseInt(getMainWeapon(c).portee) || 1 : getBestEquippedWeaponRange(c);
@@ -30,20 +37,27 @@ export function spellFacts(s, c, pmDelta = 0) {
     : `${cost.pm ?? 0} ${spellCostRes(s).label}`;
   const facts = [{ k: 'Coût', v: costValue }];
   try {
-    const { action, concentration } = _getSortAction(s);
-    facts.push({ k: 'Activation', v: `${ACTION_LBL[action] || 'Action'}${concentration ? ' · concentration' : ''}` });
+    const { label, concentration } = spellActivation(s);
+    facts.push({ k: 'Activation', v: `${label}${concentration ? ' · concentration' : ''}` });
+    const zone = _calcSortZone(s);
+    if (zone) facts.push({ k: 'Zone', v: `${zone.w}×${zone.h} cases` });
     if (s.designMode === 'classic') {
-      facts.push((parseInt(s.zoneW) || 0) > 0
-        ? { k: 'Zone', v: `${s.zoneW}×${s.zoneH} cases` }
-        : { k: 'Cible', v: { enemy: '1 ennemi', ally: '1 allié', self: 'Lanceur', any: 'Au choix' }[s.classicTarget] || '1 cible' });
-      const d = parseInt(s.classicDuration) || 0;
-      facts.push({ k: 'Durée', v: d ? `${plural(d, 'tour')}` : 'Instantané' });
+      if (!zone || s.classicTarget) {
+        const target = {
+          enemy: zone ? 'Ennemis' : '1 ennemi', ally: zone ? 'Alliés' : '1 allié',
+          self: 'Lanceur', any: 'Au choix',
+        }[s.classicTarget];
+        facts.push({ k: 'Cible', v: target || '1 cible' });
+      }
+      const d = parseInt(s.classicDuration ?? s.dureeBase) || 0;
+      facts.push({ k: 'Durée', v: d > 0 ? plural(d, 'tour') : 'Instantané' });
     } else {
-      const zone = _calcSortZone(s);
-      facts.push(zone ? { k: 'Zone', v: `${zone.w}×${zone.h} cases` } : { k: 'Cibles', v: `${_calcSortCibles(s) || 1}` });
+      if (!zone) facts.push({ k: 'Cibles', v: `${_calcSortCibles(s) || 1}` });
       const d = _needsDureeBase(s) ? _calcSortDuree(s) : 0;
-      facts.push({ k: 'Durée', v: d ? `${d} tours` : 'Instantané' });
+      facts.push({ k: 'Durée', v: d ? plural(d, 'tour') : 'Instantané' });
     }
+    const recharge = parseInt(s.cooldownTurns) || 0;
+    if (recharge > 0) facts.push({ k: 'Recharge', v: plural(recharge, 'tour') });
   } catch { /* bibliothèques pas encore chargées : garder les faits indépendants */ }
   facts.splice(Math.min(2, facts.length), 0, ...spellCastFacts(s, c));
   return facts;
@@ -82,8 +96,25 @@ export function spellCompositionIcons(s) {
 /** Lignes d'effet calculées, sans celles déjà dans les faits (activation, portée). */
 export function spellEffectLines(s, c) {
   try {
-    return _buildSortResume(s, c).filter(l => l.icon !== '📏' && !/^(⚡|✴️|🔄)/.test(l.label || ''));
-  } catch {
+    // Les titres et icônes sont personnalisables. On ne supprime que les
+    // informations explicitement fournies ailleurs par la feuille.
+    const lines = _buildSortResume(s, c);
+    const effects = [];
+    for (const line of lines) {
+      switch (line.kind) {
+        case 'range': case 'description': case 'mjNote': break;
+        case 'activation':
+          if (s.designMode !== 'classic' && line.detail && !lines.some(l => l.kind === 'concentration')) {
+            effects.push({ icon: '🧠', label: 'Concentration', detail: line.detail });
+          }
+          break;
+        case 'utility': effects.push({ ...line, label: 'Effet utilitaire' }); break;
+        case 'zone': effects.push({ ...line, label: 'Placement' }); break;
+        default: effects.push(line);
+      }
+    }
+    return effects;
+  } catch { // Matrices en cours de chargement : les faits restent disponibles.
     return [];
   }
 }

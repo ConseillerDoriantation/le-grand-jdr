@@ -10,10 +10,10 @@ test('supprimer un build de personnage peut être annulé et restaure le build a
   const start = characters.indexOf('async function deleteCharacterBuild');
   const end = characters.indexOf('\nasync function setCharAura', start);
   const implementation = characters.slice(start, end);
-  assert.match(implementation, /const before = cloneState\(normalized\)/);
+  assert.match(implementation, /const before = normalizeCharacterBuilds\(c\)/);
   assert.match(implementation, /label: '↶ Annuler'/);
-  assert.match(implementation, /c\.activeBuildId = before\.activeBuildId/);
-  assert.match(implementation, /applyActiveBuild\(c\)/);
+  assert.match(implementation, /before\.activeBuildId === buildId && activeBuildId === active\.id\) current\.activeBuildId = buildId/);
+  assert.match(implementation, /applyActiveBuild\(current\)/);
   assert.match(implementation, /await _persistCharacterBuildState\(c\)/);
   assert.doesNotMatch(implementation, /loadCollection|getDocData/);
 });

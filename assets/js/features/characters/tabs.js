@@ -1,10 +1,10 @@
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
-import { updateInCol, loadCollection, loadCollectionWhere, addToCol } from '../../data/firestore.js';
+import { updateInCol, loadCollection, getCachedCollection, getCurrentAdventureId, loadCollectionWhere, addToCol } from '../../data/firestore.js';
 import { trySave } from '../../shared/crud.js';
 import { openModal, closeModal, confirmModal, promptModal, modalSection } from '../../shared/modal.js';
 import { showNotif } from '../../shared/notifications.js';
-import { modStr, _esc, normalizeImageUrl } from '../../shared/html.js';
+import { modStr, _esc } from '../../shared/html.js';
 import { getMod, calcPVMax, calcPMMax, calcGardeMax, calcOr, calcPalier } from '../../shared/char-stats.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 import { quillEditorHtml, getQuillHtml, markQuillSaved } from '../../shared/rich-text-quill.js';
@@ -15,6 +15,7 @@ import { loadWeaponFormats } from '../../shared/weapon-formats.js';
 import { normalizeWeaponFamilyKey } from '../../shared/weapon-family.js';
 
 import { getCharacterById } from '../../shared/character-state.js';
+import { presentationImageChange } from '../../shared/presentation.js';
 // ══════════════════════════════════════════════
 // TAB : CARACTÉRISTIQUES
 // ══════════════════════════════════════════════
@@ -369,19 +370,26 @@ export function syncCharNotes(c) {
 const _noteEditor = id => document.querySelector(`[data-rtq-id="${id}"]`);
 const _noteAutosaveTimers = new Map();
 const _noteWrites = new Map();
-export async function saveNote(idx, { silent = false } = {}) {
+export async function saveNote(idx, { silent = false, onFailure } = {}) {
   const c = charSession.getCurrentChar() || STATE.activeChar;
   if (!Number.isInteger(idx) || !c?.notesList?.[idx] || !charSession.getCanEditChar()) return false;
   const editorId = `note-area-${idx}`;
   const editor = _noteEditor(editorId);
-  const titleInput = document.getElementById(`note-modal-title-${idx}`);
+  const titleInput = document.getElementById(`note-title-${idx}`);
+  const pane = editor?.closest?.('.jr-note-editor');
+  if (pane && pane.dataset.charId !== c.id) return false;
+  const category = document.getElementById(`note-category-${idx}`)?.value;
   if (!editor && !titleInput) return false;
   clearTimeout(_noteAutosaveTimers.get(editorId));
   _noteAutosaveTimers.delete(editorId);
 
   // Capture les deux champs au même instant pour les enregistrer ensemble.
   const title = titleInput ? (titleInput.value.trim() || 'Note sans titre') : undefined;
-  const html = editor?.querySelector('.ql-editor') ? getQuillHtml(editorId) : undefined;
+  // Quill normalise le HTML à son ouverture. Ne pas réécrire une note intacte
+  // (notamment les listes) lorsque seul le titre ou la catégorie a changé.
+  const wrapper = editor?.closest?.('.rtq-wrap');
+  const html = editor?.querySelector('.ql-editor') && (!wrapper || wrapper.dataset.quillDirty === 'true')
+    ? getQuillHtml(editorId) : undefined;
   const key = `${c.id}:${idx}`;
   // Une sauvegarde manuelle peut arriver alors que l'autosave est en vol.
   const pendingWrite = _noteWrites.get(key);
@@ -391,14 +399,21 @@ export async function saveNote(idx, { silent = false } = {}) {
     if (!note) return false;
     const titleChanged = title !== undefined && title !== note.titre;
     const contentChanged = html !== undefined && html !== (note.contenu || '');
-    if (titleChanged || contentChanged) {
+    const categoryChanged = category !== undefined && category !== (note.categorie || '');
+    if (titleChanged || contentChanged || categoryChanged) {
       const notesList = [...c.notesList];
-      notesList[idx] = { ...note, ...(titleChanged ? { titre: title } : {}), ...(contentChanged ? { contenu: html } : {}) };
-      if (!await trySave('characters', c.id, { notesList })) return false;
+      notesList[idx] = { ...note, ...(titleChanged ? { titre:title } : {}), ...(contentChanged ? { contenu:html } : {}), ...(categoryChanged ? { categorie:category } : {}) };
+      if (!await trySave('characters', c.id, { notesList })) {
+        onFailure?.({ idx, original:note, note:notesList[idx] });
+        return false;
+      }
       c.notesList = notesList;
       syncCharNotes(c);
     }
     if (html !== undefined && editor.isConnected && getQuillHtml(editorId) === html) markQuillSaved(editorId);
+    if (pane?.isConnected && titleInput?.value.trim() === title
+        && document.getElementById(`note-category-${idx}`)?.value === category
+        && wrapper?.dataset.quillDirty !== 'true') delete pane.dataset.quillDirty;
     if (!silent) showNotif('Note enregistrée !', 'success');
     return true;
   })();
@@ -408,7 +423,7 @@ export async function saveNote(idx, { silent = false } = {}) {
 }
 
 // Même chemin de sauvegarde pour le titre, le contenu et le bouton Enregistrer.
-export function scheduleNoteAutosave(id) {
+export function scheduleNoteAutosave(id, onSaved) {
   const m = /^note-area-(\d+)$/.exec(id || '');
   if (!m) return;
   const editor = _noteEditor(id);
@@ -417,7 +432,7 @@ export function scheduleNoteAutosave(id) {
   _noteAutosaveTimers.set(id, setTimeout(() => {
     _noteAutosaveTimers.delete(id);
     if (!document.hidden && editor?.isConnected && charSession.getCurrentChar()?.id === charId) {
-      saveNote(Number(m[1]), { silent: true });
+      saveNote(Number(m[1]), { silent:true }).then(onSaved);
     }
   }, 1200));
 }
@@ -999,44 +1014,47 @@ export async function addXpDelta(charId, { render = true } = {}) {
 // ══════════════════════════════════════════════
 // TAB : PRÉSENTATION PUBLIQUE (players page)
 // ══════════════════════════════════════════════
-const _profilCache = {}; // charId → doc | null
-// Exporte le cache pour permettre au profil V3 (dans characters.js) de lire
-// la même source que renderCharProfil. Le chargement asynchrone reste géré
-// par renderCharProfil ci-dessous.
+const _profilCache = Object.create(null);
+const _profileLoading = new Set();
+let _profileScope;
 export { _profilCache as getProfilCacheRef };
 
-export function renderCharProfil(c, canEdit) {
-  // Déclencheur de chargement uniquement : le rendu visuel du Profil est assuré
-  // par renderCharProfilV3 (characters.js). On précharge juste le doc players
-  // (bio/image) dans _profilCache, consommé par le V3.
-  if (!(c.id in _profilCache)) _loadAndRenderProfil(c, canEdit);
-}
-
-async function _loadAndRenderProfil(c, canEdit) {
-  try {
-    const docs = await loadCollectionWhere('players', 'charId', '==', c.id);
-    _profilCache[c.id] = docs[0] || null;
-  } catch { _profilCache[c.id] = null; }
-  if (charSession.getCurrentCharTab() === 'profil' && charSession.getCurrentChar()?.id === c.id)
-    charSession.renderTab('profil', c, canEdit);
+export function renderCharProfil(c) {
+  const scope = getCurrentAdventureId() + ':' + STATE.user?.uid;
+  if (scope !== _profileScope) {
+    for (const id of Object.keys(_profilCache)) delete _profilCache[id];
+    _profileScope = scope;
+  }
+  const docs = getCachedCollection('players');
+  if (docs) _profilCache[c.id] = docs.findLast(item => item.charId === c.id) || null;
+  const key = scope + ':' + c.id;
+  if (c.id in _profilCache || _profileLoading.has(key)) return;
+  _profileLoading.add(key);
+  loadCollectionWhere('players', 'charId', '==', c.id).then(data => {
+    if (_profileScope === scope) _profilCache[c.id] = data.findLast(item => item.charId === c.id) || null;
+  }).finally(() => {
+    _profileLoading.delete(key);
+    if (_profileScope === scope && charSession.getCurrentCharTab() === 'profil' && charSession.getCurrentChar()?.id === c.id)
+      charSession.renderTab('profil', charSession.getCurrentChar(), charSession.getCanEditChar());
+  });
 }
 
 // Enregistre l'URL d'illustration dans le doc `players` du perso + re-render.
-async function _applyProfilImageUrl(charId, imageUrl) {
+export async function applyProfilImageUrl(charId, imageUrl) {
   if (!STATE.isAdmin) throw new Error('Seul le MJ peut modifier cette illustration.');
   const pres = _profilCache[charId];
-  const data = pres
-    ? { imageUrl }
+  const data = pres?.id
+    ? presentationImageChange(pres, imageUrl)
     : { charId, uid: STATE.user?.uid || '', imageUrl, visible: true, ordre: 999, content: '' };
   if (pres?.id) {
-    await updateInCol('players', pres.id, { imageUrl });
-    _profilCache[charId] = { ...pres, imageUrl };
+    await updateInCol('players', pres.id, data);
+    _profilCache[charId] = { ...pres, ...data };
   } else {
     const newId = await addToCol('players', data);
     _profilCache[charId] = { id: newId, ...data };
   }
   const c = getCharacterById(charId);
-  if (c && charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, true);
+  if (c && charSession.getCurrentChar()?.id === charId && charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, true);
   showNotif('Illustration mise à jour !', 'success');
 }
 
@@ -1045,20 +1063,7 @@ export async function openProfilImageUpload(charId) {
     showNotif('Seul le MJ peut modifier cette illustration.', 'error');
     return;
   }
-  // Mode gratuit (Cloudinary off) : l'illustration HD est pointée par URL
-  // (ex. image hébergée dans un dossier GitHub) → qualité conservée, zéro poids
-  // Firestore, aucun hébergeur payant.
-  if (!CLOUDINARY_ENABLED) {
-    let url = (await promptModal(
-      'Colle l\'URL de l\'illustration (ex. image hébergée dans un dossier GitHub) :',
-      { title: '🔗 Illustration par URL', placeholder: 'https://…github.io/le-grand-jdr/images/illustrations/…' },
-    ))?.trim();
-    if (!url) return;
-    url = normalizeImageUrl(url);   // tolère github.com/.../tree/... + encode les espaces
-    try { await _applyProfilImageUrl(charId, url); }
-    catch (e) { console.error('[profilImage]', e); showNotif(`Erreur : ${e?.message || '?'}`, 'error'); }
-    return;
-  }
+  if (!CLOUDINARY_ENABLED) return;
   if (!hasCloudinaryConfig()) {
     showNotif('Configuration Cloudinary requise — saisis-la puis relance l\'upload.', 'error');
     openCloudinaryConfigModal();
@@ -1079,7 +1084,7 @@ export async function openProfilImageUpload(charId) {
         folder: 'characters',
         tags: ['profil', charId],
       });
-      await _applyProfilImageUrl(charId, imageUrl);
+      await applyProfilImageUrl(charId, imageUrl);
     } catch (e) {
       console.error('[profilImage]', e);
       showNotif(`Erreur upload : ${e?.message || '?'}`, 'error');
@@ -1095,8 +1100,13 @@ export async function removeProfilImage(charId) {
   }
   const pres = _profilCache[charId];
   if (!pres?.id) return;
-  await updateInCol('players', pres.id, { imageUrl: '' });
-  _profilCache[charId] = { ...pres, imageUrl: '' };
-  const c = getCharacterById(charId);
-  if (c && charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, true);
+  try {
+    await updateInCol('players', pres.id, { imageUrl: '', cardCrop:null });
+    _profilCache[charId] = { ...pres, imageUrl: '', cardCrop:null };
+    if (charSession.getCurrentChar()?.id === charId && charSession.getCurrentCharTab() === 'profil')
+      charSession.renderTab('profil', charSession.getCurrentChar(), charSession.getCanEditChar());
+  } catch (error) {
+    console.warn('[profil] retrait de l’illustration', error);
+    showNotif('Impossible de retirer l’illustration.', 'error');
+  }
 }

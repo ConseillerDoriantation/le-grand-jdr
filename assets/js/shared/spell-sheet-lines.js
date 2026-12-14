@@ -59,7 +59,7 @@ export function computeSheetLines(state = {}) {
   const counts    = state.counts || {};
   const types     = Array.isArray(state.types) ? state.types : [...(state.types || [])];
   const protMode  = state.protMode || 'ca';
-  const ampMode   = state.ampMode  || 'zone';
+  const ampMode   = counts.Dispersion || counts.Enchantement ? 'zone' : state.ampMode || 'zone';
   const deplMode  = state.deplMode || 'self';
   const afflMode  = state.afflMode || 'dot';
   const enchMode  = state.enchMode || 'etat';
@@ -78,11 +78,15 @@ export function computeSheetLines(state = {}) {
   const isLaceration = has('Lacération') || (hasAffliction && afflMode === 'laceration');
   // Combo Régénération : Protection + Affliction (hors mode Lacération). Il REMPLACE
   // les lignes Protection et Affliction (elles se masquent), il ne s'insère pas entre.
-  const isRegen = hasProt && hasAffliction && afflMode !== 'laceration';
+  // En édition, le moteur a déjà appliqué les choix de la console MJ.
+  const combo = (name, fallback) => state.activeCombos?.has(name) ?? fallback;
+  const isRegen = combo('regeneration', hasProt && hasAffliction && !anyInvoc && afflMode !== 'laceration');
+  const sentinelle = combo('sentinelle', anyInvoc && hasAffliction);
+  const summonedWeapon = combo('arme_invoquee', anyInvoc && hasEnchant);
   const hasReac = has('Réaction') || (has(ACTION_RUNE) && actionMode === 'reaction');
-  const isCoupChance = has('Chance') && hasReac;
+  const isCoupChance = combo('coup_chance', has('Chance') && hasReac);
   const hasAfflictionDebuff = hasAffliction && afflMode !== 'laceration';
-  const isDrain = isOffensive && hasProt;                 // vol de vie % → masque CA/Soin
+  const isDrain = combo('drain', isOffensive && hasProt);                 // vol de vie % → masque CA/Soin
   const isAmpSupportHeal = isSupport && hasAmp && !isDepl && !hasProt;
 
   // Dégâts d'impact : supprimés par Affliction-debuff, Déplacement, Invocation, Coup
@@ -111,7 +115,7 @@ export function computeSheetLines(state = {}) {
 
   // 2 · Protection / Soin (ou Drain / Bouclier réactif) — ou Soin via Amplification
   if (hasProt && !isRegen) {
-    const reactiveShield = hasReac && protMode === 'ca';
+    const reactiveShield = combo('bouclier_reactif', hasReac && protMode === 'ca');
     const line = { slot: 'prot', id: 'prot', mode: protMode, icon: PROT_ICON[protMode] || '🛡️' };
     if (!isDrain) line.segment = { key: 'protMode', cur: protMode, hiddenId: 's-prot-mode', opts: _protOpts(protModes, 0) };
     if (isDrain) line.drain = true;
@@ -155,21 +159,18 @@ export function computeSheetLines(state = {}) {
   // 3 · Régénération (combo, remplace Protection + Affliction)
   if (isRegen) lines.push({ slot: 'regen', id: 'regen', icon: '💚', override: { fieldId: 's-regeneration-formula' } });
 
-  // 4 · Enchantement (le bloc état + les slots supplémentaires sont relocalisés
-  // depuis le store dans le tiroir « régler »).
-  // Enchantement : le sélecteur d'état est affiché EN LIGNE (juste le <select>,
-  // compact) ; les réglages secondaires (états en plus, bonus de l'état) restent
-  // dans le tiroir « régler ».
-  if (hasEnchant) lines.push({ slot: 'ench', id: 'ench', icon: '✨', enchant: true, select: { hiddenId: 's-enchant-etat', label: 'État' }, inlineSlots: ['s-enchant-etat'], slots: ['s-enchant-state-tuning', 's-enchant-extra-slots'] });
+  // 4 · États visibles en ligne ; le tiroir ne sert qu’aux paramètres de l’état.
+  if (summonedWeapon) lines.push({ slot: 'ench', id: 'summon', icon: '✧' });
+  else if (hasEnchant) lines.push({ slot: 'ench', id: 'ench', icon: '✨', enchant: true, select: { hiddenId: 's-enchant-etat', label: 'État' }, inlineSlots: ['s-enchant-etat', 's-enchant-extra-slots'], slots: ['s-enchant-state-tuning'] });
 
   // 5 · Affliction (Sentinelle si + Invocation)
   if (hasAffliction && !isRegen) {
     const line = { slot: 'affl', id: 'affl', icon: '💀' };
-    if (anyInvoc) {
+    if (sentinelle) {
       line.sentinelle = true;                                     // portée par la sentinelle : pas de réglage
     } else {
       // Faiblesse (dégâts ×2 de l'élément du sort) : débloquée à 2 runes Affliction.
-      const afflOpts = [['dot', 'DoT', '#e8894b'], ['etat', 'État', '#a855f7'], ['laceration', 'Lacér.', '#ff5a7e']];
+      const afflOpts = [['dot', 'Par tour', '#e8894b'], ['etat', 'État', '#a855f7'], ['laceration', 'Lacération', '#ff5a7e']];
       line.segment = { key: 'afflMode', cur: afflMode, hiddenId: 's-affliction-mode', opts: afflOpts };
       if (afflMode === 'etat') { line.select = { hiddenId: 's-affliction-etat', label: 'État', saveStatId: 's-affliction-save-stat' }; line.inlineSlots = ['s-affliction-etat']; }   // juste le <select>, compact
       else if (afflMode === 'dot') line.override = { fieldId: 's-affliction-dot-formula' };
@@ -184,12 +185,13 @@ export function computeSheetLines(state = {}) {
   if (state.isLight) {
     // Pas de choix en forge : le joueur choisit au lancement (case au sol ou token).
     lines.push({ slot: 'zone', id: 'light', icon: '💡' });
-  } else if (hasAmp && !hasEnchant) {
+  } else if (hasAmp && (!hasEnchant || summonedWeapon)) {
     lines.push({ slot: 'zone', id: 'amp', icon: ampMode === 'zone' ? '🌐' : '↔️',
-      segment: { key: 'ampMode', cur: ampMode, hiddenId: 's-amp-mode', opts: [['zone', 'Zone', '#4f8cff'], ['deplacement', 'Dépl.', '#f59e42']] } });
+      segment: has('Dispersion') || hasEnchant ? null : { key: 'ampMode', cur: ampMode, hiddenId: 's-amp-mode', opts: [['zone', 'Zone', '#4f8cff'], ['deplacement', 'Déplacement', '#f59e42']] } });
     // Déplacement : sens du mouvement (soi / pousser / attirer) — sous-ligne dédiée.
     if (isDepl)
-      lines.push({ slot: 'zone', id: 'deplmode', sub: true, icon: deplMode === 'push' ? '💨' : deplMode === 'pull' ? '🧲' : '🏃',
+      lines.push({ slot: 'zone', id: 'deplmode', sub: true,
+        inlineSlots: deplMode === 'self' ? [] : ['s-depl-resist-row'], icon: deplMode === 'push' ? '💨' : deplMode === 'pull' ? '🧲' : '🏃',
         segment: { key: 'deplMode', cur: deplMode, hiddenId: 's-depl-mode', opts: [['self', 'Soi', '#22c38e'], ['push', 'Pousser', '#e8b84b'], ['pull', 'Attirer', '#4f8cff']] } });
     // Soi : échange de place avec une créature à portée (opt-in explicite sur le sort).
     if (isDepl && deplMode === 'self')
@@ -207,13 +209,13 @@ export function computeSheetLines(state = {}) {
 
   // 7 · Invocation générique (hors combos Sentinelle / Arme invoquée)
   // Invocation : config repliée derrière « régler » (pas de scroll imposé) + compactée.
-  if (anyInvoc && !hasAffliction && !hasEnchant)
+  if (anyInvoc && !sentinelle && !summonedWeapon)
     lines.push({ slot: 'inv', id: 'inv', icon: '🐾', invocationConfig: true, slots: ['s-invocation-section'] });
 
   // 8 · Déclenchement (mode de lancer)
   if (has(ACTION_RUNE))
     lines.push({ slot: 'trig', id: 'trig', icon: '⚡',
-      segment: { key: 'actionMode', cur: actionMode, hiddenId: 's-action-mode', opts: [['reaction', 'Réac.', '#ec4899'], ['action_bonus', 'Bonus', '#22c38e']] } });
+      segment: { key: 'actionMode', cur: actionMode, hiddenId: 's-action-mode', opts: [['reaction', 'Réaction', '#ec4899'], ['action_bonus', 'Action bonus', '#22c38e']] } });
 
   // 9 · Modificateurs (chips read-only)
   const chips = [];
@@ -226,7 +228,7 @@ export function computeSheetLines(state = {}) {
 
 // ── Protection : icônes + options de mode par rune ──
 const PROT_ICON = { ca: '🛡️', soin: '💚', mana: '💙', reduction: '🪨' };
-const PROT_OPTS = [['ca', 'CA', '#4f8cff'], ['soin', 'Soin', '#22c38e'], ['mana', 'PM', '#8b5cf6'], ['reduction', 'Réd.', '#a16207']];
+const PROT_OPTS = [['ca', 'CA', '#4f8cff'], ['soin', 'Soin', '#22c38e'], ['mana', 'PM', '#8b5cf6'], ['reduction', 'Réduction', '#a16207']];
 // Un seul jet de restauration par sort : Soin et PM s'excluent entre runes.
 function _protOpts(protModes, idx) {
   const other = protModes.find((m, j) => j !== idx && (m === 'soin' || m === 'mana'));
@@ -234,6 +236,12 @@ function _protOpts(protModes, idx) {
 }
 
 // ── Actions déléguées existantes pour les segments de mode (registre VTT/actions) ──
+const LINE_NAMES = {
+  dmg:'Dégâts', hit:'Toucher', prot:'Protection', soin:'Soin', regen:'Régénération',
+  ench:'Enchantement', summon:'Invocation', affl:'Affliction', amp:'Amplification', deplmode:'Déplacement',
+  deplswap:'Échange', shape:'Forme', disp:'Dispersion', inv:'Invocation', trig:'Déclenchement', light:'Lumière',
+};
+const SHAPES = { rect:'Carré', cross:'Croix', cone:'Cône', ring:'Anneau', line:'Ligne' };
 const SEG_ACTION = {
   protMode:  '_selectProtMode',
   protModeAt: '_selectProtModeAt',
@@ -263,33 +271,34 @@ export function renderSheetLines(lines = [], ctx = {}, tuned = new Set(), opts =
   // complexes (états, invocation) du store (relocation gérée au rendu, impur).
   const readonly = !!opts.readonly;
   if (!lines.length) {
-    return `<div class="ln-none"><b>Choisis un élément et des runes</b>`
-      + `Chaque effet apparaîtra ici, prêt à être lu et réglé sur place.</div>`;
+    return `<div class="ln-none"><b>Aucun effet pour le moment</b>`
+      + `Sélectionne un type ou ajoute une rune pour régler ses effets.</div>`;
   }
   return lines.map((l) => {
     const c = ctx[l.id] || {};
+    const label = l.runeIdx ? 'Protection ' + (l.runeIdx + 1) : LINE_NAMES[l.id] || l.id;
     if (l.id === 'mods') {
       const chips = (l.chips || []).map((k) => `<span data-mod="${_esc(k)}">${_esc((c.chipLabels && c.chipLabels[k]) || k)}</span>`).join('');
-      return `<div class="ln mods" data-line="mods"><span class="ln-i">✦</span><div class="ln-b">${chips}</div></div>`;
+      return `<div class="ln mods" data-line="mods"><div class="ln-b">${chips}</div></div>`;
     }
     const seg = l.segment
-      ? `<div class="seg" role="group" aria-label="Mode">${l.segment.opts.map(([v, lbl, col]) =>
-          `<button type="button" class="sg${v === l.segment.cur ? ' on' : ''}" style="--c:${col || 'var(--gold)'}" data-action="${SEG_ACTION[l.segment.key] || ''}" data-val="${_esc(v)}" aria-pressed="${v === l.segment.cur}">${_esc(lbl)}</button>`).join('')}</div>`
+      ? `<div class="seg" role="group" aria-label="Mode · ${_esc(label)}">${l.segment.opts.map(([v, lbl, col]) =>
+          `<button type="button" class="sg${v === l.segment.cur ? ' on' : ''}" style="--c:${col || 'var(--gold)'}" data-action="${SEG_ACTION[l.segment.key] || ''}" data-val="${_esc(v)}" aria-pressed="${v === l.segment.cur}">${_esc(l.id === 'shape' ? SHAPES[v] || lbl : lbl)}</button>`).join('')}</div>`
       : '';
-    const hasDrawer = l.override || (l.slots && l.slots.length);
-    const isTuned = tuned.has(l.id);
+    const hasDrawer = c.canTune !== false && !!(l.override || l.slots?.length);
+    const isTuned = hasDrawer && tuned.has(l.id);
     const adj = (!readonly && hasDrawer)
-      ? `<button type="button" class="adj${isTuned ? ' on' : ''}" data-action="_toggleLineTune" data-line="${_esc(l.id)}" aria-expanded="${isTuned}">${isTuned ? 'réglé' : 'régler'}</button>`
+      ? `<button type="button" class="adj${isTuned ? ' on' : ''}" data-action="_toggleLineTune" data-line="${_esc(l.id)}" aria-expanded="${isTuned}">${isTuned ? 'Fermer' : 'Régler'}</button>`
       : '';
     let tune = '';
     if (!readonly && isTuned) {
       let inner = '';
       if (l.override) {
         const o = l.override;
-        if (!o.statOnly) inner += `<label>Formule</label><input class="tun-in" data-ovr="${_esc(o.fieldId)}" value="${_esc(c.current || '')}" placeholder="${_esc(c.placeholder || c.value || '')}">`;
-        if (o.toucherId) inner += `<label>Toucher</label><select class="tun-sel" data-statproxy="${_esc(o.toucherId)}" data-change="_syncSpellStatProxy">${c.toucherHtml || ''}</select>`;
-        if (o.statId)   inner += `<label>${_esc(o.statLabel || (o.toucherId ? 'Dégâts' : 'Stat'))}</label><select class="tun-sel" data-statproxy="${_esc(o.statId)}" data-change="_syncSpellStatProxy">${c.statHtml || ''}</select>`;
-        if (!o.statOnly) inner += `<button type="button" class="rst" data-action="_lineTuneAuto" data-ovr="${_esc(o.fieldId)}" data-line="${_esc(l.id)}">auto</button>`;
+        if (!o.statOnly) inner += `<label>Base</label><input class="tun-in" aria-label="Formule · ${_esc(label)}" data-ovr="${_esc(o.fieldId)}" value="${_esc(c.current || '')}" placeholder="${_esc(c.placeholder || c.value || '')}">`;
+        if (o.toucherId) inner += `<label>Toucher</label><select class="tun-sel" aria-label="Toucher" data-statproxy="${_esc(o.toucherId)}" data-change="_syncSpellStatProxy">${c.toucherHtml || ''}</select>`;
+        if (o.statId)   inner += `<label>${_esc(o.statLabel || (o.toucherId ? 'Dégâts' : 'Stat'))}</label><select class="tun-sel" aria-label="${_esc(o.statLabel || label)}" data-statproxy="${_esc(o.statId)}" data-change="_syncSpellStatProxy">${c.statHtml || ''}</select>`;
+        if (!o.statOnly) inner += `<button type="button" class="rst" data-action="_lineTuneAuto" data-ovr="${_esc(o.fieldId)}" data-line="${_esc(l.id)}" title="Revenir à la formule calculée">Auto</button>`;
       }
       // Slots de relocation (états, invocation…) : conteneurs déplacés depuis le store.
       if (l.slots) for (const sid of l.slots) inner += `<span class="cs-forge-slot" data-slot="${_esc(sid)}"></span>`;
@@ -303,10 +312,10 @@ export function renderSheetLines(lines = [], ctx = {}, tuned = new Set(), opts =
       : '';
     const note = c.note ? `<div class="ln-note">${c.note}</div>` : '';
     return `<div class="ln${l.sub ? ' sub' : ''}" data-line="${_esc(l.id)}" style="--c:${c.color || 'var(--gold)'}">`
-      + `<span class="ln-i">${l.icon}</span>`
-      + `<div class="ln-b"><b class="${c.text ? 'tx' : ''}">${_esc(c.value || '—')}</b><s>${_esc(c.source || '')}</s></div>`
+      + `${c.diagram || ''}`
+      + `<div class="ln-b"><span class="ln-name">${_esc(label)}</span><b class="${c.text ? 'tx' : ''}">${_esc(c.value || '—')}</b><s>${_esc(c.source || '')}</s></div>`
       + `<div class="ln-c">${seg}${adj}</div>`
-      + `${inlineSlots}${tune}${note}`
+      + `${inlineSlots}${tune}${l.mastery ? (opts.masteryHtml || '') : ''}${note}`
       + `</div>`;
   }).join('');
 }

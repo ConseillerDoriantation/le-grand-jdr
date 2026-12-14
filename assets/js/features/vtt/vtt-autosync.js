@@ -1,35 +1,53 @@
 // ==============================================================================
 // VTT — Auto-synchronisation des tokens
 // ------------------------------------------------------------------------------
-// Crée les tokens manquants pour chaque perso et PNJ de l'aventure (1 token par
-// entité, pas de création manuelle), nettoie les doublons de réserve. Déclenchée
-// quand chars + npcs + tokens sont tous chargés (marqueurs posés par les snapshots
-// de vtt.js). Extrait de vtt.js (cf. docs/vtt-decomposition.md).
+// Chaque catalogue se synchronise indépendamment, après confirmation du
+// serveur pour ses fiches ET ses pions. Les PNJ attendent la Distribution.
+// Un cache partiel de PNJ sur la scène ne doit jamais provoquer de suppression.
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { db, doc, writeBatch, serverTimestamp, getDocs, query, where, limit } from '../../config/firebase.js';
+import { db, doc, writeBatch, serverTimestamp, getDocs, query, where } from '../../config/firebase.js';
 import { _tokRef, _toksCol } from './vtt-refs.js';
 import { _tokenEntityKey } from './vtt-utils.js';
 import { _renderTraySoon } from './vtt-tray.js'; // circ. (rendu du tray, runtime)
 
-let _autoSyncDone = false;   // empêche la double-création de tokens
-let _autoSyncGen = 0;        // incrémentée au démontage : invalide une synchro en vol
+const _autoSyncDone = new Map();
+const _rosterReady = new Set();
+const _tokensReady = new Set();
+let _autoSyncGen = 0;
 export let _charsReady = false;
-let _npcsReady = false, _toksReady = false;
 
-// Marqueurs de disponibilité (appelés par les snapshots de vtt.js) : déclenchent
-// la synchro quand chars + npcs + tokens sont tous chargés.
-export function _markCharsReady() { _charsReady = true; _maybeSyncAutoTokens(); }
-export function _markNpcsReady()  { _npcsReady  = true; _maybeSyncAutoTokens(); }
-export function _markToksReady()  { _toksReady  = true; _maybeSyncAutoTokens(); }
-export function _resetAutoSync()  { _autoSyncGen++; _autoSyncDone = false; _charsReady = false; _npcsReady = false; _toksReady = false; }
+export function _pauseRoster(type) {
+  _rosterReady.delete(type);
+  _autoSyncDone.delete(type);
+}
 
-export function _maybeSyncAutoTokens() {
-  if (!STATE.isAdmin || _autoSyncDone) return;
-  if (!_charsReady || !_npcsReady || !_toksReady) return;
-  _autoSyncDone = true;
-  _syncAutoTokens();
+export function _hasLinkedRoster() { return _rosterReady.has('player'); }
+
+export function _markCharsReady(linksChanged = false) {
+  if (linksChanged) _autoSyncDone.delete('player');
+  _charsReady = true;
+  _rosterReady.add('player');
+  _maybeSyncAutoTokens('player');
+}
+export function _markNpcsReady(linksChanged = false) {
+  if (linksChanged) _autoSyncDone.delete('npc');
+  _rosterReady.add('npc');
+  _maybeSyncAutoTokens('npc');
+}
+export function _markToksReady(type) { _tokensReady.add(type); _maybeSyncAutoTokens(type); }
+export function _pausePlayerTokens() { _tokensReady.delete('player'); _autoSyncDone.delete('player'); }
+export function _resetAutoSync()  { _autoSyncGen++; _autoSyncDone.clear(); _rosterReady.clear(); _tokensReady.clear(); _charsReady = false; }
+
+function _maybeSyncAutoTokens(type) {
+  if (!STATE.isAdmin || _autoSyncDone.has(type)) return;
+  if (!_rosterReady.has(type) || !_tokensReady.has(type)) return;
+  // Un changement de propriétaire pendant le contrôle invalide le lot
+  // précédent, sans annuler une vérification indépendante des PNJ.
+  const ticket = {};
+  _autoSyncDone.set(type, ticket);
+  void _syncAutoTokens(type, ticket);
 }
 
 let _reserveCleanupRunning = false;
@@ -62,12 +80,18 @@ export async function _cleanupReserveDuplicates() {
   const duplicateIds = _reserveDuplicateIds();
   if (!duplicateIds.length) return;
 
+  const gen = _autoSyncGen;
   _reserveCleanupRunning = true;
   try {
     const batch = writeBatch(db);
     duplicateIds.forEach(id => batch.delete(_tokRef(id)));
     await batch.commit();
-    duplicateIds.forEach(id => { VS.tokens[id]?.shape?.destroy(); delete VS.tokens[id]; });
+    if (gen !== _autoSyncGen) return;
+    duplicateIds.forEach(id => {
+      if (VS.tokens[id]?.data.pageId) return;
+      VS.tokens[id]?.shape?.destroy();
+      delete VS.tokens[id];
+    });
     _renderTraySoon();
   } catch (e) {
     console.error('[vtt] cleanup reserve duplicates:', e);
@@ -76,7 +100,8 @@ export async function _cleanupReserveDuplicates() {
   }
 }
 
-export async function _syncAutoTokens() {
+async function _syncAutoTokens(type, ticket) {
+  const isPlayer = type === 'player';
   // Collection et génération capturées : si le MJ change d'aventure pendant la
   // vérification serveur, le lot calculé pour l'ancienne n'est jamais envoyé.
   const gen = _autoSyncGen;
@@ -90,13 +115,13 @@ export async function _syncAutoTokens() {
   const hasAnyToken     = new Set();  // 'c:<id>' | 'n:<id>' : a au moins 1 token
   const reserveDupes    = new Set(_reserveDuplicateIds());  // laissés à _cleanupReserveDuplicates
   const toDelete        = [];
-  const toFixOwner      = [];         // { id, ownerId } : ownerId désynchro de character.uid
+  const toRepair = [];
 
   for (const { data } of Object.values(VS.tokens)) {
     let key = null;
     if (data.characterId) key = 'c:' + data.characterId;
     else if (data.npcId)  key = 'n:' + data.npcId;
-    if (!key) continue;
+    if (!key || !!data.characterId !== isPlayer) continue;
     // Doublon de réserve : supprimé par le nettoyage (même survivant), donc ni
     // suppression ni correction ici (un update sur un doc supprimé ferait
     // échouer tout le lot). L'entité a bien un token : le survivant.
@@ -108,20 +133,21 @@ export async function _syncAutoTokens() {
 
     hasAnyToken.add(key);
 
-    // Réconciliation propriétaire : le token d'un perso doit refléter
-    // character.uid (réassignation de compte / correction d'association),
-    // sinon le joueur n'est pas reconnu « en ligne » et ne peut pas bouger son
-    // token (la règle vttTokens compare ownerId à l'uid).
+    // Un ancien pion sans type peut déjà être chargé par le flux de scène :
+    // il n'entrera pas dans la vérification des fiches « sans pion » plus bas.
+    const patch = {};
+    if (!data.type) patch.type = type;
     if (data.characterId) {
       const want = VS.characters[data.characterId]?.uid || null;
-      if ((data.ownerId || null) !== want) toFixOwner.push({ id: data.id, ownerId: want });
+      if ((data.ownerId || null) !== want) patch.ownerId = want;
     }
+    if (Object.keys(patch).length) toRepair.push({id:data.id, patch});
 
   }
 
   // ─ 2. Identifier les entités sans aucun token → à créer ──────────────
   const toCreate = [];
-  for (const c of Object.values(VS.characters)) {
+  for (const c of isPlayer ? Object.values(VS.characters) : []) {
     if (!hasAnyToken.has('c:' + c.id)) toCreate.push({
       detId: `auto_c_${c.id}`,
       name: c.nom || 'Personnage', type: 'player',
@@ -129,7 +155,7 @@ export async function _syncAutoTokens() {
       controlDelegates: Array.isArray(c.controlDelegates) ? c.controlDelegates : [],
     });
   }
-  for (const n of Object.values(VS.npcs)) {
+  for (const n of isPlayer ? [] : Object.values(VS.npcs)) {
     if (!hasAnyToken.has('n:' + n.id)) toCreate.push({
       detId: `auto_n_${n.id}`,
       name: n.nom || 'PNJ', type: 'npc',
@@ -144,41 +170,47 @@ export async function _syncAutoTokens() {
   // pour cette entité. Un ancien token sans `type` n'entre pas dans le listener
   // joueurs/PNJ : il faut donc le migrer ici, sinon sa fiche disparaît entièrement
   // de la Distribution bien que le document existe encore.
-  // 1 lecture par entité absente du cache — les créations/migrations sont rares.
-  const toRepair = [];
+  // Un seul « in » par lot homogène : une réserve vide de 100 PNJ ne
+  // facture plus 100 requêtes vides. Pas de limit, car plusieurs scènes
+  // peuvent porter un pion de la même fiche et masquer le suivant.
   if (toCreate.length) {
-    const checks = await Promise.all(toCreate.map(async entry => {
+    const field = isPlayer ? 'characterId' : 'npcId';
+    const missing = new Set();
+    const batches = [];
+    for (let i = 0; i < toCreate.length; i += 30) batches.push(toCreate.slice(i, i + 30));
+    await Promise.all(batches.map(async entries => {
       try {
-        const snap = await getDocs(query(
-          toksCol,
-          where(entry.characterId ? 'characterId' : 'npcId', '==', entry.characterId || entry.npcId),
-          limit(1),
-        ));
-        if (snap.empty) return true;
-
-        const existing = snap.docs[0];
-        const data = existing.data();
-        const expectedType = entry.characterId ? 'player' : 'npc';
-        const patch = {};
-        if (data.type !== expectedType) patch.type = expectedType;
-        if (entry.characterId && (data.ownerId || null) !== (entry.ownerId || null)) {
-          patch.ownerId = entry.ownerId || null;
+        const ids = entries.map(entry => entry[field]);
+        const snap = await getDocs(query(toksCol, where(field, 'in', ids)));
+        if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) return;
+        const byEntity = new Map(snap.docs.map(d => [d.data()[field], d]));
+        for (const entry of entries) {
+          const existing = byEntity.get(entry[field]);
+          if (!existing) { missing.add(entry); continue; }
+          const data = existing.data();
+          const expectedType = entry.characterId ? 'player' : 'npc';
+          const patch = {};
+          if (data.type !== expectedType) patch.type = expectedType;
+          if (entry.characterId && (data.ownerId || null) !== (entry.ownerId || null)) {
+            patch.ownerId = entry.ownerId || null;
+          }
+          if (Object.keys(patch).length) toRepair.push({ id: existing.id, patch });
         }
-        if (Object.keys(patch).length) toRepair.push({ id: existing.id, patch });
-        return false;
-      } catch {
-        // Comportement conservateur : en cas de lecture refusée, ne jamais créer
-        // un doublon susceptible d'écraser la position du token historique.
-        return false;
+      } catch (error) {
+        // Si un lot est indisponible, ne jamais créer de doublon à sa place.
+        console.warn('[vtt] Vérification de la réserve indisponible', error);
       }
     }));
-    for (let i = toCreate.length - 1; i >= 0; i -= 1) if (!checks[i]) toCreate.splice(i, 1);
-    // VTT démonté, ou portée déjà basculée vers une autre aventure (le démontage
-    // suit le changement de portée) : rien n'est écrit dans l'aventure quittée.
     if (gen !== _autoSyncGen || _toksCol().path !== toksCol.path) return;
+    if (_autoSyncDone.get(type) !== ticket || !STATE.isAdmin) return;
+    const linked = new Set(Object.values(VS.tokens).map(({data}) => data[field]));
+    for (let i = toCreate.length - 1; i >= 0; i--) {
+      const row = toCreate[i];
+      if (!missing.has(row) || linked.has(row[field]) || VS.tokens[row.detId]) toCreate.splice(i, 1);
+    }
   }
 
-  if (!toCreate.length && !toDelete.length && !toFixOwner.length && !toRepair.length) return;
+  if (!toCreate.length && !toDelete.length && !toRepair.length) return;
 
   const batch = writeBatch(db);
   for (const { detId, ...base } of toCreate) {
@@ -196,7 +228,6 @@ export async function _syncAutoTokens() {
     });
   }
   for (const id of new Set(toDelete)) batch.delete(doc(toksCol, id));
-  for (const { id, ownerId } of toFixOwner) batch.update(doc(toksCol, id), { ownerId });
   for (const { id, patch } of toRepair) batch.update(doc(toksCol, id), patch);
   await batch.commit().catch(e => console.error('[vtt] auto-sync tokens:', e));
 }

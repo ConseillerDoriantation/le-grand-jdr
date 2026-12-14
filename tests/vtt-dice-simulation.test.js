@@ -64,7 +64,7 @@ test('le mode simulé est public, signalé dans le chat et exclu des stats', asy
   assert.match(dice, /statsExcluded: simulated/);
   assert.match(emotes, /statsExcluded: simulated/);
   assert.match(chat, /SIMULÉ MJ/);
-  assert.match(vtt, /Dé simulé MJ/);
+  assert.match(vtt, /Fixer les dés · MJ/);
   assert.match(vtt, /statsExcluded: opt\?\.countInStats === false \|\| simulated/);
   assert.match(vtt, /simulated: true/);
   assert.match(vtt, /actionSimulation \? null : await _consumeLuckyReroll/);

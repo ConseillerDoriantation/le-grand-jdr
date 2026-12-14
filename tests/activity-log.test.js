@@ -117,3 +117,16 @@ test('purge : date du serveur web, jamais l’horloge locale seule ; verrou pos�
   assert.match(tracker, /fetch\(location\.href, \{ method: 'HEAD', cache: 'no-store' \}\)/);
   assert.match(tracker, /Date\.parse\(res\.headers\.get\('date'\) \|\| ''\)/);
 });
+
+test('une consultation brève compte comme visite mais ne crée ni minute ni connexion', () => {
+  const now = new Date(2026, 11, 5, 11).getTime();
+  const data = summarizeActivity([{ uid:'a', days:{
+    '2026-12-05':{ n:{ statistiques:2 } },
+    '2026-12-04':{ n:{ vtt:0 } },
+  } }], { now, days:7 });
+  assert.equal(data.totals.minutes,0);
+  assert.equal(data.totals.sessions,0);
+  assert.equal(data.players[0].activeDays,1);
+  assert.equal(data.players[0].views,2);
+  assert.deepEqual(data.pages,[{ page:'statistiques',minutes:0,views:2,players:1 }]);
+});

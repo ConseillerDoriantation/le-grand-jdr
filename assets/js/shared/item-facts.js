@@ -7,7 +7,7 @@
 // Module FEUILLE et pur (ni DOM ni Firebase) : chaque vue garde son markup.
 // ══════════════════════════════════════════════════════════════════════════════
 import { statShort, getItemStatBonus, computeEquipDerivedBonus, computeEquipAllSkillBonuses, ITEM_STAT_META } from './char-stats.js';
-import { getArmorTypeMeta, getWeaponDamageStatKeys } from './equipment-utils.js';
+import { getArmorTypeMeta, getWeaponDamageStatKeys, getItemTraits } from './equipment-utils.js';
 import {
   equipmentSlotAcceptsItem, getEquipmentSlots, getPrimaryWeaponSlotId,
   getSecondaryWeaponSlotId, resolveEquipmentSlotForItem,
@@ -112,6 +112,11 @@ export function itemBonuses(item = {}) {
     ..._DERIVED.map(([key, k, tone]) => ({ k, v: derived[key], cls: `derived-tone ${tone}` })),
     ...Object.entries(computeEquipAllSkillBonuses({ item })).map(([k, v]) => ({ k, v, cls: '' })),
   ];
+}
+
+export function itemPassives(item = {}) {
+  const values = [...getItemTraits(item), item.particularite];
+  return [...new Set(values.map(v => String(v || '').trim()).filter(Boolean))];
 }
 
 export function itemDamageText(item) {

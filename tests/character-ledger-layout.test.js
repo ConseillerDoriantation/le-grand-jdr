@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { sheetBreakdown } from '../assets/js/features/characters/breakdown.js';
 
 const root = new URL('../', import.meta.url);
 const ledger = readFileSync(new URL('assets/js/features/characters/ledger.js', root), 'utf8');
@@ -46,12 +47,19 @@ test('la carte Or ouvre directement Ajouter Retirer et Envoyer', () => {
   assert.match(sheet, /data-action="openIdentityLedger"[^>]*data-mode="add"/);
   assert.match(sheet, /data-action="openIdentityLedger"[^>]*data-mode="sub"/);
   assert.match(sheet, /data-action="openIdentityLedger"[^>]*data-mode="send"/);
-  assert.match(sheet, /identityFormula = 'Gains − dépenses'/);
+  assert.match(sheet, /sheetBreakdown\(c, key\)/);
+  const detail = sheetBreakdown({ compte:{ recettes:[{ montant:70 }], depenses:[{ montant:13 }] } }, 'or');
+  assert.equal(detail.formula, 'Gains − dépenses');
+  assert.match(detail.result, /^57\s*or$/);
 });
 
 test('le design Compte occupe la largeur disponible, reste responsive et respecte reduced motion', () => {
   assert.match(css, /\.cpt \{[^}]*width:100%;[^}]*max-width:none;[^}]*min-width:0;[^}]*container-type:inline-size;/s);
-  assert.match(css, /\.cpt-num b \{[^}]*font-size:46px;/s);
+  assert.match(css, /\.cpt-layout \{[^}]*grid-template-columns:clamp\(/);
+  assert.match(css, /\.cpt-num b \{[^}]*font-size:clamp\(/);
+  assert.match(ledger, /data-input="ledgerFindRecipient"/);
+  assert.match(ledger, /class="cpt-to cpt-selected"/);
+  assert.match(ledger, /withLedgerLock\(button,/);
   assert.match(css, /@container \(max-width:640px\)/);
   assert.match(css, /@container \(max-width:460px\)/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\) \{ \.cpt \*/);

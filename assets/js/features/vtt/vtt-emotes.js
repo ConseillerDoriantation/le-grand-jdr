@@ -1,3 +1,4 @@
+import { digitKey } from './vtt-command-keys.js';
 // ==============================================================================
 // VTT — Émotes (picker, favoris, gestion) + dés libres (mode de jet, compétences)
 // ------------------------------------------------------------------------------
@@ -13,56 +14,63 @@ import { lsJson } from '../../shared/local-storage.js';
 import { showNotif } from '../../shared/notifications.js';
 import { getDocData, saveDoc } from '../../data/firestore.js';
 import { db, doc, getDoc, addDoc, setDoc, serverTimestamp } from '../../config/firebase.js';
-import { computeEquipSkillBonus } from '../../shared/char-stats.js';
-import { getArmorSetData } from '../../shared/equipment-utils.js';
-import { combineArmorRollMode, getArmorSetRollModeFor } from '../../shared/armor-set-settings.js';
 import { DICE_SKILLS_STORAGE_KEY, DICE_SKILLS_DEFAULT } from '../../shared/dice-skills.js';
-import { bumpSkill, bumpEmote } from '../../shared/stats.js';
+import { bumpSkill, bumpEmote, statsRollContext } from '../../shared/stats.js';
 import { _logGmCol, _reactionRef } from './vtt-refs.js';
 import { _STAT_KEY } from './vtt-constants.js';
 import { sanitizeEmoteName, createEmoteLookup, normalizeEmoteCatalog, resolveEmoteNames } from '../../shared/emote-admin.js';
-import { resolveControlledTokenId, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
+import { hasTokenControl, resolveControlledTokenId, resolveVttRollActor, rollActorKey, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import { _live } from './vtt-effective.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import {
-  _showEmoteBubble, _canControlToken, _conditionStatRollMode,
-  _tokenStatMod, _vttLogTargetFields, _vttTokenIdAtClient, _vttEmoteDropHalo,
+  _showEmoteBubble, _canControlToken,
+  _vttLogTargetFields, _vttTokenIdAtClient, _vttEmoteDropHalo,
 } from './vtt.js'; // circ. (runtime)
-import { _renderInspector } from './vtt-inspector.js'; // re-render après changement de mode de jet
-import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
+import { _prepareTokenChecks, _renderInspector } from './vtt-inspector.js'; // re-render après changement de mode de jet
+import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock, vttSessionDockIcon } from './vtt-session-dock.js';
 import { normalizeSimulatedNatural, simulatedDiceSlots, validateSimulatedValues } from './vtt-dice-simulation.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
+import { holdWheel } from './vtt-radial.js';
+import { makeSortable } from '../../shared/sortable-helper.js';
 
-// État émotes (déplacé de vtt.js). _emotes exporté : préchargé au montage côté vtt.js.
+// Le sélecteur complet n'est construit qu'à la demande.
 export let _emotes = [];        // [{id, name, url}] chargées depuis world/vtt_emotes
 let _emoteCloseOutside = null;
 
-export async function _loadEmotes() {
+export async function _loadEmotes(current = () => true) {
+  _emotes = [];
+  VS.emoteEmitterId = null;
   // 1. Tenter le path scopé à l'aventure (path normal)
   try {
     const data = await getDocData('world', 'vtt_emotes');
+    if (!current()) return;
     if (Array.isArray(data?.emotes)) { _emotes = normalizeEmoteCatalog(data.emotes); return; }
   } catch(e) { console.warn('[vtt] emotes (adventure path) :', e.message); }
 
+  if (!current()) return;
   // 2. Fallback : path global world/vtt_emotes (migration ancien stockage)
   try {
     const snap = await getDoc(doc(db, 'world', 'vtt_emotes'));
+    if (!current()) return;
     _emotes = normalizeEmoteCatalog(snap.data()?.emotes || []);
     if (_emotes.length) console.info('[vtt] emotes chargées depuis le path global (migration)');
   } catch(e) {
     console.warn('[vtt] emotes (global path) :', e.message);
-    _emotes = [];
+    if (current()) _emotes = [];
   }
 }
 
 // Initialiser immédiatement : localStorage (ordre perso) > défauts
 VS.diceSkills = lsJson.get(DICE_SKILLS_STORAGE_KEY, [...DICE_SKILLS_DEFAULT]);
 
-export async function _loadDiceSkills() {
+export async function _loadDiceSkills(current = () => true) {
+  VS.diceSkills = lsJson.get(DICE_SKILLS_STORAGE_KEY, [...DICE_SKILLS_DEFAULT]);
   try {
     const data = await getDocData('world', 'dice_skills');
+    if (!current()) return;
     if (data?.skills?.length) VS.diceSkills = data.skills;
   } catch { /* garde le cache local */ }
+  if (!current()) return;
   // Re-render l'inspector si un token est déjà sélectionné.
   if (VS.selected) _renderInspector(VS.tokens[VS.selected]?.data ?? null);
   // Le lanceur MJ expose aussi les compétences sans token sélectionné.
@@ -112,14 +120,15 @@ export function _vttToggleRollHidden() {
   document.dispatchEvent(new CustomEvent('vtt-roll-history'));
 }
 
-export async function _vttRollSkill(skillName, stat, explicitId) {
+export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill') {
+  const ability = kind === 'ability';
   const uid = STATE.user?.uid;
   const { actorId, token: t } = resolveVttRollActor(
     VS.selected, VS.tokens, VS.activePage?.id, token => _canControlToken(token, uid),
     { explicitId, isAdmin: STATE.isAdmin },
   );
   const genericMjRoll = STATE.isAdmin && actorId === VTT_ROLL_WITHOUT_TOKEN;
-  if (!t && !genericMjRoll) {
+  if ((!t && !genericMjRoll) || (ability && t?.id !== explicitId)) {
     showNotif('Choisis un personnage disponible pour lancer cette compétence.', 'info');
     document.dispatchEvent(new CustomEvent('vtt-roll-history'));
     return;
@@ -128,26 +137,16 @@ export async function _vttRollSkill(skillName, stat, explicitId) {
   const n = t?.npcId ? VS.npcs[t.npcId] : null;
   const b = t?.beastId ? VS.bestiary[t.beastId] : null; // créature du bestiaire
   const statKey = _STAT_KEY[stat] || '';
-  const mod = genericMjRoll ? 0 : _tokenStatMod(t, statKey);
-  // Bonus de compétence depuis les items équipés (pour les PJ)
-  const equipSkillBonus = c ? computeEquipSkillBonus(c.equipement || {}, skillName) : 0;
-  const armorRollMode = c
-    ? getArmorSetRollModeFor(getArmorSetData(c), { stat: statKey, skill: skillName })
-    : '';
-  const conditionRollMode = t ? _conditionStatRollMode(t, statKey, 'check') : '';
-  // Niveau de compétence de la fiche (onglet Capacités, c.competences[skill]) :
-  // formée = +2 · expertise = +2 & avantage. Non formée (absent) = jet normal.
-  const _skillLvl = (c?.competences && !Array.isArray(c.competences)) ? c.competences[skillName] : null;
-  const skillProfBonus = (_skillLvl === 'forme' || _skillLvl === 'expert') ? 2 : 0;
-  const skillRollMode = _skillLvl === 'expert' ? 'advantage' : '';
-  const effectiveRollMode = combineArmorRollMode(
-    combineArmorRollMode(
-      combineArmorRollMode(VS.rollMode || 'normal', armorRollMode),
-      conditionRollMode,
-    ),
-    skillRollMode,
-  );
+  const requestedMode = VS.rollMode || 'normal';
+  const bonus = VS.rollBonus || 0;
+  const { mod, totalModifier, equipSkillBonus, skillProfBonus, level:_skillLvl,
+    armorRollMode, conditionRollMode, effectiveRollMode } = _prepareTokenChecks(t)(statKey,skillName,ability);
   const simulated = !!(STATE.isAdmin && VS.rollSimulated);
+  if (simulated && t?.visible === false) {
+    showNotif('Pion masqué. Un jet simulé serait public.', 'warning');
+    document.dispatchEvent(new CustomEvent('vtt-roll-history'));
+    return;
+  }
   let simulatedNaturals = null;
   if (simulated) {
     const slots = simulatedDiceSlots({ 20: 1 }, effectiveRollMode);
@@ -179,7 +178,7 @@ export async function _vttRollSkill(skillName, stat, explicitId) {
   else if (effectiveRollMode === 'disadvantage') { d2 = nextD20(); roll = Math.min(d1, d2); }
   else                              { roll = d1; }
 
-  const total   = roll + mod + VS.rollBonus + equipSkillBonus + skillProfBonus;
+  const total = roll + totalModifier;
   const isCrit  = roll === 20, isFumble = roll === 1;
   const authorName    = STATE.profile?.pseudo || STATE.profile?.prenom || 'Joueur';
   const live = t ? _live(t) : null;
@@ -190,7 +189,8 @@ export async function _vttRollSkill(skillName, stat, explicitId) {
     || n?.photoURL || n?.photo || n?.avatar || n?.imageUrl
     || b?.photoURL || b?.photo || b?.avatar || b?.imageUrl
     || t?.imageUrl || null));
-  const gmOnly = simulated ? false : STATE.isAdmin && VS.rollHidden;
+  const gmOnly = simulated ? false : STATE.isAdmin && (VS.rollHidden || t?.visible === false);
+  const context = statsRollContext();
   try {
     // Jet caché → sous-collection MJ (secret serveur) ; sinon log public.
     const payload = {
@@ -199,42 +199,42 @@ export async function _vttRollSkill(skillName, stat, explicitId) {
       authorName, characterName, characterImage,
       ..._vttLogTargetFields(t),
       rollMode: effectiveRollMode,
-      rollModeRequested: VS.rollMode || 'normal',
+      rollModeRequested: requestedMode,
       rollArmorMode: armorRollMode || null,
       rollConditionMode: conditionRollMode || null,
       rollDice: d2 !== undefined ? [d1, d2] : [d1],
-      rollRaw: roll, rollMod: mod, rollBonus: VS.rollBonus || 0,
+      rollRaw: roll, rollMod: mod, rollBonus: bonus,
       rollResult: total,
-      rollSkill: skillName, rollStat: stat,
+      rollSkill: skillName, rollStat: stat, rollKind: ability ? 'ability' : 'skill',
       rollEquipBonus: equipSkillBonus || 0,
       rollSkillBonus: skillProfBonus || 0,
       rollSkillLevel: _skillLvl || null,
       isCrit, isFumble,
       gmOnly, simulated,
-      statsExcluded: simulated,
+      statsExcluded: simulated || gmOnly,
       createdAt: serverTimestamp(),
     };
     if (gmOnly) await addDoc(_logGmCol(), payload);
-    else await _vttPublishOptimisticLog(payload);
+    else if (!await _vttPublishOptimisticLog(payload)) return;
     if (simulated) showNotif(`🧪 Jet simulé public : ${skillName} = ${total}`, 'success');
     else if (gmOnly) showNotif('Jet caché — visible uniquement par le MJ', 'success');
-  } catch(e) { showNotif('Erreur jet : ' + e.message, 'error'); }
-  // Statistiques : compte le jet de compétence (PJ uniquement) + crit/échec.
-  // t.characterId = id fiable (VS.characters[...] ne porte pas forcément .id).
-  if (c && t.characterId && !simulated) bumpSkill(t.characterId, characterName, skillName, {
+  } catch(e) { showNotif('Erreur jet : ' + e.message, 'error'); return; }
+  // Seul le personnage du jet public confirmé contribue aux statistiques.
+  if (c && t.characterId && !gmOnly && !simulated) bumpSkill(t.characterId, characterName, skillName, {
     crit: isCrit,
     fumble: isFumble,
     natural: roll,
-    total,
+    total, context,
   });
 
   // Historique UNIFIÉ du lanceur (état partagé VS.rollHistory pour éviter un import
   // croisé vtt-emotes ↔ vtt-dice). On notifie le panneau par un évènement DOM ; s'il
   // est ouvert, vtt-dice.js le re-render. Jamais un historique factice : vrai résultat.
-  const _modSigned = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : '±0';
+  const _modSigned = totalModifier ? (totalModifier > 0 ? '+' : '') + totalModifier : '±0';
   VS.rollHistory.unshift({
-    kind: 'skill', label: skillName, skillName, stat, actorId, actorName: characterName,
-    mod, mode: effectiveRollMode, bonus: VS.rollBonus || 0,
+    kind: 'skill', ability, label: skillName, skillName, stat, actorId, actorName: characterName,
+    actorKey:rollActorKey(t, VS.characters),
+    mod, mode:effectiveRollMode, requestedMode, bonus, natural:roll, gmOnly,
     formulaStr: `1d20 ${_modSigned}`, total, crit: isCrit, fail: isFumble, simulated,
   });
   if (VS.rollHistory.length > 6) VS.rollHistory.length = 6;
@@ -270,10 +270,7 @@ export function _applyEmotes(escaped) {
 // Favoris (« Roue ») + récents — stockés en localStorage (clés inchangées).
 const _EMOTE_WHEEL_LIMIT = 12;
 const _EMOTE_SHORTCUT_LIMIT = 8;
-const _EMOTE_WHEEL_MAX_SIZE = 372;
-const _EMOTE_WHEEL_MIN_SIZE = 288;
-const _EMOTE_WHEEL_RADIUS_RATIO = 0.382;
-const _EMOTE_WHEEL_SLOT_RATIO = 0.168;
+const _EMOTE_WHEEL_MAX_SIZE = 448;
 export const _getFavs = () => resolveEmoteNames(lsJson.get('vtt-emote-favs', []), _emotes);
 export const _setFavs = v => lsJson.set('vtt-emote-favs', v);
 export const _getRecents = () => resolveEmoteNames(lsJson.get('vtt-emote-recents', []), _emotes);
@@ -328,10 +325,7 @@ function _emoteControllable() {
     .map(([id, e]) => ({ id, data: e.data }));
 }
 function _emoteIsMine(t) {
-  const uid = STATE.user?.uid;
-  if (!uid) return false;
-  if (t.ownerId === uid) return true;
-  return Array.isArray(t.controlDelegates) && t.controlDelegates.includes(uid);
+  return hasTokenControl(t, STATE.user?.uid, t.characterId && VS.characters[t.characterId]);
 }
 // Émetteur courant : mémorisé (VS.emoteEmitterId) s'il reste contrôlable sur la
 // page, sinon résolu depuis la sélection (resolveControlledTokenId).
@@ -362,8 +356,11 @@ function _emoteTiles(list, favs) {
     const fi = favs.indexOf(em.name);
     const isFav = fi >= 0;
     const kbd = isFav && fi < _EMOTE_SHORTCUT_LIMIT ? `<kbd>${fi + 1}</kbd>` : '';
+    if (_arrange) return `<div class="vtt-emote-tile" data-emote="${safe}">
+      <button type="button" class="vtt-emote-send" aria-label="Déplacer ${safe} · position ${fi+1}" aria-pressed="${_firstFav === em.name}"><img src="${_esc(em.url)}" alt="" draggable="false"></button>
+      <kbd>${fi < _EMOTE_WHEEL_LIMIT ? fi + 1 : '–'}</kbd></div>`;
     return `<div class="vtt-emote-tile${isFav ? ' is-favorite' : ''}" data-emote="${safe}" title=":${safe}:">
-      <img src="${em.url}" alt=":${safe}:" loading="lazy" draggable="false">${kbd}
+      <button type="button" class="vtt-emote-send" aria-label="Envoyer ${safe}"><img src="${_esc(em.url)}" alt="" loading="lazy" decoding="async" draggable="false"></button>${kbd}
       <button type="button" class="vtt-emote-star${isFav ? ' on' : ''}" data-vtt-fn="_vttToggleFav" data-vtt-args="${safe}" title="${isFav ? 'Retirer de la roue' : 'Ajouter à la roue'}" aria-label="${isFav ? 'Retirer cette émote des favoris' : 'Ajouter cette émote aux favoris'}" aria-pressed="${isFav}">${isFav ? '★' : '☆'}</button>
     </div>`;
   }).join('');
@@ -380,12 +377,63 @@ function _emoteListFor() {
 
 function _emoteTabsHtml(list, favs, query) {
   if (query) return `<span class="vtt-emote-tab on">Résultats <small>${list.length}</small></span>`;
-  return [['fav', '★ Roue', favs.length], ['rec', 'Récents', _getRecents().length], ['all', 'Toutes', _emotes.length]]
-    .map(([k, l, n]) => `<button type="button" class="vtt-emote-tab${_emoteTab === k ? ' on' : ''}" data-vtt-fn="_vttEmoteTab" data-vtt-args="${k}">${l} <small>${n}</small></button>`).join('');
+  return [['fav', 'Favoris', favs.length], ['rec', 'Récents', _getRecents().length], ['all', 'Toutes', _emotes.length]]
+    .map(([k, l, n]) => `<button type="button" class="vtt-emote-tab${_emoteTab === k ? ' on' : ''}" aria-pressed="${_emoteTab === k}" data-vtt-fn="_vttEmoteTab" data-vtt-args="${k}">${l} <small>${n}</small></button>`).join('');
+}
+
+let _sortFavs = null, _arrange = false, _firstFav = '';
+function _stopOrdering() {
+  _sortFavs?.destroy();
+  _sortFavs = null;
+  _arrange = false;
+  _firstFav = '';
+}
+
+function _bindOrdering(grid) {
+  _sortFavs?.destroy();
+  _sortFavs = null;
+  const group = grid.querySelector('.vtt-emote-grid2.is-ordering');
+  if (!group) return;
+  _sortFavs = makeSortable(group, {
+    filter:'', fallbackOnBody:false, prefix:'vtt-fav', draggable:'.vtt-emote-tile', direction:'horizontal',
+    onEnd() {
+      if (!group.isConnected || !_arrange) return;
+      const order = Array.from(group.children, tile => tile.dataset.emote);
+      _setFavs(order);
+      _firstFav = '';
+      queueMicrotask(() => { if (group.isConnected) _refreshEmoteSearchResults({ preserveScroll:true }); });
+    },
+  });
+}
+
+// Alternative au glisser pour le tactile et le clavier : choisir deux cases.
+// Les touches suivent toujours l'ordre des favoris, y compris après un échange.
+function _swapFavorite(grid, tile) {
+  const name = tile.dataset.emote;
+  if (!_firstFav) {
+    _firstFav = name;
+    tile.querySelector('button').setAttribute('aria-pressed','true');
+    _refreshEmoteFoot();
+    return;
+  }
+  const favs = _getFavs(), a = favs.indexOf(_firstFav), b = favs.indexOf(name);
+  if (a >= 0 && b >= 0 && a !== b) {
+    [favs[a],favs[b]] = [favs[b],favs[a]];
+    _setFavs(favs);
+  }
+  _firstFav = '';
+  _refreshEmoteSearchResults({ preserveScroll:true });
+  grid.querySelectorAll('.vtt-emote-send')[b]?.focus({ preventScroll:true });
+  _refreshEmoteFoot();
 }
 
 function _emoteBodyHtml(list, favs, query) {
-  if (list.length) return `<div class="vtt-emote-grid2">${_emoteTiles(list, favs)}</div>`;
+  if (list.length) {
+    const order = !query && _emoteTab === 'fav' && list.length > 1
+      ? `<div class="vtt-emote-order"><span>Roue · ${Math.min(list.length, _EMOTE_WHEEL_LIMIT)}/${_EMOTE_WHEEL_LIMIT}</span>
+          <button type="button" aria-pressed="${_arrange}" data-order-favs>${_arrange ? 'Terminer' : 'Organiser'}</button></div>` : '';
+    return `${order}<div class="vtt-emote-grid2${_arrange ? ' is-ordering' : ''}">${_emoteTiles(list, favs)}</div>`;
+  }
   if (query) return `<div class="vtt-emote-empty"><b>Aucune émote</b>pour « ${_esc(_emoteQuery)} »</div>`;
   if (_emoteTab === 'fav') {
     return `<div class="vtt-emote-empty"><b>Ta roue est vide</b>Clique sur ☆ en coin d'une émote dans « Toutes » pour l'ajouter à la roue (touche E) et aux touches 1–8.</div>`;
@@ -402,20 +450,27 @@ function _refreshEmoteSearchResults({ preserveScroll = false } = {}) {
   const scrollTop = preserveScroll ? body?.scrollTop || 0 : 0;
   const favs = _getFavs();
   const query = _emoteQuery.trim();
+  if (_arrange && query) _stopOrdering();
   const list = _emoteListFor();
   const tabs = picker.querySelector('.vtt-emote-tabs');
   const grid = picker.querySelector('#vtt-emote-grid');
   if (tabs) tabs.innerHTML = _emoteTabsHtml(list, favs, query);
-  if (grid) grid.innerHTML = _emoteBodyHtml(list, favs, query);
+  if (grid) {
+    grid.innerHTML = _emoteBodyHtml(list, favs, query);
+    _bindOrdering(grid);
+  }
   if (preserveScroll && body) body.scrollTop = scrollTop;
-  if (_emoteHover) { _emoteHover = null; _refreshEmoteFoot(); }
+  else if (body) body.scrollTop = 0;
+  _emoteHover = null;
+  _refreshEmoteFoot();
 }
 
 export function _renderEmotePicker() {
   const el = document.getElementById('vtt-emote-picker');
   if (!el) return;
+  const close = `<button type="button" class="vtt-emote-x" data-vtt-fn="_vttToggleEmotePicker" aria-label="Fermer les émotes" title="Fermer · Échap">${vttSessionDockIcon('x')}</button>`;
   if (!_emotes.length) {
-    el.innerHTML = `<div class="vtt-emote-hd"><h3>Émotes</h3><span class="vtt-emote-grow"></span><button type="button" class="vtt-emote-x" data-vtt-fn="_vttToggleEmotePicker" title="Fermer">✕</button></div>
+    el.innerHTML = `<div class="vtt-emote-hd"><h3>Émotes</h3>${close}</div>
       <div class="vtt-emote-empty"><b>Aucune émote</b>À configurer dans la Console MJ.</div>`;
     return;
   }
@@ -423,18 +478,20 @@ export function _renderEmotePicker() {
   const q = _emoteQuery.trim();
   const list = _emoteListFor();
 
+  const scroll = el.querySelector('.vtt-emote-body')?.scrollTop || 0;
   // En-tête : titre + sélecteur d'émetteur + fermer.
   const emitterId = _emoteEmitterId();
   const emitter = emitterId ? VS.tokens[emitterId]?.data : null;
   const ctrl = _emoteControllable();
   const emitterBtn = emitter
-    ? `<button type="button" class="vtt-emote-emitter" data-vtt-fn="_vttEmoteMenu" title="Token qui envoie l'émote">${_emoteAvatar(emitter)}<small>depuis</small><b>${_esc(_emoteTokenName(emitter))}</b>${ctrl.length > 1 ? '<i>▾</i>' : ''}</button>`
-    : `<button type="button" class="vtt-emote-emitter" data-vtt-fn="_vttEmoteMenu" title="Aucun token contrôlable"><small>depuis</small><b>—</b></button>`;
-  const item = (x) => `<button type="button" class="${x.id === emitterId ? 'on' : ''}" data-vtt-fn="_vttEmotePickEmitter" data-vtt-args="${x.id}">${_emoteAvatar(x.data)}<span>${_esc(_emoteTokenName(x.data))}</span></button>`;
+    ? `<button type="button" class="vtt-emote-emitter" data-vtt-fn="_vttEmoteMenu" ${ctrl.length > 1 ? `aria-expanded="${_emoteMenu}"` : 'disabled'}>
+        ${_emoteAvatar(emitter)}<span><small>Envoyer avec</small><b>${_esc(_emoteTokenName(emitter))}</b></span>${ctrl.length > 1 ? '<i>⌄</i>' : ''}</button>`
+    : '<small>Sélectionne ton personnage sur la scène</small>';
+  const item = (x) => `<button type="button" class="${x.id === emitterId ? 'on' : ''}" data-vtt-fn="_vttEmotePickEmitter" data-vtt-args="${_esc(x.id)}" aria-pressed="${x.id === emitterId}">${_emoteAvatar(x.data)}<span>${_esc(_emoteTokenName(x.data))}</span></button>`;
   const mine = ctrl.filter(x => _emoteIsMine(x.data));
   const others = ctrl.filter(x => !_emoteIsMine(x.data));
   const menu = (_emoteMenu && ctrl.length > 1)
-    ? `<div class="vtt-emote-emenu">${mine.length ? `<div class="vtt-emote-emenu-lbl">${STATE.isAdmin ? 'Mes tokens' : 'Mes tokens'}</div>` + mine.map(item).join('') : ''}${others.length ? `<div class="vtt-emote-emenu-lbl">Sur la scène</div>` + others.map(item).join('') : ''}</div>`
+    ? `<div class="vtt-emote-emenu">${mine.length ? `<div class="vtt-emote-emenu-lbl">Mes personnages</div>` + mine.map(item).join('') : ''}${others.length ? `<div class="vtt-emote-emenu-lbl">Sur la scène</div>` + others.map(item).join('') : ''}</div>`
     : '';
 
   // Onglets ou « Résultats N ».
@@ -445,21 +502,23 @@ export function _renderEmotePicker() {
   const foot = _emoteFootHtml();
 
   el.innerHTML = `
-    <div class="vtt-emote-hd"><h3>Émotes</h3><div class="vtt-emote-emitwrap">${emitterBtn}${menu}</div><span class="vtt-emote-grow"></span><button type="button" class="vtt-emote-x" data-vtt-fn="_vttToggleEmotePicker" title="Fermer · Échap">✕</button></div>
-    <div class="vtt-emote-search"><input id="vtt-emote-q" type="text" placeholder="Rechercher une émote…  (Entrée pour envoyer)" autocomplete="off" value="${_esc(_emoteQuery)}"></div>
+    <div class="vtt-emote-hd"><h3>Émotes</h3><div class="vtt-emote-emitwrap">${emitterBtn}${menu}</div>${close}</div>
+    <div class="vtt-emote-search"><input id="vtt-emote-q" type="search" aria-label="Rechercher une émote" placeholder="Rechercher une émote…" autocomplete="off" value="${_esc(_emoteQuery)}"></div>
     <div class="vtt-emote-tabs">${tabs}</div>
     <div class="vtt-emote-body"><div id="vtt-emote-grid">${body}</div></div>
     <div class="vtt-emote-foot" id="vtt-emote-foot">${foot}</div>`;
 
   _bindEmoteInputs();
+  if (scroll) el.querySelector('.vtt-emote-body').scrollTop = scroll;
 }
 
 function _emoteFootHtml() {
+  if (_arrange) return `<div class="vtt-emote-pv-b"><b>${_firstFav ? 'Avec quelle émote échanger ?' : 'Glisse ou choisis deux émotes'}</b><div class="vtt-emote-hints">1 à 8 : accès direct · 9 à 12 : roue seule</div></div>`;
   const em = _emoteHover ? _emotes.find(e => e.name === _emoteHover) : null;
   if (em) {
-    return `<span class="vtt-emote-pv"><img src="${em.url}" alt=""></span><div class="vtt-emote-pv-b"><b>:${_esc(em.name)}:</b><div class="vtt-emote-hints"><span><em>Clic</em> envoyer</span><span><em>Maintenir</em> amplifier</span><span><em>Glisser</em> viser</span><span><em>☆</em> roue</span></div></div>`;
+    return `<span class="vtt-emote-pv"><img src="${_esc(em.url)}" alt=""></span><div class="vtt-emote-pv-b"><b>${_esc(em.name)}</b><div class="vtt-emote-hints">Maintiens pour agrandir · Glisse pour viser</div></div>`;
   }
-  return `<div class="vtt-emote-pv-b"><b>Roue : maintiens <kbd>E</kbd></b><div class="vtt-emote-hints"><span><em>☆</em> sur une émote pour l'y ajouter</span><span><kbd>1</kbd>–<kbd>8</kbd> envoi direct</span></div></div>`;
+  return `<div class="vtt-emote-pv-b"><b><kbd>E</kbd> Roue des favoris</b><div class="vtt-emote-hints">Les 12 premiers dans la roue · 1 à 8 en envoi direct</div></div>`;
 }
 
 // Liaisons (recherche + survol du pied) — préserve le focus/caret.
@@ -471,17 +530,56 @@ function _bindEmoteInputs() {
   if (q) {
     q.oninput = e => { _emoteQuery = e.target.value; _refreshEmoteSearchResults(); };
     q.onkeydown = e => {
-      if (e.key === 'Enter') { const f = _emoteListFor()[0]; if (f) _vttSendEmote(f.name); }
-      else if (e.key === 'Escape') {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
+        e.preventDefault(); e.stopPropagation();
+        const f = _emoteListFor()[0];
+        if (!e.repeat && f) _vttSendEmote(f.name);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        document.querySelector('#vtt-emote-grid .vtt-emote-send')?.focus();
+      } else if (e.key === 'Escape') {
         if (_emoteQuery) { _emoteQuery = ''; q.value = ''; _refreshEmoteSearchResults(); }
         else _closeEmotePicker();
         e.stopPropagation();
       }
     };
-    if (_emoteJustOpened) { _emoteJustOpened = false; setTimeout(() => document.getElementById('vtt-emote-q')?.focus(), 30); }
+    if (_emoteJustOpened) {
+      _emoteJustOpened = false;
+      if (matchMedia('(hover:hover)').matches) q.focus({ preventScroll:true });
+    }
   }
   const grid = document.getElementById('vtt-emote-grid');
   if (grid) {
+    // Les gestes souris/tactile sont traités au pointerup. Le clic clavier ou
+    // d’une technologie d’assistance est le seul à ne pas passer par ce geste.
+    _bindOrdering(grid);
+    grid.onclick = e => {
+      if (e.target.closest('[data-order-favs]')) {
+        _arrange = !_arrange;
+        _firstFav = '';
+        _refreshEmoteSearchResults({ preserveScroll:true });
+        _refreshEmoteFoot();
+        grid.querySelector('[data-order-favs]')?.focus({ preventScroll:true });
+        return;
+      }
+      const tile = e.target.closest('.vtt-emote-send')?.closest('.vtt-emote-tile');
+      if (tile && _arrange) return _swapFavorite(grid, tile);
+      if (tile && e.detail === 0) _vttSendEmote(tile.dataset.emote);
+    };
+    grid.onfocusin = e => {
+      _emoteHover = e.target.closest('.vtt-emote-tile')?.dataset.emote;
+      _refreshEmoteFoot();
+    };
+    grid.onkeydown = e => {
+      if (!e.key.startsWith('Arrow') || !e.target.matches('.vtt-emote-send')) return;
+      const tiles = [...grid.querySelectorAll('.vtt-emote-send')];
+      const columns = getComputedStyle(e.target.closest('.vtt-emote-grid2')).gridTemplateColumns.split(' ').length;
+      const i = tiles.indexOf(e.target) + ({ ArrowLeft:-1, ArrowRight:1, ArrowUp:-columns, ArrowDown:columns }[e.key] || 0);
+      e.preventDefault(); e.stopPropagation();
+      if (i < 0 && e.key === 'ArrowUp') q?.focus();
+      else tiles[i]?.focus();
+    };
     grid.onmouseover = e => { const t = e.target.closest('.vtt-emote-tile'); const n = t?.dataset.emote || null; if (n !== _emoteHover) { _emoteHover = n; _refreshEmoteFoot(); } };
     grid.onmouseleave = () => { if (_emoteHover) { _emoteHover = null; _refreshEmoteFoot(); } };
   }
@@ -489,8 +587,36 @@ function _bindEmoteInputs() {
 function _refreshEmoteFoot() { const f = document.getElementById('vtt-emote-foot'); if (f) f.innerHTML = _emoteFootHtml(); }
 function _renderEmotePickerIfOpen() { if (document.getElementById('vtt-emote-picker')?.classList.contains('open')) _renderEmotePicker(); }
 
+export function prepareEmoteWheel(current) {
+  _renderEmotePickerIfOpen();
+  const warm = () => {
+    if (!current() || document.hidden) return;
+    for (const em of _wheelFavorites()) {
+      if (!em.url) continue;
+      const image = new Image();
+      image.fetchPriority = 'low';
+      image.decoding = 'async';
+      image.src = em.url;
+    }
+  };
+  if (window.requestIdleCallback) window.requestIdleCallback(warm, { timeout:2000 });
+  else setTimeout(warm, 100);
+}
+
+function _wheelFavorites() {
+  const byName = new Map(_emotes.map(e => [e.name, e]));
+  return _getFavs().slice(0, _EMOTE_WHEEL_LIMIT).map(n => byName.get(n)).filter(Boolean);
+}
+
 // ── Onglets / émetteur / favoris ────────────────────────────────────
-export function _vttEmoteTab(tab) { _emoteTab = tab; _emoteMenu = false; _renderEmotePicker(); }
+export function _vttEmoteTab(tab) {
+  _stopOrdering();
+  _emoteTab = tab;
+  _emoteMenu = false;
+  document.querySelector('#vtt-emote-picker .vtt-emote-emenu')?.remove();
+  document.querySelector('#vtt-emote-picker .vtt-emote-emitter[aria-expanded]')?.setAttribute('aria-expanded', 'false');
+  _refreshEmoteSearchResults();
+}
 export function _vttEmoteMenu() { _emoteMenu = !_emoteMenu; _renderEmotePicker(); }
 export function _vttEmotePickEmitter(tokenId) { VS.emoteEmitterId = tokenId; _emoteMenu = false; _renderEmotePicker(); }
 
@@ -512,6 +638,9 @@ export function _vttToggleFav(name) {
 // ── Ouverture / fermeture. Le glisser démarre dans le panneau, donc la fermeture
 // au clic extérieur reste compatible avec le dépôt d'une émote sur la carte. ──
 export function _closeEmotePicker() {
+  _stopOrdering();
+  _emoteEndDrag();
+  _emoteHover = null;
   const el  = document.getElementById('vtt-emote-picker');
   const btn = document.querySelector('.vtt-emote-trigger');
   el?.classList.remove('open');
@@ -537,6 +666,7 @@ export function _vttToggleEmotePicker() {
   btn?.setAttribute('aria-expanded', open ? 'true' : 'false');
   el.setAttribute('aria-hidden', open ? 'false' : 'true');
   if (open) {
+    if (_emoteTab === 'fav' && !_getFavs().length) _emoteTab = 'all';
     _emoteMenu = false; _emoteJustOpened = true; _renderEmotePicker(); syncVttSessionDock();
     const closeOutside = event => {
       const float = document.querySelector('.vtt-emote-float');
@@ -600,9 +730,11 @@ export async function _vttSendEmote(name, opts = {}) {
 
   // Statistiques : compte l'émote (attribuée au personnage du token émetteur), chaque envoi.
   if (token.characterId) bumpEmote(token.characterId, _emoteTokenName(token), name);
+  if (_emoteTab === 'rec' && document.getElementById('vtt-emote-picker')?.classList.contains('open')) {
+    _refreshEmoteSearchResults({ preserveScroll:true });
+  }
 
   _emoteLast = name;
-  if (_emoteTab === 'rec') _renderEmotePickerIfOpen();
 }
 
 // Quota : un combo (clics rapides) écrivait le doc de réaction à chaque clic,
@@ -610,21 +742,33 @@ export async function _vttSendEmote(name, opts = {}) {
 // toutes les 500 ms avec le compteur courant (les autres voient ×1 puis ×N).
 const _REACTION_THROTTLE_MS = 500;
 let _reactionLastWrite = 0, _reactionTimer = null, _reactionPending = null;
-function _writeReaction(uid, payload) {
+
+// Une rafale en attente appartient à la scène courante. Elle ne doit jamais
+// migrer dans une autre aventure pendant le délai de regroupement.
+export function resetSceneEmotes() {
+  clearTimeout(_reactionTimer);
+  _reactionTimer = _reactionPending = null;
+  _reactionLastWrite = 0;
+  _emoteCombo = {key:null, count:0, ts:0};
+  _closeEmotePicker();
+  VS.emoteEmitterId = null;
+}
+function _writeReaction(ref, payload) {
   _reactionLastWrite = Date.now();
-  setDoc(_reactionRef(uid), payload).catch(err => {
+  setDoc(ref, payload).catch(err => {
     console.error('[vtt] émote temps réel — écriture refusée. Vérifier vttEmoteReactions dans Firestore.', err);
   });
 }
 function _broadcastReaction(uid, payload) {
+  const ref = _reactionRef(uid);
   const wait = _REACTION_THROTTLE_MS - (Date.now() - _reactionLastWrite);
-  if (wait <= 0 && !_reactionTimer) { _writeReaction(uid, payload); return; }
-  _reactionPending = { uid, payload };
+  if (wait <= 0 && !_reactionTimer) { _writeReaction(ref, payload); return; }
+  _reactionPending = { ref, payload };
   if (_reactionTimer) return;
   _reactionTimer = setTimeout(() => {
     _reactionTimer = null;
     const pending = _reactionPending; _reactionPending = null;
-    if (pending) _writeReaction(pending.uid, pending.payload);
+    if (pending) _writeReaction(pending.ref, pending.payload);
   }, Math.max(0, wait));
 }
 
@@ -636,7 +780,6 @@ export const _vttPickEmote = (name) => _vttSendEmote(name);
 // ══════════════════════════════════════════════════════════════════════
 let _emoteGesturesInit = false;
 let _EP = null;                                   // geste pointeur en cours (tuile)
-let _EW = null;                                   // roue rapide (E) en cours
 let _emoteMouse = { x: innerWidth / 2, y: innerHeight / 2 };
 
 const _emoteTyping = (e) => {
@@ -644,7 +787,7 @@ const _emoteTyping = (e) => {
   return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
 };
 const _emoteInCanvas = () => !!document.getElementById('vtt-canvas-wrap')
-  && !document.getElementById('modal-overlay')?.classList.contains('show');
+  && !_EP && !document.querySelector('#modal-overlay.show,#vtt-finder,.vtt-ping-wheel');
 
 function _emoteEndDrag() {
   if (!_EP) return;
@@ -661,13 +804,13 @@ export function _initEmoteGestures() {
 
   // ── Pointerdown sur une tuile (délégué, scopé au picker ouvert) ──
   document.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('.vtt-emote-star')) return;
+    if (_arrange || _EP || e.button !== 0 || !e.isPrimary || e.target.closest('.vtt-emote-star')) return;
     const picker = document.getElementById('vtt-emote-picker');
     if (!picker?.classList.contains('open')) return;
     const tile = e.target.closest('.vtt-emote-tile');
     if (!tile || !picker.contains(tile)) return;
-    e.preventDefault();
-    _EP = { name: tile.dataset.emote, el: tile, x: e.clientX, y: e.clientY, big: false, drag: false, ghost: null, over: null };
+    if (e.pointerType !== 'touch') e.preventDefault();
+    _EP = { pointerId:e.pointerId, name: tile.dataset.emote, el: tile, x: e.clientX, y: e.clientY, big: false, drag: false, ghost: null, over: null };
     tile.classList.add('charging');
     _EP.timer = setTimeout(() => { if (!_EP) return; _EP.big = true; _EP.el.classList.add('charged'); _EP.ghost?.classList.add('big'); }, 450);
   }, true);
@@ -675,8 +818,7 @@ export function _initEmoteGestures() {
   // ── Déplacement : fantôme + hit-test Konva de la cible ──
   document.addEventListener('pointermove', (e) => {
     _emoteMouse = { x: e.clientX, y: e.clientY };
-    if (_EW) _emoteWheelSelect(e.clientX, e.clientY);
-    if (!_EP) return;
+    if (_EP?.pointerId !== e.pointerId) return;
     if (!_EP.drag && Math.hypot(e.clientX - _EP.x, e.clientY - _EP.y) > 7) {
       _EP.drag = true;
       if (!_EP.big) { clearTimeout(_EP.timer); _EP.el.classList.remove('charging'); }
@@ -701,8 +843,11 @@ export function _initEmoteGestures() {
     }
   }, true);
 
+  document.addEventListener('pointercancel', e => {
+    if (_EP?.pointerId === e.pointerId) _emoteEndDrag();
+  }, true);
   document.addEventListener('pointerup', (e) => {
-    if (!_EP) return;
+    if (_EP?.pointerId !== e.pointerId) return;
     const { name, big, drag, over } = _EP;
     _emoteEndDrag();
     if (drag) {
@@ -713,69 +858,41 @@ export function _initEmoteGestures() {
     }
   }, true);
 
-  // ── Suivi souris (position de la roue) ──
-  document.addEventListener('mousemove', (e) => { _emoteMouse = { x: e.clientX, y: e.clientY }; });
-
   // ── Roue (E maintenu) + touches 1-8 ──
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { if (_EW) _emoteCloseWheel(false); return; }
-    if (_emoteTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
-    if ((e.key === 'e' || e.key === 'E') && !e.repeat && !_EW) {
+    if (_arrange || e.defaultPrevented || e.repeat || e.isComposing || e.shiftKey || _emoteTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key.toLowerCase() === 'e') {
       if (!_emoteInCanvas()) return;
       e.preventDefault(); _emoteOpenWheel();
-    } else if (/^[1-8]$/.test(e.key)) {
+    } else if (digitKey(e)) {
       if (!_emoteInCanvas()) return;
-      const n = _getFavs()[+e.key - 1];
+      const n = _getFavs()[digitKey(e) - 1];
       if (n) { e.preventDefault(); _vttSendEmote(n); }
     }
   });
-  document.addEventListener('keyup', (e) => { if ((e.key === 'e' || e.key === 'E') && _EW) _emoteCloseWheel(true); });
-  window.addEventListener('blur', () => { _emoteCloseWheel(false); _emoteEndDrag(); });
+  window.addEventListener('blur', _emoteEndDrag);
 }
 
 // ── Roue rapide des 12 premiers favoris (raccourcis clavier sur les 8 premiers) ──
 function _emoteOpenWheel() {
-  const byName = new Map(_emotes.map(e => [e.name, e]));
-  const favs = _getFavs().slice(0, _EMOTE_WHEEL_LIMIT).map(n => byName.get(n)).filter(Boolean);
-  if (!favs.length) { showNotif('Roue vide : clique ☆ sur une émote pour l\'ajouter', 'info'); return; }
-  const wheelSize = Math.max(_EMOTE_WHEEL_MIN_SIZE, Math.min(_EMOTE_WHEEL_MAX_SIZE, innerWidth - 24, innerHeight - 24));
-  const wheelRadius = Math.round(wheelSize * _EMOTE_WHEEL_RADIUS_RATIO);
-  const slotSize = Math.round(Math.max(50, Math.min(64, wheelSize * _EMOTE_WHEEL_SLOT_RATIO)));
-  const edge = wheelSize / 2 + 8;
-  const clampCenter = (value, extent) => extent < edge * 2 ? extent / 2 : Math.max(edge, Math.min(extent - edge, value));
-  const x = clampCenter(_emoteMouse.x, innerWidth);
-  const y = clampCenter(_emoteMouse.y, innerHeight);
-  const w = document.createElement('div');
-  w.className = 'vtt-emote-wheel';
-  w.style.setProperty('--vtt-emote-wheel-size', `${wheelSize}px`);
-  w.style.setProperty('--vtt-emote-wheel-half', `${-wheelSize / 2}px`);
-  w.style.setProperty('--vtt-emote-wheel-slot', `${slotSize}px`);
-  w.style.setProperty('--vtt-emote-wheel-slot-half', `${-slotSize / 2}px`);
-  w.style.left = x + 'px'; w.style.top = y + 'px';
-  w.innerHTML = '<div class="vtt-emote-wheel-bg"></div>' + favs.map((em, i) => {
-    const a = -Math.PI / 2 + i * 2 * Math.PI / favs.length;
-    const shortcut = i < _EMOTE_SHORTCUT_LIMIT ? `<kbd>${i + 1}</kbd>` : '';
-    return `<div class="vtt-emote-wslot" data-i="${i}" style="left:${Math.cos(a) * wheelRadius}px;top:${Math.sin(a) * wheelRadius}px"><img src="${em.url}" alt="">${shortcut}</div>`;
-  }).join('') + '<div class="vtt-emote-wcenter" id="vtt-emote-wc"></div>';
-  document.body.appendChild(w);
-  _EW = { el: w, x, y, favs, sel: null };
-  _emoteWheelSelect(_emoteMouse.x, _emoteMouse.y);
-}
-function _emoteWheelSelect(mx, my) {
-  if (!_EW) return;
-  const dx = mx - _EW.x, dy = my - _EW.y, n = _EW.favs.length;
-  let sel = null;
-  if (Math.hypot(dx, dy) > 30) { let a = Math.atan2(dy, dx) + Math.PI / 2; if (a < 0) a += 2 * Math.PI; sel = Math.round(a / (2 * Math.PI / n)) % n; }
-  _EW.sel = sel;
-  _EW.el.querySelectorAll('.vtt-emote-wslot').forEach(s => s.classList.toggle('on', +s.dataset.i === sel));
-  const wc = document.getElementById('vtt-emote-wc');
-  if (wc) wc.innerHTML = sel == null ? 'Vise une émote<br>puis relâche E' : `<b>:${_esc(_EW.favs[sel].name)}:</b>relâche pour envoyer`;
-}
-function _emoteCloseWheel(go) {
-  if (!_EW) return;
-  const sel = _EW.sel, favs = _EW.favs;
-  _EW.el.remove(); _EW = null;
-  if (go && sel != null) _vttSendEmote(favs[sel].name);
+  const favs = _wheelFavorites();
+  if (!favs.length) {
+    if (!document.getElementById('vtt-emote-picker')?.classList.contains('open')) _vttToggleEmotePicker();
+    showNotif('Ajoute une émote à tes favoris pour la retrouver dans la roue.', 'info');
+    return;
+  }
+  const id = _emoteEmitterId();
+  if (!id) { showNotif('Sélectionne un personnage pour envoyer une émote.', 'info'); return; }
+  const name = _esc(_emoteTokenName(VS.tokens[id].data));
+  const page = VS.activePage?.id;
+  holdWheel({
+    origin:_emoteMouse, key:'e', kind:'emote', size:Math.min(_EMOTE_WHEEL_MAX_SIZE, 330 + favs.length * 11),
+    valid:() => _emoteInCanvas() && VS.activePage?.id === page && _emoteEmitterId() === id,
+    choices:favs.map((em, i) => `<img src="${_esc(em.url)}" alt="${_esc(em.name)}" draggable="false">${i < _EMOTE_SHORTCUT_LIMIT ? `<kbd>${i + 1}</kbd>` : ''}`),
+    center:i => `<strong>${name}</strong>${i === null ? '<b>Émotes</b><span>Souris ou ← → · relâche E</span>' :
+      `<img src="${_esc(favs[i].url)}" alt=""><b>${_esc(favs[i].name)}</b><span>Relâche E</span>`}`,
+    send:i => _vttSendEmote(favs[i].name),
+  });
 }
 
 export async function _ouvrirGestionEmotes() {

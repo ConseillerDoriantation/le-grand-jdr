@@ -58,6 +58,7 @@ let _chatEmotes = [];                              // émotes custom :nom: (worl
 let _lastRenderedLastId = null;                    // dernier msg rendu (scroll intelligent)
 let _imgCache = new Map();                         // imageId → dataUrl (session)
 let _advThread = null, _convoThread = null;         // fils paginés (chat/chat-thread.js)
+let _advPreview = false;
 // Quota : le dernier fil privé fermé reste écouté PARKED_MS. Y revenir (aller-
 // retour vers l'Aventure, tiroir refermé puis rouvert) ne relance pas la requête.
 const PARKED_MS = 30_000;
@@ -157,7 +158,7 @@ export async function initChat(uid) {
   if (gen !== _chatGen || _adv() !== advAtStart || (STATE.user?.uid || null) !== _uid) return;
   _reads = reads; _readsSaved = { ...reads };
 
-  _subscribeAdv();
+  _subscribeAdv(_open ? 0 : _reads[ADV]);
 
   if (_canWrite()) _unsubGroups = watchMyConvos(_uid,
     list => {
@@ -300,6 +301,7 @@ function _teardownListeners() {
   _unsubGroups = _unsubTyping = _unsubReads = _unsubPresence = null;
   _advThread?.stop(); _convoThread?.stop(); _dropParked();
   _advThread = _convoThread = null;
+  _advPreview = false;
   clearTimeout(_typingClearTimer); clearTimeout(_typingRenderTimer);
 }
 
@@ -331,13 +333,13 @@ function _updateOnlineDots() {
 }
 
 // Abonnements messages : fil paginé (« Messages plus anciens » = 1 page de plus).
-function _newThread(convoId, onChange, onError) {
+function _newThread(convoId, onChange, onError, since = 0) {
   // Fil lié à son aventure : après un changement de portée (avant le prochain
   // initChat), une page ou une tête élargie n'ouvre rien dans la nouvelle.
   const adventureId = _adv();
   const thread = createMessageThread({
     watch: (range, onList, onErr) => (_adv() === adventureId
-      ? watchConvoMessages(convoId, range, onList, onErr)
+      ? watchConvoMessages(convoId, { ...range, since }, onList, onErr)
       : () => {}),
     pageSize: HISTORY,
     // Message local sans horodatage serveur : pas de curseur possible (une
@@ -348,19 +350,21 @@ function _newThread(convoId, onChange, onError) {
   });
   return thread;
 }
-function _subscribeAdv() {
+function _subscribeAdv(since = 0) {
   _advThread?.stop(); _advThread = null;
+  _advPreview = Number.isFinite(since) && since > 0 && since <= Date.now();
   if (!_adv()) return;
   _advThread = _newThread(ADV,
     thread => { if (thread !== _advThread) return; _advMsgs = thread.messages(); _onData(ADV); },
     (thread, err) => {
+      if (thread === _advThread && _advPreview && err?.code === 'failed-precondition') return _subscribeAdv();
       console.warn('[chat] adv', err?.code, err?.message || err);
       if (thread === _advThread && err?.code === 'permission-denied') {
         thread.stop();
         _advMsgs = [];
         _onData(ADV);
       }
-    });
+    }, _advPreview ? since : 0);
   _advThread.start();
 }
 function _subscribeConvo(id) {
@@ -971,6 +975,7 @@ function _syncPinnedLayout() {
 function _openDrawer(convoId = null) {
   _open = true; _view = 'convo'; _sheet = null;
   _subscribePresence(); _clearEchoes();
+  if (_advPreview) _subscribeAdv();
   _switchConversation(convoId || _openId || ADV, true);
   _renderDrawer(); _renderTab(); _syncPinnedLayout();
 }

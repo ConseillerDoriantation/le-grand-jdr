@@ -14,5 +14,5 @@ test('les actions qui échouent seulement sur échec critique montrent leur d20 
 test('le résultat naturel des sorts utilitaires est séparé de leur description', () => {
   assert.match(chat, /castEffect \|\| 'Sort activé'\)\.replace/);
   assert.match(chat, /badges: _simulatedBadge\(m\) \+ pmBadge \+ rollBadge/);
-  assert.match(chat, /\$\{natural\}[\s\S]*vtt-log-text/);
+  assert.match(chat, /class="vtt-log-formula">\$\{_esc\(effect\)\} \$\{natural\}/);
 });

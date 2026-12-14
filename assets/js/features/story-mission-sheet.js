@@ -14,6 +14,8 @@ import { bindScopedActions } from '../shared/scoped-actions.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { _esc, foldText } from '../shared/html.js';
+import { textColor } from '../shared/format.js';
+import { storyDay } from './story-reading.js';
 import { attachDropAndCrop } from '../shared/image-crop.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { getMyCharacters } from '../shared/char-stats.js';
@@ -56,7 +58,7 @@ const plural = (n, one, many = `${one}s`) => n > 1 ? many : one;
 const MM = {
   id: null, item: null, draft: false, stack: [], menu: null, query: '',
   editDescription: false, confirm: '', save: 'idle', saveTimer: 0,
-  agenda: null, acts: [], openToken: 0, onDeleted: null,
+  agenda: null, axisColors: null, acts: [], openToken: 0, onDeleted: null,
 };
 
 const handlers = {};
@@ -73,7 +75,7 @@ const achievements = () => getCachedCollection('achievements') || [];
 const groupsOf = (id) => quests().filter(q => q.missionId === id)
   .sort((a, b) => (a.titre || '').localeCompare(b.titre || '', 'fr'));
 const current = () => MM.item;
-const storyById = id => stories().find(item => item.id === id) || null;
+const storyById = id => visibleStories().find(item => item.id === id) || null;
 const groupById = id => quests().find(item => item.id === id) || null;
 
 function knownAxes() {
@@ -81,12 +83,13 @@ function knownAxes() {
 }
 function axisColor(axis) {
   if (!axis) return '#7a8fa8';
+  if (MM.axisColors?.has(axis)) return MM.axisColors.get(axis);
   const axes = knownAxes();
   return COLORS[Math.max(0, axes.indexOf(axis)) % COLORS.length];
 }
 function statusConfig(item) { return STATUS[item?.statut] || STATUS['En attente']; }
 function progressOf(item) {
-  const values = groupsOf(item?.id).map(g => Number(g.reussite)).filter(Number.isFinite);
+  const values = groupsOf(item?.id).filter(g => g.reussite != null && g.reussite !== '').map(g => Number(g.reussite)).filter(Number.isFinite);
   if (values.length) return { value: Math.round(values.reduce((sum, n) => sum + n, 0) / values.length), count: values.length };
   if (item?.statut === 'Terminée') return { value: 100, count: 0 };
   if (item?.statut === 'Échouée') return { value: 0, count: 0 };
@@ -166,9 +169,9 @@ function headerHtml(item) {
     </div>
     <div class="mm-id">
       ${previous ? `<button type="button" class="mm-back" data-mm-action="back">${icon('back', 13)} ${_esc(previous.titre || 'Mission précédente')}</button>` : ''}
-      <div class="mm-eyebrow"><span>${_esc(item.acte || 'Acte I')}</span><span>·</span><span>${item.type === 'event' ? 'Événement' : 'Mission'}</span>${item.axe ? `<span>·</span><span style="color:${axisColor(item.axe)}">● ${_esc(item.axe)}</span>` : ''}</div>
+      <div class="mm-eyebrow"><span>${_esc(item.acte || 'Acte I')}</span><span>·</span><span>${item.type === 'event' ? 'Événement' : 'Mission'}</span>${item.axe ? `<span>·</span><span style="color:${textColor(axisColor(item.axe))}">● ${_esc(item.axe)}</span>` : ''}</div>
       ${STATE.isAdmin ? `<input class="mm-title ed-in" value="${_esc(item.titre || '')}" placeholder="Nom de la mission…" data-mm-action="commit" data-mm-on="change" data-field="titre" aria-label="Titre de la mission">` : `<h2 class="mm-title">${_esc(item.titre || 'Sans titre')}</h2>`}
-      <div class="mm-meta"><span class="mm-badge" style="--c:${status.color}">${status.icon} ${_esc(item.statut || 'En attente')}</span>${item.date ? `<span>${icon('calendar', 13)}${_esc(item.date)}</span>` : ''}${item.lieu ? `<span>${icon('pin', 13)}${_esc(item.lieu)}</span>` : ''}${item.visibleJoueurs === false ? `<span class="mm-secret">${icon('eyeOff', 13)}Cachée aux joueurs</span>` : ''}</div>
+      <div class="mm-meta"><span class="mm-badge" style="--c:${status.color}">${status.icon} ${_esc(item.statut || 'En attente')}</span>${item.date ? `<span>${icon('calendar', 13)}${_esc(storyDay(item.date))}</span>` : ''}${item.lieu ? `<span>${icon('pin', 13)}${_esc(item.lieu)}</span>` : ''}${item.visibleJoueurs === false ? `<span class="mm-secret">${icon('eyeOff', 13)}Cachée aux joueurs</span>` : ''}</div>
     </div>
     <div class="mm-tools">
       <div class="mm-tools-row">${list.length > 1 ? `<div class="mm-nav"><button type="button" class="mm-icon" data-mm-action="nav" data-delta="-1" aria-label="Mission précédente">${icon('left')}</button><span>${index + 1} / ${list.length}</span><button type="button" class="mm-icon" data-mm-action="nav" data-delta="1" aria-label="Mission suivante">${icon('right')}</button></div>` : ''}<button type="button" class="mm-icon" data-mm-action="close" aria-label="Fermer">${icon('x', 18)}</button></div>
@@ -214,7 +217,7 @@ function groupHtml(group, missionId) {
   return `<article class="mm-group" style="--outcome:${status.color}"><div class="mm-group-top"><h4>${_esc(group.titre || 'Groupe')}</h4><span class="mm-badge" style="--c:${status.color}">${status.label}</span>${success != null ? `<b class="mm-group-percent">${success}<small>%</small></b>` : ''}</div>${success != null ? `<div class="mm-group-bar"><i style="width:${success}%"></i></div>` : ''}<div class="mm-members">${parts.length ? parts.map(p => participantChip(p, group.id)).join('') : '<span class="mm-none">Aucun membre.</span>'}</div>${notes.length ? `<ul class="mm-group-notes">${notes.map(note => `<li>${_esc(note)}</li>`).join('')}</ul>` : ''}${group.recompense ? `<div class="mm-group-reward"><span>Récompense</span><b>${_esc(group.recompense)}</b></div>` : ''}${action ? `<div class="mm-group-footer">${action}</div>` : ''}</article>`;
 }
 function groupsHtml(item) {
-  if (MM.draft) return `<div class="mm-locked">🔒 Crée d'abord la mission pour ajouter des groupes et permettre aux joueurs de la rejoindre.</div>`;
+  if (MM.draft) return `<div class="mm-locked">Crée d'abord la mission pour ajouter des groupes et permettre aux joueurs de la rejoindre.</div>`;
   const groups = groupsOf(item.id);
   const mixed = groups.length > 1 && new Set(groups.map(g => g.statut)).size > 1;
   return `<section class="mm-section"><div class="mm-section-head"><h3>Groupes</h3><span class="mm-count">${groups.length}</span>${mixed ? '<span class="mm-warn">⚠ Issues différentes</span>' : ''}<span class="mm-spacer"></span>${STATE.isAdmin && groups.length ? `<button type="button" class="mm-btn small" data-mm-action="group-new">${icon('plus', 13)} Nouveau groupe</button>` : ''}</div>${groups.length ? `<div class="mm-groups">${groups.map(group => groupHtml(group, item.id)).join('')}</div>` : STATE.isAdmin ? `<button type="button" class="mm-empty-action" data-mm-action="group-new">${icon('plus', 15)} Créer un premier groupe — les joueurs pourront le rejoindre</button>` : '<p class="mm-none">Aucun groupe ouvert pour cette mission.</p>'}</section>`;
@@ -476,18 +479,20 @@ function installKeyboard() {
   }, true);
 }
 
-export async function openMissionSheet(id = null, { onDeleted = null } = {}) {
+export async function openMissionSheet(id = null, { onDeleted = null, act = null, axisColors = null } = {}) {
+  if (!id && !STATE.isAdmin) return;
   const token = ++MM.openToken;
   await ensureData();
   if (token !== MM.openToken) return;
   MM.onDeleted = onDeleted;
+  MM.axisColors = axisColors;
   MM.stack = []; MM.menu = null; MM.query = ''; MM.editDescription = false; MM.confirm = ''; MM.save = 'idle';
   if (id) {
     const item = storyById(id); if (!item) { showNotif('Mission introuvable.', 'error'); return; }
     MM.id = id; MM.item = { ...item, liens: [...(item.liens || [])] }; MM.draft = false;
   } else {
-    const activeAct = MM.acts.includes('Acte I') ? 'Acte I' : (MM.acts[0] || 'Acte I');
-    const maxOrder = Math.max(0, ...stories().filter(item => item.acte === activeAct).map(item => Number(item.ordre) || 0));
+    const activeAct = act && MM.acts.includes(act) ? act : 'Acte I';
+    const maxOrder = Math.max(0, ...stories().filter(item => (item.acte || 'Acte I') === activeAct).map(item => Number(item.ordre) || 0));
     MM.id = null; MM.draft = true; MM.item = { id: '', type: 'mission', titre: '', acte: activeAct, axe: '', date: '', lieu: '', description: '', imageUrl: '', statut: 'En cours', visibleJoueurs: true, liens: [], ordre: maxOrder + 1, participants: [] };
   }
   openModal('', '<div id="mission-modal-host"></div>');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange } from '../assets/js/features/vtt/vtt-summon-utils.js';
+import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange, summonCastStats } from '../assets/js/features/vtt/vtt-summon-utils.js';
 
 test('une invocation ou sentinelle est temporaire, contrairement aux personnages et PNJ', () => {
   assert.equal(isTemporarySummonToken({ summonKind:'invocation' }), true);
@@ -32,4 +32,20 @@ test('un token sans réserve propre ne reçoit pas de PM d’invocation', () => 
   assert.equal(resolveInvocationManaChange({ summonKind:'invocation', pmMax:0 }, 4), null);
   assert.equal(resolveInvocationManaChange({ characterId:'char-1', pmMax:10 }, 4), null);
   assert.equal(resolveInvocationManaChange({ summonKind:'invocation', pmMax:10 }, 'invalide'), null);
+});
+
+test('le sélecteur et le pion appliquent les mêmes runes et gardent les PV persistants', () => {
+  const def = { stats:{ pv:10, ca:11, attaque:'1d4', portee:4 }, currentHp:6 };
+  const base = summonCastStats(def);
+  const enhanced = summonCastStats(def,{ nbProt:2, nbP:1, nbCh:1, nbAmp:1 });
+  assert.equal(enhanced.pv,base.pv + 10);
+  assert.equal(enhanced.hp,6);
+  assert.equal(enhanced.ca,base.ca + 4);
+  assert.equal(enhanced.toucher,base.toucher + 2);
+  assert.equal(enhanced.attaque,'2d4');
+  assert.equal(enhanced.deplacement,base.deplacement + 3);
+  assert.equal(enhanced.portee,4);
+  assert.equal(summonCastStats({ ...def,currentHp:0 }).hp,0);
+  assert.equal(summonCastStats({ ...def,currentHp:'err' }).hp,base.pv);
+  assert.equal(summonCastStats({ ...def,currentHp:1000 }).hp,base.pv);
 });

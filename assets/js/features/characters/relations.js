@@ -1,5 +1,8 @@
 import { STATE } from '../../core/state.js';
-import { getCachedCollection, loadCollection, updateInCol } from '../../data/firestore.js';
+import { getCachedCollection, getCurrentAdventureId, loadCollection, loadCollectionWhere, getDocData, batchSaveInCol, updateInCol } from '../../data/firestore.js';
+import {
+  DEFAULT_AFFINITE_TYPE, _defaultAffiniteTypes, _sortAffiniteTypes, visibleNpcOpinion, npcFeeling, journalFeelingChanges,
+} from '../../shared/npc-affinities.js';
 import { charSession } from '../../shared/char-session.js';
 import { getCharacterById } from '../../shared/character-state.js';
 import { _esc, plural } from '../../shared/html.js';
@@ -39,9 +42,10 @@ function _icon(name, cls = '') {
 }
 
 function _state(c, canEdit) {
+  _resetScope();
   let ui = UI.get(c.id);
   if (!ui) {
-    ui = { q: '', level: 'all', sort: 'proximity', open: null, order: null, add: false, addQ: '', linkQ: '', flash: null };
+    ui = { q: '', level: 'all', sort: 'proximity', open: null, order: null, add: false, addQ: '', linkQ: '', detail: false };
     UI.set(c.id, ui);
   }
   ui.canEdit = canEdit;
@@ -60,7 +64,7 @@ function _syncCharacter(c) {
 }
 
 function _playerName(c) {
-  return c?.playerName || c?.joueur || c?.ownerPseudo || c?.pseudo || 'joueur';
+  return STATE.adventure?.memberProfiles?.[c?.uid]?.pseudo || c?.playerName || c?.joueur || c?.ownerPseudo || c?.pseudo || 'Joueur';
 }
 
 function _color(name) {
@@ -78,10 +82,11 @@ function _view(c, rel, index) {
   const getChar = id => getCharacterById(id, null);
   const kind = relationKind(rel, getChar);
   const target = kind === 'pc' ? getChar(rel.charId) : null;
-  const name = target?.nom || rel.nom || 'Sans nom';
+  const npc = kind === 'npc' ? _npcById(rel.npcId) : null;
+  const name = target?.nom || npc?.nom || rel.nom || 'Sans nom';
   const sub = kind === 'pc'
     ? [rel.role || target?.classe, _playerName(target)].filter(Boolean).join(' · ')
-    : (rel.role || (kind === 'npc' ? 'PNJ' : 'Sans fiche'));
+    : (rel.role || npc?.role || (kind === 'npc' ? 'PNJ' : 'Sans fiche'));
   return {
     c, rel, index, kind, target, name, sub,
     level: relationLevel(rel.sent),
@@ -114,65 +119,87 @@ function _chip(level) {
 
 // Portrait PNJ lu sur sa fiche (non recopié dans la relation, cf. compactRelation).
 function _npcById(id) {
-  const npcs = _npcCandidates || getCachedCollection('npcs') || [];
-  return npcs.find(npc => npc?.id === id) || null;
+  return _npcList().find(npc => npc?.id === id && (STATE.isAdmin || npc.embauchable !== false)) || null;
 }
 
 function _avatar(view) {
   const image = view.kind === 'pc' ? characterPortraitSrc(view.target) : relationImage(view.rel, _npcById);
   const color = view.kind === 'pc' ? (view.target?.auraColor || _color(view.name)) : _color(view.name);
   const classes = ['rl-av', view.kind === 'npc' ? 'npc' : '', view.kind === 'free' ? 'free' : '', image ? 'img' : ''].filter(Boolean).join(' ');
-  return `<span class="${classes}" style="--c:${_esc(color)}${image ? `;--img:url('${_esc(image)}')` : ''}" role="img" aria-label="${_esc(view.name)}">${image ? '' : _esc(_initial(view.name))}</span>`;
-}
-
-function _theirsCell(value) {
-  if (!value) return '<span class="rl-none">Rien noté</span>';
-  return `${_chip(value.level)}${value.label ? `<span class="rl-etq">${_esc(value.label)}</span>` : ''}`;
+  return `<span class="${classes}" style="--c:${_esc(color)}" aria-hidden="true">${image ? `<img loading="lazy" src="${_esc(image)}" alt="">` : _esc(_initial(view.name))}</span>`;
 }
 
 function _rowButton(c, view, ui) {
-  const reciprocal = _reciprocal(c, view);
-  return `<button type="button" class="rl-row" data-action="csRelToggle" data-idx="${view.index}" aria-expanded="${ui.open === view.index}">
-    <span class="rl-who">${_avatar(view)}<span><b>${_highlight(view.name, ui.q)}</b><small><span class="t">${_highlight(view.sub, ui.q)}</span></small></span></span>
-    <span class="rl-mine"><span class="rl-l1">${_chip(view.level)}${view.label ? `<span class="rl-etq">${_highlight(view.label, ui.q)}</span>` : ''}</span>${view.rel.note ? `<span class="rl-nt">${_highlight(view.rel.note, ui.q)}</span>` : ''}</span>
-    ${view.kind === 'pc' ? `<span class="rl-theirs">${_theirsCell(reciprocal)}</span>` : ''}${_icon('chev', 'rl-chev')}
+  const who = view.target?.ownerPseudo || view.sub;
+  const detail = view.kind === 'pc' ? who : view.sub;
+  return `<button type="button" class="rl-row" data-action="csRelToggle" data-idx="${view.index}"
+    aria-pressed="${ui.open === view.index}" aria-controls="rl-detail">
+    ${_avatar(view)}
+    <span class="rl-title"><b>${_highlight(view.name, ui.q)}</b><small>${_highlight(detail, ui.q)}</small></span>
+    ${_chip(view.level)}
   </button>`;
 }
 
 function _source(c, view) {
-  if (view.kind === 'pc') return `${_icon('user')}<span>Personnage de ${_esc(_playerName(view.target))}</span> · <button type="button" class="rl-src-link" data-nav-page="characters" data-nav-sub="${_esc(`${view.target.id}/journal`)}">Ouvrir la fiche</button>`;
-  if (view.kind === 'npc') return `${_icon('book')}<span>Fiche PNJ</span> · <button type="button" class="rl-src-link" data-nav-page="npcs" data-nav-sub="${_esc(`${view.rel.npcId}/fiche`)}">Ouvrir</button><span>· son avis sur ${_esc(c.nom || 'ce personnage')} y figure</span>`;
-  return `${_icon('feather')}<span>Sans fiche</span>`;
+  if (view.kind === 'pc') return `<button type="button" class="rl-src-link" data-nav-page="characters" data-nav-sub="${_esc(`${view.target.id}/journal`)}">Fiche personnage ${_icon('chev')}</button>`;
+  if (view.kind === 'npc' && _npcById(view.rel.npcId)) return `<button type="button" class="rl-src-link" data-nav-page="npcs" data-nav-sub="${_esc(`${view.rel.npcId}/fiche`)}">Fiche PNJ ${_icon('chev')}</button>`;
+  return '';
+}
+
+function _readOpinion(value) {
+  if (!value) return '<p class="rl-dim">Pas encore d’avis.</p>';
+  return `<div class="rl-l1">${_chip(value.level)}${value.inherited ? '<span class="rl-hint">Attitude du groupe</span>' : ''}
+    ${value.label ? `<strong>${_esc(value.label)}</strong>` : ''}</div>
+    ${value.rel?.role ? `<p class="rl-kv">${_esc(value.rel.role)}</p>` : ''}
+    ${value.note || value.rel?.note ? `<p class="rl-quote">${_esc(value.note || value.rel.note)}</p>` : ''}`;
 }
 
 function _mineEditor(c, view, ui) {
-  const disabled = ui.canEdit ? '' : ' disabled';
-  if (!ui.canEdit) {
-    return `<div class="rl-eh"><span class="rl-k">${_esc(c.nom)} envers ${_esc(view.name)}</span></div>
-      <div class="rl-l1">${_chip(view.level)}${view.label ? `<span class="rl-etq">${_esc(view.label)}</span>` : ''}</div>
-      ${view.rel.role ? `<p class="rl-kv">Pour ${_esc(c.nom)} : <b>${_esc(view.rel.role)}</b></p>` : ''}
-      ${view.rel.note ? `<p class="rl-quote">${_esc(view.rel.note)}</p>` : '<p class="rl-dim">Aucune note.</p>'}
-      <div class="rl-eb"><span class="rl-src">${_source(c, view)}</span></div>`;
-  }
-  return `<div class="rl-eh"><span class="rl-k">${_esc(c.nom)} envers ${_esc(view.name)}</span><span class="rl-ok" data-rel-saved aria-live="polite">${_icon('check')} Enregistré</span></div>
+  const title = `<div class="rl-eh"><h4>${_esc(c.nom)} envers ${_esc(view.name)}</h4>
+    ${ui.canEdit ? `<span class="rl-ok" data-rel-saved aria-live="polite">${_icon('check')} Enregistré</span>` : ''}</div>`;
+  if (!ui.canEdit) return title + _readOpinion(view);
+  const target = `data-idx="${view.index}"`;
+  const field = (key, name, placeholder, value) => `<label class="rl-fld"><span>${name}</span>
+    <input class="rl-in" value="${_esc(value)}" data-input="csRelFieldInput" data-blur="csRelFieldBlur" ${target}
+      data-field="${key}" placeholder="${placeholder}" autocomplete="off"></label>`;
+  const types = view.kind === 'npc' ? _types(ui) : SUGGESTIONS.map(label => ({ label }));
+  const suggestions = types.map(item => {
+    const color = /^#[\da-f]{6}$/i.test(item.couleur) ? item.couleur : 'var(--action-text)';
+    return `<button type="button" class="rl-sug" style="--rl-label:${color}" data-action="csRelSuggestion"
+      ${target} data-value="${_esc(item.label)}" aria-pressed="${view.label === item.label}">${item.emoji ? `<span aria-hidden="true">${_esc(item.emoji)}</span>` : ''}${_esc(item.label)}</button>`;
+  }).join('');
+  return `${title}
     <div class="rl-scale" role="group" aria-label="Avis de ${_esc(c.nom)}">
-      <button type="button" class="rl-sc none" data-action="csRelSetLevel" data-idx="${view.index}" data-level="" aria-pressed="${view.level == null}"${disabled}>Pas d’avis</button>
-      ${RELATION_LEVELS.map((level, index) => `<button type="button" class="rl-sc" style="--lc:${level.color}" data-action="csRelSetLevel" data-idx="${view.index}" data-level="${level.key}" aria-pressed="${view.level === index}" title="${_esc(level.description)}"${disabled}><i></i>${level.label}</button>`).join('')}
+      <button type="button" class="rl-sc none" data-action="csRelSetLevel" ${target} data-level="" aria-pressed="${view.level == null}">Pas d’avis</button>
+      ${RELATION_LEVELS.map((level, index) => `<button type="button" class="rl-sc" style="--lc:${level.color}" data-action="csRelSetLevel" ${target} data-level="${level.key}" aria-pressed="${view.level === index}" title="${_esc(level.description)}"><i></i>${level.label}</button>`).join('')}
     </div>
-    ${view.kind === 'free' ? `<label class="rl-fld"><span class="rl-lb">Nom</span><input class="rl-in" value="${_esc(view.rel.nom)}" data-input="csRelFieldInput" data-blur="csRelFieldBlur" data-idx="${view.index}" data-field="nom" autocomplete="off"></label>` : ''}
     <div class="rl-ff">
-      <label class="rl-fld"><span class="rl-lb">Qui est-ce pour ${_esc(c.nom)} ? <em>facultatif</em></span><input class="rl-in" value="${_esc(view.rel.role || '')}" data-input="csRelFieldInput" data-blur="csRelFieldBlur" data-idx="${view.index}" data-field="role" placeholder="Sœur, mentor, créancier…" autocomplete="off"></label>
-      <label class="rl-fld"><span class="rl-lb">En un mot <em>facultatif</em></span><input class="rl-in" value="${_esc(view.label)}" data-input="csRelFieldInput" data-blur="csRelFieldBlur" data-idx="${view.index}" data-field="sentiment" placeholder="Pacte, dette, ami fidèle…" autocomplete="off"><span class="rl-sugs">${SUGGESTIONS.map(suggestion => `<button type="button" class="rl-sug" data-action="csRelSuggestion" data-idx="${view.index}" data-value="${_esc(suggestion)}">${_esc(suggestion)}</button>`).join('')}</span></label>
+      ${view.kind === 'free' ? field('nom', 'Nom', 'Nom du contact', view.name) : ''}
+      ${field('role', 'Rôle', 'Sœur, marchand, ancien maître…', view.rel.role || '')}
+      <div class="rl-label-field">
+        ${field('sentiment', 'Étiquette', 'Choisir ou écrire…', view.label)}
+        <button type="button" class="rl-pick-label" data-action="csRelLabels" aria-expanded="false" aria-controls="rl-labels" aria-label="Choisir une étiquette">${_icon('chev')}</button>
+      </div>
     </div>
-    <label class="rl-fld"><span class="rl-lb">Note <em>· visible du groupe et du MJ</em></span><textarea class="rl-ta" rows="3" data-input="csRelFieldInput" data-blur="csRelFieldBlur" data-idx="${view.index}" data-field="note" placeholder="Histoire, dette, secret, dernière rencontre…">${_esc(view.rel.note || '')}</textarea></label>
-    <div class="rl-eb"><span class="rl-src">${_source(c, view)}</span><button type="button" class="rl-btn dng" data-action="csRelDelete" data-idx="${view.index}">${_icon('trash')} Supprimer</button></div>`;
+    <div class="rl-presets" id="rl-labels" hidden>
+      <div class="rl-labels-title"><span>${view.kind === 'npc' ? 'Étiquettes du MJ' : 'Suggestions'}</span>
+        <button class="rl-btn" type="button" ${target} data-value="" data-action="csRelSuggestion">Sans étiquette</button>
+      </div>
+      <div class="rl-sugs">${suggestions}</div>
+    </div>
+    <label class="rl-fld"><span>Note <em>Visible par le groupe et le MJ</em></span>
+      <textarea class="rl-ta" rows="3" data-input="csRelFieldInput" data-blur="csRelFieldBlur" ${target} data-field="note" placeholder="Ce qui les lie, une promesse, un souvenir…">${_esc(view.rel.note || '')}</textarea>
+    </label>`;
 }
 
-function _theirsEditor(c, view) {
-  const value = _reciprocal(c, view);
-  const heading = `<div class="rl-eh"><span class="rl-k">${_esc(view.name)} envers ${_esc(c.nom)}</span>${value ? `<span class="rl-hint">noté par ${_esc(_playerName(view.target))}</span>` : ''}</div>`;
-  if (!value) return `${heading}<p class="rl-dim">${_esc(view.name)} n’a encore rien noté sur ${_esc(c.nom)}. Son avis apparaîtra ici dès qu’il sera ajouté sur sa fiche.</p>`;
-  return `${heading}<div class="rl-l1">${_chip(value.level)}${value.label ? `<span class="rl-etq">${_esc(value.label)}</span>` : ''}</div>${value.rel.role ? `<p class="rl-kv">Pour ${_esc(view.name)} : <b>${_esc(value.rel.role)}</b></p>` : ''}${value.rel.note ? `<p class="rl-quote">${_esc(value.rel.note)}</p>` : ''}`;
+function _theirsEditor(c, view, ui) {
+  const npc = view.kind === 'npc';
+  const value = npc
+    ? visibleNpcOpinion(_npcById(view.rel.npcId), _entry(c, view.rel.npcId), ui.thresholds, _types(ui))
+    : _reciprocal(c, view);
+  return `<div class="rl-eh"><h4>${_esc(view.name)} envers ${_esc(c.nom)}</h4></div>
+    ${_readOpinion(value)}
+    ${!npc && value ? `<small class="rl-hint">Renseigné par ${_esc(_playerName(view.target))}</small>` : ''}`;
 }
 
 function _candidateView(kind, item) {
@@ -188,7 +215,7 @@ function _candidateButton(c, ui, kind, item, action, done = false) {
 
 function _allCandidates(c) {
   const pcs = (STATE.characters || []).filter(item => item?.id && item.id !== c.id);
-  const npcs = (_npcCandidates || []).filter(item => STATE.isAdmin || item.embauchable !== false);
+  const npcs = _npcList().filter(item => STATE.isAdmin || item.embauchable !== false);
   return { pcs, npcs };
 }
 
@@ -204,21 +231,35 @@ function _linkEditor(c, view, ui) {
   const q = normalizeRelationText(ui.linkQ);
   const results = q ? all.filter(candidate => !linkedIds.has(candidate.item.id)
     && normalizeRelationText(`${candidate.item.nom} ${candidate.item.role || ''} ${candidate.item.classe || ''} ${_playerName(candidate.item)}`).includes(q)).slice(0, 5) : [];
-  return `<div class="rl-eh"><span class="rl-k">Lier à une fiche</span></div>
+  return `<div class="rl-eh"><h4>Lier à une fiche</h4></div>
     ${matched ? `<p class="rl-dim">Une fiche porte ce nom :</p><div class="rl-tos col">${_candidateButton(c, ui, matched.kind, matched.item, 'csRelLink')}</div>` : `<p class="rl-dim">Lie cette relation à une fiche pour suivre son portrait et, pour un personnage, afficher son avis en retour.</p>`}
     <label class="rl-q sm">${_icon('search')}<input type="search" value="${_esc(ui.linkQ)}" placeholder="Chercher un PNJ ou un compagnon…" data-input="csRelLinkSearch" autocomplete="off"></label>
-    ${results.length ? `<div class="rl-tos col">${results.map(candidate => _candidateButton(c, ui, candidate.kind, candidate.item, 'csRelLink')).join('')}</div>` : q ? '<p class="rl-dim">Aucune fiche ne correspond.</p>' : ''}`;
+    <div class="rl-link-results">${results.length ? `<div class="rl-tos col">${results.map(candidate => _candidateButton(c, ui, candidate.kind, candidate.item, 'csRelLink')).join('')}</div>` : q ? '<p class="rl-dim">Aucune fiche ne correspond.</p>' : ''}</div>`;
 }
 
 function _editor(c, view, ui) {
-  const twoColumns = view.kind === 'pc' || (view.kind === 'free' && ui.canEdit);
-  return `<div class="rl-ed${twoColumns ? '' : ' one'}"><div class="rl-ec">${_mineEditor(c, view, ui)}</div>${twoColumns ? `<div class="rl-ec">${view.kind === 'pc' ? _theirsEditor(c, view) : _linkEditor(c, view, ui)}</div>` : ''}</div>`;
+  const who = `<div class="rl-head">${_avatar(view)}
+    <div><h3>${_esc(view.name)}</h3><span>${_esc(view.sub)}</span></div>
+    ${_source(c, view)}
+    ${ui.canEdit ? `<button type="button" class="rl-btn dng" data-action="csRelDelete" data-idx="${view.index}" aria-label="Supprimer la relation" title="Supprimer la relation">${_icon('trash')}</button>` : ''}</div>`;
+  if (view.kind === 'npc' && ui.failed) return `${who}<p class="rl-dim">Les avis du PNJ sont indisponibles.</p><button type="button" class="rl-btn" data-action="csRelRetry">Réessayer</button>`;
+  if (view.kind === 'npc' && !ui.affinities) return `${who}<p class="rl-dim" role="status">Chargement des avis…</p>`;
+  const free = view.kind === 'free';
+  return `<div class="rl-intro">${who}
+    ${free ? '' : `<aside class="rl-reciprocal">${_theirsEditor(c, view, ui)}</aside>`}
+  </div>
+  <div class="rl-ed">
+    <div class="rl-ec">${_mineEditor(c, view, ui)}</div>
+    ${free && ui.canEdit ? `<aside class="rl-ec">${_linkEditor(c, view, ui)}</aside>` : ''}
+  </div>`;
 }
+
 
 function _relationRows(c, ui) {
   const query = normalizeRelationText(ui.q);
   const seenTargets = new Set();
-  const views = (c.relations || []).map((rel, index) => _view(c, rel, index)).filter(view => {
+  const views = (c.relations || []).map((rel, index) => rel && _view(c, rel, index)).filter(view => {
+    if (!view) return false;
     const targetKey = view.kind === 'pc' ? `pc:${view.rel.charId}` : view.kind === 'npc' ? `npc:${view.rel.npcId}` : '';
     if (!targetKey) return true;
     if (seenTargets.has(targetKey)) return false;
@@ -242,45 +283,20 @@ function _relationRows(c, ui) {
   };
 }
 
-function _ghost(c, target, ui) {
-  const view = _view(c, { charId: target.id }, -1);
-  return `<li class="rl-li ghost"><div class="rl-row"><span class="rl-who">${_avatar(view)}<span><b>${_highlight(view.name, ui.q)}</b><small><span class="t">${_esc(view.sub)}</span></small></span></span><span class="rl-mine">${ui.canEdit ? `<button type="button" class="rl-btn gh rl-rep" data-action="csRelRespond" data-target-id="${_esc(target.id)}">${_icon('reply')} Répondre</button>` : ''}</span><span class="rl-theirs">${_theirsCell(_reciprocal(c, view))}</span><span></span></div></li>`;
-}
-
-function _section(c, ui, kind, visible, pending) {
-  const labels = {
-    pc: ['Le groupe', ''], npc: ['PNJ', ''], free: ['Autres liens', 'Sans fiche : famille, passé, contacts…'],
-  };
-  const targets = new Set();
-  const total = (c.relations || []).filter(rel => {
-    const relKind = relationKind(rel, id => getCharacterById(id, null));
-    if (relKind !== kind) return false;
-    const target = relKind === 'pc' ? `pc:${rel.charId}` : relKind === 'npc' ? `npc:${rel.npcId}` : '';
-    if (!target) return true;
-    if (targets.has(target)) return false;
-    targets.add(target);
-    return true;
-  }).length;
-  const filtered = Boolean(ui.q || ui.level !== 'all');
-  const solo = kind !== 'pc';
-  return `<section class="rl-sec${solo ? ' solo' : ''}"><header class="rl-sh"><h3>${labels[kind][0]}</h3><span class="n">${filtered && total ? `${visible.length} / ${total}` : total || ''}</span>${labels[kind][1] ? `<small>${labels[kind][1]}</small>` : ''}${kind === 'pc' ? `<button type="button" class="lnk" data-nav-page="players" data-nav-sub="relations/characters/${encodeURIComponent(c.id)}/declared">${_icon('net')} Réseau du groupe</button>` : ''}</header>
-    <ul class="rl-list"><li class="rl-hd" aria-hidden="true"><span>Qui</span><span>Avis de ${_esc(c.nom)}</span>${solo ? '' : '<span>En retour</span>'}<span></span></li>
-      ${visible.map(view => `<li class="rl-li${ui.open === view.index ? ' open' : ''}${ui.flash === view.index ? ' fl' : ''}" data-rel-idx="${view.index}">${_rowButton(c, view, ui)}${ui.open === view.index ? _editor(c, view, ui) : ''}</li>`).join('')}
-      ${pending.length ? `<li class="rl-pd">${_icon('reply')}${pending.length === 1 ? `${_esc(pending[0].nom)} a` : 'Ils ont'} noté un lien avec ${_esc(c.nom)} — sans réponse</li>${pending.map(target => _ghost(c, target, ui)).join('')}` : ''}
-    </ul></section>`;
-}
-
-function _toolbar(c, ui) {
-  const counts = key => (c.relations || []).filter(rel => key === 'none' ? relationLevel(rel.sent) == null : relationLevel(rel.sent) === key).length;
-  const filter = (value, label, count, color = '', cls = '') => `<button type="button" class="rl-f${cls}" data-action="csRelFilter" data-level="${value}" aria-pressed="${String(ui.level) === String(value)}"${color ? ` style="--lc:${color}"` : ''}${count || value === 'all' ? '' : ' disabled'}>${color || cls ? '<i></i>' : ''}${label} <em>${count}</em></button>`;
-  const noOpinion = counts('none');
-  return `<div class="rl-bar"><label class="rl-q">${_icon('search')}<input type="search" value="${_esc(ui.q)}" placeholder="Nom, rôle, note…" data-input="csRelSearch" autocomplete="off" aria-label="Chercher dans les relations"><button type="button" class="rl-qx" data-action="csRelClearSearch" aria-label="Effacer">${_icon('x')}</button></label>
-    <div class="rl-lvf" role="group" aria-label="Filtrer par avis">${filter('all', 'Tous', (c.relations || []).length)}${RELATION_LEVELS.map((level, index) => filter(index, level.label, counts(index), level.color)).join('')}${noOpinion ? filter('none', 'Pas d’avis', noOpinion, '', ' none') : ''}</div>
-    <div class="rl-seg" role="group" aria-label="Trier"><button type="button" data-action="csRelSort" data-sort="proximity" aria-pressed="${ui.sort === 'proximity'}">Proximité</button><button type="button" data-action="csRelSort" data-sort="az" aria-pressed="${ui.sort === 'az'}">A → Z</button></div></div>`;
+function _patchCandidates(c, ui) {
+  const box = document.querySelector('#rl-detail .rl-add-results');
+  if (box) box.innerHTML = _addResults(c, ui);
 }
 
 function _addPanel(c, ui) {
-  if (!_npcCandidates) return `<div class="rl-add"><div class="rl-ah"><div><b>Nouvelle relation</b><small>Chargement des fiches disponibles…</small></div><button type="button" class="rl-x" data-action="csRelCloseAdd" aria-label="Fermer">${_icon('x')}</button></div></div>`;
+  return `<section class="rl-add">
+    <div class="rl-eh"><h3>Nouvelle relation</h3><button type="button" class="rl-btn" data-action="csRelCloseAdd" aria-label="Fermer">${_icon('x')}</button></div>
+    <label class="rl-q">${_icon('search')}<input type="search" value="${_esc(ui.addQ)}" placeholder="Nom, joueur, lieu, métier…" data-input="csRelAddSearch" autocomplete="off" aria-label="Avec qui ?"></label>
+    <div class="rl-add-results">${_addResults(c, ui)}</div>
+  </section>`;
+}
+
+function _addResults(c, ui) {
   const q = normalizeRelationText(ui.addQ);
   const { pcs, npcs } = _allCandidates(c);
   const has = (kind, id) => (c.relations || []).some(rel => kind === 'pc' ? rel.charId === id : rel.npcId === id);
@@ -293,36 +309,94 @@ function _addPanel(c, ui) {
   }
   visibleNpcs = sortRelations(visibleNpcs, 'az');
   const max = q ? 8 : 6;
-  return `<div class="rl-add" role="dialog" aria-label="Nouvelle relation"><div class="rl-ah"><div><b>Nouvelle relation</b><small>Un compagnon, un PNJ, ou quelqu’un qui n’a pas de fiche.</small></div><button type="button" class="rl-x" data-action="csRelCloseAdd" aria-label="Fermer">${_icon('x')}</button></div>
-    <label class="rl-q lg">${_icon('search')}<input type="search" value="${_esc(ui.addQ)}" placeholder="Chercher un nom…" data-input="csRelAddSearch" autocomplete="off" aria-label="Avec qui ?"></label>
+  return `
     ${visiblePcs.length ? `<div class="rl-ag"><span class="rl-k">Le groupe</span><div class="rl-tos">${visiblePcs.map(item => _candidateButton(c, ui, 'pc', item, 'csRelPick', has('pc', item.id))).join('')}</div></div>` : ''}
+    ${ui.failed ? '<p class="rl-dim">Les PNJ sont indisponibles. <button type="button" class="rl-btn" data-action="csRelRetry">Réessayer</button></p>' : ''}
     ${visibleNpcs.length ? `<div class="rl-ag"><span class="rl-k">PNJ</span><div class="rl-tos">${visibleNpcs.slice(0, max).map(item => _candidateButton(c, ui, 'npc', item, 'csRelPick', has('npc', item.id))).join('')}</div>${visibleNpcs.length > max ? `<p class="rl-dim">+ ${visibleNpcs.length - max} autres — affine la recherche.</p>` : ''}</div>` : ''}
-    ${q ? `${!visiblePcs.length && !visibleNpcs.length ? '<p class="rl-dim">Aucune fiche ne porte ce nom.</p>' : ''}<button type="button" class="rl-freeb" data-action="csRelPickFree">${_icon('plus')} Ajouter « ${_esc(ui.addQ.trim())} » sans fiche</button>` : '<p class="rl-dim">Quelqu’un sans fiche — une sœur, un ancien maître ? Tape son nom.</p>'}</div>`;
+    ${q ? `${!visiblePcs.length && !visibleNpcs.length ? '<p class="rl-dim">Aucune fiche ne porte ce nom.</p>' : ''}<button type="button" class="rl-freeb" data-action="csRelPickFree">${_icon('plus')} Ajouter « ${_esc(ui.addQ.trim())} » sans fiche</button>` : '<p class="rl-dim">Quelqu’un sans fiche — une sœur, un ancien maître ? Tape son nom.</p>'}`;
+}
+function _levelOptions(c, ui) {
+  const count = key => (c.relations || []).filter(r => relationLevel(r?.sent) === key).length;
+  const option = (v, label, n) => `<option value="${v}"${String(ui.level) === String(v) ? ' selected' : ''}>${label}${n != null ? ` (${n})` : ''}</option>`;
+  return option('all', 'Tous les avis') + RELATION_LEVELS.map((l,i) => option(i,l.label,count(i))).join('') + option('none','Pas d’avis',count(null));
 }
 
-function _empty(c, ui) {
-  return `<div class="rl-empty">${_icon('users')}<b>${ui.canEdit ? 'Aucune relation notée' : `${_esc(c.nom)} n’a noté aucune relation`}</b><p>${ui.canEdit ? `Note ce que ${_esc(c.nom)} pense de ses compagnons, des PNJ croisés et de ses proches.` : 'Ses liens avec le groupe, les PNJ et ses proches apparaîtront ici.'}</p>${ui.canEdit ? `<button type="button" class="rl-btn pri" data-action="csRelOpenAdd">${_icon('plus')} Noter une relation</button>` : ''}</div>`;
+function _patchCounts(c, ui) {
+  const filter = document.querySelector('#char-relations [data-change=csRelFilter]');
+  if (filter) filter.innerHTML = _levelOptions(c, ui);
+}
+
+function _toolbar(c, ui) {
+  return `<div class="rl-bar">
+    <label class="rl-q">${_icon('search')}<input type="search" value="${_esc(ui.q)}" placeholder="Nom, rôle, note…" data-input="csRelSearch" autocomplete="off" aria-label="Chercher dans les relations"></label>
+    <select aria-label="Filtrer par avis" data-change="csRelFilter">
+      ${_levelOptions(c, ui)}
+    </select>
+    <select aria-label="Trier les relations" data-change="csRelSort">
+      <option value="proximity"${ui.sort === 'proximity' ? ' selected' : ''}>Proximité</option>
+      <option value="az"${ui.sort === 'az' ? ' selected' : ''}>Nom A–Z</option>
+    </select>
+    <button type="button" class="rl-btn rl-network" data-nav-page="players" data-nav-sub="relations/characters/${encodeURIComponent(c.id)}/declared">${_icon('net')} Réseau du groupe</button>
+  </div>`;
+}
+
+function _directory(c, ui, rows, pending) {
+  const section = (name, html, n) => n ? `<section class="rl-sec">
+    <h3>${name} <span>${n}</span></h3><ul>${html}</ul></section>` : '';
+  const group = (name, list) => section(name, list.map(view => `<li class="rl-li" data-rel-idx="${view.index}">${_rowButton(c, view, ui)}</li>`).join(''), list.length);
+  const waiting = pending.map(target => {
+    const view = _view(c, { charId:target.id }, -1);
+    return `<li><button type="button" class="rl-row" data-action="csRelRespond" data-target-id="${_esc(target.id)}">
+      ${_avatar(view)}<span class="rl-title"><b>${_esc(target.nom)}</b><small>${_esc(_reciprocal(c,view)?.label || view.sub)}</small></span>
+      <span class="rl-answer">${_icon('reply')} Répondre</span></button></li>`;
+  }).join('');
+  return group('Compagnons', rows.pc) + group('PNJ', rows.npc) + group('Autres liens', rows.free)
+    + section('Sans réponse', waiting, pending.length);
+}
+
+function _workspace(c, ui) {
+  const rows = _relationRows(c, ui);
+  const pending = ui.canEdit && ui.level === 'all' ? pendingRelations(c, STATE.characters || [])
+    .filter(target => normalizeRelationText(target.nom).includes(normalizeRelationText(ui.q))) : [];
+  const visible = [...rows.pc, ...rows.npc, ...rows.free];
+  const selected = visible.find(item => item.index === ui.open) || visible[0];
+  ui.open = selected?.index ?? null;
+  const directory = _directory(c, ui, rows, pending);
+  const empty = rows.all.length || ui.q || ui.level !== 'all'
+    ? '<div class="jr-empty"><h3>Aucun résultat</h3><button type="button" class="jr-btn" data-action="csRelReset">Effacer les filtres</button></div>'
+    : `<div class="jr-empty">${_icon('users')}<h3>Aucune relation</h3><p>${ui.canEdit ? 'Ajoute un compagnon, un PNJ ou un contact sans fiche.' : 'Ce personnage n’a pas encore de relation.'}</p></div>`;
+  const right = ui.add ? _addPanel(c, ui)
+    : selected ? _editor(c, selected, ui)
+    : directory ? '<p class="rl-dim">Choisis « Répondre » pour ajouter ton avis.</p>' : '';
+  if (!right) return empty;
+  return `<div class="rl-split" data-detail="${ui.detail || ui.add}" data-adding="${ui.add}">
+    <div class="rl-index">${directory || empty}</div>
+    <div class="rl-detail" id="rl-detail" tabindex="-1">
+      ${ui.add ? '' : '<button type="button" class="rl-btn rl-back" data-action="csRelBack">‹ Relations</button>'}
+      <div class="rl-content">${right}</div>
+    </div>
+  </div>`;
 }
 
 function _inner(c, canEdit) {
   const ui = _state(c, canEdit);
-  const pending = canEdit ? pendingRelations(c, STATE.characters || []) : [];
-  const query = normalizeRelationText(ui.q);
-  const visiblePending = ui.level === 'all' ? pending.filter(target => !query || normalizeRelationText(target.nom).includes(query)) : [];
-  const rows = _relationRows(c, ui);
-  const add = ui.add ? _addPanel(c, ui) : '';
-  if (!(c.relations || []).length) return `${add}${_empty(c, ui)}${visiblePending.length ? _section(c, ui, 'pc', [], visiblePending) : ''}`;
-  const sections = [
-    ['pc', rows.pc, visiblePending], ['npc', rows.npc, []], ['free', rows.free, []],
-  ].filter(([, visible, ghosts]) => visible.length || ghosts.length);
-  return `${add}${_toolbar(c, ui)}${sections.length ? sections.map(([kind, visible, ghosts]) => _section(c, ui, kind, visible, ghosts)).join('') : `<div class="rl-empty sm"><b>Aucune relation ne correspond</b><p>Modifie la recherche ou le palier sélectionné.</p><button type="button" class="rl-btn gh" data-action="csRelReset">Tout afficher</button></div>`}`;
+  return `${_toolbar(c, ui)}<div class="rl-work">${_workspace(c, ui)}</div>`;
+}
+
+function _hydrate(c, ui) {
+  return _ensureOpinions(c, ui).then(() => {
+    if (UI.get(c.id) !== ui || _char()?.id !== c.id || !document.getElementById('char-relations')) return;
+    if (ui.add) _patchCandidates(c, ui);
+    else if (c.relations?.[ui.open]?.npcId) _rerender({ keepScroll:true });
+    else _patchDirectory(c, ui);
+  });
 }
 
 export function renderCharRelations(c, canEdit) {
-  // Les portraits PNJ viennent de la collection `npcs` (session-live une fois chargée).
-  if (!_npcCandidates && !getCachedCollection('npcs') && (c.relations || []).some(rel => rel?.npcId)) {
-    _ensureCandidates().then(() => _rerender()).catch(() => {});
-  }
+  _resetScope();
+  const ui = _state(c, canEdit);
+  const linked = (c.relations || []).some(rel => rel?.npcId);
+  if (linked || ui.add) _hydrate(c, ui);
   return `<div class="rl" id="char-relations" data-char-id="${_esc(c.id)}">${_inner(c, canEdit)}</div>`;
 }
 
@@ -347,48 +421,53 @@ function _syncJournalTab(c, canEdit) {
   badge.title = `${plural(pending, 'lien')} sans réponse`;
 }
 
-function _rerender({ focus = '', preserveSelection = false, scrollIndex = null } = {}) {
-  const c = _char();
-  const root = document.getElementById('char-relations');
-  if (!c || !root) return;
-  const active = document.activeElement;
-  const selector = focus || (active && root.contains(active) ? active.dataset.input || active.dataset.blur || '' : '');
-  const start = preserveSelection && active?.selectionStart;
-  const end = preserveSelection && active?.selectionEnd;
-  root.innerHTML = _inner(c, charSession.getCanEditChar());
-  _syncJournalTab(c, charSession.getCanEditChar());
-  let next = null;
-  if (focus) next = root.querySelector(focus);
-  else if (selector) next = root.querySelector(`[data-input="${selector}"], [data-blur="${selector}"]`);
-  next?.focus({ preventScroll: true });
-  if (next && start != null && next.setSelectionRange) next.setSelectionRange(start, end);
-  if (scrollIndex != null) requestAnimationFrame(() => {
-    root.querySelector(`.rl-li[data-rel-idx="${scrollIndex}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  });
+function _rerender({ focus = '', keepScroll = false, scrollIndex = null } = {}) {
+  const c = _char(), root = document.getElementById('char-relations');
+  if (!c || root?.dataset.charId !== c.id) return;
   const ui = _state(c, charSession.getCanEditChar());
-  if (ui.flash != null) {
-    const flashed = ui.flash;
-    setTimeout(() => { if (ui.flash === flashed) ui.flash = null; }, 1700);
+  const directoryTop = root.querySelector('.rl-index')?.scrollTop || 0;
+  const detailTop = root.querySelector('.rl-detail')?.scrollTop || 0;
+  root.querySelector('.rl-work').innerHTML = _workspace(c, ui);
+  const index = root.querySelector('.rl-index');
+  const detail = root.querySelector('.rl-detail');
+  if (index && !ui.q) index.scrollTop = directoryTop;
+  if (detail && keepScroll) detail.scrollTop = detailTop;
+  _syncJournalTab(c, ui.canEdit);
+  const search = root.querySelector('.rl-bar input');
+  if (search && search.value !== ui.q) search.value = ui.q;
+  _patchCounts(c, ui);
+  if (focus) root.querySelector(focus)?.focus({ preventScroll:true });
+  if (detail && !index?.getClientRects().length && (ui.detail || ui.add)) {
+    if (!keepScroll) detail.scrollIntoView({ block:'start' });
+  } else if (scrollIndex != null) {
+    root.querySelector(`[data-rel-idx="${scrollIndex}"]`)?.scrollIntoView({ block:'nearest' });
   }
 }
 
-function _patchOpenRow(c, index, { toolbar = false } = {}) {
+function _patchDirectory(c, ui) {
+  const root = document.getElementById('char-relations');
+  if (!root || root.dataset.charId !== c.id) return;
+  _patchCounts(c, ui);
+  for (const row of root.querySelectorAll('.rl-li[data-rel-idx]')) {
+    const index = Number(row.dataset.relIdx);
+    const rel = c.relations[index];
+    if (rel) row.innerHTML = _rowButton(c, _view(c, rel, index), ui);
+  }
+  const linkField = root.querySelector('[data-input=csRelLinkSearch]');
+  if (linkField) _csRelLinkSearch(linkField);
+}
+
+function _patchOpenRow(c, index) {
   const ui = _state(c, charSession.getCanEditChar());
-  const row = document.querySelector(`#char-relations .rl-li[data-rel-idx="${index}"] > .rl-row`);
-  if (row && c.relations?.[index]) {
-    const template = document.createElement('template');
-    template.innerHTML = _rowButton(c, _view(c, c.relations[index], index), ui).trim();
-    row.replaceWith(template.content.firstElementChild);
-  }
-  if (toolbar) {
-    const bar = document.querySelector('#char-relations .rl-bar');
-    if (bar) {
-      const template = document.createElement('template');
-      template.innerHTML = _toolbar(c, ui).trim();
-      bar.replaceWith(template.content.firstElementChild);
-    }
-  }
-  _syncJournalTab(c, charSession.getCanEditChar());
+  const row = document.querySelector(`#char-relations .rl-li[data-rel-idx="${index}"]`);
+  if (!c.relations?.[index]) return;
+  const view = _view(c, c.relations[index], index);
+  if (row) row.innerHTML = _rowButton(c, view, ui);
+  const name = document.querySelector('#rl-detail .rl-head h3');
+  if (name) { name.textContent = view.name; name.nextElementSibling.textContent = view.sub; }
+  const heading = document.querySelector('#rl-detail .rl-ed .rl-eh h4');
+  if (heading) heading.textContent = `${c.nom} envers ${view.name}`;
+  document.querySelectorAll('#rl-detail .rl-sug').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.value === view.label)));
 }
 
 function _pin(c, ui) {
@@ -399,25 +478,127 @@ function _pin(c, ui) {
     .map(view => view.index);
 }
 
-async function _ensureCandidates() {
-  if (_npcCandidates) return _npcCandidates;
-  const cached = getCachedCollection('npcs');
-  if (cached) { _npcCandidates = cached; return cached; }
-  if (!_npcCandidatesPromise) _npcCandidatesPromise = loadCollection('npcs').then(items => (_npcCandidates = items || [])).finally(() => { _npcCandidatesPromise = null; });
+// Le carnet n'a besoin que des avis du personnage courant. Le cache de la
+// page PNJ fait foi s'il existe ; à froid, pas d'abonnement à toute l'aventure.
+let _scope = '';
+function _resetScope() {
+  const scope = getCurrentAdventureId() + ':' + STATE.user?.uid;
+  if (scope === _scope) return;
+  _scope = scope;
+  UI.clear();
+  _npcCandidates = null;
+  _npcCandidatesPromise = null;
+  for (const { timer } of SAVE_TIMERS.values()) clearTimeout(timer);
+  SAVE_TIMERS.clear();
+}
+
+function _npcList() {
+  return getCachedCollection('npcs') || _npcCandidates || [];
+}
+
+function _ensureCandidates() {
+  const current = getCachedCollection('npcs');
+  if (current) { _npcCandidates = current; return Promise.resolve(current); }
+  if (_npcCandidatesPromise) return _npcCandidatesPromise;
+  const scope = _scope;
+  _npcCandidatesPromise = loadCollection('npcs').then(items => {
+    if (scope === _scope) _npcCandidates = items;
+    return items;
+  }).finally(() => { if (scope === _scope) _npcCandidatesPromise = null; });
   return _npcCandidatesPromise;
 }
 
-async function _persist(c, before, { quiet = false } = {}) {
+function _entry(c, id) {
+  return _state(c, charSession.getCanEditChar()).affinities?.find(item => item.npcId === id && item.charId === c.id);
+}
+function _types(ui) {
+  return [DEFAULT_AFFINITE_TYPE, ...(ui.types || [])].filter(type => type?.label);
+}
+
+function _adoptFeelings(c, entries) {
+  // Les anciennes fiches ne portent qu'une copie du ressenti. Ne jamais
+  // recopier un document d'exception entier dans une fiche personnage.
+  let changed = false;
+  const relations = (c.relations || []).map((rel, i) => {
+    if (!rel?.npcId || SAVE_TIMERS.has(`${c.id}:${i}`)) return rel;
+    const value = npcFeeling(entries.find(a => a.npcId === rel.npcId && a.charId === c.id));
+    if (!value || Object.keys(value).every(key => value[key] === (rel[key] || ''))) return rel;
+    changed = true;
+    return { ...rel, ...value };
+  });
+  if (changed) { c.relations = relations; _syncCharacter(c); }
+}
+
+async function _loadOpinions(c, ui) {
+  const full = getCachedCollection('npc_affinites');
+  const settings = name => full
+    ? full.find(item => item.id === name)
+    : getDocData('npc_affinites', name);
+  const items = await _ensureCandidates();
+  if (UI.get(c.id) !== ui) return;
+  const [data, types, thresholds] = await Promise.all([
+    full || loadCollectionWhere('npc_affinites', 'charId', '==', c.id, { throwOnError:true }),
+    settings('npc_affinite_types'),
+    items.some(n => n.affinite?.mode === 'valeur') ? settings('npc_affinite_seuils') : null,
+  ]);
+  if (UI.get(c.id) !== ui) return;
+  ui.affinities = data.filter(item => item.charId === c.id && item.npcId);
+  ui.thresholds = thresholds || undefined;
+  ui.types = _sortAffiniteTypes(Array.isArray(types?.types) ? types.types : _defaultAffiniteTypes());
+  if (_char()?.id === c.id) _adoptFeelings(_char(), ui.affinities);
+  ui.failed = false;
+}
+
+function _ensureOpinions(c, ui) {
+  if (ui.loading) return ui.loading;
+  ui.failed = false;
+  ui.loading = _loadOpinions(c, ui)
+    .catch(error => {
+      console.warn('[relations] avis PNJ indisponibles', error);
+      ui.failed = true;
+    })
+    .finally(() => { ui.loading = null; });
+  return ui.loading;
+}
+
+function _showSaved(c) {
+  if (_char()?.id !== c.id) return;
+  const saved = document.querySelector('#char-relations [data-rel-saved]');
+  if (!saved) return;
+  saved.classList.add('on');
+  setTimeout(() => saved.classList.remove('on'), 1600);
+}
+
+async function _write(c, before, restoreOpinion) {
+  const ui = UI.get(c.id);
+  if (!ui || !ui.canEdit || _scope !== getCurrentAdventureId() + ':' + STATE.user?.uid) throw new Error('Fiche inactive');
   c.relations = compactRelations(c.relations || []);
   const payload = c.relations.map(rel => ({ ...rel }));
+  const changes = journalFeelingChanges(c, before, ui.affinities || [], STATE.user?.uid, restoreOpinion);
+  if (!changes.length) {
+    await updateInCol('characters', c.id, { relations:payload });
+  } else {
+    if (!ui.affinities || ui.failed) throw new Error('Affinités indisponibles');
+    await batchSaveInCol([{ col:'characters', id:c.id, data:{ relations:payload } }, ...changes]);
+    for (const { id, data } of changes) {
+      const current = ui.affinities.find(item => item.id === id);
+      if (current) Object.assign(current, data);
+      else ui.affinities.push({ id, ...data });
+    }
+  }
+  _showSaved(c);
+}
+
+async function _readyToLink(c, ui) {
+  if (!ui.affinities || ui.failed) await _ensureOpinions(c, ui);
+  if (ui.failed) showNotif('Impossible de vérifier les avis du PNJ.', 'error');
+  return !ui.failed && _char()?.id === c.id && UI.get(c.id) === ui && ui.canEdit;
+}
+
+async function _persist(c, before, { quiet = false, restoreOpinion } = {}) {
   _syncCharacter(c);
   try {
-    await updateInCol('characters', c.id, { relations: payload });
-    const saved = document.querySelector('#char-relations [data-rel-saved]');
-    if (saved) {
-      saved.classList.add('on');
-      setTimeout(() => saved.classList.remove('on'), 1600);
-    }
+    await _write(c, before, restoreOpinion);
     return true;
   } catch (error) {
     console.error('[relations]', error);
@@ -433,15 +614,10 @@ async function _persistTextFields(c, index, originals) {
   const relation = c.relations?.[index];
   if (!relation) return;
   const attempted = Object.fromEntries(Object.keys(originals).map(field => [field, relation[field] ?? '']));
-  c.relations = compactRelations(c.relations || []);
-  const payload = c.relations.map(rel => ({ ...rel }));
+  const before = c.relations.slice();
+  before[index] = { ...relation, ...originals };
   try {
-    await updateInCol('characters', c.id, { relations: payload });
-    const saved = document.querySelector('#char-relations [data-rel-saved]');
-    if (saved) {
-      saved.classList.add('on');
-      setTimeout(() => saved.classList.remove('on'), 1600);
-    }
+    await _write(c, before);
   } catch (error) {
     console.error('[relations text]', error);
     const current = c.relations?.[index];
@@ -460,7 +636,8 @@ async function _persistTextFields(c, index, originals) {
 
 function _mutate(index, patch) {
   const c = _char();
-  if (!c?.relations?.[index]) return null;
+  if (!charSession.getCanEditChar() || !c?.relations?.[index]) return null;
+  if (Object.entries(patch).every(([key, value]) => (c.relations[index][key] || '') === value)) return null;
   const before = c.relations.map(rel => ({ ...rel }));
   c.relations = c.relations.map((rel, i) => i === index ? { ...rel, ...patch } : rel);
   _syncCharacter(c);
@@ -500,58 +677,81 @@ function _cancelCharacterFieldSaves(c) {
 }
 
 export async function _csV3AddRelation() {
-  const c = _char(); if (!c) return;
-  const ui = _state(c, charSession.getCanEditChar());
-  ui.add = true; ui.addQ = ''; ui.open = null; ui.order = null;
-  _rerender();
-  await _ensureCandidates();
-  _rerender({ focus: '.rl-add input[type="search"]' });
+  const c = _char(); if (!c || !charSession.getCanEditChar()) return;
+  const ui = _state(c, true);
+  ui.add = true; ui.addQ = ''; ui.order = null;
+  _rerender({ focus:'.rl-add input[type="search"]' });
+  if (!ui.affinities || ui.failed) await _hydrate(c, ui);
 }
 
 export function _csRelCloseAdd() {
   const c = _char(); if (!c) return;
-  const ui = _state(c, charSession.getCanEditChar()); ui.add = false; ui.addQ = ''; _rerender();
+  const ui = _state(c, charSession.getCanEditChar());
+  ui.add = false; ui.addQ = ''; ui.detail = false;
+  _rerender({ focus:'.rl-row[aria-pressed=true]', scrollIndex:ui.open });
+}
+
+export function _csRelRetry() {
+  const c = _char();
+  if (c) return _hydrate(c, _state(c, charSession.getCanEditChar()));
 }
 
 export function _csRelSearch(el) {
   const c = _char(); if (!c) return;
-  const ui = _state(c, charSession.getCanEditChar()); ui.q = el.value; ui.open = null; ui.order = null;
-  _rerender({ focus: '.rl-q input[data-input="csRelSearch"]', preserveSelection: true });
+  const ui = _state(c, charSession.getCanEditChar());
+  ui.q = el.value; ui.detail = false; ui.add = false; ui.order = null;
+  _rerender();
 }
 
 export function _csRelAddSearch(el) {
   const c = _char(); if (!c) return;
   const ui = _state(c, charSession.getCanEditChar()); ui.addQ = el.value;
-  _rerender({ focus: '.rl-add input[data-input="csRelAddSearch"]', preserveSelection: true });
+  _patchCandidates(c, ui);
 }
 
 export function _csRelLinkSearch(el) {
   const c = _char(); if (!c) return;
   const ui = _state(c, charSession.getCanEditChar()); ui.linkQ = el.value;
-  _rerender({ focus: '.rl-ed input[data-input="csRelLinkSearch"]', preserveSelection: true });
+  if (!ui.affinities && !ui.loading && !ui.failed) _hydrate(c, ui);
+  const rel = c.relations?.[ui.open];
+  const host = el.closest('.rl-ec');
+  if (!rel || !host) return;
+  const template = document.createElement('template');
+  template.innerHTML = _linkEditor(c, _view(c, rel, ui.open), ui);
+  host.querySelector('.rl-link-results')?.replaceWith(template.content.querySelector('.rl-link-results'));
 }
 
-export function _csRelClearSearch() { const c = _char(); if (!c) return; const ui = _state(c, charSession.getCanEditChar()); ui.q = ''; ui.open = null; ui.order = null; _rerender({ focus: '.rl-q input' }); }
-export function _csRelReset() { const c = _char(); if (!c) return; const ui = _state(c, charSession.getCanEditChar()); ui.q = ''; ui.level = 'all'; ui.open = null; ui.order = null; _rerender(); }
+export function _csRelReset() {
+  const c = _char(); if (!c) return;
+  const ui = _state(c, charSession.getCanEditChar());
+  ui.q = ''; ui.level = 'all'; ui.order = null; ui.detail = false;
+  _rerender({ focus:'.rl-bar input' });
+}
 
 export function _csRelFilter(el) {
   const c = _char(); if (!c) return;
   const ui = _state(c, charSession.getCanEditChar());
-  const value = el.dataset.level;
-  ui.level = value !== 'all' && String(ui.level) === value ? 'all' : value;
-  ui.open = null; ui.order = null; _rerender();
+  ui.level = el.value; ui.detail = false; ui.order = null; ui.add = false;
+  _rerender();
 }
 
-export function _csRelSort(el) { const c = _char(); if (!c) return; const ui = _state(c, charSession.getCanEditChar()); ui.sort = el.dataset.sort === 'az' ? 'az' : 'proximity'; ui.open = null; ui.order = null; _rerender(); }
+export function _csRelSort(el) {
+  const c = _char(); if (!c) return;
+  const ui = _state(c, charSession.getCanEditChar());
+  ui.sort = el.value === 'az' ? 'az' : 'proximity'; ui.order = null;
+  _rerender();
+}
 
 export async function _csRelToggle(el) {
   const c = _char(); if (!c) return;
   const ui = _state(c, charSession.getCanEditChar());
   const index = Number(el.dataset.idx);
-  if (ui.open === index) { ui.open = null; ui.order = null; ui.linkQ = ''; ui.flash = index; _rerender({ focus: `[data-action="csRelToggle"][data-idx="${index}"]` }); return; }
-  ui.open = index; ui.linkQ = ''; _pin(c, ui); _rerender();
-  const view = _view(c, c.relations[index], index);
-  if (view.kind === 'free' && ui.canEdit) { await _ensureCandidates(); if (ui.open === index) _rerender(); }
+  if (!c.relations?.[index]) return;
+  ui.open = index; ui.detail = true; ui.add = false; ui.linkQ = ''; _pin(c, ui);
+  _rerender({ focus:'#rl-detail' });
+  if (c.relations[index].npcId || (!c.relations[index].charId && ui.canEdit)) {
+    if (!ui.affinities && !ui.loading) await _hydrate(c, ui);
+  }
 }
 
 export async function _csRelSetLevel(el) {
@@ -559,6 +759,7 @@ export async function _csRelSetLevel(el) {
   const c = _char(); const rel = c?.relations?.[index]; if (!rel) return;
   const oldLevel = RELATION_LEVELS[relationLevel(rel.sent)];
   const patch = { sent: el.dataset.level || '' };
+  if ((rel.sent || '') === patch.sent) return;
   if (oldLevel && normalizeRelationText(rel.sentiment) === normalizeRelationText(oldLevel.label)) patch.sentiment = '';
   const changed = _mutate(index, patch); if (!changed) return;
   document.querySelectorAll('#char-relations .rl-scale [data-action="csRelSetLevel"]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.level === patch.sent)));
@@ -566,14 +767,32 @@ export async function _csRelSetLevel(el) {
     const input = document.querySelector(`#char-relations [data-input="csRelFieldInput"][data-idx="${index}"][data-field="sentiment"]`);
     if (input) input.value = '';
   }
-  _patchOpenRow(changed.c, index, { toolbar: true });
+  _patchOpenRow(changed.c, index);
+  _patchCounts(changed.c, _state(c, true));
   await _persist(changed.c, changed.before);
 }
 
+export function _csRelLabels(open) {
+  const panel = document.querySelector('#rl-labels');
+  if (!panel) return;
+  panel.hidden = !(open ?? panel.hidden);
+  const trigger = document.querySelector('.rl-pick-label');
+  trigger.setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) {
+    panel.scrollIntoView({ block:'nearest' });
+  } else if (panel.contains(document.activeElement)) {
+    trigger.focus({ preventScroll:true });
+  }
+}
+
 export async function _csRelSuggestion(el) {
-  const index = Number(el.dataset.idx); const changed = _mutate(index, { sentiment: el.dataset.value || '' }); if (!changed) return;
+  const index = Number(el.dataset.idx);
+  const value = el.getAttribute('aria-pressed') === 'true' ? '' : el.dataset.value || '';
+  _csRelLabels(false);
+  const changed = _mutate(index, { sentiment:value });
+  if (!changed) return;
   const input = document.querySelector(`#char-relations [data-input="csRelFieldInput"][data-idx="${index}"][data-field="sentiment"]`);
-  if (input) input.value = el.dataset.value || '';
+  if (input) input.value = value;
   _patchOpenRow(changed.c, index);
   await _persist(changed.c, changed.before);
 }
@@ -587,6 +806,7 @@ export function _csRelFieldInput(el) {
 export function _csRelFieldBlur(el) { _flushFieldSave(Number(el.dataset.idx)); }
 
 export async function _csRelDelete(el) {
+  if (!charSession.getCanEditChar()) return;
   const c = _char(); const index = Number(el.dataset.idx); const original = c?.relations?.[index]; if (!original) return;
   _cancelCharacterFieldSaves(c);
   const before = c.relations.map(rel => ({ ...rel }));
@@ -595,28 +815,37 @@ export async function _csRelDelete(el) {
   const ui = _state(c, charSession.getCanEditChar()); ui.open = null; ui.order = null; _rerender();
   if (!await _persist(c, before)) return;
   showNotif(`Relation avec ${name} supprimée.`, 'success', { duration: 6500, action: { label: 'Annuler', onClick: async () => {
-    const undoBefore = c.relations.map(rel => ({ ...rel }));
-    c.relations.splice(Math.min(index, c.relations.length), 0, original); _syncCharacter(c); ui.flash = index; _rerender();
-    await _persist(c, undoBefore);
+    const current = _char();
+    if (current?.id !== c.id || UI.get(c.id) !== ui || !charSession.getCanEditChar()) return;
+    if (current.relations.some(rel => (original.npcId && rel.npcId === original.npcId) || (original.charId && rel.charId === original.charId))) return;
+    const undoBefore = current.relations.map(rel => ({ ...rel }));
+    ui.open = Math.min(index, current.relations.length);
+    current.relations.splice(ui.open, 0, original);
+    ui.order = null;
+    _syncCharacter(current); _rerender({ scrollIndex: ui.open });
+    await _persist(current, undoBefore);
   } } });
 }
 
 async function _addTarget(kind, id) {
-  const c = _char(); if (!c) return;
-  const ui = _state(c, charSession.getCanEditChar());
+  const c = _char(); if (!c || !charSession.getCanEditChar()) return;
+  const ui = _state(c, true);
+  if (kind === 'npc' && !await _readyToLink(c, ui)) return;
+  ui.detail = true;
   const existing = (c.relations || []).findIndex(rel => kind === 'pc' ? rel.charId === id : rel.npcId === id);
   ui.add = false; ui.addQ = ''; ui.q = ''; ui.level = 'all';
   if (existing >= 0) {
     ui.open = existing; _pin(c, ui);
-    _rerender({ focus: `[data-rel-idx="${existing}"] .rl-scale .rl-sc`, scrollIndex: existing });
+    _rerender({ focus:'#rl-detail', scrollIndex:existing });
     return;
   }
-  const item = kind === 'pc' ? (STATE.characters || []).find(char => char.id === id) : (_npcCandidates || []).find(npc => npc.id === id);
+  const item = kind === 'pc' ? (STATE.characters || []).find(char => char.id === id) : _npcById(id);
   if (!item) return;
   const before = (c.relations || []).map(rel => ({ ...rel }));
-  const relation = compactRelation({ nom: item.nom || '', role: kind === 'npc' ? (item.role || '') : '', sent: '', sentiment: '', note: '', npcId: kind === 'npc' ? id : '', charId: kind === 'pc' ? id : '', img: '' });
+  const known = kind === 'npc' ? npcFeeling(_entry(c, id)) : null;
+  const relation = compactRelation({ nom: item.nom || '', role: kind === 'npc' ? (item.role || '') : '', sent: '', sentiment: '', note: '', npcId: kind === 'npc' ? id : '', charId: kind === 'pc' ? id : '', img: '', ...known });
   c.relations = [...(c.relations || []), relation]; _syncCharacter(c); ui.open = c.relations.length - 1; _pin(c, ui);
-  _rerender({ focus: `[data-rel-idx="${ui.open}"] .rl-scale .rl-sc`, scrollIndex: ui.open });
+  _rerender({ focus:'#rl-detail', scrollIndex: ui.open });
   await _persist(c, before);
 }
 
@@ -624,27 +853,40 @@ export function _csRelPick(el) { return _addTarget(el.dataset.kind, el.dataset.t
 export function _csRelRespond(el) { return _addTarget('pc', el.dataset.targetId); }
 
 export async function _csRelPickFree() {
-  const c = _char(); if (!c) return;
+  const c = _char(); if (!c || !charSession.getCanEditChar()) return;
   const ui = _state(c, charSession.getCanEditChar()); const name = ui.addQ.trim(); if (!name) return;
   const before = (c.relations || []).map(rel => ({ ...rel }));
   c.relations = [...(c.relations || []), { nom: name, role: '', sent: '', sentiment: '', note: '', npcId: '', charId: '', img: '' }];
-  _syncCharacter(c); ui.add = false; ui.addQ = ''; ui.q = ''; ui.level = 'all'; ui.open = c.relations.length - 1; _pin(c, ui);
-  _rerender({ focus: `[data-rel-idx="${ui.open}"] [data-field="role"]`, scrollIndex: ui.open });
+  _syncCharacter(c); ui.detail = true; ui.add = false; ui.addQ = ''; ui.q = ''; ui.level = 'all'; ui.open = c.relations.length - 1; _pin(c, ui);
+  _rerender({ focus:'[data-field=role]', scrollIndex: ui.open });
   await _persist(c, before);
 }
 
 export async function _csRelLink(el) {
-  const c = _char(); if (!c) return;
+  const c = _char(); if (!c || !charSession.getCanEditChar()) return;
   const ui = _state(c, charSession.getCanEditChar()); const index = ui.open; const rel = c.relations?.[index]; if (!rel) return;
   const kind = el.dataset.kind; const id = el.dataset.targetId;
-  const item = kind === 'pc' ? (STATE.characters || []).find(char => char.id === id) : (_npcCandidates || []).find(npc => npc.id === id);
-  if (!item) return;
+  if (kind === 'npc' && !await _readyToLink(c, ui)) return;
+  const item = kind === 'pc' ? (STATE.characters || []).find(char => char.id === id) : _npcById(id);
+  if (!item || c.relations?.[index] !== rel || c.relations.some(entry => kind === 'pc' ? entry?.charId === id : entry?.npcId === id)) return;
   const before = c.relations.map(entry => ({ ...entry })); const old = { ...rel };
-  c.relations[index] = compactRelation({ ...rel, nom: item.nom || rel.nom, img: '', role: rel.role || (kind === 'npc' ? item.role || '' : ''), charId: kind === 'pc' ? id : '', npcId: kind === 'npc' ? id : '' });
-  _syncCharacter(c); ui.linkQ = ''; ui.order = null; ui.flash = index; _rerender();
+  const known = kind === 'npc' ? npcFeeling(_entry(c, id)) : null;
+  c.relations[index] = compactRelation({
+    ...rel, sent:known?.sent || rel.sent || '', sentiment:known?.sentiment || rel.sentiment || '',
+    note:[...new Set([known?.note, rel.note].filter(Boolean))].join('\n\n'),
+    nom: item.nom || rel.nom, img: '', role: rel.role || (kind === 'npc' ? item.role || '' : ''), charId: kind === 'pc' ? id : '', npcId: kind === 'npc' ? id : '' });
+  _syncCharacter(c); ui.linkQ = ''; ui.order = null; ui.open = index; _rerender();
   if (!await _persist(c, before)) return;
   showNotif(`Relation liée à la fiche de ${item.nom}.`, 'success', { duration: 6500, action: { label: 'Annuler', onClick: async () => {
-    const undoBefore = c.relations.map(entry => ({ ...entry })); c.relations[index] = old; _syncCharacter(c); ui.open = index; _pin(c, ui); _rerender(); await _persist(c, undoBefore);
+    const current = _char();
+    if (current?.id !== c.id || UI.get(c.id) !== ui || !charSession.getCanEditChar()) return;
+    const pos = current.relations.findIndex(entry => (kind === 'pc' ? entry?.charId : entry?.npcId) === id);
+    if (pos < 0) return;
+    const undoBefore = current.relations.map(entry => ({ ...entry }));
+    current.relations[pos] = old;
+    _syncCharacter(current); ui.open = pos; _pin(current, ui);
+    _rerender({ scrollIndex:pos });
+    await _persist(current, undoBefore, { restoreOpinion:known ? { npcId:id, ...known } : null });
   } } });
 }
 
@@ -652,11 +894,20 @@ let _escapeBound = false;
 export function bindRelationKeyboard() {
   if (_escapeBound) return;
   _escapeBound = true;
+  document.addEventListener('click', event => {
+    if (!document.getElementById('rl-labels')) return;
+    if (event.target.closest('.rl-label-field input')) _csRelLabels(true);
+    else if (!event.target.closest('.rl-presets,.rl-label-field')) _csRelLabels(false);
+  });
   document.addEventListener('keydown', event => {
     const root = document.getElementById('char-relations'); if (!root) return;
     const c = _char(); if (!c) return; const ui = _state(c, charSession.getCanEditChar());
-    if (event.key === 'Escape' && ui.add) { event.preventDefault(); event.stopImmediatePropagation(); ui.add = false; ui.addQ = ''; _rerender(); return; }
-    if (event.key === 'Escape' && ui.open != null && root.contains(document.activeElement)) { event.preventDefault(); event.stopImmediatePropagation(); const index = ui.open; ui.open = null; ui.order = null; ui.linkQ = ''; ui.flash = index; _rerender({ focus: `[data-action="csRelToggle"][data-idx="${index}"]` }); return; }
+    if (event.key === 'Escape' && root.querySelector('#rl-labels:not([hidden])')) {
+      event.preventDefault(); event.stopImmediatePropagation(); _csRelLabels(false); return;
+    }
+    if (event.key === 'Escape' && (ui.add || ui.detail) && root.contains(document.activeElement)) {
+      event.preventDefault(); event.stopImmediatePropagation(); _csRelCloseAdd(); return;
+    }
     if (event.key === 'Enter' && event.target?.matches('[data-input="csRelAddSearch"]')) { event.preventDefault(); root.querySelector('.rl-add [data-action="csRelPick"], .rl-add [data-action="csRelPickFree"]')?.click(); }
   }, true);
 }

@@ -21,7 +21,9 @@ test('les portées utilisent des formes agrégées et un seul hit-map de déplac
 test('murs, Contourner, Course et départ de tour partagent le flux v2', () => {
   assert.match(vtt, /RANGE_PATH_MODE_KEY = 'vtt-range-contourner'/);
   assert.match(vtt, /vttWallState\(wall\)/);
-  assert.match(vtt, /await _vttCourir\(moveTokenId\)/);
+  assert.match(vtt, /const route = state\.walls\.length \?/, 'la légende conserve Contourner pour les murs déjà filtrés, même sans champ blocksMovement');
+  assert.match(vtt, /await _moveTo\(moveTokenId, cell\.c, cell\.r, cell\.kind === 'course'\)/);
+  assert.match(vtt, /if \(destination\.kind === 'course'\) patch\.bonusMvt/);
   assert.match(vtt, /marker\.on\('click tap'.*_vttUndoMove\(token\.id\)/s);
   assert.match(vtt, /bonusMvt: 0,\r?\n\s*moveOrigin: deleteField\(\),/);
   assert.ok((vtt.match(/_movementDestination\(/g) || []).length >= 5,
@@ -43,7 +45,7 @@ test('survoler un autre token restaure les portées à leur origine', () => {
   assert.match(hoverEnemy, /_rangeRemovePreview\(\)/);
   assert.doesNotMatch(hoverEnemy, /_rangePreviewPath|moveNodes.*opacity|attackNodes.*visible/,
     'une cible ne doit jamais déplacer ou atténuer les portées du token sélectionné');
-  assert.match(hoverBinding, /hoveredToken\.type === 'enemy'/);
+  assert.match(hoverBinding, /tokenRelationTone\(_rangeState\.token,hoveredToken\)==='hostile'/);
   assert.match(hoverBinding, /else \{\s*_rangeRemovePreview\(\)/s,
     'un allié doit aussi restaurer la portée au lieu de prévisualiser sa case');
 });
@@ -51,8 +53,10 @@ test('survoler un autre token restaure les portées à leur origine', () => {
 test('la légende et les pastilles restent des overlays compacts du canvas', () => {
   assert.match(css, /\.vtt-range-legend\s*\{/);
   assert.match(css, /\.vtt-range-pill\s*\{/);
-  assert.match(css, /font:600 11\.5px\/1\.2/);
+  assert.match(css, /\.vtt-range-legend\s*\{[^}]*pointer-events:none/);
+  assert.match(css, /\.vtt-range-legend\.aside/);
   assert.match(css, /\.vtt-range-swatch\.blocked/);
-  assert.match(css, /\.vtt-range-route:hover,\.vtt-range-route\.active/);
+  assert.match(css, /\.vtt-range-route:is\(:hover,\.active\)/);
+  assert.match(css, /button\.vtt-range-route\s*\{[^}]*pointer-events:auto/);
   assert.match(vtt, /mouseleave\.vttRange/);
 });

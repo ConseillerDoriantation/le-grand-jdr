@@ -310,7 +310,8 @@ function _toNative(canvas, scale, cx, cy) {
   return { x: (cx - r.left) * scaleX, y: (cy - r.top) * scaleY };
 }
 
-function _initialFraming({ natW, natH, ratio, initialRatio }) {
+function _initialFraming({ natW, natH, ratio, initialRatio, startFull }) {
+  if (startFull && !ratio) return { cropX:0, cropY:0, cropW:natW, cropH:natH };
   const r = ratio ? ratio.w / ratio.h : (initialRatio ? initialRatio.w / initialRatio.h : null);
   if (r) {
     let w = natW * 0.85, h = w / r;
@@ -337,6 +338,7 @@ export function attachSelectionCrop({
   dataUrl,
   ratio = null,            // { w, h } verrouille le ratio. null = libre.
   initialRatio = null,     // { w, h } pour un cadrage initial même en ratio libre.
+  startFull = false,      // Optionnel : pas de recadrage implicite en mode libre.
   maxDisplayW = 400,
   showSizeOverlay = true,
   showGridlines = true,
@@ -528,7 +530,10 @@ export function attachSelectionCrop({
     s.natW = img.naturalWidth;
     s.natH = img.naturalHeight;
     const parentWidth = Math.max(0, (canvas.parentElement?.clientWidth || maxDisplayW) - 22);
-    const maxW = Math.min(maxDisplayW, parentWidth || maxDisplayW, img.naturalWidth);
+    // En cadrage libre, un portrait très vertical doit rester manipulable
+    // en entier. Seul le canevas affiché change, jamais la résolution sauvegardée.
+    const heightLimit = startFull && !ratio ? Math.max(150, window.innerHeight * .48) : Infinity;
+    const maxW = Math.min(maxDisplayW, parentWidth || maxDisplayW, s.natW, heightLimit * s.natW / s.natH);
     s.dispScale = maxW / img.naturalWidth;
     canvas.width = img.naturalWidth;
     canvas.height = img.naturalHeight;
@@ -536,7 +541,7 @@ export function attachSelectionCrop({
     canvas.style.height = Math.round(img.naturalHeight * s.dispScale) + 'px';
     canvas.style.maxWidth = 'none';
     canvas.style.maxHeight = 'none';
-    Object.assign(s, _initialFraming({ natW: s.natW, natH: s.natH, ratio, initialRatio }));
+    Object.assign(s, _initialFraming({ natW: s.natW, natH: s.natH, ratio, initialRatio, startFull }));
     draw();
   };
   img.src = dataUrl;
@@ -607,6 +612,7 @@ export function attachDropAndCrop({
   initialUrl = '',
   ratio = null,
   initialRatio = null,
+  startFull = false,
   maxDisplayW = 400,
   showSizeOverlay = true,
   showGridlines = true,
@@ -640,7 +646,7 @@ export function attachDropAndCrop({
     if (cropWrapEl) cropWrapEl.style.display = 'block';
     renderCropping(dataUrl);
     cropper = attachSelectionCrop({
-      canvasId, dataUrl, ratio, initialRatio, maxDisplayW,
+      canvasId, dataUrl, ratio, initialRatio, startFull, maxDisplayW,
       showSizeOverlay, showGridlines, output,
     });
   };

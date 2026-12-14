@@ -11,6 +11,15 @@ const bastion = readSource(new URL('../assets/js/features/bastion.js', import.me
 const bestiary = readSource(new URL('../assets/js/features/bestiary.js', import.meta.url));
 const places = readSource(new URL('../assets/js/features/map/data/places.repo.js', import.meta.url));
 
+test('la cloche reçoit les révélations sans amorcer la galerie complète', () => {
+  const alerts = readSource(new URL('../assets/js/shared/global-qol.js', import.meta.url));
+  const gallery = readSource(new URL('../assets/js/features/achievements.js', import.meta.url));
+  assert.doesNotMatch(alerts, /subscribeCollection\('achievements'/);
+  assert.match(alerts, /subscribeRecentCollection\('achievements'[\s\S]*?field: 'revealedAt', since: new Date\(.+?\), max: 16/);
+  assert.match(gallery, /!payload\.secret && \(!id \|\| ex\?\.secret\)/);
+  assert.match(gallery, /revealedAt: serverTimestampValue\(\)/);
+});
+
 test('page PNJ : lieux et boutique ne sont lus que pour l’édition MJ', () => {
   const load = npcs.slice(npcs.indexOf('async function _load() {'), npcs.indexOf('// ── Helpers types'));
   assert.match(load, /const editor = STATE\.isAdmin;/);

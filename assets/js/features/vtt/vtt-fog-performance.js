@@ -53,6 +53,14 @@ export function vttPinchCameraTransform({
   };
 }
 
+/** Limite le cadrage automatique aux bords du plateau, sans contraindre le panoramique manuel.
+ * Une carte plus petite que la fenêtre reste centrée sur cet axe. Toutes les valeurs sont en pixels écran. */
+export function vttCameraAxis(target, viewport, extent) {
+  if (!(extent > 0) || !(viewport > 0)) return target;
+  if (extent <= viewport) return (viewport - extent) / 2;
+  return Math.max(viewport - extent, Math.min(0, target));
+}
+
 /**
  * Taille, en pixels de canvas, utilisée pour rasteriser une case de la carte.
  * Le canvas est ensuite étiré aux dimensions monde par Konva. La LOS conserve
@@ -121,7 +129,7 @@ export function fogSharedVisionTokens(page, tokens) {
       const width = Math.max(1, Number(token.tokenW ?? token.tokenSize) || 1);
       const height = Math.max(1, Number(token.tokenH ?? token.tokenSize) || 1);
       return Number.isFinite(col) && Number.isFinite(row)
-        && col < cols && row < rows && col + width > 0 && row + height > 0;
+        && col >= 0 && row >= 0 && col + width <= cols && row + height <= rows;
     });
 }
 

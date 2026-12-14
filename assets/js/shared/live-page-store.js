@@ -13,7 +13,7 @@
 //   store.cache       → Map id → mapDoc(doc) ; store.isReady()
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { subscribeCollection } from '../data/firestore.js';
+import { subscribeCollection, subscribeDoc } from '../data/firestore.js';
 
 export function createLivePageStore(collection, { label = collection, mapDoc = doc => doc } = {}) {
   const cache = new Map();
@@ -23,23 +23,63 @@ export function createLivePageStore(collection, { label = collection, mapDoc = d
   let readyPromise = Promise.resolve();
   let resolveReady = null;
 
+  // Sur une fiche isolée, ne conserver que les documents consultés. La
+  // galerie prend le relais au premier instantané de la collection complète.
+  const singles = new Map();
+  function stopSingles() {
+    singles.forEach(entry => entry.stop?.());
+    singles.clear();
+  }
+  function notify(id) {
+    for (const fn of listeners) {
+      try { fn(id); } catch (error) { console.warn(`[${label}] abonné en erreur`, error); }
+    }
+  }
+
   return {
     cache,
-    isReady: () => ready,
+    isReady: id => ready || singles.get(id)?.status === 'ready',
+    ensure(id, retry = false) {
+      if (ready) return 'ready';
+      if (unsub) return 'loading';
+      const previous = singles.get(id);
+      if (previous && (!retry || previous.status !== 'error')) return previous.status;
+      previous?.stop?.();
+      const entry = { status:'loading' };
+      singles.set(id, entry);
+      entry.stop = subscribeDoc(collection, id, doc => {
+        if (singles.get(id) !== entry) return;
+        if (doc) cache.set(id, mapDoc(doc));
+        else cache.delete(id);
+        entry.status = 'ready';
+        notify(id);
+      }, {
+        serverConfirmed:true,
+        onError(error, { retrying }) {
+          if (retrying || singles.get(id) !== entry) return;
+          console.warn(`[${label}] document indisponible`, error);
+          entry.status = 'error';
+          notify(id);
+        },
+      });
+      return entry.status;
+    },
     init() {
       if (unsub) return readyPromise;
       readyPromise = new Promise(resolve => { resolveReady = resolve; });
       unsub = subscribeCollection(collection, (docs) => {
+        stopSingles();
         cache.clear();
         (docs || []).forEach((d) => { if (d?.id) cache.set(d.id, mapDoc(d)); });
         ready = true;
         resolveReady?.();
         resolveReady = null;
-        listeners.forEach((fn) => { try { fn(); } catch (err) { console.warn(`[${label}] abonné en erreur`, err); } });
+        notify();
       });
       return readyPromise;
     },
     teardown() {
+      stopSingles();
       try { unsub?.(); } catch { /* déjà désabonné */ }
       unsub = null;
       resolveReady?.();

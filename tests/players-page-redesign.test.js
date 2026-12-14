@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { presentationFlag, presentationImageUrl as urlFor } from '../assets/js/shared/presentation.js';
 
 const players = readFileSync(new URL('../assets/js/features/players.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../assets/css/players.css', import.meta.url), 'utf8');
@@ -116,9 +117,9 @@ test('la galerie utilise une grille adaptative et retrouve son tri manuel', () =
   assert.match(players, /class="pp-gallery-grid"/);
   assert.doesNotMatch(players, /Grouper par joueur|toggleGrouped|STORE\.grouped|_savedView\.grouped|pp-gallery-group/);
   assert.match(css, /\.pp-gallery-screen \{[^}]*width: 100%;[^}]*padding: 0 clamp\(16px,2vw,36px\)/);
-  assert.match(css, /repeat\(auto-fill,minmax\(230px,1fr\)\)/);
+  assert.match(css, /\.pp-gallery-grid \{[^}]*repeat\(auto-fill,minmax\(clamp\(188px,18vw,315px\),1fr\)\)/);
   assert.match(players, /pp-gallery-main/);
-  assert.match(players, /pp-gallery-player/);
+  assert.match(players, /pp-gallery-copy.*item\.joueur.*item\.classe/);
   assert.match(players, /class="pp-gallery-drag"/);
   assert.match(players, /class="pp-gallery-quick-actions"/);
   assert.match(players, /data-pp-action="editItem"/);
@@ -228,4 +229,32 @@ test('la modale de présentation abandonne les anciens onglets et le champ ordre
   assert.match(css, /\.pp-mn-shell\s*\{[^}]*--pp-surface:\s*#0d1520[^}]*--pp-border-md:/s);
   assert.match(css, /\.pp-mn-shell button,.pp-mn-shell select\s*\{\s*font-family:/);
   assert.doesNotMatch(css, /\.pp-mn-shell button,.pp-mn-shell select\s*\{\s*font:\s*inherit/);
+});
+
+test('la galerie propose un formulaire intégré, sans prompt ni écriture pendant l’ajout', () => {
+  const binder = players.slice(players.indexOf('function _bindPlayerGalleryAdd'), players.indexOf('function _ppRenderCropEditor'));
+  assert.match(players, /<form id="pp-gallery-add"[^>]+hidden>/);
+  assert.match(players, /id="pp-gallery-add-toggle"[^>]+aria-controls="pp-gallery-add"/);
+  assert.doesNotMatch(binder, /openModal|promptModal|tryUpsert/);
+  assert.match(binder, /image\.onload = \(\) => finish\(image\.naturalWidth > 0\)/);
+  assert.match(binder, /event\.key !== 'Escape'[\s\S]*event\.stopPropagation\(\);\s*close\(\);/);
+  assert.match(players, /if \(firstPhoto\) _ppRenderCropEditor\(\)/);
+});
+
+test('la galerie respecte le partage de la fiche sauf si une présentation le redéfinit', () => {
+  const c = { afficherIdentite:false, afficherBio:false, visible:false };
+  assert.equal(presentationFlag(c, null, 'afficherIdentite'), false);
+  assert.equal(presentationFlag(c, { afficherBio:true }, 'afficherBio'), true);
+  assert.equal(presentationFlag(c, {}, 'afficherOr', false), false);
+  assert.equal(presentationFlag(c, {}, 'visible'), true);
+  assert.equal(presentationFlag(c, { visible:false }, 'visible'), false);
+});
+
+test('un lien de galerie accepte les images GitHub et rejette les schémas non pérennes', () => {
+  assert.equal(urlFor(' https://github.com/Exemple/campagne/blob/main/images/Érin.png '), 'https://exemple.github.io/campagne/images/%C3%89rin.png');
+  assert.equal(urlFor('./images/Photo de groupe.png'), './images/Photo%20de%20groupe.png');
+  assert.equal(urlFor('https://host.test/photo.png?cle=123'), 'https://host.test/photo.png?cle=123');
+  for (const invalid of ['', 'pas-un-lien', 'javascript:alert(1)', 'data:image/png;base64,abc', 'blob:https://host.test/1', 'https://user:pass@host.test/photo.png']) {
+    assert.equal(urlFor(invalid), '', invalid);
+  }
 });

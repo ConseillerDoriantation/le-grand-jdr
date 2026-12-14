@@ -11,6 +11,16 @@ const photoSource = readFileSync(new URL('../assets/js/features/character-photo.
 const formsSource = readFileSync(new URL('../assets/js/features/characters/forms.js', import.meta.url), 'utf8');
 const sidebar = source.slice(source.indexOf('function _buildSidebarHtml'), source.indexOf('function _buildBuildSwitcherHtml'));
 const identityCss = css.slice(css.indexOf('/* ── Identité v9'));
+const sheetCss = readFileSync(new URL('../assets/css/character-overview.css', import.meta.url), 'utf8');
+
+test('fiche : identité sans dégradé et réglages du personnage distincts des jauges', () => {
+  const identity = sheetCss.slice(sheetCss.indexOf('#char-sheet-area .cs-identity {'), sheetCss.indexOf('/* Recherche transversale'));
+  assert.match(identity, /\.cs-identity \{[^}]*background:none;/);
+  assert.doesNotMatch(identity, /gradient\(/);
+  assert.match(sidebar, /ids-context[^]*_buildBuildSwitcherHtml\(c, canEdit\)[^]*cs-relay[^]*ids-vitals/);
+  assert.match(source, /class="cs-identity"[^]*id="cs-stats-banner"[^]*id="char-tabs-v3"/);
+  assert.match(sheetCss, /\.ids-vitals \{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+});
 
 test('le bloc identité utilise le portrait rond, l’anneau XP et les surfaces compactes', () => {
   assert.match(sidebar, /class="id-side ids"/);
@@ -110,25 +120,22 @@ test('la hiérarchie d’identité et le calcul compact suivent la maquette', ()
   assert.match(identityCss, /\.cs-v3 \.ids-sub \{[^}]*color: var\(--text-muted\)/s);
   assert.match(css, /\.cs-v3 \.ids-titles \{[^}]*font-family: Georgia[^}]*font-style: italic !important/s);
   assert.match(identityCss, /\.cs-v3 \.ids-inline:focus \{[^}]*background: var\(--surface-sunken\)/s);
-  assert.match(source, /identityFormula = `Base \+ \$\{statShort\} × niveau \+ talents`/);
-  assert.match(source, /class="ids-vital-detail-head"[^]*class="ids-calc-row"[^]*class="ids-vital-total"/);
-  assert.doesNotMatch(source.slice(source.indexOf('function _identityVitalBreakdownHtml'), source.indexOf('function _buildSidebarHtml')), /cs-calc-rows|cs-brk-total/);
+  assert.match(source, /const d = sheetBreakdown\(c, key\)/);
+  assert.match(source, /class="cs-source-list"[^]*class="cs-source-total"/);
+  assert.doesNotMatch(sidebar, /ids-breakdown|ids-vital-detail/);
 });
 
-test('la colonne ne bouge pas avec le scroll et tous les calculs utilisent le détail compact', () => {
-  assert.match(css, /\.cs-v3 \.id-side\.ids \{[^}]*scrollbar-gutter: stable both-edges;/s);
-  for (const formula of [
-    "identityFormula = 'Base + DEX + équipement'",
-    "identityFormula = 'Base + FOR + équipement'",
-    "identityFormula = 'Base + INT + niveau'",
-    "identityFormula = 'Gains − dépenses'",
-  ]) assert.ok(source.includes(formula));
-  const toggle = source.slice(source.indexOf('function toggleCharDerivative'), source.indexOf('function registerCharBlurActions'));
-  assert.match(toggle, /ids-vital-detail-head/);
-  assert.match(toggle, /ids-calc-row/);
-  assert.match(toggle, /ids-vital-total/);
-  assert.doesNotMatch(toggle, /cs-brk-hd|cs-calc-rows|cs-brk-total|cs-brk-note/);
-  assert.match(css, /\.cs-v3 \.ids-breakdown \.ids-calc-row \{[^}]*font-size: \.63rem;/s);
+test('les six calculs et les scores sont ancrés à leur propre commande, hors du bandeau', () => {
+  const fly = readFileSync(new URL('../assets/js/features/characters/flyout.js', import.meta.url), 'utf8');
+  assert.match(sheetCss, /\.cs-fly \{[^}]*position:fixed/);
+  assert.match(source, /toggleSheetFlyout\(.*#cs-sidebar,#cs-stats-banner.*data-calc=/);
+  assert.match(fly, /document\.body\.appendChild\(panel\)/);
+  assert.match(fly, /target\.getBoundingClientRect/);
+  assert.match(fly, /'resize', schedule/);
+  assert.match(fly, /'scroll', schedule/);
+  assert.match(fly, /controller\.abort\(\)/);
+  assert.match(source, /_syncCalc\(c\)/);
+  assert.match(source, /data-action="sheetScoreAdjust"/);
 });
 
 test('ouvrir les popovers ne reconstruit ni ne redimensionne la fiche', () => {
@@ -153,8 +160,8 @@ test('ouvrir les popovers ne reconstruit ni ne redimensionne la fiche', () => {
 });
 
 test('le menu export conserve des options lisibles dans les outils compacts', () => {
-  assert.match(css, /\.cs-v3 \.ids-tools > button/);
-  assert.doesNotMatch(css, /\.cs-v3 \.ids-tools button \{/);
+  assert.match(source, /class="cs-tools-export"[^]*data-action="_exportMenuPDF"[^]*data-action="_exportMenuJSON"/);
+  assert.doesNotMatch(sidebar, /ids-tools/);
   assert.match(exportSource, /Exporter la fiche/);
   assert.match(exportSource, />JSON<\/span>/);
   assert.match(exportSource, />PDF<\/span>/);
@@ -164,7 +171,7 @@ test('le menu export conserve des options lisibles dans les outils compacts', ()
 
 test('les contrôles identité réutilisent les actions métier existantes', () => {
   for (const action of [
-    'reassignCharOwner', '_setDefaultCharacter', 'openCharExportMenu', 'deleteChar',
+    'reassignCharOwner', '_setDefaultCharacter', '_exportMenuPDF', '_exportMenuJSON', 'deleteChar',
     'open-character-photo', 'switchCharacterBuild', 'createCharacterBuild', 'deleteCharacterBuild',
     'adjustStat', '_adjVitalBase', 'toggleCharDerivative', 'openIdentityLedger',
   ]) assert.match(source, new RegExp(`data-(?:action|change)="${action}"`));
@@ -185,7 +192,7 @@ test('le statut de vie reste discret et un personnage mort a son portrait en noi
 });
 
 test('l’édition directe persiste seulement à la validation et ne rerend pas les champs simples', () => {
-  const save = source.slice(source.indexOf('async function _identityInlineCommit'), source.indexOf('async function _identityTitleCommit'));
+  const save = source.slice(source.indexOf('async function _identityInlineCommit'), source.indexOf('function _identityTitleCommit'));
   assert.match(sidebar, /data-change="identityInlineCommit"[^>]*data-field="nom"/);
   assert.match(sidebar, /data-change="identityInlineCommit"[^>]*data-field="classe"/);
   assert.match(sidebar, /data-change="identityInlineCommit"[^>]*data-field="race"/);
@@ -194,7 +201,30 @@ test('l’édition directe persiste seulement à la validation et ne rerend pas 
   assert.match(source, /data-change="identityTitleCommit"/);
   assert.match(source, /data-change="identityAddTitle"/);
   assert.match(source, /makeSortable\(host/);
-  assert.match(source.slice(source.indexOf('function _initCharacterTitlesSortable'), source.indexOf('function _rerenderIdentity')), /onEnd: async[\s\S]*updateInCol\('characters'/);
+  assert.match(source, /onEnd: \(\) => _saveTitles\(host\)/);
+  assert.match(source, /async function _saveTitles\(host, added = ''\)[^]*updateInCol\('characters', c\.id, \{ titres \}\)/);
+});
+
+test('fiche : nouveau titre au fil de la ligne, y compris sans premier titre', () => {
+  const titleLine = source.slice(source.indexOf('function _titleLine('), source.indexOf('function _titleManager('));
+  const quick = source.slice(source.indexOf('function _quickTitle('), source.indexOf('async function _saveTitles('));
+  assert.match(sidebar, /_titleLine\(c, canEdit\)/);
+  assert.match(titleLine, /canEdit \? [^]*data-action="sheetAddTitle"[^]*Ajouter un titre/);
+  assert.match(quick, /canControlCharacter\(character\)/);
+  assert.match(quick, /e\.key === 'Escape'/);
+  assert.match(quick, /_norm\(t\) === _norm\(title\)/);
+  assert.match(quick, /_saveTitles\(line, title\)/);
+  assert.doesNotMatch(quick, /openModal|promptModal|updateInCol|renderCharSheet/);
+  assert.match(source, /const titres = added \? \[\.\.\.before, added\]/);
+});
+
+test('fiche : une surface de défilement commune au bandeau, aux objets et aux sorts', () => {
+  assert.match(sheetCss, /#char-sheet-area #char-tabs-v3 \{\s*position:sticky; top:var\(--cs-tools-height\)/);
+  assert.match(sheetCss, /\.iv:not\(\.is-narrow\) \.iv-sheet \{\s*position:sticky/);
+  assert.match(sheetCss, /\.cs-grim-sheet \{\s*position:sticky/);
+  assert.match(source, /area\?\.closest\('#char-sheet-area'\)\?\.scrollTop/);
+  assert.match(source, /scroller\.scrollTop = scrollTop \?\? start/);
+  assert.match(source, /_smallSheet\.matches \? ':small'/);
 });
 
 test('les builds se créent, changent et se suppriment depuis la fiche sans modale', () => {
@@ -204,15 +234,17 @@ test('les builds se créent, changent et se suppriment depuis la fiche sans moda
   assert.doesNotMatch(source, /function openCharacterBuildsModal/);
   assert.doesNotMatch(source, /openModal\('Builds du personnage'/);
   assert.match(css, /\.cs-v3 \.ids-build-option\.is-active/);
-  assert.match(css, /\.cs-v3 \.ids-build-create/);
+  assert.match(css, /\.cs-v3 [^{\n]*\.ids-build-create/);
   const deletion = source.slice(source.indexOf('async function deleteCharacterBuild'), source.indexOf('async function setCharAura'));
   assert.match(deletion, /label: '↶ Annuler'/);
-  assert.match(deletion, /c\.builds = cloneState\(before\.builds\)/);
+  assert.match(deletion, /builds\.splice\(Math\.min\(index, builds\.length\), 0, deleted\)/);
+  assert.doesNotMatch(deletion, /cloneState\(before\.builds\)/);
   assert.match(deletion, /await _persistCharacterBuildState\(c\)/);
 });
 
 test('les modes lecture et mobile restent sûrs', () => {
-  assert.match(sidebar, /\$\{canEdit \? `<div class="ids-tools"/);
+  assert.match(source, /canEdit \? .<button type="button" class="ids-expand" data-action="sheetIdentityToggle"/);
+  assert.match(source, /function _openSheetTools\(\)[^]*if \(!c \|\| !canControlCharacter\(c\)\) return;/);
   assert.match(sidebar, /\$\{STATE\.isAdmin \? `<button type="button" class="ids-owner"/);
   assert.match(css, /@media \(max-width: 1080px\)[\s\S]*?\.cs-v3 \.id-side\.ids \{[^}]*position: relative !important;[^}]*top: auto !important;[^}]*max-height: none;[^}]*overflow: visible;[^}]*\}/);
   assert.doesNotMatch(sidebar, /class="xp-block"/);

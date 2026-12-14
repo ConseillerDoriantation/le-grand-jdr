@@ -17,6 +17,18 @@
    redéclare avec les valeurs de nuit, que ses descendants héritent : toute règle
    qui lit var(--text), var(--border)… y reste lisible sur le fond sombre. */
 :root, .theme-night {
+  /* Grimorium : la menthe est réservée aux actions et à la navigation.
+     Le bleu reste disponible pour la magie, les catégories et les équipes. */
+  --action:       #79e3cc;
+  --on-action:    #0c302c;
+  --action-text:  #74dfc9;
+  --action-tint:  rgb(116 223 201 / 10%);
+  --brass:       #edc98e;
+  --rule:        #29394e;
+  --nav-surface: #101a29;
+  --life:        #f47482;
+  --mana:        #74b5f7;
+  --font-story:  Georgia, 'Times New Roman', serif;
   --gold:        #4f8cff;
   --gold-light:  #dbe8ff;
   --gold-dark:   #2f63e6;
@@ -26,14 +38,14 @@
   --crimson:       #ff5a7e;
   --crimson-light: #ff8ca7;
   --crimson-dim:   rgba(255,90,126,0.18);
-  --bg-void:    #060a10;
-  --bg-deep:    #080d15;
-  --bg-dark:    #0d1520;
-  --bg-card:    rgba(13,21,32,0.92);
-  --bg-card2:   rgba(17,27,42,0.96);
-  --bg-panel:   rgba(8,13,21,0.95);
-  --bg-glass:   rgba(10,16,26,0.82);
-  --bg-elevated:#1a2535;
+  --bg-void:    #091019;
+  --bg-deep:    #0b121d;
+  --bg-dark:    #101a29;
+  --bg-card:    rgb(19 30 45 / 96%);
+  --bg-card2:   rgb(25 38 55 / 98%);
+  --bg-panel:   rgb(16 26 41 / 98%);
+  --bg-glass:   rgb(13 23 36 / 92%);
+  --bg-elevated:#1c2a3d;
   --arcane:      #9d6fff;
   --arcane-light:#bca0ff;
   --arcane-dim:  rgba(157,111,255,0.18);
@@ -75,10 +87,10 @@
   --border-bright:  rgba(79,140,255,0.28);
   --border-glow:    rgba(79,140,255,0.30);
   --border-accent:  rgba(96,165,250,0.24);
-  --text:       #eef2fb;
-  --text-soft:  #c8d4e8;
-  --text-muted: #91a4bd;
-  --text-dim:   #7a8fa8;
+  --text:       #f4f7fc;
+  --text-soft:  #d4dfeb;
+  --text-muted: #a5b5c8;
+  --text-dim:   #8ea2bc;
   --shadow:      rgba(0, 0, 0, 0.55);
   --shadow-card: 0 8px 32px rgba(0,0,0,0.40), 0 1px 0 rgba(255,255,255,0.04) inset;
   --shadow-soft: 0 20px 60px rgba(0,0,0,0.50);
@@ -104,8 +116,8 @@
   --blue-light: #9cc5ff;   /* texte bleu sur fond --blue-dim */
   --teal:      #3ccbb6;
   --teal-dim:  rgba(60,203,182,0.16);
-  --radius:         18px;
-  --radius-lg:      26px;
+  --radius:         14px;
+  --radius-lg:      18px;
   --r-xs:   6px;
   --r-sm:   12px;
   --r-md:   18px;
@@ -148,12 +160,12 @@
   /* Surfaces sémantiques — échelle d'élévation. Un composant lit --surface-N
      (et non un bg en dur) → cohérence garantie + bascule jour/nuit gratuite.
      Valeurs nuit : */
-  --surface-page:   #080d15;   /* fond de page */
-  --surface-sunken: #0a121e;   /* creux (rail, champ, fond de jauge) */
-  --surface-1:      #0d1520;   /* carte / panneau */
-  --surface-2:      #111b2a;   /* bloc surélevé DANS une carte */
-  --surface-3:      #1a2535;   /* élément le plus haut (popover, actif) */
-  --surface-4:      #263349;   /* piste d'interrupteur éteint, segment actif */
+  --surface-page:   #0b121d;   /* fond de page */
+  --surface-sunken: #0d1724;   /* creux (rail, champ, fond de jauge) */
+  --surface-1:      #131e2d;   /* carte / panneau */
+  --surface-2:      #192637;   /* bloc surélevé DANS une carte */
+  --surface-3:      #1e2d42;   /* élément le plus haut (popover, actif) */
+  --surface-4:      #304057;   /* piste d'interrupteur éteint, segment actif */
   --on-surface:        var(--text);        /* texte principal sur surface */
   --on-surface-muted:  var(--text-muted);  /* texte secondaire */
 
@@ -193,7 +205,7 @@
   --z-free-page-menu: 12000; /* éditeur de pages libres : menu contextuel */
   --z-free-page-bar:  22000; /* éditeur de pages libres : barre d'outils, ses popovers, barre du Diaporama */
   --z-top:         100000;   /* au-dessus de tout : invite de rotation VTT, lien d'évitement */
-  --font-display: 'Cinzel', 'Palatino Linotype', serif;
+  --font-display: 'Inter', 'Segoe UI', system-ui, sans-serif;
   --font-body:    'Inter', system-ui, sans-serif;
   --ease-spring:  cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out:     cubic-bezier(0.0, 0, 0.2, 1);
@@ -238,6 +250,15 @@
    teinté, texte : #111827, accent : bleu soutenu.
 ══════════════════════════════════════════════════ */
 [data-theme="light"] {
+  --action:       #096b61;
+  --on-action:    #ffffff;
+  --action-text:  #07675d;
+  --action-tint:  rgb(9 107 97 / 9%);
+  --brass:       #805317;
+  --rule:        #c8d3df;
+  --nav-surface: #f9fbfe;
+  --life:        #d04c60;
+  --mana:        #2879c7;
   --gold:        #2563eb;
   --gold-light:  #3b82f6;
   --gold-dark:   #1d4ed8;
@@ -598,8 +619,8 @@
 [data-theme="light"] .auth-tabs { background: rgba(0,0,0,0.05) !important; }
 [data-theme="light"] .auth-tab { color: var(--text-muted) !important; }
 [data-theme="light"] .auth-tab.active {
-  background: rgba(37,99,235,0.09) !important;
-  color: #1d4ed8 !important;
+  background: var(--action-tint) !important;
+  color: var(--action-text) !important;
 }
 [data-theme="light"] .form-group input {
   background: #f7f8fa !important;
@@ -611,7 +632,7 @@
   background: var(--bg-elevated) !important;
   box-shadow: 0 0 0 3px rgba(37,99,235,0.10) !important;
 }
-[data-theme="light"] .btn-primary {
+[data-theme="light"] .btn-primary:not(#auth-screen *) {
   background: linear-gradient(135deg, #1d4ed8, #2563eb) !important;
 }
 

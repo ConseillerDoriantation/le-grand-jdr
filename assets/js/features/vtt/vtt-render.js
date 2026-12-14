@@ -10,13 +10,17 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { VS } from './vtt-state.js';
 import { CELL, TYPE_COLOR } from './vtt-constants.js';
+import { isTurnFinished } from './vtt-turn-flags.js';
 import { STATE } from '../../core/state.js';
 import { updateDoc } from '../../config/firebase.js';
 import { resolveMapImageUrl } from './vtt-map-library-utils.js';
+import { syncMapFocus, renderMapStack } from './vtt-map-stack.js';
+import { moveSceneImage, withSceneImageRoles } from './vtt-scene-utils.js';
 import { _pgRef } from './vtt-refs.js';
 import { _showCtxMenu } from './vtt-utils.js';
 import { showNotif } from '../../shared/notifications.js';
 import { annotationNodePosition } from './vtt-annotation-utils.js';
+import { inkStyle } from './vtt-tracing.js';
 import {
   tokenActiveEffects,
   TOKEN_EFFECT_TONE_RING,
@@ -398,55 +402,32 @@ export function _buildTokenVisual(t, ld, condById, peerNames = [], canMoveInComb
       stroke:'rgba(4,7,12,.9)',strokeWidth:1.5,visible:false,listening:false,name:'effect-compact'}));
   }
 
-  g.setAttr('plateValueDropped', false);
-  const addNamePlate=(level,value)=>{
-    const fontSize=8.7*scale, plateH=12.5*scale, maxW=footprintW-3;
-    const chipFont=fontSize*.82, chipH=plateH-3.4*scale;
-    const chipW=ordinal==null ? 0 : Math.max(chipH,_measureTokenText(String(ordinal),800,chipFont)+4.6*scale);
-    const left=ordinal==null ? 4.2*scale : 1.6*scale+chipW+2.8*scale;
-    const right=4.2*scale, gap=3.8*scale;
-    const reserve=!value ? [] : level==='standard' || isDown
-      ? [value]
-      : hiddenHealth
-        ? ['En forme','Entamé','Blessé','Critique']
-        : [value,health.maximum == null ? '' : String(health.maximum),'KO',movementMaximum==null?'':`${movementMaximum}/${movementMaximum}`];
-    const fit=tokenPlateFit({
-      names:level==='standard'?[nameParts.first]:[nameParts.base,nameParts.first],
-      value,
-      reserve,
-      dropValue:level==='detailed'&&hiddenHealth&&!isDown,
-      maxWidth:maxW,left,right,gap,
-      measure:(text,weight)=>_measureTokenText(text,weight,fontSize),
-    });
-    if (level==='detailed'&&fit.dropped) g.setAttr('plateValueDropped',true);
-    const plateW=fit.width;
-    const plateY=Math.min(footprintH/2-plateH-1,ringRadius-plateH/2+1.5*size);
-    const plate=new K.Group({x:-plateW/2,y:plateY,visible:level==='detailed',listening:false,
-      name:`token-name token-name-${level}`});
-    plate.add(new K.Rect({x:0,y:0,width:plateW,height:plateH,cornerRadius:plateH/2,fill:'rgba(6,9,15,.94)',
-      stroke:`${typeColor}b3`,strokeWidth:1,name:level==='detailed'?'name-bg move-badge':'name-bg'}));
-    if(ordinal!=null){
-      const chipX=1.6*scale;
-      plate.add(new K.Rect({x:chipX,y:(plateH-chipH)/2,width:chipW,height:chipH,cornerRadius:chipH/2,
-        fill:typeColor,listening:false,name:'token-ordinal'}));
-      plate.add(new K.Text({x:chipX,y:0,width:chipW,height:plateH,text:String(ordinal),fontSize:chipFont,
-        fontStyle:'800',fill:'#06090f',align:'center',verticalAlign:'middle',fontFamily:'Inter,sans-serif',
-        listening:false,name:'token-ordinal-label'}));
-    }
-    const valueSpace=fit.value ? fit.valueWidth+gap : 0;
-    plate.add(new K.Text({x:left,y:0,width:Math.max(1,plateW-left-right-valueSpace),height:plateH,text:fit.name,
-      fontSize,fontStyle:'bold',fill:isDown?'#94a3b8':'#f1f5f9',wrap:'none',verticalAlign:'middle',
-      fontFamily:'Inter,sans-serif',name:`lbl lbl-${level}`}));
-    if(fit.value){
-      plate.add(new K.Text({x:plateW-right-fit.valueWidth,y:0,width:fit.valueWidth,height:plateH,text:fit.value,
-        fontSize,fontStyle:'800',fill:health.color,align:'right',verticalAlign:'middle',fontFamily:'Inter,sans-serif',
-        name:level==='detailed'?'name-value move-value':'name-value standard-health-value'}));
-    }
-    g.add(plate);
-  };
-  const detailedValue=isDown?(size>1?'À terre':'KO'):(hiddenHealth?health.label:(health.known?String(health.current):'?'));
-  addNamePlate('detailed',detailedValue);
-  addNamePlate('standard',isDown?'KO':'');
+  // Un seul cartouche, réutilisé à tous les zooms. Il reste sur le calque
+  // des pions, sous le brouillard, et n'intercepte jamais les gestes.
+  const plate = new K.Group({ visible:false, listening:false, name:'token-name' });
+  const bg = new K.Rect({ fill:'rgba(6,10,18,.95)', name:'name-bg' });
+  const label = new K.Text({ fontStyle:'bold', wrap:'none', verticalAlign:'middle',
+    fill:isDown?'#aab5c5':'#f8fafc', fontFamily:'Inter,sans-serif', name:'lbl' });
+  const value = new K.Text({ fontStyle:'800', wrap:'none', align:'right', verticalAlign:'middle',
+    fontFamily:'Inter,sans-serif', name:'name-value' });
+  plate.add(bg, label, value);
+  let chip, number;
+  if (ordinal != null) {
+    chip = new K.Rect({ fill:typeColor, name:'token-ordinal' });
+    number = new K.Text({ text:String(ordinal), fontStyle:'800', fill:'#06090f', align:'center',
+      verticalAlign:'middle', fontFamily:'Inter,sans-serif', name:'token-ordinal-label' });
+    plate.add(chip, number);
+  }
+  g.add(plate);
+
+  // La coche garde une taille lisible en vue d’ensemble. Elle appartient au
+  // pion : le brouillard, les masquages et l’empilement s’appliquent aussi.
+  const done = new K.Group({ x:-ringRadius*.78, y:-ringRadius*.67,
+    visible:isTurnFinished(t, VS.session?.combat), listening:false, name:'turn-complete' });
+  done.add(new K.Circle({ radius:9, fill:'#5fe7bc', stroke:'#081c22', strokeWidth:1.75 }),
+    new K.Line({ points:[-4,0,-1.2,3,4.4,-3.1], stroke:'#072c25', strokeWidth:2.5, lineCap:'round', lineJoin:'round' }));
+  g.add(done);
+  _captions.set(g, {plate,bg,label,value,chip,number,ordinal,nameParts,typeColor,footprintW,footprintH,ringRadius,scale,done});
 
   const stackX=-footprintW/2+1.5, stackY=-6.5*scale;
   g.add(new K.Rect({ x:stackX, y:stackY, width:19*scale, height:13*scale, cornerRadius:6.5*scale,
@@ -459,13 +440,90 @@ export function _buildTokenVisual(t, ld, condById, peerNames = [], canMoveInComb
   return g;
 }
 
+const _captions = new WeakMap();
+
+// À l’échelle de toute la scène, le prénom et le numéro passent avant les
+// chiffres. Les valeurs d'un adversaire n'utilisent que l'estimation autorisée.
+export function layoutTokenCaption(shape, slot, zoom, selected, movement) {
+  const ui = _captions.get(shape);
+  if (!ui) return;
+  const {plate,bg,label,value,chip,number,ordinal,nameParts,typeColor,footprintW,footprintH,ringRadius,scale} = ui;
+  const badgeScale = Math.max(.94, Math.min(1.38, .92 / zoom));
+  if (ui.done.scaleX() !== badgeScale) ui.done.scale({ x:badgeScale, y:badgeScale });
+  if (!slot?.top || zoom < (selected ? .29 : .45)) {
+    plate.hide();
+    return;
+  }
+  const down = shape.getAttr('isDownSnapshot'), hidden = shape.getAttr('hiddenHealth');
+  const hp = shape.getAttr('displayHpSnapshot');
+  const health = hp == null ? '' : hidden ? shape.getAttr('healthLabel') : String(hp);
+  const detail = zoom >= .82 || selected;
+  const stat = down ? 'KO' : movement ? `${movement.remaining}/${movement.maximum}` : detail ? health : '';
+  const tint = !down && movement ? movement.exhausted ? '#fdba74' : '#7dd3fc' : shape.getAttr('healthColor');
+  const unit = Math.min(1.6, Math.max(scale*.88, Math.min(slot.below ? 1.6 : 1.26, Math.round(20/zoom)/20)));
+  const maxWidth = Math.min(154*unit, footprintW+(slot.left+slot.right)*CELL-4*unit);
+  const key = [slot.left,slot.right,slot.below,selected,unit,detail,stat,tint].join('|');
+  plate.show();
+  if (ui.key === key) return;
+  ui.key = key;
+
+  const fontSize = 11.5, height = 16, gap = 4;
+  const measure = (str,weight) => _measureTokenText(str,weight,fontSize);
+  const chipW = number ? Math.max(12,_measureTokenText(String(ordinal),800,10)+4) : 0;
+  const left = chip ? chipW+5 : 4, right = 4;
+  const names = detail ? [nameParts.base,nameParts.first] : [nameParts.first];
+  // Au milieu d'une rangée serrée « 3 Écl. » est plus utile que « 3 É… ».
+  if (chip && nameParts.first.length > 4) {
+    const letters = Array.from(nameParts.first);
+    names.push(letters.slice(0,3).join('')+'.',letters.slice(0,2).join('')+'.',letters[0]);
+  }
+  const fit = tokenPlateFit({
+    names,
+    value:stat, dropValue:!down, maxWidth:maxWidth/unit, left, right, gap, measure,
+  });
+  const w = fit.width, h = height;
+  // Centrer sous le portrait si possible, sinon décaler dans l'espace libre.
+  const x = Math.max(-footprintW/2-slot.left*CELL+2*unit,
+    Math.min(-w*unit/2,footprintW/2+slot.right*CELL-(w+2)*unit));
+  const y = Math.min(footprintH/2-(slot.below ? h*.46 : h+1)*unit,ringRadius-h*unit*.37);
+  plate.setAttrs({ x, y, scaleX:unit, scaleY:unit });
+  bg.setAttrs({ width:w, height:h, cornerRadius:4, stroke:selected?'#facc58':typeColor+'aa', strokeWidth:1 });
+  if (number) {
+    chip.setAttrs({ x:2, y:2, width:chipW, height:12, cornerRadius:3 });
+    number.setAttrs({ x:2, width:chipW, height:h, fontSize:10 });
+  }
+  label.setAttrs({ x:left, width:Math.max(1,w-left-right-(fit.value?fit.valueWidth+gap:0)),
+    height:h, fontSize, text:fit.name });
+  value.setAttrs({ visible:!!fit.value, x:w-right-fit.valueWidth, width:fit.valueWidth, height:h,
+    text:fit.value, fontSize, fill:tint });
+}
+
 // ── Images BG/FG de la carte ─────────────────────────────────────────────────
-// Patch Firestore d'une image (privé : utilisé seulement par _renderMapImages).
-async function _patchImg(imgId, patch) {
-  if (!VS.activePage) return;
-  await updateDoc(_pgRef(VS.activePage.id), {
-    backgroundImages: (VS.activePage.backgroundImages??[]).map(i=>i.id===imgId?{...i,...patch}:i)
-  }).catch(()=>{});
+// Patch de placement enregistré une fois, à la fin du geste.
+export async function _patchImg(pageId, imgId, patch, deps) {
+  if (!STATE.isAdmin || VS.activePage?.id !== pageId || !VS.mapMode) return;
+  const images = VS.activePage.backgroundImages || [];
+  const current = images.find(image => image.id === imgId);
+  if (!current || (current.placementLocked && patch.placementLocked !== false)) return;
+  let next;
+  if (patch.orderOffset != null) {
+    next = moveSceneImage(images,imgId,patch.orderOffset);
+    if (next === images) return;
+  } else {
+    if (Object.keys(patch).every(k => current[k] === patch[k])) return;
+    // Une translation ou un verrou ne change jamais le fond d'une ancienne scène.
+    const source = patch.layer ? withSceneImageRoles(images) : images;
+    next = source.map(i => i.id === imgId ? {...i,...patch} : i);
+  }
+  try {
+    await updateDoc(_pgRef(pageId), { backgroundImages:next });
+  } catch (error) {
+    console.error('[vtt] placement image', error);
+    if (VS.activePage?.id !== pageId) return;
+    _lastMapImgSig = null;
+    _renderMapImages(deps);
+    showNotif('La modification de l’image n’a pas été enregistrée.', 'error');
+  }
 }
 
 /**
@@ -473,7 +531,7 @@ async function _patchImg(imgId, patch) {
  * Les effets cross-domaine du clic de sélection (désélection token + inspecteur
  * + barre d'action) sont injectés en callbacks → le renderer reste découplé du
  * combat/inspecteur (vtt.js câble les callbacks).
- * @param {{hideActBar?:Function, clearHL?:Function, renderInspector?:Function}} deps
+ * @param {{hideActBar?:Function, clearHL?:Function, renderInspector?:Function, removeImage?:Function}} deps
  */
 let _lastMapImgSig = null;   // signature des images de fond réellement rendues
 let _mapRenderRevision = 0;  // invalide les callbacks async d'une ancienne scène
@@ -494,6 +552,7 @@ export function _renderMapImages(deps = {}) {
   const sig = `${pageId}|${JSON.stringify(bgImgs)}`;
   const renderedCount = VS.layers.map.find('Image').length + (VS.layers.mapFg?.find('Image').length || 0);
   if (sig === _lastMapImgSig && renderedCount === bgImgs.length) return;
+  const selection = VS.mapMode && _lastMapImgSig?.startsWith(`${pageId}|`) ? VS.selImg : null;
   if (sig !== _lastMapImgSig) _mapRenderRevision++;
   _lastMapImgSig = sig;
   const renderRevision = _mapRenderRevision;
@@ -502,9 +561,10 @@ export function _renderMapImages(deps = {}) {
   VS.layers.mapFg?.find('Image').forEach(n=>n.destroy());
   if (VS.imgTr)   { VS.imgTr.nodes([]);   }
   if (VS.imgTrFg) { VS.imgTrFg.nodes([]); }
-  VS.selImg = null;
+  VS.selImg = selection && bgImgs.some(({img}) => img.id === selection && !img.placementLocked) ? selection : null;
+  if (VS.mapMode) { syncMapFocus(); renderMapStack(); }
 
-  for (const { img, src } of bgImgs) {
+  for (const [order, {img,src}] of bgImgs.entries()) {
     const isFg   = img.layer === 'fg';
     const tgtLyr = isFg ? VS.layers.mapFg : VS.layers.map;
     const tr     = isFg ? VS.imgTrFg      : VS.imgTr;
@@ -517,23 +577,32 @@ export function _renderMapImages(deps = {}) {
       const ki = new K.Image({
         image:el, x:img.x*CELL, y:img.y*CELL,
         width:img.w*CELL, height:img.h*CELL,
-        name:`map-image img-${img.id}`,
+        name:`map-image img-${img.id}`, mapOrder:order, mapImageId:img.id,
+        placementLocked:!!img.placementLocked,
       });
 
       if (STATE.isAdmin) {
         // Drag activé uniquement en mode édition carte
-        ki.draggable(VS.mapMode);
+        ki.draggable(VS.mapMode && !img.placementLocked);
+        ki.listening(!img.placementLocked);
         ki.on('dragmove', () => {
           ki.x(Math.round(ki.x()/CELL)*CELL);
           ki.y(Math.round(ki.y()/CELL)*CELL);
         });
-        ki.on('dragend', () => {
-          _patchImg(img.id, { x:Math.round(ki.x()/CELL), y:Math.round(ki.y()/CELL) });
+        ki.on('dragend', event => {
+          if (deps.cancelledDrag?.(event)) {
+            const source = VS.activePage?.backgroundImages?.find(item => item.id === img.id) || img;
+            ki.position({x:source.x*CELL, y:source.y*CELL});
+            tgtLyr.batchDraw();
+            return;
+          }
+          _patchImg(pageId, img.id, { x:Math.round(ki.x()/CELL), y:Math.round(ki.y()/CELL) }, deps);
         });
 
         // Clic → sélectionner l'image (seulement en mode édition carte)
-        ki.on('click', e => {
-          if (e.evt.button !== 0) return; // ignore middle/right (pan caméra)
+        ki.on('click tap', e => {
+          if (e.evt.button != null && e.evt.button !== 0) return;
+          if (e.type === 'tap' && !deps.mapPress?.(e)) return;
           if (!VS.mapMode) return;
           e.cancelBubble = true;
           const selectedShape=VS.tokens[VS.selected]?.shape;
@@ -559,32 +628,40 @@ export function _renderMapImages(deps = {}) {
           ki.scaleX(1); ki.scaleY(1);
           ki.x(x*CELL); ki.y(y*CELL);
           tgtLyr.batchDraw();
-          _patchImg(img.id, { x, y, w, h });
+          _patchImg(pageId, img.id, { x, y, w, h }, deps);
         });
 
         // Clic-droit → menu contextuel
         ki.on('contextmenu', e => {
           e.evt.preventDefault();
           if (!VS.mapMode) return;
+          e.cancelBubble = true;
           _showCtxMenu(e.evt.clientX, e.evt.clientY, [
             {
-              label: isFg ? '⬇ Arrière-plan (sous les tokens)' : '⬆ Premier plan (au-dessus des tokens)',
-              fn: () => _patchImg(img.id, { layer: isFg ? 'bg' : 'fg' }),
+              label: isFg ? 'Passer sous les pions' : 'Passer au-dessus des pions',
+              fn: () => _patchImg(pageId, img.id, { layer:isFg ? 'bg' : 'fg' }, deps),
             },
+            { label:'Avancer d’un rang', fn:() => _patchImg(pageId,img.id,{orderOffset:-1},deps) },
+            { label:'Reculer d’un rang', fn:() => _patchImg(pageId,img.id,{orderOffset:1},deps) },
+            { label:'Verrouiller ce décor', fn:() => _patchImg(pageId,img.id,{placementLocked:true},deps) },
             '---',
             {
-              label: '🗑 Supprimer cette image',
-              fn: () => {
-                const imgs=(VS.activePage.backgroundImages??[]).filter(i=>i.id!==img.id);
-                updateDoc(_pgRef(VS.activePage.id),{backgroundImages:imgs}).catch(e=>{ console.error('[vtt] suppr image carte', e); showNotif("Échec de la suppression de l'image de carte", 'error'); });
-              },
+              label: 'Retirer de la carte',
+              fn: () => { if (VS.activePage?.id === pageId) deps.removeImage?.(img.id); },
             },
           ]);
         });
       }
 
+      // Les téléchargements (et le cache) ne respectent pas forcément l’ordre des calques.
+      const above = tgtLyr.find('Image').find(node => node.getAttr('mapOrder') > order);
       tgtLyr.add(ki);
-      if (tr?.getParent()) tr.moveToTop();
+      if (above) ki.zIndex(above.zIndex());
+      if (tr?.getParent()) {
+        if (VS.mapMode && !img.placementLocked && VS.selImg === img.id) tr.nodes([ki]);
+        tr.moveToTop();
+      }
+      if (VS.mapFocus) syncMapFocus();
       tgtLyr.batchDraw();
     };
     // Élément déjà chargé (cache) → reconstruction SYNCHRONE : aucune frame
@@ -614,16 +691,26 @@ export function _drawGrid() {
   if (!VS.stage || !VS.activePage) return;
   const K = window.Konva;
   VS.layers.bg.destroyChildren();
-  VS.layers.grid.find('Line').forEach(n => n.destroy());
+  VS.layers.grid.findOne('.vtt-base-grid')?.destroy();
   const { cols, rows } = VS.activePage;
   const W = cols * CELL, H = rows * CELL;
   // Fond sur la couche bg (sous les images)
   VS.layers.bg.add(new K.Rect({ x:0, y:0, width:W, height:H, fill:'#12121f', listening:false }));
   VS.layers.bg.batchDraw();
-  // Lignes de grille sur la couche grid (au-dessus des images)
-  const s = { stroke:'rgba(255,255,255,0.22)', strokeWidth:1, listening:false };
-  for (let c=0; c<=cols; c++) VS.layers.grid.add(new K.Line({ points:[c*CELL,0,c*CELL,H], ...s }));
-  for (let r=0; r<=rows; r++) VS.layers.grid.add(new K.Line({ points:[0,r*CELL,W,r*CELL], ...s }));
+  // Un tracé au lieu d’un nœud par ligne. Le calque comporte également
+  // les portées et la règle : ne jamais les masquer ou les détruire ici.
+  const grid = new K.Shape({
+    name:'vtt-base-grid', listening:false, stroke:'rgba(255,255,255,0.22)', strokeWidth:1,
+    visible:document.querySelector('#vtt-root [data-camera="grid"]')?.getAttribute('aria-pressed') !== 'false',
+    sceneFunc(ctx,shape) {
+      ctx.beginPath();
+      for (let c=0; c<=cols; c++) { ctx.moveTo(c*CELL,0); ctx.lineTo(c*CELL,H); }
+      for (let r=0; r<=rows; r++) { ctx.moveTo(0,r*CELL); ctx.lineTo(W,r*CELL); }
+      ctx.strokeShape(shape);
+    },
+  });
+  VS.layers.grid.add(grid);
+  grid.moveToBottom();
   VS.layers.grid.batchDraw();
 }
 
@@ -636,14 +723,17 @@ export function _buildAnnotVisual(K, data) {
   // listening sera ajusté par _updateAnnotDraggable selon l'outil et la propriété
   const base = { stroke: col, strokeWidth: data.strokeWidth || 2,
     lineCap:'round', lineJoin:'round', name:'annot', listening: false,
+    ...inkStyle(data.strokeWidth, data.dashed, data.arrow),
     // Zone de clic/gomme élargie : un trait fin (2px) reste facile à sélectionner/effacer.
     hitStrokeWidth: Math.max(16, (data.strokeWidth || 2) + 12) };
   let shape;
   if (data.type === 'freehand' || data.type === 'line') {
     const position = annotationNodePosition(data);
-    shape = new K.Line({ ...base, points: data.points || [],
-      x: position.x, y: position.y,
-      tension: data.type === 'freehand' ? 0.3 : 0, fill:'transparent' });
+    const arrow = data.type === 'line' && data.arrow;
+    const Shape = arrow ? K.Arrow : K.Line;
+    shape = new Shape({ ...base, points:data.points || [],
+      x:position.x, y:position.y,
+      tension:data.type === 'freehand' ? 0.3 : 0, fill:arrow ? col : 'transparent' });
   } else if (data.type === 'polygon') {
     const position = annotationNodePosition(data);
     // Forme tracée sommet par sommet (triangle, etc.) → ligne fermée + remplissage opt.

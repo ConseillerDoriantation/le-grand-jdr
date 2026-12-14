@@ -27,7 +27,9 @@ test('le bandeau expose chapitres densité ordre et création rapide', () => {
   assert.match(pages, /id="ach-mini-search-input"/);
   assert.match(feature, /_achRemoveMiniFilter/);
   assert.match(css, /\.ach-controls-extra \.ach-extra-bar \{[\s\S]*display:flex/);
-  assert.match(css, /\.ach-mobile-fab/);
+  assert.match(pages, /class="ach-mini-new" aria-label="Créer un haut-fait" data-action="openAchievementModal"/);
+  assert.doesNotMatch(pages, /ach-mobile-fab/);
+  assert.match(css, /\.ach-mini \.ach-mini-new/);
 });
 
 test('les nouveautés, la une, le point focal et la création en série sont câblés', () => {

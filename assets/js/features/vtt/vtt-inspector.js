@@ -8,8 +8,14 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
+import { isTurnFinished, canSignalTurn, finishTurnKey } from './vtt-turn-flags.js';
+import { ACTION_KEYS } from './vtt-command-keys.js';
+import { sceneFolders } from './vtt-scene-list.js';
+import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { _esc, _searchIncludes, plural } from '../../shared/html.js';
-import { computeEquipSkillBonus, statShort, calcCA, calcGardeMax } from '../../shared/char-stats.js';
+import { statShort, calcCA, calcGardeMax, STAT_META } from '../../shared/char-stats.js';
+import { normalizeDiceSkills } from '../../shared/dice-skills.js';
+import { prepareChecks, checkModeLabel } from './vtt-checks.js';
 import { normalizeCharacterBuilds } from '../../shared/character-builds.js';
 import { getCharacterDelegates } from '../../shared/character-state.js';
 import { hpColor, _STAT_COLOR, _STAT_KEY } from './vtt-constants.js';
@@ -19,10 +25,11 @@ import { explainTokenStat, summarizeTokenEffects, tokenEffectTone } from '../../
 import { _live } from './vtt-effective.js';
 import { _renderDicePanel } from './vtt-dice.js';
 import { _vttPanelError } from './vtt-utils.js';
-import { controlledCharacterTokens, invocableCharacterTokens, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
+import { tokenPlayerNames, controlledCharacterTokens, invocableCharacterTokens, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
+import { controlRelay, relaySelector } from '../../shared/control-relay.js';
 import {
-  _canControlToken, _npcCombat, _tokenStatMod, _manualBuffVal, _signed,
-  CONDITION_BY_ID, _resolveUidName, _getCombatMoveOrigin, _vttClearBuffs,
+  _canControlToken, _npcCombat, _tokenStatMod, _conditionStatRollMode, _manualBuffVal, _signed,
+  CONDITION_BY_ID, _resolveUidName, _getCombatMoveOrigin, _vttClearBuffs, _requestSceneCatalog,
 } from './vtt.js'; // circ. (runtime)
 
 let _insTab = null;             // bulle ouverte : stats | effets | gerer | bestiaire | notes
@@ -34,6 +41,8 @@ let _resourceOutsideBound = false;
 let _inspectorPopoverBound = false;
 let _conditionPickerOpen = false;
 let _manageSendOpen = false;
+let _sendLoading = null;
+let _sendFailure = false;
 let _manageDelegateOpen = false;
 let _purgeArmedUntil = 0;
 let _purgeTimer = null;
@@ -65,6 +74,7 @@ const _INS_ICONS = {
   edit: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>',
   dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.2" fill="currentColor"/><circle cx="15" cy="15" r="1.2" fill="currentColor"/><circle cx="15" cy="9" r="1.2" fill="currentColor"/><circle cx="9" cy="15" r="1.2" fill="currentColor"/>',
   turn: '<path d="M20 12a8 8 0 11-3-6.2"/><path d="M20 4v5h-5"/>',
+  finish: '<path d="M5 12l4 4L19 6"/><path d="M20 12v5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h7"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   dots: '<circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
@@ -72,6 +82,50 @@ const _INS_ICONS = {
 
 function _insIcon(name, className = '') {
   return `<svg class="vtt-ins-icon${className ? ` ${className}` : ''}" viewBox="0 0 24 24" aria-hidden="true">${_INS_ICONS[name] || ''}</svg>`;
+}
+
+function _sendPages(t) {
+  if (!_manageSendOpen) return '';
+  const groups = sceneFolders(Object.values(VS.pages).filter(p => p.id !== t.pageId), VS.session?.pageFolderOrder || []);
+  const pages = groups.flatMap(({folder,pages}) => pages.map(page => {
+    const active = page.id === VS.session?.activePageId;
+    const hint = [folder, active ? 'Joueurs' : ''].filter(Boolean).join(' · ');
+    const title = page.name || 'Sans titre';
+    return `<button type="button" data-vtt-fn="_vttMoveTokenToPage" data-vtt-args="${_esc(t.id)}|${_esc(page.id)}"
+      title="Envoyer vers ${_esc(title)}${hint ? ' · ' + _esc(hint) : ''}">
+      <span>${_esc(title)}${hint ? `<small>${_esc(hint)}</small>` : ''}</span>
+      <b>Envoyer${_insIcon('out')}</b></button>`;
+  }));
+  const status = _sendLoading ? 'Chargement des scènes…' : _sendFailure ? 'Catalogue indisponible. Referme puis réessaie.'
+    : !pages.length ? 'Aucune autre scène.' : 'Aucune scène correspondante.';
+  return `<div class="vtt-manage-pages">
+    ${pages.length > 5 ? '<input type="search" aria-label="Filtrer les destinations" placeholder="Scène ou dossier…" autocomplete="off">' : ''}
+    <div class="vtt-destinations">${pages.join('')}<p role="status"${pages.length ? ' hidden' : ''}>${status}</p></div>
+  </div>`;
+}
+
+function _wireDestinationSearch(el, previous) {
+  const box = el.querySelector('.vtt-manage-pages input');
+  if (!box) return;
+  const list = el.querySelector('.vtt-destinations');
+  function filter() {
+    let count = 0;
+    for (const button of list.querySelectorAll('button')) {
+      button.hidden = !_searchIncludes(button.title, box.value.trim());
+      if (!button.hidden) count++;
+    }
+    list.querySelector('p').hidden = count > 0;
+    list.scrollTop = 0;
+    _syncInspectorPopoverGeometry();
+  }
+  box.addEventListener('input', filter);
+  box.value = previous?.value || '';
+  if (box.value) filter();
+  if (previous?.focused) {
+    box.focus({preventScroll:true});
+    box.setSelectionRange(previous.start, previous.end);
+  }
+  list.scrollTop = previous?.scroll || 0;
 }
 
 function _buildTokenBuildSwitcher(t) {
@@ -100,7 +154,7 @@ export function _renderInspectorSoon() {
     // Ne pas reconstruire le panneau pendant que le joueur tape dans le filtre de
     // compétences (perte de focus + reset). On diffère le rendu tant qu'il a le focus.
     if (document.activeElement?.matches?.('.vtt-skill-filter-input, .vtt-vital-input')) {
-      setTimeout(_renderInspectorSoon, 400);
+      document.activeElement.addEventListener('blur', _renderInspectorSoon, { once:true });
       return;
     }
     // Pour un joueur, le panneau peut présenter son personnage même avant une
@@ -123,7 +177,7 @@ function _defaultInspectorToken(t) {
   const uid = STATE.user?.uid; if (!uid) return null;
   const pageId = VS.activePage?.id;
   const controlled = controlledCharacterTokens(VS.tokens, token => _canControlToken(token, uid));
-  const onPage = pageId ? controlled.filter(token => token.pageId === pageId) : [];
+  const onPage = pageId ? controlled.filter(token => token.pageId === pageId && token.visible !== false) : [];
   // Un token en réserve ne doit pas apparaître comme s'il était déjà posé :
   // l'état vide du pupitre propose alors explicitement de l'invoquer.
   return onPage.find(token => {
@@ -156,25 +210,33 @@ function _wireResourceEditors(el) {
   }, true);
 }
 
-function _syncInspectorPopoverGeometry() {
+export function _syncInspectorPopoverGeometry() {
+  if (!_insTab) return;
   const panel = document.querySelector('#vtt-inspector .vtt-fiche-panel');
   const fiche = document.querySelector('#vtt-inspector .vtt-fiche');
   const dock = document.querySelector('.vtt-fiche-dock');
   const anchor = document.querySelector(`#vtt-inspector [data-ins-anchor="${_insTab || ''}"]`);
   if (!panel || !fiche || !dock || !anchor) return;
   const topbar = document.querySelector('.vtt-band, .vtt-toolbar, .vtt-topbar, .vtt-session-bar');
-  const usefulTop = Math.max(8, topbar?.getBoundingClientRect?.().bottom || 8);
+  // Les scènes, l’ordre d’initiative et le journal réduisent la surface réelle.
+  const canvas = document.getElementById('vtt-canvas-wrap')?.getBoundingClientRect();
+  const usefulTop = Math.max(8, topbar?.getBoundingClientRect?.().bottom || 8, (canvas?.top || 0) + 6);
+  const left = (canvas?.left || 0) + 6;
+  const right = (canvas?.right || window.innerWidth) - 58;
   const widths = { stats:340, effets:340, gerer:310, bestiaire:360, notes:340 };
-  const width = Math.min(widths[_insTab] || 340, window.innerWidth - 16);
-  panel.style.width = `${width}px`;
+  const width = Math.max(0, Math.min(widths[_insTab] || 340, right - left));
   const ficheRect = fiche.getBoundingClientRect();
   const dockRect = dock.getBoundingClientRect();
   const anchorRect = anchor.getBoundingClientRect();
   const anchorCenter = anchorRect.left + anchorRect.width / 2;
-  const viewportLeft = Math.max(8, Math.min(window.innerWidth - width - 8, anchorCenter - width / 2));
+  const viewportLeft = Math.max(left, Math.min(right - width, anchorCenter - width / 2));
+  const above = ficheRect.top - usefulTop - 12;
+  const overlay = above < 176;
+  panel.classList.toggle('is-overlay', overlay);
+  panel.style.width = `${width}px`;
   panel.style.left = `${Math.round(viewportLeft - dockRect.left)}px`;
-  panel.style.bottom = `${Math.round(dockRect.bottom - ficheRect.top + 12)}px`;
-  panel.style.maxHeight = `${Math.max(180, Math.round(ficheRect.top - usefulTop - 12))}px`;
+  panel.style.bottom = overlay ? '0px' : `${Math.round(dockRect.bottom - ficheRect.top + 12)}px`;
+  panel.style.setProperty('max-height', `${Math.max(0, Math.floor(overlay ? dockRect.bottom - usefulTop : above))}px`, 'important');
   panel.style.setProperty('--ax', `${Math.max(18, Math.min(width - 18, anchorCenter - viewportLeft))}px`);
 }
 
@@ -192,10 +254,9 @@ function _closeInspectorPopoverDom() {
 }
 
 function _wireInspectorPopover() {
-  requestAnimationFrame(_syncInspectorPopoverGeometry);
+  if (_insTab) requestAnimationFrame(_syncInspectorPopoverGeometry);
   if (_inspectorPopoverBound) return;
   _inspectorPopoverBound = true;
-  window.addEventListener('resize', _syncInspectorPopoverGeometry);
   document.addEventListener('pointerdown', event => {
     if (!_insTab || event.target.closest('#vtt-inspector .vtt-fiche-panel, #vtt-inspector [data-ins-anchor]')) return;
     _closeInspectorPopoverDom();
@@ -220,10 +281,237 @@ export function _vttInsFilterConditionPicker(value = '') {
     button.hidden = !_searchIncludes(button.dataset.search || '', value);
   });
 }
+// Les mêmes modificateurs servent au pupitre et au rechargement de l'historique.
+export function _prepareTokenChecks(token) {
+  const character = token?.characterId ? VS.characters[token.characterId] : null;
+  return prepareChecks(character, {
+    mode:VS.rollMode || 'normal', bonus:VS.rollBonus || 0,
+    statMod:key => token ? _tokenStatMod(token,key) : 0,
+    conditionMode:key => token ? _conditionStatRollMode(token,key,'check') : '',
+  });
+}
+
+function _abilityChoices(token, check = _prepareTokenChecks(token)) {
+  if (!token?.characterId || !VS.characters[token.characterId]) return [];
+  return STAT_META.map(({ key, label }) => {
+    const stat = statShort(key).toUpperCase();
+    const { mod, totalModifier, effectiveRollMode, armorRollMode, conditionRollMode } = check(key,label,true);
+    return { name:label, stat, modStr:_signed(mod), statColor:_STAT_COLOR[stat], totalModifier, effectiveRollMode, armorRollMode, conditionRollMode };
+  });
+}
+function _canUndoMovement(t) {
+  const origin = _getCombatMoveOrigin(t);
+  return !!origin && origin.round === (VS.session?.combat?.round ?? 0)
+    && origin.pageId === (t.pageId || VS.activePage?.id || null);
+}
+
+function _manualBadge(t, key) {
+  const value = _manualBuffVal(t, key);
+  return value ? `<sup class="${value > 0 ? 'positive' : 'negative'}">${value > 0 ? '+' : ''}${value}</sup>` : '';
+}
+
+function _moveReadout(t, base = 6) {
+  const combat = !!VS.session?.combat?.active;
+  const max = combat ? base + (t.bonusMvt || 0) : base;
+  const left = Math.max(0, max - (t.movedCells || 0));
+  const color = left === 0 ? '#f87171' : left <= 2 ? '#f59e0b' : '#4ade80';
+  return `<b${combat ? ` style="color:${color}"` : ''}>${combat ? `${left}<small>/${max}</small>` : max}${_manualBadge(t,'vitesse')}</b><em>Dépl.</em>`;
+}
+
+// Un pas ne change ni l'identité, ni le lanceur de dés, ni la fiche ouverte.
+// Préserver les champs actifs et les raccourcis sous le pointeur.
+export function patchMovementReadout(t) {
+  const panel = document.getElementById('vtt-inspector');
+  if (!t || panel?.dataset.tokenId !== t.id || _insTab === 'stats' || VS.selectedMulti.size > 1) return false;
+  const value = panel.querySelector('.vtt-fiche-readouts > span:first-child');
+  const controls = panel.querySelector('.vtt-turn-state');
+  if (!value || !!controls !== !!VS.session?.combat?.active || !_canControlToken(t)) return false;
+  if (!controls) return true;
+  value.innerHTML = _moveReadout(t, _live(t).displayMovement ?? 6);
+  const undo = _canUndoMovement(t);
+  if (!!controls.querySelector('button') !== undo) controls.outerHTML = _turnControls(t,undo);
+  return true;
+}
+
+function _turnControls(token, canUndo) {
+  if (!VS.session?.combat?.active) return '';
+  const flag = (field, label) => {
+    const used = !!token[field];
+    const hint = label + (used ? ' utilisée' : ' disponible');
+    return `<span class="${used ? 'spent' : ''}" title="${hint}" aria-label="${hint}"><i></i>${label}</span>`;
+  };
+  return `<div class="vtt-turn-state" aria-label="Disponibilité ce tour">
+    ${flag('attackedThisTurn','Action')}${flag('bonusActionThisTurn','Bonus')}${flag('reactionThisTurn','Réaction')}
+    ${canUndo ? `<button type="button" data-vtt-fn="_vttUndoMove" data-vtt-args="${_esc(token.id)}" title="Annuler mon déplacement" aria-label="Annuler mon déplacement">${_insIcon('undo')}</button>` : ''}
+  </div>`;
+}
+
+function _finishButton(token, name, compact = false) {
+  const combat = VS.session?.combat;
+  // Appel uniquement depuis la fiche d'un pion contrôlable. Ne pas basculer
+  // sur le pion d'un autre joueur quand la sélection change.
+  if (!canSignalTurn(token, combat, VS.activePage?.id, true)) return '';
+  const done = isTurnFinished(token, combat);
+  const label = done ? 'Reprendre' : 'Fin de tour';
+  const hint = done ? 'Annuler la fin du tour' : 'Signaler que le tour est terminé';
+  return `<button type="button" class="${compact ? 'vtt-pocket-finish' : 'vtt-finish-turn'}" data-vtt-fn="_vttFinishTurn"
+      data-vtt-args="${_esc(token.id)}|${finishTurnKey(combat)}|${done}"
+      aria-pressed="${done}" aria-label="${label} · ${_esc(name)}" aria-keyshortcuts="Space"
+      title="${hint} · ${_esc(name)} (Espace)">
+    ${_insIcon(done ? 'undo' : 'finish')}<b>${label}</b><kbd aria-hidden="true">Espace</kbd>
+  </button>`;
+}
+
+// Attaquer vise directement si le choix est unique. On conserve les
+// contrôles de portée, de ressources, de recharge et de deck du moteur.
+function _actionChoices(token, name, canUndo) {
+  const button = (cat, label, icon) => `<button type="button" data-vtt-fn="_vttActBarCat" data-vtt-args="${_esc(token.id)}|${cat}" aria-keyshortcuts="${ACTION_KEYS[cat]}" title="${label} · ${ACTION_KEYS[cat]}" aria-label="${label} · ${_esc(name)}">
+    ${_insIcon(icon)}${label}<kbd aria-hidden="true">${ACTION_KEYS[cat]}</kbd></button>`;
+  return `<section class="vtt-turn-controls" aria-label="Actions de ${_esc(name)}">
+    ${_turnControls(token, canUndo)}
+    <div class="vtt-play-actions">
+      ${button('weapons','Attaquer','sword')}
+      ${token.characterId || token.npcId ? button('spells','Sorts','wand')
+        : token.summonActions?.length || VS.bestiary[token.beastId]?.actions?.length ? button('spells','Pouvoirs','wand') : ''}
+      ${token.characterId ? button('items','Objets','bag') : ''}
+      ${button('basic','Manœuvres','move')}
+    </div>
+  </section>`;
+}
+
+function _renderActorTray(activeId) {
+  const tray = document.getElementById('vtt-actor-tray');
+  if (!tray) return;
+  const pageId = VS.activePage?.id;
+  const tokens = pageId ? controlledCharacterTokens(VS.tokens, token => token.pageId === pageId
+    && (STATE.isAdmin || token.visible !== false) && _canControlToken(token)) : [];
+  tray.hidden = tokens.length < 2;
+  const html = tokens.map(token => {
+    const live = _live(token);
+    const name = _esc(live.displayName || token.name || 'Personnage');
+    const src = live.displayImage || token.imageUrl;
+    const current = VS.session?.combat?.active && token.id === VS.session.combat.activeTokenId;
+    const done = isTurnFinished(token, VS.session?.combat);
+    const hint = name + (token.visible === false ? ' · Masqué' : done ? ' · Tour terminé' : current ? ' · Tour actif' : '');
+    return `<button type="button" class="${done ? 'done' : ''}" aria-label="${hint}" aria-pressed="${token.id === activeId}" title="${hint}" aria-current="${current ? 'step' : 'false'}"
+      data-vtt-fn="_vttSelectFromTray" data-vtt-args="${_esc(token.id)}">
+      ${src ? `<img src="${_esc(src)}" alt="">` : _insIcon('user')}<span>${name}</span></button>`;
+  }).join('');
+  const visible = tray.hidden ? '' : html;
+  if (tray._lastHtml === visible) return;
+  tray._lastHtml = visible;
+  const offset = tray.scrollLeft;
+  tray.innerHTML = visible;
+  tray.scrollLeft = offset;
+  const selected = tray.querySelector('[aria-pressed=true]');
+  if (selected) {
+    const x = selected.offsetLeft;
+    if (x < offset || x + selected.offsetWidth > offset + tray.clientWidth) tray.scrollLeft = x - 5;
+  }
+}
+
+// Le MJ retrouve et sélectionne n’importe quel pion posé. Un joueur sans
+// sélection ne voit ici que ses propres personnages, jamais le bestiaire du MJ.
+function _sceneRoster(el, multi = false) {
+  const page = VS.activePage;
+  const tokens = page ? Object.values(VS.tokens).map(entry => entry.data).filter(t =>
+    t?.pageId === page.id && (!multi || VS.selectedMulti.has(t.id))
+      && (STATE.isAdmin || (t.visible !== false && _canControlToken(t)))) : [];
+  const count = tokens.length;
+  const canInvoke = page && !STATE.isAdmin && invocableCharacterTokens(
+    VS.tokens, page.id, token => _canControlToken(token),
+  ).length > 0;
+  const now = Date.now();
+  const sceneGroups = [
+    ['Personnages', tokens.filter(t => t.type === 'player' || t.characterId)],
+    ['PNJ', tokens.filter(t => !t.characterId && t.type === 'npc')],
+    ['Adversaires', tokens.filter(t => !t.characterId && t.type === 'enemy')],
+    ['Autres', tokens.filter(t => !t.characterId && !['player','npc','enemy'].includes(t.type))],
+  ];
+  const renderRow = token => {
+    const live = _live(token);
+    const character = VS.characters[token.characterId];
+    const uid = token.ownerId || character?.uid;
+    const online = uid && VS.presence?.[uid] && now - (VS.presence[uid].lastSeen || 0) < PRESENCE_TTL_MS;
+    const owner = token.type === 'player'
+      ? tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence).active : '';
+    const name = _esc(live.displayName || token.name || 'Sans nom');
+    const src = live.displayImage || token.imageUrl;
+    const known = Number.isFinite(+live.displayHp) && live.displayHp != null && +live.displayHpMax > 0;
+    const percent = known ? Math.max(0, Math.min(100, 100 * live.displayHp / live.displayHpMax)) : 0;
+    const current = VS.session?.combat?.active && token.id === VS.session.combat.activeTokenId;
+    const detail = [current && 'Tour actif', token.visible === false && 'Masqué', owner].filter(Boolean).join(' · ');
+    return `<button type="button" class="vtt-roster-person${current ? ' is-turn' : ''}"
+      data-vtt-fn="_vttSelectFromTray" data-vtt-args="${_esc(token.id)}" title="Centrer sur ${name}">
+      <span class="vtt-roster-face">${src ? `<img src="${_esc(src)}" alt="">` : _insIcon('user')}
+        ${online ? '<i title="En ligne"></i>' : ''}</span>
+      <span class="vtt-roster-id"><b>${name}</b>${detail ? `<small>${_esc(detail)}</small>` : ''}</span>
+      ${token.visible === false ? `<span class="vtt-roster-concealed" aria-label="Masqué aux joueurs">${_insIcon('eyeoff')}</span>` : ''}
+      ${known ? `<span class="vtt-roster-hp${percent <= 25 ? ' is-low' : ''}">
+        <span>${+live.displayHp}<small> / ${+live.displayHpMax} PV</small></span><i style="--health:${percent}%"></i>
+      </span>` : ''}
+    </button>`;
+  };
+  const sections = sceneGroups.filter(([,group]) => group.length).map(([label,group]) =>
+    `<section><h4>${label}<span>${group.length}</span></h4>${group.map(renderRow).join('')}</section>`
+  ).join('');
+  const html = `<section class="vtt-roster" id="vtt-idle-roster">
+    <header><h3>${multi ? 'Sélection' : 'Sur la scène'}${count ? `<span>${count}</span>` : ''}</h3>
+      ${STATE.isAdmin && page && !multi ? `<button type="button" data-vtt-fn="_vttDistributionToggle">${_insIcon('plus')} Placer</button>` : ''}
+    </header>
+    ${multi ? '<p>Déplace un pion pour déplacer la sélection.</p>' : ''}
+    ${!sections ? `<p>${!page ? 'Aucune scène active.' : STATE.isAdmin ? 'Place les personnages et les créatures sur la carte.' : canInvoke ? 'Place ton personnage sur la carte pour accéder à sa fiche.' : 'Aucun personnage à contrôler sur cette scène.'}</p>` : ''}
+    ${canInvoke ? `<button type="button" class="vtt-empty-invoke" data-vtt-fn="_vttInvokeMyToken">${_insIcon('plus')} Placer mon personnage</button>` : ''}
+    <div class="vtt-roster-scroll">${sections}</div>
+  </section>`;
+  const previous = el.querySelector('#vtt-idle-roster');
+  if (previous?._source === html) return;
+  const offset = previous?.querySelector('.vtt-roster-scroll').scrollTop || 0;
+  el.innerHTML = html;
+  el.firstElementChild._source = html;
+  el.querySelector('.vtt-roster-scroll').scrollTop = offset;
+}
+
+export function refreshSceneRoster() {
+  const panel = document.getElementById('vtt-idle-roster');
+  if (panel?.parentElement) _sceneRoster(panel.parentElement, VS.selectedMulti.size > 1);
+}
+
+function _syncPocketBar(t) {
+  const button = document.getElementById('vtt-pocket');
+  if (!button) return;
+  const multi = VS.selectedMulti.size > 1;
+  const live = t && !multi && _live(t);
+  const title = multi ? `${VS.selectedMulti.size} pions` : live?.displayName || t?.name || 'Sur la scène';
+  const face = live?.displayImage || (!multi && t?.imageUrl);
+  const pocketEnd = document.getElementById('vtt-pocket-end');
+  if (pocketEnd) {
+    const html = t && !multi && _canControlToken(t) ? _finishButton(t, title, true) : '';
+    if (pocketEnd._content !== html) {
+      pocketEnd._content = html;
+      pocketEnd.innerHTML = html;
+    }
+  }
+  const known = live && live.displayHp != null && live.displayHpMax > 0;
+  const portrait = face ? `<img src="${_esc(face)}" alt="">` : _insIcon('user');
+  const label = `${portrait}<strong>${_esc(title)}</strong>
+    ${known ? `<span>${+live.displayHp} / ${+live.displayHpMax} PV</span>` : ''}
+    <small>${t && !multi ? 'Fiche' : 'Voir'}</small>${_insIcon('chevron','pocket-caret')}`;
+  if (button._content !== label) {
+    button._content = label;
+    button.title = title;
+    button.setAttribute('aria-label', title);
+    button.innerHTML = label;
+  }
+}
+
 export function _renderInspector(t) {
-  const resolved = t ?? (!STATE.isAdmin && !VS.selected ? _defaultInspectorToken(null) : t);
+  const available = t && t.pageId === VS.activePage?.id && (STATE.isAdmin || t.visible !== false);
+  const resolved = available ? t : !STATE.isAdmin && !VS.selected ? _defaultInspectorToken(null) : null;
   try {
     const result = _renderInspectorImpl(resolved);
+    _syncPocketBar(resolved);
+    _renderActorTray(resolved?.id);
     // La désélection MJ doit immédiatement remplacer les modificateurs de l'ancien
     // token par les jets neutres MJ, même si _renderInspectorImpl sort tôt.
     if (document.getElementById('vtt-dice-panel')?.dataset.open === '1') {
@@ -236,12 +524,14 @@ export function _renderInspector(t) {
 export function _renderInspectorImpl(t) {
   const el=document.getElementById('vtt-inspector'); if (!el) return;
   const previousScroll = document.querySelector('#vtt-inspector .vtt-fiche-panel-body')?.scrollTop || 0;
+  const previousBodyScroll = t?.id === el.dataset.tokenId ? el.querySelector('.vtt-fiche')?.scrollTop : 0;
   // Entrée animée : uniquement quand la sélection CHANGE (≠ re-render PV/tour).
   const _selKey = VS.selectedMulti.size>1 ? `multi:${VS.selectedMulti.size}` : (t?.id || null);
   if (_selKey !== _insLastSelKey) {
     _openResourceKey = null;
     _insTab = null;
     _conditionPickerOpen = false;
+    document.getElementById('vtt-pocket')?.setAttribute('aria-expanded', 'false');
     _manageSendOpen = false;
     _manageDelegateOpen = false;
     _lastAnimatedPopover = null;
@@ -253,38 +543,9 @@ export function _renderInspectorImpl(t) {
     el.addEventListener('animationend', () => el.classList.remove('vtt-ins-enter'), { once: true });
   }
   _insLastSelKey = _selKey;
-  // Multi-sélection active
-  if (VS.selectedMulti.size>1) {
+  if (VS.selectedMulti.size > 1 || !t) {
     delete el.dataset.tokenId;
-    const types=[...VS.selectedMulti].map(id=>VS.tokens[id]?.data?.type).filter(Boolean);
-    const uniq=t=>({player:'🧑 Joueurs',enemy:'👹 Ennemis',npc:'👤 PNJ'})[t]||t;
-    const typeStr=[...new Set(types)].map(uniq).join(' · ');
-    el.innerHTML=`<div class="vtt-ins-multi">
-      <div style="font-size:2rem;text-align:center">↖↖</div>
-      <div class="vtt-ins-name" style="text-align:center">${VS.selectedMulti.size} tokens</div>
-      <div class="vtt-ins-type" style="text-align:center">${typeStr}</div>
-      <div style="font-size:.72rem;color:var(--text-dim);text-align:center;margin-top:.5rem;line-height:1.4">
-        Glisse un token pour<br>déplacer tout le groupe
-      </div>
-    </div>`;
-    return;
-  }
-  if (!t) {
-    delete el.dataset.tokenId;
-    const canInvoke = !STATE.isAdmin && invocableCharacterTokens(
-      VS.tokens,
-      VS.activePage?.id,
-      token => _canControlToken(token),
-    ).length > 0;
-    const invokeBtn = canInvoke
-      ? `<button type="button" class="vtt-empty-invoke" data-vtt-fn="_vttInvokeMyToken" title="Placer un personnage contrôlé sur la carte"><span aria-hidden="true">＋</span><b>Invoquer mon token</b></button>`
-      : '';
-    const hint = canInvoke ? 'Choisis un token ou place ton personnage' : 'Clique sur un token du plateau';
-    el.innerHTML = `<div class="vtt-fiche vtt-fiche--compact vtt-fiche--empty">
-      <span class="vtt-empty-token" aria-hidden="true">◎</span>
-      <span class="vtt-empty-copy"><b>Sélectionne un token</b><small>${hint}</small></span>
-      ${invokeBtn}
-    </div>`;
+    _sceneRoster(el, VS.selectedMulti.size > 1);
     return;
   }
   el.dataset.tokenId = t.id || '';
@@ -296,18 +557,23 @@ export function _renderInspectorImpl(t) {
   const hpCol = hpKnown ? hpColor(rat) : '#64748b';
   const icon={player:'🧑',enemy:'👹',npc:'👤'}[t.type]??'🎭';
   const img=ld.displayImage;
-  const buildSwitcherHtml = _buildTokenBuildSwitcher(t);
+  const _ctrl = _canControlToken(t);
+  const _inCombat = !!VS.session?.combat?.active;
+  const canUndo = _inCombat && _ctrl && _canUndoMovement(t);
+  const buildSwitcherHtml = _insTab === 'stats' ? _buildTokenBuildSwitcher(t) : '';
 
-  const pageTargets=STATE.isAdmin
-    ? Object.values(VS.pages).filter(p=>p.id!==t.pageId)
-    : [];
+  const search = _manageSendOpen && el.querySelector('.vtt-manage-pages input');
+  const previousDestination = search && {
+    value:search.value, start:search.selectionStart, end:search.selectionEnd,
+    focused:document.activeElement === search, scroll:el.querySelector('.vtt-destinations')?.scrollTop,
+  };
   const _r = VS.session?.combat?.round ?? 0;
   const _effectIsActive = effect => effect?.expiresAtRound == null || _r === 0 || _r <= effect.expiresAtRound;
 
   // Précalcul du bloc stats (évite l'imbrication de backticks dans le template)
   // coreStatsHtml = onglet Stats
   let turnStatsHtml = '', coreStatsHtml = '';
-  if (!STATE.isAdmin && t.type === 'enemy' && t.beastId) {
+  if (_insTab === 'stats' && !STATE.isAdmin && t.type === 'enemy' && t.beastId) {
     const track    = VS.bstTracker[t.beastId] || {};
     const pvMax    = track.pvActuel !== undefined ? parseInt(track.pvActuel) : null;
     const caLabel  = track.caEstimee  !== undefined && track.caEstimee  !== '' ? String(track.caEstimee)  : '?';
@@ -319,14 +585,13 @@ export function _renderInspectorImpl(t) {
         `<div class="vtt-stat-card"><div class="vtt-stat-card-hd">${_insIcon('move')}Vitesse est.</div><div class="vtt-stat-card-v">${_esc(vitLabel)}</div></div>` +
         `<div class="vtt-stat-card"><div class="vtt-stat-card-hd">${_insIcon('effects')}PV estimés</div><div class="vtt-stat-card-v">${pvMax !== null ? _esc(String(pvMax)) : '?'}</div></div>` +
       '</div>';
-  } else {
+  } else if (_insTab === 'stats') {
     const npcCombat = t.npcId ? _npcCombat(VS.npcs[t.npcId]) : {};
     const npcWeapon = npcCombat.weapon || {};
     const atkLabel = t.npcId
       ? (npcWeapon.nom || npcCombat.weaponName ? (npcWeapon.nom || npcCombat.weaponName) + ' · ' : '') + (ld.displayAttackDice || '1d6') + _signed(ld.displayAttack ?? 0)
       : (ld.displayAttackDice || (ld.displayAttack??5));
-    const _canEditToken = _canControlToken(t);
-    const _inCombat = !!VS.session?.combat?.active;
+    const _canEditToken = _ctrl;
     // Bonus manuels « du tour » via les BUFFS du token. ld.display* les inclut
     // DÉJÀ (move_bonus / ca / range_bonus) → ne pas re-additionner. Le badge
     // affiche juste la part manuelle. Éditable par qui contrôle le token.
@@ -341,10 +606,6 @@ export function _renderInspectorImpl(t) {
       const maxMvt  = baseMvt + (t.bonusMvt||0);
       const rem     = _inCombat ? Math.max(0, maxMvt - (t.movedCells||0)) : null;
       const mvCol   = _inCombat ? (rem===0?'#f87171':rem<=2?'#f59e0b':'#4ade80') : 'var(--text)';
-      const origin  = _getCombatMoveOrigin(t);
-      const canUndo = _inCombat && _canEditToken && origin
-        && origin.round === (VS.session?.combat?.round ?? 0)
-        && origin.pageId === (t.pageId || VS.activePage?.id || null);
       const caVal = ld.caBadge ?? (ld.displayDefense ?? 0);
       const explainedConditions = (Array.isArray(t.conditions) ? t.conditions : []).filter(_effectIsActive).map(condition => {
         const lib = CONDITION_BY_ID[condition.id] || {};
@@ -401,7 +662,7 @@ export function _renderInspectorImpl(t) {
   // MJ : fiche complète (CA réelle, stats, attaques, traits, butins…)
   // Joueur : ses propres déductions sur les attaques et traits
   let _creatureHtml = '';
-  if (t.beastId) {
+  if (t.beastId && (_insTab === 'bestiaire' || _insTab === 'notes')) {
     const beast = VS.bestiary[t.beastId];
     if (beast) {
       // Nouveau schéma : armesNaturelles + actions (spells unifiés) + butins (objets boutique)
@@ -616,11 +877,11 @@ export function _renderInspectorImpl(t) {
     const count = Math.min(12, Math.max(left, Number(total) || left));
     return `<span class="vtt-effect-duration${left === 1 ? ' last' : ''}"><b>${left === 1 ? 'Dernier tour' : `${left} tours`}</b><span>${Array.from({ length: count }, (_, index) => `<i class="${index < left ? 'filled' : ''}"></i>`).join('')}</span></span>`;
   };
-  const _effectSummary = summarizeTokenEffects(
+  const _effectSummary = _insTab === 'effets' && summarizeTokenEffects(
     _activeConds.map(({ cond }) => ({ ...cond, effects: { ...(CONDITION_BY_ID[cond.id]?.effects || {}), ...(cond.effects || {}) } })),
     _activeBuffs.map(({ buff }) => buff),
   );
-  const _effectsHtml = (() => {
+  const _effectsHtml = _insTab !== 'effets' ? '' : (() => {
     const rows = _activeConds.map(({ cond, index }) => {
       const baseLib = CONDITION_BY_ID[cond.id] || { label: cond.id, icon: '❓', color: '#888', desc: '' };
       const lib = cond.element
@@ -669,7 +930,7 @@ export function _renderInspectorImpl(t) {
   // désormais construit par _vttBuildJetsBody() et rendu par le LANCEUR DE DÉS
   // du dock (vtt-dice.js) — plus de panneau « Jets » au-dessus de l'identité.
 
-  const _delegateHtml = (() => {
+  const _delegateHtml = _insTab !== 'gerer' ? '' : (() => {
     // Délégation de contrôle — visible pour propriétaire OU MJ
     const uid = STATE.user?.uid;
     const tokenOwnerUid = t.ownerId || (t.characterId ? VS.characters[t.characterId]?.uid : null);
@@ -713,13 +974,19 @@ export function _renderInspectorImpl(t) {
       </section>`;
   })();
 
-  const _sendPageHtml = STATE.isAdmin ? `
+  const _sendPageHtml = STATE.isAdmin && _insTab === 'gerer' ? `
       <section class="vtt-ins-drawer-section">
         <div class="vtt-ins-presence-row">${_insIcon(t.visible !== false ? 'eye' : 'eyeoff')}<span><b>Visible des joueurs</b><small>${t.visible !== false ? 'Tout le monde voit ce token' : 'Seul le MJ le voit'}</small></span><button type="button" class="vtt-ins-switch${t.visible !== false ? ' active' : ''}" data-vtt-fn="_vttToggleVisible" data-vtt-args="${t.id}" role="switch" aria-checked="${t.visible !== false}" aria-label="Visible des joueurs"><i></i></button></div>
-        ${pageTargets.length ? `<div class="vtt-manage-fold"><button type="button" class="vtt-manage-row" data-vtt-fn="_vttInsToggleManage" data-vtt-args="pages" aria-expanded="${_manageSendOpen}">${_insIcon('map')}<span><b>Envoyer vers une scène</b><small>Actuellement : ${_esc(VS.pages[t.pageId]?.name || 'Réserve')}</small></span>${_insIcon('chevron', _manageSendOpen ? 'rotated' : '')}</button>${_manageSendOpen ? `<div class="vtt-manage-pages">${pageTargets.map(page => `<button type="button" data-vtt-fn="_vttMoveTokenToPage" data-vtt-args="${t.id}|${_esc(page.id)}"><span>${_esc(page.name)}</span><b>Envoyer</b></button>`).join('')}</div>` : ''}</div>` : ''}
+        <div class="vtt-manage-fold">
+          <button type="button" class="vtt-manage-row" data-vtt-fn="_vttInsToggleManage" data-vtt-args="pages" aria-expanded="${_manageSendOpen}">
+            ${_insIcon('map')}<span><b>Envoyer vers une scène</b><small>Actuellement : ${_esc(VS.pages[t.pageId]?.name || 'Réserve')}</small></span>
+            ${_insIcon('chevron', _manageSendOpen ? 'rotated' : '')}
+          </button>
+          ${_sendPages(t)}
+        </div>
       </section>` : '';
 
-  const _sourceLinksHtml = STATE.isAdmin ? (() => {
+  const _sourceLinksHtml = STATE.isAdmin && _insTab === 'gerer' ? (() => {
     const links = [];
     if (t.characterId) {
       const charId = _esc(t.characterId);
@@ -739,7 +1006,7 @@ export function _renderInspectorImpl(t) {
   })() : '';
 
   const _purgeArmed = _purgeArmedUntil > Date.now();
-  const _footerHtml = STATE.isAdmin ? `
+  const _footerHtml = STATE.isAdmin && _insTab === 'gerer' ? `
       <section class="vtt-ins-drawer-section">
         <div class="vtt-ins-section-heading"><span>Actions MJ</span></div>
         <div class="vtt-ins-actions">
@@ -751,7 +1018,6 @@ export function _renderInspectorImpl(t) {
       </section>` : '';
 
   // ── Lectures directes + bulles ancrées ────────────────────────────────
-  const _ctrl = _canControlToken(t);
   const _ownerUid = t.ownerId || (t.characterId ? VS.characters[t.characterId]?.uid : null);
   const _isOwner = !!(STATE.user?.uid && _ownerUid === STATE.user.uid);
   const _canManage = STATE.isAdmin || _isOwner;
@@ -760,17 +1026,20 @@ export function _renderInspectorImpl(t) {
     ? String(VS.bestiary[t.beastId]?.rang).toLowerCase()
     : 'classique';
   const _rankLabel = { classique:'Classique', elite:'Élite', boss:'Boss' }[_rankKey];
+  const relayCharacter = t.characterId && _ctrl ? VS.characters[t.characterId] : null;
+  const relay = controlRelay(relayCharacter, STATE.adventure, STATE.user?.uid);
+  const relayHtml = relay && _insTab === 'stats' ? relaySelector(relayCharacter, STATE.adventure, STATE.user?.uid, { compact: true }) : '';
   const _sections = [
-    { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl },
+    { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:relayHtml + turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl },
     { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin,
       actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button type="button" class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
     { k:'gerer', title:'Gérer', sub:_esc(ld.displayName ?? t.name), html:_sendPageHtml + (t.type !== 'enemy' ? _delegateHtml : '') + _sourceLinksHtml + _footerHtml, allowed:_canManage },
-    { k:'bestiaire', title:ld.displayName ?? t.name, sub:`<span class="vtt-creat-rang vtt-creat-rang--${_rankKey}">${_rankLabel}</span>`, html:_creatureHtml, allowed:STATE.isAdmin && !!t.beastId,
+    { k:'bestiaire', title:ld.displayName ?? t.name, sub:`<span class="vtt-creat-rang vtt-creat-rang--${_rankKey}">${_rankLabel}</span>`, html:_creatureHtml, allowed:STATE.isAdmin && !!t.beastId && !!VS.bestiary[t.beastId],
       actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttOpenSource" data-vtt-args="bestiary|${_esc(t.beastId || '')}">${_insIcon('out')}Ouvrir</button>` },
-    { k:'notes', title:'Mes notes', sub:_esc(ld.displayName ?? t.name), html:_creatureHtml, allowed:!STATE.isAdmin && !!t.beastId },
-  ].filter(section => section.allowed && section.html && section.html.trim());
+    { k:'notes', title:'Mes notes', sub:_esc(ld.displayName ?? t.name), html:_creatureHtml, allowed:!STATE.isAdmin && !!t.beastId && !!VS.bestiary[t.beastId] },
+  ].filter(section => section.allowed);
   const _availableSections = new Set(_sections.map(section => section.k));
-  const _deployed = _sections.find(section => section.k === _insTab) || null;
+  const _deployed = _sections.find(section => section.k === _insTab && section.html) || null;
   // Mini-feuille disponible depuis l'identité dès que le token est lié à un
   // personnage, y compris si son joueur est momentanément hors ligne. L'id du
   // personnage est transmis pour les comptes qui en possèdent plusieurs.
@@ -781,15 +1050,10 @@ export function _renderInspectorImpl(t) {
   const _identitySheetBtn = (_sheetUid && _ctrl)
     ? `<button type="button" class="vtt-who-sheet${_sheetOpen ? ' active' : ''}" data-vtt-fn="_vttToggleMiniSheet" data-vtt-args="${_esc(_sheetUid)}|${_esc(t.characterId)}" data-mini-uid="${_esc(_sheetUid)}" data-mini-char="${_esc(t.characterId)}" title="Ouvrir la mini-feuille de ${_esc(ld.displayName ?? t.name)}" aria-label="Ouvrir la mini-feuille du personnage" aria-pressed="${_sheetOpen}">${_insIcon('sheet')}<b>Fiche</b><kbd>C</kbd></button>`
     : '';
-  const _manualBadge = key => { const value = _manualBuffVal(t, key); return value ? `<sup class="${value > 0 ? 'positive' : 'negative'}">${value > 0 ? '+' : ''}${value}</sup>` : ''; };
-  const _baseMovement = ld.displayMovement ?? 6;
-  const _movement = VS.session?.combat?.active ? _baseMovement + (t.bonusMvt || 0) : _baseMovement;
-  const _remaining = VS.session?.combat?.active ? Math.max(0, _movement - (t.movedCells || 0)) : null;
-  const _movementColor = _remaining === null ? '' : (_remaining === 0 ? '#f87171' : _remaining <= 2 ? '#f59e0b' : '#4ade80');
   const _readouts = _ctrl ? `<button type="button" class="vtt-fiche-readouts${_insTab === 'stats' ? ' active' : ''}" data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}" title="Statistiques du tour">
-      <span><b${_movementColor ? ` style="color:${_movementColor}"` : ''}>${_remaining === null ? _movement : `${_remaining}<small>/${_movement}</small>`}${_manualBadge('vitesse')}</b><em>Dépl.</em></span>
-      <span><b>${_esc(ld.caBadge ?? ld.displayDefense ?? '?')}${_manualBadge('ca')}</b><em>CA</em></span>
-      <span><b>${_esc(ld.displayRange ?? 1)}${_manualBadge('portee')}</b><em>Portée</em></span>
+      <span>${_moveReadout(t,ld.displayMovement ?? 6)}</span>
+      <span><b>${_esc(ld.caBadge ?? ld.displayDefense ?? '?')}${_manualBadge(t,'ca')}</b><em>CA</em></span>
+      <span><b>${_esc(ld.displayRange ?? 1)}${_manualBadge(t,'portee')}</b><em>Portée</em></span>
     </button>` : '';
   const _tileItems = [
     ..._activeConds.map(({ cond }) => { const lib = CONDITION_BY_ID[cond.id] || {}; const remaining = cond.expiresAtRound != null && _r > 0 ? cond.expiresAtRound - _r + 1 : cond.pendingDuration; return { icon:lib.icon || '❓', label:lib.label || cond.id, remaining, tone:tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } }) }; }),
@@ -818,7 +1082,7 @@ export function _renderInspectorImpl(t) {
   const _char = t.characterId ? VS.characters[t.characterId] : null;
   const _camp = t.type === 'enemy' ? 'var(--c-enemy)' : t.type === 'npc' ? 'var(--c-npc)' : 'var(--c-player)';
   const _pm = ld.displayPm ?? null, _pmMax = ld.displayPmMax ?? null;
-  const _ed = _canControlToken(t);
+  const _ed = _ctrl;
   const _resource = (kind, label, current, max, pct, color, options = {}) => {
     const setter = options.setter || (kind === 'PV' ? '_vttSetHp' : '_vttSetPm');
     const direct = !!options.direct;
@@ -844,14 +1108,24 @@ export function _renderInspectorImpl(t) {
     return `<details class="vtt-resource vtt-resource--${resourceKey}" data-resource="${resourceKey}" style="--vtt-resource-color:${color}" ${_openResourceKey === resourceKey ? 'open' : ''}>
       <summary title="Modifier les ${label}">${summary}</summary>
       <div class="vtt-resource-editor">${controls}</div>
-    </details>`;
+    </details>${direct ? '' : `<div class="vtt-resource-instant">${stepButton(-1, current <= 0)}${stepButton(1, current >= max)}</div>`}`;
   };
   const _gardeMax = _char ? calcGardeMax(_char) : 0;
+  const turnControls = _ctrl ? _actionChoices(t, ld.displayName || t.name, canUndo) : '';
+  const playerName = relay?.active.label || (_sheetUid && _resolveUidName(_sheetUid));
   const _gardeCur = _gardeMax > 0 ? Math.max(0, Math.min(_gardeMax, parseInt(_char?.garde, 10) || 0)) : 0;
+  const actorType = t.type === 'enemy' ? 'Ennemi' : t.type === 'npc' ? 'PNJ' : 'En jeu';
+  const turn = _inCombat && VS.tokens[VS.session.combat.activeTokenId]?.data;
+  const myTurn = !STATE.isAdmin && turn && turn.visible !== false && turn.type !== 'enemy'
+    && turn.pageId === t.pageId && _canControlToken(turn);
+  const mismatch = myTurn && turn.id !== t.id;
+  const turnLabel = isTurnFinished(t, VS.session?.combat) ? 'Tour terminé' : t.id === turn?.id ? (myTurn ? 'Ton tour' : 'Tour actif') : mismatch ? 'Hors tour' : '';
+  const actorLabel = _esc(turnLabel ? [turnLabel, playerName].filter(Boolean).join(' · ')
+    : [playerName, actorType].filter(Boolean).join(' · '));
   const _summary = `<div class="vtt-fiche-id" style="--c:${_camp}">
       <div class="vtt-who-av">${img ? `<img src="${_esc(img)}" alt="">` : `<span>${icon}</span>`}${t.visible === false ? `<i class="vtt-who-hidden" title="Masqué aux joueurs">${_insIcon('eyeoff')}</i>` : ''}</div>
       <div class="vtt-fiche-main">
-        <div class="vtt-who-b"><span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span></div>
+        <div class="vtt-who-b">${_ctrl ? `<small class="vtt-actor-label${mismatch ? ' is-other-turn' : ''}" title="${actorLabel}">${actorLabel}</small>` : ''}<span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span>${relay ? `<span class="vtt-relay-label" title="Passer le relais dans Statistiques">${relay.active.mine ? 'À toi' : _esc(relay.active.label)}</span>` : ''}</div>
         <div class="vtt-bars vtt-bars--compact">
           ${_resource('PV', 'points de vie', hp, hpm, Math.round(rat * 100), hpCol)}
           ${(_ctrl && _pm !== null && _pmMax !== null) ? _resource('PM', 'points de mana', _pm, _pmMax, _pmMax > 0 ? Math.round(Math.max(0, _pm) / _pmMax * 100) : 0, '#7b87f5') : ''}
@@ -868,16 +1142,19 @@ export function _renderInspectorImpl(t) {
       ${_summary}
       ${_tactic ? `<span class="vtt-fiche-actions-separator" aria-hidden="true"></span>${_tactic}` : ''}
       ${(_identitySheetBtn || _creatureAction || _manageButton) ? `<span class="vtt-fiche-actions-separator" aria-hidden="true"></span><div class="vtt-fiche-actions">${_identitySheetBtn}${_creatureAction}${_manageButton}</div>` : ''}
+      ${turnControls}
+      ${_ctrl ? _finishButton(t, ld.displayName || t.name) : ''}
+
     </div>`;
+
   _wireResourceEditors(el);
+  if (_manageSendOpen) _wireDestinationSearch(el, previousDestination);
+  if (previousBodyScroll) el.querySelector('.vtt-fiche').scrollTop = previousBodyScroll;
   _wireInspectorPopover();
   const currentPanel = el.querySelector('.vtt-fiche-panel-body');
   if (currentPanel && _lastAnimatedPopover === _insTab) currentPanel.scrollTop = previousScroll;
   if (_deployed) _lastAnimatedPopover = _deployed.k;
   if (_conditionPickerOpen) requestAnimationFrame(() => el.querySelector('.vtt-condition-picker input')?.focus());
-
-  // Le lanceur de dés du dock affiche les compétences du token courant : si son
-  // panneau est ouvert, on le rafraîchit à chaque changement de sélection.
 }
 
 export function _vttInsTab(tab) {
@@ -898,7 +1175,19 @@ export function _vttInsTogglePicker() {
 }
 
 export function _vttInsToggleManage(section) {
-  if (section === 'pages') _manageSendOpen = !_manageSendOpen;
+  if (section === 'pages') {
+    _manageSendOpen = !_manageSendOpen;
+    if (_manageSendOpen) {
+      _sendFailure = false;
+      const task = _sendLoading = _requestSceneCatalog();
+      task.then(ok => {
+        if (task !== _sendLoading) return;
+        _sendLoading = null;
+        _sendFailure = !ok;
+        if (_manageSendOpen) _renderInspectorSoon();
+      });
+    }
+  }
   if (section === 'delegates') _manageDelegateOpen = !_manageDelegateOpen;
   const t = VS.selected ? (VS.tokens[VS.selected]?.data ?? null) : _defaultInspectorToken(null);
   _renderInspector(t);
@@ -974,6 +1263,7 @@ export function _vttBuildJetsBody(explicitId) {
     const name = token ? (ld?.displayName || token.name || 'Personnage') : genericMjRoll ? 'Maître du jeu' : 'Sans personnage';
     return {
       id: token?.id || actorId,
+      relay: controlRelay(VS.characters[token?.characterId], STATE.adventure, uid)?.active,
       name,
       initial: genericMjRoll ? 'MJ' : (token ? name.trim().slice(0, 1).toUpperCase() || '?' : '—'),
       avatar: token ? (ld?.displayImage || token.imageUrl || null) : genericMjRoll
@@ -982,42 +1272,47 @@ export function _vttBuildJetsBody(explicitId) {
     };
   };
   const who = actorId ? describe(t) : null;
-  const choices = candidates.length > 1 || (explicitId && !t) ? candidates.map(describe) : [];
-  if ((!t && !genericMjRoll) || !VS.diceSkills.length) return { hasSkills: false, who, choices, token: t };
+  // Ne pas recalculer la fiche de toute la scène à chaque lettre tapée.
+  // Seul le personnage actif a besoin de son portrait et de ses modificateurs.
+  const choices = STATE.isAdmin ? candidates.map(pion => ({
+    id:pion.id, hidden:pion.visible === false, position:` · case ${pion.col+1}, ${pion.row+1}`,
+    group:pion.characterId ? 'Personnages' : pion.npcId ? 'PNJ' : 'Créatures',
+    name:VS.characters[pion.characterId]?.nom || VS.npcs[pion.npcId]?.nom || pion.name || VS.bestiary[pion.beastId]?.nom || 'Pion',
+  })) : (candidates.length > 1 || (explicitId && !t)) ? candidates.map(describe) : [];
+  const check = _prepareTokenChecks(t);
+  const abilities = _abilityChoices(t, check);
+  if ((!t && !genericMjRoll) || !VS.diceSkills.length) return { hasSkills: false, who, choices, abilities, token: t };
 
-  const cForBonus = t?.characterId ? VS.characters[t.characterId] : null;
 
   // Tri : par caractéristique associée (FOR, DEX, CON, INT, SAG, CHA) puis alphabétique.
   const _STAT_ORDER = { FOR: 0, DEX: 1, CON: 2, INT: 3, SAG: 4, CHA: 5 };
-  const skills = VS.diceSkills
-    .slice()
+  const skills = normalizeDiceSkills(VS.diceSkills, [])
     .sort((a, b) => {
       const oa = _STAT_ORDER[a.stat] ?? 99, ob = _STAT_ORDER[b.stat] ?? 99;
       return oa !== ob ? oa - ob : a.name.localeCompare(b.name, 'fr');
     })
     .map((s) => {
       const statKey = _STAT_KEY[s.stat] || '';
-      const statMod = genericMjRoll ? 0 : _tokenStatMod(t, statKey);
-      const eqBonus = cForBonus ? computeEquipSkillBonus(cForBonus.equipement || {}, s.name) : 0;
-      const level = (cForBonus?.competences && !Array.isArray(cForBonus.competences)) ? cForBonus.competences[s.name] : null;
-      const profBonus = (level === 'forme' || level === 'expert') ? 2 : 0;
-      const mod = statMod + eqBonus + profBonus;
+      const { mod:statMod, equipSkillBonus:eqBonus, level, skillProfBonus:profBonus, base:mod,
+        totalModifier, effectiveRollMode, armorRollMode, conditionRollMode } = check(statKey,s.name);
       const modStr = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : '±0';
       const parts = genericMjRoll
         ? ['Jet MJ sans token', 'base +0']
         : [`base ${statMod >= 0 ? '+' : ''}${statMod}`];
       if (eqBonus) parts.push(`équip. ${eqBonus > 0 ? '+' : ''}${eqBonus}`);
       if (profBonus) parts.push(`${level === 'expert' ? 'expertise' : 'maîtrise'} +${profBonus}`);
-      if (level === 'expert') parts.push('avantage');
+      if (armorRollMode) parts.push(`Armure : ${checkModeLabel(armorRollMode)}`);
+      if (conditionRollMode) parts.push(`États : ${checkModeLabel(conditionRollMode)}`);
+      parts.push(`Jet : ${checkModeLabel(effectiveRollMode)}`);
       return {
         name: s.name,
         stat: s.stat || '',
         statKey,
         statColor: _STAT_COLOR[s.stat] || 'var(--text-dim)',
-        mod, modStr, level, eqBonus,
+        mod, modStr, level, eqBonus, totalModifier, effectiveRollMode,
         title: parts.join(' · '),
       };
     });
 
-  return { hasSkills: skills.length > 0, who, choices, token: t, skills };
+  return { hasSkills: skills.length > 0, who, choices, abilities, token: t, skills };
 }

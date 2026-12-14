@@ -120,6 +120,19 @@ test('les vues de l onglet Sorts sont des sous-vues partageables de la fiche per
   assert.match(spells, /\{ grimoire: 'all', prepare: 'deck' \}\[routeView\]/);
 });
 
+test('une fiche ne crée pas de détour par le favori et son URL prime sur le dernier onglet', async () => {
+  const [characters, preferences, pages] = await Promise.all([
+    read('assets/js/features/characters.js'),
+    read('assets/js/shared/page-preferences.js'),
+    read('assets/js/features/pages.js'),
+  ]);
+  assert.match(characters, /setRouteSub\('characters', _characterRouteSub\(c\.id, v3Tab\), \{ replace: !area\.querySelector\('#cs-sidebar'\)/);
+  assert.match(characters, /id="char-tabs-v3"[^>]*data-no-persist-view/);
+  assert.match(preferences, /!el\.closest\('\[data-no-persist-view\]'\).*el\.click\(\)/);
+  assert.match(pages, /getRouteSub\('dashboard'\) === 'compagnie'/);
+  assert.doesNotMatch(pages, /void PAGES\.characters\(\)|brief-result-text/);
+});
+
 test('le registre des joueurs mémorise le personnage et garde le réseau partageable', async () => {
   const players = await read('assets/js/features/players.js');
   assert.match(players, /register\/\$\{STORE\.activeId\}/);

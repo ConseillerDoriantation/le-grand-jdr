@@ -38,6 +38,7 @@ export const VS = {
   imgTr:       null,   // Konva.Transformer pour les images BG (sous les tokens)
   imgTrFg:     null,   // Konva.Transformer pour les images FG (au-dessus des tokens)
   selImg:      null,   // id de l'image sélectionnée
+  mapFocus:    null,   // calque isolé par le MJ, local uniquement
   mapMode:     false,  // true = édition carte activée (images déplaçables)
   mapLib:      { folders: [], images: [] }, // bibliothèque de cartes (world/mapLibrary)
   mapLibUnsub: null,   // unsubscribe du listener de la bibliothèque

@@ -5,7 +5,7 @@
 // relisait les 80 dernières à chaque chargement à froid. Trois flux bornés
 // donnent exactement le même rendu :
 //   • les WALL_FEED_RECENT plus récentes ;
-//   • les non lues (ts > seenAt) — 1 lecture si aucune ;
+//   • les non lues (ts > seenAt) seulement si les récentes ne suffisent pas ;
 //   • les épinglées (filtre seul, sans tri serveur → aucun index composite),
 //     que sortBastionWallPosts place en tête.
 // Si une requête ciblée est refusée ou indisponible (ou si un client garde un
@@ -70,9 +70,18 @@ export function createDashboardWallFeed({ subscribeRecent, subscribeWhere }, onD
     unsubs.set('legacy', subscribeRecent(WALL_FEED_COLLECTION, docs => { legacy = docs || []; emit(); },
       { field: 'ts', max: WALL_FEED_LEGACY_MAX }));
   };
-  const subscribeUnread = () => {
-    drop('unread');
-    unread = [];
+  const syncUnread = () => {
+    // Si la fenêtre récente n'est pas pleine ou contient déjà un post lu,
+    // elle inclut tous les non-lus : ne pas les charger une deuxième fois.
+    if (stopped || legacy) return;
+    if (recent.length < WALL_FEED_RECENT || recent.some(doc => doc.ts <= seenAt)) {
+      drop('unread');
+      unread = [];
+      return;
+    }
+    // Un ancien seuil plus bas couvre toujours le nouveau ; dashboardWallView
+    // compte avec le seuil courant. Pas de nouvel abonnement à chaque lecture.
+    if (unsubs.has('unread')) return;
     const unsub = _guard(() => subscribeWhere(WALL_FEED_COLLECTION, { field: 'ts', op: '>', value: seenAt },
       { orderField: 'ts', max: WALL_FEED_UNREAD_MAX },
       docs => { unread = docs; emit(); }, { onUnavailable: fallBack }));
@@ -82,13 +91,15 @@ export function createDashboardWallFeed({ subscribeRecent, subscribeWhere }, onD
   return {
     start(initialSeenAt = 0) {
       seenAt = Math.max(0, Number(initialSeenAt) || 0);
-      unsubs.set('recent', subscribeRecent(WALL_FEED_COLLECTION, docs => { recent = docs || []; emit(); },
-        { field: 'ts', max: WALL_FEED_RECENT }));
+      unsubs.set('recent', subscribeRecent(WALL_FEED_COLLECTION, docs => {
+        recent = docs || [];
+        syncUnread();
+        emit();
+      }, { field: 'ts', max: WALL_FEED_RECENT }));
       const unsubPinned = _guard(() => subscribeWhere(WALL_FEED_COLLECTION, { field: 'pinned', op: '==', value: true },
         { orderField: null, max: WALL_FEED_PINNED_MAX },
         docs => { pinned = docs; emit(); }, { onUnavailable: fallBack }));
       if (!legacy) unsubs.set('pinned', unsubPinned);
-      if (!legacy) subscribeUnread();
     },
     // Lecture du mur confirmée ailleurs (bastionWallReads) : seuil relevé, les
     // anciens non-lus sortent du flux. Le seuil ne fait que monter.
@@ -96,7 +107,8 @@ export function createDashboardWallFeed({ subscribeRecent, subscribeWhere }, onD
       const value = Math.max(0, Number(next) || 0);
       if (stopped || legacy || value <= seenAt) return;
       seenAt = value;
-      subscribeUnread();
+      syncUnread();
+      emit();
     },
     stop() {
       stopped = true;

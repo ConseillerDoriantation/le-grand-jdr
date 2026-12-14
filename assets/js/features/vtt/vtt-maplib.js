@@ -66,7 +66,7 @@ export function _renderLibSection() {
 
   const imgGrid = folderImages.length
     ? `<div class="vtt-lib-grid">${sorted.map(img => `
-        <div class="vtt-lib-card" role="button" tabindex="0" draggable="true" data-vtt-drag="image:${img.id}" data-vtt-fn="_vttLibPlace" data-vtt-args="${img.id}" data-lib-search="${_esc([img.name, img.sourcePath, img.url].map(v => String(v || '')).join(' ').toLowerCase())}" title="${_esc(img.name||'Image')} · clic = pleine carte · glisser = placement précis">
+        <div class="vtt-lib-card" role="button" tabindex="0" draggable="true" data-pointer-drag data-vtt-drag="image:${img.id}" data-vtt-fn="_vttLibPlace" data-vtt-args="${img.id}" data-lib-search="${_esc([img.name, img.sourcePath, img.url].map(v => String(v || '')).join(' ').toLowerCase())}" title="${_esc(img.name||'Image')} · clic = pleine carte · glisser = placement précis">
           <div class="vtt-lib-card-thumb">
             <img src="${_esc(resolveMapImageUrl(img))}" alt="${_esc(img.name||'')}" loading="lazy" data-img-err="mark-parent" data-img-err-class="vtt-lib-card--err">
           </div>

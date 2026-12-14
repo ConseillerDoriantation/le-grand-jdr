@@ -68,7 +68,7 @@ function _findMode(root, saved) {
 export function persistPagePreferences(root, page = STATE.currentPage) {
   if (!root || !page) return;
   const controls = [...root.querySelectorAll(CONTROL_SELECTOR)];
-  const modes = [...root.querySelectorAll(MODE_SELECTOR)];
+  const modes = [...root.querySelectorAll(MODE_SELECTOR)].filter(el => !el.closest('[data-no-persist-view]'));
   const state = {
     controls: controls.map((el) => ({
       key: _controlKey(el, controls),
@@ -106,7 +106,8 @@ export function restorePagePreferences(root, page = STATE.currentPage) {
   requestAnimationFrame(() => {
     for (const saved of state.modes || []) {
       const el = _findMode(root, saved);
-      if (el && !_isModeActive(el) && !el.disabled) el.click();
+      // Un ancien réglage ne doit pas faire cliquer un onglet piloté par l’URL.
+      if (el && !el.closest('[data-no-persist-view]') && !_isModeActive(el) && !el.disabled) el.click();
     }
     restoreViewContextAfterRender(root, state.view, { includeWindow: true });
   });

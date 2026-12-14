@@ -10,6 +10,7 @@ import {
   isUsableSummary,
   sameSummary,
 } from '../assets/js/shared/dashboard-summary.js';
+import { companyIndex, companyMatches } from '../assets/js/features/dashboard-roster.js';
 
 const read = rel => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -84,25 +85,63 @@ test('résumé v2 : comparaison stable sans réécriture pour le timestamp', () 
   assert.equal(sameSummary(summary, { ...summary, groups: [] }), false);
 });
 
-test('dashboard v4 : bannière, compagnie MJ et ordre joueur conformes au handoff', () => {
+test('compagnie : une fiche unique, même si deux groupes homonymes partagent un personnage', () => {
+  const chars = ['Éléonore', 'Khadoc', 'Gunnar', 'Alya'].map((nom, i) => ({ id: 'c' + i, nom }));
+  const team = (id, participants, title = 'Les Loups') => ({ id, title, missionTitle: 'L’Île', participants });
+  const groups = [team('a', ['c0', 'c1']), team('b', ['c0', 'c2'], 'les loups'), team('c', [])];
+  const sessions = [{ questId: 'b', date: '2026-06-02' }, { questId: 'b', date: '2026-08-03' }];
+  const index = companyIndex(chars, groups, sessions, (char, group) => group.participants.includes(char.id));
+  assert.equal(index.members.size, 4);
+  assert.deepEqual(index.free, [chars[3]]);
+  assert.deepEqual(index.members.get('c0').map(t => t.group.id), ['b', 'a']);
+  assert.equal(index.teams[0].session, sessions[0]);
+  assert.match(index.teams[0].label, /Gunnar/);
+  assert.match(index.teams[1].label, /Khadoc/);
+  assert.deepEqual(index.teams[2].chars, []);
+  assert.equal(groups[0].title, 'Les Loups');
+  const row = { char: chars[0], owner: 'Léa', teams: index.members.get('c0') };
+  assert.ok(companyMatches(row, 'ELEO lea ile'));
+  assert.ok(!companyMatches(row, 'Gunnar'));
+  assert.ok(!companyMatches({ ...row, teams: [] }, 'Loups'));
+});
+
+test('compagnie : les libellés de groupes identiques restent distincts et stables après une replanification', () => {
+  const chars = [{ id:'c1', nom:'Katara' }];
+  const groups = ['b', 'a', 'c', 'd'].map(id => ({ id, title:'Brume', missionTitle:'Le pont' }));
+  const labels = questId => {
+    const index = companyIndex(chars, groups, [{ questId, date:'2026-09-11' }], (_, group) => ['b', 'c'].includes(group.id));
+    return Object.fromEntries(index.teams.map(t => [t.group.id, t.label]));
+  };
+  assert.deepEqual(labels('a'), labels('c'));
+  assert.equal(new Set(Object.values(labels('d'))).size, groups.length);
+  assert.ok(groups.every(group => group.title === 'Brume'));
+});
+
+test('accueil de campagne : séance, calendrier et panneaux dédiés à chaque rôle', () => {
   const pages = read('assets/js/features/pages.js');
   const css = read('assets/css/dashboard.css');
+  const desk = read('assets/js/features/campaign-desk.js');
   const dashboard = pages.match(/async dashboard\(\) \{([\s\S]*?)\n  \},\n\n  \/\/ ─── CHARACTERS/)?.[1] || '';
-  for (const label of ['Prochaine séance', 'La compagnie', 'Groupes ouverts', 'Mur du Bastion']) assert.match(dashboard, new RegExp(label));
-  assert.match(dashboard, /const sessionBanner = sessionSection\(sessionList, groupList\)/);
-  assert.match(dashboard, /hasJoinedGroup \? \[characterSection, groupSection\] : \[groupSection, characterSection\]/);
-  assert.match(dashboard, /\$\{top\}\$\{sessionBanner\}\$\{gmRosterSection\(groupList\)\}/);
+  for (const label of ['La compagnie', 'Groupes de mission', 'Mur du Bastion']) assert.match(dashboard, new RegExp(label));
+  for (const label of ['Prochaine séance', 'Préparation', 'Vue joueur', 'Point de reprise']) assert.match(desk, new RegExp(label));
+  assert.match(dashboard, /desk\.render\(/);
+  assert.doesNotMatch(dashboard, /body\s*\+=/);
+  assert.match(dashboard, /compagnie: \(\) => gmRosterSection\(groupList\)/);
+  assert.match(desk, /if \(self\(\)\) tabs\.push\(\['compagnie'/);
+  assert.match(desk, /section \? panels\[section\]\(\) : team\(\)/);
+  assert.match(desk, /campaignCalendar\(c\.sessions/);
   assert.match(dashboard, /dash-roster-view/);
   assert.match(dashboard, /id="db-roster-body"/);
-  assert.match(dashboard, /members\.slice\(0, 6\)/);
-  assert.match(dashboard, /_dashRosterFreeToggle/);
-  assert.match(dashboard, /characterPortraitContent\(char/);
+  assert.match(dashboard, /companyIndex\(allChars, groupList, sessions\(\), charInGroup\)/);
+  assert.match(dashboard, /_dashRosterScope/);
+  assert.match(dashboard, /characterPortraitContent\(portraitEntity\(char\)/);
   assert.match(dashboard, /calcPalier\(level\)/);
   assert.match(dashboard, /groupJoined\(group\)/);
   assert.match(dashboard, /anciens résumés peuvent ne pas contenir participantUids/);
-  assert.match(css, /grid-template-columns:minmax\(0,1\.65fr\) minmax\(300px,1fr\)/);
-  assert.match(css, /\.db-roster-grid\{[^}]*repeat\(auto-fill,minmax\(236px,1fr\)\)/);
-  assert.match(css, /\.db-hero\{[^}]*background:#0a0f18/);
+  assert.match(css, /grid-template-areas:"hub hub" "hero calendar" "work notebook"/);
+  assert.match(css, /\.db-company\.with-directory\s*\{[^}]*var\(--directory\) minmax\(0,1fr\)/);
+  assert.match(css, /\.db-roster-table th\s*\{[^}]*position:sticky/);
+  assert.match(css, /\.cp-hero\s*\{[^}]*background:\s*linear-gradient/);
   assert.match(css, /@container \(max-width:900px\)/);
   assert.match(css, /\.db :where\(button\)\{[^}]*background:none;border:0[^}]*text-align:left/);
   assert.match(css, /prefers-reduced-motion:reduce/);
@@ -113,7 +152,8 @@ test('dashboard v4 : aucune lecture lourde ni repli complet côté joueur', () =
   const dashboard = pages.match(/async dashboard\(\) \{([\s\S]*?)\n  \},\n\n  \/\/ ─── CHARACTERS/)?.[1] || '';
   assert.doesNotMatch(dashboard, /loadStats|availabilities|bastion['"],\s*['"]main|achievements|collection|dash-bastion-wall-legacy|session-center/);
   assert.match(dashboard, /watchDoc\('dash-summary', 'settings', 'dashboardSummary'/);
-  assert.match(dashboard, /if \(STATE\.isAdmin\) \{[\s\S]*watch\('dash-story'[\s\S]*watch\('dash-quests'[\s\S]*watchDoc\('dash-agenda'/);
+  assert.match(dashboard, /if \(STATE\.isAdmin\) \{[\s\S]*watch\('dash-story'[\s\S]*subscribeActiveQuests\([\s\S]*watchDoc\('dash-agenda'/);
+  assert.doesNotMatch(dashboard, /watch\('dash-quests'/);
 });
 
 test('mainteneur v2 : story et quests restent passifs, agenda est un document compact', () => {

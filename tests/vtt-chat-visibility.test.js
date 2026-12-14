@@ -1,6 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from '../assets/js/features/vtt/vtt-chat-visibility.js';
+import { isMyTableRoll, combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from '../assets/js/features/vtt/vtt-chat-visibility.js';
+
+test('mes jets suivent le lanceur, jamais le nom ni le propriétaire du personnage délégué', () => {
+  for (const type of ['roll','dice-free','attack','attack-multi','cast','affliction-cast','craft']) {
+    const log = { type, authorId:'alice', characterId:'c1', ownerUid:'bob', authorName:'Bob' };
+    assert.equal(isMyTableRoll(log, 'alice'), true);
+    assert.equal(isMyTableRoll(log, 'bob'), false);
+  }
+  for (const type of ['chat','save','concentration-save','dot-tick']) {
+    assert.equal(isMyTableRoll({ type, authorId:'alice' }, 'alice'), false);
+  }
+  assert.equal(isMyTableRoll({ type:'roll' }, undefined), false);
+  assert.equal(isMyTableRoll({ type:'roll', authorId:null }, null), false);
+});
 
 test('le MJ et le contrôleur voient les ressources exactes', () => {
   assert.equal(combatTargetResourceVisibility({ isAdmin: true }), 'exact');

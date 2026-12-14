@@ -20,6 +20,7 @@ function queueStoreSave() {
     _saveBusy = _saveBusy.then(async () => {
       try {
         _savedSnapshot = await persistStore(D, _savedSnapshot);
+        updateSaved();
       } catch (error) {
         console.error('[collection] persistence', error);
         showNotif('La collection n’a pas pu être enregistrée.', 'error');
@@ -131,7 +132,7 @@ function pieceStyle(sh, it) {
 function artInner(sh, it, ctx = 'mj') {
   const m = sh.modele;
   if (ctx === 'pj' && it.etat !== 'revele') return hiddenInner(sh, it);
-  if (m === 'document') { const s = subOf(sh, it); return `<div class="doc"><b>${esc(it.nom || 'Sans titre')}</b><p>${esc(it.texte || '')}</p>${s ? `<i>— ${esc(s)}</i>` : ''}</div>`; }
+  if (m === 'document') { const s = subOf(sh, it); return `<div class="doc"${ctx === 'lb' ? ' tabindex="0" role="article"' : ''}><b>${esc(it.nom || 'Sans titre')}</b><p>${esc(it.texte || '')}</p>${s ? `<i>— ${esc(s)}</i>` : ''}</div>`; }
   if (m === 'fragments') return sh.frag?.url ? `<div class="pcs" style="${pieceStyle(sh, it)}"></div>` : '';
   const img = it.front ? `<img src="${esc(it.front)}" alt="" loading="lazy" draggable="false">`
     : ctx === 'mj' ? `<div class="ph ph-miss">${ic('image')}<span>${m === 'carte' ? 'Recto' : 'Image'}</span></div>` : `<div class="ph ph-name">${esc(it.nom)}</div>`;
@@ -151,7 +152,7 @@ function boardHTML(sh, all, ctx) {
   const cells = all.map(it => {
     if (ctx === 'pj') return it.etat === 'revele' ? `<div class="pc rev" style="${pieceStyle(sh, it)}">${isNew(it) ? `<span class="nb">${nouv(sh)}</span>` : ''}</div>` : `<div class="pc void"><span>${roman(it.pos + 1)}</span></div>`;
     const flag = it.etat === 'pret' ? `<span class="t-flag rdy">${ic('sparkle')}Prêt</span>` : it.etat === 'cache' ? `<span class="t-flag" title="Caché aux joueurs">${ic('eyeOff')}</span>` : '';
-    return `<div class="pc ${ST[it.etat]} ${S.sel.includes(it.id) ? 'sel' : ''}" data-a="tile" data-id="${it.id}" style="${pieceStyle(sh, it)}">${flag}<span class="pc-l">${roman(it.pos + 1)}</span></div>`;
+    return `<div class="pc ${ST[it.etat]} ${S.sel.includes(it.id) ? 'sel' : ''}" role="button" tabindex="0" aria-label="Fragment ${it.pos + 1}" aria-pressed="${S.sel.includes(it.id)}" data-a="tile" data-id="${it.id}" style="${pieceStyle(sh, it)}">${flag}<span class="pc-l">${roman(it.pos + 1)}</span></div>`;
   }).join('');
   return `<div class="board ${ctx}" style="grid-template-columns:repeat(${f.cols},1fr);grid-template-rows:repeat(${f.rows},1fr);aspect-ratio:${f.ratio}">${cells}</div>`;
 }
@@ -166,15 +167,35 @@ function render() {
 }
 function renderTop() {
   const mj = S.view === 'mj';
-  $('#brand-sub').textContent = mj ? `${D.shelves.length} collections · ${D.items.length} éléments` : 'Ce que le groupe a obtenu';
-  $('#top-tools').innerHTML = STATE.isAdmin
-    ? `${mj ? `<span class="saved" id="saved">${ic('check')} Enregistré</span>` : ''}<div class="segm" aria-label="Point de vue"><button type="button" class="${mj ? 'on' : ''}" data-a="view" data-v="mj">Vue MJ</button><button type="button" class="${!mj ? 'on' : ''}" data-a="view" data-v="pj">Aperçu joueur</button></div>`
-    : '';
+  const actions = $('#top-tools');
+  actions.hidden = !STATE.isAdmin;
+  actions.innerHTML = STATE.isAdmin ? `
+    ${mj ? `<button type="button" class="shf-add" data-a="new-shelf" aria-label="Nouvelle collection" title="Nouvelle collection">${ic('plus')}<span>Collection</span></button>
+      <button type="button" class="xbtn" data-a="settings" title="Réglages de la collection" aria-label="Réglages de la collection">${ic('cog')}</button>` : ''}
+    <div class="segm" role="group" aria-label="Point de vue">
+      <button type="button" class="${mj ? 'on' : ''}" aria-pressed="${mj}" data-a="view" data-v="mj">Vue MJ</button>
+      <button type="button" class="${mj ? '' : 'on'}" aria-pressed="${!mj}" data-a="view" data-v="pj">${mj ? 'Aperçu joueur' : 'Vue joueur'}</button>
+    </div>` : '';
 }
 function renderShelves() {
   const mj = S.view === 'mj', list = mj ? D.shelves : D.shelves.filter(s => s.visible && itemsOf(s).length);
-  $('#shelves').innerHTML = list.map(s => { const l = itemsOf(s); return `<button type="button" class="shf ${s.id === S.shelf ? 'on' : ''}" data-a="shelf" data-v="${s.id}" ${mj ? `draggable="true" data-shelf-drag="${s.id}"` : ''}><span class="shf-e">${esc(s.emoji)}</span><span class="shf-n">${esc(s.nom)}</span><span class="shf-c">${revCount(l)}/${l.length}</span>${mj && !s.visible ? `<span class="shf-h" title="Cachée aux joueurs">${ic('eyeOff')}</span>` : ''}</button>`; }).join('')
-    + (mj ? `<button type="button" class="shf-add" data-a="new-shelf">${ic('plus')} Collection</button><span class="shf-tools"><button type="button" class="btn sm" data-a="settings">${ic('cog')} Réglages de la collection</button></span>` : '');
+  const nav = $('#shelves');
+  const previous = nav.querySelector('.on')?.dataset.v;
+  const scroll = nav.scrollLeft;
+  nav.innerHTML = list.map(s => {
+    const l = itemsOf(s);
+    return `<button type="button" class="shf ${s.id === S.shelf ? 'on' : ''}" data-a="shelf" data-v="${s.id}"
+      aria-pressed="${s.id === S.shelf}" title="${esc(s.nom)}" ${mj ? `draggable="true" data-pointer-drag data-shelf-drag="${s.id}"` : ''}>
+      <span class="shf-e" aria-hidden="true">${esc(s.emoji)}</span><span class="shf-n">${esc(s.nom)}</span><span class="shf-c">${revCount(l)}/${l.length}</span>${mj && !s.visible ? `<span class="shf-h" title="Cachée aux joueurs">${ic('eyeOff')}</span>` : ''}
+    </button>`;
+  }).join('') || '<span class="shf-none">Collection</span>';
+  nav.scrollLeft = scroll;
+  const active = nav.querySelector('.on');
+  if (active && previous !== S.shelf) {
+    const box = nav.getBoundingClientRect(), selected = active.getBoundingClientRect();
+    if (selected.left < box.left) nav.scrollLeft += selected.left - box.left;
+    if (selected.right > box.right) nav.scrollLeft += selected.right - box.right;
+  }
 }
 function keep(fn) {
   const a = document.activeElement, k = a?.dataset?.k; let s = null, e = null;
@@ -187,7 +208,14 @@ function keep(fn) {
 
 /* ── toasts, enregistrement, annulation ──────────────────── */
 let _sv;
-function saved() { queueStoreSave(); const el = $('#saved'); if (!el) return; el.classList.add('on'); clearTimeout(_sv); _sv = setTimeout(() => el.classList.remove('on'), 1400); }
+function saved() { queueStoreSave(); }
+function updateSaved() {
+  const el = $('#saved');
+  if (!el) return;
+  el.classList.add('on');
+  clearTimeout(_sv);
+  _sv = setTimeout(() => el.classList.remove('on'), 1400);
+}
 function toast(msg, undo) {
   const el = document.createElement('div'); el.className = 'toast';
   el.innerHTML = `<span>${esc(msg)}</span>${undo ? `<button type="button">${ic('undo')} Annuler</button>` : ''}`;
@@ -218,16 +246,20 @@ async function cropCollectionFile(file, target) {
   const viewH = ratio >= 1 ? Math.round(360 / ratio) : 340;
   const outputW = ratio >= 1 ? 1100 : Math.round(1100 * ratio);
   const outputH = ratio >= 1 ? Math.round(1100 / ratio) : 1100;
-  const host = document.createElement('div');
+  const host = document.createElement('dialog');
   host.className = 'coll-crop-host';
-  host.innerHTML = `<div class="coll-crop-back"></div><div class="coll-crop-box" role="dialog" aria-modal="true" aria-label="Cadrer l’image"><div class="mhd"><h3>Cadrer l’image</h3><button type="button" class="xbtn" data-crop-cancel title="Annuler">${ic('x')}</button></div><div class="mbd">${panZoomCropHTML({ idPrefix: 'collection-crop', viewW, viewH })}<p class="hint">Glisse l’image pour la placer dans le cadre. La molette et le curseur règlent le zoom.</p><div class="mft"><button type="button" class="btn" data-crop-cancel>Annuler</button><button type="button" class="btn go" data-crop-confirm>Utiliser cette image</button></div></div></div>`;
+  host.innerHTML = `<div class="coll-crop-back"></div><div class="coll-crop-box" ><div class="mhd"><h3>Cadrer l’image</h3><button type="button" class="xbtn" data-crop-cancel title="Annuler">${ic('x')}</button></div><div class="mbd">${panZoomCropHTML({ idPrefix: 'collection-crop', viewW, viewH })}<p class="hint">Glisse l’image pour la placer dans le cadre. La molette et le curseur règlent le zoom.</p><div class="mft"><button type="button" class="btn" data-crop-cancel>Annuler</button><button type="button" class="btn go" data-crop-confirm>Utiliser cette image</button></div></div></div>`;
+  host.setAttribute('aria-label', 'Cadrer l’image');
   root.appendChild(host);
+  if (!host.isConnected) return null;
+  host.showModal();
   const cropper = attachPanZoomCrop({
     idPrefix: 'collection-crop', dataUrl, viewW, viewH, outputW, outputH,
     constrainCover: true, initialFit: 'cover', jpegQuality: .8,
   });
   return new Promise(resolve => {
-    const done = value => { cropper?.destroy(); host.remove(); resolve(value); };
+    const done = value => { cropper?.destroy(); host.close(); host.remove(); resolve(value); };
+    host.oncancel = event => { event.preventDefault(); done(null); };
     host.querySelectorAll('[data-crop-cancel],.coll-crop-back').forEach(button => button.addEventListener('click', () => done(null)));
     host.querySelector('[data-crop-confirm]')?.addEventListener('click', () => done(cropper?.getBase64() || null));
   });
@@ -252,14 +284,30 @@ const LB = { ids: [], i: 0, side: 'front', mode: 'view', before: null, count: 0,
 function lbOpen(ids, i = 0, mode = 'view') {
   if (!ids.length) return;
   Object.assign(LB, { ids, i: Math.max(0, i), side: 'front', mode, board: false, before: mode === 'reveal' ? snap() : null, count: 0 });
-  $('#lb').classList.add('on'); lbRender();
+  showPresentation();
 }
-function lbBoard() { Object.assign(LB, { ids: [], i: 0, mode: 'view', board: true, before: null, count: 0 }); $('#lb').classList.add('on'); lbRender(); }
+function lbBoard() {
+  Object.assign(LB, { ids: [], i: 0, mode: 'view', board: true, before: null, count: 0 });
+  showPresentation();
+}
+function showPresentation() {
+  const box = $('#lb');
+  box.classList.add('on');
+  lbRender();
+  if (!box.classList.contains('on')) return;
+  box.oncancel = e => { e.preventDefault(); lbClose(); };
+  box.showModal();
+}
 function lbClose() {
   const n = LB.count, before = LB.before, sh = shelf();
-  $('#lb').classList.remove('on'); $('#lb').innerHTML = ''; LB.ids = []; LB.board = false; LB.before = null; LB.count = 0;
-  render();
-  if (n && before) toast(`${n} ${unit(sh, n)} ${agr(sh, 'révélé', n)} au groupe.`, () => { restore(before); render(); toast('Annulé.'); });
+  $('#lb').close();
+  $('#lb').classList.remove('on');
+  $('#lb').replaceChildren();
+  LB.ids = []; LB.board = false; LB.before = null; LB.count = 0;
+  if (n) render();
+  if (n && before) toast(`${n} ${unit(sh, n)} ${agr(sh, 'révélé', n)} au groupe.`, () => {
+    restore(before); render(); saved(); toast('Annulé.');
+  });
 }
 function lbInfo(sh, it) {
   const shown = it.etat === 'revele', rev = LB.mode === 'reveal', ser = serieOf(sh, it.serie);
@@ -294,6 +342,7 @@ A['lb-close'] = () => lbClose();
 A['lb-nav'] = t => { LB.i = Math.min(LB.ids.length - 1, Math.max(0, LB.i + Number(t.dataset.v))); LB.side = 'front'; lbRender(); };
 A['lb-side'] = t => { LB.side = t.dataset.v; $('#lb .lbc')?.classList.toggle('flip', LB.side === 'back'); $('#lb-info').innerHTML = lbInfo(shelf(), item(LB.ids[LB.i])); };
 A['lb-reveal'] = () => {
+  if (!STATE.isAdmin || LB.mode !== 'reveal') return;
   const sh = shelf(), it = item(LB.ids[LB.i]); if (!it || it.etat === 'revele') return;
   const d0 = doneSet(sh);
   it.etat = 'revele'; it.revealedAt = today(); it.fresh = true; LB.count++; saved();
@@ -302,7 +351,7 @@ A['lb-reveal'] = () => {
 };
 
 /* ── actions génériques ──────────────────────────────────── */
-A.view = t => { if (!STATE.isAdmin && t.dataset.v === 'mj') return; S.view = t.dataset.v; S.sel = []; S.xp = null; if (S.drawer) closeSettings(); render(); window.scrollTo(0, 0); };
+A.view = t => { if (!STATE.isAdmin && t.dataset.v === 'mj') return; S.view = t.dataset.v; S.sel = []; S.xp = null; if (S.drawer) closeSettings(); render(); $('#main-content')?.scrollTo({ top: 0, behavior: 'instant' }); };
 A.shelf = t => { if (S.shelf === t.dataset.v) return; Object.assign(S, { shelf: t.dataset.v, sel: [], q: '', flt: 'all', xp: null, flip: {}, dosPick: null }); render(); if (S.drawer) renderDrawer(); };
 
 registerActions({
@@ -318,21 +367,28 @@ registerActions({
   collectionChange: (_root, event) => {
     const target = event.target.closest?.('[data-ch]');
     if (target) CH[target.dataset.ch]?.(target, event);
-    else if (event.target.closest?.('[data-in]')) saved();
+    else if (event.target.closest?.('[data-in]:not([data-in="q"])')) saved();
   },
 });
 document.addEventListener('keydown', e => { if (!document.querySelector('.collection-redesign')) return;
-  if ($('#lb').classList.contains('on')) {
-    if (e.key === 'Escape') lbClose();
+  if ($('.coll-crop-host[open]')) return;
+  if ($('#lb').open) {
+    if (e.key === 'Escape') { e.preventDefault(); lbClose(); }
     else if (e.key === 'ArrowRight' && LB.i < LB.ids.length - 1) { LB.i++; LB.side = 'front'; lbRender(); }
     else if (e.key === 'ArrowLeft' && LB.i > 0) { LB.i--; LB.side = 'front'; lbRender(); }
     else if (e.key === ' ' && LB.mode === 'reveal') { e.preventDefault(); A['lb-reveal'](); }
     return;
   }
-  if (e.key === 'Escape' && S.modal) { closeModal(); return; }
-  if (e.key === 'Escape' && S.drawer && !isTypingTarget(e.target)) { closeSettings(); return; }
+  if (e.key === 'Escape' && S.modal) { e.preventDefault(); closeModal(); return; }
+  if (e.key === 'Escape' && S.drawer) { e.preventDefault(); closeSettings(); return; }
   if (isTypingTarget(e.target)) { if (e.key === 'Escape' && e.target.id !== 'xp-in') e.target.blur(); return; }
   if (S.drawer || S.modal) return;
+  if (e.target.matches?.('[data-a="tile"][role="button"]') && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    e.target.click();
+    return;
+  }
+  if (e.target.closest?.('button, a') && (e.key === ' ' || e.key === 'Enter')) return;
   if (S.view === 'mj') mjKey(e);
 });
 
@@ -370,7 +426,7 @@ const NEWL = { carte: 'Nom de la nouvelle carte', objet: 'Nom du nouvel objet', 
 
 function renderMJ() {
   const main = $('#main');
-  if (main.dataset.v !== 'mj') { main.dataset.v = 'mj'; main.innerHTML = '<div class="work"><section class="lt" id="lt" aria-label="Table lumineuse"></section><aside class="insp" id="insp" aria-label="Inspecteur"></aside></div>'; }
+  if (main.dataset.v !== 'mj') { main.dataset.v = 'mj'; main.innerHTML = '<div class="work"><section class="lt" id="lt" aria-label="Table lumineuse"></section><button type="button" class="insp-shade" data-a="desel" tabindex="-1" aria-label="Fermer la fiche"></button><aside class="insp" id="insp" aria-label="Inspecteur"></aside></div>'; }
   S.sel = S.sel.filter(id => item(id)?.shelf === S.shelf);
   renderTable(); renderInsp();
 }
@@ -381,12 +437,25 @@ function renderTable() {
   keep(() => {
     lt.dataset.size = S.size;
     const all = itemsOf(sh);
-    let h = barHTML(sh, all) + trayHTML(sh, all);
-    if (sh.modele === 'fragments') h += sh.frag?.url ? `<div class="board-w">${boardHTML(sh, all, 'mj')}</div>` : emptyHTML(sh);
-    else if (!all.length) h += emptyHTML(sh);
-    else { const vis = visibleItems(sh); h += vis.length ? groupsOf(sh, vis).map(g => serHTML(sh, g, all)).join('') : `<div class="lt-none"><b>Aucun élément ne correspond.</b><button type="button" class="btn sm" data-a="flt-reset">Réinitialiser</button></div>`; }
-    lt.innerHTML = h + footHTML(sh);
+    lt.innerHTML = barHTML(sh, all) + '<div class="lt-results"></div>' + footHTML(sh);
+    renderResults(sh, all);
   });
+}
+
+function renderResults(sh, all = itemsOf(sh)) {
+  const box = $('#lt .lt-results');
+  if (!box) return;
+  const note = $('#lt .lt-note');
+  if (note) note.hidden = !filtering();
+  let h = trayHTML(sh, all);
+  if (sh.modele === 'fragments') h += sh.frag?.url ? `<div class="board-w">${boardHTML(sh, all, 'mj')}</div>` : emptyHTML(sh);
+  else if (!all.length) h += emptyHTML(sh);
+  else {
+    const vis = visibleItems(sh);
+    h += vis.length ? groupsOf(sh, vis).map(g => serHTML(sh, g, all)).join('') :
+      `<div class="lt-none"><b>Aucun élément ne correspond.</b><button type="button" class="btn sm" data-a="flt-reset">Réinitialiser</button></div>`;
+  }
+  box.innerHTML = h;
 }
 function groupsOf(sh, vis) {
   if (!sh.series.length) return [{ s: null, items: vis }];
@@ -401,14 +470,14 @@ function barHTML(sh, all) {
     return `<div class="lt-bar"><span class="lt-sum">${ic('puzzle')} Découpe ${f.cols || 3} × ${f.rows || 3} · <b>${revCount(all)}/${all.length}</b> révélés</span><span class="grow"></span>${f.url ? `<button type="button" class="btn sm" data-a="frag-img">${ic('upload')} Remplacer l’image</button>` : ''}<button type="button" class="btn sm" data-a="settings" data-v="mod">${ic('cog')} Découpe</button></div>`;
   }
   const c = k => all.filter(i => i.etat === k).length, miss = all.filter(i => missing(sh, i).length).length;
-  const fb = (k, l, n) => `<button type="button" class="${S.flt === k ? 'on' : ''}" data-a="flt" data-v="${k}">${l}<em>${n}</em></button>`;
+  const fb = (k, l, n) => `<button type="button" class="${S.flt === k ? 'on' : ''}" aria-pressed="${S.flt === k}" data-a="flt" data-v="${k}">${l}<em>${n}</em></button>`;
   return `<div class="lt-bar">
     <label class="srch sm">${ic('search')}<input type="search" data-in="q" data-k="q" value="${esc(S.q)}" placeholder="Rechercher un nom, un défi…" aria-label="Rechercher"><kbd>/</kbd></label>
     <div class="fseg">${fb('all', fem(sh) ? 'Toutes' : 'Tous', all.length)}${fb('revele', etatL(sh, 'revele', 2), c('revele'))}${fb('pret', etatL(sh, 'pret', 2), c('pret'))}${fb('cache', etatL(sh, 'cache', 2), c('cache'))}${miss || S.flt === 'miss' ? fb('miss', 'À compléter', miss) : ''}</div>
-    ${filtering() ? '<span class="lt-note">Réordonner est suspendu pendant un filtre.</span>' : ''}
+    <span class="lt-note" hidden>Tri manuel suspendu pendant le filtrage.</span>
     <span class="grow"></span>
-    ${sh.modele !== 'document' ? `<button type="button" class="btn sm" data-a="import">${ic('upload')} Importer des images</button>` : ''}
-    <div class="segm sm" title="Taille des vignettes">${['s', 'm', 'l'].map(z => `<button type="button" class="${S.size === z ? 'on' : ''}" data-a="size" data-v="${z}">${z.toUpperCase()}</button>`).join('')}</div>
+    ${sh.modele !== 'document' ? `<button type="button" class="btn sm" data-a="import" title="Importer des images" aria-label="Importer des images">${ic('upload')} <span>Importer</span></button>` : ''}
+    <div class="segm sm" title="Taille des vignettes">${['s', 'm', 'l'].map(z => `<button type="button" class="${S.size === z ? 'on' : ''}" aria-pressed="${S.size === z}" aria-label="Vignettes ${z === 's' ? 'petites' : z === 'm' ? 'moyennes' : 'grandes'}" data-a="size" data-v="${z}">${z.toUpperCase()}</button>`).join('')}</div>
   </div>`;
 }
 function trayHTML(sh, all) {
@@ -431,10 +500,10 @@ function serHTML(sh, g, all) {
 }
 const rewMJ = (rec, done) => `<span class="rew ${done ? 'done' : ''}" title="${esc(rec.t)}">${ic(done ? 'check' : 'gift')}<b>${esc(rec.t)}</b><em>${done ? 'obtenue' : rec.annonce ? 'annoncée' : 'surprise'}</em></span>`;
 function tileHTML(sh, it) {
-  const sel = S.sel.includes(it.id), multi = sel && S.sel.length > 1, miss = missing(sh, it), sub = subOf(sh, it);
+  const sel = S.sel.includes(it.id), miss = missing(sh, it), sub = subOf(sh, it);
   const masked = sh.champs.some(f => f.vis === 'pj' && (it.masques || []).includes(f.id));
   const flag = it.etat === 'pret' ? `<span class="t-flag rdy">${ic('sparkle')}${etatL(sh, 'pret')}</span>` : it.etat === 'cache' ? `<span class="t-flag" title="${etatL(sh, 'cache')} aux joueurs">${ic('eyeOff')}</span>` : '';
-  return `<div class="tile ${ST[it.etat]} ${sel ? 'sel' : ''}" data-a="tile" data-id="${it.id}" data-collection-id="${it.id}" draggable="true">${artBox(sh, it, 'mj')}${flag}${multi ? `<span class="t-chk">${ic('check')}</span>` : masked ? `<span class="t-mask" title="Un champ est masqué aux joueurs">${ic('lock')}</span>` : ''}
+  return `<div class="tile ${ST[it.etat]} ${sel ? 'sel' : ''}" role="button" tabindex="0" aria-pressed="${sel}" data-a="tile" data-id="${it.id}" data-collection-id="${it.id}" draggable="true" data-pointer-drag>${artBox(sh, it, 'mj')}${flag}${sel && S.sel.length > 1 ? `<span class="t-chk">${ic('check')}</span>` : ''}${masked ? `<span class="t-mask" title="Un champ est masqué aux joueurs">${ic('lock')}</span>` : ''}
     <div class="t-cap"><span class="t-n">${miss.length ? `<i class="t-miss" title="À compléter : ${esc(miss.join(', '))}"></i>` : ''}<span class="t-nt">${hl(it.nom || 'Sans nom')}</span></span>${sub ? `<span class="t-s">${esc(sub)}</span>` : ''}</div></div>`;
 }
 const addHTML = (sh, sid) => `<button type="button" class="tile t-add" data-a="xp-open" data-v="${sid}" title="Nouvel élément (N) · ou dépose des images ici"><div class="art ${rc(sh)}">${ic('plus')}<small>${sh.modele === 'document' ? 'Nouveau document' : 'Ajouter ou déposer'}</small></div></button>`;
@@ -449,7 +518,10 @@ const footHTML = sh => `<div class="lt-ft">${sh.modele === 'fragments' ? '<span>
 /* ── inspecteur ──────────────────────────────────────────── */
 function renderInsp() {
   const box = $('#insp'); if (!box) return;
-  const sh = shelf(), st = box.scrollTop;
+  const sh = shelf(), selected = S.sel.join('|');
+  const st = box.dataset.selected === selected ? box.scrollTop : 0;
+  box.dataset.selected = selected;
+  box.classList.toggle('has-selection', !!S.sel.length);
   keep(() => { box.innerHTML = !S.sel.length ? inspNone(sh) : S.sel.length === 1 ? inspOne(sh, item(S.sel[0])) : inspMulti(sh, S.sel.map(item).filter(Boolean)); });
   box.scrollTop = st;
 }
@@ -592,9 +664,26 @@ function setFragImage(sh, f) {
 
 /* ── actions ─────────────────────────────────────────────── */
 let lastClick = { id: null, t: 0 };
+// Changer de sélection ne doit pas détruire toutes les images ni la cible du deuxième clic.
+function reflectSelection() {
+  const members = new Set(S.sel);
+  for (const cell of $$('#lt .tile[data-id], #lt .pc[data-id]')) {
+    const on = members.has(cell.dataset.id);
+    cell.classList.toggle('sel', on);
+    cell.setAttribute('aria-pressed', String(on));
+    if (!cell.classList.contains('tile')) continue;
+    const multi = on && members.size > 1, check = $('.t-chk', cell);
+    if (multi && !check) cell.insertAdjacentHTML('beforeend', `<span class="t-chk">${ic('check')}</span>`);
+    else if (!multi && check) check.remove();
+  }
+  renderInsp();
+  if (S.sel.length && $('.insp-shade')?.offsetWidth) {
+    $('#insp [data-a="desel"]')?.focus({ preventScroll:true });
+  }
+}
 A.tile = (t, e) => {
   const id = t.dataset.id, now = Date.now();
-  if (t.closest('.tray')) { S.sel = [id]; S.anchor = id; renderTable(); renderInsp(); return; }
+  if (t.closest('.tray')) { S.sel = [id]; S.anchor = id; reflectSelection(); return; }
   const plain = !e.shiftKey && !e.ctrlKey && !e.metaKey;
   if (plain && lastClick.id === id && now - lastClick.t < 380) { lastClick = { id: null, t: 0 }; present(id); return; }
   lastClick = { id, t: now };
@@ -603,18 +692,28 @@ A.tile = (t, e) => {
     S.sel = a >= 0 && b >= 0 ? [...new Set([...(e.ctrlKey || e.metaKey ? S.sel : []), ...ids.slice(Math.min(a, b), Math.max(a, b) + 1)])] : [id];
   } else if (!plain) { S.sel = S.sel.includes(id) ? S.sel.filter(x => x !== id) : [...S.sel, id]; S.anchor = id; }
   else { S.sel = [id]; S.anchor = id; }
-  renderTable(); renderInsp();
+  reflectSelection();
 };
-A.desel = () => { S.sel = []; renderTable(); renderInsp(); };
+A.desel = () => {
+  const tile = S.sel.length && $('#lt .sel[data-id]');
+  const backToGrid = $('.insp-shade')?.offsetWidth || $('#insp')?.matches(':focus-within');
+  lastClick = { id:null, t:0 };
+  S.sel = [];
+  reflectSelection();
+  if (tile && backToGrid) {
+    tile.focus({ preventScroll:true });
+    tile.scrollIntoView({ block:'nearest', inline:'nearest' });
+  }
+};
 A.nav = t => move(t.dataset.v === '1' ? 'ArrowRight' : 'ArrowLeft');
 A.etat = t => setEtat(S.sel, t.dataset.v);
 A['b-etat'] = t => setEtat(S.sel, t.dataset.v);
 A.flt = t => { S.flt = t.dataset.v; renderTable(); };
 A['flt-reset'] = () => { S.flt = 'all'; S.q = ''; renderTable(); };
 A.size = t => { S.size = t.dataset.v; persist(); renderTable(); };
-IN.q = t => { S.q = t.value; renderTable(); };
+IN.q = t => { S.q = t.value; renderResults(shelf()); };
 A['ser-tg'] = t => { const k = t.dataset.v; if (S.closed[k]) delete S.closed[k]; else S.closed[k] = 1; persist(); renderTable(); };
-A['ser-sel'] = t => { const sh = shelf(), sid = t.dataset.v; S.sel = navIds().filter(id => groupKey(sh, item(id)) === sid); S.anchor = S.sel[0] || null; renderTable(); renderInsp(); };
+A['ser-sel'] = t => { const sh = shelf(), sid = t.dataset.v; S.sel = navIds().filter(id => groupKey(sh, item(id)) === sid); S.anchor = S.sel[0] || null; reflectSelection(); };
 A['xp-open'] = t => openXp(t.dataset.v);
 A['xp-close'] = () => { S.xp = null; renderTable(); };
 A.import = () => { const it = cur(); pickFiles({ kind: 'new', serie: it ? groupKey(shelf(), it) : '' }); };
@@ -659,14 +758,18 @@ function move(k) {
     c.filter(el => Math.abs(el.getBoundingClientRect().top - y) < 6).forEach(el => { const r = el.getBoundingClientRect(), d = Math.abs(r.left + r.width / 2 - cx); if (d < bd) { bd = d; best = el; } });
     i = els.indexOf(best);
   }
-  const id = els[i].dataset.id; S.sel = [id]; S.anchor = id; renderTable(); renderInsp();
-  const el = $(`#lt [data-a="tile"][data-id="${id}"]`);
-  if (el) { const r = el.getBoundingClientRect(), top = 130; if (r.top < top) window.scrollBy(0, r.top - top - 8); else if (r.bottom > innerHeight - 12) window.scrollBy(0, r.bottom - innerHeight + 28); }
+  const el = els[i], id = el.dataset.id;
+  S.sel = [id]; S.anchor = id;
+  reflectSelection();
+  if (!$('#insp')?.matches(':focus-within') && !$('.insp-shade')?.offsetWidth) {
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 function mjKey(e) {
   const k = e.key, mod = e.ctrlKey || e.metaKey, sh = shelf();
   if (k === '/') { const q = $('[data-k="q"]'); if (q) { e.preventDefault(); q.focus(); } return; }
-  if (mod && k.toLowerCase() === 'a') { e.preventDefault(); S.sel = navIds(); renderTable(); renderInsp(); return; }
+  if (mod && k.toLowerCase() === 'a') { e.preventDefault(); S.sel = navIds(); reflectSelection(); return; }
   if (mod || e.altKey) return;
   if (k === 'Escape') { if (S.xp !== null) { S.xp = null; renderTable(); } else if (S.sel.length) A.desel(); return; }
   if (k.startsWith('Arrow')) { e.preventDefault(); move(k); return; }
@@ -755,15 +858,26 @@ document.addEventListener('drop', async e => { if (!document.querySelector('.col
 A.settings = t => openSettings(t?.dataset?.v);
 function openSettings(sec) {
   const first = !S.drawer; S.drawer = sec || 'id'; S.dosPick = null; renderDrawer();
-  if (first) requestAnimationFrame(() => $('#drawer').classList.add('on'));
+  if (first && S.drawer) {
+    const drawer = $('#drawer');
+    drawer.oncancel = e => { e.preventDefault(); closeSettings(); };
+    drawer.showModal();
+    requestAnimationFrame(() => { if (drawer.open) drawer.classList.add('on'); });
+  }
   if (sec) setTimeout(() => { const el = $('#sx-' + sec), bd = $('#drawer .dbd'); if (el && bd) bd.scrollTop = el.offsetTop - 8; }, 40);
 }
-function closeSettings() { S.drawer = null; S.dosPick = null; $('#drawer').classList.remove('on'); setTimeout(() => { if (!S.drawer) $('#drawer').innerHTML = ''; }, 300); }
+function closeSettings() {
+  S.drawer = null; S.dosPick = null;
+  const drawer = $('#drawer');
+  drawer?.close();
+  drawer?.classList.remove('on');
+  drawer?.replaceChildren();
+}
 A['set-close'] = () => closeSettings();
 function renderDrawer() {
   const sh = shelf(), d = $('#drawer'); if (!sh) return closeSettings();
   const st = d.querySelector('.dbd')?.scrollTop || 0;
-  keep(() => { d.innerHTML = `<div class="dback" data-a="set-close"></div><div class="dbox" role="dialog" aria-label="Réglages de la collection"><div class="dhd"><div><span class="kick">Réglages de la collection</span><h3>${esc(sh.emoji)} ${esc(sh.nom)}</h3></div><button type="button" class="xbtn" data-a="set-close" title="Fermer (Échap)">${ic('x')}</button></div><div class="dbd">${secId(sh)}${secMod(sh)}${secSer(sh)}${secChp(sh)}${secDos(sh)}${secDel(sh)}</div></div>`; });
+  keep(() => { d.innerHTML = `<div class="dback" data-a="set-close"></div><div class="dbox"><div class="dhd"><div><span class="kick">Réglages de la collection</span><h3>${esc(sh.emoji)} ${esc(sh.nom)}</h3></div><button type="button" class="xbtn" data-a="set-close" title="Fermer (Échap)">${ic('x')}</button></div><div class="dbd">${secId(sh)}${secMod(sh)}${secSer(sh)}${secChp(sh)}${secDos(sh)}${secDel(sh)}</div></div>`; });
   const bd = d.querySelector('.dbd'); if (bd) bd.scrollTop = st;
 }
 const segBtns = (a, v, cur, opts) => `<div class="segm sm">${opts.map(([x, l]) => `<button type="button" class="${String(cur) === String(x) ? 'on' : ''}" data-a="${a}" data-v="${v}" data-x="${x}">${l}</button>`).join('')}</div>`;
@@ -785,7 +899,7 @@ function secMod(sh) {
 function secSer(sh) {
   const all = itemsOf(sh), ann = r => r?.annonce !== false ? 1 : 0;
   return `<section class="sx" id="sx-ser"><h4>Séries & récompenses</h4><p class="hint">Une série complète débloque sa récompense. <b>Annoncée</b> : les joueurs savent ce qu’ils visent. <b>Surprise</b> : ils la découvrent à la complétion.</p>
-    ${sh.series.map((s, i) => `<div class="srow" data-series-row="${s.id}"><div class="srow-hd"><button type="button" class="ibtn series-drag" draggable="true" data-series-drag="${s.id}" title="Glisser pour réordonner" aria-label="Réordonner la série">⋮⋮</button><button type="button" class="sdos ${S.dosPick === s.id ? 'on' : ''}" data-a="ser-dospick" data-v="${s.id}" title="Dos de la série">${back(s.dos) ? `<img src="${esc(back(s.dos).url)}" alt="">` : ic('image')}</button><input class="inp" data-in="ser-nom" data-v="${s.id}" data-k="sn-${s.id}" value="${esc(s.nom)}" aria-label="Nom de la série"><span class="dim small">${all.filter(x => x.serie === s.id).length}</span><button type="button" class="ibtn" data-a="ser-up" data-v="${s.id}" ${i ? '' : 'disabled'} title="Monter">${ic('up')}</button><button type="button" class="ibtn danger" data-a="ser-del" data-v="${s.id}" title="Supprimer la série">${ic('trash')}</button></div>
+    ${sh.series.map((s, i) => `<div class="srow" data-series-row="${s.id}"><div class="srow-hd"><button type="button" class="ibtn series-drag" draggable="true" data-pointer-drag data-series-drag="${s.id}" title="Glisser pour réordonner" aria-label="Réordonner la série">⋮⋮</button><button type="button" class="sdos ${S.dosPick === s.id ? 'on' : ''}" data-a="ser-dospick" data-v="${s.id}" title="Dos de la série">${back(s.dos) ? `<img src="${esc(back(s.dos).url)}" alt="">` : ic('image')}</button><input class="inp" data-in="ser-nom" data-v="${s.id}" data-k="sn-${s.id}" value="${esc(s.nom)}" aria-label="Nom de la série"><span class="dim small">${all.filter(x => x.serie === s.id).length}</span><button type="button" class="ibtn" data-a="ser-up" data-v="${s.id}" ${i ? '' : 'disabled'} title="Monter">${ic('up')}</button><button type="button" class="ibtn danger" data-a="ser-del" data-v="${s.id}" title="Supprimer la série">${ic('trash')}</button></div>
       ${S.dosPick === s.id ? `<div class="bpick"><button type="button" class="bp ${!s.dos ? 'on' : ''}" data-a="ser-dos" data-v="${s.id}" data-x=""><span>Aucun</span></button>${D.backs.map(b => `<button type="button" class="bp ${b.id === s.dos ? 'on' : ''}" data-a="ser-dos" data-v="${s.id}" data-x="${b.id}" title="${esc(b.nom)}"><img src="${esc(b.url)}" alt=""></button>`).join('')}</div>` : ''}
       <div class="srow-rw">${ic('gift')}<input class="inp sm" data-in="ser-rec" data-v="${s.id}" data-k="sr-${s.id}" value="${esc(s.rec?.t || '')}" placeholder="Récompense à la complétion (facultatif)">${segBtns('ser-ann', s.id, ann(s.rec), [[1, 'Annoncée'], [0, 'Surprise']])}</div></div>`).join('')}
     <button type="button" class="btn sm add-b" data-a="ser-add">${ic('plus')} Série</button>
@@ -854,13 +968,17 @@ A['s-del'] = () => { const sh = shelf(); closeSettings(); act(() => { D.shelves 
 A['new-shelf'] = () => { S.modal = { nom: '', modele: 'carte' }; renderModal(); setTimeout(() => $('#nc-nom')?.focus(), 30); };
 function renderModal() {
   const m = S.modal, box = $('#modal');
-  if (!m) { box.classList.remove('on'); box.innerHTML = ''; return; }
+  if (!m) { box.close(); box.classList.remove('on'); box.replaceChildren(); return; }
   box.classList.add('on');
   box.innerHTML = `<div class="mback" data-a="m-close"></div><div class="mbox"><div class="mhd"><h3>Nouvelle collection</h3><button type="button" class="xbtn" data-a="m-close" title="Fermer">${ic('x')}</button></div><div class="mbd">
     <label class="lab">Nom<input class="inp" id="nc-nom" data-in="nc-nom" value="${esc(m.nom)}" placeholder="Ex. Trophées de guerre, Vinyles de la taverne…" autocomplete="off"></label>
     <div class="lab">Modèle</div><div class="mods big">${Object.entries(MODELS).map(([k, d]) => `<button type="button" class="mod ${k === m.modele ? 'on' : ''}" data-a="nc-mod" data-v="${k}">${modPv(k)}<b>${d.l}</b><small>${d.d}</small></button>`).join('')}</div>
     <p class="hint">Séries, champs et dos se règlent ensuite. La collection reste cachée aux joueurs tant que tu ne la rends pas visible.</p>
     <div class="mft"><button type="button" class="btn" data-a="m-close">Annuler</button><button type="button" class="btn go" data-a="nc-create">Créer la collection</button></div></div></div>`;
+  if (!box.open) {
+    box.oncancel = e => { e.preventDefault(); closeModal(); };
+    box.showModal();
+  }
 }
 function closeModal() { S.modal = null; renderModal(); }
 A['m-close'] = () => closeModal();
@@ -922,7 +1040,6 @@ document.addEventListener('keydown', e => { if (e.target.id === 'nc-nom' && e.ke
 
 /* COLLECTION — vue joueur : vitrine par collection, séries et récompenses, cartes qui se retournent, présentation */
 const PW = { carte: 186, objet: 168, document: 196, image: 200, fragments: 200 };
-const rot = id => { let h = 0; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 997; return ((h % 7) - 3) * .6; };
 function rewPJ(rec, done, label) {
   if (done) return `<span class="rew done">${ic('check')}${label} — <b>${esc(rec.t)}</b></span>`;
   return rec.annonce ? `<span class="rew">${ic('gift')}À la clé : <b>${esc(rec.t)}</b></span>` : `<span class="rew">${ic('gift')}<b>Récompense surprise</b></span>`;
@@ -947,8 +1064,19 @@ function pvItem(sh, it) {
   const shown = it.etat === 'revele', m = sh.modele, sub = shown ? subOf(sh, it) : '';
   const nb = isNew(it) ? `<span class="nb">${nouv(sh)}</span>` : '';
   const foot = m === 'image' ? (sub ? `<div class="pc-foot"><span class="pc-s">${esc(sub)}</span></div>` : '') : `<div class="pc-foot"><span class="pc-n">${shown ? esc(it.nom) : '???'}</span>${sub ? `<span class="pc-s">${esc(sub)}</span>` : ''}</div>`;
-  if (m === 'carte') return `<div class="pc-w" data-collection-id="${it.id}"><div class="pcard ${shown ? 'rev' : 'hid'} ${S.flip[it.id] ? 'flip' : ''}" data-a="pv-card" data-pid="${it.id}" role="button" tabindex="0" aria-label="${shown ? esc(it.nom) + ', retourner' : 'Carte cachée'}"><div class="pcard-in"><div class="pf art r57 m-carte">${artInner(sh, it, 'pj')}<span class="shine"></span></div><div class="pf pb art r57 m-carte">${hiddenInner(sh, it)}</div></div>${nb}${shown ? `<button type="button" class="pc-max" data-a="pv-open" data-v="${it.id}" title="Présenter en grand">${ic('max')}</button>` : ''}</div>${foot}</div>`;
-  return `<div class="pc-w" data-collection-id="${it.id}"><button type="button" class="pitem ${shown ? 'rev' : 'hid'}" data-a="pv-open" data-v="${it.id}" data-pid="${it.id}" style="--rot:${m === 'image' ? rot(it.id) : 0}deg"><div class="art ${rc(sh)} m-${m}">${artInner(sh, it, 'pj')}<span class="shine"></span></div>${nb}</button>${foot}</div>`;
+  if (m === 'carte') return `<div class="pc-w" data-collection-id="${it.id}">
+    <div class="pcard ${shown ? 'rev' : 'hid'} ${S.flip[it.id] ? 'flip' : ''}">
+      <button type="button" class="pcard-in" data-a="pv-card" data-pid="${it.id}" aria-pressed="${!!S.flip[it.id]}"
+        aria-label="${shown ? esc(it.nom) + ', retourner' : 'Carte cachée'}">
+        <span class="pf art r57 m-carte">${artInner(sh, it, 'pj')}</span>
+        <span class="pf pb art r57 m-carte">${hiddenInner(sh, it)}</span>
+      </button>${nb}
+      ${shown ? `<button type="button" class="pc-max" data-a="pv-open" data-v="${it.id}" aria-label="Agrandir ${esc(it.nom)}" title="Présenter en grand">${ic('max')}</button>` : ''}
+    </div>${foot}</div>`;
+  return `<div class="pc-w" data-collection-id="${it.id}">
+    <button type="button" class="pitem ${shown ? 'rev' : 'hid'}" data-a="pv-open" data-v="${it.id}" data-pid="${it.id}" aria-label="${shown ? esc(it.nom) : 'Élément caché'}">
+      <div class="art ${rc(sh)} m-${m}">${artInner(sh, it, 'pj')}</div>${nb}
+    </button>${foot}</div>`;
 }
 function pvBoard(sh, all) {
   const found = all.filter(i => i.etat === 'revele');
@@ -956,7 +1084,13 @@ function pvBoard(sh, all) {
     <div class="pv-found"><div class="kick">Fragments retrouvés</div>${found.map(i => `<div class="pv-fi"><b>${roman(i.pos + 1)}</b><span>${esc(subOf(sh, i) || '—')}</span>${isNew(i) ? `<em>${nouv(sh)}</em>` : ''}</div>`).join('') || '<p class="hint">Aucun pour l’instant.</p>'}</div></div>`;
 }
 const openPJ = id => { const ids = $$('#main [data-pid]').map(el => el.dataset.pid); lbOpen(ids, Math.max(0, ids.indexOf(id)), 'view'); };
-A['pv-card'] = t => { const id = t.dataset.pid; if (item(id)?.etat !== 'revele') return openPJ(id); S.flip[id] = !S.flip[id]; t.classList.toggle('flip', !!S.flip[id]); };
+A['pv-card'] = t => {
+  const id = t.dataset.pid;
+  if (item(id)?.etat !== 'revele') return openPJ(id);
+  S.flip[id] = !S.flip[id];
+  t.setAttribute('aria-pressed', String(S.flip[id]));
+  t.closest('.pcard').classList.toggle('flip', S.flip[id]);
+};
 A['pv-open'] = t => openPJ(t.dataset.v);
 A['pv-board'] = () => lbBoard();
 
@@ -964,10 +1098,16 @@ A['pv-board'] = () => lbBoard();
 
 function collectionShell() {
   return `<section class="collection-redesign" data-action="collectionDispatch" data-input="collectionInput" data-change="collectionChange">
-    <header class="top"><div class="top-in"><div class="brand"><h1>Collection</h1><small id="brand-sub"></small></div><div id="top-tools"></div></div></header>
-    <nav class="shelves" id="shelves" aria-label="Collections"></nav>
+    <header class="coll-command">
+      <nav class="shelves" id="shelves" aria-label="Collections"></nav>
+      <div id="top-tools"></div>
+      <span class="saved" id="saved" role="status">${ic('check')} Enregistré</span>
+    </header>
     <div id="main"></div>
-    <div id="drawer"></div><div id="modal"></div><div id="lb" role="dialog" aria-label="Présentation"></div><div id="toasts" aria-live="polite"></div>
+    <dialog id="drawer" aria-label="Réglages de la collection"></dialog>
+    <dialog id="modal" aria-label="Nouvelle collection"></dialog>
+    <dialog id="lb" class="theme-night" aria-label="Présentation"></dialog>
+    <div id="toasts" aria-live="polite"></div>
     <input type="file" id="file" accept="image/*" hidden>
   </section>`;
 }

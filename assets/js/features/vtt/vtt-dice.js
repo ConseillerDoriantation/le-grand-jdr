@@ -1,12 +1,9 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // VTT-DICE.JS — Lanceur de dés & compétences (popover du dock 🎲)
 // ══════════════════════════════════════════════════════════════════════════════
-// Refonte « une seule barre » : plus d'onglet Compétences ↔ Dés. Une barre de
-// commande (filtre une compétence OU détecte une formule), un corps unique
-// (compétences + dés + historique), une barre de jet PARTAGÉE (mode + bonus +
-// visibilité MJ + Lancer). Mode/bonus fusionnés dans VS.rollMode / VS.rollBonus
-// (source unique, lus par _vttRollSkill). Historique unifié dans VS.rollHistory
-// (alimenté ici ET par _vttRollSkill via un évènement DOM — pas d'import croisé).
+// Un seul lanceur pour les caractéristiques, les compétences et les jets libres.
+// Ouvrir depuis la fiche prépare le même choix que depuis la liste : seul le
+// bouton de validation appelle le moteur. Mode, bonus et historique sont partagés.
 //
 // Le jet est diffusé dans le log VTT (rendu local immédiat puis Firestore).
 // ══════════════════════════════════════════════════════════════════════════════
@@ -14,11 +11,13 @@
 import { addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { showNotif } from '../../shared/notifications.js';
-import { _esc, foldText, plural } from '../../shared/html.js';
+import { _esc, foldText } from '../../shared/html.js';
 import { VS } from './vtt-state.js';
+import { checkModeLabel, groupRollChoices } from './vtt-checks.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _logGmCol } from './vtt-refs.js';
-import { VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
+import { _syncRollTurnHints } from './vtt-combat-tracker.js';
+import { canRepeatRoll, rollActorKey, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
 import {
   MAX_SIMULATED_DICE, rollDiceGroups, simulatedDiceSlots, validateSimulatedValues,
@@ -27,9 +26,12 @@ import {
 // ── État local (partie « dés libres » + sélection) ──────────────────
 let _diceFormula = {};          // { faces→count } ex: { 20:2, 6:1 }
 let _diceQuery   = '';          // texte de la barre de commande (filtre OU formule)
+let _dicePane = 'tests';
 let _diceSel     = null;        // { name, stat } compétence sélectionnée
 let _diceActorId = null;        // choix explicite, pour l'ouverture courante
 let _diceActorPage = null;
+let _displayedActor = null;
+const CHOOSE_AGAIN = '@choose';
 let _diceCloseOut = null;
 let _histWired   = false;       // écouteur d'évènement d'historique posé une fois
 let _simSignature = '';
@@ -39,6 +41,26 @@ const _ROLL_HIST_MAX = 6;
 // Builder de compétences injecté depuis vtt.js (contrat setJetsBuilder conservé).
 let _jetsBuilder = null;
 export function setJetsBuilder(fn) { _jetsBuilder = fn; }
+
+// Les brouillons et les résultats privés appartiennent à cette table et ce rôle.
+let _diceContext = null;
+export function enterDiceContext(adventureId, hidden) {
+  const key = JSON.stringify([adventureId, STATE.user?.uid, STATE.isAdmin]);
+  if (key === _diceContext) return;
+  _diceContext = key;
+  _diceSel = null;
+  _diceQuery = '';
+  _diceFormula = {};
+  _dicePane = 'tests';
+  _diceActorId = null;
+  _diceActorPage = null;
+  _displayedActor = null;
+  VS.rollBonus = 0;
+  VS.rollMode = 'normal';
+  VS.rollHidden = !!STATE.isAdmin && !!hidden;
+  VS.rollHistory = [];
+  _resetSimulatedRoll();
+}
 
 const _ALL_DICE = [4, 6, 8, 10, 12, 20, 100];
 const _clampBonus = (n) => Math.max(-20, Math.min(20, n | 0));
@@ -70,9 +92,10 @@ function _parseFormula(raw) {
     const f = parseInt(m[2], 10);
     if (!count || count > 99 || f < 2 || f > 1000) return null;   // bornes de sécurité
     faces[f] = (faces[f] || 0) + count;
+    if (faces[f] > 99) return null;
   }
   if (!Object.keys(faces).length) return null;
-  return { faces, bonus };
+  return { faces, bonus:_clampBonus(bonus) };
 }
 
 // ── Ouverture / fermeture du popover ────────────────────────────────
@@ -86,6 +109,7 @@ function _closeDicePanel() {
   _resetSimulatedRoll();
   _diceActorId = null;
   _diceActorPage = null;
+  _displayedActor = null;
   syncVttSessionDock();
 }
 
@@ -104,7 +128,7 @@ function _vttToggleDice() {
     // document (survit à un remontage du dock ; le dispatcher VTT ignore keydown
     // sur ce champ car il est en data-vtt-on="input").
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && e.target?.id === 'vtt-dice-cmd') { e.preventDefault(); _vttDiceCmdEnter(); }
+      if (e.key === 'Enter' && !e.repeat && !e.isComposing && e.target?.id === 'vtt-dice-cmd') { e.preventDefault(); _vttDiceCmdEnter(); }
     });
     // Dés libres : clic gauche = +1 (data-vtt-fn), clic droit = −1 (ici, sans menu).
     document.addEventListener('contextmenu', (e) => {
@@ -127,20 +151,50 @@ function _vttToggleDice() {
 registerVttSessionDockPanel('dice', 'vtt-dice-panel', '#vtt-dice-trigger', _closeDicePanel);
 
 // ── Handlers ────────────────────────────────────────────────────────
-function _vttDiceCmdInput(v) { _diceQuery = String(v || ''); if (_diceQuery) _diceSel = null; _renderDicePanel(); }
+function _vttDicePane(pane) {
+  if (pane === 'free' && _diceSel) _diceSel = null;
+  if (pane === 'tests') _diceFormula = {};
+  _dicePane = pane;
+  _diceQuery = '';
+  _renderDicePanel();
+  const body = document.querySelector('#vtt-dice-panel .vtt-dice-body');
+  if (body) body.scrollTop = 0;
+}
+function _vttDiceCmdInput(v) {
+  _diceQuery = String(v || '');
+  if (_diceQuery) { _diceSel = null; _diceFormula = {}; }
+  _renderDicePanel();
+}
 function _vttDiceCmdEnter() { document.querySelector('#vtt-dice-panel .vtt-dice-go:not([disabled])')?.click(); }
 function _vttDiceChooseActor(id) {
+  if (_diceActorId !== id) _resetSimulatedRoll();
+  _displayedActor = null;
   _diceActorId = id || null;
   _diceActorPage = VS.activePage?.id || null;
   _renderDicePanel();
+}
+
+// Une modification à distance ne doit pas transférer un jet en préparation
+// au nouveau personnage du pion, ni au premier autre pion encore contrôlé.
+export function syncDiceActor(canControl) {
+  if (!_displayedActor) return;
+  const { id, key, pageId } = _displayedActor;
+  const token = VS.tokens[id]?.data;
+  if (token && pageId === VS.activePage?.id && token.pageId === pageId
+      && (STATE.isAdmin || token.visible !== false) && canControl(token)
+      && key && key === rollActorKey(token, VS.characters)) return;
+  _vttDiceChooseActor(CHOOSE_AGAIN);
 }
 
 function _diceActors() {
   if (_diceActorPage !== (VS.activePage?.id || null)) _diceActorId = null;
   return _jetsBuilder?.(_diceActorId) || {};
 }
-function _vttDiceSelectSkill(name, stat) {
-  _diceSel = (_diceSel && _diceSel.name === name) ? null : { name, stat };
+function _vttDiceSelectSkill(name, stat, kind = 'skill') {
+  _dicePane = 'tests';
+  const ability = kind === 'ability';
+  _diceSel = (_diceSel?.name === name && _diceSel.ability === ability && _diceSel.stat === stat)
+    ? null : { name, stat, ability };
   _diceFormula = {}; _diceQuery = '';
   _renderDicePanel();
 }
@@ -149,15 +203,21 @@ function _vttDiceAddDie(f) {
   // mode avantage/désavantage de la compétence précédemment sélectionnée.
   // Les clics suivants conservent en revanche le mode choisi pour ce jet libre.
   if (!_hasDice()) VS.rollMode = 'normal';
+  if ((_diceFormula[f] || 0) >= 99) return;
+  _dicePane = 'free';
   _diceFormula[f] = (_diceFormula[f] || 0) + 1;
   _diceSel = null;
+  _diceQuery = '';
   _renderDicePanel();
 }
 function _vttDiceRemoveDie(f) { if (_diceFormula[f] > 1) _diceFormula[f]--; else delete _diceFormula[f]; _renderDicePanel(); }
 function _vttDiceClear() { _diceFormula = {}; _renderDicePanel(); }
 function _vttDiceMode(m) { VS.rollMode = m; _renderDicePanel(); }               // PARTAGÉ
 function _vttDiceBonusStep(d) { VS.rollBonus = _clampBonus((VS.rollBonus || 0) + (+d)); _renderDicePanel(); }
-function _vttDiceBonusSet(v) { VS.rollBonus = _clampBonus(parseInt(v, 10) || 0); _renderDicePanel(); }
+function _vttDiceBonusSet(v) {
+  VS.rollBonus = _clampBonus(parseInt(v, 10) || 0);
+  _renderDicePanel();
+}
 
 function _resetSimulatedRoll() {
   VS.rollSimulated = false;
@@ -172,7 +232,7 @@ function _simulationFormula(cur) {
 }
 
 function _simulationSlots(cur) {
-  return simulatedDiceSlots(_simulationFormula(cur), VS.rollMode || 'normal');
+  return simulatedDiceSlots(_simulationFormula(cur), cur.effectiveRollMode || VS.rollMode || 'normal');
 }
 
 function _syncSimulationValues(cur, slots) {
@@ -216,7 +276,7 @@ function _vttDiceSimSet(index, input) {
 
 // Cible du jet courant (ce que « Lancer » va lancer) : formule tapée > compétence
 // sélectionnée > dés du plateau. `go` porte le data-vtt-fn délégué du bouton.
-function _currentRoll(skills, actorId) {
+function _currentRoll(skills, actorId, abilities = []) {
   const p = _parseFormula(_diceQuery);
   if (p) {
     const fstr = _facesStr(p.faces) + (p.bonus ? ` ${p.bonus > 0 ? '+' : ''}${p.bonus}` : '');
@@ -224,11 +284,15 @@ function _currentRoll(skills, actorId) {
              formula: fstr, d20: p.faces[20] === 1, go: { fn: '_vttDiceRollTyped', args: actorId || '' } };
   }
   if (_diceSel) {
-    const sk = skills.find(s => s.name === _diceSel.name);
+    // Un ancien historique de jet brut rappelle désormais le jet MJ correspondant.
+    const configured = skills.find(s => s.stat === _diceSel.stat && foldText(s.name) === foldText(_diceSel.name));
+    const sk = configured || (_diceSel.ability && abilities.find(s => s.stat === _diceSel.stat));
     if (!sk) return null;
-    return { kind: 'skill', source: 'Compétence', label: sk.name, ico: '🎯',
-             color: sk.statColor, formula: `1d20 ${sk.modStr}`,
-             d20: true, go: { fn: '_vttRollSkill', args: `${sk.name}|${sk.stat}|${actorId}` } };
+    const raw = !configured;
+    return { kind: 'skill', source: raw ? 'Caractéristique' : 'Compétence', label: sk.name, ico: '🎯',
+             color: sk.statColor, formula: `1d20 ${_sn(sk.totalModifier)}`, effectiveRollMode:sk.effectiveRollMode,
+             details:sk.title || '',
+             d20: true, go: { fn: '_vttRollSkill', args: `${sk.name}|${sk.stat}|${actorId}${raw ? '|ability' : ''}` } };
   }
   if (_hasDice()) {
     return { kind: 'free', source: 'Dés libres', label: 'Jet libre', ico: '🎲', color: 'var(--arcane)',
@@ -239,8 +303,11 @@ function _currentRoll(skills, actorId) {
 
 function _renderDicePanel() {
   const el = document.getElementById('vtt-dice-panel'); if (!el) return;
-
+  if (el.dataset.open !== '1') return;
   const jets = _diceActors();
+  _displayedActor = jets.token ? {
+    id:jets.token.id, key:rollActorKey(jets.token, VS.characters), pageId:jets.token.pageId,
+  } : null;
   const hasSkills = !!jets.hasSkills;
   const skills = Array.isArray(jets.skills) ? jets.skills : [];
   const who = jets.who || null;
@@ -251,12 +318,17 @@ function _renderDicePanel() {
   // Compétences filtrées par la barre de commande (sauf si une formule est détectée).
   const _fold = foldText;
   const nq = _fold(query);
+  const { shortcuts, other } = groupRollChoices(jets.abilities, skills);
+  const visAbilities = detected ? [] : shortcuts.filter(s =>
+    !nq || _fold(s.name).includes(nq) || _fold(s.stat).includes(nq));
   const visSkills = (hasSkills && !detected)
-    ? skills.filter(s => !nq || _fold(s.name).includes(nq))
+    ? other.filter(s => !nq || _fold(s.name).includes(nq) || _fold(s.stat).includes(nq))
     : [];
+  const cur = _currentRoll(skills, who?.id, jets.abilities);
 
-  const cur = _currentRoll(skills, who?.id);
   const isMj = !!STATE.isAdmin;
+  const concealed = isMj && jets.token?.visible === false;
+  if (concealed && VS.rollSimulated) _resetSimulatedRoll();
   const simulationSlots = isMj && cur ? _simulationSlots(cur) : [];
   if (VS.rollSimulated) _syncSimulationValues(cur, simulationSlots);
   const simulationTooLarge = simulationSlots.length > MAX_SIMULATED_DICE;
@@ -272,66 +344,109 @@ function _renderDicePanel() {
         : `<span class="vtt-dice-who-av">${_esc(who.initial)}</span>`)
     : '<span class="vtt-dice-who-av vtt-dice-who-mj">?</span>';
   const canChoose = choices.length > 0 || (!who && _diceActorId);
-  const whoLabel = 'Personnage qui lance';
-  const whoField = canChoose ? `<label for="vtt-dice-actor">${whoLabel}</label>
+  const turnHint = `<small id="vtt-dice-turn" data-actor="${_esc(who?.id || '')}" role="status" hidden></small>`;
+  const whoLabel = who?.relay && !canChoose
+    ? `Personnage qui lance · ${who.relay.mine ? 'À toi' : _esc(who.relay.label) + ' a la main'}`
+    : 'Personnage qui lance';
+  const actorOption = (choice, suffix = '') => {
+    const relay = choice.relay && (choice.relay.mine ? 'À toi' : choice.relay.label + ' a la main');
+    const label = [choice.name + suffix, choice.delegated && 'Délégué', relay, choice.hidden && 'Masqué'].filter(Boolean).join(' · ');
+    return `<option value="${_esc(choice.id)}" ${choice.id === who?.id ? 'selected' : ''}>${_esc(label)}</option>`;
+  };
+  const accountOption = `<option value="${VTT_ROLL_WITHOUT_TOKEN}" ${who?.id === VTT_ROLL_WITHOUT_TOKEN ? 'selected' : ''}>${isMj ? 'Maître du jeu' : 'Sans personnage (dés libres)'}</option>`;
+  const actorOptions = isMj ? accountOption + ['Personnages','PNJ','Créatures'].map(group => {
+    const members = choices.filter(c => c.group === group).sort((a,b) => a.name.localeCompare(b.name,'fr',{numeric:true}));
+    if (!members.length) return '';
+    const options = members.map((c,i) => {
+      const repeated = c.name === members[i-1]?.name || c.name === members[i+1]?.name;
+      return actorOption(c, repeated ? c.position : '');
+    });
+    return `<optgroup label="${group}">${options.join('')}</optgroup>`;
+  }).join('') : choices.map(choice => actorOption(choice)).join('') + accountOption;
+  const whoField = canChoose ? `<label for="vtt-dice-actor">${whoLabel}${turnHint}</label>
     <select id="vtt-dice-actor" data-vtt-fn="_vttDiceChooseActor" data-vtt-on="change" data-vtt-args="$value">
-      <option value="" disabled ${who ? '' : 'selected'}>Choisir un personnage</option>
-      ${choices.map(choice => `<option value="${_esc(choice.id)}" ${choice.id === who?.id ? 'selected' : ''}>${_esc(choice.name)}${choice.delegated ? ' · Délégué' : ''}</option>`).join('')}
-      <option value="${VTT_ROLL_WITHOUT_TOKEN}" ${who?.id === VTT_ROLL_WITHOUT_TOKEN ? 'selected' : ''}>Sans personnage (dés libres)</option>
-    </select>` : `<span>${whoLabel}</span><b>${_esc(who?.name || 'Choisir un personnage')}</b>`;
+      <option value="" disabled ${who ? '' : 'selected'}>${_diceActorId === CHOOSE_AGAIN ? 'Lanceur modifié · choisir à nouveau' : 'Choisir un personnage'}</option>
+      ${actorOptions}
+    </select>` : `<span>${whoLabel}${turnHint}</span><b>${_esc(who?.name || 'Choisir un personnage')}</b>`;
+  const titleHtml = `<header class="vtt-roll-title"><strong>Dés et tests</strong>
+    <button type="button" class="vtt-roll-close" data-vtt-fn="_closeDicePanel" title="Fermer (Échap)" aria-label="Fermer le lanceur de dés">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg>
+    </button></header>`;
   const whoHtml = `<div class="vtt-dice-who${who ? '' : ' needs-choice'}">${whoAv}<div class="vtt-dice-who-text">${whoField}</div>${who?.delegated && !canChoose ? '<span class="vtt-dice-delegated">Délégué</span>' : ''}</div>`;
-  const placeholder = hasSkills ? 'Compétence ou formule…' : 'Formule : 2d6+3…';
-  const cmdHtml = `${whoHtml}<div class="vtt-dice-cmd">
-      <label class="vtt-dice-bar">${detected ? '🧮' : '🔍'}
-        <input id="vtt-dice-cmd" type="text" value="${_esc(_diceQuery)}" placeholder="${placeholder}" autocomplete="off"
+  const placeholder = hasSkills || jets.abilities?.length ? 'Force, perception, 2d6+3…' : 'Formule : 2d6+3…';
+  const cmdHtml = `${titleHtml}${whoHtml}<div class="vtt-dice-cmd">
+      <div class="vtt-dice-bar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/></svg>
+        <input id="vtt-dice-cmd" type="text" value="${_esc(_diceQuery)}" aria-label="Chercher un test ou saisir une formule" placeholder="${placeholder}" autocomplete="off"
           data-vtt-fn="_vttDiceCmdInput" data-vtt-on="input" data-vtt-args="$value">
-        ${query ? `<button type="button" title="Effacer" data-vtt-fn="_vttDiceCmdInput" data-vtt-args="">✕</button>` : ''}
-      </label>
+        <button type="button" title="Effacer" aria-label="Effacer" data-vtt-fn="_vttDiceCmdInput" data-vtt-args="" ${!query ? 'hidden' : ''}>×</button>
+      </div>
     </div>`;
 
-  // ── Corps ──
-  const detectHtml = detected ? `<div class="vtt-dice-detect">🧮<b>${_esc(_facesStr(detected.faces))}${detected.bonus ? ` ${detected.bonus > 0 ? '+' : ''}${detected.bonus}` : ''}</b><em>${who ? 'jet libre — ⏎ pour lancer' : 'Choisis qui lance'}</em></div>` : '';
-
-  const skillsSec = (hasSkills && !detected) ? `<section class="vtt-dice-sec">
-      <div class="vtt-dice-sec-hd"><span>Compétences</span>${_diceSel ? `<button type="button" class="vtt-dice-sec-btn" data-vtt-fn="_vttDiceSelectSkill" data-vtt-args="${_esc(_diceSel.name)}|${_esc(_diceSel.stat)}">Désélectionner</button>` : ''}</div>
-      ${visSkills.length ? `<div class="vtt-dice-skills">${visSkills.map(s => {
-        const dot = s.level === 'expert' ? ' <i style="color:var(--amber)" title="Expertise — +2 & avantage">◉</i>'
+  const detectHtml = detected ? `<div class="vtt-dice-detect"><b>${_esc(cur.formula)}</b><em>${who ? 'Entrée pour lancer' : 'Choisis qui lance'}</em></div>` : '';
+  const abilitiesSec = visAbilities.length ? `<section class="vtt-dice-sec">
+    <div class="vtt-dice-sec-hd"><span>Caractéristiques</span></div>
+    <div class="vtt-roll-abilities">${visAbilities.map(item => {
+      const active = _diceSel && _diceSel.stat === item.stat && _fold(_diceSel.name) === _fold(item.name);
+      const mark = item.effectiveRollMode === 'advantage' ? ' ↑' : item.effectiveRollMode === 'disadvantage' ? ' ↓' : '';
+      return `<button type="button" class="vtt-ability" aria-pressed="${!!active}"
+        data-vtt-fn="_vttDiceSelectSkill" data-vtt-args="${_esc(item.name)}|${item.stat}${item.ability ? '|ability' : ''}" title="${_esc(item.name)} · ${_esc(item.title || checkModeLabel(item.effectiveRollMode))}">
+        <span>${_esc(item.name)}</span><b>${_sn(item.totalModifier)}${mark}</b></button>`;
+    }).join('')}</div>
+  </section>` : '';
+  const skillsSec = (hasSkills && !detected && visSkills.length) ? `<section class="vtt-dice-sec">
+      <div class="vtt-dice-sec-hd"><span>Compétences</span></div>
+      <div class="vtt-dice-skills">${visSkills.map(s => {
+        const dot = s.level === 'expert' ? ' <i style="color:var(--amber)" title="Expertise · +2 et avantage avant effets">◉</i>'
                   : s.level === 'forme'  ? ' <i style="color:var(--gold-2)" title="Maîtrisée — +2">◐</i>' : '';
         const eqDot = s.eqBonus ? ' <i style="color:var(--emerald)" title="Bonus d\'équipement">●</i>' : '';
-        return `<button type="button" class="vtt-skill-btn${_diceSel && _diceSel.name === s.name ? ' on' : ''}" style="--c:${s.statColor}"
+        const chosen = !_diceSel?.ability && _diceSel?.name === s.name && _diceSel.stat === s.stat;
+        return `<button type="button" class="vtt-skill-btn${chosen ? ' on' : ''}" aria-pressed="${chosen}" style="--c:${s.statColor}"
             data-vtt-fn="_vttDiceSelectSkill" data-vtt-args="${_esc(s.name)}|${_esc(s.stat)}" title="${_esc(s.title)}">
             <span class="vtt-sk-name">${_esc(s.name)}${eqDot}${dot}</span>
-            <span class="vtt-sk-mod" style="color:${s.statColor}">${_esc(s.stat)} ${s.modStr}</span>
+            <span class="vtt-sk-mod" style="color:${s.statColor}">${_esc(s.stat)} ${_sn(s.totalModifier)}${s.effectiveRollMode === 'advantage' ? ' ↑' : s.effectiveRollMode === 'disadvantage' ? ' ↓' : ''}</span>
           </button>`;
-      }).join('')}</div>` : `<div class="vtt-dice-empty">Aucune compétence ne correspond.</div>`}
-    </section>` : '';
-
-  const diceSec = !detected ? `<section class="vtt-dice-sec">
-      <div class="vtt-dice-sec-hd"><span>Dés libres</span>${_hasDice() ? `<button type="button" class="vtt-dice-sec-btn vtt-dice-sec-btn--danger" data-vtt-fn="_vttDiceClear">Vider</button>` : ''}</div>
-      <div class="vtt-dice-grid">${_ALL_DICE.map(f => {
-        const cnt = _diceFormula[f] || 0; const lbl = f === 100 ? '%' : f;
-        const selectedLabel = cnt ? ` · ${plural(cnt, 'sélectionné')}` : '';
-        return `<button type="button" class="vtt-dice-die-btn${cnt ? ' active' : ''}" data-die="${f}" data-vtt-fn="_vttDiceAddDie" data-vtt-args="${f}" aria-pressed="${cnt > 0}" aria-label="d${lbl}${selectedLabel}" title="Clic gauche : +1 d${lbl} · clic droit : −1">d${lbl}${cnt ? `<span class="vtt-dice-die-cnt" aria-hidden="true">×${cnt}</span>` : ''}</button>`;
       }).join('')}</div>
     </section>` : '';
 
+  const empty = query && !detected && !skillsSec && !abilitiesSec
+    ? '<div class="vtt-dice-empty">Aucun test trouvé. Pour un jet libre, saisis une formule comme 2d6+3.</div>' : '';
+  const diceSec = !query ? `<section class="vtt-dice-sec">
+      <div class="vtt-dice-sec-hd"><span>Dés libres</span>${_hasDice() ? `<button type="button" class="vtt-dice-sec-btn vtt-dice-sec-btn--danger" data-vtt-fn="_vttDiceClear">Vider</button>` : ''}</div>
+      <div class="vtt-free-grid">${_ALL_DICE.map(f => {
+        const cnt = _diceFormula[f] || 0;
+        const lbl = `d${f}`;
+        return `<div class="vtt-die-line" data-selected="${cnt > 0}">
+          <button type="button" class="vtt-dice-die-btn" data-die="${f}" data-vtt-fn="_vttDiceAddDie" data-vtt-args="${f}" aria-label="Ajouter un ${lbl}" title="Ajouter un ${lbl} · clic droit pour retirer" ${cnt >= 99 ? 'disabled' : ''}>
+            <strong>${lbl}</strong><span>${cnt || '–'}</span><b>+</b>
+          </button>
+          <button type="button" class="vtt-remove-die" data-vtt-fn="_vttDiceRemoveDie" data-vtt-args="${f}" aria-label="Retirer un ${lbl}" ${cnt ? '' : 'disabled'}>−</button>
+        </div>`;
+      }).join('')}</div>
+      <p class="vtt-dice-help">Combine plusieurs dés ou saisis une formule, par exemple 2d6+3.</p>
+    </section>` : '';
+
   const histSec = VS.rollHistory.length ? `<section class="vtt-dice-sec">
-      <div class="vtt-dice-sec-hd"><span>Derniers jets</span></div>
-      <div class="vtt-dice-hist">${VS.rollHistory.slice(0, _ROLL_HIST_MAX).map((h, i) => `
-        <button type="button" class="vtt-dice-hist-item" data-vtt-fn="_vttDiceUseHistory" data-vtt-args="${i}" title="Recharger ce jet">
-          <i class="vtt-hi-ico">${h.simulated ? '🧪' : h.kind === 'skill' ? '🎯' : '🎲'}</i>
-          <span class="vtt-hi-f">${h.actorName ? `<small>${_esc(h.actorName)}</small> · ` : ''}${h.kind === 'skill' ? _esc(h.label || 'Compétence') : 'Jet libre'}<b>${_esc(h.formulaStr || '')}</b></span>
-          <span class="vtt-hi-t${h.crit ? ' crit' : h.fail ? ' fail' : ''}">${h.total}</span>
-          <span class="vtt-hi-re" data-vtt-fn="_vttDiceRerollHistory" role="button" data-vtt-args="${i}" title="${h.actorId && h.actorId === who?.id ? 'Relancer avec le même lanceur' : 'Recharger sans lancer'}">🔁</span>
-        </button>`).join('')}</div>
+      <div class="vtt-recent">${VS.rollHistory.slice(0, _ROLL_HIST_MAX).map((h, i) => {
+        const reroll = canRepeatRoll(h, who?.id, _displayedActor?.key);
+        return `<div class="vtt-recent-line">
+          <button type="button" data-vtt-fn="_vttDiceUseHistory" data-vtt-args="${i}" title="Préparer sans lancer">
+            <strong>${h.kind === 'skill' ? _esc(h.label || 'Compétence') : 'Dés libres'}${h.simulated ? ' · Simulé' : h.gmOnly ? ' · Privé' : ''}</strong>
+            <small>${h.actorName ? _esc(h.actorName) + ' · ' : ''}${_esc(h.formulaStr || '')}${h.natural != null ? ` · dé ${h.natural}` : ''}</small>
+            <b class="${h.crit ? 'crit' : h.fail ? 'fail' : ''}">${_esc(String(h.total))}</b>
+          </button>
+          <button type="button" data-vtt-fn="${reroll ? '_vttDiceRerollHistory' : '_vttDiceUseHistory'}" data-vtt-args="${i}">${reroll ? 'Relancer' : 'Préparer'}</button>
+        </div>`;
+      }).join('')}</div>
     </section>` : '';
 
   // ── Barre de jet partagée ──
   const modeLocked = !(cur && cur.d20);
-  const bonus = VS.rollBonus || 0;
-  const simulationHtml = isMj ? `<div class="vtt-dice-simulation${VS.rollSimulated ? ' active' : ''}">
+  const bonus = detected ? detected.bonus : VS.rollBonus || 0;
+  const actualMode = cur?.effectiveRollMode || VS.rollMode || 'normal';
+  const simulationHtml = isMj && !concealed ? `<div class="vtt-dice-simulation${VS.rollSimulated ? ' active' : ''}">
       <button type="button" class="vtt-dice-sim-toggle" data-vtt-fn="_vttDiceSimToggle" aria-pressed="${VS.rollSimulated}" ${cur || VS.rollSimulated ? '' : 'disabled'}>
-        <span aria-hidden="true">🧪</span><b>Dé simulé</b><span>${VS.rollSimulated ? 'Activé' : 'Test MJ'}</span>
+        <b>Fixer les dés</b><span>${VS.rollSimulated ? 'Activé' : 'MJ'}</span>
       </button>
       ${VS.rollSimulated ? `<div class="vtt-dice-sim-content">
         <p><strong>Jet public</strong> · signalé dans le chat · ignoré par les statistiques</p>
@@ -346,59 +461,89 @@ function _renderDicePanel() {
     </div>` : '';
   const rollHtml = `<div class="vtt-dice-roll" style="--sc:${cur ? cur.color : 'var(--text-muted)'}">
       <div class="vtt-dice-sel${cur ? '' : ' none'}">
-        <span class="vtt-dice-sel-ic">${cur ? cur.ico : '·'}</span>
-        <span class="vtt-dice-sel-b"><s>${cur ? cur.source : 'Rien de sélectionné'}</s><b>${cur ? _esc(cur.label) : 'Choisis une compétence ou des dés'}</b></span>
-        ${cur ? `<span class="vtt-dice-sel-f">${_esc(cur.formula)}${bonus ? ` <em>${_sn(bonus)}</em>` : ''}</span>` : ''}
+        <span class="vtt-dice-sel-b" title="${_esc(cur?.details || '')}"><s>${cur ? cur.source + (cur.d20 ? ' · ' + checkModeLabel(actualMode) : '') : 'Préparer un jet'}</s><b>${cur ? _esc(cur.label) : 'Choisis un test ou des dés'}</b></span>
+        ${cur ? `<span class="vtt-dice-sel-f">${_esc(cur.formula)}${bonus && cur.kind === 'free' && !detected ? ` <em>${_sn(bonus)}</em>` : ''}</span>` : ''}
       </div>
       ${simulationHtml}
       <div class="vtt-dice-knobs">
         <div class="vtt-dice-mode${modeLocked ? ' locked' : ''}" role="group" aria-label="Mode de lancer" title="${modeLocked ? 'Disponible sur un jet à 1d20' : 'Avantage / normal / désavantage'}">
-          ${[['disadvantage', '−', 'Désavantage — garde le plus bas'], ['normal', '•', 'Normal'], ['advantage', '+', 'Avantage — garde le plus haut']].map(([m, s, t]) =>
-            `<button type="button" data-m="${m}" class="${VS.rollMode === m ? 'on' : ''}" data-vtt-fn="_vttDiceMode" data-vtt-args="${m}" title="${t}" aria-pressed="${VS.rollMode === m}">${s}</button>`).join('')}
+          ${[['disadvantage', 'Désavantage', 'Garde le plus bas'], ['normal', 'Normal', 'Jet simple'], ['advantage', 'Avantage', 'Garde le plus haut']].map(([m, s, t]) =>
+            `<button type="button" data-m="${m}" class="${VS.rollMode === m ? 'on' : ''}" data-vtt-fn="_vttDiceMode" data-vtt-args="${m}" title="${t}" aria-pressed="${VS.rollMode === m}" ${modeLocked ? 'disabled' : ''}>${s}</button>`).join('')}
         </div>
-        <div class="vtt-dice-bonus${bonus ? ' set' : ''}" title="Bonus contextuel">
+        ${detected ? '<span class="vtt-inline-bonus">Bonus inclus</span>' : `<div class="vtt-dice-bonus${bonus ? ' set' : ''}" title="Bonus contextuel">
           <button aria-label="Diminuer le bonus" type="button" data-vtt-fn="_vttDiceBonusStep" data-vtt-args="-1">−</button>
-          <input id="vtt-bonus-val" type="number" value="${bonus}" min="-20" max="20" data-vtt-fn="_vttDiceBonusSet" data-vtt-on="input" data-vtt-args="$value">
+          <input id="vtt-bonus-val" type="number" aria-label="Bonus ou malus du jet" value="${bonus}" min="-20" max="20" data-vtt-fn="_vttDiceBonusSet" data-vtt-on="input" data-vtt-args="$value">
           <button aria-label="Augmenter le bonus" type="button" data-vtt-fn="_vttDiceBonusStep" data-vtt-args="1">＋</button>
-        </div>
-        ${isMj ? (VS.rollSimulated
-          ? `<span class="vtt-dice-public-lock" title="Un dé simulé est toujours visible par tous">👁 Public</span>`
-          : `<button type="button" class="vtt-dice-hide${VS.rollHidden ? ' on' : ''}" id="vtt-roll-hide-btn" data-vtt-fn="_vttToggleRollHidden" aria-pressed="${VS.rollHidden}" title="${VS.rollHidden ? 'Jet privé : seul le MJ verra le résultat' : 'Jet public : les joueurs verront le résultat'}"><span aria-hidden="true">${VS.rollHidden ? '🔒' : '👁'}</span><span>${VS.rollHidden ? 'MJ seul' : 'Public'}</span></button>`) : ''}
+        </div>`}
+        ${concealed ? '<span class="vtt-dice-public-lock" title="Pion masqué : résultat réservé au MJ">MJ seul</span>' : isMj ? (VS.rollSimulated
+          ? `<span class="vtt-dice-public-lock" title="Un dé simulé est toujours visible par tous">Public</span>`
+          : `<button type="button" class="vtt-dice-hide${VS.rollHidden ? ' on' : ''}" id="vtt-roll-hide-btn" data-vtt-fn="_vttToggleRollHidden" aria-pressed="${VS.rollHidden}" title="${VS.rollHidden ? 'Jet privé : seul le MJ verra le résultat' : 'Jet public : les joueurs verront le résultat'}"><span>${VS.rollHidden ? 'MJ seul' : 'Public'}</span></button>`) : ''}
         <button type="button" class="vtt-dice-go${cur && cur.kind !== 'skill' ? ' free' : ''}${VS.rollSimulated ? ' simulated' : ''}" ${cur && who ? `data-vtt-fn="${cur.go.fn}" data-vtt-args="${_esc(cur.go.args)}"${simulatedReady && !simulationTooLarge ? '' : ' disabled'}` : 'disabled'}>${who ? (cur ? (VS.rollSimulated ? 'Publier le jet simulé' : cur.kind === 'skill' ? `Lancer ${_esc(cur.label)}` : `Lancer ${_esc(cur.formula)}`) : 'Lancer') : 'Choisir qui lance d’abord'}${who && cur ? `<small>${who.id === VTT_ROLL_WITHOUT_TOKEN && !isMj ? 'Sans personnage' : `Jet de ${_esc(who.name)}`}</small>` : ''}</button>
       </div>
     </div>`;
 
-  // Préserve focus + curseur des champs texte ET la position de défilement du
-  // corps à travers le re-rendu (l'innerHTML est remplacé → scrollTop repart à 0).
-  const act = document.activeElement;
-  const keepId = act && (act.id === 'vtt-dice-cmd' || act.id === 'vtt-dice-actor' || act.id === 'vtt-bonus-val' || act.id?.startsWith('vtt-sim-die-')) ? act.id : null;
-  const caret = keepId && typeof act.selectionStart === 'number' ? [act.selectionStart, act.selectionEnd] : null;
-  const prevScroll = el.querySelector('.vtt-dice-body')?.scrollTop || 0;
-
-  el.innerHTML = `${cmdHtml}<div class="vtt-dice-body">${detectHtml}${skillsSec}${diceSec}${histSec}</div>${rollHtml}`;
-
-  const newBody = el.querySelector('.vtt-dice-body');
-  if (newBody && prevScroll) newBody.scrollTop = prevScroll;
-
-  if (keepId) {
-    const n = document.getElementById(keepId);
-    if (n) { n.focus({ preventScroll: true }); if (caret) { try { n.setSelectionRange(caret[0], caret[1]); } catch { /* noop */ } } }
+  // Un snapshot ou des frappes rapides ne doivent ni retirer le focus ni
+  // remplacer le champ actif (notamment le « − » transitoire d’un nombre).
+  const doc = document.createElement('template');
+  const previous = el.querySelector('.vtt-dice-body');
+  const top = previous?.scrollTop || 0;
+  const pane = !who || (!hasSkills && !shortcuts.length) ? (_dicePane === 'recent' ? 'recent' : 'free') : _dicePane;
+  const tabs = [['tests','Tests'],['free','Dés libres'],['recent','Récents']];
+  const switcher = !query ? `<div class="vtt-roll-tabs" role="group" aria-label="Type de jet">
+    ${tabs.filter(([id]) => id !== 'tests' || hasSkills || shortcuts.length).map(([id,label]) => `<button type="button" aria-pressed="${pane === id}" data-vtt-fn="_vttDicePane" data-vtt-args="${id}">${label}</button>`).join('')}
+  </div>` : '';
+  const content = query ? detectHtml + abilitiesSec + skillsSec + empty
+    : pane === 'recent' ? histSec || '<p class="vtt-dice-empty">Tes six derniers jets apparaîtront ici.</p>'
+    : pane === 'free' ? diceSec : abilitiesSec + skillsSec;
+  doc.innerHTML = `${cmdHtml}<div class="vtt-dice-body">${switcher}${content}</div>${rollHtml}`;
+  const fresh = doc.content;
+  const active = el.contains(document.activeElement) && document.activeElement;
+  const activeId = active?.id;
+  // Quand une autre personne a la main ou que l’on change de pion au
+  // clavier, la barre de saisie peut toujours avoir le focus.
+  if ((activeId === 'vtt-dice-cmd' || activeId === 'vtt-bonus-val')
+      && el.querySelector('#vtt-dice-turn')?.dataset.actor !== (who?.id || '')) {
+    el.querySelector('.vtt-dice-who')?.replaceWith(fresh.querySelector('.vtt-dice-who'));
   }
+  if (activeId === 'vtt-dice-cmd') {
+    // Réutiliser la barre dans le DOM : la sélection et la composition IME restent intactes.
+    el.querySelector('.vtt-dice-bar button').hidden = !query;
+    el.querySelector('.vtt-dice-body').replaceWith(fresh.querySelector('.vtt-dice-body'));
+    el.querySelector('.vtt-dice-roll').replaceWith(fresh.querySelector('.vtt-dice-roll'));
+    if (active.value !== _diceQuery) active.value = _diceQuery;
+  } else if (activeId === 'vtt-bonus-val' && fresh.querySelector('#vtt-bonus-val')) {
+    const current = el.querySelector('.vtt-dice-knobs');
+    const next = fresh.querySelector('.vtt-dice-knobs');
+    const value = Number(active.value);
+    if ((value && value !== bonus) || (!value && bonus)) active.value = bonus;
+    current.querySelector('.vtt-dice-bonus').classList.toggle('set', !!bonus);
+    current.querySelector('.vtt-dice-go').replaceWith(next.querySelector('.vtt-dice-go'));
+    previous.replaceWith(fresh.querySelector('.vtt-dice-body'));
+    el.querySelector('.vtt-dice-sel').replaceWith(fresh.querySelector('.vtt-dice-sel'));
+  } else {
+    el.replaceChildren(fresh);
+    if (activeId) document.getElementById(activeId)?.focus({ preventScroll:true });
+  }
+  _syncRollTurnHints();
+  el.querySelector('.vtt-dice-body').scrollTop = activeId === 'vtt-dice-cmd' ? 0 : top;
 }
 
 // ── Historique : recharger / relancer ───────────────────────────────
 function _vttDiceUseHistory(idx) {
   const h = VS.rollHistory[+idx]; if (!h) return;
   _resetSimulatedRoll();
-  if (h.kind === 'skill') { _diceSel = { name: h.skillName || h.label, stat: h.stat || '' }; _diceFormula = {}; _diceQuery = ''; }
+  _dicePane = h.kind === 'skill' ? 'tests' : 'free';
+  if (h.kind === 'skill') { _diceSel = { name: h.skillName || h.label, stat: h.stat || '', ability: h.ability }; _diceFormula = {}; _diceQuery = ''; }
   else { _diceQuery = (h.formulaStr || '').replace(/\s/g, ''); _diceSel = null; }
-  if (h.mode) VS.rollMode = h.mode;
+  VS.rollMode = h.requestedMode || h.mode || 'normal';
+  VS.rollBonus = _clampBonus(h.bonus || 0);
+  if (STATE.isAdmin && h.gmOnly) VS.rollHidden = true;
   _renderDicePanel();
 }
 function _vttDiceRerollHistory(idx) {
-  const actorId = VS.rollHistory[+idx]?.actorId;
+  const entry = VS.rollHistory[+idx];
   _vttDiceUseHistory(idx);
-  if (actorId && actorId === _diceActors().who?.id) {
+  if (canRepeatRoll(entry, _diceActors().who?.id, _displayedActor?.key)) {
     document.querySelector('#vtt-dice-panel .vtt-dice-go:not([disabled])')?.click();
   }
 }
@@ -410,15 +555,17 @@ function _vttDiceRollTyped(actorId) {
   _diceFormula = { ...p.faces };
   VS.rollBonus = _clampBonus(p.bonus);
   _diceQuery = ''; _diceSel = null;
+  _dicePane = 'free';
   _vttDiceRoll(true, actorId);
 }
 
 // ── Jet de dés libre (logique INCHANGÉE ; source d'état = VS.rollMode/rollBonus) ──
 function _vttDiceRoll(keepPanel, actorId) {
-  const faces = Object.keys(_diceFormula).map(Number).sort((a, b) => b - a);
+  const dice = _diceFormula;
+  const faces = Object.keys(dice).map(Number).sort((a, b) => b - a);
   if (!faces.length && !VS.rollBonus) return;
   const { who, token } = _jetsBuilder?.(actorId) || {};
-  if (!who) {
+  if (!who || (actorId && who.id !== actorId)) {
     showNotif('Choisis qui lance le jet.', 'info');
     _renderDicePanel();
     return;
@@ -427,9 +574,14 @@ function _vttDiceRoll(keepPanel, actorId) {
   const mode = VS.rollMode || 'normal';
   const bonus = VS.rollBonus || 0;
   const simulated = !!(STATE.isAdmin && VS.rollSimulated);
+  if (simulated && token?.visible === false) {
+    showNotif('Pion masqué. Un jet simulé serait public.', 'warning');
+    _renderDicePanel();
+    return;
+  }
   let rolled;
   try {
-    rolled = rollDiceGroups(_diceFormula, mode, {
+    rolled = rollDiceGroups(dice, mode, {
       simulatedValues: simulated ? VS.rollSimValues : null,
     });
   } catch (error) {
@@ -440,17 +592,15 @@ function _vttDiceRoll(keepPanel, actorId) {
   let total = rolled.total;
   total += bonus;
 
-  const fmtParts = faces.map(f => `${_diceFormula[f]}d${f === 100 ? '%' : f}`);
-  if (bonus > 0) fmtParts.push(`+${bonus}`);
-  else if (bonus < 0) fmtParts.push(String(bonus));
-  const formula = fmtParts.join('+');
+  const base = faces.map(f => `${dice[f]}d${f === 100 ? '%' : f}`).join('+');
+  const formula = base + (bonus ? (base && bonus > 0 ? '+' : '') + bonus : '');
 
-  const gmOnly = simulated ? false : STATE.isAdmin && VS.rollHidden;
+  const gmOnly = simulated ? false : STATE.isAdmin && (VS.rollHidden || token?.visible === false);
   const payload = {
     type: 'dice-free', authorId: STATE.user?.uid || null, authorName,
     ...(token ? { tokenId: token.id, characterId: token.characterId || null, characterName: who.name, characterImage: who.avatar } : {}),
     formula, groups, bonus, mode, total, gmOnly, simulated,
-    statsExcluded: simulated,
+    statsExcluded: simulated || gmOnly,
     createdAt: serverTimestamp(),
   };
   const publish = gmOnly ? addDoc(_logGmCol(), payload) : _vttPublishOptimisticLog(payload);
@@ -465,7 +615,11 @@ function _vttDiceRoll(keepPanel, actorId) {
   );
 
   // Historique UNIFIÉ (le plus récent en tête).
-  VS.rollHistory.unshift({ kind: 'free', label: 'Jet libre', actorId: who.id, actorName: who.name, formula: { ..._diceFormula }, bonus, mode, formulaStr: formula, total, simulated });
+  VS.rollHistory.unshift({
+    kind: 'free', label: 'Jet libre', actorId: who.id, actorKey:rollActorKey(token, VS.characters),
+    actorName: who.name, formula: { ...dice }, bonus, mode, formulaStr: formula, total, simulated, gmOnly,
+    natural:groups.find(g => g.faces === 20 && g.count === 1)?.subtotal,
+  });
   if (VS.rollHistory.length > _ROLL_HIST_MAX) VS.rollHistory.length = _ROLL_HIST_MAX;
 
   if (simulated) _resetSimulatedRoll();
@@ -480,6 +634,7 @@ export {
   _vttDiceBonusSet,
   _vttDiceBonusStep,
   _vttDiceChooseActor,
+  _vttDicePane,
   _vttDiceClear,
   _vttDiceCmdEnter,
   _vttDiceCmdInput,

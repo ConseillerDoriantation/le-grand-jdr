@@ -19,11 +19,13 @@ import { navigate } from '../core/navigation.js';
 import { charSession } from '../shared/char-session.js';
 import { onCharacterPagesChange, saveCharacterProfileBio } from '../shared/character-pages.js';
 import { characterBiographyHtml } from '../shared/character-biography.js';
+import { PRESENTATION_GROUPS, presentationFlag, presentationGallery, presentationGallerySlots, presentationImageUrl } from '../shared/presentation.js';
+import { characterPortraitSrc } from '../shared/portraits.js';
 import { loadCollection, updateInCol } from '../data/firestore.js';
-import { openModal, closeModalDirect, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../shared/modal.js';
+import { openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import PAGES from './pages.js';
-import { _esc, _norm, _initials, normalizeImageUrl, plural } from '../shared/html.js';
+import { _esc, _norm, _initials, plural } from '../shared/html.js';
 import {
   calcCA,
   calcPVMax,
@@ -37,13 +39,14 @@ import {
 } from '../shared/char-stats.js';
 import { attachPanZoomCrop } from '../shared/image-crop.js';
 import { bindImageUploadDropZone, uploadJpeg } from '../shared/image-upload.js';
-import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal, CLOUDINARY_ENABLED } from '../shared/upload-cloudinary.js';
+import { uploadCloudinary, hasCloudinaryConfig, CLOUDINARY_ENABLED } from '../shared/upload-cloudinary.js';
 import { lsJson } from '../shared/local-storage.js';
 import { richTextContentHtml } from '../shared/rich-text.js';
 import { quillEditorHtml, getQuillHtml, bindQuillEditors } from '../shared/rich-text-quill.js';
 import { bindScopedActions } from '../shared/scoped-actions.js';
 import { getEquipmentSlots } from '../shared/equipment-slots.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
+import { activeGroupsFromSources } from '../shared/dashboard-summary.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS (cohérent bestiary/shop, voir shared/scoped-actions.js)
@@ -125,6 +128,7 @@ const STORE = {
   items:         [],     // dataset assemblé (perso + presentation)
   activeId:      '',     // id de l'item ouvert en fiche (vide = sommaire)
   filterSearch:  '',
+  parties: [], partyId: '',
   viewMode:      'gallery', // 'register' | 'gallery' | 'relations'
   detailSection: 'presentation',
   collapsedGroups: {},
@@ -194,7 +198,7 @@ const _PLAYER_VIEWS = new Set(['register', 'gallery', 'relations']);
 const _PLAYER_DETAIL_TABS = new Set(['presentation', 'chronicle', 'companions', 'gallery']);
 
 function _playersRouteSub() {
-  if (STORE.viewMode === 'gallery') return 'gallery';
+  if (STORE.viewMode === 'gallery') return STORE.partyId ? 'gallery/' + STORE.partyId : 'gallery';
   if (STORE.viewMode === 'relations') {
     const selected = STORE.relSelectedId ? `/${encodeURIComponent(STORE.relSelectedId)}` : '';
     if (STORE.relSource === 'declared') return `relations/${STORE.relMode}${selected || '/_'}/declared`;
@@ -208,6 +212,7 @@ function _restorePlayersRoute() {
   if (!_PLAYER_VIEWS.has(view)) return false;
   STORE.viewMode = view;
   STORE.mobileDetail = false;
+  if (view === 'gallery') STORE.partyId = STORE.parties.some(p => p.id === first) ? first : '';
   if (view === 'register') {
     if (first) STORE.activeId = first;
     if (_PLAYER_DETAIL_TABS.has(second)) STORE.detailSection = second;
@@ -284,8 +289,10 @@ function _buildRecord(char = null, pres = null) {
   const nom    = char?.nom || 'Personnage';
   const classe = char?.classe?.trim() || pres?.classe?.trim() || '';
   const race   = char?.race?.trim()   || pres?.race?.trim()   || '';
-  const joueur = char?.ownerPseudo    || pres?.joueur?.trim() || '';
-  const show   = (key, def = true) => pres?.[key] !== undefined ? Boolean(pres[key]) : def;
+  const profile = STATE.adventure?.memberProfiles?.[char?.uid || pres?.uid];
+  const joueur = char?.ownerPseudo || pres?.joueur?.trim() || profile?.pseudo || profile?.displayName || '';
+  const portrait = char ? characterPortraitSrc(char) : '';
+  const show = (key, def) => presentationFlag(char, pres, key, def);
 
   return {
     id:             pres?.id || `c:${char?.id || Math.random().toString(36).slice(2)}`,
@@ -296,8 +303,8 @@ function _buildRecord(char = null, pres = null) {
     level:          char?.niveau || 1,
     subtitle:       [classe, race].filter(Boolean).join(' · '),
     titles:         char?.titres || [],
-    imageUrl:       pres?.imageUrl || char?.photo || '',
-    portraitUrl:    char?.photo || pres?.imageUrl || '',
+    imageUrl:       pres?.imageUrl || portrait || '',
+    portraitUrl:    portrait || pres?.imageUrl || '',
     photoX:         char?.photoX || 0,
     photoY:         char?.photoY || 0,
     // Position de recadrage dans la card du Roster (0-100, défaut 50/50 = centré).
@@ -314,32 +321,10 @@ function _buildRecord(char = null, pres = null) {
     // dépasser la limite Firestore de 1 MiB par document).
     //   { offX, offY, imgW, imgH }  — fractions relatives au viewport 3:4
     cardCrop:       pres?.cardCrop || null,
-    // Galerie unifiée : peut contenir un marqueur {portrait:true} qui sera
-    // résolu via imageUrl. Si la galerie n'a jamais été éditée mais qu'il y a
-    // une imageUrl, on l'affiche en premier par défaut.
-    gallery: (() => {
-      const raw = Array.isArray(pres?.gallery) ? pres.gallery : null;
-      const imgUrl = pres?.imageUrl || char?.photo || '';
-      if (raw) {
-        return raw
-          .map(g => g?.portrait ? (imgUrl ? { url: imgUrl, isPortrait: true } : null) : g)
-          .filter(g => g && g.url);
-      }
-      return imgUrl ? [{ url: imgUrl, isPortrait: true }] : [];
-    })(),
+    gallery: presentationGallery(pres, char?.photo || ''),
     // Affichage public — flags configurables par presentation
-    visible:           show('visible', true),
-    afficherPV:        show('afficherPV', true),
-    afficherPM:        show('afficherPM', true),
-    afficherCA:        show('afficherCA', true),
-    afficherOr:        show('afficherOr', false),     // Or masqué par défaut
-    afficherStats:     show('afficherStats', true),
-    afficherNiveau:    show('afficherNiveau', true),
-    afficherEquip:     show('afficherEquip', true),   // équipement
-    afficherIdentite:  show('afficherIdentite', true), // Âge / Taille / Yeux…
-    afficherCitation:  show('afficherCitation', true), // « citation »
-    afficherBio:       show('afficherBio', char?.afficherBio !== false),
-    afficherTags:      show('afficherTags', true),     // traits de caractère
+    visible: show('visible'),
+    ...Object.fromEntries(_PP_VIS_ENTRIES.map(({ key, def }) => [key, show(key, def)])),
     // Champs nouveaux propagés depuis le character doc
     quote:    char?.quote || '',
     identity: Array.isArray(char?.identity) ? char.identity : [],
@@ -395,7 +380,9 @@ function _buildDataset(presentations = [], characters = []) {
 
 function _applyFilters(items) {
   const s = _norm(STORE.filterSearch);
+  const party = STORE.viewMode === 'gallery' && STORE.partyId && STORE.parties.find(p => p.id === STORE.partyId);
   const filtered = items.filter(it => {
+    if (party && !party.ids.has(it.charId)) return false;
     if (s) {
       const hay = _norm([it.nom, it.classe, it.race, it.joueur, (it.tags || []).join(' ')].join(' '));
       if (!hay.includes(s)) return false;
@@ -904,18 +891,24 @@ function _portrait(item, className = 'pp-register-portrait') {
 
 function _renderRosterTop(items) {
   const groups = _playerGroups(items);
+  const inGallery = STORE.viewMode === 'gallery';
+  const heading = inGallery && STORE.parties.length
+    ? `<select class="pp-party" aria-label="Filtrer par groupe de la Trame" data-pp-action="selectParty" data-pp-on="change">
+      <option value="">Tous les personnages</option>
+      ${STORE.parties.map(p => `<option value="${_esc(p.id)}" ${STORE.partyId === p.id ? 'selected' : ''}>${_esc(p.title)}</option>`).join('')}</select>`
+    : `<h1>${inGallery ? 'Personnages' : STORE.viewMode === 'register' ? 'Registre' : 'Liens du groupe'}</h1>`;
   const views = [
     ['gallery', 'Galerie', 'cards'],
     ['register', 'Registre', 'list'],
     ['relations', 'Liens du groupe', 'relations'],
   ];
   return `<header class="pp-roster-top">
-    <div class="pp-roster-title"><h1>Joueurs</h1><small>${items.length} personnage${items.length !== 1 ? 's' : ''} · ${groups.length} joueur${groups.length !== 1 ? 's' : ''}${groups.some(g => g.online) ? ` · ${groups.filter(g => g.online).length} en ligne` : ''}</small></div>
+    <div class="pp-roster-title">${heading}<small>${items.length} personnage${items.length !== 1 ? 's' : ''} · ${groups.length} joueur${groups.length !== 1 ? 's' : ''}${groups.some(g => g.online) ? ` · ${groups.filter(g => g.online).length} en ligne` : ''}</small></div>
     <div class="pp-roster-views" role="tablist" aria-label="Affichage">
       ${views.map(([mode, label, icon]) => {
         const sub = mode === 'register'
           ? (STORE.activeId ? `register/${STORE.activeId}` : 'register')
-          : mode === 'relations' ? `relations/${STORE.relMode}${STORE.relSelectedId ? `/${encodeURIComponent(STORE.relSelectedId)}` : ''}` : 'gallery';
+          : mode === 'relations' ? `relations/${STORE.relMode}${STORE.relSelectedId ? `/${encodeURIComponent(STORE.relSelectedId)}` : ''}` : STORE.partyId ? 'gallery/' + STORE.partyId : 'gallery';
         return `<button type="button" role="tab" aria-selected="${STORE.viewMode === mode}" class="${STORE.viewMode === mode ? 'is-active' : ''}" data-pp-action="setViewMode" data-mode="${mode}" data-nav-page="players" data-nav-sub="${_esc(sub)}">${_ppIcon(icon)}<span>${label}</span></button>`;
       }).join('')}
     </div>
@@ -1095,7 +1088,7 @@ function _renderGalleryScreen(items) {
     return `<article class="pp-gallery-card ${item.id === STORE.activeId ? 'is-selected' : ''}" data-pp-id="${_esc(item.id)}" style="--pp-accent:${_accentColor(item.nom)}">
       <button type="button" class="pp-gallery-card-open" data-pp-action="openRegister" data-id="${_esc(item.id)}" aria-label="Ouvrir ${_esc(item.nom)}">
         <span class="pp-gallery-image">${_portrait(item, 'pp-gallery-portrait')}<em>${item.level}</em>${item.visible === false ? `<i title="Masqué">${_ppIcon('lock')}</i>` : ''}${item.char?.isDefault ? `<span class="pp-gallery-main" title="Personnage principal">${_ppIcon('star')}</span>` : ''}${canReorder ? `<span class="pp-gallery-drag" title="Réordonner" aria-label="Réordonner">${_ppIcon('grip')}</span>` : ''}</span>
-        <span class="pp-gallery-copy"><b>${_esc(item.nom)}</b><small>${_esc([item.classe, item.race].filter(Boolean).join(' · '))}</small>${group ? `<span class="pp-gallery-player">${_playerAvatar(group)}${_esc(group.name)}</span>` : ''}</span>
+        <span class="pp-gallery-copy"><b>${_esc(item.nom)}</b><small>${_esc([group?.name || item.joueur, item.classe || item.race].filter(Boolean).join(' · '))}</small></span>
       </button>
       ${canManage ? `<span class="pp-gallery-quick-actions"><button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}" title="Modifier ${_esc(item.nom)}" aria-label="Modifier ${_esc(item.nom)}">${_ppIcon('edit')}</button><button type="button" class="${item.visible === false ? 'is-hidden' : ''}" data-pp-action="toggleVisible" data-id="${_esc(item.id)}" title="${item.visible === false ? 'Publier' : 'Masquer'} ${_esc(item.nom)}" aria-label="${item.visible === false ? 'Publier' : 'Masquer'} ${_esc(item.nom)}">${_ppIcon(item.visible === false ? 'eyeOff' : 'eye')}</button></span>` : ''}
     </article>`;
@@ -1479,6 +1472,16 @@ export async function renderPlayersPage() {
   STORE.story         = story;
   STORE.quests        = quests;
   STORE.items         = _buildDataset(presentations, characters);
+  STORE.partyId = '';
+  STORE.filterSearch = '';
+  STORE.parties = quests.length ? activeGroupsFromSources(story, quests)
+    .filter(g => STATE.isAdmin || g.participants.some(p => p.uid === STATE.user?.uid
+      || STORE.items.some(it => it.charId === p.charId && it.ownerUid === STATE.user?.uid)))
+    .map(g => {
+      const ids = new Set(g.participants.map(p => p.charId).filter(Boolean));
+      return { id:g.id, title:g.title, ids };
+    })
+    .filter(g => STORE.items.some(it => g.ids.has(it.charId))) : [];
 
   // Une nouvelle ouverture de #players commence toujours par la galerie. Seule
   // une sous-route explicite restaure le registre ou le réseau de liens.
@@ -1822,6 +1825,12 @@ Object.assign(ppHandlers, {
   },
   mobileBack:    () => { STORE.mobileDetail = false; _refreshView(); },
   back:          ()   => { STORE.mobileDetail = false; _refreshView(); },
+  selectParty: el => {
+    STORE.partyId = el.value;
+    _syncPlayersRoute();
+    _refreshView();
+    document.querySelector('.pp-party')?.focus({ preventScroll: true });
+  },
   search:        (el) => {
     STORE.filterSearch = el.value;
     const caret = el.selectionStart;
@@ -1883,6 +1892,8 @@ Object.assign(ppHandlers, {
   },
   resetFilters:  ()   => {
     STORE.filterSearch = '';
+    STORE.partyId = '';
+    _syncPlayersRoute();
     _refreshView();
   },
   toggleVisible: (el) => _toggleVisible(el.dataset.id),
@@ -1976,30 +1987,7 @@ function _initSortable() {
 // ══════════════════════════════════════════════════════════════════════════════
 // MODAL ADMIN — création / édition (upload + crop illustration)
 // ══════════════════════════════════════════════════════════════════════════════
-const _PP_VIS_GROUPS = [
-  {
-    label: 'Fiche publique',
-    items: [
-      { id:'pp-show-lvl', label:'Niveau', key:'afficherNiveau', def:true },
-      { id:'pp-show-tags', label:'Traits', key:'afficherTags', def:true },
-      { id:'pp-show-citation', label:'Citation', key:'afficherCitation', def:true },
-      { id:'pp-show-bio', label:'Présentation', key:'afficherBio', def:true },
-      { id:'pp-show-identite', label:'Identité', key:'afficherIdentite', def:true },
-      { id:'pp-show-stats', label:'Caractéristiques', key:'afficherStats', def:true },
-      { id:'pp-show-equip', label:'Équipement', key:'afficherEquip', def:true },
-    ],
-  },
-  {
-    label: 'Vitaux', note: 'Visibles par le MJ uniquement',
-    items: [
-      { id:'pp-show-pv', label:'PV', key:'afficherPV', def:true },
-      { id:'pp-show-pm', label:'PM', key:'afficherPM', def:true },
-      { id:'pp-show-ca', label:'CA', key:'afficherCA', def:true },
-      { id:'pp-show-or', label:'Or', key:'afficherOr', def:false },
-    ],
-  },
-];
-const _PP_VIS_ENTRIES = _PP_VIS_GROUPS.flatMap(group => group.items);
+const _PP_VIS_ENTRIES = PRESENTATION_GROUPS.flatMap(group => group.items);
 
 function _ppModalChar() {
   const id = document.getElementById('pp-char-id')?.value ?? _ppEditingPlayer?.charId ?? '';
@@ -2124,7 +2112,6 @@ async function openPlayerPresentModal(player = null) {
   const characters = STORE.characters.length ? STORE.characters : await loadCollection('characters');
   const selectableCharacters = STATE.isAdmin ? characters : characters.filter(_canManageCharacter);
   const curCharId = player?.charId || '';
-  const rawGallery = Array.isArray(player?.gallery) ? player.gallery.map(photo => ({ ...photo })) : [];
   _ppEditingPlayer = player;
   _ppModalImageUrl = player?.imageUrl || '';
   _ppCardCropParams = player?.cardCrop || null;
@@ -2134,16 +2121,15 @@ async function openPlayerPresentModal(player = null) {
   _ppBioDirty = false;
   _ppBioCharId = curCharId;
   _ppModalConfirm = '';
-  _ppGallery = rawGallery.filter(photo => _ppModalImageUrl || !photo?.portrait);
-  if (_ppModalImageUrl && !_ppGallery.some(photo => photo?.portrait)) _ppGallery.unshift({ portrait: true });
+  _ppGallery = presentationGallerySlots(player);
 
   const linkedChar = characters.find(char => char.id === curCharId) || null;
   const title = linkedChar?.nom || player?.nom || 'Nouvelle présentation';
   const owner = linkedChar?.ownerPseudo || player?.joueur || 'Sans joueur';
-  const visibilityHtml = _PP_VIS_GROUPS.map(group => `<div class="pp-mn-vis-group">
+  const visibilityHtml = PRESENTATION_GROUPS.map(group => `<div class="pp-mn-vis-group">
     <h4>${_esc(group.label)}${group.note ? `<small>${_ppIcon('lock')} ${_esc(group.note)}</small>` : ''}</h4>
     <div class="pp-mn-vis-list">${group.items.map(item => {
-      const checked = player?.[item.key] ?? (item.key === 'afficherBio' ? (linkedChar?.afficherBio ?? item.def) : item.def);
+      const checked = presentationFlag(linkedChar, player, item.key, item.def);
       return `<button type="button" class="pp-mn-vis-pill ${checked ? 'is-on' : ''}" data-vis-key="${item.key}" data-vis-input="${item.id}" aria-pressed="${checked}">
         <span class="pp-mn-vis-icons" aria-hidden="true">${_ppIcon('eye', 'pp-icon is-visible')}${_ppIcon('eyeOff', 'pp-icon is-hidden')}</span><span>${_esc(item.label)}</span>
       </button><input class="pp-mn-vis-input" type="checkbox" id="${item.id}" ${checked ? 'checked' : ''} tabindex="-1" aria-hidden="true">`;
@@ -2176,7 +2162,17 @@ async function openPlayerPresentModal(player = null) {
 
         <section class="pp-mn-block">
           <div class="pp-mn-block-head"><h3>Images <em id="pp-mn-image-count">${_ppGallery.length}/${PP_GALLERY_MAX}</em></h3><span class="pp-mn-hint">Glisse pour réordonner · ★ = portrait de la carte</span></div>
-          <div id="pp-gallery-list" class="pp-mn-images"></div>
+          <div id="pp-gallery-list" class="pp-mn-images" tabindex="-1"></div>
+          <form id="pp-gallery-add" class="pp-mn-image-form" hidden>
+            <label for="pp-gallery-url">Ajouter une image par lien</label>
+            <div class="pp-mn-image-form-row">
+              <span class="pp-mn-image-field">${_ppIcon('link')}<input id="pp-gallery-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://…/image.png" aria-describedby="pp-gallery-hint pp-gallery-status"></span>
+              <button type="submit" class="pp-mn-ghost pp-mn-image-submit">Ajouter</button>
+              <button type="button" class="pp-mn-close" data-pp-gallery-cancel aria-label="Fermer l’ajout d’image" title="Fermer">${_ppIcon('x')}</button>
+            </div>
+            <p id="pp-gallery-hint" class="pp-mn-hint">Lien direct vers l’image ou lien vers un fichier sur GitHub.</p>
+            ${CLOUDINARY_ENABLED ? `<button type="button" id="pp-gallery-upload" class="pp-mn-ghost">${_ppIcon('upload')} Importer un fichier</button>` : ''}
+          </form>
           <div id="pp-gallery-status" class="pp-mn-status" aria-live="polite"></div>
           <div id="pp-card-crop-host"></div>
         </section>
@@ -2205,6 +2201,7 @@ async function openPlayerPresentModal(player = null) {
   const bioEditor = shell?.querySelector('#pp-bio-editor');
   await _ppBindBiographyEditor(bioEditor);
   _renderGalleryEditor();
+  const cleanupGalleryAdd = _bindPlayerGalleryAdd(shell);
   _ppRenderCropEditor();
   _ppRenderModalFooter();
   _ppModalWordCount();
@@ -2262,6 +2259,7 @@ async function openPlayerPresentModal(player = null) {
   const closed = () => _ppCleanupPresentationModal();
   document.addEventListener('app:modal-closed', closed, { once: true });
   _ppModalCleanup = () => {
+    cleanupGalleryAdd();
     shell?.removeEventListener('change', onChange);
     shell?.removeEventListener('click', onClick);
     shell?.removeEventListener('mouseover', onOver);
@@ -2282,6 +2280,8 @@ function _renderGalleryEditor() {
   const list = document.getElementById('pp-gallery-list');
   if (!list) return;
   _ppGallerySortable?.destroy(); _ppGallerySortable = null;
+  const form = document.getElementById('pp-gallery-add');
+  if (form && _ppGallery.length >= PP_GALLERY_MAX) form.hidden = true;
   list.innerHTML = `${_ppGallery.map((photo, index) => {
     const isPortrait = !!photo?.portrait;
     const src = isPortrait ? _ppModalImageUrl : (photo?.thumb || photo?.url || '');
@@ -2293,7 +2293,7 @@ function _renderGalleryEditor() {
         : `<button type="button" class="pp-mn-thumb-star" data-pp-action="setGalleryPortrait" data-idx="${index}" title="Utiliser comme portrait">${_ppIcon('star')}</button>`}
       <button type="button" class="pp-mn-thumb-delete" data-pp-action="removeGalleryPhoto" data-idx="${index}" title="Retirer">${_ppIcon('x')}</button>
     </article>`;
-  }).join('')}${_ppGallery.length < PP_GALLERY_MAX ? `<button type="button" id="pp-gallery-drop" class="pp-mn-image-add">${_ppIcon('upload')}<b>Ajouter</b><small>${CLOUDINARY_ENABLED ? 'Glisser, coller ou cliquer' : 'Coller une URL'}</small></button>` : ''}`;
+  }).join('')}${_ppGallery.length < PP_GALLERY_MAX ? `<button type="button" id="pp-gallery-add-toggle" class="pp-mn-image-add" aria-controls="pp-gallery-add" aria-expanded="${form?.hidden === false}">${_ppIcon('plus')}<b>Ajouter</b><small>Par lien${CLOUDINARY_ENABLED ? ' ou fichier' : ''}</small></button>` : ''}`;
   const count = document.getElementById('pp-mn-image-count');
   if (count) count.textContent = `${_ppGallery.length}/${PP_GALLERY_MAX}`;
   _ppGallerySortable = makeSortable(list, {
@@ -2313,12 +2313,12 @@ function _renderGalleryEditor() {
       _renderGalleryEditor();
     },
   });
-  _bindPlayerGalleryAdd();
 }
 
 function _ppAddGalleryPhoto(photo) {
-  if (!photo?.url || _ppGallery.length >= PP_GALLERY_MAX) return;
-  if (!_ppModalImageUrl) {
+  if (!photo?.url || _ppGallery.length >= PP_GALLERY_MAX) return false;
+  const firstPhoto = !_ppModalImageUrl;
+  if (firstPhoto) {
     _ppModalImageUrl = photo.url;
     _ppGallery.push({ portrait: true });
     _ppCardCropParams = null;
@@ -2327,48 +2327,137 @@ function _ppAddGalleryPhoto(photo) {
   }
   _ppMarkModalDirty();
   _renderGalleryEditor();
-  _ppRenderCropEditor();
+  if (firstPhoto) _ppRenderCropEditor();
   _ppRenderModalPreview();
+  return true;
 }
 
-function _bindPlayerGalleryAdd() {
-  const drop = document.getElementById('pp-gallery-drop');
-  if (!drop) return;
-  if (!CLOUDINARY_ENABLED) {
-    drop.addEventListener('click', async () => {
-      let url = (await promptModal('Colle l’URL de la photo :', {
-        title: 'Photo par URL',
-        placeholder: 'https://…github.io/le-grand-jdr/images/…',
-      }))?.trim();
-      if (!url) return;
-      url = normalizeImageUrl(url);
-      _ppAddGalleryPhoto({ url, thumb: url, deleteUrl: '' });
-      const status = document.getElementById('pp-gallery-status');
-      if (status) status.textContent = 'Photo ajoutée.';
-    });
-    return;
-  }
-  bindImageUploadDropZone(drop, {
+function _bindPlayerGalleryAdd(shell) {
+  const list = shell?.querySelector('#pp-gallery-list');
+  const form = shell?.querySelector('#pp-gallery-add');
+  if (!list || !form) return () => {};
+  const input = form.querySelector('#pp-gallery-url');
+  const submit = form.querySelector('[type="submit"]');
+  const status = shell.querySelector('#pp-gallery-status');
+  const toggle = () => list.querySelector('#pp-gallery-add-toggle');
+  let cancelCheck = null;
+  let uploading = false;
+  let openVersion = 0;
+  const setBusy = busy => {
+    submit.disabled = busy;
+    form.setAttribute('aria-busy', String(busy));
+  };
+  const feedback = (text = '', error = false) => {
+    status.textContent = text;
+    status.classList.toggle('is-error', error);
+    if (error) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+  };
+  const close = () => {
+    openVersion += 1;
+    cancelCheck?.();
+    form.reset();
+    form.hidden = true;
+    toggle()?.setAttribute('aria-expanded', 'false');
+    (toggle() || list).focus({ preventScroll: true });
+    feedback();
+  };
+  const add = photo => {
+    if (!shell.isConnected || form.hidden || _ppSavingPresentation) return;
+    if (!_ppAddGalleryPhoto(photo)) return;
+    close();
+    feedback('Image ajoutée.');
+  };
+
+  list.addEventListener('click', event => {
+    const button = event.target.closest('#pp-gallery-add-toggle');
+    if (!button) return;
+    if (!form.hidden) { close(); return; }
+    form.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    feedback();
+    input.focus();
+  });
+  form.querySelector('[data-pp-gallery-cancel]').addEventListener('click', close);
+  form.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  });
+  input.addEventListener('input', () => {
+    cancelCheck?.();
+    feedback();
+  });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (cancelCheck || uploading || _ppSavingPresentation) return;
+    const url = presentationImageUrl(input.value);
+    if (!url) {
+      feedback('Colle un lien direct vers une image (http ou https).', true);
+      input.focus();
+      return;
+    }
+    if (url === _ppModalImageUrl || _ppGallery.some(photo => photo.url === url)) {
+      feedback('Cette image est déjà dans la galerie.', true);
+      return;
+    }
+    const image = new Image();
+    image.referrerPolicy = 'no-referrer';
+    const finish = ok => {
+      cancelCheck?.();
+      if (!shell.isConnected || form.hidden) return;
+      if (ok) add({ url, thumb: url, deleteUrl: '' });
+      else feedback('Impossible de charger l’image. Vérifie que le lien est public et qu’il pointe vers une image.', true);
+    };
+    const timeout = setTimeout(() => finish(false), 10000);
+    cancelCheck = () => {
+      clearTimeout(timeout);
+      image.onload = null;
+      image.onerror = null;
+      image.removeAttribute('src');
+      setBusy(false);
+      cancelCheck = null;
+    };
+    image.onload = () => finish(image.naturalWidth > 0);
+    image.onerror = () => finish(false);
+    feedback('Vérification du lien…');
+    setBusy(true);
+    image.src = url;
+  });
+
+  const upload = form.querySelector('#pp-gallery-upload');
+  if (!upload) return () => cancelCheck?.();
+  const uploader = bindImageUploadDropZone(upload, {
     onImage: async ({ file }) => {
-      const status = document.getElementById('pp-gallery-status');
-      if (!file || _ppGallery.length >= PP_GALLERY_MAX) return;
+      if (!file || uploading || cancelCheck || form.hidden || _ppGallery.length >= PP_GALLERY_MAX) return;
       if (!hasCloudinaryConfig()) {
-        if (status) status.textContent = 'Configuration de l’hébergement requise.';
-        openCloudinaryConfigModal();
+        feedback('Hébergement non configuré. Tu peux ajouter l’image par lien.', true);
         return;
       }
-      if (status) status.textContent = 'Import en cours…';
+      const version = openVersion;
+      uploading = true;
+      upload.disabled = true;
+      setBusy(true);
+      feedback('Import en cours…');
       try {
         const encoded = await uploadJpeg(file, PP_GALLERY_UPLOAD);
         const uploaded = await uploadCloudinary(encoded, { folder: 'gallery', tags: ['gallery'] });
-        _ppAddGalleryPhoto({ url: uploaded.url, thumb: uploaded.thumbUrl || '', deleteUrl: '' });
-        if (status) status.textContent = 'Photo ajoutée.';
+        if (version === openVersion) add({ url: uploaded.url, thumb: uploaded.thumbUrl || '', deleteUrl: '' });
       } catch (error) {
         console.error('[players gallery]', error);
-        if (status) status.textContent = `Import impossible : ${error?.message || 'erreur inconnue'}`;
+        if (version === openVersion && shell.isConnected && !form.hidden) feedback('Import impossible. Essaie une autre image ou utilise un lien.', true);
+      } finally {
+        uploading = false;
+        upload.disabled = false;
+        setBusy(false);
       }
     },
   });
+  return () => {
+    cancelCheck?.();
+    uploader.destroy();
+  };
 }
 
 function _ppRenderCropEditor({ restore = true } = {}) {
@@ -2512,6 +2601,10 @@ Object.assign(ppHandlers, {
 
 async function _savePlayerPresent(id = '') {
   if (_ppSavingPresentation) return;
+  if (document.querySelector('#pp-gallery-add[aria-busy="true"]:not([hidden])')) {
+    showNotif('Attends la fin de l’ajout de l’image avant d’enregistrer.', 'info');
+    return;
+  }
   const charId = document.getElementById('pp-char-id')?.value || '';
   const linkedChar = STORE.characters.find(char => char.id === charId);
   if (!STATE.isAdmin && !_canManageCharacter(linkedChar)) {

@@ -5,9 +5,27 @@
 import { localDayKey } from './format.js';
 import { jsonClone } from './clone.js';
 
-const num = (value) => Number(value) || 0;
-const finite = value => value !== null && value !== '' && Number.isFinite(Number(value));
+const num = (value) => Number.isFinite(Number(value)) ? Number(value) : 0;
+const finite = value => (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value));
 const emptyD20Histogram = () => Array(20).fill(0);
+export const validD20 = value => finite(value) && Number.isInteger(Number(value)) && Number(value) >= 1 && Number(value) <= 20;
+
+export function isPublicStatsLog(log) {
+  return !!log && !log.actionUndone && !log.statsExcluded && !log.simulated && !log.gmOnly;
+}
+
+// Une sauvegarde appartient au PJ testé, jamais au lanceur du sort.
+// Les immunités et les ruptures imposées n'ont pas nécessité de dé.
+export function savingThrowStats(log) {
+  if (!isPublicStatsLog(log) || (log.type !== 'save' && log.type !== 'concentration-save')
+    || !log.characterId || log.immune || log.forcedBreak || !validD20(log.d20)
+    || !finite(log.total) || typeof log.passed !== 'boolean') return null;
+  const natural = Number(log.d20);
+  return {
+    rolls: 1, passed: Number(log.passed), naturalTotal: natural, resultTotal: Number(log.total),
+    twenties: Number(natural === 20), ones: Number(natural === 1),
+  };
+}
 const recordD20 = (hist, value) => {
   const face = Number(value);
   if (Number.isInteger(face) && face >= 1 && face <= 20) hist[face - 1] += 1;
@@ -28,7 +46,7 @@ export function appliedDamageAmount({ beforeHp = null, afterHp = null, rolledDam
 const validNaturalAggregate = (total, count) => {
   const rolls = Math.max(0, num(count));
   const sum = num(total);
-  return rolls === 0 ? sum === 0 : sum >= rolls && sum <= rolls * 20;
+  return Number.isInteger(rolls) && Number.isInteger(sum) && sum >= rolls && sum <= rolls * 20;
 };
 
 export function vttLogTimeMs(value) {
@@ -134,10 +152,11 @@ export function aggregateVttRollDetails(logs = [], {
   const byCharacter = {};
   const combatActionCandidates = [];
   const correctedTacticalActions = new Set();
+  const seenLogs = new Set();
   let relevantLogs = 0;
-  const resolve = (log, kind) => resolveCharacterId?.(log, kind)
-    || (kind === 'attack' ? log?.sourceCharacterId : log?.characterId)
-    || '';
+  const resolve = (log, kind) => resolveCharacterId
+    ? resolveCharacterId(log, kind)
+    : (kind === 'attack' ? log?.sourceCharacterId || log?.statsOwnerId : log?.characterId) || '';
   const entryFor = id => (byCharacter[id] ??= {
     skills: {},
     combat: {
@@ -154,10 +173,19 @@ export function aggregateVttRollDetails(logs = [], {
   });
 
   for (const log of logs || []) {
-    if (!log || log.actionUndone || log.statsExcluded === true) continue;
+    if (!isPublicStatsLog(log) || (log.id && seenLogs.has(log.id))) continue;
+    if (log.id) seenLogs.add(log.id);
     const logDate = vttLogDateKey(log.createdAt);
     const logSessionKey = log.statsSessionKey || logDate;
     if (sessions && !sessions.has(logSessionKey)) continue;
+
+    const save = savingThrowStats(log);
+    if (save && log.statsSave && !isCharacterLogExcluded?.(log.characterId, logSessionKey, log)) {
+      const entry = entryFor(log.characterId);
+      recordD20(entry.saveHist ??= emptyD20Histogram(), log.d20);
+      relevantLogs += 1;
+      continue;
+    }
 
     // Ancienne définition : toute zone offensive, attaque avec affliction ou
     // soin pouvait aussi incrémenter « tactique ». Les journaux conservent le
@@ -193,8 +221,9 @@ export function aggregateVttRollDetails(logs = [], {
       if (id && isCharacterLogExcluded?.(id, logSessionKey, log)) continue;
       const natural = log.type === 'craft' ? log.d20 : log.rollRaw;
       const total = log.type === 'craft' ? log.total : log.rollResult;
-      const skill = String(log.type === 'craft' ? 'Artisanat' : (log.rollSkill || '')).trim();
-      if (!id || !skill || !finite(natural) || !finite(total)) continue;
+      const craft = /^Forge(?:\s*·|$)/u.test(log.statLabel || '') ? log.statLabel : 'Artisanat';
+      const skill = String(log.type === 'craft' ? craft : (log.rollSkill || '')).trim();
+      if (!id || !skill || !validD20(natural) || !finite(total)) continue;
       const target = entryFor(id).skills[skill] ??= {
         trackedRolls: 0, naturalTotal: 0, resultTotal: 0, crits: 0, fumbles: 0,
         hist: emptyD20Histogram(),
@@ -212,7 +241,7 @@ export function aggregateVttRollDetails(logs = [], {
     // Les soins utilisent eux aussi un d20 (critique = soin renforcé, échec
     // critique = sort raté). Ils ne doivent pas devenir des « attaques » dans
     // le taux de touche, mais comptent bien dans les temps forts critiques.
-    if ((log.type === 'attack' || log.type === 'attack-multi') && log.isHeal && finite(log.hitD20)) {
+    if ((log.type === 'attack' || log.type === 'attack-multi') && log.isHeal && validD20(log.hitD20)) {
       const id = resolve(log, 'attack');
       if (!id || isCharacterLogExcluded?.(id, logSessionKey, log)) continue;
       const combat = entryFor(id).combat;
@@ -237,12 +266,15 @@ export function aggregateVttRollDetails(logs = [], {
       const castNatural = finite(log.castD20)
         ? Number(log.castD20)
         : legacyMatch ? Number(legacyMatch[1]) : (log.castEC === true ? 1 : null);
-      if (castNatural != null) {
+      if (validD20(castNatural)) {
         const id = resolve(log, 'attack');
         if (!id || isCharacterLogExcluded?.(id, logSessionKey, log)) continue;
         const combat = entryFor(id).combat;
         combat.supplementalRolls += 1;
         combat.supplementalNaturalTotal += castNatural;
+        // Ces sorts sont résolus sur le dé seul (échec critique), sans toucher.
+        combat.supplementalResultRolls += 1;
+        combat.supplementalResultTotal += castNatural;
         combat.supplementalCrits += log.castIsCrit === true || (log.castIsCrit == null && castNatural === 20) || /💥\s*RC/u.test(String(log.castEffect || '')) ? 1 : 0;
         combat.supplementalFumbles += log.castIsFumble === true || log.castEC === true ? 1 : 0;
         recordD20(combat.supplementalHist, castNatural);
@@ -251,7 +283,7 @@ export function aggregateVttRollDetails(logs = [], {
       }
     }
 
-    if ((log.type === 'attack' || log.type === 'attack-multi') && !log.isHeal && finite(log.hitD20)) {
+    if ((log.type === 'attack' || log.type === 'attack-multi') && !log.isHeal && (log.autoHit || validD20(log.hitD20))) {
       const id = resolve(log, 'attack');
       const targets = log.type === 'attack-multi'
         ? (Array.isArray(log.targets) ? log.targets : [])
@@ -261,7 +293,7 @@ export function aggregateVttRollDetails(logs = [], {
       const actionCrit = log.isCrit ? 1 : 0;
       const actionFumble = log.isFumble ? 1 : 0;
       const combat = id && !isCharacterLogExcluded?.(id, logSessionKey, log) ? entryFor(id).combat : null;
-      if (combat) {
+      if (combat && !log.autoHit) {
         combat.attackActions += 1;
         combat.hits += actionHit;
         combat.crits += actionCrit;
@@ -291,7 +323,7 @@ export function aggregateVttRollDetails(logs = [], {
           attackResultTotal: finite(log.hitTotal) ? Number(log.hitTotal) : 0,
         };
         for (const [field, canonicalValue] of Object.entries(expected)) {
-          const excess = num(storedCombat[field]) - canonicalValue;
+          const excess = num(storedCombat[field]) - (log.autoHit ? 0 : canonicalValue);
           if (excess > 0) {
             const corrections = (combat.actionOvercounts ??= {});
             corrections[field] = num(corrections[field]) + excess;
@@ -305,6 +337,7 @@ export function aggregateVttRollDetails(logs = [], {
       const actualTakenByCharacter = new Map();
       let actionDamage = 0;
       let actionDamageEvents = 0;
+      let largestImpact = 0;
       for (const target of targets) {
         const targetId = target?.characterId || resolve(target, 'target');
         const tokenId = target?.tokenId || (log.type === 'attack' ? log.defenderTokenId : null);
@@ -318,6 +351,7 @@ export function aggregateVttRollDetails(logs = [], {
             : appliedDamageAmount({ beforeHp, afterHp, rolledDamage });
         actionDamage += appliedDamage;
         actionDamageEvents += appliedDamage > 0 ? 1 : 0;
+        largestImpact = Math.max(largestImpact, appliedDamage);
         if (!targetId) continue;
         if (isCharacterLogExcluded?.(targetId, logSessionKey, log)) continue;
         const current = actualTakenByCharacter.get(targetId) || { damage: 0, events: 0 };
@@ -339,16 +373,7 @@ export function aggregateVttRollDetails(logs = [], {
       if (combat) {
         combat.damageEvents += actionDamageEvents;
         combat.damageTotal += actionDamage;
-        combat.biggestHit = Math.max(combat.biggestHit, ...targets.map(target => {
-          if (log.shieldCancelled) return 0;
-          if (finite(target?.dmgApplied)) return Math.min(Math.max(0, num(target.dmgApplied)), Math.max(0, num(target?.dmgTotal)));
-          const tokenId = target?.tokenId || (log.type === 'attack' ? log.defenderTokenId : null);
-          return appliedDamageAmount({
-            beforeHp: tokenId ? log.undo?.tokens?.[tokenId]?.hp : null,
-            afterHp: target?.newHp,
-            rolledDamage: target?.dmgTotal,
-          });
-        }));
+        combat.biggestHit = Math.max(combat.biggestHit, largestImpact);
         const storedAttacker = log.statsDelta?.chars?.[id]?.combat || {};
         const dealtCorrections = (combat.dealtOvercounts ??= {});
         const recordedDealt = num(storedAttacker.dmgDealt);
@@ -393,7 +418,7 @@ export function mergeVttRollDetails(details = []) {
         target[childKey] = !!target[childKey] || value;
       } else if (value && typeof value === 'object' && !Array.isArray(value)) {
         target[childKey] ??= {};
-        mergeNode(target[childKey], value, childKey);
+        mergeNode(target[childKey], key === 'skills' ? skillCounters(value) : value, childKey);
       }
     }
     return target;
@@ -443,36 +468,68 @@ export function patchStatsRollupScopes(scopes = {}, {
   return next;
 }
 
+// Si un ancien journal contient plus de jets que le compteur, impossible de
+// savoir lesquels retenir. Ne jamais fabriquer une somme par règle de trois.
+function coveredHistogram(hist, count, sum) {
+  const values = emptyD20Histogram().map((_, i) => num(hist?.[i]));
+  if (values.some(n => !Number.isInteger(n) || n < 0)) return emptyD20Histogram();
+  const remaining = count - values.reduce((a,b) => a+b,0);
+  const knownSum = values.reduce((a,b,i) => a + b * (i+1),0);
+  // Même nombre de dés après une annulation suivie d'un nouveau jet :
+  // les anciennes faces ne sont pas valides si leur somme est désormais impossible.
+  if (remaining < 0 || (finite(sum) && !validNaturalAggregate(Number(sum) - knownSum, remaining))) {
+    return emptyD20Histogram();
+  }
+  return values;
+}
+
+// Les anciennes séances ne portent pas toujours le résultat après bonus.
+// Conserver son propre dénominateur AVANT d'additionner plusieurs séances.
+function knownSkillResults(value) {
+  if (!finite(value.resultTotal)) return 0;
+  const n = num(value.resultRolls ?? value.trackedRolls);
+  if (!Number.isInteger(n) || n < 1 || n > num(value.rolls ?? value.trackedRolls)) return 0;
+  return value.resultRolls != null || validNaturalAggregate(value.naturalTotal, n) ? n : 0;
+}
+
+export function skillCounters(value) {
+  const resultRolls = knownSkillResults(value);
+  return { ...value, resultRolls, resultTotal: resultRolls ? num(value.resultTotal) : 0 };
+}
+
 export function mergeTrackedSkillStats(current = {}, fromLog = {}) {
   const logRolls = num(fromLog.trackedRolls);
-  const trackedRolls = num(current.rolls) ? Math.min(num(current.rolls), logRolls) : logRolls;
+  const trackedRolls = num(current.rolls) >= logRolls ? logRolls : 0;
   const merged = { ...current };
-  const currentTrackedRolls = Math.min(num(current.rolls) || num(current.trackedRolls), num(current.trackedRolls));
-  const currentNaturalValid = validNaturalAggregate(current.naturalTotal, currentTrackedRolls);
-  if (logRolls && (trackedRolls >= currentTrackedRolls || !currentNaturalValid)) {
-    const ratio = trackedRolls / logRolls;
+  const currentTrackedRolls = num(current.trackedRolls);
+  const currentNaturalValid = currentTrackedRolls <= num(current.rolls) && validNaturalAggregate(current.naturalTotal, currentTrackedRolls);
+  if (trackedRolls && validNaturalAggregate(fromLog.naturalTotal, trackedRolls)
+    && (trackedRolls >= currentTrackedRolls || !currentNaturalValid)) {
     merged.trackedRolls = trackedRolls;
-    merged.naturalTotal = num(fromLog.naturalTotal) * ratio;
-    merged.resultTotal = num(fromLog.resultTotal) * ratio;
+    merged.naturalTotal = num(fromLog.naturalTotal);
   } else if (!currentNaturalValid) {
     merged.trackedRolls = 0;
     merged.naturalTotal = 0;
-    merged.resultTotal = 0;
   }
+  const currentResults = knownSkillResults(current);
+  const logResults = trackedRolls ? knownSkillResults(fromLog) : 0;
+  const results = Math.max(currentResults, logResults);
+  if (results) merged.resultTotal = num((logResults >= currentResults ? fromLog : current).resultTotal);
+  else delete merged.resultTotal;
+  if (results !== num(merged.trackedRolls)) merged.resultRolls = results;
+  else delete merged.resultRolls;
   // Si chaque jet enregistré pour cette compétence existe dans le journal, ce
   // dernier est aussi la source fiable de leur attribution critique par perso.
   if (logRolls > 0 && logRolls === num(current.rolls)) {
     merged.crits = num(fromLog.crits);
     merged.fumbles = num(fromLog.fumbles);
   }
-  merged.hist = Array.isArray(fromLog.hist) ? fromLog.hist.slice(0, 20).map(num) : emptyD20Histogram();
+  merged.hist = coveredHistogram(fromLog.hist, merged.trackedRolls || 0, merged.naturalTotal);
   return merged;
 }
 
 export function mergeTrackedCombatStats(current = {}, fromLog = {}) {
   const merged = { ...current };
-  merged.attackHist = Array.isArray(fromLog.attackHist) ? fromLog.attackHist.slice(0, 20).map(num) : emptyD20Histogram();
-  merged.supplementalHist = Array.isArray(fromLog.supplementalHist) ? fromLog.supplementalHist.slice(0, 20).map(num) : emptyD20Histogram();
   // On ne remplace jamais les totaux de campagne par le journal, qui peut être
   // partiel ou en cache. On retire seulement les doublons multicibles prouvés.
   for (const [field, excess] of Object.entries(fromLog.actionOvercounts || {})) {
@@ -501,39 +558,64 @@ export function mergeTrackedCombatStats(current = {}, fromLog = {}) {
     merged.crits = num(fromLog.crits);
     merged.fumbles = num(fromLog.fumbles);
   }
+  const attacks = Math.max(0, num(merged.attacks));
   const logAttackRolls = num(fromLog.attackRolls);
-  const attackRolls = num(merged.attacks) ? Math.min(num(merged.attacks), logAttackRolls) : logAttackRolls;
-  const currentAttackRolls = Math.min(num(merged.attacks) || num(merged.attackRolls), num(merged.attackRolls));
-  const currentAttackNaturalValid = validNaturalAggregate(merged.attackRollTotal, currentAttackRolls);
-  if (logAttackRolls && (attackRolls >= currentAttackRolls || !currentAttackNaturalValid)) {
-    merged.attackRolls = attackRolls;
-    merged.attackRollTotal = num(fromLog.attackRollTotal) * (attackRolls / logAttackRolls);
-  } else if (!currentAttackNaturalValid) {
+  const recent = num(merged.attackRolls);
+  const currentValid = recent <= attacks && validNaturalAggregate(merged.attackRollTotal, recent);
+  if (logAttackRolls && logAttackRolls <= attacks && validNaturalAggregate(fromLog.attackRollTotal, logAttackRolls)
+    && (logAttackRolls >= recent || !currentValid)) {
+    merged.attackRolls = logAttackRolls;
+    merged.attackRollTotal = num(fromLog.attackRollTotal);
+  } else if (!currentValid) {
     merged.attackRolls = 0;
     merged.attackRollTotal = 0;
   }
   const logResultRolls = num(fromLog.attackResultRolls);
-  const attackResultRolls = num(merged.attacks) ? Math.min(num(merged.attacks), logResultRolls) : logResultRolls;
-  if (logResultRolls && (attackResultRolls >= num(merged.attackResultRolls) || !currentAttackNaturalValid)) {
-    merged.attackResultRolls = attackResultRolls;
-    merged.attackResultTotal = num(fromLog.attackResultTotal) * (attackResultRolls / logResultRolls);
-  } else if (!currentAttackNaturalValid) {
+  const currentResultsValid = num(merged.attackResultRolls) <= attacks && (!num(merged.attackResultRolls) || finite(merged.attackResultTotal));
+  if (logResultRolls && logResultRolls <= attacks && finite(fromLog.attackResultTotal) && (logResultRolls >= num(merged.attackResultRolls) || !currentResultsValid)) {
+    merged.attackResultRolls = logResultRolls;
+    merged.attackResultTotal = num(fromLog.attackResultTotal);
+  } else if (!currentResultsValid) {
     merged.attackResultRolls = 0;
     merged.attackResultTotal = 0;
   }
-  if (!fromLog.manualDamageDealt && num(fromLog.damageEvents) > num(current.damageEvents)) {
+  // Après annulation, un ancien résumé peut encore contenir le coup retiré.
+  const possibleDamage = !finite(merged.dmgDealt) || num(fromLog.damageTotal) <= num(merged.dmgDealt);
+  if (possibleDamage && !fromLog.manualDamageDealt && num(fromLog.damageEvents) > num(current.damageEvents)) {
     merged.damageEvents = num(fromLog.damageEvents);
     merged.damageTotal = num(fromLog.damageTotal);
   }
   // Le journal complet est la preuve action par action. Il doit remplacer les
   // anciens records campagne parfois calculés sur une AoE ou un snapshot de PV.
-  merged.biggestHit = num(fromLog.damageEvents) > 0
+  // Un extrait qui contient autant de frappes que l'ancien compteur mais
+  // pas tous les dégâts ne doit pas faire disparaître un record antérieur.
+  const fullRecord = possibleDamage && num(fromLog.biggestHit) > 0
+    && num(fromLog.damageEvents) > 0 && num(fromLog.damageEvents) >= num(merged.damageEvents)
+    && (!finite(merged.dmgDealt) || num(fromLog.damageTotal) === num(merged.dmgDealt))
+    && (num(current.damageEvents) > 0 || num(fromLog.attackActions) >= num(current.attacks));
+  merged.biggestHit = fullRecord
     ? num(fromLog.biggestHit)
-    : num(current.biggestHit);
+    : Math.max(num(current.biggestHit), possibleDamage ? num(fromLog.biggestHit) : 0);
+  // Un impact unique couvrant tous les dégâts donne le montant exact, même
+  // si l’ancien maximum est en retard. Une seule attaque, elle, peut avoir
+  // plusieurs cibles et ne suffit jamais à justifier cette déduction.
+  if (finite(merged.dmgDealt)) {
+    const total = Math.max(0, num(merged.dmgDealt));
+    if (!fullRecord && num(merged.damageEvents) === 1 && num(merged.damageTotal) === total) merged.biggestHit = total;
+    else if (merged.biggestHit > total) merged.biggestHit = 0;
+  }
+  if (finite(merged.dmgTaken) && num(merged.biggestTaken) > num(merged.dmgTaken)) {
+    merged.biggestTaken = merged.damageTakenEvents === 1 && merged.damageTakenTotal === merged.dmgTaken ? merged.dmgTaken : 0;
+  }
   const logSupplementalRolls = num(fromLog.supplementalRolls);
   const currentSupplementalRolls = num(current.supplementalRolls);
   const currentSupplementalValid = validNaturalAggregate(current.supplementalNaturalTotal, currentSupplementalRolls);
-  if (logSupplementalRolls && (logSupplementalRolls >= currentSupplementalRolls || !currentSupplementalValid)) {
+  // Un lancer suivi au d20 correspond à un seul sort : un ancien résumé
+  // ne peut en rétablir davantage que les lancements encore présents.
+  const possibleCasts = !finite(current.spellsCast) || logSupplementalRolls <= num(current.spellsCast);
+  if (possibleCasts && logSupplementalRolls && validNaturalAggregate(fromLog.supplementalNaturalTotal, logSupplementalRolls)
+    && (logSupplementalRolls > currentSupplementalRolls || !currentSupplementalValid
+      || (logSupplementalRolls === currentSupplementalRolls && num(fromLog.supplementalResultRolls) >= num(current.supplementalResultRolls)))) {
     for (const field of [
       'supplementalRolls', 'supplementalNaturalTotal',
       'supplementalResultRolls', 'supplementalResultTotal',
@@ -546,6 +628,8 @@ export function mergeTrackedCombatStats(current = {}, fromLog = {}) {
       'supplementalCrits', 'supplementalFumbles',
     ]) merged[field] = 0;
   }
+  merged.attackHist = coveredHistogram(fromLog.attackHist, merged.attackRolls || 0, merged.attackRollTotal);
+  merged.supplementalHist = coveredHistogram(fromLog.supplementalHist, merged.supplementalRolls || 0, merged.supplementalNaturalTotal);
   return merged;
 }
 
@@ -557,12 +641,13 @@ export function statsAverage(total, count, digits = 1) {
 }
 
 export function normalizeSkillStats(name, value = {}) {
-  const rolls = num(value.rolls);
-  const rawTrackedRolls = Math.min(rolls, Math.max(0, num(value.trackedRolls)));
-  const detailValid = validNaturalAggregate(value.naturalTotal, rawTrackedRolls);
+  const rolls = Math.max(0, num(value.rolls));
+  const rawTrackedRolls = Math.max(0, num(value.trackedRolls));
+  const detailValid = rawTrackedRolls <= rolls && validNaturalAggregate(value.naturalTotal, rawTrackedRolls);
   const trackedRolls = detailValid ? rawTrackedRolls : 0;
-  const crits = num(value.crits);
-  const fumbles = num(value.fumbles);
+  const results = knownSkillResults(value);
+  const crits = Math.min(rolls, count(value.crits));
+  const fumbles = Math.min(rolls, count(value.fumbles));
   return {
     sk: name,
     rolls,
@@ -570,9 +655,10 @@ export function normalizeSkillStats(name, value = {}) {
     crits,
     fumbles,
     naturalTotal: detailValid ? num(value.naturalTotal) : 0,
-    resultTotal: detailValid ? num(value.resultTotal) : 0,
+    ...(results !== trackedRolls ? { resultRolls:results } : {}),
+    resultTotal: results ? num(value.resultTotal) : 0,
     naturalAvg: detailValid ? statsAverage(value.naturalTotal, trackedRolls) : null,
-    resultAvg: detailValid ? statsAverage(value.resultTotal, trackedRolls) : null,
+    resultAvg: statsAverage(value.resultTotal, results),
     critRate: rolls ? Math.round(crits / rolls * 100) : 0,
     fumbleRate: rolls ? Math.round(fumbles / rolls * 100) : 0,
     hist: Array.isArray(value.hist) ? value.hist.slice(0, 20).map(num) : emptyD20Histogram(),
@@ -582,7 +668,7 @@ export function normalizeSkillStats(name, value = {}) {
 export function aggregateSkillAverages(rows = []) {
   const bySkill = new Map();
   let rolls = 0;
-  let trackedRolls = 0;
+  let trackedRolls = 0, resultRolls = 0;
   let naturalTotal = 0;
   let resultTotal = 0;
   let crits = 0;
@@ -598,6 +684,9 @@ export function aggregateSkillAverages(rows = []) {
       for (const key of ['rolls', 'trackedRolls', 'crits', 'fumbles', 'naturalTotal', 'resultTotal']) {
         current[key] += num(skill[key]);
       }
+      const results = num(skill.resultRolls ?? skill.trackedRolls);
+      current.resultRolls = num(current.resultRolls) + results;
+      resultRolls += results;
       current.hist = current.hist.map((value, index) => value + num(skill.hist?.[index]));
       bySkill.set(skill.sk, current);
       rolls += num(skill.rolls);
@@ -613,20 +702,20 @@ export function aggregateSkillAverages(rows = []) {
   const decorate = skill => ({
     ...skill,
     naturalAvg: statsAverage(skill.naturalTotal, skill.trackedRolls),
-    resultAvg: statsAverage(skill.resultTotal, skill.trackedRolls),
+    resultAvg: statsAverage(skill.resultTotal, skill.resultRolls),
     critRate: skill.rolls ? Math.round(skill.crits / skill.rolls * 100) : 0,
     fumbleRate: skill.rolls ? Math.round(skill.fumbles / skill.rolls * 100) : 0,
   });
 
   return {
     rolls,
-    trackedRolls,
+    trackedRolls, resultRolls,
     naturalTotal,
     resultTotal,
     crits,
     fumbles,
     naturalAvg: statsAverage(naturalTotal, trackedRolls),
-    resultAvg: statsAverage(resultTotal, trackedRolls),
+    resultAvg: statsAverage(resultTotal, resultRolls),
     coverage: rolls ? Math.round(trackedRolls / rolls * 100) : 0,
     hist,
     perSkill: [...bySkill.values()].map(decorate)
@@ -634,46 +723,76 @@ export function aggregateSkillAverages(rows = []) {
   };
 }
 
-// Vue synthétique de toutes les actions résolues au d20. Les compétences et les
-// attaques restent disponibles séparément dans leurs panneaux sources, mais ce
-// résumé évite de présenter les critiques ou moyennes d'un seul type d'action.
-export function aggregateActionAverages(skills = {}, combat = {}, supplemental = {}) {
-  const skillRolls = num(skills.rolls);
-  const combatRolls = num(combat.attacks);
-  const supplementalRolls = num(supplemental.rolls);
-  const rolls = skillRolls + combatRolls + supplementalRolls;
-  const skillTrackedRolls = Math.min(skillRolls, num(skills.trackedRolls));
-  const combatTrackedRolls = Math.min(combatRolls, num(combat.attackRolls));
-  const combatResultRolls = Math.min(combatRolls, num(combat.attackResultRolls));
-  const supplementalTrackedRolls = Math.min(supplementalRolls, num(supplemental.trackedRolls ?? supplementalRolls));
-  const supplementalResultRolls = Math.min(supplementalRolls, num(supplemental.resultRolls));
-  const trackedRolls = skillTrackedRolls + combatTrackedRolls + supplementalTrackedRolls;
-  const resultTrackedRolls = skillTrackedRolls + combatResultRolls + supplementalResultRolls;
-  const naturalTotal = num(skills.naturalTotal) + num(combat.attackRollTotal) + num(supplemental.naturalTotal);
-  const resultTotal = num(skills.resultTotal) + num(combat.attackResultTotal) + num(supplemental.resultTotal);
-  const crits = num(skills.crits) + num(combat.crits) + num(supplemental.crits);
-  const fumbles = num(skills.fumbles) + num(combat.fumbles) + num(supplemental.fumbles);
-  const hist = Array.from({ length: 20 }, (_, index) =>
-    num(skills.hist?.[index]) + num(combat.attackHist?.[index]) + num(supplemental.hist?.[index]));
+// Le journal fournit des faces ; les compteurs fournissent le volume. Une
+// ligne partielle ne doit ni effacer un jet ni transformer un inconnu en zéro.
+const count = n => Math.max(0, Math.trunc(num(n)));
 
+function rollSample({ rolls, trackedRolls, resultRolls, naturalTotal, resultTotal, crits, fumbles, hist }) {
+  rolls = count(rolls);
+  const known = Math.min(rolls, count(trackedRolls));
+  const natural = validNaturalAggregate(naturalTotal, known) ? known : 0;
+  const results = finite(resultTotal) ? Math.min(rolls, count(resultRolls ?? natural)) : 0;
   return {
-    rolls,
-    skillRolls,
-    combatRolls,
-    supplementalRolls,
-    trackedRolls,
-    resultTrackedRolls,
-    naturalTotal,
-    resultTotal,
-    crits,
-    fumbles,
-    naturalAvg: statsAverage(naturalTotal, trackedRolls),
-    resultAvg: statsAverage(resultTotal, resultTrackedRolls),
-    critRate: rolls ? Math.round(crits / rolls * 100) : null,
-    fumbleRate: rolls ? Math.round(fumbles / rolls * 100) : null,
-    coverage: rolls ? Math.round(trackedRolls / rolls * 100) : 0,
-    resultCoverage: rolls ? Math.round(resultTrackedRolls / rolls * 100) : 0,
-    hist,
+    rolls, trackedRolls: natural, resultTrackedRolls: results,
+    naturalTotal: natural ? num(naturalTotal) : 0, resultTotal: results ? num(resultTotal) : 0,
+    crits: Math.min(rolls, count(crits)), fumbles: Math.min(rolls, count(fumbles)),
+    hist: coveredHistogram(hist, natural, naturalTotal),
+  };
+}
+
+// Une moyenne est toujours recalculée sur les sommes brutes, avec son propre
+// dénominateur (dé naturel ou résultat final). Les JS ont un succès, pas une RC.
+export function sumRollSamples(samples = []) {
+  const sums = { rolls: 0, trackedRolls: 0, resultTrackedRolls: 0, naturalTotal: 0, resultTotal: 0, crits: 0, fumbles: 0 };
+  const fields = Object.keys(sums);
+  const hist = emptyD20Histogram();
+  let saveRolls = 0, passed = 0, twenties = 0, ones = 0;
+  for (const sample of samples) {
+    for (const key of fields) sums[key] += num(sample?.[key]);
+    for (let i = 0; i < 20; i++) hist[i] += num(sample?.hist?.[i]);
+    saveRolls += num(sample?.saveRolls);
+    passed += num(sample?.passed);
+    twenties += num(sample?.twenties);
+    ones += num(sample?.ones);
+  }
+  const eligible = sums.rolls - saveRolls;
+  return {
+    ...sums, hist,
+    ...(saveRolls ? { saveRolls, passed, twenties, ones } : {}),
+    naturalAvg: statsAverage(sums.naturalTotal, sums.trackedRolls),
+    resultAvg: statsAverage(sums.resultTotal, sums.resultTrackedRolls),
+    critRate: eligible ? Math.round(sums.crits / eligible * 100) : null,
+    fumbleRate: eligible ? Math.round(sums.fumbles / eligible * 100) : null,
+    coverage: sums.rolls ? Math.round(sums.trackedRolls / sums.rolls * 100) : 0,
+    resultCoverage: sums.rolls ? Math.round(sums.resultTrackedRolls / sums.rolls * 100) : 0,
+  };
+}
+
+export function rollFamilies(skills = {}, combat = {}, supplemental = {}, saves = {}) {
+  const saveRolls = count(saves.rolls);
+  return {
+    skills: rollSample(skills),
+    attacks: rollSample({
+      rolls: combat.attacks, trackedRolls: combat.attackRolls, resultRolls: combat.attackResultRolls,
+      naturalTotal: combat.attackRollTotal, resultTotal: combat.attackResultTotal,
+      crits: combat.crits, fumbles: combat.fumbles, hist: combat.attackHist,
+    }),
+    spells: rollSample({ ...supplemental, trackedRolls: supplemental.trackedRolls ?? supplemental.rolls }),
+    saves: {
+      ...rollSample({ ...saves, trackedRolls: saveRolls, crits: 0, fumbles: 0 }),
+      saveRolls, passed: Math.min(saveRolls, count(saves.passed)),
+      twenties: count(saves.twenties), ones: count(saves.ones),
+    },
+  };
+}
+
+export function aggregateActionAverages(skills, combat, supplemental, saves) {
+  const families = rollFamilies(skills, combat, supplemental, saves);
+  return {
+    ...sumRollSamples(Object.values(families)),
+    skillRolls: families.skills.rolls,
+    combatRolls: families.attacks.rolls,
+    supplementalRolls: families.spells.rolls,
   };
 }
 
@@ -713,4 +832,15 @@ export function combatAverages(combat = {}) {
     attackResultRolls,
     attackResultAverage: statsAverage(combat.attackResultTotal, attackResultRolls),
   };
+}
+
+// Conserver la chronologie de la source, y compris les séances d'une même journée.
+// null signifie « campagne entière » (les compteurs anciens non datés sont alors
+// légitimes) ; [] signifie « aucun résultat », jamais un retour à toute la campagne.
+export function statsPeriod({ keys, dates = null, groups, groupOf, players, rowsFor }) {
+  const within = dates == null ? null : new Set(dates);
+  const candidates = within ? keys.filter(key => within.has(key)) : keys;
+  const grouped = groups?.size ? candidates.filter(key => groups.has(groupOf(key))) : candidates;
+  const sessions = grouped.filter(key => rowsFor(key).some(row => !players?.size || players.has(row.id)));
+  return { candidates, grouped, sessions, scope: within || groups?.size ? sessions : null };
 }

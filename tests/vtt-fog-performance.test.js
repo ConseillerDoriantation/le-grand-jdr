@@ -48,6 +48,8 @@ test('la vision partagée réunit uniquement les personnages visibles présents 
     enemy:{ data:{ id:'enemy', type:'enemy', pageId:'p1', col:8, row:8 } },
     elsewhere:{ data:{ id:'elsewhere', type:'player', pageId:'p2', col:1, row:1 } },
     reserve:{ data:{ id:'reserve', type:'player', pageId:'p1', col:-10, row:-10 } },
+    backstage:{ data:{ ...hero, id:'coulisse', col:-1, tokenW:2 } },
+    over:{ data:{ ...hero, id:'bord', row:14, tokenH:2 } },
   });
 
   assert.deepEqual(visible, [hero, delegatedLegacy]);

@@ -120,8 +120,9 @@ export function firstGainRarity(item = {}, settings = {}) {
     ...Object.keys(s.rarityCaps?.stats || {}),
   ].map(Number).filter(Number.isFinite);
   const maxRarity = Math.max(current, ...tableKeys, 5);
-  const traitNow = traitCapAt(item, current, s);
-  const statNow = statCapAt(item, current, s);
+  // Un plafond qui rejoint simplement les bonus déjà présents n'ouvre aucune place.
+  const traitNow = Math.max(traitCapAt(item, current, s), effectiveTraits(item).length);
+  const statNow = Math.max(statCapAt(item, current, s), statPointUse(item));
   for (let rarity = current + 1; rarity <= maxRarity; rarity++) {
     if (traitCapAt(item, rarity, s) > traitNow || statCapAt(item, rarity, s) > statNow) return rarity;
   }

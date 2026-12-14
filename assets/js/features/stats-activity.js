@@ -63,33 +63,39 @@ function _nameMap(docs = []) {
 // ── Chargements ────────────────────────────────────────────────────────────────
 async function _loadActivity({ force = false } = {}) {
   const adv = _advId();
-  if (!force && _activity.adv === adv && _activity.docs) return;
-  if (_activity.loading) return;
-  _activity = { ..._activity, adv, loading: true };
+  if (!adv || !STATE.isAdmin) return;
+  if (_activity.adv === adv && (_activity.loading || (!force && _activity.docs))) return;
+  const request = { adv, loading:true, docs:_activity.adv === adv ? _activity.docs : null, loadedAt:_activity.loadedAt };
+  _activity = request;
   _render();
   try {
-    const docs = await loadCollection(ACTIVITY_COL, { silent: true });
-    if (_advId() !== adv) return;
-    _activity = { adv, docs: docs || [], loadedAt: Date.now(), loading: false };
-  } catch {
-    _activity = { ..._activity, loading: false };
+    request.docs = await loadCollection(ACTIVITY_COL, { silent:true, throwOnError:true });
+    request.loadedAt = Date.now();
+  } catch (error) {
+    request.failed = true;
+    console.warn('[stats] activité indisponible', error?.code || error);
   }
+  request.loading = false;
+  if (_advId() !== adv || _activity !== request) return;
   _render();
 }
 
 async function _loadCarnets() {
   const adv = _advId();
-  if (_carnets.loading) return;
-  _carnets = { ..._carnets, adv, loading: true };
+  if (!adv || !STATE.isAdmin || (_carnets.adv === adv && _carnets.loading)) return;
+  const request = { adv, loading:true, rows:null };
+  _carnets = request;
   _render();
   try {
-    const meta = await getDocData('bestiary_meta', 'list').catch(() => null);
+    const meta = await getDocData('bestiary_meta', 'list');
+    if (_advId() !== adv || _carnets !== request || !STATE.isAdmin) return;
     const ids = new Set(['main', ...(Array.isArray(meta?.list) ? meta.list : []).map(entry => entry?.id).filter(Boolean)]);
     const [trackers, ...lists] = await Promise.all([
-      loadCollection('bestiary_tracker'),
-      ...[...ids].map(id => loadCollection(id === 'main' ? 'bestiary' : `bestiary_${id}`).catch(() => [])),
+      loadCollection('bestiary_tracker', { throwOnError:true }),
+      ...[...ids].map(id => loadCollection(id === 'main' ? 'bestiary' : `bestiary_${id}`, { throwOnError:true })),
     ]);
-    if (_advId() !== adv) return;
+    if (_advId() !== adv || _carnets !== request) return;
+
     const creatures = lists.flat().filter(c => c && !c.hidden);
     const admins = _admins();
     const rows = (trackers || [])
@@ -97,10 +103,12 @@ async function _loadCarnets() {
       .map(t => ({ uid: t.id, ...carnetSummary(creatures, t.data || {}) }))
       .filter(row => row.filled > 0)
       .sort((a, b) => b.pct - a.pct || b.met - a.met || b.confirmed - a.confirmed);
-    const reads = 1 + (trackers || []).length + creatures.length;
+    const reads = 1 + (trackers || []).length + lists.flat().length;
     _carnets = { adv, rows, creatures: creatures.length, reads, loadedAt: Date.now(), loading: false };
-  } catch {
-    _carnets = { ..._carnets, loading: false };
+  } catch (error) {
+    if (_advId() !== adv || _carnets !== request) return;
+    console.warn('[stats] lecture des carnets', error);
+    _carnets = { adv, failed:true, loading:false };
   }
   _render();
 }
@@ -110,9 +118,9 @@ function _kpis(summary) {
   const t = summary.totals;
   const avg = t.activePlayers ? t.minutes / t.activePlayers : 0;
   const tiles = [
-    ['Joueurs actifs', `${t.activePlayers}`, `sur ${_range} jours`],
-    ['Connexions', `${t.sessions}`, t.activePlayers ? `≈ ${Math.round(t.sessions / t.activePlayers)} par joueur` : '—'],
-    ['Temps actif', _fmtMinutes(t.minutes), t.activePlayers ? `≈ ${_fmtMinutes(avg)} par joueur` : '—'],
+    ['Membres actifs', `${t.activePlayers}`, `sur ${_range} jours`],
+    ['Connexions', `${t.sessions}`, t.activePlayers ? `≈ ${Math.round(t.sessions / t.activePlayers)} par membre` : '—'],
+    ['Temps actif', _fmtMinutes(t.minutes), t.activePlayers ? `≈ ${_fmtMinutes(avg)} par membre` : '—'],
     ['Jour le plus actif', t.busiestDay ? _dayLabel(t.busiestDay) : '—', t.busiestDay ? _fmtMinutes(summary.days.find(d => d.day === t.busiestDay)?.minutes) : ''],
   ];
   return `<div class="stats-act-kpis">${tiles.map(([label, value, sub]) => `<div class="stats-act-kpi"><span>${label}</span><b>${_esc(value)}</b><small>${_esc(sub)}</small></div>`).join('')}</div>`;
@@ -123,10 +131,13 @@ const _heatLevel = (min) => (min > 180 ? 4 : min > 60 ? 3 : min > 15 ? 2 : 1);
 function _heatmap(summary, names, admins) {
   const days = summary.days;
   const maxPlayers = Math.max(1, ...days.map(d => d.players));
-  const cols = `grid-template-columns:minmax(96px,150px) repeat(${days.length}, minmax(0,1fr))`;
+  const cols = `grid-template-columns:minmax(96px,150px) repeat(${days.length}, minmax(17px,1fr))`;
   const showDay = (key, i) => days.length <= 31 || _dayDate(key).getDate() === 1 || i === days.length - 1;
   const weekend = (key) => [0, 6].includes(_dayDate(key).getDay());
-  const bars = days.map(d => `<i class="stats-act-bar${weekend(d.day) ? ' is-we' : ''}" style="--h:${Math.round(d.players / maxPlayers * 100)}%" title="${_esc(`${_dayLabel(d.day)} · ${plural(d.players, 'joueur')} · ${_fmtMinutes(d.minutes)}`)}">${d.players ? `<b>${d.players}</b>` : ''}</i>`).join('');
+  const bars = days.map(d => {
+    const label = `${_dayLabel(d.day)} · ${plural(d.players, 'membre')} · ${_fmtMinutes(d.minutes)}`;
+    return `<button type="button" class="stats-act-bar" style="--h:${Math.round(d.players / maxPlayers * 100)}%" data-action="_statsActDay" data-day="${d.day}" aria-pressed="false" aria-label="${_esc(label)}" title="${_esc(label)}">${d.players ? `<b>${d.players}</b>` : ''}</button>`;
+  }).join('');
   const playersRows = summary.players.filter(p => p.activeDays > 0).map(p => {
     const name = names.get(p.uid) || p.pseudo || p.uid.slice(0, 6);
     const cells = days.map(d => {
@@ -138,12 +149,13 @@ function _heatmap(summary, names, admins) {
   }).join('');
   const labels = days.map((d, i) => `<small>${showDay(d.day, i) ? _dayDate(d.day).getDate() : ''}</small>`).join('');
   return `<article class="stats-v2-data-card stats-act-wide">
-    <header><div><span>Présence</span><h3>Connexions par jour</h3></div><small>Barre = joueurs connectés · case = temps actif du joueur</small></header>
-    <div class="stats-act-heat" style="${cols}">
-      <span class="stats-act-who is-head">Joueurs / jour</span>${bars}
-      ${playersRows || `<span class="stats-act-empty" style="grid-column:1/-1">Aucune connexion mesurée sur la période.</span>`}
-      <span></span>${labels}
-    </div>
+    <header><div><span>Présence</span><h3>Membres actifs par jour</h3></div><small>Sélectionne une barre pour consulter la journée.</small></header>
+    ${playersRows ? '<div class="stats-act-inspect" aria-live="polite"></div>' : ''}
+    ${playersRows ? `<div class="stats-act-heat" style="${cols}" tabindex="0" role="region" aria-label="Activité des joueurs par jour">
+      <span class="stats-act-who is-head">Membres</span>${bars}
+      ${playersRows}
+      <span class="stats-act-who"></span>${labels}
+    </div>` : '<p class="stats-act-empty">Aucune connexion mesurée sur la période.</p>'}
     <footer class="stats-act-legend"><span>Moins</span><i class="stats-act-cell l1"></i><i class="stats-act-cell l2"></i><i class="stats-act-cell l3"></i><i class="stats-act-cell l4"></i><span>Plus</span><small>≤ 15 min · ≤ 1 h · ≤ 3 h · &gt; 3 h</small></footer>
   </article>`;
 }
@@ -156,7 +168,7 @@ function _pages(summary) {
     <header><div><span>Navigation</span><h3>Pages les plus fréquentées</h3></div><small>temps passé · ouvertures</small></header>
     <div class="stats-act-pages">${rows.map(p => `<div class="stats-act-page" title="${_esc(`${plural(p.players, 'joueur')} · ${plural(p.views, 'ouverture')}`)}">
       <span>${_esc(_pageLabel(p.page))}</span>
-      <i><b style="width:${Math.max(2, Math.round(p.minutes / max * 100))}%"></b></i>
+      <i><b style="width:${Math.round(p.minutes / max * 100)}%"></b></i>
       <strong>${_fmtMinutes(p.minutes)}</strong><small>${Math.round(p.minutes / total * 100)} % · ${p.views}×</small>
     </div>`).join('') || '<p class="stats-act-empty">Pas encore de navigation mesurée.</p>'}</div>
   </article>`;
@@ -183,7 +195,7 @@ function _playersTable(summary, names, admins) {
     .filter(Boolean)
     .sort((a, b) => a.localeCompare(b, 'fr'));
   const table = rows.length ? `<div class="stats-act-table-wrap"><table class="stats-act-table">
-      <thead><tr><th>Joueur</th><th>Dernière activité</th><th>Jours actifs</th><th>Connexions</th><th>Temps actif</th><th>Moy. / jour</th><th>Pages favorites</th></tr></thead>
+      <thead><tr><th>Membre</th><th>Dernière activité</th><th>Jours actifs</th><th>Connexions</th><th>Temps actif</th><th>Moy. / jour actif</th><th>Pages favorites</th></tr></thead>
       <tbody>${rows.map(p => {
         const name = names.get(p.uid) || p.pseudo || p.uid.slice(0, 6);
         const fav = (p.topPages || []).slice(0, 3).map(([page]) => `<em>${_esc(_pageLabel(page))}</em>`).join('');
@@ -202,7 +214,7 @@ function _playersTable(summary, names, admins) {
     ? `<p class="stats-act-never"><b>Jamais vus depuis la mise en place (${never.length})</b> ${never.map(name => _esc(name)).join(' · ')}</p>`
     : '';
   return `<article class="stats-v2-data-card stats-act-wide">
-    <header><div><span>Détail</span><h3>Joueurs</h3></div><small>${plural(rows.length, 'joueur')} mesuré${rows.length > 1 ? 's' : ''}</small></header>
+    <header><div><span>Détail</span><h3>Membres</h3></div><small>${plural(rows.length, 'membre')} mesuré${rows.length > 1 ? 's' : ''}</small></header>
     ${table}${neverHtml}
   </article>`;
 }
@@ -216,7 +228,7 @@ function _carnetsCard(names) {
   let body;
   if (state.loading) body = loadingHtml('Lecture des carnets…', { compact: true });
   else if (!state.rows) {
-    body = `<div class="stats-act-ondemand"><p>Compare la complétion du carnet de chaque joueur sur les créatures visibles. Calcul à la demande : lit les carnets et le bestiaire.</p>
+    body = `<div class="stats-act-ondemand"><p>${state.failed ? 'Lecture incomplète. Tu peux réessayer.' : 'Compare les carnets des joueurs sur les créatures visibles. Le calcul lit les carnets et le bestiaire.'}</p>
       <button type="button" class="stats-act-btn" data-action="_statsActCarnets">Calculer le classement</button></div>`;
   } else if (!state.rows.length) body = '<p class="stats-act-empty">Aucun joueur n’a encore rempli son carnet.</p>';
   else {
@@ -261,42 +273,64 @@ function _journalCard(admins) {
   </article>`;
 }
 
+// La ligne d’inspection lit la synthèse locale : aucun accès réseau au clic.
+function _selectDay(day) {
+  const panel = _host?.querySelector('.stats-act-inspect');
+  const current = _activity.summary?.days.find(row => row.day === day);
+  if (!panel || !current || _advId() !== _activity.adv || !STATE.isAdmin) return;
+  _host.querySelectorAll('.stats-act-bar').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.day === day)));
+  const names = _nameMap(_activity.docs);
+  panel.innerHTML = `<strong>${_esc(_dayLabel(day))}</strong><span>${plural(current.players, 'membre')} · ${plural(current.sessions, 'connexion')} · ${_fmtMinutes(current.minutes)}</span>
+    <div>${_activity.summary.players.filter(p => day in p.perDay).map(p => `<span>${_esc(names.get(p.uid) || p.pseudo || 'Compte sans nom')} <b>${_fmtMinutes(p.perDay[day])}</b></span>`).join('')}</div>`;
+}
+
 function _render() {
   if (!_host?.isConnected) return;
   if (!STATE.isAdmin) { _host.innerHTML = ''; return; }
   const fresh = _activity.adv === _advId() && _activity.docs;
   const admins = _admins();
-  const head = `<header class="stats-v2-page-head">
-    <div><h2>Activité</h2><span>MJ</span></div>
-    <nav class="stats-act-tools">
-      <span class="stats-segm">${RANGES.map(n => `<button type="button" class="${_range === n ? 'on' : ''}" data-action="_statsActRange" data-range="${n}">${n} j</button>`).join('')}</span>
-      <button type="button" class="stats-act-btn" data-action="_statsActRefresh"${_activity.loading ? ' disabled' : ''}>↻ Actualiser</button>
-      ${fresh ? `<small title="${plural(_activity.docs.length, 'lecture')} par actualisation">màj ${_esc(timeAgo(_activity.loadedAt, { prefix: 'il y a ' }))}</small>` : ''}
-    </nav>
+  const unavailable = _activity.adv === _advId() && _activity.failed;
+  const head = `<header class="stx-heading">
+    <div><h2>Activité dans l’application</h2>
+      <p>Fréquentation de l’aventure, MJ compris. Ces durées ne mesurent pas le temps de jeu.</p>
+    </div>
+    <div class="stats-act-tools">
+      <div class="stx-segments" role="group" aria-label="Période d’activité">${RANGES.map(n => `<button type="button" aria-pressed="${_range === n}" data-action="_statsActRange" data-range="${n}">${n} jours</button>`).join('')}</div>
+      <button type="button" class="stats-act-btn" data-action="_statsActRefresh"${_activity.loading ? ' disabled' : ''} title="${fresh ? `Relire l’activité (environ ${plural(_activity.docs.length, 'lecture')})` : 'Relire l’activité'}">${_activity.loading ? 'Chargement…' : unavailable ? 'Réessayer' : 'Actualiser'}</button>
+    </div>
   </header>`;
+  const error = unavailable ? `<p class="stats-act-hint" role="alert">Activité indisponible. ${fresh ? 'Les derniers chiffres reçus restent affichés.' : 'Vérifie ta connexion et les droits de lecture.'}</p>` : '';
   if (!fresh) {
-    _host.innerHTML = `<section class="stats-act">${head}${loadingHtml('Chargement de l’activité…')}</section>`;
+    _host.innerHTML = `<section class="stats-act">${head}${error || loadingHtml('Chargement de l’activité…')}</section>`;
     return;
   }
   const summary = summarizeActivity(_activity.docs, { days: _range });
   const names = _nameMap(_activity.docs);
   const noData = !_activity.docs.length
-    ? `<p class="stats-act-hint">Aucune activité reçue pour l’instant. Chaque joueur envoie la sienne au plus toutes les 15 min : si cela reste vide, vérifier que les règles Firestore de la collection <code>activity</code> sont déployées.</p>`
+    ? '<p class="stats-act-hint">Aucun relevé reçu. Les premières minutes peuvent mettre un quart d’heure à apparaître.</p>'
     : '';
+  _activity.summary = summary;
   _host.innerHTML = `<section class="stats-act">
-    ${head}
-    ${noData}
+    ${head}${error}${noData}
     ${_kpis(summary)}
     <div class="stats-act-grid">
       ${_heatmap(summary, names, admins)}
       ${_pages(summary)}
       ${_hours(summary)}
       ${_playersTable(summary, names, admins)}
+    </div>
+    <p class="stats-act-note">Mise à jour ${_esc(timeAgo(_activity.loadedAt, { prefix:'il y a ' }))}. Une minute est comptée si l’onglet est visible et qu’il y a eu une interaction dans les dix dernières minutes. Les relevés sont envoyés toutes les quinze minutes au plus, ou à la prochaine visite.</p>
+    <header class="stx-heading"><div><h2>Carnets et journaux</h2><p>État actuel des fiches de joueurs, indépendamment de la période choisie.</p></div></header>
+    <div class="stats-act-grid">
       ${_carnetsCard(names)}
       ${_journalCard(admins)}
     </div>
-    <p class="stats-act-note">Une minute compte quand l’onglet est visible et que le joueur a bougé la souris ou tapé dans les 10 dernières minutes. Chaque joueur envoie ses compteurs au plus toutes les 15 min (et à sa prochaine visite s’il ferme avant) : les chiffres du jour peuvent avoir un peu de retard.</p>
   </section>`;
+  const grid = _host.querySelector('.stats-act-heat');
+  if (grid) {
+    grid.scrollLeft = grid.scrollWidth;
+    _selectDay(summary.days.filter(d => d.players).at(-1)?.day);
+  }
 }
 
 // Monté par statistics.js dans l'onglet « Activité ».
@@ -313,6 +347,7 @@ registerActions({
     _range = n;
     _render();
   },
+  _statsActDay: btn => _selectDay(btn.dataset.day),
   _statsActRefresh: () => { void _loadActivity({ force: true }); },
   _statsActCarnets: () => { void _loadCarnets(); },
 });

@@ -7,6 +7,7 @@ const chat = readFileSync(new URL('../assets/js/features/vtt/vtt-chat.js', impor
 const tray = readFileSync(new URL('../assets/js/features/vtt/vtt-tray.js', import.meta.url), 'utf8');
 const maplib = readFileSync(new URL('../assets/js/features/vtt/vtt-maplib.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../assets/css/vtt.css', import.meta.url), 'utf8');
+const table = readFileSync(new URL('../assets/css/vtt-table.css', import.meta.url), 'utf8');
 
 test('la régie sépare la Distribution à gauche et le chat à droite', () => {
   assert.match(vtt, /class="vtt-slide-edge"/);
@@ -91,24 +92,26 @@ test('la pellicule et la recherche rapide portent le nouveau flux de régie', ()
   assert.match(tray, /Nouvelle scène/);
   assert.match(tray, /export function _vttReelFolderMenu/);
   assert.match(tray, /export function _vttPageMoveMenu/);
-  assert.match(tray, /new Sortable\(track/);
+  assert.match(tray, /makeSortable\(track/);
   assert.match(tray, /vtt-scene-popover-folders/);
   assert.match(tray, /vtt-scene-popover-new/);
   assert.match(tray, /_vttOpenSceneFromPopover/);
   assert.match(tray, /vtt-regie-state is-live\$\{_reelCompact/);
-  assert.match(tray, /const structureKey = JSON\.stringify/);
-  assert.match(tray, /el\.dataset\.structureKey === structureKey/);
+  assert.match(tray, /sameSceneList\(old\.list, pages\)/);
+  assert.doesNotMatch(tray, /dataset\.structureKey/);
+  assert.match(tray, /if \(hidden \|\| moved\) _alignReel\(before\)/);
   assert.match(tray, /const paint = \(key, html\)/);
-  assert.match(css, /\.vtt-scene-popover-grid\s*\{[\s\S]*?repeat\(auto-fill,minmax\(150px,1fr\)\)/);
-  assert.match(css, /\.vtt-scene-popover-card\s*\{[\s\S]*?height:\s*84px/);
-  assert.match(css, /\.vtt-scene-popover-head \.vtt-scene-popover-new\s*\{[\s\S]*?height:\s*29px/);
-  assert.match(css, /\.vtt-scene-popover-grid \.vtt-scene-popover-open\s*\{[\s\S]*?background-position:\s*center;[\s\S]*?background-size:\s*cover/);
-  assert.match(css, /\.vtt-scene-popover-grid \.vtt-scene-popover-open b\s*\{[\s\S]*?bottom:\s*0;[\s\S]*?align-items:\s*flex-end/);
-  assert.match(css, /\.vtt-scene-popover-grid \.vtt-scene-popover-actions button\s*\{[\s\S]*?width:\s*21px;[\s\S]*?height:\s*20px;[\s\S]*?overflow:\s*hidden/);
-  assert.match(css, /\.vtt-scene-popover-empty button\s*\{[^}]*height:\s*29px;[^}]*display:\s*inline-flex;[^}]*white-space:\s*nowrap/);
-  assert.match(css, /\.vtt-scene-popover-empty button svg\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px/);
+  assert.match(table, /\.vtt-scene-popover-grid\s*\{[^}]*repeat\(auto-fill,minmax\(min\(184px,100%\),1fr\)\)/);
+  assert.match(table, /\.vtt-scene-popover-open \.vtt-scene-art\s*\{[^}]*aspect-ratio:/);
+  assert.match(table, /\.vtt-scene-art img\s*\{[^}]*object-fit:cover/);
+  assert.match(table, /\.vtt-scene-popover-open b\s*\{[^}]*align-self:stretch/);
+  assert.match(table, /\.vtt-scene-popover-empty button\s*\{[^}]*height:34px;[^}]*display:inline-flex;[^}]*white-space:nowrap/);
+  assert.match(table, /:is\(#vtt-scene-reel,#vtt-scene-popover\)\[hidden\] \{ display:none; \}/);
+  assert.match(tray, /_searchIncludes\(card\.dataset\.sceneSearch, query\)/);
+  // Toutes les cartes d'un dossier restent ordonnables, pas les résultats partiels d'une recherche.
+  assert.match(tray, /sortable\?\.option\('disabled', !!query \|\| \(singleFolder && isFolderList\)\)/);
   assert.match(vtt, /function _vttFinderOpen\(\)/);
-  assert.match(vtt, /Scène, personnage, PNJ, créature, carte/);
+  assert.match(vtt, /_finder = openTableFinder\([\s\S]*?collect:_vttFinderCatalog/);
   assert.match(vtt, /document\.getElementById\('vtt-finder'\)[\s\S]*_vttFinderClose\(\)/);
   assert.match(vtt, /_vttSceneDraftPick/);
   assert.match(vtt, /_vttConfirmSceneFromLibrary/);
@@ -129,7 +132,7 @@ test('la pellicule et la recherche rapide portent le nouveau flux de régie', ()
   assert.match(css, /\.vtt-scene-library-grid > \[hidden\] \{ display:none !important; \}/);
   assert.match(css, /\.vtt-scene-modal-foot \{[^}]*grid-column:1\/-1/);
   assert.match(css, /\.vtt-finder\s*\{/);
-  assert.match(css, /\.vtt-reel-card/);
+  assert.match(table, /\.vtt-reel-card/);
 });
 
 test('la bibliothèque Images devient une galerie deux colonnes avec un import unifié', () => {
@@ -185,18 +188,21 @@ test('les cibles PJ et invocations retrouvent leur portrait vivant dans le chat'
   assert.match(chat, /const defenderImage = _chatTargetPortrait\(m, m\.defenderTokenId \|\| m\.tokenId\)/);
   assert.match(chat, /const targetImage = _chatTargetPortrait\(r, r\.tokenId\)/);
   assert.match(vtt, /VS\.characters = next;\s*_vttRefreshChatPortraits\(\);/);
-  assert.match(vtt, /_syncTokenStackVisuals\(\);\s*_vttRefreshChatPortraits\(\);/);
+  assert.match(vtt, /_syncTokenStackVisuals\(\);\s*if \(!movesOnly\) \{\s*_vttRefreshChatPortraits\(\);/,
+    'un pas sans changement de portrait ne reconstruit pas le journal');
   assert.match(chat, /owner\?\.invocations\?\.find\?[\s\S]*?if \(invocation\?\.image\) return invocation\.image/);
   assert.match(vtt, /summonOwnerCharId: curTgtData\.summonOwnerCharId \|\| null,[\s\S]*?summonInvId: curTgtData\.summonInvId \|\| null/);
 });
 
 test('le jet automatique de concentration ne répète pas Maintenu ou Rompu', () => {
-  const start = chat.indexOf('const renderConcentrationSave');
+  const start = chat.indexOf('const renderTest');
   const end = chat.indexOf('/** Tick DoT */', start);
   const renderer = chat.slice(start, end);
+  assert.ok(start >= 0 && end > start);
   assert.doesNotMatch(renderer, /✅ MAINTENU|❌ ROMPU/);
-  assert.match(renderer, /→ sort maintenu/);
-  assert.match(renderer, /→ sort rompu/);
+  assert.equal(renderer.match(/Sort maintenu/g)?.length, 1);
+  assert.equal(renderer.match(/Sort rompu/g)?.length, 1);
+  assert.match(renderer, /badges:badge/);
 });
 
 test('les invocations utilisent le nouveau pied et les jets de compétence restent compacts', () => {

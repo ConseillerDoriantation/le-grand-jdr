@@ -7,7 +7,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { bindGallerySort, mergeGalleryCategoryOrder, moveGalleryCard, moveGalleryCardWithinDay } from '../shared/achievement-gallery-sort.js';
 import { confirmDelete, tryDoc } from '../shared/crud.js';
-import { loadCollection, deleteFromCol, getDocData, saveDoc, updateInCol, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
+import { loadCollection, deleteFromCol, getDocData, saveDoc, updateInCol, batchUpdateInCol, useFullCollection, serverTimestampValue } from '../data/firestore.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { openModal, closeModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
@@ -29,7 +29,7 @@ import { registerActions } from '../core/actions.js';
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
-import { localDayKey, textColor } from '../shared/format.js';
+import { localDayKey } from '../shared/format.js';
 
 // ── Constantes ────────────────────────────────────────────────────────────────
 const DEFAULT_ACH_CATS = [
@@ -72,9 +72,6 @@ function _achDefaultCategoryId() {
   return ACH_CATS[0]?.id || DEFAULT_ACH_CATS[0].id;
 }
 
-function _achModalCats() {
-  return ACH_CATS.map(c => ({ ...c, modalLabel: `${c.emoji || ''} ${c.label || ''}`.trim() }));
-}
 
 async function _loadAchievementCategories() {
   const doc = await getDocData('achievements_meta', 'categories').catch(() => null);
@@ -254,7 +251,16 @@ function _achInstallScrollUi() {
   _achScrollHost = host;
   const setMiniVisible = visible => {
     if (mini.classList.contains('is-visible') === visible) return;
+    const source = visible ? 'ach-search-input' : 'ach-mini-search-input';
+    const target = visible ? 'ach-mini-search-input' : 'ach-search-input';
+    const active = document.activeElement;
     mini.classList.toggle('is-visible', visible);
+    if (active?.id === source) {
+      // Un résultat très court peut retirer le bandeau en pleine saisie.
+      const next = document.getElementById(target);
+      next?.focus({ preventScroll:true });
+      next?.setSelectionRange(active.selectionStart, active.selectionEnd);
+    }
     mini.setAttribute('aria-hidden', String(!visible));
   };
   const updateProgress = () => {
@@ -284,6 +290,7 @@ function _achInstallScrollUi() {
   };
   _achScrollHandler = event => {
     const target = event?.target;
+    if (target instanceof Element && target.closest('.hall-command,.ach-mini,.ach-lightbox-rich,.modal')) return;
     if (STORE.view === 'timeline' && ![host, window, document, document.scrollingElement].includes(target)) return;
     if (target instanceof HTMLElement && target.scrollHeight > target.clientHeight + 1) _achScrollHost = target;
     if (!_achScrollRaf) _achScrollRaf = requestAnimationFrame(updateProgress);
@@ -526,7 +533,7 @@ function _achUpdateMiniBar(topItem = _achTopVisibleItem()) {
   if (!mini) return;
   const renderKey = [
     STORE.view, _achChronicleCrumb?.key, _achChronicleCrumb?.label, _achChronicleCrumb?.mission, _achChronicleCrumb?.position,
-    topItem?.dataset.achId || '', STORE.filter || 'all', STORE.missionFilter || 'all',
+    topItem?.dataset.achId || '', STORE.group, STORE.galleryOrder, STORE.items?.length, STORE.filter || 'all', STORE.missionFilter || 'all',
     _achSelectedCharIds().join(','), STORE.charMatchMode || 'any', STORE.search || '',
   ].join('|');
   if (_achMiniRenderEl === mini && _achMiniRenderKey === renderKey) return;
@@ -553,14 +560,19 @@ function _achUpdateMiniBar(topItem = _achTopVisibleItem()) {
       if (kicker) kicker.textContent = session?.mission || 'Chronique';
       if (label) label.textContent = session?.label || 'Chronique de campagne';
       if (position) position.textContent = session?.position || '';
+    } else if (STORE.view === 'missions') {
+      delete crumb.dataset.session;
+      if (art) art.innerHTML = '<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-book"/></svg>';
+      if (kicker) kicker.textContent = 'Albums';
+      if (label) label.textContent = _achMissionFilterLabel();
     } else {
       delete crumb.dataset.session;
-      if (art) art.innerHTML = mission?.imageUrl ? `<img src="${_esc(mission.imageUrl)}" alt="">` : (item?.emoji || _achCategoryFor(item || {}).emoji || '✦');
+      if (art) art.innerHTML = mission?.imageUrl ? `<img src="${_esc(mission.imageUrl)}" alt="">` : _esc(item?.emoji || _achCategoryFor(item || {}).emoji || '✦');
       if (kicker) kicker.textContent = mission?.acte || (STORE.group === 'month' ? 'Période' : 'Fresque');
       if (label) label.textContent = title || 'Fresque de campagne';
     }
     if (position && STORE.view !== 'timeline') {
-      const visible = _achFilteredItemsForCurrentState({ ordered: true });
+      const visible = item ? _achLightboxSequence(item.id) : [];
       const index = item ? visible.findIndex(entry => entry.id === item.id) : -1;
       position.textContent = index >= 0 ? `${index + 1} / ${visible.length}` : '';
     }
@@ -607,7 +619,14 @@ function _achUpdateRailUi(topItem = _achTopVisibleItem(), { updateProgress = tru
   const activeId = topItem?.dataset.achId || '';
   if (_achRailActiveId !== activeId) {
     _achRailActiveId = activeId;
-    rail.querySelectorAll('[data-ach-rail-id]').forEach(button => button.classList.toggle('active', button.dataset.achRailId === activeId));
+    const current = STORE.lightboxItems?.[activeId];
+    const currentKey = current && _achRailKey(current);
+    rail.querySelectorAll('[data-ach-rail-id]').forEach(button => {
+      const match = currentKey && button.dataset.railKey === currentKey;
+      button.classList.toggle('active', !!match);
+      if (match) button.setAttribute('aria-current', 'location');
+      else button.removeAttribute('aria-current');
+    });
   }
 }
 
@@ -624,15 +643,31 @@ function _achBindRail() {
     const rect = track.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height)));
     const { host, height, total } = _achScrollMetrics();
-    host?.scrollTo?.({ top: ratio * Math.max(0, total - height), behavior: 'auto' });
+    host?.scrollTo?.({ top: ratio * Math.max(0, total - height), behavior: 'instant' });
   };
+  let origin = 0;
   const down = event => {
-    if (event.button !== 0) return;
-    event.preventDefault(); // empêcher la sélection des libellés de date pendant le glisser
-    track.setPointerCapture?.(event.pointerId);
+    if (event.button !== 0 || !event.isPrimary) return;
+    event.preventDefault();
+    // Un clic appartient au repère. Seul un glisser transfère la capture à la piste.
+    const marker = event.target.closest('[data-ach-rail-id]');
+    origin = event.clientY;
+    (marker || track).setPointerCapture(event.pointerId);
+    if (!marker) seek(origin);
+  };
+  const move = event => {
+    if (!event.isPrimary) return;
+    if (!track.hasPointerCapture(event.pointerId)) {
+      if (!event.target.hasPointerCapture?.(event.pointerId) || Math.abs(event.clientY - origin) < 4) return;
+      track.setPointerCapture(event.pointerId);
+    }
     seek(event.clientY);
   };
-  const move = event => { if (track.hasPointerCapture?.(event.pointerId)) seek(event.clientY); };
+  const observer = new ResizeObserver(() => {
+    _achRailTrackHeight = 0;
+    _achUpdateRailUi(null, { updateActive: false });
+  });
+  observer.observe(track);
   // Vignette d'infobulle chargée au premier survol/focus (sinon ~10 Mo cachés).
   const reveal = event => _achHydrateLazyImages(event.target.closest?.('[data-ach-rail-id]'));
   track.addEventListener('pointerdown', down);
@@ -640,6 +675,7 @@ function _achBindRail() {
   track.addEventListener('pointerover', reveal);
   track.addEventListener('focusin', reveal);
   _achRailCleanup = () => {
+    observer.disconnect();
     track.removeEventListener('pointerdown', down);
     track.removeEventListener('pointermove', move);
     track.removeEventListener('pointerover', reveal);
@@ -798,10 +834,6 @@ function _achMissionThumbHtml(mission, className, fallback = '🎯') {
   }
   return `<span class="${className} ${className}--empty">${mission ? _trameIco(mission) : fallback}</span>`;
 }
-// Méta discrète (acte · date) d'un élément de Trame
-function _trameMeta(m) {
-  return [m?.acte || 'Acte I', m?.date].filter(Boolean).join(' · ');
-}
 
 function _achLightboxContextHtml(item) {
   const mission = _missionFor(item);
@@ -822,9 +854,8 @@ function _achLightboxContextHtml(item) {
   </section>`;
 }
 
-function _achLightboxRelatedHtml(item) {
+function _achLightboxRelatedHtml(item, visible) {
   if (!item?.missionId) return '';
-  const visible = STATE.isAdmin ? (STORE.items || []) : (STORE.items || []).filter(a => !a.secret);
   const related = _sortAchievementsByDate(
     visible.filter(a => a.id !== item.id && a.missionId === item.missionId),
     true,
@@ -871,11 +902,11 @@ function _achPickTriggerHtml(m) {
 }
 function _achPickOptionHtml(m, selectedId) {
   return `<button type="button" class="achm-pick-opt ${m.id === selectedId ? 'is-active' : ''}"
-    data-action="_achPickSelect" data-id="${m.id}">
+    data-action="_achPickSelect" data-id="${_esc(m.id)}">
     ${_achPickArt(m)}
     <span class="achm-pick-txt">
       <span class="achm-pick-title">${_esc(m.titre || 'Sans titre')}</span>
-      <span class="achm-pick-meta">${_trameIco(m)} ${m.type === 'event' ? 'Événement' : 'Mission'} · ${_esc(_trameMeta(m))}</span>
+      <span class="achm-pick-meta">${m.type === 'event' ? 'Événement' : 'Mission'}${m.date ? ` · ${_esc(m.date)}` : ''}</span>
     </span>
   </button>`;
 }
@@ -889,22 +920,20 @@ function _achPickOptionsHtml(items, selectedId) {
   }).join('');
 }
 
-const ACH_CONTRIB_COLORS = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'];
+
 function _achContribCountLabel(count) {
   return count > 0 ? `${fmtPlural(count, 'sélectionné')}` : 'Aucun sélectionné';
 }
 function _achContribOptionHtml(character, selectedIds) {
   const name = character.nom || '?';
-  const color = ACH_CONTRIB_COLORS[(name.charCodeAt(0) || 0) % ACH_CONTRIB_COLORS.length];
+
   const selected = selectedIds.includes(character.id);
   return `<button type="button" class="achm-contrib${selected ? ' is-active' : ''}"
     id="ach-contrib-${_esc(character.id)}" data-action="_achToggleContrib" data-id="${_esc(character.id)}"
-    data-search="${_esc(_normalize(name))}" style="--cc:${color}" aria-pressed="${selected}">
+    data-search="${_esc(_normalize(name))}" title="${_esc(name)}" aria-pressed="${selected}">
     ${characterAvatarHtml(character, {
-      size: 42,
-      className: 'achm-contrib-avatar',
-      border: '2px solid color-mix(in srgb, var(--cc) 42%, transparent)',
-      color,
+      size: 38, className:'achm-contrib-avatar',
+      border:'none', background:'var(--surface-3)', color:'var(--text)',
     })}
     <span class="achm-contrib-name">${_esc(name)}</span>
     <span class="achm-contrib-check" aria-hidden="true">✓</span>
@@ -956,7 +985,7 @@ export function openAchievementModal(id = null, preset = {}) {
   const curTrame = initialMissionId ? trame.find(m => m.id === initialMissionId) : null;
   _achUploader?.destroy(); _achUploader = null;
 
-  const modalCats = _achModalCats();
+  const modalCats = ACH_CATS;
   const curCat = modalCats.find(c => c.id === (ex?.categorie || preset.categorie || _achDefaultCategoryId())) || modalCats[0];
   const initialFocus = ex?.focus || ((Number(ex?.aspectRatio) || 1) < .9 ? '50% 22%' : '50% 40%');
   const characters = sortCharactersForDisplay(STATE.characters || []);
@@ -1000,41 +1029,41 @@ export function openAchievementModal(id = null, preset = {}) {
         <div class="form-group">
           <label>Catégorie</label>
           <div class="achm-cats">
-            ${modalCats.map(c => `<button type="button" id="ach-cat-${c.id}" class="achm-cat"
-              data-action="_achSelectCat" data-id="${c.id}" style="--cc:${c.color}">${c.modalLabel}</button>`).join('')}
+            ${modalCats.map(c => `<button type="button" id="ach-cat-${_esc(c.id)}" class="achm-cat"
+              data-action="_achSelectCat" data-id="${_esc(c.id)}" style="--cc:${_esc(c.color)}">${_esc(c.label)}</button>`).join('')}
           </div>
           <input type="hidden" id="ach-categorie" value="${ex?.categorie || preset.categorie || _achDefaultCategoryId()}">
         </div>
         <div class="achm-grid2 achm-date-trame-row">
           <div class="form-group">
-            <label>Date</label>
+            <label for="ach-date">Date</label>
             <input type="date" class="input-field" id="ach-date"
               value="${id ? _toISO(ex?.date) : (preset.date ?? _todayISO())}">
           </div>
           <div class="form-group achm-trame-field">
-            <label>Chapitre de la Trame</label>
-            <input type="hidden" id="ach-mission-id" value="${curTrame?.id || ''}">
+            <label for="ach-pick-trigger">Chapitre de la Trame</label>
+            <input type="hidden" id="ach-mission-id" value="${_esc(curTrame?.id || '')}">
             <div class="achm-pick" id="ach-pick">
-              <button type="button" class="achm-pick-trigger" id="ach-pick-trigger" data-action="_achTogglePick">
+              <button type="button" class="achm-pick-trigger" id="ach-pick-trigger" aria-expanded="false" aria-controls="ach-pick-menu" data-action="_achTogglePick">
                 ${_achPickTriggerHtml(curTrame)}
               </button>
-              <div class="achm-pick-menu" id="ach-pick-menu" hidden>
-                <input class="input-field achm-pick-search" id="ach-pick-search"
-                  placeholder="Rechercher une mission ou un événement…" data-input="_achPickSearch" autocomplete="off">
-                <div class="achm-pick-list" id="ach-pick-list">
-                  <button type="button" class="achm-pick-opt achm-pick-opt--none ${!curTrame ? 'is-active' : ''}"
-                    data-action="_achPickSelect" data-id="">
-                    <span class="achm-pick-art achm-pick-art--ph">✦</span>
-                    <span class="achm-pick-txt"><span class="achm-pick-title">Hors Trame</span><span class="achm-pick-meta">Interlude, séance spéciale</span></span>
-                  </button>
-                  ${_achPickOptionsHtml(trame, curTrame?.id || '')}
-                </div>
-              </div>
+            </div>
+          </div>
+          <div class="achm-pick-menu" id="ach-pick-menu" hidden>
+            <input class="input-field achm-pick-search" id="ach-pick-search"
+              aria-label="Chercher dans la Trame" placeholder="Rechercher une mission ou un événement…" data-input="_achPickSearch" autocomplete="off">
+            <div class="achm-pick-list" id="ach-pick-list">
+              <button type="button" class="achm-pick-opt achm-pick-opt--none ${!curTrame ? 'is-active' : ''}"
+                data-action="_achPickSelect" data-id="">
+                <span class="achm-pick-art achm-pick-art--ph">✦</span>
+                <span class="achm-pick-txt"><span class="achm-pick-title">Hors Trame</span><span class="achm-pick-meta">Interlude, séance spéciale</span></span>
+              </button>
+              ${_achPickOptionsHtml(trame, curTrame?.id || '')}
             </div>
           </div>
         </div>
         <div class="form-group achm-emoji-field" ${ex?.imageUrl ? 'hidden' : ''}>
-          <label for="ach-emoji">Emoji de remplacement <span class="achm-hint">Utilisé sans illustration</span></label>
+          <label for="ach-emoji">Symbole sans illustration</label>
           <input class="input-field achm-emoji-input" id="ach-emoji"
             value="${_esc(ex?.emoji || '🏆')}" maxlength="8">
         </div>
@@ -1054,22 +1083,20 @@ export function openAchievementModal(id = null, preset = {}) {
       <div class="achm-column achm-column--side">
       <section class="achm-section achm-section--illustration">
         <div class="achm-section-t">Illustration <small>Optionnelle</small></div>
-        <div class="achm-head" style="--cc:${curCat.color}" ${ex?.imageUrl ? '' : 'hidden'}>
-          <div class="achm-head-art" id="ach-head-art">
-            <img id="ach-head-img" alt="" ${ex?.imageUrl ? `src="${_esc(ex.imageUrl)}" style="object-position:${_esc(initialFocus)}"` : 'style="display:none"'}>
-            <span class="achm-focus-marker" id="ach-focus-marker" style="left:${_esc(initialFocus.split(' ')[0])};top:${_esc(initialFocus.split(' ')[1])};${ex?.imageUrl ? '' : 'display:none'}"></span>
-            <span class="achm-head-emoji" id="ach-head-emoji" ${ex?.imageUrl ? 'style="display:none"' : ''}>${_esc(ex?.emoji || '🏆')}</span>
+        <div class="achm-head" ${ex?.imageUrl ? '' : 'hidden'}>
+          <div class="achm-head-art" id="ach-head-art" tabindex="0" role="group" aria-label="Point focal de l’image, clic ou flèches pour régler" title="Clique sur le sujet à conserver dans les vignettes">
+            <img id="ach-head-img" alt="" ${ex?.imageUrl ? `src="${_esc(ex.imageUrl)}"` : ''}>
+            <span class="achm-focus-marker" id="ach-focus-marker" style="left:${_esc(initialFocus.split(' ')[0])};top:${_esc(initialFocus.split(' ')[1])}"></span>
           </div>
           <input type="hidden" id="ach-focus" value="${_esc(initialFocus)}">
         </div>
-        <div id="ach-drop-zone" class="achm-drop" ${ex?.imageUrl ? 'hidden' : ''}>
-          <div id="ach-drop-preview"></div>
-          <div class="achm-drop-meta">JPG · PNG · WebP — max 5 Mo</div>
-        </div>
-        <div id="ach-img-ready" class="achm-img-ready" style="display:none"></div>
+        <button type="button" id="ach-drop-zone" class="achm-drop" ${ex?.imageUrl ? 'hidden' : ''}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+          <span><b>Choisir ou déposer une image</b><span class="achm-drop-meta">JPG, PNG ou WebP · 5 Mo maximum</span></span>
+        </button>
         <div class="achm-image-tools" id="ach-image-tools" ${ex?.imageUrl ? '' : 'hidden'}>
-          <span id="ach-image-format">Illustration</span>
-          <span id="ach-focus-label">Point focal ${_esc(initialFocus)}</span>
+          <div><span id="ach-image-format">Illustration</span>
+            <span id="ach-focus-label" aria-live="polite">Point focal : ${_esc(initialFocus)}</span></div>
           <button type="button" data-action="_achReplaceImage">Remplacer</button>
           <button type="button" class="is-danger" data-action="_achRemoveImage">Retirer</button>
         </div>
@@ -1081,15 +1108,15 @@ export function openAchievementModal(id = null, preset = {}) {
         <div class="achm-secret achm-featured">
           <input type="checkbox" id="ach-featured" ${ex?.featured ? 'checked' : ''} ${ex?.imageUrl ? '' : 'disabled'}>
           <label for="ach-featured">
-            <span class="achm-secret-t">★ Mettre à la une</span>
-            <span class="achm-secret-d">Le souvenir pourra occuper un grand bloc dans la fresque.</span>
+            <span class="achm-secret-t">Mettre à la une</span>
+            <span class="achm-secret-d">Agrandir cette image dans la galerie.</span>
           </label>
         </div>
         <div class="achm-secret">
           <input type="checkbox" id="ach-secret" ${ex?.secret ? 'checked' : ''}>
           <label for="ach-secret">
-            <span class="achm-secret-t">🔒 Haut-Fait secret (MJ uniquement)</span>
-            <span class="achm-secret-d">Caché aux joueurs jusqu'à la révélation. Utile pour les prophéties, twists, récompenses surprise.</span>
+            <span class="achm-secret-t">Réserver au MJ</span>
+            <span class="achm-secret-d">Les joueurs ne verront pas ce haut-fait.</span>
           </label>
         </div>
       </section>` : ''}
@@ -1116,7 +1143,7 @@ export function openAchievementModal(id = null, preset = {}) {
       </div>
 
       <footer class="achm-actions">
-        ${id ? `<button type="button" class="achm-delete" data-action="_achDeleteFromDrawer" data-id="${_esc(id)}">Supprimer</button>` : '<span></span>'}
+        ${id ? `<button type="button" class="achm-delete" data-action="_achDeleteFromDrawer" data-id="${_esc(id)}" aria-label="Supprimer" title="Supprimer"><svg aria-hidden="true" viewBox="0 0 16 16"><path d="M3 4h10M6 4V2.8h4V4m2 0-.6 9H4.6L4 4m2.4 2.2v4.5m3.2-4.5v4.5"/></svg><span>Supprimer</span></button>` : '<span></span>'}
         <div class="achm-actions-buttons">
           <button type="button" class="btn btn-outline" data-action="close-modal">Annuler</button>
           ${id ? '' : preset.series && _achSeries.files.length ? '' : `<button type="button" class="btn btn-outline" data-action="saveAchievementContinue">Créer et continuer</button>`}
@@ -1140,91 +1167,118 @@ export function openAchievementModal(id = null, preset = {}) {
     if (scroll) scroll.scrollTop = 0;
   });
 
-  // Aperçu live de l'en-tête
-  const _headTitle = document.getElementById('ach-head-title');
-  const _headEmoji = document.getElementById('ach-head-emoji');
-  const _headImg   = document.getElementById('ach-head-img');
-  const _headCat   = document.getElementById('ach-head-cat');
-  const _headWrap  = document.querySelector('.achm-head');
+  const headImg = document.getElementById('ach-head-img');
   document.getElementById('ach-titre')?.addEventListener('input', e => {
-    if (_headTitle) _headTitle.textContent = e.target.value.trim() || 'Nouveau Haut-Fait';
+
     e.target.classList.remove('is-invalid');
     e.target.removeAttribute('aria-invalid');
     const error = document.getElementById('ach-title-error');
     if (error) error.hidden = true;
   });
-  document.getElementById('ach-emoji')?.addEventListener('input', e => {
-    if (_headEmoji) _headEmoji.textContent = e.target.value.trim() || '🏆';
-  });
-
-  // Sélecteur d'élément de Trame (custom)
-  _achTogglePick = () => {
-    const menu = document.getElementById('ach-pick-menu');
-    if (!menu) return;
-    const willOpen = menu.hidden;
-    menu.hidden = !willOpen;
-    document.getElementById('ach-pick')?.classList.toggle('is-open', willOpen);
-    if (willOpen) {
-      const s = document.getElementById('ach-pick-search');
-      if (s) { s.value = ''; _achPickSearch(''); setTimeout(() => s.focus(), 0); }
-    }
+  const pick = document.getElementById('ach-pick');
+  const menu = document.getElementById('ach-pick-menu');
+  const trigger = document.getElementById('ach-pick-trigger');
+  const closePicker = () => {
+    menu.hidden = true;
+    trigger.setAttribute('aria-expanded','false');
+    pick.classList.remove('is-open');
   };
+  _achTogglePick = () => {
+    if (!menu.hidden) { closePicker(); return; }
+    menu.hidden = false;
+    pick.classList.add('is-open');
+    trigger.setAttribute('aria-expanded','true');
+    const search = document.getElementById('ach-pick-search');
+    search.value = '';
+    _achPickSearch('');
+    menu.querySelector('.achm-pick-list').scrollTop = 0;
+    search.focus({ preventScroll:true });
+    menu.scrollIntoView({ block:'nearest' });
+  };
+  const editor = pick.closest('.achm');
+  editor.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || menu.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePicker();
+    trigger.focus({ preventScroll:true });
+  });
+  editor.addEventListener('click', event => {
+    if (menu.hidden || pick.contains(event.target) || menu.contains(event.target)) return;
+    closePicker();
+  });
   _achPickSelect = (pickId) => {
     const hidden = document.getElementById('ach-mission-id');
     if (hidden) hidden.value = pickId || '';
-    const trigger = document.getElementById('ach-pick-trigger');
+
     if (trigger) trigger.innerHTML = _achPickTriggerHtml(_achPickItems.find(m => m.id === pickId) || null);
     document.querySelectorAll('#ach-pick-list .achm-pick-opt').forEach(b =>
       b.classList.toggle('is-active', (b.dataset.id || '') === (pickId || '')));
-    const menu = document.getElementById('ach-pick-menu');
-    if (menu) menu.hidden = true;
-    document.getElementById('ach-pick')?.classList.remove('is-open');
+    closePicker();
+    trigger.focus({ preventScroll:true });
   };
   _achPickSearch = (raw) => {
     const q = _normalize(raw);
-    document.querySelectorAll('#ach-pick-list .achm-pick-opt').forEach(b => {
+    let section;
+    document.querySelectorAll('#ach-pick-list .achm-pick-opt, #ach-pick-list .achm-pick-separator').forEach(b => {
+      if (b.classList.contains('achm-pick-separator')) {
+        section = b;
+        section.hidden = true;
+        return;
+      }
       if (b.classList.contains('achm-pick-opt--none')) return;
       const m = _achPickItems.find(x => x.id === b.dataset.id);
-      const hay = _normalize([m?.titre, m?.acte, m?.date].filter(Boolean).join(' '));
-      b.style.display = (!q || hay.includes(q)) ? '' : 'none';
+      b.hidden = !!q && !_normalize([m?.titre, m?.acte, m?.date].filter(Boolean).join(' ')).includes(q);
+      if (!b.hidden && section) section.hidden = false;
     });
   };
 
   // Sélecteur catégorie
   _achSelectCat = (catId) => {
     document.getElementById('ach-categorie').value = catId;
-    let active = null;
-    _achModalCats().forEach(c => {
+    modalCats.forEach(c => {
       const btn = document.getElementById(`ach-cat-${c.id}`);
-      const on  = c.id === catId;
-      if (on) active = c;
       if (!btn) return;
-      btn.classList.toggle('is-active', on);
-      btn.setAttribute('aria-pressed', String(on));
+      btn.classList.toggle('is-active', c.id === catId);
+      btn.setAttribute('aria-pressed', String(c.id === catId));
     });
-    // Sync en-tête
-    if (active) {
-      if (_headCat) _headCat.textContent = active.modalLabel || active.label;
-      if (_headWrap) _headWrap.style.setProperty('--cc', active.color);
-      document.getElementById('modal-title')?.style.setProperty('--modal-accent', active.glow);
-    }
   };
   _achSelectCat(ex?.categorie || preset.categorie || _achDefaultCategoryId());
 
-  document.getElementById('ach-head-art')?.addEventListener('click', event => {
-    if (!_headImg?.src || _headImg.style.display === 'none') return;
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, Math.min(100, ((event.clientX - bounds.left) / bounds.width) * 100));
-    const y = Math.max(0, Math.min(100, ((event.clientY - bounds.top) / bounds.height) * 100));
-    const focus = `${Math.round(x)}% ${Math.round(y)}%`;
-    const input = document.getElementById('ach-focus');
-    const marker = document.getElementById('ach-focus-marker');
-    const label = document.getElementById('ach-focus-label');
-    if (input) input.value = focus;
-    if (marker) { marker.style.left = `${x}%`; marker.style.top = `${y}%`; }
-    if (label) label.textContent = `Point focal ${focus}`;
-    _headImg.style.objectPosition = focus;
+  const frame = document.getElementById('ach-head-art');
+  const focusInput = document.getElementById('ach-focus');
+  const marker = document.getElementById('ach-focus-marker');
+  const label = document.getElementById('ach-focus-label');
+  const asPercent = n => `${Math.round(Math.min(100, Math.max(0, n)))}%`;
+  const setFocus = (x, y) => {
+    marker.style.left = asPercent(x);
+    marker.style.top = asPercent(y);
+    focusInput.value = `${asPercent(x)} ${asPercent(y)}`;
+    label.textContent = `Point focal : ${focusInput.value}`;
+  };
+  frame.addEventListener('click', event => {
+    const bounds = headImg.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    setFocus((event.clientX - bounds.left) * 100 / bounds.width, (event.clientY - bounds.top) * 100 / bounds.height);
   });
+  frame.addEventListener('keydown', event => {
+    const delta = { ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowDown:[0,1], ArrowUp:[0,-1] }[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const [x,y] = focusInput.value.split(' ').map(parseFloat);
+    const step = event.shiftKey ? 10 : 1;
+    setFocus(x + step * delta[0], y + step * delta[1]);
+  });
+  const imageMetadata = () => {
+    const { naturalWidth:w, naturalHeight:h } = headImg;
+    if (!w || !h || !headImg.isConnected) return;
+    document.getElementById('ach-image-format').textContent = `${_achImageFormatLabel(w,h)} · ${w} × ${h}`;
+    if (headImg.dataset.replaced === 'yes' || !ex?.focus) setFocus(50, w/h < .9 ? 22 : 40);
+    delete headImg.dataset.replaced;
+  };
+  headImg.addEventListener('load', imageMetadata);
+  if (headImg.complete) imageMetadata();
 
   _achToggleContrib = (charId) => {
     const hidden = document.getElementById('ach-contributeurs');
@@ -1257,52 +1311,28 @@ export function openAchievementModal(id = null, preset = {}) {
   // ── Upload + redimensionnement (max 1400px, JPEG .88, pas de crop) ────────
   _achUploader = attachDropAndResize({
     dropEl:       document.getElementById('ach-drop-zone'),
-    previewEl:    document.getElementById('ach-drop-preview'),
-    statusEl:     document.getElementById('ach-img-ready'),
-    initialUrl:   ex?.imageUrl || '',
+
     resize:       { maxW: 1400, quality: 0.88 },
     maxFileSize:  5 * 1024 * 1024,
     onError:      (err) => showNotif(err.message || 'Image trop lourde.', 'error'),
     onResult:     (b64) => {
-      // Reflète l'image (ou son retrait) dans l'aperçu d'en-tête
-      if (_headImg)   { _headImg.src = b64 || ''; _headImg.style.display = b64 ? '' : 'none'; }
-      if (_headEmoji) { _headEmoji.style.display = b64 ? 'none' : ''; }
+      if (!headImg.isConnected) return;
+      if (b64) {
+        headImg.dataset.replaced = 'yes';
+        headImg.src = b64;
+      } else headImg.removeAttribute('src');
       const imageFrame = document.querySelector('.achm-head');
       const dropZone = document.getElementById('ach-drop-zone');
       if (imageFrame) imageFrame.hidden = !b64;
       if (dropZone) dropZone.hidden = Boolean(b64);
       const emojiField = document.querySelector('.achm-emoji-field');
       if (emojiField) emojiField.hidden = Boolean(b64);
-      const marker = document.getElementById('ach-focus-marker');
-      if (marker) marker.style.display = b64 ? '' : 'none';
+
       const tools = document.getElementById('ach-image-tools');
       if (tools) tools.hidden = !b64;
       const featured = document.getElementById('ach-featured');
       if (featured) { featured.disabled = !b64; if (!b64) featured.checked = false; }
-      if (b64) {
-        const probe = new Image();
-        probe.onload = () => {
-          const ratio = probe.naturalWidth / Math.max(1, probe.naturalHeight);
-          const label = _achImageFormatLabel(probe.naturalWidth, probe.naturalHeight);
-          const format = document.getElementById('ach-image-format');
-          if (format) format.textContent = `${label} · ${probe.naturalWidth} × ${probe.naturalHeight}`;
-          if (!id && !ex?.focus) {
-            const focus = ratio < .9 ? '50% 22%' : '50% 40%';
-            const input = document.getElementById('ach-focus');
-            const marker = document.getElementById('ach-focus-marker');
-            const focusLabel = document.getElementById('ach-focus-label');
-            if (input) input.value = focus;
-            if (marker) {
-              const [x, y] = focus.split(' ');
-              marker.style.left = x;
-              marker.style.top = y;
-            }
-            if (focusLabel) focusLabel.textContent = `Point focal ${focus}`;
-            if (_headImg) _headImg.style.objectPosition = focus;
-          }
-        };
-        probe.src = b64;
-      }
+
     },
   });
   if (preset.series && _achSeries.files[0]) void _achUploader?.loadFile?.(_achSeries.files[0]);
@@ -1337,7 +1367,7 @@ async function saveAchievement(id = '', { continueEditing = false } = {}) {
     const imageUrl = uploaded === null ? '' : (typeof uploaded === 'string' ? uploaded : (ex?.imageUrl || ''));
     const existingRatio = Number(ex?.aspectRatio);
     const knownRatio = _achRatioCache.get(imageUrl);
-    const previewImg = document.querySelector('#ach-drop-preview img, #ach-head-img');
+    const previewImg = document.getElementById('ach-head-img');
     let aspectRatio = 1;
     if (imageUrl) {
       if (knownRatio) {
@@ -1380,13 +1410,17 @@ async function saveAchievement(id = '', { continueEditing = false } = {}) {
     // Un HF secret vit dans `achievements_secret` (MJ-only) ; sinon dans la
     // collection publique lue par les joueurs.
     const newCol = payload.secret ? 'achievements_secret' : 'achievements';
+    // Horodatage public indépendant de la date du récit et de la création
+    // d'un secret. Une simple retouche ne redéclenche jamais la cloche.
+    const published = !payload.secret && (!id || ex?.secret);
+    const write = published ? { ...payload, revealedAt: serverTimestampValue() } : payload;
 
     let docId = id;
     _achLocalMutationDepth += 1;
     mutationStarted=true;
     if (!id) {
       docId = `ach_${Date.now()}`;
-      await saveDoc(newCol, docId, payload);
+      await saveDoc(newCol, docId, write);
       if (_achSeries.files.length) {
         _achSeries.baseOrder ||= await _loadOrder();
         _achSeries.createdIds.push(docId);
@@ -1399,7 +1433,7 @@ async function saveAchievement(id = '', { continueEditing = false } = {}) {
       }
     } else {
       const oldCol = (ex && ex.secret) ? 'achievements_secret' : 'achievements';
-      await saveDoc(newCol, docId, payload);
+      await saveDoc(newCol, docId, write);
       // Toggle secret↔public = déplacement : on a écrit la nouvelle collection,
       // on nettoie l'ancienne.
       if (oldCol !== newCol) {
@@ -1703,6 +1737,10 @@ function _achPatchFeaturedLocally(updates) {
   STORE.items = _composeItems();
 }
 
+function _achFeaturedLabel(featured) {
+  return `<span aria-hidden="true">${featured ? '★' : '☆'}</span> ${featured ? 'Retirer de la une' : 'Mettre à la une'}`;
+}
+
 async function _achToggleFeatured(id) {
   if (!STATE.isAdmin || !id) return;
   const item = (STORE.items || []).find(entry => entry.id === id);
@@ -1712,6 +1750,15 @@ async function _achToggleFeatured(id) {
   try {
     await updateInCol(item.secret ? 'achievements_secret' : 'achievements', id, { featured });
     _achPatchFeaturedLocally([{ id, featured }]);
+    const current = document.getElementById('ach-lightbox');
+    if (current?.dataset.itemId === id) {
+      const pin = current.querySelector('[data-action="_achToggleFeatured"]');
+      if (pin) {
+        pin.innerHTML = _achFeaturedLabel(featured);
+        pin.classList.toggle('active', featured);
+        pin.setAttribute('aria-pressed', String(featured));
+      }
+    }
     await _achRenderContentPreserveViewport({ force: true });
     showNotif(featured ? 'Haut-fait mis à la une.' : 'Haut-fait retiré de la une.', 'success');
   } catch (error) { notifySaveError(error); }
@@ -1769,7 +1816,7 @@ function _achCaptureViewportAnchor() {
   const viewportBottom=hostRect.bottom;
   const candidates=[...document.querySelectorAll('#ach-content [data-ach-id]')];
   const isChronicle = STORE.view === 'timeline' && !!document.querySelector('#ach-content .cr');
-  const mini = isChronicle ? document.querySelector('.ach-mini.is-visible') : null;
+  const mini = document.querySelector('.ach-mini.is-visible');
   const unobstructedTop = mini
     ? Math.max(viewportTop, ...[...mini.children].filter(el => el.offsetHeight).map(el => el.getBoundingClientRect().bottom))
     : viewportTop;
@@ -1809,7 +1856,7 @@ function _achRestoreViewportAnchor(anchor) {
   const host=preferred || _achCurrentScrollHost();
   const isRoot=host===root;
   const hostTop=isRoot ? 0 : (host?.getBoundingClientRect?.().top || 0);
-  const ids=[anchor.id, ...(anchor.fallbackIds || [])].filter(Boolean);
+  const ids = anchor.scrollY <= 1 ? [] : [anchor.id, ...(anchor.fallbackIds || [])].filter(Boolean);
   const element=ids.map(id=>document.querySelector(`#ach-content [data-ach-id="${CSS.escape(id)}"]`)).find(Boolean);
   if (element && typeof anchor.top === 'number') {
     const delta=(element.getBoundingClientRect().top-hostTop)-anchor.top;
@@ -1854,6 +1901,9 @@ function _refreshAchievementCounters() {
     counts[c.id] = visible.filter(a => (a.categorie || _achDefaultCategoryId()) === c.id).length;
   });
   document.querySelectorAll('.hall-filter-card[data-filter]').forEach(el => {
+    const active = el.dataset.filter === (STORE.filter || 'all');
+    el.classList.toggle('active', active);
+    el.setAttribute('aria-pressed', String(active));
     const num = el.querySelector('.hall-filter-num');
     if (num) num.textContent = counts[el.dataset.filter] ?? 0;
   });
@@ -1914,14 +1964,46 @@ async function _persistGalleryMove(catId, canvas, source, target, after, keyboar
 function _installAchievementKeyboard() {
   if (_achKeyboardInstalled) return;
   _achKeyboardInstalled = true;
+  // Les menus restent dans le bandeau ; ils ne masquent jamais une autre page.
+  document.addEventListener('pointerdown', event => {
+    const menu = document.querySelector('.hall-command .hall-pop[open]');
+    if (menu && !menu.contains(event.target)) menu.open = false;
+  }, true);
+  document.addEventListener('toggle', event => {
+    const panel = event.target;
+    if (!panel.isConnected || !panel.matches?.('.hall-command details')) return;
+    if (panel.matches('.hall-filter-pop')) {
+      if (panel.open) _achRenderControlsExtras();
+      else STORE.charPickerOpen = false;
+    }
+    if (panel.matches('.ach-player-picker')) STORE.charPickerOpen = panel.open;
+  }, true);
   document.addEventListener('keydown', (event) => {
-    if (!document.getElementById('ach-content')) return;
+    const hall = document.querySelector('.hall-command');
+    if (!hall || !document.getElementById('ach-content') || document.getElementById('ach-lightbox')) return;
+    const menu = hall.querySelector('.hall-pop[open]');
+    if (menu && !document.querySelector('.achm') && event.key === 'Escape') {
+      event.preventDefault();
+      menu.open = false;
+      menu.querySelector('summary')?.focus({ preventScroll:true });
+      return;
+    }
+    if (event.target.closest?.('.hall-command .view-tab') && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) {
+      const tabs = [...hall.querySelectorAll('.view-tab')];
+      const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+        : (tabs.indexOf(event.target) + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      event.preventDefault();
+      tabs[index].focus();
+      tabs[index].click();
+      return;
+    }
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && document.querySelector('.achm')) {
       event.preventDefault();
       document.querySelector('.achm-save')?.click();
       return;
     }
-    if (event.key === 'Escape' && _achBulkMode && !document.querySelector('.achm')) {
+    if (document.querySelector('#modal-overlay.show, .achm')) return;
+    if (event.key === 'Escape' && _achBulkMode) {
       event.preventDefault();
       _achToggleBulkMode();
       return;
@@ -1929,7 +2011,8 @@ function _installAchievementKeyboard() {
     const editing = isTypingTarget(event.target);
     if (!editing && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
-      document.getElementById('ach-search-input')?.focus();
+      const compact = document.querySelector('.ach-mini.is-visible #ach-mini-search-input');
+      (compact?.offsetWidth ? compact : document.getElementById('ach-search-input'))?.focus();
       return;
     }
     if (!editing && STATE.isAdmin && event.key.toLowerCase() === 'n' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -1985,54 +2068,37 @@ function _achMeasureImageRatio(imageUrl, fallback = 4 / 3) {
 
 // ── HTML d'une carte galerie ──────────────────────────────────────────────────
 function _achCardHTML(item, isAdmin, canSort = false) {
-  const CHAR_COLS = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'];
-  const chars     = sortCharactersForDisplay(STATE.characters || []);
-  const contribs  = [...new Set(item.contributeurs || [])].map(id => chars.find(c => c.id === id)).filter(Boolean);
-  const cat       = _achCategoryFor(item);
-
-  const contribsHtml = contribs.length ? `
-    <div class="ach-contribs">
-      ${contribs.map(c => {
-        const col      = CHAR_COLS[(c.nom?.charCodeAt(0) || 0) % 6];
-        return `<div class="ach-contrib" style="border-color:${col}55">
-          ${characterAvatarHtml(c, { className: 'ach-contrib-av', border: `1px solid ${col}`, background: `${col}22`, color: col, srcAttr: _achImgSrcAttr })}
-          <span class="ach-contrib-name" style="color:${col}">${_esc(c.nom || '?')}</span>
-        </div>`;
-      }).join('')}
-    </div>` : '';
-
+  const cat = _achCategoryFor(item);
   const handle = isAdmin && canSort
     ? `<button type="button" class="ach-tile-action ach-sort-handle" data-ach-drag="${_esc(item.titre || 'Haut-Fait')}" title="${STORE.filter === 'all' ? 'Réordonner à la même date' : 'Glisser pour déplacer'} · flèches au clavier" aria-label="Déplacer ${_esc(item.titre || 'ce haut-fait')}">⠿</button>` : '';
   const adminHtml = isAdmin && !_achBulkMode ? `<div class="ach-admin-btns">
     ${handle}
-    <button type="button" class="ach-tile-action${item.featured ? ' is-on' : ''}" data-action="_achToggleFeatured" data-id="${item.id}" data-stop-propagation title="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}" aria-label="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}">★</button>
-    <button type="button" class="ach-tile-action" data-action="editAchievement" data-id="${item.id}" data-stop-propagation title="Modifier" aria-label="Modifier">✎</button>
+    <button type="button" class="ach-tile-action${item.featured ? ' is-on' : ''}" data-action="_achToggleFeatured" data-id="${_esc(item.id)}" data-stop-propagation title="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}" aria-label="${item.featured ? 'Retirer de la une' : 'Mettre à la une'}"><svg aria-hidden="true"><use href="./assets/img/icons.svg#icon-star"/></svg></button>
+    <button type="button" class="ach-tile-action" data-action="editAchievement" data-id="${_esc(item.id)}" data-stop-propagation title="Modifier" aria-label="Modifier"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 13-13 4 4-13 13-5 1zM14 6l4 4"/></svg></button>
   </div>` : '';
 
   const imageHtml = item.imageUrl
     ? `<img class="ach-img" ${_achImgSrcAttr(item.imageUrl)} alt="${_esc(item.nom || item.titre || '')}" loading="lazy" decoding="async" draggable="false"${item.focus ? ` style="object-position:${_esc(item.focus)}"` : ''}>`
-    : `<div class="ach-img-empty"><div class="ach-img-empty-emoji">${item.emoji || cat.emoji}</div><small>${_esc(cat.label)}</small><strong>${_esc(item.titre || 'Haut-Fait')}</strong>${item.description ? `<p>${_esc(item.description)}</p>` : ''}</div>`;
-
-  const secretBadge = (isAdmin && item.secret)
-    ? `<div class="ach-secret-badge" title="Caché aux joueurs">Secret</div>` : '';
-  const newBadge = _achIsNew(item) ? '<div class="ach-new-badge">Nouveau</div>' : '';
+    : '';
+  const badges = [
+    isAdmin && item.secret ? '<span class="album-secret" title="Caché aux joueurs">Secret</span>' : '',
+    _achIsNew(item) ? '<span class="album-new" title="Nouveau" aria-label="Nouveau"></span>' : '',
+    item.featured ? '<span class="album-featured" title="À la une" aria-hidden="true"><svg><use href="./assets/img/icons.svg#icon-star-fill"/></svg></span>' : '',
+  ].join('');
   const selection = isAdmin && _achBulkMode
     ? `<span class="ach-bulk-check${_achBulkSelected.has(item.id) ? ' is-on' : ''}" aria-hidden="true">${_achBulkSelected.has(item.id) ? '✓' : ''}</span>`
     : '';
 
-  const dateDisplay = _formatDateFr(item.date), mission = _missionFor(item);
+  const date = _formatDateFr(item.date);
   return `
-    ${newBadge}
-    ${secretBadge}
-    ${item.featured ? '<span class="ach-featured-badge" title="À la une" aria-hidden="true">★</span>' : ''}
+    ${badges && !_achBulkMode ? `<div class="album-marks">${badges}</div>` : ''}
     ${selection}
     ${adminHtml}
     ${imageHtml}
-    <div class="ach-meta">
-      <div class="ach-meta-kicker"><span style="--dot:${cat.color}"></span>${_esc(cat.label)}${dateDisplay ? ` · ${_esc(dateDisplay)}` : ''}${item.featured ? ' · ★ À la une' : ''}</div>
-      <div class="ach-title">${_esc(item.titre || 'Haut-Fait')}</div>
-      ${item.description ? `<div class="ach-desc">${_esc(item.description)}</div>` : ''}
-      <div class="ach-meta-foot">${contribsHtml}${mission ? `<span class="ach-mission-pill">${_esc(mission.titre || 'Mission')}</span>` : ''}</div>
+    <div class="album-caption">
+      <small>${!imageHtml && item.emoji ? _esc(item.emoji) + ' ' : ''}${_esc(cat.label)}${date ? ` · ${_esc(date)}` : ''}</small>
+      <strong>${_esc(item.titre || 'Haut-Fait')}</strong>
+      ${!imageHtml && item.description ? `<p>${_esc(item.description)}</p>` : ''}
     </div>`;
 }
 
@@ -2141,19 +2207,20 @@ function _achChapterGroups(items) {
   return groups;
 }
 
-function _achChapterHeaderHtml(group, index) {
+function _achChapterHeaderHtml(group) {
   const mission = STORE.group === 'mission' && !group.key.startsWith('interlude:')
     ? (STORE.missions || []).find(item => item.id === group.key)
     : null;
   const title = STORE.group === 'month' ? _achMonthLabel(group.key) : (mission?.titre || 'Interlude');
-  const overline = STORE.group === 'mission' ? (mission?.acte || 'Hors Trame') : `Chapitre ${index + 1}`;
   const dates = group.items.map(item => parseDate(item.date)).filter(Boolean).sort((a, b) => a - b);
-  const range = dates.length ? `${_formatDateFr(localDayKey(new Date(dates[0])))}${dates.length > 1 ? ` — ${_formatDateFr(localDayKey(new Date(dates.at(-1))))}` : ''}` : '';
+  const range = STORE.group === 'month' ? '' : [...new Set([dates[0], dates.at(-1)])]
+    .filter(Boolean).map(date => _formatDateFr(localDayKey(new Date(date)))).join(' — ');
+  const label = [mission?.acte, range, fmtPlural(group.items.length, 'souvenir')].filter(Boolean).join(' · ');
   const contributorIds = [...new Set(group.items.flatMap(item => item.contributeurs || []))].slice(0, 5);
   const contributors = contributorIds.map(id => (STATE.characters || []).find(character => character.id === id)).filter(Boolean);
-  return `<header class="ach-chapter-head"${mission?.imageUrl ? ` style="--chapter-art:url('${_esc(mission.imageUrl)}')"` : ''}>
-    <div class="ach-chapter-art">${mission?.imageUrl ? `<img src="${_esc(mission.imageUrl)}" alt="">` : '<span>✦</span>'}</div>
-    <div class="ach-chapter-copy"><small>${_esc(overline)}</small><h2>${_esc(title)}</h2><p>${_esc(range)}${range ? ' · ' : ''}${fmtPlural(group.items.length, 'souvenir')}</p></div>
+  return `<header class="ach-chapter-head">
+    ${mission?.imageUrl ? `<img class="ach-chapter-art" src="${_esc(mission.imageUrl)}" loading="lazy" decoding="async" alt="">` : ''}
+    <div class="ach-chapter-copy"><h2>${_esc(title)}</h2><p>${_esc(label)}</p></div>
     <div class="ach-chapter-avatars">${contributors.map(character => characterAvatarHtml(character, { className: 'ach-chapter-avatar' })).join('')}</div>
     ${STATE.isAdmin ? `<button type="button" class="ach-chapter-add" data-action="${mission ? '_achCreateForMission' : 'openAchievementModal'}"${mission ? ` data-mission-id="${_esc(mission.id)}"` : ''}>+ Ajouter</button>` : ''}
   </header>`;
@@ -2171,18 +2238,9 @@ async function _achRenderGallerySections(items, root, { still = null } = {}) {
   }
   root.className = 'ach-chapters';
   root.style.height = '';
-  let previousBand = '';
   root.innerHTML = groups.map((group, index) => {
-    const mission = STORE.group === 'mission' && !group.key.startsWith('interlude:')
-      ? (STORE.missions || []).find(item => item.id === group.key)
-      : null;
-    const band = STORE.group === 'mission'
-      ? (mission?.acte || 'Hors Trame')
-      : (group.key === 'sans-date' ? 'Sans date' : group.key.slice(0, 4));
-    const separator = band !== previousBand ? `<div class="ach-chapter-era"><span>${_esc(band)}</span></div>` : '';
-    previousBand = band;
-    return `${separator}<section class="ach-chapter" data-ach-chapter="${_esc(group.key)}">
-      ${_achChapterHeaderHtml(group, index)}<div class="ach-justified ach-chapter-canvas" data-ach-chapter-canvas="${index}"></div>
+    return `<section class="ach-chapter" data-ach-chapter="${_esc(group.key)}">
+      ${_achChapterHeaderHtml(group)}<div class="ach-justified ach-chapter-canvas" data-ach-chapter-canvas="${index}"></div>
     </section>`;
   }).join('');
   let rendered = 0;
@@ -2218,7 +2276,11 @@ function _achPatchVisibleCard(id, previousIds = [], previousRatio = 0) {
   if (!gallery || !card || !item) return false;
   const canvasItems = _achGalleryCanvases.get(card.parentElement)?.items;
   const index = canvasItems?.findIndex(entry => entry.id === id);
-  if (STORE.filter === 'all' && index >= 0 && _achGalleryDay(canvasItems[index]) !== _achGalleryDay(item)) return false;
+  const before = canvasItems?.[index];
+  // Un changement de chapitre, de date ou d'auteur modifie aussi les en-têtes et le rail.
+  if (!before || before.date !== item.date || before.missionId !== item.missionId
+    || before.imageUrl !== item.imageUrl || before.titre !== item.titre
+    || (before.contributeurs || []).join(',') !== (item.contributeurs || []).join(',')) return false;
 
   const nextItems=_achFilteredItemsForCurrentState({ ordered:true });
   const nextIds=nextItems.map(entry=>entry.id);
@@ -2227,7 +2289,8 @@ function _achPatchVisibleCard(id, previousIds = [], previousRatio = 0) {
   if (!sameOrder || Math.abs(nextRatio-(Number(previousRatio)||0))>.001) return false;
 
   const cat=_achCategoryFor(item);
-  card.classList.toggle('no-desc', !item.description);
+  card.classList.toggle('no-image', !item.imageUrl);
+  card.classList.toggle('is-new', _achIsNew(item));
   card.style.setProperty('--c',cat.color);
   card.style.setProperty('--c-glow',cat.glow);
   card.style.setProperty('--c-line',cat.line);
@@ -2361,10 +2424,8 @@ function _achMissionContextHtml(missionFilter, count) {
   if (!missionFilter || missionFilter === 'all' || (STORE.view || 'galerie') === 'missions') return '';
   const mission = missionFilter === '__none' ? null : (STORE.missions || []).find(m => m.id === missionFilter);
   const isUnlinked = missionFilter === '__none' || !mission;
-  const title = isUnlinked ? 'Sans mission liee' : mission.titre || 'Mission';
-  const meta = isUnlinked
-    ? 'Hauts-faits a classer dans la Trame'
-    : [mission.type === 'event' ? 'Evenement de Trame' : 'Mission de Trame', _trameMeta(mission)].filter(Boolean).join(' - ');
+  const title = isUnlinked ? 'Sans mission liée' : mission.titre || 'Mission';
+  const meta = [mission?.type === 'event' && 'Événement', mission?.acte, fmtPlural(count, 'souvenir')].filter(Boolean).join(' · ');
   const art = mission?.imageUrl
     ? `<img src="${_esc(mission.imageUrl)}" alt="">`
     : `<span>${isUnlinked ? '∅' : _trameIco(mission)}</span>`;
@@ -2373,11 +2434,11 @@ function _achMissionContextHtml(missionFilter, count) {
     <div class="ach-mission-context-main">
       <small>${_esc(meta)}</small>
       <strong>${_esc(title)}</strong>
-      <em>${fmtPlural(count, 'haut')}-fait${count > 1 ? 's' : ''} affiche${count > 1 ? 's' : ''}</em>
+
     </div>
     <div class="ach-mission-context-actions">
       <button type="button" data-action="_achSetMissionFilter" data-mission-id="all">Tout revoir</button>
-      ${mission ? `<button type="button" data-action="_achSetView" data-val="missions">Voir la mission</button>` : ''}
+      ${mission ? `<button type="button" data-action="_achSetView" data-val="missions">Voir l’album</button>` : ''}
       ${mission ? `<button type="button" data-action="_achOpenMission" data-id="${_esc(mission.id)}">Trame</button>` : ''}
       ${STATE.isAdmin && mission ? `<button type="button" class="is-primary" data-action="_achCreateForMission" data-mission-id="${_esc(mission.id)}">Ajouter</button>` : ''}
     </div>
@@ -2424,90 +2485,54 @@ function _renderMissionGroups(items) {
       .map(([id, count]) => ({ char: chars.find(c => c.id === id), count }))
       .filter(x => x.char);
   };
-
-  const miniCard = (item) => {
-    const cat = _achCategoryFor(item);
-    const date = _formatDateFr(item.date);
-    return `<button type="button" class="ach-mission-mini" data-action="_achOpenLightbox" data-id="${_esc(item.id)}" style="--c:${cat.color};--c-glow:${cat.glow};--c-line:${cat.line}">
-      <span class="ach-mission-mini-art">
-        ${item.imageUrl
-          ? `<img src="${_esc(item.imageUrl)}" alt="">`
-          : `<span>${item.emoji || cat.emoji}</span>`}
-      </span>
-      <span class="ach-mission-mini-copy">
-        <b>${_esc(item.titre || 'Haut-Fait')}</b>
-        <small>${date ? _esc(date) : _esc(cat.label)}</small>
-      </span>
+  const thumbnail = (item) => {
+    const title = _esc(item.titre || 'Haut-fait');
+    const date = _esc(_formatDateFr(item.date));
+    const label = [title, date, item.secret && 'Secret'].filter(Boolean).join(' · ');
+    return `<button type="button" class="ach-album-photo${item.imageUrl ? '' : ' is-text'}" data-action="_achOpenLightbox" data-id="${_esc(item.id)}" aria-label="${label}" title="${label}">
+      ${item.imageUrl ? `<img src="${_esc(item.imageUrl)}" loading="lazy" decoding="async" alt="">` : ''}
+      ${item.secret ? '<span class="ach-album-secret">Secret</span>' : ''}
+      <span class="ach-album-caption"><b>${title}</b>${date ? `<small>${date}</small>` : ''}</span>
     </button>`;
   };
 
-  const backHtml = isIsolated ? `<div class="ach-mission-return">
-    <button type="button" data-action="_achSetMissionFilter" data-mission-id="all">← Toutes les missions</button>
-    <span>${groups.length ? `${fmtPlural(groups[0].items.length, 'haut')}-fait${groups[0].items.length > 1 ? 's' : ''} affiché${groups[0].items.length > 1 ? 's' : ''}` : 'Aucun haut-fait affiché'}</span>
-  </div>` : '';
-
-  return `${backHtml}<div class="ach-mission-board">
+  return `${isIsolated ? '<div class="ach-mission-return"><button type="button" data-action="_achSetMissionFilter" data-mission-id="all">← Toutes les missions</button></div>' : ''}
+  <div class="ach-mission-board${isIsolated ? ' is-expanded' : ''}">
     ${groups.map(group => {
-      const mission = group.mission;
-      const count = group.items.length;
-      const latest = group.items[0];
-      const latestDate = _formatDateFr(latest?.date);
-      const catCounts = new Map();
-      group.items.forEach(item => {
-        const cat = _achCategoryFor(item);
-        catCounts.set(cat.id, (catCounts.get(cat.id) || 0) + 1);
-      });
-      const cats = [...catCounts.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([id, n]) => ({ cat: _achCategoryFor({ categorie: id }), n }));
-      const contributors = groupContribs(group.items);
-      const art = mission?.imageUrl
-        ? `<img src="${_esc(mission.imageUrl)}" alt="">`
-        : `<span>${mission ? _trameIco(mission) : '∅'}</span>`;
-      const title = mission?.titre || 'Sans mission liée';
-      const meta = mission ? _trameMeta(mission) : 'Hauts-faits non rattachés à la Trame';
-      const actionId = mission ? mission.id : '__none';
-      const expanded = isIsolated && actionId === missionFilter;
-      const visibleItems = expanded ? group.items : group.items.slice(0, 5);
-
-      return `<article class="ach-mission-group${mission ? '' : ' is-unlinked'}">
-        <div class="ach-mission-group-head">
-          <span class="ach-mission-group-art">${art}</span>
-          <span class="ach-mission-group-main">
-            <small>${mission ? (mission.type === 'event' ? 'Événement de Trame' : 'Mission de Trame') : 'Non classés'}</small>
-            <strong>${_esc(title)}</strong>
-            <em>${_esc(meta || 'Trame')} · ${fmtPlural(count, 'haut')}-fait${count > 1 ? 's' : ''}${latestDate ? ` · dernier : ${_esc(latestDate)}` : ''}</em>
-          </span>
-          <span class="ach-mission-group-actions">
-            ${mission ? `<button type="button" class="ach-mission-group-btn" data-action="_achOpenMission" data-id="${_esc(mission.id)}">Mission</button>` : ''}
-            ${expanded
-              ? `<button type="button" class="ach-mission-group-btn" data-action="_achSetMissionFilter" data-mission-id="all">Retour</button>`
-              : `<button type="button" class="ach-mission-group-btn" data-action="_achSetMissionFilter" data-mission-id="${_esc(actionId)}">Isoler</button>`}
-            ${STATE.isAdmin && mission ? `<button type="button" class="ach-mission-group-btn is-primary" data-action="_achCreateForMission" data-mission-id="${_esc(mission.id)}">Ajouter</button>` : ''}
-          </span>
-        </div>
-        <div class="ach-mission-group-meta">
-          <span class="ach-mission-group-cats">
-            ${cats.map(({ cat, n }) => `<span style="--c:${cat.color};--c-glow:${cat.glow}">${cat.emoji} ${_esc(cat.label)} <b>${n}</b></span>`).join('')}
-          </span>
-          <span class="ach-mission-group-players">
-            ${contributors.length
-              ? contributors.map(({ char, count: n }) => characterAvatarHtml(char, {
-                tag: 'span',
-                className: 'ach-mission-group-avatar',
-                border: '1px solid rgba(126,176,255,.45)',
-                background: 'rgba(126,176,255,.12)',
-                color: '#7eb0ff',
-                title: `${char.nom || 'Personnage'} · ${n}`,
-              })).join('')
-              : '<small>Aucun contributeur renseigné</small>'}
-          </span>
-        </div>
-        <div class="ach-mission-mini-list">
-          ${visibleItems.map(miniCard).join('')}
-          ${!expanded && group.items.length > 5 ? `<button type="button" class="ach-mission-more" data-action="_achSetMissionFilter" data-mission-id="${_esc(actionId)}">+${group.items.length - 5}<span>voir tout</span></button>` : ''}
-        </div>
+      const { mission, items: list } = group;
+      const title = _esc(mission?.titre || 'Sans mission liée');
+      const actionId = _esc(group.key);
+      const contributors = groupContribs(list);
+      const meta = [mission?.acte, mission?.type === 'event' && 'Événement', _formatDateFr(list[0]?.date)].filter(Boolean);
+      const counts = new Map();
+      for (const item of list) {
+        const { id } = _achCategoryFor(item);
+        counts.set(id, (counts.get(id) || 0) + 1);
+      }
+      const categories = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, n]) => {
+        const cat = _achCategoryFor({ categorie: id });
+        return `<span style="--c:${_esc(cat.color)}">${_esc(cat.label)} ${n}</span>`;
+      }).join('');
+      const visible = isIsolated ? list : list.slice(0, 5);
+      const amount = `${list.length} haut${list.length > 1 ? 's-faits' : '-fait'}`;
+      return `<article class="ach-mission-group" data-album-id="${actionId}">
+        <header class="ach-album-head">
+          ${mission?.imageUrl ? `<img src="${_esc(mission.imageUrl)}" alt="" loading="lazy" decoding="async">` : ''}
+          <div class="ach-album-name">
+            ${meta.length ? `<small>${_esc(meta.join(' · '))}</small>` : ''}
+            <h3>${mission ? `<button type="button" title="Ouvrir cette mission dans la Trame" data-action="_achOpenMission" data-id="${actionId}">${title} <span aria-hidden="true">↗</span></button>` : title}</h3>
+          </div>
+          ${STATE.isAdmin && mission ? `<button type="button" class="ach-album-add" data-action="_achCreateForMission" data-mission-id="${actionId}" title="Ajouter un haut-fait à cette mission" aria-label="Ajouter un haut-fait à ${title}">+</button>` : ''}
+        </header>
+        <div class="ach-album-strip" data-count="${visible.length}">${visible.map(thumbnail).join('')}</div>
+        <footer class="ach-album-meta">
+          ${contributors.length ? `<div class="ach-album-party">${contributors.map(({char, count}) => characterAvatarHtml(char, {
+            tag: 'span', className: 'ach-mission-group-avatar', border: '2px solid var(--surface-1)',
+            background: 'var(--surface-3)', color: 'var(--text)', title: `${char.nom || 'Personnage'} · ${count}`,
+          })).join('')}</div>` : ''}
+          <div class="ach-album-tags">${categories}</div>
+          ${isIsolated ? `<span>${amount}</span>` : `<button type="button" data-action="_achSetMissionFilter" data-mission-id="${actionId}">${list.length > 1 ? 'Voir les' : 'Voir le'} ${list.length > 1 ? amount : 'haut-fait'} →</button>`}
+        </footer>
       </article>`;
     }).join('')}
   </div>`;
@@ -2519,6 +2544,16 @@ function _achRenderControlsExtras() {
   // conserve la compatibilité avec un shell mis en cache pendant une navigation.
   const root = document.getElementById('ach-controls-extra') || document.querySelector('.hall-content');
   if (!root) return;
+  const popup = root.closest('.hall-filter-pop');
+  if (popup) {
+    const count = _achSelectedCharIds().length + Number(STORE.missionFilter !== 'all');
+    const badge = popup.querySelector('[data-hall-active]');
+    badge.textContent = String(count);
+    badge.hidden = !count;
+    popup.hidden = !count && !STORE.items.length && !(STATE.characters || []).length;
+    // Pas de récopie de tous les portraits au moindre caractère saisi.
+    if (!popup.open) return;
+  }
   let bar = document.getElementById('ach-extra-bar');
   if (!bar) {
     bar = document.createElement('div');
@@ -2547,8 +2582,8 @@ function _achRenderControlsExtras() {
   const filterLabel = selectedChars.length === 1
     ? selectedChars[0].nom
     : selectedChars.length > 1
-      ? `${selectedChars.length} joueurs sélectionnés`
-      : 'Tous les joueurs';
+      ? `${selectedChars.length} personnages`
+      : 'Tous les personnages';
   let missionFilter = STORE.missionFilter || 'all';
   if (missionFilter !== 'all' && missionFilter !== '__none' && !(STORE.missions || []).some(m => m.id === missionFilter)) {
     STORE.missionFilter = '__none';
@@ -2587,17 +2622,17 @@ function _achRenderControlsExtras() {
     const separator = act !== previousAct ? `<div class="ach-mission-act">${_esc(act)}</div>` : '';
     previousAct = act;
     const searchValue = _normalize([m.titre, m.acte, m.date, m.type === 'event' ? 'événement' : 'mission'].filter(Boolean).join(' '));
-    return `${separator}<button type="button" class="ach-mission-option${active ? ' active' : ''}${count ? '' : ' is-empty'}" data-ach-mission-search="${_esc(searchValue)}" data-action="_achSetMissionFilter" data-mission-id="${_esc(m.id)}">
+    return `${separator}<button type="button" class="ach-mission-option${active ? ' active' : ''}${count ? '' : ' is-empty'}" data-ach-option-search="${_esc(searchValue)}" aria-pressed="${active}" data-action="_achSetMissionFilter" data-mission-id="${_esc(m.id)}">
       ${_achMissionThumbHtml(m, 'ach-mission-option-art')}
-      <span class="ach-mission-option-main"><b>${_esc(m.titre || 'Mission')}</b><small>${_esc(_trameMeta(m) || (m.type === 'event' ? 'Événement' : 'Mission'))}</small></span>
+      <span class="ach-mission-option-main"><b>${_esc(m.titre || 'Mission')}</b>${m.date ? `<small>${_esc(m.date)}</small>` : ''}</span>
       <span class="ach-mission-option-count">${count}</span>
     </button>`;
   }).join('');
   const missionFilterHtml = (missionOptions.length || noMissionCount || missionFilter !== 'all') ? `
     <section class="ach-mission-filter" aria-label="Filtrer les hauts-faits par mission">
-      <details class="ach-mission-picker">
+      <details class="ach-mission-picker" name="hall-scope">
         <summary class="ach-mission-summary">
-          ${_achMissionThumbHtml(activeMission, 'ach-mission-summary-art', missionFilter === '__none' ? '∅' : '🎯')}
+          ${activeMission ? _achMissionThumbHtml(activeMission, 'ach-mission-summary-art') : '<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-book"/></svg>'}
           <span class="ach-mission-summary-copy">
             <b>${_esc(missionLabel)}</b>
           </span>
@@ -2605,17 +2640,16 @@ function _achRenderControlsExtras() {
         </summary>
         <div class="ach-mission-menu">
           ${missionOptions.length > 5 ? `<label class="ach-mission-search">
-            <span aria-hidden="true">⌕</span>
-            <input type="search" placeholder="Rechercher une mission…" data-input="_achFilterMissionOptions" autocomplete="off">
+            <input type="search" aria-label="Rechercher une mission" placeholder="Rechercher une mission…" data-input="_achFilterOptions" autocomplete="off">
           </label>` : ''}
           <button type="button" class="ach-mission-option${missionFilter === 'all' ? ' active' : ''}" data-action="_achSetMissionFilter" data-mission-id="all">
             <span class="ach-mission-option-icon">✦</span>
-            <span class="ach-mission-option-main"><b>Toutes les missions</b><small>${fmtPlural(missionBase.length, 'haut')}-fait${missionBase.length > 1 ? 's' : ''}</small></span>
+            <span class="ach-mission-option-main"><b>Toutes les missions</b></span>
             <span class="ach-mission-option-count">${missionBase.length}</span>
           </button>
           ${noMissionCount || missionFilter === '__none' ? `<button type="button" class="ach-mission-option${missionFilter === '__none' ? ' active' : ''}" data-action="_achSetMissionFilter" data-mission-id="__none">
             <span class="ach-mission-option-icon">∅</span>
-            <span class="ach-mission-option-main"><b>Sans mission liée</b><small>Hauts-faits non rattachés à la Trame</small></span>
+            <span class="ach-mission-option-main"><b>Sans mission liée</b></span>
             <span class="ach-mission-option-count">${noMissionCount}</span>
           </button>` : ''}
           ${missionOptionsHtml}
@@ -2637,11 +2671,11 @@ function _achRenderControlsExtras() {
 
   const charChips = chars.length ? `
     <section class="ach-player-filter" aria-label="Filtrer les hauts-faits par joueur">
-      <details class="ach-player-picker"${STORE.charPickerOpen ? ' open' : ''}>
+      <details class="ach-player-picker" name="hall-scope"${STORE.charPickerOpen ? ' open' : ''}>
         <summary class="ach-player-picker-summary">
           ${selectedPreview
             ? `<span class="ach-player-picker-stack">${selectedPreview}${selectedChars.length > 4 ? `<span class="ach-player-picker-more">+${selectedChars.length - 4}</span>` : ''}</span>`
-            : '<span class="ach-player-picker-all">Tous</span>'}
+            : '<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg>'}
           <span class="ach-player-picker-copy">
             <strong>${selectedChars.length ? _esc(filterLabel) : 'Personnages'}</strong>
           </span>
@@ -2649,6 +2683,9 @@ function _achRenderControlsExtras() {
         </summary>
         <div class="ach-player-menu">
           <div class="ach-player-menu-tools">
+            ${chars.length > 6 ? `<label class="ach-mission-search">
+              <input type="search" aria-label="Rechercher un personnage" placeholder="Rechercher un personnage…" data-input="_achFilterOptions" autocomplete="off">
+            </label>` : ''}
             <div class="ach-player-shortcuts">
               <button type="button" class="ach-player-clear${!selectedIds.length ? ' active' : ''}"
                 data-action="_achClearCharFilters" title="Afficher tous les personnages">
@@ -2669,23 +2706,13 @@ function _achRenderControlsExtras() {
                 </button>
               </div>` : ''}
           </div>
-          <button type="button" class="ach-player-option${!selectedIds.length?' active':''}" data-charid="all"
-            data-action="_achClearCharFilters" title="Tous les personnages">
-            <span class="ach-player-option-all">Tous</span>
-            <span class="ach-player-option-main">
-              <strong>Tous les joueurs</strong>
-              <small>${fmtPlural(visible.length, 'haut')}-fait${visible.length > 1 ? 's' : ''}</small>
-            </span>
-            <span class="ach-player-option-count">${visible.length}</span>
-            <span class="ach-player-option-check">${selectedIds.length ? '+' : '✓'}</span>
-          </button>
           ${chars.map(c => {
             const col = charColor(c);
             const isOn = selectedSet.has(c.id);
             const count = counts.get(c.id) || 0;
             return `<button type="button" class="ach-player-option${isOn?' active':''}${count ? '' : ' is-empty'}" data-charid="${_esc(c.id)}"
-            data-action="_achToggleCharFilter"
-            style="--c:${col}" title="${_esc(c.nom||'?')} - ${count} haut${count>1?'s':''}-fait${count>1?'s':''}">
+            data-ach-option-search="${_esc(_normalize(c.nom || ''))}" aria-pressed="${isOn}" data-action="_achToggleCharFilter"
+            title="${_esc(c.nom || '?')} · ${fmtPlural(count,'souvenir')}">
             ${characterAvatarHtml(c, {
               tag: 'span',
               className: 'ach-player-option-av',
@@ -2696,12 +2723,12 @@ function _achRenderControlsExtras() {
             })}
             <span class="ach-player-option-main">
               <strong>${_esc(c.nom||'?')}</strong>
-              <small>${count ? `${fmtPlural(count, 'haut')}-fait${count > 1 ? 's' : ''}` : 'Aucun pour le moment'}</small>
             </span>
             <span class="ach-player-option-count">${count}</span>
-            <span class="ach-player-option-check">${isOn ? '✓' : '+'}</span>
+            <span class="ach-player-option-check" aria-hidden="true">${isOn ? '✓' : ''}</span>
           </button>`;
           }).join('')}
+          ${chars.length > 6 ? '<div class="ach-mission-search-empty" hidden>Aucun personnage trouvé.</div>' : ''}
         </div>
       </details>
     </section>` : '';
@@ -2716,8 +2743,21 @@ function _achRenderControlsExtras() {
     </button>` : '';
   const actionsHtml = resetBtn ? `<div class="ach-extra-actions">${resetBtn}</div>` : '';
 
+  const before = bar.querySelector('.ach-player-menu')?.scrollTop || 0;
+  const query = STORE.charPickerOpen && bar.querySelector('.ach-player-menu input')?.value;
+  const focused = document.activeElement?.closest?.('.ach-player-option')?.dataset.charid;
   bar.innerHTML = charChips + missionFilterHtml + actionsHtml;
   bar.style.display = (missionFilterHtml || charChips || actionsHtml) ? 'flex' : 'none';
+  const playerMenu = bar.querySelector('.ach-player-menu');
+  if (playerMenu && STORE.charPickerOpen) {
+    const input = playerMenu.querySelector('input');
+    if (query && input) {
+      input.value = query;
+      _achFilterOptions(query, input);
+    }
+    playerMenu.scrollTop = before;
+    if (focused) playerMenu.querySelector(`[data-charid="${CSS.escape(focused)}"]`)?.focus({ preventScroll:true });
+  }
 }
 
 function _achNewBannerHtml(items) {
@@ -2761,7 +2801,7 @@ function _achRenderChronicle(content, all, filtered, hasFilters, bulkBar) {
   compact.innerHTML = view.compact;
   content.innerHTML = view.html;
   root.querySelector('.hall-command-title small').textContent =
-    `Chronique de campagne · ${model.sessions.length} séance${model.sessions.length === 1 ? '' : 's'}${model.months ? ` · ${model.months} mois d’aventure` : ''}`;
+    `${model.sessions.length} séance${model.sessions.length === 1 ? '' : 's'}${model.months ? ` · ${model.months} mois` : ''}`;
   root.querySelectorAll('[data-ach-chronicle-mode]').forEach(btn => {
     const active = btn.dataset.achChronicleMode === STORE.timelineMode;
     btn.classList.toggle('active', active);
@@ -2778,12 +2818,16 @@ function _achRenderChronicle(content, all, filtered, hasFilters, bulkBar) {
   });
 }
 
+function _achRailKey(item) {
+  return STORE.group === 'mission' ? (item.missionId || 'interlude') : _achMonthKey(item);
+}
+
 function _achRailHtml(items) {
   if (!items.length) return '';
   const markers = [], seen = new Set();
   let previousBand = '';
   items.forEach(item => {
-    const key = STORE.group === 'mission' ? (item.missionId || 'interlude') : _achMonthKey(item);
+    const key = _achRailKey(item);
     if (seen.has(key)) return;
     seen.add(key);
     const mission = _missionFor(item);
@@ -2808,7 +2852,7 @@ function _achRailHtml(items) {
   });
   const denominator = Math.max(1, markers.length - 1);
   return `<nav class="ach-rail" aria-label="Frise de navigation">
-    <div class="ach-rail-track" aria-label="Faire défiler la fresque">
+    <div class="ach-rail-track" style="--tick-height:${100 / denominator}%" aria-label="Faire défiler la fresque">
       <div class="ach-rail-line"></div><div class="ach-rail-thumb"></div>
       ${markers.map((marker, index) => {
         const position = index / denominator * 100;
@@ -2816,21 +2860,30 @@ function _achRailHtml(items) {
         const art = marker.item.imageUrl
           ? `<span class="ach-rail-tip-art"><img ${_achImgSrcAttr(marker.item.imageUrl)} alt=""></span>`
           : `<span class="ach-rail-tip-art">${_esc(marker.item.emoji || category.emoji)}</span>`;
-        return `${marker.showBand ? `<b class="ach-rail-year" style="--rail-y:${position}%">${_esc(marker.band)}</b>` : ''}<button type="button" class="${marker.showBand ? 'is-band ' : ''}${marker.fresh ? 'is-new' : ''}" style="--rail-y:${position}%" data-action="_achRailJump" data-id="${_esc(marker.item.id)}" data-ach-rail-id="${_esc(marker.item.id)}" title="${_esc(marker.label)}"><span class="ach-rail-tick"></span><em class="ach-rail-tip">${art}<span><small>${_esc(marker.band)}</small><b>${_esc(marker.label)}</b></span></em></button>`;
+        return `${marker.showBand ? `<b class="ach-rail-year" style="--rail-y:${position}%">${_esc(marker.band)}</b>` : ''}<button type="button" class="${marker.showBand ? 'is-band ' : ''}${marker.fresh ? 'is-new' : ''}" style="--rail-y:${position}%" data-action="_achRailJump" data-id="${_esc(marker.item.id)}" data-ach-rail-id="${_esc(marker.item.id)}" data-rail-key="${_esc(_achRailKey(marker.item))}" aria-label="${_esc(marker.label)}"><span class="ach-rail-tick"></span><em class="ach-rail-tip">${art}<span><small>${_esc(marker.band)}</small><b>${_esc(marker.label)}</b></span></em></button>`;
       }).join('')}
     </div>
   </nav>`;
 }
 
-function _achEndHtml(items = []) {
-  const dates = items.map(item => parseDate(item.date)).filter(Boolean).sort((a, b) => a - b);
-  const months = dates.length
-    ? Math.max(1, (new Date(dates.at(-1)).getFullYear() - new Date(dates[0]).getFullYear()) * 12 + new Date(dates.at(-1)).getMonth() - new Date(dates[0]).getMonth() + 1)
-    : 0;
+function _achSummaryLabel(items) {
+  let first = Infinity, last = -Infinity;
+  for (const item of items) {
+    const timestamp = parseDate(item.date);
+    if (!timestamp) continue;
+    const date = new Date(timestamp);
+    const month = date.getFullYear() * 12 + date.getMonth();
+    first = Math.min(month, first);
+    last = Math.max(month, last);
+  }
+  return fmtPlural(items.length, 'souvenir') + (last >= first ? ` · ${last - first + 1} mois` : '');
+}
+
+function _achEndHtml(items, label) {
   const characters = new Set(items.flatMap(item => item.contributeurs || [])).size;
   const filtered = (STORE.filter || 'all') !== 'all' || (STORE.missionFilter || 'all') !== 'all' || _achSelectedCharIds().length || !!(STORE.search || '').trim();
   const reverse = (STORE.filter || 'all') === 'all' && STORE.galleryOrder === 'desc';
-  return `<footer class="ach-fresque-end"><span>✦</span><strong>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</strong><p>${fmtPlural(items.length, 'souvenir')}${months ? ` · ${months} mois d’aventure` : ''}${characters ? ` · ${fmtPlural(characters, 'personnage')}` : ''}</p><div>${STATE.isAdmin && !reverse ? '<button type="button" class="is-primary" data-action="openAchievementModal">+ Ajouter la suite</button>' : ''}${filtered ? '<button type="button" data-action="_achResetFilters">Voir toute la galerie</button>' : ''}<button type="button" data-action="_achScrollTop">Revenir au début</button></div></footer>`;
+  return `<footer class="ach-fresque-end"><strong>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</strong><p>${label}${characters ? ` · ${fmtPlural(characters, 'personnage')}` : ''}</p><div>${STATE.isAdmin && !reverse ? '<button type="button" class="is-primary" data-action="openAchievementModal">+ Ajouter la suite</button>' : ''}${filtered ? '<button type="button" data-action="_achResetFilters">Voir toute la galerie</button>' : ''}<button type="button" data-action="_achScrollTop">Revenir au début</button></div></footer>`;
 }
 
 // ── Rendu du contenu (filtre + vue) ──────────────────────────────────────────
@@ -2887,19 +2940,23 @@ async function _achRenderContent({ force=false } = {}) {
   const hall = contentEl.closest('.hall-root');
   const chronicle = STORE.view === 'timeline';
   hall.classList.toggle('is-chronicle', chronicle);
+  const displayMenu = hall.querySelector('.hall-display-pop');
+  if (displayMenu) displayMenu.hidden = STORE.view === 'missions';
+  const sortHelp = hall.querySelector('.hall-sort-help');
+  if (sortHelp) sortHelp.hidden = true;
   _achDisposeChronicle();
+  _achRailCleanup?.();
+  _achRailCleanup = null;
+  _achImageWarmCleanup?.();
+  _achImageWarmCleanup = null;
   if (chronicle) {
-    _destroyAchievementSortables();
-    _achRailCleanup?.();
-    _achRailCleanup = null;
-    _achImageWarmCleanup?.();
-    _achImageWarmCleanup = null;
     _achRenderChronicle(contentEl, all, filtered, filter !== 'all' || missionFilter !== 'all' || selectedCharIds.length > 0 || !!search, bulkBarHtml);
     return;
   }
   hall.querySelector('.ach-chronicle-compact').replaceChildren();
   const subtitle = hall.querySelector('.hall-command-title small');
-  if (subtitle.dataset.galleryText) subtitle.textContent = subtitle.dataset.galleryText;
+  const summary = _achSummaryLabel(filtered);
+  subtitle.textContent = summary;
 
   if (!filtered.length) {
     const catDef = ACH_CATS.find(c => c.id === filter);
@@ -2956,11 +3013,13 @@ async function _achRenderContent({ force=false } = {}) {
   const canSortSameDate = filter === 'all' && canManualSort && _achChapterGroups(filtered).some(({ items }) =>
     new Set(items.map(_achGalleryDay)).size < items.length
   );
-  const sortHint = isAdmin && canManualSort && (filter === 'all' ? canSortSameDate : filtered.length > 1)
-    ? `<p class="ach-manual-hint"><span aria-hidden="true">⠿</span> ${filter === 'all'
-      ? 'Même date · glissez les cartes avec leur poignée pour les réordonner.'
-      : 'Ordre de la catégorie · glissez les cartes avec leur poignée.'}</p>` : '';
-  contentEl.innerHTML = missionContextHtml + bulkBarHtml + _achNewBannerHtml(filtered) + sortHint;
+  if (sortHelp && isAdmin && canManualSort && (filter === 'all' ? canSortSameDate : filtered.length > 1)) {
+    sortHelp.hidden = false;
+    sortHelp.textContent = filter === 'all'
+      ? 'À date égale, utilise la poignée sur chaque image pour changer sa place.'
+      : 'Utilise les poignées des images pour modifier l’ordre de cette catégorie.';
+  }
+  contentEl.innerHTML = missionContextHtml + bulkBarHtml + _achNewBannerHtml(filtered);
   contentEl.appendChild(galleryEl);
 
   // Largeur au début du rendu par lots : si la fenêtre change pendant les lots,
@@ -2974,7 +3033,7 @@ async function _achRenderContent({ force=false } = {}) {
   _achObserveGalleryResize(galleryEl, layoutWidth);
   _achWarmCardPositionCache(galleryEl);
   _achInstallImageWarmup(galleryEl);
-  contentEl.insertAdjacentHTML('beforeend', _achEndHtml(filtered) + _achRailHtml(filtered));
+  contentEl.insertAdjacentHTML('beforeend', _achEndHtml(filtered, summary) + _achRailHtml(filtered));
   _achBindRail();
   _achUpdateMiniBar();
   _achLastRenderSignature=_achRenderSignature();
@@ -3057,7 +3116,7 @@ function _achSetGalleryOrder(order) {
 function _achFlashCard(id) {
   const card = document.querySelector(`[data-ach-id="${CSS.escape(id || '')}"]`);
   if (!card) return;
-  const reduced = STORE.view === 'timeline' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   card.scrollIntoView({ block: 'center', behavior: reduced ? 'instant' : 'smooth' });
   card.classList.remove('ach-flash');
   requestAnimationFrame(() => card.classList.add('ach-flash'));
@@ -3078,10 +3137,20 @@ function _achSlideshowChapterKey(item) {
   if (STORE.group === 'month') return _achMonthKey(item);
   return '';
 }
-function _achLightboxSequence() {
-  return STORE.view === 'timeline' && _achChronicleModel
-    ? _achChronicleModel.visible.flatMap(s => s.shown)
-    : _achFilteredItemsForCurrentState({ ordered: true });
+function _achLightboxSequence(currentId) {
+  if (STORE.view === 'timeline' && _achChronicleModel) return _achChronicleModel.visible.flatMap(s => s.shown);
+  const items = _achFilteredItemsForCurrentState({ ordered: true });
+  if (STORE.view === 'galerie' && STORE.group !== 'none') return _achChapterGroups(items).flatMap(group => group.items);
+  if (STORE.view === 'missions') {
+    // Un album ouvert depuis la mosaïque ne doit pas défiler vers une autre mission.
+    const current = items.find(entry => entry.id === (currentId || document.getElementById('ach-lightbox')?.dataset.itemId));
+    if (current) {
+      const missions = new Set((STORE.missions || []).map(m => m.id));
+      const key = item => missions.has(item.missionId) ? item.missionId : '__none';
+      return items.filter(entry => key(entry) === key(current));
+    }
+  }
+  return items;
 }
 function _achScheduleSlideshow() {
   if (!_achSlideshowTimer) return;
@@ -3103,7 +3172,9 @@ function _achAdvanceSlideshow() {
     if (overlay) {
       const chronicle = STORE.view === 'timeline';
       const reverse = chronicle ? STORE.timelineDesc : STORE.galleryOrder === 'desc';
-      overlay.insertAdjacentHTML('beforeend', `<div class="ach-lb-card ach-lb-card--end"><div><small>${chronicle ? 'Fin de la chronique' : 'Fin de la fresque'}</small><h2>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</h2><p>${fmtPlural(items.length, 'souvenir')} parcouru${items.length > 1 ? 's' : ''}</p><button type="button" data-action="_achRestartSlideshow">Recommencer</button></div></div>`);
+      overlay.insertAdjacentHTML('beforeend', `<div class="ach-lb-card ach-lb-card--end"><div><small>${chronicle ? 'Fin de la chronique' : 'Fin du diaporama'}</small><h2>${reverse ? 'Tout a commencé ici' : 'À suivre…'}</h2><p>${fmtPlural(items.length, 'souvenir')} parcouru${items.length > 1 ? 's' : ''}</p><button type="button" data-action="_achRestartSlideshow">Recommencer</button><button type="button" class="ach-lb-exit">Fermer le diaporama</button></div></div>`);
+      overlay.querySelector('.ach-lb-exit')?.addEventListener('click', () => overlay.querySelector('.ach-lb-close').click());
+      overlay.querySelector('.ach-lb-card--end button')?.focus();
     }
     return;
   }
@@ -3128,6 +3199,7 @@ function _achToggleSlideshow() {
     _achSlideshowTimer = null;
     document.querySelector('.ach-lb-slideshow')?.classList.remove('active');
     overlay?.classList.remove('is-slideshow');
+    overlay?.querySelector('.ach-lb-card')?.remove();
     overlay?.dispatchEvent(new Event('ach-lb-discussion-visibility'));
     return;
   }
@@ -3217,18 +3289,44 @@ function _achBulkClear() {
   _achRenderContentPreserveViewport({ force: true });
 }
 function _achSetMissionFilter(missionId) {
+  const previous = STORE.missionFilter;
   STORE.missionFilter = missionId || 'all';
-  _achRenderContentPreserveViewport();
+  const popup = document.querySelector('.hall-filter-pop');
+  if (popup?.open) {
+    popup.open = false;
+    popup.querySelector('summary')?.focus({ preventScroll:true });
+  }
+  if (STORE.view !== 'missions') return _achRenderContentPreserveViewport();
+  _achRenderContent().then(() => {
+    if (STORE.view !== 'missions') return;
+    if (STORE.missionFilter === 'all' && previous) {
+      const album = document.querySelector(`[data-album-id="${CSS.escape(previous)}"]`);
+      album?.scrollIntoView({ block: 'nearest' });
+      album?.querySelector('[data-action="_achSetMissionFilter"]')?.focus({ preventScroll:true });
+    } else {
+      _achCurrentScrollHost()?.scrollTo({ top: 0, behavior:'instant' });
+      document.querySelector('.ach-mission-return button')?.focus({ preventScroll:true });
+    }
+  });
 }
-function _achFilterMissionOptions(raw, input) {
-  const menu = input?.closest('.ach-mission-menu');
+function _achFilterOptions(raw, input) {
+  const menu = input?.closest('.ach-mission-menu, .ach-player-menu');
   if (!menu) return;
   const query = _normalize(raw);
   let visible = 0;
-  menu.querySelectorAll('[data-ach-mission-search]').forEach(option => {
-    const show = !query || (option.dataset.achMissionSearch || '').includes(query);
+  let section = null;
+  menu.querySelectorAll('.ach-mission-act, [data-ach-option-search]').forEach(option => {
+    if (option.classList.contains('ach-mission-act')) {
+      section = option;
+      section.hidden = true;
+      return;
+    }
+    const show = !query || (option.dataset.achOptionSearch || '').includes(query);
     option.hidden = !show;
-    if (show) visible++;
+    if (show) {
+      if (section) section.hidden = false;
+      visible++;
+    }
   });
   const empty = menu.querySelector('.ach-mission-search-empty');
   if (empty) empty.hidden = visible > 0;
@@ -3302,7 +3400,10 @@ function _achRemoveMiniFilter(kind) {
   if (kind === 'category') STORE.filter = 'all';
   else if (kind === 'mission') STORE.missionFilter = 'all';
   else if (kind === 'characters') _achSetSelectedCharIds([]);
-  else if (kind === 'search') STORE.search = '';
+  else if (kind === 'search') {
+    STORE.search = '';
+    document.querySelectorAll('#ach-search-input, #ach-mini-search-input').forEach(input => { input.value = ''; });
+  }
   _achRenderContentPreserveViewport({ force: true });
 }
 function _achSetChronicleMode(mode) {
@@ -3388,18 +3489,22 @@ function _achLightboxStripHtml(items, activeId) {
     const separator = group && group !== previousGroup ? `<span class="ach-lb-strip-separator" title="${_esc(label)}"></span>` : '';
     previousGroup = group;
     const category = _achCategoryFor(entry);
-    return `${separator}<button type="button" class="${entry.id === activeId ? 'active' : ''}" data-action="_achOpenLightbox" data-id="${_esc(entry.id)}" data-stop-propagation title="${_esc(entry.titre || 'Haut-Fait')}">${entry.imageUrl ? `<img src="${_esc(entry.imageUrl)}" alt="" loading="lazy" decoding="async">` : `<span>${entry.emoji || category.emoji}</span>`}</button>`;
+    return `${separator}<button type="button" class="${entry.id === activeId ? 'active' : ''}" data-action="_achOpenLightbox" data-id="${_esc(entry.id)}" data-stop-propagation title="${_esc(entry.titre || 'Haut-Fait')}">${entry.imageUrl ? `<img src="${_esc(entry.imageUrl)}" alt="" loading="lazy" decoding="async">` : `<span>${_esc(entry.emoji || category.emoji)}</span>`}</button>`;
   }).join('');
 }
 
 function _achRestoreLightboxTile(id) {
-  const card = document.querySelector(`[data-ach-id="${CSS.escape(id || '')}"]`);
+  const escaped = CSS.escape(id || '');
+  const card = document.querySelector(`[data-ach-id="${escaped}"], .ach-album-photo[data-id="${escaped}"]`);
   const host = document.getElementById('main-content');
   if (!card || !host) return;
+  card.focus({ preventScroll:true });
   const cardRect = card.getBoundingClientRect();
   const hostRect = host.getBoundingClientRect();
-  if (cardRect.bottom < hostRect.top + 60 || cardRect.top > hostRect.bottom) _achFlashCard(id);
-  else {
+  if (cardRect.bottom < Math.max(hostRect.top, 0) + 60 || cardRect.top > Math.min(hostRect.bottom, window.innerHeight)) {
+    if (card.matches('.ach-album-photo')) card.scrollIntoView({ block:'nearest' });
+    else _achFlashCard(id);
+  } else {
     card.classList.remove('ach-flash');
     requestAnimationFrame(() => card.classList.add('ach-flash'));
     setTimeout(() => card.classList.remove('ach-flash'), 1800);
@@ -3410,10 +3515,10 @@ function _achOpenLightbox(itemId) {
   const item = (STORE.lightboxItems || {})[itemId] || (STORE.items || []).find(a => a.id === itemId);
   if (!item || (!STATE.isAdmin && item.secret)) return;
   const cat       = _achCategoryFor(item);
-  const CHAR_COLS = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'];
+
   const chars     = sortCharactersForDisplay(STATE.characters || []);
   const contribs  = [...new Set(item.contributeurs || [])].map(id => chars.find(c => c.id === id)).filter(Boolean);
-  const navItems = _achLightboxSequence();
+  const navItems = _achLightboxSequence(item.id);
   const navIndex = navItems.findIndex(a => a.id === item.id);
   const prevItem = navIndex > 0 ? navItems[navIndex - 1] : null;
   const nextItem = navIndex >= 0 && navIndex < navItems.length - 1 ? navItems[navIndex + 1] : null;
@@ -3430,13 +3535,10 @@ function _achOpenLightbox(itemId) {
     <section class="ach-lb-contrib-section">
       <div class="ach-lb-section-title">Contributeurs</div>
       <div class="ach-lb-contribs">
-      ${contribs.map(c => {
-        const col = CHAR_COLS[(c.nom?.charCodeAt(0) || 0) % 6];
-        return `<span class="ach-lb-contrib" style="--c:${col}">
-          ${characterAvatarHtml(c, { className: 'ach-lb-contrib-av', border: `1px solid ${col}`, background: `${col}22`, color: col })}
-          ${_esc(c.nom || '?')}
-        </span>`;
-      }).join('')}
+      ${contribs.map(c => `<span class="ach-lb-contrib">
+        ${characterAvatarHtml(c, { className: 'ach-lb-contrib-av', border:'none', background:'var(--surface-3)', color:'var(--text)' })}
+        ${_esc(c.nom || '?')}
+      </span>`).join('')}
       </div>
     </section>` : '';
 
@@ -3445,11 +3547,15 @@ function _achOpenLightbox(itemId) {
   const mission = _missionFor(item);
   const adminTools = STATE.isAdmin ? `<div class="ach-lb-admin">
     <button type="button" data-action="_achEditFromLightbox" data-id="${_esc(item.id)}"><span aria-hidden="true">✎</span> Modifier</button>
-    <button type="button" class="${item.featured ? 'active' : ''}" data-action="_achToggleFeatured" data-id="${_esc(item.id)}"><span aria-hidden="true">☆</span> ${item.featured ? 'Retirer de la une' : 'Mettre à la une'}</button>
+    <button type="button" class="${item.featured ? 'active' : ''}" aria-pressed="${!!item.featured}" data-action="_achToggleFeatured" data-id="${_esc(item.id)}">${_achFeaturedLabel(item.featured)}</button>
     <button type="button" class="is-danger" data-action="_achDeleteFromLightbox" data-id="${_esc(item.id)}" aria-label="Supprimer" title="Supprimer"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M6 4V2.8h4V4m2 0-.6 9H4.6L4 4m2.4 2.2v4.5m3.2-4.5v4.5"/></svg></button>
   </div>` : '';
   const overlay = document.createElement('div');
   overlay.id = 'ach-lightbox';
+  overlay.setAttribute('role','dialog');
+  overlay.setAttribute('aria-modal','true');
+  overlay.setAttribute('aria-labelledby','ach-viewing-title');
+  overlay.tabIndex = -1;
   // theme-night : visionneuse sur fond noir dans les deux thèmes (tokens.css).
   overlay.className = `ach-lightbox-rich theme-night${_achSlideshowTimer ? ' is-slideshow' : ''}`;
   overlay.dataset.itemId = item.id;
@@ -3461,29 +3567,29 @@ function _achOpenLightbox(itemId) {
       <div class="ach-lb-crumb">${crumbArt}<span><small>${_esc(mission?.acte || 'Galerie')}</small><b>${_esc(mission?.titre || 'Hauts-Faits')}</b></span></div>
       <strong class="ach-lb-position">${navIndex + 1} / ${navItems.length}</strong>
       <span class="ach-lb-spacer"></span>
-      <button type="button" class="ach-lb-slideshow${_achSlideshowTimer ? ' active' : ''}" data-action="_achToggleSlideshow" data-stop-propagation>▶ <span>Diaporama</span></button>
+      <button type="button" class="ach-lb-slideshow${_achSlideshowTimer ? ' active' : ''}" aria-label="Diaporama" data-action="_achToggleSlideshow" data-stop-propagation>▶ <span>Diaporama</span></button>
       <button class="ach-lb-close" type="button" aria-label="Fermer" title="Fermer (Échap)">×</button>
     </header>
     <div class="ach-lb-frame" style="--c:${cat.color};--c-glow:${cat.glow};--c-line:${cat.line}">
       <div class="ach-lb-media${item.imageUrl ? '' : ' is-empty'}">
         ${item.imageUrl
           ? `<img class="ach-lb-image-rich" src="${_esc(item.imageUrl)}" alt="${_esc(item.nom || item.titre || '')}" decoding="async" data-ach-zoom title="Cliquer pour zoomer">`
-          : `<div class="ach-lb-empty-rich">${item.emoji || cat.emoji}</div>`}
+          : `<div class="ach-lb-empty-rich">${_esc(item.emoji || cat.emoji)}</div>`}
       </div>
       <aside class="ach-lb-info${item.imageUrl ? '' : ' is-empty'}">
-        <div class="ach-lb-cat" style="background:${cat.glow};border-color:${cat.line};color:${textColor(cat.color)}">${cat.emoji} ${cat.label}</div>
-        <div class="ach-lb-title">${_esc(item.titre || 'Haut-Fait')}</div>
+        <div class="ach-lb-cat"><i style="background:${_esc(cat.color)}"></i>${_esc(cat.label)}</div>
+        <h2 class="ach-lb-title" id="ach-viewing-title">${_esc(item.titre || 'Haut-Fait')}</h2>
         <div class="ach-lb-meta-line">${dateDisplay ? `<span class="ach-lb-date">${_esc(dateDisplay)}</span>` : ''}${secretHtml}</div>
         ${item.description ? `<div class="ach-lb-desc">${_esc(item.description)}</div>` : ''}
         ${_achLightboxContextHtml(item)}
-        ${contribsHtml || '<div class="ach-lb-muted">Aucun contributeur renseigné.</div>'}
-        ${_achLightboxRelatedHtml(item)}
+        ${contribsHtml}
+        ${_achLightboxRelatedHtml(item, navItems)}
         ${adminTools}
         ${achievementDiscussionHtml(item)}
       </aside>
     </div>
-    ${prevItem ? `<button class="ach-lb-nav ach-lb-nav--prev" type="button" data-action="_achOpenLightbox" data-id="${_esc(prevItem.id)}" data-stop-propagation title="${_esc(prevItem.titre || 'Haut-fait precedent')}">&lsaquo;</button>` : ''}
-    ${nextItem ? `<button class="ach-lb-nav ach-lb-nav--next" type="button" data-action="_achOpenLightbox" data-id="${_esc(nextItem.id)}" data-stop-propagation title="${_esc(nextItem.titre || 'Haut-fait suivant')}">&rsaquo;</button>` : ''}
+    ${prevItem ? `<button class="ach-lb-nav ach-lb-nav--prev" type="button" aria-label="Haut-fait précédent" data-action="_achOpenLightbox" data-id="${_esc(prevItem.id)}" data-stop-propagation title="${_esc(prevItem.titre || 'Haut-fait precedent')}">&lsaquo;</button>` : ''}
+    ${nextItem ? `<button class="ach-lb-nav ach-lb-nav--next" type="button" aria-label="Haut-fait suivant" data-action="_achOpenLightbox" data-id="${_esc(nextItem.id)}" data-stop-propagation title="${_esc(nextItem.titre || 'Haut-fait suivant')}">&rsaquo;</button>` : ''}
     <div class="ach-lb-strip" role="list">${_achLightboxStripHtml(navItems, item.id)}</div>
     ${navItems.length > 1 && navIndex >= 0 ? `<div class="ach-lb-progress">${navIndex + 1}<span>/</span>${navItems.length}</div>` : ''}
     <div class="ach-lb-slideshow-progress" aria-hidden="true"><span></span></div>
@@ -3520,7 +3626,9 @@ function _achOpenLightbox(itemId) {
     _achStopLightboxControls();
     overlay.dispatchEvent(new Event('ach-lb-teardown'));
     overlay.style.opacity = '0';
-    const returnId = overlay.dataset.itemId || _achLightboxReturnId;
+    const currentId = overlay.dataset.itemId;
+    const returnId = STORE.view === 'missions' && !document.querySelector(`.ach-album-photo[data-id="${CSS.escape(currentId)}"]`)
+      ? _achLightboxReturnId : currentId || _achLightboxReturnId;
     _achLightboxReturnId = '';
     setTimeout(() => {
       if (!overlay.isConnected) return;
@@ -3537,6 +3645,28 @@ function _achOpenLightbox(itemId) {
   });
   const mediaEl = overlay.querySelector('.ach-lb-media');
   const mediaImg = overlay.querySelector('.ach-lb-image-rich');
+  if (mediaImg) {
+    // Mesurer le visuel, pas les marges du cadre : le zoom démarre là où l'on clique.
+    const size = () => {
+      if (!mediaImg.naturalWidth || !mediaImg.naturalHeight) return;
+      mediaImg.style.setProperty('--photo-ratio', String(mediaImg.naturalWidth / mediaImg.naturalHeight));
+      mediaImg.style.setProperty('--photo-max', `${mediaImg.naturalWidth * 2}px`);
+      mediaImg.classList.add('is-ready');
+    };
+    mediaImg.addEventListener('load', size, { once:true });
+    if (mediaImg.complete) size();
+    mediaImg.setAttribute('role','button');
+    mediaImg.setAttribute('aria-label', 'Agrandir l’image');
+    mediaImg.tabIndex = 0;
+    mediaImg.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      e.preventDefault();
+      const bounds = mediaImg.getBoundingClientRect();
+      mediaImg.dispatchEvent(new MouseEvent('click', {
+        clientX: bounds.left + bounds.width/2, clientY: bounds.top + bounds.height/2,
+      }));
+    });
+  }
   // ── Déplacement (pan) à la souris quand l'image est zoomée ──
   // Maintenir le clic gauche et glisser fait défiler la zone visible ; un clic
   // simple (sans glisser) dézoome. Le tactile garde le scroll natif + swipe.
@@ -3579,6 +3709,7 @@ function _achOpenLightbox(itemId) {
     if (mediaEl.classList.contains('is-zoomed')) {
       mediaEl.classList.remove('is-zoomed');
       mediaImg.title = 'Cliquer pour zoomer';
+      mediaImg.setAttribute('aria-label', 'Agrandir l’image');
       mediaImg.style.removeProperty('width');
       mediaImg.style.removeProperty('height');
       mediaEl.scrollTo({ left: 0, top: 0 });
@@ -3595,6 +3726,7 @@ function _achOpenLightbox(itemId) {
 
     mediaEl.classList.add('is-zoomed');
     mediaImg.title = 'Cliquer pour dézoomer';
+    mediaImg.setAttribute('aria-label', 'Revenir à l’image entière');
     mediaImg.style.width = `${fitted.width * zoomFactor}px`;
     mediaImg.style.height = `${fitted.height * zoomFactor}px`;
     requestAnimationFrame(() => {
@@ -3611,8 +3743,20 @@ function _achOpenLightbox(itemId) {
     _achOpenLightbox(btn.dataset.id);
   }));
   _achLightboxKeyHandler = (e) => {
-    if (!overlay.isConnected || e.defaultPrevented || e.isComposing || isTypingTarget(e.target)) return;
-    if (e.key === 'Escape') return close();
+    if (!overlay.isConnected || e.defaultPrevented || e.isComposing) return;
+    if (e.key === 'Tab') {
+      const within = overlay.querySelector('.ach-lb-card--end') || overlay;
+      const stops = [...within.querySelectorAll('button:not(:disabled), a[href], input, textarea, select, [tabindex="0"], summary')]
+        .filter(el => el.getClientRects().length);
+      const first = stops[0], last = stops.at(-1);
+      if (first && (e.shiftKey ? (e.target === first || !stops.includes(e.target)) : e.target === last || !stops.includes(e.target))) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus({ preventScroll:true });
+      }
+      return;
+    }
+    if (isTypingTarget(e.target)) return;
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
     if (e.target?.closest?.('.ach-discussion')) return;
     if (e.key === ' ' && !e.target?.closest?.('button, a[href]')) { e.preventDefault(); _achToggleSlideshow(); return; }
     if (e.key === 'ArrowLeft' && prevItem) {
@@ -3626,6 +3770,7 @@ function _achOpenLightbox(itemId) {
   };
   document.addEventListener('keydown', _achLightboxKeyHandler);
   document.body.appendChild(overlay);
+  overlay.focus({ preventScroll:true });
   bindAchievementDiscussion(overlay, item);
   if (_achSlideshowTimer) _achScheduleSlideshow();
   requestAnimationFrame(() => overlay.querySelector('.ach-lb-strip button.active')?.scrollIntoView({ inline: 'center', block: 'nearest' }));
@@ -3847,7 +3992,7 @@ registerActions({
   _achBulkFeatured:      ()    => _achBulkFeatured(),
   _achBulkCategory:      (el)  => _achApplyBulkCategory(el.value),
   _achSetSearch:         (el)  => _achSetSearch(el.value),
-  _achFilterMissionOptions: (el) => _achFilterMissionOptions(el.value, el),
+  _achFilterOptions: (el) => _achFilterOptions(el.value, el),
   _achSetFilter:         (btn) => _achSetFilter(btn.dataset.val),
   _achSetMissionFilter:  (btn) => _achSetMissionFilter(btn.dataset.missionId),
   _achSetView:           (btn) => _achSetView(btn.dataset.val),

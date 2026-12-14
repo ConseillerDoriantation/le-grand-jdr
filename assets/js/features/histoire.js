@@ -910,7 +910,7 @@ function _renderDesList() {
   let html = !locked && low.length
     ? `<p class="dsa-note">${low.join(' · ')} : les personnages qui misent sur cette caractéristique auront peu d’occasions de briller.</p>`
     : '';
-  html += visible.map(skill => `<div class="dsa-row${skill.id === _desAdmin.fresh ? ' is-fresh' : ''}" draggable="${!locked}" data-des-row="${skill.id}">
+  html += visible.map(skill => `<div class="dsa-row${skill.id === _desAdmin.fresh ? ' is-fresh' : ''}" draggable="${!locked}" data-pointer-drag data-des-row="${skill.id}">
     <span class="dsa-handle" title="${locked ? 'Retirez le filtre pour réordonner' : 'Glisser pour réordonner'}">⠿</span>
     <input class="dsa-name${_desErrors(skill) ? ' is-invalid' : ''}" value="${_esc(skill.name)}" maxlength="40" data-input="_desNameInput" data-id="${skill.id}" aria-label="Nom de la compétence">
     <span class="dsa-tags" data-des-tags="${skill.id}">${_desTags(skill)}</span>

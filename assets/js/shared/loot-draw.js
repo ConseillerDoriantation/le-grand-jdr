@@ -7,7 +7,7 @@
 
 // Résout une formule de quantité/or : nombre brut ("3"), fourchette ("1-3"),
 // ou dés ("2d4", "1d6+2"). Retourne un entier ≥ 0.
-export function rollLootFormula(str) {
+export function rollLootFormula(str, { minimum = false } = {}) {
   const s = String(str ?? '').trim().toLowerCase().replace(/\s+/g, '');
   if (!s) return 0;
   if (/^\d+$/.test(s)) return parseInt(s, 10);
@@ -15,13 +15,14 @@ export function rollLootFormula(str) {
   if (range) {
     const lo = Math.min(+range[1], +range[2]);
     const hi = Math.max(+range[1], +range[2]);
-    return lo + Math.floor(Math.random() * (hi - lo + 1));
+    return minimum ? lo : lo + Math.floor(Math.random() * (hi - lo + 1));
   }
   const dice = s.match(/^(\d*)d(\d+)([+-]\d+)?$/);
   if (dice) {
     const n = Math.min(100, parseInt(dice[1] || '1', 10) || 1);
     const f = Math.max(1, parseInt(dice[2], 10) || 1);
     const bonus = dice[3] ? parseInt(dice[3], 10) : 0;
+    if (minimum) return Math.max(0, n + bonus);
     let total = 0;
     for (let i = 0; i < n; i++) total += 1 + Math.floor(Math.random() * f);
     return Math.max(0, total + bonus);
@@ -41,9 +42,10 @@ export function lootChanceHits(chance) {
 //   creature : { butins:[{itemId,nom,chance,quantite}], or }
 //   opts.draw  : true = applique chance + quantité aléatoire (tirage réel) ;
 //                false = prend tout, quantité = borne basse × count, sans chance.
-//   opts.count : nombre d'exemplaires (tokens groupés). L'or est jeté une fois.
+//   opts.count : chaque exemplaire a son butin et sa propre bourse.
 // Retourne { items:[{itemId,nom,qty}], gold }.
 export function drawCreatureLoot(creature, { draw = true, count = 1 } = {}) {
+  if (!Number.isSafeInteger(count) || count < 1) return { items: [], gold: 0 };
   const items = [];
   const push = (itemId, nom, qty) => {
     if (!itemId || qty <= 0) return;
@@ -51,19 +53,40 @@ export function drawCreatureLoot(creature, { draw = true, count = 1 } = {}) {
     if (ex) ex.qty += qty; else items.push({ itemId, nom: nom || 'Objet', qty });
   };
   const butins = Array.isArray(creature?.butins) ? creature.butins : [];
+  let gold = 0;
   if (draw) {
     for (let k = 0; k < count; k++) {
       butins.forEach(b => {
         if (!b?.itemId || !lootChanceHits(b.chance)) return;
         push(b.itemId, b.nom, Math.max(1, rollLootFormula(b.quantite)));
       });
+      if (creature?.or) gold += rollLootFormula(creature.or);
     }
   } else {
     butins.forEach(b => {
       if (!b?.itemId) return;
-      push(b.itemId, b.nom, (Math.max(1, parseInt(b.quantite, 10) || 1)) * count);
+      push(b.itemId, b.nom, Math.max(1, rollLootFormula(b.quantite, { minimum: true })) * count);
     });
+    gold = rollLootFormula(creature?.or, { minimum: true }) * count;
   }
-  const gold = creature?.or ? rollLootFormula(creature.or) : 0;
   return { items, gold };
+}
+
+// Tours égaux dans l'ordre des demandes, sans une itération par pièce d'or.
+// Un tour complet épuise au moins une demande, sauf le dernier tour partiel.
+export function allotFairLoot(entries, available) {
+  const allocations = Object.fromEntries(entries.map(([uid]) => [uid, 0]));
+  let waiting = entries.filter(([, claim]) => Number.isSafeInteger(claim?.qty) && claim.qty > 0);
+  let left = Number.isSafeInteger(available) ? available : 0;
+  while (left > 0 && waiting.length) {
+    const portion = Math.max(1, Math.floor(left / waiting.length));
+    for (const [uid, claim] of waiting) {
+      const n = Math.min(portion, claim.qty - allocations[uid], left);
+      allocations[uid] += n;
+      left -= n;
+      if (!left) break;
+    }
+    waiting = waiting.filter(([uid, claim]) => allocations[uid] < claim.qty);
+  }
+  return allocations;
 }

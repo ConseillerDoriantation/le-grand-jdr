@@ -1,10 +1,10 @@
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { loadCollectionWhere, updateInCol } from '../../data/firestore.js';
-import { showNotif } from '../../shared/notifications.js';
+import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { saveBuildPatch } from '../../shared/character-builds.js';
 
-import { getCharacterById } from '../../shared/character-state.js';
+import { canControlCharacter, getCharacterById } from '../../shared/character-state.js';
 // ══════════════════════════════════════════════
 // ÉDITION INLINE — TEXTE
 // ══════════════════════════════════════════════
@@ -141,9 +141,35 @@ export function inlineEditStatFromCard(event, charId, statKey, cardEl) {
   inlineEditStat(charId, statKey, baseEl);
 }
 
-// Édite la BASE d'une stat (MJ uniquement). stats[key] est recalculé = base + levelUps[key]
+// Le bandeau est présent sur tous les onglets. Un changement de score ne doit
+// pas démonter, entre autres, un brouillon du journal ou une saisie de la bourse.
+export async function saveSheetStats(c, patch) {
+  if (!c || !canControlCharacter(c) || charSession.getCurrentChar()?.id !== c.id) return false;
+  const before = { ...c };
+  const write = saveBuildPatch(c.id, c, patch);
+  const updated = c.builds;
+  charSession.syncSheet(before, c);
+  try {
+    await write;
+    return true;
+  } catch (error) {
+    // Une mise à jour plus récente (autre clic, changement de build ou
+    // snapshot) est prioritaire sur le retour arrière local.
+    if (c.builds === updated && getCharacterById(c.id, null) === c) {
+      const failed = { ...c };
+      for (const key of ['builds', 'activeBuildId', 'stats', 'statsLevelUps', 'statsBase']) c[key] = before[key];
+      charSession.syncSheet(failed, c);
+    }
+    notifySaveError(error);
+    return false;
+  }
+}
+
+// Édite la base d'une caractéristique ; les points du niveau restent séparés.
 export function inlineEditStat(charId, statKey, el) {
-  const c = getCharacterById(charId);
+  const c = getCharacterById(charId, null);
+  if (!c || !STATE.isAdmin) return;
+  const buildId = c.activeBuildId;
   const lvlUp = parseInt((c?.statsLevelUps||{})[statKey]) || 0;
   const cur = (c?.statsBase||{})[statKey] ?? Math.max(1, (parseInt((c?.stats||{})[statKey])||8) - lvlUp);
   const input = document.createElement('input');
@@ -151,28 +177,27 @@ export function inlineEditStat(charId, statKey, el) {
   input.value = cur;
   input.min = 1; input.max = 30;
   input.className = 'cs-inline-input cs-inline-num';
-  input.style.cssText = 'width:52px;font-size:1.3rem;font-weight:700;text-align:center;-moz-appearance:textfield;';
-
+  input.setAttribute('aria-label', 'Valeur de base');
+  input.style.width = '60px';
+  let cancelled = false;
   const save = async () => {
-    const val = Math.max(1, Math.min(30, parseInt(input.value)||cur));
-    const c = getCharacterById(charId);
-    if (!c) { input.replaceWith(el); return; }
-    c.stats         = c.stats || {};
-    c.statsBase     = c.statsBase || {};
-    c.statsLevelUps = c.statsLevelUps || {};
-    c.statsBase[statKey] = val;
-    c.stats[statKey] = val + (c.statsLevelUps[statKey] || 0);
-    await saveBuildPatch(charId, c, {
-      stats: c.stats,
-      statsBase: c.statsBase,
-      statsLevelUps: c.statsLevelUps,
-    });
-    input.replaceWith(el);
-    charSession.renderSheet(c, charSession.getCurrentCharTab());
-    showNotif('Base mise à jour !','success');
+    const val = Math.max(1, Math.min(30, parseInt(input.value, 10) || cur));
+    const current = getCharacterById(charId, null);
+    if (input.isConnected) input.replaceWith(el);
+    if (cancelled || !current || current.activeBuildId !== buildId || val === Number(cur)) return;
+    if (await saveSheetStats(current, {
+      stats: { ...current.stats, [statKey]: val + (parseInt(current.statsLevelUps?.[statKey], 10) || 0) },
+      statsBase: { ...current.statsBase, [statKey]: val },
+    })) showNotif('Base mise à jour !','success');
   };
-  input.addEventListener('blur', save);
-  input.addEventListener('keydown', e=>{ if(e.key==='Enter') input.blur(); if(e.key==='Escape'){input.replaceWith(el);} });
+  input.addEventListener('blur', save, { once:true });
+  input.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancelled = e.key === 'Escape';
+    input.blur();
+  });
   el.replaceWith(input);
   input.focus();
   input.select();

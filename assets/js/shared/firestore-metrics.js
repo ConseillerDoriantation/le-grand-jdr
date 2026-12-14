@@ -10,6 +10,21 @@ let _startedAt = Date.now();
 //  - oneShotReads         : lectures ponctuelles (getDoc/getDocs, transactions).
 const _totals = { reads: 0, writes: 0, cacheReads: 0, initialListenerReads: 0, liveListenerReads: 0, oneShotReads: 0, listenerSnapshots: 0 };
 const _paths = new Map();
+// Écran affiché lors de la réception, pas nécessairement celui qui a ouvert
+// le flux (ex. présence et notifications). Ne jamais mémoriser l'id de fiche.
+const _pageReads = new Map();
+function _recordPage(path, count, source) {
+  const page = globalThis.location?.hash?.match(/^#\/?([a-zA-Z0-9_-]+)/)?.[1] || 'ouverture';
+  const collection = metricCollectionName(path);
+  const key = page + ':' + collection;
+  let row = _pageReads.get(key);
+  if (!row) {
+    row = { page, collection, reads: 0, initialReads: 0, liveReads: 0, oneShotReads: 0 };
+    _pageReads.set(key, row);
+  }
+  row.reads += count;
+  row[source] += count;
+}
 // Écritures ventilées par « forme » : collection + type d'opération + champs
 // touchés (ex. vttTokens · update col,row). Repère l'ACTION qui coûte : chaque
 // écriture d'un doc abonné est relue par chaque client connecté.
@@ -51,6 +66,7 @@ export function recordFirestoreRead(path, count = 1, { cache = false, listener =
   }
   // Trois sources exclusives : `initial` n'a de sens que pour un abonnement.
   const isInitial = listener && initial;
+  _recordPage(path, safeCount, !listener ? 'oneShotReads' : isInitial ? 'initialReads' : 'liveReads');
   if (!listener) {
     _totals.oneShotReads += safeCount;
     bucket.oneShotReads += safeCount;
@@ -131,6 +147,20 @@ export function firestoreMetricsSnapshot() {
   const byWrite = [..._writeShapes.values()]
     .map(entry => ({ ...entry }))
     .sort((a, b) => (b.writes - a.writes) || a.collection.localeCompare(b.collection) || a.shape.localeCompare(b.shape));
+  const pageSources = [..._pageReads.values()].map(row => ({ ...row })).sort((a, b) => b.reads - a.reads);
+  const byPage = [];
+  for (const { page, collection, reads, initialReads, liveReads, oneShotReads } of pageSources) {
+    let total = byPage.find(row => row.page === page);
+    if (!total) {
+      total = { page, reads: 0, initialReads: 0, liveReads: 0, oneShotReads: 0, primary: collection };
+      byPage.push(total);
+    }
+    total.reads += reads;
+    total.initialReads += initialReads;
+    total.liveReads += liveReads;
+    total.oneShotReads += oneShotReads;
+  }
+  byPage.sort((a, b) => b.reads - a.reads);
   return {
     startedAt: new Date(_startedAt).toISOString(),
     elapsedMinutes: Math.max(0, Math.round((Date.now() - _startedAt) / 6000) / 10),
@@ -138,6 +168,7 @@ export function firestoreMetricsSnapshot() {
     lastMinute: _recent.reduce((sum, entry) => sum + entry.count, 0),
     byCollection,
     byPath,
+    byPage, pageSources,
     byWrite,
     note: 'Estimation client : la console Firebase reste la source de facturation officielle.',
   };
@@ -154,6 +185,7 @@ export function resetFirestoreMetrics() {
   _totals.oneShotReads = 0;
   _totals.listenerSnapshots = 0;
   _paths.clear();
+  _pageReads.clear();
   _writeShapes.clear();
   _recent.length = 0;
 }
@@ -187,6 +219,7 @@ export function usageHistoryEntry(snapshot = firestoreMetricsSnapshot(), now = D
     oneShotReads: snapshot.oneShotReads || 0,
     writes: snapshot.writes,
     top,
+    pages: snapshot.byPage || [],
     topWrites: (snapshot.byWrite || []).slice(0, HISTORY_TOP_WRITES),
   };
 }
@@ -231,6 +264,13 @@ if (typeof window !== 'undefined') {
   api.reset = resetFirestoreMetrics;
   api.print = () => console.table(firestoreMetricsSnapshot().byCollection);
   api.printDocs = () => console.table(firestoreMetricsSnapshot().byPath);
+  // par écran, hors cache : firebaseUsage.parcours('vtt') pour le détail.
+  api.parcours = page => {
+    const { byPage, pageSources } = firestoreMetricsSnapshot();
+    const rows = page ? pageSources.filter(row => row.page === page) : byPage;
+    console.table(rows);
+    return rows;
+  };
   // printWrites() : écritures par action (collection + champs modifiés).
   api.printWrites = () => console.table(firestoreMetricsSnapshot().byWrite);
   // history() : tous les chargements gardés (la colonne `actuel` marque celui-ci).
@@ -239,9 +279,9 @@ if (typeof window !== 'undefined') {
     _saveHistory();
     const list = lsJson.get(HISTORY_KEY, []);
     const current = new Date(_startedAt).toISOString();
-    if (index == null) { console.table(list.map(({ top, ...row }) => ({ ...row, actuel: row.startedAt === current }))); return list; }
+    if (index == null) { console.table(list.map(({ top, pages, topWrites, ...row }) => ({ ...row, actuel: row.startedAt === current }))); return list; }
     const entry = list.at(index);
-    if (entry) { console.table(entry.top); if (entry.topWrites?.length) console.table(entry.topWrites); }
+    if (entry) { if (entry.pages?.length) console.table(entry.pages); console.table(entry.top); if (entry.topWrites?.length) console.table(entry.topWrites); }
     return entry;
   };
   // seance() : la séance à analyser après une partie (voir pickSessionEntry).

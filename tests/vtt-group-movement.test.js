@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planGroupGridStep } from '../assets/js/features/vtt/vtt-group-movement.js';
+import { planGroupGridStep, groupDragOffset } from '../assets/js/features/vtt/vtt-group-movement.js';
 
 test('les flèches déplacent tout le groupe sans déformer sa formation', () => {
   const tokens=[
@@ -25,4 +25,12 @@ test('si un seul token touche le bord, aucun déplacement groupé n’est prépa
     { id:'b', col:4, row:2 },
   ], { dc:-1, dr:0, cols:8, rows:8 });
   assert.deepEqual(plan, { ok:false, reason:'bounds', tokenId:'a', moves:[] });
+});
+
+test('le glisser commun s’arrête au premier bord, y compris pour un grand pion ou la coulisse MJ', () => {
+  const origins = [{col:7,row:6,w:1,h:1}, {col:3,row:4,w:2,h:4}];
+  const grid = {cols:12,rows:10};
+  assert.deepEqual(groupDragOffset(origins,-4,-7,grid),{dc:-3,dr:-4});
+  assert.deepEqual(groupDragOffset(origins,7,3,grid),{dc:4,dr:2});
+  assert.deepEqual(groupDragOffset(origins,12,-7,grid,20),{dc:12,dr:-7});
 });

@@ -215,6 +215,42 @@ export function tokenRelationTone(source, target, friendlyAction = false) {
 }
 
 /** Métadonnées d'empreinte tactique, indépendantes du portrait rond. */
+// Géométrie en cases. L'espace entre deux pions est partagé à parts égales,
+// sans faire dépendre la largeur d'un nom d'un pion invisible pour le joueur.
+// Les entrées sont dans l'ordre de peinture, la dernière au-dessus de la pile.
+export function tokenCaptionSlots(entries) {
+  const occupied = new Set(), stacks = new Map(), slots = new Map();
+  for (const { id, col, row, w, h } of entries) {
+    const { width, height } = tokenFootprintMeta(w, h);
+    const bottom = row + height - 1;
+    const key = `${col}:${row}`;
+    let pile = stacks.get(key);
+    if (!pile) stacks.set(key, pile = []);
+    pile.push(id);
+    for (let y = row; y <= bottom; y++) {
+      for (let x = col; x < col + width; x++) occupied.add(`${x}:${y}`);
+    }
+    slots.set(id, { col, bottom, width, left:0, right:0, below:false });
+  }
+  for (const pile of stacks.values()) {
+    for (const id of pile) {
+      const slot = slots.get(id);
+      slot.count = pile.length;
+      slot.top = id === pile.at(-1);
+      if (!slot.top) continue;
+      const { col, bottom, width } = slot;
+      const free = (x, y) => !occupied.has(`${x}:${y}`);
+      for (let i = 1; i <= 2 && free(col - i, bottom); i++) slot.left += .5;
+      for (let i = 0; i < 2 && free(col + width + i, bottom); i++) slot.right += .5;
+      slot.below = true;
+      for (let x = Math.floor(col-slot.left); x < col+width+slot.right; x++) {
+        if (!free(x, bottom+1)) { slot.below = false; break; }
+      }
+    }
+  }
+  return slots;
+}
+
 export function tokenFootprintMeta(width = 1, height = 1) {
   const w = Math.max(1, Math.min(5, parseInt(width) || 1));
   const h = Math.max(1, Math.min(5, parseInt(height) || 1));
@@ -292,6 +328,47 @@ export function tokenMovementMeta(baseMovement = 6, bonusMovement = 0, movedCell
   const used = Math.max(0, finiteOrZero(movedCells));
   const remaining = Math.max(0, maximum - used);
   return { maximum, used, remaining, exhausted: maximum > 0 && remaining === 0 };
+}
+
+// Largeur de la zone hors commandes. Des emplacements entiers évitent de
+// masquer la moitié d'un nom derrière le chrono ou une flèche.
+export function ribbonLayout(width, total) {
+  const size = Math.max(0, Math.floor(width));
+  const compact = size + 4 < total * 116;
+  const arrows = compact && size >= 252 && size + 4 < total * 66;
+  const available = arrows ? size - 60 : size;
+  const visible = compact ? Math.max(1, Math.min(total, Math.floor((available + 4) / 66))) : Math.max(1, total);
+  const slot = Math.min(compact ? 112 : 156, Math.floor((available + 4) / visible) - 4);
+  return { compact, arrows, visible, slot };
+}
+
+// Même liste pour le ruban, son détail et la commande « Suivant ».
+// Côté joueur les rangs sont recalculés sans laisser de trous révélateurs.
+export function turnParticipants(tokens, pageId, admin) {
+  if (!pageId) return [];
+  return Object.values(tokens || {})
+    .filter(entry => admin || !entry?.data || !('shape' in entry) || entry.shape?.visible?.())
+    .map(entry => entry?.data || entry)
+    .filter(t => t?.id && t.pageId === pageId && ['player','npc','enemy'].includes(t.type)
+      && (admin || (t.visible !== false && t.type !== 'enemy')));
+}
+
+export function turnCursor(order, activeId) {
+  const pos = order.indexOf(activeId);
+  const last = pos >= 0 && pos === order.length - 1;
+  return { pos, last, next:order[last ? 0 : pos + 1] ?? null };
+}
+
+// Déplacer un rang ne change ni l'ordre relatif des autres participants
+// ni le pion dont c'est le tour, y compris pour un ordre mixte PJ/ennemis.
+export function moveInTurnOrder(order, id, delta) {
+  const from = order.indexOf(id);
+  const to = clamp(from + Math.trunc(Number(delta) || 0), 0, order.length - 1);
+  if (from < 0 || from === to) return order;
+  const next = order.slice();
+  next.splice(from,1);
+  next.splice(to,0,id);
+  return next;
 }
 
 export function normalizeTokenTurnOrder(storedOrder = [], tokens = [], getName = token => token?.name || token?.id || '') {

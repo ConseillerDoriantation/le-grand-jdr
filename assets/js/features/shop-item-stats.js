@@ -5,7 +5,7 @@
 // (schéma legacy `for/dex/…` OU texte libre `stats`), texte d'affichage, rareté.
 // Réutilisé par shop.js et shop-export.js.
 // ══════════════════════════════════════════════════════════════════════════════
-import { statShort as _statShort } from '../shared/char-stats.js';
+import { getItemBaseStatBonus, statShort as _statShort } from '../shared/char-stats.js';
 import { _norm } from '../shared/html.js';
 import { RARETE_NAMES } from '../shared/rarity.js';
 import {
@@ -84,9 +84,19 @@ export function _getRareteNum(value) {
   return stars > 0 ? stars : 0;
 }
 
+// Pour les filtres et les étiquettes, respecter le même ordre de priorité
+// que la fiche de personnage. Le texte libre reste lisible sur les anciens objets.
+export function shopDisplayStats(item = {}) {
+  const values = _parseLegacyStats(item);
+  for (const stat of ITEM_STATS) {
+    values[stat.store] = getItemBaseStatBonus(item, stat.key, values[stat.store]);
+  }
+  return values;
+}
+
 export function _getItemStatFilterKeys(item = {}) {
   const keys = new Set();
-  const parsed = _parseLegacyStats(item);
+  const parsed = shopDisplayStats(item);
 
   ITEM_STATS.forEach(stat => {
     if (parseInt(parsed[stat.store]) || 0) keys.add(stat.key);

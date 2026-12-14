@@ -66,14 +66,14 @@ test('le rendu Relations reste inline et ne lit les PNJ qu’à la demande', () 
   assert.doesNotMatch(source, /onclick=/);
 });
 
-test('le CSS reprend les trois colonnes et les adaptations du handoff', () => {
+test('le répertoire et les deux avis partagent la largeur puis alternent sur mobile', () => {
   const css = readFileSync(new URL('../assets/css/characters.css', import.meta.url), 'utf8');
   assert.match(css, /\.rl\s*\{[^}]*width:100%; max-width:none/);
-  assert.match(css, /\.journal-shell\s*\{[^}]*width:\s*100%[^}]*max-width:\s*none/s);
-  assert.match(css, /\.rl-hd,\.rl-row\s*\{[^}]*grid-template-columns:minmax\(180px,\.95fr\) minmax\(0,1\.35fr\) minmax\(0,1fr\) 16px/);
-  assert.match(css, /\.rl-sec\.solo \.rl-hd,\.rl-sec\.solo \.rl-row\s*\{[^}]*minmax\(0,2\.35fr\)/);
-  assert.match(css, /@container \(max-width:860px\)/);
-  assert.match(css, /@container \(max-width:680px\)/);
+  assert.match(css, /\.journal-shell\s*\{[^}]*width:100%; min-width:0/);
+  assert.match(css, /\.rl-split\s*\{[^}]*grid-template-columns:clamp\(315px,30%,540px\) minmax\(0,1fr\)/);
+  assert.match(css, /\.rl-ed\s*\{[^}]*grid-template-columns:minmax\(0,1\.68fr\) minmax\(0,1fr\)/);
+  assert.match(css, /@container contacts \(max-width:1160px\)\s*\{\s*\.rl-ed\s*\{\s*grid-template-columns:minmax\(0,1fr\)/);
+  assert.match(css, /@container contacts \(max-width:739px\)[\s\S]*\[data-detail=false\] \.rl-detail, \.rl-split\[data-detail=true\] \.rl-index \{ display:none/);
 });
 
 test('le lien Réseau ouvre les liens déclarés et garde une route partageable sans sélection', () => {

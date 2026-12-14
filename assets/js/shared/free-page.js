@@ -797,9 +797,9 @@ function readerNavHtml(deck, currentId, previousId = '') {
   const prev = slides[index - 1] || null;
   const next = slides[index + 1] || null;
   return `<div class="free-page-reader-nav" data-fpe-reader-nav>
-    <button type="button" data-fpe-reader-slide="${_esc(prev?.id || '')}" ${prev ? '' : 'disabled'} aria-label="Diapo precedente">‹</button>
+    <button type="button" data-fpe-reader-slide="${_esc(prev?.id || '')}" ${prev ? '' : 'disabled'} aria-label="Diapo précédente">‹</button>
     <div class="free-page-reader-dots">
-      ${slides.map((slide, dotIndex) => `<button type="button" class="${slide.id === currentId ? 'is-active' : ''}" data-fpe-reader-slide="${_esc(slide.id)}" title="${_esc(slide.title || `Diapo ${dotIndex + 1}`)}">${dotIndex + 1}</button>`).join('')}
+      ${slides.map((slide, dotIndex) => `<button type="button" ${slide.id === currentId ? 'aria-current="page"' : ''} class="${slide.id === currentId ? 'is-active' : ''}" data-fpe-reader-slide="${_esc(slide.id)}" title="${_esc(slide.title || `Diapo ${dotIndex + 1}`)}">${dotIndex + 1}</button>`).join('')}
     </div>
     <button type="button" data-fpe-reader-slide="${_esc(next?.id || '')}" ${next ? '' : 'disabled'} aria-label="Diapo suivante">›</button>
     ${previousId && !slides.some((slide) => slide.id === previousId) ? `<button type="button" data-fpe-reader-slide="${_esc(previousId)}">Retour</button>` : ''}
@@ -881,7 +881,7 @@ export function freePageEditorHtml({ id = 'free-page-editor', page, legacyHtml =
         <select class="free-page-select free-page-select--compact" data-fpe-grid-field="size" title="Taille de grille">
           ${GRID_SIZES.map((size) => `<option value="${size}" ${grid.size === size ? 'selected' : ''}>${size}px</option>`).join('')}
         </select>
-        <select class="free-page-select free-page-select--compact" data-fpe-editor-field="zoom" title="Zoom d'edition">
+        <select class="free-page-select free-page-select--compact" data-fpe-editor-field="zoom" aria-label="Zoom de la diapo" title="Zoom de la diapo">
           ${EDITOR_ZOOMS.map((zoom) => `<option value="${zoom}" ${zoom === 100 ? 'selected' : ''}>${zoom}%</option>`).join('')}
         </select>
         <button type="button" class="free-page-tool" data-fpe-action="fit-zoom" title="Adapter la diapo a l'espace disponible">Adapter</button>
@@ -977,6 +977,26 @@ function bindSingleFreePageEditor(editor) {
   editor.style.setProperty('--free-page-editor-zoom', '1');
   const zoomSelect = editor.querySelector('[data-fpe-editor-field="zoom"]');
   if (zoomSelect) zoomSelect.value = '100';
+  // Tant qu'aucun zoom manuel n'a été choisi, suivre la largeur du cadre
+  // (panneau latéral, changement d'orientation, éditeur intégré au Guide…).
+  const workspace = editor.querySelector('.free-page-workspace');
+  if (workspace && typeof ResizeObserver !== 'undefined') {
+    let width;
+    const toolbar = editor.querySelector('.free-page-toolbar');
+    const observer = new ResizeObserver(entries => {
+      if (!editor.isConnected) return observer.disconnect();
+      for (const entry of entries) {
+        if (entry.target === toolbar) {
+          editor.style.setProperty('--bar-h', `${toolbar.offsetHeight + 10}px`);
+        } else if (width !== entry.contentRect.width && entry.contentRect.width) {
+          width = entry.contentRect.width;
+          if (!editor.__freePageManualZoom) fitEditorZoom(editor, true);
+        }
+      }
+    });
+    observer.observe(workspace);
+    if (toolbar) observer.observe(toolbar);
+  }
   editor.__freePageSavedSnapshot = freePageEditorSnapshot(editor);
   editor.__freePageHasUnsavedChanges = () => freePageEditorHasUnsavedChanges(editor);
   setEditorDirty(editor, false);
@@ -2049,6 +2069,7 @@ function applyDeckFormat(editor, nextFormat) {
   if (size) size.textContent = `${format.width} × ${format.height}`;
   renderBlocks(editor, null);
   renderInspector(editor);
+  if (!editor.__freePageManualZoom) fitEditorZoom(editor, true);
 }
 
 function handleGridField(editor, target) {
@@ -2064,6 +2085,7 @@ function handleGridField(editor, target) {
 
 function handleEditorField(editor, target) {
   if (target.dataset.fpeEditorField !== 'zoom') return;
+  editor.__freePageManualZoom = true;
   const zoom = EDITOR_ZOOMS.includes(Number(target.value)) ? Number(target.value) : 100;
   target.querySelector('[data-fpe-fit-option]')?.remove();
   editor.style.setProperty('--free-page-editor-zoom', String(zoom / 100));
@@ -2078,27 +2100,29 @@ export function fitFreePageEditorIfOverflowing(root) {
   editors.forEach((editor) => {
     const workspace = editor.querySelector('.free-page-workspace');
     const stage = editor.querySelector('[data-fpe-stage]');
-    if (workspace && stage && stage.getBoundingClientRect().width > workspace.clientWidth) fitEditorZoom(editor);
+    if (workspace && stage && stage.getBoundingClientRect().width > workspace.clientWidth) fitEditorZoom(editor, true);
   });
 }
 
-function fitEditorZoom(editor) {
+function fitEditorZoom(editor, automatic = false) {
   const workspace = editor.querySelector('.free-page-workspace');
   const stage = editor.querySelector('[data-fpe-stage]');
   if (!workspace || !stage) return;
-  const rect = workspace.getBoundingClientRect();
-  const availableW = Math.max(320, rect.width - 22);
+  if (!workspace.clientWidth) return;
+  editor.__freePageManualZoom = false;
+  const css = getComputedStyle(workspace);
+  const availableW = workspace.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
   const currentZoom = Number.parseFloat(getComputedStyle(editor).getPropertyValue('--free-page-editor-zoom')) || 1;
   const baseWidth = stage.getBoundingClientRect().width / currentZoom
     || PAGE_WIDTH * formatEditorWidthScale(editor.__freePageDeck?.format);
-  const rawZoom = Math.min(200, availableW / baseWidth * 100);
-  const zoom = Math.max(10, Math.floor(rawZoom));
+  const rawZoom = Math.min(automatic ? 100 : 200, availableW / baseWidth * 100);
+  const zoom = Math.max(1, Math.floor(rawZoom));
   editor.style.setProperty('--free-page-editor-zoom', String(zoom / 100));
   const select = editor.querySelector('[data-fpe-editor-field="zoom"]');
   if (select) {
     select.querySelector('[data-fpe-fit-option]')?.remove();
     if (!EDITOR_ZOOMS.includes(zoom)) {
-      select.insertAdjacentHTML('afterbegin', `<option value="${zoom}" data-fpe-fit-option>${zoom}% adapte</option>`);
+      select.insertAdjacentHTML('afterbegin', `<option value="${zoom}" data-fpe-fit-option>${zoom}%</option>`);
     }
     select.value = String(zoom);
   }
@@ -3864,7 +3888,7 @@ function renderSlides(editor) {
 
 function slideThumbHtml(slide, index, active) {
   const page = normalizeSingleFreePage(slide.page);
-  return `<article class="free-page-slide-thumb ${active ? 'is-active' : ''} ${slide.hidden ? 'is-hidden' : ''}" data-fpe-slide-id="${_esc(slide.id)}" draggable="true">
+  return `<article class="free-page-slide-thumb ${active ? 'is-active' : ''} ${slide.hidden ? 'is-hidden' : ''}" data-fpe-slide-id="${_esc(slide.id)}" draggable="true" data-pointer-drag="[data-fpe-slide-drag]">
     <button type="button" class="free-page-slide-preview" data-fpe-slide-action="select" style="${stageStyle(page)}" title="Ouvrir cette diapo">
       ${page.blocks.slice().sort((a, b) => (a.z || 0) - (b.z || 0)).map((block) => slidePreviewBlockHtml(block, page.width, page.height)).join('')}
     </button>
@@ -4582,7 +4606,7 @@ function layersInspectorHtml(editor) {
 
 function layerRowHtml(layer, active) {
   const isNav = layer.id === NAV_BLOCK_ID;
-  return `<div class="free-page-layer-row ${active ? 'is-active' : ''} ${layer.hidden ? 'is-hidden-layer' : ''}" data-layer-id="${_esc(layer.id)}" ${isNav ? '' : 'draggable="true"'}>
+  return `<div class="free-page-layer-row ${active ? 'is-active' : ''} ${layer.hidden ? 'is-hidden-layer' : ''}" data-layer-id="${_esc(layer.id)}" ${isNav ? '' : 'draggable="true" data-pointer-drag'}>
     <button type="button" class="free-page-layer-main" data-fpe-layer-action="select" data-layer-id="${_esc(layer.id)}">
       <span>${layerIcon(layer.type)}</span>
       <strong>${_esc(layer.label)}</strong>
@@ -5875,7 +5899,18 @@ function renderReaderSlide(reader, deck, slide, previousId = '') {
   reader.dataset.freePageCurrentSlide = slide.id;
   reader.dataset.freePagePreviousSlide = previousId || '';
   reader.style.setProperty('--free-page-ratio', `${page.width}/${page.height}`);
+  const focused = reader.querySelector('[data-fpe-reader-nav]')?.contains(document.activeElement);
   reader.innerHTML = `${readerStageHtml(deck, slide, previousId)}${readerNavHtml(deck, slide.id, previousId)}`;
+  const current = reader.querySelector('[data-fpe-reader-nav] [aria-current="page"]');
+  if (current) {
+    // Centrer le numéro seulement dans le rail, sans remonter le document.
+    const strip = current.parentElement;
+    if (strip.scrollWidth > strip.clientWidth) {
+      strip.scrollLeft = current.getBoundingClientRect().left - strip.getBoundingClientRect().left
+        - (strip.clientWidth - current.offsetWidth) / 2;
+    }
+    if (focused) current.focus({ preventScroll: true });
+  }
 }
 
 function showReaderTooltip(block) {

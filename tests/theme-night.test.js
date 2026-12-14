@@ -22,9 +22,13 @@ test('les composants sombres par conception portent .theme-night', () => {
     ['assets/js/features/npcs.js', /class="npc-equip-picker theme-night"/],
     ['assets/js/features/npcs.js', /class="npc-equip-manual theme-night"/],
     ['assets/js/features/achievements.js', /ach-lightbox-rich theme-night/],
-    ['assets/js/features/vtt/vtt-fog.js', /'vtt-fog-ctx theme-night'/],
   ];
   for (const [file, pattern] of islands) assert.match(read(file), pattern, file);
+});
+
+test('la palette des structures suit désormais les deux thèmes', () => {
+  assert.doesNotMatch(read('assets/js/features/vtt/vtt-fog.js'), /vtt-fog-ctx theme-night/);
+  assert.match(read('assets/css/vtt.css'), /\.vtt-fog-ctx\s*\{[^}]*background:\s*var\(--surface-1\);\s*color:\s*var\(--text\)/);
 });
 
 // Couleurs de données (rareté, joueur, stat) : luminosité plafonnée le jour,

@@ -34,7 +34,7 @@ import {
 } from './shop-export.js';
 import {
   ITEM_STATS, ITEM_STAT_BY_KEY,
-  _parseLegacyStats, _legacyStatsTextFromData,
+  _parseLegacyStats, shopDisplayStats, _legacyStatsTextFromData,
   _formatDegatsStatsText, _legacyToucherTextFromData,
   _getRareteNum, _getItemStatFilterKeys,
 } from './shop-item-stats.js';
@@ -201,6 +201,8 @@ const _SHOP_ICONS = {
   image: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-9 8"/>',
   swap: '<path d="M4 8h13l-3-3M20 16H7l3 3"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
+  select: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>',
+  edit: '<path d="m16 4 4 4-12 12-5 1 1-5L16 4Zm0 0 2-2 4 4-2 2"/>',
 };
 function _shopIcon(name, cls = 'shc-svg') {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${_SHOP_ICONS[name] || ''}</svg>`;
@@ -266,7 +268,18 @@ function toggleFav(id) {
   // Atelier ouvert : on le rafraîchit ; catalogue : résultats + compteurs seulement.
   if (document.getElementById('atelier-items-col')) _renderAtelier();
   else if (document.getElementById('sh-items-results')) {
-    _refreshSmartFiltersFromCache();
+    if (_smartFilters.has('fav')) _refreshSmartFiltersFromCache();
+    else {
+      const smart = document.getElementById('sh-smart');
+      if (smart) smart.innerHTML = _renderSmartChips();
+      const on = f.has(id);
+      document.querySelectorAll(`.shc-card-fav[data-id="${CSS.escape(id)}"]`).forEach(btn => {
+        btn.classList.toggle('is-on', on);
+        btn.title = on ? 'Retirer des favoris' : 'Ajouter aux favoris';
+        btn.setAttribute('aria-pressed', String(on));
+        btn.textContent = on ? '★' : '☆';
+      });
+    }
     _syncCommerceChrome();
   }
   else renderShop();
@@ -392,18 +405,29 @@ function _renderManageMenu() {
   const opt = (action, label, title) =>
     `<button type="button" class="shc-manage-opt" role="menuitem" data-sh-action="${action}" title="${title}">${label}</button>`;
   return `<details class="shc-manage">
-    <summary class="shc-btn" aria-label="Gérer la boutique">Gérer <span class="shc-caret" aria-hidden="true">⌄</span></summary>
+    <summary class="shc-btn" aria-label="Gérer la boutique" title="Gérer la boutique">
+      <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-cog"/></svg>
+      <span>Gérer</span><span class="shc-caret" aria-hidden="true">⌄</span>
+    </summary>
     <div class="shc-manage-menu" role="menu">
-      ${opt('openItemModal', '＋ Nouvel article', 'Créer un article')}
-      ${opt('openCatModal', '📁 Nouvelle catégorie', 'Créer une catégorie')}
+      ${opt('openItemModal', 'Nouvel article', 'Créer un article')}
+      ${opt('openCatModal', 'Nouvelle catégorie', 'Créer une catégorie')}
       <hr>
-      ${opt('openWeaponFmts', '⚔️ Types d’arme', 'Gérer les types d’arme et leurs techniques')}
-      ${opt('openRarities', '★ Raretés', 'Gérer les raretés')}
-      ${opt('openArtisanStg', '⚒️ Artisanat', 'Fabrication, amélioration, reforge et démontage')}
+      ${opt('openWeaponFmts', 'Types d’arme', 'Gérer les types d’arme et leurs techniques')}
+      ${opt('openRarities', 'Raretés', 'Gérer les raretés')}
+      ${opt('openArtisanStg', 'Artisanat', 'Fabrication, amélioration, reforge et démontage')}
       <hr>
-      ${opt('openExport', '⬆️ Export / Import', 'Exporter ou importer la boutique')}
+      ${opt('openExport', 'Exporter ou importer', 'Exporter ou importer la boutique')}
     </div>
   </details>`;
+}
+
+function _shopWallet(gold, cart) {
+  const projection = cart.total
+    ? `<span>après panier : </span><i aria-hidden="true">→ </i>${_fmtOr(cart.remaining)}`
+    : 'solde';
+  return `<span><span class="sh-char-strip-or-val" id="sh-char-or-value">${_fmtOr(gold)}</span><small>or</small></span>
+    <em class="sh-char-strip-after${cart.remaining < 0 ? ' is-negative' : ''}" aria-label="${cart.total ? `Solde après panier : ${_fmtOr(cart.remaining)} or` : 'Solde'}">${projection}</em>`;
 }
 
 export async function renderShop() {
@@ -452,15 +476,7 @@ export async function renderShop() {
   if (!content) return;
 
   let html = `<div class="sh-page sh-page--v2">`;
-  const visibleShopItems = _visibleItems();
-  const visibleShopCats = _visibleCats();
-  const pageContext = _shopSection === 'atelier'
-    ? 'Composer et comparer un équipement avant achat'
-    : _shopSection === 'artisan'
-      ? 'Améliorer, sertir et recycler son équipement'
-      : `${visibleShopItems.length} article${visibleShopItems.length !== 1 ? 's' : ''} · ${visibleShopCats.length} catégorie${visibleShopCats.length !== 1 ? 's' : ''}`;
-
-  // ── Char-strip riche (avatar + select + or proéminent) ──
+  // Le contexte reste le même dans les trois sections.
   const activeChar = _getActiveShopChar();
   const chars      = _getShopChars();
   const charStripHtml = chars.length ? (() => {
@@ -471,10 +487,9 @@ export async function renderShop() {
     const avatar = (c, size) => characterAvatarHtml(c, { size, border: '1px solid rgba(255,255,255,.16)' });
     const subOf = (c) => [c?.niveau ? `Niv.${c.niveau}` : '', c?.classe ? _esc(c.classe) : ''].filter(Boolean).join(' · ');
     const orPill = `<span class="sh-char-strip-or" id="sh-char-or-display" title="Solde du personnage">
-          <span><span class="sh-char-strip-or-val" id="sh-char-or-value">${_fmtOr(or)}</span><small>or</small></span>
-          <em class="sh-char-strip-after${cartSummary.remaining < 0 ? ' is-negative' : ''}">${cartSummary.total ? `après panier : ${_fmtOr(cartSummary.remaining)}` : 'solde'}</em>
+          ${_shopWallet(or, cartSummary)}
         </span>`;
-    const triggerInner = `${avatar(activeChar, 36)}
+    const triggerInner = `${avatar(activeChar, 32)}
         <span class="sh-char-picker-copy"><strong>${_esc(activeChar?.nom || '?')}</strong>${subOf(activeChar) ? `<small>${subOf(activeChar)}</small>` : ''}</span>`;
 
     // Un seul personnage : pas de menu, juste la carte identité.
@@ -508,28 +523,18 @@ export async function renderShop() {
       </div>`;
   })() : '';
 
+  const tools = `<div class="sh-topbar-tools">
+    <div class="sh-topbar-character">${charStripHtml}</div>
+    <button type="button" class="shc-btn" data-sh-action="openShopHistory" title="Historique des objets achetés et vendus" aria-label="Historique">${_shopIcon('receipt')}<span class="shc-btn-lbl">Historique</span></button>
+    ${_renderManageMenu()}
+  </div>`;
   html += `
-    <header class="sh-page-top sh-topbar sh-topbar--v2">
+    <header class="sh-page-top">
       <div class="sh-page-top-in">
-        <div class="sh-page-top-row">
-          <div class="sh-page-brand sh-topbar-title-wrap">
-            <h1 class="sh-topbar-title">Boutique</h1>
-            <small class="sh-topbar-subtitle">${_esc(pageContext)}</small>
-          </div>
-
-          <div class="sh-topbar-tools">
-            <div class="sh-topbar-character">${charStripHtml}</div>
-            <button type="button" class="shc-btn" data-sh-action="openShopHistory" title="Historique des objets achetés et vendus" aria-label="Historique">${_shopIcon('receipt')}<span class="shc-btn-lbl">Historique</span></button>
-            ${_renderManageMenu()}
-          </div>
-        </div>
-  `;
-
-  html += `
       <nav class="sh-page-tabs" role="tablist" aria-label="Sections de la boutique">
         <button type="button" class="sh-page-tab ${_shopSection === 'shop' ? 'active' : ''}"
           data-sh-action="setSection" data-section="shop" data-nav-page="shop" data-nav-sub="shop" role="tab" aria-selected="${_shopSection === 'shop'}">
-          ${_shopIcon('bag')} Boutique${_cartTotals(activeChar).count ? `<span class="sh-page-tab-count">${_cartTotals(activeChar).count}</span>` : ''}
+          ${_shopIcon('bag')} Boutique<span class="sh-page-tab-count"${_cartTotals(activeChar).count ? '' : ' hidden'}>${_cartTotals(activeChar).count}</span>
         </button>
         <button type="button" class="sh-page-tab ${_shopSection === 'atelier' ? 'active' : ''}"
           data-sh-action="setSection" data-section="atelier" data-nav-page="shop" data-nav-sub="atelier" role="tab" aria-selected="${_shopSection === 'atelier'}">
@@ -540,6 +545,7 @@ export async function renderShop() {
           ${_shopIcon('hammer')} Amélioration
         </button>
       </nav>
+      ${tools}
       </div>
     </header>
 
@@ -687,7 +693,7 @@ function _renderCatalogHead(st, foldedGroups = st.groups) {
   const viewBtn = (v, label, svg) => `<button type="button" class="shc-view-btn${_shopView === v ? ' is-on' : ''}"
     data-sh-action="setView" data-view="${v}" aria-pressed="${_shopView === v}" title="${label}" aria-label="${label}">${svg}</button>`;
   return `<div class="shc-head">
-    <div class="shc-title">
+    <div class="shc-title${cat.id ? '' : ' is-home'}">
       <span class="shc-title-ico" aria-hidden="true">${ico}</span>
       <div class="shc-title-txt">
         <h2>${_esc(cat.nom)}${cat.masquee ? ` <span class="shc-title-eye" title="Masquée aux joueurs">${eyeIcon(true)}</span>` : ''}</h2>
@@ -719,8 +725,10 @@ function _renderCatalogHead(st, foldedGroups = st.groups) {
       <div class="shc-view" role="group" aria-label="Affichage des articles">
         ${viewBtn('grille', 'Grille', _SVG_GRID)}${viewBtn('liste', 'Liste', _SVG_LIST)}
       </div>
-      ${edit ? `<button type="button" class="shc-btn shc-bulk-mode${_bulkMode ? ' is-on' : ''}" data-sh-action="bulkMode" aria-pressed="${_bulkMode}">${_bulkMode ? '✓ Terminer' : '☑ Sélectionner'}</button>
-      <button type="button" class="shc-btn is-primary" data-sh-action="openItemModal" title="Créer un article${isRealCat ? ' dans cette catégorie' : ''}">＋ Article</button>` : ''}
+      ${edit ? `<button type="button" class="shc-btn shc-bulk-mode${_bulkMode ? ' is-on' : ''}" data-sh-action="bulkMode" aria-pressed="${_bulkMode}" title="${_bulkMode ? 'Terminer la sélection' : 'Sélectionner plusieurs articles'}" aria-label="${_bulkMode ? 'Terminer la sélection' : 'Sélectionner plusieurs articles'}">
+        ${_shopIcon('select')}<span>${_bulkMode ? 'Terminer' : 'Sélectionner'}</span>
+      </button>
+      <button type="button" class="shc-btn is-primary" data-sh-action="openItemModal" title="Créer un article${isRealCat ? ' dans cette catégorie' : ''}" aria-label="Créer un article">${_shopIcon('plus')}<span>Article</span></button>` : ''}
     </div>
   </div>`;
 }
@@ -728,11 +736,11 @@ function _renderCatalogHead(st, foldedGroups = st.groups) {
 // ── Suggestions personnalisées (favoris, budget, progression) ─────────────────
 // Parlent au joueur ; les critères propres aux objets restent dans « Filtres ».
 const SMART_META = [
-  { k: 'fav',     ico: '★',  lbl: 'Favoris',             tip: 'Articles marqués ☆ en favori' },
-  { k: 'payable', ico: '🪙', lbl: 'Abordable',           tip: 'Articles que ton personnage peut payer' },
-  { k: 'boost',   ico: '⚡', lbl: 'Booste ma stat',      tip: 'Articles qui augmentent la stat principale du personnage' },
-  { k: 'upgrade', ico: '▲',  lbl: 'Meilleur que l’équipé', tip: 'Meilleurs que l’objet équipé au même emplacement (stat principale ou CA)' },
-  { k: 'new',     ico: '✨', lbl: 'Nouveautés',          tip: 'Ajouts récents du MJ' },
+  { k: 'fav',     lbl: 'Favoris',             tip: 'Articles marqués ☆ en favori' },
+  { k: 'payable', lbl: 'Dans mon budget',           tip: 'Articles que ton personnage peut payer' },
+  { k: 'boost',   lbl: 'Bonus de stat',      tip: 'Articles qui augmentent la stat principale du personnage' },
+  { k: 'upgrade', lbl: 'Gain d’équipement', tip: 'Meilleurs que l’objet équipé au même emplacement (stat principale ou CA)' },
+  { k: 'new',     lbl: 'Nouveautés',          tip: 'Ajouts récents du MJ' },
 ];
 
 function _renderSmartChips() {
@@ -742,14 +750,14 @@ function _renderSmartChips() {
     const unavailable = CHAR_SMART_KINDS.has(m.k) && !ctx.char;
     const on = !unavailable && _smartFilters.has(m.k);
     const n = unavailable ? 0 : base.filter(it => _shopItemMatchesSmart(it, m.k, ctx)).length;
-    const lbl = m.k === 'boost' && ctx.char && ITEM_STAT_BY_KEY[ctx.primary] ? `Booste ${ITEM_STAT_BY_KEY[ctx.primary].short}` : m.lbl;
+    const lbl = m.k === 'boost' && ctx.char && ITEM_STAT_BY_KEY[ctx.primary] ? `Bonus ${ITEM_STAT_BY_KEY[ctx.primary].short}` : m.lbl;
     return `<button type="button" class="shc-chip shc-chip--${m.k}${on ? ' is-on' : ''}"
       data-sh-action="toggleSmart" data-smart="${m.k}" aria-pressed="${on}"${unavailable || (!n && !on) ? ' disabled' : ''}
       title="${_esc(unavailable ? 'Sélectionne un personnage' : m.tip)}">
-      <span class="shc-chip-ico" aria-hidden="true">${m.ico}</span>${_esc(lbl)}<span class="shc-chip-n">${unavailable ? '—' : n}</span>
+      ${_esc(lbl)}<span class="shc-chip-n">${unavailable ? '—' : n}</span>
     </button>`;
   }).join('');
-  return `<span class="shc-bar-lbl">${ctx.char?.nom ? `Pour ${_esc(ctx.char.nom)}` : 'Suggestions'}</span>${chips}`;
+  return chips;
 }
 
 function _renderFilterToggle(groups) {
@@ -898,7 +906,9 @@ function _renderResultsHtml(st) {
     </div>`;
   }
   const ctx = _cardCtx();
-  if (_view === 'home' && !st.hasFilters && !_bulkMode) return _renderHomeShelves(ctx);
+  if (_view === 'home' && _shopView === 'grille' && _filterSort === 'ordre' && !st.hasFilters && !_bulkMode) {
+    return _renderHomeShelves(ctx);
+  }
   const opts = { showCat: _view === 'home', sortable: STATE.isAdmin && _view === 'items' && !_bulkMode };
   // MJ, catégorie réelle, dernière page : tuile « + Nouvel article » en fin de liste.
   // Hors `.sh-sortable-item` → ignorée par le drag et le calcul d'ordre.
@@ -911,7 +921,30 @@ function _renderResultsHtml(st) {
   return bulkBar + body + _renderPagination(st.p, st.pages);
 }
 
-function _renderShelf(id, title, icon, color, items, subtitle, more = true, pick = false, category = null) {
+// Une suggestion met en avant la différence avec la tenue portée. Le rayon
+// conserve la fiche complète (et les outils de gestion du catalogue).
+function _shopPick(item, ctx) {
+  const cat = _cats.find(c => c.id === item.categorieId);
+  const st = _itemBuyState(item, ctx);
+  const { slot, diffs } = _itemDeltas(item, ctx.char);
+  const gains = diffs.filter(d => d.d > 0).slice(0, 2);
+  const reason = gains.length
+    ? gains.map(d => `${d.lbl} ${d.dice ? '↑' : '+' + d.d}`).join(' · ')
+    : slot || cat?.nom || '';
+  const label = _esc(item.nom || 'Sans nom');
+  const id = _esc(item.id);
+  return `<article class="sh-pick" data-item-id="${id}">
+    <button type="button" class="sh-pick-open" data-sh-action="openDetail" data-id="${id}" title="${label}">
+      <span class="sh-pick-img" aria-hidden="true"${_itemVisStyle(item)}>${item.image ? '' : _esc(_itemGlyph(item, _resolveItemTemplate(item), cat))}</span>
+      <span class="sh-pick-info"><strong>${label}</strong>
+        <span><span class="shc-price"><b>${_fmtOr(st.prix)}</b> or</span> <small>${_esc(reason)}</small></span>
+      </span>
+    </button>
+    ${_buyBtnHtml(item, ctx.char, st, { compact:true })}
+  </article>`;
+}
+
+function _renderShelf(ctx, id, title, icon, color, items, subtitle, more = true, pick = false, category = null) {
   const categoryImage = category?.image ? _catImageStyle(category) : '';
   return `<section class="shc-shelf${pick ? ' is-pick' : ''}" style="--shelf:${_esc(color || 'var(--gold)')}">
     <div class="shc-shelf-head">
@@ -922,7 +955,7 @@ function _renderShelf(id, title, icon, color, items, subtitle, more = true, pick
     </div>
     <div class="shc-shelf-scroll">
       <button type="button" class="shc-shelf-nav is-left" data-sh-action="shelfScroll" data-dir="-1" aria-label="Voir les articles précédents" hidden>${_shopIcon('chevronLeft')}</button>
-      <div class="shc-shelf-row">${items.map(item => _renderCard(item, _cardCtx(), { showCat: pick })).join('')}</div>
+      <div class="shc-shelf-row">${items.map(item => pick ? _shopPick(item, ctx) : _renderCard(item, ctx)).join('')}</div>
       <button type="button" class="shc-shelf-nav is-right" data-sh-action="shelfScroll" data-dir="1" aria-label="Voir les articles suivants">${_shopIcon('chevron')}</button>
     </div>
   </section>`;
@@ -947,16 +980,21 @@ function _renderHomeShelves(ctx) {
       .map(entry => entry.item);
     if (picks.length) {
       const affordable = picks.filter(item => (parseFloat(item.prix) || 0) <= ctx.remaining).length;
-      html += _renderShelf('pick', `Sélection pour ${_esc(ctx.char.nom || 'ton personnage')}`, _shopIcon('up'), 'var(--emerald)', picks,
+      html += _renderShelf(ctx, 'pick', `Sélection pour ${_esc(ctx.char.nom || 'ton personnage')}`, _shopIcon('up'), 'var(--emerald)', picks,
         `${_esc(ctx.profile?.summary || 'Selon ton équipement et tes caractéristiques')} · ${affordable} dans ton budget`, false, true);
     }
   }
   _visibleCats().forEach(cat => {
     const items = visible.filter(item => item.categorieId === cat.id);
     if (!items.length) return;
-    html += _renderShelf(cat.id, _esc(cat.nom || 'Catégorie'), _esc(cat.emoji || _catEmoji(cat.nom)), cat.couleur || 'var(--gold)', items.slice(0, 8),
+    html += _renderShelf(ctx, cat.id, _esc(cat.nom || 'Catégorie'), _esc(cat.emoji || _catEmoji(cat.nom)), cat.couleur || 'var(--gold)', items.slice(0, 8),
       `${items.length} article${items.length !== 1 ? 's' : ''}${cat.masquee ? ' · masquée aux joueurs' : ''}`, true, false, cat);
   });
+  const loose = _getBaseItems('__uncategorized__');
+  if (loose.length) {
+    html += _renderShelf(ctx, '__uncategorized__', 'Non classé', _shopIcon('bag'), '', loose.slice(0, 8),
+      `${loose.length} article${loose.length > 1 ? 's' : ''}`);
+  }
   return html || `<div class="shc-empty"><p>La boutique est vide.</p></div>`;
 }
 
@@ -1505,7 +1543,7 @@ function _statVisual(statKey) {
 }
 
 function _getStatBonusEntries(item = {}) {
-  const parsed = _parseLegacyStats(item);
+  const parsed = shopDisplayStats(item);
 
   return ITEM_STATS
     .map(stat => {
@@ -1641,7 +1679,7 @@ function _itemDeltas(item, char) {
 
 // Bouton panier partagé carte ↔ liste ↔ fiche. Une ligne déjà ajoutée devient
 // un stepper afin d'éviter l'ancienne modale de quantité.
-function _buyBtnHtml(item, hasChar, st, { detail = false } = {}) {
+function _buyBtnHtml(item, hasChar, st, { detail = false, compact = false } = {}) {
   const qty = _cartQty(item.id);
   const max = st.dispo == null ? 99 : st.dispo;
   if (qty) return `<div class="shc-step${detail ? ' is-detail' : ''}" data-sh-action="stop">
@@ -1649,6 +1687,10 @@ function _buyBtnHtml(item, hasChar, st, { detail = false } = {}) {
     <b>${qty}</b>
     <button type="button" data-sh-action="cartInc" data-id="${_esc(item.id)}" aria-label="Ajouter un exemplaire"${qty >= max || st.prix > (_shopSmartCtx().remaining) ? ' disabled' : ''}>＋</button>
   </div>`;
+  if (compact && !st.epuise) {
+    const hint = st.tropCher ? `Il manque ${_fmtOr(st.manque)} or` : `Ajouter ${_esc(item.nom || 'cet article')} au panier`;
+    return `<button type="button" class="sh-pick-add" data-sh-action="cartInc" data-id="${_esc(item.id)}" aria-label="${hint}" title="${hint}"${st.tropCher ? ' disabled' : ''}>${_shopIcon('plus')}</button>`;
+  }
   if (!hasChar)    return `<button type="button" class="shc-buy" disabled title="Sélectionne un personnage pour acheter">Ajouter</button>`;
   if (st.epuise)   return `<button type="button" class="shc-buy" disabled title="Cet article est épuisé">Épuisé</button>`;
   if (st.tropCher) return `<button type="button" class="shc-buy is-short" disabled title="Il te manque ${_fmtOr(st.manque)} or">Manque ${_fmtOr(st.manque)} or</button>`;
@@ -1656,15 +1698,15 @@ function _buyBtnHtml(item, hasChar, st, { detail = false } = {}) {
 }
 
 function _tryBtnHtml(item) {
-  return `<button type="button" class="shc-try" data-sh-action="openAtelier" data-id="${item.id}" title="Essayer dans l’Atelier" aria-label="Essayer dans l’Atelier">🪄</button>`;
+  return `<button type="button" class="shc-try" data-sh-action="openAtelier" data-id="${item.id}" title="Essayer dans l’Atelier" aria-label="Essayer dans l’Atelier">${_shopIcon('wand')}</button>`;
 }
 
 function _adminItemBtns(item, st) {
-  return `${st.epuise ? `<button type="button" class="shc-icon-btn" data-sh-action="restockItem" data-id="${item.id}" title="Restocker +1" aria-label="Restocker +1">📦</button>` : ''}
+  return `${st.epuise ? `<button type="button" class="shc-icon-btn" data-sh-action="restockItem" data-id="${item.id}" title="Restocker +1" aria-label="Restocker +1">${_shopIcon('plus')}</button>` : ''}
     <button type="button" class="shc-icon-btn" data-sh-action="toggleItemVis" data-id="${item.id}"
       title="${item.masque ? 'Rendre visible aux joueurs' : 'Masquer aux joueurs'}" aria-label="${item.masque ? 'Rendre visible' : 'Masquer'}">${eyeIcon(!!item.masque)}</button>
-    <button type="button" class="shc-icon-btn" data-sh-action="openItemModal" data-id="${item.id}" title="Modifier l’article" aria-label="Modifier l’article">✏️</button>
-    <button type="button" class="shc-icon-btn" data-sh-action="deleteItem" data-id="${item.id}" title="Supprimer l’article" aria-label="Supprimer l’article">🗑️</button>`;
+    <button type="button" class="shc-icon-btn" data-sh-action="openItemModal" data-id="${item.id}" title="Modifier l’article" aria-label="Modifier l’article">${_shopIcon('edit')}</button>
+    <button type="button" class="shc-icon-btn" data-sh-action="deleteItem" data-id="${item.id}" title="Supprimer l’article" aria-label="Supprimer l’article">${_shopIcon('trash')}</button>`;
 }
 
 // Visuels base64 différés : ~110 fonds de carte inlinés (~5 Mo) étaient analysés
@@ -1940,7 +1982,7 @@ async function _sellCurrentEquipForShop(slot, draft = null) {
   await sellInvItemFromShop(c.id, invIndex, { skipConfirm: true });
 }
 function _renderDetailPanelHtml() {
-  const item = _detailItemId && _items.find(entry => entry.id === _detailItemId);
+  const item = _detailItemId && _visibleItems().find(entry => entry.id === _detailItemId);
   if (!item) return '';
   const ctx = _cardCtx();
   const cat = _cats.find(entry => entry.id === item.categorieId);
@@ -1965,7 +2007,7 @@ function _renderDetailPanelHtml() {
   ];
   const desc = item.effet || item.description || '';
   const imageStyle = `${_itemColorVars(rar, cat)};${item.image
-    ? `background-image:url('${_esc(item.image)}');background-size:cover;background-position:center;`
+    ? `background-image:url('${_esc(item.image)}');background-size:contain;background-position:center;`
     : ''}`;
   const compareHtml = compare.slot ? `<div class="shc-detail-section">
     <div class="shc-detail-label">Comparé à ton équipement</div>
@@ -1981,26 +2023,34 @@ function _renderDetailPanelHtml() {
     </div>
   </div>` : '';
 
-  return `<div class="shc-detail-hero${item.image ? ' has-image' : ''}" style="${imageStyle}">
-      ${item.image ? '' : `<span class="shc-detail-glyph" aria-hidden="true">${_esc(_itemGlyph(item, tplKey, cat))}</span>`}
-      <button type="button" class="shc-detail-fav${_isFav(item.id) ? ' is-on' : ''}" data-sh-action="toggleFav" data-id="${_esc(item.id)}" aria-label="Favori">${_isFav(item.id) ? '★' : '☆'}</button>
-      <button type="button" class="shc-detail-close" data-sh-action="closeDetail" aria-label="Fermer">${_shopIcon('x')}</button>
-      ${rar.n ? `<span class="shc-detail-rarity" style="--rar:${_esc(rar.color)}">${'★'.repeat(rar.n)} ${_esc(rar.name)}</span>` : ''}
-      ${owned ? `<span class="shc-detail-owned">✓ Tu en as ×${owned}</span>` : ''}
-    </div>
+  return `<header class="shc-detail-hero">
+      <span class="shd-visual" aria-hidden="true" style="${imageStyle}">${item.image ? '' : _esc(_itemGlyph(item, tplKey, cat))}</span>
+      <div class="shd-heading">
+        <div class="shd-status">
+          ${rar.n ? `<span class="shc-rar" style="--rar:${_esc(rar.color)}">${'★'.repeat(rar.n)} ${_esc(rar.name)}</span>` : ''}
+          ${owned ? `<span>Possédé ×${owned}</span>` : ''}
+          ${item.masque && STATE.isAdmin ? '<span>Masqué</span>' : ''}
+        </div>
+        <h2>${_esc(item.nom || 'Article')}</h2>
+        ${typeLine ? `<p>${typeLine}</p>` : ''}
+      </div>
+      <div class="shd-actions">
+        <button type="button" class="shc-detail-close" data-sh-action="closeDetail" aria-label="Fermer">${_shopIcon('x')}</button>
+        <button type="button" class="shc-detail-fav${_isFav(item.id) ? ' is-on' : ''}" data-sh-action="toggleFav" data-id="${_esc(item.id)}" aria-pressed="${_isFav(item.id)}" aria-label="Favori" title="${_isFav(item.id) ? 'Retirer des favoris' : 'Ajouter aux favoris'}">${_isFav(item.id) ? '★' : '☆'}</button>
+      </div>
+    </header>
     <div class="shc-detail-body">
-      <div><h2>${_esc(item.nom || 'Article')}</h2><p class="shc-detail-type">${typeLine}</p></div>
       <div class="shc-detail-facts">${facts.map(fact => `<div><small>${_esc(fact.lbl)}</small><b${fact.color ? ` style="color:${fact.color}"` : ''}>${_esc(fact.val)}</b></div>`).join('')}</div>
       ${bonuses.length ? `<div class="shc-detail-pills">${bonuses.map(b => `<span class="shc-bonus" style="--stat:${b.color}">${b.short} ${b.val > 0 ? '+' : ''}${b.val}</span>`).join('')}</div>` : ''}
-      ${traits.length ? `<section class="shc-detail-traits"><div class="shc-detail-traits-head"><b>Traits</b><span class="shc-trait-legend"><i class="is-recyclable"></i> Recyclable <i class="is-bound"></i> Non recyclable</span></div><div class="shc-detail-pills">${traits.map(trait => _traitPurchasePill(item, trait, { detail: true })).join('')}</div><p>Un trait recyclable peut devenir un fragment au démontage. Un trait non recyclable reste lié à cet objet et sera perdu.</p></section>` : ''}
+      ${traits.length ? `<section class="shc-detail-traits"><div class="shc-detail-traits-head"><b>Traits</b></div><div class="shc-detail-pills">${traits.map(trait => _traitPurchasePill(item, trait, { detail: true })).join('')}</div><p>Un trait recyclable peut devenir un fragment au démontage. Un trait non recyclable reste lié à l’objet et ne peut pas être remplacé.</p></section>` : ''}
       ${desc ? `<p class="shc-detail-desc">${_esc(desc)}</p>` : ''}
       ${compareHtml}
     </div>
     <div class="shc-detail-foot">
-      ${STATE.isAdmin ? `<button type="button" class="shc-btn" data-sh-action="editFromDetail" data-id="${_esc(item.id)}">Modifier</button>` : ''}
+      ${STATE.isAdmin ? `<button type="button" class="shc-btn" data-sh-action="editFromDetail" data-id="${_esc(item.id)}" title="Modifier l’article" aria-label="Modifier l’article">${_shopIcon('edit')}</button>` : ''}
       <span class="shc-price${st.tropCher && !_cartQty(item.id) ? ' is-short' : ''}"><b>${_fmtOr(st.prix)}</b> or</span>
       <span class="shc-detail-spacer"></span>
-      ${compare.slot ? `<button type="button" class="shc-btn is-arcane" data-sh-action="tryFromDetail" data-id="${_esc(item.id)}">${_shopIcon('wand')}Essayer</button>` : ''}
+      ${compare.slot ? `<button type="button" class="shc-btn" data-sh-action="tryFromDetail" data-id="${_esc(item.id)}">${_shopIcon('wand')}Essayer</button>` : ''}
       ${_buyBtnHtml(item, !!ctx.char, st, { detail: true })}
     </div>`;
 }
@@ -2039,14 +2089,27 @@ function _renderCartPanelHtml() {
 function _renderCommerceOverlays() {
   const totals = _cartTotals();
   const hasCart = totals.count > 0 || totals.reprises > 0;
-  const detailOpen = !!(_detailItemId && _items.some(item => item.id === _detailItemId));
+  const detailOpen = !!(_detailItemId && _visibleItems().some(item => item.id === _detailItemId));
   const cartOpen = _cartOpen && hasCart;
   return `<div class="shc-commerce">
     <div class="shc-detail-scrim${detailOpen ? ' is-open' : ''}" data-sh-action="closeDetail"></div>
-    <aside class="shc-detail-sheet${detailOpen ? ' is-open' : ''}" id="shc-detail-sheet" role="dialog" aria-modal="true" aria-label="Fiche article">${_renderDetailPanelHtml()}</aside>
+    <aside class="shc-detail-sheet${detailOpen ? ' is-open' : ''}" id="shc-detail-sheet"${detailOpen ? '' : ' inert'} role="dialog" aria-modal="true" aria-label="Fiche article">${_renderDetailPanelHtml()}</aside>
     <button type="button" class="shc-cart-fab" id="shc-cart-fab" data-sh-action="cartToggle" aria-expanded="${_cartOpen}"${hasCart ? '' : ' hidden'}>${_shopIcon('cart')}Panier <span>${totals.count}</span><b>${_fmtOr(totals.total)} or</b></button>
     <section class="shc-cart-panel${cartOpen ? ' is-open' : ''}" id="shc-cart-panel" role="dialog" aria-label="Panier" aria-hidden="${!cartOpen}">${_renderCartPanelHtml()}</section>
   </div>`;
+}
+
+// Conserver la ligne d'action et le défilement dans le panier / la fiche.
+function _replaceShopPanel(panel, html, bodySelector) {
+  const active = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const top = panel.querySelector(bodySelector)?.scrollTop || 0;
+  panel.innerHTML = html;
+  const body = panel.querySelector(bodySelector);
+  if (body && top) body.scrollTop = top;
+  if (!active?.shAction || !panel.classList.contains('is-open')) return;
+  const target = Array.from(panel.querySelectorAll('[data-sh-action]:enabled'))
+    .find(el => el.dataset.shAction === active.shAction && el.dataset.id === active.id && el.dataset.slot === active.slot);
+  (target || panel.querySelector('.shc-step button:enabled, .shc-buy:enabled') || panel.querySelector('.shc-detail-close'))?.focus({ preventScroll:true });
 }
 
 function _syncCommerceChrome({ bump = false } = {}) {
@@ -2055,7 +2118,7 @@ function _syncCommerceChrome({ bump = false } = {}) {
   const hasCart = totals.count > 0 || totals.reprises > 0;
   if (!hasCart) _cartOpen = false;
   if (commerce) {
-    const detailOpen = !!(_detailItemId && _items.some(item => item.id === _detailItemId));
+    const detailOpen = !!(_detailItemId && _visibleItems().some(item => item.id === _detailItemId));
     const scrim = commerce.querySelector('.shc-detail-scrim');
     const sheet = commerce.querySelector('.shc-detail-sheet');
     const fab = commerce.querySelector('.shc-cart-fab');
@@ -2063,7 +2126,8 @@ function _syncCommerceChrome({ bump = false } = {}) {
     scrim?.classList.toggle('is-open', detailOpen);
     if (sheet) {
       sheet.classList.toggle('is-open', detailOpen);
-      sheet.innerHTML = _renderDetailPanelHtml();
+      sheet.inert = !detailOpen;
+      _replaceShopPanel(sheet, _renderDetailPanelHtml(), '.shc-detail-body');
     }
     if (fab) {
       fab.hidden = !hasCart;
@@ -2074,35 +2138,77 @@ function _syncCommerceChrome({ bump = false } = {}) {
       const open = _cartOpen && hasCart;
       panel.classList.toggle('is-open', open);
       panel.setAttribute('aria-hidden', String(!open));
-      panel.innerHTML = _renderCartPanelHtml();
+      _replaceShopPanel(panel, _renderCartPanelHtml(), '.shc-cart-lines');
     }
   }
   const char = _getActiveShopChar();
   const charTotals = _cartTotals(char);
   const wallet = document.getElementById('sh-char-or-display');
-  if (wallet) wallet.innerHTML = `<span><span class="sh-char-strip-or-val" id="sh-char-or-value">${_fmtOr(calcOr(char))}</span><small>or</small></span><em class="sh-char-strip-after${charTotals.remaining < 0 ? ' is-negative' : ''}">${charTotals.total ? `après panier : ${_fmtOr(charTotals.remaining)}` : 'solde'}</em>`;
+  if (wallet) wallet.innerHTML = _shopWallet(calcOr(char), charTotals);
+  const badge = document.querySelector('.sh-page-tab-count');
+  if (badge) {
+    badge.hidden = !totals.count;
+    badge.textContent = totals.count;
+  }
   const fab = document.getElementById('shc-cart-fab');
   if (bump && fab) { fab.classList.remove('is-bump'); void fab.offsetWidth; fab.classList.add('is-bump'); }
+}
+
+// Une variation du panier ne doit pas reconstruire les rayons illustrés, ni
+// remettre à zéro leur défilement horizontal. Refiltrer si le budget décide
+// effectivement des résultats, ou après une modification du stock.
+function _syncShopPrices() {
+  const root = document.getElementById('sh-items-results');
+  if (!root || _smartFilters.has('payable') || _filterSort === 'recommande') return _updateResults();
+  const byId = new Map(_items.map(item => [item.id, item]));
+  const ctx = _shopSmartCtx();
+  let affordable = 0;
+  root.querySelectorAll('[data-item-id]').forEach(row => {
+    const item = byId.get(row.dataset.itemId);
+    const action = row.querySelector('.shc-buy, .shc-step, .sh-pick-add');
+    if (!item || !action) return;
+    const compact = row.classList.contains('sh-pick');
+    const st = _itemBuyState(item, ctx);
+    const qty = _cartQty(item.id);
+    row.classList.toggle('is-in-cart', qty > 0);
+    row.querySelector('.shc-price')?.classList.toggle('is-short', st.tropCher && !st.epuise && !qty);
+    if (compact && st.prix <= ctx.remaining) affordable++;
+    const focus = action.contains(document.activeElement) && document.activeElement.dataset.shAction;
+    action.outerHTML = _buyBtnHtml(item, !!ctx.char, st, { compact });
+    if (focus) {
+      const next = row.querySelector(`[data-sh-action="${CSS.escape(focus)}"]:enabled`)
+        || row.querySelector('.shc-step button:enabled, .shc-buy:enabled, .sh-pick-add:enabled, .sh-pick-open');
+      (next || row).focus({ preventScroll:true });
+    }
+  });
+  const note = root.querySelector('.shc-shelf.is-pick .shc-shelf-head small');
+  if (note) note.textContent = `${ctx.profile?.summary || 'Selon ton équipement et tes caractéristiques'} · ${affordable} dans ton budget`;
 }
 
 function _refreshCommerceUi(opts = {}) {
   const smart = document.getElementById('sh-smart');
   if (smart) smart.innerHTML = _renderSmartChips();
-  _updateResults();
+  if (opts.cart) _syncShopPrices();
+  else _updateResults();
   _syncCommerceChrome(opts);
 }
 
-function openShopItemDetail(itemId) {
-  if (!_items.some(item => item.id === itemId)) return;
+let _itemOpener = null;
+function openShopItemDetail(itemId, opener = null) {
+  if (!_visibleItems().some(item => item.id === itemId)) return;
+  _itemOpener = opener || document.activeElement;
   _detailItemId = itemId;
-  _refreshCommerceUi();
-  requestAnimationFrame(() => document.querySelector('.shc-detail-close')?.focus({ preventScroll: true }));
+  _syncCommerceChrome();
+  document.querySelector('#shc-detail-sheet .shc-detail-close')?.focus({ preventScroll:true });
 }
 
 function _closeShopItemDetail() {
   if (!_detailItemId) return;
   _detailItemId = null;
-  _refreshCommerceUi();
+  _syncCommerceChrome();
+  const target = _itemOpener?.isConnected ? _itemOpener : document.getElementById('sh-search');
+  target?.focus({ preventScroll:true });
+  _itemOpener = null;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2232,14 +2338,14 @@ function _cartAdd(itemId) {
   if (state.epuise || (state.dispo !== null && qty >= state.dispo)) { showNotif('Stock insuffisant.', 'error'); return; }
   if (state.tropCher) { showNotif(`Il manque ${_fmtOr(state.manque)} or.`, 'error'); return; }
   _cart.set(itemId, qty + 1);
-  _refreshCommerceUi({ bump: true });
+  _refreshCommerceUi({ cart:true, bump:true });
 }
 
 function _cartRemove(itemId) {
   const qty = _cartQty(itemId) - 1;
   if (qty > 0) _cart.set(itemId, qty); else _cart.delete(itemId);
   if (!_cart.size && !_cartTrades.size) _cartOpen = false;
-  _refreshCommerceUi();
+  _refreshCommerceUi({ cart:true });
 }
 
 async function _payCart() {
@@ -2571,7 +2677,18 @@ function shopClearSearch() {
 }
 
 function _shopKeyboardQol(event) {
-  if (STATE.currentPage !== 'shop' && !document.querySelector('.sh-page--v2')) return;
+  if (event.defaultPrevented || !document.querySelector('.sh-page--v2') || event.target?.closest?.('.modal')) return;
+  if (_detailItemId && event.key !== 'Escape') {
+    if (event.key !== 'Tab') return;
+    const buttons = document.querySelectorAll('#shc-detail-sheet.is-open :is(button,input):enabled');
+    const start = buttons[0];
+    const end = buttons[buttons.length - 1];
+    if (start && event.target === (event.shiftKey ? start : end)) {
+      event.preventDefault();
+      (event.shiftKey ? end : start).focus();
+    }
+    return;
+  }
   if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.target?.matches?.('input, textarea, [contenteditable="true"]')) {
     const input = document.getElementById('sh-search');
     if (input) { event.preventDefault(); input.focus(); return; }
@@ -2579,9 +2696,9 @@ function _shopKeyboardQol(event) {
   if (event.key === 'Escape') {
     if (_detailItemId) { event.preventDefault(); _closeShopItemDetail(); return; }
     if (_cartOpen) { event.preventDefault(); _cartOpen = false; _syncCommerceChrome(); return; }
-    if (_filterSearch) { event.preventDefault(); shopClearSearch(); return; }
     const menu = document.querySelector('.shc-manage[open], .sh-char-picker[open]');
     if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); return; }
+    if (_filterSearch) { event.preventDefault(); shopClearSearch(); return; }
   }
   const search = event.target?.closest?.('#sh-search');
   if (search && (event.key === 'Enter' || event.key === 'ArrowDown')) {
@@ -2651,7 +2768,7 @@ function _refocus(selector) {
 function _focusKey() {
   const el = document.activeElement;
   if (el?.dataset?.smart) return `[data-smart="${el.dataset.smart}"]`;
-  if (el?.dataset?.shAction === 'toggleFav' && el.dataset.id) return `[data-sh-action="toggleFav"][data-id="${CSS.escape(el.dataset.id)}"]`;
+  if (!el?.closest('#shc-detail-sheet') && el?.dataset?.shAction === 'toggleFav' && el.dataset.id) return `[data-sh-action="toggleFav"][data-id="${CSS.escape(el.dataset.id)}"]`;
   return '';
 }
 
@@ -5101,7 +5218,7 @@ function _atelierBuildTabs() {
       const active = _atelier.buildId === build.id;
       if (_atelier.renaming === build.id) return `<span class="at3-build is-active"><input id="atelier-build-rename" value="${_esc(work?.name || build.name)}" maxlength="32" data-sh-action="atelierRenameInput" data-sh-on="input" aria-label="Nom du build"></span>`;
       return `<button type="button" class="at3-build${active ? ' is-active' : ''}" data-sh-action="atelierSelectBuild" data-id="${_esc(build.id)}" title="Double-clique pour renommer · clic droit pour les actions" data-atelier-build="${_esc(build.id)}">
-        ${_esc(work?.name || build.name)}${_atelierDirty(build.id) ? '<i class="at3-dirty" title="Modifications non enregistrées"></i>' : ''}<em>${Object.keys(work?.slots || build.slots || {}).length}</em>
+        <span>${_esc(work?.name || build.name)}</span>${_atelierDirty(build.id) ? '<i class="at3-dirty" title="Modifications non enregistrées"></i>' : ''}<em>${Object.keys(work?.slots || build.slots || {}).length}</em>
       </button>`;
     }).join('')}
     <button type="button" class="at3-build is-new" data-sh-action="atelierNewBuild">${_shopIcon('plus')}Nouveau</button>
@@ -5132,7 +5249,7 @@ function _renderAtelierDoll() {
     const area = _atelierSlotArea(slot);
     return `<button type="button" class="at3-slot${item ? '' : ' is-empty'}${changed ? ' is-changed' : ''}${active ? ' is-active' : ''}${locked ? ' is-locked' : ''}"
       ${area ? `style="grid-area:${area};--rar:${rare.color || 'var(--border-md)'}"` : `style="--rar:${rare.color || 'var(--border-md)'}"`}
-      data-sh-action="atelierSelectSlot" data-slot="${_esc(slot.id)}" ${locked ? 'disabled' : ''}>
+      aria-pressed="${active}" data-sh-action="atelierSelectSlot" data-slot="${_esc(slot.id)}" ${locked ? 'disabled' : ''}>
       ${changed && !locked ? `<span class="at3-slot-undo" data-sh-action="atelierRevertSlot" role="button" data-slot="${_esc(slot.id)}" title="Revenir à l'équipement actuel">${_shopIcon('undo')}</span>` : ''}
       <span class="at3-slot-icon"${visual.image ? ` style="background-image:url('${_esc(visual.image)}')"` : ''}>${locked ? _shopIcon('lock') : visual.image ? '' : _esc(visual.glyph)}</span>
       <small>${_esc(slot.label)}</small><b>${locked ? '2 mains' : item?.nom ? _esc(item.nom) : 'Vide'}</b>
@@ -5142,7 +5259,7 @@ function _renderAtelierDoll() {
   const work = _atelierWork();
   const money = _atelierMoney();
   const short = money.remaining < 0;
-  const summary = _atelier.buildId === 'equip' ? `<div class="at3-summary"><p class="at3-muted">C'est ton équipement réel. Choisis une pièce à droite : un nouveau build sera créé automatiquement pour l'essayer, sans modifier ta fiche.</p></div>` : `<div class="at3-summary">
+  const summary = _atelier.buildId === 'equip' ? `<div class="at3-summary"><p class="at3-muted">C'est ton équipement réel. Choisis une pièce : un nouveau build sera créé automatiquement pour l'essayer, sans modifier ta fiche.</p></div>` : `<div class="at3-summary">
     <div class="at3-label"><span>Coût du build</span></div>
     <div class="at3-cost${short ? ' is-short' : ''}"><b>${_fmtOr(money.net)}<i>or</i></b><span>${money.toBuy.length ? `${money.toBuy.length} à acheter` : 'Rien à acheter'}</span></div>
     ${money.alreadyOwned.length ? `<div class="at3-summary-line"><span>Déjà possédé</span><b class="is-up">${money.alreadyOwned.map(entry => _esc(entry.item.nom)).join(', ')}</b></div>` : ''}
@@ -5232,8 +5349,7 @@ function _renderAtelierStats() {
     </div>`;
 }
 
-function _atelierCandidateInfo(itemId) {
-  const current = _atelierSim();
+function _atelierCandidateInfo(itemId, current) {
   const next = _atelierSim(_atelier.draft, itemId);
   const diffs = current && next ? _atelierDiffs(current, next) : [];
   return { diffs, score: atelierGainScore(diffs) };
@@ -5247,65 +5363,104 @@ function _renderAtelierItems() {
   const locked = slot.id === _atelierSecondarySlot() && _atelierTwoHanded(_atelierItemById(ids[_atelierPrimarySlot()], _atelierPrimarySlot()));
   const owned = _atelierOwnedCounts();
   const equipped = _atelierEquippedIds();
-  const q = _norm(_atelier.q);
+  const baseline = _atelierSim();
+  const gold = calcOr(_getActiveShopChar());
+  const fromBag = new Set([...owned.keys(), ...Object.values(equipped)]);
   const rows = _atelierItemsForSlot(slot.id)
-    .filter(item => !q || _searchIncludes(_itemSearchText(item), q))
-    .filter(item => _atelier.src === 'all' || (_atelier.src === 'own' ? owned.has(item.id) || Object.values(equipped).includes(item.id) : !owned.has(item.id) && !Object.values(equipped).includes(item.id)))
-    .map(item => ({ item, ..._atelierCandidateInfo(item.id) }));
+    .filter(item => _atelier.src === 'all' || (_atelier.src === 'own') === fromBag.has(item.id))
+    .map(item => ({ item, ..._atelierCandidateInfo(item.id, baseline) }));
   const byName = (a, b) => (a.item.nom || '').localeCompare(b.item.nom || '', 'fr');
   rows.sort(_atelier.sort === 'prix'
-    ? (a, b) => ((owned.has(a.item.id) ? 0 : parseFloat(a.item.prix) || 0) - (owned.has(b.item.id) ? 0 : parseFloat(b.item.prix) || 0)) || byName(a, b)
+    ? (a, b) => ((fromBag.has(a.item.id) ? 0 : parseFloat(a.item.prix) || 0) - (fromBag.has(b.item.id) ? 0 : parseFloat(b.item.prix) || 0)) || byName(a, b)
     : _atelier.sort === 'rar'
       ? (a, b) => _getRareteNum(b.item.rarete) - _getRareteNum(a.item.rarete) || byName(a, b)
       : (a, b) => b.score - a.score || byName(a, b));
   const row = ({ item, diffs }) => {
     const active = currentId === item.id;
-    const own = owned.has(item.id) || Object.values(equipped).includes(item.id);
+    const own = fromBag.has(item.id);
     const eq = equipped[slot.id] === item.id;
     const stock = _itemDispo(item);
     const rarity = _itemRarity(item);
     const visual = _atelierItemVisual(item, slot);
     const price = own ? 0 : parseFloat(item.prix) || 0;
-    return `<button type="button" class="at3-item${active ? ' is-selected' : ''}${stock === 0 && !own ? ' is-out' : ''}" data-sh-action="atelierPickItem" data-id="${_esc(item.id)}" data-atelier-preview="${_esc(item.id)}" style="--rar:${rarity.color || 'var(--border-md)'}" ${locked ? 'disabled' : ''}>
+    return `<button type="button" class="at3-item${active ? ' is-selected' : ''}${stock === 0 && !own ? ' is-out' : ''}" data-sh-action="atelierPickItem" data-id="${_esc(item.id)}" data-atelier-preview="${_esc(item.id)}" aria-pressed="${active}" style="--rar:${rarity.color || 'var(--border-md)'}" ${locked ? 'disabled' : ''}>
       <span class="at3-item-icon"${visual.image ? ` style="background-image:url('${_esc(visual.image)}')"` : ''}>${visual.image ? '' : _esc(visual.glyph)}</span><span class="at3-item-copy"><b>${_esc(item.nom)}</b><small>${_esc([rarity.name, ..._itemTypeChips(item)].filter(Boolean).join(' · '))}</small><span>${active ? '<i>Dans ce build</i>' : diffs.length ? diffs.slice(0, 4).map(diff => `<i class="${diff.delta > 0 ? 'is-up' : 'is-down'}">${_esc(diff.label)} ${diff.delta > 0 ? '+' : ''}${Number(diff.delta.toFixed(1))}</i>`).join('') : '<i>Aucun effet chiffré</i>'}</span></span>
-      <span class="at3-item-side">${eq ? '<em>Équipé</em>' : own ? '<em class="is-owned">Possédé</em>' : `<strong class="${price > calcOr(_getActiveShopChar()) ? 'is-down' : ''}">${_fmtOr(price)} or</strong>`}${!own && stock === 0 ? '<em class="is-out">Épuisé</em>' : !own && stock !== null && stock < 3 ? `<em class="is-low">Plus que ${stock}</em>` : ''}</span>
+      <span class="at3-item-side">${eq ? '<em>Équipé</em>' : own ? '<em class="is-owned">Possédé</em>' : `<strong class="${price > gold ? 'is-down' : ''}">${_fmtOr(price)} or</strong>`}${!own && stock === 0 ? '<em class="is-out">Épuisé</em>' : !own && stock !== null && stock < 3 ? `<em class="is-low">Plus que ${stock}</em>` : ''}</span>
     </button>`;
   };
   let list = '';
   if (locked) list = `<div class="at3-warning at3-picker-warning">${_shopIcon('lock')}<span>Emplacement occupé par une arme à deux mains. Choisis une arme à une main pour le libérer.</span></div>`;
   if (currentId && !locked) list += `<button type="button" class="at3-item is-none" data-sh-action="atelierPickItem" data-id="" data-atelier-preview=""><span class="at3-item-icon">${_shopIcon('x')}</span><span class="at3-item-copy"><b>Laisser vide</b><small>Retirer la pièce de ce build</small></span></button>`;
   if (_atelier.src === 'all' && _atelier.sort === 'gain') {
-    const ownedRows = rows.filter(entry => owned.has(entry.item.id) || Object.values(equipped).includes(entry.item.id));
-    const shopRows = rows.filter(entry => !owned.has(entry.item.id) && !Object.values(equipped).includes(entry.item.id));
+    const ownedRows = rows.filter(entry => fromBag.has(entry.item.id));
+    const shopRows = rows.filter(entry => !fromBag.has(entry.item.id));
     if (ownedRows.length) list += `<div class="at3-picker-group">Dans ton inventaire</div>${ownedRows.map(row).join('')}`;
     if (shopRows.length) list += `<div class="at3-picker-group">En boutique</div>${shopRows.map(row).join('')}`;
   } else list += rows.map(row).join('');
-  if (!rows.length && !locked) list += '<div class="at3-empty">Aucune pièce ne correspond à ces filtres.</div>';
+  if (!locked) list += '<div class="at3-empty">Aucune pièce ne correspond à ces filtres.</div>';
   const current = _atelierItemById(currentId, slot.id);
   return `<div class="at3-panel-head"><span class="at3-picker-slot">${slot.icon}</span><h2>${_esc(slot.label)}<small>${locked ? 'Bloqué par l’arme à deux mains' : current ? `Dans ce build : ${_esc(current.nom)}` : 'Emplacement vide'}</small></h2></div>
-    <div class="at3-picker-tools"><label class="at3-search">${_shopIcon('search')}<input id="atelier-search" type="search" value="${_esc(_atelier.q)}" placeholder="Filtrer les pièces…" data-sh-action="atelierSearch" data-sh-on="input" autocomplete="off"></label>
-      <div class="at3-picker-row"><div class="at3-segment">${[['all', 'Tout'], ['own', 'Possédé'], ['shop', 'Boutique']].map(([value, label]) => `<button type="button" class="${_atelier.src === value ? 'is-active' : ''}" data-sh-action="atelierSetSource" data-source="${value}">${label}</button>`).join('')}</div><select data-sh-action="atelierSetSort" data-sh-on="change"><option value="gain"${_atelier.sort === 'gain' ? ' selected' : ''}>Meilleur gain</option><option value="prix"${_atelier.sort === 'prix' ? ' selected' : ''}>Prix</option><option value="rar"${_atelier.sort === 'rar' ? ' selected' : ''}>Rareté</option></select></div>
+    <div class="at3-picker-tools"><label class="at3-search">${_shopIcon('search')}<input id="atelier-search" aria-label="Filtrer les pièces" type="search" value="${_esc(_atelier.q)}" placeholder="Filtrer les pièces…" data-sh-action="atelierSearch" data-sh-on="input" autocomplete="off"></label>
+      <div class="at3-picker-row"><div class="at3-segment">${[['all', 'Tout'], ['own', 'Possédé'], ['shop', 'Boutique']].map(([value, label]) => `<button type="button" class="${_atelier.src === value ? 'is-active' : ''}" data-sh-action="atelierSetSource" data-source="${value}" aria-pressed="${_atelier.src === value}">${label}</button>`).join('')}</div><select aria-label="Trier les pièces" data-sh-action="atelierSetSort" data-sh-on="change"><option value="gain"${_atelier.sort === 'gain' ? ' selected' : ''}>Meilleur gain</option><option value="prix"${_atelier.sort === 'prix' ? ' selected' : ''}>Prix</option><option value="rar"${_atelier.sort === 'rar' ? ' selected' : ''}>Rareté</option></select></div>
     </div><div class="at3-picker-list">${list}</div><div class="at3-picker-foot">${_shopIcon('eye')}Survole une pièce pour voir son effet dans le bilan.</div>`;
 }
 
-function _renderAtelier() {
+function _filterAtelierList() {
+  const list = document.querySelector('#atelier-items-col .at3-picker-list');
+  if (!list) return;
+  const query = _norm(_atelier.q);
+  // On ne touche qu’aux lignes déjà simulées pour cet emplacement.
+  const items = query ? new Map(_items.map(item => [item.id, item])) : null;
+  let count = 0;
+  let group;
+  for (const row of list.children) {
+    if (row.classList.contains('at3-picker-group')) {
+      group = row;
+      group.hidden = true;
+    } else if (row.dataset.id) {
+      const match = !query || _searchIncludes(_itemSearchText(items.get(row.dataset.id) || {}), query);
+      row.hidden = !match;
+      if (match) {
+        count++;
+        if (group) group.hidden = false;
+      }
+    } else if (row.classList.contains('at3-empty')) row.hidden = count > 0;
+  }
+  list.scrollTop = 0;
+}
+
+function _atelierGo(panel) {
+  const target = document.getElementById('atelier-' + panel + '-col');
+  if (!target || !document.querySelector('.at3-jump')?.offsetWidth) return;
+  target.scrollIntoView({ block: 'start' });
+  target.focus({ preventScroll: true });
+}
+
+function _renderAtelier({ resetList = false } = {}) {
   const buildbar = document.getElementById('atelier-buildbar');
   const doll = document.getElementById('atelier-doll-col');
   const stats = document.getElementById('atelier-stats-col');
   const items = document.getElementById('atelier-items-col');
-  const search = document.getElementById('atelier-search');
-  const focused = document.activeElement === search;
-  const caret = focused ? search.selectionStart : null;
+  const previousList = items?.querySelector('.at3-picker-list');
+  const listTop = resetList ? 0 : previousList?.scrollTop || 0;
+  const focused = document.activeElement;
+  const activeId = previousList?.contains(focused) ? focused.dataset.id : null;
   if (buildbar) buildbar.innerHTML = _atelierBuildTabs();
   if (doll) doll.innerHTML = _renderAtelierDoll();
   if (stats) stats.innerHTML = _renderAtelierStats();
-  if (items) items.innerHTML = _renderAtelierItems();
+  if (items) {
+    items.innerHTML = _renderAtelierItems();
+    _filterAtelierList();
+    const list = items.querySelector('.at3-picker-list');
+    if (list) {
+      list.scrollTop = listTop;
+      if (activeId != null) {
+        const match = Array.from(list.children).find(row => row.dataset.id === activeId && !row.hidden);
+        (match || items).focus({ preventScroll:true });
+      }
+    }
+  }
   if (_atelier.renaming) requestAnimationFrame(() => document.getElementById('atelier-build-rename')?.select());
-  else if (focused) requestAnimationFrame(() => {
-    const input = document.getElementById('atelier-search');
-    input?.focus();
-    try { input?.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
-  });
 }
 
 function _atelierSetSlot(slot, itemId) {
@@ -5430,7 +5585,18 @@ function _prepareAtelier(prefillItemId = '') {
 }
 
 function _renderAtelierShell() {
-  return `<div class="at3-shell"><div id="atelier-buildbar"></div><div class="at3-grid"><section class="at3-panel" id="atelier-doll-col" aria-label="Mannequin"></section><section class="at3-panel" id="atelier-stats-col" aria-label="Bilan du build"></section><section class="at3-panel at3-picker" id="atelier-items-col" aria-label="Choix d'équipement"></section></div></div>`;
+  return `<div class="at3-shell"><div id="atelier-buildbar"></div>
+    <nav class="at3-jump" aria-label="Aller à">
+      <button type="button" data-sh-action="atelierGo" data-panel="doll">Équipement</button>
+      <button type="button" data-sh-action="atelierGo" data-panel="items">Pièces</button>
+      <button type="button" data-sh-action="atelierGo" data-panel="stats">Bilan</button>
+    </nav>
+    <div class="at3-grid">
+      <section class="at3-panel" id="atelier-doll-col" aria-label="Équipement" tabindex="-1"></section>
+      <section class="at3-panel" id="atelier-stats-col" aria-label="Bilan du build" tabindex="-1"></section>
+      <section class="at3-panel at3-picker" id="atelier-items-col" aria-label="Choix d’équipement" tabindex="-1"></section>
+    </div>
+  </div>`;
 }
 
 function _renderAtelierPage() {
@@ -5559,7 +5725,14 @@ Object.assign(shHandlers, {
     if (work) work.name = el.value;
   },
   atelierSetCompare: (el) => { _atelier.cmp = el.value || 'equip'; _renderAtelier(); },
-  atelierSelectSlot: (el) => { _atelier.slot = el.dataset.slot || null; _atelier.q = ''; _atelier.preview = undefined; _renderAtelier(); },
+  atelierGo: (el) => _atelierGo(el.dataset.panel),
+  atelierSelectSlot: (el) => {
+    _atelier.slot = el.dataset.slot || null;
+    _atelier.q = '';
+    _atelier.preview = undefined;
+    _renderAtelier({ resetList: true });
+    _atelierGo('items');
+  },
   atelierRevertSlot: (el, event) => {
     event?.stopPropagation?.();
     const work = _atelierWork();
@@ -5572,9 +5745,9 @@ Object.assign(shHandlers, {
     work.slots = _cloneSlots(work.savedSlots); work.name = work.savedName;
     _atelier.draft = work.slots; _atelier.preview = undefined; _renderAtelier();
   },
-  atelierSearch: (el) => { _atelier.q = el.value || ''; _renderAtelier(); },
-  atelierSetSource: (el) => { _atelier.src = el.dataset.source || 'all'; _renderAtelier(); },
-  atelierSetSort: (el) => { _atelier.sort = el.value || 'gain'; _renderAtelier(); },
+  atelierSearch: (el) => { _atelier.q = el.value || ''; _filterAtelierList(); },
+  atelierSetSource: (el) => { _atelier.src = el.dataset.source || 'all'; _renderAtelier({ resetList:true }); },
+  atelierSetSort: (el) => { _atelier.sort = el.value || 'gain'; _renderAtelier({ resetList:true }); },
   atelierToggleResale: (el) => { _atelier.resale = !!el.checked; _renderAtelier(); },
   atelierToCart: () => _atelierToCart(),
   atelierSaveBuild: () => _atelierSaveBuild(),
@@ -5727,21 +5900,21 @@ Object.assign(shHandlers, {
   // Items
   buyItem:        (el, ev) => { ev?.stopPropagation?.(); _cartAdd(el.dataset.id); },
   confirmBuy:     (el) => confirmBuyItem(el.dataset.id),
-  openDetail:     (el) => _bulkMode ? _toggleBulkItem(el.dataset.id) : openShopItemDetail(el.dataset.id),
+  openDetail:     (el) => _bulkMode ? _toggleBulkItem(el.dataset.id) : openShopItemDetail(el.dataset.id, el),
   closeDetail:    () => _closeShopItemDetail(),
   cartInc:        (el, ev) => { ev?.stopPropagation?.(); _cartAdd(el.dataset.id); },
   cartDec:        (el, ev) => { ev?.stopPropagation?.(); _cartRemove(el.dataset.id); },
   cartToggle:     () => { _cartOpen = !_cartOpen; _syncCommerceChrome(); },
   cartClose:      () => { _cartOpen = false; _syncCommerceChrome(); },
-  cartClear:      () => { _clearCart(); _refreshCommerceUi(); },
+  cartClear:      () => { _clearCart(); _refreshCommerceUi({ cart:true }); },
   cartPay:        () => _payCart(),
   cartTrade:      (el) => {
     const slot = el.dataset.slot;
     if (!slot) return;
     if (el.checked) _cartTrades.add(slot); else _cartTrades.delete(slot);
-    _refreshCommerceUi();
+    _refreshCommerceUi({ cart:true });
   },
-  cartUntrade:    (el) => { _cartTrades.delete(el.dataset.slot); _refreshCommerceUi(); },
+  cartUntrade:    (el) => { _cartTrades.delete(el.dataset.slot); _refreshCommerceUi({ cart:true }); },
   shelfScroll:    (el) => {
     const row = el.closest('.shc-shelf-scroll')?.querySelector('.shc-shelf-row');
     row?.scrollBy({ left: (parseInt(el.dataset.dir, 10) || 1) * row.clientWidth * .8, behavior: 'smooth' });

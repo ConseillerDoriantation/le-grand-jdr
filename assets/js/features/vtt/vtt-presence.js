@@ -12,6 +12,7 @@ import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
 import { _esc } from '../../shared/html.js';
+import { bandPanel, closeBandPanel, showBandPanel } from './vtt-band-panel.js';
 import { showNotif } from '../../shared/notifications.js';
 import { confirmModal } from '../../shared/modal.js';
 import { sortCharactersForDisplay } from '../../shared/char-stats.js';
@@ -19,7 +20,7 @@ import { characterPortraitSrc } from '../../shared/portraits.js';
 import { makeStatsSessionKey, registerStatsSession, setActiveStatsSession, statsDateKey } from '../../shared/stats.js';
 import { _sesRef, _statusRef, _presenceRef } from './vtt-refs.js';   // refs Firestore (leaf)
 import { _renderTraySoon } from './vtt-tray.js';
-import { _renderMiniSheet } from './vtt-mini-fiche.js';
+import { _renderMiniSheet, _msCanView, _msAvailableCharacters } from './vtt-mini-fiche.js';
 import { _renderShortRest, _checkShortRestAutoApply } from './vtt-rest.js';
 
 // ── État local (intervalIds + listeners) ────────────────────────────
@@ -36,7 +37,7 @@ function _refreshPresenceConsumers() {
 
 // Réutilise le listener session-live de la présence app-wide. Il n'y a donc
 // ni second heartbeat, ni seconde lecture Firestore pour le VTT.
-function _startPresence() {
+function _startPresence(onUpdate) {
   if (_presUnsub) return;
   _presUnsub = subscribeCollection('presence', rows => {
     const now = Date.now();
@@ -48,6 +49,7 @@ function _startPresence() {
       }
     });
     _refreshPresenceConsumers();
+    onUpdate?.();
   });
   // Filet de sécurité : re-rendre la présence toutes les 30s pour expirer les entrants inactifs
   _presRefresh = setInterval(_refreshPresenceConsumers, 30_000);
@@ -75,10 +77,10 @@ function _renderSessionBtn() {
   btn.disabled = _sessionUpdating;
   btn.setAttribute('aria-busy', String(_sessionUpdating));
   btn.innerHTML = _sessionUpdating
-    ? '<span class="vtt-session-spinner" aria-hidden="true"></span><span class="vtt-canvas-ctl-copy"><strong>Mise à jour…</strong><small>Un instant</small></span>'
+    ? '<span class="vtt-session-spinner" aria-hidden="true"></span>Mise à jour…'
     : live
-      ? '<span class="vtt-live-status" aria-hidden="true"><i></i><b>LIVE</b></span><span class="vtt-canvas-ctl-copy"><strong>Session en direct</strong><small>Cliquer pour terminer</small></span>'
-      : '<span class="vtt-session-play" aria-hidden="true">▶</span><span class="vtt-canvas-ctl-copy"><strong>Démarrer la session</strong><small>Prévenir les joueurs</small></span>';
+      ? '<i aria-hidden="true"></i>Session en direct'
+      : '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>Démarrer<span> la session</span>';
   btn.setAttribute('aria-label', live ? 'Terminer la session en cours' : 'Démarrer la session et prévenir les joueurs');
   btn.title = live
     ? 'Session en direct — cliquer pour la terminer'
@@ -151,37 +153,66 @@ async function _vttKickPresence(uid) {
   } catch (e) { console.error('[vtt] kick presence', e); showNotif('Erreur', 'error'); }
 }
 
+// Le bandeau donne le nombre et les visages. Le détail reste consultable
+// au clavier, même lorsqu'il y a plus de participants que de place en haut.
 function _renderPresenceCol() {
-  const list = document.getElementById('vtt-pres-list');
-  if (!list) return;
+  const button = document.getElementById('vtt-pres-list');
+  if (!button) return;
   const now = Date.now();
   const players = Object.values(VS.presence).filter(p => now - (p.lastSeen ?? 0) < PRESENCE_TTL_MS);
+  button.hidden = !players.length;
+  const roster = bandPanel('attendance')?.querySelector('.vtt-attendance-list');
   if (!players.length) {
-    list.innerHTML = '<div class="vtt-pres-empty">—</div>';
+    if (roster) closeBandPanel();
     return;
   }
-  const myUid = STATE.user?.uid;
-  list.innerHTML = players.map(p => {
-    const chars = sortCharactersForDisplay(Object.values(VS.characters).filter(c => c.uid === p.uid));
-    // Préfère le perso ★ par défaut comme "visage" du joueur
-    const char  = chars.find(c => c.id === VS.miniCharId)
-               || chars.find(c => c.isDefault)
-               || chars[0];
-    const img   = characterPortraitSrc(char) || null;
-    const init  = (char?.nom || p.pseudo || '?')[0].toUpperCase();
-    const isOpen = VS.miniUid === p.uid;
-    const isSelf = p.uid === myUid;
-    return `<div class="vtt-pres-entry${isOpen?' is-open':''}${isSelf?' is-self':''}"
-      data-vtt-fn="_vttToggleMiniSheet" role="button" data-vtt-args="${p.uid}"
-      title="${p.pseudo}${char?.nom ? ' · '+char.nom : ''}">
-      <div class="vtt-pres-avatar"${img?` style="background-image:url('${img}')"`:''}>
-        ${img ? '' : `<span>${init}</span>`}
-        ${isSelf ? '<div class="vtt-pres-self-dot"></div>' : ''}
-        ${(STATE.isAdmin && !isSelf) ? `<button type="button" class="vtt-pres-kick" data-vtt-fn="_vttKickPresence" data-vtt-args="${p.uid}" title="Retirer ${_esc(p.pseudo)} de la présence" aria-label="Retirer de la présence">✕</button>` : ''}
-      </div>
-      <div class="vtt-pres-name">${p.pseudo}</div>
+  const faces = players.slice(0, roster ? players.length : 3).map(p => {
+    const chars = STATE.isAdmin || p.uid===STATE.user?.uid
+      ? _msAvailableCharacters(p.uid)
+      : sortCharactersForDisplay(Object.values(VS.characters).filter(c => c.uid === p.uid));
+    // Une délégation autorise l'ouverture d'une fiche, elle ne change pas
+    // l'identité montrée à côté du compte dans la liste des présences.
+    const owned = chars.filter(c => c.uid === p.uid);
+    const character = owned.find(c => c.isDefault) || owned[0] || chars.find(c => c.isDefault) || chars[0];
+    const image = characterPortraitSrc(character);
+    const nom = character?.nom || '';
+    const avatar = image ? `<img src="${_esc(image)}" alt="">` : _esc((nom || p.pseudo || '?')[0].toUpperCase());
+    return { ...p, nom, charId:character?.id, avatar:`<span class="vtt-attendance-face">${avatar}</span>` };
+  });
+  const title = `${players.length} en ligne · ${players.map(p => p.pseudo).join(', ')}`;
+  button.setAttribute('aria-label', title);
+  button.title = title;
+  const summary = `<span>${faces.slice(0,3).map(p => p.avatar).join('')}</span><b>${players.length}</b>`;
+  if (summary !== button._summary) {
+    button._summary = summary;
+    button.innerHTML = summary;
+  }
+  if (!roster) return;
+  const html = faces.map(({ uid, pseudo, nom, avatar, charId }) => {
+    const self = uid === STATE.user?.uid;
+    const label = `${avatar}<span><b>${_esc(pseudo)}${self ? ' (toi)' : ''}</b>${nom ? `<small>${_esc(nom)}</small>` : ''}</span>`;
+    const open = charId && _msCanView(uid,charId);
+    return `<div>
+      ${open
+        ? `<button type="button" class="vtt-attendance-open" data-vtt-fn="_vttToggleMiniSheet" data-vtt-args="${_esc(uid)}|${_esc(charId)}" title="Fiche de ${_esc(nom)}">${label}</button>`
+        : `<div class="vtt-attendance-open">${label}</div>`}
+      ${STATE.isAdmin && !self ? `<button type="button" data-vtt-fn="_vttKickPresence" data-vtt-args="${_esc(uid)}" aria-label="Retirer ${_esc(pseudo)} de la présence" title="Retirer de la présence">×</button>` : ''}
     </div>`;
   }).join('');
+  if (html !== roster._html) {
+    roster._html = html;
+    roster.innerHTML = html;
+  }
+}
+
+export function _vttPresenceMenu() {
+  const panel = showBandPanel('attendance', document.getElementById('vtt-pres-list'),
+    'En ligne', '<div class="vtt-attendance-list"></div>');
+  if (!panel) return;
+  _renderPresenceCol();
+  panel.addEventListener('click', event => {
+    if (event.target.closest('button.vtt-attendance-open')) queueMicrotask(() => closeBandPanel());
+  });
 }
 
 export {

@@ -46,12 +46,12 @@ export function createAgendaView(L, D, U) {
   /* ── Bandeau ───────────────────────────────────────────────────────── */
   function topHtml() {
     const end = L.addDays(U.start, U.weeks * 7 - 1);
-    const isNow = L.diff(U.start, L.mondayOf(L.TODAY)) === 0;
+    const isNow = L.diff(U.start, U.weeks === 1 ? L.TODAY : L.mondayOf(L.TODAY)) === 0;
     const lbl = `${U.start.getDate()} ${MOIS[U.start.getMonth()]} – ${end.getDate()} ${MOIS[end.getMonth()]}${end.getFullYear() !== U.start.getFullYear() ? ` ${end.getFullYear()}` : ''}`;
-    const kick = isMJ() ? `Planification · ${L.groups().length} groupes actifs` : 'Tes séances et tes disponibilités';
-    return `<div class="brand"><h1>Agenda</h1><small>${kick}</small></div><span class="grow"></span>
-    <div class="wnav"><button type="button" data-a="nav" data-d="-1" title="Semaine précédente" aria-label="Semaine précédente">‹</button><b>${lbl}</b><button type="button" data-a="nav" data-d="1" title="Semaine suivante" aria-label="Semaine suivante">›</button><button type="button" class="now" data-a="nav" data-d="0" ${isNow ? 'disabled' : ''}>Aujourd’hui</button></div>
-    ${isMJ() ? `<div class="segm" role="tablist"><button type="button" data-a="mode" data-m="plan" class="${U.mode === 'plan' ? 'on' : ''}">Planifier</button><button type="button" data-a="mode" data-m="mine" class="${U.mode === 'mine' ? 'on' : ''}">Mes dispos</button></div>` : ''}
+    const mode = (id, label) => `<button type="button" data-a="mode" data-m="${id}" class="${U.mode === id ? 'on' : ''}" aria-pressed="${U.mode === id}">${label}</button>`;
+    return `<nav class="segm" aria-label="Vues de l’agenda">${mode('sessions', 'Séances')}${isMJ() ? mode('plan', 'Planifier') : ''}${mode('mine', 'Mes dispos')}</nav>
+    <span class="grow"></span>
+    ${U.mode === 'sessions' ? '' : `<div class="wnav"><button type="button" data-a="nav" data-d="-1" title="Semaine précédente" aria-label="Semaine précédente">‹</button><b>${lbl}</b><button type="button" data-a="nav" data-d="1" title="Semaine suivante" aria-label="Semaine suivante">›</button><button type="button" class="now" data-a="nav" data-d="0" ${isNow ? 'disabled' : ''}>Aujourd’hui</button></div>`}
     <details class="menu"><summary title="Outils" aria-label="Outils">⋯</summary><div class="menu-pop"><button type="button" data-a="clear-exp">Effacer mes dispos datées</button>${isMJ() && D.legacyCount ? '<button type="button" data-a="legacy">Nettoyer les anciennes quêtes autonomes</button>' : ''}</div></details>`;
   }
 
@@ -61,6 +61,7 @@ export function createAgendaView(L, D, U) {
     if (mode !== 'mi') (mode === 'fo' ? [fg] : gs).forEach(g => L.suggest(g, { start: U.start, days: U.weeks * 7, limit: 3 })
       .forEach((s, i) => stars.set(`${g.id}|${s.iso}|${s.sl.id}`, i + 1)));
     const ctx = { mode, gs, fg, stars, uid: me() };
+    if (U.weeks === 1) return mobileHtml(ctx);
     let h = `<div class="cal-row cal-hd"><div class="cal-corner"></div>${D.days.map((dy, i) => mode === 'mi'
       ? `<button type="button" class="cal-dow${i > 4 ? ' is-we' : ''}" data-a="fill-col" data-col="${i}" title="Poser le pinceau sur tous les ${dy.long}s affichés">${dy.label}</button>`
       : `<div class="cal-dow${i > 4 ? ' is-we' : ''}">${dy.label}</div>`).join('')}</div>`;
@@ -68,11 +69,27 @@ export function createAgendaView(L, D, U) {
       const week = Array.from({ length: 7 }, (_, i) => L.addDays(U.start, w * 7 + i));
       h += `<div class="cal-row">${gut(week, w, ctx)}${week.map(d => cell(d, ctx)).join('')}</div>`;
     }
-    return h + (mode === 'mi' ? mobileHtml() : '');
+    return h;
   }
-  function mobileHtml() {
+  function mobileHtml(ctx) {
     const week = Array.from({ length: 7 }, (_, i) => L.addDays(U.start, i));
-    return `<div class="cal-mobile">${week.map(d => `<section class="mob-day"><header>${cap(fL(d))}</header>${D.slots.map(s => mRow(me(), L.toIso(d), s, L.diff(d, L.TODAY) < 0)).join('')}</section>`).join('')}</div>`;
+    return `<div class="cal-mobile">${week.map(d => {
+      const iso = L.toIso(d), dd = L.diff(d, L.TODAY), past = dd < 0;
+      const title = `<header>${cap(fL(d))}${dd === 0 ? '<b>Aujourd’hui</b>' : ''}</header>`;
+      let rows;
+      if (ctx.mode === 'mi') {
+        rows = D.slots.map(s => mRow(me(), iso, s, past)).join('');
+      } else if (ctx.mode === 'fo') {
+        rows = D.slots.map(s => `<div class="frw" style="--gc:${ctx.fg.c}">${fRow(ctx.fg, iso, s, past, ctx)}${pip(D.mj, iso, s, past)}</div>`).join('');
+      } else {
+        const labels = D.slots.map(s => `<span>${s.label}</span>`).join('');
+        rows = `<div class="mob-row mob-labels"><b></b>${labels}</div>
+          <div class="mob-row mob-me"><b>Mes dispos</b>${D.slots.map(s => pip(D.mj, iso, s, past)).join('')}</div>
+          ${ctx.gs.map(g => `<div class="mob-row" style="--gc:${g.c}"><button type="button" class="mob-group" data-a="focus" data-g="${esc(g.id)}">${esc(g.titre)}</button>
+            ${D.slots.map(s => gBar(g, iso, s, past, ctx)).join('')}</div>`).join('')}`;
+      }
+      return `<section class="mob-day${past ? ' is-past' : ''}">${title}${rows}</section>`;
+    }).join('')}</div>`;
   }
   function gut(week, w, ctx) {
     const d0 = week[0], wk = `<span class="gut-wk"><b>${d0.getDate()}</b> ${MOIS[d0.getMonth()]}</span>`;
@@ -106,31 +123,32 @@ export function createAgendaView(L, D, U) {
     if (x) return `<button type="button" class="sb is-prop" ${base} data-key="${esc(L.keyOf(x))}"><span>?</span></button>`;
     if (past) return '<span class="sb is-past"></span>';
     const c = L.conv(g, iso, s.id), r = ctx.stars.get(`${g.id}|${iso}|${s.id}`);
-    return `<button type="button" class="sb lv-${c.lvl}${r ? ' is-best' : ''}" ${base} aria-label="${esc(g.titre)}, ${s.label} : ${c.ok} sur ${c.n}">${r ? '<span>★</span>' : ''}</button>`;
+    const summary = U.weeks === 1 ? `<span>${r ? '★ ' : ''}${c.ok}/${c.n}</span>` : (r ? '<span>★</span>' : '');
+    return `<button type="button" class="sb lv-${c.lvl}${r ? ' is-best' : ''}" ${base} aria-label="${esc(g.titre)}, ${fI(iso)}, ${s.label} : ${c.ok} sur ${c.n}">${summary}</button>`;
   }
   function fRow(g, iso, s, past, ctx) {
     const x = L.slotSess(g.id, iso, s.id);
     const base = `data-a="slot" data-g="${esc(g.id)}" data-iso="${iso}" data-slot="${s.id}" data-tip="g"`;
-    if (!x && past) return `<span class="fr is-past"><i>${s.short}</i></span>`;
+    if (!x && past) return `<span class="fr is-past"><i>${U.weeks === 1 ? s.label : s.short}</i></span>`;
     const c = L.conv(g, iso, s.id);
     if (x && L.isConf(x)) {
       const st = L.sessState(x), warn = (st === 'up' || st === 'today') && hasWarn(g, x);
       const t = st === 'done' ? '✓ Jouée' : st === 'past' ? 'À clôturer' : `Séance ${hFr(x.time)}`;
-      return `<button type="button" class="fr is-sess${st === 'done' ? ' is-done' : st === 'past' ? ' is-late' : ''}${warn ? ' has-warn' : ''}" ${base} data-key="${esc(L.keyOf(x))}"><i>${s.short}</i><span class="fr-t">${t}</span><em>${warn ? '!' : ''}</em></button>`;
+      return `<button type="button" class="fr is-sess${st === 'done' ? ' is-done' : st === 'past' ? ' is-late' : ''}${warn ? ' has-warn' : ''}" ${base} data-key="${esc(L.keyOf(x))}"><i>${U.weeks === 1 ? s.label : s.short}</i><span class="fr-t">${t}</span><em>${warn ? '!' : ''}</em></button>`;
     }
-    if (x) return `<button type="button" class="fr is-prop" ${base} data-key="${esc(L.keyOf(x))}"><i>${s.short}</i><span class="fr-t">Proposé ${hFr(x.time)}</span><em>${c.ok}/${c.n}</em></button>`;
+    if (x) return `<button type="button" class="fr is-prop" ${base} data-key="${esc(L.keyOf(x))}"><i>${U.weeks === 1 ? s.label : s.short}</i><span class="fr-t">Proposé ${hFr(x.time)}</span><em>${c.ok}/${c.n}</em></button>`;
     const r = ctx.stars.get(`${g.id}|${iso}|${s.id}`), busy = c.busy && L.group(c.busy.questId) || (c.busy ? { c: 'var(--blue)', short: c.busy.questTitle || 'Autre groupe' } : null);
     const inner = busy
       ? `<span class="fr-busy" style="--oc:${busy.c}"><i></i>${esc(busy.short)} ${hFr(c.busy.time)}</span>`
       : `<span class="fr-bar"><b style="width:${c.ok + c.maybe ? Math.max(10, Math.round(c.ratio * 100)) : 0}%"></b></span>`;
     const n = busy || c.lvl === 'off' || c.lvl === 0 ? '' : `${r ? '★ ' : ''}${c.ok}/${c.n}`;
-    return `<button type="button" class="fr lv-${c.lvl}${r ? ' is-best' : ''}" ${base}><i>${s.short}</i>${inner}<em>${n}</em></button>`;
+    return `<button type="button" class="fr lv-${c.lvl}${r ? ' is-best' : ''}" ${base}><i>${U.weeks === 1 ? s.label : s.short}</i>${inner}<em>${n}</em></button>`;
   }
   function mRow(uid, iso, s, past) {
     const st = L.slotState(uid, iso, s.id), src = L.slotSource(uid, iso, s.id), ss = relevantSess(uid, iso, s.id);
     const conf = ss.find(L.isConf), prop = ss.find(x => !L.isConf(x)), x = conf || prop, g = x && L.group(x.questId);
     const lbl = conf ? `<span class="mr-s"><b>${hFr(conf.time)}</b><span>${esc(g.short)}</span></span>` : prop ? `<span class="mr-s"><b>Proposé</b><span>${esc(g.short)}</span></span>` : '';
-    return `<button type="button" class="mr is-${st || 'none'}${src === 'exp' ? ' is-exp' : ''}${past ? ' is-locked' : ''}${conf ? ' has-sess' : prop ? ' has-prop' : ''}"${g ? ` style="--gc:${g.c}"` : ''} data-paint="d" data-uid="${esc(uid)}" data-iso="${iso}" data-slot="${s.id}" data-tip="mine" aria-label="${fI(iso)} · ${s.label} : ${LBL[st]}" ${past ? 'tabindex="-1" aria-disabled="true"' : ''}><i>${s.short}</i>${lbl}<span class="pp is-${st || 'none'}${src === 'exp' ? ' is-exp' : ''}">${PIP[st]}</span></button>`;
+    return `<button type="button" class="mr is-${st || 'none'}${src === 'exp' ? ' is-exp' : ''}${past ? ' is-locked' : ''}${conf ? ' has-sess' : prop ? ' has-prop' : ''}"${g ? ` style="--gc:${g.c}"` : ''} data-paint="d" data-uid="${esc(uid)}" data-iso="${iso}" data-slot="${s.id}" data-tip="mine" aria-label="${fI(iso)} · ${s.label} : ${LBL[st]}" ${past ? 'tabindex="-1" aria-disabled="true"' : ''}><i>${U.weeks === 1 ? s.label : s.short}</i>${lbl}<span class="pp is-${st || 'none'}${src === 'exp' ? ' is-exp' : ''}">${PIP[st]}</span></button>`;
   }
   function recCell(uid, day, s) {
     const st = L.recState(uid, day, s.id);
@@ -152,12 +170,12 @@ export function createAgendaView(L, D, U) {
   }
   function calHdHtml() {
     const mode = calMode();
-    if (mode === 'mi') return `<div><span class="k">${isMJ() ? 'Tes dispos comptent dans les suggestions de tous tes groupes' : 'Clique ou glisse pour poser tes dispos · le MJ s’en sert pour caler les séances'}</span><h2>Mes disponibilités</h2></div>`;
+    if (mode === 'mi') return '<div><h2>Mes disponibilités</h2></div>';
     if (mode === 'fo') {
       const g = L.group(U.focus);
-      return `<div><span class="k">Barre = qui peut venir · pastille = ta dispo · glisse une séance pour la déplacer</span><h2><span class="dot" style="--gc:${g.c}"></span>${esc(g.titre)}</h2></div><div class="sec-tools"><button type="button" class="hb sm" data-a="drawer" data-g="${esc(g.id)}">Détails du groupe</button><button type="button" class="hb sm ghost" data-a="focus" data-g="">← Tous les groupes</button></div>`;
+      return `<div><h2><span class="dot" style="--gc:${g.c}"></span>${esc(g.titre)}</h2></div><div class="sec-tools"><button type="button" class="hb sm" data-a="drawer" data-g="${esc(g.id)}">Détails du groupe</button><button type="button" class="hb sm ghost" data-a="focus" data-g="">← Tous les groupes</button></div>`;
     }
-    return '<div><span class="k">Survole un créneau pour voir qui peut venir · clique pour programmer ou proposer</span><h2>Planning des groupes</h2></div>';
+    return '<div><h2>Planning des groupes</h2></div>';
   }
   function legHtml() {
     if (calMode() === 'mi') return '<span><i class="lg-pp is-ok">✓</i>Disponible</span><span><i class="lg-pp is-maybe">?</i>Peut-être</span><span><i class="lg-pp is-no">✕</i>Indisponible</span><span><i class="lg-pp is-none"></i>Pas renseigné</span><span><i class="lg-pp is-ok is-exp">✓</i>Posé sur cette date, prioritaire sur la semaine type</span><span><i class="lg-b is-sess"></i>Séance</span>';
@@ -175,7 +193,7 @@ export function createAgendaView(L, D, U) {
     if (!gs.length) return '<div class="sec-hd"><div><span class="k">Planification</span><h2>Groupes actifs</h2><p class="drw-p dim">Crée un groupe lié à une mission de la Trame pour le planifier ici.</p></div></div>';
     const n = k => sts.filter(s => s.kind === k).length, late = sts.filter(s => s.late).length;
     const sub = [n('todo') ? `${n('todo')} à planifier` : '', late ? `${late} en retard` : '', n('poll') ? `${n('poll')} sondage en cours` : ''].filter(Boolean).join(' · ') || 'Tous les groupes ont une date';
-    return `<div class="sec-hd"><div><span class="k">Clique un groupe pour le planifier sur le calendrier</span><h2>Groupes actifs</h2></div><small>${sub}</small></div><div class="gcards">${gs.map((g, i) => cardHtml(g, sts[i])).join('')}</div>`;
+    return `<div class="sec-hd"><div><h2>Groupes actifs</h2></div><small>${sub}</small><button type="button" class="lnk" data-a="calendar">Aller au planning ↓</button></div><div class="gcards">${gs.map((g, i) => cardHtml(g, sts[i])).join('')}</div>`;
   }
   function cardHtml(g, st) {
     const ms = L.members(g), cad = L.ST.cadence[g.id];

@@ -184,7 +184,7 @@ function _ingredientState(recipe, counts) {
   });
 }
 export function recipeBookButton(character) {
-  return '<button type="button" class="inv-recipe-trigger" data-action="openCharacterRecipeBook" data-id="' + _esc(character?.id || '') + '" title="Voir les recettes connues"><span aria-hidden="true">📖</span><b>Recettes</b></button>';
+  return '<button type="button" class="inv-recipe-trigger" data-action="openCharacterRecipeBook" data-id="' + _esc(character?.id || '') + '" aria-label="Recettes" title="Voir les recettes connues"><svg aria-hidden="true" class="nav-icon"><use href="./assets/img/icons.svg#icon-book"/></svg><b>Recettes</b></button>';
 }
 // Points d'entree : ouvrent la modale v2 avec le bon etat initial.
 export function openItemDetailModal(id) { return openRecipesModal({ sel: id }); }

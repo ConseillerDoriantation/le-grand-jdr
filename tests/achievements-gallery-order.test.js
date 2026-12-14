@@ -86,6 +86,7 @@ test('faire glisser la barre des dates défile sans sélectionner de texte', () 
     setPointerCapture: id => { captured = id; order.push('capture'); },
     hasPointerCapture: id => captured === id,
     addEventListener: (type, fn) => listeners.set(type, fn),
+    closest: () => null,
   };
   const body = source.slice(source.indexOf('function _achBindRail('), source.indexOf('function _achResetSeries('));
   const bind = runInNewContext(`
@@ -94,11 +95,27 @@ test('faire glisser la barre des dates défile sans sélectionner de texte', () 
   `, {
     document: { querySelector: () => ({ querySelector: () => track }) },
     _achScrollMetrics: () => ({ host: { scrollTo: ({ top }) => order.push(top) }, height: 200, total: 1400 }),
+    ResizeObserver: class { observe(el) { assert.equal(el, track); } },
     _achUpdateRailUi: () => {},
   });
   bind();
-  listeners.get('pointerdown')({ button: 0, pointerId: 1, clientY: 250, preventDefault: () => order.push('no-selection') });
-  listeners.get('pointermove')({ pointerId: 1, clientY: 400 });
+  const pointer = { isPrimary: true, button: 0, target: track, pointerId: 1, clientY: 250, preventDefault: () => order.push('no-selection') };
+  listeners.get('pointerdown')(pointer);
+  listeners.get('pointermove')({ ...pointer, clientY: 400 });
   assert.deepEqual(order, ['no-selection', 'capture', 600, 1200]);
   assert.match(css, /\.ach-rail \{[^}]*user-select:none/);
+
+  // Un clic sur une date ne fait pas défiler la piste sous le bouton.
+  const marker = {
+    closest: () => marker,
+    setPointerCapture: () => order.push('marker'),
+    hasPointerCapture: id => id === 2,
+  };
+  order.length = 0;
+  const onDate = { ...pointer, pointerId: 2, target: marker };
+  listeners.get('pointerdown')(onDate);
+  listeners.get('pointermove')({ ...onDate, clientY: 252 });
+  assert.deepEqual(order, ['no-selection', 'marker']);
+  listeners.get('pointermove')({ ...onDate, clientY: 325 });
+  assert.deepEqual(order, ['no-selection', 'marker', 'capture', 900]);
 });

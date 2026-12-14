@@ -1,7 +1,7 @@
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { updateInCol } from '../../data/firestore.js';
-import { _esc, plural } from '../../shared/html.js';
+import { _esc, _norm, plural } from '../../shared/html.js';
 import { calcOr } from '../../shared/char-stats.js';
 import { getCharacterById } from '../../shared/character-state.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -12,7 +12,7 @@ import {
   endOfDayBalances, filterLedger, flattenLedger, ledgerRawBalance,
   ledgerSuggestions, parseLedgerDate, validateLedgerDelete, validateLedgerEdit,
 } from '../../shared/ledger-logic.js';
-import { deepClone as clone } from '../../shared/clone.js';
+import { deepClone as clone, sameJsonData } from '../../shared/clone.js';
 import { formatGold, localDayKey, pad2 } from '../../shared/format.js';
 
 const ICONS = {
@@ -47,9 +47,9 @@ const AUTOMATIC_NOTE = {
   transfer: "Lié à un échange : le modifier ne change pas la bourse de l'autre personnage.", start: "Créé automatiquement à partir de l'or de départ de la fiche.",
 };
 const COMPOSER = {
-  add: { title: "Ajouter de l'or", help: "Butin, récompense, vente à un marchand… Les ventes de la Boutique s'inscrivent toutes seules.", placeholder: 'Ex. Récompense du bourgmestre' },
-  sub: { title: "Retirer de l'or", help: "Auberge, services, pots-de-vin… Les achats de la Boutique et de l'Artisan s'inscrivent tout seuls.", placeholder: 'Ex. Auberge du Pont-Levis' },
-  send: { title: "Envoyer de l'or", help: "L'or quitte ta bourse et arrive aussitôt dans celle du destinataire.", placeholder: 'Ex. Part du butin' },
+  add: { title: "Ajouter de l'or", placeholder: 'Ex. Récompense du bourgmestre' },
+  sub: { title: "Retirer de l'or", placeholder: 'Ex. Auberge du Pont-Levis' },
+  send: { title: "Envoyer de l'or", placeholder: 'Ex. Part du butin' },
 };
 const roundGold = value => Math.round((Number(value) || 0) * 100) / 100;
 const parseAmount = value => { const parsed = Number.parseFloat(String(value ?? '').replace(/[\s\u202f\u00a0]/g, '').replace(',', '.')); return Number.isFinite(parsed) ? roundGold(Math.abs(parsed)) : 0; };
@@ -57,12 +57,16 @@ const cleanAmount = value => String(value || '').replace(/[^\d.,]/g, '').replace
 const todayIso = () => localDayKey();
 const dateFromKey = key => new Date(Math.floor(key / 10000), Math.floor(key / 100) % 100 - 1, key % 100);
 const dateToIso = value => { const p = parseLedgerDate(value); return p ? `${p.y}-${pad2(p.mo)}-${pad2(p.d)}` : ''; };
-const blankDraft = date => ({ amount: '', reason: '', date: date || todayIso(), dateOpen: false, recipient: '' });
-
-let ui = { charId: '', mode: '', draft: blankDraft(), filter: { kind: 'all', src: 'all', q: '', limit: 25 }, open: '', edit: null, targets: [], targetsLoaded: false, loadingTargets: false, flash: '' };
+const blankDraft = () => ({ amount:'', reason:'', date:todayIso(), recipient:'', search:'' });
+const ledgerScope = id => [STATE.user?.uid, STATE.adventure?.id, id].join('|');
+let ui = {};
 function ensureUi(charId) {
-  if (ui.charId === charId) return;
-  ui = { charId, mode: '', draft: blankDraft(), filter: { kind: 'all', src: 'all', q: '', limit: 25 }, open: '', edit: null, targets: [], targetsLoaded: false, loadingTargets: false, flash: '' };
+  const scope = ledgerScope(charId);
+  if (ui.scope === scope) return;
+  ui = {
+    scope, charId, mode:'add', draft:blankDraft(), filter:{ kind:'all', src:'all', q:'', limit:25 },
+    open:'', edit:null, targets:[], loadingTargets:false, flash:'', saving:false,
+  };
 }
 function freshCharacter(charId) {
   return (STATE.characters || []).find(c => c.id === charId) || (charSession.getCurrentChar()?.id === charId ? charSession.getCurrentChar() : null) || (STATE.activeChar?.id === charId ? STATE.activeChar : null);
@@ -79,7 +83,7 @@ function refreshBalance(character) {
 }
 function rerender(charId, focusId = '', animateFrom = null) {
   const character = freshCharacter(charId);
-  if (!character || charSession.getCurrentCharTab() !== 'compte') return;
+  if (!character || charSession.getCurrentChar()?.id !== charId || charSession.getCurrentCharTab() !== 'compte') return;
   charSession.renderTab('compte', character, charSession.getCanEditChar());
   requestAnimationFrame(() => {
     if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
@@ -104,12 +108,6 @@ function animateBalance(from, to) {
   requestAnimationFrame(step);
 }
 const activeFilters = () => ui.filter.kind !== 'all' || ui.filter.src !== 'all' || Boolean(ui.filter.q.trim());
-function relativeDay(key) {
-  if (!key) return 'à une date inconnue';
-  const date = dateFromKey(key); const today = new Date(); today.setHours(0, 0, 0, 0); const days = Math.round((today - date) / 86400000);
-  if (days === 0) return "aujourd'hui"; if (days === 1) return 'hier'; if (days > 1 && days < 7) return `il y a ${days} jours`;
-  return `le ${date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}`;
-}
 function dayHeading(key) {
   if (!key) return '<b>Sans date</b><small>date non reconnue</small>';
   const date = dateFromKey(key); const today = new Date(); today.setHours(0, 0, 0, 0); const days = Math.round((today - date) / 86400000);
@@ -118,10 +116,11 @@ function dayHeading(key) {
   return `<b>${_esc(long[0].toUpperCase() + long.slice(1))}</b>`;
 }
 function composerState(character) {
+  if (!ui.mode) return { ok:false, label:'' };
   const amount = parseAmount(ui.draft.amount); const balance = calcOr(character); const recipient = ui.targets.find(t => t.id === ui.draft.recipient);
   if (ui.mode === 'add') return amount > 0 ? { ok: true, label: `${icon('plus')}Ajouter ${formatGold(amount)} or`, after: roundGold(balance + amount) } : { ok: false, label: 'Ajouter' };
   if (ui.mode === 'send' && !recipient) return { ok: false, label: 'Choisis un destinataire', needsRecipient: true };
-  if (!(amount > 0)) return { ok: false, label: ui.mode === 'send' ? `Envoyer à ${recipient?.nom || ''}` : 'Retirer' };
+  if (!(amount > 0)) return { ok: false, label: ui.mode === 'send' ? `Envoyer à ${_esc(recipient?.nom || '')}` : 'Retirer' };
   if (amount > balance) return { ok: false, label: 'Solde insuffisant', missing: roundGold(amount - balance) };
   return { ok: true, label: ui.mode === 'send' ? `${icon('send')}Envoyer ${formatGold(amount)} or à ${_esc(recipient.nom || '')}` : `${icon('minus')}Retirer ${formatGold(amount)} or`, after: roundGold(balance - amount), recipient };
 }
@@ -136,18 +135,79 @@ function targetHtml(target) {
   const subtitle = [target.ownerPseudo || target.ownerName || target.joueur, target.classe].filter(Boolean).join(' · ') || 'Personnage';
   return `<button type="button" class="cpt-to" role="radio" data-action="ledgerSetRecipient" data-id="${_esc(ui.charId)}" data-target-id="${_esc(target.id)}" aria-checked="${ui.draft.recipient === target.id}"><span class="cpt-av">${characterAvatarHtml(target, { size: 34 })}</span><span><b>${_esc(target.nom || 'Sans nom')}</b><small>${_esc(subtitle)}</small></span></button>`;
 }
+function selectedRecipient() {
+  const target = ui.targets.find(t => t.id === ui.draft.recipient);
+  if (!target) return '';
+  return `<button type="button" class="cpt-to cpt-selected" data-action="ledgerSetRecipient" data-id="${_esc(ui.charId)}">
+    <span class="cpt-av">${characterAvatarHtml(target, { size:34 })}</span>
+    <span><b>${_esc(target.nom || 'Sans nom')}</b><small>${_esc([target.ownerPseudo || target.ownerName || target.joueur,target.classe].filter(Boolean).join(' · '))}</small></span>
+    <span>Changer</span></button>`;
+}
+function recipientListHtml() {
+  if (ui.loadingTargets) return '<p class="cpt-loading" role="status">Chargement des personnages…</p>';
+  const query = _norm(ui.draft.search || '');
+  const targets = query ? ui.targets.filter(t => _norm([t.nom,t.ownerPseudo,t.ownerName,t.joueur,t.classe].join(' ')).includes(query)) : ui.targets;
+  if (targets.length) return targets.map(targetHtml).join('');
+  return `<p class="cpt-loading" role="status">${query ? 'Aucun personnage trouvé.' : 'Aucun autre personnage disponible.'}</p>`;
+}
+export function ledgerFindRecipient(input) {
+  ui.draft.search = input.value;
+  const list = document.getElementById('cptPeople');
+  if (list) { list.innerHTML = recipientListHtml(); list.scrollTop = 0; }
+}
 function composerHtml(character, entries) {
   if (!ui.mode) return '';
-  const config = COMPOSER[ui.mode]; const state = composerState(character);
-  const dateControl = ui.draft.dateOpen ? `<label class="cpt-date">${icon('cal')}<input type="date" id="cptDate" value="${_esc(ui.draft.date || todayIso())}" max="${todayIso()}" data-input="ledgerInputDate" data-id="${_esc(character.id)}" aria-label="Date du mouvement"></label>` : `<button type="button" class="cpt-lnk" data-action="ledgerToggleDate" data-id="${_esc(character.id)}">${icon('cal')}Aujourd'hui · <u>changer la date</u></button>`;
-  const targets = ui.loadingTargets ? '<p class="cpt-loading">Chargement des destinataires…</p>' : ui.targets.length ? ui.targets.map(targetHtml).join('') : '<p class="cpt-loading">Aucun autre personnage disponible.</p>';
-  const suggestions = ui.mode === 'send' ? '' : `<div class="cpt-sugs">${ledgerSuggestions(entries, ui.mode === 'add' ? 1 : -1).map(s => `<button type="button" class="cpt-sug" data-action="ledgerSetSuggestion" data-id="${_esc(character.id)}" data-value="${_esc(s)}" title="${_esc(s)}">${_esc(s)}</button>`).join('')}</div>`;
-  return `<div class="cpt-cmp" data-mode="${ui.mode}" role="group" aria-label="${_esc(config.title)}"><div class="cpt-ch"><div><b>${_esc(config.title)}</b><small>${_esc(config.help)}</small></div><button type="button" class="cpt-x" data-action="ledgerSetMode" data-id="${_esc(character.id)}" data-mode="" aria-label="Fermer" title="Fermer (Échap)">${icon('x')}</button></div>${ui.mode === 'send' ? `<div class="cpt-fld"><span class="cpt-lb">Destinataire</span><div class="cpt-tos" role="radiogroup" aria-label="Destinataire">${targets}</div></div>` : ''}<div class="cpt-f"><label class="cpt-fld"><span class="cpt-lb">Montant</span><span class="cpt-amt"><input id="cptAmt" inputmode="decimal" autocomplete="off" placeholder="0" value="${_esc(ui.draft.amount)}" data-input="ledgerInputAmount" data-id="${_esc(character.id)}" aria-describedby="cptPrev"><i>or</i></span></label><div class="cpt-fld"><label class="cpt-lb" for="cptReason">Motif <em>· facultatif</em></label><input class="cpt-txt" id="cptReason" maxlength="80" autocomplete="off" placeholder="${_esc(config.placeholder)}" value="${_esc(ui.draft.reason)}" data-input="ledgerInputReason" data-id="${_esc(character.id)}">${suggestions}</div></div><div class="cpt-b">${ui.mode === 'send' ? '' : dateControl}<p class="cpt-prev" id="cptPrev" aria-live="polite">${previewHtml(character, state)}</p><button type="button" class="cpt-btn pri" id="cptCommit" data-action="ledgerCommit" data-id="${_esc(character.id)}"${state.ok ? '' : ' disabled'}>${state.label}</button></div></div>`;
+  const config = COMPOSER[ui.mode];
+  const state = composerState(character);
+  const id = _esc(character.id);
+  const send = ui.mode === 'send';
+  const dateControl = `<label class="cpt-fld"><span class="cpt-lb">Date</span>
+      <input class="cpt-txt cpt-dt" type="date" id="cptDate" value="${_esc(ui.draft.date || todayIso())}" max="${todayIso()}" data-input="ledgerInputDate" data-id="${id}"></label>`;
+  const suggestions = send ? '' : `<div class="cpt-sugs" aria-label="Motifs fréquents">
+    ${ledgerSuggestions(entries, ui.mode === 'add' ? 1 : -1).slice(0,4).map(s =>
+      `<button type="button" class="cpt-sug" data-action="ledgerSetSuggestion" data-id="${id}" data-value="${_esc(s)}" title="${_esc(s)}">${_esc(s)}</button>`).join('')}
+  </div>`;
+  const recipient = !send ? '' : `<div class="cpt-fld">${selectedRecipient() || `
+    <span class="cpt-lb">Destinataire</span>
+    ${ui.targets.length > 4 ? `<label class="cpt-q">${icon('search')}<input id="cptFind" autocomplete="off" type="search" value="${_esc(ui.draft.search || '')}" aria-label="Rechercher un destinataire" placeholder="Nom, joueur, classe…" data-input="ledgerFindRecipient"></label>` : ''}
+    <div class="cpt-tos" id="cptPeople" role="radiogroup" aria-label="Destinataire">${recipientListHtml()}</div>
+  `}</div>`;
+  return `<div class="cpt-cmp" data-mode="${ui.mode}" role="group" aria-label="${_esc(config.title)}">
+    ${recipient}
+    <div class="cpt-f">
+      <label class="cpt-fld"><span class="cpt-lb">Montant</span>
+        <span class="cpt-amt"><input id="cptAmt" inputmode="decimal" autocomplete="off" placeholder="0" value="${_esc(ui.draft.amount)}" data-input="ledgerInputAmount" data-id="${id}" aria-describedby="cptPrev"><i>or</i></span>
+      </label>
+      ${send ? '' : dateControl}
+    </div>
+    <div class="cpt-fld"><label class="cpt-lb" for="cptReason">Motif <em>facultatif</em></label>
+      <input class="cpt-txt" id="cptReason" maxlength="80" autocomplete="off" placeholder="${_esc(config.placeholder)}" value="${_esc(ui.draft.reason)}" data-input="ledgerInputReason" data-id="${id}">
+      ${suggestions}
+    </div>
+    <div class="cpt-b"><p class="cpt-prev" id="cptPrev" aria-live="polite">${previewHtml(character, state)}</p>
+      <button type="button" class="cpt-btn pri" id="cptCommit" data-action="ledgerCommit" data-id="${id}"${state.ok ? '' : ' disabled'}>${state.label}</button>
+    </div>
+  </div>`;
 }
 function purseHtml(character, entries, canEdit) {
-  const balance = calcOr(character); const last = entries[0];
-  const action = (mode, iconName, label, disabled = false) => `<button type="button" class="cpt-act ${mode}" data-action="ledgerSetMode" data-id="${_esc(character.id)}" data-mode="${mode}" aria-pressed="${ui.mode === mode}"${disabled ? ' disabled title="Ta bourse est vide"' : ''}>${icon(iconName)}<span>${label}</span></button>`;
-  return `<section class="cpt-purse"${ui.mode ? ` data-mode="${ui.mode}"` : ''} aria-label="Bourse"><div class="cpt-pt"><div><span class="cpt-k">${icon('coin')}Dans ta bourse</span><div class="cpt-num"><b id="cptBalance">${formatGold(balance)}</b><i>or</i></div><p class="cpt-last">${last ? `Dernier mouvement ${relativeDay(last.key)} · ${_esc(last.title)} <span class="${last.sign > 0 ? 'up' : ''}">${last.sign > 0 ? '+' : '−'}${formatGold(last.amount)}</span>` : "Aucun mouvement pour l'instant."}</p></div>${canEdit ? `<div class="cpt-acts">${action('add', 'plus', 'Ajouter')}${action('sub', 'minus', 'Retirer', balance <= 0)}${action('send', 'send', 'Envoyer', balance <= 0)}</div>` : `<p class="cpt-ro">${icon('lock')}Fiche d'un autre joueur : seuls son propriétaire et le MJ peuvent modifier la bourse.</p>`}</div>${canEdit ? composerHtml(character, entries) : ''}</section>`;
+  const balance = calcOr(character);
+  const action = (mode, iconName, label, disabled = false) => `<button type="button" class="cpt-act ${mode}"
+    data-action="ledgerSetMode" data-id="${_esc(character.id)}" data-mode="${mode}" aria-pressed="${ui.mode === mode}" title="${disabled ? 'Ta bourse est vide' : _esc(COMPOSER[mode].title)}"${disabled ? ' disabled' : ''}>
+    ${icon(iconName)}<span>${label}</span></button>`;
+  const total = sign => formatGold(entries.reduce((sum,e) => sum + (e.sign === sign ? e.amount : 0), 0));
+  return `<section class="cpt-purse" aria-label="Bourse">
+    <div class="cpt-pt">
+      <h3 class="cpt-k">Dans ta bourse</h3>
+      <div class="cpt-num"><b id="cptBalance">${formatGold(balance)}</b><i>or</i></div>
+      ${entries.length ? `<dl class="cpt-totals">
+        <div><dt>Gains</dt><dd class="up">+${total(1)} or</dd></div>
+        <div><dt>Dépenses</dt><dd>−${total(-1)} or</dd></div>
+      </dl>` : ''}
+    </div>
+    ${canEdit ? `<div class="cpt-acts" role="group" aria-label="Opération">
+      ${action('add','plus','Ajouter')}${action('sub','minus','Retirer',balance <= 0)}${action('send','send','Envoyer',balance <= 0)}
+    </div>${composerHtml(character, entries)}` : `<p class="cpt-ro">${icon('lock')}Bourse en lecture seule</p>`}
+  </section>`;
 }
 function filterSummary(entries, filtered) {
   if (!activeFilters()) return `${plural(entries.length, 'mouvement')}`;
@@ -156,13 +216,15 @@ function filterSummary(entries, filtered) {
   return `<b>${filtered.length}</b> sur ${entries.length} · ${net >= 0 ? '+' : '−'}${formatGold(Math.abs(net))} or au total<button type="button" class="cpt-lnk2" data-action="ledgerClearFilters" data-id="${_esc(ui.charId)}">Effacer les filtres</button>`;
 }
 function sourceFiltersHtml(entries) {
-  const counts = entries.reduce((result, e) => ({ ...result, [e.src]: (result[e.src] || 0) + 1 }), {}); const order = ['shop', 'artisan', 'bastion', 'loot', 'transfer', 'spell', 'manual'];
+  const counts = entries.reduce((result, e) => ({ ...result, [e.src]: (result[e.src] || 0) + 1 }), {}); const order = ['shop', 'artisan', 'bastion', 'loot', 'transfer', 'spell', 'manual', 'start'];
   return `<div class="cpt-chips" role="group" aria-label="Filtrer par source"><button type="button" class="cpt-chip" data-action="ledgerSetSource" data-id="${_esc(ui.charId)}" data-source="all" aria-pressed="${ui.filter.src === 'all'}">Toutes <em>${entries.length}</em></button>${order.filter(s => counts[s]).map(s => `<button type="button" class="cpt-chip s-${s}" data-action="ledgerSetSource" data-id="${_esc(ui.charId)}" data-source="${s}" aria-pressed="${ui.filter.src === s}">${icon(SOURCE[s].icon)}${SOURCE[s].label} <em>${counts[s]}</em></button>`).join('')}</div>`;
 }
+const rowIdentity = row => JSON.stringify([row?.libelle,row?.date,row?.montant,row?.ts]);
 function editState(character) {
   if (!ui.open || !ui.edit) return { ok: false, msg: '' };
   const [kind, rawIndex] = ui.open.split(':'); const row = character.compte?.[kind]?.[Number(rawIndex)];
-  const validation = validateLedgerEdit(character.compte || {}, kind, Number(rawIndex), { sign: ui.edit.sign, montant: ui.edit.amount, libelle: ui.edit.reason });
+  if (ui.edit.identity !== rowIdentity(row)) return { ok:false, msg:'Mouvement modifié entre-temps. Rouvre la ligne.' };
+  const validation = validateLedgerEdit(character.compte || {}, kind, Number(rawIndex), { sign: ui.edit.sign, montant: parseAmount(ui.edit.amount), libelle: ui.edit.reason });
   if (!validation.ok) return validation;
   const changed = parseAmount(ui.edit.amount) !== parseAmount(row?.montant) || ui.edit.sign !== (kind === 'recettes' ? 1 : -1) || ui.edit.reason.trim() !== String(row?.libelle || '') || ui.edit.date !== ui.edit.initialDate;
   return { ...validation, ok: changed, msg: '' };
@@ -192,40 +254,125 @@ function historyHtml(character, entries, canEdit) {
 }
 
 export function renderCharLedger(character, canEdit) {
-  const fresh = freshCharacter(character.id) || character; ensureUi(fresh.id); const entries = flattenLedger(fresh.compte || {});
-  return `<div class="cpt" id="cpt" data-char-id="${_esc(fresh.id)}">${purseHtml(fresh, entries, canEdit)}${historyHtml(fresh, entries, canEdit)}</div>`;
+  const fresh = freshCharacter(character.id) || character;
+  ensureUi(fresh.id);
+  const entries = flattenLedger(fresh.compte || {});
+  ui.entries = entries;
+  return `<div class="cpt" id="cpt" data-char-id="${_esc(fresh.id)}"><div class="cpt-layout">${purseHtml(fresh, entries, canEdit)}${historyHtml(fresh, entries, canEdit)}</div></div>`;
 }
-export async function ledgerSetMode(buttonOrMode, charIdArg) {
-  const mode = typeof buttonOrMode === 'string' ? buttonOrMode : buttonOrMode?.dataset?.mode || ''; const charId = charIdArg || buttonOrMode?.dataset?.id || ui.charId; const character = freshCharacter(charId);
-  if (!character) return; ensureUi(charId);
-  if (!mode || ui.mode === mode) { ui.mode = ''; ui.draft = blankDraft(ui.draft.date); rerender(charId); return; }
-  if (mode !== 'add' && calcOr(character) <= 0) return;
-  ui.mode = mode; ui.open = ''; ui.edit = null; if (mode !== 'send') ui.draft.recipient = ''; rerender(charId, 'cptAmt');
-  if (mode === 'send' && !ui.targetsLoaded && !ui.loadingTargets) {
-    ui.loadingTargets = true; rerender(charId);
-    try { ui.targets = await _loadTransferTargets(charId); } catch { ui.targets = []; }
-    ui.loadingTargets = false; ui.targetsLoaded = true; rerender(charId, 'cptAmt');
+async function chooseOperation(charId, mode) {
+  const view = ui;
+  view.mode = mode;
+  view.open = '';
+  view.edit = null;
+  if (mode !== 'send') {
+    view.draft.recipient = '';
+    view.draft.search = '';
+    return;
+  }
+  if (view.loadingTargets) return;
+  view.loadingTargets = true;
+  try {
+    view.targets = await _loadTransferTargets(charId);
+  } catch (error) {
+    console.warn('[ledger] destinataires indisponibles', error);
+    view.targets = [];
+  } finally {
+    view.loadingTargets = false;
+  }
+  if (ui === view && view.mode === 'send' && ledgerScope(charId) === view.scope) {
+    rerender(charId, view.targets.length > 4 ? 'cptFind' : '');
   }
 }
-async function restoreCompte(character, previous) {
-  const before = calcOr(character);
-  try { await updateInCol('characters', character.id, { compte: previous }); character.compte = clone(previous); syncCharacter(character); refreshBalance(character); rerender(character.id, '', before); showNotif('Annulé', 'success'); }
-  catch (error) { showNotif(error?.message || "Impossible d'annuler.", 'error'); }
+export function ledgerSetMode(buttonOrMode, charIdArg) {
+  const mode = typeof buttonOrMode === 'string' ? buttonOrMode : buttonOrMode?.dataset?.mode || '';
+  const charId = charIdArg || buttonOrMode?.dataset?.id || ui.charId;
+  const character = freshCharacter(charId);
+  if (!character || !(mode in COMPOSER)) return;
+  ensureUi(charId);
+  if (ui.saving || (mode !== 'add' && calcOr(character) <= 0)) return;
+  if (ui.mode === mode) { document.getElementById('cptAmt')?.focus(); return; }
+  const done = chooseOperation(charId, mode);
+  rerender(charId, mode === 'send' ? '' : 'cptAmt');
+  return done;
 }
-export async function ledgerCommit(button) {
-  const charId = button?.dataset?.id || ui.charId; const character = freshCharacter(charId); if (!character) return; const state = composerState(character); if (!state.ok) return;
-  const amount = parseAmount(ui.draft.amount); const reason = ui.draft.reason.trim(); const before = clone(character.compte || { recettes: [], depenses: [] }); const oldBalance = calcOr(character);
-  if (ui.mode === 'send') {
-    const target = state.recipient; const result = await sendGoldTo(character.id, target.id, amount, reason, { fromChar: character, toChar: target });
-    if (!result.ok) { showNotif(result.error || 'Transfert impossible.', 'error'); return; }
-    ui.flash = `depenses:${(character.compte?.depenses || []).length - 1}`; ui.draft = { ...ui.draft, amount: '', reason: '', recipient: '' }; refreshBalance(character); rerender(charId, 'cptAmt', oldBalance);
-    showNotif(`Envoi de ${formatGold(amount)} or à ${target.nom || 'joueur'}`, 'success', { duration: 7000, action: { label: 'Annuler', onClick: () => undoTransfer(character, target, amount) } }); return;
+// Une touche Entrée suivie d'un clic ne doit jamais dupliquer un mouvement.
+// Le verrou ne concerne que cette fiche, pas la suivante si l'on navigue.
+async function withLedgerLock(button, apply) {
+  const view = ui;
+  const charId = button?.dataset?.id || view.charId;
+  const character = freshCharacter(charId);
+  if (!character || view.saving || ledgerScope(charId) !== view.scope
+    || charSession.getCurrentChar()?.id !== charId || !charSession.getCanEditChar()) return;
+  const root = document.getElementById('cpt');
+  view.saving = true;
+  root?.setAttribute('aria-busy','true');
+  try {
+    await apply(character, view);
+  } catch (error) {
+    console.warn('[ledger] enregistrement', error);
+    showNotif(error?.message || 'Mouvement impossible.', 'error');
+  } finally {
+    view.saving = false;
+    root?.removeAttribute('aria-busy');
   }
-  const sign = ui.mode === 'add' ? 1 : -1; const fallback = sign > 0 ? "Ajout d'or" : "Retrait d'or"; const date = ui.draft.date && ui.draft.date <= todayIso() ? ui.draft.date : todayIso();
-  const result = await useGoldMulti(character.id, [{ delta: sign * amount, reason: reason || fallback, date }], { charObj: character, refreshUI: false });
-  if (!result.ok) { showNotif(result.error || 'Mouvement impossible.', 'error'); return; }
-  const kind = sign > 0 ? 'recettes' : 'depenses'; ui.flash = `${kind}:${(character.compte?.[kind] || []).length - 1}`; ui.draft = { ...ui.draft, amount: '', reason: '' }; refreshBalance(character); rerender(charId, 'cptAmt', oldBalance);
-  showNotif(`${sign > 0 ? 'Ajout' : 'Retrait'} de ${formatGold(amount)} or · bourse ${formatGold(result.newBalance ?? oldBalance + sign * amount)} or`, 'success', { duration: 7000, action: { label: 'Annuler', onClick: () => restoreCompte(character, before) } });
+}
+
+function undoAction(character, previous) {
+  const scope = ledgerScope(character.id);
+  const expected = clone(character.compte);
+  return { label:'Annuler', onClick:async () => {
+    const current = freshCharacter(character.id);
+    // Une annulation ancienne ne doit pas écraser un achat effectué depuis.
+    if (ledgerScope(character.id) !== scope || !current || ui.saving
+      || !sameJsonData(current.compte, expected)) {
+      showNotif('Cette bourse a changé. Corrige le mouvement dans son historique.', 'warning');
+      return;
+    }
+    const before = calcOr(current);
+    try {
+      await updateInCol('characters', current.id, { compte:previous });
+      current.compte = clone(previous);
+      syncCharacter(current);
+      refreshBalance(current);
+      rerender(current.id,'',before);
+      showNotif('Annulé','success');
+    } catch (error) { showNotif(error?.message || "Impossible d'annuler.", 'error'); }
+  } };
+}
+
+export function ledgerCommit(button) {
+  return withLedgerLock(button, async (character, view) => {
+    const state = composerState(character);
+    if (!state.ok) return;
+    const { mode, draft, scope } = view;
+    const amount = parseAmount(draft.amount);
+    const reason = draft.reason.trim();
+    const before = clone(character.compte || { recettes:[], depenses:[] });
+    const oldBalance = calcOr(character);
+    const sign = mode === 'add' ? 1 : -1;
+    const target = state.recipient;
+    const date = draft.date && draft.date <= todayIso() ? draft.date : todayIso();
+    const fallback = sign > 0 ? "Ajout d'or" : "Retrait d'or";
+    const result = mode === 'send'
+      ? await sendGoldTo(character.id, target.id, amount, reason, { fromChar:character, toChar:target })
+      : await useGoldMulti(character.id, [{ delta:sign * amount, reason:reason || fallback, date }], { charObj:character, refreshUI:false });
+    if (!result.ok) { showNotif(result.error || 'Mouvement impossible.', 'error'); return; }
+    if (view !== ui || ledgerScope(character.id) !== scope) return;
+    const kind = sign > 0 ? 'recettes' : 'depenses';
+    view.flash = `${kind}:${(character.compte?.[kind] || []).length - 1}`;
+    view.draft = blankDraft();
+    if (calcOr(character) <= 0) view.mode = 'add';
+    refreshBalance(character);
+    rerender(character.id, mode === 'send' ? '' : 'cptAmt', oldBalance);
+    const message = target ? `Envoi de ${formatGold(amount)} or à ${target.nom || 'joueur'}`
+      : `${sign > 0 ? 'Ajout' : 'Retrait'} de ${formatGold(amount)} or · bourse ${formatGold(result.newBalance ?? oldBalance + sign * amount)} or`;
+    const action = target ? { label: 'Annuler', onClick: () => {
+      if (ledgerScope(character.id) !== scope) return;
+      return undoTransfer(freshCharacter(character.id) || character, freshCharacter(target.id) || target, amount);
+    } } : undoAction(character, before);
+    showNotif(message,'success',{ duration:7000, action });
+  });
 }
 export const ledgerSend = ledgerCommit;
 async function undoTransfer(fromCharacter, toCharacter, amount) {
@@ -243,15 +390,18 @@ export function ledgerInputAmount(element) {
 export function ledgerInputReason(element) { ui.draft.reason = element.value; }
 export function ledgerInputDate(element) { ui.draft.date = element.value > todayIso() ? todayIso() : element.value; }
 function syncComposer(character) { const state = composerState(character); const preview = document.getElementById('cptPrev'); const button = document.getElementById('cptCommit'); if (preview) preview.innerHTML = previewHtml(character, state); if (button) { button.disabled = !state.ok; button.innerHTML = state.label; } }
-export function ledgerSetRecipient(button) { ui.draft.recipient = button.dataset.targetId || ''; rerender(button.dataset.id || ui.charId, 'cptAmt'); }
+export function ledgerSetRecipient(button) {
+  ui.draft.search = '';
+  ui.draft.recipient = button.dataset.targetId || '';
+  rerender(button.dataset.id || ui.charId, ui.draft.recipient ? 'cptAmt' : 'cptFind');
+}
 export function ledgerSetSuggestion(button) { ui.draft.reason = button.dataset.value || ''; rerender(button.dataset.id || ui.charId, parseAmount(ui.draft.amount) > 0 ? 'cptCommit' : 'cptAmt'); }
-export function ledgerToggleDate(button) { ui.draft.dateOpen = true; rerender(button.dataset.id || ui.charId, 'cptDate'); }
-export function ledgerStartBalance(button) { ensureUi(button.dataset.id); ui.mode = 'add'; ui.draft = { ...blankDraft(ui.draft.date), reason: 'Or de départ' }; rerender(button.dataset.id, 'cptAmt'); }
+export function ledgerStartBalance(button) { ensureUi(button.dataset.id); ui.mode = 'add'; ui.draft = { ...blankDraft(), reason: 'Or de départ' }; rerender(button.dataset.id, 'cptAmt'); }
 export function _csV3LedgerSetKind(charId, kind) { ensureUi(charId); ui.filter = { ...ui.filter, kind, limit: 25 }; ui.open = ''; ui.edit = null; rerender(charId); }
 export function ledgerSetSource(button) { const source = button.dataset.source || 'all'; ui.filter = { ...ui.filter, src: ui.filter.src === source && source !== 'all' ? 'all' : source, limit: 25 }; ui.open = ''; ui.edit = null; rerender(button.dataset.id || ui.charId); }
 export function _csV3LedgerSetSearch(charId, search) {
   ensureUi(charId); ui.filter = { ...ui.filter, q: search, limit: 25 }; ui.open = ''; ui.edit = null; const character = freshCharacter(charId); if (!character) return;
-  const entries = flattenLedger(character.compte || {}); const filtered = filterLedger(entries, ui.filter); const host = document.getElementById('cptList'); const summary = document.getElementById('cptSummary');
+  const entries = ui.entries || flattenLedger(character.compte || {}); const filtered = filterLedger(entries, ui.filter); const host = document.getElementById('cptList'); const summary = document.getElementById('cptSummary');
   if (host) host.innerHTML = historyListHtml(character, entries, filtered, charSession.getCanEditChar()); if (summary) summary.innerHTML = filterSummary(entries, filtered);
 }
 export function ledgerClearSearch(button) { ui.filter = { ...ui.filter, q: '', limit: 25 }; rerender(button.dataset.id || ui.charId, 'cptSearch'); }
@@ -261,7 +411,7 @@ export function ledgerToggleRow(button) {
   const key = button.dataset.key || ''; const character = freshCharacter(button.dataset.id || ui.charId); if (!character) return;
   if (!key || ui.open === key) { ui.open = ''; ui.edit = null; rerender(character.id); return; }
   const [kind, rawIndex] = key.split(':'); const row = character.compte?.[kind]?.[Number(rawIndex)]; if (!row) return; const rawDate = String(row.date || '').trim(); const recognized = Boolean(parseLedgerDate(rawDate)) || !rawDate; const normalizedDate = recognized ? dateToIso(rawDate) : rawDate;
-  ui.open = key; ui.edit = { sign: kind === 'recettes' ? 1 : -1, amount: formatGold(Math.abs(Number(row.montant) || 0)).replace(/[\s\u202f]/g, ''), reason: row.libelle || '', date: normalizedDate, initialDate: normalizedDate, dateRecognized: recognized }; rerender(character.id);
+  ui.open = key; ui.edit = { identity:rowIdentity(row), sign: kind === 'recettes' ? 1 : -1, amount: formatGold(Math.abs(Number(row.montant) || 0)).replace(/[\s\u202f]/g, ''), reason: row.libelle || '', date: normalizedDate, initialDate: normalizedDate, dateRecognized: recognized }; rerender(character.id);
 }
 export function ledgerSetEditSign(button) { if (!ui.edit) return; ui.edit.sign = Number(button.dataset.sign) < 0 ? -1 : 1; rerender(button.dataset.id || ui.charId); }
 export function ledgerEditInput(element) {
@@ -269,41 +419,59 @@ export function ledgerEditInput(element) {
   if (field === 'amount') { const cleaned = cleanAmount(element.value); ui.edit.amount = cleaned; if (cleaned !== element.value) element.value = cleaned; } else if (field === 'reason') ui.edit.reason = element.value; else if (field === 'date') ui.edit.date = element.value;
   const character = freshCharacter(element.dataset.id || ui.charId); const state = character ? editState(character) : { ok: false, msg: '' }; const save = document.getElementById('cptEditSave'); const message = document.getElementById('cptEditMessage'); if (save) save.disabled = !state.ok; if (message) message.textContent = state.msg || '';
 }
-export async function ledgerSaveEntry(button) {
-  const character = freshCharacter(button.dataset.id || ui.charId); if (!character || !ui.open || !ui.edit) return; const [kind, rawIndex] = ui.open.split(':'); const index = Number(rawIndex); const state = editState(character); if (!state.ok) return;
-  const oldBalance = calcOr(character); const before = clone(character.compte || { recettes: [], depenses: [] }); const next = clone(before); const row = next[kind]?.[index]; if (!row) return; const nextKind = ui.edit.sign > 0 ? 'recettes' : 'depenses'; const date = ui.edit.date === ui.edit.initialDate ? row.date : ui.edit.dateRecognized && ui.edit.date > todayIso() ? todayIso() : ui.edit.date; const updated = { ...row, date, libelle: ui.edit.reason.trim(), montant: parseAmount(ui.edit.amount) };
-  if (nextKind === kind) next[kind][index] = updated; else { next[kind].splice(index, 1); next[nextKind] = [...(next[nextKind] || []), updated]; }
-  try { await updateInCol('characters', character.id, { compte: next }); character.compte = next; syncCharacter(character); ui.flash = `${nextKind}:${nextKind === kind ? index : next[nextKind].length - 1}`; ui.open = ''; ui.edit = null; refreshBalance(character); rerender(character.id, '', oldBalance); showNotif('Mouvement corrigé', 'success', { duration: 7000, action: { label: 'Annuler', onClick: () => restoreCompte(character, before) } }); }
-  catch (error) { showNotif(error?.message || 'Correction impossible.', 'error'); }
+async function changeEntry(character, view, remove = false) {
+  if (!view.open || !view.edit) return;
+  const [kind, rawIndex] = view.open.split(':');
+  const index = Number(rawIndex);
+  const edit = view.edit;
+  const before = clone(character.compte || {});
+  const row = before[kind]?.[index];
+  const check = remove ? validateLedgerDelete(before, kind, index) : editState(character);
+  if (!check.ok || !row || edit.identity !== rowIdentity(row)) {
+    const message = document.getElementById('cptEditMessage');
+    if (message) message.textContent = check.msg || 'Mouvement modifié entre-temps. Rouvre la ligne.';
+    return;
+  }
+  const oldBalance = calcOr(character);
+  const next = clone(before);
+  const nextKind = edit.sign > 0 ? 'recettes' : 'depenses';
+  if (remove || nextKind !== kind) next[kind].splice(index, 1);
+  if (!remove) {
+    const date = edit.date === edit.initialDate ? row.date : edit.dateRecognized && edit.date > todayIso() ? todayIso() : edit.date;
+    const updated = { ...row, libelle:edit.reason.trim(), montant:parseAmount(edit.amount) };
+    if (date != null) updated.date = date;
+    if (nextKind === kind) next[kind][index] = updated;
+    else next[nextKind] = [...(next[nextKind] || []), updated];
+  }
+  await updateInCol('characters', character.id, { compte:next });
+  character.compte = next;
+  if (view !== ui || ledgerScope(character.id) !== view.scope) return;
+  syncCharacter(character);
+  view.flash = remove ? '' : `${nextKind}:${nextKind === kind ? index : next[nextKind].length - 1}`;
+  view.open = '';
+  view.edit = null;
+  refreshBalance(character);
+  rerender(character.id, '', oldBalance);
+  showNotif(remove ? 'Mouvement supprimé' : 'Mouvement corrigé','success',{ duration:7000, action:undoAction(character,before) });
 }
-export async function ledgerDeleteEntry(button) {
-  const character = freshCharacter(button.dataset.id || ui.charId); if (!character || !ui.open) return; const [kind, rawIndex] = ui.open.split(':'); const index = Number(rawIndex); const validation = validateLedgerDelete(character.compte || {}, kind, index);
-  if (!validation.ok) { const message = document.getElementById('cptEditMessage'); if (message) message.textContent = validation.msg; return; }
-  const oldBalance = calcOr(character); const before = clone(character.compte || { recettes: [], depenses: [] }); const next = clone(before); next[kind].splice(index, 1);
-  try { await updateInCol('characters', character.id, { compte: next }); character.compte = next; syncCharacter(character); ui.open = ''; ui.edit = null; refreshBalance(character); rerender(character.id, '', oldBalance); showNotif('Mouvement supprimé', 'success', { duration: 7000, action: { label: 'Annuler', onClick: () => restoreCompte(character, before) } }); }
-  catch (error) { showNotif(error?.message || 'Suppression impossible.', 'error'); }
+export function ledgerSaveEntry(button) {
+  return withLedgerLock(button, changeEntry);
+}
+export function ledgerDeleteEntry(button) {
+  return withLedgerLock(button, (character, view) => changeEntry(character, view, true));
 }
 export async function openLedgerMode(charId, mode) {
   const character = getCharacterById(charId) || freshCharacter(charId);
   if (!character) return;
   ensureUi(charId);
-  ui.mode = mode;
-  ui.open = '';
-  ui.edit = null;
-  if (mode === 'send' && !ui.targetsLoaded && !ui.loadingTargets) {
-    ui.loadingTargets = true;
-    try { ui.targets = await _loadTransferTargets(charId); } catch { ui.targets = []; }
-    ui.loadingTargets = false;
-    ui.targetsLoaded = true;
-    rerender(charId, 'cptAmt');
-  }
+  return chooseOperation(charId, mode);
 }
 if (typeof document !== 'undefined' && !globalThis.__characterLedgerKeysBound) {
   globalThis.__characterLedgerKeysBound = true;
   document.addEventListener('keydown', event => {
     const root = document.getElementById('cpt'); if (!root) return; const active = document.activeElement; const inside = root.contains(active);
-    if (event.key === 'Escape' && (inside || active === document.body)) { if (ui.open) { ui.open = ''; ui.edit = null; rerender(ui.charId); event.preventDefault(); } else if (ui.mode) { ui.mode = ''; ui.draft = blankDraft(ui.draft.date); rerender(ui.charId); event.preventDefault(); } }
-    if (event.key !== 'Enter' || !inside) return;
+    if (event.key === 'Escape' && (inside || active === document.body)) { if (ui.open) { ui.open = ''; ui.edit = null; rerender(ui.charId); event.preventDefault(); } else if (ui.mode) { ui.mode = ''; ui.draft = blankDraft(); rerender(ui.charId); event.preventDefault(); } }
+    if (event.key !== 'Enter' || !inside || event.repeat || event.isComposing || ui.saving) return;
     if (['cptAmt', 'cptReason', 'cptDate'].includes(active.id)) { event.preventDefault(); const character = freshCharacter(ui.charId); if (character && composerState(character).ok) ledgerCommit({ dataset: { id: ui.charId } }); }
     else if (['cptEditAmount', 'cptEditReason', 'cptEditDate'].includes(active.id)) { event.preventDefault(); const character = freshCharacter(ui.charId); if (character && editState(character).ok) ledgerSaveEntry({ dataset: { id: ui.charId } }); }
   });

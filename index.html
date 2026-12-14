@@ -89,22 +89,23 @@
        Les feuilles spécifiques aux pages sont chargées en lazy à la navigation
        via FEATURE_CSS dans assets/js/core/navigation.js. Garder ici uniquement
        le global et les petits composants transverses déclenchables hors route. -->
-  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/base.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/auth.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/layout.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/features.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/chat.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/print.css?v=20261212b">
-  <link rel="stylesheet" href="./assets/css/legal.css?v=20261212b">
+  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/base.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/auth.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/layout.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/features.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/chat.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/print.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/legal.css?v=20261214b">
 </head>
 <body>
 <a href="#main-content" class="skip-link">Aller au contenu</a>
@@ -117,7 +118,7 @@
 <!-- ═══ SPLASH DE BOOT (évite le flash auth pendant la restauration Firebase) ═ -->
 <div id="boot-splash" class="app-splash" aria-hidden="true">
   <div class="app-splash-inner">
-    <span class="app-splash-sigil"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
+    <span class="app-splash-sigil"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
     <div class="app-splash-title">Grimorium</div>
     <div class="app-splash-spinner"></div>
   </div>
@@ -127,9 +128,9 @@
 <div id="auth-screen" style="display:none">
   <div class="auth-box">
     <div class="auth-emblem">
-      <span class="sigil"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
+      <span class="sigil"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
       <div class="auth-title">Grimorium</div>
-      <div class="auth-subtitle">Portail des Aventuriers</div>
+      <div class="auth-subtitle">Votre espace de campagne</div>
     </div>
 
     <div class="auth-tabs">
@@ -210,7 +211,7 @@
 <div id="adventure-screen" style="display:none">
   <div class="adv-picker-box">
     <div class="adv-picker-emblem">
-      <span class="sigil"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
+      <span class="sigil"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
       <div class="adv-picker-title">Grimorium</div>
       <div class="adv-picker-tagline">Choisissez votre aventure</div>
     </div>
@@ -222,22 +223,26 @@
 
 <!-- ═══ APPLICATION ══════════════════════════════════════════════════════════ -->
 <div id="app">
-
-  <!-- Header -->
-  <header class="app-header">
-    <div class="header-logo" data-navigate="dashboard" title="Accueil">
-      <span aria-hidden="true"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
-      Grimorium
-    </div>
-    <div class="header-center">
-      <button class="adventure-badge" id="adventure-badge" style="display:none" type="button"
-        aria-label="Aventure courante"></button>
+  <!-- Bandeau commun. L'aventure reste cliquable, la cloche n'est montée qu'une fois. -->
+  <header class="app-header" id="workspace-bar">
+    <button class="frame-icon" id="sidebar-railbtn" aria-label="Replier la navigation" title="Replier la navigation — [" aria-pressed="false" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></svg>
+    </button>
+    <div class="frame-path">
+      <strong id="workspace-title" role="heading" aria-level="1">Tableau de bord</strong>
+      <button class="adventure-badge" id="adventure-badge" style="display:none" type="button" aria-label="Aventure courante"></button>
     </div>
     <div class="header-user">
-      <span id="header-username" aria-label="Pseudo connecté"></span>
-      <span class="admin-badge" id="admin-badge" style="display:none" aria-label="Rôle Maître de Jeu">MJ</span>
-      <button class="btn-theme" type="button" data-action="toggle-theme" aria-label="Changer de thème">☀️</button>
-      <button class="btn-logout" type="button" data-action="logout">Déconnexion</button>
+      <button type="button" class="frame-icon frame-search" data-command-palette title="Rechercher — Ctrl K" aria-label="Rechercher">
+        <svg aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
+      </button>
+      <button type="button" class="frame-preview" id="frame-preview" hidden data-cp="preview">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Vue joueur</span>
+      </button>
+      <button class="frame-icon cp-theme" type="button" data-action="toggle-theme" aria-label="Changer de thème" title="Mode jour ou nuit">
+        <svg class="frame-sun" aria-hidden="true"><use href="./assets/img/icons.svg#icon-sun"/></svg>
+        <svg class="frame-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14A9 9 0 0 1 10 3a9 9 0 1 0 10 11Z"/></svg>
+      </button>
     </div>
   </header>
 
@@ -249,88 +254,33 @@
       <!-- En-tête : sigil + wordmark + bouton rail -->
       <div class="sidebar-head">
         <button class="sidebar-sigil" type="button" data-navigate="dashboard" title="Tableau de bord — Grimorium" aria-label="Tableau de bord">
-          <img class="brand-logo" src="./assets/img/grimorium-logo.png" alt="">
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+            <use href="./assets/img/icons.svg#icon-grimorium"/>
+          </svg>
         </button>
         <span class="sidebar-wordmark">
           <b>Grimorium</b>
-          <small>Codex de campagne</small>
         </span>
-        <button class="sidebar-railbtn" id="sidebar-railbtn" type="button" title="Replier la navigation — [" aria-label="Replier la navigation" aria-pressed="false">
-          <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
-        </button>
       </div>
 
-      <!-- Contexte : carte d'aventure (peuplée par layout.js) -->
-      <div class="sidebar-adv-chip" id="sidebar-adv-chip" style="display:none"
-        title="Aventure active" aria-label="Aventure active">
-        <span class="sidebar-adv-emoji" id="sidebar-adv-emoji"></span>
-        <span class="sidebar-adv-body">
-          <span class="sidebar-adv-kicker">Aventure</span>
-          <span class="sidebar-adv-text" id="sidebar-adv-name"></span>
-        </span>
-        <svg class="sidebar-adv-chevron" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
-      </div>
-
-      <!-- Accès rapide : ouvre la command palette (Ctrl K) -->
-      <button type="button" class="sidebar-search" data-command-palette
-        aria-label="Rechercher une page, un PNJ, une quête ou un objet — raccourci Ctrl K"
-        title="Rechercher — Ctrl K">
-        <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
-        <span class="sidebar-search-text">Rechercher…</span>
-        <kbd class="sidebar-search-kbd">Ctrl K</kbd>
-      </button>
-
-      <!-- CTA de jeu : sous-titre + point d'état peuplés par layout.js (présence) -->
-      <button class="sidebar-play" type="button" data-navigate="vtt" title="Table virtuelle — jouer maintenant">
-        <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-dice"/></svg>
-        <span class="sidebar-play-body">
-          <b>Jouer maintenant</b>
-          <em id="sidebar-play-sub">Table virtuelle</em>
-        </span>
-        <span class="sidebar-play-dot" id="sidebar-play-dot" aria-hidden="true" hidden></span>
-      </button>
-
-      <!-- Middle : nav scrollable -->
       <div class="sidebar-scroll">
-
-        <!-- Lien permanent vers l'accueil (indépendant des épinglés) -->
-        <button class="nav-item nav-item--home" type="button" data-navigate="dashboard" title="Tableau de bord">
-          <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-home"/></svg>
-          <span class="nav-label">Tableau de bord</span>
-        </button>
-
-        <!-- Épinglés (rendu par layout.js depuis localStorage jdr-sidebar-pins) -->
-        <div class="sidebar-pins" id="sidebar-pins"></div>
-
-        <details class="sidebar-section" data-section="personnage" open>
-          <summary class="sidebar-section-label" data-tip="Personnage">
-            <span class="sl-text">Personnage</span>
-            <span class="sl-n" aria-hidden="true">•</span>
-            <svg class="nav-icon sl-c" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
-          </summary>
-          <div class="sidebar-nav-group">
+        <div class="sidebar-nav-group sb-home">
+            <button class="nav-item nav-item--home" type="button" data-navigate="dashboard" title="Tableau de bord">
+              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-home"/></svg>
+              <span class="nav-label">Accueil</span>
+            </button>
             <button class="nav-item" type="button" data-navigate="characters" title="Personnage — fiche, stats, inventaire et sorts">
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-scroll"/></svg>
               <span class="nav-label">Personnage</span>
             </button>
-            <button class="nav-item" type="button" data-navigate="shop" title="Boutique — acheter et équiper">
-              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-bag"/></svg>
-              <span class="nav-label">Boutique</span>
+            <button type="button" class="nav-item sidebar-play" data-navigate="vtt" title="Table virtuelle">
+              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-dice"/></svg>
+              <span class="nav-label" id="sidebar-play-sub">Table virtuelle</span>
+              <span class="sidebar-play-dot" id="sidebar-play-dot" aria-hidden="true" hidden></span>
             </button>
-            <button class="nav-item" type="button" data-navigate="collection" title="Collection">
-              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg>
-              <span class="nav-label">Collection</span>
-            </button>
-          </div>
-        </details>
-
-        <details class="sidebar-section" data-section="campagne" open>
-          <summary class="sidebar-section-label" data-tip="Campagne">
-            <span class="sl-text">Campagne</span>
-            <span class="sl-n" aria-hidden="true">•</span>
-            <svg class="nav-icon sl-c" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
-          </summary>
-          <div class="sidebar-nav-group">
+        </div>
+        <div class="sidebar-nav-group sb-campaign">
+          <span class="sb-caption">Campagne</span>
             <button class="nav-item" type="button" data-navigate="story" title="Trame">
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-book"/></svg>
               <span class="nav-label">Trame</span>
@@ -339,6 +289,16 @@
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-calendar"/></svg>
               <span class="nav-label">Agenda</span>
             </button>
+            <button class="nav-item" type="button" data-navigate="players" title="Joueurs">
+              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-swords"/></svg>
+              <span class="nav-label">Joueurs</span>
+            </button>
+            <button class="nav-item" type="button" data-navigate="bastion" title="Bastion">
+              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-castle"/></svg>
+              <span class="nav-label">Bastion</span>
+              <span class="bastion-nav-count" hidden></span>
+              <span class="bastion-nav-dot" aria-label="Nouvelles publications du Bastion" hidden></span>
+            </button>
             <button class="nav-item" type="button" data-navigate="achievements" title="Hauts-Faits">
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-trophy"/></svg>
               <span class="nav-label">Hauts-Faits</span>
@@ -346,6 +306,23 @@
             <button class="nav-item" type="button" data-navigate="statistiques" title="Statistiques">
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chart"/></svg>
               <span class="nav-label">Statistiques</span>
+            </button>
+        </div>
+        <div class="sidebar-pins" id="sidebar-pins"></div>
+        <details class="sidebar-section" data-section="ressources" open>
+          <summary class="sidebar-section-label" data-tip="Ressources">
+            <span class="sl-text">Ressources</span>
+            <span class="sl-n" aria-hidden="true">•</span>
+            <svg class="nav-icon sl-c" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
+          </summary>
+          <div class="sidebar-nav-group">
+            <button class="nav-item" type="button" data-navigate="shop" title="Boutique — acheter et équiper">
+              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-bag"/></svg>
+              <span class="nav-label">Boutique</span>
+            </button>
+            <button class="nav-item" type="button" data-navigate="collection" title="Collection">
+              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg>
+              <span class="nav-label">Collection</span>
             </button>
           </div>
         </details>
@@ -380,26 +357,6 @@
           </div>
         </details>
 
-        <details class="sidebar-section" data-section="groupe" open>
-          <summary class="sidebar-section-label" data-tip="Groupe">
-            <span class="sl-text">Groupe</span>
-            <span class="sl-n" aria-hidden="true">•</span>
-            <svg class="nav-icon sl-c" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
-          </summary>
-          <div class="sidebar-nav-group">
-            <button class="nav-item" type="button" data-navigate="players" title="Joueurs">
-              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-swords"/></svg>
-              <span class="nav-label">Joueurs</span>
-            </button>
-            <button class="nav-item" type="button" data-navigate="bastion" title="Bastion">
-              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-castle"/></svg>
-              <span class="nav-label">Bastion</span>
-              <span class="bastion-nav-count" hidden></span>
-              <span class="bastion-nav-dot" aria-label="Nouvelles publications du Bastion" hidden></span>
-            </button>
-          </div>
-        </details>
-
         <details class="sidebar-section" data-section="gestion" open>
           <summary class="sidebar-section-label" data-tip="Gestion">
             <span class="sl-text">Gestion</span>
@@ -421,7 +378,6 @@
             </button>
           </div>
         </details>
-
       </div><!-- /sidebar-scroll -->
 
       <!-- Bottom : profil (ouvre un menu vers le haut) -->
@@ -450,7 +406,7 @@
           <span class="sidebar-profile-avatar" id="sidebar-avatar">?</span>
           <span class="sidebar-profile-meta">
             <span class="sidebar-profile-name" id="sidebar-pseudo">—</span>
-            <span class="sidebar-profile-role admin-only" id="sidebar-role" style="display:none">MJ</span>
+            <span class="sidebar-profile-role" id="sidebar-role">Maître du jeu</span>
           </span>
           <svg class="nav-icon sidebar-profile-caret" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
         </button>
@@ -462,7 +418,7 @@
     <main class="main-content" id="main-content" role="main" tabindex="-1">
       <div class="app-splash app-splash--inline">
         <div class="app-splash-inner">
-          <span class="app-splash-sigil" aria-hidden="true"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
+          <span class="app-splash-sigil" aria-hidden="true"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
           <div class="app-splash-spinner"></div>
           <div class="app-splash-label">Chargement…</div>
         </div>
@@ -490,8 +446,8 @@
       <span>Trame</span>
     </button>
     <button class="bottom-nav-item" type="button" data-toggle-more aria-label="Afficher toutes les pages" aria-expanded="false" aria-controls="more-menu" aria-haspopup="true">
-      <svg class="bn-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-more"/></svg>
-      <span>Plus</span>
+      <svg class="bn-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg>
+      <span>Index</span>
     </button>
   </nav>
 
@@ -542,6 +498,7 @@
       <button type="button" class="more-menu-item" data-navigate="aventures"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-compass"/></svg>Aventures</button>
       <button type="button" class="more-menu-item admin-only" data-navigate="admin" style="display:none"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-cog"/></svg>Console MJ</button>
       <button type="button" class="more-menu-item" data-navigate="account"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-user-circle"/></svg>Compte</button>
+      <button type="button" class="more-menu-item" data-action="logout"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-logout"/></svg>Déconnexion</button>
       <button type="button" class="more-menu-item" data-navigate="dashboard"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-home"/></svg>Accueil</button>
     </div>
   </div>

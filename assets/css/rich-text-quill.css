@@ -1,9 +1,10 @@
 /* Éditeur enrichi partagé — transposition fidèle du prototype Claude Design. */
 .rtq-wrap {
-  --rtq-page: #080d15; --rtq-sunken: #0a121e; --rtq-surface: #0d1520; --rtq-surface-2: #111b2a; --rtq-surface-3: #1a2535; --rtq-surface-4: #223047;
-  --rtq-text: #eef2fb; --rtq-soft: #c8d4e8; --rtq-muted: #8497b0; --rtq-dim: #62718a;
-  --rtq-border: rgb(255 255 255 / 10%); --rtq-border-soft: rgb(255 255 255 / 6%); --rtq-border-strong: rgb(255 255 255 / 16%);
-  --rtq-accent: #4f8cff; --rtq-accent-2: #7eb0ff;
+  --rtq-page:var(--surface-1); --rtq-sunken:var(--surface-sunken); --rtq-surface:var(--surface-1);
+  --rtq-surface-2:var(--surface-2); --rtq-surface-3:var(--surface-3); --rtq-surface-4:var(--border-md);
+  --rtq-text:var(--text); --rtq-soft:var(--text-soft); --rtq-muted:var(--text-soft); --rtq-dim:var(--text-muted);
+  --rtq-border:var(--border-md); --rtq-border-soft:var(--rule); --rtq-border-strong:var(--border-strong);
+  --rtq-accent:var(--action); --rtq-accent-2:var(--action-text);
   position: relative; isolation: isolate; display: flex; flex-direction: column; width: 100%;
   border: 1px solid var(--rtq-border); border-radius: 14px; background: var(--rtq-surface); color: var(--rtq-text);
   container-type: inline-size; transition: border-color .18s ease;
@@ -14,7 +15,7 @@
 
 /* Barre d'outils : un seul bandeau, sans les cadres imbriqués de Snow. */
 .rtq-toolbar.ql-toolbar.ql-snow {
-  position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 2px; min-height: 43px; padding: 6px;
+  position: sticky; top: 0; z-index: 6; display: flex; flex-wrap:wrap; height:auto; align-items: center; gap: 2px; min-height: 43px; padding: 6px;
   border: 0; border-bottom: 1px solid var(--rtq-border-soft); border-radius: 14px 14px 0 0;
   background: color-mix(in srgb, var(--rtq-surface-2) 94%, transparent); backdrop-filter: blur(6px); white-space: nowrap;
 }
@@ -39,7 +40,7 @@
 .rtq-toolbar .rtq-aa { width: 36px; flex-basis: 36px; padding-inline: 4px; font-size: 11px; letter-spacing: -.25px; }
 .rtq-color-letter { position: relative; display: grid; place-items: center; width: 18px; height: 23px; font: 700 15px/1 Georgia, serif; }
 .rtq-color-letter i { position: absolute; right: 1px; bottom: 1px; left: 1px; height: 3px; border-radius: 2px; background: var(--rtq-soft); }
-.rtq-toolbar .rtq-insert { width: auto; flex-basis: auto; padding-inline: 7px 9px; }
+.rtq-toolbar.ql-snow button.rtq-insert { width: auto; flex-basis: auto; padding-inline: 7px 9px; }
 .rtq-insert-label { font-size: var(--fs-xs); }
 .rtq-toolbar.ql-toolbar.ql-snow .ql-stroke { stroke: currentColor; }
 .rtq-toolbar.ql-toolbar.ql-snow .ql-fill, .rtq-toolbar.ql-toolbar.ql-snow .ql-stroke.ql-fill { fill: currentColor; }
@@ -79,6 +80,7 @@
 .rtq-pop, .rtq-bubble, .rtq-context {
   position: absolute; z-index: 30; min-width: 200px; padding: 6px; border: 1px solid var(--rtq-border-strong); border-radius: 12px;
   background: var(--rtq-surface-3); color: var(--rtq-text); box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
+  overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; max-width:calc(100% - 14px);
 }
 .rtq-pop h4 { margin: 0; padding: 6px 8px 4px; color: var(--rtq-dim); font-size: 10.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .rtq-menu-item {
@@ -107,7 +109,7 @@
 .rtq-menu-item[data-rtq-tone='secret'] { --rtq-tone: #a98bff; }
 .rtq-menu-item[data-rtq-tone='dice'] { --rtq-tone: #34d6a0; }
 .rtq-menu-item[data-rtq-tone='mention'], .rtq-menu-item[data-rtq-tone='image'] { --rtq-tone: #8497b0; }
-.rtq-pop--results { width: 340px; max-height: 390px; overflow: hidden; }
+.rtq-pop--results { width: 340px; max-height: 390px; overflow-x: hidden; }
 .rtq-avatar { display: inline-flex !important; flex: 0 0 28px !important; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: rgb(79 140 255 / 20%); color: var(--rtq-accent-2); font-size: 11px; font-weight: 800; }
 .rtq-avatar[data-kind='joueur'] { background: rgb(236 72 153 / 17%); color: #f083c2; }
 .rtq-avatar[data-kind='pnj'] { background: rgb(240 164 107 / 16%); color: #f0a46b; }
@@ -236,12 +238,12 @@
 .rtq-wrap.is-focus .rtq-footer { border-radius: 0; }
 html.rtq-focus-open { overflow: hidden; }
 
-@container (max-width: 720px) {
+@container (max-width: 800px) {
   .rtq-toolbar .rtq-secondary, .rtq-toolbar .rtq-wide { display: none !important; }
   .rtq-toolbar .rtq-more { display: inline-flex !important; }
   .rtq-toolbar .rtq-style { width: 34px; flex-basis: 34px; justify-content: center; padding: 0; }
   .rtq-toolbar .rtq-style-label, .rtq-insert-label { display: none; }
-  .rtq-toolbar .rtq-insert { width: 30px; flex-basis: 30px; padding: 0 6px; }
+  .rtq-toolbar.ql-snow button.rtq-insert { width: 30px; flex-basis: 30px; padding: 0 6px; }
   .rtq-wrap .ql-editor { padding-inline: 18px; }
 }
 @container (max-width: 520px) {
@@ -249,20 +251,26 @@ html.rtq-focus-open { overflow: hidden; }
   .rtq-footer [data-rtq-count] { margin-left: auto; }
   .rtq-pop { max-width: calc(100% - 16px); }
 }
+@container (width < 397px) {
+  .rtq-toolbar.ql-toolbar.ql-snow { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); row-gap:4px; padding:6px; justify-items:center; }
+  .rtq-toolbar .rtq-group { display:contents; }
+  .rtq-toolbar .rtq-sep, .rtq-toolbar .rtq-spacer { display:none; }
+  .rtq-toolbar .rtq-style { width:32px; }
+  .rtq-toolbar .rtq-group:last-child button[data-rtq-action="focus"] { grid-column:6; }
+  .rtq-footer { flex-wrap:wrap; gap:4px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .rtq-pop, .rtq-bubble, .rtq-context { animation: rtq-pop-in .14s cubic-bezier(.22, 1, .36, 1); transform-origin: top left; }
   @keyframes rtq-pop-in { from { opacity: 0; transform: translateY(-3px); } }
 }
 
-/* Thème jour : le contenu riche AFFICHÉ hors de l'éditeur (bios, trame, fiches) lit
-   les variables --rtq-* de l'éditeur, définies seulement dans .rtq-wrap → replis de
-   nuit (citations, liens, bordures pâles sur fond clair). L'éditeur reste un bloc sombre. */
+/* Lecture des textes riches en dehors de la zone de rédaction. */
 [data-theme="light"] .rtc:not(.rtq-wrap .rtc) {
   --rtq-text: var(--text);
   --rtq-soft: var(--text-soft);
   --rtq-muted: var(--text-muted);
   --rtq-dim: var(--text-dim);
-  --rtq-accent-2: var(--gold-2);
+  --rtq-accent-2: var(--action-text);
   --rtq-surface-2: var(--surface-2);
   --rtq-surface-3: var(--surface-3);
   --rtq-border: var(--border-md);

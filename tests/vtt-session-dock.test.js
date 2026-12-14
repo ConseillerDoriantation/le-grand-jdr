@@ -111,16 +111,16 @@ test('un effet sonore ponctuel se superpose sans remplacer la musique ni l’amb
 });
 
 test('les catégories et les titres musicaux ont un tri précis par poignée', () => {
-  assert.match(music, /import Sortable from '\.\.\/\.\.\/vendor\/sortable\.esm\.js'/);
-  assert.equal((music.match(/new Sortable\(/g) || []).length, 2);
+  assert.match(music, /import \{ makeSortable \} from '\.\.\/\.\.\/shared\/sortable-helper\.js'/);
+  assert.equal((music.match(/makeSortable\(/g) || []).length, 2);
   assert.match(music, /class="pl-grip"/);
   assert.match(music, /draggable: '\.pl\[data-pl-id\]', handle: '\.pl-grip'/);
   assert.match(music, /const batch = writeBatch\(db\)/);
   assert.match(music, /class="t-grip"/);
   assert.match(music, /draggable: '\.t\[data-sound-id\]', handle: '\.t-grip'/);
-  assert.match(music, /forceFallback: false/);
-  assert.match(music, /_bindMusicCategoryDropZones\(panel\)/);
-  assert.match(music, /el\.ondragover = event/);
+  assert.doesNotMatch(music, /forceFallback: false|el\.ondragover = event/);
+  assert.match(music, /_musicPlaylistUnderPointer\(event\)\?\.dataset\.drop/);
+  assert.match(music, /window\.removeEventListener\(name, _updateMusicPlaylistDropTarget, true\)/);
   assert.doesNotMatch(music, /document\.addEventListener\('(pointermove|dragover|touchmove)'/);
   assert.match(music, /direction: 'vertical', swapThreshold: 1/);
   assert.match(music, /const after = y >= rect\.top \+ rect\.height \/ 2/);
@@ -179,11 +179,11 @@ test('ajouter une émote aux favoris conserve le défilement du sélecteur', () 
 test('la roue rapide affiche douze grandes émotes sans inventer de raccourcis après huit', () => {
   assert.match(emotes, /const _EMOTE_WHEEL_LIMIT = 12/);
   assert.match(emotes, /const _EMOTE_SHORTCUT_LIMIT = 8/);
-  assert.match(emotes, /const _EMOTE_WHEEL_MAX_SIZE = 372/);
-  assert.match(emotes, /wheelSize \* _EMOTE_WHEEL_SLOT_RATIO/);
-  assert.match(emotes, /--vtt-emote-wheel-slot/);
+  assert.match(emotes, /const _EMOTE_WHEEL_MAX_SIZE = 448/);
+  assert.match(emotes, /holdWheel\(\{/);
+  assert.match(emotes, /valid:\(\) => _emoteInCanvas\(\) && VS.activePage\?\.id === page && _emoteEmitterId\(\) === id/);
   assert.match(emotes, /slice\(0, _EMOTE_WHEEL_LIMIT\)/);
   assert.match(emotes, /i < _EMOTE_SHORTCUT_LIMIT \? `<kbd>\$\{i \+ 1\}<\/kbd>` : ''/);
-  assert.match(css, /\.vtt-emote-wheel-bg \{[^}]*width:var\(--vtt-emote-wheel-size,372px\);[^}]*height:var\(--vtt-emote-wheel-size,372px\);/);
-  assert.match(css, /\.vtt-emote-wslot img \{ width:92%; height:92%;/);
+  assert.match(css, /\.vtt-radial-dial \{[^}]*width:var\(--diameter\); aspect-ratio:1/);
+  assert.match(css, /\.vtt-radial-item img \{[^}]*width:100%; height:100%;/);
 });

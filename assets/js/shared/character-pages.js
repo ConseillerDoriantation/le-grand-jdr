@@ -24,6 +24,7 @@ const _cache = _store.cache; // charId -> doc, depuis le snapshot session-live
 // Monté à la première ouverture d'une page qui affiche les bios. L'abonnement
 // reste session-live ensuite, sans relecture lors des navigations suivantes.
 export function initCharacterPages() { return _store.init(); }
+export function ensureCharacterPage(id, retry) { return _store.ensure(id, retry); }
 export function teardownCharacterPages() { return _store.teardown(); }
 // Rappel déclenché à chaque mise à jour des bios (re-rendu) ; renvoie le désabonnement.
 export function onCharacterPagesChange(fn) { return _store.onChange(fn); }
@@ -32,7 +33,7 @@ export function onCharacterPagesChange(fn) { return _store.onChange(fn); }
 // (perso non encore migré, ou cache pas encore prêt → on ne perd jamais la bio).
 export function bioPageFor(char) {
   if (!char) return null;
-  const doc = _store.isReady() ? _cache.get(char.id) : null;
+  const doc = _store.isReady(char.id) ? _cache.get(char.id) : null;
   if (doc && Object.hasOwn(doc, 'bioPage')) return doc.bioPage || null;
   return char.bioPage || null;
 }

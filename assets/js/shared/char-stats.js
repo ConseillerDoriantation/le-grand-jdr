@@ -50,8 +50,9 @@ export function statShort(key) {
  * Lit le bonus de base d'un item, sans tenir compte des améliorations
  * (`upgrades.statBonus`). Utile pour la revente / boutique / recettes
  * où l'on veut la valeur originale de l'item.
+ * Le repli fourni, par exemple un ancien texte libre, ne prime jamais sur un zéro explicite.
  */
-export function getItemBaseStatBonus(item = {}, statOrStore = '') {
+export function getItemBaseStatBonus(item = {}, statOrStore = '', fallback = 0) {
   const meta = ITEM_STAT_BY_FULL[statOrStore] || ITEM_STAT_BY_STORE[statOrStore];
   if (!meta) return 0;
   const stores = [meta.store, meta.full, ...(meta.aliases || [])];
@@ -68,7 +69,7 @@ export function getItemBaseStatBonus(item = {}, statOrStore = '') {
     const val = parseInt(item[store]);
     return Number.isNaN(val) ? 0 : val;
   }
-  return 0;
+  return fallback;
 }
 
 /**
@@ -212,12 +213,32 @@ function _liveEquip(c) {
   }
   return out;
 }
+// Le bandeau doit expliquer le calcul effectué, y compris les formules
+// personnalisées et les effets de set. Les appels ordinaires (VTT, listes)
+// ne construisent ni modèle de présentation, ni détail supplémentaire.
+function _derivedValue(formula, vars, fallback, explain, equip, setBonus = 0, minimum = -Infinity) {
+  const raw = evaluateCharacterFormula(formula, vars, fallback);
+  const value = Math.max(minimum, raw + setBonus);
+  return explain ? { formula, vars, equip, setBonus, raw, value } : value;
+}
+
+export function characterFormulaDetails(c, key) {
+  switch (key) {
+    case 'ca': return _ca(c, true);
+    case 'speed': return _speed(c, true);
+    case 'deck': return _deck(c, true);
+    case 'pv': return _pv(c, true);
+    case 'pm': return _pm(c, true);
+    default: return null;
+  }
+}
 
 /**
  * Classe d'Armure effective du personnage.
  * Base unique + Dex + bonus explicites d'equipements + bouclier.
  */
-export function calcCA(c) {
+export function calcCA(c) { return _ca(c); }
+function _ca(c, explain) {
   // La projection `equipement` est un instantané figé à l'équipement. Si on édite la
   // CA d'un objet APRÈS l'avoir équipé (ou que l'inventaire est réordonné), cet
   // instantané devient périmé. On relit donc l'entrée d'inventaire VIVANTE de chaque
@@ -242,7 +263,8 @@ export function calcCA(c) {
   const dexMod = formulaStats.dexMod;
   const armorDexMod = dexMod;
   const fallback = caBase + dexMod + caEquip + caBonusDerived + bouclierFallback;
-  const ca = evaluateCharacterFormula(rules.formulas.ca, {
+  // Le set s'ajoute à plat, hors formule de l'aventure.
+  return _derivedValue(rules.formulas.ca, {
     ...formulaStats,
     armorBase: caBase,
     armorDexMod,
@@ -251,37 +273,34 @@ export function calcCA(c) {
     equipBonus: caBonusDerived,
     shieldBonus: bouclierFallback,
     level: c?.niveau || 1,
-  }, fallback);
-  // Bonus de CA d'un set d'armure actif (effet de palier « ca »), ajouté à plat
-  // pour rester indépendant d'une formule de CA personnalisée par l'aventure.
-  return ca + (_armorSetMods(c)?.caBonus || 0);
+  }, fallback, explain, equip, _armorSetMods(c)?.caBonus || 0);
 }
 
 /** Vitesse de déplacement (base + bonus items équipés). */
-export function calcVitesse(c) {
+export function calcVitesse(c) { return _speed(c); }
+function _speed(c, explain) {
   const rules = getCharacterRules();
   const formulaStats = _characterFormulaStats(c);
   const forceMod = formulaStats.forceMod;
   const bonus = computeEquipDerivedBonus(c?.equipement).vitesseBonus;
   const fallback = 3 + forceMod + bonus;
-  const speed = evaluateCharacterFormula(rules.formulas.speed, {
+  return _derivedValue(rules.formulas.speed, {
     ...formulaStats,
     forceMod,
     equipBonus: bonus,
     level: c?.niveau || 1,
-  }, fallback);
-  // Déplacement accordé par un set d'armure actif (effet de palier « move »).
-  return Math.max(0, speed + (_armorSetMods(c)?.moveDelta || 0));
+  }, fallback, explain, c?.equipement, _armorSetMods(c)?.moveDelta || 0, 0);
 }
 
 /** Capacité maximale du deck de sorts. */
-export function calcDeckMax(c) {
+export function calcDeckMax(c) { return _deck(c); }
+function _deck(c, explain) {
   const rules  = getCharacterRules();
   const formulaStats = _characterFormulaStats(c);
   const modIn  = formulaStats.intMod;
   const niveau = c?.niveau || 1;
   const fallback = 3 + Math.min(0, modIn) + Math.floor(Math.max(0, modIn) * Math.pow(Math.max(0, niveau - 1), 0.75));
-  return evaluateCharacterFormula(rules.formulas.deck, { ...formulaStats, intMod: modIn, level: niveau }, fallback);
+  return _derivedValue(rules.formulas.deck, { ...formulaStats, intMod: modIn, level: niveau }, fallback, explain);
 }
 
 /**
@@ -290,7 +309,8 @@ export function calcDeckMax(c) {
  * Malus négatif : appliqué une seule fois (pas multiplié par niveau).
  * Bonus items équipés : ajouté à la fin.
  */
-export function calcPVMax(c) {
+export function calcPVMax(c) { return _pv(c); }
+function _pv(c, explain) {
   const rules = getCharacterRules();
   const formulaStats = _characterFormulaStats(c);
   const modCo = formulaStats.conMod;
@@ -300,19 +320,20 @@ export function calcPVMax(c) {
   const parsedPvBase = parseInt(c?.pvBase, 10);
   const pvBase = Number.isFinite(parsedPvBase) ? parsedPvBase : 10;
   const fallback = pvBase + progression + equipBonus;
-  return Math.max(1, evaluateCharacterFormula(rules.formulas.pv, {
+  return _derivedValue(rules.formulas.pv, {
     ...formulaStats,
     pvBase,
     conMod: modCo,
     level: niv,
     equipBonus,
-  }, fallback));
+  }, fallback, explain, c?.equipement, 0, 1);
 }
 
 /**
  * PM maximum (même logique que PV avec Sagesse + bonus items équipés).
  */
-export function calcPMMax(c) {
+export function calcPMMax(c) { return _pm(c); }
+function _pm(c, explain) {
   const rules = getCharacterRules();
   const formulaStats = _characterFormulaStats(c);
   const modSa = formulaStats.sagMod;
@@ -322,13 +343,13 @@ export function calcPMMax(c) {
   const parsedPmBase = parseInt(c?.pmBase, 10);
   const pmBase = Number.isFinite(parsedPmBase) ? parsedPmBase : 10;
   const fallback = pmBase + progression + equipBonus;
-  return Math.max(0, evaluateCharacterFormula(rules.formulas.pm, {
+  return _derivedValue(rules.formulas.pm, {
     ...formulaStats,
     pmBase,
     sagMod: modSa,
     level: niv,
     equipBonus,
-  }, fallback));
+  }, fallback, explain, c?.equipement, 0, 0);
 }
 
 // Plafond par défaut de la réserve de Garde quand la mécanique est active sans

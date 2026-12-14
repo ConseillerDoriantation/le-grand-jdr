@@ -2,7 +2,9 @@ import { isTypingTarget } from '../../shared/typing-target.js';
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
-import { batchUpdateInCol, loadCollection, getCachedCollection } from '../../data/firestore.js';
+import { batchUpdateInCol, loadCollection, getCachedCollection, getCurrentAdventureId } from '../../data/firestore.js';
+import { inventoryArt } from '../../shared/inventory-art.js';
+export { hydrateSheetArt } from '../../shared/inventory-art.js';
 import { trySave } from '../../shared/crud.js';
 import { openModal, closeModal, modalSection } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
@@ -34,7 +36,7 @@ import { upgradedItemValue, upgradedValueTipRows, valueTipAttrs } from '../../sh
 import { characterBuildsForStorage, getActiveBuild, patchBuildLocally } from '../../shared/character-builds.js';
 import { mergeCharacterTransferTargets } from '../../shared/character-transfer-targets.js';
 import {
-  _getTraits,
+  getWeaponDegatsParts, getWeaponToucherParts,
   getEquippedInventoryIndexMap,
   syncEquipmentAfterInventoryMutation,
 } from './data.js';
@@ -48,13 +50,14 @@ import {
 import { weaponHands, weaponHandsLabel } from '../../shared/weapon-family.js';
 import {
   ITEM_FAMILIES, isArmorItem, isQuestItem, isWeaponItem, itemBonuses, itemChips, itemCompareRows,
-  itemCompareSlot, itemDamageText, itemFamily, itemGroupKey, itemKind, itemRarity, itemSigned,
+  itemCompareSlot, itemDamageText, itemFamily, itemPassives, itemGroupKey, itemKind, itemRarity, itemSigned,
 } from '../../shared/item-facts.js';
 
 import { canControlCharacter, getCharacterById } from '../../shared/character-state.js';
 import { goldLabel as _ivGold } from '../../shared/format.js';
 import { jsonClone } from '../../shared/clone.js';
 let _charInvSearch = '';
+let _invZone = 'all';
 let _invSelected = '';
 let _invSheetOpen = false; // panneau de la fiche ouvert (écran étroit)
 let _invSelCharId = '';
@@ -63,6 +66,7 @@ let _sellRefundsCum = [];
 let _modalCharTargets = [];
 let _shopItemsCache = null;
 let _shopItemsLoading = null;
+let _shopScope = '';
 let _shopCatsCache = null;
 let _lootItems = [];
 let _lootSelId = null;
@@ -82,10 +86,18 @@ const _cloneInvState = value => {
 const _sameInvState = (left, right) => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 
 function _inventoryCatalogSnapshot() {
+  const scope = getCurrentAdventureId() + ':' + STATE.user?.uid;
+  if (_shopScope !== scope) {
+    _shopScope = scope;
+    _shopItemsLoading = _shopItemsCache = _shopCatsCache = _catIndexCache = null;
+  }
   const live = getCachedCollection('shop');
-  if (Array.isArray(live)) _shopItemsCache = live;
+  if (Array.isArray(live)) {
+    _shopItemsCache = live;
+  }
   return _shopItemsCache;
 }
+export { _ivModel as characterInventoryModel };
 
 export function isInventoryCatalogReady() {
   return Array.isArray(_inventoryCatalogSnapshot());
@@ -94,16 +106,12 @@ export function isInventoryCatalogReady() {
 export async function ensureInventoryCatalog() {
   if (isInventoryCatalogReady()) return _shopItemsCache;
   if (!_shopItemsLoading) {
-    _shopItemsLoading = loadCollection('shop')
-      .then(items => {
-        _shopItemsCache = Array.isArray(items) ? items : [];
-        return _shopItemsCache;
-      })
-      .catch(() => {
-        _shopItemsCache = [];
-        return _shopItemsCache;
-      })
-      .finally(() => { _shopItemsLoading = null; });
+    const scope = _shopScope;
+    _shopItemsLoading = loadCollection('shop').then(items => {
+      if (scope !== _shopScope) return [];
+      _shopItemsCache = Array.isArray(items) ? items : [];
+      return _shopItemsCache;
+    }).finally(() => { if (scope === _shopScope) _shopItemsLoading = null; });
   }
   return _shopItemsLoading;
 }
@@ -176,26 +184,25 @@ export function renderInventoryHistory(c, opts = {}) {
         </div>
       </div>`;
     }).join('')
-    : `<div class="inv-history-empty">
-      Aucun mouvement pour le moment. Les prochains ajouts, suppressions et objets consommés apparaîtront ici.
-    </div>`;
+    : '<div class="inv-history-empty">Aucun mouvement dans cet inventaire pour le moment.</div>';
 
   const tag = compact ? 'div' : 'section';
   return `<${tag} class="${compact ? 'inv-history inv-history--compact' : 'inv-history inv-history--modal'}">
-    <div class="cs-section-hdr">
+    ${compact ? `<div class="cs-section-hdr">
       <span class="cs-section-title">Historique des objets</span>
-      <span class="cs-hint">${history.length} mouvement${history.length !== 1 ? 's' : ''}${history.length > latest.length ? ` - ${latest.length} derniers affiches` : ''}</span>
-    </div>
+      <span class="cs-hint">${plural(history.length, 'mouvement')}</span>
+    </div>` : ''}
+    ${history.length > latest.length ? `<small>${latest.length} derniers mouvements sur ${history.length}</small>` : ''}
     <div class="inv-history-list">${body}</div>
   </${tag}>`;
 }
 
 export function inventoryHistoryButton(c) {
   const count = Array.isArray(c?.inventoryHistory) ? c.inventoryHistory.length : 0;
-  return `<button type="button" class="inv-history-trigger" data-action="openInventoryHistoryModal" data-id="${_esc(c?.id || '')}" title="Voir les ajouts, suppressions et objets consommés">
-    <span aria-hidden="true">↺</span>
+  return `<button type="button" class="inv-history-trigger" data-action="openInventoryHistoryModal" data-id="${_esc(c?.id || '')}" aria-label="Historique de l’inventaire (${count})" title="Historique : ajouts, suppressions et objets consommés">
+    <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 1 1 2.5 7M3 5v6h6M12 7v5l3 2"/></svg>
     <b>Historique</b>
-    <em>${count}</em>
+    ${count ? `<em>${count}</em>` : ''}
   </button>`;
 }
 
@@ -206,34 +213,23 @@ export function openInventoryHistoryModal(charId) {
   const counts = history.reduce((acc, entry) => {
     const meta = inventoryHistoryTypeMeta(entry.type);
     const key = entry.type || 'move';
-    if (!acc[key]) acc[key] = { label: entry.label || meta.label, icon: entry.icon || meta.icon, count: 0, tone: meta.tone };
+    if (!acc[key]) acc[key] = { label: entry.label || meta.label, count: 0 };
     acc[key].count += Math.max(1, parseInt(entry.qty) || 1);
     return acc;
-  }, {});
-  const countBadges = Object.values(counts).length
-    ? Object.values(counts).map(it => `<span class="inv-history-stat inv-history-row--${it.tone}">
-      <i>${_esc(it.icon)}</i><b>${it.count}</b><small>${_esc(it.label)}</small>
-    </span>`).join('')
-    : `<span class="inv-history-stat is-empty"><i>0</i><b>0</b><small>Mouvement</small></span>`;
+  }, Object.create(null));
+  const summary = Object.values(counts).map(it =>
+    `<span>${_esc(it.label)} <b>${it.count}</b></span>`
+  ).join('');
   openModal('Historique des objets', `
     <div class="inv-history-modal-shell">
-      <div class="inv-history-modal-head">
-        <div>
-          <span>Inventaire</span>
-          <strong>${_esc(c.nom || 'Personnage')}</strong>
-        </div>
-        <small>${history.length ? `${plural(history.length, 'mouvement')} enregistre${history.length > 1 ? 's' : ''}` : 'Aucun mouvement enregistre'}</small>
-      </div>
-      <div class="inv-history-stats">${countBadges}</div>
+      ${summary ? `<div class="inv-history-stats">${summary}</div>` : ''}
       ${renderInventoryHistory(c)}
       <div class="inv-history-modal-foot">
         <button type="button" class="btn btn-outline btn-sm" data-action="close-modal">Fermer</button>
       </div>
     </div>
   `, {
-    icon: '↺',
-    subtitle: 'Journal des mouvements d’inventaire',
-    accent: '#60a5fa',
+    subtitle: [c.nom || 'Personnage', history.length && plural(history.length, 'mouvement')].filter(Boolean).join(' · '),
   });
 }
 
@@ -323,7 +319,7 @@ function _ivOrder(recentMap) {
 const _ivQty = item => parseInt(item?.quantite || item?.qte || 1) || 1;
 const _ivSigned = itemSigned;
 const _ivB64 = indices => btoa(JSON.stringify(indices));
-const _ivCatalog = item => getInventoryCatalogItem(item?.itemId);
+const _ivCatalog = item => getInventoryCatalogItem(item?.itemId || item?.shopItemId);
 // Revente d'un exemplaire : prix de reprise + part de ses améliorations au tarif actuel.
 const _ivResale = item => getInventoryItemResaleValue(item, _ivCatalog(item)) + upgradeResaleBonus(item, getUpgradeSettings());
 const _ivReadable = item => !!getInventoryReadableDocument(item, _ivCatalog(item));
@@ -336,8 +332,6 @@ const _IV_FAMILIES = ITEM_FAMILIES;
 const _ivFamily = item => itemFamily(item, { readable: _ivReadable(item) });
 const _ivKind = itemKind;
 const _ivBonuses = itemBonuses;
-const _ivDamage = itemDamageText;
-const _ivChips = itemChips;
 const _ivChipHtml = chip => `<i class="iv-chip ${chip.cls}">${_esc(chip.t)}</i>`;
 
 // ── Modèle de l'onglet (la liste et la fiche lisent la même chose) ──
@@ -365,6 +359,27 @@ function _ivModel(c) {
 // ou « slot::<emplacement> » (emplacement libre). Si la clé n'existe plus
 // (objet équipé, rangé, consommé…), la fiche suit l'objet là où il se trouve.
 const _ivWornKey = entry => `worn::${entry.slot.id}::${entry.group.key}`;
+
+// Réutiliser les piles et emplacements que l'inventaire connaît réellement.
+export function sheetInventoryEntries(c) {
+  const m = _ivModel(c);
+  return [
+    ...m.slots.filter(entry => entry.group).map(entry => ({
+      key:_ivWornKey(entry), group:entry.group, slotId:entry.slot.id, label:entry.slot.label,
+    })),
+    ...m.beltGroups.map(group => ({ key:'belt::' + group.key, group, label:'Ceinture' })),
+    ...m.bagGroups.map(group => ({ key:'bag::' + group.key, group, label:'Sac' })),
+  ];
+}
+
+export function focusInventoryItem(c, key) {
+  _invSelCharId = c.id;
+  _charInvSearch = '';
+  _invZone = key.split('::')[0];
+  _invSelected = key;
+  _invSheetOpen = true;
+}
+
 function _ivResolveSel(m, sel) {
   if (!sel) return null;
   const [zone, head = '', ...rest] = sel.split('::');
@@ -386,24 +401,87 @@ function _ivResolveSel(m, sel) {
 }
 
 // ── Liste ─────────────────────────────────────
-const _ivSearchValue = item => _norm(`${item.nom || ''} ${item.notePerso || ''} ${_ivKind(item)} ${item.type || ''} ${item.categorie || ''}`);
+export function damageSources(dmg) {
+  if (!dmg) return '';
+  return [
+    ...dmg.statParts.map(({ label, mod }) => `${label} ${itemSigned(mod)}`),
+    dmg.maitriseBonus && `maîtrise ${itemSigned(dmg.maitriseBonus)}`,
+    dmg.setDmgBonus && `set ${itemSigned(dmg.setDmgBonus)}`,
+  ].filter(Boolean).join(' · ');
+}
+
+// Une pièce rangée n’hérite pas des bonus de l’ensemble porté.
+function _ivWeaponFacts(c, item, equipped) {
+  if (!item.degats && !item.toucher && !item.toucherStat) return {};
+  const fallback = item.statAttaque || item.toucherStat || 'force';
+  if (!equipped) {
+    return {
+      damage:item.degats ? itemDamageText({ ...item, statAttaque:fallback }) : '',
+      hit:item.toucherStat ? statShort(item.toucherStat) : item.toucher || statShort(fallback),
+    };
+  }
+  const dmg = getWeaponDegatsParts(c, item, fallback);
+  const hit = getWeaponToucherParts(c, item, fallback);
+  const detail = damageSources(dmg);
+  return {
+    damage:dmg ? dmg.roll + (detail ? ` (${detail})` : '') : '',
+    hit:hit.roll + (hit.statLabel ? ` (${hit.statLabel}${hit.setBonus ? ` ${itemSigned(hit.statMod)} · set ${itemSigned(hit.setBonus)}` : ''})` : ''),
+  };
+}
+
+// Une colonne stable même si la pièce n'a pas d'illustration. Comme pour le
+// détail d’inventaire, la vignette du catalogue sert de repli local.
+const itemOutlines = {
+  equip:'M9 8 6 4l3-2h6l3 2-3 4H9Z M12 2v6 M8 8a7 7 0 1 0 8 0',
+  conso:'M9 3h6 M10 3v6a6.5 6.5 0 1 0 4 0V3 M10 6h4 M6 14q3-2 6 0t6 0',
+  mat:'M3 21 15 9M6 17c-4-10 5-11 15-14-2 9-3 18-15 14Z M9 14v-4 M12 12h4',
+  armor:'M8 3 3 6l-1 6 4 1 1-3v11h10V10l1 3 4-1-1-6-5-3q-4 7-8 0Z M7 16h10',
+};
+export function sheetItemImage(item, cls, worn) {
+  const { src, deferred } = inventoryArt(item, worn);
+  if (src) return `<img class="${cls}" loading="lazy" src="${_esc(src)}" alt="">`;
+  const kind = _ivIsWeapon(item) ? 'sword' : _ivIsArmor(item) ? 'armor' : _ivFamily(item);
+  const icon = kind === 'sword' ? 'sword' : kind === 'quest' ? 'book' : 'bag';
+  const art = itemOutlines[kind] ? `<path d="${itemOutlines[kind]}"/>` : `<use href="./assets/img/icons.svg#icon-${icon}"/>`;
+  return `<span class="${cls} item-outline"${deferred} aria-hidden="true"><svg viewBox="0 0 24 24">${art}</svg></span>`;
+}
+
+export function sheetItemDetails(c, item, equipped = false) {
+  const { damage, hit } = _ivWeaponFacts(c, item, equipped);
+  const facts = [damage && `Dégâts ${damage}`, hit && `Toucher ${hit}`].filter(Boolean);
+  const chips = itemBonuses(item).filter(b => b.v)
+    .map(b => _ivChipHtml({ t:`${b.k} ${itemSigned(b.v)}`, cls:b.cls }));
+  const traits = itemPassives(item);
+  const effect = (equipped || _ivFamily(item) === 'equip') && String(getItemEffectText(item) || '').trim();
+  return [
+    facts.length ? `<span class="iv-rolls">${facts.map(f => `<span>${_esc(f)}</span>`).join('')}</span>` : '',
+    chips.length || traits.length ? `<span class="iv-inline">${chips.join('')}${traits.length ? `<span class="iv-traits">${traits.map(t => `<span class="iv-passive">${_esc(t)}</span>`).join('')}</span>` : ''}</span>` : '',
+    effect && !traits.includes(effect) ? `<span class="iv-passive-note">${_esc(effect)}</span>` : '',
+  ].join('');
+}
+
+const _ivSearchValue = item => _norm([
+  item.nom, item.notePerso, _ivKind(item), item.type, item.categorie, getItemEffectText(item),
+  ...itemPassives(item), ...itemChips(item).map(chip => chip.t),
+].filter(Boolean).join(' '));
 
 function _ivRowHtml(c, m, group, zone, canEdit, slot = null) {
   const item = group.item;
   const rare = _IV_RAR(item);
   const key = slot ? _ivWornKey({ slot, group }) : `${zone}::${group.key}`;
   const sel = _invSelected === key;
-  const chips = _ivChips(item).slice(0, 3);
   const effect = !slot && _ivFamily(item) !== 'equip' ? String(getItemEffectText(item) || item.description || '').trim() : '';
   return `<div class="iv-row${sel ? ' is-sel' : ''}"${_ivRareAttrs(rare)}>
     <button type="button" class="iv-pick" data-action="_invSelect" data-key="${_esc(key)}" aria-pressed="${sel}">
       ${slot ? `<span class="iv-slot">${_esc(slot.label)}</span>` : ''}
       <span class="iv-gem"${_IV_NOTABLE(rare) ? ` title="${_esc(RARETE_NAMES[rare])}"` : ''}></span>
+      ${sheetItemImage(item, 'iv-thumb')}
       <span class="iv-txt">
-        <span class="iv-name"><b>${_invHighlight(item.nom || 'Sans nom')}</b>${_invRecentAt(group, m.recent) ? '<em class="iv-new">Nouveau</em>' : ''}</span>
+        <span class="iv-name"><b>${_invHighlight(item.nom || 'Sans nom')}</b>${_invRecentAt(group, m.recent) ? '<em title="Nouveau" class="iv-new">Nouveau</em>' : ''}</span>
         <span class="iv-line">${_invHighlight(_ivKind(item))}${_ivReadable(item) ? ' · lisible' : ''}${effect ? `<span class="iv-eff"> — ${_esc(effect)}</span>` : ''}</span>
+        ${sheetItemDetails(c, item, !!slot)}
       </span>
-      <span class="iv-side">${chips.map(_ivChipHtml).join('')}${slot ? '' : `<span class="iv-qty">${group.qte > 1 ? `×${group.qte}` : ''}</span>`}</span>
+      ${!slot && group.qte > 1 ? `<span class="iv-qty">×${group.qte}</span>` : ''}
     </button>
     ${zone === 'belt' && canEdit ? `<button type="button" class="iv-use" data-action="_invConsumeOne" data-id="${_esc(c.id)}" data-indices="${_ivB64(group.indices)}" title="Consommer 1 ${_esc(item.nom || 'objet')}">Utiliser</button>` : ''}
   </div>`;
@@ -422,9 +500,19 @@ function _ivFreeRowHtml(c, m, slot) {
   const sel = _invSelected === key;
   return `<div class="iv-row is-free${sel ? ' is-sel' : ''}">
     <button type="button" class="iv-pick" data-action="_invSelect" data-key="${_esc(key)}" aria-pressed="${sel}">${head}
-      <span class="iv-txt"><span class="iv-name"><em>Libre</em></span><span class="iv-line">${n ? `${plural(n, 'objet')} compatible${n > 1 ? 's' : ''} dans le sac` : 'Aucun objet compatible dans le sac'}</span></span>
+      <span class="iv-txt"><span class="iv-name"><em>Libre</em></span>${n ? `<span class="iv-line">${plural(n, 'objet')} compatible${n > 1 ? 's' : ''}</span>` : ''}</span>
     </button>
   </div>`;
+}
+
+function _ivZonePicker(m) {
+  const count = groups => groups.reduce((sum, group) => sum + group.qte, 0);
+  const options = [['all', 'Tout'], ['worn', 'Équipé', m.slots.filter(s => s.group).length],
+    ['belt', 'Ceinture', count(m.beltGroups)], ['bag', 'Sac', count(m.bagGroups)]];
+  return `<nav class="iv-zones" aria-label="Zones de l’inventaire">
+    ${options.map(([id,label,n]) => `<button type="button" data-action="invZone" data-zone="${id}"
+      aria-pressed="${_invZone === id}">${label}${n == null ? '' : ` <small>${n}</small>`}</button>`).join('')}
+  </nav>`;
 }
 
 function _ivListHtml(c, m, canEdit) {
@@ -433,9 +521,9 @@ function _ivListHtml(c, m, canEdit) {
   const qty = groups => groups.reduce((sum, group) => sum + group.qte, 0);
   const head = (title, count, note = '') => `<header class="iv-sh"><h3>${title}</h3><span>${count}</span>${note ? `<small>${note}</small>` : ''}</header>`;
   const build = Array.isArray(c.builds) && c.builds.length > 1 ? getActiveBuild(c)?.name : '';
-  const wornRows = m.slots.map(({ slot, group }) => group
-    ? (matches(group) ? _ivRowHtml(c, m, group, 'worn', canEdit, slot) : '')
-    : (q ? '' : _ivFreeRowHtml(c, m, slot))).join('');
+  const wornRows = m.slots.filter(({ group }) => group && matches(group))
+    .map(({ slot, group }) => _ivRowHtml(c, m, group, 'worn', canEdit, slot)).join('');
+  const freeRows = q ? '' : m.slots.filter(({ group }) => !group).map(({ slot }) => _ivFreeRowHtml(c, m, slot)).join('');
   const belt = m.beltGroups.filter(matches);
   const fams = _IV_FAMILIES
     .map(fam => ({ ...fam, items: m.bagGroups.filter(group => matches(group) && _ivFamily(group.item) === fam.id) }))
@@ -444,11 +532,11 @@ function _ivListHtml(c, m, canEdit) {
     ? fams.map(fam => `<div class="iv-fam"><div class="iv-fh">${fam.label}<span>${qty(fam.items)}</span></div>${fam.items.map(group => _ivRowHtml(c, m, group, 'bag', canEdit)).join('')}</div>`).join('')
     : (!q && !m.bagGroups.length ? '<p class="iv-empty">Sac vide.</p>' : '');
   const html = [
-    wornRows ? `<section class="iv-sec">${head('Équipé', `${m.slots.filter(e => e.group).length} / ${m.slots.length}`, build ? `Build ${_esc(build)}` : '')}${wornRows}</section>` : '',
-    belt.length ? `<section class="iv-sec">${head('À portée de main', qty(m.beltGroups), 'consommables prêts à l’emploi')}${belt.map(group => _ivRowHtml(c, m, group, 'belt', canEdit)).join('')}</section>` : '',
-    bagHtml ? `<section class="iv-sec">${head('Sac', qty(m.bagGroups))}${bagHtml}</section>` : '',
+    (_invZone === 'all' || _invZone === 'worn') && (wornRows || freeRows) ? `<section class="iv-sec iv-equipped">${head('Équipé', `${m.slots.filter(e => e.group).length} / ${m.slots.length}`, build ? `Build ${_esc(build)}` : '')}${wornRows}${freeRows ? `<div class="iv-open-slots">${freeRows}</div>` : ''}</section>` : '',
+    (_invZone === 'all' || _invZone === 'belt') && belt.length ? `<section class="iv-sec">${head('À portée de main', qty(belt), 'Ceinture · consommables prêts à l’emploi')}${belt.map(group => _ivRowHtml(c, m, group, 'belt', canEdit)).join('')}</section>` : '',
+    (_invZone === 'all' || _invZone === 'bag') && bagHtml ? `<section class="iv-sec">${head('Sac', qty(fams.flatMap(fam => fam.items)))}${bagHtml}</section>` : '',
   ].join('');
-  return html || `<p class="iv-empty">${q ? `Rien ne correspond à « ${_esc(_charInvSearch)} ».` : 'Inventaire vide.'}</p>`;
+  return html || `<p class="iv-empty">${q ? `Rien ne correspond à « ${_esc(_charInvSearch)} ».` : _invZone === 'belt' ? 'Aucun consommable dans la ceinture.' : 'Aucun objet dans cette sélection.'}</p>`;
 }
 
 // ── Fiches ────────────────────────────────────
@@ -491,19 +579,22 @@ function _ivItemSheetHtml(c, m, sel, canEdit) {
   const quest = _invIsQuestItem(item);
   const armor = _ivIsArmor(item);
   const bonuses = _ivBonuses(item);
-  const traits = _getTraits(item);
+  const traits = itemPassives(item);
+  const { damage, hit } = _ivWeaponFacts(c, item, !!worn.length);
   const effect = String(getItemEffectText(item) || '').trim();
   const description = String(item.description || '').trim();
   const note = getInvPersonalLineForIndices(c.inventaire || [], group.indices);
   // Emplacement visé : le premier libre parmi les compatibles, sinon le préféré.
   const target = worn.length ? null : itemCompareSlot(c, item);
   const facts = [
-    _ivFact('Dégâts', item.degats ? _ivDamage(item) : ''),
-    _ivFact('Toucher', item.toucher || (item.toucherStat ? statShort(item.toucherStat) : '')),
+    _ivFact('Dégâts', damage || ''),
+    _ivFact('Toucher', hit || ''),
     _ivFact('Portée', item.portee),
     _ivFact('Maniement', _ivIsWeapon(item) ? weaponHandsLabel(item) : ''),
     _ivFact('CA', armor ? _ivSigned(bonuses[0].v) : ''),
     _ivFact('Set', item.set),
+  ].join('');
+  const prices = [
     _ivFact('Valeur', price || upgraded.upgrades ? _ivGold(price) + per : '', _ivValueTip(upgraded, per)),
     _ivFact('Revente', resale ? _ivGold(resale) + per : ''),
   ].join('');
@@ -526,14 +617,15 @@ function _ivItemSheetHtml(c, m, sel, canEdit) {
   ].join('');
   const more = [
     !quest && resale ? _ivBtn(`Vendre <small>${_ivGold(resale)}</small>`, 'openSellInvModal', `${named} data-prix="${resaleBase}"`, 'is-ghost') : '',
-    _ivBtn('Donner', 'openSendInvModal', named, 'is-ghost'),
+    main ? _ivBtn('Donner', 'openSendInvModal', named, 'is-ghost') : '',
     !quest && isFeatureEnabled('bastion') ? _ivBtn('Mettre en vente', '_invMarketSell', ids, 'is-ghost') : '',
     item.source === 'custom' ? _ivBtn('Modifier', 'openCreateItemModal', `data-id="${_esc(c.id)}" data-index="${group.indices[0]}"`, 'is-ghost') : '',
     !quest ? _ivBtn('Jeter', 'openDeleteInvModal', named, 'is-ghost is-danger') : '',
   ].join('');
   return `<aside class="iv-sheet"${_ivRareAttrs(rare)} aria-label="Fiche de ${_esc(item.nom || 'l’objet')}">
-    ${_IV_SHEET_X}
+    <div class="sheet-reader" data-scroll-key="iv-detail-${_ivB64(group.indices)}">
     <header class="iv-sheet-head">
+      ${_IV_SHEET_X}
       <div class="iv-sheet-ic">${image ? `<img src="${_esc(image)}" alt="" loading="lazy">` : '<i></i>'}</div>
       <div class="iv-sheet-id">
         <span class="iv-kicker"><b>${_esc(_IV_NOTABLE(rare) ? RARETE_NAMES[rare] : (RARETE_NAMES[1] || 'Commun'))}</b> · ${_esc(_ivKind(item))}</span>
@@ -543,20 +635,29 @@ function _ivItemSheetHtml(c, m, sel, canEdit) {
     </header>
     ${facts ? `<div class="iv-facts">${facts}</div>` : ''}
     ${_ivTagsHtml('Bonus', bonusHtml)}
-    ${_ivTagsHtml('Traits', traits.map(trait => `<span class="iv-tag">${_esc(trait)}</span>`).join(''))}
+    ${traits.length ? `<section class="iv-part"><h4>Traits</h4><ul class="iv-traits">${traits.map(trait => `<li>${_esc(trait)}</li>`).join('')}</ul></section>` : ''}
     ${effect ? `<section class="iv-part"><h4>Effet</h4><p>${_esc(effect)}</p></section>` : ''}
     ${description && description !== effect ? `<section class="iv-part"><h4>Description</h4><p class="is-edito">${_esc(description)}</p></section>` : ''}
     ${target ? _ivCompareHtml(item, c.equipement?.[target.id], target.label) : ''}
+    ${prices ? `<div class="iv-facts iv-prices">${prices}</div>` : ''}
     ${noteHtml}
-    ${canEdit ? `<footer class="iv-acts">${main ? `<div class="iv-acts-main">${main}</div>` : ''}<div class="iv-acts-more">${more}</div></footer>` : ''}
+    </div>
+    ${canEdit ? `<footer class="iv-acts sheet-commands">
+      <div class="iv-acts-main">${main || _ivBtn('Donner', 'openSendInvModal', named)}</div>
+      ${more ? `<details class="cs-grim-more">
+        <summary class="cs-grim-btn is-icon" title="Autres actions" aria-label="Autres actions sur cet objet">•••</summary>
+        <div class="cs-grim-more-menu iv-acts-more">${more}</div>
+      </details>` : ''}
+    </footer>` : ''}
   </aside>`;
 }
 
 function _ivSlotSheetHtml(c, m, slot, canEdit) {
   const options = m.bagGroups.filter(group => equipmentSlotAcceptsItem(slot, group.item));
   return `<aside class="iv-sheet" aria-label="Emplacement ${_esc(slot.label)}">
-    ${_IV_SHEET_X}
+    <div class="sheet-reader">
     <header class="iv-sheet-head">
+      ${_IV_SHEET_X}
       <div class="iv-sheet-ic is-empty"><i></i></div>
       <div class="iv-sheet-id">
         <span class="iv-kicker">Emplacement libre</span>
@@ -566,17 +667,17 @@ function _ivSlotSheetHtml(c, m, slot, canEdit) {
     </header>
     ${options.length ? `<section class="iv-part"><h4>Compatibles</h4><div class="iv-opts">${options.map(group => `<div class="iv-opt"${_ivRareAttrs(_IV_RAR(group.item))}>
       <button type="button" class="iv-opt-pick" data-action="_invSelect" data-key="${_esc(`bag::${group.key}`)}" title="Voir la fiche">
-        <span class="iv-gem"></span>
-        <span class="iv-txt"><b>${_esc(group.item.nom || 'Sans nom')}</b><small>${_esc(_ivKind(group.item))}</small></span>
-        <span class="iv-side">${_ivChips(group.item).slice(0, 2).map(_ivChipHtml).join('')}</span>
+        ${sheetItemImage(group.item, 'iv-thumb')}
+        <span class="iv-txt"><b>${_esc(group.item.nom || 'Sans nom')}</b><small>${_esc(_ivKind(group.item))}</small>${sheetItemDetails(c, group.item)}</span>
       </button>
       ${canEdit ? _ivBtn('Équiper', 'equipInventoryItem', `data-index="${group.indices[0]}" data-slot="${_esc(slot.id)}" data-render-tab="inv"`, 'is-primary cbx-sm') : ''}
     </div>`).join('')}</div></section>` : ''}
+    </div>
   </aside>`;
 }
 
 // Sans sélection : vue d'ensemble (totaux, bonus portés, nouveautés, légende).
-function _ivSummarySheetHtml(c, m) {
+function _ivSummarySheetHtml(m) {
   const total = fn => m.inv.reduce((sum, item) => sum + fn(item) * _ivQty(item), 0);
   const settings = getUpgradeSettings();
   const base = total(item => getInventoryItemValue(item, _ivCatalog(item)));
@@ -595,11 +696,10 @@ function _ivSummarySheetHtml(c, m) {
     .filter(entry => entry.at).sort((a, b) => b.at - a.at);
   const tiers = RARETE_NAMES.map((name, index) => [name, index]).filter(([name, index]) => index >= 2 && name);
   return `<aside class="iv-sheet is-summary" aria-label="Vue d'ensemble de l'inventaire">
-    ${_IV_SHEET_X}
-    <header class="iv-sheet-id">
-      <span class="iv-kicker">Vue d'ensemble</span>
-      <h3>Inventaire de ${_esc(c.nom || 'ce personnage')}</h3>
-      <span class="iv-status">Sélectionne un objet pour voir sa fiche complète.</span>
+    <div class="sheet-reader" data-scroll-key="iv-summary">
+    <header class="iv-sheet-head iv-sheet-id">
+      ${_IV_SHEET_X}
+      <h3>Vue d’ensemble</h3>
     </header>
     <div class="iv-facts">
       ${_ivFact('Objets', total(() => 1))}
@@ -612,11 +712,12 @@ function _ivSummarySheetHtml(c, m) {
       `<button type="button" data-action="_invSelect" data-key="${_esc(key)}"${_ivRareAttrs(_IV_RAR(group.item))}><span class="iv-gem"></span>${_esc(group.item.nom || 'Sans nom')}${group.qte > 1 ? ` <small>×${group.qte}</small>` : ''}</button>`).join('')}</div></section>` : ''}
     ${tiers.length ? `<section class="iv-part"><h4>Rareté</h4><div class="iv-legend">${tiers.map(([name]) =>
       `<span style="--iv-rc:${_rareteColor(name) || '#7a8fa8'}"><i class="iv-gem"></i>${_esc(name)}</span>`).join('')}<span class="is-common">${_esc(RARETE_NAMES[1] || 'Commun')} : sans marque</span></div></section>` : ''}
+    </div>
   </aside>`;
 }
 
 function _ivSheetHtml(c, m, sel, canEdit) {
-  if (!sel) return _ivSummarySheetHtml(c, m);
+  if (!sel) return _ivSummarySheetHtml(m);
   return sel.zone === 'slot' ? _ivSlotSheetHtml(c, m, sel.slot, canEdit) : _ivItemSheetHtml(c, m, sel, canEdit);
 }
 
@@ -629,7 +730,7 @@ function _ivBindInventoryKeys() {
     if (e.key === '/' && !isTypingTarget(e.target)) {
       const input = document.querySelector('.iv-search input');
       if (input) { e.preventDefault(); input.focus(); }
-    } else if (e.key === 'Escape' && (_invSelected || _invSheetOpen) && e.target.tagName !== 'TEXTAREA'
+    } else if (e.key === 'Escape' && (_invSelected || _invSheetOpen) && !e.defaultPrevented && e.target.tagName !== 'TEXTAREA'
       && !document.getElementById('modal-overlay')?.classList.contains('show')) {
       _invCloseSheet();
     }
@@ -667,7 +768,7 @@ function _ivEnsureUpgradeSettings(c) {
 }
 
 export function renderCharInventaire(c, canEdit) {
-  if (_invSelCharId !== c.id) { _invSelCharId = c.id; _invSelected = ''; _invSheetOpen = false; }
+  if (_invSelCharId !== c.id) { _invSelCharId = c.id; _invZone = 'all'; _charInvSearch = ''; _invSelected = ''; _invSheetOpen = false; }
   _invLastCanEdit = !!canEdit;
   const m = _ivModel(c);
   const sel = _ivResolveSel(m, _invSelected);
@@ -679,14 +780,15 @@ export function renderCharInventaire(c, canEdit) {
   _ivEnsureUpgradeSettings(c);
   return `<div class="iv${width && width < _IV_NARROW ? ' is-narrow' : ''}${_invSheetOpen ? ' is-sheet-open' : ''}">
     <div class="iv-bar">
-      <label class="iv-search"><span aria-hidden="true">🔍</span><input type="search" value="${_esc(_charInvSearch)}" placeholder="Chercher un objet…  ( / )" data-input="_charInvSearch" autocomplete="off" aria-label="Rechercher dans l’inventaire"></label>
+      <label class="iv-search"><span aria-hidden="true"><svg class="nav-icon"><use href="./assets/img/icons.svg#icon-search"/></svg></span><input type="search" value="${_esc(_charInvSearch)}" placeholder="Chercher un objet…  ( / )" data-input="_charInvSearch" autocomplete="off" aria-label="Rechercher dans l’inventaire"></label>
       ${canEdit ? `<button type="button" class="iv-btn" data-action="addInvItem" data-id="${_esc(c.id)}">+ Ajouter</button>` : ''}
       ${isFeatureEnabled('recettes') ? recipeBookButton(c) : ''}
       ${inventoryHistoryButton(c)}
       <button type="button" class="iv-btn iv-sum" data-action="_invSelect" data-key="">Résumé</button>
+      ${_ivZonePicker(m)}
     </div>
     <div class="iv-body">
-      <div class="iv-list">${_ivListHtml(c, m, canEdit)}</div>
+      <div class="iv-list" data-scroll-key="sheet-inventory-list">${_ivListHtml(c, m, canEdit)}</div>
       ${_ivSheetHtml(c, m, sel, canEdit)}
     </div>
   </div>`;
@@ -712,12 +814,15 @@ function _invSelect(key, { open = true } = {}) {
   pick?.setAttribute('aria-pressed', 'true');
   pick?.closest('.iv-row')?.classList.add('is-sel');
   root.classList.toggle('is-sheet-open', _invSheetOpen);
+  if (open && root.classList.contains('is-narrow')) root.querySelector('.iv-sheet-x')?.focus({ preventScroll:true });
 }
 
 // ✕ / Échap : referme le panneau (écran étroit) et revient à la vue d'ensemble.
 function _invCloseSheet() {
+  const button = document.querySelector('.iv .iv-row.is-sel .iv-pick') || document.querySelector('.iv .iv-sum');
   _invSheetOpen = false;
   _invSelect('', { open: false });
+  button?.focus({ preventScroll:true });
 }
 
 // ══════════════════════════════════════════════
@@ -1455,14 +1560,16 @@ export async function addInvItem() {
   const c = STATE.activeChar; if (!c) return;
 
   const { loadCollection: _lc } = await import('../../data/firestore.js');
-  let shopItems = _shopItemsCache;
+  let shopItems = _inventoryCatalogSnapshot();
+  const scope = _shopScope;
   let shopCats  = _shopCatsCache;
   try {
     const toLoad = [];
-    if (!shopItems) toLoad.push(_lc('shop').then(r => { shopItems = r; _shopItemsCache = r; }));
-    if (!shopCats)  toLoad.push(_lc('shopCategories').then(r => { shopCats = r; _shopCatsCache = r; }));
+    if (!shopItems) toLoad.push(ensureInventoryCatalog().then(r => { shopItems = r; }));
+    if (!shopCats) toLoad.push(_lc('shopCategories').then(r => { if (_shopScope === scope) shopCats = _shopCatsCache = r; }));
     if (toLoad.length) await Promise.all(toLoad);
-  } catch(e) { /* silent */ }
+  } catch(e) { console.warn('[inventaire] catalogue indisponible', e); }
+  if (_shopScope !== scope || STATE.activeChar?.id !== c.id) return;
   shopItems = (shopItems || []).filter(i => i.nom);
   shopCats  = [...(shopCats || [])].sort((a,b) => (a.ordre||0)-(b.ordre||0));
 
@@ -1740,19 +1847,23 @@ function _captureInventoryViewState() {
     windowY: document.scrollingElement?.scrollTop || window.scrollY || 0,
     sheetTop: sheet?.scrollTop || 0,
     sheetLeft: sheet?.scrollLeft || 0,
+    charId: tab?.dataset.renderedCharId,
+    tabId: tab?.dataset.renderedTab,
     tabTop: tab?.scrollTop || 0,
     tabLeft: tab?.scrollLeft || 0,
+    listTop: tab?.querySelector('.iv-list')?.scrollTop || 0,
   };
 }
 
 function _restoreInventoryViewState(viewState) {
   if (!viewState) return;
-  // renderCharSheet restaure lui-même son contexte sur deux frames. On passe
-  // après lui afin que le vrai scroller desktop (#char-sheet-area) ait le
-  // dernier mot et ne reparte jamais en haut après une mutation d’inventaire.
+  // Passer après la restauration globale de la fiche. Une action en attente
+  // ne doit pas repositionner le journal ou le sac d’un autre personnage.
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const sheet = document.getElementById('char-sheet-area');
     const tab = document.getElementById('char-tab-content');
+    if (!tab || viewState.charId !== tab.dataset.renderedCharId || viewState.tabId !== tab.dataset.renderedTab) return;
+    tab.querySelector('.iv-list')?.scrollTo({ top:viewState.listTop, behavior:'instant' });
     sheet?.scrollTo({ top: viewState.sheetTop, left: viewState.sheetLeft, behavior: 'auto' });
     tab?.scrollTo({ top: viewState.tabTop, left: viewState.tabLeft, behavior: 'auto' });
     window.scrollTo({ top: viewState.windowY, left: viewState.windowX, behavior: 'instant' });
@@ -1846,6 +1957,16 @@ async function _invConsumeOne(charId, indicesB64) {
 
 registerActions({
   _charInvSearch:      (el)  => { _charInvSearch = el.value; _ivDebouncedListUpdate(); },
+  invZone(btn) {
+    _invZone = btn.dataset.zone;
+    const nav = btn.closest('.iv-zones');
+    for (const option of nav.querySelectorAll('button')) option.setAttribute('aria-pressed', String(option === btn));
+    _ivUpdateList();
+    _invCloseSheet();
+    const area = btn.closest('#char-tab-content');
+    if (area) area.scrollTop = 0;
+    area?.querySelector('.iv-list')?.scrollTo({ top:0, behavior:'instant' });
+  },
   _invSelect:          (btn) => _invSelect(btn.dataset.key || ''),
   _invCloseSheet:      ()    => _invCloseSheet(),
   _sendTargetFilter:   (el)  => _sendTargetFilter(el),

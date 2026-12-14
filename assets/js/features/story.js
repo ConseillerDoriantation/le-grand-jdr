@@ -12,6 +12,9 @@ import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { _esc, _nl2br, foldText, plural } from '../shared/html.js';
+import { chapterMarkup, bindChapter } from '../shared/chapter.js';
+import { filterStory, storyDay, storyReading } from './story-reading.js';
+import { isFeatureEnabled } from '../shared/features.js';
 import { pad2 as _pad2 } from '../shared/format.js';
 import PAGES, { requestStatsScope } from './pages.js';
 import { sortCharactersForDisplay, getMyCharacters } from '../shared/char-stats.js';
@@ -65,26 +68,29 @@ const STORE = {
   storyActe:      '',   // acte filtré dans la sidebar
   storyActes:     [],   // actes du dernier rendu (résolution de la sous-route)
   mapItemsCache:  [],   // cache items de la carte (PNJ, lieux…)
+  acteItems: [],
+  chapters: new Map(),
 };
 
 let _stCropper   = null;
 
 // ── Préférences persistées (handoff STORY.md §11) ─────────────────────────────
 const STORY_PREFS_KEY = 'story-prefs-v2';
-const STORY_PREFS_DEFAULT = { view: 'carte', search: '', statut: '', playerScope: 'all', mapDensity: 1, mapX: null, listSort: { k: 'ch', d: 1 }, listGroup: 'none' };
+const STORY_PREFS_DEFAULT = { view: 'apercu', search: '', statut: '', playerScope: 'all', mapDensity: 1, mapX: null, listSort: { k: 'ch', d: 1 }, listGroup: 'none' };
 function getStoryPrefs() {
   let p;
   try { p = { ...STORY_PREFS_DEFAULT, ...(JSON.parse(localStorage.getItem(STORY_PREFS_KEY)) || {}) }; }
   catch { p = { ...STORY_PREFS_DEFAULT }; }
   if (p.view === 'chronique') p.view = 'saga';   // vue Chronique retirée (handoff v2)
+  if (!p.chapterLayout || !STORY_VIEWS.includes(p.view)) p.view = 'apercu';
   return p;
 }
 function setStoryPrefs(patch) {
-  try { localStorage.setItem(STORY_PREFS_KEY, JSON.stringify({ ...getStoryPrefs(), ...patch })); }
+  try { localStorage.setItem(STORY_PREFS_KEY, JSON.stringify({ ...getStoryPrefs(), ...patch, chapterLayout: true })); }
   catch { /* stockage indisponible */ }
 }
 
-const STORY_VIEWS = ['carte', 'saga', 'list'];
+const STORY_VIEWS = ['apercu', 'carte', 'saga', 'list'];
 function _storyActRouteKey(name = '') {
   let hash = 2166136261;
   const value = String(name);
@@ -121,13 +127,19 @@ document.addEventListener('app:route-sub-changed', event => {
 // Garde par signature : l'émission initiale (asynchrone) de subscribeCollection
 // renvoie les données déjà affichées → signature identique → aucun re-render,
 // donc pas de boucle. Collection session-live : zéro lecture facturée en plus.
-let _storySig = null;
+let _storySig = null, _storyRender = 0;
 function _storySignature(items = []) {
   return (items || []).map(m =>
     `${m.id}:${m.statut || ''}:${m.ordre ?? ''}:${m.acte || ''}:${m.axe || ''}:${m.date || ''}:${m.lieu || ''}:${m.type || ''}` +
-    `:${m.titre || ''}:${m.visibleJoueurs === false ? 0 : 1}:${m.imageUrl ? 1 : 0}:${(m.description || '').length}` +
+    `:${m.titre || ''}:${m.visibleJoueurs === false ? 0 : 1}:${(m.imageUrl || '').length}:${String(m.imageUrl || '').slice(-100)}:${m.description || ''}` +
     `:${(Array.isArray(m.participants) ? m.participants.length : 0)}` +
-    `:${(Array.isArray(m.groupes) ? m.groupes.map(g => `${g.nom || ''}=${g.reussite ?? ''}`).join('~') : '')}`
+    `:${(Array.isArray(m.groupes) ? m.groupes.map(g => `${g?.nom || ''}=${g?.reussite ?? ''}`).join('~') : '')}`
+  ).join('|');
+}
+
+function _storyGroupSignature(groups) {
+  return groups.filter(q => q.missionId).map(q =>
+    `${q.id}:${q.missionId}:${q.titre}:${q.reussite}:${(Array.isArray(q.participants) ? q.participants : []).map(p => [p?.charId, p?.uid, p?.nom].join('/')).join(',')}`
   ).join('|');
 }
 
@@ -169,8 +181,8 @@ function itemProgress(item) {
   if (item.statut === 'Échouée')  return 0;
   const groupes = item.groupes || [];
   if (groupes.length) {
-    const vals = groupes.map(g => parseInt(g.reussite) || 0);
-    return Math.round(vals.reduce((a,b)=>a+b,0) / vals.length);
+    const vals = groupes.map(g => parseInt(g.reussite)).filter(Number.isFinite);
+    if (vals.length) return Math.round(vals.reduce((a,b)=>a+b,0) / vals.length);
   }
   return item.statut === 'En cours' ? 50 : 0;
 }
@@ -668,18 +680,46 @@ function _renderMissionGroupSummary(groups) {
 // RENDU PRINCIPAL — orchestrateur conforme handoff STORY.md
 // Bannière cinéma · Cockpit (anneau + minis + prochaine) · Acts · Controls · View
 // ══════════════════════════════════════════════════════════════════════════════
+let _selectedStoryId = '';
+function _storyOverview(items, act) {
+  const chapters = STORE.chapters;
+  const entries = items.map(m => {
+    const title = m.titre || 'Mission sans titre';
+    const number = chapters.get(m.ordre || 0);
+    return {
+      id:m.id, title, number:_pad2(number),
+      cover:{ title, caption:`${act} · Chapitre ${number}`, image:m.imageUrl },
+      subtitle:[m.axe, m.statut || 'En attente', storyDay(m.date)].filter(Boolean).join(' · '),
+      context:[m.lieu, storyDay(m.date)].filter(Boolean).join(' · '),
+      groups:(m.groupes || []).map(group => group.nom).filter(Boolean),
+      body:m.description || 'Le récit de cette mission n’est pas encore renseigné.',
+      actions:`<button type="button" class="chapter-primary" data-action="openStoryDetail" data-id="${_esc(m.id)}">Voir la mission</button>
+        ${isFeatureEnabled('vtt') ? '<button type="button" class="chapter-link" data-navigate="vtt">Ouvrir la table</button>' : ''}`,
+    };
+  });
+  const selected = items.find(m => m.id === _selectedStoryId)
+    || items.find(m => m.statut === 'En cours') || items.find(m => m.statut === 'En attente')
+    || items[items.length - 1];
+  return { entries, index:items.indexOf(selected) };
+}
+
 async function renderStory() {
   // Page d'édition : le MJ lit la collection complète, pas l'index.
   useFullCollection('story');
   const content = document.getElementById('main-content');
-  STORE.axeMap = {};
+  const currentRender = ++_storyRender;
 
   const [items, savedActes, axesDoc, questGroups] = await Promise.all([
     loadCollection('story'),
     loadActes(),
     getDocData('story_meta', 'axes'),
-    STATE.isAdmin ? Promise.resolve([]) : loadCollection('quests').catch(() => []),
+    loadCollection('quests').catch(err => {
+      console.warn('[story] Groupes indisponibles', err);
+      return null;
+    }),
   ]);
+  if (STATE.currentPage !== 'story' || currentRender !== _storyRender) return;
+  STORE.axeMap = {};
   // Ordre des axes défini par le MJ (story_meta/axes.order). Les axes absents de
   // la liste sont placés après, dans leur ordre d'apparition.
   STORE.axeOrder = Array.isArray(axesDoc?.order) ? axesDoc.order : [];
@@ -694,22 +734,34 @@ async function renderStory() {
     if (_storySignature(data) === _storySig) return;   // émission initiale ou faux positif
     renderStory();
   });
+  const groupSig = _storyGroupSignature(questGroups || []);
+  watchPageCollection('story-groups-live', 'quests', 'story', groups => {
+    if (_storyGroupSignature(groups) !== groupSig) renderStory();
+  });
 
   let prefs = getStoryPrefs();
   const visibleItems = items.filter(i => STATE.isAdmin || i.visibleJoueurs !== false);
-  const playerMissionIds = STATE.isAdmin ? new Set() : _storyMissionIdsForPlayer(visibleItems, questGroups);
+  const reading = questGroups ? storyReading(visibleItems, questGroups) : visibleItems;
+  const playerMissionIds = STATE.isAdmin ? new Set() : _storyMissionIdsForPlayer(reading, questGroups);
   const personalScope = !STATE.isAdmin && prefs.playerScope === 'mine';
   const scopedItems = personalScope
-    ? visibleItems.filter(item => playerMissionIds.has(item.id))
-    : visibleItems;
+    ? reading.filter(item => playerMissionIds.has(item.id))
+    : reading;
 
-  const fromItems = [...new Set(scopedItems.map(i => i.acte).filter(Boolean))];
+  const fromItems = [...new Set(scopedItems.map(i => i.acte || 'Acte I'))];
   const allActes = [...new Set([...(STATE.isAdmin ? savedActes : []), ...fromItems])].sort();
   if (!allActes.length) allActes.push('Acte I');
   STORE.storyActes = allActes;
 
   const route = _storyRouteState(getRouteSub('story'), allActes);
-  if (route.view) {
+  const [mode, requestedId] = getRouteSub('story').split('/');
+  const requested = mode === 'apercu' && requestedId && scopedItems.find(item => item.id === requestedId);
+  if (requested) {
+    _selectedStoryId = requested.id;
+    route.acte = requested.acte || 'Acte I';
+    setStoryPrefs({ view: 'apercu', search: '', statut: '' });
+    prefs = getStoryPrefs();
+  } else if (route.view) {
     setStoryPrefs({ view: route.view });
     prefs = getStoryPrefs();
   }
@@ -724,14 +776,8 @@ async function renderStory() {
   // Items de l'acte courant, visibles selon rôle
   const acteItems = scopedItems.filter(i => (i.acte || 'Acte I') === activeActe);
 
-  // Filtres recherche (insensible aux accents) + statut
-  const qNorm = _normalize((prefs.search || '').trim());
-  const filteredItems = acteItems.filter(i => {
-    if (prefs.statut && (i.statut || 'En attente') !== prefs.statut) return false;
-    if (!qNorm) return true;
-    const hay = _normalize([i.titre, i.axe, i.lieu, i.description, i.date].join(' '));
-    return hay.includes(qNorm);
-  }).sort((a,b) => (a.ordre||0)-(b.ordre||0) || (a.date||'').localeCompare(b.date||''));
+  STORE.acteItems = acteItems;
+  STORE.chapters = _chMap(reading.filter(i => (i.acte || 'Acte I') === activeActe));
 
   // Palette d'axes : à partir de TOUS les items de l'acte (pas seulement filtrés)
   acteItems.forEach(i => { if (i.axe) axeColor(i.axe); });
@@ -749,37 +795,20 @@ async function renderStory() {
     else if (s === 'Échouée') counts.echec++;
     else counts.attente++;
   });
-  const progPct = counts.total ? Math.round((counts.term / counts.total) * 100) : 0;
-
-  // Mission hero pour la bannière : En cours avec image, sinon dernière Terminée
-  // avec image, sinon première avec image.
-  const heroMission = acteItems.find(i => i.statut === 'En cours' && i.imageUrl)
-    || [...acteItems].reverse().find(i => i.statut === 'Terminée' && i.imageUrl)
-    || acteItems.find(i => i.imageUrl)
-    || acteItems[0] || null;
-
-  // Prochaine étape (mission En cours sinon première En attente)
-  const nextMission = acteItems.find(i => i.statut === 'En cours')
-    || acteItems.find(i => i.statut === 'En attente')
-    || null;
-
-  // Stroke-dasharray pour l'anneau de progression (r=26 → C=2πr≈163.36)
-  const ringC = 2 * Math.PI * 26;
-  const ringFill = (progPct / 100) * ringC;
-
+  const focused = document.activeElement;
+  const selection = focused?.id === 'st-search' ? [focused.selectionStart, focused.selectionEnd] : null;
   content.innerHTML = `
-  <div class="trame-root">
+  <div class="trame-root" data-story-view="${prefs.view}">
 
     <!-- ── EN-TÊTE COLLANT : marque · scope · actions · actes en onglets ── -->
     <div class="top"><div class="top-in">
       <div class="top-row">
-        <div class="brand"><h1>La Trame</h1><small>${_esc(activeActe)}</small></div>
-        <div class="spacer"></div>
+
         ${!STATE.isAdmin ? `<div class="scope" role="group" aria-label="Missions affichées">
-          <button type="button" class="${!personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="all" aria-pressed="${!personalScope}"><span aria-hidden="true">&#9776;</span> Toute la trame</button>
-          <button type="button" class="${personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="mine" aria-pressed="${personalScope}"><span aria-hidden="true">&#9673;</span> Mes missions <em>${playerMissionIds.size}</em></button>
+          <button type="button" class="${!personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="all" aria-pressed="${!personalScope}">Toute la trame</button>
+          <button type="button" class="${personalScope ? 'on' : ''}" data-action="_stSetPlayerScope" data-scope="mine" aria-pressed="${personalScope}">Mes missions <em>${playerMissionIds.size}</em></button>
         </div>` : ''}
-        ${STATE.isAdmin && axes.length ? `<button type="button" class="pill" data-action="openAxeOrder" title="Personnaliser les couleurs et l'ordre des axes narratifs">◉ Axes</button>` : ''}
+        ${STATE.isAdmin && axes.length ? `<button type="button" class="pill" data-action="openAxeOrder" title="Personnaliser les couleurs et l'ordre des axes narratifs">Axes</button>` : ''}
         ${_legacyGroups ? `<button type="button" class="pill" data-action="_stMigrateGroups" title="Convertir les anciens groupes (membres) en groupes rejoignables">⟳ Migrer</button>` : ''}
         ${STATE.isAdmin ? `<button type="button" class="pill primary" data-action="openStoryModal">＋ Nouvelle mission</button>` : ''}
       </div>
@@ -797,86 +826,130 @@ async function renderStory() {
 
     <div class="wrap">
 
-      <!-- ── BANDEAU HÉROS + COCKPIT (fusionnés) ── -->
-      ${_renderHero(heroMission, activeActe, counts, progPct, ringFill, ringC, nextMission)}
-
       <!-- ── CONTRÔLES : recherche · statut · vues ── -->
       <div class="controls">
-        <label class="search">
-          <input type="text" id="st-search" placeholder="Rechercher un titre, un axe, un lieu… (sans accents OK)"
+        <div class="search">
+          <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
+          <input type="text" id="st-search" placeholder="Mission, axe, lieu, groupe…"
             value="${_esc(prefs.search)}" data-input="_stOnSearch" aria-label="Rechercher une mission">
-          ${prefs.search ? `<span class="search-clear" data-action="_stSetFilter" role="button" data-key="search" data-val="" title="Effacer">✕</span>` : ''}
-        </label>
+          <button type="button" class="search-clear" data-action="_stSetFilter" data-key="search" data-val="" title="Effacer" aria-label="Effacer la recherche" hidden>×</button>
+        </div>
         <select class="statut-select" data-change="_stSetStatut" aria-label="Filtrer par statut">
           <option value="">Tous les statuts</option>
           ${Object.keys(STATUT_CFG).map(s => `<option value="${s}" ${prefs.statut===s?'selected':''}>${STATUT_CFG[s].icon} ${s}</option>`).join('')}
         </select>
-        <span class="count">${filteredItems.length} mission${filteredItems.length>1?'s':''}</span>
-        <div class="views" role="tablist" aria-label="Mode d'affichage de la trame">
-          <button type="button" class="${prefs.view==='carte'?'on':''}" data-action="_stSetView" data-view="carte" data-nav-page="story" data-nav-sub="${_storyRouteSub('carte', activeActe)}" role="tab" aria-selected="${prefs.view === 'carte'}">Carte</button>
-          <button type="button" class="${prefs.view==='saga'?'on':''}" data-action="_stSetView" data-view="saga" data-nav-page="story" data-nav-sub="${_storyRouteSub('saga', activeActe)}" role="tab" aria-selected="${prefs.view === 'saga'}">Saga</button>
-          <button type="button" class="${prefs.view==='list'?'on':''}" data-action="_stSetView" data-view="list" data-nav-page="story" data-nav-sub="${_storyRouteSub('list', activeActe)}" role="tab" aria-selected="${prefs.view === 'list'}">Liste</button>
+        <span class="count" role="status"></span>
+        <div class="views" role="group" aria-label="Mode d'affichage de la trame">
+          <button type="button" aria-pressed="${prefs.view==='apercu'}" class="${prefs.view==='apercu'?'on':''}" data-action="_stSetView" data-view="apercu" data-nav-page="story" data-nav-sub="${_storyRouteSub('apercu', activeActe)}" role="tab" aria-selected="${prefs.view === 'apercu'}">Aperçu</button>
+          <button type="button" aria-pressed="${prefs.view==='carte'}" class="${prefs.view==='carte'?'on':''}" data-action="_stSetView" data-view="carte" data-nav-page="story" data-nav-sub="${_storyRouteSub('carte', activeActe)}" role="tab" aria-selected="${prefs.view === 'carte'}">Carte</button>
+          <button type="button" aria-pressed="${prefs.view==='saga'}" class="${prefs.view==='saga'?'on':''}" data-action="_stSetView" data-view="saga" data-nav-page="story" data-nav-sub="${_storyRouteSub('saga', activeActe)}" role="tab" aria-selected="${prefs.view === 'saga'}">Saga</button>
+          <button type="button" aria-pressed="${prefs.view==='list'}" class="${prefs.view==='list'?'on':''}" data-action="_stSetView" data-view="list" data-nav-page="story" data-nav-sub="${_storyRouteSub('list', activeActe)}" role="tab" aria-selected="${prefs.view === 'list'}">Liste</button>
         </div>
       </div>
 
       <!-- ── CONTENU ── -->
-      <div id="st-body">
-        ${filteredItems.length === 0 ? `
-          <div class="empty">
-            <div class="empty-ico">📜</div>
-            <b>${qNorm || prefs.statut
-              ? 'Aucune mission ne correspond aux filtres.'
-              : personalScope
-                ? "Tu n'as participé à aucune mission de cet acte."
-                : `Aucune mission pour ${_esc(activeActe)}.`}</b>
-            ${qNorm || prefs.statut
-              ? `<button type="button" class="pill" data-action="_stResetFilters">↺ Réinitialiser</button>`
-              : (STATE.isAdmin ? `<button type="button" class="pill primary" data-action="openStoryModal">＋ Ajouter la première</button>` : '')}
-          </div>` :
-          (() => {
-            // Wrap chaque vue : si UNE mission corrompue plante le renderer, on
-            // affiche un message clair plutôt qu'une "Erreur de chargement" globale.
-            const view = prefs.view || 'carte';
-            const fn = view === 'saga' ? _renderSagaView
-                     : view === 'list' ? _renderListView
-                     : _renderMapView;
-            try {
-              return fn(filteredItems);
-            } catch (err) {
-              console.error('[story] vue', view, 'a planté :', err, filteredItems);
-              return `<div class="empty">
-                <div class="empty-ico">⚠️</div>
-                <b>Impossible d'afficher cette vue</b>
-                <p style="font-size:.82rem;color:var(--text-dim);max-width:380px;margin:0 auto;line-height:1.5">
-                  Une mission de <b>${_esc(activeActe)}</b> contient des données invalides.
-                  Essaie une autre vue ou contacte le MJ.
-                </p>
-                <p style="font-size:.7rem;color:var(--text-dim);opacity:.6;margin-top:.25rem;font-family:monospace">${_esc(err?.message || String(err))}</p>
-                <div style="display:flex;gap:.4rem;justify-content:center;margin-top:.5rem;flex-wrap:wrap">
-                  <button type="button" class="pill" data-action="_stSetView" data-view="list">📋 Vue Liste</button>
-                  <button type="button" class="pill" data-action="_stResetFilters">↺ Réinitialiser filtres</button>
-                </div>
-              </div>`;
-            }
-          })()
-        }
-      </div>
+      ${prefs.view === 'apercu' ? '' : _actSummary(acteItems, counts)}
+      <div id="st-body"></div>
     </div>
   </div>
   `;
 
-  const _initView = prefs.view === 'saga' ? _initSaga : prefs.view === 'list' ? _initList : _initMapInteractions;
-  requestAnimationFrame(() => _initView());
+  _paintStoryResults();
+  const active = content.querySelector('.trame-root .tab.active');
+  _revealActTab(active);
+  if (selection) {
+    const field = content.querySelector('#st-search');
+    field.focus({ preventScroll:true });
+    field.setSelectionRange(...selection);
+  } else if (focused?.matches('[data-action="_stSwitchActe"]')) {
+    active?.focus({ preventScroll:true });
+  }
 }
 
-function _stSetFilter(key, val) { setStoryPrefs({ [key]: val }); PAGES.story?.(); }
+function _revealActTab(tab) {
+  const tabs = tab?.parentElement;
+  if (!tabs || tabs.scrollWidth <= tabs.clientWidth) return;
+  const x = tab.getBoundingClientRect().left - tabs.getBoundingClientRect().left;
+  if (x < 0 || x + tab.offsetWidth > tabs.clientWidth) tabs.scrollLeft += x - 6;
+}
+
+// Seul le résultat des filtres change pendant une recherche : le champ et
+// le sélecteur restent montés, y compris pendant une composition au clavier.
+function _paintStoryResults() {
+  const target = document.getElementById('st-body');
+  if (!target) return;
+  const { acteItems, storyActe:activeActe } = STORE;
+  const prefs = getStoryPrefs();
+  const personalScope = !STATE.isAdmin && prefs.playerScope === 'mine';
+  const filteredItems = filterStory(acteItems, prefs);
+  const preview = prefs.view === 'apercu' ? _storyOverview(filteredItems, activeActe) : null;
+  const root = target.closest('.trame-root');
+  const input = root.querySelector('#st-search');
+  if (input.value !== prefs.search) input.value = prefs.search;
+  root.querySelector('.search-clear').hidden = !prefs.search;
+  root.querySelector('.statut-select').value = prefs.statut;
+  root.querySelector('.count').textContent = plural(filteredItems.length, 'mission');
+  target.innerHTML = `${filteredItems.length === 0 ? `
+  <div class="empty">
+    <b>${prefs.search.trim() || prefs.statut
+      ? 'Aucune mission ne correspond aux filtres.'
+      : personalScope
+        ? "Tu n'as participé à aucune mission de cet acte."
+        : `Aucune mission pour ${_esc(activeActe)}.`}</b>
+    ${prefs.search.trim() || prefs.statut
+      ? `<button type="button" class="pill" data-action="_stResetFilters">↺ Réinitialiser</button>`
+      : (STATE.isAdmin ? `<button type="button" class="pill primary" data-action="openStoryModal">＋ Ajouter la première</button>` : '')}
+  </div>` :
+  (() => {
+    // Wrap chaque vue : si UNE mission corrompue plante le renderer, on
+    // affiche un message clair plutôt qu'une "Erreur de chargement" globale.
+    if (preview) return chapterMarkup(preview.entries, preview.index);
+    const view = prefs.view || 'carte';
+    const fn = view === 'saga' ? _renderSagaView
+             : view === 'list' ? _renderListView
+             : _renderMapView;
+    try {
+      return fn(filteredItems);
+    } catch (err) {
+      console.error('[story] vue', view, 'a planté :', err, filteredItems);
+      return `<div class="empty">
+        <div class="empty-ico">!</div>
+        <b>Impossible d'afficher cette vue</b>
+        <p style="font-size:.82rem;color:var(--text-dim);max-width:380px;margin:0 auto;line-height:1.5">
+          Une mission de <b>${_esc(activeActe)}</b> contient des données invalides.
+          Essaie une autre vue ou contacte le MJ.
+        </p>
+        <p style="font-size:.7rem;color:var(--text-dim);opacity:.6;margin-top:.25rem;font-family:monospace">${_esc(err?.message || String(err))}</p>
+        <div style="display:flex;gap:.4rem;justify-content:center;margin-top:.5rem;flex-wrap:wrap">
+          <button type="button" class="pill" data-action="_stSetView" data-view="list">Vue Liste</button>
+          <button type="button" class="pill" data-action="_stResetFilters">↺ Réinitialiser filtres</button>
+        </div>
+      </div>`;
+    }
+  })()
+  }`;
+  if (!filteredItems.length || !target.firstElementChild) return;
+  const view = target.firstElementChild;
+  if (preview) {
+    bindChapter(target.querySelector('.campaign-chapter'), preview.entries, id => { _selectedStoryId = id; });
+    return;
+  }
+  const _initView = prefs.view === 'saga' ? _initSaga : prefs.view === 'list' ? _initList : _initMapInteractions;
+  requestAnimationFrame(() => { if (view.isConnected) _initView(); });
+}
+
+function _stSetFilter(key, val) {
+  setStoryPrefs({ [key]: val });
+  _paintStoryResults();
+  if (key === 'search') document.getElementById('st-search')?.focus({ preventScroll:true });
+}
 function _stSetView(view) {
   if (!STORY_VIEWS.includes(view)) return;
   setStoryPrefs({ view });
   setRouteSub('story', _storyRouteSub(view));
   PAGES.story?.();
 }
-function _stResetFilters() { setStoryPrefs({ search:'', statut:'' }); PAGES.story?.(); }
+function _stResetFilters() { setStoryPrefs({ search:'', statut:'' }); _paintStoryResults(); }
 function _stSetPlayerScope(scope) {
   setStoryPrefs({ playerScope: scope === 'mine' ? 'mine' : 'all' });
   PAGES.story?.();
@@ -890,74 +963,31 @@ function _stSwitchActe(acte) {
   PAGES.story?.();
 }
 
-// Recherche : préserve le focus et la position du curseur après le re-render
-// complet de la page (sinon l'input perd le focus à chaque caractère tapé)
 function _stOnSearch(el) {
-  const caret = el.selectionStart;
   setStoryPrefs({ search: el.value });
-  PAGES.story?.().then(() => {
-    const next = document.getElementById('st-search');
-    if (next) {
-      next.focus();
-      try { next.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
-    }
-  });
+  _paintStoryResults();
 }
 
-// ── Bandeau héros + cockpit fusionnés (handoff §4.1) ───────────────────────────
-function _renderHero(hero, activeActe, counts, progPct, ringFill, ringC, nextMission) {
-  const cfg = STATUT_CFG;
-  const artColor = hero && hero.axe ? (STORE.axeMap[hero.axe] || cfg['En cours'].color)
-    : (hero ? cfg['En cours'].color : 'var(--gold)');
-  const glyph = hero ? (hero.type === 'mission' ? '🎯' : '📖') : '📜';
-  const eyebrow = !hero ? 'Chroniques de la Compagnie'
-    : hero.statut === 'En cours' ? `${activeActe} · Mission en cours`
-    : hero.statut === 'Terminée' ? `${activeActe} · Dernière victoire`
-    : `${activeActe} · ${hero.statut || ''}`;
-  const st = hero ? stCfg(hero) : null;
-  const heroClick = hero ? `data-action="openStoryDetail" data-id="${hero.id}"` : '';
-  return `<div class="hero">
-    <div class="hero-art" style="--art:${artColor}" ${heroClick}>
-      ${hero && hero.imageUrl
-        ? `<img src="${_esc(hero.imageUrl)}" alt="" loading="lazy">`
-        : `<span>${glyph}</span>`}
+// Une seule mission de référence, sans répéter la même destination à droite.
+function _actSummary(items, counts) {
+  if (!items.length) return '';
+  const ordered = [...items].sort((a,b) => (a.ordre||0)-(b.ordre||0));
+  const lead = ordered.find(m => m.statut === 'En cours')
+    || ordered.find(m => !m.statut || m.statut === 'En attente')
+    || ordered.at(-1);
+  const meta = [lead.statut || 'En attente', lead.lieu, storyDay(lead.date)].filter(Boolean);
+  return `<section class="story-current" aria-label="Progression de l’acte">
+    <button type="button" class="story-lead" data-action="openStoryDetail" data-id="${_esc(lead.id)}">
+      ${lead.imageUrl ? `<img src="${_esc(lead.imageUrl)}" alt="">` : ''}
+      <span><strong>${_esc(lead.titre || 'Mission sans titre')}</strong><small>${_esc(meta.join(' · '))}</small></span>
+      <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
+    </button>
+    <div class="story-progress">
+      <b>${counts.term} / ${counts.total} réussies</b>
+      <span>${counts.cours} en cours · ${counts.attente} à venir${counts.echec ? ` · ${counts.echec} en échec` : ''}</span>
+      <progress value="${counts.term}" max="${counts.total}" aria-label="Missions réussies"></progress>
     </div>
-    <div class="hero-copy">
-      <div class="hero-eyebrow">${_esc(eyebrow)}</div>
-      <h1 class="hero-title">${_esc(hero ? (hero.titre || 'Sans titre') : 'La Trame')}</h1>
-      ${hero ? `<div class="hero-meta">
-        ${hero.date ? `<span>📅 ${_esc(hero.date)}</span>` : ''}
-        ${hero.lieu ? `<span>📍 ${_esc(hero.lieu)}</span>` : ''}
-        <span style="color:${st.color}">${st.icon} ${_esc(hero.statut || 'En attente')}</span>
-      </div>
-      <button type="button" class="hero-open" data-action="openStoryDetail" data-id="${hero.id}">Ouvrir la mission →</button>` : ''}
-    </div>
-    <div class="cockpit">
-      <div class="ring-wrap" title="${counts.term}/${counts.total} terminées">
-        <svg class="ring" viewBox="0 0 60 60">
-          <circle class="ring-bg" cx="30" cy="30" r="26"/>
-          <circle class="ring-fill" cx="30" cy="30" r="26"
-            stroke-dasharray="${ringFill.toFixed(2)} ${ringC.toFixed(2)}"/>
-        </svg>
-        <div class="ring-val">${progPct}%</div>
-      </div>
-      <div class="cockpit-counts"><b>${counts.term}<i>/</i>${counts.total}</b><span>Accomplies</span></div>
-      <div class="cockpit-minis">
-        <div class="mini"><i style="background:${cfg['En cours'].color}"></i>${counts.cours} En cours</div>
-        <div class="mini"><i style="background:${cfg['En attente'].color}"></i>${counts.attente} À venir</div>
-        <div class="mini"><i style="background:${cfg['Terminée'].color}"></i>${counts.term} Réussies</div>
-        ${counts.echec ? `<div class="mini"><i style="background:${cfg['Échouée'].color}"></i>${counts.echec} Échouées</div>` : ''}
-      </div>
-      ${nextMission ? `<button type="button" class="cockpit-next" data-action="openStoryDetail" data-id="${nextMission.id}">
-        <div class="cockpit-next-ico">⇒</div>
-        <div class="cockpit-next-copy">
-          <em>Prochaine étape</em>
-          <b>${_esc(nextMission.titre || 'Sans titre')}</b>
-          ${nextMission.axe ? `<i style="color:${STORE.axeMap[nextMission.axe] || 'var(--text-muted)'}">● ${_esc(nextMission.axe)}</i>` : ''}
-        </div>
-      </button>` : ''}
-    </div>
-  </div>`;
+  </section>`;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1093,7 +1123,7 @@ function _renderMapView(missions) {
   const ruler = ordres.map((o, c) => {
     const date = missions.find(m => TM_POS[m.id]?.col === c && m.date)?.date || '';
     return `<div class="tm-rc${c===nowCol?' now':''}" style="left:${c*COL}px;width:${COL}px">
-      <b>Ch. ${_pad2(c+1)}</b>${c===nowCol ? '<em>En jeu</em>' : date ? `<span>${_esc(date)}</span>` : ''}</div>`;
+      <b>Ch. ${_pad2(STORE.chapters.get(ordres[c]))}</b>${c===nowCol ? '<em>En jeu</em>' : date ? `<span>${_esc(storyDay(date))}</span>` : ''}</div>`;
   }).join('');
 
   // 8) Colonne des axes (sticky left).
@@ -1113,7 +1143,7 @@ function _renderMapView(missions) {
     const arc = k === 'live' ? `<svg class="tm-arc" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21"/><circle cx="24" cy="24" r="21" pathLength="100" stroke-dasharray="${itemProgress(m)} 100"/></svg>` : '';
     return `<button type="button" class="tm-st k-${k}${m.type==='event'?' ev':''}${mine?' me':''}" data-id="${_esc(m.id)}" data-lane="${p.lane}" style="left:${p.x}px;top:${p.y}px;--axe:${l.color}" aria-label="${_esc(m.titre||'Sans titre')} — ${_esc(m.statut||'En attente')}">
       <span class="tm-dot">${arc}<i>${k==='done'?'✓':k==='fail'?'✕':''}</i></span>
-      <span class="tm-lab" style="width:${COL-22}px"><b>${_esc(m.titre||'Sans titre')}</b>${m.date?`<small>${_esc(m.date)}</small>`:''}</span>
+      <span class="tm-lab" style="width:${COL-22}px"><b>${_esc(m.titre||'Sans titre')}</b>${m.date?`<small>${_esc(storyDay(m.date))}</small>`:''}</span>
     </button>`;
   }).join('');
 
@@ -1242,7 +1272,7 @@ function _initMapInteractions() {
     card.innerHTML = `
       <div class="tc-axe" style="--axe:${axeCol}"><i></i>${_esc(m.axe||'Hors axe')}${m.type==='event'?' · Événement':''}</div>
       <div class="tc-t">${_esc(m.titre||'Sans titre')}</div>
-      <div class="tc-m"><span style="color:${s.color}">${s.icon} ${_esc(m.statut||'En attente')}${m.statut==='En cours'?` · ${prog}%`:''}</span>${m.date?`<span>${_esc(m.date)}</span>`:''}${m.lieu?`<span>${_esc(m.lieu)}</span>`:''}</div>
+      <div class="tc-m"><span style="color:${s.color}">${s.icon} ${_esc(m.statut||'En attente')}${m.statut==='En cours'?` · ${prog}%`:''}</span>${m.date?`<span>${_esc(storyDay(m.date))}</span>`:''}${m.lieu?`<span>${_esc(m.lieu)}</span>`:''}</div>
       ${gs.length ? `<div class="tc-g">${gs.map(g => { const v = parseInt(g.reussite); return `<div><span>${_esc(g.nom||'Groupe')}</span><em><i style="width:${isNaN(v)?0:Math.max(0,Math.min(100,v))}%"></i></em><b>${isNaN(v)?'—':v+'%'}</b></div>`; }).join('')}</div>` : ''}
       ${parts.length ? `<div class="tc-p">${parts.map(p => `<span class="${p.me?'me':''}">${_esc(p.nom)}</span>`).join('')}</div>` : ''}
       <div class="tc-h">Clique pour ouvrir la mission</div>`;
@@ -1339,7 +1369,7 @@ let _SAGA_LAST = [], _sgEscBound = false;
 
 function _renderSagaView(missions) {
   _SAGA_LAST = missions;
-  const ch = _chMap(missions);
+  const ch = STORE.chapters;
   return `<div class="sg">${_axeLanes(missions).map(l => _sgSection(l, ch)).join('')}</div>`;
 }
 
@@ -1388,7 +1418,7 @@ function _sgCard(m, ch, open, myIds, charById) {
     <span class="sg-body">
       <span class="sg-ch">Ch. ${_pad2(n)}${ev}</span>
       <b>${_esc(m.titre || 'Sans titre')}</b>
-      <small>${[m.date, m.lieu].filter(Boolean).map(_esc).join(' · ') || '&nbsp;'}</small>
+      <small>${[storyDay(m.date), m.lieu].filter(Boolean).map(_esc).join(' · ') || '&nbsp;'}</small>
       ${(m.participants || []).length ? `<span class="sg-av">${_tvAvatars(m.participants, 4)}</span>` : ''}
     </span>
   </button>`;
@@ -1397,7 +1427,7 @@ function _sgCard(m, ch, open, myIds, charById) {
 function _sgReader(m, l, ch, myIds, charById) {
   const i = l.list.indexOf(m), prev = l.list[i - 1], next = l.list[i + 1];
   const n = ch.get(m.ordre || 0), s = stCfg(m), gs = m.groupes || [], parts = _tvParts(m, myIds, charById);
-  const meta = [m.date, m.lieu].filter(Boolean).map(_esc);
+  const meta = [storyDay(m.date), m.lieu].filter(Boolean).map(_esc);
   return `<article class="sg-rd" aria-label="${_esc(m.titre || 'Sans titre')}">
     <div class="sg-rd-cov">${_cover(m, n)}</div>
     <div class="sg-rd-main">
@@ -1427,7 +1457,7 @@ function _sgReader(m, l, ch, myIds, charById) {
 
 function _initSaga() {
   const root = document.querySelector('.sg'); if (!root) return;
-  const ch = () => _chMap(_SAGA_LAST);
+  const ch = () => STORE.chapters;
   const placeRail = (sec, smooth) => {
     const rail = sec.querySelector('.sg-rail');
     const target = sec.querySelector('.sg-c.open') || sec.querySelector('.sg-c.k-live') || [...sec.querySelectorAll('.sg-c:not(.todo)')].pop();
@@ -1478,7 +1508,7 @@ function _initSaga() {
       const id = _SAGA_OPEN[sec.dataset.axe]; delete _SAGA_OPEN[sec.dataset.axe];
       const lane = _axeLanes(_SAGA_LAST).find(l => l.key === sec.dataset.axe); if (!lane) return;
       const sl = sec.querySelector('.sg-rail').scrollLeft;
-      const tmp = document.createElement('div'); tmp.innerHTML = _sgSection(lane, _chMap(_SAGA_LAST));
+      const tmp = document.createElement('div'); tmp.innerHTML = _sgSection(lane, STORE.chapters);
       const fresh = tmp.firstElementChild; sec.replaceWith(fresh);
       fresh.querySelector('.sg-rail').scrollLeft = sl;
       fresh.querySelector(`[data-sg="${id}"]`)?.focus({ preventScroll: true });
@@ -1494,7 +1524,7 @@ let _LIST_LAST = [];
 
 function _renderListView(missions) {
   _LIST_LAST = missions;
-  const ch = _chMap(missions);
+  const ch = STORE.chapters;
   const prefs = getStoryPrefs();
   const sort = prefs.listSort || { k: 'ch', d: 1 }, grp = prefs.listGroup || 'none';
   const val = {
@@ -1505,7 +1535,7 @@ function _renderListView(missions) {
     grp: m => (m.groupes || []).length,
     parts: m => (m.participants || []).length,
     prog: m => itemProgress(m),
-    date: m => m.date ? ch.get(m.ordre || 0) : 9999,
+    date: m => String(m.date || '9999'),
   }[sort.k] || (() => 0);
   const rows = [...missions].sort((a, b) => {
     const A = val(a), B = val(b);
@@ -1541,7 +1571,7 @@ function _renderListView(missions) {
       <span class="c-grp">${gs.length ? `<span class="ls-dots${mixed ? ' mixed' : ''}" title="${gs.map((g, i) => `${_esc(g.nom || 'Groupe')} : ${outs[i].label}`).join(' · ')}${mixed ? ' (issues différentes)' : ''}">${outs.map(o => `<i style="background:${o.color}"></i>`).join('')}</span>` : '<span class="dim">—</span>'}</span>
       <span class="c-parts">${(m.participants || []).length ? `<span class="ls-av">${_tvAvatars(m.participants, 3)}</span>` : '<span class="dim">—</span>'}</span>
       <span class="c-prog"><span class="ls-bar"><i style="width:${prog}%"></i></span><b>${prog}%</b></span>
-      <span class="c-date">${m.date ? _esc(m.date) : '<span class="dim">—</span>'}</span>
+      <span class="c-date">${m.date ? _esc(storyDay(m.date)) : '<span class="dim">—</span>'}</span>
     </div>`;
   };
 
@@ -1585,7 +1615,12 @@ function _initList() {
 // fichier pour faciliter la comparaison/régression, mais ne sont plus appelées.
 async function openStoryDetail(id) {
   await _ensureFeatureCss('story');
-  return openMissionSheet(id || null, { onDeleted: () => PAGES.story?.() });
+  const fromStory = STATE.currentPage === 'story';
+  return openMissionSheet(id || null, {
+    onDeleted: () => { if (STATE.currentPage === 'story') PAGES.story?.(); },
+    act: fromStory ? STORE.storyActe : null,
+    axisColors: fromStory ? new Map(Object.entries(STORE.axeMap)) : null,
+  });
 }
 async function openStoryModal(item = null) {
   return openStoryDetail(typeof item === 'string' ? item : item?.id || null);

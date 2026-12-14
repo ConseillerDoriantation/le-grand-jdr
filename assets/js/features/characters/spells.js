@@ -2,7 +2,8 @@ import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
 import { trySave } from '../../shared/crud.js';
-import { loadCollection } from '../../data/firestore.js';
+import { loadCollection, getCachedCollection, getCurrentAdventureId } from '../../data/firestore.js';
+import { randomId } from '../../shared/ids.js';
 import { openModal, closeModal, pushModal, closeModalDirect, updateModalContent, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
 import { _esc, _nl2br, _norm, plural } from '../../shared/html.js';
@@ -10,7 +11,7 @@ import { calcDeckMax, calcPMMax, getMaitriseBonus as getSharedMaitriseBonus, sta
 import { deckHasRoomFor, getDeckUsage, isAlwaysPreparedSpell, spellValidationState as _sortValidationState } from '../../shared/spell-deck.js';
 import { loadDamageTypes } from '../../shared/damage-types.js';
 import { loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
-import { loadSpellMatrices, getMatrixSuggestions, getComboConfig, getProtectionReductionStep } from '../../shared/spell-matrices.js';
+import { loadSpellMatrices, getMatrixSuggestions, getComboConfig } from '../../shared/spell-matrices.js';
 import { getArmorSetData, getMainWeapon } from './data.js';
 import { getEnabledSpellResources, getSpellSystemMode, loadSpellSystem, spellRuneCost } from '../../shared/spell-system.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
@@ -19,11 +20,13 @@ import { pickImageFile } from '../../shared/image-upload.js';
 import { panZoomCropHTML, attachPanZoomCrop } from '../../shared/image-crop.js';
 import { resolveSpellModifierStat, usesArmorSetBonuses, usesSpellMastery, lightSpellRadius, getAfflictionMode, getProtectionModes, getProtectionRestoreMode, protectionSplitAllowed, isProtectionMultiMode, protectionRunesFor } from '../../shared/spell-runes.js';
 import { calculateInvocationDerivedStats, getPreparedInvocationActions, INVOCATION_ABILITIES, INVOCATION_DEFAULT_STATS, invocationStatModifier, normalizeInvocationSelection, normalizeInvocationStats } from '../../shared/invocation-stats.js';
-import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneDims, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, _afflictionStateId } from './spells-calc.js';
-import { computeSheetLines, renderSheetLines } from '../../shared/spell-sheet-lines.js';
+import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, _afflictionStateId } from './spells-calc.js';
+import { ACTION_RUNE, computeSheetLines, renderSheetLines } from '../../shared/spell-sheet-lines.js';
+import { _calcChance, _calcConcentrationDD } from '../../shared/spell-math.js';
+import { RUNE_META, RUNE_GROUPS, spellEmblem, compositionCosts, runeStep, runeTotal, zoneDiagram } from './spell-composition.js';
 import { shouldTrackSpellStats } from '../../shared/spell-stats-policy.js';
 import { spellPlayChanges, spellPlayDiff, spellPlaySnapshot } from '../../shared/spell-validation.js';
-import { spellCastFacts, spellFacts, spellEffectLines } from './spell-facts.js';
+import { spellActivation, spellCastFacts, spellFacts, spellEffectLines } from './spell-facts.js';
 import { getRouteSub, setRouteSub } from '../../shared/route.js';
 import { captureViewContext, restoreViewContextAfterRender } from '../../shared/view-context.js';
 import { textColor } from '../../shared/format.js';
@@ -52,7 +55,8 @@ function _sortCostResourceOptions(current = '') {
 function _sortSheetState(s) {
   return {
     types:      s?.types || [],
-    counts:     _runeCountsEdit || {},
+    counts:     _runeCounts(s),
+    activeCombos:new Set(_activeCombos(s).map(combo => combo.id)),
     protMode:   s?.protectionMode || 'ca',
     protModes:  getProtectionModes(s || {}),
     protSplit:  protectionSplitAllowed(s || {}),
@@ -80,7 +84,7 @@ function _protLineCtx(l, s, c) {
   }
   if (mode === 'ca') return { value: _getSortCA(s), text: true, source: _autoSourceCA(s), color };
   if (mode === 'reduction') return { value: `−${_calcSortReduction(s).value} dégâts / coup`, text: true, source: _autoSourceReduction(s), color };
-  if (mode === 'mana') return { value: _calcSortMana(s, c), source: 'Régénération de PM · (runes PM)d4', color };
+  if (mode === 'mana') return { value: _calcSortMana(s, c), source:s.soin && s.soin.toLowerCase() !== '= base' ? 'Régénération de PM · base personnalisée' : 'Régénération de PM · 1d4 par rune', color };
   return { value: _calcSortSoin(s, c), source: _autoSourceSoin(s, c), color };
 }
 
@@ -95,11 +99,9 @@ function _protModesNow() {
   });
 }
 
-// Valeurs affichées par ligne (calculées au rendu, contexte perso). Réutilise les
-// vraies fonctions du moteur + _runeLiveContribution — zéro règle inventée.
+// Valeurs de la fiche et de la simulation « si j'ajoute cette rune ».
 function buildLineCtx(lines, s, c) {
-  const counts = _runeCountsEdit || {};
-  const li = (nom) => _runeLiveContribution(nom, counts)?.main || '';
+  const counts = _runeCounts(s);
   const ctx = {};
   for (const l of lines) {
     // Runes Protection supplémentaires (multi-modes) : prot2, prot3…
@@ -109,10 +111,11 @@ function buildLineCtx(lines, s, c) {
         ctx.dmg = { value: _calcSortDegats(s, c), source: _autoSourceDegats(s, c), color: '#ff6b4a' };
         break;
       case 'hit':
-        ctx.hit = { value: '1d20', text: true, source: 'Toucher · mod. de stat + maîtrise', color: '#f4c430' };
+        ctx.hit = { value:'1d20', text:true, source:s.toucherStat
+          ? (statShort(s.toucherStat) || 'Sans modificateur') : 'Caractéristique de l’arme', color:'#f4c430' };
         break;
       case 'prot': {
-        if (l.drain) ctx.prot = { value: `Vol de vie ${_calcDrainPct(counts.Protection || 0)}%`, text: true, source: 'Combo Drain · soigne le lanceur', color: '#ff5a7e' };
+        if (l.drain) ctx.prot = { value: `Vol de vie ${Math.round(_calcDrainPct(s) * 100)}%`, text: true, source: 'Drain · limité à la frappe de base', color: '#ff5a7e' };
         else if (l.reactiveShield) ctx.prot = { value: 'Bloque 1 attaque', text: true, source: 'Combo Bouclier réactif · sans bonus de CA', color: '#4f8cff' };
         else ctx.prot = _protLineCtx(l, s, c);
         break;
@@ -121,18 +124,26 @@ function buildLineCtx(lines, s, c) {
         ctx.soin = { value: _calcSortSoin(s, c), source: _autoSourceSoin(s, c), color: '#22c38e' };
         break;
       case 'regen':
-        ctx.regen = { value: s?.regenerationFormula || `${counts.Protection || 1}d4 / tour`, text: !s?.regenerationFormula, source: 'Combo Régénération · soin sur la durée', color: '#22c38e' };
+        ctx.regen = { value:`${s?.regenerationFormula || _calcRegenerationAuto(s)} / tour`, text:true, source:s.regenerationFormula ? 'Formule personnalisée' : 'Protection et Affliction combinées', color:'#22c38e' };
         break;
+      case 'summon': {
+        const combo = _activeCombos(s).find(co => co.id === 'arme_invoquee');
+        ctx.summon = { value:combo?.name, source:combo?.detail, text:true, color:'#e4b770' };
+        break;
+      }
       case 'ench': {
         const n = counts.Enchantement || 1;
         // Nom + effet de l'état choisi affichés directement (le joueur comprend ce
         // que fait le buff sans deviner depuis le seul intitulé).
         const em = s?.enchantEtatId ? _spellConditionMeta(s.enchantEtatId) : null;
-        const extra = n > 1 ? ` · +${plural(n - 1, 'autre')}` : '';
+        const chosen = Array.from(new Set([s.enchantEtatId, ...(s.enchantEtatIds || [])].filter(Boolean)));
+        const states = chosen.map(id => _spellConditionMeta(id)).filter(Boolean);
+        const spent = states.reduce((sum, state) => sum + conditionSpellRunes(state), 0);
+        const left = Math.max(0, n - spent);
         ctx.ench = {
-          value: em ? `${em.icon || ''} ${em.label}`.trim() : `${plural(n, 'état')} sur allié`,
-          text: true,
-          source: (li('Enchantement') || 'Buff allié · 2 tours') + extra,
+          canTune:em?.effects?.movementBonus != null || !!em?.effects?.dmgDealtBonus,
+          value: states.map(state => state.label).join(' · ') || 'État à choisir',
+          text:true, source:`Sur un allié${left ? ' · ' + plural(left, 'rune') + ' disponible' + (left > 1 ? 's' : '') : ''}`,
           color: em?.color || '#e8b84b',
           note: em?.desc ? _esc(em.desc) : '',
         };
@@ -140,34 +151,38 @@ function buildLineCtx(lines, s, c) {
       }
       case 'affl': {
         const am = getAfflictionMode(s || {});
-        if (l.sentinelle) ctx.affl = { value: 'Portée par la sentinelle', text: true, source: 'Combo Sentinelle · stationnaire', color: '#a16207' };
-        else if (am === 'dot') ctx.affl = { value: _calcAfflictionDot(s), source: _autoSourceAfflictionDot(s), color: '#e8894b' };
+        if (l.sentinelle) {
+          const combo = _activeCombos(s).find(co => co.id === 'sentinelle');
+          ctx.affl = { value:combo?.name, source:combo?.detail, text:true, color:'#d59866' };
+        }
+        else if (am === 'dot') ctx.affl = { value: _calcAfflictionDot(s), source: s.afflictionDotFormula ? 'Formule personnalisée' : _autoSourceAfflictionDot(s), color: '#e8894b' };
         else if (am === 'etat') {
           // Nom + effet de l'état infligé (crucial pour les joueurs qui lisent le sort).
           const id = _afflictionStateId(s);
           const meta = id ? _spellConditionMeta(id, { label: s.afflictionEtatLabel, icon: s.afflictionEtatIcon }) : null;
-          const dd = 11 + 2 * ((counts.Affliction || 1) - 1);
+          const dd = _calcAfflictionDD(s);
           ctx.affl = {
             value: meta ? `${meta.icon || ''} ${meta.label}${id === 'faiblesse' ? ` ${s?.noyau || '(élément du sort)'}` : ''}`.trim() : 'État à choisir',
             text: true,
-            source: `Infligé sur échec · JS DD ${dd} · 2 tours`,
+            source: `Sur échec à la sauvegarde · DD ${dd}`,
             color: meta?.color || '#a855f7',
             note: meta?.desc ? _esc(meta.desc) : '',
           };
         }
-        else ctx.affl = { value: `CA cible −${Math.min(counts.Affliction || 1, 2)}`, text: true, source: 'Lacération · frappe l’attaque de base', color: '#ff5a7e' };
+        else ctx.affl = { value: `CA cible −${_calcLaceration(s)?.reduction || 0}`, text: true, source: 'Lacération · frappe l’attaque de base', color: '#ff5a7e' };
         break;
       }
       case 'amp': {
         if (s?.ampMode === 'deplacement') {
           ctx.amp = { value: `1 à ${_ampLength(counts.Amplification || 1)} cases`, text: true, source: 'Déplacement · aucun dégât infligé', color: '#f59e42' };
         } else {
-          const shp = ZONE_SHAPES.includes(_zoneShapeEdit) ? _zoneShapeEdit : 'rect';
-          const d = _zoneDims(shp, counts.Amplification || 1) || { w: 0, h: 0 };
-          const nom = shp === 'cross' ? 'Croix' : shp === 'cone' ? 'Cône' : shp === 'ring' ? 'Anneau' : shp === 'line' ? 'Ligne' : 'Zone';
-          const cells = _zoneCellCount(shp, d.w, d.h);
-          const val = shp === 'rect' ? `Zone ${d.w}×${d.h}` : `${nom} · ${plural(cells, 'case')}`;
-          ctx.amp = { value: val, text: true, source: 'Zone dimensionnée par l’Amplification', color: '#4f8cff' };
+          const zone = _calcSortZone(s);
+          if (!zone) break;
+          const cells = _zoneCellCount(zone.shape, zone.w, zone.h);
+          ctx.amp = {
+            value:`${zone.w} × ${zone.h} · ${plural(cells,'case')}`, text:true, diagram:zoneDiagram(zone),
+            source:zone.count > 1 ? 'Dispersion répète la zone, sans déplacement' : 'Zone d’effet', color:'#4f8cff',
+          };
         }
         break;
       }
@@ -191,21 +206,21 @@ function buildLineCtx(lines, s, c) {
         break;
       }
       case 'shape': {
-        const SHP_DESC = { rect: 'Carré — zone pleine', cross: 'Croix — diagonales (✕), bras longs', cone: 'Cône — depuis le lanceur, rien derrière', ring: 'Anneau — couronne, centre épargné' };
-        const SHP_COL  = { rect: '#4f8cff', cross: '#a855f7', cone: '#f59e42', ring: '#22c38e' };
+        const SHP_DESC = { rect: 'Carré — zone pleine', cross: 'Croix — diagonales (✕), bras longs', cone: 'Cône — depuis le lanceur, rien derrière', ring: 'Anneau — centre épargné', line:'Ligne — en ligne droite' };
+        const SHP_COL  = { rect: '#4f8cff', cross: '#a855f7', cone: '#f59e42', ring: '#22c38e', line:'#d9a441' };
         const shp = ZONE_SHAPES.includes(_zoneShapeEdit) ? _zoneShapeEdit : 'rect';
         ctx.shape = { value: SHP_DESC[shp], text: true, source: 'Forme de la zone', color: SHP_COL[shp] };
         break;
       }
       case 'disp': {
         const total = _zoneCount(counts.Dispersion || 0);   // 1 + nDisp
-        const hasZone = (counts.Amplification || 0) > 0;
+        const hasZone = !!_calcSortZone(s);
         ctx.disp = { value: hasZone ? `×${total} zones` : `${total} cibles`, text: true, source: hasZone ? 'Dispersion · répète la zone (dégâts pleins par pose)' : 'Dispersion · cibles distinctes', color: '#a855f7' };
         break;
       }
       case 'trig': { const ab = (_actionModeEdit || s?.actionMode) === 'action_bonus'; ctx.trig = { value: ab ? 'Action bonus' : 'Réaction', text: true, source: ab ? 'Pendant son tour' : 'Hors de son tour · ouvre les combos de Réaction', color: ab ? '#22c38e' : '#ec4899' }; break; }
       case 'inv':   ctx.inv   = { value: `${counts.Invocation || 1} créature${(counts.Invocation || 1) > 1 ? 's' : ''}`, text: true, source: 'Choix au lancement · bibliothèque perso', color: '#a16207' }; break;
-      case 'mods':  ctx.mods  = { chipLabels: { Chance: li('Chance'), Concentration: li('Concentration') } }; break;
+      case 'mods':  ctx.mods  = { chipLabels: _forgeModifiers(s) }; break;
     }
   }
   // Enrichit les lignes à override : valeur brute (current) + placeholder auto +
@@ -226,7 +241,9 @@ let _sortsSearch = '';
 let _sortsTypeFilter = '';    // '' | 'offensif' | 'defensif' | 'utilitaire'
 let _sortsRuneFilter = '';    // '' | nom de rune
 let _sortsNoyauFilter = '';   // '' | clé de noyau (_noyauFilterKey)
-let _sortsPmFilter = '';   // filtre par coût en PM : '' | 'low' | 'mid' | 'high'
+let _sortsPmFilter = '';
+let _sortsActionFilter = '';
+let _sortsCategory = '';
 // Vue de l'onglet (segment) : 'all' (tous) | 'deck' (préparés) | 'todo' (en attente
 // ou refusés). Persistée par personnage dans cs-sorts-ui.
 let _sortsView = 'all';
@@ -237,13 +254,15 @@ let _sortsUiCharId = null;     // perso dont l'état UI (vue/pliage) est chargé
 let _sortsOrder = 'manual';
 let _sortsSearchTimer = null;
 let _sortsCatCollapsed = {};
+let _searchFold = null;
 let _sortsCatPanelOpen = false;   // panneau inline de gestion des catégories (remplace la modale)
-let _sortsMenuOpen = false;       // menu ⋯ : outils, tri, filtres, actions groupées
+let _sortsMenuOpen = false;
+let _sortsToolsOpen = false;
+let _catDraft = null;
 let _sortsVisibleIndices = [];    // résultats courants, utilisés par les actions groupées
 let _sortsNavOrder = [];          // ordre d'affichage : navigation ‹ › de la forge
 let _sortsNavCharId = null;       // perso auquel appartient _sortsNavOrder
 let _sortsLastCanEdit = false;    // droit d'édition du dernier rendu (mises à jour ciblées)
-let _newSortCatColor = '#4f8cff';
 let _runeCountsEdit = {};
 let _sortTunedEdit = new Set();   // ids des lignes de la fiche dont le tiroir « régler » est ouvert
 let _sortAllowedNoyauIds = null;
@@ -340,7 +359,7 @@ function _sortsHasActiveOrderFilter() {
   // Plier une catégorie ne change ni l'ordre ni le sous-ensemble de ses sorts :
   // le drag & drop doit donc rester disponible dans les catégories ouvertes.
   return !!(_sortsSearch || _sortsTypeFilter || _sortsRuneFilter || _sortsNoyauFilter
-    || _sortsPmFilter || _sortsOrder !== 'manual' || _sortsView !== 'all');
+    || _sortsActionFilter || _sortsCategory || _sortsPmFilter || _sortsOrder !== 'manual' || _sortsView !== 'all');
 }
 
 // ── État UI PAR PERSONNAGE (vue / catégories pliées) ───────────────────────
@@ -355,6 +374,10 @@ function _sortsLoadUiFor(charId) {
   _sortsCatCollapsed = (ui.collapsed && typeof ui.collapsed === 'object') ? { ...ui.collapsed } : {};
   _sortsSearch = ''; _sortsTypeFilter = ''; _sortsRuneFilter = ''; _sortsNoyauFilter = '';
   _sortsPmFilter = ''; _sortsOrder = 'manual';
+  _sortsActionFilter = ''; _sortsCategory = '';
+  _sortsMenuOpen = _sortsToolsOpen = _sortsCatPanelOpen = false;
+  _catDraft = null;
+  clearTimeout(_sortsSearchTimer); _sortsSearchTimer = null;
   _sortsSelKey = ''; _sortsSheetOpen = false;
   _sortsVisibleIndices = []; _sortsNavOrder = [];
   _sortsReplaceIdx = null; _openSortIdx = null;
@@ -460,9 +483,9 @@ function _sortPmBucket(pm) {
   return 'high';
 }
 const _PM_BUCKETS = [
-  ['low',  '💧 Faible', '≤ 4 PM'],
-  ['mid',  '🔷 Moyen',  '6–8 PM'],
-  ['high', '🔶 Élevé',  '≥ 10 PM'],
+  ['low',  '≤ 4', 'Coût de 4 ou moins'],
+  ['mid',  '5 à 8', 'Coût de 5 à 8'],
+  ['high', '≥ 9', 'Coût de 9 ou plus'],
 ];
 
 function _sortsOrderComparator(order, pmDelta = 0) {
@@ -558,10 +581,8 @@ export function bindSortCardsDnd(c, canEdit) {
       handle: '.cs-grim-drag',
       animation: 90,
       delay: 0,
-      forceFallback: false,
       fallbackTolerance: 3,
-      // Desktop : drag natif, beaucoup plus réactif que le fallback JS forcé.
-      // Si Sortable repasse en fallback, le clone reste dans .cs-v3 pour garder le style.
+      // Le clone reste dans .cs-v3 pour garder le style de la carte.
       fallbackOnBody: false,
       onEnd: async () => {
         const wrap = document.getElementById('cs-sort-cats-wrap');
@@ -628,8 +649,8 @@ export function bindSortCardsDnd(c, canEdit) {
 
 // ══════════════════════════════════════════════════════════════════════════════
 // ONGLET SORTS — une liste par catégorie + une fiche
-// Barre : recherche · Tous / Préparés / À valider · ⋯ (outils, tri, filtres,
-// actions groupées) · Nouveau sort. Chaque ligne dit ce que fait le sort ; la
+// Vues et recherche permanentes. Filtres, catégories et outils de gestion
+// sont des panneaux distincts. Chaque ligne dit ce que fait le sort ; la
 // fiche (à droite, panneau du bas sur écran étroit) se modifie sur place pour les
 // champs libres (nom, description, catégorie) et ouvre la forge pour le reste.
 // ══════════════════════════════════════════════════════════════════════════════
@@ -669,7 +690,9 @@ export function renderCharDeck(c, canEdit) {
   const pmFlt   = _sortsPmFilter || '';
   const order = ['manual', 'pm', 'nom', 'validation', 'recipe'].includes(_sortsOrder) ? _sortsOrder : 'manual';
   const hasOrderFilter = _sortsHasActiveOrderFilter();
-  const collapsed = _sortsCatCollapsed || {};
+  if (search || _sortsCategory || _sortsActionFilter || typeFlt || pmFlt || runeFlt || noyFlt) _searchFold ??= {};
+  else _searchFold = null;
+  const collapsed = _searchFold ?? _sortsCatCollapsed;
   const DEFAULT_CAT = { id: '__none', nom: 'Sans catégorie', couleur: '#4f8cff' };
   const allCats = cats.length ? [...cats, DEFAULT_CAT] : [DEFAULT_CAT];
 
@@ -678,6 +701,7 @@ export function renderCharDeck(c, canEdit) {
   const todoCount = npcSpellHost ? 0 : allSorts.filter(s => _sortValidationState(s) !== 'ok').length;
 
   const matchSpell = (s) => {
+    if (_sortsActionFilter && spellActivation(s).action !== _sortsActionFilter) return false;
     if (view === 'deck' && !s.actif) return false;
     if (view === 'todo' && _sortValidationState(s) === 'ok') return false;
     if (search) {
@@ -703,11 +727,12 @@ export function renderCharDeck(c, canEdit) {
   };
 
   // Regroupement par catégorie dans l'ordre d'affichage (= navigation ‹ › de la forge).
-  const sortsByCat = {};
+  if (_sortsCategory && !allCats.some(cat => cat.id === _sortsCategory)) _sortsCategory = '';
+  const sortsByCat = Object.create(null);
   allCats.forEach(cat => { sortsByCat[cat.id] = []; });
   allSorts.forEach((s, globalIdx) => {
     const catId = s.catId && cats.find(cat => cat.id === s.catId) ? s.catId : '__none';
-    if (matchSpell(s)) sortsByCat[catId].push({ s, globalIdx });
+    if ((!_sortsCategory || catId === _sortsCategory) && matchSpell(s)) sortsByCat[catId].push({ s, globalIdx });
   });
   const navOrder = [];
   allCats.forEach(cat => {
@@ -720,15 +745,17 @@ export function renderCharDeck(c, canEdit) {
 
   // Sort de la fiche : la sélection si elle existe encore, sinon le 1er affiché.
   let selIdx = allSorts.findIndex((s, i) => _spellCompareKey(s, i) === _sortsSelKey);
-  if (selIdx < 0) selIdx = navOrder.length ? navOrder[0] : -1;
+  if (!navOrder.includes(selIdx)) selIdx = navOrder[0] ?? -1;
   _sortsSelKey = selIdx >= 0 ? _spellCompareKey(allSorts[selIdx], selIdx) : '';
 
-  const filtersActive = !!(typeFlt || runeFlt || noyFlt || pmFlt || order !== 'manual');
+  const filtersActive = !!(typeFlt || runeFlt || noyFlt || pmFlt || _sortsActionFilter || _sortsCategory || order !== 'manual');
   const swapIn = _sortsReplaceIdx != null ? allSorts[_sortsReplaceIdx] : null;
   let html = `<div class="cs-section cs-grim ${_sortsSheetOpen && selIdx >= 0 ? 'is-sheet-open' : ''}">
-    ${_renderSortsBar(allSorts, deckUsage, deckMax, todoCount, canEdit, filtersActive, npcSpellHost)}
-    ${_sortsMenuOpen ? _renderSortsMenu(c, allSorts, cats, pmDelta, canEdit, order) : ''}
-    ${filtersActive ? _renderSortsActiveFilters(allSorts, order) : ''}
+    ${_renderSortsBar(allSorts, deckUsage, deckMax, todoCount, canEdit, npcSpellHost, cats)}
+    ${_sortsMenuOpen ? _renderSortsMenu(allSorts, cats, pmDelta, order) : ''}
+    ${_sortsToolsOpen ? _renderSortTools(c, canEdit) : ''}
+    ${canEdit && _sortsCatPanelOpen ? _renderCatManager(cats,allSorts) : ''}
+    ${filtersActive ? _renderSortsActiveFilters(allSorts, order, cats) : ''}
     ${swapIn ? `<div class="cs-grim-notice is-swap" role="status">
       <span>Deck plein : choisis le sort à remplacer par <b>${_esc(swapIn.nom || 'ce sort')}</b>.</span>
       <button type="button" class="cs-grim-btn" data-action="_sortsCancelReplace">Annuler</button>
@@ -738,7 +765,7 @@ export function renderCharDeck(c, canEdit) {
 
   if (!allSorts.length) {
     html += `<div class="cs-grim-empty is-first">
-      <span class="cs-grim-empty-ico" aria-hidden="true">🔮</span>
+      ${_libIcon('sparkles')}
       <b>Aucun sort pour l'instant</b>
       <span>Un sort part d'un élément, gagne des runes d'effet, calcule son coût, puis passe en validation MJ avant d'entrer dans le Deck.</span>
       ${canEdit ? `<button type="button" class="cs-grim-btn is-primary" data-action="addSort">＋ Créer un premier sort</button>` : ''}
@@ -782,10 +809,8 @@ export function renderCharDeck(c, canEdit) {
 
   html += `<div class="cs-grim-body">
     <div class="cs-grim-list" id="cs-sort-cats-wrap">
-      ${canEdit && _sortsCatPanelOpen ? _renderCatManager(cats) : ''}
       ${emptyView}
       ${listHtml}
-      ${canEdit && !_sortsCatPanelOpen ? `<button type="button" class="cs-grim-addcat" data-action="openSortCatEditor">＋ Gérer les catégories</button>` : ''}
     </div>
     ${selIdx >= 0 ? _renderSpellSheet(allSorts[selIdx], selIdx, c, canEdit) : ''}
   </div>
@@ -793,35 +818,76 @@ export function renderCharDeck(c, canEdit) {
   return html;
 }
 
-function _renderSortsBar(allSorts, deckUsage, deckMax, todoCount, canEdit, filtersActive, npcSpellHost) {
+const _libGlyphs = {
+  filters:'M3 6h6m4 0h8M9 3v6M3 12h12m4 0h2m-6-3v6M3 18h3m4 0h11M6 15v6',
+  folders:'M3 6h6l2 3h10v10H3zM3 6V4h7l2 2h8v3',
+  collapse:'M5 4l7 6 7-6M5 20l7-6 7 6', close:'M6 6l12 12M6 18 18 6',
+  trash:'M3 6h18M9 6V3h6v3m4 0-1 15H6L5 6m5 4v7m4-7v7',
+  plus:'M5 12h14M12 5v14', check:'M4 13l5 5L20 6',
+};
+const _libIcon = name => `<svg aria-hidden="true" class="lib-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7">${_libGlyphs[name] ? `<path d="${_libGlyphs[name]}"/>` : `<use href="./assets/img/icons.svg#icon-${name}"/>`}</svg>`;
+const _activationLabels = { action:'Action', action_bonus:'Action bonus', reaction:'Réaction' };
+function _renderSortsBar(allSorts, deckUsage, deckMax, todoCount, canEdit, npcSpellHost, cats) {
   const deckOver = Number.isFinite(deckMax) && deckUsage.used > deckMax;
   const deckCount = Number.isFinite(deckMax)
-    ? `${deckUsage.used}/${deckMax}${deckUsage.free ? `<small class="cs-grim-seg-extra" title="${deckUsage.free} toujours prêt${deckUsage.free > 1 ? 's' : ''}, hors emplacements"> +${deckUsage.free}</small>` : ''}`
+    ? `${deckUsage.used}/${deckMax}${deckUsage.free ? `<small class="cs-grim-seg-extra" title="${plural(deckUsage.free,'sort')} hors emplacements"> +${deckUsage.free}</small>` : ''}`
     : `${deckUsage.used + deckUsage.free}`;
   const seg = (v, label, count, cls = '') => `<button type="button" class="cs-grim-seg ${cls} ${_sortsView === v ? 'on' : ''}"
       data-action="_sortsSetView" data-view="${v}" aria-pressed="${_sortsView === v}">${label}<b>${count}</b></button>`;
+  const n = [_sortsTypeFilter, _sortsRuneFilter, _sortsNoyauFilter, _sortsPmFilter,
+    _sortsActionFilter, _sortsCategory, _sortsOrder !== 'manual'].filter(Boolean).length;
   return `<div class="cs-grim-bar">
-    <label class="cs-grim-search">
-      <span class="cs-grim-search-ico" aria-hidden="true">🔍</span>
-      <input type="text" id="cs-sorts-search" placeholder="Rechercher un sort, une rune, un élément…"
-        value="${_esc(_sortsSearch || '')}" aria-label="Rechercher un sort" autocomplete="off"
-        data-input="_sortsSearchInput">
-      ${_sortsSearch ? `<button type="button" class="cs-grim-search-x" data-action="_sortsSetSearch" data-val="" aria-label="Effacer la recherche">✕</button>` : ''}
-    </label>
     <div class="cs-grim-segs" role="group" aria-label="Afficher">
-      ${seg('all', 'Tous', allSorts.length)}
-      ${seg('deck', 'Préparés', deckCount, deckOver ? 'is-deck is-over' : 'is-deck')}
-      ${npcSpellHost ? '' : seg('todo', 'À valider', todoCount, todoCount ? 'is-todo' : '')}
+      ${seg('all','Tous',allSorts.length)}
+      ${seg('deck','Préparés',deckCount,deckOver ? 'is-deck is-over' : 'is-deck')}
+      ${npcSpellHost ? '' : seg('todo','À valider',todoCount,todoCount ? 'is-todo' : '')}
     </div>
-    <button type="button" class="cs-grim-btn is-icon ${_sortsMenuOpen ? 'on' : ''} ${filtersActive ? 'has-dot' : ''}"
-      data-action="_sortsToggleMenu" aria-expanded="${_sortsMenuOpen}"
-      aria-label="Plus d'options : invocations, catégories, tri, filtres" title="Outils, tri et filtres">⋯</button>
-    ${canEdit ? `<button type="button" class="cs-grim-btn is-primary" data-action="addSort">＋ Nouveau sort</button>` : ''}
+    <div class="cs-grim-search">
+      ${_libIcon('search')}
+      <input type="text" id="cs-sorts-search" placeholder="Nom, rune, élément…" value="${_esc(_sortsSearch)}"
+        aria-label="Rechercher un sort" autocomplete="off" data-input="_sortsSearchInput">
+      <button type="button" class="cs-grim-search-x" data-action="_sortsSetSearch" data-val="" aria-label="Effacer la recherche">${_libIcon('close')}</button>
+    </div>
+    <button type="button" class="cs-grim-btn" data-action="_sortsToggleMenu" aria-expanded="${_sortsMenuOpen}">
+      ${_libIcon('filters')}Filtres${n ? ` <b>${n}</b>` : ''}</button>
+    ${canEdit ? `<button type="button" class="cs-grim-btn" data-action="openSortCatEditor" aria-expanded="${_sortsCatPanelOpen}">
+      ${_libIcon('folders')}Catégories</button>
+    <button type="button" class="cs-grim-btn is-primary" data-action="addSort">${_libIcon('plus')}Nouveau sort</button>` : ''}
+  </div>
+  <div class="cs-lib-secondary">
+    <span class="cs-lib-count" role="status">${_libraryCount(allSorts.length)}</span>
+    ${cats.length ? `<button type="button" data-action="_sortsToggleAllCats">${_libIcon('collapse')}${[...cats,{id:'__none'}].some(cat => !(_searchFold ?? _sortsCatCollapsed)[cat.id]) ? 'Tout replier' : 'Tout déplier'}</button>` : ''}
+    ${canEdit ? `<button type="button" data-action="openInvocationLibrary">${_libIcon('paw')}Invocations</button>` : ''}
+    ${canEdit || STATE.isAdmin ? `<button type="button" data-action="_sortsToggleTools" aria-expanded="${_sortsToolsOpen}">${_libIcon('cog')}Gestion</button>` : ''}
   </div>`;
 }
 
-// Menu ⋯ : tout ce qui sert moins souvent, rangé hors de la vue principale.
-function _renderSortsMenu(c, allSorts, cats, pmDelta, canEdit, order) {
+function _libraryCount(total) {
+  const n = _sortsVisibleIndices.length;
+  return n === total ? plural(total,'sort') : `${n} sur ${plural(total,'sort')}`;
+}
+
+function _renderSortTools(c, canEdit) {
+  const runeLimit = Number.isFinite(parseInt(c.maxRunes)) ? parseInt(c.maxRunes) : 1;
+  return `<div class="cs-lib-tools" role="region" aria-label="Gestion des sorts">
+    ${canEdit ? `<div>
+      <b>Sorts affichés</b>
+      <button type="button" class="cs-grim-btn" data-action="_sortsPrepareVisible">Préparer</button>
+      <button type="button" class="cs-grim-btn" data-action="_sortsUnprepareVisible">Retirer du deck</button>
+      ${STATE.isAdmin ? `<button type="button" class="cs-grim-btn" data-action="_sortsValidateVisible">Tout valider</button>` : ''}
+    </div>` : ''}
+    ${STATE.isAdmin ? `<div><b>MJ</b>
+      <button type="button" class="cs-grim-btn" data-action="_sortsOpenReview">File de validation</button>
+      <span class="cs-grim-runelimit" title="Nombre de runes d’effet autorisées par sort">Runes d’effet
+        <button type="button" class="cs-grim-btn is-icon" data-action="_sortsAdjRuneLimit" data-delta="-1" aria-label="Une rune de moins"${runeLimit <= 0 ? ' disabled' : ''}>−</button>
+        <b>${runeLimit}</b>
+        <button type="button" class="cs-grim-btn is-icon" data-action="_sortsAdjRuneLimit" data-delta="1" aria-label="Une rune de plus"${runeLimit >= 20 ? ' disabled' : ''}>+</button>
+      </span>
+    </div>` : ''}
+  </div>`;
+}
+
+function _renderSortsMenu(allSorts, cats, pmDelta, order) {
   // Facettes proposées = seulement celles réellement utilisées par le perso.
   const usedTypes = new Set();
   const usedRunes = new Set();
@@ -839,20 +905,19 @@ function _renderSortsMenu(c, allSorts, cats, pmDelta, canEdit, order) {
       if (k && !usedNoyaux.has(k)) usedNoyaux.set(k, nt);
     });
   });
-  const TYPE_LBL = { offensif: '⚔️ Offensif', defensif: '🛡️ Soutien', utilitaire: '🔧 Utilitaire' };
+  const TYPE_LBL = { offensif:'Offensif', defensif:'Soutien', utilitaire:'Utilitaire' };
   const chip = (on, attrs, label, title = '') =>
     `<button type="button" class="cs-grim-chipbtn ${on ? 'on' : ''}" aria-pressed="${!!on}" ${attrs}${title ? ` title="${_esc(title)}"` : ''}>${label}</button>`;
   const noyaux = [...usedNoyaux.entries()]
     .sort((a, b) => String(a[1].label || '').localeCompare(String(b[1].label || ''), 'fr', { sensitivity: 'base' }));
-  const runeLimit = Number.isFinite(parseInt(c.maxRunes)) ? parseInt(c.maxRunes) : 1;
   const sec = (title, body) => body ? `<div class="cs-grim-menu-sec"><span class="cs-grim-h">${title}</span><div class="cs-grim-menu-row">${body}</div></div>` : '';
-  return `<div class="cs-grim-menu" role="region" aria-label="Outils, tri et filtres">
-    ${sec('Outils', [
-      canEdit ? `<button type="button" class="cs-grim-btn" data-action="openInvocationLibrary">🐾 Invocations</button>` : '',
-      canEdit ? `<button type="button" class="cs-grim-btn" data-action="openSortCatEditor">🗂 Catégories</button>` : '',
-      cats.length ? `<button type="button" class="cs-grim-btn" data-action="_sortsToggleAllCats">⇕ Plier / déplier</button>` : '',
-      STATE.isAdmin ? `<button type="button" class="cs-grim-btn" data-action="_sortsOpenReview">✓ File de validation MJ</button>` : '',
-    ].join(''))}
+  const actions = new Set(allSorts.map(s => spellActivation(s).action));
+  const sources = [...cats];
+  if (cats.length && allSorts.some(s => !cats.some(ct => ct.id === s.catId))) sources.push({ id:'__none', nom:'Sans catégorie' });
+  return `<div class="cs-grim-menu" role="region" aria-label="Filtrer et trier">
+    ${actions.size > 1 ? sec('Activation', Object.entries(_activationLabels).filter(([v]) => actions.has(v))
+      .map(([v,l]) => chip(_sortsActionFilter === v, `data-action="_sortsSetAction" data-activation="${v}"`, l)).join('')) : ''}
+    ${sec('Catégorie', sources.map(cat => chip(_sortsCategory === cat.id, `data-action="_sortsFilterCategory" data-cat="${_esc(cat.id)}"`, _esc(cat.nom))).join(''))}
     ${sec('Trier', [['manual', 'Mon ordre'], ['nom', 'Nom'], ['pm', 'Coût'], ['validation', 'Statut MJ'], ['recipe', 'Composition']]
       .map(([v, l]) => chip(order === v, `data-action="_sortsSetOrder" data-order="${v}"`, l)).join(''))}
     ${sec('Type', ['offensif', 'defensif', 'utilitaire'].filter(t => usedTypes.has(t))
@@ -863,30 +928,24 @@ function _renderSortsMenu(c, allSorts, cats, pmDelta, canEdit, order) {
       .map(rm => chip(_sortsRuneFilter === rm.nom, `data-action="_sortsSetRune" data-rune="${_esc(rm.nom)}" style="--c:${rm.color}"`, `${rm.icon} ${_esc(rm.nom)}`)).join(''))}
     ${sec('Éléments', noyaux
       .map(([key, nt]) => chip(_sortsNoyauFilter === key, `data-action="_sortsSetNoyau" data-noyau="${_esc(key)}" style="--c:${nt.color || '#8aa'}"`, `${nt.icon || '✦'} ${_esc(nt.label || nt.nom || '')}`)).join(''))}
-    ${canEdit ? sec('Sorts affichés', [
-      `<button type="button" class="cs-grim-btn" data-action="_sortsPrepareVisible">⚡ Tout préparer</button>`,
-      `<button type="button" class="cs-grim-btn" data-action="_sortsUnprepareVisible">− Tout retirer du Deck</button>`,
-      STATE.isAdmin ? `<button type="button" class="cs-grim-btn" data-action="_sortsValidateVisible">✓ Tout valider</button>` : '',
-    ].join('')) : ''}
-    ${STATE.isAdmin ? sec('MJ', `<span class="cs-grim-runelimit" title="Runes d'effet débloquées pour ce personnage">Runes d'effet
-      <button type="button" class="cs-grim-btn is-icon" data-action="_sortsAdjRuneLimit" data-delta="-1" aria-label="Une rune de moins"${runeLimit <= 0 ? ' disabled' : ''}>−</button>
-      <b>${runeLimit}</b>
-      <button type="button" class="cs-grim-btn is-icon" data-action="_sortsAdjRuneLimit" data-delta="1" aria-label="Une rune de plus"${runeLimit >= 20 ? ' disabled' : ''}>＋</button></span>`) : ''}
   </div>`;
 }
 
-function _renderSortsActiveFilters(allSorts, order) {
+function _renderSortsActiveFilters(allSorts, order, cats) {
   const parts = [];
-  if (_sortsTypeFilter) parts.push({ offensif: 'Offensif', defensif: 'Soutien', utilitaire: 'Utilitaire' }[_sortsTypeFilter]);
-  if (_sortsRuneFilter) parts.push(`Rune ${_sortsRuneFilter}`);
+  const remove = (action, label) => parts.push(`<button type="button" class="lib-filter" data-action="${action}" aria-label="Retirer le filtre ${_esc(label)}">${_esc(label)} ${_libIcon('close')}</button>`);
+  if (_sortsCategory) remove('_sortsFilterCategory', cats.find(ct => ct.id === _sortsCategory)?.nom || 'Sans catégorie');
+  if (_sortsActionFilter) remove('_sortsSetAction', _activationLabels[_sortsActionFilter]);
+  if (_sortsTypeFilter) remove('_sortsSetType', { offensif:'Offensif', defensif:'Soutien', utilitaire:'Utilitaire' }[_sortsTypeFilter]);
+  if (_sortsRuneFilter) remove('_sortsSetRune', `Rune ${_sortsRuneFilter}`);
   if (_sortsNoyauFilter) {
     const nt = allSorts.flatMap(s => noyauTypesFor(s)).find(t => _noyauFilterKey(t) === _sortsNoyauFilter);
-    parts.push(nt?.label || nt?.nom || 'Élément');
+    remove('_sortsSetNoyau',nt?.label || nt?.nom || 'Élément');
   }
-  if (_sortsPmFilter) parts.push(_PM_BUCKETS.find(([key]) => key === _sortsPmFilter)?.[1] || 'Coût');
-  if (order !== 'manual') parts.push(`Tri : ${{ pm: 'coût', nom: 'nom', recipe: 'composition', validation: 'statut MJ' }[order] || order}`);
-  return `<div class="cs-grim-active" role="status">
-    <span>Filtres</span>${parts.map(p => `<b>${_esc(p)}</b>`).join('')}
+  if (_sortsPmFilter) remove('_sortsSetPm','Coût ' + (_PM_BUCKETS.find(([k]) => k === _sortsPmFilter)?.[1] || ''));
+  if (order !== 'manual') remove('_sortsSetOrder',`Tri : ${{ pm:'coût', nom:'nom', recipe:'composition', validation:'statut MJ' }[order] || order}`);
+  return `<div class="cs-grim-active">
+    ${parts.join('')}
     <button type="button" class="cs-grim-link" data-action="_sortsResetFilters">Tout effacer</button>
   </div>`;
 }
@@ -900,9 +959,9 @@ function _renderSortsDeckStrip(c, allSorts, deckMax, pmDelta) {
   const slots = Array.from({ length: slotCount }, (_, k) => {
     const e = normal[k];
     if (!e) return `<span class="cs-grim-slot is-empty" title="Emplacement libre"></span>`;
-    return `<button type="button" class="cs-grim-slot ${k >= deckMax ? 'is-over' : ''}${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')}" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`;
+    return `<button type="button" class="cs-grim-slot ${k >= deckMax ? 'is-over' : ''}${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')}" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${spellEmblem(e.s, spellActivation(e.s).action)}</button>`;
   }).join('');
-  const alwaysSlots = always.map(e => `<button type="button" class="cs-grim-slot is-always${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')} · toujours prêt" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${_esc(e.s.icon || '✦')}</button>`).join('');
+  const alwaysSlots = always.map(e => `<button type="button" class="cs-grim-slot is-always${_icoMulti(e.s.icon)}" data-action="_sortsSelect" data-idx="${e.i}" title="${_esc(e.s.nom || 'Sort')} · toujours prêt" aria-label="Fiche de ${_esc(e.s.nom || 'ce sort')}">${spellEmblem(e.s, spellActivation(e.s).action)}</button>`).join('');
   // Σ ne totalise que les sorts payés en PM : ils partagent la même réserve.
   const pmSum = prepared.reduce((a, { s }) => a + (spellCostRes(s).id === 'pm' ? _effectiveSortPm(s, pmDelta) : 0), 0);
   const pmMax = calcPMMax(c);
@@ -931,30 +990,28 @@ function _renderSortsTodoNotice(todoCount) {
 function _sortsRerender() {
   _renderSpellsTab();
 }
-// Le re-render détruit l'input → on lui rend le focus (caret en fin) pour que
-// la frappe continue sans interruption.
-function _sortsRestoreSearchFocus() {
-  const el = document.getElementById('cs-sorts-search');
-  if (!el) return;
-  el.focus({ preventScroll: true });
-  const n = el.value.length;
-  try { el.setSelectionRange(n, n); } catch { /* type non textuel */ }
-}
-
-function _sortsSetSearch(v, opts = {}) {
-  _sortsSearch = v || '';
+function _sortsSetSearch(value, opts = {}) {
+  _sortsSearch = value || '';
+  _searchFold = null;
   if (_sortsSearchTimer) clearTimeout(_sortsSearchTimer);
+  const input = document.getElementById('cs-sorts-search');
+  const charId = _sortsUiCharId;
+  const refresh = () => {
+    _sortsSearchTimer = null;
+    if (!input?.isConnected || _sortsUiCharId !== charId) return;
+    const active = document.activeElement === input;
+    const start = input.selectionStart, end = input.selectionEnd;
+    _sortsRerender();
+    if (active || opts.immediate) {
+      const field = document.getElementById('cs-sorts-search');
+      field?.focus({ preventScroll:true });
+      if (field && field !== input && active) field.setSelectionRange(start, end);
+    }
+  };
   if (opts.immediate) {
-    _sortsSearchTimer = null;
-    _sortsRerender();
-    _sortsRestoreSearchFocus();
-    return;
-  }
-  _sortsSearchTimer = setTimeout(() => {
-    _sortsSearchTimer = null;
-    _sortsRerender();
-    _sortsRestoreSearchFocus();
-  }, 150);
+    if (input) input.value = _sortsSearch;
+    refresh();
+  } else _sortsSearchTimer = setTimeout(refresh,120);
 }
 function _sortsSetView(v) {
   const view = ['all', 'deck', 'todo'].includes(v) ? v : 'all';
@@ -981,7 +1038,11 @@ function _sortsSelect(i, { open = true } = {}) {
   const html = _renderSpellSheet(s, i, c, _sortsLastCanEdit);
   if (sheet) sheet.outerHTML = html;
   else root.querySelector('.cs-grim-body')?.insertAdjacentHTML('beforeend', html);
-  if (open) root.classList.add('is-sheet-open');
+  if (open) {
+    root.classList.add('is-sheet-open');
+    const close = root.querySelector('.cs-grim-sheet-x');
+    if (close?.offsetWidth) close.focus({ preventScroll:true });
+  }
   root.querySelectorAll('.cs-grim-row.is-sel').forEach(row => {
     row.classList.remove('is-sel');
     row.querySelector('.cs-grim-pick')?.setAttribute('aria-pressed', 'false');
@@ -1001,7 +1062,9 @@ function _sortsEditRow(i) {
 // Écran étroit : la fiche est un panneau du bas, refermable.
 function _sortsCloseSheet() {
   _sortsSheetOpen = false;
-  document.querySelector('.cs-grim')?.classList.remove('is-sheet-open');
+  const root = document.querySelector('.cs-grim');
+  root?.classList.remove('is-sheet-open');
+  root?.querySelector('.cs-grim-row.is-sel .cs-grim-pick')?.focus({ preventScroll:true });
 }
 
 // Champs LIBRES de la fiche (nom, description) : une écriture au change/blur,
@@ -1034,6 +1097,10 @@ async function _sortsInlineEdit(el) {
   if (field === 'nom') {
     const tx = document.querySelector(`.cs-grim-row[data-sort-idx="${idx}"] .cs-grim-name-tx`);
     if (tx) tx.textContent = value;
+    const title = el.closest('.cs-grim-sheet');
+    const mirror = title?.querySelector('.sheet-spell-name');
+    if (mirror) mirror.textContent = value;
+    title?.setAttribute('aria-label', 'Fiche du sort ' + value);
   }
   showNotif(field === 'nom' ? 'Nom enregistré.' : 'Description enregistrée.', 'success');
 }
@@ -1079,7 +1146,7 @@ function _sortsClearFacets() {
   _sortsRerender();
 }
 function _sortsSetPm(v) {
-  _sortsPmFilter = ['low', 'mid', 'high'].includes(v) ? v : '';
+  _sortsPmFilter = ['low', 'mid', 'high'].includes(v) && _sortsPmFilter !== v ? v : '';
   _sortsRerender();
 }
 function _sortsSetOrder(v) {
@@ -1131,21 +1198,21 @@ async function _sortsSetCardCat(idx, catId) {
 }
 
 function _sortsToggleCat(catId) {
-  _sortsCatCollapsed = { ...(_sortsCatCollapsed || {}) };
-  _sortsCatCollapsed[catId] = !_sortsCatCollapsed[catId];
-  _sortsPersistUi();
+  const collapsed = _searchFold ?? _sortsCatCollapsed;
+  collapsed[catId] = !collapsed[catId];
+  if (!_searchFold) _sortsPersistUi();
   _sortsRerender();
 }
 function _sortsToggleAllCats() {
   const c = _getCurrentSpellChar(); if (!c) return;
   const cats = c.sort_cats || [];
   const all = [...cats.map(cat => cat.id), '__none'];
-  const cur = _sortsCatCollapsed || {};
+  const cur = _searchFold ?? _sortsCatCollapsed;
   const anyOpen = all.some(id => !cur[id]);
   const next = {};
   all.forEach(id => { next[id] = anyOpen; });   // si au moins 1 ouvert → tout plier; sinon tout déplier
-  _sortsCatCollapsed = next;
-  _sortsPersistUi();
+  if (_searchFold) _searchFold = next;
+  else { _sortsCatCollapsed = next; _sortsPersistUi(); }
   _sortsRerender();
 }
 function _sortsResetFilters() {
@@ -1155,7 +1222,7 @@ function _sortsResetFilters() {
   _sortsTypeFilter = '';
   _sortsRuneFilter = '';
   _sortsNoyauFilter = '';
-  _sortsPmFilter = '';
+  _sortsPmFilter = _sortsActionFilter = _sortsCategory = '';
   _sortsOrder = 'manual';
   _sortsRerender();
 }
@@ -1238,8 +1305,12 @@ async function _sortsValidateVisible() {
   await _sortsCommitBulk(c, sorts, `${selected.length} sort${selected.length > 1 ? 's validés' : ' validé'}.`);
 }
 
-// Menu ⋯ de l'onglet : outils, tri, filtres et actions groupées (anti-cockpit).
-function _sortsToggleMenu() { _sortsMenuOpen = !_sortsMenuOpen; _sortsRerender(); }
+function _toggleLibraryPanel(panel) {
+  _sortsMenuOpen = panel === 'filters' && !_sortsMenuOpen;
+  _sortsCatPanelOpen = panel === 'categories' && !_sortsCatPanelOpen;
+  _sortsToolsOpen = panel === 'tools' && !_sortsToolsOpen;
+  _sortsRerender();
+}
 
 // ── Effets d'un sort en pastilles (icône + valeur) ───────────────────────────
 // Ce que fait le sort, calculé pour le personnage : dégâts (stat incluse), soin,
@@ -1474,19 +1545,20 @@ function _renderSpellRow(s, i, c, canEdit, { pmDelta = 0, deckMax = Infinity, se
     : `<span class="cs-grim-fx is-dim">${_esc((s.effet || '').trim().slice(0, 90) || 'Effet narratif')}</span>`;
   const status = npcHost || vs === 'ok' ? ''
     : `<span class="cs-grim-pill is-${vs}">${vs === 'no' ? 'À corriger' : 'En attente MJ'}</span>`;
+  const activation = spellActivation(s);
   const castFacts = spellCastFacts(s, c).map(f =>
     `<span class="cs-grim-cast-fact is-${f.kind}"${f.title ? ` title="${_esc(f.title)}"` : ''}><b>${f.k} :</b> ${_esc(f.v)}</span>`).join('');
   return `<div class="cs-grim-row${selected ? ' is-sel' : ''}${s.actif ? ' is-actif' : ''}${!npcHost && vs !== 'ok' ? ` is-${vs}` : ''}" data-sort-idx="${i}">
     ${canDrag ? `<span class="cs-grim-drag" title="Glisser pour déplacer le sort" aria-hidden="true">⠿</span>` : ''}
     <button type="button" class="cs-grim-pick" data-action="_sortsSelect" data-idx="${i}" aria-pressed="${selected}">
-      <span class="cs-grim-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
+      <span class="cs-grim-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${spellEmblem(s, activation.action)}</span>
       <span class="cs-grim-txt">
         <span class="cs-grim-name"><span class="cs-grim-name-tx">${_esc(s.nom || 'Sans nom')}</span>${status}</span>
-        <span class="cs-grim-cast-facts">${castFacts}</span>
+        <span class="cs-grim-cast-facts"><span class="cs-activation is-${activation.action}">${activation.label}</span>${castFacts}</span>
         <span class="cs-grim-line">${line}</span>
       </span>
     </button>
-    ${canEdit ? `<button type="button" class="cs-grim-edit" data-action="_sortsEditRow" data-idx="${i}" title="Modifier la composition" aria-label="Modifier ${_esc(s.nom || 'ce sort')}">✏️</button>` : ''}
+    ${canEdit ? `<button type="button" class="cs-grim-edit" data-action="_sortsEditRow" data-idx="${i}" title="Modifier la composition" aria-label="Modifier ${_esc(s.nom || 'ce sort')}"><svg class="cs-compose-ic" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l5-1L21 7 17 3 5 15zM14 6l4 4"/></svg></button>` : ''}
     ${_spellCostHtml(s, pmDelta)}
     ${_renderSpellDeckBtn(s, i, c, canEdit, deckMax)}
   </div>`;
@@ -1505,7 +1577,7 @@ function _renderSpellDeckBtn(s, i, c, canEdit, deckMax, { full = false } = {}) {
     return `<button type="button" class="cs-grim-tg is-swap" data-action="_sortsReplaceWith" data-idx="${i}">⇄ Remplacer</button>`;
   }
   if (s.actif) {
-    return `<button type="button" class="cs-grim-tg is-on" data-action="_sortsToggleDeck" data-idx="${i}" aria-pressed="true" title="Retirer du Deck">${full ? '− Retirer du Deck' : '✓ Préparé'}</button>`;
+    return `<button type="button" class="cs-grim-tg is-on" data-action="_sortsToggleDeck" data-idx="${i}" aria-pressed="true" title="Retirer du Deck">${full ? 'Retirer du deck' : '✓ Préparé'}</button>`;
   }
   const vs = _sortValidationState(s);
   if (!STATE.isAdmin && !_isNpcSpellHost(c) && vs !== 'ok') {
@@ -1515,7 +1587,7 @@ function _renderSpellDeckBtn(s, i, c, canEdit, deckMax, { full = false } = {}) {
     return `<span class="cs-grim-tg is-locked" title="Composition incomplète (⚠) : complète le sort avant de le préparer">⚠ À compléter</span>`;
   }
   const room = deckHasRoomFor(s, c.deck_sorts, deckMax);
-  return `<button type="button" class="cs-grim-tg" data-action="_sortsToggleDeck" data-idx="${i}" aria-pressed="false"${room ? '' : ' title="Deck plein : tu choisiras le sort à remplacer"'}>${full ? '⚡ Préparer' : 'Préparer'}</button>`;
+  return `<button type="button" class="cs-grim-tg" data-action="_sortsToggleDeck" data-idx="${i}" aria-pressed="false"${room ? '' : ' title="Deck plein : tu choisiras le sort à remplacer"'}>Préparer</button>`;
 }
 
 // Diff « version relue par le MJ → version actuelle » (champ mjReviewed).
@@ -1557,8 +1629,8 @@ function _renderSpellSheet(s, i, c, canEdit) {
   const npcHost = _isNpcSpellHost(c);
   const vs = _sortValidationState(s);
   const always = isAlwaysPreparedSpell(s);
-  const statusTxt = npcHost ? '' : vs === 'ok' ? '✓ Validé par le MJ' : vs === 'no' ? '✕ Refusé : à corriger' : '⏳ En attente du MJ';
-  const deckTxt = always ? '∞ Toujours prêt' : s.actif ? '⚡ Préparé' : '';
+  const statusTxt = npcHost ? '' : vs === 'ok' ? 'Validé par le MJ' : vs === 'no' ? 'Refusé : à corriger' : 'En attente du MJ';
+  const deckTxt = always ? '∞ Toujours prêt' : s.actif ? 'Préparé' : '';
   const effects = spellEffectLines(s, c);
   const facts = spellFacts(s, c, pmDelta);
   const nts = noyauTypesFor(s);
@@ -1575,56 +1647,57 @@ function _renderSpellSheet(s, i, c, canEdit) {
   const cat = cats.find(ct => ct.id === s.catId);
   const hasInvocation = (s.runes || []).includes('Invocation');
   // data-scroll-key : le défilement interne de la fiche survit aux re-rendus.
-  return `<aside class="cs-grim-sheet" aria-label="Fiche du sort ${_esc(s.nom || '')}" data-sort-idx="${i}" data-scroll-key="cs-grim-sheet-${_esc(String(s.id || i))}">
-    <button type="button" class="cs-grim-sheet-x" data-action="_sortsCloseSheet" aria-label="Fermer la fiche">✕</button>
+  return `<aside class="cs-grim-sheet" aria-label="Fiche du sort ${_esc(s.nom || '')}" data-sort-idx="${i}">
+    <div class="sheet-reader" data-scroll-key="cs-grim-sheet-${_esc(String(s.id || i))}">
     <header class="cs-grim-sh-head">
-      <span class="cs-grim-sh-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${_esc(s.icon || '✦')}</span>
+      <button type="button" class="cs-grim-sheet-x" data-action="_sortsCloseSheet" aria-label="Fermer la fiche">✕</button>
+      <span class="cs-grim-sh-ic${_icoMulti(s.icon)}" style="--c:${_typeColor(s)}" aria-hidden="true">${spellEmblem(s, spellActivation(s).action)}</span>
       <div class="cs-grim-sh-id">
         ${canEdit
-          ? `<label class="cs-grim-fld"><span>Nom</span><input id="cs-grim-name" type="text" value="${_esc(s.nom || '')}" maxlength="80" autocomplete="off"
+          ? `<label class="cs-grim-fld sheet-rename" title="Renommer le sort"><span class="sheet-spell-name" aria-hidden="true">${_esc(s.nom || 'Sans nom')}</span><input id="cs-grim-name" type="text" aria-label="Nom du sort" value="${_esc(s.nom || '')}" maxlength="80" autocomplete="off"
               data-change="_sortsInlineEdit" data-field="nom" data-idx="${i}"></label>`
           : `<h3 class="cs-grim-sh-title">${_esc(s.nom || 'Sans nom')}</h3>`}
         <div class="cs-grim-sh-meta">
           ${statusTxt ? `<span class="cs-grim-status is-${vs}">${statusTxt}</span>` : ''}
           ${deckTxt ? `<span class="cs-grim-status is-deck">${deckTxt}</span>` : ''}
-          ${canEdit && cats.length
-            ? `<label class="cs-grim-catsel"><span>Catégorie</span><select data-change="_sortsSetCardCat" data-idx="${i}">
-                <option value="">Sans catégorie</option>
-                ${cats.map(ct => `<option value="${_esc(ct.id)}"${s.catId === ct.id ? ' selected' : ''}>${_esc(ct.nom)}</option>`).join('')}
-              </select></label>`
-            : (cat ? `<span class="cs-grim-status">${_esc(cat.nom)}</span>` : '')}
         </div>
       </div>
     </header>
     ${!npcHost && vs === 'pending' && s.mjReviewed?.play ? _renderSpellReviewDiff(s) : ''}
-    <div class="cs-grim-facts">${facts.map(f => `<div><span>${f.k}</span><b>${_esc(f.v)}</b></div>`).join('')}</div>
+    <div class="cs-grim-facts">${facts.map(f => `<div${f.kind === 'item' ? ' class="needs-item"' : ''}${f.title ? ` title="${_esc(f.title)}"` : ''}><span>${_esc(f.k)}</span><b>${_esc(f.v)}</b></div>`).join('')}</div>
     ${effects.length ? `<div class="cs-grim-sec">
-      <span class="cs-grim-h">En jeu</span>
       <ul class="cs-grim-effects">${effects.map(l => `<li><i aria-hidden="true">${l.icon || '•'}</i><span><b>${_esc(l.label)}</b>${l.detail ? `<small>${_esc(l.detail)}</small>` : ''}</span></li>`).join('')}</ul>
     </div>` : ''}
     <div class="cs-grim-sec">
       <span class="cs-grim-h">Composition</span>
       <div class="cs-grim-tags">${composition}</div>
     </div>
+    ${canEdit && cats.length
+      ? `<label class="cs-grim-catsel"><span>Catégorie</span><select data-change="_sortsSetCardCat" data-idx="${i}">
+          <option value="">Sans catégorie</option>
+          ${cats.map(ct => `<option value="${_esc(ct.id)}"${s.catId === ct.id ? ' selected' : ''}>${_esc(ct.nom)}</option>`).join('')}
+        </select></label>`
+      : (cat ? `<span class="cs-grim-status">${_esc(cat.nom)}</span>` : '')}
     ${canEdit
       ? `<label class="cs-grim-fld is-block"><span>Description</span><textarea id="cs-grim-desc" rows="3" placeholder="Ambiance, conditions narratives…"
           data-change="_sortsInlineEdit" data-field="effet" data-idx="${i}">${_esc(s.effet || '')}</textarea></label>`
       : (s.effet ? `<div class="cs-grim-sec"><span class="cs-grim-h">Description</span><p class="cs-grim-desc">${_nl2br(s.effet)}</p></div>` : '')}
     ${s.mjNotes ? `<div class="cs-grim-mjnote${vs === 'no' && !npcHost ? ' is-no' : ''}"><span class="cs-grim-h">Note du MJ</span><p>${_nl2br(s.mjNotes)}</p></div>` : ''}
     ${STATE.isAdmin && !npcHost ? _renderSheetMjBlock(s, i, vs) : ''}
-    ${canEdit ? `<div class="cs-grim-actions">
-      <button type="button" class="cs-grim-btn is-primary" data-action="editSort" data-idx="${i}">✏️ Modifier la composition</button>
-      ${_renderSpellDeckBtn(s, i, c, canEdit, calcDeckMax(c), { full: true })}
-      ${hasInvocation ? `<button type="button" class="cs-grim-btn" data-action="_openInvocationConfig" data-idx="${i}">🐾 Invocations autorisées</button>` : ''}
+    ${canEdit && !STATE.isAdmin && !npcHost ? `<p class="cs-grim-foot">Seule la modification de la composition exige une nouvelle validation du MJ.</p>` : ''}
+    </div>
+    ${canEdit ? `<footer class="cs-grim-actions sheet-commands">
+      <button type="button" class="cs-grim-btn is-primary" data-action="editSort" data-idx="${i}" title="Modifier la composition du sort">Composer</button>
+      ${!always ? _renderSpellDeckBtn(s, i, c, canEdit, calcDeckMax(c), { full:true }) : ''}
       <details class="cs-grim-more">
-        <summary class="cs-grim-btn is-icon" aria-label="Plus d'actions : dupliquer, supprimer">⋯</summary>
+        <summary class="cs-grim-btn is-icon" title="Autres actions" aria-label="Autres actions sur ce sort">•••</summary>
         <div class="cs-grim-more-menu">
-          <button type="button" data-action="duplicateSort" data-idx="${i}">⧉ Dupliquer</button>
-          <button type="button" class="is-danger" data-action="deleteSort" data-idx="${i}">🗑 Supprimer</button>
+          ${hasInvocation ? `<button type="button" data-action="_openInvocationConfig" data-idx="${i}">Invocations autorisées</button>` : ''}
+          <button type="button" data-action="duplicateSort" data-idx="${i}">Dupliquer</button>
+          <button type="button" class="is-danger" data-action="deleteSort" data-idx="${i}">Supprimer</button>
         </div>
       </details>
-    </div>` : ''}
-    ${canEdit && !STATE.isAdmin && !npcHost ? `<p class="cs-grim-foot">Nom, description et catégorie s'enregistrent en quittant le champ, sans repasser par le MJ. Modifier la composition renvoie le sort à valider.</p>` : ''}
+    </footer>` : ''}
   </aside>`;
 }
 
@@ -1634,104 +1707,108 @@ const _CAT_COLORS = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'
 
 // Panneau INLINE de gestion des catégories (plus de modale). Crée / renomme /
 // recolorie / supprime — la suppression NE supprime PAS les sorts (catId remis à '').
-function _renderCatManager(cats = []) {
-  const swatch = (col, action, idx, sel) =>
-    `<button type="button" class="cs-catmgr-col ${sel?'on':''}" style="background:${col}" data-action="${action}" data-stop-propagation${idx!=null?` data-idx="${idx}"`:''} data-col="${col}" title="${sel?'Couleur actuelle':'Choisir cette couleur'}"></button>`;
-  return `<div class="cs-catmgr" id="cs-catmgr" tabindex="-1" aria-label="Modifier les catégories">
-    <div class="cs-catmgr-head">
-      <span class="cs-catmgr-title">📂 Modifier les catégories</span>
-      <span class="cs-catmgr-sub">Ajoute, renomme ou colore tes sections. Supprimer une catégorie conserve toujours ses sorts.</span>
+const _catDefaults = () => ({ id:'', nom:'', couleur:_CAT_COLORS[0] });
+const _catColor = value => /^#[0-9a-f]{6}$/i.test(value) ? value : _CAT_COLORS[0];
+function _renderCatManager(cats, spells) {
+  _catDraft ??= _catDefaults();
+  const draft = _catDraft;
+  const labels = ['Bleu','Vert','Doré','Rouge','Violet','Orange','Gris'];
+  return `<section class="cs-lib-cats" id="cs-catmgr" aria-label="Modifier les catégories">
+    <div class="lib-cat-composer">
+      <label for="cs-newcat-name">${draft.id ? 'Modifier la catégorie' : 'Nouvelle catégorie'}</label>
+      <input id="cs-newcat-name" value="${_esc(draft.nom)}" maxlength="40" autocomplete="off" placeholder="Nom de la catégorie"
+        data-input="_sortCatDraftName" data-enter-click="#cs-save-cat">
+      <div class="lib-colors" role="group" aria-label="Couleur">
+        ${_CAT_COLORS.map((col,i) => `<button type="button" class="lib-swatch" style="--col:${col}" data-col="${col}"
+          data-action="_sortCatColor" aria-label="${labels[i]}" title="${labels[i]}" aria-pressed="${draft.couleur === col}"></button>`).join('')}
+        <input type="color" value="${_catColor(draft.couleur)}" aria-label="Couleur personnalisée" title="Couleur personnalisée" data-input="_sortCatColor">
+      </div>
+      <div class="lib-cat-actions">
+        <button type="button" class="cs-grim-btn is-primary" id="cs-save-cat" data-action="_saveSortCat">${draft.id ? 'Enregistrer' : 'Ajouter'}</button>
+        ${draft.id ? '<button type="button" class="cs-grim-btn" data-action="_sortCatEdit">Annuler</button>' : ''}
+      </div>
     </div>
-    ${cats.length ? `<div class="cs-catmgr-list">
-      ${cats.map((cat, i) => `
-        <div class="cs-catmgr-row" style="--cat-col:${cat.couleur}">
-          <span class="cs-catmgr-dot" style="background:${cat.couleur}"></span>
-          <input class="cs-catmgr-name" value="${_esc(cat.nom)}" maxlength="40"
-            data-change="_renameSortCat" data-idx="${i}" placeholder="Nom de la catégorie">
-          <div class="cs-catmgr-colors">${_CAT_COLORS.map(col => swatch(col, '_recolorSortCat', i, cat.couleur === col)).join('')}</div>
-          <button type="button" class="btn-icon cs-catmgr-del" data-action="_delSortCat" data-idx="${i}" title="Supprimer (les sorts sont conservés)">🗑️</button>
-        </div>`).join('')}
-    </div>` : `<div class="cs-catmgr-empty">Aucune catégorie pour l'instant.</div>`}
-    <div class="cs-catmgr-new">
-      <input class="cs-catmgr-name" id="cs-newcat-name" maxlength="40" placeholder="Nouvelle catégorie…">
-      <div class="cs-catmgr-colors">${_CAT_COLORS.map(col => swatch(col, '_pickNewSortCatColor', null, _newSortCatColor === col)).join('')}</div>
-      <button type="button" class="btn btn-gold btn-sm cs-catmgr-add" data-action="_addSortCat" data-col="${_newSortCatColor}">Ajouter</button>
+    <div class="lib-cat-existing">
+      <header><span>${plural(cats.length,'catégorie')}</span>
+        <button type="button" data-action="openSortCatEditor" title="Fermer" aria-label="Fermer les catégories">${_libIcon('close')}</button>
+      </header>
+      ${cats.length ? `<div class="lib-cat-list">${cats.map((cat,i) =>
+        `<div class="lib-cat-item">
+          <button type="button" data-action="_sortCatEdit" data-cat="${_esc(cat.id)}" aria-pressed="${draft.id === cat.id}" title="Modifier ${_esc(cat.nom)}">
+            <i style="--col:${_catColor(cat.couleur)}"></i><b>${_esc(cat.nom)}</b>
+            <small>${spells.filter(s => s.catId === cat.id).length}</small>
+          </button>
+          <button type="button" data-action="_delSortCat" data-idx="${i}" aria-label="Supprimer ${_esc(cat.nom)}" title="Supprimer en conservant les sorts">${_libIcon('trash')}</button>
+        </div>`).join('')}</div>` : '<p>Crée une catégorie pour regrouper tes sorts.</p>'}
     </div>
-  </div>`;
+  </section>`;
 }
-
 // Toggle du panneau inline (remplace l'ancienne modale).
 export function openSortCatEditor() {
-  _sortsCatPanelOpen = !_sortsCatPanelOpen;
-  _renderSpellsTab();
-  if (_sortsCatPanelOpen) requestAnimationFrame(() => requestAnimationFrame(() => {
-    const panel = document.getElementById('cs-catmgr');
-    panel?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    panel?.focus({ preventScroll: true });
-  }));
+  _toggleLibraryPanel('categories');
+  if (_sortsCatPanelOpen) requestAnimationFrame(() => {
+    document.getElementById('cs-newcat-name')?.focus({ preventScroll:true });
+  });
 }
 
-function _pickNewSortCatColor(btn) {
-  const couleur = btn?.dataset?.col || _CAT_COLORS[0];
-  _newSortCatColor = couleur;
-  document.querySelectorAll('.cs-catmgr-new .cs-catmgr-col').forEach(b => b.classList.toggle('on', b.dataset.col === couleur));
-  const addBtn = document.querySelector('.cs-catmgr-add');
-  if (addBtn) addBtn.dataset.col = couleur;
+function _editSortCat(id) {
+  const c = _getCurrentSpellChar();
+  const cat = c?.sort_cats?.find(item => item.id === id);
+  _catDraft = cat ? { id, nom:cat.nom, couleur:_catColor(cat.couleur) } : _catDefaults();
+  _renderSpellsTab(c);
+  const input = document.getElementById('cs-newcat-name');
+  input?.focus({ preventScroll:true });
+  input?.select();
+}
+function _sortCatColor(el) {
+  if (!_catDraft) return;
+  const col = _catColor(el.dataset.col || el.value);
+  _catDraft.couleur = col;
+  const group = el.closest('.lib-colors');
+  group.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed',String(button.dataset.col === col)));
+  if (el.dataset.col) group.querySelector('input').value = col;
 }
 
-async function _addSortCat(couleur) {
-  const c = _getCurrentSpellChar() || STATE.activeChar; if (!c) return;
-  const inp = document.getElementById('cs-newcat-name');
-  const nom = (inp?.value || '').trim();
-  if (!nom) {
-    showNotif('Donne un nom à la catégorie.', 'error');
-    inp?.focus();
+async function _saveSortCat(button) {
+  const c = _getCurrentSpellChar();
+  if (!c || !_catDraft || !_sortsLastCanEdit) return;
+  const draft = _catDraft;
+  const input = document.getElementById('cs-newcat-name');
+  const nom = input?.value.trim();
+  const previous = c.sort_cats || [];
+  const idx = previous.findIndex(cat => cat.id === draft.id);
+  if (!nom || previous.some(cat => cat.id !== draft.id && _norm(cat.nom) === _norm(nom))) {
+    showNotif(!nom ? 'Donne un nom à la catégorie.' : 'Cette catégorie existe déjà.', 'error');
+    input?.focus();
     return;
   }
-  const prevCats = c.sort_cats || [];
-  const cats = [...prevCats];
-  cats.push({ id: `cat_${Date.now()}`, nom, couleur: couleur || _newSortCatColor || _CAT_COLORS[0] });
-  c.sort_cats = cats;
-  if (STATE.activeChar?.id === c.id) STATE.activeChar = c;
-  if (charSession.getCurrentChar()?.id === c.id)
-    charSession.set(c, charSession.getCanEditChar(), charSession.getCurrentCharTab());
-  if (await trySave(spellHostCollection(c), c.id, { sort_cats: cats })) {
-    showNotif('Catégorie créée !', 'success');
-    _renderSpellsTab(c);   // _sortsCatPanelOpen reste vrai → le panneau reste ouvert
-  } else {
-    c.sort_cats = prevCats;
-    if (charSession.getCurrentChar()?.id === c.id)
-      charSession.set(c, charSession.getCanEditChar(), charSession.getCurrentCharTab());
-    _renderSpellsTab(c);
+  if (draft.id && idx < 0) {
+    showNotif('Cette catégorie a été supprimée.', 'error');
+    return;
   }
-}
-
-async function _renameSortCat(idx, value) {
-  const c = STATE.activeChar; if (!c) return;
-  const previous = [...(c.sort_cats || [])];
+  if (idx >= 0 && previous[idx].nom === nom && previous[idx].couleur === draft.couleur) {
+    _editSortCat();
+    return;
+  }
   const cats = [...previous];
-  if (!cats[idx]) return;
-  const nom = (value || '').trim();
-  if (!nom || nom === cats[idx].nom) return;
-  cats[idx] = { ...cats[idx], nom };
-  c.sort_cats = cats;
-  if (!await trySave(spellHostCollection(c), c.id, { sort_cats: cats })) c.sort_cats = previous;
-  _renderSpellsTab(c);
+  if (idx >= 0) cats[idx] = { ...cats[idx], nom, couleur:draft.couleur };
+  else cats.push({ id:`cat_${randomId()}`, nom, couleur:draft.couleur });
+  const panel = button.closest('#cs-catmgr');
+  panel.inert = true;
+  try {
+    if (!await trySave(spellHostCollection(c), c.id, { sort_cats:cats })) return;
+    c.sort_cats = cats;
+    if (_catDraft !== draft || c.id !== _getCurrentSpellChar()?.id) return;
+    _catDraft = null;
+    if (_spellRerenderOverride || charSession.getCurrentCharTab() === 'sorts') {
+      _renderSpellsTab(c);
+      if (idx < 0) document.getElementById('cs-newcat-name')?.focus({ preventScroll:true });
+    }
+  } finally { panel.inert = false; }
 }
-
-async function _recolorSortCat(idx, couleur) {
-  const c = STATE.activeChar; if (!c) return;
-  const previous = [...(c.sort_cats || [])];
-  const cats = [...previous];
-  if (!cats[idx] || cats[idx].couleur === couleur) return;
-  cats[idx] = { ...cats[idx], couleur };
-  c.sort_cats = cats;
-  if (!await trySave(spellHostCollection(c), c.id, { sort_cats: cats })) c.sort_cats = previous;
-  _renderSpellsTab(c);
-}
-
 async function _delSortCat(idx) {
-  const c = STATE.activeChar; if (!c) return;
+  const c = _getCurrentSpellChar(); if (!c || !_sortsLastCanEdit) return;
+  const adventure = getCurrentAdventureId();
   const previousCats = [...(c.sort_cats || [])];
   const previousSorts = [...(c.deck_sorts || [])];
   const cats  = [...previousCats];
@@ -1739,6 +1816,7 @@ async function _delSortCat(idx) {
   if (!await confirmModal(`Supprimer la catégorie <b>${_esc(cat.nom)}</b> ?<br><span style="color:var(--text-dim);font-size:.85em">Ses sorts sont conservés (ils repassent « Sans catégorie »).</span>`, {
     title: 'Supprimer la catégorie', confirmLabel: 'Supprimer', icon: '🗑️',
   })) return;
+  if (_getCurrentSpellChar()?.id !== c.id || adventure !== getCurrentAdventureId()) return;
   // Les sorts de la catégorie sont CONSERVÉS : on remet juste leur catId à ''.
   const affectedIds = new Set(previousSorts.filter(s => s.catId === cat.id).map(s => s.id).filter(Boolean));
   const affectedFallbacks = new Set(previousSorts.flatMap((s, index) => s.catId === cat.id && !s.id ? [index] : []));
@@ -1747,27 +1825,30 @@ async function _delSortCat(idx) {
   c.sort_cats  = cats;
   c.deck_sorts = sorts;
   if (await trySave(spellHostCollection(c), c.id, { sort_cats: cats, deck_sorts: sorts })) {
+    if (_catDraft?.id === cat.id) _catDraft = null;
     showNotif('Catégorie supprimée (sorts conservés).', 'success', {
       duration: 8000,
       action: {
         label: '↶ Annuler',
         onClick: async () => {
-          const currentCats = [...(c.sort_cats || [])];
-          const currentSorts = [...(c.deck_sorts || [])];
+          const live = _getCurrentSpellChar();
+          if (live?.id !== c.id || adventure !== getCurrentAdventureId()) throw new Error('Retourne sur la fiche concernée.');
+          const currentCats = [...(live.sort_cats || [])];
+          const currentSorts = [...(live.deck_sorts || [])];
           const restoredCats = [...currentCats];
           restoredCats.splice(Math.min(idx, restoredCats.length), 0, cat);
           const restoredSorts = currentSorts.map((spell, index) => {
             const wasAffected = spell.id ? affectedIds.has(spell.id) : affectedFallbacks.has(index);
             return wasAffected && !spell.catId ? { ...spell, catId: cat.id } : spell;
           });
-          c.sort_cats = restoredCats;
-          c.deck_sorts = restoredSorts;
-          if (!await trySave(spellHostCollection(c), c.id, { sort_cats: restoredCats, deck_sorts: restoredSorts })) {
-            c.sort_cats = currentCats;
-            c.deck_sorts = currentSorts;
+          live.sort_cats = restoredCats;
+          live.deck_sorts = restoredSorts;
+          if (!await trySave(spellHostCollection(live), live.id, { sort_cats: restoredCats, deck_sorts: restoredSorts })) {
+            live.sort_cats = currentCats;
+            live.deck_sorts = currentSorts;
             throw new Error('Restauration de la catégorie impossible');
           }
-          _renderSpellsTab(c);
+          _renderSpellsTab(live);
           showNotif('Suppression annulée.', 'success');
         },
       },
@@ -1858,27 +1939,7 @@ export function addItemSpell(item, onSave, charForCalc = null) {
 
 let _openSortIdx = -1;
 
-// ── Métadonnées des runes ────────────────────────────────────────────────────
-// Centralisé pour qu'un seul endroit définisse icône, couleur, effet de base et famille
-const RUNE_META = [
-  { nom:'Puissance',     icon:'⚔️', color:'#ef4444', family:'puissance', effet:'+1 dé de dégâts' },
-  { nom:'Protection',    icon:'💚', color:'#22c38e', family:'puissance', effet:'+1d4 soin OU +2 CA (2 tours)' },
-  { nom:'Amplification', icon:'🌐', color:'#4f8cff', family:'portee',    effet:'Zone +3 cases' },
-  { nom:'Dispersion',    icon:'🎯', color:'#a855f7', family:'portee',    effet:'Touche plusieurs cibles (1 → 2 → 3 → 4…)' },
-  { nom:'Enchantement',  icon:'✨', color:'#e8b84b', family:'soutien',   effet:'Booste un allié · 2 tours' },
-  { nom:'Affliction',    icon:'💀', color:'#8b5cf6', family:'soutien',   effet:'Élément + état sur arme ennemie · 2 tours' },
-  { nom:'Invocation',    icon:'🐾', color:'#a16207', family:'soutien',   effet:'Créature liée · 10 PV, CA 10' },
-  { nom:'Chance',        icon:'🍀', color:'#facc15', family:'soutien',   effet:'RC −1 par rune · crit = double max' },
-  { nom:'Durée',         icon:'⏱️', color:'#06b6d4', family:'meta',      effet:'+2 tours' },
-  { nom:'Concentration', icon:'🧠', color:'#6366f1', family:'meta',      effet:'Maintien hors tour · JS Sa DD 11 si touché' },
-  { nom:'Déclenchement', icon:'⚡', color:'#f97316', family:'meta',      effet:'Transforme le sort en Réaction ou Action Bonus · non cumulable' },
-];
-
-const ACTION_RUNE = 'Déclenchement';
-const ACTION_MODE_LABELS = {
-  reaction: 'Réaction',
-  action_bonus: 'Action Bonus',
-};
+// Le catalogue et les coûts sont communs au grimoire et à la console MJ.
 
 function _spellActionMode(s) {
   const runes = s?.runes || [];
@@ -1888,9 +1949,9 @@ function _spellActionMode(s) {
   return 'reaction';
 }
 
-function _buildRunesFromCounts() {
+function _buildRunesFromCounts(counts = _runeCountsEdit) {
   const runes = [];
-  Object.entries(_runeCountsEdit || {}).forEach(([nom, cnt]) => {
+  Object.entries(counts || {}).forEach(([nom, cnt]) => {
     for (let i = 0; i < cnt; i++) runes.push(nom);
   });
   return runes;
@@ -1910,126 +1971,18 @@ function _displayRunes(runes = []) {
   return out;
 }
 
-const RUNE_GROUPS = [
-  { id:'puissance', title:'⚔️ Puissance brute',    desc:'Dégâts et défense' },
-  { id:'portee',    title:'🎯 Portée & cibles',    desc:'Zone et nombre de cibles' },
-  { id:'soutien',   title:'✨ Soutien & contrôle', desc:'Buffs, debuffs et invocations' },
-  { id:'meta',      title:'⏱️ Méta',              desc:'Timing et durée' },
-];
-
-/** Décrit la contribution actuelle d'une rune en clair. */
-function _runeLiveContribution(nom, counts) {
-  const cnt = counts[nom] || 0;
-  if (cnt === 0) return null;
-
-  switch (nom) {
-    case 'Puissance': {
-      return {
-        main:  `+${cnt} dé${cnt>1?'s':''} de dégâts · sur 1 cible`,
-      };
-    }
-    case 'Protection': {
-      // Contexte : lit le mode (état module fiable, pas le DOM qui peut être périmé
-      // pendant la construction de l'éditeur) et la présence de Réaction.
-      const protMode = _protModeEdit || 'ca';
-      const hasReac = (counts.Réaction || 0) > 0 || ((counts[ACTION_RUNE] || 0) > 0 && _actionModeEdit === 'reaction');
-      // Combo Bouclier réactif (Réa + Prot mode CA) : pas de soin, blocage 1 attaque
-      if (hasReac && protMode === 'ca') {
-        const tier = cnt >= 3 ? 'Boss ou inférieur' : cnt === 2 ? 'Élite ou inférieur' : 'Mob classique';
-        return {
-          main:  `Combo Bouclier réactif · Bloque 1 attaque entrante · plafond ${tier}`,
-        };
-      }
-      // Multi-modes : résumé de la répartition des runes.
-      const _modes = _protModesNow();
-      if (new Set(_modes).size > 1) {
-        const _cnt = {};
-        _modes.forEach(m => { _cnt[m] = (_cnt[m] || 0) + 1; });
-        return { main: Object.entries(_cnt).map(([m, n]) => `${_PROT_LBL[m] || m} ×${n}`).join(' · ') };
-      }
-      if (protMode === 'reduction') {
-        const step = getProtectionReductionStep(getSpellMatricesCache(), document.getElementById('s-noyau-id')?.value || _noyauIdsEdit?.[0]);
-        return { main: `−${cnt * step} dégâts par coup reçu · sur 1 cible (2 tours)` };
-      }
-      // Mode CA pur (sans Réaction)
-      if (protMode === 'ca') {
-        return {
-          main:  `+${cnt*2} CA · sur 1 cible (2 tours)`,
-        };
-      }
-      // Mode régénération de PM
-      if (protMode === 'mana') {
-        return {
-          main:  `+${cnt}d4 PM · régénération · sur 1 cible`,
-        };
-      }
-      // Mode soin
-      return {
-        main:  `+${cnt}d4 soin · sur 1 cible`,
-      };
-    }
-    case 'Amplification': {
-      // v2 : l'Amplification pilote la TAILLE d'UNE zone (forme au choix). La
-      // Dispersion ne l'élargit plus : elle répète la zone (cf. contribution Disp).
-      const shape = ZONE_SHAPES.includes(_zoneShapeEdit) ? _zoneShapeEdit : 'rect';
-      const d = _zoneDims(shape, cnt) || { w: 0, h: 0 };
-      const nom = shape === 'cross' ? 'Croix' : shape === 'cone' ? 'Cône' : shape === 'ring' ? 'Anneau' : shape === 'line' ? 'Ligne' : 'Zone';
-      const nbDisp = counts['Dispersion'] || 0;
-      const suffix = nbDisp > 0 ? ` · ×${_zoneCount(nbDisp)} poses` : '';
-      return { main: `${nom} ${d.w}×${d.h} cases${suffix}` };
-    }
-    case 'Dispersion': {
-      const nbAmp = counts['Amplification'] || 0;
-      const total = _zoneCount(cnt);   // 1 + nDisp
-      return { main: nbAmp > 0 ? `Pose la zone ${total}× (répète l'effet)` : `${total} cibles différentes` };
-    }
-    case 'Lacération': {
-      const red = cnt;
-      return {
-        main:  `CA cible −${red} · sur 1 cible`,
-      };
-    }
-    case 'Chance': {
-      const rcLow = Math.max(2, 20 - cnt);
-      return {
-        main:  `Critique RC ${rcLow}–20 · crit = double max`,
-      };
-    }
-    case 'Durée': {
-      const bonus = 2 * cnt;
-      return {
-        main:  `+${bonus} tour${bonus>1?'s':''} de durée`,
-      };
-    }
-    case 'Enchantement':
-      return {
-        main:  cnt === 1
-          ? 'Buff sur allié · 2 tours · cibles via Dispersion'
-          : `Buff allié · 2 tours · cibles via Dispersion (les runes Enchantement n'ajoutent pas de cible)`,
-      };
-    case 'Affliction':
-      return {
-        main:  `Debuff sur ennemi · 2 tours · Action · JS DD ${11 + 2 * (cnt - 1)} · cibles via Dispersion`,
-      };
-    case 'Invocation':
-      return {
-        main:  `Invoque ${cnt} créature${cnt>1?'s':''} (1 par rune) — choix au lancement`,
-      };
-    case 'Concentration':
-      return { main: 'Maintenu hors tour · JS Sa DD 11 si dégâts reçus' };
-    case ACTION_RUNE:
-      return { main: `Lancé en ${ACTION_MODE_LABELS[_actionModeEdit] || 'Réaction'}` };
-    default:
-      return { main: `×${cnt}` };
-  }
+function _forgeModifiers(s) {
+  const combos = new Set(_activeCombos(s).map(combo => combo.id));
+  const chance = _calcChance(s);
+  const dc = _calcConcentrationDD(s);
+  return {
+    Chance:combos.has('coup_chance') ? 'Chance · relance sur échec'
+      : chance ? `Critique ${chance.rc}–20${chance.capped ? ' · plafond atteint' : ''}` : '',
+    Concentration:combos.has('sort_suspendu') ? 'Sort suspendu · sans maintien'
+      : dc ? `Concentration · sauvegarde SAG DD ${dc}` : '',
+  };
 }
 
-/**
- * Rend la section runes complète :
- *   ① "Mes runes" — grosses cartes pour les runes actives, avec contrib live
- *   ② "Ajouter une rune" — picker compact par famille
- * Re-appelée après chaque incrément/décrément pour rester synchro.
- */
 // Nombre max de runes d'effet débloquées pour l'hôte courant (défaut 1).
 // Le MJ peut le régler sur un personnage comme sur un PNJ (champ maxRunes).
 function _spellRuneLimit() {
@@ -2037,55 +1990,67 @@ function _spellRuneLimit() {
   return Number.isFinite(n) && n >= 0 ? n : 1;
 }
 
+// On garde les onze commandes montées, y compris au dernier emplacement :
+// un ajout ne remplace ni la cible du deuxième clic ni le focus du clavier.
 function _renderRunesSection() {
-  const counts = _runeCountsEdit || {};
-  const limit   = _spellRuneLimit();
-  const total   = Object.values(counts).reduce((a, b) => a + b, 0);
-  const atLimit = total >= limit;
-  const over    = total > limit;
-  // Pips : pleins (dans la limite) puis rouges au-delà (cas override MJ).
-  const pips = Array.from({ length: Math.max(limit, total) }, (_, i) =>
-    `<span class="pip ${i < total ? (i < limit ? 'f' : 'o') : ''}"></span>`).join('');
-  const mjAdj = STATE.isAdmin
-    ? `<span class="pre" style="margin-left:4px">
-        <button type="button" class="pr" data-action="_mjAdjRuneLimit" data-delta="-1" title="Retirer une rune débloquée (MJ)">−</button>
-        <button type="button" class="pr" data-action="_mjAdjRuneLimit" data-delta="1" title="Débloquer une rune (MJ)">+</button>
-      </span>` : '';
-  const header = `<div class="zt">Runes d'effet
-    <span class="pips" aria-hidden="true">${pips}</span>
-    <i>${total} / ${limit}${over ? ' · dépassé (MJ)' : ''}</i>
-    <span class="sp"></span>
-    <i>clic&nbsp;=&nbsp;+1 · clic&nbsp;droit&nbsp;=&nbsp;−1</i>${mjAdj}</div>`;
-
-  // ── UNE seule grille de tuiles (maquette .rn), place FIXE par famille ──
-  // Tuile = <div role=button data-action=runeIncrement> pour autoriser le bouton
-  // − imbriqué (data-action=runeDecrement) — le closest([data-action]) le plus
-  // profond gagne. runeIncrement borne déjà la limite (joueur) et Déclenchement.
-  let grid = '';
-  RUNE_GROUPS.forEach(g => {
-    const runes = RUNE_META.filter(r => r.family === g.id);
-    if (!runes.length) return;
-    grid += `<div class="fam">${g.title}</div>`;
-    runes.forEach(r => {
-      const cnt = counts[r.nom] || 0;
-      const on  = cnt > 0;
-      const capped = r.nom === ACTION_RUNE && cnt > 0;
-      const dis = (atLimit && !STATE.isAdmin && !on) || capped;
-      const contrib = on ? (_runeLiveContribution(r.nom, counts)?.main || r.effet) : r.effet;
-      grid += `<div class="rn${on ? ' on' : ''}${dis ? ' dis' : ''}" style="--c:${r.color}"
-        role="button" tabindex="0" data-action="runeIncrement" data-nom="${r.nom}" aria-pressed="${on}"
-        aria-label="${on ? `${r.nom} ×${cnt}` : `Ajouter ${r.nom}`} — ${_esc(r.effet)}">
-        <span class="rn-i" aria-hidden="true">${r.icon}</span>
-        <span class="rn-n">${r.nom}</span>
-        <span class="rn-c">${_esc(contrib)}</span>
-        <span class="rn-x">${on
-          ? `<b class="rn-q">×${cnt}</b><button type="button" class="rn-m" data-action="runeDecrement" data-nom="${r.nom}" aria-label="Retirer ${r.nom}" title="Retirer">−</button>`
-          : '<span class="rn-p" aria-hidden="true">+</span>'}</span>
+  const adjust = STATE.isAdmin && !_itemEditCtx ? `<div class="fc-quota" role="group" aria-label="Limite du personnage">
+    <span>Limite</span>
+    <button type="button" class="pr" data-action="_mjAdjRuneLimit" data-delta="-1" aria-label="Réduire la limite du personnage" title="Retirer une rune débloquée sur la fiche">−</button>
+    <button type="button" class="pr" data-action="_mjAdjRuneLimit" data-delta="1" aria-label="Augmenter la limite du personnage" title="Débloquer une rune sur la fiche">+</button>
+  </div>` : '';
+  return `<div class="zt">
+    <h3>Runes d’effet</h3><span class="fc-limit" id="fc-limit"></span>
+    <span class="fc-meter" aria-hidden="true"><i></i></span>
+    ${adjust}
+  </div>
+  <div class="runes">${Object.entries(RUNE_GROUPS).map(([id,title]) => `<section class="fc-family">
+    <h4>${title}</h4>
+    <div>${RUNE_META.filter(r => r.family === id).map((r, i) => {
+      const shortcut = RUNE_META.indexOf(r) + 1;
+      return `<div class="rn" style="--c:${r.color}" data-nom="${r.nom}">
+        <button type="button" class="rn-add" data-action="runeIncrement" data-nom="${r.nom}" aria-label="Ajouter ${r.nom}"
+          ${shortcut <= 9 ? `aria-keyshortcuts="${shortcut}"` : ''} aria-describedby="rn-${id}-${i}">
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${r.path}"/></svg>
+          <span class="rn-copy" id="rn-${id}-${i}">
+            <span class="rn-top"><b class="rn-n">${r.nom}</b><span class="rn-cost"></span></span>
+            <span class="rn-c">${r.effet}</span>
+          </span>
+          <span class="rn-p" aria-hidden="true">+</span>
+        </button>
+        <div class="rn-tools"><button type="button" class="rn-m" data-action="runeDecrement" data-nom="${r.nom}" aria-label="Retirer ${r.nom}">−</button><b class="rn-q"></b></div>
       </div>`;
-    });
-  });
+    }).join('')}</div>
+  </section>`).join('')}</div>`;
+}
 
-  return `${header}<div class="runes">${grid}</div>`;
+function _syncRuneGrid(resource) {
+  const section = document.getElementById('cs-runes-section');
+  if (!section) return;
+  const counts = _runeCountsEdit || {};
+  const total = runeTotal(counts), limit = _spellRuneLimit();
+  const badge = section.querySelector('#fc-limit');
+  if (!badge) return;
+  const res = spellCostRes({costResource:resource});
+  badge.textContent = _itemEditCtx ? plural(total,'rune') : `${total} / ${limit}${total > limit ? ' · hors limite' : ''}`;
+  badge.classList.toggle('over', total > limit && !_itemEditCtx);
+  section.querySelector('.fc-meter').hidden = !!_itemEditCtx;
+  section.querySelector('.fc-meter i').style.width = Math.min(100,total * 100 / Math.max(limit,1)) + '%';
+  section.querySelectorAll('.rn').forEach(row => {
+    const name = row.dataset.nom;
+    const count = counts[name] || 0;
+    const capped = name === ACTION_RUNE && count > 0;
+    const blocked = capped || (!_itemEditCtx && !STATE.isAdmin && total >= limit);
+    const add = row.querySelector('.rn-add');
+    row.classList.toggle('on', count > 0);
+    row.classList.toggle('dis', blocked);
+    add.setAttribute('aria-disabled', String(blocked));
+    add.setAttribute('aria-label', `Ajouter ${name} · ${plural(count,'rune')} sélectionnée${count > 1 ? 's' : ''}`);
+    row.querySelector('.rn-tools').hidden = !count;
+    row.querySelector('.rn-q').textContent = count || '';
+    row.querySelector('.rn-cost').textContent = resource === 'none' ? '' : `${spellRuneCost(name,resource)} ${res.label}`;
+  });
+  const core = document.getElementById('fc-core-cost');
+  if (core) core.textContent = resource === 'none' ? '' : `${spellRuneCost('__noyau',resource)} ${res.label}`;
 }
 
 // Rend les éléments (noyaux) en chips de flux (maquette .els/.el). 1er = noyau.
@@ -2097,9 +2062,9 @@ function _renderSpellElements(noyaux = []) {
     const lock = !!n.locked && !on;   // verrouillé mais non sélectionné = non ajoutable
     const attrs = lock
       ? `aria-disabled="true" title="Élément non débloqué sur ta fiche"`
-      : `data-action="selectNoyau" data-noyau-label="${_esc(n.label + ' ' + n.icon)}" data-noyau-color="${n.color}" title="${n.locked ? 'Élément retiré de ta fiche — clique pour le retirer' : 'Choisir ' + _esc(n.label)}"`;
-    return `<button type="button" class="el${on ? ' on' : ''}${pri ? ' pri' : ''}${lock ? ' lk' : ''}" style="--c:${n.color}"
-      data-noyau-id="${n.id}" aria-pressed="${on}" ${attrs}>${n.icon} ${n.label}</button>`;
+      : `data-action="selectNoyau" data-noyau-label="${_esc(n.label + ' ' + n.icon)}" data-noyau-color="${_esc(n.color)}" title="${n.locked ? 'Élément retiré de ta fiche — clique pour le retirer' : 'Choisir ' + _esc(n.label)}"`;
+    return `<button type="button" class="el${on ? ' on' : ''}${pri ? ' pri' : ''}${lock ? ' lk' : ''}" style="--c:${_esc(n.color)}"
+      data-noyau-id="${_esc(n.id)}" aria-pressed="${on}" ${attrs}>${_esc(n.icon)} ${_esc(n.label)}</button>`;
   }).join('');
 }
 
@@ -2108,9 +2073,31 @@ function _renderSpellElements(noyaux = []) {
 function _syncElementChips() {
   document.querySelectorAll('.cs-forge2 .els .el[data-noyau-id]').forEach(chip => {
     const id = chip.dataset.noyauId;
+    chip.setAttribute('aria-pressed',String(_noyauIdsEdit.includes(id)));
     chip.classList.toggle('on', _noyauIdsEdit.includes(id));
     chip.classList.toggle('pri', _noyauIdsEdit[0] === id);
   });
+  const primary = document.getElementById('fc-core');
+  if (!primary) return;
+  const name = document.getElementById('fc-core-name');
+  const many = _noyauIdsEdit.length > 1;
+  primary.hidden = !many;
+  const elements = new Map([...document.querySelectorAll('#cs-els .el')].map(el => [el.dataset.noyauId, el.textContent.trim()]));
+  name.textContent = many ? 'Noyau' : _noyauIdsEdit[0] ? 'Noyau : ' + (elements.get(_noyauIdsEdit[0]) || _noyauIdsEdit[0]) : 'Choisis un noyau';
+  if (many) {
+    const ids = JSON.stringify(_noyauIdsEdit);
+    if (primary.dataset.ids !== ids) {
+      primary.replaceChildren(..._noyauIdsEdit.map(id => new Option(elements.get(id) || id, id)));
+      primary.dataset.ids = ids;
+    }
+    primary.value = _noyauIdsEdit[0];
+  }
+}
+
+function _changeCore(id) {
+  if (!_noyauIdsEdit.includes(id)) return;
+  _noyauIdsEdit = [id, ..._noyauIdsEdit.filter(other => other !== id)];
+  _writePrimaryCore();
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2187,9 +2174,7 @@ const RESONANCE_CATALOG = [
 let _rezPrevLit = new Set();
 
 /** Rend le circuit de Résonance depuis l'état courant de la forge. */
-function _renderResonance() {
-  let s;
-  try { s = _buildSortFromDOM(); } catch { return ''; }
+function _renderResonance(s) {
   const counts    = _runeCounts(s);
   const activeMap = new Map(_activeCombos(s).map(co => [co.id, co]));
   const matrices  = getSpellMatricesCache();
@@ -2229,31 +2214,33 @@ function _renderResonance() {
   _rezPrevLit = new Set(lit.map(l => l.entry.id));
 
   if (!lit.length && !nearShown.length) {
-    return `<div class="rez-none">✦ Certaines paires de runes révèlent des <b>pouvoirs cachés</b>. Empile-les pour les faire résonner…</div>`;
+    return '<div class="rez-none">Ajoute des runes pour voir les combinaisons disponibles.</div>';
   }
   return `${litHtml}${nearHtml}`;
 }
 
-/** Décompose le coût en chips lisibles (Noyau + chaque rune × mult ressource). */
-function _renderPmBreakdown() {
-  const noyau  = document.getElementById('s-noyau')?.value || '';
-  const counts = _runeCountsEdit || {};
-  const resId  = _editCostResId();
-  const res    = spellCostRes({ costResource: resId });
-  if (resId === 'none') return `<span class="cs-pmbd-min">Sort gratuit · aucune ressource dépensée</span>`;
-  const parts  = [];
-  if (noyau) parts.push({ lbl:'Noyau', pm: spellRuneCost('__noyau', resId), cnt:1 });
-  RUNE_META.forEach(rm => {
-    const cnt = counts[rm.nom] || 0;
-    if (cnt > 0) parts.push({ lbl: rm.icon, pm: cnt * spellRuneCost(rm.nom, resId), cnt });
-  });
-  if (!parts.length) return `<span class="cs-pmbd-min">Choisis un noyau · coût en ${res.label}</span>`;
-  const base = parts.reduce((sum, p) => sum + p.pm, 0);
-  const setDelta = spellVM({ pm: base, costResource: resId }, _forgePmDelta()).costDelta;
-  return parts
-    .map(p => `<span class="cs-pmbd-chip">${_esc(p.lbl)}${p.cnt > 1 ? ` ×${p.cnt}` : ''}<b>${p.pm}</b></span>`)
-    .join('<span class="cs-pmbd-plus">+</span>')
-    + (setDelta ? `<span class="cs-pmbd-plus">−</span><span class="cs-pmbd-chip" title="Réduction du set d'armure équipé">Set<b>${-setDelta}</b></span>` : '');
+// Même tarif dans le récapitulatif, la comparaison et la sauvegarde.
+// La réduction est liée à la tenue actuelle : on ne la stocke jamais dans le sort.
+function _forgeOverride() {
+  const raw = document.getElementById('s-pm-override')?.value;
+  const n = parseInt(raw);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function _forgePrice(counts, costResource, hasCore) {
+  const { parts, total } = compositionCosts(hasCore, counts, costResource);
+  const pmOverride = costResource === 'none' ? null : _forgeOverride();
+  const vm = spellVM({ pm:total, pmOverride, costResource }, _forgePmDelta());
+  return { parts, total, pmOverride, vm, label:costResource === 'none' ? 'Gratuit' : `${vm.pm} ${vm.resLabel}` };
+}
+
+function _renderPmBreakdown({ parts, pmOverride, vm }) {
+  if (vm.resource === 'none') return 'Aucune ressource dépensée au lancement.';
+  if (!parts.length && pmOverride == null) return 'Choisis un élément pour définir le noyau.';
+  const sum = parts.map(p => `<span>${_esc(p.name)}${p.n > 1 ? ` ×${p.n}` : ''} : <b>${p.cost}</b></span>`);
+  if (pmOverride != null) sum.push(`<span class="fc-forced">Coût MJ <b>${pmOverride}</b></span>`);
+  if (vm.costDelta) sum.push(`<span class="fc-discount">Tenue <b>${vm.costDelta < 0 ? '−' : '+'}${Math.abs(vm.costDelta)}</b></span>`);
+  return sum.join('');
 }
 
 // Delta de coût du set d'armure du lanceur (même source que la liste et la fiche).
@@ -2294,6 +2281,11 @@ function _validateInvocationAssignment(classic = false) {
   const section = document.getElementById(classic ? 's-classic-invocation-section' : 's-invocation-section');
   if (!section || section.style.display === 'none') return true;
   if (_invocationModeFromDOM(classic) !== 'selected' || _invocationIdsFromDOM(classic).length) return true;
+  if (!classic) {
+    _setForgePane('sheet');
+    _sortTunedEdit.add('inv');
+    _updateSortPreview();
+  }
   showNotif('Sélectionne au moins une invocation autorisée, ou choisis « Toutes ».', 'warning');
   section?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
   section?.querySelector('.spell-inv-mode-btn[data-mode="selected"]')?.focus();
@@ -2871,14 +2863,12 @@ export async function openSortModal(idx, s) {
       : (s?.enchantMode === 'deplacement' ? 'swift'
         : (s?.enchantMode === 'toucher' ? 'guided' : '')));
 
-  // Le rendu réel des runes est fait par _renderRunesSection (module-level),
-  // appelé au mount et après chaque incrément/décrément pour rester synchro.
   const runesSectionHtml = _renderRunesSection();
 
   const TYPE_CFG = [
-    { v:'offensif',   label:'⚔️ Offensif',   color:'#ff6b6b' },
-    { v:'defensif',   label:'🛡️ Soutien',   color:'#22c38e' },
-    { v:'utilitaire', label:'✨ Utilitaire', color:'#b47fff' },
+    { v:'offensif',   label:'Offensif',   color:'#ff6b6b' },
+    { v:'defensif',   label:'Soutien',   color:'#22c38e' },
+    { v:'utilitaire', label:'Utilitaire', color:'#b47fff' },
   ];
 
   // Amplification : mode Zone | Déplacement (calqué sur Protection soin/CA)
@@ -2921,51 +2911,61 @@ export async function openSortModal(idx, s) {
   // Si on édite une action d'item, on EMPILE la modal sur la modal du shop
   // (pushModal) pour pouvoir la restaurer après. Sinon openModal classique.
   const _modalOpen = _itemEditCtx ? pushModal : openModal;
-  _modalOpen('', `
-   <div class="sh-admin-modal is-spell">
-    <div class="sh-admin-body">
-     <div class="cs-spell-forge cs-forge2">
-    ${_sortEditWasOk ? _revalidateBannerHtml() : ''}
-
-    <!-- ① Ligne d'identité : icône · nom · catégorie · types · fermer -->
-    <header class="fh" aria-label="Identité du sort">
+  _modalOpen('Composition runique', `
+   <div class="cs-spell-forge cs-forge2" data-pane="compose">
+    <header class="fh">
+      <div class="fc-symbol">
+        <button type="button" id="s-icon-btn" class="ic" aria-label="Modifier l’icône du sort" aria-controls="s-icon-picker" aria-expanded="false"
+          data-action="_toggleSortIconPicker" title="Choisir une icône">${_esc(s?.icon || '✧')}</button>
+        <input type="hidden" id="s-icon" value="${_esc(s?.icon || '')}">
+        <div id="s-icon-picker" class="cs-spell-icon-picker" style="display:none"></div>
+      </div>
+      <div class="cs-forge-idname">
+        <label for="s-nom">${_itemEditCtx ? 'Action d’objet' : idx < 0 ? 'Nouveau sort' : 'Modifier le sort'}<span>${_esc(_itemEditCtx?.item?.nom || _modalChar()?.nom || '')}</span></label>
+        <input class="nm" id="s-nom" value="${_esc(s?.nom || '')}" placeholder="Nom du sort" autocomplete="off" aria-describedby="s-nom-error">
+        <div id="s-nom-error" class="cs-spell-field-error" hidden>Donne un nom au sort avant de l’enregistrer.</div>
+      </div>
+      <div class="fc-catalog">
+        <div class="tps" role="group" aria-label="Types du sort, plusieurs choix possibles">
+          ${TYPE_CFG.map(t => {
+            const on = typesInit.includes(t.v);
+            return `<button type="button" id="s-type-${t.v}" class="tp${on?' on':''}" style="--c:${t.color}"
+              data-action="_toggleSortType" data-type="${t.v}" aria-pressed="${on}">${t.label}</button>`;
+          }).join('')}
+        </div>
+        <select class="cat" id="s-catid" aria-label="Catégorie du sort" title="Catégorie" ${!_modalChar()?.sort_cats?.length ? 'hidden' : ''}>
+          <option value="">Sans catégorie</option>
+          ${(_modalChar()?.sort_cats||[]).map(cat =>
+            `<option value="${_esc(cat.id)}" ${s?.catId === cat.id ? 'selected' : ''}>${_esc(cat.nom)}</option>`
+          ).join('')}
+        </select>
+      </div>
       ${_forgeNavHtml(idx)}
-      <button type="button" id="s-icon-btn" class="ic" data-action="_toggleSortIconPicker" title="Choisir une icône">${s?.icon || '🔮'}</button>
-      <input type="hidden" id="s-icon" value="${s?.icon||''}">
-      <div id="s-icon-picker" class="cs-spell-icon-picker" style="display:none"></div>
-      <input class="nm" id="s-nom" value="${s?.nom||''}" placeholder="Nom du sort…" aria-describedby="s-nom-error">
-      <div id="s-nom-error" class="cs-spell-field-error" hidden>Donne un nom au sort avant de l'enregistrer.</div>
-      <select class="cat" id="s-catid" title="Catégorie">
-        <option value="">— Catégorie —</option>
-        ${(_modalChar()?.sort_cats||[]).map(cat =>
-          `<option value="${cat.id}" ${s?.catId===cat.id?'selected':''}>${cat.nom}</option>`
-        ).join('')}
-      </select>
-      <div class="tps" title="Optionnel · plusieurs possibles">
-        ${TYPE_CFG.map(t => {
-          const on = typesInit.includes(t.v);
-          return `<button type="button" id="s-type-${t.v}" class="tp${on?' on':''}" style="--c:${t.color}"
-            data-action="_toggleSortType" data-type="${t.v}" aria-pressed="${on?'true':'false'}">${t.label}</button>`;
-        }).join('')}
-      </div>
-      <button type="button" class="fh-x" data-action="closeModalDirect" title="Fermer">✕</button>
+      <button type="button" class="fh-x" data-action="closeModalDirect" aria-label="Fermer" title="Fermer (Échap)">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg>
+      </button>
     </header>
-
+    <div class="fc-panes" role="group" aria-label="Éditeur du sort">
+      <button type="button" data-action="_forgePane" data-pane="compose" aria-pressed="true" aria-controls="fc-composition">Composition</button>
+      <button type="button" data-action="_forgePane" data-pane="sheet" aria-pressed="false" aria-controls="fc-effects">Effets et réglages</button>
+    </div>
    <div class="fb">
-    <!-- Colonne gauche : composer -->
-    <section class="compose">
-      <div>
-        <div class="zt">Éléments <i>le 1<sup>er</sup> choisi est le noyau · 2 PM</i></div>
+    <section class="compose" id="fc-composition" aria-label="Composition">
+      <section class="fc-elements cs-spell-section--noyau">
+        <div class="zt">
+          <h3>Éléments</h3>
+          <div class="fc-core"><span id="fc-core-name">Choisis un noyau</span><select id="fc-core" data-change="_changeCore" aria-label="Élément principal" hidden></select><b id="fc-core-cost"></b></div>
+        </div>
         <div class="els" id="cs-els">${_renderSpellElements(NOYAUX)}</div>
-        <input type="hidden" id="s-noyau" value="${noyauSel}">
-        <input type="hidden" id="s-noyau-id" value="${noyauTypeIdSel}">
+        <input type="hidden" id="s-noyau" value="${_esc(noyauSel)}">
+        <input type="hidden" id="s-noyau-id" value="${_esc(noyauTypeIdSel)}">
         <div id="s-noyau-error" class="cs-spell-field-error" hidden>Sélectionne un élément pour enregistrer ce sort.</div>
-      </div>
-      <div id="cs-runes-section">${runesSectionHtml}</div>
-      ${STATE.isAdmin ? `<div id="cs-rezwrap">
-        <div class="zt">Résonance <i>MJ · les combos s’allument d’eux-mêmes</i></div>
+      </section>
+      <section id="cs-runes-section">${runesSectionHtml}</section>
+      ${STATE.isAdmin ? `<section id="cs-rezwrap">
+        <div class="zt"><h3>Combinaisons</h3><span>Vue MJ</span></div>
         <div class="rez" id="cs-resonance"></div>
-      </div>` : ''}
+      </section>` : ''}
     </section>
 
     <!-- Store caché : ancien panneau d'effets (câblage 100% intact). Ses contrôles
@@ -3293,172 +3293,186 @@ export async function openSortModal(idx, s) {
     </section><!-- /cs-spell-effects-panel -->
     </div><!-- /s-forge-store -->
 
-    <!-- Colonne droite : la fiche (lire = régler) -->
-    <aside class="sheet" aria-label="Fiche jouable du sort">
+    <aside class="sheet" id="fc-effects" aria-label="Effets et réglages">
       <div class="cost">
-        <div class="cost-t"><b id="s-pm-display">0</b><s id="s-pm-unit">${_esc(spellCostRes({ costResource: selectedCostResource }).label)}</s><span class="pl" id="s-playline"></span></div>
+        <div class="cost-t"><span>Coût</span> <b id="s-pm-display">0</b> <span id="s-pm-unit"></span></div>
         <div class="res" role="group" aria-label="Ressource dépensée par le lanceur">
           ${_sortCostResourceOptions(selectedCostResource).map(r => {
             const on = selectedCostResource === r.id;
-            const tip = r.mult ? `${r.full} · ×${r.mult} par rune` : r.full;
-            return `<button type="button" class="rs${on ? ' on' : ''}" style="--c:${r.color}"
-              data-action="_selectCostRes" data-res="${r.id}" aria-pressed="${on ? 'true' : 'false'}" title="${_esc(tip)}">
-              ${r.icon} ${r.id === 'none' ? 'Gratuit' : _esc(r.label)}</button>`;
+            return `<button type="button" class="rs${on ? ' on' : ''}" data-action="_selectCostRes"
+              data-res="${r.id}" aria-pressed="${on}" title="${_esc(r.full)}">${r.id === 'none' ? 'Gratuit' : _esc(r.label)}</button>`;
           }).join('')}
         </div>
-        <input type="hidden" id="s-cost-resource" value="${selectedCostResource}">
+        <input type="hidden" id="s-cost-resource" value="${_esc(selectedCostResource)}">
+        <input type="hidden" id="s-pm" value="${_esc(s?.pm ?? 0)}">
         <div id="s-pm-breakdown" class="bd"></div>
+        <dl id="s-playline"></dl>
+        <div id="fc-consumption" hidden></div>
       </div>
-      <div id="s-preview-body" class="lines"></div>
-      <input type="hidden" id="s-pm" value="${s?.pm||2}">
-
-      <div class="sf">
+      <section class="fc-result">
+        <div class="zt"><h3>Effets du sort</h3></div>
+        <div id="s-preview-body" class="lines"></div>
+      </section>
+      <section class="sf">
+        <div class="zt"><h3>Conditions de lancement</h3></div>
         <div class="sf-r">
-          <label class="fld"><span class="fld-l">⏳ Durée</span><input id="s-duree-base" value="${s?.dureeBase ?? ''}" placeholder="auto"><span class="fld-u">tours</span></label>
-          <label class="fld"><span class="fld-l">🎯 Portée</span><input type="number" id="s-portee" min="0" max="50" value="${s?.portee != null ? s.portee : ''}" placeholder="arme"><span class="fld-u">cases</span></label>
+          <label class="fld"><span>Portée</span><input type="number" id="s-portee" min="0" max="50" value="${_esc(s?.portee ?? '')}" placeholder="Arme"><span class="fld-u">cases</span></label>
+          <label class="fld"><span>Durée de base</span><input type="number" id="s-duree-base" min="2" value="${_esc(s?.dureeBase ?? '')}" placeholder="Auto"><span class="fld-u">tours</span></label>
         </div>
         ${_consumableSectionHtml(s)}
-        <textarea class="note" id="s-effet" placeholder="Note narrative, conditions spéciales…">${s?.effet||''}</textarea>
-      </div>
+        <label class="fc-note">Description<textarea class="note" id="s-effet" placeholder="Effets particuliers, contexte ou restrictions…">${_esc(s?.effet || '')}</textarea></label>
+      </section>
 
       <details class="mj"${_sortValidationState(s) === 'no' ? ' open' : ''}>
-        <summary>🔒 Validation MJ &amp; exceptions <span class="st pd" id="s-mj-badge">⏳ En attente</span></summary>
+        <summary>Validation MJ${STATE.isAdmin ? ' et exceptions' : ''} <span class="st pd" id="s-mj-badge">En attente</span></summary>
         <div class="mj-b">
-    ${(() => {
-      const vs = _sortValidationState(s);
-      if (STATE.isAdmin) {
-        const seg = (val, label, col) => `<button type="button" class="rs${vs === val ? ' on' : ''}" style="--c:${col}" data-mjval="${val}" data-action="_csSetMjVal">${label}</button>`;
-        return `
-          <input type="hidden" id="s-mj-validation" value="${vs}">
-          <div class="res" role="group" aria-label="Statut de validation du sort">
-            ${seg('ok', '✅ Validé', '#22c38e')}
-            ${seg('pending', '⏳ En attente', '#f4c430')}
-            ${seg('no', '❌ Refusé', '#ff5a7e')}
-          </div>
-          ${!_itemEditCtx ? `<label class="sw"><input type="checkbox" id="s-always-prepared" ${s?.alwaysPrepared ? 'checked' : ''}> <span>∞ Toujours prêt <em>(hors emplacement du Deck)</em></span></label>` : ''}
-          <label class="sw"><input type="checkbox" id="s-mj-always-max" ${s?.mjAlwaysMax ? 'checked' : ''}> <span>🎲 Toujours valeur maximum</span></label>
-          <label class="sw"><input type="checkbox" id="s-mj-auto-hit" ${s?.mjAutoHit ? 'checked' : ''}> <span>✅ Réussite automatique <em>(sans jet)</em></span></label>
-          <label class="sw"><input type="checkbox" id="s-apply-armor-set-bonuses" ${_armorSetBonusesChecked(s) ? 'checked' : ''}> <span>🛡 Bonus de set du porteur <em>(${_itemEditCtx ? 'désactivé par défaut pour les objets autonomes' : 'dégâts et soins'})</em></span></label>
-          <label class="sw"><input type="checkbox" id="s-count-in-stats" ${_spellStatsChecked(s) ? 'checked' : ''}> <span>📊 Compter dans les statistiques <em>(${_itemEditCtx ? 'désactivé par défaut pour les objets' : 'soins, dégâts et soutien'})</em></span></label>
-          <textarea class="note" id="s-mj-notes" placeholder="Notes / restrictions (ex : soin uniquement au lanceur)…">${s?.mjNotes || ''}</textarea>
-          <span class="fld"><span>Coût imposé</span><input type="number" id="s-pm-override" min="0" max="50" value="${s?.pmOverride ?? ''}" placeholder="auto"></span>
-        `;
-      }
-      const lbl = vs === 'ok' ? '✅ Sort validé par le MJ'
-                : vs === 'no' ? '❌ Sort refusé par le MJ'
-                : '⏳ En attente de validation du MJ';
-      return `
-        <div class="cs-mjval-readonly cs-mjval-readonly--${vs}">${lbl}</div>
-        ${s?.alwaysPrepared ? '<div class="cs-mjval-readonly cs-mjval-readonly--always">∞ Toujours prêt · ne consomme aucun emplacement du Deck</div>' : ''}
-        ${!_spellStatsChecked(s) ? '<div class="cs-mjval-readonly">◌ Hors statistiques</div>' : ''}
-        <textarea class="note" id="s-mj-notes" placeholder="Notes / restrictions…">${s?.mjNotes || ''}</textarea>
-      `;
-    })()}
+          ${(() => {
+            const vs = _sortValidationState(s);
+            if (!STATE.isAdmin) return `
+              <input type="hidden" id="s-pm-override" value="${_esc(s?.pmOverride ?? '')}">
+              ${s?.alwaysPrepared ? '<div>Toujours prêt · ne consomme aucun emplacement du deck</div>' : ''}
+              ${!_spellStatsChecked(s) ? '<div>Hors statistiques</div>' : ''}`;
+            const seg = (val, label) => `<button type="button" class="rs${vs === val ? ' on' : ''}" aria-pressed="${vs === val}" data-mjval="${val}" data-action="_csSetMjVal">${label}</button>`;
+            return `
+              <input type="hidden" id="s-mj-validation" value="${vs}">
+              <div class="res" role="group" aria-label="Statut du sort">
+                ${seg('ok', 'Validé')}${seg('pending', 'En attente')}${seg('no', 'Refusé')}
+              </div>
+              <label class="fld"><span>Coût imposé</span><input type="number" id="s-pm-override" min="0" value="${_esc(s?.pmOverride ?? '')}" placeholder="Auto"></label>
+              ${!_itemEditCtx ? `<label class="sw"><input type="checkbox" id="s-always-prepared" ${s?.alwaysPrepared ? 'checked' : ''}> <span>Toujours prêt <em>hors deck</em></span></label>` : ''}
+              <label class="sw"><input type="checkbox" id="s-mj-always-max" ${s?.mjAlwaysMax ? 'checked' : ''}><span>Valeur maximale des dés</span></label>
+              <label class="sw"><input type="checkbox" id="s-mj-auto-hit" ${s?.mjAutoHit ? 'checked' : ''}><span>Réussite automatique <em>sans jet</em></span></label>
+              <label class="sw"><input type="checkbox" id="s-apply-armor-set-bonuses" ${_armorSetBonusesChecked(s) ? 'checked' : ''}><span>Bonus de set du porteur <em>dégâts et soins</em></span></label>
+              <label class="sw"><input type="checkbox" id="s-count-in-stats" ${_spellStatsChecked(s) ? 'checked' : ''}><span>Compter dans les statistiques</span></label>
+            `;
+          })()}
+          <label class="fc-note">Notes de validation<textarea class="note" id="s-mj-notes" placeholder="Notes ou restrictions du MJ…">${_esc(s?.mjNotes || '')}</textarea></label>
         </div>
       </details>
-
     </aside>
-   </div><!-- /fb -->
+   </div>
 
+   ${_sortEditWasOk ? _revalidateBannerHtml() : ''}
    <footer class="ff">
-     <div class="hint" id="s-hint"><kbd>1</kbd>–<kbd>9</kbd> rune · <kbd>⇧</kbd>+chiffre retire · <kbd>⌘S</kbd> enregistrer</div>
+     <div class="hint" id="s-hint" aria-live="polite"></div>
+     <b id="fc-cost-short" aria-live="polite"></b>
+     <button type="button" class="cancel" data-action="closeModalDirect">Annuler</button>
      ${_forgeSaveNextHtml(idx, 'save is-next')}
-     <button type="button" class="save" data-action="saveSort" data-idx="${idx}">💾 Enregistrer le sort</button>
+     <button type="button" class="save" data-action="saveSort" data-idx="${idx}" aria-keyshortcuts="Control+s Meta+s" title="Enregistrer (Ctrl+S)">Enregistrer</button>
    </footer>
 
    </div><!-- /cs-spell-forge -->
-    </div><!-- /sh-admin-body -->
-   </div><!-- /sh-admin-modal -->
   `);
 
-  setTimeout(() => {
-    updateSortPM();
-    // Applique l'état initial des sections conditionnelles (Dégâts/Soin/CA, Drain,
-    // Invocation…) dès l'ouverture — sinon un sort déjà Drain affichait les onglets
-    // CA/Soin tant qu'on n'avait pas interagi.
-    _refreshConditionalSections();
-    _updateSortPreview();
-    // Listeners génériques pour rafraîchir la preview à chaque saisie
-    const modal = document.querySelector('.modal');
-    if (modal && !modal.dataset.previewBound) {
-      modal.dataset.previewBound = '1';
-      modal.addEventListener('input', (event) => {
-        const t = event.target;
-        if (t?.id === 's-nom') _setSortNameRequiredError(false);
-        if (t?.classList?.contains('s-maitrise-active-toggle')) return;
-        // Proxy d'override de formule (tiroir « régler ») : écrit dans le vrai input
-        // caché du store SANS re-rendre la fiche → garde le focus pendant la saisie.
-        if (t?.dataset?.ovr != null) {
-          const f = document.getElementById(t.dataset.ovr);
-          if (f) f.value = t.value;
-          return;
-        }
-        _updateSortPreview();
-      });
-      modal.addEventListener('change', (event) => {
-        const t = event.target;
-        // Les proxys de stat passent par le registre data-change central. Ne pas
-        // re-rendre ici avant que leur valeur ait été recopiée dans le store.
-        if (t?.dataset?.statproxy != null) {
-          return;
-        }
-        if (t?.classList?.contains('s-maitrise-active-toggle')) {
-          _setSpellMastery(t);
-        } else {
-          _updateSortPreview();
-        }
-        if (t?.id === 's-enchant-etat') _refreshEnchantStateTuning();
-      });
-      // Clic droit sur une tuile de rune → retire une occurrence (miroir du clic gauche).
-      modal.addEventListener('contextmenu', (event) => {
-        const rn = event.target?.closest?.('.cs-forge2 .rn[data-nom]');
-        if (!rn) return;
-        event.preventDefault();
-        runeDecrement(rn.dataset.nom);
-      });
-      // Emoji perso : Entrée dans le champ applique l'emoji saisi.
-      modal.addEventListener('keydown', (event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === 's') {
-          event.preventDefault();
-          const saveBtn = modal.querySelector('[data-action="saveSort"]');
-          if (saveBtn && !saveBtn.disabled) saveSort(Number(saveBtn.dataset.idx));
-          return;
-        }
-        if (event.target?.id === 's-icon-custom' && event.key === 'Enter') {
-          event.preventDefault(); _applyCustomSortIcon();
-        }
-      });
+  const modal = document.querySelector('.cs-forge2');
+  if (!modal) return;
+  _bindForge(modal);
+  _refreshConditionalSections();
+  _refreshEnchantStateTuning();
+  updateSortPM();
+  _forgeHint(null);
+  if (idx < 0) requestAnimationFrame(() => {
+    if (modal.isConnected && openSeq === _sortOpenSeq) modal.querySelector('#s-nom')?.focus({ preventScroll:true });
+  });
+  // La bibliothèque est chargée avant l’ouverture : une seule passe,
+  // et une empreinte stable dès le premier clic.
+  if (!_itemEditCtx) {
+    _sortModalBaseline = _snapshotSortModal();
+    if (idx >= 0) _sortEditBaseline = _sortPlayDraft();
+    setModalCloseGuard(_sortModalCloseGuard);
+  }
+}
+
+function _setForgePane(pane) {
+  const root = document.querySelector('.cs-forge2');
+  if (!root) return;
+  root.dataset.pane = pane;
+  root.querySelectorAll('.fc-panes button').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.pane === pane));
+  });
+}
+
+// Ne pas recréer le champ actif à la frappe ou au blur : le clic suivant
+// (un mode ou un autre champ) doit toujours arriver sur sa cible.
+function _refreshForgeReadings() {
+  const s = _buildSortFromDOM();
+  const c = _modalChar() || (_itemEditCtx ? _itemPreviewPlaceholderChar() : null);
+  if (!c) return;
+  const lines = computeSheetLines(_sortSheetState(s));
+  const ctx = buildLineCtx(lines, s, c);
+  document.querySelectorAll('#s-preview-body .ln[data-line]').forEach(line => {
+    const data = ctx[line.dataset.line];
+    if (!data?.value) return;
+    const label = line.querySelector('.ln-b b');
+    const source = line.querySelector('.ln-b s');
+    if (label) label.textContent = data.value;
+    if (source) source.textContent = data.source || '';
+  });
+  _syncForgeFacts(s, c);
+  _refreshRevalidateBanner(_sortPlayDraft(s));
+}
+
+function _bindForge(modal) {
+  modal.addEventListener('input', ({target:t}) => {
+    if (t.id === 's-nom') { _setSortNameRequiredError(false); return; }
+    if (t.tagName === 'SELECT' || t.type === 'checkbox' || ['s-mj-notes','s-effet','s-icon-custom'].includes(t.id)) return;
+    if (t.dataset.ovr) {
+      const field = document.getElementById(t.dataset.ovr);
+      if (field) field.value = t.value;
     }
-    if (idx < 0) {
-      const nameEl = document.getElementById('s-nom');
-      nameEl?.focus();
-      nameEl?.select?.();
+    if (t.id === 's-consumable-name' && t.value !== t.defaultValue) document.getElementById('s-consumable-id').value = '';
+    if (t.id === 's-pm-override') _syncForgeCost();
+    _refreshForgeReadings();
+  });
+  modal.addEventListener('change', ({target:t}) => {
+    if (t.dataset.change || t.id === 's-catid') return;
+    if (t.classList.contains('s-maitrise-active-toggle')) { _setSpellMastery(t); return; }
+    if (t.id === 's-enchant-etat') _refreshEnchantStateTuning();
+    if (t.tagName === 'SELECT' || t.type === 'checkbox') _updateSortPreview();
+  });
+  const button = node => node?.closest?.('.rn button[data-nom]');
+  for (const type of ['pointerover','focusin']) modal.addEventListener(type, ev => {
+    const target = button(ev.target);
+    if (target && target !== button(ev.relatedTarget) && ev.pointerType !== 'touch') _forgeHint(target);
+  });
+  for (const type of ['pointerout','focusout']) modal.addEventListener(type, ev => {
+    if (button(ev.target) && !button(ev.relatedTarget)) _forgeHint(null);
+  });
+  modal.addEventListener('contextmenu', event => {
+    const rn = event.target.closest('.rn[data-nom]');
+    if (!rn) return;
+    event.preventDefault();
+    runeDecrement(rn.dataset.nom);
+  });
+  modal.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || document.querySelector('.cs-forge-guard')) return;
+    if (event.key === 'Escape' && modal.querySelector('#s-icon-picker')?.style.display === 'block') {
+      event.stopPropagation();
+      _toggleSortIconPicker();
+      modal.querySelector('#s-icon-btn')?.focus();
+      return;
     }
-    // Populate les listes déroulantes d'état (affliction + enchantement).
-    // Au chargement initial, le dropdown n'a que l'option "— Aucun —" : la valeur
-    // saved-etat-id n'est pas encore "sélectionnée" dans le <select>. Après async
-    // populate, on re-render la preview pour qu'elle reflète l'état choisi.
-    Promise.all([
-      _populateAfflictionEtatSelect(),
-      _populateEnchantEtatSelect(),
-      _renderEnchantExtraSlots(),
-    ]).then(() => {
-      _refreshEnchantStateTuning();
-      _updateSortPreview();
-      // Garde anti-perte : baseline après stabilisation (dropdowns peuplés).
-      // Uniquement pour la forge de perso (le path item est empilé sur la boutique).
-      if (!_itemEditCtx) {
-        _sortModalBaseline = _snapshotSortModal();
-        if (idx >= 0) { try { _sortEditBaseline = _sortPlayDraft(); } catch { _sortEditBaseline = null; } }
-        setModalCloseGuard(_sortModalCloseGuard);
-      }
-    });
-  }, 50);
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      if (!event.repeat) modal.querySelector('[data-action="saveSort"]')?.click();
+      return;
+    }
+    if (event.target.id === 's-icon-custom' && event.key === 'Enter') {
+      event.preventDefault();
+      _applyCustomSortIcon();
+    }
+    if (event.repeat || event.target.closest('input, textarea, select, [contenteditable]')) return;
+    const key = /^(?:Digit|Numpad)([1-9])$/.exec(event.code);
+    const rune = key && RUNE_META[Number(key[1]) - 1];
+    if (!rune || modal.querySelector('.compose')?.offsetWidth === 0) return;
+    event.preventDefault();
+    _changeRune(rune.nom, event.shiftKey ? -1 : 1);
+  });
 }
 
 // Cache des états en mémoire pour éviter de retaper Firestore à chaque dropdown
 let _conditionsLibCache = null;
-let _stateRuneBudgetKey = '';   // « nbEnchantement|nbAffliction » des listes d'états affichées
 
 /** Source unique : lit world/conditions dans Firestore via le module partagé. */
 async function _loadAllConditions() {
@@ -3477,11 +3491,15 @@ function _conditionSupportsSpellUsage(condition, usage) {
 /** Remplit un <select> d'état (Enchantement OU Affliction) depuis la BDD.
  * `maxRunes` : runes disponibles pour cet état ; un état qui en coûte plus
  * (Invisible, Rage, Paralysé, Pétrifié : 2) est grisé avec son coût. */
-async function _populateConditionSelect(selectId, savedHiddenId, usage, maxRunes = Infinity) {
+function _populateConditionSelect(selectId, savedHiddenId, usage, maxRunes = Infinity) {
   const sel = document.getElementById(selectId);
-  if (!sel) return;
-  const savedVal = sel.value || document.getElementById(savedHiddenId)?.value || '';
-  const lib = await _loadAllConditions();
+  if (!sel || sel.dataset.budget === String(maxRunes)) return;
+  // Conserver le dernier choix explicite, y compris « Aucun ». Une réduction
+  // temporaire du nombre de runes ne doit pas détruire le brouillon.
+  if (!('wanted' in sel.dataset)) sel.dataset.wanted = document.getElementById(savedHiddenId)?.value || '';
+  const savedVal = sel.dataset.wanted;
+  sel.dataset.budget = String(maxRunes);
+  const lib = _conditionsLibCache || [];
   const filtered = lib.filter(c => _conditionSupportsSpellUsage(c, usage) || c.id === savedVal);
   if (!lib.length) {
     sel.innerHTML = `<option value="">⚠️ Aucun état en BDD — ouvrir le VTT une fois pour initialiser</option>`;
@@ -3498,11 +3516,13 @@ async function _populateConditionSelect(selectId, savedHiddenId, usage, maxRunes
       const tooCostly = cost > maxRunes;
       const costLbl = cost > 1 ? ` (${cost} runes${tooCostly ? ` ${runeFamily} requises` : ''})` : '';
       const selected = c.id === savedVal && !tooCostly;
-      return `<option value="${c.id}" title="${_esc(c.desc||'')}" ${selected?'selected':''} ${tooCostly?'disabled':''}>${c.icon||''} ${c.label}${costLbl}</option>`;
+      return `<option value="${_esc(c.id)}" title="${_esc(c.desc||'')}" ${selected?'selected':''} ${tooCostly?'disabled':''}>${_esc(c.icon||'')} ${_esc(c.label)}${costLbl}</option>`;
     }).join('');
-  _updateEtatDesc(sel);
+  const extra = sel.classList.contains('s-enchant-extra');
+  if (extra) _updateEtatDesc(sel);
   sel.onchange = () => {
-    _updateEtatDesc(sel);
+    sel.dataset.wanted = sel.value;
+    if (extra) _updateEtatDesc(sel);
     // Un état d'Enchantement à 2 runes occupe les deux : moins d'états supplémentaires.
     if (selectId === 's-enchant-etat') _renderEnchantExtraSlots();
   };
@@ -3540,20 +3560,20 @@ function _populateEnchantEtatSelect()    { return _populateConditionSelect('s-en
 
 // États d'enchantement SUPPLÉMENTAIRES : 1 sélecteur par rune Enchantement en plus
 // du premier. Idempotent (ne reconstruit que si le nombre change → préserve les choix).
-async function _renderEnchantExtraSlots() {
+function _renderEnchantExtraSlots() {
   const container = document.getElementById('s-enchant-extra-slots');
   if (!container) return;
   // Le 1er état (s-enchant-etat) consomme 1 rune, ou 2 pour Invisible / Rage.
   const needed = Math.max(0, (_runeCountsEdit?.Enchantement || 0) - _selectedStateRuneCost('s-enchant-etat'));
   const existing = container.querySelectorAll('select.s-enchant-extra').length;
   if (existing === needed && container.dataset.rendered === '1') return;   // rien à refaire
-  const cur = [...container.querySelectorAll('select.s-enchant-extra')].map(s => s.value);
-  const saved = (i) => cur[i] ?? _enchantExtraSavedEdit[i] ?? '';
+  container.querySelectorAll('select.s-enchant-extra').forEach((el, i) => { _enchantExtraSavedEdit[i] = el.value; });
+  const saved = i => _enchantExtraSavedEdit[i] ?? '';
   container.dataset.rendered = '1';
   if (needed === 0) { container.innerHTML = ''; return; }
   container.innerHTML = Array.from({ length: needed }, (_, i) => `
-    <div class="form-group" style="margin-top:.55rem">
-      <label>État supplémentaire ${i + 2} <span style="color:var(--text-dim);font-weight:400;font-size:.7rem">— rune Enchantement n°${i + 2} · modulé par les runes</span></label>
+    <div class="form-group">
+      <label for="s-enchant-etat-${i + 1}">État ${i + 2}</label>
       <select class="input-field s-enchant-extra" id="s-enchant-etat-${i + 1}">
         <option value="">— Aucun —</option>
       </select>
@@ -3561,7 +3581,7 @@ async function _renderEnchantExtraSlots() {
     </div>`).join('');
   for (let i = 0; i < needed; i++) {
     // États supplémentaires : 1 rune chacun (un état à 2 runes se choisit en 1er).
-    await _populateConditionSelect(`s-enchant-etat-${i + 1}`, `s-enchant-etat-${i + 1}-saved`, 'enchantment', 1);
+    _populateConditionSelect(`s-enchant-etat-${i + 1}`, `s-enchant-etat-${i + 1}-saved`, 'enchantment', 1);
   }
 }
 // Liste ordonnée des états d'enchantement choisis (1er + supplémentaires non vides).
@@ -3630,17 +3650,11 @@ function _calcEnchantStateDmgAuto(s) {
   return `${1 + nbP}d4 +2`;
 }
 
-function _isRegenerationComboActive(counts = _runeCountsEdit) {
-  return (counts?.Protection || 0) > 0
-    && (counts?.Affliction || 0) > 0
-    && (document.getElementById('s-affliction-mode')?.value || 'dot') !== 'laceration';
-}
-
-function _isCoupChanceComboActive(counts = _runeCountsEdit) {
-  const actionMode = document.getElementById('s-action-mode')?.value || _actionModeEdit || 'reaction';
-  const hasReaction = (counts?.Réaction || 0) > 0
-    || ((counts?.[ACTION_RUNE] || 0) > 0 && actionMode === 'reaction');
-  return (counts?.Chance || 0) > 0 && hasReaction;
+// Avec Dispersion, l’Amplification produit plusieurs poses de la zone.
+// Garder le réglage de mouvement en mémoire si l'on retire Dispersion.
+function _forgeAmpMode(counts = _runeCountsEdit) {
+  if (!counts?.Amplification || counts.Dispersion || counts.Enchantement) return 'zone';
+  return document.getElementById('s-amp-mode')?.value || 'zone';
 }
 
 function _calcRegenerationAuto(s) {
@@ -3651,11 +3665,18 @@ function _calcRegenerationAuto(s) {
 }
 
 /** Re-style les boutons de type + ajuste la visibilité des sections conditionnelles. */
-function _applyTypeChange() {
+function _syncTypeButtons() {
   ['offensif', 'defensif', 'utilitaire'].forEach(t => {
     const btn = document.getElementById(`s-type-${t}`);
-    if (btn) btn.classList.toggle('on', _sortTypesEdit.has(t));
+    if (btn) {
+      btn.classList.toggle('on', _sortTypesEdit.has(t));
+      btn.setAttribute('aria-pressed', String(_sortTypesEdit.has(t)));
+    }
   });
+}
+
+function _applyTypeChange() {
+  _syncTypeButtons();
   _refreshConditionalSections();
   _updateSortPreview();
 }
@@ -3673,9 +3694,9 @@ function _refreshConditionalSections() {
   const hasEnchant  = (counts.Enchantement || 0) > 0;
   const hasAffliction = (counts.Affliction || 0) > 0;
   const protMode    = document.getElementById('s-prot-mode')?.value || 'ca';
-  const ampMode     = document.getElementById('s-amp-mode')?.value || 'zone';
-  const isDepl      = ampMode === 'deplacement';
-  const isCoupChance = _isCoupChanceComboActive(counts);
+  const isDepl = _forgeAmpMode(counts) === 'deplacement';
+  const combos = new Set(_activeCombos(_buildSortFromDOM()).map(combo => combo.id));
+  const isCoupChance = combos.has('coup_chance');
   const dSec = document.getElementById('s-degats-section');
   const sSec = document.getElementById('s-soin-section');
   // Affliction supprime les dégâts d'impact : la rune Puissance scale le DoT
@@ -3688,12 +3709,12 @@ function _refreshConditionalSections() {
   // l'affliction n'est PAS en suppression d'impact dans ce mode.
   const _afflMode = document.getElementById('s-affliction-mode')?.value || 'dot';
   const isLaceration = (counts.Lacération || 0) > 0 || (hasAffliction && _afflMode === 'laceration');
-  const isRegen = _isRegenerationComboActive(counts);
+  const isRegen = combos.has('regeneration');
   const hasAfflictionDebuff = hasAffliction && _afflMode !== 'laceration';
   if (dSec) dSec.style.display = ((isOffensive || isLaceration) && !isCoupChance && !hasAfflictionDebuff && !isDepl && !anyInvoc) ? '' : 'none';
   // Combo Drain : sort offensif + Protection → la Protection devient un vol de vie %.
   // On masque alors le choix CA/Soin et leurs montants, et on affiche l'indicateur.
-  const isDrain   = isOffensive && hasProt;
+  const isDrain = combos.has('drain');
   const isAmpSupportHeal = isSupport && hasAmp && !isDepl && !hasProt;
   const protSec = document.getElementById('s-prot-section');
   const affSec = document.getElementById('s-affliction-section');
@@ -3708,22 +3729,14 @@ function _refreshConditionalSections() {
   if (affSec)  affSec.style.display  = (hasAffliction && !isRegen) ? '' : 'none';
   if (regenSec)  regenSec.style.display  = isRegen ? '' : 'none';
   if (enchantSec) enchantSec.style.display = hasEnchant ? '' : 'none';
-  // Nombre de runes modifié : les états à 2 runes deviennent (in)disponibles.
-  const runeBudgetKey = `${_runeCountsEdit?.Enchantement || 0}|${_runeCountsEdit?.Affliction || 0}`;
-  if (_conditionsLibCache && runeBudgetKey !== _stateRuneBudgetKey) {
-    _stateRuneBudgetKey = runeBudgetKey;
-    _populateAfflictionEtatSelect();
-    _populateEnchantEtatSelect().then(() => { if (hasEnchant) _renderEnchantExtraSlots(); });
-  }
-  if (hasEnchant) _renderEnchantExtraSlots();   // (re)génère 1 select par rune Enchantement en plus
-  // Avec Enchantement, l'Amplification BOOSTE l'effet (portée/déplacement de l'état) :
-  // pas de choix de mode zone/déplacement → on masque la section et on force « zone ».
+  // Les options ne sont reconstruites que si le budget de leur rune change.
+  _populateAfflictionEtatSelect();
+  _populateEnchantEtatSelect();
+  _renderEnchantExtraSlots();
   if (ampSec) ampSec.style.display = (hasAmp && !hasEnchant) ? '' : 'none';
-  if (hasEnchant) {
-    const ampHidden = document.getElementById('s-amp-mode');
-    if (ampHidden && ampHidden.value !== 'zone') ampHidden.value = 'zone';
-  }
-  if (affModes)  affModes.style.display  = isRegen ? 'none' : '';
+  if (affModes) affModes.style.display = isRegen || combos.has('sentinelle') ? 'none' : '';
+  const note = document.getElementById('s-affliction-sentinelle-note');
+  if (note) note.style.display = combos.has('sentinelle') ? '' : 'none';
   // Note de combo « Lacération portée » : Enchantement (État) + Affliction Lacération
   // (hors Sentinelle). Prévient le joueur que la Lacération est conférée à l'allié.
   const portedNote = document.getElementById('s-affliction-ported-note');
@@ -3760,7 +3773,7 @@ function _refreshConditionalSections() {
     }
   }
   // Section Invocation générique : rune Invocation seule (hors combos Sentinelle/Arme invoquée)
-  const hasInvoc = anyInvoc && !(counts.Affliction > 0) && !(counts.Enchantement > 0);
+  const hasInvoc = anyInvoc && !combos.has('sentinelle') && !combos.has('arme_invoquee');
   const iSec = document.getElementById('s-invocation-section');
   if (iSec) iSec.style.display = hasInvoc ? '' : 'none';
   if (hasInvoc) _refreshInvocationDerived();
@@ -4474,8 +4487,7 @@ function _selectActionMode(mode) {
     const t = btn.querySelector('div');
     if (t) t.style.color = active ? textColor(col) : 'var(--text-dim)';
   });
-  _refreshRunesSection?.(ACTION_RUNE);
-  _updateSortPreview();
+  _refreshRunesSection(ACTION_RUNE);
 }
 
 // Mode d'une rune Protection précise (multi-modes). `val` = « index:mode ».
@@ -4490,8 +4502,7 @@ function _selectProtModeAt(val) {
   _refreshConditionalSections();
   const dureeSec = document.getElementById('s-duree-base-section');
   if (dureeSec) dureeSec.style.display = _needsDureeBase(_buildSortFromDOM()) ? '' : 'none';
-  _refreshRunesSection?.('Protection');
-  _updateSortPreview();
+  _refreshRunesSection('Protection');
 }
 
 function _selectProtMode(mode) {
@@ -4523,75 +4534,121 @@ function _selectProtMode(mode) {
     const s = _buildSortFromDOM();
     dureeSec.style.display = _needsDureeBase(s) ? '' : 'none';
   }
-  // Re-render des runes actives pour que la carte Protection reflète le mode courant
-  // (CA → "+2 CA · sur 1 cible (2 tours)" / Soin → "+1d4 soin · sur 1 cible")
-  _refreshRunesSection?.('Protection');
-  _updateSortPreview();
+  _refreshRunesSection('Protection');
 }
 
-export function runeIncrement(nom) {
-  _runeCountsEdit = _runeCountsEdit||{};
-  if (nom === ACTION_RUNE && (_runeCountsEdit[ACTION_RUNE] || 0) > 0) {
-    _refreshRunesSection(nom);
+// Une comparaison n'ajoute pas de rune : on évalue les mêmes lignes sur
+// une copie du brouillon, sans toucher au formulaire ni à la fiche.
+function _forgeMetrics(s, c) {
+  const lines = computeSheetLines(_sortSheetState(s));
+  const ctx = buildLineCtx(lines, s, c);
+  const values = new Map();
+  for (const l of lines) {
+    if (l.id === 'mods') {
+      l.chips.forEach(name => values.set(name, ctx.mods.chipLabels[name]));
+    } else if (l.id !== 'hit' && !l.sub && ctx[l.id]?.value) {
+      values.set(l.id, ctx[l.id].value);
+    }
+  }
+  if (_needsDureeBase(s)) values.set('Durée', plural(_calcSortDuree(s), 'tour'));
+  return values;
+}
+
+function _forgeCompare(name, delta) {
+  const next = _nextRune(name, delta);
+  if (!next) return delta > 0 ? _blockedRuneMessage(name) : '';
+  const c = _modalChar() || (_itemEditCtx ? _itemPreviewPlaceholderChar() : null);
+  if (!c) return '';
+  const s = _buildSortFromDOM();
+  const candidate = {
+    ...s,
+    runes:_buildRunesFromCounts(next.counts),
+    types:next.types,
+    actionMode:next.counts[ACTION_RUNE] ? _actionModeEdit : null,
+    ampMode:_forgeAmpMode(next.counts),
+    deplacement:_forgeAmpMode(next.counts) === 'deplacement' ? _deplPayload(_deplModeEdit) : null,
+  };
+  const res = _editCostResId();
+  const price = counts => _forgePrice(counts, res, !!s.noyau).label;
+  const before = _forgeMetrics(s, c);
+  const after = _forgeMetrics(candidate, c);
+  const change = [...after].find(([key, v]) => before.get(key) !== v);
+  const sameCrit = name === 'Chance' && _calcChance(s)?.rc === _calcChance(candidate)?.rc;
+  const removed = [...before].find(([key]) => !after.has(key));
+  const detail = sameCrit ? 'Seuil de critique inchangé'
+    : change ? [before.get(change[0]), change[1]].filter(Boolean).join(' → ')
+    : removed ? `${removed[1]} retiré`
+    : name === 'Puissance' && s.afflictionDotFormula ? 'Formule personnalisée'
+    : name === 'Chance' || name === 'Concentration' ? 'Seuil inchangé'
+    : 'Aucun changement des valeurs affichées';
+  const from = price(_runeCountsEdit), to = price(next.counts);
+  const cost = from === to ? to : `${from} → ${to}`;
+  return `${delta > 0 ? '+' : '−'} ${name} : ${detail} · ${cost}`;
+}
+
+function _forgeHint(button) {
+  const hint = document.getElementById('s-hint');
+  if (!hint) return;
+  const name = button?.dataset.nom;
+  const message = name && _forgeCompare(name, button.classList.contains('rn-m') ? -1 : 1);
+  hint.textContent = message || 'Survole une rune pour comparer. Clic droit pour la retirer.';
+  hint.classList.toggle('is-preview', !!message);
+}
+
+function _nextRune(name, delta) {
+  const limit = STATE.isAdmin || _itemEditCtx ? Infinity : _spellRuneLimit();
+  return runeStep(_runeCountsEdit || {}, _sortTypesEdit, name, delta, limit);
+}
+
+function _changeRune(name, delta) {
+  const next = _nextRune(name, delta);
+  if (!next) {
+    if (delta > 0) showNotif(_blockedRuneMessage(name), 'info');
     return;
   }
-  // Limite de runes d'effet par personnage (le MJ et les contextes spéciaux
-  // — actions d'objet/invocation — ne sont pas limités).
-  if (!STATE.isAdmin && !_itemEditCtx) {
-    const total = Object.values(_runeCountsEdit).reduce((a, b) => a + b, 0);
-    const limit = _spellRuneLimit();
-    if (total >= limit) {
-      showNotif(`Limite de runes d'effet atteinte (${limit}). Le MJ peut en débloquer.`, 'error');
-      return;
-    }
-  }
-  const prevCnt = _runeCountsEdit[nom] || 0;
-  _runeCountsEdit[nom] = prevCnt + 1;
-  // Intelligence : la 1ère Protection suggère la branche Soutien ; la 1ère Puissance
-  // suggère Offensif (dégâts par défaut — le MJ/joueur peut décocher pour l'utiliser
-  // sur un DoT / enchantement / invocation sans dégâts directs).
-  if (prevCnt === 0 && _sortTypesEdit) {
-    if (nom === 'Protection' && !_sortTypesEdit.has('defensif')) {
-      _sortTypesEdit.add('defensif');
-      _applyTypeChange();
-    } else if (nom === 'Puissance' && !_sortTypesEdit.has('offensif')) {
-      _sortTypesEdit.delete('utilitaire');
-      _sortTypesEdit.add('offensif');
-      _applyTypeChange();
-    }
-  }
-  _refreshRunesSection(nom);
+  _runeCountsEdit = next.counts;
+  _sortTypesEdit = new Set(next.types);
+  _syncTypeButtons();
+  _refreshRunesSection(name);
+  const row = [...document.querySelectorAll('#cs-runes-section .rn')].find(r => r.dataset.nom === name);
+  if (!row) return;
+  if (!next.counts[name] && document.activeElement === row.querySelector('.rn-m')) row.querySelector('.rn-add')?.focus({ preventScroll:true });
+  _forgeHint(row.querySelector('button:hover, button:focus-visible'));
 }
 
-export function runeDecrement(nom) {
-  _runeCountsEdit = _runeCountsEdit||{};
-  if ((_runeCountsEdit[nom]||0) <= 0) return;
-  _runeCountsEdit[nom]--;
-  if (_runeCountsEdit[nom] === 0) delete _runeCountsEdit[nom];
-  _refreshRunesSection(nom);
+function _blockedRuneMessage(name) {
+  return name === ACTION_RUNE && _runeCountsEdit?.[name] > 0
+    ? 'Un seul Déclenchement. Choisis Réaction ou Action bonus dans les effets.'
+    : `Limite atteinte (${_spellRuneLimit()}). Retire une rune ou demande au MJ d’en débloquer.`;
 }
 
-// MJ : débloque / retire des runes d'effet pour l'hôte courant (perso ou PNJ).
+export function runeIncrement(nom) { _changeRune(nom, 1); }
+export function runeDecrement(nom) { _changeRune(nom, -1); }
+
+// Le quota concerne la fiche, et non le brouillon. Ne l’afficher comme
+// modifié qu’après confirmation de la sauvegarde, y compris pour un PNJ.
 async function _mjAdjRuneLimit(delta) {
-  if (!STATE.isAdmin) return;
-  const c = _getCurrentSpellChar(); if (!c) return;
-  const cur  = parseInt(c.maxRunes);
-  const base = Number.isFinite(cur) ? cur : 1;
+  if (!STATE.isAdmin || _itemEditCtx || !_sortHostUnchanged()) return;
+  const c = _getCurrentSpellChar();
+  const quota = document.querySelector('.cs-forge2 .fc-quota');
+  if (!c || !quota || quota.hasAttribute('aria-busy')) return;
+  const base = _spellRuneLimit();
   const next = Math.max(0, Math.min(20, base + (parseInt(delta) || 0)));
   if (next === base) return;
-  c.maxRunes = next;
-  await trySave(spellHostCollection(c), c.id, { maxRunes: next }).catch(() => {});
-  _refreshRunesSection();
-  showNotif(`🔮 Runes d'effet débloquées : ${next} pour ${_esc(c.nom || 'ce perso')}`, 'success');
+  quota.setAttribute('aria-busy','true');
+  try {
+    if (!await trySave(spellHostCollection(c), c.id, { maxRunes: next })) return;
+    c.maxRunes = next;
+    if (!quota.isConnected) return;
+    _syncRuneGrid(_editCostResId());
+    showNotif(`${_esc(c.nom || 'Fiche')} : ${plural(next, 'rune')} d’effet`, 'success');
+  } finally {
+    quota.removeAttribute('aria-busy');
+  }
 }
 
-/**
- * Re-render la section runes complète + sync les sections conditionnelles + PM + preview.
- * Appelée après chaque incrément/décrément. Évite la désync entre carte active et picker.
- */
+// Synchroniser les réglages conditionnels et les effets sans remonter la grille.
 function _refreshRunesSection(changedNom) {
-  const section = document.getElementById('cs-runes-section');
-  if (section) section.innerHTML = _renderRunesSection();
   // Sections conditionnelles (rune X > 0 → section X visible)
   const cnt = _runeCountsEdit[changedNom] || 0;
   const sectionMap = {
@@ -4605,16 +4662,6 @@ function _refreshRunesSection(changedNom) {
   if (sectionId) {
     const el = document.getElementById(sectionId);
     if (el) el.style.display = cnt > 0 ? '' : 'none';
-  }
-  // Combo Sentinelle (Affliction + Invocation) : masque les branches d'affliction
-  // (DoT/État/Lacération) et affiche une note — c'est une invocation de sentinelle.
-  {
-    const isSentinelle = (_runeCountsEdit['Affliction'] || 0) > 0 && (_runeCountsEdit['Invocation'] || 0) > 0;
-    const isRegen = _isRegenerationComboActive(_runeCountsEdit);
-    const modesEl = document.getElementById('s-affliction-modes');
-    const noteEl  = document.getElementById('s-affliction-sentinelle-note');
-    if (modesEl) modesEl.style.display = (isSentinelle || isRegen) ? 'none' : '';
-    if (noteEl)  noteEl.style.display  = isSentinelle ? '' : 'none';
   }
   // Plus aucune rune Amplification → on repasse en mode Zone (évite un état
   // « déplacement » fantôme sans rune, qui supprimerait zone/dégâts à tort).
@@ -4789,6 +4836,7 @@ function _bindSortIconPickerOutsideClose() {
     if (!picker || picker.style.display === 'none') return;
     if (picker.contains(e.target) || btn?.contains(e.target)) return;
     picker.style.display = 'none';
+    btn?.setAttribute('aria-expanded','false');
   }, true);
 }
 
@@ -4796,6 +4844,7 @@ function _toggleSortIconPicker() {
   _bindSortIconPickerOutsideClose();
   const picker = document.getElementById('s-icon-picker');
   if (!picker) return;
+  document.getElementById('s-icon-btn')?.setAttribute('aria-expanded', String(picker.style.display === 'none'));
   if (picker.style.display !== 'none') { picker.style.display = 'none'; return; }
   // Génère le contenu à l'ouverture (au cas où la sélection courante a changé)
   const current = document.getElementById('s-icon')?.value || '';
@@ -4830,6 +4879,8 @@ function _pickSortIcon(icon) {
   if (hidden) hidden.value = icon;
   if (btn)    btn.textContent = icon || '🔮';
   if (picker) picker.style.display = 'none';
+  btn?.setAttribute('aria-expanded','false');
+  btn?.focus({ preventScroll:true });
   // Met à jour la preview live
   _updateSortPreview();
 }
@@ -4903,7 +4954,7 @@ function _selectCostRes(btn) {
   const res = SPELL_COST_RESOURCES.some(r => r.id === btn?.dataset?.res) ? btn.dataset.res : 'pm';
   const hidden = document.getElementById('s-cost-resource');
   if (hidden) hidden.value = res;
-  document.querySelectorAll('.cs-forge2 .res .rs, .cs-spell-cost-res-btn').forEach(b => {
+  document.querySelectorAll('.cs-forge2 .res .rs[data-res], .cs-spell-cost-res-btn').forEach(b => {
     const on = b.dataset.res === res;
     b.classList.toggle('on', on);
     b.classList.toggle('is-on', on);
@@ -4915,58 +4966,48 @@ function _selectCostRes(btn) {
 // Coût total d'un sort dans une ressource : somme du noyau et de ses runes,
 // chaque brique ayant son coût propre configuré par le MJ (world/spell_system.costTable).
 function _sortCostTotal(hasNoyau, runeCounts, resId) {
-  if (resId === 'none') return 0;
-  let total = hasNoyau ? spellRuneCost('__noyau', resId) : 0;
-  for (const [rune, cnt] of Object.entries(runeCounts || {})) {
-    total += spellRuneCost(rune, resId) * (cnt || 0);
+  return compositionCosts(hasNoyau, runeCounts, resId).total;
+}
+
+function _syncForgeCost() {
+  const resId = _editCostResId();
+  const price = _forgePrice(_runeCountsEdit, resId, !!document.getElementById('s-noyau')?.value);
+  const { vm } = price;
+  const pmEl = document.getElementById('s-pm');
+  if (!pmEl) return;
+  pmEl.value = price.total;
+  document.getElementById('s-pm-display').textContent = resId === 'none' ? 'Gratuit' : vm.pm;
+  document.getElementById('s-pm-unit').textContent = resId === 'none' ? '' : vm.resLabel;
+  document.getElementById('s-pm-breakdown').innerHTML = _renderPmBreakdown(price);
+  const costInput = document.getElementById('s-pm-override');
+  if (costInput) costInput.disabled = resId === 'none';
+  const compact = document.getElementById('fc-cost-short');
+  if (compact) compact.textContent = price.label;
+}
+
+function _syncForgeFacts(s, c) {
+  const facts = document.getElementById('s-playline');
+  if (!facts) return;
+  const items = spellFacts(s, c).filter(item => item.k !== 'Coût' && item.kind !== 'item');
+  facts.innerHTML = items.map(({k,v}) => `<div><dt>${_esc(k)}</dt><dd>${_esc(v)}</dd></div>`).join('');
+  const cost = document.getElementById('fc-consumption');
+  if (cost) {
+    cost.hidden = !s.consumable;
+    if (s.consumable) cost.textContent = `${s.consumable.qty} × ${s.consumable.nom}${s.consumable.required ? ' requis' : ' facultatif'}`;
   }
-  return total;
 }
 
 export function updateSortPM() {
-  const noyau = document.getElementById('s-noyau')?.value||'';
-  const resId = _editCostResId();
-  const res  = spellCostRes({ costResource: resId });
-  const pm = _sortCostTotal(!!noyau, _runeCountsEdit, resId);
-  const pmEl = document.getElementById('s-pm');
-  const dispEl = document.getElementById('s-pm-display');
-  const unitEl = document.getElementById('s-pm-unit');
-  if (pmEl)   pmEl.value = pm;   // coût de base, seul stocké
-  // Affiché : coût réellement payé (réduction du set incluse), comme la liste et la fiche.
-  if (dispEl) dispEl.textContent = spellVM({ pm, costResource: resId }, _forgePmDelta()).pm ?? pm;
-  if (unitEl) unitEl.textContent = res.label;
-  const bd = document.getElementById('s-pm-breakdown');
-  if (bd) bd.innerHTML = _renderPmBreakdown();
-  // Ligne jouable (Action · 1 cible / Réaction · zone 6×3 · concentration)
-  const plEl = document.getElementById('s-playline');
-  if (plEl) plEl.textContent = _sortPlayLine();
-  // Badge de validation MJ dans le résumé du <details>
+  _syncRuneGrid(_editCostResId());
+  _syncForgeCost();
   const badge = document.getElementById('s-mj-badge');
   if (badge) {
-    // Joueur : pas de sélecteur MJ → statut réel du sort édité (pas « En attente » par défaut).
     const vs = document.getElementById('s-mj-validation')?.value
       || (_sortEditIdx >= 0 && !_itemEditCtx ? _sortValidationState((_getCurrentSpellChar()?.deck_sorts || [])[_sortEditIdx]) : 'pending');
     badge.className = 'st ' + (vs === 'ok' ? 'ok' : vs === 'no' ? 'no' : 'pd');
-    badge.textContent = vs === 'ok' ? '✅ Validé' : vs === 'no' ? '❌ Refusé' : '⏳ En attente';
+    badge.textContent = vs === 'ok' ? 'Validé' : vs === 'no' ? 'Refusé' : 'En attente';
   }
   _updateSortPreview();
-}
-
-// Ligne jouable résumée depuis l'état d'édition courant (runes + modes).
-function _sortPlayLine() {
-  const ct = _runeCountsEdit || {};
-  const cnt = (n) => ct[n] || 0;
-  const bits = [];
-  bits.push(cnt(ACTION_RUNE) ? (_actionModeEdit === 'action_bonus' ? 'Action bonus' : 'Réaction') : 'Action');
-  const a = cnt('Amplification'), d = cnt('Dispersion');
-  const ampMode = document.getElementById('s-amp-mode')?.value || 'zone';
-  if (a && d) bits.push(`zone ${_ampLength(a)}×${_ampLength(d)}`);
-  else if (a && ampMode === 'zone') bits.push(`ligne ${_ampLength(a)}`);
-  else if (a && ampMode === 'deplacement') bits.push('déplacement');
-  else if (d) bits.push(`${1 + d} cibles`);
-  else bits.push('1 cible');
-  if (cnt('Concentration')) bits.push('concentration');
-  return bits.join(' · ');
 }
 
 // ── Objet consommable requis par un sort ────────────────────────────────────
@@ -4974,17 +5015,19 @@ function _sortPlayLine() {
 // Le catalogue (boutique, session-live → lecture ~gratuite) alimente le datalist
 // pour choisir l'objet ; on stocke { itemId, nom, qty, required }.
 let _consumableCatalog = [];
-let _consumableCatalogLoaded = false;
 async function _ensureConsumableCatalog() {
-  if (_consumableCatalogLoaded) return _consumableCatalog;
+  const adventure = getCurrentAdventureId();
   try {
-    const items = await loadCollection('shop');
+    const items = getCachedCollection('shop') || await loadCollection('shop');
+    if (getCurrentAdventureId() !== adventure) return [];
     _consumableCatalog = (items || [])
-      .map(it => ({ id: it.id, nom: (it.nom || it.name || '').trim() }))
+      .map(it => ({ id:it.id, nom:String(it.nom || it.name || '').trim() }))
       .filter(x => x.nom)
-      .sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
-  } catch { _consumableCatalog = []; }
-  _consumableCatalogLoaded = true;
+      .sort((a,b) => a.nom.localeCompare(b.nom,'fr'));
+  } catch (error) {
+    console.warn('[forge] catalogue des consommables indisponible', error);
+    if (adventure === getCurrentAdventureId()) _consumableCatalog = [];
+  }
   return _consumableCatalog;
 }
 
@@ -4999,7 +5042,7 @@ function _consumableSectionHtml(s) {
   const opts = _consumableCatalog.map(x => `<option value="${_esc(x.nom)}"></option>`).join('');
   return `
     <div class="cs-consumable" role="group" aria-label="Objet consommé au lancement">
-      <span class="cs-consumable-hd">🧪 Objet consommé au lancement</span>
+      <label class="cs-consumable-hd" for="s-consumable-name">Objet consommé au lancement</label>
       <div class="cs-consumable-row">
         <input type="text" id="s-consumable-name" list="s-consumable-list" value="${_esc(nom)}"
           placeholder="Aucun objet requis" autocomplete="off"
@@ -5077,8 +5120,8 @@ function _buildSortFromDOM() {
     zoneW: null,
     zoneH: null,
     dureeBase: dureeBase >= 2 ? dureeBase : null,
-    deplacement: _deplPayload(deplMode),
-    ampMode: document.getElementById('s-amp-mode')?.value || 'zone',
+    deplacement: _forgeAmpMode() === 'deplacement' ? _deplPayload(deplMode) : null,
+    ampMode: _forgeAmpMode(),
     zoneShape: ZONE_SHAPES.includes(_zoneShapeEdit) ? _zoneShapeEdit : 'rect',
     // Portée + stats overrides : doivent être lus du DOM pour que la preview live
     // et les chips auto reflètent la sélection courante (sinon auto-dérivation kick in).
@@ -5131,7 +5174,15 @@ function _snapshotSortModal() {
   try {
     return document.getElementById('s-classic-form')
       ? JSON.stringify(_buildClassicSortFromDOM())
-      : JSON.stringify(_buildSortFromDOM());
+      : JSON.stringify({
+        ..._buildSortFromDOM(),
+        nom:document.getElementById('s-nom')?.value,
+        catId:document.getElementById('s-catid')?.value,
+        costResource:_editCostResId(),
+        pmOverride:_forgeOverride(),
+        mjAlwaysMax:!!document.getElementById('s-mj-always-max')?.checked,
+        mjAutoHit:!!document.getElementById('s-mj-auto-hit')?.checked,
+      });
   } catch { return null; }
 }
 function _sortModalIsDirty() {
@@ -5143,39 +5194,53 @@ function _sortModalIsDirty() {
 // Confirmation INLINE, superposée à la forge SANS remplacer son DOM (contrairement à
 // confirmModal/pushModal qui détruirait les saisies). « Continuer » garde tout intact.
 function _forgeDirtyPrompt({ saveLabel, discardLabel, onSave, onDiscard }) {
-  const modal = document.querySelector('.modal');
-  if (!modal) return false;                                   // pas de forge → laisse faire
-  if (modal.querySelector('.cs-forge-guard')) return true;    // confirmation déjà affichée
+  const modal = document.getElementById('modal-box');
+  if (!modal) return false;
+  if (modal.querySelector('.cs-forge-guard')) return true;
+  const previous = document.activeElement;
+  const title = document.getElementById('s-nom')?.value?.trim() || 'ce sort';
   const layer = document.createElement('div');
   layer.className = 'cs-forge-guard';
   layer.innerHTML = `
-    <div class="cs-forge-guard-box" role="alertdialog" aria-modal="true">
-      <div class="cs-forge-guard-ico">⚠️</div>
-      <div class="cs-forge-guard-title">Modifications non enregistrées</div>
-      <div class="cs-forge-guard-msg">Des modifications de ce sort ne sont pas enregistrées.</div>
+    <div class="cs-forge-guard-box" role="alertdialog" aria-modal="true" aria-labelledby="fc-guard-heading" aria-describedby="fc-guard-text">
+      <div id="fc-guard-heading" class="cs-forge-guard-title">Garder les modifications ?</div>
+      <div id="fc-guard-text" class="cs-forge-guard-msg">Les changements apportés à <b>${_esc(title)}</b> ne sont pas enregistrés.</div>
       <div class="cs-forge-guard-btns">
-        <button type="button" class="cs-forge-guard-save">${saveLabel}</button>
+        <button type="button" class="cs-forge-guard-save">${_esc(saveLabel)}</button>
         <div class="cs-forge-guard-btns-row">
-          <button type="button" class="cs-forge-guard-close">${discardLabel}</button>
+          <button type="button" class="cs-forge-guard-close">${_esc(discardLabel)}</button>
           <button type="button" class="cs-forge-guard-cancel">Continuer l’édition</button>
         </div>
       </div>
     </div>`;
   modal.appendChild(layer);
-  const cancel = () => layer.remove();
-  // Enregistrer : délègue à saveSort (qui valide nom/noyau). Si la save échoue
-  // (ex. nom manquant), la forge reste ouverte avec l'erreur.
-  layer.querySelector('.cs-forge-guard-save').addEventListener('click', () => { layer.remove(); onSave(); });
-  layer.querySelector('.cs-forge-guard-close').addEventListener('click', () => { layer.remove(); onDiscard(); });
-  layer.querySelector('.cs-forge-guard-cancel').addEventListener('click', cancel);
-  layer.addEventListener('click', (e) => { if (e.target === layer) cancel(); });
+  const dismiss = () => layer.remove();
+  const cancel = () => {
+    dismiss();
+    previous?.focus?.({preventScroll:true});
+  };
+  const save = layer.querySelector('.cs-forge-guard-save');
+  const stay = layer.querySelector('.cs-forge-guard-cancel');
+  save.addEventListener('click', () => { dismiss(); onSave(); });
+  layer.querySelector('.cs-forge-guard-close').addEventListener('click', () => { dismiss(); onDiscard(); });
+  stay.addEventListener('click', cancel);
+  layer.addEventListener('click', e => { if (e.target === layer) cancel(); });
+  layer.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.stopPropagation(); cancel(); }
+    if (e.key === 'Tab' && ((e.shiftKey && e.target === save) || (!e.shiftKey && e.target === stay))) {
+      e.preventDefault();
+      e.stopPropagation();
+      (e.shiftKey ? stay : save).focus();
+    }
+  });
+  stay.focus({preventScroll:true});
   return true;
 }
 
 function _sortModalCloseGuard() {
   if (!_sortModalIsDirty()) return false;   // rien à perdre → fermeture normale
   return _forgeDirtyPrompt({   // true : bloque la fermeture immédiate
-    saveLabel: '💾 Enregistrer et fermer',
+    saveLabel: 'Enregistrer et fermer',
     discardLabel: 'Fermer sans enregistrer',
     onSave: () => {
       const idx = Number(document.querySelector('.modal [data-action="saveSort"]')?.dataset.idx ?? -1);
@@ -5228,7 +5293,7 @@ function _forgeGo(target) {
   };
   if (!_sortModalIsDirty()) { go(); return; }
   _forgeDirtyPrompt({
-    saveLabel: '💾 Enregistrer et changer de sort',
+    saveLabel: 'Enregistrer et changer de sort',
     discardLabel: 'Changer sans enregistrer',
     onSave: async () => { if (await saveSort(_sortEditIdx)) go(); },
     onDiscard: go,
@@ -5271,13 +5336,17 @@ function _updateSortPreview() {
     const n = slot.firstElementChild; if (n) store.appendChild(n);
   });
   const s = _buildSortFromDOM();
+  _syncForgeFacts(s, c);
   // Refonte « lire = régler » : une ligne par effet, éditée sur place (proxys
   // data-ovr/data-statproxy → store) + tiroirs qui relocalisent les contrôles
   // complexes du store. Repli sur l'ancien résumé en cas d'erreur.
   try {
     const sheetLines = computeSheetLines(_sortSheetState(s));
     body.className = 'lines cs-sheet-lines';
-    body.innerHTML = renderSheetLines(sheetLines, buildLineCtx(sheetLines, s, c), _sortTunedEdit, {});
+    const mastery = sheetLines.find(l => l.mastery)?.mastery;
+    body.innerHTML = renderSheetLines(sheetLines, buildLineCtx(sheetLines, s, c), _sortTunedEdit, {
+      masteryHtml:mastery ? `<span class="cs-forge-slot" data-slot="s-maitrise-${mastery}"></span>` : '',
+    });
     // ② Relocalise les contrôles requis dans les tiroirs « régler » ouverts.
     if (store) body.querySelectorAll('.cs-forge-slot[data-slot]').forEach(slot => {
       const node = document.getElementById(slot.dataset.slot);
@@ -5303,7 +5372,7 @@ function _updateSortPreview() {
 
   // La Résonance : circuit de combos (MJ uniquement).
   const rez = STATE.isAdmin ? document.getElementById('cs-resonance') : null;
-  if (rez) rez.innerHTML = _renderResonance();
+  if (rez) rez.innerHTML = _renderResonance(s);
 
   _refreshRevalidateBanner(_sortPlayDraft(s));
 }
@@ -5316,9 +5385,9 @@ function _sortPlayDraft(s = _buildSortFromDOM()) {
 }
 
 function _revalidateBannerHtml() {
-  return `<div id="s-revalidate-banner" class="cs-forge-revalidate" hidden>
-      <span class="cs-forge-revalidate-ico">⚠️</span>
-      <span>Ce sort est <b>validé</b>. Tu modifies <b id="s-revalidate-what"></b> : l'enregistrer le renverra <b>en attente de validation MJ</b> et le retirera du Deck. Nom, icône, description et catégorie restent libres.</span>
+  return `<div id="s-revalidate-banner" class="cs-forge-revalidate" role="status" hidden>
+      <span>Ce sort quittera le deck et devra être validé par le MJ.</span>
+      <b id="s-revalidate-what"></b>
     </div>`;
 }
 
@@ -5331,6 +5400,8 @@ function _refreshRevalidateBanner(current) {
   banner.hidden = !changes.length;
   const what = document.getElementById('s-revalidate-what');
   if (what) what.textContent = changes.join(', ');
+  banner.title = changes.join(', ');
+  if (banner.closest('.cs-forge2')) return;
   const saveBtn = document.querySelector('.ff [data-action="saveSort"], #s-classic-form [data-action="saveSort"]');
   if (!saveBtn) return;
   if (!saveBtn.dataset.label) saveBtn.dataset.label = saveBtn.textContent;
@@ -5368,7 +5439,7 @@ function _setNoyauRequiredError(show, message = 'Sélectionne une rune noyau pou
   const section = document.querySelector('.cs-spell-section--noyau');
   const error   = document.getElementById('s-noyau-error');
   section?.classList.toggle('is-invalid', !!show);
-  document.querySelectorAll('.cs-noyau-btn').forEach(btn => {
+  document.querySelectorAll('.cs-noyau-btn, #cs-els .el').forEach(btn => {
     btn.setAttribute('aria-invalid', show ? 'true' : 'false');
   });
   if (error) {
@@ -5388,8 +5459,10 @@ function _requireNoyauSelection() {
     : 'Sélectionne une rune noyau pour enregistrer ce sort.';
   _setNoyauRequiredError(!valid, message);
   if (!valid) {
+    _setForgePane('compose');
     showNotif(message, 'error');
     document.querySelector('.cs-spell-section--noyau')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    document.querySelector('#cs-els .el:not(.lk)')?.focus({ preventScroll:true });
   }
   return valid;
 }
@@ -5407,10 +5480,13 @@ export function selectNoyau(el, noyauId, noyauLabel, noyauColor) {
     el.setAttribute('aria-disabled', 'true');
     el.title = "Élément non débloqué sur ta fiche";
   }
-  _syncElementChips();   // maj on/pri sur les chips .el
+  _writePrimaryCore(noyauLabel);
+}
+
+function _writePrimaryCore(noyauLabel = '') {
   // Primaire = premier sélectionné → conserve s-noyau / s-noyau-id pour la compat.
   const primId  = _noyauIdsEdit[0] || '';
-  const primBtn = primId ? document.querySelector(`.cs-forge2 .els .el[data-noyau-id="${primId}"]`) : null;
+  const primBtn = [...document.querySelectorAll('#cs-els .el')].find(el => el.dataset.noyauId === primId);
   const inputLabel = document.getElementById('s-noyau');
   const inputId    = document.getElementById('s-noyau-id');
   if (inputId)    inputId.value    = primId;
@@ -5419,7 +5495,6 @@ export function selectNoyau(el, noyauId, noyauLabel, noyauColor) {
     : '';
   _setNoyauRequiredError(_noyauIdsEdit.length === 0);
   updateSortPM();
-  if (typeof _refreshAutoValChips === 'function') _refreshAutoValChips();
 }
 
 
@@ -5601,7 +5676,7 @@ async function _saveClassicSort(idx, btn = null) {
       _sortsTypeFilter = '';
       _sortsRuneFilter = '';
       _sortsNoyauFilter = '';
-      _sortsPmFilter = '';
+      _sortsPmFilter = _sortsActionFilter = _sortsCategory = '';
       _sortsView = 'all';
       _sortsSelKey = _spellCompareKey(spell, next.length - 1);   // fiche du sort créé
       const catId = spell.catId && (character.sort_cats || []).some(cat => cat.id === spell.catId)
@@ -5664,12 +5739,8 @@ export async function saveSort(idx, btn = null) {
       ? !!document.getElementById('s-always-prepared')?.checked
       : (idx >= 0 ? !!sorts[idx]?.alwaysPrepared : false);
 
-    // PM override (MJ uniquement) : si vide → null (utilise autoPm). Si admin n'existe pas ce champ.
-    const pmOvrRaw = STATE.isAdmin ? document.getElementById('s-pm-override')?.value : null;
-    const pmOvrInt = pmOvrRaw != null && pmOvrRaw !== '' ? parseInt(pmOvrRaw) : null;
-    const pmOverride = (pmOvrInt != null && Number.isFinite(pmOvrInt) && pmOvrInt >= 0)
-      ? pmOvrInt
-      : (STATE.isAdmin ? null : (idx >= 0 ? sorts[idx]?.pmOverride ?? null : null));
+    const pmOverride = costResource === 'none' ? null :
+      (STATE.isAdmin ? _forgeOverride() : (sorts[idx]?.pmOverride ?? null));
     const afflictionState = _conditionSelectSnapshot('s-affliction-etat');
     const newSort = _sanitizeAbsorbedComboFields({
       icon:     (document.getElementById('s-icon')?.value || '').trim() || '',
@@ -5734,8 +5805,8 @@ export async function saveSort(idx, btn = null) {
       zoneW: null,
       zoneH: null,
       dureeBase:  dureeBaseRaw >= 2 ? dureeBaseRaw : null,
-      deplacement: _deplPayload(deplMode),
-    ampMode: document.getElementById('s-amp-mode')?.value || 'zone',
+      deplacement: _forgeAmpMode() === 'deplacement' ? _deplPayload(deplMode) : null,
+      ampMode: _forgeAmpMode(),
     zoneShape: ZONE_SHAPES.includes(_zoneShapeEdit) ? _zoneShapeEdit : 'rect',
       // Portée override : 0 = sur soi, vide = portée de l'arme équipée (côté VTT).
       portee:     (() => {
@@ -5804,7 +5875,7 @@ export async function saveSort(idx, btn = null) {
       _sortsTypeFilter = '';
       _sortsRuneFilter = '';
       _sortsNoyauFilter = '';
-      _sortsPmFilter = '';
+      _sortsPmFilter = _sortsActionFilter = _sortsCategory = '';
       _sortsView = 'all';
       _sortsSelKey = _spellCompareKey(newSort, next.length - 1);   // fiche du sort créé
       // Déplie la catégorie où le sort vient d'être ajouté
@@ -5840,11 +5911,8 @@ function _buildSortFromForm(idx, prevList = []) {
     ? (document.getElementById('s-mj-validation')?.value || 'pending')
     : prevVal;
   const mjValidated  = mjValidation === 'ok'; // rétro-compat booléen
-  const pmOvrRaw = STATE.isAdmin ? document.getElementById('s-pm-override')?.value : null;
-  const pmOvrInt = pmOvrRaw != null && pmOvrRaw !== '' ? parseInt(pmOvrRaw) : null;
-  const pmOverride = (pmOvrInt != null && Number.isFinite(pmOvrInt) && pmOvrInt >= 0)
-    ? pmOvrInt
-    : (STATE.isAdmin ? null : (idx >= 0 ? prevList[idx]?.pmOverride ?? null : null));
+  const pmOverride = costResource === 'none' ? null :
+    (STATE.isAdmin ? _forgeOverride() : (prevList[idx]?.pmOverride ?? null));
   const afflictionState = _conditionSelectSnapshot('s-affliction-etat');
   return _sanitizeAbsorbedComboFields({
     icon:     (document.getElementById('s-icon')?.value || '').trim() || '',
@@ -5895,8 +5963,8 @@ function _buildSortFromForm(idx, prevList = []) {
     afflictionEtatIcon: afflictionState.icon,
     zoneW: null, zoneH: null,
     dureeBase:  dureeBaseRaw >= 2 ? dureeBaseRaw : null,
-    deplacement: _deplPayload(deplMode),
-    ampMode: document.getElementById('s-amp-mode')?.value || 'zone',
+    deplacement: _forgeAmpMode() === 'deplacement' ? _deplPayload(deplMode) : null,
+    ampMode: _forgeAmpMode(),
     zoneShape: ZONE_SHAPES.includes(_zoneShapeEdit) ? _zoneShapeEdit : 'rect',
     portee:     (() => {
       const raw = document.getElementById('s-portee')?.value;
@@ -5949,6 +6017,8 @@ registerActions({
   _sortsSearchInput:      (el)  => _sortsSetSearch(el.value),
   _refreshAutoValChips:   ()    => _refreshAutoValChips(),
   _syncSpellStatProxy:    (el)  => _syncSpellStatProxy(el),
+  _changeCore:            (el)  => _changeCore(el.value),
+  _forgePane:             (btn) => _setForgePane(btn.dataset.pane),
   _csMjValToggle:         (el)  => el.closest('.cs-mj-validation')?.classList.toggle('is-on', el.checked),
   _csSetMjVal:            (btn) => {
     const val = btn.dataset.mjval;
@@ -5957,6 +6027,7 @@ registerActions({
     document.querySelectorAll('.cs-forge2 .mj .res .rs[data-mjval], .cs-mjval-btn').forEach(b => {
       const on = b.dataset.mjval === val;
       b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed',String(on));
       b.classList.toggle('is-active', on);
     });
     updateSortPM();
@@ -5998,14 +6069,25 @@ registerActions({
   _sortsValidateVisible:  ()    => _sortsValidateVisible(),
   _sortsToggleAllCats:    ()    => _sortsToggleAllCats(),
   _sortsResetFilters:     ()    => _sortsResetFilters(),
-  _sortsToggleMenu:       ()    => _sortsToggleMenu(),
+  _sortsToggleMenu:       () => _toggleLibraryPanel('filters'),
+  _sortsToggleTools:      () => _toggleLibraryPanel('tools'),
+  _sortsSetAction:        btn => {
+    const action = btn.dataset.activation || '';
+    _sortsActionFilter = _sortsActionFilter === action ? '' : action;
+    _sortsRerender();
+  },
+  _sortsFilterCategory:   btn => {
+    const id = btn.dataset.cat || '';
+    _sortsCategory = _sortsCategory === id ? '' : id;
+    _sortsRerender();
+  },
   _forgeGo:               (btn) => _forgeGo(Number(btn.dataset.idx)),
   _forgeSaveNext:         (btn) => _forgeSaveNext(Number(btn.dataset.idx), btn),
-  _renameSortCat:         (el)  => _renameSortCat(Number(el.dataset.idx), el.value),
-  _recolorSortCat:        (btn) => _recolorSortCat(Number(btn.dataset.idx), btn.dataset.col),
-  _delSortCat:            (btn) => _delSortCat(Number(btn.dataset.idx)),
-  _addSortCat:            (btn) => _addSortCat(btn.dataset.col),
-  _pickNewSortCatColor:   (btn) => _pickNewSortCatColor(btn),
+  _sortCatDraftName: el => { if (_catDraft) _catDraft.nom = el.value; },
+  _sortCatColor,
+  _sortCatEdit: btn => _editSortCat(btn.dataset.cat),
+  _saveSortCat,
+  _delSortCat: btn => _delSortCat(Number(btn.dataset.idx)),
   _toggleSortType:        (btn) => _toggleSortType(btn.dataset.type),
   _selectDeplMode:        (btn) => _selectDeplMode(btn.dataset.val),
   _selectProtModeAt:      (btn) => _selectProtModeAt(btn.dataset.val),

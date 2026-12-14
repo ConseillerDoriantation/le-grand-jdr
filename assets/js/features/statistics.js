@@ -4,12 +4,14 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { loadChars, loadCollection, loadCollectionAfter, getCachedCollection, getDocData, getDocDataSilent, replaceDoc, saveDoc, claimDocumentLease, clearDocumentLease } from '../data/firestore.js';
+import { loadChars, loadCollection, loadCollectionAfter, getCachedCollection, getDocData, getDocDataSilent, replaceDoc, saveDoc, deleteFieldValue, claimDocumentLease, clearDocumentLease } from '../data/firestore.js';
 import { _esc, _norm, loadingHtml, plural } from '../shared/html.js';
-import { loadStats, peekStats, applyStatsLegacyRollup, resetStats, deleteCharStats, deleteCharDateStats, deleteDateStats, deleteMissionStats, correctDateCombatStats, setSessionMission } from '../shared/stats.js';
-import { aggregateActionAverages, aggregateSkillAverages, aggregateVttRollDetails, combatAverages, mergeTrackedCombatStats, mergeTrackedSkillStats, mergeVttRollDetails, normalizeSkillStats, topStatTies, vttLogTimeMs } from '../shared/stats-analysis.js';
-import { MVP_AXIS_GUIDE, mvpCalibrationRows, scoreMvpView } from '../shared/stats-mvp.js';
-import { statsBalance, statsInsights, statsRecords, statsSessionTotal, statsSpotlight, suggestStatsSessionLink } from '../shared/stats-insights.js';
+import { localDayKey } from '../shared/format.js';
+import { loadStats, peekStats, resetStats, deleteCharStats, deleteCharDateStats, deleteDateStats, deleteMissionStats, correctDateCombatStats, setSessionMission } from '../shared/stats.js';
+import { statsPeriod, rollFamilies, sumRollSamples, aggregateSkillAverages, aggregateVttRollDetails, combatAverages, mergeTrackedCombatStats, mergeTrackedSkillStats, mergeVttRollDetails, normalizeSkillStats, skillCounters, topStatTies, vttLogDateKey, vttLogTimeMs } from '../shared/stats-analysis.js';
+import { calibrateReferences, mvpCandidates, scoreMvpView } from '../shared/stats-mvp.js';
+import { changeMvpDetail, filterMvpBoard, mvpPanel, mvpSelection, revealMission, toggleMvpTool } from './stats-mvp-panel.js';
+import { reconcileHitRecords, statsBalance, statsInsights, statsRecords, statsSessionTotal, statsSpotlight, suggestStatsSessionLink, withIds } from '../shared/stats-insights.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { copyText } from '../shared/clipboard.js';
 import { confirmModal, openModal, promptModal, closeModalDirect } from '../shared/modal.js';
@@ -20,20 +22,26 @@ import { dedupeQuestParticipants } from '../shared/participants.js';
 import { createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName } from '../shared/emote-admin.js';
 import PAGES, { takeRequestedStatsScope } from './pages.js';
 import { randomId } from '../shared/ids.js';
+import { rollAudit, playerDossier, statsRanking, combatView, combatViews, rollView, rollLabels, metricValue, metricStrip, topContributors, campaignHeading, sessionSheet } from './stats-fieldbook.js';
+import { bindCampaignPlot, campaignPlot, combatPlot, comparisonPair, sharedSessions, pairedPlayers, rollMix, printMatrix, rollTimeline, journalMonths, updateJournalMonths } from './stats-charts.js';
+import { reportCsv, reportText, reportPng, downloadReport } from './stats-report.js';
 
 // ── Statistiques : état léger pour la vue « par séance » (évite une relecture) ──
 let _statsData = null;                 // dernier doc stats chargé (pour la modale par date)
 let _statsVttLogs = [];                // journal complet : détails absents des anciens compteurs
-let _statsVttLogsLoaded = false;       // évite de présenter un ancien compteur gonflé comme canonique
 let _statsLegacyRollups = null;        // détails historiques persistés par scope (plus de scan complet répété)
+let _statsHistoryAvailable = false;    // Première analyse exhaustive, à la demande du MJ
 let _statsVttDetailCache = new Map();  // scope de dates → agrégat du journal
 let _statsRowsCache = new Map();       // scope de dates → lignes calculées (réutilisées entre onglets)
 let _statsEmoteUrl = new Map();        // name → url (affichage de l'émote réelle)
 let _statsScope = null;                // null = toute la campagne ; sinon clé date YYYY-MM-DD
-let _statsLastSummary = '';            // récap texte du scope courant (export Discord)
+let _statsCurrentReport = null;
+let _statsSharedReport = null; // Instantané au clic : l’aperçu et les trois formats restent en phase.
 let _statsPlayerSel = null;            // Set d'ids ciblés (null = tous les joueurs)
-let _statsGroupSel = null;             // Set de groupes ciblés pour une mission (null = tous)
-let _statsGroupMissionId = '';         // mission associée au filtre groupes
+let _statsGroupSel = null;             // Sélection des séances par identifiants de groupe
+let _statsReturn = null;               // Origine d’un récapitulatif : onglet, filtres, séances et défilement.
+let _statsViewKeys = [];
+const _statsReturnLabels = {summary:'au bilan', sessions:'aux séances', characters:'aux personnages', combat:'au combat', dice:'aux jets'};
 let _statsHiddenAwards = new Set();    // distinctions masquées localement par l'utilisateur
 let _statsMvpOverrides = {};           // { scopeKey: charId } — MVP désigné à la main par le MJ (settings/mvpOverrides)
 let _statsScopeRows = [];              // participants de la vue courante (pour le sélecteur de MVP manuel)
@@ -53,6 +61,7 @@ const _statsFilterHidden = (rows, includeHidden) =>
 
 // Clé d'override du MVP = le scope courant (séance/mission/acte) ou '__campaign__'.
 const _statsMvpScopeKey = (scope = _statsScope) => scope || '__campaign__';
+const _statsWholeScope = () => !_statsPlayerSel?.size && !_statsGroupSel?.size;
 function _statsNormalizeMvpOverrides(doc) {
   const raw = doc && typeof doc === 'object' ? doc.overrides : null;
   if (!raw || typeof raw !== 'object') return {};
@@ -63,78 +72,74 @@ function _statsNormalizeMvpOverrides(doc) {
   return out;
 }
 
-function _statsOpenMvpOverrideModal() {
-  if (!STATE.isAdmin) return;
-  const rows = _statsScopeRows || [];
-  const current = _statsMvpOverrides[_statsMvpScopeKey()] || '';
-  const list = rows.length
-    ? rows.map(r => `<button type="button" class="stats-mvp-pick${r.id === current ? ' is-current' : ''}" data-action="_statsMvpSetOverride" data-id="${_esc(r.id)}">${_statsAvatar(r.id, r.name, 28)}<span>${_esc(r.name)}</span>${r.id === current ? '<em>Actuel</em>' : ''}</button>`).join('')
-    : '<p class="stats-empty-inline">Aucun personnage dans cette vue.</p>';
-  openModal('🏆 Désigner le MVP', `<div class="stats-mvp-pick-list">${list}</div>${current ? '<button type="button" class="stats-mvp-pick-clear" data-action="_statsMvpClearOverride">↩ Rétablir le calcul automatique</button>' : ''}`,
-    { subtitle: 'Ton choix remplace le calcul pour cette vue. Les joueurs le voient.' });
-}
-
-async function _statsSaveMvpOverrides(next) {
+// Le choix du MJ n’altère ni les mesures ni le classement automatique.
+async function _statsApplyMvp(btn) {
+  const panel = btn.closest('.stm-editor');
+  if (!panel || !STATE.isAdmin || !_statsWholeScope() || STATE.adventure?.id !== _statsAdventureId) return;
+  const charId = panel.querySelector('select').value;
+  if (charId && !_statsScopeRows.some(row => row.id === charId)) return;
+  const key = _statsMvpScopeKey();
+  const next = { ..._statsMvpOverrides };
+  if (charId) next[key] = charId;
+  else delete next[key];
+  const revision = _statsLoadRevision;
+  const controls = panel.closest('.stm').querySelectorAll('header .stm-control,.stm-editor button,.stm-editor select');
+  controls.forEach(el => { el.disabled = true; });
   try {
-    await saveDoc('settings', 'mvpOverrides', { overrides: next, updatedAt: Date.now() });
+    // saveDoc fusionne les sous-champs. Omettre la clé ne retire pas un choix
+    // antérieur, et renvoyer le reste écraserait les choix d’un autre MJ.
+    await saveDoc('settings', 'mvpOverrides', {
+      overrides:{ [key]:charId || deleteFieldValue() }, updatedAt:Date.now(),
+    });
+    if (revision !== _statsLoadRevision || _statsAdventureId !== STATE.adventure?.id) return;
     _statsMvpOverrides = next;
-    closeModalDirect();
-    _statsRender(_statsScope);
-    return true;
+    if (_statsMvpModel) _statsMvpModel.active = null;
+    _statsRefreshEnrichedView(_statsScope);
   } catch (error) {
     notifySaveError(error);
-    return false;
+  } finally {
+    controls.forEach(el => { el.disabled = false; });
   }
-}
-
-function _statsSetMvpOverride(charId) {
-  if (!STATE.isAdmin || !charId) return;
-  _statsSaveMvpOverrides({ ..._statsMvpOverrides, [_statsMvpScopeKey()]: charId });
-}
-
-function _statsClearMvpOverride() {
-  if (!STATE.isAdmin) return;
-  const key = _statsMvpScopeKey();
-  if (!(key in _statsMvpOverrides)) { closeModalDirect(); return; }
-  const next = { ..._statsMvpOverrides };
-  delete next[key];
-  _statsSaveMvpOverrides(next);
 }
 
 // Personnages masqués des stats (morts, PNJ, abandons…). Filtre toutes les vues,
 // sans supprimer de données. Réversible. Stocké dans settings/statsHidden (MJ).
-async function _statsSaveHiddenChars() {
+async function _statsSaveHiddenChars(next) {
+  const revision = _statsLoadRevision;
+  const buttons = document.querySelectorAll('[data-action="_statsToggleHideChar"],[data-action="_statsHideAllDead"],[data-action="_statsShowAllChars"]');
+  for (const button of buttons) button.disabled = true;
   try {
-    await saveDoc('settings', 'statsHidden', { ids: [..._statsHiddenChars], updatedAt: Date.now() });
+    await saveDoc('settings', 'statsHidden', { ids: [...next], updatedAt:Date.now() });
+    if (revision !== _statsLoadRevision || _statsAdventureId !== STATE.adventure?.id) return;
+    _statsHiddenChars = next;
     if (_statsManageIsOpen()) _statsOpenManageModal();
-    const y = window.scrollY;
-    _statsRender(_statsScope);
-    if (Math.abs(window.scrollY - y) > 1) window.scrollTo({ top: y, behavior: 'auto' });
-  } catch (error) { notifySaveError(error); }
+    _statsRefreshEnrichedView(_statsScope);
+  } catch (error) {
+    notifySaveError(error);
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
 }
 function _statsToggleHideChar(id) {
   if (!STATE.isAdmin || !id) return;
-  _statsHiddenChars.has(id) ? _statsHiddenChars.delete(id) : _statsHiddenChars.add(id);
-  _statsSaveHiddenChars();
+  const next = new Set(_statsHiddenChars);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return _statsSaveHiddenChars(next);
 }
 function _statsHideDead() {
   if (!STATE.isAdmin) return;
-  for (const id of Object.keys(_statsData?.chars || {})) if (_statsIsDeadChar(id)) _statsHiddenChars.add(id);
-  _statsSaveHiddenChars();
+  const next = new Set(_statsHiddenChars);
+  for (const id of Object.keys(_statsData?.chars || {})) if (_statsIsDeadChar(id)) next.add(id);
+  return _statsSaveHiddenChars(next);
 }
 function _statsShowAllChars() {
-  if (!STATE.isAdmin) return;
-  _statsHiddenChars = new Set();
-  _statsSaveHiddenChars();
+  if (STATE.isAdmin) return _statsSaveHiddenChars(new Set());
 }
-let _statsVisualSummary = null;        // données du dernier rendu pour export image
-let _statsVisualSummaryEnricher = null;// compléments lourds calculés uniquement lors de l'export
-      // métrique du graphique comparatif (par perso)
-          // type du comparatif : 'bars' | 'pie'
-let _statsEvoMetric = 'dmgDealt';      // métrique du comparatif missions/groupes
-   // 'overview' | 'compare'
-let _statsTab = 'summary';             // summary|sessions|characters|dice|data|activity
-const _STATS_TABS = ['summary', 'sessions', 'characters', 'dice', 'data', 'activity'];
+
+let _statsEvoMetric = '';              // indicateur automatique jusqu’au premier choix
+let _statsTab = 'summary';
+const _STATS_TABS = ['summary', 'sessions', 'characters', 'combat', 'dice', 'data', 'activity'];
 // Onglets réservés au MJ (Données : corrections · Activité : connexions et implication).
 const _STATS_ADMIN_TABS = new Set(['data', 'activity']);
 const _statsTabAllowed = (tab) => _STATS_TABS.includes(tab) && (!_STATS_ADMIN_TABS.has(tab) || STATE.isAdmin);
@@ -143,14 +148,21 @@ let _statsPopOpen = false;             // popover « joueurs ciblés » ouvert (
 let _statsMissionPopOpen = false;      // popover « Mission » (avec images) ouvert
 let _statsRankSort = { key: 'dmg', dir: -1 }; // tri du tableau de classement (dir : -1 desc, 1 asc)
 let _statsRankMode = 'total';          // total | session
-let _statsSessionsMode = 'mission';    // mission | chrono
+let _statsPairIds = [];
+let _statsPairShared = false;
+let _statsSessionsMode = 'chrono';     // chrono | mission
+let _statsJournalQuery = '';
+let _statsJournalPeriod = '';
 let _statsSessionsPendingOnly = false; // filtre MJ des séances à relier
 let _statsDrawerId = '';
 let _statsDrawerTab = 'profile';       // profile | sessions | dice | compare
-let _statsDiceKind = 'all';            // all | skills | attacks
+let _statsRollChart = '';
+let _statsDiceKind = 'all';
+let _statsCombatKind = 'attack';
+let _statsCombatSort = { index:0, dir:-1 };
 let _statsDrawerKeyboardBound = false;
 let _statsRollSort = { table: 'skills', key: 'count', dir: -1 }; // tri des tableaux Jets & moyennes
-     // vue du rythme : 'timeline' (barres) | 'pie' (camembert répartition)
+let _statsPlotAlone = false;
 let _statsEvolutionMode = 'total';     // total | participant (graphique du résumé)
 let _statsCompareKind = 'players';     // 'players' | 'groups'
 const _statsCompareSelection = { players: [], groups: [] };
@@ -160,49 +172,11 @@ let _statsStory     = [];              // missions de la Trame pour ordre/titres
 const _statsDrawerState = new Map();     // key → état ouvert/fermé des onglets stats durant la session
 
 let _statsPopCloserBound = false;      // listener global de fermeture du popover joueurs (une fois)
-let _statsMvpDetailId = '';            // candidat actuellement affiche dans le detail MVP
-let _statsMvpOutsideClose = null;      // listeners temporaires du panneau detail MVP
+let _statsMvpModel = null;             // détail actif de la vue, sans nouvel accès aux données
 let _statsNavSpyCleanup = null;        // nettoyage du suivi de section active
 let _statsLoadRevision = 0;            // ignore les compléments async d'une ancienne ouverture
 let _statsAdventureId = '';            // évite de réutiliser le journal d'une autre aventure
 
-
-// Avatar (rond) d'un perso par id — devant son nom dans les chips/graphiques.
-function _statsUnbindMvpOutsideClose() {
-  if (!_statsMvpOutsideClose) return;
-  document.removeEventListener('pointerdown', _statsMvpOutsideClose.pointer, true);
-  document.removeEventListener('keydown', _statsMvpOutsideClose.key, true);
-  _statsMvpOutsideClose = null;
-}
-function _statsCloseMvpDetail(root) {
-  const drawer = root?.querySelector('.stats-mvp-stack > .stats-drawer[open]');
-  if (!drawer) return false;
-  drawer.open = false;
-  _statsDrawerState.set(drawer.dataset.drawerKey || 'mvp-detail', false);
-  return true;
-}
-function _statsBindMvpOutsideClose(root) {
-  _statsUnbindMvpOutsideClose();
-  if (!root) return;
-  const cleanupIfDetached = () => {
-    if (root.isConnected) return false;
-    _statsUnbindMvpOutsideClose();
-    return true;
-  };
-  const pointer = (event) => {
-    if (cleanupIfDetached()) return;
-    const drawer = root.querySelector('.stats-mvp-stack > .stats-drawer[open]');
-    if (!drawer || drawer.contains(event.target)) return;
-    _statsCloseMvpDetail(root);
-  };
-  const key = (event) => {
-    if (cleanupIfDetached() || event.key !== 'Escape') return;
-    if (_statsCloseMvpDetail(root)) event.preventDefault();
-  };
-  document.addEventListener('pointerdown', pointer, true);
-  document.addEventListener('keydown', key, true);
-  _statsMvpOutsideClose = { pointer, key };
-}
 
 function _statsUnbindNavSpy() {
   if (!_statsNavSpyCleanup) return;
@@ -210,17 +184,51 @@ function _statsUnbindNavSpy() {
   _statsNavSpyCleanup = null;
 }
 
-// Ferme le popover « joueurs ciblés » sur un clic hors du popover (installé une fois).
+function _statsOpenFilter(root, action = '') {
+  _statsPopOpen = action === '_statsPlayersPop';
+  _statsMissionPopOpen = action === '_statsMissionPop';
+  for (const pop of root.querySelectorAll('.stats-pop')) {
+    const trigger = pop.querySelector('button[data-action]');
+    if (!trigger) continue;
+    const open = action === trigger.dataset.action;
+    pop.classList.toggle('open', open);
+    trigger.setAttribute('aria-expanded', String(open));
+  }
+}
+
+function _statsFilterList(input) {
+  const panel = input.closest('.stats-pop-menu');
+  const term = _norm(input.value.trim());
+  let matches = 0;
+  panel.querySelectorAll('[data-filter-name]').forEach(btn => {
+    btn.hidden = !!term && !_norm(btn.dataset.filterName).includes(term);
+    if (!btn.hidden) matches++;
+  });
+  for (const heading of panel.querySelectorAll('.stats-msn-act')) {
+    let next = heading.nextElementSibling;
+    while (next?.hidden && next.hasAttribute('data-filter-name')) next = next.nextElementSibling;
+    heading.hidden = !next?.hasAttribute('data-filter-name');
+  }
+  panel.querySelector('.stats-filter-empty').hidden = matches > 0;
+}
 function _statsBindPopCloser() {
   if (_statsPopCloserBound) return;
   _statsPopCloserBound = true;
   document.addEventListener('click', (e) => {
     const root = document.getElementById('stats-root');
     if (!root?.querySelector('.stats-pop.open')) return;
-    if (!e.target.closest('.stats-pop')) {
-      root.querySelectorAll('.stats-pop.open').forEach(p => p.classList.remove('open'));
-      _statsPopOpen = false; _statsMissionPopOpen = false;
-    }
+    if (!e.target.closest('.stats-pop')) _statsOpenFilter(root);
+  }, true);
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    const root = document.getElementById('stats-root');
+    const trigger = root?.querySelector('.stats-pop.open > button, .stats-range-toggle[aria-expanded=true]');
+    if (!trigger || document.querySelector('.modal-overlay.open')) return;
+    const current = root.querySelector('.stats-pop.open > button');
+    if (current) _statsOpenFilter(root);
+    else trigger.setAttribute('aria-expanded', 'false');
+    (current || trigger).focus({ preventScroll:true });
+    e.preventDefault();
   }, true);
 }
 
@@ -290,10 +298,12 @@ function _statsSessionEntry(sessionKey) {
   return sessionKey ? (_statsData?.sessions?.[sessionKey] || {}) : {};
 }
 function _statsDateOf(sessionKey) {
-  const stored = _statsSessionEntry(sessionKey).date;
-  if (/^\d{4}-\d{2}-\d{2}$/.test(String(stored || ''))) return stored;
-  const prefix = String(sessionKey || '').slice(0, 10);
-  return /^\d{4}-\d{2}-\d{2}$/.test(prefix) ? prefix : '';
+  for (const date of [_statsSessionEntry(sessionKey).date, String(sessionKey || '').slice(0, 10)]) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const parsed = new Date(`${date}T12:00:00`);
+    if (Number.isFinite(parsed.getTime()) && localDayKey(parsed) === date) return date;
+  }
+  return '';
 }
 function _statsSessionBucket(char, sessionKey) {
   return char?.bySession?.[sessionKey] || char?.byDate?.[sessionKey] || null;
@@ -311,10 +321,14 @@ function _statsAllSessionKeys() {
       || b.localeCompare(a);
   });
 }
+const _statsTime = new Intl.DateTimeFormat('fr-FR', { hour:'2-digit', minute:'2-digit' });
+const _statsWeekday = new Intl.DateTimeFormat('fr-FR', { weekday:'short' });
+const _statsShortDate = new Intl.DateTimeFormat('fr-FR', { day:'numeric', month:'short' });
+const _statsLongDate = new Intl.DateTimeFormat('fr-FR', { weekday:'short', day:'numeric', month:'short', year:'numeric' });
 function _statsSessionTime(sessionKey) {
   const startedAt = Number(_statsSessionEntry(sessionKey).startedAt) || 0;
-  if (!startedAt) return '';
-  return new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date(startedAt));
+  if (!startedAt || !Number.isFinite(new Date(startedAt).getTime())) return '';
+  return _statsTime.format(new Date(startedAt));
 }
 function _statsSessionLabel(sessionKey, { short = false } = {}) {
   const date = _statsFmtDate(sessionKey);
@@ -325,14 +339,18 @@ function _statsSessionDateParts(sessionKey) {
   const raw = _statsDateOf(sessionKey);
   if (!raw) return { weekday: '', date: 'Date inconnue', long: 'Date inconnue' };
   const date = new Date(`${raw}T12:00:00`);
-  const weekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'short' }).format(date).replace('.', '').toUpperCase();
-  const short = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' }).format(date);
-  const long = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+  const weekday = _statsWeekday.format(date).replace('.', '').toUpperCase();
+  const short = _statsShortDate.format(date);
+  const long = _statsLongDate.format(date);
   return { weekday, date: short, long };
 }
 
 // Mission d'une séance (libellé MJ), ou '' si non renseignée.
-const _statsMissionOf = (sessionKey) => (sessionKey && _statsData?.sessions?.[sessionKey]?.mission) || '';
+const _statsMissionOf = sessionKey => {
+  const session = _statsSessionEntry(sessionKey);
+  if (!session.missionId) return session.mission || '';
+  return _statsStory.find(story => story.id === session.missionId)?.titre || session.mission || 'Mission sans titre';
+};
 const _statsSessionIsLinked = (sessionKey) => !!(sessionKey && _statsData?.sessions?.[sessionKey]?.missionId);
 const _statsUnlinkedDates = (sessions = []) => sessions.filter(sessionKey => !_statsSessionIsLinked(sessionKey));
 const _statsGroupOf   = (sessionKey) => {
@@ -443,21 +461,6 @@ function _statsGroupMembersHtml(g = {}) {
     });
   }).join('');
 }
-function _statsGroupMembersMiniHtml(g = {}) {
-  const charById = new Map((STATE.characters || []).map(c => [c.id, c]));
-  const parts = dedupeQuestParticipants(g.participants || []);
-  return parts.slice(0, 5).map(p => {
-    const char = p.charId ? charById.get(p.charId) : null;
-    const avatarData = char || p;
-    return characterAvatarHtml(avatarData, {
-      size: 18,
-      className: 'stats-chip-group-avatar',
-      title: avatarData.nom || p.nom || '?',
-      border: '1px solid rgba(255,255,255,.16)',
-      background: 'rgba(79,140,255,.16)',
-    });
-  }).join('');
-}
 function _statsGroupOptionsForDates(dates = []) {
   const map = new Map();
   dates.forEach(d => {
@@ -509,23 +512,24 @@ function _statsGroupStep(dk, mid, mission, groupes) {
 // Métriques graphables : clé → { libellé, couleur }. La valeur se lit sur la
 // ligne (combat, ou sRolls pour les jets de compétence).
 const _STATS_METRICS = {
-  dmgDealt:   { lbl: 'Dégâts infligés',     color: '#c9b6ff' },
-  attacks:    { lbl: 'Attaques',            color: '#ff9d7a' },
-  heal:       { lbl: 'Soin prodigué',       color: '#4fd3a6' },
-  spellsCast: { lbl: 'Sorts lancés',        color: '#bca0ff' },
-  tacticalSpells: { lbl: 'Sorts tactiques', color: '#d8c7ff' },
-  supportSpells: { lbl: 'Soutien',          color: '#4fd3a6' },
-  afflictionSpells: { lbl: 'Afflictions',   color: '#c084fc' },
-  controlSpells: { lbl: 'Contrôles',        color: '#7fb0ff' },
-  kosDealt:   { lbl: 'KO infligés',         color: '#ef4444' },
-  dmgTaken:   { lbl: 'Dégâts subis',        color: '#9aa0aa' },
-  attacksTaken: { lbl: 'Attaques subies',   color: '#a7b4c4' },
-  attacksAvoided: { lbl: 'Attaques évitées', color: '#7fb0ff' },
-  rolls:      { lbl: 'Jets de compétence',  color: '#7fb0ff' },
+  dmgDealt: { lbl: 'Dégâts infligés', color:'var(--action)' },
+  kosDealt: { lbl: 'K.O. infligés', color:'var(--brass)' },
+  heal: { lbl: 'Soins effectifs', color:'var(--action)' },
+  dmgTaken: { lbl: 'Dégâts subis', color:'var(--mana)' },
+  kosTaken: { lbl: 'Chutes à 0 PV', color:'var(--life)' },
+  rolls: { lbl: 'Jets de dés', color:'var(--action)' },
+  attacks: { lbl: 'Attaques', color:'var(--action)' },
+  attacksTaken: { lbl: 'Ciblages', color:'var(--mana)' },
+  attacksAvoided: { lbl: 'Attaques évitées', color:'var(--mana)' },
+  spellsCast: { lbl: 'Sorts lancés', color:'var(--brass)' },
+  tacticalSpells: { lbl: 'Sorts tactiques', color:'var(--brass)' },
+  supportSpells: { lbl: 'Soutien', color:'var(--action)' },
+  afflictionSpells: { lbl: 'Afflictions', color:'var(--brass)' },
+  controlSpells: { lbl: 'Contrôles', color:'var(--mana)' },
 };
 const _STATS_AWARD_PREF_KEY = 'lgj.stats.hiddenAwards';
 const _STATS_AWARD_CATALOG = [
-  ['dmg', 'Plus gros frappeur'],
+  ['dmg', 'Dégâts cumulés'],
   ['bigHit', 'Plus gros coup'],
   ['hitRate', 'Meilleur taux'],
   ['ko', 'Bourreau'],
@@ -596,7 +600,7 @@ function _statsSaveAwardPrefs() {
 
 function _statsNormCombat(cm = {}) {
   const n = _statsNum;
-  return {
+  const stats = {
     attacks: n(cm.attacks), hits: n(cm.hits), crits: n(cm.crits), fumbles: n(cm.fumbles),
     attackRolls: n(cm.attackRolls), attackRollTotal: n(cm.attackRollTotal),
     attackResultRolls: n(cm.attackResultRolls), attackResultTotal: n(cm.attackResultTotal),
@@ -612,6 +616,12 @@ function _statsNormCombat(cm = {}) {
     supplementalCrits: n(cm.supplementalCrits), supplementalFumbles: n(cm.supplementalFumbles),
     biggestHit: n(cm.biggestHit), biggestTaken: n(cm.biggestTaken),
   };
+  for (const [field, value] of Object.entries(stats)) {
+    if (!field.endsWith('ResultTotal')) stats[field] = Math.max(0, value);
+  }
+  stats.hits = Math.min(stats.hits, stats.attacks);
+  stats.attacksAvoided = Math.min(stats.attacksAvoided, stats.attacksTaken);
+  return stats;
 }
 const _statsFmtDate = (sessionKey) => {
   const date = _statsDateOf(sessionKey);
@@ -620,16 +630,9 @@ const _statsFmtDate = (sessionKey) => {
   return `${d}/${m}/${y}`;
 };
 
-// Mini-histogramme du handoff : une barre par séance, sans dépendance graphique.
-function _statsMiniBars(vals) {
-  if (!Array.isArray(vals) || vals.length < 2) return '<span class="stats-kpi-mini" aria-hidden="true"></span>';
-  const max = Math.max(...vals, 1);
-  return `<span class="stats-kpi-mini" aria-hidden="true">${vals.map(value => `<i style="height:${Math.max(6, Number(value || 0) / max * 100)}%"></i>`).join('')}</span>`;
-}
 
-// Sélecteur de métrique (comparatif / évolution) — data-change → re-render.
 function _statsMetricSelect(cur, action) {
-  return `<select class="stats-chart-sel theme-night" data-change="${action}">
+  return `<select class="stats-chart-sel" aria-label="Indicateur du graphique" data-change="${action}">
     ${Object.entries(_STATS_METRICS).map(([k, m]) => `<option value="${k}"${k === cur ? ' selected' : ''}>${m.lbl}</option>`).join('')}</select>`;
 }
 
@@ -651,7 +654,8 @@ function _statsSumByDates(c, dates) {
         }
         else if (v && typeof v === 'object') {
           const a2 = (a[k] ??= {});
-          for (const [k2, v2] of Object.entries(v)) if (typeof v2 === 'number') {
+          const counters = grp === 'skills' ? skillCounters(v) : v;
+          for (const [k2, v2] of Object.entries(counters)) if (typeof v2 === 'number') {
             a2[k2] = grp === 'combat' && (k2 === 'biggestHit' || k2 === 'biggestTaken')
               ? Math.max(a2[k2] || 0, v2)
               : (a2[k2] || 0) + v2;
@@ -665,6 +669,53 @@ function _statsSumByDates(c, dates) {
 
 // Construit les lignes/cartes de stats pour un scope. `dateKeys` : null = campagne
 // (totaux) ; sinon tableau de dates → somme des séances (une ou une mission entière).
+function _statsLogDetails(logs, dateKeys) {
+  if (!logs.length) return { byCharacter:{}, relevantLogs:0 };
+  const names = new Map();
+  const addName = (name, charId) => {
+    const key = _norm(name || '');
+    if (!key) return;
+    names.set(key, names.has(key) && names.get(key) !== charId ? '' : charId);
+  };
+  for (const [charId, char] of Object.entries(_statsData?.chars || {})) {
+    addName(char?.name, charId);
+    const live = _statsCharacterById(charId);
+    addName(live?.nom || live?.name, charId);
+  }
+  const resolveCharacterId = (log, kind) => {
+    const direct = kind === 'attack' ? log?.sourceCharacterId || log?.statsOwnerId : log?.characterId;
+    if (direct) return _statsData?.chars?.[direct] ? direct : '';
+    // Une cible dans statsDelta n'est jamais, à elle seule, une preuve d'auteur.
+    if (kind === 'attack') {
+      const authors = Object.entries(log?.statsDelta?.chars || {}).filter(([id, delta]) =>
+        _statsData?.chars?.[id] && (delta.combat?.attacks > 0 || delta.combat?.spellsCast > 0 || delta.combat?.dmgDealt > 0));
+      if (authors.length === 1) return authors[0][0];
+      if (log?.sourceNpcId || log?.sourceBeastId || log?.sourceTokenId) return '';
+    } else if (log?.npcId || log?.beastId || log?.tokenId) return '';
+    const name = kind === 'attack'
+      ? (log?.attackerName || log?.casterName || log?.characterName)
+      : (log?.characterName || log?.charName);
+    return names.get(_norm(name || '')) || '';
+  };
+  const hasManualCombatCorrection = (charId, date, kind) => {
+    const combat = _statsSessionBucket(_statsData?.chars?.[charId], date)?.combat || {};
+    return _statsNum(kind === 'taken' ? combat.manualDamageTaken : combat.manualDamageDealt) > 0;
+  };
+  const isCharacterLogExcluded = (charId, date, log) => {
+    if (Object.hasOwn(_statsData?.removedCharacters || {}, charId)) return true;
+    const charStats = _statsData?.chars?.[charId] || {};
+    const recordedDates = [...Object.keys(charStats.byDate || {}), ...Object.keys(charStats.bySession || {})];
+    // En vue campagne, ne jamais ressusciter depuis le journal des essais VTT,
+    // séances supprimées ou anciennes données absentes des stats du personnage.
+    // Les personnages vraiment legacy (aucun byDate) gardent le repli complet.
+    if (recordedDates.length && !_statsSessionBucket(charStats, date)) return true;
+    const cutoff = _statsNum(charStats.vttLogCutoffs?.[date]);
+    const logTime = vttLogTimeMs(log?.createdAt);
+    return cutoff > 0 && logTime != null && logTime <= cutoff;
+  };
+  return aggregateVttRollDetails(logs, { dateKeys, resolveCharacterId, hasManualCombatCorrection, isCharacterLogExcluded });
+}
+
 function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
   const num = _statsNum;
   const detailKey = dateKeys ? [...dateKeys].sort().join('|') : '*';
@@ -678,55 +729,14 @@ function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
     _statsVttDetailCache.set(detailKey, vttDetails);
   }
   if (!vttDetails) {
-    const names = new Map();
-    const addName = (name, charId) => {
-      const key = _norm(name || '');
-      if (!key) return;
-      names.set(key, names.has(key) ? '' : charId);
-    };
-    for (const [charId, char] of Object.entries(_statsData?.chars || {})) {
-      addName(char?.name, charId);
-      const live = _statsCharacterById(charId);
-      addName(live?.nom || live?.name, charId);
-    }
-    const resolveCharacterId = (log, kind) => {
-      const direct = kind === 'attack' ? log?.sourceCharacterId : log?.characterId;
-      if (direct && _statsData?.chars?.[direct]) return direct;
-      const deltaIds = Object.keys(log?.statsDelta?.chars || {}).filter(charId => _statsData?.chars?.[charId]);
-      if (deltaIds.length === 1) return deltaIds[0];
-      // Un PNJ ou une créature homonyme ne doit jamais donner ses actions à un
-      // personnage. Les invocations restent attribuables via statsDelta ci-dessus.
-      if (kind === 'attack' && (log?.sourceNpcId || log?.sourceBeastId)) return '';
-      const name = kind === 'attack'
-        ? (log?.attackerName || log?.casterName || log?.characterName)
-        : (log?.characterName || log?.charName);
-      return names.get(_norm(name || '')) || '';
-    };
-    const hasManualCombatCorrection = (charId, date, kind) => {
-      const combat = _statsSessionBucket(_statsData?.chars?.[charId], date)?.combat || {};
-      return _statsNum(kind === 'taken' ? combat.manualDamageTaken : combat.manualDamageDealt) > 0;
-    };
-    const isCharacterLogExcluded = (charId, date, log) => {
-      if (Object.hasOwn(_statsData?.removedCharacters || {}, charId)) return true;
-      const charStats = _statsData?.chars?.[charId] || {};
-      const recordedDates = [...Object.keys(charStats.byDate || {}), ...Object.keys(charStats.bySession || {})];
-      // En vue campagne, ne jamais ressusciter depuis le journal des essais VTT,
-      // séances supprimées ou anciennes données absentes des stats du personnage.
-      // Les personnages vraiment legacy (aucun byDate) gardent le repli complet.
-      if (!dateKeys && recordedDates.length && !_statsSessionBucket(charStats, date)) return true;
-      const cutoff = _statsNum(charStats.vttLogCutoffs?.[date]);
-      const logTime = vttLogTimeMs(log?.createdAt);
-      return cutoff > 0 && logTime != null && logTime <= cutoff;
-    };
-    vttDetails = aggregateVttRollDetails(_statsVttLogs, {
-      dateKeys,
-      resolveCharacterId,
-      hasManualCombatCorrection,
-      isCharacterLogExcluded,
-    });
+    vttDetails = _statsLogDetails(_statsVttLogs, dateKeys);
     _statsVttDetailCache.set(detailKey, vttDetails);
   }
-  const rows = Object.entries(_statsData?.chars || {}).map(([id, c]) => {
+  // Ne pas reconstruire quatre familles de jets vides pour tout le reste
+  // de l’effectif à chaque séance. Un ancien journal seul ne recrée pas une fiche.
+  const entries = Object.entries(_statsData?.chars || {}).filter(([,c]) =>
+    c && (!dateKeys || dateKeys.some(key => _statsSessionBucket(c,key))));
+  const sourceRows = entries.map(([id,c]) => {
     const src = dateKeys ? _statsSumByDates(c, dateKeys) : c;   // même forme : combat/skills/spells/emotes
     const skills = src.skills || {};
     const logDetails = vttDetails.byCharacter[id] || {};
@@ -734,41 +744,23 @@ function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
     const perSkill = [...skillNames].map(sk => {
       const v = mergeTrackedSkillStats(skills[sk] || {}, logDetails.skills?.[sk] || {});
       return normalizeSkillStats(sk, v);
-    }).sort((a, b) => b.rolls - a.rolls);
-    const combat = _statsNormCombat(mergeTrackedCombatStats(src.combat || {}, logDetails.combat || {}));
-    const loggedCombat = logDetails.combat || {};
-    const spells = Object.entries(src.spells || {}).map(([n, v]) => ({ n, c: num(v) })).sort((a, b) => b.c - a.c);
-    const emotes = Object.entries(src.emotes || {}).map(([n, v]) => ({ n, c: num(v) })).sort((a, b) => b.c - a.c);
+    }).filter(skill => skill.rolls > 0).sort((a, b) => b.rolls - a.rolls);
+    const actionCombat = mergeTrackedCombatStats(src.combat || {}, logDetails.combat || {});
+    const combat = _statsNormCombat(actionCombat);
+    const spells = Object.entries(src.spells || {}).map(([n, v]) => ({ n, c: num(v) })).filter(item => item.c > 0).sort((a, b) => b.c - a.c);
+    const emotes = Object.entries(src.emotes || {}).map(([n, v]) => ({ n, c: num(v) })).filter(item => item.c > 0).sort((a, b) => b.c - a.c);
     const emoteTotal = emotes.reduce((s, e) => s + e.c, 0);
     const hasDates = Object.keys(c.byDate || {}).length > 0 || Object.keys(c.bySession || {}).length > 0;
     const skillAverages = aggregateSkillAverages([{ perSkill }]);
-    // Pour « Jets & moyennes », le journal complet est la source canonique des
-    // actions : une attaque ou un sort lancé vaut exactement 1, même en zone.
-    // Les compteurs persistés restent utilisés ailleurs pour leurs totaux métier.
-    const hasCompleteVttDetails = _statsVttLogsLoaded || !!_statsLegacyRollups;
-    const actionCombat = hasCompleteVttDetails ? {
-      attacks: num(loggedCombat.attackActions),
-      attackRolls: num(loggedCombat.attackRolls),
-      attackRollTotal: num(loggedCombat.attackRollTotal),
-      attackResultRolls: num(loggedCombat.attackResultRolls),
-      attackResultTotal: num(loggedCombat.attackResultTotal),
-      crits: num(loggedCombat.crits),
-      fumbles: num(loggedCombat.fumbles),
-      attackHist: Array.isArray(loggedCombat.attackHist) ? loggedCombat.attackHist : [],
-    } : combat;
-    const actionExtrasSource = hasCompleteVttDetails ? loggedCombat : combat;
+    // Le journal enrichit les compteurs d'une ligne, sans se substituer à
+    // toute la campagne lorsqu'il ne couvre que d'anciennes séances.
     const actionExtras = {
-      rolls: num(actionExtrasSource.supplementalRolls),
-      trackedRolls: num(actionExtrasSource.supplementalRolls),
-      naturalTotal: num(actionExtrasSource.supplementalNaturalTotal),
-      resultRolls: num(actionExtrasSource.supplementalResultRolls),
-      resultTotal: num(actionExtrasSource.supplementalResultTotal),
-      crits: num(actionExtrasSource.supplementalCrits),
-      fumbles: num(actionExtrasSource.supplementalFumbles),
-      hist: Array.isArray(actionExtrasSource.supplementalHist) ? actionExtrasSource.supplementalHist : [],
+      rolls: combat.supplementalRolls, naturalTotal: combat.supplementalNaturalTotal,
+      resultRolls: combat.supplementalResultRolls, resultTotal: combat.supplementalResultTotal,
+      crits: combat.supplementalCrits, fumbles: combat.supplementalFumbles, hist: actionCombat.supplementalHist,
     };
-    const combatActionCount = hasCompleteVttDetails ? num(loggedCombat.canonicalActions) : null;
-    const actionAverages = aggregateActionAverages(skillAverages, actionCombat, actionExtras);
+    const families = rollFamilies(skillAverages, actionCombat, actionExtras, { ...src.saves, hist: logDetails.saveHist });
+    const actionAverages = sumRollSamples(Object.values(families));
     return {
       id, name: _statsCharacterName(id, c.name),
       // Une seule source pour les totaux de compétences : le même agrégat que
@@ -776,10 +768,16 @@ function _statsRowsFor(dateKeys, { includeHidden = false } = {}) {
       sRolls: skillAverages.rolls,
       sCrits: skillAverages.crits,
       sFumbles: skillAverages.fumbles,
-      perSkill, skillAverages, actionAverages, actionCombat, actionExtras, combatActionCount,
+      perSkill, skillAverages, actionAverages, families, actionCombat, actionExtras,
       combat, spells, emotes, emoteTotal, hasDates,
     };
-  }).filter(r => r.sRolls > 0 || r.combat.attacks > 0 || r.combat.attacksTaken > 0 || r.combat.dmgTaken > 0 || r.combat.heal > 0 || r.combat.spellsCast > 0 || r.emotes.length);
+  }).filter(r => r.actionAverages.rolls || r.emoteTotal || r.spells.length
+    || ['attacksTaken', 'dmgDealt', 'dmgTaken', 'heal', 'manaHealed', 'spellsCast', 'kosDealt', 'kosTaken', 'pmSpent']
+      .some(key => r.combat[key] > 0));
+  // Réutilise les lignes corrigées du cache, avant tout filtre de visibilité.
+  // Une séance est le cas de base : ne jamais relancer l’agrégation pour elle.
+  const rows = dateKeys && dateKeys.length < 2 ? sourceRows : reconcileHitRecords(sourceRows,
+    (dateKeys || _statsAllSessionKeys()).map(key => _statsRowsFor([key], { includeHidden:true })));
   _statsRowsCache.set(detailKey, rows);
   return _statsFilterHidden(rows, includeHidden);
 }
@@ -808,43 +806,55 @@ async function _statsClaimRollupLease() {
 }
 
 function _statsCompactRollupValue(value) {
+  if (Array.isArray(value)) return value.some(Boolean) ? value : undefined;
   if (typeof value === 'number') return value === 0 ? undefined : value;
   if (typeof value === 'boolean') return value ? true : undefined;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const compact = {};
   for (const [key, child] of Object.entries(value)) {
-    const next = _statsCompactRollupValue(child);
-    if (next !== undefined && (typeof next !== 'object' || Object.keys(next).length)) compact[key] = next;
+    // Le nombre de résultats n'occupe de place que s'il diffère du nombre de dés connus.
+    if (key === 'resultRolls' && child === value.trackedRolls) continue;
+    // Un résultat de zéro est une mesure, pas une absence de résultat.
+    const measuredZero = child === 0 && ((key === 'resultTotal' && (value.resultRolls ?? value.trackedRolls ?? value.rolls) > 0)
+      || (key === 'attackResultTotal' && value.attackResultRolls > 0));
+    const next = measuredZero ? 0 : _statsCompactRollupValue(child);
+    if (next !== undefined && next !== null) compact[key] = next;
   }
   return Object.keys(compact).length ? compact : undefined;
 }
 
 function _statsBuildLegacyRollups(logs) {
-  _statsLegacyRollups = null;
-  _statsVttLogs = Array.isArray(logs) ? logs : [];
-  _statsVttLogsLoaded = true;
-  _statsVttDetailCache = new Map();
-  _statsRowsCache = new Map();
-
-  _statsRowsFor(null, { includeHidden: true });
-  for (const key of _statsAllSessionKeys()) _statsRowsFor([key], { includeHidden: true });
-
+  // Un seul parcours d'indexation, puis seulement les logs de chaque séance.
+  // Les caches visibles restent intacts si la sauvegarde du résumé échoue.
   const scopes = {};
-  for (const [key, detail] of _statsVttDetailCache) {
-    // Les combinaisons mission sont recalculables par fusion des séances ; on ne
-    // persiste que campagne (*) et scopes unitaires.
-    if (key === '*' || !key.includes('|')) {
-      const compact = _statsCompactRollupValue(detail);
-      if (compact) scopes[key] = compact;
-    }
+  const buckets = new Map();
+  const known = new Set(_statsAllSessionKeys());
+  const seen = new Set();
+  const unique = [];
+  for (const log of logs) {
+    if (!log || (log.id && seen.has(log.id))) continue;
+    if (log.id) seen.add(log.id);
+    unique.push(log);
+    const key = log.statsSessionKey || vttLogDateKey(log.createdAt);
+    if (!known.has(key)) continue;
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(log);
   }
+  const add = (key, source) => {
+    const compact = _statsCompactRollupValue(_statsLogDetails(source, key === '*' ? null : [key]));
+    if (compact) scopes[key] = compact;
+  };
+  add('*', unique);
+  for (const [key, values] of buckets) add(key, values);
   return scopes;
 }
 
 function _statsMergeLegacyScopes(baseScopes = {}, nextScopes = {}) {
   const merged = { ...baseScopes };
   for (const [key, detail] of Object.entries(nextScopes || {})) {
-    merged[key] = mergeVttRollDetails([baseScopes?.[key], detail].filter(Boolean));
+    const combined = mergeVttRollDetails([baseScopes?.[key], detail].filter(Boolean));
+    const compact = _statsCompactRollupValue(combined);
+    if (compact) merged[key] = compact;
   }
   return merged;
 }
@@ -855,11 +865,10 @@ function _statsLogTime(log) {
 
 async function _statsPersistLegacyRollups(logs, {
   baseScopes = {}, sourceThroughMs = 0, sourceBoundaryIds = [], sourceLogCount = 0,
-  applyCorrections = true,
 } = {}) {
   const nextScopes = _statsBuildLegacyRollups(logs);
   const scopes = _statsMergeLegacyScopes(baseScopes, nextScopes);
-  const maxLogTime = Math.max(sourceThroughMs, ...logs.map(_statsLogTime));
+  const maxLogTime = logs.reduce((max, log) => Math.max(max, _statsLogTime(log)), sourceThroughMs);
   const boundaryIds = new Set(maxLogTime === sourceThroughMs ? sourceBoundaryIds : []);
   logs.forEach(log => { if (_statsLogTime(log) === maxLogTime && log?.id) boundaryIds.add(log.id); });
   await replaceDoc('statsRollups', 'main', {
@@ -870,92 +879,113 @@ async function _statsPersistLegacyRollups(logs, {
     sourceBoundaryIds: [...boundaryIds],
     scopes,
   });
-  if (applyCorrections) {
-    const corrected = await applyStatsLegacyRollup(scopes, STATS_ROLLUP_VERSION);
-    if (!corrected) throw new Error('Correction du rollup refusée');
-  }
-  _statsLegacyRollups = scopes;
-  _statsVttLogs = [];
-  _statsVttLogsLoaded = false;
-  _statsVttDetailCache = new Map();
-  _statsRowsCache = new Map();
+  // Les corrections sont appliquées à la lecture. Ne pas écraser stats/main
+  // depuis une fenêtre de logs qui peut être incomplète ou déjà dépassée.
+
   return scopes;
 }
 
-function _statsNeedsVttBackfill(data) {
-  return Object.values(data?.chars || {}).some(char => {
-    const missingSkillDetail = Object.values(char?.skills || {})
-      .some(skill => _statsNum(skill?.trackedRolls) < _statsNum(skill?.rolls));
-    const combat = char?.combat || {};
-    // Le journal est nécessaire même si les compteurs détaillés semblent complets :
-    // les anciennes actions multicibles pouvaient remplir ces compteurs par cible.
-    const needsCanonicalCombatActions = _statsNum(combat.attacks) > 0;
-    const missingAttackDetail = _statsNum(combat.attackRolls) < _statsNum(combat.attacks)
-      || _statsNum(combat.attackResultRolls) < _statsNum(combat.attacks);
-    const damageEvents = _statsNum(combat.damageEvents);
-    const missingDamageDetail = damageEvents < _statsNum(combat.hits)
-      || (!damageEvents && _statsNum(combat.dmgDealt) > 0);
-    // Le journal permet également de retirer l'overkill des anciens compteurs
-    // de dégâts subis (valeur du jet au lieu des PV réellement perdus).
-    const needsDamageTakenReconciliation = _statsNum(combat.dmgTaken) > 0;
-    // Les anciens soins et sorts de soutien n'enregistraient leur d20 que dans
-    // le journal VTT. On le recharge donc dès qu'un personnage en a lancé afin
-    // que leurs réussites/échecs critiques rejoignent les temps forts.
-    const needsSupplementalActionDetail = _statsNum(combat.spellsCast) > 0
-      || _statsNum(combat.heal) > 0
-      || _statsNum(combat.supportSpells) > 0
-      || _statsNum(combat.tacticalSpells) > 0;
-    return missingSkillDetail
-      || needsCanonicalCombatActions
-      || missingAttackDetail
-      || missingDamageDetail
-      || needsDamageTakenReconciliation
-      || needsSupplementalActionDetail;
+// Le seul parcours exhaustif du journal est déclenché volontairement par le MJ.
+async function _statsBuildHistory() {
+  if (!STATE.isAdmin || !_statsHistoryAvailable) return;
+  const revision = _statsLoadRevision;
+  const adv = _statsAdventureId;
+  const same = () => STATE.isAdmin && STATE.adventure?.id === adv && _statsAdventureId === adv;
+  const active = () => same() && revision === _statsLoadRevision && document.getElementById('stats-root');
+  const ok = await confirmModal('Cette opération lit le journal VTT de la campagne pour retrouver les faces des dés et les anciens impacts. Elle peut coûter plusieurs milliers de lectures Firestore. Le résumé sera ensuite partagé avec tous les membres. Les compteurs actuels ne seront pas modifiés.', {
+    title:'Compléter l’historique ?', confirmLabel:'Lire le journal',
   });
+  if (!ok || !active()) return;
+  let lease;
+  try {
+    lease = await _statsClaimRollupLease();
+    if (!active()) return;
+    if (lease.status === 'busy') {
+      showNotif('Une mise à jour est déjà en cours.', 'info');
+      return;
+    }
+    let scopes = lease.data?.scopes;
+    if (lease.status !== 'ready') {
+      const logs = await loadCollection('vttLog', { silent:true, throwOnError:true, allowOfflineCache:false });
+      if (!active() || !Array.isArray(logs)) return;
+      scopes = await _statsPersistLegacyRollups(logs);
+    }
+    if (!active()) return;
+    _statsLegacyRollups = scopes;
+    _statsHistoryAvailable = false;
+    _statsVttDetailCache.clear();
+    _statsRowsCache.clear();
+    _statsRefreshEnrichedView(_statsScope);
+    showNotif('Historique mis à jour.', 'success');
+  } catch (error) {
+    if (active()) {
+      console.warn('[stats] historique non actualisé', error?.code || error);
+      showNotif('Historique inchangé. Vérifie la connexion et les droits de lecture du journal, puis réessaie.', 'error');
+    }
+  } finally {
+    if (same() && lease?.status === 'acquired' && _statsHistoryAvailable) {
+      await clearDocumentLease('statsRollups','main',{ owner:lease.owner, prefix:'historyBuild' });
+    }
+  }
 }
 
 function _statsAggregateRows(rows = []) {
-  const combat = rows.reduce((g, r) => {
-    for (const k in g) g[k] += (r.combat[k] || 0);
-    return g;
-  }, {
-    attacks: 0, hits: 0, crits: 0, fumbles: 0,
-    attackRolls: 0, attackRollTotal: 0, attackResultRolls: 0, attackResultTotal: 0,
-    dmgDealt: 0, dmgTaken: 0, kosDealt: 0, kosTaken: 0,
-    damageEvents: 0, damageTotal: 0, damageTakenEvents: 0, damageTakenTotal: 0,
-    damageTakenCorrection: 0, damageDealtCorrection: 0,
-    attacksTaken: 0, attacksAvoided: 0,
-    spellsCast: 0, tacticalSpells: 0, supportSpells: 0, afflictionSpells: 0, controlSpells: 0,
-    pmSpent: 0, heal: 0, biggestHit: 0, biggestTaken: 0
-  });
-  combat.biggestHit = Math.max(0, ...rows.map(r => r.combat.biggestHit || 0));
-  combat.biggestTaken = Math.max(0, ...rows.map(r => r.combat.biggestTaken || 0));
-  const actionCombat = rows.reduce((total, row) => {
-    for (const key of ['attacks', 'crits', 'fumbles', 'attackRolls', 'attackRollTotal', 'attackResultRolls', 'attackResultTotal']) {
-      total[key] += _statsNum(row.actionCombat?.[key]);
+  const combat = _statsNormCombat();
+  for (const row of rows) {
+    for (const key of Object.keys(combat)) {
+      const value = row.combat[key] || 0;
+      if (key === 'biggestHit' || key === 'biggestTaken') combat[key] = Math.max(combat[key], value);
+      else combat[key] += value;
     }
-    return total;
-  }, { attacks: 0, crits: 0, fumbles: 0, attackRolls: 0, attackRollTotal: 0, attackResultRolls: 0, attackResultTotal: 0 });
-  const combatActionCount = (_statsVttLogsLoaded || !!_statsLegacyRollups)
-    ? rows.reduce((total, row) => total + _statsNum(row.combatActionCount), 0)
-    : null;
+  }
   const skills = aggregateSkillAverages(rows);
-  const actionExtras = rows.reduce((total, row) => {
-    for (const key of ['rolls', 'trackedRolls', 'naturalTotal', 'resultRolls', 'resultTotal', 'crits', 'fumbles']) {
-      total[key] += _statsNum(row.actionExtras?.[key]);
-    }
-    return total;
-  }, { rolls: 0, trackedRolls: 0, naturalTotal: 0, resultRolls: 0, resultTotal: 0, crits: 0, fumbles: 0 });
-  const hitRate = combat.attacks ? Math.round(combat.hits / combat.attacks * 100) : 0;
-  return { combat, skills, actionCombat, actionExtras, combatActionCount, hitRate };
+  const actionAverages = sumRollSamples(rows.map(row => row.actionAverages));
+  const hitRate = combat.attacks ? 100 * combat.hits / combat.attacks : null;
+  return { combat, skills, actionAverages, hitRate };
 }
 
+function _statsCharacterSearch(input) {
+  const section = input.closest('#classement');
+  const query = _norm(input.value.trim());
+  let matches = 0;
+  section.querySelectorAll('.stats-v2-character-row').forEach(row => {
+    row.hidden = !!query && !row.dataset.statsCharacter.includes(query);
+    if (!row.hidden) matches++;
+  });
+  const empty = section.querySelector('.stats-rank-empty');
+  if (empty) empty.hidden = matches !== 0;
+}
+
+let _statsTabsObserver;
 function _statsBindRenderedInteractions(root) {
-  _statsUnbindMvpOutsideClose();
   _statsUnbindNavSpy();
-  _statsBindMvpOutsideClose(root);
+  revealMission(root);
   _statsBindNavSpy(root);
   _statsBindPopCloser();
+  const plot = bindCampaignPlot(root);
+  for (const search of root.querySelectorAll('.stats-filter-query')) search.oninput = () => _statsFilterList(search);
+  const rankSearch = root.querySelector('[data-input="_statsCharacterSearch"]');
+  if (rankSearch) _statsCharacterSearch(rankSearch);
+  const journal = root.querySelector('[data-input="_statsSearchSessions"]');
+  if (journal && (_statsJournalQuery || _statsJournalPeriod)) _statsSearchSessions(journal);
+  const tabs = root.querySelector('.stats-tabs');
+  const current = tabs?.querySelector('.stats-tab.on');
+  _statsTabsObserver?.disconnect();
+  if (current) {
+    const reveal = () => {
+      if (!tabs.isConnected) { _statsTabsObserver?.disconnect(); return; }
+      plot?.resize();
+      if (tabs.scrollWidth <= tabs.clientWidth) return;
+      const x = current.getBoundingClientRect().left - tabs.getBoundingClientRect().left;
+      if (x < 0 || x + current.offsetWidth > tabs.clientWidth) tabs.scrollLeft += x - (tabs.clientWidth - current.offsetWidth) / 2;
+    };
+    reveal();
+    if ('ResizeObserver' in window) {
+      _statsTabsObserver = new ResizeObserver(reveal);
+      _statsTabsObserver.observe(tabs);
+      if (plot) _statsTabsObserver.observe(plot.field);
+    }
+  }
 
   root.querySelectorAll('img[data-stats-emote-fallback]').forEach(image => {
     if (image.dataset.statsEmoteBound === 'true') return;
@@ -975,35 +1005,42 @@ function _statsBindRenderedInteractions(root) {
       if (charDetails.dataset.drawerKey) _statsDrawerState.set(charDetails.dataset.drawerKey, !!charDetails.open);
     });
   });
+  const drawer = root.querySelector('.stats-profile-panel:has(.stats-v2-drawer)');
+  if (drawer) _statsFocusDrawer(drawer, 'nav .on');
 
   if (!_statsDrawerKeyboardBound) {
     _statsDrawerKeyboardBound = true;
     document.addEventListener('keydown', event => {
-      if (!_statsDrawerId || !document.querySelector('#stats-root .stats-v2-drawer')) return;
-      if (/INPUT|TEXTAREA|SELECT/.test(event.target?.tagName) || event.target?.isContentEditable) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        _statsDrawerId = '';
-        _statsRender(_statsScope);
+      const drawer = document.querySelector('#stats-root .stats-v2-drawer');
+      if (!_statsDrawerId || !drawer || document.querySelector('.modal-overlay.open')) return;
+      if (event.key === 'Tab') {
+        const choices = drawer.querySelectorAll('button:not(:disabled), select:not(:disabled), [href]');
+        const first = choices[0], last = choices[choices.length - 1];
+        if (!drawer.contains(event.target) || event.target === (event.shiftKey ? first : last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first)?.focus();
+        }
         return;
       }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        _statsCloseDrawer();
+        return;
+      }
+      if (/INPUT|TEXTAREA|SELECT/.test(event.target?.tagName) || event.target?.isContentEditable) return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
-      const ids = [...document.querySelectorAll('#stats-root [data-action="_statsDrawerOpen"]')].map(button => button.dataset.id).filter(Boolean);
-      const current = ids.indexOf(_statsDrawerId);
-      if (current < 0 || ids.length < 2) return;
-      _statsDrawerId = ids[(current + (event.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length];
-      _statsRender(_statsScope);
+      _statsStepDrawer(event.key === 'ArrowRight' ? 1 : -1);
     });
   }
 }
 
-function _statsSessionModels(sessionKeys = [], selectedIds = null) {
+function _statsSessionModels(sessionKeys = [], selectedIds = null, includeHidden = false) {
   return sessionKeys.map(key => {
-    const rows = _statsRowsFor([key]).filter(row => !selectedIds?.size || selectedIds.has(row.id));
+    const rows = _statsRowsFor([key], { includeHidden }).filter(row => !selectedIds?.size || selectedIds.has(row.id));
     const stored = _statsSessionEntry(key);
     return {
-      key, rows, ...stored,
+      ...stored, key, rows,
       dateLabel: _statsSessionLabel(key),
       missionLabel: _statsMissionOf(key) || 'Séance non reliée',
       groupLabel: _statsGroupOf(key),
@@ -1012,165 +1049,313 @@ function _statsSessionModels(sessionKeys = [], selectedIds = null) {
   }).filter(session => session.rows.length);
 }
 
-function _statsHistogramHtml(hist = [], { tone = 'all' } = {}) {
-  const values = Array.from({ length: 20 }, (_, index) => Number(hist?.[index]) || 0);
-  const max = Math.max(1, ...values);
-  const total = values.reduce((sum, value) => sum + value, 0);
-  return `<div class="stats-v2-hist is-${tone}" aria-label="Histogramme des faces du d20">
-    ${values.map((value, index) => `<div class="stats-v2-face${index === 0 ? ' is-fumble' : index === 19 ? ' is-crit' : ''}" title="Face ${index + 1} : ${value}"><span>${value || ''}</span><i style="height:${Math.max(value ? 5 : 0, Math.round(value / max * 100))}%"></i><b>${index + 1}</b></div>`).join('')}
-  </div><p class="stats-v2-coverage">${total.toLocaleString('fr-FR')} résultat${total > 1 ? 's' : ''} naturel${total > 1 ? 's' : ''} détaillé${total > 1 ? 's' : ''}</p>`;
-}
-
-function _statsSessionsV2Html(sessionKeys, selectedIds = null) {
-  const sessions = _statsSessionModels(sessionKeys, selectedIds)
-    .sort((a, b) => _statsDateOf(b.key).localeCompare(_statsDateOf(a.key)) || b.key.localeCompare(a.key));
+function _statsSessionsV2Html(sessions, references) {
   const pending = sessions.filter(session => !session.missionId);
-  const linked = sessions.filter(session => session.missionId);
-  const missionOptions = _statsMissionList();
+  const canLink = STATE.isAdmin && pending.length > 0;
+  const showPending = canLink && _statsSessionsPendingOnly;
+  const chrono = _statsSessionsMode === 'chrono';
+  const missions = new Map(_statsMissionList().map(item => [item.id, item]));
+  const number = value => value.toLocaleString('fr-FR');
+  const metric = (label, amount) => `<span class="stx-session-number"><b>${number(amount)}</b><small>${label}</small></span>`;
   const row = session => {
-    const mvp = scoreMvpView({ rows: session.rows, autoCalibrate: true })
-      .find(result => result.eligible !== false && result.details?.confidence?.level !== 'low');
-    const visibleParticipants = session.rows.slice(0, 6);
-    const participants = visibleParticipants.map(item => _statsAvatar(item.id, item.name, 28)).join('');
-    const extraParticipants = Math.max(0, session.rows.length - visibleParticipants.length);
+    const chosen = _statsWholeScope() && session.rows.find(row => row.id === _statsMvpOverrides[session.key]);
+    const pool = chosen ? [] : mvpCandidates(scoreMvpView({ rows:session.rows, references }));
+    const mvp = chosen || pool[0];
+    const winners = chosen ? [chosen] : pool.filter(item => item.score === mvp?.score);
+    const names = winners.map(item => item.name).join(' & ');
+    const titleMvp = chosen ? 'MVP du MJ' : `MVP · ${mvp?.score || 0} pts`;
+    const mission = missions.get(session.missionId);
     const date = _statsSessionDateParts(session.key);
+    const year = _statsDateOf(session.key).slice(0,4);
+    const group = session.groupLabel;
+    const title = mission?.name || session.missionLabel;
     const time = _statsSessionTime(session.key);
-    const suggestion = suggestStatsSessionLink(session, _statsQuests, sessions);
-    const inlineLink = STATE.isAdmin ? `<div class="stats-v2-linker">
-      <select data-stats-link-mission aria-label="Mission">${missionOptions.map(mission => `<option value="${_esc(mission.id)}"${(session.missionId || suggestion.missionId) === mission.id ? ' selected' : ''}>${_esc(mission.name)}</option>`).join('')}</select>
-      <button type="button" data-action="_statsLinkInline" data-session="${_esc(session.key)}" data-group="${_esc(session.groupId || suggestion.groupId)}">${session.missionId ? 'Modifier' : 'Relier'}</button>
-    </div>` : '';
-    return `<article class="stats-v2-session${session.missionId ? '' : ' is-pending'}">
-      <button type="button" class="stats-v2-session-main" data-action="_statsOpenSessionSummary" data-scope="${_esc(session.key)}">
-        <time><small>${_esc(date.weekday)}.</small><b>${_esc(date.date)}</b></time>
-        <span class="stats-v2-session-copy"><b>${_esc(session.missionId ? (session.groupLabel || 'Groupe non renseigné') : 'Groupe à préciser')}</b><small>${time ? `${_esc(time.replace(':', ' h '))} · ` : ''}${plural(session.rows.length, 'joueur')}${!session.missionId ? ' · À relier' : ''}</small></span>
-        <span class="stats-v2-participants">${participants}${extraParticipants ? `<i>+${extraParticipants}</i>` : ''}</span>
-        <span class="stats-v2-session-metric is-dmg"><b>${session.total.dmg || '—'}</b><small>Dégâts</small></span>
-        <span class="stats-v2-session-metric is-ko"><b>${session.total.ko || '—'}</b><small>KO</small></span>
-        <span class="stats-v2-session-metric is-heal"><b>${session.total.heal || '—'}</b><small>Soin</small></span>
-        <span class="stats-v2-session-metric is-taken"><b>${session.total.taken || '—'}</b><small>Encaissé</small></span>
-        <span class="stats-v2-session-mvp">${mvp ? `${_statsAvatar(mvp.id, mvp.name, 28)}<span><small>MVP</small><b>${_esc(mvp.name)}</b></span>` : '<span><small>MVP</small><b>—</b></span>'}</span>
-        <span class="stats-v2-session-chevron">›</span>
-      </button>${!session.missionId ? inlineLink : ''}
+    const search = _norm([title, _statsActLabel(mission?.story), group, date.long, session.dateLabel, _statsDateOf(session.key), ...session.rows.map(item => item.name)].join(' '));
+    const extra = Math.max(0, session.rows.length - 5);
+    const detail = [time, chrono && group, plural(session.rows.length,'personnage')].filter(Boolean).join(' · ');
+    const total = session.total;
+    return `<article class="stx-session" data-month="${_statsMonth(session)}" data-sums="${[total.rolls,total.dmg,total.ko,total.down].join(',')}" data-session-search="${_esc(search)}">
+      <button type="button" class="stats-v2-session-main stx-session-link" data-action="_statsOpenSessionSummary" data-scope="${_esc(session.key)}">
+        <time><small>${_esc(date.weekday)} ${year}</small><b>${_esc(date.date)}</b></time>
+        <span class="stx-session-name">
+          ${chrono && mission ? _statsMissionArtHtml(mission,44) : ''}
+          <span><b>${_esc(chrono ? title : group || (mission ? 'Groupe non renseigné' : title))}</b>
+            <small>${_esc(detail)}</small></span>
+        </span>
+        <span class="stx-crew" title="${_esc(session.rows.map(i => i.name).join(', '))}">
+          ${session.rows.slice(0,5).map(item => _statsAvatar(item.id,item.name,32)).join('')}${extra ? `<small>+${extra}</small>` : ''}
+        </span>
+        <span class="stx-session-numbers">
+          ${metric('Jets', total.rolls)}${metric('Dégâts', total.dmg)}${metric('K.O.', total.ko)}
+          ${metric('Soins', total.heal)}${metric('Subis', total.taken)}${metric('À 0 PV', total.down)}
+        </span>
+        <span class="stx-session-mvp">${mvp ? `
+          <span class="stm-images">${winners.slice(0,2).map(item => _statsAvatar(item.id,item.name,winners.length > 1 ? 24 : 32)).join('')}</span>
+          <span><small>${titleMvp}</small><b title="${_esc(names)}">${winners.length > 1 ? `${winners.length} ex æquo` : _esc(names)}</b></span>` : '<small>Pas de MVP</small>'}</span>
+        <span aria-hidden="true" class="stx-open-session">›</span>
+      </button>
+      ${!session.missionId && STATE.isAdmin ? _statsLinkOptions(session, sessions) : ''}
     </article>`;
   };
-  const grouped = new Map();
-  linked.forEach(session => {
-    const mission = missionOptions.find(item => item.id === session.missionId);
-    const actLabel = _statsActLabel(mission?.story);
-    const act = grouped.get(actLabel) || new Map();
-    const entry = act.get(session.missionId) || { mission, name: session.missionLabel, sessions: [] };
-    entry.sessions.push(session);
-    act.set(session.missionId, entry);
-    grouped.set(actLabel, act);
-  });
-  const missionSection = ({ mission, name, sessions: list }) => {
-    const total = statsSessionTotal(list.flatMap(item => item.rows));
-    const groups = [...new Set(list.map(item => item.groupLabel).filter(Boolean))];
-    return `<section class="stats-v2-mission-session">
-      <header class="stats-v2-mission-session-head">
-        ${_statsMissionArtHtml(mission || { name }, 38)}
-        <span class="stats-v2-mission-session-copy"><b>${_esc(name)}</b><small>${plural(list.length, 'séance')} · ${total.dmg.toLocaleString('fr-FR')} dégâts · ${total.ko.toLocaleString('fr-FR')} KO · ${total.down.toLocaleString('fr-FR')} PJ à terre</small></span>
-        <span class="stats-v2-mission-groups">${groups.map((group, index) => `<i style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</i>`).join('')}</span>
-        <button type="button" data-action="_statsSetScope" data-scope="mission:${_esc(mission?.id || list[0]?.missionId || '')}">Bilan <span>›</span></button>
-      </header>${list.map(row).join('')}
-    </section>`;
+  const perMission = () => {
+    const grouped = new Map();
+    for (const session of sessions) {
+      const key = session.missionId || '';
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(session);
+    }
+    return [...grouped].map(([id, list]) => {
+      const mission = missions.get(id);
+      const total = statsSessionTotal(list.flatMap(s => s.rows));
+      const title = mission?.name || list[0].missionLabel;
+      return `<section class="stx-mission-run">
+        <header>${_statsMissionArtHtml(mission || { name:title }, 48)}
+          <div><small>${mission ? _esc(_statsActLabel(mission.story)) : 'À relier'}</small><h3>${_esc(title)}</h3></div>
+          <p>${_statsCountLabel(list.length,[total.rolls,total.dmg,total.ko,total.down])}</p>
+          ${id ? `<button type="button" data-action="_statsOpenSessionSummary" data-scope="mission:${_esc(id)}">Bilan de mission →</button>` : ''}
+        </header>${list.map(row).join('')}
+      </section>`;
+    }).join('');
   };
-  const missionBody = [...grouped.entries()].map(([act, missions]) => `<div class="stats-v2-act-group"><h3>${_esc(act)}</h3>${[...missions.values()].map(missionSection).join('')}</div>`).join('');
-  const chronoBody = sessions.length ? `<section class="stats-v2-mission-session stats-v2-session-chrono">${sessions.map(row).join('')}</section>` : '';
-  const showPending = STATE.isAdmin && pending.length && _statsSessionsMode === 'mission';
-  const body = _statsSessionsPendingOnly
-    ? (pending.length ? `<div class="stats-v2-pending stats-v2-pending--only">${pending.map(row).join('')}</div>` : '<p class="stats-empty-inline">Toutes les séances sont reliées.</p>')
-    : (_statsSessionsMode === 'chrono' ? chronoBody : missionBody);
-  return `<section class="stats-v2-section">
-    <header class="stats-v2-title"><div><h2>Journal des séances</h2><small>${plural(sessions.length, 'séance')}</small></div><nav>
-      ${STATE.isAdmin && pending.length ? `<button type="button" class="stats-v2-pending-filter${_statsSessionsPendingOnly ? ' on' : ''}" data-action="_statsSessionsPending">△ À relier · ${pending.length}</button>` : ''}
-      <span class="stats-v2-session-modes"><button type="button" class="${_statsSessionsMode === 'mission' ? 'on' : ''}" data-action="_statsSessionsMode" data-mode="mission">Par mission</button><button type="button" class="${_statsSessionsMode === 'chrono' ? 'on' : ''}" data-action="_statsSessionsMode" data-mode="chrono">Chronologique</button></span>
-    </nav></header>
-    ${showPending && !_statsSessionsPendingOnly ? `<div class="stats-v2-pending"><header><span class="stats-v2-pending-icon">△</span><span><b>Séances à relier</b><small>Elles comptent dans la campagne mais dans aucune mission, aucun acte ni aucun MVP de mission.</small></span><em>${plural(pending.length, 'séance')}</em></header>${pending.map(row).join('')}</div>` : ''}
-    <div class="stats-v2-session-groups">${body || '<p class="stats-empty-inline">Aucune séance sur ce périmètre.</p>'}</div>
+  const journal = showPending ? pending.map(row).join('') : chrono ? sessions.map(row).join('') : perMission();
+  const months = (showPending ? pending : sessions).map(_statsMonth);
+  const monthChart = journalMonths(months);
+  if (!monthChart || !months.includes(_statsJournalPeriod)) _statsJournalPeriod = '';
+  return `<section class="stx-journal">
+    <header class="stx-heading"><h2>Journal des séances</h2>
+      <nav class="stx-segments" aria-label="Présentation des séances">
+        <button type="button" aria-pressed="${chrono && !showPending}" data-action="_statsSessionsMode" data-mode="chrono">Chronologie</button>
+        <button type="button" aria-pressed="${!chrono && !showPending}" data-action="_statsSessionsMode" data-mode="mission">Par mission</button>
+        ${canLink ? `<button type="button" aria-pressed="${showPending}" data-action="_statsSessionsPending">À relier · ${pending.length}</button>` : ''}
+      </nav>
+    </header>
+    <div class="stg-journal-body">${monthChart}<div class="stg-log">
+    <div class="stx-session-tools">
+      <label class="stx-search"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
+        <input type="search" data-input="_statsSearchSessions" placeholder="Mission, groupe, date, personnage…" value="${_esc(_statsJournalQuery)}" aria-label="Chercher une séance">
+      </label>
+      <span class="stx-session-count" role="status">${plural(showPending ? pending.length : sessions.length, 'séance')}</span>
+    </div>
+    <div class="stx-entries">${journal}</div>
+    <p class="stx-definition stx-missing" hidden>Aucune séance ne correspond aux filtres.</p>
+    </div></div>
   </section>`;
+}
+
+function _statsMonth(session) {
+  return _statsDateOf(session.key).slice(0,7) || 'unknown';
+}
+
+function _statsCountLabel(count, totals) {
+  const values = totals.map((n,i) => `${n.toLocaleString('fr-FR')} ${['jets','dégâts','K.O.','à 0 PV'][i]}`);
+  return [plural(count,'séance'), ...values].join(' · ');
+}
+
+function _statsSearchSessions(input) {
+  _statsJournalQuery = input.value;
+  const terms = _norm(input.value).trim().split(/\s+/).filter(Boolean);
+  const panel = input.closest('.stx-journal');
+  let matches = 0;
+  const counts = new Map();
+  for (const item of panel.querySelectorAll('[data-session-search]')) {
+    const month = item.dataset.month;
+    const searchHit = terms.every(term => item.dataset.sessionSearch.includes(term));
+    if (searchHit) counts.set(month,(counts.get(month) || 0) + 1);
+    item.hidden = !searchHit || (!!_statsJournalPeriod && month !== _statsJournalPeriod);
+    if (!item.hidden) matches++;
+  }
+  updateJournalMonths(panel,counts,_statsJournalPeriod);
+  for (const mission of panel.querySelectorAll('.stx-mission-run')) {
+    const visible = mission.querySelectorAll('[data-session-search]:not([hidden])');
+    mission.hidden = !visible.length;
+    if (!visible.length) continue;
+    const totals = [0,0,0,0];
+    for (const item of visible) item.dataset.sums.split(',').forEach((value,i) => { totals[i] += Number(value); });
+    mission.querySelector('header p').textContent = _statsCountLabel(visible.length,totals);
+  }
+  panel.querySelector('.stx-missing').hidden = matches > 0;
+  panel.querySelector('.stx-session-count').textContent = plural(matches, 'séance');
+}
+
+// Une proposition ne peut relier un groupe à une autre mission. Le choix
+// manuel passe par le sélecteur complet, y compris les missions sans historique.
+function _statsLinkOptions(session, sessions) {
+  const hint = suggestStatsSessionLink(session, _statsQuests, sessions);
+  const group = hint.groupId && _statsQuests.find(g => g.id === hint.groupId);
+  const mission = group?.missionId && _statsStory.find(m => m.id === group.missionId);
+  return `<div class="stx-link-options">
+    ${mission ? `<button type="button" data-action="_statsLinkInline" data-session="${_esc(session.key)}" data-group="${_esc(group.id)}" data-mission="${_esc(mission.id)}">
+      Relier à ${_esc(mission.titre || mission.name || 'la mission')} · ${_esc(_statsGroupName(group))}</button>` : ''}
+    <button type="button" data-action="_statsEditMission" data-scope="${_esc(session.key)}">${mission ? 'Autre mission…' : 'Relier à une mission…'}</button>
+  </div>`;
+}
+
+function _statsAuditSearch(input) {
+  const panel = input.closest('[data-audit]');
+  const terms = _norm(panel.querySelector('input[type="search"]').value).trim().split(/\s+/).filter(Boolean);
+  const review = panel.querySelector('input[type="checkbox"]').checked;
+  let count = 0;
+  panel.querySelectorAll('tbody tr[data-review]').forEach(row => {
+    const haystack = _norm(row.textContent);
+    row.hidden = (review && row.dataset.review !== 'true') || !terms.every(term => haystack.includes(term));
+    if (!row.hidden) count++;
+  });
+  panel.querySelector('[role="status"]').textContent = plural(count, 'résultat');
 }
 
 function _statsDataV2Html(sessionKeys) {
   if (!STATE.isAdmin) return '';
-  const pending = _statsUnlinkedDates(sessionKeys);
-  const tracked = Object.entries(_statsData?.chars || {});
+  const audited = _statsRowsFor(null, { includeHidden:true });
+  const sessionModels = _statsSessionModels(sessionKeys, null, true);
+  const aggregate = _statsAggregateRows(audited);
+  const detailed = aggregate.actionAverages.trackedRolls;
+  const totalRolls = aggregate.actionAverages.rolls;
+  const attendance = new Map();
+  for (const session of sessionModels) {
+    for (const person of session.rows) {
+      if (!attendance.has(person.id)) attendance.set(person.id, []);
+      attendance.get(person.id).push(session.key);
+    }
+  }
+  const pending = sessionModels.filter(session => !session.missionId);
+  const tracked = Object.entries(_statsData?.chars || {}).filter(([,data]) => data)
+    .sort(([a,x],[b,y]) => _statsCharacterName(a,x.name).localeCompare(_statsCharacterName(b,y.name),'fr'));
   const rosterIds = new Set((STATE.characters || []).map(char => char.id));
   const outsideRoster = tracked.filter(([id]) => !rosterIds.has(id));
   // Visibilité : personnages masqués des stats (morts, PNJ, abandons…), réversible.
   const hiddenCount = tracked.filter(([id]) => _statsHiddenChars.has(id)).length;
   const deadVisible = tracked.filter(([id]) => _statsIsDeadChar(id) && !_statsHiddenChars.has(id)).length;
   const hideTools = (deadVisible || hiddenCount)
-    ? `<div class="stats-data-hide-tools">${deadVisible ? `<button type="button" data-action="_statsHideAllDead">💀 Masquer les ${plural(deadVisible, 'mort')}</button>` : ''}${hiddenCount ? `<button type="button" data-action="_statsShowAllChars">👁 Tout réafficher (${hiddenCount})</button>` : ''}</div>`
+    ? `<div class="stats-data-hide-tools">${deadVisible ? `<button type="button" data-action="_statsHideAllDead">Masquer les ${plural(deadVisible, 'mort')}</button>` : ''}${hiddenCount ? `<button type="button" data-action="_statsShowAllChars">Tout réafficher (${hiddenCount})</button>` : ''}</div>`
     : '';
-  const detailed = _statsLegacyRollups?.['*']?.relevantLogs || 0;
-  const totalRolls = _statsRowsFor(null).reduce((sum, row) => sum + Number(row.actionAverages?.rolls || 0), 0);
-  const coverage = totalRolls ? Math.min(100, Math.round(detailed / totalRolls * 100)) : 0;
-  const sessionModels = _statsSessionModels(sessionKeys).sort((a, b) => b.key.localeCompare(a.key));
-  const aggregate = _statsAggregateRows(_statsRowsFor(sessionKeys));
+
   const sessionRow = session => {
     const source = _statsData?.sessions?.[session.key] || {};
-    const participants = session.rows.slice(0, 7).map(row => _statsAvatar(row.id, row.name, 22)).join('');
+    const participants = session.rows.slice(0, 7).map(row => _statsAvatar(row.id, row.name, 28)).join('');
     const extra = Math.max(0, session.rows.length - 7);
     const date = _statsSessionDateParts(session.key);
-    return `<tr>
+    return `<tr data-review="${!session.missionId}">
       <td class="stats-data-session"><b>${_esc(date.long)}</b><small>${_esc(_statsSessionTime(session.key)?.replace(':', ' h ') || '')}</small></td>
       <td class="stats-data-mission">${session.missionId ? `<b>${_esc(session.missionLabel || 'Mission')}</b><small>${_esc(session.groupLabel || 'Groupe non renseigné')}</small>` : '<span class="stats-data-state is-warn">Non reliée</span>'}</td>
       <td><span class="stats-data-avatars">${participants}${extra ? `<i>+${extra}</i>` : ''}</span></td>
       <td>${source.manual || source.corrected ? '<span class="stats-data-state">Corrigée</span>' : '<span class="stats-tbl-z">—</span>'}</td>
-      <td class="stats-data-actions"><button type="button" class="${session.missionId ? '' : 'is-warn'}" data-action="_statsEditMission" data-scope="${_esc(session.key)}">⌁ ${session.missionId ? 'Modifier' : 'Relier'}</button><button type="button" class="is-icon is-danger" data-action="_statsDelDate" data-scope="${_esc(session.key)}" title="Supprimer les statistiques de cette séance" aria-label="Supprimer les statistiques de cette séance">⌫</button></td>
+      <td class="stats-data-actions"><button type="button" class="${session.missionId ? '' : 'is-warn'}" data-action="_statsEditMission" data-scope="${_esc(session.key)}">${session.missionId ? 'Modifier' : 'Relier'}</button><button type="button" class="is-icon is-danger" data-action="_statsDelDate" data-scope="${_esc(session.key)}" title="Supprimer les statistiques de cette séance" aria-label="Supprimer les statistiques de cette séance">⌫</button></td>
     </tr>`;
   };
   const charRow = ([id, statsChar]) => {
     const name = _statsCharacterName(id, statsChar.name);
     const char = _statsCharacterById(id) || { id, nom: name };
-    const played = sessionKeys.filter(key => _statsSessionBucket(statsChar, key));
-    const last = [...played].sort().at(-1);
+    const played = attendance.get(id) || [];
+    const last = played[0];
     const player = char.ownerPseudo || char.joueur || char.player || statsChar.player || '—';
     const hidden = _statsHiddenChars.has(id);
     const dead = _statsIsDeadChar(id);
-    return `<tr class="${hidden ? 'is-hidden-char' : ''}">
-      <td class="stats-data-character">${characterAvatarHtml(char, { size: 24 })}<b>${dead ? '💀 ' : ''}${_esc(name)}</b>${hidden ? '<span class="stats-data-state is-muted">masqué</span>' : ''}</td>
-      <td>${_esc(player)}</td><td>${played.length}</td><td>${last ? _esc(_statsSessionDateParts(last).long) : '—'}</td>
-      <td>${rosterIds.has(id) ? '<span class="stats-data-state is-ok">Actif</span>' : '<span class="stats-data-state is-warn">Hors roster</span>'}</td>
-      <td class="stats-data-actions"><button type="button" data-action="_statsToggleHideChar" data-id="${_esc(id)}" title="${hidden ? 'Réafficher dans les statistiques' : 'Masquer de toutes les vues de stats'}">${hidden ? '👁 Afficher' : '🚫 Masquer'}</button><button type="button" data-action="_statsCharDates" data-id="${_esc(id)}">Séances</button><button type="button" class="is-icon is-danger" data-action="_statsDelChar" data-id="${_esc(id)}" data-name="${_esc(name)}" title="Supprimer ses statistiques" aria-label="Supprimer ses statistiques">⌫</button></td>
+    return `<tr data-review="${!rosterIds.has(id)}" class="${hidden ? 'is-hidden-char' : ''}">
+      <td class="stats-data-character">${characterAvatarHtml(char, { size: 32 })}<b>${dead ? 'Mort · ' : ''}${_esc(name)}</b>${hidden ? '<span class="stats-data-state is-muted">masqué</span>' : ''}</td>
+      <td>${_esc(player)}</td><td>${played.length}<span class="stats-data-unit"> séance${played.length > 1 ? 's' : ''}</span></td><td>${last ? _esc(_statsSessionDateParts(last).long) : '—'}</td>
+      <td>${rosterIds.has(id) ? '<span class="stats-data-state is-ok">En jeu</span>' : '<span class="stats-data-state is-warn">Hors effectif</span>'}</td>
+      <td class="stats-data-actions"><button type="button" data-action="_statsToggleHideChar" data-id="${_esc(id)}" title="${hidden ? 'Réafficher dans les statistiques' : 'Masquer de toutes les vues de stats'}">${hidden ? 'Afficher' : 'Masquer'}</button><button type="button" data-action="_statsCharDates" data-id="${_esc(id)}">Séances</button><button type="button" class="is-icon is-danger" data-action="_statsDelChar" data-id="${_esc(id)}" data-name="${_esc(name)}" title="Supprimer ses statistiques" aria-label="Supprimer ses statistiques">⌫</button></td>
     </tr>`;
   };
   const rawGroup = (title, entries) => `<section><h4>${title}</h4>${entries.map(([label, value]) => `<p><span>${label}</span><b>${Number(value || 0).toLocaleString('fr-FR')}</b></p>`).join('')}</section>`;
+  const search = (label, placeholder) => `<div class="stx-session-tools">
+    <label class="stx-search"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
+      <input type="search" data-input="_statsAuditSearch" placeholder="${placeholder}" aria-label="${placeholder}">
+    </label><label class="stx-check"><input type="checkbox" data-change="_statsAuditSearch">${label}</label>
+    <small role="status" class="stx-audit-count"></small>
+  </div>`;
   return `<section class="stats-v2-section stats-v2-data">
-    <header class="stats-v2-page-head"><div><h2>Données</h2><span>MJ uniquement</span></div><p>Les filtres de la page ne suppriment jamais rien. Chaque suppression annonce son périmètre avant confirmation.</p></header>
-    <div class="stats-v2-health">
-      <button type="button" data-action="_statsSetTab" data-tab="sessions" class="${pending.length ? 'is-warn' : 'is-ok'}"><i>⌁</i><span><b>${pending.length ? `${plural(pending.length, 'séance')} à relier` : 'Associations à jour'}</b><small>${pending.length ? 'Sans mission, elles ne comptent dans aucun bilan d’acte ou de mission.' : 'Toutes les séances sont reliées à une mission.'}</small></span></button>
-      <div class="${coverage < 70 ? 'is-warn' : 'is-ok'}"><i>▦</i><span><b>${coverage}% des jets détaillés</b><small>${Number(detailed).toLocaleString('fr-FR')} jets ont leur d20 enregistré. Les moyennes ignorent les autres, sans rien inventer.</small></span></div>
-      <div class="${outsideRoster.length ? 'is-warn' : 'is-ok'}"><i>${outsideRoster.length ? '!' : '✓'}</i><span><b>${outsideRoster.length ? `${plural(outsideRoster.length, 'personnage')} hors roster` : 'Roster cohérent'}</b><small>${outsideRoster.length ? outsideRoster.map(([, char]) => char.name).filter(Boolean).join(', ') : 'Aucun personnage inconnu dans les statistiques.'}</small></span></div>
+    <header class="stx-heading"><h2>Données de la campagne</h2><span class="stx-definition">MJ uniquement · personnages masqués inclus</span></header>
+    <div class="stx-audit-index">
+      <button type="button" data-action="_statsAuditJump" data-block="dates">
+        <b>${pending.length}</b><span>${pending.length > 1 ? 'Séances à relier' : 'Séance à relier'}</span><small>Sur ${plural(sessionModels.length,'séance')} →</small>
+      </button>
+      <button type="button" data-action="_statsAuditJump" data-block="chars">
+        <b>${outsideRoster.length}</b><span>Hors effectif</span><small>Sur ${plural(tracked.length,'personnage')} →</small>
+      </button>
+      <div><b>${totalRolls ? (100 * detailed / totalRolls).toLocaleString('fr-FR',{maximumFractionDigits:1}) + ' %' : '—'}</b>
+        <span>d20 naturels connus</span><small>${detailed.toLocaleString('fr-FR')} sur ${plural(totalRolls,'jet')}</small></div>
     </div>
-    <section class="stats-v2-data-card"><header><div><span>Séances</span><h3>Séances enregistrées</h3></div><small>${plural(sessionKeys.length, 'séance')} · même date = heure affichée</small></header><div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Séance</th><th>Mission · groupe</th><th>Participants</th><th>Correction</th><th>Actions</th></tr></thead><tbody>${sessionModels.map(sessionRow).join('') || '<tr><td colspan="5" class="stats-tbl-z">Aucune séance enregistrée.</td></tr>'}</tbody></table></div></section>
-    <section class="stats-v2-data-card"><header><div><span>Personnages</span><h3>Personnages suivis</h3></div><small>Masquer retire un personnage de toutes les vues (liste, MVP, classements) sans effacer ses données — réversible. Supprimer efface ses statistiques, jamais le personnage.${hiddenCount ? ` · <b>${plural(hiddenCount, 'masqué')}</b>` : ''}</small></header>${hideTools}<div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Personnage</th><th>Joueur·se</th><th>Séances</th><th>Dernière séance</th><th>État</th><th></th></tr></thead><tbody>${tracked.map(charRow).join('') || '<tr><td colspan="6" class="stats-tbl-z">Aucun personnage suivi.</td></tr>'}</tbody></table></div></section>
-    <details class="stats-v2-raw"><summary><span>⌄</span><b>Compteurs bruts</b><small>· toute la campagne — ancien onglet « Audit »</small></summary><div class="stats-v2-raw-grid">${rawGroup('Combat', [['Attaques', aggregate.combat.attacks], ['Touches', aggregate.combat.hits], ['Dégâts infligés', aggregate.combat.dmgDealt], ['KO infligés', aggregate.combat.kosDealt], ['Dégâts subis', aggregate.combat.dmgTaken], ['Fois mis KO', aggregate.combat.kosTaken]])}${rawGroup('Magie & soutien', [['Sorts lancés', aggregate.combat.spellsCast], ['Soutiens', aggregate.combat.supportSpells], ['Contrôles', aggregate.combat.controlSpells], ['PM dépensés', aggregate.combat.pmSpent], ['Soin prodigué', aggregate.combat.heal]])}${rawGroup('Compétences & RP', [['Jets de compétence', aggregate.skills.rolls], ['Critiques', aggregate.skills.crits], ['Échecs critiques', aggregate.skills.fumbles], ['Journal détaillé', detailed], ['Personnages', tracked.length], ['Séances', sessionKeys.length]])}</div></details>
-    <section class="stats-v2-danger"><div><span>Zone de danger</span><h3>Effacer toutes les statistiques</h3><p>Efface les statistiques de <b>${plural(tracked.length, 'personnage')}</b> sur <b>${plural(sessionKeys.length, 'séance')}</b>. Les personnages, missions, groupes et scènes VTT sont conservés.</p></div><button type="button" data-action="_statsResetAsk">⌫ Tout effacer…</button></section>
+    ${rollAudit(audited, sessionModels)}
+    ${_statsHistoryAvailable ? `<section class="stx-history">
+      <div><h3>Historique VTT non indexé</h3><p>Les compteurs sont disponibles. Pour retrouver les anciennes faces et vérifier les impacts, le MJ peut analyser le journal une fois. Cette lecture peut être volumineuse.</p></div>
+      <button type="button" data-action="_statsBuildHistory">Compléter l’historique…</button>
+    </section>` : ''}
+    <section class="stats-v2-data-card" data-audit="dates"><header><div><h3>Séances enregistrées</h3></div><small>${plural(sessionModels.length, 'séance')} · par date décroissante</small></header>${search('À relier uniquement', 'Date, mission ou groupe')}<div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Séance</th><th>Mission · groupe</th><th>Participants</th><th>Correction</th><th>Actions</th></tr></thead><tbody>${sessionModels.map(sessionRow).join('') || '<tr><td colspan="5" class="stats-tbl-z">Aucune séance enregistrée.</td></tr>'}</tbody></table></div></section>
+    <section class="stats-v2-data-card" data-audit="chars"><header><div><h3>Personnages suivis</h3></div><small>Masquer retire un personnage de toutes les vues (liste, MVP, classements) sans effacer ses données — réversible. Supprimer efface ses statistiques, jamais le personnage.${hiddenCount ? ` · <b>${plural(hiddenCount, 'masqué')}</b>` : ''}</small></header>${hideTools}${search('Hors effectif uniquement', 'Personnage ou joueur')}<div class="stats-tbl-wrap"><table class="stats-tbl stats-data-table"><thead><tr><th>Personnage</th><th>Joueur</th><th>Séances</th><th>Dernière séance</th><th>État</th><th></th></tr></thead><tbody>${tracked.map(charRow).join('') || '<tr><td colspan="6" class="stats-tbl-z">Aucun personnage suivi.</td></tr>'}</tbody></table></div></section>
+    <details class="stats-v2-raw"><summary><span>⌄</span><b>Totaux de contrôle</b><small>· toute la campagne</small></summary><div class="stats-v2-raw-grid">${rawGroup('Combat', [['Attaques', aggregate.combat.attacks], ['Touches', aggregate.combat.hits], ['Dégâts infligés', aggregate.combat.dmgDealt], ['KO infligés', aggregate.combat.kosDealt], ['Dégâts subis', aggregate.combat.dmgTaken], ['Chutes à 0 PV', aggregate.combat.kosTaken]])}${rawGroup('Magie & soutien', [['Sorts lancés', aggregate.combat.spellsCast], ['Soutiens', aggregate.combat.supportSpells], ['Contrôles', aggregate.combat.controlSpells], ['PM dépensés', aggregate.combat.pmSpent], ['Soin prodigué', aggregate.combat.heal]])}${rawGroup('Compétences & RP', [['Jets de compétence', aggregate.skills.rolls], ['Critiques', aggregate.skills.crits], ['Échecs critiques', aggregate.skills.fumbles], ['Sauvegardes', aggregate.actionAverages.saveRolls || 0], ['d20 connus', detailed], ['Personnages', tracked.length], ['Séances', sessionKeys.length]])}</div></details>
+    ${tracked.length || sessionKeys.length ? `<section class="stats-v2-danger"><div><span>Zone de danger</span><h3>Effacer toutes les statistiques</h3><p>Efface les statistiques de <b>${plural(tracked.length, 'personnage')}</b> sur <b>${plural(sessionKeys.length, 'séance')}</b>. Les personnages, missions, groupes et scènes VTT sont conservés.</p></div><button type="button" data-action="_statsResetAsk">Tout effacer…</button></section>` : ''}
   </section>`;
 }
 
-function _statsDrawerV2Html(rows, sessionKeys) {
+// Seul le panneau de lecture change en naviguant entre les personnages.
+// Le dossier vit au-dessus de la vue depuis laquelle on l'a ouvert.
+// Les flèches suivent les lignes visibles, dans l'ordre de cette liste.
+const _statsRankData = new WeakMap();
+let _statsDrawerSource = null;
+
+function _statsVisiblePlayerIds() {
+  const section = _statsDrawerSource?.closest('.stx-ties,.stats-trophy-who,.stx-session-sheet,.stx-leaders,.stg-compare,.stg-breakdown,.stg-map,.stx-samples,details');
+  if (section) return [...new Set([...section.querySelectorAll('[data-action="_statsInspectRolls"]')].map(btn => btn.dataset.id))];
+  return [...document.querySelectorAll('#stats-root .stats-v2-character-row:not([hidden]) [data-action="_statsDrawerOpen"]')].map(button => button.dataset.id);
+}
+
+function _statsOpenDossier(button, tab) {
+  _statsDrawerSource = button;
+  _statsDrawerId = button.dataset.id;
+  _statsDrawerTab = tab;
+  _statsDisplayDrawer();
+}
+
+function _statsDisplayDrawer(focus = 'nav .on') {
+  const panel = document.querySelector('#stats-root .stats-profile-panel');
+  const data = panel && _statsRankData.get(panel);
+  if (!data) return;
+  panel.innerHTML = _statsDrawerId ? _statsDrawerV2Html(data.rows) : '';
+  _statsFocusDrawer(panel, focus);
+}
+
+function _statsFocusDrawer(panel, focus) {
+  const single = _statsVisiblePlayerIds().length <= 1;
+  for (const step of panel.querySelectorAll('[data-step]')) step.disabled = single;
+  panel.querySelector(focus)?.focus({ preventScroll:true });
+}
+
+function _statsCloseDrawer() {
+  const id = _statsDrawerId;
+  _statsDrawerId = '';
+  _statsDisplayDrawer();
+  const source = _statsDrawerSource?.isConnected ? _statsDrawerSource
+    : document.querySelector(`#stats-root :is([data-action="_statsDrawerOpen"],[data-action="_statsInspectRolls"])[data-id="${CSS.escape(id)}"]`);
+  _statsDrawerSource = null;
+  source?.focus({ preventScroll:true });
+}
+
+function _statsStepDrawer(step) {
+  const ids = _statsVisiblePlayerIds();
+  const current = ids.indexOf(_statsDrawerId);
+  if (current < 0 || ids.length < 2) return;
+  _statsDrawerId = ids[(current + step + ids.length) % ids.length];
+  _statsDisplayDrawer(`[data-step="${step}"]`);
+}
+
+function _statsDrawerV2Html(rows) {
   const row = rows.find(item => item.id === _statsDrawerId);
   if (!row) return '';
-  const char = STATE.characters?.find(item => item.id === row.id) || { id: row.id, nom: row.name };
-  const playedKeys = sessionKeys.filter(key => _statsSessionBucket(_statsData?.chars?.[row.id], key));
-  const total = row.combat;
-  const profile = `<div class="stats-v2-drawer-kpis"><span><b>${row.impact || 0}</b>Impact</span><span><b>${total.dmgDealt || 0}</b>Dégâts</span><span><b>${total.kosDealt || 0}</b>KO</span><span><b>${total.heal || 0}</b>Soin</span><span><b>${total.dmgTaken || 0}</b>Encaissé</span><span><b>${total.attacksAvoided || 0}</b>Évitées</span></div>`;
-  const sessions = `<div class="stats-v2-drawer-list">${playedKeys.map(key => { const one = _statsRowsFor([key]).find(item => item.id === row.id); return `<button type="button" data-action="_statsSetScope" data-scope="${_esc(key)}"><time>${_esc(_statsSessionLabel(key))}</time><span>${_esc(_statsMissionOf(key) || 'Séance non reliée')}</span><b>${one?.combat?.dmgDealt || 0} dmg</b></button>`; }).join('') || '<p>Aucune séance détaillée.</p>'}</div>`;
-  const dice = `${_statsHistogramHtml(row.actionAverages?.hist || [])}<div class="stats-v2-drawer-kpis"><span><b>${row.actionAverages?.naturalAvg ?? '—'}</b>d20 moyen</span><span><b>${row.actionAverages?.crits || 0}</b>Critiques</span><span><b>${row.actionAverages?.fumbles || 0}</b>Échecs</span></div>`;
-  const compareRows = rows.filter(item => item.id !== row.id);
-  const compareId = _statsCompareSelection.players?.find(id => id && id !== row.id) || compareRows[0]?.id;
-  const other = compareRows.find(item => item.id === compareId) || compareRows[0];
-  const compare = other ? `<label class="stats-v2-compare-pick">Comparer avec<select data-change="_statsDrawerCompare">${compareRows.map(item => `<option value="${_esc(item.id)}"${item.id === other.id ? ' selected' : ''}>${_esc(item.name)}</option>`).join('')}</select></label><div class="stats-v2-compare">${[['Dégâts','dmgDealt'],['KO','kosDealt'],['Soin','heal'],['Encaissé','dmgTaken'],['Évitées','attacksAvoided']].map(([label,key]) => `<div><b>${row.combat[key] || 0}</b><span>${label}</span><b>${other.combat[key] || 0}</b></div>`).join('')}</div>` : '<p>Aucun autre personnage à comparer.</p>';
-  const panes = { profile, sessions, dice, compare };
-  return `<aside class="stats-v2-drawer" aria-label="Fiche statistique de ${_esc(row.name)}"><header>${characterAvatarHtml(char, { size: 48, className: 'stats-v2-drawer-avatar' })}<span><small>Fiche statistique</small><h2>${_esc(row.name)}</h2><em>${plural(playedKeys.length, 'séance')} jouée${playedKeys.length > 1 ? 's' : ''}</em></span><div class="stats-v2-drawer-nav"><button type="button" data-action="_statsDrawerStep" data-step="-1" aria-label="Personnage précédent">‹</button><button type="button" data-action="_statsDrawerStep" data-step="1" aria-label="Personnage suivant">›</button><button type="button" data-action="_statsDrawerClose" aria-label="Fermer">×</button></div></header><nav>${[['profile','Profil'],['sessions','Séances'],['dice','Dés'],['compare','Comparer']].map(([id,label]) => `<button type="button" class="${_statsDrawerTab === id ? 'on' : ''}" data-action="_statsDrawerTab" data-tab="${id}">${label}</button>`).join('')}</nav><div class="stats-v2-drawer-body">${panes[_statsDrawerTab] || profile}</div></aside><button type="button" class="stats-v2-drawer-scrim" data-action="_statsDrawerClose" aria-label="Fermer la fiche"></button>`;
+  return playerDossier({
+    row, rows, tab:_statsDrawerTab, avatar:_statsAvatar,
+    compareId:_statsCompareSelection.players?.find(id => id && id !== row.id),
+    session:key => {
+      const current = _statsRowsFor([key]).find(item => item.id === row.id);
+      if (!current) return null;
+      const title = [_statsMissionOf(key) || 'Séance sans mission', _statsGroupOf(key)].filter(Boolean).join(' · ');
+      return { title, date:_statsSessionLabel(key), row:current };
+    },
+  });
 }
 
 // Rendu complet de la page pour un scope (réutilisé au changement de séance).
-function _statsRender(scope, { root = document.getElementById('stats-root'), bind = true } = {}) {
+function _statsRender(scope, { root = document.getElementById('stats-root'), bind = true, mvp = mvpSelection(_statsMvpModel) } = {}) {
   _statsScope = scope || null;
   if (!root) return;
   if (bind) _statsCaptureDrawerState(root);
@@ -1186,38 +1371,23 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
 
   // Sélecteur hiérarchique : campagne/mission d'abord, séances ensuite.
   const currentSession = dateKey ? (_statsData?.sessions?.[dateKey] || {}) : null;
-  const selectedAct = isAct ? acts.find(a => a.key === actKey) : null;
-  const selectedMissionId = isMission ? missionId : (currentSession?.missionId || '');
+  const selectedMissionId = missionId || currentSession?.missionId || '';
   const selectedMission = selectedMissionId ? missions.find(m => m.id === selectedMissionId) : null;
+  const selectedAct = acts.find(a => isAct ? a.key === actKey : selectedMissionId && a.missions.some(m => m.id === selectedMissionId));
   const missionName = isMission ? (selectedMission?.name || 'Mission') : '';
-  const selectedMissionDates = selectedMissionId ? _statsMissionDates(selectedMissionId).sort().reverse() : [];
-  const selectedActDates = selectedAct ? selectedAct.dates : [];
-  const groupOptions = selectedMissionId ? _statsGroupOptionsForDates(dateKey ? [dateKey] : selectedMissionDates) : [];
-  if (_statsGroupMissionId !== selectedMissionId) {
-    _statsGroupMissionId = selectedMissionId;
-    _statsGroupSel = null;
-  }
-  if (_statsGroupSel && groupOptions.length) {
-    const validGroups = new Set(groupOptions.map(g => g.key));
-    _statsGroupSel = new Set([..._statsGroupSel].filter(k => validGroups.has(k)));
-    if (!_statsGroupSel.size) _statsGroupSel = null;
-  }
-  if (!selectedMissionId || !groupOptions.length) _statsGroupSel = null;
-  const filteredMissionDates = (_statsGroupSel && _statsGroupSel.size)
-    ? selectedMissionDates.filter(d => _statsGroupSel.has(_statsGroupKeyOf(d)))
-    : selectedMissionDates;
+  const selectedMissionDates = selectedMissionId
+    ? allDates.filter(key => _statsSessionEntry(key).missionId === selectedMissionId) : [];
+  const selectedActDates = selectedAct?.dates || [];
   const sel = _statsPlayerSel;
-  const baseScopeDates = isAct ? selectedActDates : (isMission ? filteredMissionDates : (dateKey ? [dateKey] : null));
-  const baseAllRows = _statsRowsFor(baseScopeDates);
-  // Un filtre personnage retire aussi les séances auxquelles aucun des
-  // personnages choisis n'a participé : les moyennes « par séance » ne sont
-  // ainsi jamais diluées par les autres groupes.
-  const scopeDates = sel?.size ? (baseScopeDates || allDates).filter(key =>
-    [...sel].some(id => !!_statsSessionBucket(_statsData?.chars?.[id], key))) : baseScopeDates;
-  const allRows = _statsRowsFor(scopeDates);   // participants du scope courant
-  // Filtre « joueurs ciblés » : recalcule toute la page sur le sous-ensemble choisi.
-  const rows = (sel && sel.size) ? allRows.filter(r => sel.has(r.id)) : allRows;
+  const { candidates, grouped, sessions:orderedKeys, scope:scopeDates } = statsPeriod({
+    keys:allDates, dates:dateKey ? [dateKey] : isMission ? selectedMissionDates : isAct ? selectedActDates : null,
+    groups:_statsGroupSel, groupOf:_statsGroupKeyOf, players:sel, rowsFor:key => _statsRowsFor([key]),
+  });
+  const groupOptions = _statsGroupOptionsForDates(candidates);
+  const allRows = _statsRowsFor(scopeDates);
+  const rows = sel?.size ? allRows.filter(row => sel.has(row.id)) : allRows;
   _statsScopeRows = rows; // mémorisé pour le sélecteur de MVP manuel (hors rendu)
+  _statsViewKeys = orderedKeys;
   const renderOverview = _statsTab === 'summary';
   const renderSessions = _statsTab === 'sessions';
   const renderRanking = _statsTab === 'characters';
@@ -1241,106 +1411,102 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
       active: trackedDates.length > 0,
     };
   };
-  const missionGroupOptions = isMission && selectedMissionId ? _statsGroupOptionsForDates(selectedMissionDates) : [];
-  const groupCompareOptions = isMission && missionGroupOptions.length > 1
-    ? missionGroupOptions.filter(g => !_statsGroupSel || !_statsGroupSel.size || _statsGroupSel.has(g.key))
+  const groupCompareOptions = isMission && groupOptions.length > 1
+    ? groupOptions.filter(g => !_statsGroupSel?.size || _statsGroupSel.has(g.key))
     : [];
-  const groupCompare = (renderOverview || renderRanking)
-    ? groupCompareOptions.map(comparableAggregate).filter(g => g.active)
-    : [];
+  const groupCompare = groupCompareOptions.map(comparableAggregate).filter(g => g.active);
 
   const unlinkedDates = _statsUnlinkedDates(allDates);
-  const groupsBar = selectedMissionId && groupOptions.length && (dateKey || groupOptions.length > 1) ? `<div class="stats-chips stats-groups">
-    <span class="stats-chips-lbl">Groupes</span>
-    ${!dateKey && groupOptions.length > 1 ? `<button type="button" class="stats-chip${!_statsGroupSel || !_statsGroupSel.size ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="__all">Tous</button>` : ''}
-    ${groupOptions.map(g => `<button type="button" class="stats-chip stats-chip-group${dateKey || _statsGroupSel?.has(g.key) ? ' active' : ''}" data-action="_statsToggleGroup" data-group-key="${_esc(g.key)}" title="${_esc(g.label)} · ${plural(g.count, 'séance')}">
-      <span class="stats-chip-group-main"><span>${_esc(g.label)}</span><small>${g.count}</small></span>
-      ${g.quest ? `<span class="stats-chip-group-members">${_statsGroupMembersMiniHtml(g.quest)}</span>` : ''}
-    </button>`).join('')}
-  </div>` : '';
-  const activeGroupNames = (_statsGroupSel && _statsGroupSel.size)
-    ? groupOptions.filter(g => _statsGroupSel.has(g.key)).map(g => g.label)
-    : [];
-  const groupScopeText = activeGroupNames.length ? activeGroupNames.join(', ') : '';
+  // Deux groupes homonymes peuvent jouer la même mission : ne pas confondre
+  // leurs identifiants. Le nom seul n'est utilisé que pour les anciens journaux.
+  const availableGroups = _statsGroupOptionsForDates(allDates);
+  const scopeGroups = new Map(groupOptions.map(g => [g.key, g]));
+  const shortcuts = availableGroups.filter(g => scopeGroups.has(g.key) || _statsGroupSel?.has(g.key));
+  const groupName = group => {
+    if (!availableGroups.some(other => other.key !== group.key && _norm(other.label) === _norm(group.label))) return group.label;
+    const latest = group.dates[0];
+    return `${group.label} · ${_statsMissionOf(latest) || 'Sans mission'} · ${_statsSessionLabel(latest, { short:true })}`;
+  };
+  const groupScopeText = shortcuts.filter(g => _statsGroupSel?.has(g.key)).map(groupName).join(', ');
 
-  const shareBtn = rows.length ? `<button type="button" class="stats-share-btn" data-action="_statsShare" title="Préparer un récapitulatif à partager"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Partager</span></button>` : '';
+  const shareBtn = rows.length ? `<button type="button" class="stats-share-btn" data-action="_statsShare" aria-label="Partager les statistiques" title="Préparer un récapitulatif à partager"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></svg><span>Partager</span></button>` : '';
   const toolsBar = shareBtn ? `<div class="stats-tools" role="group" aria-label="Actions sur les statistiques">${shareBtn}</div>` : '';
   // ── Barre sticky (refonte) : périmètre 3 selects + popover joueurs + onglets ──
+  const sessionOpts = (selectedMissionId ? selectedMissionDates : isAct ? candidates : allDates)
+    .filter(key => !_statsGroupSel?.size || _statsGroupSel.has(_statsGroupKeyOf(key)));
   const _scOpt = (v, l, cur) => `<option value="${_esc(v)}"${v === cur ? ' selected' : ''}>${_esc(l)}</option>`;
-  const sessionOpts = selectedMissionId ? selectedMissionDates
-    : (isAct && selectedAct ? selectedActDates : allDates);
-  const scopeBar = `<nav class="stats-scope stats-breadcrumb" aria-label="Périmètre statistique">
-    <button type="button" class="stats-crumb-home${!scope ? ' on' : ''}" data-action="_statsSetScope" data-scope="">⌂ <span>Campagne</span></button><i>›</i>
-    <label class="stats-sc${isAct ? ' on' : ''}"><small>Acte</small>
-      <select data-change="_statsSetScopeSel" data-level="act">
-        ${_scOpt('', 'Tous les actes', isAct ? actKey : '')}
-        ${acts.map(a => _scOpt(a.key, a.label, isAct ? actKey : '')).join('')}
+  const rangeLabel = dateKey ? _statsSessionLabel(dateKey, { short:true })
+    : selectedMission?.name || selectedAct?.label || 'Campagne';
+  const scopeBar = `<button type="button" class="stats-range-toggle" aria-expanded="false" aria-controls="stats-scope" data-action="_statsRange">
+    <span>${_esc(rangeLabel)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg>
+  </button><nav class="stats-scope stats-breadcrumb" id="stats-scope" aria-label="Périmètre statistique">
+    <button type="button" class="stats-crumb-home${!scope ? ' on' : ''}" data-action="_statsSetScope" data-scope="" title="Toutes les périodes">Campagne</button>
+    <label class="stats-sc${selectedAct ? ' on' : ''}"><small>Acte</small>
+      <select aria-label="Acte" data-change="_statsSetScopeSel" data-level="act">
+        ${_scOpt('', 'Tous les actes', selectedAct ? selectedAct.key : '')}
+        ${acts.map(a => _scOpt(a.key, a.label, selectedAct ? selectedAct.key : '')).join('')}
       </select></label><i>›</i>
     <div class="stats-pop stats-msn${_statsMissionPopOpen ? ' open' : ''}">
-      <button type="button" class="stats-sc stats-sc--btn${selectedMissionId ? ' on' : ''}" data-action="_statsMissionPop">
+      <button type="button" class="stats-sc stats-sc--btn${selectedMissionId ? ' on' : ''}" aria-expanded="${_statsMissionPopOpen}" data-action="_statsMissionPop">
         <small>Mission</small>
         <span class="stats-msn-cur">${selectedMission ? `${_statsMissionArtHtml(selectedMission, 22)}<span>${_esc(selectedMission.name)}</span>` : '<span>Toutes les missions</span>'}<i class="stats-msn-caret">▾</i></span>
       </button>
       <div class="stats-pop-menu stats-msn-menu">
-        <button type="button" class="stats-msn-item${!selectedMissionId ? ' on' : ''}" data-action="_statsScopeMission" data-id=""><span class="stats-msn-item-ic">🌍</span><span>Toutes les missions</span></button>
-        ${acts.map(a => `<div class="stats-msn-act">${_esc(a.label)}</div>${a.missions.map(m => `<button type="button" class="stats-msn-item${m.id === selectedMissionId ? ' on' : ''}" data-action="_statsScopeMission" data-id="${_esc(m.id)}">${_statsMissionArtHtml(m, 30)}<span>${_esc(m.name)}</span></button>`).join('')}`).join('')}
+        ${acts.reduce((n, act) => n + act.missions.length, 0) > 6 ? '<input type="search" class="stats-filter-query" aria-label="Chercher une mission" placeholder="Chercher une mission…"><p class="stats-filter-empty" hidden>Aucune mission trouvée.</p>' : ''}
+        <button type="button" class="stats-msn-item${!selectedMissionId ? ' on' : ''}" data-action="_statsScopeMission" data-id="" data-act="${_esc(selectedAct?.key || '')}"><span>Toutes les missions</span></button>
+        ${acts.map(a => `<div class="stats-msn-act">${_esc(a.label)}</div>${a.missions.map(m => `<button type="button" class="stats-msn-item${m.id === selectedMissionId ? ' on' : ''}" data-action="_statsScopeMission" data-id="${_esc(m.id)}" data-filter-name="${_esc(m.name)}">${_statsMissionArtHtml(m, 30)}<span>${_esc(m.name)}</span></button>`).join('')}`).join('')}
       </div>
     </div><i>›</i>
     <label class="stats-sc${dateKey ? ' on' : ''}"><small>Séance</small>
-      <select data-change="_statsSetScopeSel" data-level="session" data-mission="${_esc(selectedMissionId || '')}" data-act="${isAct ? _esc(actKey) : ''}">
+      <select aria-label="Séance" data-change="_statsSetScopeSel" data-level="session" data-mission="${_esc(selectedMissionId || '')}" data-act="${isAct ? _esc(actKey) : ''}">
         ${_scOpt('', 'Toutes les séances', dateKey || '')}
         ${sessionOpts.map(d => _scOpt(d, `${_statsSessionLabel(d, { short: true })}${_statsGroupOf(d) ? ' · ' + _statsGroupOf(d) : ''}`, dateKey || '')).join('')}
       </select></label>
   </nav>`;
-  const popRows = baseAllRows;
-  const shortcutDates = Array.isArray(scopeDates) ? scopeDates : allDates;
-  const shortcutGroupMap = new Map();
-  _statsGroupOptionsForDates(shortcutDates).filter(group => group.key !== '__nogroup').forEach(group => {
-    const labelKey = String(group.label || '').trim().toLocaleLowerCase('fr');
-    const current = shortcutGroupMap.get(labelKey);
-    if (current) current.dates = [...new Set([...current.dates, ...group.dates])];
-    else shortcutGroupMap.set(labelKey, { ...group, dates: [...group.dates] });
-  });
-  const shortcutGroups = [...shortcutGroupMap.values()].map((group, index) => {
-    const ids = new Set(group.dates.flatMap(date => _statsRowsFor([date]).map(row => row.id)));
-    return { ...group, ids: [...ids].filter(id => popRows.some(row => row.id === id)), color: group.quest?.couleur || group.quest?.color || ['#5795ff','#31d2a0','#b985ff','#ff9544','#e8b84b'][index % 5] };
-  }).filter(group => group.ids.length);
+  const groupFiltered = !!_statsGroupSel?.size;
+  const popRows = scopeDates && sel?.size ? _statsRowsFor(grouped) : allRows;
+  const missing = sel?.size ? _statsRowsFor(null).filter(r => sel.has(r.id) && !popRows.some(p => p.id === r.id)) : [];
   const mineIds = STATE.isAdmin ? [] : getControlledCharacters(STATE.characters || [], STATE.user?.uid).map(char => char.id).filter(id => popRows.some(row => row.id === id));
-  const selectionMatches = ids => !!sel?.size && ids.length === sel.size && ids.every(id => sel.has(id));
-  const activeShortcut = shortcutGroups.find(group => selectionMatches(group.ids));
-  const mineShortcutActive = selectionMatches(mineIds);
-  const selectedRows = sel?.size ? popRows.filter(row => sel.has(row.id)) : popRows;
-  const playerFilterLabel = !sel?.size ? 'Tous' : mineShortcutActive ? 'Mes personnages' : activeShortcut?.label || `${plural(sel.size, 'personnage')}`;
-  const playersPop = popRows.length ? `<div class="stats-pop${_statsPopOpen ? ' open' : ''}">
-    <button type="button" class="stats-pill${sel && sel.size ? ' on' : ''}" data-action="_statsPlayersPop">
+  const mineShortcutActive = !!sel?.size && mineIds.length === sel.size && mineIds.every(id => sel.has(id));
+  const selectedRows = sel?.size ? [...popRows, ...missing].filter(row => sel.has(row.id)) : popRows;
+  const playerFilterLabel = !sel?.size ? groupScopeText || 'Personnages' : mineShortcutActive ? 'Mes personnages' : sel.size === 1 ? selectedRows[0]?.name || '1 personnage' : plural(sel.size, 'personnage');
+  const groupList = shortcuts.length && (!dateKey || groupFiltered) ? `<div class="stats-pop-section-title"><span>Groupes</span><small>Par séance</small></div>
+    <div class="stx-group-list">
+      ${shortcuts.map(group => `<button type="button" class="stats-pop-item${_statsGroupSel?.has(group.key) ? ' on' : ''}" data-action="_statsToggleGroup"
+        data-group-key="${_esc(group.key)}" aria-pressed="${!!_statsGroupSel?.has(group.key)}">
+        <span>${_esc(groupName(group))}</span><small>${plural(scopeGroups.get(group.key)?.count || 0, 'séance')}</small><i class="stats-player-check"></i>
+      </button>`).join('')}
+    </div>` : '';
+  const playersPop = popRows.length || groupFiltered || sel?.size ? `<div class="stats-pop${_statsPopOpen ? ' open' : ''}">
+    <button type="button" class="stats-pill${sel?.size || groupFiltered ? ' on' : ''}" aria-expanded="${_statsPopOpen}" aria-label="Personnages et groupes : ${_esc(playerFilterLabel)}" data-action="_statsPlayersPop">
       <span class="stats-avstack">${selectedRows.slice(0, 3).map(r => _statsAvatar(r.id, r.name, 20)).join('')}</span>
       <span>${_esc(playerFilterLabel)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
     </button>
     <div class="stats-pop-menu stats-players-menu">
-      <div class="stats-pop-section-title">Raccourcis</div>
       <div class="stats-player-shortcuts">
-        <button type="button" class="${!sel?.size ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="all">Tous</button>
+        <button type="button" class="${!sel?.size && !groupFiltered ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="all">Tous</button>
         ${mineIds.length ? `<button type="button" class="${mineShortcutActive ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="mine" data-ids="${_esc(mineIds.join(','))}">Mes personnages</button>` : ''}
-        ${shortcutGroups.map(group => `<button type="button" class="${selectionMatches(group.ids) ? 'on' : ''}" data-action="_statsPlayerShortcut" data-kind="group" data-ids="${_esc(group.ids.join(','))}"><i style="--gc:${group.color}"></i>${_esc(group.label)}</button>`).join('')}
+        ${groupFiltered ? '<button type="button" data-action="_statsToggleGroup" data-group-key="__all">Tous les groupes</button>' : ''}
       </div>
-      <div class="stats-pop-section-title stats-pop-section-title--list"><span>Personnages du périmètre</span><b>${popRows.length}</b></div>
-      <div class="stats-pop-list">${popRows.map(r => `<button type="button" class="stats-pop-item${sel && sel.has(r.id) ? ' on' : ''}" data-action="_statsTogglePlayer" data-id="${r.id}">${_statsAvatar(r.id, r.name, 20)}<span>${_esc(r.name)}</span><i class="stats-player-check"></i></button>`).join('')}</div>
+      ${groupList}
+      <div class="stats-pop-section-title stats-pop-section-title--list"><span>Personnages</span><b>${popRows.length}</b>${sel?.size ? '<button type="button" data-action="_statsPlayerShortcut" data-kind="players">Réinitialiser</button>' : ''}</div>
+      ${popRows.length > 6 ? '<input type="search" class="stats-filter-query" aria-label="Chercher un personnage" placeholder="Chercher un personnage…"><p class="stats-filter-empty" hidden>Aucun personnage trouvé.</p>' : ''}
+      <div class="stats-pop-list">${[...missing, ...popRows].map(r => `<button type="button" class="stats-pop-item${sel?.has(r.id) ? ' on' : ''}" data-action="_statsTogglePlayer" data-id="${_esc(r.id)}" data-filter-name="${_esc(r.name)}" aria-pressed="${!!sel?.has(r.id)}">${_statsAvatar(r.id, r.name, 24)}<span>${_esc(r.name)}</span>${missing.includes(r) ? '<small>Hors sélection</small>' : ''}<i class="stats-player-check"></i></button>`).join('')}</div>
     </div>
   </div>` : '';
-  const tabDefs = [['summary', 'Résumé'], ['sessions', 'Séances'], ['characters', 'Personnages'], ['dice', 'Dés'], ...(STATE.isAdmin ? [['data', 'Données'], ['activity', 'Activité']] : [])];
-  const tabCounts = { sessions: allDates.length, characters: rows.length, data: unlinkedDates.length };
-  const tabsBar = `<div class="stats-tabs">${tabDefs.map(([k, l]) => `<button type="button" class="stats-tab${_statsTab === k ? ' on' : ''}" data-action="_statsSetTab" data-tab="${k}" data-nav-page="statistiques" data-nav-sub="${k}">${l}${tabCounts[k] ? `<span class="stats-tab-cnt">${tabCounts[k]}</span>` : ''}</button>`).join('')}</div>`;
-  // L'onglet Activité ne dépend ni du périmètre ni des joueurs ciblés : barre réduite.
+  const tabDefs = [['summary', 'Résumé'], ['sessions', 'Séances'], ['characters', 'Personnages'], ['combat', 'Combat'], ['dice', 'Jets'], ...(STATE.isAdmin ? [['data', 'Données'], ['activity', 'Activité']] : [])];
+
+  const tabCounts = { sessions: orderedKeys.length, characters: rows.length, data: unlinkedDates.length };
+  const tabsBar = `<div class="stats-tabs">${tabDefs.map(([k, l]) => `<button type="button" class="stats-tab${_statsTab === k ? ' on' : ''}" data-action="_statsSetTab" aria-pressed="${_statsTab === k}" data-tab="${k}" data-nav-page="statistiques" data-nav-sub="${k}">${l}${tabCounts[k] ? `<span class="stats-tab-cnt">${tabCounts[k]}</span>` : ''}</button>`).join('')}</div>`;
   const activityTab = _statsTab === 'activity' && STATE.isAdmin;
+  const showFilters = !activityTab && !renderAudit;
+  const filtered = scope || sel?.size || groupFiltered;
+  const reset = filtered ? `<button type="button" class="stx-clear" data-action="_statsResetFilters" title="Effacer tous les filtres" aria-label="Effacer tous les filtres">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 4v6h6M4 10a8 8 0 1 1 1 7"/></svg>
+  </button>` : '';
   const controls = `<div class="stats-topbar stats-topbar-v2"><div class="stats-topbar-in">
-    <div class="stats-topbar-row">
-      <div class="stats-brand"><h1>Statistiques</h1></div>
-      ${activityTab ? '' : scopeBar}
-      <div class="stats-spacer"></div>
-      ${activityTab ? '' : playersPop}
-      ${activityTab ? '' : toolsBar}
-    </div>
-    ${tabsBar}
+    <div class="stx-nav">${tabsBar}${showFilters ? toolsBar : ''}</div>
+    ${showFilters ? `<div class="stats-topbar-row">${scopeBar}${playersPop}${reset}</div>` : ''}
   </div></div>`;
 
   if (activityTab) {
@@ -1354,63 +1520,25 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     return;
   }
 
-  // Bannière : séance (mission + groupe, éditable MJ) OU mission (agrégée).
-  const partsHtml = allRows.map(r => `<span class="stats-sb-part" title="${_esc(r.name)}">${_statsAvatar(r.id, r.name, 30)}</span>`).join('');
-  const sessionBanner = dateKey ? (() => {
-    const mission = _statsMissionOf(dateKey), group = _statsGroupOf(dateKey);
-    // Lien mission/groupe : bouton EXPLICITE (le ✎ discret n'était pas trouvé).
-    const linkBtn = STATE.isAdmin
-      ? (mission
-          ? `<button type="button" class="stats-sb-edit" data-action="_statsEditMission" data-scope="${dateKey}" title="Modifier le lien mission / groupe">✎ Modifier</button>`
-          : `<button type="button" class="stats-sb-link" data-action="_statsEditMission" data-scope="${dateKey}">🔗 Relier à une mission / un groupe</button>`)
-      : '';
-    const missLine = mission
-      ? `🎯 ${_esc(mission)}${group ? ` <span class="stats-sb-group">· 👥 ${_esc(group)}</span>` : ''} ${linkBtn}`
-      : (linkBtn || '<span class="stats-sb-none">Mission non renseignée</span>');
-    return `<div class="stats-session-banner">
-      <div class="stats-sb-info">
-        <div class="stats-sb-date">📅 Séance du ${_statsSessionLabel(dateKey)}</div>
-        <div class="stats-sb-mission">${missLine}</div>
-      </div>
-      ${partsHtml ? `<div class="stats-sb-parts" title="Participants">${partsHtml}</div>` : ''}
-    </div>`;
-  })() : isAct && selectedAct ? `<div class="stats-session-banner">
-      <div class="stats-sb-info">
-        <div class="stats-sb-date">📖 Acte — ${plural(scopeDates.length, 'séance')} agrégée${scopeDates.length > 1 ? 's' : ''}</div>
-        <div class="stats-sb-mission">${_esc(selectedAct.label)} <span class="stats-sb-group">· ${plural(selectedAct.missions.length, 'mission')}</span></div>
-      </div>
-      ${partsHtml ? `<div class="stats-sb-parts" title="Participants">${partsHtml}</div>` : ''}
-    </div>` : isMission ? `<div class="stats-session-banner">
-      <div class="stats-sb-info">
-        <div class="stats-sb-date">🎯 Mission — ${plural(scopeDates.length, 'séance')} agrégée${scopeDates.length > 1 ? 's' : ''}</div>
-        <div class="stats-sb-mission">${_esc(missionName)}${groupScopeText ? ` <span class="stats-sb-group">· 👥 ${_esc(groupScopeText)}</span>` : ''}</div>
-      </div>
-      ${partsHtml ? `<div class="stats-sb-parts" title="Participants">${partsHtml}</div>` : ''}
-    </div>` : '';
-
+  if (renderAudit) {
+    root.innerHTML = `${controls}<div class="stats-wrap"><div class="stats-views"><div class="stats-view on" data-view="data">${_statsDataV2Html(allDates)}</div></div></div>`;
+    if (bind) _statsBindRenderedInteractions(root);
+    return;
+  }
   if (!rows.length) {
-    _statsLastSummary = '';
-    _statsVisualSummary = null;
-    _statsVisualSummaryEnricher = null;
+    _statsCurrentReport = null;
     const why = (sel && sel.size) ? 'les joueurs ciblés'
+      : groupFiltered ? `le groupe ${groupScopeText}`
       : dateKey ? `la séance du ${_statsSessionLabel(dateKey)}`
       : isMission ? `la mission « ${missionName} »` : 'le moment';
-    root.innerHTML = `${controls}<div class="stats-empty">Aucune statistique pour ${why}.<br>
-      <span>Ajuste la vue ou les joueurs ciblés ci-dessus.</span></div>`;
+    root.innerHTML = `${controls}<div class="stats-empty">Aucune statistique pour ${_esc(why)}.
+      ${sel || scope || groupFiltered ? '<button type="button" class="stats-share-btn" data-action="_statsResetFilters">Revenir à la campagne</button>' : '<span>Les premières actions des personnages sur la table apparaîtront ici.</span>'}</div>`;
     if (bind) _statsBindRenderedInteractions(root);
     return;
   }
 
   // Agrégats du scope
   const aggregate = _statsAggregateRows(rows);
-  const GC = aggregate.combat;
-  const GS = aggregate.skills;
-  const hitRate = aggregate.hitRate;
-  const combatMean = combatAverages(GC);
-  const actionMean = aggregateActionAverages(GS, aggregate.actionCombat, aggregate.actionExtras);
-  const statsAvg = (value) => value == null
-    ? '—'
-    : Number(value).toLocaleString('fr-FR', { minimumFractionDigits: Number.isInteger(value) ? 0 : 1, maximumFractionDigits: 1 });
   const tallyWithContributors = (itemsOf) => {
     const map = new Map();
     rows.forEach(r => itemsOf(r).forEach(item => {
@@ -1440,7 +1568,7 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
   const parryLeaders = metricLeaders('attacksAvoided');
   const mageLeaders = metricLeaders('spellsCast');
   const hitLeaders = topStatTies(
-    rows.filter(row => row.combat.attacks >= 3).map(row => ({ ...row, hr: Math.round(row.combat.hits / row.combat.attacks * 100) })),
+    rows.filter(row => row.combat.attacks >= 3).map(row => ({ ...row, hr: 100 * row.combat.hits / row.combat.attacks })),
     row => row.hr,
   );
   const critLeaders = topStatTies(rows, row => row.actionAverages?.crits || 0);
@@ -1449,99 +1577,52 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     .filter(row => (row.actionAverages?.trackedRolls || 0) >= (dateKey ? 6 : 25))
     .map(row => ({ ...row, luckAverage: row.actionAverages?.naturalAvg || 0 })), row => row.luckAverage);
   const emoteLeaders = topStatTies(rows, row => row.emoteTotal);
-  const rollLeaders = topStatTies(rows, row => row.sRolls);
-  // Le panneau d'audit historique attend encore un personnage unique ; la carte
-  // Temps forts, elle, affiche bien tous les ex æquo.
-  // MVP V2 : chaque personnage est mesuré sur des repères absolus. Le filtre
-  // « joueurs » intervient seulement après le calcul et la composition des
-  // groupes n'a aucune influence sur les scores individuels.
-  const needsImpact = renderOverview || renderRanking;
-  const mvpDates = needsImpact && !dateKey ? [...new Set(scopeDates || allDates)] : [];
-  // Séries par DATE : servent au chronogramme des temps forts (ordre temporel).
-  const mvpSessionRows = mvpDates.map(date => {
-    const dateRows = _statsRowsFor([date]);
-    return {
-      date,
-      rows: dateRows,
-    };
-  }).filter(session => session.rows.length > 0);
-  // Unité comparable du MVP = une MISSION (pas une date) : une mission jouée en
-  // 1 ou plusieurs séances compte pour UNE seule unité, donc son nombre de
-  // séances ne gonfle ni ne pénalise le classement (les dates non liées à une
-  // mission forment chacune leur propre unité). Avec une seule unité (mission ou
-  // date isolée), on reste en mode « séance » — aucune barrière de nb de séances.
-  const mvpUnitsMap = new Map();
-  for (const { date } of mvpSessionRows) {
-    const unitKey = _statsData?.sessions?.[date]?.missionId || `date:${date}`;
-    const bucket = mvpUnitsMap.get(unitKey);
-    if (bucket) bucket.push(date); else mvpUnitsMap.set(unitKey, [date]);
-  }
-  const mvpUnitRows = [...mvpUnitsMap.values()]
-    .map(dates => ({ date: dates.slice().sort()[0] || '', rows: _statsRowsFor(dates) }))
-    .filter(unit => unit.rows.length > 0);
-  // Périmètre de calibrage STABLE et GLOBAL : TOUTE la campagne, quelle que soit la
-  // vue (séance / mission / acte / groupe). On agrège par unité-mission sur l'ensemble
-  // des dates (allDates), pas sur le scope courant → le repère devient une constante
-  // et le score d'un même perso ne change plus selon la vue (fini « 105 en séance vs
-  // 135 en mission »). `mvpCalibrationRows` reste la fonction d'agrégation importée.
-  const calibrationUnitsMap = new Map();
-  for (const date of (allDates || [])) {
-    const unitKey = _statsData?.sessions?.[date]?.missionId || `date:${date}`;
-    const bucket = calibrationUnitsMap.get(unitKey);
-    if (bucket) bucket.push(date); else calibrationUnitsMap.set(unitKey, [date]);
-  }
-  const calibrationUnits = [...calibrationUnitsMap.values()].map(dates => ({ rows: _statsRowsFor(dates) }));
-  const calibrationRowsForMvp = needsImpact
-    ? (calibrationUnits.length ? mvpCalibrationRows(calibrationUnits) : allRows)
-    : [];
-  const mvpScores = needsImpact ? scoreMvpView({
-    rows: allRows,
-    sessionRows: mvpUnitRows.length > 1 ? mvpUnitRows : [],
-    visibleIds: sel,
-    autoCalibrate: true,
-    calibrationRows: calibrationRowsForMvp,
-  }) : [];
+  const rollLeaders = topStatTies(rows, row => row.actionAverages.rolls);
+  // Les références sont calculées une seule fois pour toute la vue et ne
+  // changent pas avec les filtres de groupe ou de personnage.
+  const calibrationRows = allDates.length ? allDates.flatMap(key => _statsRowsFor([key])) : allRows;
+  const references = calibrateReferences(calibrationRows);
+  // Le filtre de personnages masque les autres candidats, sans rendre
+  // éligibles les débutants en faisant disparaître les missions des autres.
+  const mvpSessions = _statsSessionModels(grouped);
+  const sessionModels = withIds(mvpSessions, sel);
+  const mvpScores = scoreMvpView({
+    rows:mvpSessions.length === 1 ? mvpSessions[0].rows : popRows,
+    sessionRows:mvpSessions.length > 1 ? mvpSessions : [], visibleIds:sel, references,
+  });
   const rowsById = new Map(rows.map(row => [row.id, row]));
-  const impactRows = mvpScores.map(result => {
-    const source = rowsById.get(result.id);
-    return source ? {
-      ...source,
-      impact: result.score,
-      impactEligible: result.eligible,
-      impactDetails: result.details,
-    } : null;
-  }).filter(Boolean);
-  // Un MVP n'est décerné que si les données le justifient : on exclut les profils
-  // en confiance « Fragile » (activité insuffisante) et on ne retombe PLUS sur
-  // l'ensemble des profils quand aucun n'est solide → pas de MVP couronné sur du
-  // bruit (ex. une séance sans combat, quelques jets).
-  const eligibleImpactRows = impactRows.filter(row =>
-    row.impactEligible !== false && (row.impactDetails?.confidence?.level || 'low') !== 'low');
-  const mvpPool = eligibleImpactRows;
-  const topImpact = mvpPool[0]?.impact || 0;
-  const mvps = topImpact > 0 ? mvpPool.filter(row => row.impact === topImpact) : [];
+  const scoredById = new Map(mvpScores.map(item => [item.id,item]));
+  const impactRows = rows.map(row => {
+    const result = scoredById.get(row.id);
+    return { ...row, impact:result?.score ?? null, impactEligible:!!result?.eligible };
+  });
+  const mvpPool = mvpCandidates(mvpScores);
+  const topImpact = mvpPool[0]?.score || 0;
+  const mvps = mvpPool.filter(row => row.score === topImpact);
   // Award : renvoie { html, txt } pour mutualiser affichage et export.
   const awards = [];
   let awardTotal = 0;
   // Carte-trophée : tous les premiers ex æquo partagent la distinction.
-  const award = (id, ic, lbl, winnerRows, val, col) => {
+  const award = (id, lbl, winnerRows, val, col) => {
     const winners = (Array.isArray(winnerRows) ? winnerRows : [winnerRows]).filter(row => row?.name);
     if (!winners.length) return '';
     awardTotal += 1;
     if (_statsHiddenAwards.has(id)) return '';
-    awards.push(`${ic} ${lbl} : ${winners.map(row => row.name).join(' & ')} (${val})`);
+    awards.push(`${lbl} : ${winners.map(row => row.name).join(' & ')} (${val})`);
     // Valeur = nombre mis en avant + unité discrète (ex. « 23 dmg »).
     const vm = String(val ?? '').trim().match(/^([\d.,]+\s*%?)\s*(.*)$/);
     const vNum = vm ? vm[1] : String(val ?? '');
     const vUnit = vm ? vm[2] : '';
+    const names = winners.map(row => `<button type="button" class="stats-trophy-person" data-action="_statsInspectRolls" data-tab="profile" data-id="${_esc(row.id)}" title="${_esc(row.name)}">
+      ${_statsAvatar(row.id,row.name,24)}<span>${_esc(row.name)}</span></button>`).join('');
+    const crew = winners.length <= 2 ? `<div class="stats-trophy-who">${names}</div>`
+      : `<details class="stx-ties" data-award="${id}">
+        <summary><span>${winners.slice(0,3).map(row => _statsAvatar(row.id,row.name,22)).join('')}</span>${winners.length} ex æquo</summary>
+        <div class="stats-trophy-who">${names}</div>
+      </details>`;
     return `<div class="stats-trophy" style="--tc:${col}">
-      <span class="stats-trophy-medal">${ic}</span>
       <div class="stats-trophy-body">
-        <span class="stats-trophy-lbl">${lbl}</span>
-        <span class="stats-trophy-who${winners.length > 1 ? ' is-tie' : ''}">${winners.map(row => {
-          const char = STATE.characters?.find(x => x.id === row.id) || { nom: row.name };
-          return `<span class="stats-trophy-person">${characterAvatarHtml(char, { size: 22, className: 'stats-trophy-av', title: row.name, border: '1px solid rgba(255,255,255,.14)', background: `${col}22`, color: col })}<span>${_esc(row.name)}</span></span>`;
-        }).join('')}</span>
+        <span class="stats-trophy-lbl">${lbl}</span>${crew}
       </div>
       <span class="stats-trophy-val"><b>${_esc(vNum)}</b>${vUnit ? `<small>${_esc(vUnit)}</small>` : ''}</span>
     </div>`;
@@ -1549,426 +1630,173 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
 
 
   const awardCards = [
-    award('dmg', '🗡️', 'Plus gros frappeur', dmgLeaders.winners, `${dmgLeaders.value} dmg`, '#f4c430'),
-    award('bigHit', '💥', 'Plus gros coup', bigHitLeaders.winners, `${bigHitLeaders.value} dmg`, '#ff8b6b'),
-    award('hitRate', '🎯', 'Main sûre', hitLeaders.winners, `${hitLeaders.value} %`, '#22c38e'),
-    award('ko', '☠️', 'Bourreau', koLeaders.winners, `${koLeaders.value} KO`, '#ef4444'),
-    award('heal', '💚', 'Ange gardien', healLeaders.winners, `${healLeaders.value} PV`, '#4fd3a6'),
-    award('mage', '🧙', 'Sorts lancés', mageLeaders.winners, `${mageLeaders.value} sorts`, '#bca0ff'),
-    award('tank', '🪨', 'L’Increvable', tankLeaders.winners, `${tankLeaders.value} dmg`, '#9aa0aa'),
-    award('parry', '🛡️', 'Le Rempart', parryLeaders.winners, `${plural(parryLeaders.value, 'évitée')}`, '#76a9ff'),
-    award('emotes', '💬', 'Émotes envoyées', emoteLeaders.winners, `${emoteLeaders.value} émotes`, '#4f8cff'),
-    award('rolls', '🎲', 'Jets de dés', rollLeaders.winners, `${rollLeaders.value} jets`, '#7fb0ff'),
-    award('crit', '🌟', 'Béni des dés', critLeaders.winners, `${plural(critLeaders.value, 'critique')}`, '#f4c430'),
-    award('luck', '🍀', 'Insolente chance', luckLeaders.winners, luckLeaders.value ? `${Number(luckLeaders.value).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} moy. d20` : '', '#31d2a0'),
-    award('fumble', '🤡', 'Maudit', fumbleLeaders.winners, `${plural(fumbleLeaders.value, 'échec')}`, '#ff6b6b'),
+    award('dmg', 'Dégâts cumulés', dmgLeaders.winners, `${dmgLeaders.value} dégâts`, '#f4c430'),
+    award('bigHit', 'Plus gros coup', bigHitLeaders.winners, `${bigHitLeaders.value} dégâts`, '#ff8b6b'),
+    award('hitRate', 'Main sûre', hitLeaders.winners, `${hitLeaders.value.toLocaleString('fr-FR',{ maximumFractionDigits:1 })} %`, '#22c38e'),
+    award('ko', 'Bourreau', koLeaders.winners, `${koLeaders.value} KO`, '#ef4444'),
+    award('heal', 'Ange gardien', healLeaders.winners, `${healLeaders.value} PV`, '#4fd3a6'),
+    award('mage', 'Sorts lancés', mageLeaders.winners, `${mageLeaders.value} sorts`, '#bca0ff'),
+    award('tank', 'L’Increvable', tankLeaders.winners, `${tankLeaders.value} dégâts`, '#9aa0aa'),
+    award('parry', 'Le Rempart', parryLeaders.winners, `${plural(parryLeaders.value, 'évitée')}`, '#76a9ff'),
+    award('emotes', 'Émotes envoyées', emoteLeaders.winners, `${emoteLeaders.value} émotes`, '#4f8cff'),
+    award('rolls', 'Jets de dés', rollLeaders.winners, `${rollLeaders.value} jets`, '#7fb0ff'),
+    award('crit', 'Béni des dés', critLeaders.winners, `${plural(critLeaders.value, 'critique')}`, '#f4c430'),
+    award('luck', 'Meilleur d20 moyen', luckLeaders.winners, luckLeaders.value ? `${Number(luckLeaders.value).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} moy. d20` : '', '#31d2a0'),
+    award('fumble', 'Échecs critiques', fumbleLeaders.winners, `${plural(fumbleLeaders.value, 'échec')}`, '#ff6b6b'),
   ].filter(Boolean);
   const awardsHtml = awardCards.join('');
 
   // Récap texte (export) — construit à partir du scope courant.
-  const scopeLabel = dateKey ? `séance du ${_statsSessionLabel(dateKey)}`
+  const contextLabel = dateKey ? `séance du ${_statsSessionLabel(dateKey)}`
     : isAct && selectedAct ? `acte « ${selectedAct.label} »`
-    : isMission ? `mission « ${missionName} »${groupScopeText ? ` · groupes ${groupScopeText}` : ''}` : 'toute la campagne';
-  const sumLines = [
-    `📊 Stats — ${scopeLabel}`,
-    `⚔️ ${GC.attacks} attaques (${hitRate}%) · 🗡️ ${GC.dmgDealt} dmg · ☠️ ${GC.kosDealt} KO · 💚 ${GC.heal} PV soignés · 🔮 ${GC.spellsCast} sorts`,
-    `📐 Moyennes · 🗡️ ${statsAvg(combatMean.damageAverage)} dégâts/${combatMean.damageAverageEstimated ? 'touche' : 'impact'} · 🎲 action finale ${statsAvg(actionMean.resultAvg)} (d20 ${statsAvg(actionMean.naturalAvg)})`,
-    `🎲 ${actionMean.rolls} jets au d20 (${GS.rolls} compétences + ${aggregate.actionCombat.attacks} attaques${actionMean.supplementalRolls ? ` + ${actionMean.supplementalRolls} soins/soutiens` : ''} · 💥 ${actionMean.crits} · 💔 ${actionMean.fumbles})`,
-  ];
-  if (awards.length) { sumLines.push('', '— Récompenses —', ...awards); }
-  sumLines.push('', '— Par personnage —');
-  rows.forEach(r => {
-    const p = [];
-    const rhr = r.combat.attacks ? Math.round(r.combat.hits / r.combat.attacks * 100) : 0;
-    if (r.combat.attacks) p.push(`⚔️${r.combat.attacks}·${rhr}%`);
-    if (r.combat.dmgDealt) p.push(`🗡️${r.combat.dmgDealt}`);
-    if (r.combat.biggestHit) p.push(`💢${r.combat.biggestHit}`);
-    if (r.combat.spellsCast) p.push(`🔮${r.combat.spellsCast}`);
-    if (r.combat.heal) p.push(`💚${r.combat.heal}`);
-    const rCombatMean = combatAverages(r.combat);
-    if (rCombatMean.damageAverage != null) p.push(`📐dmg ${statsAvg(rCombatMean.damageAverage)}`);
-    if (r.sRolls) p.push(`🎲${r.sRolls}${r.skillAverages?.resultAvg != null ? ` · moy.${statsAvg(r.skillAverages.resultAvg)}` : ''}`);
-    sumLines.push(`• ${r.name} : ${p.join(' · ') || '—'}`);
-  });
-  _statsLastSummary = sumLines.join('\n');
+    : isMission ? `mission « ${missionName} »` : 'toute la campagne';
+  const scopeLabel = [contextLabel, groupScopeText, sel?.size && rows.map(r => r.name).join(', ')].filter(Boolean).join(' · ');
+  const _mvpOverrideRow = _statsWholeScope() ? rowsById.get(_statsMvpOverrides[_statsMvpScopeKey()]) : null;
+  const sharedMvp = _mvpOverrideRow ? { ids:[_mvpOverrideRow.id], name:_mvpOverrideRow.name, chosen:true }
+    : mvps.length ? { ids:mvps.map(row => row.id), name:mvps.map(row => row.name).join(' & '), score:topImpact } : null;
+  _statsCurrentReport = { rows:impactRows, aggregate, scopeLabel, mvp:sharedMvp, awards, groups:groupCompare };
 
-  const contextItems = [];
-  if (mvpUnitRows.length > 1) contextItems.push(`MVP V2 : médiane de ${plural(mvpUnitRows.length, 'mission')} (le nombre de séances d'une mission n'influe pas), repères calibrés et rendements décroissants sans plafond dur.`);
-  else contextItems.push('MVP V2 : mission scorée comme une unité (indépendante du nombre de séances), repères calibrés et rendements décroissants sans plafond dur.');
-  if (groupCompare.length > 1) contextItems.push('Comparaison des groupes normalisée par séance.');
-  if (isAct && selectedAct) contextItems.push(`${plural(selectedAct.missions.length, 'mission')} agrégée${selectedAct.missions.length > 1 ? 's' : ''} dans cet acte.`);
-  if (!selectedMissionId && !isAct && unlinkedDates.length) contextItems.push(`${plural(unlinkedDates.length, 'séance')} non reliée${unlinkedDates.length > 1 ? 's' : ''} à une mission.`);
-  if (selectedMissionId && selectedMissionDates.length) contextItems.push(`${plural(selectedMissionDates.length, 'séance')} liée${selectedMissionDates.length > 1 ? 's' : ''} à cette mission.`);
-  if ((GC.attacksTaken || 0) === 0 && (GC.attacksAvoided || 0) === 0) contextItems.push('Attaques subies/évitées : nouvelles stats, non rétroactives.');
-  if (actionMean.rolls && (actionMean.coverage < 100 || actionMean.resultCoverage < 100)) {
-    contextItems.push(`Moyennes : ${actionMean.resultTrackedRolls}/${actionMean.rolls} jets disposent de leur résultat final détaillé.`);
-  }
-  // MVP désigné à la main par le MJ pour la vue courante (override du calcul).
-  const _mvpOverrideId = _statsMvpOverrides[_statsMvpScopeKey(_statsScope)] || '';
-  const _mvpOverrideRow = _mvpOverrideId
-    ? (rowsById.get(_mvpOverrideId) || rows.find(r => r.id === _mvpOverrideId) || null)
-    : null;
-  const _mvpScopeNoun = _statsScope
-    ? (_statsScope.startsWith('mission:') ? 'la mission' : _statsScope.startsWith('act:') ? "l'acte" : 'la séance')
-    : 'la campagne';
-  // Bouton MJ dans l'EN-TÊTE de la section (pas de carte dans la carte), et bandeau
-  // sobre (sans bordure) quand un MVP est choisi à la main.
-  const mvpMjBtn = (renderOverview && STATE.isAdmin && rows.length)
-    ? `<button type="button" class="stats-sec-tool" data-action="_statsMvpOverridePick" title="Désigner le MVP de ${_mvpScopeNoun} à la main">🏆 MVP</button>`
-    : '';
-  const mvpChosenSec = (renderOverview && _mvpOverrideRow)
-    ? `<div class="stats-mvp-chosen">
-        <span class="stats-mvp-chosen-tag">🏆 MVP de ${_mvpScopeNoun} · choisi par le MJ</span>
-        <span class="stats-mvp-chosen-who">${_statsAvatar(_mvpOverrideRow.id, _mvpOverrideRow.name, 34)}<b>${_esc(_mvpOverrideRow.name)}</b></span>
-        ${STATE.isAdmin ? '<button type="button" class="stats-mvp-chosen-reset" data-action="_statsMvpClearOverride">↩ Calcul auto</button>' : ''}
-      </div>`
-    : '';
-  const mvpSec = renderOverview && mvps.length ? (() => {
-    const mvpParts = (leader) => {
-      const details = leader.impactDetails || {};
-      const parts = [`📊 ${details.confidence?.label || 'Calcul provisoire'}`];
-      if (leader.combat.dmgDealt) parts.push(`🗡️ ${leader.combat.dmgDealt} dégâts`);
-      if (leader.combat.heal) parts.push(`💚 ${leader.combat.heal} soin`);
-      if (leader.combat.spellsCast) parts.push(`🔮 ${leader.combat.spellsCast} sorts`);
-      if (leader.combat.tacticalSpells) parts.push(`✨ ${leader.combat.tacticalSpells} tactique`);
-      if (leader.combat.supportSpells) parts.push(`🛡️ ${leader.combat.supportSpells} soutien`);
-      if (leader.combat.afflictionSpells) parts.push(`💀 ${leader.combat.afflictionSpells} affliction`);
-      if (leader.combat.controlSpells) parts.push(`🌀 ${leader.combat.controlSpells} contrôle`);
-      if (leader.combat.attacksTaken) parts.push(`🧱 ${leader.combat.attacksTaken} ciblages`);
-      if (leader.combat.attacksAvoided) parts.push(`🛡️ ${leader.combat.attacksAvoided} évitées`);
-      if (leader.combat.dmgTaken) parts.push(`🩸 ${leader.combat.dmgTaken} subis`);
-      if (leader.sRolls) parts.push(`🎲 ${leader.sRolls} jets`);
-      if (leader.combat.kosDealt) parts.push(`☠️ ${leader.combat.kosDealt} KO`);
-      if (leader.combat.kosTaken) parts.push(`💀 ${leader.combat.kosTaken} à terre`);
-      return parts;
-    };
-    const parts = [];
-    if (mvps.length === 1) parts.push(...mvpParts(mvps[0]));
-    else mvps.forEach(leader => parts.push(`${_esc(leader.name)} · ${mvpParts(leader).slice(0, 3).join(' · ') || 'impact équilibré'}`));
-    const detailLeaders = impactRows.slice(0, Math.max(4, mvps.length));
-    if (!_statsMvpDetailId || !detailLeaders.some(leader => leader.id === _statsMvpDetailId)) {
-      _statsMvpDetailId = detailLeaders[0]?.id || '';
-    }
-    const activeDetailLeader = detailLeaders.find(leader => leader.id === _statsMvpDetailId) || detailLeaders[0];
-    // Refonte (étape 5) : le drawer verbeux est remplacé par les axes affichés
-    // directement dans la carte + le bandeau des candidats (bascule la fiche).
-    const lead = activeDetailLeader || mvps[0];
-    const leadDetails = lead?.impactDetails || { entries: [], score: lead?.impact || 0 };
-    const isTopLead = detailLeaders[0]?.id === lead?.id;
-    const fmtMvpNum = (value) => {
-      const number = Number(value) || 0;
-      return Number.isInteger(number)
-        ? number.toLocaleString('fr-FR')
-        : number.toLocaleString('fr-FR', { maximumFractionDigits: 2 });
-    };
-    const axisFormula = (key) => (MVP_AXIS_GUIDE[key]?.contributions || [])
-      .map(item => `${item.label} × ${fmtMvpNum(item.coef)}`)
-      .join(' + ');
-    // On affiche l'INDICE de performance par axe (repère = 100), pas les points
-    // pondérés par le rang : sinon l'axe signature d'un perso (l'offense d'un DPS
-    // classé 2e/3e) apparaît écrasé à ~5 % de sa valeur et devient illisible.
-    const axisPerf = e => Number.isFinite(Number(e.normalized)) ? Number(e.normalized) : (e.points || 0);
-    // Les quatre axes restent visibles, même à zéro : leur absence était une
-    // des raisons pour lesquelles les joueurs ne comprenaient pas le calcul.
-    const axes = [...(leadDetails.entries || [])].sort((a, b) => (a.axisRank || 9) - (b.axisRank || 9));
-    const axesHtml = axes.map(a => {
-      const perf = axisPerf(a);
-      const guide = MVP_AXIS_GUIDE[a.key] || {};
-      const formula = axisFormula(a.key);
-      const contrib = `${guide.summary || a.label} ${formula ? `Calcul brut : ${formula}. ` : ''}Indice ${fmtMvpNum(perf)} (repère 100), puis ${Math.round((a.dampener ?? 1) * 100)} % au rang #${a.axisRank || 1}.`;
-      const scaleWidth = Math.round(Math.min(250, Math.max(0, perf)) / 250 * 100);
-      return `<div class="stats-axe stats-axe--${_esc(a.key)}" title="${_esc(contrib)}">
-      <span class="stats-axe-label"><i></i><b>${_esc(a.label)}</b></span>
-      <span class="stats-axe-bar"><i style="width:${scaleWidth}%"></i></span>
-      <span class="stats-axe-pts"><b>${fmtMvpNum(perf)}</b><small>%</small></span>
-      <span class="stats-axe-weight">${Number(a.points || 0) >= .5 ? `+${fmtMvpNum(a.points)}` : '—'}</span>
-    </div>`;
-    }).join('');
-    const runnersHtml = detailLeaders.length > 1 ? `<div class="stats-mvp-runners">
-      ${detailLeaders.slice(0, 4).map((p, i) => `<button type="button" class="stats-runner${p.id === lead?.id ? ' on' : ''}" data-action="_statsMvpDetailPick" data-id="${_esc(p.id)}">
-        ${_statsAvatar(p.id, p.name, 24)}<span>${_esc(p.name)}<em>${i === 0 ? 'MVP' : '#' + (i + 1)}</em></span><b>${p.impactDetails?.score ?? p.impact}</b>
-      </button>`).join('')}</div>` : '';
-    const mvpMode = leadDetails.mode === 'campaign'
-      ? `médiane de ${leadDetails.sessionCount || mvpUnitRows.length || 1} mission${(leadDetails.sessionCount || mvpUnitRows.length || 1) > 1 ? 's' : ''}`
-      : 'sur cette séance';
-    const confidence = leadDetails.confidence || { level: 'low', label: 'Provisoire' };
-    return `<div class="stats-mvp">
-      <div class="stats-mvp-top">
-        ${_statsAvatar(lead.id, lead.name, 58)}
-        <div class="stats-mvp-name"><span class="stats-mvp-k">${isTopLead ? 'Meilleur impact' : 'Candidat au MVP'}</span><b>${_esc(lead.name)}</b><small>${_esc(mvpMode)} · <span class="stats-mvp-confidence is-${_esc(confidence.level || 'low')}">${_esc(confidence.label || 'Provisoire')}</span></small></div>
-        <div class="stats-mvp-sc"><b>${leadDetails.score ?? lead.impact}</b><small>points</small></div>
-      </div>
-      <div class="stats-axes">${axesHtml || '<div class="stats-empty-inline">Aucun axe positif sur ce périmètre.</div>'}</div>
-      <p class="stats-v2-mvp-note">Barre = performance par rapport au <b>repère</b> du périmètre (trait = 100 %, la performance médiane). L’axe dominant compte en entier, le 2ᵉ à 20 %, le 3ᵉ à 5 %.</p>
-      <div class="stats-mvp-footer">${runnersHtml}<button type="button" data-action="_statsMvpExplain"><span aria-hidden="true">ⓘ</span> Comment c’est calculé ?</button></div>
-    </div>`;
-  })() : '';
-  _statsVisualSummary = {
-    scopeLabel,
-    hitRate,
-    metrics: [
-      ['Attaques', GC.attacks, '#ff9d7a'],
-      ['Dégâts', GC.dmgDealt, '#c9b6ff'],
-      ['Sorts', GC.spellsCast, '#bca0ff'],
-      ['Soin', GC.heal, '#4fd3a6'],
-      ['Jets', GS.rolls, '#7fb0ff'],
-    ],
-    awards: awards.slice(0, 6),
-    mvp: mvps.length ? { name: mvps.map(x => x.name).join(' & '), score: topImpact } : null,
-    groups: groupCompare.slice(0, 4).map(g => ({
-      label: g.label,
-      dmg: g.combat.dmgDealt,
-      heal: g.combat.heal,
-      rolls: g.skills.rolls,
-      sessions: g.count,
-      dmgAvg: Math.round((g.combat.dmgDealt || 0) / Math.max(1, g.count)),
-    })),
-  };
-  _statsVisualSummaryEnricher = needsImpact ? null : () => {
-    const exportDates = dateKey ? [] : [...new Set(scopeDates || allDates)];
-    const exportSessions = exportDates
-      .map(date => ({ date, rows: _statsRowsFor([date]) }))
-      .filter(session => session.rows.length > 0);
-    const exportScores = scoreMvpView({ rows: allRows, sessionRows: exportSessions, visibleIds: sel, autoCalibrate: true });
-    const exportRowsById = new Map(rows.map(row => [row.id, row]));
-    const exportImpactRows = exportScores.map(result => {
-      const source = exportRowsById.get(result.id);
-      return source ? { ...source, impact: result.score, impactEligible: result.eligible } : null;
-    }).filter(Boolean);
-    const eligibleRows = exportImpactRows.filter(row => row.impactEligible !== false);
-    const exportPool = eligibleRows.length ? eligibleRows : exportImpactRows;
-    const exportTop = exportPool[0]?.impact || 0;
-    const exportMvps = exportTop > 0 ? exportPool.filter(row => row.impact === exportTop) : [];
-    const exportGroups = groupCompareOptions.map(comparableAggregate).filter(g => g.active);
-    return {
-      mvp: exportMvps.length ? { name: exportMvps.map(x => x.name).join(' & '), score: exportTop } : null,
-      groups: exportGroups.slice(0, 4).map(g => ({
-        label: g.label,
-        dmg: g.combat.dmgDealt,
-        heal: g.combat.heal,
-        rolls: g.skills.rolls,
-        sessions: g.count,
-        dmgAvg: Math.round((g.combat.dmgDealt || 0) / Math.max(1, g.count)),
-      })),
-    };
-  };
 
-  // ── Sections (recomposées en colonnes plus bas) ──
-
-  const scopeDateCount = Array.isArray(scopeDates) ? scopeDates.length : allDates.length;
-  // ── Jets & moyennes : compétences, combat, puis vue réellement globale. ──
-  const _luckInline = (v) => { const n = Number(v); if (!Number.isFinite(n)) return '<span class="stats-tbl-z">—</span>'; const cls = n > 10.5 ? 'is-lucky' : n < 10.5 ? 'is-unlucky' : 'is-even'; return `<span class="stats-luck ${cls}">${statsAvg(n)}<small>/20</small></span>`; };
-  const _sortRollRows = (items, table, getters) => {
-    const active = _statsRollSort.table === table;
-    const key = active && getters[_statsRollSort.key] ? _statsRollSort.key : 'count';
-    const dir = active ? _statsRollSort.dir : -1;
-    return [...items].sort((a, b) => {
-      const av = getters[key](a), bv = getters[key](b);
-      if (typeof av === 'string' || typeof bv === 'string') return String(av).localeCompare(String(bv), 'fr') * dir;
-      return ((_statsNum(av) - _statsNum(bv)) || String(a.name || a.sk || '').localeCompare(String(b.name || b.sk || ''), 'fr')) * dir;
-    });
-  };
-  const _rollTh = (table, key, label, className = '') => {
-    const active = _statsRollSort.table === table && _statsRollSort.key === key;
-    return `<th class="${className}${className ? ' ' : ''}stats-th-sort${active ? ' on' : ''}" data-action="_statsSortRolls" data-table="${table}" data-key="${key}">${label}${active ? `<span class="stats-th-arw">${_statsRollSort.dir === -1 ? '▼' : '▲'}</span>` : ''}</th>`;
-  };
-  const skillGetters = {
-    name: s => s.sk, count: s => s.rolls, natural: s => s.naturalAvg ?? -1,
-    result: s => s.resultAvg ?? -1, crits: s => s.crits + s.fumbles,
-  };
-  const _skillsSorted = _sortRollRows(GS.perSkill || [], 'skills', skillGetters);
-  const _skMax = Math.max(..._skillsSorted.map(s => s.rolls), 1);
-  const averageSkillRows = renderRolls ? _skillsSorted.map(s => `<tr>
-    <td class="stats-td-who"><span class="stats-who-in"><b>${_esc(s.sk)}</b></span></td>
-    <td><span class="stats-cellbar" style="--mc:#7fb0ff"><i style="width:${Math.round(s.rolls / _skMax * 100)}%"></i><b>${s.rolls}</b></span></td>
-    <td>${_luckInline(s.naturalAvg)}</td>
-    <td class="on">${statsAvg(s.resultAvg)}</td>
-    <td><span style="color:var(--amber)">💥 ${s.crits}</span> <span class="stats-dim">${s.critRate || 0}%</span> &nbsp; <span style="color:var(--crimson)">💔 ${s.fumbles}</span> <span class="stats-dim">${s.fumbleRate || 0}%</span></td>
-  </tr>`).join('') : '';
-  const skillHist = Array.isArray(GS.hist) ? GS.hist : Array(20).fill(0);
-  const attackHist = Array.from({ length: 20 }, (_, index) => rows.reduce((sum, row) =>
-    sum + Number(row.actionCombat?.attackHist?.[index] || 0) + Number(row.actionExtras?.hist?.[index] || 0), 0));
-  const diceHist = _statsDiceKind === 'skills' ? skillHist : _statsDiceKind === 'attacks' ? attackHist
-    : skillHist.map((value, index) => value + attackHist[index]);
-  const diceTracked = diceHist.reduce((sum, value) => sum + value, 0);
-  const diceAverage = diceTracked ? diceHist.reduce((sum, value, index) => sum + value * (index + 1), 0) / diceTracked : null;
-  const dicePeople = rows.map(row => {
-    const skill = Array.isArray(row.skillAverages?.hist) ? row.skillAverages.hist : Array(20).fill(0);
-    const attacks = Array.from({ length: 20 }, (_, index) => Number(row.actionCombat?.attackHist?.[index] || 0) + Number(row.actionExtras?.hist?.[index] || 0));
-    const hist = _statsDiceKind === 'skills' ? skill : _statsDiceKind === 'attacks' ? attacks : skill.map((value, index) => value + attacks[index]);
-    const count = hist.reduce((sum, value) => sum + value, 0);
-    const average = count ? hist.reduce((sum, value, index) => sum + value * (index + 1), 0) / count : null;
-    return { id: row.id, name: row.name, count, average, crits: hist[19] || 0, fumbles: hist[0] || 0 };
-  }).filter(row => row.count).sort((a, b) => b.average - a.average);
-  const dicePeopleHtml = dicePeople.length ? `<section class="stats-v2-dice-people stats-v2-dice-card"><header><div><span>Qui a la main chaude ?</span><h3>Chance par personnage</h3></div></header><div>${dicePeople.map(person => {
-    const offset = Math.max(-1, Math.min(1, (person.average - 10.5) / 3));
-    return `<article class="${person.count < 20 ? 'is-provisional' : ''}" title="${person.count < 20 ? 'Échantillon faible : moins de 20 jets détaillés' : ''}">${_statsAvatar(person.id, person.name, 24)}<b>${_esc(person.name)}</b><span class="stats-v2-luck-track"><i style="--luck:${offset}"></i></span><strong class="${person.average >= 10.8 ? 'is-lucky' : person.average <= 10.2 ? 'is-unlucky' : ''}">${person.average.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</strong><small>${person.count} jets · ${person.crits}★ ${person.fumbles}✕</small></article>`;
-  }).join('')}</div><p>Barre centrée sur 10,5 (vert = au-dessus, rouge = en dessous, pleine à ±3). Grisé = moins de 20 jets : trop peu pour conclure.</p></section>` : '';
-  const _avgNote = (!actionMean.trackedRolls || actionMean.coverage < 100 || actionMean.resultCoverage < 100 || combatMean.damageAverageEstimated)
-    ? `<div class="stats-note"><span>ℹ️</span><span>Le journal VTT complet de l’aventure est pris en compte, sans limite de 500 entrées. Un tiret signifie que certaines actions très anciennes ne contenaient pas encore la valeur détaillée du d20 ou de ses bonus ; leur nombre et leurs critiques restent comptés.</span></div>` : '';
-  const averagesHtml = renderRolls ? `<section class="stats-v2-section stats-v2-dice" id="moyennes">
-    <header class="stats-v2-page-head"><div><h2>Dés & chance</h2></div><nav class="stats-segm"><button type="button" class="${_statsDiceKind === 'all' ? 'on' : ''}" data-action="_statsDiceKind" data-kind="all">Tous les jets</button><button type="button" class="${_statsDiceKind === 'skills' ? 'on' : ''}" data-action="_statsDiceKind" data-kind="skills">Compétences</button><button type="button" class="${_statsDiceKind === 'attacks' ? 'on' : ''}" data-action="_statsDiceKind" data-kind="attacks">Attaques</button></nav></header>
-    <div class="stats-v2-dice-overview">
-      <section class="stats-v2-dice-card stats-v2-dice-summary"><header><div><span>Synthèse</span><h3>Chance au dé</h3></div></header><div class="stats-v2-dice-average"><small>Moyenne naturelle</small><b>${diceAverage == null ? '—' : diceAverage.toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</b><span>/ 20 · théorie 10,5</span><i style="--avg:${diceAverage == null ? 50 : Math.max(0, Math.min(100, diceAverage / 20 * 100))}%"><u></u></i><em><span>1</span><span>10,5</span><span>20</span></em></div><div class="stats-v2-luck"><div><small>Jets détaillés</small><b>${diceTracked.toLocaleString('fr-FR')}</b></div><div><small>Réussites critiques</small><b>${diceHist[19] || 0} <i>${diceTracked ? ((diceHist[19] || 0) / diceTracked * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : 0}%</i></b><span>attendu 5 %</span></div><div><small>Échecs critiques</small><b>${diceHist[0] || 0} <i>${diceTracked ? ((diceHist[0] || 0) / diceTracked * 100).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) : 0}%</i></b><span>attendu 5 %</span></div></div><p>${diceTracked.toLocaleString('fr-FR')} jets au d20 détaillés. Les plus anciens peuvent n’enregistrer que leur nombre et leurs critiques.</p></section>
-      <section class="stats-v2-dice-card stats-v2-dice-hist"><header><div><span>Distribution</span><h3>Faces obtenues <em>Nouveau</em></h3></div></header>${_statsHistogramHtml(diceHist, { tone: _statsDiceKind })}<p>Chaque face devrait sortir environ 5 %. Un écart isolé est normal : regarde la tendance, pas une barre.</p></section>
-    </div>
-    ${dicePeopleHtml}
-    ${_avgNote}
-    <section class="stats-v2-dice-card stats-v2-skills"><header><div><span>Compétences</span><h3>Par compétence</h3></div><small>${plural(_skillsSorted.length, 'compétence')} jouée${_skillsSorted.length > 1 ? 's' : ''}</small></header><div class="stats-tbl-wrap"><table class="stats-tbl">
-      <thead><tr>${_rollTh('skills', 'name', 'Compétence', 'stats-th-who')}${_rollTh('skills', 'count', 'Nombre')}${_rollTh('skills', 'natural', 'Chance au dé')}${_rollTh('skills', 'result', 'Résultat moyen')}${_rollTh('skills', 'crits', 'Crit. / échecs')}</tr></thead>
-      <tbody>${averageSkillRows || '<tr><td colspan="5" class="stats-tbl-z" style="text-align:center;padding:16px">Aucun jet de compétence sur ce périmètre.</td></tr>'}</tbody>
-    </table></div></section>
-  </section>` : '';
-  // Scoreboard (refonte) : jauge + périmètre, puis 5 KPI avec delta vs séance
-  // précédente + sparkline. Les séries réutilisent les rows par séance déjà
-  // calculées pour le MVP (aucune lecture Firestore supplémentaire) ; on les
-  // remet en ordre chronologique et on applique le filtre « joueurs ».
-  const chronoSessions = renderOverview ? [...mvpSessionRows]
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .map(s => ({
-      date: s.date,
-      agg: _statsAggregateRows((sel && sel.size) ? s.rows.filter(r => sel.has(r.id)) : s.rows),
-      mission: _statsMissionOf(s.date),
-      group: _statsGroupOf(s.date),
-      participants: ((sel && sel.size) ? s.rows.filter(r => sel.has(r.id)) : s.rows).length,
-    })) : [];
-  const kpiSeries = chronoSessions.map(s => s.agg);
-  const _statsSessMetric = (agg, key) => key === 'rolls' ? (agg?.skills?.rolls || 0) : (agg?.combat?.[key] || 0);
-  const _kpiNum = (v) => Number(v || 0).toLocaleString('fr-FR');
-  const KPI_DEFS = [
-    ['DMG', GC.dmgDealt, 'D&eacute;g&acirc;ts inflig&eacute;s', '#ff8b6b', a => a.combat.dmgDealt, 'dmgDealt'],
-    ['KO', GC.kosDealt, 'Ennemis mis KO', '#ff7a59', a => a.combat.kosDealt, 'kosDealt'],
-    ['PV', GC.heal, 'Soin prodigu&eacute;', '#31d2a0', a => a.combat.heal, 'heal'],
-    ['SUB', GC.dmgTaken, 'D&eacute;g&acirc;ts encaiss&eacute;s', '#8fb7e8', a => a.combat.dmgTaken, 'dmgTaken'],
-    ['DOWN', GC.kosTaken, 'PJ mis &agrave; terre', '#ff5a7e', a => a.combat.kosTaken, 'kosTaken'],
-  ];
-  const _statsKpi = (short, value, label, color, pick, metricKey) => {
-    const vals = kpiSeries.map(pick);
-    const referenceValues = dateKey ? allDates.filter(key => key !== dateKey).map(key => {
-      const dateRows = _statsRowsFor([key]);
-      return pick(_statsAggregateRows((sel && sel.size) ? dateRows.filter(row => sel.has(row.id)) : dateRows));
-    }) : [];
-    const reference = referenceValues.length ? referenceValues.reduce((sum, item) => sum + item, 0) / referenceValues.length : null;
-    const d = dateKey && reference != null ? value - reference : null;
-    const prev = dateKey ? reference : 0;
-    const pct = (d != null && prev) ? Math.round(d / prev * 100) : null;
-    const hasDelta = d != null && Math.abs(pct || 0) >= 8;
-    const drillKey = ({ DMG: 'dmg', KO: 'ko', PV: 'heal', SUB: 'taken', DOWN: 'taken' })[short] || 'impact';
-    return `<button type="button" class="stats-kpi${_statsEvoMetric === metricKey ? ' on' : ''}" style="--mc:${color}" data-action="_statsKpiDrill" data-key="${drillKey}">
-      <div class="stats-kpi-t"><span class="stats-kpi-label"><i></i><span>${label}</span></span>${hasDelta ? `<span class="stats-kpi-d ${d >= 0 ? 'up' : 'down'}${(short === 'SUB' || short === 'DOWN') ? ' is-inverse' : ''}">${d >= 0 ? '▲' : '▼'} ${pct != null ? Math.abs(pct) + '%' : Math.abs(d)}</span>` : (dateKey && reference != null ? '<span class="stats-kpi-d is-even">≈</span>' : '')}</div>
-      <div class="stats-kpi-v">${_kpiNum(value)}</div>
-      <div class="stats-kpi-sub">${scopeDateCount > 1 ? `≈ ${statsAvg(value / Math.max(1, scopeDateCount))} par séance` : hasDelta ? 'vs moyenne des séances' : 'séance sélectionnée'}</div>
-      ${_statsMiniBars(vals)}
-    </button>`;
-  };
-
-  // ── Rythme de campagne (refonte, étape 6) : évolution par séance + missions ──
-  const evoKey = _STATS_METRICS[_statsEvoMetric] ? _statsEvoMetric : 'dmgDealt';
+  const awardScope = !_statsWholeScope() ? 'la sélection'
+    : dateKey ? 'la séance' : isMission ? 'la mission' : isAct ? 'l’acte' : 'la campagne';
+  const scopeIdentity = JSON.stringify([_statsAdventureId,_statsScope,[...(_statsPlayerSel || [])],[...(_statsGroupSel || [])]]);
+  const selection = mvp?.identity === scopeIdentity ? mvp : null;
+  _statsMvpModel = renderOverview ? {
+    rows, avatar:_statsAvatar, scores:mvpScores, references, winners:mvps, chosen:_mvpOverrideRow, scope:awardScope,
+    admin:STATE.isAdmin && _statsWholeScope() && rows.length, legacy:!mvpSessions.length, identity:scopeIdentity, selection,
+  } : null;
+  const mvpSec = renderOverview ? mvpPanel(_statsMvpModel) : '';
+  const chronoSessions = sessionModels.slice().reverse().map(session => ({ ...session, agg:_statsAggregateRows(session.rows) }));
+  const averagesHtml = renderRolls ? rollView({
+    rows, aggregate, kind:_statsDiceKind, sort:_statsRollSort, avatar:_statsAvatar,
+    chart:_statsRollChart, timeline:rollTimeline(chronoSessions,_statsDiceKind),
+    matrix:['skills','all'].includes(_statsDiceKind) ? printMatrix(rows,aggregate,_statsAvatar) : '',
+  }) : '';
+  const evoKey = _STATS_METRICS[_statsEvoMetric] ? _statsEvoMetric
+    : ['dmgDealt', 'heal', 'rolls', 'dmgTaken', 'kosDealt', 'kosTaken'].find(key => metricValue(aggregate, key) > 0) || 'dmgDealt';
   const evoM = _STATS_METRICS[evoKey];
-  const evoVals = chronoSessions.map(s => {
-    const total = _statsSessMetric(s.agg, evoKey);
-    return _statsEvolutionMode === 'participant' ? total / Math.max(1, s.participants) : total;
-  });
-  const evoMax = Math.max(...evoVals, 1);
-  const evoAvg = evoVals.length ? Math.round(evoVals.reduce((a, b) => a + b, 0) / evoVals.length) : 0;
-  const evoStep = chronoSessions.length > 12 ? 2 : 1;
-  const _canTimeline = chronoSessions.length > 1;
-  const rythmeToggle = `<div class="stats-segm">
-    <button type="button" class="${_statsEvolutionMode === 'total' ? 'on' : ''}" data-action="_statsEvolutionMode" data-mode="total">Total</button>
-    <button type="button" class="${_statsEvolutionMode === 'participant' ? 'on' : ''}" data-action="_statsEvolutionMode" data-mode="participant">Par participant</button>
-  </div>`;
-  const missionBands = [];
-  chronoSessions.forEach((session, index) => {
-    const key = `${session.mission || 'Sans mission'}\u0000${session.group || ''}`;
-    const previous = missionBands.at(-1);
-    if (previous?.key === key) previous.count += 1;
-    else missionBands.push({ key, label: session.mission || 'Sans mission', group: session.group, start: index, count: 1 });
-  });
-  const groupColors = new Map();
-  const missionBandHtml = missionBands.length ? `<div class="stats-v2-mission-bands" style="grid-template-columns:repeat(${Math.max(1, chronoSessions.length)},minmax(0,1fr))">${missionBands.map(band => {
-    if (!groupColors.has(band.group || band.label)) groupColors.set(band.group || band.label, ['#5795ff','#31d2a0','#b985ff','#ff9544','#e8b84b'][groupColors.size % 5]);
-    const color = band.label === 'Sans mission' ? 'var(--border-md)' : groupColors.get(band.group || band.label);
-    return `<button type="button" data-action="_statsSetScope" data-scope="${_esc(chronoSessions[band.start]?.date || '')}" style="--bc:${color};grid-column:${band.start + 1}/span ${band.count}" title="${_esc([band.label, band.group].filter(Boolean).join(' · '))}"><i></i><span>${_esc(band.label)}</span></button>`;
-  }).join('')}</div>` : '';
-  const rythmeBody = `<div class="stats-tl"><span class="stats-v2-evo-average" style="bottom:${Math.max(0, Math.min(100, evoAvg / evoMax * 100))}%"><small>moy. ${_kpiNum(evoAvg)}</small></span>${chronoSessions.map((s, i) => `<button type="button" class="stats-tl-col${s.date === dateKey ? ' on' : ''}" data-action="_statsSetScope" data-scope="${s.date === dateKey ? '' : s.date}" style="--mc:${evoM.color}">
-        <span class="stats-tl-tip">${_statsSessionLabel(s.date)} · <b>${_kpiNum(evoVals[i])}</b> ${evoM.lbl.toLowerCase()}${s.mission ? `<br><span class="stats-dim">${_esc(s.mission)}</span>` : ''}</span>
-        <span class="stats-tl-v">${_kpiNum(evoVals[i])}</span>
-        <span class="stats-tl-bar" style="height:${Math.max(3, Math.round(evoVals[i] / evoMax * 100))}%"></span>
-        <span class="stats-tl-x">${i % evoStep === 0 ? (_statsSessionTime(s.date) || _statsFmtDate(s.date).slice(0, 5)) : ''}</span></button>`).join('')}</div>
-      ${missionBandHtml}
-      <div class="stats-tl-legend"><span>Pic : ${_kpiNum(evoMax)} · moyenne : ${_kpiNum(evoAvg)} ${_statsEvolutionMode === 'participant' ? 'par participant' : 'par séance'} · clic sur une barre = récap</span><span>${evoM.lbl}</span></div>`;
-  const timelineSec = renderOverview && (_canTimeline || rows.length) ? `<div class="stats-surface stats-chart">
-    <div class="stats-chart-hd"><div><b>Évolution par séance</b><small>${chronoSessions.length} séances · cliquer pour ouvrir le récap</small></div><div class="stats-chart-ctrl">${rythmeToggle}${_statsMetricSelect(evoKey, '_statsEvoMetric')}</div></div>
-    ${rythmeBody}
-  </div>` : '';
-  const rythmeSec = renderOverview && timelineSec ? `<section class="stats-v2-evolution">
-    <div class="stats-v2-block-title"><div><span>Tendance</span><h3>Évolution par séance · ${_esc(evoM.lbl)}</h3></div></div>
-    ${timelineSec}
-  </section>` : '';
+  const evolution = chronoSessions.length > 1 ? campaignPlot({
+    sessions:chronoSessions, aggregate, key:evoKey, labels:_STATS_METRICS,
+    perParticipant:_statsEvolutionMode === 'participant', alone:_statsPlotAlone,
+    select:_statsMetricSelect(evoKey, '_statsEvoMetric'),
+  }) : '';
 
 
   // ── Tableau de classement triable (refonte, étape 3) ──
   // Colonnes : accès à la donnée + couleur de métrique. La colonne triée reçoit
   // une barre-dans-cellule proportionnelle au max de la colonne.
-  const rankDates = Array.isArray(scopeDates) ? scopeDates : allDates;
-  const sessionsPlayed = r => rankDates.filter(key => _statsSessionBucket(_statsData?.chars?.[r.id], key)).length;
-  const RANK_COLS = [
-    ['sessions', 'Séances', '#8294ad', r => sessionsPlayed(r), false],
-    ['impact', 'Impact', '#f4c430', r => r.impact, true],
-    ['dmg', 'Dégâts', '#ff8b6b', r => r.combat.dmgDealt, true],
-    ['ko', 'KO', '#ff7a59', r => r.combat.kosDealt, true],
-    ['heal', 'Soin', '#31d2a0', r => r.combat.heal, true],
-    ['taken', 'Encaissé', '#8fb7e8', r => r.combat.dmgTaken, true],
-    ['avoided', 'Évitées', '#8fb7e8', r => r.combat.attacksAvoided, true],
-    ['hitRate', 'Touche', '#22c38e', r => (r.combat.attacks ? Math.round(r.combat.hits / r.combat.attacks * 100) : null), false],
-    ['rolls', 'Jets', '#e8b84b', r => r.actionAverages?.rolls || r.sRolls, true],
-    ['d20', 'd20 moy.', '#bca0ff', r => r.actionAverages?.naturalAvg, false],
-  ];
-  const rankGet = Object.fromEntries(RANK_COLS.map(([k, , , get, normalize]) => [k, r => {
-    const value = get(r);
-    return _statsRankMode === 'session' && normalize ? (sessionsPlayed(r) ? value / sessionsPlayed(r) : 0) : value;
-  }]));
-  const rankColor = Object.fromEntries(RANK_COLS.map(([k, , col]) => [k, col]));
-  const rankSortKey = rankGet[_statsRankSort.key] ? _statsRankSort.key : 'dmg';
   const rankDir = _statsRankSort.dir === 1 ? 1 : -1;
-  const rankRows = renderRanking
-    ? [...impactRows].sort((a, b) => (((rankGet[rankSortKey](b) || 0) - (rankGet[rankSortKey](a) || 0)) * (rankDir === -1 ? 1 : -1)))
-    : [];
-  const rankMax = renderRanking ? Math.max(...impactRows.map(r => rankGet[rankSortKey](r) || 0), 1) : 1;
-  const rankNum = (v) => Number(v || 0).toLocaleString('fr-FR', { maximumFractionDigits: _statsRankMode === 'session' ? 1 : 0 });
+  const ranking = (players, keys) => statsRanking({
+    rows:players, labels:_STATS_METRICS, sort:_statsRankSort,
+    sessions:keys.map(key => ({ key, rows:_statsRowsFor([key]) })),
+    perSession:_statsRankMode === 'session',
+  });
+  const { metrics:rankChoices, cols:rankCols, key:rankSortKey, items:rankRows, max:rankMax } = ranking(impactRows, orderedKeys);
   const rankCell = (r, key) => {
-    const v = rankGet[key](r);
-    if (key === 'hitRate') return v == null
-      ? '<td><span class="stats-tbl-z">—</span></td>'
-      : `<td><span class="stats-hr-pill" style="color:${v >= 65 ? 'var(--emerald)' : v >= 45 ? 'var(--text)' : 'var(--crimson)'}">${v}%</span></td>`;
-    if (key === 'd20') return v == null ? '<td class="stats-tbl-z">—</td>' : `<td>${Number(v).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>`;
-    if (key === rankSortKey) return `<td class="on"><span class="stats-cellbar" style="--mc:${rankColor[key]}"><i style="width:${Math.max(2, (v || 0) / rankMax * 100)}%"></i><b>${rankNum(v)}</b></span></td>`;
-    return v ? `<td>${rankNum(v)}</td>` : '<td class="stats-tbl-z">—</td>';
+    const v = r.values[key];
+    const label = v == null ? '—' : v.toLocaleString('fr-FR') + (key === 'hitRate' ? ' %' : '');
+    const pending = key === 'impact' && v != null && !r.impactEligible ? '<sup title="Impact provisoire"> *</sup>' : '';
+    if (key !== rankSortKey) return `<td${!v ? ' class="stats-tbl-z"' : ''}>${label}${pending}</td>`;
+    if (v == null) return '<td class="on stats-tbl-z">—</td>';
+    return `<td class="on"><span class="stats-cellbar" style="--mc:var(--action)"><i style="width:${100 * v / rankMax}%"></i><b>${label}${pending}</b></span></td>`;
   };
-  const rankTh = (key, label) => `<th class="stats-th-sort${key === rankSortKey ? ' on' : ''}" data-action="_statsSortRank" data-key="${key}">${label}${key === rankSortKey ? `<span class="stats-th-arw">${rankDir === -1 ? '▼' : '▲'}</span>` : ''}</th>`;
+  const rankTh = (key, label) => `<th scope="col" class="stats-th-sort${key === rankSortKey ? ' on' : ''}" aria-sort="${key !== rankSortKey ? 'none' : rankDir === -1 ? 'descending' : 'ascending'}"><button type="button" data-action="_statsSortRank" data-key="${key}">${label}${key === rankSortKey ? `<span class="stats-th-arw" aria-hidden="true">${rankDir === -1 ? '↓' : '↑'}</span>` : ''}</button></th>`;
+  const rankQuery = renderRanking ? root.querySelector('[data-input="_statsCharacterSearch"]')?.value || '' : '';
+  const rankChoice = `<label class="stats-rank-choice">Classement par
+    <select data-change="_statsSortRank">${rankChoices.map(([key, label]) => `<option value="${key}"${key === rankSortKey ? ' selected' : ''}>${label}</option>`).join('')}</select>
+    <button type="button" class="stx-reverse" data-action="_statsSortRank" data-key="${rankSortKey}" aria-label="Inverser le tri" title="Inverser le tri">${rankDir === -1 ? '↓' : '↑'}</button>
+  </label>`;
+  const myId = !STATE.isAdmin && renderRanking ? rankRows.find(row => canControlCharacter(_statsCharacterById(row.id),STATE.user?.uid))?.id : '';
+  let pair = renderRanking ? comparisonPair(rankRows,_statsPairIds,myId) : [];
+  const sharedKeys = sharedSessions(pair);
+  if (renderRanking && pair.length) {
+    _statsPairIds = pair.map(row => row.id);
+    if (!sharedKeys.length) _statsPairShared = false;
+    if (_statsPairShared) {
+      // Repartir des compteurs de ces séances, pas d'une moyenne de moyennes.
+      const sharedRows = _statsRowsFor(sharedKeys);
+      const together = sharedRows.filter(row => _statsPairIds.includes(row.id));
+      if (rankSortKey === 'impact') {
+        const scores = scoreMvpView({ rows:together, sessionRows:sharedKeys.length > 1
+          ? _statsSessionModels(sharedKeys, new Set(_statsPairIds)) : [], references });
+        pair = comparisonPair(ranking(together.map(row => ({ ...row,
+          impact:scores.find(score => score.id === row.id)?.score ?? null,
+        })),sharedKeys).items,_statsPairIds);
+      } else {
+        pair = comparisonPair(ranking(together,sharedKeys).items,_statsPairIds);
+      }
+    }
+  }
   const rankingSec = renderRanking ? `<section class="stats-v2-section stats-v2-characters" id="classement">
-    <header class="stats-v2-page-head"><div><h2>Personnages</h2><span>${rankRows.length}</span></div><nav class="stats-v2-rank-tools"><label><i>⌕</i><input type="search" placeholder="Rechercher un personnage…" aria-label="Rechercher un personnage" data-input="_statsCharacterSearch"></label><span class="stats-segm"><button type="button" class="${_statsRankMode === 'total' ? 'on' : ''}" data-action="_statsRankMode" data-mode="total">Totaux</button><button type="button" class="${_statsRankMode === 'session' ? 'on' : ''}" data-action="_statsRankMode" data-mode="session">Par séance jouée</button></span></nav></header>
-    <div class="stats-tbl-wrap"><table class="stats-tbl">
-      <thead><tr><th class="stats-th-rk"></th><th class="stats-th-who">Personnage</th>${RANK_COLS.map(([k, l]) => rankTh(k, l)).join('')}</tr></thead>
-      <tbody>${rankRows.map((r, i) => { const char = STATE.characters?.find(item => item.id === r.id); const mine = !STATE.isAdmin && canControlCharacter(char, STATE.user?.uid); const player = char?.ownerPseudo || char?.joueur || char?.player || ''; const charGroups = [...new Set(rankDates.filter(key => _statsSessionBucket(_statsData?.chars?.[r.id], key)).map(key => _statsGroupOf(key)).filter(Boolean))]; const meta = [player, charGroups.length ? `${charGroups[0]}${charGroups.length > 1 ? ` +${charGroups.length - 1}` : ''}` : ''].filter(Boolean).join(' · '); return `<tr class="stats-v2-character-row${mine ? ' is-me' : ''}" data-stats-character="${_esc(_norm(`${r.name} ${player}`))}">
-        <td class="stats-td-rk${i === 0 ? ' stats-rk1' : ''}">${i + 1}</td>
-        <td class="stats-td-who"><button type="button" class="stats-who-in" data-action="_statsDrawerOpen" data-id="${_esc(r.id)}">${_statsAvatar(r.id, r.name, 30)}<span><b>${_esc(r.name)}</b>${meta ? `<small>${_esc(meta)}</small>` : ''}</span>${mine ? '<em>Vous</em>' : ''}</button></td>
-        ${RANK_COLS.map(([k]) => rankCell(r, k)).join('')}
-      </tr>`; }).join('')}</tbody>
+    <header class="stx-heading"><h2>Personnages</h2>
+      <nav class="stx-segments" aria-label="Calcul du classement">
+        <button type="button" aria-pressed="${_statsRankMode === 'total'}" data-action="_statsRankMode" data-mode="total">Totaux</button>
+        <button type="button" aria-pressed="${_statsRankMode === 'session'}" data-action="_statsRankMode" data-mode="session">Par séance jouée</button>
+      </nav>
+    </header>
+    ${pairedPlayers({ items:rankRows, pair, avatar:_statsAvatar, owner:id => _statsCharacterById(id)?.ownerPseudo,
+      sharedCount:sharedKeys.length, sharedOnly:_statsPairShared,
+      perSession:_statsRankMode === 'session', labels:rankChoices, selected:rankSortKey })}
+    <div class="stx-rank-filter">
+      <label class="stx-search"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
+        <input type="search" placeholder="Nom, joueur ou groupe" aria-label="Rechercher un personnage" data-input="_statsCharacterSearch" value="${_esc(rankQuery)}">
+      </label>
+      ${rankChoice}
+    </div>
+    ${_statsRankMode === 'session' ? '<p class="stx-definition">Moyennes sur les séances où chaque personnage a une activité enregistrée. L’impact, la précision et la moyenne du d20 ne sont pas divisés.</p>' : ''}
+    <div class="stats-tbl-wrap"><table class="stats-tbl" aria-label="Classement des personnages">
+      <thead><tr><th class="stats-th-rk" scope="col" aria-label="Rang">#</th><th class="stats-th-who" scope="col">Personnage</th>${rankCols.map(([k, l]) => rankTh(k, l)).join('')}</tr></thead>
+      <tbody>${rankRows.map(r => {
+        const char = _statsCharacterById(r.id);
+        const mine = !STATE.isAdmin && canControlCharacter(char, STATE.user?.uid);
+        const player = char?.ownerPseudo || char?.joueur || char?.player || '';
+        const groups = [...new Set(r.played.map(_statsGroupOf).filter(Boolean))];
+        const meta = [player, groups.length ? `${groups[0]}${groups.length > 1 ? ` +${groups.length - 1}` : ''}` : ''].filter(Boolean).join(' · ');
+        return `<tr class="stats-v2-character-row${mine ? ' is-me' : ''}" data-stats-character="${_esc(_norm([r.name, player, ...groups].join(' ')))}">
+          <td class="stats-td-rk">${r.rank ?? '—'}</td>
+          <td class="stats-td-who"><button type="button" class="stats-who-in" data-action="_statsDrawerOpen" data-id="${_esc(r.id)}">
+            ${_statsAvatar(r.id, r.name, 36)}<span><b>${_esc(r.name)}</b>${meta ? `<small>${_esc(meta)}</small>` : ''}</span>${mine ? '<em>Vous</em>' : ''}
+          </button></td>
+          ${rankCols.map(([k]) => rankCell(r, k)).join('')}
+        </tr>`;
+      }).join('')}</tbody>
     </table></div>
+    <p class="stats-rank-empty" hidden>Aucun personnage ne correspond à la recherche.</p>
+    <p class="stx-definition">Ouvre un personnage pour consulter ses séances, ses jets ou le comparer à un autre. Un tiret indique une valeur indisponible.</p>
+    ${rankRows.some(r => r.impact != null && !r.impactEligible) ? '<p class="stx-definition">* Impact provisoire : une seule mission mesurable. Ce personnage ne participe pas encore au classement MVP.</p>' : ''}
   </section>` : '';
 
-  const sessionModels = _statsSessionModels(Array.isArray(scopeDates) ? scopeDates : allDates, sel);
   const insights = statsInsights(sessionModels);
-  const records = statsRecords(sessionModels);
-  const insightsHtml = insights.length ? `<section class="stats-v2-insights"><span>Faits marquants</span>${insights.map(item => `<p class="is-${item.tone}"><i></i>${_esc(item.text)}</p>`).join('')}</section>` : '';
+  const records = statsRecords(sessionModels, bigHitLeaders);
+  const insightsHtml = insights.length ? `<section class="stx-insights"><h3>Faits marquants</h3>${insights.map(item =>
+    item.key ? `<button type="button" data-action="_statsOpenSessionSummary" data-scope="${_esc(item.key)}">${_esc(item.text)}</button>`
+    : item.tab ? `<button type="button" data-action="_statsSetTab" data-tab="${item.tab}" data-kind="${item.kind || 'all'}">${_esc(item.text)}</button>`
+    : `<p>${_esc(item.text)}</p>`).join('')}</section>` : '';
   const summaryCard = (kick, title, body, { className = '', tool = '' } = {}) => `<section class="stats-v2-summary-card ${className}">
     <header><div><span>${kick}</span><h3>${title}</h3></div>${tool}</header>
     <div class="stats-v2-summary-card-body">${body}</div>
   </section>`;
-  const recordsCard = summaryCard('Hall of fame', 'Records', records.length ? `<div class="stats-v2-record-list">${records.map(record => `<button type="button" data-action="_statsSetScope" data-scope="${_esc(record.session.key)}" style="--rc:#e8b84b">
-    <i>${record.icon}</i><span><small>${_esc(record.label)}</small><span class="stats-v2-record-meta"><b>${record.row ? `${_statsAvatar(record.row.id, record.row.name, 24)}${_esc(record.row.name)}` : _esc(record.session.groupLabel || record.session.missionLabel)}</b><i>·</i><em>${_esc(_statsSessionDateParts(record.session.key).long)}${_statsSessionTime(record.session.key) ? ` · ${_esc(_statsSessionTime(record.session.key).replace(':', ' h '))}` : ''}</em></span></span><strong>${record.value.toLocaleString('fr-FR')}</strong>
-  </button>`).join('')}</div>` : '<div class="stats-empty-inline">Les records apparaîtront après les premières séances.</div>', { className: 'stats-v2-records-card' });
+  const recordHolder = ({ row, session }) => {
+    const target = session
+      ? `data-action="_statsOpenSessionSummary" data-scope="${_esc(session.key)}"`
+      : `data-action="_statsInspectRolls" data-tab="profile" data-id="${_esc(row.id)}"`;
+    const time = session && _statsSessionTime(session.key);
+    const date = session ? [_statsSessionDateParts(session.key).long, time?.replace(':', ' h ')].filter(Boolean).join(' · ') : 'Séance non renseignée';
+    const name = row?.name || session?.groupLabel || session?.missionLabel || 'Groupe';
+    return `<button type="button" class="stx-record-who" ${target}>
+      ${row ? _statsAvatar(row.id, row.name, 32) : '<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg>'}
+      <b title="${_esc(name)}">${_esc(name)}</b><span>${_esc(date)}</span>
+    </button>`;
+  };
+  const recordsCard = summaryCard('', 'Records', records.length ? `<div class="stx-records">${records.map(record => {
+    const { id, label, value, holders } = record;
+    const names = holders.map(recordHolder).join('');
+    const unit = { 'big-hit':'dégâts', offense:'dégâts', intense:'dégâts', heal:'PV' }[id] || '';
+    return `<article class="stx-record" data-record="${id}">
+      <header>${_esc(label)}<strong>${value.toLocaleString('fr-FR')}${unit ? ` <small>${unit}</small>` : ''}</strong></header>
+      ${holders.length <= 2 ? names : `<details><summary>${holders.length} ${record.table ? 'séances' : 'ex æquo'}</summary>${names}</details>`}
+    </article>`;
+  }).join('')}</div>` : '<div class="stats-empty-inline">Pas encore de record sur cette période.</div>', { className:'stats-v2-records-card' });
   const favoriteColumn = (title, items, { emote = false, color = '#b985ff' } = {}) => {
     const top = items.slice(0, 5);
     const max = Math.max(1, ...top.map(item => item.c));
@@ -1980,27 +1808,23 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     ${favoriteColumn('Sorts les plus lancés', spellTally, { color: '#b985ff' })}
     ${favoriteColumn('Émotes favorites', emoteTally, { emote: true, color: '#e8b84b' })}
   </div>`, { className: 'stats-v2-favorites-card' });
-  const highlightsRow = `<div class="stats-v2-summary-row stats-v2-summary-row--highlights">
-    ${summaryCard(dateKey ? 'Temps fort de la séance' : 'Temps fort', 'MVP d’impact',
-      `${mvpChosenSec}${_mvpOverrideRow ? '<p class="stats-mvp-auto-note">Classement automatique (indicatif) :</p>' : ''}${mvpSec || '<div class="stats-empty-inline">Pas de MVP pour cette vue : l’activité est trop faible pour départager équitablement.</div>'}`,
-      { className: 'stats-v2-mvp-card', tool: mvpMjBtn })}
-    ${summaryCard(dateKey ? 'Palmarès de la séance' : 'Palmarès', 'Distinctions', awardsHtml ? `<div class="stats-trophies stats-trophies--all">${awardsHtml}</div>` : '<div class="stats-empty-inline">Aucune distinction visible pour cette vue.</div>', { className: 'stats-v2-awards-card', tool: awardTotal ? '<button type="button" class="stats-sec-tool" data-action="_statsAwardsConfig" title="Choisir les distinctions affichées">⚙</button>' : '' })}
-  </div>`;
+  const distinctions = summaryCard(dateKey ? 'Palmarès de la séance' : 'Palmarès', 'Distinctions', awardsHtml ? `<div class="stats-trophies stats-trophies--all">${awardsHtml}</div>` : '<div class="stats-empty-inline">Aucune distinction visible pour cette vue.</div>', { className: 'stats-v2-awards-card', tool: awardTotal ? '<button type="button" class="stats-sec-tool" data-action="_statsAwardsConfig" title="Choisir les distinctions affichées">Personnaliser</button>' : '' });
   const campaignBottomRow = `<div class="stats-v2-summary-row stats-v2-summary-row--bottom">${recordsCard}${favoritesCard}</div>`;
   const recapExtra = dateKey && sessionModels[0] ? (() => {
-    const balance = statsBalance(sessionModels[0], _statsSessionModels(allDates));
+    const balance = statsBalance(sessionModels[0], _statsSessionModels(allDates.filter(key => key !== dateKey), sel));
     const spotlight = statsSpotlight(sessionModels[0].rows);
     const equalShare = spotlight.length ? Math.round(100 / spotlight.length) : 0;
-    const actionCard = summaryCard('Participation', 'Répartition de l’action', `<div class="stats-v2-action-list">${spotlight.map(item => `<div>${_statsAvatar(item.id, item.name, 22)}<b>${_esc(item.name)}</b><i><u style="width:${Math.round(item.share * 100)}%"></u><em style="left:${equalShare}%"></em></i><strong>${item.actions}<small>${Math.round(item.share * 100)} %</small></strong></div>`).join('')}</div><p>Le trait indique une part égale (${equalShare} %).</p>`, { className: 'stats-v2-action-card' });
-    const balanceCard = summaryCard('Lecture du combat', 'Équilibre', `<div class="stats-v2-balance"><span><b>${balance.dealt.toLocaleString('fr-FR')}</b><i>Dégâts infligés</i></span><strong>${balance.ratio == null ? '—' : balance.ratio.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}×</strong><span><b>${balance.taken.toLocaleString('fr-FR')}</b><i>Dégâts encaissés</i></span></div><div class="stats-v2-balance-foot"><span>☠️ ${balance.ko} ennemis KO</span><span>⚰️ ${balance.down} PJ à terre</span></div>`, { className: 'stats-v2-balance-card' });
+    const actionCard = summaryCard('Participation', 'Répartition des jets', `<div class="stats-v2-action-list">${spotlight.map(item => `<div>${_statsAvatar(item.id, item.name, 22)}<b>${_esc(item.name)}</b><i><u style="width:${Math.round(item.share * 100)}%"></u><em style="left:${equalShare}%"></em></i><strong>${item.actions}<small>${Math.round(item.share * 100)} %</small></strong></div>`).join('')}</div><p>Le trait indique une part égale (${equalShare} %).</p>`, { className: 'stats-v2-action-card' });
+    const balanceCard = summaryCard('Lecture du combat', 'Équilibre', `<div class="stats-v2-balance"><span><b>${balance.dealt.toLocaleString('fr-FR')}</b><i>Dégâts infligés</i></span><strong>${balance.ratio == null ? '—' : balance.ratio.toLocaleString('fr-FR', { maximumFractionDigits: 1 })}×</strong><span><b>${balance.taken.toLocaleString('fr-FR')}</b><i>Dégâts encaissés</i></span></div><div class="stats-v2-balance-foot"><span>${balance.ko} K.O. infligés</span><span>${balance.down} chutes à 0 PV</span></div>`, { className: 'stats-v2-balance-card' });
     return `<div class="stats-v2-summary-row stats-v2-summary-row--recap">${actionCard}${balanceCard}</div>`;
   })() : '';
-  const sessionsHtml = renderSessions ? _statsSessionsV2Html(Array.isArray(scopeDates) ? scopeDates : allDates, sel) : '';
-  const dataV2Html = renderAudit ? _statsDataV2Html(allDates) : '';
-  const drawerHtml = renderRanking ? _statsDrawerV2Html(impactRows, rankDates) : '';
-  const summaryGroups = [...new Set(sessionModels.map(session => session.groupLabel).filter(Boolean))];
+  const sessionsHtml = renderSessions ? _statsSessionsV2Html(sessionModels, references) : '';
+
+  const drawerHtml = _statsDrawerId ? _statsDrawerV2Html(rankRows) : '';
   const summaryDates = sessionModels.map(session => _statsDateOf(session.key)).filter(Boolean).sort();
-  const sessionOrder = [...allDates].sort();
+  const sessionOrder = dateKey ? [...(_statsReturn?.keys || allDates)].reverse().filter(key =>
+    (!_statsGroupSel?.size || _statsGroupSel.has(_statsGroupKeyOf(key))) &&
+    _statsRowsFor([key]).some(row => !sel?.size || sel.has(row.id))) : [];
   const sessionIndex = dateKey ? sessionOrder.indexOf(dateKey) : -1;
   const previousSession = sessionIndex > 0 ? sessionOrder[sessionIndex - 1] : '';
   const nextSession = sessionIndex >= 0 && sessionIndex < sessionOrder.length - 1 ? sessionOrder[sessionIndex + 1] : '';
@@ -2009,35 +1833,51 @@ function _statsRender(scope, { root = document.getElementById('stats-root'), bin
     <button type="button" data-action="_statsSetScope" data-scope="${_esc(previousSession)}"${previousSession ? '' : ' disabled'}>← Séance précédente</button>
     <button type="button" data-action="_statsSetScope" data-scope="${_esc(nextSession)}"${nextSession ? '' : ' disabled'}>Séance suivante →</button>
     ${sessionMission ? `<button type="button" data-action="_statsSetScope" data-scope="mission:${_esc(sessionMission)}">Bilan de la mission</button>` : ''}
-    ${STATE.isAdmin ? `<button type="button" data-action="_statsEditMission" data-scope="${_esc(dateKey)}">${sessionMission ? '✎ Modifier le lien' : '⌁ Relier à une mission'}</button>` : ''}
+    ${STATE.isAdmin ? `<button type="button" data-action="_statsEditMission" data-scope="${_esc(dateKey)}">${sessionMission ? 'Modifier le lien' : 'Relier à une mission'}</button>` : ''}
   </div>` : '';
-  const summaryIntro = renderOverview ? `<section class="stats-v2-summary-intro">
-    <div class="stats-v2-summary-copy">
-      <span>${dateKey ? `Récap de séance · ${_esc(_statsSessionLabel(dateKey))}` : isMission ? 'Bilan de mission' : isAct ? 'Bilan d’acte' : 'Bilan de campagne'}</span>
-      <h2>${_esc(dateKey ? (_statsMissionOf(dateKey) || 'Séance non reliée') : scopeLabel.replace(/^./, letter => letter.toUpperCase()))}</h2>
-      <div class="stats-v2-summary-meta">${dateKey ? `${summaryGroups.map((group, index) => `<em style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</em>`).join('')}<i></i><span class="stats-v2-participants">${rows.slice(0, 7).map(row => _statsAvatar(row.id, row.name, 22)).join('')}</span><b>${plural(rows.length, 'participant')}</b>` : `<b>${plural(scopeDateCount, 'séance')}</b><i></i><b>${plural(rows.length, 'personnage')}</b>${summaryGroups.map((group, index) => `<em style="--gc:${['#5795ff','#ff9544','#b985ff'][index % 3]}">${_esc(group)}</em>`).join('')}${summaryDates.length ? `<i></i><small>${_esc(_statsFmtDate(summaryDates[0]))} → ${_esc(_statsFmtDate(summaryDates.at(-1)))}</small>` : ''}`}</div>
-      ${summaryNav}
+  const last = sessionModels[0];
+  const period = dateKey ? _statsGroupOf(dateKey)
+    : [...new Set([summaryDates[0], summaryDates.at(-1)].filter(Boolean))].map(_statsFmtDate).join(' – ');
+  const heading = renderOverview ? campaignHeading({
+    title: dateKey ? (_statsMissionOf(dateKey) || 'Séance sans mission') : selectedMission?.name || selectedAct?.label || STATE.adventure?.nom || STATE.adventure?.name || 'Toute la campagne',
+    overline: dateKey ? `Séance du ${_statsSessionLabel(dateKey)}` : isMission ? 'Bilan de mission' : isAct ? 'Bilan d’acte' : 'Bilan de campagne',
+    sessions: dateKey ? 0 : sessionModels.length, characters: rows.length, period,
+    selection: dateKey ? '' : groupScopeText, last, actions:summaryNav,
+    art: last && !dateKey ? _statsMissionArtHtml(missions.find(m => m.id === last.missionId), 46) : '',
+  }) : '';
+  const summary = renderOverview ? `<div class="stx-bilan">
+    ${heading}
+    ${evolution || metricStrip({ aggregate, sessions:chronoSessions, key:evoKey, labels:_STATS_METRICS })}
+    <div class="stx-spread">
+      ${evolution ? rollMix(rows) : sessionSheet({ rows, aggregate, avatar:_statsAvatar })}
+      ${topContributors({ rows, key:evoKey, label:evoM.lbl, avatar:_statsAvatar })}
     </div>
-    ${insightsHtml || '<section class="stats-v2-insights"><span>Faits marquants</span><p><i></i>Les faits marquants apparaîtront après les premières séances.</p></section>'}
-  </section>
-  <section class="stats-v2-kpi-strip">${KPI_DEFS.map(definition => _statsKpi(...definition)).join('')}</section>` : '';
+    ${evolution ? '' : rollMix(rows)}
+    ${insightsHtml}
+    ${mvpSec}
+    ${distinctions}
+    ${dateKey ? recapExtra : campaignBottomRow}
+  </div>` : '';
   const activeTabHtml = {
-    summary: `${summaryIntro}${dateKey ? '' : rythmeSec}${highlightsRow}${dateKey ? recapExtra : campaignBottomRow}`,
+    summary,
     sessions: sessionsHtml,
-    characters: `${rankingSec}${drawerHtml}`,
+    characters: rankingSec,
+    combat: _statsTab === 'combat' ? combatView({ rows, aggregate, avatar:_statsAvatar, spells:spellTally,
+      chart:combatPlot({ rows, sessions:chronoSessions, kind:_statsCombatKind, avatar:_statsAvatar }), kind:_statsCombatKind, sort:_statsCombatSort }) : '',
     dice: averagesHtml,
-    data: dataV2Html,
-  }[_statsTab] || `${summaryIntro}${dateKey ? '' : rythmeSec}${highlightsRow}${dateKey ? recapExtra : campaignBottomRow}`;
+
+  }[_statsTab] || summary;
 
   root.innerHTML = `
     ${controls}
     <div class="stats-wrap">
-    ${sessionBanner}
-    ${groupsBar}
+    ${_statsReturn ? `<button type="button" class="stx-back" data-action="_statsReturnSessions">← Retour ${_statsReturnLabels[_statsReturn.tab]}</button>` : ''}
     <div class="stats-views">
-      <div class="stats-view on" data-view="${_esc(_statsTab)}">${activeTabHtml}</div>
+      <div class="stats-view on" data-view="${_esc(_statsTab)}">${activeTabHtml}<div class="stats-profile-panel">${drawerHtml}</div></div>
     </div>
     </div>`;
+  const panel = root.querySelector('.stats-profile-panel');
+  if (panel) _statsRankData.set(panel, { rows:rankRows });
   if (bind) _statsBindRenderedInteractions(root);
 }
 
@@ -2053,10 +1893,23 @@ function _statsRefreshEnrichedView(scope) {
   const focused = root.contains(document.activeElement) ? document.activeElement : null;
   const focusTag = focused?.tagName || '';
   const focusData = focused ? { ...focused.dataset } : null;
-
+  const main = document.getElementById('main-content');
+  const contentScroll = main?.scrollTop || 0;
+  const audit = [...root.querySelectorAll('[data-audit]')].map(panel => ({
+    name:panel.dataset.audit, query:panel.querySelector('[type=search]').value,
+    checked:panel.querySelector('[type=checkbox]').checked, x:panel.querySelector('.stats-tbl-wrap').scrollLeft,
+  }));
+  const focusAudit = focused?.closest('[data-audit]')?.dataset.audit;
+  const selection = focused?.type === 'search' ? [focused.selectionStart, focused.selectionEnd] : null;
+  const paneKey = d => d.dataset.award || d.dataset.drawerKey || d.className;
+  const expanded = new Set([...root.querySelectorAll('details[open]')].map(paneKey).filter(Boolean));
   const nextRoot = document.createElement('div');
   nextRoot.className = root.className;
+  const query = root.querySelector('[data-input="_statsCharacterSearch"]')?.value;
+  const mvpQuery = root.querySelector('[data-input="_statsMvpFilter"]')?.value;
   _statsRender(scope, { root: nextRoot, bind: false });
+  const nextSearch = nextRoot.querySelector('[data-input="_statsCharacterSearch"]');
+  if (query && nextSearch) nextSearch.value = query;
   if (!root.isConnected || renderedTab !== _statsTab) return;
 
   const currentTopbar = root.querySelector(':scope > .stats-topbar');
@@ -2068,7 +1921,7 @@ function _statsRefreshEnrichedView(scope) {
   const currentWrap = root.querySelector(':scope > .stats-wrap');
   const nextWrap = nextRoot.querySelector(':scope > .stats-wrap');
   if (!currentWrap || !nextWrap) {
-    root.innerHTML = nextRoot.innerHTML;
+    root.replaceChildren(...nextRoot.childNodes);
   } else {
     const currentViews = currentWrap.querySelector(':scope > .stats-views');
     const syncOptionalRegion = (selector) => {
@@ -2089,19 +1942,41 @@ function _statsRefreshEnrichedView(scope) {
     const nextView = nextWrap.querySelector(':scope > .stats-views > .stats-view');
     if (currentView && nextView && currentView.innerHTML !== nextView.innerHTML) {
       currentView.replaceWith(nextView);
+    } else {
+      const currentPanel = currentView?.querySelector('.stats-profile-panel');
+      const nextPanel = nextView?.querySelector('.stats-profile-panel');
+      if (currentPanel && nextPanel) _statsRankData.set(currentPanel, _statsRankData.get(nextPanel));
     }
   }
 
-  _statsBindRenderedInteractions(root);
   const tabs = root.querySelector('.stats-tabs');
   if (tabs) tabs.scrollLeft = tabsScroll;
-  if (focusData) {
-    const focusTarget = [...root.querySelectorAll(focusTag.toLowerCase())].find(el =>
-      Object.entries(focusData).every(([key, value]) => el.dataset[key] === value)
-    );
-    focusTarget?.focus({ preventScroll: true });
+  const mvpSearch = root.querySelector('[data-input="_statsMvpFilter"]');
+  if (mvpSearch && mvpQuery) {
+    mvpSearch.value = mvpQuery;
+    filterMvpBoard(mvpSearch);
   }
-  if (Math.abs(window.scrollY - pageScroll) > 1) window.scrollTo({ top: pageScroll, behavior: 'auto' });
+  _statsBindRenderedInteractions(root);
+  for (const item of audit) {
+    const panel = root.querySelector(`[data-audit="${item.name}"]`);
+    if (!panel) continue;
+    const search = panel.querySelector('[type=search]');
+    search.value = item.query;
+    panel.querySelector('[type=checkbox]').checked = item.checked;
+    panel.querySelector('.stats-tbl-wrap').scrollLeft = item.x;
+    if (item.checked || item.query) _statsAuditSearch(search);
+  }
+  for (const d of root.querySelectorAll('details')) if (expanded.has(paneKey(d))) d.open = true;
+  if (focusData) {
+    const area = (focusAudit && root.querySelector(`[data-audit="${focusAudit}"]`)) || root;
+    const focusTarget = [...area.querySelectorAll(focusTag.toLowerCase())].find(el =>
+      el.type === focused.type && Object.entries(focusData).every(([key, value]) => el.dataset[key] === value)
+    );
+    focusTarget?.focus({ preventScroll:true });
+    if (selection) focusTarget?.setSelectionRange(...selection);
+  }
+  if (main) main.scrollTop = contentScroll;
+  if (Math.abs(window.scrollY - pageScroll) > 1) window.scrollTo({ top:pageScroll, behavior:'instant' });
 }
 
 // Après une mutation ciblée des stats (suppression, correction) : recharge le
@@ -2113,16 +1988,16 @@ async function _statsReloadAfterMutation() {
   // Chemin rapide : si la mutation a laissé le miroir mémoire à jour (ex.
   // suppression de séance), on l'utilise directement — 0 relecture réseau. Sinon
   // (cache invalidé) on relit le document une fois.
-  const cached = peekStats();
-  _statsData = cached || (await loadStats()) || {};
+  const revision = _statsLoadRevision;
+  const [fresh, rollup] = await Promise.all([
+    peekStats() || loadStats(),
+    getDocDataSilent('statsRollups', 'main').catch(() => null),
+  ]);
+  if (revision !== _statsLoadRevision || _statsAdventureId !== STATE.adventure?.id) return;
+  _statsData = fresh || {};
   _statsVttLogs = [];
-  _statsVttLogsLoaded = false;
   _statsVttDetailCache = new Map();
   _statsRowsCache = new Map();
-  // Le résumé historique est corrigé sur place par la mutation (shared/stats.js) :
-  // on le relit simplement (1 lecture) au lieu de relire tout le journal VTT,
-  // qui coûtait des milliers de lectures à chaque suppression ou correction.
-  const rollup = await getDocDataSilent('statsRollups', 'main').catch(() => null);
   _statsLegacyRollups = _statsRollupReady(rollup) ? rollup.scopes : null;
   // Si le scope courant (séance / mission) a disparu avec la suppression, on
   // retombe sur la campagne entière — sinon la vue resterait figée sur du vide.
@@ -2134,14 +2009,11 @@ async function _statsReloadAfterMutation() {
       : isMission
         ? _statsMissionList().some(m => `mission:${m.id}` === _statsScope)
         : _statsAllSessionKeys().includes(_statsScope);
-    if (!stillExists) { _statsScope = null; _statsGroupSel = null; _statsGroupMissionId = ''; }
+    if (!stillExists) { _statsScope = null; _statsGroupSel = null; }
   }
   // Rendu direct du contenu dans #stats-root (comme le 1er rendu de la page) :
   // met à jour la vue de façon fiable, SANS reconstruire la page ni refetch.
-  // On préserve le défilement pour ne pas « sauter » en haut.
-  const y = window.scrollY;
-  _statsRender(_statsScope);
-  if (Math.abs(window.scrollY - y) > 1) window.scrollTo({ top: y, behavior: 'auto' });
+  _statsRefreshEnrichedView(_statsScope);
 }
 
 // Vrai si la modale « Gérer les statistiques » est affichée (au premier plan).
@@ -2247,16 +2119,27 @@ Object.assign(PAGES, {
   async statistiques() {
     const routeTab = getRouteSub('statistiques');
     const resolvedTab = _STATS_TAB_ALIASES[routeTab] || routeTab;
+    _statsDrawerId = '';
+    _statsDrawerSource = null;
+    _statsCurrentReport = _statsSharedReport = null;
+    _statsMvpModel = null;
     _statsTab = _statsTabAllowed(resolvedTab) ? resolvedTab : 'summary';
+    _statsPopOpen = _statsMissionPopOpen = false;
+    _statsJournalQuery = '';
+    _statsJournalPeriod = '';
+    _statsSessionsPendingOnly = false;
     if (routeTab !== _statsTab) setRouteSub('statistiques', _statsTab, { replace: true });
     const content = document.getElementById('main-content');
     content.innerHTML = `<div id="stats-root" class="stats-root">${loadingHtml('Chargement des statistiques…')}</div>`;
     const revision = ++_statsLoadRevision;
+    _statsHistoryAvailable = false;
     const adventureId = STATE.adventure?.id || '';
     if (_statsAdventureId !== adventureId) {
       _statsAdventureId = adventureId;
+      _statsPairIds = [];
+      _statsPairShared = false;
+      _statsEvoMetric = '';
       _statsVttLogs = [];
-      _statsVttLogsLoaded = false;
       _statsLegacyRollups = null;
       _statsVttDetailCache = new Map();
       _statsRowsCache = new Map();
@@ -2280,11 +2163,25 @@ Object.assign(PAGES, {
     const mvpOverridePromise = getDocData('settings', 'mvpOverrides').catch(() => null);
     const hiddenCharsPromise = getDocData('settings', 'statsHidden').catch(() => null);
 
-    const data = await loadStats();
-    if (revision !== _statsLoadRevision || !document.getElementById('stats-root')) return;
+    const currentPage = () => revision === _statsLoadRevision && adventureId === STATE.adventure?.id && document.getElementById('stats-root');
+    let stats;
+    try {
+      stats = await Promise.all([loadStats({ throwOnError:true }),mvpOverridePromise,hiddenCharsPromise]);
+    } catch (error) {
+      const root = currentPage();
+      if (!root) return;
+      console.warn('[stats] compteurs indisponibles',error);
+      const reason = error?.code === 'permission-denied' ? 'Ce compte ne peut pas consulter les données de l’aventure.'
+        : 'Vérifie ta connexion puis réessaie. Les statistiques existantes ne sont pas modifiées.';
+      root.innerHTML = `<div class="stats-empty" role="alert"><h2>Statistiques indisponibles</h2><p>${reason}</p>
+        <button type="button" class="stats-share-btn" data-action="_statsRetry">Réessayer</button></div>`;
+      return;
+    }
+    if (!currentPage()) return;
+    const [data,overrides,hidden] = stats;
     _statsData = data || {};
-    _statsMvpOverrides = _statsNormalizeMvpOverrides(await mvpOverridePromise);
-    _statsHiddenChars = _statsNormalizeHiddenIds(await hiddenCharsPromise);
+    _statsMvpOverrides = _statsNormalizeMvpOverrides(overrides);
+    _statsHiddenChars = _statsNormalizeHiddenIds(hidden);
     _statsQuests = Array.isArray(cachedQuests) ? cachedQuests : [];
     _statsStory = Array.isArray(cachedStory) ? cachedStory : [];
     _statsVttDetailCache = new Map();
@@ -2295,13 +2192,15 @@ Object.assign(PAGES, {
     _statsScope = requestedScope && availableDates.has(requestedScope) ? requestedScope : null;
     _statsPlayerSel = null;
     _statsGroupSel = null;
-    _statsGroupMissionId = '';
+    _statsReturn = null;
     // Premier rendu dès que l'unique document de stats est disponible. Le
     // journal historique et les illustrations affinent ensuite cette vue.
     _statsRender(_statsScope);
 
     const vttDetailsPromise = rollupPromise.then(async rollup => {
-      if (rollup?.version === STATS_ROLLUP_VERSION && rollup?.scopes) {
+      const current = () => revision === _statsLoadRevision && STATE.adventure?.id === adventureId && document.getElementById('stats-root');
+      if (!current()) return { rollups:null, logs:[], loaded:false };
+      if (_statsRollupReady(rollup)) {
         // Les joueurs consomment le résumé compact déjà disponible. Seul le MJ
         // vérifie et compacte la queue du journal : sinon chaque joueur ouvrant
         // Stats après une séance relirait les mêmes entrées vttLog.
@@ -2317,14 +2216,13 @@ Object.assign(PAGES, {
             const time = _statsLogTime(log);
             return time > cutoff || (time === cutoff && !boundaryIds.has(log.id));
           });
-          if (!fresh.length) return { rollups: rollup.scopes, logs: [], loaded: false };
+          if (!fresh.length || !current() || !STATE.isAdmin) return { rollups: rollup.scopes, logs: [], loaded: false };
           try {
             const scopes = await _statsPersistLegacyRollups(fresh, {
               baseScopes: rollup.scopes,
               sourceThroughMs: cutoff,
               sourceBoundaryIds: [...boundaryIds],
               sourceLogCount: rollup.sourceLogCount,
-              applyCorrections: false,
             });
             return { rollups: scopes, logs: [], loaded: false };
           } catch (error) {
@@ -2332,55 +2230,12 @@ Object.assign(PAGES, {
             return { rollups: rollup.scopes, logs: [], loaded: false };
           }
         }
-        if (!_statsNeedsVttBackfill(_statsData)) {
-          return { rollups: rollup.scopes, logs: [], loaded: false };
-        }
+        return { rollups: rollup.scopes, logs: [], loaded: false };
       }
-      if (!_statsNeedsVttBackfill(_statsData)) return { rollups: null, logs: [], loaded: false };
-      // La toute première migration peut représenter des dizaines de milliers
-      // de lectures. Elle est réservée au MJ ; les joueurs continuent d'utiliser
-      // les statistiques incrémentales sans déclencher ce coût historique.
       if (!STATE.isAdmin) return { rollups: null, logs: [], loaded: false };
-
-      // Migration historique potentiellement très lourde (plusieurs dizaines de
-      // milliers de logs). Un verrou Firestore garantit qu'un seul navigateur la
-      // lance : les autres utilisent le résumé dès qu'il existe au lieu de payer
-      // exactement la même lecture intégrale en parallèle.
-      let lease;
-      try {
-        lease = await _statsClaimRollupLease();
-      } catch {
-        return { rollups: null, logs: [], loaded: false };
-      }
-      if (lease.status === 'ready') {
-        return { rollups: lease.data.scopes, logs: [], loaded: false };
-      }
-      if (lease.status === 'busy') {
-        return { rollups: lease.data?.scopes || null, logs: [], loaded: false };
-      }
-
-      const logs = await loadCollection('vttLog').catch(() => null);
-      if (!Array.isArray(logs)) {
-        await clearDocumentLease('statsRollups', 'main', {
-          owner: lease.owner,
-          prefix: 'historyBuild',
-        });
-        return { rollups: null, logs: [], loaded: false };
-      }
-
-      // Une seule lecture historique : elle produit un résumé compact par séance,
-      // réutilisé ensuite par tous les écrans et tous les appareils.
-      try {
-        const scopes = await _statsPersistLegacyRollups(logs);
-        return { rollups: scopes, logs: [], loaded: false };
-      } catch (error) {
-        console.warn('[stats] rollup historique non enregistré, repli sur le journal courant', error);
-        await clearDocumentLease('statsRollups', 'main', {
-          owner: lease.owner,
-          prefix: 'historyBuild',
-        });
-        return { rollups: null, logs, loaded: true };
-      }
+      // Jamais de scan intégral à l'ouverture, même sur une ancienne campagne.
+      _statsHistoryAvailable = Object.keys(_statsData?.chars || {}).length > 0;
+      return { rollups:null, logs:[], loaded:false };
     });
     // Ne pas attendre ces compléments ici : `navigate()` maintient toute la
     // page en `pointer-events:none` tant que cette fonction n'est pas terminée.
@@ -2393,12 +2248,11 @@ Object.assign(PAGES, {
       storyPromise,
       vttDetailsPromise,
     ]).then(([emoteDoc, chars, quests, story, vttLogResult]) => {
-      if (revision !== _statsLoadRevision || !document.getElementById('stats-root')) return;
+      if (!currentPage()) return;
       if (Array.isArray(chars) && chars.length) STATE.characters = chars;
       _statsQuests = Array.isArray(quests) ? quests : [];
       _statsStory = Array.isArray(story) ? story : [];
       _statsVttLogs = Array.isArray(vttLogResult?.logs) ? vttLogResult.logs : [];
-      _statsVttLogsLoaded = vttLogResult?.loaded === true;
       _statsLegacyRollups = vttLogResult?.rollups || null;
       _statsVttDetailCache = new Map();
       _statsRowsCache = new Map();
@@ -2416,7 +2270,28 @@ Object.assign(PAGES, {
   },
 });
 
+function _statsReturnToSessions() {
+  const view = _statsReturn;
+  if (!view) return;
+  _statsReturn = null;
+  _statsDrawerId = '';
+  _statsTab = view.tab;
+  _statsGroupSel = view.groups;
+  _statsPlayerSel = view.players;
+  setRouteSub('statistiques', view.tab);
+  _statsRender(view.scope, { mvp:view.mvp });
+  const source = CSS.escape(view.source);
+  const target = (view.fromMvp && document.querySelector('#stats-root .stm-open')) || document.querySelector(`#stats-root .stg-slice[data-scope="${source}"]`)
+    || document.querySelector(`#stats-root [data-action="_statsOpenSessionSummary"][data-scope="${source}"]`);
+  target?.focus({ preventScroll:true });
+  document.getElementById('main-content').scrollTop = view.scroll;
+  window.scrollTo({ top:view.y, behavior:'instant' });
+}
+
 registerActions({
+  _statsRetry: () => PAGES.statistiques(),
+  _statsBuildHistory,
+  _statsReturnSessions: _statsReturnToSessions,
   // Statistiques : modale de gestion des données (MJ) — supprimer ciblé ou tout.
   _statsManage: () => _statsOpenManageModal(),
   // Supprime les stats d'une séance (date) — ajuste les totaux campagne.
@@ -2451,7 +2326,7 @@ registerActions({
     const done = await deleteMissionStats(mid);
     showNotif(done ? 'Stats de la mission supprimées.' : 'Échec de la suppression.', done ? 'success' : 'error');
     if (!done) { _statsManageMarkBusy('_statsDelMission', mid, false); return; }
-    _statsScope = null; _statsGroupSel = null; _statsGroupMissionId = '';
+    _statsScope = null; _statsGroupSel = null;
     await _statsAfterManageDelete();
   },
   // Suppression TOTALE — confirmation explicite par saisie (« EFFACER »).
@@ -2474,7 +2349,7 @@ registerActions({
     const done = await resetStats();
     showNotif(done ? `Toutes les statistiques de ${STATE.adventure?.nom || 'l’aventure'} ont été effacées.` : 'Échec de la suppression des statistiques.', done ? 'success' : 'error');
     closeModalDirect();
-    if (done) { _statsScope = null; _statsPlayerSel = null; _statsGroupSel = null; _statsGroupMissionId = ''; await _statsReloadAfterMutation(); }
+    if (done) { _statsScope = null; _statsPlayerSel = null; _statsGroupSel = null; await _statsReloadAfterMutation(); }
   },
   _statsDelChar: async (btn) => {
     if (!STATE.isAdmin) return;
@@ -2517,7 +2392,7 @@ registerActions({
       const mergedRow = _statsRowsFor([d]).find(row => row.id === id);
       const cm = mergedRow?.combat || _statsNormCombat(e.combat);
       const cmAverage = combatAverages(cm);
-      const hitRate = cm.attacks ? Math.round(cm.hits / cm.attacks * 100) : 0;
+      const hitRate = cm.attacks ? (100 * cm.hits / cm.attacks).toLocaleString('fr-FR',{ maximumFractionDigits:1 }) : 0;
       const skills = (mergedRow?.perSkill || Object.entries(e.skills || {}).map(([sk, v]) => normalizeSkillStats(sk, v)))
         .filter(s => s.rolls > 0).sort((a, b) => b.rolls - a.rolls);
       const skillTotal = skills.reduce((sum, s) => sum + s.rolls, 0);
@@ -2539,7 +2414,7 @@ registerActions({
             ${metric('🔮', cm.spellsCast, 'Sorts', '#bca0ff')}
             ${metric('🎲', skillTotal, 'Jets', '#7fb0ff')}
           </span>
-          <span class="stats-date-rate"><b>${cm.attacks ? `${hitRate}%` : '—'}</b><small>réussite</small></span>
+          <span class="stats-date-rate"><b>${cm.attacks ? `${hitRate} %` : '—'}</b><small>touche</small></span>
           <span class="stats-date-chevron">⌄</span>
         </summary>
         <div class="stats-date-body">
@@ -2686,23 +2561,37 @@ registerActions({
       .forEach(b => b.classList.toggle('active', b === btn));
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
-  _statsMvpDetailPick: (btn) => {
-    _statsMvpDetailId = btn.dataset.id || '';
-    _statsRender(_statsScope);
+  _statsMvpFilter: filterMvpBoard,
+  _statsMvpDetailPick: btn => changeMvpDetail(btn,_statsMvpModel),
+  _statsMvpMission: btn => changeMvpDetail(btn,_statsMvpModel),
+  _statsMvpSession: el => changeMvpDetail(el,_statsMvpModel),
+  _statsMvpExplain: btn => toggleMvpTool(btn,'.stm-guide'),
+  _statsMvpOverridePick: btn => toggleMvpTool(btn,'.stm-editor'),
+  _statsMvpChoose: el => {
+    el.closest('.stm-editor').querySelector('.stm-save').disabled = el.value === (_statsMvpOverrides[_statsMvpScopeKey()] || '');
   },
-  // MVP désigné à la main par le MJ (filet pour les séances que l'algo juge mal).
-  _statsMvpOverridePick: () => _statsOpenMvpOverrideModal(),
-  _statsMvpSetOverride: (btn) => _statsSetMvpOverride(btn.dataset.id),
-  _statsMvpClearOverride: () => _statsClearMvpOverride(),
+  _statsMvpApply: btn => _statsApplyMvp(btn),
   _statsToggleHideChar: (btn) => _statsToggleHideChar(btn.dataset.id),
   _statsHideAllDead: () => _statsHideDead(),
   _statsShowAllChars: () => _statsShowAllChars(),
   // Frise de séances : clic sur une chip → change la vue (sans relecture réseau).
   _statsSetScope: (btn) => { _statsRender(btn.dataset.scope || null); },
-  // Journal des séances : ouvre directement le récapitulatif de la séance.
+  // Réutiliser les séances réellement visibles, y compris après une recherche locale.
   _statsOpenSessionSummary: (btn) => {
     const scope = btn.dataset.scope;
     if (!scope) return;
+    if (Object.hasOwn(_statsReturnLabels,_statsTab) && (!_statsReturn || _statsTab !== 'summary')) {
+      _statsReturn = {
+        tab:_statsTab,
+        mvp:mvpSelection(_statsMvpModel), fromMvp:btn.classList.contains('stm-open'),
+        source:scope, scope:_statsScope, scroll:document.getElementById('main-content').scrollTop, y:window.scrollY,
+        groups:_statsGroupSel && new Set(_statsGroupSel), players:_statsPlayerSel && new Set(_statsPlayerSel),
+        keys:_statsTab !== 'sessions' ? _statsViewKeys : [...document.querySelectorAll('#stats-root [data-session-search]:not([hidden]) .stats-v2-session-main')].map(b => b.dataset.scope)
+          .sort((a,b) => _statsDateOf(b).localeCompare(_statsDateOf(a)) || Number(_statsSessionEntry(b).startedAt || 0) - Number(_statsSessionEntry(a).startedAt || 0)),
+      };
+    }
+    _statsDrawerId = '';
+    _statsDrawerSource = null;
     _statsTab = 'summary';
     setRouteSub('statistiques', 'summary');
     _statsRender(scope);
@@ -2711,6 +2600,7 @@ registerActions({
   // Barre de périmètre (3 selects) : Acte → Mission → Séance ; chaque niveau
   // réinitialise les niveaux inférieurs (retombe sur le parent quand on vide).
   _statsSetScopeSel: (el) => {
+    _statsReturn = null;
     const level = el.dataset.level, val = el.value;
     if (level === 'act') return _statsRender(val ? `act:${val}` : null);
     if (level === 'mission') return _statsRender(val ? `mission:${val}` : (el.dataset.act ? `act:${el.dataset.act}` : null));
@@ -2723,7 +2613,10 @@ registerActions({
   _statsSetTab: (btn) => {
     const tab = _STATS_TAB_ALIASES[btn.dataset.tab] || btn.dataset.tab;
     if (!_statsTabAllowed(tab) || tab === _statsTab) return;
+    if (tab === 'sessions' && _statsReturn?.tab === 'sessions') return _statsReturnToSessions();
+    _statsDrawerId = '';
     _statsTab = tab;
+    if (tab === 'dice' && Object.hasOwn(rollLabels, btn.dataset.kind)) _statsDiceKind = btn.dataset.kind;
     setRouteSub('statistiques', tab);
     _statsRender(_statsScope);
     document.getElementById('stats-root')?.scrollIntoView({ block: 'start' });
@@ -2741,71 +2634,100 @@ registerActions({
     _statsRankMode = btn.dataset.mode === 'session' ? 'session' : 'total';
     _statsRender(_statsScope);
   },
-  _statsCharacterSearch: (el) => {
-    const query = _norm(el.value || '');
-    document.querySelectorAll('.stats-v2-character-row').forEach(row => {
-      row.hidden = !!query && !String(row.dataset.statsCharacter || '').includes(query);
-    });
-  },
-  _statsDrawerOpen: (btn) => {
-    _statsDrawerId = btn.dataset.id || '';
-    _statsDrawerTab = 'profile';
+  _statsPair: el => {
+    const index = Number(el.dataset.index);
+    if (![0,1].includes(index) || _statsPairIds.includes(el.value)) return;
+    _statsPairIds[index] = el.value;
     _statsRender(_statsScope);
+    document.querySelector(`[data-change="_statsPair"][data-index="${index}"]`)?.focus({ preventScroll:true });
   },
-  _statsDrawerClose: () => {
-    _statsDrawerId = '';
+  _statsPairShared: el => {
+    _statsPairShared = el.checked;
     _statsRender(_statsScope);
+    document.querySelector('#stats-root [data-change="_statsPairShared"]')?.focus({ preventScroll:true });
   },
-  _statsDrawerStep: (btn) => {
-    const ids = [...document.querySelectorAll('#stats-root [data-action="_statsDrawerOpen"]')].map(button => button.dataset.id).filter(Boolean);
-    const current = ids.indexOf(_statsDrawerId);
-    if (current < 0 || ids.length < 2) return;
-    const step = Number(btn.dataset.step) < 0 ? -1 : 1;
-    _statsDrawerId = ids[(current + step + ids.length) % ids.length];
-    _statsRender(_statsScope);
+  _statsCharacterSearch,
+  _statsAuditSearch,
+  _statsAuditJump: btn => {
+    const panel = btn.closest('.stats-v2-data').querySelector(`[data-audit="${btn.dataset.block}"]`);
+    const checkbox = panel?.querySelector('[type="checkbox"]');
+    if (!checkbox) return;
+    panel.querySelector('[type="search"]').value = '';
+    checkbox.checked = !!panel.querySelector('[data-review="true"]');
+    _statsAuditSearch(checkbox);
+    panel.scrollIntoView({ block:'start' });
+    checkbox.focus({ preventScroll:true });
   },
+  _statsSearchSessions,
+  _statsJournalPeriod: btn => {
+    _statsJournalPeriod = _statsJournalPeriod === btn.dataset.period ? '' : btn.dataset.period;
+    const input = btn.closest('.stx-journal').querySelector('[data-input="_statsSearchSessions"]');
+    _statsSearchSessions(input);
+    input.closest('.stx-session-tools').scrollIntoView({ block:'nearest' });
+  },
+  _statsDrawerOpen: btn => _statsOpenDossier(btn, 'profile'),
+  _statsDrawerClose: _statsCloseDrawer,
+  _statsDrawerStep: (btn) => _statsStepDrawer(Number(btn.dataset.step) < 0 ? -1 : 1),
   _statsDrawerTab: (btn) => {
     const tab = btn.dataset.tab;
     if (!['profile', 'sessions', 'dice', 'compare'].includes(tab)) return;
     _statsDrawerTab = tab;
-    _statsRender(_statsScope);
+    _statsDisplayDrawer();
   },
   _statsDrawerCompare: (el) => {
     _statsCompareSelection.players = [_statsDrawerId, el.value || ''];
+    _statsDisplayDrawer('select');
+  },
+  _statsInspectRolls: btn => _statsOpenDossier(btn, btn.dataset.tab === 'profile' ? 'profile' : 'dice'),
+  _statsCombatView: btn => {
+    if (!Object.hasOwn(combatViews, btn.dataset.kind)) return;
+    _statsCombatKind = btn.dataset.kind;
+    _statsCombatSort = { index:0, dir:-1 };
     _statsRender(_statsScope);
+    document.querySelector('#stats-root [data-action="_statsCombatView"][aria-pressed="true"]')?.focus({ preventScroll:true });
+  },
+  _statsCombatSort: btn => {
+    const index = Number(btn.dataset.index ?? btn.value);
+    if (!combatViews[_statsCombatKind].columns[index]) return;
+    _statsCombatSort = { index, dir:_statsCombatSort.index === index ? -_statsCombatSort.dir : -1 };
+    _statsRender(_statsScope);
+  },
+  _statsRollChart: btn => {
+    _statsRollChart = btn.dataset.chart === 'timeline' ? 'timeline' : 'faces';
+    _statsRender(_statsScope);
+    document.querySelector('#stats-root [data-action="_statsRollChart"][aria-pressed="true"]')?.focus({ preventScroll:true });
   },
   _statsDiceKind: (btn) => {
-    _statsDiceKind = ['skills', 'attacks'].includes(btn.dataset.kind) ? btn.dataset.kind : 'all';
+    _statsDiceKind = Object.hasOwn(rollLabels, btn.dataset.kind) ? btn.dataset.kind : 'all';
     _statsRender(_statsScope);
+    document.querySelector('#stats-root [data-action="_statsDiceKind"][aria-pressed="true"]')?.focus({ preventScroll: true });
+  },
+  _statsSelectMetric: btn => {
+    if (!Object.hasOwn(_STATS_METRICS, btn.dataset.key)) return;
+    _statsEvoMetric = btn.dataset.key;
+    _statsRender(_statsScope);
+    document.querySelector('#stats-root [data-action="_statsSelectMetric"][aria-pressed="true"]')?.focus({ preventScroll:true });
   },
   _statsKpiDrill: (btn) => {
-    const key = btn.dataset.key || 'impact';
+    const key = ({ dmgDealt:'dmg', kosDealt:'ko', dmgTaken:'taken', attacksAvoided:'avoided' })[btn.dataset.key] || btn.dataset.key || 'impact';
+    _statsRankMode = 'total';
     _statsRankSort = { key, dir: -1 };
     _statsTab = 'characters';
     setRouteSub('statistiques', 'characters');
     _statsRender(_statsScope);
+    document.getElementById('stats-root')?.scrollIntoView({ block: 'start' });
   },
-  _statsMvpExplain: () => openModal('MVP d’impact', `
-    <div class="stats-v2-mvp-help">
-      <p>Le MVP mesure l’impact utile, pas seulement le volume d’actions.</p>
-      <ol>
-        <li><b>Quatre axes</b><span>Offense, soutien, protection et compétences.</span></li>
-        <li><b>Un repère commun</b><span>100 % correspond à la performance de référence du périmètre.</span></li>
-        <li><b>Des rendements décroissants</b><span>Dépasser le repère reste valorisé sans écraser les autres contributions.</span></li>
-        <li><b>Des axes pondérés</b><span>L’axe dominant compte davantage que les axes secondaires.</span></li>
-        <li><b>Une confiance minimale</b><span>Aucun MVP n’est décerné si les données sont trop faibles.</span></li>
-      </ol>
-    </div>`, { subtitle: 'Comprendre le score', accent: '#e8b84b' }),
   _statsLinkInline: async (btn) => {
     if (!STATE.isAdmin) return;
     const sessionKey = btn.dataset.session;
-    const missionId = btn.closest('.stats-v2-linker')?.querySelector('[data-stats-link-mission]')?.value || '';
-    const mission = _statsMissionList().find(item => item.id === missionId);
-    const groupId = btn.dataset.group || '';
-    const group = (_statsQuests || []).find(item => item.id === groupId);
+    const missionId = btn.dataset.mission;
+    const mission = _statsStory.find(item => item.id === missionId);
+    const groupId = btn.dataset.group;
+    const group = _statsQuests.find(item => item.id === groupId && item.missionId === missionId);
+    if (!mission || !group || !sessionKey || _statsSessionIsLinked(sessionKey)) return;
     btn.disabled = true;
     const done = await setSessionMission(sessionKey, {
-      missionId, mission: mission?.name || '', groupId, group: group ? _statsGroupName(group) : '',
+      missionId, mission: mission.titre || mission.name || '', groupId, group:_statsGroupName(group),
     });
     btn.disabled = false;
     if (!done) { showNotif('Impossible de relier cette séance.', 'error'); return; }
@@ -2815,19 +2737,27 @@ registerActions({
     _statsRender(_statsScope);
   },
   _statsShare: () => {
-    if (!_statsLastSummary) return;
-    openModal('Partager les statistiques', `<div class="stats-v2-share"><span class="stats-v2-share-kicker">Aperçu Discord</span><pre>${_esc(_statsLastSummary)}</pre><div><button type="button" data-action="_statsExport">Copier le texte</button><button type="button" class="is-primary" data-action="_statsExportImage">Télécharger le visuel</button></div></div>`, { subtitle: 'Un seul récapitulatif, deux formats', accent: '#4f8cff' });
+    if (!_statsCurrentReport) return;
+    _statsSharedReport = _statsCurrentReport;
+    openModal('Partager les statistiques', `<div class="stx-share">
+      <div class="stx-share-actions">
+        <button type="button" class="is-primary" data-action="_statsExport">Copier le texte</button>
+        <button type="button" data-action="_statsExportImage">Visuel PNG</button>
+        <button type="button" data-action="_statsExportCsv">Tableau CSV</button>
+      </div>
+      <pre tabindex="0" aria-label="Aperçu du texte à copier">${_esc(reportText(_statsSharedReport))}</pre>
+    </div>`, { subtitle: 'Le partage tient compte des filtres actifs.' });
   },
   // Tri du tableau de classement : re-clic sur la même colonne inverse le sens.
   _statsSortRank: (btn) => {
-    const key = btn.dataset.key;
+    const key = btn.dataset.key || btn.value;
     if (!key) return;
     _statsRankSort = { key, dir: _statsRankSort.key === key ? -_statsRankSort.dir : -1 };
     _statsRender(_statsScope);
   },
   _statsSortRolls: (btn) => {
     const table = btn.dataset.table;
-    const key = btn.dataset.key;
+    const key = btn.dataset.key || btn.value;
     if (!table || !key) return;
     const same = _statsRollSort.table === table && _statsRollSort.key === key;
     _statsRollSort = {
@@ -2838,40 +2768,38 @@ registerActions({
     _statsRender(_statsScope);
   },
   // Popover « joueurs ciblés » : ouverture/fermeture (état persisté entre rendus).
-  _statsPlayersPop: (btn) => {
-    _statsPopOpen = !_statsPopOpen;
-    _statsMissionPopOpen = false;
-    const root = btn.closest('.stats-root') || document.getElementById('stats-root');
-    root?.querySelectorAll('.stats-pop.open').forEach(p => p.classList.remove('open'));
-    if (_statsPopOpen) btn.closest('.stats-pop')?.classList.add('open');
+  _statsRange: btn => {
+    const open = btn.getAttribute('aria-expanded') === 'true';
+    btn.setAttribute('aria-expanded', String(!open));
   },
+  _statsPlayersPop: btn => _statsOpenFilter(btn.closest('.stats-root'), _statsPopOpen ? '' : '_statsPlayersPop'),
   _statsPlayerShortcut: (btn) => {
     const ids = String(btn.dataset.ids || '').split(',').filter(Boolean);
-    _statsPlayerSel = btn.dataset.kind === 'all' || !ids.length ? null : new Set(ids);
+    if (btn.dataset.kind === 'all') _statsGroupSel = null;
+    _statsPlayerSel = ids.length ? new Set(ids) : null;
     _statsRender(_statsScope);
   },
   // Popover « Mission » (avec images) : ouverture/fermeture.
-  _statsMissionPop: (btn) => {
-    _statsMissionPopOpen = !_statsMissionPopOpen;
-    _statsPopOpen = false;
-    const root = btn.closest('.stats-root') || document.getElementById('stats-root');
-    root?.querySelectorAll('.stats-pop.open').forEach(p => p.classList.remove('open'));
-    if (_statsMissionPopOpen) btn.closest('.stats-pop')?.classList.add('open');
-  },
+  _statsMissionPop: btn => _statsOpenFilter(btn.closest('.stats-root'), _statsMissionPopOpen ? '' : '_statsMissionPop'),
   // Sélection d'une mission depuis le popover imagé (vide = toutes les missions).
   _statsScopeMission: (btn) => {
     _statsMissionPopOpen = false;
-    _statsRender(btn.dataset.id ? `mission:${btn.dataset.id}` : null);
+    _statsReturn = null;
+    _statsRender(btn.dataset.id ? `mission:${btn.dataset.id}` : btn.dataset.act ? `act:${btn.dataset.act}` : null);
   },
   _statsResetFilters: () => {
     _statsScope = null;
     _statsPlayerSel = null;
     _statsGroupSel = null;
-    _statsGroupMissionId = '';
+    _statsJournalPeriod = _statsJournalQuery = '';
+    _statsReturn = null;
     _statsRender(null);
   },
   // Filtre « joueurs ciblés » : bascule un joueur (ou « Tous ») puis recalcule tout.
   _statsTogglePlayer: (btn) => {
+    const menu = btn.closest('.stats-players-menu');
+    const query = menu?.querySelector('.stats-filter-query')?.value;
+    const scroll = menu?.scrollTop || 0;
     const id = btn.dataset.id;
     if (id === '__all') { _statsPlayerSel = null; }
     else {
@@ -2880,6 +2808,14 @@ registerActions({
       if (!_statsPlayerSel.size) _statsPlayerSel = null;
     }
     _statsRender(_statsScope);
+    const panel = document.querySelector('#stats-root .stats-players-menu');
+    if (!panel) return;
+    if (query) {
+      const field = panel.querySelector('.stats-filter-query');
+      if (field) { field.value = query; _statsFilterList(field); }
+    }
+    panel.scrollTop = scroll;
+    panel.querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll:true });
   },
   // Filtre « groupes ciblés » : bascule un ou plusieurs groupes de la mission courante.
   _statsToggleGroup: (btn) => {
@@ -2891,10 +2827,19 @@ registerActions({
       _statsGroupSel.has(key) ? _statsGroupSel.delete(key) : _statsGroupSel.add(key);
       if (!_statsGroupSel.size) _statsGroupSel = null;
     }
-    const missionScope = _statsGroupMissionId ? `mission:${_statsGroupMissionId}` : _statsScope;
-    _statsRender(missionScope);
+    const scroll = btn.closest('.stats-players-menu')?.scrollTop || 0;
+    _statsRender(_statsScope);
+    const menu = document.querySelector('#stats-root .stats-players-menu');
+    if (menu) {
+      menu.scrollTop = scroll;
+      menu.querySelector(`[data-group-key="${CSS.escape(key)}"]`)?.focus({ preventScroll:true });
+    }
   },
-  // Métrique du graphique d'évolution.
+  _statsPlotMode: () => {
+    _statsPlotAlone = !_statsPlotAlone;
+    _statsRender(_statsScope);
+    document.querySelector('#stats-root [data-action="_statsPlotMode"]')?.focus({ preventScroll:true });
+  },
   _statsEvoMetric: (el) => { _statsEvoMetric = el.value; _statsRender(_statsScope); },
   _statsEvolutionMode: (btn) => {
     _statsEvolutionMode = btn.dataset.mode === 'participant' ? 'participant' : 'total';
@@ -3005,94 +2950,33 @@ registerActions({
     closeModalDirect();
     _statsRender(_statsScope);
   },
-  // Export : copie le récap texte du scope courant (collable dans Discord…).
   _statsExport: async () => {
-    if (!_statsLastSummary) return;
+    if (!_statsSharedReport) return;
+    const text = reportText(_statsSharedReport);
     try {
-      await copyText(_statsLastSummary);
-      showNotif('Récap copié dans le presse-papier.', 'success');
+      await copyText(text);
+      showNotif('Récapitulatif copié.', 'success');
     } catch {
-      // Fallback si clipboard indisponible (contexte non sécurisé) → affiche dans une modale.
-      openModal('📋 Récap des statistiques', `<textarea class="stats-export-ta" readonly>${_esc(_statsLastSummary)}</textarea>`);
+      const area = document.querySelector('.stx-share pre');
+      if (area) {
+        const selection = window.getSelection();
+        selection?.selectAllChildren(area);
+      }
+      showNotif('Copie automatique indisponible. Copie le texte sélectionné.', 'info');
     }
   },
+  _statsExportCsv: () => {
+    if (!_statsSharedReport) return;
+    downloadReport(new Blob([reportCsv(_statsSharedReport)], { type:'text/csv;charset=utf-8' }), 'csv');
+  },
   _statsExportImage: () => {
-    const s = _statsVisualSummary;
-    if (!s) { showNotif('Aucun récap visuel à exporter.', 'info'); return; }
-    if (_statsVisualSummaryEnricher) {
-      Object.assign(s, _statsVisualSummaryEnricher());
-      _statsVisualSummaryEnricher = null;
+    if (!_statsSharedReport) return;
+    try {
+      downloadReport(reportPng(_statsSharedReport), 'png');
+    } catch (err) {
+      console.warn('[stats] Échec du partage PNG.', err);
+      showNotif('Export image impossible.', 'error');
     }
-    const W = 1200, H = 760, dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
-    const canvas = document.createElement('canvas');
-    canvas.width = W * dpr; canvas.height = H * dpr;
-    const ctx = canvas.getContext('2d');
-    ctx.scale(dpr, dpr);
-    const round = (x, y, w, h, r = 18) => {
-      ctx.beginPath();
-      ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-      ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-    };
-    const text = (t, x, y, size = 24, color = '#e6edf7', weight = '700') => {
-      ctx.fillStyle = color; ctx.font = `${weight} ${size}px Inter, Arial, sans-serif`; ctx.fillText(String(t), x, y);
-    };
-    const wrap = (t, x, y, max, lh = 28) => {
-      ctx.font = '700 22px Inter, Arial, sans-serif';
-      const words = String(t).split(/\s+/); let line = '';
-      for (const word of words) {
-        const next = line ? `${line} ${word}` : word;
-        if (ctx.measureText(next).width > max && line) { text(line, x, y, 22, '#d8e3f6', '700'); y += lh; line = word; }
-        else line = next;
-      }
-      if (line) text(line, x, y, 22, '#d8e3f6', '700');
-      return y + lh;
-    };
-    ctx.fillStyle = '#07101d'; ctx.fillRect(0, 0, W, H);
-    const grad = ctx.createLinearGradient(0, 0, W, H);
-    grad.addColorStop(0, 'rgba(79,140,255,.22)'); grad.addColorStop(.55, 'rgba(188,160,255,.12)'); grad.addColorStop(1, 'rgba(34,195,142,.16)');
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
-    text('GRIMORIUM', 56, 64, 24, '#9cc3ff', '800');
-    wrap(`Statistiques — ${s.scopeLabel}`, 56, 112, 760, 34);
-    round(930, 46, 180, 180, 90); ctx.fillStyle = 'rgba(34,195,142,.18)'; ctx.fill();
-    text(`${s.hitRate}%`, 974, 135, 44, '#22c38e', '900'); text('réussite', 978, 166, 19, '#9fb0c7', '700');
-    const x = 56;
-    let y = 210;
-    s.metrics.forEach(([label, value, color], i) => {
-      const cx = x + (i % 5) * 214;
-      round(cx, y, 190, 105, 16); ctx.fillStyle = 'rgba(9,18,32,.78)'; ctx.fill();
-      ctx.strokeStyle = 'rgba(255,255,255,.08)'; ctx.stroke();
-      text(value, cx + 20, y + 44, 34, color, '900');
-      text(label, cx + 20, y + 76, 18, '#9fb0c7', '700');
-    });
-    y = 360;
-    if (s.mvp) {
-      round(56, y, 500, 78, 18); ctx.fillStyle = 'rgba(244,196,48,.12)'; ctx.fill(); ctx.strokeStyle = 'rgba(244,196,48,.35)'; ctx.stroke();
-      text('MVP d’impact', 78, y + 30, 18, '#f4c430', '900');
-      text(`${s.mvp.name} · ${s.mvp.score} pts`, 78, y + 58, 24, '#e6edf7', '900');
-      y += 112;
-    }
-    text('Distinctions', 56, y, 26, '#f4c430', '900'); y += 44;
-    (s.awards.length ? s.awards : ['Aucune distinction affichée']).slice(0, 6).forEach(a => { y = wrap(a, 72, y, 500, 30); });
-    if (s.groups.length) {
-      let gy = 360;
-      text('Groupes', 650, gy, 26, '#c9b6ff', '900'); gy += 34;
-      s.groups.forEach(g => {
-        round(650, gy, 410, 72, 14); ctx.fillStyle = 'rgba(9,18,32,.7)'; ctx.fill();
-        text(g.label, 670, gy + 28, 21, '#e6edf7', '800');
-        text(`${g.sessions} séances · ${g.dmgAvg}/séance · ${g.heal} soin · ${g.rolls} jets`, 670, gy + 54, 17, '#9fb0c7', '700');
-        gy += 86;
-      });
-    }
-    text(new Date().toLocaleDateString('fr-FR'), 56, H - 42, 18, '#708097', '700');
-    canvas.toBlob(blob => {
-      if (!blob) { showNotif('Export image impossible.', 'error'); return; }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = `grimorium-stats-${Date.now()}.png`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-      showNotif('Récap visuel téléchargé.', 'success');
-    }, 'image/png');
   },
 });
 
@@ -3104,6 +2988,8 @@ document.addEventListener('app:route-sub-changed', (event) => {
   const statsSub = _STATS_TAB_ALIASES[sub] || sub;
   if (page === 'statistiques' && document.getElementById('stats-root') && _statsTabAllowed(statsSub)) {
     event.preventDefault();
+    _statsDrawerSource = null;
+    _statsDrawerId = '';
     _statsTab = statsSub;
     _statsRender(_statsScope);
     document.getElementById('stats-root')?.scrollIntoView({ block: 'start' });

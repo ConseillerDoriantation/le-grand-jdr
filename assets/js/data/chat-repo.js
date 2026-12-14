@@ -30,10 +30,14 @@ export function watchMyConvos(uid, onList, onError) {
 // features/chat/chat-thread.js) : les `max` derniers, ou `max` à partir du
 // curseur `startAtDoc` (inclus) vers le passé. onList reçoit aussi le
 // curseur du plus ancien.
-export function watchConvoMessages(convoId, { max, startAtDoc } = {}, onList, onError) {
+export function watchConvoMessages(convoId, { max, startAtDoc, since } = {}, onList, onError) {
+  // Avant l'ouverture du tiroir, seul le compteur des non-lus de l'aventure
+  // est affiché. Même ordre de tri, mêmes champs que le fil complet.
+  const unread = Number.isFinite(since) && since > 0 && !startAtDoc;
   const range = [...(startAtDoc ? [startAt(startAtDoc)] : []), limit(max)];
   return onSnapshot(
-    query(_col('chatMessages'), where('convoId', '==', convoId), orderBy('at', 'desc'), ...range),
+    query(_col('chatMessages'), where('convoId', '==', convoId),
+      ...(unread ? [where('at', '>', new Date(since))] : []), orderBy('at', 'desc'), ...range),
     snap => onList(_rows(snap).reverse(), snap.docs[snap.docs.length - 1] || null), onError);
 }
 // Indicateurs « écrit… » de la conversation ouverte : 1 doc par joueur (id = uid).

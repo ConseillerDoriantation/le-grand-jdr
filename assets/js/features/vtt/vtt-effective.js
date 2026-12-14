@@ -9,9 +9,9 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { STATE } from '../../core/state.js';
-import { _norm } from '../../shared/html.js';
+import { resolveTokenCharacter } from './vtt-token-control.js';
 import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBonus } from '../../shared/char-stats.js';
-import { getMainWeapon, getArmorSetData, getEquippedWeaponEntries, getBestEquippedWeaponRange as _vttBestWeaponRange } from '../../shared/equipment-utils.js';
+import { getMainWeapon, getArmorSetData, getBestEquippedWeaponRange as _vttBestWeaponRange } from '../../shared/equipment-utils.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { conditionDamageBonusApplies, conditionDamageFormula } from './vtt-condition-rules.js';
 import { beastTraitMods } from '../../shared/creature-rules.js';
@@ -114,36 +114,21 @@ export function _scaledEnchantConditionFields(lib, power = 0, amplification = 0,
   return fields;
 }
 
-export function _rangeVal(value, fallback = 1) {
-  const n = parseInt(value);
-  return Number.isFinite(n) ? n : fallback;
-}
-
 export { _vttBestWeaponRange };
 
-export function _vttPrimaryWeapon(c) {
-  return getEquippedWeaponEntries(c)
-    .sort((a, b) => _rangeVal(b.item?.portee, 1) - _rangeVal(a.item?.portee, 1))[0]?.item
-    || getMainWeapon(c);
+export function _characterForToken(t) {
+  return resolveTokenCharacter(t, VS.characters);
 }
 
-export function _characterForToken(t) {
-  if (!t) return null;
-  if (t.characterId && VS.characters[t.characterId]) return VS.characters[t.characterId];
-  if (!t.ownerId) return null;
-  const owned = Object.values(VS.characters || {}).filter(c => c?.uid === t.ownerId);
-  const tokenName = _norm(t.name || '');
-  const byName = tokenName ? owned.find(c => _norm(c?.nom || '') === tokenName) : null;
-  if (byName) return byName;
-  return owned.length === 1 ? owned[0] : null;
+// Les noms des voisins servent à numéroter les doublons. Ne pas recalculer
+// leur équipement, leurs PV et leurs effets pour chaque pion redessiné.
+export function tokenDisplayName(t, entity = _characterForToken(t) || VS.npcs[t.npcId], beast = VS.bestiary[t.beastId]) {
+  return beast ? (t.name || beast.nom) : (entity?.nom || t.name);
 }
 
 export function _live(t) {
   if (!t) return null;
-  // Une invocation possède désormais ses propres PV/PM/caractéristiques. Elle ne
-  // doit jamais hériter implicitement de la fiche quand son propriétaire ne joue
-  // qu'un seul personnage.
-  const c = t.summonKind === 'invocation' ? null : _characterForToken(t);
+  const c = _characterForToken(t);
   const n = t.npcId       ? VS.npcs[t.npcId]             : null;
   const b = t.beastId     ? VS.bestiary[t.beastId]       : null;
   const e = c || n || b;
@@ -165,18 +150,19 @@ export function _live(t) {
     const _ca  = (t.defense ?? 0) + _sum('ca');
     const _mv  = (t.buffs || []).filter(bf => _act(bf, 'move_bonus') || _act(bf, 'move_debuff')).reduce((s, bf) => s + (bf.bonus || 0), 0);
     const _pmMax = Math.max(0, _numOr(t.pmMax, 0));
+    const hiddenEnemy = !STATE.isAdmin && t.type === 'enemy';
     return {
       ...t,
       displayName:     t.name,
       displayImage:    t.imageUrl ?? null,
-      displayHp:       t.hp    ?? 20,
-      displayHpMax:    t.hpMax ?? 20,
+      displayHp:       hiddenEnemy ? null : t.hp ?? 20,
+      displayHpMax:    hiddenEnemy ? null : t.hpMax ?? 20,
       // KO dérivé des PV réels du token (avant masquage joueur) → crâne pour tous.
       isDown:          t.hp != null && Number(t.hp) <= 0,
       displayPm:       _pmMax > 0 ? Math.max(0, _numOr(t.pm, _pmMax)) : null,
       displayPmMax:    _pmMax,
       hasMana:         _pmMax > 0,
-      displayMovement: Math.max(0, (t.movement ?? 6) + _mv + _conditionMoveBonusOf(t)),
+      displayMovement: Math.max(0, _numOr(t.movement,6) + _mv + _conditionMoveBonusOf(t)),
       displayAttack:   t.attack   ?? 5,
       displayAttackDice: t.attackDice || '1d6',
       displayDefense:  _ca,
@@ -272,7 +258,7 @@ export function _live(t) {
     ...t,
     // Ennemis : le nom du token (instance) prime sur le nom générique du bestiaire
     // Joueurs/PNJ : le nom de la fiche prime (toujours à jour)
-    displayName:       b ? (t.name || b.nom) : (e.nom || t.name),
+    displayName:       tokenDisplayName(t, e, b),
     displayImage,
     displayHp:         hpCurrent,
     displayHpMax:      hpMax,
@@ -289,7 +275,7 @@ export function _live(t) {
         .filter(bf => (bf.type === 'move_bonus' || bf.type === 'move_debuff')
           && (bf.expiresAtRound == null || _round === 0 || _round <= bf.expiresAtRound))
         .reduce((sum, bf) => sum + (bf.bonus || 0), 0);
-      return Math.max(0, baseMv + moveDelta + _conditionMoveBonusOf(t));
+      return Math.max(0, _numOr(baseMv,6) + moveDelta + _conditionMoveBonusOf(t));
     })(),
     displayAttack: _baseAtk,
     displayAttackDice: atkDice,

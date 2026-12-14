@@ -29,3 +29,13 @@ export function planGroupGridStep(tokens = [], {
   }
   return { ok:true, reason:null, moves };
 }
+
+// Le glisser autorise plusieurs cases à la fois. On borne le décalage
+// commun, jamais les coordonnées indépendantes (sinon la formation s'écrase).
+export function groupDragOffset(origins, dc, dr, { cols, rows }, margin = 0) {
+  for (const { col, row, w, h } of origins) {
+    dc = Math.max(-margin - col, Math.min(dc, cols + margin - w - col));
+    dr = Math.max(-margin - row, Math.min(dr, rows + margin - h - row));
+  }
+  return { dc:dc || 0, dr:dr || 0 };
+}

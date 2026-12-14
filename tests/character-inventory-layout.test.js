@@ -25,16 +25,22 @@ test('l onglet inventaire utilise la vue v11 une liste + une fiche (Équipé · 
   // « Mat. bijou » est un matériau : signaux d'équipement, puis matériaux, puis noms de bijoux.
   assert.match(facts, /return 'equip';[\s\S]*?return 'mat';[\s\S]*?_looksJewel\(item\)\) return 'equip'/);
   // Liste + fiche côte à côte.
-  assert.match(feature, /<div class="iv-list">\$\{_ivListHtml\(c, m, canEdit\)\}<\/div>\s*\$\{_ivSheetHtml\(c, m, sel, canEdit\)\}/);
+  assert.match(feature, /<div class="iv-list" data-scroll-key="sheet-inventory-list">\$\{_ivListHtml\(c, m, canEdit\)\}<\/div>\s*\$\{_ivSheetHtml\(c, m, sel, canEdit\)\}/);
 });
 
-test('une ligne = nom / ce que c’est / nombres, détail dans la fiche', () => {
+test('chaque ligne montre ses modificateurs, bonus et traits avant le clic', () => {
   for (const marker of [
     'class="iv-row',
     'data-action="_invSelect"',
     'class="iv-name"',
     'class="iv-line"',      // ce que c'est (nature, emplacement…)
-    'class="iv-side"',      // nombres + quantité
+    'class="iv-qty"',
+    'sheetItemDetails(c, item, !!slot)',
+    'class="iv-rolls"',
+    'class="iv-passive"',
+    'dmg.statParts.map(',
+    'itemPassives(item)',
+    'class="iv-open-slots"',
     'class="iv-gem"',       // losange de rareté
     'class="iv-new">Nouveau', // étiquette texte (plus de point vert)
     'class="iv-legend"',    // légende des raretés, dans la vue d'ensemble
@@ -137,7 +143,7 @@ test('le changement d onglet rejoue le fondu (characters.js)', () => {
 test('la recherche met à jour la liste de façon ciblée et débouncée (sans re-render total)', () => {
   // La liste est isolée dans un helper réutilisé par le rendu complet ET la MAJ ciblée.
   assert.match(feature, /function _ivListHtml\(c, m, canEdit\)/);
-  assert.match(feature, /<div class="iv-list">\$\{_ivListHtml\(c, m, canEdit\)\}/); // rendu complet
+  assert.match(feature, /<div class="iv-list" data-scroll-key="sheet-inventory-list">\$\{_ivListHtml\(c, m, canEdit\)\}/); // rendu complet
   assert.match(feature, /list\.innerHTML = _ivListHtml\(/);                         // MAJ ciblée .iv-list
   assert.match(feature, /document\.querySelector\('\.iv \.iv-list'\)/);
   // Le handler de recherche passe par le débounce ciblé, plus par le re-render total.

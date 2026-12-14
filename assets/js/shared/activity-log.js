@@ -155,7 +155,9 @@ export function summarizeActivity(docs = [], { days = 30, now = Date.now() } = {
       if (!inRange.has(day) || !bucket) continue;
       const minutes = Number(bucket.m) || 0;
       const sessions = Number(bucket.s) || 0;
-      if (!minutes && !sessions) continue;
+      // Une page peut être ouverte juste avant minuit ou fermée avant que
+      // le compteur de minutes ne progresse. Conserver la visite, pas du temps fictif.
+      if (!minutes && !sessions && !Object.values(bucket.n || {}).some(n => Number(n) > 0)) continue;
       row.minutes += minutes;
       row.sessions += sessions;
       row.activeDays += 1;

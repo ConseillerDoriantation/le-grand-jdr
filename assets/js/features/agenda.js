@@ -1,17 +1,22 @@
 // Agenda v2 — données temps réel, actions de page et sauvegarde.
 import { STATE } from '../core/state.js';
-import { deleteFromCol, getCachedCollection, getCurrentAdventureId, replaceDoc, saveDoc } from '../data/firestore.js';
+import { deleteFromCol, getCachedCollection, getCurrentAdventureId, mutateInCol, replaceDoc, saveDoc } from '../data/firestore.js';
+import { navigate } from '../core/navigation.js';
+import { sessionRoute, sessionSelection, withReminder } from '../shared/campaign-session.js';
+import { sessionOverview, sessionsHtml } from './agenda-sessions-view.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { isTypingTarget } from '../shared/typing-target.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { _esc } from '../shared/html.js';
-import { pad2 } from '../shared/format.js';
+import { localDayKey, pad2 } from '../shared/format.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { confirmModal } from '../shared/modal.js';
 import { characterPortraitSrc } from '../shared/portraits.js';
+import { isFeatureEnabled } from '../shared/features.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { agendaSessionsFromDoc, agendaSessionTime, validAgendaTime } from '../shared/agenda-sessions.js';
 import { mergeRecurringPreset } from './agenda-utils.js';
+import { isUsableSummary } from '../shared/dashboard-summary.js';
 import { AGENDA_DAYS, AGENDA_SLOTS, createAgendaPlan } from './agenda-plan.js';
 import { agendaClass as cls, agendaMarkup as markup, createAgendaView } from './agenda-view.js';
 import PAGES from './pages.js';
@@ -19,11 +24,12 @@ import { deepClone as clone } from '../shared/clone.js';
 
 let _ag, U, L, V;
 let bound = false;
+const agendaWeeks = () => matchMedia('(max-width: 768px)').matches ? 1 : 5;
 const el = id => document.getElementById('ag-v2-' + id);
 const root = () => el('root');
 const active = () => root() && STATE.currentPage === 'agenda';
 const isoDay = () => new Date();
-const weekStart = () => L.mondayOf(L.TODAY);
+const weekStart = () => U.weeks === 1 ? L.TODAY : L.mondayOf(L.TODAY);
 const GROUP_COLORS = ['var(--arcane)', 'var(--blue)', 'var(--arcane-light)', 'color-mix(in srgb,var(--blue) 75%,var(--emerald))', 'color-mix(in srgb,var(--arcane) 34%,var(--text-muted))'];
 // identity()/_availabilityForUid() reparcourent membres + dispos à chaque appel,
 // appelés par créneau et par participant → coût quadratique sur un rendu. Mémo
@@ -174,12 +180,16 @@ function _myUidAliases() {
 }
 
 function groupModel(q, missions, chars) {
-  const mission = missions.get(q.missionId);
+  const source = missions.get(q.missionId);
+  const hidden = source?.visibleJoueurs === false && !STATE.isAdmin;
+  const mission = hidden ? null : source;
   const titre = String(q.titre || q.nom || 'Groupe');
   const hash = String(q.id).split('').reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 0);
   return {
     id: q.id, titre, short: titre,
-    mission: mission?.titre || mission?.nom || q.missionTitle || 'Mission de la Trame',
+    mission: mission?.titre || mission?.nom || (!hidden && q.missionTitle) || 'Mission de la Trame',
+    missionId: !hidden && isFeatureEnabled('story') ? q.missionId : '',
+    cover: mission?.imageUrl || '', act: mission?.acte || '',
     lieu: q.lieu || mission?.lieu || '',
     c: GROUP_COLORS[hash % GROUP_COLORS.length],
     members: _questParticipants(q).map(p => {
@@ -190,7 +200,8 @@ function groupModel(q, missions, chars) {
 }
 
 function plan(doc = _ag.nextSession) {
-  const missions = new Map((getCachedCollection('story') || []).map(m => [m.id, m]));
+  const missions = new Map(_ag.summaryGroups);
+  for (const m of getCachedCollection('story') || []) missions.set(m.id, m);
   const chars = new Map((STATE.characters || []).map(c => [c.id, c]));
   const allGroups = _planningGroups().map(q => groupModel(q, missions, chars));
   const activeIds = new Set(_activePlanningGroups().map(g => g.id));
@@ -222,7 +233,7 @@ function html(id, value) {
   const target = el(id); if (!target) return;
   target.innerHTML = markup(value);
   if (id === 'top') target.querySelectorAll('[data-a="mode"]').forEach(btn => {
-    btn.setAttribute('data-nav-sub', btn.dataset.m === 'mine' ? 'mes-dispos' : 'planning');
+    btn.setAttribute('data-nav-sub', MODE_SUB[btn.dataset.m]);
   });
 }
 function hideTip() { el('tip')?.classList.remove(cls('on')); if (_ag) _ag.tip = null; }
@@ -232,11 +243,14 @@ function placePop() {
   const a = el('cal').querySelector('[data-a="slot"][data-g="' + CSS.escape(gid) + '"][data-iso="' + iso + '"][data-slot="' + slot + '"]');
   if (!a) return;
   a.classList.add(cls('is-anchor'));
+  const nav = document.querySelector('#app .bottom-nav');
+  const bottom = nav?.offsetHeight ? Math.min(innerHeight, nav.getBoundingClientRect().top) : innerHeight;
+  p.style.maxHeight = Math.max(100, bottom - 20) + 'px';
   const r = a.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
   let x = r.right + 12;
   if (x + w > innerWidth - 12) x = r.left - w - 12;
   p.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + 'px';
-  p.style.top = Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - 70)) + 'px';
+  p.style.top = Math.max(8, Math.min(bottom - h - 8, r.top + r.height / 2 - 70)) + 'px';
 }
 function renderPop() {
   const p = el('pop'); if (!p) return;
@@ -254,6 +268,16 @@ function render(options) { withRenderMemo(() => renderNow(options)); }
 function renderNow({ force = false } = {}) {
   if (!active() || (!force && (_ag.paint || _ag.drag?.on))) return;
   const scroll = el('scroll').scrollLeft, drawerScroll = el('drw').scrollTop;
+  const activeCell = root().contains(document.activeElement) && document.activeElement.matches('[data-paint]')
+    ? document.activeElement.dataset : null;
+  const listTop = el('sessions').querySelector('.' + cls('meeting-index'))?.scrollTop || 0;
+  const weeks = agendaWeeks();
+  if (weeks !== U.weeks) {
+    const delta = L.diff(U.start, weekStart());
+    U.weeks = weeks;
+    U.start = L.addDays(weekStart(), Math.round(delta / 7) * 7);
+    U.pop = null;
+  }
   hideTip(); refreshView();
   if (!L.group(U.focus)) U.focus = null;
   if (!L.group(U.drawer)) U.drawer = null;
@@ -261,17 +285,34 @@ function renderNow({ force = false } = {}) {
   const mj = V.isMJ(), mode = V.calMode();
   html('top', V.topHtml());
   root().style.setProperty('--hdr-h', Math.max(0, el('hdr').getBoundingClientRect().bottom) + 'px');
-  el('pl').hidden = mj; html('pl', mj ? '' : V.playerHtml());
+  const overview = U.mode === 'sessions';
+  el('sessions').hidden = !overview;
+  html('sessions', overview ? sessionsHtml(meeting(), L, V, _ag.myAvailLoaded) : '');
+  if (overview) {
+    const index = el('sessions').querySelector('.' + cls('meeting-index'));
+    if (index) {
+      index.scrollTop = listTop;
+      const current = index.querySelector('[aria-current=true]');
+      if (current?.offsetWidth) {
+        const top = current.getBoundingClientRect().top - index.getBoundingClientRect().top;
+        if (top < 0 || top + current.offsetHeight > index.clientHeight) index.scrollTop += top;
+      }
+    }
+  }
+  el('cal-sec').hidden = overview;
+  el('pl').hidden = overview || mj; html('pl', el('pl').hidden ? '' : V.playerHtml());
   el('groups').hidden = !mj || U.mode !== 'plan'; html('groups', el('groups').hidden ? '' : V.cardsHtml());
   for (const section of el('wrap').children) section.classList.remove(cls('is-first'));
   [...el('wrap').children].find(section => !section.hidden)?.classList.add(cls('is-first'));
-  html('cal-hd', V.calHdHtml());
-  html('cal-tools', mode === 'mi' ? V.brushHtml() : V.moveBarHtml());
-  html('rec', mode === 'mi' && U.recOpen ? V.recHtml() : '');
-  el('cal').className = [cls('cal'), cls('m-' + mode), U.move ? cls('is-moving') : ''].join(' ');
-  html('cal', V.calHtml());
-  if (U.move) el('cal').querySelector('[data-key="' + CSS.escape(U.move) + '"]')?.classList.add(cls('is-src'));
-  html('leg', V.legHtml());
+  if (!overview) {
+    html('cal-hd', V.calHdHtml());
+    html('cal-tools', mode === 'mi' ? V.brushHtml() : V.moveBarHtml());
+    html('rec', mode === 'mi' && U.recOpen ? V.recHtml() : '');
+    el('cal').className = [cls('cal'), cls('m-' + mode), U.move ? cls('is-moving') : ''].join(' ');
+    html('cal', V.calHtml());
+    if (U.move) el('cal').querySelector('[data-key="' + CSS.escape(U.move) + '"]')?.classList.add(cls('is-src'));
+    html('leg', V.legHtml());
+  }
   const drawer = mj && Boolean(U.drawer);
   root().classList.toggle(cls('drw-open'), drawer);
   root().classList.toggle(cls('paint-armed'), U.armed);
@@ -280,6 +321,11 @@ function renderNow({ force = false } = {}) {
   el('scroll').scrollLeft = scroll;
   syncSaveStatus();
   renderPop();
+  if (activeCell) {
+    const key = activeCell.day ? 'day' : 'iso';
+    const selector = `[data-paint="${CSS.escape(activeCell.paint)}"][data-${key}="${CSS.escape(activeCell[key])}"][data-slot="${CSS.escape(activeCell.slot)}"]`;
+    root().querySelector(selector)?.focus({ preventScroll:true });
+  }
 }
 // Coalesce les rafales d'abonnements (dispos/quêtes/séance arrivent ensemble à
 // l'ouverture) → un seul rendu complet (~150 ms chacun) au lieu de quatre.
@@ -403,10 +449,32 @@ async function commitSessions(change, { undo = true } = {}) {
     else notifySaveError(e);
   } finally { scope.sessionWriting = false; }
 }
-function selectMode(mode) {
+const MODE_SUB = { sessions: 'seances', mine: 'mes-dispos', plan: 'planning' };
+const modeFor = sub => sub === 'planning' ? (STATE.isAdmin ? 'plan' : 'mine') : sub === 'mes-dispos' ? 'mine' : 'sessions';
+function meeting() {
+  return sessionOverview(L, _ag, { uid: _ag.uid, isAdmin: V.isMJ(), selected: U.session });
+}
+function selectSession(key) {
+  const x = L.byKey(key);
+  if (!x || !L.isConf(x) || (!V.isMJ() && !L.visibleTo(x, V.me()))) return;
+  U.session = key;
+  setRouteSub('agenda', sessionRoute(x));
+  render();
+  const nav = el('sessions').querySelector('.' + cls('meeting-index'));
+  const current = nav?.querySelector('[aria-current="true"]');
+  const target = current?.offsetWidth ? current : nav?.querySelector('select');
+  target?.focus({ preventScroll:true });
+}
+
+function selectMode(mode, fromHistory = false) {
+  if (!Object.hasOwn(MODE_SUB, mode) || (mode === 'plan' && !STATE.isAdmin)) return;
   U.mode = mode;
   U.pop = U.move = U.drawer = null;
-  setRouteSub('agenda', mode === 'mine' ? 'mes-dispos' : 'planning');
+  U.armed = false;
+  if (!fromHistory) {
+    const current = mode === 'sessions' && U.session && L.byKey(U.session);
+    setRouteSub('agenda', current ? sessionRoute(current) : MODE_SUB[mode]);
+  }
   render();
 }
 const label = (p, iso, slot) => V.fI(iso) + ' · ' + p.SLOT(slot).label;
@@ -415,7 +483,7 @@ const isPast = x => L.dayDiff(x.date) < 0;
 function jumpTo(x, move = false) {
   if (!x) return;
   const d = L.fromIso(x.date);
-  if (!inWindow(d)) U.start = L.mondayOf(d);
+  if (!inWindow(d)) U.start = U.weeks === 1 ? d : L.mondayOf(d);
   U.focus = x.questId; U.mode = 'plan';
   U.move = move ? L.keyOf(x) : null;
   U.pop = move ? null : { gid: x.questId, iso: x.date, slot: x.slot };
@@ -469,10 +537,40 @@ function exportIcs(x) {
   toast('Fichier .ics téléchargé');
 }
 
-const mjAction = new Set(['focus','drawer','drawer-close','slot','pop-close','time','program','propose','propose-q','poll-top','poll-close','confirm','unpropose','quick','cancel-sess','done','undone','move-start','move-cancel','jump','copy','cadence','legacy','mode']);
+const mjAction = new Set(['focus','drawer','drawer-close','slot','pop-close','time','program','propose','propose-q','poll-top','poll-close','confirm','unpropose','quick','cancel-sess','done','undone','move-start','move-cancel','jump','copy','cadence','legacy','reminder']);
 const A = {
+  calendar: () => scrollToCal(),
   nav: t => { const d = +t.dataset.d; U.start = d ? L.addDays(U.start, d * 7) : weekStart(); U.pop = null; render(); },
   mode: t => selectMode(t.dataset.m),
+  'session-pick': t => selectSession(t.dataset.key),
+  mission: t => {
+    const { session, group } = meeting();
+    if (group?.missionId && t.dataset.key === L.keyOf(session)) return navigate('story', { sub:'apercu/' + group.missionId });
+  },
+  attendance: t => {
+    const { session, mine } = meeting(), value = t.dataset.v;
+    if (!session || !mine || !_ag.myAvailLoaded || V.isMJ() || t.dataset.key !== L.keyOf(session) || !value || !validState(value)) return;
+    changeAvailability(() => _setSlotVal(session.date, session.slot, value), 'Présence mise à jour');
+  },
+  brief: t => {
+    const { session, shared } = meeting();
+    if (shared && session?.questId && t.dataset.key === L.keyOf(session)) return navigate('dashboard', { sub: 'reprise/' + session.questId });
+  },
+  reminder: async t => {
+    const scope = _ag, { session, pending } = meeting();
+    if (!session || !scope.myAvailLoaded || !pending.length || t.dataset.key !== L.keyOf(session) || scope.reminding) return;
+    scope.reminding = true;
+    try {
+      const sent = await mutateInCol('agenda_session', 'next', doc => {
+        if (!active() || _ag !== scope || !STATE.isAdmin || U.mode !== 'sessions') return null;
+        const latest = meeting();
+        if (!latest.session || L.keyOf(latest.session) !== t.dataset.key) return null;
+        const ids = pending.filter(p => latest.pending.some(next => p.uid === next.uid)).map(p => p.uid);
+        return withReminder(doc, session, ids, localDayKey(), Date.now());
+      });
+      if (active() && _ag === scope) showNotif(sent ? 'Rappel envoyé aux personnes sans réponse.' : 'Séance modifiée ou rappel déjà envoyé.', sent ? 'success' : 'info');
+    } finally { scope.reminding = false; }
+  },
   focus: t => { if (U.move) return; U.focus = U.focus === t.dataset.g ? null : t.dataset.g || null; U.pop = null; if (U.focus && U.drawer) U.drawer = U.focus; render(); if (U.focus) scrollToCal(); },
   drawer: t => { U.drawer = U.focus = t.dataset.g; U.pop = null; render(); },
   'drawer-close': () => { U.drawer = null; render(); },
@@ -524,7 +622,7 @@ const A = {
     p.setCadence(t.dataset.g, +t.dataset.v);
     return { ...ret(true, 'Rythme enregistré'), cadenceId: t.dataset.g };
   }),
-  ics: t => { const x = L.byKey(t.dataset.key); if (x && L.isConf(x) && L.visibleTo(x, V.me())) exportIcs(x); },
+  ics: t => { const x = L.byKey(t.dataset.key); if (x && L.isConf(x) && (V.isMJ() || L.visibleTo(x, V.me()))) exportIcs(x); },
   absent: t => {
     const x = L.byKey(t.dataset.key); if (!x || !L.isConf(x) || isPast(x) || !L.visibleTo(x, V.me())) return;
     const comes = L.slotState(V.me(), x.date, x.slot) === 'no';
@@ -616,7 +714,9 @@ function installInput() {
   bound = true;
   document.addEventListener('app:route-sub-changed', e => {
     if (!active() || e.detail?.page !== 'agenda') return;
-    e.preventDefault(); U.mode = STATE.isAdmin && e.detail.sub !== 'mes-dispos' ? 'plan' : 'mine'; U.pop = U.drawer = U.move = null; render();
+    e.preventDefault();
+    U.session = sessionSelection(e.detail.sub);
+    selectMode(modeFor(e.detail.sub), true);
   });
   document.addEventListener('app:page-changed', e => {
     if (e.detail?.page !== 'agenda' && _ag?.savePending) { clearTimeout(_ag.saveTimer); void _saveAvail(); }
@@ -633,6 +733,9 @@ function installInput() {
     Promise.resolve().then(() => A[t.dataset.a]?.(t)).catch(err => { console.error('[agenda]', err); showNotif('Action impossible dans l’agenda.', 'error'); });
   });
   document.addEventListener('change', e => {
+    if (active() && el('sessions').contains(e.target) && e.target.dataset.change === 'session') {
+      selectSession(e.target.value);
+    }
     if (active() && el('pop').contains(e.target) && e.target.dataset.change === 'repeat') U.popRepeat = +e.target.value;
   });
   document.addEventListener('keydown', e => {
@@ -641,7 +744,7 @@ function installInput() {
       if (U.pop) U.pop = null; else if (U.move) U.move = null; else if (U.drawer) U.drawer = null; else if (U.armed) U.armed = false; else return;
       e.preventDefault(); render(); return;
     }
-    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (U.mode === 'sessions' || e.altKey || e.ctrlKey || e.metaKey) return;
     if (/^[1-4]$/.test(e.key) && (V.calMode() === 'mi' || V.isMJ())) {
       e.preventDefault();
       if (!e.repeat) { U.brush = L.CYCLE[+e.key % 4]; U.armed = true; render(); }
@@ -663,7 +766,7 @@ function installInput() {
       const { paint, day, iso, slot } = t.dataset;
       const v = paint === 'r' ? L.recState(V.me(), day, slot) : L.slotState(V.me(), iso, slot);
       const value = U.armed ? (v === U.brush ? '' : U.brush) : L.nextState(v);
-      if (e.pointerType === 'touch' && !U.armed && matchMedia('(max-width: 760px)').matches) {
+      if (e.pointerType === 'touch' && !U.armed && U.weeks === 1) {
         _ag.tap = { pointer: e.pointerId, type: paint, when: day || iso, slot, value, x: e.clientX, y: e.clientY };
         return;
       }
@@ -719,7 +822,10 @@ function installInput() {
     root().style.setProperty('--hdr-h', Math.max(0, el('hdr').getBoundingClientRect().bottom) + 'px');
   };
   document.addEventListener('scroll', reposition, { capture: true, passive: true });
-  window.addEventListener('resize', reposition);
+  window.addEventListener('resize', () => {
+    if (active() && U.weeks !== agendaWeeks()) render();
+    reposition();
+  });
 }
 
 export default function renderAgendaPage() {
@@ -732,13 +838,13 @@ export default function renderAgendaPage() {
   };
   scope.users = _membersFromAdventure();
   const mj = STATE.isAdmin;
-  const mode = !mj || getRouteSub('agenda') === 'mes-dispos' ? 'mine' : 'plan';
-  U = { role: mj ? 'mj' : 'player', mode, weeks: 5, answers: new Map(), brush: 'ok', armed: false };
+  const mode = modeFor(getRouteSub('agenda'));
+  U = { role: mj ? 'mj' : 'player', mode, session: sessionSelection(getRouteSub('agenda')), weeks: agendaWeeks(), answers: new Map(), brush: 'ok', armed: false };
   refreshView(); U.start = weekStart();
-  const sub = mode === 'mine' && mj ? 'mes-dispos' : 'planning';
+  const sub = U.session ? getRouteSub('agenda') : MODE_SUB[mode];
   if (getRouteSub('agenda') !== sub) setRouteSub('agenda', sub, { replace: true });
   content.innerHTML = markup('<div id="ag-v2-root" class="root"><header class="hdr" id="ag-v2-hdr"><div id="ag-v2-top" class="top"></div></header>'
-    + '<div id="ag-v2-wrap" class="wrap"><section id="ag-v2-pl" class="sec" hidden></section><section id="ag-v2-groups" class="sec" hidden></section>'
+    + '<div id="ag-v2-wrap" class="wrap"><section id="ag-v2-sessions" class="sec" hidden></section><section id="ag-v2-pl" class="sec" hidden></section><section id="ag-v2-groups" class="sec" hidden></section>'
     + '<section id="ag-v2-cal-sec" class="sec"><div id="ag-v2-cal-hd" class="sec-hd"></div><div id="ag-v2-cal-tools"></div><div id="ag-v2-rec"></div>'
     + '<div id="ag-v2-scroll" class="cal-scroll" data-view-scroll-key="agenda-calendar"><div id="ag-v2-cal" class="cal"></div></div><div id="ag-v2-leg" class="leg"></div></section></div>'
     + '<div id="ag-v2-pop" class="pop" role="dialog" aria-label="Créneau" hidden></div><aside id="ag-v2-drw" class="drw" aria-label="Détails du groupe" hidden></aside>'
@@ -756,6 +862,16 @@ export default function renderAgendaPage() {
     }
     renderSoon();
   });
+  // Réutiliser le résumé compact déjà partagé avec l’accueil, jamais charger
+  // toute la Trame pour les intitulés d’un agenda joueur.
+  if (!mj && !getCachedCollection('story')) {
+    watchPageDoc('agenda-summary', 'settings', 'dashboardSummary', 'agenda', data => {
+      if (_ag !== scope) return;
+      scope.summaryGroups = new Map((isUsableSummary(data) ? data.groups : []).map(g =>
+        [g.missionId, { titre:g.missionTitle, acte:g.act, imageUrl:g.missionThumb }]));
+      renderSoon();
+    });
+  }
   watchPageCollection('agenda-quests', 'quests', 'agenda', data => { if (_ag === scope) { scope.quests = data; renderSoon(); } });
   watchPageDoc('agenda-session', 'agenda_session', 'next', 'agenda', data => { if (_ag === scope) { scope.nextSession = data; renderSoon(); } });
 }

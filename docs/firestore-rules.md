@@ -555,9 +555,9 @@ service cloud.firestore {
         (inAdventure(adventureId) &&
           tokenId is string &&
           exists(tokenPath) &&
-          (token.ownerId == request.auth.uid ||
+           (token.get('ownerId', null) == request.auth.uid ||
            token.get("controlDelegates", []).hasAny([request.auth.uid]) ||
-           (token.characterId is string &&
+            (token.get('characterId', null) is string &&
             canControlAdventureCharacter(adventureId, token.characterId))));
     }
     function canCreateAdventurePlayer(adventureId) {
@@ -1116,6 +1116,19 @@ service cloud.firestore {
       }
       match /story_histories/{id}   { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /agenda_session/{id}    { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
+      // Point de reprise : un seul document par groupe, jamais de brouillon.
+      // Les destinataires sont fixés par le MJ au moment du partage. La liste
+      // des participants d'une quête, elle, est modifiable par les joueurs.
+      match /sessionBriefs/{groupId} {
+        allow get: if isAdvAdmin(adventureId) ||
+          (inAdventure(adventureId) && request.auth.uid in resource.data.readers);
+        allow create, update: if isAdvAdmin(adventureId) &&
+          request.resource.data.keys().hasOnly(['summary', 'objective', 'readers', 'at']) &&
+          request.resource.data.summary is string && request.resource.data.summary.size() <= 4000 &&
+          request.resource.data.objective is string && request.resource.data.objective.size() <= 240 &&
+          request.resource.data.readers is list && request.resource.data.at is int;
+        allow delete: if isAdvAdmin(adventureId);
+      }
       match /availabilities/{uid} {
         allow read: if inAdventure(adventureId);
         allow write: if inAdventure(adventureId) && uid == request.auth.uid;
@@ -1273,6 +1286,15 @@ service cloud.firestore {
         );
         allow delete: if isAdvAdmin(adventureId);
       }
+      // Repères tactiques privés : jamais dans vttPages, que les joueurs lisent.
+      // Un seul document par scène. Le MJ peut nettoyer les plans d’une ancienne aventure.
+      match /vttGmPlans/{pageId} {
+        allow read, delete: if isAdvAdmin(adventureId);
+        allow create, update: if isAdvAdmin(adventureId) && isPremiumAdventure(adventureId)
+          && request.resource.data.keys().hasOnly(['markers'])
+          && request.resource.data.markers is map
+          && request.resource.data.markers.size() <= 500;
+      }
       // Annotations (dessins) : tous créent, chacun modifie/supprime les siennes, MJ gère tout
       match /vttAnnotations/{id} {
         allow read:   if inAdventure(adventureId);
@@ -1318,24 +1340,31 @@ service cloud.firestore {
         // `pageId`/`visible` permettent au joueur d'« Invoquer mon token » (le poser
         // sur la carte active). Les compteurs d'action et PM sont écrits lors d'une
         // attaque ou compétence ; sans eux, seul le déplacement délégué fonctionne.
+        // « Fin de tour » : turnDoneEpoch indique une fin volontaire pour ce
+        // round ou null pour reprendre. Ce signal ne change pas le tour actif.
         // `turnEpoch` date ces drapeaux de tour (vtt-turn-flags.js) : le passage de
         // round n'a plus à les réécrire. `technique*` : recharges et usages limités
         // des techniques d'arme, écrits sur le token du lanceur à l'attaque.
         allow update: if inAdventure(adventureId)
-          && (request.auth.uid == resource.data.ownerId
-              || (resource.data.controlDelegates is list
-                  && request.auth.uid in resource.data.controlDelegates)
-              || (resource.data.characterId is string
+          // Les anciens pions n'ont pas toujours les champs de délégation.
+          // Leur absence ne doit pas court-circuiter les droits de la fiche liée.
+          && (request.auth.uid == resource.data.get('ownerId', null)
+              || (resource.data.get('controlDelegates', []) is list
+                  && request.auth.uid in resource.data.get('controlDelegates', []))
+              || (resource.data.get('characterId', null) is string
                   && canControlAdventureCharacter(adventureId, resource.data.characterId)))
           && request.resource.data.diff(resource.data)
                .affectedKeys().hasOnly([
                  'col', 'row', 'movedThisTurn', 'movedCells', 'bonusMvt', 'moveOrigin',
                  'pageId', 'visible',
-                 'attackedThisTurn', 'bonusActionThisTurn', 'reactionThisTurn', 'turnEpoch',
+                 'attackedThisTurn', 'bonusActionThisTurn', 'reactionThisTurn', 'turnEpoch', 'turnDoneEpoch',
                  'pm', 'pmCombat', 'spellCooldowns',
                  'techniqueCooldowns', 'techniqueCombatKey', 'techniqueCombatUses',
                  'techniqueSessionKey', 'techniqueSessionUses'
-               ]);
+               ])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['turnDoneEpoch'])
+              || request.resource.data.turnDoneEpoch == null
+              || request.resource.data.turnDoneEpoch is int);
         // Sorts de déplacement : un joueur peut pousser/attirer une cible (ou échanger sa place avec elle)
         // sans pouvoir modifier sa page, sa visibilité ou ses compteurs de tour.
         allow update: if inAdventure(adventureId)

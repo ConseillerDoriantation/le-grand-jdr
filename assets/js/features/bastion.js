@@ -25,6 +25,7 @@ import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { openModal, closeModal, confirmModal, modalSection } from '../shared/modal.js';
 import { _esc, _norm, appSplashHtml, skeletonHtml, slugify, plural } from '../shared/html.js';
+import { chapterMarkup, bindChapter } from '../shared/chapter.js';
 import { calcOr, getDefaultCharForUser } from '../shared/char-stats.js';
 import { canControlCharacter, getVisibleCharacters } from '../shared/character-state.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
@@ -52,6 +53,7 @@ import { BastionChestError, bastionChestDocumentItem, bastionTransferApplied, ba
 import { getInventoryReadableDocument } from '../shared/inventory-utils.js';
 import { loadItemDocument, openItemDocumentReader } from '../shared/item-document-reader.js';
 import { shouldRestoreLegacyBastionCatalog } from '../shared/bastion-catalog.js';
+import { isPublicBastionEntry } from '../shared/bastion-activity.js';
 import { bastionEqualShare, bastionRoomProjects, roomFundingPlan, roomInvestmentAvailable, roomInvestmentContributors as investmentContributors } from '../shared/bastion-investments.js';
 import { bastionSignalSnapshot, chooseBastion, updateBastionDirectory, waitForBastionScope, touchBastionWallActivity, refreshBastionWallDot } from '../shared/bastion-signal.js';
 import { BASTION_DIRECTORY, LEGACY_BASTION_ID, MAX_BASTIONS, bastionAccessMap, bastionDirectoryEntries, bastionInvestmentScope } from '../shared/bastion-access.js';
@@ -2573,12 +2575,13 @@ function _bsIcon(name, className = '') {
 }
 
 const _BS_TABS = [
+  ['apercu', 'rooms', 'Aperçu'],
   ['salles', 'rooms', 'Salles'],
   ['mur',    'wall', 'Mur'],
   ['marche', 'market', 'Marché'],
   ['coffre', 'chest', 'Coffre'],
 ];
-const _BS_TAB_KEY = 'bs-tab';
+const _BS_TAB_KEY = 'bs-tab-v2';
 
 function _bsGetTab() {
   const routeTab = getRouteSub('bastion');
@@ -2597,8 +2600,8 @@ function _bsGetTab() {
       return t;
     }
   } catch { /* stockage privé indisponible */ }
-  setRouteSub('bastion', 'salles', { replace: true });
-  return 'salles';
+  setRouteSub('bastion', 'apercu', { replace: true });
+  return 'apercu';
 }
 function _bastionSetTab(tab) {
   if (!_BS_TABS.some(([k]) => k === tab)) return;
@@ -2672,7 +2675,7 @@ function _renderHeader(b) {
     </select></label>` : '';
 
   // Menu « Période ▾ » — regroupe TOUTES les actions MJ ; joueur = Personnel + Historique.
-  const histoCount = (b.historique || []).filter(entry => !_ADMIN_HISTO_TYPES.has(entry.type)).length;
+  const histoCount = (b.historique || []).filter(isPublicBastionEntry).length;
   const menuItems = !hasBastion ? [] : isMj
     ? [
         `<button type="button" data-action="_bastionAdvanceWeek">${_bsIcon('next')}Passer la période</button>`,
@@ -2723,7 +2726,7 @@ function _renderHeader(b) {
             const badge = k === 'mur' && unread > 0 ? `<span class="bs-tab-badge">${unread}</span>` : '';
             return `<button type="button" class="ag-tab${on ? ' is-on' : ''}" data-action="_bastionSetTab" data-tab="${k}" data-nav-page="bastion" data-nav-sub="${k}" aria-pressed="${on}"${k === 'mur' || k === 'marche' ? ' title="Commun à toute l’aventure"' : ''}>
               ${_bsIcon(icon)}<span>${lbl}</span>
-              <span class="ag-tab-cnt">${tabCounts[k]}</span>${badge}
+              ${tabCounts[k] == null ? '' : `<span class="ag-tab-cnt">${tabCounts[k]}</span>`}${badge}
             </button>`;
           }).join('')}
         </nav>
@@ -3117,7 +3120,7 @@ function _renderCoffre(b) {
   const besaceHtml = besace.length
     ? besace.map((g, index) => `<div class="bs-v-mv"><span class="bs-v-mv-ic">${_esc(g.item.icone || g.item.emoji || '📦')}</span><span class="bs-v-mv-tx">${_esc(g.item.nom || '?')}<small>×${g.totalQte}${g.item.rarete ? ` · ${_esc(g.item.rarete)}` : ''}</small></span><button type="button" class="bs-w-btn bs-w-sm" data-action="_bastionDepositFromBag" data-index="${index}" title="${isFull ? 'Coffre plein' : 'Déposer au coffre'}" aria-label="Déposer au coffre : ${_esc(g.item.nom || 'objet')}"${isFull ? ' disabled' : ''}>Déposer</button></div>`).join('')
     : `<p class="bs-side-empty">Inventaire vide.</p>`;
-  const moves = (b.historique || []).filter(e => !_ADMIN_HISTO_TYPES.has(e.type)).slice(0, 10);
+  const moves = (b.historique || []).filter(isPublicBastionEntry).slice(0, 10);
   const movesHtml = moves.length
     ? moves.map(e => `<div class="bs-v-mv"><span class="bs-v-mv-tx bs-v-mv-full">${_esc(e.msg || '')}<small>période ${e.week ?? '?'}</small></span></div>`).join('')
     : `<p class="bs-side-empty">Aucun mouvement récent.</p>`;
@@ -3224,14 +3227,12 @@ async function _bastionDeleteQuest(id) {
   showNotif('Quête supprimée.', 'success');
 }
 
-// Types d'entrées d'historique purement administratives — masqués du rendu
-const _ADMIN_HISTO_TYPES = new Set(['mj_adjust', 'edit_catalog', 'reset']);
 function _renderHistorique(b) {
   const isMj = STATE.isAdmin;
   // On garde l'index ORIGINAL (dans b.historique) pour pouvoir supprimer la bonne ligne.
   const all = (b.historique || [])
     .map((e, idx) => ({ e, idx }))
-    .filter(({ e }) => !_ADMIN_HISTO_TYPES.has(e.type));
+    .filter(({ e }) => isPublicBastionEntry(e));
   if (!all.length) return '';
   return `<div class="bs-history-modal">
       <p>Historique automatique des constructions, dépôts et périodes du Bastion.</p>
@@ -3262,7 +3263,7 @@ async function _bastionDeleteHisto(idx) {
   if (!Array.isArray(b.historique) || idx < 0 || idx >= b.historique.length) return;
   b.historique.splice(idx, 1);
   await _save(b);
-  if ((b.historique || []).some(entry => !_ADMIN_HISTO_TYPES.has(entry.type))) _bastionOpenHistory();
+  if ((b.historique || []).some(isPublicBastionEntry)) _bastionOpenHistory();
   else closeModal();
 }
 
@@ -4043,6 +4044,35 @@ async function _loadWallEmotes() {
 }
 
 // Contenu de l'onglet actif (une seule section à la fois → fin du long scroll).
+let _selectedChapter = '';
+function _bastionChapter(b) {
+  const built = _getRoomCatalog(b).filter(def => _roomNiveau(b, def.slug) || _roomBuilding(b, def.slug));
+  const entries = built.map(def => {
+    const level = _roomNiveau(b, def.slug);
+    const building = _roomBuilding(b, def.slug);
+    const bonus = !building && level ? _getNiveauData(def, level)?.bonus : '';
+    return {
+      id:def.slug, icon:'castle', title:def.nom,
+      subtitle:building ? 'En construction' : bonus || 'Niveau ' + _roomLevelLabel(def, level),
+      body:[def.desc, bonus].filter(Boolean).join('\n\n'),
+      actions:`<button type="button" class="chapter-link" data-action="_bastionSelectRoom" data-slug="${_esc(def.slug)}">Ouvrir la salle</button>`,
+    };
+  });
+  const button = (tab, text) => `<button type="button" data-action="_bastionSetTab" data-tab="${tab}" class="chapter-link">${text}</button>`;
+  if (!built.length) entries.push({
+    id:'rooms', icon:'castle', title:'Salles', subtitle:'Développer le Bastion',
+    body:'Choisis une salle et ouvre une cotisation pour lancer sa construction.', actions:button('salles','Voir toutes les salles'),
+  });
+  const used = _bastionInvCount(b);
+  entries.push({ id:'store', icon:'bag', title:'Coffre', subtitle:`Réserves du groupe · ${b.or || 0} or`,
+    body:`${plural(used, 'objet')} · ${_bastionCapacity(b)} emplacements au total.`, actions:button('coffre','Ouvrir le coffre') },
+  { id:'board', icon:'book', title:'Mur', subtitle:'Annonces et échanges',
+    body:'Retrouve les annonces du groupe et les échanges du marché.', actions:button('mur','Consulter le mur') });
+  const index = Math.max(0, entries.findIndex(item => item.id === _selectedChapter));
+  const banner = { image:b.imageUrl, title:b.nom || 'Bastion', caption:[b.lieu, 'Période ' + (b.semaine || 1)].filter(Boolean).join(' · ') };
+  return { entries, index, banner };
+}
+
 function _bsTabBody(b, tab) {
   if (tab === 'coffre') return _renderCoffre(b);
   if (tab === 'marche') return renderMarketTab();
@@ -4060,16 +4090,18 @@ function _renderPage() {
   const tab = _bsGetTab();
   _wallTrackVisit(tab);
   const unavailable = !STORE.bastion && !['mur', 'marche'].includes(tab);
+  const preview = !unavailable && tab === 'apercu' ? _bastionChapter(b) : null;
   content.innerHTML = `
-    <div class="bs-root-v2 bs-page">
+    <div class="bs-root-v2 bs-page" data-bastion-view="${tab}">
       ${_renderHeader(b)}
       <div class="bs-wrap bs-tab-body" data-tab="${tab}">
         ${unavailable ? `<section class="bs-access-empty">
           <strong>${!STORE.scopeReady ? 'Chargement du Bastion…' : STORE.bastionId ? 'Bastion indisponible' : 'Aucun Bastion attribué'}</strong>
           <p>${!STORE.scopeReady ? 'Récupération des accès.' : STORE.bastionId ? (STORE.bastionError ? `Lecture impossible (${_esc(STORE.bastionError)}). Nouvel essai automatique ; si ça dure, recharge la page.` : 'Les données de ce Bastion ne sont pas disponibles pour le moment.') : 'Le MJ peut vous donner accès à un Bastion. Le Mur et le Marché restent accessibles.'}</p>
-        </section>` : _bsTabBody(b, tab)}
+        </section>` : preview ? chapterMarkup(preview.entries, preview.index, preview.banner) : _bsTabBody(b, tab)}
       </div>
     </div>`;
+  if (preview) bindChapter(content.querySelector('.campaign-chapter'), preview.entries, id => { _selectedChapter = id; });
   if (tab === 'mur') requestAnimationFrame(_wallFocusTarget);
   // Renseigne l'info « or dispo / max » des contrôles de cotisation inline.
 }

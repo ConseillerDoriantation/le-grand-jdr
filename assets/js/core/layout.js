@@ -56,13 +56,7 @@ export function showApp() {
   if (advScreen)  advScreen.style.display  = 'none';
   if (app)        app.style.display        = 'block';
 
-  // ── Header (mobile uniquement) ──────────────────
-  const usernameEl = document.getElementById('header-username');
-  const adminBadge = document.getElementById('admin-badge');
-  if (usernameEl) usernameEl.textContent = STATE.profile?.pseudo || STATE.user?.email || '';
-  if (adminBadge) adminBadge.style.display = STATE.isAdmin ? 'inline' : 'none';
-
-  // ── Sidebar profile ─────────────────────────────
+  // Le contexte d’aventure est commun aux deux formats.
   _updateSidebarProfile();
 
   // ── Bandeau aventure (sidebar chip) ─────────────
@@ -108,7 +102,7 @@ export function applyFeatureVisibility() {
     el.style.display = adminHidden ? 'none' : '';
   });
   // Sections de sidebar dont tous les items sont cachés → masquer le titre orphelin.
-  document.querySelectorAll('.sidebar-section').forEach((sec) => {
+  document.querySelectorAll('.sidebar-section,.sb-campaign').forEach((sec) => {
     const items = sec.querySelectorAll('.nav-item');
     if (!items.length) return;
     sec.style.display = [...items].every(i => i.style.display === 'none') ? 'none' : '';
@@ -218,7 +212,7 @@ function _updateAdventureBadge() {
   const badge = document.getElementById("adventure-badge");
   if (badge) {
     if (STATE.adventure) {
-      badge.textContent = (STATE.adventure.emoji || "⚔️") + " " + (STATE.adventure.nom || "");
+      badge.textContent = STATE.adventure.nom || '';
       badge.style.display = "inline";
       badge.disabled = !canSwitchAdventure;
       badge.title = canSwitchAdventure ? "Changer d\x27aventure" : "Aventure active";
@@ -227,34 +221,6 @@ function _updateAdventureBadge() {
     } else {
       badge.style.display = "none";
       badge.onclick = null;
-    }
-  }
-
-  // Sidebar chip (desktop)
-  const chip      = document.getElementById("sidebar-adv-chip");
-  const chipEmoji = document.getElementById('sidebar-adv-emoji');
-  const chipName  = document.getElementById('sidebar-adv-name');
-  if (chip) {
-    if (STATE.adventure) {
-      if (chipEmoji) chipEmoji.textContent = STATE.adventure.emoji || "⚔️";
-      if (chipName)  chipName.textContent  = STATE.adventure.nom || "";
-      chip.style.display = "flex";
-      chip.classList.toggle("sidebar-adv-chip--static", !canSwitchAdventure);
-      chip.title = canSwitchAdventure ? "Changer d\x27aventure" : "Aventure active";
-      chip.setAttribute("aria-label", chip.title);
-      if (canSwitchAdventure) {
-        chip.dataset.action = "openAdventureSwitcher";
-        chip.setAttribute("aria-haspopup", "dialog");
-        chip.setAttribute("role", "button");
-        chip.tabIndex = 0;
-      } else {
-        delete chip.dataset.action;
-        chip.removeAttribute("aria-haspopup");
-        chip.removeAttribute("role");
-        chip.removeAttribute("tabindex");
-      }
-    } else {
-      chip.style.display = 'none';
     }
   }
 }
@@ -274,9 +240,7 @@ function _updateSidebarProfile() {
     // Le clic sur le profil ouvre le menu (dont « Mon compte ») — pas de nav directe.
   }
   if (pseudoEl) pseudoEl.textContent = pseudo;
-  if (roleEl) {
-    roleEl.style.display = STATE.isAdmin ? 'block' : 'none';
-  }
+  if (roleEl) roleEl.textContent = STATE.isAdmin ? 'Maître du jeu' : 'Joueur';
 }
 
 // Re-render du profil sidebar (avatar + pseudo) après une modif côté compte.
@@ -287,31 +251,22 @@ function _updateMobileBottomNav() {
   const nav = document.getElementById('bottom-nav');
   if (!nav) return;
 
-  // Même barre pour tous : Jouer est l'action principale, le reste passe par « Plus ».
-  // Filtrée selon les fonctionnalités activées de l'aventure (ex : VTT off → retiré).
-  const items = [
-    { page: 'dashboard',  icon: 'home',   label: 'Accueil', aria: 'Ouvrir le tableau de bord' },
-    { page: 'characters', icon: 'scroll', label: 'Personnage', aria: 'Ouvrir ma fiche personnage' },
-    { page: 'vtt',        icon: 'dice',   label: 'Jouer', primary: true, aria: 'Jouer maintenant, ouvrir la table virtuelle' },
-    { page: 'story',      icon: 'book',   label: 'Trame', aria: 'Ouvrir la Trame' },
-  ].filter(i => isFeatureEnabled(i.page));
-  const currentPage = STATE.currentPage || document.querySelector('.nav-item.active')?.dataset?.navigate || 'dashboard';
+  // Une seule liste de destinations (y compris les pages optionnelles). Le
+  // récapitulatif mobile n'est pas nécessaire pour atteindre une page.
+  const short = { characters:'Fiche', vtt:'Table', statistiques:'Stats', admin:'Console', achievements:'Hauts-faits' };
+  const items = Object.values(_navRegistry()).filter(i => !i.adminOnly || STATE.isAdmin);
+  const currentPage = STATE.currentPage || 'dashboard';
 
-  const moreActive = !items.some(i => i.page === currentPage);
-
-  nav.innerHTML = items.map(i => {
-    const active = currentPage === i.page;
-    return `
-    <button class="bottom-nav-item${i.primary ? ' bottom-nav-item--primary' : ''}${active ? ' active' : ''}"
-      type="button" data-navigate="${i.page}" data-page="${i.page}" aria-label="${i.aria}"${active ? ' aria-current="page"' : ''}>
-      <svg class="bn-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${i.icon}"/></svg>
-      <span>${i.label}</span>
-    </button>`;
-  }).join('') + `
-    <button class="bottom-nav-item${moreActive ? ' active' : ''}" type="button" data-toggle-more aria-label="Afficher toutes les pages"
+  nav.innerHTML = '<div class="bottom-nav-pages">' + items.map(({ id, label, iconHref }) => `
+    <button class="bottom-nav-item${id === 'vtt' ? ' bottom-nav-item--primary' : ''}${currentPage === id ? ' active' : ''}"
+      type="button" data-navigate="${_esc(id)}" data-page="${_esc(id)}" aria-label="${_esc(label)}"${currentPage === id ? ' aria-current="page"' : ''}>
+      <svg class="bn-icon" aria-hidden="true"><use href="${_esc(iconHref)}"/></svg>
+      <span>${_esc(short[id] || label)}</span>
+    </button>`).join('') + `</div>
+    <button class="bottom-nav-item" type="button" data-toggle-more aria-label="Afficher toutes les pages"
       aria-expanded="false" aria-controls="more-menu" aria-haspopup="true">
-      <svg class="bn-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-more"/></svg>
-      <span>Plus</span>
+      <svg class="bn-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg>
+      <span>Index</span>
     </button>`;
 
   // La barre mobile est reconstruite à chaque navigation : réappliquer
@@ -395,7 +350,7 @@ function _renderAdvCard(adv) {
 function _renderWaiting(pseudo) {
   return `
     <div class="adv-empty">
-      <div class="adv-empty-icon adv-empty-icon--brand"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></div>
+      <div class="adv-empty-icon adv-empty-icon--brand"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></div>
       <div class="adv-empty-title">En attente d'invitation</div>
       <p class="adv-empty-text">
         Bonjour ${pseudo} ! Tu n'es encore invité·e dans aucune aventure.<br>
@@ -412,8 +367,8 @@ function _renderWaiting(pseudo) {
 // ══════════════════════════════════════════════════════════════════════════
 const LS_RAIL = 'jdr-sidebar-rail';
 const LS_PINS = 'jdr-sidebar-pins';
-// Le tableau de bord a désormais un lien permanent (nav-item--home) → hors défaut.
-const PINS_DEFAULT = ['agenda', 'npcs', 'map'];
+// Ne pas dupliquer trois pages pour un nouveau compte. Les épingles choisies restent.
+const PINS_DEFAULT = [];
 // Pages adressables absentes des groupes de nav (sigil / CTA) : libellé + icône.
 const PIN_EXTRA = {
   dashboard: { label: 'Tableau de bord', icon: 'home' },
@@ -437,6 +392,7 @@ function _navRegistry() {
     const id = it.dataset.navigate;
     reg[id] = {
       id,
+      adminOnly: it.classList.contains('admin-only'),
       label: it.querySelector('.nav-label')?.textContent.trim() || id,
       iconHref: it.querySelector('.nav-icon use')?.getAttribute('href') || `${ICONS}#icon-scroll`,
       section: it.closest('.sidebar-section')?.querySelector('.sl-text')?.textContent.trim() || '',
@@ -494,7 +450,7 @@ function _renderSidebarPins() {
   const body = pins.length
     ? pins.map((id) => {
         const r = reg[id];
-        return `<button class="nav-item" type="button" data-navigate="${r.id}" draggable="true" title="${_esc(r.label)}" data-sec="${_esc(r.section)}">
+        return `<button class="nav-item" type="button" data-navigate="${r.id}" draggable="true" data-pointer-drag title="${_esc(r.label)}" data-sec="${_esc(r.section)}">
           <svg class="nav-icon" aria-hidden="true"><use href="${r.iconHref}"/></svg>
           <span class="nav-label">${_esc(r.label)}</span>
           <span class="pin is-pinned" role="button" tabindex="0" data-pin="${r.id}" title="Détacher des épinglés"><svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-star-fill"/></svg></span>
@@ -524,6 +480,7 @@ function _applyRail(on) {
   if (btn) {
     btn.setAttribute('aria-pressed', String(!!on));
     btn.title = on ? 'Déplier la navigation — [' : 'Replier la navigation — [';
+    btn.setAttribute('aria-label', on ? 'Déplier la navigation' : 'Replier la navigation');
   }
 }
 function _toggleRail() {
@@ -736,11 +693,29 @@ function _initSidebar() {
   if (sb.dataset.sbBound) return;
   sb.dataset.sbBound = '1';
 
-  // Clics dans la sidebar : étoile / rail / profil (le reste laisse naviguer).
+  document.getElementById('sidebar-railbtn')?.addEventListener('click', () => {
+    _toggleRail();
+    _tipOff();
+  });
+  document.addEventListener('app:page-changed', ({ detail }) => {
+    const page = detail.page;
+    const label = { dashboard: 'Tableau de bord', vtt: 'Table virtuelle' }[page]
+      || _navRegistry()[page]?.label || 'Grimorium';
+    document.getElementById('workspace-title').textContent = label;
+    const app = document.getElementById('app');
+    app.dataset.workspace = page;
+    const preview = document.getElementById('frame-preview');
+    preview.hidden = !(STATE.isAdmin && page !== 'dashboard' && STATE.adventure?.players?.length);
+    preview.title = 'Aperçu de l’accueil d’un joueur';
+    preview.setAttribute('aria-pressed', 'false');
+    preview.querySelector('span').textContent = 'Vue joueur';
+  });
+  document.getElementById('frame-preview')?.addEventListener('click', () => {
+    if (STATE.currentPage !== 'dashboard' && STATE.isAdmin) navigate('dashboard', { sub:'apercu' });
+  });
   sb.addEventListener('click', (e) => {
     const pin = e.target.closest('.pin[data-pin]');
     if (pin) { e.preventDefault(); e.stopPropagation(); _togglePin(pin.dataset.pin); return; }
-    if (e.target.closest('#sidebar-railbtn')) { e.preventDefault(); _toggleRail(); _tipOff(); return; }
     if (e.target.closest('#sidebar-profile')) { e.preventDefault(); _toggleProfileMenu(); return; }
     if (e.target.closest('#sidebar-profile-menu button')) _closeProfileMenu();
     if (e.target.closest('[data-navigate]')) { _closeProfileMenu(); _closeCtx(); _tipOff(); }

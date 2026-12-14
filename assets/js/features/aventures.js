@@ -465,6 +465,10 @@ async function renderAventuresPage() {
   if (routeAdventure) {
     _hub.selectedId = routeId;
     _hub.detailClosed = false;
+  } else if (content.clientWidth > 0 && content.clientWidth <= 980) {
+    // En mode feuille mobile, ne pas masquer la liste dès son ouverture.
+    // Un lien explicite vers une campagne reste prioritaire.
+    _hub.detailClosed = true;
   }
   let visible = _visibleAdventures([...adventures]);
   // Un lien direct ou Retour doit rouvrir sa campagne même si un ancien filtre

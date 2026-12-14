@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import {
+  tokenCaptionSlots,
   tokenActiveEffects,
   tokenDeltaMeta,
   tokenDetailLevel,
@@ -19,7 +20,7 @@ import {
   tokenRelationTone,
   tokenHiddenHealthRatio,
   tokenResourceArcs,
-  normalizeTokenTurnOrder,
+  normalizeTokenTurnOrder, ribbonLayout, turnParticipants, turnCursor, moveInTurnOrder,
 } from '../assets/js/features/vtt/vtt-token-visual.js';
 import { characterPortraitSrc } from '../assets/js/shared/portraits.js';
 
@@ -77,14 +78,32 @@ test('le médaillon v2 conserve la géométrie compacte du handoff', () => {
   assert.match(renderSource, /fontSize:6\.4\*scale/);
 });
 
-test('les plaques v2 restent dans l’emprise et ne réaffichent pas une valeur abandonnée', () => {
+test('les noms se partagent les cases vides et ne masquent ni un voisin ni la rangée suivante', () => {
+  const slots = tokenCaptionSlots([
+    {id:'a',col:0,row:1}, {id:'b',col:2,row:1}, {id:'c',col:3,row:1},
+    {id:'d',col:0,row:2}, {id:'large',col:5,row:0,w:2,h:2},
+  ]);
+  assert.equal(slots.get('a').below,false);
+  assert.equal(slots.get('b').below,true);
+  assert.equal(slots.get('a').right,.5);
+  assert.equal(slots.get('b').left,.5);
+  assert.equal(slots.get('b').right,0);
+  assert.equal(slots.get('c').left,0);
+  assert.equal(slots.get('c').right,.5);
+  assert.equal(slots.get('large').left,.5);
+  assert.equal(slots.get('large').right,1);
+});
+
+test('la pile ne dessine que le nom du pion au premier plan, même après une permutation', () => {
+  const stack = [{id:'a',col:3,row:7}, {id:'b',col:3,row:7}];
+  for (const order of [stack,stack.slice().reverse()]) {
+    const slots = tokenCaptionSlots(order);
+    assert.equal(slots.get(order[0].id).count,2);
+    assert.equal(slots.get(order[0].id).top,false);
+    assert.equal(slots.get(order[1].id).top,true);
+  }
   assert.match(renderSource, /measureText\(value\)\.width \+ \.75/);
-  assert.match(renderSource, /fontSize=8\.7\*scale, plateH=12\.5\*scale, maxW=footprintW-3/);
-  assert.match(renderSource, /plateY=Math\.min\(footprintH\/2-plateH-1,ringRadius-plateH\/2\+1\.5\*size\)/);
-  assert.match(renderSource, /const reserve=!value \? \[\] : level==='standard' \|\| isDown/);
   assert.match(renderSource, /tokenPlateFit\(\{/);
-  assert.match(renderSource, /setAttr\('plateValueDropped',true\)/);
-  assert.match(vttSource, /shape\.getAttr\('plateValueDropped'\)/);
   assert.doesNotMatch(renderSource, /token-footprint-size/);
   assert.doesNotMatch(renderSource, /plate\.add\(new K\.Circle/);
 });
@@ -268,4 +287,48 @@ test('l’ordre de passage reste stable, élimine les doublons et ajoute les nou
   ];
   assert.deepEqual(normalizeTokenTurnOrder(['bob','missing','bob'],tokens), ['bob','alice','enemy']);
   assert.deepEqual(normalizeTokenTurnOrder([],tokens), ['alice','bob','enemy']);
+});
+
+test('ruban : les places affichées tiennent entières en petit écran et sur grande table', () => {
+  for (const width of [72,120,190,251,252,385,800,1020,1500]) {
+    for (const count of [1,3,7,20,50]) {
+      const {slot,visible,arrows} = ribbonLayout(width,count);
+      assert.ok(visible <= count && visible >= 1);
+      assert.ok(slot >= 62 && slot <= 156);
+      assert.ok((slot+4)*visible-4 + (arrows ? 60 : 0) <= width);
+    }
+  }
+  assert.equal(ribbonLayout(1020,5).compact,false);
+  assert.equal(ribbonLayout(1020,20).arrows,true);
+});
+
+test('un même ordre côté MJ et joueur sans divulguer les participants masqués', () => {
+  const roster = [
+    {id:'pj', type:'player', pageId:'p'}, {id:'ennemi', type:'enemy', pageId:'p'},
+    {id:'pnj', type:'npc', pageId:'p'}, {id:'secret',type:'npc', pageId:'p', visible:false},
+    {id:'réserve',type:'player'}, {id:'autre',type:'npc',pageId:'q'}, {id:'décor',type:'objet',pageId:'p'},
+  ].map(data => ({data}));
+  const order = ['secret','pnj','ennemi','pj'];
+  assert.deepEqual(normalizeTokenTurnOrder(order,turnParticipants(roster,'p',false)),['pnj','pj']);
+  assert.deepEqual(normalizeTokenTurnOrder(order,turnParticipants(roster,'p',true)),order);
+  assert.deepEqual(turnParticipants(roster,null,true),[]);
+  roster[2].shape = { visible:() => false };
+  assert.deepEqual(turnParticipants(roster,'p',false).map(t=>t.id),['pj']);
+  assert.deepEqual(normalizeTokenTurnOrder(order,turnParticipants(roster,'p',true)),order);
+  roster[2].shape = null;
+  assert.deepEqual(turnParticipants(roster,'p',false).map(t=>t.id),['pj']);
+  roster[2].shape = { visible:() => true };
+  assert.deepEqual(normalizeTokenTurnOrder(order,turnParticipants(roster,'p',false)),['pnj','pj']);
+});
+
+test('déplacer un tour au-delà de son camp, sans doublon et sans saut en bout de liste', () => {
+  const order = ['pj','pnj','ennemi'];
+  assert.deepEqual(moveInTurnOrder(order,'ennemi',-2), ['ennemi','pj','pnj']);
+  assert.deepEqual(moveInTurnOrder(order,'pj',9), ['pnj','ennemi','pj']);
+  assert.equal(moveInTurnOrder(order,'absent',1),order);
+  assert.equal(moveInTurnOrder(order,'pj',-1),order);
+  assert.deepEqual(turnCursor(order,null),{pos:-1,last:false,next:'pj'});
+  assert.deepEqual(turnCursor(order,'pnj'),{pos:1,last:false,next:'ennemi'});
+  assert.deepEqual(turnCursor(order,'ennemi'),{pos:2,last:true,next:'pj'});
+  assert.equal(turnCursor([],null).next,null);
 });

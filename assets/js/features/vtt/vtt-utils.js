@@ -70,7 +70,8 @@ export function _showCtxMenu(x, y, items) {
     // Les actions `data-vtt-fn` ont déjà été exécutées par le dispatcher VTT
     // en phase de capture. Le menu n'a plus qu'à se fermer.
     if (item.dataset.vttFn) {
-      _hideCtxMenu();
+      // Une commande peut déjà avoir remplacé ce menu par un sous-menu.
+      if (el.isConnected) _hideCtxMenu();
       return;
     }
     const fn=actions[Number(item.dataset.i)];
@@ -116,6 +117,7 @@ export function _showCtxMenu(x, y, items) {
       e.preventDefault();
       menuItems.forEach((item, index) => { item.tabIndex = index === next ? 0 : -1; });
       menuItems[next].focus({ preventScroll: true });
+      menuItems[next].scrollIntoView({ block:'nearest' });
     }
   });
   el.addEventListener('focusout', () => {
@@ -139,6 +141,7 @@ export function _showCtxMenu(x, y, items) {
   el.style.cssText=`left:${left}px;top:${top}px;`;
   _ctxClose=e=>{ if (!el.contains(e.target)) _hideCtxMenu(); };
   requestAnimationFrame(() => {
+    if (!el.isConnected) return;
     document.addEventListener('mousedown', _ctxClose);
     const first = el.querySelector('.vtt-ctx-item');
     if (first) {

@@ -17,6 +17,25 @@
 // `epoch` null = mécanisme désactivé : toutes les fonctions sont l'identité.
 // ══════════════════════════════════════════════════════════════════════════════
 
+// Déclaration volontaire, indépendante des points consommés. Le MJ reste
+// seul à faire avancer le tour. Un ancien combat sans époque se date par
+// l'opposé du round : aucune collision avec les époques positives actuelles.
+export function finishTurnKey(combat) {
+  if (!combat?.active) return null;
+  return combat.turnEpoch > 0 && Number.isSafeInteger(combat.turnEpoch)
+    ? combat.turnEpoch : -Math.max(1, Number(combat.round) || 1);
+}
+
+export function isTurnFinished(token, combat) {
+  const key = finishTurnKey(combat);
+  return key !== null && token?.turnDoneEpoch === key;
+}
+
+export function canSignalTurn(token, combat, pageId, controlled) {
+  if (!controlled || !combat?.active || !token?.id || !pageId || token.pageId !== pageId) return false;
+  return !combat.activeTokenId || combat.activeTokenId === token.id;
+}
+
 // Bascule de livraison : actif depuis le déploiement des règles qui autorisent
 // `turnEpoch` (vttTokens, liste hasOnly propriétaire/délégué). Sans elles, les
 // déplacements des joueurs seraient refusés : repasser à false en cas de retour
@@ -86,4 +105,50 @@ export function roundTurnReset(token, epoch, deleteMoveOrigin = () => null) {
   if (token.reactionThisTurn)    updates.reactionThisTurn = false;
   if (epoch != null && Object.keys(updates).length) updates.turnEpoch = epoch;
   return updates;
+}
+
+// Le journal n’a besoin que de la case dépensée, pas de tout l’état du tour.
+export function actionKind(opt) {
+  const raw = String(opt?.actionType || opt?.actionMode || opt?.modeAction
+    || opt?._itemAction?.actionType || opt?._itemAction?.actionMode || '').toLowerCase();
+  if (raw.includes('bonus')) return 'bonus';
+  if (/r[eé]ac/.test(raw)) return 'reaction';
+  return 'action';
+}
+
+export function actionTurnField(type) {
+  return type === 'bonus' ? 'bonusActionThisTurn'
+    : type === 'reaction' ? 'reactionThisTurn' : 'attackedThisTurn';
+}
+
+export function captureTurnUse(token, opt, session) {
+  const combat = session?.combat;
+  if (!combat?.active || !token?.id) return null;
+  const field = actionTurnField(actionKind(opt));
+  const key = opt.cooldownTurns && opt.cooldownKey;
+  return {
+    actor:token.id, field, used:!!token[field],
+    epoch:sessionTurnEpoch(session), round:combat.round ?? 0, combat:combat.techniqueCombatKey ?? null,
+    ...(key ? { cooldown:{ key, previous:token.spellCooldowns?.[key] ?? null } } : {}),
+  };
+}
+
+// Une annulation ancienne ne rend pas une action du round courant ni ne
+// remplace les recharges des autres sorts lancés entre-temps.
+export function restoreTurnUse(token, use, session, later = []) {
+  const combat = session?.combat;
+  if (!use || !combat?.active || use.actor !== token?.id || use.epoch !== sessionTurnEpoch(session)
+      || use.round !== (combat.round ?? 0) || use.combat !== (combat.techniqueCombatKey ?? null)) return {};
+  const spent = later.filter(item => item?.actor === use.actor && item.epoch === use.epoch);
+  const patch = {};
+  if (!use.used && ['attackedThisTurn','bonusActionThisTurn','reactionThisTurn'].includes(use.field)
+      && !spent.some(item => item.field === use.field)) patch[use.field] = false;
+  const cooldown = use.cooldown;
+  if (cooldown?.key && !spent.some(item => item.cooldown?.key === cooldown.key)) {
+    const next = { ...token.spellCooldowns };
+    if (cooldown.previous == null) delete next[cooldown.key];
+    else next[cooldown.key] = cooldown.previous;
+    patch.spellCooldowns = next;
+  }
+  return patch;
 }

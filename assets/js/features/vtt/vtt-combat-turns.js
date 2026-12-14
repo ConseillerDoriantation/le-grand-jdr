@@ -16,19 +16,20 @@ import { db, updateDoc, setDoc, serverTimestamp, writeBatch, deleteField } from 
 import { showNotif } from '../../shared/notifications.js';
 import { _sesRef, _tokRef } from './vtt-refs.js';
 import { _live } from './vtt-effective.js';
-import { normalizeTokenTurnOrder } from './vtt-token-visual.js';
-import { TURN_EPOCH_ENABLED, nextTurnEpoch, roundTurnReset, stampTurnPatch, TURN_FLAG_RESET } from './vtt-turn-flags.js';
+import { normalizeTokenTurnOrder, turnParticipants, turnCursor, moveInTurnOrder } from './vtt-token-visual.js';
+import { canSignalTurn, finishTurnKey, isTurnFinished, TURN_EPOCH_ENABLED, nextTurnEpoch, roundTurnReset, stampTurnPatch, TURN_FLAG_RESET } from './vtt-turn-flags.js';
 import { bumpHeal } from '../../shared/stats.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
-import { _renderCombatTrackerSoon } from './vtt-combat-tracker.js';
-import { CONDITION_BY_ID, _rollDiceDetailed, _setHp, _persistInvocationState, _vttTriggerConcentrationSave, _vttBreakConcentrationEffects, _vttExpireSpellZones, _turnEpoch, _applyTurnEpoch, _vttLogTargetFields, _vttApplyBeastAuras } from './vtt.js';
+import { _renderCombatTrackerSoon, _turnTimerStartMs } from './vtt-combat-tracker.js';
+import { newTurnClock, changeTurnClock } from './vtt-clock.js';
+import { _renderInspectorSoon } from './vtt-inspector.js';
+import { _requestPlayerReserve, _canControlToken, CONDITION_BY_ID, _rollDiceDetailed, _setHp, _persistInvocationState, _vttTriggerConcentrationSave, _vttBreakConcentrationEffects, _vttExpireSpellZones, _turnEpoch, _applyTurnEpoch, _vttLogTargetFields, _vttApplyBeastAuras } from './vtt.js';
 import { beastTurnRegen } from '../../shared/creature-rules.js';
 
 function _turnOrderForActivePage() {
   const pageId=VS.activePage?.id;
   if (!pageId) return [];
-  const tokens=Object.values(VS.tokens || {}).map(entry=>entry?.data)
-    .filter(token=>token && token.pageId===pageId);
+  const tokens = turnParticipants(VS.tokens, pageId, true);
   return normalizeTokenTurnOrder(
     VS.session?.combat?.turnOrders?.[pageId] || [],
     tokens,
@@ -54,20 +55,66 @@ async function _commitTokenOps(ops) {
   }
 }
 
-async function _saveTurnOrder(order, activeTokenId=VS.session?.combat?.activeTokenId ?? null) {
-  const pageId=VS.activePage?.id;
-  if (!pageId) return;
-  VS.session ||= {};
-  const turnOrders={...(VS.session?.combat?.turnOrders||{}),[pageId]:order};
-  const previous = VS.session?.combat || {};
-  VS.session.combat = { ...previous, turnOrders, activeTokenId };
-  _renderCombatTrackerSoon();
-  await setDoc(_sesRef(),{combat:VS.session.combat},{merge:true}).catch(error => {
-    VS.session.combat = previous;
+// Le snapshot local met à jour simultanément le ruban, le pion et le pupitre.
+// Pré-écrire dans VS.session empêchait ce dernier de détecter le changement.
+async function _saveTurnOrder(order, activeTokenId) {
+  const pageId = VS.activePage?.id;
+  const combat = VS.session?.combat;
+  if (!pageId || !combat?.active) return;
+  const saved = combat.turnOrders?.[pageId];
+  const change = {};
+  if (!saved || order.length !== saved.length || order.some((id,i) => saved[i] !== id)) {
+    change.turnOrders = { [pageId]:order };
+  }
+  if (activeTokenId !== undefined && activeTokenId !== combat.activeTokenId) {
+    change.activeTokenId = activeTokenId;
+    Object.assign(change, newTurnClock(serverTimestamp()));
+  }
+  if (!Object.keys(change).length) return;
+  try {
+    await setDoc(_sesRef(),{combat:change},{merge:true});
+  } catch (error) {
     _renderCombatTrackerSoon();
+    console.warn('[vtt] ordre de passage', error);
     showNotif("Impossible d’enregistrer l’ordre de passage",'error');
-    throw error;
-  });
+  }
+}
+
+// Marqueur de disponibilité : aucune dépense, aucun journal et surtout
+// aucun changement d'ordre. Une seule écriture sur le pion déjà écouté.
+const _finishPending = new Set();
+export function finishTurnActor() {
+  const combat = VS.session?.combat;
+  const id = combat?.activeTokenId || VS.selected || document.getElementById('vtt-inspector')?.dataset.tokenId;
+  const token = VS.tokens[id]?.data;
+  if (!token || (!STATE.isAdmin && token.visible === false)) return null;
+  if (!canSignalTurn(token, combat, VS.activePage?.id, _canControlToken(token))) return null;
+  return token;
+}
+
+export async function _vttFinishTurn(id, roundKey, expected) {
+  const token = finishTurnActor();
+  const combat = VS.session?.combat;
+  const epoch = finishTurnKey(combat);
+  if (!token || token.id !== id || epoch !== Number(roundKey) || _finishPending.has(id)) return;
+  const done = isTurnFinished(token, combat);
+  if (String(expected) !== String(done)) return;
+  const previous = token.turnDoneEpoch;
+  const turnDoneEpoch = done ? null : epoch;
+  _finishPending.add(id);
+  token.turnDoneEpoch = turnDoneEpoch;
+  _renderCombatTrackerSoon();
+  try {
+    await updateDoc(_tokRef(id), { turnDoneEpoch });
+  } catch (error) {
+    if (VS.tokens[id]?.data === token && token.turnDoneEpoch === turnDoneEpoch) token.turnDoneEpoch = previous;
+    console.warn('[vtt] fin de tour non transmise', error);
+    showNotif('Fin de tour non transmise. Vérifie les droits de ce pion.', 'error');
+  } finally {
+    _finishPending.delete(id);
+    _renderCombatTrackerSoon();
+    _renderInspectorSoon();
+  }
 }
 
 export async function _vttResetTurn(id) {
@@ -75,6 +122,7 @@ export async function _vttResetTurn(id) {
   const token = VS.tokens[id]?.data;
   if (!token) return;
   const patch = stampTurnPatch(token, { ...TURN_FLAG_RESET }, _turnEpoch());
+  if (isTurnFinished(token, VS.session?.combat)) patch.turnDoneEpoch = null;
   const previous = Object.fromEntries(Object.keys(patch).map(key => [key, token[key]]));
   Object.assign(token, patch);
   _renderCombatTrackerSoon();
@@ -89,7 +137,7 @@ export async function _vttResetTurn(id) {
 }
 
 export async function _vttToggleTurnFlag(id, field) {
-  if (!STATE.isAdmin || !["bonusActionThisTurn", "reactionThisTurn"].includes(field)) return;
+  if (!STATE.isAdmin || !["attackedThisTurn", "bonusActionThisTurn", "reactionThisTurn"].includes(field)) return;
   const token = VS.tokens[id]?.data;
   if (!token) return;
   const patch = stampTurnPatch(token, { [field]: !token[field] }, _turnEpoch());
@@ -105,54 +153,57 @@ export async function _vttToggleTurnFlag(id, field) {
 
 export async function _vttSetActiveTurn(id) {
   if (!STATE.isAdmin || !VS.session?.combat?.active) return;
-  const token=VS.tokens[id]?.data;
-  if (!token) return;
-  const current=VS.session.combat.activeTokenId || null;
-  const activeTokenId=current===id ? null : id;
-  await _saveTurnOrder(_turnOrderForActivePage(),activeTokenId);
+  const order = _turnOrderForActivePage();
+  if (!order.includes(id)) return;
+  await _saveTurnOrder(order,VS.session.combat.activeTokenId === id ? null : id);
 }
 
 export async function _vttMoveTurnOrder(id, delta) {
   if (!STATE.isAdmin || !VS.session?.combat?.active) return;
-  const order=_turnOrderForActivePage();
-  const token=VS.tokens[id]?.data;
-  if (!token) return;
-  const enemyGroup=token.type==='enemy';
-  const peers=order.filter(tokenId=>(VS.tokens[tokenId]?.data?.type==='enemy')===enemyGroup);
-  const peerFrom=peers.indexOf(id), peerTo=Math.max(0,Math.min(peers.length-1,peerFrom+(parseInt(delta)||0)));
-  if (peerFrom<0 || peerFrom===peerTo) return;
-  const otherId=peers[peerTo], from=order.indexOf(id), to=order.indexOf(otherId);
-  [order[from],order[to]]=[order[to],order[from]];
-  await _saveTurnOrder(order);
+  const order = _turnOrderForActivePage();
+  const next = moveInTurnOrder(order,id,delta);
+  if (next !== order) await _saveTurnOrder(next);
 }
 
 export async function _vttNextActiveTurn() {
   if (!STATE.isAdmin || !VS.session?.combat?.active) return;
   const order=_turnOrderForActivePage();
   if (!order.length) return showNotif('Aucun token sur cette scène','info');
-  const current=order.indexOf(VS.session.combat.activeTokenId);
-  const activeTokenId=order[(current+1)%order.length];
-  await _saveTurnOrder(order,activeTokenId);
+  const { next } = turnCursor(order, VS.session.combat.activeTokenId);
+  await _saveTurnOrder(order, next);
 }
 
-// Durée estimée d'un tour (barre rouge du ruban), choisie par le MJ et partagée
-// à tous via la session. Une écriture par changement (rare) → quota négligeable.
-export async function _vttSetTurnTimer(seconds) {
-  if (!STATE.isAdmin || !VS.session?.combat) return;
-  const sec=Math.max(15,Math.min(600,parseInt(seconds)||120));
-  const previous=VS.session.combat;
-  if ((previous.turnSeconds ?? 120)===sec) return;
-  VS.session.combat={...previous,turnSeconds:sec};
-  _renderCombatTrackerSoon();
-  await setDoc(_sesRef(),{combat:VS.session.combat},{merge:true}).catch(error => {
-    VS.session.combat=previous;
+// Le nouveau temps indicatif conserve le début réel du tour.
+// Pour une ancienne session sans repère, le changement de durée l'initialise.
+export async function _vttSetTurnTimer(command) {
+  const combat = VS.session?.combat;
+  if (!STATE.isAdmin || !combat?.active) return;
+  const clock = changeTurnClock(combat, command, _turnTimerStartMs, serverTimestamp());
+  if (!clock) return;
+  await setDoc(_sesRef(),{combat:clock},{merge:true}).catch(error => {
     _renderCombatTrackerSoon();
     console.error('[vtt] durée de tour', error);
     showNotif('Erreur : durée du tour non enregistrée','error');
   });
 }
 
-export async function _vttToggleCombat() {
+let _resolvingRound = false;
+async function _changeCombat(apply) {
+  if (!STATE.isAdmin || _resolvingRound) return;
+  _resolvingRound = true;
+  try {
+    const session = VS.session?.combat;
+    const pending = _requestPlayerReserve();
+    if (pending && !await pending) return;
+    if (session?.active !== VS.session?.combat?.active || session?.round !== VS.session?.combat?.round) return;
+    await apply();
+  } finally { _resolvingRound = false; }
+}
+
+export function _vttToggleCombat() { return _changeCombat(_toggleCombat); }
+export function _vttNextRound() { return _changeCombat(_nextRound); }
+
+async function _toggleCombat() {
   if (!STATE.isAdmin) return;
   VS.session ||= {};
   const active=!VS.session?.combat?.active;
@@ -160,20 +211,17 @@ export async function _vttToggleCombat() {
   // Nouveau combat = nouvelle époque de tour : les drapeaux d'avant sont périmés.
   const epoch = active && TURN_EPOCH_ENABLED ? nextTurnEpoch(previous) : null;
   const next = {
-    ...previous,
     active,
     round: active ? 1 : 0,
     activeTokenId: null,
+    ...newTurnClock(active ? serverTimestamp() : null),
     ...(active ? { techniqueCombatKey: Date.now() } : {}),
     ...(epoch != null ? { turnEpoch: epoch } : {}),
   };
-  VS.session.combat = next;
-  _renderCombatTrackerSoon();
   try {
     await setDoc(_sesRef(),{combat:next},{merge:true});
   } catch (error) {
-    VS.session.combat = previous;
-    _renderCombatTrackerSoon();
+    console.warn('[vtt] changement de combat', error);
     showNotif('Impossible de modifier le combat.', 'error');
     return;
   }
@@ -211,7 +259,7 @@ export async function _vttToggleCombat() {
     showNotif('⚔️ Combat démarré !','success');
   } else showNotif('Combat terminé.','success');
 }
-export async function _vttNextRound() {
+async function _nextRound() {
   if (!STATE.isAdmin) return;
   VS.session ||= {};
   // Fonctionne AUSSI hors combat : « passer un tour » égrène les durées (états,
@@ -222,16 +270,14 @@ export async function _vttNextRound() {
   const previousCombat = VS.session?.combat || {};
   const epoch = TURN_EPOCH_ENABLED ? nextTurnEpoch(previousCombat) : null;
   const nextCombat = {
-    ...previousCombat, active:wasActive, round, activeTokenId:null,
+    active:wasActive, round, activeTokenId:null,
+    ...newTurnClock(wasActive ? serverTimestamp() : null),
     ...(epoch != null ? { turnEpoch: epoch } : {}),
   };
-  VS.session.combat = nextCombat;
-  _renderCombatTrackerSoon();
   try {
     await setDoc(_sesRef(),{combat:nextCombat},{merge:true});
   } catch (error) {
-    VS.session.combat = previousCombat;
-    _renderCombatTrackerSoon();
+    console.warn('[vtt] round suivant', error);
     showNotif('Impossible de passer au round suivant.', 'error');
     return;
   }

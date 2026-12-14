@@ -144,7 +144,7 @@ function _csListHtml() {
       : masked ? '<span class="cs-mask-dot" title="Jamais retenu (masqué)"></span>'
         : dirty ? '<span class="wf-dirty" title="Modifié"></span>'
           : (nChars ? `<span class="wf-cnt" title="${_esc(_csCharsOf(s.id).join(', '))}">${nChars}</span>` : '');
-    return `<button type="button" class="wf-row cs-row${s.id === _csSelId ? ' on' : ''}${masked ? ' cs-masked' : ''}" style="--c:${_esc(s.couleur || '#4f8cff')}" draggable="true" data-cs-sel="${_esc(s.id)}" data-cs-idx="${i}">
+    return `<button type="button" class="wf-row cs-row${s.id === _csSelId ? ' on' : ''}${masked ? ' cs-masked' : ''}" style="--c:${_esc(s.couleur || '#4f8cff')}" draggable="true" data-pointer-drag data-cs-sel="${_esc(s.id)}" data-cs-idx="${i}">
       <span class="cs-prio">${i + 1}</span><span class="cs-pastille">${_esc(sp.icon) || '·'}</span>
       <span style="min-width:0"><span class="wf-nm">${_esc(sp.name) || '<i style=\"color:var(--crimson)\">Sans nom</i>'}</span><span class="wf-sub">${_esc(_csRowSub(s))}</span></span>
       ${mark}</button>`;
@@ -1854,13 +1854,14 @@ export function getWeaponDegatsParts(c, item = {}, fallbackKey = 'force') {
   const statsArr = Array.isArray(item.degatsStats) && item.degatsStats.length
     ? item.degatsStats.filter(Boolean)
     : [item.degatsStat || fallbackKey];
-  const statMod = statsArr.reduce((sum, key) => sum + getMod(c, key), 0);
+  const statParts = statsArr.map(key => ({ label:_STAT_LABELS[key] || key, mod:getMod(c, key) }));
+  const statMod = statParts.reduce((sum, part) => sum + part.mod, 0);
   const maitriseBonus = _getMaitriseBonus(c, item);
   const setDmgBonus = getArmorSetData(c).modifiers.damageBonus || 0;
-  const statLabel = statsArr.map(k => _STAT_LABELS[k] || k).join(' + ');
+  const statLabel = statParts.map(part => part.label).join(' + ');
   return {
     roll:           `${item.degats} ${modStr(statMod + maitriseBonus + setDmgBonus)}`,
-    statLabel,
+    statLabel, statParts,
     statMod,
     maitriseBonus,
     setDmgBonus,

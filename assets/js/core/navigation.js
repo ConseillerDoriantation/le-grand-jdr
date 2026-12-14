@@ -102,7 +102,7 @@ async function _ensureCharactersReady(page) {
 }
 
 async function _ensurePageDocumentStores(page) {
-  if (page === 'characters' || page === 'players') await initCharacterPages();
+  if (page === 'players') await initCharacterPages();
   if (page === 'world') await initWorldPages();
 }
 
@@ -127,7 +127,7 @@ const FEATURE_CSS = {
   // formats d'arme, styles de combat, matrices de sorts) réutilisent les styles
   // partagés `.sh-admin-*` / `.sh-dmg-*` définis dans shop.css → sinon, ouvertes
   // hors boutique, elles s'affichent sans mise en forme. Chargeur dédoublonné.
-  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css', 'free-page.css'],
+  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css', 'free-page.css', 'character-overview.css'],
   // L'éditeur d'actions d'un article réutilise directement la modale complète
   // des sorts. Ses styles vivent dans characters.css : elle doit être correcte
   // dès une arrivée directe sur Boutique, sans passage préalable par une fiche.
@@ -139,7 +139,7 @@ const FEATURE_CSS = {
   admin:      ['admin.css'],
   statistiques: ['admin.css', 'stats.css'],
   npcs:       ['npcs.css', 'characters.css'],
-  story:      ['histoire.css'],
+  story:      ['histoire.css', 'chapter.css'],
   histoire:   ['histoire.css'],
   // Composant modal partagé `.mn-*` (hero/champs/footer) défini dans histoire.css
   // et réutilisé par ces pages → sinon leur modale s'affiche sans style.
@@ -149,8 +149,8 @@ const FEATURE_CSS = {
   // agenda.css : le bandeau du Bastion est construit avec les classes partagées
   // `.ag-top`/`.ag-scope`/`.ag-menu`/`.ag-tabs` (entièrement scopées `.ag-*`) →
   // sinon le bandeau s'affiche sans mise en forme. bastion.css garde ses ajouts `bs-*`.
-  bastion:    ['agenda.css', 'bastion.css'],
-  vtt:        ['vtt.css'],
+  bastion:    ['agenda.css', 'bastion.css', 'chapter.css'],
+  vtt:        ['vtt.css', 'vtt-table.css'],
   // shop-picker.css : le picker de butins (shared/shop-picker.js) utilise des
   // classes `vtt-loot-*` qui ne vivent sinon que dans vtt.css → sans lui, la
   // modale d'ajout de butin s'affiche sans style hors VTT.
@@ -402,7 +402,7 @@ export function closeMoreMenu() {
 // Les cibles de nav sont des <button type="button">/<div> (pas des <a href>) : le navigateur ne
 // sait pas les ouvrir seul. On reproduit son comportement natif (clic molette,
 // Ctrl/⌘+clic) en ouvrant le deep-link correspondant. Deux marqueurs :
-//   `data-navigate="shop"`          → une page (sidebar, bottom-nav, « Plus », dashboard) ;
+//   `data-navigate="shop"`          → une page (sidebar, bottom-nav, index, dashboard) ;
 //   `data-nav-sub="char_17/sorts"`  → un onglet DANS la page courante (fiche perso…),
 //                                     `data-nav-page` si l'onglet vise une autre page.
 const NAV_TARGETS = '[data-navigate],[data-nav-sub]';
@@ -411,7 +411,7 @@ function _newTabUrl(target) {
   const subEl = target?.closest?.('[data-nav-sub]');
   // L'onglet l'emporte : il est plus spécifique que la page qui le contient.
   const page  = subEl
-    ? (subEl.dataset.navPage || STATE.currentPage)
+    ? (subEl.dataset.navPage || subEl.dataset.navigate || STATE.currentPage)
     : target?.closest?.('[data-navigate]')?.dataset.navigate;
   if (!isKnownPage(page) || !isFeatureEnabled(page)) return null;
   return routeUrl(page, subEl?.dataset.navSub || '');
@@ -587,12 +587,16 @@ function _syncNav(page) {
       if (section?.tagName === 'DETAILS' && !section.open) section.open = true;
     }
   });
-  const bottomPrimaryPages = new Set(['dashboard', 'characters', 'vtt', 'story']);
-  document.querySelectorAll('.bottom-nav-item[data-page]').forEach((el) =>
-    _setActive(el, el.dataset.page === page)
-  );
-  document.querySelectorAll('[data-toggle-more]').forEach((el) => {
-    el.classList.toggle('active', !bottomPrimaryPages.has(page));
+  document.querySelectorAll('.bottom-nav-item[data-page]').forEach((el) => {
+    const active = el.dataset.page === page;
+    _setActive(el, active);
+    const strip = el.closest('.bottom-nav-pages');
+    if (!active || !strip?.clientWidth) return;
+    // Un lien profond ou le bouton Retour ne doivent pas faire défiler la page.
+    const delta = el.getBoundingClientRect().left - strip.getBoundingClientRect().left;
+    if (delta < 0 || delta + el.offsetWidth > strip.clientWidth) {
+      strip.scrollLeft += delta - (strip.clientWidth - el.offsetWidth) / 2;
+    }
   });
   document.querySelectorAll('.more-menu-item[data-navigate], .more-feature[data-navigate]').forEach((el) =>
     _setActive(el, el.dataset.navigate === page)

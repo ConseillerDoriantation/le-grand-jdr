@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { buildMvpRawProfile, calibrateReferences, DEFAULT_REFERENCES, MVP_AXIS_GUIDE, MVP_SCORING_GUIDE, mvpCalibrationRows, scoreMvpAxis, scoreMvpCampaign, scoreMvpSession, scoreMvpView } from '../assets/js/shared/stats-mvp.js';
+import { buildMvpRawProfile, calibrateReferences, DEFAULT_REFERENCES, MVP_AXIS_GUIDE, MVP_SCORING_GUIDE, mvpCalibrationRows, mvpCandidates, scoreMvpAxis, scoreMvpCampaign, scoreMvpSession, scoreMvpView } from '../assets/js/shared/stats-mvp.js';
 
 const row = (id, combat = {}, sRolls = 0) => ({ id, name: id, combat, sRolls });
 
 test('le guide MVP public reflète les coefficients et pondérations du calcul', () => {
   assert.deepEqual(MVP_AXIS_GUIDE.offense.contributions.map(item => item.coef), [1]);
   assert.deepEqual(MVP_AXIS_GUIDE.support.contributions.map(item => item.coef), [1, 1, 12]);
-  assert.deepEqual(MVP_AXIS_GUIDE.protection.contributions.map(item => item.coef), [12, 3, 0.12]);
+  assert.deepEqual(MVP_AXIS_GUIDE.protection.contributions.map(item => item.coef), [12, 3]);
   assert.deepEqual(MVP_AXIS_GUIDE.skill.contributions.map(item => item.coef), [5]);
   assert.deepEqual(MVP_SCORING_GUIDE.axisWeights, [1, 0.20, 0.05, 0]);
 });
@@ -26,7 +26,7 @@ test('le MVP V2 ne recompte ni critiques, ni KO, ni plus gros coup', () => {
 test('un tank et un DPS atteignant leur repère fixe obtiennent le même axe normalisé', () => {
   const scores = scoreMvpSession([
     row('dps', { dmgDealt: 100, attacks: 4 }),
-    row('tank', { attacksTaken: 4, attacksAvoided: 3, dmgTaken: 75 }),
+    row('tank', { attacksTaken: 4, attacksAvoided: 4, dmgTaken: 0 }),
   ]);
   const dps = scores.find(result => result.id === 'dps');
   const tank = scores.find(result => result.id === 'tank');
@@ -56,7 +56,7 @@ test('le second axe ne vaut plus que 20 pour cent et le troisième 5 pour cent',
   const [hybrid] = scoreMvpSession([
     row('hybrid', {
       dmgDealt: 100, attacks: 4, heal: 36, supportSpells: 2,
-      attacksTaken: 4, attacksAvoided: 3, dmgTaken: 75,
+      attacksTaken: 4, attacksAvoided: 4, dmgTaken: 0,
     }),
   ]);
 
@@ -80,7 +80,7 @@ test('un spécialiste exceptionnel peut égaler puis dépasser un hybride standa
     row('specialiste-250', { dmgDealt: 250, attacks: 5 }),
     row('hybride', {
       dmgDealt: 100, attacks: 4, heal: 36, supportSpells: 2,
-      attacksTaken: 4, attacksAvoided: 3, dmgTaken: 75,
+      attacksTaken: 4, attacksAvoided: 4, dmgTaken: 0,
     }),
   ]);
 
@@ -249,4 +249,60 @@ test('un personnage garde son score face à des coéquipiers beaucoup plus perfo
     withExtremes.details.entries.map(entry => entry.normalized),
     alone.details.entries.map(entry => entry.normalized),
   );
+});
+
+
+test('un score isolé reste consultable mais ne décerne pas un MVP automatique', () => {
+  const rows = [row('mage', {}, 2), row('voleur', {}, 2), row('témoin')];
+  const solo = scoreMvpView({ rows, visibleIds:new Set(['mage']) });
+  assert.ok(solo[0].score > 0);
+  assert.deepEqual(mvpCandidates(solo), []);
+  assert.deepEqual(mvpCandidates(scoreMvpView({ rows:rows.slice(1) })), []);
+  assert.deepEqual(mvpCandidates(scoreMvpView({ rows })).map(item => item.id).sort(), ['mage', 'voleur']);
+});
+
+test('changer de rôle ne gomme plus le score médian entre trois missions', () => {
+  const turns = [{ dmgDealt:100, attacks:4 }, { heal:60 }, { attacksTaken:4, attacksAvoided:4 }];
+  const [hero] = scoreMvpCampaign(turns.map((combat,k) => ({ missionId:'m'+k, rows:[row('multi',combat)] })));
+  assert.equal(hero.score,100);
+  assert.deepEqual(hero.details.missions.map(entry => entry.score), [100,100,100]);
+  assert.equal(hero.details.central.length,1);
+});
+
+test('la durée de chaque mission est neutralisée ; un raté compte, une émote seule non', () => {
+  const session = (missionId, combat) => ({ missionId, rows:[row('A',combat)] });
+  const [hero] = scoreMvpCampaign([
+    session('courte',{ attacks:4, dmgDealt:80 }),
+    session('longue',{ attacks:4, dmgDealt:100 }),
+    session('longue',{ attacks:4, dmgDealt:0 }),
+    session('longue',{ attacks:4, dmgDealt:20 }),
+    session('sans-jet',{}),
+  ]);
+  assert.equal(hero.score,60);
+  assert.deepEqual(hero.details.central.map(m => m.score),[40,80]);
+  assert.equal(hero.details.sessionCount,4);
+  assert.equal(hero.details.missions.length,2);
+});
+
+test('davantage de PV perdus ne donne aucun bonus et les tests sans DD ont une limite', () => {
+  const score = dmgTaken => scoreMvpSession([row('a',{ attacksTaken:3, attacksAvoided:1, dmgTaken })])[0].score;
+  assert.equal(score(2), score(300));
+  assert.equal(scoreMvpSession([row('a',{},1000)])[0].score,100);
+  const refs = calibrateReferences(['a','b','c'].map(id => row(id, { attacksTaken:1 },1)));
+  assert.equal(refs.protection,12);
+  assert.equal(refs.skill,15);
+});
+
+test('une sélection de débutants ne transforme pas leur score provisoire en titre de campagne', () => {
+  const recruits = [row('A',{ dmgDealt:80 }), row('B',{ heal:30 })];
+  const sessionRows = [
+    { key:'s2', missionId:'m2', rows:[row('C',{ attacks:5, dmgDealt:30 })] },
+    { key:'s1', missionId:'m1', rows:recruits },
+  ];
+  const visibleIds = new Set(['A','B']);
+  const campaign = scoreMvpView({ sessionRows, visibleIds });
+  assert.deepEqual(campaign.map(item => [item.id,item.score,item.eligible]), [['A',80,false],['B',50,false]]);
+  assert.deepEqual(mvpCandidates(campaign),[]);
+  const session = scoreMvpView({ rows:recruits, visibleIds });
+  assert.deepEqual(mvpCandidates(session).map(item => item.id),['A','B']);
 });

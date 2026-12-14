@@ -4,7 +4,7 @@
 
 import { STATE } from '../core/state.js';
 import {
-  getCachedCollection, subscribeCollection, subscribeDoc, replaceDoc, getCurrentAdventureId,
+  getCachedCollection, subscribeActiveQuests, subscribeCollection, subscribeDoc, replaceDoc, getCurrentAdventureId,
 } from '../data/firestore.js';
 import { buildDashboardSummary, sameSummary } from '../shared/dashboard-summary.js';
 
@@ -120,11 +120,13 @@ function _schedule() {
 
 function _observe(col) {
   _observed.add(col);
-  _unsubs.push(subscribeCollection(col, data => {
+  const receive = data => {
     _data[col] = Array.isArray(data) ? data : [];
-    if (col === 'story' || col === 'quests') _refreshMissionThumbs(_data.story, _data.quests).finally(_schedule);
-    else _schedule();
-  }));
+    _refreshMissionThumbs(_data.story, _data.quests).finally(_schedule);
+  };
+  _unsubs.push(col === 'quests'
+    ? subscribeActiveQuests((data, confirmed) => { if (confirmed) receive(data); })
+    : subscribeCollection(col, receive));
   if (_observed.size === SOURCES.length && _checkTimer) {
     clearInterval(_checkTimer);
     _checkTimer = null;
@@ -135,6 +137,7 @@ function _observeLoadedSources() {
   if (!_adventureId || _adventureId !== getCurrentAdventureId()) return;
   for (const col of SOURCES) {
     if (!_observed.has(col) && getCachedCollection(col) !== null) _observe(col);
+    if (col === 'quests' && !_observed.has(col) && _observed.has('story')) _observe(col);
   }
 }
 

@@ -27,8 +27,8 @@ export function attackRollHitsTarget({ hitTotal = 0, targetCA = 10, autoHit = fa
 }
 
 /** Filtre les cibles d'une zone avant le test géométrique de leur empreinte. */
-export function canTargetZoneToken(token, option, { isCaster, pageId, isAdmin }) {
-  if (!token || token.pageId !== pageId || (!token.visible && !isAdmin)) return false;
+export function canTargetZoneToken(token, option, { isCaster, pageId, isAdmin, inSight = true }) {
+  if (!token || token.pageId !== pageId || (!isAdmin && (!token.visible || !inSight))) return false;
   // Le lanceur est toujours son propre allié, même si son token est de type ennemi.
   if (isCaster) return Boolean((option.isHeal && !option.isMana) || option.isRegen);
   if (option.friendlyOnly && token.type === 'enemy') return false;

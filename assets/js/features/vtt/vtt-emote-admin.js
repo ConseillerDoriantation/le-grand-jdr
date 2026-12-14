@@ -50,7 +50,7 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
   const state = {
     saved: _clone(saved), draft: _clone(saved), history: [], selected: new Set(saved[0] ? [saved[0].id] : []),
     anchor: saved[0]?.id || '', query: '', filter: 'all', menu: false, urlEditor: false,
-    askClose: false, saving: false, dragId: '', dragDepth: 0, typingName: false,
+    askClose: false, saving: false, dragId: '', dragDepth: 0, typingName: false, refreshAfterDrag: false,
     broken: new Set(), dimensions: new Map(), objectUrls: new Set(), stats,
     folder: localStorage.getItem('vtt-emote-folder') || localStorage.getItem('vtt-imgbb-emote-album') || '',
   };
@@ -168,12 +168,13 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
   }
 
   function renderGrid() {
+    state.refreshAfterDrag = false;
     const list = visible();
     $('[data-ea-grid]').innerHTML = list.map(item => {
       const problem = blocking().get(item.id);
       const warn = warning(item);
       const color = problem ? 'error' : warn ? 'warning' : isNew(item) ? 'new' : isModified(item) ? 'changed' : '';
-      return `<button type="button" class="vtt-ea-tile${state.selected.has(item.id) ? ' is-selected' : ''}" data-ea-id="${_esc(item.id)}" draggable="${!locked()}" title=":${_esc(item.name)}:${problem || warn ? ` · ${_esc(problem || warn)}` : ''}">
+      return `<button type="button" class="vtt-ea-tile${state.selected.has(item.id) ? ' is-selected' : ''}" data-ea-id="${_esc(item.id)}" draggable="${!locked()}" data-pointer-drag title=":${_esc(item.name)}:${problem || warn ? ` · ${_esc(problem || warn)}` : ''}">
         ${locked() ? '' : `<span class="vtt-ea-order">${state.draft.indexOf(item) + 1}</span>`}${color ? `<span class="vtt-ea-state ${color}"></span>` : ''}
         <span class="vtt-ea-thumb">${imageHtml(item)}</span><span class="vtt-ea-name">:${_esc(item.name || '…')}:</span>
       </button>`;
@@ -503,7 +504,11 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
       rest.splice(Math.max(0, index), 0, ...selected); state.draft = rest;
     });
   }
-  function onDragEnd() { state.dragId = ''; root.querySelectorAll('.is-dragging,.is-over').forEach(tile => tile.classList.remove('is-dragging', 'is-over')); }
+  function onDragEnd() {
+    state.dragId = '';
+    root.querySelectorAll('.is-dragging,.is-over').forEach(tile => tile.classList.remove('is-dragging', 'is-over'));
+    if (state.refreshAfterDrag) renderGrid();
+  }
   function onDragEnter(event) {
     if (![...(event.dataTransfer?.types || [])].includes('Files')) return;
     state.dragDepth += 1; $('[data-ea-drop]').classList.add('is-visible');
@@ -522,7 +527,11 @@ export async function openEmoteAdminModal({ emotes = [], save, onSaved } = {}) {
   }
   function onImageError(event) {
     const image = event.target.closest?.('[data-ea-image]'); if (!image || state.broken.has(image.dataset.eaImage)) return;
-    state.broken.add(image.dataset.eaImage); renderGrid(); renderInspector(); renderFooter();
+    state.broken.add(image.dataset.eaImage);
+    // Une image en erreur hors de l'écran ne doit pas démonter la tuile tenue.
+    if (state.dragId) state.refreshAfterDrag = true;
+    else renderGrid();
+    renderInspector(); renderFooter();
   }
 
   function destroy() {

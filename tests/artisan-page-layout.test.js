@@ -7,9 +7,10 @@ const css = readFileSync(new URL('../assets/css/shop.css', import.meta.url), 'ut
 
 test('la page Artisan utilise les trois colonnes du handoff sans ancien bandeau dupliqué', () => {
   assert.match(artisan, /class="art-shell"[\s\S]*art-equipment-pane[\s\S]*art-workbench-pane[\s\S]*art-resources-pane/);
-  const inlineRender = artisan.slice(artisan.indexOf('if (inlineRoot)'), artisan.indexOf("openModal('🔨 Amélioration"));
-  assert.doesNotMatch(inlineRender, /sh-tool-heading--artisan|\$\{toolbar\}/);
-  assert.match(css, /\.sh-artisan-page \.art-shell \{[^}]*grid-template-columns:300px minmax\(480px,1fr\) 300px/);
+  const inlineRender = artisan.slice(artisan.indexOf('function _renderInlineArtisan'), artisan.indexOf('function _wornIndices'));
+  assert.doesNotMatch(inlineRender, /sh-tool-heading--artisan|\$\{toolbar\}|modalBody/);
+  assert.match(inlineRender, /class="art-shell"/);
+  assert.match(css, /\.sh-artisan-page \.art-shell \{[^}]*grid-template-columns:clamp\([^)]+\) minmax\(0,1fr\) clamp\([^)]+\)/);
 });
 
 test('les objets affichent leur image inventaire avec repli sur le catalogue Boutique', () => {
@@ -58,7 +59,17 @@ test('la colonne Équipement reprend la densité et les proportions de la maquet
 });
 
 test('le responsive Artisan passe à deux puis une colonne et utilise les container queries', () => {
-  assert.match(css, /@media \(max-width:1320px\)[\s\S]*?grid-template-areas:'equipment workbench' 'resources workbench'/);
-  assert.match(css, /@media \(max-width:1080px\)[\s\S]*?\.art-shell \{ display:flex; flex-direction:column;/);
-  assert.match(css, /@container \(max-width:620px\)[\s\S]*?\.art-stat-choices\{grid-template-columns:repeat\(3,1fr\)/);
+  assert.match(css, /@container shc \(width <= 1120px\)[\s\S]*?grid-template-areas:'equipment workbench' 'resources workbench'/);
+  assert.match(css, /@container shc \(width <= 822px\)[\s\S]*?\.art-shell \{ display:flex; flex-direction:column;/);
+  assert.match(css, /@container \(width <= 620px\)[\s\S]*?\.art-stat-choices \{ grid-template-columns:repeat\(3,1fr\)/);
+  assert.match(artisan, /back\.scrollIntoView\(/);
+  assert.match(artisan, /list\.scrollTop = scroll/);
+});
+
+test('la pièce par défaut est portée, y compris si son index est 0, sans assimiler null à 0', () => {
+  const utils = artisan.slice(artisan.indexOf('function _wornIndices'), artisan.indexOf('function _getEligibleItems'));
+  const worn = Function(utils + '\nreturn _wornIndices;')();
+  assert.deepEqual([...worn({ equipement: { Tête: { sourceInvIndex: null }, Torse: { sourceInvIndex: '' } } })], []);
+  assert.deepEqual([...worn({ equipement: { Tête: { sourceInvIndex: 0 }, Torse: { sourceInvIndex: '4' } } })], [0, 4]);
+  assert.match(artisan, /items\.find\(\(\{ idx \}\) => worn\.has\(idx\)\) \?\? items\[0\]/);
 });

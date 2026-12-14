@@ -14,8 +14,9 @@ test('la navigation distingue une session déclarée live de la simple présence
 });
 
 test('le bouton VTT expose des états clairs et protège la fin de session', () => {
-  assert.match(presenceSource, /<strong>Démarrer la session<\/strong>/);
-  assert.match(presenceSource, /<strong>Session en direct<\/strong>/);
+  assert.match(presenceSource, /Démarrer<span> la session<\/span>/);
+  assert.match(presenceSource, /Session en direct/);
+  assert.match(presenceSource, /setAttribute\('aria-label', live \? 'Terminer la session en cours'/);
   assert.match(presenceSource, /Terminer la session \?/);
   assert.match(presenceSource, /_sessionUpdating/);
 });

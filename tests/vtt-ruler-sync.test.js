@@ -54,5 +54,5 @@ test('vtt-ruler n\'écrit ni départ « longueur 0 » ni effacement à l\'expira
   // Amorçage sur confirmation serveur, réarmé à chaque (ré)abonnement du joueur.
   const remote = ruler.slice(ruler.indexOf('export function _renderMjRulerRemote(')).split('\n}\n')[0];
   assert.match(remote, /if \(fromSession && confirmed\) _mjRulerRemotePrimed = true;/);
-  assert.match(vtt, /if \(!STATE\.isAdmin\) _rearmMjRulerRemote\(\);\n\s*return onSnapshot\(_sesRef\(\), STATE\.isAdmin \? \{\} : \{ includeMetadataChanges: true \}/);
+  assert.match(vtt, /if \(!STATE\.isAdmin\) _rearmMjRulerRemote\(\);\n\s*const stop = onSnapshot\(_sesRef\(\), \{ includeMetadataChanges: true \}/);
 });

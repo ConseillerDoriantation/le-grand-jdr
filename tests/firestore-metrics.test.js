@@ -13,6 +13,32 @@ import {
   writeShape,
 } from '../assets/js/shared/firestore-metrics.js';
 
+test('parcours local : écran courant, sans identifiant de fiche, ni double comptage du cache', () => {
+  const location = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  resetFirestoreMetrics();
+  try {
+    Object.defineProperty(globalThis, 'location', { configurable: true, value: { hash: '#characters/id-secret/spells' } });
+    recordFirestoreRead('adventures/a/characters', 9, { listener: true, initial: true });
+    recordFirestoreRead('world/dice', 12, { cache: true });
+    globalThis.location.hash = '#vtt';
+    recordFirestoreRead('adventures/a/characters', 1, { listener: true });
+    recordFirestoreRead('adventures/a/world/x', 2);
+    const { byPage, pageSources } = firestoreMetricsSnapshot();
+    assert.deepEqual(byPage, [
+      { page: 'characters', reads: 9, initialReads: 9, liveReads: 0, oneShotReads: 0, primary: 'characters' },
+      { page: 'vtt', reads: 3, initialReads: 0, liveReads: 1, oneShotReads: 2, primary: 'world' },
+    ]);
+    assert.deepEqual(usageHistoryEntry().pages, byPage);
+    assert.equal(pageSources.length, 3);
+    assert.doesNotMatch(JSON.stringify(pageSources), /id-secret/);
+  } finally {
+    resetFirestoreMetrics();
+    if (location) Object.defineProperty(globalThis, 'location', location);
+    else delete globalThis.location;
+  }
+  assert.equal(firestoreMetricsSnapshot().byPage.length, 0);
+});
+
 test('le diagnostic Firestore sépare réseau, cache et écritures sans écrire en base', () => {
   resetFirestoreMetrics();
   recordFirestoreRead('adventures/a/characters', 3, { listener: true, initial: true });

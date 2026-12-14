@@ -23,7 +23,6 @@ import {
   calcPalier,
   calcVitesse,
   calcOr,
-  computeEquipSkillBonus,
   computeEquipStatsBonus,
   getItemStatBonus,
   getMaitriseBonus,
@@ -31,7 +30,7 @@ import {
   favoriteFirst,
 } from '../../shared/char-stats.js';
 import { useGold } from '../../shared/economy.js';
-import { loadCollection, getDocData } from '../../data/firestore.js'; // lecture recettes/boutique (couche quota)
+import { updateInCol, loadCollection, loadCollectionWhere, getDocData, getCurrentAdventureId } from '../../data/firestore.js'; // lecture recettes/boutique (couche quota)
 // ── Craft génératif (« Forger ») ─────────────────────────────────────────────
 import { craftCategoryFor, craftCategoryForItem, itemCraftSignals, craftDD, craftRecycleQty, resolveCraftAttempt, countInventoryItem } from '../../shared/craft-engine.js';
 import { loadCraftSettings, getCraftSettings, craftRecipeMaterials } from '../../shared/craft-settings.js';
@@ -41,18 +40,25 @@ import { loadWeaponFormats } from '../../shared/weapon-formats.js';
 import { normalizeWeaponDefaults, weaponHands } from '../../shared/weapon-family.js';
 import { normalizeDiceSkills, DICE_SKILLS_DEFAULT } from '../../shared/dice-skills.js';
 import { formatArmorSetEffect, getArmorSetDefinition, getArmorTypeOptions } from '../../shared/armor-set-settings.js';
-import { shopItemToInvEntry, getInventoryItemImage } from '../../shared/inventory-utils.js';
+import { shopItemToInvEntry } from '../../shared/inventory-utils.js';
+import { inventoryArt, hydrateSheetArt } from '../../shared/inventory-art.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../../shared/inventory-history.js';
 import { recyclableTraits } from '../../shared/trait-recycling.js';
-import { bumpSkill } from '../../shared/stats.js';
+import { bumpSkill, statsRollContext } from '../../shared/stats.js';
 import { _chrRef, _logCol } from './vtt-refs.js'; // refs Firestore perso + log VTT (leaf)
-import { _STAT_COLOR, _VTT_RUNE_META } from './vtt-constants.js'; // constantes pures (leaf)
+import { _STAT_COLOR } from './vtt-constants.js'; // constantes pures (leaf)
 import { _vttPanelError } from './vtt-utils.js'; // frontière d'erreur (leaf)
 import { isCharacterGrantedToUid, resolveCharacterControlToken } from './vtt-token-control.js';
 import { _effectDisplay, _vttSortDmgFormula,
          _vttSortSoinFormula, _vttSpellActionMode, _vttDisplayRunes,
          } from './vtt-spell-display.js'; // formules de sorts (leaf — mini-fiche découplée de vtt.js)
-import { spellCostRes, spellVM, _calcSortMana } from '../characters/spells-calc.js'; // ressource de coût + régén PM
+import { spellVM, _calcSortMana } from '../characters/spells-calc.js'; // ressource de coût + régén PM
+import { spellCastRangeLabel, getSpellCastConsumable } from '../../shared/spell-cast-requirements.js';
+import { checkModeLabel, prepareChecks } from './vtt-checks.js';
+import { _conditionStatRollMode, _savingThrowRollMode, _miniCaster, _sheetSpellValues } from './vtt.js';
+import { spellKey, assignedSpell } from './vtt-command-keys.js';
+import { _spellKeys, _slotOptions, sheetSpellOptions } from './vtt-spell-bindings.js';
+import { _live, _vttBestWeaponRange } from './vtt-effective.js';
 import { _renderPresenceCol } from './vtt-presence.js'; // circ. (toggle mini → refresh colonne)
 import {
   equipmentSlotAcceptsItem, getEquipmentSlot, getEquipmentSlots,
@@ -79,6 +85,7 @@ const _MS_STATS   = [
   { key:'sagesse',      abbr:'SAG' }, { key:'charisme',     abbr:'CHA' },
 ];
 let _msOpenNote   = null; // index de la note dépliée (onglet Notes)
+let _msNoteQuery = '';
 let _msOpenSpell  = null; // id/index du sort déplié (onglet Sorts)
 let _msInvQuery   = '', _msInvCat  = 'all';
 let _msSortQuery  = '', _msSortCat = 'prep';
@@ -94,11 +101,11 @@ const _msSlots = () => getEquipmentSlots();
 // ─── Helpers locaux ───────────────────────────────────────────────
 
 function _msCatItem(item) {
-  const t = item?.template || '';
+  const t = _norm(item?.template || item?.type || '');
+  if (t === 'consommable') return 'consommable';
   if (t === 'arme'   || item?.degats)                     return 'arme';
   if (t === 'armure' || item?.slotArmure || item?.typeArmure) return 'armure';
   if (t === 'bijou'  || item?.slotBijou)                  return 'bijou';
-  if (t === 'consommable')                                return 'consommable';
   return 'divers';
 }
 
@@ -319,7 +326,7 @@ function _msFilterBar(kind, chips, query) {
   return `<div class="vtt-ms-filter" data-kind="${kind}">
     <div class="vtt-ms-fsearch">
       <span class="vtt-ms-fsearch-ic">${_msIco('search')}</span>
-      <input type="text" class="vtt-ms-fsearch-input" placeholder="${ph}"
+      <input type="text" id="vtt-ms-search-${kind}" aria-label="${ph}" class="vtt-ms-fsearch-input" placeholder="${ph}"
         value="${_esc(query)}" data-vtt-fn="${searchFn}" data-vtt-on="input" data-vtt-args="$value">
       ${query ? `<button type="button" class="vtt-ms-fsearch-clr" title="Effacer" data-vtt-fn="${clrFn}">${_msIco('x')}</button>` : '<kbd class="vtt-ms-fsearch-kbd">/</kbd>'}
     </div>
@@ -426,26 +433,31 @@ function _msRingHtml(c, size = 58) {
 function _msStatsFixedHtml(c) {
   return `<div class="vtt-ms-stats2">${_MS_STATS.map(s => {
     const base = (c?.stats || {})[s.key] || 8, bonus = (c?.statsBonus || {})[s.key] || 0;
-    const total = Math.min(22, base + bonus), mod = getMod(c, s.key), col = _STAT_COLOR[s.abbr];
+    const total = Number(base) + Number(bonus), mod = getMod(c, s.key), col = _STAT_COLOR[s.abbr];
     const sgn = n => (n >= 0 ? '+' + n : '' + n);
     return `<div class="vtt-ms-st" style="--sc:${col}" title="${s.abbr} ${total} · base ${base}${bonus ? ` ${sgn(bonus)} équipement` : ''}"><small>${s.abbr}</small><b class="${mod > 0 ? 'pos' : mod < 0 ? 'neg' : ''}">${sgn(mod)}</b><span>${total}${bonus ? `<i>${sgn(bonus)}</i>` : ''}</span></div>`;
   }).join('')}</div>`;
 }
 
-// Sac : bourse toujours visible, puis Objets / Recettes.
+function _msItemArt(item, fallback, equipped) {
+  const { src, deferred } = inventoryArt(item, equipped);
+  return src ? `<img class="vtt-ms-art" src="${_esc(src)}" alt="" loading="lazy">`
+    : `<span class="vtt-ms-art item-outline"${deferred}>${fallback}</span>`;
+}
+
+// Seule l'ouverture de l'onglet Recettes demande les entrées accessibles.
 function _msTabSac(c, uid, canEdit) {
-  if (_msSac !== 'obj' && _msSac !== 'craft') _msSac = 'obj';
+  if (!['obj', 'craft', 'gold'].includes(_msSac)) _msSac = 'obj';
   const n = (c?.inventaire || []).length;
-  const known = _msCraftRecipes ? _msKnownRecipes(uid) : null;
-  const hasRecipes = !!known?.length;
-  const craftBadge = known ? `${known.filter(r => _msRecipeIngrStatus(r, _msInvNameCounts(c)).allOk).length}/${known.length}` : '';
-  if (_msCraftRecipes === null) _msEnsureCraftRecipes();
-  if (!hasRecipes) _msSac = 'obj';
-  const seg = hasRecipes ? `<div class="vtt-ms-seg">${[['obj', 'Objets', n], ['craft', 'Recettes', craftBadge]].map(([k, l, b]) =>
-    `<button type="button" class="${_msSac === k ? 'on' : ''}" data-vtt-fn="_vttMsSac" data-vtt-args="${k}">${l}${b !== '' ? ` <small>${b}</small>` : ''}</button>`).join('')}</div>` : '';
+  const known = _msRecipeKey === _msRecipeScope(uid) && _msCraftRecipes ? _msKnownRecipes(uid) : null;
+  const counts = known ? _msInvNameCounts(c) : null;
+  const craftBadge = known?.length ? `${known.filter(r => _msRecipeIngrStatus(r, counts).allOk).length}/${known.length}` : '';
+  const seg = `<div class="vtt-ms-seg">${[['obj', 'Objets', n], ['craft', 'Recettes', craftBadge], ['gold','Bourse',calcOr(c).toLocaleString('fr-FR')]].map(([k, l, b]) =>
+    `<button type="button" class="${_msSac === k ? 'on' : ''}" aria-pressed="${_msSac === k}" data-vtt-fn="_vttMsSac" data-vtt-args="${k}">${l}${b !== '' ? ` <small>${b}</small>` : ''}</button>`).join('')}</div>`;
   const body = _msSac === 'craft' ? _msTabCraft(c, uid, canEdit)
+    : _msSac === 'gold' ? _msTabCompte(c, uid, canEdit, { compact:true })
     : _msTabInventaire(c, uid, canEdit);
-  return _msTabCompte(c, uid, canEdit, { compact: true }) + seg + body;
+  return seg + body;
 }
 function _vttMsSac(sub) { _msSac = sub; if (VS.miniUid) _renderMiniSheet(VS.miniUid); }
 
@@ -453,7 +465,27 @@ function _vttMsSac(sub) { _msSac = sub; if (VS.miniUid) _renderMiniSheet(VS.mini
 // _msPop = { v:'char'|'xp'|'slot'|'equipto'|'send'|'gold', pid, arg }
 let _msPop = null;
 let _msPopInit = false;
-function _msClosePop() { _msPop = null; document.getElementById('vtt-ms-pop')?.remove(); }
+// Ne pas remplacer le bouton entre le pointerdown (blur de l’XP) et
+// le click (édition du niveau). Une seule actualisation après le geste.
+let _pressedSheet = false, _refreshAfterClick = false;
+export function refreshMiniFromSnapshot() {
+  if (_pressedSheet) { _refreshAfterClick = true; return; }
+  if (VS.miniUid) _renderMiniSheet(VS.miniUid);
+}
+function _releaseSheet() {
+  if (!_pressedSheet) return;
+  _pressedSheet = false;
+  if (!_refreshAfterClick) return;
+  _refreshAfterClick = false;
+  requestAnimationFrame(refreshMiniFromSnapshot);
+}
+function _msClosePop() {
+  document.querySelector('#vtt-ms-pop #vtt-ms-edit-progress')?.blur();
+  _msPop = null;
+  document.getElementById('vtt-ms-pop')?.remove();
+  document.querySelector('#vtt-mini-panel .vtt-ms-pick-name')?.setAttribute('aria-expanded','false');
+  document.querySelectorAll('#vtt-mini-panel [data-pid].sel').forEach(button => button.classList.remove('sel'));
+}
 function _vttMsPop(v, pid, arg = '') {
   if (v === 'close') { _msClosePop(); return; }
   if (_msPop && _msPop.pid === pid) { _msClosePop(); return; }
@@ -462,7 +494,11 @@ function _vttMsPop(v, pid, arg = '') {
 }
 function _msInitPop() {
   if (_msPopInit) return; _msPopInit = true;
+  window.addEventListener('pointerup', _releaseSheet, true);
+  window.addEventListener('pointercancel', _releaseSheet, true);
+  window.addEventListener('blur', _releaseSheet);
   document.addEventListener('pointerdown', e => {
+    _pressedSheet = !!e.target.closest?.('#vtt-mini-panel');
     if (!_msPop) return;
     const panel = document.getElementById('vtt-mini-panel');
     if (!panel || !panel.contains(e.target)) { _msClosePop(); return; }
@@ -471,7 +507,7 @@ function _msInitPop() {
     if (trig && trig.dataset.pid === _msPop.pid) return;   // le toggle du clic s'en charge
     _msClosePop();
   }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && _msPop) { e.preventDefault(); e.stopImmediatePropagation(); _msClosePop(); } }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && _msPop && e.target.id !== 'vtt-ms-edit-progress') { e.preventDefault(); e.stopImmediatePropagation(); _msClosePop(); } }, true);
   // Entrée valide le montant du Compte (ex-onkeydown inline, refusé par la CSP).
   document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('.vtt-ms-tx-inp.amt')) e.target.blur(); });
 }
@@ -496,18 +532,17 @@ function _msPopHtml(c, uid) {
     const equip = c?.equipement || {}, inv = c?.inventaire || [];
     const cur = equip[slotId];
     const slotDef = _msSlots().find(s => s.id === slotId);
-    const opts = inv.map((it, i) => ({ it, i })).filter(({ it, i }) => _msItemFitsSlot(it, slotId, equip, i));
+    const curSource = cur?.nom ? _msEquipSourceItem(cur, inv) : null;
+    const opts = inv.map((it, i) => ({ it, i })).filter(({ it, i }) => it !== curSource && _msItemFitsSlot(it, slotId, equip, i));
     const blocked = slotDef?.role === 'secondaryWeapon' && _msWeaponUsesTwoHands(equip[_msSlots().find(s => s.role === 'primaryWeapon')?.id]);
     const tile = (item, fallback = 'equip') => {
       const source = _msEquipSourceItem(item, inv);
-      const image = getInventoryItemImage(source, source?.itemId ? (_msCraftShop || []).find(x => x.id === source.itemId) : null);
-      return `<span class="vtt-ms-pop-option-tile">${image ? `<img src="${_esc(image)}" alt="">` : _msIco(fallback)}</span>`;
+      return `<span class="vtt-ms-pop-option-tile">${_msItemArt(source, _msIco(fallback), item)}</span>`;
     };
     const rarityName = item => {
       const rarity = _msRarityMeta(item);
       return `<b style="--rar:${rarity.color}"><i>◆</i>${_esc(item?.nom || 'Objet')}</b>`;
     };
-    const curSource = cur?.nom ? _msEquipSourceItem(cur, inv) : null;
     h = `${curSource ? `<div class="vtt-ms-pop-current">
         ${tile(curSource, slotDef?.icon || 'equip')}
         <span class="vtt-ms-pop-option-body">${rarityName(curSource)}<small>Équipé</small></span>
@@ -515,18 +550,15 @@ function _msPopHtml(c, uid) {
       </div>` : ''}
       ${blocked ? `<p class="vtt-ms-pop-hint">${_msIco('lock')}Arme principale à deux mains</p>` : ''}
       ${opts.length ? `<div class="vtt-ms-pop-list">${opts.map(({ it, i }) => {
-        const otherSlot = Object.keys(equip).find(s => s !== slotId && (equip[s]?.sourceInvIndex ?? -1) === i);
-        const otherLbl = otherSlot ? _msSlots().find(s => s.id === otherSlot)?.label : '';
         const detail = [
-          it.degats,
-          it.typeArme || it.typeArmure || it.slotBijou || it.template,
-          otherLbl ? `Équipé : ${otherLbl}` : '',
+          it.degats, it.typeArme || it.typeArmure || it.slotBijou || it.template,
+          ..._msEquipStatBonuses(it).map(s => s.abbr + ' ' + _msSigned(s.value)), ..._msEquipTraits(it),
         ].filter(Boolean).join(' · ');
         return `<button type="button" class="vtt-ms-pop-option" data-vtt-fn="_vttMsEquip" data-vtt-args="${c.id}|${uid}|${slotId}|${i}" ${blocked ? 'disabled' : ''}>
           ${tile(it, slotDef?.icon || 'equip')}
           <span class="vtt-ms-pop-option-body">${rarityName(it)}<small>${_esc(detail || 'Compatible avec cet emplacement')}</small></span>
         </button>`;
-      }).join('')}</div>` : '<p class="vtt-ms-pop-hint">Aucun objet compatible dans le sac.</p>'}`;
+      }).join('')}</div>` : '<p class="vtt-ms-pop-hint">Aucun autre objet compatible dans le sac.</p>'}`;
   } else if (p.v === 'equipto') {
     const invIndex = parseInt(p.arg);
     const item = (c?.inventaire || [])[invIndex];
@@ -537,9 +569,9 @@ function _msPopHtml(c, uid) {
     const niv = parseInt(c?.niveau) || 1, xp = parseInt(c?.exp) || 0, palier = calcPalier(niv), up = palier > 0 && xp >= palier;
     const canEdit = _msCanEdit(uid, c?.id);
     const pct = palier > 0 ? Math.min(100, Math.round(xp / palier * 100)) : 0;
-    h = `<div class="vtt-ms-xp-pop"><div><b>${xp.toLocaleString('fr-FR')}</b><span>/ ${palier.toLocaleString('fr-FR')} XP</span><em>Niv. ${niv}</em></div><i><b style="width:${pct}%"></b></i></div>`
+    h = `<div class="vtt-ms-xp-pop"><div><b>${_msProgressValue(c,'exp',canEdit)}</b><span>/ ${palier.toLocaleString('fr-FR')} XP</span><em>${_msProgressValue(c,'niveau',canEdit)}</em></div><i><b style="width:${pct}%"></b></i></div>`
       + (canEdit
-        ? `<div class="vtt-ms-pop-form"><label>XP gagnée<input class="vtt-ms-pop-inp" id="vtt-ms-xp-add" type="number" min="1" placeholder="ex. 150 puis Entrée" data-vtt-fn="_vttMsAddXp" data-vtt-on="keydown-enter" data-vtt-args="${c.id}|${uid}|$value"></label>${up ? `<button type="button" class="vtt-ms-pop-btn amber" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}|${uid}">Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : `<div class="vtt-ms-pop-note">Encore ${palier - xp} XP avant le niveau ${niv + 1}.</div>`}</div>`
+        ? `<div class="vtt-ms-pop-form"><label>XP gagnée<input class="vtt-ms-pop-inp" id="vtt-ms-xp-add" type="number" min="1" placeholder="ex. 150 puis Entrée" data-vtt-fn="_vttMsAddXp" data-vtt-on="keydown-enter" data-vtt-args="${c.id}|$this"></label>${up ? `<button type="button" class="vtt-ms-pop-btn amber" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}">Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : `<div class="vtt-ms-pop-note">Encore ${palier - xp} XP avant le niveau ${niv + 1}.</div>`}</div>`
         : '');
   } else if (p.v === 'gold' && (p.arg === 'in' || p.arg === 'out')) {
     const positive = p.arg === 'in';
@@ -836,8 +868,14 @@ async function _vttMsRecycle(charId, uid, invIndex) {
   const cat = craftCategoryForItem(item);
   if (!cat) { showNotif('Cet objet ne peut pas être démonté.', 'info'); return; }
 
-  await _msEnsureShop();
-  try { await Promise.all([loadCraftSettings(), loadUpgradeSettings()]); } catch (err) { console.warn('[vtt-mini-fiche] chargement des réglages d’artisanat', err); }
+  const scope = getCurrentAdventureId();
+  try { await Promise.all([loadCraftSettings(), loadUpgradeSettings()]); }
+  catch (err) {
+    console.warn('[vtt-mini-fiche] chargement des réglages d’artisanat', err);
+    showNotif('Réglages indisponibles. L’objet a été conservé.', 'error');
+    return;
+  }
+  if (scope !== getCurrentAdventureId()) return;
   const cfg = getCraftSettings();
   const upgradeCfg = getUpgradeSettings();
   const cost = Math.max(0, Number(upgradeCfg.trait?.deconstructCost) || 0);
@@ -845,13 +883,23 @@ async function _vttMsRecycle(charId, uid, invIndex) {
   const tier = Math.max(1, Math.min(3, parseInt(item.rarete) || 1));
 
   // 1) Matériaux rendus = fraction de la recette du palier (rareté de l'objet).
-  const catalogMap = new Map((_msCraftShop || []).map(it => [it.id, it]));
+  const materials = craftRecipeMaterials(cat, tier, cfg);
+  const ids = materials.filter(r => r.itemId && craftRecycleQty(r.quantite, cfg) > 0).map(r => r.itemId);
+  const catalogMap = new Map(await Promise.all([...new Set(ids)].map(async id => {
+    const data = await getDocData('shop', id);
+    return [id, data && { ...data, id }];
+  })));
+  if (scope !== getCurrentAdventureId() || c !== VS.characters[charId] || c.inventaire?.[invIndex] !== item) return;
   const returned = [];        // entrées d'inventaire à rendre
   const returnedLog = [];     // { shopItem, qty } pour l'historique / toast
-  for (const r of craftRecipeMaterials(cat, tier, cfg)) {
+  for (const r of materials) {
     const qty = craftRecycleQty(r.quantite, cfg);
     const shopItem = catalogMap.get(r.itemId);
-    if (qty <= 0 || !shopItem) continue;
+    if (qty <= 0 || !r.itemId) continue;
+    if (!shopItem) {
+      showNotif('Matériau indisponible. L’objet n’a pas été démonté.', 'error');
+      return;
+    }
     for (let k = 0; k < qty; k++) returned.push(shopItemToInvEntry(shopItem, { source: 'recyclage' }));
     returnedLog.push({ shopItem, qty });
   }
@@ -887,6 +935,11 @@ async function _vttMsRecycle(charId, uid, invIndex) {
     return;
   }
 
+  if (scope !== getCurrentAdventureId() || !_msCanEdit(uid, charId) || c !== VS.characters[charId]
+      || prevInv.length !== c.inventaire?.length || prevInv.some((entry, i) => entry !== c.inventaire[i]) || cost > calcOr(c)) {
+    showNotif('L’inventaire a changé. Vérifie la pièce avant de recommencer.', 'info');
+    return;
+  }
   // 3) Snapshots pour l'annulation.
   const prevEquip = { ...(c.equipement || {}) };
   const prevBonus = { ...(c.statsBonus || {}) };
@@ -965,8 +1018,7 @@ function _msTabCombat(c, uid, canEdit) {
     }
     if (!weapon?.nom) {
       return `<div class="vtt-ms-weapon empty">
-        <span class="vtt-ms-weapon-tile">${_msIco('combat')}</span>
-        <span class="vtt-ms-weapon-empty"><small>${_esc(slot.label)}</small><b>Emplacement libre</b><em>Aucune arme équipée</em></span>
+        <span class="vtt-ms-weapon-empty"><small>${_esc(slot.label)}</small><b>Emplacement libre</b></span>
         ${canEdit ? `<button type="button" class="vtt-ms-change" data-vtt-fn="_vttMsPop" data-vtt-args="slot|${_esc(pid)}|${_esc(slot.id)}" data-pid="${_esc(pid)}">Changer</button>` : ''}
       </div>`;
     }
@@ -985,10 +1037,10 @@ function _msTabCombat(c, uid, canEdit) {
     const damageTypeLabel = damageType?.label || damageTypeId;
     const hitDetail = `${String(hitStat).slice(0, 3).toUpperCase()} ${_msSigned(hitMod)} · Maîtrise ${_msSigned(mastery)}${setTouch ? ` · Set ${_msSigned(setTouch)}` : ''}`;
     const damageDetail = `${weapon.degats || '—'}${damageMod ? ` · ${String(dmgStat).slice(0, 3).toUpperCase()} ${_msSigned(damageMod)}` : ' · sans modificateur'}`;
-    const meta = [weapon.typeArme || weapon.sousType, weapon.mains || weapon.format, weapon.portee].filter(Boolean).join(' · ');
+    const meta = [weapon.typeArme || weapon.sousType, weapon.mains || weapon.format, weapon.portee && plural(weapon.portee, 'case')].filter(Boolean).join(' · ');
     return `<article class="vtt-ms-weapon" style="--rar:${rarity.color}">
       <header>
-        <span class="vtt-ms-weapon-tile">${_msIco(index === 0 ? 'combat' : 'shield')}</span>
+        <span class="vtt-ms-weapon-tile">${_msItemArt(source, _msIco(index === 0 ? 'combat' : 'shield'), weapon)}</span>
         <span class="vtt-ms-weapon-id"><small>${_esc(slot.label)}</small><b>${rarity.label !== 'Commun' ? '<i>◆</i>' : ''}${_esc(weapon.nom)}</b><em>${_esc(meta)}</em></span>
         ${canEdit ? `<button type="button" class="vtt-ms-change${_msPop?.v === 'slot' && _msPop.arg === slot.id ? ' sel' : ''}" data-vtt-fn="_vttMsPop" data-vtt-args="slot|${_esc(pid)}|${_esc(slot.id)}" data-pid="${_esc(pid)}">Changer</button>` : ''}
       </header>
@@ -996,7 +1048,7 @@ function _msTabCombat(c, uid, canEdit) {
         <div><small>Toucher</small><b>1d20 ${_msSigned(touchTotal)}</b><em>${_esc(hitDetail)}</em></div>
         <div><small>Dégâts</small><b>${_esc(damage)}${damageTypeLabel ? ` <i>${_esc(damageTypeLabel)}</i>` : ''}</b><em>${_esc(damageDetail)}</em></div>
       </div>
-      ${_msEquipContributionHtml(source)}
+      ${_msEquipContributionHtml({ ...weapon, ...source })}
       ${weapon.particularite ? `<p class="vtt-ms-atk-note">${_esc(weapon.particularite)}</p>` : ''}
     </article>`;
   }).join('');
@@ -1020,46 +1072,87 @@ function _msTabCombat(c, uid, canEdit) {
     ${styleHtml}${_msTabEquipement(c, uid, canEdit)}`;
 }
 
-function _msXpSection(c, uid, canEdit) {
-  const xp     = parseInt(c?.exp)    || 0;
-  const niv    = parseInt(c?.niveau) || 1;
-  const palier = calcPalier(niv);
-  const pct    = palier > 0 ? Math.min(100, Math.round(xp / palier * 100)) : 0;
+function _msProgressValue(c, field, writable) {
+  const level = field === 'niveau';
+  const n = parseInt(c?.[field]) || (level ? 1 : 0);
+  const label = level ? 'Modifier le niveau' : 'Modifier l’XP actuelle';
+  const value = level ? `Niv. ${n}${_msXpUp(c) ? ' ↑' : ''}` : n.toLocaleString('fr-FR');
+  if (!writable) return value;
+  return `<button type="button" class="vtt-ms-progress-value" data-field="${field}"
+    data-vtt-fn="_vttMsEditProgress" data-vtt-args="$this" title="${label}" aria-label="${label} : ${n}">${value}</button>`;
+}
 
-  if (canEdit) {
-    return `
-    <div class="vtt-ms-xp">
-      <div class="vtt-ms-xp-row">
-        <span class="vtt-ms-xp-label">⭐ XP</span>
-        <input class="vtt-ms-xp-input" type="number" value="${xp}" min="0"
-          data-vtt-fn="_vttMsSetXp" data-vtt-on="change" data-vtt-args="${c.id}|${uid}|$value"
-          data-enter="change-blur"
-          title="XP total — Entrée pour valider">
-        <span class="vtt-ms-xp-sep">/ ${palier}</span>
-        <span class="vtt-ms-xp-niv">Niv.</span>
-        <input class="vtt-ms-niv-input" type="number" value="${niv}" min="1" max="20"
-          data-vtt-fn="_vttMsSetNiveau" data-vtt-on="change" data-vtt-args="${c.id}|${uid}|$value">
-      </div>
-      <div class="vtt-ms-xp-row vtt-ms-xp-add-row">
-        <span class="vtt-ms-xp-add-icon">+</span>
-        <input class="vtt-ms-xp-input vtt-ms-xp-delta-input" type="number" min="1" placeholder="gagné"
-          id="vtt-xp-delta-${c.id}-${uid}"
-          data-vtt-fn="_vttMsAddXp" data-vtt-on="keydown-enter" data-vtt-args="${c.id}|${uid}|$value"
-          title="XP à ajouter — Entrée pour valider">
-      </div>
-      <div class="vtt-ms-bar-track"><div class="vtt-ms-bar-fill" style="width:${pct}%;background:#f59e0b"></div></div>
-      ${palier > 0 && xp >= palier ? `<button type="button" class="vtt-ms-levelup-btn" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}|${uid}">⬆️ Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : ''}
-    </div>`;
+async function _saveMiniProgress(c, patch) {
+  if (!c || !_msCanEdit(c.uid, c.id)) return;
+  try {
+    await updateInCol('characters', c.id, patch);
+  } catch (error) {
+    console.warn('[vtt] Progression non enregistrée', error);
+    showNotif('Progression non enregistrée. Vérifie la connexion et les droits sur la fiche.', 'error');
+    if (VS.miniCharId === c.id) _renderMiniSheet(VS.miniUid);
   }
-  return `
-    <div class="vtt-ms-xp">
-      <div class="vtt-ms-xp-row">
-        <span class="vtt-ms-xp-label">⭐ XP</span>
-        <span class="vtt-ms-xp-val">${xp} / ${palier}</span>
-        <span class="vtt-ms-xp-badge">Niv. ${niv}</span>
-      </div>
-      <div class="vtt-ms-bar-track"><div class="vtt-ms-bar-fill" style="width:${pct}%;background:#f59e0b"></div></div>
-    </div>`;
+}
+
+// La correction manuelle d'un niveau ne dépense pas le palier.
+function _vttMsEditProgress(button, draft) {
+  const c = VS.characters[VS.miniCharId];
+  const field = button.dataset.field;
+  if (!c || !_msCanEdit(c.uid, c.id) || !['niveau','exp'].includes(field)) return;
+  const level = field === 'niveau';
+  const current = () => parseInt(VS.characters[c.id]?.[field]) || (level ? 1 : 0);
+  const initial = draft ? Number(draft.dataset.initial) : current();
+  const input = document.createElement('input');
+  input.id = 'vtt-ms-edit-progress';
+  input.dataset.initial = initial;
+  input.dataset.field = field;
+  input.dataset.character = c.id;
+  input.inputMode = 'numeric';
+  input.autocomplete = 'off';
+  input.setAttribute('aria-label', level ? 'Niveau' : 'XP actuelle');
+  input.value = draft ? draft.value : initial;
+  button.replaceWith(input);
+  let cancel = false;
+  input.addEventListener('keydown', e => {
+    if (e.isComposing || !['Enter','Escape'].includes(e.key)) return;
+    e.stopPropagation();
+    e.preventDefault();
+    cancel = e.key === 'Escape';
+    input.blur();
+    if (cancel) button.focus({preventScroll:true});
+  });
+  input.addEventListener('blur', () => {
+    if (input.dataset.restoring || !input.isConnected) return;
+    input.replaceWith(button);
+    if (cancel || VS.miniCharId !== c.id) return;
+    const raw = input.value.replace(/\s/g,'');
+    if (!raw || Number(raw) === initial) return;
+    if (!/^\d+$/.test(raw) || (level ? +raw < 1 || +raw > 20 : +raw > 999999)) {
+      showNotif(level ? 'Saisis un niveau entre 1 et 20.' : 'Saisis un nombre entier entre 0 et 999 999 XP.', 'warning');
+      return;
+    }
+    if (current() !== initial) {
+      if (current() !== +raw) showNotif('Cette valeur a changé pendant ta saisie. La dernière valeur reçue est conservée.', 'warning');
+      return;
+    }
+    void _saveMiniProgress(VS.characters[c.id], { [field]: Number(raw) });
+  }, { once:true });
+  input.focus({preventScroll:true});
+  if (!draft) input.select();
+  return input;
+}
+
+function _vttMsAddXp(charId, input) {
+  const c = VS.characters[charId], delta = Number(input.value);
+  if (!c || !Number.isSafeInteger(delta) || delta <= 0) return;
+  input.value = '';
+  return _saveMiniProgress(c, { exp: Math.max(0, parseInt(c.exp) || 0) + delta });
+}
+
+function _vttMsLevelUp(charId) {
+  const c = VS.characters[charId];
+  if (!c || !_msXpUp(c)) return;
+  const level = parseInt(c.niveau) || 1;
+  return _saveMiniProgress(c, { niveau: level + 1, exp: parseInt(c.exp) - calcPalier(level) });
 }
 
 // Équipement (refonte) : emplacements PLEINS en lignes pleine largeur avec tous
@@ -1079,10 +1172,10 @@ function _msTabEquipement(c, uid, canEdit) {
   const fullHtml = full.map(s => {
     const it = equip[s.id];
     const source = _msEquipSourceItem(it, inv);
-    const chips = _msEquipContributionHtml(source, { label: '' });
+    const chips = _msEquipContributionHtml({ ...it, ...source }, { label: '' });
     const rarity = _msRarityMeta(source || it);
     return `<button type="button" class="vtt-ms-eq${on(s.id)}" style="--rar:${rarity.color}" ${pa(s.id)}>
-      <span class="vtt-ms-eq-ic">${sIco(s)}</span>
+      <span class="vtt-ms-eq-ic">${_msItemArt(source, sIco(s), it)}</span>
       <span class="vtt-ms-eq-b"><small>${_esc(s.label)}</small><span class="vtt-ms-eq-nm">${rarity.label !== 'Commun' ? '<i>◆</i>' : ''}${_esc(it.nom)}</span>${chips}</span>
     </button>`;
   }).join('');
@@ -1101,13 +1194,17 @@ function _msTabEquipement(c, uid, canEdit) {
 }
 
 function _msTabCapacites(c) {
-  const capKinds = { class: 'Classe', race: 'Race', histo: 'Historique', autre: 'Autre' };
-  const saveMasteries = new Set((c?.sauvegardes || c?.saveProficiencies || []).map(v => _norm(v)));
+  const capKinds = { classe: 'Classe', class: 'Classe', race: 'Race', histo: 'Historique', autre: 'Autre' };
+  const actor = Object.values(VS.tokens).find(entry => entry.data?.characterId === c.id &&
+    entry.data.pageId === VS.activePage?.id)?.data || { characterId:c.id };
+  const showMode = mode => mode === 'advantage' || mode === 'disadvantage'
+    ? `<span class="vtt-ms-mode ${mode}" title="${checkModeLabel(mode)}" aria-label="${checkModeLabel(mode)}">${mode === 'advantage' ? '↑' : '↓'}</span>` : '';
   const saveBonuses = getArmorSetData(c)?.modifiers?.saveBonus || {};
   const saves = _MS_STATS.map(stat => {
-    const mastered = saveMasteries.has(_norm(stat.key)) || saveMasteries.has(_norm(stat.abbr));
-    const value = getMod(c, stat.key) + (mastered ? 2 : 0) + (Number(saveBonuses[stat.key]) || 0);
-    return `<div class="vtt-ms-save${mastered ? ' mastered' : ''}" title="Sauvegarde ${stat.abbr}${mastered ? ' · maîtrisée' : ''}"><i></i><span>${stat.abbr}</span><b class="${value > 0 ? 'pos' : value < 0 ? 'neg' : ''}">${value >= 0 ? '+' : ''}${value}</b></div>`;
+    const set = Number(saveBonuses[stat.key]) || 0;
+    const value = getMod(c, stat.key) + set;
+    const mode = _savingThrowRollMode(actor, stat.key);
+    return `<div class="vtt-ms-save" title="Sauvegarde ${stat.abbr}${set ? ' · Ensemble ' + _msSigned(set) : ''} · ${checkModeLabel(mode)}"><span>${stat.abbr}</span>${showMode(mode)}<b>${_msSigned(value)}</b></div>`;
   }).join('');
   const profile = getCharFullDamageProfile(c) || { resistances: [], immunites: [], absorptions: [], faiblesses: [] };
   const rels = [['resistances', '½', 'res'], ['immunites', '∅', 'imm'], ['absorptions', '+', 'abs'], ['faiblesses', '×2', 'vul']];
@@ -1116,28 +1213,29 @@ function _msTabCapacites(c) {
     return `<span class="vtt-ms-res ${cls}">${_esc(meta?.icon || '◆')} ${_esc(meta?.label || id)} <b>${value}</b></span>`;
   })).join('');
   const statKey = { FOR:'force', DEX:'dexterite', CON:'constitution', INT:'intelligence', SAG:'sagesse', CHA:'charisme' };
-  const levels = c?.competences && !Array.isArray(c.competences) ? c.competences : {};
+  const check = prepareChecks(c, { statMod:key => key ? getMod(c, key) : 0,
+    conditionMode:key => key ? _conditionStatRollMode(actor, key) : '' });
   const skills = normalizeDiceSkills(VS.diceSkills?.length ? VS.diceSkills : DICE_SKILLS_DEFAULT).map(skill => {
-    const level = levels[skill.name] || 'aucun';
-    const base = statKey[skill.stat] ? getMod(c, statKey[skill.stat]) : 0;
-    const total = base + (computeEquipSkillBonus(c.equipement || {}, skill.name) || 0) + (level === 'forme' || level === 'expert' ? 2 : 0);
-    return { ...skill, level, total };
-  }).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'fr'));
+    const row = check(statKey[skill.stat], skill.name);
+    return { ...skill, ...row };
+  }).sort((a, b) => b.base - a.base || a.name.localeCompare(b.name, 'fr'));
   const caps = Array.isArray(c?.capacites) ? c.capacites : [];
   const langs = Array.isArray(c?.langues) ? c.langues : [];
-  return `<section class="vtt-ms-section"><header><h4>Sauvegardes</h4><span><i class="vtt-ms-save-dot"></i> maîtrisée</span></header><div class="vtt-ms-saves">${saves}</div>${damage ? `<div class="vtt-ms-res-row"><small>Dégâts</small>${damage}</div>` : ''}</section>
-    <section class="vtt-ms-section"><header><h4>Compétences</h4><span>formé · expert</span></header><div class="vtt-ms-skills">${skills.map(skill => `<div class="vtt-ms-skill"><span>${_esc(skill.name)}</span><i>${skill.level === 'expert' ? '◆◆' : skill.level === 'forme' ? '◆' : ''}</i><small style="color:${_STAT_COLOR[skill.stat] || 'var(--text-muted)'}">${_esc(skill.stat || '—')}</small><b class="${skill.total > 0 ? 'pos' : skill.total < 0 ? 'neg' : ''}">${skill.total >= 0 ? '+' : ''}${skill.total}</b></div>`).join('')}</div></section>
+  return `<section class="vtt-ms-section"><header><h4>Sauvegardes</h4><span>Armure et états inclus</span></header><div class="vtt-ms-saves">${saves}</div>${damage ? `<div class="vtt-ms-res-row"><small>Dégâts</small>${damage}</div>` : ''}</section>
     <section class="vtt-ms-section"><header><h4>Capacités</h4><span>${caps.length}</span></header><div class="vtt-ms-capas">${caps.length ? caps.map((cap, index) => { const open = _msOpenCap === index; const kind = capKinds[cap.kind] || cap.kind || 'Autre'; const detail = [cap.usage, cap.cost].filter(Boolean).join(' · '); return `<div class="vtt-ms-capa${open ? ' open' : ''}"><button type="button" data-vtt-fn="_vttMsToggleCap" data-vtt-args="${index}"><span><b>${_esc(cap.nom || 'Capacité')}</b><small><i>${_esc(kind)}</i>${_esc(detail)}</small></span><i>›</i></button>${open && cap.desc ? `<p>${_esc(cap.desc)}</p>` : ''}</div>`; }).join('') : '<div class="vtt-ms-empty">Aucune capacité.</div>'}</div></section>
+    <section class="vtt-ms-section"><header><h4>Compétences</h4><span>Hors bonus ponctuels</span></header>
+      <div class="vtt-ms-skills">${skills.map(skill => `<div class="vtt-ms-skill">
+        <span>${_esc(skill.name)}</span><i>${skill.level === 'expert' ? 'Expert' : skill.level === 'forme' ? 'Formé' : ''}</i>
+        <small style="--sc:${_STAT_COLOR[skill.stat] || 'var(--text-muted)'}">${_esc(skill.stat || '—')}</small>
+        <b>${showMode(skill.effectiveRollMode)}${_msSigned(skill.base)}</b>
+      </div>`).join('')}</div>
+    </section>
     ${langs.length ? `<p class="vtt-ms-languages"><small>Langues</small>${langs.map(lang => _esc(typeof lang === 'string' ? lang : `${lang.nom}${lang.niv ? ` (${lang.niv})` : ''}`)).join(' · ')}</p>` : ''}`;
 }
 
-// Méta runes (icône/couleur) — miroir de RUNE_META (spells.js) pour un rendu de
-// carte identique côté VTT, sans importer le gros module de la fiche.
-// [_VTT_RUNE_META → vtt-constants.js (importé en haut)]
-
 // Chips d'effets clés (dégâts/soin/cibles/zone/durée), calculés avec les helpers
 // natifs du VTT (cache-free → cohérents avec les options d'attaque du VTT).
-function _vttSpellChips(s, c) {
+function _vttSpellChips(s, c, preview) {
   const chips = [];
   const isClassic = s?.designMode === 'classic';
   const types = (Array.isArray(s.types) && s.types.length) ? s.types
@@ -1145,12 +1243,9 @@ function _vttSpellChips(s, c) {
   const runes = s.runes || [];
   const _isLac = runes.includes('Lacération') || (s.afflictionMode === 'laceration' && runes.includes('Affliction'));
   if (types.includes('offensif') || _isLac) {
-    let dmg = _vttSortDmgFormula(s, c);
-    if (isClassic && s.degatsStat && s.degatsStat !== 'none') {
-      const mod = getMod(c, s.degatsStat);
-      if (mod) dmg += `${mod > 0 ? ' +' : ' '}${mod}`;
-    }
-    if (dmg) chips.push({ icon:'⚔️', val: _effectDisplay(s, dmg), color:'#ff6b6b', lbl:'Dégâts infligés' });
+    const hit = preview?.value && !preview.heal;
+    const dmg = hit ? preview.value : _effectDisplay(s, _vttSortDmgFormula(s, c));
+    if (dmg) chips.push({ icon:'⚔️', val:dmg, color:'#ff6b6b', lbl:'Dégâts infligés' + (hit && preview.stat ? ' · ' + preview.stat : '') });
   }
   if (runes.includes('Protection') && runes.includes('Affliction') && !_isLac) {
     const nbProt = runes.filter(r => r === 'Protection').length;
@@ -1165,12 +1260,9 @@ function _vttSpellChips(s, c) {
   const protectionRestoreMode = getProtectionRestoreMode(s);
   if (!(runes.includes('Protection') && runes.includes('Affliction') && !_isLac)
       && (protectionRestoreMode === 'soin' || s.typeSoin || isAmpSupportHeal)) {
-    let soin = _vttSortSoinFormula(s, c);
-    if (isClassic && s.degatsStat && s.degatsStat !== 'none') {
-      const mod = getMod(c, s.degatsStat);
-      if (mod) soin += `${mod > 0 ? ' +' : ' '}${mod}`;
-    }
-    if (soin) chips.push({ icon:'💚', val: _effectDisplay(s, soin), color:'#22c38e', lbl:'Soin' });
+    const heal = preview?.value && preview.heal;
+    const soin = heal ? preview.value : _effectDisplay(s, _vttSortSoinFormula(s, c));
+    if (soin) chips.push({ icon:'💚', val:soin, color:'#22c38e', lbl:'Soin' + (heal && preview.stat ? ' · ' + preview.stat : '') });
   }
   if (protectionRestoreMode === 'mana') {
     chips.push({ icon:'💙', val:`${_calcSortMana(s, c)} PM`, color:'#8b5cf6', lbl:'Régénération de PM' });
@@ -1223,82 +1315,12 @@ function _vttSpellChips(s, c) {
   return chips;
 }
 
-// Carte de sort VTT — même présentation que la fiche perso (classes .cs-spellcard,
-// scope .cs-v3) avec câblage VTT (toggle deck par data-vtt-fn).
-function _vttSpellCardHtml(s, i, c, uid, canEdit, deckCount = 0, deckMax = Infinity) {
-  const runes = s.runes || [];
-  const types = (Array.isArray(s.types) && s.types.length) ? s.types
-              : (s.typeSoin ? ['defensif'] : (s.noyau ? ['offensif'] : []));
-  const action = _vttSpellActionMode(s);
-  const ACTION_CFG = {
-    action:       { label:'⚡ Act.',   color:'#e8b84b' },
-    action_bonus: { label:'✴️ Bonus', color:'#f97316' },
-    reaction:     { label:'🔄 Réac.', color:'#a78bfa' },
-  };
-  const acfg = ACTION_CFG[action];
-  const concentration = runes.includes('Concentration');
-  const ids = (Array.isArray(s.noyauTypeIds) && s.noyauTypeIds.length) ? s.noyauTypeIds
-            : (s.noyauTypeId ? [s.noyauTypeId] : []);
-  const nts = ids.map(id => getDamageTypeById(VS.damageTypes, id)).filter(Boolean);
-  const noyauPills = nts.map(t =>
-    `<span class="cs-spellcard-noyau" style="--c:${t.color||'#888'}" title="Noyau ${_esc(t.label)}">${t.icon||''}</span>`).join('');
-  const typeCol = types.includes('offensif') ? '#ff6b6b' : types.includes('defensif') ? '#22c38e' : '#b47fff';
-  const vs = spellValidationState(s);
-  const valBadge = vs === 'ok'
-    ? `<span class="cs-spellcard-val ok" title="Sort validé par le MJ">✅ Validé</span>`
-    : vs === 'no'
-      ? `<span class="cs-spellcard-val no" title="Sort refusé par le MJ">❌ Refusé</span>`
-      : `<span class="cs-spellcard-val wait" title="Pas encore validé par le MJ">⏳ À valider</span>`;
-  const chips = _vttSpellChips(s, c);
-  const counts = {}; _vttDisplayRunes(runes).forEach(r => { counts[r] = (counts[r]||0)+1; });
-  const runeChips = Object.keys(counts).length ? `<div class="cs-spellcard-runes">${
-    Object.entries(counts).map(([nom, n]) => {
-      const m = _VTT_RUNE_META[nom] || { icon:'•', color:'#888' };
-      return `<span class="cs-runechip" style="--c:${m.color}" title="${_esc(nom)}">${m.icon} ${_esc(nom)}${n>1?` ×${n}`:''}</span>`;
-    }).join('')}</div>` : '';
-  const validationAllows = STATE.isAdmin || vs === 'ok';
-  const alwaysPrepared = isAlwaysPreparedSpell(s);
-  const deckAllows = deckHasRoomFor(s, c.deck_sorts, deckMax);
-  const canActivate = validationAllows && deckAllows;
-  const lockTitle = !validationAllows
-    ? 'Doit être validé par le MJ pour entrer dans le Deck'
-    : !deckAllows
-      ? `Deck plein (${deckCount}/${deckMax}) — retire un sort avant d'en ajouter un`
-      : (s.actif?'Retirer du deck':'Ajouter au deck');
-  const toggle = alwaysPrepared
-    ? '<div class="toggle on is-always" title="Toujours prêt · aucun emplacement consommé"></div>'
-    : canEdit
-    ? `<div class="toggle ${s.actif?'on':''} ${(!canActivate && !s.actif)?'is-locked':''}" data-vtt-fn="_vttToggleMsSort" role="button" aria-pressed="${s.actif ? 'true' : 'false'}" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}"></div>`
-    : `<div class="toggle ${s.actif?'on':''}"></div>`;
-  return `<article class="cs-spellcard ${s.actif?'is-actif':''} ${alwaysPrepared?'is-always-prepared':''} ${vs==='no'?'is-refused':''}" style="--type-col:${typeCol}"
-      data-name="${_esc(_norm(s.nom||''))}" data-cat="${_esc(s.catId||'__none')}" data-actif="${s.actif?1:0}">
-    <header class="cs-spellcard-head">
-      ${toggle}
-      <span class="cs-spellcard-icon">${s.icon ? _esc(s.icon) : '✦'}</span>
-      <div class="cs-spellcard-id">
-        <div class="cs-spellcard-name" title="${_esc(s.nom||'Sans nom')}">${_esc(s.nom||'Sans nom')}</div>
-        <div class="cs-spellcard-sub">
-          ${alwaysPrepared ? '<span class="cs-spellcard-always" title="Ne consomme aucun emplacement">∞ Toujours prêt</span>' : ''}
-          <span class="cs-spellcard-act" style="--c:${acfg.color}">${acfg.label}</span>
-          ${concentration ? `<span class="cs-spellcard-conc" title="Concentration">🧠</span>` : ''}
-          ${noyauPills}
-        </div>
-      </div>
-      <span class="cs-spellcard-pm" title="Coût du sort (ajustement MJ inclus)">${Number.isFinite(parseInt(s.pmOverride)) ? parseInt(s.pmOverride) : (parseInt(s.pm) || 0)}<small>${_esc(spellCostRes(s).label)}</small></span>
-    </header>
-    <div class="cs-spellcard-tags">${valBadge}${chips.map(ch => `<span class="cs-sort-sstat${ch.dim?' cs-sort-sstat--dim':''}" style="--c:${ch.color}"${ch.lbl?` title="${_esc(ch.lbl)}"`:''}>${ch.icon} ${_esc(ch.val)}</span>`).join('')}</div>
-    ${s.effet ? `<p class="cs-spellcard-desc">${_esc(s.effet)}</p>` : ''}
-    ${s.mjNotes ? `<div class="cs-spellcard-mjnote" title="Note / restriction du MJ"><span class="cs-spellcard-mjnote-ic">📌</span><span class="cs-spellcard-mjnote-tx">${_esc(s.mjNotes)}</span></div>` : ''}
-    ${runeChips}
-  </article>`;
-}
-
 // Sort déplié (id ou index) — clic sur la ligne (hors interrupteur de Deck).
 function _vttMsToggleSpell(id) { _msOpenSpell = String(_msOpenSpell) === String(id) ? null : id; if (VS.miniUid) _renderMiniSheet(VS.miniUid); }
 
 // Ligne de sort compacte (refonte) : interrupteur Deck · icône teintée · nom +
 // badges · action + 2 effets · coût. Un clic déplie tout (effets/desc/MJ/runes).
-function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax) {
+function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax, { options, slots, range, setPm, onStage, previews }) {
   const runes = s.runes || [];
   const types = (Array.isArray(s.types) && s.types.length) ? s.types : (s.typeSoin ? ['defensif'] : (s.noyau ? ['offensif'] : []));
   const action = _vttSpellActionMode(s);
@@ -1310,64 +1332,105 @@ function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax) {
   const acfg = ACT[action] || ACT.action;
   const vs = spellValidationState(s);
   const typeCol = types.includes('offensif') ? '#ff6b6b' : types.includes('defensif') ? '#22c38e' : '#b47fff';
-  const chips = _vttSpellChips(s, c);
+  const actual = previews.get(i);
+  const chips = _vttSpellChips(s, c, actual);
   const primary = chips[0] || null;
   const concentration = !!(s.concentration || runes.includes('Concentration'));
   const alwaysPrepared = isAlwaysPreparedSpell(s);
   const validationAllows = STATE.isAdmin || vs === 'ok';
   const deckAllows = deckHasRoomFor(s, c.deck_sorts, deckMax);
   const canActivate = validationAllows && deckAllows;
-  const lockTitle = !validationAllows ? 'Doit être validé par le MJ'
-    : !deckAllows ? `Deck plein (${deckCount}/${deckMax}) — retire un sort` : (s.actif ? 'Retirer du deck' : 'Ajouter au deck');
+  const lockTitle = s.actif ? 'Retirer du deck' : !validationAllows ? 'Doit être validé par le MJ'
+    : !deckAllows ? `Deck plein (${deckCount}/${deckMax}) — retire un sort` : 'Ajouter au deck';
   const toggle = alwaysPrepared
     ? '<span class="vtt-ms-sp-tg always" title="Toujours prêt · aucun emplacement"></span>'
     : canEdit
-      ? `<button type="button" class="vtt-ms-sp-tg${s.actif ? ' on' : ''}${(!canActivate && !s.actif) ? ' lock' : ''}" data-vtt-fn="_vttToggleMsSort" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}" aria-pressed="${!!s.actif}">${_msIco(!validationAllows ? 'lock' : 'check')}</button>`
+      ? `<button type="button" class="vtt-ms-sp-tg${s.actif ? ' on' : ''}${(!canActivate && !s.actif) ? ' lock' : ''}" data-vtt-fn="_vttToggleMsSort" data-vtt-args="${c.id}|${uid}|${i}" title="${lockTitle}" aria-label="${_esc(s.nom)} · ${lockTitle}" aria-pressed="${!!s.actif}">${_msIco(!validationAllows ? 'lock' : 'check')}</button>`
       : `<span class="vtt-ms-sp-tg${s.actif ? ' on' : ''}">${s.actif ? _msIco('check') : ''}</span>`;
-  const cost = spellVM(s, Number(getArmorSetData(c)?.modifiers?.spellPmDelta) || 0);
-  const costHtml = cost.costReduced
-    ? `<s>${cost.pmBase}</s> <b>${cost.pm}</b> ${_esc(cost.resLabel)} <em>−${cost.costReduction}</em>`
-    : `${cost.pm ?? 0} ${_esc(cost.resLabel)}`;
+  const cost = spellVM(s, setPm);
+  const price = actual?.cost ?? cost.pm ?? 0;
+  const reduced = price < cost.pmBase;
+  const costHtml = reduced
+    ? `<s>${cost.pmBase}</s> <b>${price} ${_esc(cost.resLabel)}</b>`
+    : `${price} ${_esc(cost.resLabel)}`;
+  const cooldown = actual?.cooldown > 0 ? plural(actual.cooldown, 'tour') : '';
   const badges = `${concentration ? '<span class="vtt-ms-sp-badge conc" title="Concentration">C</span>' : ''}${alwaysPrepared ? '<span class="vtt-ms-sp-badge inf" title="Toujours prêt">∞</span>' : ''}${vs === 'pending' ? '<span class="vtt-ms-sp-badge wait">À valider</span>' : vs === 'no' ? '<span class="vtt-ms-sp-badge no">Refusé</span>' : ''}`;
+  const binding = spellKey(options[i]);
+  const slot = assignedSpell(options, binding) ? slots.indexOf(binding)+1 : 0;
+  const shortcut = slot ? `<kbd title="Maj + ${slot}">⇧${slot}</kbd>` : '';
+  const reagent = getSpellCastConsumable(s);
+  const component = reagent ? `<span class="vtt-ms-reagent">${_msIco('inv')} ${reagent.qty} × ${_esc(reagent.nom)}${reagent.required ? '' : ' (facultatif)'}</span>` : '';
+  const reach = spellCastRangeLabel(s, range);
   const open = String(_msOpenSpell) === String(s.id || i);
   let expand = '';
   if (open) {
     const counts = {}; _vttDisplayRunes(runes).forEach(r => { counts[r] = (counts[r] || 0) + 1; });
-    const runeChips = Object.keys(counts).length ? `<div class="vtt-ms-sp-chips">${Object.entries(counts).map(([nom, n]) => { const m = _VTT_RUNE_META[nom] || { icon: '•', color: '#888' }; return `<span class="vtt-ms-sp-rune" style="--rc:${m.color}">${m.icon} ${_esc(nom)}${n > 1 ? ` ×${n}` : ''}</span>`; }).join('')}</div>` : '';
-    const allChips = chips.length > 2 ? `<div class="vtt-ms-sp-chips">${chips.map(ch => `<span class="vtt-ms-sp-chip" style="color:${ch.color}">${ch.icon} ${_esc(ch.val)}</span>`).join('')}</div>` : '';
-    expand = `<div class="vtt-ms-sp-x">${allChips}${s.effet ? `<p>${_esc(s.effet)}</p>` : ''}${s.mjNotes ? `<div class="vtt-ms-sp-mjn"><b>Note du MJ</b>${_esc(s.mjNotes)}</div>` : ''}${runeChips}</div>`;
+    const runeChips = Object.keys(counts).length ? `<div class="vtt-ms-sp-chips">${Object.entries(counts).map(([name,n]) =>
+      `<span class="vtt-ms-sp-rune">${_esc(name)}${n > 1 ? ` ×${n}` : ''}</span>`).join('')}</div>` : '';
+    const allChips = chips.map(ch => `<div class="vtt-ms-sp-detail"><span>${_esc(ch.lbl || 'Effet')}</span><b>${_esc(ch.val)}</b></div>`).join('');
+    const assign = canEdit && assignedSpell(options, binding)
+      ? `<label class="vtt-assign-key"><span>Raccourci</span>
+        <select data-char="${_esc(c.id)}" data-spell="${_esc(binding)}" aria-label="Raccourci de ${_esc(s.nom)}" data-vtt-fn="_vttSetSpellSlot" data-vtt-on="change" data-vtt-args="$this">
+          ${_slotOptions(options, slots, slot)}
+        </select></label>` : '';
+    const cast = !cooldown && onStage && assign && validationAllows && (STATE.isAdmin || !VS.session?.combat?.active || s.actif || alwaysPrepared)
+      ? `<button type="button" class="vtt-ms-cast" data-vtt-fn="_vttUseSheetSpell" data-vtt-args="$this"
+          data-char="${_esc(c.id)}" data-spell="${_esc(binding)}">${_msIco('target')} Lancer avec ${_esc(c.nom || 'ce personnage')}</button>` : '';
+    const saving = actual?.suspended ? 'Sort suspendu · lancement gratuit' : reduced ? 'Réduction de l’équipement' : '';
+    const reason = saving ? `<div class="vtt-ms-sp-detail"><span>Coût</span><b>${saving}</b></div>` : '';
+    expand = `<div class="vtt-ms-sp-x">${allChips}${reason}${s.effet ? `<p>${_esc(s.effet)}</p>` : ''}${s.mjNotes ? `<div class="vtt-ms-sp-mjn"><b>Note du MJ</b>${_esc(s.mjNotes)}</div>` : ''}${runeChips}${assign}${cast}</div>`;
   }
   const filterType = types.includes('offensif') ? 'off' : types.includes('defensif') ? 'def' : 'uti';
-  return `<div class="vtt-ms-sp${open ? ' open' : ''}${s.actif ? ' on' : ''}" style="--tc:${typeCol}" data-name="${_esc(_norm(s.nom || ''))}" data-cat="${_esc(s.catId || '__none')}" data-type="${filterType}" data-actif="${s.actif ? 1 : 0}">
-    <div class="vtt-ms-sp-row" data-vtt-fn="_vttMsToggleSpell" role="button" data-vtt-args="${s.id || i}">
-      <span class="vtt-ms-sp-ico">${s.icon ? _esc(s.icon) : '✦'}</span>
-      <div class="vtt-ms-sp-b"><div class="vtt-ms-sp-nm"><span>${_esc(s.nom || 'Sans nom')}</span>${badges}</div><div class="vtt-ms-sp-meta"><span class="vtt-ms-sp-act ${acfg[2]}" style="--ac:${acfg[1]}">${acfg[0]}</span><span class="vtt-ms-sp-cost-label${cost.costReduced ? ' reduced' : ''}" title="${cost.costReduced ? `Coût de base ${cost.pmBase} ${_esc(cost.resLabel)}` : 'Coût du sort'}">${costHtml}</span></div></div>
-      <div class="vtt-ms-sp-main"${primary ? ` style="--fxc:${primary.color}" title="${_esc(primary.lbl || '')}"` : ''}><b>${primary ? `${primary.icon} ${_esc(primary.val)}` : '—'}</b></div>
+  return `<div class="vtt-ms-sp${open ? ' open' : ''}${s.actif ? ' on' : ''}" style="--tc:${typeCol}" data-name="${_esc(_norm([s.nom, acfg[0], ...runes, reagent?.nom].filter(Boolean).join(' ')))}" data-cat="${_esc(s.catId || '__none')}" data-type="${filterType}" data-actif="${s.actif || alwaysPrepared ? 1 : 0}">
+    <div class="vtt-ms-sp-row">
+      <button type="button" class="vtt-ms-sp-open" aria-expanded="${open}" data-vtt-fn="_vttMsToggleSpell" data-vtt-args="${_esc(String(s.id || i))}">
+        <span class="vtt-ms-sp-nm"><span>${_esc(s.nom || 'Sans nom')}</span>${badges}${shortcut}</span>
+        <span class="vtt-ms-sp-main"${primary ? ` style="--fxc:${primary.color}" title="${_esc(primary.lbl || '')}"` : ''}><b>${primary ? _esc(primary.val) : ''}</b></span>
+        <span class="vtt-ms-sp-meta"><span class="vtt-ms-sp-act ${acfg[2]}" style="--ac:${acfg[1]}">${acfg[0]}</span><span class="vtt-ms-sp-cost-label${reduced ? ' reduced' : ''}">${costHtml}</span><span>${reach}</span>${cooldown ? `<span class="vtt-ms-sp-badge wait">Recharge · ${cooldown}</span>` : ''}</span>
+        ${component}
+      </button>
       ${toggle}
     </div>${expand}</div>`;
 }
 
+// Ne pas reconstruire le grimoire au moindre pas, ping ou jet d'un autre joueur.
+let _msSpellState = '';
+function _spellState({ token, ambiguous }) {
+  const combat = VS.session?.combat;
+  return JSON.stringify([token?.id, ambiguous, combat?.active, combat?.round, token?.range,
+    token?.buffs, token?.conditions, token?.spellCooldowns]);
+}
+
+export function _refreshMiniSpells() {
+  if (_miniTab !== 'sorts' || !VS.miniUid || !VS.miniCharId) return;
+  if (_spellState(_miniCaster(VS.miniCharId)) !== _msSpellState) _renderMiniSheet(VS.miniUid);
+}
+
 function _msTabSorts(c, uid, canEdit) {
+  const caster = _miniCaster(c.id);
+  _msSpellState = _spellState(caster);
   const sorts = c?.deck_sorts || [];
   if (!sorts.length) return '<div class="vtt-ms-empty">Aucun sort</div>';
   const deckUsage = getDeckUsage(sorts);
   const deckCount = deckUsage.used, deckMax = calcDeckMax(c);
   const full = deckCount >= deckMax;
   const setPm = Number(getArmorSetData(c)?.modifiers?.spellPmDelta) || 0;
-  const pmTotal = sorts.filter(s => s.actif).reduce((sum, s) => {
-    if (spellCostRes(s).id !== 'pm') return sum;
-    return sum + (spellVM(s, setPm).pm ?? 0);
-  }, 0);
-
-  // Jauge de Deck en segments (+ « toujours prêts » en pointillé).
-  const gauge = `<div class="vtt-ms-deck${full ? ' full' : ''}"><div><b>${deckCount}/${deckMax} sorts préparés</b><small>${pmTotal} PM pour tout lancer${setPm ? ` · ensemble ${setPm > 0 ? '+' : ''}${setPm} PM` : ''}</small></div><div class="vtt-ms-deck-g">${Array.from({ length: deckMax }, (_, k) => `<i class="${k < deckCount ? 'on' : ''}"></i>`).join('')}</div></div>`;
+  const { token, ambiguous } = caster;
+  const range = token ? (_live(token)?.displayRange ?? 1) : _vttBestWeaponRange(c);
+  const bindings = {
+    options:sheetSpellOptions(c), slots:_spellKeys({ characterId:c.id }), setPm,
+    range, onStage:!!token, previews:_sheetSpellValues(token, c, range),
+  };
+  const gauge = `<div class="vtt-ms-deck${full ? ' full' : ''}"><div><b>Deck · ${deckCount}/${deckMax}</b><small>${full ? 'Complet' : plural(deckMax - deckCount, 'place') + (deckMax - deckCount > 1 ? ' libres' : ' libre')}</small></div>
+    <div class="vtt-ms-deck-g">${Array.from({ length: Math.min(deckMax, 40) }, (_, k) => `<i class="${k < deckCount ? 'on' : ''}"></i>`).join('')}</div></div>`;
 
   const chips = [{ key: 'prep', label: 'Préparés' }, { key: 'all', label: 'Tous' }, { key: 'off', label: 'Offensifs' }, { key: 'def', label: 'Défensifs' }, { key: 'uti', label: 'Utilitaires' }];
   if (!chips.some(ch => ch.key === _msSortCat)) _msSortCat = 'prep';
   const filterBar = _msFilterBar('sorts', chips, _msSortQuery);
 
   return `${gauge}${filterBar}
-    <div class="vtt-ms-spellgrid">${sorts.map((s, i) => _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax)).join('')}</div>
+    ${ambiguous ? '<div class="vtt-ms-empty">Sélectionne le pion qui doit lancer les sorts.</div>' : ''}
+    <div class="vtt-ms-spellgrid">${sorts.map((s, i) => _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax, bindings)).join('')}</div>
     <div class="vtt-ms-filter-empty" data-kind="sorts" style="display:none">Aucun sort ne correspond.</div>`;
 }
 
@@ -1535,10 +1598,6 @@ function _msTabInventaire(c, uid, canEdit) {
   const inv = c?.inventaire||[];
   if (!inv.length) return '<div class="vtt-ms-empty">Inventaire vide</div>';
 
-  // Catalogue boutique → images à jour (illustration du catalogue), comme la fiche.
-  _msEnsureShop();
-  const catalog = new Map((_msCraftShop || []).map(it => [it.id, it]));
-
   const equip = c?.equipement||{};
   const cats = { arme:[], armure:[], bijou:[], consommable:[], divers:[] };
 
@@ -1596,27 +1655,33 @@ function _msTabInventaire(c, uid, canEdit) {
         ? `${item.degats}${item.typeArme?' · '+item.typeArme:''}${item.portee?' · '+item.portee:''}`
         : (item.typeArmure ? `${item.typeArmure}${item.ca?' · CA +'+item.ca:''}` : '');
       const stats = _msEquipStatBonuses(item).map(stat => `${stat.abbr} ${_msSigned(stat.value)}`);
-      const traits = _msEquipTraits(item).slice(0, 2);
+      const traits = _msEquipTraits(item);
       const detailLine = [detail, ...stats, ...traits].filter(Boolean).join(' · ') || _msRarityMeta(item).label;
-      const img = getInventoryItemImage(item, item.itemId ? catalog.get(item.itemId) : null);
       const isEquipCat = (cat === 'arme' || cat === 'armure' || cat === 'bijou');
       const rarityColor = _rarColor(item.rarete);
-      html += `<div class="vtt-ms-inv-item vtt-ms-it${isEq?' eq':''}" data-name="${_esc(_norm(item.nom||''))}" data-family="${family}" style="--rar:${rarityColor}">
-        <span class="vtt-ms-it-img" style="--rc:${rarityColor}">${img ? `<img src="${_esc(img)}" alt="" loading="lazy">` : _msIco(catIco)}</span>
-        <div class="vtt-ms-it-b">
-          <div class="vtt-ms-it-nm"><i>◆</i><span title="${_esc(item.nom)}">${_esc(item.nom)}</span></div>
-          <div class="vtt-ms-it-d" title="${_esc(detailLine)}">${_esc(detailLine)}</div>
-        </div>
-        ${total>1?`<span class="vtt-ms-it-q">×${total}</span>`:''}
+      const description = _msNoteText(item.description || item.desc);
+      const ref = `${firstIdx}:${item.itemId || item.id || item.nom}`;
+      html += `<details name="vtt-ms-bag" class="vtt-ms-inv-item vtt-ms-it${isEq?' eq':''}" data-ref="${_esc(ref)}"
+        data-name="${_esc(_norm([item.nom, detailLine, description].join(' ')))}" data-family="${family}" style="--rar:${rarityColor}">
+        <summary>
+          <span class="vtt-ms-it-img" style="--rc:${rarityColor}">${_msItemArt(item, _msIco(catIco))}</span>
+          <span class="vtt-ms-it-b">
+            <span class="vtt-ms-it-nm"><span>${_esc(item.nom)}</span></span>
+            <span class="vtt-ms-it-d">${isEq ? '<em>Porté</em> · ' : ''}${_esc(detailLine)}</span>
+          </span>
+          ${total>1?`<span class="vtt-ms-it-q">×${total}</span>`:''}
+          <i class="vtt-ms-it-arrow" aria-hidden="true">${_msIco('down')}</i>
+        </summary>
+        ${description ? `<p>${_esc(description)}</p>` : ''}
         ${canEdit?`<div class="vtt-ms-it-acts">
-          ${cat === 'consommable' ? `<button type="button" class="vtt-ms-it-btn consume" data-vtt-fn="_vttMsConsumeItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Consommer" aria-label="Consommer">${_msIco('potion')}</button>` : ''}
-          ${isEquipCat && (!isEq || total > 1) ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsEquipPicker" data-vtt-args="${c.id}|${uid}|${idxToEquip}" data-pid="equip-${idxToEquip}" title="Équiper" aria-label="Équiper">${_msIco('equip')}</button>` : ''}
-          ${isEq ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsUnequipAll" data-vtt-args="${c.id}|${uid}|${idxToUnequip}" title="Déséquiper" aria-label="Déséquiper">${_msIco('unlock')}</button>` : ''}
-          <button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsPop" data-vtt-args="send|send-${firstIdx}|${firstIdx}" data-pid="send-${firstIdx}" title="Donner" aria-label="Donner">${_msIco('send')}</button>
-          ${craftCategoryForItem(item) ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsRecycle" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Démonter (récupérer matériaux + traits)" aria-label="Démonter">${_msIco('recycle')}</button>` : ''}
-          <button type="button" class="vtt-ms-it-btn danger" data-vtt-fn="_vttMsDeleteItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Supprimer" aria-label="Supprimer">${_msIco('trash')}</button>
+          ${cat === 'consommable' ? `<button type="button" class="vtt-ms-it-btn consume" data-vtt-fn="_vttMsConsumeItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Consommer" aria-label="Consommer">${_msIco('potion')}Consommer</button>` : ''}
+          ${isEquipCat && (!isEq || total > 1) ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsEquipPicker" data-vtt-args="${c.id}|${uid}|${idxToEquip}" data-pid="equip-${idxToEquip}" title="Équiper" aria-label="Équiper">${_msIco('equip')}Équiper</button>` : ''}
+          ${isEq ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsUnequipAll" data-vtt-args="${c.id}|${uid}|${idxToUnequip}" title="Déséquiper" aria-label="Déséquiper">${_msIco('unlock')}Déséquiper</button>` : ''}
+          <button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsPop" data-vtt-args="send|send-${firstIdx}|${firstIdx}" data-pid="send-${firstIdx}" title="Donner" aria-label="Donner">${_msIco('send')}Donner</button>
+          ${craftCategoryForItem(item) ? `<button type="button" class="vtt-ms-it-btn" data-vtt-fn="_vttMsRecycle" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Démonter (récupérer matériaux + traits)" aria-label="Démonter">${_msIco('recycle')}Démonter</button>` : ''}
+          <button type="button" class="vtt-ms-it-btn danger" data-vtt-fn="_vttMsDeleteItem" data-vtt-args="${c.id}|${uid}|${firstIdx}" title="Supprimer" aria-label="Supprimer">${_msIco('trash')}Supprimer</button>
         </div>`:''}
-      </div>`;
+      </details>`;
     }
   }
   html += '</div>';
@@ -1634,36 +1699,25 @@ const _MS_CRAFT_DD = 11;
 // Type de recette → clé d'icône SVG (_msIco).
 const _MS_CRAFT_TYPE_ICON = { cuisine:'craft', potion:'craft', arme:'combat', armure:'equip', bijou:'sorts' };
 
-let _msCraftRecipes = null;   // recettes chargées (array) | null = pas encore chargé
-let _msCraftLoading = false;
-let _msCraftShop    = null;   // items boutique (chargés à la demande : recettes + images du sac)
+let _msCraftRecipes = null;
+let _msRecipeKey = '', _msRecipeRequest = null;
+const _msRecipeScope = uid => [getCurrentAdventureId(), STATE.user?.uid, uid].join(':');
 let _msCraftConfirm = null;   // id de recette en confirmation inline
 const _msCraftResult  = {};     // id de recette → { win, txt } affiché 6 s sur la carte
-let _msShopLoading  = false;
-
-// Charge le catalogue boutique une fois (cache session) pour résoudre les images
-// d'inventaire à jour (illustration du catalogue), comme la vraie fiche perso.
-async function _msEnsureShop() {
-  if (_msCraftShop !== null || _msShopLoading) return;
-  _msShopLoading = true;
-  try { _msCraftShop = await loadCollection('shop'); }
-  catch { _msCraftShop = []; }
-  finally {
-    _msShopLoading = false;
-    if (VS.miniUid && _miniTab === 'sac') _renderMiniSheet(VS.miniUid);
-  }
-}
-
-// Charge les recettes une fois (cache session). Re-render à l'arrivée des données.
-async function _msEnsureCraftRecipes() {
-  if (_msCraftRecipes !== null || _msCraftLoading) return;
-  _msCraftLoading = true;
-  try { _msCraftRecipes = await loadCollection('recipes'); }
-  catch { _msCraftRecipes = []; }
-  finally {
-    _msCraftLoading = false;
-    if (VS.miniUid && _miniTab === 'sac') _renderMiniSheet(VS.miniUid);
-  }
+// Le cache Firestore sait aussi filtrer la collection déjà chargée en mémoire.
+async function _msEnsureCraftRecipes(uid) {
+  const key = _msRecipeScope(uid);
+  if (_msRecipeKey === key && (_msCraftRecipes !== null || _msRecipeRequest)) return;
+  _msRecipeKey = key;
+  _msCraftRecipes = null;
+  _msCraftConfirm = null;
+  const request = _msRecipeRequest = loadCollectionWhere('recipes', 'acces', 'array-contains', uid);
+  const recipes = await request;
+  if (_msRecipeRequest !== request) return;
+  _msRecipeRequest = null;
+  if (_msRecipeScope(uid) !== key) return;
+  _msCraftRecipes = recipes;
+  if (VS.miniUid === uid && _miniTab === 'sac' && _msSac === 'craft') _renderMiniSheet(uid);
 }
 
 // Recettes connues du personnage : même filtre pour le MJ afin que le segment
@@ -1696,7 +1750,10 @@ function _msRecipeIngrStatus(recipe, counts) {
 }
 
 function _msTabCraft(c, uid, canEdit) {
-  if (_msCraftRecipes === null) { _msEnsureCraftRecipes(); return loadingHtml('Chargement des recettes…', { compact: true }); }
+  if (_msRecipeKey !== _msRecipeScope(uid) || _msCraftRecipes === null) {
+    _msEnsureCraftRecipes(uid);
+    return loadingHtml('Chargement des recettes…', { compact:true });
+  }
 
   const forgeBtn = canEdit
     ? `<button type="button" class="vtt-ms-forge-link vtt-forge-entry" data-vtt-fn="_vttForgeOpen" data-vtt-args="${c.id}|${uid}">${_msIco('craft')} Forger un équipement</button>`
@@ -1748,16 +1805,40 @@ function _msTabCraft(c, uid, canEdit) {
 // craft se limite à consommer les ingrédients (résultat ajouté à la main).
 async function _msBuildCraftResult(recipe) {
   if (!recipe.shopItemId) return null;
-  if (_msCraftShop === null) { try { _msCraftShop = await loadCollection('shop'); } catch { _msCraftShop = []; } }
-  const shopItem = _msCraftShop.find(i => i.id === recipe.shopItemId);
+  const data = await getDocData('shop', recipe.shopItemId);
+  const shopItem = data && { ...data, id:recipe.shopItemId };
   return shopItem ? shopItemToInvEntry(shopItem, { source: 'craft' }) : null;
+}
+
+// Le compteur et le message utilisent la séance du jet, même si la sauvegarde
+// de la besace finit après la fin du live. Une sauvegarde refusée n'arrive pas ici.
+async function _msRecordCraft(c, charId, context, skill, result) {
+  if (context.adventureId !== getCurrentAdventureId()) return;
+  const { d20, total } = result;
+  const { bucket } = context;
+  const authorName = STATE.profile?.pseudo || STATE.profile?.prenom || c.nom || 'Joueur';
+  addDoc(_logCol(), {
+    type:'craft', authorId:STATE.user?.uid || null, authorName,
+    characterId:charId, charName:c.nom || '', statLabel:skill,
+    ...result,
+    ...(bucket.field === 'bySession' ? { statsSessionKey:bucket.key, statsSessionDate:bucket.date } : {}),
+    createdAt:serverTimestamp(),
+  }).catch(err => console.warn('[vtt-mini-fiche] journal de fabrication', err));
+  try {
+    await bumpSkill(charId, c.nom || '', skill, {
+      natural:d20, total, crit:d20 === 20, fumble:d20 === 1, context,
+    });
+  } catch (err) {
+    console.warn('[vtt-mini-fiche] statistique du jet de fabrication', err);
+  }
 }
 
 // Tente le craft : jet d'Artisanat (INT) DD 11. Consomme les ingrédients
 // (succès OU échec) ; ajoute le résultat uniquement si réussi.
 async function _vttMsCraft(charId, uid, recipeId) {
-  if (!_msCanEdit(uid)) return;
+  if (!_msCanEdit(uid) || _msCraftConfirm !== recipeId) return;
   const c = VS.characters[charId]; if (!c) return;
+  if (_msRecipeKey !== _msRecipeScope(uid)) return;
   const recipe = (_msCraftRecipes || []).find(r => r.id === recipeId); if (!recipe) return;
 
   const status = _msRecipeIngrStatus(recipe, _msInvNameCounts(c));
@@ -1784,18 +1865,20 @@ async function _vttMsCraft(charId, uid, recipeId) {
   const d20    = Math.floor(Math.random() * 20) + 1;
   const total  = d20 + mod;
   const passed = d20 !== 1 && (d20 === 20 || total >= _MS_CRAFT_DD);
-  await bumpSkill(c.id, c.nom || '', 'Artisanat', {
-    crit: d20 === 20,
-    fumble: d20 === 1,
-    natural: d20,
-    total,
-  });
+  const context = statsRollContext();
 
   // 3) Nouvel inventaire (ingrédients retirés) + objet appendé si réussite & objet lié.
   const removedIdx = [...removedSet];
   const newInv = oldInv.filter((_, i) => !removedSet.has(i));
   let produced = null;
-  if (passed) { produced = await _msBuildCraftResult(recipe); if (produced) newInv.push(produced); }
+  if (passed) {
+    produced = await _msBuildCraftResult(recipe);
+    if (!produced && recipe.shopItemId) {
+      showNotif('Résultat indisponible en boutique. Les ingrédients ont été conservés.', 'error');
+      return;
+    }
+    if (produced) newInv.push(produced);
+  }
   const historyEntries = status.rows.map(row => makeInventoryHistoryEntry('consume', { nom: row.nom }, row.need, {
     actorUid: STATE.user?.uid || '',
     actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
@@ -1813,28 +1896,20 @@ async function _vttMsCraft(charId, uid, recipeId) {
   const historyPatch = inventoryHistoryPayload(c, historyEntries);
 
   // 4) Réindexe l'équipement (mêmes règles que l'artisan : indices d'origine).
-  c.inventaire = newInv;
+  if (getCurrentAdventureId() !== context.adventureId || c !== VS.characters[charId]
+    || oldInv.length !== c.inventaire?.length || oldInv.some((entry, index) => entry !== c.inventaire[index])) return;
   const sync = syncEquipmentAfterInventoryMutation(c, removedIdx);
 
   try {
     await updateDoc(_chrRef(charId), { inventaire: newInv, equipement: sync.equipement, statsBonus: sync.statsBonus, ...historyPatch });
+    c.inventaire = newInv;
     c.equipement = sync.equipement; c.statsBonus = sync.statsBonus; c.inventoryHistory = historyPatch.inventoryHistory;
   } catch (e) { console.error('[vtt] craft', e); showNotif('Erreur sauvegarde', 'error'); return; }
 
-  // 5) Log VTT (visible par toute la table).
-  const authorName = STATE.profile?.pseudo || STATE.profile?.prenom || c.nom || 'Joueur';
-  addDoc(_logCol(), {
-    type: 'craft', authorId: STATE.user?.uid || null, authorName,
-    characterId: charId || null,
-    characterImage: characterPortraitSrc(c) || null,
-    charName: c.nom || '', recipeName: recipe.nom || '',
-    statLabel: 'Artisanat (INT)', mod, d20, total, dd: _MS_CRAFT_DD, passed,
-    ...(VS.session?.live && VS.session?.statsSessionKey ? {
-      statsSessionKey: VS.session.statsSessionKey,
-      statsSessionDate: VS.session.statsSessionDate || '',
-    } : {}),
-    createdAt: serverTimestamp(),
-  }).catch(() => {});
+  await _msRecordCraft(c, charId, context, 'Artisanat', {
+    characterImage:characterPortraitSrc(c) || null, recipeName:recipe.nom || '',
+    statLabel:'Artisanat (INT)', mod, d20, total, dd:_MS_CRAFT_DD, passed,
+  });
 
   const okMsg = produced ? `✅ ${produced.nom || recipe.nom} crafté !` : '✅ Réussi — ingrédients consommés';
   showNotif(
@@ -1881,7 +1956,7 @@ async function _forgeEnsureData() {
       loadCraftSettings().catch(() => null),
       loadRarities().catch(() => []),
       getDocData('world', 'dice_skills').catch(() => null),
-      (_msCraftShop !== null ? Promise.resolve(_msCraftShop) : loadCollection('shop').catch(() => [])),
+      loadCollection('shop').catch(() => []),
     ]);
     let armorTypes = [];
     try { armorTypes = getArmorTypeOptions() || []; } catch { armorTypes = []; }
@@ -1892,7 +1967,6 @@ async function _forgeEnsureData() {
       shop: Array.isArray(shop) ? shop : [],
       armorTypes,
     };
-    if (_msCraftShop === null) _msCraftShop = _forgeData.shop;
     if (!_forge.armorType) _forge.armorType = armorTypes[0] || '';
   } catch { _forgeData = { formats: [], skills: [], shop: [], armorTypes: ['Légère', 'Intermédiaire', 'Lourde'] }; }
   finally { _forgeLoading = false; if (_forgeOpen) _renderForge(); }
@@ -2140,6 +2214,7 @@ async function _forgeRun() {
 
   // 2) Jet (compétence de discipline) via le moteur.
   const comp = _forgeCompetence(c);
+  const context = statsRollContext();
   const d20 = Math.floor(Math.random() * 20) + 1;
   const res = resolveCraftAttempt({
     inventory: c.inventaire || [], requirements,
@@ -2175,27 +2250,23 @@ async function _forgeRun() {
 
   // 4) Resync équipement (indices retirés) + écriture unique.
   _forgeBusy = true;
-  c.inventaire = newInv;
+
   const sync = syncEquipmentAfterInventoryMutation(c, removedIdx);
   try {
     await updateDoc(_chrRef(charId), { inventaire: newInv, equipement: sync.equipement, statsBonus: sync.statsBonus, ...historyPatch });
+    c.inventaire = newInv;
     c.equipement = sync.equipement; c.statsBonus = sync.statsBonus; c.inventoryHistory = historyPatch.inventoryHistory;
   } catch (e) {
-    console.error('[vtt] forge', e); c.inventaire = oldInv; _forgeBusy = false;
+    console.error('[vtt] forge', e);
     showNotif('Erreur sauvegarde', 'error'); return;
+  } finally {
+    _forgeBusy = false;
   }
-  _forgeBusy = false;
 
-  // 5) Jet de compétence (stats) + log VTT (visible à la table).
-  try { await bumpSkill(c.id, c.nom || '', comp.disc ? `Forge · ${comp.disc}` : 'Forge', { natural: d20, total: res.roll.total, crit: d20 === 20, fumble: d20 === 1 }); } catch (err) { console.warn('[vtt-mini-fiche] statistique du jet de forge', err); }
-  const authorName = STATE.profile?.pseudo || STATE.profile?.prenom || c.nom || 'Joueur';
-  addDoc(_logCol(), {
-    type: 'craft', authorId: STATE.user?.uid || null, authorName, characterId: charId || null,
-    charName: c.nom || '', recipeName: produced?.nom || _forge.name || 'Forge',
-    statLabel: comp.disc ? `Forge · ${comp.disc}` : 'Forge', mod: comp.bonus, d20, total: res.roll.total, dd, passed: res.success,
-    ...(VS.session?.live && VS.session?.statsSessionKey ? { statsSessionKey: VS.session.statsSessionKey, statsSessionDate: VS.session.statsSessionDate || '' } : {}),
-    createdAt: serverTimestamp(),
-  }).catch(() => {});
+  await _msRecordCraft(c, charId, context, comp.disc ? `Forge · ${comp.disc}` : 'Forge', {
+    recipeName:produced?.nom || _forge.name || 'Forge',
+    mod:comp.bonus, d20, total:res.roll.total, dd, passed:res.success,
+  });
 
   const perte = totalRendu > 0 ? 'matériaux en partie récupérés' : 'matériaux perdus';
   _forgeResult = res.success
@@ -2218,7 +2289,10 @@ function _msTabNotes(c, uid, canEdit) {
     const draft = _msNoteDrafts.get(`${c.id}|${i}`);
     return draft ? { ...note, titre: draft.titre, contenu: draft.contenu } : note;
   });
-  let html = `<div class="vtt-ms-notes"><div class="vtt-ms-notes-head"><span><b>Notes</b><small>${notes.length}</small></span>${canEdit ? `<button type="button" class="vtt-ms-note-add" data-vtt-fn="_vttMsAddNote" data-vtt-args="${c.id}|${uid}">${_msIco('plus')} Nouvelle</button>` : ''}</div>`;
+  let html = `<div class="vtt-ms-notes"><div class="vtt-ms-notes-head"><span><b>Notes personnelles</b><small>${notes.length}</small></span>${canEdit ? `<button type="button" class="vtt-ms-note-add" data-vtt-fn="_vttMsAddNote" data-vtt-args="${c.id}|${uid}">${_msIco('plus')} Nouvelle</button>` : ''}</div>`;
+  if (notes.length > 1 || _msNoteQuery) {
+    html += `<label class="vtt-ms-fsearch">${_msIco('search')}<input type="search" class="vtt-ms-fsearch-input" id="vtt-ms-search-notes" aria-label="Rechercher dans les notes" value="${_esc(_msNoteQuery)}" placeholder="Titre, contenu, catégorie…"></label>`;
+  }
   if (!notes.length) return html + `<div class="vtt-ms-empty"><b>Aucune note</b><span>Garde ici ce que tu ne veux pas oublier.</span></div></div>`;
   notes.forEach((note, i) => {
     const open = _msOpenNote === i;
@@ -2239,7 +2313,7 @@ function _msTabNotes(c, uid, canEdit) {
         : `<b class="vtt-ms-note-title-ro">${_esc(note.titre || 'Sans titre')}</b><p class="vtt-ms-note-content">${_esc(_msNoteText(note.contenu)) || '—'}</p><div class="vtt-ms-note-ft"><span></span><button type="button" class="vtt-ms-note-close" data-vtt-fn="_vttMsToggleNote" data-vtt-args="${i}">Fermer</button></div>`}
     </div>`;
   });
-  return html + '</div>';
+  return html + '<div class="vtt-ms-empty" id="vtt-ms-note-none" style="display:none">Aucune note trouvée.</div></div>';
 }
 
 // Autosave du Carnet — lie le titre + le textarea de la note ouverte, écrit sans
@@ -2252,18 +2326,41 @@ const _MS_NOTE_SAVE_MS = 1500;
 const _msNoteTimers = {};
 const _msNoteDrafts = new Map();   // `${charId}|${idx}` → { charId, uid, idx, titre, contenu }
 function _bindMiniNotes(charId, uid) {
+  const search = document.getElementById('vtt-ms-search-notes');
+  if (search) {
+    const rows = Array.from(search.closest('.vtt-ms-notes').querySelectorAll('.vtt-ms-note-card'), (el, i) => {
+      const note = VS.characters[charId]?.notesList?.[i];
+      return { el, text:_norm(el.textContent + ' ' + _msNoteText(note?.contenu)) };
+    });
+    const filter = () => {
+      _msNoteQuery = search.value;
+      const q = _norm(_msNoteQuery.trim());
+      let found = false;
+      for (const { el, text } of rows) {
+        const match = !q || text.includes(q) || el.classList.contains('open');
+        el.style.display = match ? '' : 'none';
+        if (match) found = true;
+      }
+      document.getElementById('vtt-ms-note-none').style.display = found ? 'none' : '';
+    };
+    search.addEventListener('input', filter);
+    filter();
+  }
   const idx = _msOpenNote; if (idx === null || idx === undefined) return;
   const t = document.getElementById(`vtt-ms-nt-t-${idx}`);
   const x = document.getElementById(`vtt-ms-nt-x-${idx}`);
   const key = `${charId}|${idx}`;
-  const onInput = (el) => {
+  const initialText = x?.value;
+  const initialContent = VS.characters[charId]?.notesList?.[idx]?.contenu;
+  const onInput = () => {
     const s = document.getElementById(`vtt-ms-nt-s-${idx}`);
     if (s) { s.textContent = 'Enregistrement…'; s.classList.remove('saved'); }
     const note = VS.characters[charId]?.notesList?.[idx] || {};
     _msNoteDrafts.set(key, {
       charId, uid, idx,
       titre: t ? t.value : (note.titre || ''),
-      contenu: x ? x.value : (note.contenu || ''),
+      // Renommer une note ne doit pas aplatir le texte enrichi de la grande fiche.
+      contenu: x && x.value !== initialText ? x.value : (initialContent || ''),
     });
     clearTimeout(_msNoteTimers[key]);
     _msNoteTimers[key] = setTimeout(() => _msNoteAutosave(key), _MS_NOTE_SAVE_MS);
@@ -2296,11 +2393,11 @@ function _msFlushNoteDrafts() {
 // Texte affiché dans le textarea : si la note vient de l'éditeur riche de la vraie
 // fiche (HTML), on la convertit en texte lisible pour ne pas montrer de balises.
 function _msNoteText(contenu) {
-  if (!contenu) return '';
+  if (!contenu || typeof contenu !== 'string') return '';
   if (!/<[a-z][\s\S]*>/i.test(contenu)) return contenu; // déjà du texte brut
-  const tmp = document.createElement('div');
+  const tmp = document.createElement('template');
   tmp.innerHTML = contenu.replace(/<\/(p|div|li)>/gi, '\n').replace(/<br\s*\/?>/gi, '\n');
-  return (tmp.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+  return (tmp.content.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 async function _vttMsAddNote(charId, uid) {
@@ -2311,6 +2408,7 @@ async function _vttMsAddNote(charId, uid) {
   notes.push({ titre: '', contenu: '', date: new Date().toLocaleDateString('fr-FR') });
   const newIdx = notes.length - 1;
   _msOpenNote = newIdx;
+  _msNoteQuery = '';
   c.notesList = notes;                 // reflet local → note ouverte tout de suite
   if (VS.miniUid) _renderMiniSheet(VS.miniUid);
   setTimeout(() => document.getElementById(`vtt-ms-nt-t-${newIdx}`)?.focus(), 30);
@@ -2355,6 +2453,9 @@ async function _vttMsDeleteNote(charId, uid, idx) {
 
 // ─── Rendu principal ─────────────────────────────────────────────
 
+// Défilement propre à chaque section. Un changement de personnage recrée
+// le contexte pour ne pas appliquer à la fiche suivante une ligne déjà ouverte.
+const _msScroll = new Map();
 function _renderMiniSheet(uid) {
   try { return _renderMiniSheetImpl(uid); }
   catch (e) { _vttPanelError('Mini-fiche', e, 'vtt-mini-panel'); }
@@ -2364,17 +2465,16 @@ function _renderMiniSheetImpl(uid) {
   if (!panel) return;
 
   if (!uid) { _miniRosterUid = null; panel.classList.remove('open', 'closing'); panel.innerHTML = ''; return; }
-  let pres = VS.presence[uid];
-  const playerLabel = pres?.pseudo
-    || (uid === STATE.user?.uid ? (STATE.user?.displayName || STATE.user?.email?.split('@')[0]) : '')
-    || 'Joueur hors ligne';
+  const ownerName = (id, character) => VS.presence[id]?.pseudo
+    || STATE.adventure?.memberProfiles?.[id]?.pseudo || character?.ownerPseudo
+    || (id === STATE.user?.uid ? (STATE.profile?.pseudo || STATE.user?.displayName) : '');
 
   // Favori en tête → sélection d'office du perso favori si aucun choix explicite.
   const rosterUid = _miniRosterUid || (STATE.isAdmin ? uid : (STATE.user?.uid || uid));
   const chars = _msAvailableCharacters(rosterUid);
   if (!chars.length) {
     panel.classList.add('open');
-    panel.innerHTML = `<div class="vtt-ms-empty">Aucun personnage lié pour ${_esc(playerLabel)}.</div>`;
+    panel.innerHTML = `<div class="vtt-ms-empty">Aucun personnage lié pour ${_esc(ownerName(uid) || 'ce joueur')}.</div>`;
     return;
   }
 
@@ -2385,7 +2485,7 @@ function _renderMiniSheetImpl(uid) {
   // Les contrôleurs délégués gardent leurs droits via `_msCanEdit`.
   uid = c?.uid || uid;
   VS.miniUid = uid;
-  pres = VS.presence[uid];
+  const playerLabel = ownerName(uid, c);
   // Sécurité (défense en profondeur) : ne jamais rendre la fiche d'un tiers, même
   // si l'ouverture est déclenchée par ailleurs. Seuls MJ / propriétaire / contrôleur
   // réel (délégation sur CE personnage) sont autorisés.
@@ -2410,13 +2510,21 @@ function _renderMiniSheetImpl(uid) {
 
   const niv = parseInt(c?.niveau) || 1;
   const up  = _msXpUp(c);
-  const deckMax = calcDeckMax(c), du = getDeckUsage(c?.deck_sorts);
-  const invN = (c?.inventaire || []).length;
-  const hasSpells = (c?.deck_sorts || []).length > 0;
-  const TABS = [['combat', 'Combat', 'combat', ''], ['capa', 'Capacités', 'capa', ''], ...(hasSpells ? [['sorts', 'Sorts', 'sorts', `${du.used}/${deckMax}`]] : []), ['sac', 'Sac', 'inv', invN], ['journal', 'Journal', 'journal', '']];
-  if (!TABS.some(([key]) => key === _miniTab)) _miniTab = 'combat';
-  const tabBarHtml = `<nav class="vtt-ms-tabbar" role="tablist" aria-label="Sections de la fiche">${TABS.map(([k, l, icon, badge]) =>
-    `<button type="button" class="vtt-ms-tab${_miniTab === k ? ' active' : ''}" data-vtt-fn="_vttMsTab" data-vtt-args="${k}" role="tab" aria-selected="${_miniTab === k}">${_msIco(icon)}<span class="vtt-ms-tab-lbl">${l}</span>${badge !== '' ? `<small>${badge}</small>` : ''}</button>`).join('')}</nav>`;
+  const tabs = [['combat','Combat'],['capa','Capacités']];
+  if (c?.deck_sorts?.length) tabs.push(['sorts','Sorts']);
+  tabs.push(['sac','Sac'],['journal','Journal']);
+  if (!tabs.some(([key]) => key === _miniTab)) _miniTab = 'combat';
+  const tabBarHtml = `<nav class="vtt-ms-tabbar" role="tablist" aria-label="Sections de la fiche">${tabs.map(([k, label]) =>
+    `<button type="button" class="vtt-ms-tab${_miniTab === k ? ' active' : ''}" data-vtt-fn="_vttMsTab" data-vtt-args="${k}" role="tab" aria-selected="${_miniTab === k}" aria-controls="vtt-ms-current">${label}</button>`).join('')}</nav>`;
+  const previous = panel.querySelector('.vtt-ms-tab-content');
+  const openItem = panel.dataset.character === c.id && previous?.querySelector('.vtt-ms-it[open]')?.dataset.ref;
+  if (panel.dataset.character !== c.id) {
+    _msOpenCap = _msOpenSpell = _msOpenNote = _msCraftConfirm = _msPop = null;
+    _msScroll.clear();
+    _msNoteQuery = '';
+    panel.dataset.character = c.id;
+  } else if (previous) _msScroll.set(previous.dataset.view, previous.scrollTop);
+  const view = _miniTab === 'sac' ? _msSac : _miniTab;
 
   const tabHtml =
       _miniTab === 'sorts' ? _msTabSorts(c, uid, canEdit)
@@ -2431,8 +2539,12 @@ function _renderMiniSheetImpl(uid) {
 
   // Préserve le défilement + le focus/caret (recherches, notes, bourse).
   const ae = document.activeElement, fid = ae && panel.contains(ae) ? ae.id : null;
+  const draft = fid === 'vtt-ms-edit-progress' && ae.dataset.character === c.id ? ae : null;
+  const draftInPop = !!draft?.closest('#vtt-ms-pop');
+  if (draft) draft.dataset.restoring = '1';
   const caret = fid && typeof ae.selectionStart === 'number' ? ae.selectionStart : null;
-  const contentScroll = panel.querySelector('.vtt-ms-tab-content')?.scrollTop || 0;
+  const end = caret != null ? ae.selectionEnd : null;
+  const contentScroll = _msScroll.get(view) || 0;
 
   const xp = parseInt(c?.exp) || 0;
   const xpMax = calcPalier(niv);
@@ -2443,37 +2555,55 @@ function _renderMiniSheetImpl(uid) {
   panel.innerHTML = `
     <div class="vtt-ms-resize" role="separator" aria-orientation="vertical" tabindex="0" title="Glisser pour redimensionner la mini-fiche" aria-label="Redimensionner la mini-fiche"></div>
     <div class="vtt-ms-header">
-      <button type="button" class="vtt-ms-portrait${up ? ' up' : ''}" data-vtt-fn="_vttMsPop" data-vtt-args="xp|xp" data-pid="xp" title="XP ${parseInt(c?.exp) || 0} / ${calcPalier(niv)} — gérer">
-        ${_msRingHtml(c)}
-        ${img ? `<img class="vtt-ms-avatar" src="${_esc(img)}" alt="">` : `<div class="vtt-ms-avatar-init">${init}</div>`}
-        <span class="vtt-ms-niv">Niv. ${niv}${up ? ' ↑' : ''}</span>
-      </button>
+      <div class="vtt-ms-portrait${up ? ' up' : ''}">
+        <button type="button" class="vtt-ms-open-progress" data-vtt-fn="_vttMsPop" data-vtt-args="xp|xp" data-pid="xp" aria-label="Progression : ${xp} sur ${xpMax} XP" title="Gérer la progression">
+          ${_msRingHtml(c)}
+          ${img ? `<img class="vtt-ms-avatar" src="${_esc(img)}" alt="">` : `<div class="vtt-ms-avatar-init">${init}</div>`}
+        </button>
+        <span class="vtt-ms-niv">${_msProgressValue(c,'niveau',canEdit)}</span>
+      </div>
       <div class="vtt-ms-info">
-        <div class="vtt-ms-name"><span>${_esc(c?.nom || 'Personnage')}</span><button type="button" class="vtt-ms-name-sel" data-vtt-fn="_vttMsPop" data-vtt-args="char|char" data-pid="char" title="Changer de personnage">▾</button></div>
+        <button type="button" class="vtt-ms-pick-name" data-vtt-fn="_vttMsPop" data-vtt-args="char|char" data-pid="char" title="Changer de personnage" aria-expanded="${_msPop?.v === 'char'}"><b>${_esc(c?.nom || 'Personnage')}</b><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
         ${(identityText || titleText) ? `<div class="vtt-ms-sub">${identityText}${identityText && titleText ? ' · ' : ''}${titleText ? `<i>${_esc(titleText)}</i>` : ''}</div>` : ''}
-        <div class="vtt-ms-xp-summary"><b>${xp.toLocaleString('fr-FR')}</b><span>/ ${xpMax.toLocaleString('fr-FR')} XP${STATE.isAdmin && playerLabel ? ` · Joueur : ${_esc(playerLabel)}` : ''}</span></div>
+        <div class="vtt-ms-xp-summary"><b>${_msProgressValue(c,'exp',canEdit)}</b><span>/ ${xpMax.toLocaleString('fr-FR')} XP${(STATE.isAdmin || uid !== STATE.user?.uid) && playerLabel ? ` · ${_esc(playerLabel)}` : ''}</span></div>
       </div>
       <div class="vtt-ms-head-actions">
-        <button type="button" class="vtt-ms-full" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${c.id}|${_miniTab === 'journal' ? 'journal' : _miniTab === 'capa' ? 'capacites' : _miniTab}" title="Ouvrir la fiche complète" aria-label="Ouvrir la fiche complète">${_msIco('out')}</button>
+        <button type="button" class="vtt-ms-full" data-vtt-fn="_vttOpenSource" data-vtt-args="char|${c.id}|${_miniTab === 'sac' ? (_msSac === 'gold' ? 'compte' : 'inv') : _miniTab === 'capa' ? 'capacites' : _miniTab}" title="Ouvrir la fiche complète" aria-label="Ouvrir la fiche complète">${_msIco('out')}</button>
         <button type="button" class="vtt-ms-close" data-vtt-fn="_vttToggleMiniSheet" data-vtt-args="${uid}|${c.id}" title="Fermer · C" aria-label="Fermer la mini-fiche">${_msIco('x')}</button>
       </div>
     </div>
     ${roBanner}
-    ${_msStatsFixedHtml(c)}
     ${tabBarHtml}
-    <div class="vtt-ms-tab-content">${tabHtml}</div>
+    <div class="vtt-ms-tab-content" data-view="${view}" role="tabpanel" id="vtt-ms-current">
+      ${['combat','capa'].includes(_miniTab) ? _msStatsFixedHtml(c) : ''}${tabHtml}
+    </div>
     ${_msPopHtml(c, uid)}`;
 
+  hydrateSheetArt(panel);
   // Applique le filtre de l'onglet actif sur le DOM fraîchement rendu.
-  if (_miniTab === 'sac' && _msSac === 'obj') _msApplyInvFilter();
+  if (_miniTab === 'sac' && _msSac === 'obj') {
+    _msApplyInvFilter();
+    if (openItem) {
+      const row = Array.from(panel.querySelectorAll('.vtt-ms-it')).find(el => el.dataset.ref === openItem);
+      if (row) row.open = true;
+    }
+  }
   else if (_miniTab === 'sorts')              _msApplySortFilter();
   else if (_miniTab === 'journal')            _bindMiniNotes(c.id, uid);
   _msInitResize(); _msApplyStoredWidth();
   _syncMiniSheetGeometry();
-  _msInitPop(); _msPlacePop();
-  const popInp = document.getElementById('vtt-ms-xp-add'); if (popInp && _msPop?.v === 'xp') popInp.focus();
-  const content = panel.querySelector('.vtt-ms-tab-content'); if (content) content.scrollTop = contentScroll;
-  if (fid) { const el = document.getElementById(fid); if (el) { el.focus(); try { el.setSelectionRange(caret, caret); } catch { /* noop */ } } }
+  const content = panel.querySelector('.vtt-ms-tab-content');
+  content.scrollTop = contentScroll;
+  _msInitPop();
+  _msPlacePop();
+  if (_msPop) content.addEventListener('scroll', _msPlacePop, { passive:true });
+  const progress = draft && panel.querySelector(`${draftInPop ? '#vtt-ms-pop' : '.vtt-ms-header'} .vtt-ms-progress-value[data-field="${draft.dataset.field}"]`);
+  const focus = progress ? _vttMsEditProgress(progress, draft) : fid && panel.querySelector('#' + CSS.escape(fid));
+  if (focus) {
+    if (fid === 'vtt-ms-xp-add' && !ae.dataset.actionPending) focus.value = ae.value;
+    focus.focus({ preventScroll:true });
+    if (caret != null) focus.setSelectionRange?.(caret, end);
+  } else if (_msPop?.v === 'xp') document.getElementById('vtt-ms-xp-add')?.focus({ preventScroll:true });
 }
 
 let _msGeometryInit = false;
@@ -2509,6 +2639,8 @@ function _syncMiniSheetLaunchers() {
 function _vttToggleMiniSheet(uid, charId = null) {
   const sameCharacter = VS.miniUid === uid && (!charId || VS.miniCharId === charId);
   if (sameCharacter) {
+    _msClosePop();
+    _msFlushNoteDrafts();
     _miniRosterUid = null;
     VS.miniUid = null; VS.miniCharId = null;
     const panel = document.getElementById('vtt-mini-panel');
@@ -2534,11 +2666,12 @@ function _vttToggleMiniSheet(uid, charId = null) {
 
 function _vttSelectMiniChar(uid, charId) {
   if (!_msCanView(uid, charId)) { showNotif('Fiche réservée à son propriétaire.', 'info'); return; }
+  _msFlushNoteDrafts();
   _msPop = null;
   VS.miniUid = VS.characters[charId]?.uid || uid;
   VS.miniCharId = charId;
   // Reset des filtres : l'inventaire/les sorts diffèrent d'un perso à l'autre.
-  _msInvQuery = ''; _msInvCat = 'all'; _msSortQuery = ''; _msSortCat = 'prep'; _msCraftQuery = '';
+  _msInvQuery = ''; _msInvCat = 'all'; _msSortQuery = ''; _msSortCat = 'prep'; _msCraftQuery = ''; _msNoteQuery = '';
   _renderMiniSheet(VS.miniUid);
   _syncMiniSheetLaunchers();
 }
@@ -2615,6 +2748,8 @@ export {
   _msApplyStoredWidth,
   _msBuildEquipItem,
   _msCanEdit,
+  _msCanView,
+  _msAvailableCharacters,
   _msCanEditVitals,
   _msFlushNoteDrafts,
   _msCatItem,
@@ -2631,7 +2766,9 @@ export {
   _msTabNotes,
   _msTabSorts,
   _msToggleEmpty,
-  _msXpSection,
+  _vttMsEditProgress,
+  _vttMsAddXp,
+  _vttMsLevelUp,
   _renderMiniSheet,
   _vttMsAddNote,
   _vttMsCompteAdd,
@@ -2670,7 +2807,6 @@ export {
   _vttMsUnequip,
   _vttMsUnequipAll,
   _vttSelectMiniChar,
-  _vttSpellCardHtml,
   _vttSpellChips,
   _vttToggleMiniSheet,
   _vttToggleMsSort,

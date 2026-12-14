@@ -21,8 +21,9 @@ import { mountNotificationCenter } from './notification-center.js';
 import { spellValidationState } from './spell-deck.js';
 import { STATE } from '../core/state.js';
 import { lsJson } from './local-storage.js';
-import { getDocDataSilent, subscribeCollection, subscribeDoc, subscribeRecentCollection } from '../data/firestore.js';
+import { getDocDataSilent, subscribeActiveQuests, subscribeCollection, subscribeDoc, subscribeRecentCollection } from '../data/firestore.js';
 import { confirmedAgendaSessions, isAgendaSessionUpcoming, agendaSessionTime } from './agenda-sessions.js';
+import { sessionKey } from './campaign-session.js';
 import { subscribeRecentWhere } from '../data/firestore-queries.js';
 import { captureViewContext, restoreViewContext } from './view-context.js';
 
@@ -441,13 +442,31 @@ function _mountSessionNotifications() {
     stop();
     const uid = STATE.user?.uid;
     if (!uid || !STATE.adventure?.id) return;
+    const adventureId = STATE.adventure.id;
+    const seenKey = 'session-reminders:' + adventureId + ':' + uid;
     let known = null; // null = pas encore d'instantané de référence
     _sessionNotifUnsub = subscribeDoc('agenda_session', 'next', (doc) => {
+      if (STATE.adventure?.id !== adventureId || STATE.user?.uid !== uid) return;
       const today = _todayIso();
-      const mine = confirmedAgendaSessions(doc).filter(s =>
-        isAgendaSessionUpcoming(s, today)
-        && (!Array.isArray(s.participantUids) || !s.participantUids.length || s.participantUids.includes(uid)));
-      const current = new Map(mine.map(s => [`${s.questId}|${s.date}|${s.slot}`, s]));
+      const upcoming = confirmedAgendaSessions(doc).filter(s => isAgendaSessionUpcoming(s, today));
+      const mine = upcoming.filter(s =>
+        !Array.isArray(s.participantUids) || !s.participantUids.length || s.participantUids.includes(uid));
+      const current = new Map(mine.map(s => [sessionKey(s), s]));
+      // L'invitation initiale peut précéder l'arrivée dans le groupe. Pour les
+      // relances, suivre la liste explicitement ciblée par le MJ, même hors ligne.
+      const seen = Number(lsJson.get(seenKey, 0));
+      const reminders = Array.isArray(doc?.reminders) ? doc.reminders : [];
+      const pending = reminders.filter(r => r?.at > seen && Array.isArray(r.recipients) && r.recipients.includes(uid))
+        .map(r => ({ ...r, session: upcoming.find(s => sessionKey(s) === r.key) })).filter(r => r.session);
+      if (pending.length) {
+        lsJson.set(seenKey, Math.max(...pending.map(r => r.at)));
+        notifyEvent('session', {
+          message: pending.length === 1
+            ? `Le MJ attend ta réponse pour la séance du ${_sessionLabel(pending[0].session)}.`
+            : `Le MJ attend ta réponse pour ${pending.length} séances.`,
+          page: 'agenda', osTitle: 'Présence à confirmer', osTag: 'grandjdr-reminder',
+        });
+      }
       if (known === null) { known = new Set(current.keys()); return; }
       const fresh = [...current.keys()].filter(key => !known.has(key));
       known = new Set(current.keys());
@@ -468,9 +487,8 @@ function _mountSessionNotifications() {
   start();
 }
 
-// Quêtes : prévenir quand une quête qui me concerne passe à « terminée ».
-// Source quests = session-live (0 lecture une fois amorcée). Pertinence :
-// participants me cite, ou liste vide/absente. 1er instantané = référence.
+// Quêtes : suivre seulement les groupes actifs. À la sortie du filtre,
+// distinguer réussite, échec et suppression sur les seules fiches concernées.
 let _questNotifUnsub = null;
 
 function _mountQuestNotifications() {
@@ -478,30 +496,35 @@ function _mountQuestNotifications() {
   const start = () => {
     stop();
     const uid = STATE.user?.uid;
-    if (!uid || !STATE.adventure?.id) return;
-    let known = null; // null = pas encore d'instantané de référence ; sinon Map id→statut
-    _questNotifUnsub = subscribeCollection('quests', (quests) => {
-      const mine = new Map();
-      (quests || []).forEach(q => {
-        if (!q?.id) return;
-        const parts = q.participants;
-        if (Array.isArray(parts) && parts.length && !parts.includes(uid)) return; // pas pour moi
-        mine.set(q.id, { statut: q.statut || 'active', nom: q.nom || q.titre || 'Une quête' });
-      });
-      if (known === null) { known = new Map([...mine].map(([id, q]) => [id, q.statut])); return; }
-      const done = [...mine].filter(([id, q]) => q.statut === 'terminee' && known.get(id) !== 'terminee');
-      known = new Map([...mine].map(([id, q]) => [id, q.statut]));
+    const adventureId = STATE.adventure?.id;
+    if (!uid || !adventureId) return;
+    let known = new Set();
+    const mine = q => !q?.participants?.length || q.participants.some(p =>
+      (p?.uid || p) === uid || STATE.profile?.uidAliases?.includes(p?.uid || p));
+    const observe = async (quests, confirmed) => {
+      if (!confirmed) return;
+      const active = new Set(quests.map(q => q.id));
+      const left = [...known].filter(id => !active.has(id));
+      known = new Set(quests.filter(mine).map(q => q.id));
+      if (!left.length) return;
+      const closed = await Promise.all(left.map(id => getDocDataSilent('quests', id)));
+      if (_questNotifUnsub !== unsubscribe || STATE.adventure?.id !== adventureId || STATE.user?.uid !== uid) return;
+      const done = closed.filter((q, i) => q?.statut === 'terminee' && mine(q) && !known.has(left[i]));
       if (!done.length) return;
       notifyEvent('quest', {
         message: done.length === 1
-          ? `Quête terminée : ${done[0][1].nom}.`
+          ? `Quête terminée : ${done[0].nom || done[0].titre || 'Une quête'}.`
           : `${done.length} quêtes terminées.`,
         type: 'success',
         osTitle: '🧭 Quête terminée',
         osTag: 'grandjdr-quest',
         duration: 6000,
       });
+    };
+    const unsubscribe = subscribeActiveQuests((quests, confirmed) => {
+      observe(quests, confirmed).catch(error => console.warn('[notifications] Quêtes', error));
     });
+    _questNotifUnsub = unsubscribe;
   };
   document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
   start();
@@ -560,11 +583,9 @@ function _mountLootNotifications() {
   void start();
 }
 
-// Hauts-faits : prévenir quand un nouveau haut-fait est dévoilé. Le secret est
-// STRUCTUREL (les joueurs ne lisent que la collection publique `achievements` ;
-// `achievements_secret` est MJ-only et jamais abonnée ici) → aucun risque de
-// fuite. Source `achievements` = lazy session-live (0 lecture une fois amorcée).
-// 1er instantané = référence silencieuse ; un id nouveau = dévoilement.
+// Ne pas télécharger la galerie ni ses images au démarrage pour la cloche.
+// Seule une publication publique écrit revealedAt. La fenêtre de recouvrement
+// absorbe un décalage d'horloge ; le premier état serveur est silencieux.
 let _achNotifUnsub = null;
 
 function _mountAchievementNotifications() {
@@ -573,9 +594,11 @@ function _mountAchievementNotifications() {
     stop();
     if (!STATE.user?.uid || !STATE.adventure?.id) return;
     let known = null; // null = pas encore de référence ; sinon Set d'ids connus
-    _achNotifUnsub = subscribeCollection('achievements', (items) => {
+    _achNotifUnsub = subscribeRecentCollection('achievements', (items) => {
       const now = new Map();
-      (items || []).forEach(a => { if (a?.id) now.set(a.id, a.nom || a.titre || 'Nouveau haut-fait'); });
+      for (const a of items) {
+        if (a?.id && !a.secret) now.set(a.id, a.nom || a.titre || 'Nouveau haut-fait');
+      }
       if (known === null) { known = new Set(now.keys()); return; }
       const fresh = [...now].filter(([id]) => !known.has(id));
       known = new Set(now.keys());
@@ -590,7 +613,7 @@ function _mountAchievementNotifications() {
         osTag: 'grandjdr-achievement',
         duration: 6000,
       });
-    });
+    }, { field: 'revealedAt', since: new Date(Date.now() - 120_000), max: 16, silent: true });
   };
   document.addEventListener('app:adventure-changed', () => setTimeout(start, 0));
   start();
@@ -602,15 +625,25 @@ function _mountAchievementNotifications() {
 // sont déjà débouncées (agenda.js, 600 ms). 1 doc/joueur (id=uid, champ updatedAt).
 // 1er instantané = référence silencieuse ; une hausse d'updatedAt = mise à jour.
 let _availNotifUnsub = null;
+// Le tableau MJ réutilise cet abonnement plutôt que de relire toute l'équipe.
+let _agendaSnapshot = null;
+export function dashboardAvailability() {
+  return STATE.isAdmin && _agendaSnapshot?.adventure === STATE.adventure?.id
+    ? _agendaSnapshot?.docs ?? null : null;
+}
 
 function _mountAvailabilityNotifications() {
-  const stop = () => { _availNotifUnsub?.(); _availNotifUnsub = null; };
+  const stop = () => { _availNotifUnsub?.(); _availNotifUnsub = null; _agendaSnapshot = null; };
   const start = () => {
     stop();
     if (!STATE.isAdmin || !STATE.user?.uid || !STATE.adventure?.id) return;
     const myUid = STATE.user.uid;
     let known = null; // null = pas de référence ; sinon Map uid → updatedAt
+    const adventure = STATE.adventure.id;
     _availNotifUnsub = subscribeCollection('availabilities', (docs) => {
+      if (STATE.adventure?.id !== adventure || STATE.user?.uid !== myUid || !STATE.isAdmin) return;
+      _agendaSnapshot = { adventure, docs: docs || [] };
+      document.dispatchEvent(new CustomEvent('app:availability-changed'));
       const now = new Map();
       (docs || []).forEach(d => {
         const uid = d?.uid || d?.id;
@@ -1063,6 +1096,7 @@ function _initSearchShortcuts() {
     }
 
     if (event.key !== 'Escape' || !target?.matches?.(LOCAL_SEARCH_SELECTOR) || !target.value) return;
+    if (target.hasAttribute('data-search-own-escape')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     target.value = '';
@@ -1177,7 +1211,18 @@ function _initContextualShortcuts() {
 function _initOverflowNavigation() {
   document.addEventListener('click', (event) => {
     const tab = event.target.closest?.('[role="tab"]');
-    if (tab) requestAnimationFrame(() => tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+    const strip = tab?.closest('[role="tablist"], [data-horizontal-scroll]');
+    if (!strip) return;
+    requestAnimationFrame(() => {
+      // Ne pas faire remonter toute la page pour un onglet déjà visible
+      // (notamment une barre sticky au-dessus d'un panneau avec scroll-padding).
+      if (!tab.isConnected || strip.scrollWidth <= strip.clientWidth) return;
+      const frame = strip.getBoundingClientRect();
+      const bounds = tab.getBoundingClientRect();
+      const left = frame.left + strip.clientLeft;
+      const dx = Math.min(0, bounds.left - left) || Math.max(0, bounds.right - left - strip.clientWidth);
+      if (dx) strip.scrollBy({ left:dx, behavior:'auto' });
+    });
   });
 
   document.addEventListener('wheel', (event) => {

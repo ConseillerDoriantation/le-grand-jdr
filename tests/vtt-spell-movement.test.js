@@ -17,7 +17,7 @@ test('la forge configure le jet de sauvegarde des déplacements imposés', () =>
 test('les anciens sorts de déplacement utilisent Dextérité DD 11 par défaut', () => {
   assert.match(vtt, /saveStat: s\.deplacement\?\.saveStat \|\| 'dexterite'/);
   assert.match(vtt, /parseInt\(s\.deplacement\?\.saveDC, 10\) \|\| 11/);
-  assert.match(vtt, /_vttRollMovementSave\(tgt, opt, d\)/);
+  assert.match(vtt, /_vttRollMovementSave\(tgt, opt, d, cast\)/);
   assert.match(vtt, /passed: d20 === 20 \|\| \(d20 !== 1 && total >= saveDC\)/);
 });
 
@@ -47,9 +47,37 @@ test('les déplacements publient le lancement, le résultat et restent annulable
   assert.match(vtt, /const undo = _captureUndoSnapshot\(srcId, \[tgtId\], \{[\s\S]*positionIds: \[tgtId\], cooldownIds: \[srcId\]/);
   assert.match(vtt, /_vttPublishMovementCast\(src, \[tgtId\], opt, undo/);
   assert.match(vtt, /_vttPublishMovementSave\(tgt, opt, save/);
-  assert.match(vtt, /const moved = save\.passed \? 0 : await _vttApplyDeplacement/);
   assert.match(vtt, /positions\.has\(id\) \? \{[\s\S]*col: t\.col[\s\S]*row: t\.row/);
   assert.match(vtt, /patch\.col = st\.col[\s\S]*patch\.row = st\.row/);
+});
+
+test('un échec du JS programme le déplacement avec la dépense, sans effet local ni journal si le lot échoue', async () => {
+  const body = vtt.match(/^async function _vttCastPushPull\([\s\S]*?^\}/m)?.[0];
+  assert.ok(body);
+  for (const [passed,accepted,expected] of [
+    [true,true, ['commit','cast','save']],
+    [false,true,['prepare:4','commit','move:4','cast','save']],
+    [false,false,['prepare:4','commit']],
+  ]) {
+    const trace = [];
+    const cast = runInNewContext(`${body}\n_vttCastPushPull`,{
+      VS:{tokens:{a:{data:{id:'a'}},b:{data:{id:'b',name:'Cible'}}}},
+      _isAimTargetInRange:()=>true, _captureUndoSnapshot:()=>({}),
+      _tokRef:id=>id, _live:()=>({}), showNotif:()=>{}, plural:n=>String(n),
+      _prepareDirectCast:()=>({
+        patchToken:(id,d)=>{ assert.equal(id,'b'); trace.push('prepare:'+d.col); },
+        commit:async()=>{ trace.push('commit'); return accepted; },
+      }),
+      _vttRollMovementSave:async()=>({passed,saveDC:14}),
+      _forcedDestination:()=>({col:4,row:5,moved:2}),
+      _vttSetTokenGridPosition:(t,col)=>trace.push('move:'+col),
+      _vttMovementStatLabel:()=> 'For', _applyCastStatsDelta:()=>({}),
+      _vttPublishMovementCast:async()=>trace.push('cast'),
+      _vttPublishMovementSave:async()=>trace.push('save'),
+    });
+    await cast('a','b',{},{mode:'push',cells:2});
+    assert.deepEqual(trace,expected);
+  }
 });
 
 test('le déplacement personnel lance un d20 et annonce réussite ou échec critique', () => {

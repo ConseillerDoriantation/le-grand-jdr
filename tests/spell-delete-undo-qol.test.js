@@ -22,11 +22,11 @@ test('une catégorie supprimée et ses rattachements peuvent être restaurés sa
   assert.match(spells, /c\.sort_cats = previousCats;\s*c\.deck_sorts = previousSorts;/s);
 });
 
-test('renommer ou recolorer une catégorie revient à sa valeur précédente en cas d’échec', () => {
-  const rollbacks = spells.match(/c\.sort_cats = previous;/g) || [];
-  assert.ok(rollbacks.length >= 2);
-  assert.match(spells, /async function _renameSortCat[\s\S]*_renderSpellsTab\(c\)/);
-  assert.match(spells, /async function _recolorSortCat[\s\S]*_renderSpellsTab\(c\)/);
+test('édition de catégorie : seul le succès publie le nom et la couleur, le brouillon reste en cas d’échec', () => {
+  const edit = spells.slice(spells.indexOf('async function _saveSortCat('),spells.indexOf('async function _delSortCat('));
+  assert.match(edit,/const c = _getCurrentSpellChar\(\)/);
+  assert.match(edit,/nom, couleur:draft.couleur/);
+  assert.match(edit,/if \(!await trySave\([\s\S]*?\)\) return;\s+c\.sort_cats = cats;[\s\S]*?_catDraft = null/);
 });
 
 test('les quêtes personnelles sont annulables et leurs toggles reviennent en arrière sur erreur', () => {

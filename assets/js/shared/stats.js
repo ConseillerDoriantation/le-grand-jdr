@@ -32,7 +32,7 @@ import { lsJson } from './local-storage.js';
 import {
   statsJournalPrefix, statsJournalKey, serializeStatsJournal, parseStatsJournal, statsJournalReplayDelay,
 } from './stats-journal.js';
-import { patchStatsRollupScopes } from './stats-analysis.js';
+import { patchStatsRollupScopes, savingThrowStats, validD20 } from './stats-analysis.js';
 import { hideRemovedCharacterStats } from './character-removal.js';
 import { buildCombatCorrectionDeltas } from './stats-corrections.js';
 import {
@@ -40,7 +40,6 @@ import {
 } from './stats-pending.js';
 import {
   statsSessionEntryForChar as _sessionEntryForChar,
-  sumStatsSessionsRaw as _sumByDatesRaw,
   removeStatsSessionsFromData,
 } from './stats-session-data.js';
 import { localDayKey } from './format.js';
@@ -211,7 +210,11 @@ if (typeof document !== 'undefined') {
   const flushNow = () => { if (_pending) void flushStats(); };
   document.addEventListener('visibilitychange', () => { if (document.hidden) flushNow(); });
   document.addEventListener('app:page-changed', flushNow);
-  document.addEventListener('app:session-releasing', flushNow);
+  document.addEventListener('app:session-releasing', () => {
+    flushNow();
+    _mem = null;
+    _activeSession = null;
+  });
   window.addEventListener('pagehide', flushNow);
 }
 
@@ -226,12 +229,16 @@ export async function registerStatsSession({ key = '', date = '', startedAt = Da
   return saved;
 }
 
-export async function loadStats() {
+export async function loadStats({ throwOnError = false } = {}) {
   void flushStats();   // la lecture locale inclut alors les compteurs encore en tampon
   _replayOrphanJournals();
   const ref = _statsRef();
   if (!ref) return null;
-  const snap = await getDoc(ref).catch(() => null);
+  const snap = await getDoc(ref).catch(error => {
+    if (throwOnError) throw error;
+    return null;
+  });
+  if (_statsRef()?.path !== ref.path) return null;
   const d = snap?.exists() ? snap.data() : null;
   _mem = hideRemovedCharacterStats(d) || {};
   return d ? _mem : null;
@@ -275,20 +282,22 @@ export async function deleteCharDateStats(charId, dateKey) {
   void flushStats();
   const ref = _statsRef();
   if (!ref || !charId || !dateKey) return false;
-  const snap = await getDoc(ref).catch(() => null);
-  const data = snap?.exists() ? snap.data() : null;
-  const char = data?.chars?.[charId];
-  const bucket = _sessionEntryForChar(char, dateKey);
-  if (!bucket.value) return false;
-  const sum = _sumByDatesRaw(char, [dateKey]);
+  const deletedAt = Date.now();
   try {
-    await setDoc(ref, { chars: { [charId]: {
-      ..._incTree(sum, -1),
-      [bucket.field]: { [dateKey]: deleteField() },
-      vttLogCutoffs: { [dateKey]: Date.now() },
-    } } }, { merge: true });
+    // Même recalcul que pour une séance entière, limité au personnage choisi.
+    // La transaction évite la double soustraction si deux MJ agissent ensemble.
+    const updated = await runTransaction(db, async transaction => {
+      const snap = await transaction.get(ref);
+      const char = snap.exists() && snap.data()?.chars?.[charId];
+      if (!char) return null;
+      const only = { chars: { [charId]:char } };
+      if (!removeStatsSessionsFromData(only, [dateKey], deletedAt)) return null;
+      transaction.update(ref, { [`chars.${charId}`]: char });
+      return char;
+    });
+    if (!updated || ref.path !== _statsRef()?.path) return false;
     await _patchStatsRollup({ removeCharacterSession: { charId, key: dateKey } });
-    _mem = null;
+    if (_mem?.chars && ref.path === _statsRef()?.path) _mem.chars[charId] = updated;
     return true;
   } catch { return false; }
 }
@@ -351,52 +360,6 @@ export async function deleteDatesStats(dates) {
 // Miroir mémoire courant du doc stats (ou null si invalidé). Permet à l'UI de se
 // rafraîchir sans relecture réseau après une mutation qui garde le cache à jour.
 export function peekStats() { return _mem; }
-
-// Finalise la migration historique calculée depuis vttLog. Seuls les records
-// « plus gros coup » doivent être réécrits : les autres corrections restent dans
-// le rollup immuable et sont appliquées à l'affichage aux compteurs futurs.
-export async function applyStatsLegacyRollup(scopes = {}, version = 1) {
-  void flushStats();
-  const ref = _statsRef();
-  if (!ref || !scopes || typeof scopes !== 'object') return false;
-  const patch = { legacyRollupVersion: version, legacyRollupAt: Date.now() };
-  const campaign = scopes['*']?.byCharacter || {};
-  for (const [charId, details] of Object.entries(campaign)) {
-    patch[`chars.${charId}.combat.biggestHit`] = Math.max(0, Number(details?.combat?.biggestHit) || 0);
-  }
-  for (const [scopeKey, detail] of Object.entries(scopes)) {
-    if (scopeKey === '*') continue;
-    for (const [charId, values] of Object.entries(detail?.byCharacter || {})) {
-      const char = _mem?.chars?.[charId];
-      const bucketField = char?.bySession?.[scopeKey] ? 'bySession' : 'byDate';
-      if (!char?.[bucketField]?.[scopeKey]) continue;
-      patch[`chars.${charId}.${bucketField}.${scopeKey}.combat.biggestHit`] = Math.max(0, Number(values?.combat?.biggestHit) || 0);
-    }
-  }
-  try {
-    await updateDoc(ref, patch);
-    if (_mem) {
-      _mem.legacyRollupVersion = version;
-      _mem.legacyRollupAt = patch.legacyRollupAt;
-      for (const [charId, details] of Object.entries(campaign)) {
-        const combat = ((_mem.chars ??= {})[charId] ??= {}).combat ??= {};
-        combat.biggestHit = Math.max(0, Number(details?.combat?.biggestHit) || 0);
-      }
-      for (const [scopeKey, detail] of Object.entries(scopes)) {
-        if (scopeKey === '*') continue;
-        for (const [charId, values] of Object.entries(detail?.byCharacter || {})) {
-          const char = _mem.chars?.[charId];
-          const bucket = char?.bySession?.[scopeKey] || char?.byDate?.[scopeKey];
-          if (bucket) (bucket.combat ??= {}).biggestHit = Math.max(0, Number(values?.combat?.biggestHit) || 0);
-        }
-      }
-    }
-    return true;
-  } catch (error) {
-    console.error('[stats] migration du rollup historique impossible', error);
-    return false;
-  }
-}
 
 export const deleteDateStats = (dateKey) => deleteDatesStats(dateKey ? [dateKey] : []);
 
@@ -473,7 +436,7 @@ export function accAttackDelta(acc, { attackerId, attackerName, targetId, target
       dc[k] = (dc[k] || 0) + v;
     }
   };
-  const trackedRoll = roll !== null && roll !== '' && Number.isFinite(Number(roll)) ? Number(roll) : null;
+  const trackedRoll = validD20(roll) ? Number(roll) : null;
   const trackedResult = result !== null && result !== '' && Number.isFinite(Number(result)) ? Number(result) : null;
   const trackedDamage = dmg > 0 ? Number(dmg) : 0;
   add(attackerId, attackerName, {
@@ -521,7 +484,7 @@ export function accCastDelta(acc, {
   if (support > 0)    bump('combat', 'supportSpells', support);
   if (affliction > 0) bump('combat', 'afflictionSpells', affliction);
   if (control > 0)    bump('combat', 'controlSpells', control);
-  const trackedNatural = natural !== null && natural !== '' && Number.isFinite(Number(natural)) ? Number(natural) : null;
+  const trackedNatural = validD20(natural) ? Number(natural) : null;
   const trackedResult = result !== null && result !== '' && Number.isFinite(Number(result)) ? Number(result) : null;
   if (trackedNatural != null) {
     bump('combat', 'supplementalRolls', 1);
@@ -538,17 +501,6 @@ export function accCastDelta(acc, {
 }
 
 // Applique un delta brut via increment(). sign = +1 (pose) ou −1 (annulation).
-// Récursif : tout NOMBRE (à n'importe quelle profondeur : combat, spells, emotes,
-// byDate.{date}.combat…) devient un increment ; les chaînes (name) sont conservées.
-function _incTree(node, sign) {
-  if (typeof node === 'number') return increment(sign * node);
-  if (node && typeof node === 'object') {
-    const out = {};
-    for (const [k, v] of Object.entries(node)) out[k] = (typeof v === 'string') ? v : _incTree(v, sign);
-    return out;
-  }
-  return node;
-}
 export function applyStatsDelta(delta, sign = 1) {
   if (!delta?.chars || !Object.keys(delta.chars).length) return;
   return _queueStats(p => addStatsIncrement(p, { chars: delta.chars }, sign));
@@ -563,7 +515,10 @@ async function _bumpMaxField(charId, charName, field, val) {
   // Capture le périmètre avant la lecture réseau : terminer la session pendant
   // ce court délai ne doit pas déplacer le record vers le jour générique.
   const bucket = _statsBucket();
-  if (!_mem) _mem = (await loadStats()) || {};
+  const adv = getCurrentAdventureId();
+  if (!adv) return;
+  if (!_mem) await loadStats();
+  if (adv !== getCurrentAdventureId() || !_mem) return;
   const cur = Number(_mem?.chars?.[charId]?.combat?.[field]) || 0;
   const dateCur = Number(_mem?.chars?.[charId]?.[bucket.field]?.[bucket.key]?.combat?.[field]) || 0;
   if (val <= cur && val <= dateCur) return;
@@ -620,13 +575,27 @@ export function bumpEmote(charId, charName, emoteName) {
   } } }));
 }
 
-export function bumpSkill(charId, charName, skill, { crit = false, fumble = false, natural = null, total = null } = {}) {
+// Capture la séance AVANT l'envoi du message, même en cas de réseau lent.
+export function statsRollContext() {
+  return { adventureId: getCurrentAdventureId(), bucket: _statsBucket() };
+}
+
+export function recordSavingThrow(log, context = statsRollContext()) {
+  const saves = savingThrowStats(log);
+  if (!saves || context.adventureId !== getCurrentAdventureId()) return;
+  const { field, key } = context.bucket;
+  return _queueStats(p => addStatsIncrement(p, { chars: { [log.characterId]: {
+    name: log.tokenName || '', saves, [field]: { [key]: { saves } },
+  } } }));
+}
+
+export function bumpSkill(charId, charName, skill, { crit = false, fumble = false, natural = null, total = null, context = statsRollContext() } = {}) {
   if (!charId || !skill) return;
   // Les clés de map (charId, skill) peuvent contenir accents/espaces → on passe
   // par des OBJETS imbriqués (pas des field-paths pointés) pour rester valide.
-  const bucket = _statsBucket();
-  const hasDetail = natural !== null && natural !== '' && total !== null && total !== ''
-    && Number.isFinite(Number(natural)) && Number.isFinite(Number(total));
+  if (context.adventureId !== getCurrentAdventureId()) return;
+  const { bucket } = context;
+  const hasDetail = validD20(natural) && total !== null && total !== '' && Number.isFinite(Number(total));
   const sk = () => ({
     rolls: 1,
     crits: crit ? 1 : 0,

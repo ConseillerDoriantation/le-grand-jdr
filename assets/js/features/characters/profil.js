@@ -1,61 +1,69 @@
-// ══════════════════════════════════════════════════════════════════════════════
-// CHARACTERS / PROFIL.JS — Onglet « Profil » (lecture éditoriale + radar +
-// identité + citation + traits + biographie + visibilité joueurs)
-//
-// Extrait de characters.js. Re-render via le seam charSession.renderTab('profil', …)
-// (équivalent à _renderTabV3('profil', …) — 'profil' ∈ V3_TABS).
-//
-// Le cache de présence (bio rich-text, image, visibilité) et le renderer legacy
-// vivent dans ./tabs.js — on les réutilise (getProfilCacheRef / renderCharProfil).
-//
-// Exporte renderCharProfilV3 (routeur) + les handlers câblés par characters.js
-// (registre data-action / data-change / data-blur).
-// ══════════════════════════════════════════════════════════════════════════════
+// Profil : consultation du récit partagé avec Joueurs. Les modifications
+// des repères sont locales jusqu'à validation ; la biographie garde son
+// propre document et son verrou d'édition.
 import { charSession, charTabGuard } from '../../shared/char-session.js';
 import { STATE } from '../../core/state.js';
-import { updateInCol } from '../../data/firestore.js';
+import { getCurrentAdventureId, updateInCol } from '../../data/firestore.js';
 import { _esc, loadingHtml } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { getCharacterById } from '../../shared/character-state.js';
-import { promptModal } from '../../shared/modal.js';
+import { characterOriginalPhotoFor } from '../../shared/character-media.js';
+import { characterPortraitSrc } from '../../shared/portraits.js';
+import { openImageLightbox } from '../../shared/image-lightbox.js';
+import { PRESENTATION_GROUPS, presentationFlag, presentationGallery, presentationImageUrl } from '../../shared/presentation.js';
+import { CLOUDINARY_ENABLED } from '../../shared/upload-cloudinary.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 import { quillEditorHtml, bindQuillEditors, getQuillHtml, markQuillSaved } from '../../shared/rich-text-quill.js';
-import { renderCharProfil, getProfilCacheRef as _profilCache } from './tabs.js';
-import { saveCharacterProfileBio, onCharacterPagesChange } from '../../shared/character-pages.js';
+import { renderCharProfil, getProfilCacheRef as _profilCache, applyProfilImageUrl } from './tabs.js';
+import { ensureCharacterPage, saveCharacterProfileBio, onCharacterPagesChange } from '../../shared/character-pages.js';
 
-// État module-local
-let _csV3EditingBio = null;
 const PROFILE_BIO_EDITOR_ID = 'profil-bio-rt';
+const TAG_LIMIT = 8;
+const SUGGESTIONS = [
+  'Bienveillant', 'Vengeur', 'Courageux', 'Méfiant', 'Loyal', 'Obsessionnel',
+  'Impulsif', 'Protecteur', 'Solitaire', 'Curieux', 'Ambitieux', 'Charismatique',
+  'Prudent', 'Rusé', 'Empathique', 'Froid', 'Fervent', 'Téméraire',
+];
+const glyphs = {
+  prev:'M15 5l-7 7 7 7', next:'M9 5l7 7-7 7',
+  radar:'M12 2l9 5v10l-9 5-9-5V7zM12 7l4 4-2 6-7-3z',
+  edit:'M15 5l4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15z',
+  eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  external:'M14 4h6v6m0-6L10 14m0-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-5',
+  expand:'M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5',
+  plus:'M12 5v14M5 12h14', close:'M6 6l12 12M6 18 18 6',
+  photo:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM3 17l6-6 4 4 3-3 5 5M16 8h.1',
+};
+const icon = name => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${glyphs[name]}"/></svg>`;
+const tagList = c => (Array.isArray(c.tags) ? c.tags : (_profilCache[c.id]?.tags || [])).filter(t => typeof t === 'string' && t.trim());
+const current = id => charSession.getCurrentCharTab() === 'profil' && charSession.getCurrentChar()?.id === id;
+const editable = id => current(id) && charSession.getCanEditChar();
+const rerender = id => {
+  if (current(id)) charSession.renderTab('profil', charSession.getCurrentChar(), charSession.getCanEditChar());
+};
 
-// Ré-render la fiche quand les bios déportées (characterPages) arrivent — mais
-// jamais pendant une édition (l'éditeur porte l'état non enregistré).
+let _csV3EditingBio = null;
+let _pendingBio = null;
+let _draft = null;
+let _scope = '';
+// null : suivre la couverture de Joueurs, sans changer l’ordre de la galerie.
+let _artIndex = null;
+const _pausedProfiles = new Map();
+let _profileSession;
+
 let _bioReactivityBound = false;
 function _ensureBioReactivity() {
   if (_bioReactivityBound) return;
   _bioReactivityBound = true;
-  onCharacterPagesChange(() => {
-    if (_csV3EditingBio) return;
-    const c = STATE.activeChar;
-    if (c && charSession.getCurrentCharTab?.() === 'profil') {
-      try { charSession.renderTab('profil', c, charSession.getCanEditChar?.() ?? false); } catch (err) { console.warn('[profil] rendu du profil', err); }
-    }
+  onCharacterPagesChange(changedId => {
+    const id = charSession.getCurrentChar()?.id;
+    if (!id || (changedId && changedId !== id) || _csV3EditingBio || _draft || document.activeElement?.closest?.('.pf-picture-form')) return;
+    rerender(id);
   });
 }
 
-const _TAG_PALETTE = [
-  ['rgba(79,140,255,.14)','rgba(79,140,255,.35)','#7fb0ff'],
-  ['rgba(34,195,142,.14)','rgba(34,195,142,.35)','#22c38e'],
-  ['rgba(232,184,75,.14)','rgba(232,184,75,.35)','#e8b84b'],
-  ['rgba(180,127,255,.14)','rgba(180,127,255,.35)','#b47fff'],
-  ['rgba(255,107,107,.14)','rgba(255,107,107,.35)','#ff8080'],
-];
-function _v3TagColor(text) {
-  let h = 0; for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) & 0xffff;
-  return _TAG_PALETTE[h % _TAG_PALETTE.length];
-}
-
-function _renderRadarV3(c) {
-  const statValue = (key) => Math.min(22, (c.stats?.[key] || 8) + (c.statsBonus?.[key] || 0));
+export function profileRadarHtml(c) {
+  const statValue = key => (Number(c.stats?.[key]) || 8) + (Number(c.statsBonus?.[key]) || 0);
   const STATS_K = [
     { k: 'FOR', v: statValue('force') },
     { k: 'DEX', v: statValue('dexterite') },
@@ -64,7 +72,7 @@ function _renderRadarV3(c) {
     { k: 'SAG', v: statValue('sagesse') },
     { k: 'CHA', v: statValue('charisme') },
   ];
-  const cx = 120, cy = 120, R = 80, maxStat = 22, n = STATS_K.length;
+  const cx = 120, cy = 120, R = 80, maxStat = Math.max(22, ...STATS_K.map(stat => stat.v)), n = STATS_K.length;
   const angle = (i) => -Math.PI / 2 + (i * 2 * Math.PI / n);
   const point = (i, v) => {
     const r = (Math.max(0, Math.min(maxStat, v)) / maxStat) * R;
@@ -94,13 +102,10 @@ function _renderRadarV3(c) {
     return `<text class="radar-lbl" x="${lx}" y="${ly}" text-anchor="middle" dy="3">${s.k}</text>
             <text class="radar-val" x="${lx}" y="${ly + 10}" text-anchor="middle" dy="3">${s.v}</text>`;
   }).join('');
-  return `<div class="radar-wrap"><svg class="radar-svg" viewBox="0 0 240 240">
+  return `<div class="radar-wrap"><svg class="radar-svg" role="img" aria-label="${STATS_K.map(s => s.k + ' ' + s.v).join(', ')}" viewBox="0 0 240 240">
     ${rings}${axes}<polygon class="radar-poly" points="${poly}"/>${pts}${lbls}
   </svg></div>`;
 }
-
-// La drop-cap est gérée 100% en CSS (.profil-text > p:first-of-type::first-letter)
-// → rendu fidèle, on ne touche jamais à l'HTML du contenu.
 
 // Champs d'identité par défaut (insérés si absents de c.identity)
 const IDENTITY_DEFAULTS = ['Âge', 'Taille', 'Yeux', 'Cheveux', 'Origine', 'Idéal', 'Lien'];
@@ -110,8 +115,8 @@ const IDENTITY_DEFAULTS = ['Âge', 'Taille', 'Yeux', 'Cheveux', 'Origine', 'Idé
 function _normalizeIdentity(arr) {
   if (!Array.isArray(arr)) return [];
   return arr.map(x => {
-    if (Array.isArray(x) && x[0]) return { k: String(x[0]), v: String(x[1] || '') };
-    if (x && typeof x === 'object' && x.k) return { k: String(x.k), v: String(x.v || '') };
+    if (Array.isArray(x) && x[0]) return { k: String(x[0]), v: String(x[1] ?? '') };
+    if (x && typeof x === 'object' && (x.k || x.key)) return { k: String(x.k || x.key), v: String(x.v ?? x.value ?? '') };
     return null;
   }).filter(Boolean);
 }
@@ -139,349 +144,446 @@ function _loadBiography() {
   return _biographyLoading;
 }
 
-export function renderCharProfilV3(c, canEdit) {
-  _ensureBioReactivity();
-  // Bootstrap pres cache pour récupérer la bio rich-text
-  if (!(c.id in _profilCache)) {
-    try { renderCharProfil(c, canEdit); } catch (err) { console.warn('[profil] rendu du profil', err); }
-  }
-
-  const quote = c.quote || '';
-  const identity = _mergeIdentityDefaults(c.identity);
-  const presCache = _profilCache?.[c.id] || null;
-  const canManageIllustration = STATE.isAdmin;
-  const bioHtml = _biography?.characterBiographyHtml(c, presCache) ?? '';
-  // Source de vérité des traits = c.tags (le V3 écrit dessus via updateInCol
-  // 'characters'). On ne lit presCache.tags QUE si c.tags est absent : sinon un
-  // `tags:[]` périmé du doc players (truthy !) masquait les traits enregistrés.
-  const tags = Array.isArray(c.tags) ? c.tags : (presCache?.tags || []);
-
-  const visEntries = [
-    { k: 'afficherNiveau',    lbl: 'Niveau',           def: true  },
-    { k: 'afficherPV',        lbl: 'PV',               def: true  },
-    { k: 'afficherPM',        lbl: 'PM',               def: true  },
-    { k: 'afficherCA',        lbl: "Classe d'armure",  def: true  },
-    { k: 'afficherOr',        lbl: 'Or',               def: false },
-    { k: 'afficherStats',     lbl: 'Statistiques',     def: true  },
-    { k: 'afficherEquip',     lbl: 'Équipement',       def: true  },
-    { k: 'afficherIdentite',  lbl: 'Identité',         def: true  },
-    { k: 'afficherCitation',  lbl: 'Citation',         def: true  },
-    { k: 'afficherBio',       lbl: 'Biographie',       def: true  },
-    { k: 'afficherTags',      lbl: 'Traits perso.',    def: true  },
-  ];
-
-  const TAG_MAX_V3 = 8;
-  const V3_TAG_SUGGESTIONS = [
-    'Bienveillant','Vengeur','Courageux','Méfiant','Loyal','Obsessionnel',
-    'Impulsif','Protecteur','Solitaire','Curieux','Ambitieux','Charismatique',
-    'Prudent','Rusé','Empathique','Froid','Fervent','Téméraire',
-  ];
-  const tagsLow = tags.map(t => t.toLowerCase());
-  const tagChips = tags.map(t => {
-    const [bg, bd, col] = _v3TagColor(t);
-    const removeBtn = canEdit
-      ? `<button type="button" class="profil-tag-x" title="Retirer" data-action="csV3RemoveProfilTag" data-id="${c.id}" data-tag="${_esc(t)}">×</button>`
-      : '';
-    return `<span class="profil-tag" style="--tag-bg:${bg};--tag-bd:${bd};--tag-c:${col}">${_esc(t)}${removeBtn}</span>`;
-  }).join('');
-
-  const tagsFull = tags.length >= TAG_MAX_V3;
-  const tagEditor = canEdit
-    ? `<div class="profil-tags-editor">
-        <div class="profil-tags-input-row">
-          <input type="text" id="csv3-tag-input-${c.id}" class="profil-tag-input"
-            placeholder="${tagsFull ? `Maximum ${TAG_MAX_V3} traits atteint` : 'Ajouter un trait personnalisé…'}"
-            maxlength="24" ${tagsFull?'disabled':''}
-            data-enter-click="[data-action=csV3AddProfilTagFromInput]" data-esc="clear-blur">
-          <button type="button" class="profil-tag-add-btn" ${tagsFull?'disabled':''}
-            data-action="csV3AddProfilTagFromInput" data-id="${c.id}">Ajouter</button>
+function _profileArt(c, pres, canEdit) {
+  const gallery = presentationGallery(pres, c.photo || characterPortraitSrc(c) || c.photoOriginal);
+  const admin = STATE.isAdmin && canEdit && !_draft && _csV3EditingBio !== c.id;
+  if (!admin && !gallery.length) return '';
+  const fallback = photo => !!(photo?.isPortrait && !pres?.imageUrl && c.photo && !c.photoOriginal);
+  const image = photo => photo?.isPortrait && !pres?.imageUrl && c.photoOriginal ? c.photoOriginal : photo.url;
+  const isPortrait = photo => !!photo?.isPortrait;
+  const index = _artIndex != null && gallery[_artIndex] ? _artIndex : Math.max(0, gallery.findIndex(isPortrait));
+  const selected = gallery[index];
+  const count = gallery.length;
+  return `<figure class="pf-visual">
+    ${selected ? `<button type="button" class="pf-art" data-action="profileZoom" data-id="${_esc(c.id)}" data-portrait="${fallback(selected)}" aria-label="Agrandir l’image">
+      <img src="${_esc(image(selected))}" alt="${_esc(c.nom)}" decoding="async">${icon('expand')}
+    </button>` : `<div class="pf-no-art">${icon('photo')}Aucune illustration</div>`}
+    ${count > 1 ? `<figcaption class="pf-nav">
+      <span aria-live="polite"><b data-art-index>${index + 1} / ${count}</b><span data-art-type>${isPortrait(selected) ? 'Portrait' : 'Illustration'}</span></span>
+      <button type="button" class="pf-btn" data-action="profileStepArt" data-step="-1" aria-label="Image précédente">${icon('prev')}</button>
+      <button type="button" class="pf-btn" data-action="profileStepArt" data-step="1" aria-label="Image suivante">${icon('next')}</button>
+    </figcaption>
+    <div class="pf-gallery" role="group" aria-label="Galerie">${gallery.map((photo,i) =>
+      `<button type="button" data-action="profileGallery" data-portrait="${fallback(photo)}" data-index="${i}"
+        data-type="${isPortrait(photo) ? 'Portrait' : 'Illustration'}" aria-pressed="${i === index}"
+        aria-label="${isPortrait(photo) ? 'Portrait' : 'Image'} ${i + 1} sur ${count}">
+        <img src="${_esc(image(photo))}" alt="" loading="lazy"><span class="theme-night">${i + 1}</span>
+      </button>`).join('')}</div>` : ''}
+    ${admin ? `<details class="pf-art-tools">
+      <summary>${icon('photo')}${pres?.imageUrl ? 'Changer l’illustration' : 'Ajouter une illustration'}</summary>
+      <div class="pf-picture-form">
+        <label>Lien de l’image<input type="url" autocomplete="off" placeholder="https://…" data-input="profilePreview" data-enter-click=".pf-picture-form [data-action=profileApplyImage]"></label>
+        <p data-preview-message role="status">Pour la galerie Joueurs. Le portrait de jeu ne change pas.</p>
+        <img hidden class="pf-preview" alt="Aperçu de la nouvelle illustration">
+        <div class="pf-actions">
+          <button type="button" class="pf-btn primary" data-action="profileApplyImage" data-id="${_esc(c.id)}" disabled>Appliquer</button>
+          ${CLOUDINARY_ENABLED ? `<button type="button" class="pf-btn" data-action="openProfilImageUpload" data-id="${_esc(c.id)}">Fichier…</button>` : ''}
+          ${pres?.imageUrl ? `<button type="button" class="pf-btn danger" data-action="removeProfilImage" data-id="${_esc(c.id)}">Retirer</button>` : ''}
         </div>
-        <details class="profil-tag-suggest-details">
-          <summary>Suggestions rapides</summary>
-          <div class="profil-tag-suggest-row">
-            ${V3_TAG_SUGGESTIONS.map(s => {
-              const used = tagsLow.includes(s.toLowerCase());
-              return `<button type="button" class="profil-tag-suggest ${used?'is-used':''}" ${used||tagsFull?'disabled':''}
-                data-action="csV3AddProfilTag" data-id="${c.id}" data-tag="${_esc(s)}">${_esc(s)}</button>`;
-            }).join('')}
-          </div>
-        </details>
-      </div>`
-    : '';
-
-  // Identité : 7 champs par défaut + éventuels custom. Valeur DIRECTEMENT éditable inline.
-  const identityHtml = identity.map(({ k, v }) => {
-    const isCustom = !IDENTITY_DEFAULTS.includes(k);
-    const safeKey = k.replace(/'/g, "\\'");
-    const valHtml = canEdit
-      ? `<input type="text" class="profil-fact-input" value="${_esc(v)}" placeholder="—"
-          data-id-key="${_esc(k)}"
-          data-blur="csV3SaveIdentityValue" data-id="${c.id}" data-key="${safeKey}"
-          data-enter="blur" data-esc="revert-blur">`
-      : `<span class="profil-fact-v">${v ? _esc(v) : '<span style="color:var(--text-dim)">—</span>'}</span>`;
-    const keyClickable = isCustom && canEdit
-      ? `data-action="csV3RenameIdentity" data-id="${c.id}" data-key="${safeKey}" style="cursor:pointer" title="Renommer / supprimer"`
-      : '';
-    return `<div class="profil-fact">
-      <span class="profil-fact-k" ${keyClickable}>${_esc(k)}${isCustom && canEdit?' <small style="opacity:.5">✎</small>':''}</span>
-      ${valHtml}
-    </div>`;
-  }).join('');
-
-  const editingBio = _csV3EditingBio === c.id;
-  // Verrou d'édition de la bio : le MJ édite toujours ; le joueur propriétaire
-  // seulement si le MJ l'y autorise (défaut = autorisé, pas de régression).
-  const bioLocked = c.bioLocked === true;
-  const canEditBio = _bioEditable(c);
-  const bioLockToggle = STATE.isAdmin
-    ? `<label class="profil-bio-lock" title="Autoriser le joueur (propriétaire) à modifier sa biographie">
-        <input type="checkbox" ${bioLocked ? '' : 'checked'} data-action="csV3ToggleBioLock" data-id="${c.id}">
-        <span>Le joueur peut modifier la biographie</span>
-      </label>`
-    : '';
-  if (!_biography) {
-    // Rendu différé : seulement si la même fiche est encore affichée sur Profil,
-    // avec l'objet et les droits COURANTS (un snapshot a pu remplacer `c`).
-    const still = charTabGuard('profil');
-    _loadBiography().then(() => {
-      if (still()) charSession.renderTab('profil', charSession.getCurrentChar(), charSession.getCanEditChar());
-    }, () => { if (still()) showNotif('Impossible de charger la biographie. Recharge la page.', 'error'); });
-  }
-  const bioBlockHtml = !_biography ? loadingHtml('Chargement de la biographie…', { compact: true }) : `${editingBio && canEditBio
-    ? `<div class="profil-bio-edit">
-        ${quillEditorHtml({ id: PROFILE_BIO_EDITOR_ID, html: bioHtml, minHeight: 220, placeholder: 'Décris ton personnage…' })}
-        <div class="profil-bio-saveactions">
-          <button type="button" class="btn btn-gold btn-sm" data-action="csV3SaveBioRt" data-id="${c.id}">Enregistrer</button>
-          <button type="button" class="btn btn-outline btn-sm" data-action="csV3CancelBio" data-id="${c.id}">Annuler</button>
-        </div>
-      </div>`
-    : `${bioHtml
-        ? richTextContentHtml({ html: bioHtml, className: 'profil-text' })
-        : `<div class="profil-text"><p style="color:var(--text-dim);font-style:italic">Aucune biographie renseignée.</p></div>`}
-      ${canEditBio ? `<button type="button" class="section-action" style="align-self:flex-start;margin-top:6px"
-        data-action="csV3EnterBioEdit" data-id="${c.id}">Modifier la biographie</button>` : ''}`}${bioLockToggle}`;
-  const quoteHtml = canEdit
-    ? `<label class="profil-quote-block">
-        <span class="profil-field-label">Citation</span>
-        <input class="profil-quote profil-quote-edit ${!quote ? 'is-empty' : ''}" type="text"
-        value="${_esc(quote)}"
-        placeholder="Ajoute une citation pour ton personnage…"
-        data-input="_csQuoteToggleEmpty"
-        data-blur="csV3SaveQuote" data-id="${c.id}"
-        data-enter="blur" data-esc="revert-blur">
-      </label>`
-    : (quote ? `<div class="profil-quote-block"><span class="profil-field-label">Citation</span><div class="profil-quote">${_esc(quote)}</div></div>` : '');
-  const tagsBlockHtml = (canEdit || tags.length) ? `<div class="profil-tags-block">
-    ${canEdit ? `<div class="profil-tags-head">
-      <div class="profil-tags-title">🎭 Traits de caractère</div>
-      <span class="profil-tag-counter">${tags.length} / ${TAG_MAX_V3}</span>
-    </div>` : ''}
-    <div class="profil-tags">${tagChips || (canEdit ? '<span class="profil-tags-empty">Aucun trait pour l\'instant</span>' : '')}</div>
-    ${tagEditor}
-  </div>` : '';
-  const heroSub = [c.classe, c.race].filter(Boolean).map(_esc).join(' · ') || 'Identité à préciser';
-  const illustrationCardHtml = (canManageIllustration || presCache?.imageUrl) ? `
-      <div class="profil-side-card profil-illu-card">
-        <h4>🖼️ Illustration page Joueurs</h4>
-        <div class="profil-illu-row">
-          <div class="profil-img-wrap">
-            ${presCache?.imageUrl
-              ? `<img class="profil-img" src="${_esc(presCache.imageUrl)}" alt="">`
-              : `<div class="profil-img profil-img-empty">Aucune image</div>`}
-          </div>
-          <div class="profil-illu-meta">
-            <div class="profil-img-hint">L'image apparaît sur la page Joueurs comme illustration grand format du personnage.</div>
-            ${canManageIllustration ? `<div class="profil-img-actions">
-              <button type="button" class="section-action" style="flex:1" data-action="openProfilImageUpload" data-id="${c.id}">
-                ${presCache?.imageUrl ? '🔄 Changer' : '📷 Upload image'}
-              </button>
-              ${presCache?.imageUrl ? `<button type="button" class="section-action" style="color:var(--crimson-light);border-color:rgba(255,90,126,.3)" data-action="removeProfilImage" data-id="${c.id}" title="Retirer">✕</button>` : ''}
-            </div>` : ''}
-          </div>
-        </div>
-      </div>` : '';
-
-  return `
-  <div class="profil-layout ${editingBio ? 'is-bio-editing' : ''}">
-    <div class="profil-main">
-      <div class="profil-side-card profil-bio-card">
-        <h4>✎ Biographie</h4>
-        ${bioBlockHtml}
       </div>
-      <div class="profil-meta-stack">
-        <section class="profil-hero">
-          <div class="profil-hero-head">
-            <div>
-              <span class="profil-hero-kicker">Profil</span>
-              <h3>${_esc(c.nom || 'Sans nom')}</h3>
-              <p>${heroSub}</p>
-            </div>
-          </div>
-          ${quoteHtml}
-          ${tagsBlockHtml}
-        </section>
-        <div class="profil-side-card profil-identity-card">
-          <h4>📜 Identité</h4>
-          <div class="profil-facts-grid">${identityHtml}</div>
-          ${canEdit ? `<button type="button" class="section-action" style="margin-top:.6rem;width:100%" data-action="csV3AddFact" data-id="${c.id}">＋ Champ personnalisé</button>` : ''}
+    </details>` : ''}
+  </figure>`;
+}
+
+function _visibility(c, pres) {
+  return `<details class="pf-sharing">
+    <summary>${icon('eye')}Visibilité dans Joueurs</summary>
+    <div class="pf-sharing-body">
+      ${pres?.visible === false ? '<p>Cette présentation est masquée dans la galerie.</p>' : ''}
+      ${PRESENTATION_GROUPS.map(group => `<fieldset><legend>${_esc(group.label)}</legend>
+        ${group.note ? `<small>${_esc(group.note)}</small>` : ''}
+        <div>${group.items.map(({ key, label, def }) => `<label>
+          <input type="checkbox" ${presentationFlag(c, pres, key, def) ? 'checked' : ''}
+            data-change="_csV3SaveVisibility" data-id="${_esc(c.id)}" data-key="${key}">${_esc(label)}
+        </label>`).join('')}</div>
+      </fieldset>`).join('')}
+      ${STATE.isAdmin ? `<label class="pf-lock">
+        <input type="checkbox" ${c.bioLocked ? '' : 'checked'} data-change="csV3ToggleBioLock" data-id="${_esc(c.id)}">
+        Le joueur peut modifier sa biographie
+      </label>` : ''}
+    </div>
+  </details>`;
+}
+
+function _story(c, pres) {
+  const content = _biography.characterBiographyHtml(c, pres);
+  const allowed = _bioEditable(c);
+  if (_csV3EditingBio === c.id && allowed) {
+    return `<section class="pf-story profil-bio-edit">
+      <div class="pf-heading"><h3>Biographie</h3>
+        <div class="pf-actions">
+          <button type="button" class="pf-btn" data-action="csV3CancelBio" data-id="${_esc(c.id)}">Annuler</button>
+          <button type="button" class="pf-btn primary" data-action="csV3SaveBioRt" data-id="${_esc(c.id)}">Enregistrer</button>
         </div>
+      </div>
+      ${quillEditorHtml({ id:PROFILE_BIO_EDITOR_ID, html:_pendingBio ?? content, minHeight:280, placeholder:'Décris ton personnage…' })}
+    </section>`;
+  }
+  return `<article class="pf-story">
+    <div class="pf-heading"><h3>Biographie</h3>
+      ${allowed ? `<button type="button" class="pf-btn" data-action="csV3EnterBioEdit" data-id="${_esc(c.id)}" aria-label="Modifier la biographie">${icon('edit')}${content ? 'Modifier' : 'Écrire'}</button>` : ''}
+    </div>
+    ${content ? richTextContentHtml({html:content, className:'pf-prose'}) : `<p class="pf-muted">${allowed ? 'Pas encore de biographie. Commence par un souvenir, un lieu ou une rencontre.' : 'Aucune biographie renseignée.'}</p>`}
+    ${c.bioLocked && !STATE.isAdmin && charSession.getCanEditChar() ? '<p class="pf-muted">Seul le MJ peut modifier cette biographie.</p>' : ''}
+  </article>`;
+}
+
+function _facts(c, canEdit) {
+  const tags = tagList(c);
+  const facts = _mergeIdentityDefaults(c.identity).filter(e => e.v.trim());
+  return `<section class="pf-facts">
+    <div class="pf-heading"><h3>Identité</h3>
+      ${canEdit ? `<button type="button" class="pf-btn" data-action="profileEdit" data-id="${_esc(c.id)}" aria-label="Modifier l’identité, les traits et la citation">${icon('edit')}Modifier</button>` : ''}
+    </div>
+    ${c.quote ? `<blockquote class="pf-quote">« ${_esc(c.quote)} »</blockquote>` : ''}
+    ${tags.length ? `<ul class="pf-tags" aria-label="Traits de caractère">${tags.map(t => `<li>${_esc(t)}</li>`).join('')}</ul>` : ''}
+    ${facts.length ? `<dl>${facts.map(f => `<div><dt>${_esc(f.k)}</dt><dd>${_esc(f.v)}</dd></div>`).join('')}</dl>`
+      : tags.length || c.quote ? '' : `<p class="pf-muted">${canEdit ? 'Âge, origine, traits et citation à renseigner.' : 'Identité non renseignée.'}</p>`}
+  </section>`;
+}
+
+function _factField(f, i) {
+  const remove = !IDENTITY_DEFAULTS.includes(f.k) || f.custom;
+  const name = remove ? `<input data-fact="k" value="${_esc(f.k)}" aria-label="Nom du champ ${i + 1}" placeholder="Nom du champ">` : `<label for="pf-fact-${i}">${_esc(f.k)}</label>`;
+  return `<div class="pf-field" data-fact-index="${i}">${name}
+    <input id="pf-fact-${i}" data-fact="v" value="${_esc(f.v)}" ${remove ? 'aria-label="Valeur du champ ' + (i + 1) + '"' : ''} placeholder="Non renseigné">
+    ${remove ? `<button type="button" class="pf-btn danger" data-action="profileRemoveFact" aria-label="Supprimer le champ ${_esc(f.k || i + 1)}">${icon('close')}</button>` : ''}
+  </div>`;
+}
+
+function _selectedTags(tags) {
+  return tags.map((tag,i) => `<li>${_esc(tag)}<button type="button" data-action="profileRemoveTag" data-index="${i}" aria-label="Retirer ${_esc(tag)}">${icon('close')}</button></li>`).join('');
+}
+
+function _profileEdit(c, draft) {
+  return `<section class="pf-edit" data-id="${_esc(c.id)}">
+    <div class="pf-heading"><h3>Modifier le profil</h3>
+      <div class="pf-actions">
+        <button type="button" class="pf-btn" data-action="profileCancel">Annuler</button>
+        <button type="button" class="pf-btn primary" data-action="profileSave">Enregistrer</button>
       </div>
     </div>
-    <div class="profil-side">
-      <div class="profil-side-card">
-        <h4>🎯 Profil de stats</h4>
-        ${_renderRadarV3(c)}
-      </div>
-      ${illustrationCardHtml}
-      ${canEdit ? `
-      <div class="profil-side-card">
-        <h4>👁️ Visible par les joueurs</h4>
-        <div class="vis-toggles">
-        ${visEntries.map(v => {
-          const cur = presCache?.[v.k];
-          const checked = cur === undefined ? v.def : !!cur;
-          return `<label class="vis-toggle">
-            <span class="vis-toggle-lbl">${_esc(v.lbl)}</span>
-            <input type="checkbox" ${checked?'checked':''}
-              data-change="_csV3SaveVisibility" data-id="${c.id}" data-key="${v.k}">
-            <span class="vis-toggle-track"><span class="vis-toggle-thumb"></span></span>
-          </label>`;
-        }).join('')}
+    <div class="pf-edit-columns">
+      <section><h4>Identité</h4>
+        <div class="pf-fields">${draft.identity.map(_factField).join('')}</div>
+        <button type="button" class="pf-btn add" data-action="profileAddFact">${icon('plus')}Champ personnalisé</button>
+      </section>
+      <section>
+        <label class="pf-caption" for="pf-quote">Citation</label>
+        <textarea id="pf-quote" rows="3" placeholder="Une phrase qui lui ressemble…">${_esc(draft.quote)}</textarea>
+        <h4>Traits de caractère <small data-tag-count>${draft.tags.length} / ${TAG_LIMIT}</small></h4>
+        <ul class="pf-tags">${_selectedTags(draft.tags)}</ul>
+        <div class="pf-tag-form">
+          <input type="text" aria-label="Trait personnalisé" placeholder="Ajouter un trait" maxlength="24" data-enter-click=".pf-tag-form button" data-esc="clear-blur">
+          <button type="button" class="pf-btn" data-action="profileAddTag">Ajouter</button>
         </div>
-      </div>` : ''}
+        <div class="pf-suggest">${SUGGESTIONS.map(s => `<button type="button" data-action="profileAddTag" data-tag="${_esc(s)}">${_esc(s)}</button>`).join('')}</div>
+      </section>
+    </div>
+  </section>`;
+}
+
+export function renderCharProfilV3(c, canEdit) {
+  _ensureBioReactivity();
+  const session = getCurrentAdventureId() + ':' + STATE.user?.uid;
+  const scope = session + ':' + c.id;
+  if (_profileSession !== session) {
+    _pausedProfiles.clear();
+    _profileSession = session;
+  } else if (_scope && _scope !== scope && (_draft || _pendingBio !== null)) {
+    _pausedProfiles.set(_scope, { draft:_draft, bio:_pendingBio });
+  }
+  if (_scope !== scope || !canEdit) {
+    const paused = canEdit && _pausedProfiles.get(scope);
+    _pausedProfiles.delete(scope);
+    _artIndex = null;
+    _draft = paused?.draft && !paused.draft.saved ? paused.draft : null;
+    _pendingBio = paused?.bio ?? null;
+    _csV3EditingBio = _pendingBio !== null ? c.id : null;
+    _scope = scope;
+  }
+  renderCharProfil(c, canEdit);
+  const bioState = ensureCharacterPage(c.id);
+  if (!_biography) {
+    const still = charTabGuard('profil');
+    _loadBiography().then(() => { if (still()) rerender(c.id); }, () => {
+      if (still()) showNotif('Impossible de charger la biographie. Recharge la page.', 'error');
+    });
+  }
+  if (bioState === 'error') {
+    return `<div class="pf-page"><p>Impossible de charger cette biographie.</p>
+      <button type="button" class="pf-btn" data-action="profileRetryBio" data-id="${_esc(c.id)}">Réessayer</button></div>`;
+  }
+  if (!_biography || bioState !== 'ready' || !(c.id in _profilCache)) return loadingHtml('Chargement du profil…', { compact:true });
+  const pres = _profilCache[c.id];
+  const art = _profileArt(c, pres, canEdit);
+  if (_draft || (_csV3EditingBio === c.id && _bioEditable(c))) {
+    return `<div class="pf-page">
+      <div class="pf-work${art ? ' with-art' : ''}">${art}${_draft ? _profileEdit(c, _draft) : _story(c, pres)}</div>
+    </div>`;
+  }
+  return `<div class="pf-page">
+    <div class="pf-layout${art ? '' : ' no-art'}">
+      <aside class="pf-aside">
+        ${art}
+        ${canEdit ? _visibility(c, pres) : ''}
+        <details class="pf-radar"><summary>${icon('radar')}Caractéristiques</summary>${profileRadarHtml(c)}</details>
+      </aside>
+      <div class="pf-reading">
+        ${_facts(c, canEdit)}
+        ${_story(c, pres)}
+      </div>
     </div>
   </div>`;
 }
 
-// Handler édition citation — sauvegarde inline sans modal
-export async function _csV3SaveQuote(charId, value) {
-  const c = getCharacterById(charId); if (!c) return;
-  const trimmed = (value || '').trim();
-  if ((c.quote || '') === trimmed) return;
-  c.quote = trimmed;
-  try { await updateInCol('characters', charId, { quote: trimmed }); }
-  catch (e) { console.warn('[quote save]', e); }
+function _readDraft(root) {
+  if (!_draft || !root) return;
+  _draft.quote = root.querySelector('#pf-quote').value;
+  _draft.identity = [...root.querySelectorAll('.pf-field')].map(field => {
+    const name = field.querySelector('[data-fact=k]');
+    return { k:name ? name.value : field.querySelector('label').textContent, v:field.querySelector('[data-fact=v]').value, custom:!!name };
+  });
 }
-async function _csV3CommitTags(charId, nextTags) {
-  const c = getCharacterById(charId); if (!c) return;
-  c.tags = nextTags;
-  if (_profilCache?.[charId]) _profilCache[charId].tags = nextTags;
-  try { await updateInCol('characters', charId, { tags: nextTags }); }
-  catch (e) { console.warn('[tags save]', e); }
-  if (charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, true);
+
+function _syncTags(edit, focus = false) {
+  if (!_draft || !edit) return;
+  const tags = _draft.tags, full = tags.length >= TAG_LIMIT;
+  edit.querySelector('.pf-tags').innerHTML = _selectedTags(tags);
+  edit.querySelector('[data-tag-count]').textContent = tags.length + ' / ' + TAG_LIMIT;
+  edit.querySelectorAll('.pf-tag-form input, .pf-tag-form button, .pf-suggest button').forEach(el => {
+    el.disabled = full || tags.some(t => t.toLowerCase() === el.dataset.tag?.toLowerCase());
+  });
+  const input = edit.querySelector('.pf-tag-form input');
+  if (focus && !full) input.focus({ preventScroll:true });
 }
-export async function _csV3AddProfilTag(charId, value) {
-  const t = (value || '').trim(); if (!t) return;
-  const c = getCharacterById(charId); if (!c) return;
-  const cur = (Array.isArray(c.tags) ? c.tags : (_profilCache?.[charId]?.tags || [])).slice();
-  if (cur.length >= 8) return;
-  if (cur.some(x => x.toLowerCase() === t.toLowerCase())) return;
-  cur.push(t);
-  await _csV3CommitTags(charId, cur);
-}
-export async function _csV3AddProfilTagFromInput(charId) {
-  const input = document.getElementById(`csv3-tag-input-${charId}`);
-  if (!input) return;
-  const val = input.value.trim();
-  if (!val) { input.focus(); return; }
-  await _csV3AddProfilTag(charId, val);
-}
-export async function _csV3RemoveProfilTag(charId, value) {
-  const t = (value || '').trim(); if (!t) return;
-  const c = getCharacterById(charId); if (!c) return;
-  const cur = (Array.isArray(c.tags) ? c.tags : (_profilCache?.[charId]?.tags || [])).slice();
-  const next = cur.filter(x => x.toLowerCase() !== t.toLowerCase());
-  if (next.length === cur.length) return;
-  await _csV3CommitTags(charId, next);
-}
-// Sauvegarde la VALEUR d'un champ identité (defaults ou custom) directement depuis l'input.
-// Ne re-render PAS la fiche pour éviter de perdre le focus pendant la saisie.
-export async function _csV3SaveIdentityValue(charId, key, value) {
-  const c = getCharacterById(charId); if (!c) return;
-  const merged = _mergeIdentityDefaults(c.identity);
-  const trimmed = (value || '').trim();
-  const old = (merged.find(e => e.k === key)?.v) || '';
-  if (old === trimmed) return;
-  // Schéma Firestore-friendly : array d'objets {k,v}. On ne stocke que les
-  // defaults qui ont une valeur + tous les customs.
-  const next = merged
-    .map(e => e.k === key ? { k: e.k, v: trimmed } : e)
-    .filter(e => IDENTITY_DEFAULTS.includes(e.k) ? !!e.v : true);
-  c.identity = next;
-  try { await updateInCol('characters', charId, { identity: next }); }
-  catch (e) {
-    console.warn('[identity save]', e);
-    showNotif('Erreur de sauvegarde.', 'error');
+
+function _addTag(btn) {
+  const edit = btn.closest('.pf-edit');
+  if (!_draft || !edit || _draft.tags.length >= TAG_LIMIT) return;
+  const input = edit.querySelector('.pf-tag-form input');
+  const tag = btn.dataset.tag || input.value.trim();
+  if (!tag) { input.focus(); return; }
+  if (_draft.tags.some(t => t.toLowerCase() === tag.toLowerCase())) {
+    showNotif('Ce trait est déjà présent.', 'info'); return;
   }
+  _draft.tags.push(tag);
+  if (!btn.dataset.tag) input.value = '';
+  _syncTags(edit, !btn.dataset.tag);
 }
-// Renomme / supprime un champ CUSTOM (les defaults ne sont pas renommables)
-export async function _csV3RenameIdentity(charId, key) {
-  if (IDENTITY_DEFAULTS.includes(key)) return;
-  const c = getCharacterById(charId); if (!c) return;
-  const newK = await promptModal(`Renommer "${_esc(key)}" <span style="opacity:.7;font-size:.85em">(vide = supprimer)</span> :`, { title: 'Renommer', default: key });
-  if (newK === null) return;
-  const trimmed = newK.trim();
-  let next = _normalizeIdentity(c.identity);
-  if (!trimmed) {
-    next = next.filter(e => e.k !== key);
-  } else {
-    next = next.map(e => e.k === key ? { k: trimmed, v: e.v } : e);
+
+async function _saveProfile(btn) {
+  const edit = btn.closest('.pf-edit'), id = edit?.dataset.id;
+  if (!_draft || !editable(id) || _draft.saving) return;
+  const c = charSession.getCurrentChar();
+  _readDraft(edit);
+  if (edit.querySelector('.pf-tag-form input').value.trim() && _draft.tags.length < TAG_LIMIT) _addTag(edit.querySelector('.pf-tag-form button'));
+  const keys = new Set(), identity = [];
+  for (const [i, field] of _draft.identity.entries()) {
+    const k = field.k.trim(), v = field.v.trim();
+    if (!k && !v) continue;
+    if (!k || keys.has(k.toLowerCase())) {
+      showNotif(k ? 'Ce nom de champ est déjà utilisé.' : 'Donne un nom au champ personnalisé.', 'error');
+      edit.querySelectorAll('.pf-field')[i].querySelector('input').focus(); return;
+    }
+    keys.add(k.toLowerCase());
+    if (v || field.custom) identity.push({ k, v });
   }
-  c.identity = next;
-  try { await updateInCol('characters', charId, { identity: next }); }
-  catch (e) { console.warn('[identity rename]', e); }
-  if (charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, true);
+  const patch = {};
+  if (_draft.quote.trim() !== (c.quote || '')) patch.quote = _draft.quote.trim();
+  if (JSON.stringify(identity) !== JSON.stringify(_draft.initialIdentity)) patch.identity = identity;
+  if (JSON.stringify(_draft.tags) !== JSON.stringify(tagList(c))) patch.tags = _draft.tags.slice();
+  if (!Object.keys(patch).length) { _draft = null; rerender(id); return; }
+  const draft = _draft;
+  draft.saving = true; edit.inert = true;
+  try {
+    await updateInCol('characters', id, patch);
+    draft.saved = true;
+    if (_draft !== draft) return;
+    Object.assign(c, patch);
+    if (current(id)) Object.assign(charSession.getCurrentChar(), patch);
+    _draft = null;
+    rerender(id); showNotif('Profil enregistré.', 'success');
+  } catch (error) {
+    console.warn('[profil] enregistrement', error);
+    showNotif('Enregistrement impossible. Les modifications restent dans le formulaire.', 'error');
+  } finally { draft.saving = false; edit.inert = false; }
 }
-// Ajoute un champ identité custom
-export async function _csV3AddFact(charId) {
-  const c = getCharacterById(charId); if (!c) return;
-  const k = (await promptModal('Nom du champ (ex: Bras-droit, Phobie…) :', { title: 'Nouveau champ', required: true })); if (!k?.trim()) return;
-  const v = (await promptModal('Valeur :', { title: 'Nouveau champ' })) || '';
-  const next = _normalizeIdentity(c.identity);
-  next.push({ k: k.trim(), v: v.trim() });
-  c.identity = next;
-  try { await updateInCol('characters', charId, { identity: next }); }
-  catch (e) { console.warn('[identity add]', e); }
-  if (charSession.getCurrentCharTab() === 'profil') charSession.renderTab('profil', c, true);
+
+function _previewImage(input) {
+  const panel = input.closest('.pf-picture-form');
+  const preview = panel.querySelector('.pf-preview');
+  const button = panel.querySelector('[data-action=profileApplyImage]');
+  const message = panel.querySelector('[data-preview-message]');
+  const url = presentationImageUrl(input.value);
+  clearTimeout(input._profileTimer);
+  button.disabled = true; preview.hidden = true;
+  preview.onload = preview.onerror = null;
+  preview.removeAttribute('src');
+  message.textContent = !input.value.trim() ? 'Pour la galerie Joueurs. Le portrait de jeu ne change pas.'
+    : !url ? 'Utilise un lien vers une image.' : 'Vérification de l’image…';
+  if (!url) return;
+  input._profileTimer = setTimeout(() => {
+    if (!input.isConnected) return;
+    preview.onload = () => {
+      preview.hidden = false;
+      button.disabled = false;
+      message.textContent = 'Aperçu de la nouvelle illustration';
+    };
+    preview.onerror = () => { message.textContent = 'Image inaccessible. Vérifie le lien.'; };
+    preview.src = url;
+  }, 360);
 }
-// Le MJ édite toujours ; le joueur propriétaire seulement si non verrouillé.
+
+async function _applyPreview(btn) {
+  const panel = btn.closest('.pf-picture-form');
+  const src = panel.querySelector('.pf-preview').getAttribute('src');
+  if (btn.disabled || !src || !STATE.isAdmin || !editable(btn.dataset.id)) return;
+  panel.inert = true;
+  const oldIndex = _artIndex;
+  _artIndex = null;
+  try { await applyProfilImageUrl(btn.dataset.id, src); }
+  catch (error) {
+    _artIndex = oldIndex;
+    console.warn('[profil] remplacement de l’illustration', error);
+    showNotif('Impossible de remplacer l’illustration.', 'error');
+  } finally { panel.inert = false; }
+}
+
+function _selectArt(btn) {
+  if (!btn) return;
+  const fig = btn.closest('.pf-visual');
+  const main = fig.querySelector('.pf-art');
+  const buttons = fig.querySelectorAll('.pf-gallery button');
+  _artIndex = Number(btn.dataset.index);
+  main.querySelector('img').src = btn.querySelector('img').src;
+  main.dataset.portrait = btn.dataset.portrait;
+  fig.querySelector('[data-art-index]').textContent = `${_artIndex + 1} / ${buttons.length}`;
+  fig.querySelector('[data-art-type]').textContent = btn.dataset.type;
+  buttons.forEach(el => el.setAttribute('aria-pressed',String(el === btn)));
+}
+
+function _stepArt(btn, offset) {
+  const buttons = btn.closest('.pf-visual').querySelectorAll('.pf-gallery button');
+  if (buttons.length < 2) return;
+  const currentIndex = Array.from(buttons).findIndex(b => b.getAttribute('aria-pressed') === 'true');
+  const next = buttons[(currentIndex + offset + buttons.length) % buttons.length];
+  _selectArt(next);
+  if (btn.matches('[data-action=profileGallery]')) next.focus({ preventScroll:true });
+}
+
+async function _zoomArt(btn) {
+  const img = btn.querySelector('img');
+  const src = btn.dataset.portrait === 'true'
+    ? await characterOriginalPhotoFor(charSession.getCurrentChar())
+    : img.src;
+  if (btn.isConnected) openImageLightbox({ src:src || img.src, alt:img.alt });
+}
+
+export const profileActions = {
+  profileEdit(btn) {
+    const id = btn.dataset.id;
+    if (!editable(id)) return;
+    const c = charSession.getCurrentChar();
+    const identity = _mergeIdentityDefaults(c.identity);
+    _draft = {
+      id, identity, quote:c.quote || '', tags:tagList(c),
+      initialIdentity:identity.filter(f => f.v || !IDENTITY_DEFAULTS.includes(f.k)),
+    };
+    rerender(id);
+    document.querySelector('.pf-edit .pf-field input')?.focus({ preventScroll:true });
+  },
+  profileAddFact(btn) {
+    const panel = btn.closest('.pf-edit');
+    const rows = panel.querySelector('.pf-fields');
+    rows.insertAdjacentHTML('beforeend',_factField({ k:'', v:'' }, rows.childElementCount));
+    rows.lastElementChild.querySelector('input').focus();
+    _readDraft(panel);
+  },
+  profileRemoveFact(btn) {
+    const panel = btn.closest('.pf-edit');
+    btn.closest('.pf-field')?.remove();
+    _readDraft(panel);
+  },
+  profileAddTag:_addTag,
+  profileRemoveTag(btn) {
+    if (!_draft) return;
+    _draft.tags.splice(Number(btn.dataset.index), 1);
+    _syncTags(btn.closest('.pf-edit'));
+  },
+  profileCancel() { if (_draft) { const id = _draft.id; _draft = null; rerender(id); } },
+  profileRetryBio(btn) {
+    if (!current(btn.dataset.id)) return;
+    ensureCharacterPage(btn.dataset.id, true);
+    rerender(btn.dataset.id);
+  },
+  profileSave:_saveProfile,
+  profileApplyImage:_applyPreview,
+  profileZoom:_zoomArt,
+  profileGallery:_selectArt,
+  profileStepArt:btn => _stepArt(btn,Number(btn.dataset.step)),
+  profilePreview:_previewImage,
+  csV3EnterBioEdit:btn => _csV3EnterBioEdit(btn.dataset.id),
+  csV3CancelBio:btn => _csV3CancelBio(btn.dataset.id),
+  csV3SaveBioRt:btn => _csV3SaveBioRt(btn.dataset.id, btn),
+  csV3ToggleBioLock:el => _setVisibility(el, 'bioLocked', !el.checked),
+  _csV3SaveVisibility:el => _setVisibility(el, el.dataset.key, el.checked),
+};
+
+async function _setVisibility(el, key, value) {
+  const id = el.dataset.id, lock = key === 'bioLocked';
+  if (!editable(id) || (lock ? !STATE.isAdmin : !PRESENTATION_GROUPS.some(group => group.items.some(item => item.key === key)))) return;
+  const pres = !lock && _profilCache[id];
+  const c = charSession.getCurrentChar();
+  const scope = _scope;
+  el.disabled = true;
+  try {
+    if (pres?.id) {
+      await updateInCol('players', pres.id, { [key]:value });
+      if (_profilCache[id]?.id === pres.id && scope === _scope) _profilCache[id][key] = value;
+    } else {
+      await updateInCol('characters', id, { [key]:value });
+      c[key] = value;
+      if (current(id) && scope === _scope) charSession.getCurrentChar()[key] = value;
+    }
+  } catch (error) {
+    el.checked = !el.checked;
+    console.warn('[profil] visibilité', error);
+    showNotif('Impossible de mettre à jour ce réglage.', 'error');
+  } finally { el.disabled = false; }
+}
+
 function _bioEditable(c) {
   if (STATE.isAdmin) return true;
   return (charSession.getCanEditChar?.() ?? false) && c?.bioLocked !== true;
 }
 
-// Le MJ (re)donne ou retire au joueur le droit de composer sa biographie.
-export async function csV3ToggleBioLock(charId) {
-  const c = getCharacterById(charId); if (!c || !STATE.isAdmin) return;
-  c.bioLocked = !(c.bioLocked === true);
-  try { await updateInCol('characters', charId, { bioLocked: c.bioLocked }); }
-  catch (e) { console.warn('[bioLock]', e); c.bioLocked = !c.bioLocked; return showNotif('Impossible de mettre à jour le réglage.', 'error'); }
-  showNotif(c.bioLocked ? 'Le joueur ne peut plus modifier sa biographie.' : 'Le joueur peut modifier sa biographie.', 'success');
-  charSession.renderTab('profil', c, true);
-}
-
 // Édition bio avec l'éditeur rich-text — mode "édition" toggle
-export function _csV3EnterBioEdit(charId) {
+function _csV3EnterBioEdit(charId) {
   const c = getCharacterById(charId); if (!c) return;
   if (!_bioEditable(c)) return showNotif('La modification de la biographie est réservée au MJ pour ce personnage.', 'error');
   _csV3EditingBio = charId;
-  charSession.renderTab('profil', c, true);
+  _pendingBio = null;
+  rerender(charId);
 }
-export function _csV3CancelBio(charId) {
+function _csV3CancelBio(charId) {
   _csV3EditingBio = null;
+  _pendingBio = null;
   const c = getCharacterById(charId); if (!c) return;
-  charSession.renderTab('profil', c, true);
+  rerender(charId);
 }
-export async function _csV3SaveBioRt(charId, button) {
+async function _csV3SaveBioRt(charId, button) {
   const c = getCharacterById(charId);
   if (!c || _csV3EditingBio !== charId || button.disabled) return;
   if (!_bioEditable(c)) return showNotif('La modification de la biographie est réservée au MJ pour ce personnage.', 'error');
   const editor = button.closest('.profil-bio-edit')?.querySelector('.ql-editor');
   if (!editor) return showNotif('Éditeur de biographie indisponible.', 'error');
+  if (!editor.closest('[data-quill-dirty]') && _pendingBio === null) return _csV3CancelBio(charId);
   const html = getQuillHtml(PROFILE_BIO_EDITOR_ID);
   const tooBig = 'Biographie trop lourde pour être enregistrée. Réduis le poids des images ou retire-en une.';
   if (new TextEncoder().encode(html).length > 1_000_000) return showNotif(tooBig, 'error');
 
+  const scope = _scope;
   button.disabled = true;
   try {
     await saveCharacterProfileBio(charId, html);
@@ -494,30 +596,46 @@ export async function _csV3SaveBioRt(charId, button) {
     button.disabled = false;
   }
   showNotif('Biographie enregistrée.', 'success');
+  if (_pausedProfiles.get(scope)?.bio === html) _pausedProfiles.delete(scope);
   if (!editor.isConnected || getQuillHtml(PROFILE_BIO_EDITOR_ID) !== html) return;
   markQuillSaved(PROFILE_BIO_EDITOR_ID);
   _csV3EditingBio = null;
-  charSession.renderTab('profil', c, true);
+  _pendingBio = null;
+  rerender(charId);
+}
+
+// Le contenu non enregistré reste en mémoire uniquement, le temps de
+// consulter un autre onglet de la même fiche.
+export function releaseCharProfil(root, leaving = false) {
+  if (leaving) _artIndex = null;
+  if (!_csV3EditingBio || root.dataset.renderedCharId !== _csV3EditingBio) return;
+  if (root.querySelector('.profil-bio-edit [data-quill-dirty] .ql-editor')) {
+    _pendingBio = getQuillHtml(PROFILE_BIO_EDITOR_ID);
+  }
 }
 
 export function bindCharProfilV3(root) {
-  bindQuillEditors(root).catch(e => {
+  root.querySelector('.pf-gallery')?.addEventListener('keydown', e => {
+    const button = e.target.closest('[data-action=profileGallery]');
+    if (!button || !['ArrowRight','ArrowLeft'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    _stepArt(button, e.key === 'ArrowRight' ? 1 : -1);
+  });
+  const edit = root.querySelector('.pf-edit');
+  if (edit) {
+    _syncTags(edit);
+    edit.addEventListener('input', () => _readDraft(edit));
+  }
+  if (!root.querySelector('.profil-bio-edit')) return;
+  bindQuillEditors(root).then(() => {
+    const wrap = root.querySelector('.profil-bio-edit .rtq-wrap');
+    if (!wrap || _pendingBio === null) return;
+    wrap.dataset.quillDirty = 'true';
+    const status = wrap.querySelector('[data-rtq-status]');
+    if (status) status.textContent = 'Modifications non enregistrées';
+  }).catch(e => {
     console.error('[profil bio editor]', e);
     showNotif('L’éditeur de biographie n’a pas pu être chargé.', 'error');
   });
-}
-
-export async function _csV3SaveVisibility(charId, key, value) {
-  // Sauvegarde directement sur le document pres (collection 'players'). Si pas en cache, on fallback char doc.
-  const presCache = _profilCache?.[charId];
-  if (presCache?.id) {
-    try {
-      await updateInCol('players', presCache.id, { [key]: value });
-      presCache[key] = value;
-    } catch (e) { console.error('[visibility]', e); }
-  } else {
-    // Fallback : stocker sur le char
-    const c = getCharacterById(charId);
-    if (c) { c[key] = value; await updateInCol('characters', charId, { [key]: value }); }
-  }
 }

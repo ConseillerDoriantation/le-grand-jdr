@@ -63,7 +63,7 @@ test('la poignée redimensionne la variable réellement utilisée par la mini-fi
   assert.doesNotMatch(miniSheet, /style\.setProperty\('--vtt-ms-w'/);
   // Valeurs effectives (la règle finale, en !important, l'emporte sur les précédentes).
   assert.match(css, /\.vtt-ms-resize\s*\{[^}]*width:\s*10px\s*!important;[^}]*cursor:\s*ew-resize;/s);
-  assert.match(css, /\.vtt-ms-resize::after\s*\{[^}]*content:'⋮'/s);
+  assert.match(css, /\.vtt-ms-resize::after\s*\{[^}]*width:3px; height:36px/s);
 });
 
 test('le pupitre compact affiche ses ressources éditables et un vrai bouton Fiche', () => {
@@ -123,7 +123,8 @@ test('un joueur tiers garde les états et Mes notes en lecture seule', () => {
 });
 
 test('les lectures tactiques incluent la course et ignorent les effets expirés', () => {
-  assert.match(inspector, /const _movement = VS\.session\?\.combat\?\.active \? _baseMovement \+ \(t\.bonusMvt \|\| 0\)/);
+  assert.match(inspector, /const max = combat \? base \+ \(t\.bonusMvt \|\| 0\) : base/);
+  assert.match(inspector, /value\.innerHTML = _moveReadout\(t, _live\(t\)\.displayMovement/);
   assert.match(inspector, /const _effectIsActive = effect =>/);
   assert.match(inspector, /filter\(_effectIsActive\)\.map\(condition/);
   assert.match(inspector, /buffs: \(t\.buffs \|\| \[\]\)\.filter\(_effectIsActive\)/);
@@ -198,13 +199,13 @@ test('chaque arme ouvre directement les équipements compatibles', () => {
   assert.match(css, /\.vtt-ms-change:hover,[\s\S]*?\.vtt-ms-change\.sel\s*\{/);
 });
 
-test('les cinq onglets v2 restent lisibles et Sorts disparaît sans sort', () => {
-  assert.match(miniSheet, /\['combat', 'Combat', 'combat'/);
-  assert.match(miniSheet, /\['capa', 'Capacités', 'capa'/);
-  assert.match(miniSheet, /hasSpells \? \[\['sorts', 'Sorts', 'sorts'/);
-  assert.match(miniSheet, /\['sac', 'Sac', 'inv'/);
-  assert.match(miniSheet, /\['journal', 'Journal', 'journal'/);
-  assert.match(css, /\.vtt-ms-tab\s*\{[^}]*flex-direction:\s*column/s);
+test('la mini-fiche garde ses cinq sections avec sorts, et ne réserve rien pour un deck absent', () => {
+  assert.match(miniSheet, /\['combat','Combat'\],\['capa','Capacités'\]/);
+  assert.match(miniSheet, /if \(c\?\.deck_sorts\?\.length\) tabs.push\(\['sorts','Sorts'\]\)/);
+  assert.match(miniSheet, /\['sac','Sac'\],\['journal','Journal'\]/);
+  assert.match(miniSheet, /_msScroll\.set\(previous.dataset.view, previous.scrollTop\)/);
+  assert.match(miniSheet, /\['combat','capa'\].includes\(_miniTab\) \? _msStatsFixedHtml/);
+  assert.match(css, /#vtt-mini-panel \.vtt-ms-tab \{[^}]*height:36px/s);
 });
 
 test('la mini-fiche v2 ne conserve ni rail ni déplacement du pupitre', () => {
@@ -282,11 +283,15 @@ test('les armes détaillées ne se répètent pas dans Équipement', () => {
   assert.match(equipment, /\$\{occupied\.length\}\/\$\{slots\.length\}/);
 });
 
-test('le Sac masque Recettes sans recette et permet un don quantifié', () => {
+test('le sac diffère la lecture des recettes et des images, le don reste quantifié', () => {
   const sac = miniSheet.match(/function _msTabSac\([\s\S]*?\n\}/)?.[0] || '';
   const send = miniSheet.match(/async function _vttMsConfirmSend\([\s\S]*?\n\}/)?.[0] || '';
-  assert.match(sac, /const hasRecipes = !!known\?\.length/);
-  assert.match(sac, /hasRecipes \? `<div class="vtt-ms-seg">/);
+  assert.match(sac, /_msSac === 'craft' \? _msTabCraft/);
+  assert.match(sac, /_msSac === 'gold' \? _msTabCompte/);
+  assert.doesNotMatch(sac, /_msEnsureCraftRecipes|loadCollection/);
+  assert.match(miniSheet, /loadCollectionWhere\('recipes', 'acces', 'array-contains', uid\)/);
+  assert.doesNotMatch(miniSheet, /_msEnsureShop|loadCollection\('recipes'\)/);
+  assert.match(miniSheet, /hydrateSheetArt\(panel\)/);
   assert.match(miniSheet, /id="vtt-ms-give-qty"/);
   assert.match(send, /const qty = Math\.max\(1, Math\.min\(matches\.length, requestedQty\)\)/);
 });
@@ -312,7 +317,19 @@ test('les sorts gardent leur valeur principale et la préparation à droite', ()
   assert.match(spells, /reaction: \['Réaction', '#ec4899', 'reaction'\]/);
   assert.match(spells, /class="vtt-ms-sp-act \$\{acfg\[2\]\}"/);
   assert.match(spells, /\$\{toggle\}\s*\n\s*<\/div>/);
-  assert.match(css, /\.vtt-ms-sp-act\s*\{[^}]*background:color-mix\(in srgb,var\(--ac\) 14%,transparent\)/s);
+  assert.match(css, /\.vtt-ms-sp-act\s*\{[^}]*oklch\(from var\(--ac\)/s);
+  assert.match(spells, /spellCastRangeLabel\(s, range\)/);
+  assert.match(spells, /getSpellCastConsumable\(s\)/);
+  assert.match(spells, /data-vtt-fn="_vttSetSpellSlot"/);
+});
+
+test('l’aperçu de la mini-fiche utilise le même lanceur et les mêmes calculs que la table', () => {
+  assert.match(miniSheet, /previews:_sheetSpellValues\(token, c, range\)/);
+  assert.match(miniSheet, /data-vtt-fn="_vttUseSheetSpell"/);
+  assert.match(miniSheet, /!cooldown && onStage/);
+  assert.match(vtt, /_vttActBarCat\(actor\.id, 'spells', 0, spell\)/);
+  assert.match(vtt, /function _sheetSpellValues[\s\S]*?_characterSpells\(t, c, range/);
+  assert.match(vtt, /if \(!movesOnly\) \{\s*_vttRefreshChatPortraits\(\);\s*_refreshMiniSpells\(\);\s*\}\s*_syncLiveResolution\(\)/);
 });
 
 test('le changement d’équipement reprend la liste illustrée de la maquette', () => {
@@ -330,7 +347,10 @@ test('le Sac garde une seule ligne compacte par objet', () => {
   assert.match(inventory, /class="vtt-ms-it-q">×\$\{total\}/);
   assert.match(inventory, /const detailLine = \[detail, \.\.\.stats, \.\.\.traits\]/);
   assert.doesNotMatch(inventory, /\$\{isEquipCat \? _msItemChips\(item\)/);
-  assert.match(css, /\.vtt-mini-panel \.vtt-ms-it\s*\{[^}]*grid-template-columns:30px minmax\(0,1fr\) auto auto/s);
+  assert.match(inventory, /<details name="vtt-ms-bag"[\s\S]+?<summary>[\s\S]+?<\/summary>[\s\S]+?vtt-ms-it-acts/);
+  assert.match(css, /\.vtt-ms-it>summary\s*\{[^}]*grid-template-columns:34px minmax\(0,1fr\) auto auto/s);
+  assert.match(css, /\.vtt-ms-it-acts\s*\{[^}]*flex-wrap:wrap/);
+  assert.match(miniSheet, /row\.open = true/);
 });
 
 test('le Journal reprend son en-tête compact, les tags et les actions en ligne', () => {
@@ -340,24 +360,32 @@ test('le Journal reprend son en-tête compact, les tags et les actions en ligne'
   assert.match(notes, /class="vtt-ms-note-main"/);
   assert.match(notes, /class="vtt-ms-note-card open"/);
   assert.match(notes, /class="vtt-ms-note-close"/);
-  assert.match(css, /\.vtt-ms-note-card\s*\{[^}]*border:1px solid var\(--border\)[^}]*border-radius:12px/s);
+  assert.match(notes, /id="vtt-ms-search-notes"/);
+  assert.match(css, /\.vtt-ms-note-main small\s*\{[^}]*-webkit-line-clamp:2/s);
+  assert.match(miniSheet, /x\.value !== initialText \? x\.value : \(initialContent \|\| ''\)/);
 });
 
-test('les surfaces principales reprennent les cartes et proportions de la maquette', () => {
-  assert.match(css, /\.vtt-ms-st\s*\{[^}]*flex-direction:column[^}]*border-radius:11px/s);
-  assert.match(css, /\.vtt-ms-save\s*\{[^}]*display:flex[^}]*border-radius:11px/s);
-  assert.match(css, /\.vtt-ms-skill\s*\{[^}]*background:var\(--surface-2\)/s);
-  assert.match(css, /\.vtt-ms-eqs\s*\{[^}]*border-radius:14px/s);
-  assert.match(css, /\.vtt-mini-panel \.vtt-ms-inv\s*\{[^}]*border-radius:14px/s);
+test('les scores partagent une rangée et les surfaces de données restent regroupées', () => {
+  assert.match(css, /\.vtt-ms-stats2 \{[^}]*repeat\(6,minmax\(0,1fr\)\)/s);
+  assert.match(css, /\.vtt-ms-saves\s*\{[^}]*repeat\(3,minmax\(0,1fr\)\)/s);
+  assert.match(css, /\.vtt-ms-skill\s*\{[^}]*minmax\(0,1fr\) auto 34px 46px/s);
+  assert.match(css, /\.vtt-ms-eq-b>\.vtt-ms-equip-contrib\{grid-column:1/);
+  assert.match(css, /\.vtt-mini-panel \.vtt-ms-inv\s*\{[^}]*flex-direction:column/s);
+  const capa = miniSheet.match(/function _msTabCapacites\([\s\S]*?\n\}/)?.[0] || '';
+  assert.match(capa, /_savingThrowRollMode\(actor, stat\.key\)/);
+  assert.match(capa, /prepareChecks\(c,/);
+  assert.doesNotMatch(capa, /sauvegardes\.includes|mastered/);
 });
 
 test('les écrans bas compactent la zone fixe puis font défiler tout le panneau', () => {
-  assert.match(css, /@media \(max-height:720px\)[\s\S]*?\.vtt-ms-st span\{display:none\}/);
+  assert.doesNotMatch(css, /\.vtt-ms-xp-summary\s*\{\s*display:\s*none/);
+  assert.match(miniSheet, /_msProgressValue\(c,'exp',canEdit\)/);
+  assert.match(miniSheet, /_msProgressValue\(c,'niveau',canEdit\)/);
   assert.match(css, /@media \(max-height:620px\)[\s\S]*?\.vtt-ms-tabbar \{ position:sticky!important/);
 });
 
 test('le nom reste aligné comme dans la maquette sans pastille de connexion', () => {
-  assert.match(miniSheet, /<div class="vtt-ms-name"><span>/);
+  assert.match(miniSheet, /<button type="button" class="vtt-ms-pick-name" data-vtt-fn="_vttMsPop"/);
   assert.doesNotMatch(miniSheet, /\$\{onlineDot\}/);
   assert.doesNotMatch(miniSheet, /const subLine =/);
 });
@@ -373,7 +401,8 @@ test('un personnage en réserve laisse place au pupitre vide et à son invocatio
   const fallback = inspector.match(/function _defaultInspectorToken\(t\)[\s\S]*?\n\}/)?.[0] || '';
   assert.match(fallback, /return onPage\.find/);
   assert.doesNotMatch(fallback, /const candidates/);
-  assert.match(inspector, /class="vtt-fiche vtt-fiche--compact vtt-fiche--empty"/);
+  assert.match(inspector, /class="vtt-roster" id="vtt-idle-roster"/);
+  assert.match(inspector, /canInvoke = page && !STATE.isAdmin && invocableCharacterTokens/);
   assert.match(inspector, /class="vtt-empty-invoke"[\s\S]*?data-vtt-fn="_vttInvokeMyToken"/);
-  assert.match(css, /\.vtt-fiche--empty\s*\{/);
+  assert.match(inspector, /t.visible !== false && _canControlToken\(t\)/);
 });

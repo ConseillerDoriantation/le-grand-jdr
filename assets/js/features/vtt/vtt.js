@@ -12,23 +12,25 @@ import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { registerActions } from '../../core/actions.js';
 import { getDocData, getDocDataSilent, saveDoc, replaceDoc, loadCollection, subscribeCollection, subscribeDoc, addToCol } from '../../data/firestore.js';
+import { watchTableCatalog, hasTableCatalog, catalogChanges } from '../../data/table-catalog-streams.js';
 import {
   db,
   doc,
-  getDoc,
+  getDoc, getDocsFromServer, limit,
   addDoc,
   updateDoc,
+  arrayUnion,
   deleteDoc,
   setDoc,
   onSnapshot,
   serverTimestamp,
-  writeBatch,
+  writeBatch, runTransaction,
   deleteField,
   query,
-  where,
+  where, or,
 } from '../../config/firebase.js';
-import { getMod, getModFromScore, calcPVMax, calcPMMax, calcGardeMax, calcPalier, getMaitriseBonus, statShort, computeEquipStatsBonus, calcOr } from '../../shared/char-stats.js';
-import { useGold } from '../../shared/economy.js';
+import { getMod, getModFromScore, calcPVMax, calcPMMax, calcGardeMax, getMaitriseBonus, statShort, computeEquipStatsBonus, calcOr } from '../../shared/char-stats.js';
+import { buildGoldAccount, useGold } from '../../shared/economy.js';
 import { calcCriticalEffectTotal, criticalEffectFormulaLabel } from '../../shared/character-rules.js';
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../../shared/inventory-history.js';
 import { getArmorSetData, getMainWeapon, getItemTraits, getEquippedSourceItem, resolveEquippedInventoryIndices, getCharFullDamageProfile } from '../../shared/equipment-utils.js';
@@ -65,20 +67,23 @@ import {
   fogSetPgRef,
   fogSetSpellLightProvider,
   fogUpdateSoon,
-  fogRenderWalls,
-  fogIsEditMode,
+  fogRenderWalls, fogTokenVisible,
+  fogIsEditMode, fogTestingSight, fogTestSight, fogCancelStroke,
   fogToggleEditMode,
   fogSetEditTool,
   fogUndo,
   fogRedo,
-  fogCanUndo,
-  fogCanRedo,
+  fogEditorSetting, fogCoverScene, fogDispose, _refreshWallsBar,
 } from './vtt-fog.js';
-import { openModal, closeModalDirect, confirmModal, updateModalContent, promptModal, setModalCloseGuard } from '../../shared/modal.js';
+import { openModal, closeModalDirect, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
 import { _esc, _norm, _searchIncludes, appSplashHtml, normalizeImageUrl, plural } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
+import { actionKey, assignSlot, assignedSpell, spellKey } from './vtt-command-keys.js';
+import { _spellKeysPath, _spellKeys, _slotOptions, sheetSpellOptions } from './vtt-spell-bindings.js';
+import { isAlwaysPreparedSpell, spellValidationState } from '../../shared/spell-deck.js';
 import { endBastionSessionGoldReminder, refreshBastionSessionGoldReminder } from '../../shared/bastion-session-reminder.js';
 import { hasAdventurePremiumAccess } from '../../shared/premium.js';
+import { disposeGmPlan, readGmAlerts } from './vtt-gm-plan.js';
 import PAGES from '../pages.js';
 import { VS, aid } from './vtt-state.js';
 import {
@@ -86,6 +91,7 @@ import {
   _pgsCol,
   _toksCol,
   _pgRef,
+  _gmPlanRef,
   _tokRef,
   _chrRef,
   _npcRef,
@@ -100,20 +106,35 @@ import {
   _annotRef,
 } from './vtt-refs.js';
 import { CELL, CELL_M, TYPE_COLOR, _VTT_RUNE_META, _MS_BONUS_BUFF } from './vtt-constants.js';
-import { _drawGrid, _loadKonva, _stageToWorld, _renderMapImages, _buildTokenVisual, _buildAnnotVisual, vttLowFx, setVttLowFx, _stripShadows } from './vtt-render.js';
+import { _drawGrid, _loadKonva, _stageToWorld, _renderMapImages, _patchImg, _buildTokenVisual, layoutTokenCaption, _buildAnnotVisual, vttLowFx, setVttLowFx, _stripShadows } from './vtt-render.js';
+import { adjustedEnd, inkHistory, inkReplay, inkStyle, traceMeasure } from './vtt-tracing.js';
 import { fogHasUnlimitedVision, fogVisionRadiusCells, vttCanvasPixelRatio, vttPinchCameraTransform } from './vtt-fog-performance.js';
+import { bindTablePan, createTableCamera } from './vtt-camera.js';
+import { SIGNALS, openSignalWheel, signalChoices, createSignalLayer, createSignalTarget, currentSignal } from './vtt-signals.js';
+import { cancelTableWheel } from './vtt-radial.js';
+import { clearMapReactions, showMapReaction } from './vtt-reactions.js';
+import { playerSceneFeed, gmSceneFeed, sceneForViewer, sceneLayerChanged, tokenChange, tokenVisualChanged, sameCharacterData, combinedStep, sceneRemovalPlan } from './vtt-scene-state.js';
+import { nextSceneOrder } from './vtt-scene-list.js';
+import { openTableFinder } from './vtt-finder.js';
+import { npcWindow, NPC_BLOCK } from './vtt-npc-window.js';
 import { vttStructureLegendSvg, vttWallState } from './vtt-wall-utils.js';
-import { tokenActiveEffects, tokenDeltaMeta, tokenDetailLevel, tokenEffectsSignature, tokenFootprintIntersectsZone, tokenFootprintMeta, tokenHiddenHealthRatio, tokenMovementMeta, tokenNameParts, tokenOrdinal, tokenRelationTone, tokenResourceArcs, tokenVisibleHealthMeta } from './vtt-token-visual.js';
-import { TURN_EPOCH_ENABLED, TURN_FLAG_RESET, sessionTurnEpoch, normalizeTurnFlags, stampTurnPatch, turnFlagsStale, hasTurnFlags } from './vtt-turn-flags.js';
+import { tokenActiveEffects, tokenDeltaMeta, tokenCaptionSlots, tokenDetailLevel, tokenEffectsSignature, tokenFootprintIntersectsZone, tokenFootprintMeta, tokenHiddenHealthRatio, tokenMovementMeta, tokenNameParts, tokenOrdinal, tokenRelationTone, tokenResourceArcs, tokenVisibleHealthMeta } from './vtt-token-visual.js';
+import { finishTurnKey, isTurnFinished, actionKind, actionTurnField, captureTurnUse, restoreTurnUse, TURN_EPOCH_ENABLED, TURN_FLAG_RESET, sessionTurnEpoch, normalizeTurnFlags, stampTurnPatch, turnFlagsStale, hasTurnFlags } from './vtt-turn-flags.js';
 import { createPatchBatcher } from './vtt-patch-batcher.js';
-import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange } from './vtt-summon-utils.js';
+import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange, summonCastStats } from './vtt-summon-utils.js';
 import { attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
+import { planTokenEffect, directTokenUndo, changedFields, reversibleFields, captureCounters, restoreCounters } from './vtt-action-effects.js';
+import { actionResourceCosts, actionSupplies } from './vtt-action-cost.js';
 import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
-import { planGroupGridStep } from './vtt-group-movement.js';
-import { rangeApproach, rangeAttackCells, rangeContour, rangeMoveCells, rangeStairs, rangeWallHit, rangeLPaths } from './vtt-range-utils.js';
-import { invocableCharacterTokens, resolveCharacterControlToken } from './vtt-token-control.js';
+import { planGroupGridStep, groupDragOffset } from './vtt-group-movement.js';
+import { manualPlacement, orderParty, planTablePlacement, suggestParty } from './vtt-placement.js';
+import { wireTrayDrop, previewStamp } from './vtt-tray-drop.js';
+import { actionRange, actionReach, actionFilters, actionPosition, bindActionFilters, readActionFilters } from './vtt-action-picker.js';
+import { castNeedsRoll, accuracyRoll, keptNatural, techniqueAccuracy, effectEstimate, hitExpression, adjustment, resolutionMode, resolutionPosition } from './vtt-resolution.js';
+import { directTargetIssue, forcedMoveDestination, rangeApproach, rangeAttackCells, rangeAttackOutline, rangeContour, rangeHintPosition, rangeMoveCells, rangeDestination, rangeStairs, rangeWallHit, rangeLPaths } from './vtt-range-utils.js';
+import { hasTokenControl, invocableCharacterTokens, resolveCharacterControlToken, rollActorKey, onlineTokenPlayerId, tokenPlayerNames } from './vtt-token-control.js';
 import { naturalWeaponCombatContext } from '../../shared/bestiary-combat.js';
-import { formeAttackMods, formeDamageRel, applyBeastMitigations, ridersFired, beastTraitMods, beastAttackScopeMatches, beastTurnRegen, beastTurnAuras, beastRipostes, beastZeroFx, beastLegendaryResist, beastChargeTrait } from '../../shared/creature-rules.js';
+import { formeAttackMods, formeDamageRel, applyBeastMitigations, ridersFired, beastTraitMods, beastAttackScopeMatches, beastTurnRegen, beastTurnAuras, beastRipostes, beastZeroFx, beastLegendaryResist, beastChargeTrait, makeCreatureText } from '../../shared/creature-rules.js';
 import { canControlCharacter, getCharacterDelegates } from '../../shared/character-state.js';
 import { _calcAfflictionDD, rollCriticalDiceDetailed, splitSpellDiceFormula } from '../../shared/spell-math.js';
 import { MAX_SIMULATED_DICE, normalizeSimulatedNatural } from './vtt-dice-simulation.js';
@@ -124,7 +145,7 @@ import {
 import {
   _initChatLogSubs, _vttToggleLogDetail, _vttSendChat, _vttChatReply, _vttChatReplyCancel, _chatMsgs,
   _vttPublishOptimisticLog, _vttRefreshCombatHpEstimates, _vttResetCombatHpLog,
-  _vttChatFilter, _vttChatShowNew, _vttRefreshChatPortraits, _rebuildChatLog,
+  _vttChatFilter, _vttChatEarlier, _vttChatSearch, _vttChatShowNew, _vttRefreshChatPortraits, _rebuildChatLog,
 } from './vtt-chat.js';
 import {
   _loadEmotes,
@@ -136,11 +157,11 @@ import {
   _vttRollSkill,
   _vttToggleFav,
   _closeEmotePicker,
+  resetSceneEmotes,
   _vttToggleEmotePicker,
   _vttPickEmote,
   _ouvrirGestionEmotes,
-  _renderEmotePicker,
-  _emotes,
+  prepareEmoteWheel,
   _vttSendEmote,
   _vttEmoteTab,
   _vttEmoteMenu,
@@ -150,17 +171,16 @@ import {
   _initEmoteGestures,
 } from './vtt-emotes.js';
 import {
-  _live,
+  _live, tokenDisplayName,
   _characterForToken,
   _touchBuffOf,
   _conditionDmgBonusOf,
-  _vttPrimaryWeapon,
   _vttBestWeaponRange,
   _conditionCritRangeBonusOf,
   _armorSetCritRangeBonusOf,
 } from './vtt-effective.js';
 import {
-  _renderInspector, _renderInspectorSoon, _vttInsTab, _vttInsFilterConditionPicker,
+  _renderInspector, _renderInspectorSoon, patchMovementReadout, _syncInspectorPopoverGeometry, _vttInsTab, _vttInsFilterConditionPicker,
   _vttInsTogglePicker, _vttInsToggleManage, _vttInsPurge,
   _vttBuildJetsBody, _vttSkillFilter, _vttSkillFilterClear,
 } from './vtt-inspector.js';
@@ -169,10 +189,14 @@ import {
   _vttLibDelFolder, _vttLibDelImg, _vttLibMoveRoot, _vttLibMoveMenu, _vttLibMoveTo, _vttLibPlace,
   _vttLibMoveToAndClose, _mapLibRef, _saveMapLib, _vttLibImportGithub, _vttLibCleanDuplicates, _vttLibSearch, _vttLibSearchClear,
 } from './vtt-maplib.js';
-import { dedupeMapLibraryImages, resolveMapImageUrl } from './vtt-map-library-utils.js';
-import { _markCharsReady, _markNpcsReady, _markToksReady, _resetAutoSync, _charsReady, _cleanupReserveDuplicates } from './vtt-autosync.js';
+import { dedupeMapLibraryImages, mapLibraryImageKey, resolveMapImageUrl } from './vtt-map-library-utils.js';
+import { getRouteSub } from '../../shared/route.js';
+import { _markCharsReady, _pausePlayerTokens, _pauseRoster, _hasLinkedRoster, _markNpcsReady, _markToksReady, _resetAutoSync, _charsReady, _cleanupReserveDuplicates } from './vtt-autosync.js';
+import { playerReserveGate, sharedPlayerScene, withRosterScene, onlinePlayerAudit, rosterLinks } from './vtt-player-reserve.js';
 import { _vttPanelError, _showCtxMenu, _hideCtxMenu, _tokenEntityKey } from './vtt-utils.js';
-import { sceneGridSizeForImages } from './vtt-scene-utils.js';
+import { sceneGridSizeForImages, sceneBackdrop, replaceSceneBackdrop, withSceneImageRoles } from './vtt-scene-utils.js';
+import { activeComposer, composerBody, mountComposer } from './vtt-map-composer.js';
+import { bindMapStack, clearMapFocus, renderMapStack } from './vtt-map-stack.js';
 import { annotationPositionPatch, VTT_POINT_ANNOTATION_TYPES } from './vtt-annotation-utils.js';
 import {
   _vttConditionConfig, _vttConditionConfigDo, _vttConditionConfigInput,
@@ -184,14 +208,14 @@ import {
 } from './vtt-conditions.js';
 import {
   _vttMoveTurnOrder, _vttNextActiveTurn, _vttResetTurn, _vttSetActiveTurn,
-  _vttToggleTurnFlag, _vttToggleCombat, _vttNextRound, _vttSetTurnTimer,
+  finishTurnActor, _vttFinishTurn, _vttToggleTurnFlag, _vttToggleCombat, _vttNextRound, _vttSetTurnTimer,
 } from './vtt-combat-turns.js';
 import {
   _vttApplyEnchantBuffs, _vttApplyAfflictions, _vttApplyRegeneration,
 } from './vtt-spell-effects.js';
 import {
-  _renderTraySoon,
-  _renderPageTabs,
+  _renderTraySoon, holdTray,
+  _renderPageTabs, isSceneReelOpen, _vttMyTeam,
   _switchPage,
   _resetTraySearch,
   _vttTraySearch,
@@ -220,7 +244,10 @@ import {
   _vttPlaceOnlineReserve,
   _vttDistributionSearch,
   _vttDistributionFilter,
+  sceneReserve,
+  _vttPlacementView,
   _vttRevealPageTokens,
+  disposeSceneNav,
   _vttReelFolder,
   _vttReelFolderMenu,
   _vttReelToggle,
@@ -232,7 +259,7 @@ import {
   _pageThumbUrl,
 } from './vtt-tray.js';
 import {
-  VTT_ACTION_RUNE, _parseDice, _maxDice, _maxEffectDisplay, _effectDisplay,
+  VTT_ACTION_RUNE, _parseDice, _maxDice, _effectDisplay,
   _vttSortDmgFormula, _vttSortSoinFormula, _vttSpellActionMode,
   _vttDisplayRunes,
 } from './vtt-spell-display.js';
@@ -274,8 +301,8 @@ import {
 } from './vtt-loot.js';
 import {
   _vttToggleDice, _vttDiceAddDie, _vttDiceRemoveDie, _vttDiceClear, _vttDiceBonusStep,
-  _vttDiceBonusSet, _vttDiceChooseActor, _vttDiceMode, _vttDiceRoll, _closeDicePanel,
-  _vttDiceUseHistory, setJetsBuilder,
+  _vttDiceBonusSet, _vttDiceChooseActor, _vttDiceMode, _vttDiceRoll, _closeDicePanel, enterDiceContext,
+  _vttDiceUseHistory, _vttDicePane, setJetsBuilder, syncDiceActor,
   _vttDiceCmdInput, _vttDiceSelectSkill, _vttDiceRerollHistory, _vttDiceRollTyped,
   _vttDiceSimSet, _vttDiceSimToggle,
 } from './vtt-dice.js';
@@ -284,15 +311,16 @@ import {
   _renderTimer, _timerStartTick, _timerStopTick, _vttTimerToggle, _vttTimerReset, _vttTimerLabel,
 } from './vtt-timer.js';
 import { _renderWeatherBtn, _applyWeather, _vttWeatherToggle, _vttSetWeather } from './vtt-weather.js';
+import { closeBandPanel } from './vtt-band-panel.js';
 import {
-  _renderCombatTracker, _renderCombatTrackerSoon, _vttTrackerFocus, _vttToggleOrderPanel,
+  disposeTurnClock, _syncRollTurnHints, _renderCombatTracker, _renderCombatTrackerSoon, _vttTrackerFocus, _vttToggleOrderPanel, _vttTurnClockMenu,
 } from './vtt-combat-tracker.js';
 import {
   _startPresence, _resetPresence, _renderSessionBtn, _renderPresenceCol, _vttToggleSessionLive,
-  _vttKickPresence,
+  _vttKickPresence, _vttPresenceMenu,
 } from './vtt-presence.js';
 import {
-  _renderMiniSheet, _vttToggleMiniSheet, _vttSelectMiniChar, _msCanEdit, _msCanEditVitals, _msFlushNoteDrafts,
+  _renderMiniSheet, refreshMiniFromSnapshot, _refreshMiniSpells, _vttToggleMiniSheet, _vttSelectMiniChar, _msCanEdit, _msCanEditVitals, _msFlushNoteDrafts,
   _vttMsTab, _vttMsStyleToggle, _vttMsToggleCap, _vttMsToggleHistory, _vttMsAddNote, _vttMsToggleNote,
   _vttMsDeleteNote, _vttMsEquip, _vttMsUnequip, _vttMsUnequipAll, _vttMsEquipPicker,
   _vttMsSlotChange, _vttMsDeleteItem, _vttMsConsumeItem, _vttMsRecycle, _vttMsSendPicker, _vttMsConfirmSend,
@@ -301,6 +329,7 @@ import {
   _vttMsCraftSearch, _vttMsCraftClear,
   _vttMsSendGoldPicker, _vttMsConfirmSendGold,
   _vttMsSac, _vttMsPop, _vttMsToggleSpell, _vttMsKeyToggle, _vttMsEscape, _vttMsFocusSearch,
+  _vttMsEditProgress, _vttMsAddXp, _vttMsLevelUp,
 } from './vtt-mini-fiche.js';
 import { jsonClone } from '../../shared/clone.js';
 import { signedNumber } from '../../shared/format.js';
@@ -409,10 +438,6 @@ function _vttAiderClose(srcId, tgtId) {
   _vttAider(srcId, tgtId);
   _closeActionModal();
 }
-function _vttClearAoptSearch(btn) {
-  const inp = btn.previousElementSibling;
-  if (inp) { inp.value = ''; _vttAoptSearch('', inp); inp.focus(); }
-}
 function _vttMoveTokenAndReset(sel, tid) {
   const input = sel?.matches?.('select')
     ? sel
@@ -497,7 +522,8 @@ function _vttBindDispatch() {
 _vttBindDispatch();
 
 // ── État module ─────────────────────────────────────────────────────
-let _resizeObs = null;   // VS.stage, VS.layers, VS.unsubs → VS (cœur Konva/teardown partagé)
+let _resizeObs = null;
+let _camera = null;
 const _bestiaryLoads = new Map(); // beastId → Promise lecture doc ciblée
 let _bestiaryCatalogLoaded = false;
 let _bestiaryCatalogPromise = null;
@@ -506,6 +532,7 @@ let _bstTrackerLoaded = false;  // tracker joueur lu au moins une fois (cf. _sav
 let _attackSrc = null, _moveHL = [];   // VS.selected, VS.tool → VS ; VS.characters/VS.npcs/VS.bestiary → VS
 let _rangeState = null;
 let _rangeHoverKey = null;
+let _rangeHoverFrame = 0;
 let _rangeTouchPreviewKey = null;
 // (état de scène : session, pages, tokens, activePage, stage, layers, characters,
 //  npcs, bestiary, selected, tool → VS / vtt-state.js)
@@ -522,8 +549,10 @@ let _selfCtx    = null; // contexte déplacement "soi" { srcId, cells, opt }
 let _selfCells  = [];   // cases Konva cliquables (losange Manhattan)
 // [état chat (_chatMsgs/_chatReplyTo/_logMain/_logGm) → vtt-chat.js ; _chatMsgs importé pour bouclier/undo]
 // [VS.selectedMulti → VS.selectedMulti] (défaut dans vtt-state.js)
-let _multiDragOrigin= null;        // { [id]: {x,y} } positions au début du drag groupé
-let _middlePanActive= false;       // true pendant le pan caméra au clic molette
+let _multiDragOrigin = null;      // Map id → position et emprise au début du drag groupé
+let _middlePanActive = false;  // déplacement de caméra (molette ou Espace)
+let _pinching = false; // jusqu’au prochain geste : le relâchement d’un zoom ne valide aucun drag
+const _cancelledDrag = e => _pinching || e?.evt?.type === 'touchcancel' || e?.evt?.touches?.length > 1;
 // [_autoSyncDone → vtt-autosync.js]
 // [VS.weaponFormats / VS.damageTypes → VS.weaponFormats / VS.damageTypes (vtt-state.js)]
 let _spellMatrices = null;   // cache matrices MJ (armes invoquées, combos config)
@@ -545,7 +574,7 @@ let _mapLibCleanupWrite = null;
 VS.rollHidden = lsJson.get('vtt-roll-hidden', false); // MJ only — jet caché des joueurs
 VS.rollSimulated = false; // un test simulé ne survit jamais à un remontage du VTT
 VS.rollSimValues = [];
-const _renderedPings     = new Set();
+let _signalLayer = null, _signalTarget = null, _signalKind = 'here', _signalLast = 0;
 const _renderedReactions = new Set();
 
 // ── Outils de dessin & règle ────────────────────────────────────────
@@ -566,12 +595,30 @@ let _marqueeOrigin  = null;   // world coords du départ
 let _marqueeLastWp  = null;   // dernière position pendant le drag
 let _marqueeShape   = null;   // Konva Rect visuel
 let _suppressNextClick = false; // empêche le click de désélectionner après un marquee
+let _tapStart = null; // un glissement ou un pincement ne valide pas de cible
+function _mapPress(event) {
+  const native = event.evt;
+  if (event.type !== 'tap') return native.button === 0;
+  const point = native.changedTouches?.[0];
+  return !!point && !!_tapStart && !native.touches?.length &&
+    Math.hypot(point.clientX - _tapStart.x, point.clientY - _tapStart.y) < 8;
+}
+function _mapWorldPoint(event) {
+  const point = event.evt.changedTouches?.[0] || event.evt;
+  const rect = VS.stage.container().getBoundingClientRect();
+  return _stageToWorld({ x:point.clientX - rect.left, y:point.clientY - rect.top });
+}
+function _measurePoint(point) {
+  if (rulerActive()) { _updateRuler(point); _endRuler(); }
+  else _startRuler(point);
+  _vttRefreshRulerMeasure();
+}
 
 // Ping (remonté au niveau module pour accès depuis les fonctions externes)
 let _pingTimer  = null;
 let _pingOrigin = null;
-let _drawHistory  = [];      // ids des annotations créées dans la session (pour Ctrl+Z)
-let _drawRedo     = [];      // data des annotations annulées (pour Ctrl+Y) — vidée à tout nouveau tracé
+const _drawHistory = inkHistory();
+const _erasedIds = new Set();
 let _drawing      = false;   // tracé en cours
 let _erasing      = false;   // gomme : effacement pressé en cours
 let _drawPts      = [];      // points crayon libre (world coords)
@@ -579,16 +626,24 @@ let _drawOrigin   = null;    // point de départ pour formes
 let _drawLive     = null;    // forme Konva live (avant sauvegarde)
 let _drawColor    = '#ef4444';
 let _drawWidth    = 2;
-let _drawShape    = 'pencil'; // 'pencil'|'line'|'rect'|'circle'|'poly'|'eraser'
+let _drawShape    = 'pencil';
 let _drawFill     = false;
+let _drawDash     = false;
 const _VTT_TOOL_PANEL_STORAGE = 'vtt-tool-panels-v1';
 let _vttToolPanel = null;
 const _vttToolPanelCollapsed = lsJson.get(_VTT_TOOL_PANEL_STORAGE, {});
 let _vttStructureHelp = false;
 let _vttFogActiveTool = 'wall';
+let _vttFogTabName = 'walls';
 
 const _VTT_TOOL_ICON_PATHS = {
   select:'<path d="M5 3l13 7.5-5.6 1.6L10 18z"/><path d="M12.6 12.2l4.4 5.3"/>',
+  signal:`<path d="${SIGNALS.here.path}"/>`,
+  expand:'<path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/>',
+  contract:'<path d="M10 4v6H4m16 0h-6V4M4 14h6v6m4 0v-6h6"/>',
+  fight:'<path d="M4 3l4 1 11 11-3 3L5 7zM14 20l7-7m-2 5 2 2M4 21l5-5m1 4-6-6m10-7 3-3 4-1-1 4-3 3m-7 3-3 3"/>',
+  step:'<path d="M5 5l10 7-10 7zm14 0v14"/>',
+  more:'<path d="M5 12h.2M12 12h.2M19 12h.2" stroke-width="3.5"/>',
   ruler:'<path d="M3.5 16.5L16.5 3.5l4 4-13 13z"/><path d="M7.5 12.5l2 2M10.5 9.5l1.5 1.5M13.5 6.5l2 2"/>',
   draw:'<path d="M4 20h4L19.5 8.5a2.1 2.1 0 00-4-4L4 16z"/><path d="M14 6l4 4"/>',
   walls:'<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 12h18M9 5v7M15 12v7"/>',
@@ -596,6 +651,8 @@ const _VTT_TOOL_ICON_PATHS = {
   keys:'<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10 10h.01M14 10h.01M17.5 10h.01M7.5 14h9"/>',
   perf:'<path d="M13 2.5L4.5 13.5h6.5l-1 8 8.5-11h-6.5z"/>',
   pencil:'<path d="M4 20l1-4L16 5l3 3L8 19z"/>',
+  route:'<circle cx="5" cy="18" r="2"/><path d="M7 18h3a3 3 0 0 0 3-3v-6a3 3 0 0 1 3-3h5m-4-4 4 4-4 4M5 5v7"/>',
+  arrow:'<path d="M4 20 19 5M7 5h12v12"/>',
   line:'<path d="M5 19L19 5"/>', rect:'<rect x="4" y="6" width="16" height="12" rx="1"/>',
   circle:'<circle cx="12" cy="12" r="8"/>', poly:'<path d="M12 4l9 15H3z"/>',
   eraser:'<path d="M7.5 20H20M4.6 14.6l8.8-8.8a2 2 0 012.8 0l2.9 2.9a2 2 0 010 2.8L12 18.6 8.6 20 4.6 16a1 1 0 010-1.4z"/><path d="M9 10l5 5"/>',
@@ -607,6 +664,8 @@ const _VTT_TOOL_ICON_PATHS = {
   hide:'<path d="M20 14.5A8 8 0 119.5 4a6.5 6.5 0 0010.5 10.5z"/>',
   reveal:'<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   min:'<path d="M6 12h12"/>', max:'<path d="M6 9l6 6 6-6"/>',
+  addImage:'<rect x="3" y="4" width="17" height="16" rx="2"/><path d="M3 16l5-5 5 5 3-3 4 4M16 7v5m-2.5-2.5h5"/><circle cx="8" cy="8" r="1"/>',
+  done:'<path d="M5 12l4 4L19 6"/>',
   x:'<path d="M6 6l12 12M18 6L6 18"/>',
   help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.6-1.5 1.1-1.5 2.2M12 17h.01"/>',
 };
@@ -616,6 +675,7 @@ const _vttToolIcon = name => `<svg class="vtt-tool-icon" viewBox="0 0 24 24" ari
 let _polyPts      = [];      // sommets posés [x,y,…] (world coords)
 let _polyLive     = null;    // ligne Konva fermée (aperçu)
 let _polyActive   = false;   // tracé polygone en cours
+let _lastVertexTime = 0;
 // Types d'annotation « à points » (position via offsetX/Y, pas x/y centre).
 const _ANNOT_PTS_TYPES = VTT_POINT_ANNOTATION_TYPES;
 // [état règle (_rulerActive/_rulerOrigin/_rulerHideTimer/…) → vtt-ruler.js]
@@ -721,10 +781,7 @@ export const _tokenStatMod = (t, statKey) => {
 export function _canControlToken(t, uid = STATE.user?.uid) {
   if (!t || !uid) return false;
   if (STATE.isAdmin) return true;
-  if (t.ownerId === uid) return true;
-  const delegates = Array.isArray(t.controlDelegates) ? t.controlDelegates : [];
-  if (delegates.includes(uid)) return true;
-  return !!t.characterId && canControlCharacter(VS.characters[t.characterId], uid);
+  return hasTokenControl(t, uid, t.characterId && VS.characters[t.characterId]);
 }
 
 /**
@@ -812,68 +869,93 @@ async function _spendCharSpellCost(cid, res, cost, tokenId, label) {
 // « Obligatoire » bloque le lancement s'il manque ; sinon l'objet est retiré au
 // lancement seulement s'il est présent en quantité suffisante. Convention
 // inventaire « 1 entrée = 1 unité » → on retire N entrées correspondantes.
-function _spellConsumableCount(c, cons) {
-  if (!c || !cons) return 0;
-  const inv = Array.isArray(c.inventaire) ? c.inventaire : [];
-  if (cons.itemId) {
-    const byId = inv.filter(it => it?.itemId === cons.itemId).length;
-    if (byId) return byId;
+function _inventoryUse(c, opt) {
+  const plan = actionSupplies(c?.inventaire,opt);
+  const meta = opt._itemAction;
+  if (meta && !plan.stock.length) {
+    plan.error = `${meta.itemNom || 'Objet'} indisponible dans l’inventaire.`;
+  } else if (meta && !meta.consommable) {
+    const equipped = new Set(resolveEquippedInventoryIndices(c).values());
+    if (!plan.stock.some(i => equipped.has(i))) plan.error = `${meta.itemNom || 'Objet'} n’est plus équipé.`;
   }
-  return cons.nom ? inv.filter(it => (it?.nom || '') === cons.nom).length : 0;
+  if (!plan.error && c && opt.consumable?.required && plan.have < plan.need) {
+    plan.error = `${opt.consumable.nom} manquant · ${plan.have}/${plan.need}`;
+  }
+  return plan;
 }
-/** Pré-vol : autorise (true) ou bloque (false) le lancement selon l'objet requis. */
+
 function _spellConsumableCheck(charId, opt) {
-  const cons = opt?.consumable;
-  if (!cons || !cons.nom) return true;
-  const c = charId ? VS.characters[charId] : null;
-  if (!c) return true;                       // PNJ/monstre sans inventaire → non applicable
-  if (!cons.required) return true;           // optionnel : jamais bloquant
-  const need = Math.max(1, parseInt(cons.qty) || 1);
-  const have = _spellConsumableCount(c, cons);
-  if (have < need) {
-    showNotif(`⚠ ${cons.nom} manquant (${have}/${need}) — sort impossible`, 'error');
-    return false;
-  }
-  return true;
+  const { error } = _inventoryUse(VS.characters[charId],opt);
+  if (!error) return true;
+  showNotif(error,'warning');
+  return false;
 }
-/** Consomme les exemplaires au lancement (garanti si obligatoire ; optionnel si présent). */
-async function _spellConsumableConsume(charId, opt) {
-  const cons = opt?.consumable;
-  if (!cons || !cons.nom) return;
-  const c = charId ? VS.characters[charId] : null;
+
+// L'objet utilisé et ses ingrédients sont retirés ensemble. Un changement
+// d'ordre du sac entre l'ouverture et le jet ne doit pas changer l'objet.
+function _spellConsumablePatch(c, opt) {
   if (!c?.id) return;
-  const need = Math.max(1, parseInt(cons.qty) || 1);
-  if (_spellConsumableCount(c, cons) < need) return;   // optionnel non satisfait → rien
-  const inv = Array.isArray(c.inventaire) ? [...c.inventaire] : [];
-  const findIdx = () => {
-    let i = cons.itemId ? inv.findIndex(it => it?.itemId === cons.itemId) : -1;
-    if (i < 0 && cons.nom) i = inv.findIndex(it => (it?.nom || '') === cons.nom);
-    return i;
-  };
-  let removedItem = null, removed = 0;
-  for (let k = 0; k < need; k++) {
-    const i = findIdx();
-    if (i < 0) break;
-    removedItem = inv[i];
-    inv.splice(i, 1);
-    removed++;
-  }
-  if (!removed) return;
-  const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('consume', removedItem, removed, {
+  const { consume, error } = _inventoryUse(c,opt);
+  if (error || !consume.length) return;
+  const used = new Set(consume.flatMap(row => row.indices));
+  const history = consume.map(({indices}) => makeInventoryHistoryEntry('consume', c.inventaire[indices[0]], indices.length, {
     actorUid: STATE.user?.uid || '',
     actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
     source: 'VTT',
     note: opt.nom || opt.label || '',
   }));
+  return {
+    patch:{ inventaire:c.inventaire.filter((_,i) => !used.has(i)), ...inventoryHistoryPayload(c,history) },
+    label:history.map(row => row.qty > 1 ? `${row.name} ×${row.qty}` : row.name).join(' · '),
+  };
+}
+
+async function _spellConsumableConsume(charId, opt) {
+  const c = charId ? VS.characters[charId] : null;
+  const item = _spellConsumablePatch(c, opt);
+  if (!item) return;
+  const { patch, label } = item;
   const prevInv = c.inventaire, prevHist = c.inventoryHistory;
-  c.inventaire = inv;
-  c.inventoryHistory = historyPatch.inventoryHistory;
-  await updateDoc(_chrRef(c.id), { inventaire: inv, ...historyPatch }).catch(error => {
+  Object.assign(c, patch);
+  await updateDoc(_chrRef(c.id), patch).catch(error => {
     c.inventaire = prevInv;
     c.inventoryHistory = prevHist;
     throw error;
   });
-  showNotif(`🧪 ${cons.nom}${removed > 1 ? ` ×${removed}` : ''} consommé`, 'info');
+  showNotif(`Consommé : ${label}`, 'info');
+}
+
+function _attackPayer(src) {
+  const character = _characterForToken(src);
+  const owner = src.summonOwnerId && VS.tokens[src.summonOwnerId]?.data;
+  const token = src.summonKind === 'invocation' && src.summonUsesOwnMana ? src : null;
+  const charId = token ? null : src.summonOwnerCharId || character?.id || (owner && _characterForToken(owner)?.id);
+  const npcId = !charId && src.npcId ? src.npcId : null;
+  return { character, charId, npcId, token };
+}
+
+function _resolutionCost(src, opt, techniques) {
+  const { character, charId, npcId, token } = _attackPayer(src);
+  const c = VS.characters[charId] || character;
+  const { error, stock, have, need } = _inventoryUse(c,opt);
+  if (error) return { error };
+  const labels = [];
+  for (const [resource,cost] of actionResourceCosts(opt, techniques)) {
+    const title = _RES_LABEL[resource] || resource;
+    const available = charId && c ? _charResCur(c,resource)
+      : resource === 'pv' ? _effectiveTokenHp(src)
+      : resource !== 'pm' ? 0
+      : token ? _numOr(token.pm,token.pmMax)
+      : npcId || src.beastId ? _effectiveTokenPm(src) : 0;
+    if (!(available >= cost)) return { error:`${title} : ${available || 0} / ${cost} requis` };
+    labels.push(`${title} ${available} → ${available - cost}`);
+  }
+  if (opt._itemAction?.consommable) labels.push(`Stock ${stock.length} → ${stock.length - 1}`);
+  if (need && c) {
+    labels.push(have >= need ? `${opt.consumable.nom} ${have} → ${have - need}`
+      : `Sans ${opt.consumable.nom} (facultatif)`);
+  }
+  return { label:labels.join(' · ') };
 }
 
 // « Garde » : un coup DIRECT reçu et bloqué par la CA (jet d'attaque < CA, ni
@@ -1127,6 +1209,7 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
     const label = cond?.sortLabel || cond?.source || lib?.label || 'Concentration';
     const payload = {
       type: 'concentration-save',
+      statsExcluded: !!opts.statsExcluded,
       authorId: STATE.user?.uid || null,
       authorName: STATE.profile?.pseudo || STATE.profile?.prenom || 'MJ',
       tokenName: tgtName,
@@ -1248,6 +1331,7 @@ let _vttListenersArmed = false;
 let _vttArmTimer = null;
 let _vttArmDetach = null;
 let _vttPageActive = false;
+let _tableRevision = 0;
 function _vttArmListeners() {
   if (_vttListenersArmed) return;
   _vttListenersArmed = true;
@@ -1256,7 +1340,7 @@ function _vttArmListeners() {
   _initListeners();
   // Colonne de présence : purement visuelle chez le joueur (pausable) ; le MJ la
   // garde pour le repos court automatique.
-  _watchVttStream(() => { _startPresence(); return _resetPresence; }, { pausable: !STATE.isAdmin });
+  _watchVttStream(() => { _startPresence(() => _onlinePlayers?.schedule()); return _resetPresence; }, { pausable: !STATE.isAdmin });
 }
 function _vttScheduleListeners(host) {
   _vttListenersArmed = false;
@@ -1275,19 +1359,33 @@ function _vttCancelListenerSchedule() {
 }
 
 function _cleanup() {
-  _vttPageActive = false;
-  _vttCancelListenerSchedule();
   _resetKeyboardMovement({ persist:true });
   void _flushVitalBursts();   // rafale ±PV/PM en attente : l'écrire avant de quitter
+  disposeSceneNav();
+  _vttFinderClose(false);
+  clearMapReactions();
+  resetSceneEmotes();
+  _vttPageActive = false;
+  disposeTurnClock();
+  ++_tableRevision;
+  _closeDicePanel();
+  _vttCancelListenerSchedule();
   void _msFlushNoteDrafts();  // note de la mini-fiche en cours de saisie, idem
   _clearHL();                 // retire aussi légende/pastille DOM avant destruction du stage
   VS.unsubs.forEach(u => u?.());
   VS.unsubs = []; VS.stage?.destroy(); VS.stage = null; VS.layers = {};
+  _clearDragRoute();
+  cancelAnimationFrame(_captionFrame); _captionFrame = 0;
+  _hideTokenTooltip();
   _tokenTooltip?.remove(); _tokenTooltip=null;
   _resizeObs?.disconnect(); _resizeObs = null;
   _resetPresence();
   _timerStopTick();
-  _closeEmotePicker();  // retire le listener mousedown du picker (état dans vtt-emotes.js)
+  fogDispose();
+  closeBandPanel();
+  _vttRemoveChatPeek();
+  _slideUnread = 0;
+  _slideOpen = false;
   if (VS.mapLibUnsub) { VS.mapLibUnsub(); VS.mapLibUnsub = null; }
   VS.mapLib = { folders: [], images: [] }; _resetMapLib();
   _mapLibCleanupWrite = null;
@@ -1296,6 +1394,10 @@ function _cleanup() {
   // cours pour éviter la coupure — _syncMusicPlayback la reconnaît sans restart.
   _resetMusicState(true);
   _mtClear(true);
+  _selfClear();
+  _atkCtx = null;
+  _invPickState = null;
+  _actModalReturn = null;
   _mtBroadcasting = false;
   VS.presence = {}; VS.miniUid = null; VS.miniCharId = null;
   VS.tokens = {}; VS.pages = {}; VS.characters = {}; VS.npcs = {}; VS.bestiary = {}; VS.bstTracker = {};
@@ -1306,26 +1408,30 @@ function _cleanup() {
   _bestiaryLoads.clear();
   _bestiaryCatalogLoaded = false;
   _bestiaryCatalogPromise = null;
+  _spellMatrices = null;
+  CONDITION_LIBRARY = CONDITION_DEFAULT_LIBRARY.map(c => ({ ...c, effects: { ...c.effects } }));
+  _rebuildConditionIndex();
   VS.session = {}; VS.activePage = null; VS.selected = null; _attackSrc = null;
   _turnEpochApplied = null;
   _clearAim(); _hideActBar();
-  _moveHL = []; _renderedPings.clear(); _renderedReactions.clear();
-  for (const k of Object.keys(_emoteStacks)) delete _emoteStacks[k];
-  VS.selectedMulti.clear(); _multiDragOrigin = null;
-  _annotations = {}; _drawing = false; _drawLive = null; _drawHistory = []; _drawRedo = [];
+  _moveHL = []; _renderedReactions.clear(); _signalLast = 0;
+  VS.selectedMulti.clear(); _multiDragOrigin = null; _pinching = false;
+  _cancelInkGesture(); _drawHistory.clear();
+  _annotations = {}; _skipAnnotRebuild.clear();
   _polyPts = []; _polyLive = null; _polyActive = false;
   _selectedAnnotId = null; _selectedAnnotIds.clear(); _annotTransformer = null;
   _annotMovePassthrough = false;
   _annotGroupDragOrigins = null;
   _marqueeActive = false; _marqueeOrigin = null; _marqueeLastWp = null;
-  _marqueeShape = null; _suppressNextClick = false;
-  _pingTimer = null; _pingOrigin = null;
+  _marqueeShape = null; _suppressNextClick = false; _tapStart = null;
+  _cancelPingHold();
   _resetRuler();  // réinitialise aussi l'état de diffusion MJ (cf. vtt-ruler.js)
   _resetAutoSync();
+  clearTimeout(_delegationTimer); _delegationTimer = null;
   _delegationSyncAttempts.clear();
   _resetTraySearch();
   _regiePlacement = null;
-  VS.imgTr = null; VS.imgTrFg = null; VS.selImg = null; VS.mapMode = false;
+  VS.imgTr = null; VS.imgTrFg = null; VS.selImg = null; VS.mapMode = false; VS.mapFocus = null;
   _hideCtxMenu();
   document.removeEventListener('keydown', _keyHandler, true);
   const mc = document.getElementById('main-content');
@@ -1344,56 +1450,40 @@ document.addEventListener('app:session-releasing', () => {
 
 // ═══════════════════════════════════════════════════════════════════
 // CANVAS
-// ── Drag & drop tray → canvas ──────────────────────────────────────
-// Rend les items du tray déposables sur la case voulue (au lieu du clic → case
-// fixe). Le clic reste (fallback tactile). Payload = "beast:<id>" | "token:<id>" | "image:<id>"
-// posé par un dragstart délégué (les items portent draggable + data-vtt-drag).
-const _VTT_DND_MIME = 'text/vtt-place';
-function _wireTrayDrop(container) {
-  const onDragStart = (e) => {
-    const el = e.target?.closest?.('[data-vtt-drag]');
-    if (!el || !e.dataTransfer) return;
-    e.dataTransfer.setData(_VTT_DND_MIME, el.dataset.vttDrag);
-    e.dataTransfer.effectAllowed = 'copy';
-  };
-  const isPlaceDrag = (e) => Array.from(e.dataTransfer?.types || []).includes(_VTT_DND_MIME);
-  const onDragOver = (e) => {
-    if (!isPlaceDrag(e)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = 'copy';
-    container.classList.add('vtt-drop-active');
-  };
-  const onDragLeave = (e) => {
-    if (e.relatedTarget && container.contains(e.relatedTarget)) return;
-    container.classList.remove('vtt-drop-active');
-  };
-  const onDrop = (e) => {
-    const payload = e.dataTransfer?.getData(_VTT_DND_MIME);
-    if (!payload) return;
-    e.preventDefault();
-    container.classList.remove('vtt-drop-active');
-    const rect = VS.stage.container().getBoundingClientRect();
-    const wp = _stageToWorld({ x: e.clientX - rect.left, y: e.clientY - rect.top });
-    const cell = { col: Math.floor(wp.x / CELL), row: Math.floor(wp.y / CELL) };
-    const sep = payload.indexOf(':');
-    const kind = payload.slice(0, sep), id = payload.slice(sep + 1);
-    if (kind === 'beast') _vttPlaceFromBestiary(id, cell);
-    else if (kind === 'token') _vttPlace(id, cell);
-    else if (kind === 'image') _vttLibPlace(id, cell);
-  };
-  document.addEventListener('dragstart', onDragStart);
-  container.addEventListener('dragover', onDragOver);
-  container.addEventListener('dragleave', onDragLeave);
-  container.addEventListener('drop', onDrop);
-  VS.unsubs.push(() => {
-    document.removeEventListener('dragstart', onDragStart);
-    container.removeEventListener('dragover', onDragOver);
-    container.removeEventListener('dragleave', onDragLeave);
-    container.removeEventListener('drop', onDrop);
+function _mountCameraBar(container) {
+  const bar = document.createElement('div');
+  bar.className = 'vtt-camera';
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label','Caméra locale');
+  const button = (cmd,label,content,attrs='') => `<button type="button" data-camera="${cmd}" title="${label}" aria-label="${label}" ${attrs}>${content}</button>`;
+  bar.innerHTML = button('out','Dézoomer',vttSessionDockIcon('minus'))
+    + button('actual','Taille réelle (100 %)', '100 %')
+    + button('in','Zoomer',vttSessionDockIcon('plus'))
+    + button('fit','Voir toute la scène (0)','<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-map"/></svg><span>Tout voir</span>')
+    + button('center','Recentrer sur mon personnage (X)',_vttToolIcon('center'))
+    + button('grid','Afficher la grille (G)','<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-layers"/></svg>','aria-pressed="true"');
+  bar.addEventListener('click',event => {
+    const cmd = event.target.closest('button')?.dataset.camera;
+    if (cmd === 'fit') _camera?.fit();
+    if (cmd === 'actual') _camera?.step(0,1);
+    if (cmd === 'center') _vttCenterOnMyToken();
+    if (cmd === 'grid') _toggleLocalGrid();
+    if (cmd === 'in' || cmd === 'out') _camera?.step(cmd === 'in' ? 2 : -2);
   });
+  const dock = document.getElementById('vtt-play-dock');
+  if (dock) dock.prepend(bar);
+  else container.appendChild(bar);
+  return bar;
+}
+function _toggleLocalGrid() {
+  const bar = document.querySelector('#vtt-root [data-camera="grid"]');
+  if (!bar) return;
+  const show = bar.getAttribute('aria-pressed') !== 'true';
+  bar.setAttribute('aria-pressed',String(show));
+  VS.layers.grid?.findOne('.vtt-base-grid')?.visible(show);
+  VS.layers.grid?.batchDraw();
 }
 
-// ═══════════════════════════════════════════════════════════════════
 function _initCanvas(container) {
   const K = window.Konva;
   K.dragButtons = [0, 2]; // Drag autorisé au clic gauche et droit (tokens/images/annotations).
@@ -1401,8 +1491,19 @@ function _initCanvas(container) {
   // Le calque d'effets DOM (sceaux/impacts) suit pan + zoom du stage.
   VS.stage.on('xChange yChange scaleXChange scaleYChange', _syncSigilLayer);
   VS.stage.on('scaleXChange', _applyTokenDetailLevel);
+  VS.stage.on('xChange widthChange heightChange', _rangeLegendLayout);
+  VS.stage.on('xChange yChange scaleXChange scaleYChange', () => {
+    if (_tipPending || _tokenTooltip?.dataset.tokenId) _hideTokenTooltip();
+    _syncPartyPreview();
+    if (!_rangeState?.pill) return;
+    _rangeState.overOrigin = false;
+    _rangeHoverKey = null; _rangeTouchPreviewKey = null;
+    _rangeRemovePreview();
+  });
   // Drag & drop : poser une créature du bestiaire / un token de la réserve à la case voulue.
-  _wireTrayDrop(container);
+  wireTrayDrop(container, {
+    dimensions:_tokenDims, placeToken:_vttPlace, placeBeast:_vttPlaceFromBestiary, placeImage:_vttLibPlace, holdTray,
+  });
   // Konva recommande max 3-5 layers. On consolide bg+map dans `backLayer` et
   // fog+walls+mapFg+ping dans `frontLayer` via des Konva.Group. L'ordre interne
   // préserve le z-order, et chaque "VS.layers.X" garde son API usuelle.
@@ -1413,7 +1514,7 @@ function _initCanvas(container) {
   const backLayer  = new K.Layer();
   const frontLayer = new K.Layer();
   const _asLayer = (group, parentLayer) => {
-    group.batchDraw = () => parentLayer.batchDraw();
+    group.batchDraw = () => (group.getLayer() || parentLayer).batchDraw();
     return group;
   };
   VS.layers.bg    = _asLayer(new K.Group({ listening: false }), backLayer);
@@ -1435,7 +1536,7 @@ function _initCanvas(container) {
     frontLayer.add(VS.layers.walls, VS.layers.mapFg, VS.layers.fog, VS.layers.ping, VS.layers.overlay);
   }
   VS.stage.add(backLayer, VS.layers.grid, VS.layers.draw, VS.layers.token, frontLayer);
-  fogInit(VS.stage, VS.layers, CELL);
+  fogInit(VS.stage, VS.layers, CELL, _syncPlayerSight, _mapPress);
   fogSetPgRef(id => _pgRef(id));
   fogSetSpellLightProvider(_vttSpellLights);
 
@@ -1465,7 +1566,7 @@ function _initCanvas(container) {
 
   // Listener natif window : règle + marquee (bypass Konva, garanti même hors drag)
   const _nativeMoveHandler = e => {
-    if (!VS.stage) return;
+    if (!VS.stage || (VS.tool !== 'ruler' && !_marqueeOrigin)) return;
     const rect = container.getBoundingClientRect();
     const inCanvas = e.clientX >= rect.left && e.clientX <= rect.right &&
                      e.clientY >= rect.top  && e.clientY <= rect.bottom;
@@ -1485,7 +1586,7 @@ function _initCanvas(container) {
         const dx = trackWp.x - _marqueeOrigin.x, dy = trackWp.y - _marqueeOrigin.y;
         if (Math.hypot(dx, dy) > 8) {
           _marqueeActive = true;
-          if (_pingTimer) { clearTimeout(_pingTimer); _pingTimer = null; }
+          _cancelPingHold();
           _clearMultiSelect();
           _deselectAnnot();
           const K = window.Konva;
@@ -1510,61 +1611,65 @@ function _initCanvas(container) {
   window.addEventListener('mousemove', _nativeMoveHandler);
   VS.unsubs.push(() => window.removeEventListener('mousemove', _nativeMoveHandler));
 
-  VS.stage.on('wheel', e => {
-    e.evt.preventDefault();
-    const old = VS.stage.scaleX();
-    const dir = e.evt.deltaY < 0 ? 1 : -1;
-    const sc  = Math.min(MAX_SCALE, Math.max(MIN_SCALE, old * (1 + dir * 0.1)));
-    const ptr = VS.stage.getPointerPosition();
-    VS.stage.scale({ x:sc, y:sc });
-    VS.stage.position({ x: ptr.x - (ptr.x-VS.stage.x())*(sc/old), y: ptr.y - (ptr.y-VS.stage.y())*(sc/old) });
-    _syncAnnotTransformerHandles();
+  const controls = _mountCameraBar(container);
+  _camera = createTableCamera(VS.stage, {
+    cell:CELL, minScale:MIN_SCALE, maxScale:MAX_SCALE, syncHandles:_syncAnnotTransformerHandles,
+    scaleLabel:controls.querySelector('[data-camera="actual"]'),
+  });
+  VS.unsubs.push(() => { _camera?.destroy(); _camera = null; });
+  _signalLayer = createSignalLayer(VS.stage, (x, y) => _camera?.center(x, y, VS.stage.scaleX()));
+  _signalTarget = createSignalTarget(container, p => {
+    if (VS.tool !== 'signal') return;
+    _emitPing(_stageToWorld(p), _signalKind);
+    _closeTableTools();
+  }, _closeTableTools);
+  const endOutside = () => {
+    if (_erasing) _finishErase();
+    if (_drawing) _endDraw();
+  };
+  window.addEventListener('mouseup', endOutside);
+  window.addEventListener('blur', _cancelInkGesture);
+  window.addEventListener('blur', _cancelPingHold);
+  container.addEventListener('pointerleave', _cancelPingHold);
+  container.addEventListener('pointerleave', _hidePlacementPreview);
+  VS.unsubs.push(() => {
+    window.removeEventListener('mouseup', endOutside);
+    window.removeEventListener('blur', _cancelInkGesture);
+    window.removeEventListener('blur', _cancelPingHold);
+    container.removeEventListener('pointerleave', _cancelPingHold);
+    container.removeEventListener('pointerleave', _hidePlacementPreview);
+    cancelTableWheel();
+    _signalLayer?.destroy();
+    _signalLayer = null;
+    _signalTarget?.remove();
+    _signalTarget = null;
   });
 
   let _pan = false, _po = null, _rightStageDown = null;
 
-  // Pan caméra au clic molette. K.dragButtons=[0] empêche déjà tout drag de
-  // tokens/images/annotations sur autre que clic gauche, donc pas besoin de
-  // toucher .draggable() ici.
-  const _startMiddlePan = e => {
-    if (e.button !== 1) return;
-    if (!VS.stage) return;
-    e.preventDefault();
-    if (_middlePanActive) return;
-
-    _middlePanActive = true;
-    _pan = true;
-    _po = { x: e.clientX - VS.stage.x(), y: e.clientY - VS.stage.y() };
-
-    const onMove = ev => {
-      if ((ev.buttons & 4) === 0) { onUp(); return; }
-      ev.preventDefault();
-      VS.stage.position({ x: ev.clientX - _po.x, y: ev.clientY - _po.y });
-    };
-    const onUp = () => {
-      _middlePanActive = false;
-      _pan = false;
-      _po = null;
-      window.removeEventListener('mousemove', onMove, true);
-      window.removeEventListener('mouseup',   onUp,   true);
-      window.removeEventListener('blur',      onUp,   true);
-    };
-    window.addEventListener('mousemove', onMove, true);
-    window.addEventListener('mouseup',   onUp,   true);
-    window.addEventListener('blur',      onUp,   true);
-  };
-  const _preventMiddleAuxClick = e => {
-    if (e.button === 1) e.preventDefault();
-  };
-  container.addEventListener('mousedown', _startMiddlePan, true);
-  container.addEventListener('auxclick',  _preventMiddleAuxClick, true);
-  VS.unsubs.push(() => {
-    container.removeEventListener('mousedown', _startMiddlePan, true);
-    container.removeEventListener('auxclick',  _preventMiddleAuxClick, true);
-  });
+  VS.unsubs.push(bindTablePan(VS.stage, {
+    canHoldSpace:(target, mouseButton) => !_vttIsTypingTarget(target) &&
+      (mouseButton || !target?.closest?.('button,a,[role=button],summary')) &&
+      !document.querySelector('#modal-overlay.show,#vtt-finder,#vtt-band-panel'),
+    spaceAction: _prepareFinishTurn,
+    onChange:active => {
+      _middlePanActive = active;
+      if (active) {
+        _cancelPingHold();
+        _pan = false;
+        _po = null;
+        _cancelRangeHover();
+        _rangeRemovePreview();
+        _rangeHoverKey = null;
+      }
+    },
+  }));
 
   VS.stage.on('mousedown', e => {
+    _pinching = false;
     if (fogIsEditMode()) return; // éditeur de murs gère ses propres events
+    _cancelPingHold();
+    _suppressNextClick = false;
     if (e.evt.button===2) {
       e.evt.preventDefault();
       // Règle : clic droit = annulation immédiate (en cours ou figée), sans changer d'outil.
@@ -1585,57 +1690,53 @@ function _initCanvas(container) {
       const rect0 = VS.stage.container().getBoundingClientRect();
       const np = { x: e.evt.clientX - rect0.left, y: e.evt.clientY - rect0.top };
       // Règle : 1er clic = départ, 2e clic = fin (pas besoin de maintenir)
+      if (_regiePlacement) return;
       if (VS.tool === 'ruler') {
-        if (_pingTimer) { clearTimeout(_pingTimer); _pingTimer = null; }
-        const wp = _stageToWorld(np);
-        if (!rulerActive()) _startRuler(wp);
-        else                _endRuler();
-        _vttRefreshRulerMeasure();
+        _measurePoint(_stageToWorld(np));
         return;
       }
       // Dessin : cliquer-glisser. Gomme : supprime au survol pressé.
       if (VS.tool === 'draw') {
-        if (_pingTimer) { clearTimeout(_pingTimer); _pingTimer = null; }
         if (_drawShape === 'eraser') { _erasing = true; _eraseAtPointer(); return; }
-        if (_drawShape === 'poly') { _polyClick(_stageToWorld(np)); return; }
+        if (_drawShape === 'poly') { _polyClick(_stageToWorld(np), e.evt.shiftKey); return; }
         _startDraw(_stageToWorld(np));
         return;
       }
       // Clic normal → ping (+ départ marquee en mode select)
-      if (e.target===VS.stage) {
-        if (VS.tool === 'select') _marqueeOrigin = _stageToWorld(np);
-        _pingOrigin = { ...np };
-        _pingTimer = setTimeout(() => {
-          _pingTimer = null;
-          if (_marqueeActive) return; // pas de ping si le lasso est en cours
-          const sc = VS.stage.scaleX(), sp = VS.stage.position();
-          _emitPing((_pingOrigin.x - sp.x) / sc, (_pingOrigin.y - sp.y) / sc);
-        }, 300);
+      if (e.target === VS.stage || e.target.hasName?.('vtt-range-hit')) {
+        if (VS.tool === 'select' && e.target === VS.stage) _marqueeOrigin = _stageToWorld(np);
+        _holdPing(np);
       }
     }
   });
   VS.stage.on('mousemove', e => {
-    if (_pan && _po) VS.stage.position({ x:e.evt.clientX-_po.x, y:e.evt.clientY-_po.y });
+    if (_pan && _po) {
+      if (!(e.evt.buttons & 2)) { _pan = false; _po = null; }
+      else { VS.stage.position({ x:e.evt.clientX-_po.x, y:e.evt.clientY-_po.y }); return; }
+    }
+    if (!_regiePlacement && !_pingTimer && !_zoneCtx && VS.tool !== 'ruler' && VS.tool !== 'draw') return;
     // Coordonnées canvas-relatives à partir de l'événement natif (plus fiable que getPointerPosition)
     const rect = VS.stage.container().getBoundingClientRect();
     const stagePtr = { x: e.evt.clientX - rect.left, y: e.evt.clientY - rect.top };
     if (_regiePlacement) _vttMoveRegiePlacementGhost(stagePtr);
     if (_pingTimer && _pingOrigin) {
       const dx = stagePtr.x - _pingOrigin.x, dy = stagePtr.y - _pingOrigin.y;
-      if (dx*dx + dy*dy > 64) { clearTimeout(_pingTimer); _pingTimer = null; }
+      if (dx*dx + dy*dy > 64) _cancelPingHold();
     }
     const wp = _stageToWorld(stagePtr);
-    if (VS.tool === 'ruler' && rulerActive())     { _updateRuler(wp); _vttRefreshRulerMeasure(); }
-    else if (VS.tool === 'ruler')                 _showRulerHover(wp);
+    // La règle active est déjà suivie par _nativeMoveHandler, y compris au
+    // bord de la carte. Ne pas recalculer la même mesure une seconde fois.
+    if (VS.tool === 'ruler' && !rulerActive()) _showRulerHover(wp);
     if (VS.tool === 'draw'  && _drawShape === 'eraser' && _erasing && !_pan) _eraseAtPointer();
-    else if (VS.tool === 'draw' && _drawShape === 'poly' && _polyActive && !_pan) _polyHover(wp);
-    else if (VS.tool === 'draw' && _drawing && !_pan) _updateDraw(wp);
+    else if (VS.tool === 'draw' && _drawShape === 'poly' && _polyActive && !_pan) _polyHover(wp, e.evt.shiftKey);
+    else if (VS.tool === 'draw' && _drawing && !_pan) _updateDraw(wp, e.evt.shiftKey);
     if (_zoneCtx) _zoneUpdatePreview(wp);
   });
   VS.stage.on('mouseup', () => {
     _pan = false;
-    _erasing = false;
-    if (_pingTimer) { clearTimeout(_pingTimer); _pingTimer = null; }
+    _po = null;
+    if (_erasing) _finishErase();
+    _cancelPingHold();
     if (_marqueeActive) { _endMarquee(); _suppressNextClick = true; }
     _marqueeOrigin = null;
     if (VS.tool === 'draw' && _drawing) _endDraw();
@@ -1653,24 +1754,26 @@ function _initCanvas(container) {
     if (_polyActive) { _polyUndoPoint(); return; } // polygone en cours → retirer le dernier sommet
     _deselect(); _deselectAnnot();
   });
-  // Double-clic : ferme le polygone en cours.
-  VS.stage.on('dblclick dbltap', () => {
-    if (VS.tool === 'draw' && _drawShape === 'poly' && _polyActive) _polyFinish();
-  });
-  VS.stage.on('click', e => {
-    if (e.evt.button !== 0) return; // ignore middle/right (pan caméra)
-    if (e.target===VS.stage) {
-      if (_suppressNextClick) { _suppressNextClick = false; return; }
-      if (_regiePlacement) {
-        const rect = VS.stage.container().getBoundingClientRect();
-        const world = _stageToWorld({ x:e.evt.clientX - rect.left, y:e.evt.clientY - rect.top });
-        void _vttCommitRegiePlacement({ col:Math.floor(world.x / CELL), row:Math.floor(world.y / CELL) });
-        return;
-      }
-      if (_selfCtx) return; // placement déplacement actif : clic hors case = ne rien faire
-      if (_zoneCtx) { _zoneClickAction(); return; }
-      _deselect(); _deselectAnnot();
+  VS.stage.on('click tap', e => {
+    if (!_mapPress(e)) return;
+    if (VS.tool === 'draw' && e.type === 'tap' && _drawShape === 'poly') {
+      _polyClick(_mapWorldPoint(e));
+      return;
     }
+    if (VS.tool === 'ruler') {
+      if (e.type === 'tap') _measurePoint(_mapWorldPoint(e));
+      return;
+    }
+    if (e.target !== VS.stage) return;
+    if (_suppressNextClick) { _suppressNextClick = false; return; }
+    if (_regiePlacement) {
+      const world = _mapWorldPoint(e);
+      void _vttCommitRegiePlacement({ col:Math.floor(world.x / CELL), row:Math.floor(world.y / CELL) });
+      return;
+    }
+    if (_selfCtx) return;
+    if (_zoneCtx) { _zoneClickAction(_mapWorldPoint(e)); return; }
+    _deselect(); _deselectAnnot();
   });
 
   // ── Pan tactile : un doigt glissé sur le stage VIDE déplace la caméra ──
@@ -1699,12 +1802,15 @@ function _initCanvas(container) {
     }
   };
   VS.stage.on('touchstart', e => {
-    if (fogIsEditMode() || VS.tool === 'draw' || VS.tool === 'ruler') { _touchPanOff = null; return; }
-    const ts = e.evt.touches;
-    if (ts?.length >= 2) {
+    _cancelPingHold();
+    const touches = e.evt.touches;
+    _tapStart = touches?.length === 1 ? { x:touches[0].clientX, y:touches[0].clientY } : null;
+    _pinching = touches?.length >= 2;
+    if (_pinching) {
+      if (_drawing || _erasing) _cancelInkGesture();
       e.evt.preventDefault();
       _stopTouchDrag(e.target);
-      const pair = _touchPair(ts);
+      const pair = _touchPair(touches);
       _touchPanOff = null;
       _touchPinch = pair ? {
         startScale: VS.stage.scaleX(),
@@ -1715,15 +1821,41 @@ function _initCanvas(container) {
       return;
     }
     _touchPinch = null;
+    if (VS.tool === 'draw') {
+      _touchPanOff = null;
+      e.evt.preventDefault();
+      const pointer = VS.stage.getPointerPosition();
+      if (!pointer || !_tapStart) return;
+      if (_drawShape === 'eraser') { _erasing = true; _eraseAtPointer(); }
+      else if (_drawShape !== 'poly') _startDraw(_stageToWorld(pointer));
+      return;
+    }
+    if (fogIsEditMode() || VS.tool === 'ruler') { _touchPanOff = null; return; }
+    const ts = touches;
     const rect = VS.stage.container().getBoundingClientRect();
+    if (_tapStart && (e.target === VS.stage || e.target.hasName?.('vtt-range-hit'))) {
+      _holdPing({ x:_tapStart.x - rect.left, y:_tapStart.y - rect.top }, true);
+    }
     _touchPanOff = (ts && ts.length === 1 && e.target === VS.stage)
       ? { x: ts[0].clientX - rect.left - VS.stage.x(), y: ts[0].clientY - rect.top - VS.stage.y() }
       : null;
   });
   VS.stage.on('touchmove', e => {
+    const t0 = e.evt.touches?.[0];
+    if (_tapStart && (!t0 || Math.hypot(t0.clientX-_tapStart.x,t0.clientY-_tapStart.y) >= 8)) _tapStart = null;
+    if (!_tapStart || e.evt.touches?.length !== 1) _cancelPingHold();
+    if (VS.tool === 'draw' && e.evt.touches?.length === 1) {
+      e.evt.preventDefault();
+      const p = VS.stage.getPointerPosition();
+      if (_erasing) _eraseAtPointer();
+      else if (_drawing && p) _updateDraw(_stageToWorld(p));
+      return;
+    }
     const ts = e.evt.touches;
     if (ts?.length >= 2) {
       e.evt.preventDefault();
+      _pinching = true;
+      if (_drawing || _erasing) _cancelInkGesture();
       _stopTouchDrag(e.target);
       const pair = _touchPair(ts);
       if (!_touchPinch && pair) {
@@ -1735,7 +1867,7 @@ function _initCanvas(container) {
         };
       }
       if (_touchPinch && pair) {
-        const view = vttPinchCameraTransform({ ..._touchPinch, currentCenter:pair.center, currentDistance:pair.distance, minScale:MIN_SCALE, maxScale:MAX_SCALE });
+        const view = vttPinchCameraTransform({ ..._touchPinch, currentCenter:pair.center, currentDistance:pair.distance, minScale:_camera?.minimum() ?? MIN_SCALE, maxScale:MAX_SCALE });
         VS.stage.scale({ x:view.scale, y:view.scale });
         VS.stage.position({ x:view.x, y:view.y });
         _syncAnnotTransformerHandles();
@@ -1751,13 +1883,25 @@ function _initCanvas(container) {
     VS.stage.position({ x: ts[0].clientX - rect.left - _touchPanOff.x, y: ts[0].clientY - rect.top - _touchPanOff.y });
   });
   VS.stage.on('touchend touchcancel', e => {
+    if (e.type === 'touchcancel' || e.evt.type === 'touchcancel') {
+      _pinching = true;
+      _tapStart = null;
+      if (_drawing || _erasing) _cancelInkGesture();
+    }
+    else if (VS.tool === 'draw') endOutside();
+    _cancelPingHold();
     _touchPanOff = null;
     if (!e.evt.touches || e.evt.touches.length < 2) _touchPinch = null;
   });
 
   _resizeObs = new ResizeObserver(() => {
-    if (!VS.stage) return;
-    VS.stage.width(container.clientWidth); VS.stage.height(container.clientHeight);
+    _camera?.resize(container.clientWidth,container.clientHeight);
+    _syncInspectorPopoverGeometry();
+    const hud = container.querySelector('#vtt-action-hud');
+    if (hud) _placeActionHud(hud, VS.tokens[_actModalReturn?.srcId]?.data, VS.tokens[_actModalReturn?.tgtId]?.data);
+    if (_atkCtx || _invPickState) _placeResolutionPanel();
+    container.querySelectorAll('.vtt-target-guide').forEach(_reserveInspectorSpace);
+    if (hud || _aimOpt || _zoneCtx || _mtCtx || _selfCtx || _regiePlacement || _atkCtx || _invPickState) _uncoverPlayfield();
   });
   _resizeObs.observe(container);
 }
@@ -1766,7 +1910,7 @@ function _initCanvas(container) {
 
 // [_renderMapImages + _patchImg → vtt-render.js (importés en haut). Les effets
 //  cross-domaine du clic de sélection sont injectés via _MAP_IMG_DEPS.]
-export const _MAP_IMG_DEPS = { hideActBar: _hideActBar, clearHL: _clearHL, renderInspector: _renderInspector };
+export const _MAP_IMG_DEPS = { hideActBar: _hideActBar, clearHL: _clearHL, renderInspector: _renderInspector, removeImage:_vttConfirmDeleteMapImage, cancelledDrag:_cancelledDrag, mapPress:_mapPress };
 
 // ═══════════════════════════════════════════════════════════════════
 // TOKENS — shapes Konva
@@ -1778,6 +1922,7 @@ const _TOKEN_RING_TONES = {
 };
 
 let _tokenTooltip = null;
+let _tipTimer = 0, _tipPending = null;
 
 function _ensureTokenTooltip() {
   if (_tokenTooltip?.isConnected) return _tokenTooltip;
@@ -1792,7 +1937,7 @@ function _ensureTokenTooltip() {
 
 function _tokenTooltipDuration(effect) {
   if (effect.turnsLeft == null) return '∞';
-  if (effect.turnsLeft === 1) return 'expire';
+  if (effect.turnsLeft === 1) return '1 tour';
   return `${effect.turnsLeft} tours`;
 }
 
@@ -1824,49 +1969,78 @@ function _renderTokenTooltip(token) {
       ? caBuff.expiresAtRound-VS.session.combat.round+1
       : caBuff.totalDuration??'∞')
     : null;
+  const owner=token.type==='player'
+    ? tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence).active : '';
   const subtitle=[
-    campLabel,
-    token.summonKind?'invocation':'',
+    owner||campLabel,
+    token.summonKind?'Invocation':'',
     size.isLarge?size.label:'',
-    `CA ${ca}${caBuff?` (+buff, ${caTurns} t.)`:''}`,
+    !token.visible && STATE.isAdmin?'Masqué':'',
   ].filter(Boolean).join(' · ');
-  const meter=(label,ratio,color,value,extra='')=>`<div class="vtt-token-tip-meter${extra}">
-    <b>${label}</b><span><i style="width:${Math.round(Math.max(0,Math.min(1,ratio))*100)}%;background:${color}"></i></span><strong style="color:${color}">${_esc(value)}</strong>
+  const src=ld.displayImage||token.imageUrl;
+  const name=ld.displayName||token.name||'Sans nom';
+  const stack=_stackPeers(token).filter(p=>p.id!==token.id);
+  const meter=(label,ratio,color,value)=>`<div class="vtt-token-tip-meter">
+    <b>${label}</b><span>${ratio==null?'':`<i style="width:${Math.round(Math.max(0,Math.min(1,ratio))*100)}%;background:${color}"></i>`}</span><strong>${_esc(value)}</strong>
   </div>`;
   tip.dataset.tokenId=token.id;
-  tip.innerHTML=`<div class="vtt-token-tip-head"><i style="background:${campColor}"></i><strong>${_esc(ld.displayName??token.name??'Token')}</strong></div>
-    <div class="vtt-token-tip-sub">${_esc(subtitle)}</div>
-    <div class="vtt-token-tip-meters">
-      ${meter('PV',hpRatio,health.color,hpValue)}
-      ${hasMana?meter('PM',pmMax>0?pm/pmMax:0,'#a78bfa',`${pm} / ${pmMax}`):''}
-      ${meter('DÉP',movement.maximum>0?movement.remaining/movement.maximum:0,'#38bdf8',`${movement.remaining} / ${movement.maximum} cases`)}
+  tip.innerHTML=`<div class="vtt-token-tip-head">
+      <div class="vtt-token-tip-portrait" style="border-color:${campColor}">${src?`<img src="${_esc(src)}" alt="">`:_esc(name.slice(0,1))}</div>
+      <div><strong>${_esc(name)}</strong><small>${_esc(subtitle)}</small></div>
+      <span class="vtt-token-tip-ca">CA <b>${_esc(ca)}</b>${caBuff?`<small>${_esc(caTurns)} t.</small>`:''}</span>
     </div>
-    ${effects.length?`<div class="vtt-token-tip-effects">${effects.map(effect=>`<div><span>${effect.icon}</span><b>${_esc(effect.label)}</b><em class="${effect.turnsLeft===1?'exp':''}">${_esc(_tokenTooltipDuration(effect))}</em></div>`).join('')}</div>`:''}`;
+    <div class="vtt-token-tip-meters">
+      ${meter('PV',health.known||down?hpRatio:null,health.color,hpValue)}
+      ${hasMana?meter('PM',pm/pmMax,'#9284f6',`${pm} / ${pmMax}`):''}
+      ${meter('Dép.',movement.maximum>0?movement.remaining/movement.maximum:0,'#50a9ed',`${movement.remaining} / ${movement.maximum} cases`)}
+    </div>
+    ${effects.length?`<div class="vtt-token-tip-effects">${effects.slice(0,6).map(effect=>`<div><span>${_esc(effect.icon)}</span><b>${_esc(effect.label)}</b><em class="${effect.turnsLeft===1?'exp':''}">${_esc(_tokenTooltipDuration(effect))}</em></div>`).join('')}${effects.length>6?`<small>+ ${effects.length-6} autres effets</small>`:''}</div>`:''}
+    ${stack.length?`<div class="vtt-token-tip-neighbours">Même case : ${_esc(stack.map(p=>_live(p).displayName||p.name).join(', '))}</div>`:''}`;
 }
 
-function _positionTokenTooltip(event) {
-  if (!_tokenTooltip||_tokenTooltip.hidden||!event) return;
-  const gap=16, margin=10;
-  const width=_tokenTooltip.offsetWidth||228, height=_tokenTooltip.offsetHeight||140;
-  const pointer=VS.stage?.getPointerPosition?.();
-  const rect=VS.stage?.container?.()?.getBoundingClientRect?.();
-  const clientX=Number.isFinite(event.clientX)?event.clientX:(rect&&pointer?rect.left+pointer.x:margin);
-  const clientY=Number.isFinite(event.clientY)?event.clientY:(rect&&pointer?rect.top+pointer.y:margin);
-  const left=Math.max(margin,Math.min(clientX+gap,window.innerWidth-width-margin));
-  const top=Math.max(margin,Math.min(clientY+gap,window.innerHeight-height-margin));
-  _tokenTooltip.style.left=`${left}px`;
-  _tokenTooltip.style.top=`${top}px`;
+function _positionTokenTooltip(entry) {
+  const stage=VS.stage, tip=_tokenTooltip;
+  if (!stage || !tip || tip.hidden || !entry?.shape?.visible()) return;
+  const rect=stage.container().getBoundingClientRect();
+  const {w,h}=_tokenDims(entry.data);
+  const x=rect.left+stage.x()+entry.shape.x()*stage.scaleX();
+  const y=rect.top+stage.y()+entry.shape.y()*stage.scaleY();
+  const dx=w*CELL*stage.scaleX()/2+12, dy=h*CELL*stage.scaleY()/2+10;
+  const width=tip.offsetWidth, height=tip.offsetHeight;
+  const l=Math.max(8,rect.left+6), r=Math.min(window.innerWidth-8,rect.right-6);
+  let left=x+dx, top=y-height/2;
+  if (left+width>r) {
+    if (x-dx-width>=l) left=x-dx-width;
+    else {
+      left=x-width/2;
+      top=y-dy-height>=rect.top+6 ? y-dy-height : y+dy;
+    }
+  }
+  tip.style.left=`${Math.max(l,Math.min(left,r-width))}px`;
+  tip.style.top=`${Math.max(rect.top+6,Math.min(top,rect.bottom-height-6))}px`;
 }
 
 function _showTokenTooltip(token,event) {
-  if (!token||!event||event.pointerType==='touch') return;
-  const tip=_ensureTokenTooltip();
-  _renderTokenTooltip(token);
-  tip.hidden=false;
-  _positionTokenTooltip(event);
+  if (!token||!event||event.pointerType==='touch'||event.buttons||_middlePanActive||VS.tool!=='select') return;
+  if (_aimOpt) return _previewAimTarget(token);
+  if (_tipPending===token.id || _tokenTooltip?.dataset.tokenId===token.id) return;
+  _hideTokenTooltip();
+  _tipPending=token.id;
+  _tipTimer=setTimeout(()=>{
+    _tipPending=null;
+    const entry=VS.tokens[token.id];
+    if (!VS.stage || !entry?.shape?.visible() || entry.shape.isDragging()
+        || entry.data.pageId!==VS.activePage?.id || _middlePanActive || VS.tool!=='select') return;
+    _renderTokenTooltip(entry.data);
+    _tokenTooltip.hidden=false;
+    _positionTokenTooltip(entry);
+  },180);
 }
 
 function _hideTokenTooltip() {
+  _resetAimPreview();
+  clearTimeout(_tipTimer);
+  _tipPending=null;
   if (!_tokenTooltip) return;
   _tokenTooltip.hidden=true;
   delete _tokenTooltip.dataset.tokenId;
@@ -1874,7 +2048,10 @@ function _hideTokenTooltip() {
 
 function _refreshTokenTooltipIfOpen(tokenId) {
   if (!_tokenTooltip||_tokenTooltip.hidden||_tokenTooltip.dataset.tokenId!==tokenId) return;
-  _renderTokenTooltip(VS.tokens[tokenId]?.data);
+  const entry=VS.tokens[tokenId];
+  if (!entry?.shape?.visible() || entry.data.pageId!==VS.activePage?.id) return _hideTokenTooltip();
+  _renderTokenTooltip(entry.data);
+  _positionTokenTooltip(entry);
 }
 
 function _setRingTone(ring, tone='selected') {
@@ -1965,22 +2142,9 @@ function _clearTargetRings() {
   Object.values(VS.tokens || {}).forEach(entry => _configureTargetRings(entry?.shape, 'hostile', false));
 }
 
-function _syncTokenResourceLabels(shape) {
-  if (!shape) return;
-  const hp=shape.getAttr('displayHpSnapshot');
-  const value=shape.findOne('.move-value');
-  if (!value || shape.getAttr('movementValueActive') || shape.getAttr('plateValueDropped')) return;
-  const down=shape.getAttr('isDownSnapshot');
-  value.text(down ? (shape.getAttr('healthLabel')||'KO')
-    : shape.getAttr('hiddenHealth') ? (shape.getAttr('healthLabel')||'Inconnu') : (hp==null?'?':String(hp)));
-  value.fill(shape.getAttr('healthColor')||'#94a3b8');
-}
-
 function _applyTokenDetailToShape(shape, scale=VS.stage?.scaleX?.() ?? 1) {
   if (!shape) return;
   const level=tokenDetailLevel(scale);
-  shape.find('.token-name-detailed').forEach(node=>node.visible(level==='detailed'));
-  shape.find('.token-name-standard').forEach(node=>node.visible(level==='standard'));
   shape.find('.token-noncompact').forEach(node=>node.visible(level!=='compact'));
   shape.find('.effect-detailed').forEach(node=>node.visible(level==='detailed'));
   shape.find('.effect-standard').forEach(node=>node.visible(level==='standard'));
@@ -1998,13 +2162,18 @@ function _applyTokenDetailToShape(shape, scale=VS.stage?.scaleX?.() ?? 1) {
       shape.findOne('.stack-count')?.visible(false);
     }
   }
-  _syncTokenResourceLabels(shape);
   shape.setAttr('detailLevel', level);
 }
 
 function _applyTokenDetailLevel() {
-  const scale=VS.stage?.scaleX?.() ?? 1;
-  Object.values(VS.tokens || {}).forEach(entry=>_applyTokenDetailToShape(entry?.shape, scale));
+  const scale = VS.stage?.scaleX?.() ?? 1;
+  const level = tokenDetailLevel(scale);
+  _syncTokenStackVisuals();
+  if (VS.stage?.getAttr('tokenDetail') === level) return;
+  VS.stage?.setAttr('tokenDetail',level);
+  for (const {shape} of Object.values(VS.tokens || {})) {
+    if (shape && shape.getAttr('detailLevel') !== level) _applyTokenDetailToShape(shape,scale);
+  }
   VS.layers.token?.batchDraw();
 }
 
@@ -2027,15 +2196,40 @@ function _stackPeers(token) {
     });
 }
 
+let _captionFrame = 0;
+
+// Snapshots, zoom et sélection peuvent se superposer pendant une animation :
+// une passe par image au plus, sans trier/relire chaque pile pour chaque pion.
 function _syncTokenStackVisuals() {
-  Object.values(VS.tokens || {}).forEach(entry=>{
-    const count=_stackPeers(entry?.data).length;
-    const visible=count>1 && entry?.shape?.getAttr('detailLevel')!=='compact';
-    entry?.shape?.setAttr('stackCount',count);
-    entry?.shape?.findOne('.stack-badge')?.visible(visible);
-    const label=entry?.shape?.findOne('.stack-count');
-    if (label) { label.text(`×${count}`); label.visible(visible); }
-  });
+  if (!_captionFrame && VS.stage) _captionFrame = requestAnimationFrame(_layoutStacks);
+}
+
+function _layoutStacks() {
+  _captionFrame = 0;
+  if (!VS.stage) return;
+  if (_zoneCtx) _updateZoneReadout();
+  const visible = [];
+  for (const {shape,data} of Object.values(VS.tokens)) {
+    if (!shape?.visible() || data.pageId !== VS.activePage?.id) continue;
+    visible.push({ id:data.id, col:data.col, row:data.row, w:shape.getAttr('tokenW'),
+      h:shape.getAttr('tokenH'), z:shape.zIndex(), data, shape });
+  }
+  const slots = tokenCaptionSlots(visible.sort((a,b)=>a.z-b.z));
+  const zoom = VS.stage.scaleX();
+  for (const {id,shape,data} of visible) {
+    const slot = slots.get(id), selected = VS.selected===id;
+    const count = slot.count;
+    if (shape.getAttr('stackCount')!==count) {
+      shape.setAttr('stackCount',count);
+      const show = count>1 && shape.getAttr('detailLevel')!=='compact';
+      shape.findOne('.stack-badge')?.visible(show);
+      const label = shape.findOne('.stack-count');
+      if (label) { label.text(`×${count}`); label.visible(show); }
+    }
+    const movement = selected && VS.session?.combat?.active && _canControlToken(data)
+      ? tokenMovementMeta(_live(data).displayMovement??6,data.bonusMvt,data.movedCells) : null;
+    layoutTokenCaption(shape,shape.isDragging() ? null : slot,zoom,selected,movement);
+  }
   VS.layers.token?.batchDraw();
 }
 
@@ -2046,43 +2240,19 @@ function _nextStackToken(token) {
   return peers[(current>=0?current+1:peers.findIndex(peer=>peer.id===token.id))%peers.length]?.id || token.id;
 }
 
-function _syncTokenMovementVisual() {
-  Object.entries(VS.tokens || {}).forEach(([id,entry])=>{
-    const token=entry?.data;
-    const visible=id===VS.selected && !!VS.session?.combat?.active && _canControlToken(token);
-    const bg=entry?.shape?.findOne('.move-badge');
-    const value=entry?.shape?.findOne('.move-value');
-    entry?.shape?.setAttr('movementValueActive',visible);
-    if (visible && value) {
-      const movement=tokenMovementMeta(_live(token).displayMovement??6,token.bonusMvt,token.movedCells);
-      value.text(`${movement.remaining}/${movement.maximum}`);
-      bg.stroke(movement.exhausted?'#f97316':'#38bdf8');
-      bg.fill('rgba(6,9,15,.94)');
-      value.fill(movement.exhausted?'#ffedd5':'#7dd3fc');
-    } else {
-      if (bg) {
-        bg.stroke(`${TYPE_COLOR[token?.type]??'#94a3b8'}b3`);
-        bg.fill('rgba(6,9,15,.94)');
-      }
-      _syncTokenResourceLabels(entry?.shape);
-    }
-  });
-  VS.layers.token?.batchDraw();
-}
-
 function _tokenPeerNames(t) {
   return Object.values(VS.tokens || {})
     .map(entry=>entry?.data)
-    .filter(peer=>peer?.pageId===t?.pageId)
+    .filter(peer=>peer?.pageId===t?.pageId && (STATE.isAdmin || peer.visible))
     .map(_tokenOrdinalName);
 }
 
 function _tokenOrdinalName(t) {
-  return String(_live(t).displayName??t?.name??'?');
+  return String(tokenDisplayName(t) ?? '?');
 }
 
 function _tokenOrdinalKey(t) {
-  if (!t) return '';
+  if (!t || (!STATE.isAdmin && !t.visible)) return '';
   const name=_tokenOrdinalName(t);
   return `${t.pageId||''}\u0000${tokenNameParts(name).base}`;
 }
@@ -2094,31 +2264,54 @@ function _buildShape(t) {
   const ld = _live(t);
   const sw = ld.displayTokenW || 1, sh = ld.displayTokenH || 1;
   const g = _buildTokenVisual(t, ld, CONDITION_BY_ID, _tokenPeerNames(t), _canControlToken(t));
+  g.visible(fogTokenVisible(VS.activePage, t, g, STATE.isAdmin));
   _applyTokenDetailToShape(g);
   g.on('mouseenter pointerenter',e=>_showTokenTooltip(VS.tokens[t.id]?.data||t,e.evt));
-  g.on('mousemove pointermove',e=>{
-    const current=VS.tokens[t.id]?.data||t;
-    if (!_tokenTooltip||_tokenTooltip.hidden||_tokenTooltip.dataset.tokenId!==t.id) _showTokenTooltip(current,e.evt);
-    else _positionTokenTooltip(e.evt);
-  });
+  g.on('mousemove pointermove',e=>_showTokenTooltip(VS.tokens[t.id]?.data||t,e.evt));
+  g.on('mousedown touchstart',_hideTokenTooltip);
   g.on('mouseleave pointerleave',_hideTokenTooltip);
 
   const canDrag = _canControlToken(t);
   g.setAttr('vttCanDragToken', canDrag);
   let rightDown = null;
   if (canDrag) {
-    g.draggable(VS.tool === 'select');
+    g.draggable(VS.tool === 'select' && !_regiePlacement);
+    // Konva compare les coordonnées AVANT dragmove. Donner la position
+    // aimantée dès cette étape évite deux translations et un rendu complet
+    // pour chaque pixel de la souris à l'intérieur d'une même case.
+    let snap, painted;
+    g.dragBoundFunc(point => {
+      const stage = VS.stage, page = VS.activePage;
+      if (!stage || !page) return point;
+      const k = stage.scaleX()*CELL;
+      let col = Math.round((point.x-stage.x())/k - sw/2);
+      let row = Math.round((point.y-stage.y())/k - sh/2);
+      const lead = _multiDragOrigin?.get(t.id);
+      if (lead) {
+        const {dc,dr} = groupDragOffset(_multiDragOrigin.values(),
+          col-lead.col,row-lead.row,page,STATE.isAdmin ? OFF_GRID_BAND : 0);
+        col = lead.col + dc;
+        row = lead.row + dr;
+      } else {
+        col = _clampTokenCell(col,sw,page.cols);
+        row = _clampTokenCell(row,sh,page.rows);
+      }
+      snap = {col,row};
+      return {x:stage.x()+(col+sw/2)*k,y:stage.y()+(row+sh/2)*k};
+    });
     g.on('mousedown', e => {
       if (e.evt.button === 2) rightDown = { x:e.evt.clientX, y:e.evt.clientY, dragged:false };
     });
     // ─ Début du drag : mémoriser les positions du groupe ─
     g.on('dragstart', () => {
       _hideTokenTooltip();
+      _stopSlide(g);
+      snap = painted = null;
       // La delegation peut changer apres la creation du shape : revalider au
       // moment exact du geste, pas uniquement lors du rendu initial.
       if (!_canControlToken(VS.tokens[t.id]?.data || t)) {
         g.stopDrag();
-        g.position({ x:t.col*CELL+sw*CELL/2, y:t.row*CELL+sh*CELL/2 });
+        g.position(_tokenCenter(VS.tokens[t.id]?.data || t));
         VS.layers.token?.batchDraw();
         return;
       }
@@ -2127,7 +2320,7 @@ function _buildShape(t) {
       // mesure/le tracé (pilotés par le stage) restent prioritaires.
       if (VS.tool === 'ruler' || VS.tool === 'draw') {
         g.stopDrag();
-        g.position({ x:t.col*CELL+sw*CELL/2, y:t.row*CELL+sh*CELL/2 });
+        g.position(_tokenCenter(VS.tokens[t.id]?.data || t));
         VS.layers.token?.batchDraw();
         return;
       }
@@ -2135,13 +2328,13 @@ function _buildShape(t) {
       // (le sort doit rester prioritaire — un drag accidentel ne déplace pas le PJ)
       if (_zoneCtx || _mtCtx) {
         g.stopDrag();
-        g.position({ x:t.col*CELL+sw*CELL/2, y:t.row*CELL+sh*CELL/2 });
+        g.position(_tokenCenter(VS.tokens[t.id]?.data || t));
         VS.layers.token?.batchDraw();
         return;
       }
       if (_middlePanActive) {
         g.stopDrag();
-        g.position({ x:t.col*CELL+sw*CELL/2, y:t.row*CELL+sh*CELL/2 });
+        g.position(_tokenCenter(VS.tokens[t.id]?.data || t));
         VS.layers.token?.batchDraw();
         return;
       }
@@ -2150,12 +2343,15 @@ function _buildShape(t) {
       // On la retire pendant le geste puis on la reconstruit depuis les données
       // effectivement validées au dragend.
       _clearHL();
+      _syncTokenStackVisuals();
       if (VS.selectedMulti.has(t.id) && VS.selectedMulti.size>1) {
-        _multiDragOrigin={};
+        _multiDragOrigin=new Map();
         for (const id of VS.selectedMulti) {
-          if (!_canControlToken(VS.tokens[id]?.data)) continue;
-          const s=VS.tokens[id]?.shape;
-          if (s) _multiDragOrigin[id]={x:s.x(),y:s.y()};
+          const data=VS.tokens[id]?.data;
+          if (!data || data.pageId!==VS.activePage?.id || !_canControlToken(data)) continue;
+          _stopSlide(VS.tokens[id]?.shape);
+          const {w,h}=_tokenDims(data);
+          _multiDragOrigin.set(id,{col:Number(data.col),row:Number(data.row),w,h});
         }
       } else { _multiDragOrigin=null; }
     });
@@ -2163,59 +2359,70 @@ function _buildShape(t) {
     g.on('dragmove', () => {
       if (!_canControlToken(VS.tokens[t.id]?.data || t)) {
         g.stopDrag();
-        g.position({ x:t.col*CELL+sw*CELL/2, y:t.row*CELL+sh*CELL/2 });
+        g.position(_tokenCenter(VS.tokens[t.id]?.data || t));
         VS.layers.token?.batchDraw();
         return;
       }
       if (rightDown) rightDown.dragged = true;
-      const sx=Math.round((g.x()-sw*CELL/2)/CELL)*CELL+sw*CELL/2;
-      const sy=Math.round((g.y()-sh*CELL/2)/CELL)*CELL+sh*CELL/2;
-      g.position({x:sx,y:sy});
-      if (_multiDragOrigin && VS.selectedMulti.has(t.id)) {
-        const dx=sx-_multiDragOrigin[t.id].x, dy=sy-_multiDragOrigin[t.id].y;
-        for (const [id,orig] of Object.entries(_multiDragOrigin)) {
-          if (id===t.id) continue;
-          const s=VS.tokens[id]?.shape; if (!s) continue;
-          const d2=_tokenDims(VS.tokens[id].data);
-          s.position({
-            x:Math.round((orig.x+dx-d2.w*CELL/2)/CELL)*CELL+d2.w*CELL/2,
-            y:Math.round((orig.y+dy-d2.h*CELL/2)/CELL)*CELL+d2.h*CELL/2,
+      if (!snap || (snap.col === painted?.col && snap.row === painted?.row)) return;
+      painted = snap;
+      const {col,row} = snap;
+      const lead = _multiDragOrigin?.get(t.id);
+      if (lead) {
+        for (const [id,orig] of _multiDragOrigin) {
+          VS.tokens[id]?.shape?.position({
+            x:(orig.col+col-lead.col+orig.w/2)*CELL, y:(orig.row+row-lead.row+orig.h/2)*CELL,
           });
         }
-        VS.layers.token.batchDraw();
+      } else {
+        // Forcer la coordonnée entière, y compris si un glisser précédent
+        // a été annulé sur cette même case (dernière position de Konva).
+        g.position({x:(col+sw/2)*CELL, y:(row+sh/2)*CELL});
+        _previewDragRoute(VS.tokens[t.id]?.data || t, col, row);
       }
     });
     // ─ Fin du drag : commit Firestore ─
-    g.on('dragend', async () => {
-      if (!_canControlToken(VS.tokens[t.id]?.data || t)) {
-        g.position({ x:t.col*CELL+sw*CELL/2, y:t.row*CELL+sh*CELL/2 });
+    g.on('dragend', async event => {
+      _clearDragRoute();
+      _syncTokenStackVisuals();
+      if (_cancelledDrag(event) || !_canControlToken(VS.tokens[t.id]?.data || t) ||
+          VS.tool !== 'select' || _zoneCtx || _mtCtx || _middlePanActive) {
+        for (const id of _multiDragOrigin?.keys() || [t.id]) {
+          const entry = VS.tokens[id];
+          if (entry?.shape && entry.data.pageId === VS.activePage?.id) entry.shape.position(_tokenCenter(entry.data));
+        }
         VS.layers.token?.batchDraw();
         _multiDragOrigin = null;
-        return;
-      }
-      if (VS.tool !== 'select' || _zoneCtx || _mtCtx || _middlePanActive) {
-        g.position({ x:t.col*CELL+sw*CELL/2, y:t.row*CELL+sh*CELL/2 });
-        VS.layers.token?.batchDraw();
-        _multiDragOrigin = null;
+        if (VS.selected) _refreshRanges(VS.selected);
         return;
       }
       const pg=VS.activePage; if (!pg) return;
-      if (_multiDragOrigin && VS.selectedMulti.has(t.id) && VS.selectedMulti.size>1) {
+      if (_multiDragOrigin?.has(t.id)) {
+        const origins=_multiDragOrigin;
         // Batch : valider tout le groupe avant d'écrire. Un déplacement groupé
         // est atomique : si un token dépasse son mouvement ou traverse un mur,
         // aucun token ne bouge et les shapes reviennent à leur point de départ.
         const restoreGroup = () => {
-          for (const [id, orig] of Object.entries(_multiDragOrigin || {})) {
-            VS.tokens[id]?.shape?.position({ x: orig.x, y: orig.y });
+          for (const id of origins.keys()) {
+            const entry=VS.tokens[id];
+            if (!entry?.shape || entry.shape.isDragging() || entry.data.pageId!==pg.id) continue;
+            const {w,h}=_tokenDims(entry.data);
+            entry.shape.position({ x:(Number(entry.data.col)+w/2)*CELL, y:(Number(entry.data.row)+h/2)*CELL });
           }
           VS.layers.token?.batchDraw();
-          if (VS.selected) _refreshRanges(VS.selected, VS.tokens[VS.selected]?.data);
+          fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
+          if (VS.selected && origins.has(VS.selected)) _refreshRanges(VS.selected, VS.tokens[VS.selected]?.data);
         };
         const moves=[];
         for (const id of VS.selectedMulti) {
-          const s=VS.tokens[id]?.shape; if (!s) continue;
-          const tokenData=VS.tokens[id].data;
-          if (!_canControlToken(tokenData)) continue;
+          const entry=VS.tokens[id], start=origins.get(id);
+          if (!start || !entry?.shape || !_canControlToken(entry.data) || entry.data.pageId!==pg.id
+              || Number(entry.data.col)!==start.col || Number(entry.data.row)!==start.row) {
+            restoreGroup();
+            showNotif('Le groupe a changé. Reprends le déplacement.', 'info');
+            _multiDragOrigin=null; return;
+          }
+          const {shape:s,data:tokenData}=entry;
           const d2=_tokenDims(tokenData);
           const nc=_clampTokenCell(Math.round((s.x()-d2.w*CELL/2)/CELL), d2.w, pg.cols);
           const nr=_clampTokenCell(Math.round((s.y()-d2.h*CELL/2)/CELL), d2.h, pg.rows);
@@ -2225,8 +2432,8 @@ function _buildShape(t) {
           if (!destination || destination.kind==='blocked') {
             restoreGroup();
             showNotif(destination?.kind==='blocked'
-              ? '🧱 Un token du groupe est bloqué par un obstacle.'
-              : 'Déplacement groupé trop loin pour un token.', 'error');
+              ? 'Un pion du groupe est bloqué par un obstacle.'
+              : 'Déplacement groupé trop loin pour un pion.', 'error');
             _multiDragOrigin=null; return;
           }
           // Quota : un token relâché sur sa propre case n'a rien à écrire.
@@ -2235,7 +2442,7 @@ function _buildShape(t) {
           if (VS.session?.combat?.active && distance) {
             movePatch.moveOrigin = _combatMoveOrigin(tokenData);
             if (!STATE.isAdmin) {
-              movePatch.movedCells=(tokenData.movedCells||0)+destination.cost;
+              movePatch.movedCells=_numOr(tokenData.movedCells,0)+destination.cost;
               movePatch.movedThisTurn=true;
             }
           }
@@ -2250,7 +2457,7 @@ function _buildShape(t) {
         }
         const batch=writeBatch(db);
         moves.forEach(move=>{
-          move.previous=Object.fromEntries(Object.keys(move.patch).map(key=>[key,move.tokenData[key]]));
+          Object.assign(move, _preparePointerStep(move.tokenData, move.patch));
           Object.assign(move.tokenData,move.patch);
           batch.update(_tokRef(move.id),move.patch);
         });
@@ -2262,59 +2469,25 @@ function _buildShape(t) {
           await batch.commit();
         } catch (error) {
           console.error('[vtt] déplacement groupé', error);
-          moves.forEach(move=>Object.assign(move.tokenData,move.previous));
+          moves.forEach(move => _restoreRejectedStep(move.tokenData,move.patch,move.previous));
           restoreGroup();
           showNotif('Erreur déplacement groupe', 'error');
         }
-        _multiDragOrigin=null; return;
+        if (_multiDragOrigin===origins) _multiDragOrigin=null;
+        return;
       }
       // Token seul
       const c=_clampTokenCell(Math.round((g.x()-sw*CELL/2)/CELL), sw, pg.cols);
       const r=_clampTokenCell(Math.round((g.y()-sh*CELL/2)/CELL), sh, pg.rows);
-      const dragCur=VS.tokens[t.id]?.data;
-      const dragDestination=dragCur ? _movementDestination(dragCur,c,r) : null;
-      if (dragCur && (!dragDestination || dragDestination.kind==='blocked')) {
-        showNotif(dragDestination?.kind==='blocked' ? '🧱 Chemin bloqué !' : 'Déplacement trop loin.', 'error');
-        g.position({x:dragCur.col*CELL+sw*CELL/2,y:dragCur.row*CELL+sh*CELL/2});
-        VS.layers.token.batchDraw();
-        _refreshRanges(t.id, dragCur);
-        return;
-      }
-      g.position({x:c*CELL+sw*CELL/2,y:r*CELL+sh*CELL/2}); VS.layers.token.batchDraw();
-      const moveCur=VS.tokens[t.id]?.data;
-      // Quota : un clic « tremblé » (> 3 px) déclenche un drag Konva. Relâché sur
-      // sa case, le token est recalé localement sans réécrire la même position.
-      if (moveCur && Number(moveCur.col) === c && Number(moveCur.row) === r) {
-        _refreshRanges(t.id, moveCur);
-        fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-        return;
-      }
-      let patch={col:c,row:r};
-      if (VS.session?.combat?.active && moveCur && (c !== moveCur.col || r !== moveCur.row)) {
-        patch.moveOrigin = _combatMoveOrigin(moveCur);
-      }
-      if (!STATE.isAdmin&&VS.session?.combat?.active && moveCur && (c !== moveCur.col || r !== moveCur.row)) {
-        const cur=VS.tokens[t.id]?.data;
-        patch.movedCells=(cur?.movedCells||0)+(dragDestination?.cost||0);
-        patch.movedThisTurn=true;
-      }
-      patch=_stampTurn(moveCur, patch);
-      const previous=moveCur
-        ? Object.fromEntries(Object.keys(patch).map(key=>[key,moveCur[key]]))
-        : null;
-      if (moveCur) Object.assign(moveCur,patch);
-      _refreshRanges(t.id, moveCur);
-      fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-      try {
-        await updateDoc(_tokRef(t.id),patch);
-      } catch (error) {
-        console.error('[vtt] déplacement token', error);
-        if (moveCur && previous) Object.assign(moveCur,previous);
-        g.position({x:(moveCur?.col??c)*CELL+sw*CELL/2,y:(moveCur?.row??r)*CELL+sh*CELL/2});
+      const current = VS.tokens[t.id]?.data;
+      if (!current || current.pageId !== pg.id) return;
+      if ((Number(current.col) === c && Number(current.row) === r) || !await _moveTo(t.id,c,r,true)) {
+        if (VS.tokens[t.id]?.shape !== g || g.isDragging() || pg.id !== VS.activePage?.id) return;
+        const latest = VS.tokens[t.id].data;
+        g.position({x:(Number(latest.col)+sw/2)*CELL,y:(Number(latest.row)+sh/2)*CELL});
         VS.layers.token?.batchDraw();
-        _refreshRanges(t.id, moveCur);
-        showNotif('Erreur déplacement', 'error');
-        return;
+        if (t.id === VS.selected) _refreshRanges(t.id, latest, true);
+        fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
       }
     });
   }
@@ -2371,7 +2544,7 @@ function _buildShape(t) {
     // Aucun token n'est sélectionnable ici, lanceur compris : sinon cliquer sur
     // le lanceur tombait dans le `else` final et rouvrait le HUD d'action.
     if (_zoneCtx) {
-      _zoneClickAction();
+      _zoneClickAction(_mapWorldPoint(e));
       return;
     }
 
@@ -2397,7 +2570,7 @@ function _buildShape(t) {
 
     // Mode visée "action d'abord" : l'action est déjà choisie, ce clic désigne la cible.
     if (_aimOpt && _aimSrcId) {
-      if (t.id !== _aimSrcId && !_isAimTargetInRange(_aimSrcId, t.id, _aimOpt)) return;
+      if (!_isAimTargetInRange(_aimSrcId, t.id, _aimOpt)) return;
       _resolveAim(_aimSrcId, t.id, _aimOpt);
       return;
     }
@@ -2413,11 +2586,8 @@ function _buildShape(t) {
         _select(t.id);
         return;
       }
-      _setSelectionRing(VS.selected, false);
       _clearTargetRings();
-      VS.selected = t.id;
       _setTargetRing(t.id, _targetTone(srcId, t.id));
-      _renderInspector(t);
       VS.layers.token?.batchDraw();
       _execAttack(srcId, t.id);
     } else {
@@ -2426,13 +2596,14 @@ function _buildShape(t) {
 
   };
 
-  g.on('click', e => {
-    if (e.evt.button !== 0) return; // le clic droit court passe par contextmenu
+  g.on('click tap', e => {
+    if (!_mapPress(e) || VS.tool === 'ruler' || VS.tool === 'walls' || _regiePlacement) return;
     handleTokenAction(e);
   });
 
   g.on('contextmenu', e => {
     e.evt.preventDefault();
+    if (_regiePlacement || VS.tool === 'walls') { rightDown = null; return; }
     e.cancelBubble = true;
     const moved = rightDown
       ? rightDown.dragged || Math.hypot(e.evt.clientX - rightDown.x, e.evt.clientY - rightDown.y) > 6
@@ -2591,6 +2762,36 @@ function _showTokenNotice(token, label, color='#fbbf24') {
   },900);
 }
 
+// Un accusé de réception, un changement de PV ou une nouvelle vue de la
+// réserve ne sont pas un déplacement. Ne jamais relancer un tween immobile.
+const _pieceSlides = new WeakMap();
+function _stopSlide(shape) {
+  const slide = _pieceSlides.get(shape);
+  if (!slide) return;
+  _pieceSlides.delete(shape);
+  slide.tween.destroy();
+}
+
+function _positionPiece(shape, token, duration = 0) {
+  if (!shape || shape.isDragging()) return;
+  const {x,y} = _tokenCenter(token);
+  const slide = _pieceSlides.get(shape);
+  if (duration && slide?.x === x && slide.y === y) return;
+  _stopSlide(shape);
+  if (shape.x() === x && shape.y() === y) return;
+  if (!duration || !shape.visible() || document.hidden || vttLowFx() ||
+      globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+    shape.position({x,y});
+    return;
+  }
+  const tween = new window.Konva.Tween({
+    node:shape, x, y, duration, easing:window.Konva.Easings.EaseOut,
+    onFinish() { if (_pieceSlides.get(shape)?.tween === tween) _stopSlide(shape); },
+  });
+  _pieceSlides.set(shape,{x,y,tween});
+  tween.play();
+}
+
 function _patchShape(id) {
   // Frontière d'erreur par token : un token corrompu ne casse pas le rendu des
   // autres (la boucle onSnapshot continue). Le token garde son état précédent.
@@ -2598,12 +2799,22 @@ function _patchShape(id) {
   catch (e) { _vttPanelError('Token', e, null); }
 }
 function _patchShapeImpl(id) {
-  const e=VS.tokens[id]; if (!e?.shape) return;
+  const e=VS.tokens[id]; if (!e?.data) return;
   // Garde-fou : un token d'une autre page (ou en réserve) n'a rien à dessiner
   // sur le calque courant. Sans ça, un patch (ex. édition PV/PM d'un perso ayant
   // un token sur une autre page) ré-ajoute son shape — détruit mais encore
   // référencé — au calque actif → des tokens d'une autre page « apparaissent ».
-  if (e.data.pageId !== VS.activePage?.id) return;
+  if (!VS.activePage || e.data.pageId !== VS.activePage.id) return;
+  // Un pion arrivé caché n'a pas encore de forme. Le MJ peut ensuite le
+  // révéler sur la même scène sans changer ni son id ni sa position.
+  if (!e.shape) {
+    if (e.data.visible && VS.layers.token) {
+      e.shape = _buildShape(e.data);
+      VS.layers.token.add(e.shape);
+      VS.layers.token.batchDraw();
+    }
+    return;
+  }
   const ld=_live(e.data); const g=e.shape;
   const nextDisplayName=String(ld.displayName??e.data.name??'?');
   const nextOrdinal=tokenOrdinal(nextDisplayName,_tokenPeerNames(e.data));
@@ -2667,13 +2878,13 @@ function _patchShapeImpl(id) {
       const labels=expiredEffects.slice(0,2).map(effect=>`${effect.icon||'✨'} ${effect.label||'Effet'}`);
       _showTokenNotice(e.data, `${labels.join(', ')} terminé${expiredEffects.length>1?'s':''}`);
     }
-    if (VS.selected===id) _syncTokenMovementVisual();
+    _syncTokenStackVisuals();
     _syncFxAnim();
     VS.layers.token?.batchDraw();
     _refreshTokenTooltipIfOpen(id);
     return;
   }
-  g.to({ x:e.data.col*CELL+sw*CELL/2, y:e.data.row*CELL+sh*CELL/2, duration:0.22, easing:window.Konva?.Easings?.EaseInOut });
+  _positionPiece(g, e.data, .12);
   const health = nextHealth;
   // Pour un ennemi masqué, seul l'état réel peut afficher le marqueur de mort.
   const isDown = health.isDown;
@@ -2720,9 +2931,6 @@ function _patchShapeImpl(id) {
   g.setAttr('hiddenHealth', hiddenHealth);
   g.setAttr('displayHpSnapshot', health.known ? health.current : null);
   g.setAttr('displayHpMaxSnapshot', health.known ? health.maximum : null);
-  const standardHealthValue=g.findOne('.standard-health-value');
-  standardHealthValue?.text(isDown?'KO':'');
-  standardHealthValue?.fill(health.color);
   // PM (créatures avec mana ; "✨?" si pas d'estimation côté joueur)
   const _pm=ld.displayPm;
   if (_pm!=null || ld.hasMana) {
@@ -2738,7 +2946,6 @@ function _patchShapeImpl(id) {
   }
   g.setAttr('displayPmSnapshot', _pm == null ? null : Number(_pm));
   g.setAttr('displayPmMaxSnapshot', Number.isFinite(Number(ld.displayPmMax)) ? Number(ld.displayPmMax) : null);
-  _syncTokenResourceLabels(g);
   // CA + buff
   const _buff   = ld._activeCaBuff;
   const _buffed = !!_buff;
@@ -2752,27 +2959,52 @@ function _patchShapeImpl(id) {
     const tl = _buff.expiresAtRound != null && _round > 0 ? _buff.expiresAtRound - _round + 1 : _buff.totalDuration ?? '∞';
     g.findOne('.ca-buff-turns')?.text(String(tl));
   }
-  const nextName=nextDisplayName;
-  const nextNameParts=tokenNameParts(nextName);
-  const detailedName=g.findOne('.lbl-detailed');
-  const standardName=g.findOne('.lbl-standard');
-  detailedName?.text(nextNameParts.base);
-  standardName?.text(nextNameParts.first);
-  detailedName?.fill(isDown?'#94a3b8':'#f1f5f9');
-  standardName?.fill(isDown?'#94a3b8':'#f1f5f9');
+  // Le nom, l’ordinal et l’état à terre sont mesurés dans _buildShape.
+  // Une variation de PV ne doit pas écraser le texte ajusté à l’empreinte.
   g.findOne('.turn-active')?.visible(!!VS.session?.combat?.active && VS.session?.combat?.activeTokenId===id);
+  g.findOne('.turn-complete')?.visible(isTurnFinished(e.data, VS.session?.combat));
   _syncFxAnim();
   if (hpDelta) _showTokenDelta(e.data, hpDelta, 'hp');
   if (pmDelta) _showTokenDelta(e.data, pmDelta, 'pm');
-  g.visible(STATE.isAdmin || (!!e.data.visible && !_tokenOffGrid(e.data)));
-  if (VS.selected===id) _syncTokenMovementVisual();
+  g.visible(fogTokenVisible(VS.activePage, e.data, g, STATE.isAdmin));
+  _syncTokenStackVisuals();
   _refreshTokenTooltipIfOpen(id);
   VS.layers.token?.batchDraw();
 }
 
+// Une porte, une lumière ou une zone changent ce qui est visible sans
+// nécessairement produire de nouvel événement sur la collection des pions.
+function _syncPlayerSight() {
+  _checkPlayerSelection();
+  _syncTokenStackVisuals();
+  _rangePositionsChanged();
+  _syncLiveResolution();
+  if (VS.session?.combat?.active) _renderCombatTrackerSoon();
+}
+
+function _checkPlayerSelection() {
+  if (STATE.isAdmin) return;
+  const hidden = id => id && !VS.tokens[id]?.shape?.visible();
+  if (hidden(VS.selected) || [...VS.selectedMulti].some(hidden)) _deselect();
+  if (hidden(_tipPending) || hidden(_tokenTooltip?.dataset.tokenId)) _hideTokenTooltip();
+  if (hidden(_actModalReturn?.tgtId) && document.getElementById('vtt-action-hud')) {
+    _hideActBar();
+    _clearTargetRings();
+    _vttReturnToActions();
+  }
+  for (const line of VS.layers.token?.find('.remote-mt-line') || []) {
+    if (hidden(line.getAttr('fromId')) || hidden(line.getAttr('toId'))) line.destroy();
+  }
+}
+
 // ── Sélection ───────────────────────────────────────────────────────
 export function _select(id, { quiet = false } = {}) {
-  _clearAim(); // changer de sélection annule une visée action-first en cours
+  if (!STATE.isAdmin && !VS.tokens[id]?.shape?.visible()) return;
+  if (VS.selectedMulti.size) _clearMultiSelect();
+  if (!quiet && _regiePlacement) _vttCancelRegiePlacement();
+  if (!quiet && (VS.mapMode || document.getElementById('vtt-map-tools')?.hidden === false)) _closeTableTools();
+  _cancelTargeting();
+  _hideActBar();
   if (_selectedAnnotIds.size > 0) _deselectAnnot();
   if (VS.imgTr&&VS.selImg) { VS.imgTr.nodes([]); VS.selImg=null; VS.layers.map?.batchDraw(); }
   _setSelectionRing(VS.selected, false);
@@ -2780,9 +3012,11 @@ export function _select(id, { quiet = false } = {}) {
   _setAttackRing(_attackSrc, false);
   _attackSrc=null; _clearHL();
   VS.selected=id;
+  _refreshMiniSpells();
+  if (VS.session?.combat?.active) _renderCombatTrackerSoon();
   _setSelectionRing(id, true);
   if (_stackPeers(VS.tokens[id]?.data).length>1) VS.tokens[id]?.shape?.moveToTop();
-  _syncTokenMovementVisual();
+  _syncTokenStackVisuals();
   VS.layers.token.batchDraw();
   const data=VS.tokens[id]?.data;
   _renderInspector(data??null);
@@ -2811,7 +3045,7 @@ function _vttAutoSelectOwnToken() {
 }
 
 function _updateTokenDraggable() {
-  const active = VS.tool === 'select';
+  const active = VS.tool === 'select' && !_regiePlacement;
   Object.values(VS.tokens || {}).forEach(entry => {
     const shape = entry?.shape;
     if (!shape) return;
@@ -2822,15 +3056,26 @@ function _updateTokenDraggable() {
   VS.layers.token?.batchDraw();
 }
 
+function _cancelTargeting() {
+  if (_mtCtx || _zoneCtx) _mtClear();
+  if (_selfCtx) _selfClear();
+  _clearAim();
+  _mtPending = null;
+  _actModalReturn = null;
+}
+
 export function _deselect() {
   _setSelectionRing(VS.selected, false);
   _clearTargetRings();
   _setAttackRing(_attackSrc, false);
-  _clearAim(); _hideActBar();
+  _cancelTargeting(); _hideActBar();
   VS.selected=null; _attackSrc=null; _clearHL(); _clearMultiSelect(); _renderInspector(null);
-  _syncTokenMovementVisual();
+  _refreshMiniSpells();
+  if (VS.session?.combat?.active) _renderCombatTrackerSoon();
+  _syncTokenStackVisuals();
   if (VS.imgTr)   { VS.imgTr.nodes([]); VS.layers.map?.batchDraw(); }
   if (VS.imgTrFg) { VS.imgTrFg.nodes([]); VS.layers.mapFg?.batchDraw(); }
+  clearMapFocus();
   VS.selImg=null;
   VS.layers.token?.batchDraw();
 }
@@ -2860,65 +3105,162 @@ export function _showActBar(srcId) {
 
 function _hideActBar() { _hideActionHud(); }
 
-// Repli du tiroir d'actions (overlay bas du canvas) — état persistant.
-// Replié = barre fine (en-tête token seul) → la carte est rendue ; déplié =
-// cartes d'action visibles. Distinct du ✕ (qui ferme tout le tiroir).
-let _hudCollapsed = false;
-try { _hudCollapsed = localStorage.getItem('vtt-hud-collapsed') === '1'; } catch { /* stockage indisponible */ }
-function _applyHudCollapsed() {
-  document.getElementById('vtt-action-hud')?.classList.toggle('is-collapsed', _hudCollapsed);
-}
+// Palette flottante, enfant de la carte (les scènes et l’initiative restent libres).
 function _vttToggleHudCollapse() {
-  _hudCollapsed = !_hudCollapsed;
-  try { localStorage.setItem('vtt-hud-collapsed', _hudCollapsed ? '1' : '0'); } catch { /* stockage indisponible */ }
-  _applyHudCollapsed();
+  const hud = document.getElementById('vtt-action-hud');
+  if (!hud) return;
+  const collapsed = hud.classList.toggle('is-collapsed');
+  const toggle = hud.querySelector('.vtt-aopt-hud-toggle');
+  toggle.title = collapsed ? 'Déplier les actions' : 'Replier les actions';
+  toggle.setAttribute('aria-label', toggle.title);
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  if (!collapsed) _placeActionHud(hud, VS.tokens[_actModalReturn?.srcId]?.data, VS.tokens[_actModalReturn?.tgtId]?.data);
 }
-// Conteneur du HUD : overlay absolu en bas du container Konva (créé à la volée).
-function _actionHudEl() {
-  let hud = document.getElementById('vtt-action-hud');
+
+// Le pupitre reste à sa place. Réserver sa hauteur réelle, y compris au
+// redimensionnement de la carte par le journal ou la distribution.
+function _reserveInspectorSpace(panel) {
+  if (!panel) return 0;
+  const dock = document.getElementById('vtt-fiche-dock');
+  const canvas = document.getElementById('vtt-canvas-wrap');
+  const overlap = dock && canvas && getComputedStyle(dock).visibility !== 'hidden' && dock.offsetHeight
+    ? Math.max(0, canvas.getBoundingClientRect().bottom - dock.getBoundingClientRect().top) : 0;
+  panel.style.setProperty('--actor-space', `${Math.ceil(overlap)}px`);
+  return overlap;
+}
+
+
+function _placeActionHud(hud, src, tgt) {
+  const stage = VS.stage;
+  if (!stage) return;
+  const reserved = _reserveInspectorSpace(hud);
+  const scale = stage.scaleX();
+  const tokens = [src, tgt].map(t => {
+    if (!t) return null;
+    const { x, y, cellPx } = _tokenLogicalCenter(t);
+    return { x:stage.x() + scale * x, y:stage.y() + scale * y, radius:cellPx * scale / 2 };
+  });
+  const source = Array.from(document.querySelectorAll('.vtt-play-actions button'))
+    .find(el => el.dataset.vttArgs === `${src?.id}|${_actModalReturn?.only}` && el.offsetWidth);
+  const rect = source?.getBoundingClientRect();
+  const anchor = rect ? rect.left + rect.width / 2 - stage.container().getBoundingClientRect().left : undefined;
+  const {x,y} = actionPosition(stage.width(), stage.height() - reserved, hud.offsetWidth, hud.offsetHeight, tokens, anchor);
+  hud.style.setProperty('--picker-x', x + 'px');
+  hud.style.setProperty('--picker-y', y + 'px');
+  const legend = hud.parentElement.querySelector('.vtt-range-legend');
+  hud.toggleAttribute('data-near-top', y < Math.max(90, (legend?.offsetHeight || 0) + 18));
+}
+
+function _showActionHud(html) {
+  const wrap = document.getElementById('vtt-canvas-wrap');
+  if (!wrap) return null;
+  let hud = wrap.querySelector('#vtt-action-hud');
   if (!hud) {
-    const wrap = VS.stage?.container();
-    if (!wrap) return null;
     hud = document.createElement('div');
     hud.id = 'vtt-action-hud';
-    hud.className = 'vtt-action-hud';
-    // Molette verticale → défilement horizontal de la rangée d'actions (hotbar).
-    hud.addEventListener('wheel', (e) => {
-      const list = hud.querySelector('.vtt-aopt-list');
-      if (!list || !e.deltaY || list.scrollWidth <= list.clientWidth) return;
-      list.scrollLeft += e.deltaY;
-      e.preventDefault();
-    }, { passive: false });
+    hud.setAttribute('role','region');
+    hud.setAttribute('aria-label','Choisir une action');
     wrap.appendChild(hud);
   }
+  hud.className = 'vtt-action-hud show';
+  hud.innerHTML = html;
   return hud;
 }
-function _showActionHud(html) {
-  const hud = _actionHudEl();
-  if (!hud) return;
-  hud.innerHTML = html;
-  hud.classList.add('show');
-  _applyHudCollapsed();   // réapplique l'état replié persistant à chaque rendu
-}
+
 function _hideActionHud() {
   const hud = document.getElementById('vtt-action-hud');
-  if (hud) { hud.classList.remove('show'); hud.innerHTML = ''; }
+  if (!hud?.classList.contains('show')) return;
+  if (_actModalReturn && hud.firstElementChild) _actModalReturn.filters = readActionFilters(hud.firstElementChild);
+  hud.remove();
 }
 
 // Clic sur une catégorie de la barre → ouvre le picker filtré, SANS cible (action d'abord).
-function _vttActBarCat(srcId, cat) {
-  _execAttack(srcId, null, { only: cat });
+
+function _vttSetSpellSlot(select) {
+  const charId = select.dataset.char;
+  const character = charId && VS.characters[charId];
+  const src = character ? { characterId:charId } : VS.tokens[select.dataset.src]?.data;
+  if (character) {
+    if (VS.miniCharId !== charId || !_msCanEdit(VS.miniUid, charId)) return;
+  } else if (!src || !_canControlToken(src) || src.pageId !== VS.activePage?.id) return;
+  const path = _spellKeysPath(src);
+  const options = character ? sheetSpellOptions(character) : _buildAttackOptions(src);
+  const key = select.dataset.spell;
+  if (!path || !assignedSpell(options,key)) {
+    showNotif('Cette fiche a changé. Rouvre les sorts.', 'warning');
+    return;
+  }
+  const slots = assignSlot(_spellKeys(src), key, Number(select.value));
+  if (!lsJson.set(path, slots)) {
+    showNotif('Impossible de mémoriser le raccourci sur cet appareil.', 'warning');
+    return;
+  }
+  if (src.characterId && VS.miniUid && VS.miniCharId === src.characterId) _renderMiniSheet(VS.miniUid);
+  for (const field of document.querySelectorAll('#vtt-action-hud select[data-spell]')) {
+    if (_spellKeysPath(VS.tokens[field.dataset.src]?.data || {}) !== path) continue;
+    const n = slots.indexOf(field.dataset.spell) + 1;
+    field.innerHTML = _slotOptions(options, slots, n);
+    const badge = field.closest('.vtt-pick').querySelector('.vtt-spell-key');
+    badge.textContent = n ? '⇧' + n : '';
+    badge.hidden = !n;
+  }
+}
+// La mini-fiche et les touches rapides passent par le même choix que le pupitre.
+// Jamais de repli sur le pion d’un autre personnage, même en contrôle délégué.
+export function _miniCaster(char) {
+  const page = VS.activePage?.id;
+  const actors = page ? Object.values(VS.tokens).map(entry => entry.data)
+    .filter(t => t?.characterId === char && t.pageId === page &&
+      _canControlToken(t) && (STATE.isAdmin || t.visible !== false)) : [];
+  const token = actors.find(t => t.id === VS.selected) || (actors.length === 1 ? actors[0] : null);
+  return { token, ambiguous: !token && actors.length > 1 };
+}
+
+function _vttUseSheetSpell(button) {
+  const { char, spell } = button.dataset;
+  if (!spell || VS.miniCharId !== char || !_msCanEdit(VS.miniUid, char)) return;
+  const { token: actor, ambiguous } = _miniCaster(char);
+  if (!actor) {
+    showNotif(ambiguous ? 'Sélectionne le pion qui doit lancer ce sort.' : 'Aucun pion disponible sur cette scène.', 'info');
+    return;
+  }
+  return _vttActBarCat(actor.id, 'spells', 0, spell);
+}
+
+function _vttActBarCat(srcId, cat, quickSlot = 0, sheetSpell = null) {
+  if (VS.mapMode || document.getElementById('vtt-map-tools')?.hidden === false) _closeTableTools();
+  const t = VS.tokens[srcId]?.data;
+  if (!t || !VS.activePage?.id || t.pageId !== VS.activePage.id || !_canControlToken(t) || (!STATE.isAdmin && t.visible === false)) {
+    showNotif('Sélectionne un personnage disponible sur cette scène.', 'info');
+    _hideActBar();
+    return;
+  }
+  if (VS.selected !== srcId || _aimOpt || _attackSrc !== srcId || _mtCtx || _zoneCtx || _selfCtx) _select(srcId);
+  document.getElementById('vtt-pocket')?.setAttribute('aria-expanded','false');
+  const quickAttack = cat === 'weapons';
+  const open = document.getElementById('vtt-action-hud');
+  const target = open && _actModalReturn?.srcId === srcId ? VS.tokens[_actModalReturn.tgtId]?.data : null;
+  const keep = !sheetSpell && cat !== 'basic' && target && target.pageId === t.pageId && (STATE.isAdmin || VS.tokens[target.id]?.shape?.visible());
+  if (!keep) _clearTargetRings();
+  _attackSrc = srcId;
+  return _execAttack(srcId, keep ? target.id : null, { only:cat === 'all' ? null : cat, quickAttack, quickSlot, sheetSpell });
 }
 
 // ── Mode visée : action choisie, en attente d'un clic sur la cible ───
 function _vttAimOpt(srcId, idx) {
+  const actor = VS.tokens[srcId]?.data;
+  if (!actor || VS.selected !== srcId || actor.pageId !== VS.activePage?.id || !_canControlToken(actor)) {
+    _hideActBar();
+    showNotif('Le lanceur a changé. Choisis à nouveau ton action.', 'info');
+    return;
+  }
   const opt = _atkOptsCache[`${srcId}__`]?.[+idx];
   if (!opt) return;
   if ((opt.cooldownRemaining || 0) > 0) {
     showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
     return;
   }
-  closeModalDirect();
+  _hideActBar();
   if (opt.targetSelf) { _resolveAim(srcId, srcId, opt); return; }  // potions/buffs perso : direct
   // Sort de zone (ou invocation, zone min 1×1) : pas besoin de viser une cible →
   // on entre directement en placement de zone (clic token → clic sort → place).
@@ -2928,6 +3270,7 @@ function _vttAimOpt(srcId, idx) {
 
 function _startAim(srcId, opt) {
   _mtClear(false); _zoneClear(); _selfClear();
+  _hideTokenTooltip();
   _aimSrcId = srcId; _aimOpt = opt;
   _attackSrc = srcId;   // garde l'anneau d'attaque + court-circuite la redirection vers son propre token
   _setAttackRing(srcId, true);
@@ -2951,9 +3294,9 @@ function _showAimRange(srcId, opt) {
   _rangeDrawContour(contourCells, friendly ? '#4ade80' : '#f87171', 1.9);
   Object.values(VS.tokens || {}).forEach(entry => {
     const target=entry?.data;
-    if (!target || target.id===srcId || target.pageId!==VS.activePage?.id) return;
-    if (!friendly && target.type!=='enemy') return;
-    if (_tokenAttackDistance(t, target, portee) <= portee) {
+    if (!target || target.id===srcId || target.pageId!==VS.activePage?.id || (!STATE.isAdmin && (target.visible === false || !entry.shape?.isVisible()))) return;
+    if (!friendly && tokenRelationTone(t,target) === 'friendly') return;
+    if (!_targetIssue(t, target, opt)) {
       _setReachableFootprint(target.id, friendly?'friendly':'weapon', true);
     }
   });
@@ -2961,35 +3304,118 @@ function _showAimRange(srcId, opt) {
   VS.layers.token?.batchDraw();
 }
 
-function _showAimHud(opt) {
-  document.getElementById('vtt-aim-hud')?.remove();
-  const portee = Math.max(1, parseInt(opt.portee) || 1);
-  const hud = document.createElement('div');
-  hud.id = 'vtt-aim-hud';
-  hud.className = 'vtt-mt-hud';
-  hud.innerHTML = `
-    <div class="vtt-mt-hud-header">
-      <span>${_esc(opt.icon || '🎯')} <strong>${_esc(opt.label)}</strong></span>
-      <span class="vtt-mt-hud-count">🎯 ${portee}c</span>
+// Un guide lié à la table, sans écouteur par cible ni bouton superposé à la carte.
+function _targetGuide({ id, srcId, label, step, info, hint, cancel, actions = '', targets = '' }) {
+  document.getElementById(id)?.remove();
+  const host = document.getElementById('vtt-canvas-wrap');
+  if (!host) return;
+  const source = VS.tokens[srcId]?.data;
+  const actor = source && _live(source);
+  const el = document.createElement('section');
+  el.id = id;
+  el.className = 'vtt-target-guide';
+  el.setAttribute('aria-label',step);
+  el.innerHTML = `<div class="vtt-target-source">
+      ${actor?.displayImage ? `<img src="${_esc(actor.displayImage)}" alt="">` : ''}
+      <span>${_esc(actor?.displayName || source?.name || 'Lanceur')} · ${_esc(step)}</span>
     </div>
-    <div class="vtt-mt-hud-hint">Clique une cible à portée · <kbd>Échap</kbd> = annuler</div>
-    <div class="vtt-mt-hud-actions">
-      <button type="button" class="vtt-mt-btn-cancel" data-vtt-fn="_aimCancel">✕ Annuler</button>
+    <div class="vtt-target-heading"><strong>${_esc(label)}</strong><span>${_esc(info)}</span></div>
+    ${targets}<p>${hint}</p>
+    <div class="vtt-target-controls">
+      <button type="button" class="vtt-target-cancel" data-vtt-fn="${cancel}" title="Annuler (Échap)">Annuler</button>
+      ${actions}
     </div>`;
-  const onKey = e => { if (!_vttIsTypingTarget(e.target) && e.key === 'Escape') _aimCancel(); };
-  document.addEventListener('keydown', onKey);
-  hud._removeKey = () => document.removeEventListener('keydown', onKey);
-  document.body.appendChild(hud);
+  document.getElementById('vtt-pocket')?.setAttribute('aria-expanded','false');
+  host.prepend(el);
+  _reserveInspectorSpace(el);
+}
+
+function _showAimHud(opt) {
+  const range = Math.max(1, parseInt(opt.portee) || 1);
+  _targetGuide({
+    id:'vtt-aim-hud', srcId:_aimSrcId, label:opt.label, step:'Ciblage',
+    info:plural(range,'case'), cancel:'_aimCancel',
+    hint:'Choisis ' + (opt.friendlyOnly ? 'un allié' : opt.hostileOnly ? 'un ennemi' : 'une cible') + ' à portée sur la carte.',
+  });
+}
+
+// Le guide donne la distance avant le clic, sans masquer le pion sous
+// l'infobulle. Le trajet d'une poussée n'est qu'une prévision avant sauvegarde.
+let _aimHover = null;
+function _resetAimPreview() {
+  if (!_aimHover) return;
+  _aimHover.mark?.destroy();
+  _aimHover = null;
+  VS.layers.overlay?.batchDraw();
+  const hud = document.getElementById('vtt-aim-hud');
+  if (!hud) return;
+  hud.classList.remove('is-invalid');
+  const label = hud.querySelector('p');
+  label.textContent = label.dataset.hint;
+  label.removeAttribute('title');
+}
+
+function _previewAimTarget(token) {
+  const src = VS.tokens[_aimSrcId]?.data;
+  if (!src || !_aimOpt || !token || src.pageId !== token.pageId
+      || (!STATE.isAdmin && (token.visible === false || !_tokenFxIsVisible(token.id)))) return _resetAimPreview();
+  if (_aimHover?.id === token.id) return;
+  const hud = document.getElementById('vtt-aim-hud'), label = hud?.querySelector('p');
+  if (!label) return;
+  _resetAimPreview();
+  label.dataset.hint ??= label.textContent;
+  _aimHover = {id:token.id};
+  const dist = _tokenAttackDistance(src,token,_aimOpt.portee ?? 1);
+  const issue = _targetIssue(src,token,_aimOpt);
+  const movement = _aimOpt.mods?.deplacement;
+  const name = _live(token).displayName || token.name || 'Cible';
+  const parts = [name];
+  hud.classList.toggle('is-invalid', !!issue);
+  if (issue) parts.push(issue);
+  else if (movement && movement.mode !== 'self') {
+    const {mode, cells} = movement;
+    const dest = _forcedDestination(src,token,mode,cells,true);
+    const verb = mode === 'pull' ? 'Attraction' : 'Poussée';
+    const dd = _vttMovementStatLabel(movement.saveStat);
+    parts.push(dest.moved ? `${verb} : ${plural(dest.moved,'case')}` : 'Trajet bloqué', `JS ${dd} ${movement.saveDC}`);
+    hud.classList.toggle('is-invalid',!dest.moved);
+    if (dest.moved && VS.layers.overlay) {
+      const K = window.Konva, dims = _tokenDims(token);
+      const mark = new K.Group({name:'aim-destination', listening:false});
+      const style = {stroke:'#fde047', strokeWidth:3, shadowColor:'#000', shadowBlur:4, shadowOpacity:.8};
+      mark.add(new K.Rect({...style, x:dest.col*CELL+2, y:dest.row*CELL+2, dash:[8,5],
+        width:dims.w*CELL-4, height:dims.h*CELL-4, fill:'rgba(250,204,21,.14)', cornerRadius:6}));
+      mark.add(new K.Arrow({...style, points:[
+        (token.col+dims.w/2)*CELL,(token.row+dims.h/2)*CELL,(dest.col+dims.w/2)*CELL,(dest.row+dims.h/2)*CELL,
+      ], fill:style.stroke, pointerLength:13, pointerWidth:14}));
+      _aimHover.mark = mark;
+      VS.layers.overlay.add(mark);
+      VS.layers.overlay.batchDraw();
+    }
+  } else {
+    parts.push(plural(dist,'case'));
+    if (!_aimOpt.friendlyOnly && !_aimOpt.isHeal && !_aimOpt.isEnchant && !_aimOpt.isRegen
+        && tokenRelationTone(src,token) === 'friendly') parts.push('Même camp');
+  }
+  label.textContent = parts.join(' · ');
+  label.title = label.textContent;
+}
+
+function _targetIssue(src, tgt, opt) {
+  if (src.id === tgt.id && ['push','pull'].includes(opt.mods?.deplacement?.mode)) return 'Choisis un autre pion.';
+  return directTargetIssue(opt, tgt, src.id === tgt.id, _tokenAttackDistance(src, tgt, opt.portee ?? 1));
 }
 
 function _isAimTargetInRange(srcId, tgtId, opt) {
-  const s = VS.tokens[srcId]?.data, t = VS.tokens[tgtId]?.data;
-  if (!s || !t) return false;
-  const portee = opt.portee || 1;
-  const dist = _tokenAttackDistance(s, t, portee);
-  if (dist <= portee) return true;
-  showNotif(`Hors de portée (${dist}c — portée ${portee}c)`, 'error');
-  return false;
+  const src = VS.tokens[srcId]?.data, tgt = VS.tokens[tgtId]?.data;
+  if (!src || !tgt || src.pageId !== VS.activePage?.id || tgt.pageId !== src.pageId
+      || !_canControlToken(src) || (!STATE.isAdmin && (src.visible === false || tgt.visible === false || !VS.tokens[tgtId].shape?.isVisible()))) {
+    showNotif('Le lanceur ou la cible n’est plus disponible sur cette scène.', 'warning');
+    return false;
+  }
+  const problem = _targetIssue(src, tgt, opt);
+  if (problem) showNotif(problem, 'warning');
+  return !problem;
 }
 
 // Cible choisie → on injecte l'option dans le cache et on rejoint le flux de lancer existant
@@ -3004,9 +3430,9 @@ function _resolveAim(srcId, tgtId, opt) {
 
 function _clearAim() {
   if (!_aimOpt && !_aimSrcId) return;
+  _resetAimPreview();
   _aimOpt = null; _aimSrcId = null;
   const hud = document.getElementById('vtt-aim-hud');
-  if (hud?._removeKey) hud._removeKey();
   hud?.remove();
   _clearHL();
 }
@@ -3020,19 +3446,24 @@ function _aimCancel() {
     _showAttackRange(d);
     _setAttackRing(sid, true);
     VS.layers.token?.batchDraw();
+    if (_vttReturnToActions()) return;
   }
   showNotif('Visée annulée', 'info');
 }
 
 // ── Portée de mouvement ─────────────────────────────────────────────
 const RANGE_PATH_MODE_KEY = 'vtt-range-contourner';
-const _rangePathMode = () => {
-  try { return localStorage.getItem(RANGE_PATH_MODE_KEY) === '1' ? 'path' : 'line'; }
-  catch { return 'line'; }
-};
+let _preferDetour = lsJson.get(RANGE_PATH_MODE_KEY, 0) === 1;
+const _rangePathMode = () => _preferDetour ? 'path' : 'line';
+
+function _setRangeDetour(id, active) {
+  _preferDetour = active;
+  lsJson.set(RANGE_PATH_MODE_KEY, active ? 1 : 0);
+  _refreshRanges(id, VS.tokens[id]?.data);
+}
 
 function _rangeWalls() {
-  return (VS.activePage?.walls || []).map(wall => ({ ...wall, ...vttWallState(wall) }));
+  return (VS.activePage?.walls || []).filter(wall => wall && vttWallState(wall).blocksMovement);
 }
 
 function _rangeCellAtPointer() {
@@ -3042,52 +3473,91 @@ function _rangeCellAtPointer() {
   return { c: Math.floor(world.x / CELL), r: Math.floor(world.y / CELL) };
 }
 
+// Les mêmes sommets servent à l'aplat, au liseré et au contraste. Un seul tracé
+// par zone, y compris si un mur y découpe une enclave ou plusieurs îlots.
+const _contourCache = new WeakMap();
+function _rangeLoops(cells) {
+  let loops = _contourCache.get(cells);
+  if (!loops) {
+    loops = rangeContour(cells);
+    _contourCache.set(cells,loops);
+  }
+  return loops;
+}
+
+function _traceRange(ctx, loops, unit) {
+  const corner = Math.min(CELL*.15, 5*unit);
+  ctx.beginPath();
+  for (const loop of loops) {
+    if (loop.length < 3) continue;
+    const last = loop[loop.length-1];
+    ctx.moveTo((last[0]+loop[0][0])*CELL*.5, (last[1]+loop[0][1])*CELL*.5);
+    for (let i=0; i<loop.length; i++) {
+      const [x,y] = loop[i], prev = loop[i-1] || last, next = loop[i+1] || loop[0];
+      ctx.lineTo(x*CELL+Math.sign(prev[0]-x)*corner, y*CELL+Math.sign(prev[1]-y)*corner);
+      ctx.quadraticCurveTo(x*CELL, y*CELL,
+        x*CELL+Math.sign(next[0]-x)*corner, y*CELL+Math.sign(next[1]-y)*corner);
+    }
+    ctx.closePath();
+  }
+}
+
+function _rangeInkUnit() {
+  return Math.min(3, 1/Math.max(.1, VS.stage.scaleX()));
+}
+
 function _rangeDrawCells(cells, fill, { hatch = false, track = _moveHL } = {}) {
-  const K = window.Konva;
-  const list = [...cells].map(key => key.split(',').map(Number));
-  if (!list.length) return null;
-  const shape = new K.Shape({
-    listening: false,
+  const loops = _rangeLoops(cells);
+  if (!loops.length) return null;
+  let left=Infinity, right=-Infinity, top=Infinity, bottom=-Infinity;
+  if (hatch) for (const loop of loops) for (const [x,y] of loop) {
+    left=Math.min(left,x*CELL); right=Math.max(right,x*CELL);
+    top=Math.min(top,y*CELL); bottom=Math.max(bottom,y*CELL);
+  }
+  const shape = new window.Konva.Shape({
+    name:hatch ? 'range-obstacle' : 'range-surface', listening:false,
     sceneFunc(ctx) {
+      const unit = _rangeInkUnit();
+      ctx.save();
+      _traceRange(ctx,loops,unit);
       ctx.setAttr('fillStyle', fill);
-      for (const [c, r] of list) {
-        const x = c * CELL + 1.5, y = r * CELL + 1.5, size = CELL - 3;
-        ctx.beginPath(); ctx.roundRect(x, y, size, size, 5); ctx.fill();
-        if (!hatch) continue;
-        ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, size, size, 5); ctx.clip();
-        ctx.setAttr('strokeStyle', 'rgba(148,163,184,.42)');
-        ctx.setAttr('lineWidth', 1);
-        for (let p = -size; p < size * 2; p += 7) {
-          ctx.beginPath(); ctx.moveTo(x + p, y + size); ctx.lineTo(x + p + size, y); ctx.stroke();
+      ctx.fill();
+      if (hatch) {
+        ctx.clip();
+        ctx.beginPath();
+        const rise=bottom-top;
+        for (let x=left-rise; x<right; x+=8*unit) {
+          ctx.moveTo(x,bottom); ctx.lineTo(x+rise,top);
         }
-        ctx.restore();
+        ctx.setAttr('strokeStyle','rgba(216,226,240,.3)');
+        ctx.setAttr('lineWidth',1.25*unit); ctx.stroke();
       }
+      ctx.restore();
     },
   });
   VS.layers.grid.add(shape); track.push(shape);
   return shape;
 }
 
-function _rangeDrawContour(cells, stroke, width, dash = [], opacity = 1, track = _moveHL) {
-  const loops = rangeContour(cells);
+function _rangeDrawContour(cells, stroke, width, dash = [], opacity = 1) {
+  return _rangeStroke(_rangeLoops(cells), stroke, width, _moveHL, dash, opacity);
+}
+
+function _rangeStroke(loops, stroke, width, track, dash = [], opacity = 1) {
   if (!loops.length) return null;
-  const K = window.Konva;
-  const shape = new K.Shape({
-    listening: false,
+  const shape = new window.Konva.Shape({
+    name:'range-edge', listening:false,
     sceneFunc(ctx) {
+      const unit = _rangeInkUnit();
       ctx.save();
       ctx.setAttr('strokeStyle', stroke);
-      ctx.setAttr('lineWidth', width);
+      ctx.setAttr('lineWidth', width*unit);
       ctx.setAttr('globalAlpha', opacity);
       ctx.setAttr('lineJoin', 'round');
       ctx.setAttr('lineCap', 'round');
-      ctx.setLineDash(dash);
-      for (const loop of loops) {
-        if (!loop.length) continue;
-        ctx.beginPath(); ctx.moveTo(loop[0][0] * CELL, loop[0][1] * CELL);
-        for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i][0] * CELL, loop[i][1] * CELL);
-        ctx.closePath(); ctx.stroke();
-      }
+      ctx.setLineDash(dash.map(d=>d*unit));
+      _traceRange(ctx,loops,unit);
+      ctx.stroke();
       ctx.restore();
     },
   });
@@ -3120,20 +3590,20 @@ function _rangeDisplayMap(cells, dims, kinds) {
 function _rangeHitNode(displayMap, onPick) {
   const K = window.Konva;
   if (!displayMap.size) return null;
+  const squares = Array.from(displayMap.keys(),key=>key.split(',').map(Number));
   const node = new K.Shape({
     sceneFunc() {},
     hitFunc(ctx, shape) {
       ctx.beginPath();
-      for (const key of displayMap.keys()) {
-        const [c, r] = key.split(',').map(Number);
+      for (const [c, r] of squares) {
         ctx.rect(c * CELL, r * CELL, CELL, CELL);
       }
       ctx.closePath(); ctx.fillStrokeShape(shape);
     },
-    fill: '#000', listening: true,
+    name:'vtt-range-hit', fill:'#000', listening:true,
   });
   node.on('click tap', async event => {
-    if (event.evt?.button != null && event.evt.button !== 0) return;
+    if (!_mapPress(event) || _suppressNextClick) { _suppressNextClick = false; return; }
     const point = _rangeCellAtPointer(); if (!point) return;
     const record = displayMap.get(`${point.c},${point.r}`); if (!record) return;
     event.cancelBubble = true;
@@ -3172,44 +3642,71 @@ function _rangeRoute(token, cell, walls) {
   if (direct) return direct;
   if (cell.path && _rangePathClear(cell.path,walls,token)) return cell.path;
   if (_rangeState) {
-    if (!_rangeState.fallbackPaths) {
-      _rangeState.fallbackPaths=rangeMoveCells({ token:{...token,..._tokenDims(token)}, cols:VS.activePage.cols, rows:VS.activePage.rows,
-        remaining:VS.activePage.cols*VS.activePage.rows, walls, mode:'path' });
-    }
-    const fallback=_rangeState.fallbackPaths.get(`${cell.c},${cell.r}`)?.path;
-    if (fallback) return fallback;
+    const fallback = rangeDestination({ token:{...token,..._tokenDims(token)}, cols:VS.activePage.cols, rows:VS.activePage.rows,
+      remaining:cell.cost, walls, mode:'path' }, cell.c, cell.r);
+    if (fallback?.path) return fallback.path;
   }
   return candidates[0];
 }
 
-function _rangeRemovePreview() {
-  if (!_rangeState) return;
-  for (const node of _rangeState.previewNodes || []) node.destroy?.();
-  _rangeState.previewNodes = [];
-  _rangeState.pill?.remove(); _rangeState.pill = null;
-  _rangeState.ghost?.destroy?.(); _rangeState.ghost = null;
-  (_rangeState.attackNodes || []).forEach(node => node.visible?.(true));
-  (_rangeState.moveNodes || []).forEach(node => node.opacity?.(1));
-  _clearReachableFootprints();
-  _rangeState.restoreReachable?.();
-  VS.layers.grid?.batchDraw(); VS.layers.token?.batchDraw();
+function _rangeRemovePreview({ replacing = false, projected = false } = {}) {
+  const state = _rangeState;
+  if (!state) return;
+  _rangeTouchPreviewKey = null;
+  for (const node of state.previewNodes) node.destroy();
+  state.previewNodes.length = 0;
+  if (!replacing || state.pill?.classList.contains('with-choice')) {
+    state.pill?.remove();
+    state.pill = null;
+  }
+  if (!!state.projected !== projected) {
+    for (const node of state.attackNodes || []) node.visible(!projected);
+    state.projected = projected;
+  }
 }
 
-function _rangePlacePill(c, r, html, tone = '') {
-  const wrap = VS.stage?.container(); if (!wrap || !_rangeState) return;
-  const pill = document.createElement('div');
-  pill.className = `vtt-range-pill ${tone}`;
-  pill.innerHTML = html;
-  const scale = VS.stage.scaleX() || 1;
-  const rawX = VS.stage.x() + (c + .5) * CELL * scale;
-  const rawY = VS.stage.y() + r * CELL * scale - 6;
-  wrap.appendChild(pill);
-  const halfWidth = pill.offsetWidth / 2 + 6;
-  const minX = Math.min(halfWidth, wrap.clientWidth / 2);
-  const maxX = Math.max(minX, wrap.clientWidth - halfWidth);
-  pill.style.left = `${Math.min(Math.max(rawX, minX), maxX)}px`;
-  pill.style.top = `${Math.max(rawY, pill.offsetHeight + 8)}px`;
-  _rangeState.pill = pill;
+function _rangePlacePill(c, r, html, tone = '', state = _rangeState, action = null) {
+  const stage = VS.stage, wrap = stage?.container();
+  if (!wrap || !state) return;
+  const pill = state.pill || document.createElement('div');
+  pill.className = `vtt-range-pill theme-night ${tone}`;
+  if (action) {
+    pill.classList.add('with-choice');
+    pill.innerHTML = `<span>${html}</span>
+      <button type="button" class="vtt-range-go">${_esc(action.label)}</button>
+      <button type="button" class="vtt-range-cancel" aria-label="Annuler le trajet">${_vttToolIcon('x')}</button>`;
+    pill.addEventListener('click', event => {
+      event.stopPropagation();
+      if (_rangeState !== state || state.pill !== pill) return;
+      if (event.target.closest('.vtt-range-cancel')) _rangeRemovePreview();
+      else if (event.target.closest('.vtt-range-go')) void action.run();
+    });
+  } else if (pill.dataset.hint !== html) {
+    pill.innerHTML = html;
+    pill.dataset.hint = html;
+  }
+  if (!pill.isConnected) wrap.appendChild(pill);
+  const cell = CELL*stage.scaleX();
+  const x = stage.x()+(c+.5)*cell, y = stage.y()+r*cell;
+  const w = pill.offsetWidth, h = pill.offsetHeight;
+  const scene = wrap.getBoundingClientRect();
+  const avoid = [];
+  for (const el of document.querySelectorAll('#vtt-tool-rail, .vtt-range-legend:not(.see-through), .vtt-camera, #vtt-actor-tray, #vtt-slide-edge, #vtt-inspector[data-token-id] .vtt-fiche, #vtt-action-hud.show, #vtt-mini-panel.open')) {
+    const rect = el.getBoundingClientRect();
+    if (rect.height && rect.width) avoid.push({
+      left:rect.left-scene.left, right:rect.right-scene.left, top:rect.top-scene.top,bottom:rect.bottom-scene.top,
+    });
+  }
+  for (const {shape} of Object.values(VS.tokens)) {
+    if (!shape?.isVisible()) continue;
+    const px = stage.x()+shape.x()*stage.scaleX(), py = stage.y()+shape.y()*stage.scaleY();
+    const radius = cell*.54;
+    avoid.push({left:px-radius,right:px+radius,top:py-radius,bottom:py+radius+7});
+  }
+  const pos = rangeHintPosition({x,y,cell,w,h,width:stage.width(),height:stage.height(),avoid});
+  pill.style.left = `${pos.x}px`;
+  pill.style.top = `${pos.y}px`;
+  state.pill = pill;
 }
 
 function _rangeTokenAt(c, r, sourceId) {
@@ -3220,10 +3717,9 @@ function _rangeTokenAt(c, r, sourceId) {
     const dims = _tokenDims(target);
     return c >= target.col && c < target.col + dims.w && r >= target.row && r < target.row + dims.h;
   });
-  // Si plusieurs tokens partagent la case, conserver la cible hostile comme
-  // information tactique ; dans tous les cas le survol d'un token neutralise
-  // l'aperçu de déplacement de la case située dessous.
-  const entry=entries.find(candidate => candidate?.data?.type === 'enemy') || entries[0];
+  // Le camp opposé dépend aussi du pion du MJ (ennemi ou allié).
+  const source = VS.tokens[sourceId]?.data;
+  const entry=entries.find(candidate => tokenRelationTone(source,candidate.data)==='hostile') || entries[0];
   return entry?.data || null;
 }
 
@@ -3238,59 +3734,147 @@ function _rangeOccupiedCells(exceptIds = []) {
   return occupied;
 }
 
-function _rangePreviewPath(token, cell, path, tone = '') {
-  const K = window.Konva, nodes = _rangeState.previewNodes;
-  const dims=_tokenDims(token), offX=dims.w/2, offY=dims.h/2;
-  const points = path.flatMap(([c, r]) => [(c + offX) * CELL, (r + offY) * CELL]);
-  const halo = new K.Line({ points, stroke: 'rgba(5,8,14,.6)', strokeWidth: 5.5, lineCap: 'round', lineJoin: 'round', listening: false });
-  const line = new K.Line({ points, stroke: tone === 'blocked' ? '#f87171' : tone === 'too-far' ? '#94a3b8' : '#bfdbfe', strokeWidth: 2.2,
-    dash: tone ? [5, 4] : [], lineCap: 'round', lineJoin: 'round', listening: false });
-  VS.layers.grid.add(halo, line); nodes.push(halo, line);
-  path.slice(1,-1).forEach(([c, r], index) => {
-    const course = index + 1 > _rangeState.remaining;
-    const dot = new K.Circle({ x: (c + offX) * CELL, y: (r + offY) * CELL, radius: course ? 3.5 : 3.7,
-      fill: course ? 'rgba(5,8,14,.75)' : '#dbeafe', stroke: course ? '#bfdbfe' : 'rgba(5,8,14,.7)',
-      strokeWidth: course ? 1.5 : 1, listening: false });
-    VS.layers.grid.add(dot); nodes.push(dot);
-  });
-  const entry = VS.tokens[token.id];
-  if (entry?.shape && !tone) {
-    const ghost = entry.shape.clone({ listening: false, opacity: .5 });
-    ['.token-name','.token-noncompact','.name-bg','.token-ordinal','.token-ordinal-label','.lbl','.name-value',
-      '.ca-bg','.ca-lbl','.ca-buff-turns','.effect-detailed','.effect-standard','.effect-compact',
-      '.stack-badge','.stack-count','.sel','.sel-spin','.atk','.target','.target-inner','.target-footprint',
-      '.reachable-footprint','.turn-active','.hp-track','.hp-fill','.pm-track','.pm-fill']
-      .forEach(selector => ghost.find(selector).forEach(node => node.visible(false)));
-    const dims = _tokenDims(token);
-    ghost.position({ x: cell.c * CELL + dims.w * CELL / 2, y: cell.r * CELL + dims.h * CELL / 2 });
-    VS.layers.grid.add(ghost); nodes.push(ghost); _rangeState.ghost = ghost;
-  }
+// Une seule forme pour l'itinéraire, quelle que soit sa longueur. Les points
+// avant et après le passage en course restent distincts en vue d'ensemble.
+function _rangePreviewPath(token, cell, path, tone = '', state = _rangeState) {
+  const K = window.Konva, nodes = state.previewNodes;
+  const dims = _tokenDims(token), ox = dims.w/2, oy = dims.h/2;
+  const points = path.map(([c,r]) => [(c+ox)*CELL,(r+oy)*CELL]);
+  const color = tone === 'blocked' ? '#ff8178' : tone ? '#bac5d2' : '#9dd2ff';
+  const route = new K.Shape({ name:'move-path', listening:false, sceneFunc(ctx) {
+    const unit = _rangeInkUnit(), sprint = !tone && cell.kind === 'course';
+    ctx.save();
+    ctx.setAttr('lineCap','round');
+    ctx.setAttr('lineJoin','round');
+    ctx.beginPath();
+    points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+    ctx.setAttr('strokeStyle','rgba(5,8,14,.72)');
+    ctx.setAttr('lineWidth',5*unit); ctx.stroke();
+    if (tone) ctx.setLineDash([5*unit,4*unit]);
+    ctx.setAttr('strokeStyle',color); ctx.setAttr('lineWidth',2*unit); ctx.stroke();
+    ctx.setLineDash([]);
+    if (sprint) {
+      // La portion qui consomme la Course commence après le dernier pas normal.
+      ctx.beginPath();
+      const last = Math.max(0, Math.min(points.length-1, Math.floor(state.remaining)));
+      ctx.moveTo(...points[last]);
+      for (let i=last+1; i<points.length; i++) ctx.lineTo(...points[i]);
+      ctx.setAttr('strokeStyle','#ffd180'); ctx.setAttr('lineWidth',2.4*unit); ctx.stroke();
+    }
+    if (!tone) for (let i=0; i<points.length-1; i++) {
+      const [x,y] = points[i];
+      const join = sprint && i === state.remaining;
+      ctx.beginPath();
+      if (join) {
+        const d=5*unit;
+        ctx.moveTo(x,y-d); ctx.lineTo(x+d,y); ctx.lineTo(x,y+d); ctx.lineTo(x-d,y); ctx.closePath();
+      } else ctx.arc(x,y,(i ? 2.8 : 4.5)*unit,0,Math.PI*2);
+      ctx.setAttr('fillStyle',sprint && i >= state.remaining ? '#ffd180' : '#deefff'); ctx.fill();
+      ctx.setAttr('strokeStyle','#162239'); ctx.setAttr('lineWidth',1.4*unit); ctx.stroke();
+    }
+    ctx.restore();
+  }});
+  VS.layers.grid.add(route); nodes.push(route);
+  if (tone || state.drag) return;
+  // Ne pas cloner la fiche Konva complète, ses effets et ses écouteurs à
+  // chaque case traversée : seule l'image est utile au point d'arrivée.
+  const ghost = new K.Group({ name:'move-destination', x:(cell.c+ox)*CELL, y:(cell.r+oy)*CELL, listening:false, opacity:.86 });
+  const radius = 26*Math.min(dims.w,dims.h);
+  ghost.add(new K.Circle({ radius, fill:'#102034', stroke:'#101a28', strokeWidth:6*_rangeInkUnit() }));
+  const portrait = VS.tokens[token.id]?.shape?.findOne('.portrait');
+  if (portrait) ghost.add(portrait.clone({listening:false}));
+  ghost.add(new K.Circle({ radius, stroke:cell.kind === 'course' ? '#ffd180' : color, strokeWidth:2*_rangeInkUnit() }));
+  VS.layers.grid.add(ghost); nodes.push(ghost);
+}
+
+let _dragRoute = null;
+function _clearDragRoute() {
+  if (!_dragRoute) return;
+  _dragRoute.pill?.remove();
+  _dragRoute.previewNodes.forEach(node => node.destroy());
+  VS.layers.grid?.batchDraw();
+  _dragRoute = null;
+}
+
+function _describeMove(cost, budget, course, extra = '') {
+  const remaining = Math.max(0, budget.remaining + (course ? budget.courseExtra : 0) - cost);
+  const title = course ? '<strong>Course</strong> · ' : '';
+  const meters = (cost * CELL_M).toLocaleString('fr-FR');
+  return `${title}<b>${plural(cost, 'case')}</b> · ${meters} m${budget.limited ? ` · reste <b>${remaining}</b>` : ''}${extra}`;
+}
+
+function _previewDragRoute(token, c, r) {
+  const key = `${token.id}|${c}|${r}`;
+  if (_dragRoute?.key === key) return;
+  _clearDragRoute();
+  if (token.col === c && token.row === r) return;
+  const budget = _moveBudget(token);
+  const cell = _movementDestination(token,c,r,{includeCourse:true});
+  const blocked = !cell || cell.kind === 'blocked';
+  const course = cell?.kind === 'course';
+  const route = blocked ? [[token.col,token.row],[c,r]] : cell.path;
+  _dragRoute = { key, ...budget, previewNodes:[], drag:true };
+  _rangePreviewPath(token,cell || {c,r},route,blocked ? 'blocked' : '',_dragRoute);
+  const text = blocked ? (cell ? 'Passage bloqué' : 'Hors de portée') : _describeMove(cell.cost,budget,course);
+  _rangePlacePill(c+(_tokenDims(token).w-1)/2, r, text, blocked ? 'warn' : course ? 'course' : '', _dragRoute);
+  VS.layers.grid.batchDraw();
 }
 
 function _rangeWeaponMeta(token) {
-  const options = _buildAttackOptions(token)
-    .map(option => ({ ...option, portee: Math.max(0, parseInt(option.portee) || 0) }))
-    .filter(option => !option.targetSelf && option.portee > 0);
-  const weapon = options.find(option => !option._itemAction && option.sortIdx === undefined && !option.targetSelf);
-  return { options, weapon, weaponRange: weapon?.portee || (options.length ? Math.min(...options.map(option => option.portee)) : 0),
-    extendedRange: options.length ? Math.max(...options.map(option => option.portee)) : 0 };
+  return actionReach(_buildAttackOptions(token));
 }
 
-function _rangeReachableFrom(token, from, weaponRange, extendedRange = 0, extended = true) {
-  Object.values(VS.tokens || {}).forEach(entry => {
-    const target = entry?.data;
-    if (!target || target.id === token.id || target.pageId !== VS.activePage?.id || target.type !== 'enemy' || !entry.shape?.isVisible?.()) return;
-    const source = { ...token, col: from.col, row: from.row };
-    const weaponReach = weaponRange > 0 && _tokenAttackDistance(source, target, weaponRange) <= weaponRange;
-    const extraReach = extended && !weaponReach && extendedRange > weaponRange && _tokenAttackDistance(source, target, extendedRange) <= extendedRange;
-    if (weaponReach) _setReachableFootprint(target.id, 'weapon', true);
-    else if (extraReach) _setReachableFootprint(target.id, 'extended', true);
+// Les repères de portée appartiennent à la grille, pas aux groupes des
+// pions. Ils restent sous le brouillard, sans invalider tous les portraits
+// et leur surface de détection quand on change de case.
+function _rangeReachableFrom(source, weaponRange, extendedRange = 0, track = _moveHL, focus = null) {
+  if (!weaponRange && !extendedRange && !focus) return 0;
+  let inRange = 0;
+  const targets = [];
+  function updateTargets() {
+    inRange = targets.length = 0;
+    for (const {data:target, shape} of Object.values(VS.tokens)) {
+      if (!target || (focus && focus.id !== target.id) || target.id === source.id || target.pageId !== VS.activePage?.id
+          || !shape?.isVisible() || tokenRelationTone(source,target) !== 'hostile') continue;
+      const direct = weaponRange > 0 && _tokenAttackDistance(source, target, weaponRange) <= weaponRange;
+      if (direct) inRange++;
+      if (focus?.id === target.id) targets.push([target.id,focus.tone]);
+      else if (direct) targets.push([target.id,'weapon']);
+      else if (extendedRange > weaponRange && _tokenAttackDistance(source, target, extendedRange) <= extendedRange)
+        targets.push([target.id,'extended']);
+    }
+  }
+  updateTargets();
+  if (track === _moveHL && _rangeState) _rangeState.updateTargets = updateTargets;
+  else if (!targets.length) return inRange;
+  const marks = new window.Konva.Shape({
+    name:'range-targets', listening:false,
+    sceneFunc(ctx) {
+      ctx.save();
+      ctx.setAttr('lineWidth',2.5);
+      ctx.setAttr('lineJoin','round');
+      for (const [id,tone] of targets) {
+        const entry = VS.tokens[id];
+        if (!entry?.shape?.isVisible() || entry.data.pageId !== VS.activePage?.id) continue;
+        const {col,row} = entry.data, {w,h} = _tokenDims(entry.data);
+        const outside = tone === 'outside', extra = tone === 'extended';
+        ctx.setAttr('strokeStyle',outside?'#94a3b8':extra?'#a78bfa':'#fb7185');
+        ctx.setAttr('fillStyle',outside?'rgba(148,163,184,.035)':extra?'rgba(167,139,250,.08)':'rgba(239,68,68,.08)');
+        ctx.setLineDash(outside?[4,4]:extra?[7,4]:[]);
+        ctx.beginPath();
+        ctx.rect(col*CELL+2,row*CELL+2,w*CELL-4,h*CELL-4);
+        ctx.fill(); ctx.stroke();
+      }
+      ctx.restore();
+    },
   });
+  VS.layers.grid.add(marks); track.push(marks);
+  return inRange;
 }
 
-function _rangeHoverMove(cell) {
+function _rangeHoverMove(cell, action = null) {
   const state = _rangeState; if (!state) return;
-  _rangeRemovePreview();
+  _rangeRemovePreview({replacing:true, projected:cell.kind !== 'blocked'});
   const { token, walls, weaponRange } = state;
   if (cell.kind === 'blocked') {
     const path = _rangePathMode()==='line'
@@ -3307,75 +3891,100 @@ function _rangeHoverMove(cell) {
         VS.layers.grid.add(ring, crossA, crossB); state.previewNodes.push(ring, crossA, crossB);
       }
     }
-    _rangePlacePill(cell.c+(_tokenDims(token).w-1)/2, cell.r, _rangePathMode() === 'path'
-      ? (cell.cost != null ? `🧱 Trop loin par l’ouverture · <b>${cell.cost}</b> cases` : '🧱 Inaccessible')
-      : '🧱 Mur sur le trajet', 'warn');
+    _rangePlacePill(cell.c+(_tokenDims(token).w-1)/2,cell.r,state.mode === 'path'
+      ? `Aucun passage en ${plural(state.remaining + state.courseExtra, 'case')}`
+      : action ? 'Trajet bloqué' : 'Trajet bloqué · Essaie « Contourner »', 'warn', state, action);
     VS.stage.container().style.cursor = 'not-allowed';
     return;
   }
   const path = _rangeRoute(token, cell, walls);
   _rangePreviewPath(token, cell, path);
-  (state.attackNodes || []).forEach(node => node.visible?.(false));
+  const from = {...token,col:cell.c,row:cell.r};
   if (weaponRange > 0) {
-    const from={...token,col:cell.c,row:cell.r}, dims=_tokenDims(token);
-    const cells=rangeAttackCells({ from, dims, range:weaponRange,
+    const dims=_tokenDims(token);
+    const loops = rangeAttackOutline({ from, dims, range:weaponRange,
       cols:VS.activePage.cols, rows:VS.activePage.rows });
-    const contour=_rangeWithFootprint(cells,from,dims);
-    _rangeDrawContour(contour,'rgba(5,8,14,.55)',4.2,[],1,state.previewNodes);
-    _rangeDrawContour(contour,'#f87171',1.9,[],1,state.previewNodes);
+    _rangeStroke(loops,'rgba(5,8,14,.55)',4.2,state.previewNodes);
+    _rangeStroke(loops,'#f87171',1.9,state.previewNodes);
   }
-  _clearReachableFootprints();
-  _rangeReachableFrom(token, cell, weaponRange, 0, false);
-  const weaponTargets = Object.values(VS.tokens || {}).filter(entry => {
-    const target = entry?.data;
-    return target && target.id !== token.id && target.pageId === VS.activePage?.id
-      && target.type === 'enemy' && entry.shape?.isVisible?.()
-      && weaponRange > 0 && _tokenAttackDistance({ ...token, col: cell.c, row: cell.r }, target, weaponRange) <= weaponRange;
-  }).length;
+  const weaponTargets = _rangeReachableFrom(from,weaponRange,0,state.previewNodes);
   const cost = Number(cell.cost) || path.length - 1;
-  const rest = Math.max(0, state.remaining + (cell.kind === 'course' ? state.courseExtra : 0) - cost);
-  const lead = cell.kind === 'course' ? '🏃 Course · ' : '';
-  _rangePlacePill(cell.c+(_tokenDims(token).w-1)/2, cell.r, `${lead}<b>${cost}</b> case${cost > 1 ? 's' : ''} · reste <b>${rest}</b> · ⚔ ${weaponTargets || 'aucune'} ${weaponTargets ? 'à portée' : 'cible'}`, cell.kind === 'course' ? 'course' : '');
+  const targets = weaponTargets ? `<small>${plural(weaponTargets, 'cible')} à portée · ${_esc(state.weaponLabel || 'Arme')}</small>` : '';
+  _rangePlacePill(cell.c+(_tokenDims(token).w-1)/2,cell.r,_describeMove(cost,state,cell.kind === 'course',targets),cell.kind === 'course' ? 'course' : '', state, action);
   VS.stage.container().style.cursor = 'pointer';
 }
 
 function _rangeHoverEnemy(target) {
-  const state = _rangeState; if (!state || !state.weaponRange) return;
+  const state = _rangeState; if (!state) return;
   // Revenir systématiquement aux portées du token sélectionné. Le survol d'une
   // cible renseigne son accessibilité mais ne déplace ni les contours, ni un
   // fantôme, ni la zone de mouvement vers une case d'approche.
   _rangeRemovePreview();
-  const approach = rangeApproach({ token: state.token, target, cells: state.moveCells,
-    range: state.weaponRange, occupied: _rangeOccupiedCells([state.token.id, target.id]) });
+  if (!state.weaponRange) return;
+  const approach = rangeApproach({ token:{...state.token,..._tokenDims(state.token)}, target:{...target,..._tokenDims(target)}, cells:state.moveCells,
+    range:state.weaponRange, occupied:_rangeOccupiedCells([state.token.id]) });
+  const distance = _tokenAttackDistance(state.token,target,state.weaponRange);
+  const reach = `<small>${_esc(state.weaponLabel)} · ${state.weaponRange} c${state.extendedRange>state.weaponRange
+    ? ` · ${_esc(state.extendedLabel)} · ${state.extendedRange} c` : ''}</small>`;
   if (approach?.now) {
-    _setReachableFootprint(target.id, 'weapon', true);
-    _rangePlacePill(target.col+(_tokenDims(target).w-1)/2, target.row, `⚔ À portée · ${_esc(state.weaponLabel || 'attaque')}`, 'hostile');
+    _rangePlacePill(target.col+(_tokenDims(target).w-1)/2, target.row, `À portée · <b>${plural(distance,'case')}</b>${reach}`, 'hostile');
     return;
   }
   if (!approach?.best) {
-    _setReachableFootprint(target.id,'outside',true);
-    _rangePlacePill(target.col+(_tokenDims(target).w-1)/2, target.row, 'Hors d’atteinte ce tour', 'hostile');
+    _rangeReachableFrom(state.token,0,0,state.previewNodes,{id:target.id,tone:'outside'});
+    _rangePlacePill(target.col+(_tokenDims(target).w-1)/2, target.row, `Hors de portée · <b>${plural(distance,'case')}</b>${reach}`, 'hostile');
     return;
   }
   const best = approach.best;
-  _setReachableFootprint(target.id, 'weapon', true);
+  _rangeReachableFrom(state.token,0,0,state.previewNodes,{id:target.id,tone:'weapon'});
   _rangePlacePill(target.col+(_tokenDims(target).w-1)/2, target.row, best.kind === 'course'
-    ? `🏃 En courant · <b>${best.cost}</b> cases`
-    : `⚔ Atteignable · <b>${best.cost}</b> case${best.cost > 1 ? 's' : ''}`, 'hostile');
+    ? `En courant · <b>${plural(best.cost,'case')}</b>${reach}`
+    : `Approche · <b>${plural(best.cost,'case')}</b>${reach}`, best.kind === 'course' ? 'course' : 'hostile');
+}
+
+function _rangePositionsChanged() {
+  const state = _rangeState;
+  if (!state || !VS.stage) return;
+  state.updateTargets?.();
+  VS.layers.grid.batchDraw();
+  if (state.pill?.classList.contains('with-choice')) {
+    if (_rangeTouchPreviewKey) {
+      const [c,r] = _rangeTouchPreviewKey.split(',').map(Number);
+      if (_rangeTokenAt(c,r,state.token.id)) _rangeRemovePreview();
+    }
+    return;
+  }
+  if (!_rangeHoverKey || state.overOrigin) return;
+  _rangeHoverKey = null;
+  if (!_rangeHoverFrame) _rangeHoverFrame = requestAnimationFrame(state.paintHover);
+}
+
+function _cancelRangeHover() {
+  if (_rangeHoverFrame) cancelAnimationFrame(_rangeHoverFrame);
+  _rangeHoverFrame = 0;
 }
 
 function _rangeBindHover() {
   if (!VS.stage) return;
+  _cancelRangeHover();
   VS.stage.off('mousemove.vttRange touchmove.vttRange mouseleave.vttRange');
-  VS.stage.on('mousemove.vttRange touchmove.vttRange', () => {
-    const point = _rangeCellAtPointer(); if (!point || !_rangeState) return;
+  function paintHover() {
+    _rangeHoverFrame = 0;
+    if (!VS.stage || _middlePanActive || window.Konva?.isDragging?.()) return;
+    const point = _rangeCellAtPointer(); if (!point || !_rangeState || _rangeState.overOrigin) return;
     const key = `${point.c},${point.r}`;
+    const legend = _rangeState.legend;
+    if (legend) {
+      const cursor = VS.stage.getPointerPosition();
+      const near = cursor && cursor.x>=legend.offsetLeft-3 && cursor.x<=legend.offsetLeft+legend.offsetWidth+3
+        && cursor.y>=legend.offsetTop-3 && cursor.y<=legend.offsetTop+legend.offsetHeight+3;
+      legend.classList.toggle('see-through', !!near);
+    }
+    if (_rangeHoverKey === key) return;
     const hoveredToken = _rangeTokenAt(point.c, point.r, _rangeState.token.id);
-    const hoverKey = hoveredToken ? `token:${hoveredToken.id}` : key;
-    if (_rangeHoverKey === hoverKey) return;
-    _rangeHoverKey = hoverKey;
+    _rangeHoverKey = key;
     if (hoveredToken) {
-      if (hoveredToken.type === 'enemy') _rangeHoverEnemy(hoveredToken);
+      if (tokenRelationTone(_rangeState.token,hoveredToken)==='hostile') _rangeHoverEnemy(hoveredToken);
       else {
         _rangeRemovePreview();
         if (VS.stage) VS.stage.container().style.cursor = '';
@@ -3387,31 +3996,55 @@ function _rangeBindHover() {
     if (blocked) _rangeHoverMove(blocked);
     else if (move) _rangeHoverMove(move);
     else { _rangeRemovePreview(); VS.stage.container().style.cursor = ''; }
+  }
+  _rangeState.paintHover = paintHover;
+  VS.stage.on('mousemove.vttRange touchmove.vttRange', event => {
+    if (_rangeHoverFrame || _middlePanActive || event.evt?.buttons || event.evt?.touches?.length > 1) return;
+    _rangeHoverFrame = requestAnimationFrame(paintHover);
   });
   VS.stage.on('mouseleave.vttRange', () => {
+    _cancelRangeHover();
     _rangeHoverKey = null;
+    _rangeState?.legend?.classList.remove('see-through');
     _rangeRemovePreview();
     if (VS.stage) VS.stage.container().style.cursor = '';
   });
 }
 
+// S'il y a une marge à côté du plan, y ranger la légende. Sur la carte,
+// seule la commande de trajet intercepte le clic et jamais le texte.
+function _rangeLegendLayout() {
+  const box = _rangeState?.legend;
+  if (!box || !VS.stage) return;
+  const aside = VS.stage.x() >= 195 && VS.stage.height() >= 380 && VS.stage.width() >= 820;
+  if (box.classList.contains('aside') !== aside) box.classList.toggle('aside',aside);
+}
+
 function _rangeLegend() {
-  const state = _rangeState, wrap = VS.stage?.container(); if (!state || !wrap) return;
-  const parts = [`<span><i class="vtt-range-swatch move"></i>Déplacement <b>${state.remaining}/${state.movementMaximum} c</b></span>`];
-  if (state.courseDisplay.size) parts.push(`<span><i class="vtt-range-swatch course"></i>Course <b>+${state.courseExtra} c</b></span>`);
-  if (state.weaponRange) parts.push(`<span><i class="vtt-range-swatch weapon"></i>${_esc(state.weaponLabel || 'Arme')} <b>${state.weaponRange} c</b></span>`);
-  if (state.extendedRange > state.weaponRange) parts.push(`<span><i class="vtt-range-swatch extended"></i>Sorts <b>${state.extendedRange} c</b></span>`);
-  if (state.blockedDisplay.size) parts.push('<span><i class="vtt-range-swatch blocked"></i>Bloqué</span>');
-  const legend = document.createElement('div'); legend.className = 'vtt-range-legend';
-  const routeActive = _rangePathMode() === 'path';
-  legend.innerHTML = `${parts.join('')}<button type="button" class="vtt-range-route ${routeActive ? 'active' : ''}" aria-pressed="${routeActive}" title="Le trajet contourne les murs et coûte sa longueur réelle">↪ Contourner</button>`;
-  legend.querySelector('button').addEventListener('click', event => {
+  const state = _rangeState, wrap = VS.stage?.container();
+  if (!state || !wrap) return;
+  const item = (tone,label,value) => `<span class="vtt-range-key vtt-range-${tone}">
+    <i aria-hidden="true" class="vtt-range-swatch ${tone}"></i><span>${_esc(label)}</span>${tone === 'move' ? '<span class="vtt-move-short" aria-label="Déplacement">Dépl.</span>' : ''}<b>${value}</b></span>`;
+  const parts = [item('move','Déplacement',`${state.remaining}/${state.movementMaximum} c`)];
+  if (state.courseDisplay.size) parts.push(item('course','Course',`+${state.courseExtra} c`));
+  if (state.weaponRange) parts.push(item('weapon',state.weaponLabel || 'Arme',`${state.weaponRange} c`));
+  if (state.extendedRange > state.weaponRange) parts.push(item('extended',state.extendedLabel,`${state.extendedRange} c`));
+  if (state.blockedDisplay.size) parts.push(item('blocked','Bloqué',''));
+  const routeActive = state.mode==='path';
+  const route = state.walls.length ?
+    `<button type="button" class="vtt-range-route ${routeActive ? 'active' : ''}" aria-pressed="${routeActive}"
+        aria-label="Contourner les obstacles" title="${routeActive ? 'Reprendre le trajet direct' : 'Contourner les obstacles et décompter le trajet réel'}">
+      ${_vttToolIcon('route')}<span>Contourner</span><i aria-hidden="true"></i>
+    </button>` : '';
+  const legend = document.createElement('div'); legend.className = 'vtt-range-legend theme-night';
+  legend.innerHTML = parts.join('') + route;
+  legend.querySelector('button')?.addEventListener('click', event => {
     event.stopPropagation();
-    const active = _rangePathMode() !== 'path';
-    try { localStorage.setItem(RANGE_PATH_MODE_KEY, active ? '1' : '0'); } catch { /* stockage indisponible */ }
-    _refreshRanges(state.token.id, VS.tokens[state.token.id]?.data);
+    _setRangeDetour(state.token.id, !routeActive);
+    if (!event.detail) _rangeState?.legend?.querySelector('button')?.focus({preventScroll:true});
   });
   wrap.appendChild(legend); state.legend = legend;
+  _rangeLegendLayout();
 }
 
 function _rangeOriginMarker(token) {
@@ -3420,31 +4053,43 @@ function _rangeOriginMarker(token) {
   const K = window.Konva, dims = _tokenDims(token);
   const x = (origin.col + dims.w / 2) * CELL, y = (origin.row + dims.h / 2) * CELL;
   const trail = new K.Line({ points:[x,y,(token.col+dims.w/2)*CELL,(token.row+dims.h/2)*CELL], stroke:'rgba(203,213,225,.35)', strokeWidth:1.6, dash:[2,5], listening:false });
+  // Le repère reste SOUS les pions : un occupant de l'ancienne case doit
+  // pouvoir être visé. L'annulation reste aussi disponible au pupitre.
   const marker = new K.Group({ x, y, listening:true });
+  const occupied = () => _rangeTokenAt(origin.col,origin.row,token.id);
   marker.add(new K.Circle({ radius:23, fill:'rgba(5,8,14,.4)', stroke:'rgba(203,213,225,.7)', strokeWidth:1.5, dash:[4,3] }));
-  marker.add(new K.Text({ x:-9,y:-10,width:18,height:20,text:'↶',fontSize:16,fontStyle:'bold',align:'center',fill:'rgba(226,232,240,.8)',listening:false }));
+  marker.add(new K.Path({ data:'M-10 0L-3 -7M-10 0L-3 7M-9 0H2Q10 0 10 8',
+    stroke:'#e2e8f0', strokeWidth:2.6, lineCap:'round', lineJoin:'round', listening:false }));
   marker.on('mouseenter', () => {
+    if (!_rangeState || occupied()) return;
+    _rangeState.overOrigin = true;
     _rangeRemovePreview();
     _rangePreviewPath(token,{c:origin.col,r:origin.row},[[token.col,token.row],[origin.col,origin.row]]);
     _rangePlacePill(origin.col+(dims.w-1)/2, origin.row, `↶ Revenir au départ · rend <b>${Math.max(0,(token.movedCells||0)-(origin.movedCells||0))}</b> c${token.bonusMvt > 0 ? ' · annule la Course' : ''}`);
     VS.stage.container().style.cursor='pointer';
   });
-  marker.on('mouseleave', () => { _rangeRemovePreview(); });
-  marker.on('click tap', event => { event.cancelBubble=true; void _vttUndoMove(token.id); });
-  VS.layers.grid.add(trail);
-  VS.layers.token.add(marker);
-  marker.moveToTop();
+  marker.on('mouseleave', () => {
+    if (!_rangeState?.overOrigin) return;
+    _rangeState.overOrigin = false;
+    _rangeHoverKey = null;
+    _rangeRemovePreview();
+    if (VS.stage) VS.stage.container().style.cursor='';
+  });
+  marker.on('click tap', event => {
+    event.cancelBubble=true;
+    if (!_mapPress(event) || _suppressNextClick) { _suppressNextClick=false; return; }
+    if (occupied() || VS.tool!=='select' || _zoneCtx || _mtCtx) return;
+    void _vttUndoMove(token.id);
+  });
+  VS.layers.grid.add(trail,marker);
   _moveHL.push(trail, marker);
 }
 
 function _showMoveRange(t) {
-  _clearHL(); if (!VS.activePage) return;
-  const moveTokenId = t.id, ld=_live(t);
-  const inCombat = !!VS.session?.combat?.active;
-  const baseMovement = Math.max(0, Number(ld.displayMovement) || 6);
-  const maxMvt = baseMovement + (Number(t.bonusMvt)||0);
-  const remaining = (inCombat && !STATE.isAdmin) ? Math.max(0, maxMvt - (Number(t.movedCells)||0)) : baseMovement;
-  const courseExtra = inCombat && !STATE.isAdmin && Number(t.bonusMvt || 0) === 0 ? baseMovement : 0;
+  _clearHL({ replacingMove:!!VS.activePage });
+  if (!VS.activePage) return;
+  const moveTokenId = t.id;
+  const { baseMovement, remaining, courseExtra, maximum:maxMvt } = _moveBudget(t);
   const dims = _tokenDims(t);
   const {cols,rows}=VS.activePage;
   const walls = STATE.isAdmin ? [] : _rangeWalls();
@@ -3462,40 +4107,54 @@ function _showMoveRange(t) {
   const blockedKeys = new Set(blockedDisplay.keys());
   const weaponMeta = _rangeWeaponMeta(t);
   _rangeState = { token:t, walls, mode, moveCells, moveDisplay, courseDisplay, blockedDisplay,
-    remaining, baseMovement, movementMaximum:maxMvt, courseExtra, ...weaponMeta,
+    remaining, baseMovement, limited:!STATE.isAdmin && !!VS.session?.combat?.active, movementMaximum:maxMvt, courseExtra, ...weaponMeta,
     weaponLabel:weaponMeta.weapon?.label || weaponMeta.weapon?.name || 'Arme', previewNodes:[] };
-  _rangeDrawCells(moveKeys, 'rgba(79,140,255,.17)');
-  _rangeDrawContour(moveKeys, '#7eb0ff', 1.6, [], .9);
   if (courseKeys.size) {
-    const K=window.Konva;
-    const points=new K.Shape({ listening:false, sceneFunc(ctx){
-      ctx.setAttr('fillStyle','rgba(126,176,255,.42)');
-      for(const key of courseKeys){const[c,r]=key.split(',').map(Number);ctx.beginPath();ctx.arc((c+.5)*CELL,(r+.5)*CELL,1.9,0,Math.PI*2);ctx.fill();}
-    } });
-    VS.layers.grid.add(points);_moveHL.push(points);
-    _rangeDrawContour(new Set([...moveKeys,...courseKeys]), 'rgba(126,176,255,.5)', 2, [.1,5.5]);
+    // Une limite discontinue, pas de pastille sur chaque case du décor.
+    const allMoves = new Set([...moveKeys,...courseKeys]);
+    _rangeDrawCells(courseKeys,'rgba(239,169,63,.095)');
+    _rangeDrawContour(allMoves, 'rgba(20,14,9,.68)', 3.8, [5,6]);
+    _rangeDrawContour(allMoves, '#ffd180', 1.6, [5,6]);
   }
-  if (blockedKeys.size) _rangeDrawCells(blockedKeys, 'rgba(148,163,184,.07)', { hatch:true });
-  const chooseMove = async (cell, event) => {
-    if (_zoneCtx) { event.cancelBubble=true; _zoneClickAction(); return; }
-    if (_mtCtx) { event.cancelBubble=true; return; }
-    const pointerType=event.evt?.pointerType || event.evt?.type;
-    const key=`${cell.c},${cell.r}`;
-    if (/touch/i.test(pointerType||'') && _rangeTouchPreviewKey!==key) {
-      _rangeTouchPreviewKey=key; _rangeHoverMove(cell); return;
-    }
-    const moveToken=VS.tokens[moveTokenId]?.data;
+  if (blockedKeys.size) _rangeDrawCells(blockedKeys, 'rgba(22,29,43,.52)', { hatch:true });
+  _rangeDrawCells(moveKeys, 'rgba(44,135,255,.19)');
+  _rangeDrawContour(moveKeys, 'rgba(6,16,34,.78)', 4);
+  _rangeDrawContour(moveKeys, '#7eb0ff', 1.6, [], .98);
+  const confirmMove = async cell => {
+    const moveToken = VS.tokens[moveTokenId]?.data;
     if (!moveToken || !_canControlToken(moveToken)) { _clearHL(); showNotif('Tu ne peux pas déplacer ce token.','info'); return; }
-    if (VS.selected!==moveTokenId) _select(moveTokenId);
-    if (cell.kind==='course') {
-      const ran=await _vttCourir(moveTokenId);
-      if (!ran) return;
-    }
-    await _moveTo(moveTokenId,cell.c,cell.r);
+    if (VS.selected !== moveTokenId || moveToken.pageId !== VS.activePage?.id || VS.tool !== 'select' || _zoneCtx || _mtCtx || _aimOpt) return;
+    await _moveTo(moveTokenId, cell.c, cell.r, cell.kind === 'course');
   };
-  _rangeHitNode(new Map([...moveDisplay, ...courseDisplay]), chooseMove);
+  const previewTouch = cell => {
+    _rangeHoverMove(cell, { label:cell.kind === 'course' ? 'Courir' : 'Déplacer', run:() => confirmMove(cell) });
+    _rangeTouchPreviewKey = `${cell.c},${cell.r}`;
+  };
+  const chooseMove = async (cell, event) => {
+    if (_zoneCtx) { event.cancelBubble=true; _zoneClickAction(_mapWorldPoint(event)); return; }
+    if (_mtCtx) { event.cancelBubble=true; return; }
+    const touch = event.type === 'tap' || event.evt?.pointerType === 'touch';
+    const key = `${cell.c},${cell.r}`;
+    if (cell.kind === 'blocked') {
+      // Un appui sur une case hachurée ne doit pas abandonner le pion.
+      const detour = touch && mode === 'line' ? { label:'Contourner', run:() => {
+        _setRangeDetour(moveTokenId, true);
+        const next = _rangeState?.moveCells.get(key);
+        if (!next) return;
+        // Afficher le coût recalculé, y compris si le détour impose la Course.
+        if (next.kind === 'blocked') _rangeHoverMove(next);
+        else previewTouch(next);
+      } } : null;
+      _rangeHoverMove(cell, detour);
+      return;
+    }
+    if (touch && _rangeTouchPreviewKey !== key) return previewTouch(cell);
+    await confirmMove(cell);
+  };
+  _rangeHitNode(new Map([...moveDisplay, ...courseDisplay, ...blockedDisplay]), chooseMove);
   _rangeOriginMarker(t);
-  _rangeState.moveNodes=[..._moveHL];
+  // La grille de déplacement ne doit pas intercepter une poignée de porte.
+  if (VS.layers.walls?.getParent() === VS.layers.grid) VS.layers.walls.moveToTop();
   _rangeBindHover();
   _rangeLegend();
   // Les dessins restent visibles, mais ne capturent plus les clics destinés aux
@@ -3503,14 +4162,15 @@ function _showMoveRange(t) {
   _setAnnotMovePassthrough(_moveHL.length > 0);
   VS.layers.grid.batchDraw();
 }
-export function _clearHL() {
+export function _clearHL({ replacingMove = false } = {}) {
+  _cancelRangeHover();
   VS.stage?.off('mousemove.vttRange touchmove.vttRange mouseleave.vttRange');
   _rangeRemovePreview();
   _rangeState?.legend?.remove();
   _rangeState = null; _rangeHoverKey = null; _rangeTouchPreviewKey = null;
   _moveHL.forEach(r=>r.destroy());
   _moveHL=[];
-  _setAnnotMovePassthrough(false);
+  if (!replacingMove) _setAnnotMovePassthrough(false);
   _clearReachableFootprints();
   if (VS.stage) VS.stage.container().style.cursor='';   // le survol des cases de déplacement le passait à 'pointer'
   VS.layers.grid?.batchDraw();
@@ -3523,224 +4183,131 @@ export function _clearHL() {
  * @param {string} id - token id
  * @param {object} [overrideData] - données à jour si l'objet Firestore n'est pas encore mis à jour
  */
-function _refreshRanges(id, overrideData) {
+function _refreshRanges(id, overrideData, movementOnly = false) {
   if (!id || id !== VS.selected) { _clearHL(); return; }
   const data = overrideData ?? VS.tokens[id]?.data;
   if (!data) { _clearHL(); return; }
-  if (!_canControlToken(data)) { _clearHL(); return; }
-  _showMoveRange(data);   // _clearHL() est appelé en tête de _showMoveRange
-  _showAttackRange(data);
-  _renderInspector(data); // actualise les compteurs (mouvement restant, etc.)
-  _syncTokenMovementVisual();
+  // Un snapshot ne doit jamais réarmer une case cliquable en plein
+  // placement/mesure, après une sélection silencieuse ou une perte de contrôle.
+  if (_regiePlacement || VS.mapMode || VS.tool !== 'select' || _vttToolPanel || !_canControlToken(data)) {
+    _clearHL();
+  } else if (_aimOpt && _aimSrcId === id) {
+    _showAimRange(id, _aimOpt);
+  } else if (!_zoneCtx && !_mtCtx && !_selfCtx && _attackSrc === id) {
+    _showMoveRange(data);
+    _showAttackRange(data);
+  }
+  if (!movementOnly || !patchMovementReadout(data)) _renderInspector(data);
+  if (movementOnly) {
+    // Une seule peinture : les valeurs et les noms changent sur la même
+    // image que la position, sans réafficher le calque au frame suivant.
+    if (_captionFrame) cancelAnimationFrame(_captionFrame);
+    _layoutStacks();
+  } else _syncTokenStackVisuals();
 }
 
-// ── Pings ────────────────────────────────────────────────────────────
-async function _emitPing(wx, wy) {
-  const uid = STATE.user?.uid; if (!uid || !VS.activePage) return;
-  const authorName = STATE.profile?.pseudo || STATE.profile?.prenom || 'Joueur';
-  const color = '#ffe600'; // jaune néon — visible sur toutes les cartes
+// ── Signaux de table : un seul document par émetteur, même pour les types nommés.
+function _cancelPingHold() {
+  clearTimeout(_pingTimer);
+  _pingOrigin = null;
+  _pingTimer = null;
+}
+function _holdPing(point, touch = false) {
+  _cancelPingHold();
+  if (VS.tool !== 'select' || VS.mapMode || _zoneCtx || _mtCtx || _aimOpt || _selfCtx ||
+      _regiePlacement || _middlePanActive || _vttToolPanel || !VS.activePage) return;
+  const pageId = VS.activePage.id;
+  _pingOrigin = point;
+  _pingTimer = setTimeout(() => {
+    _cancelPingHold();
+    if (_marqueeActive || _middlePanActive || VS.tool !== 'select' || VS.activePage?.id !== pageId || document.hidden) return;
+    _marqueeOrigin = null;
+    if (touch) _tapStart = null;
+    else _suppressNextClick = true;
+    _emitPing(_stageToWorld(point), 'here');
+  }, touch ? 530 : 390);
+}
+
+function _vttChooseSignal(kind) {
+  if (VS.tool !== 'signal' || !Object.hasOwn(SIGNALS, kind)) return;
+  _signalKind = kind;
+  _showTableTools(false);
+  _signalTarget.innerHTML = `<div><strong>${_esc(SIGNALS[kind].label)}</strong> · Indique un point
+    <button type="button" aria-label="Annuler le signal" title="Annuler (Échap)">×</button></div>`;
+}
+
+async function _emitPing(point, kind) {
+  const uid = STATE.user?.uid;
+  if (!uid || !VS.activePage || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return;
+  if (point.x<0 || point.y<0 || point.x>=VS.activePage.cols*CELL || point.y>=VS.activePage.rows*CELL) {
+    showNotif('Choisis un point à l’intérieur de la grille.', 'info');
+    return;
+  }
+  const now = Date.now();
+  if (now - _signalLast < 450) return;
+  _signalLast = now;
+  const data = {
+    x:point.x, y:point.y, pageId:VS.activePage.id,
+    kind, color:SIGNALS[kind].color, signalId:randomId(),
+    authorName:STATE.profile?.pseudo || STATE.profile?.prenom || (STATE.isAdmin ? 'MJ' : 'Joueur'),
+  };
+  _renderPings([{ ...data, id:uid, createdAt:{toMillis:() => now} }]);
   try {
-    await setDoc(_pingRef(uid), {
-      x: wx, y: wy, pageId: VS.activePage.id,
-      authorName, color, createdAt: serverTimestamp(),
-    }, { merge: true });
-  } catch(e) { console.warn('[vtt] ping:', e); }
+    await setDoc(_pingRef(uid), { ...data, createdAt:serverTimestamp() }, { merge:true });
+  } catch (e) {
+    _signalLayer?.retract(uid,data.signalId);
+    console.warn('[vtt] ping:', e);
+    showNotif('Signal non transmis à la table.', 'error');
+  }
 }
-
-function _animatePing({ id, x, y, color }, pingKey) {
-  if (!VS.layers.ping) return;
-  const K = window.Konva;
-  const g = new K.Group({ x, y, listening: false });
-
-  // Halo blanc central (flash d'impact)
-  const flash = new K.Circle({ radius: 28, fill: 'white', opacity: 0.9,
-    shadowColor: 'white', shadowBlur: 30, shadowOpacity: 1 });
-  // Point coloré persistant
-  const dot   = new K.Circle({ radius: 16, fill: color, opacity: 1,
-    shadowColor: color, shadowBlur: 20, shadowOpacity: 1 });
-  // 4 anneaux expansifs
-  const mkRing = (sw, op) => new K.Circle({ radius: 24, stroke: color, strokeWidth: sw,
-    fill: 'transparent', opacity: op, shadowColor: color, shadowBlur: 12, shadowOpacity: 0.8 });
-  const ring1 = mkRing(5, 1);
-  const ring2 = mkRing(4, 0.85);
-  const ring3 = mkRing(3, 0.65);
-  const ring4 = mkRing(2, 0.45);
-  g.add(flash, ring1, ring2, ring3, ring4, dot);
-  VS.layers.ping.add(g);
-  VS.layers.ping.batchDraw();
-
-  const upd = () => VS.layers.ping?.batchDraw();
-  // Flash s'efface rapidement
-  new K.Tween({ node: flash, duration: 0.35, radius: 50, opacity: 0, easing: K.Easings.EaseOut, onUpdate: upd }).play();
-  // Anneaux s'expandent en cascade
-  new K.Tween({ node: ring1, duration: 1.2,           radius: 120, opacity: 0, easing: K.Easings.EaseOut, onUpdate: upd }).play();
-  new K.Tween({ node: ring2, duration: 1.4, delay: 0.12, radius: 170, opacity: 0, easing: K.Easings.EaseOut, onUpdate: upd }).play();
-  new K.Tween({ node: ring3, duration: 1.6, delay: 0.24, radius: 220, opacity: 0, easing: K.Easings.EaseOut, onUpdate: upd }).play();
-  new K.Tween({ node: ring4, duration: 1.8, delay: 0.36, radius: 280, opacity: 0, easing: K.Easings.EaseOut, onUpdate: upd }).play();
-  // Point disparaît en dernier
-  new K.Tween({ node: dot, duration: 0.5, delay: 1.5, opacity: 0, easing: K.Easings.EaseIn,
-    onFinish: () => { g.destroy(); VS.layers.ping?.batchDraw(); } }).play();
-
-  setTimeout(() => _renderedPings.delete(pingKey), 4000);
-}
-
 function _renderPings(pings) {
-  for (const p of pings) {
-    const pingKey = `${p.id}_${p.createdAt?.toMillis?.() ?? 0}`;
-    if (_renderedPings.has(pingKey)) continue;
-    _renderedPings.add(pingKey);
-    _animatePing(p, pingKey);
+  const now = Date.now();
+  for (const ping of pings) {
+    const signal = currentSignal(ping, VS.activePage?.id, now);
+    if (signal) _signalLayer?.present(signal);
   }
 }
 
-// ── Réaction émote style stream — toujours bas-droite, indépendant du zoom ──
-// Dispatcher : émote ancrée au-dessus du token émetteur si présent sur la page
-// active (rendu Konva en coords monde → suit pan/zoom), sinon bulle de repli
-// dans le coin du canvas.
+// Ne jamais utiliser un jeton masqué (brouillard, coulisses ou autre scène)
+// comme source, cible ou obstacle de placement d'une réaction.
+function _reactionToken(id) {
+  const entry = VS.tokens[id];
+  const t = entry?.data;
+  return t && t.pageId === VS.activePage?.id && entry.shape?.isVisible()
+    && (STATE.isAdmin || t.visible !== false) ? t : null;
+}
+
+function _reactionPoints() {
+  const points = new Map(), stage = VS.stage;
+  if (!stage) return points;
+  const scale = stage.scaleX();
+  for (const [id,entry] of Object.entries(VS.tokens)) {
+    const t = _reactionToken(id);
+    if (!t) continue;
+    const dim = _tokenDims(t);
+    points.set(id,{
+      x:Math.round(stage.x()+entry.shape.x()*scale),
+      y:Math.round(stage.y()+entry.shape.y()*scale),
+      rx:Math.max(9,dim.w*CELL*scale/2), ry:Math.max(9,dim.h*CELL*scale/2),
+    });
+  }
+  return points;
+}
+
 export function _showEmoteBubble(tokenId, emoteUrl, emoteName, key, opts = {}) {
   if (_renderedReactions.has(key)) return;
   _renderedReactions.add(key);
-  // purge mémoire douce (évite la croissance infinie du Set sur longue session)
-  if (_renderedReactions.size > 400) _renderedReactions.clear();
-
-  const e = tokenId ? VS.tokens[tokenId] : null;
-  if (e?.data && e.shape && e.data.pageId === VS.activePage?.id && VS.layers.ping && window.Konva) {
-    _spawnTokenEmote(tokenId, e.data, emoteUrl, emoteName, opts);
-  } else {
-    _spawnCornerEmote(emoteUrl, emoteName);
-  }
-}
-
-// Pile de bulles par token : 3 emplacements alignés au-dessus. Un 4ᵉ envoi fait
-// sortir le plus ancien. Combo : même émote/même cible pendant qu'une bulle est
-// visible → pas d'empilement, badge ×N + grossissement + durée relancée.
-const _emoteStacks = {};      // tokenId -> record | null  (UNE bulle par token)
-
-function _emoteRetire(rec) {
-  if (!rec || rec._out) return;
-  rec._out = true;
-  clearTimeout(rec.timer);
-  const g = rec.group, K = window.Konva;
-  if (_emoteStacks[rec.tokenId] === rec) _emoteStacks[rec.tokenId] = null;
-  if (!g || g.getStage() === null) { try { g?.destroy(); } catch { /* déjà détruit */ } VS.layers.ping?.batchDraw(); return; }
-  g.to({ y: g.y() - CELL * 0.5, opacity: 0, scaleX: g.scaleX() * 0.85, scaleY: g.scaleY() * 0.85,
-    duration: 0.4, easing: K.Easings.EaseIn,
-    onFinish: () => { g.destroy(); VS.layers.ping?.batchDraw(); } });
-}
-
-// Émote ancrée : UNE bulle par token, centrée au-dessus. Une nouvelle émote
-// remplace la précédente ; la même (combo) incrémente ×N sans empiler.
-// opts : { big, targetTokenId, remote, count }.
-function _spawnTokenEmote(tokenId, t, emoteUrl, emoteName, opts = {}) {
-  const K = window.Konva;
-  if (!K || !VS.layers.ping) return;
-  const big = !!opts.big;
-  const targetId = opts.targetTokenId || null;
-  const color = _emoteTokenColor(t);
-  const dim = _tokenDims(t);
-  const cx = t.col * CELL + dim.w * CELL / 2;
-  const topY = t.row * CELL;
-  const D = (big ? CELL * 2.5 : CELL * 1.65), R = D / 2;
-  const cy = topY - R * 1.12;    // au-dessus du token, la pointe descend vers lui
-
-  const cur = _emoteStacks[tokenId];
-
-  // ── Combo : même bulle vivante (même émote + cible, non amplifiée) → ×N ──
-  if (cur && !cur._out && !big && !cur.big && cur.name === emoteName && (cur.target || '') === (targetId || '')) {
-    const n = Math.max((cur.count || 1) + 1, opts.count || 0);
-    cur.count = n;
-    const grow = cur.baseScale * Math.min(1 + 0.07 * (n - 1), 1.35);
-    cur.group.to({ scaleX: grow, scaleY: grow, duration: 0.2, easing: K.Easings.BackEaseOut });
-    _emoteBadge(cur, n, color);
-    clearTimeout(cur.timer);
-    cur.timer = setTimeout(() => _emoteRetire(cur), 2600);
-    if (targetId) _emoteAim(t, targetId, color);
-    VS.layers.ping.batchDraw();
-    return;
-  }
-
-  // ── Émote différente (ou amplifiée) → remplace la précédente ──
-  if (cur) _emoteRetire(cur);
-
-  const baseScale = 1;
-  const group = new K.Group({ x: cx, y: cy, opacity: 0, scaleX: 0.2, scaleY: 0.2, listening: false });
-  // Pointe vers le token
-  group.add(new K.Line({ points: [-R * 0.26, R * 0.82, R * 0.26, R * 0.82, 0, R * 1.3], closed: true, fill: color,
-    shadowColor: '#000', shadowBlur: R * 0.2, shadowOpacity: 0.35, shadowOffsetY: 2 }));
-  // Cercle blanc, anneau couleur émetteur
-  group.add(new K.Circle({ radius: R, fill: '#fff', stroke: color, strokeWidth: Math.max(2, R * 0.09),
-    shadowColor: '#000', shadowBlur: R * 0.35, shadowOpacity: 0.45, shadowOffsetY: 3 }));
-  if (big) group.add(new K.Circle({ radius: R, fill: '#fff', stroke: color, strokeWidth: Math.max(1.5, R * 0.05), opacity: 0.5 }));
-  const clip = new K.Group({ clipFunc: ctx => { ctx.arc(0, 0, R * 0.86, 0, Math.PI * 2, false); } });
-  group.add(clip);
-  VS.layers.ping.add(group);
-
-  const rec = { tokenId, group, name: emoteName, target: targetId, big, R, count: Math.max(1, opts.count || 1),
-    ts: Date.now(), baseScale, timer: null, _out: false };
-  _emoteStacks[tokenId] = rec;
-
-  const imgEl = new Image();
-  imgEl.onload = () => { if (group.getStage() === null) return; const side = R * 1.78;
-    clip.add(new K.Image({ image: imgEl, width: side, height: side, x: -side / 2, y: -side / 2 })); VS.layers.ping.batchDraw(); };
-  imgEl.onerror = () => {};
-  imgEl.src = emoteUrl;
-
-  // Badge combo si count > 1 dès l'arrivée (rattrapage après fusion d'écritures).
-  if (rec.count > 1) _emoteBadge(rec, rec.count, color);
-
-  // Pop élastique → maintien → (retire via timer).
-  group.to({ scaleX: 1.12 * baseScale, scaleY: 1.12 * baseScale, opacity: 1, duration: 0.28, easing: K.Easings.BackEaseOut,
-    onFinish: () => group.to({ scaleX: baseScale, scaleY: baseScale, duration: 0.12 }) });
-
-  if (big) {
-    // Onde de choc + deux secousses.
-    const wave = new K.Circle({ x: cx, y: cy, radius: R, stroke: color, strokeWidth: 3, opacity: 0.8, listening: false });
-    VS.layers.ping.add(wave);
-    wave.to({ radius: R * 2.1, opacity: 0, duration: 0.9, easing: K.Easings.EaseOut, onFinish: () => wave.destroy() });
-    setTimeout(() => { if (group.getStage()) group.to({ rotation: -9, duration: 0.12, onFinish: () => group.to({ rotation: 9, duration: 0.16, onFinish: () => group.to({ rotation: 0, duration: 0.12 }) }) }); }, 420);
-  }
-
-  rec.timer = setTimeout(() => _emoteRetire(rec), big ? 4200 : 2800);
-  if (targetId) _emoteAim(t, targetId, color);
-  VS.layers.ping.batchDraw();
-}
-
-// Badge « ×N » en haut-droite d'une bulle (créé/màj avec un petit rebond).
-function _emoteBadge(rec, n, color) {
-  const K = window.Konva, g = rec.group;
-  if (!g || g.getStage() === null) return;
-  const R = rec.R || (CELL * 1.65) / 2;
-  if (!rec.badge) {
-    const bg = new K.Group({ x: R * 0.72, y: -R * 0.72 });
-    bg.add(new K.Circle({ radius: Math.max(9, R * 0.34), fill: color, stroke: '#fff', strokeWidth: 2 }));
-    const t = new K.Text({ text: `×${n}`, fontSize: Math.max(9, R * 0.3), fontStyle: '700', fill: '#fff' });
-    t.offsetX(t.width() / 2); t.offsetY(t.height() / 2);
-    bg.add(t); bg._txt = t; g.add(bg); rec.badge = bg;
-  } else {
-    rec.badge._txt.text(`×${n}`); rec.badge._txt.offsetX(rec.badge._txt.width() / 2);
-  }
-  rec.badge.to({ scaleX: 1.3, scaleY: 1.3, duration: 0.12, onFinish: () => rec.badge.to({ scaleX: 1, scaleY: 1, duration: 0.14 }) });
-}
-
-// Courbe de ciblage émetteur → cible + impulsion d'anneau sur la cible.
-function _emoteAim(fromT, targetId, color) {
-  const K = window.Konva;
-  const to = VS.tokens[targetId]?.data;
-  if (!to || !VS.layers.ping) return;
-  const df = _tokenDims(fromT), dt = _tokenDims(to);
-  const x1 = fromT.col * CELL + df.w * CELL / 2, y1 = fromT.row * CELL + df.h * CELL / 2;
-  const x2 = to.col * CELL + dt.w * CELL / 2, y2 = to.row * CELL + dt.h * CELL / 2;
-  const mx = (x1 + x2) / 2, my = Math.min(y1, y2) - Math.abs(x2 - x1) * 0.25 - CELL * 0.8;
-  const curve = new K.Shape({ stroke: color, strokeWidth: 2.5, dash: [6, 7], lineCap: 'round', listening: false,
-    sceneFunc: (ctx, shape) => { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx, my, x2, y2); ctx.fillStrokeShape(shape); } });
-  VS.layers.ping.add(curve);
-  let off = 0; const anim = new K.Animation(() => { off -= 1.6; curve.dashOffset(off); }, VS.layers.ping);
-  anim.start();
-  curve.to({ opacity: 0, duration: 1.8, easing: K.Easings.EaseIn, onFinish: () => { anim.stop(); curve.destroy(); VS.layers.ping?.batchDraw(); } });
-  // Impulsion d'anneau sur la cible
-  const ring = new K.Circle({ x: x2, y: y2, radius: Math.max(dt.w, dt.h) * CELL * 0.45, stroke: color, strokeWidth: 3, opacity: 0.85, listening: false });
-  VS.layers.ping.add(ring);
-  ring.to({ radius: ring.radius() * 1.7, opacity: 0, duration: 0.9, easing: K.Easings.EaseOut, onFinish: () => ring.destroy() });
+  if (_renderedReactions.size > 400) _renderedReactions.delete(_renderedReactions.values().next().value);
+  const t = _reactionToken(tokenId);
+  if (!t || document.hidden) return;
+  const target = _reactionToken(opts.targetTokenId);
+  showMapReaction({
+    tokenLayer:VS.layers.token, id:tokenId, url:normalizeImageUrl(emoteUrl),
+    text:String(emoteName || 'Réaction'), label:_live(t)?.displayName || t.name || 'Réaction',
+    color:_emoteTokenColor(t), big:opts.big, count:opts.count,
+    targetId:target ? opts.targetTokenId : null, recipient:target ? _live(target)?.displayName || target.name || 'Cible' : '',
+    readPositions:_reactionPoints,
+  });
 }
 
 // Halo de cible pendant le glisser d'une émote (Konva, coords monde).
@@ -3748,7 +4315,7 @@ let _emoteDropHalo = null;
 export function _vttEmoteDropHalo(tokenId) {
   const K = window.Konva;
   if (_emoteDropHalo) { _emoteDropHalo.destroy(); _emoteDropHalo = null; }
-  const t = tokenId ? VS.tokens[tokenId]?.data : null;
+  const t = _reactionToken(tokenId);
   if (!t || !K || !VS.layers.ping || t.pageId !== VS.activePage?.id) { VS.layers.ping?.batchDraw(); return; }
   const dim = _tokenDims(t);
   const cx = t.col * CELL + dim.w * CELL / 2, cy = t.row * CELL + dim.h * CELL / 2;
@@ -3766,60 +4333,12 @@ export function _vttTokenIdAtClient(clientX, clientY) {
   const wp = _stageToWorld({ x: clientX - rect.left, y: clientY - rect.top });
   const col = Math.floor(wp.x / CELL), row = Math.floor(wp.y / CELL);
   const pid = VS.activePage?.id || null;
-  for (const [id, e] of Object.entries(VS.tokens || {})) {
-    const t = e?.data; if (!t || t.pageId !== pid) continue;
+  for (const id of Object.keys(VS.tokens || {})) {
+    const t = _reactionToken(id); if (!t || t.pageId !== pid) continue;
     const dim = _tokenDims(t);
     if (col >= t.col && col < t.col + dim.w && row >= t.row && row < t.row + dim.h) return id;
   }
   return null;
-}
-
-// Émote de repli (token absent de la page) : bulle qui monte dans le coin du canvas.
-function _spawnCornerEmote(emoteUrl, emoteName) {
-  if (!document.getElementById('vtt-emote-anim-css')) {
-    const s = document.createElement('style');
-    s.id = 'vtt-emote-anim-css';
-    s.textContent = `
-      @keyframes vttEmoteRise {
-        0%   { transform: scale(0.1)  translateY(0px);   opacity: 0; }
-        12%  { transform: scale(1.22) translateY(0px);   opacity: 1; }
-        22%  { transform: scale(1)    translateY(0px);   opacity: 1; }
-        78%  { transform: scale(1)    translateY(-155px);opacity: 1; }
-        100% { transform: scale(0.08) translateY(-180px);opacity: 0; }
-      }
-      .vtt-emote-bubble {
-        position: absolute; bottom: 0; right: 0;
-        width: 96px; height: 96px; border-radius: 50%;
-        background: #fff;
-        box-shadow: 0 6px 22px rgba(0,0,0,0.5);
-        overflow: hidden;
-        animation: vttEmoteRise 3.6s cubic-bezier(.22,.8,.46,1) forwards;
-        pointer-events: none;
-      }
-      .vtt-emote-bubble img {
-        width: 88px; height: 88px;
-        object-fit: cover; border-radius: 50%;
-        position: absolute; top: 4px; left: 4px;
-      }
-    `;
-    document.head.appendChild(s);
-  }
-  const wrap = document.getElementById('vtt-canvas-wrap');
-  if (!wrap) return;
-  let overlay = document.getElementById('vtt-emote-overlay');
-  if (!overlay) {
-    overlay = document.createElement('div');
-    overlay.id = 'vtt-emote-overlay';
-    overlay.style.cssText = 'position:absolute;bottom:18px;right:18px;width:0;height:0;pointer-events:none;z-index:20;overflow:visible';
-    wrap.appendChild(overlay);
-  }
-  const bubble = document.createElement('div');
-  bubble.className = 'vtt-emote-bubble';
-  const img = document.createElement('img');
-  img.src = emoteUrl; img.alt = emoteName;
-  bubble.appendChild(img);
-  overlay.appendChild(bubble);
-  bubble.addEventListener('animationend', () => bubble.remove(), { once: true });
 }
 
 // ── Multi-sélection ─────────────────────────────────────────────
@@ -3831,25 +4350,32 @@ function _clearMultiSelect() {
   VS.layers.token?.batchDraw();
 }
 
+function _showGroupSelection() {
+  // Un groupe est une sélection de déplacement, pas un lanceur. Ne pas
+  // laisser les anciennes cases bleues lancer une action pour le premier PJ.
+  if (VS.selectedMulti.size===1 && !_selectedAnnotIds.size) {
+    _select(VS.selectedMulti.values().next().value);
+    return;
+  }
+  if (VS.selected && !VS.selectedMulti.has(VS.selected)) _setSelectionRing(VS.selected, false);
+  _cancelTargeting(); _hideActBar();
+  _clearTargetRings();
+  _setAttackRing(_attackSrc, false);
+  _attackSrc=null; VS.selected=null;
+  _clearHL();
+  _renderInspector(null);
+  _syncTokenStackVisuals();
+  VS.layers.token?.batchDraw();
+}
+
 function _toggleMultiSelect(id) {
   const target = VS.tokens[id]?.data;
   if (!_canControlToken(target)) return;
-  // Inclure le token principal courant dans la multi-sélection
-  if (VS.selected && _canControlToken(VS.tokens[VS.selected]?.data)
-      && !VS.selectedMulti.has(VS.selected)) {
-    VS.selectedMulti.add(VS.selected);
-    _setSelectionRing(VS.selected, true);
-  }
-  if (VS.selectedMulti.has(id)) {
-    VS.selectedMulti.delete(id);
-    _setSelectionRing(id, false);
-  } else {
-    VS.selectedMulti.add(id);
-    _setSelectionRing(id, true);
-    VS.selected = id;
-    _renderInspector(VS.tokens[id]?.data??null);
-  }
-  VS.layers.token?.batchDraw();
+  if (VS.selected && _canControlToken(VS.tokens[VS.selected]?.data)) VS.selectedMulti.add(VS.selected);
+  if (VS.selectedMulti.has(id)) VS.selectedMulti.delete(id);
+  else VS.selectedMulti.add(id);
+  _setSelectionRing(id, VS.selectedMulti.has(id));
+  _showGroupSelection();
 }
 
 /** Surbrillance rouge des cases à portée d'attaque de t (sans clear — le caller nettoie). */
@@ -3881,14 +4407,21 @@ function _showAttackRange(t) {
     _rangeDrawContour(extendedContour, 'rgba(5,8,14,.55)', 4.2);
     _rangeDrawContour(extendedContour, '#a78bfa', 1.6, [7,5]);
   }
-  _rangeReachableFrom(t, t, weaponRange, extendedRange, true);
+  _rangeReachableFrom(t,weaponRange,extendedRange);
   if (_rangeState) {
     Object.assign(_rangeState, { weaponRange, extendedRange, weaponLabel:weapon?.label || weapon?.name || 'Arme' });
     _rangeState.attackNodes=_moveHL.slice(attackNodeStart);
-    _rangeState.restoreReachable = () => _rangeReachableFrom(t, t, weaponRange, extendedRange, true);
   }
+  if (VS.layers.walls?.getParent() === VS.layers.grid) VS.layers.walls.moveToTop();
   VS.layers.grid.batchDraw();
-  VS.layers.token?.batchDraw();
+}
+
+function _moveBudget(token) {
+  const baseMovement = Math.max(0, _numOr(_live(token).displayMovement, 6));
+  const limited = !STATE.isAdmin && !!VS.session?.combat?.active;
+  const bonus = limited ? _numOr(token.bonusMvt, 0) : 0;
+  const values = tokenMovementMeta(baseMovement, bonus, limited ? token.movedCells : 0);
+  return { ...values, limited, baseMovement, courseExtra:limited && !bonus ? baseMovement : 0 };
 }
 
 function _movementDestination(token, col, row, { includeCourse = false } = {}) {
@@ -3898,65 +4431,75 @@ function _movementDestination(token, col, row, { includeCourse = false } = {}) {
     const cost=Math.abs(col-token.col)+Math.abs(row-token.row);
     return { c:col, r:row, cost, d:cost, kind:'move', path:rangeStairs(token.col,token.row,col,row) };
   }
-  const combatLimited = !STATE.isAdmin && !!VS.session?.combat?.active;
-  const base = Math.max(0, Number(_live(token).displayMovement) || 6);
-  const maximum = base + (Number(token.bonusMvt) || 0);
-  const remaining = combatLimited
-    ? Math.max(0, maximum - (Number(token.movedCells) || 0))
-    : Math.max(VS.activePage.cols * VS.activePage.rows, 1);
-  const courseExtra = combatLimited && includeCourse && Number(token.bonusMvt || 0) === 0 ? base : 0;
-  const cells = rangeMoveCells({ token:{...token,..._tokenDims(token)}, cols:VS.activePage.cols, rows:VS.activePage.rows,
-    remaining, courseExtra, walls:STATE.isAdmin ? [] : _rangeWalls(), mode:_rangePathMode() });
-  return cells.get(`${col},${row}`) || null;
+  const budget = _moveBudget(token);
+  const remaining = budget.limited ? budget.remaining : VS.activePage.cols * VS.activePage.rows;
+  const courseExtra = includeCourse ? budget.courseExtra : 0;
+  return rangeDestination({ token:{...token,..._tokenDims(token)}, cols:VS.activePage.cols, rows:VS.activePage.rows,
+    remaining, courseExtra, walls:_rangeWalls(), mode:_rangePathMode() }, col, row);
 }
 
-async function _moveTo(id, col, row) {
+function _preparePointerStep(token, next) {
+  const pending = _keyboardOptimisticMoves.get(token.id);
+  if (pending) _keyboardOptimisticMoves.delete(token.id);
+  return combinedStep(token,next,pending);
+}
+
+// Un refus peut arriver après un autre clic, un nouveau tour, une
+// réaffectation ou un retour du serveur. Ne pas revenir sur une autre action.
+function _restoreRejectedStep(token, patch, previous) {
+  if (VS.tokens[token.id]?.data !== token || !_keyboardPatchMatches(token,patch) ||
+      (Object.hasOwn(patch,'turnEpoch') && token.turnEpoch !== patch.turnEpoch)) return false;
+  Object.assign(token,previous);
+  _positionPiece(VS.tokens[token.id].shape,token);
+  return true;
+}
+
+function _restoreRejectedMove(token, patch, previous) {
+  if (!_restoreRejectedStep(token,patch,previous) || token.pageId !== VS.activePage?.id) return;
+  VS.layers.token?.batchDraw();
+  if (VS.selected === token.id) _refreshRanges(token.id,token,true);
+  else _rangePositionsChanged();
+  fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
+}
+
+async function _moveTo(id, col, row, includeCourse = false) {
   const cur = VS.tokens[id]?.data;
   if (!cur || !_canControlToken(cur)) {
     showNotif('Tu ne peux pas déplacer ce token.', 'info');
     return false;
   }
-  const destination = _movementDestination(cur, col, row);
+  const destination = _movementDestination(cur, col, row, { includeCourse });
   if (!destination || destination.kind === 'blocked') {
-    const base = Math.max(0, Number(_live(cur).displayMovement) || 6);
-    const rem = Math.max(0, base + (Number(cur.bonusMvt)||0) - (Number(cur.movedCells)||0));
-    if (destination?.kind === 'blocked') showNotif(_rangePathMode()==='path' ? '🧱 Inaccessible par les ouvertures.' : '🧱 Chemin bloqué !', 'error');
-    else showNotif(rem <= 0 ? 'Plus de mouvement ce tour !' : `Trop loin ! (${rem} case${rem!==1?'s':''} restante${rem!==1?'s':''})`, 'error');
+    const { remaining } = _moveBudget(cur);
+    if (destination?.kind === 'blocked') showNotif(_rangePathMode()==='path' ? 'Aucun passage accessible.' : 'Un obstacle bloque le trajet.', 'error');
+    else showNotif(remaining <= 0 ? 'Plus de mouvement ce tour !' : `Trop loin · ${plural(remaining, 'case')} disponible${remaining > 1 ? 's' : ''}.`, 'error');
     return false;
   }
+  if (Number(cur.col) === col && Number(cur.row) === row) return true;
   let patch = {col, row};
-  const moved = !!cur && (col !== cur.col || row !== cur.row);
-  if (moved && VS.session?.combat?.active) {
-    patch.moveOrigin = _combatMoveOrigin(cur);
-  }
-  if (!STATE.isAdmin && VS.session?.combat?.active && moved) {
-    patch.movedCells = (cur.movedCells || 0) + destination.cost;
+  if (VS.session?.combat?.active) patch.moveOrigin = _combatMoveOrigin(cur);
+  if (!STATE.isAdmin && VS.session?.combat?.active) {
+    // Une seule écriture pour la Course et le mouvement. Une destination
+    // devenue invalide ne doit jamais consommer le bonus à elle seule.
+    if (destination.kind === 'course') patch.bonusMvt = _moveBudget(cur).courseExtra;
+    patch.movedCells = _numOr(cur.movedCells,0) + destination.cost;
     patch.movedThisTurn = true;
   }
-  patch = _stampTurn(cur, patch);
-  const previous = Object.fromEntries(Object.keys(patch).map(key => [key, cur[key]]));
+  const step = _preparePointerStep(cur, _stampTurn(cur, patch));
+  patch = step.patch;
   Object.assign(cur, patch);
-  const dims = _tokenDims(cur);
-  VS.tokens[id]?.shape?.position({
-    x: col * CELL + dims.w * CELL / 2,
-    y: row * CELL + dims.h * CELL / 2,
-  });
+  _positionPiece(VS.tokens[id]?.shape, cur);
   VS.layers.token?.batchDraw();
-  _refreshRanges(id, cur);
+  _refreshRanges(id, cur, true);
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   try {
     await updateDoc(_tokRef(id), patch);
   } catch (e) {
-    Object.assign(cur, previous);
-    VS.tokens[id]?.shape?.position({
-      x: cur.col * CELL + dims.w * CELL / 2,
-      y: cur.row * CELL + dims.h * CELL / 2,
-    });
-    VS.layers.token?.batchDraw();
-    _refreshRanges(id, cur);
+    _restoreRejectedMove(cur, patch, step.previous);
     showNotif('Déplacement refusé', 'error');
     return false;
   }
+  if (patch.bonusMvt > 0) showNotif(`Course · +${plural(patch.bonusMvt, 'case')} ce tour`, 'success');
   return true;
 }
 
@@ -3991,38 +4534,19 @@ async function _vttUndoMove(id) {
     showNotif('Aucun déplacement à annuler pour ce tour.', 'info');
     return;
   }
-  const patch = _stampTurn(token, {
+  const {patch,previous} = _preparePointerStep(token, _stampTurn(token, {
     col: Number(origin.col) || 0,
     row: Number(origin.row) || 0,
     movedCells: Number(origin.movedCells) || 0,
     movedThisTurn: !!origin.movedThisTurn,
     bonusMvt: 0,
     moveOrigin: deleteField(),
-  });
-  const previous = {
-    col: token.col,
-    row: token.row,
-    movedCells: token.movedCells,
-    movedThisTurn: token.movedThisTurn,
-    bonusMvt: token.bonusMvt,
-    moveOrigin: token.moveOrigin,
-    ...(Object.hasOwn(patch, 'turnEpoch') ? { turnEpoch: token.turnEpoch } : {}),
-  };
-  token.col = patch.col;
-  token.row = patch.row;
-  token.movedCells = patch.movedCells;
-  token.movedThisTurn = patch.movedThisTurn;
-  token.bonusMvt = 0;
-  if (Object.hasOwn(patch, 'turnEpoch')) token.turnEpoch = patch.turnEpoch;
+  }));
+  Object.assign(token, patch);
   delete token.moveOrigin;
-  const dims = _tokenDims(token);
-  entry.shape?.to({
-    x: patch.col * CELL + dims.w * CELL / 2,
-    y: patch.row * CELL + dims.h * CELL / 2,
-    duration: .08,
-  });
+  _positionPiece(entry.shape, token, .08);
   VS.layers.token?.batchDraw();
-  _refreshRanges(id, token);
+  _refreshRanges(id, token, true);
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   try {
     await updateDoc(_tokRef(id), patch);
@@ -4030,13 +4554,7 @@ async function _vttUndoMove(id) {
       ? 'Déplacement et Course annulés : position et mouvement restaurés.'
       : 'Déplacement annulé : position et mouvement restaurés.', 'success');
   } catch (error) {
-    Object.assign(token, previous);
-    entry.shape?.to({
-      x: previous.col * CELL + dims.w * CELL / 2,
-      y: previous.row * CELL + dims.h * CELL / 2,
-      duration: .08,
-    });
-    VS.layers.token?.batchDraw();
+    _restoreRejectedMove(token, patch, previous);
     console.error('[vtt] undo move', error);
     showNotif('Impossible d’annuler le déplacement.', 'error');
   }
@@ -4119,6 +4637,7 @@ function _effectFormulaWithFixedBonus(opt, formula, fixed = 0) {
   const displayed = _effectDisplay(opt, formula, fixed);
   if (opt?.mjAlwaysMax || !fixed) return displayed;
   const text = String(displayed || '').trim();
+  if (/^-?\d+$/.test(text)) return String(Math.max(1, Number(text) + fixed));
   if (!text || !/\d+\s*d\s*\d+/i.test(text)) return text;
   const suffixMatch = text.match(/(\s*\/\s*(?:tour|t)\b.*)$/i);
   const suffix = suffixMatch ? suffixMatch[1] : '';
@@ -4252,7 +4771,7 @@ const OFF_GRID_BAND = 20;
 // Clampe une case : joueurs = strictement dans la grille ; MJ = grille + marge backstage.
 const _clampTokenCell = (raw, span, max) => {
   const band = STATE.isAdmin ? OFF_GRID_BAND : 0;
-  return Math.max(-band, Math.min(max - span + band, raw));
+  return Math.max(-band, Math.min(max - span + band, raw)) || 0;
 };
 // Vrai si le token (par sa taille) sort de la grille de jeu → caché aux joueurs.
 const _tokenOffGrid = (d, pg = VS.activePage) => {
@@ -4313,17 +4832,7 @@ function _vttCenterOnMyToken() {
   const [, entry] = selected || defaultChar || owned[0];
   const t = entry.data;
   const dims = _tokenDims(t);
-  const scale = VS.stage.scaleX();
-  const worldX = (t.col + dims.w / 2) * CELL;
-  const worldY = (t.row + dims.h / 2) * CELL;
-
-  VS.stage.to({
-    x: VS.stage.width() / 2 - worldX * scale,
-    y: VS.stage.height() / 2 - worldY * scale,
-    duration: 0.55,
-    easing: window.Konva?.Easings?.EaseOut,
-    onFinish: () => { void _emitPing(worldX, worldY); },
-  });
+  _camera?.center((t.col + dims.w / 2) * CELL,(t.row + dims.h / 2) * CELL,Math.max(1,VS.stage.scaleX()));
 }
 // Distance d'attaque entre bounding boxes WxH (0 = adjacent / chevauchement de côté).
 // portee === 1 (mêlée) → Chebyshev (8 directions, inclut diagonales).
@@ -4633,7 +5142,7 @@ function _vttSpellMods(s) {
     // Invocation (hors combos Sentinelle/Arme invoquée). La portée enregistrée sur
     // le sort autorise toute la bibliothèque ou une sélection. Une rune permet
     // toujours d'en placer une. Stats finales = base (lib) + bonus de runes,
-    // résolues au SPAWN (_vttSpawnSummon, qui a le perso lanceur). Le nombre n'est
+    // résolues au SPAWN (_summonData, qui a le perso lanceur). Le nombre n'est
     // plus piloté par Dispersion. Rétro-compat : s.invocation.stats sans ids =
     // ancienne invocation "inline" (ou défaut dérivé si rien).
     invocation: (nbInv > 0 && nbAff === 0 && nbEnch === 0)
@@ -4702,120 +5211,141 @@ function _shieldBlocks(shieldTier, attackerRank) {
   const t = RANK[String(shieldTier).toLowerCase()] || 1;
   return r <= t;
 }
+// Poussée/attraction : même trajet pour un sort direct et une technique à l'impact.
+function _forcedDestination(src, tgt, mode, distance, preview = false) {
+  return forcedMoveDestination({
+    source:{ col:src.col, row:src.row, ..._tokenDims(src) },
+    target:{ col:tgt.col, row:tgt.row, ..._tokenDims(tgt) },
+    mode, distance, cols:VS.activePage?.cols, rows:VS.activePage?.rows, walls:_rangeWalls(),
+    occupied:(col,row,dims) => _selfCellOccupied(col,row,dims,tgt,preview),
+  });
+}
 
-/**
- * Déplace une cible de N cases dans la direction (push) ou opposée (pull) au lanceur.
- * Snap grille, s'arrête au premier blocage (autre token sur la case, hors-page).
- * Renvoie le nombre de cases effectivement parcourues.
- */
-async function _vttApplyDeplacement(src, tgtData, mode, distance) {
-  if (!src || !tgtData || !distance) return 0;
-  // Vecteur source → cible (toujours en cellules, repère grille)
-  const dCol = tgtData.col - src.col;
-  const dRow = tgtData.row - src.row;
-  const len  = Math.hypot(dCol, dRow);
-  if (len < 0.001) return 0;
-  // Direction unitaire en cellules ; push = sens cible→loin, pull = inverse
-  const sign = mode === 'pull' ? -1 : 1;
-  const stepC = Math.sign(Math.round((dCol / len) * sign));
-  const stepR = Math.sign(Math.round((dRow / len) * sign));
-  if (stepC === 0 && stepR === 0) return 0;
-
-  // En diagonale, chaque case coûte 2 de déplacement : portée arrondie au pair
-  // supérieur puis ÷2 (ex. 3 → 2 cases, 7 → 4 cases). Orthogonal = portée brute.
-  const isDiagonal = stepC !== 0 && stepR !== 0;
-  const maxCells = isDiagonal ? Math.ceil(distance / 2) : distance;
-
-  let nc = tgtData.col, nr = tgtData.row;
-  let moved = 0;
-  for (let i = 0; i < maxCells; i++) {
-    const tryC = nc + stepC, tryR = nr + stepR;
-    // Collision avec un autre token sur la même page
-    const collide = Object.values(VS.tokens).some(e => {
-      const d = e?.data;
-      if (!d || d.id === tgtData.id || d.pageId !== tgtData.pageId) return false;
-      const dim = _tokenDims(d);
-      return tryC >= d.col && tryC < d.col + dim.w && tryR >= d.row && tryR < d.row + dim.h;
-    });
-    if (collide) break;
-    nc = tryC; nr = tryR; moved++;
+async function _vttApplyDeplacement(src, tgt, mode, distance) {
+  if (!src || !tgt || !distance || src.pageId !== VS.activePage?.id || tgt.pageId !== src.pageId) return 0;
+  const { col, row, moved } = _forcedDestination(src,tgt,mode,distance);
+  if (!moved) return 0;
+  try {
+    await updateDoc(_tokRef(tgt.id),{col,row});
+    if (tgt.pageId === VS.activePage?.id) _vttSetTokenGridPosition(tgt,col,row);
+    return moved;
+  } catch (error) {
+    console.error('[vtt] déplacement imposé',error);
+    showNotif('Le déplacement n’a pas pu être enregistré.', 'error');
+    return 0;
   }
-  if (moved > 0) {
-    const previous = { col: tgtData.col, row: tgtData.row };
-    Object.assign(tgtData, { col: nc, row: nr });
-    const dims = _tokenDims(tgtData);
-    VS.tokens[tgtData.id]?.shape?.to({
-      x: nc * CELL + dims.w * CELL / 2,
-      y: nr * CELL + dims.h * CELL / 2,
-      duration: .08,
-    });
-    VS.layers.token?.batchDraw();
-    fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-    try {
-      await updateDoc(_tokRef(tgtData.id), { col: nc, row: nr });
-    } catch (err) {
-      Object.assign(tgtData, previous);
-      VS.tokens[tgtData.id]?.shape?.to({
-        x: previous.col * CELL + dims.w * CELL / 2,
-        y: previous.row * CELL + dims.h * CELL / 2,
-        duration: .08,
-      });
-      console.error('[VTT] Déplacement de sort refusé', err);
-      showNotif('Déplacement refusé par Firestore', 'error');
-      return 0;
-    }
-  }
-  return moved;
 }
 
 // ══ Sorts de déplacement (rune Amplification mode Déplacement) ════════════════
 
-// Déduit le coût PM des actions utilitaires. Une invocation peut utiliser sa
-// propre réserve ; sinon elle conserve le comportement historique (invocateur).
-async function _vttSpendSpellPm(src, opt) {
-  // Lanceur (perso) porteur de l'inventaire pour l'objet consommable éventuel.
-  const _consChar = src.summonOwnerCharId ? VS.characters[src.summonOwnerCharId] : _characterForToken(src);
-  if (!_spellConsumableCheck(_consChar?.id, opt)) return false;
-  const cost = Math.max(0, parseInt(opt?.pmCost) || 0);
-  if (cost <= 0) { await _spellConsumableConsume(_consChar?.id, opt); return true; }
-  if (src.summonKind === 'invocation' && src.summonUsesOwnMana) {
-    const current = Math.max(0, _numOr(src.pm, _numOr(src.pmMax, 0)));
-    if (current < cost) {
-      showNotif(`⚠ PM insuffisants de l’invocation (${current}/${cost} requis)`, 'error');
+// Prépare une action sans résolution manuelle. Aucun débit avant commit.
+// La ressource, la recharge, l'objet requis et les effets placés partent ensemble.
+function _prepareDirectCast(src, opt, undo) {
+  const page = VS.activePage;
+  if (!src || !page || src.pageId !== page.id || !_canControlToken(src) || (!STATE.isAdmin && src.visible === false)) {
+    showNotif('Le lanceur n’est plus disponible.', 'warning');
+    return null;
+  }
+  if (_vttCooldownRemaining(src,opt) || _hasConditionEffect(src, 'cantCastSpells')) {
+    showNotif('Le lanceur ne peut plus utiliser ce sort.', 'warning');
+    return null;
+  }
+  const owner = src.summonOwnerCharId ? VS.characters[src.summonOwnerCharId] : _characterForToken(src);
+  if (!_spellConsumableCheck(owner?.id, opt)) return null;
+  const item = _spellConsumablePatch(owner, opt);
+  const character = item?.patch || {};
+  const token = _actionUsagePatch(src, opt);
+  const npc = src.npcId ? VS.npcs[src.npcId] : null;
+  const res = _optCostRes(opt);
+  const cost = Math.max(0, parseInt(opt.pmCost) || 0);
+  let npcPatch;
+  if (res !== 'none' && cost) {
+    const ownMana = res === 'pm' && src.summonKind === 'invocation' && src.summonUsesOwnMana;
+    const available = ownMana ? _numOr(src.pm,src.pmMax) : owner ? _charResCur(owner,res)
+      : res === 'pv' ? _effectiveTokenHp(src) : res === 'pm' ? _effectiveTokenPm(src) : 0;
+    if (!(available >= cost)) {
+      showNotif(`Coût : ${cost} ${_RES_LABEL[res]}. Disponible : ${available || 0}.`, 'warning');
+      return null;
+    }
+    const next = available - cost;
+    if (!ownMana && owner) {
+      if (res === 'or') character.compte = buildGoldAccount(owner,
+        [{ delta:-cost, reason:`Sort : ${opt.label}` }], { date:new Date().toLocaleDateString('fr-FR') });
+      else if (res === 'pv') character.hp = next;
+      else if (res === 'garde') character.garde = next;
+      else Object.assign(character,_charPmPatch(next));
+    } else if (npc && !ownMana) npcPatch = res === 'pv' ? { hp:next } : { pmCurrent:next };
+    else if (res === 'pv') token.hp = next;
+    else Object.assign(token, { pm:next, pmCombat:Math.max(0, _numOr(src.pmCombat,available) - cost) });
+  }
+  undo.turnUse = captureTurnUse(src,opt,VS.session);
+  const batch = writeBatch(db);
+  const staged = new Map([[src.id,token]]);
+  function patchToken(id, patch) {
+    if (!staged.has(id)) staged.set(id,{});
+    return Object.assign(staged.get(id),patch);
+  }
+  async function commit() {
+    if (VS.activePage?.id !== page.id || !VS.tokens[src.id]) return false;
+    if (owner?.id && Object.keys(character).length) batch.update(_chrRef(owner.id), { ...character, vttControlTokenId:src.id });
+    if (npcPatch) batch.update(_npcRef(src.npcId), npcPatch);
+    const extras = [];
+    for (const [id, patch] of staged) {
+      const current = VS.tokens[id]?.data;
+      if (!current || current.pageId !== page.id) {
+        showNotif('Un pion a quitté la scène. Aucun coût enregistré.', 'warning');
+        return false;
+      }
+      const { primary, extra } = planTokenEffect(_stampTurn(current,patch),STATE.isAdmin);
+      const ref = _tokRef(id);
+      if (Object.keys(primary).length) batch.update(ref,primary);
+      if (extra) extras.push({id,ref,extra});
+    }
+    if (VS.selected === src.id) _select(src.id, {quiet:true});
+    try {
+      await batch.commit();
+    } catch (error) {
+      console.error('[vtt] validation du sort', error);
+      showNotif('Sort refusé. Le placement et son coût n’ont pas été enregistrés.', 'error');
       return false;
     }
-    const patch = {
-      pm: current - cost,
-      pmCombat: Math.max(0, _numOr(src.pmCombat, current) - cost),
-    };
-    const previousCombat = src.pmCombat;
-    Object.assign(src, patch);
-    _patchShape(src.id);
-    try {
-      await updateDoc(_tokRef(src.id), patch);
-    } catch (error) {
-      Object.assign(src, { pm: current, pmCombat: previousCombat });
-      _patchShape(src.id);
-      throw error;
+    for (const {id,ref,extra} of extras) {
+      try {
+        await updateDoc(ref,extra);
+      } catch (error) {
+        console.error('[vtt] suivi du sort', error);
+        const patch = staged.get(id);
+        for (const key of Object.keys(extra)) delete patch[key];
+        if (extra.buffs == null && extra.conditions == null) undo.turnUse = null;
+        showNotif('Sort appliqué, mais le suivi du pion est incomplet. Vérifie ses effets et son tour.', 'warning');
+      }
     }
-    await _spellConsumableConsume(_consChar?.id, opt);
+    const before = undo.chars[owner?.id];
+    undo.chars = before && character.pm != null ? { [owner.id]:changedFields(before,{pm:character.pm}) } : {};
+    for (const [id, previous] of Object.entries(undo.tokens)) {
+      const changes = { ...staged.get(id) };
+      if (id === src.id) {
+        if (character.hp != null || npcPatch?.hp != null) changes.hp = character.hp ?? npcPatch.hp;
+        if (npcPatch?.pmCurrent != null) changes.pm = npcPatch.pmCurrent;
+      }
+      undo.tokens[id] = changedFields(directTokenUndo(previous,changes), {
+        hp:changes.hp, pm:changes.pm, pmCombat:changes.pmCombat,
+      });
+      if (id !== src.id && !Object.keys(undo.tokens[id]).length) delete undo.tokens[id];
+    }
+    if (VS.activePage?.id !== page.id) return false;
+    if (owner) Object.assign(owner,character);
+    if (npcPatch) Object.assign(npc,npcPatch);
+    for (const [id, patch] of staged) {
+      const data = VS.tokens[id]?.data;
+      if (!data) continue;
+      Object.assign(data,patch);
+      _patchShape(id);
+    }
+    _renderInspectorSoon();
     return true;
   }
-  const c = src.summonOwnerCharId ? VS.characters[src.summonOwnerCharId] : _characterForToken(src);
-  if (c?.id) {
-    // Route vers la ressource choisie (PM/PV/Or) du lanceur.
-    const res = _optCostRes(opt);
-    const current = _charResCur(c, res);
-    if (current < cost) {
-      const who = src.summonKind === 'invocation' ? ' de l’invocateur' : '';
-      const lbl = _RES_LABEL[res] || 'PM';
-      showNotif(`⚠ ${lbl} insuffisant${lbl === 'PM' || lbl === 'PV' ? 's' : ''}${who} (${current}/${cost} requis)`, 'error');
-      return false;
-    }
-    await _spendCharSpellCost(c.id, res, cost, src.id, opt.label);
-  }
-  await _spellConsumableConsume(_consChar?.id, opt);
-  return true;
+  return { batch, token, patchToken, commit };
 }
 
 function _vttCooldownRemaining(token, opt) {
@@ -4898,6 +5428,13 @@ function _beastUsageState(token, optId, usage) {
   return { blocked: false, label: '' };
 }
 
+function _actionUsagePatch(src, opt) {
+  if (!VS.session?.combat?.active) return {};
+  const field = actionTurnField(actionKind(opt));
+  const spellCooldowns = _vttCooldownPatch(src, opt);
+  return { [field]:true, ...(spellCooldowns ? {spellCooldowns} : {}) };
+}
+
 function _vttCooldownPatch(token, opt) {
   if (!VS.session?.combat?.active || !opt?.cooldownTurns || !opt?.cooldownKey) return null;
   const round = Math.max(0, parseInt(VS.session?.combat?.round) || 0);
@@ -4907,18 +5444,12 @@ function _vttCooldownPatch(token, opt) {
   };
 }
 
-async function _vttStartSpellCooldown(token, opt) {
-  const spellCooldowns = _vttCooldownPatch(token, opt);
-  if (!spellCooldowns || !token?.id) return;
-  token.spellCooldowns = spellCooldowns;
-  await updateDoc(_tokRef(token.id), { spellCooldowns }).catch(() => {});
-}
-
 // Vrai si la case (col,row) pour un token de dimensions dim recouvre un autre token.
-function _selfCellOccupied(col, row, dim, src) {
+function _selfCellOccupied(col, row, dim, src, preview = false) {
   return Object.values(VS.tokens).some(e => {
     const dd = e?.data;
     if (!dd || dd.id === src.id || dd.pageId !== src.pageId) return false;
+    if (preview && !STATE.isAdmin && (dd.visible === false || !e.shape?.isVisible())) return false;
     const od = _tokenDims(dd);
     return col < dd.col + od.w && col + dim.w > dd.col && row < dd.row + od.h && row + dim.h > dd.row;
   });
@@ -4975,7 +5506,7 @@ async function _vttPublishMovementCast(src, targetIds, opt, undo, castEffect, ro
   });
 }
 
-async function _vttRollSelfMovement(src, opt) {
+async function _vttRollSelfMovement(src, opt, cast) {
   if (opt.autoHit) return { d20: null, crit: false, fumble: false };
   const conditionMode = _conditionStatRollMode(src, 'dexterite', 'check');
   const d1 = Math.floor(Math.random() * 20) + 1;
@@ -4983,14 +5514,14 @@ async function _vttRollSelfMovement(src, opt) {
     ? Math.floor(Math.random() * 20) + 1 : null;
   let d20 = conditionMode === 'advantage' ? Math.max(d1, d2)
     : conditionMode === 'disadvantage' ? Math.min(d1, d2) : d1;
-  const luck = await _consumeLuckyReroll(src.id, src, d20, d20 === 1);
+  const luck = await _consumeLuckyReroll(src.id, src, d20, d20 === 1, cast);
   if (luck) d20 = luck.d20;
   const critThreshold = Math.max(2, Math.min(20,
     (opt.mods?.chance?.rc ?? 20) - _conditionCritRangeBonusOf(src) - _armorSetCritRangeBonusOf(src)));
   return { d20, crit: d20 >= critThreshold, fumble: d20 === 1 };
 }
 
-async function _vttRollMovementSave(target, opt, movement) {
+async function _vttRollMovementSave(target, opt, movement, cast) {
   const saveStat = movement.saveStat || 'dexterite';
   const saveDC = Math.max(1, Math.min(40, parseInt(movement.saveDC, 10) || 11));
   const rollMode = _savingThrowRollMode(target, saveStat);
@@ -5003,7 +5534,7 @@ async function _vttRollMovementSave(target, opt, movement) {
   const setSaveBonus = character ? (getArmorSetData(character).modifiers.saveBonus?.[saveStat] || 0) : 0;
   const mod = _tokenStatMod(target, saveStat) + setSaveBonus;
   let total = d20 + mod;
-  const luck = await _consumeLuckyReroll(target.id, target, d20, d20 === 1 || total < saveDC);
+  const luck = await _consumeLuckyReroll(target.id, target, d20, d20 === 1 || total < saveDC, cast);
   if (luck) { d20 = luck.d20; total = d20 + mod; }
   return {
     saveStat, saveDC, mod, d20, total,
@@ -5133,7 +5664,7 @@ async function _vttPublishMovementSave(target, opt, result, conditionLabel) {
   const live = _live(target);
   return _vttPublishOptimisticLog({
     type: 'save',
-    statsExcluded: opt?.countInStats === false,
+    statsExcluded: opt?.countInStats === false || opt?._simulatedAction === true,
     statsSource: opt?._itemAction ? 'item' : 'spell',
     authorId: STATE.user?.uid || null,
     authorName: _vttMovementAuthorName(),
@@ -5156,42 +5687,35 @@ async function _vttCastPushPull(srcId, tgtId, opt, d) {
   const src = VS.tokens[srcId]?.data, tgt = VS.tokens[tgtId]?.data;
   if (!src || !tgt) return;
   if (src.id === tgt.id) { showNotif('Choisis une cible (pas toi-même)', 'error'); return; }
-  if (_tokenAttackDistance(src, tgt, opt.portee) > (opt.portee || 1) + 0.001) {
-    showNotif(`Cible hors de portée (${opt.portee || 1}c)`, 'error');
-    return;
-  }
+  if (!_isAimTargetInRange(srcId,tgtId,opt)) return;
   const undo = _captureUndoSnapshot(srcId, [tgtId], {
     positionIds: [tgtId], cooldownIds: [srcId],
   });
-  if (!(await _vttSpendSpellPm(src, opt))) return;
-  await _vttStartSpellCooldown(src, opt);
-  const verb = d.mode === 'pull' ? '↙ attirée' : '↗ poussée';
+  const cast = _prepareDirectCast(src, opt, undo);
+  if (!cast) return;
+  const save = await _vttRollMovementSave(tgt, opt, d, cast);
+  const destination = save.passed ? null : _forcedDestination(src,tgt,d.mode,d.cells);
+  const moved = destination?.moved || 0;
+  if (moved) cast.patchToken(tgtId, {col:destination.col,row:destination.row});
+  if (!(await cast.commit())) return;
+  if (moved) _vttSetTokenGridPosition(tgt,destination.col,destination.row);
+  const verb = d.mode === 'pull' ? 'Attraction' : 'Poussée';
   const tgtName = _live(tgt).displayName ?? tgt.name;
   const statLabel = _vttMovementStatLabel(d.saveStat || 'dexterite').toUpperCase();
   const statsDelta = _applyCastStatsDelta(src, opt);
   await _vttPublishMovementCast(src, [tgtId], opt, undo,
-    `${verb === '↙ attirée' ? '↙ Tente d’attirer' : '↗ Tente de pousser'} ${tgtName} · JS ${statLabel} DD ${d.saveDC || 11}`,
-    {}, statsDelta).catch(() => {});
-  const save = await _vttRollMovementSave(tgt, opt, d);
-  const moved = save.passed ? 0 : await _vttApplyDeplacement(src, tgt, d.mode, d.cells);
-  await _vttPublishMovementSave(tgt, opt, save,
-    save.passed ? 'Déplacement forcé' : moved > 0
-      ? `${verb} de ${plural(moved, 'case')}`
-      : 'Déplacement bloqué par un obstacle').catch(() => {});
-  if (save.passed) {
-    showNotif(`🛡 ${tgtName} résiste à ${opt.label}`, 'info');
-    return;
-  }
-  showNotif(moved > 0
-    ? `${verb} de ${plural(moved, 'case')} — ${tgtName}`
-    : `${tgtName} n'a pas pu être déplacée (obstacle)`, moved > 0 ? 'success' : 'info');
+    `${verb} sur ${tgtName} · JS ${statLabel} DD ${save.saveDC}`,
+    {}, statsDelta).catch(error => console.warn('[vtt] journal du déplacement',error));
+  const effect = moved > 0 ? `${verb} de ${plural(moved, 'case')}` : 'Déplacement bloqué';
+  await _vttPublishMovementSave(tgt, opt, save, save.passed ? 'Déplacement forcé' : effect)
+    .catch(error => console.warn('[vtt] journal de sauvegarde',error));
+  showNotif(save.passed ? `${tgtName} résiste à ${opt.label}` : `${effect} · ${tgtName}`,
+    moved > 0 ? 'success' : 'info');
 }
-
 // Déplacement "Soi" : losange de cases atteignables (distance Manhattan, comme le
 // déplacement classique), clic sur une case libre → le lanceur s'y déplace.
 function _selfClear() {
   const hud = document.getElementById('vtt-self-hud');
-  if (hud?._removeKey) hud._removeKey();
   hud?.remove();
   _selfCells.forEach(r => r.destroy());
   _selfCells = [];
@@ -5239,7 +5763,7 @@ function _startSelfMove(srcId, opt, cells, swap = false) {
       fill: 'rgba(180,127,255,0.30)', stroke: 'rgba(180,127,255,0.8)', strokeWidth: 1.5, listening: true,
     });
     const tc = c, tr = r;
-    rect.on('click', async e => { if (e.evt.button !== 0) return; e.cancelBubble = true; await _selfMoveTo(tc, tr); });
+    rect.on('click tap', async e => { if (e.evt.button > 0) return; e.cancelBubble = true; await _selfMoveTo(tc, tr); });
     rect.on('contextmenu', e => { e.evt.preventDefault(); });
     VS.layers.grid.add(rect);
     _selfCells.push(rect);
@@ -5249,6 +5773,7 @@ function _startSelfMove(srcId, opt, cells, swap = false) {
   if (swap) Object.values(VS.tokens).forEach(e => {
     const d = e?.data;
     if (!d || d.id === src.id || d.pageId !== src.pageId) return;
+    if (!STATE.isAdmin && (d.visible === false || !e.shape?.visible())) return;
     const dist = Math.abs(d.col - src.col) + Math.abs(d.row - src.row);
     if (dist < 1 || dist > mv || !_selfSwapFits(src, d)) return;
     const od = _tokenDims(d);
@@ -5262,23 +5787,32 @@ function _startSelfMove(srcId, opt, cells, swap = false) {
   });
   VS.layers.grid.batchDraw();
   _showSelfHud();
-  showNotif(`Clic sur une case (≤ ${plural(mv, 'case')})${_selfCtx.swapIds.size ? ' ou sur un token doré pour échanger' : ''}`, 'info');
 }
 
 // Échange de place lanceur ↔ token cliqué (sort de déplacement Soi autorisé à échanger).
 async function _selfSwapWith(tgtId) {
   if (!_selfCtx?.swapIds?.has(tgtId)) return;
-  const { srcId, opt } = _selfCtx;
+  const { srcId, opt, cells } = _selfCtx;
   const src = VS.tokens[srcId]?.data, tgt = VS.tokens[tgtId]?.data;
+  if (!src || !tgt || !VS.activePage || tgt.pageId !== src.pageId
+      || (!STATE.isAdmin && (tgt.visible === false || !VS.tokens[tgtId].shape?.visible()))
+      || Math.abs(src.col-tgt.col) + Math.abs(src.row-tgt.row) > cells || !_selfSwapFits(src, tgt)) {
+    showNotif('Échange impossible : vérifie la portée et les cases libres.', 'warning');
+    return;
+  }
   _selfClear();
-  if (!src || !tgt) return;
-  if (!_selfSwapFits(src, tgt)) { showNotif('Échange impossible (place occupée)', 'error'); return; }
   const undo = _captureUndoSnapshot(srcId, [tgtId], {
     positionIds: [srcId, tgtId], cooldownIds: [srcId],
   });
-  if (!(await _vttSpendSpellPm(src, opt))) return;
-  await _vttStartSpellCooldown(src, opt);
-  const castRoll = await _vttRollSelfMovement(src, opt);
+  const cast = _prepareDirectCast(src, opt, undo);
+  if (!cast) return;
+  const from = { col:src.col, row:src.row }, to = { col:tgt.col, row:tgt.row };
+  const castRoll = await _vttRollSelfMovement(src, opt, cast);
+  if (!castRoll.fumble) {
+    Object.assign(cast.token,to);
+    cast.patchToken(tgtId,from);
+  }
+  if (!(await cast.commit())) return;
   const statsDelta = _applyCastStatsDelta(src, opt, {
     natural: castRoll.d20, result: castRoll.d20, crit: castRoll.crit, fumble: castRoll.fumble,
   });
@@ -5288,17 +5822,6 @@ async function _selfSwapWith(tgtId) {
     await _vttPublishMovementCast(src, [tgtId], opt, undo,
       '💔 Échec critique (d20 = 1) — échange de place raté', castRoll, statsDelta).catch(() => {});
     showNotif(`💔 Échec critique ! ${opt.label} raté`, 'error');
-    return;
-  }
-  const from = { col: src.col, row: src.row }, to = { col: tgt.col, row: tgt.row };
-  try {
-    const batch = writeBatch(db);
-    batch.update(_tokRef(srcId), to);
-    batch.update(_tokRef(tgtId), from);
-    await batch.commit();
-  } catch (err) {
-    console.error('[VTT] Échange de place refusé', err);
-    showNotif('Échange refusé par Firestore', 'error');
     return;
   }
   _vttSetTokenGridPosition(src, to.col, to.row);
@@ -5314,14 +5837,20 @@ async function _selfMoveTo(col, row) {
   const { srcId, opt } = _selfCtx;
   const src = VS.tokens[srcId]?.data; if (!src) { _selfClear(); return; }
   const dist = Math.abs(col - src.col) + Math.abs(row - src.row);
+  if (!dist || dist > _selfCtx.cells || _selfCellOccupied(col, row, _tokenDims(src), src)) {
+    showNotif('Cette case n’est plus disponible. Choisis une autre destination.', 'warning');
+    return;
+  }
   const name = _live(src).displayName ?? src.name;
   _selfClear();
   const undo = _captureUndoSnapshot(srcId, [], {
     positionIds: [srcId], cooldownIds: [srcId],
   });
-  if (!(await _vttSpendSpellPm(src, opt))) return;
-  await _vttStartSpellCooldown(src, opt);
-  const castRoll = await _vttRollSelfMovement(src, opt);
+  const cast = _prepareDirectCast(src, opt, undo);
+  if (!cast) return;
+  const castRoll = await _vttRollSelfMovement(src, opt, cast);
+  if (!castRoll.fumble) Object.assign(cast.token, { col, row });
+  if (!(await cast.commit())) return;
   const statsDelta = _applyCastStatsDelta(src, opt, {
     natural: castRoll.d20, result: castRoll.d20, crit: castRoll.crit, fumble: castRoll.fumble,
   });
@@ -5329,13 +5858,6 @@ async function _selfMoveTo(col, row) {
     await _vttPublishMovementCast(src, [srcId], opt, undo,
       '💔 Échec critique (d20 = 1) — déplacement personnel raté', castRoll, statsDelta).catch(() => {});
     showNotif(`💔 Échec critique ! ${opt.label} raté`, 'error');
-    return;
-  }
-  try {
-    await updateDoc(_tokRef(srcId), { col, row });
-  } catch (err) {
-    console.error('[VTT] Déplacement personnel refusé', err);
-    showNotif('Déplacement refusé par Firestore', 'error');
     return;
   }
   _vttSetTokenGridPosition(src, col, row);
@@ -5380,20 +5902,27 @@ function _vttSpellLights(page, tokens) {
 
 // Jet de cast d'un sort Lumière (réussite dès 2) : un 1 naturel = échec critique,
 // sort raté mais coût payé. Publie le log « cast » (réussite ou échec) dans le chat.
-async function _vttLightCast(src, opt, targetName, effectLbl) {
-  if (!(await _vttSpendSpellPm(src, opt))) return false;
-  await _vttStartSpellCooldown(src, opt);
+async function _vttLightCast(src, opt, targetName, effectLbl, tgtId, stageLight) {
+  const undo = _captureUndoSnapshot(src.id, tgtId ? [tgtId] : []);
+  const cast = _prepareDirectCast(src, opt, undo);
+  if (!cast) return false;
   let d20 = Math.floor(Math.random() * 20) + 1;
-  const luck = await _consumeLuckyReroll(src.id, src, d20, d20 === 1);
+  const luck = await _consumeLuckyReroll(src.id, src, d20, d20 === 1, cast);
   if (luck) d20 = luck.d20;
   const fumble = d20 === 1;
   const crit = !fumble && d20 >= Math.max(2, Math.min(20, (opt.mods?.chance?.rc ?? 20) - _conditionCritRangeBonusOf(src) - _armorSetCritRangeBonusOf(src)));
+  if (!fumble) {
+    stageLight(cast,undo);
+    const conditions = _casterConcentration(src, opt);
+    if (conditions) cast.token.conditions = conditions;
+  }
+  if (!(await cast.commit())) return false;
   const statsDelta = _applyCastStatsDelta(src, opt, { natural: d20, result: d20, crit, fumble });
   const lS = _live(src);
   const costLbl = opt.pmCost > 0 ? `, ${opt.pmCost} ${_RES_LABEL[opt.costRes || 'pm'] || 'PM'} perdus` : '';
   void _publishCombatLog({
     ..._statsLogMeta(opt),
-    type: 'cast',
+    type:'cast', undo,
     ...(_hasStatsDelta(statsDelta) ? { statsDelta } : {}),
     ..._vttLogSourceFields(src),
     authorId: STATE.user?.uid || null,
@@ -5419,7 +5948,7 @@ function _startLightPlacement(srcId, opt) {
   _clearHL();
   const layer = VS.layers.overlay || VS.layers.grid;
   const src = VS.tokens[srcId]?.data; if (!src || !layer || !VS.activePage) return;
-  const range = Math.max(1, parseInt(opt.portee) || 1);
+  const range = _zoneReach(opt);
   const radius = opt.lightRadius || 3;
   _selfCtx = { srcId, cells: range, opt, swapIds: new Set(), lightIds: new Set() };
   const K = window.Konva;
@@ -5429,7 +5958,7 @@ function _startLightPlacement(srcId, opt) {
   const tokenCells = new Set();
   Object.values(VS.tokens).forEach(e => {
     const d = e?.data;
-    if (!d || d.pageId !== src.pageId || (d.visible === false && !STATE.isAdmin)) return;
+    if (!d || d.pageId !== src.pageId || (!STATE.isAdmin && (d.visible === false || !e.shape?.isVisible()))) return;
     if (Math.abs(d.col - src.col) + Math.abs(d.row - src.row) > range) return;
     const od = _tokenDims(d);
     for (let x = 0; x < od.w; x++) for (let y = 0; y < od.h; y++) tokenCells.add(`${d.col + x},${d.row + y}`);
@@ -5480,7 +6009,6 @@ function _startLightPlacement(srcId, opt) {
   layer.add(preview);
   layer.batchDraw();
   _showSelfHud();
-  showNotif(`💡 Clic sur une case jaune (lumière posée, rayon ${radius}) ou sur un token doré (+${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage) · ≤ ${plural(range, 'case')}`, 'info');
 }
 
 // Bonus d'éclairage d'une lumière posée sur un token : 3 m (en cases, arrondi haut).
@@ -5494,12 +6022,17 @@ async function _vttPlaceLight(col, row) {
   _selfClear();
   if (!src) return;
   const radius = opt.lightRadius || 3;
-  if (!(await _vttLightCast(src, opt, 'Case au sol', `💡 Lumière posée · rayon ${radius} cases`))) return;
-  const id = await _vttPlaceSpellZone(srcId, opt,
-    { x: (col + 0.5) * CELL, y: (row + 0.5) * CELL, wPx: CELL, hPx: CELL },
-    { lightRadius: radius, casterId: srcId, sortLabel: opt.label || '' });
-  if (!id) { showNotif('Lumière non posée (Firestore)', 'error'); return; }
-  await _vttApplyCasterConcentration(srcId, opt);
+  if (Math.abs(col-src.col) + Math.abs(row-src.row) > _zoneReach(opt)) {
+    showNotif('Cette case n’est plus à portée.', 'warning');
+    return;
+  }
+  if (!(await _vttLightCast(src, opt, 'Case au sol', `Lumière posée · rayon ${radius} cases`, null, (cast,undo) => {
+    const ref = doc(_annotCol());
+    cast.batch.set(ref, _spellZoneData(srcId, opt,
+      { x:(col+0.5)*CELL, y:(row+0.5)*CELL, w:CELL, h:CELL },
+      { lightRadius:radius, casterId:srcId, sortLabel:opt.label || '' }));
+    undo.createdAnnots = [ref.id];
+  }))) return;
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   showNotif(`💡 ${opt.label} : lumière de ${radius} cases posée`, 'success');
 }
@@ -5515,52 +6048,41 @@ async function _vttLightOnToken(tgtId) {
   if (!src || !tgt) return;
   const tgtName = _live(tgt).displayName ?? tgt.name;
   const bonus = _vttLightTokenBonusCells();
-  if (!(await _vttLightCast(src, opt, tgtName, `💡 +${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage`))) return;
-  const newBuff = { ..._buffShared(opt, srcId), type: 'spell_light', bonus, icon: '💡' };
-  const previous = tgt.buffs || [];
-  const buffs = [...previous.filter(b => !(b.type === 'spell_light' && b.sortLabel === opt.label && b.casterId === srcId)), newBuff];
-  _vttPatchTokenOptimistically(tgtId, { buffs });
-  try {
-    await updateDoc(_tokRef(tgtId), { buffs });
-  } catch (err) {
-    _vttPatchTokenOptimistically(tgtId, { buffs: previous });
-    console.error('[VTT] Lumière non appliquée', err);
-    showNotif('Lumière refusée par Firestore', 'error');
+  if (tgt.pageId !== src.pageId || (!STATE.isAdmin && (tgt.visible === false || !VS.tokens[tgtId].shape?.visible()))
+    || Math.abs(src.col-tgt.col) + Math.abs(src.row-tgt.row) > _zoneReach(opt)) {
+    showNotif('Cette cible n’est plus disponible.', 'warning');
     return;
   }
-  await _vttApplyCasterConcentration(srcId, opt);
+  if (!(await _vttLightCast(src, opt, tgtName, `+${_VTT_LIGHT_TOKEN_BONUS_M} m d’éclairage`, tgtId, cast => {
+    const light = { ..._buffShared(opt, srcId), type:'spell_light', bonus, icon:'💡' };
+    const previous = tgtId === srcId ? cast.token.buffs ?? tgt.buffs : tgt.buffs;
+    const buffs = (previous || []).filter(b => !(b.type === 'spell_light' && b.sortLabel === opt.label && b.casterId === srcId));
+    cast.patchToken(tgtId, {buffs:[...buffs, light]});
+  }))) return;
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   showNotif(`💡 ${opt.label} : +${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage pour ${tgtName}`, 'success');
 }
 
-function _selfMoveCancel() { _selfClear(); showNotif('Déplacement annulé', 'info'); _vttReturnToActions(); }
+function _selfMoveCancel() { _selfClear(); _vttReturnToActions(); }
 
 function _showSelfHud() {
-  document.getElementById('vtt-self-hud')?.remove();
-  const opt = _selfCtx.opt;
-  const hud = document.createElement('div');
-  hud.id = 'vtt-self-hud';
-  hud.className = 'vtt-mt-hud';
-  hud.innerHTML = `
-    <div class="vtt-mt-hud-header">
-      <span>${opt.isLight ? '💡' : '🏃'} ${_esc(opt.label || 'Déplacement')}</span>
-      <span class="vtt-mt-hud-count" style="color:#4f8cff;background:rgba(79,140,255,.12);border-color:rgba(79,140,255,.35)">↔ ${plural(_selfCtx.cells, 'case')} max</span>
-    </div>
-    <div class="vtt-zone-hint">Clic sur une case${_selfCtx.lightIds ? ' ou un token doré (lumière portée)' : _selfCtx.swapIds?.size ? ' ou un token doré (échange)' : ''} · <kbd>Échap</kbd> = annuler</div>
-    <div class="vtt-mt-hud-actions">
-      <button type="button" class="vtt-mt-btn-cancel" data-vtt-fn="_selfMoveCancel">✕ Annuler</button>
-    </div>`;
-  const onKey = e => { if (!_vttIsTypingTarget(e.target) && e.key === 'Escape') _selfMoveCancel(); };
-  document.addEventListener('keydown', onKey);
-  hud._removeKey = () => document.removeEventListener('keydown', onKey);
-  document.body.appendChild(hud);
+  const { srcId, opt, cells, lightIds, swapIds } = _selfCtx;
+  const hint = lightIds
+    ? `Au sol : rayon de ${plural(opt.lightRadius || 3,'case')}. Sur un pion doré : +${_VTT_LIGHT_TOKEN_BONUS_M} m de lumière.`
+    : swapIds?.size ? 'Choisis une case ou un pion doré pour échanger vos positions.' : 'Choisis une case libre.';
+  _targetGuide({
+    id:'vtt-self-hud', srcId, label:opt.label || 'Déplacement', step:'Placement',
+    info:plural(cells,'case'), cancel:'_selfMoveCancel',
+    hint,
+  });
 }
 
 // ── Sélecteur d'invocations AU LANCEMENT (versatilité : on choisit dans le VTT) ──
-let _invPickState = null;  // { srcId, tgtId, opt, optIdx, lib, max, ids:Set }
+let _invPickState = null;
 function _vttPickInvocations(srcId, tgtId, opt, optIdx) {
   const src = VS.tokens[srcId]?.data;
-  const c = src?.characterId ? VS.characters[src.characterId] : null;
+  const ownerId = src?.characterId || src?.summonOwnerCharId;
+  const c = ownerId ? VS.characters[ownerId] : null;
   const fullLibrary = Array.isArray(c?.invocations) ? c.invocations : [];
   const max = opt?.mods?.invocation?.maxInvocations || 1;
   const selection = normalizeInvocationSelection(opt?.mods?.invocation?.selection);
@@ -5570,59 +6092,105 @@ function _vttPickInvocations(srcId, tgtId, opt, optIdx) {
       return;
     }
     // Ancien sort sans bibliothèque → invocation générique, sans sélecteur.
-    opt._invSelIds = null; opt._invSelDone = true;
-    _startZonePlacement(srcId, tgtId, opt, optIdx);
+    _startZonePlacement(srcId, tgtId, { ...opt, _invSelDone:true }, optIdx);
     return;
   }
-  const lib = invocationsAllowedForSpell(fullLibrary, selection);
+  const lib = invocationsAllowedForSpell(fullLibrary, selection).filter(iv => iv?.id);
   if (!lib.length) {
     showNotif('Ce sort ne possède aucune invocation autorisée disponible.', 'warning');
     return;
   }
   // Les ids du sort définissent la liste AUTORISÉE, pas une pré-sélection.
   // Le joueur choisit donc explicitement à chaque lancement.
-  _invPickState = { srcId, tgtId, opt, optIdx, lib, max, ids: new Set() };
-  openModal('🐾 Invoquer', _renderInvPickBody());
+  _invPickState = { srcId, tgtId, opt, optIdx, lib, max:Math.min(lib.length,max), ids:[] };
+  openModal('Choisir les invocations', _renderInvPickBody(_invPickState, _live(src).displayName || src.name));
+  const root = document.querySelector('#modal-body .vtt-inv-picker');
+  if (root) {
+    _bindResolutionGrip(root);
+    _placeResolutionPanel();
+    const search = root.querySelector('input');
+    search?.addEventListener('input', () => {
+      const term = _norm(search.value.trim());
+      let found = false;
+      for (const card of root.querySelectorAll('.vtt-inv-option')) {
+        card.hidden = !card.dataset.name.includes(term);
+        if (!card.hidden) found = true;
+      }
+      root.querySelector('.vtt-inv-empty').hidden = found;
+      root.querySelector('.vtt-inv-options').scrollTop = 0;
+    });
+  }
+  setModalCloseGuard(() => {
+    _invPickState = null;
+    _restoreAttackSourceSelection();
+    return false;
+  });
 }
-function _renderInvPickBody() {
-  const st = _invPickState; if (!st) return '';
-  const sel = st.ids;
-  const cards = st.lib.map(iv => {
-    const id = String(iv.id);
-    const on = sel.has(id);
-    const full = st.max > 1 && !on && sel.size >= st.max;
-    const hp = (iv.currentHp != null && iv.stats?.pv != null && parseInt(iv.currentHp) < parseInt(iv.stats.pv)) ? `${iv.currentHp}/${iv.stats.pv}` : (iv.stats?.pv ?? '?');
-    return `<button type="button" class="cs-invsel-card${on?' is-on':''}" data-vtt-fn="_invPickToggle" data-vtt-args="${_esc(id)}" aria-pressed="${on}" ${full?'disabled':''}>
-      <span class="cs-invsel-portrait">${iv.image ? `<img src="${iv.image}" alt="">` : '🐾'}</span>
-      <span class="cs-invsel-body"><span class="cs-invsel-name">${_esc(iv.nom||'Invocation')}</span>
-      <span class="cs-invsel-stats">❤️ ${hp} · 🛡️ ${iv.stats?.ca ?? 10} · ⚔️ ${_esc(iv.stats?.attaque||'1d4 +2')}</span></span>
-      <span class="cs-invsel-check">${on?'✓':'+'}</span>
+
+function _renderInvPickBody({opt, lib, max}, actor) {
+  const cards = lib.map(iv => {
+    const stats = summonCastStats(iv, opt.mods.invocation.bonuses);
+    const name = iv.nom || 'Invocation';
+    const portrait = iv.image ? `<img src="${_esc(iv.image)}" alt="" loading="lazy">` : _esc(name[0].toUpperCase());
+    return `<button type="button" class="vtt-inv-option" data-name="${_esc(_norm(name))}"
+        data-vtt-fn="_invPickToggle" data-vtt-args="${_esc(iv.id)}" aria-pressed="false">
+      <span class="vtt-inv-portrait">${portrait}</span>
+      <span class="vtt-inv-name"><strong>${_esc(name)}</strong><small>Niv. ${stats.niveau} · ${_esc(stats.attaque)} · ${plural(stats.portee,'case')}</small></span>
+      <span class="vtt-inv-stat">${stats.hp}<small> / ${stats.pv} PV</small></span>
+      <span class="vtt-inv-stat">${stats.ca}<small> CA</small></span>
+      <span class="vtt-inv-order" aria-hidden="true">+</span>
     </button>`;
   }).join('');
-  return `<div class="cs-invsel">
-    <div class="cs-invsel-hd">Choisis jusqu'à <b>${st.max}</b> invocation(s) — <b>${sel.size}/${st.max}</b></div>
-    <div class="cs-invsel-list">${cards}</div>
-    <div class="cs-invsel-foot">
-      <button type="button" class="btn btn-outline btn-sm" data-vtt-fn="_invPickCancel">Annuler</button>
-      <button type="button" class="btn btn-gold" data-vtt-fn="_invPickConfirm" ${sel.size?'':'disabled'}>🐾 Invoquer (${sel.size})</button>
+  const cost = opt.pmCost > 0 ? `${opt.pmCost} ${_RES_LABEL[_optCostRes(opt)] || 'PM'}` : 'Gratuit';
+  return `<section class="vtt-inv-picker" tabindex="-1" data-modal-initial-focus>
+    <div class="vtt-inv-lead"><strong>${_esc(actor)}</strong> · ${_esc(opt.label)} · ${_esc(cost)}</div>
+    <div class="vtt-inv-hint">${max > 1 ? 'Sélectionne les créatures dans l’ordre de placement.' : 'Sélectionne une créature à placer sur la carte.'}
+      <output>0 / ${max}</output>
     </div>
-  </div>`;
+    ${lib.length >= 6 ? '<input type="search" aria-label="Filtrer les invocations" placeholder="Rechercher une invocation…" autocomplete="off">' : ''}
+    <div class="vtt-inv-options">${cards}<p class="vtt-inv-empty" hidden>Aucune invocation trouvée.</p></div>
+    <footer class="vtt-atk-footer">
+      <button type="button" data-vtt-fn="_invPickCancel">${_actModalReturn ? 'Retour' : 'Annuler'}</button>
+      <button type="button" class="vtt-atk-launch" data-vtt-fn="_invPickConfirm" disabled>Placer sur la carte</button>
+    </footer>
+  </section>`;
 }
 function _invPickToggle(id) {
-  const st = _invPickState; if (!st) return;
-  st.ids = new Set(toggleInvocationChoice([...st.ids], id, st.max));
-  updateModalContent('🐾 Invoquer', _renderInvPickBody());
+  const st = _invPickState;
+  const root = document.querySelector('#modal-body .vtt-inv-picker');
+  if (!st || !root || !st.lib.some(iv => String(iv.id) === String(id))) return;
+  st.ids = toggleInvocationChoice(st.ids, id, st.max);
+  root.querySelector('output').textContent = `${st.ids.length} / ${st.max}`;
+  root.querySelector('[data-vtt-fn="_invPickConfirm"]').disabled = !st.ids.length;
+  for (const card of root.querySelectorAll('.vtt-inv-option')) {
+    const index = st.ids.indexOf(card.dataset.vttArgs);
+    card.disabled = st.max > 1 && index < 0 && st.ids.length >= st.max;
+    card.setAttribute('aria-pressed', String(index >= 0));
+    card.querySelector('.vtt-inv-order').textContent = index >= 0 ? index + 1 : card.disabled ? '' : '+';
+  }
 }
+
 function _invPickConfirm() {
-  const st = _invPickState; if (!st || !st.ids.size) return;
+  const st = _invPickState; if (!st?.ids.length) return;
   const { srcId, tgtId, opt, optIdx } = st;
-  opt._invSelIds = [...st.ids];
-  opt._invSelDone = true;
+  const src = VS.tokens[srcId]?.data;
+  if (!src || src.pageId !== VS.activePage?.id || !_canControlToken(src)) {
+    closeModalDirect();
+    showNotif('Le lanceur n’est plus disponible.', 'warning');
+    return;
+  }
+  clearModalCloseGuard();
   _invPickState = null;
   closeModalDirect();
-  _startZonePlacement(srcId, tgtId, opt, optIdx);
+  _startZonePlacement(srcId, tgtId, { ...opt, _invSelIds:st.ids, _invSelDone:true }, optIdx);
 }
-function _invPickCancel() { _invPickState = null; closeModalDirect(); }
+
+function _invPickCancel() {
+  _invPickState = null;
+  clearModalCloseGuard();
+  closeModalDirect();
+  if (!_vttReturnToActions()) _restoreAttackSourceSelection();
+}
 
 // Sauvegarde les PV/PM courants d'un token d'invocation sur l'entrée de
 // bibliothèque du lanceur (pendant une restauration ou avant la désinvocation).
@@ -5721,14 +6289,9 @@ function _applyCastStatsDelta(src, opt, roll = {}) {
   return delta;
 }
 
-/**
- * Crée un token "convoqué" (sentinelle, arme invoquée, etc.) sur la page active.
- * - kind: 'sentinelle' | 'arme_invoquee'
- * - center: { col, row } position désirée (sera ajustée si occupée pour arme invoquée)
- * - Le token : 10 PV / CA 10 par défaut, owner = lanceur, durée 2 tours (expiresAtRound)
- * - Persisté en Firestore via _toksCol, visible par tous, contrôlable par l'owner
- */
-async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }) {
+// Construire les pions avant de valider le sort. Une sélection ne crée
+// jamais un pion dans la partie avant confirmation de tous les placements.
+function _summonData({kind, srcId, col, row, opt, idx, durationTurns = 2}) {
   if (!VS.activePage) return null;
   const src = VS.tokens[srcId]?.data; if (!src) return null;
   const round = VS.session?.combat?.round ?? 0;
@@ -5744,7 +6307,6 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
   if (kind === 'invocation') {
     const ownerCharId = src.characterId || src.summonOwnerCharId || null;
     const mod = opt?.mods?.invocation || {};
-    const idx = _zoneCtx?.invocationsDone || 0;   // quelle invocation on pose (0-based)
     const selIds = opt._invSelIds || null;        // créatures choisies au lancement
     let name = 'Invocation', image = null, actions = [], summonInvId = null;
     let attaque = '1d4', toucher = 0, toucherFlat = 0, pvMax = 10, ca = 10, deplacement = 0, portee = 1, pmMax = 0;
@@ -5755,18 +6317,10 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
 
     if (selIds && selIds.length) {
       const c = ownerCharId ? VS.characters[ownerCharId] : null;
-      const invDef = (c?.invocations || []).find(iv => iv.id === selIds[idx])
-                  || (c?.invocations || []).find(iv => selIds.includes(iv.id));
+      const invDef = (c?.invocations || []).find(iv => String(iv?.id) === selIds[idx]);
       if (!invDef) return null;   // invocation supprimée de la bibliothèque
       const base = normalizeInvocationStats(invDef.stats);
-      const b = mod.bonuses || {};
-      const bonusRunes = [
-        ...Array(Math.max(0, b.nbP || 0)).fill('Puissance'),
-        ...Array(Math.max(0, b.nbCh || 0)).fill('Chance'),
-        ...Array(Math.max(0, b.nbProt || 0)).fill('Protection'),
-        ...Array(Math.max(0, b.nbAmp || 0)).fill('Amplification'),
-      ];
-      const finalStats = calculateSummonStats(invDef, bonusRunes);
+      const finalStats = summonCastStats(invDef,mod.bonuses);
       // Base + bonus de runes — uniquement sur les valeurs de base, jamais sur
       // les caractéristiques ou la portée définies dans la fiche.
       baseAttackUnscaled = String(base.attaque || '1d4 +2');   // les ACTIONS calculent à partir de ÇA (non scalé)
@@ -5777,7 +6331,7 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
       summonAbilities = Object.fromEntries(INVOCATION_ABILITIES.map(({ key }) => [key, base[key]]));
       toucher     = toucherFlat + invocationStatModifier(base, toucherStat);
       pvMax       = finalStats.pv;
-      ca          = finalStats.ca + 2 * (b.nbProt || 0);   // Protection → +2 CA / rune
+      ca          = finalStats.ca;
       deplacement = finalStats.deplacement;
       portee      = finalStats.portee;
       pmMax       = finalStats.pmMax;
@@ -5788,8 +6342,8 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
       image       = invDef.image || null;
       actions     = getPreparedInvocationActions(invDef);
       summonInvId = invDef.id;
-      restoreHp   = (invDef.currentHp != null) ? parseInt(invDef.currentHp) : null;
-      restorePm   = (invDef.currentPm != null) ? parseInt(invDef.currentPm) : null;
+      restoreHp   = finalStats.hp;
+      restorePm   = finalStats.pm;
     } else {
       const legacy = mod.legacy || {};
       const iv = normalizeInvocationStats(legacy);
@@ -5813,7 +6367,7 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
       name: `🐾 ${name} de ${ownerName}`,
       type: 'npc',
       characterId: null, npcId: null, beastId: null,
-      ownerId: ownerCharId ? (VS.characters[ownerCharId]?.uid || STATE.user?.uid || null) : null,
+      ownerId: src.ownerId ?? (ownerCharId ? VS.characters[ownerCharId]?.uid : null) ?? null,
       summonOwnerId: srcId,
       summonOwnerCharId: ownerCharId,
       summonKind: 'invocation',
@@ -5847,15 +6401,7 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
       movedThisTurn: false, attackedThisTurn: false, bonusActionThisTurn: false, reactionThisTurn: false,
       createdAt: serverTimestamp(),
     };
-    const ref = doc(_toksCol());
-    try {
-      await setDoc(ref, tokenData);
-    } catch (e) {
-      console.error('[vtt] création invocation refusée', e);
-      showNotif("Invocation impossible — mets à jour les règles Firestore (création de token par un joueur).", 'error');
-      return null;
-    }
-    return { id: ref.id, ...tokenData };
+    return tokenData;
   }
 
   if (kind !== 'sentinelle') return null; // autres kinds non supportés
@@ -5890,7 +6436,7 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
     name: baseName,
     type: 'npc',                       // allié contrôlable
     characterId: null, npcId: null, beastId: null,
-    ownerId: src.characterId ? (VS.characters[src.characterId]?.uid || STATE.user?.uid || null) : null,
+    ownerId: src.ownerId ?? (src.characterId ? VS.characters[src.characterId]?.uid : null) ?? null,
     summonOwnerId: srcId,              // lien vers le lanceur (contrôle + cleanup)
     summonKind: kind,
     summonSortLabel: opt?.label || '',
@@ -5918,10 +6464,7 @@ async function _vttSpawnSummon({ kind, srcId, col, row, opt, durationTurns = 2 }
     movedThisTurn: false, attackedThisTurn: false, bonusActionThisTurn: false, reactionThisTurn: false,
     createdAt: serverTimestamp(),
   };
-
-  const ref = doc(_toksCol());
-  await setDoc(ref, tokenData).catch(e => { console.error('[vtt] invocation', e); showNotif("Échec de l'invocation (réseau / permissions)", 'error'); });
-  return { id: ref.id, ...tokenData };
+  return tokenData;
 }
 
 /**
@@ -5956,10 +6499,9 @@ function _vttConcentrationDurationFields(opt) {
   };
 }
 
-async function _vttApplyCasterConcentration(srcId, opt) {
-  if (!srcId || !opt?.mods?.concentration) return;
-  const src = VS.tokens[srcId]?.data;
-  if (!src) return;
+function _casterConcentration(src, opt) {
+  if (!src || !opt?.mods?.concentration) return null;
+  const srcId = src.id;
   // Rage et états équivalents interdisent de démarrer ou maintenir une
   // concentration, y compris si l'état vient d'être appliqué par ce sort.
   if (_hasConditionEffect(src, 'cantCastSpells')) return;
@@ -5979,8 +6521,14 @@ async function _vttApplyCasterConcentration(srcId, opt) {
     concentrationSpell: true,
     ..._vttConcentrationDurationFields(opt),
   };
+  return [...existing, cond];
+}
+
+async function _vttApplyCasterConcentration(srcId, opt) {
+  const src = VS.tokens[srcId]?.data;
+  const conditions = _casterConcentration(src, opt);
+  if (!conditions) return;
   const previous = src.conditions || [];
-  const conditions = [...existing, cond];
   _vttPatchTokenOptimistically(srcId, { conditions });
   // L'effet est déjà visible localement ; la confirmation Firestore ne doit pas
   // retarder le résultat principal du sort ni son message dans le journal.
@@ -6058,7 +6606,7 @@ export async function _vttBreakConcentrationEffects(casterId, cond) {
   }
 }
 
-export async function _consumeLuckyReroll(tokenId, tokenData, currentD20, shouldUse = true) {
+export async function _consumeLuckyReroll(tokenId, tokenData, currentD20, shouldUse = true, cast = null) {
   if (!tokenId || !tokenData || !shouldUse) return null;
   const round = VS.session?.combat?.round ?? 0;
   const lucky = (tokenData.buffs || []).find(b =>
@@ -6073,6 +6621,10 @@ export async function _consumeLuckyReroll(tokenId, tokenData, currentD20, should
   const newBuffs = remaining > 0
     ? (tokenData.buffs || []).map(b => b === lucky ? { ...b, charges: remaining } : b)
     : (tokenData.buffs || []).filter(b => b !== lucky);
+  if (cast) {
+    cast.patchToken(tokenId, {buffs:newBuffs});
+    return { d20:finalD20, reroll, label:lucky.sortLabel || 'Coup de chance' };
+  }
   const previous = tokenData.buffs || [];
   _vttPatchTokenOptimistically(tokenId, { buffs: newBuffs });
   void updateDoc(_tokRef(tokenId), { buffs: newBuffs }).catch(error => {
@@ -6226,7 +6778,7 @@ function _buildSpellOptionCore(s, ctx) {
     const dm = mods.deplacement.mode;
     return { ...common, label, dice: '',
       icon: dm === 'self' ? '🏃' : dm === 'pull' ? '↙' : '↗',
-      isUtil: true, isDeplacement: true, halfOnMiss: false };
+      isUtil: true, isDeplacement: true, targetSelf: dm === 'self', halfOnMiss: false };
   }
 
   // Invocation générique : place une créature (aucun dégât du lanceur — la créature frappe).
@@ -6429,6 +6981,93 @@ function _buildSpellOptionCore(s, ctx) {
   };
 }
 
+function _castEquipment(t, c) {
+  // ── Arme invoquée active (buff weapon_replace) : remplace l'arme principale ──
+  const _r0 = VS.session?.combat?.round ?? 0;
+  const wReplace = (t?.buffs || []).find(b => b?.type === 'weapon_replace'
+    && (b.expiresAtRound == null || _r0 === 0 || _r0 <= b.expiresAtRound));
+
+  // ── Arme principale du personnage (ou attaque générique) ──
+  const weapon       = c ? getMainWeapon(c) : null;
+  const isUnarmed    = !wReplace && !weapon?.nom;
+  // Stats actives : buff weapon_replace > équipement > poings
+  const wDmgStats    = wReplace ? [wReplace.statDegats || 'force']
+                                : isUnarmed ? ['force']
+                                  : (weapon?.degatsStats?.length ? weapon.degatsStats : [weapon?.degatsStat || 'force']);
+  const wTchStat     = wReplace ? (wReplace.statToucher || 'force')
+                                : isUnarmed ? 'force'
+                                  : (weapon?.toucherStats?.[0] || weapon?.toucherStat || wDmgStats[0]);
+  const wDmgMod      = c ? wDmgStats.reduce((sum, s) => sum + getMod(c, s), 0) : 0;
+  const wDmgStatLabel= wDmgStats.map(s => statShort(s) || s).join('+');
+  const wTchMod      = c ? getMod(c, wTchStat)  : 0;
+  const wSetBonus    = c ? (getArmorSetData(c).modifiers.toucherBonus || 0) : 0;
+  return { weapon, wReplace, isUnarmed, wDmgStats, wTchStat, wDmgMod, wDmgStatLabel, wTchMod, wSetBonus };
+}
+
+// Un seul calcul pour la liste de sorts, les touches et la mini-fiche.
+// La prévisualisation hors scène n'exige pas de pion, ni de parcourir le sac.
+function _characterSpells(t, c, range, { wTchStat, wTchMod, wSetBonus }, preview = false) {
+  const options = [];
+  // Aligne sur le sheet : Poings (statAttaque=force) si rien équipé
+  const mainP2      = getMainWeapon(c);
+  const sStatKey    = mainP2?.statAttaque || mainP2?.toucherStat || 'force';
+  const sStatMod    = getMod(c, sStatKey);
+  // Réduction PM du set léger (spellPmDelta est négatif pour le set léger → coût réduit)
+  const spellPmDelta = c ? (getArmorSetData(c).modifiers.spellPmDelta || 0) : 0;
+
+  c.deck_sorts.forEach((s, idx) => {
+    if (!s || (!preview && spellValidationState(s) !== 'ok' && (!STATE.isAdmin || !s.actif))) return;
+    // Portée du sort : préserve EXPLICITEMENT 0 (sur soi uniquement).
+    const baseRange = resolveSpellCastRange(s, range);
+    // Coût PM : pmOverride MJ > calc auto, puis delta set léger (clampé à 0 min),
+    // puis vérification du sort suspendu. Un lancement multicible traite
+    // déjà toutes ses cibles ensemble : aucun crédit pour un second lancer.
+    const pmRaw     = (Number.isFinite(s.pmOverride) && s.pmOverride >= 0)
+                      ? s.pmOverride : (parseInt(s.pm) || 0);
+    // Le delta du set d'armure ne réduit que les coûts en PM.
+    const setDelta  = spellSetCostDelta(spellPmDelta, s.costResource || 'pm');
+    const basePm    = Math.max(0, pmRaw + setDelta);
+    // Sort suspendu actif pour CE sort (buff non expiré) → une version GRATUITE
+    // du sort est dispo dans la liste (cast une fois → consomme le buff).
+    // Match par ID STABLE (s.id) d'abord — un réordonnancement du Grimoire ne
+    // doit pas faire pointer le buff vers un autre sort ; sortIdx = legacy.
+    const _rNow = VS.session?.combat?.round ?? 0;
+    const hasSuspendedBuff = (t?.buffs || []).some(b =>
+      b.type === 'suspended_spell'
+      && ((b.spellId && s.id) ? b.spellId === s.id : b.sortIdx === idx)
+      && (b.expiresAtRound == null || _rNow === 0 || _rNow <= b.expiresAtRound));
+    const cout = hasSuspendedBuff ? 0 : basePm;
+    // Catégorie pour le tri dans le modal VTT
+    const sortCats = c.sort_cats || [];
+    const sortCat  = s.catId ? sortCats.find(ct => ct.id === s.catId) : null;
+    const catMeta  = { catId: s.catId || null, catLabel: sortCat?.nom || null, catColor: sortCat?.couleur || null };
+
+    options.push(_withSpellCooldown(t, _buildSpellOption(s, {
+      id: `sort_${idx}`, sortIdx: idx, spellId: s.id || null, label: s.nom || `Sort ${idx+1}`,
+      c,
+      portee: baseRange,
+      pmCost: cout, basePm, pmRaw, pmSetDelta: setDelta,
+      fallbackTouchStat: wTchStat,    fallbackDmgStat: sStatKey,
+      fallbackTouchMod:  wTchMod,     fallbackDmgMod:  sStatMod,
+      touchSetBonus: wSetBonus,
+      enchantOnlyAlsoEtat: true,
+      extras: { ...catMeta, _isDeckSpell: !!s.actif || isAlwaysPreparedSpell(s) },
+    })));
+  });
+  return options;
+}
+
+export function _sheetSpellValues(t, c, range) {
+  const spells = _characterSpells(t, c, range, _castEquipment(t, c), true);
+  return new Map(spells.filter(Boolean).map(option => {
+    const formula = option.rawDice || option.dice;
+    const value = option.rawDice != null && !option.isMana
+      ? _effectFormulaWithFixedBonus(option, formula, _optionFixedBonus(option)) : '';
+    return [option.sortIdx, { value, heal:!!option.isHeal, stat:option.dmgStatLabel,
+      cost:option.pmCost, suspended:option.basePm > option.pmCost, cooldown:option.cooldownRemaining }];
+  }));
+}
+
 /** Construit la liste des options d'attaque pour un token (arme / attaques bestiaire / sorts). */
 function _buildAttackOptions(t) {
   const ld = _live(t);
@@ -6602,16 +7241,12 @@ function _buildAttackOptions(t) {
         pmCost:  0,
         autoHit: !!w.toucherAuto,          // touche auto : pas de jet de toucher
         toucher: toucherTotal,            // total numérique utilisé par les jets
-        toucherMod: toucherTotal,         // pour l'affichage détaillé (formule 1d20 +X (stat))
-        toucherSetBonus: 0,
-        toucherStatLabel: tStat === 'none'
-          ? (flatT ? 'fixe' : '')
-          : (statShort(tStat) || tStat) + (flatT ? ` +${flatT}` : ''),
+        toucherMod: tMod,
+        toucherStatLabel: tStat === 'none' ? '' : statShort(tStat) || tStat,
         dmgStatKey: dStat,
-        dmgStatMod:   dStat === 'none' ? flatD : dMod + flatD,
-        dmgStatLabel: dStat === 'none'
-          ? (flatD ? 'fixe' : '—')
-          : (statShort(dStat) || dStat) + (flatD ? ` +${flatD}` : ''),
+        dmgStatMod: dMod,
+        dmgStatLabel: dStat === 'none' ? '' : statShort(dStat) || dStat,
+        formulaFixedBonus: flatD,
         maitriseBonus: 0,
         halfOnMiss: false,
         weaponFormat: w.format || 'physique',   // Physique / Magique (descriptif)
@@ -6823,27 +7458,10 @@ function _buildAttackOptions(t) {
     return options;
   }
 
-  // ── Arme invoquée active (buff weapon_replace) : remplace l'arme principale ──
-  const _r0 = VS.session?.combat?.round ?? 0;
-  const wReplace = (t.buffs || []).find(b => b?.type === 'weapon_replace'
-    && (b.expiresAtRound == null || _r0 === 0 || _r0 <= b.expiresAtRound));
-
-  // ── Arme principale du personnage (ou attaque générique) ──
-  const weapon       = c ? _vttPrimaryWeapon(c) : null;
+  const equipment = _castEquipment(t, c);
+  const { weapon, wReplace, isUnarmed, wDmgStats, wTchStat, wDmgMod, wDmgStatLabel, wTchMod, wSetBonus } = equipment;
   const weaponSlot   = c ? Object.entries(c.equipement || {}).find(([, item]) => item === weapon)?.[0] : '';
   const weaponSource = weaponSlot ? getEquippedSourceItem(c, weaponSlot, weapon) : weapon;
-  const isUnarmed    = !wReplace && !weapon?.nom;
-  // Stats actives : buff weapon_replace > équipement > poings
-  const wDmgStats    = wReplace ? [wReplace.statDegats || 'force']
-                                : isUnarmed ? ['force']
-                                  : (weapon?.degatsStats?.length ? weapon.degatsStats : [weapon?.degatsStat || 'force']);
-  const wTchStat     = wReplace ? (wReplace.statToucher || 'force')
-                                : isUnarmed ? 'force'
-                                  : (weapon?.toucherStats?.[0] || weapon?.toucherStat || wDmgStats[0]);
-  const wDmgMod      = c ? wDmgStats.reduce((sum, s) => sum + getMod(c, s), 0) : 0;
-  const wDmgStatLabel= wDmgStats.map(s => statShort(s) || s).join('+');
-  const wTchMod      = c ? getMod(c, wTchStat)  : 0;
-  const wSetBonus    = c ? (getArmorSetData(c).modifiers.toucherBonus || 0) : 0;
   const wSetDmgBonus = c ? (getArmorSetData(c).modifiers.damageBonus || 0) : 0;
   const wMaitrise    = c && !wReplace && weapon ? getMaitriseBonus(c, weapon) : 0;
   // Règles de type de dégâts (missEffect, armorPen, dmgBonus)
@@ -6869,7 +7487,12 @@ function _buildAttackOptions(t) {
     : (isUnarmed ? `2d4${wDmgMod!==0?(wDmgMod>0?'+':'')+wDmgMod:''}` : (ld.displayAttackDice || '1d6'));
   const wLabel = wReplace ? `⚔️ ${wReplace.weaponName} (invoquée)`
                           : (isUnarmed ? 'Coup de poing' : (weapon.nom || 'Attaque de base'));
-  const wPortee = wReplace ? Math.max(1, wReplace.weaponRange || 1) : (ld.displayRange ?? 1);
+  // La portée globale sert à la surbrillance et aux sorts, pas à choisir la main.
+  // Seul le modificateur de portée du pion est commun aux deux attaques.
+  const primaryBaseRange = Math.max(1, parseInt(weapon?.portee) || 1);
+  const reachBonus = c ? (ld.displayRange ?? 1) - _vttBestWeaponRange(c) : 0;
+  const wPortee = wReplace ? Math.max(1, wReplace.weaponRange || 1)
+    : c ? Math.max(1, primaryBaseRange + reachBonus) : (ld.displayRange ?? 1);
 
   // ── Détecte un buff d'enchantement actif (purement visuel/marquage ici).
   // L'enchantement N'override PAS la nature ni l'élément de l'arme. Le bonus
@@ -6882,7 +7505,7 @@ function _buildAttackOptions(t) {
   );
   const _weaponIsMelee = wReplace
     ? Math.max(1, parseInt(wReplace.weaponRange) || 1) <= 1
-    : (isUnarmed || _vttBestWeaponRange(c) <= 1);
+    : (isUnarmed || primaryBaseRange <= 1);
   const _enchantDmgCondition = _conditionDmgBonusOf(t, {
     id: 'weapon', portee: wPortee, isMeleeAttack: _weaponIsMelee, dmgStatKeys: wDmgStats,
   });
@@ -6949,7 +7572,6 @@ function _buildAttackOptions(t) {
     const secondaryTypeId = secondaryDamage.damageTypeId || 'physique';
     const secondaryType = getDamageTypeById(VS.damageTypes, secondaryTypeId);
     const secondaryBaseRange = Math.max(1, parseInt(secondaryWeapon.portee) || 1);
-    const secondaryRangeBonus = Math.max(0, (ld.displayRange || secondaryBaseRange) - _vttBestWeaponRange(c));
 
     options.push({
       id: 'weapon_secondary',
@@ -6957,7 +7579,7 @@ function _buildAttackOptions(t) {
       label: `${secondaryWeapon.nom} · main secondaire`,
       rawDice: secondaryWeapon.degats,
       dice: secondaryWeapon.degats,
-      portee: secondaryBaseRange + secondaryRangeBonus,
+      portee: Math.max(1, secondaryBaseRange + reachBonus),
       isMeleeAttack: secondaryBaseRange <= 1,
       pmCost: 0,
       actionType: 'action',
@@ -6990,56 +7612,7 @@ function _buildAttackOptions(t) {
   // génération des options de sort. Les attaques d'arme restent disponibles.
   const _silenced = _hasConditionEffect(t, 'cantCastSpells');
   if (!_silenced && c?.deck_sorts?.length) {
-    // Aligne sur le sheet : Poings (statAttaque=force) si rien équipé
-    const mainP2      = getMainWeapon(c);
-    const sStatKey    = mainP2?.statAttaque || mainP2?.toucherStat || 'force';
-    const sStatMod    = getMod(c, sStatKey);
-    // Réduction PM du set léger (spellPmDelta est négatif pour le set léger → coût réduit)
-    const spellPmDelta = c ? (getArmorSetData(c).modifiers.spellPmDelta || 0) : 0;
-
-    c.deck_sorts.forEach((s, idx) => {
-      const validation = s?.mjValidation
-        || (typeof s?.mjValidated === 'boolean' ? (s.mjValidated ? 'ok' : 'pending') : 'ok');
-      if (!s.actif && validation !== 'ok') return;
-      // Portée du sort : préserve EXPLICITEMENT 0 (sur soi uniquement).
-      const baseRange = resolveSpellCastRange(s, ld.displayRange || 1);
-      // Coût PM : pmOverride MJ > calc auto, puis delta set léger (clampé à 0 min),
-      // puis vérification si cible gratuite (multi-cibles ou sort suspendu).
-      const pmRaw     = (Number.isFinite(s.pmOverride) && s.pmOverride >= 0)
-                        ? s.pmOverride : (parseInt(s.pm) || 0);
-      // Le delta du set d'armure ne réduit que les coûts en PM.
-      const setDelta  = spellSetCostDelta(spellPmDelta, s.costResource || 'pm');
-      const basePm    = Math.max(0, pmRaw + setDelta);
-      const freeKey   = `${t.id}_${idx}`;
-      const freeCasts = _multiCastFree.get(freeKey) || 0;
-      // Sort suspendu actif pour CE sort (buff non expiré) → une version GRATUITE
-      // du sort est dispo dans la liste (cast une fois → consomme le buff).
-      // Match par ID STABLE (s.id) d'abord — un réordonnancement du Grimoire ne
-      // doit pas faire pointer le buff vers un autre sort ; sortIdx = legacy.
-      const _rNow = VS.session?.combat?.round ?? 0;
-      const hasSuspendedBuff = (t.buffs || []).some(b =>
-        b.type === 'suspended_spell'
-        && ((b.spellId && s.id) ? b.spellId === s.id : b.sortIdx === idx)
-        && (b.expiresAtRound == null || _rNow === 0 || _rNow <= b.expiresAtRound));
-      const isOneShot = _freeNextCast.has(freeKey) || hasSuspendedBuff;
-      const cout      = (freeCasts > 0 || isOneShot) ? 0 : basePm;
-      // Catégorie pour le tri dans le modal VTT
-      const sortCats = c.sort_cats || [];
-      const sortCat  = s.catId ? sortCats.find(ct => ct.id === s.catId) : null;
-      const catMeta  = { catId: s.catId || null, catLabel: sortCat?.nom || null, catColor: sortCat?.couleur || null };
-
-      options.push(_withSpellCooldown(t, _buildSpellOption(s, {
-        id: `sort_${idx}`, sortIdx: idx, spellId: s.id || null, label: s.nom || `Sort ${idx+1}`,
-        c,
-        portee: baseRange,
-        pmCost: cout, basePm, pmRaw, pmSetDelta: setDelta,
-        fallbackTouchStat: wTchStat,    fallbackDmgStat: sStatKey,
-        fallbackTouchMod:  wTchMod,     fallbackDmgMod:  sStatMod,
-        touchSetBonus: wSetBonus,
-        enchantOnlyAlsoEtat: true,
-        extras: { ...catMeta, _isDeckSpell: !!s.actif },
-      })));
-    });
+    options.push(..._characterSpells(t, c, ld.displayRange || 1, equipment));
   }
 
   // ── Actions d'objets : traitées EXACTEMENT comme des sorts du deck ─────
@@ -7113,11 +7686,7 @@ function _buildAttackOptions(t) {
 
   // ── Stacking : si un objet est présent en N exemplaires (3 potions), on ne
   // veut PAS N×K lignes dans le picker — on déduplique par (item, action).
-  // Pour les consommables : on affiche " (×N)" pour indiquer le stock restant.
-  // Pour les non-consommables : pas de compteur (une seule entrée suffit).
-  // L'entrée conservée (première rencontrée) garde son invIndex → _consumeItem
-  // retire la 1ère copie correspondante via itemId/itemNom, donc le stack diminue
-  // proprement au fil des usages.
+  // Le stock est affiché séparément de l'effet : « ×2 » ne multiplie pas le soin.
   {
     const seen = new Map();
     const stacked = [];
@@ -7133,13 +7702,6 @@ function _buildAttackOptions(t) {
       o._itemAction.stackCount = 1;
       seen.set(key, o);
       stacked.push(o);
-    }
-    // Décorer les libellés des stacks > 1 pour les consommables
-    for (const o of seen.values()) {
-      const n = o._itemAction.stackCount;
-      if (n > 1 && o._itemAction.consommable) {
-        o.label = `${o.label} (×${n})`;
-      }
     }
     options.length = 0;
     options.push(...stacked);
@@ -7160,13 +7722,8 @@ function _buildAttackOptions(t) {
 const _atkOptsCache = {};
 // Contexte de l'attaque en cours (multi-étapes)
 let _atkCtx = null;
-// Modale d'action d'où l'on vient : annuler un sort en cours (zone / multi-cibles /
-// déplacement) rouvre cette modale plutôt que de tout fermer. { srcId, tgtId }.
+// Origine du parcours à restaurer après Retour ou annulation du ciblage.
 let _actModalReturn = null;
-// Sorts multi-cibles : casts gratuits restants — key: "${tokenId}_${sortIdx}"
-const _multiCastFree = new Map();
-// Sorts gratuits one-shot (déclenchement d'un sort suspendu) — Set<"${tokenId}_${sortIdx}">
-const _freeNextCast = new Set();
 
 /** Affiche le modal de sélection d'attaque. */
 // _execAttack ouvre le sélecteur d'action.
@@ -7257,18 +7814,37 @@ function _captureUndoSnapshot(srcId, targetIds, { positionIds = [], cooldownIds 
   addChar(_characterForToken(srcT)?.id);
   if (srcT?.summonOwnerCharId) addChar(srcT.summonOwnerCharId);
   if (srcT?.summonOwnerId) addChar(_characterForToken(VS.tokens[srcT.summonOwnerId]?.data)?.id);
-  return { tokens, chars };
+  return { tokens, chars, pageId:VS.activePage?.id || null, sourceId:srcId };
+}
+// Les écritures d'une attaque ou d'un soin ont déjà alimenté l'état local.
+// Ne pas restaurer des jauges qui n'ont pas bougé pendant cette action.
+function _settledUndo(snap) {
+  const tokens = {}, chars = {};
+  for (const [id,before] of Object.entries(snap.chars)) {
+    const c = VS.characters[id];
+    if (!c) continue;
+    const change = changedFields(before,{pm:_charPmCur(c)});
+    if (Object.keys(change).length) chars[id] = change;
+  }
+  for (const [id,before] of Object.entries(snap.tokens)) {
+    const t = VS.tokens[id]?.data;
+    if (!t) continue;
+    const pm = _effectiveTokenPm(t);
+    const change = changedFields(before,{
+      hp:_effectiveTokenHp(t), pm, pmCombat:t.pmCombat ?? pm, pvCombatHp:t.pvCombatHp ?? null,
+      buffs:t.buffs || [], conditions:t.conditions || [],
+    });
+    if (id === snap.sourceId || Object.hasOwn(chars,t.characterId) || Object.keys(change).length) tokens[id] = change;
+  }
+  return { ...snap, tokens, chars };
 }
 
-// Ids des tokens invoqués lors de la séquence de placement en cours (pour que
-// l'annulation MJ d'une invocation supprime les tokens créés).
-let _summonSpawnIds = [];
 
 // ── Pills d'une action/sort (SOURCE UNIQUE) ──────────────────────────────────
 // Partagé par les cartes du picker (_optBtn) ET la modale de confirmation, pour
 // que les deux affichent EXACTEMENT la même info (portée, zone/cibles, effet, JS…).
 const _vttAoptPill = (cls, html) => `<span class="vtt-aopt-pill ${cls}">${html}</span>`;
-function _vttSpellPills(o, { includeTraits = true } = {}) {
+function _vttSpellPills(o, { includeTraits = true, resolving = false } = {}) {
   const pills = [];
   const targetSelf = !!o.targetSelf;
   const isHeal = !!o.isHeal;
@@ -7278,23 +7854,27 @@ function _vttSpellPills(o, { includeTraits = true } = {}) {
   else if (o.cooldownTurns > 0) pills.push(_vttAoptPill('cooldown ready', `↻ Recharge ${plural(o.cooldownTurns, 'tour')}`));
   const isFriendly = isEnchant || isHeal || o.isRegen || o.friendlyOnly;
   const isHostile  = !!o.isAffliction || !!o.hostileOnly;
-  if (targetSelf) {
-    pills.push(_vttAoptPill('targets self', `🧍 Sur soi`));
-  } else if (o.zoneW > 0 || o.zoneH > 0) {
-    const zoneIcon = o.zoneShape === 'cross' ? '✕' : o.zoneShape === 'cone' ? '🔺' : o.zoneShape === 'ring' ? '◯' : o.zoneShape === 'line' ? '▬' : o.zoneShape === 'diamond' ? '◇' : '📐';
-    pills.push(_vttAoptPill('zone', `${zoneIcon} ${o.zoneW||o.zoneH}×${o.zoneH||o.zoneW}c · ${o.portee}c`));
-  } else if ((o.nbCibles || 1) > 1) {
-    const lbl = isFriendly ? 'alliés' : isHostile ? 'ennemis' : 'cibles';
-    pills.push(_vttAoptPill('targets', `🎯 ${o.nbCibles} ${lbl} · ${o.portee}c`));
-  } else if (isFriendly) {
-    pills.push(_vttAoptPill('targets single', `🎯 1 allié · ${o.portee}c`));
-  } else if (isHostile) {
-    pills.push(_vttAoptPill('targets single', `🎯 1 ennemi · ${o.portee}c`));
-  } else {
-    pills.push(_vttAoptPill('targets single', `🎯 1 cible · ${o.portee}c`));
+  if (!resolving) {
+    if (targetSelf) {
+      pills.push(_vttAoptPill('targets self', `🧍 Sur soi`));
+    } else if (o.zoneW > 0 || o.zoneH > 0) {
+      const zoneIcon = o.zoneShape === 'cross' ? '✕' : o.zoneShape === 'cone' ? '🔺' : o.zoneShape === 'ring' ? '◯' : o.zoneShape === 'line' ? '▬' : o.zoneShape === 'diamond' ? '◇' : '📐';
+      pills.push(_vttAoptPill('zone', `${zoneIcon} ${o.zoneW||o.zoneH}×${o.zoneH||o.zoneW}c · ${o.portee}c`));
+    } else if ((o.nbCibles || 1) > 1) {
+      const lbl = isFriendly ? 'alliés' : isHostile ? 'ennemis' : 'cibles';
+      pills.push(_vttAoptPill('targets', `🎯 ${o.nbCibles} ${lbl} · ${o.portee}c`));
+    } else if (isFriendly) {
+      pills.push(_vttAoptPill('targets single', `🎯 1 allié · ${o.portee}c`));
+    } else if (isHostile) {
+      pills.push(_vttAoptPill('targets single', `🎯 1 ennemi · ${o.portee}c`));
+    } else {
+      pills.push(_vttAoptPill('targets single', `🎯 1 cible · ${o.portee}c`));
+    }
   }
   // Effet principal (dégâts / soin / enchant / affliction / utilitaire)
-  if (isEnchant) {
+  if (resolving && (isEnchant || o.isAffliction)) {
+    // Ces effets ont déjà leur propre ligne de sauvegarde ou d’activation.
+  } else if (isEnchant) {
     const elemIcon = o.enchantElementIcon || '🪄';
     const elemCol  = o.enchantElementColor || '#a78bfa';
     if (o.enchantMode === 'etat' && o.enchantEtatId) {
@@ -7339,7 +7919,7 @@ function _vttSpellPills(o, { includeTraits = true } = {}) {
   } else if (isUtil) {
     const effetTxt = _effectDisplay(o, o.dice || '').trim();
     pills.push(_vttAoptPill('util', `🔧 ${effetTxt ? _esc(effetTxt) : 'Utilitaire'}`));
-  } else if (o.rawDice || o.dice) {
+  } else if (!resolving && (o.rawDice || o.dice)) {
     const formula = o.rawDice || o.dice;
     const fixedBonus = _optionFixedBonus(o);
     const displayFormula = _effectFormulaWithFixedBonus(o, formula, fixedBonus);
@@ -7363,7 +7943,7 @@ function _vttSpellPills(o, { includeTraits = true } = {}) {
 function _vttActionTraits(o) {
   return [...new Set((Array.isArray(o?.traits) ? o.traits : (o?.traits ? [o.traits] : []))
     .map(trait => typeof trait === 'string' ? trait.trim() : String(trait?.nom || trait?.label || '').trim())
-    .filter(Boolean))];
+    .filter(value => value && !/^[-–—]+$/.test(value)))];
 }
 
 function _vttWeaponTraitsHtml(o, srcToken) {
@@ -7405,6 +7985,24 @@ function _vttSpellRuneChips(o, srcChar) {
   </div>`;
 }
 
+// Résumé affiché avant le clic. Formule et bonus communs avec la confirmation.
+function _actionImpact(o) {
+  const move = o.mods?.deplacement;
+  if (o.isDeplacement) {
+    const verb = move?.mode === 'pull' ? 'Attire' : move?.mode === 'push' ? 'Repousse' : 'Déplacement';
+    return `<b>${verb} · ${move?.cells || 1} c.</b>`;
+  }
+  if (o.isInvocation) return '<b>Invocation</b>';
+  if (o.isEnchant) return '<b>Enchantement</b>';
+  if (o.isAffliction) return `<b>JS ${_esc(_STAT_SHORT[o.afflictionSaveStat] || o.afflictionSaveStat || '')} DD ${o.afflictionDD}</b>`;
+  const formula = o.rawDice || o.dice;
+  if (!formula) return '';
+  const shown = _esc(_effectFormulaWithFixedBonus(o, formula, _optionFixedBonus(o)));
+  if (o.isHeal || o.isRegen) return `<b class="is-heal">+${shown} ${o.isMana ? 'PM' : 'PV'}</b>`;
+  if (o.isUtil || o.isCaSort) return `<b>${shown}</b>`;
+  return `<b class="is-damage">${shown}${o.dmgStatLabel && o.dmgStatMod != null ? ` (${_esc(o.dmgStatLabel)})` : ''}</b>`;
+}
+
 async function _execAttack(srcId, tgtId, exOpts = {}) {
   const only  = exOpts.only || null;
   const noTgt = tgtId == null;
@@ -7435,14 +8033,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   // Action d'abord : pas de cible, on garde tout et la portee sera verifiee a la visee.
   const inRange = noTgt
     ? options
-    : options.filter(o => {
-        if (o.friendlyOnly && tgt.type === 'enemy') return false;
-        if (o.hostileOnly && tgt.type !== 'enemy') return false;
-        if (selfTarget) {
-          return !!(o.targetSelf || o.friendlyOnly || o.isHeal || o.isRegen || o.isEnchant || o.isCaSort || o.isUtil || o._itemAction);
-        }
-        return o.targetSelf || _tokenAttackDistance(src, tgt, o.portee) <= o.portee;
-      });
+    : options.filter(o => (selfTarget || !o.targetSelf || only) && !_targetIssue(src, tgt, o));
   if (!noTgt) {
     // Aucune attaque a portee : on bloque sauf si on controle le token source.
     // Dans ce cas la modale reste disponible pour les actions de base.
@@ -7450,23 +8041,13 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       showNotif(`Hors de portee (${dist} case${dist>1?'s':''}, portee max ${Math.max(...options.map(o=>o.portee))})`, 'error');
       return;
     }
-    if (!inRange.length) {
-      showNotif(`Aucune attaque a portee (${dist} case${dist>1?'s':''}) - actions de base disponibles.`, 'info');
-    }
   }
 
   // Stocke les options dans un cache indexé — pas de JSON dans les onclick.
   // En mode action d'abord, la clé sans cible (`${srcId}__`) est lue par _vttAimOpt.
   const cacheKey = noTgt ? `${srcId}__` : `${srcId}__${tgtId}`;
-  _atkOptsCache[cacheKey] = inRange;
 
   const pm = lS.displayPm, pmMax = lS.displayPmMax;
-  const pmBar = (pm!=null)
-    ? `<div class="vtt-atk-pm-bar">
-        <span style="color:#b47fff">✨</span>
-        <div class="vtt-atk-pm-track"><div class="vtt-atk-pm-fill" style="width:${pmMax>0?Math.round(pm/pmMax*100):0}%"></div></div>
-        <span style="font-size:.72rem;color:#b47fff;font-weight:700">${pm}/${pmMax}</span>
-      </div>` : '';
 
   // Séparer armes, sorts et actions d'objet
   const itemActOpts = inRange.filter(o => o._itemAction);
@@ -7483,10 +8064,10 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   const sortCats  = srcChar?.sort_cats || [];
   const hasCats   = sortCats.length > 0 && spellOpts.some(o => o.catId);
 
-  // Jauges de ressources HORS PM (PV / Garde / Or) : affichées uniquement pour les
-  // ressources qu'un sort RÉELLEMENT disponible du lanceur consomme. Le lanceur doit
-  // être un personnage (les PNJ/créatures n'ont ni Garde ni Or de fiche).
-  const _spellReses = srcChar ? new Set(spellOpts.map(o => o.costRes || 'pm')) : new Set();
+  // N’afficher que les réserves utilisées dans la catégorie ouverte (objets inclus).
+  const costs = only === 'basic' ? [] : only === 'weapons' ? weaponOpts
+    : only === 'items' ? itemActOpts : only === 'spells' ? spellOpts : inRange;
+  const _spellReses = new Set(costs.filter(o => !o.summonManaSource && (o.pmCost || o.basePm) > 0).map(o => o.costRes || 'pm'));
   const _resRows = [];
   if (srcChar) {
     if (_spellReses.has('pv'))    _resRows.push({ resId: 'pv',    icon: '❤️', label: 'PV',    color: '#e0556f', cur: Math.max(0, lS.displayHp ?? 0), max: lS.displayHpMax ?? 0 });
@@ -7497,6 +8078,53 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   // Réserve courante par ressource → contrôle « coût > réserve » sur les cartes.
   const _resCurMap = { pm };
   _resRows.forEach(r => { _resCurMap[r.resId] = r.cur; });
+  // Le raccourci et la liste doivent refuser exactement les mêmes actions.
+  const unavailable = (o, res = spellCostRes({ costResource:o.costRes || 'pm' })) => {
+    const current = _resCurMap[res.id];
+    if (o.pmCost > 0 && !o.summonManaSource && current != null && o.pmCost > current) {
+      return `${res.label} insuffisant${['PM', 'PV'].includes(res.label) ? 's' : ''} · ${current}/${o.pmCost}`;
+    }
+    if (o.consumable?.nom && o.consumable.required && srcChar) {
+      const need = Math.max(1, parseInt(o.consumable.qty) || 1);
+      const have = actionSupplies(srcChar.inventaire,o).have;
+      if (have < need) return `${o.consumable.nom} manquant · ${have}/${need}`;
+    }
+    if (o.beastUsage) {
+      const usage = _beastUsageState(src, o.id, o.beastUsage);
+      if (usage.blocked) return usage.label;
+    }
+    return '';
+  };
+  const spellKeys = _spellKeys(src);
+  const quick = exOpts.quickSlot;
+  const fromSheet = exOpts.sheetSpell;
+  if (quick || fromSheet || (exOpts.quickAttack && weaponOpts.length === 1)) {
+    const choice = quick || fromSheet ? assignedSpell(options, fromSheet || spellKeys[quick - 1]) : weaponOpts[0];
+    if (!choice) {
+      const reason = quick && !spellKeys[quick - 1] ? `Maj + ${quick} : choisis un raccourci dans le détail d’un sort.`
+        : _hasConditionEffect(src, 'cantCastSpells') ? 'Un état empêche ce personnage de lancer des sorts.'
+          : 'Sort indisponible. Vérifie le sort et sa validation sur la fiche.';
+      showNotif(reason, 'info');
+      return;
+    }
+    if (choice._isDeckSpell === false && VS.session?.combat?.active && !STATE.isAdmin) {
+      showNotif(`${choice.label} · Ce sort n’est pas préparé.`, 'info');
+      return;
+    }
+    if (!inRange.includes(choice)) {
+      showNotif(_targetIssue(src, tgt, choice) || 'Cible hors de portée.', 'info');
+      return;
+    }
+    const reason = unavailable(choice);
+    if (reason) { showNotif(reason, 'info'); return; }
+    const idx = inRange.indexOf(choice);
+    _atkOptsCache[cacheKey] = inRange;
+    if (!noTgt) return _vttPickOpt(srcId, tgtId, idx);
+    _actModalReturn = null;
+    _closeDicePanel();
+    _uncoverPlayfield();
+    return _vttAimOpt(srcId, idx);
+  }
   // Jauge unifiée (Mana + PV / Garde / Or) : label + valeur + coût « −X » + barre avec
   // FANTÔME, tous pilotés au survol par _vttAoptBindControls. Chaque jauge porte sa
   // ressource (data-aopt-res) et sa réserve (data-cur / data-max) → l'aperçu retrouve
@@ -7504,7 +8132,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   const _resGauge = (r) => `
     <div class="vtt-aopt-mana" data-aopt-res="${r.resId}" data-cur="${r.cur}" data-max="${r.max}" style="--rc:${r.color}">
       <div class="vtt-aopt-mana-top">
-        <span style="color:${r.color}">${r.icon} ${r.label}</span>
+        <span style="color:${r.color}">${r.label}</span>
         <b style="color:${r.color}"><u class="vtt-aopt-mana-now">${r.cur}</u>${r.max > 0 ? `<i>/${r.max}</i>` : ''}<em class="vtt-aopt-mana-cost" hidden></em></b>
       </div>
       ${r.max > 0 ? `<div class="vtt-aopt-mana-track">
@@ -7513,21 +8141,15 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       </div>` : ''}
     </div>`;
   const _allResRows = [
-    ...(pm != null && pmMax != null && pmMax > 0 ? [{ resId: 'pm', icon: '✨', label: 'Mana', color: '#b47fff', cur: pm, max: pmMax }] : []),
+    ...(_spellReses.has('pm') && pm != null && pmMax != null && pmMax > 0 ? [{ resId: 'pm', icon: '✨', label: 'Mana', color: '#b47fff', cur: pm, max: pmMax }] : []),
     ..._resRows,
   ];
   const resGaugesHtml = _allResRows.map(_resGauge).join('');
-  // Style « barre HUD » (à côté de pmBar, flux action d'abord)
-  const resPmBars = _resRows.map(r => `<div class="vtt-atk-pm-bar">
-      <span style="color:${r.color}">${r.icon}</span>
-      ${r.max > 0 ? `<div class="vtt-atk-pm-track"><div class="vtt-atk-pm-fill" style="width:${_resPct(r)}%;background:${r.color}"></div></div>` : ''}
-      <span style="font-size:.72rem;color:${r.color};font-weight:700">${r.cur}${r.max > 0 ? `/${r.max}` : ''}</span>
-    </div>`).join('');
 
   // Construire une map catId → opts (préserve l'ordre des sort_cats)
   const catMap = new Map();
   spellOpts.forEach(o => {
-    const cId = o.catId || '__none';
+    const cId = o.catId && sortCats.some(cat => cat.id === o.catId) ? o.catId : '__none';
     if (!catMap.has(cId)) catMap.set(cId, []);
     catMap.get(cId).push(o);
   });
@@ -7537,13 +8159,6 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     ...(catMap.has('__none') ? [{ id: '__none', nom: null, couleur: '#6b7280' }] : []),
   ];
 
-  // Rendu d'un bouton option — card avec stats pills bien lisibles
-  const _actionKind = (o) => {
-    const raw = String(o?.actionType || o?.actionMode || o?.modeAction || o?._itemAction?.actionType || o?._itemAction?.actionMode || '').toLowerCase();
-    if (raw.includes('bonus')) return 'bonus';
-    if (raw.includes('reaction') || raw.includes('réaction') || raw.includes('reac') || raw.includes('réac')) return 'reaction';
-    return 'action';
-  };
   const _optBtn = (o, i) => {
     const dist     = noTgt ? null : _tokenAttackDistance(src, tgt, o.portee);
     const canHit   = noTgt ? true : dist <= o.portee;
@@ -7551,31 +8166,6 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     const stack    = o._itemAction?.stackCount > 1 && o._itemAction?.consommable
                        ? `<span class="vtt-aopt-stack">×${o._itemAction.stackCount}</span>` : '';
     const desc     = (o.actionDescription || '').trim();
-    const source = (() => {
-      if (o._itemAction) {
-        const itemId = o._itemAction.itemId || '';
-        if (itemId) return { label: `🎒 ${o._itemAction.itemNom || 'Objet'}`, args: `shop|${itemId}|detail`, title: 'Ouvrir cet article boutique' };
-        if (src.characterId) return { label: `🎒 ${o._itemAction.itemNom || 'Objet'}`, args: `char|${src.characterId}|inv`, title: "Ouvrir l'inventaire source" };
-        return { label: `🎒 ${o._itemAction.itemNom || 'Objet'}`, args: '', title: 'Objet' };
-      }
-      if (o.sortIdx !== undefined) {
-        const key = String(o.sortIdx);
-        if (/^b\d+/.test(key) && src.beastId) return { label: '🐉 Bestiaire', args: `bestiary|${src.beastId}`, title: 'Ouvrir la créature source' };
-        if (/^i\d+_/.test(key) && src.characterId) return { label: '🎒 Objet', args: `char|${src.characterId}|inv`, title: "Ouvrir l'inventaire source" };
-        if (src.characterId) return { label: o.catLabel ? `✨ ${o.catLabel}` : '✨ Sort', args: `char|${src.characterId}|sorts`, title: 'Ouvrir les sorts du personnage' };
-        return { label: o.catLabel ? `✨ ${o.catLabel}` : '✨ Sort', args: '', title: 'Sort' };
-      }
-      if ((src.beastId || src.type === 'enemy') && src.beastId) return { label: '🐉 Bestiaire', args: `bestiary|${src.beastId}`, title: 'Ouvrir la créature source' };
-      if (src.npcId) return { label: '👥 PNJ', args: `npc|${src.npcId}`, title: 'Ouvrir le PNJ source' };
-      if (src.characterId) return { label: '⚔ Arme équipée', args: `char|${src.characterId}|combat`, title: 'Ouvrir le combat du personnage' };
-      return { label: '⚔ Action', args: '', title: 'Action' };
-    })();
-    // IMPORTANT : la carte entière est le bouton de lancement. Garder un
-    // data-vtt-fn imbriqué ici rendait la puce "Bestiaire" prioritaire au clic
-    // (dispatcher en capture), ce qui envoyait le MJ sur la page Bestiaire.
-    const sourceChip = source?.label
-      ? `<span class="vtt-aopt-source" title="${_esc(source?.title || 'Source')}">${_esc(source.label)}</span>`
-      : '';
     const deckChip = o._isDeckSpell === false
       ? '<span class="vtt-aopt-source vtt-aopt-source--outdeck" title="Ce sort est connu mais n’est pas préparé">Hors Deck</span>'
       : '';
@@ -7583,19 +8173,18 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     // ── Coût : badge dédié à DROITE du titre (PM par défaut, sinon PV / Or) ──
     let pmBadge = '';
     const _res = spellCostRes({ costResource: o.costRes || 'pm' });
-    const _resIco = _res.id === 'pm' ? '🔮' : _res.icon;   // 🔮 conservé pour les PM
     const _setDelta = o.pmSetDelta || 0;
     const _setReduc = _setDelta < 0;
     const _setExtra = _setDelta
       ? `<span class="vtt-aopt-pm-set" title="Set d'armure : ${_setDelta > 0 ? '+' : '−'}${Math.abs(_setDelta)} ${_res.label} (coût brut ${o.pmRaw})">${_setDelta > 0 ? '⬆' : '🍃'} ${_setDelta > 0 ? '+' : '−'}${Math.abs(_setDelta)}</span>`
       : '';
-    const _manaSource = o.summonManaSource ? ` · ${o.summonManaSource}` : '';
+    const _manaSource = o.summonManaSource ? ` · ${_esc(o.summonManaSource)}` : '';
     if (o.pmCost > 0) {
-      pmBadge = `<span class="vtt-aopt-pm ${_setReduc?'vtt-aopt-pm--reduced':''}"${_manaSource ? ` title="Réserve utilisée : ${_esc(o.summonManaSource)}"` : ''}>${_resIco} ${o.pmCost} ${_res.label}${_manaSource}${_setExtra}</span>`;
+      pmBadge = `<span class="vtt-aopt-pm ${_setReduc?'vtt-aopt-pm--reduced':''}"${_manaSource ? ` title="Réserve utilisée : ${_esc(o.summonManaSource)}"` : ''}>${o.pmCost} ${_res.label}${_manaSource}${_setExtra}</span>`;
     } else if (o.pmCost === 0 && o.basePm > 0) {
-      pmBadge = `<span class="vtt-aopt-pm vtt-aopt-pm--free" title="Cast offert (multi-cibles ou sort suspendu déclenché)">🎁 Gratuit</span>`;
+      pmBadge = `<span class="vtt-aopt-pm vtt-aopt-pm--free" title="Sort suspendu déjà payé">Gratuit</span>`;
     } else if (o.basePm > 0) {
-      pmBadge = `<span class="vtt-aopt-pm ${_setReduc?'vtt-aopt-pm--reduced':''}">${_resIco} ${o.basePm} ${_res.label}${_setExtra}</span>`;
+      pmBadge = `<span class="vtt-aopt-pm ${_setReduc?'vtt-aopt-pm--reduced':''}">${o.basePm} ${_res.label}${_setExtra}</span>`;
     }
 
     const cardKind = o._itemAction ? 'is-item'
@@ -7609,9 +8198,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     const isSecondaryWeapon = cardKind === 'is-weapon' && weaponOpts[1] === o;
     const isMainWeapon      = isPrimaryWeapon || isSecondaryWeapon;
 
-    // Dans la modale ciblée, les traits d'arme ont leur propre ligne lisible.
-    // Le HUD compact conserve ses pills afin de ne pas agrandir ses cartes.
-    const pills = _vttSpellPills(o, { includeTraits: noTgt || cardKind !== 'is-weapon' });
+    const pills = _vttSpellPills(o, { includeTraits: cardKind !== 'is-weapon' });
 
     // ── Couleur d'accent + pastille d'élément (langage visuel des cartes de sort) ──
     // Armes principale/secondaire → accent AMBRE (jaune) pour les distinguer.
@@ -7633,156 +8220,87 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       : (o.damageTypeIcon && o.damageTypeId && o.damageTypeId !== 'physique'
           ? `<span class="cs-spellcard-noyau" style="--c:${o.damageTypeColor||'#9ca3af'}" title="Élément">${o.damageTypeIcon}</span>` : '');
     // Chip de type d'action (même style que la carte de sort de la fiche).
-    const actionKind = _actionKind(o);
-    const actChip = actionKind === 'bonus'
-      ? `<span class="cs-spellcard-act" style="--c:#f97316">✴️ Action bonus</span>`
-      : actionKind === 'reaction'
-        ? `<span class="cs-spellcard-act" style="--c:#a78bfa">🔄 Réaction</span>`
-        : `<span class="cs-spellcard-act" style="--c:#e8b84b">⚡ Action</span>`;
+    const kind = actionKind(o);
+    const actLabel = kind === 'bonus' ? 'Action bonus' : kind === 'reaction' ? 'Réaction' : 'Action';
+    const actChip = `<span class="vtt-act-kind" data-kind="${kind}">${actLabel}</span>`;
 
     // Runes du sort (chips lecture seule) — comme sur la carte de la fiche perso.
     const runeChipsHtml = _vttSpellRuneChips(o, srcChar);
 
     const weaponTraitsHtml = cardKind === 'is-weapon' ? _vttWeaponTraitsHtml(o, src) : '';
 
-    // ── Lançabilité : ressource insuffisante OU objet requis manquant ──────────
-    // La carte est désactivée (non cliquable) et le pied indique ce qui manque,
-    // au lieu de laisser lancer puis d'échouer à l'activation.
-    let _blockReason = '';
-    {
-      const _rc = _resCurMap[_res.id];
-      if (o.pmCost > 0 && !o.summonManaSource && _rc != null && o.pmCost > _rc) {
-        const _s = (_res.label === 'PM' || _res.label === 'PV') ? 's' : '';
-        _blockReason = `${_res.label} insuffisant${_s} · ${_rc}/${o.pmCost}`;
-      }
-      if (!_blockReason && o.consumable?.nom && o.consumable.required && srcChar) {
-        const _need = Math.max(1, parseInt(o.consumable.qty) || 1);
-        const _have = _spellConsumableCount(srcChar, o.consumable);
-        if (_have < _need) _blockReason = `🧪 ${o.consumable.nom} manquant · ${_have}/${_need}`;
-      }
-      // Usage d'arme naturelle de créature épuisé / en recharge.
-      if (!_blockReason && o.beastUsage) {
-        const _bu = _beastUsageState(src, o.id, o.beastUsage);
-        if (_bu.blocked) _blockReason = _bu.label;
-      }
-    }
-
+    const _blockReason = unavailable(o, _res);
     const cardState = onCooldown ? 'is-cooldown' : _blockReason ? 'is-blocked' : noTgt ? 'is-aim' : canHit ? 'is-ready' : 'is-oor';
-    const cardHint = onCooldown ? `Recharge ${o.cooldownRemaining}t`
-      : _blockReason ? _blockReason
-      : noTgt ? 'Choisir puis viser'
-      : canHit ? 'Lancer'
-      : 'Hors portée';
+    const cardHint = onCooldown ? `Recharge : ${plural(o.cooldownRemaining, 'tour')}`
+      : _blockReason || (!canHit && !o.targetSelf ? 'Hors portée' : '');
 
     const launchFn = noTgt ? '_vttAimOpt' : '_vttPickOpt';
     const launchArgs = noTgt ? `${srcId}|${i}` : `${srcId}|${tgtId}|${i}`;
     const buttonAttrs = `type="button" style="--type-col:${accentCol}" data-vtt-fn="${launchFn}" data-vtt-args="${launchArgs}" ${(onCooldown || _blockReason) ? 'disabled aria-disabled="true"' : ''}`;
 
-    if (!noTgt) {
-      // Coût rapporté à la réserve (fantôme + alerte « mana insuffisant »). On ne
-      // prévisualise sur la jauge MANA que pour un coût EN PM sans réserve alternative
-      // (summonManaSource / coût PV·Or → badge sans fantôme). Aucune logique de cast
-      // touchée : purement visuel.
-      // Aperçu du coût sur la jauge de la ressource concernée (PM / PV / Garde / Or).
-      // Exclu si le coût est payé par une réserve d'invocation (pas la barre du lanceur).
-      const _canPreview = o.pmCost > 0 && !o.summonManaSource;
-      const _ghostCost = _canPreview ? o.pmCost : 0;
-      const _ghostRes  = _canPreview ? _res.id : '';
-      const _resCur    = _resCurMap[_res.id];
-      const _insuff = _canPreview && _resCur != null && o.pmCost > _resCur;
-      let costHtml;
-      if (o.pmCost > 0) {
-        costHtml = `<span class="vtt-aopt-cost ${_insuff ? 'vtt-aopt-cost--warn' : 'vtt-aopt-cost--pm'}"${_manaSource ? ` title="Réserve utilisée : ${_esc(o.summonManaSource)}"` : ''}>${_resIco} ${o.pmCost} ${_res.label}${_manaSource}${_setExtra}</span>`;
-      } else if (o.pmCost === 0 && o.basePm > 0) {
-        costHtml = `<span class="vtt-aopt-cost vtt-aopt-cost--free" title="Cast offert (multi-cibles ou sort suspendu déclenché)">🎁 Gratuit</span>`;
-      } else if (o.basePm > 0) {
-        costHtml = `<span class="vtt-aopt-cost vtt-aopt-cost--pm">${_resIco} ${o.basePm} ${_res.label}${_setExtra}</span>`;
-      } else {
-        costHtml = `<span class="vtt-aopt-cost vtt-aopt-cost--none">Sans PM</span>`;
-      }
-      // Chip de type d'action : petit libellé texte coloré (Action/Bonus/Réaction),
-      // couleur par rôle depuis les tokens (amber / ember / arcane) → --k.
-      const _kind = actionKind === 'bonus' ? ['Bonus', 'var(--ember)']
-        : actionKind === 'reaction' ? ['Réaction', 'var(--arcane)']
-        : ['Action', 'var(--amber)'];
-      const kindChip = `<span class="vtt-action-choice-kind" style="--k:${_kind[1]}">${_kind[0]}</span>`;
-      // Badge « arme principale / secondaire » en jaune pour les repérer vite.
-      const weaponTag = isPrimaryWeapon
-        ? `<span class="vtt-action-choice-wtag" title="Arme principale">★ Principale</span>`
-        : isSecondaryWeapon
-          ? `<span class="vtt-action-choice-wtag" title="Arme secondaire">Secondaire</span>` : '';
-      const metaExtra = `${sourceChip}${deckChip}${stack}`;
-      const _detail = `${weaponTraitsHtml}${runeChipsHtml}${desc ? `<span class="vtt-action-choice-desc">${_esc(desc)}</span>` : ''}`;
-      return `
-      <button ${buttonAttrs} class="vtt-aopt vtt-action-choice ${cardKind} ${cardState} ${isPrimaryWeapon ? 'is-primary-weapon' : ''} ${isSecondaryWeapon ? 'is-secondary-weapon' : ''}" data-cost="${_ghostCost}" data-cost-res="${_ghostRes}">
-        <span class="vtt-action-choice-icon">${_esc(o.icon)}</span>
-        <span class="vtt-action-choice-body">
-          <span class="vtt-action-choice-head">
-            <span class="vtt-action-choice-name" title="${_esc(o.label)}">${_esc(o.label)}</span>
-            ${kindChip}${weaponTag}
-          </span>
-          ${(pills.length || metaExtra) ? `<span class="vtt-action-choice-tags">${pills.join('')}${metaExtra}</span>` : ''}
-          ${_detail ? `<span class="vtt-action-choice-detail">${_detail}</span>` : ''}
+    // La ligne décide de l’action, le chevron lit sa fiche sans jamais la lancer.
+    const previewCost = o.pmCost > 0 && !o.summonManaSource ? o.pmCost : 0;
+    const slot = isPrimaryWeapon ? 'Principale' : isSecondaryWeapon ? 'Secondaire' : '';
+    const name = _esc(_norm(o.label || ''));
+    const title = _esc(o.label || '');
+    const item = o._itemAction;
+    const label = item?.itemNom || o.label || 'Action';
+    const effect = _actionImpact(o);
+    const binding = o.sortIdx != null && !item && _spellKeysPath(src) && assignedSpell(options, spellKey(o)) === o ? spellKey(o) : '';
+    const assigned = binding ? spellKeys.indexOf(binding) + 1 : 0;
+    const deck = o._isDeckSpell === false ? ' data-deck-state="out" hidden' : '';
+    const needs = o.consumable?.nom && o.consumable.required
+      ? `<span class="vtt-pick-needs">${_esc(o.consumable.nom)} ×${Math.max(1, parseInt(o.consumable.qty) || 1)}</span>` : '';
+    return `<div class="vtt-pick">
+      <button ${buttonAttrs} class="vtt-aopt vtt-pick-action ${cardKind} ${cardState}" data-name="${name}"${deck} data-cost="${previewCost}" data-cost-res="${_res.id}" title="${title}">
+        <span class="vtt-pick-head">
+          ${binding ? `<kbd class="vtt-spell-key"${assigned ? '' : ' hidden'}>${assigned ? '⇧' + assigned : ''}</kbd>` : ''}
+          <strong>${_esc(label)}</strong>${stack}${elemPastille}${deckChip}${pmBadge}
         </span>
-        <span class="vtt-action-choice-end">${costHtml}<span class="vtt-action-choice-hint">${cardHint}</span></span>
-        <span class="vtt-action-choice-key" aria-hidden="true"></span>
-      </button>`;
-    }
-
-    // Carte compacte pour le HUD action-d'abord.
-    return `
-      <button ${buttonAttrs} class="vtt-aopt cs-spellcard vtt-castcard ${cardKind} ${cardState} ${isPrimaryWeapon ? 'is-primary-weapon' : ''}">
-        <header class="cs-spellcard-head">
-          <span class="cs-spellcard-icon">${_esc(o.icon)}</span>
-          <div class="cs-spellcard-id">
-            <div class="cs-spellcard-name" title="${_esc(o.label)}">${_esc(o.label)}</div>
-            <div class="cs-spellcard-sub">${actChip}${sourceChip}${deckChip}${elemPastille}${stack}</div>
-          </div>
-          ${pmBadge}
-          <span class="vtt-castcard-cta">${cardHint}</span>
-        </header>
-        ${pills.length ? `<div class="cs-spellcard-tags">${pills.join('')}</div>` : ''}
-        ${runeChipsHtml}
-        ${desc ? `<p class="cs-spellcard-desc">${_esc(desc)}</p>` : ''}
-      </button>`;
+        <span class="vtt-pick-line">
+          ${actChip}<span>${_esc(actionRange(o))}</span>${effect}${needs}
+        </span>
+        ${cardHint ? `<span class="vtt-card-unavailable">${_esc(cardHint)}</span>` : ''}
+      </button>
+      <details>
+        <summary aria-label="Détails : ${title}" title="Détails : ${title}">${_vttToolIcon('max')}</summary>
+        <div class="vtt-pick-more">
+          <b>${title}</b>${slot ? `<span>${slot}</span>` : ''}
+          ${binding ? `<label class="vtt-assign-key"><span>Raccourci</span>
+            <select data-src="${_esc(srcId)}" data-spell="${_esc(binding)}" aria-label="Raccourci de ${title}" data-vtt-fn="_vttSetSpellSlot" data-vtt-on="change" data-vtt-args="$this">
+              ${_slotOptions(options, spellKeys, assigned)}
+            </select></label>` : ''}
+          ${pills.length ? `<div class="vtt-pick-tags">${pills.join('')}</div>` : ''}
+          ${weaponTraitsHtml}${runeChipsHtml}
+          ${desc ? `<p>${_esc(desc)}</p>` : ''}
+        </div>
+      </details>
+    </div>`;
   };
 
-  // Construire le HTML des options groupées + tabs filtrables.
-  // Chaque section porte data-tab-id, chaque option porte data-name pour la recherche.
+  // Une section par catégorie. La recherche et les filtres ne recréent pas ses actions.
   let optsHtml = '';
   const tabs = []; // { id, icon, title, color, count }
   const _section = (tabId, icon, title, color, count, body) => `
-    <div class="vtt-aopt-section" data-tab-id="${tabId}">
+    <div class="vtt-aopt-section" data-tab-id="${_esc(tabId)}">
       <div class="vtt-aopt-section-hd" style="--cat-col:${color}">
         <span class="vtt-aopt-section-icon">${icon}</span>
-        <span class="vtt-aopt-section-title">${title}</span>
+        <span class="vtt-aopt-section-title">${_esc(title)}</span>
         <span class="vtt-aopt-section-count">${count}</span>
       </div>
       <div class="vtt-aopt-section-body">${body}</div>
     </div>`;
-  const _optBtnWithName = (o, i) => {
-    const html = _optBtn(o, i);
-    const name = _norm(o.label || '').replace(/"/g, '');
-    const deckState = o._isDeckSpell === false ? 'out' : o._isDeckSpell === true ? 'deck' : '';
-    const deckAttrs = deckState ? ` data-deck-state="${deckState}"${deckState === 'out' ? ' hidden' : ''}` : '';
-    return html.replace('<button ', `<button data-name="${name}"${deckAttrs} `);
-  };
 
-  // ── 🛡 Arsenal : armes + actions d'objets (équipement physique) ──
-  //   Regroupe ce qui est "immédiatement utilisable" depuis l'équipement,
-  //   par opposition aux sorts (catégories dédiées) et au déplacement.
-  //   En mode action d'abord, `only` scinde Armes / Objets (chips séparés de la barre).
-  const arsenalOpts = [
-    ...(!only || only === 'arsenal' || only === 'weapons' ? weaponOpts : []),
-    ...(!only || only === 'arsenal' || only === 'items'   ? itemActOpts : []),
-  ];
-  if (arsenalOpts.length) {
-    const title = only === 'weapons' ? 'Armes' : only === 'items' ? 'Objets' : 'Arsenal';
-    const icon  = only === 'items' ? '🎒' : only === 'weapons' ? '⚔️' : '🛡';
-    const body = arsenalOpts.map(o => _optBtnWithName(o, inRange.indexOf(o))).join('');
-    optsHtml += _section('arsenal', icon, title, '#94a3b8', arsenalOpts.length, body);
-    tabs.push({ id:'arsenal', icon, title, color:'#94a3b8', count:arsenalOpts.length });
-  }
+  // Cible d'abord : conserver toutes les familles mais séparer les objets des
+  // attaques. Les indices restent ceux du cache de résolution, même après filtre.
+  const family = (id, title, opts) => {
+    if (!opts.length || (only && only !== id)) return;
+    const body = opts.map(o => _optBtn(o, inRange.indexOf(o))).join('');
+    optsHtml += _section(id, '', title, 'var(--text-muted)', opts.length, body);
+    tabs.push({ id, title, count:opts.length });
+  };
+  family('weapons', 'Attaques', weaponOpts);
+  const spellTitle = src.beastId || src.summonKind ? 'Pouvoirs' : 'Sorts';
 
   // ── Sorts (groupés par catégorie ou non) ──
   if (spellOpts.length && (!only || only === 'spells')) {
@@ -7793,18 +8311,20 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
         const title = cat.nom || 'Autres sorts';
         const color = cat.couleur || '#818cf8';
         const tabId = `cat_${cat.id}`;
-        const body  = catOpts.map(o => _optBtnWithName(o, inRange.indexOf(o))).join('');
+        const body  = catOpts.map(o => _optBtn(o, inRange.indexOf(o))).join('');
         const deckCount = catOpts.filter(o => o._isDeckSpell !== false).length;
         optsHtml += _section(tabId, '✨', title, color, deckCount, body);
         tabs.push({ id:tabId, icon:'✨', title, color, count:deckCount, allCount:catOpts.length });
       });
     } else {
-      const body = spellOpts.map(o => _optBtnWithName(o, inRange.indexOf(o))).join('');
+      const body = spellOpts.map(o => _optBtn(o, inRange.indexOf(o))).join('');
       const deckCount = spellOpts.filter(o => o._isDeckSpell !== false).length;
-      optsHtml += _section('spells', '✨', 'Sorts', '#818cf8', deckCount, body);
-      tabs.push({ id:'spells', icon:'✨', title:'Sorts', color:'#818cf8', count:deckCount, allCount:spellOpts.length });
+      optsHtml += _section('spells', '✨', spellTitle, '#818cf8', deckCount, body);
+      tabs.push({ id:'spells', icon:'✨', title:spellTitle, color:'#818cf8', count:deckCount, allCount:spellOpts.length });
     }
   }
+
+  family('items', 'Objets', itemActOpts);
 
   // ── Section Actions de base (Courir / Esquiver / Se désengager / Aider) ──
   // Disponibles dès que tu contrôles le token source (pas seulement en combat
@@ -7814,95 +8334,45 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   const canEditSrc = _canControlToken(src);
   let basicHtml = '';
   if (canEditSrc && (!only || only === 'basic')) {
-    // Carte d'action de base — même présentation (.cs-spellcard) que les sorts.
-    const _basicCard = (icon, name, desc, col, fn, args) => `
-        <button type="button" class="vtt-aopt ${noTgt ? 'cs-spellcard' : 'vtt-action-choice'} vtt-castcard is-basic is-ready" style="--type-col:${col}" data-name="${_norm(name).replace(/"/g,'')}" data-vtt-fn="${fn}" data-vtt-args="${args}">
-          ${noTgt ? `
-            <header class="cs-spellcard-head">
-              <span class="cs-spellcard-icon">${icon}</span>
-              <div class="cs-spellcard-id"><div class="cs-spellcard-name" title="${name}">${name}</div></div>
-              <span class="vtt-castcard-cta">Faire</span>
-            </header>
-            <div class="cs-spellcard-tags"><span class="vtt-aopt-pill" style="color:${col};border-color:${col}66">${desc}</span></div>
-          ` : `
-            <span class="vtt-action-choice-icon">${icon}</span>
-            <span class="vtt-action-choice-body">
-              <span class="vtt-action-choice-head">
-                <strong title="${name}">${name}</strong>
-                <span class="vtt-action-choice-kinds"><span class="cs-spellcard-act" style="--c:${col}">Action</span></span>
-              </span>
-              <span class="vtt-action-choice-tags"><span class="vtt-aopt-pill" style="color:${col};border-color:${col}66">${desc}</span></span>
-            </span>
-            <span class="vtt-action-choice-end"><span class="vtt-castcard-cta">Faire</span></span>
-          `}
-        </button>`;
-    const selfBtn = (cond, icon, name, desc, col) =>
-      _basicCard(icon, name, desc, col, '_vttSelfActionClose', `${srcId}|${cond}`);
-    let bBody = '', bCount = 0;
-    // Courir : combat actif et pas encore utilisé ce tour.
-    if (inCombat && !couru) {
-      bBody += _basicCard('🏃', 'Courir', `+${lS.displayMovement??6} cases ce tour`, '#4ade80', '_vttCourirAndClose', `${srcId}`);
-      bCount++;
+    const basicCard = (name, description, fn, args) => `
+      <button type="button" class="vtt-aopt is-basic" data-name="${_esc(_norm(name))}" data-vtt-fn="${fn}" data-vtt-args="${_esc(args)}">
+        <span class="vtt-pick-head"><strong>${_esc(name)}</strong><span class="vtt-act-kind" data-kind="action">Action</span></span>
+        <span class="vtt-pick-line">${_esc(description)}</span>
+      </button>`;
+    const basic = [];
+    if (!tgt || selfTarget) {
+      if (inCombat && !couru) basic.push(basicCard('Courir', `+${lS.displayMovement??6} cases ce tour`, '_vttCourirAndClose', srcId));
+      basic.push(basicCard('Esquiver', 'Désavantage aux attaques contre toi', '_vttSelfActionClose', `${srcId}|dodge`));
+      basic.push(basicCard('Se désengager', 'Pas d’attaque d’opportunité ce tour', '_vttSelfActionClose', `${srcId}|disengaged`));
     }
-    bBody += selfBtn('dodge', '🤸', 'Esquiver', 'Désavantage aux attaques contre toi', '#38bdf8'); bCount++;
-    bBody += selfBtn('disengaged', '💨', 'Se désengager', 'Pas d\'attaque d\'opportunité ce tour', '#a3e635'); bCount++;
-    // Aider : visible seulement si la cible est un allié à 0 PV.
     if (tgt && tgt.id !== srcId && (lT?.displayHp ?? null) === 0) {
-      bBody += _basicCard('🤝', `Aider — relever ${_esc(lT.displayName??tgt.name)}`, 'Relève à 1 PV · retire ses états', '#fbbf24', '_vttAiderClose', `${srcId}|${tgt.id}`);
-      bCount++;
+      basic.push(basicCard(`Aider — relever ${lT.displayName??tgt.name}`, 'Relève à 1 PV · retire ses états', '_vttAiderClose', `${srcId}|${tgt.id}`));
     }
-    basicHtml = _section('basic', '🎭', 'Actions de base', '#fbbf24', bCount, bBody);
-    tabs.push({ id:'basic', icon:'🎭', title:'Actions', color:'#fbbf24', count:bCount });
+    if (basic.length) {
+      basicHtml = _section('basic', '', 'Manœuvres', '#fbbf24', basic.length, basic.join(''));
+      tabs.push({ id:'basic', title:'Manœuvres', count:basic.length });
+    }
   }
 
-  // Tabs HTML : "Tous" en premier, puis une tab par catégorie (si plus d'une catégorie)
-  const totalCount = tabs.reduce((s, t) => s + t.count, 0);
-  const allActionsCount = tabs.reduce((s, t) => s + (t.allCount ?? t.count), 0);
-  const showTabs = tabs.length > 1;
-  const tabsHtml = showTabs ? `
-    <div class="vtt-aopt-tabs" role="tablist" aria-label="Catégories d'actions">
-      <button type="button" class="vtt-aopt-tab is-active" data-tab="__all" style="--tab-col:#f59e0b"
-        data-vtt-fn="_vttAoptFilter" data-vtt-args="__all|$this" role="tab" aria-selected="true">
-        <span class="vtt-aopt-tab-ic">⚡</span>
-        <span class="vtt-aopt-tab-lbl">Tous</span>
-        <span class="vtt-aopt-tab-cnt">${totalCount}</span>
-      </button>
-      ${tabs.map(t => `
-        <button type="button" class="vtt-aopt-tab" data-tab="${t.id}"
-          style="--tab-col:${t.color}"
-          data-vtt-fn="_vttAoptFilter" data-vtt-args="${t.id}|$this" role="tab" aria-selected="false">
-          <span class="vtt-aopt-tab-ic">${t.icon}</span>
-          <span class="vtt-aopt-tab-lbl">${_esc(t.title)}</span>
-          <span class="vtt-aopt-tab-cnt">${t.count}</span>
-        </button>`).join('')}
-    </div>` : '';
 
-  // En combat, les joueurs sont limités à leur Deck préparé : l'onglet « Tous les
-  // sorts » est verrouillé (le MJ garde l'accès complet).
-  const scopeLocked = inCombat && !STATE.isAdmin;
-  const spellScopeHtml = showSpellScope ? `
-    <div class="vtt-aopt-spell-scope" role="group" aria-label="Sorts affichés">
-      <span class="vtt-aopt-spell-scope-label">Sorts affichés</span>
-      <button type="button" class="vtt-aopt-spell-scope-btn is-active" data-spell-scope="deck"
-        data-vtt-fn="_vttAoptSpellScope" data-vtt-args="deck|$this" aria-pressed="true">
-        <span>⚡ Deck</span><b>${deckSpellCount}</b>
-      </button>
-      <button type="button" class="vtt-aopt-spell-scope-btn${scopeLocked ? ' is-locked' : ''}" data-spell-scope="all"
-        ${scopeLocked
-          ? 'disabled title="En combat, tu es limité aux sorts préparés dans ton Deck"'
-          : 'data-vtt-fn="_vttAoptSpellScope" data-vtt-args="all|$this"'} aria-pressed="false">
-        <span>${scopeLocked ? '🔒' : '✨'} Tous les sorts</span><b>${allSpellCount}</b>
-      </button>
-    </div>` : '';
-
-  const searchHtml = allActionsCount >= 6 ? `
-    <div class="vtt-aopt-search">
-      <span class="vtt-aopt-search-ic">🔍</span>
-      <input type="text" class="vtt-aopt-search-input" placeholder="Filtrer par nom…"
-        data-vtt-fn="_vttAoptSearch" data-vtt-on="input" data-vtt-args="$value|$this" autofocus>
-      <button type="button" class="vtt-aopt-search-clr" title="Effacer"
-        data-vtt-fn="_vttClearAoptSearch" data-vtt-args="$this">✕</button>
-    </div>` : '';
+  if (!only && !tabs.length) {
+    _hideActBar();
+    _clearTargetRings();
+    showNotif('Aucune action disponible sur cette cible. Choisis une autre cible ou une manœuvre.', 'info');
+    return;
+  }
+  if (only && !tabs.length && !noTgt) {
+    showNotif(only === 'weapons' ? 'Cette cible est hors de portée de ton attaque.' : 'Aucune action de cette catégorie pour cette cible.', 'info');
+    return;
+  }
+  if (noTgt && only && !tabs.length) {
+    _hideActBar();
+    showNotif(only === 'items' ? 'Aucun objet utilisable sur cette scène.' : 'Aucune action disponible dans cette catégorie.', 'info');
+    return;
+  }
+  const filters = actionFilters(tabs, {
+    deckCount:deckSpellCount, spellCount:showSpellScope ? allSpellCount : 0, locked:inCombat && !STATE.isAdmin,
+  });
 
   const _tokenFace = (token, live, role, tone = '') => {
     const name = live?.displayName ?? token?.name ?? 'Token';
@@ -7913,146 +8383,55 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
         ${img ? `<img src="${_esc(img)}" alt="">` : `<b>${_esc(initial)}</b>`}
       </span>
       <span class="vtt-aopt-actor-copy">
-        <small>${_esc(role)}</small>
+        <small class="vtt-hud-title">${_esc(role)}</small>
         <strong title="${_esc(name)}">${_esc(name)}</strong>
       </span>
     </span>`;
   };
-  const sourceFace = _tokenFace(src, lS, 'Lanceur');
-  const targetFace = noTgt
-    ? `<span class="vtt-aopt-actor vtt-aopt-actor--pending">
-        <span class="vtt-aopt-actor-avatar theme-night">?</span>
-        <span class="vtt-aopt-actor-copy"><small>Cible</small><strong>À choisir</strong></span>
-      </span>`
-    : _tokenFace(tgt, lT, selfTarget ? 'Sur soi' : 'Cible', 'vtt-aopt-actor--target');
+  const familyLabel = { items:'Objets', spells:spellTitle, weapons:'Attaques', basic:'Manœuvres' };
+  const sourceFace = _tokenFace(src, lS, tgt ? 'Lanceur' : familyLabel[only] || 'Actions');
+  const targetFace = tgt ? _tokenFace(tgt, lT, selfTarget ? 'Sur soi' : `Cible · ${plural(dist,'case')}`, 'vtt-aopt-actor--target') : '';
+  const budget = inCombat ? [
+    ['Action',src.attackedThisTurn], ['Bonus',src.bonusActionThisTurn], ['Réaction',src.reactionThisTurn],
+  ].map(([label, used]) => `<span class="${used ? 'is-used' : ''}" title="${used ? 'Utilisée' : 'Disponible'}">${label}</span>`).join('') : '';
 
-  const innerHtml = `
-      <div class="vtt-aopt-modal-hd">
-        <div class="vtt-aopt-modal-targets">
-          ${sourceFace}
-          <span class="vtt-aopt-modal-arrow">→</span>
-          ${targetFace}
-        </div>
-        ${noTgt
-          ? `<span class="vtt-aopt-modal-dist" title="Choisis l'action puis clique une cible">🎯 puis clique une cible</span>`
-          : `<span class="vtt-aopt-modal-dist" title="Distance source → cible">📏 ${dist}c</span>`}
-      </div>
-      ${pmBar}${resPmBars}
-      ${spellScopeHtml}
-      ${tabsHtml}
-      ${noTgt ? searchHtml.replace(' autofocus', '') : searchHtml}
-      <div class="vtt-aopt-list cs-v3">${optsHtml}${basicHtml}
-        <div class="vtt-aopt-empty" hidden><span style="opacity:.5">Aucune action ne correspond.</span></div>
-      </div>`;
-
-  // Pips d'économie d'action — UNIQUEMENT en combat, où l'état est réellement suivi
-  // sur le token (attackedThisTurn / bonusActionThisTurn / reactionThisTurn, remis à
-  // zéro à chaque tour par vtt-combat-turns.js). Hors combat : pas de pips (ornement).
-  // « on » = ressource dispo (barre colorée), « used » = dépensée (atténuée).
-  const _ecoPip = (spent, label, col) =>
-    `<span class="vtt-aopt-econ-pip ${spent ? 'is-used' : 'is-on'}" style="--c:${col}"><s>${label}</s><em></em></span>`;
-  const econPips = inCombat ? `
-    <div class="vtt-aopt-econ" role="group" aria-label="Économie d'action">
-      ${_ecoPip(src.attackedThisTurn, 'Action', 'var(--amber)')}
-      ${_ecoPip(src.bonusActionThisTurn, 'Bonus', 'var(--ember)')}
-      ${_ecoPip(src.reactionThisTurn, 'Réaction', 'var(--arcane)')}
-    </div>` : '';
-
-  const ctrlHtml = (tabsHtml || searchHtml || spellScopeHtml)
-    ? `<div class="vtt-aopt-ctrl">${tabsHtml}${searchHtml}${spellScopeHtml}</div>`
-    : '';
-
-  const modalInnerHtml = `
-    <div class="vtt-aopt-banner">
-      <div class="vtt-aopt-banner-duel">
-        ${sourceFace}
-        <span class="vtt-aopt-banner-arrow">→</span>
-        ${targetFace}
-        <span class="vtt-aopt-banner-dist" title="${selfTarget ? 'Action sur soi' : 'Distance source → cible'}">${selfTarget ? '◉ Sur soi' : `📏 ${plural(dist, 'case')} · à portée`}</span>
-      </div>
-      ${(resGaugesHtml || econPips) ? `<div class="vtt-aopt-banner-res" style="flex-direction:column;align-items:stretch;gap:8px">${resGaugesHtml}${econPips}</div>` : ''}
+  document.getElementById('vtt-pocket')?.setAttribute('aria-expanded','false');
+  if (_slideOpen && !_slidePinned) _vttSlideClose();
+  _uncoverPlayfield();
+  // Un changement de catégorie vide laisse la palette en place. Ne remplacer
+  // ses indices qu’au moment où les boutons correspondants sont eux aussi remplacés.
+  _atkOptsCache[cacheKey] = inRange;
+  _actModalReturn = { srcId, tgtId, only };
+  _closeDicePanel();
+  const hud = _showActionHud(`<div class="vtt-aopt-modal vtt-aopt-hud" tabindex="-1">
+    <header class="vtt-aopt-modal-hd">
+      ${sourceFace}
+      ${targetFace ? `<span aria-hidden="true" class="vtt-cast-arrow">→</span>${targetFace}` : ''}
+      <button type="button" class="vtt-aopt-hud-toggle" title="Replier les actions" aria-label="Replier les actions" aria-expanded="true" data-vtt-fn="_vttToggleHudCollapse">${_vttToolIcon('max')}</button>
+      <button type="button" class="vtt-aopt-hud-close" title="Fermer" aria-label="Fermer les actions" data-vtt-fn="_closeActionModal">✕</button>
+    </header>
+    ${budget || resGaugesHtml ? `<div class="vtt-cast-status">
+      ${budget ? `<div class="vtt-action-budget" role="group" aria-label="Actions du tour">${budget}</div>` : ''}
+      ${resGaugesHtml ? `<div class="vtt-cast-budget">${resGaugesHtml}</div>` : ''}
+    </div>` : ''}
+    ${filters}
+    <div class="vtt-aopt-list cs-v3">${optsHtml}${basicHtml}
+      <div class="vtt-aopt-empty" hidden>Aucune action ne correspond.</div>
     </div>
-    ${ctrlHtml}
-    <div class="vtt-aopt-list vtt-action-list cs-v3">${optsHtml}${basicHtml}
-      <div class="vtt-aopt-empty" hidden><span style="opacity:.5">Aucune action ne correspond.</span></div>
-    </div>`;
-
-  // Flux « action d'abord » (sans cible) → HUD docké en bas du canvas.
-  // Flux « clic sur une cible » → modale centrée (inchangé).
-  if (noTgt) {
-    _showActionHud(`<div class="vtt-form vtt-aopt-modal vtt-aopt-hud">
-      <button type="button" class="vtt-aopt-hud-toggle" title="Replier / déplier les actions" data-vtt-fn="_vttToggleHudCollapse">▾</button>
-      <button type="button" class="vtt-aopt-hud-close" title="Fermer" data-vtt-fn="_hideActBar">✕</button>
-      ${innerHtml}</div>`);
-    _vttAoptApplyFilters(document.querySelector('#vtt-action-hud .vtt-aopt-modal'));
-    return;
-  }
-
-  openModal('⚔️ Action tactique', `
-    <div class="vtt-form vtt-aopt-modal vtt-action-modal">${modalInnerHtml}
-      <div class="vtt-aopt-footer">
-        <span class="vtt-aopt-footer-recap" data-aopt-recap>Choisis une action — survole pour prévisualiser son coût.</span>
-        <span class="vtt-aopt-footer-keys" aria-hidden="true"><span><kbd>1</kbd>–<kbd>9</kbd> choisir</span><span><kbd>↑↓</kbd> naviguer</span><span><kbd>⏎</kbd> lancer</span></span>
-        <button type="button" class="btn-secondary" data-vtt-fn="_closeActionModal">Annuler</button>
-        <button type="button" class="btn-primary vtt-aopt-launch" data-aopt-launch disabled>Lancer</button>
-      </div>
-    </div>`);
-  setModalCloseGuard(() => { _restoreAttackSourceSelection(); return false; });
-  // Marque #modal-box pour le styling spécifique (plus fiable que :has() seul).
-  // Nettoyé à chaque réouverture (au cas où) et au close via observer.
-  const box = document.getElementById('modal-box');
-  if (box) {
-    box.classList.add('modal--aopt');
-    box.classList.remove('modal--atk');   // on revient au grand sélecteur (ex: bouton Retour)
-    const overlay = document.getElementById('modal-overlay');
-    if (overlay && !overlay._aoptObs) {
-      const obs = new MutationObserver(() => {
-        if (!overlay.classList.contains('show')) {
-          box.classList.remove('modal--aopt', 'modal--atk');
-        }
-      });
-      obs.observe(overlay, { attributes: true, attributeFilter: ['class'] });
-      overlay._aoptObs = obs;
-    }
-  }
-  const _aoptRoot = document.querySelector('#modal-box .vtt-aopt-modal');
-  _vttAoptApplyFilters(_aoptRoot);
-  _vttAoptBindControls(_aoptRoot);
+  </div>`);
+  if (!hud) return;
+  const root = hud.firstElementChild;
+  const search = bindActionFilters(root, exOpts.filters);
+  _vttAoptBindControls(root, search);
+  _placeActionHud(hud, src, tgt);
+  root.focus({preventScroll:true});
 }
 
-/**
- * Clavier + sélection + prévisualisation du coût pour la modale ciblée.
- * Interaction hybride : clic sur une carte = lancement direct (via son
- * data-vtt-fn, inchangé) ; clavier = sélection puis ⏎ pour lancer.
- *   1–9 : sélectionne la n-ième carte visible · ↑↓ : navigue la sélection ·
- *   / : focus recherche · ⏎ : lance la carte sélectionnée · Échap : désélectionne
- *   puis ferme. Survol d'une carte → fantôme du coût sur la jauge de mana.
- * Écoute au niveau document seulement tant que la modale est montée ; le handler
- * s'auto-retire dès que la racine quitte le DOM (fermeture, réouverture).
- */
-function _vttAoptBindControls(root) {
-  if (!root || root._aoptCtrlBound) return;
-  root._aoptCtrlBound = true;
-
-  const launchBtn = root.querySelector('[data-aopt-launch]');
-  const recap = root.querySelector('[data-aopt-recap]');
+function _vttAoptBindControls(root, searchInput) {
   const gauges = Array.from(root.querySelectorAll('[data-aopt-res]'));
-  const searchInput = root.querySelector('.vtt-aopt-search-input');
 
-  // Cartes sélectionnables/lançables = cartes d'action visibles et non en recharge.
-  const cards = () => Array.from(root.querySelectorAll('.vtt-action-choice'))
-    .filter(c => !c.hidden && c.offsetParent !== null && !c.disabled && !c.classList.contains('is-cooldown'));
-
-  // Numérote les 9 premières cartes visibles (badge de raccourci 1–9) ; vide les
-  // autres. À rejouer après chaque filtre car l'ordre visible change.
-  const renumber = () => {
-    const vis = cards();
-    root.querySelectorAll('.vtt-action-choice-key').forEach(k => { k.textContent = ''; });
-    vis.slice(0, 9).forEach((c, n) => {
-      const k = c.querySelector('.vtt-action-choice-key');
-      if (k) k.textContent = String(n + 1);
-    });
-  };
+  const cards = () => Array.from(root.querySelectorAll('.vtt-aopt:not([hidden]):enabled'))
+    .filter(card => !card.closest('.vtt-aopt-section[hidden]'));
 
   // Aperçu du coût sur la jauge de la ressource concernée : fantôme (segment rouge
   // ancré à droite) + lecture « −X » + reliquat sur la valeur. Toutes les autres
@@ -8090,195 +8469,74 @@ function _vttAoptBindControls(root) {
     });
   };
 
-  // Nom de la cible (pour le récap) lu depuis le bandeau.
-  const targetName = root.querySelector('.vtt-aopt-actor--target .vtt-aopt-actor-copy strong')?.textContent?.trim();
-
-  const selected = () => root.querySelector('.vtt-action-choice.sel');
-  const select = (card) => {
-    if (!card) return;
-    cards().forEach(c => { if (c !== card) c.classList.remove('sel'); });
-    card.classList.add('sel');
-    card.scrollIntoView({ block: 'nearest' });
-    setGhost(+card.dataset.cost || 0, card.dataset.costRes);
-    const name = card.querySelector('.vtt-action-choice-name')?.textContent?.trim() || 'Action';
-    const kind = card.querySelector('.vtt-action-choice-kind')?.textContent?.trim() || '';
-    const cost = card.querySelector('.vtt-aopt-cost')?.textContent?.trim() || '';
-    const oor = card.classList.contains('is-oor');
-    if (launchBtn) {
-      launchBtn.disabled = false;
-      launchBtn.classList.toggle('is-oor', oor);
-      launchBtn.textContent = `Lancer ${name}`;
-    }
-    if (recap) {
-      const bits = [`<strong>${_esc(name)}</strong>`];
-      if (kind) bits.push(_esc(kind));
-      if (cost) bits.push(_esc(cost));
-      if (targetName) bits.push(`sur ${_esc(targetName)}`);
-      recap.innerHTML = bits.join('<span class="vtt-aopt-footer-dot"></span>') +
-        (oor ? ' <em class="vtt-aopt-footer-warn">hors portée</em>' : '');
-    }
-  };
-  const clearSel = () => {
-    const c = selected();
-    if (c) c.classList.remove('sel');
-    setGhost(0, '');
-    if (launchBtn) { launchBtn.disabled = true; launchBtn.classList.remove('is-oor'); launchBtn.textContent = 'Lancer'; }
-    if (recap) recap.textContent = 'Choisis une action — survole pour prévisualiser son coût.';
-  };
-  const launch = (card) => { if (card && !card.disabled && !card.hidden && card.offsetParent !== null) card.click(); };
-
-  // Survol : prévisualise le coût de la carte survolée ; au départ, on restaure le
-  // fantôme de la carte sélectionnée (ou on masque).
-  root.addEventListener('mouseover', (e) => {
-    const card = e.target.closest?.('.vtt-action-choice');
-    if (card && root.contains(card)) setGhost(+card.dataset.cost || 0, card.dataset.costRes);
+  const preview = card => setGhost(Number(card?.dataset.cost) || 0, card?.dataset.costRes);
+  const cardOf = el => el instanceof Element && root.contains(el) ? el.closest('.vtt-aopt') : null;
+  // Survol, tabulation et flèches partagent le même aperçu. Aucun écouteur global.
+  root.addEventListener('mouseover', e => {
+    const card = cardOf(e.target);
+    if (card && !card.contains(e.relatedTarget)) preview(card);
   });
-  root.addEventListener('mouseout', (e) => {
-    if (e.target.closest?.('.vtt-action-choice')) {
-      const sel = selected();
-      setGhost(sel ? (+sel.dataset.cost || 0) : 0, sel ? sel.dataset.costRes : '');
+  root.addEventListener('mouseout', e => {
+    const card = cardOf(e.target);
+    if (card && !card.contains(e.relatedTarget)) preview(cardOf(document.activeElement));
+  });
+  root.addEventListener('focusin', e => preview(cardOf(e.target)));
+  root.addEventListener('focusout', e => preview(cardOf(e.relatedTarget)));
+  root.addEventListener('keydown', e => {
+    if (e.target.matches('select')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const typing = isTypingTarget(e.target);
+    if (e.key === '/' && !typing && searchInput) {
+      e.preventDefault(); e.stopPropagation(); searchInput.focus(); return;
     }
-  });
-
-  if (launchBtn) launchBtn.addEventListener('click', () => launch(selected()));
-
-  // Re-numéroter après un filtre (clic onglet / portée) ou une recherche. On
-  // laisse d'abord le filtre s'appliquer (dispatch VTT synchrone → rAF suffit).
-  const reflow = () => requestAnimationFrame(() => {
-    renumber();
-    const sel = selected();
-    if (sel && (sel.hidden || sel.offsetParent === null)) clearSel();
-  });
-  root.querySelector('.vtt-aopt-ctrl')?.addEventListener('click', (e) => {
-    if (e.target.closest('.vtt-aopt-tab, .vtt-aopt-spell-scope-btn')) reflow();
-  });
-  searchInput?.addEventListener('input', reflow);
-  renumber();
-
-  const onKey = (e) => {
-    // Auto-nettoyage : la modale a été fermée/réouverte.
-    if (!document.body.contains(root)) { document.removeEventListener('keydown', onKey, true); return; }
-    // Ne rien intercepter hors de cette modale (une autre modale pourrait être au-dessus).
-    if (document.querySelector('#modal-box .vtt-aopt-modal') !== root) return;
-    const typing = document.activeElement === searchInput;
-    // Frappe dans un autre champ (messagerie, mini-fiche…) : les chiffres doivent s'écrire.
-    if (!typing && isTypingTarget(e.target)) return;
-
-    if (e.key === '/' && !typing) { e.preventDefault(); searchInput?.focus(); return; }
-    if (e.key === 'Escape') {
-      if (selected()) { e.preventDefault(); e.stopPropagation(); clearSel(); return; }
-      return; // sinon : laisse la modale se fermer normalement
-    }
-    if (typing && e.key !== 'Enter' && !e.key.startsWith('Arrow')) return;
-
+    const down = e.key === 'ArrowDown', up = e.key === 'ArrowUp';
+    if (typing && !(down || up || e.key === 'Enter')) return;
+    const index = !typing && /^[1-9]$/.test(e.key) ? Number(e.key) - 1 : -1;
+    // Entrée native sur le bouton choisi : ne jamais relancer son clic.
+    if (!down && !up && index < 0 && !(typing && e.key === 'Enter')) return;
+    e.preventDefault(); e.stopPropagation();
     const list = cards();
-    if (!list.length) return;
-    const cur = selected();
-    const idx = cur ? list.indexOf(cur) : -1;
-
-    if (/^[1-9]$/.test(e.key) && !typing) {
-      const n = +e.key - 1;
-      if (n < list.length) { e.preventDefault(); select(list[n]); }
-      return;
-    }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-      e.preventDefault(); select(list[Math.min(list.length - 1, idx < 0 ? 0 : idx + 1)]); return;
-    }
-    if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-      e.preventDefault(); select(list[Math.max(0, idx < 0 ? 0 : idx - 1)]); return;
-    }
-    if (e.key === 'Enter') {
-      if (cur) { e.preventDefault(); launch(cur); }
-    }
-  };
-  document.addEventListener('keydown', onKey, true);
-}
-
-/** Filtre les sections du picker d'actions par tab. '__all' = tout afficher. */
-function _vttAoptFilter(tabId, btn) {
-  const root = btn?.closest('.vtt-aopt-modal') || document.querySelector('.vtt-aopt-modal');
-  if (!root) return;
-  root.querySelectorAll('.vtt-aopt-tab').forEach((b) => {
-    const active = b === btn;
-    b.classList.toggle('is-active', active);
-    b.setAttribute('aria-selected', active ? 'true' : 'false');
+    const current = list.indexOf(e.target);
+    const next = index >= 0 ? index : up ? Math.max(0,current - 1) : Math.min(list.length - 1, current + 1);
+    list[next]?.focus({ preventScroll:true });
+    list[next]?.scrollIntoView({ block:'nearest' });
   });
-  _vttAoptApplyFilters(root);
 }
 
-/** Filtre les options du picker par texte (cherche dans data-name). */
-function _vttAoptSearch(raw, input) {
-  const root = input?.closest('.vtt-aopt-modal') || document.querySelector('.vtt-aopt-modal');
-  if (root) _vttAoptApplyFilters(root, raw);
-}
-
-/** Bascule entre les seuls sorts préparés et tout le grimoire validé. */
-function _vttAoptSpellScope(scope, btn) {
-  const root = btn?.closest('.vtt-aopt-modal') || document.querySelector('.vtt-aopt-modal');
-  if (!root) return;
-  root.querySelectorAll('.vtt-aopt-spell-scope-btn').forEach((b) => {
-    const active = b.dataset.spellScope === scope;
-    b.classList.toggle('is-active', active);
-    b.setAttribute('aria-pressed', active ? 'true' : 'false');
-  });
-  _vttAoptApplyFilters(root);
-}
-
-/** Applique ensemble catégorie, recherche et portée Deck/Tous les sorts. */
-function _vttAoptApplyFilters(root, searchValue) {
-  if (!root) return;
-  const activeTab = root.querySelector('.vtt-aopt-tab.is-active')?.dataset.tab || '__all';
-  const spellScope = root.querySelector('.vtt-aopt-spell-scope-btn.is-active')?.dataset.spellScope || 'deck';
-  const rawSearch = searchValue ?? root.querySelector('.vtt-aopt-search-input')?.value ?? '';
-  const q = _norm(rawSearch);
-  let totalVisible = 0;
-
-  root.querySelectorAll('.vtt-aopt-section').forEach((section) => {
-    let sectionVisible = 0;
-    section.querySelectorAll('.vtt-aopt').forEach((action) => {
-      const matchesDeck = spellScope === 'all' || action.dataset.deckState !== 'out';
-      const matchesSearch = !q || (action.dataset.name || '').includes(q);
-      const visible = matchesDeck && matchesSearch;
-      action.hidden = !visible;
-      if (visible) sectionVisible++;
-    });
-
-    const inTab = activeTab === '__all' || section.dataset.tabId === activeTab;
-    section.hidden = !inTab || sectionVisible === 0;
-    if (inTab) totalVisible += sectionVisible;
-
-    const count = section.querySelector('.vtt-aopt-section-count');
-    if (count) count.textContent = sectionVisible;
-    const sectionTab = [...root.querySelectorAll('.vtt-aopt-tab')]
-      .find(tab => tab.dataset.tab === section.dataset.tabId);
-    const tabCount = sectionTab?.querySelector('.vtt-aopt-tab-cnt');
-    if (tabCount) tabCount.textContent = sectionVisible;
-  });
-
-  const allTabCount = root.querySelector('.vtt-aopt-tab[data-tab="__all"] .vtt-aopt-tab-cnt');
-  if (allTabCount) {
-    allTabCount.textContent = [...root.querySelectorAll('.vtt-aopt-section')]
-      .reduce((sum, section) => sum + [...section.querySelectorAll('.vtt-aopt')].filter(action => !action.hidden).length, 0);
-  }
-  const actionCount = root.querySelector('.vtt-action-count');
-  if (actionCount) actionCount.textContent = `${totalVisible} choix`;
-  _vttAoptCheckEmpty(root);
-}
-
-function _vttAoptCheckEmpty(root = document) {
-  const list = root.querySelector('.vtt-aopt-list');
-  const empty = root.querySelector('.vtt-aopt-empty');
-  if (!list || !empty) return;
-  const anyVisible = !![...list.querySelectorAll('.vtt-aopt-section')].find(section => !section.hidden);
-  empty.hidden = anyVisible;
-}
-
-// Mode de lancer : 3 pastilles inline (− • +) posées sur la ligne de toucher.
-// Ids atk-mode-dis/-normal/-adv conservés (bascule is-active/aria-pressed par _vttSetMode).
+// Les mêmes modes que dans le lanceur. Le résultat tient aussi compte des états.
 function _vttAttackModeControlsHtml() {
-  const b = (m, sym, title) =>
-    `<button type="button" id="atk-mode-${m}" class="vtt-atk-mode-btn${m === 'normal' ? ' is-active' : ''}" data-m="${m}" data-vtt-fn="_vttSetMode" data-vtt-args="${m}" aria-pressed="${m === 'normal'}" title="${title}">${sym}</button>`;
-  return `<span class="vtt-atk-mode" role="group" aria-label="Mode de lancer">${b('dis', '−', 'Désavantage — garde le plus bas')}${b('normal', '•', 'Normal — 1d20')}${b('adv', '+', 'Avantage — garde le plus haut')}</span>`;
+  const button = (mode, label) =>
+    `<button type="button" id="atk-mode-${mode}" class="vtt-atk-mode-btn${mode === 'normal' ? ' is-active' : ''}" data-m="${mode}" data-vtt-fn="_vttSetMode" data-vtt-args="${mode}" aria-pressed="${mode === 'normal'}">${label}</button>`;
+  return `<span class="vtt-atk-mode" role="group" aria-label="Mode de lancer">${button('dis', 'Désavantage')}${button('normal', 'Normal')}${button('adv', 'Avantage')}</span>`;
+}
+
+function _syncAttackModePreview() {
+  const preview = document.querySelector('.vtt-atk-confirm [data-effective-mode]');
+  if (!preview || !_atkCtx) return false;
+  const asked = document.getElementById('atk-mode').value;
+  const { mode, hasAdv, hasDis, contact, cancelled } = _vttActionMode(_atkCtx, asked);
+  const automatic = document.getElementById('atk-mode-normal');
+  const label = hasAdv || hasDis ? 'Auto' : 'Normal';
+  if (automatic.textContent !== label) automatic.textContent = label;
+  const title = { normal: 'Jet normal · 1d20', adv: 'Avantage · meilleur de 2d20', dis: 'Désavantage · plus bas de 2d20' };
+  const charge = _atkCtx.opt.charge && document.querySelector('.vtt-atk-charge strong')?.textContent;
+  const reason = cancelled ? 'Avantage et désavantage s’annulent'
+    : asked === mode ? '' : contact ? 'Ennemi au contact' : charge || 'Effet actif';
+  const value = reason ? `${title[mode]} · ${reason}` : title[mode];
+  const changed = preview.dataset.effectiveMode !== mode;
+  if (preview.textContent !== value) preview.textContent = value;
+  if (changed) preview.dataset.effectiveMode = mode;
+  return changed;
+}
+
+function _syncLiveResolution() {
+  syncDiceActor(_canControlToken);
+  if (!_atkCtx) return;
+  if (_resolutionIssue(_atkCtx)) { _syncResolutionCost(); return; }
+  // Ne pas reconstruire les champs du MJ pendant la saisie si le nombre
+  // de dés n'a pas changé (par exemple quand un allié se déplace).
+  if (_syncAttackModePreview() && _atkCtx.simulation.enabled) _vttRenderActionSimulationFields();
+  else _refreshResolution();
 }
 // Aperçu d'interaction élémentaire (immunité/résistance/faiblesse) — recalculable
 // quand on change l'élément directement dans la modale d'attaque.
@@ -8417,6 +8675,7 @@ function _vttAtkSetElement(elemId) {
   }
   const techniqueSlot = document.getElementById('atk-techniques-slot');
   if (techniqueSlot) techniqueSlot.innerHTML = _vttWeaponTechniquesHtml(ctx.opt);
+  _vttRenderActionSimulationFields();
 }
 
 function _weaponTechniqueEffectParts(technique) {
@@ -8534,29 +8793,33 @@ function _vttWeaponTechniquesHtml(opt) {
     const group = techniques.filter(technique => technique._source === sourceKey);
     if (!group.length) return '';
     const selected = sourceKey === 'weapon' ? _atkCtx?.weaponTechnique : _atkCtx?.damageTechnique;
-    return `<div class="vtt-atk-optrow vtt-atk-techniques" data-technique-source="${sourceKey}" role="group" aria-label="${_esc(label)} optionnelle">
-      <b>${_esc(label)}</b>
-      ${group.map(t => {
-        const detail = [t.description, ..._weaponTechniqueEffectParts(t)].filter(Boolean).join(' · ');
-        const source = t._source === 'damage-type' ? `${t._sourceLabel} · ` : '';
-        const active = selected?._choiceId === t._choiceId;
-        const availability = _vttTechniqueAvailability(
-          t,
-          VS.tokens[_atkCtx?.srcId]?.data,
-          VS.tokens[_atkCtx?.tgtId]?.data,
-          opt,
-        );
-        const availabilityLabel = availability.cooldown > 0 ? ` · recharge ${availability.cooldown}t`
-          : availability.remaining != null ? ` · ${availability.remaining}/${t.maxUses}`
-            : availability.advantageMissing ? ' · avantage requis' : '';
-        return `<button type="button" class="vtt-atk-pick vtt-atk-technique-choice ${active ? 'is-active' : ''}" style="--ec:${t._source === 'damage-type' ? (opt.damageTypeColor || '#f97316') : 'var(--amber)'}" data-technique-id="${_esc(t._choiceId)}"
-          data-vtt-fn="_vttSetWeaponTechnique" data-vtt-args="${sourceKey}|${_esc(t._choiceId)}" aria-pressed="${active ? 'true' : 'false'}"
-          ${availability.available ? '' : 'disabled aria-disabled="true"'} title="${_esc(`${source}${detail || t.label}${availabilityLabel}`)}">${_esc(t.icon || '🎯')} ${_esc(t.label)}${availabilityLabel}</button>`;
-      }).join('')}
-      <em>1 choix dans cette famille · cumulable avec l’autre</em>
-    </div>`;
+    const descriptions = [];
+    const choices = group.map(t => {
+      const detail = [t.description, ..._weaponTechniqueEffectParts(t)].filter(Boolean).join(' · ');
+      descriptions.push(`<dt>${_esc(t.label)}</dt><dd>${_esc(detail)}</dd>`);
+      const active = selected?._choiceId === t._choiceId;
+      const availability = _vttTechniqueAvailability(
+        t, VS.tokens[_atkCtx?.srcId]?.data, VS.tokens[_atkCtx?.tgtId]?.data, opt,
+      );
+      const remaining = availability.remaining;
+      const cost = t.resourceType && t.resourceType !== 'none' && t.resourceCost > 0
+        ? `${t.resourceCost} ${_RES_LABEL[t.resourceType] || t.resourceType}` : '';
+      const state = availability.cooldown > 0 ? `Recharge · ${plural(availability.cooldown,'tour')}`
+        : remaining === 0 ? 'Épuisée' : availability.advantageMissing ? 'Avantage requis'
+        : [cost,remaining == null ? '' : `${remaining}/${t.maxUses}`].filter(Boolean).join(' · ');
+      return `<button type="button" class="vtt-atk-technique-choice" data-technique-id="${_esc(t._choiceId)}"
+        data-vtt-fn="_vttSetWeaponTechnique" data-vtt-args="${sourceKey}|${_esc(t._choiceId)}" aria-pressed="${active}"
+        ${availability.available ? '' : 'disabled'} title="${_esc(detail)}">
+        <span>${_esc(t.label)}</span>${state ? `<small>${_esc(state)}</small>` : ''}
+      </button>`;
+    });
+    return `<section class="vtt-atk-techniques" data-technique-source="${sourceKey}" role="group" aria-label="${_esc(label)}">
+      <strong>${_esc(label)}</strong>
+      <div>${choices.join('')}</div>
+      <details><summary>Effets</summary><dl>${descriptions.join('')}</dl></details>
+    </section>`;
   };
-  return `${renderGroup('weapon', 'Technique d’arme')}${renderGroup('damage-type', 'Technique élémentaire')}`;
+  return renderGroup('weapon','Technique d’arme') + renderGroup('damage-type','Technique élémentaire');
 }
 
 function _vttSetWeaponTechnique(sourceKey, techniqueId) {
@@ -8581,12 +8844,11 @@ function _vttSetWeaponTechnique(sourceKey, techniqueId) {
   }
   ctx[stateKey] = clicked && ctx[stateKey]?._choiceId !== clicked._choiceId ? clicked : null;
   const section = document.querySelector(`.vtt-atk-techniques[data-technique-source="${source}"]`);
-  section?.classList.toggle('has-technique', !!ctx[stateKey]);
   section?.querySelectorAll('.vtt-atk-technique-choice').forEach(btn => {
     const active = btn.dataset.techniqueId === ctx[stateKey]?._choiceId;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btn.setAttribute('aria-pressed', String(active));
   });
+  _vttRenderActionSimulationFields();
 }
 
 function _vttTechniqueSplashTargets(technique, originIds, srcId) {
@@ -8619,22 +8881,19 @@ function _vttTechniqueSplashTargets(technique, originIds, srcId) {
     .map(([id]) => id);
 }
 
-function _vttPickOpt(srcId, tgtId, idx) {
+function _vttPickOpt(srcId, tgtId, idx, zone = null) {
   const opt = _atkOptsCache[`${srcId}__${tgtId}`]?.[+idx];
   if (!opt) return;
   if ((opt.cooldownRemaining || 0) > 0) {
     showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
     return;
   }
-  // Mémorise la modale d'action pour pouvoir y revenir si on annule le sort à une
-  // étape suivante (placement de zone, ciblage, déplacement). Pas sur une ré-entrée
-  // depuis une validation (_mtPending) : on garde la modale d'origine.
-  if (!_mtPending) _actModalReturn = { srcId, tgtId };
-  closeModalDirect();
+  _hideActBar();
+  if (document.getElementById('modal-overlay')?.classList.contains('show')) closeModalDirect();
 
   // Auto-cible le lanceur si l'action est marquée "sur soi" (potions, buffs perso, etc.)
   // → la cible cliquée à l'origine est ignorée, l'effet s'applique au lanceur.
-  if (opt.targetSelf) tgtId = srcId;
+  if (opt.targetSelf && !zone) tgtId = srcId;
 
   // NB : le choix de l'élément (sort multi-noyau OU arme magique) est désormais
   // INTÉGRÉ à la modale d'attaque (sélecteur en haut), plus de modale séparée.
@@ -8650,7 +8909,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
   if (opt.mods?.deplacement && opt.sortIdx !== undefined && !_mtPending) {
     const d = opt.mods.deplacement;
     if (d.mode === 'self') _startSelfMove(srcId, opt, d.cells, !!d.swap);
-    else                   _vttCastPushPull(srcId, tgtId, opt, d);
+    else return _vttCastPushPull(srcId, tgtId, opt, d);
     return;
   }
 
@@ -8662,7 +8921,7 @@ function _vttPickOpt(srcId, tgtId, idx) {
 
   // Sort multi-cibles : entrer en mode de sélection (sauf si on revient d'une validation)
   if ((opt.nbCibles || 1) > 1 && !_mtPending) {
-    _startMultiTarget(srcId, tgtId, opt, +idx);
+    _startMultiTarget(srcId, tgtId, opt);
     return;
   }
 
@@ -8694,101 +8953,62 @@ function _vttPickOpt(srcId, tgtId, idx) {
   const _sigil = _buildCastSigil(src, opt);
 
   const dist    = _tokenAttackDistance(src, tgt);
-  const combatStyle = _combatStyleContext(src, tgt, opt);
   // L'état du dé simulé appartient à cette ouverture de modale uniquement. Il ne
   // doit jamais rester accroché à l'option mise en cache pour une action suivante.
   delete opt._simulatedAction;
   _atkCtx = {
-    srcId, tgtId, opt, lS, lT, allTargets, sigil: _sigil,
-    weaponTechnique: null, damageTechnique: null, combatStyle,
+    srcId, tgtId, opt, lS, lT, allTargets, zone, sigil: _sigil,
+    actorKeys: new Map([srcId, ...(allTargets || [tgtId])].map(id =>
+      [id, rollActorKey(VS.tokens[id]?.data, VS.characters)])),
+    weaponTechnique: null, damageTechnique: null,
     simulation: { enabled: false, values: {} },
   };
-  // Bonus toucher d'enchantement — lu frais sur le lanceur (jamais figé dans l'option)
-  const _touchBuff = _touchBuffOf(src);
-  const atkBase = (opt.toucher !== null && opt.toucher !== undefined ? opt.toucher : (lS.displayAttack ?? 5)) + _touchBuff;
-  const sn      = n => n>0?`+${n}`:n<0?`${n}`:'';
-
-  // ── Cellule formule : ligne principale "dés +TOTAL" + petite légende du détail ──
-  // Évite les longues lignes "1d6 +6 (Int) +2 (Maîtrise)" qui cassaient la mise en
-  // forme : le total est regroupé, la provenance passe en sous-ligne discrète.
-  // Rendu façon maquette « table de jet » : formule (dés mono) sur une ligne, la
-  // provenance passe en sous-ligne LISIBLE (--text-muted, pas --text-dim minuscule).
-  // Le calcul (leadHtml, total, parts) reste inchangé — seule la présentation change.
-  const _mkCell = (leadHtml, total, parts, totalCol) => {
-    const totStr = total ? ` <span class="vtt-atk-mod" style="color:${totalCol}">${sn(total)}</span>` : '';
-    const bd = parts.filter(Boolean).join(' · ');
-    return `<span class="vtt-atk-cell">
-      <span class="vtt-atk-formula">${leadHtml}${totStr}</span>
-      ${bd ? `<span class="vtt-atk-src">${bd}</span>` : ''}
-    </span>`;
-  };
-
-  // ── Formule toucher ────────────────────────────────────────────────
-  let toucherFormula;
-  if (opt.toucherMod !== undefined) {
-    const parts = []; let tot = 0;
-    if (opt.toucherMod)        { tot += opt.toucherMod;      parts.push(`${opt.toucherStatLabel} ${sn(opt.toucherMod)}`); }
-    if (opt.toucherSetBonus)   { tot += opt.toucherSetBonus; parts.push(`${opt.toucherSetBonusLabel || 'Set'} ${sn(opt.toucherSetBonus)}`); }
-    if (_touchBuff>0)          { tot += _touchBuff;          parts.push(`🎯 Ench +${_touchBuff}`); }
-    toucherFormula = _mkCell(`<code style="font-size:.88rem;color:var(--gold)">1d20</code>`, tot, parts, 'var(--gold)');
-  } else {
-    toucherFormula = _mkCell(`<code style="font-size:.88rem;color:var(--gold)">1d20</code>`, atkBase, [], 'var(--text-muted)');
-  }
-
-  // ── Formule dégâts / soin ────────────────────────────────────────────
-  const dmgAccent = opt.isHeal ? '#22c38e' : '#ef4444';
-  const _dmgIcon = `<span id="atk-dmgtype-ic" style="font-size:.85rem;color:${opt.damageTypeColor||'#9ca3af'}">${opt.damageTypeIcon||''}</span>`;
-  let degatsFormula;
-  if (opt.noDamage) {
-    degatsFormula = _mkCell(`<span style="font-size:.82rem;color:#9ca3af">sans dégâts</span>`, 0, ['effets à l’impact seulement'], '#9ca3af');
-  } else if (opt.rawDice !== undefined) {
-    const parts = []; let tot = 0;
-    if (opt.formulaFixedBonus) { tot += opt.formulaFixedBonus; parts.push(`Formule ${sn(opt.formulaFixedBonus)}`); }
-    if (opt.dmgStatMod)        { tot += opt.dmgStatMod;     parts.push(`${opt.dmgStatLabel} ${sn(opt.dmgStatMod)}`); }
-    if (opt.maitriseBonus>0)   { tot += opt.maitriseBonus;  parts.push(`Maîtrise +${opt.maitriseBonus}`); }
-    if (opt.dmgSetBonus)       { tot += opt.dmgSetBonus;    parts.push(`${opt.dmgSetBonusLabel || 'Set'} ${sn(opt.dmgSetBonus)}`); }
-    if (opt.mjAlwaysMax) {
-      const maxVal = _maxEffectDisplay(opt.rawDice, tot);
-      degatsFormula = _mkCell(`${_dmgIcon} <code style="font-size:.88rem;color:${dmgAccent}">${_esc(maxVal)}</code>`, 0, [`effet max de ${opt.rawDice}${tot ? ` ${sn(tot)}` : ''}`], dmgAccent);
-    } else {
-      degatsFormula = _mkCell(`${_dmgIcon} <code style="font-size:.88rem;color:${dmgAccent}">${opt.rawDice}</code>`, tot, parts, dmgAccent);
-    }
-  } else {
-    const displayDice = _effectDisplay(opt, opt.dice);
-    const detail = opt.mjAlwaysMax ? [`effet max de ${opt.dice}`] : [];
-    degatsFormula = _mkCell(`${_dmgIcon} <code style="font-size:.88rem;color:${dmgAccent}">${_esc(displayDice)}</code>`, 0, detail, dmgAccent);
-  }
-
-  // Bloc central conditionnel selon le type
   const isCastOnly = opt.isCaSort || opt.isUtil;
-  const btnColor   = opt.isHeal ? '#22c38e' : isCastOnly ? '#b47fff' : 'var(--gold)';
-  const btnFg      = opt.isHeal || isCastOnly ? '#fff' : '#1a1a1a';
-  const btnLabel   = opt.isMana ? '💙 Régénérer !' : opt.isHeal ? '💚 Soigner !' : isCastOnly ? '✨ Activer !' : '🎲 Lancer !';
-  // Champ de tiroir « Ajuster » (label + stepper). Ids INCHANGÉS : _vttRollAttack les
-  // relit par getElementById ; le tiroir reste dans le DOM (masqué en CSS) une fois replié.
-  const _bonusInput = (id, label, title, extra = '') => `
-    <label class="vtt-atk-fld" title="${_esc(title)}">
-      <span>${_esc(label)}</span>
+  const needsNatural = !opt.autoHit && (!isCastOnly || castNeedsRoll(opt));
+  const effectDice = _parseDice(opt.rawDice || opt.dice);
+  const sn = n => n > 0 ? `+${n}` : String(n);
+  const _mkCell = (value, parts = []) => `<div class="vtt-resolution-value">${value}</div>
+    ${parts.length ? `<small>${parts.map(_esc).join(' · ')}</small>` : ''}`;
+  const expression = (kind, parts) => `<div class="vtt-resolution-readout">
+    <output data-expression="${kind}" aria-live="polite"></output>
+    <small data-outcome="${kind}"></small>
+  </div>${parts.length ? `<small class="vtt-resolution-source">${parts.map(_esc).join(' · ')}</small>` : ''}`;
+  const parts = [];
+  if (opt.toucherMod) parts.push(`${opt.toucherStatLabel || 'Base'} ${sn(opt.toucherMod)}`);
+  if (opt.toucherSetBonus) parts.push(`${opt.toucherSetBonusLabel || 'Set'} ${sn(opt.toucherSetBonus)}`);
+  const baseTouch = opt.toucher == null || opt.isHeal ? 0
+    : opt.toucher - (opt.toucherMod || 0) - (opt.toucherSetBonus || 0);
+  if (baseTouch) parts.push(`Base ${sn(baseTouch)}`);
+  if (!opt.isHeal && _touchBuffOf(src)) parts.push(`Enchantement ${sn(_touchBuffOf(src))}`);
+  const toucherFormula = expression('hit', parts);
+  const effectParts = [];
+  if (opt.formulaFixedBonus) effectParts.push(`Formule ${sn(opt.formulaFixedBonus)}`);
+  if (opt.dmgStatMod) effectParts.push(`${opt.dmgStatLabel || 'Base'} ${sn(opt.dmgStatMod)}`);
+  if (opt.maitriseBonus) effectParts.push(`Maîtrise ${sn(opt.maitriseBonus)}`);
+  if (opt.dmgSetBonus) effectParts.push(`${opt.dmgSetBonusLabel || 'Set'} ${sn(opt.dmgSetBonus)}`);
+  const degatsFormula = opt.noDamage ? _mkCell('Sans dégâts', ['Effets à l’impact seulement'])
+    : isCastOnly ? _mkCell(_esc(_effectDisplay(opt, opt.dice) || 'Activation'))
+    : expression('effect', effectParts);
+  const btnLabel = opt.isMana ? 'Régénérer' : opt.isHeal ? 'Soigner' : isCastOnly ? 'Activer' : 'Lancer le jet';
+  // Réglages immédiatement accessibles ; les valeurs sont relues à la validation.
+  const _bonusInput = (id, label, title, min = -99, max = 99) => `
+    <div class="vtt-atk-fld" title="${_esc(title)}">
+      <label for="${id}">${_esc(label)}</label>
       <span class="vtt-atk-step">
-        <button type="button" data-vtt-fn="_vttAtkBonusStep" data-vtt-args="${id}|-1" data-vtt-blur title="Retirer 1">−</button>
-        <input type="number" id="${id}" value="0" ${extra} data-vtt-fn="_vttRollAttack" data-vtt-on="keydown-enter">
-        <button type="button" data-vtt-fn="_vttAtkBonusStep" data-vtt-args="${id}|1" data-vtt-blur title="Ajouter 1">+</button>
+        <button type="button" data-vtt-fn="_vttAtkBonusStep" data-vtt-args="${id}|-1" aria-label="Retirer 1 · ${_esc(label)}">−</button>
+        <input type="number" id="${id}" inputmode="numeric" value="0" min="${min}" max="${max}" step="1" autocomplete="off">
+        <button type="button" data-vtt-fn="_vttAtkBonusStep" data-vtt-args="${id}|1" aria-label="Ajouter 1 · ${_esc(label)}">+</button>
       </span>
-    </label>`;
-  // Ligne de jet compacte (maquette « table de jet ») : icône · libellé + formule +
-  // provenance · (mode + Ajuster) ; tiroir de steppers replié dessous. `fields` présent
-  // ⇒ ligne ajustable (bouton Ajuster + tiroir). `mode` = pastilles inline (ligne toucher).
-  const _atkRow = ({ c, icon, label, formulaHtml, hint = '', mode = '', fields = '' }) => `
-    <div class="vtt-atk-row" style="--c:${c}" data-atk-row>
-      <span class="vtt-atk-rico">${_esc(icon)}</span>
-      <span class="vtt-atk-rbody">
-        <span class="vtt-atk-rlbl">${_esc(label)}</span>
-        ${formulaHtml}
-        ${hint ? `<span class="vtt-atk-hint">${hint}</span>` : ''}
-      </span>
-      ${(mode || fields) ? `<span class="vtt-atk-rend">${mode}${fields ? `<button type="button" class="vtt-atk-adjbtn" data-atk-adj aria-expanded="false">Ajuster <s>▾</s></button>` : ''}</span>` : ''}
-      ${fields ? `<div class="vtt-atk-drawer">${fields}<button type="button" class="vtt-atk-reset" data-vtt-fn="_vttAtkBonusReset" data-vtt-blur aria-hidden="true" tabindex="-1">Réinitialiser</button></div>` : ''}
     </div>`;
+  const _atkRow = ({ label, formulaHtml, hint = '', kind = 'other', fields = '' }) => `
+    <section class="vtt-resolution-column" data-atk-row="${kind}">
+      <header><span>${_esc(label)}</span>
+        ${fields ? `<button type="button" class="vtt-atk-reset" data-vtt-fn="_vttAtkBonusReset" data-vtt-args="$this" disabled aria-label="Réinitialiser · ${_esc(label)}" title="Réinitialiser · ${_esc(label)}">${_vttToolIcon('undo')}</button>` : ''}
+      </header>
+      ${formulaHtml}
+      ${hint ? `<div class="vtt-resolution-hint">${hint}</div>` : ''}
+      ${fields ? `<div class="vtt-resolution-control">${fields}</div>` : ''}
+    </section>`;
 
   // ── Preview d'interaction (immunité / résistance / faiblesse / absorption) ──
   // Aperçu donné pour l'attaque offensive uniquement, et seulement si la cible
@@ -8824,8 +9044,8 @@ function _vttPickOpt(srcId, tgtId, idx) {
     const lead = isEtat
       ? `<code>${_esc(_afflEtatLabel(opt.afflictionEtatId, opt.afflictionElement))}</code>`
       : `<code>🩸 ${_esc(opt.afflictionDotFormula || '')}</code>`;
-    utilBlock = _atkRow({ c:'var(--crimson)', icon:opt.icon, label:'Sur échec du JS',
-      formulaHtml:_mkCell(lead, 0, isEtat ? [] : ['par tour'], 'var(--crimson)') });
+    utilBlock = _atkRow({ kind:'damage', label:'Sur échec de la sauvegarde',
+      formulaHtml:_mkCell(lead, isEtat ? [] : ['par tour']) });
     utilNotes.push(['save', `🛡 JS ${statLbl} DD ${dd}`]);
     if (isWeak) utilNotes.push(['weak', `💢 dégâts ×2 de cet élément`]);
     else if (!isEtat) utilNotes.push(['weak', `🩸 DoT ${_esc(opt.afflictionDotFormula || '')}/tour`]);
@@ -8836,38 +9056,37 @@ function _vttPickOpt(srcId, tgtId, idx) {
       : opt.enchantMode === 'toucher'     ? `🎯 +${_esc(String(opt.mods?.enchantToucher?.bonus ?? '?'))} au toucher`
       : opt.enchantMode === 'deplacement' ? `👢 +${_esc(String(opt.mods?.enchantMove?.bonusCells ?? '?'))} déplacement`
       : `⚔️ +${_esc(opt.enchantFormula || '1d4+2')} / arme alliée`;
-    utilBlock = _atkRow({ c:'var(--amber)', icon:opt.icon, label:"Buff sur l'allié — pas de JS",
-      formulaHtml:_mkCell(`<code>${effectLbl}</code>`, 0, [], 'var(--amber)') });
+    utilBlock = _atkRow({ label:"Effet sur l’allié",
+      formulaHtml:_mkCell(`<code>${effectLbl}</code>`) });
   }
 
-  // Champs de tiroir « Ajuster » par ligne de jet (ids inchangés).
-  const _hitFields = `
-    ${_bonusInput('atk-bonus-hit', 'Bonus au jet', 'Bonus / malus fixe ajouté au d20')}
-    ${_bonusInput('atk-bonus-hit-dice', 'd20 en plus', 'd20 supplémentaires, sommés au résultat', 'min="-9" max="20"')}`;
-  const _dmgFields = opt.isHeal ? `
-    ${_bonusInput('atk-bonus-dmg', opt.isMana ? 'Bonus aux PM' : 'Bonus au soin', 'Bonus / malus fixe')}
-    ${_bonusInput('atk-bonus-dmg-dice', opt.isMana ? 'Dés de PM' : 'Dés de soin', 'Dés supplémentaires, même type de dé', 'min="-9" max="20"')}`
-    : `
-    ${_bonusInput('atk-bonus-dmg', 'Bonus dégâts', 'Bonus / malus fixe aux dégâts')}
-    ${_bonusInput('atk-bonus-dmg-dice', 'Dés en plus', 'Dés supplémentaires aux dégâts, même type de dé', 'min="-9" max="20"')}`;
+  const hitFields = _bonusInput('atk-bonus-hit', 'Bonus fixe', 'Bonus ou malus au jet de toucher')
+    + _bonusInput('atk-bonus-hit-dice', 'D20 ajoutés', 'Additionnés ou soustraits au d20 retenu, sans changer le dé naturel', -9, 20);
+  const effectFields = _bonusInput('atk-bonus-dmg', opt.isHeal ? 'Bonus au soin' : 'Bonus fixe', 'Bonus ou malus appliqué à l’effet')
+    + (effectDice ? _bonusInput('atk-bonus-dmg-dice', `D${effectDice.sides} ajoutés`, 'Ajuster le nombre de dés de l’effet', Math.max(-9, 1 - effectDice.n), 20) : '');
+  const effect = (isAffCast || isEnchCast) ? utilBlock : _atkRow({
+    kind:opt.isHeal ? 'heal' : 'damage',
+    label:isCastOnly || opt.noDamage ? 'Effet' : opt.isMana ? 'Mana restauré' : opt.isHeal ? 'Soin' : 'Dégâts',
+    formulaHtml:degatsFormula,
+    fields:isCastOnly || opt.noDamage ? '' : effectFields,
+  });
+  const accuracy = !needsNatural ? '' : isCastOnly ? _atkRow({
+    label:'Activation', formulaHtml:_mkCell('1d20', ['Échec sur un 1 naturel']),
+  }) : _atkRow({
+    kind:'hit', label:opt.isHeal ? 'Jet de soin' : 'Toucher', formulaHtml:toucherFormula, fields:hitFields,
+  });
+  const modeBar = needsNatural ? `<div class="vtt-resolution-mode">${_vttAttackModeControlsHtml()}
+    <small data-effective-mode aria-live="polite"></small></div>`
+    : opt.autoHit ? '<div class="vtt-resolution-auto">Réussite automatique · aucun jet de toucher</div>' : '';
+  const centerBlock = accuracy + effect;
 
-  const centerBlock = (isAffCast || isEnchCast) ? utilBlock
-    : isCastOnly ? _atkRow({ c:'var(--arcane)', icon:opt.icon, label:'Effet', formulaHtml:degatsFormula })
-    : opt.isHeal ? `
-      ${_atkRow({ c:'var(--gold)', icon:'🎯', label:opt.isMana ? 'Jet de régénération' : 'Jet de soin', formulaHtml:toucherFormula, hint:'DD 2 — sert surtout au critique / échec critique', mode:_vttAttackModeControlsHtml(), fields:_hitFields })}
-      ${_atkRow({ c:'var(--emerald)', icon:opt.isMana ? '💙' : '💚', label:opt.isMana ? 'PM régénérés' : 'Soin produit', formulaHtml:degatsFormula, fields:_dmgFields })}
-    ` : `
-      ${_atkRow({ c:'var(--gold)', icon:'🎯', label:'Jet pour toucher', formulaHtml:toucherFormula, mode:_vttAttackModeControlsHtml(), fields:_hitFields })}
-      ${_atkRow({ c:'var(--crimson)', icon:'⚔️', label:'Dégâts infligés', formulaHtml:degatsFormula, fields:_dmgFields })}
-    `;
 
-  const targetTone = opt.isHeal ? 'is-heal' : 'is-target';
   const _selfCast = tgtId === srcId;
   const _srcName = _esc(lS?.displayName ?? src?.name ?? 'Lanceur');
   const _tgtName = _esc((allTargets && allTargets.length > 1) ? `${allTargets.length} cibles` : (lT?.displayName ?? tgt?.name ?? 'Cible'));
   const _distTxt = _selfCast ? 'sur soi' : `${plural(dist, 'case')}`;
-  const _kindRaw = String(opt.actionType || opt.actionMode || opt.modeAction || opt._itemAction?.actionType || '').toLowerCase();
-  const _typeTag = _kindRaw.includes('bonus') ? 'Action bonus' : (_kindRaw.includes('reac') || _kindRaw.includes('réac')) ? 'Réaction' : 'Action';
+  const kind = actionKind(opt);
+  const _typeTag = kind === 'bonus' ? 'Action bonus' : kind === 'reaction' ? 'Réaction' : 'Action';
 
   // Cible(s) supplémentaires en multi-cibles (liste sous la ligne de contexte).
   const targetChips = allTargets && allTargets.length > 1 ? `
@@ -8883,8 +9102,8 @@ function _vttPickOpt(srcId, tgtId, idx) {
 
   // Chips de la ligne de contexte : coût + portée + (zone / multi-cibles éventuels).
   let _costChip = '';
-  if (opt.pmCost > 0) _costChip = `<span class="vtt-atk-chip pm">🔮 ${opt.pmCost} ${_esc(_RES_LABEL[_optCostRes(opt)] || 'PM')}</span>`;
-  else if (opt.pmCost === 0 && opt.basePm > 0) _costChip = `<span class="vtt-atk-chip pm">🔮 Gratuit</span>`;
+  if (opt.pmCost > 0) _costChip = `<span class="vtt-atk-chip pm">${opt.pmCost} ${_esc(_RES_LABEL[_optCostRes(opt)] || 'PM')}</span>`;
+  else if (opt.pmCost === 0 && opt.basePm > 0) _costChip = `<span class="vtt-atk-chip pm">Gratuit</span>`;
   let _extraChip = '';
   if (opt.zoneW > 0 || opt.zoneH > 0) {
     const zoneIcon = opt.zoneShape === 'cross' ? '✕' : opt.zoneShape === 'cone' ? '🔺' : opt.zoneShape === 'ring' ? '◯' : opt.zoneShape === 'line' ? '▬' : opt.zoneShape === 'diamond' ? '◇' : '📐';
@@ -8892,120 +9111,128 @@ function _vttPickOpt(srcId, tgtId, idx) {
   } else if ((opt.nbCibles || 1) > 1) {
     _extraChip = `<span class="vtt-atk-chip">🎯 ${opt.nbCibles} cibles</span>`;
   }
-  // Objet consommable requis : chip 🧪 (rouge « missing » si le lanceur ne l'a pas).
-  let _consChip = '';
-  if (opt.consumable?.nom) {
-    const _need = Math.max(1, parseInt(opt.consumable.qty) || 1);
-    const _have = _spellConsumableCount(srcChar, opt.consumable);
-    const _missing = !!srcChar && _have < _need;   // PNJ sans inventaire → chip neutre
-    const _qtyLbl = _need > 1 ? ` ×${_need}` : '';
-    const _req = opt.consumable.required ? 'obligatoire' : 'optionnel';
-    _consChip = `<span class="vtt-atk-chip consumable${_missing ? ' missing' : ''}" title="Objet ${_req} : ${_esc(opt.consumable.nom)} (${_have}/${_need} en inventaire)">🧪 ${_esc(opt.consumable.nom)}${_qtyLbl}${_missing ? ` (${_have}/${_need})` : ''}</span>`;
-  }
 
   // Bande de notes : pills + runes + effet(s) Affliction/Enchantement + note de raté +
   // interaction élémentaire + description (dépliable). Les conteneurs à id restent
   // présents (mis à jour par _vttAtkSetElement au changement d'élément).
-  const _pills = _vttSpellPills(opt);
+  const _pills = _vttSpellPills(opt, { resolving:true });
   const _runes = _vttSpellRuneChips(opt, srcChar);
   const _utilNotesHtml = utilNotes.map(([cls, txt]) => `<span class="vtt-atk-note ${cls}">${txt}</span>`).join('');
-  const _styleRules = combatStyle?.style ? normalizeCombatStyle(combatStyle.style).rules : null;
-  const _styleNotesHtml = [
-    combatStyle?.modifiers?.hasDis ? '<span class="vtt-atk-note weak">↘ Désavantage automatique · ennemi au contact du lanceur</span>' : '',
-    combatStyle?.modifiers?.hasAdv ? '<span class="vtt-atk-note free">↗ Avantage automatique · ennemi au contact du lanceur</span>' : '',
-    _styleRules?.opportunityAttack === 'allow' ? '<span class="vtt-atk-note">↪ Réaction d’opportunité · sortie de portée</span>' : '',
-    _styleRules?.opportunityAttack === 'forbid' ? '<span class="vtt-atk-note weak">⊘ Attaque d’opportunité indisponible</span>' : '',
-  ].join('');
   const _notesHtml = `
     ${_pills.length ? `<span class="cs-spellcard-tags">${_pills.join('')}</span>` : ''}
     ${_runes}
     ${_utilNotesHtml}
-    ${_styleNotesHtml}
     <span id="atk-miss-note">${_atkMissNoteHtml(opt)}</span>
     <span id="atk-interaction">${_atkInteractionHtml(opt)}</span>
-    ${opt.actionDescription ? `<details class="vtt-atk-desc"><summary>ℹ️ Description</summary><p>${_esc(opt.actionDescription)}</p></details>` : ''}`;
+    ${opt.actionDescription ? `<details class="vtt-atk-desc"><summary>Description</summary><p>${_esc(opt.actionDescription)}</p></details>` : ''}`;
 
   // Le MJ peut fixer les valeurs naturelles pour tester une vraie action de
   // personnage. Les bonus, la CA, les coûts et les effets restent résolus par le
   // flux normal ; le résultat est public, marqué « simulé » et exclu des stats.
-  const _hasSimulatableDice = !isAffCast && (
-    (!isCastOnly && (!opt.mjAlwaysMax || !opt.autoHit))
-    || (isEnchCast && !opt.autoHit)
-  );
+  const _hasSimulatableDice = needsNatural || (!isCastOnly && !opt.noDamage && !opt.mjAlwaysMax && effectDice);
+  // L'élan est un choix avant le lancer, au même titre que les techniques.
+  // Ne jamais réutiliser la décision d'un jet précédent sur une option en cache.
+  opt.charge = false;
+  const charge = src.beastId && (opt.portee || 1) <= 1 && !_selfCast && !opt.isHeal && !isCastOnly
+    ? beastChargeTrait(VS.bestiary[src.beastId]?.traits) : null;
+  let chargeChoice = '';
+  if (charge) {
+    const { tfxShort } = makeCreatureText({ damageTypes: VS.damageTypes, conditions: CONDITION_LIBRARY });
+    const effects = charge.fx.filter(f => beastAttackScopeMatches(f.portee, { isMelee:true }))
+      .map(tfxShort).filter(Boolean).join(' · ');
+    if (effects) chargeChoice = `<label class="vtt-atk-charge">
+      <input type="checkbox" data-atk-charge>
+      <span><strong>${_esc(charge.nom || 'Charge')}</strong>
+        <small>Élan d’au moins ${plural(charge.cases, 'case')} vers la cible</small></span>
+      <b>${_esc(effects)}</b></label>`;
+  }
   const _simulationHtml = STATE.isAdmin && _hasSimulatableDice ? `
     <section class="vtt-atk-simulation" data-atk-simulation>
       <button type="button" class="vtt-atk-sim-toggle" data-vtt-fn="_vttAtkSimToggle" aria-pressed="false">
-        <span>🧪 Dé simulé MJ</span><small>Valeurs publiques · statistiques ignorées</small>
+        <span>Fixer les dés · MJ</span><small>Choisir les résultats</small>
       </button>
       <div class="vtt-atk-sim-body" data-atk-sim-body hidden>
-        <p>Choisis les valeurs naturelles. Les bonus et les règles de l’action s’appliquent normalement.</p>
+        <p data-sim-status role="status"></p>
         <div class="vtt-atk-sim-fields" data-atk-sim-fields></div>
       </div>
     </section>` : '';
 
-  openModal('⚔️ Résoudre l’action', `
-    <div class="vtt-form vtt-atk-confirm" style="--atk-accent:${btnColor};--atk-fg:${btnFg}">
-      <header class="vtt-atk-ctx">
-        <button type="button" class="vtt-atk-back" data-vtt-fn="_vttBackToAtk" title="Retour au choix d'action">←</button>
-        <span class="vtt-atk-aico">${_esc(opt.icon)}</span>
-        <span class="vtt-atk-ctxmain">
-          <span class="vtt-atk-ctxname"><b title="${_esc(opt.label)}">${_esc(opt.label)}</b><span class="vtt-atk-tag">${_typeTag}</span><span id="atk-elem-badge">${_atkElemBadgeHtml(opt)}</span></span>
-          <span class="vtt-atk-route"><span class="vtt-atk-route-source"><small>Lanceur</small> <b>${_srcName}</b></span><i>→</i><span class="vtt-atk-tgt ${targetTone}">${_tgtName}</span><i>·</i>${_distTxt}</span>
-        </span>
-        <span class="vtt-atk-ctxres">${_costChip}${_consChip}${_extraChip}<span class="vtt-atk-chip ok">à portée</span></span>
+  const participant = (name, image, role) => `<span class="vtt-atk-person">
+    ${image ? `<img src="${_esc(image)}" alt="">` : ''}
+    <span><small>${role}</small><strong title="${name}">${name}</strong></span></span>`;
+  const multi = allTargets?.length > 1;
+  const path = _selfCast && !multi ? participant(_srcName, lS?.displayImage, 'Sur soi')
+    : `${participant(_srcName, lS?.displayImage, 'Lanceur')}
+       <span class="vtt-atk-direction" aria-hidden="true">→</span>
+       ${participant(_tgtName, multi ? '' : lT?.displayImage, multi ? 'Cibles' : 'Cible')}`;
+  const techniqueChoices = _vttWeaponTechniquesHtml(opt);
+  openModal(opt.label || 'Résoudre l’action', `
+    <div class="vtt-atk-confirm" tabindex="-1" data-modal-initial-focus>
+      <header class="vtt-resolution-intro">
+        <div class="vtt-resolution-cost">
+          <span class="vtt-resolution-tag">${_typeTag}</span>
+          ${!multi && !_selfCast ? `<span class="vtt-atk-distance">${_distTxt}</span>` : ''}
+          <small id="vtt-atk-turn" data-actor="${_esc(srcId)}" data-usage="${actionTurnField(kind)}" role="status" hidden></small>
+          <span id="atk-elem-badge">${_atkElemBadgeHtml(opt)}</span>${_costChip}${_extraChip}
+        </div>
+        <div class="vtt-atk-path">${path}</div>
       </header>
       ${targetChips}
 
       ${elemSelectorHtml ? `<div class="vtt-atk-opts vtt-atk-opts--elem">${elemSelectorHtml}</div>` : ''}
 
-      <div class="vtt-atk-rows" data-atk-rows>${centerBlock}</div>
+      ${modeBar}
+      ${chargeChoice}
+      <div class="vtt-resolution-rows" data-atk-rows>${centerBlock}</div>
 
-      ${(elemSelectorHtml || _vttWeaponTechniquesHtml(opt)) ? `<div class="vtt-atk-opts"><div id="atk-techniques-slot">${_vttWeaponTechniquesHtml(opt)}</div></div>` : ''}
+      ${(elemSelectorHtml || techniqueChoices) ? `<div class="vtt-atk-opts"><div id="atk-techniques-slot">${techniqueChoices}</div></div>` : ''}
 
-      <div class="vtt-atk-notes">${_notesHtml}</div>
+      <div class="vtt-resolution-notes">${_notesHtml}</div>
       ${_simulationHtml}
 
       <input type="hidden" id="atk-mode" value="normal">
       <footer class="vtt-atk-footer">
-        <span class="vtt-atk-ftk"><kbd>⏎</kbd> lancer <kbd>Échap</kbd> retour</span>
-        <button type="button" class="btn-secondary" data-vtt-fn="_vttBackToAtk">Retour</button>
-        <button type="button" class="vtt-atk-launch" data-vtt-fn="_vttRollAttack">${btnLabel}</button>
+        <span id="vtt-atk-budget" role="status" hidden></span>
+        <button type="button" class="btn-secondary" data-vtt-fn="_vttBackToAtk">${zone ? 'Replacer' : _actModalReturn ? 'Retour' : 'Annuler'}</button>
+        <button type="button" class="vtt-atk-launch" data-shortcut="${/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ ↵' : 'Ctrl ↵'}" title="Valider · Ctrl + Entrée" aria-keyshortcuts="Control+Enter Meta+Enter" data-label="${btnLabel}" data-vtt-fn="_vttRollAttack">${btnLabel}</button>
       </footer>
     </div>`);
+  _syncRollTurnHints();
   _vttAtkBindResolve(document.querySelector('#modal-box .vtt-atk-confirm'));
   _vttRenderActionSimulationFields();
+  _placeResolutionPanel();
   // Toute fermeture du sélecteur (bouton, croix, Échap ou clic sur l'overlay)
   // rend la sélection au lanceur. La cible n'est qu'un contexte temporaire.
-  setModalCloseGuard(() => { _restoreAttackSourceSelection(); return false; });
-  // Cette modale (jet) n'est PAS le grand sélecteur d'actions : on bascule sur une
-  // largeur ajustée au formulaire (.modal--atk) et on retire la large .modal--aopt
-  // (héritée car l'overlay n'est pas masqué entre les deux) → plus de boîte 808px
-  // avec un formulaire étroit qui flotte.
-  const _mb = document.getElementById('modal-box');
-  if (_mb) { _mb.classList.remove('modal--aopt'); _mb.classList.add('modal--atk'); }
+  setModalCloseGuard(() => {
+    if (_atkCtx) { _atkCtx = null; _restoreAttackSourceSelection(); }
+    return false;
+  });
+
 }
 
 function _restoreAttackSourceSelection() {
   const srcId = _attackSrc;
   const src = VS.tokens[srcId]?.data;
-  if (srcId && src && _canControlToken(src) && VS.selected !== srcId) _select(srcId);
+  _clearTargetRings();
+  if (srcId && src && _canControlToken(src) && src.pageId === VS.activePage?.id) _select(srcId);
 }
-// Rouvre la modale d'action mémorisée (après annulation d'un sort en cours). Renvoie
-// true si une modale a été rouverte. La cible peut avoir disparu → _execAttack gère.
+// Retourne au bon acteur et au bon onglet, même si la cible est partie.
 function _vttReturnToActions() {
   const ret = _actModalReturn;
   _actModalReturn = null;
-  if (!ret || !VS.tokens[ret.srcId]?.data) return false;
-  if (ret.tgtId != null && ret.tgtId !== ret.srcId && !VS.tokens[ret.tgtId]?.data) {
-    _execAttack(ret.srcId, null);   // cible partie → on rouvre en « action d'abord »
-  } else {
-    _execAttack(ret.srcId, ret.tgtId);
-  }
+  if (!ret) return false;
+  const src = VS.tokens[ret.srcId]?.data, tgt = VS.tokens[ret.tgtId]?.data;
+  if (!src || src.pageId !== VS.activePage?.id || !_canControlToken(src) || VS.selected !== ret.srcId) return false;
+  const visible = tgt && tgt.pageId === src.pageId && (STATE.isAdmin || VS.tokens[ret.tgtId]?.shape?.visible());
+  _execAttack(ret.srcId, visible ? ret.tgtId : null, { only:ret.only, filters:ret.filters });
   return true;
 }
 
 function _vttCancelAtk() { _atkCtx=null; _restoreAttackSourceSelection(); closeModalDirect(); }
-function _closeActionModal() { _restoreAttackSourceSelection(); closeModalDirect(); }
+function _closeActionModal() {
+  _hideActBar();
+  _restoreAttackSourceSelection();
+}
 
 /** Affiche le sélecteur d'élément pour une arme magique. */
 function _vttPickElement(srcId, tgtId, optIdx, elementId) {
@@ -9031,9 +9258,15 @@ function _vttPickElement(srcId, tgtId, optIdx, elementId) {
 /** Retourne à la liste de sélection d'attaque sans annuler le combat. */
 function _vttBackToAtk() {
   const ctx = _atkCtx;
-  closeModalDirect();
+  // Ce n’est pas une fermeture : le garde annulerait le parcours à restaurer.
+  clearModalCloseGuard();
   _atkCtx = null;
-  if (ctx) _execAttack(ctx.srcId, ctx.tgtId);
+  closeModalDirect();
+  if (ctx?.zone && VS.tokens[ctx.srcId]?.data.pageId === VS.activePage?.id) {
+    _resumeZone(ctx.zone.placement);
+    return;
+  }
+  if (ctx && !_vttReturnToActions()) _restoreAttackSourceSelection();
 }
 
 /** Met à jour le toggle Désavantage / Normal / Avantage. */
@@ -9057,47 +9290,44 @@ function _vttSetMode(mode) {
     const slot = document.getElementById('atk-techniques-slot');
     if (slot) slot.innerHTML = _vttWeaponTechniquesHtml(_atkCtx.opt);
   }
+  _syncAttackModePreview();
   _vttRenderActionSimulationFields();
 }
 
-function _vttActionEffectiveMode(ctx, requestedMode = 'normal') {
-  const src = VS.tokens[ctx?.srcId]?.data;
-  const tgt = VS.tokens[ctx?.tgtId]?.data;
-  const opt = ctx?.opt || {};
-  if (!src) return requestedMode;
+function _vttActionMode(ctx, requestedMode = 'normal') {
+  const src = VS.tokens[ctx.srcId]?.data;
+  const tgt = VS.tokens[ctx.tgtId]?.data;
+  const opt = ctx.opt;
+  if (!src) return { mode:requestedMode };
+  const activation = castNeedsRoll(opt);
+  const conditions = _conditionsAttackMods(src, (opt.isHeal || activation) ? null : tgt, opt);
+  const style = activation ? {} : _combatStyleContext(src, tgt, opt).modifiers;
+  return { ...resolutionMode(opt, requestedMode, conditions, style),
+    contact:style.hasAdv || style.hasDis };
+}
 
-  // L'enchantement suit sa règle historique : les états automatiques ne
-  // remplacent le mode que lorsque le MJ n'a pas forcé avantage/désavantage.
-  if (opt.isEnchant) {
-    if (requestedMode !== 'normal') return requestedMode;
-    const cond = _conditionsAttackMods(src, null, opt);
-    if (cond.hasAdv && !cond.hasDis) return 'adv';
-    if (cond.hasDis && !cond.hasAdv) return 'dis';
-    return 'normal';
-  }
-
-  const cond = _conditionsAttackMods(src, opt.isHeal ? null : tgt, opt);
-  const style = _combatStyleContext(src, tgt, opt).modifiers;
-  const hasAdv = requestedMode === 'adv' || cond.hasAdv || style.hasAdv;
-  const hasDis = requestedMode === 'dis' || cond.hasDis || style.hasDis;
-  if (hasAdv && hasDis) return 'normal';
-  if (hasAdv) return 'adv';
-  if (hasDis) return 'dis';
-  return 'normal';
+// Une seule plage critique pour le résumé, les dés imposés et le vrai jet.
+// Techniques et traits offensifs n’élargissent pas les soins ni les activations.
+function _actionCritThreshold(src, opt, techniques = []) {
+  const attack = !opt.isHeal && !opt.isCaSort && !opt.isUtil;
+  const bonus = _conditionCritRangeBonusOf(src) + _armorSetCritRangeBonusOf(src)
+    + (attack ? techniqueCritRangeBonus(techniques) : 0);
+  const ceiling = attack ? _beastSelfTraitMods(src)?.critMin ?? 20 : 20;
+  return Math.max(2, Math.min(20, (opt.mods?.chance?.rc ?? 20) - bonus, ceiling));
 }
 
 function _vttActionSimulationSpec(ctx = _atkCtx) {
   if (!ctx?.opt) return null;
   const opt = ctx.opt;
   const requestedMode = document.getElementById('atk-mode')?.value || 'normal';
-  const mode = _vttActionEffectiveMode(ctx, requestedMode);
+  const { mode } = _vttActionMode(ctx, requestedMode);
   const isCastOnly = opt.isCaSort || opt.isUtil;
-  const hasHitRoll = !opt.autoHit && (!isCastOnly || opt.isEnchant);
+  const hasHitRoll = !opt.autoHit && (!isCastOnly || castNeedsRoll(opt));
   const hitCount = hasHitRoll ? (mode === 'normal' ? 1 : 2) : 0;
-  const bonusHitDice = !isCastOnly ? Math.abs(parseInt(document.getElementById('atk-bonus-hit-dice')?.value, 10) || 0) : 0;
-  const bonusDmgDice = !isCastOnly ? (parseInt(document.getElementById('atk-bonus-dmg-dice')?.value, 10) || 0) : 0;
+  const bonusHitDice = Math.abs(adjustment(document.getElementById('atk-bonus-hit-dice')));
+  const bonusDmgDice = adjustment(document.getElementById('atk-bonus-dmg-dice'));
   let effect = null;
-  if (!isCastOnly && !opt.mjAlwaysMax) {
+  if (!isCastOnly && !opt.noDamage && !opt.mjAlwaysMax) {
     const baseFormula = opt.rawDice || opt.dice;
     const parsed = _parseDice(baseFormula);
     if (parsed) effect = {
@@ -9111,7 +9341,7 @@ function _vttActionSimulationSpec(ctx = _atkCtx) {
     hitCount,
     extraHitCount: bonusHitDice,
     effect,
-    critThreshold: Math.max(2, Math.min(20, (opt.mods?.chance?.rc ?? 20) - _conditionCritRangeBonusOf(VS.tokens[ctx.srcId]?.data) - _armorSetCritRangeBonusOf(VS.tokens[ctx.srcId]?.data))),
+    critThreshold: _actionCritThreshold(VS.tokens[ctx.srcId]?.data,opt,[ctx.weaponTechnique,ctx.damageTechnique].filter(Boolean)),
     maximizeCritical: !!opt.mods?.chance,
   };
 }
@@ -9120,6 +9350,18 @@ function _vttAtkSimToggle() {
   if (!STATE.isAdmin || !_atkCtx?.simulation) return;
   _atkCtx.simulation.enabled = !_atkCtx.simulation.enabled;
   _vttRenderActionSimulationFields();
+  // Recaler une seule fois à l'ouverture du volet, jamais à chaque +/−.
+  const box = document.getElementById('modal-box');
+  if (!box?.querySelector('.vtt-resolution-grip[data-moved]')) _placeResolutionPanel();
+  if (_atkCtx.simulation.enabled) {
+    const field = box?.querySelector('[data-atk-sim-fields] input');
+    const body = box?.querySelector('#modal-body');
+    if (field && body) {
+      const foot = box.querySelector('.vtt-atk-footer');
+      const overflow = field.getBoundingClientRect().bottom + 10 - foot.getBoundingClientRect().top;
+      if (overflow > 0) body.scrollTop += overflow;
+    }
+  }
 }
 
 function _vttAtkSimSet(key, input) {
@@ -9127,11 +9369,38 @@ function _vttAtkSimSet(key, input) {
   // Conserver la chaîne telle qu'elle est saisie empêche le classique « 20 »
   // transformé en « 02 » par un rerender entre les deux frappes.
   _atkCtx.simulation.values[String(key)] = input.value;
-  input.classList.toggle('is-invalid', input.value !== '' && normalizeSimulatedNatural(input.value, Number(input.max)) == null);
+  _syncSimulationStatus(input.closest('[data-atk-simulation]'));
+}
+
+// Conserver les champs pendant la frappe, notamment devant « 10 » et
+// « 20 ». Les dés ignorés ne bloquent jamais la validation.
+function _syncSimulationStatus(box, spec = _vttActionSimulationSpec()) {
+  const status=box?.querySelector('[data-sim-status]');
+  if (!status || !spec) return;
+  const inputs=[...box.querySelectorAll('[data-atk-sim-fields] input')];
+  const hit=inputs.filter(el=>el.dataset.vttArgs.startsWith('hit.')).map(el=>normalizeSimulatedNatural(el.value,20));
+  const kept=keptNatural(hit,spec.mode);
+  const crit=kept!=null && kept>=spec.critThreshold;
+  let missing=0;
+  for (const el of inputs) {
+    const key=el.dataset.vttArgs;
+    const required=key.startsWith('crit.') ? crit : !(kept===1 && key.startsWith('effect.'));
+    el.required=required;
+    el.tabIndex=required ? 0 : -1;
+    const bad=normalizeSimulatedNatural(el.value,Number(el.max))==null;
+    el.classList.toggle('is-invalid',required && bad && el.value!=='');
+    if (required && bad) missing++;
+    el.closest('.vtt-atk-sim-group').classList.toggle('is-optional',!required);
+  }
+  const state=missing ? `${missing} dé${missing>1?'s':''} à renseigner` : 'Prêt à appliquer';
+  const label=kept===1?'Échec critique':crit?'Critique':'Dé retenu';
+  status.textContent=inputs.length ? (kept==null ? state : `${label} : ${kept} · ${state}`) : '';
+  status.dataset.tone=kept===1?'fail':crit?'crit':missing?'pending':'ready';
 }
 
 function _vttRenderActionSimulationFields() {
   const root = document.querySelector('#modal-box .vtt-atk-confirm');
+  _refreshResolution(root);
   const box = root?.querySelector('[data-atk-simulation]');
   if (!box || !_atkCtx?.simulation) return;
   const { enabled, values } = _atkCtx.simulation;
@@ -9139,7 +9408,10 @@ function _vttRenderActionSimulationFields() {
   const body = box.querySelector('[data-atk-sim-body]');
   toggle?.classList.toggle('is-active', enabled);
   toggle?.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+  if (toggle) toggle.querySelector('small').textContent = enabled ? 'Effets appliqués, hors statistiques' : 'Choisir les résultats';
   if (body) body.hidden = !enabled;
+  const launch = root.querySelector('.vtt-atk-launch');
+  launch.textContent = enabled ? 'Appliquer le jet simulé' : launch.dataset.label;
   if (!enabled) return;
 
   const spec = _vttActionSimulationSpec();
@@ -9151,11 +9423,12 @@ function _vttRenderActionSimulationFields() {
   addGroup(spec.mode === 'adv' ? 'Jet avec avantage' : spec.mode === 'dis' ? 'Jet avec désavantage' : 'Jet naturel', 'hit', spec.hitCount, 20);
   addGroup('d20 supplémentaires', 'extra', spec.extraHitCount, 20);
   addGroup('Dés de l’effet', 'effect', spec.effect?.n, spec.effect?.sides);
-  if (!spec.maximizeCritical) addGroup('Relance critique', 'crit', spec.effect?.n, spec.effect?.sides, true);
+  if (spec.hitCount && !spec.maximizeCritical) addGroup('Relance critique', 'crit', spec.effect?.n, spec.effect?.sides, true);
 
   const total = groups.reduce((sum, group) => sum + group.count, 0);
   const fields = box.querySelector('[data-atk-sim-fields]');
   if (!fields) return;
+  box.querySelector('[data-sim-status]').textContent = '';
   if (!groups.length) {
     fields.innerHTML = '<span class="vtt-atk-sim-empty">Cette action ne lance aucun dé naturel.</span>';
     return;
@@ -9173,6 +9446,7 @@ function _vttRenderActionSimulationFields() {
         return `<label><small>d${group.sides}${group.count > 1 ? ` · ${index + 1}` : ''}</small><input type="number" inputmode="numeric" dir="ltr" min="1" max="${group.sides}" value="${_esc(String(value))}" data-vtt-fn="_vttAtkSimSet" data-vtt-on="input" data-vtt-args="${key}|$this" aria-label="${group.title} d${group.sides} ${index + 1}"></label>`;
       }).join('')}</div>
     </div>`).join('');
+  _syncSimulationStatus(box,spec);
 }
 
 function _vttResolveActionSimulation(ctx = _atkCtx) {
@@ -9185,13 +9459,13 @@ function _vttResolveActionSimulation(ctx = _atkCtx) {
     if (required && result.some(value => value == null)) throw new RangeError(`Renseigne chaque d${sides} simulé (${key === 'hit' ? 'jet naturel' : key === 'extra' ? 'd20 supplémentaire' : key === 'effect' ? 'effet' : 'critique'}).`);
     return result;
   };
-  const potentialCritDice = spec?.effect && !spec.maximizeCritical ? spec.effect.n : 0;
+  const potentialCritDice = spec?.hitCount && spec.effect && !spec.maximizeCritical ? spec.effect.n : 0;
   if (!spec || spec.hitCount + spec.extraHitCount + (spec.effect?.n || 0) + potentialCritDice > MAX_SIMULATED_DICE) {
     throw new RangeError(`Le dé simulé accepte au maximum ${MAX_SIMULATED_DICE} dés.`);
   }
   const hit = read('hit', spec.hitCount, 20);
   const extra = read('extra', spec.extraHitCount, 20);
-  const kept = !hit.length ? null : spec.mode === 'adv' ? Math.max(...hit) : spec.mode === 'dis' ? Math.min(...hit) : hit[0];
+  const kept = keptNatural(hit,spec.mode);
   const fumble = kept === 1;
   const critical = kept != null && kept >= spec.critThreshold;
   const effect = spec.effect && !fumble ? read('effect', spec.effect.n, spec.effect.sides) : [];
@@ -9212,75 +9486,152 @@ function _vttAtkBonusStep(id, delta = 0) {
   _vttRenderActionSimulationFields();
 }
 
-/**
- * Contrôleur local de la modale de jet : dépliage du tiroir « Ajuster » et pastille
- * ambre d'ajustement affichée DANS la formule quand un bonus ≠ 0 (replié ≠ caché).
- * Les steppers passent par _vttAtkBonusStep (dispatch global) ; on ne duplique pas sa
- * logique — on relit les 4 champs après coup et on synchronise l'affichage.
- */
-function _vttAtkBindResolve(root) {
-  if (!root || root._atkBound) return;
-  root._atkBound = true;
+// Un seul calcul pour l’aperçu à l’ouverture, les touches +/− et les techniques.
+function _resolutionIssue(ctx) {
+  for (const [id, key] of ctx.actorKeys) {
+    const token = VS.tokens[id]?.data;
+    const source = id === ctx.srcId;
+    if (!token || token.pageId !== VS.activePage?.id || (!STATE.isAdmin && (token.visible === false || !VS.tokens[id].shape?.visible()))
+        || (source && !_canControlToken(token))) {
+      return source ? 'Lanceur indisponible.' : 'Cible indisponible.';
+    }
+    if (!key || key !== rollActorKey(token, VS.characters)) {
+      return source ? 'Lanceur modifié. Reprends l’action.' : 'Cible modifiée. Vise à nouveau.';
+    }
+  }
+  return '';
+}
 
-  const syncRow = (row) => {
-    if (!row) return;
-    let fixed = 0, dice = 0, hasHit = false;
-    row.querySelectorAll('.vtt-atk-drawer input').forEach(inp => {
-      const v = parseInt(inp.value, 10) || 0;
-      if (/hit/.test(inp.id)) hasHit = true;
-      if (/-dice$/.test(inp.id)) dice = v; else fixed = v;
-    });
-    const active = fixed !== 0 || dice !== 0;
-    const formula = row.querySelector('.vtt-atk-formula');
-    let pill = formula?.querySelector('.vtt-atk-adj');
-    if (active && formula) {
-      if (!pill) { pill = document.createElement('span'); pill.className = 'vtt-atk-adj'; formula.appendChild(pill); }
-      const dtxt = dice ? `${dice > 0 ? '+' : ''}${dice}d${hasHit ? '20' : 'é'}` : '';
-      const ftxt = fixed ? `${fixed > 0 ? '+' : ''}${fixed}` : '';
-      pill.textContent = [dtxt, ftxt].filter(Boolean).join(' ');
-    } else if (pill) { pill.remove(); }
-    const adjBtn = row.querySelector('[data-atk-adj]');
-    if (adjBtn) adjBtn.classList.toggle('is-on', active || row.classList.contains('open'));
+function _syncResolutionCost() {
+  const ctx = _atkCtx;
+  if (!ctx) return;
+  const src = VS.tokens[ctx.srcId]?.data;
+  const issue = _resolutionIssue(ctx);
+  const { error, label } = issue ? { error:issue }
+    : _resolutionCost(src,ctx.opt,[ctx.weaponTechnique,ctx.damageTechnique].filter(Boolean));
+  const summary = document.getElementById('vtt-atk-budget');
+  if (!summary) return error;
+  const message = error || label || '';
+  if (summary.textContent !== message) summary.textContent = message;
+  summary.hidden = !message;
+  summary.classList.toggle('is-error',!!error);
+  summary.closest('footer').querySelector('.vtt-atk-launch').disabled = !!error;
+  return error;
+}
+
+function _refreshResolution(root = document.querySelector('.vtt-atk-confirm')) {
+  const ctx = _atkCtx;
+  if (!root || !ctx) return;
+  const { opt, lS } = ctx;
+  const src = VS.tokens[ctx.srcId]?.data;
+  if (!src) return;
+  const techniques = [ctx.weaponTechnique,ctx.damageTechnique].filter(Boolean);
+  _syncResolutionCost();
+  for (const row of root.querySelectorAll('[data-atk-row]')) {
     const reset = row.querySelector('.vtt-atk-reset');
-    if (reset) {
-      // Le bouton garde toujours sa ligne dans la grille : seule sa visibilité
-      // change. Le stepper ne saute donc plus sous la souris au premier clic.
-      reset.classList.toggle('is-visible', active);
-      reset.setAttribute('aria-hidden', active ? 'false' : 'true');
-      reset.tabIndex = active ? 0 : -1;
+    const inputs = [...row.querySelectorAll('.vtt-resolution-control input')];
+    if (reset) reset.disabled = !inputs.some(el => adjustment(el));
+    for (const input of inputs) {
+      const n = adjustment(input);
+      input.classList.toggle('has-value', n !== 0);
+      input.previousElementSibling.disabled = n <= Number(input.min);
+      input.nextElementSibling.disabled = n >= Number(input.max);
     }
-  };
-  const syncAll = () => root.querySelectorAll('.vtt-atk-row').forEach(syncRow);
+    const output = row.querySelector('[data-expression]');
+    if (!output) continue;
+    const hint = row.querySelector('[data-outcome]');
+    const fixed = adjustment(inputs[0]), extra = adjustment(inputs[1]);
+    if (output.dataset.expression === 'hit') {
+      const base = opt.isHeal ? (opt.toucherMod || 0) + (opt.toucherSetBonus || 0)
+        : (opt.toucher ?? lS.displayAttack ?? 5) + _touchBuffOf(src) + techniqueAccuracy(techniques);
+      output.value = hitExpression(base + fixed, extra);
+      const critical = _actionCritThreshold(src,opt,techniques);
+      hint.textContent = opt.isHeal ? `Échec : 1 · Critique : ${critical}${critical < 20 ? '+' : ''}` : `Critique dès ${critical} naturel`;
+    } else {
+      const base = _optionFixedBonus(opt) + (opt.isHeal ? 0 : (opt.typeRules?.dmgBonus || 0) - techniqueDamageMalus(techniques));
+      const value = opt.rawDice || opt.dice;
+      const preview = effectEstimate(_parseDice(value), value, base + fixed, extra, opt.mjAlwaysMax);
+      output.value = preview.formula;
+      hint.textContent = preview.range ? preview.range + (/^\d/.test(preview.range) ? (opt.isHeal ? ' avant plafond' : ' avant effets') : '') : '';
+    }
+  }
+}
 
-  root.addEventListener('click', (e) => {
-    const adj = e.target.closest('[data-atk-adj]');
-    if (adj) {
-      const row = adj.closest('.vtt-atk-row');
-      const open = row.classList.toggle('open');
-      adj.setAttribute('aria-expanded', open ? 'true' : 'false');
-      syncRow(row);
-      return;
-    }
-    // Stepper ou « Réinitialiser » : re-synchroniser après le handler global.
-    if (e.target.closest('.vtt-atk-reset')) { requestAnimationFrame(syncAll); return; }
-    if (e.target.closest('.vtt-atk-step button')) {
-      const row = e.target.closest('.vtt-atk-row');
-      requestAnimationFrame(() => syncRow(row));
+// Une seule mesure à l’ouverture puis au redimensionnement de la carte.
+// Les ajustements et les détails du MJ grandissent sous le titre sans le déplacer.
+function _placeResolutionPanel(offset = null) {
+  const box = document.querySelector('#modal-box:has(.vtt-atk-confirm,.vtt-inv-picker)');
+  if (!box || !VS.stage) return;
+  if (!offset) box.style.removeProperty('--roll-top');
+  const view = VS.stage.container().getBoundingClientRect();
+  const dock = document.getElementById('vtt-fiche-dock');
+  const bottom = dock?.offsetHeight && getComputedStyle(dock).visibility !== 'hidden'
+    ? Math.min(view.bottom, dock.getBoundingClientRect().top) : view.bottom;
+  box.querySelector('.vtt-resolution-grip')?.toggleAttribute('data-moved', !!offset);
+  if (!offset && bottom >= 400 && box.querySelector('.vtt-atk-confirm')) {
+    box.style.setProperty('--roll-bottom', Math.floor(bottom) + 'px');
+  } else box.style.removeProperty('--roll-bottom');
+  const {left,top} = resolutionPosition(
+    {left:view.left, width:view.width, top:view.top, bottom}, box.getBoundingClientRect(),
+    {width:window.innerWidth, height:window.innerHeight}, offset,
+  );
+  box.style.setProperty('--roll-left', left + 'px');
+  box.style.setProperty('--roll-top', top + 'px');
+}
+
+// La poignée appartient à ce jet : le prochain openModal remplace le titre
+// et emporte les écouteurs, sans toucher à la croix ni aux autres modales.
+function _bindResolutionGrip(root) {
+  const box = root.closest('#modal-box');
+  const title = box?.querySelector('#modal-title-text');
+  if (!title) return;
+  const grip = document.createElement('span');
+  grip.className = 'vtt-resolution-grip';
+  grip.title = 'Glisser pour déplacer · Double-clic pour recentrer';
+  grip.append(...title.childNodes);
+  title.append(grip);
+  let drag;
+  grip.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || !e.isPrimary || window.innerWidth <= 640) return;
+    const rect = box.getBoundingClientRect();
+    grip.setPointerCapture(e.pointerId);
+    drag = { id:e.pointerId, x:e.clientX - rect.left, y:e.clientY - rect.top };
+  });
+  grip.addEventListener('pointermove', e => {
+    if (drag?.id === e.pointerId && grip.hasPointerCapture(e.pointerId)) {
+      _placeResolutionPanel({left:e.clientX - drag.x, top:e.clientY - drag.y});
     }
   });
-  root.addEventListener('input', (e) => {
-    if (e.target.matches?.('.vtt-atk-drawer input')) {
-      syncRow(e.target.closest('.vtt-atk-row'));
-      _vttRenderActionSimulationFields();
+  grip.addEventListener('lostpointercapture', () => { drag = null; });
+  grip.addEventListener('dblclick', () => _placeResolutionPanel());
+}
+
+function _vttAtkBindResolve(root) {
+  if (!root) return;
+  _bindResolutionGrip(root);
+  _syncAttackModePreview();
+  root.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing || e.repeat) return;
+    e.preventDefault();
+    root.querySelector('.vtt-atk-launch')?.click();
+  });
+  const field = '.vtt-resolution-control input';
+  root.addEventListener('input', e => {
+    if (e.target.matches(field)) _vttRenderActionSimulationFields();
+  });
+  root.addEventListener('change', e => {
+    if (e.target.matches('[data-atk-charge]') && _atkCtx) {
+      _atkCtx.opt.charge = e.target.checked;
+      _vttSetMode(root.querySelector('#atk-mode').value);
     }
+    if (e.target.matches(field)) e.target.value = adjustment(e.target);
   });
 }
 
-function _vttAtkBonusReset() {
-  document.querySelectorAll('.vtt-atk-drawer input').forEach(input => {
-    input.value = '0';
-    input.classList.remove('has-value');
-  });
+function _vttAtkBonusReset(button) {
+  const row = button?.closest('[data-atk-row]');
+  if (!row) return;
+  row.querySelectorAll('input').forEach(input => { input.value = '0'; });
   _vttRenderActionSimulationFields();
 }
 
@@ -9336,48 +9687,21 @@ function _clearRemoteLines() {
   VS.layers.token?.batchDraw();
 }
 
-/** Affiche ou met à jour le HUD flottant. */
 function _mtRefreshHud() {
-  const existing = document.getElementById('vtt-mt-hud');
-  if (existing) existing.remove();
   if (!_mtCtx) return;
-
-  const { opt, targets, maxTargets } = _mtCtx;
-  const names = targets.map(id => {
-    const td = VS.tokens[id]?.data;
-    return td ? (_live(td).displayName ?? td.name ?? id) : id;
+  const { srcId, opt, targets, maxTargets } = _mtCtx;
+  const chips = targets.map(id => {
+    const target = VS.tokens[id]?.data;
+    const label = _esc(target && _live(target).displayName || 'Cible');
+    return `<button type="button" class="vtt-chosen" data-vtt-fn="_mtToggleTarget" data-vtt-args="${_esc(id)}" aria-label="Retirer ${label}">${label} ×</button>`;
+  }).join('');
+  _targetGuide({
+    id:'vtt-mt-hud', srcId, label:opt.label, step:'Cibles',
+    info:`${targets.length} / ${maxTargets}`, cancel:'_mtCancel',
+    targets:chips ? `<div class="vtt-selected-targets">${chips}</div>` : '',
+    hint:'Sélectionne les cibles sur la carte.',
+    actions:`<button type="button" class="vtt-target-accept" data-vtt-fn="_mtValidate" ${!targets.length ? 'disabled' : ''}>Valider (${targets.length})</button>`,
   });
-  const remaining = maxTargets - targets.length;
-
-  const div = document.createElement('div');
-  div.id = 'vtt-mt-hud';
-  div.className = 'vtt-mt-hud';
-  div.innerHTML = `
-    <div class="vtt-mt-hud-header">
-      <span>${_esc(opt.icon)} <strong>${_esc(opt.label)}</strong></span>
-      <span class="vtt-mt-hud-count">${targets.length} / ${maxTargets}</span>
-    </div>
-    <div class="vtt-mt-hud-chips">
-      ${names.map(n => `<span class="vtt-mt-chip vtt-mt-chip--sel">${_esc(n)}</span>`).join('')}
-      ${remaining > 0 ? `<span class="vtt-mt-chip vtt-mt-chip--empty">+${plural(remaining, 'cible')}</span>` : ''}
-    </div>
-    <div class="vtt-mt-hud-hint">Cliquez sur les tokens cibles · Entrée = valider</div>
-    <div class="vtt-mt-hud-actions">
-      <button type="button" class="vtt-mt-btn-cancel" data-vtt-fn="_mtCancel">✕ Annuler</button>
-      <button type="button" class="vtt-mt-btn-validate" data-vtt-fn="_mtValidate"
-        ${targets.length === 0 ? 'disabled' : ''}>✓ Valider (${targets.length})</button>
-    </div>`;
-  document.body.appendChild(div);
-
-  // Entrée = valider
-  const _hudKey = e => {
-    if (_vttIsTypingTarget(e.target)) return;
-    if (e.key === 'Enter') _mtValidate();
-    if (e.key === 'Escape') _mtCancel();
-  };
-  div._hudKey = _hudKey;
-  document.addEventListener('keydown', _hudKey, { once: false });
-  div._removeKey = () => document.removeEventListener('keydown', _hudKey);
 }
 
 /** Broadcast l'état du ciblage à tous les clients via Firestore. */
@@ -9405,7 +9729,6 @@ function _mtClear(broadcast = true) {
   _zoneClear();
   _clearTargetRings();
   const hud = document.getElementById('vtt-mt-hud');
-  if (hud?._removeKey) hud._removeKey();
   hud?.remove();
   _mtClearLines();
   _mtCtx = null;
@@ -9417,9 +9740,9 @@ function _mtClear(broadcast = true) {
 }
 
 /** Entre en mode ciblage pour un sort multi-cibles. */
-function _startMultiTarget(srcId, firstTgtId, opt, optIdx) {
+function _startMultiTarget(srcId, firstTgtId, opt) {
   _mtClear(false);
-  _mtCtx = { srcId, opt, optIdx, targets: [firstTgtId], maxTargets: opt.nbCibles, lines: new Map() };
+  _mtCtx = { srcId, opt, targets: [firstTgtId], maxTargets: opt.nbCibles, lines: new Map() };
 
   const srcData = VS.tokens[srcId]?.data, tgtData = VS.tokens[firstTgtId]?.data;
   if (srcData && tgtData) {
@@ -9450,14 +9773,7 @@ function _mtToggleTarget(tgtId) {
       return;
     }
     const srcData = VS.tokens[srcId]?.data, tgtData = VS.tokens[tgtId]?.data;
-    if (srcData && tgtData) {
-      const portee = _mtCtx.opt.portee || 1;
-      const dist = _tokenAttackDistance(srcData, tgtData, portee);
-      if (dist > portee) {
-        showNotif(`Hors de portée (${dist}c — portée du sort : ${portee}c)`, 'error');
-        return;
-      }
-    }
+    if (!_isAimTargetInRange(srcId, tgtId, _mtCtx.opt)) return;
     targets.push(tgtId);
     _setTargetRing(tgtId, _targetTone(srcId, tgtId, !!(_mtCtx.opt.isHeal || _mtCtx.opt.isEnchant || _mtCtx.opt.isRegen)));
     if (srcData && tgtData) {
@@ -9470,42 +9786,92 @@ function _mtToggleTarget(tgtId) {
   _mtBroadcast();
 }
 
-function _mtCancel() { _mtClear(); showNotif('Ciblage annulé', 'info'); _vttReturnToActions(); }
+function _mtCancel() { _mtClear(); _vttReturnToActions(); }
 
 function _mtValidate() {
   if (!_mtCtx || _mtCtx.targets.length === 0) return;
-  const { srcId, opt, optIdx, targets } = _mtCtx;
-
-  // Stocker les cibles avant de vider le contexte
+  const { srcId, opt, targets } = _mtCtx;
+  const invalid = targets.find(id => !_isAimTargetInRange(srcId, id, opt));
+  if (invalid) {
+    _mtToggleTarget(invalid);
+    return;
+  }
+  // La première cible peut avoir changé. Comme pour une zone, réutiliser l’action
+  // choisie (élément compris) sans reconstruire le catalogue du personnage.
   _mtPending = [...targets];
-  _mtClear(true);
-
-  // Rouvrir le modal d'attaque pour cette sélection (en sautant le re-ciblage)
-  // On utilise la première cible comme tgtId pour l'affichage modal
-  const firstTgt = targets[0];
-  const cacheKey = `${srcId}__${firstTgt}`;
-  // Le cache peut ne pas exister pour firstTgt si ce n'est pas la cible initiale
-  // → on reconstruire le cache pour cette cible
-  const src = VS.tokens[srcId]?.data; if (!src) { _mtPending = null; return; }
-  const tgtData = VS.tokens[firstTgt]?.data; if (!tgtData) { _mtPending = null; return; }
-  const options = _buildAttackOptions(src);
-  const inRange = options.filter(o => _tokenAttackDistance(src, tgtData, o.portee) <= o.portee);
-  _atkOptsCache[cacheKey] = inRange;
-  // Réutilise l'option DÉJÀ résolue (élément multi-noyau choisi, spellElementChoices
-  // effacé) au lieu de l'option fraîchement reconstruite : sinon le picker d'élément
-  // se redéclencherait → boucle élément/cibles, et l'élément choisi serait perdu.
-  _atkOptsCache[cacheKey][optIdx] = opt;
-
-  // Appeler _vttPickOpt — _mtPending non null empêche la re-entrée en mode ciblage
-  _vttPickOpt(srcId, firstTgt, optIdx);
+  _mtClear();
+  _atkOptsCache[`${srcId}__${targets[0]}`] = [opt];
+  _vttPickOpt(srcId, targets[0], 0);
 }
 
 // ── Zone AoE ──────────────────────────────────────────────────────────
 
+// Une seule empreinte pour l'aperçu, la validation et le contrôle avant le jet.
+// Pour une dispersion, on parcourt chaque pion une seule fois (zones superposées).
+function _zoneFootprint({srcId, opt, x, y, wPx, hPx, coneDirManual, coneDirEff}) {
+  const shape = opt.zoneShape || 'rect';
+  const layout = shape === 'cone' ? _coneLayout(srcId, x, y, wPx, hPx, coneDirManual || coneDirEff)
+    : { w:wPx, h:hPx, dir:null };
+  return { x, y, w:layout.w, h:layout.h, shape, coneDir:layout.dir, cellSize:CELL };
+}
+
+function _zoneTargets(srcId, opt, zones) {
+  const hits = zones.map(({x,y,w,h,shape,coneDir,cellSize}) => ({x, y, width:w, height:h, shape, coneDir, cellSize}));
+  const targets = [];
+  for (const [id, entry] of Object.entries(VS.tokens)) {
+    const data = entry.data;
+    const inSight = STATE.isAdmin || !!entry.shape?.visible();
+    if (!canTargetZoneToken(data, opt, { isCaster:id === srcId, pageId:VS.activePage?.id, isAdmin:STATE.isAdmin, inSight })) continue;
+    const {w,h} = _tokenDims(data);
+    const token = { col:data.col, row:data.row, width:w, height:h };
+    if (hits.some(hit => tokenFootprintIntersectsZone(token, hit))) targets.push(id);
+  }
+  return targets;
+}
+
+function _zoneMarkerOnly(opt) {
+  const appliesAffliction = opt.isAffliction && (
+    (opt.afflictionMode === 'dot' && String(opt.afflictionDotFormula || '').trim())
+    || (opt.afflictionMode === 'etat' && opt.afflictionEtatId)
+  );
+  return opt.isUtil && !opt.isHeal && !opt.isRegen && !opt.isEnchant && !opt.isCaSort
+    && !appliesAffliction && !opt.mods?.invocation && !opt.mods?.sentinelle;
+}
+
+function _zoneReach(opt) {
+  const cells = parseInt(opt?.portee, 10);
+  return Number.isFinite(cells) ? Math.max(0,cells) : 1;
+}
+
+function _zoneRange(src, opt, zones) {
+  const center = _tokenCenter(src);
+  const reach = _zoneReach(opt);
+  const distance = Math.max(...zones.map(z => _zoneCenterDistCells(center,z.x,z.y,reach)));
+  return { distance, reach, tooFar:distance > reach };
+}
+
+// La pose a déjà été montrée, pas encore jouée. Rendre la main sans relancer
+// le sort, consommer de PM, ni envoyer d'animation aux autres participants.
+function _resumeZone(placement) {
+  _zoneCtx = placement;
+  _zoneCtx.placed = placement.limit === 1 || placement.placements.length === placement.limit;
+  _zoneCtx.waiting = !_zoneCtx.placed && !!placement.placements.length;
+  _buildZonePreview();
+  _showZoneHud();
+}
+
+function _zoneHasChanged(ctx, src) {
+  const { zones } = ctx.zone;
+  if (_zoneRange(src, ctx.opt, zones).tooFar) return 'Le lanceur s’est éloigné. Replace la zone.';
+  const current = _zoneTargets(ctx.srcId, ctx.opt, zones);
+  const before = new Set(ctx.allTargets);
+  return current.length !== before.size || current.some(id => !before.has(id))
+    ? 'Les cibles ont changé. Vérifie la zone avant de lancer.' : '';
+}
+
 /** Supprime la prévisualisation zone et son HUD. */
 function _zoneClear() {
   const hud = document.getElementById('vtt-zone-hud');
-  if (hud?._removeKey) hud._removeKey();
   hud?.remove();
   _zonePreview?.destroy();
   _zonePreview = null;
@@ -9517,18 +9883,22 @@ function _zoneClear() {
 /** Dessine une zone posée (déjà validée en attente de résolution) — plus discrète
  *  que le fantôme actif, pour qu'on voie ce qui est déjà placé. Renvoie un groupe
  *  Konva positionné en absolu. */
-function _zoneDroppedGroup(K, v) {
+function _zoneDroppedGroup(K, v, index) {
   const g = new K.Group({ x: v.x, y: v.y, listening: false, name: 'zone-dropped' });
-  const zv = v.zoneVisual || {};
-  const wPx = zv.w || v.wPx, hPx = zv.h || v.hPx;
-  const shp = zv.shape || 'rect';
-  const col = v.color || '#60a5fa';
+  const wPx = v.w, hPx = v.h;
+  const shp = v.shape || 'rect';
+  const col = '#60a5fa';
   const style = { fill: col + '3a', stroke: col, strokeWidth: 2, shadowColor: col, shadowBlur: 5, shadowOpacity: 0.5, listening: false };
   if (shp === 'rect') {
     g.add(new K.Rect({ x: -wPx / 2, y: -hPx / 2, width: wPx, height: hPx, ...style, cornerRadius: 3 }));
   } else {
-    for (const cell of _zoneCellRects(K, wPx, hPx, shp, zv.coneDir || 'down', style)) g.add(cell);
+    for (const cell of _zoneCellRects(K, wPx, hPx, shp, v.coneDir || 'down', style)) g.add(cell);
   }
+  // Repère numéroté : celui annoncé par le sélecteur d'invocations.
+  const x = -wPx / 2 + 11, y = -hPx / 2 + 11;
+  g.add(new K.Circle({ x, y, radius:14, fill:'#14283f', stroke:col, strokeWidth:1.75, listening:false }));
+  g.add(new K.Text({ x:x-14, y:y-14, width:28, height:28, text:String(index + 1), align:'center',
+    verticalAlign:'middle', fill:'#fff', fontSize:18, fontStyle:'bold', listening:false }));
   return g;
 }
 
@@ -9541,18 +9911,23 @@ function _buildZonePreview() {
   const K = window.Konva;
   // Zones à effet déjà posées (Dispersion) : rendues en clair pour rester visibles
   // pendant qu'on place les suivantes.
-  if (Array.isArray(_zoneCtx._accFx) && _zoneCtx._accFx.length) {
+  if (_zoneCtx.placements.length) {
     const dg = new K.Group({ listening: false, name: 'zone-dropped-layer' });
-    for (const v of _zoneCtx._accFx) dg.add(_zoneDroppedGroup(K, v));
+    _zoneCtx.placements.forEach((v,i) => dg.add(_zoneDroppedGroup(K,v,i)));
     VS.layers.token.add(dg);
     _zoneCtx._dropGroup = dg;
+    if (_zoneCtx.waiting || _zoneCtx.placements.length >= _zoneCtx.limit) {
+      _zonePreview = null;
+      VS.layers.token.batchDraw();
+      return;
+    }
   }
   const { wPx, hPx, x, y } = _zoneCtx;
   const group = new K.Group({ x, y, listening: false, name: 'zone-preview' });
   // Hors de portée (centre de la zone > portée) → aperçu ROUGE (feedback direct :
   // le placement sera refusé à la validation).
   const _srcC = VS.tokens[_zoneCtx.srcId]?.data ? _tokenCenter(VS.tokens[_zoneCtx.srcId].data) : null;
-  const _range = Math.max(0, parseInt(_zoneCtx.opt?.portee) || 1);
+  const _range = _zoneReach(_zoneCtx.opt);
   const _oor = !!(_srcC && _zoneCenterDistCells(_srcC, x, y, _range) > _range);
   _zoneCtx._oor = _oor;   // mémorise l'état (détection du basculement dans _zoneUpdatePreview)
   const _fill = _oor ? 'rgba(255,90,110,0.30)' : 'rgba(253,224,71,0.42)';
@@ -9587,7 +9962,7 @@ function _buildZonePreview() {
   }
   group.add(new K.Text({
     x: -wPx / 2 + 5, y: -hPx / 2 + 4,
-    text: `${_zoneCtx.opt.zoneW}×${_zoneCtx.opt.zoneH}c`,
+    text: `${wPx / CELL}×${hPx / CELL}c`,
     fill: '#fde047', fontSize: 11, fontStyle: 'bold', listening: false,
   }));
   VS.layers.token.add(group);
@@ -9597,7 +9972,8 @@ function _buildZonePreview() {
 
 /** Déplace la prévisualisation si la zone n'est pas posée. */
 function _zoneUpdatePreview(wp) {
-  if (!_zoneCtx || !_zonePreview || _zoneCtx.placed) return;
+  if (!_zoneCtx || _zoneCtx.placed || !wp) return;
+  const lastDirection = _zoneCtx.coneDirEff;
   let wPx = _zoneCtx.wPx, hPx = _zoneCtx.hPx;
   // Cône : la box est pivotée pour les sens horizontaux → on snappe avec la box
   // RÉELLEMENT dessinée (sinon les cases sont à cheval sur la grille). On mémorise
@@ -9610,56 +9986,80 @@ function _zoneUpdatePreview(wp) {
   // les dimensions (paires ou impaires).
   const snapX = Math.round((wp.x - wPx / 2) / CELL) * CELL + wPx / 2;
   const snapY = Math.round((wp.y - hPx / 2) / CELL) * CELL + hPx / 2;
+  if ((_zonePreview || _zoneCtx.waiting) && snapX === _zoneCtx.x && snapY === _zoneCtx.y && lastDirection === _zoneCtx.coneDirEff) return;
+  _zoneCtx.waiting = false;
   _zoneCtx.x = snapX; _zoneCtx.y = snapY;
   // Recoloration LIVE (toutes les formes) : rouge si le centre sort de la portée,
   // jaune si la zone est posable. On reconstruit quand l'état hors-portée bascule
   // (ou pour le cône auto, dont l'orientation dépend aussi de la position).
   const _srcC = VS.tokens[_zoneCtx.srcId]?.data ? _tokenCenter(VS.tokens[_zoneCtx.srcId].data) : null;
-  const _range = Math.max(0, parseInt(_zoneCtx.opt?.portee) || 1);
+  const _range = _zoneReach(_zoneCtx.opt);
   const _oorNow = !!(_srcC && _zoneCenterDistCells(_srcC, snapX, snapY, _range) > _range);
-  const _coneAuto = _zoneCtx.opt?.zoneShape === 'cone' && !_zoneCtx.coneDirManual;
-  if (_coneAuto || _oorNow !== _zoneCtx._oor) {
+  if (!_zonePreview || lastDirection !== _zoneCtx.coneDirEff || _oorNow !== _zoneCtx._oor) {
     _buildZonePreview();   // recouleur (rouge/jaune) + orientation du cône
   } else {
     _zonePreview.position({ x: snapX, y: snapY });
   }
+  _updateZoneReadout();
   VS.layers.token.batchDraw();
 }
 
-/** Affiche le HUD de placement de zone. */
-function _showZoneHud() {
-  document.getElementById('vtt-zone-hud')?.remove();
-  const opt = _zoneCtx.opt;
-  const total = _zoneCtx.invocationsTotal || 1;
-  const done  = _zoneCtx.invocationsDone || 0;
-  const multi = total > 1;   // Dispersion / invocations multiples → on pose plusieurs zones
-  const hud = document.createElement('div');
-  hud.id = 'vtt-zone-hud';
-  hud.className = 'vtt-mt-hud';
-  hud.innerHTML = `
-    <div class="vtt-mt-hud-header">
-      <span>${_esc(opt.icon || '✨')} ${_esc(_zoneCtx.baseLabel || opt.label)}</span>
-      <span class="vtt-mt-hud-count" style="color:#fde047;background:rgba(253,224,71,.12);border-color:rgba(253,224,71,.35)">📐 ${opt.zoneW}×${opt.zoneH} cases${multi ? ` · ${done}/${total} posées` : ''}</span>
-    </div>
-    <div class="vtt-zone-hint">
-      ${multi
-        ? `Déplacez · <kbd>Clic</kbd> = poser une zone · <kbd>R</kbd> = tourner · <kbd>Retour</kbd> = annuler la dernière · <kbd>Entrée</kbd> = valider`
-        : `Déplacez · Clic = poser/reprendre · <kbd>R</kbd> = tourner · <kbd>Entrée</kbd> = valider`}
-    </div>
-    <div class="vtt-mt-hud-actions">
-      <button type="button" class="vtt-mt-btn-cancel"   data-vtt-fn="_zoneCancel">✕ Annuler</button>
-      <button type="button" class="vtt-mt-btn-validate" data-vtt-fn="_zoneValidate">✓ Valider${multi ? ` (${done}/${total})` : ''}</button>
-    </div>`;
-  const onKey = e => {
-    if (_vttIsTypingTarget(e.target)) return;
-    if (e.key === 'Enter')                     { e.preventDefault(); _zoneValidate(); }
-    if (e.key === 'Escape')                    _zoneCancel();
-    if (e.key === 'r' || e.key === 'R')        _zoneRotate();
-    if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); _zoneUndoLast(); }
+// Une zone déjà fixée reste la référence pour "Valider". Le curseur
+// annonce la prochaine pose séparément, sans gonfler le nombre de cibles.
+function _updateZoneReadout() {
+  const panel = document.getElementById('vtt-zone-hud');
+  const status = panel?.querySelector('[data-zone-readout]');
+  if (!status || !_zoneCtx) return;
+  const {srcId, opt, placements, limit} = _zoneCtx;
+  const src = VS.tokens[srcId]?.data;
+  if (!src) return;
+  const n = placements.length;
+  const current = _zoneFootprint(_zoneCtx);
+  const pending = n < limit && !_zoneCtx.waiting;
+  const {distance, reach, tooFar} = _zoneRange(src, opt, pending ? [current] : placements);
+  const names = opt._invSelIds?.map(id => {
+    const owner = VS.characters[src.characterId || src.summonOwnerCharId];
+    return owner?.invocations?.find(iv => String(iv?.id) === id)?.nom || 'Invocation';
+  });
+  const targets = zones => {
+    const ids = _zoneTargets(srcId, opt, zones);
+    return ids.length ? plural(ids.length, 'cible') + ' · ' + ids.map(id => _tokenOrdinalName(VS.tokens[id].data)).join(', ') : 'Aucune cible';
   };
-  document.addEventListener('keydown', onKey);
-  hud._removeKey = () => document.removeEventListener('keydown', onKey);
-  document.body.appendChild(hud);
+  const marker = _zoneMarkerOnly(opt) || opt.mods?.invocation;
+  const selection = panel.querySelector('[data-zone-selection]');
+  const fixed = !n ? '' : names ? names.slice(0,n).map((name,i) => `${i+1}. ${name}`).join(' · ')
+    : marker ? plural(n, 'zone') + (n === 1 ? ' placée' : ' placées') : 'Sélection : ' + targets(placements);
+  if (selection.textContent !== fixed) selection.textContent = selection.title = fixed;
+  const info = tooFar ? 'Hors de portée' : names?.[n] ? `${n+1}/${limit} · ${names[n]}`
+    : !pending ? '' : marker ? 'Position possible' : (n ? 'Aperçu : ' : '') + targets([current]);
+  const label = info ? `${distance}/${reach} c. · ${info}` : '';
+  if (status.textContent !== label) {
+    status.textContent = status.title = label;
+    status.classList.toggle('is-far',tooFar);
+  }
+}
+
+function _showZoneHud() {
+  if (!_zoneCtx) return;
+  const { srcId, opt, placed, limit, placements } = _zoneCtx;
+  const {w,h} = _zoneFootprint(_zoneCtx);
+  const done = placements.length;
+  const full = done >= limit;
+  const summon = !!opt._invSelIds?.length;
+  const needsMore = limit > 1 && (!done || (summon && !full));
+  const hint = limit > 1
+    ? full ? 'Vérifie les positions avant de valider.' : summon ? 'Clique pour placer la créature suivante.' : `${done} / ${limit} · Clique pour ajouter une zone.`
+    : placed ? 'Clique ailleurs pour déplacer la zone.' : 'Clique sur la carte pour fixer la zone.';
+  const rotate = !full && (opt.zoneShape === 'cone' || w !== h);
+  _targetGuide({
+    id:'vtt-zone-hud', srcId, label:opt.label, step:summon ? 'Invocation' : 'Zone',
+    info:summon ? `${done || (placed ? 1 : 0)} / ${limit}` : `${w / CELL} × ${h / CELL} cases`, hint, cancel:'_zoneCancel',
+    targets:'<div data-zone-selection></div><div data-zone-readout role="status"></div>',
+    actions:`${rotate ? '<button type="button" data-vtt-fn="_zoneRotate" title="Tourner (R)">Tourner</button>' : ''}
+      ${done ? '<button type="button" data-vtt-fn="_zoneUndoLast" title="Retirer le dernier emplacement (Retour arrière)">Retirer</button>' : ''}
+      <button type="button" class="vtt-target-accept" title="Valider (Entrée)" data-vtt-fn="_zoneValidate" ${needsMore ? 'disabled' : ''}>Valider${done ? ' (' + done + ')' : ''}</button>`,
+  });
+  _updateZoneReadout();
 }
 
 /** Entre en mode placement de zone pour un sort AoE. */
@@ -9676,20 +10076,16 @@ function _startZonePlacement(srcId, tgtId, opt, optIdx) {
   const hPx = opt.zoneH * CELL;
   // Nombre de placements : invocations choisies, sinon sentinelle, sinon — modèle
   // zones v2 — Dispersion répète la zone (1 + nDisp poses via nbCibles), sinon 1.
-  // (La pose répétée n'est branchée que pour les zones-MARQUEUR utilitaires ; les
-  // zones à effet instantané [dégâts/soin] restent une pose — cf. Passe 2b.)
   const nbInvoc = (opt._invSelIds && opt._invSelIds.length)
     ? opt._invSelIds.length
     : (opt?.mods?.sentinelle?.nbInvocations || opt?.mods?.invocation?.nbInvocations
        || Math.max(1, opt.nbCibles || 1));
   _zoneCtx = {
-    srcId, tgtId, opt, optIdx, wPx, hPx, x: 0, y: 0, placed: false,
-    baseLabel: opt.label,        // libellé de référence (le compteur « (n/T) » se recompose dessus)
-    invocationsTotal: nbInvoc,
-    invocationsDone: 0,
-    _accFx: [],                  // poses accumulées (zones à effet) → aperçu + résolution groupée
+    srcId, opt, wPx, hPx, x:0, y:0, placed:false,
+    limit:Math.max(1, Number(nbInvoc) || 1), placements:[],
   };
-  _buildZonePreview();
+  const initial = VS.tokens[tgtId]?.data || VS.tokens[srcId]?.data;
+  if (initial) _zoneUpdatePreview(_tokenCenter(initial));
   _showZoneHud();
 }
 
@@ -9713,7 +10109,7 @@ function _coneLayout(srcId, x, y, wPx, hPx, forcedDir) {
 // Pose une zone de sort PERSISTANTE (sort utilitaire) : un dessin partagé par
 // tous, qui disparaît après la durée du sort (défaut 2 tours). Réutilise la
 // collection d'annotations (rendu + sync gratuits). Renvoie l'id (pour l'undo).
-async function _vttPlaceSpellZone(srcId, opt, { x, y, wPx, hPx }, extra = {}) {
+function _spellZoneData(srcId, opt, { x, y, w, h, coneDir }, extra = {}) {
   if (!VS.activePage) return null;
   const round = VS.session?.combat?.round ?? 0;
   const dur = opt.mods?.concentration ? 10 : (opt.sortDuree ?? 2);
@@ -9723,13 +10119,8 @@ async function _vttPlaceSpellZone(srcId, opt, { x, y, wPx, hPx }, extra = {}) {
   const sigil = _buildCastSigil(VS.tokens[srcId]?.data, opt);
   const color = sigil?.color || opt.enchantElementColor || opt.afflictionElementColor || '#b47fff';
   const _shape = [...ZONE_SHAPES, 'diamond'].includes(opt.zoneShape) ? opt.zoneShape : 'rect';
-  // Cône : orienté en 4 directions cardinales (apex du côté du lanceur, base au loin) ;
-  // la bounding-box est pivotée pour les sens horizontaux.
-  let _w = wPx, _h = hPx, _coneDir = null;
-  if (_shape === 'cone') { const cl = _coneLayout(srcId, x, y, wPx, hPx, _zoneCtx?.coneDirManual || _zoneCtx?.coneDirEff); _w = cl.w; _h = cl.h; _coneDir = cl.dir; }
-  const data = {
-    type: 'spellzone',
-    x, y, w: _w, h: _h, ...(_coneDir ? { coneDir: _coneDir } : {}),
+  return {
+    type:'spellzone', x, y, w, h, ...(coneDir ? { coneDir } : {}),
     shape: _shape,
     color, fill: true, strokeWidth: 2,
     label: opt.label || 'Zone', icon: opt.icon || '✨',
@@ -9738,9 +10129,6 @@ async function _vttPlaceSpellZone(srcId, opt, { x, y, wPx, hPx }, extra = {}) {
     createdBy: STATE.user?.uid || null, createdAt: serverTimestamp(),
     ...extra,
   };
-  const id = 'z' + Date.now() + Math.random().toString(36).slice(2, 5);
-  try { await setDoc(_annotRef(id), data); _pushDrawHistory(id); return id; }
-  catch (err) { console.error('[VTT] spellzone save', err?.code, err?.message); return null; }
 }
 
 // Supprime les zones de sort dont la durée est écoulée (appelé au passage de round
@@ -9758,11 +10146,12 @@ export function _vttExpireSpellZones(round) {
   VS.layers.draw?.batchDraw();
 }
 
-function _zoneCancel() { _zoneClear(); showNotif('Zone annulée', 'info'); _vttReturnToActions(); }
+function _zoneCancel() { _zoneClear(); _vttReturnToActions(); }
 
 const _CONE_DIRS = ['down', 'right', 'up', 'left'];
 function _zoneRotate() {
-  if (!_zoneCtx) return;
+  if (!_zoneCtx || _zoneCtx.placements.length >= _zoneCtx.limit) return;
+  _zoneCtx.waiting = false;
   if (_zoneCtx.opt?.zoneShape === 'cone') {
     // Cône : on ne permute PAS la bounding-box (ça cassait la forme). On fait
     // tourner sa DIRECTION dans les 4 sens (l'apex reste du côté visé). Le 1er R
@@ -9772,341 +10161,137 @@ function _zoneRotate() {
   } else {
     [_zoneCtx.wPx, _zoneCtx.hPx] = [_zoneCtx.hPx, _zoneCtx.wPx];
   }
+  const zone = _zoneFootprint(_zoneCtx);
+  _zoneCtx.x = Math.round((zone.x - zone.w / 2) / CELL) * CELL + zone.w / 2;
+  _zoneCtx.y = Math.round((zone.y - zone.h / 2) / CELL) * CELL + zone.h / 2;
   _buildZonePreview();
-  _zonePreview?.position({ x: _zoneCtx.x, y: _zoneCtx.y });
-  VS.layers.token?.batchDraw();
-}
-
-// Clic pendant un placement de zone :
-//  · zone MULTIPLE (Dispersion / invocations) → POSE une zone et on continue (on ne
-//    résout qu'à l'Entrée / bouton Valider) ;
-//  · zone UNIQUE → verrouille/déverrouille la position (comportement historique).
-function _zoneClickAction() {
-  if (!_zoneCtx) return;
-  const total = _zoneCtx.invocationsTotal || 1;
-  if (total > 1) { _zoneValidate(false); return; }
-  _zoneCtx.placed = !_zoneCtx.placed;
-}
-
-// Annule la DERNIÈRE zone posée sans quitter le placement (déplacer une zone mal
-// posée = Retour puis re-clic ailleurs). Marche pour les 3 familles :
-//  · marqueurs / invocations / sentinelles → détruit le dernier token/annotation créé ;
-//  · zones à effet → retire la dernière pose accumulée (_accFx).
-async function _zoneUndoLast() {
-  if (!_zoneCtx) return;
-  const done = _zoneCtx.invocationsDone || 0;
-  if (done <= 0) { showNotif('Aucune zone à annuler', 'info'); return; }
-  // Zones à effet instantané : la pose n'est qu'accumulée (pas encore résolue).
-  if (Array.isArray(_zoneCtx._accFx) && _zoneCtx._accFx.length) _zoneCtx._accFx.pop();
-  // Marqueurs utilitaires : supprime la dernière annotation persistante posée.
-  if (Array.isArray(_zoneCtx.placedZoneIds) && _zoneCtx.placedZoneIds.length) {
-    const zid = _zoneCtx.placedZoneIds.pop();
-    if (zid) { _annotations[zid]?.shape?.destroy?.(); delete _annotations[zid]; await deleteDoc(_annotRef(zid)).catch(() => {}); }
-  }
-  // Invocations / sentinelles : supprime le dernier token invoqué.
-  if (Array.isArray(_summonSpawnIds) && _summonSpawnIds.length
-      && (_zoneCtx.opt?.mods?.invocation || _zoneCtx.opt?.mods?.sentinelle)) {
-    const tid = _summonSpawnIds.pop();
-    if (tid) { VS.tokens[tid]?.shape?.destroy?.(); delete VS.tokens[tid]; await deleteDoc(_tokRef(tid)).catch(() => {}); }
-  }
-  _zoneCtx.invocationsDone = done - 1;
-  _zoneCtx.placed = false;
-  const total = _zoneCtx.invocationsTotal || 1;
-  _zoneCtx.opt = { ..._zoneCtx.opt, label: `${_zoneCtx.baseLabel} (${Math.min((_zoneCtx.invocationsDone || 0) + 1, total)}/${total})` };
-  showNotif(`Dernière zone annulée (${_zoneCtx.invocationsDone}/${total})`, 'info');
   _showZoneHud();
-  _buildZonePreview();
-  VS.layers.token?.batchDraw();
 }
 
-// finalize=false : « poser » une zone (clic) et rester en placement pour la suivante.
-// finalize=true (défaut : Entrée / bouton Valider) : résoudre toutes les zones posées.
-async function _zoneValidate(finalize = true) {
+// Le clic fige le placement. Un autre clic le remplace directement, y
+// compris au toucher, sans exiger au préalable un mouvement de souris.
+function _zoneClickAction(wp) {
+  if (!_zoneCtx || _zoneCtx.placements.length >= _zoneCtx.limit) return;
+  _zoneCtx.placed = false;
+  _zoneUpdatePreview(wp);
+  const { srcId, opt, placements, limit } = _zoneCtx;
+  const src = VS.tokens[srcId]?.data;
+  if (!src) return;
+  const zone = _zoneFootprint(_zoneCtx);
+  if (_zoneRange(src, opt, [zone]).tooFar) {
+    showNotif('Cette case est hors de portée.', 'warning');
+    return;
+  }
+  if (limit > 1) {
+    placements.push(zone);
+    _zoneCtx.placed = placements.length >= limit;
+    _zoneCtx.waiting = !_zoneCtx.placed;
+    _buildZonePreview();
+  } else _zoneCtx.placed = true;
+  _showZoneHud();
+}
+
+function _zoneUndoLast() {
+  if (!_zoneCtx?.placements.length) return;
+  const last = _zoneCtx.placements.pop();
+  Object.assign(_zoneCtx, { x:last.x, y:last.y, waiting:false });
+  _zoneCtx.placed = false;
+  _buildZonePreview();
+  _showZoneHud();
+}
+function _stageZonePieces(batch, srcId, opt, zones, undo) {
+  const marker = _zoneMarkerOnly(opt);
+  const kind = opt.mods?.invocation ? 'invocation' : 'sentinelle';
+  const ids = [];
+  for (const [idx, zone] of zones.entries()) {
+    const ref = doc(marker ? _annotCol() : _toksCol());
+    const data = marker ? _spellZoneData(srcId, opt, zone)
+      : _summonData({ kind, srcId, opt, idx, col:Math.floor(zone.x / CELL), row:Math.floor(zone.y / CELL),
+          durationTurns:opt.mods?.invocation?.duree || 2 });
+    if (!data) throw new Error('Cet emplacement n’est plus disponible.');
+    batch.set(ref, data);
+    ids.push(ref.id);
+  }
+  if (marker) undo.createdAnnots = ids;
+  else undo.createdTokens = ids;
+}
+
+async function _commitPlacement(src, opt, zones) {
+  const srcId = src.id;
+  const undo = _captureUndoSnapshot(srcId, []);
+  const cast = _prepareDirectCast(src, opt, undo);
+  if (!cast) return;
+  try {
+    _stageZonePieces(cast.batch, srcId, opt, zones, undo);
+    const conditions = _casterConcentration(src,opt);
+    if (conditions) cast.token.conditions = conditions;
+    _zoneClear();
+    if (!(await cast.commit())) return;
+  } catch (error) {
+    console.error('[vtt] placement du sort', error);
+    showNotif('Placement refusé. Aucun emplacement ni coût enregistré.', 'error');
+    return;
+  }
+  const live = _live(src);
+  const label = plural(zones.length, opt.mods?.invocation ? 'invocation' : opt.mods?.sentinelle ? 'sentinelle' : 'zone');
+  const message = `${label} placée${zones.length > 1 ? 's' : ''}`;
+  showNotif(message, 'success');
+  _emitCastFx(srcId, opt, _buildCastSigil(src, opt), [], zones);
+  const statsDelta = _applyCastStatsDelta(src, opt);
+  try {
+    await _publishCombatLog({
+      ..._statsLogMeta(opt), type:'cast', undo,
+      ...(_hasStatsDelta(statsDelta) ? { statsDelta } : {}),
+      ..._vttLogSourceFields(src),
+      authorId:STATE.user?.uid || null,
+      authorName:STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
+      casterName:live.displayName ?? src.name, characterImage:_combatLogImage(live.displayImage),
+      targetName:label, optLabel:opt.label, castEffect:message, createdAt:serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('[vtt] journal du placement', error);
+    showNotif('Placement effectué, mais non inscrit au journal.', 'warning');
+  }
+}
+
+// Les clics, les rotations et le retrait ne changent que l'aperçu local.
+// « Valider » ne complète jamais une série avec la zone sous la souris.
+async function _zoneValidate() {
   if (!_zoneCtx) return;
-  const { srcId, opt, wPx, hPx, x, y } = _zoneCtx;
-
-  // Vérification portée : le CENTRE de la zone doit être dans la portée du lanceur
-  // (si la zone déborde au-delà, ce n'est pas grave). NB : `opt.portee` peut arriver
-  // en chaîne → on force un nombre, sinon `"6" + 0.5` = "60.5" et la portée saute.
-  const srcData = VS.tokens[srcId]?.data;
-  if (srcData) {
-    const sc = _tokenCenter(srcData);
-    const range = Math.max(0, parseInt(opt.portee) || 1);
-    // Portée 1 : les huit cases collées sont valides. Au-delà, on conserve le
-    // losange Manhattan utilisé par la règle de mesure.
-    const distCells = _zoneCenterDistCells(sc, x, y, range);
-    if (distCells > range) {
-      showNotif(`Zone hors de portée (${distCells}c — portée : ${range}c)`, 'error');
-      return;
-    }
-  }
-
-  // Détection sur l'empreinte complète du token, pas uniquement sur le centre
-  // de son portrait. La clé du dictionnaire est conservée comme id canonique
-  // pour que toutes les cibles détectées soient ensuite résolues sans perte.
-  // Descripteur de zone pour le ciblage : cône orienté (box pivotée + sens) sinon w×h.
-  const _zShape = opt.zoneShape || 'rect';
-  const _zLay = _zShape === 'cone' ? _coneLayout(srcId, x, y, wPx, hPx, _zoneCtx?.coneDirManual || _zoneCtx?.coneDirEff) : { w: wPx, h: hPx, dir: null };
-  const _zoneHit = { x, y, width: _zLay.w, height: _zLay.h, shape: _zShape, cellSize: CELL, coneDir: _zLay.dir };
-  const targets = Object.entries(VS.tokens)
-    .filter(([id, e]) => {
-      if (!canTargetZoneToken(e.data, opt, { isCaster: id === srcId, pageId: VS.activePage?.id, isAdmin: STATE.isAdmin })) return false;
-      const dims = _tokenDims(e.data);
-      return tokenFootprintIntersectsZone(
-        { col: e.data.col, row: e.data.row, width: dims.w, height: dims.h },
-        _zoneHit,
-      );
-    })
-    .map(([id]) => id);
-
-  // ── Sceau runique + zone visible (projectile → zone → impacts) ──────
-  // La zone est rendue pour TOUTES les AoE, même celles sans sceau runique.
-  const _zoneSigil = _buildCastSigil(srcData, opt);
-  const _isSummon = _zoneSigil?.category === 'summon' || !!opt?.mods?.invocation || !!opt?.mods?.sentinelle;
-  const _isHealingZone = _zoneSigil?.category === 'heal' || !!opt.isHeal || !!opt.isRegen;
-  const _zoneDamageType = getDamageTypeById(VS.damageTypes, opt.damageTypeId);
-  const _zImpColor = _isHealingZone
-    ? '#22c38e'
-    : (_zoneSigil?.color || _zoneDamageType?.color || opt.damageTypeColor || (opt.isCaSort ? '#4f8cff' : '#b47fff'));
-  const _zoneVisual = {
-    x, y, w: _zLay.w, h: _zLay.h,
-    shape: opt.zoneShape || 'rect',
-    ...(_zLay.dir ? { coneDir: _zLay.dir } : {}),
-    label: `${opt.icon || (_isHealingZone ? '💚' : '✨')} ${opt.label || (_isHealingZone ? 'Zone de soin' : 'Zone d’effet')}`,
-    cellSize: CELL,
-  };
-  // TOUS les effets de rune (sceau/dessin + projectile + empreinte de zone + diffusion)
-  // sont DIFFÉRÉS : ils apparaissent une fois l'action RÉSOLUE, pas à l'ouverture de
-  // la modale de résolution.
-  //  · sorts à cibles → joués à la fin de _vttRollAttack (via opt._zoneFx) ;
-  //  · pose de marqueur / sentinelle (résolution synchrone) → joués sur place ci-dessous.
-  opt._zoneFx = () => _emitOneZoneFx({ srcId, x, y, zoneVisual: _zoneVisual, targets, color: _zImpColor, physical: !!_zoneSigil?.physical, isSummon: _isSummon, sigil: _zoneSigil });   // différée par défaut
-
-  // ── Sort « pose de zone » : utilitaire SANS effet appliqué sur cible (Mur de
-  //    pierre, ou Affliction « sans état défini »…). Pose UNIQUEMENT un marqueur
-  //    visuel persistant qui disparaît après la durée (défaut 2 tours).
-  //    Les sorts qui APPLIQUENT un effet au cast (dégâts, soin, enchant/régén, ou
-  //    affliction AVEC un état/DoT réel) sont instantanés et ne passent PAS ici.
-  const _afflHasEffect = opt.isAffliction && (
-    (opt.afflictionMode === 'dot' && String(opt.afflictionDotFormula || '').trim())
-    || (opt.afflictionMode === 'etat' && opt.afflictionEtatId)
-  );
-  // Sorts à effet INSTANTANÉ (dégâts, soin, CA, enchant, régén, affliction-avec-effet) :
-  // ils appliquent leur effet aux cibles de la zone et ne laissent PAS de marqueur.
-  const _zoneAppliesEffect = opt.isHeal || opt.isRegen || opt.isEnchant || opt.isCaSort || _afflHasEffect;
-  if (opt.isUtil && (opt.zoneW > 0 || opt.zoneH > 0) && !_zoneAppliesEffect
-      && !opt?.mods?.invocation && !opt?.mods?.sentinelle) {
-    // Modèle zones v2 : la Dispersion pose la zone 1 + nDisp fois (invocationsTotal).
-    // On boucle comme les invocations : PM/journal une seule fois, à la dernière pose.
-    if (!_zoneCtx.invocationsDone) _zoneCtx.placedZoneIds = [];
-    const total = _zoneCtx.invocationsTotal || 1;
-    const _done0 = _zoneCtx.invocationsDone || 0;
-    if (_done0 < total) {   // pose un marqueur (sauf si le quota est déjà atteint)
-      const _zid = await _vttPlaceSpellZone(srcId, opt, { x, y, wPx, hPx });
-      if (_zid) _zoneCtx.placedZoneIds.push(_zid);
-      _zoneCtx.invocationsDone = _done0 + 1;
-    }
-    const done = _zoneCtx.invocationsDone || 0;
-    if (!finalize) {   // clic : pose et reste en placement ; Entrée validera
-      showNotif(done >= total ? `${done}/${total} zones posées — Entrée pour valider (Retour = annuler la dernière)` : `${opt.icon || '✨'} Zone ${done}/${total} posée — clic pour la suivante`, 'info');
-      _zoneCtx.placed = false;
-      _zoneCtx.opt = { ..._zoneCtx.opt, label: `${_zoneCtx.baseLabel} (${Math.min(done + 1, total)}/${total})` };
-      _showZoneHud();
-      _zonePreview?.position({ x: _zoneCtx.x, y: _zoneCtx.y });
-      VS.layers.token?.batchDraw();
-      return; // reste en mode placement
-    }
-    const _ids = _zoneCtx.placedZoneIds || [];
-    const srcD = VS.tokens[srcId]?.data;
-    const _snap = _captureUndoSnapshot(srcId, []);
-    _snap.createdAnnots = [..._ids];
-    if (srcD && !(await _vttSpendSpellPm(srcD, opt))) {
-      for (const zid of _ids) {
-        _annotations[zid]?.shape?.destroy?.();
-        delete _annotations[zid];
-        await deleteDoc(_annotRef(zid)).catch(() => {});
-      }
-      _zoneClear();
-      return;
-    }
-    if (srcD) await _vttStartSpellCooldown(srcD, opt);
-    await _vttApplyCasterConcentration(srcId, opt);
-    const _statsDelta = srcD ? _applyCastStatsDelta(srcD, opt) : null;
-    const _zLbl = total > 1 ? `${total} zones` : 'zone';
-    await _publishCombatLog({
-      ..._statsLogMeta(opt),
-      type: 'cast', undo: _snap,
-      ...(_hasStatsDelta(_statsDelta) ? { statsDelta: _statsDelta } : {}),
-      ..._vttLogSourceFields(srcD),
-      authorId: STATE.user?.uid || null,
-      authorName: STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
-      casterName: srcD ? (_live(srcD).displayName ?? srcD.name) : '?',
-      characterImage: srcD ? _combatLogImage(_live(srcD).displayImage) : null,
-      targetName: _zLbl, optLabel: opt.label,
-      castEffect: `${opt.icon || '✨'} ${opt.label} — ${_zLbl} (${opt.sortDuree ?? 2} t)`,
-      createdAt: serverTimestamp(),
-    }).catch(() => {});
-    showNotif(`${opt.icon || '✨'} ${total > 1 ? total + ' zones' : 'Zone'} « ${opt.label} » placée${total > 1 ? 's' : ''}`, 'success');
-    opt._zoneFx?.(); opt._zoneFx = null;   // pose de marqueur = résolution → empreinte maintenant
+  const {srcId, opt, placements} = _zoneCtx;
+  const src = VS.tokens[srcId]?.data;
+  if (!src || src.pageId !== VS.activePage?.id || !_canControlToken(src)) {
     _zoneClear();
+    showNotif('Le lanceur n’est plus disponible.', 'warning');
     return;
   }
-
-  // ── Invocation générique : place la créature à l'emplacement choisi ──
-  // (pas d'attaque du lanceur — la créature a ses propres stats/actions)
-  if (opt?.mods?.invocation) {
-    if (!_zoneCtx.invocationsDone) _summonSpawnIds = []; // 1ère pose → reset collecteur
-    const total = _zoneCtx.invocationsTotal || 1;
-    const done0 = _zoneCtx.invocationsDone || 0;
-    if (done0 < total) {   // place une invocation (sauf quota déjà atteint)
-      const col = Math.round((x - wPx / 2) / CELL);
-      const row = Math.round((y - hPx / 2) / CELL);
-      const _spawned = await _vttSpawnSummon({ kind: 'invocation', srcId, col, row, opt, durationTurns: opt.mods.invocation.duree || 2 });
-      if (_spawned?.id) _summonSpawnIds.push(_spawned.id);
-      _zoneCtx.invocationsDone = done0 + 1;
-    }
-    const done = _zoneCtx.invocationsDone || 0;
-    if (!finalize) {   // clic : place et reste en placement ; Entrée validera
-      showNotif(done >= total ? `${done}/${total} invocations placées — Entrée pour valider (Retour = annuler la dernière)` : `🐾 Invocation ${done}/${total} placée — clic pour la suivante`, 'info');
-      _zoneCtx.placed = false;
-      _zoneCtx.opt = { ..._zoneCtx.opt, label: `${_zoneCtx.baseLabel} (${Math.min(done + 1, total)}/${total})` };
-      _showZoneHud();
-      _zonePreview?.position({ x: _zoneCtx.x, y: _zoneCtx.y });
-      VS.layers.token?.batchDraw();
-      return; // reste en mode placement
-    }
-    const srcD = VS.tokens[srcId]?.data;
-    // Snapshot AVANT déduction PM/concentration + tokens créés → annulable par le MJ.
-    const _snap = _captureUndoSnapshot(srcId, []);
-    _snap.createdTokens = [..._summonSpawnIds];
-    if (srcD && !(await _vttSpendSpellPm(srcD, opt))) {
-      for (const tokenId of _summonSpawnIds) {
-        VS.tokens[tokenId]?.shape?.destroy?.();
-        delete VS.tokens[tokenId];
-        await deleteDoc(_tokRef(tokenId)).catch(() => {});
-      }
-      _zoneClear();
-      return;
-    }
-    await _vttApplyCasterConcentration(srcId, opt);
-    const _statsDelta = srcD ? _applyCastStatsDelta(srcD, opt) : null;
-    await _publishCombatLog({
-      ..._statsLogMeta(opt),
-      type: 'cast', undo: _snap,
-      ...(_hasStatsDelta(_statsDelta) ? { statsDelta: _statsDelta } : {}),
-      ..._vttLogSourceFields(srcD),
-      authorId: STATE.user?.uid || null,
-      authorName: STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
-      casterName: srcD ? (_live(srcD).displayName ?? srcD.name) : '?',
-      characterImage: srcD ? _combatLogImage(_live(srcD).displayImage) : null,
-      targetName: `${plural(total, 'invocation')}`,
-      optLabel: opt.label, castEffect: `🐾 ${plural(total, 'invocation')} placée${total > 1 ? 's' : ''}`,
-      createdAt: serverTimestamp(),
-    }).catch(() => {});
-    showNotif(`🐾 ${plural(total, 'invocation')} placée${total > 1 ? 's' : ''}`, 'success');
-    _zoneClear();
+  if (_vttCooldownRemaining(src,opt) || _hasConditionEffect(src, 'cantCastSpells')) {
+    showNotif('Le lanceur ne peut plus utiliser ce sort.', 'warning');
     return;
   }
-
-  // ── Combo Sentinelle : spawn d'un token au centre de la zone ────────
-  // Le token apparaît même sans cible présente (le piège attend les ennemis)
-  // Avec Dispersion, plusieurs sentinelles peuvent être posées en boucle.
-  if (opt?.mods?.sentinelle) {
-    if (!_zoneCtx.invocationsDone) _summonSpawnIds = []; // 1ère pose → reset collecteur
-    const total = _zoneCtx.invocationsTotal || 1;
-    const done0 = _zoneCtx.invocationsDone || 0;
-    if (done0 < total) {   // pose une sentinelle (sauf quota déjà atteint)
-      const col = Math.round((x - wPx / 2) / CELL);
-      const row = Math.round((y - hPx / 2) / CELL);
-      const _spawned = await _vttSpawnSummon({ kind: 'sentinelle', srcId, col, row, opt, durationTurns: 2 });
-      if (_spawned?.id) _summonSpawnIds.push(_spawned.id);
-      _zoneCtx.invocationsDone = done0 + 1;
-    }
-    const done = _zoneCtx.invocationsDone || 0;
-    if (!finalize) {   // clic : pose et reste en placement ; Entrée validera
-      showNotif(done >= total ? `${done}/${total} sentinelles posées — Entrée pour valider (Retour = annuler la dernière)` : `🪤 Sentinelle ${done}/${total} posée — clic pour la suivante`, 'info');
-      _zoneCtx.placed = false;
-      _zoneCtx.opt = { ..._zoneCtx.opt, label: `${_zoneCtx.baseLabel} (${Math.min(done + 1, total)}/${total})` };
-      _showZoneHud();
-      _zonePreview?.position({ x: _zoneCtx.x, y: _zoneCtx.y });
-      VS.layers.token?.batchDraw();
-      return; // reste en mode placement
-    }
-    await _vttApplyCasterConcentration(srcId, opt);
-    // Snapshot + tokens créés → annulable par le MJ.
-    const _srcD = VS.tokens[srcId]?.data;
-    const _snap = _captureUndoSnapshot(srcId, []);
-    _snap.createdTokens = [..._summonSpawnIds];
-    const _statsDelta = !targets.length && _srcD ? _applyCastStatsDelta(_srcD, opt) : null;
-    await _publishCombatLog({
-      ..._statsLogMeta(opt),
-      type: 'cast', undo: _snap,
-      ...(_hasStatsDelta(_statsDelta) ? { statsDelta: _statsDelta } : {}),
-      ..._vttLogSourceFields(_srcD),
-      authorId: STATE.user?.uid || null,
-      authorName: STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user?.displayName || 'MJ',
-      casterName: _srcD ? (_live(_srcD).displayName ?? _srcD.name) : '?',
-      characterImage: _srcD ? _combatLogImage(_live(_srcD).displayImage) : null,
-      targetName: `${plural(total, 'sentinelle')}`,
-      optLabel: opt.label, castEffect: `🪤 ${plural(total, 'sentinelle')} posée${total > 1 ? 's' : ''}`,
-      createdAt: serverTimestamp(),
-    }).catch(() => {});
-    showNotif(`🪤 ${plural(total, 'sentinelle')} posée${total > 1 ? 's' : ''}`, 'success');
-    // Si aucune cible présente, on s'arrête là (sentinelles posées, pas d'attaque)
-    if (!targets.length) {
-      opt._zoneFx?.(); opt._zoneFx = null;   // sentinelle posée = résolution → empreinte maintenant
-      _zoneClear();
-      return;
-    }
-  } else {
-    // ── Effet instantané (dégâts/soin/…). Modèle zones v2 : Dispersion = PLUSIEURS
-    //    ZONES. On accumule les cibles de CHAQUE pose puis on résout tout ensemble.
-    const _zTotal = _zoneCtx.invocationsTotal || 1;
-    if (_zTotal > 1) {
-      // Pose N zones : le clic POSE et enchaîne (finalize=false), Entrée/Valider RÉSOUT tout.
-      const _done = _zoneCtx.invocationsDone || 0;
-      if (_done < _zTotal) {   // ajoute la pose courante (sauf si quota déjà atteint)
-        _zoneCtx._accFx = [ ...(_zoneCtx._accFx || []), { srcId, x, y, wPx, hPx, coneDir: _zoneCtx.coneDirManual || _zoneCtx.coneDirEff, zoneVisual: _zoneVisual, targets: [...targets], color: _zImpColor, physical: !!_zoneSigil?.physical, isSummon: _isSummon, sigil: _zoneSigil } ];
-        _zoneCtx.invocationsDone = _done + 1;
-      }
-      const _nowDone = _zoneCtx.invocationsDone || 0;
-      if (!finalize) {
-        showNotif(_nowDone >= _zTotal
-          ? `${_nowDone}/${_zTotal} zones posées — Entrée pour valider (Retour = annuler la dernière)`
-          : `Zone ${_nowDone}/${_zTotal} posée — clic pour la suivante · Entrée pour valider`, 'info');
-        _zoneCtx.placed = false;
-        _zoneCtx.opt = { ..._zoneCtx.opt, label: `${_zoneCtx.baseLabel} (${Math.min(_nowDone + 1, _zTotal)}/${_zTotal})` };
-        _showZoneHud();
-        _buildZonePreview();   // affiche la zone qu'on vient de poser (aperçu clair) + le fantôme
-        _zonePreview?.position({ x: _zoneCtx.x, y: _zoneCtx.y });
-        VS.layers.token?.batchDraw();
-        return;   // reste en placement — on résoudra à l'Entrée
-      }
-      // finalize : cibles = union de toutes les zones posées ; empreinte = toutes les poses.
-      const _fxList = _zoneCtx._accFx || [];
-      _zoneCtx._finalTargets = [...new Set(_fxList.flatMap(v => v.targets || []))];
-      opt._zoneFx = () => { for (const v of _fxList) _emitOneZoneFx({ ...v, cellsOnly: true }); };
-      if (!_zoneCtx._finalTargets.length) { showNotif('Aucune cible dans les zones', 'error'); _zoneClear(); return; }
-    } else if (!targets.length) {
-      showNotif('Aucune cible dans la zone', 'error');
-      return;
-    } else {
-      // Zone unique à effet : empreinte en cases seule (sceau/impacts via _vttRollAttack).
-      opt._zoneFx = () => _emitOneZoneFx({ srcId, x, y, zoneVisual: _zoneVisual, color: _zImpColor, cellsOnly: true });
-    }
+  if (_zoneCtx.limit > 1 && (!placements.length || (opt._invSelIds && placements.length < _zoneCtx.limit))) {
+    showNotif(placements.length ? 'Place les créatures restantes avant de valider.' : 'Clique sur la carte pour commencer.', 'info');
+    return;
   }
-
-  const _finalTargets = _zoneCtx._finalTargets || targets;   // union (multi-zones) ou cibles de l'unique zone
+  const zones = placements.length ? [...placements] : [_zoneFootprint(_zoneCtx)];
+  const {distance,reach,tooFar} = _zoneRange(src, opt, zones);
+  if (tooFar) {
+    showNotif(`Zone hors de portée (${distance} cases · portée : ${reach})`, 'warning');
+    return;
+  }
+  const targets = _zoneTargets(srcId, opt, zones);
+  const marker = !!(_zoneMarkerOnly(opt) || opt.mods?.invocation || (opt.mods?.sentinelle && !targets.length));
+  if (!marker && !targets.length) {
+    showNotif('Aucune cible dans la zone. Modifie le placement.', 'info');
+    _showZoneHud();
+    return;
+  }
+  if (marker) return _commitPlacement(src, opt, zones);
+  const zone = { placement:_zoneCtx, zones };
   _zoneClear();
-
-  // Flux identique à multi-cibles : stocker les cibles, ouvrir la modale d'attaque
-  _mtPending = _finalTargets;
-  const firstTgt = _finalTargets[0];
-  const src = VS.tokens[srcId]?.data; if (!src) { _mtPending = null; return; }
-  if (!VS.tokens[firstTgt]?.data) { _mtPending = null; return; }
-  // Le sort zone est mis seul dans le cache à l'index 0 (portée déjà vérifiée sur la zone)
-  _atkOptsCache[`${srcId}__${firstTgt}`] = [opt];
-  _vttPickOpt(srcId, firstTgt, 0);
+  _mtPending = targets;
+  _atkOptsCache[`${srcId}__${targets[0]}`] = [opt];
+  _vttPickOpt(srcId, targets[0], 0, zone);
 }
 
 /** Construit la donnée du sceau {color,runes,category,melee,physical} depuis un
@@ -10206,30 +10391,54 @@ function _playZoneFx(srcId, center, zonePx, targetIds, color, physical, isSummon
   } catch (e) { console.warn('[zonefx]', e); }
 }
 
-/** Joue l'empreinte d'UNE zone (dessin local + diffusion à tous). Réutilisé pour
- *  une zone unique OU chaque zone d'une Dispersion (plusieurs zones). */
-function _emitOneZoneFx(v) {
-  if (!v) return;
-  // cellsOnly : sort à effet (dégâts/soin) — le sceau de rune + les impacts sur les
-  // cibles + la diffusion sont déjà joués À LA RÉSOLUTION par _vttRollAttack. On ne
-  // dessine donc QUE l'empreinte en cases (localement), pour ne pas doubler le sceau.
-  if (v.cellsOnly) { _playZoneCellImpact(v.zoneVisual, v.color); return; }
-  if (v.sigil) _playSigilForToken(v.srcId, v.sigil);   // sceau/dessin de rune sur le lanceur (à la résolution)
-  _playZoneFx(v.srcId, { x: v.x, y: v.y }, v.zoneVisual, v.targets || [], v.color, !!v.physical, !!v.isSummon);
-  try {
-    const _uid = STATE.user?.uid;
-    if (_uid) {
-      const _n = Date.now() + Math.floor(Math.random() * 1000);
-      _seenSigilFire[_uid] = _n;
-      setDoc(_castingRef(_uid), {
-        sigilFire: {
-          tokenId: v.srcId, sigil: v.sigil || null, pageId: VS.activePage?.id || null, n: _n,
-          targets: v.targets || [], impColor: v.color, physical: !!v.physical,
-          zone: v.zoneVisual, isSummon: !!v.isSummon,
-        },
-      }, { merge: true }).catch(() => {});
+// Une seule diffusion par lancement, même en Dispersion. "zone" reste
+// lisible par les tables déjà ouvertes ; les suivantes voyagent dans le même
+// événement. Les cases touchées et les impacts ne rejouent jamais le sceau.
+function _playCastFx(fire) {
+  const {tokenId, sigil, impColor, melee, physical, isSummon, selfAura, zone, cellsOnly} = fire;
+  const targets = Array.isArray(fire.targets) ? fire.targets : [];
+  _playSigilForToken(tokenId, sigil);
+  if (zone) {
+    const zones = Array.isArray(fire.additionalZones) ? [zone, ...fire.additionalZones] : [zone];
+    for (const z of zones) {
+      if (!z || ![z.x,z.y,z.w,z.h].every(Number.isFinite)) continue;
+      if (cellsOnly) {
+        if (_tokenFxIsVisible(tokenId)) _playZoneCellImpact(z, impColor);
+      } else {
+        _playZoneFx(tokenId, { x:z.x, y:z.y }, z, targets, impColor, !!physical, !!isSummon);
+      }
     }
-  } catch (err) { console.warn('[vtt] effet visuel de sort', err); }
+    if (!cellsOnly) return;
+  }
+  for (const id of targets) _playCastTargetFx(tokenId, id, impColor, !!melee, !!physical);
+  if (selfAura) _playImpactForToken(tokenId, impColor);
+}
+
+function _emitCastFx(srcId, opt, sigil, targets = [], zones = null) {
+  if (!sigil && !zones?.length) return;
+  try {
+    const heal = sigil?.category === 'heal' || opt.isHeal || opt.isRegen;
+    const color = heal ? '#22c38e' : sigil?.color || getDamageTypeById(VS.damageTypes, opt.damageTypeId)?.color
+      || opt.damageTypeColor || (opt.isCaSort ? '#4f8cff' : '#b47fff');
+    const visual = zones?.map(z => ({...z, label:opt.label || 'Zone'})) || [];
+    const uid = STATE.user?.uid;
+    const fire = {
+      tokenId:srcId, sigil:sigil || null, pageId:VS.activePage?.id || null,
+      n:Math.max(Date.now(), (_seenSigilFire[uid] || 0) + 1),
+      targets:targets.filter(id => id !== srcId), selfAura:targets.includes(srcId),
+      impColor:color, melee:!heal && !!sigil?.melee, physical:!!sigil?.physical,
+      ...(visual.length ? {
+        zone:visual[0], additionalZones:visual.slice(1), cellsOnly:!!targets.length,
+        isSummon:!!(opt.mods?.invocation || opt.mods?.sentinelle),
+      } : {}),
+    };
+    _playCastFx(fire);
+    if (!uid) return;
+    _seenSigilFire[uid] = fire.n;
+    // Un merge récursif conserverait la zone du sort précédent sur un jet ciblé.
+    setDoc(_castingRef(uid), { sigilFire:fire, updatedAt:Date.now() }, { mergeFields:['sigilFire', 'updatedAt'] })
+      .catch(error => console.warn('[vtt] diffusion de l’effet', error));
+  } catch (error) { console.warn('[vtt] effet visuel de sort', error); }
 }
 
 /** Overlay Konva des cases d'une zone, qui apparaît puis s'estompe (~1,7 s). */
@@ -10366,34 +10575,26 @@ function _renderRemoteCastings(docs, prime = false) {
     if (sf && sf.n && sf.pageId === VS.activePage?.id && _seenSigilFire[d.id] !== sf.n) {
       _seenSigilFire[d.id] = sf.n;   // dédup par n : l'onglet du lanceur l'a déjà → ignoré
       // Amorce (1er snapshot) : on marque vu mais on NE rejoue PAS les anciens casts.
-      if (!prime) {
-        _playSigilForToken(sf.tokenId, sf.sigil);
-        if (sf.zone) {
-          _playZoneFx(sf.tokenId, { x: sf.zone.x, y: sf.zone.y }, sf.zone, sf.targets || [], sf.impColor, !!sf.physical, !!sf.isSummon);
-        } else {
-          (sf.targets || []).forEach(tid => _playCastTargetFx(sf.tokenId, tid, sf.impColor, !!sf.melee, !!sf.physical));
-          if (sf.selfAura) _playImpactForToken(sf.tokenId, sf.impColor);
-        }
-      }
+      if (!prime && Date.now() - sf.n < 30_000) _playCastFx(sf);
     }
     const tf = c.techniqueFire;
     if (tf && tf.n && tf.pageId === VS.activePage?.id && _seenTechniqueFire[d.id] !== tf.n) {
       _seenTechniqueFire[d.id] = tf.n;
-      if (!prime) _playTechniqueAreaFx(Array.isArray(tf.areas) ? tf.areas : []);
+      if (!prime && Date.now() - tf.n < 30_000) _playTechniqueAreaFx(Array.isArray(tf.areas) ? tf.areas : []);
     }
     if (!c.active || c.pageId !== VS.activePage?.id || d.id === myUid) return;
-    const srcEntry = Object.values(VS.tokens).find(e => e.data?.id === c.srcId);
-    if (!srcEntry) return;
+    const srcEntry = VS.tokens[c.srcId];
+    if (!srcEntry || (!STATE.isAdmin && !srcEntry.shape?.visible())) return;
     (c.targets || []).forEach(tgtId => {
-      const tgtEntry = Object.values(VS.tokens).find(e => e.data?.id === tgtId);
-      if (!tgtEntry) return;
+      const tgtEntry = VS.tokens[tgtId];
+      if (!tgtEntry || (!STATE.isAdmin && !tgtEntry.shape?.visible())) return;
       const K = window.Konva;
       const s = _tokenCenter(srcEntry.data), t = _tokenCenter(tgtEntry.data);
       const line = new K.Line({
         points: [s.x, s.y, t.x, t.y],
         stroke: '#4f8cff', strokeWidth: 2,
         dash: [10, 6], lineCap: 'round',
-        opacity: 0.55, listening: false, name: 'remote-mt-line',
+        opacity: 0.55, listening: false, name: 'remote-mt-line', fromId:c.srcId, toId:tgtId,
       });
       VS.layers.token.add(line);
     });
@@ -10404,8 +10605,38 @@ function _renderRemoteCastings(docs, prime = false) {
 async function _vttRollAttack() {
   const ctx = _atkCtx; if (!ctx) return;
   const { srcId, tgtId, opt, lS, lT, allTargets } = ctx;
-  const src=VS.tokens[srcId]?.data, tgt=VS.tokens[tgtId]?.data;
-  if (!src || !tgt) return;
+  const src = VS.tokens[srcId]?.data, tgt = VS.tokens[tgtId]?.data;
+  const unavailable = id => {
+    const data = VS.tokens[id]?.data;
+    return !data || data.pageId !== VS.activePage?.id
+      || (!STATE.isAdmin && (data.visible === false || !VS.tokens[id].shape?.visible()));
+  };
+  if (ctx.zone && src && !unavailable(srcId) && _canControlToken(src)) {
+    const changed = _zoneHasChanged(ctx, src);
+    if (changed) {
+      _vttBackToAtk();
+      showNotif(changed, 'warning');
+      return;
+    }
+  }
+  if (!src || !tgt || unavailable(srcId) || !_canControlToken(src) || unavailable(tgtId) || allTargets?.some(unavailable)) {
+    showNotif('Le lanceur ou une cible n’est plus disponible sur cette scène.', 'warning');
+    _vttCancelAtk();
+    return;
+  }
+  // Un joueur peut avoir déplacé un pion pendant l'ajustement des bonus.
+  // Une zone est autorisée par son point de pose, pas par ses bords.
+  if (!(opt.zoneW > 0 || opt.zoneH > 0) && !opt.targetSelf
+      && (allTargets || [tgtId]).some(id => !_isAimTargetInRange(srcId, id, opt))) {
+    _vttBackToAtk();
+    return;
+  }
+  const remaining = _vttCooldownRemaining(src,opt);
+  if (remaining > 0) {
+    showNotif(`Sort en recharge (${plural(remaining,'tour')}).`, 'warning');
+    _vttBackToAtk();
+    return;
+  }
   _ensureStatsActionId(opt);
   // Le panneau peut être resté ouvert pendant qu'un état a été appliqué :
   // revérifier l'interdiction au clic empêche de contourner Rage via une UI obsolète.
@@ -10420,42 +10651,30 @@ async function _vttRollAttack() {
   const _tauntMsg = _vttTauntBlockMessage(srcId, allTargets && allTargets.length ? allTargets : [tgtId], opt);
   if (_tauntMsg) { showNotif(_tauntMsg, 'error'); return; }
   const mode     = document.getElementById('atk-mode')?.value || 'normal';
-  const bonusHit     = parseInt(document.getElementById('atk-bonus-hit')?.value)||0;
-  const bonusDmg     = parseInt(document.getElementById('atk-bonus-dmg')?.value)||0;
-  const bonusHitDice = parseInt(document.getElementById('atk-bonus-hit-dice')?.value)||0;
-  const bonusDmgDice = parseInt(document.getElementById('atk-bonus-dmg-dice')?.value)||0;
+  const bonusHit     = adjustment(document.getElementById('atk-bonus-hit'));
+  const bonusDmg     = adjustment(document.getElementById('atk-bonus-dmg'));
+  const bonusHitDice = adjustment(document.getElementById('atk-bonus-hit-dice'));
+  const bonusDmgDice = adjustment(document.getElementById('atk-bonus-dmg-dice'));
+  if (_syncResolutionCost()) return;
   let actionSimulation = null;
   try {
     actionSimulation = _vttResolveActionSimulation(ctx);
   } catch (error) {
-    showNotif(error?.message || 'Valeurs du dé simulé invalides.', 'warning');
+    const message = error?.message || 'Valeurs du dé simulé invalides.';
+    const status = document.querySelector('#modal-box [data-sim-status]');
+    if (status) { status.textContent=message; status.dataset.tone='fail'; }
+    else showNotif(message,'warning');
+    document.querySelector('[data-atk-sim-fields] input:required:invalid')?.focus();
     return;
   }
   if (actionSimulation) opt._simulatedAction = true;
   else delete opt._simulatedAction;
-  closeModalDirect();
   _atkCtx = null;
-
-  // `charge` (trait créature, ctx atk, ask:true) : la créature prend de l'élan avant
-  // de frapper au CONTACT → on demande au MJ (qui résout les attaques de créature) si
-  // c'est une charge. `opt.charge` est ensuite lu par _beastAtkTraitMods (degats/impact
-  // de charge). Décision unique pour toute l'attaque, seulement au corps à corps.
-  if (src.beastId && opt.charge === undefined) {
-    const _chg = beastChargeTrait(VS.bestiary?.[src.beastId]?.traits);
-    if (_chg && (opt?.portee || 1) <= 1) {
-      opt.charge = await confirmModal(
-        `Élan d'au moins ${plural(_chg.cases, 'case')} vers la cible avant de frapper ?`,
-        { title: _chg.nom || 'Charge', icon: '🐗', confirmLabel: 'Charge !', cancelLabel: 'Attaque normale', danger: false },
-      );
-    } else {
-      opt.charge = false;
-    }
-  }
-
-  // Sort à ZONE : l'empreinte a été différée à _zoneValidate → on la dessine ET
-  // on la diffuse à tous MAINTENANT, à l'ENVOI de la résolution (pas à l'ouverture
-  // de la modale). opt est propre à ce cast → aucune empreinte parasite ailleurs.
-  if (opt?._zoneFx) { try { opt._zoneFx(); } catch { /* effet déjà retiré */ } opt._zoneFx = null; }
+  _actModalReturn = null;
+  closeModalDirect();
+  // Couper la visée dès l’envoi, garder le bon pupitre. Une réponse réseau
+  // tardive ne doit pas refermer l’action suivante ni changer le pion choisi.
+  if (!VS.selected || VS.selected === srcId) _select(srcId, { quiet:true });
 
   // `let` : une technique « avec l'avantage seulement » est retirée au moment du
   // jet si le mode final n'est pas l'avantage (voir plus bas).
@@ -10464,12 +10683,8 @@ async function _vttRollAttack() {
     (total, technique) => total + Math.max(0, parseInt(technique?.defenseBonus, 10) || 0),
     0,
   );
-  const _techniqueAttack = list => list.reduce(
-    (total, technique) => total + Math.max(-30, Math.min(30, parseInt(technique?.attackModifier, 10) || 0)),
-    0,
-  );
   let techniqueDefenseBonus = _techniqueDefense(selectedTechniques);
-  let techniqueAttackModifier = _techniqueAttack(selectedTechniques);
+  let techniqueAttackModifier = techniqueAccuracy(selectedTechniques);
 
   // Liste des cibles : multi si allTargets, sinon cible unique
   const targetIds = allTargets && allTargets.length > 0 ? allTargets : [tgtId];
@@ -10480,48 +10695,15 @@ async function _vttRollAttack() {
     _vttTechniqueSplashTargets(technique, targetIds, srcId)
   ))].filter(id => !primaryTargetSet.has(id));
 
-  // Sceau runique signature sur le lanceur — joué localement ET diffusé à tous
-  // les joueurs via le canal casting (champ sigilFire, keyé par n unique).
-  // ⚠ Doit rester APRÈS la déclaration de targetIds (sinon zone morte temporelle).
-  if (ctx.sigil) {
-    _playSigilForToken(srcId, ctx.sigil);
-    const _impColor = ctx.sigil.category === 'heal' ? '#22c38e' : ctx.sigil.color;
-    const _melee = ctx.sigil.category === 'heal' ? false : !!ctx.sigil.melee;  // pas de "frappe" pour un soin
-    const _physical = !!ctx.sigil.physical;
-    const _self = targetIds.includes(srcId);   // sort sur soi (buff/soin perso) → aura, pas de projectile
-    for (const tid of targetIds) {
-      if (tid === srcId) _playImpactForToken(srcId, _impColor);          // aura sur le lanceur
-      else _playCastTargetFx(srcId, tid, _impColor, _melee, _physical);
-    }
-    try {
-      const _uid = STATE.user?.uid;
-      if (_uid) {
-        const _n = Date.now();
-        _seenSigilFire[_uid] = _n;   // marque comme déjà joué localement → pas de double sur cet onglet
-        setDoc(_castingRef(_uid), {
-          sigilFire: {
-            tokenId: srcId, sigil: ctx.sigil, pageId: VS.activePage?.id || null, n: _n,
-            targets: targetIds.filter(t => t !== srcId), impColor: _impColor,
-            melee: _melee, physical: _physical, selfAura: _self,
-          },
-        }, { merge: true }).catch(() => {});
-      }
-    } catch (err) { console.warn('[vtt] effet visuel de sort', err); }
-  }
   // Snapshot pré-action pour l'annulation MJ (attaché aux logs de l'action).
   const _undoSnap = _captureUndoSnapshot(srcId, [...targetIds, ...potentialSplashTargetIds]);
+  _undoSnap.turnUse = captureTurnUse(src,opt,VS.session);
 
   const authorName = STATE.profile?.pseudo||STATE.profile?.prenom||STATE.user?.displayName||'MJ';
   let _preAppliedCastStatsDelta = null;
   // Payeur du mana : selon la configuration de l'invocation, ses actions débitent
   // soit le token lui-même, soit le personnage qui l'a invoquée.
-  const _srcChar = _characterForToken(src);
-  const _ownerTok = src.summonOwnerId ? VS.tokens[src.summonOwnerId]?.data : null;
-  const _pmPayerToken = src.summonKind === 'invocation' && src.summonUsesOwnMana ? src : null;
-  const _pmPayerCharId = !_pmPayerToken
-    ? (src.summonOwnerCharId || _srcChar?.id || (_ownerTok ? _characterForToken(_ownerTok)?.id : null))
-    : null;
-  const _pmPayerNpcId = !_pmPayerCharId && src.npcId ? src.npcId : null;
+  const { character:_srcChar, token:_pmPayerToken, charId:_pmPayerCharId, npcId:_pmPayerNpcId } = _attackPayer(src);
   const _costRes = _optCostRes(opt);
   // Coût en PM porté par le token (invocation, créature à mana) et marquage de
   // l'action partent ensemble (Promise.all) : une seule écriture du lanceur.
@@ -10597,7 +10779,7 @@ async function _vttRollAttack() {
     }
   };
   const _deductPm = () => _deductCost(_costRes, opt.pmCost, opt.label);
-  const _techniqueCosts = selectedTechniques
+  const _techniqueCosts = () => selectedTechniques
     .filter(technique => technique.resourceType !== 'none' && technique.resourceCost > 0)
     .map(technique => ({
       resource: technique.resourceType,
@@ -10607,61 +10789,16 @@ async function _vttRollAttack() {
   const _deductTechniqueCosts = async () => {
     // Séquentiel par intention : deux techniques peuvent débiter la même jauge.
     // Chaque dépense relit alors la valeur optimiste de la précédente.
-    for (const cost of _techniqueCosts) await _deductCost(cost.resource, cost.amount, cost.label);
+    for (const cost of _techniqueCosts()) await _deductCost(cost.resource, cost.amount, cost.label);
   };
   const _deductAllCosts = async () => {
     await _deductPm();
     await _deductTechniqueCosts();
   };
-  // Consomme 1 exemplaire de l'objet si l'option vient d'un item-action marqué `consommable`.
-  // Convention "1 entrée = 1 unité" → on retire la 1ère entrée correspondante.
-  // Ré-évaluation par itemId (l'index peut s'être déplacé entre build et usage).
-  const _consumeItem = async () => {
-    // (1) Action d'objet marquée `consommable` (potion, parchemin…).
-    const meta = opt._itemAction;
-    if (meta?.consommable && _srcChar?.id) {
-      const c = VS.characters[_srcChar.id] || _srcChar;
-      const inv = Array.isArray(c.inventaire) ? [...c.inventaire] : [];
-      let idx = -1;
-      if (meta.itemId)  idx = inv.findIndex(it => it?.itemId === meta.itemId);
-      if (idx < 0 && meta.itemNom) idx = inv.findIndex(it => it?.nom === meta.itemNom);
-      if (idx >= 0) { // sinon déjà consommé
-        const consumedItem = inv[idx];
-        const historyPatch = inventoryHistoryPayload(c, makeInventoryHistoryEntry('consume', consumedItem, 1, {
-          actorUid: STATE.user?.uid || '',
-          actorName: STATE.user?.pseudo || STATE.user?.displayName || STATE.user?.email || '',
-          source: 'VTT',
-          note: opt.nom || opt.label || '',
-        }));
-        inv.splice(idx, 1);
-        const previousInventory = c.inventaire;
-        const previousHistory = c.inventoryHistory;
-        c.inventaire = inv;
-        c.inventoryHistory = historyPatch.inventoryHistory;
-        await updateDoc(_chrRef(_srcChar.id), { inventaire: inv, ...historyPatch }).catch(error => {
-          c.inventaire = previousInventory;
-          c.inventoryHistory = previousHistory;
-          throw error;
-        });
-        showNotif(`🧪 ${meta.itemNom || 'Objet'} consommé`, 'info');
-      }
-    }
-    // (2) Sort exigeant un objet de l'inventaire du lanceur (édité sur la fiche).
-    await _spellConsumableConsume(_pmPayerCharId || _srcChar?.id, opt);
-  };
+  const _consumeItem = () => _spellConsumableConsume(_pmPayerCharId || _srcChar?.id, opt);
   const _markActionUsed = async () => {
     const combat = VS.session?.combat;
-    const patch = {};
-    if (combat?.active) {
-      const field = opt.actionType === 'bonus'
-        ? 'bonusActionThisTurn'
-        : opt.actionType === 'reaction'
-          ? 'reactionThisTurn'
-          : 'attackedThisTurn';
-      patch[field] = true;
-      const spellCooldowns = _vttCooldownPatch(src, opt);
-      if (spellCooldowns) patch.spellCooldowns = spellCooldowns;
-    }
+    const patch = _actionUsagePatch(src, opt);
     const round = Math.max(0, parseInt(combat?.round, 10) || 0);
     const cooldowns = { ...(src.techniqueCooldowns || {}) };
     const combatKey = combat?.techniqueCombatKey || null;
@@ -10701,6 +10838,8 @@ async function _vttRollAttack() {
       }
     }
     if (!Object.keys(patch).length) return;
+    const counters = captureCounters(src,patch,VS.session);
+    if (counters.length) _undoSnap.counters = counters;
     const stamped = _stampTurn(src, patch);
     const previous = Object.fromEntries(Object.keys(stamped).map(key => [key, src[key]]));
     Object.assign(src, stamped);
@@ -10711,32 +10850,6 @@ async function _vttRollAttack() {
       throw error;
     });
   };
-  const _cleanup = () => {
-    _setAttackRing(srcId, false);
-    _setSelectionRing(VS.selected, false);
-    _hideActBar(); _clearAim();
-    VS.selected=null; _attackSrc=null; _clearHL(); _renderInspector(null);
-    VS.layers.token?.batchDraw();
-  };
-
-  /** Met à jour _multiCastFree et retourne le nombre de cibles restantes. */
-  const _handleMultiCast = () => {
-    if ((opt.nbCibles||1) <= 1 || opt.sortIdx === undefined) return 0;
-    const freeKey = `${srcId}_${opt.sortIdx}`;
-    const already = _multiCastFree.get(freeKey);
-    if (already == null) {
-      // Première cible (PM payé) : enregistrer les casts gratuits restants
-      _multiCastFree.set(freeKey, opt.nbCibles - 1);
-      setTimeout(() => _multiCastFree.delete(freeKey), 120_000);
-      return opt.nbCibles - 1;
-    }
-    // Cast gratuit : décrémenter
-    const nv = already - 1;
-    nv > 0 ? _multiCastFree.set(freeKey, nv) : _multiCastFree.delete(freeKey);
-    return nv;
-  };
-  const _ciblSuffix = r => r > 0 ? ` · 🎯 ${r} cible${r>1?'s':''} restante${r>1?'s':''}` : '';
-
   try {
 
     for (const technique of selectedTechniques) {
@@ -10747,70 +10860,6 @@ async function _vttRollAttack() {
         return;
       }
     }
-
-    // Le coût du sort et ceux des deux techniques sont contrôlés ensemble.
-    // Une jauge à 5 PM ne peut donc pas valider un sort à 4 PM + une technique à 2 PM.
-    const requiredResources = new Map();
-    const addRequired = (resource, amount) => {
-      const cost = Math.max(0, parseInt(amount, 10) || 0);
-      if (cost > 0 && resource !== 'none') requiredResources.set(resource, (requiredResources.get(resource) || 0) + cost);
-    };
-    addRequired(_costRes, opt.pmCost);
-    _techniqueCosts.forEach(cost => addRequired(cost.resource, cost.amount));
-    const availableResource = resource => {
-      if (_pmPayerCharId) return _charResCur(VS.characters[_pmPayerCharId], resource);
-      if (resource === 'pv') return _live(src).displayHp ?? 0;
-      if (resource === 'or') return 0;
-      if (_pmPayerToken) return Math.max(0, _numOr(_pmPayerToken.pm, _numOr(_pmPayerToken.pmMax, 0)));
-      if (_pmPayerNpcId) {
-        const npc = VS.npcs[_pmPayerNpcId];
-        return _numOr(npc?.pmCurrent, _numOr(npc?.pmMax, _numOr(npc?.pm, 0)));
-      }
-      return src.beastId ? Math.max(0, _numOr(src.pm, _numOr(VS.bestiary[src.beastId]?.pmMax, 0))) : 0;
-    };
-    for (const [resource, required] of requiredResources) {
-      const available = availableResource(resource);
-      if (available < required) {
-        const label = _RES_LABEL[resource] || resource;
-        showNotif(`⚠ ${label} insuffisant${label === 'PM' || label === 'PV' ? 's' : ''} (${available}/${required} requis)`, 'error');
-        return;
-      }
-    }
-
-    // ── Vérification PM sur la réserve choisie pour l'invocation ──
-    if (opt.pmCost > 0 && _pmPayerToken) {
-      const actualPm = Math.max(0, _numOr(_pmPayerToken.pm, _numOr(_pmPayerToken.pmMax, 0)));
-      if (actualPm < opt.pmCost) {
-        showNotif(`⚠ PM insuffisants de l’invocation (${actualPm}/${opt.pmCost} requis)`, 'error');
-        return;
-      }
-    }
-    if (opt.pmCost > 0 && _pmPayerCharId) {
-      const cPm = VS.characters[_pmPayerCharId];
-      if (cPm) {
-        const actualPm = _charResCur(cPm, _costRes);
-        if (actualPm < opt.pmCost) {
-          const _who = src.summonOwnerId ? ' du lanceur' : '';
-          const _lbl = _RES_LABEL[_costRes] || 'PM';
-          showNotif(`⚠ ${_lbl} insuffisant${_lbl === 'PM' || _lbl === 'PV' ? 's' : ''}${_who} (${actualPm}/${opt.pmCost} requis)`, 'error');
-          return;
-        }
-      }
-    }
-    if (opt.pmCost > 0 && _pmPayerNpcId) {
-      const nPm = VS.npcs[_pmPayerNpcId];
-      if (nPm) {
-        const maxPm = _numOr(nPm.pmMax, _numOr(nPm.pm, 0));
-        const actualPm = _numOr(nPm.pmCurrent, maxPm);
-        if (actualPm < opt.pmCost) {
-          showNotif(`⚠ PM insuffisants (${actualPm}/${opt.pmCost} requis)`, 'error');
-          return;
-        }
-      }
-    }
-
-    // ── Objet consommable requis (obligatoire) : bloque si absent ──────────
-    if (!_spellConsumableCheck(_pmPayerCharId || _srcChar?.id, opt)) return;
 
     // ── Combo Sort suspendu ──────────────────────────────────────────────
     // 1er cast : on STOCKE le sort (PM payé) sans exécuter l'effet. Une version
@@ -10848,7 +10897,6 @@ async function _vttRollAttack() {
           console.error('[vtt] sort suspendu non appliqué', error);
         });
         showNotif(`🔮 ${opt.label} suspendu — version gratuite dispo dans tes sorts (${graceTurns} tours)`, 'success');
-        _cleanup();
         return;
       }
       // Version gratuite : retire le buff (consommé), puis l'effet onHit s'exécute
@@ -10861,6 +10909,16 @@ async function _vttRollAttack() {
         console.error('[vtt] sort suspendu non consommé', error);
       });
     }
+
+    // Une sentinelle qui touche un pion fait partie de ce jet et de son annulation.
+    if (ctx.zone && opt.mods?.sentinelle) {
+      const batch = writeBatch(db);
+      _stageZonePieces(batch, srcId, opt, ctx.zone.zones, _undoSnap);
+      await batch.commit();
+    }
+
+    // Aucun effet réseau avant contrôle des coûts, des cibles et du sort suspendu.
+    if (!opt.mods?.bouclierReactif) _emitCastFx(srcId, opt, ctx.sigil, targetIds, ctx.zone?.zones);
 
     // ── Combo Coup de chance : applique le buff lucky_reroll à l'allié ciblé ──
     if (opt.mods?.coupChance) {
@@ -10894,7 +10952,6 @@ async function _vttRollAttack() {
       if (!appliedTargets.length) {
         await sourceWrites;
         showNotif('Choisis un allié pour Coup de chance.', 'error');
-        _cleanup();
         return;
       }
       await _vttApplyCasterConcentration(srcId, opt);
@@ -10902,7 +10959,7 @@ async function _vttRollAttack() {
       const logWrite = _publishCombatLog({
         ..._statsLogMeta(opt),
         type: 'cast',
-        undo: _undoSnap,
+        undo: _settledUndo(_undoSnap),
         ..._vttLogSourceFields(src),
         ..._vttLogSingleTargetFields(targetIds),
         authorId: STATE.user?.uid||null, authorName,
@@ -10915,7 +10972,6 @@ async function _vttRollAttack() {
       }).catch(()=>{});
       await Promise.all([sourceWrites, ...buffWrites, logWrite]);
       showNotif(`🍀 ${opt.label} → ${targetsLabel} — prochaine relance automatique prête`, 'success');
-      _cleanup();
       return;
     }
 
@@ -10968,21 +11024,14 @@ async function _vttRollAttack() {
     // objet consommé pour rien) ni réussite critique. L'enchantement s'applique.
     // Exclus : afflictions (la cible fait déjà son JS), bouclier réactif (lancé
     // depuis le chat) et actions d'objet hors enchantement (une potion ne rate pas).
-    const _needsCastD20 = opt.isEnchant
-      || ((opt.isCaSort || opt.isUtil) && !opt.isAffliction && !opt.mods?.bouclierReactif && !opt._itemAction);
-    if (_needsCastD20 && !opt.autoHit) {
-      let eMode = mode;
-      const eCondMods = _conditionsAttackMods(src, null, opt);
-      if (eMode === 'normal') {
-        if (eCondMods.hasAdv && !eCondMods.hasDis) eMode = 'adv';
-        else if (eCondMods.hasDis && !eCondMods.hasAdv) eMode = 'dis';
-      }
+    if (castNeedsRoll(opt) && !opt.autoHit) {
+      const { mode:eMode } = resolutionMode(opt, mode, _conditionsAttackMods(src, null, opt));
       const eR1 = actionSimulation?.hit?.[0] ?? Math.floor(Math.random()*20)+1;
       const eR2 = eMode !== 'normal' ? (actionSimulation?.hit?.[1] ?? Math.floor(Math.random()*20)+1) : null;
       _enchD20 = eMode === 'adv' ? Math.max(eR1, eR2) : eMode === 'dis' ? Math.min(eR1, eR2) : eR1;
       const eLuck = actionSimulation ? null : await _consumeLuckyReroll(srcId, src, _enchD20, _enchD20 === 1);
       if (eLuck) _enchD20 = eLuck.d20;
-      const eCritThreshold = Math.max(2, Math.min(20, (opt.mods?.chance?.rc ?? 20) - _conditionCritRangeBonusOf(src) - _armorSetCritRangeBonusOf(src)));
+      const eCritThreshold = _actionCritThreshold(src,opt);
       _enchRC = _enchD20 >= eCritThreshold;
 
       if (_enchD20 === 1) {
@@ -10995,7 +11044,7 @@ async function _vttRollAttack() {
           .filter(Boolean).join(', ') || (lT?.displayName ?? tgt?.name ?? '');
         const logWrite = _publishCombatLog({
           ..._statsLogMeta(opt),
-          type: 'cast', undo: _undoSnap,
+          type: 'cast', undo: _settledUndo(_undoSnap),
           ...(_hasStatsDelta(failedStatsDelta) ? { statsDelta: failedStatsDelta } : {}),
           ..._vttLogSourceFields(src),
           ..._vttLogSingleTargetFields(targetIds),
@@ -11010,7 +11059,6 @@ async function _vttRollAttack() {
         }).catch(()=>{});
         await Promise.all([sourceWrites, logWrite]);
         showNotif(`💔 Échec critique ! ${opt.label} raté${opt.pmCost>0?` — ${opt.pmCost} ${_RES_LABEL[_costRes]||'PM'} perdus`:''}`, 'error');
-        _cleanup();
         return;
       }
     }
@@ -11024,7 +11072,9 @@ async function _vttRollAttack() {
 
     // ── Afflictions : JS Sa de la cible, buff (DoT, débuff mouvement, etc.) sur échec ──
     if (opt.mods?.affliction) {
-      if (opt.isCaSort || opt.isUtil) _preAppliedCastStatsDelta = _applyCastStatsDelta(src, opt);
+      if (opt.isCaSort || opt.isUtil) _preAppliedCastStatsDelta = _applyCastStatsDelta(src, opt, {
+        natural: _enchD20, result: _enchD20, crit: _enchRC,
+      });
       await _vttApplyAfflictions(srcId, allTargets && allTargets.length ? allTargets : [tgtId], opt, {
         undo: _undoSnap,
         statsDelta: _hasStatsDelta(_preAppliedCastStatsDelta) ? _preAppliedCastStatsDelta : null,
@@ -11039,11 +11089,9 @@ async function _vttRollAttack() {
       // annuler (bouton « 🛡 Annuler »). Les PM sont consommés à ce moment-là.
       if (opt.mods?.bouclierReactif) {
         showNotif('🛡 Bouclier réactif : clique « Annuler » sur le coup reçu dans le chat', 'info');
-        _cleanup();
         return;
       }
       const sourceWrites = Promise.all([_deductPm(), _consumeItem(), _markActionUsed()]);
-      const rCa = _handleMultiCast();
       const _utilStatsDelta = _preAppliedCastStatsDelta || _applyCastStatsDelta(src, opt, {
         natural: _enchD20,
         result: _enchD20,
@@ -11136,7 +11184,7 @@ async function _vttRollAttack() {
         const buffInfo = opt.isCaSort ? ` (${_protBuffsLabel(opt.protBuffs || { ca: opt.caBonus ?? 2 })}${opt.sortDuree ? `, ${opt.sortDuree}t` : ''})`
                        : opt.isEnchant    ? ` · ${castEffect}`
                        : '';
-        showNotif(`✨ ${opt.label} activé !${buffInfo}${_ciblSuffix(rCa)}`, 'success');
+        showNotif(`✨ ${opt.label} activé !${buffInfo}`, 'success');
       }
       return;
     }
@@ -11158,43 +11206,25 @@ async function _vttRollAttack() {
     if (opt.isHeal) {
       // Mode effectif : choix utilisateur + états du lanceur uniquement
       // (les états de la cible ne devraient pas affecter un soin)
-      let hMode = mode;
       const hCondMods = _conditionsAttackMods(src, null, opt);
       // Recalculé au clic : un ennemi peut avoir bougé depuis l'ouverture de la modale.
       const hStyleMods = _combatStyleContext(src, tgt, opt).modifiers;
-      const hHasAdv = mode === 'adv' || hCondMods.hasAdv || hStyleMods.hasAdv;
-      const hHasDis = mode === 'dis' || hCondMods.hasDis || hStyleMods.hasDis;
-      if (hHasAdv && hHasDis) hMode = 'normal';
-      else if (hHasAdv) hMode = 'adv';
-      else if (hHasDis) hMode = 'dis';
+      const { mode:hMode } = resolutionMode(opt, mode, hCondMods, hStyleMods);
       const hAutomaticReasons = [...hCondMods.reasons, ...hStyleMods.reasons];
-      // Roll d20 avec mode adv/dis
-      const hRoll1 = actionSimulation?.hit?.[0] ?? Math.floor(Math.random()*20)+1;
-      const hRoll2 = hMode !== 'normal' ? (actionSimulation?.hit?.[1] ?? Math.floor(Math.random()*20)+1) : null;
+      const { first:hRoll1, second:hRoll2, natural:hNatural, extras:hExtraHitRolls, delta:hExtraHitSum } =
+        accuracyRoll({ autoHit:opt.autoHit, mode:hMode, extra:bonusHitDice, simulation:actionSimulation });
       // Total : d20 + mod toucher + bonus set + bonus contextuel
       const hTouchMod = opt.toucherMod || 0;
       const hSetBon   = opt.toucherSetBonus || 0;
-      let hD20   = hMode === 'adv' ? Math.max(hRoll1, hRoll2)
-                 : hMode === 'dis' ? Math.min(hRoll1, hRoll2)
-                 : hRoll1;
-      const hExtraHitRolls = [];
-      let hExtraHitSum = 0;
-      if (bonusHitDice !== 0) {
-        const cnt = Math.abs(bonusHitDice);
-        for (let k = 0; k < cnt; k++) {
-          const r = actionSimulation?.extra?.[k] ?? Math.floor(Math.random() * 20) + 1;
-          hExtraHitRolls.push(r);
-          hExtraHitSum += bonusHitDice > 0 ? r : -r;
-        }
-      }
-      let hHitTotal = hD20 + hTouchMod + hSetBon + bonusHit + hExtraHitSum;
-      const hLuck = actionSimulation ? null : await _consumeLuckyReroll(srcId, src, hD20, hD20 === 1 || hHitTotal < HEAL_DD);
+      let hD20 = hNatural;
+      let hHitTotal = opt.autoHit ? null : hD20 + hTouchMod + hSetBon + bonusHit + hExtraHitSum;
+      const hLuck = actionSimulation || opt.autoHit ? null : await _consumeLuckyReroll(srcId, src, hD20, hD20 === 1);
       if (hLuck) {
         hD20 = hLuck.d20;
         hHitTotal = hD20 + hTouchMod + hSetBon + bonusHit + hExtraHitSum;
       }
       // Combo Chance : élargit la plage critique (RC abaissé sur le sort)
-      const hCritThreshold = Math.max(2, Math.min(20, (opt.mods?.chance?.rc ?? 20) - _conditionCritRangeBonusOf(src) - _armorSetCritRangeBonusOf(src)));
+      const hCritThreshold = _actionCritThreshold(src,opt);
       // Réussite automatique (mjAutoHit) : le soin réussit toujours — ni échec
       // critique (potion consommée pour rien) ni réussite critique.
       const hIsCrit   = !opt.autoHit && hD20 >= hCritThreshold;
@@ -11225,7 +11255,7 @@ async function _vttRollAttack() {
           ..._statsLogMeta(opt),
           type: 'attack', isHeal: true, isFumble: true, advMode: hMode, advAuto: hMode !== mode,
           advReasons: hMode !== mode ? hAutomaticReasons : null,
-          undo: _undoSnap,
+          undo: _settledUndo(_undoSnap),
           ...(_hasStatsDelta(_healDelta) ? { statsDelta: _healDelta } : {}),
           ..._vttLogSourceFields(src),
           authorId: STATE.user?.uid||null, authorName,
@@ -11365,7 +11395,7 @@ async function _vttRollAttack() {
       const luckTag = hLuck ? ` 🍀 Relance ${hLuck.reroll}→${hD20}` : '';
       // Payload commun pour le log (jet de toucher détaillé)
       const hitPayload = {
-        isCrit: hIsCrit, isFumble: false, advMode: hMode, advAuto: hMode !== mode,
+        autoHit: !!opt.autoHit, isCrit: hIsCrit, isFumble: false, advMode: hMode, advAuto: hMode !== mode,
         advReasons: hMode !== mode ? hAutomaticReasons : null,
         hitD20: hD20, hitRoll1: hRoll1, hitRoll2: hRoll2,
         hitD20rolls: hLuck ? [hRoll1, ...(hRoll2 != null ? [hRoll2] : []), hLuck.reroll] : (hRoll2 != null ? [hRoll1, hRoll2] : null),
@@ -11375,13 +11405,20 @@ async function _vttRollAttack() {
         extraHitRolls: hExtraHitRolls.length ? hExtraHitRolls : null,
         hitTotal: hHitTotal, healDD: HEAL_DD,
       };
+      // Protection multi-modes : CA / Réduction posés sur les cibles soignées.
+      const _healProt = opt.protBuffs ? _vttApplyProtectionBuffs(srcId, targetIds, opt) : null;
+      if (_healProt?.names.length) {
+        showNotif(`🛡 ${_protBuffsLabel(opt.protBuffs)} → ${_healProt.names.join(', ')}`, 'success');
+        await _vttApplyCasterConcentration(srcId, opt);
+      }
+
       let healLogWrite = Promise.resolve();
 
       if (isMultiHeal) {
         healLogWrite = _publishCombatLog({
           ..._statsLogMeta(opt),
           type: 'attack-multi', isHeal: true, isMana: !!opt.isMana,
-          undo: _undoSnap,
+          undo: _settledUndo(_undoSnap),
           ...(_hasStatsDelta(_healDelta) ? { statsDelta: _healDelta } : {}),
           ..._vttLogSourceFields(src),
           authorId: STATE.user?.uid||null, authorName,
@@ -11412,7 +11449,7 @@ async function _vttRollAttack() {
           healLogWrite = _publishCombatLog({
             ..._statsLogMeta(opt),
             type:'attack', isHeal:true, isMana: !!opt.isMana,
-            undo: _undoSnap,
+            undo: _settledUndo(_undoSnap),
             ...(_hasStatsDelta(_healDelta) ? { statsDelta: _healDelta } : {}),
             ..._vttLogSourceFields(src),
             authorId: STATE.user?.uid||null, authorName,
@@ -11450,12 +11487,6 @@ async function _vttRollAttack() {
           showNotif(`${_healIco}${critTag}${luckTag} ${healTotal} ${_healUnit} → ${r.name}`, 'success');
         }
       }
-      // Protection multi-modes : CA / Réduction posés sur les cibles soignées.
-      const _healProt = opt.protBuffs ? _vttApplyProtectionBuffs(srcId, targetIds, opt) : null;
-      if (_healProt?.names.length) {
-        showNotif(`🛡 ${_protBuffsLabel(opt.protBuffs)} → ${_healProt.names.join(', ')}`, 'success');
-        await _vttApplyCasterConcentration(srcId, opt);
-      }
       await Promise.all([healSourceWrites, ...healTargetWrites, healLogWrite, ...(_healProt?.writes || [])]);
       return;
     }
@@ -11470,15 +11501,10 @@ async function _vttRollAttack() {
     // ── Mode effectif : combine choix utilisateur + états sur attaquant/cible ──
     // Règle D&D : avantage + désavantage = annulés (mode 'normal').
     // Le mode explicite du joueur est respecté mais peut être renforcé.
-    let effectiveMode = mode;
     const condMods = _conditionsAttackMods(src, tgt, opt);
     // Recalculé au clic : un ennemi peut avoir bougé depuis l'ouverture de la modale.
     const styleMods = _combatStyleContext(src, tgt, opt).modifiers;
-    const hasAdv = mode === 'adv' || condMods.hasAdv || styleMods.hasAdv;
-    const hasDis = mode === 'dis' || condMods.hasDis || styleMods.hasDis;
-    if (hasAdv && hasDis) effectiveMode = 'normal';
-    else if (hasAdv) effectiveMode = 'adv';
-    else if (hasDis) effectiveMode = 'dis';
+    const { mode:effectiveMode } = resolutionMode(opt, mode, condMods, styleMods);
     const automaticReasons = [...condMods.reasons, ...styleMods.reasons];
     // Coup sournois exige une ouverture réellement fournie par le lanceur, la
     // cible ou le style. Choisir manuellement « Avantage » ne suffit pas ; choisir
@@ -11494,25 +11520,14 @@ async function _vttRollAttack() {
     if (_inactiveTechniques.length) {
       selectedTechniques = selectedTechniques.filter(technique => !_inactiveTechniques.includes(technique));
       techniqueDefenseBonus = _techniqueDefense(selectedTechniques);
-      techniqueAttackModifier = _techniqueAttack(selectedTechniques);
+      techniqueAttackModifier = techniqueAccuracy(selectedTechniques);
       showNotif(`${_inactiveTechniques.map(t => `${t.icon || '🎯'} ${t.label}`).join(', ')} : il faut l'avantage, attaque normale.`, 'warning');
     }
     // ── Attaque offensive — un seul roll d20, appliqué à chaque cible ──
-    const roll1    = actionSimulation?.hit?.[0] ?? Math.floor(Math.random()*20)+1;
-    const roll2    = effectiveMode !== 'normal' ? (actionSimulation?.hit?.[1] ?? Math.floor(Math.random()*20)+1) : null;
-    let d20        = effectiveMode === 'adv' ? Math.max(roll1, roll2)
-                   : effectiveMode === 'dis' ? Math.min(roll1, roll2)
-                   : roll1;
-    // Combo Chance : RC abaissée (19-20, 17-20…) — élargit la plage critique
-    // RC = rc du sort (rune Chance) abaissée par l'état « Chanceux » de l'attaquant,
-    // plancher 17. Le crit garde le jet de base puis relance tous ses dés ;
-    // le double-max n'est pas appliqué ici.
-    // Technique d'arme (Élan total) : abaisse aussi le seuil de critique.
-    // Trait de créature « Critique élargi » : abaisse le seuil (ctx self : pv/round1).
-    const _atkCritMin = _beastSelfTraitMods(src)?.critMin;
-    const critThreshold = Math.max(2, Math.min(20, (opt.mods?.chance?.rc ?? 20)
-      - _conditionCritRangeBonusOf(src) - _armorSetCritRangeBonusOf(src) - techniqueCritRangeBonus(selectedTechniques),
-      _atkCritMin != null ? _atkCritMin : 20));
+    const { first:roll1, second:roll2, natural, extras:extraHitRolls, delta:extraHitSum } =
+      accuracyRoll({ autoHit:opt.autoHit, mode:effectiveMode, extra:bonusHitDice, simulation:actionSimulation });
+    let d20 = natural;
+    const critThreshold = _actionCritThreshold(src,opt,selectedTechniques);
     let isCrit   = d20 >= critThreshold;
     let isFumble = d20 === 1;
 
@@ -11522,18 +11537,7 @@ async function _vttRollAttack() {
     // Bonus de toucher d'enchantement (mode Toucher) — lu FRAIS sur le lanceur,
     // pas figé dans l'option (le buff peut avoir été posé après l'ouverture du panneau).
     const _touchBuff = _touchBuffOf(src);
-    // Dés supplémentaires au toucher (sommés au total)
-    const extraHitRolls = [];
-    let extraHitSum = 0;
-    if (bonusHitDice !== 0) {
-      const cnt = Math.abs(bonusHitDice);
-      for (let k = 0; k < cnt; k++) {
-        const r = actionSimulation?.extra?.[k] ?? Math.floor(Math.random() * 20) + 1;
-        extraHitRolls.push(r);
-        extraHitSum += bonusHitDice > 0 ? r : -r;
-      }
-    }
-    let hitTotal = d20 + atkBase + bonusHit + extraHitSum + _touchBuff + techniqueAttackModifier;
+    let hitTotal = opt.autoHit ? null : d20 + atkBase + bonusHit + extraHitSum + _touchBuff + techniqueAttackModifier;
     const rules      = opt.typeRules || {};
     const armorPen   = rules.armorPen || 0;
     const typeDmgBon = rules.dmgBonus || 0;
@@ -11556,7 +11560,7 @@ async function _vttRollAttack() {
     const missesEveryTarget = targetCas.length
       ? targetCas.every(targetCA => hitTotal < targetCA)
       : false;
-    const luckyReroll = actionSimulation ? null : await _consumeLuckyReroll(srcId, src, d20, !isCrit && (isFumble || missesEveryTarget));
+    const luckyReroll = actionSimulation || opt.autoHit ? null : await _consumeLuckyReroll(srcId, src, d20, !isCrit && (isFumble || missesEveryTarget));
     if (luckyReroll) {
       d20 = luckyReroll.d20;
       luckRerollValue = luckyReroll.reroll;
@@ -11565,9 +11569,6 @@ async function _vttRollAttack() {
       hitTotal = d20 + atkBase + bonusHit + extraHitSum + _touchBuff + techniqueAttackModifier;
       luckUsed = true;
     }
-    // Touche automatique : aucun jet de toucher → toujours touché, ni critique ni
-    // échec (les dégâts restent normaux, roulés ensuite comme d'habitude).
-    if (opt.autoHit) { isCrit = false; isFumble = false; }
 
     const diceToRoll    = opt.rawDice || opt.dice;
     const effectiveDice = _effectiveDmgDice(diceToRoll);
@@ -11582,7 +11583,7 @@ async function _vttRollAttack() {
     let sharedCritNormalMax = 0, sharedCritRaw2 = 0, sharedCritFixed2 = 0;
     let sharedDmgRollsDetail = null; // { rolls:[3,5,2], sides:6, mod:0 } - rolls individuels
     let sharedCritRollsDetail = null;
-    if (!isFumble) {
+    if (!isFumble && !opt.noDamage) {
       if (opt.mjAlwaysMax) {
         // Flag MJ : la formule de base tire toujours sa valeur max (potions, objets fixes).
         // Le crit ne s'applique pas — la valeur est déjà maximale.
@@ -11768,6 +11769,7 @@ async function _vttRollAttack() {
           const n = Date.now();
           _seenTechniqueFire[uid] = n;
           setDoc(_castingRef(uid), {
+            updatedAt: n,
             techniqueFire: { n, pageId: VS.activePage?.id || null, areas: techniqueAreas },
           }, { merge: true }).catch(() => {});
         }
@@ -11836,6 +11838,7 @@ async function _vttRollAttack() {
 
     // ── Appliquer les HP + collecter résultats par cible ──────────────
     const targetResults = [];
+    let deferredEffects = false;
     const targetWritePromises = [];
     const techniqueSaveLogs = [];
     const _statsDelta = { chars: {} };   // delta de stats accumulé (réversible à l'annulation)
@@ -12393,6 +12396,7 @@ async function _vttRollAttack() {
             const tgtName = lCurTgt.displayName ?? curTgtData.name ?? 'Cible';
             techniqueSaveLogs.push({
               type: 'save', authorId: STATE.user?.uid || null, authorName,
+              statsExcluded: !_statsEnabled,
               tokenName: tgtName, characterImage: lCurTgt.displayImage || null,
               ..._vttLogTargetFields(curTgtData),
               conditionLabel: `${lib.icon || '✨'} ${lib.label}`,
@@ -12406,14 +12410,14 @@ async function _vttRollAttack() {
         }
         const moveDistance = technique.forcedMovement !== 'none'
           ? Math.max(0, parseInt(technique.forcedMovementDistance, 10) || 0) : 0;
-        if (moveDistance > 0) {
-          techniqueEffects.push({
-            type: 'movement', techniqueId: technique.id, icon: technique.forcedMovement === 'pull' ? '🧲' : '💨',
-            label: technique.forcedMovement === 'pull' ? 'Attraction' : 'Repoussement',
-            mode: technique.forcedMovement, distance: moveDistance,
-          });
-        }
+        const movement = moveDistance > 0 ? {
+          type:'movement', techniqueId:technique.id, icon:technique.forcedMovement === 'pull' ? '🧲' : '💨',
+          label:technique.forcedMovement === 'pull' ? 'Attraction' : 'Repoussement',
+          mode:technique.forcedMovement, distance:0, requested:moveDistance,
+        } : null;
+        if (movement) techniqueEffects.push(movement);
         if (applyCondition || moveDistance > 0) {
+          deferredEffects = true;
           targetWrite = targetWrite.then(async () => {
             if (applyCondition) {
               const round = Math.max(0, parseInt(VS.session?.combat?.round, 10) || 0);
@@ -12437,7 +12441,18 @@ async function _vttRollAttack() {
                 throw error;
               });
             }
-            if (moveDistance > 0) await _vttApplyDeplacement(src, curTgtData, technique.forcedMovement, moveDistance);
+            if (movement) {
+              const { id, col, row } = curTgtData;
+              const moved = await _vttApplyDeplacement(src, curTgtData, technique.forcedMovement, moveDistance);
+              movement.distance = moved;
+              // Deux techniques peuvent agir sur le même pion : conserver
+              // son point de départ et la dernière case réellement atteinte.
+              const st = _undoSnap.tokens[id];
+              if (moved && st) {
+                if (st.col == null) Object.assign(st,{col,row});
+                st.landed = { col:curTgtData.col, row:curTgtData.row };
+              }
+            }
           });
         }
       }
@@ -12461,6 +12476,7 @@ async function _vttRollAttack() {
             casterId: srcId || null, countInStats: opt?.countInStats !== false,
             ...(_beastDot.type ? { element: _beastDot.type } : {}),
           };
+          deferredEffects = true;
           targetWrite = targetWrite.then(async () => {
             const before = curTgtData.buffs || [];
             const next = [...before.filter(b => b.type !== 'dot'), dotBuff];
@@ -12508,7 +12524,8 @@ async function _vttRollAttack() {
 
     // Un seul d20 a été lancé pour toute l'action, même si elle touche plusieurs
     // cibles. Les impacts ont été comptés séparément dans la boucle ci-dessus.
-    if (_statsEnabled && targetResults.length) {
+    // La touche automatique n'utilise pas le d20 technique : seuls les impacts comptent.
+    if (_statsEnabled && !opt.autoHit && targetResults.length) {
       accAttackDelta(_statsDelta, {
         attackerId: _atkActor.id,
         attackerName: _atkActor.name,
@@ -12590,6 +12607,10 @@ async function _vttRollAttack() {
       _vttPatchTokenOptimistically(srcId, sourcePatch);
       updateDoc(_tokRef(srcId), sourcePatch).catch(error => console.error('[vtt] états post-attaque', error));
     }
+    // Une technique peut changer une condition ou la case après l'impact.
+    // Les attaques sans effet différé gardent leur publication immédiate.
+    if (deferredEffects) await targetWritesDone;
+    if (_techniqueCosts().length) await sourceWritesDone;
 
     // Remonte dans modNotes les effets liés aux états (dégâts bonus + consommations)
     for (const r of targetResults) {
@@ -12605,7 +12626,8 @@ async function _vttRollAttack() {
             ? `🛡 ${r.name} immunisé à ${effect.label}`
             : effect.applied ? `${effect.icon} ${effect.label} appliqué à ${r.name}` : `🛡 ${r.name} résiste à ${effect.label}`);
         } else if (effect.type === 'movement') {
-          modNotes.push(`${effect.icon} ${r.name} : ${effect.label.toLowerCase()} ${effect.distance}c`);
+          const detail = effect.distance ? plural(effect.distance, 'case') : 'mouvement bloqué';
+          modNotes.push(`${effect.icon} ${r.name} : ${effect.label.toLowerCase()} · ${detail}`);
         }
       }
     }
@@ -12615,7 +12637,7 @@ async function _vttRollAttack() {
       if (!(r.hit || r.halfDmg) || r.dmgTotal <= 0 || !r._data) return [];
       if (!_hasActiveConcentration(r._data)) return [];
       await targetWritePromises[index];
-      return _vttTriggerConcentrationSave(r._data, r.dmgTotal, r.newHp, { deferLog: true });
+      return _vttTriggerConcentrationSave(r._data, r.dmgTotal, r.newHp, { deferLog: true, statsExcluded: !_statsEnabled });
     }));
     for (const concNotes of concentrationResults) {
       modNotes.push(...concNotes);
@@ -12807,7 +12829,7 @@ async function _vttRollAttack() {
       await _publishCombatLog({
         ..._statsLogMeta(opt),
         type: 'attack-multi',
-        undo: _undoSnap,
+        undo: _settledUndo(_undoSnap),
         ...(_hasStatsDelta(_statsDelta) ? { statsDelta: _statsDelta } : {}),
         ..._vttLogSourceFields(src),
         authorId: STATE.user?.uid||null, authorName,
@@ -12824,7 +12846,7 @@ async function _vttRollAttack() {
         autoHit: !!opt.autoHit,
         isCrit, isFumble, advMode: effectiveMode, advAuto: effectiveMode !== mode,
         advReasons: effectiveMode !== mode ? automaticReasons : null,
-        hitD20: d20, hitD20rolls: luckUsed ? [roll1, ...(roll2 !== null ? [roll2] : []), luckRerollValue] : (roll2 !== null ? [roll1, roll2] : [roll1]),
+        hitD20: d20, hitD20rolls: opt.autoHit ? null : luckUsed ? [roll1, ...(roll2 !== null ? [roll2] : []), luckRerollValue] : (roll2 !== null ? [roll1, roll2] : [roll1]),
         hitBase: atkBase, hitBonus: bonusHit, hitTotal,
         hitToucherMod: opt.toucherMod??null, hitToucherSetBonus: opt.toucherSetBonus??0,
         hitToucherStatLabel: opt.toucherStatLabel??null, hitTouchBuff: _touchBuff || 0,
@@ -12860,7 +12882,7 @@ async function _vttRollAttack() {
       if (r) await _publishCombatLog({
         ..._statsLogMeta(opt),
         type: 'attack',
-        undo: _undoSnap,
+        undo: _settledUndo(_undoSnap),
         ...(_hasStatsDelta(_statsDelta) ? { statsDelta: _statsDelta } : {}),
         ..._vttLogSourceFields(src),
         authorId: STATE.user?.uid||null, authorName,
@@ -12974,13 +12996,6 @@ async function _vttRollAttack() {
     console.error('[VTT] Erreur attaque', err);
     showNotif(`Erreur attaque : ${err?.message || err}`, 'error');
   }
-  finally {
-    // Consomme un éventuel "free cast one-shot" (déclenchement d'un sort suspendu)
-    if (opt.sortIdx !== undefined) {
-      _freeNextCast.delete(`${srcId}_${opt.sortIdx}`);
-    }
-    _cleanup();
-  }
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -12994,6 +13009,7 @@ async function _vttRollAttack() {
 
 export function _renderAllTokens() {
   if (!VS.activePage) return;
+  _hideTokenTooltip();
   VS.layers.token?.destroyChildren();
   for (const e of Object.values(VS.tokens)) {
     const t=e.data;
@@ -13034,8 +13050,8 @@ function _buildAnnotShape(K, data) {
   if (canEdit) {
     // Clic gauche → sélectionner (mode select uniquement). Cliquer un membre d'un
     // groupe sélectionne TOUT le groupe.
-    shape.on('click', e => {
-      if (e.evt.button !== 0) return; // ignore middle/right (pan caméra)
+    shape.on('click tap', e => {
+      if (!_mapPress(e)) return; // ignore pan, zoom et clic droit
       if (VS.tool !== 'select') return;
       e.cancelBubble = true;
       const grp = _annotIdsInGroup(data);
@@ -13070,7 +13086,9 @@ function _buildAnnotShape(K, data) {
       _showCtxMenu(e.evt.clientX, e.evt.clientY, items);
     });
     // Début de drag groupé
+    let originalPosition = null;
     shape.on('dragstart', () => {
+      originalPosition = shape.position();
       // Un dessin GROUPÉ entraîne tout son groupe (une seule entité), même sans
       // sélection préalable ; sinon on retombe sur la multi-sélection courante (>1).
       const grp = _annotIdsInGroup(data);
@@ -13096,7 +13114,15 @@ function _buildAnnotShape(K, data) {
       VS.layers.draw.batchDraw();
     });
     // Fin de drag → sauvegarder position(s)
-    shape.on('dragend', () => {
+    shape.on('dragend', event => {
+      if (_cancelledDrag(event)) {
+        for (const [id, point] of Object.entries(_annotGroupDragOrigins || { [data.id]:originalPosition })) {
+          if (point) _annotations[id]?.shape?.position(point);
+        }
+        _annotGroupDragOrigins = null;
+        VS.layers.draw?.batchDraw();
+        return;
+      }
       const idsToSave = _annotGroupDragOrigins ? Object.keys(_annotGroupDragOrigins) : [data.id];
       for (const id of idsToSave) {
         const s = _annotations[id]?.shape, ann = _annotations[id]?.data;
@@ -13184,8 +13210,8 @@ function _selectByRect(r) {
   const uid = STATE.user?.uid;
 
   // Tokens sur la page active
-  for (const [id, {data: t}] of Object.entries(VS.tokens)) {
-    if (!t || t.pageId !== VS.activePage?.id) continue;
+  for (const [id, {data:t,shape}] of Object.entries(VS.tokens)) {
+    if (!t || !shape?.isVisible() || t.pageId!==VS.activePage?.id) continue;
     // Une cible reste inspectable par clic, mais ne rejoint jamais un groupe
     // de déplacement si le joueur n'en a pas le contrôle.
     if (!STATE.isAdmin && !_canControlToken(t)) continue;
@@ -13206,9 +13232,7 @@ function _selectByRect(r) {
   }
 
   _applyAnnotTransformer();
-  if (VS.selectedMulti.size > 0) _renderInspector(null);
-  else if (_selectedAnnotIds.size > 0) _renderInspector(null);
-  VS.layers.token?.batchDraw();
+  _showGroupSelection();
 }
 
 function _endMarquee() {
@@ -13272,37 +13296,59 @@ function _deleteSelectedAnnots(fallbackId) {
   void _deleteAnnotsWithUndo(toDelete);
 }
 
-async function _deleteAnnotsWithUndo(ids) {
-  const snapshots = [...new Set(ids)]
-    .map(id => ({ id, data: _annotations[id]?.data }))
-    .filter(entry => entry.data)
-    .map(({ id, data }) => ({ id, data: { ...data } }));
-  if (!snapshots.length) return false;
+function _canEditInk(data) {
+  return !!data && (STATE.isAdmin || (!!STATE.user?.uid && data.createdBy === STATE.user.uid));
+}
 
-  const results = await Promise.allSettled(snapshots.map(({ id }) => deleteDoc(_annotRef(id))));
-  const removed = snapshots.filter((_, index) => results[index].status === 'fulfilled');
-  const failures = results.filter(result => result.status === 'rejected');
-  failures.forEach(result => console.error('[vtt] delete annotation:', result.reason));
-  if (!removed.length) {
-    showNotif('Impossible de supprimer la sélection.', 'error');
-    return false;
+async function _writeInk(entries, remove) {
+  const batch = writeBatch(db);
+  for (const { id, data } of entries) {
+    const ref = _annotRef(id);
+    if (remove) batch.delete(ref);
+    else {
+      const payload = { ...data };
+      delete payload.id;
+      batch.set(ref, payload);
+    }
   }
+  await batch.commit();
+}
 
+async function _deleteAnnotsWithUndo(ids) {
+  const pageId = VS.activePage?.id;
+  if (!pageId) return false;
+  const snapshots = [...new Set(ids)]
+    .map(id => ({ id, data:_annotations[id]?.data }))
+    .filter(({ data }) => data?.pageId === pageId && _canEditInk(data))
+    .map(({ id, data }) => ({ id, data:{ ...data } }));
+  if (!snapshots.length) return false;
+  const history = _drawHistory.get(pageId);
+  let removed = 0, last;
+  try {
+    for (let i=0; i<snapshots.length; i+=400) {
+      if (_drawHistory.get(pageId) !== history || VS.activePage?.id !== pageId) return false;
+      const entries = snapshots.slice(i,i+400);
+      await _writeInk(entries, true);
+      if (_drawHistory.get(pageId) !== history) return false;
+      last = _drawHistory.record(pageId, false, entries);
+      removed += entries.length;
+    }
+  } catch (error) {
+    console.warn('[vtt] suppression des dessins', error);
+    if (_drawHistory.get(pageId) !== history || VS.activePage?.id !== pageId) return false;
+    _renderAnnotLayer();
+    showNotif(removed ? 'Certains dessins n’ont pas pu être effacés.' : 'Impossible d’effacer les dessins.', 'error');
+    return false;
+  } finally {
+    if (VS.activePage?.id === pageId) _syncInkActions();
+  }
+  if (VS.activePage?.id !== pageId) return true;
   _deselectAnnot();
-  const count = removed.length;
-  const suffix = failures.length ? ` · ${plural(failures.length, 'échec')}` : '';
-  showNotif(`${plural(count, 'dessin')} supprimé${count > 1 ? 's' : ''}${suffix}.`, failures.length ? 'warning' : 'success', {
-    duration: 7000,
-    action: {
-      label: '↶ Annuler',
-      onClick: async () => {
-        await Promise.all(removed.map(({ id, data }) => {
-          const payload = { ...data };
-          delete payload.id;
-          return setDoc(_annotRef(id), payload);
-        }));
-        showNotif('Suppression des dessins annulée.', 'success');
-      },
+  showNotif(`${plural(removed, 'dessin')} effacé${removed > 1 ? 's' : ''}.`, 'success', {
+    duration:5000,
+    action:{
+      label:'Annuler',
+      onClick:() => _replayInk(true, last),
     },
   });
   return true;
@@ -13340,7 +13386,7 @@ function _renderAnnotLayerImpl() {
 
 function _updateAnnotDraggable() {
   if (!VS.layers.draw) return;
-  const inSelect = VS.tool === 'select';
+  const inSelect = VS.tool === 'select' && !_regiePlacement;
   const inErase  = VS.tool === 'draw' && _drawShape === 'eraser';
   const uid = STATE.user?.uid;
   Object.values(_annotations).forEach(e => {
@@ -13349,7 +13395,7 @@ function _updateAnnotDraggable() {
     const active  = inSelect && canEdit && !_annotMovePassthrough;
     e.shape.draggable(active);
     // Écoute en sélection (clic/drag) ET en gomme (hit-test), sinon non listening.
-    e.shape.listening(!_annotMovePassthrough && (inSelect || inErase) && canEdit);
+    e.shape.listening(!_annotMovePassthrough && (inSelect || (inErase && e.data.type !== 'spellzone')) && canEdit);
   });
   _annotTransformer?.listening(!_annotMovePassthrough);
   if (inSelect) _applyAnnotTransformer(); // maintenir le transformer sur la sélection courante
@@ -13366,24 +13412,31 @@ function _setAnnotMovePassthrough(enabled) {
 // ── Draw live (crayon + formes) ────────────────────────────────────
 function _startDraw(wp) {
   const K = window.Konva;
+  if (_drawLive) _cancelInkGesture();
   _drawOrigin = wp;
   const base = { stroke:_drawColor, strokeWidth:_drawWidth, lineCap:'round', lineJoin:'round', listening:false, name:'draw-live' };
   const fill  = _drawFill ? _drawColor+'30' : 'transparent';
   if (_drawShape === 'pencil') {
     _drawPts = [wp.x, wp.y];
     _drawLive = new K.Line({ ...base, points:_drawPts, tension:0.3 });
-  } else if (_drawShape === 'line') {
-    _drawLive = new K.Line({ ...base, points:[wp.x,wp.y,wp.x,wp.y] });
+  } else if (_drawShape === 'line' || _drawShape === 'arrow') {
+    const arrow = _drawShape === 'arrow';
+    const Shape = arrow ? K.Arrow : K.Line;
+    _drawLive = new Shape({ ...base, points:[wp.x,wp.y,wp.x,wp.y], fill:arrow ? _drawColor : 'transparent' });
   } else if (_drawShape === 'rect') {
     _drawLive = new K.Rect({ ...base, x:wp.x, y:wp.y, width:0, height:0, fill, cornerRadius:3 });
   } else if (_drawShape === 'circle') {
     _drawLive = new K.Circle({ ...base, x:wp.x, y:wp.y, radius:0, fill });
   }
-  if (_drawLive) { VS.layers.draw.add(_drawLive); }
+  if (_drawLive) {
+    _drawLive.setAttrs(inkStyle(_drawWidth, _drawDash, _drawShape === 'arrow'));
+    VS.layers.draw.add(_drawLive);
+  }
   _drawing = true;
 }
-function _updateDraw(wp) {
+function _updateDraw(wp, constrain = false) {
   if (!_drawLive || !_drawOrigin) return;
+  wp = adjustedEnd(_drawShape, _drawOrigin, wp, constrain);
   if (_drawShape === 'pencil') {
     // Amincissement : on n'ajoute un point que s'il s'éloigne assez du précédent.
     // → trait plus lisse (moins de zigzags du tremblement de souris) et bien moins
@@ -13393,26 +13446,30 @@ function _updateDraw(wp) {
     if (Math.hypot(wp.x - lx, wp.y - ly) < minDist) return;
     _drawPts.push(wp.x, wp.y);
     _drawLive.points([..._drawPts]);
-  } else if (_drawShape === 'line') {
+  } else if (_drawShape === 'line' || _drawShape === 'arrow') {
     _drawLive.points([_drawOrigin.x, _drawOrigin.y, wp.x, wp.y]);
+    traceMeasure('draw', Math.hypot(wp.x-_drawOrigin.x,wp.y-_drawOrigin.y) / CELL);
   } else if (_drawShape === 'rect') {
     const x = Math.min(_drawOrigin.x, wp.x), y = Math.min(_drawOrigin.y, wp.y);
     _drawLive.setAttrs({ x, y, width:Math.abs(wp.x-_drawOrigin.x), height:Math.abs(wp.y-_drawOrigin.y) });
+    traceMeasure('draw', _drawLive.width()/CELL, _drawLive.height()/CELL);
   } else if (_drawShape === 'circle') {
     _drawLive.radius(Math.hypot(wp.x-_drawOrigin.x, wp.y-_drawOrigin.y));
+    traceMeasure('draw', _drawLive.radius()/CELL, null, 'R ');
   }
   VS.layers.draw.batchDraw();
 }
-async function _endDraw() {
+function _endDraw() {
   _drawing = false;
+  traceMeasure('draw');
   if (!_drawLive || !VS.activePage) { _drawLive?.destroy(); _drawLive=null; return; }
   let data;
-  if (_drawShape === 'pencil' && _drawPts.length >= 6) {
+  if (_drawShape === 'pencil' && _drawPts.length >= 4) {
     data = { type:'freehand', points:_drawPts, offsetX:0, offsetY:0 };
-  } else if (_drawShape === 'line') {
+  } else if (_drawShape === 'line' || _drawShape === 'arrow') {
     const pts = _drawLive.points();
     if (Math.hypot(pts[2]-pts[0], pts[3]-pts[1]) < 3) { _drawLive.destroy(); _drawLive=null; return; }
-    data = { type:'line', points:pts, offsetX:0, offsetY:0 };
+    data = { type:'line', points:pts, offsetX:0, offsetY:0, ...(_drawShape === 'arrow' ? { arrow:true } : {}) };
   } else if (_drawShape === 'rect') {
     if (_drawLive.width() < 3 && _drawLive.height() < 3) { _drawLive.destroy(); _drawLive=null; return; }
     const rw = _drawLive.width(), rh = _drawLive.height();
@@ -13425,19 +13482,30 @@ async function _endDraw() {
   const liveCopy = _drawLive;
   _drawLive = null;
   if (!data) { liveCopy.destroy(); VS.layers.draw.batchDraw(); return; }
-  data = { ...data, pageId:VS.activePage.id, color:_drawColor, strokeWidth:_drawWidth,
-    createdBy: STATE.user?.uid||null, createdAt: serverTimestamp() };
-  const id = 'a' + Date.now() + Math.random().toString(36).slice(2,5);
+  return _saveInk(data, liveCopy);
+}
+
+async function _saveInk(data, preview) {
+  const pageId = VS.activePage?.id;
+  if (!pageId) { preview?.destroy(); return; }
+  const history = _drawHistory.get(pageId);
+  const ref = doc(_annotCol());
+  const payload = {
+    ...data, pageId, color:_drawColor, strokeWidth:_drawWidth,
+    ...(_drawDash ? { dashed:true } : {}),
+    createdBy:STATE.user?.uid || null, createdAt:serverTimestamp(),
+  };
   try {
-    await setDoc(_annotRef(id), data);
-    _pushDrawHistory(id); // permet Ctrl+Z / invalide le redo
-    liveCopy.destroy(); // l'onSnapshot va recréer la version persistée
-  } catch(err) {
-    console.error('[VTT] Annotation save error:', err?.code, err?.message);
-    showNotif('Erreur sauvegarde annotation — vérifiez les règles Firestore', 'error');
-    // Garder liveCopy visible temporairement (non persistée)
+    await setDoc(ref, payload);
+    if (_drawHistory.get(pageId) === history) _drawHistory.record(pageId, true, [{ id:ref.id, data:payload }]);
+  } catch (error) {
+    console.warn('[vtt] sauvegarde du dessin', error);
+    if (_drawHistory.get(pageId) === history) showNotif('Dessin non enregistré. Vérifie la connexion et les droits de la scène.', 'error');
+  } finally {
+    preview?.destroy();
+    VS.layers.draw?.batchDraw();
+    _syncInkActions();
   }
-  VS.layers.draw.batchDraw();
 }
 
 // ── Polygone (sommet par sommet : triangles & formes libres) ───────────────
@@ -13445,31 +13513,46 @@ function _polyEnsureLive() {
   if (_polyLive) return;
   const K = window.Konva;
   _polyLive = new K.Line({ stroke:_drawColor, strokeWidth:_drawWidth, lineCap:'round', lineJoin:'round',
-    listening:false, name:'draw-live', points:[], closed:true,
+    ...inkStyle(_drawWidth, _drawDash), listening:false, name:'draw-live', points:[], closed:true,
     fill: _drawFill ? _drawColor+'30' : 'transparent' });
   VS.layers.draw.add(_polyLive);
 }
 // Clic : pose un sommet (ou ferme si on clique près du premier).
-function _polyClick(wp) {
+function _polyEnd(wp, constrain) {
+  if (_polyPts.length < 2) return wp;
+  return adjustedEnd('poly', { x:_polyPts.at(-2), y:_polyPts.at(-1) }, wp, constrain);
+}
+function _polyClick(wp, constrain) {
+  wp = _polyEnd(wp, constrain);
   _polyEnsureLive();
   const scale = VS.stage.scaleX() || 1;
   // Fermeture : clic à proximité du 1er sommet (et au moins un triangle posé).
   if (_polyPts.length >= 6) {
     if (Math.hypot(wp.x - _polyPts[0], wp.y - _polyPts[1]) < 12 / scale) { _polyFinish(); return; }
   }
-  // Dé-doublonne les sommets quasi-confondus (ex. les 2 clics d'un double-clic).
+  // Konva signale aussi un double-tap pour deux sommets éloignés.
+  // Seul un second appui sur le dernier point termine le tracé.
+  const now = performance.now();
   if (_polyPts.length >= 2) {
-    const lx = _polyPts[_polyPts.length - 2], ly = _polyPts[_polyPts.length - 1];
-    if (Math.hypot(wp.x - lx, wp.y - ly) < 3 / scale) return;
+    const distance = Math.hypot(wp.x - _polyPts.at(-2), wp.y - _polyPts.at(-1)) * scale;
+    if (distance < 9 && now - _lastVertexTime < 400) {
+      if (_polyPts.length >= 6) _polyFinish();
+      return;
+    }
+    if (distance < 3) return;
   }
+  _lastVertexTime = now;
   _polyPts.push(wp.x, wp.y);
   _polyActive = true;
+  _syncInkActions();
   _polyLive.points([..._polyPts]);
   VS.layers.draw.batchDraw();
 }
 // Survol : aperçu du segment courant vers le curseur.
-function _polyHover(wp) {
+function _polyHover(wp, constrain) {
   if (!_polyActive || !_polyLive) return;
+  wp = _polyEnd(wp, constrain);
+  traceMeasure('draw', Math.hypot(wp.x-_polyPts.at(-2), wp.y-_polyPts.at(-1)) / CELL);
   _polyLive.points([..._polyPts, wp.x, wp.y]);
   VS.layers.draw.batchDraw();
 }
@@ -13477,6 +13560,8 @@ function _polyHover(wp) {
 function _polyCancel() {
   _polyLive?.destroy();
   _polyLive = null; _polyPts = []; _polyActive = false;
+  traceMeasure('draw');
+  _syncInkActions();
   VS.layers.draw?.batchDraw();
 }
 // Retire le dernier sommet posé (clic droit).
@@ -13484,26 +13569,17 @@ function _polyUndoPoint() {
   if (!_polyActive) return;
   _polyPts.splice(-2, 2);
   if (!_polyPts.length) { _polyCancel(); return; }
+  _lastVertexTime = 0;
+  _syncInkActions();
   _polyLive.points([..._polyPts]);
   VS.layers.draw.batchDraw();
 }
 // Termine et persiste le polygone (double-clic, Entrée, clic sur 1er sommet).
 async function _polyFinish() {
+  if (_polyPts.length < 6 || !VS.activePage) return;
   const pts = [..._polyPts];
   _polyCancel();
-  if (pts.length < 6 || !VS.activePage) return;   // < 3 sommets = pas un polygone
-  const data = { type:'polygon', points:pts, offsetX:0, offsetY:0, fill:_drawFill,
-    pageId:VS.activePage.id, color:_drawColor, strokeWidth:_drawWidth,
-    createdBy: STATE.user?.uid||null, createdAt: serverTimestamp() };
-  const id = 'a' + Date.now() + Math.random().toString(36).slice(2,5);
-  try {
-    await setDoc(_annotRef(id), data);
-    _pushDrawHistory(id);   // permet Ctrl+Z / invalide le redo
-  } catch(err) {
-    console.error('[VTT] Annotation save error:', err?.code, err?.message);
-    showNotif('Erreur sauvegarde annotation — vérifiez les règles Firestore', 'error');
-  }
-  VS.layers.draw.batchDraw();
+  return _saveInk({ type:'polygon', points:pts, offsetX:0, offsetY:0, fill:_drawFill });
 }
 
 // ── Bestiaire VTT : catalogue MJ, lecture ciblée joueurs ─────────────────────
@@ -13545,8 +13621,10 @@ document.addEventListener('bestiary:creature-updated', event => {
 export async function _loadBestiaryCatalog() {
   if (_bestiaryCatalogLoaded) return VS.bestiary;
   if (_bestiaryCatalogPromise) return _bestiaryCatalogPromise;
+  const revision = _tableRevision;
   _bestiaryCatalogPromise = loadCollection('bestiary')
     .then(list => {
+      if (revision !== _tableRevision) return VS.bestiary;
       _applyBestiaryCatalog(list);
       _bestiaryCatalogLoaded = true;
       return VS.bestiary;
@@ -13555,7 +13633,7 @@ export async function _loadBestiaryCatalog() {
       console.warn('[vtt] bestiaire catalogue:', e?.code || e);
       return VS.bestiary;
     })
-    .finally(() => { _bestiaryCatalogPromise = null; });
+    .finally(() => { if (revision === _tableRevision) _bestiaryCatalogPromise = null; });
   return _bestiaryCatalogPromise;
 }
 
@@ -13563,9 +13641,10 @@ function _ensureBestiaryDoc(beastId) {
   if (!beastId) return Promise.resolve(null);
   if (VS.bestiary[beastId]) return Promise.resolve(VS.bestiary[beastId]);
   if (_bestiaryLoads.has(beastId)) return _bestiaryLoads.get(beastId);
+  const revision = _tableRevision;
   const promise = getDocDataSilent('bestiary', beastId)
     .then(data => {
-      if (!data) return null;
+      if (!data || revision !== _tableRevision) return null;
       const docData = { ...data, id: data.id || beastId };
       VS.bestiary[beastId] = docData;
       _patchBestiaryTokenShapes(new Set([beastId]));
@@ -13575,7 +13654,7 @@ function _ensureBestiaryDoc(beastId) {
       console.debug('[vtt] bestiaire doc:', beastId, e?.code || e);
       return null;
     })
-    .finally(() => _bestiaryLoads.delete(beastId));
+    .finally(() => { if (_bestiaryLoads.get(beastId) === promise) _bestiaryLoads.delete(beastId); });
   _bestiaryLoads.set(beastId, promise);
   return promise;
 }
@@ -13590,40 +13669,70 @@ function _ensureBestiaryForTokens() {
 
 // SYNC FIRESTORE — listeners temps réel
 // ═══════════════════════════════════════════════════════════════════
-function _entityTokenVisualKey(entity) {
-  if (!entity) return '';
-  // Une fiche peut approcher 1 Mio (journal, inventaire, sorts…). Le token n'en
-  // dépend que par cette projection compacte. On évite ainsi de recalculer tous
-  // les tokens lorsqu'une note ou un sort sans rapport avec le canvas change.
-  return JSON.stringify({
-    nom:entity.nom, photoURL:entity.photoURL, photo:entity.photo,
-    avatar:entity.avatar, imageUrl:entity.imageUrl,
-    // Le portrait actif suffit à invalider le visuel. On ne sérialise surtout
-    // pas toute la galerie (images base64 lourdes) à chaque snapshot.
-    activePortraitId:entity.activePortraitId,
-    hp:entity.hp, pv:entity.pv, pvBase:entity.pvBase,
-    pm:entity.pm, pmCurrent:entity.pmCurrent, pmBase:entity.pmBase,
-    niveau:entity.niveau, stats:entity.stats, statsBonus:entity.statsBonus,
-    equipement:entity.equipement,
-    bonusAttaque:entity.bonusAttaque, attack:entity.attack,
-    ca:entity.ca, vitesse:entity.vitesse,
-  });
-}
-
 function _changedEntityIds(previous, next) {
   const ids = new Set([...Object.keys(previous || {}), ...Object.keys(next || {})]);
-  return new Set([...ids].filter(id => _entityTokenVisualKey(previous?.[id]) !== _entityTokenVisualKey(next?.[id])));
+  for (const id of ids) if (!tokenVisualChanged(previous?.[id],next?.[id])) ids.delete(id);
+  return ids;
 }
 
-// ── PNJ côté joueur : un listener par PNJ présent dans ses tokens ──────────
-// Quota : un joueur ne lit plus toute la collection des PNJ de la campagne à
-// chaque entrée au VTT, seulement les fiches des PNJ qu'il voit (tokens).
+let _gmScenes = null;
+let _sceneRequest = null;
+export function _requestSceneCatalog() {
+  const feed = _gmScenes;
+  if (!feed) return Promise.resolve(false);
+  if (_sceneRequest?.feed === feed) return _sceneRequest.ready;
+  // Une action de navigation demandée hors ligne ne doit pas se déclencher
+  // toute seule, bien plus tard, quand le MJ a changé de tâche.
+  let timer;
+  const timeout = new Promise(resolve => {
+    timer = setTimeout(() => {
+      if (_gmScenes === feed) showNotif('Scènes indisponibles. Vérifie la connexion puis réessaie.', 'warning');
+      resolve(false);
+    }, navigator.onLine === false ? 0 : 8000);
+  });
+  const ready = Promise.race([feed.expand(), timeout]).finally(() => {
+    clearTimeout(timer);
+    if (_sceneRequest?.ready === ready) _sceneRequest = null;
+  });
+  _sceneRequest = {feed, ready};
+  return ready;
+}
+
+// Tant que le MJ prépare seulement la scène, on n'écoute pas la réserve PJ.
+// Renvoie null si le catalogue est déjà disponible, sinon une attente partagée.
+let _playerReserve = null;
+export function _requestPlayerReserve() {
+  if (!STATE.isAdmin) return null;
+  return _playerReserve ? _playerReserve.request(true) : Promise.resolve(false);
+}
+export function _playerReserveStatus() {
+  if (!STATE.isAdmin) return 'ready';
+  if (_playerReserve?.unavailable) return 'unavailable';
+  return _requestPlayerReserve() ? 'loading' : 'ready';
+}
+function _vttRetryPlayers() {
+  _requestPlayerReserve();
+  _renderTraySoon();
+  _refreshFinderIfOpen();
+}
+export function _hasPlayerReserve() {
+  return !!_playerReserve?.ready && _charsReady;
+}
+let _onlinePlayers = null;
+
+// Les PNJ visibles sur la scène sont suivis par fiche avant d'ouvrir la réserve.
+let _openNpcReserve = null;
+export function _requestNpcReserve(filter = 'all', queryText = '', count) {
+  return _openNpcReserve?.(filter, queryText, count);
+}
 const _playerNpcSubs = new Map();   // npcId → unsubscribe
 const _playerNpcDocs = new Map();   // npcId → fiche
 let _playerNpcApply = null;
 function _syncPlayerNpcWatch() {
-  if (STATE.isAdmin || !_playerNpcApply) return;
-  const needed = new Set(Object.values(VS.tokens).map(e => e?.data?.npcId).filter(Boolean));
+  if (!_playerNpcApply) return;
+  const needed = new Set(Object.values(VS.tokens)
+    .filter(e => e?.data?.pageId === VS.activePage?.id)
+    .map(e => e.data.npcId).filter(Boolean));
   let removed = false;
   for (const [id, unsub] of _playerNpcSubs) {
     if (needed.has(id)) continue;
@@ -13669,13 +13778,20 @@ export function _applyTurnEpoch(epoch) {
   for (const [id, entry] of Object.entries(VS.tokens || {})) {
     const data = entry?.data;
     if (!turnFlagsStale(data, epoch) || !hasTurnFlags(data)) continue;
+    // Un dernier pas au clavier peut encore attendre son envoi. Sa case
+    // reste valide, mais ni son coût ni son ancienne origine au nouveau tour.
+    const queued = _keyboardOptimisticMoves.get(id);
+    if (queued) {
+      queued.patch = {col:data.col, row:data.row};
+      queued.confirmed = {col:queued.confirmed.col, row:queued.confirmed.row};
+    }
     Object.assign(data, TURN_FLAG_RESET);
     _patchShape(id);
     changed = true;
   }
   if (!changed) return;
   _renderCombatTrackerSoon();
-  if (VS.selected) _renderInspectorSoon();
+  if (VS.selected) _refreshRanges(VS.selected);
 }
 
 // Flux visuels coupés après 1 min d'onglet masqué (VTT_HIDDEN_PAUSE_MS) puis rebranchés au retour
@@ -13705,6 +13821,7 @@ function _clearVttStreams() {
 const _sceneTokenUnsubs = [];   // tokens de la scène active (réabonné à chaque changement de scène)
 const _baseTokenUnsubs = [];    // réserve (+ joueurs/PNJ de toutes les scènes côté MJ) : indépendants de la scène
 let _sceneAnnotUnsub = null;
+let _sceneSnapshots = null; // derniers résultats confirmés, libérés avec la scène
 let _sceneBoundPageId = null;   // scène servie par les flux ci-dessus (null : aucun flux actif)
 let _rebindSceneSubscriptions = null;
 let _sceneHiddenTimer = null;
@@ -13713,13 +13830,50 @@ function _clearSceneSubscriptions() {
   _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
   _baseTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
   if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
+  _sceneSnapshots = null;
   _sceneBoundPageId = null;
 }
 
-// Appelé par le panneau de scènes après avoir changé VS.activePage. Les joueurs
-// ne réécoutent que la nouvelle scène + la réserve ; les dessins sont toujours
-// limités à la scène visible.
+function _showSceneState(status) {
+  const panel = document.getElementById('vtt-scene-state');
+  if (!panel || panel.dataset.state === status) return;
+  panel.dataset.state = status;
+  panel.hidden = !status;
+  const root = document.getElementById('vtt-root');
+  root?.toggleAttribute('data-awaiting-scene',!!status);
+  if (!status) { panel.replaceChildren(); return; }
+  const [title,detail] = {
+    loading:['Ouverture de la table','Synchronisation avec la séance…'],
+    empty:['Ta première scène','Choisis une carte ou prépare une grille vide. Tu décideras quand la partager.'],
+    waiting:['En attente du MJ','La scène apparaîtra ici dès que le MJ la partagera.'],
+    unavailable:['Scène indisponible','La connexion à la table a échoué. Vérifie ton accès à l’aventure et réessaie.'],
+  }[status];
+  panel.innerHTML = `<div>${_vttToolIcon('center')}<strong>${title}</strong><p>${detail}</p>
+    ${status === 'empty' && STATE.isAdmin ? '<button type="button" data-vtt-fn="_vttAddPage">Créer une scène</button>' : ''}
+  </div>`;
+}
+
+function _leaveSceneActions() {
+  clearMapReactions();
+  resetSceneEmotes();
+  _clearDragRoute();
+  _cancelPingHold();
+  cancelTableWheel();
+  _signalLayer?.clear();
+  _cancelTargeting();
+  if (_regiePlacement) _vttCancelRegiePlacement();
+  _hideActBar();
+  _closeDicePanel();
+  if (_atkCtx && document.querySelector('#modal-box .vtt-atk-confirm')) closeModalDirect();
+  _atkCtx = null;
+}
+
+// Réabonnement limité à la scène visible et à la réserve.
 export function _vttPageChanged() {
+  _leaveSceneActions();
+  _closeTableTools();
+  _showSceneState('');
+  _camera?.scene(VS.activePage);
   _rebindSceneSubscriptions?.();
   _ensureBestiaryForTokens();
 }
@@ -13729,19 +13883,81 @@ function _initListeners() {
   VS.unsubs.push(_clearVttStreams);
   if (!aid()) return;
 
+  // Scène préparée sur l'accueil : aperçu local du MJ, sans déplacer les joueurs.
+  const sceneRoute = STATE.isAdmin && /^scene\/([^/]+)$/.exec(getRouteSub('vtt') || '');
+  let startingScene = sceneRoute?.[1];
+  let pagesReady = false, sessionReady = false;
+  function syncScene() {
+    const next = sceneForViewer({
+      pages:VS.pages, session:VS.session, uid:STATE.user?.uid, admin:STATE.isAdmin,
+      current:VS.activePage?.id, startingScene, pagesReady, sessionReady,
+    });
+    if (next.page) {
+      if (next.page.id !== VS.activePage?.id) {
+        _switchPage(next.page.id);
+        _vttAutoSelectOwnToken();
+      }
+      _showSceneState('');
+    } else {
+      _showSceneState(next.status);
+      if (VS.activePage) {
+        _leaveSceneActions();
+        VS.activePage = null;
+        disposeGmPlan();
+        VS.layers.walls?.destroyChildren();
+        _deselect();
+        VS.layers.token?.destroyChildren();
+        _rebindSceneSubscriptions?.();
+        _renderCombatTracker();
+      }
+    }
+    _renderPageTabs();
+  }
+  function onSceneError(error) {
+    console.warn('[vtt] Accès à la scène', error);
+    if (!VS.activePage) _showSceneState('unavailable');
+    if (!sessionReady) _initChatLogSubs();
+  }
+
+  const playerPages = STATE.isAdmin ? null : playerSceneFeed((id, publish) => {
+    return onSnapshot(_pgRef(id), { includeMetadataChanges:true }, snap => {
+      // Ne pas se rabattre sur la scène publique sur la seule foi d'un cache vide.
+      if (!snap.exists() && snap.metadata.fromCache) return;
+      publish(snap.exists() ? { ...snap.data(), id } : null);
+    }, onSceneError);
+  }, page => {
+    // À la reprise, conserver le cadrage d’une scène toujours attribuée.
+    const expected = VS.session?.playerPages?.[STATE.user?.uid] || VS.session?.activePageId;
+    if (page === undefined && expected && VS.activePage?.id === expected) return;
+    pagesReady = page !== undefined;
+    VS.pages = {};
+    if (page) updateScene(page);
+    syncScene();
+    if (page && VS.activePage?.id === page.id && !_sceneBoundPageId) _rebindSceneSubscriptions?.();
+    if (page === null && !VS.activePage && !_sceneTokenUnsubs.length) _rebindSceneSubscriptions?.();
+  });
+
   // 1. Session — le MJ la garde en arrière-plan (repos court auto, auto-synchro).
   // Joueur : `includeMetadataChanges` livre la confirmation serveur qui amorce la
   // règle distante du MJ, même si rien n'a changé (aucune lecture facturée).
   _watchVttStream(() => {
     if (!STATE.isAdmin) _rearmMjRulerRemote();
-    return onSnapshot(_sesRef(), STATE.isAdmin ? {} : { includeMetadataChanges: true }, onSessionSnapshot, () => {});
+    const stop = onSnapshot(_sesRef(), { includeMetadataChanges: true }, onSessionSnapshot, onSceneError);
+    return () => { stop(); playerPages?.pause(); };
   }, { pausable: !STATE.isAdmin });
   function onSessionSnapshot(snap) {
     const previousSession = VS.session;
     const previousCombatActive = !!VS.session?.combat?.active;
     const previousRound = VS.session?.combat?.round ?? 0;
     const previousActiveTokenId = VS.session?.combat?.activeTokenId ?? null;
+    if (STATE.isAdmin && snap.metadata.fromCache && !snap.exists()) return;
     VS.session=snap.exists()?snap.data():{};
+    if (snap.metadata.hasPendingWrites && VS.session.combat?.active && !VS.session.combat.turnStartedAt) {
+      // Ne pas ressauter à l'ancien temps pendant la confirmation de Reprendre.
+      VS.session.combat.turnStartedAt = snap.data({serverTimestamps:'estimate'}).combat?.turnStartedAt ?? null;
+    }
+    if (!sessionReady) _initChatLogSubs();
+    else if (!previousCombatActive && VS.session?.combat?.active) _vttChatEarlier();
     refreshBastionSessionGoldReminder(VS.session, Object.values(VS.characters || {}));
     if (previousSession?.live && !VS.session.live) {
       endBastionSessionGoldReminder(previousSession, Object.values(VS.characters || {}));
@@ -13754,14 +13970,24 @@ function _initListeners() {
       || previousRound !== (VS.session?.combat?.round ?? 0)
       || previousActiveTokenId !== (VS.session?.combat?.activeTokenId ?? null);
     if (combatVisualChanged) {
-      Object.keys(VS.tokens || {}).forEach(_patchShape);
+      if (previousCombatActive !== !!VS.session?.combat?.active || previousRound !== (VS.session?.combat?.round ?? 0)) {
+        Object.keys(VS.tokens || {}).forEach(_patchShape);
+        _refreshMiniSpells();
+      } else {
+        for (const id of [previousActiveTokenId,VS.session?.combat?.activeTokenId]) if (id) _patchShape(id);
+      }
+      _renderInspectorSoon();
     }
     _renderSessionBtn();
-    _renderPageTabs();
-    if (!STATE.isAdmin) {
-      const uid=STATE.user?.uid;
-      const target=VS.session.playerPages?.[uid]??VS.session.activePageId;
-      if (target&&VS.pages[target]&&VS.activePage?.id!==target) { _switchPage(target); _vttAutoSelectOwnToken(); }
+    if (!!previousSession?.live !== !!VS.session.live) _renderPageTabs();
+    sessionReady = true;
+    if (STATE.isAdmin && !snap.metadata.fromCache && VS.session.shortRest?.vote) {
+      _playerReserve?.request();
+    }
+    if (playerPages) playerPages.sync(VS.session, STATE.user?.uid);
+    else {
+      _gmScenes?.sync(VS.session.activePageId);
+      syncScene();
     }
     _renderTimer();
     _renderWeatherBtn();
@@ -13776,57 +14002,103 @@ function _initListeners() {
     _checkShortRestAutoApply();
   }
 
-  // 2. Pages
-  _watchVttStream(() => onSnapshot(_pgsCol(), snap => {
-    snap.docChanges().forEach(ch => {
-      if (ch.type==='removed') delete VS.pages[ch.doc.id];
-      else {
-        VS.pages[ch.doc.id]={id:ch.doc.id,...ch.doc.data()};
-        if (VS.activePage?.id===ch.doc.id) {
-          // Ne re-rendre les images de fond QUE si elles ont changé : sinon chaque
-          // écriture de page (ouvrir/fermer une porte, etc.) détruit+recharge la
-          // carte de fond de façon asynchrone → flash visible.
-          const _prevBgImgs = JSON.stringify(VS.activePage.backgroundImages || []);
-          VS.activePage=VS.pages[ch.doc.id];
-          _syncPlayerAnnotClip();
-          if (JSON.stringify(VS.activePage.backgroundImages || []) !== _prevBgImgs) {
-            _renderMapImages(_MAP_IMG_DEPS);
-          }
-          fogRenderWalls(VS.activePage, STATE.isAdmin);
-          fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-        }
-      }
-    });
-    _renderPageTabs();
-    if (!VS.activePage&&Object.keys(VS.pages).length>0) {
-      const uid=STATE.user?.uid;
-      const target=(VS.session.playerPages?.[uid]??VS.session.activePageId)
-        ||Object.values(VS.pages).sort((a,b)=>(a.order??0)-(b.order??0))[0]?.id;
-      if (target&&VS.pages[target]) { _switchPage(target); _vttAutoSelectOwnToken(); }
+  // 2. Scènes : seul le MJ parcourt la pellicule entière.
+  function updateScene(page) {
+    VS.pages[page.id] = page;
+    if (VS.activePage?.id !== page.id || VS.activePage === page) return;
+    const backdropChanged = sceneLayerChanged(VS.activePage.backgroundImages, page.backgroundImages);
+    const wallsChanged = sceneLayerChanged(VS.activePage.walls, page.walls);
+    const dimensionsChanged = VS.activePage.cols !== page.cols || VS.activePage.rows !== page.rows;
+    VS.activePage = page;
+    if (dimensionsChanged) { _camera?.scene(VS.activePage); _drawGrid(); }
+    _syncPlayerAnnotClip();
+    if (backdropChanged) _renderMapImages(_MAP_IMG_DEPS);
+    fogRenderWalls(VS.activePage, STATE.isAdmin);
+    fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
+    // Une porte déverrouillée par un autre joueur modifie le chemin possible,
+    // sans attendre un clic sur le pion ni rouvrir le pupitre de l'utilisateur.
+    if (_rangeState && _rangeState.token.id === VS.selected && (dimensionsChanged || (wallsChanged && !STATE.isAdmin))) {
+      const current = VS.tokens[VS.selected]?.data;
+      if (current && _canControlToken(current) && current.pageId === page.id && VS.tool === 'select') {
+        _showMoveRange(current);
+        _showAttackRange(current);
+      } else _clearHL();
     }
-  },()=>{}), { pausable: !STATE.isAdmin });
+  }
+  const catalogKey = kind => JSON.stringify([STATE.adventure?.id, STATE.user?.uid, kind]);
+  if (STATE.isAdmin) {
+    const key = catalogKey('pages');
+    const feed = gmSceneFeed({
+      listen:(id, next, error) => onSnapshot(_pgRef(id), { includeMetadataChanges:true }, snap => {
+        if (snap.exists()) next({ ...snap.data(), id });
+        else if (!snap.metadata.fromCache) next(null);
+      }, error),
+      catalog:(publish, error) => watchTableCatalog(key,
+        (next, fail) => onSnapshot(_pgsCol(), { includeMetadataChanges:true }, next, fail),
+        publish, error),
+      show(page) {
+        pagesReady = true;
+        updateScene(page);
+        syncScene();
+      },
+      showCatalog(snap, replay) {
+        if (replay) VS.pages = {};
+        catalogChanges(snap, replay).forEach(ch => {
+          if (ch.type === 'removed') delete VS.pages[ch.doc.id];
+          else updateScene({ ...ch.doc.data(), id:ch.doc.id });
+        });
+        pagesReady = true;
+        syncScene();
+        if (!snap.metadata.fromCache || VS.pages[startingScene]) startingScene = null;
+        if (replay) {
+          _renderTraySoon();
+          _renderInspectorSoon();
+          _refreshFinderIfOpen();
+        }
+      },
+      error:onSceneError,
+    });
+    _gmScenes = feed;
+    VS.unsubs.push(() => {
+      feed.stop();
+      if (_gmScenes === feed) _gmScenes = null;
+    });
+    if (startingScene || isSceneReelOpen() || hasTableCatalog(key)) feed.expand();
+  }
 
   // 3. Personnages — source de vérité des HP joueurs
-  VS.unsubs.push(subscribeCollection("characters", data => {
+  const trackCharacters = rosterLinks(), trackNpcs = rosterLinks(false);
+  VS.unsubs.push(subscribeCollection("characters", (data, confirmed) => {
     const prev = VS.characters;
     const next = {};
     for (const c of data || []) next[c.id] = c;
     const wasReady = _charsReady;
 
     const changed = _changedEntityIds(prev, next);
-    for (const id of Object.keys(prev)) {
-      if (next[id]) continue;
-      const tok = Object.values(VS.tokens).find(e => e.data.characterId === id);
-      if (tok) deleteDoc(_tokRef(tok.data.id)).catch(() => {});
-    }
+    const linksChanged = trackCharacters(next, confirmed);
+    if (!confirmed && linksChanged) _pauseRoster('player');
 
     VS.characters = next;
     _vttRefreshChatPortraits();
+    _syncLiveResolution();
     refreshBastionSessionGoldReminder(VS.session, Object.values(next));
     for (const [id, e] of Object.entries(VS.tokens)) {
-      if (e.data.characterId && changed.has(e.data.characterId)) {
-        _patchShape(id); if (VS.selected === id) _renderInspectorSoon();
+      const key = e.data.characterId;
+      if (!key || !changed.has(key)) continue;
+      // Une délégation peut changer avant la mise à jour du document du pion.
+      // Annuler les gestes locaux encore en attente, sans renvoyer de position.
+      const lost = !STATE.isAdmin && hasTokenControl(e.data,STATE.user?.uid,prev[key]) && !_canControlToken(e.data);
+      if (lost) {
+        const queued = _keyboardOptimisticMoves.get(id);
+        if (queued && !queued.sending) {
+          _keyboardOptimisticMoves.delete(id);
+          _restoreRejectedMove(e.data, queued.patch, queued.confirmed);
+        }
+        if (e.shape?.isDragging()) e.shape.stopDrag();
+        if (VS.selected === id || VS.selectedMulti.has(id)) _deselect();
       }
+      _patchShape(id);
+      if (VS.selected === id) _renderInspectorSoon();
     }
     if (changed.size) {
       // Tous les visuels VTT suivent le portrait actif de la fiche au même
@@ -13836,9 +14108,14 @@ function _initListeners() {
       _renderPresenceCol();
       _renderShortRest();
     }
-    _markCharsReady();
+    if (confirmed) {
+      _markCharsReady(linksChanged);
+      if (linksChanged || (!wasReady && _hasPlayerReserve())) _checkShortRestAutoApply();
+      if (STATE.isAdmin && linksChanged) _playerReserve?.request();
+      else if (!wasReady) _onlinePlayers?.schedule();
+    }
     if (!STATE.isAdmin && !VS.selected) _renderInspectorSoon();
-    void _syncOwnedCharacterDelegations();
+    if (confirmed) _scheduleDelegationSync();
     void _cleanupReserveSummons();
     // Signale immédiatement au destinataire les objets reçus pendant qu’il est
     // sur le VTT. Le premier snapshot est ignoré pour ne pas annoncer tout
@@ -13856,13 +14133,19 @@ function _initListeners() {
     // Ne re-rend la mini-fiche que si le perso AFFICHÉ a changé : évite d'écraser
     // une saisie en cours (note, XP) quand un autre personnage est mis à jour.
     if (VS.miniUid && VS.miniCharId &&
-        JSON.stringify(prev[VS.miniCharId]) !== JSON.stringify(next[VS.miniCharId])) {
-      _renderMiniSheet(VS.miniUid);
+        !sameCharacterData(prev[VS.miniCharId],next[VS.miniCharId])) {
+      if (!_msCanEdit(VS.miniUid,VS.miniCharId) || !next[VS.miniCharId]) {
+        // Ne pas substituer silencieusement le premier PJ du compte à la
+        // fiche que le joueur était en train de corriger.
+        _vttToggleMiniSheet(VS.miniUid,VS.miniCharId);
+        showNotif('Cette fiche n’est plus disponible.', 'info');
+      } else refreshMiniFromSnapshot();
     }
-  }));
+  }, { withSyncState: true }));
 
-  // 4. PNJ — source de vérité des HP PNJ
-  const applyNpcs = data => {
+  // 4. Fiches actives, puis catalogue complet seulement à la demande du MJ.
+  let npcReserveWanted = false, extrasWanted = false;
+  const applyNpcs = (data, confirmed = false) => {
     const prev = VS.npcs;
     const next = {};
     for (const n of data || []) next[n.id] = n;
@@ -13870,24 +14153,20 @@ function _initListeners() {
     const changed = _changedEntityIds(prev, next);
     VS.npcs = next;
     _vttRefreshChatPortraits();
+    _syncLiveResolution();
     for (const [id, e] of Object.entries(VS.tokens)) {
       if (e.data.npcId && changed.has(e.data.npcId)) {
         _patchShape(id); if (VS.selected === id) _renderInspectorSoon();
       }
     }
-    if (changed.size) _renderTraySoon();
-    _markNpcsReady();
+    if (changed.size) {
+      _renderTraySoon();
+      _refreshFinderIfOpen();
+    }
+    if (confirmed) _markNpcsReady(trackNpcs(next, true));
   };
-  if (STATE.isAdmin) {
-    // MJ : catalogue complet (ajout depuis le tray, auto-synchro des tokens).
-    VS.unsubs.push(subscribeCollection("npcs", applyNpcs));
-  } else {
-    // Joueur : seulement les PNJ qui ont un token chez lui (suivi par
-    // _syncPlayerNpcWatch à chaque snapshot de tokens), plus toute la collection.
-    _playerNpcApply = applyNpcs;
-    applyNpcs([]);
-    VS.unsubs.push(_stopPlayerNpcWatch);
-  }
+  _playerNpcApply = applyNpcs;
+  VS.unsubs.push(_stopPlayerNpcWatch);
 
   // 5. Bestiaire — uniquement les créatures de la scène active au montage.
   // Le catalogue complet du MJ n'est chargé que s'il ouvre l'onglet Bestiaire.
@@ -13913,125 +14192,196 @@ function _initListeners() {
     }
   }
 
-  // 6. Tokens — plusieurs flux ciblés (scène active, réserve, et côté MJ les
-  // joueurs/PNJ de toutes les scènes). `inScope` décrit le périmètre du flux :
-  // un token qui en SORT (changement de scène) peut avoir déjà été mis à jour par
-  // un autre flux ; on ne le retire alors pas localement.
-  // `marksReady` : seul le flux qui couvre TOUS les persos/PNJ (MJ) déclare la
-  // liste prête pour l'auto-synchro, et seulement sur réponse serveur — un
-  // snapshot du cache local peut être partiel et ferait recréer (écraser) des
-  // tokens existants.
-  const makeTokensHandler = (inScope, { marksReady = false } = {}) => snap => {
-    let estimateTargetsChanged = false;
-    let selectedTokenChanged = false;
-    const ordinalPeerKeys = new Set();
-    snap.docChanges().forEach(ch => {
-     try {
-      const id=ch.doc.id;
-      let data=normalizeTurnFlags({id,...ch.doc.data()}, _turnEpoch());
-      const previousData=VS.tokens[id]?.data;
-      if (ch.type==='added' || ch.type==='removed'
-          || (previousData && (_tokenOrdinalKey(previousData)!==_tokenOrdinalKey(data)
-            || _tokenOrdinalName(previousData)!==_tokenOrdinalName(data)))) {
-        const previousKey=_tokenOrdinalKey(previousData);
-        const nextKey=_tokenOrdinalKey(data);
-        if (previousKey) ordinalPeerKeys.add(previousKey);
-        if (ch.type!=='removed' && nextKey) ordinalPeerKeys.add(nextKey);
-      }
-      // Hors périmètre (supprimé, ou sorti du flux : changement de scène…) :
-      // on ne retire le token local que s'il relève encore de CE flux. S'il a
-      // déjà été mis à jour par un autre flux, celui-ci fait foi.
-      if (ch.type==='removed' || !inScope(data)) {
-        const local = VS.tokens[id]?.data;
-        if (!local || !inScope(local)) return;
-        if (VS.tokens[id]?.data?.type === 'enemy') estimateTargetsChanged = true;
-        _keyboardOptimisticMoves.delete(id);
-        VS.tokens[id]?.shape?.destroy(); delete VS.tokens[id];
-        if (VS.selected===id) _deselect();
-        VS.layers.token?.batchDraw(); return;
-      }
-      // Une écriture Firestore plus ancienne peut revenir pendant que le joueur
-      // maintient une flèche. On conserve alors la dernière position affichée
-      // localement, jusqu'à ce que le batch confirme cette position.
-      const optimistic=_keyboardOptimisticMoves.get(id);
-      if (optimistic && !_keyboardPatchMatches(data, optimistic.patch))
-        data={...data,...optimistic.patch};
-      // Anciens tokens de perso/PNJ sans `type` : le flux MJ « joueurs/PNJ » les
-      // filtre par type. On le renseigne une fois pour qu'ils restent suivis
-      // (sinon l'auto-synchro les croirait absents et créerait un doublon).
-      if (STATE.isAdmin && !data.type && (data.characterId || data.npcId)) {
-        void updateDoc(_tokRef(id), { type: data.characterId ? 'player' : 'npc' }).catch(() => {});
-      }
-      const prev=VS.tokens[id];
-      if (data.type === 'enemy' && (!prev || prev.data.type !== data.type || prev.data.beastId !== data.beastId)) {
-        estimateTargetsChanged = true;
-      }
-      if (prev) {
-        const changedPage=prev.data.pageId!==data.pageId;
-        prev.data=data;
-        if (changedPage) {
-          prev.shape?.destroy(); prev.shape=null;
+  // 6. Le flux de scène suffit pour les PNJ avant d'ouvrir la réserve.
+  // Une réparation ne s'appuie que sur le flux serveur du type concerné.
+  // Les flux « scène » et « réserve » se recouvrent. Garder la version
+  // reçue à part du pion que l'interface déplace immédiatement. Une nouvelle
+  // vue du même document ne doit pas reconstruire la distribution sous la souris.
+  const received = new WeakMap();
+  const makeTokensHandler = (inScope, { marksReady = null } = {}) => {
+    let needsCleanup = false;
+    const pendingTypes = new Set();
+    return function syncTokens(snap, replay = false) {
+      const confirmed = !snap.metadata?.fromCache && !snap.metadata?.hasPendingWrites;
+      const changes = catalogChanges(snap,replay);
+      let movesOnly = true;
+      let movedHere = false;
+      let boardChanged = false;
+      let estimateTargetsChanged = false;
+      let selectedTokenChanged = false;
+      const ordinalPeerKeys = new Set();
+      changes.forEach(ch => {
+       try {
+        const id=ch.doc.id;
+        let data=normalizeTurnFlags({id,...ch.doc.data()}, _turnEpoch());
+        const prev = VS.tokens[id], previousData = prev?.data;
+        const remove = ch.type === 'removed' || !inScope(data);
+        if (remove && (!previousData || !inScope(previousData))) return;
+        // Les données peuvent d'abord arriver du cache puis être confirmées
+        // sans modification. Ne réparer un type qu'après cette confirmation.
+        if (STATE.isAdmin) {
+          if (!remove && !data.type && (data.characterId || data.npcId)) pendingTypes.add(id);
+          else pendingTypes.delete(id);
+        }
+        const change = remove ? 'full' : tokenChange(received.get(previousData),data);
+        if (change === 'same' && tokenChange(previousData,data) === 'same') return;
+        const incoming = remove ? null : {...data};
+        if (change !== 'move') movesOnly = false;
+        const here = data.pageId === VS.activePage?.id || previousData?.pageId === VS.activePage?.id;
+        if (here && (remove || !previousData || data.col !== previousData.col || data.row !== previousData.row ||
+            data.pageId !== previousData.pageId || data.visible !== previousData.visible)) boardChanged = true;
+        if (change !== 'move' && (ch.type==='added' || ch.type==='removed'
+            || (previousData && (_tokenOrdinalKey(previousData)!==_tokenOrdinalKey(data)
+              || _tokenOrdinalName(previousData)!==_tokenOrdinalName(data))))) {
+          const previousKey=_tokenOrdinalKey(previousData);
+          const nextKey=_tokenOrdinalKey(data);
+          if (previousKey) ordinalPeerKeys.add(previousKey);
+          if (ch.type!=='removed' && nextKey) ordinalPeerKeys.add(nextKey);
+        }
+        // Hors périmètre (supprimé, ou sorti du flux : changement de scène…) :
+        // on ne retire le token local que s'il relève encore de CE flux. S'il a
+        // déjà été mis à jour par un autre flux, celui-ci fait foi.
+        if (remove) {
+          if (VS.tokens[id]?.data?.type === 'enemy') estimateTargetsChanged = true;
+          _keyboardOptimisticMoves.delete(id);
+          if (id===_tipPending || id===_tokenTooltip?.dataset.tokenId) _hideTokenTooltip();
+          VS.tokens[id]?.shape?.destroy(); delete VS.tokens[id];
+          if (VS.selected===id) _deselect();
+          VS.layers.token?.batchDraw(); return;
+        }
+        // Une écriture Firestore plus ancienne peut revenir pendant que le joueur
+        // maintient une flèche. On conserve alors la dernière position affichée
+        // localement, jusqu'à ce que le batch confirme cette position.
+        const optimistic=_keyboardOptimisticMoves.get(id);
+        if (optimistic && (data.pageId !== optimistic.pageId || !_canControlToken(data))) {
+          _keyboardOptimisticMoves.delete(id);
+        } else if (optimistic && !_keyboardPatchMatches(data, optimistic.patch)) {
+          data={...data,...optimistic.patch};
+        }
+        received.set(data,incoming);
+        if (change === 'move') {
+          // Un retour local sur une case déjà affichée ne relance ni l'animation,
+          // ni les calculs de portée. Conserver la référence pendant un glisser.
+          if (tokenChange(previousData,data) === 'same' && previousData.bonusMvt === received.get(previousData)?.bonusMvt) {
+            received.set(previousData,received.get(data));
+            return;
+          }
+          prev.data = data;
+          if (!here) return;
+          movedHere = true;
+          if (!prev.shape || data.bonusMvt !== received.get(previousData)?.bonusMvt) _patchShape(id);
+          else _positionPiece(prev.shape, data, .12);
+          if (VS.selected === id) selectedTokenChanged = true;
+          else if (!VS.selected && document.getElementById('vtt-inspector')?.dataset.tokenId === id) _renderInspectorSoon();
+          return;
+        }
+        if (data.type === 'enemy' && (!prev || prev.data.type !== data.type || prev.data.beastId !== data.beastId)) {
+          estimateTargetsChanged = true;
+        }
+        if (prev) {
+          const changedPage=prev.data.pageId!==data.pageId;
+          prev.data=data;
+          if (changedPage) {
+            prev.shape?.destroy(); prev.shape=null;
+            if (VS.selected === id && data.pageId !== VS.activePage?.id) _deselect();
+            if (VS.activePage&&data.pageId===VS.activePage.id&&(data.visible||STATE.isAdmin)) {
+              const shape=_buildShape(data);
+              VS.tokens[id]={data,shape}; VS.layers.token?.add(shape); VS.layers.token?.batchDraw();
+            } else {
+              VS.tokens[id]={data,shape:null};
+            }
+          } else {
+            _patchShape(id);
+          }
+          if (VS.selected===id) selectedTokenChanged = true;
+          else if (!VS.selected && document.getElementById('vtt-inspector')?.dataset.tokenId === id) _renderInspectorSoon();
+        } else {
+          VS.tokens[id]={data,shape:null};
           if (VS.activePage&&data.pageId===VS.activePage.id&&(data.visible||STATE.isAdmin)) {
             const shape=_buildShape(data);
-            VS.tokens[id]={data,shape}; VS.layers.token?.add(shape); VS.layers.token?.batchDraw();
-          } else {
-            VS.tokens[id]={data,shape:null};
+            VS.tokens[id].shape=shape;
+            VS.layers.token?.add(shape); VS.layers.token?.batchDraw();
           }
-        } else {
-          _patchShape(id);
         }
-        if (VS.selected===id) { _renderInspectorSoon(); selectedTokenChanged = true; }
-      } else {
-        VS.tokens[id]={data,shape:null};
-        if (VS.activePage&&data.pageId===VS.activePage.id&&(data.visible||STATE.isAdmin)) {
-          const shape=_buildShape(data);
-          VS.tokens[id].shape=shape;
-          VS.layers.token?.add(shape); VS.layers.token?.batchDraw();
+       } catch (e) { _vttPanelError('Token', e, null); }
+      });
+      if (ordinalPeerKeys.size) {
+        Object.entries(VS.tokens).forEach(([id, entry])=>{
+          if (entry?.shape && ordinalPeerKeys.has(_tokenOrdinalKey(entry.data))) _patchShape(id);
+        });
+      }
+      if (!movesOnly || movedHere) {
+        _checkPlayerSelection();
+        _syncTokenStackVisuals();
+        if (!movesOnly) {
+          _vttRefreshChatPortraits();
+          _refreshMiniSpells();
+        }
+        _syncLiveResolution();
+        _syncPartyPreview();
+        // Une pile doit être complète avant le recalcul. Si seul un voisin
+        // se déplace, conserver le trajet préparé et mettre à jour ses cibles.
+        if (selectedTokenChanged && VS.selected) {
+          VS.tokens[VS.selected]?.shape?.moveToTop();
+          _refreshRanges(VS.selected, VS.tokens[VS.selected]?.data, movesOnly);
+        } else if (boardChanged) _rangePositionsChanged();
+        _renderCombatTrackerSoon();
+      }
+      if (confirmed && pendingTypes.size) {
+        for (const id of pendingTypes) {
+          const data = VS.tokens[id]?.data;
+          if (!data || data.type || !inScope(data) || !(data.characterId || data.npcId)) continue;
+          void updateDoc(_tokRef(id), { type: data.characterId ? 'player' : 'npc' })
+            .catch(error => console.warn('[vtt] Réparation du type de pion', error));
+        }
+        pendingTypes.clear();
+      }
+      if (marksReady && confirmed) {
+        _markToksReady(marksReady);
+        if (marksReady === 'player' && !_playerReserve?.ready) {
+          _playerReserve?.confirm();
+          // Tous les PJ peuvent déjà être présents sur la scène. Dans ce cas
+          // aucun pion ne change, mais « Placer » doit quitter son état d'attente.
+          _renderTraySoon();
+          _refreshFinderIfOpen();
+          _renderShortRest();
+          _checkShortRestAutoApply();
         }
       }
-     } catch (e) { _vttPanelError('Token', e, null); }
-    });
-    if (ordinalPeerKeys.size) {
-      Object.entries(VS.tokens).forEach(([id, entry])=>{
-        if (entry?.shape && ordinalPeerKeys.has(_tokenOrdinalKey(entry.data))) _patchShape(id);
-      });
-    }
-    _syncTokenStackVisuals();
-    _vttRefreshChatPortraits();
-    // Attendre que tous les changements du snapshot soient appliqués avant de
-    // recalculer les portées. C'est indispensable quand le token sélectionné
-    // rejoint une case déjà occupée : la pile et les positions doivent former
-    // un état cohérent au moment du calcul.
-    if (selectedTokenChanged && VS.selected) {
-      VS.tokens[VS.selected]?.shape?.moveToTop();
-      _refreshRanges(VS.selected, VS.tokens[VS.selected]?.data);
-    }
-    if (estimateTargetsChanged) _vttRefreshCombatHpEstimates();
-    // Joueur : dès que son token apparaît/arrive sur la carte active, on affiche sa
-    // fiche sans clic (gardé : seulement si rien n'est sélectionné).
-    if (!STATE.isAdmin) _vttAutoSelectOwnToken();
-    _renderTraySoon();
-    _renderCombatTrackerSoon();
-    void _cleanupReserveDuplicates();
-    void _cleanupReserveSummons();
-    if (marksReady && !snap.metadata?.fromCache) _markToksReady();
-    _syncPlayerNpcWatch();
-    void _syncOwnedCharacterDelegations();
-    _ensureBestiaryForTokens();
-    // Joueur : le bouton « Invoquer mon token » dépend de l'état de SON token
-    // (créé / assigné / déplacé par le MJ). Sans ce refresh, le bouton n'apparaît
-    // pas tant qu'un autre événement (changement de page) ne relance pas le rendu.
-    if (!STATE.isAdmin) {
-      const _myUid = STATE.user?.uid;
-      if (snap.docChanges().some(ch => ch.doc.data()?.ownerId === _myUid)) _renderPageTabs();
-    }
-    // Le fog pilote aussi la visibilité/interactivité de tous les tokens.
-    if (snap.docChanges().length)
-      fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-    // Si la composition des joueurs présents change, le panneau "Court repos" doit suivre
-    if (snap.docChanges().some(ch => ch.doc.data()?.type === 'player')) {
-      _renderShortRest(); _checkShortRestAutoApply();
-    }
+      if (!movesOnly) needsCleanup = true;
+      if (confirmed && needsCleanup) {
+        needsCleanup = false;
+        void _cleanupReserveDuplicates();
+        _scheduleDelegationSync();
+      }
+      if (movesOnly) {
+        if (movedHere) fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
+        return;
+      }
+      if (estimateTargetsChanged) _vttRefreshCombatHpEstimates();
+      // Joueur : dès que son token apparaît/arrive sur la carte active, on affiche sa
+      // fiche sans clic (gardé : seulement si rien n'est sélectionné).
+      if (!STATE.isAdmin) _vttAutoSelectOwnToken();
+      _renderTraySoon();
+      void _cleanupReserveSummons();
+      _syncPlayerNpcWatch();
+      _refreshFinderIfOpen();
+      _ensureBestiaryForTokens();
+      // Joueur : le bouton « Invoquer mon token » dépend de l'état de SON token
+      // (créé / assigné / déplacé par le MJ). Sans ce refresh, le bouton n'apparaît
+      // pas tant qu'un autre événement (changement de page) ne relance pas le rendu.
+      if (!STATE.isAdmin) {
+        const _myUid = STATE.user?.uid;
+        if (changes.some(ch => ch.doc.data()?.ownerId === _myUid)) _renderPageTabs();
+      }
+      // Le fog pilote aussi la visibilité/interactivité de tous les tokens.
+      if (changes.length)
+        fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
+      // Si la composition des joueurs présents change, le panneau "Court repos" doit suivre
+      if (changes.some(ch => ch.doc.data()?.type === 'player')) {
+        _renderShortRest(); _checkShortRestAutoApply();
+      }
+    };
   };
 
   // 7. Annotations (dessins + formes)
@@ -14077,15 +14427,127 @@ function _initListeners() {
     if (VS.activePage?.fogEnabled) fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   };
 
-  // Quota — périmètre des tokens écoutés :
-  //  • tout le monde : la scène active ;
-  //  • MJ : les joueurs/PNJ de TOUTES les scènes et de la réserve (réserve,
-  //    « ailleurs », compteurs des scènes). Plus les ennemis des autres scènes,
-  //    qui étaient l'essentiel du volume, ni un 2ᵉ flux réserve en doublon ;
-  //  • joueur : seulement SES tokens en réserve (propriétaire ou délégué), au
-  //    lieu de toute la réserve (1 token par PNJ et par perso de la campagne).
+  // Réserves MJ : à la demande, indépendamment de la scène affichée.
+  // Côté joueur, ses propres pions et délégations restent toujours suivis.
   const uid = STATE.user?.uid || '';
-  const isCastToken = d => d?.type === 'player' || d?.type === 'npc';
+  let profilesRequested = false, profilesReady = false, partial = null, stopExtras = null;
+  const isCastToken = d => (d?.type === 'player' && _playerReserve?.ready) || (d?.type === 'npc' &&
+    (npcReserveWanted || partial?.includes(d.npcId) || (extrasWanted && d.improvised)));
+  const watchExtras = () => {
+    stopExtras = onSnapshot(query(_toksCol(), where('improvised', '==', true)),
+      makeTokensHandler(d => d.improvised && d.type === 'npc'),
+      error => console.warn('[vtt] Figurants indisponibles', error));
+    _baseTokenUnsubs.push(() => { stopExtras?.(); stopExtras = null; });
+  };
+  const sharedPawns = sharedPlayerScene();
+  const watchRoster = type => {
+    const players = type === 'player';
+    const shared = players && (VS.session?.live || VS.session?.combat?.active) && VS.session.activePageId;
+    const byType = where('type', '==', type);
+    const filter = shared ? or(byType, where('pageId', '==', shared)) : byType;
+    const render = makeTokensHandler(d => d.type === type || (players && sharedPawns.includes(d)), { marksReady:type });
+    _baseTokenUnsubs.push(watchTableCatalog(catalogKey(type),
+      (next, error) => onSnapshot(query(_toksCol(), filter), {includeMetadataChanges:true},
+        shared ? snap => next(withRosterScene(snap, shared)) : next, error),
+      (snap, replay) => {
+        const takeover = players && sharedPawns.update(snap);
+        render(snap, replay || takeover);
+      },
+      error => {
+        if (players) { sharedPawns.reset(); _pausePlayerTokens(); _playerReserve?.fail(); }
+        console.warn('[vtt] Réserve indisponible', type, error);
+      },
+    ));
+  };
+  const bindPlayers = () => {
+    const gate = _playerReserve = playerReserveGate(() => watchRoster('player'), () => {
+      _renderTraySoon();
+      _refreshFinderIfOpen();
+      showNotif('Personnages indisponibles. Vérifie la connexion puis réessaie.', 'warning');
+    });
+    const audit = _onlinePlayers = onlinePlayerAudit({
+      context:() => {
+        if (gate.open || !STATE.isAdmin || !sessionReady || !_charsReady || !pagesReady || document.hidden) return;
+        if (VS.activePage?.id && !_sceneSnapshots?.pawns) return;
+        return {characters:VS.characters, tokens:Object.values(VS.tokens).map(e => e.data), presence:VS.presence, uid};
+      },
+      queryLinks:async ids => {
+        const snap = await getDocsFromServer(query(_toksCol(), where('characterId','in',ids)));
+        if (!snap.metadata?.fromCache && !snap.metadata?.hasPendingWrites) return snap.docs.map(d => d.data());
+      },
+      expand:() => gate.request(),
+    });
+    _baseTokenUnsubs.push(() => {
+      audit.stop();
+      sharedPawns.reset();
+      _pausePlayerTokens();
+      gate.reset();
+      _playerReserve = _onlinePlayers = null;
+    });
+    // Une séance ouverte ne requiert pas à elle seule tous les PJ. Placer,
+    // repos et changement de round attendent déjà la réserve complète.
+    if (hasTableCatalog(catalogKey('player')) || _distributionOpen || VS.session?.shortRest?.vote) gate.request();
+    else audit.schedule();
+  };
+  const allNpcTokens = () => {
+    if (npcReserveWanted) return;
+    npcReserveWanted = true;
+    partial?.stop();
+    stopExtras?.();
+    stopExtras = partial = null;
+    if (_baseTokenUnsubs.length) watchRoster('npc');
+    _renderTraySoon();
+    _refreshFinderIfOpen();
+  };
+  const tokenGroups = () => {
+    const group = npcWindow({
+      listen(ids, ready, fail) {
+        const receive = makeTokensHandler(d => ids.includes(d.npcId));
+        return onSnapshot(query(_toksCol(), where('npcId', 'in', ids)), { includeMetadataChanges:true }, snap => {
+          if (group !== partial) return;
+          if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+            // Les anciens pions sans type ne sont pas classables dans la réserve.
+            // Seul le contrôle exhaustif peut les réparer sans en créer un second.
+            ready(new Set(snap.docs.map(d => d.data()).filter(t => t.type === 'npc').map(t => t.npcId)));
+          }
+          if (group === partial) receive(snap);
+        }, fail);
+      },
+      fallback:allNpcTokens,
+    });
+    _baseTokenUnsubs.push(() => {
+      group.stop();
+      if (group === partial) partial = null;
+    });
+    return group;
+  };
+  _openNpcReserve = (filter, queryText, count) => {
+    if (!STATE.isAdmin || npcReserveWanted) return;
+    if (filter === 'improvised') {
+      if (!extrasWanted && _baseTokenUnsubs.length) watchExtras();
+      extrasWanted = true;
+      return;
+    }
+    if (!profilesRequested) {
+      profilesRequested = true;
+      VS.unsubs.push(subscribeCollection('npcs', (data, confirmed) => {
+        if (!confirmed) return;
+        _stopPlayerNpcWatch();
+        profilesReady = true;
+        applyNpcs(data, true);
+        _renderTraySoon();
+        _refreshFinderIfOpen();
+      }, { withSyncState: true }));
+    }
+    // « Tout » inclut aussi les anciens pions sans fiche. La synchronisation
+    // initiale d'une petite réserve est plus simple en un seul abonnement.
+    if (filter === 'all' || hasTableCatalog(catalogKey('npc'))) return allNpcTokens();
+    if (!profilesReady || !_baseTokenUnsubs.length) return {pending:true};
+    const npcs = Object.values(VS.npcs);
+    if (npcs.length <= NPC_BLOCK) return allNpcTokens();
+    partial ??= tokenGroups();
+    return partial.show(npcs, queryText, count);
+  };
   const isMine = d => !!uid && (d?.ownerId === uid
     || (Array.isArray(d?.controlDelegates) && d.controlDelegates.includes(uid)));
   const inBaseScope = d => STATE.isAdmin ? isCastToken(d) : (!d?.pageId && isMine(d));
@@ -14094,13 +14556,21 @@ function _initListeners() {
     // Quota : « changer » vers la scène déjà écoutée (re-clic, pellicule d'une
     // seule scène, scène créée puis ouverte) garde les flux en place au lieu de
     // relancer les deux requêtes. Seule la sélection de dessin est remise à zéro.
-    if (pageId && pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && _baseTokenUnsubs.length) {
+    if (pageId && pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && (!STATE.isAdmin || _baseTokenUnsubs.length)) {
       _selectedAnnotId = null;
       _selectedAnnotIds.clear();
       _annotTransformer?.nodes([]);
       return;
     }
     _sceneBoundPageId = null;
+    const snapshots = _sceneSnapshots = pageId ? {} : null;
+    const scoped = (key, render) => snap => {
+      if (!snapshots || snapshots !== _sceneSnapshots) return;
+      const firstPawns = key === 'pawns' && !snapshots.pawns;
+      if (STATE.isAdmin) snapshots[key] = snap.metadata?.fromCache || snap.metadata?.hasPendingWrites ? null : snap;
+      render(snap);
+      if (firstPawns && snapshots.pawns && !_playerReserve?.open) _onlinePlayers?.schedule();
+    };
     _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
     if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
 
@@ -14111,43 +14581,46 @@ function _initListeners() {
       entry.shape?.destroy?.();
       delete VS.tokens[id];
     }
-    if (pageId) {
-      _sceneTokenUnsubs.push(onSnapshot(
-        query(_toksCol(), where('pageId', '==', pageId)),
-        makeTokensHandler(d => d.pageId === pageId),
-        () => { _sceneBoundPageId = null; }, // flux en erreur : le prochain changement le relance
-      ));
+    // Un seul résultat par pion : un joueur peut voir le même pion sur la
+    // carte, en tant que propriétaire et au titre d’une délégation. Conserver
+    // les liens hors scène (y compris les anciens pions sans pageId).
+    const player = !STATE.isAdmin && uid && (pageId || pagesReady);
+    const filters = [];
+    if (pageId) filters.push(where('pageId', '==', pageId));
+    if (player) filters.push(where('ownerId', '==', uid), where('controlDelegates', 'array-contains', uid));
+    if (filters.length) {
+      const receive = makeTokensHandler(d => (pageId && d.pageId === pageId) || (player && inBaseScope(d)));
+      const listen = () => onSnapshot(
+        query(_toksCol(), filters.length === 1 ? filters[0] : or(...filters)), {includeMetadataChanges:true},
+        pageId ? scoped('pawns', receive) : receive,
+        () => { _sceneBoundPageId = null; },
+      );
+      _sceneTokenUnsubs.push(STATE.isAdmin
+        ? sharedPawns.bind(pageId, listen, (snap, replay) => {
+          if (snapshots !== _sceneSnapshots) return;
+          snapshots.pawns = snap.metadata?.fromCache || snap.metadata?.hasPendingWrites ? null : snap;
+          if (replay) receive(snap, true);
+        })
+        : listen());
     }
-    if (!_baseTokenUnsubs.length) {
-      if (STATE.isAdmin) {
-        _baseTokenUnsubs.push(onSnapshot(
-          query(_toksCol(), where('type', 'in', ['player', 'npc'])),
-          makeTokensHandler(inBaseScope, { marksReady: true }),
-          () => {},
-        ));
-      } else if (uid) {
-        _baseTokenUnsubs.push(onSnapshot(
-          query(_toksCol(), where('ownerId', '==', uid)),
-          makeTokensHandler(inBaseScope),
-          () => {},
-        ));
-        _baseTokenUnsubs.push(onSnapshot(
-          query(_toksCol(), where('controlDelegates', 'array-contains', uid)),
-          makeTokensHandler(inBaseScope),
-          () => {},
-        ));
-      }
+    if (STATE.isAdmin && !_baseTokenUnsubs.length) {
+      bindPlayers();
+      if (npcReserveWanted) watchRoster('npc');
+      else if (extrasWanted) watchExtras();
     }
 
+    _cancelInkGesture();
+    _skipAnnotRebuild.clear();
     for (const entry of Object.values(_annotations)) entry?.shape?.destroy?.();
     _annotations = {};
     _selectedAnnotId = null;
     _selectedAnnotIds.clear();
     _annotTransformer?.nodes([]);
+    _syncInkActions();
     if (pageId) {
       _sceneAnnotUnsub = onSnapshot(
         query(_annotCol(), where('pageId', '==', pageId)),
-        onAnnotationsSnapshot,
+        scoped('art',onAnnotationsSnapshot),
         () => { _sceneBoundPageId = null; },
       );
       _sceneBoundPageId = pageId;
@@ -14158,7 +14631,9 @@ function _initListeners() {
     _sceneHiddenTimer = null;
     _clearSceneSubscriptions();
     _rebindSceneSubscriptions = null;
+    _openNpcReserve = null;
   });
+  if (_distributionOpen) _renderTraySoon();
   _rebindSceneSubscriptions();
 
   // Une table laissée dans un onglet masqué ne doit pas consommer indéfiniment
@@ -14178,7 +14653,7 @@ function _initListeners() {
       }, VTT_HIDDEN_PAUSE_MS);
       return;
     }
-    if (!_sceneTokenUnsubs.length && !_sceneAnnotUnsub) _rebindSceneSubscriptions?.();
+    if (STATE.isAdmin && !_sceneTokenUnsubs.length && !_sceneAnnotUnsub) _rebindSceneSubscriptions?.();
     _resumeVttStreams();
   };
   document.addEventListener('visibilitychange', onSceneVisibilityChange);
@@ -14193,7 +14668,8 @@ function _initListeners() {
   // confirmation même si rien n'a changé (sans lecture facturée).
   _watchVttStream(() => {
     let primed = false;
-    return onSnapshot(_castingCol(), { includeMetadataChanges: true }, snap => {
+    const recent = query(_castingCol(), where('updatedAt', '>', Date.now() - 300_000));
+    return onSnapshot(recent, { includeMetadataChanges: true }, snap => {
       _renderRemoteCastings(snap.docs, !primed);
       if (!snap.metadata.fromCache) primed = true;
     }, () => {});
@@ -14201,22 +14677,19 @@ function _initListeners() {
 
   // 9. Pings visuels temps réel. La présence utilise désormais la collection
   // app-wide partagée via vtt-presence.js (un seul listener dans toute l'app).
-  _watchVttStream(() => onSnapshot(_pingsCol(), snap => {
-    const now = Date.now();
-
-    // Pings visuels (< 5 s)
-    const pings = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .filter(p => p.pageId === VS.activePage?.id && p.createdAt && (now - p.createdAt.toMillis()) < 5000);
-    _renderPings(pings);
-  }, () => {})); // silencieux si pas de règle Firestore ; pings > 5 s ignorés au retour
+  // Le seuil est recalculé seulement au montage / retour d'onglet. Garder
+  // une marge pour le décalage d'horloge ; le rendu filtre la durée exacte.
+  _watchVttStream(() => onSnapshot(query(_pingsCol(), where('createdAt', '>', new Date(Date.now() - 120_000))), snap => {
+    _renderPings(snap.docs.map(d => ({ ...d.data(), id:d.id })));
+  }, err => console.warn('[vtt] Signaux indisponibles', err)));
 
   // 10. Réactions émotes temps réel (> 12 s ignorées, donc rien de rejoué au retour)
-  _watchVttStream(() => onSnapshot(_reactionsCol(), snap => {
+  _watchVttStream(() => onSnapshot(query(_reactionsCol(), where('createdAt', '>', Date.now() - 120_000)), snap => {
     const now = Date.now();
-    snap.docs.forEach(d => {
-      const r = { id: d.id, ...d.data() };
-      if (!r.emoteUrl) return;
+    snap.docChanges().forEach(change => {
+      if (change.type === 'removed') return;
+      const r = { ...change.doc.data(), id:change.doc.id };
+      if (!r.emoteUrl || (r.pageId && r.pageId !== VS.activePage?.id)) return;
       // createdAt stocké comme nombre (ms) — pas de serverTimestamp
       const ts = typeof r.createdAt === 'number' ? r.createdAt : r.createdAt?.toMillis?.() ?? now;
       if (now - ts > 12000) return; // ignorer les réactions de plus de 12s
@@ -14232,9 +14705,6 @@ function _initListeners() {
   }, err => {
     console.error('[vtt] réactions émotes — erreur listener:', err);
   }));
-
-  // 11. Chat / Log de dés (public + jets cachés MJ) → souscriptions dans vtt-chat.js.
-  _initChatLogSubs();
 
   // Bibliothèque de cartes (MJ only)
   if (STATE.isAdmin) {
@@ -14277,11 +14747,30 @@ function _initListeners() {
 // ── Mode édition carte ───────────────────────────────────────────
 function _setMapMode(on) {
   if (!STATE.isAdmin) return;
-  VS.mapMode=!!on;
+  if (on && !VS.mapMode) { _deselectAnnot(); _deselect(); }
+  if (!on) clearMapFocus();
+  VS.mapMode = !!on;
+  const stack = document.getElementById('vtt-map-stack');
+  if (stack) stack.hidden = true;
+  if (on) renderMapStack();
+  // En édition, attraper une image sous un pion ou une porte ne doit pas les activer.
+  for (const layer of [VS.layers.token,VS.layers.walls,VS.layers.draw,VS.layers.grid]) {
+    if (!layer) continue;
+    if (on && layer.listening()) {
+      layer.setAttr('mapEditingPaused',true);
+      layer.listening(false);
+      layer.batchDraw();
+    } else if (!on && layer.getAttr('mapEditingPaused')) {
+      layer.setAttr('mapEditingPaused',false);
+      layer.listening(true);
+      layer.batchDraw();
+    }
+  }
+  document.getElementById('vtt-root')?.toggleAttribute('data-map-editing', !!on);
   VS.layers.map?.listening(on);
   VS.layers.mapFg?.listening(on);
   // Mettre à jour le draggable de toutes les images existantes
-  const toggle = lyr => lyr?.find('Image').forEach(ki=>ki.draggable(on));
+  const toggle = lyr => lyr?.find('Image').forEach(ki=>ki.draggable(on && !ki.getAttr('placementLocked')));
   toggle(VS.layers.map); toggle(VS.layers.mapFg);
   if (!on) {
     VS.imgTr?.nodes([]); VS.imgTrFg?.nodes([]); VS.selImg=null;
@@ -14295,21 +14784,24 @@ function _setMapMode(on) {
     btn.setAttribute('aria-pressed', String(on));
     btn.setAttribute('aria-label', on ? 'Verrouiller les images' : 'Déverrouiller les images');
     btn.dataset.locked = String(!on);
-    btn.innerHTML = on
-      ? '<span class="vtt-canvas-ctl-icon" aria-hidden="true">🔓</span><span class="vtt-canvas-ctl-copy"><strong>Images</strong><small>Placement actif</small></span>'
-      : '<span class="vtt-canvas-ctl-icon" aria-hidden="true">🔒</span><span class="vtt-canvas-ctl-copy"><strong>Images</strong><small>Verrouillées</small></span>';
-    btn.title = on
-      ? 'Images déverrouillées — elles peuvent être déplacées et redimensionnées'
-      : 'Images verrouillées — cliquer pour modifier leur placement';
+    btn.innerHTML = `<svg class="vtt-tool-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0${on ? '' : 'v3'}M12 14v3"/></svg>
+      <kbd aria-hidden="true" class="vtt-rail-key">L</kbd>
+      <span class="vtt-map-copy"><span><strong>${on ? 'Verrouiller les images' : 'Modifier les images'}</strong><kbd>L</kbd></span>
+        <small>${on ? 'Terminer le placement des images.' : 'Déverrouiller pour déplacer ou redimensionner.'}</small></span>`;
+    const select = document.querySelector('#vtt-tool-rail [data-tool="select"]');
+    select?.classList.toggle('active', !on && VS.tool === 'select');
+    select?.setAttribute('aria-pressed', String(!on && VS.tool === 'select'));
   }
 }
 function _vttToggleMapMode() {
+  if (!STATE.isAdmin) return;
   const unlock = !VS.mapMode;
+  if (unlock) {
+    _closeTableTools();
+    _clearTableInteraction();
+  }
   _setMapMode(unlock);
-  showNotif(
-    unlock ? '🔓 Images déverrouillées : mode édition actif' : '🔒 Images verrouillées pour jouer',
-    'info'
-  );
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -14330,6 +14822,17 @@ function _vttPremiumInfo() {
   showNotif('VTT avancé Premium : brouillard de guerre, murs et éclairage dynamique.', 'info');
 }
 function _vttTool(t) {
+  if (t === 'signal') {
+    if (VS.tool === 'signal') return _closeTableTools();
+    if (_regiePlacement || _zoneCtx || _mtCtx || _aimOpt || _selfCtx || document.getElementById('vtt-action-hud')?.classList.contains('show')) {
+      showNotif('Termine le ciblage ou le placement avant de signaler un point.', 'info');
+      return;
+    }
+  }
+  if (t === 'select') {
+    if (_regiePlacement) _vttCancelRegiePlacement();
+    return _closeTableTools();
+  }
   if (t === 'walls' && !_vttAdvancedPremium()) {
     _vttPremiumInfo();
     return _setTool('select');
@@ -14346,9 +14849,11 @@ function _vttTool(t) {
 }
 
 function _vttOpenKeyboardHelp() {
-  _vttToolPanel = _vttToolPanel === 'keys'
-    ? (['ruler','draw','walls'].includes(VS.tool) ? VS.tool : null)
-    : 'keys';
+  if (VS.tool === 'signal') _closeTableTools();
+  if (_vttToolPanel === 'keys') {
+    _vttToolPanel = ['ruler','draw','walls'].includes(VS.tool) ? VS.tool : null;
+    if (!_vttToolPanel) _showTableTools(false);
+  } else _vttToolPanel = 'keys';
   _vttRefreshToolPanels();
 }
 
@@ -14360,11 +14865,8 @@ function _vttToolPanelToggle(panel) {
 }
 
 function _vttToolPanelClose(panel) {
-  if (panel === 'keys') {
-    _vttToolPanel = ['ruler','draw','walls'].includes(VS.tool) ? VS.tool : null;
-    return _vttRefreshToolPanels();
-  }
-  _setTool('select');
+  if (panel === 'keys') return _vttOpenKeyboardHelp();
+  _closeTableTools();
 }
 
 function _vttStructureHelpToggle() {
@@ -14374,30 +14876,58 @@ function _vttStructureHelpToggle() {
 
 function _vttToolHint() {
   if (_vttToolPanel === 'draw') return {
-    pencil:'Glisse pour tracer à main levée.', line:'Glisse d’un point à l’autre.',
-    rect:'Glisse pour tracer le rectangle.', circle:'Glisse depuis le centre.',
-    poly:'Clic par sommet · double-clic ou Entrée ferme · clic droit retire un sommet.',
-    eraser:'Passe sur un tracé pour l’effacer.',
+    pencil:'Glisse pour tracer à main levée.', line:'Maj : aligner le trait tous les 45°.',
+    arrow:'Glisse vers la cible. Maj : aligner tous les 45°.',
+    rect:'Maj : tracer un carré.', circle:'Glisse depuis le centre pour régler le rayon.',
+    poly:'Un appui par sommet. Reviens au départ ou appuie sur Entrée pour fermer.',
+    eraser:'Glisse sur les dessins à effacer. Échap pour annuler avant de relâcher.',
   }[_drawShape];
   if (_vttToolPanel === 'walls') return {
-    wall:'Glisse du début à la fin pour tracer un mur.', door:'Glisse pour poser une porte fermée.',
-    window:'Glisse pour poser une vitre laissant passer la vision.', light:'Clic pour poser une source de lumière.',
+    wall:'Trace un mur pour bloquer la vue et le passage.', room:'Trace un rectangle pour créer quatre murs.',
+    door:'Trace sur un mur pour y insérer une porte, ou pose-la seule.',
+    window:'Trace sur un mur pour y insérer une vitre. La vue reste libre.',
+    adjust:'Glisse une poignée pour déplacer un sommet, ou le milieu pour déplacer le segment. Maj pour affiner.',
+    light:'Clique pour placer une source. Clic droit pour ajuster son rayon.',
     hide:'Glisse un rectangle à masquer aux joueurs.', reveal:'Glisse un rectangle à révéler.',
-    eraser:'Clic sur un mur, une lumière ou une zone pour l’effacer.',
+    private:'Un clic marque une case. Glisse pour tracer une zone ou déplacer un repère. Clique dessus pour le modifier.',
+    eraser:{ private:'Clique uniquement les repères privés à retirer.', walls:'Clique une structure à effacer.', lights:'Clique une source à effacer.', fog:'Clique une zone à effacer. La plus récente passe en premier.' }[_vttFogTabName],
   }[_vttFogActiveTool];
   return '';
 }
 
-function _vttPositionToolPanel() {
-  const host = document.querySelector('.vtt-tool-float');
-  const panel = document.querySelector('.vtt-tool-panel:not([hidden])');
-  const rail = host?.querySelector('.vtt-tool-float-tools');
-  const btn = rail?.querySelector(`[data-tool-panel="${_vttToolPanel}"]`);
-  if (!host || !panel || !rail || !btn) return;
-  const hostRect = host.getBoundingClientRect();
-  const btnRect = btn.getBoundingClientRect();
-  const maxTop = Math.max(0, window.innerHeight - hostRect.top - panel.offsetHeight - 12);
-  panel.style.top = `${Math.max(0, Math.min(btnRect.top - hostRect.top - 5, maxTop))}px`;
+function _clearTableInteraction() {
+  if (_regiePlacement) _vttCancelRegiePlacement();
+  _cancelTargeting();
+  _hideActBar();
+  _closeDicePanel();
+  if (_slideOpen && !_slidePinned) _vttSlideClose();
+  document.getElementById('vtt-pocket')?.setAttribute('aria-expanded','false');
+  _clearHL();
+  _setAttackRing(_attackSrc, false);
+  _attackSrc = null;
+}
+
+function _showTableTools(open) {
+  const panel = document.getElementById('vtt-map-tools');
+  if (!panel) return;
+  if (open && panel.hidden) {
+    if (_vttToolPanel !== 'signal') _clearTableInteraction();
+    else _clearHL();
+    _uncoverPlayfield();
+  }
+  panel.hidden = !open;
+  panel.dataset.panel = _vttToolPanel || '';
+  panel.classList.toggle('is-folded', !!_vttToolPanel && !!_vttToolPanelCollapsed[_vttToolPanel]);
+  if (open && panel.dataset.lastPanel !== panel.dataset.panel) {
+    panel.scrollTop = 0;
+    panel.dataset.lastPanel = panel.dataset.panel;
+  }
+}
+
+function _closeTableTools() {
+  _showTableTools(false);
+  if (VS.mapMode) _setMapMode(false);
+  if (VS.tool !== 'select' || _vttToolPanel) _setTool('select');
 }
 
 function _vttRefreshRulerMeasure() {
@@ -14408,11 +14938,12 @@ function _vttRefreshRulerMeasure() {
   if (rulerValue.dataset.value === signature) return;
   rulerValue.dataset.value = signature;
   rulerValue.innerHTML = cells == null
-    ? '<b>—</b><span>Aucune mesure</span>'
+    ? '<b>—</b><span>Choisis le point de départ</span>'
     : `<b>${cells}</b><span>case${cells > 1 ? 's' : ''} · ${(cells * CELL_M).toLocaleString('fr-FR')} m</span>`;
 }
 
 function _vttRefreshToolPanels() {
+  if (_vttToolPanel) _showTableTools(true);
   document.querySelectorAll('.vtt-tool-panel').forEach(panel => {
     const open = panel.dataset.panel === _vttToolPanel;
     panel.hidden = !open;
@@ -14422,67 +14953,70 @@ function _vttRefreshToolPanels() {
     btn.classList.toggle('has-panel-dot', !!_vttToolPanelCollapsed[btn.dataset.toolPanel]);
     btn.classList.toggle('panel-open', btn.dataset.toolPanel === _vttToolPanel);
   });
-  document.querySelectorAll('.vtt-draw-color').forEach(btn => btn.classList.toggle('active', btn.dataset.color === _drawColor));
-  document.querySelectorAll('.vtt-draw-wbtn').forEach(btn => {
-    btn.classList.toggle('active', +btn.dataset.w === _drawWidth);
-    btn.style.color = _drawColor === '#1a1a2e' ? 'var(--text-muted)' : _drawColor;
-  });
-  document.querySelectorAll('[data-fog-tool]').forEach(btn => btn.classList.toggle('active', btn.dataset.fogTool === _vttFogActiveTool));
-  const fill = document.getElementById('vtt-draw-fill-btn');
-  if (fill) { fill.classList.toggle('active', _drawFill); fill.setAttribute('aria-pressed', String(_drawFill)); }
-  const drawUndo = document.getElementById('vtt-draw-undo-btn');
-  const drawRedo = document.getElementById('vtt-draw-redo-btn');
-  if (drawUndo) drawUndo.disabled = !_drawHistory.length;
-  if (drawRedo) drawRedo.disabled = !_drawRedo.length;
-  const fogUndoBtn = document.getElementById('vtt-fog-undo-btn');
-  const fogRedoBtn = document.getElementById('vtt-fog-redo-btn');
-  if (fogUndoBtn) fogUndoBtn.disabled = !fogCanUndo();
-  if (fogRedoBtn) fogRedoBtn.disabled = !fogCanRedo();
-  const fogClear = document.getElementById('vtt-fog-clear-btn');
-  if (fogClear) fogClear.disabled = !(VS.activePage?.fogOps || []).length;
-  const fogToggle = document.getElementById('vtt-fog-toggle');
-  if (fogToggle) {
-    const on = !!VS.activePage?.fogEnabled;
-    fogToggle.classList.toggle('active', on);
-    fogToggle.setAttribute('aria-checked', String(on));
-    const status = document.querySelector('[data-fog-status]');
-    if (status) status.textContent = on
-      ? (fogHasUnlimitedVision(VS.activePage) ? 'Actif · vision illimitée' : `Actif · vision partagée ${fogVisionRadiusCells(VS.activePage)} cases`)
-      : 'Coupé — carte entièrement visible';
+  const ink = document.getElementById('vtt-draw-bar');
+  if (ink) {
+    const canFill = ['rect','circle','poly'].includes(_drawShape);
+    const erasing = _drawShape === 'eraser';
+    const custom = ink.querySelector('input[type=color]');
+    if (custom) custom.value = _drawColor;
+    const mark = (btn, on, disabled = false) => {
+      if (!btn) return;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+      btn.disabled = disabled;
+    };
+    ink.querySelectorAll('.vtt-draw-btn').forEach(btn => mark(btn, btn.dataset.vttArgs === _drawShape));
+    ink.querySelectorAll('.vtt-draw-color').forEach(btn => mark(btn, btn.dataset.color === _drawColor, erasing));
+    ink.querySelectorAll('.vtt-draw-wbtn').forEach(btn => mark(btn, Number(btn.dataset.w) === _drawWidth, erasing));
+    mark(ink.querySelector('#vtt-draw-fill-btn'), canFill && _drawFill, !canFill);
+    mark(ink.querySelector('#vtt-draw-dash-btn'), !erasing && _drawDash, erasing);
+    if (custom) custom.disabled = erasing;
+    const preview = ink.querySelector('.vtt-ink-sample path');
+    if (preview) {
+      preview.setAttribute('stroke', _drawColor);
+      preview.setAttribute('stroke-width', _drawWidth);
+      preview.setAttribute('stroke-dasharray', inkStyle(_drawWidth, _drawDash).dash?.join(' ') || 'none');
+    }
+    const width = ink.querySelector('[data-ink-width]');
+    if (width) width.textContent = _drawWidth + ' px';
+    _polyLive?.setAttrs({ stroke:_drawColor, strokeWidth:_drawWidth,
+      fill:_drawFill ? _drawColor+'30' : 'transparent', dash:inkStyle(_drawWidth, _drawDash).dash || [] });
+    _syncInkActions();
   }
-  const visionToggle = document.getElementById('vtt-vision-unlimited-toggle');
-  if (visionToggle) {
-    const unlimited = fogHasUnlimitedVision(VS.activePage);
-    visionToggle.classList.toggle('active', unlimited);
-    visionToggle.setAttribute('aria-checked', String(unlimited));
-    visionToggle.disabled = !VS.activePage?.fogEnabled;
-  }
-  const visionStatus = document.querySelector('[data-vision-status]');
-  if (visionStatus) visionStatus.textContent = fogHasUnlimitedVision(VS.activePage)
-    ? 'Sans limite · murs respectés'
-    : `${fogVisionRadiusCells(VS.activePage)} cases autour du groupe`;
-  const lockVisibility = VS.activePage?.lockVisibility === 'discover' ? 'discover' : 'always';
-  document.querySelectorAll('[data-lock-visibility]').forEach(button => {
-    button.classList.toggle('active', button.dataset.lockVisibility === lockVisibility);
-  });
+  _refreshWallsBar(VS.activePage);
+  document.querySelectorAll('[data-scene-tab]').forEach(btn =>
+    btn.setAttribute('aria-pressed',String(btn.dataset.sceneTab === _vttFogTabName)));
+  document.querySelectorAll('[data-scene-pane]').forEach(pane => { pane.hidden = pane.dataset.scenePane !== _vttFogTabName; });
+  if (_vttToolPanel === 'walls' && !_vttToolPanelCollapsed.walls && _vttFogTabName === 'private') readGmAlerts();
   document.getElementById('vtt-structure-help')?.classList.toggle('open', _vttStructureHelp);
   document.getElementById('vtt-structure-help-btn')?.classList.toggle('active', _vttStructureHelp);
   document.querySelectorAll('[data-vtt-panel-collapse]').forEach(btn => {
     const panel = btn.dataset.vttPanelCollapse;
-    btn.innerHTML = _vttToolIcon(_vttToolPanelCollapsed[panel] ? 'max' : 'min');
+    const section = btn.closest('.vtt-tool-panel');
+    if (section && (panel === 'draw' || panel === 'walls')) {
+      const current = section.querySelector(panel === 'draw' ? '.vtt-draw-btn.active' : '[data-fog-tool].active');
+      const heading = section.querySelector('h3');
+      heading.textContent = _vttToolPanelCollapsed[panel] && current ? current.textContent.trim() :
+        (panel === 'draw' ? 'Dessin' : 'Structures');
+    }
+    btn.innerHTML = _vttToolPanelCollapsed[panel] ? _vttToolIcon('max') :
+      `${_vttToolIcon('min')}<span class="vtt-tool-fold-label">Replier</span>`;
     btn.title = _vttToolPanelCollapsed[panel] ? 'Déplier' : 'Replier';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-expanded', String(!_vttToolPanelCollapsed[panel]));
   });
   _vttRefreshRulerMeasure();
   const hint = document.querySelector('.vtt-tool-panel:not([hidden]) [data-vtt-tool-hint]');
   if (hint) hint.textContent = _vttToolHint();
-  requestAnimationFrame(_vttPositionToolPanel);
+
 }
 // ── Courir : double le mouvement de base pour ce tour ───────────────
 async function _vttCourir(id) {
   const tok = VS.tokens[id]?.data;
-  if (!tok || !VS.session?.combat?.active) return false;
+  if (!tok || !_canControlToken(tok) || !VS.session?.combat?.active || tok.pageId !== VS.activePage?.id) return false;
   if (tok.bonusMvt > 0) { showNotif('Course déjà utilisée ce tour', 'error'); return false; }
-  const bonus = _live(tok).displayMovement ?? 6;
+  const bonus = _moveBudget(tok).baseMovement;
+  if (!bonus) { showNotif('Aucun déplacement disponible pour courir.', 'info'); return false; }
   const patch = _stampTurn(tok, { bonusMvt: bonus, moveOrigin:_combatMoveOrigin(tok) });
   const previous = Object.fromEntries(Object.keys(patch).map(key => [key, tok[key]]));
   _vttPatchTokenOptimistically(id, patch);
@@ -14514,7 +15048,7 @@ let _keyboardFlushTimer = null;
 let _keyboardRangeTimer = null;
 let _keyboardFogTimer = null;
 let _keyboardBurstStartedAt = 0;
-let _keyboardFlushRunning = false;
+let _keyboardFlushRunning = null;
 let _keyboardRevision = 0;
 
 function _keyboardPatchMatches(data, patch) {
@@ -14532,16 +15066,17 @@ function _resetKeyboardMovement({ persist=false } = {}) {
   // Une navigation dans les KEYBOARD_IDLE_COMMIT_MS suivant un appui ne doit
   // pas perdre le dernier pas. Les écritures Firestore du client restent ordonnées, y compris
   // si un précédent batch est encore en transit.
-  if (persist && _keyboardOptimisticMoves.size) {
+  const unsent = persist ? [..._keyboardOptimisticMoves].filter(([,entry]) => !entry.sending) : [];
+  if (unsent.length) {
     const batch=writeBatch(db);
-    _keyboardOptimisticMoves.forEach((entry,id)=>batch.update(_tokRef(id), entry.patch));
+    unsent.forEach(([id,entry])=>batch.update(_tokRef(id), entry.patch));
     void batch.commit().catch(error=>console.error('[vtt] sauvegarde finale déplacement clavier', error));
   }
   _keyboardFlushTimer=null;
   _keyboardRangeTimer=null;
   _keyboardFogTimer=null;
   _keyboardBurstStartedAt=0;
-  _keyboardFlushRunning=false;
+  _keyboardFlushRunning=null;
   _keyboardOptimisticMoves.clear();
 }
 
@@ -14550,7 +15085,7 @@ function _scheduleKeyboardRangeRefresh(ids) {
   _keyboardRangeTimer=setTimeout(()=>{
     _keyboardRangeTimer=null;
     const id=VS.selected && ids.includes(VS.selected) ? VS.selected : null;
-    if (id) _refreshRanges(id, VS.tokens[id]?.data);
+    if (id) _refreshRanges(id, VS.tokens[id]?.data, true);
   }, 70);
 }
 
@@ -14596,12 +15131,16 @@ async function _flushKeyboardMoves() {
   const pending=[..._keyboardOptimisticMoves.entries()];
   if (!pending.length) { _keyboardBurstStartedAt=0; return; }
 
-  _keyboardFlushRunning=true;
+  _keyboardFlushRunning=pending;
   _keyboardBurstStartedAt=0;
   const batch=writeBatch(db);
-  pending.forEach(([id, entry])=>batch.update(_tokRef(id), entry.patch));
+  pending.forEach(([id, entry])=>{
+    entry.sending = true;
+    batch.update(_tokRef(id), entry.patch);
+  });
   try {
     await batch.commit();
+    if (_keyboardFlushRunning !== pending) return;
     pending.forEach(([id,entry])=>{
       const current=_keyboardOptimisticMoves.get(id);
       if (!current) return;
@@ -14614,31 +15153,32 @@ async function _flushKeyboardMoves() {
       }
     });
   } catch (error) {
+    if (_keyboardFlushRunning !== pending) return;
     console.error('[vtt] synchronisation déplacement clavier', error);
-    // Le batch est atomique : en cas de refus, tous les tokens reviennent à
-    // leur dernière position confirmée plutôt que de rester désynchronisés.
-    _keyboardOptimisticMoves.forEach((entry,id)=>{
-      const token=VS.tokens[id]?.data;
-      if (!token) return;
-      Object.assign(token, entry.confirmed);
-      const dims=_tokenDims(token);
-      VS.tokens[id]?.shape?.to({
-        x:token.col*CELL+dims.w*CELL/2,
-        y:token.row*CELL+dims.h*CELL/2,
-        duration:.08,
-      });
-    });
-    _keyboardOptimisticMoves.clear();
-    VS.layers.token?.batchDraw();
-    showNotif('Déplacement non synchronisé : position rétablie.', 'error');
+    // Seuls les pions de ce lot sont concernés, pas une autre sélection
+    // ni un clic qui a repris la main entre-temps.
+    let restored = false;
+    for (const [id] of pending) {
+      const current = _keyboardOptimisticMoves.get(id);
+      if (!current) continue;
+      _keyboardOptimisticMoves.delete(id);
+      const token = VS.tokens[id]?.data;
+      if (!token || token.pageId !== current.pageId) continue;
+      Object.assign(token,current.confirmed);
+      _positionPiece(VS.tokens[id]?.shape,token);
+      restored = true;
+    }
+    if (restored) {
+      VS.layers.token?.batchDraw();
+      if (VS.selected) _refreshRanges(VS.selected, null, true);
+      fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
+      showNotif('Déplacement non synchronisé : position rétablie.', 'error');
+    }
   } finally {
-    _keyboardFlushRunning=false;
-    // Des appuis ont pu être ajoutés pendant l'écriture précédente.
-    const hasNewer=pending.some(([id,entry])=>{
-      const current=_keyboardOptimisticMoves.get(id);
-      return current && current.revision>entry.revision;
-    });
-    if (hasNewer) _scheduleKeyboardFlush();
+    if (_keyboardFlushRunning === pending) {
+      _keyboardFlushRunning = null;
+      if (_keyboardOptimisticMoves.size && !_keyboardFlushTimer) _scheduleKeyboardFlush();
+    }
   }
 }
 
@@ -14690,26 +15230,11 @@ function _moveSelectedBy(dc, dr, selectionIds = null) {
     return { ...move, patch:_stampTurn(move.token, patch) };
   });
 
-  prepared.forEach(({token,col,row,patch})=>{
-    const previous=_keyboardOptimisticMoves.get(token.id);
-    const confirmed=previous?.confirmed || {
-      // Champs ajoutés par la datation du tour (époque, remise à zéro) inclus :
-      // un refus rétablit le token exactement.
-      ...Object.fromEntries(Object.keys(patch).map(key=>[key, token[key]])),
-      col:token.col,
-      row:token.row,
-      movedCells:token.movedCells||0,
-      movedThisTurn:!!token.movedThisTurn,
-      moveOrigin:token.moveOrigin||null,
-    };
+  prepared.forEach(({token,patch:next})=>{
+    const {patch,previous:confirmed} = combinedStep(token,next,_keyboardOptimisticMoves.get(token.id));
     Object.assign(token, patch);
-    _keyboardOptimisticMoves.set(token.id,{patch,confirmed,revision});
-    const dims=_tokenDims(token);
-    VS.tokens[token.id]?.shape?.to({
-      x:col*CELL+dims.w*CELL/2,
-      y:row*CELL+dims.h*CELL/2,
-      duration:.065,
-    });
+    _keyboardOptimisticMoves.set(token.id,{patch,confirmed,revision,pageId:token.pageId});
+    _positionPiece(VS.tokens[token.id]?.shape, token, .065);
   });
   VS.layers.token?.batchDraw();
   _scheduleKeyboardRangeRefresh(ids);
@@ -14717,7 +15242,16 @@ function _moveSelectedBy(dc, dr, selectionIds = null) {
   _scheduleKeyboardFlush();
 }
 
+function _vttTestSight(mode) {
+  if (!STATE.isAdmin || !_vttAdvancedPremium() || VS.tool !== 'walls') return;
+  fogTestSight(mode, VS.activePage, VS.tokens);
+  const panel = document.getElementById('vtt-map-tools');
+  if (panel) panel.scrollTop = 0;
+  panel?.querySelector(mode === 'exit' ? '[data-start-test]' : '[data-test-view][aria-pressed=true]')?.focus({ preventScroll:true });
+}
+
 function _vttFogTool(t) {
+  if (!STATE.isAdmin) return;
   if (!_vttAdvancedPremium()) return _vttPremiumInfo();
   _vttFogActiveTool = t;
   fogSetEditTool(t, VS.activePage);
@@ -14725,60 +15259,63 @@ function _vttFogTool(t) {
 }
 function _vttFogUndo() { if (!_vttAdvancedPremium()) return _vttPremiumInfo(); if (!fogUndo()) showNotif('Rien à annuler', 'info'); _vttRefreshToolPanels(); }
 function _vttFogRedo() { if (!_vttAdvancedPremium()) return _vttPremiumInfo(); if (!fogRedo()) showNotif('Rien à rétablir', 'info'); _vttRefreshToolPanels(); }
-async function _vttToggleFog() {
-  if (!_vttAdvancedPremium()) return _vttPremiumInfo();
-  if (!VS.activePage) return;
-  const next = !VS.activePage.fogEnabled;
-  VS.activePage.fogEnabled = next;
-  _vttRefreshToolPanels();
-  await updateDoc(_pgRef(VS.activePage.id), { fogEnabled: next }).catch(() => {
-    VS.activePage.fogEnabled = !next;
-    _vttRefreshToolPanels();
-    showNotif('Erreur fog','error');
-  });
+function _vttFogTab(tab) {
+  const tool = { walls:'wall', lights:'light', fog:'hide', private:'private' }[tab];
+  if (!tool || !STATE.isAdmin) return;
+  _vttFogTabName = tab;
+  _vttFogTool(tool);
 }
-async function _vttToggleVisionUnlimited() {
+
+function _vttFogSetting(key, value) {
+  if (!STATE.isAdmin || !_vttAdvancedPremium() || !VS.activePage) return;
+  if (key !== 'vision') return fogEditorSetting(key, value);
+  const vision = Math.min(40, Math.max(1, Number(value) || fogVisionRadiusCells(VS.activePage)));
+  if (vision === fogVisionRadiusCells(VS.activePage)) return _refreshWallsBar(VS.activePage);
+  return _saveVisionSetting('visionRadius', vision);
+}
+
+async function _saveVisionSetting(field, next) {
   if (!_vttAdvancedPremium()) return _vttPremiumInfo();
-  if (!VS.activePage?.fogEnabled) {
-    showNotif('Active d’abord l’éclairage dynamique sur cette scène.', 'info');
-    return;
+  const page = VS.activePage;
+  if (!STATE.isAdmin || !page || page[field] === next) return;
+  const previous = page[field];
+  const refresh = () => {
+    _refreshWallsBar(page);
+    if (field === 'lockVisibility') fogRenderWalls(page, true);
+    else fogUpdateSoon(page, VS.tokens, true);
+  };
+  page[field] = next;
+  refresh();
+  try {
+    await updateDoc(_pgRef(page.id), { [field]:next });
+  } catch (error) {
+    console.warn('[vtt] réglage de la scène', error);
+    if (page === VS.activePage && page[field] === next) {
+      if (previous === undefined) delete page[field];
+      else page[field] = previous;
+      refresh();
+    }
+    showNotif('Impossible de modifier ce réglage sur la scène.', 'error');
   }
-  const previous = fogHasUnlimitedVision(VS.activePage);
-  const next = !previous;
-  VS.activePage.visionUnlimited = next;
-  _vttRefreshToolPanels();
-  fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-  await updateDoc(_pgRef(VS.activePage.id), { visionUnlimited: next }).catch(() => {
-    VS.activePage.visionUnlimited = previous;
-    _vttRefreshToolPanels();
-    fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-    showNotif('Impossible de modifier la portée de vision.', 'error');
-  });
 }
-async function _vttSetLockVisibility(mode) {
-  if (!_vttAdvancedPremium()) return _vttPremiumInfo();
-  if (!VS.activePage) return;
-  const next = mode === 'discover' ? 'discover' : 'always';
-  const previous = VS.activePage.lockVisibility || 'always';
-  if (next === previous) return;
-  VS.activePage.lockVisibility = next;
-  _vttRefreshToolPanels();
-  fogRenderWalls(VS.activePage, STATE.isAdmin);
-  await updateDoc(_pgRef(VS.activePage.id), { lockVisibility:next }).catch(() => {
-    VS.activePage.lockVisibility = previous;
-    _vttRefreshToolPanels();
-    fogRenderWalls(VS.activePage, STATE.isAdmin);
-    showNotif('Impossible de modifier la visibilité des verrous.', 'error');
-  });
+function _vttToggleFog() { return _saveVisionSetting('fogEnabled', !VS.activePage?.fogEnabled); }
+function _vttToggleVisionUnlimited() {
+  if (VS.activePage?.fogEnabled) return _saveVisionSetting('visionUnlimited', !fogHasUnlimitedVision(VS.activePage));
 }
-async function _vttFogClearOps() {
-  if (!_vttAdvancedPremium()) return _vttPremiumInfo();
-  if (!VS.activePage) return;
-  const n = (VS.activePage.fogOps || []).length;
-  if (!n) { showNotif('Aucune zone de brouillard sur cette page', 'info'); return; }
-  if (!await confirmModal(`Supprimer ${n} zone(s) de brouillard manuel de cette page ?`, { title: 'Brouillard', confirmLabel: 'Supprimer' })) return;
-  await updateDoc(_pgRef(VS.activePage.id), { fogOps: [] }).catch(() => showNotif('Erreur', 'error'));
-  _vttRefreshToolPanels();
+function _vttSetLockVisibility(mode) {
+  if (mode === (VS.activePage?.lockVisibility || 'always')) return;
+  return _saveVisionSetting('lockVisibility', mode === 'discover' ? 'discover' : 'always');
+}
+async function _vttFogClearOps(mode) {
+  if (!STATE.isAdmin || !_vttAdvancedPremium() || !VS.activePage) return;
+  const { id, fogOps = [] } = VS.activePage;
+  const cover = mode === 'cover';
+  if (!cover && !fogOps.length) return;
+  const warning = cover
+    ? 'Masquer toute la scène aux joueurs ? Ce masque remplacera les zones manuelles existantes.'
+    : 'Retirer toutes les zones manuelles ? L’éclairage dynamique ne sera pas modifié.';
+  if (!await confirmModal(warning, { title:'Brouillard', confirmLabel:cover ? 'Tout masquer' : 'Retirer les zones' })) return;
+  if (VS.activePage?.id === id && VS.tool === 'walls') fogCoverScene(id, cover);
 }
 function _vttSwitchPage(id) { return _switchPage(id); }
 
@@ -14810,11 +15347,8 @@ function _vttBstNotes(beastId, val) {
 
 // ── Outils de dessin ────────────────────────────────────────────────
 function _vttDrawShape(shape) {
-  _polyCancel();   // abandonne un polygone en cours si on change d'outil de dessin
+  if (shape !== _drawShape) _cancelInkGesture();
   _drawShape = shape;
-  ['pencil','line','rect','circle','poly','eraser'].forEach(s => {
-    document.getElementById(`vtt-ds-${s}`)?.classList.toggle('active', s === shape);
-  });
   // La gomme a besoin que les annotations soient « écoutables » pour le hit-test ;
   // les formes de dessin non. On (dé)sélectionne et on met à jour l'écoute.
   if (shape === 'eraser') _deselectAnnot?.();
@@ -14824,53 +15358,106 @@ function _vttDrawShape(shape) {
   _vttRefreshToolPanels();
 }
 
-// Empile un nouvel id de tracé et invalide la pile de rétablissement (nouvelle action).
-function _pushDrawHistory(id) { _drawHistory.push(id); _drawRedo = []; _vttRefreshToolPanels(); }
+function _syncInkActions() {
+  const pageId = VS.activePage?.id;
+  const history = pageId && _drawHistory.get(pageId);
+  const undo = document.getElementById('vtt-draw-undo-btn');
+  const redo = document.getElementById('vtt-draw-redo-btn');
+  const close = document.getElementById('vtt-draw-close');
+  if (close) {
+    close.hidden = _drawShape !== 'poly';
+    close.disabled = _polyPts.length < 6;
+    if (!close.hidden) {
+      const n = _polyPts.length / 2;
+      close.textContent = n < 3 ? `${n} / 3 sommets minimum` : `Fermer le polygone · ${n} sommets`;
+    }
+  }
+  if (undo) undo.disabled = !_polyActive && (!history?.undo.length || history.busy);
+  if (redo) redo.disabled = !history || history.busy || !history.redo.length || _polyActive;
+}
 
-// Annule le dernier tracé de la session (bouton ↩ et Ctrl+Z). Mémorise la donnée
-// annulée pour permettre le rétablissement (Ctrl+Y).
+async function _replayInk(undo, expected) {
+  const pageId = VS.activePage?.id;
+  if (!pageId || _drawing || _erasing) return;
+  const history = _drawHistory.get(pageId);
+  if (history.busy) return;
+  const stack = undo ? history.undo : history.redo;
+  const next = undo ? history.redo : history.undo;
+  if (expected && expected !== stack.at(-1)) {
+    showNotif('Cette action n’est plus la dernière de la scène.', 'info');
+    return;
+  }
+  const action = stack.pop();
+  if (!action) return;
+  const replay = inkReplay(action, undo, _annotations, _canEditInk);
+  if (!replay) {
+    _syncInkActions();
+    showNotif('Le dessin a changé entre-temps. Sa version actuelle est conservée.', 'info');
+    return;
+  }
+  history.busy = true;
+  _syncInkActions();
+  const previous = history.undo.at(-1);
+  try {
+    await _writeInk(replay.entries, replay.remove);
+    if (history.undo.at(-1) === previous) next.push({ ...action, entries:replay.entries });
+  } catch (error) {
+    console.warn('[vtt] historique des dessins', error);
+    if (history.undo.at(-1) === previous) stack.push(action);
+    if (VS.activePage?.id === pageId) showNotif('La modification du dessin a été refusée.', 'error');
+  } finally {
+    history.busy = false;
+    _syncInkActions();
+  }
+}
+
 function _vttUndoDraw() {
-  const lastId = _drawHistory.pop();
-  if (!lastId) return;
-  const data = _annotations[lastId]?.data;
-  if (data) _drawRedo.push({ id: lastId, data: { ...data } }); // capture avant suppression
-  deleteDoc(_annotRef(lastId)).catch(() => {});
-  _vttRefreshToolPanels();
+  if (_polyActive) return _polyUndoPoint();
+  return _replayInk(true);
 }
-
-// Rétablit le dernier tracé annulé (bouton ↪ et Ctrl+Y). Recrée l'annotation avec
-// le même id et re-empile son id dans l'historique d'annulation.
 function _vttRedoDraw() {
-  const last = _drawRedo.pop();
-  if (!last) { showNotif('Rien à rétablir', 'info'); return; }
-  _drawHistory.push(last.id); // ne pas vider _drawRedo (ce n'est pas une nouvelle action)
-  setDoc(_annotRef(last.id), last.data).catch(err => {
-    console.error('[VTT] redo annotation', err?.code, err?.message);
-    showNotif('Erreur rétablissement', 'error');
-  });
-  _vttRefreshToolPanels();
+  if (!_polyActive) return _replayInk(false);
 }
 
-// Gomme : supprime l'annotation (éditable) sous le curseur. Utilise la détection de
-// hit Konva → gère correctement rotation/échelle/zoom. Optimiste + suppression doc.
+// La gomme masque le tracé localement pendant le geste. Au relâchement,
+// une seule opération réversible, sans écritures intermédiaires.
 function _eraseAtPointer() {
   if (!VS.layers?.draw || !VS.stage) return;
   const pos = VS.stage.getPointerPosition(); if (!pos) return;
   let node = VS.layers.draw.getIntersection(pos);
-  let id = null;
-  while (node && !id) { id = node._annotId || null; node = node.getParent?.(); }
-  if (!id || !_annotations[id]) return;
-  const canEdit = STATE.isAdmin || _annotations[id].data.createdBy === STATE.user?.uid;
-  if (!canEdit) return;
-  _annotations[id].shape?.destroy();
-  delete _annotations[id];
-  const hi = _drawHistory.indexOf(id);
-  if (hi >= 0) _drawHistory.splice(hi, 1);
+  while (node && !node._annotId) node = node.getParent?.();
+  const id = node?._annotId;
+  const item = id && _annotations[id];
+  if (!item || _erasedIds.has(id) || !_canEditInk(item.data) || item.data.type === 'spellzone') return;
+  _erasedIds.add(id);
+  item.shape?.hide();
   VS.layers.draw.batchDraw();
-  deleteDoc(_annotRef(id)).catch(() => {});
 }
+
+function _finishErase(cancel = false) {
+  _erasing = false;
+  const ids = [..._erasedIds];
+  _erasedIds.clear();
+  if (!ids.length) return;
+  if (cancel) {
+    for (const id of ids) _annotations[id]?.shape?.show();
+    VS.layers.draw?.batchDraw();
+  } else void _deleteAnnotsWithUndo(ids);
+}
+
+function _cancelInkGesture() {
+  if (_erasing) _finishErase(true);
+  if (_polyActive) _polyCancel();
+  _drawing = false;
+  _drawLive?.destroy();
+  _drawLive = _drawOrigin = null;
+  _drawPts = [];
+  traceMeasure('draw');
+}
+
 function _vttDrawColor(color) {
-  _drawColor = color;
+  if (!/^#[a-f0-9]{6}$/i.test(color)) return;
+  _drawColor = color.toLowerCase();
   _vttRefreshToolPanels();
 }
 function _vttDrawWidth(w) {
@@ -14881,14 +15468,19 @@ function _vttToggleDrawFill() {
   _drawFill = !_drawFill;
   _vttRefreshToolPanels();
 }
+function _vttToggleDrawDash() {
+  _drawDash = !_drawDash;
+  _vttRefreshToolPanels();
+}
 async function _vttClearAnnots() {
-  if (!VS.activePage) return;
-  if (!await confirmModal('Effacer toutes les annotations de cette page ?')) return;
+  const pageId = VS.activePage?.id;
+  if (!pageId) return;
   const ids = Object.values(_annotations)
-    .filter(entry => entry.data.pageId === VS.activePage.id)
+    .filter(({ data }) => data.pageId === pageId && data.type !== 'spellzone' && _canEditInk(data))
     .map(entry => entry.data.id);
-  if (!ids.length) { showNotif('Aucune annotation à effacer.', 'info'); return; }
-  await _deleteAnnotsWithUndo(ids);
+  if (!ids.length) { showNotif('Aucun dessin à effacer sur cette scène.', 'info'); return; }
+  if (!await confirmModal(`Effacer ${plural(ids.length, 'dessin')} ${STATE.isAdmin ? 'de cette scène' : 'à toi'} ? Les zones de sort seront conservées.`, { title:'Effacer les dessins', confirmLabel:'Effacer' })) return;
+  if (VS.activePage?.id === pageId) await _deleteAnnotsWithUndo(ids);
 }
 
 // Formats pensés pour des battlemaps. Les valeurs restent des cases de grille :
@@ -15134,19 +15726,25 @@ function _sceneDraftPreviewStyle(grid, url = '') {
 function _sceneDraftImages() {
   return (VS.mapLib?.images || []).filter(image => resolveMapImageUrl(image));
 }
-function _sceneDraftUsage(image) {
-  return Object.values(VS.pages || {}).filter(page => (page.backgroundImages || []).some(entry => (
-    (entry?.sourcePath && image?.sourcePath && entry.sourcePath === image.sourcePath) || resolveMapImageUrl(entry) === resolveMapImageUrl(image)
-  ))).length;
+// Compter les scènes, pas les exemplaires. Résoudre chaque placement une fois,
+// au lieu de reparcourir toutes les scènes pour chaque vignette du catalogue.
+function _sceneDraftUsage() {
+  const count = new Map();
+  for (const page of Object.values(VS.pages || {})) {
+    const urls = new Set((page.backgroundImages || []).map(image => resolveMapImageUrl(image)));
+    for (const url of urls) if (url) count.set(url, (count.get(url) || 0) + 1);
+  }
+  return count;
 }
-function _sceneDraftLibraryHtml(images, selected) {
+function _sceneDraftLibraryHtml(images, selected, imagesOnly = false) {
   const libraryFolders = VS.mapLib?.folders || [];
+  const usage = _sceneDraftUsage();
   const card = image => {
     const url = resolveMapImageUrl(image);
     const guess = _sceneGridGuess(image);
-    const used = _sceneDraftUsage(image);
+    const used = usage.get(url) || 0;
     const title = _scenePrettyName(image.name || image.sourcePath) || 'Carte';
-    return `<button type="button" class="vtt-scene-map-choice${image.id === selected?.id ? ' active' : ''}" data-vtt-fn="_vttSceneDraftPick" data-vtt-args="${_esc(image.id)}" data-scene-map-folder="${_esc(image.folderId || 'root')}" data-scene-map-search="${_esc(`${image.name || ''} ${image.sourcePath || ''}`.toLowerCase())}" title="${_esc(image.sourcePath || image.name || title)}">
+    return `<button type="button" class="vtt-scene-map-choice${image.id === selected?.id ? ' active' : ''}" data-vtt-fn="_vttSceneDraftPick" data-vtt-args="${_esc(image.id)}" data-scene-map-folder="${_esc(image.folderId || 'root')}" data-scene-map-search="${_esc(_norm(`${title} ${image.name || ''} ${image.sourcePath || ''}`))}" title="${_esc(image.sourcePath || image.name || title)}">
       <span class="vtt-scene-map-image"><img src="${_esc(url)}" alt="" loading="lazy" decoding="async"></span><span class="vtt-scene-map-meta"><b>${_esc(title)}</b><small>${guess.cols} × ${guess.rows}${guess.detected ? ' · détecté' : ''}${used ? ` · ${plural(used, 'scène')}` : ''}</small></span>
     </button>`;
   };
@@ -15157,39 +15755,40 @@ function _sceneDraftLibraryHtml(images, selected) {
       ${libraryFolders.map(item => `<button type="button" class="${_sceneDraftFolderId === item.id ? 'active' : ''}" data-scene-library-folder="${_esc(item.id)}" data-vtt-fn="_vttSceneDraftFolder" data-vtt-args="${_esc(item.id)}">${_esc(item.name || 'Dossier')} <b>${images.filter(image => image.folderId === item.id).length}</b></button>`).join('')}
     </nav>
     <div class="vtt-scene-library-grid">
-      <button type="button" class="vtt-scene-map-choice is-blank${selected ? '' : ' active'}" data-vtt-fn="_vttSceneDraftPick" data-vtt-args="" data-scene-draft-extra="blank"><span class="vtt-scene-map-image">Grille vide</span><span class="vtt-scene-map-meta"><b>Sans carte</b><small>Pour improviser</small></span></button>
+      ${imagesOnly ? '' : `<button type="button" class="vtt-scene-map-choice is-blank${selected ? '' : ' active'}" data-vtt-fn="_vttSceneDraftPick" data-vtt-args="" data-scene-draft-extra="blank"><span class="vtt-scene-map-image">Grille vide</span><span class="vtt-scene-map-meta"><b>Sans carte</b><small>Pour improviser</small></span></button>`}
       <button type="button" class="vtt-scene-map-import vtt-lib-import" data-vtt-fn="_vttSceneDraftImportMenu" data-vtt-args="$event" data-scene-draft-extra="import"><span class="vtt-scene-map-image"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5 5 5M5 14v5h14v-5"/></svg></span><span class="vtt-scene-map-meta"><b>Importer…</b><small>URL ou dossier GitHub</small></span></button>
       ${images.map(card).join('')}
       <p class="vtt-scene-library-empty" hidden>Aucune carte ne correspond.</p>
     </div>`;
 }
-function _sceneDraftBody({ folder = '', replacePage = null } = {}) {
+function _sceneDraftBody({ folder = '' } = {}) {
   const images = _sceneDraftImages();
   const folders = [...new Set(Object.values(VS.pages || {}).map(page => (page.folder || '').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'}));
   const selected = images.find(image => image.id === _sceneDraftImageId) || null;
-  const grid = selected ? _sceneGridGuess(selected) : { cols:replacePage?.cols || 30, rows:replacePage?.rows || 20, detected:false };
-  const name = replacePage?.name || (selected ? _scenePrettyName(selected.name || selected.sourcePath) : '');
+  const grid = selected ? _sceneGridGuess(selected) : { cols:30, rows:20, detected:false };
+  const name = selected ? _scenePrettyName(selected.name || selected.sourcePath) : '';
   const previewUrl = selected ? resolveMapImageUrl(selected) : '';
-  const currentFolder = replacePage?.folder ?? folder;
+  const currentFolder = folder;
   const folderChoices = [...new Set([currentFolder, ...folders].filter(Boolean))];
   const liveName = VS.pages?.[VS.session?.activePageId]?.name || 'la scène actuelle';
   _sceneDraftGridSource = selected ? (grid.detected ? 'name' : 'ratio') : 'blank';
-  return `<div class="vtt-scene-modal" data-replace-id="${replacePage?.id || ''}">
-    <header class="vtt-scene-modal-head"><div><h2>${replacePage ? `Carte de « ${_esc(replacePage.name || 'Scène')} »` : 'Nouvelle scène'}</h2><p>${replacePage ? 'Choisis une nouvelle carte · les tokens restent en place' : 'Choisis une carte : la scène est créée avec, en une fois'}</p></div><button type="button" data-action="close-modal" aria-label="Fermer" title="Fermer (Échap)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+  return `<div class="vtt-scene-modal">
+    <header class="vtt-scene-modal-head"><div><h2>Nouvelle scène</h2><p>Choisis une carte et règle la grille de la scène.</p></div><button type="button" data-action="close-modal" aria-label="Fermer" title="Fermer (Échap)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <section class="vtt-scene-library">
       ${_sceneDraftLibraryHtml(images, selected)}
     </section>
     <section class="vtt-scene-settings">
       <div class="vtt-scene-preview-frame"><div class="vtt-scene-preview ${previewUrl ? '' : 'is-blank'}" id="vtt-scene-draft-preview" style="${_sceneDraftPreviewStyle(grid, previewUrl)}"><i></i></div></div>
       <label class="vtt-scene-field"><span>Nom de la scène</span><input id="vtt-scene-draft-name" value="${_esc(name)}" placeholder="ex : Cuisines du manoir" autocomplete="off" data-vtt-fn="_vttSceneDraftName" data-vtt-on="input" data-vtt-args="$value"></label>
-      ${replacePage ? `<input type="hidden" id="vtt-scene-draft-folder" value="${_esc(currentFolder)}">` : `<div class="vtt-scene-field"><span>Dossier</span><input type="hidden" id="vtt-scene-draft-folder" value="${_esc(currentFolder)}"><div class="vtt-scene-page-folders"><button type="button" class="${currentFolder ? '' : 'active'}" data-scene-page-folder="" data-vtt-fn="_vttSceneDraftPageFolder" data-vtt-args="">Sans dossier</button>${folderChoices.map(item => `<button type="button" class="${currentFolder === item ? 'active' : ''}" data-scene-page-folder="${_esc(item)}" data-vtt-fn="_vttSceneDraftPageFolder" data-vtt-args="${encodeURIComponent(item)}">${_esc(item)}</button>`).join('')}</div></div>`}
+      <div class="vtt-scene-field"><span>Dossier</span><input type="hidden" id="vtt-scene-draft-folder" value="${_esc(currentFolder)}"><div class="vtt-scene-page-folders"><button type="button" class="${currentFolder ? '' : 'active'}" data-scene-page-folder="" data-vtt-fn="_vttSceneDraftPageFolder" data-vtt-args="">Sans dossier</button>${folderChoices.map(item => `<button type="button" class="${currentFolder === item ? 'active' : ''}" data-scene-page-folder="${_esc(item)}" data-vtt-fn="_vttSceneDraftPageFolder" data-vtt-args="${encodeURIComponent(item)}">${_esc(item)}</button>`).join('')}</div></div>
       <div class="vtt-scene-field"><span>Grille <em>· cases jouables</em></span><div class="vtt-scene-grid-fields"><label><input type="number" min="8" max="200" inputmode="numeric" id="vtt-scene-draft-cols" value="${grid.cols}" data-vtt-fn="_vttSceneDraftDimension" data-vtt-on="input" data-vtt-args="cols|$value"><small>larg.</small></label><button type="button" data-vtt-fn="_vttSceneDraftSwap" title="Permuter largeur et hauteur"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h11m0 0-3-3m3 3-3 3M17 17H6m0 0 3 3m-3-3 3-3"/></svg></button><label><input type="number" min="8" max="200" inputmode="numeric" id="vtt-scene-draft-rows" value="${grid.rows}" data-vtt-fn="_vttSceneDraftDimension" data-vtt-on="input" data-vtt-args="rows|$value"><small>haut.</small></label></div><div class="vtt-scene-grid-note${selected && grid.detected ? '' : ' is-calculated'}" id="vtt-scene-grid-note">${selected && grid.detected ? '✓ Détectée dans le nom du fichier' : selected ? 'Calculée d’après le format de l’image — ajuste si besoin' : 'Grille vide — dimensions libres'}</div></div>
-      ${replacePage ? '<p class="vtt-scene-keep">La nouvelle carte occupe toute la scène. Les tokens et annotations restent en place.</p>' : `<div class="vtt-scene-field"><span>Ensuite</span><div class="vtt-scene-next"><label><input type="radio" name="vtt-scene-next" value="preview" checked><i></i><b>Ouvrir en aperçu<small>Les joueurs restent sur « ${_esc(liveName)} »</small></b></label><label><input type="radio" name="vtt-scene-next" value="send"><i></i><b>Ouvrir et envoyer les joueurs<small>Ils arrivent directement sur la nouvelle scène</small></b></label><label><input type="radio" name="vtt-scene-next" value="closed"><i></i><b>Créer sans ouvrir<small>Elle rejoint la pellicule, prête pour plus tard</small></b></label></div></div>`}
+      <div class="vtt-scene-field"><span>Ensuite</span><div class="vtt-scene-next"><label><input type="radio" name="vtt-scene-next" value="preview" checked><i></i><b>Ouvrir en aperçu<small>Les joueurs restent sur « ${_esc(liveName)} »</small></b></label><label><input type="radio" name="vtt-scene-next" value="send"><i></i><b>Ouvrir et envoyer les joueurs<small>Ils arrivent directement sur la nouvelle scène</small></b></label><label><input type="radio" name="vtt-scene-next" value="closed"><i></i><b>Créer sans ouvrir<small>Elle rejoint la pellicule, prête pour plus tard</small></b></label></div></div>
     </section>
-    <footer class="vtt-scene-modal-foot"><p>${replacePage ? 'La nouvelle carte occupe toute la scène.' : 'La carte est posée en pleine scène · tout reste modifiable ensuite.'}</p><button type="button" data-action="close-modal">Annuler</button><button type="button" class="is-primary" data-vtt-fn="_vttConfirmSceneFromLibrary"><svg viewBox="0 0 24 24" aria-hidden="true">${replacePage ? '<path d="M4 6h16v12H4zM8 14l3-3 2 2 2-2 3 3"/>' : '<path d="M12 5v14M5 12h14"/>'}</svg>${replacePage ? 'Remplacer la carte' : 'Créer la scène'}</button></footer>
+    <footer class="vtt-scene-modal-foot"><p>La carte est posée en pleine scène · tout reste modifiable ensuite.</p><button type="button" data-action="close-modal">Annuler</button><button type="button" class="is-primary" data-vtt-fn="_vttConfirmSceneFromLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Créer la scène</button></footer>
   </div>`;
 }
-function _vttAddPage(encodedFolder = '') {
+async function _vttAddPage(encodedFolder = '') {
+  if (!await _requestSceneCatalog()) return;
   const scenePopover = document.getElementById('vtt-scene-popover');
   if (scenePopover && !scenePopover.hidden) _vttReelAll();
   _sceneDraftReplaceId = '';
@@ -15200,18 +15799,69 @@ function _vttAddPage(encodedFolder = '') {
   const folder = encodedFolder ? decodeURIComponent(encodedFolder) : '';
   openModal('Nouvelle scène', _sceneDraftBody({ folder }), { subtitle:'Choisis une carte et règle la scène en une seule étape', accent:'#7eb0ff', wide:true });
 }
+function _vttAddPageImages(pageId = VS.activePage?.id) {
+  const page = VS.pages?.[pageId];
+  if (!STATE.isAdmin || !page) return;
+  _sceneDraftReplaceId = '';
+  _sceneDraftQuery = '';
+  _sceneDraftImageId = '';
+  _sceneDraftFolderId = 'all';
+  const pageRef = _pgRef(pageId);
+  openModal('Ajouter des images', composerBody(page, _sceneDraftLibraryHtml(_sceneDraftImages(), null, true)), { wide:true });
+  mountComposer(page, async (images, root) => {
+    const latest = VS.pages?.[pageId];
+    if (!STATE.isAdmin || !latest || latest.cols !== page.cols || latest.rows !== page.rows) {
+      showNotif('Cette scène a changé. Rouvre son menu avant de placer les images.', 'error');
+      return;
+    }
+    try {
+      // Fusion serveur : ne jamais réécrire les placements des autres MJ à partir du brouillon.
+      await updateDoc(pageRef, { backgroundImages:arrayUnion(...images) });
+      if (!root.isConnected) return;
+      closeModalDirect();
+      const here = VS.activePage?.id === pageId;
+      if (here) clearMapFocus();
+      if (here && !VS.mapMode) {
+        _closeTableTools();
+        _clearTableInteraction();
+        _setMapMode(true);
+      }
+      showNotif(`${plural(images.length, 'image')} ajoutée${images.length > 1 ? 's' : ''}${here ? '. Placement déverrouillé.' : ' à la scène.'}`, 'success');
+    } catch (error) {
+      console.error('[vtt] ajout des images', error);
+      showNotif('Ajout impossible. Ta sélection est conservée.', 'error');
+    }
+  });
+}
 function _vttReplacePageMap(pageId) {
-  const page = VS.pages?.[pageId]; if (!page) return;
+  const page = VS.pages?.[pageId]; if (!STATE.isAdmin || !page) return;
   _sceneDraftReplaceId = pageId;
   _sceneDraftQuery = '';
   _sceneDraftFolderId = 'all';
   _sceneDraftNameTouched = true;
-  const current = (page.backgroundImages || [])[0];
-  _sceneDraftImageId = _sceneDraftImages().find(image => image.id === current?.id || image.sourcePath && image.sourcePath === current?.sourcePath || resolveMapImageUrl(image) === resolveMapImageUrl(current))?.id || '';
-  openModal('Changer la carte', _sceneDraftBody({ replacePage:page }), { subtitle:page.name || 'Scène', accent:'#7eb0ff', wide:true });
+  const current = sceneBackdrop(page.backgroundImages || []);
+  _sceneDraftImageId = _sceneDraftImages().find(image => current && (
+    image.id === current.id || (image.sourcePath && image.sourcePath === current.sourcePath)
+      || resolveMapImageUrl(image) === resolveMapImageUrl(current)
+  ))?.id || '';
+  const cols = Number(page.cols), rows = Number(page.rows);
+  const selected = _sceneDraftImages().find(image => image.id === _sceneDraftImageId);
+  const url = current ? resolveMapImageUrl(current) : '';
+  const count = (page.backgroundImages || []).length - (current ? 1 : 0);
+  openModal('Remplacer le fond', `<div class="vtt-scene-modal vtt-scene-replace">
+    <header class="vtt-scene-modal-head"><div><h2>Remplacer le fond</h2><p>${_esc(page.name || 'Scène')} · ${cols} × ${rows} cases</p></div><button type="button" aria-label="Fermer" data-action="close-modal">${_vttToolIcon('x')}</button></header>
+    <section class="vtt-scene-library">${_sceneDraftLibraryHtml(_sceneDraftImages(), selected, true)}</section>
+    <section class="vtt-scene-settings">
+      <div class="vtt-compose-top"><strong>${url ? 'Fond actuel' : 'Aperçu'}</strong></div>
+      <div class="vtt-scene-preview-frame"><div id="vtt-scene-draft-preview" class="vtt-scene-preview ${url ? '' : 'is-blank'}" style="${_sceneDraftPreviewStyle(page, url)}"><i></i></div></div>
+      <p class="vtt-compose-tip">Le nouveau fond remplira les ${cols} × ${rows} cases. Les pions, les dessins et les autres images restent en place.</p>
+      ${count ? `<p class="vtt-compose-tip">${plural(count,'image')} conservée${count > 1 ? 's' : ''}.</p>` : ''}
+    </section>
+    <footer class="vtt-scene-modal-foot"><p>Seul le fond sera remplacé.</p><button type="button" data-action="close-modal">Annuler</button><button type="button" class="is-primary" data-vtt-fn="_vttConfirmSceneFromLibrary" disabled>Remplacer le fond</button></footer>
+  </div>`, { wide:true });
 }
 function _vttSceneDraftSearch(value) {
-  _sceneDraftQuery = String(value || '').trim().toLocaleLowerCase('fr');
+  _sceneDraftQuery = String(value || '').trim();
   _vttApplySceneDraftFilters();
 }
 function _vttSceneDraftFolder(folderId = 'all') {
@@ -15224,7 +15874,9 @@ function _vttRefreshSceneDraftLibrary() {
   const images = _sceneDraftImages();
   const selected = images.find(image => image.id === _sceneDraftImageId) || null;
   if (_sceneDraftImageId && !selected) _sceneDraftImageId = '';
-  host.innerHTML = _sceneDraftLibraryHtml(images, selected);
+  const composer = activeComposer();
+  host.innerHTML = _sceneDraftLibraryHtml(images, selected, !!composer || !!_sceneDraftReplaceId);
+  composer?.refresh();
   _vttApplySceneDraftFilters();
 }
 function _vttSceneDraftImportMenu(event) {
@@ -15241,29 +15893,52 @@ function _vttSceneDraftImportMenu(event) {
   ]);
 }
 async function _vttSceneDraftAddUrl() {
-  let url = (await promptModal('Colle l’URL de la carte à ajouter à la bibliothèque :', {
-    title:'Ajouter une carte par URL', placeholder:'https://…/images/maps/carte.jpg', required:true,
-  }))?.trim();
-  if (!url) return;
-  url = normalizeImageUrl(url);
-  const rawName = (url.split('/').pop() || 'Carte').split('?')[0];
-  let decodedName = rawName;
-  try { decodedName = decodeURIComponent(rawName); } catch { /* garde le nom URL brut */ }
-  const entry = {
-    id:crypto.randomUUID(), url, name:_scenePrettyName(decodedName) || 'Carte',
-    folderId:_sceneDraftFolderId !== 'all' && _sceneDraftFolderId !== 'root' ? _sceneDraftFolderId : null,
-  };
-  VS.mapLib.images = [...(VS.mapLib.images || []), entry];
+  const host = document.querySelector('.vtt-scene-modal');
+  if (!host || !STATE.isAdmin) return;
+  const composer = activeComposer();
+  const raw = await promptModal(composer
+    ? 'Colle une ou plusieurs adresses d’images, une par ligne. Elles seront aussi conservées dans la bibliothèque.'
+    : 'Colle l’adresse de la carte à ajouter à la bibliothèque.', {
+    title:composer ? 'Ajouter des images par URL' : 'Ajouter une carte par URL',
+    placeholder:'https://…/images/maps/carte.jpg', required:true, multiline:!!composer,
+  });
+  if (!raw || !host.isConnected || !STATE.isAdmin) return;
+  const folderId = ['all','root'].includes(_sceneDraftFolderId) ? null : _sceneDraftFolderId;
+  const library = VS.mapLib.images || [];
+  const existing = new Map(library.map(image => [mapLibraryImageKey(image), image]));
+  const selected = new Map(), added = [];
+  for (const line of raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean)) {
+    if (!/^(?:https?:\/\/|\.?\/?images\/)/i.test(line) || !resolveMapImageUrl(line)) {
+      showNotif('Adresse non prise en charge. Utilise un lien direct vers une image ou un chemin images/.', 'error');
+      return;
+    }
+    const url = normalizeImageUrl(line);
+    const key = mapLibraryImageKey({url});
+    if (selected.has(key)) continue;
+    const entry = existing.get(key) || {
+      id:crypto.randomUUID(), url, name:_scenePrettyName(url.split('/').pop()?.split('?')[0]) || 'Carte', folderId,
+    };
+    selected.set(key, entry);
+    if (!existing.has(key)) added.push(entry);
+  }
+  if (!selected.size) return;
   try {
-    await _saveMapLib();
-    _sceneDraftImageId = entry.id;
+    if (added.length) {
+      VS.mapLib.images = [...library,...added];
+      await _saveMapLib();
+    }
+    if (!host.isConnected) return;
     _vttRefreshSceneDraftLibrary();
-    _vttSceneDraftPick(entry.id);
-    showNotif('Carte ajoutée à la bibliothèque.', 'success');
+    for (const image of selected.values()) {
+      if (composer) composer.toggle(image, image.name || 'Carte', image.width/image.height, true);
+      else _vttSceneDraftPick(image.id);
+    }
+    if (added.length) showNotif(`${plural(added.length,'image')} ajoutée${added.length>1?'s':''} à la bibliothèque.`, 'success');
   } catch (error) {
-    VS.mapLib.images = (VS.mapLib.images || []).filter(image => image.id !== entry.id);
+    const ids = new Set(added.map(image => image.id));
+    VS.mapLib.images = (VS.mapLib.images || []).filter(image => !ids.has(image.id));
     console.error('[vtt] ajout carte bibliothèque', error);
-    showNotif('Impossible d’ajouter cette carte.', 'error');
+    showNotif('Impossible d’ajouter ces images.', 'error');
   }
 }
 async function _vttSceneDraftImportGithub() {
@@ -15280,9 +15955,10 @@ async function _vttSceneDraftCleanLibrary() {
 }
 function _vttApplySceneDraftFilters() {
   document.querySelectorAll('[data-scene-library-folder]').forEach(button => button.classList.toggle('active', button.dataset.sceneLibraryFolder === _sceneDraftFolderId));
+  const queryText = _norm(_sceneDraftQuery);
   let visible = 0;
   document.querySelectorAll('.vtt-scene-map-choice[data-scene-map-search]').forEach(card => {
-    const matchesQuery = !_sceneDraftQuery || String(card.dataset.sceneMapSearch || '').includes(_sceneDraftQuery);
+    const matchesQuery = !_sceneDraftQuery || String(card.dataset.sceneMapSearch || '').includes(queryText);
     const matchesFolder = _sceneDraftFolderId === 'all' || card.dataset.sceneMapFolder === _sceneDraftFolderId;
     card.hidden = !(matchesQuery && matchesFolder);
     if (!card.hidden) visible += 1;
@@ -15321,12 +15997,25 @@ function _vttSceneDraftDimension() {
   _vttSceneDraftRefreshPreview(document.getElementById('vtt-scene-draft-cols')?.value, document.getElementById('vtt-scene-draft-rows')?.value, 'manual');
 }
 function _vttSceneDraftPick(imageId = '') {
+  const image = _sceneDraftImages().find(item => item.id === imageId) || null;
+  const composer = activeComposer();
+  if (composer) {
+    if (image) composer.toggle(image, _scenePrettyName(image.name || image.sourcePath) || 'Image', image.width / image.height);
+    return;
+  }
   _sceneDraftImageId = imageId || '';
-  const image = _sceneDraftImages().find(item => item.id === _sceneDraftImageId) || null;
   document.querySelectorAll('.vtt-scene-map-choice').forEach(card => card.classList.toggle('active', (card.dataset.vttArgs || '') === _sceneDraftImageId));
   const preview = document.getElementById('vtt-scene-draft-preview');
   const url = image ? resolveMapImageUrl(image) : '';
   if (preview) { preview.style.backgroundImage = url ? `url("${url.replace(/"/g, '%22')}")` : ''; preview.classList.toggle('is-blank', !url); }
+  if (_sceneDraftReplaceId) {
+    const host = preview?.closest('.vtt-scene-replace');
+    if (host) {
+      host.querySelector('.vtt-compose-top strong').textContent = image ? (_scenePrettyName(image.name || image.sourcePath) || 'Nouveau fond') : 'Aperçu';
+      host.querySelector('.is-primary').disabled = !image;
+    }
+    return;
+  }
   const guessed = image ? _sceneGridGuess(image) : { cols:30, rows:20, detected:false };
   const apply = (cols, rows, source = 'ratio') => {
     const colsEl = document.getElementById('vtt-scene-draft-cols'), rowsEl = document.getElementById('vtt-scene-draft-rows');
@@ -15337,7 +16026,11 @@ function _vttSceneDraftPick(imageId = '') {
   apply(guessed.cols, guessed.rows, image ? (guessed.detected ? 'name' : 'ratio') : 'blank');
   if (image && url) {
     const probe = new Image();
-    probe.onload = () => { const probed = _sceneGridGuess(image, probe.naturalWidth / Math.max(1, probe.naturalHeight)); apply(probed.cols, probed.rows, probed.detected ? 'name' : 'ratio'); };
+    probe.onload = () => {
+      if (!preview?.isConnected || _sceneDraftImageId !== image.id || _sceneDraftGridSource === 'manual') return;
+      const probed = _sceneGridGuess(image, probe.naturalWidth / Math.max(1, probe.naturalHeight));
+      apply(probed.cols, probed.rows, probed.detected ? 'name' : 'ratio');
+    };
     probe.src = url;
   }
   const nameEl = document.getElementById('vtt-scene-draft-name');
@@ -15352,21 +16045,29 @@ function _vttSceneDraftSwap() {
   }
 }
 async function _vttConfirmSceneFromLibrary() {
+  const host = document.querySelector('.vtt-scene-modal:not(.vtt-scene-compose)');
+  if (!STATE.isAdmin || !host || host.dataset.saving) return;
   const name = (document.getElementById('vtt-scene-draft-name')?.value || '').trim();
   const folder = (document.getElementById('vtt-scene-draft-folder')?.value || '').trim();
   const cols = Math.max(8, Math.min(200, parseInt(document.getElementById('vtt-scene-draft-cols')?.value) || 30));
   const rows = Math.max(8, Math.min(200, parseInt(document.getElementById('vtt-scene-draft-rows')?.value) || 20));
-  if (!name) { showNotif('Nom requis', 'error'); return; }
+  if (!name && !_sceneDraftReplaceId) { showNotif('Nom requis', 'error'); return; }
   const image = _sceneDraftImages().find(item => item.id === _sceneDraftImageId) || null;
-  const backgroundImages = image ? [{ id:image.id || crypto.randomUUID(), url:resolveMapImageUrl(image), sourcePath:image.sourcePath || '', x:0, y:0, w:cols, h:rows }] : [];
+  host.dataset.saving = 'true';
+  const placement = image ? { id:crypto.randomUUID(), url:resolveMapImageUrl(image), sourcePath:image.sourcePath || '', x:0, y:0, w:cols, h:rows, role:'background' } : null;
   try {
     if (_sceneDraftReplaceId) {
-      await updateDoc(_pgRef(_sceneDraftReplaceId), { backgroundImages, cols, rows });
-      const page = VS.pages[_sceneDraftReplaceId]; if (page) Object.assign(page, { backgroundImages, cols, rows });
-      if (VS.activePage?.id === _sceneDraftReplaceId) { VS.activePage = VS.pages[_sceneDraftReplaceId]; _drawGrid(); _renderMapImages(_MAP_IMG_DEPS); }
-      closeModalDirect(); showNotif('Carte remplacée.', 'success'); return;
+      const id = _sceneDraftReplaceId;
+      const page = VS.pages[id];
+      if (!page || !placement) { showNotif('Sélectionne un fond dans la bibliothèque.', 'error'); return; }
+      const backgroundImages = replaceSceneBackdrop(page.backgroundImages || [], placement, page);
+      await updateDoc(_pgRef(id), { backgroundImages });
+      if (host.isConnected) closeModalDirect();
+      showNotif('Fond remplacé.', 'success');
+      return;
     }
-    const order = Object.keys(VS.pages || {}).length;
+    const backgroundImages = placement ? [placement] : [];
+    const order = nextSceneOrder(VS.pages || {}, folder);
     const pageRef = await addDoc(_pgsCol(), { name, folder, cols, rows, fogEnabled:false, visionUnlimited:false, backgroundImages, order, createdAt:serverTimestamp() });
     VS.pages[pageRef.id] = { id:pageRef.id, name, folder, cols, rows, fogEnabled:false, visionUnlimited:false, backgroundImages, order, createdAt:new Date() };
     const next = document.querySelector('input[name="vtt-scene-next"]:checked')?.value || 'preview';
@@ -15375,7 +16076,10 @@ async function _vttConfirmSceneFromLibrary() {
     if (next === 'send') await _vttSendToPage(pageRef.id);
     else _renderPageTabs();
     showNotif('Scène créée.', 'success');
-  } catch (error) { console.error('[vtt] création scène', error); showNotif('Erreur création de la scène', 'error'); }
+  } catch (error) {
+    console.error('[vtt] enregistrement scène', error);
+    showNotif('Impossible d’enregistrer la scène.', 'error');
+  } finally { delete host.dataset.saving; }
 }
 
 // Datalist des dossiers de pages existants (suggestions de saisie)
@@ -15397,7 +16101,7 @@ async function _vttConfirmAddPage(openAfter = true) {
   const visionUnlimited = _vttAdvancedPremium()
     ? (document.getElementById('vpf-vision-unlimited')?.checked ?? false)
     : false;
-  const order = Object.keys(VS.pages).length;
+  const order = nextSceneOrder(VS.pages, folder);
   try {
     const pageRef = await addDoc(_pgsCol(),{
       name,folder,cols,rows,fogEnabled,visionUnlimited,backgroundImages:[],order,createdAt:serverTimestamp(),
@@ -15428,7 +16132,8 @@ export async function _vttConditionsBeforeStateApplication(token, conditionLib) 
   return conditions.filter(c => !c?.concentrationSpell);
 }
 
-function _vttEditPage(id) {
+async function _vttEditPage(id) {
+  if (!await _requestSceneCatalog()) return;
   const p=VS.pages[id]; if (!p) return;
   openModal('✏️ Modifier la scène', `
     ${_pgModalBody('vpe-', { name:p.name, folder:p.folder||'', cols:p.cols||24, rows:p.rows||18, fog:!!p.fogEnabled, visionUnlimited:!!p.visionUnlimited, mapImages:p.backgroundImages||[] })}
@@ -15452,19 +16157,96 @@ async function _vttConfirmEditPage(id) {
     : !!VS.pages[id]?.visionUnlimited;
   closeModalDirect();
   const patch = {name,folder,cols,rows,fogEnabled,visionUnlimited};
-  await updateDoc(_pgRef(id),patch).catch(()=>showNotif('Erreur','error'));
+  if ((VS.pages[id]?.folder || '').trim() !== folder) patch.order = nextSceneOrder(VS.pages, folder);
+  try { await updateDoc(_pgRef(id),patch); }
+  catch (error) {
+    console.error('[vtt] modification de scène', error);
+    return showNotif('Impossible de modifier la scène.', 'error');
+  }
   if (VS.activePage?.id===id) {
     VS.activePage={...VS.activePage,...patch};
+    _camera?.scene(VS.activePage);
     _drawGrid();
   }
 }
 
+const MAX_SCENE_ENTRIES = 400;
+async function _sceneDocsForRemoval(id) {
+  // La scène ouverte nous donne déjà les identifiants. Pour une autre scène,
+  // ne charger que ses pions et dessins, jamais les autres scènes de l’aventure.
+  const source = _sceneBoundPageId === id ? _sceneSnapshots : null;
+  const listed = (snap, col) => snap || getDocsFromServer(query(
+    col, where('pageId', '==', id), limit(MAX_SCENE_ENTRIES + 1),
+  ));
+  const [pawns, art] = await Promise.all([
+    listed(source?.pawns, _toksCol()), listed(source?.art, _annotCol()),
+  ]);
+  return {pawns:pawns.docs, art:art.docs};
+}
+
 async function _vttDeletePage(id) {
-  if (!await confirmModal('Supprimer cette page ?',{title:'Supprimer ?',danger:true})) return;
-  await deleteDoc(_pgRef(id)).catch(()=>{});
+  if (!STATE.isAdmin || !VS.pages[id]) return;
+  const adventure = aid();
+  const valid = () => adventure === aid() && STATE.isAdmin && !!VS.pages[id];
+  const shared = sceneRemovalPlan(id, [], [], VS.session);
+  if (shared.reason) return showNotif(shared.reason, 'info');
+  try {
+    const {pawns, art} = await _sceneDocsForRemoval(id);
+    if (!valid()) return;
+    if (pawns.length + art.length > MAX_SCENE_ENTRIES) {
+      return showNotif('Cette scène contient trop de pions ou de dessins pour être supprimée en une fois. Retire quelques éléments.', 'warning');
+    }
+    const rows = docs => docs.map(snapshot => ({...snapshot.data(), id:snapshot.id}));
+    const plan = sceneRemovalPlan(id, rows(pawns), rows(art), VS.session);
+    if (plan.reason) return showNotif(plan.reason, 'info');
+    const label = VS.pages[id].name || 'Sans nom';
+    const details = [
+      `« ${_esc(label)} » et ses repères privés seront supprimés définitivement.`,
+      plan.reserve.length && `Retour en réserve : ${plural(plan.reserve.length,'pion')}.`,
+      plan.erase.length && `Adversaires supprimés : ${plan.erase.length}.`,
+      plan.art.length && `Dessins et zones supprimés : ${plan.art.length}.`,
+    ].filter(Boolean);
+    if (!await confirmModal(details.join('<br>'), {title:'Supprimer cette scène ?', confirmLabel:'Supprimer', danger:true})) return;
+    if (!valid()) return;
+    const session = _sesRef(), page = _pgRef(id), privatePlan = _gmPlanRef(id);
+    const removed = await runTransaction(db, async tx => {
+      const [current, scene] = await Promise.all([tx.get(session), tx.get(page)]);
+      if (!valid() || !scene.exists() || (scene.data().name || 'Sans nom') !== label) return false;
+      if (sceneRemovalPlan(id, [], [], current.data()).reason) return false;
+      // Un autre MJ peut avoir transféré un pion pendant la confirmation.
+      // Aucun changement si le contenu ne correspond plus à la demande.
+      const checks = await Promise.all([...pawns,...art].map(s => tx.get(s.ref)));
+      if (!valid() || checks.some(s => !s.exists())) return false;
+      const verified = sceneRemovalPlan(id, rows(checks.slice(0,pawns.length)), rows(checks.slice(pawns.length)), current.data());
+      if (verified.reason || !['reserve','erase','art'].every(key => {
+        const ids = plan[key];
+        return verified[key].length === ids.length && verified[key].every((v,i) => v === ids[i]);
+      })) return false;
+      if (_sceneBoundPageId === id) {
+        const {pawns:livePawns, art:liveArt} = _sceneSnapshots || {};
+        if ((livePawns && livePawns.size !== pawns.length) || (liveArt && liveArt.size !== art.length)) return false;
+      }
+      for (const tokenId of plan.reserve) tx.update(_tokRef(tokenId), {pageId:null, visible:false});
+      for (const tokenId of plan.erase) tx.delete(_tokRef(tokenId));
+      for (const drawId of plan.art) tx.delete(_annotRef(drawId));
+      if (current.data()?.combat?.turnOrders?.[id]) {
+        tx.set(session, {combat:{turnOrders:{[id]:deleteField()}}}, {merge:true});
+      }
+      tx.delete(page);
+      tx.delete(privatePlan);
+      return true;
+    });
+    if (adventure !== aid()) return;
+    if (!removed) showNotif('Suppression annulée : le contenu ou le partage de la scène a changé.', 'warning');
+    else showNotif(`Scène « ${label} » supprimée.`, 'success');
+  } catch (err) {
+    console.warn('[vtt] suppression scène',err);
+    showNotif('Impossible de supprimer cette scène. Aucun élément supprimé.', 'error');
+  }
 }
 
 async function _vttDuplicatePage(id) {
+  if (!await _requestSceneCatalog()) return;
   if (!STATE.isAdmin) return;
   const source = VS.pages[id];
   if (!source) return;
@@ -15474,15 +16256,25 @@ async function _vttDuplicatePage(id) {
   let suffix = 2;
   while (existingNames.has(name.toLocaleLowerCase('fr'))) name = `${baseName} ${suffix++}`;
   const { id:_id, createdAt:_createdAt, updatedAt:_updatedAt, order:_order, ...scene } = source;
-  const order = Object.keys(VS.pages).length;
+  const order = nextSceneOrder(VS.pages, (source.folder || '').trim());
   try {
-    const pageRef = await addDoc(_pgsCol(), {
+    const adventure = aid();
+    const pageRef = doc(_pgsCol());
+    const plan = _vttAdvancedPremium() ? await getDoc(_gmPlanRef(id)) : null;
+    if (adventure !== aid() || !STATE.isAdmin) return;
+    const batch = writeBatch(db);
+    batch.set(pageRef, {
       ...scene,
       name,
       folder:(source.folder || '').trim(),
       order,
       createdAt:serverTimestamp(),
     });
+    if (plan?.exists() && Object.keys(plan.data().markers || {}).length) {
+      batch.set(_gmPlanRef(pageRef.id), {markers:plan.data().markers});
+    }
+    await batch.commit();
+    if (adventure !== aid() || !STATE.isAdmin) return;
     VS.pages[pageRef.id] = {
       ...scene,
       id:pageRef.id,
@@ -15499,49 +16291,141 @@ async function _vttDuplicatePage(id) {
   }
 }
 
+// Mettre le groupe en attente sans retirer de pion ni effacer la scène.
+async function _vttWithdrawPage(pageId) {
+  if (!STATE.isAdmin || !pageId || pageId !== VS.session?.activePageId) return;
+  const scope = aid();
+  const broadcast = {ref:_sesRef(), from:pageId, to:null};
+  try {
+    const withdrawn = await runTransaction(db, async tx => {
+      const session = await tx.get(broadcast.ref);
+      if (scope !== aid() || !STATE.isAdmin || session.data()?.activePageId !== pageId) return false;
+      tx.update(broadcast.ref, {activePageId:null});
+      return true;
+    });
+    if (scope !== aid() || !STATE.isAdmin) return;
+    if (!withdrawn) return showNotif('Le partage a déjà changé.', 'info');
+    showNotif('Partage arrêté. Les pions restent sur la scène.', 'success', {
+      duration:7000, action:{label:'Annuler', onClick:() => _undoTokenMoves(scope, [], broadcast)},
+    });
+  } catch (error) {
+    _vttReportActionFailure('arrêt du partage', error);
+  }
+}
+
 // Envoyer tous les joueurs vers une page spécifique (depuis la liste)
 async function _vttSendToPage(pageId) {
-  const p=VS.pages[pageId]; if (!p) return;
-  await setDoc(_sesRef(),{activePageId:pageId},{merge:true}).catch(e=>{ console.error('[vtt] changement page', e); showNotif('Échec du changement de page', 'error'); });
-  showNotif(`📡 Tous les joueurs → « ${p.name} »`,'success');
+  const page = VS.pages[pageId]; if (!page || !STATE.isAdmin) return;
+  const scope = aid();
+  const broadcast = {ref:_sesRef(), from:VS.session?.activePageId || null, to:pageId};
+  if (broadcast.from === pageId) return;
+  try {
+    await setDoc(broadcast.ref,{activePageId:pageId},{merge:true});
+    if (scope !== aid() || !STATE.isAdmin) return;
+    showNotif(`Scène partagée : « ${page.name} »`, 'success', {
+      duration:7000, action:{label:'Annuler', onClick:() => _undoTokenMoves(scope, [], broadcast)},
+    });
+  } catch (error) {
+    console.error('[vtt] changement de scène', error);
+    showNotif('Impossible de partager cette scène.', 'error');
+  }
 }
 async function _vttSendAndBring(pageId) {
   const page = VS.pages?.[pageId]; if (!page || !STATE.isAdmin) return;
   if (VS.activePage?.id !== pageId) await _switchPage(pageId);
-  _vttBringOnlinePlayers(pageId);
+  if (pageId !== VS.activePage?.id) return;
+  return _vttBringOnlinePlayers(pageId);
 }
 
-function _vttOnlineReserveIds() {
-  const now = Date.now();
-  return [...new Set(Object.values(VS.tokens || {}).map(entry => entry?.data).filter(token =>
-    token?.type === 'player' && token.pageId !== VS.activePage?.id && token.ownerId
-      && VS.presence[token.ownerId] && now - (VS.presence[token.ownerId].lastSeen || 0) < PRESENCE_TTL_MS
-  ).map(token => token.id))];
-}
 
-function _vttPlacementCells(count, origin) {
-  if (!VS.activePage) return [];
-  const occupied = new Set(Object.values(VS.tokens || {}).map(entry => entry?.data)
-    .filter(token => token?.pageId === VS.activePage.id)
-    .map(token => `${token.col || 0},${token.row || 0}`));
-  const result = [];
-  const center = {
-    col:Math.max(0, Math.min(VS.activePage.cols - 1, Number(origin?.col) || 0)),
-    row:Math.max(0, Math.min(VS.activePage.rows - 1, Number(origin?.row) || 0)),
-  };
-  for (let radius = 0; result.length < count && radius <= Math.max(VS.activePage.cols, VS.activePage.rows); radius++) {
-    for (let rowOffset = -radius; rowOffset <= radius && result.length < count; rowOffset++) {
-      for (let colOffset = -radius; colOffset <= radius && result.length < count; colOffset++) {
-        if (Math.max(Math.abs(colOffset), Math.abs(rowOffset)) !== radius) continue;
-        const col = center.col + colOffset, row = center.row + rowOffset;
-        const key = `${col},${row}`;
-        if (col < 0 || row < 0 || col >= VS.activePage.cols || row >= VS.activePage.rows || occupied.has(key)) continue;
-        occupied.add(key);
-        result.push({ col, row });
-      }
-    }
+export function _vttPlacementCells(pieces, origin, page = VS.activePage, quiet = false) {
+  if (!page || !pieces.length) return [];
+  const occupied = [];
+  for (const {data:t} of Object.values(VS.tokens)) {
+    if (t.pageId === page.id) occupied.push({ col:t.col, row:t.row, ..._tokenDims(t) });
   }
-  return result;
+  const plan = planTablePlacement(page, occupied, pieces.map(_tokenDims), origin);
+  if (!quiet && !plan.length) showNotif(pieces.length > 1
+    ? 'Pas assez de cases libres sur la scène pour ce groupe.'
+    : 'Ce pion ne tient pas dans les cases disponibles de cette scène.', 'warning');
+  return plan;
+}
+
+function _startRegiePlacement(options) {
+  _closeTableTools();
+  _clearTableInteraction();
+  _regiePlacement = { ...options, pageId:VS.activePage.id };
+  _updateTokenDraggable();
+  _updateAnnotDraggable();
+  _vttRefreshRegiePlacement();
+}
+
+function _partyAvatar(token) {
+  const {displayName, displayImage} = _live(token);
+  const name = displayName || token.name || 'Personnage';
+  return displayImage ? `<img src="${_esc(displayImage)}" alt="">` : _esc(name[0].toLocaleUpperCase('fr'));
+}
+
+function _partyPicker(placement) {
+  const {candidates, ids, choosing} = placement;
+  const title = placement.sendAfterPageId ? 'Envoyer et placer' : 'Placer le groupe';
+  const trigger = `<button type="button" class="vtt-party-trigger" aria-expanded="${!!choosing}"
+      aria-controls="vtt-party-list" data-vtt-fn="_vttChooseParty">
+    <b>${title} · <span data-party-count>${ids.length}</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg></b>
+    <small>${choosing ? 'Confirme la sélection' : 'Clique sur une case'}</small>
+  </button>`;
+  if (!choosing) return trigger;
+  return `${trigger}<section id="vtt-party-list" aria-label="Choisir les personnages">
+    <header><b>Personnages à amener</b><button type="button" data-vtt-fn="_vttPartyPick" data-vtt-args="all">${ids.length === candidates.length ? 'Aucun' : 'Tous'}</button></header>
+    <div>${candidates.map((token, index) => {
+      const names = tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence);
+      const owner = names.owner && names.owner !== '?' ? names.owner : 'Joueur';
+      const who = names.relayed && names.active ? `${owner} → ${names.active}` : owner;
+      const origin = token.pageId ? VS.pages[token.pageId]?.name || 'Autre scène' : 'En réserve';
+      return `<button type="button" role="checkbox" aria-checked="${ids.includes(token.id)}" data-vtt-fn="_vttPartyPick" data-vtt-args="${index}">
+        <span class="vtt-party-face">${_partyAvatar(token)}</span>
+        <span><b>${_esc(_live(token).displayName || token.name || 'Personnage')}</b><small>${_esc(who)} · ${_esc(origin)}</small></span>
+      </button>`;
+    }).join('')}</div>
+    <footer><small>${placement.sendAfterPageId ? 'Tous verront la scène. Seuls les pions cochés se déplacent.' : 'La scène des joueurs reste inchangée.'}</small>
+      <button type="button" data-vtt-fn="_vttChooseParty" ${ids.length ? '' : 'disabled'}>Placer (${ids.length})</button>
+    </footer>
+  </section>`;
+}
+
+function _vttChooseParty() {
+  const p = _regiePlacement;
+  if (p?.kind !== 'group' || p.pending || (p.choosing && !p.ids.length)) return;
+  p.choosing = !p.choosing;
+  p.cursor = false;
+  _vttRefreshRegiePlacement();
+  document.querySelector(p.choosing ? '#vtt-party-list [role=checkbox]' : '.vtt-party-trigger')?.focus({preventScroll:true});
+}
+
+function _vttPartyPick(index) {
+  const p = _regiePlacement;
+  if (p?.kind !== 'group' || !p.choosing || p.pending) return;
+  const list = document.getElementById('vtt-party-list');
+  if (!list) return;
+  const selected = new Set(p.ids);
+  if (index === 'all') {
+    if (selected.size === p.candidates.length) selected.clear();
+    else p.candidates.forEach(token => selected.add(token.id));
+  } else {
+    const id = p.candidates[index]?.id;
+    if (!id) return;
+    if (selected.has(id)) selected.delete(id);
+    else selected.add(id);
+  }
+  p.ids = p.candidates.filter(t => selected.has(t.id)).map(t => t.id);
+  // Ne pas reconstruire la liste pendant la sélection : conserver le focus et le défilement.
+  list.querySelectorAll('[role=checkbox]').forEach((item, i) =>
+    item.setAttribute('aria-checked', String(selected.has(p.candidates[i].id))));
+  list.querySelector('header button').textContent = selected.size === p.candidates.length ? 'Aucun' : 'Tous';
+  const action = list.querySelector('footer button');
+  action.disabled = !p.ids.length;
+  action.textContent = `Placer (${p.ids.length})`;
+  list.parentElement.querySelector('[data-party-count]').textContent = String(p.ids.length);
 }
 
 function _vttRefreshRegiePlacement() {
@@ -15557,116 +16441,241 @@ function _vttRefreshRegiePlacement() {
     wrap.appendChild(ghost);
   }
   bar.hidden = !_regiePlacement;
+  bar.setAttribute('aria-busy',String(!!_regiePlacement?.pending));
   wrap.classList.toggle('is-regie-placing', !!_regiePlacement);
-  ghost.hidden = !_regiePlacement;
-  if (!_regiePlacement) return;
+  ghost.hidden = true;
+  if (!_regiePlacement) {
+    ghost.replaceChildren();
+    bar.replaceChildren();
+    return;
+  }
+  _regiePlacement.preview = null;
+  ghost.removeAttribute('style');
+  delete ghost.dataset.snap;
+  if (_regiePlacement.kind === 'group') {
+    ghost.className = 'vtt-placement-ghost is-party';
+    ghost.classList.toggle('is-private', !_regiePlacement.visible);
+    ghost.innerHTML = _regiePlacement.ids.map(id => {
+      const t = VS.tokens[id]?.data;
+      return `<span>${t ? _partyAvatar(t) : ''}</span>`;
+    }).join('');
+    bar.innerHTML = `${_partyPicker(_regiePlacement)}
+      <button type="button" aria-pressed="${!!_regiePlacement.visible}" data-vtt-fn="_vttToggleRegiePlacementVisibility" title="Visibilité des pions après placement">${_regiePlacement.visible ? 'Visibles' : 'Cachés'} <kbd>H</kbd></button>
+      <button type="button" data-vtt-fn="_vttCancelRegiePlacement">Annuler</button>`;
+    if (_regiePlacement.point) _vttPreviewGroup(ghost, _regiePlacement.point, _regiePlacement);
+    return;
+  }
+  ghost.hidden = !_regiePlacement.cursor;
   const isStamp = _regiePlacement.kind === 'beast';
-  const remaining = _regiePlacement.kind === 'improvised'
-    ? Math.max(1, _regiePlacement.count - _regiePlacement.index)
-    : _regiePlacement.kind === 'group' ? _regiePlacement.ids.length : null;
+  _uncoverPlayfield();
+  const remaining = Math.max(1, _regiePlacement.count - _regiePlacement.index);
   const placementHint = isStamp
     ? 'Clique pour poser · Échap ou clic droit pour terminer'
-    : `Clique sur une case${remaining == null ? '' : ` · ${remaining} à placer`}`;
+    : `Clique sur une case · ${remaining} à placer`;
   const avatar = _regiePlacement.image
     ? `<img src="${_esc(_regiePlacement.image)}" alt="">`
-    : (_regiePlacement.kind === 'group' ? '♟' : (_regiePlacement.type === 'enemy' ? '⚔' : '●'));
-  bar.innerHTML = `<span class="vtt-placement-avatar">${avatar}</span><span><b>${_esc(_regiePlacement.label)}</b><small>${placementHint}</small></span><button type="button" class="${_regiePlacement.visible ? 'active' : ''}" data-vtt-fn="_vttToggleRegiePlacementVisibility">${_regiePlacement.visible ? 'Visible' : 'Caché'} <kbd>H</kbd></button><button type="button" data-vtt-fn="_vttCancelRegiePlacement">Annuler</button>`;
-  ghost.className = `vtt-placement-ghost is-${_regiePlacement.kind}`;
-  ghost.innerHTML = _regiePlacement.kind === 'group'
-    ? '<i></i><i></i><i></i><i></i>'
-    : avatar;
+    : (_regiePlacement.type === 'enemy' ? '⚔' : '●');
+  bar.innerHTML = `<span class="vtt-placement-avatar">${avatar}</span><span><b>${_esc(_regiePlacement.label)}</b><small>${placementHint}</small></span><button type="button" aria-pressed="${!!_regiePlacement.visible}" class="${_regiePlacement.visible ? 'active' : ''}" data-vtt-fn="_vttToggleRegiePlacementVisibility">${_regiePlacement.visible ? 'Visible' : 'Caché'} <kbd>H</kbd></button><button type="button" data-vtt-fn="_vttCancelRegiePlacement">Annuler</button>`;
+  ghost.className = `vtt-placement-ghost is-stamp is-${_regiePlacement.kind}${_regiePlacement.visible ? '' : ' is-private'}`;
+  ghost.innerHTML = `<span>${avatar}</span>`;
+  if (_regiePlacement.point) _vttMoveRegiePlacementGhost(_regiePlacement.point);
+}
+
+function _hidePlacementPreview() {
+  const p = _regiePlacement;
+  if (!p) return;
+  p.point = null;
+  p.cursor = false;
+  const ghost = document.getElementById('vtt-placement-ghost');
+  if (ghost) ghost.hidden = true;
+}
+
+function _syncPartyPreview() {
+  const p = _regiePlacement;
+  if (!p || p.frame || !p.point || p.pending) return;
+  p.frame = requestAnimationFrame(() => {
+    p.frame = null;
+    if (_regiePlacement !== p || !p.point || p.pending) return;
+    p.preview = null;
+    _vttMoveRegiePlacementGhost(p.point);
+  });
+}
+
+function _vttPreviewGroup(ghost, point, placement) {
+  const page = VS.activePage;
+  const stage = VS.stage;
+  if (!stage || !page || page.id !== placement.pageId || placement.choosing) {
+    ghost.hidden = true;
+    return;
+  }
+  const wp = _stageToWorld(point);
+  const col = Math.floor(wp.x / CELL), row = Math.floor(wp.y / CELL);
+  if (col < 0 || row < 0 || col >= page.cols || row >= page.rows) {
+    ghost.hidden = true;
+    return;
+  }
+  const k = stage.scaleX() * CELL;
+  const stamp = `${col}:${row}:${stage.x()}:${stage.y()}:${k}`;
+  if (!ghost.hidden && stamp === placement.preview) return;
+  const party = placement.ids.map(id => VS.tokens[id]?.data).filter(Boolean);
+  const cells = _vttPlacementCells(party, {col,row}, page, true);
+  ghost.hidden = !cells.length || party.length !== placement.ids.length;
+  if (ghost.hidden) return;
+  placement.preview = stamp;
+  placement.cursor = true;
+  ghost.style.left = `${stage.x()}px`;
+  ghost.style.top = `${stage.y()}px`;
+  for (const [i,cell] of cells.entries()) {
+    const {w,h} = _tokenDims(party[i]);
+    const item = ghost.children[i];
+    item.style.width = `${w*k}px`;
+    item.style.height = `${h*k}px`;
+    item.style.transform = `translate(${cell.col*k}px,${cell.row*k}px)`;
+  }
 }
 
 function _vttMoveRegiePlacementGhost(point) {
   if (!_regiePlacement || !point) return;
   const ghost = document.getElementById('vtt-placement-ghost');
   if (!ghost) return;
-  ghost.style.left = `${point.x}px`;
-  ghost.style.top = `${point.y}px`;
+  _regiePlacement.point = point;
+  if (_regiePlacement.kind === 'group') return _vttPreviewGroup(ghost, point, _regiePlacement);
+  _regiePlacement.cursor = true;
+  previewStamp(ghost, point, _tokenDims(_regiePlacement));
 }
 
 function _vttCancelRegiePlacement() {
   _regiePlacement = null;
+  _updateTokenDraggable();
+  _updateAnnotDraggable();
   _vttRefreshRegiePlacement();
 }
 
 function _vttToggleRegiePlacementVisibility() {
-  if (!_regiePlacement) return;
+  if (!_regiePlacement || _regiePlacement.pending) return;
   _regiePlacement.visible = !_regiePlacement.visible;
   _vttRefreshRegiePlacement();
 }
 
-function _vttBringOnlinePlayers(sendAfterPageId = '') {
+export async function _vttBringOnlinePlayers(sendAfterPageId = '') {
   if (!STATE.isAdmin || !VS.activePage) return;
-  const ids = _vttOnlineReserveIds();
-  if (!ids.length) return showNotif('Tous les joueurs en ligne sont déjà sur cette scène.', 'info');
-  _regiePlacement = {
+  const pageId = VS.activePage.id;
+  const pending = _requestPlayerReserve();
+  if (pending && (!await pending || pageId !== VS.activePage?.id || !STATE.isAdmin)) return;
+  const now = Date.now();
+  const playing = token => onlineTokenPlayerId(token, VS.characters, VS.presence, now);
+  const candidates = sceneReserve().filter(token => token.type === 'player' && playing(token));
+  if (!candidates.length) {
+    if (sendAfterPageId && sendAfterPageId !== VS.session?.activePageId) return _vttSendToPage(sendAfterPageId);
+    return showNotif('Aucun autre personnage en ligne à amener ici.', 'info');
+  }
+  const here = Object.values(VS.tokens).map(t => t.data).filter(t =>
+    t.type === 'player' && t.pageId === VS.activePage.id && !isTemporarySummonToken(t));
+  const byPlayer = token => ({id:token.id, ownerId:playing(token), pageId:token.pageId});
+  const party = candidates.map(token => ({
+    ...byPlayer(token), token,
+    name:_live(token).displayName || token.name || '',
+    player:tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence).active || '',
+  }));
+  const suggested = suggestParty(party, here.map(byPlayer), VS.session?.activePageId);
+  const ordered = orderParty(party, suggested);
+  const ids = ordered.filter(t => suggested.includes(t.id)).map(t => t.id);
+  _startRegiePlacement({
     kind:'group',
-    ids,
-    label:`Amener le groupe · ${ids.length}`,
+    ids, candidates:ordered.map(t => t.token), choosing:ids.length !== candidates.length,
     visible:true,
     sendAfterPageId:sendAfterPageId || '',
-  };
-  _vttRefreshRegiePlacement();
+  });
 }
 
 function _vttArmBestiaryPlacement(beastId) {
   if (!STATE.isAdmin || !VS.activePage) return;
   const beast = VS.bestiary?.[beastId];
   if (!beast) return;
-  _regiePlacement = {
+  _startRegiePlacement({
     kind:'beast',
     beastId,
     type:'enemy',
-    label:`Tampon · ${beast.nom || 'Créature'}`,
+    label:`${beast.nom || 'Créature'}`,
     image:normalizeImageUrl(beast.imageUrl || beast.photoURL || beast.photo || beast.avatar || beast.portraitUrl || ''),
     visible:true,
-  };
-  _vttRefreshRegiePlacement();
+  });
 }
 
 async function _vttCommitRegiePlacement(cell) {
   const placement = _regiePlacement;
-  if (!placement || !VS.activePage) return;
+  if (!STATE.isAdmin || !placement || placement.pending || placement.pageId !== VS.activePage?.id) return;
+  if (placement.kind === 'group' && (placement.choosing || !placement.ids.length)) {
+    document.querySelector('#vtt-party-list footer button')?.focus({preventScroll:true});
+    return;
+  }
+  if (cell.col < 0 || cell.row < 0 || cell.col >= VS.activePage.cols || cell.row >= VS.activePage.rows) {
+    return showNotif('Choisis une case sur la carte.', 'info');
+  }
+  const bar = document.getElementById('vtt-placement-bar');
+  placement.pending = true;
+  bar?.setAttribute('aria-busy','true');
+  try {
+    await _applyTablePlacement(placement, cell);
+  } finally {
+    placement.pending = false;
+    if (_regiePlacement === placement) bar?.removeAttribute('aria-busy');
+  }
+}
+
+// Même enregistrement pour le clic, le glisser-déposer et l'arrivée en groupe.
+// Pas de relecture à l'envoi. Le partage éventuel fait partie du même lot.
+export async function _vttCommitPlacement(ids, cells, { visible = true, sendAfterPageId = '' } = {}) {
+  const pageId = VS.activePage?.id;
+  if (!pageId || !ids.length || cells.length !== ids.length) return false;
+  if (sendAfterPageId && (!STATE.isAdmin || sendAfterPageId !== pageId)) return false;
+  const tokens = ids.map(id => VS.tokens[id]?.data);
+  if (!tokens.every(t => t && _canControlToken(t))) return false;
+  const scope = aid();
+  const entries = tokens.map((t, i) => ({
+    ref:_tokRef(t.id),
+    from:{ pageId:t.pageId || null, col:t.col ?? 0, row:t.row ?? 0, visible:t.visible !== false },
+    move:{ pageId, ...cells[i], visible },
+  }));
+  const broadcast = sendAfterPageId && pageId !== VS.session?.activePageId
+    ? { ref:_sesRef(), from:VS.session?.activePageId || null, to:pageId } : null;
+  const batch = writeBatch(db);
+  entries.forEach(({ref,move}) => batch.update(ref, move));
+  if (broadcast) batch.set(broadcast.ref, {activePageId:pageId}, {merge:true});
+  try { await batch.commit(); }
+  catch (error) {
+    if (aid() === scope) _vttReportActionFailure('placement',error);
+    return false;
+  }
+  if (aid() !== scope || pageId !== VS.activePage?.id) return false;
+  const label = entries.length === 1 ? _live(tokens[0]).displayName || tokens[0].name || 'Pion' : '';
+  const text = label ? `${label} sur la scène.` : `${plural(entries.length, 'pion')} placés.`;
+  showNotif((broadcast ? 'Scène partagée · ' : '') + text, 'success', {
+    duration:7000, action:{label:'Annuler', onClick:() => _undoTokenMoves(scope, entries, broadcast)},
+  });
+  return true;
+}
+
+async function _applyTablePlacement(placement, cell) {
   if (placement.kind === 'group') {
-    const cells = _vttPlacementCells(placement.ids.length, cell);
-    const batch = writeBatch(db);
-    placement.ids.forEach((id, index) => {
-      const target = cells[index] || cell;
-      batch.update(_tokRef(id), { pageId:VS.activePage.id, col:target.col, row:target.row, visible:placement.visible });
-    });
-    try {
-      await batch.commit();
-      const sendAfter = placement.sendAfterPageId;
+    const valid = new Set(sceneReserve().map(t => t.id));
+    const previous = new Map(placement.candidates.map(t => [t.id, t]));
+    if (placement.ids.some(id => !valid.has(id) || previous.get(id)?.pageId !== VS.tokens[id]?.data.pageId)) {
       _vttCancelRegiePlacement();
-      if (sendAfter) await _vttSendToPage(sendAfter);
-      showNotif(`${plural(placement.ids.length, 'joueur')} amené${placement.ids.length > 1 ? 's' : ''}.`, 'success');
-    } catch (error) {
-      console.error('[vtt] placement groupe', error);
-      showNotif('Impossible de placer le groupe.', 'error');
+      return showNotif('Le groupe a changé. Vérifie les personnages à placer.', 'warning');
     }
+    const cells = _vttPlacementCells(placement.ids.map(id => VS.tokens[id].data), cell);
+    if (!cells.length) return;
+    const ok = await _vttCommitPlacement(placement.ids, cells, placement);
+    if (ok && _regiePlacement === placement) _vttCancelRegiePlacement();
     return;
   }
   if (placement.kind === 'improvised') {
     const index = placement.index;
     const ref = doc(_toksCol());
     try {
-      await setDoc(ref, {
-        name:placement.count > 1 ? `${placement.name} ${index + 1}` : placement.name,
-        role:placement.role,
-        improvised:true,
-        type:placement.type,
-        characterId:null, npcId:null, beastId:null, ownerId:null,
-        pageId:VS.activePage.id,
-        col:Math.max(0, Math.min(VS.activePage.cols - 1, cell.col)),
-        row:Math.max(0, Math.min(VS.activePage.rows - 1, cell.row)),
-        visible:placement.visible,
-        hp:placement.stats[0], hpMax:placement.stats[0], defense:placement.stats[1],
-        attackDice:placement.type === 'enemy' ? '1d6' : null,
-        movement:4, range:1, imageUrl:null,
-        movedThisTurn:false, attackedThisTurn:false, bonusActionThisTurn:false, reactionThisTurn:false,
-        createdAt:serverTimestamp(),
-      });
+      await setDoc(ref, _improvisedToken(placement, placement.pageId, cell, index));
+      if (_regiePlacement !== placement || placement.pageId !== VS.activePage?.id) return;
       placement.index++;
       if (placement.index >= placement.count) {
         _vttCancelRegiePlacement();
@@ -15680,19 +16689,24 @@ async function _vttCommitRegiePlacement(cell) {
     return;
   }
   if (placement.kind === 'beast') {
-    await _vttPlaceFromBestiary(placement.beastId, cell);
-    _vttRefreshRegiePlacement();
+    await _vttPlaceFromBestiary(placement.beastId, cell, placement.visible);
   }
 }
 
 // Placer un token sur la page active (depuis le tray)
 async function _vttPlace(tokenId, cell = null) {
   if (!VS.activePage) { showNotif('Crée d\'abord une page','error'); return; }
-  // `cell` fourni = drop à l'emplacement voulu ; sinon clic → centre de la page.
-  const cC = cell ? Math.max(0, Math.min(VS.activePage.cols-1, cell.col)) : Math.floor(VS.activePage.cols/2);
-  const cR = cell ? Math.max(0, Math.min(VS.activePage.rows-1, cell.row)) : Math.floor(VS.activePage.rows/2);
-  await updateDoc(_tokRef(tokenId),{pageId:VS.activePage.id,col:cC,row:cR,visible:true})
-    .catch(()=>showNotif('Erreur placement','error'));
+  const source = VS.tokens[tokenId]?.data;
+  if (!source) return;
+  const page = VS.activePage;
+  // Un glisser volontaire permet de superposer les pions. Au clic, privilégier
+  // le centre puis sa première case libre, y compris pour un pion de 2 × 2.
+  const target = cell ? manualPlacement(page, _tokenDims(source), cell) : _vttPlacementCells([source])[0];
+  if (!target) {
+    if (cell) showNotif('Cette scène est trop petite pour ce pion.', 'warning');
+    return;
+  }
+  await _vttCommitPlacement([tokenId], [target]);
 }
 // Dupliquer un perso/PNJ déjà placé sur une autre page → nouveau token sur la page active.
 // Le HP/PM/stats sont partagés via la fiche perso ; les buffs et état de tour restent par-instance.
@@ -15702,7 +16716,8 @@ async function _vttDuplicateOnPage(srcTokenId) {
   const src = VS.tokens[srcTokenId]?.data;
   if (!src) { showNotif('Token introuvable','error'); return; }
   if (src.type === 'enemy') { _vttDuplicateToken(srcTokenId); return; }
-  const cC = Math.floor(VS.activePage.cols/2), cR = Math.floor(VS.activePage.rows/2);
+  const [target] = _vttPlacementCells([src]);
+  if (!target) return;
   try {
     await addDoc(_toksCol(), {
       name: src.name || 'Token',
@@ -15711,7 +16726,7 @@ async function _vttDuplicateOnPage(srcTokenId) {
       npcId:       src.npcId       || null,
       beastId:     src.beastId     || null,
       ownerId:     src.ownerId     || null,
-      pageId: VS.activePage.id, col: cC, row: cR,
+      pageId: VS.activePage.id, ...target,
       visible: true,
       imageUrl: src.imageUrl || null,
       movement: src.movement ?? null, range: src.range ?? 1,
@@ -15780,33 +16795,81 @@ async function _vttInvokeMyToken(tokenId) {
     VS.activePage.id,
     token => _canControlToken(token, uid),
   );
-  if (!reserve.length) { showNotif('Ton personnage est déjà sur la carte.','info'); return; }
+  if (!reserve.length) { showNotif('Ton personnage est déjà sur la carte.', 'info'); return; }
   const tok = tokenId ? reserve.find(t => t.id === tokenId) : (reserve.length === 1 ? reserve[0] : null);
-  if (!tok) { _vttMyTokenPicker(reserve, '_vttInvokeMyToken', '🧑 Quel personnage invoquer ?', '<span style="color:var(--gold-2)">🧑 Invoquer</span>'); return; }
-  if (tokenId) closeModalDirect();
-  const cC = Math.floor(VS.activePage.cols/2), cR = Math.floor(VS.activePage.rows/2);
-  await updateDoc(_tokRef(tok.id),{pageId:VS.activePage.id,col:cC,row:cR,visible:true})
-    .catch(err => { console.error('[vtt] invocation:', err); showNotif('Erreur invocation','error'); });
+  if (!tok) {
+    if (!tokenId) _vttMyTeam();
+    else showNotif('Ce personnage n’est plus disponible.', 'info');
+    return;
+  }
+  closeBandPanel();
+  await _vttPlace(tok.id);
 }
 // Le joueur range un de ses persos présents sur la scène (retour en réserve).
 async function _vttRetireMyToken(tokenId) {
   const uid = STATE.user?.uid; if (!uid) return;
-  const onScene = Object.values(VS.tokens)
-    .filter(e => _canControlToken(e.data, uid) && e.data.pageId && e.data.pageId === VS.activePage?.id)
-    .map(e => e.data);
-  if (!onScene.length) { showNotif('Aucun personnage à ranger','info'); return; }
-  const tok = tokenId ? onScene.find(t => t.id === tokenId) : (onScene.length === 1 ? onScene[0] : null);
-  if (!tok) { _vttMyTokenPicker(onScene, '_vttRetireMyToken', '📦 Quel personnage ranger ?', '<span style="color:var(--text-muted)">📦 Ranger</span>'); return; }
-  if (tokenId) closeModalDirect();
+  const onScene = Object.values(VS.tokens).map(e => e.data).filter(t =>
+    t.characterId && !isTemporarySummonToken(t) && _canControlToken(t, uid) && t.pageId && t.pageId === VS.activePage?.id);
+  if (!tokenId) return _vttMyTeam();
+  const tok = onScene.find(t => t.id === tokenId);
+  if (!tok) { showNotif('Ce personnage n’est plus sur la carte.', 'info'); return; }
+  closeBandPanel();
   await _vttSendTokensToReserve([tok.id]);
 }
 
+// Une relecture uniquement sur demande d'annulation. Les entrées modifiées
+// par un autre joueur entre-temps sont laissées telles quelles.
+async function _undoTokenMoves(scope, entries, broadcast = null) {
+  if (!scope || aid() !== scope || !VS.activePage || (broadcast && !STATE.isAdmin)) return;
+  const count = await runTransaction(db, async tx => {
+    if (aid() !== scope || !VS.activePage || (broadcast && !STATE.isAdmin)) return null;
+    const session = broadcast ? await tx.get(broadcast.ref) : null;
+    if (broadcast && (session.data()?.activePageId !== broadcast.to || aid() !== scope)) return null;
+    // En mode compact, une scène absente du cache n'est pas forcément supprimée.
+    // Ne relire que les origines manquantes, au clic sur Annuler.
+    const origins = new Set(entries.map(entry => entry.from.pageId).filter(Boolean));
+    if (broadcast?.from) origins.add(broadcast.from);
+    const missing = new Set([...origins].filter(id => !VS.pages[id]));
+    if (STATE.isAdmin && missing.size) {
+      await Promise.all([...missing].map(async id => {
+        if ((await tx.get(_pgRef(id))).exists()) missing.delete(id);
+      }));
+    }
+    const snapshots = await Promise.all(entries.map(({ref}) => tx.get(ref)));
+    if (aid() !== scope || !VS.activePage || (broadcast && (!STATE.isAdmin || missing.has(broadcast.from)))) return null;
+    const safe = entries.filter(({from, move}, i) => {
+      const current = snapshots[i].data();
+      return current && _canControlToken(current) && !missing.has(from.pageId)
+        && Object.entries(move).every(([k,v]) => current[k] === v);
+    });
+    // Ne pas séparer le groupe du plateau que les joueurs regardent.
+    if (broadcast && safe.length !== entries.length) return null;
+    if (broadcast) tx.update(broadcast.ref, {activePageId:broadcast.from});
+    safe.forEach(({ref, from}) => tx.update(ref, from));
+    return safe.length;
+  });
+  if (aid() !== scope || !VS.activePage) return;
+  if (count === null) {
+    showNotif('La scène ou les pions ont changé. Aucun retour en arrière.', 'warning');
+  } else if (broadcast) {
+    showNotif(entries.length ? 'Partage et positions rétablis.' : 'Partage rétabli.', 'success');
+  } else if (count < entries.length) {
+    showNotif(count ? `${count} sur ${entries.length} rétablis. Les autres pions ont changé.`
+      : 'Position ou contrôle modifié : annulation impossible.', 'warning');
+  } else showNotif(count === 1 ? 'Position rétablie.' : 'Positions rétablies.', 'success');
+}
+
 async function _vttSendTokensToReserve(ids) {
+  const scope = aid();
   const uid = STATE.user?.uid;
   const snapshots = [...new Set(ids)]
     .map(id => VS.tokens[id]?.data)
     .filter(token => token && _canControlToken(token, uid))
-    .map(token => ({ token, id: token.id, pageId: token.pageId ?? null, visible: token.visible !== false }));
+    .map(token => ({
+      token, id:token.id, ref:_tokRef(token.id),
+      from:{ pageId:token.pageId ?? null, visible:token.visible !== false },
+      move:{ pageId:null, visible:false, col:token.col, row:token.row },
+    }));
   if (!snapshots.length) return false;
 
   const results = await Promise.allSettled(snapshots.map(async ({ token, id }) => {
@@ -15830,7 +16893,8 @@ async function _vttSendTokensToReserve(ids) {
     return false;
   }
 
-  _deselect();
+  if (scope !== aid()) return true;
+  if (succeeded.some(({id}) => id === VS.selected || VS.selectedMulti.has(id))) _deselect();
   const suffix = failures.length ? ` · ${plural(failures.length, 'échec')}` : '';
   const parts = [];
   if (reserved.length) parts.push(`${plural(reserved.length, 'token')} placé${reserved.length > 1 ? 's' : ''} en réserve`);
@@ -15839,10 +16903,7 @@ async function _vttSendTokensToReserve(ids) {
     duration: 7000,
     action: {
       label: '↶ Annuler',
-      onClick: async () => {
-        await Promise.all(reserved.map(({ id, pageId, visible }) => updateDoc(_tokRef(id), { pageId, visible })));
-        showNotif('Retrait de la carte annulé.', 'success');
-      },
+      onClick: () => _undoTokenMoves(scope, reserved),
     },
   } : undefined);
   return true;
@@ -15899,44 +16960,44 @@ async function _vttClearReserveSummons() {
   if (confirmed) await _cleanupReserveSummons({ notify:true });
 }
 
-// Sélecteur générique d'un de mes personnages (invoquer / ranger).
-function _vttMyTokenPicker(toks, fn, title, actionHtml) {
-  const cards = toks.map(t => {
-    const ld = _live(t);
-    const name = _esc(ld.displayName || t.name || 'Personnage');
-    const img = ld.displayImage;
-    const av = img
-      ? `<img src="${_esc(img)}" alt="" style="width:38px;height:38px;border-radius:9px;object-fit:cover;flex-shrink:0">`
-      : `<div style="width:38px;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;background:rgba(79,140,255,.15);border:1px solid rgba(79,140,255,.3);font-weight:700;flex-shrink:0">${(name[0]||'?').toUpperCase()}</div>`;
-    return `<button type="button" class="vtt-btn-sm" style="display:flex;align-items:center;gap:10px;width:100%;justify-content:flex-start;padding:8px 11px;height:auto"
-      data-vtt-fn="${fn}" data-vtt-args="${_esc(t.id)}">
-      ${av}<span style="flex:1;text-align:left;font-size:.85rem">${name}</span>${actionHtml}
-    </button>`;
-  }).join('');
-  openModal(title, `<div style="display:flex;flex-direction:column;gap:8px;min-width:250px">${cards}</div>`);
-}
-// Déplacer le token vers une autre page
-async function _vttMoveTokenToPage(tokenId,pageId) {
-  if (!pageId) return;
-  await updateDoc(_tokRef(tokenId),{pageId}).catch(()=>{});
+// Déplacer vers une autre scène sans y entraîner le reste du groupe. Seuls
+// les pions déjà suivis entrent dans le calcul : aucun balayage de la cible.
+async function _vttMoveTokenToPage(tokenId, pageId) {
+  const token = VS.tokens[tokenId]?.data;
+  const page = VS.pages[pageId];
+  if (!STATE.isAdmin || !page || !token || token.pageId === pageId) return;
+  const [target] = _vttPlacementCells([token], token, page);
+  if (!target) return;
+  const from = {pageId:token.pageId || null, col:token.col ?? 0, row:token.row ?? 0};
+  const move = {pageId, ...target};
+  if (token.pageId && _tokenOffGrid(token, VS.pages[token.pageId])) {
+    from.visible = !!token.visible;
+    move.visible = false;
+  }
+  const ref = _tokRef(tokenId);
+  const scope = aid();
+  const name = _live(token).displayName || token.name || 'Pion';
+  try {
+    await updateDoc(ref, move);
+    if (scope !== aid() || !VS.activePage) return;
+    showNotif(`${name} → ${page.name || 'Scène'}${move.visible === false ? ' · masqué' : ''}`, 'success', {
+      duration:6500, action:{label:'Annuler', onClick:() => _undoTokenMoves(scope, [{ref,from,move}])},
+    });
+  } catch (error) {
+    _vttReportActionFailure('changement de scène',error);
+  }
 }
 // Sélectionner depuis le tray (place si non placé)
-function _vttSelectFromTray(id) {
-  const t=VS.tokens[id]?.data; if (!t) return;
+export function _vttSelectFromTray(id) {
+  if (!STATE.isAdmin) closeBandPanel();
+  const t = VS.tokens[id]?.data;
+  if (!t || (!STATE.isAdmin && (t.visible === false || !VS.tokens[id].shape?.visible()))) return;
   if (!t.pageId&&STATE.isAdmin) { _vttPlace(id); return; }
   if (t.pageId===VS.activePage?.id) {
     _select(id);
     if (VS.stage) {
       const dims = _tokenDims(t);
-      const scale = VS.stage.scaleX();
-      const worldX = (t.col + dims.w / 2) * CELL;
-      const worldY = (t.row + dims.h / 2) * CELL;
-      VS.stage.to({
-        x:VS.stage.width() / 2 - worldX * scale,
-        y:VS.stage.height() / 2 - worldY * scale,
-        duration:vttLowFx() ? 0 : .34,
-        easing:window.Konva?.Easings?.EaseOut,
-      });
+      _camera?.center((t.col + dims.w / 2) * CELL,(t.row + dims.h / 2) * CELL,Math.max(.82,VS.stage.scaleX()));
       const ring = VS.tokens[id]?.shape?.findOne?.('.sel');
       if (ring && !vttLowFx()) {
         ring.to({ opacity:.25, duration:.12, onFinish:() => ring.to({ opacity:1, duration:.18 }) });
@@ -15991,7 +17052,10 @@ export async function _vttClearBuffs(id, { confirm = true } = {}) {
 // Surcharge la librairie par défaut au chargement (loadConditions).
 // ══════════════════════════════════════════════════════════════════════════════
 export async function _loadConditionsOverrides() {
-  CONDITION_LIBRARY = await loadConditionLibrary({ refresh: true, seedDefaults: STATE.isAdmin });
+  const revision = _tableRevision;
+  const library = await loadConditionLibrary({ refresh: true, seedDefaults: STATE.isAdmin });
+  if (revision !== _tableRevision) return;
+  CONDITION_LIBRARY = library;
   _rebuildConditionIndex();
 }
 
@@ -16237,66 +17301,134 @@ async function _vttShieldCancelAttack(logId) {
   }
 }
 
-/** MJ : annule une action loggée dans le chat. Restaure l'état pré-action
- *  (snapshot `m.undo`) des entités impliquées : PV/PM rendus, buffs et états
- *  posés retirés. Réservé au MJ. Marque le log comme annulé. */
+// Une seule écriture groupée. Les suppressions, les ressources et le
+// marquage du journal réussissent ensemble, ou restent tous rejouables.
+const _undoInFlight = new Set();
+
 async function _vttUndoAction(logId) {
-  if (!STATE.isAdmin) return;
-  const m = (_chatMsgs || []).find(x => x.id === logId);
-  if (!m || m.actionUndone || !m.undo) { showNotif('Action non annulable', 'info'); return; }
-  const snap = m.undo;
+  if (!STATE.isAdmin || _undoInFlight.has(logId)) return;
+  const m = _chatMsgs.find(msg => msg.id === logId);
+  if (!m?.undo || m.actionUndone || m._optimistic) {
+    showNotif('Cette action ne peut plus être annulée.', 'info');
+    return;
+  }
+  const snap = m.undo, page = VS.activePage?.id;
+  const previous = Object.entries(snap.tokens || {});
+  if (!page || (snap.pageId && snap.pageId !== page) || !previous.length
+      || previous.some(([id]) => VS.tokens[id]?.data.pageId !== page)) {
+    showNotif('Reviens sur la scène de l’action avec ses pions pour pouvoir l’annuler.', 'warning');
+    return;
+  }
+  const later = _chatMsgs.slice(_chatMsgs.indexOf(m)+1).filter(msg => msg.undo && !msg.actionUndone);
+  const uses = later.map(msg => msg.undo.turnUse);
+  const summons = snap.createdTokens || [], zones = snap.createdAnnots || [];
+  const actor = snap.sourceId || m.sourceTokenId;
+  // Le journal est partagé. Ne jamais retirer un pion ordinaire ni un
+  // dessin manuel, même si son identifiant apparaît dans un ancien log.
+  const summoned = summons.filter(id => {
+    const t = VS.tokens[id]?.data;
+    return t?.pageId === page && isTemporarySummonToken(t) && !!actor && t.summonOwnerId === actor;
+  });
+  const marked = zones.filter(id => {
+    const zone = _annotations[id]?.data;
+    return zone?.pageId === page && zone.type === 'spellzone' && (!zone.casterId || zone.casterId === actor);
+  });
+  _undoInFlight.add(logId);
   try {
-    // Invocations : supprimer les tokens créés par l'action.
-    for (const tid of (snap.createdTokens || [])) {
-      await deleteDoc(_tokRef(tid)).catch(() => {});
-      VS.tokens[tid]?.shape?.destroy?.();
-      delete VS.tokens[tid];
+    const batch = writeBatch(db);
+    const refresh = [], sheets = new Map(), owners = new Set();
+    function sheet(kind, id, patch) {
+      const key = kind + ':' + id;
+      if (!sheets.has(key)) sheets.set(key,{ kind, id, patch:{} });
+      Object.assign(sheets.get(key).patch,patch);
     }
-    // Zones de sort persistantes créées par l'action.
-    for (const aid of (snap.createdAnnots || [])) {
-      _annotations[aid]?.shape?.destroy?.();
-      delete _annotations[aid];
-      await deleteDoc(_annotRef(aid)).catch(() => {});
-    }
-    for (const [tid, st] of Object.entries(snap.tokens || {})) {
-      const t = VS.tokens[tid]?.data;
-      const patch = { buffs: st.buffs || [], conditions: st.conditions || [] };
-      if (Number.isFinite(st.col) && Number.isFinite(st.row)) {
+    const recent = () => showNotif('Valeurs modifiées depuis ce jet. Vérifie les jauges ou annule d’abord l’action suivante.', 'warning');
+    if (summoned.some(id => later.some(msg => msg.undo.tokens?.[id]))) return recent();
+    for (const id of summoned) batch.delete(_tokRef(id));
+    for (const id of marked) batch.delete(_annotRef(id));
+    for (const [tid, original] of previous) {
+      const t = VS.tokens[tid].data;
+      const hp = _effectiveTokenHp(t), pm = _effectiveTokenPm(t);
+      const cid = t.characterId || t.summonOwnerCharId;
+      if (cid) owners.add(cid);
+      const st = reversibleFields(original,{
+        hp, pm, buffs:t.buffs || [], conditions:t.conditions || [], pvCombatHp:t.pvCombatHp ?? null,
+        pmCombat:t.pmCombat ?? pm,
+      },later.map(msg => msg.undo.tokens?.[tid]));
+      if (!st) return recent();
+      const patch = {};
+      if (Array.isArray(st.buffs) && JSON.stringify(st.buffs) !== JSON.stringify(t.buffs || [])) patch.buffs = st.buffs;
+      if (Array.isArray(st.conditions) && JSON.stringify(st.conditions) !== JSON.stringify(t.conditions || [])) patch.conditions = st.conditions;
+      if (Number.isFinite(st.col) && Number.isFinite(st.row) && (t.col !== st.col || t.row !== st.row)) {
+        if (later.some(msg => msg.undo.tokens?.[tid]?.col != null)) return recent();
+        if (st.landed && (t.col !== st.landed.col || t.row !== st.landed.row)) {
+          showNotif('Ce pion s’est déplacé depuis. Ramène-le sur sa case d’arrivée avant d’annuler.', 'warning');
+          return;
+        }
         patch.col = st.col;
         patch.row = st.row;
       }
-      if (st.spellCooldowns) patch.spellCooldowns = st.spellCooldowns;
-      if (st.pvCombatHp != null) patch.pvCombatHp = st.pvCombatHp;
-      if (st.combatHpEstimate) VS.combatHpEstimates.set(tid, { ...st.combatHpEstimate });
-      else VS.combatHpEstimates.delete(tid);
-      // PM porté par le token (créatures bestiaire / invocations) → rendu.
-      if (st.pm != null)       patch.pm = st.pm;
-      if (st.pmCombat != null) patch.pmCombat = st.pmCombat;
-      await updateDoc(_tokRef(tid), patch).catch(() => {});
-      if (t && patch.spellCooldowns) t.spellCooldowns = patch.spellCooldowns;
-      if (t && patch.col != null && patch.row != null) {
-        Object.assign(t, { col: patch.col, row: patch.row });
-        const dims = _tokenDims(t);
-        VS.tokens[tid]?.shape?.to?.({
-          x: patch.col * CELL + dims.w * CELL / 2,
-          y: patch.row * CELL + dims.h * CELL / 2,
-          duration: .08,
-        });
+      if (!Object.hasOwn(snap,'turnUse') && st.spellCooldowns) patch.spellCooldowns = st.spellCooldowns;
+      if (tid === actor && Array.isArray(snap.counters)) {
+        const restored = restoreCounters(t, snap.counters, VS.session);
+        Object.assign(patch,restored);
       }
-      if (t && st.hp != null) await _setHp(t, st.hp).catch(() => {});
+      const usage = restoreTurnUse(t, snap.turnUse, VS.session, uses);
+      if (Object.keys(usage).length) Object.assign(patch,_stampTurn(t,usage));
+      if (st.pvCombatHp != null && st.pvCombatHp !== t.pvCombatHp) patch.pvCombatHp = st.pvCombatHp;
+      if (st.hp != null && st.hp !== hp) {
+        if (t.characterId) sheet('character', t.characterId, { hp:st.hp });
+        else if (t.npcId) sheet('npc', t.npcId, { hp:st.hp });
+        else patch.hp = st.hp;
+      }
+      if (st.pm != null && st.pm !== pm) {
+        if (t.npcId) sheet('npc', t.npcId, { pmCurrent:st.pm });
+        else if (!t.characterId) patch.pm = st.pm;
+      }
+      if (!t.npcId && !t.characterId && st.pmCombat != null && st.pmCombat !== (t.pmCombat ?? pm)) patch.pmCombat = st.pmCombat;
+      if (Object.keys(patch).length) batch.update(_tokRef(tid),patch);
+      refresh.push(() => {
+        if (st.hp != null && st.hp !== hp) {
+          if (st.combatHpEstimate) VS.combatHpEstimates.set(tid, { ...st.combatHpEstimate });
+          else VS.combatHpEstimates.delete(tid);
+        }
+        const data = VS.tokens[tid]?.data;
+        if (!data) return;
+        Object.assign(data,patch);
+        if (patch.col != null) _vttSetTokenGridPosition(data,patch.col,patch.row);
+        _patchShape(tid);
+      });
     }
-    for (const [cid, st] of Object.entries(snap.chars || {})) {
-      if (st.pm != null) await updateDoc(_chrRef(cid), _charPmPatch(st.pm)).catch(() => {});
+    for (const [cid, original] of Object.entries(snap.chars || {})) {
+      const c = VS.characters[cid];
+      if (!c || !owners.has(cid)) continue;
+      const pm = _charPmCur(c);
+      const st = reversibleFields(original,{pm},later.map(msg => msg.undo.chars?.[cid]));
+      if (!st) return recent();
+      if (st.pm != null && st.pm !== pm) sheet('character', cid, _charPmPatch(st.pm));
     }
-    // Statistiques : réverse le delta enregistré avec l'action (décrémente).
+    for (const {kind,id,patch} of sheets.values()) {
+      batch.update(kind === 'npc' ? _npcRef(id) : _chrRef(id), patch);
+    }
+    batch.update(doc(_logCol(),logId),{actionUndone:true, actionUndoneBy:STATE.user?.uid || null});
+    await batch.commit();
     if (m.statsDelta) applyStatsDelta(m.statsDelta, -1);
-    await updateDoc(doc(_logCol(), logId), { actionUndone: true, actionUndoneBy: STATE.user?.uid || null }).catch(() => {});
+    if (VS.activePage?.id !== page) return;
+    for (const {kind,id,patch} of sheets.values()) {
+      const data = kind === 'npc' ? VS.npcs[id] : VS.characters[id];
+      if (data) Object.assign(data,patch);
+    }
+    refresh.forEach(fn => fn());
     VS.layers.token?.batchDraw();
     fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-    showNotif('↩ Action annulée — position et ressources restaurées', 'success');
-  } catch (e) {
-    console.error('[vtt] undo action', e);
-    showNotif('Annulation échouée', 'error');
+    _renderInspectorSoon();
+    _renderTraySoon();
+    showNotif('Action annulée.', 'success');
+  } catch (error) {
+    console.error('[vtt] annulation de l’action', error);
+    showNotif('Annulation impossible. Vérifie le journal avant de réessayer.', 'error');
+  } finally {
+    _undoInFlight.delete(logId);
   }
 }
 
@@ -16622,50 +17754,6 @@ async function _vttTokenResetBonus(tokenId) {
   });
 }
 
-async function _vttMsSetXp(charId, uid, xp) {
-  if (!_msCanEdit(uid)) return;
-  const c = VS.characters[charId]; if (!c) return;
-  const val = Math.max(0, Math.round(xp));
-  await updateDoc(_chrRef(charId), { exp: val }).catch(() => {});
-  c.exp = val;
-  _renderMiniSheet(uid);
-}
-
-async function _vttMsAddXp(charId, uid, delta) {
-  if (!_msCanEdit(uid)) return;
-  const c = VS.characters[charId]; if (!c) return;
-  const d = Math.round(delta);
-  if (!d || d <= 0) return;
-  const newXp = Math.max(0, (parseInt(c.exp) || 0) + d);
-  await updateDoc(_chrRef(charId), { exp: newXp }).catch(() => {});
-  c.exp = newXp;
-  _renderMiniSheet(uid);
-}
-
-async function _vttMsSetNiveau(charId, uid, niveau) {
-  if (!_msCanEdit(uid)) return;
-  const c = VS.characters[charId]; if (!c) return;
-  const val = Math.max(1, Math.min(20, Math.round(niveau)));
-  await updateDoc(_chrRef(charId), { niveau: val }).catch(() => {});
-  c.niveau = val;
-  _renderMiniSheet(uid);
-}
-
-// Level up : consomme un palier d'XP, monte d'un niveau, conserve l'excédent.
-async function _vttMsLevelUp(charId, uid) {
-  if (!_msCanEdit(uid)) return;
-  const c = VS.characters[charId]; if (!c) return;
-  const niv    = parseInt(c.niveau) || 1;
-  const palier = calcPalier(niv);
-  const xp     = parseInt(c.exp) || 0;
-  if (palier <= 0 || xp < palier) return;
-  const newNiv = niv + 1;
-  const newXp  = xp - palier;                 // excédent reporté sur le niveau suivant
-  await updateDoc(_chrRef(charId), { niveau: newNiv, exp: newXp }).catch(() => {});
-  c.niveau = newNiv;
-  c.exp    = newXp;
-  _renderMiniSheet(uid);
-}
 
 async function _vttMsSetHp(charId, uid, hp) {
   if (!_msCanEditVitals(charId, uid)) return;
@@ -16767,44 +17855,59 @@ function _vttEditToken(id) { return _openStatsModal(VS.tokens[id]?.data??null); 
 // ═══════════════════════════════════════════════════════════════════
 // DÉLÉGATION DE CONTRÔLE — autoriser d'autres joueurs sur son token
 // ═══════════════════════════════════════════════════════════════════
-const _delegationSyncAttempts = new Set();
+const _delegationSyncAttempts = new Map();
+let _delegationTimer;
+function _scheduleDelegationSync() {
+  // Les confirmations des fiches et des pions d'un même lot arrivent
+  // séparément : attendre les deux sans réécrire leurs anciens droits.
+  _delegationTimer ??= setTimeout(_syncOwnedCharacterDelegations, 125);
+}
 
 function _delegatesForCharacterToken(t) {
   const character = t?.characterId ? VS.characters[t.characterId] : null;
-  return character ? getCharacterDelegates(character)
-    : getCharacterDelegates(t);
+  return getCharacterDelegates(Array.isArray(character?.controlDelegates) ? character : t);
 }
 
 // Migration idempotente des délégations historiques, autrefois stockées sur un
 // seul token. La fiche devient la source canonique et tous ses tokens suivent.
-async function _syncOwnedCharacterDelegations() {
+function _syncOwnedCharacterDelegations() {
+  _delegationTimer = null;
   const uid = STATE.user?.uid;
-  if (!uid || !Object.keys(VS.characters || {}).length || !Object.keys(VS.tokens || {}).length) return;
-  for (const character of Object.values(VS.characters)) {
-    if (!STATE.isAdmin && character.uid !== uid) continue;
-    const linked = Object.values(VS.tokens).map(e => e?.data).filter(t => t?.characterId === character.id);
-    if (!linked.length) continue;
-    const merged = [...new Set([
-      ...getCharacterDelegates(character),
-      ...linked.flatMap(t => getCharacterDelegates(t)),
-    ])].sort();
-    const needsCharacter = JSON.stringify(getCharacterDelegates(character).sort()) !== JSON.stringify(merged);
+  if (!_hasLinkedRoster() || !uid) return;
+  const groups = new Map();
+  for (const {data:t} of Object.values(VS.tokens)) {
+    const character = VS.characters[t?.characterId];
+    if (!character || (!STATE.isAdmin && character.uid !== uid)) continue;
+    if (t.ownerId && character.uid && t.ownerId !== character.uid) continue;
+    if (!groups.has(character)) groups.set(character, []);
+    groups.get(character).push(t);
+  }
+  for (const [character, linked] of groups) {
+    // Après la migration, ne jamais réinjecter un délégué retiré de la fiche
+    // depuis un pion de réserve ou un instantané plus ancien.
+    const canonical = Array.isArray(character.controlDelegates);
+    if (STATE.isAdmin && !_playerReserve?.ready && !canonical) continue;
+    const merged = (canonical ? getCharacterDelegates(character)
+      : [...new Set(linked.flatMap(t => getCharacterDelegates(t)))]).sort();
+    const needsCharacter = !canonical && merged.length > 0;
     const tokensToFix = linked.filter(t => (STATE.isAdmin || t.ownerId === uid)
       && JSON.stringify(getCharacterDelegates(t).sort()) !== JSON.stringify(merged));
     if (!needsCharacter && !tokensToFix.length) continue;
-    const signature = `${character.id}:${merged.join(',')}`;
-    if (_delegationSyncAttempts.has(signature)) continue;
-    _delegationSyncAttempts.add(signature);
-    try {
-      const batch = writeBatch(db);
-      if (needsCharacter) batch.update(_chrRef(character.id), { controlDelegates: merged });
-      tokensToFix.forEach(t => batch.update(_tokRef(t.id), { controlDelegates: merged }));
-      await batch.commit();
-      character.controlDelegates = merged;
-      linked.forEach(t => { t.controlDelegates = merged; });
-    } catch (error) {
+    const signature = JSON.stringify([merged, needsCharacter, tokensToFix.map(t => t.id).sort()]);
+    if (_delegationSyncAttempts.get(character.id)?.signature === signature) continue;
+    const attempt = { signature };
+    _delegationSyncAttempts.set(character.id, attempt);
+    const batch = writeBatch(db);
+    if (needsCharacter) batch.update(_chrRef(character.id), { controlDelegates: merged });
+    tokensToFix.forEach(t => batch.update(_tokRef(t.id), { controlDelegates: merged }));
+    batch.commit().then(() => {
+      // Ne bloquer que le travail en cours. Un retrait puis un nouvel
+      // octroi au même joueur ont de nouveau la signature du premier octroi.
+      if (_delegationSyncAttempts.get(character.id) === attempt) _delegationSyncAttempts.delete(character.id);
+    }).catch(error => {
+      // Ne pas boucler sur un refus d'écriture à chaque déplacement.
       console.warn('[VTT] migration délégation personnage', character.id, error);
-    }
+    });
   }
 }
 
@@ -17117,13 +18220,13 @@ function _openStatsModal(t) {
 const _IMPROVISED_NAMES = ['Aldren','Bérénice','Célian','Doria','Esmé','Faolan','Garen','Héloïse','Isarn','Juna','Kaël','Liora','Maëlan','Neria','Orso','Perrine','Quentin','Rhéa','Silas','Tessa'];
 function _vttImproviser() {
   if (!STATE.isAdmin) return;
-  _distributionOpen = true;
-  _vttApplyDistribution();
+  _openDistribution();
   const card = document.getElementById('vtt-improv-card'); if (!card) return;
   const launch = document.getElementById('vtt-improv-launch');
   const opening = card.hidden;
   card.hidden = !opening;
   if (launch) launch.hidden = opening;
+  _vttPlacementView('reserve');
   if (!opening) return;
   const defaultName = _IMPROVISED_NAMES[Math.floor(Math.random()*_IMPROVISED_NAMES.length)];
   const userIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 18c.6-3.2 2.4-5 5.5-5s4.9 1.8 5.5 5M18 8v6M15 11h6"/></svg>';
@@ -17131,15 +18234,15 @@ function _vttImproviser() {
   const targetIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
   const eyeIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12s3-5 9-5 9 5 9 5-3 5-9 5-9-5-9-5Z"/><circle cx="12" cy="12" r="2"/></svg>';
   const eyeOffIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l16 16M10 7.2A10 10 0 0 1 12 7c6 0 9 5 9 5a14 14 0 0 1-2.1 2.6M14.4 14.4A3.4 3.4 0 0 1 9.6 9.6M6.2 9.1A14 14 0 0 0 3 12s3 5 9 5c1 0 1.8-.1 2.6-.4"/></svg>';
-  card.innerHTML = `<header class="vtt-improv-head"><span>${userIcon}</span><h3>Improviser</h3><button type="button" data-vtt-fn="_vttImproviser" aria-label="Fermer">×</button></header>
+  card.innerHTML = `<header class="vtt-improv-head"><span>${userIcon}</span><h3>Improviser un PNJ</h3><button type="button" data-vtt-fn="_vttImproviser" aria-label="Fermer">×</button></header>
     <div class="vtt-improv-identity"><span class="vtt-improv-avatar" id="vtt-improv-avatar">${_esc(defaultName.charAt(0))}</span><div>
-      <label class="vtt-improv-field"><input id="vtt-improv-name" value="${_esc(defaultName)}" placeholder="Nom" autocomplete="off" spellcheck="false" data-vtt-fn="_vttImprovisedIdentity" data-vtt-on="input" data-vtt-args="$value"><button type="button" data-vtt-fn="_vttImprovisedRandomName" title="Nom au hasard">${diceIcon}</button></label>
-      <label class="vtt-improv-field"><input id="vtt-improv-role" placeholder="Rôle, apparence… (optionnel)" autocomplete="off"></label>
+      <label class="vtt-improv-field"><input id="vtt-improv-name" value="${_esc(defaultName)}" aria-label="Nom du figurant" placeholder="Nom" autocomplete="off" spellcheck="false" data-vtt-fn="_vttImprovisedIdentity" data-vtt-on="input" data-vtt-args="$value"><button type="button" data-vtt-fn="_vttImprovisedRandomName" title="Nom au hasard">${diceIcon}</button></label>
+      <label class="vtt-improv-field"><input id="vtt-improv-role" aria-label="Rôle ou apparence" placeholder="Rôle ou apparence" autocomplete="off"></label>
     </div></div>
     <div class="vtt-improv-roles">${['Garde','Marchand','Serviteur','Habitant','Éclaireur'].map(role => `<button type="button" data-vtt-fn="_vttImprovisedRole" data-vtt-args="${role}">${role}</button>`).join('')}</div>
     <div class="vtt-improv-option"><label>Camp</label><div class="vtt-improv-segment"><button type="button" class="active is-npc" data-vtt-fn="_vttImprovisedCamp" data-vtt-args="npc">PNJ</button><button type="button" class="is-enemy" data-vtt-fn="_vttImprovisedCamp" data-vtt-args="enemy">Ennemi</button></div><input id="vtt-improv-camp" type="hidden" value="npc"></div>
-    <div class="vtt-improv-option vtt-improv-template" hidden><label>Gabarit</label><div class="vtt-improv-segment"><button type="button" data-vtt-fn="_vttImprovisedTier" data-vtt-args="minion">Sbire <small>7</small></button><button type="button" class="active" data-vtt-fn="_vttImprovisedTier" data-vtt-args="standard">Standard <small>15</small></button><button type="button" data-vtt-fn="_vttImprovisedTier" data-vtt-args="tough">Coriace <small>30</small></button></div><input id="vtt-improv-template" type="hidden" value="standard"></div>
-    <div class="vtt-improv-option"><label>Nombre</label><div class="vtt-improv-step"><button type="button" data-vtt-fn="_vttImprovisedCount" data-vtt-args="-1" aria-label="Retirer un figurant">−</button><input id="vtt-improv-count" type="number" min="1" max="12" value="1" aria-label="Nombre de figurants"><button type="button" data-vtt-fn="_vttImprovisedCount" data-vtt-args="1" aria-label="Ajouter un figurant">+</button></div><span></span><div class="vtt-improv-visibility"><button type="button" class="active" data-vtt-fn="_vttImprovisedVisibility" data-vtt-args="visible" title="Visible des joueurs">${eyeIcon}</button><button type="button" data-vtt-fn="_vttImprovisedVisibility" data-vtt-args="hidden" title="Caché aux joueurs">${eyeOffIcon}Caché</button></div><input id="vtt-improv-visible" type="checkbox" checked hidden></div>
+    <div class="vtt-improv-option vtt-improv-template" hidden><label>Gabarit</label><div class="vtt-improv-segment"><button type="button" data-vtt-fn="_vttImprovisedTier" data-vtt-args="minion">Sbire <small>7 PV</small></button><button type="button" class="active" data-vtt-fn="_vttImprovisedTier" data-vtt-args="standard">Standard <small>15 PV</small></button><button type="button" data-vtt-fn="_vttImprovisedTier" data-vtt-args="tough">Coriace <small>30 PV</small></button></div><input id="vtt-improv-template" type="hidden" value="standard"></div>
+    <div class="vtt-improv-option"><label>Nombre</label><div class="vtt-improv-step"><button type="button" data-vtt-fn="_vttImprovisedCount" data-vtt-args="-1" aria-label="Retirer un figurant">−</button><input id="vtt-improv-count" type="number" min="1" max="12" value="1" aria-label="Nombre de figurants"><button type="button" data-vtt-fn="_vttImprovisedCount" data-vtt-args="1" aria-label="Ajouter un figurant">+</button></div><span></span><div class="vtt-improv-visibility"><button type="button" class="active" data-vtt-fn="_vttImprovisedVisibility" data-vtt-args="visible" aria-label="Visible des joueurs" title="Visible des joueurs">${eyeIcon}</button><button type="button" data-vtt-fn="_vttImprovisedVisibility" data-vtt-args="hidden" title="Caché aux joueurs">${eyeOffIcon}Caché</button></div><input id="vtt-improv-visible" type="checkbox" checked hidden></div>
     <div class="vtt-improv-actions"><button type="button" class="vtt-improv-place" data-vtt-fn="_vttAimImprovised">${targetIcon}Poser sur la carte</button><button type="button" data-vtt-fn="_vttConfirmImprovised">Au centre</button></div>`;
   card.querySelector('input')?.focus();
 }
@@ -17195,25 +18298,60 @@ function _vttImprovisedDraft() {
     role,
     type,
     stats:{ minion:[7,11], standard:[15,13], tough:[30,15] }[template] || [15,13],
-    count:Math.max(1, Math.min(12, Number(document.getElementById('vtt-improv-count')?.value) || 1)),
+    count:Math.max(1, Math.min(12, Math.trunc(document.getElementById('vtt-improv-count')?.value) || 1)),
     visible:!!document.getElementById('vtt-improv-visible')?.checked,
   };
 }
 function _vttAimImprovised() {
   if (!STATE.isAdmin || !VS.activePage) return showNotif('Ouvre une scène avant de placer un figurant.', 'error');
-  _regiePlacement = { kind:'improvised', ..._vttImprovisedDraft(), index:0, label:'Placer un figurant' };
-  _vttRefreshRegiePlacement();
+  const draft = _vttImprovisedDraft();
+  _startRegiePlacement({ kind:'improvised', ...draft, index:0, label:draft.name });
 }
+function _improvisedToken(placement, pageId, cell, index) {
+  return {
+    name:placement.count > 1 ? `${placement.name} ${index + 1}` : placement.name,
+    role:placement.role,
+    improvised:true,
+    type:placement.type,
+    characterId:null, npcId:null, beastId:null, ownerId:null,
+    pageId, ...cell,
+    visible:placement.visible,
+    hp:placement.stats[0], hpMax:placement.stats[0], defense:placement.stats[1],
+    attackDice:placement.type === 'enemy' ? '1d6' : null,
+    movement:4, range:1, imageUrl:null,
+    movedThisTurn:false, attackedThisTurn:false, bonusActionThisTurn:false, reactionThisTurn:false,
+    createdAt:serverTimestamp(),
+  };
+}
+
 async function _vttConfirmImprovised() {
-  if (!STATE.isAdmin || !VS.activePage) return showNotif('Ouvre une scène avant de placer un figurant.', 'error');
-  const { name, role, type, stats, count, visible } = _vttImprovisedDraft();
+  const pageId = VS.activePage?.id;
+  if (!STATE.isAdmin || !pageId) return showNotif('Ouvre une scène avant de placer un figurant.', 'error');
+  const input = document.getElementById('vtt-improv-name');
+  if (!input || input.dataset.placing) return;
+  const draft = _vttImprovisedDraft();
+  const cells = _vttPlacementCells(Array.from({ length:draft.count }, () => ({})));
+  if (!cells.length) return;
+  if (_regiePlacement) _vttCancelRegiePlacement();
   const batch = writeBatch(db);
-  for (let index = 0; index < count; index++) {
-    const ref = doc(_toksCol());
-    batch.set(ref, { name:count > 1 ? `${name} ${index + 1}` : name, role, improvised:true, type, characterId:null, npcId:null, beastId:null, ownerId:null, pageId:VS.activePage.id, col:Math.min(VS.activePage.cols - 1, Math.floor(VS.activePage.cols / 2) + index), row:Math.floor(VS.activePage.rows / 2), visible, hp:stats[0], hpMax:stats[0], defense:stats[1], attackDice:type === 'enemy' ? '1d6' : null, movement:4, range:1, imageUrl:null, movedThisTurn:false, attackedThisTurn:false, bonusActionThisTurn:false, reactionThisTurn:false, createdAt:serverTimestamp() });
+  cells.forEach((cell, index) => {
+    batch.set(doc(_toksCol()), _improvisedToken(draft, pageId, cell, index));
+  });
+  input.dataset.placing = '1';
+  const actions = document.querySelectorAll('.vtt-improv-actions button');
+  actions.forEach(button => { button.disabled = true; });
+  try {
+    await batch.commit();
+    if (!input.isConnected || pageId !== VS.activePage?.id) return;
+    _vttCloseImproviser();
+    showNotif(`${plural(draft.count, 'figurant')} placé${draft.count > 1 ? 's' : ''}.`, 'success');
+  } catch (error) {
+    console.error('[vtt] improvisation', error);
+    showNotif('Impossible de placer le figurant.', 'error');
+  } finally {
+    delete input.dataset.placing;
+    actions.forEach(button => { button.disabled = false; });
   }
-  try { await batch.commit(); _vttCloseImproviser(); showNotif(`${plural(count, 'figurant')} placé${count > 1 ? 's' : ''}.`, 'success'); }
-  catch (error) { console.error('[vtt] improvisation', error); showNotif('Impossible de placer le figurant.', 'error'); }
 }
 
 async function _vttPromoteImprovised(tokenId, destination = '') {
@@ -17304,7 +18442,7 @@ async function _vttDuplicateToken(tokenId) {
 }
 
 // Placer une instance depuis le bestiaire (crée + place sur la page active)
-async function _vttPlaceFromBestiary(beastId, cell = null) {
+async function _vttPlaceFromBestiary(beastId, cell = null, visible = true) {
   if (!STATE.isAdmin) return;
   if (!VS.activePage) return showNotif('Aucune page active — ouvre une page d\'abord','error');
   const b=VS.bestiary[beastId]; if (!b) return;
@@ -17314,11 +18452,8 @@ async function _vttPlaceFromBestiary(beastId, cell = null) {
   if (!cell) { _vttArmBestiaryPlacement(beastId); return; }
   // Purger les tokens fantômes (anciens auto-créés, non placés, non modifiés)
   const ghosts=Object.values(VS.tokens).filter(e=>e.data.beastId===beastId&&!e.data.pageId&&e.data.hp==null);
-  if (ghosts.length) {
-    const batch=writeBatch(db);
-    ghosts.forEach(g=>batch.delete(_tokRef(g.data.id)));
-    await batch.commit().catch(()=>{});
-  }
+  const batch = writeBatch(db);
+  ghosts.forEach(g => batch.delete(_tokRef(g.data.id)));
   // Numérotation d'après les créatures de ce bestiaire PRÉSENTES SUR LA PAGE
   // COURANTE : supprimer/retirer une créature libère son numéro → le compteur se
   // "réinitialise" naturellement (Loup 1, 2… repartent de 1 quand la page est vidée),
@@ -17327,26 +18462,25 @@ async function _vttPlaceFromBestiary(beastId, cell = null) {
   const usedNums=new Set(active.map(e=>{const m=(e.data.name||'').match(/\s(\d+)$/);return m?parseInt(m[1]):1;}));
   let num=1; while(usedNums.has(num))num++;
   const name=num===1?(b.nom||'Créature'):`${b.nom} ${num}`;
-  const sw = Math.max(1, Math.min(5, b.tokenW || b.tokenSize || 1));
-  const sh = Math.max(1, Math.min(5, b.tokenH || b.tokenSize || 1));
-  // `cell` fourni = drop à l'emplacement voulu ; sinon clic → centre décalé par le
-  // nombre de créatures déjà posées (évite l'empilement).
-  const cx = cell ? cell.col : Math.floor(VS.activePage.cols/2) + active.length;
-  const cy = cell ? cell.row : Math.floor(VS.activePage.rows/2);
-  const ref=doc(_toksCol());
-  await setDoc(ref,{
+  const target = manualPlacement(VS.activePage, _tokenDims({beastId}), cell);
+  if (!target) return showNotif('Cette créature dépasse la taille de la scène.', 'warning');
+  batch.set(doc(_toksCol()), {
     name, type:'enemy',
     characterId:null, npcId:null, beastId,
     ownerId:null,
     pageId:VS.activePage.id,
-    col:Math.max(0,Math.min(VS.activePage.cols-sw,cx)),
-    row:Math.max(0,Math.min(VS.activePage.rows-sh,cy)),
-    visible:_regiePlacement?.kind === 'beast' ? _regiePlacement.visible : true,
+    ...target,
+    visible,
     imageUrl:null, movement:null, range:1, attack:null, defense:null,
     hp:null, hpMax:null,
     movedThisTurn:false, attackedThisTurn:false, bonusActionThisTurn:false, reactionThisTurn:false,
     createdAt:serverTimestamp(),
-  }).catch(()=>showNotif('Erreur placement','error'));
+  });
+  try { await batch.commit(); }
+  catch (error) {
+    console.warn('[vtt] placement bestiaire', error);
+    showNotif('Erreur de placement.', 'error');
+  }
 }
 
 // Supprimer définitivement un token ennemi
@@ -17423,8 +18557,17 @@ async function _handleUpload(file) {
 
 // ── Outil + clavier ─────────────────────────────────────────────────
 function _setTool(tool) {
+  _cancelPingHold();
+  const afterSignal = VS.tool === 'signal' && tool === 'select';
+  if (_signalTarget) {
+    _signalTarget.hidden = tool !== 'signal';
+    _signalTarget.textContent = '';
+  }
+  if (tool === 'signal') _signalKind = 'here';
+  if (tool === 'select') _showTableTools(false);
+  if (VS.mapMode) _setMapMode(false);
   VS.tool = tool;
-  _vttToolPanel = ['ruler','draw','walls'].includes(tool) ? tool : null;
+  _vttToolPanel = ['ruler','draw','walls','signal'].includes(tool) ? tool : null;
   document.querySelectorAll('.vtt-tool[data-tool]').forEach((b) => {
     const active = b.dataset.tool === tool;
     b.classList.toggle('active', active);
@@ -17439,10 +18582,10 @@ function _setTool(tool) {
   else if (VS.activePage) fogRenderWalls(VS.activePage, STATE.isAdmin); // quitter édition → redraw normal
   // Règle : effacer si on quitte
   if (tool !== 'ruler') { _clearRuler(); _hideRulerHover(); }
-  // Polygone : abandonner un tracé en cours si on quitte le dessin
-  if (tool !== 'draw') _polyCancel();
+  if (tool !== 'draw') _cancelInkGesture();
   // Désélection annotation si on quitte le mode select
   if (tool !== 'select') _deselectAnnot();
+  if (afterSignal && VS.selected) _refreshRanges(VS.selected);
   _updateTokenDraggable();
   // Draggability des annotations
   _updateAnnotDraggable();
@@ -17497,7 +18640,14 @@ async function _vttPasteClipboard() {
       data.x = (data.x || 0) + D; data.y = (data.y || 0) + D;
     }
     const nid = 'a' + Date.now() + Math.random().toString(36).slice(2, 5);
-    try { await setDoc(_annotRef(nid), data); _pushDrawHistory(nid); nAnnot++; }
+    try {
+      await setDoc(_annotRef(nid), data);
+      if (pg.id === VS.activePage?.id) {
+        _drawHistory.record(pg.id, true, [{ id:nid, data }]);
+        _syncInkActions();
+      }
+      nAnnot++;
+    }
     catch (e) { console.error('[vtt] paste annot', e); }
   }
 
@@ -17531,6 +18681,26 @@ async function _vttPasteClipboard() {
 // Échap : ferme le premier panneau flottant ouvert (dés, musique, butin,
 // repos, émotes) ou le HUD d'action. Renvoie true si quelque chose a été fermé.
 function _vttEscapeCloseFloaters() {
+  if (VS.mapMode) {
+    const stack = document.getElementById('vtt-map-stack');
+    if (stack && !stack.hidden) { stack.hidden = true; renderMapStack(); return true; }
+    if (VS.mapFocus) { clearMapFocus(); return true; }
+  }
+  if (_slideOpen && (!_slidePinned || !_journalFits() || document.getElementById('vtt-slide')?.contains(document.activeElement))) {
+    if (_slidePinned && _journalFits()) document.activeElement?.blur();
+    else _vttSlideClose();
+    return true;
+  }
+  if (document.getElementById('vtt-order')?.hidden === false) {
+    _vttToggleOrderPanel();
+    return true;
+  }
+  const more = document.getElementById('vtt-more');
+  if (more?.getAttribute('aria-expanded') === 'true') {
+    more.setAttribute('aria-expanded', 'false');
+    more.focus();
+    return true;
+  }
   const scenePopover = document.getElementById('vtt-scene-popover');
   if (scenePopover && !scenePopover.hidden) { _vttReelAll(); return true; }
   const panels = [
@@ -17551,16 +18721,21 @@ function _vttEscapeCloseFloaters() {
     document.querySelector('.vtt-emote-trigger')?.focus({ preventScroll: true });
     return true;
   }
-  if (document.getElementById('vtt-action-hud')?.classList.contains('show'))    { _hideActBar();      return true; }
+  if (document.getElementById('vtt-action-hud')?.classList.contains('show')) { _closeActionModal(); return true; }
+  if (document.getElementById('vtt-pocket')?.getAttribute('aria-expanded') === 'true') { _vttTogglePocket(); return true; }
+  if (_distributionOpen) { _vttDistributionClose(); return true; }
+  if (VS.mapMode || (VS.tool === 'select' && document.getElementById('vtt-map-tools')?.hidden === false)) {
+    _closeTableTools();
+    return true;
+  }
   return false;
 }
 
-async function _vttConfirmDeleteMapImage() {
+async function _vttConfirmDeleteMapImage(imageId = VS.selImg) {
   const page = VS.activePage;
-  const imageId = VS.selImg;
   if (!STATE.isAdmin || !page || !imageId || !VS.mapMode) return false;
   const image = (page.backgroundImages || []).find(entry => entry.id === imageId);
-  if (!image) return false;
+  if (!image || image.placementLocked) return false;
   if (!await confirmModal('Retirer cette image de la carte ?', {
     title: 'Image de carte',
     confirmLabel: 'Retirer',
@@ -17568,13 +18743,20 @@ async function _vttConfirmDeleteMapImage() {
   })) return false;
 
   try {
-    const images = (page.backgroundImages || []).filter(entry => entry.id !== imageId);
+    if (!STATE.isAdmin || VS.activePage?.id !== page.id || !VS.mapMode) return false;
+    const current = VS.activePage.backgroundImages || [];
+    if (!current.some(entry => entry.id === imageId && !entry.placementLocked)) return false;
+    const baseRemoved = sceneBackdrop(current)?.id === imageId;
+    const images = (baseRemoved ? withSceneImageRoles(current) : current).filter(entry => entry.id !== imageId);
     await updateDoc(_pgRef(page.id), { backgroundImages: images });
-    VS.selImg = null;
-    VS.imgTr?.nodes([]);
-    VS.imgTrFg?.nodes([]);
-    VS.layers.map?.batchDraw();
-    VS.layers.mapFg?.batchDraw();
+    if (VS.activePage?.id === page.id && VS.selImg === imageId) {
+      clearMapFocus();
+      VS.selImg = null;
+      VS.imgTr?.nodes([]);
+      VS.imgTrFg?.nodes([]);
+      VS.layers.map?.batchDraw();
+      VS.layers.mapFg?.batchDraw();
+    }
     showNotif('Image retirée de la carte.', 'success');
     return true;
   } catch (error) {
@@ -17584,73 +18766,142 @@ async function _vttConfirmDeleteMapImage() {
   }
 }
 
-let _vttFinderItems = [];
-let _vttFinderIndex = 0;
-function _vttFinderCatalog(query = '') {
-  const q = _norm(query);
-  const matches = text => !q || _searchIncludes(text, q);
-  const now = Date.now();
-  const pages = Object.values(VS.pages || {}).filter(page => matches(`${page.name || ''} ${page.folder || ''}`)).map(page => ({ kind:'scene', id:page.id, title:page.name || 'Scène', meta:page.folder || 'Sans dossier', image:_pageThumbUrl(page), badge:page.id === VS.session?.activePageId ? 'Joueurs' : (page.id === VS.activePage?.id ? 'Aperçu' : '') }));
-  const seen = new Set();
-  const people = Object.values(VS.tokens || {}).map(entry => entry?.data).filter(token => {
-    if (!token || seen.has(_tokenEntityKey(token) || token.id)) return false;
-    seen.add(_tokenEntityKey(token) || token.id);
-    const live = _live(token);
-    return matches(`${live.displayName || token.name || ''} ${token.role || ''} ${VS.pages?.[token.pageId]?.name || ''}`) && (q || token.pageId === VS.activePage?.id || (token.ownerId && VS.presence?.[token.ownerId] && now - (VS.presence[token.ownerId].lastSeen || 0) < PRESENCE_TTL_MS));
-  }).map(token => { const live = _live(token); return { kind:'token', id:token.id, title:live.displayName || token.name || 'Personnage', meta:token.pageId === VS.activePage?.id ? 'Sur cette scène' : (VS.pages?.[token.pageId]?.name ? `Sur ${VS.pages[token.pageId].name}` : 'À placer'), image:live.displayImage || '', badge:token.type === 'player' ? 'Joueur' : token.type === 'enemy' ? 'Créature' : token.improvised ? 'Figurant' : 'PNJ' }; });
-  const beasts = q ? Object.values(VS.bestiary || {}).filter(beast => matches(`${beast.nom || ''} ${beast.type || beast.famille || ''}`)).map(beast => ({ kind:'beast', id:beast.id, title:beast.nom || 'Créature', meta:beast.type || beast.famille || 'Bestiaire', image:normalizeImageUrl(beast.imageUrl || beast.photoURL || beast.photo || beast.avatar || beast.portraitUrl || ''), badge:'Placer' })) : [];
-  const maps = q ? _sceneDraftImages().filter(image => matches(`${image.name || ''} ${image.sourcePath || ''}`)).map(image => ({ kind:'map', id:image.id, title:image.name || 'Carte', meta:'Créer une scène avec cette carte', image:resolveMapImageUrl(image), badge:'Carte' })) : [];
-  const shortcuts = q ? [{ kind:'improv', id:q, title:`Improviser « ${query.trim()} »`, meta:'Créer un figurant sur la scène', badge:'N' }, { kind:'new-scene', id:q, title:`Nouvelle scène « ${query.trim()} »`, meta:'Choisir ensuite une carte', badge:'＋' }] : [];
-  return [...pages, ...people, ...beasts, ...maps, ...shortcuts].slice(0, 40);
+let _finder = null;
+
+function _vttFinderCatalog(scope, query) {
+  const local = scope === 'table';
+  const pages = scope === 'scene' || local ? Object.values(VS.pages || {}).map(page => ({
+    kind:'scene', id:page.id, title:page.name || 'Scène', meta:page.folder || 'Sans dossier',
+    image:_pageThumbUrl(page), badge:page.id === VS.session?.activePageId ? 'Joueurs' : (page.id === VS.activePage?.id ? 'Aperçu' : 'Ouvrir'),
+  })) : [];
+  const people = [];
+  if (local || scope === 'npc') {
+    // Si une ancienne réserve contient un doublon, préférer le pion sur la scène.
+    const all = Object.values(VS.tokens || {}).map(e => e?.data).filter(Boolean);
+    const here = t => t.pageId === VS.activePage?.id;
+    const seen = new Set();
+    for (const token of all.sort((a,b) => +here(b) - +here(a))) {
+      if (!local && token.type !== 'npc' && !token.improvised) continue;
+      const key = _tokenEntityKey(token) || token.id;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const player = VS.characters?.[token.characterId];
+      const npc = VS.npcs?.[token.npcId];
+      const {owner,active,relayed} = token.type === 'player'
+        ? tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence) : {};
+      const where = here(token) ? 'Sur cette scène' : !token.pageId ? 'Réserve'
+        : VS.pages?.[token.pageId]?.name || 'Autre scène';
+      const kind = token.type === 'player' ? 'Joueur' : token.type === 'enemy' ? 'Créature' : token.improvised ? 'Figurant' : 'PNJ';
+      const live = _live(token);
+      people.push({
+        kind:'token', id:token.id, title:live.displayName || token.name || 'Personnage',
+        keywords:[kind,owner,token.role,player?.classe,npc?.metier,npc?.lieu,npc?.role].filter(Boolean).join(' '),
+        meta:`${relayed ? `${active} (relais)` : active || kind} · ${where}`, image:live.displayImage || '',
+        badge:here(token) ? 'Sélectionner' : token.pageId ? 'Déplacer' : 'Placer',
+      });
+    }
+  }
+  const beasts = scope === 'beast' || (query && local) ? Object.values(VS.bestiary || {}).map(beast => ({
+    kind:'beast', id:beast.id, title:beast.nom || 'Créature', meta:beast.type || beast.famille || 'Bestiaire',
+    image:normalizeImageUrl(beast.imageUrl || beast.photoURL || beast.photo || beast.avatar || beast.portraitUrl || ''),
+    badge:'Placer',
+  })) : [];
+  const maps = scope === 'map' || (query && local) ? _sceneDraftImages().map(image => ({
+    kind:'map',id:image.id, title:image.name || _scenePrettyName(image.sourcePath || '') || 'Carte',
+    keywords:image.sourcePath, meta:'Créer une scène avec cette carte', image:resolveMapImageUrl(image), badge:'Préparer',
+  })) : [];
+  return [...people,...pages,...beasts,...maps];
 }
-function _vttFinderRender(query = '') {
-  const list = document.getElementById('vtt-finder-list'); if (!list) return;
-  _vttFinderItems = _vttFinderCatalog(query);
-  _vttFinderIndex = Math.min(_vttFinderIndex, Math.max(0, _vttFinderItems.length - 1));
-  list.innerHTML = _vttFinderItems.length ? _vttFinderItems.map((item, index) => `<button type="button" class="${index === _vttFinderIndex ? 'active' : ''}" data-vtt-fn="_vttFinderPick" data-vtt-args="${index}">${item.image ? `<img src="${_esc(item.image)}" alt="">` : `<i>${item.kind === 'scene' ? '▣' : item.kind === 'map' ? '▧' : item.kind === 'token' || item.kind === 'beast' ? '♟' : '＋'}</i>`}<span><b>${_esc(item.title)}</b><small>${_esc(item.meta || '')}</small></span>${item.badge ? `<em>${_esc(item.badge)}</em>` : ''}</button>`).join('') : '<p>Aucun résultat</p>';
-}
+
+function _refreshFinderIfOpen() { _finder?.refresh(); }
+
 function _vttFinderOpen() {
   if (!STATE.isAdmin) return;
-  let overlay = document.getElementById('vtt-finder');
-  if (overlay) { overlay.remove(); return; }
-  overlay = document.createElement('div');
-  overlay.id = 'vtt-finder'; overlay.className = 'vtt-finder';
-  overlay.innerHTML = `<button type="button" class="vtt-finder-scrim" data-vtt-fn="_vttFinderClose" aria-label="Fermer"></button><section role="dialog" aria-modal="true" aria-label="Recherche rapide"><header><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><input id="vtt-finder-input" type="search" placeholder="Scène, personnage, PNJ, créature, carte…" autocomplete="off"><kbd>Échap</kbd></header><div id="vtt-finder-list"></div><footer><span><kbd>↑</kbd><kbd>↓</kbd> naviguer</span><span><kbd>↵</kbd> ouvrir ou placer</span><span><kbd>Maj</kbd>+<kbd>↵</kbd> ouvrir et envoyer</span></footer></section>`;
-  document.getElementById('vtt-root')?.appendChild(overlay);
-  const input = overlay.querySelector('input');
-  input.addEventListener('input', () => { _vttFinderIndex = 0; _vttFinderRender(input.value); });
-  input.addEventListener('keydown', event => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); _vttFinderIndex = (_vttFinderIndex + (event.key === 'ArrowDown' ? 1 : -1) + Math.max(1, _vttFinderItems.length)) % Math.max(1, _vttFinderItems.length); _vttFinderRender(input.value); }
-    else if (event.key === 'Enter') { event.preventDefault(); _vttFinderPick(String(_vttFinderIndex), event); }
-    else if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); _vttFinderClose(); }
+  if (_finder) return _vttFinderClose();
+  _finder = openTableFinder(document.getElementById('vtt-root'), {
+    collect:_vttFinderCatalog, dismiss:_vttFinderClose,
+    requestNpc:(query, limit) => _requestNpcReserve('npc', query, limit),
+    requestPlayers:_playerReserveStatus,
+    loadScope(scope) {
+      if (scope === 'scene') return _requestSceneCatalog();
+      if (scope === 'beast') return _loadBestiaryCatalog().then(() => _bestiaryCatalogLoaded);
+    },
+    pick:(item,event) => _vttFinderPick(item,event).catch(e => _vttReportActionFailure('recherche', e)),
   });
-  _vttFinderRender(''); input.focus();
 }
-function _vttFinderClose() { document.getElementById('vtt-finder')?.remove(); }
-async function _vttFinderPick(index, event = null) {
-  const item = _vttFinderItems[Number(index) || 0]; if (!item) return;
-  _vttFinderClose();
+function _vttFinderClose(restoreFocus = true) {
+  _finder?.close(restoreFocus);
+  _finder = null;
+}
+async function _vttFinderPick(item, event) {
+  if (!STATE.isAdmin || !item) return;
+  _vttFinderClose(false);
   if (item.kind === 'scene') { await _switchPage(item.id); if (event?.shiftKey) await _vttSendToPage(item.id); return; }
   if (item.kind === 'token') { const token = VS.tokens?.[item.id]?.data; if (token?.pageId === VS.activePage?.id) _vttSelectFromTray(item.id); else await _vttPlace(item.id); return; }
   if (item.kind === 'beast') { await _vttPlaceFromBestiary(item.id); return; }
-  if (item.kind === 'map') { _vttAddPage(); _vttSceneDraftPick(item.id); return; }
+  if (item.kind === 'map') { await _vttAddPage(); _vttSceneDraftPick(item.id); return; }
   if (item.kind === 'improv') { _vttImproviser(); const input = document.getElementById('vtt-improv-name'); if (input) input.value = item.id; return; }
-  if (item.kind === 'new-scene') { _vttAddPage(); const input = document.getElementById('vtt-scene-draft-name'); if (input) input.value = item.id; }
+  if (item.kind === 'new-scene') { await _vttAddPage(); const input = document.getElementById('vtt-scene-draft-name'); if (input) input.value = item.id; }
+}
+
+// On mémorise le pion et le round à l'appui, pas au relâchement. Tout
+// glissement, raccourci combiné, changement de tour ou visée annule le geste.
+function _actionKeysBlocked() {
+  return VS.tool !== 'select' || VS.mapMode || VS.selectedMulti.size || _regiePlacement ||
+    _mtCtx || _zoneCtx || _aimOpt || _selfCtx || _middlePanActive ||
+    _vttToolPanel === 'keys' || document.querySelector(
+      '#modal-overlay.show,#vtt-finder,#vtt-band-panel,.vtt-emote-wheel,.vtt-ping-wheel,' +
+      '#vtt-emote-picker.open,#vtt-ms-pop,[role="dialog"][data-open="1"],#vtt-mini-panel.open:focus-within'
+    );
+}
+
+function _prepareFinishTurn() {
+  const token = finishTurnActor();
+  if (!token || _actionKeysBlocked() || document.querySelector('#vtt-action-hud.show')) return null;
+  const { id } = token, selected = VS.selected, combat = VS.session.combat;
+  const roundKey = finishTurnKey(combat), done = isTurnFinished(token, combat);
+  const started = performance.now();
+  return () => {
+    if (performance.now() - started > 550 || selected !== VS.selected ||
+        combat.activeTokenId !== VS.session?.combat?.activeTokenId || _actionKeysBlocked() || document.querySelector('#vtt-action-hud.show')) return;
+    if (selected && selected !== id) {
+      showNotif('Sélectionne le pion dont c’est le tour pour terminer avec Espace.', 'info');
+      return;
+    }
+    void _vttFinishTurn(id, roundKey, done);
+  };
 }
 
 function _keyHandler(e) {
+  if (e.target?.id === 'vtt-ms-edit-progress') return; // entrée / Échap gérés par l’édition en place
+  if (e.target?.closest?.('.vtt-ribbon-track') && ['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
   if (!document.getElementById('vtt-canvas-wrap')) return;
   const typingTarget = _vttIsTypingTarget(e.target);
+  if (document.getElementById('vtt-scene-popover')?.hidden === false) {
+    // Le navigateur traite sa propre saisie, Tab et Entrée ; ne pas déplacer un pion dessous.
+    if (e.key === 'Escape' && !document.getElementById('vtt-ctx-menu') && !document.getElementById('modal-overlay')?.classList.contains('show')) {
+      e.preventDefault();
+      _vttReelAll();
+    }
+    return;
+  }
+  if (document.getElementById('vtt-band-panel')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeBandPanel(true); }
+    return;
+  }
 
   // Échap : traité AVANT le filtre de saisie, pour fermer un panneau dont le
   // champ de recherche a le focus (émotes, dés, musique…).
   if (e.key === 'Escape') {
-    if (_regiePlacement) { _vttCancelRegiePlacement(); e.preventDefault(); return; }
     // La recherche de table est prioritaire : Échap la ferme sans modifier
     // l'outil actif, la sélection ou le focus du plateau derrière elle.
     if (document.getElementById('vtt-finder')) { _vttFinderClose(); e.preventDefault(); return; }
+    if (_regiePlacement) { _vttCancelRegiePlacement(); e.preventDefault(); return; }
     // a) Modale ouverte → la modale gère sa propre fermeture (ne pas désélectionner derrière).
     if (document.getElementById('modal-overlay')?.classList.contains('show')) return;
+    if (e.target.matches?.('[data-marker-label]')) return;
+    if (e.target.id === 'vtt-chat-query') { _vttChatSearch(true); e.preventDefault(); return; }
+    if (VS.tool === 'signal') { _closeTableTools(); e.preventDefault(); return; }
     // Le panneau des raccourcis est purement informatif : il se ferme avant
     // toute annulation d'action sur la carte.
     if (_vttToolPanel === 'keys') {
@@ -17658,21 +18909,36 @@ function _keyHandler(e) {
       e.preventDefault();
       return;
     }
-    // b) Visée en cours → écouteur dédié (_aimCancel) s'en charge.
-    if (_aimOpt || _aimSrcId) return;
+
+    if (e.target.closest?.('#vtt-action-hud')) {
+      e.preventDefault();
+      _closeActionModal();
+      return;
+    }
     // La mini-fiche ferme d'abord son popover, puis elle-même hors saisie.
     if (_vttMsEscape(!typingTarget)) { e.preventDefault(); return; }
     // c) Fermer un panneau flottant / le HUD d'action (même si un de leurs champs a le focus).
     if (_vttEscapeCloseFloaters()) { e.preventDefault(); if (typeof e.target.blur === 'function') e.target.blur(); return; }
+    if (fogTestingSight()) { e.preventDefault(); _vttTestSight('exit'); return; }
     // d) Focus dans un champ de saisie hors panneau (chat, notes…) → on se contente de blur.
     if (typingTarget) { if (typeof e.target.blur === 'function') e.target.blur(); return; }
-    // d-bis) Polygone en cours → annuler le tracé (sans quitter l'outil dessin).
-    if (_polyActive) { _polyCancel(); e.preventDefault(); return; }
+    if (_zoneCtx || _selfCtx || _mtCtx || _aimOpt) {
+      e.preventDefault();
+      if (_zoneCtx) _zoneCancel();
+      else if (_selfCtx) _selfMoveCancel();
+      else if (_mtCtx) _mtCancel();
+      else _aimCancel();
+      return;
+    }
+    if (_drawing || _erasing || _polyActive) { _cancelInkGesture(); e.preventDefault(); return; }
+    if (VS.tool === 'walls' && fogCancelStroke()) { e.preventDefault(); return; }
     // e) Outil ≠ sélection → revenir à l'outil sélection.
     if (VS.tool !== 'select') { _setTool('select'); e.preventDefault(); return; }
     // f) Désélectionner tokens ET dessins.
     if (VS.selected || VS.selectedMulti.size || _selectedAnnotId || _selectedAnnotIds.size) {
       _deselect(); _deselectAnnot(); e.preventDefault();
+    } else if (document.getElementById('vtt-root')?.hasAttribute('data-immersion')) {
+      _toggleImmersion(); e.preventDefault();
     }
     return;
   }
@@ -17681,7 +18947,37 @@ function _keyHandler(e) {
     e.preventDefault(); e.stopImmediatePropagation(); _vttFinderOpen(); return;
   }
   // Les autres raccourcis restent ignorés quand la frappe vise un champ.
-  if (typingTarget) return;
+  if (typingTarget || document.getElementById('modal-overlay')?.classList.contains('show')) return;
+  if (_finder) return;
+  if (fogTestingSight() && (e.ctrlKey || e.metaKey) && /^[yz]$/i.test(e.key)) { e.preventDefault(); return; }
+  const command = actionKey(e);
+  if (command && !_actionKeysBlocked()) {
+    const id = VS.selected || document.getElementById('vtt-inspector')?.dataset.tokenId;
+    if (!id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    Promise.resolve(_vttActBarCat(id, command.category, command.slot))
+      .catch(error => _vttReportActionFailure('Raccourci', error));
+    return;
+  }
+  // La recherche et les raccourcis du choix d’action priment sur la distribution
+  // et la sélection de pions, même lorsque le MJ garde les deux volets ouverts.
+  if (e.target.closest?.('#vtt-action-hud:not(.is-collapsed)') && /^(?:\/|ArrowUp|ArrowDown|[1-9])$/.test(e.key)) return;
+  if ((_mtCtx || _zoneCtx) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === 'Enter' && !e.target.closest?.('button, a, [role="button"]')) {
+      e.preventDefault();
+      if (!e.repeat) { if (_zoneCtx) _zoneValidate(); else _mtValidate(); }
+      return;
+    }
+    if (_zoneCtx && ['r', 'R', 'Backspace', 'Delete'].includes(e.key)) {
+      e.preventDefault();
+      if (!e.repeat) { if (e.key.toLowerCase() === 'r') _zoneRotate(); else _zoneUndoLast(); }
+      return;
+    }
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && e.key.toLowerCase() === 'f') {
+    e.preventDefault(); _toggleImmersion(); return;
+  }
   if (!e.ctrlKey && !e.metaKey && !e.altKey && STATE.isAdmin && (e.key === '[' || e.key === ']')) {
     e.preventDefault(); _vttSceneStep(e.key === '[' ? '-1' : '1'); return;
   }
@@ -17695,11 +18991,31 @@ function _keyHandler(e) {
     e.preventDefault(); return;
   }
   if (!e.ctrlKey && !e.metaKey && !e.altKey && STATE.isAdmin && e.key === '/') {
-    e.preventDefault(); _distributionOpen = true; _vttApplyDistribution(); document.getElementById('vtt-distribution-search')?.focus(); return;
+    e.preventDefault(); _openDistribution(); document.getElementById('vtt-distribution-search')?.focus(); return;
   }
   if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     _vttOpenKeyboardHelp();
+    return;
+  }
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && !e.repeat && (e.key === '0' || e.key.toLowerCase() === 'g')) {
+    if (e.key === '0') _camera?.fit();
+    else _toggleLocalGrid();
+    e.preventDefault(); return;
+  }
+  if (e.key === 'Alt' && e.code !== 'AltRight' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.repeat &&
+      !e.isComposing && !e.defaultPrevented && !e.getModifierState?.('AltGraph') && !_actionKeysBlocked()) {
+    const stage = VS.stage, page = VS.activePage?.id;
+    const pos = stage?.getPointerPosition();
+    if (!pos || !page || _marqueeActive || window.Konva?.isDragging?.()) return;
+    const rect = stage.container().getBoundingClientRect();
+    const origin = { x:pos.x + rect.left, y:pos.y + rect.top };
+    if (!stage.content?.contains(document.elementFromPoint(origin.x, origin.y)) || !stage.content.matches(':hover')) return;
+    e.preventDefault();
+    _cancelPingHold();
+    const target = _stageToWorld(pos);
+    openSignalWheel(origin, () => VS.stage === stage && VS.activePage?.id === page && VS.tool === 'select' &&
+      !document.querySelector('#modal-overlay.show,#vtt-finder'), kind => _emitPing(target, kind));
     return;
   }
   // Touche X : recentre la caméra sur le personnage contrôlé prioritaire.
@@ -17733,7 +19049,7 @@ function _keyHandler(e) {
   }
   if ((e.key==='v' || e.key==='V') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
-    _setTool('select');
+    _vttTool('select');
     return;
   }
   if ((e.key==='d' || e.key==='D') && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -17747,23 +19063,28 @@ function _keyHandler(e) {
     else _setTool(VS.tool === 'walls' ? 'select' : 'walls');
     return;
   }
+  if (e.key.toLowerCase() === 'l' && STATE.isAdmin && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey &&
+      !e.isComposing && !e.repeat && !e.defaultPrevented && (VS.mapMode || !_actionKeysBlocked())) {
+    e.preventDefault();
+    _vttToggleMapMode();
+    return;
+  }
   // Touche C : ouvre/ferme la mini-fiche du personnage contrôlé.
   if ((e.key==='c' || e.key==='C') && !e.ctrlKey && !e.metaKey && !e.altKey) {
     e.preventDefault();
     _vttMsKeyToggle();
   }
   if ((e.key==='Delete'||e.key==='Backspace') && VS.tool==='select') {
-    // 1) Annotations sélectionnées
+    if (VS.mapMode) {
+      e.preventDefault();
+      if (STATE.isAdmin && VS.selImg && VS.activePage) void _vttConfirmDeleteMapImage();
+      return;
+    }
     if (_selectedAnnotIds.size > 0) {
       e.preventDefault();
       void _deleteAnnotsWithUndo([..._selectedAnnotIds]);
     }
-    // 2) Image de carte sélectionnée (MJ, mode édition)
-    else if (STATE.isAdmin && VS.selImg && VS.mapMode && VS.activePage) {
-      e.preventDefault();
-      void _vttConfirmDeleteMapImage();
-    }
-    // 3) Tokens sélectionnés → retrait du canvas (pageId=null)
+    // Tokens sélectionnés → retrait du canvas (pageId=null)
     else {
       const ids = VS.selectedMulti.size > 0 ? [...VS.selectedMulti] : (VS.selected ? [VS.selected] : []);
       if (ids.length) {
@@ -17774,13 +19095,13 @@ function _keyHandler(e) {
   }
   // Ctrl+Z : en mode édition murs → annuler la dernière pose (mur/lumière/zone) ;
   // sinon → annuler le dernier tracé d'annotation.
-  if ((e.ctrlKey||e.metaKey) && e.key==='z' && !e.shiftKey) {
+  if ((e.ctrlKey||e.metaKey) && e.key?.toLowerCase()==='z' && !e.shiftKey) {
     e.preventDefault();
     if (fogIsEditMode()) { if (!fogUndo()) showNotif('Rien à annuler', 'info'); }
     else _vttUndoDraw();
   }
   // Ctrl+Y (ou Ctrl+Shift+Z) : rétablir la dernière annulation (fog ou tracé).
-  if ((e.ctrlKey||e.metaKey) && (e.key==='y' || (e.key==='z' && e.shiftKey))) {
+  if ((e.ctrlKey||e.metaKey) && (e.key?.toLowerCase()==='y' || (e.key?.toLowerCase()==='z' && e.shiftKey))) {
     e.preventDefault();
     if (fogIsEditMode()) { if (!fogRedo()) showNotif('Rien à rétablir', 'info'); }
     else _vttRedoDraw();
@@ -17826,19 +19147,42 @@ let _slideInitialChatPending = true;
 // Épinglage : quand actif, le panneau reste ouvert et se range À CÔTÉ de la
 // toile (la toile rétrécit au lieu d'être recouverte). Préférence persistée.
 let _slidePinned = lsJson.get('vtt-right-pin', lsJson.get('vtt-slide-pinned', false));
-let _distributionOpen = true;
+let _distributionOpen = false;
 let _distributionPinned = lsJson.get('vtt-left-pin', true);
-function _vttSlide(arg) {
+// Un volet épinglé reste en place tant qu’il a sa colonne. S’il recouvre
+// la carte après un redimensionnement, le fermer sans modifier la préférence.
+function _journalFits() {
+  const panel = document.getElementById('vtt-slide');
+  return !!panel && getComputedStyle(panel).getPropertyValue('--journal-inline').trim() === '1';
+}
+function _overlayPanel(id) {
+  const panel = document.getElementById(id);
+  return panel?.classList.contains('open') && getComputedStyle(panel).position === 'absolute';
+}
+function _uncoverPlayfield() {
+  if (VS.miniUid) _vttToggleMiniSheet(VS.miniUid, VS.miniCharId);
+  if (_slideOpen && _overlayPanel('vtt-slide')) _vttSlideClose(true);
+  if (_distributionOpen && _overlayPanel('vtt-distribution')) _vttDistributionClose();
+}
+function _vttSlide() {
   const slide = document.getElementById('vtt-slide');
   if (!slide) return;
   const nextMode = 'sheet';
   // Toggle : re-cliquer le panneau déjà affiché le ferme.
   const already = _slideOpen && slide.dataset.slide === nextMode;
   if (already) {
-    if (!_slidePinned) _vttSlideClose();
+    if (!_slidePinned || !_journalFits()) _vttSlideClose(true);
     return;
   }
   slide.dataset.slide = nextMode;
+  if (!_slidePinned) {
+    document.getElementById('vtt-pocket')?.setAttribute('aria-expanded', 'false');
+    _closeDicePanel();
+    _closeMusicPanel();
+    _closeLootPanel();
+    _closeShortRest();
+    _closeEmotePicker();
+  }
   _slideOpen = true;
   slide.classList.add('open');
   slide.setAttribute('aria-hidden', 'false');
@@ -17849,13 +19193,15 @@ function _vttSlide(arg) {
     requestAnimationFrame(() => _vttChatShowNew(true));
   }
   _vttRefreshSlideShell();
+  if (_distributionOpen && _overlayPanel('vtt-distribution')) _vttDistributionClose();
 }
-function _vttSlideClose() {
+function _vttSlideClose(keepPin = false) {
   const slide = document.getElementById('vtt-slide');
   if (!slide) return;
   _slideOpen = false;
-  if (_slidePinned) {
+  if (_slidePinned && keepPin !== true && _journalFits()) {
     _slidePinned = false;
+    lsJson.set('vtt-right-pin', false);
     lsJson.set('vtt-slide-pinned', false);
     _vttApplySlidePin();
   }
@@ -17885,7 +19231,7 @@ function _vttRefreshSlideShell({ ping = false } = {}) {
   root.dataset.slideOpen = _slideOpen ? '1' : '';
   const onlineCount = _vttOnlinePlayerCount();
   const title = document.getElementById('vtt-slide-title');
-  if (title) title.innerHTML = `Chat &amp; jets<small>${plural(onlineCount, 'joueur')} en ligne</small>`;
+  if (title) title.innerHTML = `Journal de jeu<small>${plural(onlineCount, 'joueur')} en ligne</small>`;
   document.querySelectorAll('.vtt-slide-edge-btn').forEach(btn => {
     const active = _slideOpen && btn.dataset.edgeMode === 'chat';
     btn.classList.toggle('active', active);
@@ -17950,7 +19296,8 @@ function _vttApplySlidePin() {
   if (btn) {
     btn.classList.toggle('is-on', _slidePinned);
     btn.setAttribute('aria-pressed', _slidePinned ? 'true' : 'false');
-    btn.title = _slidePinned ? 'Détacher le panneau (retour en superposition)' : 'Épingler le panneau à droite de la table';
+    btn.title = _slidePinned ? 'Ne plus ouvrir le journal automatiquement' : 'Garder le journal ouvert en revenant sur la table';
+    btn.setAttribute('aria-label', btn.title);
   }
   _vttRefreshSlideShell();
 }
@@ -17970,7 +19317,12 @@ function _vttApplyDistribution() {
   root.dataset.distributionOpen = _distributionOpen ? '1' : '0';
   root.dataset.distributionPinned = _distributionPinned ? '1' : '0';
   panel.classList.toggle('open', _distributionOpen);
+  if (_distributionOpen) {
+    if (_slideOpen && _overlayPanel('vtt-slide')) _vttSlideClose(true);
+    _renderTraySoon();
+  }
   panel.setAttribute('aria-hidden', String(!_distributionOpen));
+  document.getElementById('vtt-place')?.setAttribute('aria-expanded', String(_distributionOpen));
   const pin = document.getElementById('vtt-distribution-pin');
   pin?.classList.toggle('is-on', _distributionPinned);
   pin?.setAttribute('aria-pressed', String(_distributionPinned));
@@ -17978,6 +19330,68 @@ function _vttApplyDistribution() {
 function _vttDistributionToggle() {
   if (!STATE.isAdmin) return;
   _distributionOpen = !_distributionOpen;
+  _vttApplyDistribution();
+}
+
+// Toutes les commandes partagent la même carte et le même pupitre.
+function _mountTableBar() {
+  const band = document.getElementById('vtt-band');
+  const expand = document.getElementById('vtt-immersion');
+  const more = document.getElementById('vtt-more');
+  _distributionOpen = false;
+  const compact = window.matchMedia('(max-height: 540px) and (orientation: landscape)');
+  const adapt = () => {
+    const on = document.getElementById('vtt-root')?.hasAttribute('data-immersion');
+    if (compact.matches !== on) _toggleImmersion();
+  };
+  adapt();
+  compact.addEventListener('change', adapt);
+  VS.unsubs.push(() => compact.removeEventListener('change', adapt));
+  expand.addEventListener('click', _toggleImmersion);
+  band.querySelector('#vtt-band-tools').addEventListener('click', event => {
+    if (event.target.closest('button') && more.getAttribute('aria-expanded') === 'true') {
+      more.setAttribute('aria-expanded','false');
+    }
+  });
+  more.addEventListener('click', () => {
+    more.setAttribute('aria-expanded', String(more.getAttribute('aria-expanded') !== 'true'));
+  });
+  function close(event) {
+    if (!band.contains(event.target) && !event.target.closest?.('#vtt-band-panel') && more.getAttribute('aria-expanded') === 'true') more.setAttribute('aria-expanded', 'false');
+    const order = document.getElementById('vtt-order');
+    // Une poignée non interactive peut donner le focus au conteneur de page.
+    if (order && !order.hidden && !(event.type === 'focusin' && event.target.contains(order))
+        && !event.target.closest?.('#vtt-order,.vtt-ribbon-round')
+        && !order.querySelector('.vtt-order-list')?._dragging) _vttToggleOrderPanel();
+  }
+  document.addEventListener('pointerdown', close, true);
+  document.addEventListener('focusin', close);
+  VS.unsubs.push(() => {
+    document.removeEventListener('pointerdown', close, true);
+    document.removeEventListener('focusin', close);
+    document.querySelector('#vtt-order .vtt-order-list')?._sortable?.destroy();
+  });
+}
+
+function _vttTogglePocket() {
+  const button = document.getElementById('vtt-pocket');
+  if (!button) return;
+  button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+}
+
+function _toggleImmersion() {
+  const root = document.getElementById('vtt-root');
+  const button = document.getElementById('vtt-immersion');
+  if (!root || !button) return;
+  const on = root.toggleAttribute('data-immersion');
+  button.setAttribute('aria-pressed', String(on));
+  button.title = on ? 'Retrouver la navigation (F)' : 'Masquer la navigation (F)';
+  button.innerHTML = _vttToolIcon(on ? 'contract' : 'expand');
+}
+
+function _openDistribution() {
+  if (!STATE.isAdmin) return;
+  _distributionOpen = true;
   _vttApplyDistribution();
 }
 function _vttDistributionClose() {
@@ -17990,14 +19404,6 @@ function _vttDistributionPin() {
   lsJson.set('vtt-left-pin', _distributionPinned);
   _vttApplyDistribution();
 }
-// Échap ferme le panneau (sauf saisie en cours ou visée active — elles priment).
-// Épinglé : le panneau est volontairement permanent → Échap ne le ferme pas.
-document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || !_slideOpen || _slidePinned) return;
-  if (_aimOpt) return;
-  try { if (_vttIsTypingTarget(e.target)) return; } catch { /* cible sans élément */ }
-  _vttSlideClose();
-});
 
 function _buildHtml() {
   const mj=STATE.isAdmin;
@@ -18005,100 +19411,119 @@ function _buildHtml() {
 <div class="vtt-root" id="vtt-root" data-combat="off"${vttLowFx() ? ' data-vtt-lowfx="1"' : ''}>
   ${mj && CLOUDINARY_ENABLED ? '<input type="file" id="vtt-img-input" accept="image/*" hidden>' : ''}
 
-  <!-- ── BANDEAU : état ambiant (scènes · session · minuteur · météo · présence · thème) ── -->
+  <!-- Régie : préparation à gauche, séance et combat à droite. -->
   <header class="vtt-band" id="vtt-band">
-    <div class="vtt-band-brand"><b>Table</b></div>
-    <span class="vtt-band-sep"></span>
+    ${mj ? `<div class="vtt-prep" role="group" aria-label="Préparer la scène">
+      <button id="vtt-scenes" type="button" aria-controls="vtt-scene-reel" aria-expanded="false" aria-label="Scènes" title="Afficher ou masquer les scènes" data-vtt-fn="_vttReelToggle">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 5v14M17 5v14M2 10h5m10 0h5M2 14h5m10 0h5"/></svg><span>Scènes</span>
+      </button>
+      <button id="vtt-place" type="button" aria-controls="vtt-distribution" aria-expanded="false" aria-label="Placer des personnages et des créatures" title="Placer des personnages et des créatures (/)" data-vtt-fn="_vttDistributionToggle">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7" r="4"/><path d="M2 20v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M19 6v6m-3-3h6"/></svg><span>Placer</span>
+      </button>
+    </div>` : ''}
+    ${mj ? `<button type="button" class="vtt-regie-search" data-vtt-fn="_vttFinderOpen" title="Rechercher dans la table (Ctrl K)" aria-label="Rechercher dans la table"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span>Rechercher</span><kbd>Ctrl K</kbd></button>` : ''}
     <nav id="vtt-page-tabs" class="vtt-scenes vtt-page-tabs" aria-label="Scènes"></nav>
     <span class="vtt-band-grow"></span>
-    ${mj ? `<button type="button" class="vtt-regie-search" data-vtt-fn="_vttFinderOpen" title="Rechercher dans la table (Ctrl K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><span>Rechercher</span><kbd>Ctrl K</kbd></button>` : ''}
-    ${mj ? `<button type="button" class="vtt-canvas-control vtt-session-btn" id="vtt-session-btn" data-vtt-fn="_vttToggleSessionLive" title="Démarrer la session et prévenir les joueurs qui rejoignent">
-      <span class="vtt-canvas-ctl-icon" aria-hidden="true">▶</span><span class="vtt-canvas-ctl-copy"><strong>Session</strong><small>Démarrer</small></span>
-    </button>` : ''}
-    <div id="vtt-timer" class="vtt-timer" aria-live="polite"></div>
-    <div id="vtt-weather" class="vtt-weather"></div>
-    <span class="vtt-band-sep"></span>
-    <div id="vtt-pres-list" class="vtt-pres" aria-label="Joueurs en ligne"></div>
+    <button type="button" id="vtt-more" aria-label="Commandes de la table" aria-expanded="false" aria-controls="vtt-band-tools">${_vttToolIcon('more')}</button>
+    <div id="vtt-band-tools">
+      ${mj ? `<button type="button" class="vtt-phone-search vtt-btn-sm" data-vtt-fn="_vttFinderOpen" title="Rechercher dans la table (Ctrl K)" aria-label="Rechercher dans la table"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>Rechercher</button>` : ''}
+      <button type="button" class="vtt-attendance" id="vtt-pres-list" aria-label="Personnes en ligne" aria-controls="vtt-band-panel" aria-expanded="false" data-vtt-fn="_vttPresenceMenu" hidden></button>
+      <div class="vtt-conductor" role="group" aria-label="Ambiance et temps">
+        <div id="vtt-weather" class="vtt-weather"></div>
+        <div id="vtt-timer" class="vtt-timer" aria-live="off"></div>
+      </div>
+      ${mj ? `<div class="vtt-combat-start" role="group" aria-label="Déroulement du combat">
+        <button type="button" data-vtt-fn="_vttToggleCombat" title="Démarrer le combat et réinitialiser les actions et déplacements" aria-label="Démarrer le combat">${_vttToolIcon('fight')}<span>Combat</span></button>
+        <button type="button" data-vtt-fn="_vttNextRound" title="Avancer d’un tour hors combat (états, effets et invocations)" aria-label="Passer un tour hors combat">${_vttToolIcon('step')}</button>
+      </div>
+      <button type="button" class="vtt-session-switch" id="vtt-session-btn" data-vtt-fn="_vttToggleSessionLive" title="Démarrer la session et prévenir les joueurs qui rejoignent">Démarrer la session</button>` : ''}
+    </div>
+    <button type="button" id="vtt-immersion" aria-label="Mode immersion" aria-pressed="false" title="Masquer la navigation (F)">${_vttToolIcon('expand')}</button>
   </header>
+  ${mj ? '<nav class="vtt-reel" id="vtt-scene-reel" aria-label="Scènes de la table" hidden></nav>' : ''}
+  ${mj ? '<section class="vtt-scene-popover" id="vtt-scene-popover" role="dialog" aria-labelledby="vtt-library-title" hidden></section>' : ''}
 
   <!-- ── RUBAN D'INITIATIVE (collapsé hors combat) ── -->
   <div class="vtt-ribbon" id="vtt-ribbon" aria-hidden="true"></div>
 
   <div class="vtt-body">
-    ${mj ? `<aside class="vtt-distribution" id="vtt-distribution" aria-label="Distribution" aria-hidden="false">
+    ${mj ? `<aside class="vtt-distribution" id="vtt-distribution" aria-label="Placer sur la scène" aria-hidden="true">
       <header class="vtt-distribution-head">
-        <div><h2>Distribution</h2><small>sur <span id="vtt-distribution-scene">la scène</span></small></div>
-        <button type="button" class="vtt-distribution-head-btn" id="vtt-distribution-pin" data-vtt-fn="_vttDistributionPin" title="Épingler la Distribution" aria-label="Épingler la Distribution" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v5l-2 4h8l-2-4V4M12 17v3"/></svg></button>
+        <div><h2>Placer sur la scène</h2><small><span id="vtt-distribution-scene">la scène</span></small></div>
+        <button type="button" class="vtt-distribution-head-btn" id="vtt-distribution-pin" data-vtt-fn="_vttDistributionPin" title="Épingler le panneau de placement" aria-label="Épingler le panneau de placement" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v5l-2 4h8l-2-4V4M12 17v3"/></svg></button>
         <button type="button" class="vtt-distribution-head-btn" data-vtt-fn="_vttDistributionClose" title="Fermer" aria-label="Fermer"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </header>
       <div class="vtt-distribution-tools">
-        <label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><input id="vtt-distribution-search" type="search" placeholder="Nom, rôle, lieu, famille, joueur…" data-vtt-fn="_vttDistributionSearch" data-vtt-on="input" data-vtt-args="$value"><kbd>/</kbd></label>
-        <nav aria-label="Filtrer la distribution">
-          <button type="button" class="active" data-vtt-distribution-filter="all" data-vtt-fn="_vttDistributionFilter" data-vtt-args="all" aria-pressed="true">Tout <b>0</b></button>
-          <button type="button" data-vtt-distribution-filter="player" data-vtt-fn="_vttDistributionFilter" data-vtt-args="player">Joueurs <b>0</b></button>
-          <button type="button" data-vtt-distribution-filter="npc" data-vtt-fn="_vttDistributionFilter" data-vtt-args="npc">PNJ <b>0</b></button>
-          <button type="button" data-vtt-distribution-filter="bestiary" data-vtt-fn="_vttDistributionFilter" data-vtt-args="bestiary">Bestiaire <b>0</b></button>
-          <button type="button" data-vtt-distribution-filter="improvised" data-vtt-fn="_vttDistributionFilter" data-vtt-args="improvised">Figurants <b>0</b></button>
+        <div class="vtt-place-scopes" role="group" aria-label="Éléments affichés">
+          <button type="button" aria-pressed="true" data-vtt-fn="_vttPlacementView" data-vtt-args="reserve">À placer <span>0</span></button>
+          <button type="button" aria-pressed="false" data-vtt-fn="_vttPlacementView" data-vtt-args="stage">Sur la scène <span>0</span></button>
+        </div>
+        <label><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg><input id="vtt-distribution-search" type="search" aria-label="Rechercher un personnage ou une créature" placeholder="Nom, joueur, lieu, famille…" data-vtt-fn="_vttDistributionSearch" data-vtt-on="input" data-vtt-args="$value"><kbd>/</kbd></label>
+        <nav aria-label="Filtrer par type">
+          <button type="button" data-vtt-distribution-filter="all" data-vtt-fn="_vttDistributionFilter" data-vtt-args="all" aria-pressed="true">Tout</button>
+          <button type="button" data-vtt-distribution-filter="player" data-vtt-fn="_vttDistributionFilter" data-vtt-args="player" aria-pressed="false">PJ</button>
+          <button type="button" data-vtt-distribution-filter="npc" data-vtt-fn="_vttDistributionFilter" data-vtt-args="npc" aria-pressed="false">PNJ</button>
+          <button type="button" data-vtt-distribution-filter="bestiary" data-vtt-fn="_vttDistributionFilter" data-vtt-args="bestiary" aria-pressed="false">Bestiaire</button>
+          <button type="button" data-vtt-distribution-filter="improvised" data-vtt-fn="_vttDistributionFilter" data-vtt-args="improvised" aria-pressed="false">Figurants</button>
         </nav>
       </div>
       <div class="vtt-distribution-scroll">
-        <section class="vtt-reserve-stage"><div class="vtt-res-section-hd"><h3>En scène</h3><span id="vtt-scene-token-count"></span><i></i><small id="vtt-scene-token-page"></small><button type="button" id="vtt-scene-reveal-all" data-vtt-fn="_vttRevealPageTokens" hidden></button></div><div id="vtt-scene-tokens"></div></section>
+        <section class="vtt-reserve-stage" hidden><div class="vtt-res-section-hd"><h3>Sur la scène</h3><span id="vtt-scene-token-count"></span><i></i><button type="button" id="vtt-scene-reveal-all" data-vtt-fn="_vttRevealPageTokens" hidden></button></div><div id="vtt-scene-tokens"></div></section>
         <div class="vtt-bring-group" id="vtt-bring-group" hidden></div>
         <button type="button" class="vtt-improv-launch" id="vtt-improv-launch" data-vtt-fn="_vttImproviser"><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 18c.6-3.2 2.4-5 5.5-5s4.9 1.8 5.5 5M18 8v6M15 11h6"/></svg></span><b>Improviser un PNJ</b><kbd>N</kbd></button>
         <section class="vtt-improv-card" id="vtt-improv-card" hidden></section>
         <div id="vtt-reserve-body"></div>
         <div id="vtt-bestiary-body"></div>
       </div>
-      <footer class="vtt-distribution-foot"><span id="vtt-distribution-count">0 en scène</span></footer>
+      <footer class="vtt-distribution-foot"><div id="vtt-placement-selection" hidden></div><span id="vtt-distribution-count"></span></footer>
     </aside>
-    <button type="button" class="vtt-distribution-edge" data-vtt-fn="_vttDistributionToggle" title="Ouvrir la Distribution" aria-label="Ouvrir la Distribution"><span>♟</span><small>Distrib.</small></button>` : ''}
+    ` : ''}
     <div class="vtt-stage-column">
-      ${mj ? '<div class="vtt-reel" id="vtt-scene-reel" aria-label="Pellicule de scènes"></div>' : ''}
       <div class="vtt-preview-label">Aperçu — Les joueurs ne voient pas cette scène</div>
-      <div class="vtt-canvas-wrap" id="vtt-canvas-wrap"></div>
+      <div class="vtt-canvas-wrap" id="vtt-canvas-wrap" data-pointer-no-scroll></div>
+      <div id="vtt-scene-state" role="status" hidden></div>
       ${mj ? '<div class="vtt-placement-bar" id="vtt-placement-bar" hidden></div>' : ''}
-    </div>
-    ${mj ? '<div class="vtt-scene-popover" id="vtt-scene-popover" hidden></div>' : ''}
-    <!-- ── FICHE : dock flottant compact en bas à gauche (identité + onglets déployables + Jets) ── -->
-    <div class="vtt-fiche-dock" id="vtt-fiche-dock">
-      <div class="vtt-inspector" id="vtt-inspector">
-        <div class="vtt-ins-empty"><div style="font-size:1.2rem">🎲</div>Sélectionne ton token</div>
+      <div class="vtt-play-dock" id="vtt-play-dock">
+        <button type="button" class="vtt-pocket" id="vtt-pocket" data-vtt-fn="_vttTogglePocket" aria-expanded="false" aria-controls="vtt-fiche-dock">Sur la scène</button>
+        <div id="vtt-pocket-end"></div>
+        <nav id="vtt-actor-tray" hidden aria-label="Personnages contrôlés sur cette scène"></nav>
+        <div class="vtt-session-tools" id="vtt-session-tools" role="toolbar" aria-label="Outils de session"></div>
+        <nav class="vtt-slide-edge" id="vtt-slide-edge" aria-label="Panneaux de la table">
+          <button type="button" class="vtt-slide-edge-btn" data-edge-mode="chat" data-vtt-fn="_vttSlide" data-vtt-args="chat" aria-pressed="false" title="Table : chat et jets de dés de la partie" aria-label="Chat et jets de la table">
+            <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/></svg><small>Journal</small><b id="vtt-edge-chat-count" class="vtt-edge-badge" hidden>0</b>
+          </button>
+          <!-- Messagerie globale (aventure, groupes, MP) : remplace ici la languette flottante de chat.js. -->
+          <button type="button" class="vtt-slide-edge-btn" data-edge-mode="messages" data-vtt-fn="_vttToggleMessages" aria-pressed="false" title="Messagerie : aventure, groupes et messages privés" aria-label="Messagerie">
+            <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><small>Messages</small><b id="vtt-edge-msg-count" class="vtt-edge-badge" hidden>0</b>
+          </button>
+        </nav>
+      </div>
+      <div class="vtt-fiche-dock" id="vtt-fiche-dock">
+        <div class="vtt-inspector" id="vtt-inspector"></div>
       </div>
     </div>
-
-    <!-- ── OUTILS DE SESSION : barre dédiée bas-centre (Repos · Musique · Butin · Émotes) ── -->
-    <div class="vtt-session-tools" id="vtt-session-tools" role="toolbar" aria-label="Outils de session"></div>
-
-    <!-- ── Onglets de bord : toujours accessibles, sans recouvrir la carte ── -->
-    <nav class="vtt-slide-edge" id="vtt-slide-edge" aria-label="Panneaux de la table">
-      <button type="button" class="vtt-slide-edge-btn" data-edge-mode="chat" data-vtt-fn="_vttSlide" data-vtt-args="chat" aria-pressed="false" title="Table : chat et jets de dés de la partie" aria-label="Chat et jets de la table">
-        <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><circle cx="9" cy="9" r="1.1" fill="currentColor"/><circle cx="12" cy="12" r="1.1" fill="currentColor"/><circle cx="15" cy="15" r="1.1" fill="currentColor"/></svg><small>Table</small><b id="vtt-edge-chat-count" class="vtt-edge-badge" hidden>0</b>
-      </button>
-      <!-- Messagerie globale (aventure, groupes, MP) : remplace ici la languette flottante de chat.js. -->
-      <button type="button" class="vtt-slide-edge-btn" data-edge-mode="messages" data-vtt-fn="_vttToggleMessages" aria-pressed="false" title="Messagerie : aventure, groupes et messages privés" aria-label="Messagerie">
-        <svg class="vtt-edge-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><small>Messages</small><b id="vtt-edge-msg-count" class="vtt-edge-badge" hidden>0</b>
-      </button>
-    </nav>
 
     <!-- ── PANNEAU GLISSANT : fiche/chat + réserve MJ ── -->
     <aside class="vtt-slide" id="vtt-slide" data-slide="sheet" aria-hidden="true">
       <div class="vtt-slide-hd">
-        <h2 id="vtt-slide-title">Chat &amp; jets<small>0 joueur en ligne</small></h2>
+        <h2 id="vtt-slide-title">Journal de jeu<small>0 joueur en ligne</small></h2>
+        <button type="button" class="vtt-slide-pin" id="vtt-chat-find-btn" data-vtt-fn="_vttChatSearch" data-vtt-args="true" aria-controls="vtt-chat-find" aria-expanded="false" title="Rechercher dans les entrées récentes" aria-label="Rechercher dans le journal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg></button>
         <button type="button" class="vtt-slide-pin" id="vtt-slide-pin" data-vtt-fn="_vttSlidePin" title="Épingler le panneau à droite de la table" aria-label="Épingler le panneau" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4h6M10 4v5l-2 4h8l-2-4V4M12 17v3"/></svg></button>
         <button type="button" class="vtt-slide-x" data-vtt-fn="_vttSlideClose" title="Fermer (Échap)" aria-label="Fermer le panneau"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
       <div class="vtt-slide-body">
     <div class="vtt-right-col vtt-right-col--chatonly" id="vtt-right-col">
       <div class="vtt-chat">
+        <div id="vtt-chat-find" hidden><input type="search" id="vtt-chat-query" data-search-own-escape data-vtt-fn="_vttChatSearch" data-vtt-on="input" data-vtt-args="false" autocomplete="off" placeholder="Nom, action, message…" aria-label="Rechercher dans les entrées récentes"></div>
         <div class="vtt-chat-filters" id="vtt-chat-filters"></div>
-        <div class="vtt-chat-log" id="vtt-chat-log"></div>
+        <div class="vtt-chat-log" id="vtt-chat-log" role="log" aria-label="Actions, jets et messages"></div>
         <button type="button" class="vtt-chat-new" id="vtt-chat-new" data-vtt-fn="_vttChatShowNew" aria-label="Revenir aux messages récents" hidden>↓ <span>Messages récents</span></button>
         <div class="vtt-chat-reply-bar" id="vtt-chat-reply-bar" style="display:none"></div>
         <div class="vtt-chat-input-row">
-          <input type="text" id="vtt-chat-input" class="vtt-chat-input" placeholder="Message…"
+          <input type="text" id="vtt-chat-input" class="vtt-chat-input" aria-label="Message à la table" placeholder="Écrire à la table…"
             autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
             data-vtt-fn="_vttSendChat" data-vtt-on="keydown-enter">
-          <button type="button" class="vtt-chat-send" data-vtt-fn="_vttSendChat" title="Envoyer" aria-label="Envoyer">➤</button>
+          <button type="button" class="vtt-chat-send" data-vtt-fn="_vttSendChat" title="Envoyer" aria-label="Envoyer"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 11 18-8-8 18-2-8zM11 13 21 3"/></svg></button>
         </div>
       </div>
     </div>
@@ -18118,6 +19543,7 @@ export async function renderVttPage() {
   const content=document.getElementById('main-content');
   if (!content) return;
   _vttPageActive = true;
+  enterDiceContext(aid(), lsJson.get('vtt-roll-hidden', false));
   content.style.overflow='hidden';
   content.style.height='100vh';
   content.style.paddingBottom='0';
@@ -18152,6 +19578,7 @@ export function _vttLogSourceFields(t) {
   return {
     sourceTokenId: t?.id || null,
     sourceCharacterId: t?.characterId || null,
+    ...(t?.summonOwnerCharId ? { statsOwnerId: t.summonOwnerCharId } : {}),
     sourceNpcId: t?.npcId || null,
     sourceBeastId: t?.beastId || null,
   };
@@ -18170,9 +19597,6 @@ export function _vttLogSingleTargetFields(targetIds = []) {
   if (!Array.isArray(targetIds) || targetIds.length !== 1) return {};
   return _vttLogTargetFields(VS.tokens[targetIds[0]]?.data);
 }
-// Échappatoire du bandeau « tourne ton téléphone » : une fois rejeté, on ne le
-// ré-affiche plus de la session (persiste aux re-rendus et à la navigation SPA).
-let _vttRotateDismissed = (() => { try { return sessionStorage.getItem('vtt-rotate-dismissed') === '1'; } catch { return false; } })();
 
 function _vttRailButton(id, label, shortcut, description, { tool = '', panel = '', active = false, extra = '' } = {}) {
   return `<button type="button" class="vtt-tool${active ? ' active' : ''}${extra ? ` ${extra}` : ''}"
@@ -18180,71 +19604,155 @@ function _vttRailButton(id, label, shortcut, description, { tool = '', panel = '
       ${panel ? `data-tool-panel="${panel}"` : ''}
       ${!tool && id === 'center' ? 'data-vtt-fn="_vttCenterOnMyToken"' : ''}
       ${!tool && id === 'keys' ? 'data-vtt-fn="_vttOpenKeyboardHelp"' : ''}
-      aria-label="${label}">
-    ${_vttToolIcon(id)}${shortcut ? `<span class="vtt-tool-key">${shortcut}</span>` : ''}
-    <span class="vtt-tool-tooltip" role="tooltip"><span><strong>${label}</strong>${shortcut ? `<kbd>${shortcut}</kbd>` : ''}</span><small>${description}</small></span>
+      aria-label="${label}" ${shortcut ? `aria-keyshortcuts="${shortcut}"` : ''}>
+    ${_vttToolIcon(id)}
+    ${shortcut ? `<kbd aria-hidden="true" class="vtt-rail-key">${shortcut}</kbd>` : ''}
+    <span class="vtt-map-copy"><span><strong>${label}</strong>${shortcut ? `<kbd>${shortcut}</kbd>` : ''}</span><small>${description}</small></span>
   </button>`;
 }
 
 function _vttPanelHeader(panel, title, shortcut, collapsible = true) {
   return `<header class="vtt-tool-panel-head"><h3>${title}</h3>${shortcut ? `<kbd>${shortcut}</kbd>` : ''}<span class="vtt-tool-panel-spacer"></span>
+    ${panel === 'draw' || panel === 'walls' ? `<span id="vtt-measure-${panel}" class="vtt-trace-size"></span>` : ''}
+    ${panel === 'walls' ? `<button type="button" class="vtt-sight-toggle" data-start-test data-vtt-fn="_vttTestSight" data-vtt-args="group" title="Tester la vision des joueurs" aria-label="Tester la vision des joueurs">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Tester</span>
+    </button>` : ''}
     ${collapsible ? `<button type="button" class="vtt-tool-panel-icon" data-vtt-fn="_vttToolPanelToggle" data-vtt-args="${panel}" data-vtt-panel-collapse="${panel}" aria-label="Replier">${_vttToolIcon('min')}</button>` : ''}
     <button type="button" class="vtt-tool-panel-icon" data-vtt-fn="_vttToolPanelClose" data-vtt-args="${panel}" aria-label="Fermer">${_vttToolIcon('x')}</button>
   </header>`;
 }
 
+function _vttToolRail() {
+  return `<div id="vtt-tool-rail" role="group" aria-label="Outils de la table virtuelle">
+      <div class="vtt-tool-block">
+        ${_vttRailButton('select','Sélection','V','Retrouver les personnages et les déplacer.',{tool:'select',active:true})}
+        ${_vttRailButton('ruler','Mesurer','R','Distance entre deux points, en cases et en mètres.',{tool:'ruler',panel:'ruler'})}
+        ${_vttRailButton('signal','Signaler','Alt','Alt sur la carte pour « Ici ». Maintiens Alt pour choisir un autre signal.',{tool:'signal',panel:'signal'})}
+        ${_vttRailButton('draw','Dessiner','D','Tracer, annoter ou effacer sur la carte.',{tool:'draw',panel:'draw'})}
+        ${STATE.isAdmin ? (_vttAdvancedPremium()
+          ? _vttRailButton('walls','Structures','M','Murs, portes, vitres, lumière et brouillard.',{tool:'walls',panel:'walls'})
+          : `<button type="button" class="vtt-tool vtt-tool-premium" data-vtt-fn="_vttPremiumInfo" aria-label="Structure Premium">${_vttToolIcon('walls')}<span class="vtt-map-copy"><span><strong>Structure</strong><kbd>M</kbd></span><small>Disponible avec le VTT avancé Premium.</small></span></button>`) : ''}
+        ${STATE.isAdmin ? '<button type="button" class="vtt-tool" id="vtt-map-mode-btn" aria-keyshortcuts="L" data-vtt-fn="_vttToggleMapMode" aria-pressed="false"></button>' : ''}
+      </div>
+      <div class="vtt-tool-block">${_vttRailButton('center','Recentrer','X','Centrer la carte sur ton personnage.')}</div>
+      <div class="vtt-tool-block">
+        ${_vttRailButton('keys','Raccourcis','?','Affiche toutes les commandes clavier.',{panel:'keys'})}
+      </div>
+    </div>`;
+}
+
 function _vttToolbarMarkup() {
   const colors = ['#ef4444','#ff8c42','#f59e0b','#ffe600','#22c38e','#14b8a6','#4f8cff','#8b5cf6','#b47fff','#ec4899','#ffffff','#9ca3af','#1a1a2e'];
-  const shape = (id, label) => `<button type="button" class="vtt-draw-btn${_drawShape === id ? ' active' : ''}" id="vtt-ds-${id}" data-vtt-fn="_vttDrawShape" data-vtt-args="${id}" aria-label="${label}" title="${label}">${_vttToolIcon(id)}</button>`;
+  const shape = (id, label) => `<button type="button" class="vtt-draw-btn${_drawShape === id ? ' active' : ''}" id="vtt-ds-${id}" data-vtt-fn="_vttDrawShape" data-vtt-args="${id}">${_vttToolIcon(id)}<span>${label}</span></button>`;
   const fogChip = (id, label) => `<button type="button" class="vtt-tool-chip${_vttFogActiveTool === id ? ' active' : ''}" data-fog-tool="${id}" data-vtt-fn="_vttFogTool" data-vtt-args="${id}">${_vttToolIcon(id)}<span>${label}</span></button>`;
   const shortcutRow = (label, keys) => `<li><span>${label}</span><span>${keys.map(key => `<kbd>${key}</kbd>`).join('<i>+</i>')}</span></li>`;
   const legendRow = (kind, label, detail) => `<li class="vtt-map-legend-row"><span class="vtt-map-legend-icon">${vttStructureLegendSvg(kind)}</span><span><b>${label}</b><small>${detail}</small></span></li>`;
   return `<div class="vtt-tool-shell">
-    <div class="vtt-tool-float-tools" role="toolbar" aria-label="Outils de la table virtuelle">
-      <div class="vtt-tool-group">
-        ${_vttRailButton('select','Sélection','V','Déplacer les tokens et naviguer sur la carte.',{tool:'select',active:true})}
-        ${_vttRailButton('ruler','Règle','R','Mesurer une distance en cases et en mètres.',{tool:'ruler',panel:'ruler'})}
-        ${_vttRailButton('draw','Dessin','D','Annoter la carte avec des formes et des couleurs.',{tool:'draw',panel:'draw'})}
-        ${STATE.isAdmin ? (_vttAdvancedPremium()
-          ? _vttRailButton('walls','Structure','M','Murs, portes, vitres, lumière et brouillard.',{tool:'walls',panel:'walls'})
-          : `<button type="button" class="vtt-tool vtt-tool-premium" data-vtt-fn="_vttPremiumInfo" aria-label="Structure Premium">${_vttToolIcon('walls')}<span class="vtt-tool-key">M</span><span class="vtt-tool-tooltip"><span><strong>Structure</strong><kbd>M</kbd></span><small>Disponible avec le VTT avancé Premium.</small></span></button>`) : ''}
-      </div>
-      <div class="vtt-tool-group">${_vttRailButton('center','Recentrer','X','Ramène la vue sur ton personnage.')}</div>
-      <div class="vtt-tool-group">
-        ${_vttRailButton('keys','Raccourcis','?','Affiche toutes les commandes clavier.',{panel:'keys'})}
-      </div>
-    </div>
-
+    <section id="vtt-signal-bar" class="vtt-tool-panel" data-panel="signal" hidden>
+      ${_vttPanelHeader('signal','Signaler','Alt',false)}
+      <div class="vtt-tool-panel-body">${signalChoices()}</div>
+      <footer class="vtt-tool-panel-foot">Choisis un signal, puis un point sur la carte. Alt : ici · Alt maintenu : roue.</footer>
+    </section>
     <section id="vtt-ruler-bar" class="vtt-tool-panel vtt-tool-panel--ruler" data-panel="ruler" hidden>
-      ${_vttPanelHeader('ruler','Règle','R')}
-      <div class="vtt-tool-panel-body"><div id="vtt-ruler-value" class="vtt-ruler-value"><b>—</b><span>Aucune mesure</span></div></div>
-      <footer class="vtt-tool-panel-foot"><b>Clic</b> pose un point · <b>clic droit</b> annule<br>1 case = ${CELL_M.toLocaleString('fr-FR')} m</footer>
+      ${_vttPanelHeader('ruler','Mesurer','R',false)}
+      <div class="vtt-tool-panel-body"><div id="vtt-ruler-value" class="vtt-ruler-value"><b>—</b><span>Point de départ</span></div></div>
+      <footer class="vtt-tool-panel-foot">Choisis un départ, puis une arrivée.<br>${STATE.isAdmin ? 'Mesure visible par les joueurs.' : 'Mesure personnelle.'}<br>1 case = ${CELL_M.toLocaleString('fr-FR')} m</footer>
     </section>
 
     <section id="vtt-draw-bar" class="vtt-tool-panel vtt-draw-bar" data-panel="draw" hidden>
       ${_vttPanelHeader('draw','Dessin','D')}
       <div class="vtt-tool-panel-body">
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Forme</span><div class="vtt-tool-segment vtt-draw-shapes">${shape('pencil','Crayon libre')}${shape('line','Ligne')}${shape('rect','Rectangle')}${shape('circle','Cercle')}${shape('poly','Polygone')}${shape('eraser','Gomme')}</div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Couleur</span><div class="vtt-draw-colors">${colors.map(color => `<button type="button" class="vtt-draw-color${color === _drawColor ? ' active' : ''}" data-color="${color}" data-vtt-fn="_vttDrawColor" data-vtt-args="${color}" style="--draw-color:${color}" aria-label="Couleur ${color}"></button>`).join('')}</div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Trait</span><div class="vtt-tool-segment vtt-draw-widths">${[2,4,6,10,16].map(width => `<button type="button" class="vtt-draw-wbtn${width === _drawWidth ? ' active' : ''}" data-w="${width}" data-vtt-fn="_vttDrawWidth" data-vtt-args="${width}" aria-label="Trait ${width} pixels"><span style="width:${Math.min(width + 2, 16)}px;height:${Math.min(width + 2, 16)}px"></span></button>`).join('')}</div></div>
-        <div class="vtt-tool-actions"><button type="button" class="vtt-tool-chip" id="vtt-draw-fill-btn" data-vtt-fn="_vttToggleDrawFill" aria-pressed="false">${_vttToolIcon('fill')}<span>Remplir</span></button><span></span><button type="button" class="vtt-tool-panel-icon" id="vtt-draw-undo-btn" data-vtt-fn="_vttUndoDraw" title="Annuler (Ctrl+Z)">${_vttToolIcon('undo')}</button><button type="button" class="vtt-tool-panel-icon" id="vtt-draw-redo-btn" data-vtt-fn="_vttRedoDraw" title="Rétablir (Ctrl+Y)">${_vttToolIcon('redo')}</button>${STATE.isAdmin ? `<button type="button" class="vtt-tool-panel-icon danger" data-vtt-fn="_vttClearAnnots" title="Effacer les annotations">${_vttToolIcon('trash')}</button>` : ''}</div>
+        <div class="vtt-ink-shapes" role="group" aria-label="Forme du tracé">
+          ${shape('pencil','Crayon')}${shape('line','Ligne')}${shape('arrow','Flèche')}
+          ${shape('rect','Rectangle')}${shape('circle','Cercle')}${shape('poly','Polygone')}
+        </div>
+        <button type="button" id="vtt-draw-close" data-vtt-fn="_polyFinish" hidden disabled>Fermer le polygone</button>
+        <div class="vtt-ink-swatches" role="group" aria-label="Couleur du dessin">
+          ${colors.map(color => `<button type="button" class="vtt-draw-color" data-color="${color}" data-vtt-fn="_vttDrawColor" data-vtt-args="${color}" style="--draw-color:${color}" aria-label="Couleur ${color}"></button>`).join('')}
+          <label title="Couleur personnalisée"><input type="color" aria-label="Couleur personnalisée" value="${_drawColor}" data-vtt-on="input" data-vtt-fn="_vttDrawColor" data-vtt-args="$value">+</label>
+        </div>
+        <div class="vtt-ink-weight">
+          <div class="vtt-ink-sample"><span>Trait</span><svg width="112" height="22" aria-hidden="true"><path d="M10 11h92" stroke-linecap="round"/></svg><span data-ink-width></span></div>
+          <div class="vtt-ink-sizes" role="group" aria-label="Épaisseur">
+            ${[2,4,6,10,16].map(width => `<button type="button" class="vtt-draw-wbtn" data-w="${width}" data-vtt-fn="_vttDrawWidth" data-vtt-args="${width}" aria-label="Trait ${width} pixels"><span style="width:${width+1}px;height:${width+1}px"></span></button>`).join('')}
+          </div>
+        </div>
+        <div class="vtt-plan-pair">
+          <button type="button" class="vtt-tool-chip" id="vtt-draw-dash-btn" data-vtt-fn="_vttToggleDrawDash"><svg width="17" height="12" aria-hidden="true"><path d="M0 6h17" stroke="currentColor" stroke-width="2" stroke-dasharray="4 2"/></svg>Pointillés</button>
+          <button type="button" class="vtt-tool-chip" id="vtt-draw-fill-btn" data-vtt-fn="_vttToggleDrawFill" title="Rectangle, cercle ou polygone">${_vttToolIcon('fill')}Remplir</button>
+        </div>
+        <div class="vtt-tool-actions">
+          ${shape('eraser','Gomme')}<span></span>
+          <button type="button" class="vtt-tool-panel-icon" id="vtt-draw-undo-btn" data-vtt-fn="_vttUndoDraw" title="Annuler (Ctrl+Z)">${_vttToolIcon('undo')}</button>
+          <button type="button" class="vtt-tool-panel-icon" id="vtt-draw-redo-btn" data-vtt-fn="_vttRedoDraw" title="Rétablir (Ctrl+Y)">${_vttToolIcon('redo')}</button>
+          <button type="button" class="vtt-tool-panel-icon danger" data-vtt-fn="_vttClearAnnots" title="${STATE.isAdmin ? 'Effacer les dessins de la scène' : 'Effacer mes dessins'}">${_vttToolIcon('trash')}</button>
+        </div>
       </div>
       <footer class="vtt-tool-panel-foot" data-vtt-tool-hint></footer>
     </section>
 
     ${STATE.isAdmin ? `<section id="vtt-walls-bar" class="vtt-tool-panel vtt-walls-bar" data-panel="walls" hidden>
-      ${_vttPanelHeader('walls','Structure','M')}
+      ${_vttPanelHeader('walls','Structures','M')}
+      <div class="vtt-sight-test">
+        <div><h3>Test de visibilité</h3><button type="button" class="vtt-sight-toggle" data-vtt-fn="_vttTestSight" data-vtt-args="exit" title="Quitter le test (Échap)">Quitter</button></div>
+        <div class="vtt-plan-options" role="group" aria-label="Point de vue">
+          <button type="button" data-test-view="group" data-vtt-fn="_vttTestSight" data-vtt-args="group">Vue du groupe</button>
+          <button type="button" data-test-view="cell" data-vtt-fn="_vttTestSight" data-vtt-args="cell">Depuis une case</button>
+        </div>
+        <strong data-test-status role="status"></strong>
+        <span data-test-note></span>
+      </div>
       <div class="vtt-tool-panel-body">
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Tracer</span><div class="vtt-structure-kinds">
-          <button type="button" class="vtt-structure-kind active" data-fog-tool="wall" data-vtt-fn="_vttFogTool" data-vtt-args="wall"><i class="wall"></i><span><b>Mur</b><small>Bloque vue et passage</small></span></button>
-          <button type="button" class="vtt-structure-kind" data-fog-tool="door" data-vtt-fn="_vttFogTool" data-vtt-args="door"><i class="door"></i><span><b>Porte</b><small>Fermée puis ouvrable</small></span></button>
-          <button type="button" class="vtt-structure-kind" data-fog-tool="window" data-vtt-fn="_vttFogTool" data-vtt-args="window"><i class="window"></i><span><b>Vitre</b><small>Vision libre, passage bloqué</small></span></button>
-        </div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Lumière</span><div class="vtt-fog-toggle-row"><span><b>Éclairage dynamique</b><small data-fog-status>Coupé — carte entièrement visible</small></span><button type="button" aria-label="Éclairage dynamique" id="vtt-fog-toggle" class="vtt-switch" data-vtt-fn="_vttToggleFog" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-fog-toggle-row vtt-fog-toggle-row--sub"><span><b>Vision illimitée</b><small data-vision-status>3 cases autour du groupe</small></span><button type="button" aria-label="Vision illimitée" id="vtt-vision-unlimited-toggle" class="vtt-switch" data-vtt-fn="_vttToggleVisionUnlimited" role="switch" aria-checked="false"><i></i></button></div><div class="vtt-tool-chip-row">${fogChip('light','Source')}</div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Verrous côté joueurs</span><div class="vtt-tool-segment vtt-lock-visibility"><button type="button" data-lock-visibility="always" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="always">Toujours visibles</button><button type="button" data-lock-visibility="discover" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="discover">À découvrir</button></div></div>
-        <div class="vtt-tool-section"><span class="vtt-tool-section-label">Brouillard</span><div class="vtt-tool-chip-row">${fogChip('hide','Cacher')}${fogChip('reveal','Révéler')}<button type="button" id="vtt-fog-clear-btn" class="vtt-tool-chip danger" data-vtt-fn="_vttFogClearOps">Vider</button></div></div>
+        <div class="vtt-plan-tabs" role="group" aria-label="Éditer la scène">
+          ${[['walls','Tracé'],['lights','Vision'],['fog','Brouillard'],['private','MJ']].map(([key,label]) =>
+            `<button type="button" data-vtt-fn="_vttFogTab" data-vtt-args="${key}" data-scene-tab="${key}"${key === 'private' ? ' title="Repères privés du MJ" aria-label="Repères privés du MJ"' : ''}>${label}<span data-scene-count="${key}"></span></button>`).join('')}
+        </div>
+        <div data-scene-pane="walls">
+          <div class="vtt-map-kinds">
+            ${[['wall','Mur','wall'],['room','Pièce','room'],['door','Porte','door-closed'],['window','Vitre','window-closed']].map(([id,label,art]) =>
+              `<button type="button" data-fog-tool="${id}" data-vtt-fn="_vttFogTool" data-vtt-args="${id}">${id === 'room' ? _vttToolIcon('rect') : vttStructureLegendSvg(art)}<b>${label}</b></button>`).join('')}
+          </div>
+          <div class="vtt-adjust-bar">
+            <button type="button" class="vtt-tool-chip" data-fog-tool="adjust" data-vtt-fn="_vttFogTool" data-vtt-args="adjust">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="18" r="3"/><circle cx="19" cy="6" r="3"/><path d="M7.5 16 16.5 8"/></svg>Ajuster
+            </button>
+            <button type="button" data-join-handles data-vtt-fn="_vttFogSetting" data-vtt-args="join" title="Déplacer aussi les extrémités raccordées">Lier les sommets</button>
+          </div>
+          <div class="vtt-plan-field"><span>Verrous visibles</span>
+            <div class="vtt-plan-options"><button type="button" data-lock-visibility="always" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="always">Toujours</button><button type="button" data-lock-visibility="discover" data-vtt-fn="_vttSetLockVisibility" data-vtt-args="discover">À découvrir</button></div>
+          </div>
+        </div>
+        <div data-scene-pane="lights" hidden>
+          <div class="vtt-plan-switch"><span>Éclairage dynamique<small data-fog-status></small></span><button type="button" aria-label="Éclairage dynamique" id="vtt-fog-toggle" class="vtt-switch" data-vtt-fn="_vttToggleFog" role="switch" aria-checked="false"><i></i></button></div>
+          <div class="vtt-plan-switch"><span>Vision illimitée<small data-vision-status></small></span><button type="button" aria-label="Vision illimitée" id="vtt-vision-unlimited-toggle" class="vtt-switch" data-vtt-fn="_vttToggleVisionUnlimited" role="switch" aria-checked="false"><i></i></button></div>
+          <label class="vtt-plan-field"><span>Vision du groupe</span>
+            <input type="number" min="1" max="40" data-vision-radius data-vtt-on="change" data-vtt-fn="_vttFogSetting" data-vtt-args="vision|$value"> cases
+          </label>
+          <div class="vtt-plan-field">${fogChip('light','Source')}
+            <input type="number" aria-label="Rayon de la prochaine source" min="1" max="40" data-light-radius data-vtt-on="change" data-vtt-fn="_vttFogSetting" data-vtt-args="radius|$value"> cases
+          </div>
+        </div>
+        <div data-scene-pane="fog" hidden>
+          <div class="vtt-plan-pair">${fogChip('hide','Masquer')}${fogChip('reveal','Révéler')}</div>
+          <div class="vtt-plan-field"><span>Opacité MJ</span>
+            <div class="vtt-plan-options" role="group" aria-label="Opacité du brouillard pour toi uniquement">
+              ${[['.24','Léger'],['.48','Moyen'],['.9','Fort']].map(([value,label]) =>
+                `<button type="button" data-fog-alpha="${value}" data-vtt-fn="_vttFogSetting" data-vtt-args="alpha|${value}">${label}</button>`).join('')}
+            </div>
+          </div>
+          <div class="vtt-plan-pair">
+            <button type="button" class="vtt-tool-chip" data-vtt-fn="_vttFogClearOps" data-vtt-args="cover">Tout masquer</button>
+            <button type="button" id="vtt-fog-clear-btn" class="vtt-tool-chip" data-vtt-fn="_vttFogClearOps">Retirer les zones</button>
+          </div>
+        </div>
+        <div data-scene-pane="private" id="vtt-gm-plan" hidden></div>
+        <label class="vtt-plan-field vtt-align-plan"><span>Alignement</span>
+          <select data-fog-step data-vtt-fn="_vttFogSetting" data-vtt-on="change" data-vtt-args="step|$value">
+            <option value="auto">Automatique</option><option value="half">Demi-case</option><option value="free">Libre</option>
+          </select>
+        </label>
         <div class="vtt-tool-actions vtt-structure-actions">${fogChip('eraser','Gomme')}<span></span><button type="button" id="vtt-fog-undo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogUndo" title="Annuler">${_vttToolIcon('undo')}</button><button type="button" id="vtt-fog-redo-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttFogRedo" title="Rétablir">${_vttToolIcon('redo')}</button><button type="button" id="vtt-structure-help-btn" class="vtt-tool-panel-icon" data-vtt-fn="_vttStructureHelpToggle" title="Aide">${_vttToolIcon('help')}</button></div>
-        <div id="vtt-structure-help" class="vtt-structure-help"><p><kbd>Shift</kbd> tracé libre · <kbd>Alt</kbd> précision ×2</p><p>Hors édition, clique une porte ou une vitre pour l’ouvrir.</p><p><i class="ok"></i> raccordé <i class="bad"></i> isolé <i class="snap"></i> aimantation</p></div>
+        <div id="vtt-structure-help" class="vtt-structure-help"><p><kbd>Maj</kbd> tracé libre · <kbd>Alt</kbd> précision ×2</p><p>Clic droit pour modifier une structure. Hors édition, un clic ouvre ou ferme un passage.</p><p><i class="ok"></i> raccordé <i class="bad"></i> isolé <i class="snap"></i> aimantation</p></div>
       </div>
       <footer class="vtt-tool-panel-foot" data-vtt-tool-hint></footer>
     </section>` : ''}
@@ -18252,9 +19760,10 @@ function _vttToolbarMarkup() {
     <section id="vtt-keys-bar" class="vtt-tool-panel vtt-tool-panel--keys" data-panel="keys" hidden>
       ${_vttPanelHeader('keys','Raccourcis','?',false)}
       <div class="vtt-tool-panel-body vtt-shortcut-groups">
-        <div><span class="vtt-tool-section-label">Outils</span><ul>${shortcutRow('Sélection',['V'])}${shortcutRow('Règle',['R'])}${shortcutRow('Dessin',['D'])}${STATE.isAdmin ? shortcutRow('Structure',['M']) : ''}${shortcutRow('Recentrer sur mon personnage',['X'])}${shortcutRow('Revenir à la sélection',['Échap'])}</ul></div>
+        <div><span class="vtt-tool-section-label">Outils</span><ul>${shortcutRow('Sélection',['V'])}${shortcutRow('Signaler ici',['Alt'])}${shortcutRow('Roue des signaux',['Alt maintenu'])}${shortcutRow('Mesurer',['R'])}${shortcutRow('Dessin',['D'])}${STATE.isAdmin ? shortcutRow('Structures et brouillard',['M']) + shortcutRow('Verrou des images',['L']) : ''}${shortcutRow('Déplacer la vue',['Espace','Glisser'])}${shortcutRow('Vue immersive',['F'])}${shortcutRow('Toute la scène',['0'])}${shortcutRow('Grille locale',['G'])}${shortcutRow('Recentrer sur mon personnage',['X'])}${shortcutRow('Revenir à la sélection',['Échap'])}</ul></div>
+        <div><span class="vtt-tool-section-label">Personnage</span><ul>${shortcutRow('Fin de tour / Reprendre',['Espace'])}${shortcutRow('Attaquer',['A'])}${shortcutRow('Sorts ou pouvoirs',['S'])}${shortcutRow('Objets',['O'])}${shortcutRow('Manœuvres',['B'])}${shortcutRow('Sort épinglé',['Maj','1 — 8'])}</ul></div>
         <div><span class="vtt-tool-section-label">Édition</span><ul>${shortcutRow('Annuler',['Ctrl','Z'])}${shortcutRow('Rétablir',['Ctrl','Y'])}${shortcutRow('Copier / coller',['Ctrl','C / V'])}${shortcutRow('Retirer',['Suppr'])}${shortcutRow('Fermer le polygone',['Entrée'])}</ul></div>
-        <div><span class="vtt-tool-section-label">Table</span><ul>${STATE.isAdmin ? `${shortcutRow('Recherche rapide',['Ctrl','K'])}${shortcutRow('Scène précédente / suivante',['[',']'])}${shortcutRow('Improviser un figurant',['N'])}${shortcutRow('Rechercher la Distribution',['/'])}${shortcutRow('Visible / caché pendant placement',['H'])}` : ''}${shortcutRow('Mini-fiche',['C'])}${shortcutRow('Roue d’émotes',['E'])}${shortcutRow('Émote rapide',['1 — 8'])}</ul></div>
+        <div><span class="vtt-tool-section-label">Table</span><ul>${STATE.isAdmin ? `${shortcutRow('Recherche rapide',['Ctrl','K'])}${shortcutRow('Scène précédente / suivante',['[',']'])}${shortcutRow('Improviser un figurant',['N'])}${shortcutRow('Chercher un pion à placer',['/'])}${shortcutRow('Visible / caché pendant placement',['H'])}` : ''}${shortcutRow('Mini-fiche',['C'])}${shortcutRow('Roue d’émotes',['E'])}${shortcutRow('Émote rapide',['1 — 8'])}</ul></div>
         <div class="vtt-map-legend"><span class="vtt-tool-section-label">Lire la carte</span><ul>${legendRow('wall','Mur','Vue et passage bloqués')}${legendRow('door-closed','Porte fermée','Vue et passage bloqués')}${legendRow('door-open','Porte ouverte','Passage libre')}${legendRow('window-closed','Vitre fermée','Vue libre, passage bloqué')}${legendRow('window-open','Vitre ouverte','Vue et passage libres')}${legendRow('locked','Verrou','Interaction réservée au MJ')}</ul></div>
       </div>
     </section>
@@ -18263,34 +19772,73 @@ function _vttToolbarMarkup() {
 
 async function _vttMountTable(content) {
   content.innerHTML = appSplashHtml('Chargement de la table…');
-  const _konvaP = _loadKonva();
-  const _emotesP = _loadEmotes();
-  const _skillsP = _loadDiceSkills();
-  const _formatsP = Promise.all([loadWeaponFormats(), loadDamageTypes(), getDocData('world', 'combat_styles').catch(() => null)]);
-  try { await _konvaP; }
-  catch { content.innerHTML='<div style="padding:2rem;color:var(--text-dim)">Impossible de charger Konva.js.</div>'; content.style.overflow=''; return; }
-  const [weaponFormats, damageTypes, combatStylesDoc] = await _formatsP;
+  const revision = _tableRevision;
+  const current = () => revision === _tableRevision && _vttPageActive &&
+    STATE.currentPage === 'vtt' && content.isConnected;
+  const emotes = _loadEmotes(current);
+  void _loadDiceSkills(current).catch(error => console.warn('[vtt] compétences', error));
+  let assets;
+  try {
+    assets = await Promise.all([
+      loadWeaponFormats(), loadDamageTypes(), getDocData('world', 'combat_styles').catch(() => null), _loadKonva(),
+    ]);
+  } catch (error) {
+    if (!current()) return;
+    console.error('[vtt] ouverture de la table', error);
+    content.innerHTML = '<div class="vtt-load-error">Impossible de charger la table. Vérifie ta connexion et rouvre la page.</div>';
+    content.style.overflow = '';
+    return;
+  }
+  if (!current()) return;
+  const [weaponFormats, damageTypes, combatStylesDoc] = assets;
   VS.weaponFormats = weaponFormats;
   VS.damageTypes = damageTypes;
   VS.combatStyles = normalizeCombatStyles(combatStylesDoc?.styles || defaultCombatStyles());
   content.innerHTML=_buildHtml();
-  content.insertAdjacentHTML('beforeend', `<div class="vtt-rotate-prompt${_vttRotateDismissed ? ' dismissed' : ''}" aria-hidden="true"><div class="vtt-rotate-phone">📱</div><div class="vtt-rotate-title">Tourne ton téléphone</div><div class="vtt-rotate-text">La Table Virtuelle est plus confortable en mode paysage.</div><button type="button" class="vtt-rotate-dismiss" data-vtt-fn="_vttDismissRotate">Utiliser quand même</button></div>`);
   const wrap=document.getElementById('vtt-canvas-wrap');
   if (!wrap) return;
+  _mountTableBar();
+  _showSceneState('loading');
   _initCanvas(wrap);
   _timerStartTick();
   _vttToolPanel = null;
-  const _tf = document.createElement('div');
-  _tf.className = 'vtt-tool-float';
-  _tf.innerHTML = `${STATE.isAdmin ? `<div class="vtt-canvas-quickbar" role="toolbar" aria-label="Commandes de la session"><button type="button" class="vtt-canvas-control vtt-map-lock" id="vtt-map-mode-btn" data-vtt-fn="_vttToggleMapMode" title="Images verrouillées — cliquer pour modifier leur placement" aria-label="Déverrouiller les images" aria-pressed="false" data-locked="true"><span class="vtt-canvas-ctl-icon" aria-hidden="true">🔒</span><span class="vtt-canvas-ctl-copy"><strong>Images</strong><small>Verrouillées</small></span></button></div>` : ''}${_vttToolbarMarkup()}`;
-  wrap.appendChild(_tf);
+  const host = document.createElement('aside');
+  host.id = 'vtt-map-tools';
+  host.hidden = true;
+  host.setAttribute('aria-label','Outils de la carte');
+  host.innerHTML = _vttToolbarMarkup();
+  if (STATE.isAdmin) host.addEventListener('vtt:locate-entry', event => {
+    if (!STATE.isAdmin || !VS.stage) return;
+    const {x,y} = event.detail;
+    _camera?.center(x*CELL,y*CELL,Math.max(.7, VS.stage.scaleX()));
+  });
+  if (STATE.isAdmin) host.addEventListener('vtt:marker', event => {
+    if (!STATE.isAdmin || _vttFogTabName !== 'private' || !VS.stage) return;
+    if (_vttFogActiveTool !== 'private') _vttFogTool('private');
+    if (!event.detail) return;
+    const {x,y} = event.detail;
+    const stage = VS.stage, k = CELL*stage.scaleX();
+    const px=stage.x()+x*k, py=stage.y()+y*k;
+    if (px<60 || px>stage.width()-host.offsetWidth-66 || py<42 || py>stage.height()-42) {
+      _camera?.center(x*CELL,y*CELL,Math.max(.7,stage.scaleX()));
+    }
+  });
+  wrap.appendChild(host);
+  wrap.insertAdjacentHTML('beforeend', _vttToolRail());
   _vttRefreshToolPanels();
-  const repositionToolPanel = () => _vttPositionToolPanel();
-  window.addEventListener('resize', repositionToolPanel);
-  VS.unsubs.push(() => window.removeEventListener('resize', repositionToolPanel));
   if (STATE.isAdmin) {
     _renderSessionBtn();
     _setMapMode(false);
+    const bar = document.createElement('div');
+    bar.className = 'vtt-map-lock-now';
+    bar.innerHTML = `<button type="button" data-vtt-fn="_vttAddPageImages" aria-label="Ajouter des images" title="Ajouter des images">${_vttToolIcon('addImage')}<span>Ajouter<span> des images</span></span></button>
+      <button type="button" id="vtt-layer-toggle" aria-expanded="false" aria-controls="vtt-map-stack">Calques <span>0</span></button>
+      <button type="button" id="vtt-layer-restore" hidden>Tout voir</button>
+      <button type="button" class="vtt-map-finish">${_vttToolIcon('done')}Terminer</button>
+      <div id="vtt-map-stack" hidden></div>`;
+    bindMapStack(bar, (image, patch) => _patchImg(VS.activePage.id, image.id, patch, _MAP_IMG_DEPS), _vttConfirmDeleteMapImage);
+    bar.querySelector('.vtt-map-finish').addEventListener('click', () => _setMapMode(false));
+    wrap.appendChild(bar);
   }
 
   // ─── Ruban d'initiative : rendu dans #vtt-ribbon de la coquille.
@@ -18307,7 +19855,7 @@ async function _vttMountTable(content) {
   _rf.className = 'vtt-rest-float';
   _rf.innerHTML = `
     <div class="vtt-rest-panel" id="vtt-rest-panel" data-open="0" style="display:none" role="dialog" aria-label="Court repos du groupe" aria-hidden="true">
-      <div class="vtt-rest-header"><h2>Court repos<small>Rend ½ PV et ½ PM max (arrondi sup.) aux personnages présents</small></h2><button type="button" class="vtt-rest-close" data-vtt-fn="_vttToggleShortRest" aria-label="Fermer le panneau de repos">${vttSessionDockIcon('x')}</button></div>
+      <div class="vtt-rest-header"><h2>Court repos<small>Moitié des PV et PM max. · arrondi supérieur</small></h2><button type="button" class="vtt-rest-close" data-vtt-fn="_vttToggleShortRest" aria-label="Fermer le panneau de repos">${vttSessionDockIcon('x')}</button></div>
       <div class="vtt-rest-body" id="vtt-rest-body"></div>
     </div>
     <i class="vtt-session-pop-arrow" data-for="rest" hidden aria-hidden="true"></i>
@@ -18353,7 +19901,7 @@ async function _vttMountTable(content) {
   VS.unsubs.push(destroySessionDock);
   _renderShortRest();
   _refreshMusicDockTrigger();
-  void _ensureLootListener().then(() => _refreshLootDockTrigger());
+  void _ensureLootListener().then(() => { if (current()) _refreshLootDockTrigger(); });
   // Le lanceur affiche aussi les compétences du token courant (fusion « Jets »).
   setJetsBuilder(_vttBuildJetsBody);
 
@@ -18363,7 +19911,7 @@ async function _vttMountTable(content) {
   // Fiable sur rechargement complet ET sur simple re-navigation vers la table.
   _slideOpen = false;
   _slideInitialChatPending = true;
-  if (_slidePinned) _vttSlide('chat');
+  if (_slidePinned && _journalFits()) _vttSlide('chat');
   syncChatTab();   // badge « Messages » de la table dès le montage
   _vttApplySlidePin();
   _vttApplyDistribution();
@@ -18384,22 +19932,13 @@ async function _vttMountTable(content) {
   document.getElementById('vtt-img-input')?.addEventListener('change',e=>{
     const f=e.target.files?.[0]; if (f) _handleUpload(f); e.target.value='';
   });
-  // Récupérer les promesses lancées en amont (parallèles à Konva)
-  _emotesP.then(() => {
-    _renderEmotePicker();
-    // Précharge + décode en mémoire pour affichage instantané au clic
-    _emotes.forEach(em => {
-      const img = new Image();
-      img.src = em.url;
-      img.decode().catch(() => {}); // ignore erreurs réseau / format
-    });
-  });
-  // Précharge les matrices MJ (combos, armes invoquées) pour les sorts en combat
-  loadSpellMatrices().then(m => { _spellMatrices = m; }).catch(() => {});
-  // Précharge les overrides MJ de la librairie d'états (CONDITION_LIBRARY)
-  _loadConditionsOverrides().catch(() => {});
-  // _skillsP : _loadDiceSkills met à jour VS.diceSkills et rerend l'inspector si besoin
-  void _skillsP;
+  emotes.then(() => {
+    if (current()) prepareEmoteWheel(current);
+  }).catch(error => console.warn('[vtt] roue des émotes', error));
+  loadSpellMatrices().then(m => {
+    if (current()) _spellMatrices = m;
+  }).catch(error => console.warn('[vtt] matrices', error));
+  _loadConditionsOverrides().catch(error => console.warn('[vtt] états', error));
   // Abonnements + présence différés (cf. _vttScheduleListeners) : armés à la 1re
   // interaction ou après 2,5 s. `content` = #main-content, hôte des évènements.
   _vttScheduleListeners(content);
@@ -18415,16 +19954,15 @@ PAGES.vtt=renderVttPage;
 
 // Registre des actions pour le dispatcher data-vtt-fn
 export const VTT_ACTIONS = {
+  _vttTogglePocket,
   _vttOpenKeyboardHelp,
   _vttToolPanelToggle,
+  _vttChooseSignal,
   _vttToolPanelClose,
   _vttStructureHelpToggle,
-  _vttDismissRotate: () => {
-    _vttRotateDismissed = true;
-    try { sessionStorage.setItem('vtt-rotate-dismissed', '1'); } catch { /* stockage indisponible */ }
-    document.querySelectorAll('.vtt-rotate-prompt').forEach(el => el.classList.add('dismissed'));
-  },
   _vttActBarCat,
+  _vttSetSpellSlot,
+  _vttUseSheetSpell,
   _vttAimOpt,
   _showActBar,
   _hideActBar,
@@ -18449,11 +19987,11 @@ export const VTT_ACTIONS = {
     if (on) { try { _stripShadows(VS.stage); } catch (err) { console.warn('[vtt] retrait des ombres', err); } }
     VS.stage?.batchDraw?.();
     document.getElementById('vtt-root')?.toggleAttribute('data-vtt-lowfx', on);  // coupe les backdrop-filter (CSS)
-    const b = document.querySelector('.vtt-tool-float-tools [data-vtt-fn="_vttToggleLowFx"]');
+    const b = document.querySelector('.vtt-tool-menu [data-vtt-fn="_vttToggleLowFx"]');
     if (b) { b.classList.toggle('active', on); b.setAttribute('aria-pressed', String(on)); }
     showNotif(on ? '⚡ Mode performance activé (ombres coupées, résolution bridée)' : 'Mode performance désactivé', 'success');
   },
-  _vttToggleOrderPanel,
+  _vttToggleOrderPanel, _vttTurnClockMenu,
   _vttSlide,
   _vttToggleMessages: () => toggleChatDrawer(),
   _vttSlideClose,
@@ -18463,6 +20001,7 @@ export const VTT_ACTIONS = {
   _vttDistributionPin,
   _vttDistributionSearch,
   _vttDistributionFilter,
+  _vttPlacementView,
   _vttRevealPageTokens,
   _vttImproviser,
   _vttCloseImproviser,
@@ -18476,16 +20015,18 @@ export const VTT_ACTIONS = {
   _vttAimImprovised,
   _vttPromoteImprovised,
   _vttBringOnlinePlayers,
+  _vttRetryPlayers,
   _vttCancelRegiePlacement,
   _vttToggleRegiePlacementVisibility,
+  _vttChooseParty,
+  _vttPartyPick,
   _vttConfirmImprovised,
   _vttFinderOpen,
-  _vttFinderClose,
-  _vttFinderPick,
-  _vttChatFilter,
+  _vttChatFilter, _vttChatEarlier, _vttChatSearch,
   _vttChatShowNew,
   _vttUndoDraw,
   _vttRedoDraw,
+  _polyFinish,
   _invPickToggle,
   _invPickConfirm,
   _invPickCancel,
@@ -18525,10 +20066,6 @@ export const VTT_ACTIONS = {
   _vttMusicToolsMenu,
   _vttAdjBonus,
   _vttSetBonus,
-  _vttAoptCheckEmpty,
-  _vttAoptFilter,
-  _vttAoptSearch,
-  _vttAoptSpellScope,
   _vttAtkBonusReset,
   _vttAtkBonusStep,
   _vttAtkSimSet,
@@ -18543,7 +20080,6 @@ export const VTT_ACTIONS = {
   _vttCancelAtk,
   _vttCleanGhostMembers,
   _vttClearAnnots,
-  _vttClearAoptSearch,
   _vttClearBuffs,
   _vttClearReserveSummons,
   _vttConditionAdd,
@@ -18611,6 +20147,7 @@ export const VTT_ACTIONS = {
   _vttDiceRerollHistory,
   _vttDiceSelectSkill,
   _vttDiceUseHistory,
+  _vttDicePane,
   _vttDrawColor,
   _vttDrawShape,
   _vttDrawWidth,
@@ -18626,7 +20163,7 @@ export const VTT_ACTIONS = {
   _vttEmoteMenu,
   _vttEmotePickEmitter,
   _vttFogClearOps,
-  _vttFogTool,
+  _vttFogTool, _vttFogSetting, _vttFogTab, _vttTestSight,
   _vttFogUndo,
   _vttFogRedo,
   _vttImportGithubRelease,
@@ -18639,8 +20176,9 @@ export const VTT_ACTIONS = {
   _vttSkillFilter,
   _vttSkillFilterClear,
   _vttSwitchCharacterBuild,
+  _vttMyTeam,
   _vttInvokeMyToken,
-  _vttKickPresence,
+  _vttKickPresence, _vttPresenceMenu,
   _vttLibDelFolder,
   _vttLibDelImg,
   _vttLibImportGithub,
@@ -18696,7 +20234,7 @@ export const VTT_ACTIONS = {
   _vttMsInvClear,
   _vttMsInvSearch,
   _vttMsSendPicker,
-  _vttMsSetNiveau,
+  _vttMsEditProgress,
   _vttMsLevelUp,
   _vttMsSetHp,
   _vttMsSetPm,
@@ -18750,6 +20288,7 @@ export const VTT_ACTIONS = {
   _vttPgPreset,
   _vttPgSwap,
   _vttPgToggleFit,
+  _vttAddPageImages,
   _vttReplacePageMap,
   _vttSceneDraftSearch,
   _vttSceneDraftFolder,
@@ -18796,6 +20335,7 @@ export const VTT_ACTIONS = {
   _vttSelectFromTray,
   _vttSelectMiniChar,
   _vttSendToPage,
+  _vttWithdrawPage,
   _vttSendAndBring,
   _vttAdjustVital,
   _vttSetHp,
@@ -18813,7 +20353,6 @@ export const VTT_ACTIONS = {
   _vttSortCibles,
   _vttSortDmgFormula,
   _vttSortSoinFormula,
-  _vttSpawnSummon,
   _vttSpellMods,
   _vttStopMusic,
   _vttSwitchPage,
@@ -18824,7 +20363,7 @@ export const VTT_ACTIONS = {
   _vttSetWeather,
   _vttToggleCombat,
   _vttToggleDice,
-  _vttToggleDrawFill,
+  _vttToggleDrawFill, _vttToggleDrawDash,
   _vttToggleEmotePicker,
   _vttToggleFav,
   _vttToggleFog,
@@ -18844,6 +20383,7 @@ export const VTT_ACTIONS = {
   _vttToggleShortRest,
   _vttToggleTokenDelegate,
   _vttToggleTurnFlag,
+  _vttFinishTurn,
   _vttToggleVisible,
   _vttTokenBonus,
   _vttTokenResetBonus,
@@ -18860,6 +20400,7 @@ export const VTT_ACTIONS = {
   _zoneCancel,
   _zoneClear,
   _zoneRotate,
+  _zoneUndoLast,
   _zoneUpdatePreview,
   _zoneValidate,
   _selfMoveCancel,
@@ -18872,7 +20413,6 @@ export const VTT_ACTIONS = {
   _vttRenamePlaylistConfirm,
   _vttDiceRemoveDie,
   _vttMsAddXp,
-  _vttMsSetXp,
   _vttSendChat,
   _vttSoundCtxMenu,
 };

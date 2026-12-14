@@ -10,11 +10,13 @@ import { setDoc, updateDoc } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { VS } from './vtt-state.js';
+import { _hasPlayerReserve, _requestPlayerReserve } from './vtt.js';
 import { _esc, plural } from '../../shared/html.js';
 import { calcPVMax, calcPMMax } from '../../shared/char-stats.js';
 import { showNotif } from '../../shared/notifications.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
-import { _sesRef, _chrRef } from './vtt-refs.js';   // refs Firestore (leaf)
+import { _sesRef } from './vtt-refs.js';
+import { batchUpdateInCol } from '../../data/firestore.js';
 import {
   openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock, vttSessionDockIcon,
 } from './vtt-session-dock.js';
@@ -45,13 +47,7 @@ function _srActivePage() {
   return VS.session?.activePageId || VS.activePage?.id || null;
 }
 function _shortRestPresentUids() {
-  const ap = _srActivePage(); if (!ap) return [];
-  const uids = new Set();
-  for (const e of Object.values(VS.tokens)) {
-    const t = e?.data;
-    if (t?.type === 'player' && t.pageId === ap && t.ownerId && _srOnline(t.ownerId)) uids.add(t.ownerId);
-  }
-  return [...uids];
+  return [...new Set(_shortRestPresentEntries().map(entry => entry.ownerId))];
 }
 function _shortRestPresentEntries() {
   const ap = _srActivePage(); if (!ap) return [];
@@ -85,12 +81,12 @@ function _shortRestPresentNames() {
 
 async function _vttShortRestVote() {
   const uid = STATE.user?.uid; if (!uid) return;
+  if (!_shortRestPresentUids().includes(uid)) return;
   const sr  = VS.session?.shortRest || { max: 0, count: 0, vote: null };
   if ((sr.count || 0) >= (sr.max ?? 0)) {
     showNotif('Plus de court repos disponible', 'error'); return;
   }
-  const votes = { ...(sr.vote?.votes || {}), [uid]: true };
-  await setDoc(_sesRef(), { shortRest: { ...sr, vote: { votes } } }, { merge: true })
+  await setDoc(_sesRef(), { shortRest:{ vote:{ votes:{ [uid]:true } } } }, { merge:true })
     .catch(() => showNotif('Erreur vote', 'error'));
 }
 
@@ -105,31 +101,33 @@ async function _vttShortRestUnvote() {
   const patch = Object.keys(votes).length
     ? { 'shortRest.vote': { votes } }
     : { 'shortRest.vote': null };
-  await updateDoc(_sesRef(), patch).catch(() => {});
+  await updateDoc(_sesRef(), patch).catch(() => showNotif('Impossible de retirer le vote.', 'error'));
 }
 
 async function _vttShortRestCancel() {
   if (!STATE.isAdmin) return;
-  const sr = VS.session?.shortRest; if (!sr) return;
-  await setDoc(_sesRef(), { shortRest: { ...sr, vote: null } }, { merge: true });
+  if (!VS.session?.shortRest?.vote) return;
+  await setDoc(_sesRef(), { shortRest:{ vote:null } }, { merge:true });
 }
 
 async function _vttShortRestForce() {
   if (!STATE.isAdmin) return;
+  const page = _srActivePage();
+  const pending = _requestPlayerReserve();
+  if (pending && !await pending) return;
+  if (!_hasPlayerReserve() || page !== _srActivePage()) return;
   await _applyShortRest({ forced: true });
 }
 
 async function _vttShortRestSetMax(val) {
   if (!STATE.isAdmin) return;
   const max = Math.max(0, Math.min(20, parseInt(val) || 0));
-  const sr  = VS.session?.shortRest || { count: 0, vote: null };
-  await setDoc(_sesRef(), { shortRest: { ...sr, max } }, { merge: true });
+  await setDoc(_sesRef(), { shortRest:{ max } }, { merge:true });
 }
 
 async function _vttShortRestResetCount() {
   if (!STATE.isAdmin) return;
-  const sr = VS.session?.shortRest || { max: 0 };
-  await setDoc(_sesRef(), { shortRest: { ...sr, count: 0, vote: null } }, { merge: true });
+  await setDoc(_sesRef(), { shortRest:{ count:0, vote:null } }, { merge:true });
 }
 
 // Verrou : _checkShortRestAutoApply est appelé par plusieurs listeners (session,
@@ -140,7 +138,10 @@ async function _applyShortRest(options = {}) {
   if (_shortRestApplying) return;
   _shortRestApplying = true;
   try { await _applyShortRestOnce(options); }
-  finally { _shortRestApplying = false; }
+  catch (err) {
+    console.warn('[vtt] court repos', err);
+    showNotif('Le repos n’a pas pu être enregistré. Aucun repos décompté.', 'error');
+  } finally { _shortRestApplying = false; }
 }
 
 async function _applyShortRestOnce({ forced = false } = {}) {
@@ -149,28 +150,29 @@ async function _applyShortRestOnce({ forced = false } = {}) {
     showNotif('Plus de court repos disponible', 'error'); return;
   }
   const chars = _shortRestPresentChars();
+  if (!chars.length) {
+    showNotif('Aucun personnage présent ne peut bénéficier du repos.', 'info');
+    return;
+  }
   const before = {};
   let totalHp = 0, totalPm = 0;
-  chars.forEach(c => {
-    const maxHp = calcPVMax(c), maxPm = calcPMMax(c);
+  const changes = [];
+  for (const c of chars) {
     const hp = Math.max(0, Number(c.hp) || 0);
     const pm = Math.max(0, Number(c.pmActuel ?? c.pm) || 0);
     before[c.id] = { hp, pm };
-    totalHp += Math.min(maxHp, hp + Math.ceil(maxHp / 2)) - hp;
-    totalPm += Math.min(maxPm, pm + Math.ceil(maxPm / 2)) - pm;
-  });
-  await Promise.all(chars.map(c => {
-    const maxHp = calcPVMax(c);
-    const maxPm = calcPMMax(c);
-    const curHp = Math.max(0, Number(c.hp) || 0);
-    // PM canonique : pmActuel (fiche) > pm (legacy VTT) ; on écrit les deux.
-    const curPm = Math.max(0, Number(c.pmActuel ?? c.pm) || 0);
-    const newHp = Math.min(maxHp, curHp + Math.ceil(maxHp / 2));
-    const newPm = Math.min(maxPm, curPm + Math.ceil(maxPm / 2));
-    return updateDoc(_chrRef(c.id), { hp: newHp, pm: newPm, pmActuel: newPm }).catch(() => {});
-  }));
+    const after = _restAfter(c);
+    totalHp += after.hp - hp;
+    totalPm += after.pm - pm;
+    const data = {};
+    if (after.hp !== hp) data.hp = after.hp;
+    if (after.pm !== pm) data.pm = data.pmActuel = after.pm;
+    if (Object.keys(data).length) changes.push({col:'characters',id:c.id,data});
+  }
+  // Aucun décompte en cas d'échec sur une des fiches du groupe.
   const newCount = (sr.count || 0) + 1;
-  await setDoc(_sesRef(), { shortRest: { ...sr, count: newCount, vote: null } }, { merge: true });
+  changes.push({ col:'vtt', id:'session', data:{ 'shortRest.count':newCount, 'shortRest.vote':null } });
+  await batchUpdateInCol(changes);
   _shortRestFlash = { forced, count: chars.length, hp: totalHp, pm: totalPm, before };
   clearTimeout(_shortRestFlashTimer);
   _shortRestFlashTimer = setTimeout(() => { _shortRestFlash = null; _renderShortRest(); }, 6000);
@@ -181,7 +183,7 @@ async function _applyShortRestOnce({ forced = false } = {}) {
 
 // Auto-apply : seul le MJ déclenche pour éviter les races.
 function _checkShortRestAutoApply() {
-  if (!STATE.isAdmin) return;
+  if (!STATE.isAdmin || !_hasPlayerReserve()) return;
   const sr = VS.session?.shortRest;
   if (!sr?.vote) return;
   if ((sr.count || 0) >= (sr.max ?? 0)) return;
@@ -197,8 +199,8 @@ function _restAfter(character) {
   const hp = Math.max(0, Number(character.hp) || 0);
   const pm = Math.max(0, Number(character.pmActuel ?? character.pm) || 0);
   return {
-    hp: Math.min(maxHp, hp + Math.ceil(maxHp / 2)), hpMax: maxHp,
-    pm: Math.min(maxPm, pm + Math.ceil(maxPm / 2)), pmMax: maxPm,
+    hp: Math.max(hp, Math.min(maxHp, hp + Math.ceil(maxHp / 2))), hpMax: maxHp,
+    pm: Math.max(pm, Math.min(maxPm, pm + Math.ceil(maxPm / 2))), pmMax: maxPm,
   };
 }
 
@@ -251,8 +253,10 @@ function _renderShortRest() {
   const used = sr.count || 0;
   const rem  = Math.max(0, max - used);
 
-  const presentCount = _shortRestPresentUids().length;
-  const votedCount = Object.keys(sr.vote?.votes || {}).length;
+  const present = _shortRestPresentUids();
+  const presentCount = present.length;
+  const voted = present.filter(id => sr.vote?.votes?.[id]);
+  const votedCount = voted.length;
   const badge = trigger.querySelector('.vtt-session-dock-badge');
   if (badge) {
     badge.textContent = sr.vote ? `${votedCount}/${presentCount || '?'}` : String(rem);
@@ -272,8 +276,6 @@ function _renderShortRest() {
 
   const uid     = STATE.user?.uid;
   const entries = _shortRestPresentEntries();
-  const present = _shortRestPresentUids();
-  const voted   = Object.keys(sr.vote?.votes || {});
   const onPage  = present.includes(uid);
   const hasV    = voted.includes(uid);
   const showGain = rem > 0 && !_shortRestFlash;
@@ -284,15 +286,13 @@ function _renderShortRest() {
     sum.hp += after.hp - hp; sum.pm += after.pm - pm;
     return sum;
   }, { hp: 0, pm: 0 });
-  const pips = max
-    ? Array.from({ length: max }, (_, index) => `<span class="vtt-rest-pip${index < used ? ' used' : ''}${sr.vote && index === used ? ' pending' : ''}">${index < used ? '' : vttSessionDockIcon('rest')}</span>`).join('')
-    : '<span class="vtt-rest-aside">Aucun repos prévu</span>';
+  const pips = Array.from({ length:max }, (_, i) => `<i class="${i < used ? 'spent' : ''}"></i>`).join('');
   const banner = _shortRestFlash
     ? `<div class="vtt-rest-banner ok">${vttSessionDockIcon('check')}<div><b>Court repos pris${_shortRestFlash.forced ? ' · forcé par le MJ' : ''}</b><span>${plural(_shortRestFlash.count, 'personnage')} régénéré${_shortRestFlash.count > 1 ? 's' : ''} · +${_shortRestFlash.hp} PV · +${_shortRestFlash.pm} PM au total</span></div></div>`
     : sr.vote
       ? `<div class="vtt-rest-banner vote"><div><b>Vote en cours</b><span>${voted.length} / ${present.length || '?'} · unanimité requise</span></div><div class="vtt-rest-vote-bar">${present.map(ownerId => `<i class="${voted.includes(ownerId) ? 'on' : ''}"></i>`).join('')}</div></div>`
-      : rem === 0
-        ? `<div class="vtt-rest-banner muted">${vttSessionDockIcon('moon')}<span>Plus de court repos pour cette aventure.${STATE.isAdmin ? ' Augmente le maximum ou réinitialise le compteur ci-dessous.' : ' Le MJ peut en accorder un de plus.'}</span></div>`
+      : rem === 0 && !STATE.isAdmin
+        ? '<p class="vtt-rest-aside">Le MJ peut accorder un repos supplémentaire.</p>'
         : '';
   const rows = entries.map(({ character, token, ownerId }) => {
     const after = _restAfter(character);
@@ -304,28 +304,34 @@ function _renderShortRest() {
       : showGain && after.hp === curHp && after.pm === curPm ? '<span class="vtt-rest-status full">Au max</span>' : '';
     const className = _restClass(character);
     return `<div class="vtt-rest-party-row${ownerId === uid ? ' me' : ''}">${_restPortrait(character, token)}<div class="vtt-rest-party-main">
-      <div class="vtt-rest-name"><b>${_esc(character.nom || token.name || 'Personnage')}</b>${className ? `<small>${_esc(className)}</small>` : ''}${ownerId === uid ? '<em>Toi</em>' : ''}</div>
+      <div class="vtt-rest-name"><b>${_esc(character.nom || token.name || 'Personnage')}</b>${className ? `<small>${_esc(className)}</small>` : ''}${ownerId === uid ? '<em>Toi</em>' : ''}${status}</div>
       ${_restMeter('PV', 'pv', curHp, after.hpMax, after.hp, before?.hp, showGain)}
       ${_restMeter('PM', 'pm', curPm, after.pmMax, after.pm, before?.pm, showGain)}
-    </div>${status}</div>`;
+    </div></div>`;
   }).join('');
   const absent = _shortRestAbsentNames(new Set(entries.map(entry => entry.character.id)));
 
+  const top = body.querySelector('.vtt-rest-scroll')?.scrollTop || 0;
+  const expanded = !!body.querySelector('.vtt-rest-offline[open]');
   body.innerHTML = `<div class="vtt-rest-scroll">
-    <div class="vtt-rest-charges"><div class="vtt-rest-pips">${pips}</div><div class="vtt-rest-count"><b>${rem}</b><span>restant${rem > 1 ? 's' : ''}</span><small>sur ${max} pour l'aventure</small></div></div>
+    <div class="vtt-rest-charges">
+      <div><strong>${rem} / ${max}</strong><span>repos disponible${rem > 1 ? 's' : ''}</span></div>
+      <div class="vtt-rest-progress" aria-hidden="true">${pips}</div>
+    </div>
     ${banner}
-    <div class="vtt-rest-section-title"><span>${_shortRestFlash ? 'Après le repos' : showGain ? 'Aperçu du repos' : 'Groupe'}</span><i></i>${showGain && (totals.hp || totals.pm) ? `<small>+${totals.hp} PV · +${totals.pm} PM</small>` : ''}</div>
-    <div class="vtt-rest-party">${rows || '<p class="vtt-rest-aside">Aucun joueur connecté sur la carte.</p>'}</div>
-    ${absent.length ? `<p class="vtt-rest-aside">Non concerné${absent.length > 1 ? 's' : ''} : ${_esc(absent.join(', '))} — hors ligne.</p>` : ''}
-    ${STATE.isAdmin ? `<div class="vtt-rest-mj"><div class="vtt-rest-mj-title">${vttSessionDockIcon('crown')}Maître de jeu</div>
-      <div class="vtt-rest-mj-row"><span>Courts repos par aventure<small>${used} déjà pris</small></span><div class="vtt-rest-stepper">
+    <div class="vtt-rest-heading"><span>${_shortRestFlash ? 'Après le repos' : 'Sur la scène'} · ${entries.length}</span>${showGain && entries.length ? `<b>+${totals.hp} PV <i>+${totals.pm} PM</i></b>` : ''}</div>
+    <div class="vtt-rest-party">${rows || '<p class="vtt-rest-aside">Aucun personnage connecté sur cette scène.</p>'}</div>
+    ${absent.length ? `<details class="vtt-rest-offline" ${expanded ? 'open' : ''}><summary>Hors ligne · ${absent.length}</summary>${_esc(absent.join(', '))}</details>` : ''}
+    ${STATE.isAdmin ? `<div class="vtt-rest-mj">
+      <div class="vtt-rest-mj-row"><span>Limite de l’aventure<small>${used} déjà pris</small></span><div class="vtt-rest-stepper">
         <button type="button" data-vtt-fn="_vttShortRestSetMax" data-vtt-args="${Math.max(0, max - 1)}" aria-label="Retirer" ${max <= 0 ? 'disabled' : ''}>${vttSessionDockIcon('minus')}</button><b>${max}</b><button type="button" data-vtt-fn="_vttShortRestSetMax" data-vtt-args="${Math.min(20, max + 1)}" aria-label="Ajouter" ${max >= 20 ? 'disabled' : ''}>${vttSessionDockIcon('plus')}</button>
-      </div></div><div class="vtt-rest-mj-actions">${rem > 0 ? `<button type="button" class="vtt-rest-action primary grow" data-vtt-fn="_vttShortRestForce">${vttSessionDockIcon('bolt')}Forcer le repos</button>` : ''}${sr.vote ? '<button type="button" class="vtt-rest-action ghost warn" data-vtt-fn="_vttShortRestCancel">Annuler le vote</button>' : ''}${used > 0 ? `<button type="button" class="vtt-rest-action ghost" data-vtt-fn="_vttShortRestResetCount">${vttSessionDockIcon('undo')}Réinitialiser</button>` : ''}</div></div>` : ''}
+      </div></div><div class="vtt-rest-mj-actions">${rem > 0 && entries.length ? `<button type="button" class="vtt-rest-action primary grow" data-vtt-fn="_vttShortRestForce">${vttSessionDockIcon('bolt')}Appliquer maintenant</button>` : ''}${sr.vote ? '<button type="button" class="vtt-rest-action ghost warn" data-vtt-fn="_vttShortRestCancel">Annuler le vote</button>' : ''}${used > 0 ? `<button type="button" class="vtt-rest-action ghost" data-vtt-fn="_vttShortRestResetCount">${vttSessionDockIcon('undo')}Rétablir les repos</button>` : ''}</div></div>` : ''}
   </div>${!STATE.isAdmin && rem > 0 ? `<div class="vtt-rest-footer">${!onPage
     ? '<p>Tu n\'as aucun token sur la carte : tu ne participes pas à ce repos.</p>'
     : hasV
-      ? `<button type="button" class="vtt-rest-action voted" data-vtt-fn="_vttShortRestUnvote">${vttSessionDockIcon('check')}<span>Tu as voté</span></button><p>Appliqué automatiquement dès que tous les joueurs présents ont voté.</p>`
+      ? `<button type="button" class="vtt-rest-action voted" data-vtt-fn="_vttShortRestUnvote">${vttSessionDockIcon('check')}<span>Retirer mon vote</span></button><p>Appliqué automatiquement dès que tous les joueurs présents ont voté.</p>`
       : `<button type="button" class="vtt-rest-action primary" data-vtt-fn="_vttShortRestVote">${vttSessionDockIcon('rest')}${sr.vote ? `Rejoindre le vote · ${voted.length}/${present.length}` : 'Voter pour un court repos'}</button><p>${sr.vote ? 'Le repos sera appliqué dès que les joueurs restants auront voté.' : `Le repos est pris quand les ${present.length} joueurs présents ont voté.`}</p>`}</div>` : ''}`;
+  body.querySelector('.vtt-rest-scroll').scrollTop = top;
   requestAnimationFrame(() => body.querySelectorAll('[data-rest-width]').forEach(bar => { bar.style.width = bar.dataset.restWidth; }));
 }
 
@@ -351,6 +357,7 @@ function _vttToggleShortRest() {
     _closeShortRest();
   } else {
     openVttSessionDockPanel('rest');
+    if (STATE.isAdmin) _requestPlayerReserve();
     panel.dataset.open = '1'; panel.style.display = 'flex'; panel.setAttribute('aria-hidden', 'false');
     const trigger = document.getElementById('vtt-rest-trigger');
     trigger?.classList.add('active');
@@ -371,6 +378,7 @@ export {
   _renderShortRest,
   _shortRestOutsideClick,
   _shortRestPresentChars,
+  _shortRestPresentEntries,
   _shortRestPresentNames,
   _shortRestPresentUids,
   _vttShortRestCancel,

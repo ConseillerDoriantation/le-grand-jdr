@@ -13,6 +13,7 @@ import './shared/notifications.js';
 import { openAdventureSwitcher }  from './core/layout.js';
 import { initTheme, toggleTheme } from './shared/theme.js';
 import { initGlobalQol } from './shared/global-qol.js';
+import { initPointerDrag } from './shared/pointer-drag.js';
 import { initDiagnostics } from './shared/diagnostics.js';
 import { initDisplayPreferences } from './shared/display-preferences.js';
 
@@ -91,6 +92,7 @@ try {
 }
 
 try {
+  initPointerDrag();
   initGlobalQol();
 } catch (err) {
   console.error('[app] initGlobalQol:', err);

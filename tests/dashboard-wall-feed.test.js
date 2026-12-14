@@ -66,7 +66,9 @@ function fakeData() {
   return { calls, deps: { subscribeRecent, subscribeWhere } };
 }
 
-test('le flux ouvre récentes, épinglées et non-lues, fusionne et relève le seuil', () => {
+const recentAt = newest => Array.from({ length:WALL_FEED_RECENT }, (_, i) => ({ id:'p' + i, ts:newest - i }));
+
+test('les récentes suffisent pour un mur à jour, les non-lues ne sont pas relues', () => {
   const { calls, deps } = fakeData();
   const emitted = [];
   const feed = createDashboardWallFeed(deps, docs => emitted.push(docs.map(d => d.id).sort()));
@@ -74,19 +76,27 @@ test('le flux ouvre récentes, épinglées et non-lues, fusionne et relève le s
   assert.deepEqual(calls.map(c => [c.kind, c.col, c.opts.max ?? null]), [
     ['recent', 'bastionAnnonces', WALL_FEED_RECENT],
     ['where', 'bastionAnnonces', 20],
-    ['where', 'bastionAnnonces', WALL_FEED_UNREAD_MAX],
   ]);
   assert.deepEqual(calls[1].filter, { field: 'pinned', op: '==', value: true });
   assert.equal(calls[1].opts.orderField, null, 'épinglées sans tri serveur : aucun index composite');
-  assert.deepEqual(calls[2].filter, { field: 'ts', op: '>', value: 50 });
-  calls[0].cb([{ id: 'a' }, { id: 'b' }]);
-  calls[2].cb([{ id: 'b' }, { id: 'c' }]);
+  calls[0].cb([{ id: 'a', ts: 60 }, { id: 'b', ts: 61 }]);
+  calls[1].cb([{ id: 'b' }, { id: 'c' }]);
   assert.deepEqual(emitted.at(-1), ['a', 'b', 'c']);
+  calls[0].cb(recentAt(61)); // le plus ancien a précisément la date de lecture
+  assert.equal(calls.length, 2);
+  calls[0].cb(recentAt(62)); // risque de non-lus au-delà de la fenêtre
+  assert.deepEqual(calls[2].filter, { field: 'ts', op: '>', value: 50 });
+  assert.equal(calls[2].opts.max, WALL_FEED_UNREAD_MAX);
+  calls[2].cb([{ id:'ancien', ts:51 }]);
+  assert.ok(emitted.at(-1).includes('ancien'));
+  calls[0].cb(recentAt(64));
   feed.setSeenAt(40);                    // le seuil ne redescend jamais
+  feed.setSeenAt(51);
   assert.equal(calls.length, 3);
   feed.setSeenAt(80);
   assert.equal(calls[2].active, false);
-  assert.deepEqual(calls[3].filter, { field: 'ts', op: '>', value: 80 });
+  assert.equal(emitted.at(-1).includes('ancien'), false);
+  assert.equal(calls.length, 3);
   feed.stop();
   assert.ok(calls.every(c => !c.active), 'tout est détaché');
   calls[0].cb([{ id: 'z' }]);
@@ -98,6 +108,7 @@ test('index absent ou requête refusée : repli sur les 80 dernières, une seule
   const emitted = [];
   const feed = createDashboardWallFeed(deps, docs => emitted.push(docs.map(d => d.id)));
   feed.start(0);
+  calls[0].cb(recentAt(30));
   calls[1].onUnavailable();              // index composite des épinglées en construction
   calls[2].onUnavailable();              // second signal ignoré
   const legacy = calls.filter(c => c.kind === 'recent' && c.opts.max === WALL_FEED_LEGACY_MAX);

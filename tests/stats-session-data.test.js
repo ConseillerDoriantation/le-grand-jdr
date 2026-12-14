@@ -57,3 +57,21 @@ test('une séance absente ne modifie pas le document', () => {
   assert.equal(removeStatsSessionsFromData(data, ['absente'], 1), false);
   assert.deepEqual(data, { sessions: {}, chars: {} });
 });
+
+test('suppression : conserve les totaux négatifs après malus et retire les sauvegardes', () => {
+  const values = n => ({
+    combat:{attackResultTotal:n, supplementalResultTotal:n}, skills:{Discrétion:{rolls:1,resultTotal:n}},
+    saves:{rolls:1,resultTotal:n,naturalTotal:2,passed:0},
+  });
+  const actor = {
+    ...values(7), bySession:{a:values(10),b:values(-3)},
+    saves:{rolls:2,naturalTotal:4,resultTotal:7,passed:0},
+    skills:{Discrétion:{rolls:2,resultTotal:7}},
+  };
+  const data = { chars:{actor} };
+  assert.ok(removeStatsSessionsFromData(data,['a']));
+  assert.deepEqual(actor.combat, { ...values(-3).combat, biggestHit:0, biggestTaken:0 });
+  assert.deepEqual(actor.skills, values(-3).skills);
+  assert.deepEqual(actor.saves, values(-3).saves);
+  assert.equal(removeStatsSessionsFromData(data,['a']),false);
+});

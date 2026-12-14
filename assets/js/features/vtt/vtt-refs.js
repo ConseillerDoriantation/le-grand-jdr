@@ -16,6 +16,7 @@ export const _statusRef     = ()    => doc(db,  `adventures/${aid()}/vtt/status`
 export const _pgsCol        = ()    => collection(db, `adventures/${aid()}/vttPages`);
 export const _toksCol       = ()    => collection(db, `adventures/${aid()}/vttTokens`);
 export const _pgRef         = (id)  => doc(db, `adventures/${aid()}/vttPages/${id}`);
+export const _gmPlanRef     = (id)  => doc(db, `adventures/${aid()}/vttGmPlans/${id}`);
 export const _tokRef        = (id)  => doc(db, `adventures/${aid()}/vttTokens/${id}`);
 export const _chrRef        = (id)  => doc(db, `adventures/${aid()}/characters/${id}`);
 export const _npcRef        = (id)  => doc(db, `adventures/${aid()}/npcs/${id}`);

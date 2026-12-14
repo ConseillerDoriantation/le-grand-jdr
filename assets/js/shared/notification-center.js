@@ -1,8 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // NOTIFICATION-CENTER : cloche 🔔 + panneau d'historique (monté par global-qol)
 //
-// Deux cloches pilotent UN panneau : celle de la sidebar (desktop, à côté du
-// profil) et celle de l'en-tête (mobile, où la sidebar est masquée). Le panneau
+// Une cloche dans le bandeau commun au téléphone et au bureau. Le panneau
 // liste les événements consignés par notifyEvent (notifications.js) : groupés par
 // jour, filtrables par catégorie, « Voir » pour ouvrir la cible, « Couper » pour
 // passer la catégorie sur Rien sans ouvrir les réglages. Les nouveautés depuis le
@@ -95,17 +94,10 @@ export function mountNotificationCenter() {
   if (document.getElementById('global-notification-panel')) return;
 
   const bells = [];
-  const profile = document.getElementById('sidebar-profile');
-  if (profile?.parentElement) {
-    const bell = _createBell('global-notification-toggle', 'ntf-bell--sidebar');
-    profile.parentElement.classList.add('has-ntf-bell');
-    profile.after(bell);
-    bells.push(bell);
-  }
   const headerUser = document.querySelector('.app-header .header-user');
   if (headerUser) {
-    const bell = _createBell('global-notification-toggle-header', 'ntf-bell--header');
-    headerUser.insertBefore(bell, headerUser.querySelector('.btn-logout'));
+    const bell = _createBell('global-notification-toggle', 'ntf-bell--header');
+    headerUser.append(bell);
     bells.push(bell);
   }
 

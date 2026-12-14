@@ -33,7 +33,8 @@ test('l éditeur enrichi expose la barre adaptative et les outils du handoff', (
   assert.match(editor, /data-rtq-image-tools/);
   assert.match(editor, /data-rtq-bubble/);
   assert.match(editor, /data-rtq-status/);
-  assert.match(css, /@container \(max-width: 720px\)/);
+  assert.match(css, /@container \(max-width: 800px\)/);
+  assert.match(css, /@container \(width < 397px\)[^}]+grid-template-columns:\s*repeat\(6, minmax\(0,1fr\)\)/);
   assert.match(css, /\.rtq-wrap\.is-focus/);
   assert.match(css, /max-height:\s*none/);
   assert.match(css, /\.rtc em, \.rtc i \{ font-style: italic; font-synthesis: style; \}/);
@@ -43,7 +44,7 @@ test('l éditeur enrichi expose la barre adaptative et les outils du handoff', (
   assert.match(css, /\.rtq-wrap\.is-table-selecting \.ql-editor \{ user-select: none; cursor: cell; \}/);
   assert.match(css, /data-rtq-tone='danger'/);
   assert.doesNotMatch(css, /max-height:\s*min\(62vh/);
-  assert.match(characterCss, /\.note-modal-content \.ql-editor \{[^}]*max-height:\s*none;/s);
+  assert.match(characterCss, /\.jr-note-editor \.rtq-wrap:not\(\.is-focus\) \.ql-editor \{[^}]*max-height:\s*none;/s);
 });
 
 test('les blocs JDR restent sérialisables et les secrets sont masqués aux joueurs', () => {

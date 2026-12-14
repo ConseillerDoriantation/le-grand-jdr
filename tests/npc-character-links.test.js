@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { tokenVisualChanged } from '../assets/js/features/vtt/vtt-scene-state.js';
 
 const readNpcs = () => readFile(new URL('../assets/js/features/npcs.js', import.meta.url), 'utf8');
 const readJournal = () => readFile(new URL('../assets/js/features/characters/journal.js', import.meta.url), 'utf8');
@@ -45,7 +46,7 @@ test('une exception secrète est neutralisée dans la vue joueur', async () => {
 
 test('le ressenti utilise npc_affinites avec reprise de characters.relations', async () => {
   const source = await readNpcs();
-  assert.match(source, /function _npcFeelingFor[\s\S]*feelingSent[\s\S]*character\?\.relations[\s\S]*r\?\.npcId[\s\S]*=== npcKey/);
+  assert.match(source, /function _npcFeelingFor[\s\S]*npcFeeling\(stored\)[\s\S]*character\?\.relations[\s\S]*r\?\.npcId[\s\S]*=== npcKey/);
   assert.match(source, /async function _npcSaveFeeling[\s\S]*trySave\('npc_affinites', entry\.id, affinityPatch\)/);
   assert.match(source, /saveDoc\('characters', charId, \{ relations \}\)/);
   // Le portrait PNJ n'est plus recopié dans la fiche personnage (limite 1 Mio).
@@ -163,7 +164,7 @@ test('une affinité locale ne provoque pas un second rendu au retour Firestore',
 test('la fiche PNJ occupe la largeur disponible et ses onglets restent visibles au scroll', async () => {
   const css = await readNpcCss();
   assert.match(css, /\.main-content > \.npc-rd-page,[\s\S]*max-width: none/);
-  assert.match(css, /\.npc-rd-tabs \{ position: sticky !important; top: 60px/);
+  assert.match(css, /\.npc-rd-tabs \{\s*position:\s*sticky;\s*top:\s*var\(--rd-nav\)/);
   assert.match(css, /\.npc-rd-detail \{ min-width: 0; overflow: visible/);
 });
 
@@ -197,12 +198,12 @@ test('le profil Bastion suit la carte compacte et reste éditable sans nouvelle 
   assert.match(css, /\.npc-rd-bastion-fields \{[\s\S]*grid-template-columns: minmax\(0, 1fr\) 150px/);
 });
 
-test('la barre des onglets devient fixe avec le nom du PNJ après le bandeau', async () => {
+test('la barre des onglets rappelle le nom sans quitter le flux du dossier', async () => {
   const source = await readNpcs();
   const css = await readNpcCss();
-  assert.match(source, /tabs\.classList\.toggle\('is-fixed', fixed\)/);
-  assert.match(source, /sheet\.classList\.toggle\('has-fixed-tabs', fixed\)/);
-  assert.match(css, /\.npc-rd-tabs\.is-fixed \{ position: fixed !important/);
+  assert.match(source, /tabs\.classList\.toggle\('is-condensed', !entry\.isIntersecting/);
+  assert.doesNotMatch(source, /--npc-tabs-left|has-fixed-tabs/);
+  assert.doesNotMatch(css, /\.npc-rd-tabs\.is-fixed/);
   assert.match(css, /\.npc-rd-tabs\.is-condensed \.npc-rd-tab-identity/);
 });
 
@@ -246,6 +247,7 @@ test('la modal propose un sélecteur emoji et une couleur libre synchronisée', 
 
 test('le catalogue initial contient les seize relations demandées sans les recréer après suppression', async () => {
   const source = await readNpcs();
+  const catalogue = await readFile(new URL('../assets/js/shared/npc-affinities.js', import.meta.url), 'utf8');
   for (const [label, emoji, color] of [
     ['Attaché', '❤️', '#e63946'], ['Confiance', '🤝', '#2a6fdb'],
     ['Reconnaissant', '🙏', '#e9a23b'], ['Respecte', '🫡', '#3d5a80'],
@@ -256,9 +258,9 @@ test('le catalogue initial contient les seize relations demandées sans les recr
     ['Rancune', '😤', '#7b2d26'], ['Méprise', '😒', '#5e4b56'],
     ['Craint', '😨', '#9d8df1'], ['Hostile', '💢', '#c1121f'],
   ]) {
-    assert.ok(source.includes(`label: '${label}'`), `type manquant : ${label}`);
-    assert.ok(source.includes(`emoji: '${emoji}'`), `emoji manquant : ${emoji}`);
-    assert.ok(source.includes(`couleur: '${color}'`), `couleur manquante : ${label}`);
+    assert.ok(catalogue.includes(`label: '${label}'`), `type manquant : ${label}`);
+    assert.ok(catalogue.includes(`emoji: '${emoji}'`), `emoji manquant : ${emoji}`);
+    assert.ok(catalogue.includes(`couleur: '${color}'`), `couleur manquante : ${label}`);
   }
   assert.match(source, /Array\.isArray\(typesDoc\?\.types\)[\s\S]*typesDoc\.types[\s\S]*_defaultAffiniteTypes\(\)/);
   assert.match(source, /defaultsVersion: AFFINITE_TYPES_DEFAULTS_VERSION/);
@@ -278,5 +280,8 @@ test('un PNJ conserve une galerie bornée et le portrait actif pilote le VTT', a
   assert.match(css, /\.npc-rd-portrait-gallery \{[\s\S]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(css, /\.npc-rd-portrait-manage \{[\s\S]*position: absolute/);
   assert.match(effective, /activeNpcPortrait[\s\S]*n\.activePortraitId[\s\S]*activeNpcPortrait\?\.imageUrl/);
-  assert.match(vtt, /activePortraitId:entity\.activePortraitId/);
+  assert.match(vtt, /function _changedEntityIds[\s\S]*?tokenVisualChanged\(/);
+  const npc = {activePortraitId:'a',portraits:[{id:'a',imageUrl:'A'},{id:'b',imageUrl:'B'}]};
+  assert.equal(tokenVisualChanged(npc, {...npc,activePortraitId:'b'}),true);
+  assert.equal(tokenVisualChanged(npc, structuredClone(npc)),false);
 });

@@ -45,7 +45,16 @@ test('les raccourcis V R D M X et point interrogation pilotent le rail', () => {
   assert.match(vtt, /shortcutRow\('Recentrer sur mon personnage',\['X'\]\)/);
 });
 
-test('le rail se compacte sur les écrans peu hauts et reste ancré à droite', () => {
-  assert.match(css, /\.vtt-tool-float\s*\{[\s\S]*?right:\s*12px\s*!important[\s\S]*?left:\s*auto\s*!important/);
-  assert.match(css, /@media \(max-height:\s*560px\)[\s\S]*?width:\s*34px\s*!important[\s\S]*?height:\s*34px\s*!important/);
+test('le rail reste affiché à droite et se compacte selon la hauteur de la carte', () => {
+  const table = readFileSync(new URL('../assets/css/vtt-table.css', import.meta.url), 'utf8');
+  assert.match(vtt, /id="vtt-tool-rail" role="group"/);
+  assert.doesNotMatch(vtt, /_vttToolMenu|vtt-play-tools/);
+  assert.match(table, /#vtt-tool-rail\s*\{[^}]*right:\s*9px[^}]*display:\s*flex/);
+  assert.match(table, /@container play-field \(height < 348px\)\s*\{\s*#vtt-tool-rail\s*\{\s*--rail-btn:30px/);
+  assert.match(table, /@container play-field \(height < 264px\)\s*\{\s*#vtt-tool-rail\s*\{[^}]*grid-auto-flow:column/);
+});
+
+test('le pupitre ne duplique pas le lanceur de dés', () => {
+  const inspector = readFileSync(new URL('../assets/js/features/vtt/vtt-inspector.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(inspector + vtt, /_vttDiceSkills|vtt-quick-rolls/);
 });

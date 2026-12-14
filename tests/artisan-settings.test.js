@@ -205,7 +205,7 @@ test('artisanat : la Boutique expose une seule entrée et les anciens appels dev
   const shop = source('../assets/js/features/shop.js');
   const craft = source('../assets/js/shared/craft-settings.js');
   const upgrade = source('../assets/js/shared/upgrade-settings.js');
-  assert.match(shop, /openArtisanStg[\s\S]*⚒️ Artisanat/);
+  assert.equal(shop.match(/opt\('openArtisanStg', 'Artisanat'/g)?.length, 1);
   assert.doesNotMatch(shop, /openUpgradeStg:/);
   assert.doesNotMatch(shop, /openCraftStg:/);
   assert.match(craft, /openArtisanSettings\('fabriquer'\)/);

@@ -7,7 +7,7 @@
 //
 // Usage :
 //   characters.js  → charSession.set(c, canEdit, tab)
-//                    charSession.bindRender(renderTab, renderSheet, refresh)
+//                    charSession.bindRender(renderTab, renderSheet, refresh, syncSheet)
 //   sous-modules   → import { charSession } from '../../../shared/char-session.js'
 // ══════════════════════════════════════════════════════════════════════════════
 
@@ -20,16 +20,18 @@ let _tab     = 'combat';
 let _renderTabFn  = null;
 let _renderSheetFn = null;
 let _refreshFn    = null;
+let _syncSheetFn  = null;
 
 export const charSession = {
   // Appelé par characters.js à chaque rendu de fiche
   set(char, canEdit, tab) { _char = char; _canEdit = canEdit; _tab = tab; },
 
   // Appelé une fois par characters.js après définition de ses fonctions de rendu
-  bindRender(renderTab, renderSheet, refresh) {
+  bindRender(renderTab, renderSheet, refresh, syncSheet) {
     _renderTabFn   = renderTab;
     _renderSheetFn = renderSheet;
     _refreshFn     = refresh;
+    _syncSheetFn   = syncSheet;
   },
 
   getCurrentChar()    { return _char; },
@@ -39,6 +41,7 @@ export const charSession = {
   renderTab(tab, c, canEdit)  { _renderTabFn?.(tab, c ?? _char, canEdit ?? _canEdit); },
   renderSheet(c, tab)          { _renderSheetFn?.(c ?? _char, tab); },
   refresh(c)                   { _refreshFn?.(c); },
+  syncSheet(previous, current) { _syncSheetFn?.(previous, current); },
 };
 
 // Garde d'un rendu différé (onglet dont le code se charge à la demande) :

@@ -32,9 +32,27 @@ const SAFE_BYTES = 1_000_000;
 async function renderDiapo() {
   const content = document.getElementById('main-content');
   if (!content) return;
-  try { _deck = (await getDocData('diapo', DOC_ID))?.page || null; }
-  catch { _deck = null; }
-  if (_editing && !STATE.isAdmin) _editing = false;   // garde-fou : seul le MJ édite
+  const adventure = STATE.adventure?.id;
+  _editing = false;
+  _deck = null;
+  try {
+    const doc = await getDocData('diapo', DOC_ID);
+    if (STATE.currentPage !== 'diapo' || STATE.adventure?.id !== adventure) return;
+    _deck = doc?.page || null;
+    _paintDiapo(content);
+  } catch (err) {
+    if (STATE.currentPage !== 'diapo' || STATE.adventure?.id !== adventure) return;
+    // Un échec de lecture n'est pas une présentation vide que le MJ peut écraser.
+    console.warn('[diapo] chargement', err);
+    content.innerHTML = `<div class="diapo-empty" role="alert">
+      <p>Impossible de charger le diaporama.</p>
+      <button type="button" class="dp-button" data-action="diapoReload">Réessayer</button>
+    </div>`;
+  }
+}
+
+function _paintDiapo(content = document.getElementById('main-content')) {
+  if (!content || STATE.currentPage !== 'diapo') return;
   content.innerHTML = _renderShell();
   if (_editing) bindFreePageEditor(document.getElementById('diapo-root'));
 }
@@ -44,12 +62,12 @@ function _renderShell() {
   if (_editing && isAdmin) {
     return `<div class="diapo-shell is-editing" id="diapo-root" data-free-page-shell>
       <div class="diapo-topbar">
-        <div class="diapo-title"><span class="diapo-kicker">Diaporama</span><h1>Édition</h1></div>
+        <div class="diapo-title">Composition</div>
         <div class="diapo-actions">
-          <span class="diapo-save-status" data-free-page-save-status>Tout est enregistré</span>
-          <button type="button" class="btn btn-outline btn-sm" data-action="diapoCancel">Annuler</button>
-          <button type="button" class="btn btn-gold diapo-save-btn" data-action="diapoSave" data-free-page-save title="Enregistrer (Ctrl+S)">
-            <span aria-hidden="true">💾</span><span>Enregistrer les modifications</span><kbd>Ctrl S</kbd>
+          <span class="diapo-save-status" data-free-page-save-status role="status">Tout est enregistré</span>
+          <button type="button" class="dp-button" data-action="diapoCancel">Annuler</button>
+          <button type="button" class="dp-button is-primary" data-action="diapoSave" data-free-page-save title="Enregistrer (Ctrl+S)">
+            Enregistrer <kbd>Ctrl S</kbd>
           </button>
         </div>
       </div>
@@ -58,21 +76,26 @@ function _renderShell() {
   }
 
   const hasContent = hasFreePage(_deck);
-  const showTopbar = hasContent || isAdmin;
   return `<div class="diapo-shell" id="diapo-root">
-    ${showTopbar ? `<div class="diapo-topbar">
-      <div class="diapo-title"><span class="diapo-kicker">Diaporama</span><h1>Diapo</h1></div>
+    ${hasContent ? `<div class="diapo-topbar">
+      <div class="diapo-title">Présentation</div>
       <div class="diapo-actions">
-        ${hasContent ? `<button type="button" class="btn btn-outline btn-sm" data-action="diapoFullscreen" title="Présenter en plein écran (← → pour naviguer)">⛶ Plein écran</button>` : ''}
-        ${isAdmin ? `<button type="button" class="btn btn-gold btn-sm" data-action="diapoEdit">${hasContent ? '🖉 Modifier' : '＋ Composer le diaporama'}</button>` : ''}
+        ${isAdmin ? '<button type="button" class="dp-button" data-action="diapoEdit">Modifier</button>' : ''}
+        <button type="button" class="dp-button is-primary" data-action="diapoFullscreen" title="Présenter en plein écran">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg>
+          Plein écran
+        </button>
       </div>
     </div>` : ''}
     <div class="diapo-stage" id="diapo-stage">
       ${hasContent
         ? renderFreePageHtml({ page: _deck, className: 'diapo-reader', keyboard: true })
         : `<div class="diapo-empty">
-            <div class="diapo-empty-ico">🎞️</div>
-            <p>${isAdmin ? 'Aucun diaporama pour le moment. Clique sur « Composer le diaporama » pour le créer.' : 'Le MJ n’a pas encore publié de diaporama.'}</p>
+            <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M2 4h20M4 4v13h16V4M12 17v4M8 21h8M8 13l3-3 2 2 3-4"/></svg>
+            <h2>Pas encore de diaporama</h2>
+            ${isAdmin ? `<p>Réunis textes, illustrations et cartes pour les présenter à la table.</p>
+              <button type="button" class="dp-button is-primary" data-action="diapoEdit">Créer le diaporama</button>`
+              : '<p>La présentation du MJ apparaîtra ici.</p>'}
           </div>`}
     </div>
   </div>`;
@@ -81,7 +104,7 @@ function _renderShell() {
 function diapoEdit() {
   if (!STATE.isAdmin) return;
   _editing = true;
-  renderDiapo();
+  _paintDiapo();
 }
 
 function diapoFullscreen() {
@@ -107,15 +130,19 @@ async function diapoCancel() {
     );
     if (!confirmed) return;
   }
+  if (!editor?.isConnected) return;
   _editing = false;
-  renderDiapo();
+  _paintDiapo();
 }
 
 async function diapoSave() {
   if (!STATE.isAdmin) return;
-  const page = getFreePageData(document.getElementById('diapo-editor'));
+  const editor = document.getElementById('diapo-editor');
+  const adventure = STATE.adventure?.id;
+  const page = getFreePageData(editor);
   if (!page) return showNotif('Éditeur de diaporama indisponible.', 'error');
   const fit = await fitFreePageToDoc(page, SAFE_BYTES);
+  if (!editor.isConnected || STATE.adventure?.id !== adventure) return;
   if (!fit.fitted) {
     return showNotif(`Ce diaporama est trop lourd (~${Math.round(fit.bytes / 1024)} Ko pour une limite de ~${Math.round(SAFE_BYTES / 1024)} Ko). Retire une image ou une diapo.`, 'error');
   }
@@ -128,16 +155,21 @@ async function diapoSave() {
       ? 'Écriture refusée : déploie la règle Firestore « diapo » (voir docs/firestore-rules.md).'
       : 'Le diaporama n’a pas pu être enregistré.', 'error');
   }
+  if (STATE.adventure?.id !== adventure || !editor.isConnected) return;
   _deck = fit.page;
+  if (JSON.stringify(getFreePageData(editor)) !== JSON.stringify(page)) {
+    return showNotif('Diaporama enregistré. Les dernières modifications restent à enregistrer.', 'info');
+  }
   _editing = false;
   if (fit.shrunk) showNotif('Images recompressées pour tenir dans la limite Firestore.', 'info');
   showNotif('Diaporama enregistré.', 'success');
-  renderDiapo();
+  _paintDiapo();
 }
 
 PAGES.diapo = renderDiapo;
 
 registerActions({
+  diapoReload:     () => renderDiapo(),
   diapoEdit:       () => diapoEdit(),
   diapoCancel:     () => diapoCancel(),
   diapoSave:       () => diapoSave(),

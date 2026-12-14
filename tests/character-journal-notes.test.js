@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs';
 const tabs = readFileSync(new URL('../assets/js/features/characters/tabs.js', import.meta.url), 'utf8');
 const journal = readFileSync(new URL('../assets/js/features/characters/journal.js', import.meta.url), 'utf8');
 const noteSaving = tabs.slice(tabs.indexOf('export function syncCharNotes'), tabs.indexOf('export async function deleteNote'));
-const modalFlush = journal.slice(journal.indexOf('async function _flushOpenNote'), journal.indexOf('function _openNoteModal'));
-const modalSave = journal.slice(journal.indexOf('async function _csV3SaveOpenNote'), journal.indexOf('function _refreshNoteOverview'));
+const inlineFlush = journal.slice(journal.indexOf('async function _flushOpenNote'), journal.indexOf('function _editInlineNote'));
+const inlineSave = journal.slice(journal.indexOf('async function _csV3SaveOpenNote'), journal.indexOf('function _refreshNoteOverview'));
 
 function setup({ mounted = true, persist = async () => true } = {}) {
   const note = { titre: 'Nouvelle note', contenu: '', categorie: 'lore' };
@@ -17,7 +17,7 @@ function setup({ mounted = true, persist = async () => true } = {}) {
   const editor = { isConnected: true, querySelector: key => key === '.ql-editor' && mounted ? {} : null };
   const writes = [], previews = [], toasts = [];
   const document = {
-    getElementById: id => id === 'note-modal-title-0' ? title : null,
+    getElementById: id => id === 'note-title-0' ? title : null,
     querySelector: selector => selector === '[data-rtq-id="note-area-0"]' ? editor : null,
   };
   const charSession = { getCurrentChar: () => character, getCanEditChar: () => true };
@@ -30,8 +30,8 @@ function setup({ mounted = true, persist = async () => true } = {}) {
   const fns = new Function('document', 'STATE', 'charSession', 'trySave', 'getQuillHtml', 'markQuillSaved', 'showNotif', '_refreshNoteOverview', `
     ${noteSaving.replace(/^export /gm, '')}
     let _openNote = 0;
-    ${modalFlush}
-    ${modalSave}
+    ${inlineFlush}
+    ${inlineSave}
     return { saveNote, _csV3SaveOpenNote };
   `)(document, { activeChar: active }, charSession, trySave, () => content.value, () => {},
     msg => toasts.push(msg), (idx, saved) => previews.push([idx, saved]));
@@ -63,6 +63,19 @@ test('un échec ne confirme pas l’écriture et laisse le brouillon en place', 
   assert.equal(s.title.value, 'Le passage secret');
   assert.equal(s.toasts.length, 0);
   assert.equal(s.previews.length, 0);
+});
+
+test('en quittant la note, une écriture refusée fournit le brouillon et sa référence sans muter la fiche', async () => {
+  const s = setup({ persist:async () => false });
+  let draft;
+  assert.equal(await s.saveNote(0, { silent:true, onFailure:value => { draft = value; } }), false);
+  assert.equal(draft.idx, 0);
+  assert.equal(draft.note.titre, s.title.value);
+  assert.equal(draft.note.contenu, s.content.value);
+  assert.equal(draft.note.categorie, 'lore');
+  assert.equal(draft.original.titre, 'Nouvelle note');
+  assert.deepEqual(s.character.notesList, [draft.original]);
+  assert.equal(s.writes.length, 1);
 });
 
 test('une autosauvegarde en vol ne peut pas écraser le titre saisi juste après', async () => {

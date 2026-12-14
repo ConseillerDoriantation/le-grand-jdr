@@ -96,8 +96,17 @@ test('agenda : les gabarits MJ couvrent les trois modes, et la vue joueur affich
   assert.match(V.calHtml(), /frw/);
   assert.match(V.drawerHtml(), /Meilleurs créneaux/);
   assert.match(V.popHtml(), /Confirmer cette date/);
+  U.weeks = 1;
+  assert.match(V.calHtml(), /class="mob-day/);
+  assert.doesNotMatch(V.calHtml(), /class="cal-row/);
+  U.focus = null;
+  assert.match(V.calHtml(), /data-a="slot"/);
+  U.weeks = 5;
   U.role = 'player';
+  assert.doesNotMatch(V.calHtml(), /cal-mobile/);
+  U.weeks = 1;
   assert.match(V.calHtml(), /cal-mobile/);
+  assert.equal((V.calHtml().match(/data-paint="d"/g) || []).length, 21);
   assert.match(V.playerHtml(), /Le MJ attend ta réponse/);
   assert.doesNotMatch(V.playerHtml(), /b\|2026-12-08/);
 });
