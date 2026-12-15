@@ -12,6 +12,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
+import { effectRound, effectIsActive, resolvePendingDuration } from './vtt-effect-clock.js';
 import { db, updateDoc, setDoc, serverTimestamp, writeBatch, deleteField } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _sesRef, _tokRef } from './vtt-refs.js';
@@ -213,6 +214,7 @@ async function _toggleCombat() {
   const next = {
     active,
     round: active ? 1 : 0,
+    effectRound: effectRound(previous),
     activeTokenId: null,
     ...newTurnClock(active ? serverTimestamp() : null),
     ...(active ? { techniqueCombatKey: Date.now() } : {}),
@@ -228,26 +230,13 @@ async function _toggleCombat() {
   if (epoch != null) _applyTurnEpoch(epoch);
   if (active) {
     const ops=[];
-    // Au démarrage du combat (round 1), on convertit les conditions à durée
-    // différée (pendingDuration, posées hors combat) en expiresAtRound réel.
-    // Sinon ces états resteraient indéfiniment.
-    const startRound = 1;
+    // Seuls les anciens états différés nécessitent encore une conversion.
     Object.keys(VS.tokens).forEach(id => {
       const tokData = VS.tokens[id]?.data;
       if (!tokData) return;
       const updates = _turnResetPatch(tokData, epoch);
-      if (Array.isArray(tokData.conditions) && tokData.conditions.length) {
-        let changed = false;
-        const newConds = tokData.conditions.map(c => {
-          if (c.pendingDuration != null && c.expiresAtRound == null) {
-            changed = true;
-            const dur = parseInt(c.pendingDuration) || 0;
-            const { pendingDuration, ...rest } = c;
-            return { ...rest, expiresAtRound: dur > 0 ? startRound + dur - 1 : null };
-          }
-          return c;
-        });
-        if (changed) updates.conditions = newConds;
+      if (Array.isArray(tokData.conditions) && tokData.conditions.some(c => c?.pendingDuration != null && c.expiresAtRound == null)) {
+        updates.conditions = tokData.conditions.map(c => resolvePendingDuration(c, next.effectRound));
       }
       // Nouveau combat : toutes les armes naturelles « recharge » redeviennent prêtes.
       if (tokData.beastRecharge && Object.keys(tokData.beastRecharge).length) {
@@ -266,11 +255,11 @@ async function _nextRound() {
   // buffs, invocations à durée) et applique les ticks DoT/Régén, SANS forcer
   // l'entrée en combat (on préserve l'état actif courant). En combat : inchangé.
   const wasActive = !!VS.session?.combat?.active;
-  const round=(VS.session?.combat?.round ?? 0)+1;
   const previousCombat = VS.session?.combat || {};
+  const round = effectRound(previousCombat) + 1;
   const epoch = TURN_EPOCH_ENABLED ? nextTurnEpoch(previousCombat) : null;
   const nextCombat = {
-    active:wasActive, round, activeTokenId:null,
+    active:wasActive, round:(previousCombat.round ?? 0) + 1, effectRound:round, activeTokenId:null,
     ...newTurnClock(wasActive ? serverTimestamp() : null),
     ...(epoch != null ? { turnEpoch: epoch } : {}),
   };
@@ -288,8 +277,8 @@ async function _nextRound() {
   const dotNotifs = [];
   await Promise.all(Object.keys(VS.tokens).map(async id => {
     const td = VS.tokens[id]?.data;
-    const dots = (td?.buffs || []).filter(b => (b.type === 'dot' || b.type === 'regen')
-      && (b.expiresAtRound == null || round <= b.expiresAtRound));
+    const dots = (td?.buffs || []).filter(b => (b?.type === 'dot' || b?.type === 'regen')
+      && effectIsActive(b, round));
     if (!dots.length) return;
     let totalDmg = 0;
     let totalHeal = 0;
@@ -420,13 +409,8 @@ async function _nextRound() {
     const updates = _turnResetPatch(tokData, epoch);
     if (tokData.buffs?.length) {
       const remaining = tokData.buffs.filter(bf => {
-        const isExpired =
-          // cas normal : expiresAtRound calculé
-          (bf.expiresAtRound != null && round > bf.expiresAtRound) ||
-          // fallback : anciens buffs (expiresAtRound null) avec totalDuration+startRound
-          (bf.expiresAtRound == null && bf.totalDuration != null && bf.startRound != null &&
-           round - Math.max(1, bf.startRound) >= bf.totalDuration);
-        if (isExpired) {
+        if (!bf) return false;
+        if (!effectIsActive(bf, round)) {
           expiredNotifs.push(`${bf.icon ?? '✨'} ${bf.sortLabel ?? 'Buff'} expiré sur ${_live(tokData).displayName ?? tokData.name}`);
           return false;
         }
@@ -437,9 +421,10 @@ async function _nextRound() {
     // ── Cleanup des états (conditions) expirés ────────────────────────
     // Les conditions ont aussi un expiresAtRound (posé au cast d'affliction
     // ou via l'édition manuelle). Mêmes règles d'expiration que les buffs.
-    if (tokData.conditions?.length) {
-      const remainingConds = tokData.conditions.filter(c => {
-        if (c.expiresAtRound != null && round > c.expiresAtRound) {
+    if (Array.isArray(tokData.conditions) && tokData.conditions.length) {
+      const remainingConds = tokData.conditions.map(c => resolvePendingDuration(c, round - 1)).filter(c => {
+        if (!c) return false;
+        if (!effectIsActive(c, round)) {
           const lib = CONDITION_BY_ID[c.id];
           const icon = lib?.icon || '⛓';
           const label = lib?.label || c.id;
@@ -449,7 +434,9 @@ async function _nextRound() {
         }
         return true;
       });
-      if (remainingConds.length !== tokData.conditions.length) updates.conditions = remainingConds;
+      if (remainingConds.length !== tokData.conditions.length || remainingConds.some((c, i) => c !== tokData.conditions[i])) {
+        updates.conditions = remainingConds;
+      }
     }
     // ── Recharge des armes naturelles de créature (usage « recharge v–6 ») ──
     // Jet d6 au début de chaque round pour chaque arme épuisée ; rechargée sur ≥ v.
@@ -483,5 +470,5 @@ async function _nextRound() {
   regenNotifs.forEach(msg => showNotif(msg, 'success'));
   expiredNotifs.forEach(msg => showNotif(msg, 'info'));
   rechargeNotifs.forEach(msg => showNotif(msg, 'success'));
-  showNotif(`Round ${round} !`, 'success');
+  showNotif(`Round ${nextCombat.round} !`, 'success');
 }

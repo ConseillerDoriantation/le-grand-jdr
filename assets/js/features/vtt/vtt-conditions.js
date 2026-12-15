@@ -9,6 +9,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
+import { effectRound, effectTurnsLeft } from './vtt-effect-clock.js';
 import { updateDoc, serverTimestamp } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _esc, plural } from '../../shared/html.js';
@@ -227,15 +228,12 @@ export async function _vttConditionApply(tokenId, condId, element = '') {
   }
   // Durée par défaut : valeur définie sur l'état (defaultDuration), sinon
   // 2 tours par convention. Ignorée pour les états qui se consomment au 1er coup.
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const isConsumed = !!lib.effects?.consumedByAttackAgainst;
   const dur = Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0
     ? lib.defaultDuration
     : 2;
-  // Hors combat (round=0) : on stocke pendingDuration pour différer le calcul
-  // à l'ouverture du combat. Sinon l'état durerait à l'infini.
-  const expiresAtRound = (round > 0 && !isConsumed && dur > 0) ? round + dur - 1 : null;
-  const pendingDuration = (round === 0 && !isConsumed && dur > 0) ? dur : null;
+  const expiresAtRound = isConsumed ? null : round + dur - 1;
   const cond = {
     id: condId,
     appliedAt: Date.now(),
@@ -244,7 +242,6 @@ export async function _vttConditionApply(tokenId, condId, element = '') {
     saveDC: lib.defaultSaveStat ? (lib.defaultDC || 11) : null,
     saveStat: lib.defaultSaveStat || null,
     expiresAtRound,
-    ...(pendingDuration != null ? { pendingDuration } : {}),
     ...(isWeak ? { element } : {}),
     ...(isTaunt ? { aggroTokenId, aggroName } : {}),
     ...(lib.effects?.dmgDealtMalus ? { dmgDealtMalusFormula: String(lib.effects.dmgDealtMalus) } : {}),
@@ -263,7 +260,7 @@ export async function _vttConditionApply(tokenId, condId, element = '') {
     return;
   }
   const durLbl = isConsumed ? ' (1 coup)'
-    : (expiresAtRound != null || pendingDuration != null) ? ` (${dur} tour${dur>1?'s':''})` : '';
+    : expiresAtRound != null ? ` (${dur} tour${dur>1?'s':''})` : '';
   showNotif(`${lib.icon} ${label} appliqué${durLbl}`, 'success');
   _renderInspectorSoon?.();
 }
@@ -411,10 +408,7 @@ export function _vttConditionEdit(tokenId, idx) {
   const t = VS.tokens[tokenId]?.data; if (!t) return;
   const cond = (t.conditions || [])[idx]; if (!cond) return;
   const lib = CONDITION_BY_ID[cond.id] || { label: cond.id, icon: '❓' };
-  const round = VS.session?.combat?.round ?? 0;
-  const turnsLeft = cond.expiresAtRound != null && round > 0
-    ? (cond.expiresAtRound - round + 1)
-    : (cond.expiresAtRound != null ? 0 : '');
+  const turnsLeft = effectTurnsLeft(cond, effectRound(VS.session?.combat)) ?? '';
   const elementField = cond.id === _WEAK_ID ? `
       <div class="form-group">
         <label>Élément (dégâts ×2)</label>
@@ -458,24 +452,31 @@ export function _vttConditionEdit(tokenId, idx) {
 }
 
 export async function _vttConditionEditSave(tokenId, idx) {
+  if (!STATE.isAdmin) return;
   const t = VS.tokens[tokenId]?.data; if (!t) return;
   const cond = (t.conditions || [])[idx]; if (!cond) return;
   const source = document.getElementById('ce-source')?.value?.trim() || '';
   const saveDC = parseInt(document.getElementById('ce-dd')?.value) || null;
   const saveStat = document.getElementById('ce-stat')?.value || null;
   const turns = parseInt(document.getElementById('ce-turns')?.value) || 0;
-  const round = VS.session?.combat?.round ?? 0;
-  const expiresAtRound = turns > 0 && round > 0 ? round + turns - 1 : null;
+  const expiresAtRound = turns > 0 ? effectRound(VS.session?.combat) + turns - 1 : null;
   const conds = [...(t.conditions || [])];
   conds[idx] = { ...cond, source, saveDC, saveStat: saveDC ? saveStat : null, expiresAtRound };
+  delete conds[idx].pendingDuration;
+  delete conds[idx].startRound;
+  delete conds[idx].totalDuration;
   const element = document.getElementById('ce-element')?.value;
   if (cond.id === _WEAK_ID && element) conds[idx].element = element;
   const previous = t.conditions || [];
   _vttPatchTokenOptimistically(tokenId, { conditions: conds });
   closeModalDirect();
-  await updateDoc(_tokRef(tokenId), { conditions: conds }).catch(error => {
+  try {
+    await updateDoc(_tokRef(tokenId), { conditions: conds });
+  } catch (error) {
     _vttPatchTokenOptimistically(tokenId, { conditions: previous });
     console.error('[VTT] État non mis à jour :', error);
-  });
+    showNotif('Impossible de modifier l’état.', 'error');
+    return;
+  }
   showNotif('État mis à jour', 'success');
 }

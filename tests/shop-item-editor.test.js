@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import {
   damageProfileToRelations,
   parseShopItemQuickEntry,
+  parseShopTraits,
   relationsToDamageProfile,
 } from '../assets/js/shared/shop-item-editor.js';
 
@@ -34,7 +35,13 @@ test('le profil de dégâts conserve une relation unique par type', () => {
   });
 });
 
-test('l’éditeur remplace les onglets par une page structurée et un aperçu live', () => {
+test('la création conserve la ponctuation et accepte un trait par ligne', () => {
+  const trait = 'Garde : en mêlée, +1 CA ; cumulable.';
+  assert.deepEqual(parseShopTraits(trait + '\r\n  \n Lumière \n'), [trait, 'Lumière']);
+  assert.deepEqual(parseShopTraits(null), []);
+});
+
+test('l’éditeur conserve les champs entre rubriques, avec aperçu et conditions de vente adaptatifs', () => {
   const shop = fs.readFileSync(new URL('../assets/js/features/shop.js', import.meta.url), 'utf8');
   const css = fs.readFileSync(new URL('../assets/css/shop.css', import.meta.url), 'utf8');
   assert.match(shop, /const _SI_SECTIONS =/);
@@ -72,7 +79,11 @@ test('l’éditeur remplace les onglets par une page structurée et un aperçu l
   assert.match(shop, /class="si-preview-meta"/);
   assert.match(shop, /class="si-preview-badge is-new"/);
   assert.match(shop, /id="si-editor-subtitle"/);
-  assert.match(shop, /Saisie rapide ou champ par champ — tout est sur une seule page/);
+  assert.match(shop, /id="si-nav-select" data-sh-action="editorGoSection"/);
+  assert.match(shop, /panel\.hidden = _siPageFor\(panel\.dataset\.siSection\) !== state\.page/);
+  assert.match(shop, /editor\.dataset\.page = state\.page/);
+  assert.match(shop, /data-sh-action="editorAppendTrait"/);
+  assert.match(shop, /data-sh-action="editorFindModel" data-sh-on="input"/);
   assert.match(shop, /aria-labelledby', 'si-editor-title'/);
   assert.match(shop, /<kbd>1–\$\{sections\.length\}<\/kbd> Aller à une section/);
   assert.match(shop, /<kbd>Alt<\/kbd><i>\+<\/i><kbd>Q<\/kbd> Saisie rapide/);
@@ -81,18 +92,19 @@ test('l’éditeur remplace les onglets par une page structurée et un aperçu l
   assert.doesNotMatch(shop, /event\.key\.toLowerCase\(\) === 'k'/);
   assert.doesNotMatch(shop, /input\.value='5'/);
   assert.doesNotMatch(shop, /const _SI_TABS =/);
-  assert.match(css, /\.si-editor-grid\s*\{[^}]*grid-template-columns:\s*196px minmax\(0, 1fr\) 300px/s);
+  assert.match(css, /\.si-editor-grid\s*\{[^}]*grid-template-areas:\s*"side nav" "side form"/s);
   assert.match(css, /\.si-flag\s*\{[^}]*position:\s*relative/s);
-  assert.match(css, /\.si-section-summary\[hidden\], \.si-section-state\[hidden\]\s*\{\s*display:\s*none/);
-  assert.match(css, /\.si-editor \.si-section-head > \.si-section-add\s*\{[^}]*width:\s*84px !important[^}]*height:\s*28px !important[^}]*margin:\s*0 0 0 auto !important/s);
-  assert.match(css, /\.si-editor-footer button\.primary\s*\{[^}]*background:\s*var\(--gold/s);
+  assert.match(css, /\.si-editor \[hidden\]\s*\{\s*display:\s*none/);
+  assert.match(css, /\.si-editor-footer button\.primary[^{]*\{[^}]*background:\s*var\(--action\)/s);
+  assert.match(css, /\.si-img-thumb\s*\{[^}]*aspect-ratio:\s*4\/3/s);
   assert.match(css, /\.si-dmgprof-type \.sh-dmgprof-chips\s*\{[^}]*grid-template-columns:\s*repeat\(4, 1fr\)/s);
   assert.match(css, /\.si-dmgprof-type:has\(\.sh-dmgprof-chip\.is-on\)\s*\{[^}]*border-color:\s*var\(--row-rel\)/s);
   assert.match(css, /\.si-preview-body\s*\{[^}]*display:\s*flex[^}]*gap:\s*6px/s);
   assert.match(css, /\.si-preview-chips span\s*\{[^}]*color-mix\(in srgb, var\(--si-chip\) 13%, transparent\)/s);
   assert.match(css, /\.si-preview-badge\.is-new\s*\{[^}]*background:\s*var\(--si-green\)/s);
-  assert.match(css, /\.si-preview-img\s*\{[^}]*height:\s*88px/s);
-  assert.match(css, /\.si-editor-library > button\s*\{[^}]*height:\s*28px/s);
+  assert.match(shop, /class="si-side"[\s\S]*?_siPictureHtml\(item\)[\s\S]*?id="si-editor-preview"[\s\S]*?id="si-editor-commerce"/);
+  assert.match(shop, /class="si-picture-mobile"[\s\S]*?data-section="commerce"/);
+  assert.match(css, /#si-library-choices\s*\{[^}]*overflow:\s*auto/s);
   assert.match(css, /\.si-action-card\s*\{[^}]*background:\s*var\(--surface-sunken/s);
   assert.match(css, /\.si-action-edit\s*\{[^}]*border-radius:\s*999px/s);
   assert.match(css, /\.si-action-edit\s*\{[^}]*height:\s*28px[^}]*font-size:\s*var\(--fs-xs\) !important/s);
@@ -100,7 +112,7 @@ test('l’éditeur remplace les onglets par une page structurée et un aperçu l
   assert.match(css, /\.si-consumable-toggle\s*\{[^}]*height:\s*34px[^}]*font-size:\s*12\.5px !important/s);
   assert.match(css, /\.si-combat-touch \.si-segment--stats\s*\{[^}]*flex-wrap:\s*nowrap/s);
   assert.match(css, /\.si-combat-touch \.si-segment--stats button\s*\{[^}]*min-width:\s*0/s);
-  assert.match(css, /@media \(max-width: 1120px\)/);
-  assert.match(css, /@media \(max-width: 950px\)[^{]*\{[^}]*\.si-combat-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)/s);
-  assert.match(css, /@media \(max-width: 820px\)/);
+  assert.match(css, /@container siform \(max-width:640px\)[\s\S]*?\.si-combat-damage,\.si-combat-touch\s*\{[^}]*grid-area:\s*auto \/ 1 \/ auto \/ -1/);
+  assert.match(css, /@media \(max-width:900px\)[\s\S]*?\.si-editor\[data-page=commerce\] \.si-side\s*\{[^}]*grid-area:form/);
+  assert.match(css, /@media \(max-width:640px\)[\s\S]*?\.si-editor #si-nav-select\s*\{[^}]*display:block/);
 });

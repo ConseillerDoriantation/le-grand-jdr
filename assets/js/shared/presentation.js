@@ -1,5 +1,23 @@
 import { normalizeImageUrl } from './html.js';
 
+export const IDENTITY_DEFAULTS = ['Âge', 'Taille', 'Yeux', 'Cheveux', 'Origine', 'Idéal', 'Lien'];
+
+// Profil, registre et aperçu suivent le même ordre, y compris pour les anciennes
+// paires [clé, valeur]. Seul l’éditeur a besoin des champs encore vides.
+export function presentationIdentity(entries, { includeEmpty = false } = {}) {
+  const values = new Map();
+  const custom = [];
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    const k = String((Array.isArray(entry) ? entry[0] : entry?.k || entry?.key) ?? '').trim();
+    if (!k) continue;
+    const v = String((Array.isArray(entry) ? entry[1] : entry?.v ?? entry?.value) ?? '');
+    if (IDENTITY_DEFAULTS.includes(k)) values.set(k, v);
+    else custom.push({ k, v });
+  }
+  const fields = IDENTITY_DEFAULTS.map(k => ({ k, v:values.get(k) || '' })).concat(custom);
+  return includeEmpty ? fields : fields.filter(({ v }) => v.trim());
+}
+
 // Une seule liste pour la présentation des Joueurs et le profil de la fiche.
 export const PRESENTATION_GROUPS = [
   {
@@ -64,6 +82,14 @@ export function presentationImageChange(pres, imageUrl) {
   return patch;
 }
 
+// La carte, l’éditeur et le Profil utilisent les mêmes coordonnées relatives 3:4.
+export function presentationCropStyle(item) {
+  const cc = item?.cardCrop;
+  return cc
+    ? `position:absolute;left:${(Number(cc.offX || 0) * 100).toFixed(2)}%;top:${(Number(cc.offY || 0) * 100).toFixed(2)}%;width:${(Number(cc.imgW || 1) * 100).toFixed(2)}%;height:auto;max-width:none`
+    : 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover';
+}
+
 // Le portrait est un marqueur dans la liste ordonnée de Joueurs, pas
 // forcément sa première image. Une URL répétée conserve aussi sa place.
 export function presentationGallery(presentation, fallback = '') {
@@ -77,7 +103,7 @@ export function presentationGallery(presentation, fallback = '') {
   if (portrait && !raw.some(photo => photo?.portrait)) {
     const index = gallery.findIndex(photo => photo.url === img);
     if (index >= 0) gallery[index] = { ...gallery[index], isPortrait:true };
-    else if (!gallery.length || presentation?.imageUrl) gallery.unshift(portrait);
+    else gallery.unshift(portrait);
   }
   return gallery;
 }

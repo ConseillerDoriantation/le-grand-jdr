@@ -183,6 +183,35 @@ test('une sous-modale restaure les valeurs saisies dans le formulaire de fond', 
   closeModalDirect();
 });
 
+test('une couche conservée garde la nouvelle image au retour du cadreur', () => {
+  const img = { ...fakeElement(), tagName:'INPUT', type:'hidden', id:'si-img-b64', value:'ancienne' };
+  const makeNode = () => ({
+    ...fakeElement(), childNodes: [],
+    appendChild(n) { this.childNodes.push(n); n.parentNode = this; },
+    remove() { this.parentNode.childNodes = this.parentNode.childNodes.filter(node => node !== this); },
+  });
+  const doc = { createElement: tag => tag === 'template' ? { content: makeNode() } : makeNode() };
+  const liveBody = { ...makeNode(), ownerDocument: doc, querySelectorAll: selector =>
+    selector === 'input, textarea, select, [contenteditable="true"]' ? [img] : [] };
+  const original = document.getElementById;
+  const schedule = global.requestAnimationFrame;
+  const frame = [];
+  try {
+    document.getElementById = id => id === 'modal-body' ? liveBody : original(id);
+    global.requestAnimationFrame = fn => frame.push(fn);
+    openModal('Article', '<input type="hidden" id="si-img-b64">');
+    pushModal('Cadrage', '<div></div>');
+    closeModalDirect();
+    img.value = 'recadrée';
+    while (frame.length) frame.shift()();
+    assert.equal(img.value, 'recadrée');
+    closeModalDirect();
+  } finally {
+    global.requestAnimationFrame = schedule;
+    document.getElementById = original;
+  }
+});
+
 test('un enregistrement autorise une seule fermeture sans déclencher la garde automatique', () => {
   openModal('Bastion', '<form>identité modifiée</form>');
   let guardCalls = 0;

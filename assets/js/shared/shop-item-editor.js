@@ -1,5 +1,11 @@
 import { foldText } from './html.js';
 
+// Un effet contient souvent des virgules et des points-virgules. Seul un
+// retour à la ligne entre deux descriptions démarre un nouveau trait.
+export function parseShopTraits(value) {
+  return String(value || '').split(/[\r\n]+/).map(line => line.trim()).filter(Boolean);
+}
+
 const STAT_ALIASES = {
   for: 'force', dex: 'dexterite', con: 'constitution',
   int: 'intelligence', sag: 'sagesse', cha: 'charisme',

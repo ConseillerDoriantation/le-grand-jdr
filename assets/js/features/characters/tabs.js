@@ -1016,22 +1016,30 @@ export async function addXpDelta(charId, { render = true } = {}) {
 // ══════════════════════════════════════════════
 const _profilCache = Object.create(null);
 const _profileLoading = new Set();
+const _profileFailed = new Set();
 let _profileScope;
 export { _profilCache as getProfilCacheRef };
 
-export function renderCharProfil(c) {
+export function renderCharProfil(c, { retry = false } = {}) {
   const scope = getCurrentAdventureId() + ':' + STATE.user?.uid;
   if (scope !== _profileScope) {
     for (const id of Object.keys(_profilCache)) delete _profilCache[id];
+    _profileFailed.clear();
     _profileScope = scope;
   }
   const docs = getCachedCollection('players');
   if (docs) _profilCache[c.id] = docs.findLast(item => item.charId === c.id) || null;
   const key = scope + ':' + c.id;
+  if (docs || retry) _profileFailed.delete(key);
+  if (_profileFailed.has(key)) return 'error';
   if (c.id in _profilCache || _profileLoading.has(key)) return;
   _profileLoading.add(key);
-  loadCollectionWhere('players', 'charId', '==', c.id).then(data => {
+  loadCollectionWhere('players', 'charId', '==', c.id, { preferQuery:true, throwOnError:true }).then(data => {
     if (_profileScope === scope) _profilCache[c.id] = data.findLast(item => item.charId === c.id) || null;
+  }).catch(() => {
+    // Firestore signale déjà l’erreur. Éviter les tentatives en boucle et
+    // surtout la création d’une deuxième présentation sur un échec de lecture.
+    if (_profileScope === scope) _profileFailed.add(key);
   }).finally(() => {
     _profileLoading.delete(key);
     if (_profileScope === scope && charSession.getCurrentCharTab() === 'profil' && charSession.getCurrentChar()?.id === c.id)

@@ -14,7 +14,8 @@ test('le propriétaire lié peut gérer la présentation de son personnage', () 
 test('un personnage sans document players ouvre directement une nouvelle présentation liée', () => {
   assert.match(players, /if \(item\.presentationId\)[\s\S]*_editPlayerPresent/);
   assert.match(players, /openPlayerPresentModal\(\{ charId: item\.charId, visible: item\.visible \}\)/);
-  assert.match(players, /tryUpsert\('players', null, \{[\s\S]*charId: item\.charId/);
+  assert.match(players, /charId: item\.charId, visible, ordre:[\s\S]*await addToCol\('players', data\)/);
+  assert.match(players, /_applyPresentationChange\(\{ \.\.\.data, id: created \}\)/);
 });
 
 test('un propriétaire ne peut sélectionner ou enregistrer que ses personnages', () => {

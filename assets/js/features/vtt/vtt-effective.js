@@ -8,6 +8,7 @@
 // (_numOr, _activeConditionsOf, _npcStatMod, _npcCombat).
 // ==============================================================================
 import { VS } from './vtt-state.js';
+import { effectRound, effectIsActive } from './vtt-effect-clock.js';
 import { STATE } from '../../core/state.js';
 import { resolveTokenCharacter } from './vtt-token-control.js';
 import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBonus } from '../../shared/char-stats.js';
@@ -20,9 +21,9 @@ import { _numOr, _activeConditionsOf, _npcStatMod, _npcCombat } from './vtt.js';
 /** Somme des bonus de toucher actifs (enchantement mode Toucher) sur un token.
  *  Lu FRAIS au moment du jet / de l'affichage HUD (jamais figé dans l'option). */
 export function _touchBuffOf(tok) {
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   return (tok?.buffs || [])
-    .filter(b => b.type === 'toucher_bonus' && (b.expiresAtRound == null || round === 0 || round <= b.expiresAtRound))
+    .filter(b => b.type === 'toucher_bonus' && effectIsActive(b, round))
     .reduce((s, b) => s + (parseInt(b.bonus) || 0), 0);
 }
 
@@ -144,8 +145,8 @@ export function _live(t) {
     // les BUFFS posés sur le token (CA, portée, déplacement) + les états, sinon un
     // état « +CA / Renforcé » sur une invocation n'aurait aucun effet. Le bonus de
     // toucher/dégâts (enchantement) s'applique frais au jet (_touchBuffOf / états).
-    const _r = VS.session?.combat?.round ?? 0;
-    const _act = (bf, ty) => bf?.type === ty && (bf.expiresAtRound == null || _r === 0 || _r <= bf.expiresAtRound);
+    const _r = effectRound(VS.session?.combat);
+    const _act = (bf, ty) => bf?.type === ty && effectIsActive(bf, _r);
     const _sum = (ty) => (t.buffs || []).filter(bf => _act(bf, ty)).reduce((s, bf) => s + (bf.bonus || 0), 0);
     const _ca  = (t.defense ?? 0) + _sum('ca');
     const _mv  = (t.buffs || []).filter(bf => _act(bf, 'move_bonus') || _act(bf, 'move_debuff')).reduce((s, bf) => s + (bf.bonus || 0), 0);
@@ -229,13 +230,13 @@ export function _live(t) {
       || '1d6');
 
   // Valeurs dérivées calculées une seule fois pour éviter les recalculs dans result
-  const _round   = VS.session?.combat?.round ?? 0;
+  const _round   = effectRound(VS.session?.combat);
   const _pmMax   = c ? calcPMMax(c) : n ? npcPmMax : (b ? _numOr(b.pmMax, 0) : null);
   const _caBase  = t.defense ?? (c ? calcCA(c) : (b ? (_numOr(b.ca, 10)) : calcCA(npcCalcEntity)));
-  const _caBuffs = (t.buffs || []).filter(bf => bf.type === 'ca' && (bf.expiresAtRound == null || _round === 0 || _round <= bf.expiresAtRound));
+  const _caBuffs = (t.buffs || []).filter(bf => bf.type === 'ca' && effectIsActive(bf, _round));
   // Bonus/malus de CA des traits « Tant que… » actifs d'une créature (self ctx).
   const _beastCaDelta = (b && Array.isArray(b.traits) && b.traits.length)
-    ? beastTraitMods(b.traits, { pv: hpCurrent != null ? hpCurrent : hpMax, pvMax: hpMax, round: _round }).ca
+    ? beastTraitMods(b.traits, { pv: hpCurrent != null ? hpCurrent : hpMax, pvMax: hpMax, round: VS.session?.combat?.round ?? 0 }).ca
     : 0;
   const _ca      = _caBase + _beastCaDelta + _caBuffs.reduce((sum, bf) => sum + (bf.bonus || 0), 0);
   // Attaque de base (stat). Le bonus toucher d'enchantement N'est PAS inclus ici :
@@ -273,7 +274,7 @@ export function _live(t) {
       const baseMv = t.movement ?? (c ? calcVitesse(c) : (b ? (_numOr(b.vitesse, 4)) : calcVitesse(npcCalcEntity)));
       const moveDelta = (t.buffs || [])
         .filter(bf => (bf.type === 'move_bonus' || bf.type === 'move_debuff')
-          && (bf.expiresAtRound == null || _round === 0 || _round <= bf.expiresAtRound))
+          && effectIsActive(bf, _round))
         .reduce((sum, bf) => sum + (bf.bonus || 0), 0);
       return Math.max(0, _numOr(baseMv,6) + moveDelta + _conditionMoveBonusOf(t));
     })(),
@@ -296,9 +297,9 @@ export function _live(t) {
           : n
             ? (t.range > 1 ? t.range : (_numOr(npcMainWeapon?.portee, _numOr(npcCombat.range, _numOr(npcWeapon.portee, 1)))))
             : (t.range ?? 1);
-      const r = VS.session?.combat?.round ?? 0;
+      const r = effectRound(VS.session?.combat);
       const rangeBonus = (t.buffs || [])
-        .filter(bf => bf.type === 'range_bonus' && (bf.expiresAtRound == null || r === 0 || r <= bf.expiresAtRound))
+        .filter(bf => bf.type === 'range_bonus' && effectIsActive(bf, r))
         .reduce((sum, bf) => sum + (bf.bonus || 0), 0);
       return baseRange + rangeBonus + _conditionRangeBonusOf(t);   // + état « Allonge »
     })(),

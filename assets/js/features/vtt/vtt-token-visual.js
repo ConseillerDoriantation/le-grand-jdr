@@ -4,6 +4,7 @@
 // règles de présentation.
 
 import { _cellInShape } from '../../shared/spell-zones.js';
+import { effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const NEGATIVE_BUFFS = new Set(['dot', 'move_debuff', 'affliction']);
@@ -391,13 +392,8 @@ export function normalizeTokenTurnOrder(storedOrder = [], tokens = [], getName =
   return [...order, ...missing.map(token => token.id)];
 }
 
-function turnsLeft(effect, round) {
-  if (effect?.expiresAtRound == null || round <= 0) return null;
-  return Math.max(0, Number(effect.expiresAtRound) - round + 1);
-}
-
 export function tokenActiveEffects(token = {}, conditionById = {}, round = 0) {
-  const active = effect => effect?.expiresAtRound == null || round === 0 || round <= effect.expiresAtRound;
+  const active = effect => effectIsActive(effect, round);
   const conditions = (token.conditions || []).filter(active).map(condition => {
     const meta = conditionById[condition.id] || {};
     return {
@@ -407,7 +403,7 @@ export function tokenActiveEffects(token = {}, conditionById = {}, round = 0) {
       color: meta.color || condition.color || '#64748b',
       label: meta.label || condition.label || condition.id || 'État',
       tone: meta.beneficial || condition.beneficial ? 'positive' : 'negative',
-      turnsLeft: turnsLeft(condition, round),
+      turnsLeft: effectTurnsLeft(condition, round),
     };
   });
   const buffs = (token.buffs || []).filter(active).map(buff => {
@@ -420,7 +416,7 @@ export function tokenActiveEffects(token = {}, conditionById = {}, round = 0) {
       label: meta.label || buff.sortLabel || 'Effet',
       source: buff.sortLabel && meta.label ? buff.sortLabel : '',
       tone: NEGATIVE_BUFFS.has(buff.type) ? 'negative' : (NEUTRAL_BUFFS.has(buff.type) ? 'neutral' : 'positive'),
-      turnsLeft: turnsLeft(buff, round),
+      turnsLeft: effectTurnsLeft(buff, round),
     };
   });
   return [...conditions, ...buffs];

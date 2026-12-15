@@ -44,6 +44,7 @@ import { achievementDiscussionCollection, isAchievementDiscussionCollection } fr
 import { planQuestCharacterCleanup } from '../shared/character-removal.js';
 import { STATE } from '../core/state.js';
 import { showNotif as notify } from '../shared/notifications.js';
+import { randomId } from '../shared/ids.js';
 import { subscribeCollectionIndex, scheduleCollectionIndexPublish, forgetCollectionIndexPublish } from './collection-index.js';
 import { listenWithRetry } from './listen-retry.js';
 import { releaseTableCatalogs } from './table-catalog-streams.js';
@@ -1228,18 +1229,19 @@ export async function importAdventure(advId, payload, { onProgress } = {}) {
   });
 }
 
-export async function loadCollectionWhere(col, field, op, value, { throwOnError = false } = {}) {
+export async function loadCollectionWhere(col, field, op, value, { throwOnError = false, preferQuery = false } = {}) {
   const path = _colPath(col);
 
   // Filtre client-side sur le live cache si la collection y est
   let live = _liveCollections.get(path);
-  if (!live && _adventureId && _LAZY_SESSION_COLLECTIONS.has(col)) {
+  // Une fiche isolée n’a pas à amorcer toute une collection à froid.
+  if (!preferQuery && !live && _adventureId && _LAZY_SESSION_COLLECTIONS.has(col)) {
     await _primeCol(col);
     live = _liveCollections.get(path);
   }
   if (live && !live.failed) {
     if (!live.firstReceived) await live.ready;
-    return live.data.filter(d => _matchOp(d[field], op, value));
+    if (!live.failed) return live.data.filter(d => _matchOp(d[field], op, value));
   }
 
   const key = `${path}:where:${field}:${op}:${JSON.stringify(value)}`;
@@ -1638,10 +1640,34 @@ export async function batchUpdateInCol(updates = []) {
   });
 }
 
+// Le document à lire est distinct du catalogue public. Un seul commit empêche
+// une création partielle suivie d’un doublon si la sauvegarde du texte échoue.
+export async function saveShopArticleAndText(itemId, data, content) {
+  const path = _colPath('shop');
+  const textPath = _colPath('shopContent');
+  const id = itemId || randomId();
+  const article = itemId ? data : { ...data, createdAt: new Date().toISOString() };
+  return _trackWrite('Article et texte à lire', async () => {
+    const batch = writeBatch(db);
+    const ref = doc(db, path, id);
+    const textRef = doc(db, textPath, id);
+    if (itemId) batch.update(ref, article);
+    else batch.set(ref, article);
+    if (content) batch.set(textRef, content, { merge: true });
+    else batch.delete(textRef);
+    await batch.commit();
+    if (itemId) _cachePatchUpdate(path, id, article);
+    else _cachePatchAdd(path, { ...article, id });
+    if (content) _cachePatchSave(textPath, id, content);
+    else _cachePatchDelete(textPath, id);
+    return id;
+  });
+}
+
 // Enregistre plusieurs documents avec merge dans un même commit. Contrairement
 // à batchUpdateInCol, la cible peut ne pas encore exister (documents de réglage
 // initialisés au premier enregistrement, par exemple world/dice_skills).
-export async function batchSaveInCol(updates = []) {
+export async function batchSaveInCol(updates = [], { label = '' } = {}) {
   if (!Array.isArray(updates) || !updates.length) return;
   const resolved = updates.map(({ col, id, data }) => ({
     path: _colPath(col),
@@ -1655,8 +1681,8 @@ export async function batchSaveInCol(updates = []) {
       await batch.commit();
       resolved.forEach(({ path, id, data }) => _cachePatchSave(path, id, data));
     } catch (e) {
-      const targets = resolved.map(({ path, id }) => `${path}/${id}`).join(', ');
-      _handleFirestoreError(e, `batchSaveInCol(${targets})`);
+      const context = label || `batchSaveInCol(${resolved.map(({ path, id }) => `${path}/${id}`).join(', ')})`;
+      _handleFirestoreError(e, context);
       throw e;
     }
   });

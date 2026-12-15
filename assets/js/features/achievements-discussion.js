@@ -26,11 +26,12 @@ export function achievementDiscussionHtml(item) {
       </div>
     </details>
     <p class="ach-discussion-status" data-ach-reaction-error hidden></p>
-    <h3 class="ach-lb-section-title">Commentaires</h3>
+    <button class="hf-show-chat" type="button">Écrire un commentaire <span aria-hidden="true">→</span></button>
+    <h3 class="ach-lb-section-title hf-comments-label">Commentaires</h3>
     <div class="ach-discussion-comments" data-ach-comments><p class="ach-discussion-status">Chargement…</p></div>
     <form class="ach-discussion-form">
       <textarea name="comment" rows="2" maxlength="${ACH_COMMENT_MAX_LENGTH}" required aria-label="Écrire un commentaire" placeholder="Écrire un commentaire…"></textarea>
-      <button type="submit" disabled>Publier</button>
+      <button type="submit" disabled title="Publier (Ctrl + Entrée)">Publier</button>
     </form>
   </section>`;
 }
@@ -66,11 +67,11 @@ function commentHtml(comment, uid) {
 
 // Le panneau vit avec la visionneuse : aucun chargement sur la galerie,
 // aucun listener sur le haut-fait précédent, ni pendant le diaporama.
-// Abonnement différé : chaque ouverture coûte ≈ 6 lectures même vide (2 requêtes
-// + lectures des règles) ; parcourir la visionneuse aux flèches n'en coûte aucune.
+// Attendre une pause dans le feuilletage pour les réactions ; les commentaires
+// ne sont demandés que si la personne ouvre l’onglet Discussion.
 const SUBSCRIBE_DELAY_MS = 700;
 
-export function bindAchievementDiscussion(overlay, item) {
+export function bindAchievementDiscussion(overlay, item, drafts = new Map()) {
   const host = overlay.querySelector('.ach-discussion');
   const uid = STATE.user?.uid;
   const adventureId = getCurrentAdventureId();
@@ -85,6 +86,13 @@ export function bindAchievementDiscussion(overlay, item) {
   const form = host.querySelector('form');
   const input = form.elements.comment;
   const publish = form.querySelector('button');
+  const key = JSON.stringify([adventureId, uid, item.id]);
+  if (drafts.has(key)) {
+    input.value = drafts.get(key);
+    if (!overlay.classList.contains('is-slideshow') && !overlay.classList.contains('hf-focus')) {
+      overlay.querySelector('[data-hf-tab="chat"]')?.click();
+    }
+  }
   let subscriptions = [], listening = false, disposed = false, startTimer = null;
   let commentRows = [], currentReaction = '', reactionsReady = false, commentsReady = false;
   let reactionRows = [], reactionCounts = new Map(), emotes = null, emoteLoad = null;
@@ -104,7 +112,7 @@ export function bindAchievementDiscussion(overlay, item) {
         button.setAttribute('aria-label', count ? `${button.title} · ${count} réaction${count > 1 ? 's' : ''}` : button.title);
       }
     });
-    publish.disabled = !listening || !commentsReady || writingComment;
+    publish.disabled = !listening || !commentsReady || writingComment || !input.value.trim();
   };
   const refreshReactions = () => {
     const { counts, mine } = achievementReactionCounts(reactionRows, uid, value => {
@@ -136,14 +144,33 @@ export function bindAchievementDiscussion(overlay, item) {
       renderPicker();
     }).finally(() => { emoteLoad = null; });
   };
+  // Les réactions restent dans le récit ; les commentaires ne sont lus
+  // qu’à la première ouverture de Discussion, jamais pour parcourir les photos.
+  const listenComments = () => {
+    if (!overlay.classList.contains('hf-chat') || subscriptions.length > 1) return;
+    subscriptions.push(subscribeRecentCollection(col, rows => {
+      if (!inContext() || !listening) return;
+      commentRows = rows.filter(row => row.kind === 'comment');
+      list.innerHTML = commentRows.length ? commentRows.map(row => commentHtml(row, uid)).join('')
+        : '<p class="ach-discussion-status">Aucun commentaire pour le moment.</p>';
+      if (commentRows.length === ACH_RECENT_COMMENTS) list.insertAdjacentHTML('beforeend', `<p class="ach-discussion-status">${ACH_RECENT_COMMENTS} commentaires récents affichés.</p>`);
+      const badge = overlay.querySelector('[data-hf-count]');
+      if (badge) badge.textContent = commentRows.length ? String(commentRows.length) + (commentRows.length === ACH_RECENT_COMMENTS ? '+' : '') : '';
+      commentsReady = true;
+      syncButtons();
+    }, { field: 'createdAt', max: ACH_RECENT_COMMENTS, onError: () => {
+      if (inContext() && listening) list.innerHTML = '<p class="ach-discussion-status">Commentaires indisponibles pour le moment.</p>';
+    } }));
+  };
   const stop = () => {
     listening = false;
     subscriptions.splice(0).forEach(unsubscribe => unsubscribe());
     syncButtons();
   };
   const sync = () => {
-    if (!inContext() || document.hidden || overlay.classList.contains('is-slideshow')) { stop(); return; }
-    if (listening || startTimer) return;
+    if (!inContext() || document.hidden || overlay.classList.contains('is-slideshow') || overlay.classList.contains('hf-focus')) { stop(); return; }
+    if (startTimer) return;
+    if (listening) { listenComments(); return; }
     reactionsReady = commentsReady = false;
     reactionError.hidden = true;
     listening = true;
@@ -160,18 +187,8 @@ export function bindAchievementDiscussion(overlay, item) {
         reactionError.hidden = false;
         reactionError.textContent = 'Réactions indisponibles pour le moment.';
       } }),
-      subscribeRecentCollection(col, rows => {
-        if (!inContext() || !listening) return;
-        commentRows = rows.filter(row => row.kind === 'comment');
-        list.innerHTML = commentRows.length ? commentRows.map(row => commentHtml(row, uid)).join('')
-          : '<p class="ach-discussion-status">Aucun commentaire pour le moment.</p>';
-        if (commentRows.length === ACH_RECENT_COMMENTS) list.insertAdjacentHTML('beforeend', `<p class="ach-discussion-status">${ACH_RECENT_COMMENTS} commentaires récents affichés.</p>`);
-        commentsReady = true;
-        syncButtons();
-      }, { field: 'createdAt', max: ACH_RECENT_COMMENTS, onError: () => {
-        if (inContext() && listening) list.innerHTML = '<p class="ach-discussion-status">Commentaires indisponibles pour le moment.</p>';
-      } }),
     ];
+    listenComments();
     // Sélecteur ouvert pendant l'attente de l'abonnement : son `toggle` a été ignoré.
     if (picker.open) { loadEmotes(); renderPicker(); }
   };
@@ -220,6 +237,15 @@ export function bindAchievementDiscussion(overlay, item) {
     try { await deleteFromCol(col, comment.id); }
     catch (error) { notifySaveError(error); remove.disabled = false; }
   });
+  form.addEventListener('input', () => {
+    publish.disabled = !listening || !commentsReady || writingComment || !input.value.trim();
+  });
+  form.addEventListener('keydown', event => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      if (!publish.disabled) form.requestSubmit();
+    }
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const text = input.value.trim();
@@ -228,6 +254,7 @@ export function bindAchievementDiscussion(overlay, item) {
     syncButtons();
     try {
       await saveDoc(col, crypto.randomUUID(), { kind: 'comment', authorId: uid, text, createdAt: serverTimestampValue() });
+      if (drafts.get(key)?.trim() === text) drafts.delete(key);
       if (inContext() && input.value.trim() === text) input.value = '';
     } catch (error) { notifySaveError(error); }
     finally { writingComment = false; if (inContext()) syncButtons(); }
@@ -236,6 +263,8 @@ export function bindAchievementDiscussion(overlay, item) {
   document.addEventListener('visibilitychange', sync);
   overlay.addEventListener('ach-lb-discussion-visibility', sync);
   overlay.addEventListener('ach-lb-teardown', () => {
+    if (input.value.trim()) drafts.set(key, input.value);
+    else drafts.delete(key);
     disposed = true;
     clearTimeout(startTimer);
     startTimer = null;

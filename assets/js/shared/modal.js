@@ -295,10 +295,13 @@ export function popModal() {
   const bodyEl  = document.getElementById('modal-body');
   const overlay = document.getElementById('modal-overlay');
   _applyModalHeader(previous.title);
-  if (bodyEl && !_restoreParkedModalBody(bodyEl, previous.parkedBody)) bodyEl.innerHTML = previous.body;
+  const restored = _restoreParkedModalBody(bodyEl, previous.parkedBody);
+  if (bodyEl && !restored) bodyEl.innerHTML = previous.body;
   if (previous.describedBy) overlay?.setAttribute('aria-describedby', previous.describedBy);
   else overlay?.removeAttribute('aria-describedby');
-  restoreViewContextAfterRender(bodyEl, previous.viewContext, { includeFocus: true, includeFields: true });
+  // Les nœuds conservés ont déjà leurs valeurs. Les réécrire deux frames plus
+  // tard écraserait le résultat de la sous-fenêtre (ex. image recadrée).
+  restoreViewContextAfterRender(bodyEl, previous.viewContext, { includeFocus: true, includeFields: !restored });
   _activeDismiss = previous.dismiss || null;
   if (typeof previous.restore === 'function') {
     previous.restore();

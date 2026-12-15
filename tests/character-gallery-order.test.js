@@ -19,6 +19,13 @@ test('la galerie résout les anciens formats sans modifier le tableau ni dupliqu
   assert.deepEqual(presentationGallery({ gallery:[] }), []);
 });
 
+test('la photo de la fiche reste sélectionnable en présence d’illustrations secondaires', () => {
+  const pres = { gallery:[{ url:'A' }, { url:'B' }] };
+  assert.deepEqual(presentationGallery(pres,'fiche'), [{ url:'fiche', isPortrait:true }, { url:'A' }, { url:'B' }]);
+  assert.deepEqual(presentationGallery(pres,'B'), [{ url:'A' }, { url:'B', isPortrait:true }]);
+  assert.deepEqual(pres.gallery,[{ url:'A' }, { url:'B' }]);
+});
+
 test('édition d’une ancienne présentation : la couverture reste en deuxième position après remplacement', () => {
   const pres = { imageUrl:'B', gallery:[{ url:'A' }, { url:'B' }, { url:'C' }], cardCrop:{ zoom:2 } };
   const editor = presentationGallerySlots(pres);

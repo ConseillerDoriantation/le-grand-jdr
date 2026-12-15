@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const feature = read('../assets/js/features/achievements.js');
 const pages = read('../assets/js/features/pages.js');
-const css = read('../assets/css/features.css');
+const css = read('../assets/css/features.css') + read('../assets/css/achievements.css');
 const responsive = read('../assets/css/responsive.css');
 
 test('la Fresque utilise le moteur absolu et conserve ses préférences', () => {
@@ -100,17 +100,17 @@ test('les contrôles et les overlays utilisent le format du handoff', () => {
   assert.doesNotMatch(pages, /<span>Catégories<\/span>/);
   assert.match(css, /\.ach-player-menu,\.ach-mission-menu[\s\S]*width:320px/);
   assert.match(css, /\.ach-rail-tip-art/);
-  assert.match(css, /\.ach-lightbox-rich[\s\S]*grid-template-rows:auto minmax\(0,1fr\) auto/);
-  assert.match(css, /--ach-lb-panel-w:clamp\(390px,28vw,520px\)/);
-  assert.match(css, /#ach-lightbox \.ach-lb-info[\s\S]*height:100dvh/);
-  assert.match(css, /\.ach-lb-frame[\s\S]*grid-template-columns:minmax\(0,1fr\) 380px/);
+  assert.match(css, /#ach-lightbox\s*\{[^}]*--rail:clamp\(/);
+  assert.match(css, /grid-template-areas:"tools story" "stage story" "film story"/);
+  assert.match(css, /#ach-lightbox \.hf-aside[\s\S]*height:100dvh/);
+  assert.match(css, /#ach-lightbox \.ach-lb-info\s*\{[^}]*overflow:auto/);
   assert.match(css, /\.achm-section--illustration \{ order:1/);
   assert.doesNotMatch(feature, /fitFrameToImage/);
 });
 
 test('la visionneuse borne la hauteur des portraits et zoome depuis leur taille affichée', () => {
-  assert.match(css, /#ach-lightbox \.ach-lb-frame\s*\{[^}]*grid-template-rows:minmax\(0,1fr\);/);
-  assert.match(css, /#ach-lightbox \.ach-lb-frame\s*\{[^}]*grid-template-columns:minmax\(0,1fr\);\s*grid-template-rows:minmax\(0,1fr\) auto/);
+  assert.match(css, /#ach-lightbox\s*\{[^}]*grid-template-columns:minmax\(0,1fr\) var\(--rail\)/);
+  assert.match(css, /#ach-lightbox\s*\{[^}]*grid-template-areas:"tools" "stage" "film" "story"/);
   assert.match(css, /\.ach-lb-image-rich\s*\{\s*width:auto; height:auto; max-width:100%; max-height:100%; object-fit:contain/);
   assert.match(feature, /const fitted = mediaImg\.getBoundingClientRect\(\);[\s\S]*focusY = \(event\.clientY - fitted\.top\) \/ fitted\.height/);
 });

@@ -149,7 +149,25 @@ test('toutes les ventes ajoutent la reprise des améliorations', () => {
   assert.match(inventory, /s \+ upgradeResaleBonus\(inv\[idx\], settings\)/);
   // Boutique : reprises du panier, atelier et vente directe lisent prixVente via _resaleCredit seulement.
   assert.deepEqual(shop.match(/parseFloat\([^)]*prixVente\)/g), ['parseFloat(invItem?.prixVente)']);
-  assert.equal((shop.match(/_resaleCredit\(/g) || []).length, 6);
+  const source = shop.slice(shop.indexOf('function _resaleCredit'), shop.indexOf('function _cartLines'));
+  const cart = new Map();
+  const { _tradeQuote, _selectTrade, _tradeEntries } = Function(
+    'upgradeResaleBonus', 'getUpgradeSettings', '_cartTrades', '_getActiveShopChar', 'resolveEquippedInventoryIndices',
+    source + '\nreturn { _tradeQuote, _selectTrade, _tradeEntries };'
+  )(upgradeResaleBonus, settings, cart, () => char, () => new Map([['Doigt', 0]]));
+  const char = {
+    equipement: { Doigt: { sourceInvIndex: 0 } },
+    inventaire: [{ ...ring({ statBonus: { fo: 1 } }), prixVente: '90' }],
+  };
+  assert.equal(_tradeQuote(char, 'Doigt').credit, 230); // 90 + 20 % du troisième point à 700.
+  _selectTrade('Doigt');
+  assert.equal(_tradeEntries(char)[0].credit, 230);
+  char.inventaire[0].nom = 'Autre anneau';
+  assert.deepEqual(_tradeEntries(char), []); // Même prix, mais ce n’est plus l’objet choisi.
+  assert.match(shop, /function _atelierMoney\(\)[\s\S]*?const offer = _tradeQuote\(c, slot, indices\)/);
+  const detail = shop.slice(shop.indexOf('function _renderDetailPanelHtml('), shop.indexOf('\n}', shop.indexOf('function _renderDetailPanelHtml(')));
+  assert.match(detail, /const offer = compare\.slot && _tradeQuote\(ctx\.char, compare.slot\)/);
+  assert.match(shop, /function sellInvItemFromShop\([\s\S]*?const prixVente = _resaleCredit\(item\)/);
   // L'Artisan et la revente partagent la même détection de catégorie.
   assert.match(artisan, /import \{ FRAGMENT_CATEGORIES, getItemFragmentCategory \} from '\.\.\/shared\/upgrade-value\.js'/);
   assert.doesNotMatch(artisan, /function getItemFragmentCategory/);

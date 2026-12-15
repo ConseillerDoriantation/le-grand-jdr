@@ -13,7 +13,7 @@
 // chargée (les autres joueurs voient l'ancienne valeur en attendant).
 
 import { db, doc, getDoc, onSnapshot, writeBatch } from '../config/firebase.js';
-import { buildCollectionIndex, assembleCollectionIndex } from './collection-index-model.js';
+import { buildAchievementIndex, buildCollectionIndex, assembleCollectionIndex } from './collection-index-model.js';
 
 const PUBLISH_DELAY_MS = 3000;
 // Au-delà, la collection est trop lourde (images intégrées…) : l'index ne ferait
@@ -85,7 +85,11 @@ async function _publish(indexPath, st) {
   const items = st.items;
   if (!items || st.failed) return;
   let built;
-  try { built = buildCollectionIndex(items); }
+  try {
+    built = indexPath.endsWith('/achievementsIndex')
+      ? buildAchievementIndex(items, MAX_PARTS)
+      : buildCollectionIndex(items);
+  }
   catch (e) { st.failed = true; console.warn(`[index] ${indexPath} non publié :`, e?.message || e); return; }
   if (built.parts.length > MAX_PARTS) {
     st.failed = true;
@@ -96,6 +100,7 @@ async function _publish(indexPath, st) {
     const snap = await getDoc(_ref(indexPath, 'main')).catch(() => null);
     st.stored = snap?.exists() ? snap.data() : null;
   }
+  if (!built.main.complete && !st.stored?.complete) return;
   if (st.stored?.complete === true && st.stored.rev === built.rev) return;
   const previous = new Map((st.stored?.parts || []).map(p => [p.id, p.rev]));
   const batch = writeBatch(db);

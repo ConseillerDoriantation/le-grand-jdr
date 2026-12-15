@@ -18,6 +18,7 @@ import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { openModal, closeModalDirect, confirmModal, promptModal, updateModalContent } from '../shared/modal.js';
 import { _esc, _searchIncludes, plural } from '../shared/html.js';
 import { timeAgo } from '../shared/relative-time.js';
+import { characterAvatarHtml } from '../shared/portraits.js';
 import { calcOr, getDefaultCharForUser, getItemEffectText, statShort } from '../shared/char-stats.js';
 import { RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
 import {
@@ -37,7 +38,7 @@ import {
   itemCompareSlot, itemDamageText, itemFamily, itemGroupKey, itemKind, itemRarity, itemSigned,
 } from '../shared/item-facts.js';
 import {
-  MARKET_PRICE_MAX, MarketError, buildMarketListing, isMarketListing, marketAvailability,
+  MARKET_PRICE_MAX, MARKET_QTY_MAX, MarketError, buildMarketListing, isMarketListing, marketAvailability,
   marketItemKey, marketListingView, marketMinBid, planMarketBid, planMarketClose,
   mergeMarketPosts, normalizeMarketPrice, planMarketListing, planMarketPrice, planMarketPurchase,
   planMarketWithdraw, sortMarketViews,
@@ -98,7 +99,7 @@ export function startMarketFeed() {
   const stop = subscribeWhereEquals(COL, { type: 'offre', status: 'active' }, { max: 100 }, docs => {
     MK.offers = (docs || []).map(normalizeBastionWallPost).filter(isMarketListing);
     _rerender();
-  }, { onUnavailable: () => { MK.offers = []; } });
+  }, { onUnavailable: () => { MK.offers = []; MK.ctx.requestHistory?.(); } });
   const own = () => {
     stop();
     if (MK.stopFeed === own) MK.stopFeed = null;
@@ -116,7 +117,7 @@ const _actor = () => ({
 });
 const _rerender = () => { if (STATE.currentPage === 'bastion') MK.ctx.rerender(); };
 const _char = id => (STATE.characters || []).find(c => c.id === id) || null;
-const _catalog = item => (item?.itemId ? (getCachedCollection('shop') || []).find(entry => entry.id === item.itemId) : null) || null;
+const _catalog = item => (item?.itemId ? MK.ctx.catalogItem?.(item.itemId) || (getCachedCollection('shop') || []).find(entry => entry.id === item.itemId) : null) || null;
 const _lot = view => `${view.name}${view.qty > 1 ? ` ×${view.qty}` : ''}`;
 
 // Vente v2 ouverte : l'objet montré est l'exemplaire ACTUEL du vendeur (celui
@@ -213,6 +214,12 @@ function _txError(error, fallback) {
 // ── Petits rendus partagés ────────────────────
 const _notable = rare => rare >= 2 && !!RARETE_NAMES[rare];
 const _rareName = rare => (_notable(rare) ? RARETE_NAMES[rare] : (RARETE_NAMES[1] || 'Commun'));
+function _marketKind(item) {
+  const name = String(itemKind(item) || 'Objet').trim();
+  const labels = { materiau: 'Matériau', materiaux: 'Matériaux', equipement: 'Équipement', ingredient: 'Ingrédient', quete: 'Quête', elixir: 'Élixir' };
+  const key = name.toLowerCase();
+  return Object.hasOwn(labels, key) ? labels[key] : name.charAt(0).toUpperCase() + name.slice(1);
+}
 const _rareAttrs = rare => (_notable(rare) ? ` data-r="${rare}" style="--mk-rc:${_rareteColor(RARETE_NAMES[rare]) || '#7a8fa8'}"` : '');
 const _chipHtml = chip => `<i class="bs-mk-chip ${chip.cls}">${_esc(chip.t)}</i>`;
 const _fact = (label, value, attrs = '') => ((value === '' || value == null) ? '' : `<div${attrs}><span>${_esc(label)}</span><b>${_esc(String(value))}</b></div>`);
@@ -220,7 +227,8 @@ const _fact = (label, value, attrs = '') => ((value === '' || value == null) ? '
 const _upgradedValue = (value, item) => upgradedItemValue(value, item, getUpgradeSettings());
 const _icon = item => {
   const image = getInventoryItemImage(item, _catalog(item));
-  return `<span class="bs-mk-ic">${image ? `<img src="${_esc(image)}" alt="" loading="lazy">` : '<i class="bs-mk-gem"></i>'}</span>`;
+  const icon = item?.icone || item?.emoji;
+  return `<span class="bs-mk-ic">${image ? `<img src="${_esc(image)}" alt="" loading="lazy" decoding="async">` : icon && icon.length <= 8 ? _esc(icon) : '<i class="bs-mk-gem"></i>'}</span>`;
 };
 const _ago = ts => timeAgo(ts, { invalid: '', prefix: 'il y a ' });
 
@@ -230,7 +238,7 @@ const _bidCount = view => (view.bidCount ? `${plural(view.bidCount, 'offre')}` :
 function _auctionLine(view) {
   if (!view.auction || view.state !== 'open') return '';
   const offer = view.bid ? `Meilleure offre ${_esc(_gold(view.bid.amount))} · ${_esc(view.bid.name)}` : `Départ ${_esc(_gold(view.price))}`;
-  return `<span class="bs-mk-auc">⚖ ${offer} · ${_bidCount(view)}</span>`;
+  return `<span class="bs-mk-auc">${offer} · ${_bidCount(view)}</span>`;
 }
 
 function _stateLine(view) {
@@ -319,7 +327,7 @@ export function marketWallBlockHtml(post) {
   return `<div class="bs-mk-lot${view.state !== 'open' ? ' is-closed' : ''}"${_rareAttrs(view.rarity)}>
     <button type="button" class="bs-mk-lot-item" data-action="_mkOpenListing" data-id="${_esc(view.id)}" title="Voir la fiche au Marché">
       ${_icon(item)}
-      <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(view.name)}</b>${view.qty > 1 ? `<em>×${view.qty}</em>` : ''}</span><span class="bs-mk-line">${_esc(_rareName(view.rarity))} · ${_esc(itemKind(item))}</span></span>
+      <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(view.name)}</b>${view.qty > 1 ? `<em>×${view.qty}</em>` : ''}</span><span class="bs-mk-line">${_esc(_rareName(view.rarity))} · ${_esc(_marketKind(item))}</span></span>
       ${chips ? `<span class="bs-mk-chips">${chips}</span>` : ''}
     </button>
     <div class="bs-mk-lot-ft">
@@ -345,27 +353,30 @@ export function marketOpenCount() {
 // ONGLET MARCHÉ — une liste + une fiche
 // ══════════════════════════════════════════════
 function _matches(view) {
-  if (MK.ui.family === 'auction') { if (!view.auction) return false; }
+  if (MK.ui.family === 'mine') { if (!_isMyListing(view)) return false; }
+  else if (MK.ui.family === 'auction') { if (!view.auction) return false; }
   else if (MK.ui.family !== 'all' && _familyOf(view.item) !== MK.ui.family) return false;
-  return _searchIncludes(`${view.name} ${itemKind(view.item)} ${view.item.type || ''} ${view.sellerName}`, MK.ui.query);
+  return _searchIncludes(`${view.name} ${_marketKind(view.item)} ${view.item.type || ''} ${view.sellerName}`, MK.ui.query);
 }
 
 function _rowHtml(view) {
   const sel = MK.ui.sel === view.id;
   const chips = itemChips(view.item).map(_chipHtml).join('');
-  const avail = view.state === 'open' && _isMine(view) ? _avail(view) : { ok: true };
-  const warn = avail.ok ? '' : ` · <em class="bs-mk-row-warn">⚠ ${avail.reason === 'worn' ? 'porté' : 'plus dans l’inventaire'}</em>`;
-  const who = view.state !== 'open' ? _stateLine(view)
-    : view.auction ? `${_esc(_isMine(view) ? 'Ton enchère' : view.sellerName)} · ${_bidCount(view)}`
-      : `${_esc(_isMine(view) ? 'Ta vente' : view.sellerName)}${view.ts ? ` · ${_ago(view.ts)}` : ''}`;
-  const line = `${_esc(itemKind(view.item))} · ${who}${warn}`;
-  return `<button type="button" class="bs-mk-row${sel ? ' is-sel' : ''}${view.state !== 'open' ? ' is-closed' : ''}"${_rareAttrs(view.rarity)} data-action="_mkSelect" data-id="${_esc(view.id)}" aria-pressed="${sel}">
-    <span class="bs-mk-gem"></span>
-    <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(view.name)}</b>${view.qty > 1 ? `<em>×${view.qty}</em>` : ''}</span><span class="bs-mk-line">${line}</span></span>
+  const live = view.state === 'open';
+  const warning = live && _isMine(view) ? _availWarn(view) : '';
+  const label = view.auction ? 'Enchère' : 'Prix fixe';
+  const line = live
+    ? [_esc(_marketKind(view.item)), _esc(view.sellerName), view.auction ? _bidCount(view) : _ago(view.ts)].filter(Boolean).join(' · ')
+    : _stateLine(view);
+  return `<button type="button" class="bs-mk-row${sel ? ' is-sel' : ''}${live ? '' : ' is-closed'}"${_rareAttrs(view.rarity)} data-action="_mkSelect" data-id="${_esc(view.id)}" aria-pressed="${sel}">
+    ${_icon(view.item)}
+    <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(view.name)}</b>${view.qty > 1 ? `<em>×${view.qty}</em>` : ''}</span>
+      <span class="bs-mk-line">${line}</span>${warning ? `<span class="bs-mk-row-warn">${_esc(warning)}</span>` : ''}</span>
     ${chips ? `<span class="bs-mk-chips">${chips}</span>` : ''}
-    <span class="bs-mk-price">${view.auction ? '<i class="bs-mk-auc-ic" title="Enchère">⚖</i>' : ''}${_esc(_gold(_shown(view)))}</span>
+    <span class="bs-mk-price"><strong>${_esc(_gold(_shown(view)))}</strong><small class="${view.auction ? 'is-bid' : ''}">${label}</small></span>
   </button>`;
 }
+
 
 function _section(title, views, empty = '') {
   if (!views.length && !empty) return '';
@@ -384,12 +395,16 @@ function _listHtml(all) {
   const emptyForSale = all.some(view => view.state === 'open')
     ? (filtering ? 'Aucune vente ne correspond.' : 'Aucune vente d’un autre aventurier pour l’instant.')
     : 'Le marché est vide. Mets un objet en vente : il apparaîtra ici et sur le mur.';
-  return `${_section('En vente', forSale, emptyForSale)}
+  const ready = MK.ctx.historyReady?.();
+  const openHistory = MK.ui.history;
+  const detail = closed.length ? `<div class="bs-mk-rows">${closed.map(_rowHtml).join('')}</div>`
+    : `<p class="bs-mk-empty">${ready ? 'Aucune vente passée parmi les dernières annonces.' : 'Chargement des annonces…'}</p>`;
+  return `${_section('En vente', forSale, mine.length ? '' : emptyForSale)}
     ${_section('Mes ventes', mine)}
-    ${closed.length ? `<section class="bs-mk-sec">
-      <button type="button" class="bs-mk-sh bs-mk-hist-toggle" data-action="_mkHistory" aria-expanded="${MK.ui.history}">◷ Historique<span>${closed.length}</span><i aria-hidden="true">${MK.ui.history ? '▾' : '▸'}</i></button>
-      ${MK.ui.history ? `<div class="bs-mk-rows">${closed.map(_rowHtml).join('')}</div>` : ''}
-    </section>` : ''}`;
+    <section class="bs-mk-sec">
+      <button type="button" class="bs-mk-sh bs-mk-hist-toggle" data-action="_mkHistory" aria-expanded="${openHistory}">${MK.ctx.icon('history')} Historique récent${ready ? `<span>${closed.length}</span>` : ''}${MK.ctx.icon('down')}</button>
+      ${openHistory ? detail : ''}
+    </section>`;
 }
 
 function _compareHtml(buyer, item) {
@@ -415,16 +430,16 @@ function _sheetActions(view) {
   let hint = '';
   if (_isMine(view) || _isSellerAuction(view)) {
     main = _isMine(view) ? _sellerButtons(view) : _adjudicateButton(view);
-    hint = _availWarn(view) || (!view.auction ? 'Ta vente : l’objet reste dans ton inventaire jusqu’à l’achat.'
+    hint = _esc(_availWarn(view)) || (!view.auction ? 'Ta vente : l’objet reste dans ton inventaire jusqu’à l’achat.'
       : view.bid ? `Adjuge quand l’offre te convient : l’objet part à ${_esc(view.bid.name)} et ${_esc(_gold(view.bid.amount))} arrivent dans ta bourse.`
         : 'Ton enchère : l’objet reste dans ton inventaire jusqu’à ce que tu l’adjuges.');
   } else if (buyer && view.auction) {
     main = _bidButtons(view, 'bs-mk-buy');
-    hint = _availWarn(view) || 'Ton or est bloqué tant que ton offre est la meilleure ; il te revient si quelqu’un surenchérit ou si l’enchère est retirée. Le vendeur adjuge quand il le décide.';
+    hint = _esc(_availWarn(view)) || 'Ton or est bloqué tant que ton offre est la meilleure ; il te revient si quelqu’un surenchérit ou si l’enchère est retirée. Le vendeur adjuge quand il le décide.';
   } else if (buyer) {
     const missing = view.price - calcOr(buyer);
     main = _buyButton(view, 'bs-mk-buy');
-    hint = _availWarn(view) || (missing > 0
+    hint = _esc(_availWarn(view)) || (missing > 0
       ? `Il manque ${_esc(_gold(missing))} à ${_esc(buyer.nom || 'ce personnage')}.`
       : `${_esc(buyer.nom || 'Ton personnage')} : ${_esc(_gold(calcOr(buyer)))} → ${_esc(_gold(calcOr(buyer) - view.price))}`);
   } else {
@@ -441,7 +456,7 @@ function _sheetActions(view) {
   </footer>`;
 }
 
-const _SHEET_X = '<button type="button" class="bs-mk-sheet-x" data-action="_mkCloseSheet" aria-label="Fermer la fiche" title="Fermer (Échap)">✕</button>';
+const _sheetClose = () => `<button type="button" class="bs-mk-sheet-x" data-action="_mkCloseSheet" aria-label="Fermer la fiche" title="Fermer (Échap)">${MK.ctx.icon('close')}</button>`;
 
 function _sheetHtml(view) {
   const item = view.item;
@@ -461,19 +476,19 @@ function _sheetHtml(view) {
     _fact('Toucher', item.toucher || (item.toucherStat ? statShort(item.toucherStat) : '')),
     _fact('Portée', item.portee),
     _fact('Maniement', isWeaponItem(item) ? weaponHandsLabel(item) : ''),
-    _fact('CA', armor ? itemSigned(bonuses[0].v) : ''),
+    _fact('CA', armor ? itemSigned(bonuses.find(b => b.k === 'CA')?.v || 0) : ''),
     _fact('Set', item.set),
     _fact('Valeur', value || upgraded.upgrades ? _gold(value) + per : '', valueTipAttrs(upgradedValueTipRows(upgraded, _gold, per))),
     _fact('Revente', resale ? _gold(resale) + per : ''),
   ].join('');
   const bonusHtml = bonuses.filter(b => b.v && !(armor && b.k === 'CA'))
     .map(b => _chipHtml({ t: `${b.k} ${itemSigned(b.v)}`, cls: b.cls })).join('');
-  return `<aside class="bs-mk-sheet"${_rareAttrs(view.rarity)} id="bs-mk-sheet" aria-label="Fiche de ${_esc(view.name)}">
-    ${_SHEET_X}
+  return `<aside class="bs-mk-sheet"${_rareAttrs(view.rarity)} data-selected="${_esc(view.id)}" id="bs-mk-sheet" aria-label="Fiche de ${_esc(view.name)}">
+    ${_sheetClose()}
     <header class="bs-mk-head">
       ${_icon(item)}
       <div class="bs-mk-id">
-        <span class="bs-mk-kicker"><b>${_esc(_rareName(view.rarity))}</b> · ${_esc(itemKind(item))}</span>
+        <span class="bs-mk-kicker"><b>${_esc(_rareName(view.rarity))}</b> · ${_esc(_marketKind(item))}</span>
         <h3>${_esc(view.name)}${view.qty > 1 ? ` <em>×${view.qty}</em>` : ''}</h3>
         <span class="bs-mk-status is-${view.state}">${_stateLine(view)}</span>
       </div>
@@ -492,55 +507,76 @@ function _sheetHtml(view) {
 function _summarySheetHtml(all) {
   const buyer = _buyer();
   const open = all.filter(view => view.state === 'open');
-  const sold = all.filter(view => view.state === 'sold');
-  return `<aside class="bs-mk-sheet is-summary" id="bs-mk-sheet" aria-label="Le Marché du Bastion">
-    <header class="bs-mk-id">
-      <span class="bs-mk-kicker">Marché du Bastion</span>
-      <h3>Achat immédiat entre aventuriers</h3>
-      <span class="bs-mk-status">Sélectionne un objet pour voir sa fiche et le comparer à ton équipement.</span>
-    </header>
-    <div class="bs-mk-facts">
-      ${_fact('En vente', open.filter(view => !_isMyListing(view)).length)}
-      ${_fact('Mes ventes', open.filter(_isMyListing).length)}
-      ${_fact('Ventes conclues', sold.length)}
-      ${buyer ? _fact(`Bourse de ${buyer.nom || '?'}`, _gold(calcOr(buyer))) : ''}
+  const offers = buyer ? open.filter(view => view.auction && view.bid?.charId === buyer.id) : [];
+  const locked = offers.reduce((sum, view) => sum + view.bid.amount, 0);
+  const mine = open.filter(_isMyListing);
+  const adjudicate = mine.filter(view => view.auction && view.bid);
+  const links = (title, items) => items.length ? `<section class="bs-mk-tracker">
+    <h4>${title}</h4>
+    ${items.map(view => `<button type="button" data-action="_mkSelect" data-id="${_esc(view.id)}">
+      ${_icon(view.item)}<span>${_esc(_lot(view))}</span><b>${_esc(_gold(view.bid.amount))}</b>${MK.ctx.icon('right')}
+    </button>`).join('')}</section>` : '';
+  return `<aside class="bs-mk-sheet is-summary" id="bs-mk-sheet" aria-label="Activité du Marché">
+    ${buyer ? `<header class="bs-mk-wallet">
+      ${characterAvatarHtml(buyer, { size: 44, radius: '50%', border: '0' })}
+      <div><span>Solde disponible</span><strong>${_esc(buyer.nom || 'Personnage')}</strong></div>
+      <b>${_esc(_gold(calcOr(buyer)))}</b>
+    </header>` : '<h3>Marché du Bastion</h3>'}
+    <dl class="bs-mk-totals">
+      <div><dt>Mes ventes en cours</dt><dd>${mine.length}</dd></div>
+      ${buyer ? `<div><dt>Or engagé aux enchères</dt><dd>${_esc(_gold(locked))}</dd></div>` : ''}
+    </dl>
+    ${links('Offres à examiner', adjudicate)}
+    ${links('En tête des enchères', offers)}
+    <div class="bs-mk-info">
+      <p>Choisis un objet pour consulter ses effets et le comparer à ton équipement.</p>
+      <details>
+        <summary>Ventes et enchères</summary>
+        <p>À prix fixe, l’objet reste chez le vendeur jusqu’à l’achat. Il doit être déséquipé pour pouvoir changer de main.</p>
+        <p>Aux enchères, la meilleure offre bloque l’or jusqu’à l’adjudication. Une surenchère ou un retrait le rend aussitôt disponible.</p>
+      </details>
     </div>
-    <section class="bs-mk-part"><h4>Comment ça marche</h4>
-      <p>L’objet mis en vente reste dans l’inventaire du vendeur jusqu’à l’achat. À l’achat, l’or et l’objet changent de main en une seule opération, et le vendeur est prévenu. Un objet porté doit être rangé pour être acheté.</p>
-      <p>Enchère : chaque offre bloque l’or de son auteur (rendu s’il est surenchéri ou si l’enchère est retirée). Pas de durée : le vendeur adjuge quand l’offre lui convient, et l’objet part au meilleur enchérisseur.</p>
-    </section>
-    ${buyer ? `<footer class="bs-mk-acts"><div class="bs-mk-acts-main"><button type="button" class="bs-w-btn bs-w-go" data-action="_mkOpenSell">＋ Mettre un objet en vente</button></div></footer>` : ''}
   </aside>`;
 }
 
+
 export function renderMarketTab() {
   const all = _views();
+  MK.ctx.displayItems?.(all.map(view => view.item?.itemId));
   _ensureUpgradeSettings(all.map(view => view.item));
-  const sel = all.find(view => view.id === MK.ui.sel) || null;
+  const sel = all.find(view => view.id === MK.ui.sel && _matches(view) && (view.state === 'open' || MK.ui.history)) || null;
   if (!sel) MK.ui.sel = '';
   const open = all.filter(view => view.state === 'open');
   const counts = { all: open.length };
   open.forEach(view => { const f = _familyOf(view.item); counts[f] = (counts[f] || 0) + 1; });
   const families = ITEM_FAMILIES.filter(f => counts[f.id] || MK.ui.family === f.id);
-  const sorts = [['recent', 'Récent'], ['price-asc', 'Prix ↑'], ['price-desc', 'Prix ↓'], ['rarity', 'Rareté']];
-  const auctions = open.filter(view => view.auction).length;
+  const sorts = [['recent', 'Plus récentes'], ['price-asc', 'Prix croissant'], ['price-desc', 'Prix décroissant'], ['rarity', 'Rareté']];
+  const filters = [
+    ['all', 'Tout', open.length],
+    ['auction', 'Enchères', open.filter(view => view.auction).length],
+    ['mine', 'Mes ventes', open.filter(_isMyListing).length],
+    ...families.map(f => [f.id, f.label, counts[f.id] || 0]),
+  ];
   return `<div class="bs-mk${sel && MK.ui.sheetOpen ? ' is-sheet-open' : ''}">
-    <div class="bs-v-tools bs-mk-tools">
-      <label class="bs-v-search">🔍<input id="bs-mk-q" type="search" placeholder="Objet ou vendeur…" value="${_esc(MK.ui.query)}" data-input="_mkSearch" autocomplete="off" aria-label="Rechercher au Marché"></label>
-      <div class="bs-w-fchips" role="group" aria-label="Filtrer par famille">
-        <button type="button" class="bs-w-fchip${MK.ui.family === 'all' ? ' on' : ''}" data-action="_mkFamily" data-family="all" aria-pressed="${MK.ui.family === 'all'}">Tout<span>${counts.all}</span></button>
-        ${auctions || MK.ui.family === 'auction' ? `<button type="button" class="bs-w-fchip${MK.ui.family === 'auction' ? ' on' : ''}" data-action="_mkFamily" data-family="auction" aria-pressed="${MK.ui.family === 'auction'}">⚖ Enchères<span>${auctions}</span></button>` : ''}
-        ${families.map(f => `<button type="button" class="bs-w-fchip${MK.ui.family === f.id ? ' on' : ''}" data-action="_mkFamily" data-family="${f.id}" aria-pressed="${MK.ui.family === f.id}">${_esc(f.label)}<span>${counts[f.id] || 0}</span></button>`).join('')}
+    <section class="bs-section bs-mk-browser">
+      <header class="bs-section-head">
+        <h2>Marché</h2>
+        ${_buyer() ? `<button type="button" class="bs-btn is-primary" data-action="_mkOpenSell">${MK.ctx.icon('plus')} Mettre en vente</button>` : ''}
+      </header>
+      <div class="bs-mk-tools">
+        <label class="bs-search">${MK.ctx.icon('search')}<input id="bs-mk-q" type="search" placeholder="Objet ou vendeur…" value="${_esc(MK.ui.query)}" data-input="_mkSearch" autocomplete="off" aria-label="Rechercher au Marché"></label>
+        <select class="bs-select" data-change="_mkSort" aria-label="Trier les ventes">${sorts.map(([id, label]) => `<option value="${id}"${MK.ui.sort === id ? ' selected' : ''}>${label}</option>`).join('')}</select>
       </div>
-      <label class="bs-mk-sort"><span>Trier</span><select data-change="_mkSort" aria-label="Trier les ventes">${sorts.map(([id, label]) => `<option value="${id}"${MK.ui.sort === id ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
-      ${_buyer() ? '<button type="button" class="bs-w-btn bs-w-go bs-v-deposit" data-action="_mkOpenSell">＋ Mettre en vente</button>' : ''}
-    </div>
-    <div class="bs-mk-body">
+      <div class="bs-filters" role="group" aria-label="Filtrer les ventes">
+        ${filters.filter(([id,, count]) => count || id === 'all' || id === MK.ui.family).map(([id, label, count]) => `<button type="button" data-action="_mkFamily" data-family="${id}" aria-pressed="${MK.ui.family === id}">${_esc(label)} <span>${count}</span></button>`).join('')}
+      </div>
       <div class="bs-mk-list" id="bs-mk-list">${_listHtml(all)}</div>
-      ${sel ? _sheetHtml(sel) : _summarySheetHtml(all)}
-    </div>
+    </section>
+    ${sel && MK.ui.sheetOpen ? '<button type="button" class="bs-mk-dismiss" data-action="_mkCloseSheet" aria-label="Retour au marché"></button>' : ''}
+    ${sel ? _sheetHtml(sel) : _summarySheetHtml(all)}
   </div>`;
 }
+
 
 function _select(id) {
   MK.ui.sel = id;
@@ -889,10 +925,10 @@ function _reserved(charId) {
   return out;
 }
 
-// Hors du Bastion (fiche Inventaire), ses ventes ouvertes ne sont pas en
-// mémoire : on les lit une fois pour ne pas proposer deux fois un exemplaire.
+// Depuis le Mur ou l'inventaire, le flux des ventes en cours n'est pas forcément
+// ouvert. Lire uniquement les annonces du vendeur pour ne pas réserver deux fois le lot.
 async function _loadOwnPosts(charId) {
-  if (!charId || STATE.currentPage === 'bastion' || MK.ownPosts.has(charId)) return;
+  if (!charId || (STATE.currentPage === 'bastion' && MK.stopFeed) || MK.ownPosts.has(charId)) return;
   const docs = await loadCollectionWhere(COL, 'charId', '==', charId).catch(() => []);
   MK.ownPosts.set(charId, docs || []);
   if (MK.sell?.charId === charId && _sellOpen()) _paintSell();
@@ -924,7 +960,7 @@ function _sellHtml() {
   const char = _char(s.charId) || chars[0];
   const groups = _sellGroups(char);
   const group = groups.find(g => g.key === s.key) || null;
-  if (group) s.qty = Math.max(1, Math.min(group.count, s.qty));
+  s.limit = group ? Math.min(group.count, MARKET_QTY_MAX) : 0;
   const cat = group ? _catalog(group.item) : null;
   const value = group ? getInventoryItemValue(group.item, cat) : 0;
   const resale = group ? _resale(group.item) : 0;
@@ -936,30 +972,38 @@ function _sellHtml() {
     resale ? `revente boutique ${_gold(resale)}` : '',
   ].filter(Boolean).join(' · ');
   const wornTaken = group ? Math.max(0, s.qty - (group.count - group.worn)) : 0;
-  const canSubmit = !!group && !!normalizeMarketPrice(s.price);
+  const canSubmit = !!group && _saleReady(s);
   const auction = s.mode === 'auction';
   const modeBtn = (id, label) => `<button type="button" class="bs-mk-seg-btn${s.mode === id ? ' on' : ''}" data-action="_mkSellMode" data-mode="${id}" aria-pressed="${s.mode === id}">${label}</button>`;
   return `<div class="bs-mk-sell">
-    <div class="bs-mk-seg" role="group" aria-label="Type de vente">${modeBtn('fixed', '🪙 Prix fixe')}${modeBtn('auction', '⚖ Enchère')}</div>
-    ${chars.length > 1 ? `<label class="bs-mk-field"><span>Vendeur</span><select class="input-field" data-change="_mkSellChar">${chars.map(c => `<option value="${_esc(c.id)}"${c.id === char?.id ? ' selected' : ''}>${_esc(c.nom || '?')} · ${_esc(_gold(calcOr(c)))}</option>`).join('')}</select></label>` : ''}
+    <div class="bs-mk-seg" role="group" aria-label="Type de vente">${modeBtn('fixed', 'Prix fixe')}${modeBtn('auction', 'Enchère')}</div>
+    ${chars.length > 1 ? `<label class="bs-mk-field"><span>Vendeur</span><select class="bs-select" data-change="_mkSellChar">${chars.map(c => `<option value="${_esc(c.id)}"${c.id === char?.id ? ' selected' : ''}>${_esc(c.nom || '?')} · ${_esc(_gold(calcOr(c)))}</option>`).join('')}</select></label>` : ''}
     <div class="bs-mk-field"><span>Objet à vendre</span>
+      ${groups.length > 6 ? `<input class="bs-mk-find" type="search" aria-label="Filtrer les objets à vendre" data-input="_mkSellFind" placeholder="Rechercher dans la besace…" value="${_esc(s.query)}">` : ''}
       <div class="bs-mk-pick" role="listbox" aria-label="Objet à vendre">
         ${groups.map(g => `<button type="button" role="option" aria-selected="${g.key === s.key}" class="bs-mk-pick-row${g.key === s.key ? ' on' : ''}"${_rareAttrs(itemRarity(g.item))} data-action="_mkSellItem" data-key="${_esc(g.key)}">
-          <span class="bs-mk-gem"></span>
-          <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(g.item.nom || 'Sans nom')}</b></span><span class="bs-mk-line">${_esc(itemKind(g.item))}${g.worn ? ' · porté' : ''}</span></span>
+          ${_icon(g.item)}
+          <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(g.item.nom || 'Sans nom')}</b></span><span class="bs-mk-line">${_esc(_marketKind(g.item))}${g.worn ? ' · porté' : ''}</span></span>
           <span class="bs-mk-pick-q">×${g.count}</span>
         </button>`).join('') || `<p class="bs-mk-empty">${_reserved(char?.id).size
           ? `Tout ce que ${_esc(char?.nom || 'ce personnage')} peut vendre est déjà en vente.`
           : `Rien à vendre dans l’inventaire de ${_esc(char?.nom || 'ce personnage')} (les objets de quête ne se vendent pas).`}</p>`}
+        <p class="bs-mk-empty" id="bs-mk-no-results" hidden>Aucun objet trouvé.</p>
       </div>
     </div>
     ${group ? `<div class="bs-mk-sell-row">
       <div class="bs-mk-field"><span>Quantité</span>
-        <span class="bs-mk-qty"><span class="bs-v-step"><button type="button" data-action="_mkSellQty" data-delta="-1" aria-label="Moins"${s.qty <= 1 ? ' disabled' : ''}>−</button><span>${s.qty}</span><button type="button" data-action="_mkSellQty" data-delta="1" aria-label="Plus"${s.qty >= group.count ? ' disabled' : ''}>+</button></span><small>sur ${group.count}</small></span>
+        <div class="bs-mk-qty"><div class="bs-step">
+          <button type="button" class="bs-btn" data-action="_mkSellQty" data-delta="-1" aria-label="Retirer une unité"${s.qty <= 1 ? ' disabled' : ''}>−</button>
+          <input type="number" id="bs-mk-quantity" inputmode="numeric" min="1" max="${s.limit}" step="1" required
+            value="${_esc(s.qty)}" aria-label="Quantité à vendre" data-free="${Math.max(0,group.count - group.worn)}" data-input="_mkSellQtyInput">
+          <button type="button" class="bs-btn" data-action="_mkSellQty" data-delta="1" aria-label="Ajouter une unité"${s.qty >= s.limit ? ' disabled' : ''}>+</button>
+        </div><button type="button" class="bs-link" data-action="_mkSellQty" data-max="true">Max. ${s.limit}</button></div>
+        <small id="bs-mk-unit-price" aria-live="polite"></small>
       </div>
       <label class="bs-mk-field"><span>${auction ? 'Prix de départ' : 'Prix du lot'}</span>
         <span class="bs-mk-price-in"><input id="bs-mk-sell-price" type="number" min="1" max="${MARKET_PRICE_MAX}" step="1" inputmode="numeric" value="${_esc(s.price)}" placeholder="${upgraded.total || resale || ''}" data-input="_mkSellPrice" data-modal-initial-focus><b>or</b></span>
-        ${refs ? `<small>${_esc(refs)}${s.qty > 1 ? ' (par unité)' : ''}</small>` : ''}
+        ${refs ? `<small>${_esc(refs)} (par unité)</small>` : ''}
       </label>
     </div>
     ${auction ? `<div class="bs-mk-sell-row">
@@ -969,7 +1013,7 @@ function _sellHtml() {
       </label>
     </div>` : ''}
     <label class="bs-mk-field"><span>Message <em>facultatif</em></span><textarea class="input-field" rows="2" maxlength="1000" data-input="_mkSellText" placeholder="Parfait pour un guerrier, à débattre en réponse…">${_esc(s.text)}</textarea></label>
-    <p class="bs-mk-note">ⓘ L’objet <b>reste dans l’inventaire</b> de ${_esc(char?.nom || '?')} jusqu’à ${auction ? 'ce que tu l’adjuges à la meilleure offre, quand elle te convient : il passe alors à l’enchérisseur, et son or (bloqué pendant l’enchère) arrive dans ta bourse. Tu peux aussi retirer l’enchère, l’offre est alors remboursée' : 'l’achat : c’est seulement là qu’il passe à l’acheteur, et l’or arrive dans sa bourse'}.${wornTaken ? ` <b>Il est porté</b> : déséquipe-le pour qu’il puisse être ${auction ? 'adjugé' : 'acheté'}.` : ''}${group.reserved ? ` (${group.reserved} déjà en vente.)` : ''}</p>` : ''}
+    <p class="bs-mk-note"><span id="bs-mk-worn"${wornTaken ? '' : ' hidden'}><b>Objet porté.</b> Déséquipe-le pour conclure la vente. </span>Le lot reste chez ${_esc(char?.nom || '?')} jusqu’à ${auction ? 'l’acceptation de la meilleure offre. Un retrait rembourse l’enchérisseur.' : 'l’achat.'}${group.reserved ? ` (${group.reserved} déjà en vente.)` : ''}</p>` : ''}
     <div class="bs-mk-sell-ft">
       <button type="button" class="bs-w-btn" data-action="close-modal">Annuler</button>
       <button type="button" class="bs-w-btn bs-w-go" id="bs-mk-sell-go" data-action="_mkSellSubmit"${canSubmit ? '' : ' disabled'}>${auction ? 'Lancer l’enchère' : 'Mettre en vente'}</button>
@@ -977,14 +1021,20 @@ function _sellHtml() {
   </div>`;
 }
 
-const _SELL_TITLE = '🪙 Mettre en vente au Bastion';
-const _SELL_OPTS = { subtitle: 'L’annonce paraît sur le mur et au Marché', accent: '#22c38e' };
+const _SELL_TITLE = 'Mettre en vente';
+const _SELL_OPTS = { subtitle: 'Publication sur le Mur et au Marché' };
 // Modale de mise en vente encore affichée (repeinte après un chargement async).
 // Repérée à son bouton : la modale « Modifier l'enchère » a la même mise en page.
 const _sellOpen = () => !!document.querySelector('#modal-overlay.show #modal-body #bs-mk-sell-go');
 function _paintSell({ open = false } = {}) {
+  const before = !open && document.querySelector('.bs-mk-pick');
+  const scroll = before?.scrollTop || 0;
   if (open) openModal(_SELL_TITLE, _sellHtml(), _SELL_OPTS);
   else updateModalContent(_SELL_TITLE, _sellHtml(), _SELL_OPTS);
+  _filterSellChoices();
+  _refreshSellSubmit();
+  const pick = document.querySelector('.bs-mk-pick');
+  if (pick) pick.scrollTop = scroll;
 }
 
 // `charId` + `indices` : depuis la fiche Inventaire (objet présélectionné).
@@ -1003,6 +1053,7 @@ export async function openMarketSellModal({ charId = '', indices = [], fromCompo
     qty: 1,
     price: '',
     mode: 'fixed',
+    query: '',
     buyNow: '',
     text: fromComposer ? String(MK.ctx.draftText() || '') : '',
     fromComposer,
@@ -1011,14 +1062,55 @@ export async function openMarketSellModal({ charId = '', indices = [], fromCompo
   void _loadOwnPosts(char.id);
 }
 
+function _filterSellChoices() {
+  const rows = document.querySelectorAll('.bs-mk-pick-row');
+  let visible = 0;
+  rows.forEach(row => {
+    row.hidden = !_searchIncludes(row.textContent, MK.sell?.query || '');
+    if (!row.hidden) visible++;
+  });
+  const empty = document.getElementById('bs-mk-no-results');
+  if (empty) empty.hidden = !rows.length || visible > 0;
+}
+
+function _saleReady(s) {
+  const valid = value => Number(value) === normalizeMarketPrice(value) && Number(value) > 0;
+  return Number.isInteger(s.qty) && s.qty > 0 && s.qty <= s.limit && valid(s.price)
+    && (s.mode !== 'auction' || !s.buyNow || (valid(s.buyNow) && Number(s.buyNow) > Number(s.price)));
+}
+
+function _sellQty(button) {
+  const input = document.getElementById('bs-mk-quantity');
+  if (!input || !MK.sell) return;
+  if (button) {
+    const n = button.dataset.max ? MK.sell.limit : Math.trunc(Number(input.value)) + Number(button.dataset.delta);
+    input.value = Math.max(1, Math.min(MK.sell.limit, n));
+  }
+  MK.sell.qty = input.value === '' ? '' : Number(input.value);
+  const step = input.parentElement;
+  step.firstElementChild.disabled = MK.sell.qty <= 1;
+  step.lastElementChild.disabled = MK.sell.qty >= MK.sell.limit;
+  const note = document.getElementById('bs-mk-worn');
+  if (note) note.hidden = MK.sell.qty <= Number(input.dataset.free);
+  _refreshSellSubmit();
+}
+
 function _refreshSellSubmit() {
   const go = document.getElementById('bs-mk-sell-go');
-  if (go) go.disabled = !MK.sell?.key || !normalizeMarketPrice(MK.sell?.price);
+  const s = MK.sell;
+  if (go) go.disabled = !s?.key || !_saleReady(s);
+  const price = document.getElementById('bs-mk-unit-price');
+  if (!price || !s) return;
+  const invalid = !Number.isInteger(s.qty) || s.qty < 1 || s.qty > s.limit;
+  price.classList.toggle('is-error', invalid);
+  price.textContent = invalid ? `Entre 1 et ${s.limit} unités.`
+    : s.qty > 1 && normalizeMarketPrice(s.price) && Number.isInteger(Number(s.price))
+      ? `${(s.price / s.qty).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} or par unité` : '';
 }
 
 async function _submitSell() {
-  const s = MK.sell;
-  if (!s || MK.busy) return;
+  if (!MK.sell || MK.busy || !_saleReady(MK.sell)) return;
+  const s = { ...MK.sell };
   const char = _char(s.charId);
   const price = normalizeMarketPrice(s.price);
   if (!char || !s.key) { showNotif('Choisis l’objet à vendre.', 'error'); return; }
@@ -1078,15 +1170,21 @@ registerActions({
   _mkSelect:      (btn) => _select(btn.dataset.id || ''),
   _mkCloseSheet:  () => _closeSheet(),
   _mkOpenListing: (btn) => _openListing(btn.dataset.id || ''),
-  _mkJumpPost:    (btn) => MK.ctx.openPost(btn.dataset.id || ''),
+  _mkJumpPost:    (btn) => MK.ctx.openPost(btn.dataset.id || '', _post(btn.dataset.id)),
   _mkFamily:      (btn) => { MK.ui.family = btn.dataset.family || 'all'; _rerender(); },
   _mkSort:        (el) => { MK.ui.sort = el.value || 'recent'; _rerender(); },
-  _mkHistory:     () => { MK.ui.history = !MK.ui.history; _rerender(); },
+  _mkHistory:     () => {
+    MK.ui.history = !MK.ui.history;
+    if (MK.ui.history) MK.ctx.requestHistory?.();
+    _rerender();
+  },
   // Saisie : seule la liste est redessinée (le champ garde le focus).
   _mkSearch:      (el) => {
     MK.ui.query = el.value || '';
     const list = document.getElementById('bs-mk-list');
-    if (list) list.innerHTML = _listHtml(_views());
+    const all = _views();
+    if (list) list.innerHTML = _listHtml(all);
+    if (MK.ui.sel && !all.some(view => view.id === MK.ui.sel && _matches(view))) _closeSheet();
   },
   _mkBuy:         (btn) => _buy(btn.dataset.id || '', btn.dataset.price),
   _mkBid:         (btn) => _bid(btn.dataset.id || '', btn.dataset.min),
@@ -1095,12 +1193,14 @@ registerActions({
   _mkPrice:       (btn) => _editPrice(btn.dataset.id || ''),
   _mkAuctionSave: (btn) => _saveAuctionEdit(btn.dataset.id || ''),
   _mkOpenSell:    (btn) => openMarketSellModal({ fromComposer: btn?.dataset?.from === 'composer' }),
-  _mkSellChar:    (el) => { if (MK.sell) { MK.sell = { ...MK.sell, charId: el.value, key: '', qty: 1 }; _paintSell(); void _loadOwnPosts(el.value); } },
+  _mkSellFind:    (el) => { if (MK.sell) { MK.sell.query = el.value; _filterSellChoices(); } },
+  _mkSellChar:    (el) => { if (MK.sell) { MK.sell = { ...MK.sell, charId: el.value, key: '', query: '', price: '', buyNow: '', qty: 1 }; _paintSell(); void _loadOwnPosts(el.value); } },
   _mkSellItem:    (btn) => { if (MK.sell) { MK.sell.key = btn.dataset.key || ''; MK.sell.qty = 1; _paintSell(); } },
-  _mkSellQty:     (btn) => { if (MK.sell) { MK.sell.qty = Math.max(1, MK.sell.qty + (Number(btn.dataset.delta) || 0)); _paintSell(); } },
+  _mkSellQty:      _sellQty,
+  _mkSellQtyInput: () => _sellQty(),
   _mkSellPrice:   (el) => { if (MK.sell) { MK.sell.price = el.value; _refreshSellSubmit(); } },
   _mkSellText:    (el) => { if (MK.sell) MK.sell.text = el.value || ''; },
   _mkSellMode:    (btn) => { if (MK.sell) { MK.sell.mode = btn.dataset.mode === 'auction' ? 'auction' : 'fixed'; _paintSell(); } },
-  _mkSellBuyNow:  (el) => { if (MK.sell) MK.sell.buyNow = el.value || ''; },
+  _mkSellBuyNow:  (el) => { if (MK.sell) { MK.sell.buyNow = el.value || ''; _refreshSellSubmit(); } },
   _mkSellSubmit:  () => _submitSell(),
 });

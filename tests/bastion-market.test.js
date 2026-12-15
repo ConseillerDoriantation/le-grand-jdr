@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MARKET_QTY_MAX,
   MarketError,
   buildMarketListing,
   isMarketListing,
@@ -84,6 +85,14 @@ test('mise en vente : rien ne quitte l’inventaire, la copie sert à l’affich
   assert.equal(char.inventaire.length, 3, 'la fiche lue n’est jamais mutée');
   const worn = planMarketListing({ seller: seller(), key: marketItemKey(ring), price: 250 });
   assert.equal(worn.worn, 1, 'objet porté signalé (à déséquiper avant l’achat)');
+});
+
+test('Marché : pas de modification silencieuse de la quantité annoncée pour un lot', () => {
+  const params = { seller:{ inventaire:Array(MARKET_QTY_MAX + 1).fill(potion) }, key:marketItemKey(potion), price:125 };
+  for (const qty of [0, -2, 1.5, 'abc', MARKET_QTY_MAX + 1]) {
+    assert.throws(() => planMarketListing({ ...params, qty }), { code:'quantity' });
+  }
+  assert.equal(planMarketListing({ ...params, qty:MARKET_QTY_MAX }).items.length, MARKET_QTY_MAX);
 });
 
 test('mise en vente refusée : prix, objet absent, quantité, déjà en vente, quête', () => {
@@ -199,6 +208,16 @@ test('deux flux du même post : la version la plus récente gagne ; tris du Marc
   assert.deepEqual(sortMarketViews(views, 'price-asc').map(v => v.id), ['y', 'x', 'z']);
   assert.deepEqual(sortMarketViews(views, 'price-desc').map(v => v.id), ['z', 'x', 'y']);
   assert.deepEqual(sortMarketViews(views, 'rarity').map(v => v.id), ['y', 'x', 'z']);
+});
+
+test('Le tri par prix suit la meilleure enchère visible, et non son prix de départ', () => {
+  const auctions = [
+    { id: 'a', price: 20, auction: true, bid: { amount: 120 } },
+    { id: 'b', price: 80 },
+    { id: 'c', price: 70, auction: true },
+  ];
+  assert.deepEqual(sortMarketViews(auctions, 'price-asc').map(v => v.id), ['c', 'b', 'a']);
+  assert.deepEqual(sortMarketViews(auctions, 'price-desc').map(v => v.id), ['a', 'b', 'c']);
 });
 
 test('faits d’objet partagés : famille, nature et écarts « Si tu l’équipes »', () => {

@@ -29,7 +29,8 @@ test('recyclage : le verrou appartient au trait, pas à tout l’objet', () => {
 
 test('amélioration : un trait non recyclable ne peut pas être écrasé', () => {
   assert.match(artisan, /const signature = !isTraitRecyclable\(item, trait\)/);
-  assert.match(artisan, /signature \? '<span class="art-slot-lock"/);
+  assert.match(artisan, /signature \? `<span class="art-slot-lock" title="Trait permanent"/);
+  assert.match(artisan, /oldTrait && !isTraitRecyclable\(item, oldTrait\)/);
   const guards = artisan.match(/if \(!isTraitRecyclable\(item, oldTraitName\)\)/g) || [];
   assert.equal(guards.length, 2, 'le démarrage et la confirmation doivent tous deux être protégés');
   assert.match(artisan, /art-trait-slot is-filled\$\{signature \? ' is-signature'/);
@@ -51,7 +52,9 @@ test('nettoyage : seuls les noms de traits présents sont persistés', () => {
 test('éditeur boutique : le verrou de recyclage est proposé sur chaque ligne de trait', () => {
   assert.match(shop, /data-sh-action="traitRecycle"/);
   assert.match(shop, /si-trait-locks-data/);
-  assert.match(shop, /data\.nonRecyclableTraits = cleanNonRecyclableTraits/);
+  assert.match(shop, /draft\.nonRecyclableTraits = cleanNonRecyclableTraits\(draft\.traits,/);
+  assert.match(shop, /data\.nonRecyclableTraits = state\.draft\.nonRecyclableTraits/);
+  assert.match(shop, /traitLocks\[index\] \? row\.querySelector\('textarea'\)/);
   assert.doesNotMatch(shop, /id=['"]si-norecycle/);
 });
 

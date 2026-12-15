@@ -86,6 +86,7 @@ import { hasAdventurePremiumAccess } from '../../shared/premium.js';
 import { disposeGmPlan, readGmAlerts } from './vtt-gm-plan.js';
 import PAGES from '../pages.js';
 import { VS, aid } from './vtt-state.js';
+import { effectRound, effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
 import {
   _sesRef,
   _pgsCol,
@@ -122,7 +123,7 @@ import { tokenActiveEffects, tokenDeltaMeta, tokenCaptionSlots, tokenDetailLevel
 import { finishTurnKey, isTurnFinished, actionKind, actionTurnField, captureTurnUse, restoreTurnUse, TURN_EPOCH_ENABLED, TURN_FLAG_RESET, sessionTurnEpoch, normalizeTurnFlags, stampTurnPatch, turnFlagsStale, hasTurnFlags } from './vtt-turn-flags.js';
 import { createPatchBatcher } from './vtt-patch-batcher.js';
 import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange, summonCastStats } from './vtt-summon-utils.js';
-import { attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
+import { activeEnchantment, attackEnchantment, attackPieceType, enchantmentType, attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
 import { planTokenEffect, directTokenUndo, changedFields, reversibleFields, captureCounters, restoreCounters } from './vtt-action-effects.js';
 import { actionResourceCosts, actionSupplies } from './vtt-action-cost.js';
 import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
@@ -147,6 +148,8 @@ import {
   _vttPublishOptimisticLog, _vttRefreshCombatHpEstimates, _vttResetCombatHpLog,
   _vttChatFilter, _vttChatEarlier, _vttChatSearch, _vttChatShowNew, _vttRefreshChatPortraits, _rebuildChatLog,
 } from './vtt-chat.js';
+import { isMyTableRoll } from './vtt-chat-visibility.js';
+import { tableRollPreview } from './vtt-chat-result.js';
 import {
   _loadEmotes,
   _loadDiceSkills,
@@ -390,12 +393,9 @@ async function _vttSelfAction(srcId, condId) {
   // blanche bloque aussi un ancien onglet resté ouvert ou un appel direct.
   if (!['dodge', 'disengaged'].includes(condId)) return;
   const lib = CONDITION_BY_ID[condId]; if (!lib) return;
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const dur = (Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0) ? lib.defaultDuration : 1;
-  // En combat : actif pendant `dur` round(s) (expire à la fin du round courant).
-  // Hors combat (round 0) : on cale sur le 1er round de combat → l'état est gardé
-  // au tour 1 puis disparaît au tour 2.
-  const expiresAtRound = round > 0 ? (round + dur - 1) : dur;
+  const expiresAtRound = round + dur - 1;
   const existing = (t.conditions || []).filter(c => c.id !== condId); // remplace si déjà posé
   const newCond = {
     id: condId, appliedAt: Date.now(), appliedBy: srcId,
@@ -1170,11 +1170,11 @@ async function _syncDownedCondition(t, hp) {
  * hors `_vttRollAttack` (édition manuelle, DoT, environnement…).
  * Retourne un tableau de notes pour log/notif.
  */
-function _hasActiveConcentration(td, round = VS.session?.combat?.round ?? 0) {
+function _hasActiveConcentration(td, round = effectRound(VS.session?.combat)) {
   if (!td) return false;
   if ((td.buffs || []).some(b => b?.canalisePersistant && b?.concentrationDD != null)) return true;
   return (td.conditions || []).some(c => {
-    if (c.expiresAtRound != null && round > 0 && round > c.expiresAtRound) return false;
+    if (!effectIsActive(c, round)) return false;
     return !!c.concentrationSpell || !!CONDITION_BY_ID[c.id]?.effects?.concentrationCheck;
   });
 }
@@ -1182,9 +1182,9 @@ function _hasActiveConcentration(td, round = VS.session?.combat?.round ?? 0) {
 export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = null, opts = {}) {
   if (!td || damageAmount <= 0) return [];
   let liveTd = VS.tokens?.[td.id]?.data || td;
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const isActiveConcentrationCondition = c => {
-    if (c.expiresAtRound != null && round > 0 && round > c.expiresAtRound) return false;
+    if (!effectIsActive(c, round)) return false;
     return !!c.concentrationSpell || !!CONDITION_BY_ID[c.id]?.effects?.concentrationCheck;
   };
   // Cas ultra-majoritaire : aucune concentration. Éviter une lecture Firestore
@@ -1958,17 +1958,14 @@ function _renderTokenTooltip(token) {
   const pm=Number(ld.displayPm), pmMax=Number(ld.displayPmMax);
   const hasMana=!hiddenHealth&&ld.displayPm!=null&&Number.isFinite(pmMax)&&pmMax>0;
   const movement=tokenMovementMeta(ld.displayMovement??6,token.bonusMvt,token.movedCells);
-  const effects=tokenActiveEffects(token,CONDITION_BY_ID,VS.session?.combat?.round??0);
+  const turn = effectRound(VS.session?.combat);
+  const effects=tokenActiveEffects(token,CONDITION_BY_ID,turn);
   const campColor=TYPE_COLOR[token.type]??'#94a3b8';
   const campLabel=token.type==='player'?'Joueur':token.type==='npc'?'PNJ':'Ennemi';
   const size=tokenFootprintMeta(ld.displayTokenW||1,ld.displayTokenH||1);
   const ca=ld.caBadge??ld.displayDefense??0;
   const caBuff=ld._activeCaBuff;
-  const caTurns=caBuff
-    ? (caBuff.expiresAtRound!=null&&VS.session?.combat?.round>0
-      ? caBuff.expiresAtRound-VS.session.combat.round+1
-      : caBuff.totalDuration??'∞')
-    : null;
+  const caTurns=caBuff ? (effectTurnsLeft(caBuff, turn) ?? '∞') : null;
   const owner=token.type==='player'
     ? tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence).active : '';
   const subtitle=[
@@ -2849,7 +2846,7 @@ function _patchShapeImpl(id) {
   const imageMismatch = (g.getAttr('displayImage') || null) !== (ld.displayImage || null);
   // Les icônes, leur ordre et leur durée comptent aussi : remplacer Paralysé par
   // Brûlé sans changer le nombre d'états doit bien reconstruire le rail.
-  const _condRoundP = VS.session?.combat?.round ?? 0;
+  const _condRoundP = effectRound(VS.session?.combat);
   const currentEffects=tokenActiveEffects(e.data, CONDITION_BY_ID, _condRoundP);
   const effectSignature = tokenEffectsSignature(currentEffects);
   const effectsMismatch = effectSignature !== (g.getAttr('effectSignature') || '');
@@ -2949,14 +2946,14 @@ function _patchShapeImpl(id) {
   // CA + buff
   const _buff   = ld._activeCaBuff;
   const _buffed = !!_buff;
-  const _round  = VS.session?.combat?.round ?? 0;
+  const _round  = effectRound(VS.session?.combat);
   g.findOne('.ca-lbl')?.text(String(ld.caBadge ?? (ld.displayDefense??0)));
   g.findOne('.ca-lbl')?.fill(_buffed ? '#c4b5fd' : '#e2e8f0');
   g.findOne('.ca-bg')?.stroke(_buffed ? '#a5b4fc' : 'rgba(203,213,225,.55)');
   g.findOne('.ca-bg')?.strokeWidth(1.1);
   g.findOne('.ca-bg')?.fill(_buffed ? '#1e1b50' : 'rgba(8,12,20,.94)');
   if (_buff) {
-    const tl = _buff.expiresAtRound != null && _round > 0 ? _buff.expiresAtRound - _round + 1 : _buff.totalDuration ?? '∞';
+    const tl = effectTurnsLeft(_buff, _round) ?? '∞';
     g.findOne('.ca-buff-turns')?.text(String(tl));
   }
   // Le nom, l’ordinal et l’état à terre sont mesurés dans _buildShape.
@@ -4671,11 +4668,11 @@ function _vttProtectionBuffValues(s) {
 // Réduction de dégâts active sur un token (buff de Protection) : la plus forte
 // s'applique, sans cumul entre sorts.
 function _tokenDamageReduction(tokenData) {
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   let best = 0, label = '';
   for (const b of (tokenData?.buffs || [])) {
     if (b?.type !== 'dmg_reduction') continue;
-    if (!(b.expiresAtRound == null || round === 0 || round <= b.expiresAtRound)) continue;
+    if (!effectIsActive(b, round)) continue;
     const v = Math.max(0, Number(b.value) || 0);
     if (v > best) { best = v; label = b.sortLabel || 'Réduction'; }
   }
@@ -4685,7 +4682,7 @@ function _tokenDamageReduction(tokenData) {
 // Buffs de Protection (CA et/ou Réduction) posés sur les cibles d'un sort.
 // Anti-stack : un même sort remplace son buff précédent du même type.
 function _vttApplyProtectionBuffs(srcId, targetIds, opt) {
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const dur = opt.mods?.concentration ? 10 : (opt.sortDuree ?? null);
   const baseRound = Math.max(1, round);
   // Canalisé persistant : pas d'expiration automatique (jusqu'à rupture concentration)
@@ -4729,8 +4726,8 @@ function _weaknessLabel(elementId) {
 }
 // Sources : état « faiblesse » (porte l'élément du sort) + anciens buffs dmg_weakness.
 function _tokenWeaknessTypes(tokenData) {
-  const round = VS.session?.combat?.round ?? 0;
-  const alive = x => x?.element && (x.expiresAtRound == null || round === 0 || round <= x.expiresAtRound);
+  const round = effectRound(VS.session?.combat);
+  const alive = x => x?.element && effectIsActive(x, round);
   return [
     ...(tokenData?.conditions || []).filter(c => c?.id === 'faiblesse' && alive(c)),
     ...(tokenData?.buffs || []).filter(b => b?.type === 'dmg_weakness' && alive(b)),
@@ -5350,7 +5347,7 @@ function _prepareDirectCast(src, opt, undo) {
 
 function _vttCooldownRemaining(token, opt) {
   if (!VS.session?.combat?.active || !opt?.cooldownTurns || !opt?.cooldownKey) return 0;
-  const round = Math.max(0, parseInt(VS.session?.combat?.round) || 0);
+  const round = effectRound(VS.session?.combat);
   const readyRound = parseInt(token?.spellCooldowns?.[opt.cooldownKey]) || 0;
   return Math.max(0, readyRound - round);
 }
@@ -5379,7 +5376,8 @@ function _beastAtkTraitMods(srcToken, tgtToken, opt) {
   const b = srcToken?.beastId ? VS.bestiary?.[srcToken.beastId] : null;
   if (!b || !Array.isArray(b.traits) || !b.traits.length) return null;
   const round = Math.max(0, parseInt(VS.session?.combat?.round, 10) || 0);
-  const isActive = c => c.expiresAtRound == null || round === 0 || round <= c.expiresAtRound;
+  const turn = effectRound(VS.session?.combat);
+  const isActive = c => effectIsActive(c, turn);
   const l = _live(srcToken);
   const pvMax = _numOr(b.pvMax, l.displayHpMax ?? 20);
   const pv = srcToken.hp != null ? _numOr(srcToken.hp, pvMax) : pvMax;
@@ -5437,7 +5435,7 @@ function _actionUsagePatch(src, opt) {
 
 function _vttCooldownPatch(token, opt) {
   if (!VS.session?.combat?.active || !opt?.cooldownTurns || !opt?.cooldownKey) return null;
-  const round = Math.max(0, parseInt(VS.session?.combat?.round) || 0);
+  const round = effectRound(VS.session?.combat);
   return {
     ...(token?.spellCooldowns || {}),
     [opt.cooldownKey]: round + Math.max(1, parseInt(opt.cooldownTurns) || 1),
@@ -5874,8 +5872,8 @@ async function _selfMoveTo(col, row) {
 // partagée pour un personnage joueur, 0 pour une créature / un PNJ.
 function _vttSpellLights(page, tokens) {
   if (!page) return [];
-  const round = VS.session?.combat?.round ?? 0;
-  const alive = b => b.expiresAtRound == null || round === 0 || round <= b.expiresAtRound;
+  const round = effectRound(VS.session?.combat);
+  const alive = b => effectIsActive(b, round);
   const out = [];
   for (const entry of Object.values(tokens || {})) {
     const t = entry?.data;
@@ -6247,6 +6245,7 @@ function _statsLogMeta(opt = {}) {
     ...(simulated ? { simulated: true } : {}),
     statsSource: item ? 'item' : (opt?.sortIdx !== undefined ? 'spell' : 'weapon'),
     statsKinds,
+    ...(opt?.pmCost > 0 ? { pmCost: opt.pmCost, costRes: _optCostRes(opt) } : {}),
     ...(item ? {
       statsItemId: item.itemId || null,
       statsItemName: item.itemNom || null,
@@ -6294,7 +6293,7 @@ function _applyCastStatsDelta(src, opt, roll = {}) {
 function _summonData({kind, srcId, col, row, opt, idx, durationTurns = 2}) {
   if (!VS.activePage) return null;
   const src = VS.tokens[srcId]?.data; if (!src) return null;
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const baseRound = Math.max(1, round);
   const ownerName = _live(src).displayName ?? src.name;
 
@@ -6472,7 +6471,7 @@ function _summonData({kind, srcId, col, row, opt, idx, durationTurns = 2}) {
  * Évite la duplication entre les différents types d'enchantements/afflictions.
  */
 export function _buffShared(opt, srcId) {
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const baseRound = Math.max(1, round);
   const isCanalise = !!opt.mods?.canalisePersistant;
   const dur = isCanalise ? null : (opt.mods?.concentration ? 10 : (opt.sortDuree ?? 2));
@@ -6490,13 +6489,8 @@ export function _buffShared(opt, srcId) {
 }
 
 function _vttConcentrationDurationFields(opt) {
-  const round = VS.session?.combat?.round ?? 0;
-  const baseRound = Math.max(1, round);
   const dur = 10;
-  return {
-    expiresAtRound: dur != null && dur > 0 ? baseRound + dur - 1 : null,
-    ...(round === 0 && dur != null && dur > 0 ? { pendingDuration: dur } : {}),
-  };
+  return { expiresAtRound: effectRound(VS.session?.combat) + dur - 1 };
 }
 
 function _casterConcentration(src, opt) {
@@ -6541,7 +6535,7 @@ async function _vttApplyCasterConcentration(srcId, opt) {
 export async function _vttBreakConcentrationEffects(casterId, cond) {
   const label = cond?.sortLabel || cond?.source || '';
   if (!casterId || !label) return;
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const baseRound = Math.max(1, round);
   const graceExpiresAtRound = baseRound + 2 - 1;
 
@@ -6608,10 +6602,10 @@ export async function _vttBreakConcentrationEffects(casterId, cond) {
 
 export async function _consumeLuckyReroll(tokenId, tokenData, currentD20, shouldUse = true, cast = null) {
   if (!tokenId || !tokenData || !shouldUse) return null;
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const lucky = (tokenData.buffs || []).find(b =>
     b?.type === 'lucky_reroll' && (b.charges || 0) > 0
-    && (b.expiresAtRound == null || round === 0 || round <= b.expiresAtRound)
+    && effectIsActive(b, round)
   );
   if (!lucky) return null;
 
@@ -6799,7 +6793,7 @@ function _buildSpellOptionCore(s, ctx) {
   if (isEnchantOnly) {
     const enchMode  = s.enchantMode || 'dmg';
     const isEtat    = enchMode === 'etat' && !!mods?.enchantEtatId;
-    const elementId = mods?.enchantArmeDmg?.element || s.noyauTypeId || null;
+    const elementId = mods?.enchantArmeDmg?.element || s.noyauTypeId || s.noyauTypeIds?.[0] || null;
     const enchTypeObj = elementId ? getDamageTypeById(VS.damageTypes, elementId) : null;
     return { ...common,
       icon: isEtat ? '✨' : '🪄', label, dice: '',
@@ -6983,9 +6977,9 @@ function _buildSpellOptionCore(s, ctx) {
 
 function _castEquipment(t, c) {
   // ── Arme invoquée active (buff weapon_replace) : remplace l'arme principale ──
-  const _r0 = VS.session?.combat?.round ?? 0;
+  const _r0 = effectRound(VS.session?.combat);
   const wReplace = (t?.buffs || []).find(b => b?.type === 'weapon_replace'
-    && (b.expiresAtRound == null || _r0 === 0 || _r0 <= b.expiresAtRound));
+    && effectIsActive(b, _r0));
 
   // ── Arme principale du personnage (ou attaque générique) ──
   const weapon       = c ? getMainWeapon(c) : null;
@@ -7031,11 +7025,11 @@ function _characterSpells(t, c, range, { wTchStat, wTchMod, wSetBonus }, preview
     // du sort est dispo dans la liste (cast une fois → consomme le buff).
     // Match par ID STABLE (s.id) d'abord — un réordonnancement du Grimoire ne
     // doit pas faire pointer le buff vers un autre sort ; sortIdx = legacy.
-    const _rNow = VS.session?.combat?.round ?? 0;
+    const _rNow = effectRound(VS.session?.combat);
     const hasSuspendedBuff = (t?.buffs || []).some(b =>
       b.type === 'suspended_spell'
       && ((b.spellId && s.id) ? b.spellId === s.id : b.sortIdx === idx)
-      && (b.expiresAtRound == null || _rNow === 0 || _rNow <= b.expiresAtRound));
+      && effectIsActive(b, _rNow));
     const cout = hasSuspendedBuff ? 0 : basePm;
     // Catégorie pour le tri dans le modal VTT
     const sortCats = c.sort_cats || [];
@@ -7495,13 +7489,11 @@ function _buildAttackOptions(t) {
     : c ? Math.max(1, primaryBaseRange + reachBonus) : (ld.displayRange ?? 1);
 
   // ── Détecte un buff d'enchantement actif (purement visuel/marquage ici).
-  // L'enchantement N'override PAS la nature ni l'élément de l'arme. Le bonus
-  // s'ajoute uniquement sur un coup réussi (géré dans _vttRollAttack). On garde
-  // juste le label « · enchantée » et l'élément du bonus en métadonnée.
-  const _round_eff = VS.session?.combat?.round ?? 0;
+  // Le dé supplémentaire et la conversion élémentaire sont deux règles distinctes.
+  const _round_eff = effectRound(VS.session?.combat);
   const _enchantBuff = (t.buffs || []).find(b =>
     b.type === 'dmg_bonus' && b.slot === 'arme'
-    && (b.expiresAtRound == null || _round_eff === 0 || _round_eff <= b.expiresAtRound)
+    && effectIsActive(b, _round_eff)
   );
   const _weaponIsMelee = wReplace
     ? Math.max(1, parseInt(wReplace.weaponRange) || 1) <= 1
@@ -7518,7 +7510,7 @@ function _buildAttackOptions(t) {
   options.push({
     id:               'weapon',
     icon:             wReplace ? '🔮' : ((_enchantBuff || _enchantDmgCondition) ? '🪄' : (isUnarmed ? '👊' : '⚔️')),
-    label:            wLabel + ((_enchantBuff || _enchantDmgCondition) ? ' · enchantée' : ''),
+    label:            wLabel,
     rawDice:          wDmgDiceRaw,
     dice:             wDmgDiceFinal,
     portee:           wPortee,
@@ -7540,7 +7532,6 @@ function _buildAttackOptions(t) {
     isMagicWeapon:    !!wReplace || (isMagicW && !isUnarmed),
     charElements:     wReplace ? [wReplaceTypeId] : (playerWeaponDamage?.elementIds || []),
     isInvokedWeapon:  !!wReplace,
-    enchantedElement: _enchantBuff?.element || null,
     traits:           !wReplace && !isUnarmed ? getItemTraits(weaponSource) : [],
     weaponTechniques: !wReplace && !isUnarmed && Array.isArray(fmt?.techniques) ? fmt.techniques : [],
   });
@@ -8015,6 +8006,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   const selfTarget = !!exOpts.selfTarget || (!noTgt && srcId === tgtId);
 
   const options = _buildAttackOptions(src);
+  const activeElement = _attackElementOf(src);
   // Les bonus d'état sont lus sur le TOKEN, y compris pour une invocation qui
   // n'a volontairement aucune fiche personnage liée. On les rend visibles dès
   // le sélecteur d'action ; le jet les relira ensuite à frais avant application.
@@ -8212,8 +8204,11 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       : (o.sortIdx !== undefined ? '#818cf8' : '#94a3b8');
     // Pastille d'élément (≈ noyau des cartes de sort) : seulement pour un VRAI
     // élément magique, pas le physique (sinon redondant avec l'icône de l'arme).
+    const infusion = attackEnchantment(o, activeElement);
     const _favT = _optDisplayElement(o, src);
-    const elemPastille = _favT
+    const elemPastille = infusion
+      ? `<span class="vtt-pick-infusion" title="Enchantement actif">${_esc(infusion.label)}</span>`
+      : _favT
       ? `<span class="cs-spellcard-noyau" style="--c:${_favT.color||'#9ca3af'}" title="Élément favori : ${_esc(_favT.label)} (modifiable au lancement)">${_favT.icon||'★'}</span>`
       : o.isMagicWeapon
       ? `<span class="cs-spellcard-noyau" style="--c:#c084fc" title="Élément choisi au lancement">🔮</span>`
@@ -8592,6 +8587,10 @@ function _favCharOf(token) {
 }
 function _favoriteElementOf(token) { return _favCharOf(token)?.favoriteElement || null; }
 
+function _attackElementOf(token) {
+  return activeEnchantment(token, effectRound(VS.session?.combat), VS.damageTypes, CONDITION_BY_ID);
+}
+
 // Élément affiché sur la carte d'action : le favori s'il fait partie des choix.
 function _optDisplayElement(o, token) {
   const fav = _favoriteElementOf(token);
@@ -8613,7 +8612,8 @@ function _setOptElement(opt, elemId) {
 function _atkElemBadgeHtml(opt) {
   const t = opt.damageTypeId ? getDamageTypeById(VS.damageTypes, opt.damageTypeId) : null;
   if (!t || t.id === 'physique') return '';
-  return `<span class="vtt-atk-elembadge" style="--ec:${t.color || '#9ca3af'}" title="Élément utilisé">${t.icon || ''} ${_esc(t.label)}</span>`;
+  const source = opt.enchantedElement ? 'Enchantement · ' : '';
+  return `<span class="vtt-atk-elembadge" style="--ec:${_esc(t.color || '#9ca3af')}" title="Élément utilisé">${_esc(t.icon || '')} ${source}${_esc(t.label)}</span>`;
 }
 function _atkRefreshElemUi(opt, favId) {
   document.querySelectorAll('.vtt-atk-elem').forEach(b => {
@@ -8635,7 +8635,7 @@ function _atkRefreshElemUi(opt, favId) {
 
 // Définit (ou retire) l'élément actif comme favori du perso lanceur.
 async function _vttAtkToggleFavElement() {
-  const ctx = _atkCtx; if (!ctx?.opt) return;
+  const ctx = _atkCtx; if (!ctx?.opt || ctx.opt.enchantedElement) return;
   const c = _favCharOf(VS.tokens[ctx.srcId]?.data);
   if (!c?.id) { showNotif('Aucune fiche liée à ce token', 'error'); return; }
   const cur = ctx.opt.damageTypeId;
@@ -8658,7 +8658,7 @@ async function _vttAtkToggleFavElement() {
 // Change l'élément d'un sort multi-noyau DIRECTEMENT dans la modale d'attaque
 // (plus de modale séparée). Met à jour le contexte du jet + l'affichage en place.
 function _vttAtkSetElement(elemId) {
-  const ctx = _atkCtx; if (!ctx?.opt) return;
+  const ctx = _atkCtx; if (!ctx?.opt || ctx.opt.enchantedElement) return;
   const t = _setOptElement(ctx.opt, elemId);
   _atkRefreshElemUi(ctx.opt, _favoriteElementOf(VS.tokens[ctx.srcId]?.data));
   const ic = document.getElementById('atk-dmgtype-ic');
@@ -8742,7 +8742,7 @@ function _vttTechniqueEligibilityMode(src, tgt, opt, requestedMode = 'normal') {
 function _vttTechniqueAvailability(technique, src, tgt = null, opt = {}, requestedMode = null) {
   if (!technique || !src) return { available: true, remaining: null, cooldown: 0 };
   const key = _vttTechniqueKey(technique);
-  const round = Math.max(0, parseInt(VS.session?.combat?.round, 10) || 0);
+  const round = effectRound(VS.session?.combat);
   const readyRound = parseInt(src.techniqueCooldowns?.[key], 10) || 0;
   const cooldown = VS.session?.combat?.active ? Math.max(0, readyRound - round) : 0;
   let remaining = null;
@@ -8783,7 +8783,9 @@ function _vttAttackTechniques(opt) {
       _sourceLabel: damageType.label || opt?.damageTypeId || 'Élément',
       _choiceId: `damage:${damageType.id}:${technique.id}`,
     }));
-  return [...weapon, ...elemental];
+  const choices = [...weapon, ...elemental];
+  return opt?.enchantedElement
+    ? choices.map(t => ({ ...t, damageTypeId: opt.enchantedElement })) : choices;
 }
 
 function _vttWeaponTechniquesHtml(opt) {
@@ -8882,7 +8884,7 @@ function _vttTechniqueSplashTargets(technique, originIds, srcId) {
 }
 
 function _vttPickOpt(srcId, tgtId, idx, zone = null) {
-  const opt = _atkOptsCache[`${srcId}__${tgtId}`]?.[+idx];
+  let opt = _atkOptsCache[`${srcId}__${tgtId}`]?.[+idx];
   if (!opt) return;
   if ((opt.cooldownRemaining || 0) > 0) {
     showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
@@ -8936,7 +8938,13 @@ function _vttPickOpt(srcId, tgtId, idx, zone = null) {
   // Élément par défaut (choisi DANS cette modale) : l'élément FAVORI du perso s'il
   // est proposé ; sinon arme magique → 1er élément accessible (ou physique), sort
   // multi-noyau → noyau primaire. Une seule fois (Retour conserve le choix).
-  if (!opt._elemDefaultReady) {
+  const infusion = attackEnchantment(opt, _attackElementOf(src));
+  if (infusion) {
+    // Une copie pour cette résolution uniquement : on conserve le type natif
+    // et les choix du joueur dans les raccourcis et les options de ciblage.
+    opt = { ...opt, enchantedElement:infusion.id, isMagicWeapon:true };
+    _setOptElement(opt, infusion.id);
+  } else if (!opt._elemDefaultReady) {
     const fav = _favoriteElementOf(src);
     if (Array.isArray(opt.spellElementChoices) && opt.spellElementChoices.length > 1) {
       if (fav && opt.spellElementChoices.includes(fav)) _setOptElement(opt, fav);
@@ -9023,7 +9031,7 @@ function _vttPickOpt(srcId, tgtId, idx, zone = null) {
   }
   const _favElem = _favoriteElementOf(src);
   const _favIsActive = !!_favElem && _favElem === opt.damageTypeId;
-  const elemSelectorHtml = _elemChoices.length > 1 ? `
+  const elemSelectorHtml = !opt.enchantedElement && _elemChoices.length > 1 ? `
     <div class="vtt-atk-optrow vtt-atk-elemrow" role="group" aria-label="Élément">
       <b>Élément</b>
       ${_elemChoices.map(t => `<button type="button" class="vtt-atk-pick vtt-atk-elem ${t.id===opt.damageTypeId?'is-active':''} ${t.id===_favElem?'is-fav':''}" style="--ec:${t.color||'#9ca3af'}" data-vtt-fn="_vttAtkSetElement" data-vtt-args="${t.id}" aria-pressed="${t.id===opt.damageTypeId}" title="${_esc(t.label)}">${t.icon||''} ${_esc(t.label)}</button>`).join('')}
@@ -9058,6 +9066,8 @@ function _vttPickOpt(srcId, tgtId, idx, zone = null) {
       : `⚔️ +${_esc(opt.enchantFormula || '1d4+2')} / arme alliée`;
     utilBlock = _atkRow({ label:"Effet sur l’allié",
       formulaHtml:_mkCell(`<code>${effectLbl}</code>`) });
+    const element = enchantmentType(VS.damageTypes, opt.enchantElement);
+    if (element) utilNotes.push(['enchantment', `Attaques de la cible : ${_esc(element.label)}`]);
   }
 
   const hitFields = _bonusInput('atk-bonus-hit', 'Bonus fixe', 'Bonus ou malus au jet de toucher')
@@ -10111,11 +10121,9 @@ function _coneLayout(srcId, x, y, wPx, hPx, forcedDir) {
 // collection d'annotations (rendu + sync gratuits). Renvoie l'id (pour l'undo).
 function _spellZoneData(srcId, opt, { x, y, w, h, coneDir }, extra = {}) {
   if (!VS.activePage) return null;
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const dur = opt.mods?.concentration ? 10 : (opt.sortDuree ?? 2);
-  // Même convention d'expiration que buffs/états : en combat → round+dur−1 ;
-  // hors combat → dur (converti au démarrage du round 1).
-  const expiresAtRound = round > 0 ? (round + dur - 1) : dur;
+  const expiresAtRound = round + dur - 1;
   const sigil = _buildCastSigil(VS.tokens[srcId]?.data, opt);
   const color = sigil?.color || opt.enchantElementColor || opt.afflictionElementColor || '#b47fff';
   const _shape = [...ZONE_SHAPES, 'diamond'].includes(opt.zoneShape) ? opt.zoneShape : 'rect';
@@ -10302,7 +10310,7 @@ function _buildCastSigil(src, opt) {
     const char  = _characterForToken(src);
     const spell = (typeof opt.sortIdx === 'number') ? char?.deck_sorts?.[opt.sortIdx] : null;
     if (!spell) return null;
-    const elem  = opt.element || spell.noyauTypeId || opt.damageTypeId || null;
+    const elem  = opt.enchantedElement || opt.element || spell.noyauTypeId || opt.damageTypeId || null;
     const color = (elem && getDamageTypeById(VS.damageTypes, elem)?.color) || opt.damageTypeColor || null;
     if (!color) return null;
     let cat = 'attack';
@@ -10624,6 +10632,13 @@ async function _vttRollAttack() {
     _vttCancelAtk();
     return;
   }
+  const liveElement = attackEnchantment(opt, _attackElementOf(src));
+  if ((liveElement?.id || null) !== (opt.enchantedElement || null)) {
+    // L'élément change aussi les techniques disponibles et les résistances.
+    _vttBackToAtk();
+    showNotif("L’enchantement a changé. Vérifie le nouvel élément avant de lancer.", 'warning');
+    return;
+  }
   // Un joueur peut avoir déplacé un pion pendant l'ajustement des bonus.
   // Une zone est autorisée par son point de pose, pas par ses bords.
   if (!(opt.zoneW > 0 || opt.zoneH > 0) && !opt.targetSelf
@@ -10799,7 +10814,7 @@ async function _vttRollAttack() {
   const _markActionUsed = async () => {
     const combat = VS.session?.combat;
     const patch = _actionUsagePatch(src, opt);
-    const round = Math.max(0, parseInt(combat?.round, 10) || 0);
+    const round = effectRound(combat);
     const cooldowns = { ...(src.techniqueCooldowns || {}) };
     const combatKey = combat?.techniqueCombatKey || null;
     const combatUses = src.techniqueCombatKey === combatKey ? { ...(src.techniqueCombatUses || {}) } : {};
@@ -10876,7 +10891,7 @@ async function _vttRollAttack() {
         // Durée de stockage pilotée par le combo (2 tours + 2 par rune Durée),
         // indépendante de la durée d'effet du sort (qui est instantané : onHit).
         const graceTurns = opt.mods.sortSuspendu.graceTurns || 2;
-        const round = VS.session?.combat?.round ?? 0;
+        const round = effectRound(VS.session?.combat);
         const baseRound = Math.max(1, round);
         const sharedSusp = _buffShared(opt, srcId);
         const suspBuff = {
@@ -11066,7 +11081,11 @@ async function _vttRollAttack() {
     // ── Enchantements (Dégâts, État, Toucher, Déplacement, slots) : buffs / états sur alliés ──
     if (opt.mods?.enchantArmeDmg || opt.mods?.enchantPieds || opt.mods?.enchantGeneric
         || opt.mods?.enchantEtatId || opt.mods?.enchantToucher || opt.mods?.enchantMove) {
-      await _vttApplyEnchantBuffs(srcId, allTargets && allTargets.length ? allTargets : [tgtId], opt);
+      const applied = await _vttApplyEnchantBuffs(srcId, allTargets && allTargets.length ? allTargets : [tgtId], opt);
+      if (applied === false && opt.isEnchant) {
+        showNotif("Aucun enchantement appliqué. Aucune ressource dépensée.", 'warning');
+        return;
+      }
       await _vttApplyCasterConcentration(srcId, opt);
     }
 
@@ -11163,6 +11182,7 @@ async function _vttRollAttack() {
           optLabel: opt.label, pmCost: opt.pmCost,
           ...(_enchD20 != null ? { castD20: _enchD20, castIsCrit: _enchRC, castIsFumble: false } : {}),
           castEffect,
+          ...(opt.isEnchant && opt.enchantElement ? { enchantElement:opt.enchantElement } : {}),
           createdAt: serverTimestamp(),
         }).catch(()=>{})]);
       } else {
@@ -11389,10 +11409,6 @@ async function _vttRollAttack() {
       }
 
       const isMultiHeal = cleanHealResults.length > 1;
-      const _healIco = opt.isMana ? '💙' : '💚';
-      const _healUnit = opt.isMana ? 'PM régénérés' : 'PV soignés';
-      const critTag = hIsCrit ? ' 💥 CRITIQUE' : '';
-      const luckTag = hLuck ? ` 🍀 Relance ${hLuck.reroll}→${hD20}` : '';
       // Payload commun pour le log (jet de toucher détaillé)
       const hitPayload = {
         autoHit: !!opt.autoHit, isCrit: hIsCrit, isFumble: false, advMode: hMode, advAuto: hMode !== mode,
@@ -11442,7 +11458,6 @@ async function _vttRollAttack() {
           targets: cleanHealResults.map(r => ({ ...r, hit: true, halfDmg: false, dmgTotal: healTotal, targetCA: HEAL_DD })),
           createdAt: serverTimestamp(),
         }).catch(()=>{});
-        showNotif(`${_healIco}${critTag}${luckTag} ${healTotal} ${_healUnit} → ${cleanHealResults.map(r=>r.name).join(', ')}`, 'success');
       } else {
         const r = cleanHealResults[0];
         if (r) {
@@ -11484,10 +11499,10 @@ async function _vttRollAttack() {
             newPm: r.newPm ?? null, pmMax: r.pmMax ?? null,
             createdAt: serverTimestamp(),
           }).catch(()=>{});
-          showNotif(`${_healIco}${critTag}${luckTag} ${healTotal} ${_healUnit} → ${r.name}`, 'success');
         }
       }
       await Promise.all([healSourceWrites, ...healTargetWrites, healLogWrite, ...(_healProt?.writes || [])]);
+      if (hLuck) showNotif(`Coup de chance utilisé · relance ${hLuck.reroll} → ${hD20}`, 'success');
       return;
     }
 
@@ -11539,8 +11554,8 @@ async function _vttRollAttack() {
     const _touchBuff = _touchBuffOf(src);
     let hitTotal = opt.autoHit ? null : d20 + atkBase + bonusHit + extraHitSum + _touchBuff + techniqueAttackModifier;
     const rules      = opt.typeRules || {};
-    const armorPen   = rules.armorPen || 0;
-    const typeDmgBon = rules.dmgBonus || 0;
+    const armorPen   = Number(rules.armorPen) || 0;
+    const typeDmgBon = Number(rules.dmgBonus) || 0;
     // missEffect est résolu depuis la règle du type pour tous les attaquants :
     // personnage, PNJ ou créature du bestiaire. Un type marqué magique suffit à
     // qualifier une attaque élémentaire, même sans arme de PJ ni coût en mana.
@@ -11788,11 +11803,11 @@ async function _vttRollAttack() {
     const buffDmgNotes = [];
     let buffDmgDetail = null; // { formula, rolls, mod, total, sortLabel, element }
     if (_eligibleForEnchant && !isFumble) {
-      const round_eff = VS.session?.combat?.round ?? 0;
+      const round_eff = effectRound(VS.session?.combat);
       const srcDmgCondition = _conditionDmgBonusOf(src, opt);
       const srcDmgBuff = (src.buffs || []).find(b =>
         b.type === 'dmg_bonus' && b.slot === 'arme'
-        && (b.expiresAtRound == null || round_eff === 0 || round_eff <= b.expiresAtRound)
+        && effectIsActive(b, round_eff)
       );
       const srcDmgFormula = srcDmgCondition?.formula || srcDmgBuff?.formula;
       if (srcDmgFormula) {
@@ -11804,7 +11819,7 @@ async function _vttRollAttack() {
             rolls: det.rolls, mod: det.mod, sides: det.sides,
             total: det.total,
             sortLabel: srcDmgCondition?.cond?.source || srcDmgBuff?.sortLabel || 'Enchantement',
-            element: srcDmgBuff?.element || null,
+            element: opt.enchantedElement || null,
           };
           // Affichage détaillé dans la notif : "+1d4(3) +2 = 5 (Boule de Feu)"
           const rollsStr = det.rolls.length ? `(${det.rolls.join(',')})` : '';
@@ -11971,7 +11986,7 @@ async function _vttRollAttack() {
           source: 'attack',
         }] : []),
         ...techniquePieces.map(({ roll, amount }) => {
-          const typeId = roll.technique.damageTypeId || opt.damageTypeId || 'physique';
+          const typeId = attackPieceType(opt, roll.technique.damageTypeId);
           const type = getDamageTypeById(VS.damageTypes, typeId);
           return {
             label: roll.technique.label,
@@ -12028,7 +12043,7 @@ async function _vttRollAttack() {
             amt = sv.passed ? (r.js.ok === 'moitie' ? Math.floor(det.total / 2) : 0) : det.total;
           }
           if (amt > 0) {
-            const tId = r.type || opt.damageTypeId || 'physique';
+            const tId = attackPieceType(opt, r.type);
             const dt  = getDamageTypeById(VS.damageTypes, tId);
             _bonusPieces.push({
               label: 'Effet d\'arme', icon: dt?.icon || '✨',
@@ -12048,7 +12063,7 @@ async function _vttRollAttack() {
           if (!beastAttackScopeMatches(dg.portee, { isMelee: _isMeleeAtk })) continue;
           const det = _rollDiceDetailed(String(dg.f));
           if (det.total <= 0) continue;
-          const tId = dg.type || opt.damageTypeId || 'physique';
+          const tId = attackPieceType(opt, dg.type);
           const dt  = getDamageTypeById(VS.damageTypes, tId);
           _bonusPieces.push({
             label: 'Trait', icon: dt?.icon || '✨',
@@ -12420,7 +12435,7 @@ async function _vttRollAttack() {
           deferredEffects = true;
           targetWrite = targetWrite.then(async () => {
             if (applyCondition) {
-              const round = Math.max(0, parseInt(VS.session?.combat?.round, 10) || 0);
+              const round = effectRound(VS.session?.combat);
               const consumed = !!lib.effects?.consumedByAttackAgainst;
               const duration = Math.max(1, parseInt(technique.conditionDuration, 10) || parseInt(lib.defaultDuration, 10) || 2);
               const before = curTgtData.conditions || [];
@@ -12429,8 +12444,7 @@ async function _vttRollAttack() {
                 id: lib.id, appliedAt: Date.now(), appliedBy: srcId, source: technique.label,
                 saveDC: technique.conditionSaveDC || lib.defaultDC || null,
                 saveStat: technique.conditionSaveStat || lib.defaultSaveStat || null,
-                expiresAtRound: round > 0 && !consumed ? round + duration - 1 : null,
-                ...(round === 0 && !consumed ? { pendingDuration: duration } : {}),
+                expiresAtRound: consumed ? null : round + duration - 1,
                 // Provoqué par une technique : l'attaquant porte l'aggro.
                 ...(lib.effects?.tauntLock ? { aggroTokenId: srcId, aggroName: lS.displayName ?? src.name } : {}),
                 ...(lib.effects?.dmgDealtMalus ? { dmgDealtMalusFormula: String(lib.effects.dmgDealtMalus) } : {}),
@@ -12465,7 +12479,7 @@ async function _vttRollAttack() {
         let applyDot = true;
         if (_beastDot.js?.stat) applyDot = !_beastImpactSave(curTgtData, _beastDot.js.stat, _beastDot.js.dd).passed;
         if (applyDot) {
-          const _dotRound = VS.session?.combat?.round ?? 0;
+          const _dotRound = effectRound(VS.session?.combat);
           const _dotBase  = Math.max(1, _dotRound);
           const _dotDur   = Math.max(1, parseInt(_beastDot.duree, 10) || 3);
           const dotBuff = {
@@ -12544,7 +12558,7 @@ async function _vttRollAttack() {
     if (_beastFxNotes.length) modNotes.push(..._beastFxNotes);
     // Explosions (trait `explose`) des créatures tombées à 0 : AoE autour d'elles.
     if (_beastExplosions.length) {
-      const _expRound = VS.session?.combat?.round ?? 0;
+      const _expRound = effectRound(VS.session?.combat);
       for (const { owner, explose } of _beastExplosions) {
         const _n = await _vttBeastAoe(owner, explose, _expRound, { damageSave: true, label: 'explosion', icon: '💥' });
         if (_n && _n.length) modNotes.push(..._n);
@@ -12554,11 +12568,9 @@ async function _vttRollAttack() {
 
     // ── États post-attaque : invisibilité consommée + contrecoup de technique ──
     // Une attaque portée dissipe les états qui le demandent (Invisible). Sur un
-    // raté de Coup sournois, À découvert est posé même au round 0 : sa durée est
-    // alors différée au démarrage du combat comme les autres états temporaires.
+    // raté de Coup sournois, À découvert reste posé jusqu’au prochain tour.
     let techniqueBacklashNote = null;
-    const _roundBk = VS.session?.combat?.round ?? 0;
-    const _baseRoundBk = Math.max(1, _roundBk);
+    const _baseRoundBk = effectRound(VS.session?.combat);
     const _missedAll = !opt.autoHit && [...primaryOutcomes.values()].every(outcome => !outcome.hit);
     const sourcePatch = {};
     let sourceConditions = [...(src.conditions || [])];
@@ -12591,8 +12603,7 @@ async function _vttRollAttack() {
       if (condIds.length) {
         sourceConditions = [...sourceConditions.filter(c => !condIds.includes(c.id)), ...condIds.map(id => ({
           id, appliedAt: Date.now(), appliedBy: srcId, source: label, saveDC: null, saveStat: null,
-          expiresAtRound: _roundBk > 0 ? _roundBk : null,
-          ...(_roundBk === 0 ? { pendingDuration: 1 } : {}),
+          expiresAtRound: _baseRoundBk,
         }))];
         sourceConditionsChanged = true;
         notes.push(...condIds.map(id => `${CONDITION_BY_ID[id].icon} ${CONDITION_BY_ID[id].label}`));
@@ -12649,9 +12660,9 @@ async function _vttRollAttack() {
     //    ennemie — l'allié enchanté, lui, n'a JAMAIS perdu de CA. Sauté si l'attaque
     //    courante applique déjà une Lacération directe (pas de double −CA). ──
     {
-      const roundLg = VS.session?.combat?.round ?? 0;
+      const roundLg = effectRound(VS.session?.combat);
       const grant = (src.buffs || []).find(b => b.type === 'laceration_grant'
-        && (b.expiresAtRound == null || roundLg === 0 || roundLg <= b.expiresAtRound));
+        && effectIsActive(b, roundLg));
       if (grant && !_mods?.laceration) {
         const baseRoundLg = Math.max(1, roundLg);
         for (const r of targetResults) {
@@ -12674,7 +12685,7 @@ async function _vttRollAttack() {
     }
 
     if (_mods) {
-      const round = VS.session?.combat?.round ?? 0;
+      const round = effectRound(VS.session?.combat);
       const baseRound = Math.max(1, round);
 
       for (const r of targetResults) {
@@ -12823,6 +12834,14 @@ async function _vttRollAttack() {
     });
     // `technique` reste renseigné pour les anciens clients ; les nouveaux
     // lisent `techniques`, qui conserve indépendamment les deux familles.
+    const elementMeta = {
+      damageTypeId: opt.damageTypeId || null, damageTypeIcon: opt.damageTypeIcon || null,
+      damageTypeColor: opt.damageTypeColor || null,
+      ...(opt.enchantedElement ? { enchantedElement: opt.enchantedElement } : {}),
+      ...(typeDmgBon ? { typeDmgBonus: typeDmgBon } : {}),
+      ...(armorPen ? { typeArmorPen: armorPen } : {}),
+      ...(missEffect !== 'none' ? { missEffect } : {}),
+    };
     const legacyTechnique = techniqueLogs[0] || null;
     const isMulti = cleanResults.length > 1;
     if (isMulti) {
@@ -12862,8 +12881,7 @@ async function _vttRollAttack() {
         bonusHitDice: bonusHitDice||null, extraHitRolls: extraHitRolls.length ? extraHitRolls : null,
         critNormalMax: sharedCritNormalMax, critRaw2: sharedCritRaw2, critFixed2: sharedCritFixed2,
         critFormula: criticalEffectFormulaLabel(),
-        damageTypeId: opt.damageTypeId||null, damageTypeIcon: opt.damageTypeIcon||null,
-        damageTypeColor: opt.damageTypeColor||null,
+        ...elementMeta,
         buffDmgBonus: buffDmgBonus || 0,
         buffDmgNotes: buffDmgNotes.length ? buffDmgNotes : null,
         buffDmgDetail: buffDmgDetail || null,
@@ -12926,8 +12944,7 @@ async function _vttRollAttack() {
         critNormalMax: sharedCritNormalMax, critRaw2: sharedCritRaw2, critFixed2: sharedCritFixed2,
         critFormula: criticalEffectFormulaLabel(),
         halfDmg: r.halfDmg, newHp: r.newHp, hpMax: r.hpMax,
-        damageTypeId: opt.damageTypeId||null, damageTypeIcon: opt.damageTypeIcon||null,
-        damageTypeColor: opt.damageTypeColor||null,
+        ...elementMeta,
         buffDmgBonus: buffDmgBonus || 0,
         buffDmgNotes: buffDmgNotes.length ? buffDmgNotes : null,
         buffDmgDetail: buffDmgDetail || null,
@@ -12955,27 +12972,9 @@ async function _vttRollAttack() {
     if (sourceWriteError) throw sourceWriteError;
     if (targetWriteError) throw targetWriteError;
 
-    // Notif consolidée
-    const notifParts = cleanResults.map(r => {
-      const nm = r.name;
-      const interMeta = r.interaction ? DAMAGE_INTERACTIONS[r.interaction] : null;
-      const interTag  = interMeta ? ` ${interMeta.icon}${interMeta.short}` : '';
-      const dmgLabel = r.dmgTotal < 0 ? `+${Math.abs(r.dmgTotal)}` : r.dmgTotal;
-      return r.shieldBlocked ? `🛡️ Bouclier réactif · ${nm}`
-           : isFumble       ? `💀 Fumble`
-           : r.interaction === 'Immunité' && r.hit ? `🚫 Immunisé · ${nm}`
-           : r.halfDmg     ? `✦ ${dmgLabel}(½)${interTag} → ${nm}`
-           : !r.hit        ? `🎯 Raté vs ${nm}`
-           : r.newHp===0   ? `💀 ${nm} tombe !`
-           : isCrit        ? `💥 ${dmgLabel}${interTag} → ${nm}`
-                           : `⚔️ ${dmgLabel}${interTag} → ${nm}`;
-    });
-    // Ajoute les notes de combo (Lacération, Déplacement, Drain) à la notif
-    if (modNotes.length) notifParts.push(...modNotes);
-    // Notes d'enchantement uniquement si au moins une cible a été touchée
-    // (pas de pollution sur les ratés)
-    const _anyHitForEnchant = cleanResults.some(r => r.hit);
-    if (buffDmgNotes.length && _anyHitForEnchant) notifParts.push(...buffDmgNotes);
+    // Le journal (ou son rappel) donne déjà le verdict et les dégâts, y
+    // compris en cas d'échec. Ne notifier que les conséquences annexes.
+    const notifParts = [...modNotes];
     if (techniqueLogs.length) {
       for (const technique of [...techniqueLogs].reverse()) {
         const splashCount = cleanResults.filter(r =>
@@ -12989,8 +12988,7 @@ async function _vttRollAttack() {
       }
     }
     if (luckUsed) notifParts.unshift(`🍀 Coup de chance utilisé (d20 → ${d20})`);
-    const anyHit = cleanResults.some(r => r.hit || r.halfDmg);
-    showNotif(notifParts.join(' · '), anyHit ? 'success' : 'error');
+    if (notifParts.length) showNotif(notifParts.join(' · '), 'info');
 
   } catch (err) {
     console.error('[VTT] Erreur attaque', err);
@@ -17063,9 +17061,9 @@ export async function _loadConditionsOverrides() {
 
 /** Helper : true si le token porte un état actif dont l'effet `effectKey` est truthy. */
 function _hasConditionEffect(token, effectKey) {
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   for (const c of (token?.conditions || [])) {
-    if (c.expiresAtRound != null && round > 0 && round > c.expiresAtRound) continue;
+    if (!effectIsActive(c, round)) continue;
     const eff = CONDITION_BY_ID[c.id]?.effects;
     if (eff && eff[effectKey]) return true;
   }
@@ -17098,10 +17096,10 @@ function _vttTauntBlockMessage(srcId, targetIds = [], opt = {}) {
 }
 
 export function _activeConditionsOf(token) {
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const out = [];
   for (const c of (token?.conditions || [])) {
-    if (c.expiresAtRound != null && round > 0 && round > c.expiresAtRound) continue;
+    if (!effectIsActive(c, round)) continue;
     const lib = CONDITION_BY_ID[c.id]; if (!lib) continue;
     out.push({ cond: c, lib });
   }
@@ -17125,8 +17123,8 @@ export function _savingThrowRollMode(token, statKey, resistance) {
  *  selon leurs états actifs. À appeler par _vttRollAttack. */
 function _conditionsAttackMods(srcToken, tgtToken, opt) {
   const isMelee = (opt?.portee || 1) <= 1;
-  const round = VS.session?.combat?.round ?? 0;
-  const isActive = c => c.expiresAtRound == null || round === 0 || round <= c.expiresAtRound;
+  const round = effectRound(VS.session?.combat);
+  const isActive = c => effectIsActive(c, round);
 
   let hasAdv = false, hasDis = false;
   const reasons = []; // pour log
@@ -17209,10 +17207,10 @@ async function _vttRemoveBuff(tokenId, idx) {
   if (!STATE.isAdmin) return;
   const t = VS.tokens[tokenId]?.data; if (!t || !Array.isArray(t.buffs)) return;
   // Recalcule l'index parmi les buffs actifs (pour matcher l'affichage)
-  const r = VS.session?.combat?.round ?? 0;
+  const r = effectRound(VS.session?.combat);
   const activeIndexes = t.buffs
     .map((bf, i) => ({ bf, i }))
-    .filter(({ bf }) => bf?.expiresAtRound == null || r === 0 || r <= bf.expiresAtRound)
+    .filter(({ bf }) => effectIsActive(bf, r))
     .map(({ i }) => i);
   const realIdx = activeIndexes[idx];
   if (realIdx == null) return;
@@ -17505,7 +17503,7 @@ async function _vttConfirmAddBuff(tokenId) {
   const effect  = document.getElementById('vab-effect')?.value?.trim() || '';
   const durRaw  = document.getElementById('vab-dur')?.value;
   const dur     = durRaw === '' ? null : Math.max(0, parseInt(durRaw) || 0);
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const baseRound = Math.max(1, round);
   const ICONS = { ca:'🛡', dot:'🩸', dmg_bonus:'⚔️', move_bonus:'👢', move_debuff:'👢', range_bonus:'🏹', enchantment:'✨', affliction:'💀' };
   const newBuff = {
@@ -19205,6 +19203,8 @@ function _vttSlideClose(keepPin = false) {
     lsJson.set('vtt-slide-pinned', false);
     _vttApplySlidePin();
   }
+  const reminder = slide.querySelector('#vtt-chat-peek');
+  if (reminder) document.getElementById('vtt-root')?.appendChild(reminder);
   slide.classList.remove('open');
   slide.setAttribute('aria-hidden', 'true');
   _vttRefreshSlideShell();
@@ -19253,40 +19253,67 @@ function _vttRemoveChatPeek() {
   _slidePeekTimer = null;
   document.getElementById('vtt-chat-peek')?.remove();
 }
-export function _vttNotifyChatMessage(message, renderedNode) {
+// Le rappel a son propre résumé : retirer les boutons d'une copie du journal
+// supprimait aussi le nom et le total des jets dépliables.
+export function _vttNotifyChatMessage(message, inView) {
   if (!message || (message.gmOnly && !STATE.isAdmin)) return;
   const slide = document.getElementById('vtt-slide');
   const visible = _slideOpen && slide?.dataset.slide === 'sheet';
-  if (visible) { _slideUnread = 0; _vttRefreshSlideShell(); return; }
-  _slideUnread += 1;
-  _vttRefreshSlideShell({ ping:true });
-  if (matchMedia('(max-width: 699px)').matches) return;
+  const mine = isMyTableRoll(message, STATE.user?.uid);
+  const { actor, title, result, special } = tableRollPreview(message);
+  _slideUnread = visible ? 0 : _slideUnread + 1;
+  _vttRefreshSlideShell({ ping:!visible });
+  if ((visible && (inView || !mine)) || (!mine && matchMedia('(max-width: 699px)').matches)) return;
+  const previous = document.getElementById('vtt-chat-peek');
+  // Un message suivant immédiatement le critique (ex. sauvegarde) ne doit
+  // pas effacer l'annonce avant qu'on puisse la lire.
+  if (previous?.classList.contains('is-special') && !special && (!mine || previous.dataset.mine)) return;
   _vttRemoveChatPeek();
-  const edge = document.querySelector('.vtt-slide-edge-btn[data-edge-mode="chat"]');
-  if (!edge) return;
+  const root = document.getElementById('vtt-root');
+  if (!root) return;
   const peek = document.createElement('button');
   peek.type = 'button';
   peek.id = 'vtt-chat-peek';
-  peek.className = 'vtt-chat-peek';
-  peek.setAttribute('aria-label', 'Ouvrir le nouveau message dans le chat');
-  const clone = renderedNode?.cloneNode?.(true);
-  if (clone) {
-    clone.querySelectorAll('button,.vtt-log-detail,.vtt-log-private-note').forEach(node => node.remove());
-    clone.classList.remove('vtt-log-enter');
-    peek.appendChild(clone);
-  } else {
-    peek.textContent = message.type === 'chat' ? `${message.authorName || 'Message'} : ${message.text || ''}` : (message.optLabel || message.type || 'Nouvelle action');
-  }
-  const rect = edge.getBoundingClientRect();
-  peek.style.top = `${Math.max(12, rect.top - 8)}px`;
-  peek.dataset.vttFn = '_vttSlide';
-  peek.dataset.vttArgs = 'chat';
-  document.getElementById('vtt-root')?.appendChild(peek);
+  peek.className = 'vtt-chat-peek' + (special ? ' is-special is-' + special.tone : '');
+  if (mine) peek.dataset.mine = 'true';
+  peek.dataset.vttFn = '_vttRevealChatEntry';
+  peek.dataset.vttArgs = message.id;
+  const context = [message.gmOnly ? 'Privé' : '', message.simulated ? 'Simulé' : '', mine ? 'Toi' : '', actor].filter(Boolean).join(' · ');
+  const verdict = special ? special.label + (special.natural ? ' · ' + special.natural + ' naturel' : '') : '';
+  peek.innerHTML = `${verdict ? `<strong>${_esc(verdict)}</strong>` : ''}
+    <span class="vtt-peek-row">${result != null ? `<b>${_esc(result)}</b>` : ''}
+      <span><small>${_esc(context)}</small><span>${_esc(title)}</span></span>
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+    </span>`;
+  peek.setAttribute('aria-label', [context, title, verdict, result, 'Afficher dans le journal'].filter(v => v != null && v !== '').join(' · '));
+  const jump = visible && slide.querySelector('#vtt-chat-new');
+  if (jump) jump.after(peek);
+  else root.appendChild(peek);
   _slidePeekTimer = setTimeout(() => {
     peek.classList.add('out');
-    setTimeout(() => peek.remove(), 280);
-  }, 5000);
+    setTimeout(() => peek.remove(), 260);
+  }, special ? 5200 : 3500);
 }
+
+function _vttRevealChatEntry(id) {
+  _vttRemoveChatPeek();
+  if (!_slideOpen) _vttSlide();
+  const entry = () => Array.from(document.getElementById('vtt-chat-log')?.children || [])
+    .find(el => el._vttEntry?.key === 'table:' + id || el._vttEntry?.key === 'private:' + id);
+  if (!entry()) {
+    const field = document.getElementById('vtt-chat-query');
+    if (field) field.value = '';
+    _vttChatFilter('all');
+  }
+  requestAnimationFrame(() => {
+    const node = entry();
+    if (!node) return;
+    node.scrollIntoView({ block:'nearest', behavior:'instant' });
+    node.classList.add('vtt-log-enter');
+    setTimeout(() => node.classList.remove('vtt-log-enter'), 980);
+  });
+}
+
 // Reflète l'état épinglé sur la coquille (.vtt-root) + le bouton épingle. La
 // toile rétrécit via le flux flex (la ResizeObserver de Konva suit tout seul).
 function _vttApplySlidePin() {
@@ -19514,7 +19541,7 @@ function _buildHtml() {
       <div class="vtt-slide-body">
     <div class="vtt-right-col vtt-right-col--chatonly" id="vtt-right-col">
       <div class="vtt-chat">
-        <div id="vtt-chat-find" hidden><input type="search" id="vtt-chat-query" data-search-own-escape data-vtt-fn="_vttChatSearch" data-vtt-on="input" data-vtt-args="false" autocomplete="off" placeholder="Nom, action, message…" aria-label="Rechercher dans les entrées récentes"></div>
+        <div id="vtt-chat-find" hidden><input type="search" id="vtt-chat-query" data-search-own-escape data-vtt-fn="_vttChatSearch" data-vtt-on="input" data-vtt-args="false" autocomplete="off" placeholder="Nom, action, critique, élément…" aria-label="Rechercher dans les entrées récentes"></div>
         <div class="vtt-chat-filters" id="vtt-chat-filters"></div>
         <div class="vtt-chat-log" id="vtt-chat-log" role="log" aria-label="Actions, jets et messages"></div>
         <button type="button" class="vtt-chat-new" id="vtt-chat-new" data-vtt-fn="_vttChatShowNew" aria-label="Revenir aux messages récents" hidden>↓ <span>Messages récents</span></button>
@@ -20023,7 +20050,7 @@ export const VTT_ACTIONS = {
   _vttConfirmImprovised,
   _vttFinderOpen,
   _vttChatFilter, _vttChatEarlier, _vttChatSearch,
-  _vttChatShowNew,
+  _vttChatShowNew, _vttRevealChatEntry,
   _vttUndoDraw,
   _vttRedoDraw,
   _polyFinish,

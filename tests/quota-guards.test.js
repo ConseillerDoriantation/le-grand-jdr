@@ -20,11 +20,16 @@ test('la cloche reçoit les révélations sans amorcer la galerie complète', ()
   assert.match(gallery, /revealedAt: serverTimestampValue\(\)/);
 });
 
-test('page PNJ : lieux et boutique ne sont lus que pour l’édition MJ', () => {
+test('page PNJ : aucun article chargé à la consultation, même pour le MJ', () => {
   const load = npcs.slice(npcs.indexOf('async function _load() {'), npcs.indexOf('// ── Helpers types'));
   assert.match(load, /const editor = STATE\.isAdmin;/);
   assert.match(load, /editor \? listPlaces\(\)\.catch\(\(\) => \[\]\) : \[\],/);
-  assert.match(load, /editor \? loadCollection\('shop'\)\.catch\(\(\) => \[\]\) : \[\],/);
+  assert.doesNotMatch(load, /loadCollection\('shop'|loadWeaponFormats\(|loadDamageTypes\(/);
+  const picker = npcs.slice(npcs.indexOf('async function _loadNpcCatalogue('), npcs.indexOf('function _npcRerenderEquipPicker('));
+  assert.equal((npcs.match(/loadCollection\('shop'/g) || []).length, 1);
+  assert.match(picker, /if \(_npcIsPlayerView\(\) \|\| !control\) return false;[\s\S]*loadCollection\('shop'/);
+  assert.match(picker, /STATE\.currentPage !== 'npcs' \|\| STATE\.adventure\?\.id !== adventure/);
+  assert.match(picker, /async function _npcOpenEquipPicker[\s\S]*await _loadNpcCatalogue\(btn\)/);
 });
 
 test('recettes : la file cumule les champs en attente et fige l’aventure', () => {

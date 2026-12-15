@@ -1,4 +1,5 @@
 // Règles pures communes aux options d'attaque du VTT.
+import { effectIsActive } from './vtt-effect-clock.js';
 
 export function isDirectAttackOption(option) {
   if (!option) return false;
@@ -17,6 +18,48 @@ export function receivesOffensiveDamageBonus(option) {
   const isDirectAttack = isDirectAttackOption(option);
   const isStandardAction = !option.actionType || option.actionType === 'action';
   return isStandardAction && (isDirectAttack || option.sortIdx !== undefined);
+}
+
+/** L'infusion change la nature de l'attaque, pas le nombre de dés. Elle suit
+ * l'effet qui la porte : dissipation, annulation et fin de durée sont immédiates.
+ * Ne jamais inférer un élément du nom du sort ou d'un élément favori. */
+export function enchantmentType(types, id) {
+  if (!id) return null;
+  const type = types?.find(t => t.id === id);
+  return type && type.isMagic !== false && type.id !== 'physique' ? type : null;
+}
+
+export function activeEnchantment(token, round, types, conditions) {
+  let latest = null;
+  let time = -1;
+  function consider(effect, id) {
+    if (!id || !effectIsActive(effect, round)) return;
+    const applied = Number(effect.appliedAt) || 0;
+    if (applied < time) return;
+    const type = enchantmentType(types, id);
+    if (!type) return;
+    latest = type;
+    time = applied;
+  }
+  for (const buff of token?.buffs || []) {
+    const weapon = buff?.type === 'dmg_bonus' && buff.slot === 'arme';
+    consider(buff, buff?.enchantElement || (weapon && buff.element));
+  }
+  for (const state of token?.conditions || []) {
+    if (state?.enchantElement && conditions?.[state.id]) consider(state, state.enchantElement);
+  }
+  return latest;
+}
+
+export function attackEnchantment(option, element) {
+  if (!option || !element || option.isHeal || option.isMana || option.isRegen
+      || option.isUtil || option.isCaSort || option.isEnchant || option.isAffliction
+      || option.noDamage || option.isDeplacement) return null;
+  return isDirectAttackOption(option) || option.sortIdx != null || option.rawDice ? element : null;
+}
+
+export function attackPieceType(option, ownType) {
+  return option?.enchantedElement || ownType || option?.damageTypeId || 'physique';
 }
 
 /** Compare un jet de toucher commun à la CA propre d'une cible. */

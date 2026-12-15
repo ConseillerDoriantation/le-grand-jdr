@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="430" viewBox="0 0 1360 430" fill="none">
+  <defs>
+    <path id="fir" d="M0-95-6-75-3-76-11-62-6-63-16-45-8-48-20-26-12-29-24-9-4-16-3 0H3L4-15 22-10 11-27 21-24 9-45 16-43 5-65 11-61 3-76 6-74Z"/>
+    <g id="wood">
+      <use href="#fir" transform="translate(2 5) scale(.8)"/>
+      <use href="#fir" transform="translate(26 -2) scale(.6)"/>
+      <use href="#fir" transform="translate(47 8) scale(1.25)"/>
+      <use href="#fir" transform="translate(74 0) scale(.81)"/>
+      <use href="#fir" transform="translate(93 9) scale(.63)"/>
+      <use href="#fir" transform="translate(113 -12) scale(.96)"/>
+    </g>
+    <path id="light" fill="#ffda8b" d="M0 0q1-5 3 0V7H0z"/>
+    <g id="tower">
+      <path d="M0 0H40V124H0z" fill="#101f2e"/>
+      <path d="M0 0H17V118H0z" fill="#244353"/>
+      <path d="M-5-7V2L1 11H39L45 2V-7H37V-1H30V-7H23V-1H17V-7H10V-1H3V-7z" fill="#172f40"/>
+      <path d="M-5-7V2H17V-1H10V-7H5V-1H3V-7z" fill="#41606c"/>
+      <path d="M-2 8H42M5 19V28M12 19V28M29 52V63" stroke="#0a1826" stroke-width="3"/>
+      <use href="#light" x="9" y="46"/><use href="#light" x="27" y="21"/>
+    </g>
+    <g id="spire">
+      <use href="#tower"/>
+      <path d="M-6-7 4-24 20-79 35-26 46-7" fill="#102535"/>
+      <path d="M-6-7 4-24 20-79 13-27 14-7" fill="#345664"/>
+      <path d="M20-62V-99" stroke="#162b39" stroke-width="2"/>
+      <path d="M19-97C4-101 3-91-12-95 0-88 10-98 19-88" fill="#d79c67"/>
+    </g>
+  </defs>
+  <path fill="#18384b" d="M0 0h1360v430H0z"/>
+  <path d="M240 0H1360V232L1100 204 853 166 698 99 550 95Z" fill="#295265"/>
+  <path d="M590 0H1360V147L1219 106 999 106 918 83 797 90Z" fill="#3c6876"/>
+  <circle cx="859" cy="122" r="77" fill="#76a09e"/>
+  <circle cx="859" cy="122" r="68" fill="#e1cf9f"/>
+  <path d="M855 37a85 85 0 0 1 77 131M789 167a85 85 0 0 1 31-121" stroke="#98b9ad"/>
+  <path d="m850 68 13 3 67-1 35 6H840l-32-3Zm-164 66 66-4 38-9 70 8 50 1-19 4ZM1010 42l112-16 51 3 31-5 156 7v11Z" fill="#aac3b5" opacity=".8"/>
+  <path d="M430 226 524 162 552 151 620 96 660 118 685 110 751 178 795 197 893 154 949 159 1084 94 1135 113 1237 59 1259 66 1360 15V430H0Z" fill="#355b6a"/>
+  <path d="m546 164 74-68-10 34-28 15 11-2-29 22Zm623-60 68-45-24 34-25 4-24 20Zm-116 9 31-19-9 21-55 27Z" fill="#6a9296"/>
+  <path d="M385 288 558 184 586 187 638 159 789 235 959 171 1053 215 1135 163 1201 151 1268 98 1360 66V430H0Z" fill="#22485b"/>
+  <path d="M650 250 891 213H698l15-3 118-10 66-17 189 16 145-10-244 129Z" fill="#658c8f" opacity=".65"/>
+  <g fill="#18384b">
+    <use href="#wood" transform="translate(568 222) scale(.43)"/>
+    <use href="#wood" transform="translate(615 241) scale(.48)"/>
+    <use href="#wood" transform="translate(1165 217) scale(.5)"/>
+    <use href="#wood" transform="translate(1213 202) scale(.55)"/>
+    <use href="#wood" transform="translate(1252 177) scale(.66)"/>
+  </g>
+  <path d="M0 0h226l210 116 73 42 39 7 110 67 97 32 28 37 208-18 134-45 235-103v295H0Z" fill="#122d42"/>
+  <g transform="translate(944 156)">
+    <use href="#spire" transform="translate(90 -31) scale(.76)"/>
+    <path d="M-50 52V-10L-27-48H54L79-18V72" fill="#142b3a"/>
+    <path d="M-50 52V-10L-27-48-5-10V56" fill="#2c4d59"/>
+    <path d="M-65 62V4H94V62" fill="#1e3749"/>
+    <path d="M-52 2H82" stroke="#101f2e" stroke-width="6"/>
+    <use href="#spire" transform="translate(-60 -8) scale(.74)"/>
+    <use href="#tower" transform="translate(0 -66) scale(1.32)"/>
+    <use href="#spire" transform="translate(46 1) scale(.82)"/>
+    <path d="M27-76v-52" stroke="#1b374a" stroke-width="2"/>
+    <path d="M26-128c-17-12-34 10-53-1 16 26 36 2 53 16" fill="#dda362"/>
+    <path d="M-113 118V51L-91 23H-35L-16 51V110M85 114V57l20-29h47l19 30v73" fill="#0d1d2b"/>
+    <path d="M-113 118V51L-91 23-68 51V105M85 114V57l20-29 23 30v73" fill="#2a4957"/>
+    <path d="M-94 47v18m190-9v22" stroke="#112c3b" stroke-width="5"/>
+    <path d="M-66 37H64v91H-66z" fill="#132737"/>
+    <path d="M-67 34H67" stroke="#102030" stroke-width="11" stroke-dasharray="9 6"/>
+    <use href="#tower" transform="translate(-97 12) scale(.89)"/>
+    <use href="#tower" transform="translate(47 22) scale(.86)"/>
+    <path d="M-39 113V53l4-11h53l5 11v60" fill="#284453"/>
+    <path d="M-33 113V54H22v59" fill="#0c1c29"/>
+    <path d="M-15 116V88q11-21 22 0v28" fill="#e1ae6e"/>
+    <use href="#light" x="-26" y="65"/><use href="#light" x="14" y="65"/>
+    <use href="#light" x="-41" y="80"/><use href="#light" x="36" y="57"/>
+  </g>
+  <path d="M444 361 665 327 702 313 754 308 789 270 861 249 926 257 988 241 1064 247 1137 281 1166 308 1261 264 1360 256V430H0Z" fill="#0b1a29"/>
+  <path d="M629 353 701 314 756 308 789 270 861 249 834 274 823 273 774 334 795 295 723 335Zm211-67 13-27 53 4-23 6-14 40-6-44Zm52 22 17-44 34-1 44-13-41 24 30 18-51-15Z" fill="#204051"/>
+  <path d="M708 189h43l13-5h71l-43 5 38 3H706Z" fill="#638e93"/>
+  <g stroke="#0e2332" stroke-width="2">
+    <path d="M745 98l8 3 6-6m-36 19 9 2 6-5m30 7 11 2 6-4m-6-36 5 2 5-6"/>
+  </g>
+  <g fill="#0b1a29">
+    <use href="#wood" transform="translate(1261 264) scale(2)"/>
+    <use href="#wood" transform="translate(1170 309) scale(1.13)"/>
+    <use href="#wood" transform="translate(751 299) scale(.5)"/>
+    <use href="#wood" transform="translate(566 364) scale(1.14)"/>
+    <use href="#wood" transform="translate(484 330) scale(1.67)"/>
+    <use href="#wood" transform="translate(233 411) scale(1.9)"/>
+    <use href="#wood" transform="translate(55 375) scale(2.4)"/>
+    <path d="m0 270 392 73 261-9 68 96H0Z"/>
+  </g>
+</svg>

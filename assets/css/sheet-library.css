@@ -1,0 +1,232 @@
+/* Grimoire et lecteur de détail communs aux personnages et aux PNJ. */
+:is(#char-tab-content,.npc-rd-spells) :is(.iv,.cs-grim) { gap:13px; padding:0; border:none; background:none; }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-bar,.cs-grim-bar) { display:flex; flex-wrap:wrap; gap:9px; align-items:center; }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-search,.cs-grim-search) {
+  background:var(--surface-sunken); border-radius:6px; height:36px; padding-inline:12px;
+  color:var(--text-muted); border:1px solid var(--rule); gap:8px;
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-search,.cs-grim-search):focus-within { border-color:var(--action); }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-search,.cs-grim-search) input {
+  min-width:0; height:100%; margin:0; padding:0; border:none; background:none;
+  font:470 13px var(--font-body); box-shadow:none;
+}
+#char-tab-content .iv-search { display:flex; align-items:center; gap:8px; }
+#char-tab-content .iv-search > span { position:static; transform:none; opacity:1; }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-bar > :is(.iv-btn,.inv-history-trigger,.inv-recipe-trigger),.cs-grim-bar > .cs-grim-btn) {
+  border-radius:6px; height:36px; color:var(--text-soft); font:570 13px var(--font-body);
+  background:var(--surface-1); border:1px solid var(--rule); box-shadow:none;
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-bar > :is(.iv-btn,.inv-history-trigger,.inv-recipe-trigger),.cs-grim-bar > .cs-grim-btn):hover { border-color:var(--action-text); }
+#char-tab-content .iv-bar :is(.inv-history-trigger,.inv-recipe-trigger) {
+  padding:0 12px; min-width:36px; width:auto; justify-content:center;
+}
+#char-tab-content .iv-bar :is(.inv-history-trigger,.inv-recipe-trigger) b { font:inherit; }
+#char-tab-content .iv-bar :is(.inv-history-trigger,.inv-recipe-trigger) svg { width:16px; height:16px; }
+@container sheet (max-width:780px) {
+  #char-tab-content .iv-bar :is(.inv-history-trigger,.inv-recipe-trigger) { padding:0 9px; }
+  #char-tab-content .iv-bar :is(.inv-history-trigger,.inv-recipe-trigger) :is(b,em) { display:none; }
+}
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-bar > .is-icon { font:600 19px/1 var(--font-body); }
+:is(#char-tab-content,.npc-rd-spells) .iv-zones, :is(#char-tab-content,.npc-rd-spells) .cs-grim-segs {
+  display:flex; flex-wrap:wrap; gap:3px; align-items:center; background:none;
+  border:none; padding:0; border-radius:0;
+}
+#char-tab-content .iv-zones { order:-1; }
+:is(#char-tab-content,.npc-rd-spells) .iv-zones button, :is(#char-tab-content,.npc-rd-spells) .cs-grim-seg {
+  display:inline-flex; gap:5px; align-items:center; background:none; color:var(--text-muted);
+  font:570 13px/1.1 var(--font-body); padding:9px 10px; border-radius:5px; border:0; cursor:pointer;
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-zones button,.cs-grim-seg):hover { background:var(--surface-2); color:var(--text); }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-zones button,.cs-grim-seg)[aria-pressed=true] { background:var(--action-tint); color:var(--action-text); }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-zones button small,.cs-grim-seg b) { color:inherit; font:600 var(--fs-xs) var(--font-body); }
+
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-sheet,.cs-grim-sheet) {
+  border:1px solid var(--rule); border-radius:var(--cs-panel-radius); background:var(--surface-1); box-shadow:none;
+  scrollbar-color:var(--surface-4) transparent;
+}
+#char-tab-content .iv-sheet :is(h3,.iv-sheet-id h3) { font:670 19px/1.23 var(--font-body); letter-spacing:-.025em; }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-facts,.cs-grim-facts) {
+  display:block; padding-block:5px; background:none; border-block:1px solid var(--rule);
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-facts,.cs-grim-facts) > div {
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.8fr); gap:8px; align-items:baseline;
+  padding:5px 0; border:0; border-radius:0; background:none; color:var(--text); text-align:left;
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-facts,.cs-grim-facts) > div > span {
+  color:var(--text-muted); font:430 13px/1.35 var(--font-body); text-transform:none; letter-spacing:0;
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-facts,.cs-grim-facts) > div > b {
+  text-align:right; color:var(--text); font:560 13px/1.35 var(--font-body);
+  overflow-wrap:anywhere; white-space:normal;
+}
+
+/* Même lecteur pour la forge et les objets. Les commandes occupent leur
+   propre ligne : aucun élément ne passe dessous, même à faible hauteur. */
+:is(#char-tab-content,.npc-rd-spells) :is(.iv,.cs-grim) :is(.iv-sheet,.cs-grim-sheet):has(.sheet-reader) {
+  padding:0; gap:0; min-height:0; overflow:visible; container:detail / inline-size;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader {
+  display:flex; flex-direction:column; gap:15px; flex:1 1 auto; min-height:0;
+  padding:18px; overflow:auto; overflow-wrap:anywhere; scrollbar-width:thin;
+  scroll-padding:12px; overscroll-behavior:contain; scrollbar-color:var(--surface-4) transparent;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader > * { flex:none; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-head,.cs-grim-sh-head) {
+  gap:12px; align-items:center; min-height:48px;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-ic,.cs-grim-sh-ic) {
+  flex:none; width:54px; height:54px; border-radius:8px; overflow:hidden;
+  box-shadow:none; border:1px solid var(--rule); background:var(--surface-2);
+}
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-sh-ic svg { width:32px; height:32px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-id,.cs-grim-sh-id) { gap:4px; min-width:0; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-status,.cs-grim-status,.iv-kicker) {
+  font:510 var(--fs-xs)/1.4 var(--font-body); text-transform:none; letter-spacing:0;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-status.is-worn,.cs-grim-status.is-deck) { color:var(--action-text); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-status.is-ok,.iv-kicker) { color:var(--text-muted); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-kicker b { color:oklch(from var(--iv-rc, var(--text-soft)) min(l, var(--tx-cap)) c h); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-rename { display:grid; position:relative; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-rename :is(.sheet-spell-name,input), :is(#char-tab-content,.npc-rd-spells) .cs-grim-sh-title {
+  color:var(--text); font:670 19px/1.23 var(--font-body); text-transform:none;
+  letter-spacing:-.025em; overflow-wrap:anywhere; min-width:0;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-rename input {
+  position:absolute; inset:0; width:100%; min-height:100%; opacity:0;
+  padding:0; border:0; border-radius:0; box-shadow:none; background:none;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-rename:hover { color:var(--action-text); text-decoration:underline dotted; text-underline-offset:3px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-rename:focus-within .sheet-spell-name { visibility:hidden; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-rename input:focus { opacity:1; outline:0; box-shadow:0 1px var(--action); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-h,.iv-part h4,.iv-h,.cs-grim-fld.is-block > span) {
+  font:620 13px/1.35 var(--font-body); text-transform:none; letter-spacing:0; color:var(--text);
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-facts,.iv-facts) {
+  display:grid; gap:9px 14px; grid-template-columns:repeat(3,minmax(0,1fr)); padding:12px 0;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-facts { grid-template-columns:repeat(2,minmax(0,1fr)); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-facts,.iv-facts) > div {
+  padding:0; display:flex; flex-direction:column; gap:3px; align-items:start;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-facts,.iv-facts) > div span { font-size:var(--fs-xs); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-facts,.iv-facts) > div b {
+  text-align:left; font:590 var(--fs-sm)/1.35 var(--font-body); font-variant-numeric:tabular-nums;
+}
+:is(#char-tab-content,.npc-rd-spells) .iv-sheet:not(.is-summary) .sheet-reader .iv-facts:not(.iv-prices) > div { grid-column:1/-1; display:grid; grid-template-columns:5.7em minmax(0,1fr); align-items:baseline; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-facts > div:nth-child(2) { grid-column:span 2; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-facts > .needs-item { grid-column:1/-1; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-facts > div:first-child b { color:var(--action-text); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-prices,.needs-item) > b,
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-prices b { color:var(--brass); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-effects { gap:10px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-effects li { align-items:start; gap:8px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-effects li i { font-style:normal; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-effects li small { font:440 13px/1.45 var(--font-body); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-traits { margin:0; padding:0 0 0 15px; list-style:disc; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-traits > li { padding-left:2px; color:var(--text-soft); font:460 var(--fs-sm)/1.5 var(--font-body); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-traits > li + li { margin-top:5px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-traits > li::marker { color:var(--action-text); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-part p,.iv-part p.is-edito,.cs-grim-desc) {
+  white-space:pre-line; color:var(--text-soft); font:450 var(--fs-sm)/1.55 var(--font-body);
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-tags .iv-chip,.cs-grim-tag) { border-radius:4px; padding:2px 6px; font-size:var(--fs-xs); box-shadow:none; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-part,.cs-grim-sec,.cs-grim-fld.is-block) { gap:7px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-catsel select,textarea) {
+  border-radius:6px; background:var(--surface-sunken); border:1px solid var(--rule); color:var(--text);
+  font:465 13px/1.5 var(--font-body); width:100%; min-width:0; box-shadow:none;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader textarea { padding:9px 11px; field-sizing:content; min-height:4.7em; max-height:18em; resize:vertical; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.cs-grim-catsel select,textarea):focus { border-color:var(--action-text); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-mj { padding:13px 0 0; border:0; border-radius:0; border-top:1px solid var(--rule); }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv,.cs-grim) .sheet-commands {
+  position:relative; bottom:auto; flex:none; margin:0; z-index:2; display:flex;
+  align-items:center; flex-flow:row nowrap; gap:7px; padding:11px 15px;
+  background:transparent; border-radius:0; border-top:1px solid var(--rule);
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-acts-main,.sheet-commands > .cs-grim-btn) { flex:1 1 auto; min-width:0; }
+:is(#char-tab-content,.npc-rd-spells) :is(.sheet-commands,.sheet-reader) :is(.cs-grim-btn,.cs-grim-tg) {
+  padding:6px 11px; height:auto; min-width:0; min-height:33px; border-radius:6px;
+  font:570 13px/1.3 var(--font-body); text-transform:none; letter-spacing:0;
+  white-space:normal; overflow-wrap:anywhere; text-align:center; box-shadow:none;
+  background:var(--surface-2); color:var(--text); border:1px solid var(--rule);
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.sheet-commands,.sheet-reader) .cs-grim-btn.is-primary {
+  background:var(--action); color:var(--on-action); border-color:transparent;
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.sheet-commands,.sheet-reader) :is(.cs-grim-btn,.cs-grim-tg):is(:hover,:focus-visible) {
+  border-color:var(--action-text);
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-commands .cs-grim-btn.is-icon { width:34px; padding:0; font-size:11px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-commands .cs-grim-more-menu {
+  border-radius:8px; padding:4px; background:var(--surface-2); border:1px solid var(--border-md);
+  box-shadow:0 6px 28px rgb(0 0 0 / 24%); min-width:192px; flex-wrap:nowrap; margin:0;
+  max-height:clamp(112px,calc(100cqh - 85px),240px); overflow-y:auto; overscroll-behavior:contain;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-commands .cs-grim-more-menu button {
+  display:flex; flex:none; justify-content:space-between; align-items:center; text-align:left; background:none;
+  color:var(--text); border:0; border-radius:4px; font:500 13px/1.4 var(--font-body); min-height:34px;
+}
+:is(#char-tab-content,.npc-rd-spells) .sheet-commands .cs-grim-more-menu button.is-danger { color:var(--life); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-commands .cs-grim-more-menu button:hover { background:var(--surface-3); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-mj-row .cs-grim-btn { font-size:var(--fs-xs); padding:6px 8px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-mj-row .cs-grim-btn.is-ok { color:var(--action-text); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .cs-grim-mj-row .cs-grim-btn.is-no { color:var(--life); }
+@container detail (width < 340px) {
+  :is(#char-tab-content,.npc-rd-spells) .sheet-reader { padding:14px; gap:13px; }
+  :is(#char-tab-content,.npc-rd-spells) :is(.iv,.cs-grim) .sheet-commands { padding:9px; }
+  :is(#char-tab-content,.npc-rd-spells) .sheet-commands :is(.cs-grim-btn,.cs-grim-tg) { padding-inline:7px; }
+}
+@media (width <= 900px) {
+  :is(#char-tab-content,.npc-rd-spells) :is(.iv,.cs-grim) .sheet-commands { padding-bottom:calc(11px + env(safe-area-inset-bottom)); }
+}
+
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-head,.cs-grim-sh-head) {
+  position:relative; z-index:1; background:var(--surface-1);
+}
+#char-tab-content .iv-sheet.is-summary .iv-sheet-head { align-items:flex-start; min-height:28px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-fresh button { border-radius:5px; font-size:13px; white-space:normal; text-align:left; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-opt { padding:6px 0; border:none; border-radius:0; border-bottom:1px solid var(--rule); background:none; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-opt .iv-txt b { white-space:normal; font-size:13px; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader .iv-opt-pick { padding-inline:1px; align-items:start; }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-x,.cs-grim-sheet-x) { top:-5px; right:0; border:none; width:34px; height:34px; border-radius:6px; color:var(--text-muted); }
+:is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-x,.cs-grim-sheet-x):hover { background:var(--surface-2); color:var(--text); }
+@media (width <= 900px) and (height >= 540px) {
+  :is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-head,.cs-grim-sh-head) {
+    position:sticky; top:-18px; margin:-18px -1px -5px; padding-block:15px 11px; border-bottom:1px solid var(--rule);
+  }
+  :is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-sheet-x,.cs-grim-sheet-x) { top:13px; }
+  :is(#char-tab-content,.npc-rd-spells) .sheet-reader { scroll-padding-top:95px; }
+}
+@container sheet (height <= 480px) {
+  :is(#char-tab-content,.npc-rd-spells) .sheet-reader { padding:13px 15px; gap:11px; }
+  :is(#char-tab-content,.npc-rd-spells) .sheet-reader :is(.iv-facts,.cs-grim-facts) { gap:6px 12px; padding:9px 0; }
+  :is(#char-tab-content,.npc-rd-spells) :is(.iv,.cs-grim) .sheet-commands { padding-block:9px; }
+}
+
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-rows { gap:0; }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row {
+  border-radius:0; border:none; border-bottom:1px solid var(--cs-line); box-shadow:none;
+  background:none; padding:11px 8px; align-items:center;
+}
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row:hover { background:var(--surface-1); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row.is-sel { box-shadow:inset 2px 0 var(--action); background:var(--action-tint); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row .cs-grim-ic { border:none; background:none; box-shadow:none; width:30px; }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row .cs-grim-tg { border-radius:5px; }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row .cs-grim-cast-fact { padding:0; border:0; background:none; font-size:var(--fs-xs); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row .cs-grim-fx { font-size:var(--fs-xs); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-row .cs-grim-name-tx { font:630 15px/1.3 var(--font-body); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-txt { gap:5px; }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-cast-facts { align-items:center; gap:5px 10px; }
+.cs-grim .cs-activation {
+  border-radius:5px; padding:2px 6px; font:620 11px/1.35 var(--font-body);
+  color:var(--mana); background:color-mix(in srgb,var(--mana) 12%,transparent);
+}
+.cs-grim .cs-activation.is-action_bonus { color:var(--brass); background:color-mix(in srgb,var(--brass) 11%,transparent); }
+.cs-grim .cs-activation.is-reaction { color:var(--action-text); background:var(--action-tint); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-edit { color:var(--text-muted); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-edit:hover { color:var(--text); }
+:is(#char-tab-content,.npc-rd-spells) .cs-grim-tg.is-on { background:var(--action-tint); color:var(--action-text); border-color:var(--cs-line); }
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-btn[data-action=addInvItem],.cs-grim-btn[data-action=addSort],.journal-add) {
+  color:var(--on-action); background:var(--action); border:1px solid var(--action); font-weight:650;
+}
+:is(#char-tab-content,.npc-rd-spells) :is(.iv-btn[data-action=addInvItem],.cs-grim-btn[data-action=addSort],.journal-add):hover { filter:brightness(1.06); }

@@ -617,6 +617,7 @@
 #main-content[data-page="world"],
 #main-content[data-page="bastion"],
 #main-content[data-page="players"],
+#main-content[data-page="npcs"],
 #main-content[data-page="shop"] {
   padding: 0 !important;
 }
@@ -641,8 +642,7 @@
 @media (max-width: 768px) {
   #main-content[data-page] { --app-page-gutter: 0px; }
 
-  #main-content[data-page="agenda"] .ag-hero-actions,
-  #main-content[data-page="bastion"] .bs-hero-actions { justify-content: flex-start; }
+  #main-content[data-page="agenda"] .ag-hero-actions { justify-content: flex-start; }
 }
 
 /* SIDEBAR desktop : le rail « compact au survol » (ancien comportement) est

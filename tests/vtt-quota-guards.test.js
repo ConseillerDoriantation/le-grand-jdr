@@ -61,8 +61,7 @@ test('entrer dans une aventure ne précharge plus les collections éditoriales l
   assert.doesNotMatch(eagerCollections, /characterPages|worldPages|bestiary/);
   assert.equal(eagerDocs.trim(), '');
   assert.doesNotMatch(adventure, /\binitCharacterPages\(\)|\binitWorldPages\(\)/);
-  assert.match(navigation, /if \(page === 'players'\) await initCharacterPages\(\)/);
-  assert.doesNotMatch(navigation, /characters'[^\n]*initCharacterPages/);
+  assert.doesNotMatch(navigation, /initCharacterPages\(/);
   assert.match(navigation, /page === 'world'[\s\S]*initWorldPages\(\)/);
 });
 
@@ -70,8 +69,11 @@ test('parcours courant : profils, messages et catalogue des émotes restent cibl
   const profile = readSource(new URL('../assets/js/features/characters/profil.js', import.meta.url));
   const repo = readSource(new URL('../assets/js/data/chat-repo.js', import.meta.url));
   const store = readSource(new URL('../assets/js/shared/live-page-store.js', import.meta.url));
-  assert.match(navigation, /if \(page === 'players'\) await initCharacterPages\(\);/);
-  assert.doesNotMatch(navigation, /'characters'[^\n]*initCharacterPages/);
+  const roster = readSource(new URL('../assets/js/features/players.js', import.meta.url));
+  const tabs = readSource(new URL('../assets/js/features/characters/tabs.js', import.meta.url));
+  assert.doesNotMatch(roster, /initCharacterPages\(/);
+  assert.match(roster, /if \(item\.afficherBio && item\.charId\) \{\s+const status = ensureCharacterPage\(item\.charId\)/);
+  assert.match(tabs, /loadCollectionWhere\('players', 'charId', '==', c\.id, \{ preferQuery:true, throwOnError:true \}\)/);
   assert.match(profile, /ensureCharacterPage\(c.id\)/);
   assert.match(store, /subscribeDoc\(collection, id,/);
   assert.match(store, /subscribeCollection\(collection, \(docs\) => \{\s+stopSingles\(\);/);

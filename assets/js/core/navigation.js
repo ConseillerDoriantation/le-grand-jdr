@@ -19,7 +19,6 @@ import {
 } from '../shared/view-context.js';
 import { recordRecentNavigation } from '../shared/recent-navigation.js';
 import { confirmModal } from '../shared/modal.js';
-import { initCharacterPages } from '../shared/character-pages.js';
 import { initWorldPages } from '../shared/world-pages.js';
 import {
   persistPagePreferences,
@@ -102,7 +101,6 @@ async function _ensureCharactersReady(page) {
 }
 
 async function _ensurePageDocumentStores(page) {
-  if (page === 'players') await initCharacterPages();
   if (page === 'world') await initWorldPages();
 }
 
@@ -127,7 +125,7 @@ const FEATURE_CSS = {
   // formats d'arme, styles de combat, matrices de sorts) réutilisent les styles
   // partagés `.sh-admin-*` / `.sh-dmg-*` définis dans shop.css → sinon, ouvertes
   // hors boutique, elles s'affichent sans mise en forme. Chargeur dédoublonné.
-  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css', 'free-page.css', 'character-overview.css'],
+  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css', 'free-page.css', 'character-overview.css', 'sheet-library.css'],
   // L'éditeur d'actions d'un article réutilise directement la modale complète
   // des sorts. Ses styles vivent dans characters.css : elle doit être correcte
   // dès une arrivée directe sur Boutique, sans passage préalable par une fiche.
@@ -138,7 +136,7 @@ const FEATURE_CSS = {
   // _adminLazyOpen (admin-console.js) — inutile de tirer vtt.css/histoire.css avant besoin.
   admin:      ['admin.css'],
   statistiques: ['admin.css', 'stats.css'],
-  npcs:       ['npcs.css', 'characters.css'],
+  npcs:       ['characters.css', 'sheet-library.css', 'npcs.css'],
   story:      ['histoire.css', 'chapter.css'],
   histoire:   ['histoire.css'],
   // Composant modal partagé `.mn-*` (hero/champs/footer) défini dans histoire.css
@@ -146,10 +144,7 @@ const FEATURE_CSS = {
   world:      ['histoire.css', 'free-page.css', 'world.css'],
   diapo:      ['diapo.css', 'free-page.css'],
   players:    ['histoire.css', 'players.css'],
-  // agenda.css : le bandeau du Bastion est construit avec les classes partagées
-  // `.ag-top`/`.ag-scope`/`.ag-menu`/`.ag-tabs` (entièrement scopées `.ag-*`) →
-  // sinon le bandeau s'affiche sans mise en forme. bastion.css garde ses ajouts `bs-*`.
-  bastion:    ['agenda.css', 'bastion.css', 'chapter.css'],
+  bastion:    ['bastion.css'],
   vtt:        ['vtt.css', 'vtt-table.css'],
   // shop-picker.css : le picker de butins (shared/shop-picker.js) utilise des
   // classes `vtt-loot-*` qui ne vivent sinon que dans vtt.css → sans lui, la

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { presentationFlag, presentationImageUrl as urlFor } from '../assets/js/shared/presentation.js';
+import { PRESENTATION_GROUPS, presentationGallerySlots, presentationFlag, presentationIdentity, presentationImageUrl as urlFor } from '../assets/js/shared/presentation.js';
 
 const players = readFileSync(new URL('../assets/js/features/players.js', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../assets/css/players.css', import.meta.url), 'utf8');
@@ -18,22 +18,28 @@ test('la page Joueurs ouvre la galerie et conserve le registre maître-détail',
 test('sans sous-route Joueurs revient à la galerie, tout en restaurant les liens et le registre explicites', async () => {
   const store = { detailSection: 'presentation' };
   const rendered = [];
+  const loads = [];
   let sub = 'register/p1/companions';
   const render = runInNewContext(`
     ${players.slice(players.indexOf('const _PLAYER_VIEWS'), players.indexOf('document.addEventListener(\'app:route-sub-changed\''))}
-    ${players.slice(players.indexOf('export async function renderPlayersPage()') + 7, players.indexOf('let _detailSectionObserver'))}
+    ${players.slice(players.indexOf('async function _loadRosterContext('), players.indexOf('let _detailSectionObserver')).replace('export async function renderPlayersPage', 'async function renderPlayersPage')}
     renderPlayersPage;
   `, {
     STORE: store, STATE: { user: { uid: 'user' } }, document: { getElementById: () => ({}) },
+    _viewScope: () => 'a:user', _restoreRosterPreferences: () => {},
     getRouteSub: () => sub, setRouteSub: () => {}, _bindRosterKeyboard: () => {}, _initSortable: () => {},
-    loadCollection: async () => [], _buildDataset: () => [{ id: 'p1', ownerUid: 'user' }],
+    loadCollection: async name => { loads.push(name); return []; }, _buildDataset: () => [{ id: 'p1', ownerUid: 'user' }],
     _renderView: () => rendered.push([store.viewMode, store.detailSection]),
+    _watchRoster: () => {},
   });
   await render();
+  assert.deepEqual(loads.splice(0), ['players','characters','story','quests','achievements']);
   sub = 'relations/players';
   await render();
+  assert.deepEqual(loads.splice(0), ['players','characters','story','quests']);
   sub = '';
   await render();
+  assert.deepEqual(loads, ['players','characters'], 'aucune lecture des quêtes, des biographies ou des faits pour la galerie');
   assert.deepEqual(rendered, [['register', 'companions'], ['relations', 'presentation'], ['gallery', 'presentation']]);
 });
 
@@ -77,20 +83,29 @@ test('la chronique dépend uniquement des groupes encore existants du personnage
 });
 
 test('la présentation et son éditeur utilisent le même texte enrichi, sans diaporama', () => {
-  assert.match(players, /content:\s*characterBiographyHtml\(char, pres\)/);
-  assert.match(players, /item\.afficherBio && item\.content\?\.trim\(\)\s*\? richTextContentHtml/);
+  assert.match(players, /get content\(\) \{ return characterBiographyHtml\(char, pres\); \}/);
+  assert.match(players, /const content = item\.afficherBio \? item\.content : '';\s*return content\?\.trim\(\)\s*\? richTextContentHtml/);
   assert.match(players, /function _ppBiographyEditorHtml\(char, presentation\) \{\s*const html = characterBiographyHtml\(char, presentation\)/);
   assert.match(players, /linkedChar && bioHtml !== null[\s\S]*?saveCharacterProfileBio\(charId, bioHtml/);
   assert.doesNotMatch(players, /renderFreePageHtml|fullscreenPresentation/);
 });
 
+test('Profil et Joueurs : même ordre des champs, formats historiques et valeurs nulles', () => {
+  const values = [['Signe', 'Aigle'], { key:'Yeux', value:'Bleus' }, { k:'Âge', v:0 }, { k:'Taille', v:' ' }, null];
+  assert.deepEqual(presentationIdentity(values), [{ k:'Âge', v:'0' }, { k:'Yeux', v:'Bleus' }, { k:'Signe', v:'Aigle' }]);
+  assert.deepEqual(presentationIdentity(values, { includeEmpty:true }).filter(e => e.v.trim()), presentationIdentity(values));
+  assert.deepEqual(presentationIdentity(undefined), []);
+});
+
 test('la présentation garde le contenu enrichi et n’affiche pas de colonne vide', () => {
   const bio = '<h2>Origines</h2><p>Une <em>ancienne</em> histoire.<br>En deux lignes.</p><blockquote>Un serment.</blockquote><ul><li>Un indice</li></ul>';
+  const reads = [];
   const render = runInNewContext(`
-    ${players.slice(players.indexOf('function _identityRows('), players.indexOf('function _missionStatus('))}
+    ${players.slice(players.indexOf('function _biographyMessage('), players.indexOf('function _missionStatus('))}
     _presentationHtml;
   `, {
-    _ppIcon: () => '', _esc: value => value, _canManageItem: () => false,
+    presentationIdentity, _ppIcon: () => '', _esc: value => value, _canManageItem: () => false,
+    ensureCharacterPage(id) { reads.push(id); return 'ready'; },
     richTextContentHtml: ({ html, className }) => `<div class="rte-content rtc ${className}">${html}</div>`,
   });
   const item = { afficherBio: true, content: bio, identity: [['Lieu', 'Le port']] };
@@ -100,7 +115,10 @@ test('la présentation garde le contenu enrichi et n’affiche pas de colonne vi
   const withIdentity = render({ ...item, afficherIdentite: true });
   assert.match(withIdentity, /pp-presentation-layout has-aside/);
   assert.match(withIdentity, /<dd>Le port<\/dd>/);
-  const hidden = render({ ...item, afficherBio: false });
+  const hidden = render({ ...item, charId:'c1', afficherBio: false });
+  assert.equal(reads.length, 0, 'aucune lecture si le récit est masqué');
+  render({ ...item, charId:'c2' });
+  assert.deepEqual(reads, ['c2']);
   assert.doesNotMatch(hidden, /<h2>Origines/);
   assert.match(hidden, /Présentation masquée/);
   assert.doesNotMatch(css, /\.pp-detail-bio[^\n]*::first-letter/);
@@ -108,8 +126,11 @@ test('la présentation garde le contenu enrichi et n’affiche pas de colonne vi
 
 test('la lightbox garde les flèches pour sa propre galerie', () => {
   assert.match(players, /if \(document\.getElementById\('pp-lightbox'\)\) return/);
-  assert.match(players, /document\.addEventListener\('keydown', onKey, true\)/);
-  assert.match(players, /e\.stopImmediatePropagation\(\)/);
+  const viewer = readFileSync(new URL('../assets/js/shared/image-lightbox.js', import.meta.url), 'utf8');
+  assert.match(players, /openImageLightbox\(\{ photos:item\.gallery/);
+  assert.match(viewer, /document\.addEventListener\('keydown', onKey, true\)/);
+  assert.match(viewer, /e\.stopImmediatePropagation\(\)/);
+  assert.match(viewer, /document\.removeEventListener\('keydown', onKey, true\)/);
 });
 
 test('la galerie utilise une grille adaptative et retrouve son tri manuel', () => {
@@ -128,6 +149,57 @@ test('la galerie utilise une grille adaptative et retrouve son tri manuel', () =
   assert.match(players, /handle: '\.pp-gallery-drag'/);
   assert.match(players, /filter: 'a, input, select, textarea/);
   assert.match(players, /await _persistRosterOrder\(list\)/);
+});
+
+test('une présentation liée ou autonome ne se greffe jamais à un homonyme, les traits masqués restent introuvables', () => {
+  const store = { viewMode:'gallery', filterSearch:'' };
+  const { build, filter } = runInNewContext(`
+    ${players.slice(players.indexOf('function _buildDataset('), players.indexOf('function _computeRecentMissions('))}
+    ({ build:_buildDataset, filter:_applyFilters })
+  `, {
+    STORE:store, _getLocalOrdre:() => null, _norm:value => (value || '').trim().toLowerCase(),
+    _canManageItem:item => item.char?.uid === 'me',
+    _buildRecord:(char, pres) => ({
+      id:pres?.id || 'c:' + char.id, char, nom:char?.nom || pres.nom, visible:pres?.visible,
+      afficherTags:pres?.afficherTags !== false, tags:char?.tags,
+    }),
+  });
+  const result = build([
+    { id:'linked', nom:'Alys', charId:'2', afficherTags:false },
+    { id:'solo', nom:'Alys', standalone:true },
+    { id:'mine', charId:'3', visible:false },
+    { id:'other', charId:'4', visible:false },
+  ], [
+    { id:'1', nom:'Alys' }, { id:'2', nom:'Alys', tags:['Guetteuse'] },
+    { id:'3', nom:'Lise', uid:'me' }, { id:'4', nom:'Elian', uid:'unknown' },
+  ]);
+  assert.deepEqual(Array.from(result, item => item.id).sort(), ['c:1', 'linked', 'mine', 'solo']);
+  assert.equal(result.find(item => item.id === 'linked').char.id, '2');
+  store.filterSearch = 'guetteuse';
+  assert.equal(filter(result).length, 0);
+});
+
+test('masquer puis republier une fiche sans présentation conserve une seule carte et la sélection', async () => {
+  const store = { presentations:[], items:[{ id:'c:a', charId:'a', visible:true }], activeId:'c:a' };
+  const writes = [], detail = { dataset:{ character:'c:a' } };
+  const toggle = runInNewContext(`
+    ${players.slice(players.indexOf('function _applyPresentationChange('), players.indexOf('let _ppSortable'))}
+    _toggleVisible
+  `, {
+    STATE:{ currentPage:'players' }, STORE:store, _canManageItem:() => true, document:{ querySelector:() => detail },
+    _buildDataset:docs => docs.map(doc => ({ ...doc, presentationId:doc.id })),
+    _getLocalOrdre:() => null, _refreshView:() => {}, _syncPlayersRoute:() => {},
+    addToCol:async (col, data) => { writes.push([col, 'new', data.visible]); return 'p1'; },
+    updateInCol:async (col, id, patch) => writes.push([col, id, patch.visible]),
+  });
+  await toggle('c:a');
+  assert.equal(store.activeId, 'p1');
+  assert.equal(detail.dataset.character, 'p1');
+  assert.equal(store.items[0].visible, false);
+  await toggle('p1');
+  assert.deepEqual(writes, [['players', 'new', false], ['players', 'p1', true]]);
+  assert.equal(store.items.length, 1);
+  assert.equal(store.items[0].visible, true);
 });
 
 test('un tri manuel filtré reste visible après recherche sans déplacer les autres cartes', async () => {
@@ -150,14 +222,37 @@ test('un tri manuel filtré reste visible après recherche sans déplacer les au
   assert.deepEqual(Array.from(_applyFilters(store.items), item => item.id), savedOrder);
 });
 
+test('sur un petit écran, la carte sépare les portraits et les flèches suivent le zoom', () => {
+  const { spread, line } = runInNewContext(`
+    ${players.slice(players.indexOf('function _relationNodeRadius'), players.indexOf('function _relationTable('))}
+    ${players.slice(players.indexOf('function _relationShortName'), players.indexOf('function _relationLegend('))}
+    ${players.slice(players.indexOf('function _declaredLine'), players.indexOf('function _relationSvg'))}
+    ${players.slice(players.indexOf('function _spreadRelationNodes'), players.indexOf('function _relationUnit'))}
+    ({ spread:_spreadRelationNodes, line:_declaredLine })
+  `);
+  const nodes = ['Éléonore de la lande', 'Sorn', 'Willow'].map((label,id) => ({ id, label, deg:3 }));
+  const baseLayout = new Map(nodes.map(node => [node.id, { x:500,y:340 }]));
+  const layout = spread({ nodes, baseLayout, sx:1, sy:1, unit:2, insetRight:40 }, 360, 452);
+  for (const [id, point] of layout) {
+    assert.ok(point.x >= 40 && point.x < 850);
+    assert.deepEqual(baseLayout.get(id), { x:500,y:340 });
+    for (const [otherId, other] of layout) {
+      if (id !== otherId) assert.ok(Math.hypot(point.x - other.x, point.y - other.y) > 85);
+    }
+  }
+  const edge = (width, unit) => line(nodes[0], nodes[1], { x:0,y:0 }, { x:width,y:0 }, unit);
+  assert.ok(+edge(200, 1).x2 > +edge(200, 2).x2);
+  assert.ok(+edge(60, 2).x2 > +edge(60, 2).x1);
+});
+
 test('la vue Liens utilise le réseau déterministe et ouvre les compagnons', () => {
   assert.match(players, /export function _relationGraph\(items = \[\], mode = 'characters'/);
   assert.match(players, /export function _detectTables\(graph\)/);
   assert.match(players, /export function _bridgeNodes\(graph/);
   assert.match(players, /iteration < 12/);
   assert.match(players, /iteration < 420/);
-  assert.match(players, /iteration < 150/);
-  assert.match(players, /const minDx = Math\.max\(92/);
+  assert.match(players, /_spreadRelationNodes\(graph, stage.clientWidth, stage.clientHeight\)/);
+  assert.match(players, /overlapX = a.width \+ b.width/);
   assert.match(players, /data-pp-action="relationMode"/);
   assert.match(players, /data-pp-action="relationSearch"/);
   assert.match(players, /data-pp-action="relationMin"/);
@@ -165,7 +260,9 @@ test('la vue Liens utilise le réseau déterministe et ouvre les compagnons', ()
   assert.match(players, /data-pp-action="relationResetView"/);
   assert.match(players, /addEventListener\('wheel'/);
   assert.match(players, /addEventListener\('pointermove'/);
-  assert.match(players, /node\.item\?\.char\?\.photo \|\| ''/);
+  assert.match(players, /resolveAvatarUrl\(account\?\.avatarIcon\) \|\| node\.item\?\.char\?\.photo \|\| node\.item\?\.portraitUrl/);
+  assert.match(players, /function _relationSummary\(graph\)/);
+  assert.doesNotMatch(players, /svg\.outerHTML = _relationSvg/);
   assert.match(players, /class="pp-rel-node-visual"/);
   assert.match(players, /data-pp-action="relationOpen"/);
   assert.match(players, /section: 'companions'/);
@@ -203,7 +300,8 @@ test('les groupes du registre se replient et la galerie de fiche reste horizonta
   assert.match(players, /data-pp-action="togglePlayerGroup"/);
   assert.match(players, /Mes personnages/);
   assert.match(css, /grid-auto-columns:\s*132px/);
-  assert.match(css, /padding:\s*0 28px 60vh/);
+  assert.match(css, /\.pp-detail-bar\s*\{[^}]*position: sticky/);
+  assert.doesNotMatch(css, /\.pp-register-detail\s*\{[^}]*padding:[^;}]*60vh/);
   assert.match(css, /\.pp-register-rail\s*\{[^}]*width:\s*auto[^}]*box-sizing:\s*border-box/s);
   assert.match(css, /\.pp-register-list\s*\{[^}]*overflow-x:\s*hidden[^}]*overflow-y:\s*auto/s);
   assert.match(css, /\.pp-register-group\s*\{[^}]*box-sizing:\s*border-box/s);
@@ -221,12 +319,13 @@ test('la modale de présentation abandonne les anciens onglets et le champ ordre
   assert.match(players, /class="pp-mn-preview"/);
   assert.match(players, /data-pp-action="setPresentationVisibility"/);
   assert.match(players, /class="pp-mn-crop-main"/);
-  assert.match(players, /previewStatOrder = \['force', 'dexterite', 'constitution', 'intelligence', 'sagesse', 'charisme'\]/);
+  assert.match(players, /const stats = char \? STAT_META\.map\(\(\{ key, color \}\)/);
+  assert.match(players, /const identity = presentationIdentity\(char\?\.identity\)/);
   assert.match(players, /statShort\(key\)\.toUpperCase\(\)/);
   assert.match(players, /class="pp-mn-vis-pill/);
   assert.match(players, /data-vis-input=/);
   assert.doesNotMatch(players, /icon\.outerHTML = _ppIcon/);
-  assert.match(css, /\.pp-mn-shell\s*\{[^}]*--pp-surface:\s*#0d1520[^}]*--pp-border-md:/s);
+  assert.match(css, /\.pp-mn-shell\s*\{[^}]*--pp-surface:\s*var\(--surface-1\)[^}]*--pp-border-md:/s);
   assert.match(css, /\.pp-mn-shell button,.pp-mn-shell select\s*\{\s*font-family:/);
   assert.doesNotMatch(css, /\.pp-mn-shell button,.pp-mn-shell select\s*\{\s*font:\s*inherit/);
 });
@@ -257,4 +356,57 @@ test('un lien de galerie accepte les images GitHub et rejette les schémas non p
   for (const invalid of ['', 'pas-un-lien', 'javascript:alert(1)', 'data:image/png;base64,abc', 'blob:https://host.test/1', 'https://user:pass@host.test/photo.png']) {
     assert.equal(urlFor(invalid), '', invalid);
   }
+});
+
+test('une édition simultanée conserve le masquage et la galerie de l’autre compte', () => {
+  const patch = runInNewContext(`
+    ${players.slice(players.indexOf('function _presentationPatch('), players.indexOf('async function _savePlayerPresent('))}
+    _presentationPatch
+  `, { presentationGallerySlots, presentationFlag, _PP_VIS_ENTRIES:PRESENTATION_GROUPS.flatMap(g => g.items) });
+  const start = { charId:'abc', imageUrl:'portrait', gallery:[{ portrait:true }], visible:true };
+  const draft = { ...start, afficherNiveau:false, afficherBio:true, cardCrop:null };
+  const other = { ...start, visible:false, gallery:[...start.gallery, { url:'autre' }] };
+  const changes = patch(start, {}, draft);
+  assert.deepEqual({ ...changes }, { afficherNiveau:false });
+  assert.deepEqual({ ...other, ...changes }, { ...other, afficherNiveau:false });
+  assert.equal(patch(null, {}, draft), draft);
+});
+
+test('le registre suit les changements publiés sans doubler le rendu ni redessiner une galerie pour les PV', () => {
+  const events = {}, frames = [];
+  let draws = 0;
+  const store = {
+    scope:'session', visit:{}, viewMode:'gallery', activeId:'1', presentations:[{id:'1'}],
+    characters:[{ id:'a', nom:'Ari' }],
+  };
+  const build = ([p], [c]) => p.visible === false ? [] : [{ ...p, charId:c.id, char:c, nom:c.nom, tags:[] }];
+  store.items = build(store.presentations, store.characters);
+  const watchRoster = runInNewContext(`
+    ${players.slice(players.indexOf('function _sameRosterCard('), players.indexOf('function _refreshRosterData('))}
+    _watchRoster
+  `, {
+    STORE:store, STATE:{ currentPage:'players' }, _canManageItem:() => false, _viewScope:() => store.scope,
+    _buildDataset:build, _ppReordering:false, _refreshRosterData:() => { draws++; },
+    watchPageCollection:(name,col,page,fn) => { events[col] = fn; },
+    requestAnimationFrame:fn => frames.push(fn),
+  });
+  watchRoster(store.visit);
+  events.players(store.presentations);
+  events.characters(store.characters);
+  assert.equal(frames.length, 0);
+  events.characters([{ id:'a', nom:'Ari', pvActuel:4 }]);
+  frames.shift()();
+  assert.equal(draws, 0);
+  assert.equal(store.items[0].char.pvActuel, 4);
+  events.characters([{ id:'a', nom:'Aria' }]);
+  events.players([{id:'1', visible:false}]);
+  assert.equal(frames.length, 1);
+  frames.shift()();
+  assert.equal(draws, 1);
+  assert.equal(store.activeId, '');
+  assert.equal(store.items.length, 0);
+  events.players([{id:'1', visible:true}]);
+  store.visit = {};
+  frames.shift()();
+  assert.equal(draws, 1, 'l’ancien rendu ne déborde pas sur une autre visite');
 });

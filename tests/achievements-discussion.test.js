@@ -12,7 +12,7 @@ const source = readFileSync(new URL('../assets/js/features/achievements-discussi
   .replace(/^import\s+[\s\S]*?from '.*?';\r?\n/gm, '').replace(/^export /gm, '');
 
 function viewer() {
-  let slideshow = false;
+  let slideshow = false, chat = true;
   const calls = [], writes = [], errors = [], reads = [];
   const timers = new Map();
   let timerId = 0;
@@ -35,7 +35,7 @@ function viewer() {
       '[data-ach-emote-grid]': emoteGrid, '[data-ach-emote-chips]': emoteChips,
     }[selector]),
   });
-  const overlay = Object.assign(new EventTarget(), { querySelector: () => host, isConnected: true, classList: { contains: () => slideshow } });
+  const overlay = Object.assign(new EventTarget(), { querySelector: sel => sel === '.ach-discussion' ? host : null, isConnected: true, classList: { contains: name => name === 'hf-chat' ? chat : name === 'is-slideshow' && slideshow } });
   const document = Object.assign(new EventTarget(), { hidden: false });
   const subscribe = (kind, path, cb, options) => {
     const call = { kind, path, cb, options, ended: false };
@@ -61,9 +61,10 @@ function viewer() {
     calls, writes, errors, reads, document, overlay, input, list, publish, button, badge, picker, emote, emoteGrid, emoteChips,
     html: achievementDiscussionHtml,
     // Par défaut, l'abonnement différé est déclenché tout de suite.
-    mount: (item, { wait = true } = {}) => { bindAchievementDiscussion(overlay, { id: 'public-123', ...item }); if (wait) runTimers(); },
+    mount: (item, { wait = true, drafts } = {}) => { bindAchievementDiscussion(overlay, { id: 'public-123', ...item }, drafts); if (wait) runTimers(); },
     runTimers,
     slideshow: (on) => { slideshow = on; overlay.dispatchEvent(new Event('ach-lb-discussion-visibility')); },
+    chat: on => { chat = on; overlay.dispatchEvent(new Event('ach-lb-discussion-visibility')); },
     submit: () => form.dispatchEvent(new Event('submit', { cancelable: true })),
     openPicker: () => { picker.open = true; picker.dispatchEvent(new Event('toggle')); },
     searchEmote: query => { emoteSearch.value = query; emoteSearch.dispatchEvent(new Event('input')); },
@@ -74,6 +75,19 @@ function viewer() {
     },
   };
 }
+
+test('le récit ne lit pas les commentaires, les changements d’onglet réutilisent les lectures', () => {
+  const view = viewer();
+  view.chat(false);
+  view.mount();
+  assert.deepEqual(view.calls.map(c => c.kind), ['reaction']);
+  view.chat(true);
+  view.chat(false);
+  view.chat(true);
+  assert.deepEqual(view.calls.map(c => c.kind), ['reaction','comment']);
+  view.overlay.dispatchEvent(new Event('ach-lb-teardown'));
+  assert.ok(view.calls.every(c => c.ended));
+});
 
 test('la discussion d’un haut-fait public est chargée uniquement dans son aperçu ouvert', () => {
   const view = viewer();
@@ -126,6 +140,26 @@ test('le sélecteur d’émotes ouvert pendant l’attente se remplit au démarr
   await setImmediate();
   assert.deepEqual(view.reads, ['world/vtt_emotes']);
   assert.match(view.emoteGrid.innerHTML, /data-ach-react=":victoire:"/);
+});
+
+test('les brouillons suivent leur haut-fait jusqu’à la publication, sans stockage ni écriture préalable', async () => {
+  const drafts = new Map(), view = viewer();
+  view.mount({}, { drafts });
+  view.input.value = 'Pas encore fini';
+  view.overlay.dispatchEvent(new Event('ach-lb-teardown'));
+  assert.equal(view.writes.length,0);
+  const other = viewer();
+  other.mount({ id:'other' }, { drafts });
+  assert.equal(other.input.value,'');
+  const back = viewer();
+  back.mount({}, { drafts });
+  assert.equal(back.input.value,'Pas encore fini');
+  back.calls[1].cb([]);
+  back.submit();
+  back.overlay.dispatchEvent(new Event('ach-lb-teardown'));
+  await setImmediate();
+  assert.equal(back.writes.length,1);
+  assert.equal(drafts.size,0);
 });
 
 test('un membre peut publier du texte échappé sans perdre son brouillon ni cumuler ses réactions', async () => {
