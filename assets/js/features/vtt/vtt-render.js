@@ -9,6 +9,7 @@
 // Tranche 1 : la grille (renderer leaf — rien ne le rappelle).
 // ══════════════════════════════════════════════════════════════════════════════
 import { VS } from './vtt-state.js';
+import { effectRound, effectTurnsLeft } from './vtt-effect-clock.js';
 import { CELL, TYPE_COLOR } from './vtt-constants.js';
 import { isTurnFinished } from './vtt-turn-flags.js';
 import { STATE } from '../../core/state.js';
@@ -212,7 +213,7 @@ export function _buildTokenVisual(t, ld, condById, peerNames = [], canMoveInComb
   const pmRatio=ld.displayPm!=null && Number.isFinite(pmMax) && pmMax>0
     ? Math.min(1,Math.max(0,Number(ld.displayPm)/pmMax)) : 0;
   const arcs=tokenResourceArcs({hasMana,hpRatio:healthRatio,pmRatio,down:isDown});
-  const round = VS.session?.combat?.round ?? 0;
+  const round = effectRound(VS.session?.combat);
   const effects = tokenActiveEffects(t, condById, round);
   const displayName = String(ld.displayName ?? t.name ?? '?');
   const nameParts = tokenNameParts(displayName);
@@ -342,7 +343,7 @@ export function _buildTokenVisual(t, ld, condById, peerNames = [], canMoveInComb
   const _buff = ld._activeCaBuff;
   const _buffed = !!_buff;
   const _toursLeft = _buff
-    ? (_buff.expiresAtRound != null && round > 0 ? _buff.expiresAtRound - round + 1 : _buff.totalDuration ?? '∞')
+    ? (effectTurnsLeft(_buff, round) ?? '∞')
     : null;
   const _caW=17*scale,_caH=19*scale,_caX=footprintW/2-18*scale-1.5,_caY=-footprintH/2+1.5;
   g.add(new K.Path({x:_caX,y:_caY,data:_tokenShieldPath(_caW,_caH),

@@ -8,6 +8,8 @@ GitHub Pages les sert comme un CDN (gratuit, illimité pour cet usage, URLs stab
 
 ```
 images/
+├── hauts-faits/     ← illustrations des Hauts-Faits
+│   └── videos/      ← animations MP4 et WebM en boucle
 ├── maps/            ← cartes du VTT (fonds de scène)
 └── illustrations/   ← illustrations de profil + galerie photos des personnages
 ```
@@ -27,7 +29,7 @@ Tu peux créer des **sous-dossiers** dedans pour t'organiser
 
 > ⏳ Après l'upload, attends ~1 min (GitHub Pages se redéploie) avant que l'URL réponde.
 
-Voir les guides dédiés : [maps/README.md](maps/README.md) · [illustrations/README.md](illustrations/README.md)
+Voir les guides dédiés : [Hauts-Faits](hauts-faits/README.md) · [Cartes](maps/README.md) · [Illustrations](illustrations/README.md)
 
 ## Pourquoi ce dossier plutôt que Cloudinary / Drive
 

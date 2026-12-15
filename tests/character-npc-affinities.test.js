@@ -1,8 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  journalFeelingChanges, visibleNpcOpinion, npcFeeling, npcFeelingId, _defaultAffiniteTypes,
+  journalFeelingChanges, visibleNpcOpinion, npcFeeling, npcFeelingId, npcRecruitable, _defaultAffiniteTypes,
 } from '../assets/js/shared/npc-affinities.js';
+
+test('Bastion : recrutement selon la posture collective et les seuils de l’aventure', () => {
+  const candidat = { recrutable:true, disposition:'Allié', affinite:{ mode:'valeur', valeur:41, niveau:4 } };
+  assert.equal(npcRecruitable(candidat), false);
+  assert.equal(npcRecruitable(candidat, { allie:41 }), true);
+  assert.equal(npcRecruitable({ ...candidat, recrutable:false }, { allie:41 }), false);
+  assert.equal(npcRecruitable({ disposition:'Allié', affinite:{ niveau:3 } }), false);
+  assert.equal(npcRecruitable({ affinite:{ niveau:'4' } }), true);
+  assert.equal(npcRecruitable({ disposition:'Allié' }), true);
+  assert.equal(npcRecruitable(null), false);
+});
 
 const npc = { id:'lise', affinite:{ mode:'valeur', valeur:41 } };
 const entry = { id:'exception', npcId:'lise', charId:'hero', niveau:0, typeId:'aft_rancune', secret:true,

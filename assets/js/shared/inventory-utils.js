@@ -210,6 +210,7 @@ export function shopItemToInvEntry(item, opts = {}) {
 const _SHOP_INVENTORY_FIELDS = new Set([
   ...SHOP_TEMPLATE_MANAGED_FIELDS,
   'nom', 'categorieId', 'template', 'rarete', 'actions', 'consommable', 'masque',
+  'statBonuses', 'statsBonus',
   'prixAchat', 'prixVente', 'hasReadableContent', 'image', 'imageUrl', 'illustration',
   'ordre', 'newUntil', 'isNew', 'dispo', 'recipeMeta',
 ]);

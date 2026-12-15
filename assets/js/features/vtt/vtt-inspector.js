@@ -7,6 +7,7 @@
 // runtime vers vtt.js (helpers combat/contrôle).
 // ==============================================================================
 import { VS } from './vtt-state.js';
+import { effectRound, effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
 import { STATE } from '../../core/state.js';
 import { isTurnFinished, canSignalTurn, finishTurnKey } from './vtt-turn-flags.js';
 import { ACTION_KEYS } from './vtt-command-keys.js';
@@ -567,8 +568,8 @@ export function _renderInspectorImpl(t) {
     value:search.value, start:search.selectionStart, end:search.selectionEnd,
     focused:document.activeElement === search, scroll:el.querySelector('.vtt-destinations')?.scrollTop,
   };
-  const _r = VS.session?.combat?.round ?? 0;
-  const _effectIsActive = effect => effect?.expiresAtRound == null || _r === 0 || _r <= effect.expiresAtRound;
+  const _r = effectRound(VS.session?.combat);
+  const _effectIsActive = effect => effectIsActive(effect, _r);
 
   // Précalcul du bloc stats (évite l'imbrication de backticks dans le template)
   // coreStatsHtml = onglet Stats
@@ -871,8 +872,8 @@ export function _renderInspectorImpl(t) {
     : bf.type === 'dot' || bf.type === 'regen' ? `${bf.formula} / tour`
     : bf.type === 'shield_reactive' ? `${bf.charges || 1} charge · ${bf.tier || ''}`.trim()
     : bf.effect || '';
-  const _duration = (remaining, total, infinite = false) => {
-    if (infinite || remaining == null) return '<span class="vtt-effect-duration infinite">∞</span>';
+  const _duration = (remaining, total) => {
+    if (remaining == null) return '<span class="vtt-effect-duration infinite">∞</span>';
     const left = Math.max(1, Number(remaining) || 1);
     const count = Math.min(12, Math.max(left, Number(total) || left));
     return `<span class="vtt-effect-duration${left === 1 ? ' last' : ''}"><b>${left === 1 ? 'Dernier tour' : `${left} tours`}</b><span>${Array.from({ length: count }, (_, index) => `<i class="${index < left ? 'filled' : ''}"></i>`).join('')}</span></span>`;
@@ -888,7 +889,7 @@ export function _renderInspectorImpl(t) {
         ? { ...baseLib, label: `${baseLib.label} ${getDamageTypeById(VS.damageTypes, cond.element)?.label || ''}`.trim() }
         : cond.aggroName ? { ...baseLib, label: `${baseLib.label} → ${cond.aggroName}` }
         : baseLib;
-      const remaining = cond.expiresAtRound != null && _r > 0 ? cond.expiresAtRound - _r + 1 : cond.pendingDuration;
+      const remaining = effectTurnsLeft(cond, _r);
       const tone = tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } });
       const saveLbl = cond.saveDC && cond.saveStat
         ? `${statShort(cond.saveStat) || cond.saveStat} DD ${cond.saveDC}` : null;
@@ -899,7 +900,7 @@ export function _renderInspectorImpl(t) {
           <button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttConditionRemove" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button>
         </div>` : '';
       return `<details class="vtt-effect-item tone-${tone}" name="vtt-token-effects" style="--effect-color:${lib.color}">
-        <summary><span class="vtt-effect-icon">${_esc(lib.icon)}</span><span class="vtt-effect-name"><b>${_esc(lib.label)}</b><small><i class="${tone}">État</i>${_esc(lib.desc || '')}</small></span>${_duration(remaining, cond.pendingDuration || remaining, cond.expiresAtRound == null && cond.pendingDuration == null)}</summary>
+        <summary><span class="vtt-effect-icon">${_esc(lib.icon)}</span><span class="vtt-effect-name"><b>${_esc(lib.label)}</b><small><i class="${tone}">État</i>${_esc(lib.desc || '')}</small></span>${_duration(remaining, cond.pendingDuration || remaining)}</summary>
         <div class="vtt-effect-body"><p>${_esc(lib.desc || '')}</p>${cond.source ? `<span>Source : ${_esc(cond.source)}</span>` : ''}${ctrls}</div>
       </details>`;
     }).join('') + _activeBuffs.map(({ buff, index }) => {
@@ -907,9 +908,9 @@ export function _renderInspectorImpl(t) {
       const detail = _buffDetail(buff);
       const tone = tokenEffectTone({ ...buff, kind:'effect' });
       const color = tone === 'negative' ? '#fb7185' : tone === 'neutral' ? '#818cf8' : '#22c38e';
-      const remaining = buff.expiresAtRound != null && _r > 0 ? buff.expiresAtRound - _r + 1 : buff.totalDuration;
+      const remaining = effectTurnsLeft(buff, _r);
       return `<details class="vtt-effect-item tone-${tone}" name="vtt-token-effects" style="--effect-color:${color}">
-        <summary><span class="vtt-effect-icon">${_esc(buff.icon || '✨')}</span><span class="vtt-effect-name"><b>${_esc(label)}</b><small><i class="${tone}">Effet</i>${_esc(detail)}</small></span>${_duration(remaining, buff.totalDuration || remaining, buff.canalisePersistant || (buff.expiresAtRound == null && buff.totalDuration == null))}</summary>
+        <summary><span class="vtt-effect-icon">${_esc(buff.icon || '✨')}</span><span class="vtt-effect-name"><b>${_esc(label)}</b><small><i class="${tone}">Effet</i>${_esc(detail)}</small></span>${_duration(remaining, buff.totalDuration || remaining)}</summary>
         <div class="vtt-effect-body"><p>${_esc(detail || label)}</p>${buff.source ? `<span>Source : ${_esc(buff.source)}</span>` : ''}${buff.type === 'suspended_spell' ? '<p>La version gratuite du sort est disponible dans tes actions.</p>' : ''}${STATE.isAdmin ? `<div class="vtt-effect-actions"><button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttRemoveBuff" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button></div>` : ''}</div>
       </details>`;
     }).join('');
@@ -1056,8 +1057,8 @@ export function _renderInspectorImpl(t) {
       <span><b>${_esc(ld.displayRange ?? 1)}${_manualBadge(t,'portee')}</b><em>Portée</em></span>
     </button>` : '';
   const _tileItems = [
-    ..._activeConds.map(({ cond }) => { const lib = CONDITION_BY_ID[cond.id] || {}; const remaining = cond.expiresAtRound != null && _r > 0 ? cond.expiresAtRound - _r + 1 : cond.pendingDuration; return { icon:lib.icon || '❓', label:lib.label || cond.id, remaining, tone:tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } }) }; }),
-    ..._activeBuffs.map(({ buff }) => ({ icon:buff.icon || '✨', label:buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || 'Effet', remaining:buff.expiresAtRound != null && _r > 0 ? buff.expiresAtRound - _r + 1 : buff.totalDuration, tone:tokenEffectTone({ ...buff, kind:'effect' }) })),
+    ..._activeConds.map(({ cond }) => { const lib = CONDITION_BY_ID[cond.id] || {}; const remaining = effectTurnsLeft(cond, _r); return { icon:lib.icon || '❓', label:lib.label || cond.id, remaining, tone:tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } }) }; }),
+    ..._activeBuffs.map(({ buff }) => ({ icon:buff.icon || '✨', label:buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || 'Effet', remaining:effectTurnsLeft(buff, _r), tone:tokenEffectTone({ ...buff, kind:'effect' }) })),
   ];
   const _shownTiles = _tileItems.length > 4 ? _tileItems.slice(0, 3) : _tileItems;
   const _tile = item => `<span class="vtt-effect-tile ${item.tone}" title="${_esc(item.label)} · ${item.remaining == null ? 'sans fin' : item.remaining === 1 ? 'dernier tour' : `${item.remaining} tours`}">${_esc(item.icon)}${item.remaining != null ? `<em class="${item.remaining === 1 ? 'last' : ''}">${Math.max(1, item.remaining)}</em>` : ''}</span>`;

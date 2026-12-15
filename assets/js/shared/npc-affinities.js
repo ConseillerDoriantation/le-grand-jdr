@@ -44,6 +44,15 @@ export const npcLevelFromScore = (v, s = SEUILS_DEFAULT) => {
   return 0;
 };
 
+// Le recrutement repose sur la posture du groupe, jamais sur une exception
+// individuelle. Les anciennes fiches ne contenaient que « disposition ».
+export function npcRecruitable(npc, thresholds) {
+  if (!npc || npc.recrutable === false) return false;
+  const aff = npc.affinite;
+  if (aff?.mode === 'valeur') return npcLevelFromScore(aff.valeur, thresholds) === 4;
+  return aff?.niveau != null ? Number(aff.niveau) === 4 : npc.disposition === 'Allié';
+}
+
 export function visibleNpcOpinion(npc, entry, thresholds, types = []) {
   if (!npc) return null;
   const aff = npc.affinite || {};

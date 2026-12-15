@@ -10,11 +10,12 @@ import { getCharacterById } from '../../shared/character-state.js';
 import { characterOriginalPhotoFor } from '../../shared/character-media.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
 import { openImageLightbox } from '../../shared/image-lightbox.js';
-import { PRESENTATION_GROUPS, presentationFlag, presentationGallery, presentationImageUrl } from '../../shared/presentation.js';
-import { CLOUDINARY_ENABLED } from '../../shared/upload-cloudinary.js';
+import { IDENTITY_DEFAULTS, presentationIdentity, presentationCropStyle, presentationGallery } from '../../shared/presentation.js';
+import { isFeatureEnabled } from '../../shared/features.js';
+import { _ensureFeatureCss, navigate } from '../../core/navigation.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 import { quillEditorHtml, bindQuillEditors, getQuillHtml, markQuillSaved } from '../../shared/rich-text-quill.js';
-import { renderCharProfil, getProfilCacheRef as _profilCache, applyProfilImageUrl } from './tabs.js';
+import { renderCharProfil, getProfilCacheRef as _profilCache } from './tabs.js';
 import { ensureCharacterPage, saveCharacterProfileBio, onCharacterPagesChange } from '../../shared/character-pages.js';
 
 const PROFILE_BIO_EDITOR_ID = 'profil-bio-rt';
@@ -57,7 +58,7 @@ function _ensureBioReactivity() {
   _bioReactivityBound = true;
   onCharacterPagesChange(changedId => {
     const id = charSession.getCurrentChar()?.id;
-    if (!id || (changedId && changedId !== id) || _csV3EditingBio || _draft || document.activeElement?.closest?.('.pf-picture-form')) return;
+    if (!id || (changedId && changedId !== id) || _csV3EditingBio || _draft) return;
     rerender(id);
   });
 }
@@ -107,32 +108,6 @@ export function profileRadarHtml(c) {
   </svg></div>`;
 }
 
-// Champs d'identité par défaut (insérés si absents de c.identity)
-const IDENTITY_DEFAULTS = ['Âge', 'Taille', 'Yeux', 'Cheveux', 'Origine', 'Idéal', 'Lien'];
-
-// Normalise un tableau d'identité depuis le schéma legacy [[k,v]] OU le nouveau
-// schéma [{k,v}]. Firestore n'accepte PAS les arrays d'arrays — on migre.
-function _normalizeIdentity(arr) {
-  if (!Array.isArray(arr)) return [];
-  return arr.map(x => {
-    if (Array.isArray(x) && x[0]) return { k: String(x[0]), v: String(x[1] ?? '') };
-    if (x && typeof x === 'object' && (x.k || x.key)) return { k: String(x.k || x.key), v: String(x.v ?? x.value ?? '') };
-    return null;
-  }).filter(Boolean);
-}
-
-function _mergeIdentityDefaults(arr) {
-  // Renvoie [{k,v}] avec les 7 défauts toujours présents + les éventuels customs.
-  const current = _normalizeIdentity(arr);
-  const byKey = new Map(current.map(e => [e.k, e.v]));
-  const out = [];
-  IDENTITY_DEFAULTS.forEach(k => out.push({ k, v: byKey.get(k) || '' }));
-  current.forEach(e => {
-    if (!IDENTITY_DEFAULTS.includes(e.k)) out.push(e);
-  });
-  return out;
-}
-
 // Le convertisseur des anciennes diapos reste chargé seulement sur Profil.
 let _biography = null;
 let _biographyLoading = null;
@@ -144,10 +119,9 @@ function _loadBiography() {
   return _biographyLoading;
 }
 
-function _profileArt(c, pres, canEdit) {
+function _profileArt(c, pres) {
   const gallery = presentationGallery(pres, c.photo || characterPortraitSrc(c) || c.photoOriginal);
-  const admin = STATE.isAdmin && canEdit && !_draft && _csV3EditingBio !== c.id;
-  if (!admin && !gallery.length) return '';
+  if (!gallery.length) return '';
   const fallback = photo => !!(photo?.isPortrait && !pres?.imageUrl && c.photo && !c.photoOriginal);
   const image = photo => photo?.isPortrait && !pres?.imageUrl && c.photoOriginal ? c.photoOriginal : photo.url;
   const isPortrait = photo => !!photo?.isPortrait;
@@ -155,54 +129,57 @@ function _profileArt(c, pres, canEdit) {
   const selected = gallery[index];
   const count = gallery.length;
   return `<figure class="pf-visual">
-    ${selected ? `<button type="button" class="pf-art" data-action="profileZoom" data-id="${_esc(c.id)}" data-portrait="${fallback(selected)}" aria-label="Agrandir l’image">
-      <img src="${_esc(image(selected))}" alt="${_esc(c.nom)}" decoding="async">${icon('expand')}
-    </button>` : `<div class="pf-no-art">${icon('photo')}Aucune illustration</div>`}
+    <button type="button" class="pf-art" data-action="profileZoom" data-id="${_esc(c.id)}" data-portrait="${fallback(selected)}" aria-label="Agrandir l’image">
+      <img src="${_esc(image(selected))}" alt="${_esc(c.nom)}" decoding="async" referrerpolicy="no-referrer" style="${selected.isPortrait && pres?.imageUrl ? presentationCropStyle(pres) : ''}">${icon('expand')}
+    </button>
     ${count > 1 ? `<figcaption class="pf-nav">
       <span aria-live="polite"><b data-art-index>${index + 1} / ${count}</b><span data-art-type>${isPortrait(selected) ? 'Portrait' : 'Illustration'}</span></span>
       <button type="button" class="pf-btn" data-action="profileStepArt" data-step="-1" aria-label="Image précédente">${icon('prev')}</button>
       <button type="button" class="pf-btn" data-action="profileStepArt" data-step="1" aria-label="Image suivante">${icon('next')}</button>
     </figcaption>
     <div class="pf-gallery" role="group" aria-label="Galerie">${gallery.map((photo,i) =>
-      `<button type="button" data-action="profileGallery" data-portrait="${fallback(photo)}" data-index="${i}"
+      `<button type="button" data-action="profileGallery" data-portrait="${fallback(photo)}" data-cover="${!!(photo.isPortrait && pres?.imageUrl)}" data-index="${i}"
         data-type="${isPortrait(photo) ? 'Portrait' : 'Illustration'}" aria-pressed="${i === index}"
         aria-label="${isPortrait(photo) ? 'Portrait' : 'Image'} ${i + 1} sur ${count}">
-        <img src="${_esc(image(photo))}" alt="" loading="lazy"><span class="theme-night">${i + 1}</span>
+        <img src="${_esc(image(photo))}" alt="" loading="lazy" referrerpolicy="no-referrer">
       </button>`).join('')}</div>` : ''}
-    ${admin ? `<details class="pf-art-tools">
-      <summary>${icon('photo')}${pres?.imageUrl ? 'Changer l’illustration' : 'Ajouter une illustration'}</summary>
-      <div class="pf-picture-form">
-        <label>Lien de l’image<input type="url" autocomplete="off" placeholder="https://…" data-input="profilePreview" data-enter-click=".pf-picture-form [data-action=profileApplyImage]"></label>
-        <p data-preview-message role="status">Pour la galerie Joueurs. Le portrait de jeu ne change pas.</p>
-        <img hidden class="pf-preview" alt="Aperçu de la nouvelle illustration">
-        <div class="pf-actions">
-          <button type="button" class="pf-btn primary" data-action="profileApplyImage" data-id="${_esc(c.id)}" disabled>Appliquer</button>
-          ${CLOUDINARY_ENABLED ? `<button type="button" class="pf-btn" data-action="openProfilImageUpload" data-id="${_esc(c.id)}">Fichier…</button>` : ''}
-          ${pres?.imageUrl ? `<button type="button" class="pf-btn danger" data-action="removeProfilImage" data-id="${_esc(c.id)}">Retirer</button>` : ''}
-        </div>
-      </div>
-    </details>` : ''}
   </figure>`;
 }
 
-function _visibility(c, pres) {
-  return `<details class="pf-sharing">
-    <summary>${icon('eye')}Visibilité dans Joueurs</summary>
-    <div class="pf-sharing-body">
-      ${pres?.visible === false ? '<p>Cette présentation est masquée dans la galerie.</p>' : ''}
-      ${PRESENTATION_GROUPS.map(group => `<fieldset><legend>${_esc(group.label)}</legend>
-        ${group.note ? `<small>${_esc(group.note)}</small>` : ''}
-        <div>${group.items.map(({ key, label, def }) => `<label>
-          <input type="checkbox" ${presentationFlag(c, pres, key, def) ? 'checked' : ''}
-            data-change="_csV3SaveVisibility" data-id="${_esc(c.id)}" data-key="${key}">${_esc(label)}
-        </label>`).join('')}</div>
-      </fieldset>`).join('')}
-      ${STATE.isAdmin ? `<label class="pf-lock">
-        <input type="checkbox" ${c.bioLocked ? '' : 'checked'} data-change="csV3ToggleBioLock" data-id="${_esc(c.id)}">
-        Le joueur peut modifier sa biographie
-      </label>` : ''}
+function _publicTools(c, pres, canEdit) {
+  if (!isFeatureEnabled('players')) return '';
+  const published = pres?.visible !== false;
+  const status = published ? 'Visible dans Joueurs' : 'Masqué dans Joueurs';
+  const actions = canEdit ? `
+    <button type="button" class="pf-btn" data-action="profilePresentation" data-panel="images" data-id="${_esc(c.id)}">${icon('photo')}Illustrations</button>
+    <button type="button" class="pf-btn" data-action="profilePresentation" data-panel="sharing" data-id="${_esc(c.id)}">${icon('eye')}Visibilité</button>` : '';
+  return `<div class="pf-public">
+    <span class="pf-state ${published ? 'published' : ''}">${status}</span>
+    <div class="pf-actions">${actions}
+      ${published || canEdit ? `<button type="button" class="pf-btn pf-goto" data-action="profileRegister" data-id="${_esc(c.id)}">Voir dans le registre ${icon('external')}</button>` : ''}
     </div>
-  </details>`;
+  </div>`;
+}
+
+async function _managePresentation(button) {
+  const { id, panel } = button.dataset;
+  if (!editable(id) || !isFeatureEnabled('players')) return;
+  const scope = _scope;
+  const [{ editProfilePresentation }] = await Promise.all([import('../players.js'), _ensureFeatureCss('players')]);
+  if (_scope !== scope || !editable(id) || !button.isConnected) return;
+  return editProfilePresentation(charSession.getCurrentChar(), _profilCache[id], saved => {
+    if (_scope !== scope) return;
+    _profilCache[id] = saved;
+    _artIndex = null;
+    rerender(id);
+  }, panel);
+}
+
+function _openRegister(button) {
+  const id = button.dataset.id;
+  if (!current(id) || !isFeatureEnabled('players')) return;
+  const entry = _profilCache[id]?.id || 'c:' + id;
+  return navigate('players', { sub:'register/' + entry });
 }
 
 function _story(c, pres) {
@@ -221,25 +198,40 @@ function _story(c, pres) {
   }
   return `<article class="pf-story">
     <div class="pf-heading"><h3>Biographie</h3>
-      ${allowed ? `<button type="button" class="pf-btn" data-action="csV3EnterBioEdit" data-id="${_esc(c.id)}" aria-label="Modifier la biographie">${icon('edit')}${content ? 'Modifier' : 'Écrire'}</button>` : ''}
+      <div class="pf-actions">
+        ${STATE.isAdmin ? `<label class="pf-lock"><input type="checkbox" ${c.bioLocked ? '' : 'checked'} data-change="csV3ToggleBioLock" data-id="${_esc(c.id)}">Modifiable par le joueur</label>` : ''}
+        ${allowed ? `<button type="button" class="pf-btn" data-action="csV3EnterBioEdit" data-id="${_esc(c.id)}" aria-label="Modifier la biographie">${icon('edit')}${content ? 'Modifier' : 'Écrire'}</button>` : ''}
+      </div>
     </div>
     ${content ? richTextContentHtml({html:content, className:'pf-prose'}) : `<p class="pf-muted">${allowed ? 'Pas encore de biographie. Commence par un souvenir, un lieu ou une rencontre.' : 'Aucune biographie renseignée.'}</p>`}
     ${c.bioLocked && !STATE.isAdmin && charSession.getCanEditChar() ? '<p class="pf-muted">Seul le MJ peut modifier cette biographie.</p>' : ''}
   </article>`;
 }
 
-function _facts(c, canEdit) {
+function _profileIntro(c, canEdit) {
   const tags = tagList(c);
-  const facts = _mergeIdentityDefaults(c.identity).filter(e => e.v.trim());
-  return `<section class="pf-facts">
-    <div class="pf-heading"><h3>Identité</h3>
-      ${canEdit ? `<button type="button" class="pf-btn" data-action="profileEdit" data-id="${_esc(c.id)}" aria-label="Modifier l’identité, les traits et la citation">${icon('edit')}Modifier</button>` : ''}
+  const title = [c.classe, c.race, c.niveau && 'Niveau ' + c.niveau].filter(Boolean);
+  return `<header class="pf-intro">
+    <div class="pf-heading">
+      <h2>${_esc(c.nom || 'Personnage')}</h2>
+      ${canEdit ? `<button type="button" class="pf-btn" data-action="profileEdit" data-id="${_esc(c.id)}" aria-label="Modifier l’identité, les traits et la citation">${icon('edit')}Identité</button>` : ''}
     </div>
-    ${c.quote ? `<blockquote class="pf-quote">« ${_esc(c.quote)} »</blockquote>` : ''}
+    ${title.length ? `<p class="pf-role">${title.map(label => `<span>${_esc(label)}</span>`).join('')}</p>` : ''}
     ${tags.length ? `<ul class="pf-tags" aria-label="Traits de caractère">${tags.map(t => `<li>${_esc(t)}</li>`).join('')}</ul>` : ''}
-    ${facts.length ? `<dl>${facts.map(f => `<div><dt>${_esc(f.k)}</dt><dd>${_esc(f.v)}</dd></div>`).join('')}</dl>`
-      : tags.length || c.quote ? '' : `<p class="pf-muted">${canEdit ? 'Âge, origine, traits et citation à renseigner.' : 'Identité non renseignée.'}</p>`}
-  </section>`;
+    ${c.quote?.trim() ? `<blockquote class="pf-quote">« ${_esc(c.quote.trim())} »</blockquote>` : ''}
+  </header>`;
+}
+
+function _facts(c, canEdit) {
+  const facts = presentationIdentity(c.identity);
+  return `<aside class="pf-facts">
+    ${facts.length || canEdit ? `<section>
+      <h3>Identité</h3>
+      ${facts.length ? `<dl>${facts.map(f => `<div><dt>${_esc(f.k)}</dt><dd>${_esc(f.v)}</dd></div>`).join('')}</dl>`
+        : `<button type="button" class="pf-btn add" data-action="profileEdit" data-id="${_esc(c.id)}">${icon('plus')}Renseigner l’identité</button>`}
+    </section>` : ''}
+    <section class="pf-radar"><h3>Caractéristiques</h3>${profileRadarHtml(c)}</section>
+  </aside>`;
 }
 
 function _factField(f, i) {
@@ -302,7 +294,7 @@ export function renderCharProfilV3(c, canEdit) {
     _csV3EditingBio = _pendingBio !== null ? c.id : null;
     _scope = scope;
   }
-  renderCharProfil(c, canEdit);
+  const presentationState = renderCharProfil(c);
   const bioState = ensureCharacterPage(c.id);
   if (!_biography) {
     const still = charTabGuard('profil');
@@ -310,29 +302,31 @@ export function renderCharProfilV3(c, canEdit) {
       if (still()) showNotif('Impossible de charger la biographie. Recharge la page.', 'error');
     });
   }
+  if (presentationState === 'error') {
+    return `<div class="pf-page"><p>Impossible de charger la présentation.</p>
+      <button type="button" class="pf-btn" data-action="profileRetryPresentation" data-id="${_esc(c.id)}">Réessayer</button></div>`;
+  }
   if (bioState === 'error') {
     return `<div class="pf-page"><p>Impossible de charger cette biographie.</p>
       <button type="button" class="pf-btn" data-action="profileRetryBio" data-id="${_esc(c.id)}">Réessayer</button></div>`;
   }
   if (!_biography || bioState !== 'ready' || !(c.id in _profilCache)) return loadingHtml('Chargement du profil…', { compact:true });
   const pres = _profilCache[c.id];
-  const art = _profileArt(c, pres, canEdit);
+  const art = _profileArt(c, pres);
   if (_draft || (_csV3EditingBio === c.id && _bioEditable(c))) {
     return `<div class="pf-page">
       <div class="pf-work${art ? ' with-art' : ''}">${art}${_draft ? _profileEdit(c, _draft) : _story(c, pres)}</div>
     </div>`;
   }
   return `<div class="pf-page">
+    ${_publicTools(c, pres, canEdit)}
     <div class="pf-layout${art ? '' : ' no-art'}">
-      <aside class="pf-aside">
-        ${art}
-        ${canEdit ? _visibility(c, pres) : ''}
-        <details class="pf-radar"><summary>${icon('radar')}Caractéristiques</summary>${profileRadarHtml(c)}</details>
-      </aside>
+      ${art}
       <div class="pf-reading">
-        ${_facts(c, canEdit)}
+        ${_profileIntro(c, canEdit)}
         ${_story(c, pres)}
       </div>
+      ${_facts(c, canEdit)}
     </div>
   </div>`;
 }
@@ -410,54 +404,20 @@ async function _saveProfile(btn) {
   } finally { draft.saving = false; edit.inert = false; }
 }
 
-function _previewImage(input) {
-  const panel = input.closest('.pf-picture-form');
-  const preview = panel.querySelector('.pf-preview');
-  const button = panel.querySelector('[data-action=profileApplyImage]');
-  const message = panel.querySelector('[data-preview-message]');
-  const url = presentationImageUrl(input.value);
-  clearTimeout(input._profileTimer);
-  button.disabled = true; preview.hidden = true;
-  preview.onload = preview.onerror = null;
-  preview.removeAttribute('src');
-  message.textContent = !input.value.trim() ? 'Pour la galerie Joueurs. Le portrait de jeu ne change pas.'
-    : !url ? 'Utilise un lien vers une image.' : 'Vérification de l’image…';
-  if (!url) return;
-  input._profileTimer = setTimeout(() => {
-    if (!input.isConnected) return;
-    preview.onload = () => {
-      preview.hidden = false;
-      button.disabled = false;
-      message.textContent = 'Aperçu de la nouvelle illustration';
-    };
-    preview.onerror = () => { message.textContent = 'Image inaccessible. Vérifie le lien.'; };
-    preview.src = url;
-  }, 360);
-}
-
-async function _applyPreview(btn) {
-  const panel = btn.closest('.pf-picture-form');
-  const src = panel.querySelector('.pf-preview').getAttribute('src');
-  if (btn.disabled || !src || !STATE.isAdmin || !editable(btn.dataset.id)) return;
-  panel.inert = true;
-  const oldIndex = _artIndex;
-  _artIndex = null;
-  try { await applyProfilImageUrl(btn.dataset.id, src); }
-  catch (error) {
-    _artIndex = oldIndex;
-    console.warn('[profil] remplacement de l’illustration', error);
-    showNotif('Impossible de remplacer l’illustration.', 'error');
-  } finally { panel.inert = false; }
-}
-
 function _selectArt(btn) {
   if (!btn) return;
   const fig = btn.closest('.pf-visual');
   const main = fig.querySelector('.pf-art');
   const buttons = fig.querySelectorAll('.pf-gallery button');
   _artIndex = Number(btn.dataset.index);
-  main.querySelector('img').src = btn.querySelector('img').src;
+  const img = main.querySelector('img');
+  img.src = btn.querySelector('img').src;
+  img.style.cssText = btn.dataset.cover === 'true' ? presentationCropStyle(_profilCache[main.dataset.id]) : '';
   main.dataset.portrait = btn.dataset.portrait;
+  const list = btn.parentElement;
+  if (btn.offsetLeft < list.scrollLeft || btn.offsetLeft + btn.offsetWidth > list.scrollLeft + list.clientWidth) {
+    list.scrollLeft = btn.offsetLeft - (list.clientWidth - btn.offsetWidth) / 2;
+  }
   fig.querySelector('[data-art-index]').textContent = `${_artIndex + 1} / ${buttons.length}`;
   fig.querySelector('[data-art-type]').textContent = btn.dataset.type;
   buttons.forEach(el => el.setAttribute('aria-pressed',String(el === btn)));
@@ -477,7 +437,12 @@ async function _zoomArt(btn) {
   const src = btn.dataset.portrait === 'true'
     ? await characterOriginalPhotoFor(charSession.getCurrentChar())
     : img.src;
-  if (btn.isConnected) openImageLightbox({ src:src || img.src, alt:img.alt });
+  if (!btn.isConnected) return;
+  const list = btn.closest('.pf-visual').querySelectorAll('[data-action=profileGallery]');
+  const photos = Array.from(list, item => ({ url:item.querySelector('img').src }));
+  const selected = Math.max(0, Array.from(list).findIndex(item => item.getAttribute('aria-pressed') === 'true'));
+  photos[selected] = { url:src || img.src };
+  openImageLightbox({ photos, selected, alt:img.alt });
 }
 
 export const profileActions = {
@@ -485,7 +450,7 @@ export const profileActions = {
     const id = btn.dataset.id;
     if (!editable(id)) return;
     const c = charSession.getCurrentChar();
-    const identity = _mergeIdentityDefaults(c.identity);
+    const identity = presentationIdentity(c.identity, { includeEmpty:true });
     _draft = {
       id, identity, quote:c.quote || '', tags:tagList(c),
       initialIdentity:identity.filter(f => f.v || !IDENTITY_DEFAULTS.includes(f.k)),
@@ -512,40 +477,36 @@ export const profileActions = {
     _syncTags(btn.closest('.pf-edit'));
   },
   profileCancel() { if (_draft) { const id = _draft.id; _draft = null; rerender(id); } },
+  profileRetryPresentation(btn) {
+    if (!current(btn.dataset.id)) return;
+    renderCharProfil(charSession.getCurrentChar(), { retry:true });
+    rerender(btn.dataset.id);
+  },
   profileRetryBio(btn) {
     if (!current(btn.dataset.id)) return;
     ensureCharacterPage(btn.dataset.id, true);
     rerender(btn.dataset.id);
   },
   profileSave:_saveProfile,
-  profileApplyImage:_applyPreview,
+  profilePresentation:_managePresentation,
+  profileRegister:_openRegister,
   profileZoom:_zoomArt,
   profileGallery:_selectArt,
   profileStepArt:btn => _stepArt(btn,Number(btn.dataset.step)),
-  profilePreview:_previewImage,
   csV3EnterBioEdit:btn => _csV3EnterBioEdit(btn.dataset.id),
   csV3CancelBio:btn => _csV3CancelBio(btn.dataset.id),
   csV3SaveBioRt:btn => _csV3SaveBioRt(btn.dataset.id, btn),
-  csV3ToggleBioLock:el => _setVisibility(el, 'bioLocked', !el.checked),
-  _csV3SaveVisibility:el => _setVisibility(el, el.dataset.key, el.checked),
+  csV3ToggleBioLock:_toggleBioLock,
 };
 
-async function _setVisibility(el, key, value) {
-  const id = el.dataset.id, lock = key === 'bioLocked';
-  if (!editable(id) || (lock ? !STATE.isAdmin : !PRESENTATION_GROUPS.some(group => group.items.some(item => item.key === key)))) return;
-  const pres = !lock && _profilCache[id];
-  const c = charSession.getCurrentChar();
+async function _toggleBioLock(el) {
+  const id = el.dataset.id, bioLocked = !el.checked;
+  if (!editable(id) || !STATE.isAdmin) return;
   const scope = _scope;
   el.disabled = true;
   try {
-    if (pres?.id) {
-      await updateInCol('players', pres.id, { [key]:value });
-      if (_profilCache[id]?.id === pres.id && scope === _scope) _profilCache[id][key] = value;
-    } else {
-      await updateInCol('characters', id, { [key]:value });
-      c[key] = value;
-      if (current(id) && scope === _scope) charSession.getCurrentChar()[key] = value;
-    }
+    await updateInCol('characters', id, { bioLocked });
+    if (current(id) && scope === _scope) charSession.getCurrentChar().bioLocked = bioLocked;
   } catch (error) {
     el.checked = !el.checked;
     console.warn('[profil] visibilité', error);

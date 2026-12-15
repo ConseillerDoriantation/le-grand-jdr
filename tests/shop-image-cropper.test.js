@@ -54,7 +54,10 @@ test('l’image cadrée est compressée puis réinjectée dans le champ et l’a
   const start = source.indexOf('async function _siSaveCroppedImage');
   const end = source.indexOf('\nfunction _siOpenImageCropper', start);
   const block = source.slice(start, end);
-  assert.match(block, /_siImageCropper\?\.getBase64\?\.\(\)/);
+  assert.match(block, /const cropper = _siImageCropper/);
+  assert.match(block, /cropper\?\.getBase64\?\.\(\)/);
+  assert.match(block, /if \(_siImageCropper !== cropper \|\| !saveBtn\?\.isConnected\) return/);
+  assert.match(source, /draft.image = _siPendingImage \?\? text\('si-img-b64'\)/);
   assert.match(block, /compressDataUrl\(raw, \{[\s\S]*maxBytes: 120_000/);
   assert.match(source, /hidden\.value = b64/);
   assert.match(source, /_siEditorState\.draft\.image = b64/);

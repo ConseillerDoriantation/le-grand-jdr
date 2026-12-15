@@ -53,6 +53,29 @@ export function buildCollectionIndex(items, maxBytes = PART_MAX_BYTES) {
   };
 }
 
+// Une boucle + couverture peut dépasser 600 ko, tout en tenant seule dans
+// un document. Ne pas augmenter le budget total d’une publication. Au-delà,
+// annoncer un repli explicite : un ancien index complet figerait la galerie.
+export function buildAchievementIndex(items, maxParts) {
+  const maxBytes = 1_000_000;
+  const budget = PART_MAX_BYTES * maxParts;
+  const fallback = { main: { complete:false, parts:[] }, parts:[] };
+  // Éviter la sérialisation des grosses galeries (plusieurs dizaines de Mo).
+  let mediaSize = 0;
+  for (const item of items) {
+    mediaSize += (item.imageUrl?.length || 0) + (item.videoUrl?.length || 0);
+    if (mediaSize > budget) return fallback;
+  }
+  let total = 0;
+  for (const item of items) {
+    const bytes = _bytes(item) + 1;
+    total += bytes;
+    if (bytes > maxBytes || total > budget) return fallback;
+  }
+  const built = buildCollectionIndex(items, maxBytes);
+  return built.parts.length > maxParts ? fallback : built;
+}
+
 // Reconstitue la liste depuis main + morceaux reçus ; null tant que l'ensemble
 // n'est pas cohérent (morceau manquant ou d'une autre révision).
 export function assembleCollectionIndex(main, partsById) {

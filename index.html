@@ -27,16 +27,16 @@
 
   <!-- CSP STRICTE — ACTIVE. Vrai rempart anti-XSS. Procédure + checklist : docs/security.md §3.
        Si l'importmap (versions SDK Firebase) change → recalculer le hash sha256 de script-src.
-       media-src https: = audio VTT (releases GitHub / URLs libres) ; connect api.github.com =
-       import de sons depuis une release. Revert instantané : recommenter ce bloc et décommenter
-       la CSP minimale ci-dessous. -->
+       blob: limité aux images et médias (miniatures locales et boucles de Hauts-Faits).
+       media-src https: = audio VTT et vidéos ; connect api.github.com = import de sons
+       depuis une release. Revert instantané : recommenter ce bloc et décommenter la CSP minimale. -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
     script-src 'self' https://www.gstatic.com https://www.googletagmanager.com 'sha256-pux95tWeUAUbC4qBEFQ0c9EyyXfMrPyeU6SN0nA8yVE=';
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     font-src https://fonts.gstatic.com;
-    img-src 'self' data: https:;
-    media-src 'self' https:;
+    img-src 'self' data: https: blob:;
+    media-src 'self' https: blob:;
     connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com https://*.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.github.com https://*.google-analytics.com https://*.analytics.google.com wss://*.firebaseio.com;
     frame-src https://*.firebaseapp.com https://accounts.google.com https://apis.google.com;
     object-src 'none';
@@ -89,23 +89,23 @@
        Les feuilles spécifiques aux pages sont chargées en lazy à la navigation
        via FEATURE_CSS dans assets/js/core/navigation.js. Garder ici uniquement
        le global et les petits composants transverses déclenchables hors route. -->
-  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/base.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/auth.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/layout.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/features.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/chat.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/print.css?v=20261214b">
-  <link rel="stylesheet" href="./assets/css/legal.css?v=20261214b">
+  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/base.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/auth.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/layout.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/features.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/chat.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/print.css?v=20261215b">
+  <link rel="stylesheet" href="./assets/css/legal.css?v=20261215b">
 </head>
 <body>
 <a href="#main-content" class="skip-link">Aller au contenu</a>

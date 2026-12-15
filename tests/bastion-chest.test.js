@@ -96,7 +96,7 @@ test('Ma besace : « Déposer » demande confirmation, puis dépose la quantité
   const start = source.indexOf('function _bastionDepositFromBag');
   const end = source.indexOf('async function _bastionDoWithdraw', start);
   const factory = new Function('STORE', 'STATE', '_bastionScopeChar', '_bastionDepositItem', '_bsGetTab', '_renderPage',
-    '_bastionCapacity', '_bastionInvCount', 'showNotif', 'openModal', 'closeModal', '_esc', 'document',
+    '_bastionCapacity', '_bastionInvCount', 'showNotif', 'openModal', 'closeModal', '_esc', 'document', '_itemThumb', '_findShopItem',
     `${source.slice(start, end)}\nreturn { click: _bastionDepositFromBag, confirm: _bastionConfirmBagDeposit, max: _bastionBagDepositMax };`);
   const groups = bastionDepositGroups({ ...actor, equipement: {} });
   const potionIndex = groups.findIndex(group => group.item === potion);
@@ -109,7 +109,7 @@ test('Ma besace : « Déposer » demande confirmation, puis dépose la quantité
     async (char, key, amount, success, options) => { calls.push([char.id, key, amount, options]); success(); return status; },
     () => 'coffre', () => {}, () => room, () => 0, message => notes.push(message),
     (title, body) => modals.push(body), () => { closed++; }, value => String(value),
-    { getElementById: id => id === 'bas-bag-qte' && modals.at(-1)?.includes('bas-bag-qte') ? input : null });
+    { getElementById: id => id === 'bas-bag-qte' && modals.at(-1)?.includes('bas-bag-qte') ? input : null }, () => '', () => null);
   const button = index => ({ isConnected: true, disabled: false, dataset: { index: String(index) } });
 
   // Le clic n'envoie rien : il ouvre la confirmation avec le choix de quantité.

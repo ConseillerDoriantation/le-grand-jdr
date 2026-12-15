@@ -1,6 +1,7 @@
 import { _esc, foldText } from '../shared/html.js';
 import { characterAvatarHtml, characterColor } from '../shared/portraits.js';
 import { DAY, interpolateChronicle } from './achievements-chronicle-model.js';
+import { clipBadge } from './achievements-media.js';
 
 const fmt = options => new Intl.DateTimeFormat('fr-FR', { timeZone: 'UTC', ...options });
 const weekday = fmt({ weekday: 'long' }), month = fmt({ month: 'short' });
@@ -100,7 +101,7 @@ export function renderChronicle(model, {
       <span class="cr-c-m">${thumb}</span><span class="cr-c-t">${title}</span>${star}${secret}${badge}${check}</article>`;
     const featureLabel = item.featured ? 'Retirer de la une' : 'Mettre à la une';
     return `<article class="cr-e${featured ? ' feat' : ''}${states}" ${attrs}>${mainButton}
-      <div class="cr-e-m${item.imageUrl ? '' : ' emp'}">${thumb}<div class="cr-badges">${badge}${secret}</div>
+      <div class="cr-e-m${item.imageUrl ? '' : ' emp'}">${thumb}${clipBadge(item)}<div class="cr-badges">${badge}${secret}</div>
       ${isAdmin && !bulk ? `<div class="cr-qa">
         <button type="button" data-action="editAchievement" data-id="${id}" title="Modifier" aria-label="Modifier">✎</button>
         <button type="button" data-action="_achToggleFeatured" data-id="${id}" title="${featureLabel}" aria-label="${featureLabel}" aria-pressed="${!!item.featured}">☆</button>

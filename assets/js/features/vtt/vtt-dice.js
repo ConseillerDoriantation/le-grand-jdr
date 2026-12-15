@@ -605,14 +605,8 @@ function _vttDiceRoll(keepPanel, actorId) {
   };
   const publish = gmOnly ? addDoc(_logGmCol(), payload) : _vttPublishOptimisticLog(payload);
   Promise.resolve(publish).catch(error => showNotif(`Erreur jet : ${error.message}`, 'error'));
-  showNotif(
-    simulated
-      ? `🧪 Jet simulé public : ${formula} = ${total}`
-      : gmOnly
-      ? `🔒 Jet privé MJ : ${formula} = ${total} · invisible des joueurs`
-      : `🎲 ${formula} = ${total}`,
-    'success',
-  );
+  if (simulated) showNotif(`Jet simulé public : ${formula} = ${total}`, 'success');
+  else if (gmOnly) showNotif(`Jet privé MJ : ${formula} = ${total} · invisible des joueurs`, 'success');
 
   // Historique UNIFIÉ (le plus récent en tête).
   VS.rollHistory.unshift({

@@ -52,7 +52,7 @@ export function _parseLegacyStats(item = {}) {
 }
 
 export function _formatStatBonuses(item = {}) {
-  const parsed = _parseLegacyStats(item);
+  const parsed = shopDisplayStats(item);
   return ITEM_STATS
     .map(stat => ({ short: stat.short, val: parseInt(parsed[stat.store]) || 0 }))
     .filter(x => x.val)

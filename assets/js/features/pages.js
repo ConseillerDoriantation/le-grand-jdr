@@ -1012,6 +1012,10 @@ const PAGES = {
     const activeGroup  = ['mission', 'month'].includes(achState.group) ? achState.group : 'none';
     const activeDensity = ['s', 'l'].includes(achState.density) ? achState.density : 'm';
     const activeOrder = achState.galleryOrder === 'desc' ? 'desc' : 'asc';
+    const animations = `<button type="button" class="hall-tool-btn" data-ach-motion hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="ach-motion-pause" d="M8 5v14m8-14v14"/><path class="ach-motion-play" d="m7 4 12 8-12 8z"/></svg>
+      <span>Pause</span>
+    </button>`;
 
     content.innerHTML = `<div class="hall-root">
     <section class="hall-command" aria-label="Navigation des hauts-faits">
@@ -1062,6 +1066,7 @@ const PAGES = {
         </button>`;
         }).join('')}
           </div>
+          ${animations}
           <details class="hall-pop hall-filter-pop" name="hall-menu">
             <summary aria-label="Filtrer par personnage et mission" title="Filtrer par personnage et mission">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
@@ -1127,6 +1132,7 @@ const PAGES = {
           <input type="search" id="ach-mini-search-input" value="${_esc(achState.search || '')}" placeholder="Rechercher…" data-input="_achSetSearch">
           <kbd>/</kbd>
         </label>
+        ${animations}
         ${STATE.isAdmin ? '<button type="button" class="ach-mini-new" aria-label="Créer un haut-fait" data-action="openAchievementModal"><span>+</span> Nouveau</button>' : ''}
         <button type="button" class="ach-mini-top" data-action="_achScrollTop" title="Revenir en haut" aria-label="Revenir en haut">↑</button>
       </div>

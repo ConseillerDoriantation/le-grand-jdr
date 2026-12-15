@@ -12,6 +12,8 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
+import { effectRound } from './vtt-effect-clock.js';
+import { enchantmentType } from './vtt-attack-rules.js';
 import { updateDoc, serverTimestamp } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _tokRef } from './vtt-refs.js';
@@ -23,29 +25,35 @@ import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _saving
 
 /** Applique les buffs d'enchantement (mode Dégâts arme OU mode État sur allié). */
 export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
-  const shared = _buffShared(opt, srcId);
+  const element = enchantmentType(VS.damageTypes, opt.enchantElement || opt.mods?.enchantArmeDmg?.element);
+  // Même support que l'effet : aucun minuteur, document ou nettoyage supplémentaire.
+  const infusion = element ? { enchantElement:element.id, appliedAt:Date.now() } : {};
+  const shared = { ..._buffShared(opt, srcId), ...infusion };
 
   // Lacération PORTÉE : l'enchantement confère aux ATTAQUES de l'allié la réduction
   // de CA (Lacération), au lieu de frapper l'allié lui-même. On pose un buff
   // `laceration_grant` lu lors des attaques de l'allié (cf. _vttRollAttack).
   const lacGrant = opt.mods?.enchantLaceration || opt.enchantLaceration || null;
-  if (lacGrant) {
-    const grantBuff = {
-      ...shared, type: 'laceration_grant', icon: '🩸',
-      reduction: lacGrant.reduction, max: lacGrant.max, maxElite: lacGrant.maxElite,
-    };
-    await Promise.all(targetIds.map(async tid => {
-      const td = VS.tokens[tid]?.data; if (!td) return;
-      const existing = (td.buffs || []).filter(b => !(b.type === 'laceration_grant' && b.sortLabel === opt.label));
-      const previous = td.buffs || [];
-      const next = [...existing, grantBuff];
-      _vttPatchTokenOptimistically(tid, { buffs: next });
-      await updateDoc(_tokRef(tid), { buffs: next }).catch(error => {
-        _vttPatchTokenOptimistically(tid, { buffs: previous });
-        console.error('[VTT] Lacération portée non appliquée :', error);
-      });
-    }));
-  }
+  const grantBuff = lacGrant ? {
+    // L'élément est porté par l'état, pas par l'effet secondaire de Lacération.
+    ..._buffShared(opt, srcId), type: 'laceration_grant', icon: '🩸',
+    reduction: lacGrant.reduction, max: lacGrant.max, maxElite: lacGrant.maxElite,
+  } : null;
+  let saved = 0;
+  const persist = async (tid, td, patch) => {
+    const previous = Object.fromEntries(Object.keys(patch).map(key => [key, td[key] || []]));
+    _vttPatchTokenOptimistically(tid, patch);
+    try {
+      await updateDoc(_tokRef(tid), patch);
+      saved++;
+      return true;
+    } catch (error) {
+      _vttPatchTokenOptimistically(tid, previous);
+      console.error('[VTT] Enchantement non appliqué :', error);
+      showNotif("L’enchantement n’a pas pu être appliqué.", 'error');
+      return false;
+    }
+  };
 
   // Mode "État" : applique 1..N états choisis (1 par rune Enchantement) à chaque
   // allié ciblé. Pas de JS (effet bénéfique consenti). Le 1er état garde ses
@@ -55,7 +63,7 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
     : (opt.mods?.enchantEtatId ? [opt.mods.enchantEtatId] : []))
     .filter(id => id && CONDITION_BY_ID[id]);
   if (etatIds.length) {
-    const round = VS.session?.combat?.round ?? 0;
+    const round = effectRound(VS.session?.combat);
     // Construit la condition pour un état donné (idx 0 = réglages fins manuels).
     const buildCond = (etatId, idx) => {
       const lib = CONDITION_BY_ID[etatId];
@@ -64,8 +72,7 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
         ? opt.classicDuration : (
         Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0 ? lib.defaultDuration : 2
       ));
-      const expiresAtRound = (round > 0 && !isConsumed && dur > 0) ? round + dur - 1 : null;
-      const pendingDuration = (round === 0 && !isConsumed && dur > 0) ? dur : null;
+      const expiresAtRound = !isConsumed && dur > 0 ? round + dur - 1 : null;
       const scaledFields = _scaledEnchantConditionFields(
         lib,
         opt.mods?.enchantStatePower || 0,
@@ -82,7 +89,7 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
         saveDC: lib.defaultSaveStat ? (lib.defaultDC || 11) : null,
         saveStat: lib.defaultSaveStat || null,
         expiresAtRound,
-        ...(pendingDuration != null ? { pendingDuration } : {}),
+        ...infusion,
         ...scaledFields,
       };
     };
@@ -91,35 +98,44 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
       let conds = (td.conditions || []).filter(c => c.source !== opt.label);
       const applied = [];
       for (const [idx, etatId] of etatIds.entries()) {
-        if (conds.some(c => c.id === etatId)) continue;   // pas de doublon d'état
+        const prior = conds.find(c => c.id === etatId);
+        if (prior) {
+          if (!element || !prior.enchantElement) continue;
+          // Une nouvelle couleur remplace le même enchantement, sans cumuler les dés.
+          conds = conds.filter(c => c !== prior);
+        }
         const lib = CONDITION_BY_ID[etatId];
         conds = await _vttConditionsBeforeStateApplication({ ...td, id: tid, conditions: conds }, lib);
         conds = [...conds, buildCond(etatId, idx)];
         applied.push(CONDITION_BY_ID[etatId]);
       }
-      if (!applied.length) return;
-      const previous = td.conditions || [];
-      _vttPatchTokenOptimistically(tid, { conditions: conds });
-      const saved = await updateDoc(_tokRef(tid), { conditions: conds })
-        .then(() => true)
-        .catch(error => {
-          _vttPatchTokenOptimistically(tid, { conditions: previous });
-          console.error('[VTT] Enchantement non appliqué :', error);
-          showNotif(`Impossible d'appliquer l'enchantement : ${error?.message || error}`, 'error');
-          return false;
-        });
-      if (!saved) return;
+      if (!applied.length && !grantBuff) return;
+      // L'état et la lacération portée partagent un seul enregistrement et
+      // le même retour arrière, sans écraser les autres effets du pion.
+      const patch = applied.length ? { conditions: conds } : {};
+      // Si le dernier état d'une source est remplacé, son ancien bonus ne
+      // doit plus prendre la priorité sur celui du nouvel enchantement.
+      const buffs = td.buffs || [];
+      const keep = buffs.filter(b => {
+        if (b.type !== 'laceration_grant') return true;
+        if (b.sortLabel === opt.label) return false;
+        const linked = c => c.source === b.sortLabel && c.appliedBy === b.casterId;
+        return !(td.conditions || []).some(linked) || conds.some(linked);
+      });
+      if (grantBuff) keep.push(grantBuff);
+      if (grantBuff || keep.length !== buffs.length) patch.buffs = keep;
+      if (!await persist(tid, td, patch) || !applied.length) return;
       const name = _live(td).displayName ?? td.name;
       showNotif(`${applied.map(l => l.icon).join('')} ${name} : ${applied.map(l => l.label).join(', ')}`, 'success');
     }));
-    return;
+    return saved > 0;
   }
 
   // Mode "Dégâts" (par défaut) : buffs slot-based legacy
-  const buffs = [];
+  const buffs = grantBuff ? [grantBuff] : [];
   if (opt.mods?.enchantArmeDmg) {
     buffs.push({ ...shared, type: 'dmg_bonus', slot: 'arme', icon: '⚔️',
-      formula: opt.mods.enchantArmeDmg.formula, element: opt.mods.enchantArmeDmg.element });
+      formula: opt.mods.enchantArmeDmg.formula, element: opt.mods.enchantArmeDmg.element || null });
   }
   if (opt.mods?.enchantPieds) {
     buffs.push({ ...shared, type: 'move_bonus', slot: 'pieds', icon: '👢',
@@ -141,22 +157,18 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
   // ── Anti-stack global : un buff dmg_bonus arme remplace TOUS les anciens dmg_bonus arme.
   // Les autres types (move_bonus, range_bonus, enchantment) se filtrent par sort label
   // pour permettre des effets différents de sources différentes.
-  void Promise.all(targetIds.map(async tid => {
+  const replacesWeapon = buffs.some(b => b.type === 'dmg_bonus' && b.slot === 'arme');
+  await Promise.all(targetIds.map(async tid => {
     const td = VS.tokens[tid]?.data; if (!td) return;
     const existing = (td.buffs || []).filter(b => {
       // Retire tout buff dmg_bonus arme : non cumulable, le dernier en vigueur l'emporte
-      if (b.type === 'dmg_bonus' && b.slot === 'arme') return false;
+      if (replacesWeapon && b.type === 'dmg_bonus' && b.slot === 'arme') return false;
       // Autres types : retire seulement les buffs du même sort (par label)
       return !(b.type !== 'dmg_bonus' && b.sortLabel === opt.label);
     });
-    const previous = td.buffs || [];
-    const next = [...existing, ...buffs];
-    _vttPatchTokenOptimistically(tid, { buffs: next });
-    await updateDoc(_tokRef(tid), { buffs: next }).catch(error => {
-      _vttPatchTokenOptimistically(tid, { buffs: previous });
-      console.error('[VTT] Enchantement non appliqué :', error);
-    });
+    await persist(tid, td, { buffs: [...existing, ...buffs] });
   }));
+  return saved > 0;
 }
 
 /** Applique une affliction : JS Sa de la cible, buff selon slot si échec. */
@@ -305,7 +317,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
       // Provoqué : une nouvelle provocation remplace l'ancienne (nouveau porteur d'aggro).
       const sameCond = c => !isTauntCast && c.id === aff.etatId && (!isWeak || c.element === aff.element);
       const condLbl = isWeak ? _weakLbl(aff.element) : aggroName ? `${lib.label} → ${aggroName}` : lib.label;
-      const round = VS.session?.combat?.round ?? 0;
+      const round = effectRound(VS.session?.combat);
       const isConsumed = !!lib.effects?.consumedByAttackAgainst;
       // Contrôle total (cantAct : Étourdi, Paralysé…) : durée de l'état, jamais
       // prolongée par Concentration ni Durée (sinon une cible perd 10 tours).
@@ -316,11 +328,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
         Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0
           ? lib.defaultDuration : 2
       ));
-      // Si combat actif (round > 0) : expiresAtRound calculé direct
-      // Si combat inactif (round = 0) : on stocke pendingDuration pour reporter
-      //   le calcul au démarrage du combat (sinon l'état durerait à l'infini)
-      const expiresAtRound = (round > 0 && !isConsumed && dur > 0) ? round + dur - 1 : null;
-      const pendingDuration = (round === 0 && !isConsumed && dur > 0) ? dur : null;
+      const expiresAtRound = !isConsumed && dur > 0 ? round + dur - 1 : null;
       const existingConds = (await _vttConditionsBeforeStateApplication({ ...td, id: tid }, lib))
         .filter(c => !(isTauntCast && c.id === aff.etatId));
       if (existingConds.some(sameCond)) {
@@ -335,7 +343,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
         saveDC: lib.defaultSaveStat ? (lib.defaultDC || 11) : null,
         saveStat: lib.defaultSaveStat || aff.saveStat || null,
         expiresAtRound,
-        ...(pendingDuration != null ? { pendingDuration } : {}),
+
         ...(isWeak ? { element: aff.element } : {}),
         ...(isTauntCast ? { aggroTokenId, aggroName } : {}),
         // Affaibli : malus scalé par les runes Puissance du sort (miroir de Renforcé).

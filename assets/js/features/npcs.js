@@ -83,7 +83,7 @@ const NPC_STATS = [
 ];
 const NPC_STAT_LABELS = {
   force: 'Force',
-  dexterite: 'Dexterite',
+  dexterite: 'Dextérité',
   constitution: 'Constitution',
   intelligence: 'Intelligence',
   sagesse: 'Sagesse',
@@ -93,6 +93,10 @@ const NPC_BASE_STATS = Object.fromEntries(NPC_STATS.map(s => [s.key, 10]));
 const NPC_BASE_VITALS = { pv: 20, pm: 0, ca: 10, vitesse: 6 };
 const NPC_UI_ICON_PATHS = {
   plus: '<path d="M12 5v14M5 12h14"/>',
+  reset: '<path d="M3 11a9 9 0 1 1 2.7 7M3 4v7h7"/>',
+  close: '<path d="M5 5l14 14M19 5 5 19"/>',
+  shield: '<path d="M12 3 4 6v5c0 5 3 8 8 10 5-2 8-5 8-10V6z"/>',
+  jewel: '<path d="M6 4h12l4 6-10 11L2 10zM2 10h20M12 4 8 10l4 11 4-11-4-6"/>',
   eye: '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="m3 3 18 18"/><path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
   pin: '<path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
@@ -336,6 +340,7 @@ let _npcCrossFilter = 'all';
 let _npcCrossSearch = '';
 let _npcCrossSort = 'name';
 let _npcCrossOpen = '';
+let _npcFeelingCharId = '';
 let _npcFiltersOpen = false;
 const _npcCompact = () => window.matchMedia('(max-width: 900px)').matches;
 const _npcExpandedHistories = new Set();
@@ -344,14 +349,20 @@ let _npcHeaderObserver = null;
 let _affiniteDefaultsWritePending = false;
 let _affiniteTypesSortable = null;
 
-const NPC_ROUTE_SHEET_TABS = ['fiche', 'combat', 'sorts'];
+const NPC_ROUTE_SHEET_TABS = ['fiche', 'relations', 'combat', 'sorts'];
 const NPC_ROUTE_ALIASES = {
-  dossier: 'fiche', relations: 'fiche', chronologie: 'fiche', tactique: 'combat',
+  dossier: 'fiche', chronologie: 'fiche', tactique: 'combat',
 };
+
+function _npcAllowedTab(value) {
+  const tab = NPC_ROUTE_ALIASES[value] || value;
+  if (!NPC_ROUTE_SHEET_TABS.includes(tab)) return 'fiche';
+  return _npcIsPlayerView() && tab !== 'relations' ? 'fiche' : tab;
+}
 
 function _npcRouteSub(id = _activeId, sheetTab = _npcSheetTab) {
   if (!id) return '';
-  const safeTab = NPC_ROUTE_SHEET_TABS.includes(sheetTab) ? sheetTab : 'fiche';
+  const safeTab = _npcAllowedTab(sheetTab);
   return `${id}/${safeTab}`;
 }
 
@@ -360,10 +371,10 @@ function _applyNpcRoute(sub) {
   const id = parts[0];
   if (!id || !_npcs.some(npc => npc.id === id && (!_npcIsPlayerView() || npc.embauchable !== false))) return false;
   const requested = parts.length >= 3 ? parts[1] : (parts[1] || 'fiche');
-  const sheetTab = NPC_ROUTE_ALIASES[requested] || requested;
+  const sheetTab = _npcAllowedTab(requested);
   if (_activeId !== id) _npcCrossOpen = '';
   _activeId = id;
-  _npcSheetTab = NPC_ROUTE_SHEET_TABS.includes(sheetTab) ? sheetTab : 'fiche';
+  _npcSheetTab = sheetTab;
   _clearNpcFilters();
   return true;
 }
@@ -395,31 +406,28 @@ let _equipPickerState = {
 // `places` reste un fetch page-scoped (cache TTL 5 min). Lieux (autocomplétion
 // du champ Lieu) et boutique (équipement, arme) ne servent qu'à l'édition :
 // jamais lus pour un joueur (quota : `places` + `map_lieux` relus en entier à
-// chaque visite hors TTL ; boutique amorcée seulement par sa page).
+// chaque visite hors TTL). Le catalogue n'est consulté qu'à l'ouverture du sélecteur.
 async function _load() {
   const adventure = STATE.adventure?.id;
   const editor = STATE.isAdmin;
-  const [npcs, places, orgs, shopItems, relationCharacters, playerProfiles, weaponFormats, damageTypes, rarities] = await Promise.all([
+  const [npcs, places, orgs, relationCharacters, playerProfiles, rarities] = await Promise.all([
     loadCollection('npcs'),
     editor ? listPlaces().catch(() => []) : [],
     listOrganizations().catch(() => []),
-    editor ? loadCollection('shop').catch(() => []) : [],
     loadCollection('characters').catch(() => []),
     loadCollection('players').catch(() => []),
-    loadWeaponFormats().catch(() => []),
-    loadDamageTypes().catch(() => []),
-    loadRarities().catch(() => []),
+    editor ? loadRarities().catch(() => []) : [],
   ]);
   if (STATE.currentPage !== 'npcs' || STATE.adventure?.id !== adventure) return;
   _npcs           = npcs || [];
   _places        = (places || []).filter(p => p?.name).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
   _organisations = (orgs   || []).filter(o => o?.name).sort((a, b) => a.name.localeCompare(b.name, 'fr'));
-  _shopItems     = (shopItems || []).slice().sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr'));
-  _shopWeapons   = _shopItems.filter(_isShopWeapon);
+  _shopItems = [];
+  _shopWeapons = [];
   _relationCharacters = relationCharacters || [];
   _playerProfiles = playerProfiles || [];
-  _weaponFormats = weaponFormats || [];
-  _damageTypes = damageTypes || [];
+  _weaponFormats = [];
+  _damageTypes = [];
   _rarities = rarities?.length ? rarities : getRarities();
 }
 
@@ -464,6 +472,13 @@ function _npcMyCharacters() {
     ? (_npcPreviewUid || _npcCharacterOwnerUid(_npcLinkableCharacters()[0]))
     : STATE.user?.uid;
   return uid ? sortCharactersForDisplay(_npcLinkableCharacters().filter(character => _npcCharacterAssignedToUid(character, uid))) : [];
+}
+
+function _npcOpinionCharacter(mine) {
+  const uid = STATE.isAdmin && _npcIsPlayerView() ? _npcPreviewUid : STATE.user?.uid;
+  const owned = mine.filter(c => _npcCharacterOwnerUid(c) === uid);
+  return mine.find(c => c.id === _npcFeelingCharId)
+    || owned.find(c => c.isDefault) || owned[0] || mine[0];
 }
 
 function _npcCharacterAssignedToUid(character, uid) {
@@ -560,13 +575,14 @@ function _npcAffiUiSignature() {
 
 function _bindNpcStickyIdentity() {
   _npcHeaderObserver?.disconnect();
-  const header = document.querySelector('.npc-rd-sheethead');
+  const header = document.querySelector('.npc-rd-sheethead .npc-rd-name');
   const tabs = document.querySelector('.npc-rd-tabs');
-  if (!header || !tabs || typeof IntersectionObserver !== 'function') return;
-  // Le sticky reste dans le flux. Seul le rappel d’identité change au scroll.
+  const detail = document.getElementById('npc-detail-panel');
+  if (!detail || !header || !tabs || typeof IntersectionObserver !== 'function') return;
+  // Le nom revient dans la barre dès qu’il passe sous les onglets.
   _npcHeaderObserver = new IntersectionObserver(([entry]) => {
-    tabs.classList.toggle('is-condensed', !entry.isIntersecting && entry.boundingClientRect.bottom <= 0);
-  });
+    tabs.classList.toggle('is-condensed', !entry.isIntersecting && entry.boundingClientRect.top < tabs.getBoundingClientRect().bottom);
+  }, { root: detail, rootMargin: '-52px 0px 0px' });
   _npcHeaderObserver.observe(header);
 }
 
@@ -632,7 +648,8 @@ export async function renderNpcs() {
   await _load();
   if (STATE.currentPage !== 'npcs' || STATE.adventure?.id !== adventure) return;
   _npcView = STATE.isAdmin ? (_npcView === 'player' ? 'player' : 'mj') : 'player';
-  if (!_npcPreviewUid) _npcPreviewUid = STATE.user?.uid || _npcPlayerChoices()[0]?.[0] || '';
+  if (STATE.isAdmin && !_npcPreviewUid) _npcPreviewUid = STATE.user?.uid || '';
+  _npcFeelingCharId = '';
   const target = consumeTargetEntity('npc');
   const targetId = target?.id || '';
   _pendingTargetNpcId = target?.id || _pendingTargetNpcId;
@@ -739,7 +756,8 @@ function _renderPage(content) {
 }
 
 function _renderNpcsShell(filtered, active) {
-  const playerChoices = _npcPlayerChoices();
+  const playerChoices = STATE.isAdmin && _npcView === 'player' ? _npcPlayerChoices() : [];
+  if (playerChoices.length && !playerChoices.some(([uid]) => uid === _npcPreviewUid)) _npcPreviewUid = playerChoices[0][0];
   const playerMode = _npcIsPlayerView();
   return `
   <div class="npc-rd-page${playerMode ? ' is-player' : ''}">
@@ -747,7 +765,7 @@ function _renderNpcsShell(filtered, active) {
       <div class="npc-rd-brand"><span>Registre</span><b data-npc-count>${filtered.length}</b></div>
       <button type="button" class="npc-rd-register-btn" data-action="npcRegister" aria-controls="npc-register" aria-expanded="false">${_npcUiIcon('list')} Registre <b data-npc-count>${filtered.length}</b></button>
       <div class="npc-rd-toptools">
-        <span id="npc-rd-saved" class="npc-rd-saved">✓ Enregistré</span>
+        <span id="npc-rd-saved" class="npc-rd-saved" role="status">✓ Enregistré</span>
         ${STATE.isAdmin ? `<div class="npc-rd-segment" aria-label="Point de vue">
           <button type="button" class="${_npcView === 'mj' ? 'is-on' : ''}" data-action="npcSetView" data-view="mj">Vue MJ</button>
           <button type="button" class="${_npcView === 'player' ? 'is-on' : ''}" data-action="npcSetView" data-view="player">Aperçu joueur</button>
@@ -755,14 +773,14 @@ function _renderNpcsShell(filtered, active) {
         ${_npcView === 'player' ? `<select class="npc-rd-player-select" aria-label="Joueur prévisualisé" data-change="npcSetPreviewPlayer">
           ${playerChoices.map(([uid, name]) => `<option value="${_esc(uid)}" ${uid === _npcPreviewUid ? 'selected' : ''}>${_esc(name)}</option>`).join('')}
         </select>` : ''}
-        ${_npcView === 'mj' ? `<button type="button" class="npc-rd-topbtn" data-action="openAffiniteTypesManager">${_npcUiIcon('tag')} Affinités spécifiques</button>
-          <button type="button" class="npc-rd-topbtn" data-action="_openMjStatsView">${_npcUiIcon('chart')} Stats rapides</button>` : ''}` : ''}
+        ${_npcView === 'mj' ? `<button type="button" class="npc-rd-topbtn" data-action="openAffiniteTypesManager" title="Affinités spécifiques" aria-label="Affinités spécifiques">${_npcUiIcon('tag')} <span>Affinités</span></button>
+          <button type="button" class="npc-rd-topbtn" data-action="_openMjStatsView" title="Statistiques rapides" aria-label="Statistiques rapides">${_npcUiIcon('chart')} <span>Statistiques</span></button>
+          <button type="button" class="npc-rd-new" data-action="npcCreate">＋ Nouveau PNJ <kbd>N</kbd></button>` : ''}` : ''}
       </div>
     </header>
     <div class="npc-rd-workspace">
       <aside class="npc-rd-roster" id="npc-register" aria-label="Registre des PNJ">
         <div class="npc-rd-roster-title"><b>Personnages</b><button type="button" class="npc-rd-topbtn" data-action="npcRegister">Fermer</button></div>
-        ${STATE.isAdmin && _npcView === 'mj' ? `<button type="button" class="npc-rd-new" data-action="npcCreate">＋ Nouveau PNJ <kbd>N</kbd></button>` : ''}
         <div class="npc-rd-query">
           <label class="npc-rd-search">${_npcUiIcon('search')}<input id="npc-search" type="search" aria-label="Rechercher un PNJ" placeholder="Nom, rôle, lieu…" value="${_esc(_filterSearch)}" data-input="_npcSearch"><kbd>/</kbd></label>
           <button type="button" class="npc-rd-filter-btn" title="Filtres et regroupement" aria-label="Filtres et regroupement" aria-expanded="${_npcFiltersOpen}" aria-controls="npc-filters" data-action="npcToggleFilters">${_npcUiIcon('filter')}</button>
@@ -802,21 +820,21 @@ function _npcKnownOrganizations() {
   return [...names].sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
-function _renderNavItem(n) {
+function _renderNavItem(n, persona) {
   const active = n.id === _activeId;
   const playerView = _npcIsPlayerView();
   const level = _affiniteNiveau(n);
   const af = afx(level);
   const missing = _npcMissing(n);
-  const myFeelings = _npcMyCharacters().map(c => _npcFeelingFor(n.id, c)).filter(Boolean);
-  const feelingLevel = myFeelings.find(f => f.sent)?.sent ? NPC_SENT_TO_LEVEL[myFeelings.find(f => f.sent).sent] : null;
+  const sent = persona ? _npcFeelingFor(n.id, persona)?.sent : '';
+  const feeling = AFFINITE[NPC_SENT_TO_LEVEL[sent]];
   const rolePlace = [n.role, n.lieu].filter(Boolean).join(' · ');
   const initial = _esc((n.nom || '?')[0].toUpperCase());
   return `<button type="button" class="npc-rd-row${active ? ' is-active' : ''}${n.statut === 'mort' ? ' is-dead' : ''}" aria-current="${active ? 'true' : 'false'}" style="--row-aff:${af.couleur}" data-action="selectNpc" data-id="${_esc(n.id)}" data-nav-page="npcs" data-nav-sub="${_esc(_npcRouteSub(n.id))}">
     <span class="npc-rd-row-avatar">${n.imageUrl ? `<img loading="lazy" decoding="async" src="${_esc(n.imageUrl)}" alt="">` : initial}${n.statut === 'mort' ? '<i>☠</i>' : n.statut === 'disparu' ? '<i>?</i>' : ''}</span>
     <span class="npc-rd-row-copy"><b>${_npcHighlight(n.nom || 'Sans nom')}${n.isNew ? '<em>nouveau</em>' : ''}</b><small>${missing.length && STATE.isAdmin && _npcView === 'mj' ? '<mark>à compléter · </mark>' : ''}${_npcHighlight(rolePlace || 'Profil à compléter')}</small></span>
-    ${STATE.isAdmin && _npcView === 'mj' && n.embauchable === false ? '<span class="npc-rd-hidden" title="Caché des joueurs">⊘</span>' : ''}
-    <span class="npc-rd-row-aff" style="background:${playerView && feelingLevel != null ? AFFINITE[feelingLevel].couleur : af.couleur}" title="${playerView ? (feelingLevel == null ? 'Pas de ressenti' : AFFINITE[feelingLevel].label) : af.label}">${playerView ? '♥' : ''}</span>
+    ${STATE.isAdmin && _npcView === 'mj' && n.embauchable === false ? `<span class="npc-rd-hidden" title="Caché des joueurs">${_npcUiIcon('eyeOff')}</span>` : ''}
+    <span class="npc-rd-row-aff${playerView && !feeling ? ' is-unset' : ''}" style="--posture:${_esc(feeling?.couleur || af.couleur)}" title="${_esc(persona ? `${persona.nom || 'Mon personnage'} : ${feeling?.label || 'pas d’avis'}` : af.label)}"></span>
   </button>`;
 }
 
@@ -853,8 +871,8 @@ function _renderBastionProfil(n) {
 
 function _renderFiche(n) {
   const playerView = _npcIsPlayerView();
+  _npcSheetTab = _npcAllowedTab(_npcSheetTab);
   const af = afx(_affiniteNiveau(n));
-  if (playerView) clearSpellHost();
   if (!playerView && _npcSheetTab === 'sorts') {
     n.deck_sorts = _npcSpellList(n).map(spell => spell && typeof spell === 'object' && typeof spell.actif !== 'boolean'
       ? { ...spell, actif: true }
@@ -863,21 +881,23 @@ function _renderFiche(n) {
     setNpcSpellHost(n, () => _refreshActivePanel());
   } else clearSpellHost();
 
-  const body = playerView
-    ? _renderNpcPlayerSheet(n)
-    : _npcSheetTab === 'combat'
-      ? _renderNpcCombatRedesign(n)
-      : _npcSheetTab === 'sorts'
-        ? _renderNpcSpellsRedesign(n)
-        : _renderNpcDossierRedesign(n);
-  return `<article class="npc-rd-sheet npc-sheet cs-v3" style="${_afVars(af)}">
-    ${_renderNpcRedesignHeader(n, playerView)}
-    ${playerView ? '' : _renderNpcRedesignTabs(n)}
+  let body;
+  if (_npcSheetTab === 'relations') {
+    body = playerView ? _renderNpcMyOpinions(n) + _renderNpcCrossRelations(n, false) : _renderNpcCrossRelations(n, true);
+  } else if (!playerView && _npcSheetTab === 'combat') {
+    body = _renderNpcCombatRedesign(n);
+  } else if (!playerView && _npcSheetTab === 'sorts') {
+    body = _renderNpcSpellsRedesign(n);
+  } else {
+    body = playerView ? _renderNpcPlayerSheet(n) : _renderNpcDossierRedesign(n);
+  }
+  return `<article class="npc-rd-sheet npc-sheet cs-v3" data-npc-id="${_esc(n.id)}" data-section="${_npcSheetTab}" style="${_afVars(af)}">
+    ${_renderNpcRedesignTabs(n, playerView)}
     <div class="npc-rd-body">${body}</div>
   </article>`;
 }
 
-function _renderNpcRedesignHeader(n, playerView) {
+function _renderNpcRedesignHeader(n, playerView, details) {
   const orgs = (n.organisations || []).filter(Boolean);
   const exceptions = _affiPerso.filter(a => a.npcId === n.id && _npcExceptionLevel(n, a) != null).length;
   const initial = _esc((n.nom || '?')[0].toUpperCase());
@@ -888,62 +908,69 @@ function _renderNpcRedesignHeader(n, playerView) {
     : playerView
       ? `<div class="npc-rd-portrait is-empty" aria-hidden="true">${portrait}</div>`
       : `<button type="button" class="npc-rd-portrait is-empty" data-action="npcSetPhoto" data-id="${_esc(n.id)}" title="Choisir un portrait">${portrait}</button>`;
-  const portraitCount = _npcPortraitEntries(n).length;
+  const portraits = playerView ? [] : _npcPortraitEntries(n);
+  const active = portraits.length > 1 ? _npcActivePortrait(n) : null;
   const portraitBlock = `<div class="npc-rd-portrait-wrap">
-    ${portraitNode}
-    ${playerView ? '' : `<button type="button" class="npc-rd-portrait-manage" data-action="npcSetPhoto" data-id="${_esc(n.id)}" title="Gérer les portraits (${portraitCount})" aria-label="Gérer les portraits de ${_esc(n.nom || 'ce PNJ')}">${_npcUiIcon('edit')}<span>${portraitCount}</span></button>`}
+    <div class="npc-rd-frame">${portraitNode}
+      ${playerView ? '' : `<button type="button" class="npc-rd-portrait-manage theme-night" data-action="npcSetPhoto" data-id="${_esc(n.id)}" title="Gérer les portraits" aria-label="Gérer les portraits de ${_esc(n.nom || 'ce PNJ')}">${_npcUiIcon('edit')} Portraits</button>`}
+    </div>
+    ${active ? `<div class="npc-rd-variants" role="group" aria-label="Portrait actif sur la fiche et la table">
+      ${portraits.map((p, index) => `<button type="button" data-action="npcSelectPortrait" data-id="${_esc(n.id)}" data-portrait-id="${_esc(p.id)}" aria-pressed="${active.id === p.id}" title="Utiliser le portrait ${index + 1} sur la fiche et la table" aria-label="Activer le portrait ${index + 1}"><img src="${_esc(p.imageUrl)}" alt=""></button>`).join('')}
+    </div>` : ''}
   </div>`;
   return `<header class="npc-rd-sheethead">
     ${portraitBlock}
     <div class="npc-rd-identity">
       ${playerView
-        ? `<h1>${_esc(n.nom || 'PNJ')}</h1>`
+        ? `<h1 class="npc-rd-name">${_esc(n.nom || 'PNJ')}</h1>`
         : `<input class="npc-inline npc-rd-name" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="nom" value="${_esc(n.nom || '')}" aria-label="Nom du PNJ" placeholder="Nom du PNJ">`}
       <div class="npc-rd-meta">
         ${playerView
-          ? `${n.role ? `<span class="npc-rd-field">${_npcUiIcon('role')}${_esc(n.role)}</span>` : ''}${n.lieu ? `<span class="npc-rd-field">${_npcUiIcon('pin')}${_esc(n.lieu)}</span>` : ''}${orgs.map(o => `<span>${_orgIcon(o)} ${_esc(o)}</span>`).join('')}`
+          ? `${n.role ? `<span class="npc-rd-field">${_npcUiIcon('role')}${_esc(n.role)}</span>` : ''}${n.lieu ? `<span class="npc-rd-field">${_npcUiIcon('pin')}${_esc(n.lieu)}</span>` : ''}${orgs.map(o => `<span class="npc-rd-orgchip">${_npcUiIcon('bastion')} ${_esc(o)}</span>`).join('')}`
           : `<label class="npc-rd-field">${_npcUiIcon('role')}<input class="npc-inline" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="role" value="${_esc(n.role || '')}" placeholder="Métier ou rôle" aria-label="Métier ou rôle"></label>
              <label class="npc-rd-field">${_npcUiIcon('pin')}<input class="npc-inline" list="npc-rd-places" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="lieu" value="${_esc(n.lieu || '')}" placeholder="Lieu" aria-label="Lieu"></label>
-             ${orgs.map(o => `<span class="npc-rd-orgchip">${_orgIcon(o)} ${_esc(o)} <button aria-label="Retirer de l’organisation" type="button" data-action="npcRemoveOrg" data-id="${_esc(n.id)}" data-org="${_esc(o)}">×</button></span>`).join('')}
+             ${orgs.map(o => `<span class="npc-rd-orgchip">${_npcUiIcon('bastion')} ${_esc(o)} <button aria-label="Retirer de l’organisation" type="button" data-action="npcRemoveOrg" data-id="${_esc(n.id)}" data-org="${_esc(o)}">×</button></span>`).join('')}
              <label class="npc-rd-field npc-rd-addorg">${_npcUiIcon('plus')}<input class="npc-inline" list="npc-rd-orgs" data-change="npcAddOrg" data-id="${_esc(n.id)}" placeholder="Organisation" aria-label="Ajouter une organisation"></label>`}
       </div>
       <div class="npc-rd-statusline">
         ${playerView ? `<span>${status}</span>` : `<div class="npc-rd-segment">${[['', 'Vivant'], ['mort', 'Mort'], ['disparu', 'Disparu']].map(([value, label]) => `<button type="button" class="${(n.statut || '') === value ? 'is-on' : ''}" data-action="npcSetStatut" data-id="${_esc(n.id)}" data-statut="${value}">${label}</button>`).join('')}</div>`}
         ${playerView
           ? `<span class="npc-rd-level">Niv. ${Math.max(1, parseInt(n.niveau, 10) || 1)}</span><span class="npc-rd-posture">${_renderNpcLevelChip(_affiniteNiveau(n))}<span>envers le groupe</span></span>`
-          : `<button type="button" class="npc-rd-level" data-action="npcSetTab" data-tab="combat">Niv. <b>${Math.max(1, parseInt(n.niveau, 10) || 1)}</b></button><button type="button" class="npc-rd-posture" data-action="npcGoPosture">${_renderNpcLevelChip(_affiniteNiveau(n))}<span>envers le groupe${exceptions ? ` · <b>${exceptions}</b> exception${exceptions > 1 ? 's' : ''}` : ''}</span></button>`}
+          : `<button type="button" class="npc-rd-level" data-action="npcSetTab" data-tab="combat">Niv. <b>${Math.max(1, parseInt(n.niveau, 10) || 1)}</b></button><button type="button" class="npc-rd-posture" data-action="npcSetTab" data-tab="relations" title="Voir le détail des relations">${_renderNpcLevelChip(_affiniteNiveau(n))}<span>envers le groupe${exceptions ? ` · <b>${exceptions}</b> exception${exceptions > 1 ? 's' : ''}` : ''}</span></button>`}
       </div>
+      ${details}
     </div>
+  </header>`;
+}
+
+function _renderNpcRedesignTabs(n, playerView) {
+  const tabs = [['fiche', 'book', 'Dossier'], ['relations', 'users', 'Relations']];
+  if (!playerView) {
+    const spells = _npcSpellList(n);
+    const deck = getDeckUsage(spells.map(s => typeof s?.actif === 'boolean' ? s : { ...s, actif: true }));
+    tabs.push(['combat', 'sword', 'Combat'], ['sorts', 'sparkles', 'Sorts', `${deck.used}/${calcDeckMax(n)}`]);
+  }
+  return `<header class="npc-rd-tabs${_npcSheetTab !== 'fiche' ? ' is-condensed' : ''}">
+    <nav aria-label="Sections de la fiche">
+      ${tabs.map(([id, icon, label, count], idx) => `<button type="button" aria-current="${_npcSheetTab === id ? 'page' : 'false'}" class="${_npcSheetTab === id ? 'is-on' : ''}" data-action="npcSetTab" data-tab="${id}" data-nav-page="npcs" data-nav-sub="${_esc(_npcRouteSub(n.id, id))}" title="${label} (${idx + 1})">${_npcUiIcon(icon)}${label}${count ? `<small>${count}</small>` : ''}</button>`).join('')}
+    </nav>
+    <span class="npc-rd-tab-identity" title="${_esc(n.nom || 'PNJ')}">${n.imageUrl ? `<img src="${_esc(n.imageUrl)}" alt="">` : `<i>${_esc((n.nom || '?')[0].toUpperCase())}</i>`}<b>${_esc(n.nom || 'PNJ')}</b></span>
     ${!playerView ? `<div class="npc-rd-head-actions">
-      <button type="button" class="npc-rd-visible${n.embauchable === false ? ' is-hidden' : ''}" data-action="npcToggleEmbauchable" data-id="${_esc(n.id)}">${_npcUiIcon(n.embauchable === false ? 'eyeOff' : 'eye')}<span>${n.embauchable === false ? 'Caché des joueurs' : 'Visible des joueurs'}</span></button>
+      <button type="button" class="npc-rd-visible${n.embauchable === false ? ' is-hidden' : ''}" data-action="npcToggleEmbauchable" data-id="${_esc(n.id)}" aria-label="${n.embauchable === false ? 'Montrer aux joueurs' : 'Cacher aux joueurs'}" title="${n.embauchable === false ? 'Montrer aux joueurs' : 'Cacher aux joueurs'}">${_npcUiIcon(n.embauchable === false ? 'eyeOff' : 'eye')}<span>${n.embauchable === false ? 'Caché' : 'Visible'}</span></button>
       <button type="button" class="npc-rd-delete" data-action="deleteNpc" data-id="${_esc(n.id)}" title="Supprimer ce PNJ" aria-label="Supprimer ce PNJ">${_npcUiIcon('trash')}</button>
     </div>` : ''}
   </header>`;
 }
 
-function _renderNpcRedesignTabs(n) {
-  const spells = _npcSpellList(n);
-  const deck = getDeckUsage(spells.map(s => typeof s?.actif === 'boolean' ? s : { ...s, actif: true }));
-  const counts = {
-    fiche: _affiPerso.filter(a => a.npcId === n.id).length,
-    combat: `niv. ${Math.max(1, parseInt(n.niveau, 10) || 1)}`,
-    sorts: `${deck.used}/${calcDeckMax(n)}`,
-  };
-  return `<nav class="npc-rd-tabs" role="tablist" aria-label="Sections de la fiche">
-    <span class="npc-rd-tab-identity">${n.imageUrl ? `<img src="${_esc(n.imageUrl)}" alt="">` : `<i>${_esc((n.nom || '?')[0].toUpperCase())}</i>`}<b>${_esc(n.nom || 'PNJ')}</b></span>
-    ${[['fiche', 'book', 'Dossier & relations'], ['combat', 'sword', 'Combat'], ['sorts', 'sparkles', 'Sorts']].map(([id, icon, label], idx) => `<button type="button" role="tab" aria-selected="${_npcSheetTab === id}" class="${_npcSheetTab === id ? 'is-on' : ''}" data-action="npcSetTab" data-tab="${id}" data-nav-page="npcs" data-nav-sub="${_esc(_npcRouteSub(n.id, id))}">${_npcUiIcon(icon)}${id === 'fiche' ? 'Dossier<span class="npc-rd-tab-extra">&amp; relations</span>' : label}<small>${counts[id]}</small><kbd>${idx + 1}</kbd></button>`).join('')}
-  </nav>`;
-}
-
 function _renderNpcDossierRedesign(n) {
   const missing = _npcMissing(n);
-  return `${missing.length ? `<div class="npc-rd-missing"><b>À compléter</b>${missing.map(item => `<button type="button" data-action="npcGoMissing" data-target="${item}">＋ ${_esc(item)}</button>`).join('')}</div>` : ''}
-    <div class="npc-rd-dual">
+  const overview = `<div class="npc-rd-dual">
       <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>${_npcUiIcon('eye')} Description publique</h2></div></div><textarea aria-label="Description publique" id="npc-rd-description" class="npc-inline npc-rd-textarea" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="description" placeholder="Ce que les joueurs peuvent savoir…">${_esc(n.description || '')}</textarea></section>
       <section class="npc-rd-card is-private"><div class="npc-rd-cardhead"><div><h2>${_npcUiIcon('lock')} Notes MJ</h2></div><span>Privé</span></div><textarea aria-label="Notes MJ" class="npc-inline npc-rd-textarea" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="noteMJ" placeholder="Notes privées…">${_esc(n.noteMJ || '')}</textarea></section>
-    </div>
+    </div>`;
+  return `${_renderNpcRedesignHeader(n, false, overview)}
+    ${missing.length ? `<div class="npc-rd-missing"><b>À compléter</b>${missing.map(item => `<button type="button" data-action="npcGoMissing" data-target="${item}">＋ ${_esc(item)}</button>`).join('')}</div>` : ''}
     ${_renderNpcPosture(n)}
-    ${_renderNpcCrossRelations(n, true)}
     ${_renderBastionProfil(n)}`;
 }
 
@@ -971,7 +998,7 @@ function _renderNpcPosture(n) {
   const nextThreshold = nextThresholds.find(([, value]) => currentValue < value);
   const nextThresholdText = nextThreshold ? `${nextThreshold[0]} à ${nextThreshold[1] >= 0 ? '+' : ''}${nextThreshold[1]}` : 'palier maximum';
   return `<section id="npc-rd-posture" class="npc-rd-card npc-rd-posture-card">
-    <div class="npc-rd-cardhead"><div><h2>Posture envers le groupe</h2><p>Les cas particuliers se règlent personnage par personnage, plus bas.</p></div>
+    <div class="npc-rd-cardhead"><div><h2>Posture envers le groupe</h2><p>Les exceptions se règlent dans l’onglet Relations.</p></div>
       <div class="npc-rd-posture-mode"><span>Réglage</span><div class="npc-rd-segment"><button type="button" class="${_affiniteMode(n) === 'groupe' ? 'is-on' : ''}" data-action="npcSetAffiniteMode" data-id="${_esc(n.id)}" data-mode="groupe">Direct</button><button type="button" class="${_affiniteMode(n) === 'valeur' ? 'is-on' : ''}" data-action="npcSetAffiniteMode" data-id="${_esc(n.id)}" data-mode="valeur">Par événements</button></div>${_affiniteMode(n) === 'valeur' ? `<button type="button" class="npc-rd-seuils" data-action="openAffiniteSeuilsModal">${_npcUiIcon('cog')} Seuils</button>` : ''}</div>
     </div>
     <div class="npc-rd-scale">${AFFINITE.map((item, idx) => `<button type="button" class="${idx === level ? 'is-on' : ''}" style="--scale:${item.couleur}" data-action="npcSetAffiniteNiveau" data-id="${_esc(n.id)}" data-niveau="${idx}" ${_affiniteMode(n) === 'valeur' ? 'disabled' : ''}><span><i></i><b>${item.label}</b></span>${_affiniteMode(n) === 'valeur' ? `<small>${thresholdLabel(idx)}</small>` : ''}</button>`).join('')}</div>
@@ -1121,39 +1148,55 @@ function _renderNpcCrossEditor(n, c, e, f, admin) {
 }
 
 function _renderNpcCombatRedesign(n) {
-  const { totals, bases, equipBonus } = _npcVitalTotals(n);
+  const { totals, bases, levelBonus, equipBonus, equip, sBonus } = _npcVitalTotals(n);
   const weapon = _npcWeaponInfo(n);
   const deck = getDeckUsage(_npcSpellList(n).map(s => typeof s?.actif === 'boolean' ? s : { ...s, actif: true }));
   const initiative = _npcEffectiveMod(n, 'dexterite');
   const statSpent = Object.values(n.statsLevelUps || {}).reduce((sum, value) => sum + (parseInt(value, 10) || 0), 0);
   const statBudget = Math.max(0, (parseInt(n.niveau, 10) || 1) - 1);
-  const resource = (kind, label, current, max, field) => `<div class="npc-rd-current"><div><span>${label}</span><b>${current} / ${max}</b></div><div class="npc-rd-meter"><i style="width:${max ? Math.round(current / max * 100) : 0}%"></i></div><div><button aria-label="Diminuer" type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="-1">−</button><button aria-label="Augmenter" type="button" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="1">＋</button><button aria-label="Remettre au maximum" type="button" data-action="npcResetCurrent" data-id="${_esc(n.id)}" data-field="${field}">↺</button></div></div>`;
-  const hp = Math.max(0, Math.min(totals.pv, Number.isFinite(Number(n.hp)) ? Number(n.hp) : totals.pv));
-  const pm = Math.max(0, Math.min(totals.pm, Number.isFinite(Number(n.pmCurrent)) ? Number(n.pmCurrent) : totals.pm));
-  return `<section class="npc-rd-combat-strip">${[
-      ['PV', totals.pv, `${bases.pv} base ${equipBonus.pv ? _signedNum(equipBonus.pv) + ' éq.' : ''}`],
-      ['PM', totals.pm, `${bases.pm} base ${equipBonus.pm ? _signedNum(equipBonus.pm) + ' éq.' : ''}`],
-      ['CA', totals.ca, `${bases.ca} base ${equipBonus.ca ? _signedNum(equipBonus.ca) + ' éq.' : ''}`],
-      ['Vitesse', `${totals.vitesse} m`, `${bases.vitesse} base`],
-      ['Initiative', _signedNum(initiative), 'DEX'], ['Toucher', _signedNum(weapon.touch), weapon.touchStatLabel],
-      ['Dégâts', weapon.damage, weapon.weapon?.nom || 'Sans arme'], ['Deck', `${deck.used}/${calcDeckMax(n)}`, 'sorts préparés'],
-    ].map(([label, value, sub]) => `<div><small>${label}</small><b>${value}</b><span>${_esc(sub)}</span></div>`).join('')}</section>
-    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Niveau & ressources</h2><p>${statBudget - statSpent >= 0 ? `${plural(statBudget - statSpent, 'point')} à répartir` : `${plural(statSpent - statBudget, 'point')} en trop`}</p></div><label class="npc-rd-level-input">Niveau <input class="npc-inline" type="number" min="1" max="99" value="${Math.max(1, parseInt(n.niveau, 10) || 1)}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="niveau"></label></div>
-      <div class="npc-rd-base-res"><label>PV de base<input class="npc-inline" type="number" min="1" value="${_npcBaseVital(n, 'pv')}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="pvBase"><small>max ${totals.pv}</small></label><label>PM de base<input class="npc-inline" type="number" min="0" value="${_npcBaseVital(n, 'pm')}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="pmBase"><small>max ${totals.pm}</small></label></div>
-      <div class="npc-rd-current-grid">${resource('hp', 'PV actuels · VTT', hp, totals.pv, 'hp')}${resource('pm', 'PM actuels · VTT', pm, totals.pm, 'pmCurrent')}</div>
+  const resource = (kind, title, field) => {
+    const max = totals[kind];
+    const current = _npcCurrentResource(n, field, max);
+    const bonus = [levelBonus[kind] && `${_signedNum(levelBonus[kind])} progression`,
+      equipBonus[kind] && `${_signedNum(equipBonus[kind])} équipement`].filter(Boolean).join(' · ');
+    return `<div class="npc-rd-current" data-kind="${kind}">
+      <div class="npc-rd-res-head">
+        <h3>${title}</h3>
+        <div class="npc-rd-step">
+          <button type="button" aria-label="Retirer 1 ${kind.toUpperCase()}" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="-1" ${current <= 0 ? 'disabled' : ''}>−</button>
+          <input type="number" class="npc-inline" min="0" max="${max}" value="${current}" data-change="npcSetCurrent" aria-label="${kind.toUpperCase()} actuels" data-id="${_esc(n.id)}" data-field="${field}">
+          <span>/ ${max}</span>
+          <button type="button" aria-label="Ajouter 1 ${kind.toUpperCase()}" data-action="npcAdjustCurrent" data-id="${_esc(n.id)}" data-field="${field}" data-delta="1" ${current >= max ? 'disabled' : ''}>+</button>
+        </div>
+        <button type="button" title="Rétablir les ${kind.toUpperCase()} au maximum" aria-label="Rétablir les ${kind.toUpperCase()} au maximum" data-action="npcResetCurrent" data-id="${_esc(n.id)}" data-field="${field}" ${current >= max ? 'disabled' : ''}>${_npcUiIcon('reset')}</button>
+      </div>
+      <div class="npc-rd-meter"><i style="width:${max ? Math.round(current / max * 100) : 0}%"></i></div>
+      <div class="npc-rd-base-res"><label>Base <input class="npc-inline" type="number" min="${kind === 'pv' ? 1 : 0}" value="${bases[kind]}" aria-label="${kind.toUpperCase()} de base" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="${kind}Base"></label>${bonus ? `<small>${bonus}</small>` : ''}</div>
+    </div>`;
+  };
+  return `<section class="npc-rd-current-grid" aria-label="Ressources de la table virtuelle">
+      ${resource('pv', 'Points de vie', 'hp')}
+      ${resource('pm', 'Points de mana', 'pmCurrent')}
     </section>
-    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Caractéristiques</h2><p>Base, progression de niveau et équipement.</p></div></div><div class="npc-rd-stats">${NPC_STATS.map(stat => {
+    <section class="npc-rd-combat-strip" aria-label="Valeurs calculées">${[
+      ['CA', totals.ca, `${bases.ca} de base${equipBonus.ca ? ' · ' + _signedNum(equipBonus.ca) + ' éq.' : ''}`],
+      ['Vitesse', `${totals.vitesse} m`, `${bases.vitesse} de base${equipBonus.vitesse ? ' · ' + _signedNum(equipBonus.vitesse) + ' éq.' : ''}`],
+      ['Initiative', _signedNum(initiative), 'DEX'], ['Toucher', _signedNum(weapon.touch), weapon.touchStatLabel],
+      ['Dégâts', weapon.damage, weapon.weapon?.nom || 'Sans arme'], ['Deck', `${deck.used}/${calcDeckMax(n)}`, 'Sorts préparés'],
+    ].map(([label, value, sub]) => `<div><small>${label}</small><b>${_esc(String(value))}</b><span title="${_esc(sub)}">${_esc(sub)}</span></div>`).join('')}</section>
+    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Caractéristiques</h2><p>${statBudget - statSpent >= 0 ? `${plural(statBudget - statSpent, 'point')} à répartir` : `${plural(statSpent - statBudget, 'point')} en trop`}</p></div><label class="npc-rd-level-input">Niveau <input class="npc-inline" type="number" min="1" max="99" value="${Math.max(1, parseInt(n.niveau, 10) || 1)}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="niveau"></label></div>
+      <div class="npc-rd-stats">${NPC_STATS.map(stat => {
       const base = Number(_npcBaseStats(n)[stat.key]) || 10;
       const lvl = Number(n.statsLevelUps?.[stat.key]) || 0;
-      const eq = computeEquipStatsBonus(n.equipement || {})[stat.key] || 0;
+      const eq = sBonus[stat.key] || 0;
       const total = _npcEffectiveStat(n, stat.key);
-      return `<div><span>${stat.short}</span><b>${total}</b><em>${_modStr(total)}</em><label>base <input class="npc-inline" type="number" min="1" max="30" value="${Math.max(1, base - lvl)}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="statBase:${stat.key}"></label><small>niv. ${_signedNum(lvl)} · éq. ${_signedNum(eq)}</small><div><button type="button" data-action="npcAllocateStat" data-npc-id="${_esc(n.id)}" data-stat="${stat.key}" data-delta="-1" ${lvl <= 0 ? 'disabled' : ''}>−</button><button type="button" data-action="npcAllocateStat" data-npc-id="${_esc(n.id)}" data-stat="${stat.key}" data-delta="1" ${statSpent >= statBudget ? 'disabled' : ''}>＋</button></div></div>`;
+      return `<div title="${_esc(NPC_STAT_LABELS[stat.key])}"><span>${stat.short}</span><b>${total}</b><em>${_modStr(total)}</em><label>Base <input aria-label="${_esc(NPC_STAT_LABELS[stat.key])} de base" class="npc-inline" type="number" min="1" max="30" value="${Math.max(1, base - lvl)}" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="statBase:${stat.key}"></label><small>Équip. ${_signedNum(eq)}</small><div><button type="button" aria-label="Retirer un point de ${NPC_STAT_LABELS[stat.key]}" data-action="npcAllocateStat" data-npc-id="${_esc(n.id)}" data-stat="${stat.key}" data-delta="-1" ${lvl <= 0 ? 'disabled' : ''}>−</button><span>${_signedNum(lvl)}</span><button type="button" aria-label="Ajouter un point de ${NPC_STAT_LABELS[stat.key]}" data-action="npcAllocateStat" data-npc-id="${_esc(n.id)}" data-stat="${stat.key}" data-delta="1" ${statSpent >= statBudget ? 'disabled' : ''}>+</button></div></div>`;
     }).join('')}</div></section>
-    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Équipement</h2><p>Les bonus sont intégrés aux valeurs calculées.</p></div></div>${_renderNpcEquip(n, _npcVitalTotals(n).equip, { dmg: weapon.damage, range: `${weapon.range}c` })}</section>`;
+    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Équipement</h2><p>Les bonus sont intégrés aux valeurs calculées.</p></div></div>${_renderNpcEquip(n, equip)}</section>`;
 }
 
 function _renderNpcSpellsRedesign(n) {
-  return `<section class="npc-rd-card npc-rd-spells"><div class="npc-rd-cardhead"><div><h2>Deck de sorts</h2><p>Même éditeur que les personnages. Seuls les sorts préparés sont utilisables dans le VTT.</p></div></div>${_renderSpellDeck(n, true)}</section>`;
+  return `<section class="npc-rd-card npc-rd-spells"><div class="npc-rd-cardhead"><div><h2>Deck de sorts</h2><p>Seuls les sorts préparés sont disponibles sur la table.</p></div></div>${_renderSpellDeck(n, true)}</section>`;
 }
 
 function _renderNpcBastionPlayer(n) {
@@ -1177,29 +1220,67 @@ function _renderNpcPlayerHistory(n) {
 }
 
 function _renderNpcPlayerSheet(n) {
-  const myChars = _npcMyCharacters();
-  const myRows = _npcCrossRows(n).filter(row => myChars.some(c => c.id === row.character.id));
-  return `<section class="npc-rd-card npc-rd-known"><h2>Ce qu’on sait</h2><p>${_esc(n.description || 'Rien de particulier n’est encore connu.')}</p></section>
+  const overview = `<div class="npc-rd-known">
+    <p>${_esc(n.description || 'Aucune description pour le moment.')}</p>
+    <button type="button" class="npc-rd-outline" data-action="npcSetTab" data-tab="relations">${_npcUiIcon('users')} ${_npcMyCharacters().length ? 'Donner mon avis' : 'Voir les relations'}</button>
+  </div>`;
+  return `${_renderNpcRedesignHeader(n, true, overview)}
     ${_renderNpcPlayerHistory(n)}
-    <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>Toi et ${_esc(n.nom || 'ce PNJ')}</h2><p>Ton ressenti est visible par tout le groupe et par le MJ.</p></div></div>${myRows.length ? myRows.map(row => `<div class="npc-rd-player-relation"><div class="npc-rd-player-relhead"><b>${_esc(row.character.nom || '?')}</b><span>${_renderNpcLevelChip(_npcExceptionLevel(n, row.exception, { player: true }) ?? _affiniteNiveau(n), { inherited: _npcExceptionLevel(n, row.exception, { player: true }) == null })}</span></div>${_renderNpcCrossEditor(n, row.character, row.exception, row.feeling, false)}</div>`).join('') : '<p class="npc-rd-empty">Aucun personnage lié à ce compte.</p>'}</section>
-    ${_renderNpcCrossRelations(n, false)}
     ${_renderNpcBastionPlayer(n)}`;
 }
 
+function _renderNpcMyOpinions(n) {
+  const mine = _npcMyCharacters();
+  const c = _npcOpinionCharacter(mine);
+  if (!c) return '<p class="npc-rd-empty">Aucun de tes personnages ne peut donner son avis pour le moment.</p>';
+  const exception = _npcExceptionFor(n.id, c.id);
+  const personal = _npcExceptionLevel(n, exception, { player: true });
+  const preview = STATE.isAdmin && _npcIsPlayerView();
+  return `<section class="npc-rd-my-feeling">
+    <header>
+      <h2>Mon avis</h2>
+      <span>${preview ? 'Aperçu en lecture seule' : 'Visible par tout le groupe'}</span>
+    </header>
+    <div class="npc-rd-personas" role="group" aria-label="Personnage qui donne son avis">
+      ${mine.map(person => {
+        const src = _charPortraitSrc(person, _playerProfileForChar(person.id, person.nom));
+        const uid = preview ? _npcPreviewUid : STATE.user?.uid;
+        const delegated = _npcCharacterOwnerUid(person) !== uid && person.controlDelegates?.includes(uid);
+        return `<button type="button" data-action="npcFeelingCharacter" data-char-id="${_esc(person.id)}" aria-pressed="${c.id === person.id}">
+          ${src ? `<img src="${_esc(src)}" alt="">` : `<i>${_esc((person.nom || '?')[0])}</i>`}
+          <b>${_esc(person.nom || 'Sans nom')}</b>${delegated ? '<small>Délégué</small>' : ''}
+        </button>`;
+      }).join('')}
+    </div>
+    <div class="npc-rd-player-relhead">${_esc(n.nom || 'Ce PNJ')} envers ${_esc(c.nom || 'ce personnage')} ${_renderNpcLevelChip(personal ?? _affiniteNiveau(n), { inherited: personal == null })}</div>
+    <fieldset ${preview ? 'disabled' : ''}>
+      ${_renderNpcCrossEditor(n, c, exception, _npcFeelingFor(n.id, c), false)}
+    </fieldset>
+  </section>`;
+}
+
+function _npcFeelingCharacter(btn) {
+  const id = btn?.dataset.charId;
+  if (!_npcIsPlayerView() || !_npcMyCharacters().some(c => c.id === id)) return;
+  const section = btn.closest('.npc-rd-my-feeling');
+  const npc = _npcs.find(item => item.id === _activeId);
+  if (!section || !npc) return;
+  _npcFeelingCharId = id;
+  _refreshList({ keepScroll: true });
+  section.outerHTML = _renderNpcMyOpinions(npc);
+  document.querySelector('.npc-rd-personas [aria-pressed="true"]')?.focus({ preventScroll: true });
+}
 
 function _npcSetPanel(panel, { syncRoute = true } = {}) {
-  _npcSheetTab = NPC_ROUTE_ALIASES[panel] || (NPC_ROUTE_SHEET_TABS.includes(panel) ? panel : 'fiche');
-  if (syncRoute) _syncNpcRoute();
-  _refreshActivePanel();
+  _npcSetSheetTab(_npcAllowedTab(panel), { syncRoute });
 }
 
 function _npcSetSheetTab(sheetTab, { syncRoute = true } = {}) {
   if (!NPC_ROUTE_SHEET_TABS.includes(sheetTab)) return;
-  _npcSheetTab = sheetTab;
+  _npcSheetTab = _npcAllowedTab(sheetTab);
   if (syncRoute) _syncNpcRoute();
   _refreshActivePanel();
-  const first = document.querySelector('.npc-rd-body');
-  if (first?.getBoundingClientRect().top < 0) first.scrollIntoView({ block:'start', behavior:'instant' });
+  document.getElementById('npc-detail-panel')?.scrollTo(0, 0);
 }
 
 function _npcCalcChar(n = {}) {
@@ -1240,9 +1321,10 @@ function _getFiltered() {
   if (!playerView && _filterHidden) base = base.filter(n => n.embauchable === false);
   if (!playerView && _filterIncomplete) base = base.filter(n => _npcMissing(n).length > 0);
   if (playerView && _filterMine) {
-    const mine = new Set(_npcMyCharacters().map(c => c.id));
+    const own = _npcMyCharacters();
+    const mine = new Set(own.map(c => c.id));
     base = base.filter(n => _affiPerso.some(a => a.npcId === n.id && mine.has(a.charId) && !a.secret)
-      || _npcMyCharacters().some(c => _npcFeelingFor(n.id, c)));
+      || own.some(c => _npcFeelingFor(n.id, c)));
   }
   if (_filterStatus === 'mort')         base = base.filter(n => n.statut === 'mort');
   else if (_filterStatus === 'disparu') base = base.filter(n => n.statut === 'disparu');
@@ -1277,9 +1359,41 @@ function _revealNpcSelection() {
   else if (box.bottom > frame.bottom) list.scrollTop += box.bottom - frame.bottom;
 }
 
+// Le blur d’un champ déclenche « change » avant le clic sur le bouton voisin.
+// Même une réponse locale de Firestore peut remplacer ce bouton avant le clic.
+// Seul le volet visé attend la fin du geste, jamais l’écriture elle-même.
+let _npcPress = null;
+function _protectNpcPress(event) {
+  if (!event.isPrimary || event.button !== 0) return;
+  const control = event.target.closest?.('button, input, textarea, select, [data-action]');
+  const pane = control?.closest('#npc-register, #npc-detail-panel');
+  if (!pane) return;
+  _npcPress?.finish();
+  const events = new AbortController();
+  const opts = { capture: true, signal: events.signal };
+  const press = { pane, control, finish, refresh: null };
+  _npcPress = press;
+  function finish() {
+    if (_npcPress !== press) return;
+    _npcPress = null;
+    events.abort();
+    if (press.refresh) requestAnimationFrame(() => {
+      // Un clic qui vient de changer de fiche a déjà fait le travail.
+      if (control.isConnected) press.refresh();
+    });
+  }
+  window.addEventListener('click', finish, opts);
+  window.addEventListener('blur', e => { if (e.target === window) finish(); }, opts);
+  window.addEventListener('pointercancel', e => { if (e.pointerId === event.pointerId) finish(); }, opts);
+  window.addEventListener('pointerup', e => {
+    if (e.pointerId === event.pointerId) setTimeout(finish, 0); // glisser hors du bouton, sans clic
+  }, opts);
+}
+
 function _bindNpcRegister() {
   const panel = document.getElementById('npc-register');
   if (!panel) return;
+  panel.closest('.npc-rd-page')?.addEventListener('pointerdown', _protectNpcPress, true);
   _syncNpcSearchControls(_getFiltered());
   if (_npcCompact() && !_activeId) _showNpcRegister(true);
   else requestAnimationFrame(_revealNpcSelection);
@@ -1323,6 +1437,7 @@ function _selectNpcRow(id, { fromSearch = false } = {}) {
 export function selectNpc(id, { syncRoute = true, replace = false } = {}) {
   if (!_npcs.some(item => item.id === id && (!_npcIsPlayerView() || item.embauchable !== false))) return;
   if (_activeId !== id) {
+    document.getElementById('npc-detail-panel')?.scrollTo(0, 0);
     _npcCrossOpen = '';
     _npcCrossSearch = '';
   }
@@ -1354,6 +1469,10 @@ function _npcSearch(val) {
 function _refreshList({ keepScroll = true } = {}) {
   const list = document.getElementById('npc-list-items');
   if (!list) return;
+  if (_npcPress?.pane.contains(list)) {
+    _npcPress.refresh = () => _refreshList({ keepScroll });
+    return;
+  }
   const scrollTop = keepScroll ? list.scrollTop : 0;
   const filtered = _getFiltered();
   _syncNpcSearchControls(filtered);
@@ -1461,10 +1580,11 @@ function _npcGroupEntries(list) {
 function _npcStatusFilters() {
   const playerView = _npcIsPlayerView();
   const all = playerView ? _npcs.filter(n => n.embauchable !== false) : _npcs;
-  const myCharacterIds = new Set(_npcMyCharacters().map(c => c.id));
+  const own = playerView ? _npcMyCharacters() : [];
+  const myCharacterIds = new Set(own.map(c => c.id));
   const linkedToMe = playerView ? all.filter(n => (
     _affiPerso.some(a => a.npcId === n.id && myCharacterIds.has(a.charId) && !a.secret)
-    || _npcMyCharacters().some(c => _npcFeelingFor(n.id, c))
+    || own.some(c => _npcFeelingFor(n.id, c))
   )).length : 0;
   const count = status => status === 'alive'
     ? all.filter(n => n.statut !== 'mort' && n.statut !== 'disparu').length
@@ -1485,11 +1605,12 @@ function _buildListHtml(filtered = _getFiltered()) {
     return `<div class="npc-rd-noresult"><p>Aucun PNJ trouvé.</p><button type="button" data-action="npcClearFilters">Effacer les filtres</button>${STATE.isAdmin && _npcView === 'mj' && _filterSearch.trim() ? `<button type="button" data-action="npcCreateFromSearch">Créer « ${_esc(_filterSearch.trim())} »</button>` : ''}</div>`;
   }
   const groups = _npcGroupEntries(filtered);
+  const persona = _npcIsPlayerView() ? _npcOpinionCharacter(_npcMyCharacters()) : null;
   return `<div class="npc-rd-groups">${groups.map(group => {
     const closed = _npcCollapsedGroups.has(group.key);
     return `<section class="npc-rd-group${closed ? ' is-closed' : ''}">
-      <div class="npc-rd-grouphead"><button type="button" data-action="npcToggleGroup" data-key="${_esc(group.key)}"><span>${closed ? '▸' : '▾'}</span>${group.icon ? `<i>${group.icon}</i>` : ''}<b>${_esc(group.label)}</b><small>${group.items.length}</small></button>${!_npcIsPlayerView() && group.org && group.org !== NO_ORG_KEY ? `<button type="button" class="npc-rd-group-emoji" data-action="npcEditOrgIcon" data-org="${_esc(group.org)}" title="Changer l’emoji">✎</button>` : ''}</div>
-      ${closed ? '' : `<div>${group.items.map(_renderNavItem).join('')}</div>`}
+      <div class="npc-rd-grouphead"><button type="button" data-action="npcToggleGroup" data-key="${_esc(group.key)}"><span>${closed ? '▸' : '▾'}</span>${group.icon ? `<i>${group.icon}</i>` : ''}<b>${_esc(group.label)}</b><small>${group.items.length}</small></button>${!_npcIsPlayerView() && group.org && group.org !== NO_ORG_KEY ? `<button type="button" class="npc-rd-group-emoji" data-action="npcEditOrgIcon" data-org="${_esc(group.org)}" title="Changer l’emoji">${_npcUiIcon('edit')}</button>` : ''}</div>
+      ${closed ? '' : `<div>${group.items.map(n => _renderNavItem(n, persona)).join('')}</div>`}
     </section>`;
   }).join('')}</div>`;
 }
@@ -1890,8 +2011,30 @@ function _renderEquipPickerHtml() {
     </div>`;
 }
 
-function _npcOpenEquipPicker(btn) {
-  if (!STATE.isAdmin || !btn) return;
+// La boutique est déjà mutualisée par le cache de session. Ne jamais amorcer
+// les centaines d'articles à la simple consultation d'un dossier ou d'un combat.
+let _catalogueRequest = 0;
+async function _loadNpcCatalogue(control) {
+  if (_npcIsPlayerView() || !control) return false;
+  const adventure = STATE.adventure?.id;
+  const request = ++_catalogueRequest;
+  const [items, formats, types] = await Promise.all([
+    loadCollection('shop', { throwOnError: true }).catch(() => null),
+    loadWeaponFormats().catch(() => []),
+    loadDamageTypes().catch(() => []),
+  ]);
+  if (request !== _catalogueRequest || !control.isConnected || control.dataset.npcId !== _activeId
+      || STATE.currentPage !== 'npcs' || STATE.adventure?.id !== adventure || _npcIsPlayerView()) return false;
+  _shopItems = (items || []).slice().sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr'));
+  _shopWeapons = _shopItems.filter(_isShopWeapon);
+  _weaponFormats = formats || [];
+  _damageTypes = types || [];
+  if (!items) showNotif('Boutique indisponible. Tu peux toujours créer un équipement personnalisé.', 'warning');
+  return true;
+}
+
+async function _npcOpenEquipPicker(btn) {
+  if (!await _loadNpcCatalogue(btn)) return;
   _equipPickerState = {
     npcId: btn.dataset.npcId || '', slot: btn.dataset.slot || '', q: '', sort: 'name',
     filtersOpen: !window.matchMedia?.('(max-width: 560px)').matches,
@@ -2174,23 +2317,6 @@ async function _npcSaveManualEquip(btn) {
   _refreshActivePanel();
 }
 
-const _npcSlotLabel = (def = {}) => ({
-  'Main principale': 'Main principale',
-  'Main secondaire': 'Main secondaire',
-  'TÃªte': 'Tete',
-  'Torse': 'Torse',
-  'Bottes': 'Bottes',
-  'Amulette': 'Amulette',
-  'Anneau': 'Anneau',
-  'Objet magique': 'Objet magique',
-})[def.slot] || def.slot || '';
-
-const _npcSlotIcon = (def = {}) => {
-  if (def.kind === 'weapon') return def.slot === 'Main secondaire' ? '&#128481;&#65039;' : '&#9876;&#65039;';
-  if (def.kind === 'armor') return '&#129686;';
-  return '&#128142;';
-};
-
 function _npcBonusChips(item = {}, def = {}) {
   const chips = [];
   if (def.kind === 'weapon' && item.format) chips.push({ lbl: item.format, cls: '' });
@@ -2219,11 +2345,6 @@ function _npcDisplayTraits(item = {}) {
     .filter(trait => trait && !['-', '--', '—'].includes(trait));
 }
 
-function _npcTraitHtml(trait) {
-  const long = trait.length > 42 ? ' is-long' : '';
-  return `<span class="trait${long}">${_esc(trait)}</span>`;
-}
-
 function _npcWeaponParts(n, item = {}) {
   const dmgStats = Array.isArray(item.degatsStats) && item.degatsStats.length
     ? item.degatsStats
@@ -2242,124 +2363,49 @@ function _npcWeaponParts(n, item = {}) {
   };
 }
 
-function _renderNpcEquipLikeCharacter(n, equip = {}) {
-  const setData = getArmorSetData({ equipement: equip || {} });
-  const setText = getArmorSetChipText(setData);
-  const weaponDefs = NPC_EQUIP_SLOTS.filter(def => def.kind === 'weapon');
-  const armorDefs = NPC_EQUIP_SLOTS.filter(def => def.kind !== 'weapon');
-  const primarySlot = 'Main principale';
-  const renderWeapon = (def) => {
-    const raw = equip[def.slot] || {};
-    const isDefault = def.slot === primarySlot && !raw.nom;
-    const item = isDefault ? (_npcWeaponInfo(n).weapon || {}) : raw;
-    if (!item.nom && !isDefault) {
-      return `<div class="weap-card npc-weap-card empty" style="opacity:.65;border-style:dashed">
-        <div class="weap-head">
-          <div>
-            <div class="weap-slot">${_npcSlotIcon(def)} ${_esc(_npcSlotLabel(def))}</div>
-            <div class="weap-name muted">- Vide -</div>
-          </div>
-          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Equiper">&#9998;</button>
-        </div>
-      </div>`;
-    }
-    const parts = _npcWeaponParts(n, item);
-    const traits = item.nom ? _npcDisplayTraits(item) : [];
-    const badges = _npcBonusChips(item, def);
-    return `<div class="weap-card npc-weap-card ${def.slot === primarySlot ? 'main' : ''}">
-      <div class="weap-head">
-        <div>
-          <div class="weap-slot">${_npcSlotIcon(def)} ${_esc(_npcSlotLabel(def))}</div>
-          <div class="weap-name">${_esc(item.nom || 'Poings')}${isDefault ? ' <span class="def">par defaut</span>' : ''}</div>
-        </div>
-        <div class="npc-eq-toolbar">
-          ${item.format ? `<span class="weap-format">${_esc(item.format)}</span>` : ''}
-          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Changer">&#9998;</button>
-          ${!isDefault && raw.nom ? `<button type="button" class="weap-edit is-danger" data-action="npcClearEquipSlot" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Vider">X</button>` : ''}
-        </div>
-      </div>
-      <div class="weap-rolls">
-        <div class="weap-roll">
-          <span class="weap-roll-lbl">Toucher</span>
-          <span class="weap-roll-val touch">${_esc(parts.touchRoll)}</span>
-          <span class="weap-roll-sub">${_esc(parts.touchSub)}</span>
-        </div>
-        <div class="weap-rolls-sep"></div>
-        <div class="weap-roll">
-          <span class="weap-roll-lbl">Degats</span>
-          <span class="weap-roll-val dmg">${_esc(parts.damageRoll)}</span>
-          <span class="weap-roll-sub">${_esc(parts.damageSub)}</span>
-        </div>
-      </div>
-      ${badges ? `<div class="weap-badges">${badges}</div>` : ''}
-      ${(parts.range || traits.length || item.particularite) ? `<div class="weap-meta">
-        <span>Portee ${_esc(parts.range)}c</span>
-        ${item.particularite ? `<div class="weap-particularite">${_esc(item.particularite)}</div>` : ''}
-        ${traits.length ? `<div class="weap-traits">${traits.map(_npcTraitHtml).join('')}</div>` : ''}
-      </div>` : ''}
-    </div>`;
-  };
-  const renderArmor = (def) => {
-    const item = equip[def.slot] || {};
-    if (!item.nom) {
-      return `<div class="armor-card empty npc-armor-card">
-        <div class="armor-slot">
-          <span>${_npcSlotIcon(def)} ${_esc(_npcSlotLabel(def))}</span>
-          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Equiper">&#9998;</button>
-        </div>
-        <div class="armor-name muted">- Vide -</div>
-      </div>`;
-    }
-    const typeMeta = def.kind === 'armor' && item.typeArmure ? getArmorTypeMeta(item.typeArmure) : null;
-    const typePill = item.typeArmure
-      ? `<span class="armor-type-pill ${typeMeta?.tone || 'neutral'}" ${typeMeta?.color ? `style="--armor-type-color:${_esc(typeMeta.color)}"` : ''}>${_esc(typeMeta?.label || item.typeArmure)}</span>`
-      : '';
-    const badges = _npcBonusChips(item, def);
+function _renderNpcEquip(n, equip = {}) {
+  const set = getArmorSetData({ equipement: equip });
+  const setText = getArmorSetChipText(set);
+  const slot = def => {
+    const filled = !!equip[def.slot]?.nom;
+    const fallback = !filled && def.slot === 'Main principale';
+    const item = fallback ? (_npcWeaponInfo(n).weapon || {}) : equip[def.slot] || {};
+    const name = fallback ? (item.nom || 'Poings') : item.nom || '';
+    const image = item.image || item.imageUrl;
+    const slotAttrs = `data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}"`;
+    const icon = def.kind === 'weapon' ? 'sword' : def.kind === 'armor' ? 'shield' : 'jewel';
+    const parts = name && def.kind === 'weapon' ? _npcWeaponParts(n, item) : null;
     const traits = _npcDisplayTraits(item);
-    return `<div class="armor-card equipped npc-armor-card">
-      <div class="armor-slot">
-        <span class="armor-slot-name">${_npcSlotIcon(def)} ${_esc(_npcSlotLabel(def))}</span>
-        <span class="armor-slot-right">
-          ${typePill}
-          <button type="button" class="weap-edit" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Changer">&#9998;</button>
-          <button type="button" class="weap-edit is-danger" data-action="npcClearEquipSlot" data-npc-id="${_esc(n.id)}" data-slot="${_esc(def.slot)}" title="Vider">X</button>
-        </span>
+    const type = item.typeArmure && (getArmorTypeMeta(item.typeArmure)?.label || item.typeArmure);
+    return `<article class="npc-rd-slot${name ? '' : ' is-empty'}">
+      <div class="npc-rd-slot-line">
+        <button type="button" class="npc-rd-slot-pick" data-action="npcOpenEquipPicker" ${slotAttrs} title="${filled ? 'Changer' : 'Équiper'} · ${_esc(def.slot)}">
+          <span class="npc-rd-item-thumb">${image ? `<img loading="lazy" decoding="async" src="${_esc(image)}" alt="">` : _npcUiIcon(icon)}</span>
+          <span><small>${_esc(def.slot)}${type ? ` · ${_esc(type)}` : ''}${fallback ? ' · Par défaut' : ''}</small>
+          <b>${_esc(name || 'Équiper')}</b></span>${_npcUiIcon(filled ? 'edit' : 'plus')}
+        </button>
+        ${filled ? `<button type="button" class="npc-rd-slot-clear" title="Déséquiper" aria-label="Déséquiper ${_esc(name)}" data-action="npcClearEquipSlot" ${slotAttrs}>${_npcUiIcon('close')}</button>` : ''}
       </div>
-      <div class="armor-name">${_esc(item.nom)}</div>
-      ${badges ? `<div class="armor-badges">${badges}</div>` : ''}
-      ${traits.length ? `<div class="armor-traits">${traits.map(_npcTraitHtml).join('')}</div>` : ''}
-    </div>`;
+      ${parts ? `<dl class="npc-rd-rolls">
+        <div><dt>Toucher · ${_esc(parts.touchSub)}</dt><dd>${_esc(parts.touchRoll)}</dd></div>
+        <div><dt>Dégâts · ${_esc(parts.damageSub)}</dt><dd>${_esc(parts.damageRoll)}</dd></div>
+        <div><dt>Portée</dt><dd>${plural(parts.range, 'case')}</dd></div>
+      </dl>` : ''}
+      ${filled ? `<div class="npc-rd-slot-bonus">${_npcBonusChips(item, def)}</div>` : ''}
+      ${item.particularite ? `<p>${_esc(item.particularite)}</p>` : ''}
+      ${traits.length ? `<ul>${traits.map(trait => `<li>${_esc(trait)}</li>`).join('')}</ul>` : ''}
+    </article>`;
   };
-  const setBadge = setText ? `<span class="set-badge ${setData.isActive ? 'active' : ''}" title="${_esc(setText)}">
-    <span class="set-badge-ico">&#127793;</span><b>Set ${setData.equippedCount || 0}/${setData.trackedSlots?.length || 0}</b>${setData.isActive ? `<span class="set-badge-fx">${_esc(setText)}</span>` : ''}
-  </span>` : '';
-  return `
-    <div class="npc-eq-block npc-eq-block--character">
-      <div class="section npc-equipment-section npc-equipment-section--weapons">
-        <div class="section-head">
-          <div class="section-title"><span class="ico">&#9876;&#65039;</span> Armes &eacute;quip&eacute;es</div>
-          <button type="button" class="section-action" data-action="npcOpenEquipPicker" data-npc-id="${_esc(n.id)}" data-slot="${_esc(primarySlot)}">+ &Eacute;quiper</button>
-        </div>
-        <div class="weap-grid">${weaponDefs.map(renderWeapon).join('')}</div>
-      </div>
-      <div class="section npc-equipment-section npc-equipment-section--armor">
-        <div class="section-head">
-          <div class="section-title"><span class="ico">&#129686;</span> Armures & Accessoires</div>
-          <div class="armor-section-tools">${setBadge}</div>
-        </div>
-        <div class="armor-grid armor-grid--equipment">${armorDefs.map(renderArmor).join('')}</div>
-        ${setText && !setData.isActive ? `<div class="set-hint">${_esc(setText)}</div>` : ''}
-      </div>
-    </div>`;
-}
-
-function _renderNpcEquip(n, equip, summary) {
-  return _renderNpcEquipLikeCharacter(n, equip, summary);
+  return `<div class="npc-equipment-section">
+    <div class="npc-rd-slots is-weapons">${NPC_EQUIP_SLOTS.filter(d => d.kind === 'weapon').map(slot).join('')}</div>
+    <div class="npc-rd-slots">${NPC_EQUIP_SLOTS.filter(d => d.kind !== 'weapon').map(slot).join('')}</div>
+    ${setText ? `<p class="npc-rd-set${set.isActive ? ' is-active' : ''}"><b>Ensemble ${set.equippedCount || 0}/${set.trackedSlots?.length || 0}</b> ${_esc(setText)}</p>` : ''}
+  </div>`;
 }
 
 // Équipe / retire un objet boutique sur un slot PNJ, recalcule le bonus de stats.
 async function _npcEquipSlot(el) {
-  if (!STATE.isAdmin || !el) return;
+  if (_npcIsPlayerView() || !el || (el.value && !await _loadNpcCatalogue(el))) return;
   await _npcApplyEquipSlot(el.dataset.npcId, el.dataset.slot, el.value);
 }
 
@@ -2395,22 +2441,24 @@ async function _npcApplyEquipSlot(id, slot, itemId, { closePicker = false } = {}
     equip[slot] = built;
   }
   const statsBonus = computeEquipStatsBonus(equip);
-  n.equipement = equip; n.statsBonus = statsBonus;
-  if (await trySave('npcs', id, { equipement: equip, statsBonus })) {
-    showNotif(itemId ? 'Équipement mis à jour.' : 'Emplacement vidé.', 'success');
-  }
-  if (closePicker) closeModal();
+  const picker = closePicker && document.querySelector('.npc-equip-picker');
+  if (!(await trySave('npcs', id, { equipement: equip, statsBonus }))) return;
+  n.equipement = equip;
+  n.statsBonus = statsBonus;
+  if (STATE.currentPage !== 'npcs' || _activeId !== id) return;
+  showNotif(itemId ? 'Équipement mis à jour.' : 'Emplacement vidé.', 'success');
+  if (picker?.isConnected) closeModal();
   _refreshActivePanel();
 }
 
 // ── Vue MJ : tableau condensé de tous les PNJ avec stats ────────────────────
 async function _npcPersistActions(n, actions) {
   const clean = Array.isArray(actions) ? actions.map(a => ({ ...a, actif: true })) : [];
+  if (!(await trySave('npcs', n.id, { actions: clean }))) return;
   n.actions = clean;
-  if (await trySave('npcs', n.id, { actions: clean })) {
-    showNotif('Actions du PNJ mises a jour.', 'success');
-    _refreshActivePanel();
-  }
+  if (STATE.currentPage !== 'npcs' || _activeId !== n.id) return;
+  showNotif('Actions du PNJ mises à jour.', 'success');
+  _refreshActivePanel();
 }
 
 async function _npcEditAction(btn) {
@@ -3400,7 +3448,7 @@ async function _npcSelectPortrait(btn) {
   };
   if (!await trySave('npcs', n.id, patch)) return;
   Object.assign(n, patch);
-  _npcRefreshPortraitManager(n);
+  if (btn.closest('.npc-rd-portrait-manager')) _npcRefreshPortraitManager(n);
   _refreshActivePanel(); _refreshList();
   showNotif('Portrait actif mis à jour sur la fiche et le VTT.', 'success');
 }
@@ -3494,10 +3542,11 @@ async function _npcToggleRecrutable(btn) {
 
 // Sélection d'arme (boutique) en inline.
 async function _npcSetWeapon(el) {
-  if (!STATE.isAdmin) return;
+  if (_npcIsPlayerView() || !el || (el.value && !await _loadNpcCatalogue(el))) return;
   const id = el.dataset.npcId;
   const n = _npcs.find(x => x.id === id); if (!n) return;
   const w = el.value ? _shopWeapons.find(x => x.id === el.value) : null;
+  if (el.value && !w) return;
   const weapon = w ? _serializeShopWeapon(w) : null;
   const combat = weapon ? { weapon, weaponName: weapon.nom || '', damage: weapon.degats || '', range: null } : null;
   n.combat = combat;
@@ -3768,6 +3817,10 @@ async function _npcCreate({ nom = 'Nouveau PNJ', role = '', organisations = null
 function _refreshActivePanel() {
   const panel = document.getElementById('npc-detail-panel');
   if (!panel) return;
+  if (_npcPress?.pane === panel) {
+    _npcPress.refresh = _refreshActivePanel;
+    return;
+  }
 
   // Ne pas casser une édition inline en cours : le watch temps réel se déclenche
   // sur nos propres écritures. Si un champ inline du panneau a le focus, on diffère
@@ -3796,6 +3849,10 @@ function _refreshNpcCrossRelationsSection(npcId = _activeId) {
   const section = document.getElementById('npc-rd-cross-relations');
   const npc = _npcs.find(item => item.id === npcId);
   if (!section || !npc || section.dataset.npcId !== npc.id) return false;
+  if (_npcPress && section.contains(_npcPress.control)) {
+    _npcPress.refresh ??= () => _refreshNpcCrossRelationsSection(npcId);
+    return true;
+  }
 
   const scratch = document.createElement('div');
   scratch.innerHTML = _renderNpcCrossRelations(npc, STATE.isAdmin && !_npcIsPlayerView());
@@ -3816,6 +3873,7 @@ function _refreshNpcCrossRelationsSection(npcId = _activeId) {
 
 function _refreshNpcCrossSummary(npcId, charId) {
   const npc = _npcs.find(item => item.id === npcId);
+  if (npcId !== _activeId) return false;
   const current = document.querySelector(`.npc-rd-cross-summary[data-char-id="${CSS.escape(charId || '')}"]`);
   if (!npc || !current) return false;
   const admin = STATE.isAdmin && !_npcIsPlayerView();
@@ -3865,18 +3923,22 @@ function _refreshNpcAffiUi({ list = false, targeted = false, summary = false, np
 function _npcSetView(btn) {
   if (!STATE.isAdmin) return;
   _npcView = btn?.dataset?.view === 'player' ? 'player' : 'mj';
+  _npcSheetTab = _npcAllowedTab(_npcSheetTab);
   if (_npcView === 'player' && !_npcPreviewUid) _npcPreviewUid = _npcPlayerChoices()[0]?.[0] || '';
+  _npcFeelingCharId = '';
   _clearNpcFilters();
   _npcCrossFilter = 'all';
   _npcCrossSearch = '';
   _npcCrossOpen = '';
   if (_npcView === 'player' && _npcCrossSort === 'discord') _npcCrossSort = 'name';
   _renderPage(document.getElementById('main-content'));
+  _syncNpcRoute({ replace:true });
 }
 
 function _npcSetPreviewPlayer(el) {
   if (!STATE.isAdmin) return;
   _npcPreviewUid = el?.value || '';
+  _npcFeelingCharId = '';
   _filterMine = false;
   _renderPage(document.getElementById('main-content'));
 }
@@ -4259,6 +4321,7 @@ async function _npcSaveFeeling(el) {
   const character = _npcLinkCharacter(charId);
   const n = _npcs.find(item => item.id === npcId);
   if (!character || !n || !field) return;
+  if (STATE.isAdmin && _npcIsPlayerView()) return;
   if (!STATE.isAdmin && !_npcCharacterAssignedToUid(character, STATE.user?.uid)) return;
   const writeKey = _npcWriteKey(npcId, charId);
   const pending = _creatingNpcLinks.get(writeKey);
@@ -4349,32 +4412,32 @@ async function _npcRemoveOrg(btn) {
   if (await trySave('npcs', n.id, { organisations })) { _npcFlashSaved(); _refreshActivePanel(); _refreshList(); }
 }
 
-async function _npcAdjustCurrent(btn) {
-  if (!STATE.isAdmin) return;
-  const n = _npcs.find(item => item.id === btn?.dataset?.id);
-  const field = btn?.dataset?.field;
-  const delta = parseInt(btn?.dataset?.delta, 10) || 0;
-  if (!n || !['hp', 'pmCurrent'].includes(field) || !delta) return;
-  const totals = _npcVitalTotals(n).totals;
-  const max = field === 'hp' ? totals.pv : totals.pm;
-  const current = Number.isFinite(Number(n[field])) ? Number(n[field]) : max;
-  const value = Math.max(0, Math.min(max, current + delta));
-  n[field] = value;
-  if (await trySave('npcs', n.id, { [field]: value })) { _npcFlashSaved(); _refreshActivePanel(); }
+function _npcCurrentResource(n, field, max) {
+  const value = n[field];
+  if (value == null || value === '' || !Number.isFinite(Number(value))) return max;
+  return Math.max(0, Math.min(max, Math.trunc(Number(value))));
 }
 
-async function _npcResetCurrent(btn) {
-  if (!STATE.isAdmin) return;
-  const n = _npcs.find(item => item.id === btn?.dataset?.id);
-  const field = btn?.dataset?.field;
+async function _npcEditCurrent(control, action) {
+  if (_npcIsPlayerView()) return;
+  const n = _npcs.find(item => item.id === control?.dataset?.id);
+  const field = control?.dataset?.field;
   if (!n || !['hp', 'pmCurrent'].includes(field)) return;
   const totals = _npcVitalTotals(n).totals;
-  const value = field === 'hp' ? totals.pv : totals.pm;
+  const max = field === 'hp' ? totals.pv : totals.pm;
+  const current = _npcCurrentResource(n, field, max);
+  const next = action === 'reset' ? max : action === 'step' ? current + Number(control.dataset.delta)
+    : control.value.trim() ? Number(control.value) : current;
+  const value = Number.isFinite(next) ? Math.min(max, Math.max(0, Math.trunc(next))) : current;
+  if (action === 'edit') control.value = String(value);
+  if (value === current) return;
+  const previous = n[field];
   n[field] = value;
-  if (await trySave('npcs', n.id, { [field]: value })) { _npcFlashSaved(); _refreshActivePanel(); }
+  const saved = await trySave('npcs', n.id, { [field]: value });
+  if (saved) _npcFlashSaved();
+  else if (n[field] === value) n[field] = previous;
+  if (n.id === _activeId) _refreshActivePanel();
 }
-
-
 
 export async function deleteAffinitePerso(id) {
   const snapshot = _affiPerso.find(a => a.id === id);
@@ -4395,8 +4458,10 @@ PAGES.npcs = renderNpcs;
 // en mémoire et les abonnements existants, sans remonter la page ni relire Firestore.
 document.addEventListener('app:route-sub-changed', event => {
   if (event.detail?.page !== 'npcs' || !document.querySelector('.npc-rd-page')) return;
+  const editing = document.querySelector('#npc-detail-panel .npc-inline:focus');
   if (!_applyNpcRoute(event.detail.sub)) return;
   event.preventDefault();
+  editing?.blur();
   _refreshList({ keepScroll: true });
   _showNpcRegister(false);
   _revealNpcSelection();
@@ -4444,7 +4509,7 @@ document.addEventListener('keydown', event => {
     _npcCreate();
     return;
   }
-  if (!typing && /^[1-3]$/.test(event.key) && STATE.isAdmin && _npcView === 'mj') {
+  if (!typing && /^[1-4]$/.test(event.key) && (!_npcIsPlayerView() || Number(event.key) <= 2)) {
     event.preventDefault();
     _npcSetSheetTab(NPC_ROUTE_SHEET_TABS[Number(event.key) - 1]);
     return;
@@ -4494,6 +4559,7 @@ registerActions({
   npcShowAllRelations:       (btn) => _npcShowAllRelations(btn),
   npcSetExceptionLevel:      (btn) => _npcSetExceptionLevel(btn),
   npcSetExceptionType:       (btn) => _npcSetExceptionType(btn),
+  npcFeelingCharacter:       (btn) => _npcFeelingCharacter(btn),
   npcSetFeelingLevel:        (btn) => _npcSetFeelingLevel(btn),
   npcSetFeelingSuggestion:   (btn) => _npcSetFeelingSuggestion(btn),
   npcSaveException:          (el) => _npcSaveException(el),
@@ -4501,8 +4567,9 @@ registerActions({
   npcSaveFeeling:            (el) => _npcSaveFeeling(el),
   npcAddOrg:                 (el) => _npcAddOrg(el),
   npcRemoveOrg:              (btn) => _npcRemoveOrg(btn),
-  npcAdjustCurrent:          (btn) => _npcAdjustCurrent(btn),
-  npcResetCurrent:           (btn) => _npcResetCurrent(btn),
+  npcAdjustCurrent:          (btn) => _npcEditCurrent(btn, 'step'),
+  npcResetCurrent:           (btn) => _npcEditCurrent(btn, 'reset'),
+  npcSetCurrent:             (el) => _npcEditCurrent(el, 'edit'),
   npcRelSelect:              (btn) => { const id = btn?.dataset?.affId || null; _npcRelSel = (id && _npcRelSel !== id) ? id : null; _refreshActivePanel(); },
   npcCharPickFilter:         (el)  => { const q = (el.value || '').trim().toLowerCase(); el.closest('.npc-charpick-panel')?.querySelectorAll('.npc-charpick-opt').forEach(o => { o.style.display = o.textContent.toLowerCase().includes(q) ? '' : 'none'; }); },
   npcOpenLinkModal:          (btn) => _npcOpenLinkModal(btn),

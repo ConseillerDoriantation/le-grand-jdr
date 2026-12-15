@@ -9,10 +9,11 @@ const readNpcCss = () => readFile(new URL('../assets/css/npcs.css', import.meta.
 const readVttEffective = () => readFile(new URL('../assets/js/features/vtt/vtt-effective.js', import.meta.url), 'utf8');
 const readVtt = () => readFile(new URL('../assets/js/features/vtt/vtt.js', import.meta.url), 'utf8');
 
-test('les routes PNJ utilisent les trois onglets et redirigent les anciennes valeurs', async () => {
+test('les routes PNJ utilisent les quatre onglets et redirigent les anciennes valeurs', async () => {
   const source = await readNpcs();
-  assert.match(source, /const NPC_ROUTE_SHEET_TABS = \['fiche', 'combat', 'sorts'\]/);
-  assert.match(source, /dossier: 'fiche', relations: 'fiche', chronologie: 'fiche', tactique: 'combat'/);
+  assert.match(source, /const NPC_ROUTE_SHEET_TABS = \['fiche', 'relations', 'combat', 'sorts'\]/);
+  assert.match(source, /dossier: 'fiche', chronologie: 'fiche', tactique: 'combat'/);
+  assert.match(source, /_npcIsPlayerView\(\) && tab !== 'relations' \? 'fiche' : tab/);
   assert.match(source, /return `\$\{id\}\/\$\{safeTab\}`/);
 });
 
@@ -164,8 +165,9 @@ test('une affinité locale ne provoque pas un second rendu au retour Firestore',
 test('la fiche PNJ occupe la largeur disponible et ses onglets restent visibles au scroll', async () => {
   const css = await readNpcCss();
   assert.match(css, /\.main-content > \.npc-rd-page,[\s\S]*max-width: none/);
-  assert.match(css, /\.npc-rd-tabs \{\s*position:\s*sticky;\s*top:\s*var\(--rd-nav\)/);
-  assert.match(css, /\.npc-rd-detail \{ min-width: 0; overflow: visible/);
+  assert.match(css, /\.npc-rd-tabs \{\s*position:\s*sticky;\s*top:\s*0;/);
+  assert.match(css, /\.npc-rd-detail \{[^}]*min-width:\s*0;[^}]*overflow:\s*auto;/);
+  assert.doesNotMatch(css, /\.npc-rd-cross-table\.is-long \{[^}]*overflow:\s*auto/);
 });
 
 test('les statuts, réglages et regards croisés reprennent les composants du handoff', async () => {
@@ -274,11 +276,12 @@ test('un PNJ conserve une galerie bornée et le portrait actif pilote le VTT', a
   assert.match(source, /const NPC_MAX_PORTRAITS = 6/);
   assert.match(source, /function _npcPortraitEntries[\s\S]*n\.portraits[\s\S]*n\.imageUrl/);
   assert.match(source, /function _npcPortraitManagerHtml[\s\S]*npcSelectPortrait[\s\S]*npcDeletePortrait[\s\S]*npcAddPortrait/);
-  assert.match(source, /npc-rd-portrait-manage[\s\S]*data-action="npcSetPhoto"[\s\S]*portraitCount/);
+  assert.match(source, /npc-rd-portrait-manage[\s\S]*data-action="npcSetPhoto"[\s\S]*npc-rd-variants[\s\S]*data-action="npcSelectPortrait"/);
+  assert.match(source, /const portraits = playerView \? \[\] : _npcPortraitEntries\(n\)/);
   assert.match(source, /portraits: nextPortraits, activePortraitId: portrait\.id, imageUrl, imageFull/);
   assert.match(source, /maxBytes: NPC_PORTRAIT_BYTES[\s\S]*maxBytes: NPC_PORTRAIT_FULL_BYTES/);
   assert.match(css, /\.npc-rd-portrait-gallery \{[\s\S]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
-  assert.match(css, /\.npc-rd-portrait-manage \{[\s\S]*position: absolute/);
+  assert.match(css, /\.npc-rd-portrait-manage \{[\s\S]*position:\s*absolute/);
   assert.match(effective, /activeNpcPortrait[\s\S]*n\.activePortraitId[\s\S]*activeNpcPortrait\?\.imageUrl/);
   assert.match(vtt, /function _changedEntityIds[\s\S]*?tokenVisualChanged\(/);
   const npc = {activePortraitId:'a',portraits:[{id:'a',imageUrl:'A'},{id:'b',imageUrl:'B'}]};

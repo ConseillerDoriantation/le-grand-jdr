@@ -11,17 +11,19 @@
 // (cohérent avec bestiary/shop).
 // ══════════════════════════════════════════════════════════════════════════════
 import { makeSortable } from '../shared/sortable-helper.js';
-import { confirmDelete, tryUpsert } from '../shared/crud.js';
+import { confirmDelete } from '../shared/crud.js';
 
 let _ppEditingPlayer = null;
 import { STATE } from '../core/state.js';
 import { navigate } from '../core/navigation.js';
-import { charSession } from '../shared/char-session.js';
-import { onCharacterPagesChange, saveCharacterProfileBio } from '../shared/character-pages.js';
+import { ensureCharacterPage, onCharacterPagesChange, saveCharacterProfileBio } from '../shared/character-pages.js';
 import { characterBiographyHtml } from '../shared/character-biography.js';
-import { PRESENTATION_GROUPS, presentationFlag, presentationGallery, presentationGallerySlots, presentationImageUrl } from '../shared/presentation.js';
+import { PRESENTATION_GROUPS, presentationFlag, presentationIdentity, presentationCropStyle as _portraitStyle, presentationGallery, presentationGallerySlots, presentationImageUrl } from '../shared/presentation.js';
 import { characterPortraitSrc } from '../shared/portraits.js';
-import { loadCollection, updateInCol } from '../data/firestore.js';
+import { openImageLightbox } from '../shared/image-lightbox.js';
+import { resolveAvatarUrl } from '../shared/avatar.js';
+import { getCachedCollection, loadCollection, addToCol, updateInCol } from '../data/firestore.js';
+import { watchPageCollection } from '../shared/realtime.js';
 import { openModal, closeModalDirect, setModalCloseGuard, clearModalCloseGuard } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import PAGES from './pages.js';
@@ -42,7 +44,7 @@ import { bindImageUploadDropZone, uploadJpeg } from '../shared/image-upload.js';
 import { uploadCloudinary, hasCloudinaryConfig, CLOUDINARY_ENABLED } from '../shared/upload-cloudinary.js';
 import { lsJson } from '../shared/local-storage.js';
 import { richTextContentHtml } from '../shared/rich-text.js';
-import { quillEditorHtml, getQuillHtml, bindQuillEditors } from '../shared/rich-text-quill.js';
+import { quillEditorHtml, getQuillHtml, markQuillSaved, bindQuillEditors } from '../shared/rich-text-quill.js';
 import { bindScopedActions } from '../shared/scoped-actions.js';
 import { getEquipmentSlots } from '../shared/equipment-slots.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
@@ -61,18 +63,10 @@ bindScopedActions('pp', ppHandlers);
 const _ACCENT_COLORS = ['#4f8cff','#22c38e','#e8b84b','#ff6b6b','#b47fff','#f59e0b'];
 const _accentColor = (nom = '') => _ACCENT_COLORS[(nom.charCodeAt(0) || 0) % _ACCENT_COLORS.length];
 
-function _plainExcerpt(value = '', max = 150) {
-  const text = String(value || '')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!text) return '';
-  return text.length > max ? `${text.slice(0, max).trim()}...` : text;
-}
 
 function _ppIcon(name, className = 'pp-icon') {
   const icons = {
+    expand: '<path d="M9 3H3v6M15 3h6v6M3 15v6h6M21 15v6h-6"/>',
     search: '<circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>',
     x: '<path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>',
     eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle>',
@@ -122,19 +116,20 @@ let _ppBioCharId = '';
 let _ppSavingPresentation = false;
 let _ppModalConfirm = '';
 let _ppModalCleanup = null;
+let _ppOrigin = null; // édition depuis l’onglet Profil
 const PP_GALLERY_MAX = 12;         // pas de limite stricte de taille : on stocke des URLs
 const PP_GALLERY_UPLOAD = { max: 1600, quality: 0.88 }; // compression avant upload Cloudinary
 const STORE = {
   items:         [],     // dataset assemblé (perso + presentation)
   activeId:      '',     // id de l'item ouvert en fiche (vide = sommaire)
   filterSearch:  '',
-  parties: [], partyId: '',
+  galleryScroll: 0,
+  registerScroll: 0,
+  parties: [], partyId: '', groupsReady:false,
   viewMode:      'gallery', // 'register' | 'gallery' | 'relations'
   detailSection: 'presentation',
   collapsedGroups: {},
   mobileDetail:  false,
-  chroniqueExpanded: {},
-  partenairesExpanded: {},
   presentations: [],
   characters:    [],
   achievements:  [],
@@ -177,18 +172,28 @@ function _missionGroupMemberIds(missionId, currentCharId) {
   return new Set(_missionGroupsForChar(missionId, currentCharId).flat());
 }
 
-// localStorage : ordre fallback hors-ligne (admin réordonne)
-const _LS_KEY = 'pp-ordre';
-const _VIEW_LS_KEY = 'pp-view-state-v2';
-const _getLocalOrdre = () => lsJson.get(_LS_KEY, null);
-const _setLocalOrdre = ids => lsJson.set(_LS_KEY, ids);
-const _savedView = lsJson.get(_VIEW_LS_KEY, {}) || {};
-STORE.activeId = String(_savedView.activeId || '');
-STORE.collapsedGroups = _savedView.collapsedGroups && typeof _savedView.collapsedGroups === 'object'
-  ? _savedView.collapsedGroups
-  : {};
+// Les préférences du registre appartiennent à un compte et à une aventure.
+const _viewScope = () => (STATE.adventure?.id || '') + ':' + (STATE.user?.uid || '');
+const _getLocalOrdre = () => lsJson.get('pp-ordre:' + _viewScope(), null) ?? lsJson.get('pp-ordre', null);
+const _setLocalOrdre = ids => lsJson.set('pp-ordre:' + _viewScope(), ids);
+function _restoreRosterPreferences(scope) {
+  if (STORE.scope === scope) return;
+  STORE.scope = scope;
+  const saved = lsJson.get('pp-view-state:' + scope, {}) || {};
+  STORE.activeId = String(saved.activeId || '');
+  STORE.collapsedGroups = saved.collapsedGroups || {};
+  STORE.relSelectedId = '';
+  STORE.relTableId = null;
+  STORE.relQuery = '';
+  STORE.relMin = 1;
+  STORE.relShowNever = false;
+  STORE.relMode = 'characters';
+  STORE.relSource = 'shared';
+  _relationViewports.clear();
+  _relationLayoutCache.clear();
+}
 function _saveViewState() {
-  lsJson.set(_VIEW_LS_KEY, {
+  lsJson.set('pp-view-state:' + _viewScope(), {
     activeId: STORE.activeId,
     collapsedGroups: STORE.collapsedGroups,
   });
@@ -204,7 +209,8 @@ function _playersRouteSub() {
     if (STORE.relSource === 'declared') return `relations/${STORE.relMode}${selected || '/_'}/declared`;
     return `relations/${STORE.relMode}${selected}`;
   }
-  return STORE.activeId ? `register/${STORE.activeId}` : 'register';
+  const sub = STORE.detailSection && STORE.detailSection !== 'presentation' ? `/${STORE.detailSection}` : '';
+  return STORE.activeId && (STORE.mobileDetail || !(globalThis.innerWidth <= 860)) ? `register/${STORE.activeId}${sub}` : 'register';
 }
 
 function _restorePlayersRoute() {
@@ -212,10 +218,11 @@ function _restorePlayersRoute() {
   if (!_PLAYER_VIEWS.has(view)) return false;
   STORE.viewMode = view;
   STORE.mobileDetail = false;
-  if (view === 'gallery') STORE.partyId = STORE.parties.some(p => p.id === first) ? first : '';
+  if (view === 'gallery') STORE.partyId = !STORE.groupsReady || STORE.parties.some(p => p.id === first) ? first : '';
   if (view === 'register') {
     if (first) STORE.activeId = first;
-    if (_PLAYER_DETAIL_TABS.has(second)) STORE.detailSection = second;
+    STORE.mobileDetail = Boolean(first) && globalThis.innerWidth <= 860;
+    STORE.detailSection = _PLAYER_DETAIL_TABS.has(second) ? second : 'presentation';
   } else if (view === 'relations') {
     STORE.relMode = first === 'players' ? 'players' : 'characters';
     STORE.relSelectedId = second && second !== '_' ? decodeURIComponent(second) : '';
@@ -234,7 +241,8 @@ document.addEventListener('app:route-sub-changed', event => {
   if (event.detail?.page !== 'players' || !_restorePlayersRoute()) return;
   event.preventDefault();
   if (!STORE.items.some(item => item.id === STORE.activeId)) STORE.activeId = STORE.items[0]?.id || '';
-  _refreshView();
+  if (STORE.viewMode === 'register' && !_applyFilters(STORE.items).some(item => item.id === STORE.activeId)) STORE.filterSearch = '';
+  _refreshView({ restoreSection: true });
 });
 const _chroniqueCollator = new Intl.Collator('fr', { numeric: true, sensitivity: 'base' });
 
@@ -272,7 +280,7 @@ function _compareMissionsChronoDesc(a, b) {
 // ══════════════════════════════════════════════════════════════════════════════
 // DONNÉES — assemblage perso × présentation
 // ══════════════════════════════════════════════════════════════════════════════
-const _getStat = (c, k) => Math.min(22, (c?.stats?.[k] || 8) + (c?.statsBonus?.[k] || 0));
+const _getStat = (c, k) => (Number(c?.stats?.[k]) || 8) + (Number(c?.statsBonus?.[k]) || 0);
 
 function _canManageCharacter(char) {
   const uid = STATE.user?.uid || '';
@@ -286,7 +294,7 @@ function _canManageItem(item) {
 }
 
 function _buildRecord(char = null, pres = null) {
-  const nom    = char?.nom || 'Personnage';
+  const nom    = char?.nom?.trim() || pres?.nom?.trim() || 'Personnage';
   const classe = char?.classe?.trim() || pres?.classe?.trim() || '';
   const race   = char?.race?.trim()   || pres?.race?.trim()   || '';
   const profile = STATE.adventure?.memberProfiles?.[char?.uid || pres?.uid];
@@ -300,7 +308,7 @@ function _buildRecord(char = null, pres = null) {
     charId:         pres?.charId || char?.id || '',
     nom, classe, race, joueur,
     ownerUid:       char?.uid || pres?.uid || '',
-    level:          char?.niveau || 1,
+    level:          Number(char?.niveau) || 1,
     subtitle:       [classe, race].filter(Boolean).join(' · '),
     titles:         char?.titres || [],
     imageUrl:       pres?.imageUrl || portrait || '',
@@ -311,7 +319,7 @@ function _buildRecord(char = null, pres = null) {
     // Séparé de char?.photoX/Y pour que le PJ puisse avoir un cadrage différent
     // dans sa fiche perso vs sa card de présentation.
     initials:       _initials(nom),
-    content:        characterBiographyHtml(char, pres),
+    get content() { return characterBiographyHtml(char, pres); },
     // Traits = c.tags (source écrite par l'éditeur V3) ; pres.tags (doc players)
     // n'est qu'un fallback legacy — sinon un tags:[] périmé masquait les traits.
     tags:           Array.isArray(char?.tags) ? char.tags : (pres?.tags || []),
@@ -321,7 +329,7 @@ function _buildRecord(char = null, pres = null) {
     // dépasser la limite Firestore de 1 MiB par document).
     //   { offX, offY, imgW, imgH }  — fractions relatives au viewport 3:4
     cardCrop:       pres?.cardCrop || null,
-    gallery: presentationGallery(pres, char?.photo || ''),
+    gallery: presentationGallery(pres, portrait),
     // Affichage public — flags configurables par presentation
     visible: show('visible'),
     ...Object.fromEntries(_PP_VIS_ENTRIES.map(({ key, def }) => [key, show(key, def)])),
@@ -346,6 +354,7 @@ function _buildDataset(presentations = [], characters = []) {
   const byCharId = new Map(presentations.filter(p => p?.charId).map(p => [p.charId, p]));
   const byName   = new Map();
   presentations.forEach(p => {
+    if (p?.charId || p?.standalone) return; // Ne pas rattacher les homonymes ni les présentations volontairement indépendantes.
     const k = _norm(p?.nom); if (!k) return;
     const b = byName.get(k) || []; b.push(p); byName.set(k, b);
   });
@@ -354,7 +363,7 @@ function _buildDataset(presentations = [], characters = []) {
     let p = byCharId.get(c.id) || null;
     if (!p) {
       const m = byName.get(_norm(c.nom)) || [];
-      p = m.find(x => !usedPresIds.has(x.id)) || null;
+      p = m.find(x => !usedPresIds.has(x.id) && (!x.uid || x.uid === c.uid)) || null;
     }
     if (p?.id) usedPresIds.add(p.id);
     return _buildRecord(c, p);
@@ -379,12 +388,12 @@ function _buildDataset(presentations = [], characters = []) {
 }
 
 function _applyFilters(items) {
-  const s = _norm(STORE.filterSearch);
+  const s = STORE.viewMode === 'relations' ? '' : _norm(STORE.filterSearch);
   const party = STORE.viewMode === 'gallery' && STORE.partyId && STORE.parties.find(p => p.id === STORE.partyId);
   const filtered = items.filter(it => {
     if (party && !party.ids.has(it.charId)) return false;
     if (s) {
-      const hay = _norm([it.nom, it.classe, it.race, it.joueur, (it.tags || []).join(' ')].join(' '));
+      const hay = _norm([it.nom, it.classe, it.race, it.joueur, it.afficherTags ? (it.tags || []).join(' ') : ''].join(' '));
       if (!hay.includes(s)) return false;
     }
     return true;
@@ -467,9 +476,11 @@ function _relationViewport(mode = STORE.relMode) {
 function _clampRelationViewport(viewport) {
   const width = Math.max(280, Math.min(1250, Number(viewport.width) || 1000));
   const height = width * .68;
+  const marginX = 250 + (Math.max(1, _relationRuntimeGraph?.sx || 1) - 1) * 500;
+  const marginY = 170 + (Math.max(1, _relationRuntimeGraph?.sy || 1) - 1) * 340;
   return {
-    x: Math.max(-250, Math.min(1250 - width, Number(viewport.x) || 0)),
-    y: Math.max(-170, Math.min(850 - height, Number(viewport.y) || 0)),
+    x: Math.max(-marginX, Math.min(1000 + marginX - width, Number(viewport.x) || 0)),
+    y: Math.max(-marginY, Math.min(680 + marginY - height, Number(viewport.y) || 0)),
     width,
     height,
   };
@@ -762,42 +773,8 @@ function _relationLayout(graph) {
     point.y = 45 + (point.y - minY) * scale + ((height - 110) - (maxY - minY) * scale) / 2;
   });
 
-  // La simulation de forces rapproche volontairement les partenaires, mais ne
-  // connaît ni les portraits ni la largeur des noms. Cette seconde passe traite
-  // chaque nœud comme une ellipse et garantit une vraie zone de lecture.
-  for (let iteration = 0; iteration < 150; iteration++) {
-    let moved = false;
-    for (let i = 0; i < count; i++) {
-      for (let j = i + 1; j < count; j++) {
-        let dx = points[i].x - points[j].x, dy = points[i].y - points[j].y;
-        const labelA = graph.nodes[i]?.label?.length || 1;
-        const labelB = graph.nodes[j]?.label?.length || 1;
-        const minDx = Math.max(92, Math.min(142, 48 + (labelA + labelB) * 3.1));
-        const minDy = 72;
-        let distance = Math.hypot(dx / minDx, dy / minDy);
-        if (distance >= 1) continue;
-        if (distance < .001) {
-          const angle = ((i * 37 + j * 61) % 360) * Math.PI / 180;
-          dx = Math.cos(angle) * .01;
-          dy = Math.sin(angle) * .01;
-          distance = .001;
-        }
-        const angle = Math.atan2(dy / minDy, dx / minDx);
-        const overlap = (1 - distance) * .52;
-        const pushX = Math.cos(angle) * minDx * overlap;
-        const pushY = Math.sin(angle) * minDy * overlap;
-        points[i].x += pushX; points[i].y += pushY;
-        points[j].x -= pushX; points[j].y -= pushY;
-        moved = true;
-      }
-    }
-    points.forEach(point => {
-      point.x = Math.max(48, Math.min(width - 48, point.x));
-      point.y = Math.max(38, Math.min(height - 62, point.y));
-    });
-    if (!moved) break;
-  }
   const result = new Map(points.map(point => [point.id, { x: point.x, y: point.y }]));
+  if (_relationLayoutCache.size >= 8) _relationLayoutCache.delete(_relationLayoutCache.keys().next().value);
   _relationLayoutCache.set(signature, result);
   return result;
 }
@@ -815,6 +792,8 @@ function _prepareRelationGraph(items) {
     node.bridge = bridgeByNode.get(node.id) || null;
   });
   graph.layout = _relationLayout(graph);
+  graph.baseLayout = graph.layout;
+  graph.sx = graph.sy = 1;
   return graph;
 }
 
@@ -845,12 +824,9 @@ function _playerGroups(items = STORE.items) {
   const groups = new Map();
   items.forEach(item => {
     const key = _playerKey(item);
-    if (!groups.has(key)) groups.set(key, { key, name: item.joueur || 'Sans joueur', items: [], online: false });
+    if (!groups.has(key)) groups.set(key, { key, name: item.joueur || 'Sans joueur', items: [] });
     const group = groups.get(key);
     group.items.push(item);
-    // Le compte courant est forcément en ligne. La page ne crée volontairement
-    // aucun listener Presence supplémentaire (quota Firestore).
-    if (item.ownerUid && item.ownerUid === STATE.user?.uid) group.online = true;
   });
   return [...groups.values()]
     .map(group => ({
@@ -872,38 +848,28 @@ function _playerGroupLabel(group) {
 }
 
 function _playerAvatar(group, cls = '') {
-  return `<span class="pp-player-avatar ${cls}" data-online="${group.online}">${_esc((group.name || '?').charAt(0).toUpperCase())}</span>`;
-}
-
-function _portraitStyle(item) {
-  const cc = item.cardCrop;
-  return cc
-    ? `position:absolute;left:${(Number(cc.offX || 0) * 100).toFixed(2)}%;top:${(Number(cc.offY || 0) * 100).toFixed(2)}%;width:${(Number(cc.imgW || 1) * 100).toFixed(2)}%;height:auto;max-width:none`
-    : 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover';
+  const photo = resolveAvatarUrl(STATE.adventure?.memberProfiles?.[group.key]?.avatarIcon);
+  return `<span class="pp-player-avatar ${cls}" aria-hidden="true">${photo
+    ? `<img src="${_esc(photo)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+    : _esc((group.name || '?').charAt(0).toUpperCase())}</span>`;
 }
 
 function _portrait(item, className = 'pp-register-portrait') {
-  const image = item.imageUrl || item.portraitUrl;
+  const square = className === 'pp-register-portrait' || className.endsWith('-chip-portrait') || className.endsWith('-companion-portrait');
+  const image = (square && item.portraitUrl) || item.imageUrl || item.portraitUrl;
   return `<span class="${className}" style="--pp-accent:${_accentColor(item.nom)}">${image
-    ? `<img src="${_esc(image)}" alt="Portrait de ${_esc(item.nom)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="${_portraitStyle(item)}">`
+    ? `<img src="${_esc(image)}" alt="Portrait de ${_esc(item.nom)}" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="${square ? 'width:100%;height:100%;object-fit:cover' : _portraitStyle(item)}">`
     : `<b>${_esc(item.initials)}</b>`}</span>`;
 }
 
 function _renderRosterTop(items) {
   const groups = _playerGroups(items);
-  const inGallery = STORE.viewMode === 'gallery';
-  const heading = inGallery && STORE.parties.length
-    ? `<select class="pp-party" aria-label="Filtrer par groupe de la Trame" data-pp-action="selectParty" data-pp-on="change">
-      <option value="">Tous les personnages</option>
-      ${STORE.parties.map(p => `<option value="${_esc(p.id)}" ${STORE.partyId === p.id ? 'selected' : ''}>${_esc(p.title)}</option>`).join('')}</select>`
-    : `<h1>${inGallery ? 'Personnages' : STORE.viewMode === 'register' ? 'Registre' : 'Liens du groupe'}</h1>`;
   const views = [
     ['gallery', 'Galerie', 'cards'],
     ['register', 'Registre', 'list'],
     ['relations', 'Liens du groupe', 'relations'],
   ];
   return `<header class="pp-roster-top">
-    <div class="pp-roster-title">${heading}<small>${items.length} personnage${items.length !== 1 ? 's' : ''} · ${groups.length} joueur${groups.length !== 1 ? 's' : ''}${groups.some(g => g.online) ? ` · ${groups.filter(g => g.online).length} en ligne` : ''}</small></div>
     <div class="pp-roster-views" role="tablist" aria-label="Affichage">
       ${views.map(([mode, label, icon]) => {
         const sub = mode === 'register'
@@ -912,44 +878,90 @@ function _renderRosterTop(items) {
         return `<button type="button" role="tab" aria-selected="${STORE.viewMode === mode}" class="${STORE.viewMode === mode ? 'is-active' : ''}" data-pp-action="setViewMode" data-mode="${mode}" data-nav-page="players" data-nav-sub="${_esc(sub)}">${_ppIcon(icon)}<span>${label}</span></button>`;
       }).join('')}
     </div>
-    <span class="pp-roster-spacer"></span>
-    ${STATE.isAdmin ? `<button type="button" class="pp-roster-primary" data-pp-action="newPlayer">${_ppIcon('plus')} Présentation</button>` : ''}
+    <span class="pp-roster-totals">${plural(items.length, 'personnage')} <i>·</i> ${plural(groups.filter(g => g.key !== 'sans-joueur').length, 'joueur')}</span>
+    ${STATE.isAdmin ? `<button type="button" class="pp-roster-primary" data-pp-action="newPlayer" aria-label="Nouvelle présentation">${_ppIcon('plus')}<span>Nouvelle présentation</span></button>` : ''}
   </header>`;
 }
 
+function _bindPartyMenu(menu) {
+  if (!menu) return;
+  menu.addEventListener('toggle', async () => {
+    if (!menu.open) return;
+    if (!STORE.groupsReady) await _loadRosterContext();
+    if (!menu.isConnected || !menu.open) return;
+    const choice = (id, name, subtitle, total) => `<button type="button" value="${_esc(id)}" data-pp-action="selectParty" aria-pressed="${STORE.partyId === id}">
+      <span>${_esc(name)}${subtitle ? `<small>${_esc(subtitle)}</small>` : ''}</span><b>${total}</b></button>`;
+    const list = menu.querySelector('.pp-party-list');
+    list.innerHTML = choice('', 'Tous les groupes', '', STORE.items.length)
+      + (STORE.parties.length
+        ? STORE.parties.map(p => choice(p.id, p.title, p.mission, STORE.items.filter(it => p.ids.has(it.charId)).length)).join('')
+        : '<p>Aucun groupe actif.</p>');
+  });
+  menu.addEventListener('focusout', event => {
+    if (event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+  });
+  menu.addEventListener('keydown', event => {
+    if (!menu.open) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    } else if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault();
+      const options = [...menu.querySelectorAll('button')];
+      const index = options.indexOf(document.activeElement);
+      const next = event.key === 'ArrowDown' ? index + 1 : (index <= 0 ? options.length : index) - 1;
+      options[next % options.length]?.focus();
+    }
+  });
+}
+
 function _renderRosterSearch() {
+  const active = STORE.parties.find(p => p.id === STORE.partyId);
+  const party = STORE.viewMode === 'gallery'
+    ? `<details class="pp-party">
+      <summary title="Filtrer par groupe de la Trame" class="${active ? 'is-selected' : ''}">${_ppIcon('users')}<span>${_esc(active?.title || 'Tous les groupes')}</span>${_ppIcon('chevronDown')}</summary>
+      <div class="pp-party-list" role="group" aria-label="Groupes de la Trame"><p role="status">Chargement…</p></div>
+    </details>`
+    : '';
   return `<div class="pp-roster-filters">
-    <label class="pp-roster-search">${_ppIcon('search')}<input type="search" placeholder="Nom, classe, trait, joueur…" value="${_esc(STORE.filterSearch)}" autocomplete="off" data-pp-action="search" data-pp-on="input"><kbd>/</kbd>${STORE.filterSearch ? `<button type="button" data-pp-action="clearSearch" aria-label="Effacer">${_ppIcon('x')}</button>` : ''}</label>
+    <div class="pp-roster-search">${_ppIcon('search')}<input type="search" data-no-persist-view aria-label="Rechercher un personnage ou un joueur" placeholder="Nom, joueur, classe…" title="Rechercher par nom, joueur, classe, race ou trait" value="${_esc(STORE.filterSearch)}" autocomplete="off" data-pp-action="search" data-pp-on="input"><kbd ${STORE.filterSearch ? 'hidden' : ''}>/</kbd><button type="button" data-pp-action="clearSearch" aria-label="Effacer" ${STORE.filterSearch ? '' : 'hidden'}>${_ppIcon('x')}</button></div>
+    ${party}
   </div>`;
 }
 
-function _renderRegisterList(items) {
-  const row = item => {
-    const subtitle = [item.classe, item.race].filter(Boolean).join(' · ');
+function _registerRows(items) {
+  const row = (item, showOwner = false) => {
+    const subtitle = [item.classe || item.race, showOwner ? item.joueur : item.race].filter(Boolean).join(' · ');
     return `<div class="pp-register-row-wrap" data-pp-id="${_esc(item.id)}">
       <button type="button" class="pp-register-row ${item.id === STORE.activeId ? 'is-selected' : ''}" data-pp-action="selectItem" data-id="${_esc(item.id)}" aria-current="${item.id === STORE.activeId}">
         ${_portrait(item)}
         <span class="pp-register-row-text"><b>${_esc(item.nom)}</b><small>${_esc(subtitle || 'Personnage')}</small></span>
-        <span class="pp-register-marks">${item.char?.isDefault ? `<span class="is-main" title="Personnage principal">${_ppIcon('star')}</span>` : ''}${item.visible === false ? `<span class="is-hidden" title="Masqué aux joueurs">${_ppIcon('lock')}</span>` : ''}<span class="pp-register-level">${Number(item.level) || 1}</span></span>
+        <span class="pp-register-marks">${!showOwner && item.char?.isDefault ? `<span class="is-main" title="Personnage principal">${_ppIcon('star')}</span>` : ''}${item.visible === false ? `<span class="is-hidden" title="Masqué aux joueurs">${_ppIcon('lock')}</span>` : ''}${item.afficherNiveau ? `<span class="pp-register-level">Niv. ${item.level}</span>` : ''}</span>
       </button>
     </div>`;
   };
   const groups = _playerGroups(items);
   const searching = Boolean(STORE.filterSearch.trim());
   const rows = groups.map(group => {
+    if (group.items.length === 1 && group.key !== STATE.user?.uid) return row(group.items[0], true);
     const collapsed = !searching && Boolean(STORE.collapsedGroups[group.key]);
     return `<section class="pp-register-group-block ${collapsed ? 'is-collapsed' : ''}">
-      <button type="button" class="pp-register-group ${group.key === STATE.user?.uid ? 'is-mine' : ''}" data-pp-action="togglePlayerGroup" data-group="${_esc(group.key)}" aria-expanded="${!collapsed}">
-        <span class="pp-register-chevron">${_ppIcon('chevronDown')}</span>${_playerAvatar(group)}<span class="pp-register-group-name">${_esc(_playerGroupLabel(group))}</span><i>${group.online ? 'en ligne' : ''}</i><b>${group.items.length}</b>
+      <button type="button" class="pp-register-group ${group.key === STATE.user?.uid ? 'is-mine' : ''}" data-pp-action="togglePlayerGroup" data-group="${_esc(group.key)}" ${searching ? 'disabled' : ''} aria-expanded="${!collapsed}">
+        <span class="pp-register-chevron">${_ppIcon('chevronDown')}</span>${_playerAvatar(group)}<span class="pp-register-group-name">${_esc(_playerGroupLabel(group))}</span><b>${group.items.length}</b>
       </button>
-      ${collapsed ? '' : group.items.map(row).join('')}
+      ${collapsed ? '' : group.items.map(item => row(item)).join('')}
     </section>`;
   }).join('');
 
+  return rows || `<div class="pp-roster-empty">Aucun personnage.<button type="button" data-pp-action="resetFilters">Réinitialiser les filtres</button></div>`;
+}
+
+function _renderRegisterList(items) {
   return `<aside class="pp-register-rail">
-    <div class="pp-register-tools">${_renderRosterSearch()}<div class="pp-register-toolrow"><span>${items.length} résultat${items.length !== 1 ? 's' : ''}</span></div></div>
-    <div class="pp-register-list" id="pp-register-list">${rows || `<div class="pp-roster-empty">Aucun personnage.<button type="button" data-pp-action="resetFilters">Réinitialiser les filtres</button></div>`}</div>
-    <div class="pp-register-keys"><span><kbd>↑</kbd><kbd>↓</kbd> personnage</span><span><kbd>1</kbd>–<kbd>4</kbd> sections</span><span><kbd>Échap.</kbd> galerie</span></div>
+    <div class="pp-register-tools">${_renderRosterSearch()}</div>
+    <div class="pp-register-list" id="pp-register-list">${_registerRows(items)}</div>
+    <div class="pp-register-keys"><span class="pp-match-count" aria-live="polite">${plural(items.length, 'personnage')}</span><span><kbd>↑</kbd><kbd>↓</kbd> Parcourir</span></div>
   </aside>`;
 }
 
@@ -958,19 +970,27 @@ function _renderVitalBar(label, current, max, cls) {
   return `<div class="pp-detail-vital ${cls}"><div><span>${label}</span><b>${current ?? max}<small>/${max}</small></b></div><i><span style="width:${pct}%"></span></i></div>`;
 }
 
-function _identityRows(item) {
-  return (item.identity || []).map(entry => Array.isArray(entry)
-    ? { key: String(entry[0] || ''), value: String(entry[1] || '') }
-    : { key: String(entry?.k || entry?.key || ''), value: String(entry?.v || entry?.value || '') })
-    .filter(entry => entry.key && entry.value);
+function _biographyMessage(status) {
+  return status === 'error'
+    ? '<div class="pp-presentation-empty">Récit indisponible.<button type="button" data-pp-action="retryBiography">Réessayer</button></div>'
+    : '<p class="pp-mn-hint" role="status">Chargement du récit…</p>';
+}
+
+function _presentationNarrative(item) {
+  if (item.afficherBio && item.charId) {
+    const status = ensureCharacterPage(item.charId);
+    if (status !== 'ready') return _biographyMessage(status);
+  }
+  const empty = `<div class="pp-presentation-empty"><span>${_ppIcon('book')}</span><p>${item.afficherBio ? 'Pas encore de présentation.' : 'Présentation masquée.'}</p>${_canManageItem(item) ? `<button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}">Modifier la présentation</button>` : ''}</div>`;
+  const content = item.afficherBio ? item.content : '';
+  return content?.trim()
+    ? richTextContentHtml({ html: content, className: 'pp-rich-content', fallback: empty })
+    : empty;
 }
 
 function _presentationHtml(item) {
-  const empty = `<div class="pp-presentation-empty"><span>${_ppIcon('book')}</span><p>${item.afficherBio ? 'Pas encore de présentation.' : 'Présentation masquée.'}</p>${_canManageItem(item) ? `<button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}">Modifier la présentation</button>` : ''}</div>`;
-  const narrative = item.afficherBio && item.content?.trim()
-    ? richTextContentHtml({ html: item.content, className: 'pp-rich-content', fallback: empty })
-    : empty;
-  const identity = item.afficherIdentite ? _identityRows(item) : [];
+  const narrative = _presentationNarrative(item);
+  const identity = item.afficherIdentite ? presentationIdentity(item.identity) : [];
   const stats = item.afficherStats ? item.stats || [] : [];
   const best = stats.length ? Math.max(...stats.map(s => Number(s.value) || 0)) : 0;
   const equipment = item.afficherEquip && item.char ? getEquipmentSlots().map(slot => {
@@ -980,8 +1000,8 @@ function _presentationHtml(item) {
   const hasAside = Boolean(identity.length || stats.length || equipment.length);
   return `<div class="pp-presentation-layout${hasAside ? ' has-aside' : ''}"><article class="pp-detail-bio">${narrative}</article>
     ${hasAside ? `<aside class="pp-detail-aside pp-presentation-aside" aria-label="Informations du personnage">
-      ${identity.length ? `<section><h3>Identité</h3><dl>${identity.map(row => `<dt>${_esc(row.key)}</dt><dd>${_esc(row.value)}</dd>`).join('')}</dl></section>` : ''}
-      ${stats.length ? `<section><h3>Caractéristiques</h3><div class="pp-detail-stats">${stats.map(stat => { const mod = getModFromScore(Number(stat.value) || 0); return `<div class="${Number(stat.value) === best ? 'is-best' : ''}" style="--stat:${stat.color || _accentColor(item.nom)}"><span>${_esc(stat.label.slice(0, 3).toUpperCase())}</span><b>${stat.value}</b><em>${modStr(mod)}</em></div>`; }).join('')}</div></section>` : ''}
+      ${identity.length ? `<section><h3>Identité</h3><dl>${identity.map(row => `<dt>${_esc(row.k)}</dt><dd>${_esc(row.v)}</dd>`).join('')}</dl></section>` : ''}
+      ${stats.length ? `<section><h3>Caractéristiques</h3><div class="pp-detail-stats">${stats.map(stat => { const mod = getModFromScore(Number(stat.value) || 0); return `<div class="${Number(stat.value) === best ? 'is-best' : ''}" style="--stat:${stat.color || _accentColor(item.nom)}"><span>${_esc(statShort(stat.key).toUpperCase())}</span><b>${stat.value}</b><em>${modStr(mod)}</em></div>`; }).join('')}</div></section>` : ''}
       ${equipment.length ? `<section><h3>Équipement</h3><ul class="pp-detail-equipment">${equipment.map(row => `<li><span>${_esc(row.slot)}</span><b>${_esc(row.name)}</b></li>`).join('')}</ul></section>` : ''}
     </aside>` : ''}
   </div>`;
@@ -990,8 +1010,26 @@ function _presentationHtml(item) {
 function _missionStatus(mission) {
   const raw = _norm(mission.statut || mission.status || '');
   if (raw.includes('cours') || raw === 'active') return ['active', 'En cours'];
-  if (raw.includes('prev') || raw.includes('plan')) return ['planned', 'Prévue'];
+  if (raw.includes('prev') || raw.includes('plan') || raw.includes('attente')) return ['planned', 'Prévue'];
+  if (raw.includes('echou') || raw === 'failed') return ['failed', 'Échouée'];
   return ['done', 'Terminée'];
+}
+
+// L'état de la tablée prime sur la clôture globale d'une mission.
+function _groupStatus(mission, charId) {
+  const fallback = _missionStatus(mission);
+  if (fallback[0] === 'planned') return fallback;
+  const states = STORE.quests.filter(q => q.missionId === mission.id && q.statut &&
+    q.participants?.some(p => p.charId === charId)).map(_missionStatus);
+  return states.find(([key]) => key === 'active') || states[0] || fallback;
+}
+
+function _chronicleDate(raw) {
+  const key = _chroniqueDateValue(raw);
+  if (!key) return raw || '';
+  const date = new Date(Math.floor(key / 10000), Math.floor(key / 100) % 100 - 1, key % 100);
+  if (date.getDate() !== key % 100 || date.getMonth() + 1 !== Math.floor(key / 100) % 100) return raw;
+  return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 function _missionMembers(mission, currentCharId, items) {
@@ -1000,23 +1038,52 @@ function _missionMembers(mission, currentCharId, items) {
   return [...ids].map(id => items.find(it => it.charId === id)).filter(Boolean);
 }
 
-function _chronicleHtml(item, items) {
-  const missions = _computeRecentMissions(item.charId, Infinity);
-  const achievements = STORE.achievements.filter(a => (a.contributeurs || a.by || []).includes(item.charId));
-  if (!missions.length && !achievements.length) return `<div class="pp-roster-empty">${_ppIcon('book')}<p>Aucune aventure pour l’instant.</p></div>`;
-  return `<div class="pp-detail-columns"><ol class="pp-detail-timeline">${missions.map(mission => {
-    const [statusClass, statusLabel] = _missionStatus(mission);
+function _chronicleHtml(item, items, missions) {
+  const achievements = STORE.achievements.filter(a => item.charId && (a.contributeurs || a.by || []).includes(item.charId));
+  if (!missions.length && !achievements.length) return `<p class="pp-detail-empty">Aucune aventure pour l’instant.</p>`;
+  const rows = missions.map(mission => {
+    const [statusClass, statusLabel] = _groupStatus(mission, item.charId);
     const members = _missionMembers(mission, item.charId, items);
-    return `<li class="${statusClass}"><i></i><div><header><button type="button" class="pp-mission-link" data-pp-action="openChroniqueMission" data-id="${_esc(mission.id)}">${_esc(mission.titre || 'Sans titre')}${_ppIcon('arrowRight')}</button><span>${statusLabel}</span></header>${mission.date ? `<small>${_esc(mission.date)}</small>` : ''}${members.length ? `<div class="pp-detail-chips">${members.map(member => `<button type="button" data-pp-action="selectItem" data-id="${_esc(member.id)}">${_portrait(member, 'pp-detail-chip-portrait')}${_esc(member.nom.split(' ')[0])}</button>`).join('')}</div>` : ''}</div></li>`;
-  }).join('')}</ol><aside class="pp-detail-aside"><section><h3>Hauts-faits · ${achievements.length}</h3>${achievements.length ? `<ul class="pp-detail-achievements">${achievements.map(a => `<li>★ <span>${_esc(a.titre || a.nom || 'Haut-fait')}</span></li>`).join('')}</ul>` : '<p>Aucun pour l’instant.</p>'}</section></aside></div>`;
+    const meta = [mission.acte, _chronicleDate(mission.date), mission.lieu].filter(Boolean);
+    return `<li class="${statusClass}">
+      <button type="button" class="pp-mission-link" data-pp-action="openChroniqueMission" data-id="${_esc(mission.id)}">
+        <span class="pp-mission-cover">${mission.imageUrl ? `<img src="${_esc(mission.imageUrl)}" loading="lazy" decoding="async" alt="">` : _ppIcon('book')}</span>
+        <span class="pp-mission-copy"><b>${_esc(mission.titre || mission.nom || 'Sans titre')}</b><small>${_esc(meta.join(' · '))}</small></span>
+        <span class="pp-mission-status">${statusLabel}</span>${_ppIcon('arrowRight')}
+      </button>
+      ${members.length ? `<div class="pp-detail-chips">${members.map(_memberLink).join('')}</div>` : ''}
+    </li>`;
+  }).join('');
+  return `<div class="pp-detail-columns">
+    ${rows ? `<ol class="pp-detail-timeline">${rows}</ol>` : '<p class="pp-detail-empty">Pas encore de mission en groupe.</p>'}
+    <aside class="pp-detail-aside"><section>
+      <h3>Hauts-faits · ${achievements.length}</h3>
+      ${achievements.length ? `<ul class="pp-detail-achievements">${achievements.map(a => `<li>
+        <button type="button" data-pp-action="openChronicleAchievement" data-id="${_esc(a.id)}">
+          <span class="pp-mission-cover">${a.imageUrl ? `<img src="${_esc(a.imageUrl)}" loading="lazy" decoding="async" alt="">` : _ppIcon('trophy')}</span>
+          <span>${_esc(a.titre || a.nom || 'Haut-fait')}${a.date ? `<small>${_esc(_chronicleDate(a.date))}</small>` : ''}</span>
+        </button>
+      </li>`).join('')}</ul>` : '<p class="pp-detail-empty">Aucun pour l’instant.</p>'}
+    </section></aside>
+  </div>`;
 }
 
-function _companionsHtml(item, items) {
-  const partners = _computeTopAdventurers(item.charId, items, 99);
+function _memberLink(member) {
+  return `<button type="button" data-pp-action="selectItem" data-id="${_esc(member.id)}">
+    ${_portrait(member, 'pp-detail-chip-portrait')}<span>${_esc(member.nom)}</span>
+  </button>`;
+}
+
+function _companionsHtml(item, items, partners) {
   const max = Math.max(1, ...partners.map(p => p.count));
   const met = new Set(partners.map(p => p.item.id));
-  const never = items.filter(other => other.id !== item.id && !met.has(other.id));
-  return `${partners.length ? `<div class="pp-detail-companions">${partners.map(({ item: other, count }) => `<button type="button" data-pp-action="selectItem" data-id="${_esc(other.id)}">${_portrait(other, 'pp-detail-companion-portrait')}<span><b>${_esc(other.nom)}</b><small>${_esc([other.classe, other.joueur].filter(Boolean).join(' · '))}</small></span><em><i><span style="width:${Math.round(count / max * 100)}%"></span></i>${count} aventure${count !== 1 ? 's' : ''}</em></button>`).join('')}</div>` : `<div class="pp-roster-empty">${_ppIcon('users')}<p>N’a encore partagé aucun groupe.</p></div>`}${never.length ? `<section class="pp-detail-never"><h3>Pas encore croisés</h3><div class="pp-detail-chips">${never.map(other => `<button type="button" data-pp-action="selectItem" data-id="${_esc(other.id)}">${_portrait(other, 'pp-detail-chip-portrait')}${_esc(other.nom)}</button>`).join('')}</div></section>` : ''}`;
+  const never = items.filter(other => other.id !== item.id && other.charId && !met.has(other.id));
+  return `${partners.length ? `<div class="pp-detail-companions">${partners.map(({ item: other, count }) => `<button type="button" data-pp-action="selectItem" data-id="${_esc(other.id)}">
+    ${_portrait(other, 'pp-detail-companion-portrait')}
+    <span><b>${_esc(other.nom)}</b><small>${_esc([other.classe, other.joueur].filter(Boolean).join(' · '))}</small></span>
+    <em>${plural(count, 'aventure')}<i><span style="width:${Math.round(count / max * 100)}%"></span></i></em>
+  </button>`).join('')}</div>` : '<p class="pp-detail-empty">Aucune aventure partagée à ce jour.</p>'}
+  ${never.length ? `<details class="pp-detail-never"><summary>Pas encore croisés · ${never.length}</summary><div class="pp-detail-chips">${never.map(_memberLink).join('')}</div></details>` : ''}`;
 }
 
 function _galleryDetailHtml(item) {
@@ -1025,61 +1092,100 @@ function _galleryDetailHtml(item) {
   return photos.length || add ? `<div class="pp-detail-gallery">${photos.map((photo, index) => `<button type="button" data-pp-action="lightbox" data-pres-id="${_esc(item.presentationId || item.id)}" data-idx="${index}"><img src="${_esc(photo.url || photo.thumb)}" alt="Illustration ${index + 1} de ${_esc(item.nom)}" loading="lazy" decoding="async"><span class="theme-night">${photo.isPortrait ? 'Portrait' : `Illustration ${index + 1}`}</span></button>`).join('')}${add}</div>` : `<div class="pp-roster-empty">${_ppIcon('image')}<p>Aucune illustration.</p></div>`;
 }
 
-function _detailSectionHeader(icon, title, count, subtitle) {
-  return `<header class="pp-detail-section-head"><div><h3>${_ppIcon(icon)} ${title}${count != null ? `<em>${count}</em>` : ''}</h3>${subtitle ? `<p>${subtitle}</p>` : ''}</div></header>`;
-}
-
-function _detailSectionsHtml(item, items) {
+function _detailArtwork(item) {
   const photos = item.gallery || [];
-  const missions = _computeRecentMissions(item.charId, Infinity);
-  const partners = _computeTopAdventurers(item.charId, items, 99);
-  const achievements = STORE.achievements.filter(a => (a.contributeurs || a.by || []).includes(item.charId));
-  return `<div class="pp-detail-stack">
-    <section id="pp-section-presentation" class="pp-detail-section" data-detail-section="presentation">${_detailSectionHeader('book', 'Présentation', null, 'Identité, histoire et caractéristiques du personnage.')}${_presentationHtml(item)}</section>
-    <section id="pp-section-gallery" class="pp-detail-section" data-detail-section="gallery">${_detailSectionHeader('image', 'Galerie', photos.length, 'Portraits et illustrations du personnage.')}${_galleryDetailHtml(item)}</section>
-    <section id="pp-section-chronicle" class="pp-detail-section" data-detail-section="chronicle">${_detailSectionHeader('book', 'Chronique', `${missions.length} · ${achievements.length} HF`, 'Missions et hauts-faits vécus par le personnage.')}${_chronicleHtml(item, items)}</section>
-    <section id="pp-section-companions" class="pp-detail-section" data-detail-section="companions">${_detailSectionHeader('users', 'Compagnons', partners.length, 'Personnages rencontrés dans ses groupes d’aventure.')}${_companionsHtml(item, items)}</section>
-  </div>`;
+  const index = Math.max(0, photos.findIndex(photo => photo.isPortrait));
+  const portrait = _portrait(item, 'pp-detail-portrait');
+  const label = _esc(item.nom);
+  return `<figure class="pp-detail-art">
+    ${photos.length ? `<button type="button" class="pp-detail-portrait-button" data-pp-action="lightbox" data-pres-id="${_esc(item.id)}" data-idx="${index}" aria-label="Agrandir le portrait de ${label}">${portrait}<span>${_ppIcon('expand')}</span></button>` : portrait}
+    ${photos.length > 1 ? `<figcaption class="pp-detail-film">${photos.map((photo, i) => `<button type="button" data-pp-action="previewArt" data-idx="${i}" aria-label="Afficher l’illustration ${i + 1}" aria-pressed="${i === index}"><img src="${_esc(photo.thumb || photo.url)}" alt="" decoding="async" loading="lazy"></button>`).join('')}</figcaption>` : ''}
+  </figure>`;
 }
 
-function _renderRegisterDetail(item, items) {
-  if (!item) return `<main class="pp-register-detail"><div class="pp-roster-empty">Sélectionne un personnage.</div></main>`;
-  const index = items.findIndex(it => it.id === item.id);
+function _detailIdentity(item) {
   const group = _playerGroups(STORE.items).find(g => g.key === _playerKey(item));
-  const siblings = group?.items.filter(it => it.id !== item.id) || [];
-  const missions = _computeRecentMissions(item.charId, Infinity);
-  const partners = _computeTopAdventurers(item.charId, items, 99);
-  const tabs = [
-    ['presentation', 'Présentation', 'user', null],
-    ['gallery', 'Galerie', 'image', (item.gallery || []).length],
-    ['chronicle', 'Chronique', 'book', missions.length],
-    ['companions', 'Compagnons', 'users', partners.length],
-  ];
-  const portraitIndex = Math.max(0, (item.gallery || []).findIndex(photo => photo.isPortrait));
-  const portrait = item.gallery?.length
-    ? `<button type="button" class="pp-detail-portrait-button" data-pp-action="lightbox" data-pres-id="${_esc(item.presentationId || item.id)}" data-idx="${portraitIndex}" aria-label="Voir le portrait de ${_esc(item.nom)}">${_portrait(item, 'pp-detail-portrait')}</button>`
-    : _portrait(item, 'pp-detail-portrait');
-  const tags = item.afficherTags ? (item.tags || []) : [];
+  const traits = item.afficherTags ? item.tags || [] : [];
+  const subtitle = [item.classe, item.race, item.afficherNiveau && item.char && `Niveau ${item.level}`].filter(Boolean);
+  return `<header class="pp-detail-identity">
+    <div class="pp-detail-heading">
+      <div class="pp-detail-player">${group && item.joueur ? `${_playerAvatar(group)}<span>Joué par <b>${_esc(group.name)}</b></span>` : ''}
+        ${item.visible === false ? `<span class="pp-private">${_ppIcon('lock')} Masqué</span>` : ''}</div>
+      <h2>${_esc(item.nom)}</h2>
+      ${subtitle.length ? `<p>${subtitle.map(el => `<span>${_esc(el)}</span>`).join('')}</p>` : ''}
+      ${traits.length ? `<div class="pp-detail-tags">${traits.map(tag => `<span>${_esc(tag)}</span>`).join('')}</div>` : ''}
+    </div>
+    ${item.afficherCitation && item.quote?.trim() ? `<blockquote>${_esc(item.quote.trim())}</blockquote>` : ''}
+  </header>`;
+}
+
+function _detailVitals(item) {
   const vitalParts = STATE.isAdmin ? [
     item.afficherPV && item.pvMax != null ? _renderVitalBar('PV', item.pvActuel, item.pvMax, 'is-pv') : '',
     item.afficherPM && item.pmMax != null ? _renderVitalBar('PM', item.pmActuel, item.pmMax, 'is-pm') : '',
     item.afficherCA && item.ca != null ? `<div class="pp-detail-simple"><span>CA</span><b>${item.ca}</b></div>` : '',
     item.afficherOr && item.gold != null ? `<div class="pp-detail-simple"><span>Or</span><b>${item.gold}</b></div>` : '',
   ].filter(Boolean) : [];
-  return `<main class="pp-register-detail">
-    <section class="pp-detail-head" style="--pp-accent:${_accentColor(item.nom)}">
-      <button type="button" class="pp-mobile-list" data-pp-action="mobileBack">${_ppIcon('arrowLeft')} Liste</button>
-      ${portrait}
-      <div class="pp-detail-identity"><div class="pp-detail-name"><h2>${_esc(item.nom)}</h2>${item.visible === false ? `<span>${_ppIcon('lock')} Masqué</span>` : ''}</div><p>${_esc([item.classe, item.race].filter(Boolean).join(' · '))}${item.afficherNiveau ? ` · <b>Niv. ${item.level}</b>` : ''}</p>${group ? `<div class="pp-detail-player">${_playerAvatar(group)}<span>Joué par <b>${_esc(group.name)}</b></span>${siblings.length ? `<span class="pp-detail-siblings">${siblings.map(sibling => `<button type="button" data-pp-action="selectSibling" data-id="${_esc(sibling.id)}" title="${_esc(sibling.nom)}">${_portrait(sibling, 'pp-detail-chip-portrait')}<span>${_esc(sibling.nom)}</span></button>`).join('')}</span>` : ''}</div>` : ''}${tags.length ? `<div class="pp-detail-tags">${tags.map(tag => `<span>${_esc(tag)}</span>`).join('')}</div>` : ''}${item.afficherCitation && item.quote ? `<q>${_esc(item.quote)}</q>` : ''}</div>
-      <div class="pp-detail-actions"><div class="pp-detail-nav"><button type="button" data-pp-action="stepItem" data-step="-1" ${index <= 0 ? 'disabled' : ''}>${_ppIcon('arrowLeft')}</button><span>${index + 1}<i>/</i>${items.length}</span><button type="button" data-pp-action="stepItem" data-step="1" ${index >= items.length - 1 ? 'disabled' : ''}>${_ppIcon('arrowRight')}</button></div>${_canManageItem(item) ? `<div><button type="button" class="is-primary" data-pp-action="openCharacter" data-char-id="${_esc(item.charId)}">${_ppIcon('external')} Fiche de jeu</button><button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}">${_ppIcon('edit')} Modifier</button><button type="button" class="is-icon" data-pp-action="toggleVisible" data-id="${_esc(item.id)}" title="${item.visible === false ? 'Publier' : 'Masquer'}">${_ppIcon(item.visible === false ? 'eyeOff' : 'eye')}</button></div>` : ''}</div>
-    </section>
-    ${vitalParts.length ? `<section class="pp-detail-vitals">${vitalParts.join('')}<span class="pp-detail-mj">${_ppIcon('lock')} Visible MJ uniquement</span></section>` : ''}
-    <nav class="pp-detail-tabs" aria-label="Sections de la fiche">${tabs.map(([key, label, icon, count], tabIndex) => `<button type="button" aria-current="${STORE.detailSection === key ? 'true' : 'false'}" class="${STORE.detailSection === key ? 'is-active' : ''}" data-pp-action="jumpDetailSection" data-section="${key}">${_ppIcon(icon)}${label}${count != null ? `<em>${count}</em>` : ''}<kbd>${tabIndex + 1}</kbd></button>`).join('')}</nav>
-    <div class="pp-detail-panel">${_detailSectionsHtml(item, items)}</div>
+  return vitalParts.length ? `<section class="pp-detail-vitals"><span class="pp-detail-mj" title="Visible du MJ uniquement">${_ppIcon('lock')} MJ</span>${vitalParts.join('')}</section>` : '';
+}
+
+function _detailActions(item, items) {
+  const index = items.findIndex(it => it.id === item.id);
+  const id = _esc(item.id);
+  const publish = item.visible === false ? 'Publier' : 'Masquer';
+  return `<div class="pp-detail-actions">
+    ${_canManageItem(item) ? `<div class="pp-detail-edit">
+      ${item.char ? `<button type="button" data-pp-action="openCharacter" data-char-id="${_esc(item.charId)}" title="Fiche de jeu" aria-label="Fiche de jeu">${_ppIcon('external')}<span>Fiche de jeu</span></button>` : ''}
+      <button type="button" data-pp-action="editItem" data-id="${id}" title="Modifier la présentation" aria-label="Modifier la présentation">${_ppIcon('edit')}<span>Modifier</span></button>
+      <button type="button" data-pp-action="toggleVisible" data-id="${id}" title="${publish} la présentation" aria-label="${publish} la présentation">${_ppIcon(item.visible === false ? 'eyeOff' : 'eye')}</button>
+    </div>` : ''}
+    <div class="pp-detail-nav">
+      <button type="button" data-pp-action="stepItem" data-step="-1" aria-label="Personnage précédent" title="Personnage précédent (↑)" ${index <= 0 ? 'disabled' : ''}>${_ppIcon('arrowLeft')}</button>
+      <span>${index + 1} / ${items.length}</span>
+      <button type="button" data-pp-action="stepItem" data-step="1" aria-label="Personnage suivant" title="Personnage suivant (↓)" ${index >= items.length - 1 ? 'disabled' : ''}>${_ppIcon('arrowRight')}</button>
+    </div>
+  </div>`;
+}
+
+function _renderRegisterDetail(item, items) {
+  if (!item) return `<main class="pp-register-detail"><div class="pp-roster-empty">${_ppIcon('search')}<p>Aucun personnage à afficher.</p></div></main>`;
+  // La recherche ne limite que la liste de gauche, jamais la chronique du personnage.
+  const missions = _computeRecentMissions(item.charId, Infinity);
+  const partners = _computeTopAdventurers(item.charId, STORE.items, Infinity);
+  const tabs = [
+    ['presentation', 'Présentation'],
+    ['gallery', 'Illustrations'],
+    ['chronicle', 'Chronique'],
+    ['companions', 'Compagnons'],
+  ];
+  return `<main class="pp-register-detail" data-character="${_esc(item.id)}" aria-label="${_esc(item.nom)}">
+    <div class="pp-detail-bar">
+      <button type="button" class="pp-mobile-list" data-pp-action="mobileBack" aria-label="Retour à la liste">${_ppIcon('arrowLeft')} Liste</button>
+      <nav class="pp-detail-tabs" aria-label="Sections de la fiche">${tabs.map(([key, label], tabIndex) => `<button type="button" aria-current="${STORE.detailSection === key ? 'true' : 'false'}" class="${STORE.detailSection === key ? 'is-active' : ''}" data-pp-action="jumpDetailSection" data-section="${key}" title="${label} (${tabIndex + 1})">${label}</button>`).join('')}</nav>
+      ${_detailActions(item, items)}
+    </div>
+    <div class="pp-detail-stack">
+      <section id="pp-section-presentation" class="pp-detail-section" data-detail-section="presentation">
+        ${_detailArtwork(item)}
+        ${_detailIdentity(item)}
+        ${_detailVitals(item)}
+        ${_presentationHtml(item)}
+      </section>
+      <section id="pp-section-gallery" class="pp-detail-section" data-detail-section="gallery">
+        <h3>Illustrations <span>${item.gallery.length}</span></h3>${_galleryDetailHtml(item)}
+      </section>
+      <section id="pp-section-chronicle" class="pp-detail-section" data-detail-section="chronicle">
+        <h3>Chronique <span>${missions.length}</span></h3>${_chronicleHtml(item, STORE.items, missions)}
+      </section>
+      <section id="pp-section-companions" class="pp-detail-section" data-detail-section="companions">
+        <h3>Compagnons <span>${partners.length}</span>${item.charId && partners.length ? `<button type="button" data-pp-action="mapCompanions" data-id="${_esc(item.charId)}">${_ppIcon('relations')} Explorer les liens</button>` : ''}</h3>
+        ${_companionsHtml(item, STORE.items, partners)}
+      </section>
+    </div>
   </main>`;
 }
 
-function _renderGalleryScreen(items) {
+function _galleryResults(items) {
   const groupByKey = new Map(_playerGroups(STORE.items).map(group => [group.key, group]));
   const canReorder = STATE.isAdmin;
   const card = item => {
@@ -1087,20 +1193,24 @@ function _renderGalleryScreen(items) {
     const canManage = _canManageItem(item);
     return `<article class="pp-gallery-card ${item.id === STORE.activeId ? 'is-selected' : ''}" data-pp-id="${_esc(item.id)}" style="--pp-accent:${_accentColor(item.nom)}">
       <button type="button" class="pp-gallery-card-open" data-pp-action="openRegister" data-id="${_esc(item.id)}" aria-label="Ouvrir ${_esc(item.nom)}">
-        <span class="pp-gallery-image">${_portrait(item, 'pp-gallery-portrait')}<em>${item.level}</em>${item.visible === false ? `<i title="Masqué">${_ppIcon('lock')}</i>` : ''}${item.char?.isDefault ? `<span class="pp-gallery-main" title="Personnage principal">${_ppIcon('star')}</span>` : ''}${canReorder ? `<span class="pp-gallery-drag" title="Réordonner" aria-label="Réordonner">${_ppIcon('grip')}</span>` : ''}</span>
+        <span class="pp-gallery-image">${_portrait(item, 'pp-gallery-portrait')}${item.afficherNiveau ? `<em>${item.level}</em>` : ''}${item.visible === false ? `<i title="Masqué">${_ppIcon('lock')}</i>` : ''}${item.char?.isDefault ? `<span class="pp-gallery-main" title="Personnage principal">${_ppIcon('star')}</span>` : ''}${canReorder ? `<span class="pp-gallery-drag" title="Réordonner" aria-label="Réordonner">${_ppIcon('grip')}</span>` : ''}</span>
         <span class="pp-gallery-copy"><b>${_esc(item.nom)}</b><small>${_esc([group?.name || item.joueur, item.classe || item.race].filter(Boolean).join(' · '))}</small></span>
       </button>
       ${canManage ? `<span class="pp-gallery-quick-actions"><button type="button" data-pp-action="editItem" data-id="${_esc(item.id)}" title="Modifier ${_esc(item.nom)}" aria-label="Modifier ${_esc(item.nom)}">${_ppIcon('edit')}</button><button type="button" class="${item.visible === false ? 'is-hidden' : ''}" data-pp-action="toggleVisible" data-id="${_esc(item.id)}" title="${item.visible === false ? 'Publier' : 'Masquer'} ${_esc(item.nom)}" aria-label="${item.visible === false ? 'Publier' : 'Masquer'} ${_esc(item.nom)}">${_ppIcon(item.visible === false ? 'eyeOff' : 'eye')}</button></span>` : ''}
     </article>`;
   };
+  return items.length ? `<div id="pp-gallery-grid" class="pp-gallery-grid">${items.map(card).join('')}</div>` : `<div class="pp-roster-empty">Aucun personnage.<button type="button" data-pp-action="resetFilters">Réinitialiser les filtres</button></div>`;
+}
+
+function _renderGalleryScreen(items) {
   return `<div class="pp-gallery-screen">
-    <div class="pp-gallery-toolbar">${_renderRosterSearch()}<div class="pp-gallery-toolbar-row"><span>${items.length} personnage${items.length !== 1 ? 's' : ''}</span>${canReorder ? `<span class="pp-gallery-order-hint">${_ppIcon('grip')} Glisser pour réordonner</span>` : ''}</div></div>
-    ${items.length ? `<div id="pp-gallery-grid" class="pp-gallery-grid">${items.map(card).join('')}</div>` : `<div class="pp-roster-empty">Aucun personnage.<button type="button" data-pp-action="resetFilters">Réinitialiser les filtres</button></div>`}
+    <div class="pp-gallery-toolbar">${_renderRosterSearch()}<div class="pp-gallery-toolbar-row"><span class="pp-match-count" aria-live="polite">${items.length !== STORE.items.length ? plural(items.length, 'résultat') : ''}</span>${STATE.isAdmin ? `<span class="pp-gallery-order-hint">${_ppIcon('grip')} Glisser pour réordonner</span>` : ''}</div></div>
+    <div id="pp-gallery-results">${_galleryResults(items)}</div>
   </div>`;
 }
 
 let _relationRuntimeGraph = null;
-let _relationResizeBound = false;
+let _relationObserver = null;
 
 function _relationPartners(graph, id) {
   return graph.edges.filter(edge => edge.a === id || edge.b === id).map(edge => ({
@@ -1111,7 +1221,7 @@ function _relationPartners(graph, id) {
 }
 
 function _relationNodeRadius(node) {
-  return 13 + Math.min(10, node.deg * .7);
+  return 16 + Math.min(10, node.deg * .74);
 }
 
 function _relationTable(graph, node) {
@@ -1122,18 +1232,48 @@ function _relationTableColor(graph, node) {
   return _relationTable(graph, node)?.color || '#56657a';
 }
 
+function _relationImage(node) {
+  const account = STORE.relMode === 'players' && STATE.adventure?.memberProfiles?.[node.id];
+  return resolveAvatarUrl(account?.avatarIcon) || node.item?.char?.photo || node.item?.portraitUrl || '';
+}
+
+function _relationShortName(node) {
+  const letters = Array.from(node.label);
+  return letters.length > 14 ? letters.slice(0, 13).join('').trimEnd() + '…' : node.label;
+}
+
+function _relationLegend(declared) {
+  return `<details class="pp-rel-key"><summary>Lire la carte</summary>
+    ${declared
+      ? '<p>La flèche indique qui a déclaré le lien. Un trait plein indique un lien réciproque, les pointillés un lien à sens unique. Sélectionne un personnage pour lire chaque point de vue.</p>'
+      : '<p>Une couleur par tablée. Les traits épais indiquent davantage d’aventures partagées. Les pointillés relient les tablées, le point doré signale les personnages qui font le lien entre elles.</p>'}
+  </details>`;
+}
+
 function _relationAvatar(node, className = '') {
   const item = node?.item;
-  const image = item?.char?.photo || '';
+  const image = _relationImage(node);
   const position = `${50 + (Number(item?.photoX) || 0) * 50}% ${50 + (Number(item?.photoY) || 0) * 50}%`;
   return `<span class="pp-rel-avatar ${className}" style="--rel-color:${_relationTableColor(_relationRuntimeGraph, node)}">${image
     ? `<img src="${_esc(image)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="object-position:${position}">`
     : `<b>${_esc(_initials(node?.label || '?'))}</b>`}</span>`;
 }
 
+// Les flèches suivent le bord des portraits même lorsque le zoom compense leur taille.
+function _declaredLine(a, b, pa, pb, unit) {
+  const dx = pb.x - pa.x, dy = pb.y - pa.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const fraction = node => Math.min(.48, (_relationNodeRadius(node) + 4) * unit / length);
+  const from = fraction(a), to = fraction(b);
+  return {
+    x1: (pa.x + dx * from).toFixed(1), y1: (pa.y + dy * from).toFixed(1),
+    x2: (pb.x - dx * to).toFixed(1), y2: (pb.y - dy * to).toFixed(1),
+  };
+}
+
 function _relationSvg(graph) {
   const viewport = _relationViewport();
-  const edges = graph.edges.filter(edge => edge.n >= STORE.relMin).sort((a, b) => a.n - b.n);
+  const edges = graph.edges.slice().sort((a, b) => a.n - b.n);
   const declared = !!graph.declared;
   const edgeHtml = edges.map(edge => {
     const a = graph.nodeById.get(edge.a), b = graph.nodeById.get(edge.b);
@@ -1153,22 +1293,15 @@ function _relationSvg(graph) {
       const aToB = !!dirs[`${edge.a}>${edge.b}`];
       const bToA = !!dirs[`${edge.b}>${edge.a}`];
       const reciprocal = aToB && bToA;
-      // Raccourcir le trait jusqu'au bord des pastilles pour que les flèches soient
-      // visibles (hors des portraits) et pointent bien sur le bon noeud.
-      const dx = pb.x - pa.x, dy = pb.y - pa.y;
-      const len = Math.hypot(dx, dy) || 1;
-      const ux = dx / len, uy = dy / len;
-      const ra = _relationNodeRadius(a) + 4, rb = _relationNodeRadius(b) + 4;
-      const x1 = (pa.x + ux * ra).toFixed(1), y1 = (pa.y + uy * ra).toFixed(1);
-      const x2 = (pb.x - ux * rb).toFixed(1), y2 = (pb.y - uy * rb).toFixed(1);
+      const { x1, y1, x2, y2 } = _declaredLine(a, b, pa, pb, graph.unit || 1);
       return `<g class="pp-rel-edge is-declared" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
       <line class="pp-rel-edge-hit" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="14" vector-effect="non-scaling-stroke"></line>
       <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="2.4" vector-effect="non-scaling-stroke" ${reciprocal ? '' : 'stroke-dasharray="5 3"'}${aToB ? ' marker-end="url(#pp-rel-arrow)"' : ''}${bToA ? ' marker-start="url(#pp-rel-arrow)"' : ''}></line>
     </g>`;
     }
-    const color = sameTable ? _relationTableColor(graph, a) : 'rgba(200,212,232,.55)';
+    const color = sameTable ? _relationTableColor(graph, a) : 'var(--text-muted)';
     return `<g class="pp-rel-edge" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
-      <line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="${color}" stroke-width="${(.8 + edge.n * 1.1).toFixed(1)}" vector-effect="non-scaling-stroke" ${sameTable ? '' : 'stroke-dasharray="4 4"'}></line>
+      <line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="${color}" stroke-width="${Math.min(6, .9 + edge.n * .72).toFixed(1)}" vector-effect="non-scaling-stroke" ${sameTable ? '' : 'stroke-dasharray="4 4"'}></line>
       <g class="pp-rel-edge-label" transform="translate(${midX.toFixed(1)},${midY.toFixed(1)})"><g class="pp-rel-edge-label-visual"><rect x="-11" y="-9" width="22" height="18" rx="9"></rect><text x="0" y="0" dy=".35em">${edge.n}</text></g></g>
     </g>`;
   }).join('');
@@ -1180,17 +1313,17 @@ function _relationSvg(graph) {
     const point = graph.layout.get(node.id);
     if (!point) return '';
     const radius = _relationNodeRadius(node), color = _relationTableColor(graph, node);
-    const image = node.item?.char?.photo || '';
+    const image = _relationImage(node);
     const photoX = Number(node.item?.photoX) || 0, photoY = Number(node.item?.photoY) || 0;
     const portraitAlign = `${photoX < -.18 ? 'xMin' : photoX > .18 ? 'xMax' : 'xMid'}${photoY < -.18 ? 'YMin' : photoY > .18 ? 'YMax' : 'YMid'}`;
     const selected = node.id === STORE.relSelectedId;
     return `<g class="pp-rel-node ${selected ? 'is-selected' : ''}" data-pp-action="relationSelect" data-id="${_esc(node.id)}" tabindex="0" role="button" aria-label="${_esc(`${node.label}, ${node.adv} aventures, ${node.deg} partenaires`)}" transform="translate(${point.x.toFixed(1)},${point.y.toFixed(1)})">
       <g class="pp-rel-node-visual">
-        ${selected ? `<circle class="pp-rel-halo" r="${radius + 7}" stroke="${color}"></circle>` : ''}
+        <circle class="pp-rel-halo" r="${radius + 7}" stroke="${color}"></circle>
         <circle class="pp-rel-node-disc" r="${radius}" fill="color-mix(in srgb, ${color} 26%, #111b2a)" stroke="${color}" stroke-width="${node.secondary ? 1.5 : 2.2}" ${node.secondary ? 'stroke-dasharray="3 2"' : ''}></circle>
         ${image ? `<image href="${_esc(image)}" x="${-radius + 2}" y="${-radius + 2}" width="${(radius - 2) * 2}" height="${(radius - 2) * 2}" preserveAspectRatio="${portraitAlign} slice" clip-path="url(#pp-rel-clip-${index})"></image>` : `<text class="pp-rel-node-initials" dy=".35em" style="font-size:${Math.round(radius * .72)}px">${_esc(_initials(node.label))}</text>`}
         ${node.bridge ? `<circle class="pp-rel-bridge-dot" cx="${(radius * .72).toFixed(1)}" cy="${(-radius * .72).toFixed(1)}" r="5.5"></circle>` : ''}
-        <text class="pp-rel-label" y="${(radius + 14).toFixed(1)}">${_esc(node.label)}</text>
+        <text class="pp-rel-label" y="${(radius + 14).toFixed(1)}">${_esc(_relationShortName(node))}</text>
       </g>
     </g>`;
   }).join('');
@@ -1201,15 +1334,21 @@ function _renderRelationSide(graph) {
   const DECL = !!graph.declared;
   const selected = graph.nodeById.get(STORE.relSelectedId);
   if (selected) {
-    const partners = _relationPartners(graph, selected.id);
-    const met = new Set(partners.map(partner => partner.node.id));
+    const allPartners = _relationPartners(graph, selected.id);
+    const partners = allPartners.filter(p => p.count >= STORE.relMin);
+    const met = new Set(allPartners.map(partner => partner.node.id));
     const never = graph.nodes.filter(node => node.id !== selected.id && !met.has(node.id));
     const table = _relationTable(graph, selected);
     const otherTables = selected.bridge?.tableIds.map(id => graph.tables[id]).filter(Boolean) || [];
     const maxCount = Math.max(1, ...partners.map(partner => partner.count));
     return `<div class="pp-rel-side-head"><button type="button" class="pp-rel-close" data-pp-action="relationClear" aria-label="Fermer">${_ppIcon('x')}</button>${_relationAvatar(selected, 'is-large')}<div><h2>${_esc(selected.label)}</h2><small>${_esc(selected.sub || (STORE.relMode === 'players' ? 'Joueur' : 'Personnage'))}</small></div></div>
-      <div class="pp-rel-kpis"><span><b>${selected.adv}</b> ${DECL ? 'liens' : 'aventures'}</span><span><b>${partners.length}</b> ${DECL ? 'liés' : 'partenaires'}</span><span><b>${never.length}</b> ${DECL ? 'sans lien' : 'jamais croisés'}</span></div>
-      ${table ? `<div class="pp-rel-table-banner" style="--rel-color:${table.color}"><b>Autour de ${_esc(graph.nodeById.get(table.coreId)?.label || selected.label)}</b>${otherTables.length ? `<span>${_ppIcon('relations')} fait le pont avec ${otherTables.map(other => `<button type="button" data-pp-action="relationTable" data-table="${other.id}">Autour de ${_esc(graph.nodeById.get(other.coreId)?.label || '')}</button>`).join(', ')}</span>` : ''}</div>` : ''}
+      <button type="button" class="pp-rel-open" data-pp-action="relationOpen">Ouvrir la fiche ${_ppIcon('arrowRight')}</button>
+      <div class="pp-rel-kpis">${DECL
+        ? `<span><b>${allPartners.length}</b>Relations</span><span><b>${allPartners.filter(p => p.count >= 2).length}</b>Réciproques</span>`
+        : `<span><b>${selected.adv}</b>Aventures</span><span><b>${allPartners.length}</b>Partenaires</span>`}
+        <span><b>${never.length}</b>${DECL ? 'Sans lien' : 'Non croisés'}</span>
+      </div>
+      ${table && !DECL ? `<div class="pp-rel-table-banner" style="--rel-color:${table.color}"><b>Autour de ${_esc(graph.nodeById.get(table.coreId)?.label || selected.label)}</b>${otherTables.length ? `<span>${_ppIcon('relations')} fait le pont avec ${otherTables.map(other => `<button type="button" data-pp-action="relationTable" data-table="${other.id}">Autour de ${_esc(graph.nodeById.get(other.coreId)?.label || '')}</button>`).join(', ')}</span>` : ''}</div>` : ''}
       <h3>${DECL ? 'Liens déclarés' : 'Joue le plus avec'}</h3>
       <div class="pp-rel-partners${DECL ? ' is-declared' : ''}">${partners.map(partner => {
         const detail = DECL
@@ -1225,35 +1364,54 @@ function _renderRelationSide(graph) {
           : `<em><i><span style="width:${partner.count / maxCount * 100}%"></span></i>${partner.count}</em>`;
         return `<button type="button" class="${DECL ? '' : (partner.count < STORE.relMin ? 'is-weak' : '')}" data-pp-action="relationSelect" data-id="${_esc(partner.node.id)}">${_relationAvatar(partner.node, 'is-small')}<span><b>${_esc(partner.node.label)}</b><small>${_esc(partner.node.sub)}</small></span>${detail}</button>`;
       }).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré.' : 'Aucune aventure partagée.'}</p>`}</div>
-      ${never.length ? `<button type="button" class="pp-rel-never-toggle" data-pp-action="relationNever">${STORE.relShowNever ? 'Masquer' : 'Voir'} les ${never.length} jamais croisés</button>${STORE.relShowNever ? `<div class="pp-rel-chips">${never.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">${_esc(node.label)}</button>`).join('')}</div>` : ''}` : ''}
-      <button type="button" class="pp-rel-open" data-pp-action="relationOpen">Ouvrir la fiche ${_ppIcon('arrowRight')}</button>`;
+      ${never.length ? `<button type="button" class="pp-rel-never-toggle" data-pp-action="relationNever">${STORE.relShowNever ? 'Masquer' : 'Voir'} les ${never.length} ${DECL ? 'sans lien' : 'jamais croisés'}</button>${STORE.relShowNever ? `<div class="pp-rel-chips">${never.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">${_esc(node.label)}</button>`).join('')}</div>` : ''}` : ''}
+      ${_relationLegend(DECL)}`;
   }
 
-  const links = graph.edges.filter(edge => edge.n >= STORE.relMin).length;
-  const duos = [...graph.edges].sort((a, b) => b.n - a.n || a.a.localeCompare(b.a)).slice(0, 6);
-  const bridges = graph.nodes.filter(node => node.bridge).sort((a, b) => b.bridge.count - a.bridge.count || b.w - a.w).slice(0, 4);
-  return `<p class="pp-rel-lead">${DECL
-      ? `<b>${links}</b> lien${links > 1 ? 's' : ''} déclaré${links > 1 ? 's' : ''}. Trait plein = réciproque, pointillé = à sens unique ; la couleur donne le sentiment.`
-      : `<b>${links}</b> liens sur ${graph.total} paires possibles. ${STORE.relMode === 'players' ? 'Les joueurs' : 'Les personnages'} se regroupent naturellement en tablées : chaque couleur en est une.`}</p>
-    <h3>Tablées</h3>
-    <div class="pp-rel-tables">${graph.tables.map(table => {
-      const core = graph.nodeById.get(table.coreId);
-      const members = table.memberIds.map(id => graph.nodeById.get(id)).filter(Boolean);
-      return `<button type="button" class="${STORE.relTableId === table.id ? 'is-active' : ''}" data-pp-action="relationTable" data-table="${table.id}" style="--rel-color:${table.color}"><i></i><span><b>Autour de ${_esc(core?.label || '')}</b><small>${members.length} ${STORE.relMode === 'players' ? 'joueurs' : 'personnages'} · ${table.internal} participations communes</small></span><em>${members.slice(0, 5).map(node => `<i>${_esc(_initials(node.label))}</i>`).join('')}${members.length > 5 ? `<i>+${members.length - 5}</i>` : ''}</em></button>`;
-    }).join('') || '<p class="pp-rel-muted">Pas encore assez de liens pour former une tablée.</p>'}</div>
-    <h3>${DECL ? 'Liens marquants' : 'Duos les plus soudés'}</h3>
-    <div class="pp-rel-duos${DECL ? ' is-declared' : ''}">${duos.map(edge => {
-      const aLabel = _esc(graph.nodeById.get(edge.a)?.label || ''), bLabel = _esc(graph.nodeById.get(edge.b)?.label || '');
-      if (DECL) {
-        // En-tête « A ↔ B » (plein = réciproque, pointillé = sens unique) puis une
-        // ligne par sens déclaré, chacune « <qui> : <ce qu'il a mis> ».
-        const rows = _declaredDirections(edge, graph).map(d =>
-          `<span class="pp-rel-dir" style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}"><i></i><span class="pp-rel-dir-who">${_esc(d.fromLabel)} <span class="pp-rel-dir-arrow">→</span> ${_esc(d.toLabel)}</span><b>${_esc(d.label)}</b></span>`).join('');
-        return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span class="pp-rel-duo-head">${aLabel} <i class="${edge.n >= 2 ? 'is-recip' : 'is-oneway'}"></i> ${bLabel}</span><em class="pp-rel-dirs">${rows}</em></button>`;
-      }
-      return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(edge.a)}"><span>${aLabel}</span><i></i><span>${bLabel}</span><em>${plural(edge.n, 'aventure')}</em></button>`;
-    }).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré pour le moment.' : 'Aucun duo pour le moment.'}</p>`}</div>
-    ${bridges.length ? `<h3>${_ppIcon('relations')} Ponts entre tablées</h3><div class="pp-rel-chips">${bridges.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}"><i></i>${_esc(node.label)}</button>`).join('')}</div><p class="pp-rel-muted">Ces ${STORE.relMode === 'players' ? 'joueurs' : 'personnages'} ont partagé des aventures avec plusieurs tablées.</p>` : ''}`;
+  return _relationSummary(graph) + _relationLegend(DECL);
+}
+
+function _relationSummary(graph) {
+  const declared = Boolean(graph.declared);
+  const links = graph.edges.filter(edge => edge.n >= STORE.relMin);
+  const duos = links.slice().sort((a, b) => b.n - a.n || a.a.localeCompare(b.a));
+  const bridges = graph.nodes.filter(node => node.bridge).sort((a, b) => b.bridge.count - a.bridge.count || b.w - a.w);
+  const unit = STORE.relMode === 'players' ? 'joueur' : 'personnage';
+  const query = _norm(STORE.relQuery);
+  if (query || STORE.relTableId != null) {
+    const group = graph.tables[STORE.relTableId];
+    const nodes = graph.nodes.filter(node => query
+      ? _norm(`${node.label} ${node.sub}`).includes(query)
+      : group?.memberIds.includes(node.id));
+    return `<header class="pp-rel-summary"><h2>${query ? 'Résultats' : 'Tablée'}</h2><button type="button" class="pp-rel-close" data-pp-action="relationClear" aria-label="Effacer le filtre">${_ppIcon('x')}</button></header>
+      <p class="pp-rel-muted">${plural(nodes.length, unit)}</p><div class="pp-rel-partners">
+      ${nodes.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">
+        ${_relationAvatar(node)}<span><b>${_esc(node.label)}</b><small>${_esc(node.sub)}</small></span>${_ppIcon('arrowRight')}
+      </button>`).join('') || '<p class="pp-rel-muted">Aucun résultat. Essaie un autre nom.</p>'}</div>`;
+  }
+  return `<header class="pp-rel-summary"><h2>${declared ? 'Liens déclarés' : 'Vue du groupe'}</h2></header>
+    <p class="pp-rel-muted">${plural(graph.nodes.length, unit)} · ${plural(links.length, 'lien')}${STORE.relMin > 1 ? ' après filtre' : ''}</p>
+    ${!declared && graph.tables.length ? `<h3>Tablées</h3>
+      <div class="pp-rel-tables">${graph.tables.map(table => {
+        const core = graph.nodeById.get(table.coreId);
+        const members = table.memberIds.map(id => graph.nodeById.get(id)).filter(Boolean);
+        return `<button type="button" data-pp-action="relationTable" data-table="${table.id}" style="--rel-color:${table.color}">
+          <i></i><span><b>Autour de ${_esc(core?.label || '')}</b><small>${plural(members.length, unit)}</small></span>
+          <em>${members.slice(0, 3).map(node => _relationAvatar(node, 'is-stack')).join('')}${members.length > 3 ? `<i>+${members.length - 3}</i>` : ''}</em>
+        </button>`;
+      }).join('')}</div>` : ''}
+    <h3>${declared ? 'Relations' : 'Duos les plus fréquents'}</h3>
+    <div class="pp-rel-duos">${duos.slice(0, declared ? duos.length : 6).map(edge => {
+      const a = graph.nodeById.get(edge.a), b = graph.nodeById.get(edge.b);
+      const names = `${a.label} · ${b.label}`;
+      return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(a.id)}" title="${_esc(names)}">
+        <span class="pp-rel-pair">${_relationAvatar(a, 'is-stack')}${_relationAvatar(b, 'is-stack')}</span>
+        <span class="pp-rel-names"><b>${_esc(names)}</b>${declared
+          ? _declaredDirections(edge, graph).map(d => `<small class="pp-rel-dir" style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}"><i></i>${_esc(d.fromLabel)} : ${_esc(d.label)}</small>`).join('')
+          : `<small>${plural(edge.n, 'aventure')}</small>`}</span>${_ppIcon('arrowRight')}
+      </button>`;
+    }).join('') || '<p class="pp-rel-muted">Aucun duo pour ce filtre.</p>'}</div>
+    ${!declared && bridges.length ? `<h3>Ponts entre tablées</h3><div class="pp-rel-chips">${bridges.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">${_relationAvatar(node, 'is-stack')}${_esc(node.label)}</button>`).join('')}</div>` : ''}`;
 }
 
 function _renderRelationsScreen(items) {
@@ -1261,22 +1419,122 @@ function _renderRelationsScreen(items) {
   _relationRuntimeGraph = graph;
   if (STORE.relSelectedId && !graph.nodeById.has(STORE.relSelectedId)) STORE.relSelectedId = '';
   if (STORE.relTableId !== null && !graph.tables[STORE.relTableId]) STORE.relTableId = null;
+  const declared = graph.declared === true;
+  const players = STORE.relMode === 'players';
+  const max = declared ? 2 : Math.max(1, ...graph.edges.map(edge => edge.n));
+  STORE.relMin = Math.min(max, STORE.relMin);
   return `<div class="pp-relations-screen">
     <main class="pp-relations-main">
       <div class="pp-relations-bar">
-        <div class="pp-relations-segment" role="group" aria-label="Source des liens"><button type="button" class="${STORE.relSource === 'shared' ? 'is-active' : ''}" data-pp-action="relationSource" data-source="shared" title="Liens déduits des aventures jouées ensemble">Aventures partagées</button><button type="button" class="${STORE.relSource === 'declared' ? 'is-active' : ''}" data-pp-action="relationSource" data-source="declared" title="Liens saisis sur les fiches (onglet Relations)">Liens déclarés</button></div>
-        ${STORE.relSource === 'declared' ? '' : `<div class="pp-relations-segment" role="group" aria-label="Type de réseau"><button type="button" class="${STORE.relMode === 'characters' ? 'is-active' : ''}" data-pp-action="relationMode" data-mode="characters">Personnages</button><button type="button" class="${STORE.relMode === 'players' ? 'is-active' : ''}" data-pp-action="relationMode" data-mode="players">Joueurs</button></div>`}
-        <label class="pp-relations-search">${_ppIcon('search')}<input type="search" placeholder="Trouver un ${STORE.relSource === 'declared' || STORE.relMode !== 'players' ? 'personnage' : 'joueur'}…" value="${_esc(STORE.relQuery)}" autocomplete="off" data-pp-action="relationSearch" data-pp-on="input"></label>
-        ${STORE.relSource === 'declared'
-          ? `<label class="pp-relations-min"><span>Afficher</span><input type="range" min="1" max="2" step="1" value="${Math.min(STORE.relMin, 2)}" data-pp-action="relationMin" data-pp-on="input"><output>${STORE.relMin >= 2 ? 'réciproques' : 'tous'}</output></label>`
-          : `<label class="pp-relations-min"><span>Liens d’au moins</span><input type="range" min="1" max="4" step="1" value="${STORE.relMin}" data-pp-action="relationMin" data-pp-on="input"><output>${plural(STORE.relMin, 'aventure')}</output></label>`}
+        <div class="pp-relations-segment" role="group" aria-label="Source des liens">
+          <button type="button" aria-pressed="${!declared}" data-pp-action="relationSource" data-source="shared" title="Aventures jouées dans les mêmes groupes">Aventures partagées</button>
+          <button type="button" aria-pressed="${declared}" data-pp-action="relationSource" data-source="declared" title="Liens saisis sur les fiches des personnages">Liens déclarés</button>
+        </div>
+        <div class="pp-relations-search">${_ppIcon('search')}
+          <input type="search" data-no-persist-view aria-label="Rechercher dans les liens" placeholder="${players ? 'Chercher un joueur…' : 'Chercher un personnage…'}" value="${_esc(STORE.relQuery)}" autocomplete="off" data-pp-action="relationSearch" data-pp-on="input">
+        </div>
       </div>
-      <div class="pp-relations-stage" data-pp-action="relationClear">${graph.nodes.length ? _relationSvg(graph) : '<div class="pp-roster-empty">Aucun personnage à afficher.</div>'}<div class="pp-relations-zoom" aria-label="Navigation dans le réseau"><button type="button" data-pp-action="relationZoom" data-factor="1.25" aria-label="Dézoomer">−</button><button type="button" data-pp-action="relationResetView" aria-label="Recentrer le réseau" title="Recentrer">${_ppIcon('reset')}</button><button type="button" data-pp-action="relationZoom" data-factor="0.8" aria-label="Zoomer">+</button></div><div class="pp-relations-legend">${STORE.relSource === 'declared'
-      ? `<span><i class="is-arrows"></i>flèche = sens du lien</span><span><i class="is-solid"></i>réciproque</span><span><i class="is-dashed"></i>à sens unique</span><span><i class="is-weight" style="background:#5dd5a8"></i>vert = amical</span><span><i class="is-weight" style="background:#ff8ca7"></i>rouge = hostile</span>`
-      : `<span><i class="is-solid"></i>même tablée</span><span><i class="is-dashed"></i>entre tablées</span><span><i class="is-weight"></i>épaisseur = aventures partagées</span><span><i class="is-bridge"></i>pont</span>${STORE.relMode === 'characters' ? '<span><i class="is-secondary"></i>perso secondaire</span>' : ''}`}</div><div class="pp-rel-tooltip theme-night" role="tooltip"></div></div>
+      <div class="pp-relations-stage" data-pp-action="relationClear">
+        ${graph.nodes.length ? _relationSvg(graph) : '<div class="pp-roster-empty">Aucun personnage à afficher.</div>'}
+        <div class="pp-rel-tooltip theme-night" role="tooltip"></div>
+      </div>
+      <div class="pp-rel-controls">
+        ${declared ? `<button type="button" data-pp-action="relationMutual" aria-pressed="${STORE.relMin === 2}">${_ppIcon('relations')} Réciproques uniquement</button>`
+          : `<div class="pp-relations-segment" role="group" aria-label="Type de réseau">
+            <button type="button" aria-pressed="${!players}" data-pp-action="relationMode" data-mode="characters">Personnages</button>
+            <button type="button" aria-pressed="${players}" data-pp-action="relationMode" data-mode="players">Joueurs</button>
+          </div>
+          <label class="pp-relations-min"><span>Minimum</span><input aria-label="Nombre minimum d’aventures partagées" type="range" min="1" max="${max}" step="1" value="${STORE.relMin}" data-pp-action="relationMin" data-pp-on="input" ${max === 1 ? 'disabled' : ''}><output>${plural(STORE.relMin, 'aventure')}</output></label>`}
+        <div class="pp-relations-zoom" aria-label="Navigation dans le réseau">
+          <button type="button" data-pp-action="relationZoom" data-factor="1.25" aria-label="Dézoomer">−</button>
+          <button type="button" data-pp-action="relationResetView" aria-label="Recentrer le réseau" title="Recentrer le réseau">${_ppIcon('reset')} <span>100 %</span></button>
+          <button type="button" data-pp-action="relationZoom" data-factor="0.8" aria-label="Zoomer">+</button>
+        </div>
+      </div>
     </main>
-    <aside class="pp-relations-side">${_renderRelationSide(graph)}</aside>
+    <button type="button" class="pp-rel-drawer" data-pp-action="relationDetails" aria-expanded="false" aria-controls="pp-rel-side">
+      ${_ppIcon('relations')}<b>Vue du groupe</b><span>Détails</span>${_ppIcon('chevronDown')}
+    </button>
+    <aside id="pp-rel-side" class="pp-relations-side">${_renderRelationSide(graph)}</aside>
   </div>`;
+}
+
+// Repère 1000 × 680. Écarter les noms à l’ouverture et au redimensionnement,
+// jamais pendant le déplacement. Les portraits gardent leurs proportions.
+function _spreadRelationNodes(graph, stageWidth, stageHeight) {
+  const scale = Math.min(stageWidth / 1000, stageHeight / 680);
+  const halfW = stageWidth / (2 * scale), halfH = stageHeight / (2 * scale);
+  const u = graph.unit;
+  const points = graph.nodes.map(node => {
+    const p = graph.baseLayout.get(node.id);
+    const r = _relationNodeRadius(node);
+    const w = graph.dense ? r + 5 : Math.max(r + 7, _relationShortName(node).length * 3.65 + 6);
+    return {
+      id: node.id, x: 500 + (p.x - 500) * graph.sx, y: 340 + (p.y - 340) * graph.sy,
+      width:w * u, height:(r + (graph.dense ? 5 : 12)) * u,
+    };
+  });
+  const clamp = p => {
+    const x = Math.max(0, halfW - p.width), y = Math.max(0, halfH - p.height - 11 * u);
+    p.x = Math.min(500 + x - graph.insetRight / scale, Math.max(500 - x, p.x));
+    p.y = Math.min(340 + y, Math.max(340 - y, p.y));
+  };
+  points.forEach(clamp);
+  for (let iteration = 0; iteration < 55; iteration++) {
+    let moved = false;
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i];
+      for (let j = 0; j < i; j++) {
+        const b = points[j];
+        const overlapX = a.width + b.width - Math.abs(a.x - b.x);
+        const overlapY = a.height + b.height - Math.abs(a.y - b.y);
+        if (overlapX < .3 || overlapY < .3) continue;
+        const axis = overlapX < overlapY ? 'x' : 'y';
+        const push = Math.min(overlapX, overlapY) * (a[axis] < b[axis] ? -.52 : .52);
+        a[axis] += push;
+        b[axis] -= push;
+        clamp(a);
+        clamp(b);
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return new Map(points.map(({ id, x, y }) => [id, { x, y }]));
+}
+
+function _relationUnit(scale, graph) {
+  return Math.min(graph.maxUnit, Math.max(1, 1 / scale));
+}
+
+function _fitRelationLayout(stage) {
+  const graph = _relationRuntimeGraph;
+  const svg = stage.querySelector('#pp-rel-net');
+  if (!graph || !svg || !stage.clientHeight || !stage.clientWidth) return;
+  const ratio = stage.clientWidth / stage.clientHeight * .68;
+  const inset = stage.clientWidth < 500 ? .86 : .98;
+  const sx = Math.min(1.9, Math.max(inset, ratio * inset));
+  const sy = Math.min(2.4, Math.max(1, .95 / ratio));
+  const insetRight = stage.getBoundingClientRect().right > window.innerWidth - 44 && document.querySelector('.chat-edge-tab:not([hidden])') ? 40 : 0;
+  const area = (stage.clientWidth - insetRight) * stage.clientHeight / Math.max(1, graph.nodes.length);
+  const dense = area < 5550;
+  const scale = Math.min(stage.clientWidth / 1000, stage.clientHeight / 680);
+  graph.maxUnit = Math.max(1, Math.min(2.6, Math.sqrt(area / 4800) / scale));
+  const unit = _relationUnit(scale, graph);
+  if (graph.dense !== dense || graph.insetRight !== insetRight || Math.abs(unit - graph.unit) > .04
+    || Math.abs(sx - graph.sx) > .04 || Math.abs(sy - graph.sy) > .04) {
+    graph.dense = dense;
+    graph.insetRight = insetRight;
+    graph.sx = sx;
+    graph.sy = sy;
+    graph.unit = unit;
+    graph.layout = _spreadRelationNodes(graph, stage.clientWidth, stage.clientHeight);
+    svg.insertAdjacentHTML('beforebegin', _relationSvg(graph));
+    svg.remove();
+    _refreshRelationGraph({ syncRoute: false });
+    if (STORE.relSelectedId) _focusRelationNode(STORE.relSelectedId);
+  }
+  _fitRelationText();
 }
 
 function _fitRelationText() {
@@ -1285,7 +1543,27 @@ function _fitRelationText() {
   const rect = svg.getBoundingClientRect();
   const viewport = _relationViewport();
   const scale = Math.min(rect.width / viewport.width, rect.height / viewport.height) || 1;
-  svg.style.setProperty('--u', Math.min(2.2, Math.max(1, 1 / scale)).toFixed(3));
+  const graph = _relationRuntimeGraph;
+  if (!graph) return;
+  const u = _relationUnit(scale, graph);
+  svg.classList.toggle('is-dense', graph.dense && viewport.width > 575);
+  if (svg.style.getPropertyValue('--u') !== u.toFixed(3)) {
+    svg.style.setProperty('--u', u.toFixed(3));
+    if (graph.declared) {
+      const marker = svg.querySelector('#pp-rel-arrow');
+      marker?.setAttribute('markerWidth', 8 * u);
+      marker?.setAttribute('markerHeight', 8 * u);
+      svg.querySelectorAll('.pp-rel-edge.is-declared').forEach(edge => {
+        const { a, b } = edge.dataset;
+        const coords = _declaredLine(graph.nodeById.get(a), graph.nodeById.get(b), graph.layout.get(a), graph.layout.get(b), u);
+        for (const line of edge.children) {
+          for (const key in coords) line.setAttribute(key, coords[key]);
+        }
+      });
+    }
+  }
+  const zoom = document.querySelector('.pp-relations-zoom span');
+  if (zoom) zoom.textContent = Math.round(100000 / viewport.width) + ' %';
 }
 
 function _relationPointFromClient(svg, clientX, clientY) {
@@ -1328,21 +1606,30 @@ function _bindRelationView() {
   const screen = document.querySelector('.pp-relations-screen');
   if (!screen) return;
   const stage = screen.querySelector('.pp-relations-stage');
-  _fitRelationText();
-  _applyRelationFocus();
-  if (!_relationResizeBound) {
-    _relationResizeBound = true;
-    window.addEventListener('resize', _fitRelationText, { passive: true });
+  _relationObserver?.disconnect();
+  _refreshRelationGraph({ syncRoute: false });
+  _fitRelationLayout(stage);
+  if (STORE.relSelectedId) _focusRelationNode(STORE.relSelectedId);
+  if ('ResizeObserver' in window) {
+    _relationObserver = new ResizeObserver(() => _fitRelationLayout(stage));
+    _relationObserver.observe(stage);
   }
   const tooltip = screen.querySelector('.pp-rel-tooltip');
+  const placeTooltip = (rect, edge = false) => {
+    const bounds = stage.getBoundingClientRect();
+    const x = rect.left - bounds.left + rect.width / 2;
+    const y = rect.top - bounds.top + (edge ? rect.height / 2 : 0);
+    const above = y - tooltip.offsetHeight - 8;
+    const below = (edge ? y : rect.bottom - bounds.top) + 8;
+    tooltip.style.left = Math.max(6, Math.min(x - tooltip.offsetWidth / 2, bounds.width - tooltip.offsetWidth - 6)) + 'px';
+    tooltip.style.top = Math.max(6, above > 6 ? above : Math.min(below, bounds.height - tooltip.offsetHeight - 6)) + 'px';
+    tooltip.classList.add('is-visible');
+  };
   const showTooltip = element => {
     const node = _relationRuntimeGraph?.nodeById.get(element?.dataset.id);
     if (!node || !tooltip) return;
-    const nodeRect = element.getBoundingClientRect(), stageRect = screen.querySelector('.pp-relations-stage').getBoundingClientRect();
-    tooltip.innerHTML = `<b>${_esc(node.label)}</b><small>${_esc(node.sub)}</small><span>${node.adv} aventures · ${node.deg} partenaires</span>`;
-    tooltip.style.left = `${nodeRect.left - stageRect.left + nodeRect.width / 2}px`;
-    tooltip.style.top = `${nodeRect.top - stageRect.top}px`;
-    tooltip.classList.add('is-visible');
+    tooltip.innerHTML = `<b>${_esc(node.label)}</b><small>${_esc(node.sub)}</small><span>${_relationRuntimeGraph.declared ? plural(node.deg, 'relation') : `${plural(node.adv, 'aventure')} · ${plural(node.deg, 'partenaire')}`}</span>`;
+    placeTooltip(element.getBoundingClientRect());
   };
   // Survol d'un trait de lien déclaré → détail directionnel « qui → qui : quoi ».
   const showEdgeTooltip = element => {
@@ -1353,16 +1640,14 @@ function _bindRelationView() {
     if (!edge) return;
     const dirs = _declaredDirections(edge, graph);
     const aLabel = graph.nodeById.get(a)?.label || '?', bLabel = graph.nodeById.get(b)?.label || '?';
-    tooltip.innerHTML = `<b>${_esc(aLabel)} ↔ ${_esc(bLabel)}</b>`
+    tooltip.innerHTML = `<b>${_esc(aLabel)} ${dirs.length === 2 ? '↔' : dirs[0]?.fromId === a ? '→' : '←'} ${_esc(bLabel)}</b>`
       + dirs.map(d => `<span>${_esc(d.fromLabel)} → ${_esc(d.toLabel)} : ${_esc(d.label)}</span>`).join('');
     const line = element.querySelector('line');
     const r = (line || element).getBoundingClientRect();
-    const stageRect = screen.querySelector('.pp-relations-stage').getBoundingClientRect();
-    tooltip.style.left = `${r.left - stageRect.left + r.width / 2}px`;
-    tooltip.style.top = `${r.top - stageRect.top + r.height / 2}px`;
-    tooltip.classList.add('is-visible');
+    placeTooltip(r, true);
   };
   screen.addEventListener('pointerover', event => {
+    if (event.pointerType === 'touch') return;
     const node = event.target.closest('.pp-rel-node');
     if (node) {
       if (node.contains(event.relatedTarget)) return;
@@ -1399,20 +1684,46 @@ function _bindRelationView() {
     _zoomRelation(Math.exp(Math.max(-240, Math.min(240, event.deltaY)) * .0018), point);
   }, { passive: false });
 
+  const pointers = new Map();
   let drag = null;
+  let pinch = 0;
+  const span = (a,b) => Math.hypot(a.x - b.x, a.y - b.y);
   stage?.addEventListener('pointerdown', event => {
     const svg = screen.querySelector('#pp-rel-net');
-    if (!svg || event.button !== 0 || event.target.closest('button,.pp-rel-node')) return;
+    if (!svg || event.button !== 0 || event.target.closest('button')) return;
+    pointers.set(event.pointerId, { x:event.clientX, y:event.clientY });
+    if (pointers.size > 1) {
+      pinch = span(...pointers.values());
+      drag = null;
+      _relationPanSuppressUntil = Date.now() + 300;
+      return;
+    }
     const point = _relationPointFromClient(svg, event.clientX, event.clientY);
     drag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, scale: point.scale, viewport: { ..._relationViewport() } };
     _relationPanSuppressUntil = 0;
-    stage.setPointerCapture?.(event.pointerId);
-    stage.classList.add('is-panning');
   });
   stage?.addEventListener('pointermove', event => {
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x:event.clientX, y:event.clientY });
+    if (pointers.size === 2) {
+      const [a, b] = pointers.values();
+      const svg = screen.querySelector('#pp-rel-net');
+      const distance = span(a,b);
+      if (svg && pinch && distance) _zoomRelation(pinch / distance, _relationPointFromClient(svg, (a.x+b.x)/2, (a.y+b.y)/2));
+      pinch = distance;
+      _relationPanSuppressUntil = Date.now() + 300;
+      return;
+    }
     if (!drag || event.pointerId !== drag.pointerId) return;
     const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
-    if (Math.hypot(dx, dy) > 3) _relationPanSuppressUntil = Date.now() + 300;
+    if (!drag.moved && Math.hypot(dx, dy) <= 5) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      stage.setPointerCapture?.(event.pointerId);
+      stage.classList.add('is-panning');
+      tooltip?.classList.remove('is-visible');
+    }
+    _relationPanSuppressUntil = Date.now() + 300;
     _relationViewports.set(STORE.relMode, _clampRelationViewport({
       ...drag.viewport,
       x: drag.viewport.x - dx / drag.scale,
@@ -1421,13 +1732,31 @@ function _bindRelationView() {
     _applyRelationViewport();
   });
   const stopPan = event => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    stage.releasePointerCapture?.(event.pointerId);
+    if (!pointers.delete(event.pointerId)) return;
+    if (pinch || drag?.moved) _relationPanSuppressUntil = Date.now() + 300;
+    if (pointers.size < 2) pinch = 0;
     stage.classList.remove('is-panning');
     drag = null;
   };
   stage?.addEventListener('pointerup', stopPan);
   stage?.addEventListener('pointercancel', stopPan);
+  stage?.addEventListener('pointerleave', stopPan);
+}
+
+function _focusRelationNode(id) {
+  const pos = _relationRuntimeGraph?.layout.get(id);
+  if (!pos) return;
+  const width = Math.min(780, _relationViewport().width);
+  _relationViewports.set(STORE.relMode, _clampRelationViewport({
+    x: pos.x - width / 2, y: pos.y - width * .34, width,
+  }));
+  _applyRelationViewport();
+}
+
+function _clearRelationQuery() {
+  STORE.relQuery = '';
+  const input = document.querySelector('.pp-relations-search input');
+  if (input) input.value = '';
 }
 
 function _refreshRelationView({ syncRoute = true } = {}) {
@@ -1443,52 +1772,91 @@ function _refreshRelationGraph({ syncRoute = true } = {}) {
   const svg = document.getElementById('pp-rel-net');
   const side = document.querySelector('.pp-relations-side');
   if (!graph || !svg || !side) return;
-  svg.outerHTML = _relationSvg(graph);
+  svg.querySelectorAll('.pp-rel-edge').forEach(edge => {
+    edge.toggleAttribute('hidden', Number(edge.dataset.n) < STORE.relMin);
+  });
+  svg.querySelectorAll('.pp-rel-node').forEach(node => {
+    const selected = node.dataset.id === STORE.relSelectedId;
+    node.classList.toggle('is-selected', selected);
+    node.setAttribute('aria-pressed', String(selected));
+  });
   side.innerHTML = _renderRelationSide(graph);
+  side.scrollTop = 0;
+  const drawer = side.previousElementSibling;
+  drawer.querySelector('b').textContent = graph.nodeById.get(STORE.relSelectedId)?.label
+    || (STORE.relQuery ? 'Résultats de la recherche' : side.querySelector('h2')?.textContent || 'Vue du groupe');
   if (syncRoute) _syncPlayersRoute();
-  _fitRelationText();
   _applyRelationFocus();
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
 // PAGE PRINCIPALE — entrée + dispatch sommaire/fiche
 // ══════════════════════════════════════════════════════════════════════════════
-export async function renderPlayersPage() {
-  const content = document.getElementById('main-content');
-  if (!content) return;
-  _bindRosterKeyboard();
-
-  // Story (chronique) + quests (groupes) servent aux partenaires d'aventure.
-  const [presentations, characters, achievements, story, quests] = await Promise.all([
-    loadCollection('players'),
-    loadCollection('characters'),
-    loadCollection('achievements'),
-    loadCollection('story').catch(() => []),
-    loadCollection('quests').catch(() => []),
+// La galerie n’utilise ni les quêtes ni les récits. Le registre, le filtre
+// de groupe et la carte se partagent les mêmes données à leur première ouverture.
+async function _loadRosterContext(withAchievements = false) {
+  const visit = STORE.visit;
+  const [story, quests, achievements] = await Promise.all([
+    STORE.groupsReady ? null : loadCollection('story'),
+    STORE.groupsReady ? null : loadCollection('quests'),
+    withAchievements && !STORE.achievements ? loadCollection('achievements') : null,
   ]);
-  STORE.presentations = presentations;
-  STORE.characters    = characters;
-  STORE.achievements  = achievements;
-  STORE.story         = story;
-  STORE.quests        = quests;
-  STORE.items         = _buildDataset(presentations, characters);
-  STORE.partyId = '';
-  STORE.filterSearch = '';
-  STORE.parties = quests.length ? activeGroupsFromSources(story, quests)
+  if (STORE.scope !== _viewScope() || visit !== STORE.visit || (STATE.currentPage && STATE.currentPage !== 'players')) return;
+  if (achievements) STORE.achievements = STATE.isAdmin ? achievements : achievements.filter(a => !a.secret);
+  if (!story || !quests) return;
+  STORE.story = STATE.isAdmin ? story : story.filter(m => m.visibleJoueurs !== false);
+  const hidden = new Set(STATE.isAdmin ? [] : story.filter(m => m.visibleJoueurs === false).map(m => m.id));
+  STORE.quests = hidden.size ? quests.filter(q => !hidden.has(q.missionId)) : quests;
+  STORE.parties = STORE.quests.length ? activeGroupsFromSources(STORE.story, STORE.quests)
     .filter(g => STATE.isAdmin || g.participants.some(p => p.uid === STATE.user?.uid
       || STORE.items.some(it => it.charId === p.charId && it.ownerUid === STATE.user?.uid)))
     .map(g => {
       const ids = new Set(g.participants.map(p => p.charId).filter(Boolean));
-      return { id:g.id, title:g.title, ids };
+      return { id:g.id, title:g.title, mission:g.missionTitle, ids };
     })
     .filter(g => STORE.items.some(it => g.ids.has(it.charId))) : [];
+  STORE.groupsReady = true;
+  if (!STORE.parties.some(p => p.id === STORE.partyId)) STORE.partyId = '';
+}
 
+function _needsRosterContext() {
+  if (STORE.viewMode === 'gallery') return STORE.partyId && !STORE.groupsReady;
+  return !STORE.groupsReady || (STORE.viewMode === 'register' && !STORE.achievements);
+}
+
+export async function renderPlayersPage() {
+  const content = document.getElementById('main-content');
+  if (!content) return;
+  _bindRosterKeyboard();
+  const scope = _viewScope();
+  _restoreRosterPreferences(scope);
+  const visit = STORE.visit = {};
+
+  const [presentations, characters] = await Promise.all([
+    loadCollection('players', { throwOnError:true }),
+    loadCollection('characters'),
+  ]);
+  if (visit !== STORE.visit || scope !== _viewScope() || (STATE.currentPage && STATE.currentPage !== 'players')) return;
+  STORE.presentations = presentations;
+  STORE.characters = characters;
+  STORE.items = _buildDataset(presentations, characters);
+  STORE.groupsReady = false;
+  STORE.story = [];
+  STORE.quests = [];
+  STORE.parties = [];
+  STORE.achievements = null;
+  STORE.partyId = '';
+  STORE.filterSearch = '';
+  STORE.galleryScroll = 0;
+  STORE.registerScroll = 0;
   // Une nouvelle ouverture de #players commence toujours par la galerie. Seule
   // une sous-route explicite restaure le registre ou le réseau de liens.
   STORE.viewMode = 'gallery';
   STORE.detailSection = 'presentation';
   STORE.mobileDetail = false;
   _restorePlayersRoute();
+  if (_needsRosterContext()) await _loadRosterContext(STORE.viewMode === 'register');
+  if (scope !== _viewScope() || characters !== STORE.characters || (STATE.currentPage && STATE.currentPage !== 'players')) return;
 
   if (!STORE.items.some(item => item.id === STORE.activeId)) {
     STORE.activeId = STORE.items.find(item => item.ownerUid === STATE.user?.uid && item.char?.isDefault)?.id
@@ -1500,30 +1868,121 @@ export async function renderPlayersPage() {
   // Ainsi, le premier Retour après plusieurs onglets retrouve aussi cette vue.
   _syncPlayersRoute({ replace: true });
 
-  if (!STORE.items.length) {
-    content.innerHTML = `
-      <div class="pp-page pp-roster-page">
-        ${_renderRosterTop([])}
-        <div class="pp-page-body">
-          ${STATE.isAdmin
-            ? `<div class="pp-empty">
-            <div class="pp-empty-icon">${_ppIcon('cards')}</div>
-            <p class="pp-empty-title">Aucun personnage dans le roster.</p>
-          </div>`
-            : `<div class="pp-empty">
-            <div class="pp-empty-icon">${_ppIcon('eyeOff')}</div>
-            <p class="pp-empty-title">Aucune présentation publiée.</p>
-          </div>`}
-        </div>
-      </div>`;
-    return;
-  }
-
   _renderView(content, { restoreSection: STORE.viewMode === 'register' && STORE.detailSection !== 'presentation' });
   _initSortable();
+  _watchRoster(visit);
 }
 
 let _detailSectionObserver = null;
+let _ppReordering = false;
+let _afterRosterOrder = null;
+
+// Les deux collections sont déjà actives. Conserver les changements de fiche
+// pour le prochain clic, sans reconstruire la galerie à chaque PV perdu en jeu.
+function _sameRosterCard(a, b) {
+  return a.id === b?.id && a.charId === b.charId && a.nom === b.nom && a.joueur === b.joueur
+    && a.ownerUid === b.ownerUid && a.classe === b.classe && a.race === b.race
+    && a.level === b.level && a.afficherNiveau === b.afficherNiveau && a.visible === b.visible
+    && a.imageUrl === b.imageUrl && a.portraitUrl === b.portraitUrl
+    && a.char?.isDefault === b.char?.isDefault && _canManageItem(a) === _canManageItem(b)
+    && a.afficherTags === b.afficherTags && JSON.stringify(a.tags) === JSON.stringify(b.tags)
+    && JSON.stringify(a.cardCrop) === JSON.stringify(b.cardCrop);
+}
+
+// Le MJ voit les ressources en direct. Un tour de combat ne doit pas faire
+// perdre l’illustration choisie, la sélection de texte ou la position de lecture.
+function _sameRegisterDetail(a, b) {
+  if (!a || !b) return a === b;
+  return a.quote === b.quote && _PP_VIS_ENTRIES.every(({ key }) => a[key] === b[key])
+    && a.gallery.length === b.gallery.length && a.gallery.every((p, i) =>
+      p.isPortrait === b.gallery[i].isPortrait && p.url === b.gallery[i].url && p.thumb === b.gallery[i].thumb)
+    && (!a.afficherBio || a.content === b.content)
+    && (!a.afficherIdentite || JSON.stringify(a.identity) === JSON.stringify(b.identity))
+    && (!a.afficherStats || a.stats.every((stat, i) => stat.value === b.stats[i]?.value))
+    && (!a.afficherEquip || getEquipmentSlots().every(({ id }) =>
+      a.char?.equipement?.[id]?.nom === b.char?.equipement?.[id]?.nom));
+}
+
+function _watchRoster(visit) {
+  const pending = {};
+  let frame = 0;
+  function flush() {
+    frame = 0;
+    if (visit !== STORE.visit || STORE.scope !== _viewScope() || STATE.currentPage !== 'players') return;
+    if (_ppReordering) {
+      _afterRosterOrder = flush;
+      return;
+    }
+    const before = STORE.items;
+    const previous = before.find(it => it.id === STORE.activeId);
+    Object.assign(STORE, pending);
+    delete pending.presentations;
+    delete pending.characters;
+    const items = STORE.items = _buildDataset(STORE.presentations, STORE.characters);
+    const sameList = before.length === items.length && items.every((it, i) =>
+      _sameRosterCard(it, before[i]) && (STORE.viewMode !== 'relations'
+        || JSON.stringify(it.char?.relations) === JSON.stringify(before[i].char?.relations)));
+    if (sameList) {
+      if (STORE.viewMode !== 'register') return;
+      const active = items.find(it => it.id === STORE.activeId);
+      if (_sameRegisterDetail(active, previous)) {
+        if (STATE.isAdmin && active && _detailVitals(active) !== _detailVitals(previous)) {
+          const detail = document.querySelector('.pp-register-detail');
+          const vitals = detail?.querySelector('.pp-detail-vitals');
+          if (vitals && detail.dataset.character === active.id) vitals.outerHTML = _detailVitals(active);
+        }
+        return;
+      }
+    }
+    if (previous && !items.some(it => it.id === previous.id)) {
+      STORE.activeId = items.find(it => it.charId && it.charId === previous.charId)?.id || '';
+    }
+    _refreshRosterData();
+  }
+  for (const [col, key] of [['players', 'presentations'], ['characters', 'characters']]) {
+    watchPageCollection('roster-' + col, col, 'players', data => {
+      if (data === STORE[key] || visit !== STORE.visit) return;
+      pending[key] = data;
+      if (!frame) frame = requestAnimationFrame(flush);
+    });
+  }
+}
+
+function _refreshRosterData() {
+  const panel = document.getElementById('pp-view-area');
+  if (!panel || panel.inert) return;
+  if (!STORE.items.length || !panel.querySelector('.pp-roster-search, .pp-relations-search')) {
+    _refreshView();
+  } else {
+    document.querySelector('.pp-roster-top').outerHTML = _renderRosterTop(STORE.items);
+    if (STORE.viewMode === 'relations') {
+      const field = panel.querySelector('.pp-relations-search input');
+      const caret = document.activeElement === field ? [field.selectionStart, field.selectionEnd] : null;
+      _refreshRelationView({ syncRoute:false });
+      if (caret) {
+        const input = panel.querySelector('.pp-relations-search input');
+        input.focus({ preventScroll:true });
+        input.setSelectionRange(...caret);
+      }
+    } else _filterRoster(STORE.filterSearch, true);
+  }
+  _syncPlayersRoute({ replace:true });
+}
+
+function _releasePlayerView() {
+  _relationObserver?.disconnect();
+  _relationObserver = null;
+  _relationRuntimeGraph = null;
+  _detailSectionObserver?.disconnect();
+  _detailSectionObserver = null;
+  _ppSortable?.destroy();
+  _ppSortable = null;
+}
+document.addEventListener('app:page-changed', () => {
+  _ppReordering = false;
+  _afterRosterOrder = null;
+  _releasePlayerView();
+});
 
 function _setActiveDetailSection(section) {
   if (!_PLAYER_DETAIL_TABS.has(section)) return;
@@ -1536,7 +1995,7 @@ function _setActiveDetailSection(section) {
 }
 
 function _detailSectionTop(detail, sectionEl) {
-  const navHeight = detail.querySelector('.pp-detail-tabs')?.offsetHeight || 0;
+  const navHeight = detail.querySelector('.pp-detail-bar')?.offsetHeight || 0;
   return sectionEl.getBoundingClientRect().top - detail.getBoundingClientRect().top + detail.scrollTop - navHeight - 6;
 }
 
@@ -1545,7 +2004,11 @@ function _scrollDetailSection(section, { smooth = true } = {}) {
   const sectionEl = detail?.querySelector(`[data-detail-section="${section}"]`);
   if (!detail || !sectionEl) return;
   _setActiveDetailSection(section);
-  detail.scrollTo({ top: _detailSectionTop(detail, sectionEl), behavior: smooth ? 'smooth' : 'auto' });
+  detail.dataset.targetSection = section;
+  if (smooth) _syncPlayersRoute();
+  const top = _detailSectionTop(detail, sectionEl);
+  const animate = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  detail.scrollTo({ top, behavior: animate ? 'smooth' : 'instant' });
 }
 
 function _bindDetailSectionSpy() {
@@ -1554,61 +2017,163 @@ function _bindDetailSectionSpy() {
   const detail = document.querySelector('.pp-register-detail');
   const sections = [...(detail?.querySelectorAll('[data-detail-section]') || [])];
   if (!detail || !sections.length || !('IntersectionObserver' in window)) return;
-  _detailSectionObserver = new IntersectionObserver(entries => {
-    const visible = entries.filter(entry => entry.isIntersecting)
-      .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
-    const section = visible[0]?.target?.dataset?.detailSection;
-    if (section) _setActiveDetailSection(section);
-  }, { root: detail, rootMargin: '-90px 0px -55% 0px', threshold: [0, .01] });
+  const track = () => {
+    if (!detail.isConnected || !detail.clientHeight) return;
+    const atEnd = detail.scrollTop > 0 && detail.scrollTop + detail.clientHeight >= detail.scrollHeight - 2;
+    // Sur une fiche courte, plusieurs rubriques partagent la même butée.
+    // Ne pas substituer « Compagnons » à une rubrique choisie explicitement.
+    const target = sections.find(node => node.dataset.detailSection === detail.dataset.targetSection);
+    if (target) {
+      const expected = Math.min(detail.scrollHeight - detail.clientHeight, Math.max(0, _detailSectionTop(detail, target)));
+      if (Math.abs(detail.scrollTop - expected) < 3) {
+        _setActiveDetailSection(target.dataset.detailSection);
+        return;
+      }
+    }
+    const top = detail.getBoundingClientRect().top + detail.querySelector('.pp-detail-bar').offsetHeight + 10;
+    const current = atEnd ? sections.at(-1) : sections.filter(node => node.getBoundingClientRect().top <= top).at(-1);
+    if (current) _setActiveDetailSection(current.dataset.detailSection);
+  };
+  _detailSectionObserver = new IntersectionObserver(track, { root: detail, rootMargin: '-90px 0px -55% 0px', threshold: [0, .01] });
   sections.forEach(section => _detailSectionObserver.observe(section));
+  detail.addEventListener('scrollend', track);
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    detail.addEventListener(type, () => { delete detail.dataset.targetSection; }, { passive: true });
+  }
 }
 
 function _renderView(content, { restoreSection = false } = {}) {
+  _releasePlayerView();
   const filtered = _applyFilters(STORE.items);
   if (filtered.length && !filtered.some(item => item.id === STORE.activeId)) STORE.activeId = filtered[0].id;
   const activeItem = filtered.find(item => item.id === STORE.activeId) || null;
-  const body = STORE.viewMode === 'register'
+  const body = !STORE.items.length
+    ? `<div class="pp-roster-empty">${_ppIcon(STATE.isAdmin ? 'cards' : 'eyeOff')}
+        <p>${STATE.isAdmin ? 'Aucun personnage dans cette aventure.' : 'Aucune présentation publiée.'}</p>
+        ${STATE.isAdmin ? '<button type="button" data-pp-action="newPlayer">Créer la première présentation</button>' : ''}
+      </div>`
+    : STORE.viewMode === 'register'
     ? `<div class="pp-register-layout ${STORE.mobileDetail ? 'is-mobile-detail' : ''}">${_renderRegisterList(filtered)}${_renderRegisterDetail(activeItem, filtered)}</div>`
     : STORE.viewMode === 'relations'
       ? _renderRelationsScreen(filtered)
       : _renderGalleryScreen(filtered);
   content.innerHTML = `
-    <div class="pp-page pp-roster-page">
+    <div class="pp-roster-page" data-no-persist-view>
       ${_renderRosterTop(STORE.items)}
       <div id="pp-view-area" class="pp-roster-body">${body}</div>
     </div>`;
   _saveViewState();
   _bindDetailSectionSpy();
-  if (STORE.viewMode === 'relations') _bindRelationView();
-  if (restoreSection && STORE.viewMode === 'register') {
-    requestAnimationFrame(() => _scrollDetailSection(STORE.detailSection, { smooth: false }));
+  if (STORE.items.length && STORE.viewMode === 'relations') _bindRelationView();
+  const list = content.querySelector('.pp-register-list');
+  const gallery = content.querySelector('.pp-gallery-screen');
+  if (list) list.scrollTop = STORE.registerScroll;
+  if (gallery) {
+    _bindPartyMenu(gallery.querySelector('.pp-party'));
+    gallery.scrollTop = STORE.galleryScroll;
+  }
+  if (restoreSection && STORE.viewMode === 'register') _scrollDetailSection(STORE.detailSection, { smooth: false });
+}
+
+// Conserver le même champ et son curseur (y compris les compositions IME).
+// Ne reconstruire ni la barre d'outils ni le récit si le personnage reste visible.
+function _filterRoster(value, live = false) {
+  STORE.filterSearch = value;
+  const search = document.querySelector('.pp-roster-search');
+  if (!search) return;
+  const input = search.querySelector('input');
+  if (input.value !== value) input.value = value;
+  search.querySelector('kbd').hidden = Boolean(value);
+  search.querySelector('button').hidden = !value;
+  const filtered = _applyFilters(STORE.items);
+  const count = document.querySelector('.pp-match-count');
+  if (STORE.viewMode === 'gallery') {
+    document.getElementById('pp-gallery-results').innerHTML = _galleryResults(filtered);
+    if (!live) document.querySelector('.pp-gallery-screen').scrollTop = 0;
+    count.textContent = filtered.length === STORE.items.length ? '' : plural(filtered.length, 'résultat');
+    _initSortable();
+    return;
+  }
+  const active = filtered.find(item => item.id === STORE.activeId) || filtered[0];
+  const detail = document.querySelector('.pp-register-detail');
+  if (active) STORE.activeId = active.id;
+  const list = document.getElementById('pp-register-list');
+  list.innerHTML = _registerRows(filtered);
+  if (!live) list.scrollTop = 0;
+  count.textContent = plural(filtered.length, 'personnage');
+  const same = active && detail.dataset.character === active.id;
+  const scroll = detail.scrollTop;
+  if (same && !live) {
+    detail.querySelector('.pp-detail-actions').outerHTML = _detailActions(active, filtered);
+  } else {
+    detail.outerHTML = _renderRegisterDetail(active, filtered);
+    _bindDetailSectionSpy();
+    if (same) document.querySelector('.pp-register-detail').scrollTop = scroll;
+    else if (active) {
+      _scrollDetailSection(STORE.detailSection, { smooth: false });
+      _syncPlayersRoute({ replace: true });
+    }
   }
 }
 
-function _refreshView(options = {}) {
+function _clearRosterSearch() {
+  _filterRoster('');
+  document.querySelector('.pp-roster-search input')?.focus({ preventScroll: true });
+}
+
+let _rosterRequest = 0;
+async function _refreshView(options = {}) {
   const content = document.getElementById('main-content');
-  if (!content) return;
+  if (!content || STATE.currentPage !== 'players') return;
+  const request = ++_rosterRequest;
+  if (_needsRosterContext()) {
+    // Les onglets restent utilisables. Une réponse lente ne peut ni remplacer
+    // un onglet plus récent, ni remettre le focus sur l’ancienne sélection.
+    const body = content.querySelector('#pp-view-area');
+    if (!body) return;
+    body.setAttribute('aria-busy', 'true');
+    body.inert = true;
+    try {
+      await _loadRosterContext(STORE.viewMode === 'register');
+    } finally {
+      if (request === _rosterRequest) {
+        body.removeAttribute('aria-busy');
+        body.inert = false;
+      }
+    }
+    if (request !== _rosterRequest || !body.isConnected || STATE.currentPage !== 'players' || _needsRosterContext()) return;
+  }
+  const list = content.querySelector('.pp-register-list');
+  const gallery = content.querySelector('.pp-gallery-screen');
+  const detail = content.querySelector('.pp-register-detail');
+  if (list) STORE.registerScroll = list.scrollTop;
+  if (gallery) STORE.galleryScroll = options.resetGallery ? 0 : gallery.scrollTop;
+  const keepScroll = detail?.dataset.character === STORE.activeId && !options.restoreSection;
+  const top = detail?.scrollTop;
   _renderView(content, options);
+  if (keepScroll) content.querySelector('.pp-register-detail')?.scrollTo(0, top);
+  if (options.reveal) content.querySelector('.pp-register-row.is-selected')?.scrollIntoView({ block: 'nearest' });
   _initSortable();
 }
 
-onCharacterPagesChange(() => {
-  if (STATE.currentPage !== 'players' || !document.querySelector('.pp-roster-page')) return;
-  const presentations = new Map(STORE.presentations.map(pres => [pres.id, pres]));
-  let activeChanged = false;
-  STORE.items = STORE.items.map(item => {
-    const content = characterBiographyHtml(item.char, presentations.get(item.presentationId));
-    if (item.content === content) return item;
-    if (item.id === STORE.activeId) activeChanged = true;
-    return { ...item, content };
-  });
-  if (activeChanged && STORE.viewMode === 'register') _refreshView({ restoreSection: true });
+// Seul le récit ouvert requiert une biographie. Les nouveaux instantanés ne
+// reconstruisent ni le registre ni une saisie déjà en cours dans l’éditeur.
+onCharacterPagesChange(id => {
+  const host = document.querySelector('#modal-overlay.show .pp-mn-shell #pp-bio-editor[data-waiting-for]');
+  if (host && (!id || id === host.dataset.waitingFor)) _ppLoadBiography(host);
+  if (STATE.currentPage !== 'players' || STORE.viewMode !== 'register') return;
+  const item = STORE.items.find(it => it.id === STORE.activeId);
+  if (!item?.afficherBio || (id && id !== item.charId)) return;
+  const detail = document.querySelector('.pp-register-detail');
+  if (detail?.dataset.character !== item.id) return;
+  const article = detail.querySelector('.pp-detail-bio');
+  if (article) article.innerHTML = _presentationNarrative(item);
 });
 
 function _visibleRegisterItems() {
   const items = _applyFilters(STORE.items);
   if (STORE.filterSearch.trim()) return _playerGroups(items).flatMap(group => group.items);
-  return _playerGroups(items).flatMap(group => STORE.collapsedGroups[group.key] ? [] : group.items);
+  return _playerGroups(items).flatMap(group => (group.items.length > 1 || group.key === STATE.user?.uid) && STORE.collapsedGroups[group.key] ? [] : group.items);
 }
 
 function _stepRoster(direction) {
@@ -1618,16 +2183,20 @@ function _stepRoster(direction) {
   const next = items[Math.max(0, Math.min(items.length - 1, (current < 0 ? 0 : current) + direction))];
   if (!next) return;
   STORE.activeId = next.id;
-  if (STORE.viewMode === 'register' && window.innerWidth < 860) STORE.mobileDetail = true;
+  if (STORE.viewMode === 'register' && window.innerWidth <= 860) STORE.mobileDetail = true;
   _syncPlayersRoute({ replace: true });
-  _refreshView({ restoreSection: STORE.viewMode === 'register' });
-  requestAnimationFrame(() => document.querySelector('.pp-register-row.is-selected')?.scrollIntoView({ block: 'nearest' }));
+  _refreshView({ restoreSection: STORE.viewMode === 'register', reveal: true });
 }
 
 let _rosterKeyboardBound = false;
 function _bindRosterKeyboard() {
   if (_rosterKeyboardBound) return;
   _rosterKeyboardBound = true;
+  document.addEventListener('pointerdown', event => {
+    if (STATE.currentPage !== 'players') return;
+    const menu = document.querySelector('.pp-party[open]');
+    if (menu && !menu.contains(event.target)) menu.open = false;
+  });
   document.addEventListener('keydown', event => {
     if (!document.querySelector('.pp-roster-page')) return;
     // La visionneuse de galerie possède sa propre navigation. Tant qu'elle est
@@ -1651,8 +2220,7 @@ function _bindRosterKeyboard() {
         _refreshRelationGraph();
         return;
       }
-      STORE.filterSearch = '';
-      _refreshView();
+      _clearRosterSearch();
       return;
     }
     if (event.key === '/' && !typing) {
@@ -1667,6 +2235,7 @@ function _bindRosterKeyboard() {
         if (first) {
           event.preventDefault();
           STORE.relSelectedId = first.id;
+          _focusRelationNode(first.id);
           STORE.relTableId = null;
           STORE.relQuery = '';
           active.value = '';
@@ -1681,7 +2250,7 @@ function _bindRosterKeyboard() {
           STORE.activeId = first.id;
           STORE.viewMode = 'register';
           STORE.detailSection = 'presentation';
-          STORE.mobileDetail = window.innerWidth < 860;
+          STORE.mobileDetail = window.innerWidth <= 860;
           _syncPlayersRoute();
           _refreshView();
         }
@@ -1695,6 +2264,7 @@ function _bindRosterKeyboard() {
       return;
     }
     if (STORE.viewMode === 'relations' && event.key === 'Escape') {
+      _clearRelationQuery();
       event.preventDefault();
       STORE.relSelectedId = '';
       STORE.relTableId = null;
@@ -1736,17 +2306,45 @@ function _bindRosterKeyboard() {
 // HANDLERS — délégation data-pp-action
 // ══════════════════════════════════════════════════════════════════════════════
 function _selectRosterItem(id, { keepSection = false, section = 'presentation' } = {}) {
-  if (!id) return;
+  const item = STORE.items.find(it => it.id === id);
+  if (!item) return;
   STORE.activeId = id;
   STORE.viewMode = 'register';
+  if (STORE.filterSearch && !_applyFilters([item]).length) STORE.filterSearch = '';
+  delete STORE.collapsedGroups[_playerKey(item)];
   STORE.detailSection = keepSection ? STORE.detailSection : section;
-  STORE.mobileDetail = window.innerWidth < 860;
+  STORE.mobileDetail = window.innerWidth <= 860;
   _syncPlayersRoute();
-  _refreshView({ restoreSection: keepSection || section !== 'presentation' });
-  requestAnimationFrame(() => document.querySelector('.pp-register-row.is-selected')?.scrollIntoView({ block: 'nearest' }));
+  _refreshView({ restoreSection: keepSection || section !== 'presentation', reveal: true });
 }
 
 Object.assign(ppHandlers, {
+  previewArt: el => {
+    const item = STORE.items.find(it => it.id === STORE.activeId);
+    const photo = item?.gallery?.[Number(el.dataset.idx)];
+    const frame = el.closest('.pp-detail-art');
+    const button = frame?.querySelector('.pp-detail-portrait-button');
+    if (!photo || !button) return;
+    button.dataset.idx = el.dataset.idx;
+    const image = button.querySelector('img');
+    if (image) {
+      image.style.cssText = photo.isPortrait ? _portraitStyle(item) : 'width:100%;height:100%;object-fit:contain';
+      image.src = photo.url;
+      image.alt = `Illustration ${Number(el.dataset.idx) + 1} de ${item.nom}`;
+    }
+    frame.querySelectorAll('[aria-pressed]').forEach(node => node.setAttribute('aria-pressed', String(node === el)));
+  },
+  mapCompanions: el => {
+    STORE.viewMode = 'relations';
+    STORE.relMode = 'characters';
+    STORE.relSource = 'shared';
+    STORE.relSelectedId = el.dataset.id;
+    STORE.relMin = 1;
+    STORE.relQuery = '';
+    STORE.relTableId = null;
+    _syncPlayersRoute();
+    _refreshView();
+  },
   openFiche:     (el) => _selectRosterItem(el.dataset.id),
   selectItem:    (el) => _selectRosterItem(el.dataset.id, { keepSection: Boolean(el.closest('.pp-register-rail')) }),
   selectSibling: (el) => _selectRosterItem(el.dataset.id),
@@ -1755,6 +2353,7 @@ Object.assign(ppHandlers, {
     const mode = el.dataset.mode === 'players' ? 'players' : 'characters';
     if (mode === STORE.relMode) return;
     STORE.relMode = mode;
+    _relationViewports.delete(mode);
     STORE.relSelectedId = '';
     STORE.relTableId = null;
     STORE.relQuery = '';
@@ -1767,22 +2366,32 @@ Object.assign(ppHandlers, {
     STORE.relSource = source;
     if (source === 'declared') STORE.relMode = 'characters'; // liens déclarés = niveau personnage
     STORE.relMin = 1;
+    _relationViewports.delete(STORE.relMode);
     STORE.relSelectedId = '';
     STORE.relTableId = null;
     STORE.relQuery = '';
     STORE.relShowNever = false;
     _refreshRelationView();
   },
+  relationDetails: el => {
+    const open = el.getAttribute('aria-expanded') !== 'true';
+    el.setAttribute('aria-expanded', String(open));
+    el.querySelector('span').textContent = open ? 'Carte' : 'Détails';
+  },
   relationSelect: (el) => {
+    if (el.closest('.pp-relations-stage') && Date.now() < _relationPanSuppressUntil) return;
     const id = el.dataset.id || '';
+    _clearRelationQuery();
     STORE.relSelectedId = STORE.relSelectedId === id ? '' : id;
     STORE.relTableId = null;
     STORE.relShowNever = false;
     _refreshRelationGraph();
+    if (STORE.relSelectedId && !el.closest('.pp-relations-stage')) _focusRelationNode(id);
   },
   relationClear: () => {
     if (Date.now() < _relationPanSuppressUntil) return;
-    if (!STORE.relSelectedId && STORE.relTableId === null) return;
+    if (!STORE.relSelectedId && STORE.relTableId === null && !STORE.relQuery) return;
+    _clearRelationQuery();
     STORE.relSelectedId = '';
     STORE.relTableId = null;
     STORE.relShowNever = false;
@@ -1790,7 +2399,7 @@ Object.assign(ppHandlers, {
   },
   relationZoom: (el) => _zoomRelation(Number(el.dataset.factor) || 1),
   relationResetView: () => {
-    _relationViewports.set(STORE.relMode, { x: 0, y: 0, width: 1000, height: 680 });
+    _relationViewports.delete(STORE.relMode);
     _applyRelationViewport();
   },
   relationTable: (el) => {
@@ -1817,34 +2426,26 @@ Object.assign(ppHandlers, {
     _refreshRelationGraph({ syncRoute: false });
     _syncPlayersRoute({ replace: true });
   },
+  relationMutual: el => {
+    STORE.relMin = STORE.relMin === 2 ? 1 : 2;
+    el.setAttribute('aria-pressed', String(STORE.relMin === 2));
+    _refreshRelationGraph({ syncRoute: false });
+  },
   relationMin: (el) => {
-    STORE.relMin = Math.max(1, Math.min(4, Number(el.value) || 1));
+    STORE.relMin = Math.max(1, Math.min(Number(el.max), Number(el.value) || 1));
     const output = el.nextElementSibling;
     if (output) output.textContent = `${plural(STORE.relMin, 'aventure')}`;
     _refreshRelationGraph({ syncRoute: false });
   },
-  mobileBack:    () => { STORE.mobileDetail = false; _refreshView(); },
-  back:          ()   => { STORE.mobileDetail = false; _refreshView(); },
+  mobileBack:    () => { STORE.mobileDetail = false; _syncPlayersRoute(); _refreshView(); },
   selectParty: el => {
     STORE.partyId = el.value;
     _syncPlayersRoute();
-    _refreshView();
-    document.querySelector('.pp-party')?.focus({ preventScroll: true });
+    _refreshView({ resetGallery: true });
+    document.querySelector('.pp-party summary')?.focus({ preventScroll: true });
   },
-  search:        (el) => {
-    STORE.filterSearch = el.value;
-    const caret = el.selectionStart;
-    _refreshView({ restoreSection: STORE.viewMode === 'register' });
-    // Restaure le focus + la position du curseur après re-render
-    requestAnimationFrame(() => {
-      const next = document.querySelector('[data-pp-action="search"]');
-      if (next) {
-        next.focus();
-        try { next.setSelectionRange(caret, caret); } catch { /* input sans sélection (type number…) */ }
-      }
-    });
-  },
-  clearSearch:   ()   => { STORE.filterSearch = ''; _refreshView(); },
+  search: el => _filterRoster(el.value),
+  clearSearch: _clearRosterSearch,
   setViewMode:   (el) => {
     STORE.viewMode = el.dataset.mode || 'gallery';
     if (STORE.viewMode === 'register') STORE.detailSection = 'presentation';
@@ -1854,35 +2455,31 @@ Object.assign(ppHandlers, {
   },
   togglePlayerGroup: (el) => {
     const key = el.dataset.group;
-    if (!key) return;
+    if (!key || STORE.filterSearch.trim()) return;
     STORE.collapsedGroups[key] = !STORE.collapsedGroups[key];
     _saveViewState();
-    _refreshView({ restoreSection: true });
+    const list = document.getElementById('pp-register-list');
+    const scroll = list.scrollTop;
+    list.innerHTML = _registerRows(_applyFilters(STORE.items));
+    list.scrollTop = scroll;
   },
   jumpDetailSection: (el) => _scrollDetailSection(el.dataset.section),
   stepItem:      (el) => _stepRoster(Number(el.dataset.step) || 0),
   openCharacter: (el) => openCharacterSheetFromShowcase(el.dataset.charId),
-  toggleChronique: (el) => {
-    const charId = el.dataset.charId;
-    if (!charId) return;
-    const y = window.scrollY || 0;
-    STORE.chroniqueExpanded[charId] = !STORE.chroniqueExpanded[charId];
-    _refreshView({ restoreSection: true });
-    requestAnimationFrame(() => window.scrollTo({ top: y, left: 0, behavior: 'auto' }));
-  },
-  togglePartenaires: (el) => {
-    const charId = el.dataset.charId;
-    if (!charId) return;
-    const y = window.scrollY || 0;
-    STORE.partenairesExpanded[charId] = !STORE.partenairesExpanded[charId];
-    _refreshView({ restoreSection: true });
-    requestAnimationFrame(() => window.scrollTo({ top: y, left: 0, behavior: 'auto' }));
+  openChronicleAchievement: async el => {
+    const id = el.dataset.id;
+    if (!STORE.achievements?.some(a => a.id === id)) return;
+    await navigate('achievements');
+    if (STATE.currentPage !== 'achievements') return;
+    const { openAchievementLightbox } = await import('./achievements.js');
+    await openAchievementLightbox(id);
   },
   openChroniqueMission: async (el) => {
     const id = el.dataset.id;
     if (!id) return;
     try {
       await navigate('story');
+      if (STATE.currentPage !== 'story') return;
       const { openStoryDetail } = await import('./story.js');
       await openStoryDetail(id);
     } catch (err) {
@@ -1903,28 +2500,49 @@ Object.assign(ppHandlers, {
   newPlayer:     ()   => openPlayerPresentModal(),
 });
 
+// Se servir du résultat de l’écriture sans recharger les cinq collections de la page.
+// L’entrée synthétique c:<id> devient une vraie présentation (et inversement).
+function _applyPresentationChange(saved, removedId = '') {
+  if (STATE.currentPage !== 'players') return;
+  const id = removedId || saved.id;
+  const previous = STORE.items.find(item => item.presentationId === id);
+  const oldId = previous?.id || 'c:' + saved?.charId;
+  const nextId = saved?.id || (previous?.charId ? 'c:' + previous.charId : '');
+  STORE.presentations = STORE.presentations.filter(p => p.id !== id);
+  if (saved) STORE.presentations.push(saved);
+  if (oldId !== nextId && nextId) {
+    const order = _getLocalOrdre();
+    if (order?.includes(oldId)) _setLocalOrdre(order.map(key => key === oldId ? nextId : key));
+    if (STORE.activeId === oldId) {
+      STORE.activeId = nextId;
+      const detail = document.querySelector('.pp-register-detail');
+      if (detail?.dataset.character === oldId) detail.dataset.character = nextId;
+    }
+  }
+  STORE.items = _buildDataset(STORE.presentations, STORE.characters);
+  _refreshView();
+  _syncPlayersRoute({ replace: true });
+}
+
 async function _toggleVisible(id) {
   const item = STORE.items.find(i => i.id === id);
   if (!item || !_canManageItem(item)) return;
-  const newVal = !(item.visible !== false);
-  if (!item.presentationId) {
-    if (!item.charId) return;
-    const created = await tryUpsert('players', null, {
-      charId: item.charId,
-      visible: newVal,
-      ordre: item.ordre ?? 999,
-      content: '',
-      imageUrl: '',
-    });
-    if (created) await PAGES.players();
-    return;
-  }
+  const visible = item.visible === false;
   try {
-    await updateInCol('players', item.presentationId, { visible: newVal });
-    item.visible = newVal;
-    // Refresh local pour reflet immédiat
-    _refreshView();
-  } catch { showNotif('Erreur lors du changement de visibilité.', 'error'); }
+    if (!item.presentationId) {
+      if (!item.charId) return;
+      const data = { charId: item.charId, visible, ordre: item.ordre ?? 999, content: '', imageUrl: '' };
+      const created = await addToCol('players', data);
+      if (STORE.items.includes(item)) _applyPresentationChange({ ...data, id: created });
+    } else {
+      await updateInCol('players', item.presentationId, { visible });
+      const pres = STORE.presentations.find(p => p.id === item.presentationId);
+      if (pres && STORE.items.includes(item)) _applyPresentationChange({ ...pres, visible });
+    }
+  } catch (error) {
+    console.warn('[players] visibilité', error);
+    showNotif('Erreur lors du changement de visibilité.', 'error');
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1957,6 +2575,10 @@ async function _persistRosterOrder(container) {
   STORE.items = ordered;
   _setLocalOrdre(ordered.map(item => item.id));
   await Promise.all(writes);
+  if (STORE.items === ordered && writes.length) {
+    const ranks = new Map(ordered.map(item => [item.presentationId, item.ordre]));
+    STORE.presentations = STORE.presentations.map(p => ranks.has(p.id) ? { ...p, ordre:ranks.get(p.id) } : p);
+  }
 }
 
 function _initSortable() {
@@ -1973,12 +2595,20 @@ function _initSortable() {
     delay: 80,
     swapThreshold: .62,
     fallbackTolerance: 4,
+    onStart: () => { _ppReordering = true; },
     onEnd: async () => {
+      const visit = STORE.visit;
       try {
         await _persistRosterOrder(list);
       } catch (error) {
         console.warn('[players] réorganisation impossible', error);
         showNotif('Impossible d’enregistrer ce nouvel ordre.', 'error');
+      } finally {
+        if (visit === STORE.visit) {
+          _ppReordering = false;
+          _afterRosterOrder?.();
+          _afterRosterOrder = null;
+        }
       }
     },
   });
@@ -1991,11 +2621,26 @@ const _PP_VIS_ENTRIES = PRESENTATION_GROUPS.flatMap(group => group.items);
 
 function _ppModalChar() {
   const id = document.getElementById('pp-char-id')?.value ?? _ppEditingPlayer?.charId ?? '';
+  if (_ppOrigin) return id === _ppOrigin.char.id ? _ppOrigin.char : null;
   return STORE.characters.find(char => char.id === id) || null;
 }
 
 function _ppBioIsLocked(char) {
   return !STATE.isAdmin && char?.bioLocked === true;
+}
+
+async function _ppLoadBiography(host, retry = false) {
+  const char = _ppModalChar();
+  const status = char?.id ? ensureCharacterPage(char.id, retry) : 'ready';
+  if (status !== 'ready') {
+    host.dataset.waitingFor = char.id;
+    host.innerHTML = _biographyMessage(status);
+    return;
+  }
+  delete host.dataset.waitingFor;
+  host.innerHTML = _ppBiographyEditorHtml(char, _ppEditingPlayer);
+  await _ppBindBiographyEditor(host);
+  if (host.isConnected) _ppRenderModalPreview();
 }
 
 function _ppBiographyEditorHtml(char, presentation) {
@@ -2011,7 +2656,6 @@ function _ppBindBiographyEditor(host) {
   return bindQuillEditors(host, { onUserEdit: () => {
     _ppBioDirty = true;
     _ppMarkModalDirty();
-    _ppModalWordCount();
     _ppRenderModalPreview();
   } });
 }
@@ -2025,21 +2669,19 @@ function _ppModalCropParams() {
   return _ppCardCropper?.getCropParams?.() || _ppCardCropParams || null;
 }
 
-function _ppModalPreviewItem(char) {
-  return {
-    nom: char?.nom || _ppEditingPlayer?.nom || 'Nouvelle présentation',
-    initials: _initials(char?.nom || _ppEditingPlayer?.nom || '?'),
-    imageUrl: _ppModalImageUrl,
-    portraitUrl: _ppModalImageUrl,
-    cardCrop: _ppModalCropParams(),
-  };
+function _ppModalName(char) {
+  return char?.nom || document.getElementById('pp-unlinked-name')?.value.trim() || _ppEditingPlayer?.nom || 'Nouvelle présentation';
 }
 
-function _ppModalWordCount() {
-  const text = document.querySelector('#pp-bio-editor .ql-editor, #pp-bio-editor .pp-rich-content')?.textContent?.trim() || '';
-  const words = text ? text.split(/\s+/).length : 0;
-  const target = document.getElementById('pp-mn-word-count');
-  if (target) target.textContent = `${plural(words, 'mot')}`;
+function _ppModalPreviewItem(char) {
+  const nom = _ppModalName(char);
+  return {
+    nom,
+    initials: _initials(nom),
+    imageUrl: _ppModalImageUrl,
+    portraitUrl: _ppModalImageUrl || (char && characterPortraitSrc(char)) || '',
+    cardCrop: _ppModalCropParams(),
+  };
 }
 
 function _ppMarkModalDirty() {
@@ -2059,12 +2701,12 @@ function _ppRenderModalFooter() {
     footer.innerHTML = `<div class="pp-mn-confirm">Fermer sans enregistrer ? <button type="button" class="is-danger" data-pp-action="discardPresentationChanges">Fermer</button><button type="button" data-pp-action="cancelPresentationConfirm">Continuer les modifications</button></div>`;
     return;
   }
-  footer.innerHTML = `${_ppEditingPlayer?.id ? `<button type="button" class="pp-mn-foot-btn is-delete" data-pp-action="askPresentationDelete">${_ppIcon('trash')} Supprimer</button>` : '<span></span>'}<span class="pp-mn-foot-space"></span><span class="pp-mn-dirty ${_ppModalDirty ? 'is-dirty' : ''}">${_ppModalDirty ? 'Modifications non enregistrées' : 'Tout est enregistré'}</span><button type="button" class="pp-mn-foot-btn" data-pp-action="cancelPresentation">Annuler</button><button type="button" class="pp-mn-foot-btn is-primary" data-pp-action="save" data-id="${_esc(_ppEditingPlayer?.id || '')}">Enregistrer <kbd>Ctrl S</kbd></button>`;
+  footer.innerHTML = `${STATE.isAdmin && _ppEditingPlayer?.id && !_ppOrigin ? `<button type="button" class="pp-mn-foot-btn is-delete" data-pp-action="askPresentationDelete">${_ppIcon('trash')} Supprimer</button>` : '<span></span>'}<span class="pp-mn-foot-space"></span><span class="pp-mn-dirty ${_ppModalDirty ? 'is-dirty' : ''}">${_ppModalDirty ? 'Modifications en attente' : ''}</span><button type="button" class="pp-mn-foot-btn" data-pp-action="cancelPresentation">Annuler</button><button type="button" class="pp-mn-foot-btn is-primary" data-pp-action="save" data-id="${_esc(_ppEditingPlayer?.id || '')}">Enregistrer <kbd>Ctrl S</kbd></button>`;
 }
 
 function _ppUpdateModalHeader() {
   const char = _ppModalChar();
-  const name = char?.nom || _ppEditingPlayer?.nom || 'Nouvelle présentation';
+  const name = _ppModalName(char);
   const player = char?.ownerPseudo || _ppEditingPlayer?.joueur || 'Sans joueur';
   const title = document.getElementById('pp-mn-title');
   const overline = document.getElementById('pp-mn-overline');
@@ -2081,42 +2723,74 @@ function _ppRenderModalPreview() {
   const item = _ppModalPreviewItem(char);
   const level = Number(char?.niveau) || 1;
   const tags = Array.isArray(char?.tags) ? char.tags : [];
-  const identity = _identityRows({ identity: Array.isArray(char?.identity) ? char.identity : [] });
-  const previewStatOrder = ['force', 'dexterite', 'constitution', 'intelligence', 'sagesse', 'charisme'];
-  const stats = char ? previewStatOrder.map(key => {
-    const meta = STAT_META.find(entry => entry.key === key);
-    return { label: statShort(key).toUpperCase(), value: _getStat(char, key), color: meta?.color || '#7eb0ff' };
-  }) : [];
+  const identity = presentationIdentity(char?.identity);
+  const stats = char ? STAT_META.map(({ key, color }) => ({
+    label:statShort(key).toUpperCase(), value:_getStat(char, key), color,
+  })) : [];
   const equipment = char ? getEquipmentSlots().map(slot => {
     const equipped = char.equipement?.[slot.id];
     return equipped?.nom ? { slot: slot.label, name: equipped.nom } : null;
   }).filter(Boolean) : [];
-  const plain = _plainExcerpt(document.querySelector('#pp-bio-editor .ql-editor')
+  const bio = document.querySelector('#pp-bio-editor .ql-editor')
     ? getQuillHtml('pp-content')
-    : characterBiographyHtml(char, _ppEditingPlayer), 170);
-  const card = `<div class="pp-mn-pv-card ${_ppModalVisible ? '' : 'is-hidden'}"><div class="pp-mn-pv-image">${_portrait(item, 'pp-gallery-portrait')}${_ppModalFlag('afficherNiveau') ? `<em data-v="afficherNiveau">Niv. ${level}</em>` : ''}${_ppModalVisible ? '' : `<span>${_ppIcon('lock')} Masqué</span>`}</div><div class="pp-mn-pv-copy"><b>${_esc(item.nom)}</b><small>${_esc([char?.classe, char?.race].filter(Boolean).join(' · '))}</small><i>${_esc(char?.ownerPseudo || 'Sans joueur')}</i></div></div>`;
+    : document.querySelector('#pp-bio-editor[data-waiting-for]') ? '' : characterBiographyHtml(char, _ppEditingPlayer);
+  const story = _ppModalFlag('afficherBio') && bio?.trim()
+    ? richTextContentHtml({ html: bio, className: 'pp-rich-content' }) : '';
+  const card = `<div class="pp-mn-pv-card ${_ppModalVisible ? '' : 'is-hidden'}"><div class="pp-mn-pv-image">${_portrait(item, 'pp-gallery-portrait')}${char && _ppModalFlag('afficherNiveau') ? `<em data-v="afficherNiveau">Niv. ${level}</em>` : ''}${_ppModalVisible ? '' : `<span>${_ppIcon('lock')} Masqué</span>`}</div><div class="pp-mn-pv-copy"><b>${_esc(item.nom)}</b><small>${_esc([char?.classe, char?.race].filter(Boolean).join(' · '))}</small><i>${_esc(char?.ownerPseudo || 'Sans joueur')}</i></div></div>`;
   const vitals = [
     _ppModalFlag('afficherPV') ? `<span data-v="afficherPV"><i>PV</i><b>${char?.pvActuel ?? calcPVMax(char || {})}/${calcPVMax(char || {})}</b></span>` : '',
     _ppModalFlag('afficherPM') ? `<span data-v="afficherPM"><i>PM</i><b>${char?.pmActuel ?? calcPMMax(char || {})}/${calcPMMax(char || {})}</b></span>` : '',
     _ppModalFlag('afficherCA') ? `<span data-v="afficherCA"><i>CA</i><b>${calcCA(char || {})}</b></span>` : '',
     _ppModalFlag('afficherOr') ? `<span data-v="afficherOr"><i>OR</i><b>${calcOr(char || {})}</b></span>` : '',
   ].filter(Boolean);
-  const fiche = `<div class="pp-mn-pv-sheet"><header>${_portrait(item, 'pp-mn-pv-portrait')}<div><h4>${_esc(item.nom)}</h4><p>${_esc([char?.classe, char?.race].filter(Boolean).join(' · '))}${_ppModalFlag('afficherNiveau') ? ` · <b data-v="afficherNiveau">Niv. ${level}</b>` : ''}</p>${_ppModalFlag('afficherTags') && tags.length ? `<div class="pp-mn-pv-tags" data-v="afficherTags">${tags.map(tag => `<span>${_esc(tag)}</span>`).join('')}</div>` : ''}${_ppModalFlag('afficherCitation') && char?.quote ? `<q data-v="afficherCitation">«${_esc(char.quote)}»</q>` : ''}</div></header>${vitals.length ? `<div class="pp-mn-pv-vitals">${vitals.join('')}<small>${_ppIcon('lock')} MJ</small></div>` : ''}${_ppModalFlag('afficherBio') ? `<p class="pp-mn-pv-bio" data-v="afficherBio">${plain || '<i>Pas encore de présentation.</i>'}</p>` : ''}${_ppModalFlag('afficherIdentite') && identity.length ? `<dl data-v="afficherIdentite">${identity.map(row => `<dt>${_esc(row.key)}</dt><dd>${_esc(row.value)}</dd>`).join('')}</dl>` : ''}${_ppModalFlag('afficherStats') && stats.length ? `<div class="pp-mn-pv-stats" data-v="afficherStats">${stats.map(stat => `<span style="--pp-stat:${stat.color}"><i>${_esc(stat.label)}</i><b>${stat.value}</b><em>${modStr(getModFromScore(stat.value))}</em></span>`).join('')}</div>` : ''}${_ppModalFlag('afficherEquip') && equipment.length ? `<ul data-v="afficherEquip">${equipment.map(row => `<li><span>${_esc(row.slot)}</span><b>${_esc(row.name)}</b></li>`).join('')}</ul>` : ''}</div>`;
+  const fiche = `<div class="pp-mn-pv-sheet"><header>${_portrait(item, 'pp-mn-pv-portrait')}<div><h4>${_esc(item.nom)}</h4><p>${_esc([char?.classe, char?.race].filter(Boolean).join(' · '))}${char && _ppModalFlag('afficherNiveau') ? ` · <b data-v="afficherNiveau">Niv. ${level}</b>` : ''}</p>${_ppModalFlag('afficherTags') && tags.length ? `<div class="pp-mn-pv-tags" data-v="afficherTags">${tags.map(tag => `<span>${_esc(tag)}</span>`).join('')}</div>` : ''}${_ppModalFlag('afficherCitation') && char?.quote ? `<q data-v="afficherCitation">${_esc(char.quote)}</q>` : ''}</div></header>${char && vitals.length ? `<div class="pp-mn-pv-vitals">${vitals.join('')}<small>${_ppIcon('lock')} MJ</small></div>` : ''}${_ppModalFlag('afficherBio') ? `<div class="pp-mn-pv-bio" data-v="afficherBio">${story || '<i>Pas encore de présentation.</i>'}</div>` : ''}${_ppModalFlag('afficherIdentite') && identity.length ? `<dl data-v="afficherIdentite">${identity.map(row => `<dt>${_esc(row.k)}</dt><dd>${_esc(row.v)}</dd>`).join('')}</dl>` : ''}${_ppModalFlag('afficherStats') && stats.length ? `<div class="pp-mn-pv-stats" data-v="afficherStats">${stats.map(stat => `<span style="--pp-stat:${stat.color}"><i>${_esc(stat.label)}</i><b>${stat.value}</b><em>${modStr(getModFromScore(stat.value))}</em></span>`).join('')}</div>` : ''}${_ppModalFlag('afficherEquip') && equipment.length ? `<ul data-v="afficherEquip">${equipment.map(row => `<li><span>${_esc(row.slot)}</span><b>${_esc(row.name)}</b></li>`).join('')}</ul>` : ''}</div>`;
   root.innerHTML = _ppModalPreview === 'card' ? card : fiche;
   document.querySelectorAll('[data-pp-preview]').forEach(button => button.classList.toggle('is-active', button.dataset.ppPreview === _ppModalPreview));
   const note = document.getElementById('pp-mn-preview-note');
   if (note) note.textContent = _ppModalVisible ? 'Visible par tous les joueurs dans la Galerie.' : 'Masquée : seuls toi et le MJ la voyez.';
 }
 
-async function openPlayerPresentModal(player = null) {
-  const characters = STORE.characters.length ? STORE.characters : await loadCollection('characters');
+const _presentationSections = [
+  ['images', 'Illustrations', 'image'],
+  ['story', 'Récit', 'book'],
+  ['sharing', 'Visibilité', 'eye'],
+  ['preview', 'Aperçu', 'cards'],
+];
+
+function _ppSelectPanel(panel, shell = document.querySelector('.pp-mn-shell')) {
+  if (!shell || !_presentationSections.some(([name]) => name === panel)) return;
+  shell.dataset.panel = panel;
+  shell.querySelectorAll('[data-pp-panel]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.ppPanel === panel));
+  });
+  shell.querySelectorAll('[data-editor]').forEach(block => { block.hidden = block.dataset.editor !== panel; });
+  shell.querySelector('.pp-mn-editor').scrollTop = 0;
+  if (panel !== 'preview') _ppModalPreview = panel === 'images' ? 'card' : 'sheet';
+  _ppRenderModalPreview();
+}
+
+// Depuis Profil, la fiche déjà chargée est la seule cible possible. Ce chemin
+// ne dépend pas du registre de la dernière aventure consultée.
+export function editProfilePresentation(char, pres, onSave, panel = 'images') {
+  if (!_canManageCharacter(char) || (pres?.charId && pres.charId !== char.id)) return;
+  return openPlayerPresentModal({ ...pres, charId: char.id }, { char, onSave, panel });
+}
+
+async function openPlayerPresentModal(player = null, origin = null) {
+  const characters = origin ? [origin.char] : STORE.characters.length ? STORE.characters : await loadCollection('characters');
+  _ppOrigin = origin;
   const selectableCharacters = STATE.isAdmin ? characters : characters.filter(_canManageCharacter);
   const curCharId = player?.charId || '';
+  const occupied = new Set(origin ? [] : STORE.presentations
+    .filter(p => p.id !== player?.id && p.charId).map(p => p.charId));
+  const options = selectableCharacters.slice().sort((a, b) =>
+    Number(occupied.has(a.id)) - Number(occupied.has(b.id)) || (a.nom || '').localeCompare(b.nom || '', 'fr'));
+  const modifiedFlags = new Set();
   _ppEditingPlayer = player;
   _ppModalImageUrl = player?.imageUrl || '';
   _ppCardCropParams = player?.cardCrop || null;
   _ppModalVisible = player?.visible !== false;
-  _ppModalPreview = globalThis.matchMedia?.('(max-width: 900px)')?.matches ? 'card' : 'sheet';
+  _ppModalPreview = 'card';
   _ppModalDirty = false;
   _ppBioDirty = false;
   _ppBioCharId = curCharId;
@@ -2140,28 +2814,33 @@ async function openPlayerPresentModal(player = null) {
     <header class="pp-mn-header">
       <div class="pp-mn-heading"><small id="pp-mn-overline">Présentation · ${_esc(owner)}</small><h2 id="pp-mn-title">${_esc(title)}</h2></div>
       <div class="pp-mn-publish" aria-label="Publication">
-        <button type="button" class="${_ppModalVisible ? 'is-on' : ''}" data-pp-action="setPresentationVisibility" data-visible="true">${_ppIcon('eye')} Publiée</button>
-        <button type="button" class="${!_ppModalVisible ? 'is-on is-off' : ''}" data-pp-action="setPresentationVisibility" data-visible="false">${_ppIcon('eyeOff')} Masquée</button>
+        <button type="button" class="${_ppModalVisible ? 'is-on' : ''}" data-pp-action="setPresentationVisibility" data-visible="true" aria-pressed="${_ppModalVisible}">${_ppIcon('eye')} Publiée</button>
+        <button type="button" class="${!_ppModalVisible ? 'is-on is-off' : ''}" data-pp-action="setPresentationVisibility" data-visible="false" aria-pressed="${!_ppModalVisible}">${_ppIcon('eyeOff')} Masquée</button>
       </div>
       <button type="button" class="pp-mn-close" data-pp-action="cancelPresentation" aria-label="Fermer">${_ppIcon('x')}</button>
     </header>
 
     <div class="pp-mn-layout">
+      <nav class="pp-mn-tabs" aria-label="Modifier la présentation">
+        ${_presentationSections.map(([name, label, icon]) => `<button type="button" data-pp-action="presentationPanel" data-pp-panel="${name}" aria-pressed="${name === 'images'}">${_ppIcon(icon)}${label}</button>`).join('')}
+      </nav>
       <main class="pp-mn-editor">
-        <section class="pp-mn-block">
+        <section class="pp-mn-binding" ${origin || !STATE.isAdmin ? 'hidden' : ''}>
           <div class="pp-mn-block-head"><h3>Personnage</h3></div>
           <div class="pp-mn-link-row">
-            <label class="pp-mn-select">${_ppIcon('link')}<select id="pp-char-id" ${STATE.isAdmin ? '' : 'disabled'}>
-              <option value="">— Aucun personnage lié —</option>
-              ${selectableCharacters.map(char => `<option value="${_esc(char.id)}" ${char.id === curCharId ? 'selected' : ''}>${_esc(char.nom || '?')}${char.classe ? ` — ${_esc(char.classe)}` : ''}${char.ownerPseudo ? ` (${_esc(char.ownerPseudo)})` : ''}</option>`).join('')}
+            <label class="pp-mn-select">${_ppIcon('link')}<select id="pp-char-id" aria-label="Personnage lié" ${STATE.isAdmin ? '' : 'disabled'}>
+              <option value="">Sans fiche de jeu</option>
+              ${options.map(char => `<option value="${_esc(char.id)}" ${char.id === curCharId ? 'selected' : ''} ${occupied.has(char.id) ? 'disabled' : ''}>${_esc(char.nom || '?')}${char.classe ? ` — ${_esc(char.classe)}` : ''}${char.ownerPseudo ? ` (${_esc(char.ownerPseudo)})` : ''}${occupied.has(char.id) ? ' · Présentation existante' : ''}</option>`).join('')}
             </select></label>
             <button type="button" id="pp-mn-open-sheet" class="pp-mn-mini-link" data-pp-action="openPresentationCharacter" ${linkedChar ? '' : 'disabled'}>${_ppIcon('external')} Fiche de jeu</button>
           </div>
-          <p class="pp-mn-hint pp-mn-link-hint">Classe, race, niveau, traits, citation et identité viennent de la fiche de jeu.</p>
+          <label class="pp-mn-name" ${linkedChar ? 'hidden' : ''}>
+            Nom <input id="pp-unlinked-name" value="${_esc(player?.nom || '')}" maxlength="100" placeholder="Nom du personnage" autocomplete="off">
+          </label>
         </section>
 
-        <section class="pp-mn-block">
-          <div class="pp-mn-block-head"><h3>Images <em id="pp-mn-image-count">${_ppGallery.length}/${PP_GALLERY_MAX}</em></h3><span class="pp-mn-hint">Glisse pour réordonner · ★ = portrait de la carte</span></div>
+        <section class="pp-mn-block" data-editor="images">
+          <div class="pp-mn-block-head"><h3>Illustrations <em id="pp-mn-image-count">${_ppGallery.length}/${PP_GALLERY_MAX}</em></h3><span class="pp-mn-hint">${STATE.isAdmin ? 'Glisse pour réordonner. L’étoile choisit le portrait.' : 'Glisse pour réordonner. Le MJ choisit le portrait.'}</span></div>
           <div id="pp-gallery-list" class="pp-mn-images" tabindex="-1"></div>
           <form id="pp-gallery-add" class="pp-mn-image-form" hidden>
             <label for="pp-gallery-url">Ajouter une image par lien</label>
@@ -2177,13 +2856,13 @@ async function openPlayerPresentModal(player = null) {
           <div id="pp-card-crop-host"></div>
         </section>
 
-        <section class="pp-mn-block">
-          <div class="pp-mn-block-head"><h3>Présentation</h3><span id="pp-mn-word-count" class="pp-mn-hint">0 mot</span></div>
-          <div id="pp-bio-editor">${_ppBiographyEditorHtml(linkedChar, player)}</div>
+        <section class="pp-mn-block" data-editor="story" hidden>
+          <div class="pp-mn-block-head"><h3>Biographie</h3><span class="pp-mn-hint">Même récit dans le Profil et le registre.</span></div>
+          <div id="pp-bio-editor"></div>
         </section>
 
-        <section class="pp-mn-block">
-          <div class="pp-mn-block-head"><h3>Ce que voient les autres joueurs</h3><span class="pp-mn-hint">Survole une option pour la repérer dans l’aperçu.</span></div>
+        <section class="pp-mn-block" data-editor="sharing" hidden>
+          <div class="pp-mn-block-head"><h3>Informations partagées</h3></div>
           ${visibilityHtml}
         </section>
       </main>
@@ -2198,14 +2877,14 @@ async function openPlayerPresentModal(player = null) {
   </div>`);
 
   const shell = document.querySelector('.pp-mn-shell');
+  shell.dataset.scope = _viewScope();
   const bioEditor = shell?.querySelector('#pp-bio-editor');
-  await _ppBindBiographyEditor(bioEditor);
+  const ready = _ppLoadBiography(bioEditor);
   _renderGalleryEditor();
   const cleanupGalleryAdd = _bindPlayerGalleryAdd(shell);
   _ppRenderCropEditor();
   _ppRenderModalFooter();
-  _ppModalWordCount();
-  _ppRenderModalPreview();
+  _ppSelectPanel(origin?.panel || 'images', shell);
 
   const onChange = async event => {
     if (event.target.id === 'pp-char-id') {
@@ -2215,12 +2894,20 @@ async function openPlayerPresentModal(player = null) {
         return;
       }
       _ppBioCharId = event.target.value;
+      const char = _ppModalChar();
+      shell.querySelector('.pp-mn-name').hidden = !!char;
+      for (const { id, key, def } of _PP_VIS_ENTRIES) {
+        if (modifiedFlags.has(key)) continue;
+        const checked = presentationFlag(char, player, key, def);
+        const pill = shell.querySelector('[data-vis-input="' + id + '"]');
+        document.getElementById(id).checked = checked;
+        pill.classList.toggle('is-on', checked);
+        pill.setAttribute('aria-pressed', String(checked));
+      }
       _ppUpdateModalHeader();
       _ppMarkModalDirty();
-      bioEditor.innerHTML = _ppBiographyEditorHtml(_ppModalChar(), _ppEditingPlayer);
-      await _ppBindBiographyEditor(bioEditor);
-      _ppModalWordCount();
       _ppRenderModalPreview();
+      await _ppLoadBiography(bioEditor);
     }
   };
   const onClick = event => {
@@ -2230,6 +2917,7 @@ async function openPlayerPresentModal(player = null) {
     event.stopPropagation();
     const input = document.getElementById(pill.dataset.visInput || '');
     if (!input) return;
+    modifiedFlags.add(pill.dataset.visKey);
     input.checked = !input.checked;
     pill.classList.toggle('is-on', input.checked);
     pill.setAttribute('aria-pressed', String(input.checked));
@@ -2251,6 +2939,11 @@ async function openPlayerPresentModal(player = null) {
     event.preventDefault();
     _savePlayerPresent(_ppEditingPlayer?.id || '');
   };
+  shell?.querySelector('#pp-unlinked-name')?.addEventListener('input', () => {
+    _ppUpdateModalHeader();
+    _ppRenderModalPreview();
+    _ppMarkModalDirty();
+  });
   shell?.addEventListener('change', onChange);
   shell?.addEventListener('click', onClick);
   shell?.addEventListener('mouseover', onOver);
@@ -2268,12 +2961,16 @@ async function openPlayerPresentModal(player = null) {
     document.removeEventListener('app:modal-closed', closed);
   };
   setModalCloseGuard(() => {
+    if (_ppSavingPresentation) return true;
     if (!_ppModalDirty) return false;
     _ppModalConfirm = 'close';
     _ppRenderModalFooter();
     return true;
   });
-  (player ? bioEditor?.querySelector('.ql-editor') : document.getElementById('pp-char-id'))?.focus();
+  await ready;
+  if (!shell?.isConnected) return;
+  const first = player ? shell.querySelector('[aria-pressed=true][data-pp-panel]') : document.getElementById('pp-char-id');
+  first?.focus({ preventScroll: true });
 }
 
 function _renderGalleryEditor() {
@@ -2290,8 +2987,8 @@ function _renderGalleryEditor() {
       <span class="pp-mn-thumb-grip" title="Réordonner">${_ppIcon('grip')}</span>
       ${isPortrait
         ? `<span class="pp-mn-thumb-flag">${_ppIcon('star')} Portrait</span>`
-        : `<button type="button" class="pp-mn-thumb-star" data-pp-action="setGalleryPortrait" data-idx="${index}" title="Utiliser comme portrait">${_ppIcon('star')}</button>`}
-      <button type="button" class="pp-mn-thumb-delete" data-pp-action="removeGalleryPhoto" data-idx="${index}" title="Retirer">${_ppIcon('x')}</button>
+        : STATE.isAdmin ? `<button type="button" class="pp-mn-thumb-star" data-pp-action="setGalleryPortrait" data-idx="${index}" title="Utiliser comme portrait">${_ppIcon('star')}</button>` : ''}
+      ${!isPortrait || STATE.isAdmin ? `<button type="button" class="pp-mn-thumb-delete" data-pp-action="removeGalleryPhoto" data-idx="${index}" title="Retirer">${_ppIcon('x')}</button>` : ''}
     </article>`;
   }).join('')}${_ppGallery.length < PP_GALLERY_MAX ? `<button type="button" id="pp-gallery-add-toggle" class="pp-mn-image-add" aria-controls="pp-gallery-add" aria-expanded="${form?.hidden === false}">${_ppIcon('plus')}<b>Ajouter</b><small>Par lien${CLOUDINARY_ENABLED ? ' ou fichier' : ''}</small></button>` : ''}`;
   const count = document.getElementById('pp-mn-image-count');
@@ -2317,7 +3014,7 @@ function _renderGalleryEditor() {
 
 function _ppAddGalleryPhoto(photo) {
   if (!photo?.url || _ppGallery.length >= PP_GALLERY_MAX) return false;
-  const firstPhoto = !_ppModalImageUrl;
+  const firstPhoto = STATE.isAdmin && !_ppModalImageUrl;
   if (firstPhoto) {
     _ppModalImageUrl = photo.url;
     _ppGallery.push({ portrait: true });
@@ -2471,7 +3168,7 @@ function _ppRenderCropEditor({ restore = true } = {}) {
   }
   host.innerHTML = `<div class="pp-mn-crop">
     <div class="pp-mn-crop-main"><div id="pp-card-zone"><img id="pp-card-img" alt="" draggable="false"><span class="pp-mn-crop-grid"></span></div></div>
-    <div class="pp-mn-crop-copy"><b>Cadrage du portrait</b><p>Glisse l’image et zoome. L’aperçu à droite se met à jour en direct. Le cadrage est enregistré avec le reste, sans bouton « Confirmer ».</p><label class="pp-mn-crop-zoom"><span>Zoom</span><input type="range" id="pp-card-zoom" min="0.1" max="4" step="0.01" value="1"><output id="pp-card-zoom-output">100 %</output></label><button type="button" class="pp-mn-ghost" data-pp-action="resetCardCrop">${_ppIcon('reset')} Recentrer</button></div>
+    <div class="pp-mn-crop-copy"><b>Cadrage du portrait</b><p>Déplace l’image pour ajuster le cadre de la galerie. L’original reste intact.</p><label class="pp-mn-crop-zoom"><span>Zoom</span><input type="range" id="pp-card-zoom" min="0.1" max="4" step="0.01" value="1"><output id="pp-card-zoom-output">100 %</output></label><button type="button" class="pp-mn-ghost" data-pp-action="resetCardCrop">${_ppIcon('reset')} Recentrer</button></div>
   </div>`;
   const syncZoomOutput = () => {
     const ratio = _ppCardCropper?.getZoomRatio?.();
@@ -2481,15 +3178,17 @@ function _ppRenderCropEditor({ restore = true } = {}) {
   _ppCardCropper = attachPanZoomCrop({
     idPrefix: 'pp-card',
     dataUrl: _ppModalImageUrl,
-    viewW: 150,
-    viewH: 200,
+    viewW: 180,
+    viewH: 240,
     background: '#0b1118',
     constrainCover: true,
     onChange: () => {
       _ppCardCropParams = _ppCardCropper?.getCropParams?.() || _ppCardCropParams;
       syncZoomOutput();
       _ppMarkModalDirty();
-      _ppRenderModalPreview();
+      // Déplacer uniquement l’image : garder le texte et le défilement de l’aperçu.
+      const photo = document.querySelector('.pp-mn-preview-body :is(.pp-gallery-portrait, .pp-mn-pv-portrait) img');
+      if (photo) photo.style.cssText = _portraitStyle({ cardCrop:_ppCardCropParams });
     },
   });
   if (restore && _ppCardCropParams) _ppCardCropper?.setCropParams?.(_ppCardCropParams);
@@ -2497,6 +3196,7 @@ function _ppRenderCropEditor({ restore = true } = {}) {
 }
 
 function _ppSetGalleryPortrait(index) {
+  if (!STATE.isAdmin) return;
   const photo = _ppGallery[index];
   if (!photo || photo.portrait || !photo.url) return;
   const previousIndex = _ppGallery.findIndex(entry => entry?.portrait);
@@ -2516,6 +3216,7 @@ function _ppRemoveGalleryPhoto(index) {
   const photo = _ppGallery[index];
   if (!photo) return;
   const wasPortrait = !!photo.portrait;
+  if (wasPortrait && !STATE.isAdmin) return;
   _ppGallery.splice(index, 1);
   if (wasPortrait) {
     const replacementIndex = _ppGallery.findIndex(entry => entry?.url);
@@ -2529,7 +3230,7 @@ function _ppRemoveGalleryPhoto(index) {
   }
   _ppMarkModalDirty();
   _renderGalleryEditor();
-  _ppRenderCropEditor({ restore: false });
+  if (wasPortrait) _ppRenderCropEditor({ restore: false });
   _ppRenderModalPreview();
 }
 
@@ -2542,8 +3243,12 @@ function _ppHighlightPreview(key) {
 }
 
 function _ppCleanupPresentationModal() {
+  // La modale fermée reste dans le DOM : ne pas déclencher une seconde
+  // confirmation lors de la navigation après enregistrement ou abandon.
+  markQuillSaved('pp-content');
   _ppModalCleanup?.();
   _ppModalCleanup = null;
+  _ppOrigin = null;
   _ppGallerySortable?.destroy();
   _ppGallerySortable = null;
   _ppCardCropper?.destroy();
@@ -2553,6 +3258,15 @@ function _ppCleanupPresentationModal() {
 
 // ── Modal handlers ────────────────────────────────────────────────────────────
 Object.assign(ppHandlers, {
+  retryBiography: el => {
+    const host = el.closest('#pp-bio-editor');
+    if (host) return _ppLoadBiography(host, true);
+    const item = STORE.items.find(it => it.id === STORE.activeId);
+    if (!item?.afficherBio || !item.charId) return;
+    ensureCharacterPage(item.charId, true);
+    el.closest('.pp-detail-bio').innerHTML = _presentationNarrative(item);
+  },
+  presentationPanel: el => _ppSelectPanel(el.dataset.ppPanel),
   save: el => _savePlayerPresent(el.dataset.id || ''),
   cancelPresentation: () => closeModalDirect(),
   cancelPresentationConfirm: () => { _ppModalConfirm = ''; _ppRenderModalFooter(); },
@@ -2569,6 +3283,7 @@ Object.assign(ppHandlers, {
       const active = button.dataset.visible === String(_ppModalVisible);
       button.classList.toggle('is-on', active);
       button.classList.toggle('is-off', active && !_ppModalVisible);
+      button.setAttribute('aria-pressed', String(active));
     });
     _ppRenderModalPreview();
     _ppMarkModalDirty();
@@ -2599,6 +3314,23 @@ Object.assign(ppHandlers, {
   },
 });
 
+// Deux éditeurs peuvent être ouverts (fiche et registre). N'envoyer que les
+// différences : un changement de niveau affiché ne doit ni republier un profil
+// masqué entre-temps ni remplacer les images ajoutées par une autre personne.
+function _presentationPatch(previous, char, values) {
+  if (!previous || (previous.charId || '') !== values.charId) return values;
+  const baseline = {
+    ...previous, imageUrl: previous.imageUrl || '', cardCrop: previous.cardCrop || null,
+    visible: previous.visible !== false, gallery: presentationGallerySlots(previous),
+  };
+  for (const { key, def } of _PP_VIS_ENTRIES) baseline[key] = presentationFlag(char, previous, key, def);
+  return Object.fromEntries(Object.entries(values).filter(([key, value]) => {
+    if (key === 'cardCrop' && values.imageUrl !== undefined && values.imageUrl !== baseline.imageUrl) return true;
+    if (key === 'gallery' || key === 'cardCrop') return JSON.stringify(value) !== JSON.stringify(baseline[key]);
+    return value !== baseline[key];
+  }));
+}
+
 async function _savePlayerPresent(id = '') {
   if (_ppSavingPresentation) return;
   if (document.querySelector('#pp-gallery-add[aria-busy="true"]:not([hidden])')) {
@@ -2606,7 +3338,22 @@ async function _savePlayerPresent(id = '') {
     return;
   }
   const charId = document.getElementById('pp-char-id')?.value || '';
-  const linkedChar = STORE.characters.find(char => char.id === charId);
+  const origin = _ppOrigin;
+  const linkedChar = _ppModalChar();
+  if (origin && origin.char.id !== charId) return;
+  const editor = document.querySelector('.pp-mn-shell');
+  if (!editor || editor.dataset.scope !== _viewScope()) return;
+  const nameInput = editor.querySelector('#pp-unlinked-name');
+  if (STATE.isAdmin && !linkedChar && !nameInput?.value.trim()) {
+    _ppSelectPanel('images', editor);
+    nameInput?.focus();
+    showNotif('Associe une fiche ou donne un nom à cette présentation.', 'info');
+    return;
+  }
+  if (!origin && charId && STORE.presentations.some(p => p.charId === charId && p.id !== id)) {
+    showNotif('Ce personnage possède déjà une présentation. Modifie-la depuis sa carte.', 'info');
+    return;
+  }
   if (!STATE.isAdmin && !_canManageCharacter(linkedChar)) {
     showNotif('Tu ne peux modifier que la présentation de ton personnage.', 'error');
     return;
@@ -2616,39 +3363,39 @@ async function _savePlayerPresent(id = '') {
     return;
   }
   const bioHtml = _ppBioDirty ? getQuillHtml('pp-content') : null;
-  const existing = id ? STORE.presentations.find(p => p.id === id) : null;
+  const existing = id ? _ppEditingPlayer : null;
   const imageUrl = _ppModalImageUrl;
-  const cardCrop = imageUrl ? (_ppModalCropParams() || existing?.cardCrop || null) : null;
-  const data = {
-      charId,
-      ...(!linkedChar && bioHtml !== null ? { bioHtml } : {}),
-      imageUrl,
-      cardCrop,
-      ordre:          existing?.ordre ?? 999,
-      visible:        _ppModalVisible,
-      afficherPV:     document.getElementById('pp-show-pv')?.checked    ?? true,
-      afficherPM:     document.getElementById('pp-show-pm')?.checked    ?? true,
-      afficherCA:     document.getElementById('pp-show-ca')?.checked    ?? true,
-      afficherOr:     document.getElementById('pp-show-or')?.checked    ?? false,
-      afficherStats:  document.getElementById('pp-show-stats')?.checked ?? true,
-      afficherNiveau: document.getElementById('pp-show-lvl')?.checked   ?? true,
-      afficherEquip:     document.getElementById('pp-show-equip')?.checked     ?? true,
-      afficherIdentite:  document.getElementById('pp-show-identite')?.checked  ?? true,
-      afficherCitation:  document.getElementById('pp-show-citation')?.checked  ?? true,
-      afficherBio:       document.getElementById('pp-show-bio')?.checked       ?? true,
-      afficherTags:      document.getElementById('pp-show-tags')?.checked      ?? true,
-      gallery:        _ppGallery.slice(0, PP_GALLERY_MAX),
-  };
+  const cardCrop = imageUrl ? _ppCardCropParams : null;
+  const data = _presentationPatch(existing, linkedChar, {
+    charId,
+    ...(!linkedChar ? { nom:nameInput.value.trim(), standalone:true } : existing?.standalone ? { standalone:false } : {}),
+    ...(!linkedChar && bioHtml !== null ? { bioHtml } : {}),
+    // Réservée au MJ : même ajouter une clé vide sur une ancienne présentation
+    // serait refusé au joueur. Le tri est enregistré par la galerie uniquement.
+    ...(STATE.isAdmin ? { imageUrl } : {}),
+    cardCrop,
+    ...(!id ? { ordre:999 } : {}),
+    visible: _ppModalVisible,
+    ...Object.fromEntries(_PP_VIS_ENTRIES.map(({ key }) => [key, _ppModalFlag(key)])),
+    gallery: _ppGallery.slice(0, PP_GALLERY_MAX),
+  });
+  const changed = Object.keys(data).length > 0;
   _ppSavingPresentation = true;
+  let savedId = id;
   try {
     if (linkedChar && bioHtml !== null) {
+      savedId ||= crypto.randomUUID();
       await saveCharacterProfileBio(charId, bioHtml, {
-        presentation: {
-          id: id || crypto.randomUUID(),
+        presentation: changed ? {
+          id: savedId,
           data: id ? data : { ...data, createdAt: new Date().toISOString() },
-        },
+        } : null,
       });
-    } else if (!await tryUpsert('players', id || null, data)) return;
+    } else if (id) {
+      if (changed) await updateInCol('players', id, data);
+    } else {
+      savedId = await addToCol('players', data);
+    }
   } catch (error) {
     console.error('[players] sauvegarde de la biographie', error);
     showNotif('La présentation n’a pas pu être enregistrée. Tes modifications sont toujours dans l’éditeur.', 'error');
@@ -2656,31 +3403,34 @@ async function _savePlayerPresent(id = '') {
   } finally {
     _ppSavingPresentation = false;
   }
+  if (!editor.isConnected || editor.dataset.scope !== _viewScope()) return;
   _ppModalDirty = false;
   clearModalCloseGuard();
   closeModalDirect();
   showNotif('Présentation enregistrée.', 'success');
-  await PAGES.players();
+  const latest = getCachedCollection('players')?.find(p => p.id === savedId);
+  const saved = { ...(latest || existing), ...data, id: savedId };
+  if (origin) return origin.onSave(saved);
+  _applyPresentationChange(saved);
 }
 
 async function _deletePlayerPresent(id, { confirmed = false } = {}) {
+  if (!STATE.isAdmin) return;
   const snapshot = STORE.presentations.find(p => p.id === id);
   if (!await confirmDelete('players', id, 'Supprimer cette présentation ?', {
     snapshot,
     successMessage: 'Présentation supprimée.',
-    onRestore: () => PAGES.players(),
+    onRestore: restored => _applyPresentationChange(restored),
     confirmed,
   })) return;
-  STORE.activeId = '';
   _ppModalDirty = false;
   clearModalCloseGuard();
   closeModalDirect();
-  await PAGES.players();
+  _applyPresentationChange(null, id);
 }
 
 async function _editPlayerPresent(id) {
-  const items = await loadCollection('players');
-  const p = items.find(e => e.id === id);
+  const p = STORE.presentations.find(e => e.id === id);
   if (!p) return;
   const char = STORE.characters.find(c => c.id === p.charId);
   if (_canManageCharacter(char)) openPlayerPresentModal(p);
@@ -2696,160 +3446,16 @@ async function _editPlayerItem(id) {
   if (item.charId) openPlayerPresentModal({ charId: item.charId, visible: item.visible });
 }
 
-// ── Lightbox galerie (overlay plein écran, pas une modale scrollable) ──────
 function _openLightbox(presId, startIdx = 0) {
-  const item = STORE.items.find(i => i.presentationId === presId || i.id === presId);
-  const photos = item?.gallery || [];
-  if (!photos.length) return;
-  let idx = Math.max(0, Math.min(startIdx, photos.length - 1));
-
-  // Nettoyage d'une éventuelle lightbox précédente
-  document.getElementById('pp-lightbox')?.remove();
-
-  const overlay = document.createElement('div');
-  overlay.id = 'pp-lightbox';
-  overlay.className = 'pp-lightbox';
-  overlay.innerHTML = `
-    <div class="pp-lightbox-media">
-      <img class="pp-lightbox-img" alt="" title="Cliquer pour zoomer">
-    </div>
-    <div class="pp-lightbox-counter"></div>
-    ${photos.length > 1 ? `
-      <button type="button" class="pp-lightbox-nav pp-lightbox-prev" aria-label="Précédente">‹</button>
-      <button type="button" class="pp-lightbox-nav pp-lightbox-next" aria-label="Suivante">›</button>
-    ` : ''}
-    <button type="button" class="pp-lightbox-close" aria-label="Fermer">✕</button>
-  `;
-  document.body.appendChild(overlay);
-
-  const mediaEl = overlay.querySelector('.pp-lightbox-media');
-  const imgEl   = overlay.querySelector('.pp-lightbox-img');
-  const countEl = overlay.querySelector('.pp-lightbox-counter');
-
-  const resetZoom = () => {
-    mediaEl.classList.remove('is-zoomed', 'is-panning');
-    imgEl.style.removeProperty('width');
-    imgEl.style.removeProperty('height');
-    imgEl.title = 'Cliquer pour zoomer';
-    mediaEl.scrollTo({ left: 0, top: 0 });
-  };
-  const render = () => {
-    const g = photos[idx];
-    resetZoom();
-    imgEl.src = g.url;
-    imgEl.alt = `Photo ${idx + 1} de ${item.nom}`;
-    countEl.textContent = `${idx + 1} / ${photos.length}`;
-  };
-  const close = () => {
-    overlay.classList.add('is-closing');
-    document.removeEventListener('keydown', onKey, true);
-    setTimeout(() => overlay.remove(), 180);
-  };
-  const next = () => { idx = (idx + 1) % photos.length; render(); };
-  const prev = () => { idx = (idx - 1 + photos.length) % photos.length; render(); };
-  const onKey = (e) => {
-    if (!['Escape', 'ArrowRight', 'ArrowLeft'].includes(e.key)) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (e.key === 'Escape') close();
-    else if (e.key === 'ArrowRight') next();
-    else prev();
-  };
-  // Capture avant les raccourcis du registre et ceux du lecteur de diapos.
-  document.addEventListener('keydown', onKey, true);
-
-  // Clic sur le fond (mais pas sur l'image ni les contrôles) → fermer.
-  overlay.addEventListener('click', (e) => {
-    if (e.target === overlay || (e.target === mediaEl && !mediaEl.classList.contains('is-zoomed'))) close();
-  });
-  overlay.querySelector('.pp-lightbox-close').addEventListener('click', close);
-  overlay.querySelector('.pp-lightbox-prev')?.addEventListener('click', (e) => { e.stopPropagation(); prev(); });
-  overlay.querySelector('.pp-lightbox-next')?.addEventListener('click', (e) => { e.stopPropagation(); next(); });
-
-  // Même interaction que dans les Hauts-Faits : clic pour zoomer dans la
-  // visionneuse, puis glisser pour explorer l'image sans ouvrir une autre vue.
-  const PAN_THRESHOLD = 4;
-  let panActive = false;
-  let panMoved = false;
-  let panX = 0;
-  let panY = 0;
-  let panLeft = 0;
-  let panTop = 0;
-
-  imgEl.addEventListener('pointerdown', (event) => {
-    if (event.pointerType === 'touch' || event.button !== 0 || !mediaEl.classList.contains('is-zoomed')) return;
-    panActive = true;
-    panMoved = false;
-    panX = event.clientX;
-    panY = event.clientY;
-    panLeft = mediaEl.scrollLeft;
-    panTop = mediaEl.scrollTop;
-    imgEl.setPointerCapture?.(event.pointerId);
-    mediaEl.classList.add('is-panning');
-    event.preventDefault();
-  });
-  imgEl.addEventListener('pointermove', (event) => {
-    if (!panActive) return;
-    const dx = event.clientX - panX;
-    const dy = event.clientY - panY;
-    if (Math.abs(dx) > PAN_THRESHOLD || Math.abs(dy) > PAN_THRESHOLD) panMoved = true;
-    mediaEl.scrollLeft = panLeft - dx;
-    mediaEl.scrollTop = panTop - dy;
-  });
-  const endPan = (event) => {
-    if (!panActive) return;
-    panActive = false;
-    mediaEl.classList.remove('is-panning');
-    imgEl.releasePointerCapture?.(event.pointerId);
-  };
-  imgEl.addEventListener('pointerup', endPan);
-  imgEl.addEventListener('pointercancel', endPan);
-
-  imgEl.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (panMoved) {
-      panMoved = false;
-      return;
-    }
-
-    if (mediaEl.classList.contains('is-zoomed')) {
-      resetZoom();
-      return;
-    }
-
-    const bounds = mediaEl.getBoundingClientRect();
-    const imageRatio = imgEl.naturalWidth / imgEl.naturalHeight;
-    if (!Number.isFinite(imageRatio) || imageRatio <= 0 || !bounds.width || !bounds.height) return;
-    const frameRatio = bounds.width / bounds.height;
-    const fittedWidth = imageRatio >= frameRatio ? bounds.width : bounds.height * imageRatio;
-    const fittedHeight = imageRatio >= frameRatio ? bounds.width / imageRatio : bounds.height;
-    const focusX = (event.clientX - bounds.left) / bounds.width;
-    const focusY = (event.clientY - bounds.top) / bounds.height;
-
-    mediaEl.classList.add('is-zoomed');
-    imgEl.title = 'Cliquer pour dézoomer';
-    imgEl.style.width = `${Math.round(fittedWidth * 2)}px`;
-    imgEl.style.height = `${Math.round(fittedHeight * 2)}px`;
-    requestAnimationFrame(() => {
-      mediaEl.scrollLeft = Math.max(0, focusX * imgEl.scrollWidth - bounds.width / 2);
-      mediaEl.scrollTop = Math.max(0, focusY * imgEl.scrollHeight - bounds.height / 2);
-    });
-  });
-
-  render();
+  const item = STORE.items.find(i => i.id === presId);
+  if (!item?.gallery?.length) return;
+  openImageLightbox({ photos:item.gallery, selected:startIdx, alt:item.nom });
 }
 
-// ── Compat publique (anciens points d'entrée référencés ailleurs) ─────────────
-async function openCharacterSheetFromShowcase(charId) {
-  if (!charId) return;
-  await navigate('characters');
-  setTimeout(() => {
-    const pill = Array.from(document.querySelectorAll('#char-pills .char-pill'))
-      .find(e => e.dataset.charid === charId || e.getAttribute('onclick')?.includes(`'${charId}'`));
-    if (pill) { pill.click(); return; }
-    const c = STATE.characters?.find(e => e.id === charId);
-    if (c) { STATE.activeChar = c; charSession.renderSheet(c); }
-  }, 50);
+function openCharacterSheetFromShowcase(charId) {
+  const char = STORE.characters.find(c => c.id === charId);
+  if (!char || !_canManageCharacter(char)) return;
+  return navigate('characters', { sub: charId + '/apercu' });
 }
 
 // ── Override + exports ────────────────────────────────────────────────────────

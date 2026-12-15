@@ -15,6 +15,6 @@ test('la saisie enrichie ne reconstruit plus toute la modal objet à chaque cara
 
 test('les colonnes de l éditeur gardent une largeur stable pendant la saisie', () => {
   assert.match(css, /#si-editor-scroll \{[^}]*scrollbar-gutter: stable/);
-  assert.match(css, /#si-editor-preview \{[^}]*scrollbar-gutter: stable/);
+  assert.match(css, /\.si-side \{[^}]*scrollbar-gutter: stable/);
   assert.match(css, /\.si-readable-editor \.rtq-wrap \{ width: 100%; min-width: 0; max-width: 100%; \}/);
 });

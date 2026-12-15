@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCollectionIndex, assembleCollectionIndex, splitItems, catalogRev } from '../assets/js/data/collection-index-model.js';
+import { buildAchievementIndex, buildCollectionIndex, assembleCollectionIndex, splitItems, catalogRev } from '../assets/js/data/collection-index-model.js';
 
 const item = (id, extra = {}) => ({ id, nom: `Objet ${id}`, prix: 10, dispo: 3, ...extra });
 const partsOf = built => Object.fromEntries(built.parts.map(p => [p.id, p.data]));
@@ -42,4 +42,32 @@ test('un changement de stock ne modifie que le morceau concerné', () => {
   const changed = after.main.parts.filter((p, n) => p.rev !== before.main.parts[n]?.rev);
   assert.equal(changed.length, 1);
   assert.equal(catalogRev(items), catalogRev(items.map(i => ({ ...i }))));
+});
+
+test('l’index des hauts-faits diffuse la boucle entière, couverture comprise, sans couper les données', () => {
+  const hf = { id:'animation', imageUrl:'data:image/jpeg;base64,' + 'a'.repeat(134000),
+    videoUrl:'data:video/mp4;base64,' + 'b'.repeat(778240), videoDuration:4 };
+  const expected = [hf, { id:'paysage', imageUrl:'c'.repeat(130000) }];
+  const built = buildAchievementIndex(expected,12);
+  assert.equal(built.main.complete,true);
+  assert.equal(built.parts.length,2);
+  assert.deepEqual(assembleCollectionIndex(built.main,partsOf(built)),expected);
+  // Les autres collections conservent leur limite de 600 ko.
+  assert.throws(() => buildCollectionIndex(expected),/document trop lourd/);
+});
+
+test('une galerie hors budget invalide l’ancien index plutôt que de servir une ancienne version', () => {
+  const film = { id:'clip', videoUrl:'a'.repeat(640000) };
+  const cases = [
+    [film, { id:'photo',imageUrl:'a'.repeat(580000) }],
+    [{ id:'photo', imageUrl:'é'.repeat(510000) }],
+    [film, {id:'texte',description:'é'.repeat(305000)}],
+  ];
+  for (const gallery of cases) {
+    const { main,parts } = buildAchievementIndex(gallery,2);
+    assert.equal(main.complete,false);
+    assert.deepEqual(parts,[]);
+    assert.equal(assembleCollectionIndex(main,{}),null);
+  }
+  assert.equal(buildAchievementIndex([film],2).main.complete,true);
 });

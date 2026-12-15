@@ -121,8 +121,9 @@ export function mergeMarketPosts(...lists) {
 
 export function sortMarketViews(views = [], sort = 'recent') {
   const list = [...views];
-  if (sort === 'price-asc') return list.sort((a, b) => a.price - b.price || b.ts - a.ts);
-  if (sort === 'price-desc') return list.sort((a, b) => b.price - a.price || b.ts - a.ts);
+  const price = view => view.auction && view.bid ? view.bid.amount : view.price;
+  if (sort === 'price-asc') return list.sort((a, b) => price(a) - price(b) || b.ts - a.ts);
+  if (sort === 'price-desc') return list.sort((a, b) => price(b) - price(a) || b.ts - a.ts);
   if (sort === 'rarity') return list.sort((a, b) => b.rarity - a.rarity || b.ts - a.ts);
   return list.sort((a, b) => b.ts - a.ts);
 }
@@ -185,7 +186,10 @@ export function marketAvailability(view, seller) {
 export function planMarketListing({ seller, key, qty = 1, price, reserved = 0 } = {}) {
   const amount = normalizeMarketPrice(price);
   if (!amount) throw new MarketError('price', `Indique un prix entre 1 et ${_gold(MARKET_PRICE_MAX)}.`);
-  const wanted = Math.max(1, Math.min(MARKET_QTY_MAX, Math.floor(Number(qty) || 1)));
+  const wanted = Number(qty);
+  if (!Number.isInteger(wanted) || wanted < 1 || wanted > MARKET_QTY_MAX) {
+    throw new MarketError('quantity', `Un lot doit contenir entre 1 et ${MARKET_QTY_MAX} objets.`);
+  }
   const { matching, free, worn } = _units(seller, key);
   if (matching.some(({ item }) => isQuestItem(item))) throw new MarketError('quest', 'Un objet de quête ne se vend pas.');
   if (!matching.length) throw new MarketError('missing', 'Cet objet n’est plus dans l’inventaire.');

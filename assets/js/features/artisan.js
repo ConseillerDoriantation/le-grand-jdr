@@ -12,6 +12,7 @@
 import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { getShopCharId } from '../shared/shop-session.js';
+import { _shopIcon, shopPicture } from './shop-visuals.js';
 import { weaponHands, weaponHandsLabel } from '../shared/weapon-family.js';
 import { trySave } from '../shared/crud.js';
 import { openModal, pushModal, closeModalDirect, confirmModal } from '../shared/modal.js';
@@ -21,7 +22,7 @@ import {
   calcOr,
   getItemBaseStatBonus,
   getItemUpgradeStatBonus,
-  ITEM_STAT_META,
+  ITEM_STAT_META, statShort,
   ITEM_STAT_BY_FULL,
   computeEquipStatsBonus,
   getDefaultCharForUser,
@@ -29,7 +30,7 @@ import {
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../shared/inventory-history.js';
 import {
   _getTraits, _getBaseTraits, _getAddedTraits,
-  syncEquipmentAfterInventoryMutation, buildEquippedItemFromInventory,
+  syncEquipmentAfterInventoryMutation, buildEquippedItemFromInventory, formatWeaponDamageText, resolveEquippedInventoryIndices,
 } from '../shared/equipment-utils.js';
 import { loadUpgradeSettings, getUpgradeSettings, rarityCapFor } from '../shared/upgrade-settings.js';
 import { getVisibleCharacters } from '../shared/character-state.js';
@@ -52,7 +53,8 @@ import {
   statPointUse, possibleActions, isMaxed, dismantlePreview,
   snapshotCharUpgradeState, restoreCharUpgradeState,
 } from '../shared/artisan-logic.js';
-import { localDayKey } from '../shared/format.js';
+import { goldLabel } from '../shared/format.js';
+import { buildGoldAccount } from '../shared/ledger-logic.js';
 
 export { FRAGMENT_CATEGORIES, getItemFragmentCategory };
 
@@ -92,10 +94,10 @@ function _artisanItemImage(item = {}) {
 
 function _artisanItemVisual(item = {}, category = getItemFragmentCategory(item), className = '') {
   const image = _artisanItemImage(item);
-  const glyph = FRAGMENT_CAT_BY_ID[category]?.icon || '◇';
+  const glyph = category === 'material' ? shopPicture({nom:item.nom || 'Matériaux'}) : shopPicture(item, item.template || (category === 'arme' ? 'arme' : isArmorItem(item) ? 'armure' : 'bijou'));
   return `<span class="art-item-visual ${className}${image ? ' has-image' : ''}" aria-hidden="true">${image
     ? `<img src="${_esc(image)}" alt="" loading="lazy">`
-    : `<span>${glyph}</span>`}</span>`;
+    : `${glyph}`}</span>`;
 }
 
 const STORE = {
@@ -103,10 +105,13 @@ const STORE = {
   activeItemIndex: null,   // objet sélectionné dans l'établi (index inventaire)
   mjFreeMode: false,
   inlineRootId: null,
+  onChange: null,
   itemSearch: '',
   itemCategory: 'all',
   hideEmpty: false,
   operation: null,
+  pane: 'workbench',
+  section: '',
   flash: null,
   resourceFlash: false,
   shopItems: [],
@@ -115,14 +120,15 @@ const STORE = {
 
 // Charge les réglages nécessaires à l'Artisan (améliorations + craft + raretés +
 // niveaux de salles du Bastion), à partir du même snapshot que le tableau de bord.
-async function _artisanLoadSettings() {
-  await Promise.all([
+async function _artisanLoadSettings(catalog) {
+  const [, , , { bastion }, shopItems] = await Promise.all([
     loadUpgradeSettings(),
     loadCraftSettings().catch(() => null),
     loadRarities().catch(() => null),
-    waitForBastionScope().then(({ bastion }) => { STORE.bastion = bastion; }),
-    loadCollection('shop').then(items => { STORE.shopItems = items || []; }).catch(() => { STORE.shopItems = []; }),
+    waitForBastionScope(),
+    catalog ?? loadCollection('shop'),
   ]);
+  return { bastion, shopItems: shopItems || [] };
 }
 
 export function getItemTraitsSlotCount(item = {}) {
@@ -198,18 +204,27 @@ function _getActiveArtisanChar() {
 // MODALE PRINCIPALE
 // ══════════════════════════════════════════════
 
-export async function mountArtisanPage(rootId = 'sh-artisan-page', { reset = false } = {}) {
-  await _artisanLoadSettings();
+export async function mountArtisanPage(rootId = 'sh-artisan-page', {
+  reset = false, onChange = null, characterId = getShopCharId(), catalog = null,
+} = {}) {
+  const root = document.getElementById(rootId);
+  if (!root) return;
+  const settings = await _artisanLoadSettings(catalog);
+  if (!root.isConnected || document.getElementById(rootId) !== root) return;
+  Object.assign(STORE, settings);
   STORE.inlineRootId = rootId;
+  STORE.onChange = onChange;
   // Le mode gratuit n'est jamais mémorisé d'une entrée dans l'Artisan à l'autre.
   STORE.mjFreeMode = false;
-  if (reset) {
-    STORE.activeCharId = null;
+  if (reset || STORE.activeCharId !== characterId) {
+    STORE.activeCharId = characterId || null;
     STORE.activeItemIndex = null;
     STORE.itemSearch = '';
     STORE.itemCategory = 'all';
     STORE.hideEmpty = false;
     STORE.operation = null;
+    STORE.section = '';
+    STORE.pane = 'workbench';
   }
   const c = _getActiveArtisanChar();
   const items = _getEligibleItems(c);
@@ -223,6 +238,7 @@ export async function mountArtisanPage(rootId = 'sh-artisan-page', { reset = fal
 
 export function unmountArtisanPage() {
   STORE.inlineRootId = null;
+  STORE.onChange = null;
 }
 
 function _renderArtisanModal() {
@@ -239,7 +255,7 @@ function _renderArtisanModal() {
   if (!chars.length) {
     if (inlineRoot) {
       inlineRoot.innerHTML = `<div class="sh-tool-empty">
-        <span aria-hidden="true">🔨</span>
+        <span aria-hidden="true">${_shopIcon('hammer')}</span>
         <strong>Aucun personnage disponible</strong>
         <small>${STATE.isAdmin ? 'Aucun personnage n\'existe.' : 'Crée un personnage pour utiliser l\'artisan.'}</small>
       </div>`;
@@ -336,33 +352,45 @@ function _renderInlineArtisan(root, c) {
     <span>${STORE.mjFreeMode ? 'Coûts et conditions ignorés. Les opérations sont marquées MJ dans l’historique.' : 'Tarifs et conditions du joueur.'}</span>
   </div>` : '';
 
+  const bagTop = root.querySelector('.art-resources-pane')?.scrollTop || 0;
+  root.dataset.pane = STORE.pane;
   root.innerHTML = `${mjBanner}
+    <nav class="art-pane-nav" aria-label="Amélioration">
+      ${[['equipment','Équipement'],['workbench','Établi'],['resources','Ressources']].map(([key,title]) =>
+        `<button type="button" data-action="_artisanPane" data-pane="${key}" aria-pressed="${STORE.pane === key}">${title}</button>`).join('')}
+    </nav>
     <div class="art-shell">
       <section class="art-panel art-equipment-pane">
-        <div class="art-panel-head">
-          <h2>Équipement<small>${plural(count, 'pièce')} améliorable${count > 1 ? 's' : ''}</small></h2>
+        <div class="art-panel-head"><h2>Équipement</h2><span>${plural(count, 'pièce')}</span>
+          <button type="button" class="art-swap-pane" data-action="_artisanPane" data-pane="resources">${_shopIcon('bag')}Ressources</button>
         </div>
         ${_renderItemFilters(c)}
         <div id="art-inline-item-list">${_renderItemList(c)}</div>
       </section>
       <section class="art-workbench-pane" aria-label="Établi">
-        <button type="button" class="art-back-list" data-action="_artisanBackList">↑ Changer de pièce</button>
+        <button type="button" class="art-back-list" data-action="_artisanBackList">${_shopIcon('chevronLeft')}Changer de pièce</button>
         <div id="art-inline-workbench">${_renderWorkbench(c)}</div>
       </section>
       <aside class="art-panel art-resources-pane">
         ${_renderFragmentBag(c, { page: true })}
       </aside>
     </div>`;
+  root.querySelector('.art-resources-pane').scrollTop = bagTop;
   const list = root.querySelector('#art-inline-item-list');
   list.scrollTop = scroll;
   if (focus != null) list.querySelector(`[data-i="${focus}"]`)?.focus({ preventScroll: true });
 }
 
+// Les objets saisis à la main ne doivent pas être liés à un homonyme du sac.
+// Pour les autres, un retrait peut avoir décalé l’indice d’une pièce portée.
+function _linkedEquipment(c) {
+  const equipement = Object.fromEntries(Object.entries(c?.equipement || {}).filter(([, eq]) =>
+    eq?.sourceInvIndex != null && eq.sourceInvIndex !== ''));
+  return resolveEquippedInventoryIndices({ equipement, inventaire: c?.inventaire });
+}
+
 function _wornIndices(c) {
-  return new Set(Object.values(c?.equipement || {})
-    .map(eq => eq?.sourceInvIndex)
-    .filter(idx => idx != null && idx !== '')
-    .map(Number).filter(Number.isInteger));
+  return new Set(_linkedEquipment(c).values());
 }
 
 // ── Sac de fragments ────────────────────────────────────────────────
@@ -384,7 +412,7 @@ function _renderItemFilters(c) {
   const families = ARTISAN_FAMILIES.filter(family => family.id === 'all' || counts[family.id]);
   return `<div class="art-item-tools">
     <div class="art-item-search">
-      <span aria-hidden="true">⌕</span>
+      ${_shopIcon('search')}
       <input type="search" value="${_esc(STORE.itemSearch)}" placeholder="Rechercher une pièce, un trait…"
         data-input="_artisanFilterItems" aria-label="Rechercher un équipement améliorable">
     </div>
@@ -393,6 +421,7 @@ function _renderItemFilters(c) {
         data-action="_artisanFilterCategory" data-category="${family.id}" aria-pressed="${STORE.itemCategory === family.id}"
         aria-label="${_esc(family.label)} : ${counts[family.id]}" title="${_esc(family.label)}">${family.icon ? `<svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${family.icon}"/></svg>` : _esc(family.label)}<span>${counts[family.id]}</span></button>`).join('')}
     </div>
+    <label class="art-toggle-max"><input type="checkbox" ${STORE.hideEmpty ? 'checked' : ''} data-change="_artisanToggleHideEmpty">Masquer les pièces au maximum</label>
   </div>`;
 }
 
@@ -409,9 +438,16 @@ function _renderFragmentBag(c, { page = false } = {}) {
     .map(([name, qty]) => ({ category: _catMeta(catId), name, qty: parseInt(qty, 10) || 0 })))
     .sort((a, b) => a.category.label.localeCompare(b.category.label, 'fr') || a.name.localeCompare(b.name, 'fr'));
   const totalCount = fragmentEntries.reduce((sum, entry) => sum + entry.qty, 0);
+  const modifiable = selected && !(_isArmorItem(selected) && getUpgradeSettings().armorUpgradable === false);
+  const free = modifiable && _getTraits(selected).length < getItemTraitsSlotCount(selected);
+  const replaceable = modifiable && recyclableTraits(selected, _getTraits(selected)).length > 0;
   const fragmentRow = entry => {
     const mine = selectedCategory === entry.category.id;
-    return `<div class="art-fragment-row${mine ? ' is-compatible' : ''}" data-fragment-category="${_esc(entry.category.id)}"><span class="art-fragment-glyph">◆</span><span><b>${_esc(entry.name)}</b><small>Fragment ${_esc(entry.category.label.toLowerCase())}</small></span><em>×${entry.qty}</em>${mine ? `<button type="button" data-action="_artisanTraitPanel" data-i="${STORE.activeItemIndex}" data-frag="${_esc(entry.name)}">Poser</button>` : `<button type="button" data-action="_artisanSelectCompatible" data-category="${_esc(entry.category.id)}">Voir</button>`}</div>`;
+    const action = !mine ? `<button type="button" data-action="_artisanSelectCompatible" data-category="${_esc(entry.category.id)}" title="Trouver une pièce compatible">Voir</button>`
+      : free ? `<button type="button" data-action="_artisanTraitPanel" data-i="${STORE.activeItemIndex}" data-frag="${_esc(entry.name)}">Poser</button>`
+      : replaceable ? '<button type="button" data-action="_artisanScrollSection" data-target="art-section-traits" title="Choisir le trait à remplacer">Traits</button>' : '';
+    return `<div class="art-fragment-row${mine ? ' is-compatible' : ''}" data-fragment-category="${_esc(entry.category.id)}">
+      ${_shopIcon('gem')}<span><b>${_esc(entry.name)}</b><small>${_esc(entry.category.label)}</small></span><em>×${entry.qty}</em>${action}</div>`;
   };
   const mine = fragmentEntries.filter(entry => entry.category.id === selectedCategory);
   const others = fragmentEntries.filter(entry => entry.category.id !== selectedCategory);
@@ -432,9 +468,31 @@ function _renderFragmentBag(c, { page = false } = {}) {
     const invItem = (c?.inventaire || []).find(entry => entry?.itemId === itemId);
     return { itemId, req, owned, shopItem, name: shopItem?.nom || invItem?.nom || 'Matériau' };
   }).filter(entry => entry.req || entry.owned > 0).sort((a, b) => Number(!!b.req) - Number(!!a.req) || a.name.localeCompare(b.name, 'fr'));
-  const materialRow = entry => `<div class="art-material-row${entry.req ? ' is-required' : ''}${entry.req && entry.owned >= entry.req.quantite ? ' is-ready' : ''}"><span class="art-material-glyph">⬡</span><span><b>${_esc(entry.name)}</b>${entry.req ? `<small>Reforge : ${entry.req.quantite} requis</small>` : '<small>Matériau d’artisanat</small>'}</span><em>${entry.owned}</em>${entry.req && entry.shopItem && entry.owned < entry.req.quantite ? `<button type="button" data-sh-action="cartInc" data-id="${_esc(entry.itemId)}">Panier +</button>` : ''}</div>`;
-
-  return `<div class="art-frag-bag${page ? ' art-frag-bag--page' : ''}${STORE.resourceFlash ? ' is-flash' : ''}"><div class="art-panel-head"><h2>Ton sac<small>Fragments et matériaux</small></h2></div><section class="art-bag-section"><header><b>Fragments</b><em>${totalCount}</em></header>${!fragmentEntries.length ? '<p class="art-frag-empty">Aucun fragment pour l’instant.</p>' : ''}${mine.length ? `<h3>Pour cette pièce</h3>${mine.map(fragmentRow).join('')}` : selectedCategory ? '<p class="art-frag-empty">Aucun fragment compatible avec cette pièce.</p>' : ''}${others.length ? `<h3>${selected ? 'Pour d’autres pièces' : 'Tous'}</h3>${others.map(fragmentRow).join('')}` : ''}</section><section class="art-bag-section"><header><b>Matériaux</b><em>${materials.reduce((sum, entry) => sum + entry.owned, 0)}</em></header>${materials.length ? `${materialReq.length ? '<h3>Pour cette pièce</h3>' : ''}${materials.map(materialRow).join('')}` : '<p class="art-frag-empty">Aucun matériau pour l’instant.</p>'}</section><div class="art-cycle"><strong>Le cycle de l’artisan</strong><ol><li>Démonte une pièce qui porte un trait.</li><li>Son trait devient un fragment dans ton sac.</li><li>Pose ce fragment sur une pièce de la même catégorie.</li></ol></div></div>`;
+  const materialRow = entry => {
+    const missing = entry.req && entry.owned < entry.req.quantite;
+    return `<div class="art-material-row${entry.req ? ' is-required' : ''}${entry.req && !missing ? ' is-ready' : ''}">
+      ${_artisanItemVisual(entry.shopItem || {}, 'material')}
+      <span><b>${_esc(entry.name)}</b>${entry.req ? `<small>Reforge · ${entry.req.quantite} requis</small>` : ''}</span>
+      <em>×${entry.owned}</em>${missing && entry.shopItem && !entry.shopItem.masque ? `<button type="button" data-sh-action="cartInc"
+        data-id="${_esc(entry.itemId)}" title="Ajouter au panier" aria-label="Ajouter ${_esc(entry.name)} au panier">${_shopIcon('cart')}</button>` : ''}</div>`;
+  };
+  return `<div class="art-frag-bag${page ? ' art-frag-bag--page' : ''}${STORE.resourceFlash ? ' is-flash' : ''}">
+    <div class="art-panel-head"><h2>Ressources</h2>${_shopIcon('bag')}
+      ${page ? `<button type="button" class="art-swap-pane" data-action="_artisanPane" data-pane="equipment">${_shopIcon('chevronLeft')}Équipement</button>` : ''}
+    </div>
+    <section class="art-bag-section">
+      <header><b>Fragments</b><em>${totalCount}</em></header>
+      ${mine.length ? `<h3>Pour cette pièce</h3>${mine.map(fragmentRow).join('')}` : !fragmentEntries.length ? '<p class="art-frag-empty">Aucun fragment en réserve.</p>' : ''}
+      ${others.length ? `<h3>${selected ? 'Autres pièces' : 'Tous'}</h3>${others.map(fragmentRow).join('')}` : ''}
+    </section>
+    <section class="art-bag-section">
+      <header><b>Matériaux</b><em>${materials.reduce((sum, entry) => sum + entry.owned, 0)}</em></header>
+      ${materials.length ? materials.map(materialRow).join('') : '<p class="art-frag-empty">Aucun matériau en réserve.</p>'}
+    </section>
+    <details class="art-cycle"><summary>Comment obtenir un fragment ?</summary>
+      <p>Démonte une pièce ayant un trait recyclable. Tu pourras ensuite le poser sur une autre pièce de la même catégorie.</p>
+    </details>
+  </div>`;
 }
 
 // Résumé d'un item pour la liste (traits + bonus de stats en une ligne courte).
@@ -455,7 +513,7 @@ function _artisanHeroProperties(item = {}) {
   const toucher = item.toucherStat || item.statAttaque || item.toucher || '';
   const toucherMeta = ITEM_STAT_META.find(meta => [meta.full, meta.store, ...(meta.aliases || [])].includes(String(toucher).toLowerCase()));
   return [
-    item.degats ? ['Dégâts', item.degats] : null,
+    item.degats ? ['Dégâts', formatWeaponDamageText(item, { statLabel: statShort })] : null,
     toucher ? ['Toucher', toucherMeta?.short || String(toucher).slice(0, 3).toUpperCase()] : null,
     Number(item.ca) || Number(item.caBonus) ? ['CA', `${(Number(item.ca) || 0) + (Number(item.caBonus) || 0)}`] : null,
     item.portee ? ['Portée', item.portee] : null,
@@ -497,7 +555,7 @@ function _renderItemList(c) {
       _itemSummary(it),
     ].filter(Boolean).join(' ');
     return _searchIncludes(haystack, q);
-  }).filter(({ it }) => !STORE.hideEmpty || !isMaxed(c, it, { upgrade: getUpgradeSettings() }));
+  }).filter(({ it }) => !STORE.hideEmpty || !isMaxed(c, it, { upgrade: getUpgradeSettings(), gold: calcOr(c), freeMode: STORE.mjFreeMode, reforgeEval: _reforgeContext(it, c).ev }));
 
   if (!allEligible.length) {
     return `<div class="art-empty">Aucun équipement améliorable dans l'inventaire.<br>
@@ -520,7 +578,7 @@ function _renderItemList(c) {
       const statFamilyCap = statCapAt(it, maxRarity, getUpgradeSettings());
       const reforge = _reforgeContext(it, c).ev;
       const actions = possibleActions(c, it, { upgrade: getUpgradeSettings(), gold: calcOr(c), freeMode: STORE.mjFreeMode, reforgeEval: reforge });
-      const possible = [actions.addTrait && 'Poser un trait', actions.stat && 'Améliorer une stat', actions.reforge && 'Reforger'].filter(Boolean);
+      const possible = [actions.addTrait ? 'Poser un trait' : actions.replaceTrait && 'Remplacer un trait', actions.stat && 'Améliorer une stat', actions.reforge && 'Reforger'].filter(Boolean);
       const rarete = Math.max(1, parseInt(it.rarete, 10) || 1);
       const rarityName = RARETE_NAMES[rarete] || `Rareté ${rarete}`;
       const rarityColor = _rareteColor(rarityName) || '#8294ad';
@@ -534,7 +592,7 @@ function _renderItemList(c) {
         ${_artisanItemVisual(it, cat)}
         <span class="art-item-card-body">
           <span class="art-item-name">${_esc(it.nom || 'Sans nom')}</span>
-          <span class="art-item-rarity"><i>${'★'.repeat(Math.min(5, rarete))}</i> ${_esc(rarityName)} · ${_esc(type)}</span>
+          <span class="art-item-rarity"><i></i> ${_esc(rarityName)} · ${_esc(type)}</span>
           <span class="art-item-meters">${meter(traits, traitCap, traitFamilyCap, 'trait')}${meter(stats, statCap, statFamilyCap, 'stat')}</span>
         </span>
         <span class="art-item-state">${status}</span>
@@ -550,7 +608,7 @@ function _renderItemList(c) {
 function _renderWorkbench(c) {
   if (!c) return '';
   if (STORE.activeItemIndex == null) {
-    return `<section class="art-panel art-wb-empty"><span aria-hidden="true">◇</span><b>Choisis une pièce</b><p>Sélectionne une pièce dans la liste pour voir tout ce que tu peux lui faire.</p></section>`;
+    return `<section class="art-panel art-wb-empty"><span aria-hidden="true">${_shopIcon('hammer')}</span><b>Choisis une pièce</b><p>Sélectionne une pièce dans la liste pour voir tout ce que tu peux lui faire.</p></section>`;
   }
   const item = (c.inventaire || [])[STORE.activeItemIndex];
   const cat = item ? getItemFragmentCategory(item) : null;
@@ -567,51 +625,67 @@ function _renderWorkbench(c) {
   const traitCap = getItemTraitsSlotCount(item);
   const statCap = statCapAt(item, rarity, getUpgradeSettings());
   const statUsed = statPointUse(item);
-  const nextGain = firstGainRarity(item, getUpgradeSettings());
+  const { ev, discipline } = _reforgeContext(item, c);
+  const actions = possibleActions(c, item, { upgrade:getUpgradeSettings(), gold:calcOr(c), freeMode:STORE.mjFreeMode, reforgeEval:ev });
+  const slots = Math.max(0, traitCap - allTraits.length);
+  const points = Math.max(0, statCap - statUsed);
+  const salvage = recyclableTraits(item, allTraits).length;
+  const best = actions.addTrait ? 'traits' : actions.stat ? 'stats' : actions.reforge && discipline && ev.target ? 'reforge' : '';
   const equipped = Object.entries(c.equipement || {}).find(([, eq]) => eq?.sourceInvIndex != null && eq.sourceInvIndex !== '' && Number(eq.sourceInvIndex) === i)?.[0] || '';
   const rarityName = RARETE_NAMES[rarity] || `Rareté ${rarity}`;
   const rarityColor = _rareteColor(rarityName) || '#8294ad';
   const type = item.format || item.typeArmure || item.slotBijou || meta?.label || cat;
   const typeDetail = cat === 'arme' ? `${type} · ${weaponHandsLabel(item)}` : type;
-  const traitUnlock = unlockRarity(item, 'traits', Math.max(traitCap, allTraits.length) + 1, getUpgradeSettings());
-  const statUnlock = unlockRarity(item, 'stats', Math.max(statCap, statUsed) + 1, getUpgradeSettings());
-  const capacityValue = value => {
-    const match = String(value).match(/^(\d+)\/(\d+)$/);
-    return match
-      ? `<strong><span>${match[1]}</span><small>/${match[2]}</small></strong>`
-      : `<strong><span>${_esc(value)}</span></strong>`;
-  };
-  const capacity = (label, value, sub, tone, target) => `<button type="button"${armorBlocked ? ' disabled' : ''} class="art-capacity is-${tone}" data-action="_artisanScrollSection" data-target="${target}"><span class="art-capacity-label"><i aria-hidden="true"></i>${label}</span>${capacityValue(value)}<span class="art-capacity-sub">${armorBlocked ? 'Amélioration désactivée' : sub}</span></button>`;
-  const traitSub = traitCap > allTraits.length
-    ? `${plural(traitCap - allTraits.length, 'libre')}${traitUnlock ? ` · +1 en ${_esc(RARETE_NAMES[traitUnlock] || traitUnlock)}` : ''}`
-    : traitUnlock ? `+1 en ${_esc(RARETE_NAMES[traitUnlock] || traitUnlock)}` : 'Capacité atteinte';
-  const statValue = statCap || statUsed ? `${statUsed}/${statCap}` : '—';
-  const statSub = statCap > statUsed
-    ? `${plural(statCap - statUsed, 'disponible')}${statUnlock ? ` · +1 en ${_esc(RARETE_NAMES[statUnlock] || statUnlock)}` : ''}`
-    : statUnlock ? `+1 en ${_esc(RARETE_NAMES[statUnlock] || statUnlock)}` : statCap || statUsed ? 'Capacité atteinte' : 'Non applicable';
-  const nextRarity = _reforgeContext(item, c).ev.target;
-  const raritySub = nextRarity ? (nextGain === nextRarity ? `Plus de place en ${_esc(RARETE_NAMES[nextRarity] || nextRarity)}` : `Prochaine : ${_esc(RARETE_NAMES[nextRarity] || nextRarity)}`) : 'Rareté maximale';
-
+  // L'éditeur de progression et l'aperçu de la pièce partagent un même point
+  // d'entrée, y compris quand on vient d'un fragment du sac.
+  const current = STORE.operation?.invIndex === i ? STORE.operation.type : '';
+  const section = current === 'stat' ? 'stats' : current === 'trait' ? 'traits' : current === 'dismantle' ? 'dismantle'
+    : armorBlocked && STORE.section !== 'dismantle' ? 'traits' : STORE.section || best || (allTraits.length || traitCap ? 'traits' : statCap ? 'stats' : 'reforge');
+  const tab = (key, icon, label, value, ready = false) => `<button type="button" class="art-section-tab is-${key}${ready ? ' is-ready' : ''}"
+    data-action="_artisanScrollSection" data-target="art-section-${key}" aria-pressed="${section === key}">
+      ${_shopIcon(icon)}<span>${label}<small>${_esc(value)}</small></span></button>`;
+  const selectedWorn = equipped && equipped.toLowerCase();
+  const advance = !discipline ? 'Indisponible' : ev.target ? (RARETE_NAMES[ev.target] || 'Rareté ' + ev.target) : 'Au maximum';
   return `<div class="art-wb">
-    <section class="art-panel art-wb-hero" style="--art-rarity:${rarityColor}">
+    <section class="art-panel art-wb-hero" style="--art-rarity:${_esc(rarityColor)}">
       <div class="art-hero-top">
         ${_artisanItemVisual(item, cat, 'art-hero-image')}
-        <div class="art-wb-identity"><h2>${_esc(item.nom || 'Sans nom')}</h2><div><span class="art-rarity-pill">${'★'.repeat(Math.min(5, rarity))} ${_esc(rarityName)}</span><span>${_esc(typeDetail)}</span>${equipped ? `<span class="art-equipped-badge">✓ Équipement · ${_esc(equipped.toLowerCase())}</span>` : '<span>Dans ton sac</span>'}</div><div class="art-hero-properties">${_artisanHeroProperties(item)}${_artisanHeroStats(item)}</div></div>
-        <button type="button" class="art-wb-hist" data-action="_artisanOpenHistory" data-i="${i}"${historyCount ? '' : ' disabled'}><span aria-hidden="true">↶</span> Historique${historyCount ? `<em>${historyCount}</em>` : ''}</button>
+        <div class="art-wb-identity">
+          <div class="art-kicker"><span class="art-rarity-pill">${_esc(rarityName)}</span>
+            <span>${_esc(typeDetail)}</span>
+            <span class="art-equipped-badge">${selectedWorn ? `${_shopIcon('check')}${_esc(selectedWorn)}` : 'Dans le sac'}</span>
+          </div>
+          <h2>${_esc(item.nom || 'Sans nom')}</h2>
+          <div class="art-hero-properties">${_artisanHeroProperties(item)}${_artisanHeroStats(item)}</div>
+        </div>
+        <button type="button" class="art-wb-hist" data-action="_artisanOpenHistory" data-i="${i}"
+          aria-label="Historique des améliorations (${historyCount})" title="Historique des améliorations"${historyCount ? '' : ' disabled'}>
+          ${_shopIcon('history')}<span>Historique</span>${historyCount ? `<em>${historyCount}</em>` : ''}
+        </button>
       </div>
-    <div class="art-capacities">
-      ${capacity('Traits', `${allTraits.length}/${traitCap}`, traitSub, 'trait', 'art-section-traits')}
-      ${capacity('Points de stats', statValue, statSub, 'stat', 'art-section-stats')}
-      ${capacity('Rareté', rarityName, raritySub, 'rarity', 'art-section-reforge')}
-    </div>
+      <nav class="art-sections" aria-label="Opérations sur la pièce">
+        ${armorBlocked ? tab('traits','shield','Armure','Non modifiable') : `${tab('traits','gem','Traits',
+          slots ? plural(slots, 'libre') : actions.replaceTrait ? 'Remplacer' : allTraits.length ? 'Complet' : 'Verrouillé', actions.addTrait || actions.replaceTrait)}
+        ${tab('stats','up','Stats', points ? plural(points, 'point') : statCap || statUsed ? 'Au maximum' : 'Verrouillé', actions.stat)}
+        ${tab('reforge','hammer','Reforge',advance, actions.reforge && discipline && ev.target)}`}
+        ${tab('dismantle','undo','Démonter',salvage ? plural(getUpgradeSettings().trait.extractAllTraits ? salvage : 1, 'fragment') : 'Récupération')}
+      </nav>
     </section>
-    ${armorBlocked
-      ? `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-muted">🛡️</span><span><h3>Armure non améliorable</h3><p>Les améliorations d'armure sont désactivées pour cette aventure.</p></span><em class="art-section-state is-muted">Verrouillé</em></header><div class="art-operation-body"><p class="art-section-empty">Le MJ a désactivé l'amélioration des armures. Tu peux toujours démanteler cette pièce ci-dessous.</p></div></section>`
-      : `<div id="art-section-traits">${_renderTraitsSection(item, i, c, cat)}</div>
-    <div id="art-section-stats">${_renderStatsSection(item, i, c, cat)}</div>
-    <div id="art-section-reforge">${_renderReforgeSection(item, i, c)}</div>`}
-    ${_renderRecycleSection(item, i, cat, c)}
+    <div id="art-section-${section}" class="art-section-body">
+    ${armorBlocked && section !== 'dismantle'
+      ? `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-muted">${_shopIcon('shield')}</span><span><h3>Armures non améliorables</h3><p>Les règles de cette aventure ne permettent pas d’ajouter des points, des traits ou une rareté aux armures.</p></span></header></section>`
+      : section === 'traits' ? _renderTraitsSection(item, i, c, cat)
+      : section === 'stats' ? _renderStatsSection(item, i, c, cat)
+      : section === 'reforge' ? _renderReforgeSection(item, i, c)
+      : _renderRecycleSection(item, i, cat, c)}
+    </div>
   </div>`;
+}
+
+function _artisanBalance(c, cost) {
+  if (STORE.mjFreeMode) return 'Gratuit · mode MJ';
+  const after = calcOr(c) - (Number(cost) || 0);
+  return `${goldLabel(cost)} · ${after < 0 ? `Il manque ${goldLabel(-after)}` : `Reste ${goldLabel(after)}`}`;
 }
 
 function _renderOperationPanel(item, invIndex, c, cat, onlyType = '') {
@@ -622,26 +696,28 @@ function _renderOperationPanel(item, invIndex, c, cat, onlyType = '') {
   const fragments = Object.entries(c.traitFragments?.[cat] || {}).filter(([, qty]) => (parseInt(qty, 10) || 0) > 0);
   if (op.type === 'trait') {
     const replace = !!op.oldTrait;
-    return `<section class="art-op-panel"><header><span><small>${replace ? 'Remplacer un trait' : 'Ajouter un trait'}</small><strong>${replace ? `« ${_esc(op.oldTrait)} » sera perdu` : 'Choisis un fragment compatible'}</strong></span>${close}</header>
-      <div class="art-op-options">${fragments.map(([name, qty]) => `<button type="button" class="${op.fragment === name ? 'is-selected' : ''}" data-action="_artisanOperationFragment" data-frag="${_esc(name)}"><span>◆ ${_esc(name)}</span><b>×${qty}</b></button>`).join('') || '<p>Aucun fragment compatible.</p>'}</div>
+    const cost = replace ? s.trait.overwriteTrait : s.trait.addTraitFromFragment;
+    return `<section class="art-op-panel"><header><span><small>${replace ? 'Remplacer un trait' : 'Ajouter un trait'}</small><strong>${replace ? `« ${_esc(op.oldTrait)} »` : 'Choisis un fragment compatible'}</strong></span>${close}</header>
+      <div class="art-op-options">${fragments.map(([name, qty]) => `<button type="button" class="${op.fragment === name ? 'is-selected' : ''}" aria-pressed="${op.fragment === name}" data-action="_artisanOperationFragment" data-frag="${_esc(name)}"><span>◆ ${_esc(name)}</span><b>×${qty}</b></button>`).join('') || '<p>Aucun fragment compatible.</p>'}</div>
       ${replace ? `<p class="art-op-warning">« ${_esc(op.oldTrait)} » sera perdu : il ne revient pas dans ton sac.</p>` : ''}
-      <footer><span>${STORE.mjFreeMode ? 'Gratuit (MJ) · solde non débité' : `${replace ? s.trait.overwriteTrait : s.trait.addTraitFromFragment} or · consomme 1 fragment`}</span><button type="button" class="art-op-confirm${replace ? ' is-replace' : ''}" data-action="_artisanConfirmOperation" ${op.fragment ? '' : 'disabled'}>${replace ? 'Remplacer définitivement' : op.fragment ? `Poser « ${_esc(op.fragment)} »` : 'Choisis un fragment'}</button></footer>
+      <footer><span>${_artisanBalance(c, cost)}<br>1 fragment consommé</span><button type="button" class="art-op-confirm${replace ? ' is-replace' : ''}" data-action="_artisanConfirmOperation" ${op.fragment && _canAfford(c, cost || 0) ? '' : 'disabled'}>${replace ? 'Remplacer définitivement' : op.fragment ? 'Poser le fragment' : 'Choisis un fragment'}</button></footer>
     </section>`;
   }
   if (op.type === 'stat') {
     const meta = ITEM_STAT_BY_FULL[op.stat];
     return `<section class="art-op-panel"><header><span><small>Amélioration de statistique</small><strong>Ajouter +1 ${_esc(meta?.label || op.stat || 'Effet')}</strong></span>${close}</header>
-      <p class="art-op-copy">La modification est appliquée à cette pièce et immédiatement synchronisée si elle est équipée.</p>
-      <footer><span>${STORE.mjFreeMode ? 'Gratuit · mode MJ' : `${op.cost || 0} PO`}</span><button type="button" class="art-op-confirm" data-action="_artisanConfirmOperation">Confirmer</button></footer></section>`;
+      <footer><span>${_artisanBalance(c, op.cost)}</span><button type="button" class="art-op-confirm" data-action="_artisanConfirmOperation" ${_canAfford(c, op.cost) ? '' : 'disabled'}>Confirmer</button></footer></section>`;
   }
   if (op.type === 'dismantle') {
     const preview = dismantlePreview(item, s, getCraftSettings());
     const extractAll = s.trait.extractAllTraits;
     const selectable = preview.recoveredTraits;
     return `<section class="art-op-panel is-danger"><header><span><small>Démontage définitif</small><strong>${_esc(item.nom || 'Objet')}</strong></span>${close}</header>
-      <div class="art-dis-preview"><div><b>Récupéré</b>${preview.materials.map(req => `<span>⬡ ${req.quantite}× ${_esc(STORE.shopItems.find(x => x.id === req.itemId)?.nom || 'matériau')}</span>`).join('') || '<span>Aucun matériau</span>'}${selectable.map(name => `<label><input type="radio" name="art-dis-trait" data-change="_artisanDismantleTrait" value="${_esc(name)}" ${extractAll || op.trait === name ? 'checked' : ''} ${extractAll ? 'disabled' : ''}>◆ ${_esc(name)}</label>`).join('')}</div>
-      <div><b>Perdu</b>${preview.lostTraits.map(name => `<span>🔒 ${_esc(name)}</span>`).join('') || '<span>Rien de verrouillé</span>'}<span>L’objet d’origine</span></div></div>
-      <footer><span>${STORE.mjFreeMode ? 'Gratuit · mode MJ' : `${preview.cost} PO`} · irréversible</span><button type="button" class="art-op-confirm is-danger" data-action="_artisanConfirmOperation" ${(selectable.length > 1 && !extractAll && !op.trait) ? 'disabled' : ''}>Démonter</button></footer></section>`;
+      <div class="art-dis-preview"><div><b>Récupéré</b>${preview.materials.map(req => `<span>⬡ ${req.quantite}× ${_esc(STORE.shopItems.find(x => x.id === req.itemId)?.nom || 'matériau')}</span>`).join('') || '<span>Aucun matériau</span>'}${selectable.map(name => extractAll || selectable.length === 1
+        ? `<span>${_shopIcon('gem')} ${_esc(name)}</span>`
+        : `<label><input type="radio" name="art-dis-trait" data-change="_artisanDismantleTrait" value="${_esc(name)}" ${op.trait === name ? 'checked' : ''}>${_esc(name)}</label>`).join('')}</div>
+      <div><b>Perdu</b>${preview.lostTraits.map(name => `<span>${_shopIcon('lock')} ${_esc(name)}</span>`).join('') || '<span>Aucun trait permanent</span>'}<span>L’objet d’origine</span></div></div>
+      <footer><span>${_artisanBalance(c, preview.cost)}</span><button type="button" class="art-op-confirm is-danger" data-action="_artisanConfirmOperation" ${!_canAfford(c, preview.cost) || (selectable.length > 1 && !extractAll && !op.trait) ? 'disabled' : ''}>Démonter</button></footer></section>`;
   }
   return '';
 }
@@ -654,6 +730,16 @@ function _artisanToggleMjFree(on) {
 }
 
 // ── Historique des améliorations d'un item ─────────────────────────
+// À annuler dans l’ordre inverse si un remplacement repose sur ce trait.
+function _upgradeUndoLock(history, index) {
+  const entry = history[index];
+  if (!entry || entry.op === 'reforge') return 'Définitif';
+  if (!Object.hasOwn(_UPGRADE_OP_LABEL, entry.op)) return 'Non annulable';
+  const trait = entry.op === 'add_trait' ? entry.value : entry.op === 'overwrite_trait' ? entry.to : '';
+  return trait && history.slice(index + 1).some(e => e.op === 'overwrite_trait' && e.from === trait)
+    ? 'Trait remplacé' : '';
+}
+
 function _artisanOpenHistory(invIndex) {
   const c = _getActiveArtisanChar();
   if (!c) return;
@@ -662,26 +748,31 @@ function _artisanOpenHistory(invIndex) {
   const hist = Array.isArray(item.upgrades?.history) ? item.upgrades.history : [];
 
   const fmt = (e, idx) => {
-    const d = new Date(e.at || 0);
+    const d = new Date(e.at || NaN);
     const date = isNaN(d) ? '?' : d.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
     const op = e.op || 'upgrade';
     const detail = _upgradeEntryLabel(e);
     const cost = parseInt(e.cost) || 0;
     const mj = e.mjOverride ? '<span class="art-history-mj">MJ</span>' : '';
-    const action = STATE.isAdmin
-      ? op === 'reforge'
-        ? '<small class="art-history-locked">non annulable</small>'
-        : `<button type="button" class="art-history-undo" data-action="_artisanRevertUpgrade" data-i="${invIndex}" data-h="${idx}" title="Retirer l’effet et rembourser">↶ Annuler</button>`
-      : '';
-    return `<div class="art-history-line"><span><b>${_esc(detail || op)}${mj}</b><small>${date}</small></span><strong>${cost ? `${cost} or` : 'Gratuit'}</strong>${action}</div>`;
+    const lock = _upgradeUndoLock(hist, idx);
+    const action = !STATE.isAdmin ? '' : lock
+      ? `<small class="art-history-locked">${lock}</small>`
+      : `<button type="button" class="art-history-undo" data-action="_artisanRevertUpgrade" data-i="${invIndex}" data-h="${idx}" title="Retirer l’effet et rembourser">${_shopIcon('undo')}Annuler</button>`;
+    return `<div class="art-history-line"><span><b>${_esc(detail || op)}${mj}</b><small>${date}</small></span><strong>${cost ? goldLabel(cost) : 'Gratuit'}</strong>${action}</div>`;
   };
 
   const totalCost = hist.reduce((s, e) => s + (parseInt(e.cost) || 0), 0);
   const body = hist.length
-    ? `<div class="art-history-list">${hist.map(fmt).reverse().join('')}</div><div class="art-history-total"><span>Total investi</span><strong>${totalCost} or</strong></div>`
+    ? `<div class="art-history-list">${hist.map(fmt).reverse().join('')}</div>
+      <div class="art-history-total"><span>Total investi</span><strong>${goldLabel(totalCost)}</strong></div>`
     : '<div class="art-history-empty">Aucune amélioration pour cette pièce.</div>';
 
-  pushModal(`Historique — ${_esc(item.nom || 'objet')}`, `<div class="art-history">${body}${STATE.isAdmin ? '<p>Annuler retire l’effet, rembourse l’or et rend le fragment consommé.</p>' : ''}<footer><button type="button" class="btn btn-outline btn-sm" data-action="_artisanCloseModal">Fermer</button></footer></div>`);
+  pushModal('Historique des améliorations', `<div class="art-history">
+    <header><span>${_artisanItemVisual(item, getItemFragmentCategory(item))}</span><b>${_esc(item.nom || 'Objet')}</b>
+      <button type="button" class="shc-icon-btn" data-action="_artisanCloseModal" aria-label="Fermer">${_shopIcon('x')}</button>
+    </header>${body}
+    ${STATE.isAdmin && hist.length ? '<p>Annuler retire l’effet et restitue l’or et le fragment utilisés.</p>' : ''}
+  </div>`);
 };
 
 // ══════════════════════════════════════════════
@@ -694,9 +785,9 @@ function _rebuildAllEquipment(c) {
   const inv = Array.isArray(c.inventaire) ? c.inventaire : [];
   const equip = c.equipement || {};
   const next = {};
-
+  const positions = _linkedEquipment(c);
   Object.entries(equip).forEach(([slot, eq]) => {
-    const idx = Number.isInteger(eq?.sourceInvIndex) ? eq.sourceInvIndex : parseInt(eq?.sourceInvIndex, 10);
+    const idx = positions.get(slot);
     if (Number.isInteger(idx) && inv[idx]) {
       const rebuilt = buildEquippedItemFromInventory(slot, inv[idx], idx);
       if (rebuilt) next[slot] = rebuilt;
@@ -713,14 +804,7 @@ function _rebuildAllEquipment(c) {
 // En mode MJ gratuit, on ne débite pas le ledger.
 function _logExpense(c, label, amount) {
   if (STORE.mjFreeMode || amount <= 0) return;
-  const compte = c.compte || { recettes: [], depenses: [] };
-  const depenses = Array.isArray(compte.depenses) ? [...compte.depenses] : [];
-  depenses.push({
-    date: localDayKey(),
-    libelle: label,
-    montant: amount,
-  });
-  c.compte = { ...compte, depenses };
+  c.compte = buildGoldAccount(c, [{ delta: -amount, reason: label }]);
 }
 
 // Ajoute une entrée à l'historique d'amélioration de l'item.
@@ -740,23 +824,13 @@ function _logUpgradeHistory(item, entry) {
 
 // Recrédite l'or dépensé pour une amélioration annulée. Symétrique de
 // `_logExpense` : on ajoute une recette au compte (calcOr = recettes − dépenses).
-// Repli sur l'ancien champ `or` direct si le perso n'a pas de ledger.
 function _refundGold(c, amount, label) {
-  const gain = parseInt(amount) || 0;
-  if (gain <= 0) return;
-  const compte = c.compte || { recettes: [], depenses: [] };
-  const hasLedger = (compte.recettes?.length || compte.depenses?.length);
-  if (hasLedger) {
-    const recettes = Array.isArray(compte.recettes) ? [...compte.recettes] : [];
-    recettes.push({ date: localDayKey(), libelle: label, montant: gain });
-    c.compte = { ...compte, recettes };
-  } else {
-    c.or = (parseInt(c.or) || 0) + gain;
-  }
+  if (amount > 0) c.compte = buildGoldAccount(c, [{ delta: amount, reason: label }]);
 }
 
 // Libellé lisible d'une entrée d'historique (pour la confirmation de suppression).
 const _UPGRADE_OP_LABEL = {
+  reforge: 'Reforge',
   ring_upgrade_stat:   'Anneau — stat',
   amulet_add_stat:     'Amulette — stat',
   weapon_add_point:    'Arme — point',
@@ -771,7 +845,7 @@ function _upgradeEntryLabel(e = {}) {
   if (meta) bits.push(`${meta.short}${e.level ? ` (palier ${e.level})` : ''}`);
   if (e.op === 'ring_upgrade_effect' && e.level) bits.push(`palier ${e.level}`);
   if (e.op === 'add_trait' && e.value) bits.push(`« ${e.value} »`);
-  if (e.op === 'overwrite_trait') bits.push(`${e.from || '?'} → ${e.to || '?'}`);
+  if (e.op === 'overwrite_trait' || e.op === 'reforge') bits.push(`${e.from || '?'} → ${e.to || '?'}`);
   return bits.join(' · ');
 }
 
@@ -788,7 +862,7 @@ async function _artisanRevertUpgrade(invIndex, histIndex) {
   if (!item) return;
   const hist = Array.isArray(item.upgrades?.history) ? item.upgrades.history : [];
   const entry = hist[histIndex];
-  if (!entry) return;
+  if (!entry || _upgradeUndoLock(hist, histIndex)) return;
 
   const cat = getItemFragmentCategory(item);
   const label = _upgradeEntryLabel(entry);
@@ -804,7 +878,7 @@ async function _artisanRevertUpgrade(invIndex, histIndex) {
 
   if (!await confirmModal(
     `Supprimer cette amélioration ?<br><b>${_esc(label)}</b><br><span style="opacity:.8;font-size:.9em">${notes}</span>`,
-    { title: '🗑 Corriger — supprimer l\'amélioration', confirmLabel: 'Supprimer', danger: true, icon: '🗑' })) return;
+    { title: 'Annuler cette amélioration ?', confirmLabel: 'Retirer et rembourser', danger: true })) return;
 
   const inv = [...(c.inventaire || [])];
   const newItem = { ...item };
@@ -874,6 +948,9 @@ async function _artisanRevertUpgrade(invIndex, histIndex) {
 // Persiste le perso (inventaire + traitFragments + compte + equipement + statsBonus)
 // puis re-render la modale principale.
 async function _persistChar(c, snap = null) {
+  const root = STORE.inlineRootId ? document.getElementById(STORE.inlineRootId) : null;
+  const history = document.querySelector('#modal-body > .art-history');
+  const current = () => c.id === STORE.activeCharId && (root ? root.isConnected && !!STORE.inlineRootId : !STORE.inlineRootId);
   c.equipement = _rebuildAllEquipment(c);
   c.statsBonus = computeEquipStatsBonus(c.equipement);
   patchBuildLocally(c, { equipement: c.equipement, statsBonus: c.statsBonus });
@@ -895,12 +972,14 @@ async function _persistChar(c, snap = null) {
       restoreCharUpgradeState(c, snap);
       patchBuildLocally(c, { equipement: c.equipement, statsBonus: c.statsBonus });
     }
-    _renderArtisanModal();
+    if (current()) _renderArtisanModal();
     return false;
   }
+  if (!current()) return true;
   STORE.operation = null;
   STORE.flash = STORE.activeItemIndex;
-  closeModalDirect();
+  if (history?.isConnected && history.parentElement?.id === 'modal-body') closeModalDirect();
+  if (root) STORE.onChange?.();
   _renderArtisanModal();
   setTimeout(() => { STORE.flash = null; STORE.resourceFlash = false; }, 1400);
   return true;
@@ -1014,7 +1093,7 @@ function _renderReforgeSection(item, invIndex, c) {
   const gainText = gains.length
     ? `<p class="art-reforge-gain"><span>→</span>En ${_esc(targetName)} : <b>${gains.join(' et ')}</b>. Tes améliorations sont conservées.</p>`
     : `<p class="art-section-hint"><span>i</span>${gainRarity ? `Rien de plus en ${_esc(targetName)} : le prochain gain arrive en ${_esc(RARETE_NAMES[gainRarity] || gainRarity)}.` : 'Rien à débloquer : cette pièce a atteint les limites de sa famille. La reforge ne changerait que la rareté.'}</p>`;
-  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-reforge">★</span><span><h3>Reforge</h3><p>Monte la rareté de la pièce. Cette opération est définitive.</p></span><em class="art-section-state is-reforge" style="--rarity:${targetColor}">${_esc(targetName)}</em></header><div class="art-operation-body"><div class="art-reforge-ladder">${ladder}</div>${gainText}<div class="art-requirements"><b>Pour passer en ${_esc(targetName)}</b>${roomLine}${matLines}${goldLine}</div><div class="art-operation-actions"><small>Définitif.</small><button type="button" class="${useful ? 'is-primary' : 'is-secondary'}" data-action="_artisanReforge" data-i="${invIndex}"${allow ? '' : ' disabled'}>${allow ? `Reforger en ${_esc(targetName)}${free ? ' · Gratuit (MJ)' : ev.goldCost ? ` · ${ev.goldCost} or` : ''}` : `Il manque ${plural(missing, 'condition')}`}</button></div></div></section>`;
+  return `<section class="art-panel art-operation"><header class="art-operation-head"><span class="art-operation-icon is-reforge">★</span><span><h3>Reforge</h3><p>Monte la rareté de la pièce. Cette opération est définitive.</p></span><em class="art-section-state is-reforge" style="--rarity:${targetColor}">${_esc(targetName)}</em></header><div class="art-operation-body"><div class="art-reforge-ladder">${ladder}</div>${gainText}<div class="art-requirements"><b>Pour passer en ${_esc(targetName)}</b>${roomLine}${matLines}${goldLine}</div><div class="art-operation-actions"><small>${_artisanBalance(c, ev.goldCost)}</small><button type="button" class="${useful ? 'is-primary' : 'is-secondary'}" data-action="_artisanReforge" data-i="${invIndex}"${allow ? '' : ' disabled'}>${allow ? `Reforger en ${_esc(targetName)}` : `Il manque ${plural(missing, 'condition')}`}</button></div></div></section>`;
 }
 
 async function _artisanReforge(invIndex) {
@@ -1077,7 +1156,7 @@ function _renderTraitsSection(item, invIndex, c, cat) {
     if (trait) {
       const signature = !isTraitRecyclable(item, trait);
       const replacing = STORE.operation?.type === 'trait' && STORE.operation?.invIndex === invIndex && STORE.operation?.oldTrait === trait;
-      return `<div class="art-trait-slot is-filled${signature ? ' is-signature' : ''}${replacing ? ' is-active' : ''}"><span class="art-slot-mark"></span><span class="art-slot-copy"><b>${_esc(trait)}</b><small>${signature ? 'Trait signature · ni remplaçable, ni récupérable' : added.has(trait) ? 'Ajouté à l’artisan' : 'D’origine'}</small></span>${signature ? '<span class="art-slot-lock" title="Trait verrouillé">▣</span>' : fragNames.length ? `<button type="button" class="art-slot-link" data-action="_artisanTraitPanel" data-i="${invIndex}" data-trait="${_esc(trait)}">${replacing ? 'En cours…' : 'Remplacer'}</button>` : ''}</div>`;
+      return `<div class="art-trait-slot is-filled${signature ? ' is-signature' : ''}${replacing ? ' is-active' : ''}"><span class="art-slot-mark"></span><span class="art-slot-copy"><b>${_esc(trait)}</b><small>${signature ? 'Permanent · ni remplaçable ni récupérable' : added.has(trait) ? 'Ajouté à l’artisan' : 'D’origine'}</small></span>${signature ? `<span class="art-slot-lock" title="Trait permanent">${_shopIcon('lock')}</span>` : fragNames.length ? `<button type="button" class="art-slot-link" data-action="_artisanTraitPanel" data-i="${invIndex}" data-trait="${_esc(trait)}">${replacing ? 'En cours…' : 'Remplacer'}</button>` : ''}</div>`;
     }
     if (index < slotCount) {
       const selected = STORE.operation?.type === 'trait' && STORE.operation?.invIndex === invIndex && !STORE.operation?.oldTrait;
@@ -1086,7 +1165,7 @@ function _renderTraitsSection(item, invIndex, c, cat) {
         : `<div class="art-trait-slot is-free is-disabled"><span class="art-slot-mark"></span><span class="art-slot-copy"><b>Emplacement libre</b><small>Aucun fragment ${_esc(catMeta?.label || cat).toLowerCase()} dans ton sac</small></span></div>`;
     }
     const unlock = unlockRarity(item, 'traits', index + 1, s);
-    return `<div class="art-trait-slot is-locked"><span class="art-slot-lock">▣</span><span class="art-slot-copy"><b>Emplacement verrouillé</b><small>${unlock ? `Se débloque en <em>${_esc(RARETE_NAMES[unlock] || `rareté ${unlock}`)}</em> · <button type="button" data-action="_artisanScrollSection" data-target="art-section-reforge">voir la reforge</button>` : 'Non disponible sur cette pièce'}</small></span></div>`;
+    return `<div class="art-trait-slot is-locked"><span class="art-slot-lock">${_shopIcon('lock')}</span><span class="art-slot-copy"><b>Emplacement verrouillé</b><small>${unlock ? `Se débloque en <em>${_esc(RARETE_NAMES[unlock] || `rareté ${unlock}`)}</em> · <button type="button" data-action="_artisanScrollSection" data-target="art-section-reforge">voir la reforge</button>` : 'Non disponible sur cette pièce'}</small></span></div>`;
   }).join('') : '<p class="art-section-empty">Cette pièce ne possède aucun emplacement de trait.</p>';
   const freeSlots = Math.max(0, slotCount - totalUsed);
   const state = freeSlots > 0
@@ -1119,11 +1198,10 @@ function _renderRecycleSection(item, invIndex, cat, c) {
   const lost = [
     `<span><i>×</i>La pièce « ${_esc(item.nom || 'Objet')} »</span>`,
     allTraits.length ? `<span><i>×</i>Ses améliorations et traits non récupérés</span>` : '',
-    ...preview.lostTraits.map(trait => `<span><i>×</i>Trait signature « ${_esc(trait)} »</span>`),
-    invested ? `<span><i>×</i>${invested} or investis</span>` : '',
-    '<span><i>×</i>Son emplacement d’inventaire est libéré</span>',
+    ...preview.lostTraits.map(trait => `<span><i>×</i>Trait permanent « ${_esc(trait)} »</span>`),
+    invested ? `<span><i>×</i>${goldLabel(invested)} investis</span>` : '',
   ].filter(Boolean).join('');
-  return `<section class="art-panel art-operation is-danger"><header class="art-operation-head"><span class="art-operation-icon is-danger">□</span><span><h3>Démonter</h3><p>Détruis la pièce pour récupérer ses traits et une partie de ses matériaux.</p></span><em class="art-section-state is-danger">Définitif</em></header><div class="art-operation-body"><div class="art-dismantle-grid"><div><b>Tu récupères</b>${recovered}</div><div><b>Tu perds</b>${lost}</div></div><div class="art-operation-actions"><small>Coût : ${STORE.mjFreeMode ? 'Gratuit (MJ)' : `${preview.cost} or`}</small><button type="button" class="is-danger" data-action="_artisanDismantlePanel" data-i="${invIndex}">Démonter…</button></div>${_renderOperationPanel(item, invIndex, c, cat, 'dismantle')}</div></section>`;
+  return `<section class="art-panel art-operation is-danger"><header class="art-operation-head"><span class="art-operation-icon is-danger">□</span><span><h3>Démonter</h3><p>Détruis la pièce pour récupérer ses traits et une partie de ses matériaux.</p></span><em class="art-section-state is-danger">Définitif</em></header><div class="art-operation-body"><div class="art-dismantle-grid"><div><b>Tu récupères</b>${recovered}</div><div><b>Tu perds</b>${lost}</div></div><div class="art-operation-actions"><small>${_artisanBalance(c, preview.cost)}</small><button type="button" class="is-danger" data-action="_artisanDismantlePanel" data-i="${invIndex}" ${_canAfford(c, preview.cost) ? '' : 'disabled'}>Démonter…</button></div>${_renderOperationPanel(item, invIndex, c, cat, 'dismantle')}</div></section>`;
 }
 
 // ── Détruire : si plusieurs traits et !extractAllTraits, demander lequel ──
@@ -1159,8 +1237,7 @@ async function _artisanDoDestroy(invIndex, traitsToExtract) {
   const returned = [];
   const returnedLog = [];
   if (craftCat) {
-    const shop = await loadCollection('shop').catch(() => []);
-    const catalog = new Map((shop || []).map(entry => [entry.id, entry]));
+    const catalog = new Map(STORE.shopItems.map(entry => [entry.id, entry]));
     for (const requirement of craftRecipeMaterials(craftCat, tier, craftCfg)) {
       const qty = craftRecycleQty(requirement.quantite, craftCfg);
       const shopItem = catalog.get(requirement.itemId);
@@ -1176,6 +1253,7 @@ async function _artisanDoDestroy(invIndex, traitsToExtract) {
   c.inventaire = inv.concat(returned);
   STORE.activeItemIndex = Math.min(invIndex, inv.length - 1);
   STORE.operation = null;
+  STORE.section = '';
 
   // 3) Sync équipement (décale les sourceInvIndex)
   const sync = syncEquipmentAfterInventoryMutation(c, [invIndex]);
@@ -1353,26 +1431,38 @@ function _artisanSelectChar(id) {
   _renderArtisanModal();
 };
 
-function _artisanSelectItem(invIndex) {
-  const inline = STORE.inlineRootId;
-  if (!inline || STORE.activeItemIndex !== invIndex) {
-    STORE.activeItemIndex = STORE.activeItemIndex === invIndex ? null : invIndex;
-    STORE.operation = null;
-    _renderArtisanModal();
+function _artisanPane(pane, trigger) {
+  const root = document.getElementById(STORE.inlineRootId);
+  if (!root || !['equipment','workbench','resources'].includes(pane)) return;
+  STORE.pane = pane;
+  root.dataset.pane = pane;
+  root.querySelectorAll('.art-pane-nav button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.pane === pane)));
+  if (trigger?.classList.contains('art-swap-pane')) {
+    root.querySelector(`.art-${pane}-pane .art-swap-pane`)?.focus({ preventScroll:true });
   }
-  const back = inline && document.querySelector('.art-back-list');
+}
+
+function _artisanSelectItem(invIndex) {
+  if (STORE.inlineRootId) {
+    STORE.pane = 'workbench';
+    STORE.section = '';
+  }
+  STORE.activeItemIndex = !STORE.inlineRootId && STORE.activeItemIndex === invIndex ? null : invIndex;
+  STORE.operation = null;
+  _renderArtisanModal();
+  const back = document.querySelector('.art-back-list');
   if (back?.offsetWidth) {
-    back.scrollIntoView({ block: 'start' });
-    back.focus({ preventScroll: true });
+    const top = document.querySelector('.art-pane-nav');
+    if (top?.getBoundingClientRect().top < 0) top.scrollIntoView({ block: 'start' });
+    back.focus({ preventScroll:true });
   }
 }
 
 function _artisanBackList() {
+  _artisanPane('equipment');
   const pane = document.querySelector('.art-equipment-pane');
-  if (!pane) return;
-  pane.scrollIntoView({ block: 'start' });
-  const button = pane.querySelector('.art-item-card.is-active') || pane.querySelector('input');
-  button?.focus({ preventScroll: true });
+  const button = pane?.querySelector('.art-item-card.is-active') || pane?.querySelector('input');
+  button?.focus({ preventScroll:true });
 }
 
 function _refreshInlineItemList() {
@@ -1403,13 +1493,29 @@ function _artisanToggleHideEmpty() {
 
 function _artisanSelectCompatible(category) {
   const c = _getActiveArtisanChar();
-  const candidates = _getEligibleItems(c).filter(entry => entry.cat === category);
+  const candidates = _getEligibleItems(c).filter(entry => entry.cat === category && !(_isArmorItem(entry.it) && getUpgradeSettings().armorUpgradable === false));
   const compatible = candidates.find(entry => _getTraits(entry.it).length < getItemTraitsSlotCount(entry.it)) || candidates[0];
   if (!compatible) { showNotif('Aucune pièce compatible dans cet inventaire.', 'info'); return; }
   STORE.activeItemIndex = compatible.idx;
   STORE.itemCategory = _artisanFamily(category, compatible.it);
+  STORE.section = 'traits';
+  STORE.itemSearch = '';
+  STORE.hideEmpty = false;
+  STORE.pane = 'workbench';
   STORE.operation = null;
   _renderArtisanModal();
+}
+
+function _showArtisanConfirmation() {
+  _renderArtisanModal();
+  const panel = document.getElementById('art-inline-workbench')?.querySelector('.art-op-panel');
+  if (!panel) return;
+  const rect = panel.getBoundingClientRect();
+  const top = document.querySelector('.sh-page-top')?.getBoundingClientRect().bottom || 0;
+  const bottom = document.querySelector('.art-back-list')?.offsetWidth ? 96 : 12;
+  if (rect.top < top || rect.bottom > window.innerHeight - bottom) {
+    panel.scrollIntoView({ block: rect.height > window.innerHeight - top - bottom ? 'start' : 'nearest' });
+  }
 }
 
 function _artisanTraitPanel(invIndex, oldTrait = '', fragment = '') {
@@ -1420,33 +1526,43 @@ function _artisanTraitPanel(invIndex, oldTrait = '', fragment = '') {
     showNotif(`Le trait « ${oldTrait} » est verrouillé et ne peut pas être remplacé.`, 'warning');
     return;
   }
+  if (_isArmorItem(item) && getUpgradeSettings().armorUpgradable === false) return;
+  if (!oldTrait && _getTraits(item).length >= getItemTraitsSlotCount(item)) {
+    showNotif('Choisis d’abord le trait à remplacer.', 'info');
+    _artisanScrollSection('art-section-traits');
+    return;
+  }
+  STORE.pane = 'workbench';
+  STORE.section = 'traits';
   STORE.activeItemIndex = invIndex;
   STORE.operation = { type: 'trait', invIndex, oldTrait: oldTrait || null, fragment: fragment || null };
-  _renderArtisanModal();
+  _showArtisanConfirmation();
 }
 
 function _artisanStatPanel(invIndex, kind, stat, cost) {
   STORE.activeItemIndex = invIndex;
+  STORE.section = 'stats';
   STORE.operation = { type: 'stat', invIndex, kind, stat, cost: parseInt(cost, 10) || 0 };
-  _renderArtisanModal();
+  _showArtisanConfirmation();
 }
 
 function _artisanDismantlePanel(invIndex) {
   STORE.activeItemIndex = invIndex;
+  STORE.section = 'dismantle';
   STORE.operation = { type: 'dismantle', invIndex, trait: null };
-  _renderArtisanModal();
+  _showArtisanConfirmation();
 }
 
 function _artisanOperationFragment(name) {
   if (!STORE.operation || STORE.operation.type !== 'trait') return;
   STORE.operation = { ...STORE.operation, fragment: name };
-  _renderArtisanModal();
+  _showArtisanConfirmation();
 }
 
 function _artisanDismantleTrait(value) {
   if (!STORE.operation || STORE.operation.type !== 'dismantle') return;
   STORE.operation = { ...STORE.operation, trait: value };
-  _renderArtisanModal();
+  _showArtisanConfirmation();
 }
 
 function _artisanCloseOperation() {
@@ -1485,7 +1601,18 @@ async function _artisanConfirmOperation() {
 }
 
 function _artisanScrollSection(id) {
-  document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  const section = String(id).replace(/^art-section-/, '');
+  if (!['traits','stats','reforge','dismantle'].includes(section)) return;
+  if (STORE.section !== section) STORE.operation = null;
+  STORE.section = section;
+  const bench = document.getElementById('art-inline-workbench');
+  if (bench) {
+    _artisanPane('workbench');
+    bench.innerHTML = _renderWorkbench(_getActiveArtisanChar());
+    const tab = bench.querySelector('.art-section-tab[aria-pressed=true]');
+    tab?.focus({ preventScroll:true });
+    if (tab && tab.getBoundingClientRect().top < 100) tab.scrollIntoView({ block:'center' });
+  } else _renderArtisanModal();
 }
 
 // Section « Stats » de l'établi — dispatch inline selon la catégorie.
@@ -1558,7 +1685,7 @@ function _renderStatTrack(item, used, cap, familyCap, tariff = {}) {
 
 function _statChoice(meta, item, invIndex, kind, cost, disabled = false) {
   const current = getItemBaseStatBonus(item, meta.full) + getItemUpgradeStatBonus(item, meta.full);
-  return `<button type="button" class="art-stat-choice" style="--stat:${ARTISAN_STAT_COLORS[meta.full] || '#8294ad'}" data-action="_artisanStatPanel" data-i="${invIndex}" data-kind="${kind}" data-stat="${_esc(meta.full)}" data-cost="${cost}"${disabled ? ' disabled' : ''}><span>${meta.short}</span><small>${_esc(meta.label)}</small><b>${disabled ? 'Déjà fait' : `${current >= 0 ? '+' : ''}${current} → ${current + 1 >= 0 ? '+' : ''}${current + 1}`}</b></button>`;
+  return `<button type="button" class="art-stat-choice" aria-pressed="${STORE.operation?.type === 'stat' && STORE.operation.stat === meta.full}" style="--stat:${ARTISAN_STAT_COLORS[meta.full] || '#8294ad'}" data-action="_artisanStatPanel" data-i="${invIndex}" data-kind="${kind}" data-stat="${_esc(meta.full)}" data-cost="${cost}"${disabled ? ' disabled' : ''}><span>${meta.short}</span><small>${_esc(meta.label)}</small><b>${disabled ? 'Déjà fait' : `${current >= 0 ? '+' : ''}${current} → ${current + 1 >= 0 ? '+' : ''}${current + 1}`}</b></button>`;
 }
 
 // ══════════════════════════════════════════════
@@ -1910,6 +2037,7 @@ registerActions({
   _artisanSelectChar: (el) => _artisanSelectChar(el.dataset.id),
   _artisanSelectItem: (btn) => _artisanSelectItem(Number(btn.dataset.i)),
   _artisanBackList,
+  _artisanPane: btn => _artisanPane(btn.dataset.pane, btn),
   _artisanFilterItems: (el) => _artisanFilterItems(el.value),
   _artisanFilterCategory: (btn) => _artisanFilterCategory(btn.dataset.category),
   _artisanToggleHideEmpty: () => _artisanToggleHideEmpty(),

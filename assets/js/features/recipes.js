@@ -8,6 +8,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { loadCollection, addToCol, updateInAdventureCol, batchSaveInCol, getCurrentAdventureId } from '../data/firestore.js';
 import { confirmDelete } from '../shared/crud.js';
+import { ensureStylesheet } from '../shared/stylesheet.js';
 import { openModal, confirmModal } from "../shared/modal.js";
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
@@ -754,7 +755,7 @@ function _rcRefreshRow() {
 }
 
 export async function openRecipesModal({ view, charId = '', forUid = '', access = false, sel = '', create = false } = {}) {
-  await _ensureRecipeData();
+  await Promise.all([ensureStylesheet('recipes.css'), _ensureRecipeData()]);
   const admin = _isAdmin();
   RC.view = admin ? (view || 'mj') : 'player';
   RC.meUid = _myUid();

@@ -17,6 +17,11 @@ import { STATE } from '../core/state.js';
 // Map nom → fonction de désabonnement
 const _subs = new Map();
 
+export function unwatch(name) {
+  _subs.get(name)?.();
+  _subs.delete(name);
+}
+
 // Abonner à une collection entière
 export function watch(name, col, callback) {
   _subs.get(name)?.();          // désabonner l'éventuel listener précédent

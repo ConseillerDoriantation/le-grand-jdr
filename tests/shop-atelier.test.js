@@ -3,10 +3,35 @@ import assert from 'node:assert/strict';
 
 import {
   atelierApplyBuild,
+  atelierOwnedSlots,
   atelierCompactSlots,
   atelierGainScore,
   atelierNetCost,
+  atelierMissingItems,
 } from '../assets/js/shared/shop-atelier.js';
+
+test('atelier : pas de copie des améliorations entre deux emplacements compatibles', () => {
+  const ordinary = { itemId:'anneau' };
+  const enhanced = { itemId:'anneau', upgrades:{ statBonus:{ sa:2 } } };
+  const both = { droite:'anneau', gauche:'anneau' };
+  const worn = new Map([['gauche', 0]]);
+  const one = atelierOwnedSlots(both, [enhanced], worn);
+  assert.equal(one.get('gauche'), enhanced);
+  assert.equal(one.has('droite'), false);
+  const two = atelierOwnedSlots(both, [enhanced, ordinary], worn);
+  assert.equal(two.get('gauche'), enhanced);
+  assert.equal(two.get('droite'), ordinary);
+  const moved = atelierOwnedSlots({ droite:'anneau', gauche:null }, [enhanced, ordinary], worn);
+  assert.equal(moved.get('droite'), enhanced);
+});
+
+test('atelier: les exemplaires portés ne sont ni rachetés ni comptés deux fois', () => {
+  const worn = { gauche: 'bague', tête: '@equip:tête', torse: 'héritage' };
+  const need = { ...worn, droite: 'bague', main: 'sceptre' };
+  assert.deepEqual([...atelierMissingItems(need, new Map([['bague', 1]]), worn)], [['bague', 1], ['sceptre', 1]]);
+  assert.deepEqual([...atelierMissingItems(need, new Map([['bague', 2]]), worn)], [['sceptre', 1]]);
+  assert.equal(atelierMissingItems({ droite: 'bague' }, new Map(), worn).size, 0);
+});
 
 test('atelier: un build est stocké comme différence de l’équipement réel', () => {
   const equipped = { Tête: 'h1', Torse: 't1', Anneau: null };
