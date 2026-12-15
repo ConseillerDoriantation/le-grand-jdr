@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { currentSignal, projectSignal, signalLabels } from '../assets/js/features/vtt/vtt-signals.js';
+import { locatePawn } from '../assets/js/features/vtt/vtt-token-locator.js';
 
 test('un signal vise sa scène et ne rejoue ni un ancien document ni une écriture en attente', () => {
   const now=100000;
@@ -37,4 +38,37 @@ test('les étiquettes de signaux voisins restent distinctes sans déplacer la ci
     assert.ok(labels.slice(0,i).every(other=>Math.abs(label.top-other.top)>=32));
   }
   assert.deepEqual(p,{x:35,y:140});
+});
+
+test('Le survol repère le centre et la taille du pion sans sortir de la carte visible', () => {
+  const view = { x:10,y:15,width:900,height:600,scale:2,left:210,right:290,bottom:175 };
+  const pawn = { x:200,y:90,width:70,height:35 };
+  const p = locatePawn(pawn,view);
+  assert.deepEqual([p.x,p.y,p.w,p.h,p.edge],[410,195,150,80,false]);
+  for (const [x,y] of [[0,0],[150,250],[510,12],[720,750]]) {
+    const tip = locatePawn({...pawn,x,y},view);
+    assert.ok(tip.edge);
+    assert.ok(tip.x + tip.labelX >= 210 && tip.x + tip.labelX + tip.labelWidth <= 610);
+    assert.ok(tip.y + tip.labelY >= 0 && tip.y + tip.labelY + 24 <= 425);
+  }
+  assert.equal(locatePawn(pawn,{...view,width:535}),null);
+});
+
+test('le pupitre en coin ne masque pas les pions à côté ou au-dessus', () => {
+  const view = { x:0, y:0, width:950, height:680, scale:1, right:50,
+    dock:{ left:10, top:320, right:335 } };
+  const at = (x,y) => locatePawn({x,y,width:60,height:60},view);
+  assert.equal(at(620,560).edge,false);
+  assert.equal(at(80,140).edge,false);
+  const covered = at(120,450);
+  assert.equal(covered.edge,true);
+  assert.ok(covered.x > view.dock.right);
+  assert.ok(covered.x + covered.labelX >= view.dock.right);
+  view.dock = {left:280, top:495, right:625};
+  assert.equal(at(830,570).edge,false);
+  assert.equal(at(130,570).edge,false);
+  assert.equal(at(380,570).edge,true);
+  view.dock = {left:0, top:500, right:950};
+  assert.equal(at(430,550).edge,true);
+  assert.ok(at(430,550).y < 500);
 });

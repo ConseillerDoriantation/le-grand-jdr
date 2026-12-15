@@ -7,33 +7,39 @@
 // runtime vers vtt.js (helpers combat/contrôle).
 // ==============================================================================
 import { VS } from './vtt-state.js';
-import { effectRound, effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
+import { isExtra } from './vtt-extras.js';
+import { caChange, defenseCaption } from './vtt-defense.js';
+import { summonExpired, effectRound, effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
+import { isInnateEffect } from './vtt-creature-uses.js';
 import { STATE } from '../../core/state.js';
 import { isTurnFinished, canSignalTurn, finishTurnKey } from './vtt-turn-flags.js';
 import { ACTION_KEYS } from './vtt-command-keys.js';
 import { sceneFolders } from './vtt-scene-list.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { _esc, _searchIncludes, plural } from '../../shared/html.js';
-import { statShort, calcCA, calcGardeMax, STAT_META } from '../../shared/char-stats.js';
+import { statShort, calcGardeMax, STAT_META } from '../../shared/char-stats.js';
 import { normalizeDiceSkills } from '../../shared/dice-skills.js';
 import { prepareChecks, checkModeLabel } from './vtt-checks.js';
 import { normalizeCharacterBuilds } from '../../shared/character-builds.js';
 import { getCharacterDelegates } from '../../shared/character-state.js';
 import { hpColor, _STAT_COLOR, _STAT_KEY } from './vtt-constants.js';
 import { getDamageTypeById } from '../../shared/damage-types.js';
-import { runeBadges, spellTypeBadges } from '../../shared/spell-action-card.js';
+import { CR_STATS } from '../../shared/creature-rules.js';
+import { creatureSheet, wireCreatureSheet } from './vtt-creature-sheet.js';
 import { explainTokenStat, summarizeTokenEffects, tokenEffectTone } from '../../shared/token-effects-summary.js';
-import { _live } from './vtt-effective.js';
+import { _live, tokenDisplayName } from './vtt-effective.js';
+import { turnParticipants, creatureLineup, sceneRoster, sceneTokenSearch, tokenActiveEffects } from './vtt-token-visual.js';
 import { _renderDicePanel } from './vtt-dice.js';
 import { _vttPanelError } from './vtt-utils.js';
 import { tokenPlayerNames, controlledCharacterTokens, invocableCharacterTokens, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import { controlRelay, relaySelector } from '../../shared/control-relay.js';
 import {
-  _canControlToken, _npcCombat, _tokenStatMod, _conditionStatRollMode, _manualBuffVal, _signed,
-  CONDITION_BY_ID, _resolveUidName, _getCombatMoveOrigin, _vttClearBuffs, _requestSceneCatalog,
+  _creaturePlays, creatureAuraPreview, creatureAimPreview, _canControlToken, _npcCombat, _tokenStatMod, _conditionStatRollMode, _manualBuffVal, _signed,
+  CONDITION_BY_ID, _resolveUidName, _getCombatMoveOrigin, _vttClearBuffs, _requestSceneCatalog, releaseCreatureView,
 } from './vtt.js'; // circ. (runtime)
 
-let _insTab = null;             // bulle ouverte : stats | effets | gerer | bestiaire | notes
+let _insTab = null;             // bulle ouverte : stats | effets | gerer | bestiaire
+let _creatureSide = null;
 // (Le panneau « Jets » a été fusionné dans le lanceur de dés du dock — vtt-dice.js.)
 let _inspectorDirty = false;    // coalescing des rafales de snapshots → 1 render/tick
 let _skillFilter = '';          // filtre live du panneau « Jets de compétences »
@@ -81,8 +87,12 @@ const _INS_ICONS = {
   dots: '<circle cx="5.5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
 };
 
-function _insIcon(name, className = '') {
+export function _insIcon(name, className = '') {
   return `<svg class="vtt-ins-icon${className ? ` ${className}` : ''}" viewBox="0 0 24 24" aria-hidden="true">${_INS_ICONS[name] || ''}</svg>`;
+}
+
+export function effectIcon(type, icon) {
+  return type === 'ca' ? _insIcon('shield', 'vtt-armor-icon') : _esc(icon || '✨');
 }
 
 function _sendPages(t) {
@@ -223,26 +233,42 @@ export function _syncInspectorPopoverGeometry() {
   const canvas = document.getElementById('vtt-canvas-wrap')?.getBoundingClientRect();
   const usefulTop = Math.max(8, topbar?.getBoundingClientRect?.().bottom || 8, (canvas?.top || 0) + 6);
   const left = (canvas?.left || 0) + 6;
-  const right = (canvas?.right || window.innerWidth) - 58;
-  const widths = { stats:340, effets:340, gerer:310, bestiaire:360, notes:340 };
+  // La palette passe de une à deux colonnes lorsque la carte manque de hauteur.
+  const rail = document.getElementById('vtt-tool-rail')?.getBoundingClientRect();
+  const edge = (canvas?.right || window.innerWidth) - 6;
+  const right = rail?.width && rail.left > left ? Math.min(edge, rail.left - 6) : edge;
+  const widths = { stats:340, effets:340, gerer:310, bestiaire:448 };
   const width = Math.max(0, Math.min(widths[_insTab] || 340, right - left));
   const ficheRect = fiche.getBoundingClientRect();
   const dockRect = dock.getBoundingClientRect();
   const anchorRect = anchor.getBoundingClientRect();
   const anchorCenter = anchorRect.left + anchorRect.width / 2;
-  const viewportLeft = Math.max(left, Math.min(right - width, anchorCenter - width / 2));
+  // Décider une seule fois à l’ouverture : le pion cliqué reste visible,
+  // les flèches ne changent pas de côté au fil des exemplaires.
+  if (_insTab === 'bestiaire' && !_creatureSide && canvas && VS.stage) {
+    const shape = VS.tokens[VS.selected]?.shape;
+    const pawnX = shape ? canvas.left + VS.stage.x() + shape.x() * VS.stage.scaleX() : left;
+    _creatureSide = pawnX > (left + right) / 2 && right - left - width >= 150 ? 'left' : 'right';
+  }
+  const viewportLeft = _insTab === 'bestiaire' ? (_creatureSide === 'left' ? left : right - width)
+    : Math.max(left, Math.min(right - width, anchorCenter - width / 2));
   const above = ficheRect.top - usefulTop - 12;
-  const overlay = above < 176;
+  // Sous le format d'une fiche lisible, recouvrir temporairement le
+  // pupitre au lieu de n'afficher que les jauges au-dessus des actions.
+  const overlay = above < (_insTab === 'bestiaire' ? 450 : 176);
   panel.classList.toggle('is-overlay', overlay);
   panel.style.width = `${width}px`;
   panel.style.left = `${Math.round(viewportLeft - dockRect.left)}px`;
   panel.style.bottom = overlay ? '0px' : `${Math.round(dockRect.bottom - ficheRect.top + 12)}px`;
-  panel.style.setProperty('max-height', `${Math.max(0, Math.floor(overlay ? dockRect.bottom - usefulTop : above))}px`, 'important');
+  const available = Math.max(0, Math.floor(overlay ? dockRect.bottom - usefulTop : above));
+  panel.style.setProperty('max-height', available + 'px', 'important');
+  panel.classList.toggle('is-short', available < 335);
   panel.style.setProperty('--ax', `${Math.max(18, Math.min(width - 18, anchorCenter - viewportLeft))}px`);
 }
 
 function _closeInspectorPopoverDom() {
   _insTab = null;
+  _creatureSide = null;
   _conditionPickerOpen = false;
   _manageSendOpen = false;
   _manageDelegateOpen = false;
@@ -261,6 +287,7 @@ function _wireInspectorPopover() {
   document.addEventListener('pointerdown', event => {
     if (!_insTab || event.target.closest('#vtt-inspector .vtt-fiche-panel, #vtt-inspector [data-ins-anchor]')) return;
     _closeInspectorPopoverDom();
+    releaseCreatureView(event);
   }, true);
   document.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || !_insTab) return;
@@ -415,6 +442,13 @@ function _renderActorTray(activeId) {
 // sélection ne voit ici que ses propres personnages, jamais le bestiaire du MJ.
 function _sceneRoster(el, multi = false) {
   const page = VS.activePage;
+  const previous = el.querySelector('#vtt-idle-roster');
+  // Le pupitre replié n'a besoin que de son ancre CSS. La liste, parfois
+  // très longue, est construite à l'ouverture, sur l'état courant de la table.
+  if (document.getElementById('vtt-pocket')?.getAttribute('aria-expanded') === 'false') {
+    if (!previous) el.innerHTML = '<section class="vtt-roster" id="vtt-idle-roster"></section>';
+    return;
+  }
   const tokens = page ? Object.values(VS.tokens).map(entry => entry.data).filter(t =>
     t?.pageId === page.id && (!multi || VS.selectedMulti.has(t.id))
       && (STATE.isAdmin || (t.visible !== false && _canControlToken(t)))) : [];
@@ -423,28 +457,29 @@ function _sceneRoster(el, multi = false) {
     VS.tokens, page.id, token => _canControlToken(token),
   ).length > 0;
   const now = Date.now();
+  const sorted = sceneRoster(tokens, page?.id, tokenDisplayName);
   const sceneGroups = [
-    ['Personnages', tokens.filter(t => t.type === 'player' || t.characterId)],
-    ['PNJ', tokens.filter(t => !t.characterId && t.type === 'npc')],
-    ['Adversaires', tokens.filter(t => !t.characterId && t.type === 'enemy')],
-    ['Autres', tokens.filter(t => !t.characterId && !['player','npc','enemy'].includes(t.type))],
+    ['Personnages', sorted.filter(({token:t}) => t.type === 'player' || t.characterId)],
+    ['PNJ', sorted.filter(({token:t}) => !t.characterId && t.type === 'npc')],
+    ['Adversaires', sorted.filter(({token:t}) => !t.characterId && t.type === 'enemy')],
+    ['Autres', sorted.filter(({token:t}) => !t.characterId && !['player','npc','enemy'].includes(t.type))],
   ];
-  const renderRow = token => {
+  const renderRow = ({token,base,ordinal}) => {
     const live = _live(token);
     const character = VS.characters[token.characterId];
     const uid = token.ownerId || character?.uid;
     const online = uid && VS.presence?.[uid] && now - (VS.presence[uid].lastSeen || 0) < PRESENCE_TTL_MS;
     const owner = token.type === 'player'
       ? tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence).active : '';
-    const name = _esc(live.displayName || token.name || 'Sans nom');
+    const name = _esc(ordinal == null ? live.displayName || token.name || 'Sans nom' : base + ' ' + ordinal);
     const src = live.displayImage || token.imageUrl;
     const known = Number.isFinite(+live.displayHp) && live.displayHp != null && +live.displayHpMax > 0;
     const percent = known ? Math.max(0, Math.min(100, 100 * live.displayHp / live.displayHpMax)) : 0;
     const current = VS.session?.combat?.active && token.id === VS.session.combat.activeTokenId;
     const detail = [current && 'Tour actif', token.visible === false && 'Masqué', owner].filter(Boolean).join(' · ');
     return `<button type="button" class="vtt-roster-person${current ? ' is-turn' : ''}"
-      data-vtt-fn="_vttSelectFromTray" data-vtt-args="${_esc(token.id)}" title="Centrer sur ${name}">
-      <span class="vtt-roster-face">${src ? `<img src="${_esc(src)}" alt="">` : _insIcon('user')}
+      data-vtt-fn="_vttSelectFromTray" data-vtt-args="${_esc(token.id)}" data-ordinal="${ordinal ?? ''}" title="Centrer sur ${name}">
+      <span class="vtt-roster-face">${src ? `<img src="${_esc(src)}" alt="" decoding="async" loading="lazy">` : _insIcon('user')}
         ${online ? '<i title="En ligne"></i>' : ''}</span>
       <span class="vtt-roster-id"><b>${name}</b>${detail ? `<small>${_esc(detail)}</small>` : ''}</span>
       ${token.visible === false ? `<span class="vtt-roster-concealed" aria-label="Masqué aux joueurs">${_insIcon('eyeoff')}</span>` : ''}
@@ -453,24 +488,92 @@ function _sceneRoster(el, multi = false) {
       </span>` : ''}
     </button>`;
   };
-  const sections = sceneGroups.filter(([,group]) => group.length).map(([label,group]) =>
-    `<section><h4>${label}<span>${group.length}</span></h4>${group.map(renderRow).join('')}</section>`
-  ).join('');
+  const groups = sceneGroups.filter(([,group]) => group.length);
+  const items = groups.flatMap(([,group]) => group);
+  const previousSearch = previous?.querySelector('#vtt-roster-search');
+  const sameScene = previous?.dataset.scene === page?.id;
+  const query = sameScene ? previousSearch?.value || '' : '';
+  const searchable = count >= 8 || !!query;
   const html = `<section class="vtt-roster" id="vtt-idle-roster">
     <header><h3>${multi ? 'Sélection' : 'Sur la scène'}${count ? `<span>${count}</span>` : ''}</h3>
       ${STATE.isAdmin && page && !multi ? `<button type="button" data-vtt-fn="_vttDistributionToggle">${_insIcon('plus')} Placer</button>` : ''}
     </header>
     ${multi ? '<p>Déplace un pion pour déplacer la sélection.</p>' : ''}
-    ${!sections ? `<p>${!page ? 'Aucune scène active.' : STATE.isAdmin ? 'Place les personnages et les créatures sur la carte.' : canInvoke ? 'Place ton personnage sur la carte pour accéder à sa fiche.' : 'Aucun personnage à contrôler sur cette scène.'}</p>` : ''}
+    ${!count ? `<p>${!page ? 'Aucune scène active.' : STATE.isAdmin ? 'Place les personnages et les créatures sur la carte.' : canInvoke ? 'Place ton personnage sur la carte pour accéder à sa fiche.' : 'Aucun personnage à contrôler sur cette scène.'}</p>` : ''}
     ${canInvoke ? `<button type="button" class="vtt-empty-invoke" data-vtt-fn="_vttInvokeMyToken">${_insIcon('plus')} Placer mon personnage</button>` : ''}
-    <div class="vtt-roster-scroll">${sections}</div>
+    ${searchable ? '<input type="search" id="vtt-roster-search" autocomplete="off" placeholder="Nom, numéro, joueur…" aria-label="Filtrer les pions de la scène">' : ''}
+    <div class="vtt-roster-scroll"></div>
+    <p data-roster-empty role="status" hidden>Aucun pion ne correspond.</p>
   </section>`;
-  const previous = el.querySelector('#vtt-idle-roster');
-  if (previous?._source === html) return;
-  const offset = previous?.querySelector('.vtt-roster-scroll').scrollTop || 0;
+  const source = JSON.stringify([html, groups.map(([name,group]) => [name,group.map(row => row.token.id)])]);
+  const rows = items.map(renderRow);
+  if (sameScene && previous?._source === source) {
+    // Une mise à jour des PV ne doit pas remplacer la recherche ni les autres pions.
+    let changed = false;
+    previous._buttons.forEach((button,i) => {
+      if (previous._rows[i] === rows[i]) return;
+      const template = document.createElement('template');
+      template.innerHTML = rows[i];
+      const next = template.content.firstElementChild;
+      button.title = next.title;
+      button.dataset.ordinal = next.dataset.ordinal;
+      button.classList.toggle('is-turn', next.classList.contains('is-turn'));
+      button.replaceChildren(...next.childNodes);
+      changed = true;
+    });
+    previous._rows = rows;
+    if (changed && query) _filterSceneRoster(previous, query);
+    return;
+  }
+  const editing = previousSearch && previousSearch === document.activeElement;
+  const offset = sameScene ? previous?.querySelector('.vtt-roster-scroll')?.scrollTop || 0 : 0;
+  let index = 0;
   el.innerHTML = html;
-  el.firstElementChild._source = html;
-  el.querySelector('.vtt-roster-scroll').scrollTop = offset;
+  const root = el.firstElementChild;
+  const scroll = root.querySelector('.vtt-roster-scroll');
+  scroll.innerHTML = groups.map(([name, group]) =>
+    `<section><h4>${name}<span>${group.length}</span></h4>${group.map(() => rows[index++]).join('')}</section>`
+  ).join('');
+  root.dataset.scene = page?.id || '';
+  root._source = source;
+  root._rows = rows;
+  root._buttons = scroll.querySelectorAll('.vtt-roster-person');
+  const search = root.querySelector('#vtt-roster-search');
+  if (search) {
+    search.value = query;
+    if (query) _filterSceneRoster(root, query);
+    if (editing) {
+      search.focus({preventScroll:true});
+      search.setSelectionRange(previousSearch.selectionStart,previousSearch.selectionEnd);
+    }
+    search.oninput = () => { _filterSceneRoster(root, search.value); scroll.scrollTop = 0; };
+    search.onkeydown = e => {
+      if (e.isComposing || !['Enter','ArrowDown'].includes(e.key)) return;
+      e.preventDefault();
+      const matches = scroll.querySelectorAll('button:not([hidden])');
+      if (matches.length === 1 && e.key === 'Enter') matches[0].click();
+      else matches[0]?.focus();
+    };
+  }
+  if (offset) scroll.scrollTop = offset;
+}
+
+function _filterSceneRoster(root, query) {
+  const search = sceneTokenSearch(query);
+  let total = 0;
+  root.querySelectorAll('.vtt-roster-scroll section').forEach(section => {
+    let count = 0;
+    for (const button of section.querySelectorAll('button')) {
+      const match = search(button.querySelector('.vtt-roster-id').textContent,
+        button.dataset.ordinal ? Number(button.dataset.ordinal) : null);
+      if (match) count++;
+      button.hidden = !match;
+    }
+    section.hidden = !count;
+    section.querySelector('h4 span').textContent = count;
+    total += count;
+  });
+  root.querySelector('[data-roster-empty]').hidden = total !== 0;
 }
 
 export function refreshSceneRoster() {
@@ -487,7 +590,9 @@ function _syncPocketBar(t) {
   const face = live?.displayImage || (!multi && t?.imageUrl);
   const pocketEnd = document.getElementById('vtt-pocket-end');
   if (pocketEnd) {
-    const html = t && !multi && _canControlToken(t) ? _finishButton(t, title, true) : '';
+    const observe = !STATE.isAdmin && t?.beastId && !multi && t.visible !== false;
+    const html = t && !multi && _canControlToken(t) ? _finishButton(t, title, true)
+      : observe ? `<button type="button" class="vtt-pocket-carnet" data-vtt-fn="_vttOpenCarnet" data-vtt-args="$this" data-token="${_esc(t.id)}" data-carnet="${_esc(t.beastId)}">${_insIcon('book')}<b>Carnet</b></button>` : '';
     if (pocketEnd._content !== html) {
       pocketEnd._content = html;
       pocketEnd.innerHTML = html;
@@ -495,22 +600,93 @@ function _syncPocketBar(t) {
   }
   const known = live && live.displayHp != null && live.displayHpMax > 0;
   const portrait = face ? `<img src="${_esc(face)}" alt="">` : _insIcon('user');
-  const label = `${portrait}<strong>${_esc(title)}</strong>
-    ${known ? `<span>${+live.displayHp} / ${+live.displayHpMax} PV</span>` : ''}
+  const stats = [];
+  if (known) stats.push(`${+live.displayHp}/${+live.displayHpMax} PV`);
+  if (live && (live.caBadge !== '?' || live.caAdjustment || t.beastId)) {
+    const tone = live.caAdjustment < 0 ? 'negative' : live.caAdjustment > 0 ? 'positive' : '';
+    stats.push(`CA ${_esc(live.caBadge)}${tone ? ` <b class="${tone}">${caChange(live.caAdjustment)}</b>` : ''}`);
+  }
+  const round = effectRound(VS.session?.combat);
+  const count = live && [...(Array.isArray(t.conditions) ? t.conditions : []), ...(t.buffs || [])].filter(effect => !isInnateEffect(effect) && effectIsActive(effect, round)).length;
+  if (count) stats.push(plural(count, 'effet'));
+  const info = stats.length ? `<span>${stats.join(' · ')}</span>` : '';
+  const label = `${portrait}<strong>${_esc(title)}${info}</strong>
     <small>${t && !multi ? 'Fiche' : 'Voir'}</small>${_insIcon('chevron','pocket-caret')}`;
   if (button._content !== label) {
     button._content = label;
     button.title = title;
-    button.setAttribute('aria-label', title);
     button.innerHTML = label;
+    button.setAttribute('aria-label', [title, button.querySelector('strong span')?.textContent].filter(Boolean).join(', '));
   }
 }
 
-export function _renderInspector(t) {
+function _creatureSteps(actor) {
+  const pack = creatureLineup(Object.values(VS.tokens).map(entry => entry.data), actor, tokenDisplayName);
+  const position = pack.findIndex(row => row.token.id === actor.id);
+  if (position < 0 || pack.length < 2) return '';
+  const arrow = offset => {
+    const row = pack[(position + offset + pack.length) % pack.length];
+    const label = (offset < 0 ? 'Précédente' : 'Suivante') + ' : ' + _esc(row.full)
+      + (row.token.visible === false ? ' (masquée)' : '');
+    return `<button type="button" data-vcd-step="${offset}" data-vtt-fn="_vttSelectFromTray"
+      data-vtt-args="${_esc(row.token.id)}|creature" aria-label="${label}" title="${label}">${_insIcon('chevron')}</button>`;
+  };
+  return `<div class="vcd-steps" role="group" aria-label="Exemplaires de la même créature sur cette scène">
+    ${arrow(-1)}<output title="${position + 1} sur ${pack.length} sur cette scène">${pack[position].ordinal != null
+      ? 'N° ' + pack[position].ordinal : `${position + 1}/${pack.length}`}</output>${arrow(1)}</div>`;
+}
+
+// Mettre à jour uniquement les cibles quand un autre pion se déplace.
+export function refreshCreatureReach() {
+  if (!STATE.isAdmin || _insTab !== 'bestiaire') return;
+  const panel = document.querySelector('#vtt-inspector .vcd');
+  const slots = panel?.querySelectorAll('section:not([hidden]) [data-vcd-aura]');
+  const choices = panel?.querySelectorAll('section:not([hidden]) details[open] [data-vcd-direct]');
+  if (!slots?.length && !choices?.length) return;
+  const owner = VS.tokens[panel.dataset.actor]?.data;
+  if (!owner || owner.pageId !== VS.activePage?.id) return;
+  const turn = effectRound(VS.session?.combat) + 1;
+  const targets = turnParticipants(VS.tokens, owner.pageId, true);
+  for (const slot of choices) {
+    const aim = creatureAimPreview(owner,slot._option,targets);
+    if (!aim) continue;
+    const label = aim.friendly ? 'Alliés' : 'Adversaires';
+    const none = aim.friendly ? 'Aucun allié à portée' : 'Aucun adversaire à portée';
+    _paintCreatureReach(slot,owner,aim.hits,label + ' à portée',none);
+  }
+  if (!slots.length) return;
+  const hits = creatureAuraPreview(owner, turn, targets);
+  for (const slot of slots) {
+    const affected = new Map(hits.filter(h => h.aura.index === Number(slot.dataset.vcdAura))
+      .map(h => [h.target.id,h.target]));
+    const idle = _live(owner)?.displayHp <= 0 ? 'Inactive · K.O.'
+      : summonExpired(owner,turn) ? 'Dissipation au prochain tour'
+        : 'Aucune cible à portée';
+    _paintCreatureReach(slot,owner,Array.from(affected.values(),target=>({target})),'À portée',idle);
+  }
+}
+
+function _paintCreatureReach(slot, owner, hits, label, idle) {
+  const html = hits.length ? `<span>${label}</span>` + hits.map(({ target:t, distance }) => {
+    const name = _esc(t.id === owner.id ? 'Soi' : _live(t).displayName || t.name || 'Pion');
+    const info = distance > 0 ? ' · ' + plural(distance,'case') : '';
+    return `<button type="button" data-tok="${_esc(t.id)}" data-vtt-fn="_vttFrameCreatureTarget"
+      data-vtt-args="$this" title="Repérer ${name}${info} sans changer de sélection" aria-label="Repérer ${name}${info}">
+      ${_insIcon('pin')}<span>${name}</span>${distance > 0 ? `<small>${distance} c.</small>` : ''}</button>`;
+  }).join('') : `<span>${idle}</span>`;
+  if (slot._markup === html) return;
+  const focused = slot.contains(document.activeElement) && document.activeElement?.dataset.tok;
+  slot.innerHTML = html;
+  slot._markup = html;
+  if (focused) [...slot.querySelectorAll('button')].find(btn => btn.dataset.tok === focused)?.focus({ preventScroll:true });
+}
+
+export function _renderInspector(t, options) {
   const available = t && t.pageId === VS.activePage?.id && (STATE.isAdmin || t.visible !== false);
   const resolved = available ? t : !STATE.isAdmin && !VS.selected ? _defaultInspectorToken(null) : null;
   try {
-    const result = _renderInspectorImpl(resolved);
+    const result = _renderInspectorImpl(resolved, options);
+    if (_insTab !== 'bestiaire') releaseCreatureView();
     _syncPocketBar(resolved);
     _renderActorTray(resolved?.id);
     // La désélection MJ doit immédiatement remplacer les modificateurs de l'ancien
@@ -522,10 +698,13 @@ export function _renderInspector(t) {
   }
   catch (e) { _vttPanelError('Inspecteur', e, 'vtt-inspector'); }
 }
-export function _renderInspectorImpl(t) {
+export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   const el=document.getElementById('vtt-inspector'); if (!el) return;
-  const previousScroll = document.querySelector('#vtt-inspector .vtt-fiche-panel-body')?.scrollTop || 0;
+  const previousScroll = t?.id === el.dataset.tokenId && document.querySelector('#vtt-inspector .vtt-fiche-panel-body')?.scrollTop || 0;
   const previousBodyScroll = t?.id === el.dataset.tokenId ? el.querySelector('.vtt-fiche')?.scrollTop : 0;
+  const actorStep = openCreature && STATE.isAdmin && t?.beastId && VS.bestiary[t.beastId];
+  if (!actorStep && _insTab !== 'bestiaire') _creatureSide = null;
+  const focusStep = el.contains(document.activeElement) && document.activeElement?.dataset?.vcdStep;
   // Entrée animée : uniquement quand la sélection CHANGE (≠ re-render PV/tour).
   const _selKey = VS.selectedMulti.size>1 ? `multi:${VS.selectedMulti.size}` : (t?.id || null);
   if (_selKey !== _insLastSelKey) {
@@ -537,7 +716,12 @@ export function _renderInspectorImpl(t) {
     _manageDelegateOpen = false;
     _lastAnimatedPopover = null;
   }
-  if (_selKey && _selKey !== _insLastSelKey) {
+  if (actorStep) {
+    document.getElementById('vtt-pocket')?.setAttribute('aria-expanded', 'true');
+    _insTab = 'bestiaire';
+    _lastAnimatedPopover = 'bestiaire';
+  }
+  if (!actorStep && _selKey && _selKey !== _insLastSelKey) {
     el.classList.remove('vtt-ins-enter');
     void el.offsetWidth;                 // reflow → (re)joue l'anim
     el.classList.add('vtt-ins-enter');
@@ -569,7 +753,7 @@ export function _renderInspectorImpl(t) {
     focused:document.activeElement === search, scroll:el.querySelector('.vtt-destinations')?.scrollTop,
   };
   const _r = effectRound(VS.session?.combat);
-  const _effectIsActive = effect => effectIsActive(effect, _r);
+  const _effectIsActive = effect => !isInnateEffect(effect) && effectIsActive(effect, _r);
 
   // Précalcul du bloc stats (évite l'imbrication de backticks dans le template)
   // coreStatsHtml = onglet Stats
@@ -577,12 +761,12 @@ export function _renderInspectorImpl(t) {
   if (_insTab === 'stats' && !STATE.isAdmin && t.type === 'enemy' && t.beastId) {
     const track    = VS.bstTracker[t.beastId] || {};
     const pvMax    = track.pvActuel !== undefined ? parseInt(track.pvActuel) : null;
-    const caLabel  = track.caEstimee  !== undefined && track.caEstimee  !== '' ? String(track.caEstimee)  : '?';
+    const caLabel = defenseCaption(ld);
     const vitLabel = track.vitEstimee !== undefined && track.vitEstimee !== '' ? String(track.vitEstimee)+' cases' : '?';
     coreStatsHtml =
-      `<div class="vtt-ins-player-hint">${_insIcon('book')}<span>Ce que tu sais de cette créature. Tes estimations sont partagées avec ton Bestiaire.</span></div>` +
+      `<div class="vtt-ins-player-hint">${_insIcon('book')}<span>Valeurs de ton carnet.${ld.caAdjustment ? `<br>Sur ce pion : <b>CA ${_esc(caLabel)}</b>` : ''}</span></div>` +
       '<div class="vtt-stat-grid vtt-stat-grid--estimates">' +
-        `<div class="vtt-stat-card"><div class="vtt-stat-card-hd">${_insIcon('shield')}CA estimée</div><div class="vtt-stat-card-v">${_esc(caLabel)}</div></div>` +
+        `<div class="vtt-stat-card"><div class="vtt-stat-card-hd">${_insIcon('shield')}CA estimée</div><div class="vtt-stat-card-v">${_esc(ld.caBadge)}</div></div>` +
         `<div class="vtt-stat-card"><div class="vtt-stat-card-hd">${_insIcon('move')}Vitesse est.</div><div class="vtt-stat-card-v">${_esc(vitLabel)}</div></div>` +
         `<div class="vtt-stat-card"><div class="vtt-stat-card-hd">${_insIcon('effects')}PV estimés</div><div class="vtt-stat-card-v">${pvMax !== null ? _esc(String(pvMax)) : '?'}</div></div>` +
       '</div>';
@@ -593,10 +777,7 @@ export function _renderInspectorImpl(t) {
       ? (npcWeapon.nom || npcCombat.weaponName ? (npcWeapon.nom || npcCombat.weaponName) + ' · ' : '') + (ld.displayAttackDice || '1d6') + _signed(ld.displayAttack ?? 0)
       : (ld.displayAttackDice || (ld.displayAttack??5));
     const _canEditToken = _ctrl;
-    // Bonus manuels « du tour » via les BUFFS du token. ld.display* les inclut
-    // DÉJÀ (move_bonus / ca / range_bonus) → ne pas re-additionner. Le badge
-    // affiche juste la part manuelle. Éditable par qui contrôle le token.
-    const _badge = (k) => { const b = _manualBuffVal(t, k); return b ? `<sup class="vtt-ins-bonus ${b>0?'pos':'neg'}">${b>0?'+':''}${b}</sup>` : ''; };
+    // Les ajustements sont déjà chiffrés dans le détail, pas dans le total.
     const _steps = (k) => _canEditToken
       ? `<span class="vtt-ins-stat-steps">`+
           `<button type="button" class="vtt-ins-stat-step" data-vtt-fn="_vttTokenBonus" data-vtt-args="${t.id}|${k}|-1" title="−1">−</button>`+
@@ -613,6 +794,7 @@ export function _renderInspectorImpl(t) {
         return { ...condition, label: lib.label || condition.label || condition.id, effects: { ...(lib.effects || {}), ...(condition.effects || {}) } };
       });
       const explain = (kind, value, manualKey) => explainTokenStat(kind, {
+        armor: kind === 'ca' ? { baseChange:ld.caBaseChange, override:t.defense != null, trait:ld.caTrait } : null,
         value,
         conditions: explainedConditions,
         buffs: (t.buffs || []).filter(_effectIsActive),
@@ -629,7 +811,7 @@ export function _renderInspectorImpl(t) {
         <div class="vtt-stat-line">
           <span class="vtt-stat-line-icon">${_insIcon(iconName)}</span>
           <span class="vtt-stat-line-key"><b>${label}</b>${why(explained) ? `<small>${_esc(why(explained))}</small>` : ''}</span>
-          <span class="vtt-stat-line-value"${color ? ` style="color:${color}"` : ''}>${_esc(value)}<i>${_esc(unit)}</i>${_badge(manualKey)}</span>
+          <span class="vtt-stat-line-value"${color ? ` style="color:${color}"` : ''}>${_esc(value)}<i>${_esc(unit)}</i></span>
           ${_steps(manualKey)}
         </div>`;
       const movementCells = _inCombat
@@ -653,203 +835,24 @@ export function _renderInspectorImpl(t) {
       const manual = [['vitesse','Dépl.'],['ca','CA'],['portee','Portée']]
         .map(([key, label]) => [label, _manualBuffVal(t, key)]).filter(([, value]) => value);
       const footer = _canEditToken && manual.length
-        ? `<div class="vtt-stat-manual"><span>Bonus manuel : ${manual.map(([label, value]) => `${label} ${value > 0 ? '+' : ''}${value}`).join(' · ')}</span><button type="button" class="vtt-stat-reset" data-vtt-fn="_vttTokenResetBonus" data-vtt-args="${t.id}">${_insIcon('reset')}Réinitialiser</button></div>`
-        : (_canEditToken ? '<p class="vtt-ins-help">− / + ajoutent un bonus manuel, conservé jusqu’à réinitialisation.</p>' : '');
+        ? `<div class="vtt-stat-manual"><span>Manuel : ${manual.map(([label, value]) => `${label} ${value > 0 ? '+' : ''}${value}`).join(' · ')}</span><button type="button" class="vtt-stat-reset" data-vtt-fn="_vttTokenResetBonus" data-vtt-args="${t.id}">${_insIcon('reset')}Réinitialiser</button></div>`
+        : (_canEditToken ? '<p class="vtt-ins-help">− et + modifient ce pion jusqu’à réinitialisation.</p>' : '');
       return `<div class="vtt-stat-lines">${rows}</div>${footer}`;
     })();
   }
 
-  // ── Infos créature (bestiaire) ─────────────────────────────────────────
-  // MJ : fiche complète (CA réelle, stats, attaques, traits, butins…)
-  // Joueur : ses propres déductions sur les attaques et traits
-  let _creatureHtml = '';
-  if (t.beastId && (_insTab === 'bestiaire' || _insTab === 'notes')) {
-    const beast = VS.bestiary[t.beastId];
-    if (beast) {
-      // Nouveau schéma : armesNaturelles + actions (spells unifiés) + butins (objets boutique)
-      // Legacy : `attaques` (texte libre) — affiché en fallback si encore présent.
-      const _atk     = Array.isArray(beast.attaques)        ? beast.attaques        : [];
-      const _armesN  = Array.isArray(beast.armesNaturelles) ? beast.armesNaturelles : [];
-      const _actions = Array.isArray(beast.actions)         ? beast.actions         : [];
-      const _trt     = Array.isArray(beast.traits)          ? beast.traits          : [];
-      const _btn     = Array.isArray(beast.butins)          ? beast.butins          : [];
-
-      if (STATE.isAdmin) {
-        // ── Vue MJ : tout est révélé ───────────────────────────────────
-        const _stats6 = ['force','dexterite','constitution','intelligence','sagesse','charisme']
-          .map(k => {
-            const v = parseInt(beast[k]);
-            if (!v && v !== 0) return null;
-            const m = Math.floor((v - 10) / 2);
-            const ms = m >= 0 ? '+'+m : m;
-            return `<span class="vtt-creat-stat-pill" style="--stat-c:${_STAT_COLOR[k.slice(0,3).toUpperCase()] || 'var(--text-muted)'}"><b>${k.slice(0,3).toUpperCase()}</b><strong>${ms}</strong><small>${v}</small></span>`;
-          }).filter(Boolean).join('');
-
-        const _affHtml = ((arr, label, color) => {
-          if (!Array.isArray(arr) || !arr.length) return '';
-          // Résout un id de type de dégâts (natif « lumiere » ou custom « dt_… ») en libellé.
-          const _lbl = (x) => {
-            if (x && typeof x === 'object') return _esc(x.nom || x.label || x.type || '?');
-            const dt = getDamageTypeById(VS.damageTypes, x);
-            return dt ? `${dt.icon ? dt.icon + ' ' : ''}${_esc(dt.label)}` : _esc(String(x));
-          };
-          return `<div class="vtt-creat-aff"><span class="vtt-creat-aff-lbl" style="color:${color}">${label}</span> ${arr.map(_lbl).join(', ')}</div>`;
-        });
-
-        const realCaBuffed = (typeof calcCA === 'function' && ld.displayDefense !== undefined) ? ld.displayDefense : (beast.ca ?? 0);
-        _creatureHtml = `
-          <section class="vtt-ins-drawer-section vtt-creat-mj">
-            <div class="vtt-creat-vitals">
-              <span class="vtt-creat-vital"><small>CA</small><b>${realCaBuffed ?? '?'}</b>${realCaBuffed !== (beast.ca ?? 0) ? `<em>base ${beast.ca ?? '?'}</em>` : ''}</span>
-              <span class="vtt-creat-vital"><small>PV max</small><b>${beast.pvMax ?? '?'}</b></span>
-              <span class="vtt-creat-vital"><small>Vit.</small><b>${beast.vitesse ?? '?'}</b></span>
-              <span class="vtt-creat-vital"><small>Init.</small><b>${beast.initiative ?? '—'}</b></span>
-              <span class="vtt-creat-vital"><small>Niv.</small><b>${beast.niveau ?? '—'}</b></span>
-              <span class="vtt-creat-vital"><small>XP</small><b>${beast.dangerositeXp ?? '—'}</b></span>
-            </div>
-            ${_stats6 ? `<div class="vtt-creat-stats6">${_stats6}</div>` : ''}
-            ${_affHtml(beast.faiblesses,  'Faiblesses',   '#f87171')}
-            ${_affHtml(beast.resistances, 'Résistances',  '#fbbf24')}
-            ${_affHtml(beast.immunites,   'Immunités',    '#94a3b8')}
-            ${_affHtml(beast.absorptions, 'Absorptions',  '#a78bfa')}
-            ${beast.description ? `<div class="vtt-creat-desc">${_esc(beast.description)}</div>` : ''}
-            ${_armesN.length ? `
-              <details class="vtt-ins-fold" open><summary>${_insIcon('chevron')}<span>Armes naturelles</span><small>${_armesN.length}</small></summary><div class="vtt-ins-fold-body">
-              ${_armesN.map(w => {
-                const statShort = { force:'For', dexterite:'Dex', intelligence:'Int', sagesse:'Sag', constitution:'Con', charisme:'Cha', none:'—' };
-                const dStat = statShort[w.degatsStat]  || '';
-                const tStat = statShort[w.toucherStat] || '';
-                const flatD = parseInt(w.degatsFlat)  || 0;
-                const flatT = parseInt(w.toucherFlat) || 0;
-                return `<div class="vtt-creat-atk">
-                  <div class="vtt-creat-atk-name">${_esc(w.nom || 'Arme')}</div>
-                  <div class="vtt-creat-atk-stats">
-                    ${w.degats ? `<span class="vtt-creat-atk-stat dmg">Dégâts ${_esc(w.degats)}${dStat?` <span style="opacity:.7">(${dStat}${flatD?` ${flatD>0?'+':''}${flatD}`:''})</span>`:''}</span>` : ''}
-                    ${tStat || flatT ? `<span class="vtt-creat-atk-stat touch">Toucher ${tStat}${flatT?` ${flatT>0?'+':''}${flatT}`:''}</span>` : ''}
-                    ${w.portee  ? `<span class="vtt-creat-atk-stat range">Portée ${_esc(w.portee)}</span>` : ''}
-                  </div>
-                </div>`;
-              }).join('')}</div></details>` : ''}
-            ${_actions.length ? `
-              <details class="vtt-ins-fold"><summary>${_insIcon('chevron')}<span>Actions</span><small>${_actions.length}</small></summary><div class="vtt-ins-fold-body">
-              ${_actions.map(a => {
-                const runeBadgesHtml = runeBadges(a.runes || [], { className: 'vtt-creat-rune' });
-                const typeBadges = spellTypeBadges(a.types || [], { className: 'vtt-creat-act-type', stylePrefix: '--c:' });
-                return `<div class="vtt-creat-act">
-                  <div class="vtt-creat-act-head">
-                    <span class="vtt-creat-act-ico">${_esc(a.icon||'🔮')}</span>
-                    <span class="vtt-creat-act-name">${_esc(a.nom||'Action')}</span>
-                    <span class="vtt-creat-act-pm">${a.pmOverride ?? a.pm ?? '?'} PM</span>
-                  </div>
-                  ${typeBadges || runeBadgesHtml ? `<div class="vtt-creat-act-badges">${typeBadges}${runeBadgesHtml}</div>` : ''}
-                </div>`;
-              }).join('')}</div></details>` : ''}
-            ${(_atk.length && !_armesN.length && !_actions.length) ? `
-              <div class="vtt-creat-sub-title">Attaques (${_atk.length})</div>
-              ${_atk.map(a => `
-                <div class="vtt-creat-atk">
-                  <div class="vtt-creat-atk-name">${_esc(a.nom || 'Attaque')}</div>
-                  <div class="vtt-creat-atk-stats">
-                    ${a.toucher ? `<span class="vtt-creat-atk-stat touch">Toucher ${_esc(a.toucher)}</span>` : ''}
-                    ${a.degats  ? `<span class="vtt-creat-atk-stat dmg">Dégâts ${_esc(a.degats)}</span>`   : ''}
-                    ${a.portee  ? `<span class="vtt-creat-atk-stat range">Portée ${_esc(a.portee)}</span>` : ''}
-                  </div>
-                  ${a.description ? `<div class="vtt-creat-atk-desc">${_esc(a.description)}</div>` : ''}
-                </div>`).join('')}` : ''}
-            ${_trt.length ? `
-              <details class="vtt-ins-fold"><summary>${_insIcon('chevron')}<span>Traits</span><small>${_trt.length}</small></summary><div class="vtt-ins-fold-body">
-              ${_trt.map(tr => `
-                <div class="vtt-creat-trait">
-                  <div class="vtt-creat-trait-name">${_esc(tr.nom || '')}</div>
-                  ${tr.description ? `<div class="vtt-creat-trait-desc">${_esc(tr.description)}</div>` : ''}
-                </div>`).join('')}</div></details>` : ''}
-            ${(_btn.length || beast.or) ? `
-              <details class="vtt-ins-fold" open><summary>${_insIcon('chevron')}<span>Butin</span><small>${_btn.length}${beast.or ? ' + or' : ''}</small></summary><div class="vtt-ins-fold-body vtt-creat-loots">
-                ${_btn.map((b,i) => {
-                  const orphan = !b.itemId;
-                  return `<div class="vtt-creat-loot" data-loot-idx="${i}">
-                    ${b.image
-                      ? `<img class="vtt-creat-loot-img" src="${_esc(b.image)}" alt="">`
-                      : `<span class="vtt-creat-loot-img vtt-creat-loot-img--empty">📦</span>`}
-                    <span class="vtt-creat-loot-name">${_esc(b.nom || 'Objet')}</span>
-                    ${b.quantite ? `<span class="vtt-creat-loot-meta">${_esc(b.quantite)}</span>` : ''}
-                    ${b.chance   ? `<span class="vtt-creat-loot-meta">${_esc(b.chance)}</span>`   : ''}
-                    ${orphan
-                      ? `<button type="button" class="vtt-creat-loot-send" disabled title="Objet supprimé de la boutique">Indisponible</button>`
-                      : `<button type="button" class="vtt-creat-loot-send" data-vtt-fn="_vttCreatSendLootToStash" data-vtt-args="${t.beastId}|${i}|$this" title="Envoyer à la réserve MJ">${_insIcon('out')}Réserve</button>`}
-                  </div>`;
-                }).join('')}
-                ${beast.or ? `<div class="vtt-creat-loot vtt-creat-loot--gold">
-                  <span class="vtt-creat-loot-img vtt-creat-loot-img--gold">🪙</span>
-                  <span class="vtt-creat-loot-name">Or</span>
-                  <span class="vtt-creat-loot-meta">${_esc(beast.or)}</span>
-                  <button type="button" class="vtt-creat-loot-send" data-vtt-fn="_vttCreatSendGoldToStash" data-vtt-args="${t.beastId}|$this" title="Lancer l'or (${_esc(beast.or)}) et l'envoyer à la réserve MJ">${_insIcon('dice')}Lancer</button>
-                </div>` : ''}
-              </div></details>` : ''}
-          </section>`;
-      } else {
-        // ── Vue joueur : seulement ses propres déductions ──────────────
-        const track = VS.bstTracker[t.beastId] || {};
-        const ded   = track.deductions || {};
-        const _bid  = t.beastId;
-        const _hasNotes = (track.notes || '').trim().length > 0;
-        const _estimate = value => value !== undefined && value !== null && value !== '' ? String(value) : '?';
-        const _pvEstimate = _estimate(track.pvActuel);
-        const _caEstimate = _estimate(track.caEstimee);
-        const _speedEstimate = track.vitEstimee !== undefined && track.vitEstimee !== null && track.vitEstimee !== ''
-          ? `${track.vitEstimee} cases`
-          : '?';
-        // Détermine si au moins une déduction d'attaque ou de trait est renseignée
-        const _hasAnyDed = Object.values(ded).some(v => v && String(v).trim());
-
-        _creatureHtml = `
-          <section class="vtt-ins-drawer-section vtt-creat-pl">
-            <div class="vtt-creat-help-banner">${_insIcon('book')}<span>Ce que tu sais de cette créature. Tes notes sont partagées avec ton Bestiaire.</span></div>
-            <div class="vtt-creat-estimates">
-              <span><small>CA estimée</small><b>${_esc(_caEstimate)}</b></span>
-              <span><small>Vitesse est.</small><b>${_esc(_speedEstimate)}</b></span>
-              <span><small>PV estimés</small><b>${_esc(_pvEstimate)}</b></span>
-            </div>
-            ${_actions.length ? `
-              ${_actions.map((act, i) => {
-                const k = act.id || `idx_${i}`;
-                return `<details class="vtt-ins-fold"><summary>${_insIcon('chevron')}<span>${_esc(ded['act_nom_'+k] || `Attaque ${i+1}`)}</span><small>${ded['act_nom_'+k] ? 'observée' : 'non identifiée'}</small></summary><div class="vtt-ins-fold-body vtt-creat-atk-edit">
-                  <input class="vtt-creat-input" placeholder="Nom de l'action…"
-                    value="${_esc(ded['act_nom_'+k] || '')}"
-                    data-vtt-fn="_vttBstDed" data-vtt-on="change" data-vtt-args="${_bid}|act_nom_${k}|$value">
-                  <div class="vtt-creat-atk-row3">
-                    <input class="vtt-creat-input" placeholder="Toucher"
-                      value="${_esc(ded['act_toucher_'+k] || '')}"
-                      data-vtt-fn="_vttBstDed" data-vtt-on="change" data-vtt-args="${_bid}|act_toucher_${k}|$value">
-                    <input class="vtt-creat-input" placeholder="Dégâts"
-                      value="${_esc(ded['act_degats_'+k] || '')}"
-                      data-vtt-fn="_vttBstDed" data-vtt-on="change" data-vtt-args="${_bid}|act_degats_${k}|$value">
-                    <input class="vtt-creat-input" placeholder="Portée"
-                      value="${_esc(ded['act_portee_'+k] || '')}"
-                      data-vtt-fn="_vttBstDed" data-vtt-on="change" data-vtt-args="${_bid}|act_portee_${k}|$value">
-                  </div>
-                </div></details>`;
-              }).join('')}` : ''}
-            ${_trt.length ? `
-              ${_trt.map((_, i) => `
-                <details class="vtt-ins-fold"><summary>${_insIcon('chevron')}<span>${_esc(ded['tr_nom_'+i] || `Trait ${i+1}`)}</span><small>${ded['tr_nom_'+i] ? 'observé' : 'inconnu'}</small></summary><div class="vtt-ins-fold-body vtt-creat-trait-edit">
-                  <input class="vtt-creat-input" placeholder="Nom du trait…"
-                    value="${_esc(ded['tr_nom_'+i] || '')}"
-                    data-vtt-fn="_vttBstDed" data-vtt-on="change" data-vtt-args="${_bid}|tr_nom_${i}|$value">
-                  <input class="vtt-creat-input" placeholder="Description…"
-                    value="${_esc(ded['tr_desc_'+i] || '')}"
-                    data-vtt-fn="_vttBstDed" data-vtt-on="change" data-vtt-args="${_bid}|tr_desc_${i}|$value">
-                </div></details>`).join('')}` : ''}
-            <div class="vtt-ins-section-heading"><span>Notes</span></div>
-            <textarea class="vtt-creat-input vtt-creat-notes" rows="3" placeholder="Tes notes sur cette créature…"
-              data-vtt-fn="_vttBstNotes" data-vtt-on="change" data-vtt-args="${_bid}|$value">${_esc(track.notes || '')}</textarea>
-            ${!_actions.length && !_trt.length && !_hasNotes && !_hasAnyDed
-              ? '<div class="vtt-creat-help" style="margin-top:.4rem">Aucune action/trait recensé par le MJ pour cette créature pour le moment.</div>'
-              : ''}
-          </section>`;
-      }
-    }
-  }
+  // Réservée au MJ. Les joueurs ne reçoivent ici que l’entrée du carnet.
+  const beast = STATE.isAdmin && _insTab === 'bestiaire' && t.beastId ? VS.bestiary[t.beastId] : null;
+  const plays = beast ? _creaturePlays(t,ld) : [];
+  const _creatureHtml = beast ? creatureSheet({
+    beast, token:t, live:ld, combat:VS.session?.combat, icon:_insIcon,
+    damageTypes:VS.damageTypes || [], conditions:Object.values(CONDITION_BY_ID),
+    scores:Object.fromEntries(CR_STATS.map(([key]) => [key,_tokenStatMod(t,key)])),
+    plays,
+    effects:tokenActiveEffects(t, CONDITION_BY_ID, _r),
+    previous:el.querySelector('.vcd'),
+    receipts:VS.creatureDrops.get(t.id),
+  }) : '';
 
   // ── États + effets : résumé tactique et liste unifiée ───────────────────
   const _activeBuffs = (t.buffs || []).map((buff, index) => ({ buff, index })).filter(({ buff }) =>
@@ -857,15 +860,14 @@ export function _renderInspectorImpl(t) {
   const _conds = Array.isArray(t.conditions) ? t.conditions : [];
   const _activeConds = _conds.map((cond, index) => ({ cond, index })).filter(({ cond }) => _effectIsActive(cond));
   const _BUFF_LABEL = {
-    ca: 'Bonus CA', dot: 'Dégâts / tour', regen: 'Régénération', dmg_bonus: 'Dégâts bonus',
-    move_bonus: 'Mouvement +', move_debuff: 'Mouvement −', range_bonus: 'Portée +',
+    ca: 'Classe d’armure', dot: 'Dégâts / tour', regen: 'Régénération', dmg_bonus: 'Dégâts bonus',
+    move_bonus: 'Déplacement', move_debuff: 'Déplacement', range_bonus: 'Portée',
     shield_reactive: 'Bouclier réactif', enchantment: 'Enchantement', affliction: 'Affliction',
     suspended_spell: 'Sort suspendu',
   };
   const _buffDetail = bf => bf.type === 'dmg_bonus' ? `+${bf.formula}`
-    : bf.type === 'move_bonus' || bf.type === 'move_debuff' ? `${bf.bonus > 0 ? '+' : ''}${bf.bonus} cases`
-    : bf.type === 'range_bonus' ? `+${bf.bonus} cases`
-    : bf.type === 'ca' ? `${bf.bonus >= 0 ? '+' : ''}${bf.bonus} CA`
+    : ['move_bonus','move_debuff','range_bonus'].includes(bf.type) ? `${_signed(bf.bonus)} case${Math.abs(bf.bonus) > 1 ? 's' : ''}`
+    : bf.type === 'ca' ? `${_signed(bf.bonus)} CA`
     : bf.type === 'dmg_reduction' ? `−${bf.value} dégâts par coup`
     : bf.type === 'spell_light' ? (bf.bonus ? `Éclairage +${bf.bonus} cases` : `Rayon ${bf.radius} cases`)
     : bf.type === 'dmg_weakness' ? `×2 ${(VS.damageTypes || []).find(type => type.id === bf.element)?.label || 'élément'}`
@@ -904,13 +906,15 @@ export function _renderInspectorImpl(t) {
         <div class="vtt-effect-body"><p>${_esc(lib.desc || '')}</p>${cond.source ? `<span>Source : ${_esc(cond.source)}</span>` : ''}${ctrls}</div>
       </details>`;
     }).join('') + _activeBuffs.map(({ buff, index }) => {
-      const label = buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || buff.type || 'Effet';
+      const label = buff.type === 'ca' && (buff.manual || !buff.sortLabel || ['Effet manuel', 'Classe d’armure'].includes(buff.sortLabel))
+        ? (Number(buff.bonus) < 0 ? 'Malus de CA' : 'Bonus de CA')
+        : buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || buff.type || 'Effet';
       const detail = _buffDetail(buff);
       const tone = tokenEffectTone({ ...buff, kind:'effect' });
       const color = tone === 'negative' ? '#fb7185' : tone === 'neutral' ? '#818cf8' : '#22c38e';
       const remaining = effectTurnsLeft(buff, _r);
       return `<details class="vtt-effect-item tone-${tone}" name="vtt-token-effects" style="--effect-color:${color}">
-        <summary><span class="vtt-effect-icon">${_esc(buff.icon || '✨')}</span><span class="vtt-effect-name"><b>${_esc(label)}</b><small><i class="${tone}">Effet</i>${_esc(detail)}</small></span>${_duration(remaining, buff.totalDuration || remaining)}</summary>
+        <summary><span class="vtt-effect-icon">${effectIcon(buff.type, buff.icon)}</span><span class="vtt-effect-name"><b>${_esc(label)}</b><small><i class="${tone}">Effet</i>${_esc(detail)}</small></span>${_duration(remaining, buff.totalDuration || remaining)}</summary>
         <div class="vtt-effect-body"><p>${_esc(detail || label)}</p>${buff.source ? `<span>Source : ${_esc(buff.source)}</span>` : ''}${buff.type === 'suspended_spell' ? '<p>La version gratuite du sort est disponible dans tes actions.</p>' : ''}${STATE.isAdmin ? `<div class="vtt-effect-actions"><button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttRemoveBuff" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button></div>` : ''}</div>
       </details>`;
     }).join('');
@@ -1013,8 +1017,9 @@ export function _renderInspectorImpl(t) {
         <div class="vtt-ins-actions">
           ${VS.session?.combat?.active?`<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttResetTurn" data-vtt-args="${t.id}" title="Réinitialiser le tour de ce token">${_insIcon('turn')}Réinitialiser le tour</button>`:''}
           ${t.pageId?`<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttRetireToken" data-vtt-args="${t.id}" title="Retirer de la carte">${_insIcon('out')}Retirer de la carte</button>`:''}
-          ${t.improvised ? `<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttPromoteImprovised" data-vtt-args="${t.id}|${t.type === 'enemy' ? 'bestiary' : 'npc'}" title="Conserver durablement ce figurant">★ ${t.type === 'enemy' ? 'Ajouter au bestiaire' : 'Garder dans les PNJ'}</button>` : ''}
-          ${(t.buffs||[]).length?`<button type="button" class="vtt-ins-ghost danger${_purgeArmed ? ' armed' : ''}" data-vtt-fn="_vttInsPurge" data-vtt-args="${t.id}" title="Supprimer tous les effets actifs">${_insIcon('trash')}${_purgeArmed ? 'Confirmer la purge' : 'Purger les effets'} <em>${(t.buffs||[]).length}</em></button>`:''}
+          ${isExtra(t) ? `<button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttPromoteImprovised" data-vtt-args="${t.id}|${t.type === 'enemy' ? 'bestiary' : 'npc'}" title="Conserver durablement ce figurant">★ ${t.type === 'enemy' ? 'Ajouter au bestiaire' : 'Garder dans les PNJ'}</button>` : ''}
+          ${isExtra(t) ? `<button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttDeleteExtra" data-vtt-args="${_esc(t.id)}">${_insIcon('trash')}Supprimer le figurant</button>` : ''}
+          ${_activeBuffs.length?`<button type="button" class="vtt-ins-ghost danger${_purgeArmed ? ' armed' : ''}" data-vtt-fn="_vttInsPurge" data-vtt-args="${t.id}" title="Supprimer tous les effets actifs">${_insIcon('trash')}${_purgeArmed ? 'Confirmer la purge' : 'Purger les effets'} <em>${_activeBuffs.length}</em></button>`:''}
         </div>
       </section>` : '';
 
@@ -1023,21 +1028,20 @@ export function _renderInspectorImpl(t) {
   const _isOwner = !!(STATE.user?.uid && _ownerUid === STATE.user.uid);
   const _canManage = STATE.isAdmin || _isOwner;
   const _effectCount = _activeConds.length + _activeBuffs.length;
-  const _rankKey = ['elite', 'boss'].includes(String(t.beastId ? VS.bestiary[t.beastId]?.rang : '').toLowerCase())
-    ? String(VS.bestiary[t.beastId]?.rang).toLowerCase()
-    : 'classique';
-  const _rankLabel = { classique:'Classique', elite:'Élite', boss:'Boss' }[_rankKey];
+  const badge = beast ? [
+    t.visible === false ? 'Masqué' : '', beast.type, beast.rang && ({ classique:'Classique', elite:'Élite', boss:'Boss' }[beast.rang] || ''),
+    beast.niveau ? `Niv. ${beast.niveau}` : '',
+  ].filter(Boolean).join(' · ') : '';
   const relayCharacter = t.characterId && _ctrl ? VS.characters[t.characterId] : null;
   const relay = controlRelay(relayCharacter, STATE.adventure, STATE.user?.uid);
   const relayHtml = relay && _insTab === 'stats' ? relaySelector(relayCharacter, STATE.adventure, STATE.user?.uid, { compact: true }) : '';
   const _sections = [
-    { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:relayHtml + turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl },
+    { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:relayHtml + turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl || (!STATE.isAdmin && t.type === 'enemy' && !!t.beastId) },
     { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin,
       actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button type="button" class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
     { k:'gerer', title:'Gérer', sub:_esc(ld.displayName ?? t.name), html:_sendPageHtml + (t.type !== 'enemy' ? _delegateHtml : '') + _sourceLinksHtml + _footerHtml, allowed:_canManage },
-    { k:'bestiaire', title:ld.displayName ?? t.name, sub:`<span class="vtt-creat-rang vtt-creat-rang--${_rankKey}">${_rankLabel}</span>`, html:_creatureHtml, allowed:STATE.isAdmin && !!t.beastId && !!VS.bestiary[t.beastId],
-      actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttOpenSource" data-vtt-args="bestiary|${_esc(t.beastId || '')}">${_insIcon('out')}Ouvrir</button>` },
-    { k:'notes', title:'Mes notes', sub:_esc(ld.displayName ?? t.name), html:_creatureHtml, allowed:!STATE.isAdmin && !!t.beastId && !!VS.bestiary[t.beastId] },
+    { k:'bestiaire', title:ld.displayName ?? t.name, sub:_esc(badge), html:_creatureHtml, allowed:STATE.isAdmin && !!t.beastId && !!VS.bestiary[t.beastId],
+      actions:`${beast ? _creatureSteps(t) : ''}<button type="button" class="vtt-ins-pop-action" title="Ouvrir dans le Bestiaire" aria-label="Ouvrir dans le Bestiaire" data-vtt-fn="_vttOpenSource" data-vtt-args="bestiary|${_esc(t.beastId || '')}">${_insIcon('out')}<span>Bestiaire</span></button>` },
   ].filter(section => section.allowed);
   const _availableSections = new Set(_sections.map(section => section.k));
   const _deployed = _sections.find(section => section.k === _insTab && section.html) || null;
@@ -1051,30 +1055,37 @@ export function _renderInspectorImpl(t) {
   const _identitySheetBtn = (_sheetUid && _ctrl)
     ? `<button type="button" class="vtt-who-sheet${_sheetOpen ? ' active' : ''}" data-vtt-fn="_vttToggleMiniSheet" data-vtt-args="${_esc(_sheetUid)}|${_esc(t.characterId)}" data-mini-uid="${_esc(_sheetUid)}" data-mini-char="${_esc(t.characterId)}" title="Ouvrir la mini-feuille de ${_esc(ld.displayName ?? t.name)}" aria-label="Ouvrir la mini-feuille du personnage" aria-pressed="${_sheetOpen}">${_insIcon('sheet')}<b>Fiche</b><kbd>C</kbd></button>`
     : '';
+  const caTone = ld.caAdjustment < 0 ? 'negative' : ld.caAdjustment > 0 ? 'positive' : '';
+  const shownArmor = `<span class="vtt-current-ca ${caTone}"><b>${_esc(ld.caBadge)}</b>${ld.caAdjustment ? `<small>${caChange(ld.caAdjustment)}</small>` : ''}</span>`;
   const _readouts = _ctrl ? `<button type="button" class="vtt-fiche-readouts${_insTab === 'stats' ? ' active' : ''}" data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}" title="Statistiques du tour">
       <span>${_moveReadout(t,ld.displayMovement ?? 6)}</span>
-      <span><b>${_esc(ld.caBadge ?? ld.displayDefense ?? '?')}${_manualBadge(t,'ca')}</b><em>CA</em></span>
+      <span title="CA : ${_esc(defenseCaption(ld))}">${shownArmor}<em>CA</em></span>
       <span><b>${_esc(ld.displayRange ?? 1)}${_manualBadge(t,'portee')}</b><em>Portée</em></span>
+    </button>` : !STATE.isAdmin && t.type === 'enemy' ? `<button type="button" class="vtt-observed-ca ${caTone}" title="CA estimée : ${_esc(defenseCaption(ld))}" ${t.beastId ? `data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}"` : 'disabled'}>
+      ${_insIcon('shield')}<span>CA</span>${shownArmor}
     </button>` : '';
   const _tileItems = [
     ..._activeConds.map(({ cond }) => { const lib = CONDITION_BY_ID[cond.id] || {}; const remaining = effectTurnsLeft(cond, _r); return { icon:lib.icon || '❓', label:lib.label || cond.id, remaining, tone:tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } }) }; }),
-    ..._activeBuffs.map(({ buff }) => ({ icon:buff.icon || '✨', label:buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || 'Effet', remaining:effectTurnsLeft(buff, _r), tone:tokenEffectTone({ ...buff, kind:'effect' }) })),
+    ..._activeBuffs.map(({ buff }) => ({ type:buff.type, icon:buff.icon, label:buff.type === 'ca' ? _buffDetail(buff) : buff.sortLabel || buff.label || _BUFF_LABEL[buff.type] || 'Effet', remaining:effectTurnsLeft(buff, _r), tone:tokenEffectTone({ ...buff, kind:'effect' }) })),
   ];
   const _shownTiles = _tileItems.length > 4 ? _tileItems.slice(0, 3) : _tileItems;
-  const _tile = item => `<span class="vtt-effect-tile ${item.tone}" title="${_esc(item.label)} · ${item.remaining == null ? 'sans fin' : item.remaining === 1 ? 'dernier tour' : `${item.remaining} tours`}">${_esc(item.icon)}${item.remaining != null ? `<em class="${item.remaining === 1 ? 'last' : ''}">${Math.max(1, item.remaining)}</em>` : ''}</span>`;
+  const _tile = item => `<span class="vtt-effect-tile ${item.tone}" title="${_esc(item.label)} · ${item.remaining == null ? 'sans fin' : item.remaining === 1 ? 'dernier tour' : `${item.remaining} tours`}">${effectIcon(item.type, item.icon)}${item.remaining != null ? `<em class="${item.remaining === 1 ? 'last' : ''}">${Math.max(1, item.remaining)}</em>` : ''}</span>`;
+  const compactCount = _tileItems.length > 1
+    ? `${_tileItems.length > 2 ? `<span class="vtt-effect-tile more compact">+${_tileItems.length - 1}</span>` : ''}<span class="vtt-effect-tile more total">${_insIcon('effects')}${_tileItems.length}</span>` : '';
   const _effectAnchor = _tileItems.length
-    ? `<button type="button" class="vtt-fiche-effects${_insTab === 'effets' ? ' active' : ''}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" aria-label="États et effets : ${_tileItems.length}">${_shownTiles.map(_tile).join('')}${_tileItems.length > 4 ? `<span class="vtt-effect-tile more">+${_tileItems.length - 3}</span>` : ''}</button>`
+    ? `<button type="button" class="vtt-fiche-effects${_insTab === 'effets' ? ' active' : ''}" style="--tile-count:${Math.min(4, _tileItems.length)}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" aria-label="États et effets : ${_tileItems.length}">${_shownTiles.map(_tile).join('')}${_tileItems.length > 4 ? `<span class="vtt-effect-tile more">+${_tileItems.length - 3}</span>` : ''}${compactCount}</button>`
     : (STATE.isAdmin ? `<button type="button" class="vtt-fiche-effects add${_insTab === 'effets' ? ' active' : ''}" data-ins-anchor="effets" data-vtt-fn="_vttInsTab" data-vtt-args="effets" aria-expanded="${_insTab === 'effets'}" title="Ajouter un état"><span class="vtt-effect-tile add">${_insIcon('plus')}</span><b>État</b></button>` : '');
   const _tactic = _readouts || _effectAnchor ? `<div class="vtt-fiche-tactic">${_readouts}${_effectAnchor}</div>` : '';
-  const _creatureAction = t.beastId && _availableSections.has(STATE.isAdmin ? 'bestiaire' : 'notes')
+  const journalOpen = !STATE.isAdmin && t.beastId && document.querySelector('.vtt-notebook:not(.is-mini)')?.dataset.creature === t.beastId;
+  const _creatureAction = t.beastId && (STATE.isAdmin ? _availableSections.has('bestiaire') : t.visible !== false)
     ? (STATE.isAdmin
-      ? `<button type="button" class="vtt-who-sheet${_insTab === 'bestiaire' ? ' active' : ''}" data-ins-anchor="bestiaire" data-vtt-fn="_vttInsTab" data-vtt-args="bestiaire" aria-expanded="${_insTab === 'bestiaire'}">${_insIcon('paw')}<b>Bestiaire</b></button>`
-      : `<button type="button" class="vtt-who-sheet${_insTab === 'notes' ? ' active' : ''}" data-ins-anchor="notes" data-vtt-fn="_vttInsTab" data-vtt-args="notes" aria-expanded="${_insTab === 'notes'}">${_insIcon('book')}<b>Mes notes</b></button>`)
+      ? `<button type="button" class="vtt-who-sheet${_insTab === 'bestiaire' ? ' active' : ''}" data-ins-anchor="bestiaire" title="Fiche de créature" aria-label="Fiche de créature" data-vtt-fn="_vttInsTab" data-vtt-args="bestiaire" aria-expanded="${_insTab === 'bestiaire'}">${_insIcon('paw')}<b>Bestiaire</b></button>`
+      : `<button type="button" class="vtt-who-sheet vtt-who-carnet" data-ins-anchor="notes" data-vtt-fn="_vttOpenCarnet" data-vtt-args="$this" data-token="${_esc(t.id)}" data-carnet="${_esc(t.beastId)}" aria-expanded="${!!journalOpen}" title="Renseigner mon carnet du Bestiaire">${_insIcon('book')}<b>Carnet</b></button>`)
     : '';
   const _manageButton = _availableSections.has('gerer') ? `<button type="button" class="vtt-fiche-more${_insTab === 'gerer' ? ' active' : ''}" data-ins-anchor="gerer" data-vtt-fn="_vttInsTab" data-vtt-args="gerer" aria-expanded="${_insTab === 'gerer'}" title="Gérer le token" aria-label="Gérer le token">${_insIcon('dots')}</button>` : '';
   const _panelHtml = _deployed
-    ? `<div class="vtt-fiche-panel${_lastAnimatedPopover === _deployed.k ? '' : ' is-opening'}" role="region" aria-label="${_esc(_deployed.title)}">
-         <div class="vtt-fiche-panel-hd"><span><b>${_deployed.title}</b>${_deployed.sub ? `<small>${_deployed.sub}</small>` : ''}</span>${_deployed.actions || ''}<button type="button" class="vtt-fiche-panel-x" data-vtt-fn="_vttInsTab" data-vtt-args="${_deployed.k}" title="Replier" aria-label="Replier">${_insIcon('close')}</button></div>
+    ? `<div class="vtt-fiche-panel${_lastAnimatedPopover === _deployed.k ? '' : ' is-opening'}" data-view="${_deployed.k}" role="region" aria-label="${_esc(_deployed.title)}">
+         <div class="vtt-fiche-panel-hd"><span><b title="${_esc(_deployed.title)}">${_esc(_deployed.title)}</b>${_deployed.sub ? `<small>${_deployed.sub}</small>` : ''}</span>${_deployed.actions || ''}<button type="button" class="vtt-fiche-panel-x" data-vtt-fn="_vttInsTab" data-vtt-args="${_deployed.k}" title="Replier" aria-label="Replier">${_insIcon('close')}</button></div>
          <div class="vtt-fiche-panel-body">${_deployed.html}</div>
        </div>`
     : '';
@@ -1153,13 +1164,22 @@ export function _renderInspectorImpl(t) {
   if (previousBodyScroll) el.querySelector('.vtt-fiche').scrollTop = previousBodyScroll;
   _wireInspectorPopover();
   const currentPanel = el.querySelector('.vtt-fiche-panel-body');
+  if (beast) {
+    wireCreatureSheet(currentPanel,plays,refreshCreatureReach);
+    refreshCreatureReach();
+  }
   if (currentPanel && _lastAnimatedPopover === _insTab) currentPanel.scrollTop = previousScroll;
+  if (focusStep && beast) el.querySelector(`[data-vcd-step="${focusStep}"]`)?.focus({ preventScroll:true });
   if (_deployed) _lastAnimatedPopover = _deployed.k;
   if (_conditionPickerOpen) requestAnimationFrame(() => el.querySelector('.vtt-condition-picker input')?.focus());
 }
 
 export function _vttInsTab(tab) {
   _insTab = (_insTab === tab) ? null : tab;   // re-clic sur l'icône = replie
+  _creatureSide = null;
+  // Si le pupitre passe au format de poche pendant la consultation
+  // (rotation, panneau latéral), garder le détail déjà ouvert à l'écran.
+  if (_insTab) document.getElementById('vtt-pocket')?.setAttribute('aria-expanded','true');
   _conditionPickerOpen = _insTab === 'effets' && STATE.isAdmin
     && !(document.querySelector('#vtt-inspector .vtt-fiche-effects')?.querySelector('.vtt-effect-tile:not(.add)'));
   _manageSendOpen = false;

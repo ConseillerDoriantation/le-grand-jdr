@@ -12,20 +12,20 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
-import { effectRound, effectIsActive, resolvePendingDuration } from './vtt-effect-clock.js';
+import { summonExpired, effectRound, periodicFormula, periodicHealShares, effectIsActive, resolvePendingDuration } from './vtt-effect-clock.js';
 import { db, updateDoc, setDoc, serverTimestamp, writeBatch, deleteField } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _sesRef, _tokRef } from './vtt-refs.js';
 import { _live } from './vtt-effective.js';
-import { normalizeTokenTurnOrder, turnParticipants, turnCursor, moveInTurnOrder } from './vtt-token-visual.js';
+import { normalizeTokenTurnOrder, turnParticipants, turnCursor, tokenBuffLabel, moveInTurnOrder } from './vtt-token-visual.js';
 import { canSignalTurn, finishTurnKey, isTurnFinished, TURN_EPOCH_ENABLED, nextTurnEpoch, roundTurnReset, stampTurnPatch, TURN_FLAG_RESET } from './vtt-turn-flags.js';
 import { bumpHeal } from '../../shared/stats.js';
 import { _vttPublishOptimisticLog } from './vtt-chat.js';
-import { _renderCombatTrackerSoon, _turnTimerStartMs } from './vtt-combat-tracker.js';
+import { _renderCombatTrackerSoon, openRoundReport, _turnTimerStartMs } from './vtt-combat-tracker.js';
 import { newTurnClock, changeTurnClock } from './vtt-clock.js';
 import { _renderInspectorSoon } from './vtt-inspector.js';
 import { _requestPlayerReserve, _canControlToken, CONDITION_BY_ID, _rollDiceDetailed, _setHp, _persistInvocationState, _vttTriggerConcentrationSave, _vttBreakConcentrationEffects, _vttExpireSpellZones, _turnEpoch, _applyTurnEpoch, _vttLogTargetFields, _vttApplyBeastAuras } from './vtt.js';
-import { beastTurnRegen } from '../../shared/creature-rules.js';
+import { rechargeCreature, creatureRegen, isInnateEffect, keepInnateEffect } from './vtt-creature-uses.js';
 
 function _turnOrderForActivePage() {
   const pageId=VS.activePage?.id;
@@ -48,12 +48,21 @@ function _turnResetPatch(tokData, epoch) {
 
 // Commit par lots de 400 opérations (limite Firestore : 500 par batch). Un seul
 // batch géant échouait en bloc — silencieusement — au-delà de 500 tokens.
-async function _commitTokenOps(ops) {
+async function _commitTokenOps(ops, onTable) {
+  const failed = new Set();
   for (let offset = 0; offset < ops.length; offset += 400) {
-    const b = writeBatch(db);
-    ops.slice(offset, offset + 400).forEach(op => op.del ? b.delete(_tokRef(op.id)) : b.update(_tokRef(op.id), op.data));
-    await b.commit().catch(() => {});
+    if (!onTable()) break;
+    const batch = ops.slice(offset, offset + 400);
+    try {
+      const b = writeBatch(db);
+      batch.forEach(op => op.del ? b.delete(_tokRef(op.id)) : b.update(_tokRef(op.id), op.data));
+      await b.commit();
+    } catch (error) {
+      console.warn('[vtt] Mise à jour des pions du round', error);
+      for (const op of batch) failed.add(op.id);
+    }
   }
+  return failed;
 }
 
 // Le snapshot local met à jour simultanément le ruban, le pion et le pupitre.
@@ -193,18 +202,31 @@ async function _changeCombat(apply) {
   if (!STATE.isAdmin || _resolvingRound) return;
   _resolvingRound = true;
   try {
+    // Un retour sur la table remplace le registre de pions, même pour la
+    // même aventure. Ne jamais poursuivre le traitement sur le nouveau registre.
+    const roster = VS.tokens;
+    const adventure = STATE.adventure?.id, user = STATE.user?.uid;
+    const onTable = () => STATE.isAdmin && roster === VS.tokens &&
+      adventure === STATE.adventure?.id && user === STATE.user?.uid;
     const session = VS.session?.combat;
-    const pending = _requestPlayerReserve();
+    // Un arrêt ne touche qu'à la session. Si les PV d’un pion déjà présent
+    // manquent, ne pas charger la réserve pour un changement refusé d’avance.
+    const stopping = apply === _toggleCombat && session?.active;
+    if (apply === _nextRound && !_roundReady(effectRound(session)+1)) return;
+    const pending = !stopping && _requestPlayerReserve();
     if (pending && !await pending) return;
-    if (session?.active !== VS.session?.combat?.active || session?.round !== VS.session?.combat?.round) return;
-    await apply();
+    const current = VS.session?.combat;
+    if (!onTable() || session?.active !== current?.active || session?.round !== current?.round
+      || session?.turnEpoch !== current?.turnEpoch || session?.effectRound !== current?.effectRound) return;
+    if (pending && apply === _nextRound && !_roundReady(effectRound(current)+1)) return;
+    await apply(onTable);
   } finally { _resolvingRound = false; }
 }
 
 export function _vttToggleCombat() { return _changeCombat(_toggleCombat); }
 export function _vttNextRound() { return _changeCombat(_nextRound); }
 
-async function _toggleCombat() {
+async function _toggleCombat(onTable) {
   if (!STATE.isAdmin) return;
   VS.session ||= {};
   const active=!VS.session?.combat?.active;
@@ -227,6 +249,8 @@ async function _toggleCombat() {
     showNotif('Impossible de modifier le combat.', 'error');
     return;
   }
+  if (!onTable()) return;
+  VS.roundReport = null;
   if (epoch != null) _applyTurnEpoch(epoch);
   if (active) {
     const ops=[];
@@ -244,11 +268,37 @@ async function _toggleCombat() {
       }
       if (Object.keys(updates).length) ops.push({ id, data: updates });
     });
-    await _commitTokenOps(ops);
-    showNotif('⚔️ Combat démarré !','success');
+    const failed = await _commitTokenOps(ops, onTable);
+    if (!onTable()) return;
+    if (failed.size) showNotif(`Combat démarré, mais réinitialisation incomplète sur ${failed.size} pion(s).`,'error');
+    else showNotif('Combat démarré.', 'success');
   } else showNotif('Combat terminé.','success');
 }
-async function _nextRound() {
+function _periodicEffects(t, turn) {
+  if (summonExpired(t,turn)) return [];
+  return (t?.buffs || []).filter(b => (b?.type === 'dot' || b?.type === 'regen') && effectIsActive(b, turn));
+}
+
+// Ne jamais déduire les PV d’un PNJ de son ancien pion pendant la synchronisation.
+function _roundVitals(live) {
+  const hp = live?.displayHp, max = live?.displayHpMax;
+  return hp != null && max != null && Number.isFinite(+hp) && Number.isFinite(+max) && +max > 0
+    ? { hp:Math.max(0,+hp), max:+max } : null;
+}
+
+function _roundReady(round) {
+  for (const { data } of Object.values(VS.tokens)) {
+    if (!_periodicEffects(data, round).length) continue;
+    const live = _live(data);
+    if (!_roundVitals(live)) {
+      showNotif(`Tour inchangé : les PV de ${live?.displayName || data.name || 'ce pion'} sont indisponibles. Vérifie sa fiche puis réessaie.`, 'warning');
+      return false;
+    }
+  }
+  return true;
+}
+
+async function _nextRound(onTable) {
   if (!STATE.isAdmin) return;
   VS.session ||= {};
   // Fonctionne AUSSI hors combat : « passer un tour » égrène les durées (états,
@@ -270,43 +320,60 @@ async function _nextRound() {
     showNotif('Impossible de passer au round suivant.', 'error');
     return;
   }
+  if (!onTable()) return;
   if (epoch != null) _applyTurnEpoch(epoch);
 
-  // ── Application des effets périodiques en début de round (avant cleanup) ──
-  // DoT : dégâts/tour · Regen : soin/tour
-  const dotNotifs = [];
+  // Un seul bilan local au MJ, jamais de PV ou d'états secrets dans un nouveau
+  // document. Les expirations et recharges attendent la validation de leur lot.
+  const entries = [];
+  const failures = new Set();
+  const note = (token, label, value, tone = 'neutral', pending = false) => {
+    const name = _live(token)?.displayName || token.name || 'Pion sans nom';
+    entries.push({ id:token.id, page:token.pageId, name, label, value, tone, pending });
+  };
+  async function applyVitals(token, hp, patch) {
+    if (!onTable()) return false;
+    try {
+      await _setHp(token, hp, patch);
+      return onTable();
+    } catch (error) {
+      console.warn('[vtt] Effet du round non enregistré', token.id, error);
+      failures.add(_live(token)?.displayName || token.name || 'Pion sans nom');
+      return false;
+    }
+  }
   await Promise.all(Object.keys(VS.tokens).map(async id => {
     const td = VS.tokens[id]?.data;
-    const dots = (td?.buffs || []).filter(b => (b?.type === 'dot' || b?.type === 'regen')
-      && effectIsActive(b, round));
+    const dots = _periodicEffects(td, round);
     if (!dots.length) return;
     let totalDmg = 0;
     let totalHeal = 0;
     const dmgRolls = [];
     const healRolls = [];
     for (const dot of dots) {
-      const det = _rollDiceDetailed(dot.formula || '1d4 +2');
+      const det = _rollDiceDetailed(periodicFormula(dot));
       const entry = {
-        formula: dot.formula || '1d4 +2',
+        formula: periodicFormula(dot),
         rolled: det.total, rolledDice: det.rolls, mod: det.mod, sides: det.sides,
         sortLabel: dot.sortLabel || (dot.type === 'regen' ? 'Régénération' : 'DoT'),
       };
       if (dot.type === 'regen') {
-        totalHeal += det.total;
+        totalHeal += Math.max(0, det.total);
         healRolls.push(entry);
       } else {
-        totalDmg += det.total;
+        totalDmg += Math.max(0, det.total);
         dmgRolls.push(entry);
       }
     }
     const lT = _live(td);
     const tgtName = lT.displayName ?? td.name;
-    const curHp = lT.displayHp ?? td.hp ?? 20;
-    const hpMax = lT.displayHpMax ?? 20;
+    const vitals = _roundVitals(lT);
+    if (!vitals) { failures.add(tgtName); return; }
+    const { hp:curHp, max:hpMax } = vitals;
     if (totalDmg > 0) {
       const newHp = Math.max(0, curHp - totalDmg);
-      await _setHp(td, newHp).catch(() => {});
-      dotNotifs.push(`🩸 ${totalDmg} dégâts DoT → ${tgtName}`);
+      if (!await applyVitals(td, newHp)) return;
+      note(td, dmgRolls.map(item=>item.sortLabel).join(' · '), `−${curHp-newHp} PV`, 'negative');
       await _vttPublishOptimisticLog({
         type: 'dot-tick',
         authorId: STATE.user?.uid || null,
@@ -316,25 +383,33 @@ async function _nextRound() {
         ..._vttLogTargetFields(td),
         rolls: dmgRolls, total: totalDmg, newHp, hpMax,
         createdAt: serverTimestamp(),
-      }).catch(() => {});
-      const concNotes = await _vttTriggerConcentrationSave(td, totalDmg, newHp);
-      dotNotifs.push(...concNotes);
+      });
+      if (!onTable()) return;
+      const concNotes = await _vttTriggerConcentrationSave(td, curHp - newHp, newHp, { round, note, failures, onTable });
+      if (!onTable()) return;
+      for (const msg of concNotes) note(td, msg, 'Concentration');
     }
     if (totalHeal > 0) {
-      const afterDmg = Math.max(0, curHp - totalDmg);
-      const newHp = Math.min(hpMax, afterDmg + totalHeal);
+      // Les autres joueurs peuvent avoir soigné ou blessé le pion pendant
+      // le jet de concentration. Repartir de la valeur confirmée la plus récente.
+      const current = VS.tokens[id]?.data;
+      const after = current && _roundVitals(_live(current));
+      if (!after) { failures.add(tgtName); return; }
+      const { hp:afterDmg, max:currentMax } = after;
+      const newHp = Math.min(currentMax, afterDmg + totalHeal);
       const effectiveHeal = Math.max(0, newHp - afterDmg);
       if (effectiveHeal <= 0) return;
-      await _setHp(td, newHp).catch(() => {});
+      if (!await applyVitals(current, newHp)) return;
       // Statistiques : soin effectif attribué aux soigneurs (au prorata du tick).
       const _regenBuffs = dots.filter(d => d.type === 'regen');
+      const shares = periodicHealShares(healRolls,effectiveHeal);
       _regenBuffs.forEach((d, i) => {
-        const share = totalHeal > 0 ? Math.round(effectiveHeal * ((healRolls[i]?.rolled || 0) / totalHeal)) : 0;
+        const share = shares[i];
         const hc = VS.tokens[d.casterId]?.data;
         const _hcId = hc?.characterId || hc?.summonOwnerCharId || null;
         if (_hcId && share > 0 && d.countInStats !== false) bumpHeal(_hcId, hc.name, share);
       });
-      dotNotifs.push(`💚 ${effectiveHeal} PV Régénération → ${tgtName}`);
+      note(current, healRolls.map(item=>item.sortLabel).join(' · '), `+${effectiveHeal} PV`, 'positive');
       await _vttPublishOptimisticLog({
         type: 'dot-tick',
         isHeal: true,
@@ -345,52 +420,53 @@ async function _nextRound() {
         tokenName: tgtName,
         characterImage: lT.displayImage || null,
         ..._vttLogTargetFields(td),
-        rolls: healRolls, total: effectiveHeal, rolledTotal: totalHeal, newHp, hpMax,
+        rolls: healRolls, total: effectiveHeal, rolledTotal: totalHeal, newHp, hpMax:currentMax,
         createdAt: serverTimestamp(),
-      }).catch(() => {});
+      });
     }
   }));
 
-  // ── Régénération des traits de créature (debut/fin) : soin 1×/round, bloqué si un
-  // dégât d'un type `sauf` a été subi depuis le dernier tour (dmgTypesSinceTurn). Le
-  // suivi est réinitialisé chaque round, qu'il y ait eu soin ou non. ──
-  const regenNotifs = [];
+  // Le blocage acquis au tour précédent agit une seule fois, avant sa levée.
+  if (!onTable()) return;
   await Promise.all(Object.keys(VS.tokens).map(async id => {
     const td = VS.tokens[id]?.data;
-    if (!td?.beastId) return;
-    const regens = beastTurnRegen(VS.bestiary?.[td.beastId]?.traits);
-    if (!regens.length) return;
-    const took = Array.isArray(td.dmgTypesSinceTurn) ? td.dmgTypesSinceTurn : [];
+    if (!td?.beastId || summonExpired(td,round)) return;
+    const regens = creatureRegen(td, VS.bestiary?.[td.beastId]?.traits, round - 1);
+    if (!regens.length && !td.dmgTypesSinceTurn?.length) return;
     const lT = _live(td);
-    const hpMax = lT.displayHpMax ?? 20;
-    const curHp = lT.displayHp ?? td.hp ?? 20;
+    const vitals = _roundVitals(lT);
+    if (!vitals) { failures.add(lT.displayName || td.name); return; }
+    const { hp:curHp, max:hpMax } = vitals;
     let heal = 0, blockedName = null;
     for (const rg of regens) {
-      if (rg.sauf.length && took.some(t => rg.sauf.includes(t))) { blockedName = rg.nom || blockedName; continue; }
+      if (rg.blocked) { blockedName = rg.nom || blockedName || 'Régénération'; continue; }
       heal += rg.v;
     }
-    const resetPatch = took.length ? { dmgTypesSinceTurn: deleteField() } : null;
+    const resetPatch = td.dmgTypesSinceTurn?.length ? { dmgTypesSinceTurn: deleteField() } : null;
     // Régénère seulement une créature vivante et non au max.
     if (heal > 0 && curHp > 0 && curHp < hpMax) {
       const newHp = Math.min(hpMax, curHp + heal);
       const eff = newHp - curHp;
       if (eff > 0) {
-        await _setHp(td, newHp, resetPatch).catch(() => {});
-        regenNotifs.push(`💚 ${eff} PV régénérés → ${lT.displayName ?? td.name}`);
+        if (!await applyVitals(td, newHp, resetPatch)) return;
+        note(td, 'Régénération naturelle', `+${eff} PV`, 'positive');
         return;
       }
     } else if (blockedName && curHp > 0 && curHp < hpMax) {
-      regenNotifs.push(`🚫 Régénération bloquée (${blockedName}) → ${lT.displayName ?? td.name}`);
+      note(td, blockedName, 'Régénération bloquée', 'expiry');
     }
-    if (resetPatch) await updateDoc(_tokRef(id), resetPatch).catch(() => {});
+    if (resetPatch) await updateDoc(_tokRef(id), resetPatch).catch(error => {
+      console.warn('[vtt] Suivi de la régénération', error);
+      failures.add(lT.displayName || td.name);
+    });
   }));
 
   // ── Auras de créature (debut/fin) : dégâts/état en rayon autour de chaque créature. ──
-  const auraNotifs = await _vttApplyBeastAuras(round);
+  if (!onTable()) return;
+  await _vttApplyBeastAuras(round, failures, note, onTable);
+  if (!onTable()) return;
 
   const ops=[];
-  const expiredNotifs = [];
-  const rechargeNotifs = [];
   const expiredConcentrations = [];
   Object.keys(VS.tokens).forEach(id => {
     const tokData = VS.tokens[id]?.data;
@@ -400,8 +476,8 @@ async function _nextRound() {
     // y compris les canalisés : summonExpiresAtRound porte le plafond de durée de la
     // concentration (10 rounds). Une rupture de concentration anticipée est gérée à
     // part (grace) en repassant summonCanalise à false → couvert par ce même test.
-    if (tokData.summonExpiresAtRound != null && round > tokData.summonExpiresAtRound) {
-      expiredNotifs.push(`${tokData.summonKind === 'invocation' ? '🐾' : tokData.summonKind === 'sentinelle' ? '🪤' : '⚔️'} ${tokData.name} dissipé`);
+    if (summonExpired(tokData,round)) {
+      note(tokData, tokData.summonKind === 'sentinelle' ? 'Sentinelle' : 'Invocation', 'Dissipée', 'expiry', true);
       _persistInvocationState(tokData);   // PV/PM persistants avant dissipation (invocations)
       ops.push({ id, del: true });
       return; // skip buff cleanup pour token supprimé
@@ -410,8 +486,9 @@ async function _nextRound() {
     if (tokData.buffs?.length) {
       const remaining = tokData.buffs.filter(bf => {
         if (!bf) return false;
+        if (isInnateEffect(bf)) return keepInnateEffect(bf,previousCombat,round);
         if (!effectIsActive(bf, round)) {
-          expiredNotifs.push(`${bf.icon ?? '✨'} ${bf.sortLabel ?? 'Buff'} expiré sur ${_live(tokData).displayName ?? tokData.name}`);
+          note(tokData, bf.sortLabel || tokenBuffLabel(bf), 'Expiré', 'expiry', true);
           return false;
         }
         return true;
@@ -426,9 +503,7 @@ async function _nextRound() {
         if (!c) return false;
         if (!effectIsActive(c, round)) {
           const lib = CONDITION_BY_ID[c.id];
-          const icon = lib?.icon || '⛓';
-          const label = lib?.label || c.id;
-          expiredNotifs.push(`${icon} ${label} expiré sur ${_live(tokData).displayName ?? tokData.name}`);
+          note(tokData, lib?.label || c.id || 'État', 'Expiré', 'expiry', true);
           if (c.concentrationSpell) expiredConcentrations.push({ casterId: tokData.id, cond: c });
           return false;
         }
@@ -441,34 +516,39 @@ async function _nextRound() {
     // ── Recharge des armes naturelles de créature (usage « recharge v–6 ») ──
     // Jet d6 au début de chaque round pour chaque arme épuisée ; rechargée sur ≥ v.
     if (tokData.beastId && tokData.beastRecharge && Object.keys(tokData.beastRecharge).length) {
-      const armes = Array.isArray(VS.bestiary?.[tokData.beastId]?.armesNaturelles)
-        ? VS.bestiary[tokData.beastId].armesNaturelles : [];
-      const next = { ...tokData.beastRecharge };
-      let changed = false;
-      for (const key of Object.keys(tokData.beastRecharge)) {
-        const m = /^beast_arme_(\d+)$/.exec(key);
-        const usage = m ? armes[+m[1]]?.usage : null;
-        const seuil = Math.max(2, Math.min(6, parseInt(usage?.v, 10) || 5));
-        const d6 = Math.floor(Math.random() * 6) + 1;
-        if (d6 >= seuil) {
-          delete next[key];
-          changed = true;
-          rechargeNotifs.push(`↻ ${_live(tokData).displayName ?? tokData.name} : ${(m && armes[+m[1]]?.nom) || 'Arme'} rechargée (d6 = ${d6})`);
+      const result = rechargeCreature(tokData.beastRecharge,VS.bestiary?.[tokData.beastId]?.armesNaturelles);
+      if (result) {
+        updates.beastRecharge = Object.keys(result.next).length ? result.next : deleteField();
+        for (const { name, d6 } of result.ready) {
+          note(tokData, name, `Prêt · d6 = ${d6}`, 'positive', true);
         }
       }
-      if (changed) updates.beastRecharge = Object.keys(next).length ? next : deleteField();
     }
     if (Object.keys(updates).length) ops.push({ id, data: updates });
   });
-  await _commitTokenOps(ops);
-  for (const item of expiredConcentrations) {
-    await _vttBreakConcentrationEffects(item.casterId, item.cond);
+  const failed = await _commitTokenOps(ops, onTable);
+  if (!onTable()) return;
+  for (const id of failed) {
+    const t = VS.tokens[id]?.data;
+    failures.add(t && (_live(t)?.displayName || t.name) || 'Pion sans nom');
   }
-  _vttExpireSpellZones(round);   // zones de sort persistantes arrivées à expiration
-  dotNotifs.forEach(msg => showNotif(msg, 'error'));
-  (auraNotifs || []).forEach(msg => showNotif(msg, 'error'));
-  regenNotifs.forEach(msg => showNotif(msg, 'success'));
-  expiredNotifs.forEach(msg => showNotif(msg, 'info'));
-  rechargeNotifs.forEach(msg => showNotif(msg, 'success'));
-  showNotif(`Round ${nextCombat.round} !`, 'success');
+  for (const item of expiredConcentrations) {
+    if (!onTable()) return;
+    if (!failed.has(item.casterId)) await _vttBreakConcentrationEffects(item.casterId, item.cond);
+  }
+  if (!onTable()) return;
+  _vttExpireSpellZones(round);
+  const applied = entries.filter(row => !row.pending || !failed.has(row.id));
+  const report = { turn:round, round:nextCombat.round, active:wasActive, entries:applied, failures:[...failures] };
+  VS.roundReport = applied.length || failures.size ? report : null;
+  _renderCombatTrackerSoon();
+  const heading = wasActive ? `Round ${nextCombat.round}` : 'Tour passé';
+  if (!VS.roundReport) return showNotif(heading, 'success');
+  const count = new Set(applied.map(row=>row.id)).size;
+  const summary = failures.size
+    ? `${heading} · Effets non appliqués sur ${report.failures.slice(0,2).join(', ')}${failures.size > 2 ? '…' : ''}.`
+    : `${heading} · ${applied.length} effet${applied.length>1?'s':''} sur ${count} pion${count>1?'s':''}`;
+  showNotif(summary, failures.size ? 'error' : 'success', {
+    duration:6000, link:{label:'Voir le bilan', onClick:()=>openRoundReport(report)},
+  });
 }

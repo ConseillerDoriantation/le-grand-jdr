@@ -49,6 +49,9 @@ export const VS = {
   miniCharId:   null,     // characterId sélectionné dans la mini-fiche
   bstTracker:   {},       // creatureId → tracker joueur (pvActuel, pmActuel, caEstimee…)
   combatHpEstimates: new Map(), // tokenId → { current, max } connu localement par ce joueur
+  creatureDrops: new Map(), // pion → dépôts déjà effectués dans la réserve pendant la visite MJ
+  roundReport: null, // dernier passage de round traité sur cette table (MJ uniquement)
+  awaitingCombatLog: false, // premier lot public nécessaire au calcul des PV estimés
   selectedMulti: new Set(), // ids des tokens en multi-sélection
   rollMode:     'normal', // 'advantage' | 'normal' | 'disadvantage' — PARTAGÉ compétences + dés libres (lanceur)
   rollBonus:    0,        // bonus contextuel temporaire (anneau, sort, etc.) — PARTAGÉ compétences + dés libres

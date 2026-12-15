@@ -11,9 +11,10 @@ import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
 import { _esc } from '../../shared/html.js';
 import { _live } from './vtt-effective.js';   // données effectives (leaf)
-import { _canControlToken, _vttSelectFromTray } from './vtt.js';
+import { CONDITION_BY_ID, creatureAuraPreview, _canControlToken, _vttSelectFromTray } from './vtt.js';
 import { tokenPlayerNames } from './vtt-token-control.js';
-import { normalizeTokenTurnOrder, tokenHealthMeta, ribbonLayout, turnParticipants, turnCursor } from './vtt-token-visual.js';
+import { normalizeTokenTurnOrder, tokenHealthMeta, roundEffects, ribbonLayout, turnParticipants, turnCursor } from './vtt-token-visual.js';
+import { effectRound } from './vtt-effect-clock.js';
 import { _vttMoveTurnOrder } from './vtt-combat-turns.js';
 import { isTurnFinished, finishTurnKey } from './vtt-turn-flags.js';
 import { clockText, turnClockValue, turnSeconds } from './vtt-clock.js';
@@ -158,6 +159,16 @@ function _syncTrack(track, list, ranks, active, mine) {
 
 // Réadapter le nombre de places seulement si la largeur ou le groupe change.
 // Un dégât sur un autre pion ne doit pas recentrer une file que l'on parcourt.
+// La rangée de scènes peut être ouverte, le jeu en immersion ou la
+// navigation mobile visible : utiliser l'espace réel au-dessous du ruban.
+function _fitOrder(ribbon) {
+  const panel = ribbon?.querySelector('#vtt-order');
+  if (!panel || !_showOrder) return;
+  const root = ribbon.closest('#vtt-root');
+  const room = root.getBoundingClientRect().bottom - ribbon.getBoundingClientRect().bottom - 14;
+  panel.style.setProperty('--order-room', Math.max(80, Math.floor(room)) + 'px');
+}
+
 let _watchTrack = null;
 function _attachTurnTrack(track) {
   _watchTrack?.disconnect();
@@ -232,8 +243,12 @@ function _attachTurnTrack(track) {
   };
   track.fitTurns = fit;
   if (typeof ResizeObserver === 'function') {
-    _watchTrack = new ResizeObserver(() => fit());
+    const ribbon = track.closest('#vtt-ribbon');
+    _watchTrack = new ResizeObserver(() => { fit(); _fitOrder(ribbon); });
     _watchTrack.observe(frame);
+    for (const el of [ribbon.closest('#vtt-root'),document.getElementById('vtt-scene-reel')]) {
+      if (el) _watchTrack.observe(el);
+    }
   }
 }
 
@@ -463,6 +478,142 @@ function _syncTurnClock(el, combat, own = null) {
   tick();
 }
 
+function _currentReport() {
+  const report = VS.roundReport;
+  const combat = VS.session?.combat;
+  return STATE.isAdmin && report && report.turn === effectRound(combat)
+    && report.round === combat?.round && report.active === !!combat?.active ? report : null;
+}
+
+// Même présentation dans le ruban (combat) et depuis le lien de fin de
+// tour (hors combat). Pas de navigation forcée en cas de pion disparu.
+function _reportContent(report, interactive) {
+  const groups = new Map();
+  for (const entry of report.entries) {
+    if (!groups.has(entry.id)) groups.set(entry.id, []);
+    groups.get(entry.id).push(entry);
+  }
+  const lines = report.failures.length
+    ? [`<p class="vtt-report-warning">À vérifier · effets non appliqués sur ${_esc(report.failures.join(', '))}.</p>`] : [];
+  if (groups.size) lines.push(`<h4>${report.active ? 'Round ' + report.round : 'Hors combat'} · effets appliqués</h4>`);
+  for (const items of groups.values()) {
+    const { id, name, page } = items[0];
+    const t = VS.tokens[id]?.data;
+    const here = page === VS.activePage?.id;
+    const link = interactive && here && t?.pageId === page;
+    const opener = link
+      ? `<button type="button" class="vtt-effect-pawn" data-tok="${_esc(id)}" data-vtt-fn="_vttTrackerFocus" data-vtt-args="${_esc(id)}" title="Centrer sur ${_esc(name)}">`
+      : '<div class="vtt-effect-pawn">';
+    const photo = t ? _trackerPortrait(_live(t),t) : _trackerPortrait({}, { name });
+    const suffix = !here ? '<small>Autre scène</small>' : !t ? '<small>Retiré</small>'
+      : t.visible === false ? '<small>Masqué</small>' : '';
+    lines.push(`${opener}
+      <span class="vtt-effect-name">${photo}<b>${_esc(name)}</b>${suffix}${link ? _orderIcon('m9 6 6 6-6 6') : ''}</span>
+      ${items.map(item => `<span class="vtt-effect-line" data-tone="${item.tone}">
+        <span>${_esc(item.label)}</span><strong>${_esc(item.value)}</strong></span>`).join('')}
+      ${link ? '</button>' : '</div>'}`);
+  }
+  return lines.join('');
+}
+
+export function openRoundReport(report) {
+  if (!report || _currentReport() !== report) return;
+  if (!report.active) {
+    const anchor = document.querySelector('.vtt-combat-start [data-vtt-fn="_vttNextRound"]');
+    showBandPanel('round', anchor, 'Bilan du tour', `<div class="vtt-order-effects">${_reportContent(report,false)}</div>`);
+    return;
+  }
+  const panel = document.getElementById('vtt-order');
+  if (!panel) return;
+  _showOrder = true;
+  panel.dataset.view = 'report';
+  _renderCombatTracker();
+  panel.querySelector('[data-round-tab="report"]')?.focus({preventScroll:true});
+}
+
+function _roundAuras(list, turn) {
+  const risks = new Map();
+  for (const owner of list) {
+    if (!owner.beastId) continue;
+    for (const {target, aura, info} of creatureAuraPreview(owner, turn, list)) {
+      if (!risks.has(target.id)) risks.set(target.id, []);
+      const name = _live(owner).displayName || owner.name;
+      risks.get(target.id).push({ label:[aura.nom || 'Aura', name].filter(Boolean).join(' · '),
+        next:info, tone:'negative', due:true });
+    }
+  }
+  return risks;
+}
+
+function _roundDetails(panel, list, activeId, admin, combat) {
+  const box = panel.querySelector('.vtt-order-effects');
+  const report = _currentReport();
+  if (panel.dataset.view === 'report' && !report) panel.dataset.view = 'effects';
+  const view = panel.dataset.view || 'order';
+  const effects = view !== 'order';
+  for (const btn of panel.querySelectorAll('[data-round-tab]')) {
+    if (btn.dataset.roundTab === 'report') btn.hidden = !report;
+    btn.setAttribute('aria-pressed',String(btn.dataset.roundTab === view));
+  }
+  box.hidden = !effects;
+  panel.querySelector('.vtt-order-list').hidden = effects;
+  const help = panel.querySelector('.vtt-order-help');
+  if (help) help.hidden = effects;
+  if (!effects) {
+    _syncOrderPanel(panel, list, activeId, admin);
+    return;
+  }
+  panel.querySelector('.vtt-order-empty').hidden = true;
+  const fresh = view !== box.dataset.view || (view === 'report' && box._report !== report);
+  box.dataset.view = view;
+  box._report = report;
+  if (view === 'report') {
+    _syncEffectRows(box, _reportContent(report,true), fresh);
+    return;
+  }
+  const turn = effectRound(combat);
+  const risks = admin ? _roundAuras(list,turn+1) : null;
+  const rows = [];
+  for (const t of list) {
+    if (!admin && (t.type !== 'player' || !_canControlToken(t))) continue;
+    const model = admin && t.beastId ? VS.bestiary[t.beastId] : null;
+    const items = roundEffects(t, CONDITION_BY_ID, turn, model?.armesNaturelles, model?.traits);
+    if (risks?.has(t.id)) items.unshift(...risks.get(t.id));
+    if (!items.length) continue;
+    const live = _live(t);
+    const name = _esc(live.displayName || t.name || 'Sans nom');
+    const changes = items.some(item => item.due);
+    const html = `<button type="button" class="vtt-effect-pawn" data-tok="${_esc(t.id)}"
+      data-vtt-fn="_vttTrackerFocus" data-vtt-args="${_esc(t.id)}" title="Centrer sur ${name}">
+      <span class="vtt-effect-name">${_trackerPortrait(live,t)}<b>${name}</b>
+        ${t.visible === false ? '<small>Masqué</small>' : ''}${_orderIcon('m9 6 6 6-6 6')}</span>
+      ${items.map(item => `<span class="vtt-effect-line" data-tone="${item.tone || 'neutral'}">
+        <span>${_esc(item.label)}</span>
+        <strong>${_esc(item.next)}</strong></span>`).join('')}
+    </button>`;
+    rows.push({ html, changes });
+  }
+  const group = (title, items) => items.length
+    ? `<h4>${title}</h4>` + items.map(item => item.html).join('') : '';
+  const html = rows.length
+    ? group(`Round ${Number(combat.round || 1) + 1} · à venir`,rows.filter(r => r.changes))
+      + group('Autres effets en cours',rows.filter(r => !r.changes))
+      + (risks?.size ? '<p>Les auras dépendent de la position des pions au prochain tour.</p>' : '')
+      + '<p>Les durées incluent le tour en cours.</p>'
+    : `<p>Aucun effet actif ${admin ? 'sur cette scène' : 'sur tes personnages dans cette scène'}.</p>`;
+  _syncEffectRows(box, html, fresh);
+}
+
+function _syncEffectRows(box, html, fresh) {
+  if (box._rendered === html) return;
+  box._rendered = html;
+  const focus = box.contains(document.activeElement) && document.activeElement.dataset.tok;
+  const y = fresh ? 0 : box.scrollTop;
+  box.innerHTML = html;
+  if (focus) Array.from(box.querySelectorAll('button')).find(b => b.dataset.tok === focus)?.focus({preventScroll:true});
+  box.scrollTop = y;
+}
+
 function _renderCombatTracker() {
   _syncRollTurnHints();
   const el = document.getElementById('vtt-ribbon');
@@ -487,6 +638,11 @@ function _renderCombatTracker() {
   if (el.dataset.scene !== (pageId || '')) {
     _showOrder = false;
     el.dataset.scene = pageId || '';
+    const panel = el.querySelector('#vtt-order');
+    if (panel) {
+      delete panel.dataset.view;
+      panel.querySelector('.vtt-order-effects').scrollTop = 0;
+    }
   }
   const list = turnParticipants(VS.tokens, pageId, mj);
   const order = normalizeTokenTurnOrder(combat.turnOrders?.[pageId] || [], list, t => _live(t).displayName || t.name || t.id);
@@ -505,9 +661,16 @@ function _renderCombatTracker() {
         <small class="vtt-turn-count" hidden></small>
       </button>
       <section id="vtt-order" class="vtt-ribbon-order" aria-label="Ordre de passage" tabindex="-1" hidden>
-        <div class="vtt-ribbon-order-hd">Ordre de passage<button type="button" data-vtt-fn="_vttToggleOrderPanel" aria-label="Fermer">${_orderIcon('M6 6l12 12M6 18 18 6')}</button></div>
+        <div class="vtt-ribbon-order-hd">
+          <div class="vtt-order-views" role="group" aria-label="Suivi du round">
+            <button type="button" data-round-tab="order" aria-pressed="true">Ordre de passage</button>
+            <button type="button" data-round-tab="effects" aria-pressed="false">${mj ? 'Effets' : 'Mes effets'}</button>
+          ${mj ? '<button type="button" data-round-tab="report" aria-pressed="false" hidden>Bilan</button>' : ''}
+          </div>
+          <button type="button" data-vtt-fn="_vttToggleOrderPanel" aria-label="Fermer">${_orderIcon('M6 6l12 12M6 18 18 6')}</button></div>
         <div class="vtt-order-list"></div>
         <p class="vtt-order-empty" hidden>Aucun participant visible</p>
+        <div class="vtt-order-effects" hidden></div>
         ${mj ? '<p class="vtt-order-help">Glisse un numéro pour changer l’ordre. Clique sur une action pour la cocher ou la rétablir.</p>' : ''}
       </section>
       <div class="vtt-turn-queue">
@@ -530,6 +693,14 @@ function _renderCombatTracker() {
         <button type="button" class="vtt-chip vtt-chip--danger" data-vtt-fn="_vttToggleCombat" title="Terminer le combat" aria-label="Terminer le combat"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></svg></button>
       </div>` : ''}`;
     _attachTurnTrack(el.querySelector('.vtt-ribbon-track'));
+    el.querySelector('.vtt-order-views').addEventListener('click', event => {
+      const button = event.target.closest('[data-round-tab]');
+      if (!button || button.getAttribute('aria-pressed') === 'true') return;
+      const panel = button.closest('#vtt-order');
+      panel.dataset.view = button.dataset.roundTab;
+      delete panel.querySelector('.vtt-order-list').dataset.active;
+      _renderCombatTracker();
+    });
   }
   const roundButton = el.querySelector('.vtt-ribbon-round');
   const number = roundButton.querySelector('b');
@@ -546,9 +717,12 @@ function _renderCombatTracker() {
   roundButton.setAttribute('aria-expanded',String(_showOrder));
   _syncTrack(el.querySelector('.vtt-ribbon-track'), list, ranks, current?.id || '', mine);
   const panel = el.querySelector('.vtt-ribbon-order');
-  if (_showOrder && panel.hidden) delete panel.querySelector('.vtt-order-list').dataset.active;
+  if (_showOrder && panel.hidden) {
+    delete panel.querySelector('.vtt-order-list').dataset.active;
+    _fitOrder(el);
+  }
   panel.hidden = !_showOrder;
-  if (_showOrder) _syncOrderPanel(panel,list,current?.id || '',mj);
+  if (_showOrder) _roundDetails(panel,list,current?.id || '',mj,combat);
   _syncTurnClock(el, combat, mine ? current : null);
 }
 // Re-render groupé via microtask (évite les multi-rerender lors d'un batch reset)

@@ -9,6 +9,7 @@
 // ==============================================================================
 import { VS } from './vtt-state.js';
 import { effectRound, effectIsActive } from './vtt-effect-clock.js';
+import { catalogArmorShift, tokenDefense } from './vtt-defense.js';
 import { STATE } from '../../core/state.js';
 import { resolveTokenCharacter } from './vtt-token-control.js';
 import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBonus } from '../../shared/char-stats.js';
@@ -148,30 +149,28 @@ export function _live(t) {
     const _r = effectRound(VS.session?.combat);
     const _act = (bf, ty) => bf?.type === ty && effectIsActive(bf, _r);
     const _sum = (ty) => (t.buffs || []).filter(bf => _act(bf, ty)).reduce((s, bf) => s + (bf.bonus || 0), 0);
-    const _ca  = (t.defense ?? 0) + _sum('ca');
     const _mv  = (t.buffs || []).filter(bf => _act(bf, 'move_bonus') || _act(bf, 'move_debuff')).reduce((s, bf) => s + (bf.bonus || 0), 0);
     const _pmMax = Math.max(0, _numOr(t.pmMax, 0));
     const hiddenEnemy = !STATE.isAdmin && t.type === 'enemy';
+    // Un pion peut arriver avant sa fiche. Les 20 PV par défaut ne concernent
+    // que les pions autonomes, jamais la première image d’un PNJ ou d’une bête.
+    const linked = !!(t.characterId || t.npcId || t.beastId);
+    const unavailable = hiddenEnemy || (linked && !(t.beastId && t.hp != null && t.hpMax != null));
     return {
       ...t,
       displayName:     t.name,
       displayImage:    t.imageUrl ?? null,
-      displayHp:       hiddenEnemy ? null : t.hp ?? 20,
-      displayHpMax:    hiddenEnemy ? null : t.hpMax ?? 20,
+      displayHp:       unavailable ? null : t.hp ?? 20,
+      displayHpMax:    unavailable ? null : t.hpMax ?? 20,
       // KO dérivé des PV réels du token (avant masquage joueur) → crâne pour tous.
       isDown:          t.hp != null && Number(t.hp) <= 0,
-      displayPm:       _pmMax > 0 ? Math.max(0, _numOr(t.pm, _pmMax)) : null,
-      displayPmMax:    _pmMax,
-      hasMana:         _pmMax > 0,
+      displayPm:       !unavailable && _pmMax > 0 ? Math.max(0, _numOr(t.pm, _pmMax)) : null,
+      displayPmMax:    unavailable ? null : _pmMax,
+      hasMana:         !unavailable && _pmMax > 0,
       displayMovement: Math.max(0, _numOr(t.movement,6) + _mv + _conditionMoveBonusOf(t)),
       displayAttack:   t.attack   ?? 5,
       displayAttackDice: t.attackDice || '1d6',
-      displayDefense:  _ca,
-      realDefense:     _ca,
-      _activeCaBuff:   (t.buffs || []).find(bf => _act(bf, 'ca')) ?? null,
-      // Ennemi custom (posé sur la carte, sans fiche) : pas d'estimation possible
-      // → "?" pour les joueurs, jamais la CA réelle saisie par le MJ.
-      caBadge:         (!STATE.isAdmin && t.type === 'enemy') ? '?' : String(_ca),
+      ...tokenDefense(t, t.defense, 0, _r, hiddenEnemy, t.beastId ? VS.bstTracker[t.beastId]?.caEstimee : null),
       displayRange:    (t.range ?? 1) + _sum('range_bonus') + _conditionRangeBonusOf(t),
       displayTokenW:   Math.max(1, Math.min(5, t.tokenW ?? t.tokenSize ?? 1)),
       displayTokenH:   Math.max(1, Math.min(5, t.tokenH ?? t.tokenSize ?? 1)),
@@ -232,13 +231,13 @@ export function _live(t) {
   // Valeurs dérivées calculées une seule fois pour éviter les recalculs dans result
   const _round   = effectRound(VS.session?.combat);
   const _pmMax   = c ? calcPMMax(c) : n ? npcPmMax : (b ? _numOr(b.pmMax, 0) : null);
-  const _caBase  = t.defense ?? (c ? calcCA(c) : (b ? (_numOr(b.ca, 10)) : calcCA(npcCalcEntity)));
-  const _caBuffs = (t.buffs || []).filter(bf => bf.type === 'ca' && effectIsActive(bf, _round));
+  const _caBase = c ? (t.defense ?? calcCA(c)) : b ? _numOr(b.ca, 10) : (t.defense ?? calcCA(npcCalcEntity));
   // Bonus/malus de CA des traits « Tant que… » actifs d'une créature (self ctx).
   const _beastCaDelta = (b && Array.isArray(b.traits) && b.traits.length)
     ? beastTraitMods(b.traits, { pv: hpCurrent != null ? hpCurrent : hpMax, pvMax: hpMax, round: VS.session?.combat?.round ?? 0 }).ca
     : 0;
-  const _ca      = _caBase + _beastCaDelta + _caBuffs.reduce((sum, bf) => sum + (bf.bonus || 0), 0);
+  const defense = tokenDefense(t, _caBase, _beastCaDelta, _round, !STATE.isAdmin && t.type === 'enemy',
+    t.beastId ? VS.bstTracker[t.beastId]?.caEstimee : null, b ? catalogArmorShift(b, t) : 0);
   // Attaque de base (stat). Le bonus toucher d'enchantement N'est PAS inclus ici :
   // il est appliqué frais au moment du jet (_vttRollAttack) pour ne pas dépendre
   // d'une option figée à l'ouverture du panneau (le buff peut être posé après).
@@ -280,12 +279,8 @@ export function _live(t) {
     })(),
     displayAttack: _baseAtk,
     displayAttackDice: atkDice,
-    displayDefense:    _ca,
-    // VRAIE CA, JAMAIS écrasée par l'estimation joueur. Sert au calcul authoritatif
-    // du hit/miss côté serveur. À ne PAS afficher aux joueurs (utiliser displayDefense
-    // ou _viewCA pour le rendu UI).
-    realDefense:       _ca,
-    _activeCaBuff:     _caBuffs[0] ?? null,
+    // Résolution : realDefense. Affichage : displayDefense (estimation ou null).
+    ...defense,
     // Pour un perso : arme équipée > override admin (t.range > 1) > défaut 1
     // Pour bestiaire/custom : t.range > 1ère attaque bestiary > défaut 1
     // Bonus de portée temporaire (buff range_bonus = Allonge magique etc.)
@@ -315,7 +310,7 @@ export function _live(t) {
       const track  = VS.bstTracker[t.beastId] || {};
       const parsedEstMax = parseInt(track.pvActuel, 10);
       const estMax = Number.isFinite(parsedEstMax) && parsedEstMax > 0 ? parsedEstMax : null;
-      if (estMax !== null) {
+      if (estMax !== null && !VS.awaitingCombatLog) {
         // L'estimation courante reste locale au joueur. Le champ historique
         // partagé peut provenir du MJ ou d'un autre joueur et n'est pas fiable.
         const localEstimate = VS.combatHpEstimates.get(t.id)?.current;
@@ -335,7 +330,6 @@ export function _live(t) {
         result.displayHp    = null;
         result.displayHpMax = null;
       }
-      if (track.caEstimee !== undefined) result.displayDefense = parseInt(track.caEstimee) || 0;
       // PM estimé : pmActuel (estimation joueur) borné par pmCombat (PM réellement
       // consommés, suivis sur le token quand la créature utilise une compétence).
       // Sans estimation → null → jauge "✨?".
@@ -353,20 +347,6 @@ export function _live(t) {
       result.displayHp    = null;
       result.displayHpMax = null;
     }
-  }
-
-  // ── Badge CA affiché sur le token ────────────────────────────────────────
-  // • MJ : vraie CA (avec buffs) — toujours.
-  // • Joueur sur N'IMPORTE quel ennemi : son estimation (tracker bestiaire) ou "?".
-  //   Jamais la vraie CA du MJ — y compris pour un ennemi custom (sans beastId).
-  // • Reste (son perso, allié, PNJ) : vraie CA (displayDefense).
-  if (!STATE.isAdmin && t.type === 'enemy') {
-    const track = t.beastId ? (VS.bstTracker[t.beastId] || {}) : null;
-    result.caBadge = (track && track.caEstimee !== undefined && track.caEstimee !== '')
-      ? String(parseInt(track.caEstimee) || 0)
-      : '?';
-  } else {
-    result.caBadge = String(result.displayDefense ?? 0);
   }
 
   return result;

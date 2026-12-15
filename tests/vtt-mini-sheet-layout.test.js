@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-
+import { creatureSheet, creatureTraitState } from '../assets/js/features/vtt/vtt-creature-sheet.js';
+import { tokenDefense } from '../assets/js/features/vtt/vtt-defense.js';
 const css = readFileSync(new URL('../assets/css/vtt.css', import.meta.url), 'utf8');
 const miniSheet = readFileSync(new URL('../assets/js/features/vtt/vtt-mini-fiche.js', import.meta.url), 'utf8');
 const inspector = readFileSync(new URL('../assets/js/features/vtt/vtt-inspector.js', import.meta.url), 'utf8');
@@ -113,9 +114,11 @@ test('les états sont résumés et affichés dans une liste unifiée', () => {
   assert.match(inspector, /const ctrls = STATE\.isAdmin/);
 });
 
-test('un joueur tiers garde les états et Mes notes en lecture seule', () => {
+test('un joueur consulte les états et ouvre son carnet personnel sans contrôle du pion', () => {
   assert.match(inspector, /allowed:_effectCount > 0 \|\| STATE\.isAdmin/);
-  assert.match(inspector, /allowed:!STATE\.isAdmin && !!t\.beastId/);
+  assert.match(inspector, /t\.beastId && \(STATE\.isAdmin \?.*: t\.visible !== false\)/);
+  assert.match(inspector, /class="vtt-who-sheet vtt-who-carnet".*data-vtt-fn="_vttOpenCarnet"/);
+  assert.match(inspector, /class="vtt-pocket-carnet".*data-vtt-fn="_vttOpenCarnet"/);
   assert.match(inspector, /const ctrls = STATE\.isAdmin/);
   assert.match(inspector, /const _readouts = _ctrl \?/);
   assert.match(inspector, /const _manageButton = _availableSections\.has\('gerer'\) \?/);
@@ -130,18 +133,81 @@ test('les lectures tactiques incluent la course et ignorent les effets expirés'
   assert.match(inspector, /buffs: \(t\.buffs \|\| \[\]\)\.filter\(_effectIsActive\)/);
 });
 
-test('Mes notes reprend le bandeau et les trois estimations du bestiaire joueur', () => {
-  assert.match(inspector, /class="vtt-creat-help-banner"/);
+test('le carnet indépendant permet les trois estimations même si la fiche est masquée', () => {
+  const notebook = readFileSync(new URL('../assets/js/features/vtt/vtt-carnet.js', import.meta.url), 'utf8');
+  assert.match(notebook, /'pvActuel','caEstimee','vitEstimee'/);
+  assert.match(notebook, /beast && !beast\.hidden/);
+  assert.match(notebook, /notebookContent\(beast,state\.damageTypes,entry\)/);
   assert.match(inspector, /CA estimée/);
   assert.match(inspector, /Vitesse est\./);
   assert.match(inspector, /PV estimés/);
-  assert.match(css, /\.vtt-creat-estimates\s*\{/);
+  assert.match(vtt, /saveDoc\('bestiary_tracker',uid,\{ data \}\)/);
 });
 
 test('Bestiaire affiche la CA tactique et conserve la base comme provenance', () => {
-  assert.match(inspector, /<small>CA<\/small><b>\$\{realCaBuffed \?\? '\?'\}<\/b>/);
-  assert.match(inspector, /<em>base \$\{beast\.ca \?\? '\?'\}<\/em>/);
-  assert.match(inspector, /beast\.initiative \?\? '—'/);
+  const token = { id:'b', beastId:'garde', defense:12 };
+  const beast = { ca:15, initiative:4 };
+  const live = { ...tokenDefense(token, beast.ca, 0), displayHp:18, displayHpMax:30 };
+  const html = creatureSheet({ beast, token, live, plays:[], icon:()=>'', scores:{} });
+  assert.match(html, /<small>CA<\/small><b>12<\/b> <i>−3<\/i>/);
+  assert.match(html, /Base 15 · 15 − 3 = 12/);
+  assert.match(html, /<small>Initiative<\/small><b>4<\/b>/);
+  assert.match(inspector, /STATE.isAdmin && _insTab === 'bestiaire'/);
+});
+test('fiche VTT : détail des bonus, des usages et des formules sans lancer un dé', () => {
+  const beast = { stats:{ force:'18' }, or:'1d6+3', butins:[{itemId:'id1',nom:'Éclat',quantite:'2d4'}] };
+  const token = { id:'b', beastId:'garde' };
+  const option = { id:'beast_arme_0', label:'Griffes', rawDice:'2d6', toucher:6, toucherMod:4, toucherStatLabel:'For',
+    dmgStatMod:4, dmgStatLabel:'For', formulaFixedBonus:1, portee:1 };
+  const render = (overrides = {}) => creatureSheet({
+    beast, token, live:{}, icon:()=>'', scores:{force:4}, plays:[
+      { option, kind:'action', usage:{remaining:2,max:3}, impact:'2d6+5', critAt:19, ...overrides },
+    ],
+  });
+  const html = render();
+  assert.match(html,/FOR<\/small><b>\+4<\/b> <i>\(18\)/);
+  assert.match(html,/1d20 · For \+4 · Fixe \+2/);
+  assert.match(html,/Dès 19 au dé/);
+  assert.match(html,/2d6 · For \+4 · Fixe \+1/);
+  assert.match(html,/2\/3 usages/);
+  assert.match(html,/Tirer et envoyer 2 à 8 Éclat/);
+  assert.match(html,/Tirer et envoyer 4 à 9 or/);
+  const spent = render({ blocked:'Épuisé' });
+  assert.doesNotMatch(spent, /_vttUseCreatureAction/);
+  assert.match(spent, /Épuisé/);
+  const self = render({ option:{ ...option, autoHit:true, noDamage:true },impact:'' });
+  assert.doesNotMatch(self,/1d20|Dès 19 au dé|2d6/);
+});
+
+test('fiche VTT : le seuil de PV et les charges utilisent le pion, pas le modèle', () => {
+  const skill = { quand:{k:'pv',v:50}, fx:[{ k:'degats',f:'1d6' }] };
+  const status = pv => creatureTraitState(skill,0,{}, {displayHp:pv,displayHpMax:30});
+  assert.equal(status(15),'Active');
+  assert.equal(status(16),'Inactive');
+  const reaction = {quand:{k:'touchee'},fx:[{k:'riposte'}],usages:1};
+  const t = {beastTraitCombatKey:'a',beastTraitUses:{touchee_1:1}};
+  const remaining = id => creatureTraitState(reaction,1,t,{}, {active:true,techniqueCombatKey:id});
+  assert.equal(remaining('a'),'Épuisée');
+  assert.equal(remaining('b'),'1/1');
+});
+
+test('fiche VTT : effets du pion et capacité bloquée restent lisibles sans proposer de la lancer', () => {
+  const effects = [{ label:'Silence', turnsLeft:2, tone:'negative' }, { label:'CA −2', turnsLeft:1 },
+    { label:'<Autre>', source:'Gardienne' }];
+  const html = creatureSheet({
+    beast:{}, token:{ id:'t', beastId:'garde' }, live:{ isDown:true }, icon:()=>'', scores:{}, effects,
+    plays:[{ option:{ id:'beast_act_0', label:'Protection', pmCost:3, sortIdx:'b0' },
+      kind:'bonus', unit:'PM', impact:'', blocked:'Bloqué · Silence' }],
+  });
+  assert.match(html,/K\.O\. · 0 PV/);
+  assert.match(html,/Silence · 2 tours/);
+  assert.match(html,/CA −2 · 1 tour/);
+  assert.match(html,/&lt;Autre&gt; · Gardienne/);
+  assert.match(html,/data-vtt-args="effets"/);
+  assert.match(html,/Protection/);
+  assert.match(html,/3 PM/);
+  assert.match(html,/Bloqué · Silence/);
+  assert.doesNotMatch(html,/_vttUseCreatureAction/);
 });
 
 test('Gérer sépare présence source contrôle partagé et actions MJ', () => {

@@ -57,6 +57,12 @@ const _COST_RES_BY_ID = Object.fromEntries(SPELL_COST_RESOURCES.map(r => [r.id, 
 export function spellCostRes(s) {
   return _COST_RES_BY_ID[s?.costResource || 'pm'] || _COST_RES_BY_ID.pm;
 }
+
+/** Même coût sur le résumé de création, la fiche du Bestiaire et la confirmation. */
+export function spellCostText(spell, pmDelta = 0) {
+  const { pm, resource, resLabel } = spellVM(spell, pmDelta);
+  return resource === 'none' || pm === 0 ? 'Gratuit' : pm === null ? '' : `${pm} ${resLabel}`;
+}
 /** Coût par unité de composition (noyau/rune) selon la ressource choisie. */
 export function spellCostMult(s) {
   return spellCostRes(s).mult;

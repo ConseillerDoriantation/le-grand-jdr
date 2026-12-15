@@ -287,13 +287,13 @@ body { font-family: var(--font-body); background-color: var(--surface-page); }
 #main-content .hall-tool-btn--primary kbd { border-color:currentColor; opacity:.72; }
 #main-content .pp-roster-primary svg { stroke:currentColor; }
 /* Éviter les commandes des panneaux et du journal et du panier en bas à droite. */
-body:has(:is(#char-sheet-area,.sh-page--v2,.bs-page,#vtt-root)) #notif {
+body:has(:is(#char-sheet-area,.sh-page--v2,.bs-page,.bst-root,#vtt-root)) #notif {
   inset:max(7px,env(safe-area-inset-top)) 10px auto;
   width:fit-content; max-width:min(510px,calc(100vw - 20px)); margin-inline:auto;
   padding:10px 14px; border-radius:8px; font:500 13px/1.45 var(--font-body);
   box-shadow:0 6px 21px rgb(0 0 0 / 14%);
 }
-body:has(:is(#char-sheet-area,.sh-page--v2,.bs-page,#vtt-root)) #notif:not(.show) { transform:translateY(-56px); }
+body:has(:is(#char-sheet-area,.sh-page--v2,.bs-page,.bst-root,#vtt-root)) #notif:not(.show) { transform:translateY(-56px); }
 #main-content .sh-char-strip-or-val, #main-content .bs-page-wallet b { color:var(--brass); }
 #main-content :is(.sh-page-tab.active,.cs-top .tab-v3.active,.cmj-tab.on,.stats-tab.on,.bs-tabs .ag-tab.on)
   :is(.tab-badge,.cmj-n,.stats-tab-cnt,.ag-tab-cnt) { color:var(--action-text); background:var(--action-tint); }

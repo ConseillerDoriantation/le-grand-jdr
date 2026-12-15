@@ -19,7 +19,7 @@ import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { getCachedCollection, getDocData, getDocDataSilent, updateInCol, loadCollection, loadCollectionWhere, replaceDoc, saveDoc, addToCol, deleteFromCol, mutateInCol } from '../data/firestore.js';
 import { newDocId, runDocsTransaction } from '../data/firestore-transactions.js';
-import { assembleCollectionIndex } from '../data/collection-index-model.js';
+import { readShopIndex } from '../shared/shop-index.js';
 import { tryDoc } from '../shared/crud.js';
 import { watchPageCollection, watchRecent, watchDoc } from '../shared/realtime.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
@@ -114,24 +114,11 @@ const STORE = {
   investmentFlash:'',            // segment brièvement éclairé après une cotisation
 };
 
-
-// On ne lit les lots de l’index que s’ils coûtent moins de lectures
-// que les références demandées (ou si tout le catalogue est nécessaire).
-async function _shopIndex(feeds, limit = Infinity) {
-  feeds.index ||= getDocDataSilent('shopIndex', 'main');
-  const main = await feeds.index;
-  if (feeds !== _feeds || !main?.complete || !Array.isArray(main.parts) || main.parts.length + 1 >= limit) return null;
-  feeds.catalog ||= Promise.all(main.parts.map(async ({ id }) =>
-    [id, await getDocDataSilent('shopIndex', id)]
-  )).then(parts => assembleCollectionIndex(main, Object.fromEntries(parts)));
-  return feeds.catalog;
-}
-
 // Les prix et les durées sont éditables sans demander le catalogue d’objets.
 async function _loadShopItems() {
   const feeds = _feeds;
   const [items, cats] = await Promise.all([
-    getCachedCollection('shop') || STORE.shopItemsCache || _shopIndex(feeds).then(items =>
+    getCachedCollection('shop') || STORE.shopItemsCache || readShopIndex(feeds, () => feeds === _feeds).then(items =>
       items || (feeds === _feeds && loadCollection('shop', { throwOnError: true }))),
     getCachedCollection('shopCategories') || STORE.shopCatsCache || loadCollection('shopCategories', { throwOnError: true }),
   ]);
@@ -154,7 +141,7 @@ async function _shopReferences(ids) {
   const missing = [...new Set(ids.filter(id => id && !known.has(id)))];
   if (!missing.length) return false;
   if (missing.length > 2) {
-    const catalog = await _shopIndex(feeds, missing.length);
+    const catalog = await readShopIndex(feeds, () => feeds === _feeds, missing.length);
     if (feeds !== _feeds) return false;
     if (catalog) {
       STORE.shopItemsCache = catalog;

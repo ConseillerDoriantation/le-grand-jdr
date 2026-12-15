@@ -9,7 +9,8 @@
 // Tranche 1 : la grille (renderer leaf — rien ne le rappelle).
 // ══════════════════════════════════════════════════════════════════════════════
 import { VS } from './vtt-state.js';
-import { effectRound, effectTurnsLeft } from './vtt-effect-clock.js';
+import { effectRound } from './vtt-effect-clock.js';
+import { caChange, defenseLabelSize } from './vtt-defense.js';
 import { CELL, TYPE_COLOR } from './vtt-constants.js';
 import { isTurnFinished } from './vtt-turn-flags.js';
 import { STATE } from '../../core/state.js';
@@ -24,6 +25,7 @@ import { annotationNodePosition } from './vtt-annotation-utils.js';
 import { inkStyle } from './vtt-tracing.js';
 import {
   tokenActiveEffects,
+  tokenEffectRail,
   TOKEN_EFFECT_TONE_RING,
   tokenEffectTint,
   tokenEffectsSignature,
@@ -340,67 +342,74 @@ export function _buildTokenVisual(t, ld, condById, peerNames = [], canMoveInComb
     align:'center', fill:'#fecaca', shadowColor:'#000', shadowBlur:6, shadowOpacity:1,
     visible:isDown, listening:false, name:'down-icon' }));
 
-  const _buff = ld._activeCaBuff;
-  const _buffed = !!_buff;
-  const _toursLeft = _buff
-    ? (effectTurnsLeft(_buff, round) ?? '∞')
-    : null;
-  const _caW=17*scale,_caH=19*scale,_caX=footprintW/2-18*scale-1.5,_caY=-footprintH/2+1.5;
-  g.add(new K.Path({x:_caX,y:_caY,data:_tokenShieldPath(_caW,_caH),
-    fill:_buffed?'#1e1b50':'rgba(8,12,20,.94)',stroke:_buffed?'#a5b4fc':'rgba(203,213,225,.55)',
-    strokeWidth:1.1,listening:false,name:'ca-bg token-noncompact'}));
-  g.add(new K.Text({x:_caX,y:_caY+_caH*.34,width:_caW,height:_caH*.45,
-    text:String(ld.caBadge??(ld.displayDefense??0)),fontSize:8.6*scale,fontStyle:'bold',
-    fill:_buffed?'#c4b5fd':'#e2e8f0',fontFamily:'Inter,sans-serif',align:'center',
-    listening:false,name:'ca-lbl token-noncompact'}));
-  if (_buffed) {
-    const counterX=_caX+_caW-2.5*scale, counterY=_caY+_caH-3.5*scale;
-    g.add(new K.Circle({x:counterX,y:counterY,radius:4.6*scale,fill:'#312e81',stroke:'#a5b4fc',strokeWidth:.9,
-      listening:false,name:'token-noncompact'}));
-    g.add(new K.Text({x:counterX-4.6*scale,y:counterY-3.2*scale,width:9.2*scale,height:7.2*scale,
-      text:String(_toursLeft),fontSize:6.4*scale,fontStyle:'bold',fill:'#e0e7ff',fontFamily:'Inter,sans-serif',align:'center',
-      listening:false,name:'ca-buff-turns token-noncompact'}));
+  // Le bouclier porte la CA actuelle ; la languette est TOUJOURS une variation
+  // signée. Les durées restent dans le détail : jamais un second nombre nu.
+  const w = 21*scale, h = 22*scale;
+  const shield = new K.Group({ x:footprintW/2-1, y:-footprintH/2+1, listening:false, name:'ca-panel' });
+  const loss = ld.caAdjustment < 0;
+  const ink = loss ? '#ff9caa' : ld.caAdjustment ? '#67e4c4' : '#c9d6e8';
+  shield.add(new K.Path({x:-w,y:0,data:_tokenShieldPath(w,h),
+    fill:loss?'#441e29':ld.caAdjustment?'#0c3534':'#0c1523',stroke:ink,
+    strokeWidth:1.45,listening:false,name:'ca-bg'}));
+  shield.add(new K.Text({ x:-w,y:h*.03,width:w,height:h*.92,
+    text:ld.caBadge,fontSize:defenseLabelSize(ld.caBadge)*scale,fontStyle:'bold',
+    fill:'#fff',fontFamily:'Inter,sans-serif',align:'center',verticalAlign:'middle',wrap:'none',
+    listening:false,name:'ca-lbl' }));
+  if (ld.caAdjustment) {
+    shield.add(new K.Rect({ x:-w,y:h-3*scale,width:w,height:12*scale,cornerRadius:4*scale,
+      fill:ink,stroke:'#070e19',strokeWidth:1,listening:false }));
+    shield.add(new K.Text({ x:-w,y:h-3*scale,width:w,height:12*scale,text:caChange(ld.caAdjustment),
+      fill:'#0a1220',fontFamily:'Inter,sans-serif',fontSize:(Math.abs(ld.caAdjustment) < 10 ? 10 : 8.5)*scale,
+      fontStyle:'bold',align:'center',verticalAlign:'middle',wrap:'none',listening:false,name:'ca-change' }));
+    if (effects.some(fx => fx.kind === 'buff' && fx.key === 'ca' && fx.turnsLeft === 1)) {
+      const end = h + 9*scale;
+      shield.add(new K.Line({ points:[-w*.73,end,-w*.27,end], stroke:'#ffc054',
+        strokeWidth:2.6*scale, lineCap:'round', listening:false, name:'ca-ending' }));
+    }
   }
+  // Les marqueurs des pions du dessous ne traversent pas le portrait actif.
+  const markers = new K.Group({ listening:false, name:'token-markers' });
+  g.add(markers);
+  markers.add(shield);
+  g.setAttr('caAdjustment', ld.caAdjustment);
 
-  if (effects.length) {
+  // Quand un bonus et un malus s'annulent, aucune variation n'est
+  // inscrite sous le bouclier : leurs icônes restent alors dans les effets.
+  const indicators = effects.filter(effect => effect.kind !== 'buff' || effect.key !== 'ca' || !ld.caAdjustment);
+  if (indicators.length) {
     const addEffectRail=(level,slots)=>{
       const rail=new K.Group({visible:level==='detailed',listening:false,name:`effect-${level}`});
-      const overflow=effects.length>slots?effects.length-(slots-1):0;
-      const shown=effects.slice(0,overflow?slots-1:slots);
-      const count=shown.length+(overflow?1:0), radius=6.1*scale, gap=14.6*scale;
-      const centerX=size>=2?0:-6.5, y=-ringRadius+.5, start=centerX-(count-1)*gap/2;
-      const counters=[];
-      shown.forEach((effect,index)=>{
-        const x=start+index*gap;
-        const stroke=TOKEN_EFFECT_TONE_RING[effect.tone] || TOKEN_EFFECT_TONE_RING.neutral;
-        rail.add(new K.Circle({x,y,radius,fill:tokenEffectTint(effect.color),stroke,strokeWidth:1.4,listening:false}));
-        rail.add(new K.Circle({x,y,radius:radius+1.2,fill:'transparent',stroke:'rgba(4,7,12,.85)',strokeWidth:1.2,listening:false}));
-        rail.add(new K.Text({x:x-radius,y:y-radius*.6,width:radius*2,height:radius*1.3,text:effect.icon,
-          fontSize:8.4*scale,align:'center',verticalAlign:'middle',fill:'#f8fafc',fontFamily:'Inter,sans-serif',listening:false}));
-        if(level==='detailed'&&effect.turnsLeft!=null){
-          const expiring=effect.turnsLeft===1, bx=x+radius*.8, by=y+radius*.8;
-          counters.push(
-            new K.Circle({x:bx,y:by,radius:4.5*scale,fill:expiring?'#f97316':'#0f172a',
-              stroke:expiring?'#fed7aa':'#94a3b8',strokeWidth:.8,listening:false}),
-            new K.Text({x:bx-4.6*scale,y:by-3.3*scale,width:9.2*scale,height:7.2*scale,text:String(effect.turnsLeft),
-              fontSize:6.6*scale,fontStyle:'bold',align:'center',fill:'#fff',listening:false}),
-          );
+      const overflow = indicators.length > slots ? indicators.length - (slots - 1) : 0;
+      const shown = indicators.slice(0,overflow ? slots-1 : slots);
+      const count = shown.length + (overflow ? 1 : 0);
+      const { start, step, side } = tokenEffectRail(footprintW, scale, count, level === 'detailed');
+      const y = -footprintH/2 + 1;
+      rail.add(new K.Rect({x:start-1,y:y-1,width:count*step+.4,height:side+2,cornerRadius:5*scale,
+        fill:'#080f1c',listening:false}));
+      for (let i=0; i<count; i++) {
+        const fx=shown[i], x=start+i*step;
+        const stroke=TOKEN_EFFECT_TONE_RING[fx?.tone] || '#94a3b8';
+        rail.add(new K.Rect({x,y,width:side,height:side,cornerRadius:4*scale,
+          fill:fx?tokenEffectTint(fx.color):'#25344c',stroke,strokeWidth:1,listening:false}));
+        // Les glyphes colorés ont une chasse plus large que le corps du texte
+        // sur Windows. Une boîte serrée avec wrap:none masque l'icône entière.
+        rail.add(new K.Text({x:x-side*.5,y,width:side*2,height:side,text:fx?.icon || `+${overflow}`,
+          fontSize:side*(fx?.icon ? .76 : .55),fontStyle:fx?.icon?'normal':'bold',
+          align:'center',verticalAlign:'middle',fill:'#fff',fontFamily:'"Segoe UI Emoji","Apple Color Emoji",sans-serif',listening:false,wrap:'none'}));
+        if (fx?.turnsLeft === 1) {
+          rail.add(new K.Line({points:[x+3*scale,y+side,x+side-3*scale,y+side],stroke:'#ffc054',
+            strokeWidth:2.6*scale,lineCap:'round',listening:false}));
         }
-      });
-      if(overflow){
-        const x=start+shown.length*gap;
-        rail.add(new K.Circle({x,y,radius,fill:'#334155',stroke:'#94a3b8',strokeWidth:1,listening:false}));
-        rail.add(new K.Text({x:x-radius,y:y-radius*.55,width:radius*2,height:radius*1.2,text:`+${overflow}`,
-          fontSize:6.6*scale,fontStyle:'bold',align:'center',fill:'#fff',listening:false}));
       }
-      counters.forEach(node=>rail.add(node));
-      g.add(rail);
+      markers.add(rail);
     };
     addEffectRail('detailed',size>=2?5:3);
     addEffectRail('standard',2);
+  }
+  if (effects.length) {
     const negative=effects.some(effect=>effect.tone==='negative');
-    g.add(new K.Circle({x:0,y:-ringRadius,radius:4.2*scale,fill:negative?'#ef4444':'#22c55e',
-      stroke:'rgba(4,7,12,.9)',strokeWidth:1.5,visible:false,listening:false,name:'effect-compact'}));
+    markers.add(new K.Circle({x:0,y:-ringRadius,radius:5*scale,fill:negative?'#fb7185':'#5fe7bc',
+      stroke:'#070e19',strokeWidth:1.75,visible:false,listening:false,name:'effect-compact'}));
   }
 
   // Un seul cartouche, réutilisé à tous les zooms. Il reste sur le calque
@@ -423,18 +432,18 @@ export function _buildTokenVisual(t, ld, condById, peerNames = [], canMoveInComb
 
   // La coche garde une taille lisible en vue d’ensemble. Elle appartient au
   // pion : le brouillard, les masquages et l’empilement s’appliquent aussi.
-  const done = new K.Group({ x:-ringRadius*.78, y:-ringRadius*.67,
+  const done = new K.Group({ x:-ringRadius*.78, y:0,
     visible:isTurnFinished(t, VS.session?.combat), listening:false, name:'turn-complete' });
   done.add(new K.Circle({ radius:9, fill:'#5fe7bc', stroke:'#081c22', strokeWidth:1.75 }),
     new K.Line({ points:[-4,0,-1.2,3,4.4,-3.1], stroke:'#072c25', strokeWidth:2.5, lineCap:'round', lineJoin:'round' }));
-  g.add(done);
-  _captions.set(g, {plate,bg,label,value,chip,number,ordinal,nameParts,typeColor,footprintW,footprintH,ringRadius,scale,done});
-
-  const stackX=-footprintW/2+1.5, stackY=-6.5*scale;
-  g.add(new K.Rect({ x:stackX, y:stackY, width:19*scale, height:13*scale, cornerRadius:6.5*scale,
+  markers.add(done);
+  const stackX=-footprintW/2+1.5, stackY=indicators.length ? -footprintH/2+20*scale : -6.5*scale;
+  _captions.set(g, {plate,bg,label,value,chip,number,ordinal,nameParts,typeColor,footprintW,footprintH,ringRadius,scale,
+    done,shield,markers,stackY,hasRail:indicators.length > 0});
+  markers.add(new K.Rect({ x:stackX, y:stackY, width:19*scale, height:13*scale, cornerRadius:6.5*scale,
     fill:'rgba(15,23,42,.95)', stroke:'#cbd5e1', strokeWidth:1,
     visible:false, listening:false, name:'stack-badge token-noncompact' }));
-  g.add(new K.Text({ x:stackX, y:stackY+2*scale, width:19*scale, height:9*scale, text:'×2',
+  markers.add(new K.Text({ x:stackX, y:stackY+2*scale, width:19*scale, height:9*scale, text:'×2',
     align:'center', fontSize:8*scale, fontStyle:'bold', fill:'#f8fafc',
     fontFamily:'Inter,sans-serif', visible:false, listening:false, name:'stack-count' }));
   if (vttLowFx()) _stripShadows(g);
@@ -449,8 +458,25 @@ export function layoutTokenCaption(shape, slot, zoom, selected, movement) {
   const ui = _captions.get(shape);
   if (!ui) return;
   const {plate,bg,label,value,chip,number,ordinal,nameParts,typeColor,footprintW,footprintH,ringRadius,scale} = ui;
-  const badgeScale = Math.max(.94, Math.min(1.38, .92 / zoom));
+  const front = !slot || slot.top;
+  if (ui.markers.visible() !== front) ui.markers.visible(front);
+  if (!front) { plate.hide(); return; }
+  const compact = zoom < .58;
+  const stacked = !compact && slot?.count > 1;
+  const height = 16;
+  const unit = Math.min(1.6, Math.max(scale*.88, Math.min(slot?.below ? 1.6 : 1.26, Math.round(20/zoom)/20)));
+  const y = Math.min(footprintH/2-(slot?.below ? height*.46 : height+1)*unit,ringRadius-height*unit*.37);
+  // Coche dans l'espace libre entre la rangée d'effets, la pile et le nom.
+  const bottom = (ui.hasRail && !compact ? y : stacked ? ui.stackY : 0) - 1;
+  const top = ui.hasRail && !compact ? (stacked ? ui.stackY + 13*scale + 1 : ui.stackY) : -footprintH/2 + 1;
+  const badgeScale = Math.min((bottom-top)/20, Math.max(.94, Math.min(1.38, .92 / zoom)));
+  const badgeY = Math.max(top+10*badgeScale, Math.min(bottom-10*badgeScale, ringRadius*(ui.hasRail && !compact ? .42 : -.55)));
   if (ui.done.scaleX() !== badgeScale) ui.done.scale({ x:badgeScale, y:badgeScale });
+  if (ui.done.y() !== badgeY) ui.done.y(badgeY);
+  const shieldScale = Math.min(1.15, Math.max(1, .87 / zoom));
+  if (ui.shield.scaleX() !== shieldScale) ui.shield.scale({ x:shieldScale, y:shieldScale });
+  const showShield = zoom >= (selected ? .43 : .58);
+  if (ui.shield.visible() !== showShield) ui.shield.visible(showShield);
   if (!slot?.top || zoom < (selected ? .29 : .45)) {
     plate.hide();
     return;
@@ -461,14 +487,13 @@ export function layoutTokenCaption(shape, slot, zoom, selected, movement) {
   const detail = zoom >= .82 || selected;
   const stat = down ? 'KO' : movement ? `${movement.remaining}/${movement.maximum}` : detail ? health : '';
   const tint = !down && movement ? movement.exhausted ? '#fdba74' : '#7dd3fc' : shape.getAttr('healthColor');
-  const unit = Math.min(1.6, Math.max(scale*.88, Math.min(slot.below ? 1.6 : 1.26, Math.round(20/zoom)/20)));
   const maxWidth = Math.min(154*unit, footprintW+(slot.left+slot.right)*CELL-4*unit);
   const key = [slot.left,slot.right,slot.below,selected,unit,detail,stat,tint].join('|');
   plate.show();
   if (ui.key === key) return;
   ui.key = key;
 
-  const fontSize = 11.5, height = 16, gap = 4;
+  const fontSize = 11.5, gap = 4;
   const measure = (str,weight) => _measureTokenText(str,weight,fontSize);
   const chipW = number ? Math.max(12,_measureTokenText(String(ordinal),800,10)+4) : 0;
   const left = chip ? chipW+5 : 4, right = 4;
@@ -486,7 +511,6 @@ export function layoutTokenCaption(shape, slot, zoom, selected, movement) {
   // Centrer sous le portrait si possible, sinon décaler dans l'espace libre.
   const x = Math.max(-footprintW/2-slot.left*CELL+2*unit,
     Math.min(-w*unit/2,footprintW/2+slot.right*CELL-(w+2)*unit));
-  const y = Math.min(footprintH/2-(slot.below ? h*.46 : h+1)*unit,ringRadius-h*unit*.37);
   plate.setAttrs({ x, y, scaleX:unit, scaleY:unit });
   bg.setAttrs({ width:w, height:h, cornerRadius:4, stroke:selected?'#facc58':typeColor+'aa', strokeWidth:1 });
   if (number) {

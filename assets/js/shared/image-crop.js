@@ -340,6 +340,7 @@ export function attachSelectionCrop({
   initialRatio = null,     // { w, h } pour un cadrage initial même en ratio libre.
   startFull = false,      // Optionnel : pas de recadrage implicite en mode libre.
   maxDisplayW = 400,
+  maxDisplayH = Infinity,
   showSizeOverlay = true,
   showGridlines = true,
   output = {},
@@ -532,7 +533,7 @@ export function attachSelectionCrop({
     const parentWidth = Math.max(0, (canvas.parentElement?.clientWidth || maxDisplayW) - 22);
     // En cadrage libre, un portrait très vertical doit rester manipulable
     // en entier. Seul le canevas affiché change, jamais la résolution sauvegardée.
-    const heightLimit = startFull && !ratio ? Math.max(150, window.innerHeight * .48) : Infinity;
+    const heightLimit = startFull && !ratio ? Math.max(150, window.innerHeight * .48) : maxDisplayH;
     const maxW = Math.min(maxDisplayW, parentWidth || maxDisplayW, s.natW, heightLimit * s.natW / s.natH);
     s.dispScale = maxW / img.naturalWidth;
     canvas.width = img.naturalWidth;
@@ -614,6 +615,7 @@ export function attachDropAndCrop({
   initialRatio = null,
   startFull = false,
   maxDisplayW = 400,
+  maxDisplayH = Infinity,
   showSizeOverlay = true,
   showGridlines = true,
   output = {},
@@ -646,7 +648,7 @@ export function attachDropAndCrop({
     if (cropWrapEl) cropWrapEl.style.display = 'block';
     renderCropping(dataUrl);
     cropper = attachSelectionCrop({
-      canvasId, dataUrl, ratio, initialRatio, startFull, maxDisplayW,
+      canvasId, dataUrl, ratio, initialRatio, startFull, maxDisplayW, maxDisplayH,
       showSizeOverlay, showGridlines, output,
     });
   };

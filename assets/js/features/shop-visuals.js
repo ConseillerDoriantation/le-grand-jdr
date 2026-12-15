@@ -57,6 +57,21 @@ const _SHOP_ICONS = {
   arrow: '<path d="M3 12h17m-7-7 7 7-7 7"/>',
   sort: '<path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4"/>',
   store: '<path d="m3 9 2-6h14l2 6a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0zm2 3v9h14v-9M9 9l1-6m5 6-1-6m-4 18v-5h4v5"/>',
+  armor: '<path d="M8 3 3 5l2 6 2 1-1 8 6 2 6-2-1-8 2-1 2-6-5-2a4 4 0 0 1-8 0Z M7 12l5 2 5-2M12 14v7M6 17l6 1 6-1"/>',
+  scroll: '<path d="M6 3a3 3 0 0 0-3 3v2h4M6 3h11a2 2 0 0 1 2 2v10M6 3a2 2 0 0 1 2 2v14a2 2 0 0 0 4 0v-3h10v2a3 3 0 0 1-3 3h-9M11 8h5m-5 4h3"/>',
+  dagger: '<path d="M3 21l6-6m-4-4 8 8m-6-6 7-7 7-3-3 7-7 7"/>',
+  rapier: '<path d="M3 21l6-6m-5-4 9 9M9 15 21 3M5 12q-5 7 3 8l3-2"/>',
+  orb: '<circle cx="12" cy="10" r="8"/><path d="M8 9a4 4 0 0 1 4-3m-4 11-2 4h12l-2-4"/>',
+  cloak: '<path d="M12 2C5 4 5 8 6 10L3 21h7l2-7 2 7h7l-3-11c1-3 0-6-6-8Zm-6 8 6 2 6-2m-9-2 3-2 3 2"/>',
+  leather: '<path d="m8 3-6 4 3 5 3-2-2 11h12l-2-11 3 2 3-5-6-4-4 5-4-5Zm-1 12h10M12 8v4"/>',
+  glove: '<path d="M8 21h9v-3l3-7V6a1.5 1.5 0 0 0-3 0v5-7a1.5 1.5 0 0 0-3 0v6-7a1.5 1.5 0 0 0-3 0v7-5a1.5 1.5 0 0 0-3 0v8l-3-3c-1-1-3 1-2 2l5 6Zm0-3h9"/>',
+  belt: '<rect x="2" y="8" width="20" height="8" rx="1"/><rect x="7" y="6" width="7" height="12" rx="1"/><path d="M11 12h3m3 0h.1m2.8 0h.1"/>',
+  potion: '<path d="M8 2h8m-6 0v6a7 7 0 1 0 4 0V2M6 13q3-2 6 0t6 0"/>',
+  bread: '<path d="M20 4Q16 0 8 8t-4 12q4 4 12-4t4-12ZM6 10l3 3m1-7 3 3m1-6 3 3M3 14l3 3"/>',
+  hide: '<path d="M3 5 7 2q5 5 10 0l4 3q-6 7 0 14l-4 3q-5-5-10 0l-4-3q6-7 0-14Z"/>',
+  chest: '<rect x="2" y="5" width="20" height="15" rx="3"/><rect x="10" y="10" width="4" height="5" rx="1"/><path d="M2 12h8m4 0h8M6 5v15M18 5v15"/>',
+  tool: '<path d="M21 5a6 6 0 0 1-7 8l-8 8a2 2 0 1 1-3-3l8-8a6 6 0 0 1 8-7l-4 4 2 2Z"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2.5 5.5L8 16l2.5-5.5z"/>',
 };
 export function _shopIcon(name, cls = 'shc-svg') {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${_SHOP_ICONS[name] || ''}</svg>`;
@@ -91,15 +106,7 @@ export function shopSymbol(item, template, category) {
   return _shopIcon(itemSymbolName(item, template, category), 'shc-symbol');
 }
 
-// Les planches sont locales. Aucun champ d'inventaire et aucun téléversement
-// pour une illustration par défaut. Les visuels du MJ ont toujours la priorité.
-const MOTIFS = [
-  'sword', 'bow', 'axe', 'wand', 'armor', 'crown', 'boots', 'shield',
-  'ring', 'pendant', 'flask', 'mana', 'book', 'scroll', 'gem', 'bag',
-  'hammer', 'dagger', 'rapier', 'orb', 'cloak', 'leather', 'glove', 'belt',
-  'potion', 'leaf', 'food', 'bread', 'cube', 'hide', 'key', 'chest',
-];
-
+// Pictogrammes par défaut ; les illustrations choisies par le MJ restent prioritaires.
 export function shopMotif(item = {}, template = item.template, category = {}) {
   const name = _norm([item.nom, item.format, item.typeArme, item.slotBijou].filter(Boolean).join(' '));
   if (/bouclier|pavois/.test(name)) return 'shield';
@@ -124,8 +131,5 @@ export function shopMotif(item = {}, template = item.template, category = {}) {
 }
 
 export function shopPicture(item, template, category) {
-  const motif = shopMotif(item, template, category);
-  const index = MOTIFS.indexOf(motif);
-  if (index < 0) return shopSymbol(item, template, category);
-  return `<span class="sh-illustration${index >= 16 ? ' is-extra' : ''}" aria-hidden="true" style="--art-x:${index % 4};--art-y:${Math.floor(index / 4) % 4}"></span>`;
+  return _shopIcon(shopMotif(item, template, category), 'shc-symbol');
 }

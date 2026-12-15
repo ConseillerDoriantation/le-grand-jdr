@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { equippedBuildNames, syncInventoryLoadouts } from '../assets/js/shared/equipment-utils.js';
 
 import {
   atelierApplyBuild,
   atelierOwnedSlots,
+  atelierEquipPlan,
   atelierCompactSlots,
   atelierGainScore,
   atelierNetCost,
@@ -62,4 +64,80 @@ test('atelier: le score de gain respecte les pondérations du handoff', () => {
 test('atelier: le coût net applique la reprise seulement si demandée', () => {
   assert.deepEqual(atelierNetCost({ purchase: 100, resaleCredit: 35, resale: true }), { gross: 100, credit: 35, net: 65 });
   assert.deepEqual(atelierNetCost({ purchase: 100, resaleCredit: 35, resale: false }), { gross: 100, credit: 0, net: 100 });
+});
+
+
+const right = 'Main principale', left = 'Main secondaire';
+const oneHand = (itemId, bonus = 0) => ({
+  itemId, template:'arme', nom:itemId, mains:'1 main', degats:'1d6', statBonuses:{ force:bonus },
+});
+function wearing(inventaire) {
+  return {
+    equipement:{ [right]:{ ...inventaire[0],sourceInvIndex:0 }, [left]:{ ...inventaire[1],sourceInvIndex:1 } },
+    inventaire, activeBuildId:'été', builds:[{ id:'été', name:'Été' },{id:'piste',name:'Piste'}],
+    or:100, pvActuels:4, pmActuels:3,
+  };
+}
+
+test('essayage : une permutation équipe les deux bons exemplaires sans modifier le personnage', () => {
+  const c = wearing([oneHand('A'),oneHand('B',3)]);
+  const initial = structuredClone(c);
+  const plan = atelierEquipPlan(c, { [right]:'A',[left]:'B' }, { [right]:'B',[left]:'A' });
+  assert.equal(plan.error, undefined);
+  assert.equal(plan.changes.length, 2);
+  assert.equal(plan.equipement[left].sourceInvIndex, 0);
+  assert.equal(plan.equipement[right].sourceInvIndex, 1);
+  assert.deepEqual(c,initial);
+});
+
+test('essayage : équipement à deux mains et rangement de la pièce secondaire sont indissociables', () => {
+  const c = wearing([oneHand('A'),oneHand('B'),{...oneHand('C'),mains:'2 mains'}]);
+  const equipped = { [right]:'A',[left]:'B' };
+  const effective = { [right]:'C',[left]:null };
+  const plan = atelierEquipPlan(c, equipped, effective);
+  assert.equal(plan.changes.length, 2);
+  assert.equal(plan.equipement[right].sourceInvIndex, 2);
+  assert.ok(!(left in plan.equipement));
+  assert.equal(c.inventaire.length, 3);
+  assert.ok(atelierEquipPlan(c, equipped, { [right]:'A',[left]:'C' }).error);
+  assert.ok(atelierEquipPlan(c, equipped, { [right]:'C',[left]:'B' }).error);
+});
+
+test('essayage : ni article fictif, ni copie d’un exemplaire, ni remplacement d’une pièce manuelle', () => {
+  const c = wearing([oneHand('A'),oneHand('B')]);
+  const equipped = { [right]:'A',[left]:'B' };
+  const duplicate = { [right]:'B',[left]:'B' };
+  for (const goal of [duplicate, { [right]:'C',[left]:null }, { ...equipped, K:'B' }, { ...equipped, Torse:'A', [right]:null }]) {
+    const plan = atelierEquipPlan(c, equipped, goal);
+    assert.ok(plan.error);
+    assert.equal(plan.equipement,undefined);
+  }
+  c.equipement.Tête = { nom:'Pièce historique' };
+  assert.match(atelierEquipPlan(c, {...equipped,Tête:'@equip:Tête'}, {...equipped,Tête:null}).error,/sac/);
+});
+
+test('essayage : un exemplaire déjà porté conserve ses améliorations, même avec un ancien index', () => {
+  const c = wearing([oneHand('A'),oneHand('B',3),oneHand('B')]);
+  c.equipement[left].sourceInvIndex = 99;
+  const plan = atelierEquipPlan(c,{ [right]:'A',[left]:'B' },{ [right]:'B',[left]:'B' });
+  assert.equal(plan.equipement[left].sourceInvIndex,1);
+  assert.equal(plan.equipement[right].sourceInvIndex,2);
+  assert.equal(c.equipement[left].sourceInvIndex,99);
+  assert.ok(!JSON.stringify(plan.equipement).includes('data:image/'));
+});
+
+test('boutique : céder un exemplaire commun à deux builds conserve le second exemplaire et les pièces manuelles', () => {
+  const c = wearing([oneHand('A',1), oneHand('A',3)]);
+  const manual = { nom:'A', sourceInvIndex:null, effet:'Manuel' };
+  c.builds[1].equipement = { [left]:c.equipement[right], [right]:c.equipement[left], Torse:manual };
+  assert.deepEqual(equippedBuildNames(c,0), ['Été','Piste']);
+  const initial = structuredClone(c);
+  const updated = syncInventoryLoadouts(c,[0]);
+  assert.equal(updated.equipement[left].sourceInvIndex,0);
+  assert.equal(updated.equipement[right],undefined);
+  assert.equal(updated.builds[1].equipement[left],undefined);
+  assert.equal(updated.builds[1].equipement[right].sourceInvIndex,0);
+  assert.equal(updated.builds[1].statsBonus.force,3);
+  assert.deepEqual(updated.builds[1].equipement.Torse,manual);
+  assert.deepEqual(c,initial);
 });

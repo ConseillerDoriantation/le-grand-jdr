@@ -89,6 +89,17 @@ test('le VTT ne charge le catalogue complet du bestiaire que si son onglet est o
   assert.match(tray, /tab === 'bestiary'[\s\S]*_loadBestiaryCatalog\(\)/);
 });
 
+test('consulter ou distribuer le butin ne charge pas la boutique du MJ', () => {
+  const loot = readSource(new URL('../assets/js/features/vtt/vtt-loot.js', import.meta.url));
+  const open = loot.slice(loot.indexOf('function _vttToggleLoot('), loot.indexOf('function _lootQtyEntry('));
+  assert.match(open, /_ensureLootListener/);
+  assert.doesNotMatch(open, /_ensureShopCache|loadShopData|loadCollection/);
+  assert.match(loot, /getCachedCollection\('shop'\) \|\| await readShopIndex/);
+  assert.match(loot, /if \(!items\) items = await loadCollection\('shop'/);
+  assert.match(loot, /await getShopItemById\(b.itemId\)/);
+  assert.match(loot, /_quickDeposits.has\(itemId\)/);
+});
+
 test('le journal MJ ne lit pas deux fois quatre-vingts messages pour en afficher quatre-vingts', () => {
   assert.match(vttChat, /_PUBLIC_LOG_LIMIT = 60/);
   assert.match(vttChat, /_GM_LOG_LIMIT = 20/);
@@ -168,8 +179,10 @@ test('2e passe : présence, notes, accusés de lecture et KO ennemi sans écritu
   assert.match(vtt, /void _msFlushNoteDrafts\(\);/);
   // Chat : accusé de lecture seulement s'il y a un message plus récent.
   assert.match(chat, /if \(latest <= saved\) return;/);
-  // Ennemi à 0 PV : PV + « Inconscient » (+ suivi `sauf` + usages riposte/zero) dans le même updateDoc.
-  assert.match(vtt, /\{ hp:newHp, \.\.\.\(downedConds \? \{ conditions: downedConds \} : \{\}\), \.\.\.\(_dmgTypesPatch \|\| \{\}\), \.\.\.\(_usePatch \|\| \{\}\) \}/);
+  // Ennemi à 0 PV : PV, inconscience, blocage de régénération et riposte dans le même impact.
+  assert.match(vtt, /const reactionPatch = reactions\.patch\(\);/);
+  assert.match(vtt, /\{ hp:newHp, \.\.\.\(downedConds \? \{ conditions: downedConds \} : \{\}\), \.\.\.reactionPatch \}/);
+  assert.match(vtt, /targetWrite = writeImpact\(_tokRef\(curTgtData\.id\), patch\)/);
   assert.match(vtt, /\.\.\.\(downed \? \{ conditions: downed \} : \{\}\) \}\);/);
 });
 
@@ -256,8 +269,9 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   // Joueur : session, scènes et présence pausables ; le MJ les garde (logique de repos court, auto-synchro).
   assert.match(vtt, /const stop = onSnapshot\(_sesRef\(\)[^\n]*\n\s*return \(\) => \{ stop\(\); playerPages\?\.pause\(\); \};\n\s*\}, \{ pausable: !STATE\.isAdmin \}\);/);
   assert.match(vtt, /const key = catalogKey\('pages'\)[\s\S]*?gmSceneFeed\([\s\S]*?watchTableCatalog\(key/);
-  assert.match(vtt, /if \(startingScene \|\| isSceneReelOpen\(\) \|\| hasTableCatalog\(key\)\) feed\.expand\(\)/);
-  assert.match(vtt, /_gmScenes\?\.sync\(VS\.session\.activePageId\)/);
+  assert.match(vtt, /if \(isSceneReelOpen\(\) \|\| hasTableCatalog\(key\)\) feed\.expand\(\);\s*else if \(startingScene\) feed\.sync\(startingScene\);/);
+  assert.match(vtt, /const requestedScene = _tableReturn\?\.scene \|\| sceneRoute\?\.\[1\]/);
+  assert.match(vtt, /_gmScenes\?\.sync\(requestedScene \|\| VS\.session\.activePageId\)/);
   assert.match(vtt, /_baseTokenUnsubs\.push\(watchTableCatalog\(catalogKey\(type\)/);
   assert.match(vtt, /STATE\.isAdmin \? null : playerSceneFeed\(\(id, publish\) => \{\s*return onSnapshot\(_pgRef\(id\)/);
   assert.match(vtt, /_watchVttStream\(\(\) => \{ _startPresence\(\(\) => _onlinePlayers\?\.schedule\(\)\); return _resetPresence; \}, \{ pausable: !STATE\.isAdmin \}\)/);

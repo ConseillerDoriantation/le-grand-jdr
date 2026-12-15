@@ -1674,8 +1674,8 @@ input[type=number].input-field::-webkit-outer-spin-button {
    MODAL DE SORT — Parcours guidé (refonte anti-cockpit)
 ═══════════════════════════════════════════════════════════ */
 body .modal:has(.sh-admin-modal.is-spell) {
-  max-width: min(1180px, 96vw) !important;
-  width: min(1180px, 96vw) !important;
+  max-width: min(var(--forge-width, 1180px), 96vw) !important;
+  width: min(var(--forge-width, 1180px), 96vw) !important;
   padding: 0 !important;
   overflow: hidden;
   /* Chaîne flex : la forge est BORNÉE par le .modal (sinon son pied dépasse le clip). */
@@ -8993,10 +8993,7 @@ body .modal:has(.cr) > #modal-body { padding: 0 !important; height: auto !import
 /* Coût des runes (config MJ) --------------------------------------------- */
 
 /* Classic spell editor --------------------------------------------------- */
-.sh-admin-modal.is-classic-spell {
-  width: min(1040px, calc(100vw - 28px));
-  max-height: min(900px, calc(100vh - 24px));
-}
+body .modal:has(.sh-admin-modal.is-classic-spell) { --forge-width: 1040px; }
 .classic-spell-layout {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 300px;
@@ -9057,7 +9054,7 @@ body .modal:has(.cr) > #modal-body { padding: 0 !important; height: auto !import
 .classic-spell-grid.is-compact { grid-template-columns: 1fr; }
 .classic-spell-span-2 { grid-column: 1 / -1; }
 .classic-spell-unit { position: relative; display: block; }
-.classic-spell-unit input { padding-right: 52px; }
+.classic-spell-unit input.input-field[type="number"] { width: 100%; max-width: none; padding-right: 52px; }
 .classic-spell-unit > span {
   position: absolute;
   top: 50%;

@@ -8,6 +8,17 @@ export const DAMAGE_INTERACTIONS = {
 export const DAMAGE_RELATIONS = ['Absorption', 'Immunité', 'Résistance', 'Faiblesse']
   .map(name => ({ name, ...DAMAGE_INTERACTIONS[name] }));
 
+// Un type de dégâts n’appartient qu’à une seule famille, réelle ou estimée.
+export function changeInteraction(data, type, key) {
+  const patch = {};
+  for (const {key:k} of DAMAGE_RELATIONS) {
+    const current = Array.isArray(data?.[k]) ? data[k] : [];
+    patch[k] = current.filter(id => id !== type);
+    if (k === key) patch[k].push(type);
+  }
+  return patch;
+}
+
 export function previewDamageInteraction(typeId, beast) {
   if (!beast) return null;
   const id = typeId || 'physique';

@@ -270,7 +270,7 @@ export function buildEquippedItemFromInventory(slot, item, invIndex) {
     ...copyStatBonuses(item),
     ...copyDerivedEquipmentFields(item),
     sourceInvIndex: invIndex,
-    itemId: item.itemId || '',
+    itemId: item.itemId || item.shopItemId || '',
   };
 
   if (isWeapon) {
@@ -532,18 +532,20 @@ export function getArmorSetData(c = {}) {
 // nom) et on le retrouve si besoin → la surbrillance "équipé" et le déséquipement
 // à la vente ciblent toujours la BONNE entrée (bug : un matériau marqué équipé à la
 // place des bottes). Retourne Map<slot, index>.
-export function resolveEquippedInventoryIndices(c) {
+export function resolveEquippedInventoryIndices(c, { linkedOnly = false } = {}) {
   const inv = Array.isArray(c?.inventaire) ? c.inventaire : [];
   const result  = new Map();
   const claimed = new Set();
   const sameItem = (entry, eq) => {
     if (!entry || !eq) return false;
-    if (eq.itemId && entry.itemId) return entry.itemId === eq.itemId;
+    const id = eq.itemId || eq.shopItemId, ref = entry.itemId || entry.shopItemId;
+    if (id && ref) return ref === id;
     return (entry.nom || '') === (eq.nom || '');
   };
   Object.entries(c?.equipement || {}).forEach(([slot, eq]) => {
     if (!eq?.nom) return;
     const raw = eq?.sourceInvIndex;
+    if (linkedOnly && (raw == null || raw === '') && !eq.itemId && !eq.shopItemId) return;
     let idx = Number.isInteger(raw) ? raw : parseInt(raw, 10);
     // 1) indice mémorisé valide ET pointant bien sur le bon objet, pas déjà pris
     if (!(Number.isInteger(idx) && idx >= 0 && !claimed.has(idx) && sameItem(inv[idx], eq))) {
@@ -568,7 +570,7 @@ export function getEquippedSourceItem(c, slot, fallback = null) {
 
 // ── Synchronisation équipement après mutation inventaire ─────────────────────
 
-export function syncEquipmentAfterInventoryMutation(c, removedIndices = []) {
+export function syncEquipmentAfterInventoryMutation(c, removedIndices = [], options) {
   const removed = [...new Set((removedIndices || [])
     .map(v => Number.isInteger(v) ? v : parseInt(v, 10))
     .filter(v => Number.isInteger(v) && v >= 0))].sort((a, b) => a - b);
@@ -586,7 +588,7 @@ export function syncEquipmentAfterInventoryMutation(c, removedIndices = []) {
   let changed       = false;
 
   // Index COURANT réel de chaque slot (par identité) — ignore un sourceInvIndex périmé.
-  const resolved = resolveEquippedInventoryIndices(c);
+  const resolved = resolveEquippedInventoryIndices(c, options);
 
   Object.entries(currentEquip).forEach(([slot, item]) => {
     const srcIdx = resolved.has(slot) ? resolved.get(slot) : -1;
@@ -615,4 +617,43 @@ export function syncEquipmentAfterInventoryMutation(c, removedIndices = []) {
   if (JSON.stringify(prevStats) !== JSON.stringify(statsBonus)) changed = true;
 
   return { equipement: nextEquip, statsBonus, changed, removedSlots };
+}
+
+function activeLoadoutIndex(c) {
+  return Math.max(0, c.builds.findIndex(build => build && build.id === c.activeBuildId));
+}
+
+// Pour signaler les conséquences d'une reprise ou d'un démontage avant le clic.
+export function equippedBuildNames(c, invIndex) {
+  if (!c?.inventaire?.[invIndex]) return [];
+  const builds = Array.isArray(c.builds) && c.builds.length ? c.builds : [{ name:'Principal' }];
+  const active = builds === c.builds ? activeLoadoutIndex(c) : 0;
+  return builds.flatMap((build, index) => {
+    const equipement = index === active ? c.equipement : build?.equipement;
+    const worn = resolveEquippedInventoryIndices({ equipement, inventaire:c.inventaire }, { linkedOnly:true });
+    if (![...worn.values()].includes(invIndex)) return [];
+    return [build?.name || build?.nom || (index ? `Build ${index+1}` : 'Principal')];
+  });
+}
+
+// À appeler AVANT de retirer les exemplaires du sac : le même index peut
+// servir dans plusieurs builds. Les données des builds non touchés restent
+// intactes et chaque build conserve ses propres emplacements et réglages.
+export function syncInventoryLoadouts(c, removedIndices = []) {
+  const options = { linkedOnly:true };
+  const active = syncEquipmentAfterInventoryMutation(c, removedIndices, options);
+  if (!Array.isArray(c.builds) || !c.builds.length) return active;
+
+  const activeIndex = activeLoadoutIndex(c);
+  let changed = active.changed;
+  const builds = c.builds.map((build, index) => {
+    if (!build || (index !== activeIndex && !build.equipement)) return build;
+    const sync = index === activeIndex ? active : syncEquipmentAfterInventoryMutation({
+      inventaire:c.inventaire, equipement:build.equipement, statsBonus:build.statsBonus,
+    }, removedIndices, options);
+    if (!sync.changed) return build;
+    changed = true;
+    return { ...build, equipement:sync.equipement, statsBonus:sync.statsBonus };
+  });
+  return changed ? { ...active, builds } : active;
 }

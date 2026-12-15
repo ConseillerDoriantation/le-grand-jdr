@@ -137,7 +137,7 @@ const FEATURE_CSS = {
   admin:      ['admin.css'],
   statistiques: ['admin.css', 'stats.css'],
   npcs:       ['characters.css', 'sheet-library.css', 'npcs.css'],
-  story:      ['histoire.css', 'chapter.css'],
+  story:      ['histoire.css'],
   histoire:   ['histoire.css'],
   // Composant modal partagé `.mn-*` (hero/champs/footer) défini dans histoire.css
   // et réutilisé par ces pages → sinon leur modale s'affiche sans style.
@@ -199,6 +199,8 @@ export function hasUnsavedPageChanges(root = document) {
 }
 
 export async function confirmDiscardUnsavedChanges() {
+  const editor = document.getElementById('hist-editor');
+  if (editor?.__saveBeforeLeave && !await editor.__saveBeforeLeave()) return false;
   if (!hasUnsavedPageChanges()) return true;
   if (!_leaveGuardPromise) {
     _leaveGuardPromise = confirmModal(

@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allotFairLoot, drawCreatureLoot } from '../assets/js/shared/loot-draw.js';
+import { allotFairLoot, drawCreatureLoot, lootChancePercent, rollLootFormula } from '../assets/js/shared/loot-draw.js';
+
+test('Aperçu de butin : mêmes bornes que la table, sans jet et sans modifier la créature', t => {
+  t.mock.method(Math, 'random', () => { throw Error('jet pendant un aperçu'); });
+  for (const [value, lo, hi] of [['1d6+3',4,9],['2d8-6',0,10],['7-2',2,7],['20',20,20],['',0,0]]) {
+    assert.equal(rollLootFormula(value, { minimum:true }),lo);
+    assert.equal(rollLootFormula(value, { maximum:true }),hi);
+  }
+  assert.deepEqual([undefined, 0, '0%', '15', '42%', '150%', '-7'].map(lootChancePercent),[100,0,0,15,42,100,0]);
+});
 
 test('Tout : or et quantités minimums par créature, même sans objets et sans jet caché', t => {
   t.mock.method(Math, 'random', () => { throw Error('jet inattendu'); });

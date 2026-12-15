@@ -12,19 +12,22 @@ import { _esc, foldText, plural } from '../../shared/html.js';
 import { statsRollContext, recordSavingThrow } from '../../shared/stats.js';
 import { showNotif } from '../../shared/notifications.js';
 import { DAMAGE_INTERACTIONS } from '../../shared/damage-profile.js';
-import { onSnapshot, query, orderBy, limit, doc, setDoc, serverTimestamp } from '../../config/firebase.js';
-import { watchTableCatalog, hasTableCatalog } from '../../data/table-catalog-streams.js';
+import { db, writeBatch, onSnapshot, query, orderBy, limit, doc, setDoc, serverTimestamp } from '../../config/firebase.js';
+import { watchTableCatalog, hasTableCatalog, releaseIdleTableCatalog } from '../../data/table-catalog-streams.js';
 import { _logCol, _logGmCol } from './vtt-refs.js';
 import { _vttPanelError } from './vtt-utils.js';
-import { _findUsableReactiveShield, _canControlToken, _vttPatchTokenOptimistically, _vttNotifyChatMessage } from './vtt.js'; // circ. (combat)
+import { _settledUndo, _findUsableReactiveShield, _canControlToken, _vttPatchTokenOptimistically, _vttNotifyChatMessage } from './vtt.js'; // circ. (combat)
+import { reactiveHits, shieldLoss } from './vtt-action-effects.js';
 import { _applyEmotes } from './vtt-emotes.js'; // leaf émotes
 import { _live } from './vtt-effective.js';
+import { estimatedAttackDefense } from './vtt-defense.js';
+import { paintObservedRolls } from './vtt-carnet.js';
 import { _STAT_COLOR } from './vtt-constants.js';
 import { isMyTableRoll, combatTargetResourceVisibility, trackedCombatResourceValues, visibleCombatDamage } from './vtt-chat-visibility.js';
-import { combatHpDeltas, replayCombatHpEstimates } from './vtt-hp-estimates.js';
+import { combatHpDeltas, combatHpHistory, previousCombatHp, reconcileCombatHpWindow, replayCombatHpEstimates } from './vtt-hp-estimates.js';
 import { removedCharacterRefs, redactRemovedCharacterFromLog } from '../../shared/character-removal.js';
 import { formatClock, signedNumber as _signed } from '../../shared/format.js';
-import { checkModeLabel } from './vtt-checks.js';
+import { checkModeLabel, checkInvitation, checkReplies } from './vtt-checks.js';
 import { actionCosts, castPresentation, rollDistinction } from './vtt-chat-result.js';
 import { spellCostRes } from '../characters/spells-calc.js';
 
@@ -42,8 +45,11 @@ let _logMain    = [];   // log public (vttLog) — dernier snapshot
 let _logGm      = [];   // jets cachés (vttLogGm) — uniquement abonné côté MJ
 const _optimisticLogs = new Map();
 const _optimisticTimers = new Map();
-const _hpEventLogs = new Map(); // conserve les actions sorties des 80 derniers messages pendant la visite
-let _chatPortraitSignature = '';
+const _hpEventLogs = new Map();
+const HP_HISTORY_KEY = 'vtt:pv-estimes:v1';
+let _lastHpHistory = null;
+let _chatPortraitSignature = [];
+const _chatArmorEstimates = new Map();
 const _PUBLIC_LOG_LIMIT = 60;
 const _GM_LOG_LIMIT = 20;
 const _RENDERED_LOG_LIMIT = 80;
@@ -95,7 +101,25 @@ function _chatTargetPortrait(target, tokenId = null) {
   return _entityPortrait(token) || target?.targetImage || target?.defenderImage || null;
 }
 
-function _currentChatPortraitSignature() {
+function _availableShields(messages) {
+  const available = new Map(), picks = new Map();
+  const eligible = reactiveHits(messages,VS.session?.combat);
+  for (const m of messages) {
+    if (!eligible.has(m.id)) continue;
+    const dtok = VS.tokens[m.defenderTokenId]?.data;
+    if (!dtok || !(STATE.isAdmin || _canControlToken(dtok))) continue;
+    const rank = m.attackerRank || 'classique';
+    const key = dtok.id + ':' + rank;
+    if (!picks.has(key)) picks.set(key, _findUsableReactiveShield(dtok,rank));
+    const pick = picks.get(key);
+    if (!pick) continue;
+    const hp = Math.min(shieldLoss(m),pick.missing);
+    if (hp > 0) available.set(m.id,{ name:pick.spell.nom || 'Bouclier réactif', hp, price:pick.price });
+  }
+  return available;
+}
+
+function _currentChatPortraitSignature(shields = _availableShields(_chatMsgs)) {
   return (_chatMsgs || []).flatMap(message => {
     const source = message?.sourceTokenId
       ? _chatTargetPortrait(message, message.sourceTokenId)
@@ -104,10 +128,24 @@ function _currentChatPortraitSignature() {
       return [source, ...(message.targets || []).map(target => _chatTargetPortrait(target, target?.tokenId) || '')];
     }
     if (message?.type === 'attack') {
-      return [source, _chatTargetPortrait(message, message.defenderTokenId || message.tokenId) || ''];
+      const pick = shields.get(message.id);
+      return [source, _chatTargetPortrait(message, message.defenderTokenId || message.tokenId) || '',
+        pick?.name, pick?.price, pick?.hp];
     }
     return [source];
-  }).join('|');
+  }); // comparer les références sans concaténer de gros portraits en base64
+}
+
+// Le carnet peut arriver après le journal. Ne réexaminer que les espèces
+// des jets visibles ; les ajustements eux-mêmes restent datés du jet.
+export function refreshChatArmorEstimates() {
+  if (STATE.isAdmin) return;
+  for (const [id, value] of _chatArmorEstimates) {
+    if ((VS.bstTracker?.[id]?.caEstimee ?? null) !== value) {
+      _renderChatLog(_chatMsgs);
+      return;
+    }
+  }
 }
 
 // Les abonnements du chat peuvent répondre avant ceux des fiches/tokens. Une
@@ -116,7 +154,7 @@ function _currentChatPortraitSignature() {
 export function _vttRefreshChatPortraits() {
   if (!document.getElementById('vtt-chat-log') || !_chatMsgs.length) return;
   const signature = _currentChatPortraitSignature();
-  if (signature === _chatPortraitSignature) return;
+  if (signature.length === _chatPortraitSignature.length && signature.every((url,i) => url === _chatPortraitSignature[i])) return;
   _chatPortraitSignature = signature;
   _renderChatLog(_chatMsgs);
 }
@@ -193,53 +231,65 @@ export function _vttResetCombatHpLog() {
   _logGm = [];
   _chatReplyTo = null;
   _chatLastNewestId = null;
-  _chatPortraitSignature = '';
+  _chatPortraitSignature = [];
+  _chatArmorEstimates.clear();
 }
 
-export function _vttRefreshCombatHpEstimates() {
+export function _vttRefreshCombatHpEstimates(syncVitals = true, receivedLog = false) {
   if (STATE.isAdmin) return;
+  const reveal = receivedLog && VS.awaitingCombatLog;
+  if (reveal) VS.awaitingCombatLog = false;
   const previous = new Map(VS.combatHpEstimates);
   const next = replayCombatHpEstimates(_hpEventLogs.values(), VS.tokens, VS.bstTracker);
   VS.combatHpEstimates.clear();
   next.forEach((value, id) => VS.combatHpEstimates.set(id, value));
-  for (const id of new Set([...previous.keys(), ...next.keys()])) {
-    if (previous.get(id)?.current !== next.get(id)?.current || previous.get(id)?.max !== next.get(id)?.max) {
-      _vttPatchTokenOptimistically(id, {});
+  const affected = new Set([...previous.keys(), ...next.keys()]);
+  if (reveal) {
+    // Une créature sans dégât ne figure pas dans les estimations rejouées.
+    // Ne dévoiler son maximum estimé qu'une fois le journal disponible.
+    for (const [id, entry] of Object.entries(VS.tokens)) {
+      if (entry.data?.type === 'enemy' && entry.data.beastId && entry.shape) affected.add(id);
+    }
+  }
+  for (const id of affected) {
+    if (reveal || previous.get(id)?.current !== next.get(id)?.current || previous.get(id)?.max !== next.get(id)?.max) {
+      _vttPatchTokenOptimistically(id, {}, syncVitals);
     }
   }
 }
 
-function _rememberCombatHpLogs(logs) {
+function _rememberCombatHpLogs(logs, syncVitals = false, receivedLog = false) {
   if (STATE.isAdmin) return;
   for (const log of logs) {
-    if (log?.id && (log.type === 'attack' || log.type === 'attack-multi')) {
-      _hpEventLogs.set(log.id, { createdAt: log.createdAt, deltas: combatHpDeltas(log) });
-    }
+    if (!log?.id) continue;
+    const deltas = combatHpDeltas(log);
+    if (deltas.length) _hpEventLogs.set(log.id, { createdAt:log.createdAt, deltas });
+    else _hpEventLogs.delete(log.id);
   }
-  _vttRefreshCombatHpEstimates();
+  _vttRefreshCombatHpEstimates(syncVitals, receivedLog);
 }
 
 // Firestore peut avoir déjà placé un callback dans la file microtask lorsque
 // unsubscribe() est appelé. Le wrapper invalide d'abord l'abonnement côté VTT :
 // aucun snapshot ni refus tardif ne doit alors modifier l'UI ou polluer la
 // console pendant une navigation / déconnexion.
-function _journalKey(channel) {
-  return JSON.stringify([STATE.adventure?.id, STATE.user?.uid, 'journal', !!STATE.isAdmin, channel]);
+function _journalKey(channel, full = _chatWindow?.full ?? true) {
+  return JSON.stringify([STATE.adventure?.id, STATE.user?.uid, 'journal', !!STATE.isAdmin, channel, full]);
 }
 
 function _watchWhileActive(channel, source, onNext, onError) {
   let active = true;
   const receive = snapshot => { if (active) onNext(snapshot); };
   const error = cause => { if (active) onError(cause); };
-  // L'aperçu est coupé immédiatement quand l'historique prend le relais.
-  // Pour la fenêtre complète, garder uniquement un flux confirmé, au plus
-  // 20 s et moins de quatre changements pendant une consultation de fiche.
-  const unsubscribe = _chatWindow.full
-    ? watchTableCatalog(_journalKey(channel), (next, fail) => onSnapshot(source, next, fail), receive, error, 20_000)
-    : onSnapshot(source, receive, error);
-  return () => {
+  // Les deux tailles ont des clés différentes. Garder au plus 20 s le flux
+  // confirmé pendant un aller-retour sur une fiche, jamais deux en parallèle.
+  if (_chatWindow.full) releaseIdleTableCatalog(_journalKey(channel, false));
+  const unsubscribe = watchTableCatalog(_journalKey(channel),
+    (next, fail) => onSnapshot(source, { includeMetadataChanges:channel === 'public' }, next, fail),
+    receive, error, 20_000);
+  return (immediate = false) => {
     active = false;
-    unsubscribe();
+    unsubscribe(immediate);
   };
 }
 
@@ -284,9 +334,7 @@ export function _vttDiscardOptimisticCombatLog(id) {
   _rebuildChatLog();
 }
 
-/** Publie n'importe quel résultat d'action VTT sans faire attendre son rendu.
- * Le listener remplace ensuite l'entrée locale grâce au même id Firestore. */
-export async function _vttPublishOptimisticLog(payload, { errorMessage = 'L’action a été appliquée, mais son message n’a pas pu être enregistré.' } = {}) {
+function _prepareTableLog(payload) {
   // Round de combat au moment du log (0 hors combat). Sert à borner la réaction
   // Bouclier réactif au round courant : le joueur peut annuler n'importe quel coup
   // du round en cours, pas seulement le dernier (cf. _rebuildChatLog / _vttShieldCancelAttack).
@@ -299,9 +347,17 @@ export async function _vttPublishOptimisticLog(payload, { errorMessage = 'L’ac
         statsSessionDate: VS.session.statsSessionDate || '',
       }
     : { round: _logRound, ...payload };
+  if (payload.type === 'attack' && VS.session?.combat?.turnEpoch != null) {
+    sessionPayload.hitEpoch = VS.session.combat.turnEpoch;
+  }
   const saveContext = payload.type === 'save' || payload.type === 'concentration-save' ? statsRollContext() : null;
   if (saveContext) sessionPayload.statsSave = true;
-  const logRef = doc(_logCol());
+  return { logRef:doc(_logCol()), sessionPayload, saveContext };
+}
+
+/** Publie un résultat d'action sans attendre pour l'afficher. */
+export async function _vttPublishOptimisticLog(payload, { errorMessage = 'L’action a été appliquée, mais son message n’a pas pu être enregistré.' } = {}) {
+  const { logRef, sessionPayload, saveContext } = _prepareTableLog(payload);
   _vttShowOptimisticCombatLog(logRef.id, sessionPayload);
   try {
     await setDoc(logRef, sessionPayload);
@@ -315,6 +371,85 @@ export async function _vttPublishOptimisticLog(payload, { errorMessage = 'L’ac
   return true;
 }
 
+// Le lanceur voit aussitôt ses lignes (en attente), puis tout le monde
+// reçoit le sort et ses résultats ensemble, une fois les effets résolus.
+// Même nombre de documents, aucune relecture ni écriture de confirmation.
+export function createSpellJournal() {
+  const entries = [];
+  const table = VS.tokens;
+  return {
+    add(payload) {
+      if (table !== VS.tokens) return;
+      const item = _prepareTableLog({ ...payload, spellLine:entries.length });
+      entries.push(item);
+      _vttShowOptimisticCombatLog(item.logRef.id, item.sessionPayload);
+    },
+    async commit() {
+      if (!entries.length) return;
+      const logs = entries.splice(0);
+      const cast = logs[0].sessionPayload;
+      if (cast.undo && cast.statsActionId) {
+        if (table !== VS.tokens) delete cast.undo;
+        else {
+          // Un JS réussi ne change pas forcément la cible. Conserver son
+          // identifiant pour relier la sauvegarde, sans rejouer ses jauges.
+          const targets = logs.filter(row=>row.sessionPayload.effectOf === cast.statsActionId)
+            .map(row=>row.sessionPayload.tokenId);
+          cast.undo = _settledUndo(cast.undo, new Set(targets));
+          cast.spellResultCount = targets.length;
+        }
+      }
+      try {
+        // Au-delà d'un lot (très grande zone), publier l'annonce annulable
+        // en dernier. Les scènes normales ne font qu'un seul commit.
+        while (logs.length) {
+          const chunk = logs.slice(-400);
+          const batch = writeBatch(db);
+          for (const { logRef, sessionPayload } of chunk) batch.set(logRef,sessionPayload);
+          await batch.commit();
+          logs.length -= chunk.length;
+          for (const { sessionPayload, saveContext } of chunk) {
+            if (saveContext) recordSavingThrow(sessionPayload,saveContext);
+          }
+        }
+      } catch (error) {
+        console.warn('[vtt] Sort absent du journal',error);
+        if (table !== VS.tokens) return;
+        for (const item of logs) _vttDiscardOptimisticCombatLog(item.logRef.id);
+        showNotif('Le sort a été résolu, mais son résultat n’a pas pu être enregistré dans le journal.', 'error');
+      }
+    },
+  };
+}
+
+
+// Fermer le VTT ou rafraîchir l’onglet ne doit pas « soigner » les
+// créatures dont les coups ont quitté les 16/60 derniers messages.
+// Enregistrer une fois à la sortie, jamais à chaque jet.
+function _retainPublicDamage(state) {
+  if (STATE.isAdmin || !STATE.adventure?.id || !STATE.user?.uid) return;
+  const scope = _journalKey('pv', false);
+  let saved = _lastHpHistory;
+  if (!saved) {
+    try { saved = JSON.parse(sessionStorage.getItem(HP_HISTORY_KEY)); }
+    catch { /* Stockage local bloqué ou données périmées : journal courant seul. */ }
+  }
+  for (const [id,event] of previousCombatHp(scope, saved)) {
+    if (!_hpEventLogs.has(id)) _hpEventLogs.set(id, event);
+  }
+  const keep = () => {
+    if (!state.receivedPublic) return;
+    _lastHpHistory = combatHpHistory(scope, _hpEventLogs, _optimisticLogs);
+    try { sessionStorage.setItem(HP_HISTORY_KEY, JSON.stringify(_lastHpHistory)); }
+    catch { /* La mémoire de la page suffit pour une navigation interne. */ }
+  };
+  window.addEventListener('pagehide', keep);
+  VS.unsubs.push(() => {
+    window.removeEventListener('pagehide', keep);
+    keep();
+  });
+}
+
 // Hors combat : un aperçu en direct. Agrandir remplace chaque écoute en
 // place une seule fois ; les annulations et réactions restent synchronisées
 // même pour les anciennes actions. Aucun aller-retour par filtre ou recherche.
@@ -325,6 +460,7 @@ export function _initChatLogSubs() {
   const full = !!VS.session?.combat?.active || hasTableCatalog(_journalKey('public')) ||
     (STATE.isAdmin && hasTableCatalog(_journalKey('mj')));
   const state = _chatWindow = { full, stop: [] };
+  _retainPublicDamage(state);
   VS.unsubs.push(() => {
     state.stop.splice(0).forEach(unsub => unsub());
     if (_chatWindow === state) _chatWindow = null;
@@ -342,27 +478,57 @@ export function _vttChatEarlier() {
     btn.textContent = 'Chargement de l’historique…';
     state.review = true;
   }
-  state.stop.splice(0).forEach(unsub => unsub());
+  state.stop.splice(0).forEach(unsub => unsub(true));
   _watchLogWindow(state);
 }
 
 function _watchLogWindow(state) {
+  // Le premier lot (ou l’élargissement de l’historique) reconstitue la
+  // jauge. Seules les actions reçues ensuite sont des événements à animer.
+  const windowSize = state.full ? _PUBLIC_LOG_LIMIT : _PREVIEW_PUBLIC;
+  let synced = false, delivered = false;
   state.stop.push(_watchWhileActive('public',
-    query(_logCol(), orderBy('createdAt', 'desc'), limit(state.full ? _PUBLIC_LOG_LIMIT : _PREVIEW_PUBLIC)),
+    query(_logCol(), orderBy('createdAt', 'desc'), limit(windowSize)),
     snap => {
-      _logMain = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      // Un snapshot local peut livrer createdAt=null tant que le Timestamp
-      // serveur n'est pas résolu. L'entrée optimiste doit rester visible jusque-là.
-      _logMain.forEach(message => {
-        if (message.createdAt?.toMillis?.() != null) _clearOptimisticLog(message.id);
-      });
-      _rememberCombatHpLogs(_logMain.map(message =>
-        message.createdAt?.toMillis?.() == null && _optimisticLogs.has(message.id)
-          ? _optimisticLogs.get(message.id) : message));
-      _rebuildChatLog();
+      const fromCache = !!snap.metadata?.fromCache;
+      const syncVitals = !synced || fromCache;
+      const confirmation = !synced && !fromCache;
+      const changed = !delivered || snap.docChanges?.().length !== 0;
+      synced = !fromCache;
+      if (!changed && !confirmation) return;
+      delivered = true;
+      if (changed) {
+        _logMain = snap.docs.map(d => {
+          const message = { ...d.data(), id:d.id };
+          if (d.metadata?.hasPendingWrites && !message.createdAt) {
+            // Si le réseau tarde, conserver sa place après l'expiration de l'aperçu local.
+            message.createdAt = d.data({ serverTimestamps:'estimate' }).createdAt;
+            message._optimistic = true;
+          }
+          return message;
+        });
+        // Un snapshot local peut livrer createdAt=null tant que le Timestamp
+        // serveur n'est pas résolu. L'entrée optimiste reste visible jusque-là.
+        _logMain.forEach(message => {
+          if (!message._optimistic && message.createdAt?.toMillis?.() != null) _clearOptimisticLog(message.id);
+        });
+      }
+      // Le cache peut ne contenir qu'une partie des dégâts. Montrer le
+      // journal tout de suite, mais attendre la confirmation des jauges,
+      // même si elle ne change que les métadonnées. Hors ligne, conserver
+      // les estimations disponibles sans déduire de suppressions du cache.
+      if (!STATE.isAdmin && (!fromCache || navigator.onLine === false)) {
+        if (!fromCache) state.receivedPublic = true;
+        const removed = !fromCache && reconcileCombatHpWindow(_hpEventLogs, _logMain, windowSize, _optimisticLogs);
+        _rememberCombatHpLogs(_logMain.map(message =>
+          (message._optimistic || message.createdAt?.toMillis?.() == null) && _optimisticLogs.has(message.id)
+            ? _optimisticLogs.get(message.id) : message), syncVitals || removed, true);
+      }
+      if (changed) _rebuildChatLog();
       state.publicReady = true;
     },
     e => {
+      _vttRefreshCombatHpEstimates(true, true);
       console.error('[vtt] chat listener:', e);
       const el = document.getElementById('vtt-chat-log');
       if (el) el.innerHTML = `<div class="vtt-log-entry vtt-log-roll" style="color:#ef4444">⚠ Accès refusé — ajouter <code>vttLog</code> aux règles Firestore</div>`;
@@ -390,6 +556,10 @@ export function _vttToggleLogDetail(detailId) {
   btn?.classList.toggle('open', !open);
 }
 
+export function refreshNotebookRolls() {
+  if (!STATE.isAdmin) paintObservedRolls(_logMain);
+}
+
 export function _rebuildChatLog() {
   // Déduplique par id et préfère la version optimiste, correctement horodatée,
   // au document local encore incomplet retourné par Firestore.
@@ -399,9 +569,11 @@ export function _rebuildChatLog() {
   const merged = _logGm.length ? publicLogs.concat(_logGm) : publicLogs;
   const msgs = merged
     .slice()
-    .sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0))
+    .sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0)
+      || (a.spellLine || 0) - (b.spellLine || 0))
     .slice(-_RENDERED_LOG_LIMIT);
   _renderChatLog(msgs);
+  refreshNotebookRolls();
 }
 
 export function _renderChatLog(msgs) {
@@ -525,32 +697,22 @@ export function _renderChatLogImpl(msgs) {
     }, { passive:true });
   }
 
-  // Bouclier réactif : repère le DERNIER coup reçu (damageant, non annulé) par
-  // chaque token → repli hors combat / anciens logs sans round.
-  const _lastHitLogId = {};
-  const _lastHitMs = {};
-  for (const m of allMsgs) {
-    if (m.type !== 'attack' || m.isHeal || !(m.dmgTotal > 0) || !m.defenderTokenId || m.shieldCancelled) continue;
-    const t = m.createdAt?.toMillis?.() ?? Infinity; // timestamp en attente = le plus récent
-    if (t >= (_lastHitMs[m.defenderTokenId] ?? -1)) { _lastHitMs[m.defenderTokenId] = t; _lastHitLogId[m.defenderTokenId] = m.id; }
-  }
-  // En combat, le joueur peut réagir à N'IMPORTE QUEL coup non annulé du ROUND
-  // COURANT (il choisit lequel annuler), pas seulement le dernier. Hors combat
-  // (round 0) ou sur un ancien log sans `round`, on retombe sur « dernier coup ».
-  const _combatRound = VS.session?.combat?.round ?? 0;
-  const _shieldEligibleLog = (m) =>
-    (_combatRound > 0 && Number.isFinite(m.round))
-      ? m.round === _combatRound
-      : _lastHitLogId[m.defenderTokenId] === m.id;
+  const shields = _availableShields(allMsgs);
 
   // L'état annulé est commun à toute la table, la commande reste réservée au MJ.
   const _undoBtn = m => {
     if (m.actionUndone) return '<span class="vtt-log-undone">Action annulée par le MJ</span>';
-    if (!STATE.isAdmin || m._optimistic || !m.undo) return '';
+    if (!STATE.isAdmin || !m.undo) return '';
+    if (m._optimistic) return '<span class="vtt-log-pending" role="status" title="Annulation disponible après confirmation de l’enregistrement">Envoi…</span>';
     return `<button type="button" class="vtt-log-undo-btn" data-vtt-fn="_vttUndoAction" data-vtt-args="${_esc(m.id)}"
       aria-label="Annuler l’action : ${_esc(m.optLabel || m.sortLabel || 'ce jet')}" title="Annuler l’action et rétablir les valeurs précédentes">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7.5 3.5-4.5 4 4.5 4M3 7.5h8.5a4.5 4.5 0 0 1 0 9H8"/></svg>
       Annuler</button>`;
+  };
+
+  const _undoFooter = m => {
+    const undo = _undoBtn(m);
+    return undo ? `<div class="vtt-log-footer"><span class="vtt-log-footer-spacer"></span>${undo}</div>` : '';
   };
 
   // ═══════════════════════════════════════════════════════════════════
@@ -625,11 +787,14 @@ export function _renderChatLogImpl(msgs) {
   const _header = (m, { srcImg, srcName, tgtImg, tgtName, label, badges = '', ts = '', sourceArgs = '', targetArgs = '' }) => {
     const onSelf = m.type !== 'attack-multi' && m.sourceTokenId && m.sourceTokenId === (m.defenderTokenId || m.tokenId);
     const target = !tgtName ? '' : onSelf ? '<span class="vtt-log-self">sur soi</span>'
-      : '<span class="vtt-log-arrow" aria-label="vers">→</span>' +
-      (m.type === 'attack-multi' ? `<span class="vtt-log-name">${_esc(tgtName)}</span>` : _actor(tgtImg,tgtName,targetArgs));
+      : `<span class="vtt-log-to"><span class="vtt-log-arrow" aria-label="vers">→</span>${m.type === 'attack-multi'
+        ? `<span class="vtt-log-name">${_esc(tgtName)}</span>` : _actor(tgtImg,tgtName,targetArgs)}</span>`;
+    const cancelled = m.actionUndone && m.effectOf
+      ? '<span class="vtt-log-undone" title="Action annulée par le MJ">Annulé</span>' : '';
     return {
       byline: `${_mark(m)}<div class="vtt-log-head">
-        ${_actor(srcImg,srcName,sourceArgs)}${target}<span class="vtt-log-meta">${ts}</span>
+        <div class="vtt-log-people">${_actor(srcImg,srcName,sourceArgs)}${target}</div>
+        <span class="vtt-log-meta">${cancelled}${ts}</span>
       </div>`,
       action: `${label ? `<div class="vtt-log-label">${_esc(label)}</div>` : ''}
         ${badges ? `<div class="vtt-log-action-row">${badges}</div>` : ''}`,
@@ -754,28 +919,18 @@ export function _renderChatLogImpl(msgs) {
   //  • MJ : voit la vraie CA enregistrée dans le log
   //  • Joueur : voit son estimation (track.caEstimee du bestiaire) ; sinon "?"
   //  • Pour un PJ allié : on montre la CA réelle (les joueurs connaissent leurs alliés)
-  const _viewCA = (target, realCA) => {
-    const storedBonus = Number(target?.techniqueDefenseBonus);
-    const techniqueBonus = Number.isFinite(storedBonus)
-      ? Math.max(0, storedBonus)
-      : _techniques(target).reduce((total, technique) => total + Math.max(0, parseInt(technique?.defenseBonus, 10) || 0), 0);
-    // Broyeur : la part de CA ignorée s'applique aussi à l'estimation du joueur.
-    const ignorePct = Math.min(100, _techniques(target).reduce((total, technique) => total + Math.max(0, parseInt(technique?.armorIgnorePct, 10) || 0), 0));
-    const withTechnique = value => Number.isFinite(Number(value))
-      ? Number(value) - Math.floor(Number(value) * ignorePct / 100) + techniqueBonus
-      : value;
+  _chatArmorEstimates.clear();
+  const _viewCA = (target, realCA, message = target) => {
     if (STATE.isAdmin) return realCA ?? '?';
     const token = _chatTargetToken(target, target.defenderTokenId || target.tokenId);
     if ((target.characterId || token?.characterId) && token?.type !== 'enemy') return realCA ?? '?';
     const beastId = target.beastId || token?.beastId;
-    if (beastId) {
-      const track = VS.bstTracker?.[beastId];
-      if (track?.caEstimee !== undefined && track.caEstimee !== '') {
-        return withTechnique(parseInt(track.caEstimee) || '?');
-      }
-      return '?';
-    }
-    return '?';
+    if (!beastId) return '?';
+    const estimate = VS.bstTracker?.[beastId]?.caEstimee ?? null;
+    _chatArmorEstimates.set(beastId, estimate);
+    const ownTechniques = _techniques(target);
+    return estimatedAttackDefense(estimate, target,
+      ownTechniques.length ? ownTechniques : _techniques(message), target.typeArmorPen ?? message.typeArmorPen);
   };
 
   // État des ressources après un soin. Les logs contiennent les valeurs utiles
@@ -835,6 +990,22 @@ export function _renderChatLogImpl(msgs) {
   // ═══════════════════════════════════════════════════════════════════
 
   /** Attaque single-target (offensive ET heal) */
+  function sourceImpact(m) {
+    if (!m.sourceEffects || m.actionUndone) return '';
+    const token = VS.tokens?.[m.sourceTokenId]?.data;
+    const exact = combatTargetResourceVisibility({
+      isAdmin:STATE.isAdmin, token, canControl:!!token && _canControlToken(token),
+      target:{characterId:m.sourceCharacterId,beastId:m.sourceBeastId},
+    }) === 'exact';
+    const { drain, riposte } = m.sourceEffects;
+    const bits = [];
+    if (drain?.amount > 0) bits.push(`<span class="is-heal">Drain · ${exact
+      ? (drain.applied ? `+${_esc(drain.applied)} PV` : 'PV au maximum')
+      : `jusqu’à ${_esc(drain.amount)} PV`}</span>`);
+    if (riposte?.amount > 0) bits.push(`<span>Riposte · −${_esc(exact ? riposte.applied : riposte.amount)} PV</span>`);
+    return bits.length ? `<div class="vtt-impact-caster">Sur ${_esc(m.attackerName || 'le lanceur')} ${bits.join('')}</div>` : '';
+  }
+
   const renderAttack = (m, i, ts) => {
     const isHeal = !!m.isHeal;
     const isCrit = !!m.isCrit, isFumble = !!m.isFumble;
@@ -908,32 +1079,25 @@ export function _renderChatLogImpl(msgs) {
     // Panneau détail
     const detail = buildAttackDetail(m, isHeal);
 
-    // ── Bouclier réactif : annulation manuelle depuis le chat ───────────────
-    // Visible pour le contrôleur de la cible (ou MJ) si elle porte un bouclier
-    // dont le palier couvre le rang de l'attaquant, et si l'attaque a fait des
-    // dégâts non déjà annulés.
+    const offer = shields.get(m.id);
     let shieldHtml = '';
-    if (m.shieldCancelled) {
-      shieldHtml = `<div class="vtt-log-shield-done">🛡 Coup annulé (bouclier réactif) · +${m.dmgTotal} PV rendus</div>`;
-    } else if (!m.actionUndone && !isHeal && (m.dmgTotal || 0) > 0 && m.defenderTokenId
-               && _shieldEligibleLog(m)) {
-      // Coup du round courant (ou dernier coup hors combat) reçu par cette cible,
-      // pour son contrôleur, s'il a un sort Bouclier réactif utilisable (palier + ressource).
-      const dtok = VS.tokens[m.defenderTokenId]?.data;
-      if (dtok && (STATE.isAdmin || _canControlToken(dtok))
-          && _findUsableReactiveShield(dtok, m.attackerRank || 'classique')) {
-        shieldHtml = `<button type="button" class="vtt-log-shield-btn" data-vtt-fn="_vttShieldCancelAttack" data-vtt-args="${_esc(m.id)}"
-          title="Annuler ce coup avec ton bouclier réactif — rend ${m.dmgTotal} PV, consomme les PM du sort (non remboursés)">Bouclier réactif</button>`;
-      }
+    if (m.shieldCancelled && !m.actionUndone) {
+      const restored = Number.isFinite(m.shieldRestored) ? m.shieldRestored : shieldLoss(m);
+      shieldHtml = `<div class="vtt-log-shield-done"><span>${_esc(m.shieldSpell || 'Bouclier réactif')}</span><b>+${restored} PV</b></div>`;
+    } else if (offer) {
+      shieldHtml = `<button type="button" class="vtt-log-shield-btn" data-vtt-fn="_vttShieldCancelAttack" data-vtt-args="${_esc(m.id)}"
+        title="Réagir avec ${_esc(offer.name)} · ${_esc(offer.price)}">
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 2 3 5v4c0 4 3 7 7 9 4-2 7-5 7-9V5z"/></svg>
+        <span>${_esc(offer.name)}</span><b>+${offer.hp} PV</b><small>${_esc(offer.price)}</small></button>`;
     }
-
     return `<div class="vtt-log vtt-log--${theme} vtt-log--attack-card">
       ${_entry(result, head, bodyHtml, caption, side)}
       ${!isHeal && isHit ? _techniqueEffects(m) : ''}
+      ${sourceImpact(m)}
+      ${shieldHtml}
       <div class="vtt-log-footer">
         ${_toggle(`d${i}`)}
         <span class="vtt-log-footer-spacer"></span>
-        ${shieldHtml}
         ${_undoBtn(m)}
       </div>
       <div class="vtt-log-detail" id="d${i}">${detail}</div>
@@ -1179,7 +1343,7 @@ export function _renderChatLogImpl(msgs) {
         ? _trackedResourceValues(r, targetToken, !!m.isMana).current
         : null;
       const dmgSuffix = (!targetIsHiddenEnemy ? r.newHp === 0 : visibleResourceCurrent === 0) ? ' 💀' : '';
-      const shownCA = _viewCA(r, r.targetCA);
+      const shownCA = _viewCA(r, r.targetCA, m);
       const mitigation = r.dmgReduction > 0 ? ` · 🛡 −${r.dmgReduction}` : '';
       const resourceState = isHeal
         ? _viewRestoredResource(r, !!m.isMana)
@@ -1206,6 +1370,7 @@ export function _renderChatLogImpl(msgs) {
       ${_entry(result, head, body, isHeal ? (m.isMana ? 'PM' : 'PV') : 'Toucher')}
       <div class="vtt-log-targets">${targets}</div>
       ${_techniqueEffects(m, m.targets?.some(r => !r.techniqueSplash && r.hit))}
+      ${sourceImpact(m)}
       <div class="vtt-log-footer">
         ${_toggle(`d${i}`)}
         <span class="vtt-log-footer-spacer"></span>
@@ -1225,10 +1390,7 @@ export function _renderChatLogImpl(msgs) {
       badges: _simulatedBadge(m) + _costBadge(m) + rollBadge, ts, sourceArgs: _sourceArgs(m, 'sorts'), targetArgs: _targetArgs(m, 'combat'),
     });
     const body = `<div class="vtt-log-formula">${_esc(effect)}</div>`;
-    const undo = _undoBtn(m);
-    const footer = undo
-      ? `<div class="vtt-log-footer"><span class="vtt-log-footer-spacer"></span>${undo}</div>`
-      : '';
+    const footer = _undoFooter(m);
     return `<div class="vtt-log vtt-log--cast${m.castEC ? ' vtt-log--cast-ec' : ''}">${_entry(natural ?? (m.castEC ? '×' : '✦'), head, body, natural ? 'Naturel' : 'Sort')}${footer}</div>`;
   };
 
@@ -1241,7 +1403,7 @@ export function _renderChatLogImpl(msgs) {
       ts, sourceArgs: _sourceArgs(m, 'sorts'), targetArgs: _targetArgs(m, 'combat'),
     });
     const body = `<div class="vtt-log-formula">Tente d'appliquer ${_esc(m.effectLbl||'')}</div>`;
-    return `<div class="vtt-log vtt-log--aff">${_entry('✦', head, body, 'Effet')}</div>`;
+    return `<div class="vtt-log vtt-log--aff">${_entry('✦', head, body, 'Effet')}${_undoFooter(m)}</div>`;
   };
 
   // Les tests à seuil ont les mêmes repères, qu'ils viennent d'un sort,
@@ -1273,19 +1435,25 @@ export function _renderChatLogImpl(msgs) {
       : _explained(i, m.total, head, body,
         _naturalRow(m.d20, m.d20rolls) + _plus(m.statLabel || 'Modificateur', m.mod)
           + _row('Difficulté', _esc(m.dd ?? '—')), label);
-    return `<div class="vtt-log vtt-log--${theme}">${main}</div>`;
+    return `<div class="vtt-log vtt-log--${theme}">${main}${m.actionUndone && !m.effectOf ? _undoFooter(m) : ''}</div>`;
   };
 
   /** Tick DoT */
   const renderDotTick = (m, i, ts) => {
     const isHealTick = !!m.isHeal;
     const lbl = m.immediate ? 'Effet immédiat' : (isHealTick ? 'Régénération' : 'Dégâts périodiques');
-    const rollsDetail = (m.rolls || []).map(r => {
-      const dicePart = r.rolledDice?.length
-        ? `${r.rolledDice.length}d${r.sides}(${r.rolledDice.map(x=>`<strong>${x}</strong>`).join(',')})`
-        : r.formula;
-      const modPart = r.mod > 0 ? ` +${r.mod}` : r.mod < 0 ? ` ${r.mod}` : '';
-      return `${_esc(r.sortLabel)}: ${dicePart}${modPart} = <strong>${r.rolled}</strong>`;
+    const rollsDetail = (Array.isArray(m.rolls) ? m.rolls : []).map(r => {
+      const dice = Array.isArray(r.rolledDice) ? r.rolledDice : [];
+      const label = _esc(r.sortLabel || lbl);
+      const total = `<strong>${_esc(r.rolled)}</strong>`;
+      if (!dice.length) {
+        const formula = String(r.formula || '').trim();
+        return `${label} : ${formula && formula !== String(r.rolled) ? _esc(formula)+' = ' : ''}${total}`;
+      }
+      const faces = dice.map(value => `<strong>${_esc(value)}</strong>`).join(', ');
+      const mod = Number(r.mod) || 0;
+      const bonus = mod > 0 ? ` + ${mod}` : mod < 0 ? ` − ${-mod}` : '';
+      return `${label} : ${dice.length}d${_esc(r.sides)} (${faces})${bonus} = ${total}`;
     }).join(' · ');
     const head = _header(m, {
       srcImg: m.characterImage || null, srcName: m.tokenName || '?',
@@ -1295,8 +1463,8 @@ export function _renderChatLogImpl(msgs) {
       ? _viewRestoredResource(m, false)
       : null;
     const body = `<div class="vtt-log-formula">${rollsDetail}${resourceState ? ` → ${resourceState}` : ''}</div>`;
-    const amount = `${isHealTick ? '+' : '−'}${m.total}`;
-    return `<div class="vtt-log vtt-log--${isHealTick ? 'heal' : 'dot'}">${_entry(amount, head, body, 'PV')}</div>`;
+    const amount = `${isHealTick ? '+' : '−'}${_esc(m.total)}`;
+    return `<div class="vtt-log vtt-log--${isHealTick ? 'heal' : 'dot'}">${_entry(amount, head, body, 'PV')}${m.actionUndone && !m.effectOf ? _undoFooter(m) : ''}</div>`;
   };
 
   // Même grille pour les tests, les compétences et les dés libres. Sans
@@ -1351,6 +1519,17 @@ export function _renderChatLogImpl(msgs) {
     });
   };
 
+  const invitations = checkReplies(allMsgs, VS.diceSkills);
+  function requestInfo(id) {
+    const group = invitations.get(id);
+    if (!group) return '';
+    const replies = [...group.players.values()];
+    return `${replies.length ? `<ul class="vtt-check-scores" aria-label="Dernier jet public par personnage">${replies.map(r =>
+      `<li><span>${_esc(r.name)}</span><b>${r.total}</b></li>`).join('')}</ul>` : ''}
+      <button type="button" class="vtt-check-prepare" data-vtt-fn="_vttPrepareCheck" data-vtt-args="$this" data-entry="${_esc(id)}">
+        ${replies.some(r => r.uid && r.uid === myUid) ? 'Préparer un autre jet' : 'Préparer le jet'}</button>`;
+  }
+
   /** Message chat normal */
   const renderChat = (m, previous = null) => {
     const isMe = !!myUid && m.authorId === myUid;
@@ -1370,6 +1549,7 @@ export function _renderChatLogImpl(msgs) {
         ${quote}
         <span class="vtt-log-chat-who${isMe?' me':''}">${_esc(m.authorName||'?')} ${_ts(m)}</span>
         <span class="vtt-log-chat-text">${_applyEmotes(_esc(m.text||''))}</span>
+        ${m.checkRequest ? requestInfo(m.id) : ''}
         <button type="button" class="vtt-chat-reply-btn" data-vtt-fn="_vttChatReply" data-vtt-args="${_esc(m.id)}" title="Répondre" aria-label="Répondre">↩</button>
       </div>
     </div>`;
@@ -1416,7 +1596,7 @@ export function _renderChatLogImpl(msgs) {
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 15l8-8 8 8"/></svg>Messages précédents</button>` });
   }
   _patchChatEntries(el, entries);
-  _chatPortraitSignature = _currentChatPortraitSignature();
+  _chatPortraitSignature = _currentChatPortraitSignature(shields);
 
   // Ne pas rejouer le journal à la connexion, au changement de filtre ou
   // au retour serveur du même jet. Le premier jet d'un journal vide compte.
@@ -1446,6 +1626,19 @@ export function _renderChatLogImpl(msgs) {
     if (isVisibleArrival) _chatNewBelow += 1;
   }
   _updateNewButton();
+}
+
+export async function requestTableCheck(check, reveal) {
+  if (!STATE.isAdmin || !STATE.user?.uid || STATE.currentPage !== 'vtt') return false;
+  const invitation = checkInvitation(check, VS.diceSkills, reveal);
+  if (!invitation) {
+    showNotif('Ce test ne figure plus dans le catalogue de jets.', 'warning');
+    return false;
+  }
+  const authorName = STATE.profile?.pseudo || STATE.profile?.prenom || STATE.user.displayName || 'MJ';
+  return _vttPublishOptimisticLog({
+    ...invitation, authorId:STATE.user.uid, authorName, createdAt:serverTimestamp(),
+  }, { errorMessage:'La demande de jet n’a pas pu être envoyée.' });
 }
 
 export async function _vttSendChat() {

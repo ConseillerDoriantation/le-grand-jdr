@@ -13,7 +13,9 @@ import { STATE } from '../../core/state.js';
 import { VS, aid } from './vtt-state.js';
 import { _esc, normalizeImageUrl, _norm, loadingHtml, plural, utf8Length } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
-import { getShopItemById, loadShopData } from '../../shared/shop-picker.js';
+import { confirmModal } from '../../shared/modal.js';
+import { getShopItemById } from '../../shared/shop-picker.js';
+import { readShopIndex } from '../../shared/shop-index.js';
 import { getRarities, loadRarities } from '../../shared/rarity.js';
 import { _getRareteNum } from '../shop-item-stats.js';
 import { allotFairLoot, drawCreatureLoot, rollLootFormula } from '../../shared/loot-draw.js';
@@ -23,10 +25,12 @@ import { favoriteFirst } from '../../shared/char-stats.js';
 import { canControlCharacter } from '../../shared/character-state.js';
 import { buildGoldAccount } from '../../shared/economy.js';
 import { _showCtxMenu } from './vtt-utils.js';
-import { transferVttLoot } from '../../data/firestore.js';
+import { getCachedCollection, loadCollection, mutateInCol, transferVttLoot } from '../../data/firestore.js';
 import { _shortRestPresentEntries, _shortRestPresentUids, _shortRestPresentNames } from './vtt-rest.js';
 import { openVttSessionDockPanel, registerVttSessionDockPanel, syncVttSessionDock } from './vtt-session-dock.js';
 import { formatClock, formatGold as _fmtPo } from '../../shared/format.js';
+import { _renderInspectorSoon } from './vtt-inspector.js';
+import { depositLoot, moveLoot, reviseLoot, changeLootVote } from './vtt-loot-stock.js';
 
 // Quantité « prenable » d'une entrée de butin : objets → qty, or → amount.
 const _lootCount = (item) => item?.kind === 'gold' ? (item.amount || 0) : (item.qty || 0);
@@ -117,9 +121,10 @@ let _qa         = '';         // texte d'ajout rapide
 let _qaOpen     = false;
 let _qaIdx      = 0;
 let _goldEdit   = null;       // colonne dont le champ d'or inline est ouvert
+let _goldStart = null;
 let _goldMode   = 'add';      // 'add' (ajouter) | 'set' (remplacer le montant)
 let _goldVal    = '';
-let _qtyEdit    = null;       // id d'entrée dont le stepper qty est ouvert
+let _qtyEdit    = null;       // ligne initiale + brouillon de quantité avant validation
 let _cSel       = 'recent';   // rail catalogue : 'recent' | 'crea' | 'all' | <categorieId>
 let _cQ         = '';         // recherche catalogue
 let _cRar       = '';         // filtre rareté catalogue
@@ -131,16 +136,49 @@ let _flash      = null;       // itemId (ou 'gold') à faire clignoter au procha
 let _shopItems  = [];
 let _shopCatMap = {};
 let _shopLoaded = false;
+let _shopRequest = null;
+let _shopFailed = false;
+
+// Le coffre, les votes et l'or n'ont pas besoin de la boutique. Lire son
+// index groupé à la première recherche seulement : ces dépôts ne modifient
+// pas le stock marchand. L'index contient les articles complets avec id.
 async function _ensureShopCache() {
-  if (_shopLoaded) return;
+  if (_shopLoaded || _shopRequest || !STATE.isAdmin) return;
+  const target = aid();
+  const request = _shopRequest = {};
+  const current = () => _shopRequest === request && target === aid() && STATE.isAdmin;
+  _shopFailed = false;
   try {
-    const [data] = await Promise.all([loadShopData(), loadRarities().catch(() => {})]);
-    _shopItems  = data.items || [];
-    _shopCatMap = data.catMap || {};
-    _refreshRarities();
+    let items = getCachedCollection('shop') || await readShopIndex({},current);
+    if (!current()) return;
+    if (!items) items = await loadCollection('shop',{throwOnError:true});
+    if (!current()) return;
+    const cats = getCachedCollection('shopCategories') || await loadCollection('shopCategories',{throwOnError:true});
+    if (!current()) return;
+    _shopItems = [...items].sort((a,b) => (a.nom || '').localeCompare(b.nom || '', 'fr', {sensitivity:'base'}));
+    _shopCatMap = Object.fromEntries(cats.map(c => [c.id,c]));
+    if (_cSel === 'recent' && !_recentIds().some(_shopItem)) _cSel = 'all';
     _shopLoaded = true;
-    _renderLootPanel();
-  } catch { /* boutique indisponible → catalogue vide, le reste marche */ }
+  } catch (error) {
+    if (!current()) return;
+    console.warn('[vtt] catalogue du butin', error);
+    _shopFailed = true;
+  } finally {
+    if (_shopRequest === request) {
+      _shopRequest = null;
+      if (target === aid()) _renderLootPanel();
+    }
+  }
+}
+
+function _shopStatus() {
+  return _shopFailed
+    ? `<div class="vtt-loot-empty">Boutique indisponible.<button type="button" class="vtt-loot-btn sm ghost" data-vtt-fn="_vttLootRetryShop">Réessayer</button></div>`
+    : loadingHtml('Ouverture du catalogue…',{compact:true});
+}
+function _vttLootRetryShop() {
+  void _ensureShopCache();
+  _renderLootPanel();
 }
 const _shopItem = (id) => _shopItems.find(i => i.id === id) || null;
 const _catName  = (item) => item ? (_shopCatMap[item.categorieId]?.nom || '') : '';
@@ -257,20 +295,6 @@ async function _grantLoot(entry, allocations, kind) {
 // PERSISTANCE
 // ═══════════════════════════════════════════════════════════════════
 
-async function _saveLoot(zone = null, resetClaimsFor = null) {
-  const adventure = aid();
-  await _ensureLootListener();
-  if (adventure !== aid()) return;
-  // Modifier la réserve ne doit jamais recréer une prise faite entre-temps,
-  // ni remplacer les votes ou l'historique par une copie locale.
-  const patch = zone ? { [zone]:_loot[zone] } : { stash:_loot.stash, loot:_loot.loot };
-  if (resetClaimsFor) {
-    const keys = Object.keys(_loot.voteClaims).filter(k => k.startsWith(`${resetClaimsFor}__`));
-    if (keys.length) patch.voteClaims = Object.fromEntries(keys.map(k => [k, null]));
-  }
-  await setDoc(_lootRef(), patch, { merge:true });
-}
-
 function _normalizeLoot(data) {
   _loot = data || {};
   if (!Array.isArray(_loot.stash)) _loot.stash = [];
@@ -306,39 +330,39 @@ function _ensureLootListener() {
 // DÉPLACEMENT RÉSERVE ⇄ TABLE (factorisé : DnD + boutons)
 // ═══════════════════════════════════════════════════════════════════
 
-// Déplace une entrée (ou une partie via `qty`) d'une colonne à l'autre, avec
-// fusion par itemId (objets) ou cumul (or). Persiste.
-function _lootMove(from, id, qty) {
-  const to = from === 'stash' ? 'loot' : 'stash';
-  const src = _loot[from]?.find(x => x.id === id);
-  if (!src || src.vote?.open) return;
-  const isGold = src.kind === 'gold';
-  const have = isGold ? (src.amount || 0) : (src.qty || 0);
-  const n = qty == null ? have : Math.min(Math.max(1, qty), have);
-  if (n <= 0) return;
-
-  if (isGold) { src.amount = have - n; if (src.amount <= 0) _loot[from] = _loot[from].filter(x => x !== src); }
-  else        { src.qty    = have - n; if (src.qty    <= 0) _loot[from] = _loot[from].filter(x => x !== src); }
-
-  const ex = isGold
-    ? _loot[to].find(x => x.kind === 'gold')
-    : _loot[to].find(x => x.itemId === src.itemId && !x.vote);
-  if (ex) { if (isGold) ex.amount = (ex.amount || 0) + n; else ex.qty += n; }
-  else {
-    const copy = { ...src, id: crypto.randomUUID() };
-    if (isGold) copy.amount = n; else copy.qty = n;
-    delete copy.vote;
-    _loot[to].push(copy);
+async function _changeStock(change, { playerVote = false } = {}) {
+  const target = aid();
+  if ((!STATE.isAdmin && !playerVote) || !target) return false;
+  try {
+    const result = await mutateInCol('vtt','loot',change);
+    if (target !== aid()) return false;
+    if (result) return true;
+    showNotif('Le butin a changé entre-temps. Vérifie la quantité disponible.', 'info');
+  } catch (error) {
+    console.warn('[vtt] modification du stock', error);
+    if (target !== aid()) return false;
+    showNotif('Le butin n’a pas pu être modifié.', 'error');
   }
-  _flash = isGold ? 'gold' : src.itemId;
-  if (!isGold) _pushRecent(src.itemId);
-  _saveLoot();
+  // Après un glisser annulé, la ligne a déjà été retirée du DOM.
+  _renderLootPanel();
+  return false;
+}
+
+async function _lootMove(from, id, qty = null) {
+  if (!STATE.isAdmin || !['stash','loot'].includes(from)) return;
+  const rows = _loot[from].filter(row => (id === null || (id && row.id === id)) && !row.vote?.open);
+  if (!rows.length) return;
+  const requests = new Map(rows.map(row => [row.id, qty ?? _lootCount(row)]));
+  _flash = !id ? null : rows[0].kind === 'gold' ? 'gold' : rows[0].itemId;
+  const ok = await _changeStock(current => moveLoot(current, from, requests));
+  if (!ok) _flash = null;
+  if (ok && id && rows[0].kind !== 'gold') _pushRecent(rows[0].itemId);
 }
 
 function _lootMoveGold(from) {
   const g = _loot[from]?.find(x => x.kind === 'gold');
   if (!g || !(g.amount > 0)) return;
-  _lootMove(from, g.id);
+  return _lootMove(from, g.id);
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -388,9 +412,14 @@ function _renderLootPanel() {
   const focusId = active && panel.contains(active) ? active.id : null;
   const caret = focusId ? active.selectionStart : null;
 
+  // Le remplacement du panneau déclenche « change » avant même le retrait
+  // du champ. Une actualisation reçue d'un autre joueur n'est pas une validation.
+  const oldQty = panel.querySelector('#vtt-loot-qty-input');
+  if (oldQty) oldQty.onchange = oldQty.onblur = null;
   const tableFilter = panel.querySelector('#vtt-loot-filter')?.value || '';
   panel.dataset.zone = _lootZone;
   panel.innerHTML = _lootHeader(mj) + (mj ? (_lootView === 'cata' ? _lootCatalogue() : _lootMainMJ()) : _lootPlayer());
+  if (_sendingBasket) _basketPending();
 
   // Restaure défilements + focus.
   if (!mj) for (const [id, state] of Object.entries(_lootTakeState)) {
@@ -508,8 +537,8 @@ function _lootRow(item, zone) {
   }
   const qtyCell = voteOpen
     ? `<span class="vtt-loot-pill voting">${_li('scale')}×${item.qty}</span>`
-    : (_qtyEdit === item.id && mj
-      ? _lootStepperQty(item.id, item.qty, 1)
+    : (_qtyEdit?.id === item.id && mj
+      ? _lootStepperQty(item.id, _esc(_qtyEdit.value ?? item.qty), 1)
       : `<button type="button" class="vtt-loot-qb" data-vtt-fn="_vttLootQtyEdit" data-vtt-args="${item.id}" ${mj ? '' : 'disabled'} title="Modifier la quantité">×${item.qty}</button>`);
   const inline = zone === 'loot' && voteOpen
     ? `<div class="vtt-loot-vote" id="vtt-vote-inline-${item.id}"></div>`
@@ -526,8 +555,9 @@ function _lootRow(item, zone) {
 function _quickLootResults() {
   const res = _qaOpen ? _qaResults() : [];
   const { q, n } = _parseQa(_qa);
+  if (_qaOpen && q && !_shopLoaded) return `<div class="vtt-loot-qa-res">${_shopStatus()}</div>`;
   return _qaOpen && q ? `<div class="vtt-loot-qa-res">${res.length
-    ? res.map((i, k) => `<button type="button" class="vtt-loot-qa-row${k === _qaIdx ? ' hi' : ''}" data-vtt-fn="_vttLootQaPick" data-vtt-args="${i.id}"><i class="vtt-loot-dot" style="background:${_rarColor(i.rarete)}"></i><b>${_hl(i.nom, q)}</b><small>${_esc(_catName(i))}</small></button>`).join('')
+    ? res.map((i, k) => `<button type="button" class="vtt-loot-qa-row${k === _qaIdx ? ' hi' : ''}" data-vtt-fn="_vttLootQaPick" data-vtt-args="${_esc(i.id)}" aria-busy="${_quickDeposits.has(i.id)}"><i class="vtt-loot-dot" style="background:${_rarColor(i.rarete)}"></i><b>${_hl(i.nom, q)}</b><small>${_quickDeposits.has(i.id) ? 'Dépôt…' : _esc(_catName(i))}</small></button>`).join('')
     : `<div class="vtt-loot-empty" style="padding:14px">Rien dans la boutique pour « ${_esc(q)} »</div>`}
     <div class="vtt-loot-qa-foot"><span><kbd>↵</kbd> ajouter ×${n}</span><span>« potion x3 » pour la quantité</span><span class="vtt-loot-grow"></span><button type="button" data-vtt-fn="_vttLootOpenShop">Catalogue</button></div></div>` : '';
 }
@@ -617,7 +647,8 @@ function _lootCreatureCard(c) {
 function _lootCatalogue(resultsOnly = false) {
   const q = _norm(_cQ.trim());
   let list = _shopItems, title = '', body;
-  if (_cSel === 'crea' && !q) {
+  if (!_shopLoaded) body = _shopStatus();
+  else if (_cSel === 'crea' && !q) {
     const creatures = _lootCreatures();
     body = `<div class="vtt-loot-lbl">Créatures de la page active</div>` + (creatures.length
       ? creatures.map(_lootCreatureCard).join('')
@@ -727,10 +758,20 @@ function _bindLootInputs() {
   });
   const qty = document.getElementById('vtt-loot-qty-input');
   if (qty) {
+    const editor = _qtyEdit;
+    qty.oninput = () => _draftLootQty(editor, qty);
+    // Le clic sur un pas utilise la saisie en cours sans provoquer un
+    // enregistrement intermédiaire qui remplacerait le bouton sous le doigt.
+    qty.closest('.vtt-loot-qstep').querySelectorAll('button').forEach(button => {
+      button.onmousedown = e => e.preventDefault();
+    });
     qty.onchange = () => _vttLootQtySet(qty.dataset.lootQtyInput, qty.value);
+    qty.onblur = () => queueMicrotask(() => {
+      if (_qtyEdit === editor && qty.isConnected && editor.value != null) _vttLootQtySet(editor.id,qty.value);
+    });
     qty.onkeydown = e => {
       if (e.key === 'Enter') { e.preventDefault(); qty.blur(); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _qtyEdit = null; _renderLootPanel(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); clearTimeout(editor.timer); _qtyEdit = null; _renderLootPanel(); }
     };
   }
   document.querySelectorAll('[data-loot-basket-input]').forEach(input => {
@@ -776,7 +817,11 @@ function _bindLootInputs() {
       area.querySelector('.qn').textContent = n > 1 ? `×${n}` : '/';
       area.querySelector('.hi')?.scrollIntoView({ block:'nearest' });
     };
-    qa.oninput = () => { _qa = qa.value; _qaIdx = 0; _qaOpen = true; refresh(); };
+    qa.oninput = () => {
+      _qa = qa.value; _qaIdx = 0; _qaOpen = true;
+      if (_qa.trim() && !_shopFailed) void _ensureShopCache();
+      refresh();
+    };
     qa.onfocus = () => { if (!_qaOpen && _qa) { _qaOpen = true; refresh(); } };
     qa.onkeydown = e => {
       if (e.isComposing) return;
@@ -863,6 +908,7 @@ function _initLootSortable() {
 // ═══════════════════════════════════════════════════════════════════
 
 function _closeLootPanel() {
+  if (_qtyEdit?.value != null) void _vttLootQtySet(_qtyEdit.id, _qtyEdit.value);
   const panel = document.getElementById('vtt-loot-panel');
   const btn   = document.getElementById('vtt-loot-trigger');
   if (panel) { panel.dataset.open = '0'; panel.style.display = 'none'; panel.setAttribute('aria-hidden', 'true'); }
@@ -889,7 +935,6 @@ function _vttToggleLoot() {
   _lootView = 'main';
   void _ensureLootListener().then(() => _refreshLootDockTrigger({ markSeen: true }));
   void _ensureRarities();
-  if (STATE.isAdmin) void _ensureShopCache();
   _renderLootPanel();
   syncVttSessionDock();
   _lootCloseOutside = (e) => {
@@ -904,12 +949,34 @@ function _vttToggleLoot() {
 // ACTIONS MJ — déplacements, quantité, or, menus
 // ═══════════════════════════════════════════════════════════════════
 
-function _vttLootMove(id, from) { _lootMove(from, id); }
-function _vttLootMove1(id) { _lootMove('stash', id, 1); }
+function _vttLootMove(id, from) { return _lootMove(from, id); }
+function _vttLootMove1(id) { return _lootMove('stash', id, 1); }
 
-function _vttLootRemoveStash(id) { _loot.stash = _loot.stash.filter(i => i.id !== id); _saveLoot('stash'); }
-function _vttLootRemoveLoot(id)  { _loot.loot  = _loot.loot.filter(i => i.id !== id);  _saveLoot('loot'); }
-function _vttLootClear() { _loot.loot = []; _saveLoot('loot'); }
+function _removeItem(zone, id) {
+  const item = _loot[zone].find(row => row.id === id);
+  if (!item || item.vote?.open) return;
+  return _changeStock(current => reviseLoot(current,zone,item,null));
+}
+function _vttLootRemoveStash(id) { return _removeItem('stash',id); }
+function _vttLootRemoveLoot(id) { return _removeItem('loot',id); }
+async function _clearStock(zone) {
+  if (!STATE.isAdmin) return;
+  const rows = _loot[zone].filter(item => !item.vote?.open);
+  if (!rows.length) return showNotif('Aucun butin disponible à retirer.', 'info');
+  const scope = aid();
+  const ok = await confirmModal(`Retirer ${plural(rows.length,'ligne')} de butin ? Les votes en cours sont conservés.`,
+    {title:zone === 'stash' ? 'Vider la réserve' : 'Vider la table',confirmLabel:'Vider'});
+  if (!ok || scope !== aid()) return;
+  await _changeStock(current => {
+    let next = current;
+    for (const row of rows) {
+      next = reviseLoot(next,zone,row,null);
+      if (!next) return null;
+    }
+    return next;
+  });
+}
+function _vttLootClear() { return _clearStock('loot'); }
 
 function _lootQtyEntry(id) {
   return _loot.stash.find(x => x.id === id) || _loot.loot.find(x => x.id === id);
@@ -922,47 +989,65 @@ function _lootQtyValue(value, min = 1, max = null) {
 }
 
 function _vttLootQtyEdit(id) {
-  _qtyEdit = _qtyEdit === id ? null : id;
+  clearTimeout(_qtyEdit?.timer);
+  _qtyEdit = _qtyEdit?.id === id ? null : {id, value:null};
   _renderLootPanel();
   if (_qtyEdit) setTimeout(() => document.getElementById('vtt-loot-qty-input')?.select(), 0);
 }
 
+function _draftLootQty(editor, input) {
+  clearTimeout(editor.timer);
+  if (editor.value == null) {
+    const item = _lootQtyEntry(editor.id);
+    editor.start = editor.pending?.row || item;
+    editor.zone = _loot.stash.includes(item) ? 'stash' : 'loot';
+  }
+  editor.value = input.value;
+  const minus = input.closest('.vtt-loot-qstep').querySelector('button');
+  minus.disabled = _lootQtyValue(input.value) <= 1;
+}
+
 function _vttLootQtySet(id, value) {
-  const entry = _lootQtyEntry(id);
-  if (!entry || entry.kind === 'gold' || entry.vote?.open) return;
-  const qty = _lootQtyValue(value);
+  const item = _lootQtyEntry(id);
+  const editor = _qtyEdit;
+  if (!item || item.kind === 'gold' || item.vote?.open || editor?.id !== id || editor.value == null) return;
+  clearTimeout(editor.timer);
+  const {start:base, zone, pending} = editor;
+  editor.value = null;
+  const qty = value === '' ? item.qty : _lootQtyValue(value);
   const input = document.getElementById('vtt-loot-qty-input');
   if (input) input.value = String(qty);
-  if (qty === entry.qty) return;
-  entry.qty = qty;
-  _saveLoot(_loot.stash.includes(entry) ? 'stash' : 'loot');
+  if (!base || value === '' || qty === base.qty) {
+    if (!pending) _renderLootPanel();
+    return;
+  }
+  // Si une première rafale n'est pas encore confirmée, la suivante s'appuie
+  // sur sa quantité validée, jamais sur une ancienne copie du butin.
+  const table = VS.creatureDrops;
+  const save = () => _changeStock(current => reviseLoot(current,zone,base,{qty}));
+  const result = pending ? pending.result.then(ok => ok && table === VS.creatureDrops && save()) : save();
+  editor.pending = { row:{ ...base, qty }, result };
+  return result.then(ok => {
+    if (editor.pending?.result === result) {
+      editor.pending = null;
+      if (!ok && editor === _qtyEdit) _renderLootPanel();
+    }
+    return ok;
+  });
 }
 
 function _vttLootQtyStep(id, delta) {
-  const e = _lootQtyEntry(id);
-  if (!e || e.kind === 'gold' || e.vote?.open) return;
   const input = document.getElementById('vtt-loot-qty-input');
-  const displayed = input?.dataset.lootQtyInput === id ? input.value : e.qty;
-  e.qty = _lootQtyValue(_lootQtyValue(displayed) + (+delta));
-  _saveLoot(_loot.stash.includes(e) ? 'stash' : 'loot');
+  const editor = _qtyEdit;
+  if (editor?.id !== id || input?.dataset.lootQtyInput !== id) return;
+  input.value = String(Math.max(1,_lootQtyValue(input.value) + Number(delta)));
+  _draftLootQty(editor, input);
+  editor.timer = setTimeout(() => {
+    if (editor === _qtyEdit) void _vttLootQtySet(id,editor.value);
+  },200);
 }
 
-function _vttLootRevealAll() {
-  const items = _lootItems('stash');
-  const gold = _loot.stash.find(e => e.kind === 'gold');
-  [...items, ...(gold ? [gold] : [])].forEach(e => _lootMerge('loot', e));
-  _loot.stash = [];
-  _flash = null;
-  _saveLoot();
-}
-
-// Fusionne une entrée dans une colonne (helper pour reveal/backall). Ne persiste pas.
-function _lootMerge(to, src, rows = _loot[to]) {
-  const isGold = src.kind === 'gold';
-  const ex = isGold ? rows.find(x => x.kind === 'gold') : rows.find(x => x.itemId === src.itemId && !x.vote);
-  if (ex) { if (isGold) ex.amount = (ex.amount || 0) + (src.amount || 0); else ex.qty += (src.qty || 0); }
-  else { const copy = { ...src, id: crypto.randomUUID() }; delete copy.vote; rows.push(copy); }
-}
+function _vttLootRevealAll() { return _lootMove('stash', null); }
 
 // ── Or : ajout, modification, suppression, déplacement, partage ─────
 function _vttLootGoldEdit(zone = 'stash', mode = 'add') {
@@ -971,6 +1056,7 @@ function _vttLootGoldEdit(zone = 'stash', mode = 'add') {
   if (mode === 'set' && !amount) return;
   _goldEdit = zone;
   _goldMode = mode === 'set' ? 'set' : 'add';
+  _goldStart = mode === 'set' ? _loot[zone].find(row => row.kind === 'gold') : null;
   _goldVal = _goldMode === 'set' ? String(amount) : '';
   _renderLootPanel();
   setTimeout(() => { const input = document.getElementById('vtt-loot-gval'); input?.focus(); input?.select(); }, 20);
@@ -985,11 +1071,12 @@ async function _vttLootGoldOk() {
   if (amt == null || (mode === 'add' && amt <= 0)) { showNotif('Montant invalide', 'error'); return; }
   _goldEdit = null; _goldMode = 'add'; _goldVal = '';
   if (mode === 'set') {
-    const entry = _loot[zone]?.find(e => e.kind === 'gold');
-    if (!entry) { _renderLootPanel(); return; }
+    const expected = _goldStart;
+    if (!expected) { _renderLootPanel(); return; }
+    const entry = { ...expected };
     if (amt > 0) entry.amount = amt;
-    else _loot[zone] = _loot[zone].filter(e => e !== entry);
-    await _saveLoot(zone);
+    else entry.amount = 0;
+    if (!await _changeStock(current => reviseLoot(current,zone,expected,entry))) return;
     showNotif(amt > 0 ? `🪙 Montant remplacé par ${amt} or` : 'Or supprimé', 'success');
     return;
   }
@@ -998,14 +1085,13 @@ async function _vttLootGoldOk() {
 }
 async function _vttLootGoldRemove(zone) {
   if (!STATE.isAdmin || !['stash', 'loot'].includes(zone)) return;
-  const before = _loot[zone]?.length || 0;
-  _loot[zone] = (_loot[zone] || []).filter(e => e.kind !== 'gold');
-  if (_loot[zone].length === before) return;
+  const gold = _loot[zone]?.find(row => row.kind === 'gold');
+  if (!gold) return;
   if (_goldEdit === zone) { _goldEdit = null; _goldMode = 'add'; _goldVal = ''; }
-  await _saveLoot(zone);
+  if (!await _changeStock(current => reviseLoot(current,zone,gold,null))) return;
   showNotif('Or supprimé du butin', 'success');
 }
-function _vttLootGoldMove(from) { _lootMoveGold(from); }
+function _vttLootGoldMove(from) { return _lootMoveGold(from); }
 async function _vttLootGoldSplit() {
   if (!STATE.isAdmin) return;
   const g = _loot.loot.find(e => e.kind === 'gold');
@@ -1031,34 +1117,51 @@ async function _vttLootGoldSplit() {
 function _vttLootStashMenu(e) {
   if (!STATE.isAdmin) return;
   _showCtxMenu(e.clientX, e.clientY, [
-    { label: `${_li('trash')}Vider la réserve`, fn: () => { _loot.stash = []; _saveLoot('stash'); } },
+    { label: `${_li('trash')}Vider la réserve`, fn: () => _clearStock('stash') },
   ]);
 }
 function _vttLootTableMenu(e) {
   if (!STATE.isAdmin) return;
   _showCtxMenu(e.clientX, e.clientY, [
-    { label: `${_li('left')}Tout remettre en réserve`, fn: () => {
-      _loot.loot.filter(x => !x.vote?.open).forEach(x => { _loot.loot = _loot.loot.filter(y => y !== x); _lootMerge('stash', x); });
-      _saveLoot();
-    } },
+    { label: `${_li('left')}Tout remettre en réserve`, fn: () => _lootMove('loot', null) },
     '---',
     { label: `<span style="color:var(--crimson)">${_li('trash')}Vider la table</span>`, fn: () => _vttLootClear() },
   ]);
 }
 
 // ── Ajout rapide ────────────────────────────────────────────────────
+const _quickDeposits = new Set();
 async function _vttLootQaPick(itemId) {
   const item = _shopItem(itemId);
-  if (!item) return;
-  const { n } = _parseQa(_qa);
-  const catTemplate = _shopCatMap[item.categorieId]?.template || 'classique';
-  await _vttLootAddItemToStash(item, Math.max(1, n), catTemplate);
-  _pushRecent(itemId);
-  _qa = ''; _qaOpen = false; _qaIdx = 0;
-  _flash = itemId;
-  _renderLootPanel();
-  showNotif(`+${Math.max(1, n)} « ${item.nom} » → réserve`, 'success');
-  setTimeout(() => document.getElementById('vtt-loot-qa')?.focus(), 20);
+  if (!item || _quickDeposits.has(itemId) || !STATE.isAdmin || !aid()) return;
+  const query = _qa;
+  const amount = Math.max(1,_parseQa(query).n);
+  const target = aid();
+  const table = VS.creatureDrops;
+  const current = () => table === VS.creatureDrops && target === aid();
+  _quickDeposits.add(itemId);
+  document.querySelectorAll('.vtt-loot-qa-row').forEach(row => {
+    if (row.dataset.vttArgs === itemId) row.setAttribute('aria-busy','true');
+  });
+  try {
+    await _vttLootAddItemToStash(item, amount, _shopCatMap[item.categorieId]?.template || 'classique');
+    if (!current()) return;
+    _pushRecent(itemId);
+    // Le MJ peut déjà chercher la pièce suivante sur une connexion lente.
+    if (_qa === query) { _qa = ''; _qaOpen = false; _qaIdx = 0; }
+    _flash = itemId;
+    showNotif(`+${amount} « ${item.nom} » → réserve`, 'success');
+  } catch (error) {
+    console.warn('[vtt] ajout rapide au butin', error);
+    if (current()) showNotif('Dépôt impossible. Ta recherche est conservée.', 'error');
+  } finally {
+    if (current()) {
+      _quickDeposits.delete(itemId);
+      const focus = document.activeElement?.closest?.('.vtt-loot-qadd');
+      _renderLootPanel();
+      if (focus) document.getElementById('vtt-loot-qa')?.focus({preventScroll:true});
+    }
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1069,7 +1172,7 @@ function _vttLootOpenShop() {   // ← ouvre le catalogue intégré (plus de mod
   if (!STATE.isAdmin) return;
   _lootView = 'cata';
   _qaOpen = false;
-  if (_cSel === 'recent' && !_recentIds().some(_shopItem)) _cSel = 'all';
+  if (_shopLoaded && _cSel === 'recent' && !_recentIds().some(_shopItem)) _cSel = 'all';
   if (_qa) { _cQ = _parseQa(_qa).q; _qa = ''; }
   void _ensureShopCache();
   _renderLootPanel();
@@ -1094,9 +1197,16 @@ function _vttLootBasketStep(itemId, delta) {
 function _vttLootBasketRemove(itemId) { delete _basket[itemId]; _renderLootPanel(); }
 function _vttLootBasketClear() { _basket = {}; _renderLootPanel(); }
 
-let _sendingBasket = false;
+let _sendingBasket = null;
+function _basketPending() {
+  const panel = document.querySelector('#vtt-loot-panel .vtt-loot-cata');
+  if (!panel) return;
+  panel.inert = !!_sendingBasket;
+  const btn = panel.querySelector(`[data-vtt-fn="_vttLootBasketSend"][data-vtt-args="${_sendingBasket?.zone}"]`);
+  if (btn) btn.textContent = 'Dépôt…';
+}
 async function _vttLootBasketSend(zone) {
-  if (!STATE.isAdmin || _sendingBasket || !['stash','loot'].includes(zone)) return;
+  if (!STATE.isAdmin || !aid() || _sendingBasket || !['stash','loot'].includes(zone)) return;
   const entries = Object.entries(_basket).filter(([, n]) => n > 0);
   if (!entries.length) return;
   const stock = [];
@@ -1109,26 +1219,26 @@ async function _vttLootBasketSend(zone) {
       stock.push(_lootCatalogEntry(item, n, _shopCatMap[item.categorieId]?.template || 'classique'));
     }
   }
-  _sendingBasket = true;
+  const submission = _sendingBasket = { zone };
+  _basketPending();
   const target = aid();
   try {
-    await _ensureLootListener();
-    if (target !== aid()) return;
-    // Un panier = une seule écriture (y compris si le panier ne contient que de l’or).
-    const next = _loot[zone].map(row => ({ ...row }));
-    for (const entry of stock) _lootMerge(zone, entry, next);
-    await setDoc(_lootRef(), { [zone]:next }, { merge:true });
-    if (target !== aid()) return;
+    await _deposit(zone,stock);
+    if (target !== aid() || _sendingBasket !== submission) return;
     for (const [key] of entries) if (key !== 'gold') _pushRecent(key);
     const total = _lootSummary(_basketCount(), _basket.gold);
     _basket = {}; _creatureDraws = {}; _lootView = 'main';
     _lootZone = zone;
-    _renderLootPanel();
     showNotif(`${zone === 'loot' ? 'Sur la table' : 'En réserve'} · ${total}`, 'success');
   } catch (err) {
     console.warn('[vtt] dépôt du panier', err);
-    showNotif('Dépôt impossible. Ton panier est conservé.', 'error');
-  } finally { _sendingBasket = false; }
+    if (_sendingBasket === submission) showNotif('Dépôt impossible. Ton panier est conservé.', 'error');
+  } finally {
+    if (_sendingBasket === submission) {
+      _sendingBasket = null;
+      _renderLootPanel();
+    }
+  }
 }
 
 // ── Créatures de la scène → panier ──────────────────────────────────
@@ -1177,11 +1287,43 @@ function _lootCatalogEntry(item, qty, template = 'classique') {
   return { ...entry, qty };
 }
 
-/** Ajoute un objet boutique au stash (avec fusion). */
+// Une seule transaction par dépôt, que ce soit un objet ou un panier
+// complet : conserver les prises et ajouts concurrents des autres postes.
+async function _deposit(zone, entries) {
+  if (!STATE.isAdmin || !aid() || !entries.length) return;
+  await mutateInCol('vtt', 'loot', current => depositLoot(current,zone,entries));
+}
+function _addToStash(entry) {
+  return _deposit('stash', [entry]);
+}
 async function _vttLootAddItemToStash(item, qty, catTemplate) {
-  await _ensureLootListener();
-  _lootMerge('stash', _lootCatalogEntry(item, qty, catTemplate || 'classique'));
-  await _saveLoot('stash');
+  await _addToStash(_lootCatalogEntry(item, qty, catTemplate || 'classique'));
+}
+
+const _sendingDrop = new Set();
+async function _sendCreatureDrop(btn, deposit) {
+  const adventure = aid();
+  if (!STATE.isAdmin || !adventure) return;
+  const actor = btn?.closest('.vcd')?.dataset.actor;
+  const key = btn?.dataset.vcdDrop;
+  const drops = VS.creatureDrops;
+  const receipts = drops.get(actor);
+  if (!actor || !key || !btn.isConnected || (receipts?.has(key) && !btn.closest('.vcd-again[open]'))) return;
+  const slot = JSON.stringify([adventure,actor,key]);
+  if (_sendingDrop.has(slot)) return;
+  const active = () => STATE.isAdmin && adventure === aid() && drops === VS.creatureDrops;
+  _sendingDrop.add(slot);
+  try {
+    const result = await deposit(active);
+    if (!result || !active()) return;
+    if (!drops.has(actor)) drops.set(actor,new Map());
+    drops.get(actor).set(key,result.receipt);
+    if (document.querySelector('#vtt-inspector .vcd')?.dataset.actor === actor) _renderInspectorSoon();
+    showNotif(`${result.label} → réserve MJ`, 'success');
+  } catch (err) {
+    console.warn('[vtt] dépôt de butin',err);
+    if (active()) showNotif('Dépôt impossible. La réserve n’a pas été modifiée.','error');
+  } finally { _sendingDrop.delete(slot); }
 }
 
 /** MJ : envoie un butin de créature (depuis le panneau token) vers la réserve. */
@@ -1191,32 +1333,21 @@ async function _vttCreatSendLootToStash(beastId, idx, btn) {
   const b = beast?.butins?.[idx];
   if (!b?.itemId) { showNotif('Butin invalide', 'error'); return; }
 
-  const { item, catMap } = await getShopItemById(b.itemId);
-  if (!item) { showNotif('Objet introuvable en boutique', 'error'); return; }
-
-  const qMatch = String(b.quantite || '').match(/\d+/);
-  const qty = Math.max(1, qMatch ? parseInt(qMatch[0]) : 1);
-
-  const template = catMap?.[item.categorieId]?.template || 'classique';
-  await _vttLootAddItemToStash(item, qty, template);
-
-  if (btn) {
-    btn.textContent = 'Envoyé';
-    btn.classList.add('vtt-creat-loot-add--ok');
-    btn.disabled = true;
-  }
-  showNotif(`+${qty} "${item.nom}" → réserve MJ`, 'success');
+  await _sendCreatureDrop(btn, async active => {
+    const { item, cat } = await getShopItemById(b.itemId);
+    if (!active()) return;
+    if (!item) { showNotif('Objet introuvable en boutique', 'error'); return; }
+    // Le MJ choisit l'objet. La chance ne s'applique qu'au tirage du butin
+    // entier ; la quantité, elle, est toujours la formule de la créature.
+    const qty = Math.max(1, rollLootFormula(b.quantite));
+    await _vttLootAddItemToStash(item, qty, cat?.template);
+    return { label:`+${qty} « ${item.nom} »`, receipt:`× ${qty} déposé${qty > 1 ? 's' : ''}` };
+  });
 }
 
-/** Helper : ajoute de l'or à la réserve MJ (fusionne avec l'entrée or existante). */
 async function _vttLootAddGoldToStash(amount) {
-  await _ensureLootListener();
   const amt = Math.max(0, Math.floor(Number(amount) || 0));
-  if (!amt) return;
-  const g = _loot.stash.find(s => s.kind === 'gold');
-  if (g) g.amount = (g.amount || 0) + amt;
-  else _loot.stash.push({ id: crypto.randomUUID(), kind: 'gold', nom: 'Or', amount: amt });
-  await _saveLoot('stash');
+  if (amt) await _addToStash({ kind:'gold', nom:'Or', amount:amt });
 }
 
 /** MJ : lance l'or d'une créature (formule "5d4"/"20") → réserve MJ. */
@@ -1224,15 +1355,12 @@ async function _vttCreatSendGoldToStash(beastId, btn) {
   if (!STATE.isAdmin) return;
   const formula = VS.bestiary[beastId]?.or;
   if (!formula) { showNotif('Aucun or défini pour cette créature', 'error'); return; }
-  const amt = _rollGoldFormula(formula);
-  if (!amt) { showNotif('Or lancé = 0', 'warning'); return; }
-  await _vttLootAddGoldToStash(amt);
-  if (btn) {
-    btn.textContent = 'Envoyé';
-    btn.classList.add('vtt-creat-loot-add--ok');
-    btn.disabled = true;
-  }
-  showNotif(`🪙 ${formula} → ${amt} or → réserve MJ`, 'success');
+  await _sendCreatureDrop(btn, async () => {
+    const amt = _rollGoldFormula(formula);
+    if (!amt) { showNotif('Or lancé = 0', 'warning'); return; }
+    await _vttLootAddGoldToStash(amt);
+    return { label:`${formula} → ${amt} or`, receipt:`${amt} or déposés` };
+  });
 }
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1377,17 +1505,14 @@ async function _vttLootOpenVote(id) {
   if (!item) return;
   if (item.vote?.open) return;                 // déjà en répartition
   if (_lootCount(item) <= 0) { showNotif('Rien à répartir', 'error'); return; }
-  item.vote = { open: true };
-  await _saveLoot('loot', id);
+  await _changeStock(current => changeLootVote(current,id,true), { playerVote:true });
 }
 
 async function _vttLootCloseVote(id) {
   if (!STATE.isAdmin) return;
   const item = _loot.loot.find(i => i.id === id);
   if (!item?.vote) return;
-  delete item.vote;
-  delete _lootClaimState[id];
-  await _saveLoot('loot', id);
+  if (await _changeStock(current => changeLootVote(current,id,false))) delete _lootClaimState[id];
 }
 
 function _vttLootClaimSetChar(id, charId) {
@@ -1586,11 +1711,17 @@ function _resetLootState() {
   for (const k of Object.keys(_lootClaimState)) delete _lootClaimState[k];
   for (const k of Object.keys(_lootTakeState)) delete _lootTakeState[k];
   _loot = { stash: [], loot: [], voteClaims: {}, log: [] };
+  VS.creatureDrops = new Map();
+  _sendingBasket = null;
+  _quickDeposits.clear();
   _lootZone = 'stash';
   _lootView = 'main'; _qa = ''; _qaOpen = false; _qaIdx = 0;
+  clearTimeout(_qtyEdit?.timer);
   _goldEdit = null; _goldMode = 'add'; _goldVal = ''; _qtyEdit = null;
+  _goldStart = null;
   _cSel = 'recent'; _cQ = ''; _cRar = ''; _basket = {}; _creatureDraws = {};
   _flash = null;
+  _shopRequest = null; _shopFailed = false; _shopItems = []; _shopCatMap = {};
   _shopLoaded = false; _raritiesReady = false; _rarByVal = {};
   _refreshLootDockTrigger();
 }
@@ -1607,7 +1738,6 @@ export {
   _renderLootTake,
   _refreshLootDockTrigger,
   _resetLootState,
-  _saveLoot,
   _vttLootClaimEdit,
   _vttLootClaimSetChar,
   _vttLootClaimStep,
@@ -1622,6 +1752,7 @@ export {
   _vttLootClear,
   _vttLootConfirmTake,
   _vttLootOpenShop,
+  _vttLootRetryShop,
   _vttLootRemoveLoot,
   _vttLootRemoveStash,
   _vttLootTakeSetChar,

@@ -59,6 +59,7 @@ test('getMod : lit stats + statsBonus, défaut 8', () => {
   assert.equal(getMod({ stats: { force: 16 } }, 'force'), 3);
   assert.equal(getMod({ stats: { force: 16 }, statsBonus: { force: 4 } }, 'force'), 5, '20 → +5');
   assert.equal(getMod({}, 'force'), -1, 'stat absente → 8 → -1');
+  assert.equal(getMod({ stats: { force: 0 } }, 'force'), -5, 'zéro explicite sur une créature');
 });
 
 test('calcPalier : 100 × niveau²', () => {

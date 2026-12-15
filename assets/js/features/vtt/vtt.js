@@ -7,11 +7,13 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { isTypingTarget } from '../../shared/typing-target.js';
+import { mergeCarnetChanges } from '../../shared/bestiary-carnet.js';
+import { tableNotebook, changedEstimates, notebookIcon } from './vtt-carnet.js';
 import { setActionPending, clearActionPending } from '../../shared/action-pending.js';
 import { STATE } from '../../core/state.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { registerActions } from '../../core/actions.js';
-import { getDocData, getDocDataSilent, saveDoc, replaceDoc, loadCollection, subscribeCollection, subscribeDoc, addToCol } from '../../data/firestore.js';
+import { getCurrentAdventureId, getDocData, saveDoc, deleteFieldValue, loadCollection, subscribeCollection, subscribeDoc, addToCol } from '../../data/firestore.js';
 import { watchTableCatalog, hasTableCatalog, catalogChanges } from '../../data/table-catalog-streams.js';
 import {
   db,
@@ -86,7 +88,9 @@ import { hasAdventurePremiumAccess } from '../../shared/premium.js';
 import { disposeGmPlan, readGmAlerts } from './vtt-gm-plan.js';
 import PAGES from '../pages.js';
 import { VS, aid } from './vtt-state.js';
-import { effectRound, effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
+import { effectRound, effectIsActive } from './vtt-effect-clock.js';
+import { catalogArmorShift, defenseCaption, caChange, defenseLabelSize } from './vtt-defense.js';
+import { manualEffectTypes, manualTokenEffect, tokenOverridePatch } from './vtt-token-settings.js';
 import {
   _sesRef,
   _pgsCol,
@@ -96,7 +100,6 @@ import {
   _tokRef,
   _chrRef,
   _npcRef,
-  _bstTrackerRef,
   _logCol,
   _castingCol,
   _castingRef,
@@ -110,7 +113,8 @@ import { CELL, CELL_M, TYPE_COLOR, _VTT_RUNE_META, _MS_BONUS_BUFF } from './vtt-
 import { _drawGrid, _loadKonva, _stageToWorld, _renderMapImages, _patchImg, _buildTokenVisual, layoutTokenCaption, _buildAnnotVisual, vttLowFx, setVttLowFx, _stripShadows } from './vtt-render.js';
 import { adjustedEnd, inkHistory, inkReplay, inkStyle, traceMeasure } from './vtt-tracing.js';
 import { fogHasUnlimitedVision, fogVisionRadiusCells, vttCanvasPixelRatio, vttPinchCameraTransform } from './vtt-fog-performance.js';
-import { bindTablePan, createTableCamera } from './vtt-camera.js';
+import { bindTablePan, createTableCamera, creatureViewport, tableViewport } from './vtt-camera.js';
+import { bindTokenLocator } from './vtt-token-locator.js';
 import { SIGNALS, openSignalWheel, signalChoices, createSignalLayer, createSignalTarget, currentSignal } from './vtt-signals.js';
 import { cancelTableWheel } from './vtt-radial.js';
 import { clearMapReactions, showMapReaction } from './vtt-reactions.js';
@@ -119,12 +123,14 @@ import { nextSceneOrder } from './vtt-scene-list.js';
 import { openTableFinder } from './vtt-finder.js';
 import { npcWindow, NPC_BLOCK } from './vtt-npc-window.js';
 import { vttStructureLegendSvg, vttWallState } from './vtt-wall-utils.js';
-import { tokenActiveEffects, tokenDeltaMeta, tokenCaptionSlots, tokenDetailLevel, tokenEffectsSignature, tokenFootprintIntersectsZone, tokenFootprintMeta, tokenHiddenHealthRatio, tokenMovementMeta, tokenNameParts, tokenOrdinal, tokenRelationTone, tokenResourceArcs, tokenVisibleHealthMeta } from './vtt-token-visual.js';
+import { tokenActiveEffects, tokenVitalDelta, tokenCaptionSlots, tokenTipPosition, tokenDetailLevel, tokenEffectsSignature, tokenFootprintIntersectsZone, tokenFootprintMeta, tokenHiddenHealthRatio, tokenMovementMeta, tokenNameParts, tokenOrdinal, tokenRelationTone, tokenResourceArcs, tokenVisibleHealthMeta } from './vtt-token-visual.js';
+import { showTokenDelta as _showTokenDelta, dismissTokenDelta, clearTokenDeltas } from './vtt-token-deltas.js';
 import { finishTurnKey, isTurnFinished, actionKind, actionTurnField, captureTurnUse, restoreTurnUse, TURN_EPOCH_ENABLED, TURN_FLAG_RESET, sessionTurnEpoch, normalizeTurnFlags, stampTurnPatch, turnFlagsStale, hasTurnFlags } from './vtt-turn-flags.js';
-import { createPatchBatcher } from './vtt-patch-batcher.js';
+import { createPatchBatcher, createImpactWriter } from './vtt-patch-batcher.js';
 import { isTemporarySummonToken, reserveSummonTokens, resolveInvocationManaChange, summonCastStats } from './vtt-summon-utils.js';
-import { activeEnchantment, attackEnchantment, attackPieceType, enchantmentType, attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
-import { planTokenEffect, directTokenUndo, changedFields, reversibleFields, captureCounters, restoreCounters } from './vtt-action-effects.js';
+import { isExtra, combatWithoutTokens } from './vtt-extras.js';
+import { classicImpact, activeEnchantment, attackEnchantment, attackPieceType, enchantmentType, attackRollHitsTarget, canTargetZoneToken, sameCamp, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
+import { impactOnSource, shieldRecovery, reactiveHits, planTokenEffect, directTokenUndo, linkedSpellResults, changedFields, reversibleFields, captureCounters, restoreCounters } from './vtt-action-effects.js';
 import { actionResourceCosts, actionSupplies } from './vtt-action-cost.js';
 import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
 import { planGroupGridStep, groupDragOffset } from './vtt-group-movement.js';
@@ -134,8 +140,9 @@ import { actionRange, actionReach, actionFilters, actionPosition, bindActionFilt
 import { castNeedsRoll, accuracyRoll, keptNatural, techniqueAccuracy, effectEstimate, hitExpression, adjustment, resolutionMode, resolutionPosition } from './vtt-resolution.js';
 import { directTargetIssue, forcedMoveDestination, rangeApproach, rangeAttackCells, rangeAttackOutline, rangeContour, rangeHintPosition, rangeMoveCells, rangeDestination, rangeStairs, rangeWallHit, rangeLPaths } from './vtt-range-utils.js';
 import { hasTokenControl, invocableCharacterTokens, resolveCharacterControlToken, rollActorKey, onlineTokenPlayerId, tokenPlayerNames } from './vtt-token-control.js';
-import { naturalWeaponCombatContext } from '../../shared/bestiary-combat.js';
-import { formeAttackMods, formeDamageRel, applyBeastMitigations, ridersFired, beastTraitMods, beastAttackScopeMatches, beastTurnRegen, beastTurnAuras, beastRipostes, beastZeroFx, beastLegendaryResist, beastChargeTrait, makeCreatureText } from '../../shared/creature-rules.js';
+import { attackDamageLabel, attackDiceInput, creatureScore, creatureSpellStats, naturalWeaponCombatContext, spellWeapon } from '../../shared/bestiary-combat.js';
+import { incomingTraits, isInnateEffect, activeAuras, auraCondition, inAura, supportsPack, creatureUseKey, creatureUsage, spendCreatureUse } from './vtt-creature-uses.js';
+import { formeAttackMods, formeDamageRel, applyBeastMitigations, ridersFired, beastTraitMods, beastAttackScopeMatches, beastRipostes, beastZeroFx, beastLegendaryResist, beastChargeTrait, makeCreatureText } from '../../shared/creature-rules.js';
 import { canControlCharacter, getCharacterDelegates } from '../../shared/character-state.js';
 import { _calcAfflictionDD, rollCriticalDiceDetailed, splitSpellDiceFormula } from '../../shared/spell-math.js';
 import { MAX_SIMULATED_DICE, normalizeSimulatedNatural } from './vtt-dice-simulation.js';
@@ -145,14 +152,14 @@ import {
 } from './vtt-ruler.js';
 import {
   _initChatLogSubs, _vttToggleLogDetail, _vttSendChat, _vttChatReply, _vttChatReplyCancel, _chatMsgs,
-  _vttPublishOptimisticLog, _vttRefreshCombatHpEstimates, _vttResetCombatHpLog,
-  _vttChatFilter, _vttChatEarlier, _vttChatSearch, _vttChatShowNew, _vttRefreshChatPortraits, _rebuildChatLog,
+  createSpellJournal, _vttPublishOptimisticLog, _vttRefreshCombatHpEstimates, _vttResetCombatHpLog,
+  _vttChatFilter, _vttChatEarlier, _vttChatSearch, _vttChatShowNew, _vttRefreshChatPortraits, refreshChatArmorEstimates, refreshNotebookRolls, _rebuildChatLog,
 } from './vtt-chat.js';
 import { isMyTableRoll } from './vtt-chat-visibility.js';
 import { tableRollPreview } from './vtt-chat-result.js';
 import {
   _loadEmotes,
-  _loadDiceSkills,
+  watchDiceSkills,
   _vttSetRollMode,
   _vttAdjBonus,
   _vttSetBonus,
@@ -183,7 +190,7 @@ import {
   _armorSetCritRangeBonusOf,
 } from './vtt-effective.js';
 import {
-  _renderInspector, _renderInspectorSoon, patchMovementReadout, _syncInspectorPopoverGeometry, _vttInsTab, _vttInsFilterConditionPicker,
+  effectIcon, refreshCreatureReach, refreshSceneRoster, _renderInspector, _renderInspectorSoon, patchMovementReadout, _syncInspectorPopoverGeometry, _vttInsTab, _vttInsFilterConditionPicker,
   _vttInsTogglePicker, _vttInsToggleManage, _vttInsPurge,
   _vttBuildJetsBody, _vttSkillFilter, _vttSkillFilterClear,
 } from './vtt-inspector.js';
@@ -194,6 +201,7 @@ import {
 } from './vtt-maplib.js';
 import { dedupeMapLibraryImages, mapLibraryImageKey, resolveMapImageUrl } from './vtt-map-library-utils.js';
 import { getRouteSub } from '../../shared/route.js';
+import { consumeTargetEntity, setTargetEntity } from '../../shared/entity-navigation.js';
 import { _markCharsReady, _pausePlayerTokens, _pauseRoster, _hasLinkedRoster, _markNpcsReady, _markToksReady, _resetAutoSync, _charsReady, _cleanupReserveDuplicates } from './vtt-autosync.js';
 import { playerReserveGate, sharedPlayerScene, withRosterScene, onlinePlayerAudit, rosterLinks } from './vtt-player-reserve.js';
 import { _vttPanelError, _showCtxMenu, _hideCtxMenu, _tokenEntityKey } from './vtt-utils.js';
@@ -242,13 +250,13 @@ import {
   _vttReserveLayout,
   _vttReservePick,
   _vttReserveCard,
-  _vttReserveClearPicked,
+  _vttReserveClearPicked, _vttReserveDeletePicked,
   _vttReservePlacePicked,
   _vttPlaceOnlineReserve,
   _vttDistributionSearch,
   _vttDistributionFilter,
   sceneReserve,
-  _vttPlacementView,
+  _vttPlacementView as setPlacementView, currentPlacementView,
   _vttRevealPageTokens,
   disposeSceneNav,
   _vttReelFolder,
@@ -306,7 +314,7 @@ import {
   _vttToggleDice, _vttDiceAddDie, _vttDiceRemoveDie, _vttDiceClear, _vttDiceBonusStep,
   _vttDiceBonusSet, _vttDiceChooseActor, _vttDiceMode, _vttDiceRoll, _closeDicePanel, enterDiceContext,
   _vttDiceUseHistory, _vttDicePane, setJetsBuilder, syncDiceActor,
-  _vttDiceCmdInput, _vttDiceSelectSkill, _vttDiceRerollHistory, _vttDiceRollTyped,
+  _vttDiceCmdInput, _vttDiceSelectSkill, _vttPrepareCheck, _vttAnswerCheck, _vttDiceRerollHistory, _vttDiceRollTyped,
   _vttDiceSimSet, _vttDiceSimToggle,
 } from './vtt-dice.js';
 import { initVttSessionDock, vttSessionDockButton, vttSessionDockIcon } from './vtt-session-dock.js';
@@ -524,10 +532,11 @@ _vttBindDispatch();
 // ── État module ─────────────────────────────────────────────────────
 let _resizeObs = null;
 let _camera = null;
-const _bestiaryLoads = new Map(); // beastId → Promise lecture doc ciblée
+const _bestiaryLoads = new Map(); // par espèce de la scène, pas par pion
+let _stopTableBestiary = null;
+let _tableBestiarySnapshot = null;
 let _bestiaryCatalogLoaded = false;
 let _bestiaryCatalogPromise = null;
-let _bstTrackerLoaded = false;  // tracker joueur lu au moins une fois (cf. _saveBstTracker)
 // [VS.bstTracker → VS.bstTracker] (défaut dans vtt-state.js)
 let _attackSrc = null, _moveHL = [];   // VS.selected, VS.tool → VS ; VS.characters/VS.npcs/VS.bestiary → VS
 let _rangeState = null;
@@ -575,6 +584,7 @@ VS.rollHidden = lsJson.get('vtt-roll-hidden', false); // MJ only — jet caché 
 VS.rollSimulated = false; // un test simulé ne survit jamais à un remontage du VTT
 VS.rollSimValues = [];
 let _signalLayer = null, _signalTarget = null, _signalKind = 'here', _signalLast = 0;
+let _tokenLocator = null;
 const _renderedReactions = new Set();
 
 // ── Outils de dessin & règle ────────────────────────────────────────
@@ -721,16 +731,7 @@ export const _tokenStatMod = (t, statKey) => {
     return c ? getMod(c, statKey) : 0;
   }
   if (t.npcId) return _npcStatMod(VS.npcs[t.npcId] || {}, statKey);
-  if (t.beastId) {
-    const b = VS.bestiary[t.beastId];
-    // Le bestiaire stocke les stats DIRECTEMENT sur l'objet (b.force, b.constitution…)
-    // et non dans b.stats. Fallback sur b.stats si jamais des données legacy utilisent
-    // cette structure. Score par défaut 10 si non saisi (mod 0).
-    let score = b?.[statKey];
-    if (!Number.isFinite(score) || score <= 0) score = b?.stats?.[statKey];
-    if (!Number.isFinite(score) || score <= 0) score = 10;
-    return getModFromScore(score);
-  }
+  if (t.beastId && statKey !== 'none') return getModFromScore(creatureScore(VS.bestiary[t.beastId],statKey) ?? 10);
   return 0;
 }
 
@@ -822,7 +823,7 @@ function _charResCur(c, res) {
 }
 const _RES_LABEL = { pm: 'PM', pv: 'PV', or: 'Or', garde: 'Garde', none: '' };
 /** Dépense `cost` de la ressource `res` sur le perso `cid`. */
-async function _spendCharSpellCost(cid, res, cost, tokenId, label) {
+async function _spendCharSpellCost(cid, res, cost, tokenId, label, write = updateDoc) {
   const c = VS.characters[cid];
   if (!c || !(cost > 0) || res === 'none') return;
   if (res === 'or') {
@@ -834,7 +835,7 @@ async function _spendCharSpellCost(cid, res, cost, tokenId, label) {
     const next = Math.max(0, cur - cost);
     c.hp = next;
     _patchEntityTokenShapes('characterId', cid);
-    await updateDoc(_chrRef(cid), { hp: next, vttControlTokenId: tokenId }).catch(error => {
+    await write(_chrRef(cid), { hp: next, vttControlTokenId: tokenId }).catch(error => {
       c.hp = cur;
       _patchEntityTokenShapes('characterId', cid);
       throw error;
@@ -846,7 +847,7 @@ async function _spendCharSpellCost(cid, res, cost, tokenId, label) {
     const next = Math.max(0, cur - cost);
     c.garde = next;
     _patchEntityTokenShapes('characterId', cid);
-    await updateDoc(_chrRef(cid), { garde: next, vttControlTokenId: tokenId }).catch(error => {
+    await write(_chrRef(cid), { garde: next, vttControlTokenId: tokenId }).catch(error => {
       c.garde = cur;
       _patchEntityTokenShapes('characterId', cid);
       throw error;
@@ -857,7 +858,7 @@ async function _spendCharSpellCost(cid, res, cost, tokenId, label) {
   const next = Math.max(0, cur - cost);
   Object.assign(c, _charPmPatch(next));
   _patchEntityTokenShapes('characterId', cid);
-  await updateDoc(_chrRef(cid), { ..._charPmPatch(next), vttControlTokenId: tokenId }).catch(error => {
+  await write(_chrRef(cid), { ..._charPmPatch(next), vttControlTokenId: tokenId }).catch(error => {
     Object.assign(c, _charPmPatch(cur));
     _patchEntityTokenShapes('characterId', cid);
     throw error;
@@ -910,14 +911,14 @@ function _spellConsumablePatch(c, opt) {
   };
 }
 
-async function _spellConsumableConsume(charId, opt) {
+async function _spellConsumableConsume(charId, opt, write = updateDoc) {
   const c = charId ? VS.characters[charId] : null;
   const item = _spellConsumablePatch(c, opt);
   if (!item) return;
   const { patch, label } = item;
   const prevInv = c.inventaire, prevHist = c.inventoryHistory;
   Object.assign(c, patch);
-  await updateDoc(_chrRef(c.id), patch).catch(error => {
+  await write(_chrRef(c.id), patch).catch(error => {
     c.inventaire = prevInv;
     c.inventoryHistory = prevHist;
     throw error;
@@ -981,10 +982,13 @@ function _awardGardeOnBlock(td) {
 }
 
 // HP écrit sur la fiche source (bidirectionnel)
-export async function _setHp(t, newHp, tokenPatch = null) {
+export async function _setHp(t, newHp, tokenPatch = null, write = updateDoc, before = null) {
+  if (_missingTokenSheet(t) || !Number.isFinite(Number(newHp)) || newHp == null) {
+    throw new Error('PV indisponibles : vérifie la fiche du pion.');
+  }
   const v = Math.max(0, newHp);
   const live = _live(t);
-  const previous = (t.characterId ? VS.characters[t.characterId]?.hp
+  const previous = before?.hp ?? (t.characterId ? VS.characters[t.characterId]?.hp
     : t.npcId ? VS.npcs[t.npcId]?.hp
     : t.hp) ?? live.displayHp;
   const previousTokenPatch = {};
@@ -997,18 +1001,20 @@ export async function _setHp(t, newHp, tokenPatch = null) {
   const downed = !t.characterId && !t.npcId ? _downedConditionsFor(t, v) : null;
   const conditionsBefore = t.conditions;
   if (downed) t.conditions = downed;
-  _showAppliedHpDelta(t, live.displayHp ?? previous, v);
+  // Pour une cible inconnue, la jauge et le delta proviennent du résultat
+  // public. Ne jamais soustraire l'estimation des PV réels (ex. 42 − 4).
+  if (STATE.isAdmin || t.type !== 'enemy') _showAppliedHpDelta(t, live.displayHp ?? previous, v);
   _patchHpOptimistically(t, v);
   try {
-    if (t.characterId) await updateDoc(_chrRef(t.characterId), { hp: v });
-    else if (t.npcId)  await updateDoc(_npcRef(t.npcId),       { hp: v });
-    else               await updateDoc(_tokRef(t.id),          { hp: v, ...(tokenPatch || {}), ...(downed ? { conditions: downed } : {}) });
+    if (t.characterId) await write(_chrRef(t.characterId), { hp: v });
+    else if (t.npcId)  await write(_npcRef(t.npcId),       { hp: v });
+    else               await write(_tokRef(t.id),          { hp: v, ...(tokenPatch || {}), ...(downed ? { conditions: downed } : {}) });
   } catch (error) {
     for (const [key, value] of Object.entries(previousTokenPatch)) {
       if (value === undefined) delete t[key];
       else t[key] = value;
     }
-    if (downed) t.conditions = conditionsBefore;
+    if (downed) t.conditions = before?.conditions ?? conditionsBefore;
     if (previous != null) _patchHpOptimistically(t, previous);
     throw error;
   }
@@ -1026,18 +1032,18 @@ export async function _setHp(t, newHp, tokenPatch = null) {
  */
 /** Écrit les PM propres d'une invocation sur son token, puis mémorise la valeur
  * dans sa fiche de bibliothèque afin qu'une réinvocation conserve cet état. */
-async function _setInvocationPm(td, requestedPm) {
+async function _setInvocationPm(td, requestedPm, write = updateDoc, before = null) {
   const next = resolveInvocationManaChange(td, requestedPm);
   if (!next) return null;
   const patch = { pm: next.value, pmCombat: next.value };
   const live = VS.tokens?.[td.id]?.data;
   const target = live || td;
-  const previous = { pm: target.pm, pmCombat: target.pmCombat };
+  const previous = { pm:before?.pm ?? target.pm, pmCombat:before?.pmCombat ?? target.pmCombat };
   Object.assign(target, patch);
   _patchShape(td.id);
   _refreshDisplayedIdentitySoon(td.id);
   try {
-    await updateDoc(_tokRef(td.id), patch);
+    await write(_tokRef(td.id), patch);
     void _persistInvocationState(target);
   } catch (error) {
     Object.assign(target, previous);
@@ -1050,23 +1056,14 @@ async function _setInvocationPm(td, requestedPm) {
 
 /** Restaure `amount` PM sur un token (perso / PNJ / créature bestiaire / invocation), capé au
  *  max. Retourne { applied, cur, max } (PM réellement rendus + nouvel état). */
-async function _restoreTokenPm(td, amount, { deferWrite = false } = {}) {
+async function _restoreTokenPm(td, amount, write = updateDoc, before = null) {
   const add = Math.max(0, parseInt(amount) || 0);
   if (td?.summonKind === 'invocation') {
     const state = resolveInvocationManaChange(td, td.pm ?? td.pmMax);
     if (!state) return { applied: 0, cur: 0, max: 0 };
     const cur = state.value;
     const nv = Math.min(state.max, cur + add);
-    if (nv !== cur) {
-      const write = _setInvocationPm(td, nv);
-      if (deferWrite) return { applied: Math.max(0, nv - cur), cur: nv, max: state.max, write };
-      try {
-        await write;
-      } catch (err) {
-        console.error('[vtt] régénération des PM de l’invocation refusée', err);
-        return { applied: 0, cur, max: state.max };
-      }
-    }
+    if (nv !== cur) await _setInvocationPm(td, nv, write, before);
     return { applied: Math.max(0, nv - cur), cur: nv, max: state.max };
   }
   if (td?.characterId) {
@@ -1080,17 +1077,15 @@ async function _restoreTokenPm(td, amount, { deferWrite = false } = {}) {
       // La fiche n'appartient pas nécessairement au joueur qui agit : un token
       // peut lui avoir été délégué. Le token cible sert de preuve bornée aux
       // règles Firestore, comme lors d'une dépense ou d'une saisie manuelle.
-      const write = updateDoc(_chrRef(td.characterId), {
+      await write(_chrRef(td.characterId), {
         ..._charPmPatch(nv),
         vttControlTokenId: td.id,
       }).catch(error => {
-        Object.assign(c, _charPmPatch(cur));
+        Object.assign(c, _charPmPatch(before?.pm ?? cur));
         _patchEntityTokenShapes('characterId', td.characterId);
         console.error('[vtt] régénération PM personnage', error);
         throw error;
       });
-      if (deferWrite) return { applied: Math.max(0, nv - cur), cur: nv, max, write };
-      await write;
     }
     return { applied: Math.max(0, nv - cur), cur: nv, max };
   }
@@ -1102,13 +1097,11 @@ async function _restoreTokenPm(td, amount, { deferWrite = false } = {}) {
     if (nv !== cur) {
       n.pmCurrent = nv;
       _patchEntityTokenShapes('npcId', td.npcId);
-      const write = updateDoc(_npcRef(td.npcId), { pmCurrent: nv }).catch(error => {
-        n.pmCurrent = cur;
+      await write(_npcRef(td.npcId), { pmCurrent: nv }).catch(error => {
+        n.pmCurrent = before?.pm ?? cur;
         _patchEntityTokenShapes('npcId', td.npcId);
         console.error('[vtt] régénération PM PNJ', error);
       });
-      if (deferWrite) return { applied: Math.max(0, nv - cur), cur: nv, max, write };
-      await write;
     }
     return { applied: Math.max(0, nv - cur), cur: nv, max };
   }
@@ -1120,13 +1113,11 @@ async function _restoreTokenPm(td, amount, { deferWrite = false } = {}) {
     const previousCombat = td.pmCombat;
     Object.assign(td, { pm: nv, pmCombat: nv });
     _patchShape(td.id);
-    const write = updateDoc(_tokRef(td.id), { pm: nv, pmCombat: nv }).catch(error => {
-      Object.assign(td, { pm: cur, pmCombat: previousCombat });
+    await write(_tokRef(td.id), { pm: nv, pmCombat: nv }).catch(error => {
+      Object.assign(td, { pm: before?.pm ?? cur, pmCombat: before?.pmCombat ?? previousCombat });
       _patchShape(td.id);
-      console.error('[vtt] régénération PM créature', error);
+      throw error;
     });
-    if (deferWrite) return { applied: Math.max(0, nv - cur), cur: nv, max, write };
-    await write;
   }
   return { applied: Math.max(0, nv - cur), cur: nv, max };
 }
@@ -1172,7 +1163,7 @@ async function _syncDownedCondition(t, hp) {
  */
 function _hasActiveConcentration(td, round = effectRound(VS.session?.combat)) {
   if (!td) return false;
-  if ((td.buffs || []).some(b => b?.canalisePersistant && b?.concentrationDD != null)) return true;
+  if ((td.buffs || []).some(b => b?.canalisePersistant && b?.concentrationDD != null && effectIsActive(b,round))) return true;
   return (td.conditions || []).some(c => {
     if (!effectIsActive(c, round)) return false;
     return !!c.concentrationSpell || !!CONDITION_BY_ID[c.id]?.effects?.concentrationCheck;
@@ -1181,23 +1172,26 @@ function _hasActiveConcentration(td, round = effectRound(VS.session?.combat)) {
 
 export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = null, opts = {}) {
   if (!td || damageAmount <= 0) return [];
-  let liveTd = VS.tokens?.[td.id]?.data || td;
-  const round = effectRound(VS.session?.combat);
+  const liveTd = VS.tokens?.[td.id]?.data;
+  if (!liveTd || liveTd.characterId !== td.characterId || liveTd.npcId !== td.npcId || liveTd.beastId !== td.beastId) return [];
+  const round = opts.round ?? effectRound(VS.session?.combat);
+  const pawns = VS.tokens;
+  const onTable = () => VS.tokens === pawns && (!opts.onTable || opts.onTable());
+  const failed = error => {
+    console.warn('[vtt] Concentration non enregistrée', error);
+    if (!onTable()) return;
+    if (opts.failures) opts.failures.add(_live(liveTd).displayName || liveTd.name);
+    else showNotif('La mise à jour de la concentration a échoué.', 'error');
+  };
   const isActiveConcentrationCondition = c => {
     if (!effectIsActive(c, round)) return false;
     return !!c.concentrationSpell || !!CONDITION_BY_ID[c.id]?.effects?.concentrationCheck;
   };
-  // Cas ultra-majoritaire : aucune concentration. Éviter une lecture Firestore
-  // par cible, particulièrement coûteuse et visible sur les AoE 3×3.
-  if (!_hasActiveConcentration(liveTd, round)) return [];
-  const freshSnap = td.id ? await getDoc(_tokRef(td.id)).catch(() => null) : null;
-  if (freshSnap?.exists?.()) {
-    liveTd = { ...liveTd, ...freshSnap.data(), id: td.id };
-  }
-  const buffs = (liveTd.buffs || []).filter(b => b?.canalisePersistant && b?.concentrationDD != null);
+  // Les pions de la scène et la réserve de fin de tour sont déjà suivis.
+  // Lire le dernier état local confirmé au lieu de recharger un document par blessé.
+  const buffs = (liveTd.buffs || []).filter(b => b?.canalisePersistant && b?.concentrationDD != null && effectIsActive(b, round));
   const activeConditions = (liveTd.conditions || []).filter(isActiveConcentrationCondition);
   if (!buffs.length && !activeConditions.length) return [];
-  const sagMod = _tokenStatMod(liveTd, 'sagesse');
   const tgtName = _live(liveTd).displayName ?? liveTd.name;
   const notes = [];
   const deferredLogs = [];
@@ -1205,7 +1199,9 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
   const baseRound = Math.max(1, round);
   const graceExpiresAtRound = baseRound + 2 - 1;
   const forcedBreak = nextHp != null && nextHp <= 0;
-  const logConcentration = async ({ cond, lib, roll = null, total = null, dd = null, passed = false, forced = false }) => {
+  const logConcentration = (cond, lib, result) => {
+    const forced = !result;
+    const passed = result?.passed ?? false;
     const label = cond?.sortLabel || cond?.source || lib?.label || 'Concentration';
     const payload = {
       type: 'concentration-save',
@@ -1217,61 +1213,41 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
       ..._vttLogTargetFields(liveTd),
       sortLabel: label,
       conditionLabel: lib?.label || 'Concentré',
-      statLabel: 'Sa',
-      mod: sagMod,
-      d20: roll,
-      total,
-      dd,
+      statLabel: _STAT_SHORT[result?.saveStat] || 'Sag',
+      mod: result?.mod ?? 0,
+      d20: result?.d20 ?? null,
+      d20rolls: result?.d20rolls ?? null,
+      rollMode: result?.rollMode || 'normal',
+      total: result?.total ?? null,
+      dd: result?.saveDC ?? null,
       passed,
       forcedBreak: forced,
-      newHp: nextHp,
       createdAt: serverTimestamp(),
     };
-    if (opts.deferLog) deferredLogs.push(payload);
-    else await _publishCombatLog(payload);
+    deferredLogs.push(payload);
   };
   for (const cb of buffs) {
-    const dd = cb.concentrationDD;
-    const roll = Math.floor(Math.random() * 20) + 1;
-    const tot = roll + sagMod;
-    const success = roll === 20 || (roll !== 1 && tot >= dd);
-    const rollStr = `JS Sa ${roll}${sagMod>=0?'+':''}${sagMod}=${tot} vs DD${dd}`;
+    const save = forcedBreak ? null : _vttEffectSave(liveTd, 'sagesse', cb.concentrationDD);
+    const success = save?.passed;
+    const rollStr = save
+      ? `JS Sag ${save.d20}${save.mod>=0?'+':''}${save.mod}=${save.total} vs DD${save.saveDC}`
+      : '0 PV ·';
     if (success) {
       notes.push(`🧠 ${rollStr} · ${cb.sortLabel} tenu (${tgtName})`);
     } else {
       notes.push(`💢 ${rollStr} ÉCHEC · ${cb.sortLabel} rompu sur ${tgtName} · persiste encore 2 tours`);
       graceBuffs.push(cb);
-      // Les summons canalisés liés perdent la concentration, mais restent 2 tours.
-      const summonsToExpire = Object.values(VS.tokens).filter(e =>
-        e?.data?.summonOwnerId === (cb.casterId || td.id) && e?.data?.summonCanalise
-      );
-      for (const s of summonsToExpire) {
-        await updateDoc(_tokRef(s.data.id), {
-          summonCanalise: false,
-          summonExpiresAtRound: graceExpiresAtRound,
-        }).catch(() => {});
-      }
+      // Attendre que le changement soit confirmé avant de toucher aux invocations.
     }
   }
 
   const removedConditions = [];
   for (const cond of activeConditions) {
     const lib = CONDITION_BY_ID[cond.id];
-    if (forcedBreak && cond?.concentrationSpell) {
-      await logConcentration({ cond, lib, passed: false, forced: true });
-      removedConditions.push(cond);
-      continue;
-    }
-    const dd = cond.saveDC || lib?.defaultDC || 11;
-    const roll = Math.floor(Math.random() * 20) + 1;
-    const tot = roll + sagMod;
-    const success = roll === 20 || (roll !== 1 && tot >= dd);
-    if (success) {
-      await logConcentration({ cond, lib, roll, total: tot, dd, passed: true });
-    } else {
-      await logConcentration({ cond, lib, roll, total: tot, dd, passed: false });
-      removedConditions.push(cond);
-    }
+    const result = forcedBreak && cond.concentrationSpell ? null : _vttEffectSave(liveTd,
+      cond.saveStat || lib?.defaultSaveStat || 'sagesse', cond.saveDC || lib?.defaultDC || 11);
+    logConcentration(cond, lib, result);
+    if (!result?.passed) removedConditions.push(cond);
   }
 
   // Buffs en sursis et conditions rompues : UNE écriture sur la cible (elle
@@ -1294,16 +1270,36 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
     concentrationPatch.conditions = (liveTd.conditions || []).filter(c => !removedConditions.includes(c));
   }
   if (Object.keys(concentrationPatch).length) {
-    await updateDoc(_tokRef(liveTd.id), concentrationPatch).catch(() => {});
-  }
-  if (removedConditions.length) {
-    for (const cond of removedConditions) {
-      if (cond?.concentrationSpell) {
-        await _vttBreakConcentrationEffects(liveTd.id, cond);
-      }
+    try {
+      await updateDoc(_tokRef(liveTd.id), concentrationPatch);
+    } catch (error) {
+      failed(error);
+      return [];
+    }
+    if (!onTable()) return [];
+    // Seules les invocations du sort concerné entrent en sursis.
+    for (const { data:summon } of Object.values(pawns)) {
+      if (!summon?.summonCanalise || !graceBuffs.some(b =>
+        summon.summonOwnerId === (b.casterId || td.id) &&
+        (!summon.summonSortLabel || summon.summonSortLabel === b.sortLabel))) continue;
+      await updateDoc(_tokRef(summon.id), {
+        summonCanalise:false, summonExpiresAtRound:graceExpiresAtRound,
+      }).catch(failed);
+      if (!onTable()) return [];
     }
   }
-  notes.concentrationLogs = deferredLogs;
+  for (const cond of removedConditions) {
+    if (cond.concentrationSpell) await _vttBreakConcentrationEffects(liveTd.id, cond);
+    if (!onTable()) return [];
+  }
+  for (const log of deferredLogs) {
+    opts.note?.(liveTd, `Concentration · ${log.sortLabel}`,
+      log.forcedBreak ? 'Rompue · 0 PV' : `${log.passed ? 'Maintenue' : 'Rompue'} · ${log.total} / DD ${log.dd}`,
+      log.passed ? 'positive' : 'negative');
+    if (!opts.deferLog && liveTd.visible !== false) await _publishCombatLog(log);
+    if (!onTable()) return [];
+  }
+  if (liveTd.visible !== false && opts.deferLog) notes.concentrationLogs = deferredLogs;
   return notes;
 }
 
@@ -1360,11 +1356,15 @@ function _vttCancelListenerSchedule() {
 
 function _cleanup() {
   _resetKeyboardMovement({ persist:true });
+  _notebook?.close();
+  _notebook = null;
+  _notebookReady = false;
   void _flushVitalBursts();   // rafale ±PV/PM en attente : l'écrire avant de quitter
   disposeSceneNav();
   _vttFinderClose(false);
   clearMapReactions();
   resetSceneEmotes();
+  clearTokenDeltas();
   _vttPageActive = false;
   disposeTurnClock();
   ++_tableRevision;
@@ -1401,17 +1401,20 @@ function _cleanup() {
   _mtBroadcasting = false;
   VS.presence = {}; VS.miniUid = null; VS.miniCharId = null;
   VS.tokens = {}; VS.pages = {}; VS.characters = {}; VS.npcs = {}; VS.bestiary = {}; VS.bstTracker = {};
-  _bstTrackerLoaded = false;
   VS.combatHpEstimates.clear();
   _vttResetCombatHpLog();
   setActiveStatsSession(null);
-  _bestiaryLoads.clear();
+  _releaseBestiaryDocs();
+  _stopTableBestiary?.();
+  _stopTableBestiary = _tableBestiarySnapshot = null;
   _bestiaryCatalogLoaded = false;
   _bestiaryCatalogPromise = null;
   _spellMatrices = null;
   CONDITION_LIBRARY = CONDITION_DEFAULT_LIBRARY.map(c => ({ ...c, effects: { ...c.effects } }));
   _rebuildConditionIndex();
   VS.session = {}; VS.activePage = null; VS.selected = null; _attackSrc = null;
+  VS.roundReport = null;
+  _tableReturn = null;
   _turnEpochApplied = null;
   _clearAim(); _hideActBar();
   _moveHL = []; _renderedReactions.clear(); _signalLast = 0;
@@ -1617,6 +1620,19 @@ function _initCanvas(container) {
     scaleLabel:controls.querySelector('[data-camera="actual"]'),
   });
   VS.unsubs.push(() => { _camera?.destroy(); _camera = null; });
+  _tokenLocator = bindTokenLocator(VS.stage, id => {
+    const { shape, data:t } = VS.tokens[id] || {};
+    if (!shape?.isVisible() || t?.pageId !== VS.activePage?.id) return null;
+    if (!STATE.isAdmin && (t.visible === false || t.type === 'enemy')) return null;
+    const { base } = tokenNameParts(tokenDisplayName(t));
+    const ordinal = shape.getAttr('tokenOrdinal');
+    const { w, h } = _tokenDims(t);
+    return {
+      x:shape.x(), y:shape.y(), width:w * CELL, height:h * CELL,
+      label:[base, ordinal, t.visible === false ? '· Masqué' : ''].filter(Boolean).join(' '),
+    };
+  });
+  VS.unsubs.push(() => { _tokenLocator?.destroy(); _tokenLocator = null; });
   _signalLayer = createSignalLayer(VS.stage, (x, y) => _camera?.center(x, y, VS.stage.scaleX()));
   _signalTarget = createSignalTarget(container, p => {
     if (VS.tool !== 'signal') return;
@@ -1896,6 +1912,8 @@ function _initCanvas(container) {
 
   _resizeObs = new ResizeObserver(() => {
     _camera?.resize(container.clientWidth,container.clientHeight);
+    _syncDistributionColumn();
+    _syncJournalColumn();
     _syncInspectorPopoverGeometry();
     const hud = container.querySelector('#vtt-action-hud');
     if (hud) _placeActionHud(hud, VS.tokens[_actModalReturn?.srcId]?.data, VS.tokens[_actModalReturn?.tgtId]?.data);
@@ -1957,15 +1975,15 @@ function _renderTokenTooltip(token) {
     : (health.known?`${health.current} / ${health.maximum}`:'Inconnu');
   const pm=Number(ld.displayPm), pmMax=Number(ld.displayPmMax);
   const hasMana=!hiddenHealth&&ld.displayPm!=null&&Number.isFinite(pmMax)&&pmMax>0;
-  const movement=tokenMovementMeta(ld.displayMovement??6,token.bonusMvt,token.movedCells);
+  const trackedSpeed = hiddenHealth ? Number(VS.bstTracker[token.beastId]?.vitEstimee) : null;
+  const movement = hiddenHealth ? null : tokenMovementMeta(ld.displayMovement??6,token.bonusMvt,token.movedCells);
   const turn = effectRound(VS.session?.combat);
   const effects=tokenActiveEffects(token,CONDITION_BY_ID,turn);
   const campColor=TYPE_COLOR[token.type]??'#94a3b8';
   const campLabel=token.type==='player'?'Joueur':token.type==='npc'?'PNJ':'Ennemi';
   const size=tokenFootprintMeta(ld.displayTokenW||1,ld.displayTokenH||1);
-  const ca=ld.caBadge??ld.displayDefense??0;
-  const caBuff=ld._activeCaBuff;
-  const caTurns=caBuff ? (effectTurnsLeft(caBuff, turn) ?? '∞') : null;
+  const badgeLabel=hiddenHealth ? 'CA estimée' : 'CA';
+  const defenseTone=ld.caAdjustment < 0 ? 'negative' : ld.caAdjustment > 0 ? 'positive' : '';
   const owner=token.type==='player'
     ? tokenPlayerNames(token, VS.characters, STATE.adventure, VS.presence).active : '';
   const subtitle=[
@@ -1984,14 +2002,17 @@ function _renderTokenTooltip(token) {
   tip.innerHTML=`<div class="vtt-token-tip-head">
       <div class="vtt-token-tip-portrait" style="border-color:${campColor}">${src?`<img src="${_esc(src)}" alt="">`:_esc(name.slice(0,1))}</div>
       <div><strong>${_esc(name)}</strong><small>${_esc(subtitle)}</small></div>
-      <span class="vtt-token-tip-ca">CA <b>${_esc(ca)}</b>${caBuff?`<small>${_esc(caTurns)} t.</small>`:''}</span>
+      <span class="vtt-token-tip-ca ${defenseTone}">${badgeLabel} <b>${_esc(ld.caBadge)}</b></span>
     </div>
+    ${ld.caAdjustment ? `<div class="vtt-tip-adjustment ${defenseTone}"><span>${hiddenHealth ? 'Carnet' : 'Base'} · CA ${_esc(caChange(ld.caAdjustment))}</span><b>${_esc(defenseCaption(ld))}</b></div>` : ''}
     <div class="vtt-token-tip-meters">
       ${meter('PV',health.known||down?hpRatio:null,health.color,hpValue)}
       ${hasMana?meter('PM',pm/pmMax,'#9284f6',`${pm} / ${pmMax}`):''}
-      ${meter('Dép.',movement.maximum>0?movement.remaining/movement.maximum:0,'#50a9ed',`${movement.remaining} / ${movement.maximum} cases`)}
+      ${hiddenHealth
+        ? meter('Vit.', null, '', Number.isSafeInteger(trackedSpeed) && trackedSpeed > 0 ? plural(trackedSpeed, 'case') + ' (est.)' : 'Inconnue')
+        : meter('Dép.',movement.maximum>0?movement.remaining/movement.maximum:0,'#50a9ed',`${movement.remaining} / ${movement.maximum} cases`)}
     </div>
-    ${effects.length?`<div class="vtt-token-tip-effects">${effects.slice(0,6).map(effect=>`<div><span>${_esc(effect.icon)}</span><b>${_esc(effect.label)}</b><em class="${effect.turnsLeft===1?'exp':''}">${_esc(_tokenTooltipDuration(effect))}</em></div>`).join('')}${effects.length>6?`<small>+ ${effects.length-6} autres effets</small>`:''}</div>`:''}
+    ${effects.length?`<div class="vtt-token-tip-effects"><small>Effets actifs · ${effects.length}</small>${effects.slice(0,6).map(effect=>`<div class="${effect.tone}"><span>${effectIcon(effect.kind === 'buff' && effect.key, effect.icon)}</span><b>${_esc(effect.label)}${effect.source?`<small>${_esc(effect.source)}</small>`:''}</b><em class="${effect.turnsLeft===1?'exp':''}">${_esc(_tokenTooltipDuration(effect))}</em></div>`).join('')}${effects.length>6?`<small>+ ${effects.length-6} autres effets</small>`:''}</div>`:''}
     ${stack.length?`<div class="vtt-token-tip-neighbours">Même case : ${_esc(stack.map(p=>_live(p).displayName||p.name).join(', '))}</div>`:''}`;
 }
 
@@ -2002,19 +2023,27 @@ function _positionTokenTooltip(entry) {
   const {w,h}=_tokenDims(entry.data);
   const x=rect.left+stage.x()+entry.shape.x()*stage.scaleX();
   const y=rect.top+stage.y()+entry.shape.y()*stage.scaleY();
-  const dx=w*CELL*stage.scaleX()/2+12, dy=h*CELL*stage.scaleY()/2+10;
-  const width=tip.offsetWidth, height=tip.offsetHeight;
-  const l=Math.max(8,rect.left+6), r=Math.min(window.innerWidth-8,rect.right-6);
-  let left=x+dx, top=y-height/2;
-  if (left+width>r) {
-    if (x-dx-width>=l) left=x-dx-width;
-    else {
-      left=x-width/2;
-      top=y-dy-height>=rect.top+6 ? y-dy-height : y+dy;
-    }
+  const dx=w*CELL*stage.scaleX()/2, dy=h*CELL*stage.scaleY()/2;
+  const target={left:x-dx,top:y-dy,right:x+dx,bottom:y+dy};
+  const name=entry.shape.findOne('.token-name');
+  if (name?.isVisible()) {
+    const plate=name.getClientRect({skipShadow:true});
+    target.left=Math.min(target.left,rect.left+plate.x);
+    target.right=Math.max(target.right,rect.left+plate.x+plate.width);
+    target.bottom=Math.max(target.bottom,rect.top+plate.y+plate.height);
   }
-  tip.style.left=`${Math.max(l,Math.min(left,r-width))}px`;
-  tip.style.top=`${Math.max(rect.top+6,Math.min(top,rect.bottom-height-6))}px`;
+  const width=tip.offsetWidth, height=tip.offsetHeight;
+  const bounds={
+    left:Math.max(8,rect.left+6), right:Math.min(window.innerWidth-8,rect.right-6),
+    top:Math.max(6,rect.top+6), bottom:Math.min(window.innerHeight-6,rect.bottom-6),
+  };
+  if (height > bounds.bottom - bounds.top) {
+    bounds.top=6;
+    bounds.bottom=window.innerHeight-6;
+  }
+  const {left,top}=tokenTipPosition(bounds,target,width,height);
+  tip.style.left=`${left}px`;
+  tip.style.top=`${top}px`;
 }
 
 function _showTokenTooltip(token,event) {
@@ -2029,6 +2058,7 @@ function _showTokenTooltip(token,event) {
     if (!VS.stage || !entry?.shape?.visible() || entry.shape.isDragging()
         || entry.data.pageId!==VS.activePage?.id || _middlePanActive || VS.tool!=='select') return;
     _renderTokenTooltip(entry.data);
+    _tokenLocator?.onMap(token.id);
     _tokenTooltip.hidden=false;
     _positionTokenTooltip(entry);
   },180);
@@ -2039,6 +2069,7 @@ function _hideTokenTooltip() {
   clearTimeout(_tipTimer);
   _tipPending=null;
   if (!_tokenTooltip) return;
+  if (!_tokenTooltip.hidden) _tokenLocator?.onMap(null);
   _tokenTooltip.hidden=true;
   delete _tokenTooltip.dataset.tokenId;
 }
@@ -2048,7 +2079,8 @@ function _refreshTokenTooltipIfOpen(tokenId) {
   const entry=VS.tokens[tokenId];
   if (!entry?.shape?.visible() || entry.data.pageId!==VS.activePage?.id) return _hideTokenTooltip();
   _renderTokenTooltip(entry.data);
-  _positionTokenTooltip(entry);
+  // En cas de reconstruction, attendre aussi la mise en place de la plaque.
+  if (!_captionFrame) _positionTokenTooltip(entry);
 }
 
 function _setRingTone(ring, tone='selected') {
@@ -2205,6 +2237,7 @@ function _layoutStacks() {
   _captionFrame = 0;
   if (!VS.stage) return;
   if (_zoneCtx) _updateZoneReadout();
+  _tokenLocator?.refresh();
   const visible = [];
   for (const {shape,data} of Object.values(VS.tokens)) {
     if (!shape?.visible() || data.pageId !== VS.activePage?.id) continue;
@@ -2227,6 +2260,7 @@ function _layoutStacks() {
       ? tokenMovementMeta(_live(data).displayMovement??6,data.bonusMvt,data.movedCells) : null;
     layoutTokenCaption(shape,shape.isDragging() ? null : slot,zoom,selected,movement);
   }
+  if (_tokenTooltip && !_tokenTooltip.hidden) _positionTokenTooltip(VS.tokens[_tokenTooltip.dataset.tokenId]);
   VS.layers.token?.batchDraw();
 }
 
@@ -2238,6 +2272,9 @@ function _nextStackToken(token) {
 }
 
 function _tokenPeerNames(t) {
+  // Un nom déjà numéroté se suffit à lui-même. Éviter de parcourir la
+  // scène entière pour chaque exemplaire, notamment sur une attaque de zone.
+  if (tokenNameParts(_tokenOrdinalName(t)).ordinal != null) return [];
   return Object.values(VS.tokens || {})
     .map(entry=>entry?.data)
     .filter(peer=>peer?.pageId===t?.pageId && (STATE.isAdmin || peer.visible))
@@ -2262,6 +2299,7 @@ function _buildShape(t) {
   const sw = ld.displayTokenW || 1, sh = ld.displayTokenH || 1;
   const g = _buildTokenVisual(t, ld, CONDITION_BY_ID, _tokenPeerNames(t), _canControlToken(t));
   g.visible(fogTokenVisible(VS.activePage, t, g, STATE.isAdmin));
+  _notebook?.updateArmor(t.id, g.visible() ? ld : null);
   _applyTokenDetailToShape(g);
   g.on('mouseenter pointerenter',e=>_showTokenTooltip(VS.tokens[t.id]?.data||t,e.evt));
   g.on('mousemove pointermove',e=>_showTokenTooltip(VS.tokens[t.id]?.data||t,e.evt));
@@ -2613,52 +2651,6 @@ function _buildShape(t) {
   return g;
 }
 
-function _showTokenDelta(token, delta, resource='hp') {
-  const meta=tokenDeltaMeta(delta, resource);
-  if (!token || !meta || token.pageId!==VS.activePage?.id
-      || !VS.layers.ping || !window.Konva) return;
-  const shape=VS.tokens[token.id]?.shape;
-  if (!shape?.visible()) return;
-  const K=window.Konva;
-  const scale=Math.max(.2, VS.stage?.scaleX?.() || 1);
-  const { color, label }=meta;
-  const width=Math.max(44, label.length*6.2);
-  const group=new K.Group({
-    x:shape.x(), y:shape.y()-CELL*.42+(meta.resource==='pm'?9/scale:0),
-    scaleX:1/scale, scaleY:1/scale, listening:false, opacity:1,
-  });
-  group.add(new K.Rect({ x:-width/2, y:-9, width, height:18, cornerRadius:9,
-    fill:'rgba(5,8,14,.9)', stroke:color, strokeWidth:1.5,
-    shadowColor:'#000', shadowBlur:7, shadowOpacity:.65, listening:false }));
-  group.add(new K.Text({ x:-width/2, y:-5.5, width, height:12, text:label,
-    align:'center', fontSize:10, fontStyle:'bold', fill:color,
-    fontFamily:'Inter,sans-serif', listening:false }));
-  VS.layers.ping.add(group);
-  if (meta.resource==='hp') {
-    const flash=shape.findOne('.token-flash');
-    if (flash) {
-      // Konva.Shape ne possède pas de méthode stop() : l'ancien appel levait une
-      // exception avant l'application des dégâts. Repartir simplement de
-      // l'opacité courante remplace proprement le tween précédent.
-      flash.fill(meta.value<0?'#ef4444':'#22c55e');
-      flash.opacity(.4);
-      flash.to({opacity:0,duration:.45,easing:K.Easings.EaseOut});
-    }
-  }
-  VS.layers.ping.batchDraw();
-  const reduced=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-  // Temps de lecture fixe, puis montée/fondu. Auparavant le texte disparaissait
-  // dès son apparition, ce qui le rendait facile à manquer en plein combat.
-  group._holdTimer=setTimeout(()=>{
-    if (group.getStage()===null) return;
-    group.to({
-      y:group.y()-(reduced?8:30)/scale, opacity:0, duration:reduced ? .35 : 1.2,
-      easing:K.Easings.EaseOut,
-      onFinish:()=>{group.destroy();VS.layers.ping?.batchDraw();},
-    });
-  }, reduced ? 1000 : 900);
-}
-
 /** Affiche immédiatement la variation calculée avant que Firestore ne renvoie
  * son snapshot local. Le snapshot mémorisé est avancé à la nouvelle valeur :
  * le patch temps réel mettra les jauges à jour sans rejouer une seconde bulle. */
@@ -2668,7 +2660,7 @@ function _showAppliedHpDelta(token, beforeHp, afterHp, nextDisplayedHp = afterHp
   if (!token || !Number.isFinite(before) || !Number.isFinite(after) || before === after) return;
   const displayed = Number(nextDisplayedHp);
   if (Number.isFinite(displayed)) VS.tokens[token.id]?.shape?.setAttr('displayHpSnapshot', displayed);
-  _showTokenDelta(token, after - before, 'hp');
+  _showTokenDelta(token, after - before);
 }
 
 /** Rafraîchit sans attendre Firestore uniquement si le carré d'identité montre
@@ -2691,11 +2683,11 @@ function _patchEntityTokenShapes(linkField, entityId) {
   });
 }
 
-export function _vttPatchTokenOptimistically(id, patch) {
+export function _vttPatchTokenOptimistically(id, patch, syncVitals = false) {
   const token = VS.tokens?.[id]?.data;
   if (!token || !patch) return;
   Object.assign(token, patch);
-  _patchShape(id);
+  _patchShape(id, syncVitals);
   _refreshDisplayedIdentitySoon(id);
 }
 
@@ -2789,13 +2781,13 @@ function _positionPiece(shape, token, duration = 0) {
   tween.play();
 }
 
-function _patchShape(id) {
+function _patchShape(id, syncVitals = false) {
   // Frontière d'erreur par token : un token corrompu ne casse pas le rendu des
   // autres (la boucle onSnapshot continue). Le token garde son état précédent.
-  try { return _patchShapeImpl(id); }
+  try { return _patchShapeImpl(id, syncVitals); }
   catch (e) { _vttPanelError('Token', e, null); }
 }
-function _patchShapeImpl(id) {
+function _patchShapeImpl(id, syncVitals) {
   const e=VS.tokens[id]; if (!e?.data) return;
   // Garde-fou : un token d'une autre page (ou en réserve) n'a rien à dessiner
   // sur le calque courant. Sans ça, un patch (ex. édition PV/PM d'un perso ayant
@@ -2832,11 +2824,10 @@ function _patchShapeImpl(id) {
   const downMismatch=!!g.getAttr('isDownSnapshot')!==nextHealth.isDown;
   const hpMaxMismatch=(g.getAttr('displayHpMaxSnapshot')??null)!==nextHpMaxSnapshot;
   const movementMaximumMismatch=(g.getAttr('movementMaximumSnapshot')??null)!==nextMovementMaximum;
-  const hpDelta=Number.isFinite(previousHp)&&Number.isFinite(currentHp)?currentHp-previousHp:0;
-  const pmDelta=Number.isFinite(previousPm)&&Number.isFinite(currentPm)?currentPm-previousPm:0;
+  const hpDelta=tokenVitalDelta(previousHp,currentHp,g.getAttr('displayHpMaxSnapshot'),nextHpMaxSnapshot,syncVitals);
+  const pmDelta=tokenVitalDelta(previousPm,currentPm,g.getAttr('displayPmMaxSnapshot'),Number(ld.displayPmMax),syncVitals);
   const hasPmBar   = !!g.findOne('.pm-fill');
-  const hasCaBuff  = !!g.findOne('.ca-buff-turns');
-  const needsCaBuff = !!ld._activeCaBuff;
+  const defenseChanged = g.getAttr('caAdjustment') !== ld.caAdjustment;
   const sw = ld.displayTokenW || 1, sh = ld.displayTokenH || 1;
   // Si la taille a changé (modif bestiaire ou override), reconstruire
   const sizeMismatch = (g.getAttr('tokenW') || 1) !== sw || (g.getAttr('tokenH') || 1) !== sh;
@@ -2854,13 +2845,17 @@ function _patchShapeImpl(id) {
   const expiredEffects=(g.getAttr('activeEffectsSnapshot')||[])
     .filter(effect=>!currentEffectKeys.has(`${effect.kind}:${effect.key}`));
   const needsManaRing=!hiddenHealth && (ld.displayPm != null || ld.hasMana);
-  if (needsManaRing !== hasPmBar || hasCaBuff !== needsCaBuff
+  if (needsManaRing !== hasPmBar || defenseChanged
       || sizeMismatch || imageMismatch || effectsMismatch || nameMismatch || ordinalMismatch
       || downMismatch || hpMaxMismatch || movementMaximumMismatch) {
     const shape = _buildShape(e.data);
+    // Un changement de CA ou d'état redessine le pion sans le remonter
+    // par-dessus son voisin sélectionné lorsque les cases se chevauchent.
+    const layerIndex = g.getParent() === VS.layers.token ? g.zIndex() : -1;
     g.destroy();
     VS.tokens[id] = { ...e, shape };
     VS.layers.token?.add(shape);
+    if (layerIndex >= 0 && shape.zIndex() !== layerIndex) shape.zIndex(layerIndex);
     if (VS.selected === id && _attackSrc!==id) {
       if (_attackSrc) {
         _configureTargetRings(shape, _targetTone(_attackSrc, id), true);
@@ -2869,8 +2864,7 @@ function _patchShapeImpl(id) {
       }
     }
     if (_attackSrc === id) _setAttackRing(id, true);
-    if (hpDelta) _showTokenDelta(e.data, hpDelta, 'hp');
-    if (pmDelta) _showTokenDelta(e.data, pmDelta, 'pm');
+    if (hpDelta || pmDelta) _showTokenDelta(e.data, hpDelta, pmDelta);
     if (expiredEffects.length) {
       const labels=expiredEffects.slice(0,2).map(effect=>`${effect.icon||'✨'} ${effect.label||'Effet'}`);
       _showTokenNotice(e.data, `${labels.join(', ')} terminé${expiredEffects.length>1?'s':''}`);
@@ -2943,27 +2937,19 @@ function _patchShapeImpl(id) {
   }
   g.setAttr('displayPmSnapshot', _pm == null ? null : Number(_pm));
   g.setAttr('displayPmMaxSnapshot', Number.isFinite(Number(ld.displayPmMax)) ? Number(ld.displayPmMax) : null);
-  // CA + buff
-  const _buff   = ld._activeCaBuff;
-  const _buffed = !!_buff;
-  const _round  = effectRound(VS.session?.combat);
-  g.findOne('.ca-lbl')?.text(String(ld.caBadge ?? (ld.displayDefense??0)));
-  g.findOne('.ca-lbl')?.fill(_buffed ? '#c4b5fd' : '#e2e8f0');
-  g.findOne('.ca-bg')?.stroke(_buffed ? '#a5b4fc' : 'rgba(203,213,225,.55)');
-  g.findOne('.ca-bg')?.strokeWidth(1.1);
-  g.findOne('.ca-bg')?.fill(_buffed ? '#1e1b50' : 'rgba(8,12,20,.94)');
-  if (_buff) {
-    const tl = effectTurnsLeft(_buff, _round) ?? '∞';
-    g.findOne('.ca-buff-turns')?.text(String(tl));
+  const shieldLabel = g.findOne('.ca-lbl');
+  if (shieldLabel && shieldLabel.text() !== ld.caBadge) {
+    shieldLabel.fontSize(defenseLabelSize(ld.caBadge) * Math.min(sw, sh, 1.6));
+    shieldLabel.text(ld.caBadge);
   }
   // Le nom, l’ordinal et l’état à terre sont mesurés dans _buildShape.
   // Une variation de PV ne doit pas écraser le texte ajusté à l’empreinte.
   g.findOne('.turn-active')?.visible(!!VS.session?.combat?.active && VS.session?.combat?.activeTokenId===id);
   g.findOne('.turn-complete')?.visible(isTurnFinished(e.data, VS.session?.combat));
   _syncFxAnim();
-  if (hpDelta) _showTokenDelta(e.data, hpDelta, 'hp');
-  if (pmDelta) _showTokenDelta(e.data, pmDelta, 'pm');
+  if (hpDelta || pmDelta) _showTokenDelta(e.data, hpDelta, pmDelta);
   g.visible(fogTokenVisible(VS.activePage, e.data, g, STATE.isAdmin));
+  _notebook?.updateArmor(id, g.visible() ? ld : null);
   _syncTokenStackVisuals();
   _refreshTokenTooltipIfOpen(id);
   VS.layers.token?.batchDraw();
@@ -2973,6 +2959,11 @@ function _patchShapeImpl(id) {
 // nécessairement produire de nouvel événement sur la collection des pions.
 function _syncPlayerSight() {
   _checkPlayerSelection();
+  const id = _notebook?.tokenId;
+  if (id) {
+    const pawn = VS.tokens[id];
+    _notebook.updateArmor(id, pawn?.shape?.visible() ? _live(pawn.data) : null);
+  }
   _syncTokenStackVisuals();
   _rangePositionsChanged();
   _syncLiveResolution();
@@ -2995,7 +2986,7 @@ function _checkPlayerSelection() {
 }
 
 // ── Sélection ───────────────────────────────────────────────────────
-export function _select(id, { quiet = false } = {}) {
+export function _select(id, { quiet = false, openCreature = false } = {}) {
   if (!STATE.isAdmin && !VS.tokens[id]?.shape?.visible()) return;
   if (VS.selectedMulti.size) _clearMultiSelect();
   if (!quiet && _regiePlacement) _vttCancelRegiePlacement();
@@ -3009,14 +3000,16 @@ export function _select(id, { quiet = false } = {}) {
   _setAttackRing(_attackSrc, false);
   _attackSrc=null; _clearHL();
   VS.selected=id;
+  if (_distributionOpen && document.getElementById('vtt-distribution')?.dataset.view === 'stage') _renderTraySoon();
   _refreshMiniSpells();
   if (VS.session?.combat?.active) _renderCombatTrackerSoon();
   _setSelectionRing(id, true);
-  if (_stackPeers(VS.tokens[id]?.data).length>1) VS.tokens[id]?.shape?.moveToTop();
+  const chosen = VS.tokens[id]?.shape;
+  if (chosen && (_stackPeers(VS.tokens[id]?.data).length > 1 || chosen.findOne('.token-markers')?.visible() === false)) chosen.moveToTop();
   _syncTokenStackVisuals();
   VS.layers.token.batchDraw();
   const data=VS.tokens[id]?.data;
-  _renderInspector(data??null);
+  _renderInspector(data ?? null, { openCreature });
   // Clic sur un token allié/propre : portée de déplacement (bleu) + portée d'attaque (rouge).
   // `quiet` (auto-sélection à l'arrivée sur la carte) : on N'ARME PAS les portées ni
   // la visée — juste la fiche + l'anneau — pour ne pas noyer la carte de surbrillances
@@ -3067,6 +3060,7 @@ export function _deselect() {
   _setAttackRing(_attackSrc, false);
   _cancelTargeting(); _hideActBar();
   VS.selected=null; _attackSrc=null; _clearHL(); _clearMultiSelect(); _renderInspector(null);
+  if (_distributionOpen && document.getElementById('vtt-distribution')?.dataset.view === 'stage') _renderTraySoon();
   _refreshMiniSpells();
   if (VS.session?.combat?.active) _renderCombatTrackerSoon();
   _syncTokenStackVisuals();
@@ -3224,7 +3218,7 @@ function _vttUseSheetSpell(button) {
   return _vttActBarCat(actor.id, 'spells', 0, spell);
 }
 
-function _vttActBarCat(srcId, cat, quickSlot = 0, sheetSpell = null) {
+function _vttActBarCat(srcId, cat, quickSlot = 0, sheetSpell = null, creatureAbility = null) {
   if (VS.mapMode || document.getElementById('vtt-map-tools')?.hidden === false) _closeTableTools();
   const t = VS.tokens[srcId]?.data;
   if (!t || !VS.activePage?.id || t.pageId !== VS.activePage.id || !_canControlToken(t) || (!STATE.isAdmin && t.visible === false)) {
@@ -3237,10 +3231,10 @@ function _vttActBarCat(srcId, cat, quickSlot = 0, sheetSpell = null) {
   const quickAttack = cat === 'weapons';
   const open = document.getElementById('vtt-action-hud');
   const target = open && _actModalReturn?.srcId === srcId ? VS.tokens[_actModalReturn.tgtId]?.data : null;
-  const keep = !sheetSpell && cat !== 'basic' && target && target.pageId === t.pageId && (STATE.isAdmin || VS.tokens[target.id]?.shape?.visible());
+  const keep = !creatureAbility && !sheetSpell && cat !== 'basic' && target && target.pageId === t.pageId && (STATE.isAdmin || VS.tokens[target.id]?.shape?.visible());
   if (!keep) _clearTargetRings();
   _attackSrc = srcId;
-  return _execAttack(srcId, keep ? target.id : null, { only:cat === 'all' ? null : cat, quickAttack, quickSlot, sheetSpell });
+  return _execAttack(srcId, keep ? target.id : null, { only:cat === 'all' ? null : cat, quickAttack, quickSlot, sheetSpell, creatureAbility });
 }
 
 // ── Mode visée : action choisie, en attente d'un clic sur la cible ───
@@ -3283,7 +3277,7 @@ function _showAimRange(srcId, opt) {
   const portee = Math.max(1, parseInt(opt.portee) || 1);
   const sd = _tokenDims(t);
   const { cols, rows } = VS.activePage;
-  const friendly = opt.isHeal || opt.isEnchant || opt.isRegen;
+  const friendly = _supportTarget(opt);
   const cells = rangeAttackCells({ from:t, dims:sd, range:portee, cols, rows });
   const contourCells=_rangeWithFootprint(cells,t,sd);
   _rangeDrawCells(cells, friendly ? 'rgba(34,197,94,.07)' : 'rgba(239,68,68,.08)');
@@ -3292,7 +3286,7 @@ function _showAimRange(srcId, opt) {
   Object.values(VS.tokens || {}).forEach(entry => {
     const target=entry?.data;
     if (!target || target.id===srcId || target.pageId!==VS.activePage?.id || (!STATE.isAdmin && (target.visible === false || !entry.shape?.isVisible()))) return;
-    if (!friendly && tokenRelationTone(t,target) === 'friendly') return;
+    if (sameCamp(t,target) !== friendly) return;
     if (!_targetIssue(t, target, opt)) {
       _setReachableFootprint(target.id, friendly?'friendly':'weapon', true);
     }
@@ -3363,7 +3357,7 @@ function _previewAimTarget(token) {
   label.dataset.hint ??= label.textContent;
   _aimHover = {id:token.id};
   const dist = _tokenAttackDistance(src,token,_aimOpt.portee ?? 1);
-  const issue = _targetIssue(src,token,_aimOpt);
+  const issue = _targetIssue(src,token,_aimOpt,dist);
   const movement = _aimOpt.mods?.deplacement;
   const name = _live(token).displayName || token.name || 'Cible';
   const parts = [name];
@@ -3391,16 +3385,36 @@ function _previewAimTarget(token) {
     }
   } else {
     parts.push(plural(dist,'case'));
-    if (!_aimOpt.friendlyOnly && !_aimOpt.isHeal && !_aimOpt.isEnchant && !_aimOpt.isRegen
-        && tokenRelationTone(src,token) === 'friendly') parts.push('Même camp');
+    if (!_supportTarget(_aimOpt) && sameCamp(src,token)) parts.push('Même camp');
   }
   label.textContent = parts.join(' · ');
   label.title = label.textContent;
 }
 
-function _targetIssue(src, tgt, opt) {
+function _supportTarget(opt) {
+  return !opt.hostileOnly && !!(opt.friendlyOnly || opt.isHeal || opt.isEnchant || opt.isRegen || opt.isCaSort);
+}
+
+// Repères de lecture MJ : même contrôle de portée et d'empreinte qu'au clic.
+// Ne touche ni à la sélection courante ni au mode de visée.
+export function creatureAimPreview(src, opt, targets) {
+  if (!STATE.isAdmin || !src?.beastId || src.pageId !== VS.activePage?.id || !opt) return null;
+  const friendly = _supportTarget(opt);
+  const hits = [];
+  for (const t of targets) {
+    if (t.pageId !== src.pageId || sameCamp(src,t) !== friendly) continue;
+    const distance = _tokenAttackDistance(src,t,opt.portee ?? 1);
+    if (_targetIssue(src,t,opt,distance)) continue;
+    if (!friendly && !(opt.nbCibles > 1) && _vttTauntBlockMessage(src.id,[t.id],opt)) continue;
+    hits.push({ target:t, distance });
+  }
+  hits.sort((a,b) => a.distance - b.distance);
+  return { friendly, hits };
+}
+
+function _targetIssue(src, tgt, opt, distance = _tokenAttackDistance(src,tgt,opt.portee ?? 1)) {
   if (src.id === tgt.id && ['push','pull'].includes(opt.mods?.deplacement?.mode)) return 'Choisis un autre pion.';
-  return directTargetIssue(opt, tgt, src.id === tgt.id, _tokenAttackDistance(src, tgt, opt.portee ?? 1));
+  return directTargetIssue(opt,tgt,src.id === tgt.id,distance,src);
 }
 
 function _isAimTargetInRange(srcId, tgtId, opt) {
@@ -4639,6 +4653,7 @@ function _effectFormulaWithFixedBonus(opt, formula, fixed = 0) {
   const suffixMatch = text.match(/(\s*\/\s*(?:tour|t)\b.*)$/i);
   const suffix = suffixMatch ? suffixMatch[1] : '';
   const core = suffix ? text.slice(0, -suffix.length).trim() : text;
+  if (attackDiceInput(core)?.includes('d')) return attackDamageLabel(core,fixed) + suffix;
   return `${core}${fixed > 0 ? `+${fixed}` : fixed}${suffix}`;
 }
 
@@ -4681,7 +4696,7 @@ function _tokenDamageReduction(tokenData) {
 
 // Buffs de Protection (CA et/ou Réduction) posés sur les cibles d'un sort.
 // Anti-stack : un même sort remplace son buff précédent du même type.
-function _vttApplyProtectionBuffs(srcId, targetIds, opt) {
+function _vttApplyProtectionBuffs(srcId, targetIds, opt, write = updateDoc) {
   const round = effectRound(VS.session?.combat);
   const dur = opt.mods?.concentration ? 10 : (opt.sortDuree ?? null);
   const baseRound = Math.max(1, round);
@@ -4710,9 +4725,10 @@ function _vttApplyProtectionBuffs(srcId, targetIds, opt) {
     const buffs = [...previous.filter(b => !(types.has(b.type) && b.sortLabel === opt.label)), ...newBuffs];
     curTgtData.buffs = buffs;
     _patchShape(curTgtId);
-    writes.push(updateDoc(_tokRef(curTgtId), { buffs }).catch(error => {
+    writes.push(write(_tokRef(curTgtId), { buffs }).catch(error => {
       curTgtData.buffs = previous;
       _patchShape(curTgtId);
+      if (write !== updateDoc) throw error;
       console.error('[vtt] buff de Protection non appliqué', error);
     }));
     names.push(_live(curTgtData).displayName ?? curTgtData.name);
@@ -4786,7 +4802,8 @@ function _findOwnTokenAtPointer() {
   const w = _stageToWorld(pos);
   const cx = Math.floor(w.x / CELL), cy = Math.floor(w.y / CELL);
   for (const [id, entry] of Object.entries(VS.tokens)) {
-    const d = entry?.data; if (!d || !_canControlToken(d, uid)) continue;
+    const d = entry?.data;
+    if (!d || d.pageId !== VS.activePage?.id || !entry.shape?.visible() || !_canControlToken(d, uid)) continue;
     const dim = _tokenDims(d);
     if (cx >= d.col && cx < d.col + dim.w && cy >= d.row && cy < d.row + dim.h) return id;
   }
@@ -5235,6 +5252,16 @@ async function _vttApplyDeplacement(src, tgt, mode, distance) {
 
 // ══ Sorts de déplacement (rune Amplification mode Déplacement) ════════════════
 
+function _characterCastPrice(owner, res, cost, label) {
+  if (res === 'none' || !(cost > 0)) return {};
+  if (res === 'or') return { compte:buildGoldAccount(owner,
+    [{ delta:-cost, reason:`Sort : ${label}` }], { date:new Date().toLocaleDateString('fr-FR') }) };
+  const next = _charResCur(owner,res) - cost;
+  if (res === 'pv') return { hp:next };
+  if (res === 'garde') return { garde:next };
+  return _charPmPatch(next);
+}
+
 // Prépare une action sans résolution manuelle. Aucun débit avant commit.
 // La ressource, la recharge, l'objet requis et les effets placés partent ensemble.
 function _prepareDirectCast(src, opt, undo) {
@@ -5266,11 +5293,7 @@ function _prepareDirectCast(src, opt, undo) {
     }
     const next = available - cost;
     if (!ownMana && owner) {
-      if (res === 'or') character.compte = buildGoldAccount(owner,
-        [{ delta:-cost, reason:`Sort : ${opt.label}` }], { date:new Date().toLocaleDateString('fr-FR') });
-      else if (res === 'pv') character.hp = next;
-      else if (res === 'garde') character.garde = next;
-      else Object.assign(character,_charPmPatch(next));
+      Object.assign(character,_characterCastPrice(owner,res,cost,opt.label));
     } else if (npc && !ownMana) npcPatch = res === 'pv' ? { hp:next } : { pmCurrent:next };
     else if (res === 'pv') token.hp = next;
     else Object.assign(token, { pm:next, pmCombat:Math.max(0, _numOr(src.pmCombat,available) - cost) });
@@ -5382,10 +5405,8 @@ function _beastAtkTraitMods(srcToken, tgtToken, opt) {
   const pvMax = _numOr(b.pvMax, l.displayHpMax ?? 20);
   const pv = srcToken.hp != null ? _numOr(srcToken.hp, pvMax) : pvMax;
   const targetEtats = (tgtToken?.conditions || []).filter(isActive).map(c => c.id);
-  const allyAdjacentToTarget = !!tgtToken && Object.values(VS.tokens || {}).some(e => {
-    const d = e?.data;
-    return d && d.id !== srcToken.id && d.id !== tgtToken.id && d.type === srcToken.type && _tokensAdjacent(d, tgtToken);
-  });
+  const allyAdjacentToTarget = !!tgtToken && Object.values(VS.tokens || {}).some(entry =>
+    supportsPack(entry?.data,srcToken,tgtToken,turn,_tokensAdjacent,_effectiveTokenHp));
   return beastTraitMods(b.traits, { pv, pvMax, round, targetEtats, allyAdjacentToTarget, charge: !!opt?.charge });
 }
 
@@ -5401,29 +5422,6 @@ function _beastRdForType(rdList, typeId) {
     if (applies) best = Math.max(best, +r.v || 0);
   }
   return best;
-}
-
-// État d'usage d'une arme naturelle de créature (`usage` du bestiaire) :
-//  · volonte : toujours disponible
-//  · combat v : v emplois par combat (compteur `beastCombatUses`, clé = combat courant)
-//  · recharge v : épuisée après emploi, re-tirée au d6 en début de round (≥ v)
-// `blocked` n'est vrai qu'en combat actif (hors combat, usage libre).
-function _beastUsageState(token, optId, usage) {
-  if (!usage || !usage.k || usage.k === 'volonte' || !optId) return { blocked: false, label: '' };
-  const combat = VS.session?.combat;
-  if (usage.k === 'combat') {
-    const max = Math.max(1, parseInt(usage.v, 10) || 1);
-    const combatKey = combat?.techniqueCombatKey || null;
-    const spent = (combat?.active && token?.beastCombatKey === combatKey)
-      ? (parseInt(token?.beastCombatUses?.[optId], 10) || 0) : 0;
-    const remaining = Math.max(0, max - spent);
-    return { blocked: !!combat?.active && remaining <= 0, remaining, max, label: `∅ Épuisé ce combat (0/${max})` };
-  }
-  if (usage.k === 'recharge') {
-    const spent = !!combat?.active && token?.beastRecharge?.[optId] === true;
-    return { blocked: spent, label: `↻ Recharge ${usage.v || 5}–6` };
-  }
-  return { blocked: false, label: '' };
 }
 
 function _actionUsagePatch(src, opt) {
@@ -5546,7 +5544,7 @@ async function _vttRollMovementSave(target, opt, movement, cast) {
 // (bonus avec JS, hors pipeline technique). Honore les états et les effets
 // d'armure ; pas de relance de chance (effet secondaire).
 // Réussite = nat 20, ou total ≥ DD hors nat 1.
-function _beastImpactSave(target, stat, dc) {
+function _vttEffectSave(target, stat, dc) {
   const saveStat = stat || 'constitution';
   const saveDC = Math.max(1, Math.min(40, parseInt(dc, 10) || 12));
   const mode = _savingThrowRollMode(target, saveStat);
@@ -5555,35 +5553,31 @@ function _beastImpactSave(target, stat, dc) {
   const d20 = mode === 'advantage' ? Math.max(d1, d2) : mode === 'disadvantage' ? Math.min(d1, d2) : d1;
   const character = _characterForToken(target);
   const setSaveBonus = character ? (getArmorSetData(character).modifiers.saveBonus?.[saveStat] || 0) : 0;
-  const total = d20 + _tokenStatMod(target, saveStat) + setSaveBonus;
-  return { passed: d20 === 20 || (d20 !== 1 && total >= saveDC), d20, total, saveStat, saveDC };
+  const mod = _tokenStatMod(target, saveStat) + setSaveBonus;
+  const total = d20 + mod;
+  return { passed: d20 === 20 || (d20 !== 1 && total >= saveDC), d20, total, mod, saveStat, saveDC,
+    rollMode:mode, d20rolls:d2 === null ? null : [d1,d2] };
 }
 
 // Résistance légendaire (trait `jsrate/reussit`) : si la créature `token` RATE un jet
 // de sauvegarde et qu'il lui reste des usages ce combat, le jet devient une réussite
 // (un usage consommé). Déterministe (automatique) : les attaques sont résolues sur le
 // client de l'attaquant, souvent un joueur → pas de modale MJ fiable mi-résolution.
-// Décompté via le même cadre que riposte/zero (`beastTraitUses` + `beastTraitCombatKey`,
-// reset auto au combat). Combat requis (comme tout usage). Renvoie `{ flipped, patch, note }` :
-// `patch` = écriture token à fusionner/chaîner, `note` = ligne de log. `token` patché localement.
+// Les usages limités produisent un effet « dépensé » jusqu'à la fin du combat.
 export function _beastLegendaryResistSave(token) {
   if (!token?.beastId) return { flipped: false };
-  const lr = beastLegendaryResist(VS.bestiary?.[token.beastId]?.traits);
+  const traits = VS.bestiary?.[token.beastId]?.traits;
+  const lr = beastLegendaryResist(traits);
   if (!lr) return { flipped: false };
   const combat = VS.session?.combat;
   if (!combat?.active) return { flipped: false };   // hors combat : pas de décompte → on n'y touche pas
-  const key = combat.techniqueCombatKey || null;
-  const uses = { ...(token.beastTraitCombatKey === key ? (token.beastTraitUses || {}) : {}) };
-  if (lr.usages != null) {
-    const spent = parseInt(uses[lr.key], 10) || 0;
-    if (spent >= lr.usages) return { flipped: false };   // épuisé ce combat
-    uses[lr.key] = spent + 1;
-  }
-  token.beastTraitCombatKey = key; token.beastTraitUses = uses;   // patch local immédiat
-  const left = lr.usages != null ? ` · ${Math.max(0, lr.usages - (parseInt(uses[lr.key], 10) || 0))} restantes` : '';
+  const reactions = incomingTraits(token, combat, traits);
+  if (!reactions.use(lr)) return { flipped:false };
+  const n = reactions.left(lr);
+  const left = lr.usages != null ? ` · ${n} restante${n === 1 ? '' : 's'}` : '';
   return {
     flipped: true,
-    patch: { beastTraitCombatKey: key, beastTraitUses: uses },
+    patch: reactions.patch(),
     note: `🛡️ Résistance légendaire${lr.nom ? ` (${lr.nom})` : ''}${left}`,
   };
 }
@@ -5593,38 +5587,72 @@ export function _beastLegendaryResistSave(token) {
 // `damageSave` : si vrai, `js` est un JS sur les DÉGÂTS (ok 'moitie' = moitié, sinon
 // 0 en cas de réussite) — cas de l'explosion ; sinon `js` conditionne l'`etat` (aura).
 // Dégâts bruts (pas de résistance de type, comme un tick DoT). Renvoie des notifs.
-async function _vttBeastAoe(owner, effect, round = 0, { damageSave = false, label = 'aura', icon = '🔥' } = {}) {
+// Projection réservée au MJ : même portée et mêmes immunités au pupitre
+// et dans le récapitulatif du prochain tour. N'effectue aucun jet.
+export function creatureAuraPreview(owner, turn, targets) {
+  if (!STATE.isAdmin || !owner?.beastId) return [];
+  const results = [];
+  for (const aura of activeAuras(owner, VS.bestiary[owner.beastId], turn)) {
+    for (const target of targets) {
+      if (!inAura(owner, target, aura, turn, _tokenCellGap) || !(_resolvedTokenHp(target)?.current > 0)) continue;
+      const state = auraCondition(target, aura, turn, CONDITION_BY_ID, etatResistanceEntry);
+      const info = [aura.f && aura.f + ' dég.', state && (state.label || 'État') + (aura.js?.stat ? ' (jet)' : '')].filter(Boolean);
+      if (info.length) results.push({ target, aura, info:info.join(' · ') });
+    }
+  }
+  return results;
+}
+
+async function _vttBeastAoe(owner, effect, round = 0, { damageSave = false, label = 'aura', icon = '🔥', failures, note, onTable } = {}) {
+  const reportFailure = (victim, error) => {
+    const name = _live(victim)?.displayName || victim.name || 'Pion sans nom';
+    if (error) console.warn('[vtt] Effet de zone non enregistré', victim.id, error);
+    if (failures) failures.add(name);
+    else showNotif(`Effet non appliqué sur ${name} : vérifie sa fiche.`, 'error');
+  };
   const notifs = [];
   const det = effect.f ? _rollDiceDetailed(String(effect.f)) : null;
-  const victims = Object.values(VS.tokens).map(e => e?.data).filter(d =>
-    d && d.id !== owner.id && d.pageId === owner.pageId && d.type !== owner.type
-    && (_live(d).displayHp ?? d.hp ?? 1) > 0 && _tokenCellGap(owner, d) <= effect.rayon);
-  for (const v of victims) {
+  for (const id of Object.keys(VS.tokens)) {
+    if (onTable && !onTable()) break;
+    let v = VS.tokens[id]?.data;
+    if (!inAura(owner, v, effect, round, _tokenCellGap)) continue;
+    const vitals = _resolvedTokenHp(v);
+    if (!vitals) { reportFailure(v); continue; }
+    const lV = _live(v);
+    const curHp = vitals.current;
+    if (curHp <= 0) continue;
     if (det && det.total > 0) {
       let dmg = det.total;
       if (damageSave && effect.js?.stat) {
-        const sv = _beastImpactSave(v, effect.js.stat, effect.js.dd);
+        const sv = _vttEffectSave(v, effect.js.stat, effect.js.dd);
         if (sv.passed) dmg = effect.js.ok === 'moitie' ? Math.floor(det.total / 2) : 0;
       }
       if (dmg > 0) {
-        const lV = _live(v);
-        const curHp = lV.displayHp ?? v.hp ?? 20;
         const newHp = Math.max(0, curHp - dmg);
         if (newHp !== curHp) {
-          await _setHp(v, newHp).catch(() => {});
-          notifs.push(`${icon} ${dmg} (${label} ${effect.nom || ''}) → ${lV.displayName ?? v.name}`);
+          try {
+            await _setHp(v, newHp);
+            if (onTable && !onTable()) break;
+            if (note) note(v, effect.nom || 'Aura', `−${curHp-newHp} PV`, 'negative');
+            else notifs.push(`${icon} ${dmg} (${label} ${effect.nom || ''}) → ${lV.displayName ?? v.name}`);
+            const notes = await _vttTriggerConcentrationSave(v, curHp-newHp, newHp, { round, note, failures, onTable });
+            if (onTable && !onTable()) break;
+            if (note) notes.forEach(msg => note(v, msg, 'Concentration'));
+            else notifs.push(...notes);
+            // La perte de concentration peut retirer des états ou l'invocation
+            // elle-même : l'état de l'aura doit partir de ce nouveau tableau.
+            v = VS.tokens[id]?.data;
+            if (!v) continue;
+          } catch (error) { reportFailure(v, error); }
         }
       }
     }
     // État optionnel (aura) — save « annule » conditionne l'application (pas en explosion).
     if (!damageSave && effect.etat) {
-      const lib = CONDITION_BY_ID[effect.etat];
+      const lib = auraCondition(v, effect, round, CONDITION_BY_ID, etatResistanceEntry);
       if (lib) {
-        const res = etatResistanceEntry(v, effect.etat, lib);
-        let apply = res?.k !== 'imm';
-        if (apply && effect.js?.stat) apply = !_beastImpactSave(v, effect.js.stat, effect.js.dd).passed;
         const before = v.conditions || [];
-        if (apply && !before.some(c => c.id === effect.etat)) {
+        if (!effect.js?.stat || !_vttEffectSave(v, effect.js.stat, effect.js.dd).passed) {
           const dur = Math.max(1, effect.duree || 1);
           const cond = {
             id: effect.etat, appliedAt: Date.now(), appliedBy: owner.id, source: effect.nom || 'Aura',
@@ -5633,10 +5661,18 @@ async function _vttBeastAoe(owner, effect, round = 0, { damageSave = false, labe
             ...(round === 0 ? { pendingDuration: dur } : {}),
           };
           const prepared = await _vttConditionsBeforeStateApplication({ ...v, conditions: before }, lib);
+          if (onTable && !onTable()) break;
           const conditions = [...prepared.filter(c => c.id !== effect.etat), cond];
           _vttPatchTokenOptimistically(v.id, { conditions });
-          await updateDoc(_tokRef(v.id), { conditions }).catch(() => _vttPatchTokenOptimistically(v.id, { conditions: before }));
-          notifs.push(`${lib.icon || '✨'} ${lib.label} (${label}) → ${_live(v).displayName ?? v.name}`);
+          try {
+            await updateDoc(_tokRef(v.id), { conditions });
+            if (note) note(v, effect.nom || 'Aura', lib.label || 'État', 'negative');
+            else notifs.push(`${lib.icon || '✨'} ${lib.label} (${label}) → ${_live(v).displayName ?? v.name}`);
+          } catch (error) {
+            if (onTable && !onTable()) break;
+            _vttPatchTokenOptimistically(v.id, { conditions: before });
+            reportFailure(v, error);
+          }
         }
       }
     }
@@ -5646,13 +5682,14 @@ async function _vttBeastAoe(owner, effect, round = 0, { damageSave = false, labe
 
 // Auras de créature (traits debut/fin) : à chaque round, chaque créature applique son
 // effet en rayon (dégâts bruts + état éventuel). Appelé par `_vttNextRound`.
-export async function _vttApplyBeastAuras(round = 0) {
+export async function _vttApplyBeastAuras(round = 0, failures, note, onTable) {
   const notifs = [];
   for (const id of Object.keys(VS.tokens)) {
     const owner = VS.tokens[id]?.data;
     if (!owner?.beastId) continue;
-    for (const au of beastTurnAuras(VS.bestiary?.[owner.beastId]?.traits)) {
-      notifs.push(...await _vttBeastAoe(owner, au, round, { damageSave: false, label: 'aura', icon: '🔥' }));
+    for (const au of activeAuras(owner, VS.bestiary?.[owner.beastId], round)) {
+      if (onTable && !onTable()) return notifs;
+      notifs.push(...await _vttBeastAoe(owner, au, round, { damageSave: false, label: 'aura', icon: '🔥', failures, note, onTable }));
     }
   }
   return notifs;
@@ -6482,7 +6519,7 @@ export function _buffShared(opt, srcId) {
     expiresAtRound: isCanalise ? null : (dur != null ? baseRound + dur - 1 : null),
     casterId: srcId || null,
     sortLabel: opt.label || '',
-    countInStats: opt?.countInStats !== false,
+    countInStats: opt?.countInStats !== false && !opt?._simulatedAction,
     statsSource: opt?._itemAction ? 'item' : 'spell',
     ...(isCanalise ? { canalisePersistant: true } : {}),
   };
@@ -6782,9 +6819,8 @@ function _buildSpellOptionCore(s, ctx) {
   }
 
   const _enchBuffNoImpact = !!mods?.enchantToucher || !!mods?.enchantMove;
-  const _classicHasPrimary = s.designMode === 'classic'
-    && ((s.classicEffect === 'damage' && !!String(s.degats || '').trim())
-      || (s.classicEffect === 'heal' && !!String(s.soin || '').trim()));
+  const primary = classicImpact(s);
+  const _classicHasPrimary = !!primary;
   const isEnchantOnly = !_classicHasPrimary && (_enchBuffNoImpact || (enchantOnlyAlsoEtat
     ? (!!mods?.enchantArmeDmg || !!mods?.enchantEtatId) && !((s.degats || '').trim())
     : ( !!mods?.enchantArmeDmg && !((s.degats || '').trim()))));
@@ -6838,7 +6874,7 @@ function _buildSpellOptionCore(s, ctx) {
   }
   // Lacération frappe toujours l'attaque de base, même si « offensif » n'est pas coché.
   // (branche Lacération d'Affliction → mods.laceration ; ou ancienne rune legacy)
-  if (types.includes('offensif') || runes.includes('Lacération') || !!mods?.laceration) {
+  if (primary ? primary === 'damage' : types.includes('offensif') || runes.includes('Lacération') || !!mods?.laceration) {
     const fullFormula    = _vttSortDmgFormula(s, c);
     const { rawDice: sRawDice, fixed: sFixed } = splitSpellDiceFormula(fullFormula);
     const spellTypeId    = s.noyauTypeId || null;
@@ -6895,7 +6931,7 @@ function _buildSpellOptionCore(s, ctx) {
     && (s.runes || []).includes('Amplification')
     && s.ampMode !== 'deplacement'
     && !(s.runes || []).includes('Protection');
-  const isClassicHeal = s.designMode === 'classic' && s.classicEffect === 'heal' && !!String(s.soin || '').trim();
+  const isClassicHeal = primary === 'heal';
   // Protection en mode Soin/Mana suffit à définir l'effet. Certains sorts
   // existants n'ont pas (ou plus) le type éditorial « defensif » : les exiger
   // transformait leur AoE en simple zone persistante sans restauration.
@@ -7063,7 +7099,7 @@ export function _sheetSpellValues(t, c, range) {
 }
 
 /** Construit la liste des options d'attaque pour un token (arme / attaques bestiaire / sorts). */
-function _buildAttackOptions(t) {
+function _buildAttackOptions(t, { previewCreature = false } = {}) {
   const ld = _live(t);
   const c  = _characterForToken(t);
   const b  = ld._beast || null;
@@ -7193,18 +7229,12 @@ function _buildAttackOptions(t) {
   }
 
   // ── Créature du bestiaire : armes naturelles + actions (sorts) ───────────
-  // Helper : modificateur d'une stat sur la créature (sans char)
-  const _bMod = (statKey) => {
-    if (!b || statKey === 'none' || !statKey) return 0;
-    const v = parseInt(b[statKey]);
-    if (!Number.isFinite(v)) return 0;
-    return getModFromScore(v);
-  };
+  const _bMod = key => !key || key === 'none' ? 0 : getModFromScore(creatureScore(b,key) ?? 10);
 
   // 1) Armes naturelles : une option par arme, avec stat dégâts/toucher + bonus fixes
   if (Array.isArray(b?.armesNaturelles) && b.armesNaturelles.length) {
     b.armesNaturelles.forEach((w, idx) => {
-      if (!w.degats && !w.nom) return;
+      if (!w || (!w.degats && !w.nom)) return;
       const dStat   = w.degatsStat  || 'force';
       const tStat   = w.toucherStat || dStat;
       const dMod    = _bMod(dStat);
@@ -7222,6 +7252,7 @@ function _buildAttackOptions(t) {
       const _noDmg  = !String(w.degats || '').trim();
       options.push({
         id:      `beast_arme_${idx}`,
+        beastKey: creatureUseKey(w,idx),
         icon:    '🦷',
         label:   w.nom || `Arme ${idx+1}`,
         beastEffets: Array.isArray(w.effets) ? w.effets : [],  // effets à l'impact (bonus/drain/état/dot…)
@@ -7282,21 +7313,13 @@ function _buildAttackOptions(t) {
   // ── Créature : actions/sorts unifiés (sorts du bestiaire) ───────────────
   // Construit un char synthétique depuis la créature et utilise les helpers
   // existants pour les formules de dégâts/soin/affliction/enchant.
-  if (b && !_hasConditionEffect(t, 'cantCastSpells') && Array.isArray(b.actions) && b.actions.length) {
-    const armesN = Array.isArray(b.armesNaturelles) ? b.armesNaturelles : [];
-    const arme0  = armesN[0] || null;
+  if (b && (previewCreature || !_hasConditionEffect(t, 'cantCastSpells')) && Array.isArray(b.actions) && b.actions.length) {
+    const arme0 = spellWeapon(b.armesNaturelles);
     const bWeapon = naturalWeaponCombatContext(arme0 || {}, _bMod);
     const bChar = {
       id:   b.id || `beast_${t.beastId}`,
       nom:  b.nom || 'Créature',
-      stats: {
-        force:        parseInt(b.force)        || 10,
-        dexterite:    parseInt(b.dexterite)    || 10,
-        intelligence: parseInt(b.intelligence) || 10,
-        sagesse:      parseInt(b.sagesse)      || 10,
-        constitution: parseInt(b.constitution) || 10,
-        charisme:     parseInt(b.charisme)     || 10,
-      },
+      stats: creatureSpellStats(b),
       statsBonus: {},
       equipement: arme0 ? {
         'Main principale': {
@@ -7318,6 +7341,7 @@ function _buildAttackOptions(t) {
     };
 
     b.actions.forEach((s, actIdx) => {
+      if (!s) return;
       const baseRange = (s.portee != null && Number.isFinite(parseInt(s.portee)))
         ? parseInt(s.portee) : (parseInt(arme0?.portee) || 1);
       const pmRaw = (Number.isFinite(s.pmOverride) && s.pmOverride >= 0)
@@ -7731,6 +7755,14 @@ let _actModalReturn = null;
 // états. Stocké sur le log de l'action → l'annulation MJ restaure cet état exact
 // (dégâts/soins rendus, PM rendus, buffs et états posés retirés). Voir
 // _vttUndoAction.
+// Une fiche liée non chargée ne doit jamais être remplacée par les PV du
+// pion (parfois une ancienne copie) pour un calcul ou une écriture.
+function _missingTokenSheet(t) {
+  return !!((t.characterId && !VS.characters[t.characterId])
+    || (t.npcId && !VS.npcs[t.npcId])
+    || (t.beastId && !VS.bestiary[t.beastId]));
+}
+
 // PV courants RÉELS d'un token (indépendant du filtre d'estimation joueur) —
 // au bon endroit selon le type (perso → fiche, PNJ → doc PNJ, ennemi → token).
 function _effectiveTokenHp(t) {
@@ -7758,8 +7790,19 @@ function _effectiveTokenHpMax(t) {
       equipement: n.equipement || {},
     });
   }
-  if (t.beastId) return _numOr(VS.bestiary[t.beastId]?.pvMax, _numOr(t.hpMax, null));
-  return _numOr(t.hpMax, _numOr(t.pvMax, _numOr(t.pv, null)));
+  if (t.beastId) return _numOr(VS.bestiary[t.beastId]?.pvMax, _numOr(t.hpMax, _numOr(t.maxHp, 20)));
+  return _numOr(t.hpMax, _numOr(t.maxHp, _numOr(t.pvMax, _numOr(t.pv, null))));
+}
+
+// Valeurs de résolution, distinctes de la présentation du carnet. Retrouver
+// aussi la dernière version du pion en cas de réponse réseau pendant le sort.
+export function _resolvedTokenHp(token) {
+  const t = VS.tokens[token.id]?.data;
+  if (!t || _missingTokenSheet(t) || t.characterId !== token.characterId ||
+      t.npcId !== token.npcId || t.beastId !== token.beastId) return null;
+  const max = _effectiveTokenHpMax(t) ?? (!t.characterId && !t.beastId && !t.npcId ? 20 : null);
+  const hp = _numOr(_effectiveTokenHp(t), max);
+  return max > 0 && hp != null ? { current:Math.max(0, hp), max, token:t } : null;
 }
 
 // PM courant RÉEL stocké SUR LE TOKEN (créatures bestiaire / invocations qui
@@ -7809,7 +7852,7 @@ function _captureUndoSnapshot(srcId, targetIds, { positionIds = [], cooldownIds 
 }
 // Les écritures d'une attaque ou d'un soin ont déjà alimenté l'état local.
 // Ne pas restaurer des jauges qui n'ont pas bougé pendant cette action.
-function _settledUndo(snap) {
+export function _settledUndo(snap, linked = null) {
   const tokens = {}, chars = {};
   for (const [id,before] of Object.entries(snap.chars)) {
     const c = VS.characters[id];
@@ -7825,7 +7868,7 @@ function _settledUndo(snap) {
       hp:_effectiveTokenHp(t), pm, pmCombat:t.pmCombat ?? pm, pvCombatHp:t.pvCombatHp ?? null,
       buffs:t.buffs || [], conditions:t.conditions || [],
     });
-    if (id === snap.sourceId || Object.hasOwn(chars,t.characterId) || Object.keys(change).length) tokens[id] = change;
+    if (linked?.has(id) || id === snap.sourceId || Object.hasOwn(chars,t.characterId) || Object.keys(change).length) tokens[id] = change;
   }
   return { ...snap, tokens, chars };
 }
@@ -7981,11 +8024,11 @@ function _actionImpact(o) {
   const move = o.mods?.deplacement;
   if (o.isDeplacement) {
     const verb = move?.mode === 'pull' ? 'Attire' : move?.mode === 'push' ? 'Repousse' : 'Déplacement';
-    return `<b>${verb} · ${move?.cells || 1} c.</b>`;
+    return `<b>${verb} · ${_esc(move?.cells || 1)} c.</b>`;
   }
   if (o.isInvocation) return '<b>Invocation</b>';
   if (o.isEnchant) return '<b>Enchantement</b>';
-  if (o.isAffliction) return `<b>JS ${_esc(_STAT_SHORT[o.afflictionSaveStat] || o.afflictionSaveStat || '')} DD ${o.afflictionDD}</b>`;
+  if (o.isAffliction) return `<b>JS ${_esc(_STAT_SHORT[o.afflictionSaveStat] || o.afflictionSaveStat || '')} DD ${_esc(o.afflictionDD)}</b>`;
   const formula = o.rawDice || o.dice;
   if (!formula) return '';
   const shown = _esc(_effectFormulaWithFixedBonus(o, formula, _optionFixedBonus(o)));
@@ -7994,18 +8037,10 @@ function _actionImpact(o) {
   return `<b class="is-damage">${shown}${o.dmgStatLabel && o.dmgStatMod != null ? ` (${_esc(o.dmgStatLabel)})` : ''}</b>`;
 }
 
-async function _execAttack(srcId, tgtId, exOpts = {}) {
-  const only  = exOpts.only || null;
-  const noTgt = tgtId == null;
-  const src=VS.tokens[srcId]?.data;
-  if (!src) return;
-  const tgt = noTgt ? null : VS.tokens[tgtId]?.data;
-  if (!noTgt && !tgt) return;
-  const lS=_live(src), lT = tgt ? _live(tgt) : null;
-  const dist = noTgt ? null : _tokenAttackDistance(src, tgt);
-  const selfTarget = !!exOpts.selfTarget || (!noTgt && srcId === tgtId);
-
-  const options = _buildAttackOptions(src);
+// La mini-fiche et le sélecteur d’actions partagent les mêmes choix calculés.
+// Les positions numériques ne sont jamais utilisées seules après un rafraîchissement.
+function _actionChoices(src, settings) {
+  const options = _buildAttackOptions(src, settings);
   const activeElement = _attackElementOf(src);
   // Les bonus d'état sont lus sur le TOKEN, y compris pour une invocation qui
   // n'a volontairement aucune fiche personnage liée. On les rend visibles dès
@@ -8021,6 +8056,65 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
       };
     }
   });
+  return { options, activeElement };
+}
+
+function _creatureResourceIssue(o, usage, current, res) {
+  if (o.pmCost > 0 && !o.summonManaSource && current != null && o.pmCost > current) {
+    return `${res.label} insuffisant${['PM', 'PV'].includes(res.label) ? 's' : ''} · ${current}/${o.pmCost}`;
+  }
+  return usage?.blocked ? usage.label : '';
+}
+
+export function _creaturePlays(src, live) {
+  if (!STATE.isAdmin || !src.beastId || !live?._beast) return [];
+  // Le MJ peut lire une capacité rendue indisponible, mais elle reste
+  // exclue du lanceur et du calcul des portées de jeu.
+  const { options, activeElement } = _actionChoices(src, { previewCreature:true });
+  const silence = _activeConditionsOf(src).find(({ lib }) => lib.effects?.cantCastSpells);
+  return options.map(o => {
+    const res = spellCostRes({ costResource:o.costRes || 'pm' });
+    const usage = creatureUsage(src, o, VS.session?.combat);
+    const pool = res.id === 'pv' ? live.displayHp : res.id === 'pm' ? live.displayPm ?? 0 : null;
+    const blocked = silence && o.sortIdx != null ? 'Bloqué · ' + (silence.lib.label || 'Silence')
+      : o.cooldownRemaining > 0 ? `Recharge : ${plural(o.cooldownRemaining,'tour')}`
+      : _creatureResourceIssue(o, usage, pool, res);
+    const kind = actionKind(o);
+    const element = attackEnchantment(o, activeElement) || _optDisplayElement(o,src);
+    return { option:o, kind, usage, blocked, unit:res.label, element:element?.label,
+      used:!!VS.session?.combat?.active && !!src[actionTurnField(kind)],
+      critAt:o.toucher != null && !o.autoHit ? _actionCritThreshold(src,o) : null,
+      impact:o.noDamage ? '' : _actionImpact(o) };
+  });
+}
+
+function _vttUseCreatureAction(button) {
+  const { actor, ability, name } = button.dataset;
+  const src = VS.tokens[actor]?.data;
+  if (!STATE.isAdmin || !src?.beastId || VS.selected !== actor || src.pageId !== VS.activePage?.id
+      || !_canControlToken(src) || !button.closest('#vtt-inspector .vtt-fiche-panel')) return;
+  const play = _creaturePlays(src,_live(src)).find(({option}) => option.id === ability && option.label === name);
+  if (!play || play.blocked) {
+    showNotif(play?.blocked || 'Cette capacité a changé. Vérifie la fiche.', 'info');
+    _renderInspectorSoon();
+    return;
+  }
+  _vttInsTab('bestiaire');
+  return _vttActBarCat(actor, 'all', 0, null, ability);
+}
+
+async function _execAttack(srcId, tgtId, exOpts = {}) {
+  const only  = exOpts.only || null;
+  const noTgt = tgtId == null;
+  const src=VS.tokens[srcId]?.data;
+  if (!src) return;
+  const tgt = noTgt ? null : VS.tokens[tgtId]?.data;
+  if (!noTgt && !tgt) return;
+  const lS=_live(src), lT = tgt ? _live(tgt) : null;
+  const dist = noTgt ? null : _tokenAttackDistance(src, tgt);
+  const selfTarget = !!exOpts.selfTarget || (!noTgt && srcId === tgtId);
+
+  const { options, activeElement } = _actionChoices(src);
   // Cible d'abord : filtre par portee, en gardant les actions "sur soi".
   // Action d'abord : pas de cible, on garde tout et la portee sera verifiee a la visee.
   const inRange = noTgt
@@ -8068,30 +8162,26 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
   }
   const _resPct = (r) => r.max > 0 ? Math.round(Math.min(r.cur, r.max) / r.max * 100) : 0;
   // Réserve courante par ressource → contrôle « coût > réserve » sur les cartes.
-  const _resCurMap = { pm };
+  const _resCurMap = src.beastId ? { pm:pm ?? 0, pv:lS.displayHp } : { pm };
   _resRows.forEach(r => { _resCurMap[r.resId] = r.cur; });
   // Le raccourci et la liste doivent refuser exactement les mêmes actions.
   const unavailable = (o, res = spellCostRes({ costResource:o.costRes || 'pm' })) => {
-    const current = _resCurMap[res.id];
-    if (o.pmCost > 0 && !o.summonManaSource && current != null && o.pmCost > current) {
-      return `${res.label} insuffisant${['PM', 'PV'].includes(res.label) ? 's' : ''} · ${current}/${o.pmCost}`;
-    }
+    const issue = _creatureResourceIssue(o, creatureUsage(src, o, VS.session?.combat), _resCurMap[res.id], res);
+    if (issue) return issue;
     if (o.consumable?.nom && o.consumable.required && srcChar) {
       const need = Math.max(1, parseInt(o.consumable.qty) || 1);
       const have = actionSupplies(srcChar.inventaire,o).have;
       if (have < need) return `${o.consumable.nom} manquant · ${have}/${need}`;
-    }
-    if (o.beastUsage) {
-      const usage = _beastUsageState(src, o.id, o.beastUsage);
-      if (usage.blocked) return usage.label;
     }
     return '';
   };
   const spellKeys = _spellKeys(src);
   const quick = exOpts.quickSlot;
   const fromSheet = exOpts.sheetSpell;
-  if (quick || fromSheet || (exOpts.quickAttack && weaponOpts.length === 1)) {
-    const choice = quick || fromSheet ? assignedSpell(options, fromSheet || spellKeys[quick - 1]) : weaponOpts[0];
+  const creatureAbility = exOpts.creatureAbility;
+  if (creatureAbility || quick || fromSheet || (exOpts.quickAttack && weaponOpts.length === 1)) {
+    const choice = creatureAbility ? (STATE.isAdmin && src.beastId && options.find(o => o.id === creatureAbility))
+      : quick || fromSheet ? assignedSpell(options, fromSheet || spellKeys[quick - 1]) : weaponOpts[0];
     if (!choice) {
       const reason = quick && !spellKeys[quick - 1] ? `Maj + ${quick} : choisis un raccourci dans le détail d’un sort.`
         : _hasConditionEffect(src, 'cantCastSpells') ? 'Un état empêche ce personnage de lancer des sorts.'
@@ -8373,15 +8463,20 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     const name = live?.displayName ?? token?.name ?? 'Token';
     const img = live?.displayImage || token?.imageUrl || '';
     const initial = String(name || '?').trim().slice(0, 1).toUpperCase() || '?';
-    return `<span class="vtt-aopt-actor ${tone}">
+    const observe = tone && !STATE.isAdmin && token?.beastId && token.visible !== false;
+    const tag = observe ? 'button' : 'span';
+    const attrs = observe
+      ? ` type="button" title="Renseigner mon carnet" data-vtt-fn="_vttOpenCarnet" data-vtt-args="$this" data-token="${_esc(token.id)}" data-carnet="${_esc(token.beastId)}" aria-label="Carnet de ${_esc(name)}"`
+      : '';
+    return `<${tag} class="vtt-aopt-actor ${tone}"${attrs}>
       <span class="vtt-aopt-actor-avatar theme-night">
         ${img ? `<img src="${_esc(img)}" alt="">` : `<b>${_esc(initial)}</b>`}
       </span>
       <span class="vtt-aopt-actor-copy">
-        <small class="vtt-hud-title">${_esc(role)}</small>
+        <small class="vtt-hud-title">${observe ? notebookIcon : ''}${_esc(role)}</small>
         <strong title="${_esc(name)}">${_esc(name)}</strong>
       </span>
-    </span>`;
+    </${tag}>`;
   };
   const familyLabel = { items:'Objets', spells:spellTitle, weapons:'Attaques', basic:'Manœuvres' };
   const sourceFace = _tokenFace(src, lS, tgt ? 'Lanceur' : familyLabel[only] || 'Actions');
@@ -9826,12 +9921,13 @@ function _zoneFootprint({srcId, opt, x, y, wPx, hPx, coneDirManual, coneDirEff})
 }
 
 function _zoneTargets(srcId, opt, zones) {
+  const source = VS.tokens[srcId]?.data;
   const hits = zones.map(({x,y,w,h,shape,coneDir,cellSize}) => ({x, y, width:w, height:h, shape, coneDir, cellSize}));
   const targets = [];
   for (const [id, entry] of Object.entries(VS.tokens)) {
     const data = entry.data;
     const inSight = STATE.isAdmin || !!entry.shape?.visible();
-    if (!canTargetZoneToken(data, opt, { isCaster:id === srcId, pageId:VS.activePage?.id, isAdmin:STATE.isAdmin, inSight })) continue;
+    if (!canTargetZoneToken(data, opt, { source, isCaster:id === srcId, pageId:VS.activePage?.id, isAdmin:STATE.isAdmin, inSight })) continue;
     const {w,h} = _tokenDims(data);
     const token = { col:data.col, row:data.row, width:w, height:h };
     if (hits.some(hit => tokenFootprintIntersectsZone(token, hit))) targets.push(id);
@@ -10632,6 +10728,22 @@ async function _vttRollAttack() {
     _vttCancelAtk();
     return;
   }
+  const missing = [src, tgt, ...(allTargets || []).map(id => VS.tokens[id]?.data)].find(_missingTokenSheet);
+  if (missing) {
+    showNotif(`Fiche indisponible : ${missing.name || 'un pion'}. Vérifie sa présence avant de lancer.`, 'warning');
+    return;
+  }
+  if (opt.beastKey) {
+    // Une édition ou un autre MJ peut avoir consommé ou retiré l'action pendant l'ajustement.
+    const current = _actionChoices(src).options.find(o => o.beastKey === opt.beastKey);
+    const usage = current && creatureUsage(src,current,VS.session?.combat);
+    if (!current || current.id !== opt.id || current.label !== opt.label || usage.blocked
+      || current.beastUsage?.k !== opt.beastUsage?.k || current.beastUsage?.v !== opt.beastUsage?.v) {
+      showNotif(usage?.blocked ? usage.label : 'La capacité a changé. Vérifie la fiche avant de lancer.', 'warning');
+      _vttBackToAtk();
+      return;
+    }
+  }
   const liveElement = attackEnchantment(opt, _attackElementOf(src));
   if ((liveElement?.id || null) !== (opt.enchantedElement || null)) {
     // L'élément change aussi les techniques disponibles et les résistances.
@@ -10722,18 +10834,22 @@ async function _vttRollAttack() {
   const _costRes = _optCostRes(opt);
   // Coût en PM porté par le token (invocation, créature à mana) et marquage de
   // l'action partent ensemble (Promise.all) : une seule écriture du lanceur.
-  const _srcTokenUpdate = createPatchBatcher(patch => updateDoc(_tokRef(srcId), patch));
+  let writeImpact = updateDoc;
+  const mergeSource = createPatchBatcher(patch => updateDoc(_tokRef(srcId), patch));
+  const _srcTokenUpdate = patch => writeImpact === updateDoc
+    ? mergeSource(patch) : writeImpact(_tokRef(srcId), patch);
   const _deductCost = async (resource, amount, label = opt.label) => {
     const cost = Math.max(0, parseInt(amount, 10) || 0);
     if (cost <= 0 || resource === 'none') return;
     if (resource !== 'pm') {
       if (_pmPayerCharId) {
-        await _spendCharSpellCost(_pmPayerCharId, resource, cost, src.id, label);
+        await _spendCharSpellCost(_pmPayerCharId, resource, cost, src.id, label, writeImpact);
         return;
       }
       if (resource === 'pv') {
-        const live = _live(src);
-        await _setHp(src, Math.max(0, (live.displayHp ?? 0) - cost));
+        const vitals = _resolvedTokenHp(src);
+        if (!vitals) throw new Error('PV du lanceur indisponibles.');
+        await _setHp(vitals.token, Math.max(0, vitals.current - cost), null, writeImpact);
         return;
       }
       throw new Error(`La ressource ${_RES_LABEL[resource] || resource} n’est pas disponible pour ce lanceur.`);
@@ -10755,7 +10871,7 @@ async function _vttRollAttack() {
       return;
     }
     if (_pmPayerCharId) {
-      await _spendCharSpellCost(_pmPayerCharId, 'pm', cost, src.id, label);
+      await _spendCharSpellCost(_pmPayerCharId, 'pm', cost, src.id, label, writeImpact);
       return;
     }
     if (_pmPayerNpcId) {
@@ -10766,7 +10882,7 @@ async function _vttRollAttack() {
         const nextPm = Math.max(0, curPm - cost);
         n.pmCurrent = nextPm;
         _patchEntityTokenShapes('npcId', _pmPayerNpcId);
-        await updateDoc(_npcRef(_pmPayerNpcId), { pmCurrent: nextPm }).catch(error => {
+        await writeImpact(_npcRef(_pmPayerNpcId), { pmCurrent: nextPm }).catch(error => {
           n.pmCurrent = curPm;
           _patchEntityTokenShapes('npcId', _pmPayerNpcId);
           throw error;
@@ -10801,16 +10917,20 @@ async function _vttRollAttack() {
       amount: Math.max(0, parseInt(technique.resourceCost, 10) || 0),
       label: technique.label,
     }));
-  const _deductTechniqueCosts = async () => {
-    // Séquentiel par intention : deux techniques peuvent débiter la même jauge.
-    // Chaque dépense relit alors la valeur optimiste de la précédente.
-    for (const cost of _techniqueCosts()) await _deductCost(cost.resource, cost.amount, cost.label);
+  const _deductAllCosts = () => {
+    const amounts = new Map();
+    const payments = [];
+    for (const { resource, amount, label } of [
+      { resource:_costRes, amount:opt.pmCost, label:opt.label }, ..._techniqueCosts(),
+    ]) {
+      if (!(amount > 0) || resource === 'none') continue;
+      if (resource === 'or') payments.push(_deductCost(resource, amount, label));
+      else amounts.set(resource, (amounts.get(resource) || 0) + Number(amount));
+    }
+    for (const [resource, amount] of amounts) payments.push(_deductCost(resource, amount));
+    return Promise.all(payments);
   };
-  const _deductAllCosts = async () => {
-    await _deductPm();
-    await _deductTechniqueCosts();
-  };
-  const _consumeItem = () => _spellConsumableConsume(_pmPayerCharId || _srcChar?.id, opt);
+  const _consumeItem = () => _spellConsumableConsume(_pmPayerCharId || _srcChar?.id, opt, writeImpact);
   const _markActionUsed = async () => {
     const combat = VS.session?.combat;
     const patch = _actionUsagePatch(src, opt);
@@ -10839,21 +10959,10 @@ async function _vttRollAttack() {
     if (hasCooldown) patch.techniqueCooldowns = cooldowns;
     if (hasCombatUses) Object.assign(patch, { techniqueCombatKey: combatKey, techniqueCombatUses: combatUses });
     if (hasSessionUses) Object.assign(patch, { techniqueSessionKey: sessionKey, techniqueSessionUses: sessionUses });
-    // ── Usage d'arme naturelle de créature (combat / recharge) ──
-    // combat : incrémente le compteur par combat ; recharge : marque l'arme épuisée
-    // (re-tirée au d6 en début de round, cf. vtt-combat-turns.js). Combat actif seul.
-    if (combat?.active && opt.beastUsage && opt.beastUsage.k && opt.beastUsage.k !== 'volonte' && opt.id) {
-      if (opt.beastUsage.k === 'combat') {
-        const sameKey = src.beastCombatKey === combatKey;
-        const uses = { ...(sameKey ? (src.beastCombatUses || {}) : {}) };
-        uses[opt.id] = (parseInt(uses[opt.id], 10) || 0) + 1;
-        Object.assign(patch, { beastCombatKey: combatKey, beastCombatUses: uses });
-      } else if (opt.beastUsage.k === 'recharge') {
-        patch.beastRecharge = { ...(src.beastRecharge || {}), [opt.id]: true };
-      }
-    }
+    const spent = spendCreatureUse(src,opt,combat,VS.bestiary[src.beastId]?.armesNaturelles);
+    if (spent) Object.assign(patch,spent.patch);
     if (!Object.keys(patch).length) return;
-    const counters = captureCounters(src,patch,VS.session);
+    const counters = captureCounters(spent ? {...src,...spent.before} : src,patch,VS.session);
     if (counters.length) _undoSnap.counters = counters;
     const stamped = _stampTurn(src, patch);
     const previous = Object.fromEntries(Object.keys(stamped).map(key => [key, src[key]]));
@@ -10865,6 +10974,7 @@ async function _vttRollAttack() {
       throw error;
     });
   };
+  const journal = opt.mods?.affliction || opt.mods?.regeneration ? createSpellJournal() : null;
   try {
 
     for (const technique of selectedTechniques) {
@@ -11095,7 +11205,7 @@ async function _vttRollAttack() {
         natural: _enchD20, result: _enchD20, crit: _enchRC,
       });
       await _vttApplyAfflictions(srcId, allTargets && allTargets.length ? allTargets : [tgtId], opt, {
-        undo: _undoSnap,
+        journal, undo: _undoSnap,
         statsDelta: _hasStatsDelta(_preAppliedCastStatsDelta) ? _preAppliedCastStatsDelta : null,
       });
       await _vttApplyCasterConcentration(srcId, opt);
@@ -11168,7 +11278,8 @@ async function _vttRollAttack() {
       // Évite le doublon trompeur "Brulure activé!" qui suggère un succès
       // alors que le JS pourrait avoir réussi.
       if (!opt.isAffliction) {
-        await Promise.all([sourceWrites, ...effectWrites, _publishCombatLog({
+        const publish = journal?.add || _publishCombatLog;
+        await Promise.all([sourceWrites, ...effectWrites, publish({
           ..._statsLogMeta(opt),
           type: 'cast',
           undo: _undoSnap,
@@ -11184,7 +11295,7 @@ async function _vttRollAttack() {
           castEffect,
           ...(opt.isEnchant && opt.enchantElement ? { enchantElement:opt.enchantElement } : {}),
           createdAt: serverTimestamp(),
-        }).catch(()=>{})]);
+        })]);
       } else {
         await Promise.all([sourceWrites, ...effectWrites]);
       }
@@ -11192,7 +11303,7 @@ async function _vttRollAttack() {
       // Le proc immédiat de Régénération doit apparaître après l'annonce du sort
       // dans le chat, comme le DoT d'affliction.
       if (opt.mods?.regeneration) {
-        await _vttApplyRegeneration(srcId, allTargets && allTargets.length ? allTargets : [tgtId], opt);
+        await _vttApplyRegeneration(srcId, allTargets && allTargets.length ? allTargets : [tgtId], opt, journal?.add);
         await _vttApplyCasterConcentration(srcId, opt);
       }
 
@@ -11254,11 +11365,19 @@ async function _vttRollAttack() {
       const effectiveDice = _effectiveDmgDice(diceToRoll);
       const healFixed    = _optionFixedBonus(opt) + bonusDmg;
 
-      // PM toujours consommé (même sur échec critique) — le mana brûle quand on tente le sort
-      const healSourceWrites = Promise.all([_deductPm(), _consumeItem(), _markActionUsed()]);
+      // Préparer le coût et toutes les cibles avant de céder la main :
+      // un refus ne doit ni brûler le mana ni publier un soin fantôme.
+      const patients = [...new Set(targetIds)].map(id => VS.tokens[id]?.data);
+      if (!patients.length || patients.some(t => !t || _missingTokenSheet(t) ||
+          (!opt.isMana && !_resolvedTokenHp(t)))) {
+        throw new Error('Une fiche est indisponible. Relance le soin lorsque les pions sont chargés.');
+      }
+      writeImpact = createImpactWriter(() => writeBatch(db));
+      const payForHeal = () => Promise.all([_deductPm(), _consumeItem(), _markActionUsed()]);
 
       // ── Échec critique : sort raté, aucun soin appliqué ─────────────
       if (hIsFumble) {
+        await payForHeal();
         const tgtNames = targetIds.map(tid => _live(VS.tokens[tid]?.data || {}).displayName).filter(Boolean).join(', ');
         // Stats : soin raté → compte quand même 1 sort lancé + PM (soin 0), réversible.
         const _healDelta = { chars: {} };
@@ -11294,7 +11413,7 @@ async function _vttRollAttack() {
           dmgFormula: opt.dice, pmCost: opt.pmCost || 0,
           createdAt: serverTimestamp(),
         }).catch(()=>{});
-        await Promise.all([healSourceWrites, logWrite]);
+        await logWrite;
         showNotif(`💔 Échec critique (${hD20}) — sort raté, ${opt.pmCost||0} ${_RES_LABEL[_costRes]||'PM'} consommés`, 'error');
         return;
       }
@@ -11348,51 +11467,28 @@ async function _vttRollAttack() {
         healTotal = Math.max(1, healRaw + healFixed);
       }
 
-      // Appliquer à chaque cible
-      const healResults = (await Promise.all(targetIds.map(async curTgtId => {
-        const curTgtData = VS.tokens[curTgtId]?.data; if (!curTgtData) return null;
-        const lCur = _live(curTgtData);
-        if (opt.isMana) {
-          // Régénération de PM : même montant, appliqué sur la réserve de PM.
-          const { applied, cur, max, write: _write } = await _restoreTokenPm(curTgtData, healTotal, { deferWrite: true });
-          return {
-            name: lCur.displayName ?? curTgtData.name,
-            applied,
-            _write,
-            isMana: true, newPm: cur, pmMax: max,
-            characterId: curTgtData.characterId || null,
-            npcId: curTgtData.npcId || null,
-            beastId: curTgtData.beastId || null,
-            summonOwnerCharId: curTgtData.summonOwnerCharId || null,
-            summonInvId: curTgtData.summonInvId || null,
-            tokenId: curTgtData.id || curTgtId,
-            targetImage: _combatLogImage(lCur.displayImage),
-          };
-        }
-        // Résolution autoritative : les estimations joueur ne doivent jamais
-        // modifier la quantité réellement rendue à une créature.
-        const hpMax = _effectiveTokenHpMax(curTgtData) ?? 20;
-        const curHp = Math.max(0, Math.min(hpMax, _effectiveTokenHp(curTgtData) ?? hpMax));
-        const newHp = Math.min(hpMax, curHp + healTotal);
-        // Le journal public fera évoluer l'estimation propre à chaque joueur.
-        // Ne pas enregistrer l'estimation d'un joueur sur le token partagé.
-        const _write = _setHp(curTgtData, newHp);
-        return {
-          name: lCur.displayName ?? curTgtData.name,
-          applied: Math.max(0, newHp - curHp),
-          _write,
-          newHp, hpMax,
-          characterId: curTgtData.characterId || null,
-          npcId: curTgtData.npcId || null,
-          beastId: curTgtData.beastId || null,
-          summonOwnerCharId: curTgtData.summonOwnerCharId || null,
-          summonInvId: curTgtData.summonInvId || null,
-          tokenId: curTgtData.id || curTgtId,
-          targetImage: _combatLogImage(lCur.displayImage),
+      const payment = payForHeal();
+      const heals = patients.map(async t => {
+        const live = _live(t);
+        const info = {
+          name:live.displayName ?? t.name,
+          characterId:t.characterId || null, npcId:t.npcId || null, beastId:t.beastId || null,
+          summonOwnerCharId:t.summonOwnerCharId || null, summonInvId:t.summonInvId || null,
+          tokenId:t.id, targetImage:_combatLogImage(live.displayImage),
         };
-      }))).filter(Boolean);
-      const healTargetWrites = healResults.map(result => result._write).filter(Boolean);
-      const cleanHealResults = healResults.map(({ _write, ...result }) => result);
+        // Si un soin dépense la jauge qu'il restaure, revenir à l'état avant le coût.
+        const before = t.characterId ? _undoSnap.chars[t.characterId] : _undoSnap.tokens[t.id];
+        if (opt.isMana) {
+          const { applied, cur, max } = await _restoreTokenPm(t, healTotal, writeImpact, before);
+          return { ...info, applied, isMana:true, newPm:cur, pmMax:max };
+        }
+        const { current, max } = _resolvedTokenHp(t);
+        const newHp = Math.min(max, current + healTotal);
+        if (newHp > current) await _setHp(t, newHp, null, writeImpact, _undoSnap.tokens[t.id]);
+        return { ...info, applied:Math.max(0, newHp - current), newHp:Math.max(current,newHp), hpMax:max };
+      });
+      const _healProt = opt.protBuffs ? _vttApplyProtectionBuffs(srcId, targetIds, opt, writeImpact) : null;
+      const [cleanHealResults] = await Promise.all([Promise.all(heals), payment, ...(_healProt?.writes || [])]);
       // soin RÉEL cumulé (hors surplus au-delà du max) pour les stats
       const _healActual = cleanHealResults.reduce((total, result) => total + (result.applied || 0), 0);
       // Statistiques (soin) : 1 sort lancé + PM + soin réel, réversible à l'annulation.
@@ -11422,7 +11518,6 @@ async function _vttRollAttack() {
         hitTotal: hHitTotal, healDD: HEAL_DD,
       };
       // Protection multi-modes : CA / Réduction posés sur les cibles soignées.
-      const _healProt = opt.protBuffs ? _vttApplyProtectionBuffs(srcId, targetIds, opt) : null;
       if (_healProt?.names.length) {
         showNotif(`🛡 ${_protBuffsLabel(opt.protBuffs)} → ${_healProt.names.join(', ')}`, 'success');
         await _vttApplyCasterConcentration(srcId, opt);
@@ -11501,7 +11596,7 @@ async function _vttRollAttack() {
           }).catch(()=>{});
         }
       }
-      await Promise.all([healSourceWrites, ...healTargetWrites, healLogWrite, ...(_healProt?.writes || [])]);
+      await healLogWrite;
       if (hLuck) showNotif(`Coup de chance utilisé · relance ${hLuck.reroll} → ${hD20}`, 'success');
       return;
     }
@@ -11848,19 +11943,20 @@ async function _vttRollAttack() {
       }
     }
 
+    // Les marqueurs du lanceur et les PV de toutes les cibles partent ensemble.
+    writeImpact = createImpactWriter(() => writeBatch(db));
     const sourceWritesDone = Promise.all([_deductAllCosts(), _consumeItem(), _markActionUsed()])
       .then(() => null, error => error);
 
     // ── Appliquer les HP + collecter résultats par cible ──────────────
     const targetResults = [];
-    let deferredEffects = false;
     const targetWritePromises = [];
     const techniqueSaveLogs = [];
     const _statsDelta = { chars: {} };   // delta de stats accumulé (réversible à l'annulation)
     const _statsEnabled = opt.countInStats !== false && opt._simulatedAction !== true;
     const _atkActor = _statsActor(src);
     let _maxHit = 0;                      // plus gros coup de cette attaque (record, non réversible)
-    let _beastDrainHeal = 0;              // soin cumulé par les effets d'arme « drain » de la créature (appliqué après la boucle)
+    let drainTotal = 0;
     let _beastRiposteDmg = 0;             // dégâts de riposte (trait touchee) cumulés contre l'attaquant, appliqués après la boucle
     const _beastFxNotes = [];            // notes d'effets d'arme (ex. déplacement esquivé), versées dans modNotes après la boucle
     const _beastExplosions = [];         // créatures tombées à 0 avec trait `explose` → AoE jouée après la boucle
@@ -11957,9 +12053,13 @@ async function _vttRollAttack() {
         }
       }
 
-      const curHp = lCurTgt.displayHp ?? 20, hpMax = lCurTgt.displayHpMax ?? 20;
+      // Un joueur peut viser un figurant hostile sans voir ses PV. La
+      // projection du journal est propre à ce joueur, jamais à soustraire.
+      const vitals = _resolvedTokenHp(curTgtData);
+      if (!vitals) throw new Error('PV indisponibles pour ' + (lCurTgt.displayName || 'la cible') + '.');
+      const { current:curHp, max:hpMax } = vitals;
       let newHp = curHp;
-      let hpBeforeApplied = curHp;
+      const hpBeforeApplied = curHp;
       let targetWrite = Promise.resolve();
       // Écriture des PV d'une créature du bestiaire, différée jusqu'au calcul des
       // états consommés par le coup : PV + états partent en UNE écriture du token
@@ -12039,7 +12139,7 @@ async function _vttRollAttack() {
           const det = _rollDiceDetailed(String(r.f || '1d6'));
           let amt = det.total;
           if (r.js?.stat) {
-            const sv = _beastImpactSave(curTgtData, r.js.stat, r.js.dd);
+            const sv = _vttEffectSave(curTgtData, r.js.stat, r.js.dd);
             amt = sv.passed ? (r.js.ok === 'moitie' ? Math.floor(det.total / 2) : 0) : det.total;
           }
           if (amt > 0) {
@@ -12100,34 +12200,20 @@ async function _vttRollAttack() {
             dmgTotal = 0;
           }
 
-          const realMax = _numOr(bEnt?.pvMax, 20);
-          const realCur = curTgtData.hp !== null ? _numOr(curTgtData.hp, realMax) : realMax;
-          hpBeforeApplied = realCur;
-          // Plafonner par realMax pour éviter qu'une absorption (dmgTotal négatif)
-          // ne soigne au-dessus du PV max de la créature.
-          newHp = Math.max(0, Math.min(realMax, realCur - dmgTotal));
-          // Compteur d'usages par combat de la créature (partagé riposte / zero / …).
-          const _combatKey = VS.session?.combat?.techniqueCombatKey || null;
-          const _combatActive = !!VS.session?.combat?.active;
-          const _uses = { ...(curTgtData.beastTraitCombatKey === _combatKey ? (curTgtData.beastTraitUses || {}) : {}) };
-          let _usesTouched = false;
-          const _consumeUse = (u) => {           // true si l'usage est disponible (et le décompte)
-            if (!_combatActive || u.usages == null) return true;
-            const spent = parseInt(_uses[u.key], 10) || 0;
-            if (spent >= u.usages) return false;
-            _uses[u.key] = spent + 1; _usesTouched = true; return true;
-          };
+          // Une absorption soigne, sans dépasser le maximum réel.
+          newHp = Math.max(0, Math.min(hpMax, curHp - dmgTotal));
+          const reactions = incomingTraits(curTgtData, VS.session?.combat, bEnt?.traits);
           // ── Déclencheur `zero` : survit (reste à 1 PV) / explose (AoE) ──
           // survit prioritaire (si dispo) : elle ne meurt pas → pas d'explosion.
           let _explodeAfter = null;
-          if (newHp <= 0 && realCur > 0) {
+          if (newHp <= 0 && curHp > 0) {
             const _zero = beastZeroFx(bEnt?.traits);
             let _survived = false;
-            if (_zero.survit && _consumeUse(_zero.survit)) {
+            if (_zero.survit && reactions.use(_zero.survit)) {
               newHp = 1; _survived = true;
               _beastFxNotes.push(`✊ ${lCurTgt.displayName ?? curTgtData.name ?? 'Créature'} survit à 1 PV (${_zero.survit.nom || ''})`);
             }
-            if (!_survived && _zero.explose && _consumeUse(_zero.explose)) _explodeAfter = _zero.explose;
+            if (!_survived && _zero.explose && reactions.use(_zero.explose)) _explodeAfter = _zero.explose;
           }
           if (_explodeAfter) _beastExplosions.push({ owner: curTgtData, explose: _explodeAfter });
           const playerEstimateMax = !STATE.isAdmin && lCurTgt.displayHpMax != null
@@ -12140,25 +12226,13 @@ async function _vttRollAttack() {
             ? null
             : Math.max(0, Math.min(estimateMax, prevEst - dmgTotal));
           const previousEstimate=_patchEnemyHpEstimateOptimistically(curTgtData,newEst,estimateMax);
-          _showAppliedHpDelta(curTgtData, realCur, newHp, STATE.isAdmin ? newHp : newEst);
+          _showAppliedHpDelta(curTgtData, curHp, newHp, STATE.isAdmin ? newHp : newEst);
           _patchHpOptimistically(curTgtData, newHp);
           // PV + « Inconscient » auto dans la même écriture du token (quota).
           const downedConds = _downedConditionsFor(curTgtData, newHp);
           const condsBeforeDowned = curTgtData.conditions;
           if (downedConds) curTgtData.conditions = downedConds;
-          // Suivi des types de dégâts subis depuis le dernier tour : sert à bloquer la
-          // régénération d'un trait `regen {sauf:[…]}`. Écrit seulement si la créature
-          // a un tel trait (sinon aucun coût quota ajouté).
-          let _dmgTypesPatch = null;
-          if (dmgTotal > 0 && beastTurnRegen(bEnt?.traits).some(rg => rg.sauf.length)) {
-            const _applied = (damageBreakdown || []).filter(p => p.resolved > 0).map(p => p.damageTypeId).filter(Boolean);
-            if (_applied.length) {
-              const _prev = Array.isArray(curTgtData.dmgTypesSinceTurn) ? curTgtData.dmgTypesSinceTurn : [];
-              const _merged = Array.from(new Set([..._prev, ..._applied]));
-              _dmgTypesPatch = { dmgTypesSinceTurn: _merged };
-              curTgtData.dmgTypesSinceTurn = _merged;
-            }
-          }
+          if (dmgTotal > 0) reactions.damage(bEnt?.traits, damageBreakdown);
           // Riposte (trait `touchee`) : sur un coup RÉUSSI, la créature blesse son
           // attaquant. Portée 'contact' = attaquant au corps à corps seulement. Usages
           // (par combat) décomptés sur le token (clé = combat courant), même écriture.
@@ -12168,30 +12242,26 @@ async function _vttRollAttack() {
               const _atkMelee = (opt?.portee || 1) <= 1;
               for (const rp of _ripostes) {
                 if (rp.portee === 'contact' && !_atkMelee) continue;
-                if (!_consumeUse(rp)) continue;           // épuisé ce combat
+                if (!reactions.use(rp)) continue;           // épuisé ce combat
                 const _det = _rollDiceDetailed(String(rp.f));
                 if (_det.total > 0) {
                   _beastRiposteDmg += _det.total;
-                  _beastFxNotes.push(`⚔️ Riposte ${_det.total} (${rp.nom || bEnt?.nom || 'créature'})`);
                 }
               }
             }
           }
-          // Patch d'usages unique (riposte + zero), même écriture que les PV.
-          let _usePatch = null;
-          if (_usesTouched) {
-            _usePatch = { beastTraitCombatKey: _combatKey, beastTraitUses: _uses };
-            curTgtData.beastTraitCombatKey = _combatKey;
-            curTgtData.beastTraitUses = _uses;
-          }
+          const reactionPatch = reactions.patch();
+          const previousBuffs = curTgtData.buffs;
+          if (reactionPatch) curTgtData.buffs = reactionPatch.buffs;
           deferredTokenHpWrite = {
-            patch: { hp:newHp, ...(downedConds ? { conditions: downedConds } : {}), ...(_dmgTypesPatch || {}), ...(_usePatch || {}) },
+            patch: { hp:newHp, ...(downedConds ? { conditions: downedConds } : {}), ...reactionPatch },
             done: () => { if (downedConds) _notifyDowned(curTgtData, newHp); },
             fail: error => {
-              curTgtData.hp=realCur;
+              curTgtData.hp=curHp;
+              if (reactionPatch && curTgtData.buffs === reactionPatch.buffs) curTgtData.buffs = previousBuffs;
               if (downedConds) curTgtData.conditions = condsBeforeDowned;
               _restoreEnemyHpEstimate(curTgtData,previousEstimate);
-              _patchHpOptimistically(curTgtData,realCur);
+              _patchHpOptimistically(curTgtData,curHp);
               throw error;
             },
           };
@@ -12229,7 +12299,7 @@ async function _vttRollAttack() {
           }
           // Borne haute = hpMax pour qu'une absorption ne soigne pas au-delà du max.
           newHp = Math.max(0, Math.min(hpMax, curHp - dmgTotal));
-          targetWrite = _setHp(curTgtData, newHp);
+          targetWrite = _setHp(curTgtData, newHp, null, writeImpact);
         }
       }
 
@@ -12241,7 +12311,7 @@ async function _vttRollAttack() {
       // Drain d'arme naturelle : % des dégâts réellement infligés, cumulé sur les cibles.
       if (dmgApplied > 0 && _beastFired.length) {
         for (const r of _beastFired) {
-          if (r.k === 'drain') _beastDrainHeal += Math.floor(dmgApplied * (r.pct || 50) / 100);
+          if (r.k === 'drain') drainTotal += Math.floor(dmgApplied * (r.pct || 50) / 100);
         }
       }
 
@@ -12309,7 +12379,7 @@ async function _vttRollAttack() {
       if (deferredTokenHpWrite) {
         const { patch, done, fail } = deferredTokenHpWrite;
         deferredTokenHpWrite = null;
-        targetWrite = updateDoc(_tokRef(curTgtData.id), patch).then(done).catch(fail);
+        targetWrite = writeImpact(_tokRef(curTgtData.id), patch).then(done).catch(fail);
       }
 
       // Effets tactiques structurés : état (avec JS éventuel) et déplacement.
@@ -12337,7 +12407,7 @@ async function _vttRollAttack() {
           const cases = Math.max(0, parseInt(r.cases, 10) || 0);
           if (!cases) continue;
           let moved = true;
-          if (r.js?.stat) moved = !_beastImpactSave(curTgtData, r.js.stat, r.js.dd).passed;
+          if (r.js?.stat) moved = !_vttEffectSave(curTgtData, r.js.stat, r.js.dd).passed;
           if (moved) {
             _beastSynthRolls.push({ technique: {
               id: `beastfx_mv_${i}`, label: opt.label || 'Effet d\'arme',
@@ -12398,7 +12468,15 @@ async function _vttRollAttack() {
               if (_lr.flipped) {
                 passed = true; saveResult.legendary = true;
                 _beastFxNotes.push(_lr.note);
-                targetWrite = targetWrite.then(() => updateDoc(_tokRef(curTgtData.id), _lr.patch));
+                if (_lr.patch) {
+                  const before = curTgtData.buffs;
+                  curTgtData.buffs = _lr.patch.buffs;
+                  const saved = writeImpact(_tokRef(curTgtData.id), _lr.patch);
+                  targetWrite = Promise.all([targetWrite, saved.catch(error => {
+                    if (curTgtData.buffs === _lr.patch.buffs) curTgtData.buffs = before;
+                    throw error;
+                  })]);
+                }
               }
             }
           }
@@ -12432,7 +12510,6 @@ async function _vttRollAttack() {
         } : null;
         if (movement) techniqueEffects.push(movement);
         if (applyCondition || moveDistance > 0) {
-          deferredEffects = true;
           targetWrite = targetWrite.then(async () => {
             if (applyCondition) {
               const round = effectRound(VS.session?.combat);
@@ -12477,7 +12554,7 @@ async function _vttRollAttack() {
       const _beastDot = _beastFired.find(r => r.k === 'dot' && r.f);
       if (_beastDot) {
         let applyDot = true;
-        if (_beastDot.js?.stat) applyDot = !_beastImpactSave(curTgtData, _beastDot.js.stat, _beastDot.js.dd).passed;
+        if (_beastDot.js?.stat) applyDot = !_vttEffectSave(curTgtData, _beastDot.js.stat, _beastDot.js.dd).passed;
         if (applyDot) {
           const _dotRound = effectRound(VS.session?.combat);
           const _dotBase  = Math.max(1, _dotRound);
@@ -12490,7 +12567,6 @@ async function _vttRollAttack() {
             casterId: srcId || null, countInStats: opt?.countInStats !== false,
             ...(_beastDot.type ? { element: _beastDot.type } : {}),
           };
-          deferredEffects = true;
           targetWrite = targetWrite.then(async () => {
             const before = curTgtData.buffs || [];
             const next = [...before.filter(b => b.type !== 'dot'), dotBuff];
@@ -12510,6 +12586,7 @@ async function _vttRollAttack() {
 
       targetResults.push({
         name: lCurTgt.displayName ?? curTgtData.name ?? 'Cible', targetCA, hit, halfDmg,
+        ...(lCurTgt.caAdjustment ? { caAdjustment:lCurTgt.caAdjustment } : {}),
         dmgTotal, dmgApplied, dmgPre, dmgReduction, dmgReductionLabel, newHp, hpMax, interaction,
         tokenId: curTgtData.id,   // pour l'annulation manuelle (bouclier réactif)
         shieldBlocked: isBlocked,
@@ -12530,11 +12607,11 @@ async function _vttRollAttack() {
       });
     }
 
-    // Les cibles sont indépendantes : leurs mises à jour partent ensemble. On
-    // garde immédiatement un gestionnaire d'erreur, puis le journal peut être
-    // créé pendant que Firestore termine les jauges.
-    const targetWritesDone = Promise.all(targetWritePromises)
-      .then(() => null, error => error);
+    // Ne déclencher ni riposte, ni drain, ni statistique pour un coup refusé.
+    const [sourceError, impacts] = await Promise.all([sourceWritesDone, Promise.allSettled(targetWritePromises)]);
+    if (sourceError) throw sourceError;
+    const rejected = impacts.find(result => result.status === 'rejected');
+    if (rejected) throw rejected.reason;
 
     // Un seul d20 a été lancé pour toute l'action, même si elle touche plusieurs
     // cibles. Les impacts ont été comptés séparément dans la boucle ci-dessus.
@@ -12618,10 +12695,6 @@ async function _vttRollAttack() {
       _vttPatchTokenOptimistically(srcId, sourcePatch);
       updateDoc(_tokRef(srcId), sourcePatch).catch(error => console.error('[vtt] états post-attaque', error));
     }
-    // Une technique peut changer une condition ou la case après l'impact.
-    // Les attaques sans effet différé gardent leur publication immédiate.
-    if (deferredEffects) await targetWritesDone;
-    if (_techniqueCosts().length) await sourceWritesDone;
 
     // Remonte dans modNotes les effets liés aux états (dégâts bonus + consommations)
     for (const r of targetResults) {
@@ -12644,10 +12717,9 @@ async function _vttRollAttack() {
     }
 
     // ── JS Concentration auto : buffs canalisés + états de type Concentré.
-    const concentrationResults = await Promise.all(targetResults.map(async (r, index) => {
+    const concentrationResults = await Promise.all(targetResults.map(async r => {
       if (!(r.hit || r.halfDmg) || r.dmgTotal <= 0 || !r._data) return [];
       if (!_hasActiveConcentration(r._data)) return [];
-      await targetWritePromises[index];
       return _vttTriggerConcentrationSave(r._data, r.dmgTotal, r.newHp, { deferLog: true, statsExcluded: !_statsEnabled });
     }));
     for (const concNotes of concentrationResults) {
@@ -12729,41 +12801,32 @@ async function _vttRollAttack() {
         }, 0);
         const rawHeal = Math.max(1, Math.floor(totalDealt * _mods.drain.pct));
         const baseCap = opt.drainBaseFormula ? Math.max(1, Math.floor(_maxDice(opt.drainBaseFormula) * _mods.drain.pct)) : rawHeal;
-        const healAmt = Math.min(rawHeal, baseCap);
-        const srcLive = _live(src);
-        const srcHp = srcLive.displayHp ?? 20;
-        const srcHpMax = srcLive.displayHpMax ?? 20;
-        const newSrcHp = Math.min(srcHpMax, srcHp + healAmt);
-        if (newSrcHp > srcHp) {
-          await _setHp(src, newSrcHp);
-          const pctLabel = Math.round(_mods.drain.pct * 100);
-          const capLabel = baseCap < rawHeal ? ` · cap ${baseCap}` : '';
-          modNotes.push(`🩸 Drain ${pctLabel}%${capLabel} → +${healAmt} PV (${srcLive.displayName ?? src.name})`);
+        drainTotal += Math.min(rawHeal, baseCap);
+      }
+    }
+
+    // Même pour un adversaire masqué, l'estimation visuelle n'est jamais la
+    // jauge à modifier. Un seul changement effectif, après validation du coup.
+    let sourceEffects = null;
+    if (drainTotal > 0 || _beastRiposteDmg > 0) {
+      const current = _resolvedTokenHp(src);
+      let nextHp;
+      if (current) {
+        const { next, effects } = impactOnSource(current, drainTotal, _beastRiposteDmg);
+        try {
+          if (next !== current.current) await _setHp(current.token, next);
+          nextHp = next;
+          sourceEffects = effects;
+        } catch (error) {
+          console.warn('[vtt] Effets sur le lanceur non enregistrés', error);
         }
       }
-    }
-
-    // ── Drain d'arme naturelle de créature : soin de l'attaquant (hors mods joueur) ──
-    if (_beastDrainHeal > 0) {
-      const srcLive = _live(src);
-      const srcHp = srcLive.displayHp ?? 20;
-      const srcHpMax = srcLive.displayHpMax ?? 20;
-      const newSrcHp = Math.min(srcHpMax, srcHp + _beastDrainHeal);
-      if (newSrcHp > srcHp) {
-        await _setHp(src, newSrcHp);
-        modNotes.push(`🩸 Drain → +${newSrcHp - srcHp} PV (${srcLive.displayName ?? src.name})`);
-      }
-    }
-
-    // ── Riposte (trait touchee d'une cible créature touchée) : blesse l'attaquant. ──
-    // Dégâts bruts (comme une aura). Lu après le drain pour un PV à jour.
-    if (_beastRiposteDmg > 0 && src) {
-      const srcLive = _live(src);
-      const srcHp = srcLive.displayHp ?? 20;
-      const newSrcHp = Math.max(0, srcHp - _beastRiposteDmg);
-      if (newSrcHp !== srcHp) {
-        await _setHp(src, newSrcHp);
-        modNotes.push(`⚔️ Riposte → −${srcHp - newSrcHp} PV (${srcLive.displayName ?? src.name})`);
+      if (!sourceEffects) showNotif('Coup enregistré, mais les PV du lanceur n’ont pas pu être ajustés.', 'error');
+      if (sourceEffects?.riposte?.applied) {
+        const notes = await _vttTriggerConcentrationSave(current.token, sourceEffects.riposte.applied, nextHp,
+          { deferLog:true, statsExcluded:!_statsEnabled });
+        modNotes.push(...notes);
+        if (notes.concentrationLogs?.length) concentrationLogs.push(...notes.concentrationLogs);
       }
     }
 
@@ -12848,6 +12911,7 @@ async function _vttRollAttack() {
       await _publishCombatLog({
         ..._statsLogMeta(opt),
         type: 'attack-multi',
+        ...(sourceEffects ? { sourceEffects } : {}),
         undo: _settledUndo(_undoSnap),
         ...(_hasStatsDelta(_statsDelta) ? { statsDelta: _statsDelta } : {}),
         ..._vttLogSourceFields(src),
@@ -12900,6 +12964,7 @@ async function _vttRollAttack() {
       if (r) await _publishCombatLog({
         ..._statsLogMeta(opt),
         type: 'attack',
+        ...(sourceEffects ? { sourceEffects } : {}),
         undo: _settledUndo(_undoSnap),
         ...(_hasStatsDelta(_statsDelta) ? { statsDelta: _statsDelta } : {}),
         ..._vttLogSourceFields(src),
@@ -12932,6 +12997,7 @@ async function _vttRollAttack() {
         hitToucherMod: opt.toucherMod??null, hitToucherSetBonus: opt.toucherSetBonus??0,
         hitToucherStatLabel: opt.toucherStatLabel??null, hitTouchBuff: _touchBuff || 0,
         targetCA: r.targetCA, hit: r.hit,
+        ...(r.caAdjustment ? { caAdjustment:r.caAdjustment } : {}),
         dmgFormula: opt.dice, dmgRawDice: opt.rawDice||null,
         dmgEffectiveDice: bonusDmgDice ? effectiveDice : null,
         dmgFormulaBonus: opt.formulaFixedBonus??0,
@@ -12968,10 +13034,6 @@ async function _vttRollAttack() {
       ...concentrationLogs.map(payload => _publishCombatLog(payload)),
     ]);
 
-    const [sourceWriteError, targetWriteError] = await Promise.all([sourceWritesDone, targetWritesDone]);
-    if (sourceWriteError) throw sourceWriteError;
-    if (targetWriteError) throw targetWriteError;
-
     // Le journal (ou son rappel) donne déjà le verdict et les dégâts, y
     // compris en cas d'échec. Ne notifier que les conséquences annexes.
     const notifParts = [...modNotes];
@@ -12993,6 +13055,8 @@ async function _vttRollAttack() {
   } catch (err) {
     console.error('[VTT] Erreur attaque', err);
     showNotif(`Erreur attaque : ${err?.message || err}`, 'error');
+  } finally {
+    if (journal) await journal.commit();
   }
 }
 
@@ -13581,18 +13645,40 @@ async function _polyFinish() {
 }
 
 // ── Bestiaire VTT : catalogue MJ, lecture ciblée joueurs ─────────────────────
+// Aller-retour dans la même aventure, sans conserver de données de jeu hors de la table.
+// La fiche et les jetons peuvent arriver dans n'importe quel ordre.
+let _tableReturn = null;
+function _resumeCreatureSheet() {
+  const seat = _tableReturn;
+  if (!seat || !_sceneSnapshots?.pawns) return;
+  const token = VS.tokens[seat.tokenId]?.data;
+  if (!STATE.isAdmin || VS.selected || VS.activePage?.id !== seat.scene
+    || token?.pageId !== seat.scene || token.beastId !== seat.beastId || seat.until < Date.now()) {
+    _tableReturn = null;
+    return;
+  }
+  if (!VS.bestiary[seat.beastId]) return;
+  _tableReturn = null;
+  _vttSelectFromTray(seat.tokenId,'creature',seat);
+}
+
 function _patchBestiaryTokenShapes(changedIds) {
   if (!changedIds?.size) return;
   for (const [id, e] of Object.entries(VS.tokens)) {
     if (e.data?.beastId && changedIds.has(e.data.beastId)) {
-      _patchShape(id);
+      _patchShape(id, true); // une modification du modèle n'est pas une action
       if (VS.selected === id) _renderInspectorSoon();
     }
   }
   _renderCombatTrackerSoon();
+  _resumeCreatureSheet();
 }
 
 function _applyBestiaryCatalog(list) {
+  if (_tableBestiarySnapshot === list) return;
+  _tableBestiarySnapshot = list;
+  _bestiaryCatalogLoaded = true;
+  _releaseBestiaryDocs(null, true);
   const before = new Set(Object.keys(VS.bestiary));
   const next = {};
   for (const b of list || []) {
@@ -13624,7 +13710,7 @@ export async function _loadBestiaryCatalog() {
     .then(list => {
       if (revision !== _tableRevision) return VS.bestiary;
       _applyBestiaryCatalog(list);
-      _bestiaryCatalogLoaded = true;
+      _followLoadedBestiary();
       return VS.bestiary;
     })
     .catch(e => {
@@ -13635,34 +13721,63 @@ export async function _loadBestiaryCatalog() {
   return _bestiaryCatalogPromise;
 }
 
+// Lorsque le Bestiaire est déjà ouvert dans cette session, réutiliser son
+// index ou sa collection. Ne jamais amorcer la collection pour une scène.
+function _followLoadedBestiary() {
+  if (!_stopTableBestiary) {
+    const revision = _tableRevision;
+    _stopTableBestiary = subscribeCollection('bestiary', list => {
+      if (_vttPageActive && revision === _tableRevision) _applyBestiaryCatalog(list);
+    }, { onlyIfLive:true });
+  }
+  return !!_stopTableBestiary;
+}
+
+function _releaseBestiaryDocs(keep, immediate = false) {
+  for (const [id, request] of _bestiaryLoads) {
+    if (keep?.has(id)) continue;
+    _bestiaryLoads.delete(id);
+    request.stop?.(immediate);
+    request.resolve(null);
+  }
+}
+
+// En l'absence de catalogue, suivre la fiche au lieu de sa lecture ponctuelle.
+// Même courte réutilisation que le journal et les scènes lors d'un aller-retour.
 function _ensureBestiaryDoc(beastId) {
-  if (!beastId) return Promise.resolve(null);
-  if (VS.bestiary[beastId]) return Promise.resolve(VS.bestiary[beastId]);
-  if (_bestiaryLoads.has(beastId)) return _bestiaryLoads.get(beastId);
-  const revision = _tableRevision;
-  const promise = getDocDataSilent('bestiary', beastId)
-    .then(data => {
-      if (!data || revision !== _tableRevision) return null;
-      const docData = { ...data, id: data.id || beastId };
-      VS.bestiary[beastId] = docData;
+  if (_bestiaryLoads.has(beastId)) return;
+  const request = {};
+  request.ready = new Promise(resolve => { request.resolve = resolve; });
+  _bestiaryLoads.set(beastId,request);
+  const key = JSON.stringify([getCurrentAdventureId(), STATE.user?.uid, 'beast', beastId]);
+  request.stop = watchTableCatalog(key,
+    (next, error) => subscribeDoc('bestiary',beastId,next,{
+      silent:true, onError:(err, {retrying}) => { if (!retrying) error(err); },
+    }),
+    row => {
+      if (_bestiaryLoads.get(beastId) !== request) return;
+      if (row) VS.bestiary[beastId] = { ...row, id:beastId };
+      else delete VS.bestiary[beastId];
+      request.resolve(VS.bestiary[beastId] || null);
       _patchBestiaryTokenShapes(new Set([beastId]));
-      return docData;
-    })
-    .catch(e => {
-      console.debug('[vtt] bestiaire doc:', beastId, e?.code || e);
-      return null;
-    })
-    .finally(() => { if (_bestiaryLoads.get(beastId) === promise) _bestiaryLoads.delete(beastId); });
-  _bestiaryLoads.set(beastId, promise);
-  return promise;
+    },
+    error => {
+      if (_bestiaryLoads.get(beastId) !== request) return;
+      request.resolve(null);
+      _bestiaryLoads.delete(beastId);
+      console.warn('[vtt] fiche de créature indisponible',beastId,error);
+    });
 }
 
 function _ensureBestiaryForTokens() {
+  if (!_vttPageActive || _stopTableBestiary) return;
   const ids = new Set();
   for (const { data } of Object.values(VS.tokens)) {
-    if (data?.beastId && data.pageId === VS.activePage?.id) ids.add(data.beastId);
+    if (data?.beastId && data.pageId === VS.activePage?.id && (STATE.isAdmin || data.visible !== false)) ids.add(data.beastId);
   }
-  ids.forEach(id => { void _ensureBestiaryDoc(id); });
+  _releaseBestiaryDocs(ids);
+  if (!ids.size || _followLoadedBestiary()) return;
+  ids.forEach(_ensureBestiaryDoc);
 }
 
 // SYNC FIRESTORE — listeners temps réel
@@ -13740,11 +13855,11 @@ function _syncPlayerNpcWatch() {
   }
   for (const id of needed) {
     if (_playerNpcSubs.has(id)) continue;
-    _playerNpcSubs.set(id, subscribeDoc('npcs', id, data => {
+    _playerNpcSubs.set(id, subscribeDoc('npcs', id, (data, recovering) => {
       if (!_playerNpcSubs.has(id) || !_playerNpcApply) return;
       if (data) _playerNpcDocs.set(id, data); else _playerNpcDocs.delete(id);
-      _playerNpcApply([..._playerNpcDocs.values()]);
-    }, { silent: true }));
+      _playerNpcApply([..._playerNpcDocs.values()], false, recovering);
+    }, { silent: true, serverConfirmed:true }));
   }
   if (removed) _playerNpcApply([..._playerNpcDocs.values()]);
 }
@@ -13825,6 +13940,7 @@ let _rebindSceneSubscriptions = null;
 let _sceneHiddenTimer = null;
 
 function _clearSceneSubscriptions() {
+  _releaseBestiaryDocs();
   _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
   _baseTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
   if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
@@ -13854,6 +13970,7 @@ function _showSceneState(status) {
 function _leaveSceneActions() {
   clearMapReactions();
   resetSceneEmotes();
+  clearTokenDeltas();
   _clearDragRoute();
   _cancelPingHold();
   cancelTableWheel();
@@ -13879,11 +13996,13 @@ export function _vttPageChanged() {
 function _initListeners() {
   _clearVttStreams();
   VS.unsubs.push(_clearVttStreams);
+  VS.awaitingCombatLog = !STATE.isAdmin;
   if (!aid()) return;
 
   // Scène préparée sur l'accueil : aperçu local du MJ, sans déplacer les joueurs.
   const sceneRoute = STATE.isAdmin && /^scene\/([^/]+)$/.exec(getRouteSub('vtt') || '');
-  let startingScene = sceneRoute?.[1];
+  const requestedScene = _tableReturn?.scene || sceneRoute?.[1];
+  let startingScene = requestedScene;
   let pagesReady = false, sessionReady = false;
   function syncScene() {
     const next = sceneForViewer({
@@ -13969,12 +14088,13 @@ function _initListeners() {
       || previousActiveTokenId !== (VS.session?.combat?.activeTokenId ?? null);
     if (combatVisualChanged) {
       if (previousCombatActive !== !!VS.session?.combat?.active || previousRound !== (VS.session?.combat?.round ?? 0)) {
-        Object.keys(VS.tokens || {}).forEach(_patchShape);
+        Object.keys(VS.tokens || {}).forEach(id => _patchShape(id));
         _refreshMiniSpells();
       } else {
         for (const id of [previousActiveTokenId,VS.session?.combat?.activeTokenId]) if (id) _patchShape(id);
       }
       _renderInspectorSoon();
+      if (STATE.isAdmin && _distributionOpen) _renderTraySoon();
     }
     _renderSessionBtn();
     if (!!previousSession?.live !== !!VS.session.live) _renderPageTabs();
@@ -13984,7 +14104,7 @@ function _initListeners() {
     }
     if (playerPages) playerPages.sync(VS.session, STATE.user?.uid);
     else {
-      _gmScenes?.sync(VS.session.activePageId);
+      _gmScenes?.sync(requestedScene || VS.session.activePageId);
       syncScene();
     }
     _renderTimer();
@@ -14038,6 +14158,7 @@ function _initListeners() {
         pagesReady = true;
         updateScene(page);
         syncScene();
+        if (page.id === startingScene) startingScene = null;
       },
       showCatalog(snap, replay) {
         if (replay) VS.pages = {};
@@ -14061,12 +14182,14 @@ function _initListeners() {
       feed.stop();
       if (_gmScenes === feed) _gmScenes = null;
     });
-    if (startingScene || isSceneReelOpen() || hasTableCatalog(key)) feed.expand();
+    // Un lien direct ou le retour du Bestiaire demandent une scène, pas toute la bibliothèque.
+    if (isSceneReelOpen() || hasTableCatalog(key)) feed.expand();
+    else if (startingScene) feed.sync(startingScene);
   }
 
   // 3. Personnages — source de vérité des HP joueurs
   const trackCharacters = rosterLinks(), trackNpcs = rosterLinks(false);
-  VS.unsubs.push(subscribeCollection("characters", (data, confirmed) => {
+  VS.unsubs.push(subscribeCollection("characters", (data, confirmed, recovering) => {
     const prev = VS.characters;
     const next = {};
     for (const c of data || []) next[c.id] = c;
@@ -14095,7 +14218,7 @@ function _initListeners() {
         if (e.shape?.isDragging()) e.shape.stopDrag();
         if (VS.selected === id || VS.selectedMulti.has(id)) _deselect();
       }
-      _patchShape(id);
+      _patchShape(id, recovering || !wasReady || !prev[key] || !next[key]);
       if (VS.selected === id) _renderInspectorSoon();
     }
     if (changed.size) {
@@ -14143,7 +14266,7 @@ function _initListeners() {
 
   // 4. Fiches actives, puis catalogue complet seulement à la demande du MJ.
   let npcReserveWanted = false, extrasWanted = false;
-  const applyNpcs = (data, confirmed = false) => {
+  const applyNpcs = (data, confirmed = false, recovering = false) => {
     const prev = VS.npcs;
     const next = {};
     for (const n of data || []) next[n.id] = n;
@@ -14154,7 +14277,8 @@ function _initListeners() {
     _syncLiveResolution();
     for (const [id, e] of Object.entries(VS.tokens)) {
       if (e.data.npcId && changed.has(e.data.npcId)) {
-        _patchShape(id); if (VS.selected === id) _renderInspectorSoon();
+        _patchShape(id, recovering || !prev[e.data.npcId] || !next[e.data.npcId]);
+        if (VS.selected === id) _renderInspectorSoon();
       }
     }
     if (changed.size) {
@@ -14173,20 +14297,20 @@ function _initListeners() {
   if (!STATE.isAdmin) {
     const uid = STATE.user?.uid;
     if (uid) {
-      VS.unsubs.push(onSnapshot(_bstTrackerRef(uid), snap => {
-        VS.bstTracker = snap.exists() ? (snap.data().data || {}) : {};
-        _bstTrackerLoaded = true;
-        _vttRefreshCombatHpEstimates();
-        // Mettre à jour la barre HP de tous les tokens ennemis sur le canvas
-        for (const [id, e] of Object.entries(VS.tokens)) {
-          if (e.data?.type === 'enemy' && e.data?.beastId) _patchShape(id);
-        }
-        // Rafraîchit l'inspector si un token ennemi est sélectionné
-        if (VS.selected) {
-          const td = VS.tokens[VS.selected]?.data;
-          if (td?.type === 'enemy') _renderInspectorSoon();
-        }
-      }, () => {}));
+      const notebook = _notebook = _createTableNotebook(uid);
+      VS.unsubs.push(subscribeDoc('bestiary_tracker', uid, doc => {
+        if (notebook !== _notebook) return;
+        _notebookReady = true;
+        const previous = VS.bstTracker;
+        notebook.update(doc?.data || {});
+        const { ids, hp } = changedEstimates(previous,VS.bstTracker);
+        if (ids.size) _refreshTrackedCreatures(ids,hp);
+        refreshChatArmorEstimates();
+      }, { onError:(error, { retrying }) => {
+        if (_notebook !== notebook || retrying) return;
+        _notebookReady = false;
+        console.warn('[vtt] Carnet personnel indisponible', error);
+      } }));
     }
   }
 
@@ -14198,8 +14322,12 @@ function _initListeners() {
   const received = new WeakMap();
   const makeTokensHandler = (inScope, { marksReady = null } = {}) => {
     let needsCleanup = false;
+    let receivedLive = false;
     const pendingTypes = new Set();
     return function syncTokens(snap, replay = false) {
+      // Une reconnexion peut envoyer seulement des métadonnées hors ligne,
+      // puis le rattrapage des PV. Ce premier état n'est pas un coup en direct.
+      if (snap.metadata?.fromCache) receivedLive = false;
       const confirmed = !snap.metadata?.fromCache && !snap.metadata?.hasPendingWrites;
       const changes = catalogChanges(snap,replay);
       let movesOnly = true;
@@ -14234,6 +14362,9 @@ function _initListeners() {
           const previousKey=_tokenOrdinalKey(previousData);
           const nextKey=_tokenOrdinalKey(data);
           if (previousKey) ordinalPeerKeys.add(previousKey);
+            const study = VS.tokens[VS.selected]?.data?.beastId;
+            if (here && study && (data.beastId === study || previousData?.beastId === study)
+              && document.querySelector('#vtt-inspector .vcd')) _renderInspectorSoon();
           if (ch.type!=='removed' && nextKey) ordinalPeerKeys.add(nextKey);
         }
         // Hors périmètre (supprimé, ou sorti du flux : changement de scène…) :
@@ -14243,7 +14374,10 @@ function _initListeners() {
           if (VS.tokens[id]?.data?.type === 'enemy') estimateTargetsChanged = true;
           _keyboardOptimisticMoves.delete(id);
           if (id===_tipPending || id===_tokenTooltip?.dataset.tokenId) _hideTokenTooltip();
+          _notebook?.updateArmor(id, null);
+          dismissTokenDelta(id);
           VS.tokens[id]?.shape?.destroy(); delete VS.tokens[id];
+          VS.selectedMulti.delete(id);
           if (VS.selected===id) _deselect();
           VS.layers.token?.batchDraw(); return;
         }
@@ -14280,6 +14414,8 @@ function _initListeners() {
           const changedPage=prev.data.pageId!==data.pageId;
           prev.data=data;
           if (changedPage) {
+            _notebook?.updateArmor(id, null);
+            dismissTokenDelta(id);
             prev.shape?.destroy(); prev.shape=null;
             if (VS.selected === id && data.pageId !== VS.activePage?.id) _deselect();
             if (VS.activePage&&data.pageId===VS.activePage.id&&(data.visible||STATE.isAdmin)) {
@@ -14289,7 +14425,7 @@ function _initListeners() {
               VS.tokens[id]={data,shape:null};
             }
           } else {
-            _patchShape(id);
+            _patchShape(id, !receivedLive || replay || !!snap.metadata?.fromCache || previousData.beastId !== data.beastId || previousData.npcId !== data.npcId || previousData.characterId !== data.characterId);
           }
           if (VS.selected===id) selectedTokenChanged = true;
           else if (!VS.selected && document.getElementById('vtt-inspector')?.dataset.tokenId === id) _renderInspectorSoon();
@@ -14303,9 +14439,14 @@ function _initListeners() {
         }
        } catch (e) { _vttPanelError('Token', e, null); }
       });
+      if (confirmed) receivedLive = true;
       if (ordinalPeerKeys.size) {
         Object.entries(VS.tokens).forEach(([id, entry])=>{
-          if (entry?.shape && ordinalPeerKeys.has(_tokenOrdinalKey(entry.data))) _patchShape(id);
+          if (!entry?.shape || !ordinalPeerKeys.has(_tokenOrdinalKey(entry.data))) return;
+          const name = _tokenOrdinalName(entry.data);
+          if (tokenNameParts(name).ordinal != null) return;
+          const ordinal = tokenOrdinal(name, _tokenPeerNames(entry.data));
+          if (ordinal !== (entry.shape.getAttr('tokenOrdinal') ?? null)) _patchShape(id);
         });
       }
       if (!movesOnly || movedHere) {
@@ -14317,6 +14458,7 @@ function _initListeners() {
         }
         _syncLiveResolution();
         _syncPartyPreview();
+        refreshCreatureReach();
         // Une pile doit être complète avant le recalcul. Si seul un voisin
         // se déplace, conserver le trajet préparé et mettre à jour ses cibles.
         if (selectedTokenChanged && VS.selected) {
@@ -14429,11 +14571,12 @@ function _initListeners() {
   // Côté joueur, ses propres pions et délégations restent toujours suivis.
   const uid = STATE.user?.uid || '';
   let profilesRequested = false, profilesReady = false, partial = null, stopExtras = null;
-  const isCastToken = d => (d?.type === 'player' && _playerReserve?.ready) || (d?.type === 'npc' &&
-    (npcReserveWanted || partial?.includes(d.npcId) || (extrasWanted && d.improvised)));
+  const isCastToken = d => (d?.type === 'player' && _playerReserve?.ready)
+    || (d?.type === 'npc' && (npcReserveWanted || partial?.includes(d.npcId)))
+    || ((extrasWanted || npcReserveWanted) && isExtra(d));
   const watchExtras = () => {
     stopExtras = onSnapshot(query(_toksCol(), where('improvised', '==', true)),
-      makeTokensHandler(d => d.improvised && d.type === 'npc'),
+      makeTokensHandler(isExtra),
       error => console.warn('[vtt] Figurants indisponibles', error));
     _baseTokenUnsubs.push(() => { stopExtras?.(); stopExtras = null; });
   };
@@ -14442,8 +14585,9 @@ function _initListeners() {
     const players = type === 'player';
     const shared = players && (VS.session?.live || VS.session?.combat?.active) && VS.session.activePageId;
     const byType = where('type', '==', type);
-    const filter = shared ? or(byType, where('pageId', '==', shared)) : byType;
-    const render = makeTokensHandler(d => d.type === type || (players && sharedPawns.includes(d)), { marksReady:type });
+    const filter = !players ? or(byType, where('improvised', '==', true))
+      : shared ? or(byType, where('pageId', '==', shared)) : byType;
+    const render = makeTokensHandler(d => d.type === type || (players ? sharedPawns.includes(d) : isExtra(d)), { marksReady:type });
     _baseTokenUnsubs.push(watchTableCatalog(catalogKey(type),
       (next, error) => onSnapshot(query(_toksCol(), filter), {includeMetadataChanges:true},
         shared ? snap => next(withRosterScene(snap, shared)) : next, error),
@@ -14484,7 +14628,7 @@ function _initListeners() {
     });
     // Une séance ouverte ne requiert pas à elle seule tous les PJ. Placer,
     // repos et changement de round attendent déjà la réserve complète.
-    if (hasTableCatalog(catalogKey('player')) || _distributionOpen || VS.session?.shortRest?.vote) gate.request();
+    if (hasTableCatalog(catalogKey('player')) || (_distributionOpen && currentPlacementView() === 'reserve') || VS.session?.shortRest?.vote) gate.request();
     else audit.schedule();
   };
   const allNpcTokens = () => {
@@ -14528,11 +14672,11 @@ function _initListeners() {
     }
     if (!profilesRequested) {
       profilesRequested = true;
-      VS.unsubs.push(subscribeCollection('npcs', (data, confirmed) => {
+      VS.unsubs.push(subscribeCollection('npcs', (data, confirmed, recovering) => {
         if (!confirmed) return;
         _stopPlayerNpcWatch();
         profilesReady = true;
-        applyNpcs(data, true);
+        applyNpcs(data, true, recovering);
         _renderTraySoon();
         _refreshFinderIfOpen();
       }, { withSyncState: true }));
@@ -14568,6 +14712,7 @@ function _initListeners() {
       if (STATE.isAdmin) snapshots[key] = snap.metadata?.fromCache || snap.metadata?.hasPendingWrites ? null : snap;
       render(snap);
       if (firstPawns && snapshots.pawns && !_playerReserve?.open) _onlinePlayers?.schedule();
+      if (firstPawns) _resumeCreatureSheet();
     };
     _sceneTokenUnsubs.splice(0).forEach(unsub => { try { unsub?.(); } catch { /* déjà désabonné */ } });
     if (_sceneAnnotUnsub) { try { _sceneAnnotUnsub(); } catch { /* déjà désabonné */ } _sceneAnnotUnsub = null; }
@@ -14576,9 +14721,11 @@ function _initListeners() {
     for (const [id, entry] of Object.entries(VS.tokens)) {
       const d = entry?.data;
       if (!d || (pageId && d.pageId === pageId) || inBaseScope(d)) continue;
+      _notebook?.updateArmor(id, null);
       entry.shape?.destroy?.();
       delete VS.tokens[id];
     }
+    _ensureBestiaryForTokens();
     // Un seul résultat par pion : un joueur peut voir le même pion sur la
     // carte, en tant que propriétaire et au titre d’une délégation. Conserver
     // les liens hors scène (y compris les anciens pions sans pageId).
@@ -14598,6 +14745,7 @@ function _initListeners() {
           if (snapshots !== _sceneSnapshots) return;
           snapshots.pawns = snap.metadata?.fromCache || snap.metadata?.hasPendingWrites ? null : snap;
           if (replay) receive(snap, true);
+          _resumeCreatureSheet();
         })
         : listen());
     }
@@ -15319,28 +15467,58 @@ function _vttSwitchPage(id) { return _switchPage(id); }
 
 // [COURT REPOS → vtt-rest.js]
 
-// ── Suivi joueur du bestiaire (déductions, notes) depuis l'inspecteur VTT ──
-// Écrit dans le même document Firestore que la fiche bestiaire → cohérent partout.
-// Remplacement (pas merge:true) : sinon une déduction effacée revient à l'écho.
-// Avant le 1er snapshot, VS.bstTracker est vide → fusion, pour ne rien écraser.
-const _saveBstTracker = async () => {
-  const uid = STATE.user?.uid; if (!uid) return;
-  const write = _bstTrackerLoaded ? replaceDoc : saveDoc;
-  try { await write('bestiary_tracker', uid, { data: VS.bstTracker }); }
-  catch (e) { console.error('[vtt] tracker save', e); }
+// Carnet personnel : on réutilise le suivi des estimations et les créatures
+// déjà chargées sur la scène, sans nouvelle lecture à l'ouverture.
+let _notebook = null;
+let _notebookReady = false;
+
+function _refreshTrackedCreatures(ids, hp) {
+  // Le nouveau maximum s'applique AVANT de repeindre les jauges : une
+  // correction du carnet n'est ni un soin ni une blessure.
+  if (hp) _vttRefreshCombatHpEstimates();
+  for (const [key, {data}] of Object.entries(VS.tokens)) {
+    if (data?.type === 'enemy' && data.pageId === VS.activePage?.id && ids.has(data.beastId)) {
+      _patchShape(key,true);
+    }
+  }
+  if (ids.has(VS.tokens[VS.selected]?.data?.beastId)) _renderInspectorSoon();
 }
-function _vttBstDed(beastId, key, val) {
-  if (!VS.bstTracker[beastId]) VS.bstTracker[beastId] = {};
-  if (!VS.bstTracker[beastId].deductions) VS.bstTracker[beastId].deductions = {};
-  const v = (val ?? '').toString();
-  if (!v.trim()) delete VS.bstTracker[beastId].deductions[key];
-  else           VS.bstTracker[beastId].deductions[key] = v;
-  _saveBstTracker();
+
+function _createTableNotebook(uid) {
+  const adventure = getCurrentAdventureId();
+  const valid = () => adventure === getCurrentAdventureId() && STATE.user?.uid === uid && !STATE.isAdmin;
+  const book = tableNotebook(VS, changes => {
+    if (!valid()) throw new Error('Le compte ou l’aventure a changé.');
+    const data = mergeCarnetChanges({},changes,deleteFieldValue());
+    return saveDoc('bestiary_tracker',uid,{ data });
+  }, error => {
+    console.warn('[vtt] Carnet non enregistré', error);
+    if (!valid() || _notebook !== book) return;
+    showNotif('Carnet non enregistré.', 'error', { action:{ label:'Réessayer', onClick:() => book.flush() } });
+  }, (id, patch) => {
+    if (!valid() || _notebook !== book) return;
+    _refreshTrackedCreatures(new Set([id]), 'pvActuel' in patch);
+  }, () => refreshNotebookRolls());
+  return book;
 }
-function _vttBstNotes(beastId, val) {
-  if (!VS.bstTracker[beastId]) VS.bstTracker[beastId] = {};
-  VS.bstTracker[beastId].notes = (val ?? '').toString();
-  _saveBstTracker();
+
+async function _vttOpenCarnet(button) {
+  const tokenId = button?.dataset.token;
+  const slot = VS.tokens[tokenId];
+  const token = slot?.data;
+  if (STATE.isAdmin || !token?.beastId || token.visible === false || token.pageId !== VS.activePage?.id
+      || slot.shape?.visible?.() === false) return;
+  if (!_notebook || !_notebookReady) return showNotif('Le carnet n’est pas encore disponible. Réessaie dans un instant.', 'info');
+  const book = _notebook;
+  const id = token.beastId;
+  if (!VS.bestiary[id]) await _bestiaryLoads.get(id)?.ready;
+  const entry = VS.tokens[tokenId];
+  const latest = entry?.data;
+  if (_notebook !== book || !button.isConnected || latest?.beastId !== id || latest.visible === false
+      || latest.pageId !== VS.activePage?.id || entry.shape?.visible?.() === false) return;
+  const live = _live(latest);
+  book.open({ id, tokenId, defense:live, name:live?.displayName || latest.name || 'Créature', beast:VS.bestiary[id], anchor:button,
+    image:live?.displayImage || latest.imageUrl || '' });
 }
 
 // ── Outils de dessin ────────────────────────────────────────────────
@@ -16730,6 +16908,7 @@ async function _vttDuplicateOnPage(srcTokenId) {
       movement: src.movement ?? null, range: src.range ?? 1,
       attack: src.attack ?? null, attackDice: src.attackDice || null,
       defense: src.defense ?? null,
+      ...(src.beastId ? { caShiftAtPlacement:src.caShiftAtPlacement ?? 0 } : {}),
       hp: src.hp ?? null, hpMax: src.hpMax ?? null,
       tokenW: src.tokenW ?? null, tokenH: src.tokenH ?? null,
       buffs: [],
@@ -16985,17 +17164,103 @@ async function _vttMoveTokenToPage(tokenId, pageId) {
     _vttReportActionFailure('changement de scène',error);
   }
 }
+
+function _focusArea(stage, sheet = false) {
+  const rect = stage.container().getBoundingClientRect();
+  const rail = document.getElementById('vtt-tool-rail')?.getBoundingClientRect();
+  const dock = document.querySelector('#vtt-inspector .vtt-fiche')?.getBoundingClientRect();
+  const free = tableViewport(rect, dock, rail);
+  if (!sheet) return free;
+  const panel = document.querySelector('#vtt-inspector [data-view="bestiaire"]')?.getBoundingClientRect();
+  return creatureViewport(rect, panel, dock, rail) || free;
+}
+
+// Si le clic qui ferme la fiche visait une case, ne pas décaler la
+// carte sous la souris avant que la table ait traité ce clic.
+export function releaseCreatureView(event) {
+  const stage = VS.stage, camera = _camera;
+  if (!stage || !camera?.framed) return;
+  const release = () => requestAnimationFrame(() => {
+    if (camera !== _camera || !camera.framed || document.querySelector('#vtt-inspector [data-view="bestiaire"]')) return;
+    camera.release(_focusArea(stage) || stage.size());
+  });
+  if (event?.target?.closest('.konvajs-content')) window.addEventListener('pointerup', release, {once:true, capture:true});
+  else release();
+}
+
+function _vttFrameCreatureTarget(button) {
+  const panel = button?.closest('.vcd');
+  const target = VS.tokens[button?.dataset.tok]?.data;
+  const stage = VS.stage;
+  if (!STATE.isAdmin || !stage || !panel || panel.dataset.actor !== VS.selected ||
+      !target || target.pageId !== VS.activePage?.id) return;
+  const { w,h } = _tokenDims(target);
+  const x = (target.col + w/2)*CELL, y = (target.row + h/2)*CELL;
+  const popover = panel.closest('.vtt-fiche-panel');
+  if (popover && stage.width() - popover.offsetWidth < 212) {
+    // Révéler la carte sans fermer l’onglet ni perdre son défilement.
+    const back = document.createElement('button');
+    back.type = 'button';
+    back.className = 'vcd-return';
+    back.innerHTML = `← <span>Retour à la fiche · ${_esc(_live(VS.tokens[VS.selected].data).displayName)}</span>`;
+    popover.append(back);
+    popover.classList.add('is-finding');
+    back.focus({preventScroll:true});
+    const area = tableViewport(stage.container().getBoundingClientRect(),back.getBoundingClientRect(),
+      document.getElementById('vtt-tool-rail')?.getBoundingClientRect());
+    const restore = _camera?.preview(x,y,Math.max(.82,stage.scaleX()),area);
+    back.dataset.tok = target.id;
+    _tokenLocator?.locate(back);
+    const end = () => {
+      popover.classList.remove('is-finding');
+      back.remove();
+      _tokenLocator?.dismiss();
+      restore?.();
+      const focus = button.isConnected ? button : panel.querySelector('[data-vcd-page="traits"]');
+      focus?.focus({preventScroll:true});
+    };
+    back.addEventListener('click',end);
+    back.addEventListener('keydown',e => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); end(); }
+    });
+    return;
+  }
+  _camera?.center(x, y, stage.scaleX(), _focusArea(stage,true), true);
+  _tokenLocator?.locate(button);
+}
+
 // Sélectionner depuis le tray (place si non placé)
-export function _vttSelectFromTray(id) {
+export function _vttSelectFromTray(id, view, resume = null) {
   if (!STATE.isAdmin) closeBandPanel();
   const t = VS.tokens[id]?.data;
   if (!t || (!STATE.isAdmin && (t.visible === false || !VS.tokens[id].shape?.visible()))) return;
+  const openCreature = view === 'creature';
+  if (openCreature && (!STATE.isAdmin || !t.beastId || t.pageId !== VS.activePage?.id || !VS.bestiary[t.beastId])) {
+    _renderInspectorSoon();
+    return;
+  }
   if (!t.pageId&&STATE.isAdmin) { _vttPlace(id); return; }
   if (t.pageId===VS.activePage?.id) {
-    _select(id);
+    // Une colonne épinglée garde sa place. Un tiroir superposé, surtout
+    // en tactile, ne doit pas recouvrir le pion et la fiche qu'on demande.
+    if (STATE.isAdmin && _distributionOpen) _foldDistribution();
+    _select(id, { openCreature });
+    if (openCreature && resume?.section) {
+      document.querySelector(`#vtt-inspector [data-vcd-page="${CSS.escape(resume.section)}"]`)?.click();
+    }
     if (VS.stage) {
-      const dims = _tokenDims(t);
-      _camera?.center((t.col + dims.w / 2) * CELL,(t.row + dims.h / 2) * CELL,Math.max(.82,VS.stage.scaleX()));
+      const stage = VS.stage;
+      const focus = () => {
+        if (VS.selected !== id || stage !== VS.stage || !VS.tokens[id]) return;
+        const token = VS.tokens[id].data;
+        if (token.pageId !== VS.activePage?.id) return;
+        const dims = _tokenDims(token);
+        _camera?.center((token.col + dims.w / 2) * CELL, (token.row + dims.h / 2) * CELL,
+          resume?.scale || Math.max(.82,stage.scaleX()), _focusArea(stage, openCreature), openCreature);
+      };
+      // Attendre le positionnement de la fiche, pas un délai arbitraire.
+      if (openCreature) requestAnimationFrame(focus);
+      else focus();
       const ring = VS.tokens[id]?.shape?.findOne?.('.sel');
       if (ring && !vttLowFx()) {
         ring.to({ opacity:.25, duration:.12, onFinish:() => ring.to({ opacity:1, duration:.18 }) });
@@ -17004,29 +17269,42 @@ export function _vttSelectFromTray(id) {
   }
 }
 async function _vttToggleVisible(id) {
-  const t=VS.tokens[id]?.data; if (!t) return;
+  const t = VS.tokens[id]?.data;
+  if (!STATE.isAdmin || !t || t.pageId !== VS.activePage?.id) return;
   const previous = t.visible !== false;
-  _vttPatchTokenOptimistically(id, { visible: !previous });
-  await updateDoc(_tokRef(id),{visible:!previous}).catch(error => {
-    _vttPatchTokenOptimistically(id, { visible: previous });
-    console.error('[vtt] visibilité non modifiée', error);
-  });
+  const stage = VS.stage;
+  _vttPatchTokenOptimistically(id, { visible:!previous });
+  _renderTraySoon();
+  try {
+    await updateDoc(_tokRef(id), { visible:!previous });
+  } catch (error) {
+    // Une mise à jour plus récente, un changement de page ou une sortie
+    // de table ne doivent pas être écrasés par le refus d'une ancienne.
+    if (VS.stage === stage && VS.tokens[id]?.data === t && t.visible === !previous) {
+      _vttPatchTokenOptimistically(id, { visible:previous });
+      _renderTraySoon();
+    }
+    console.warn('[vtt] visibilité non modifiée', error);
+    if (VS.stage === stage) showNotif('La visibilité du pion n’a pas pu être modifiée.', 'error');
+  }
 }
 export async function _vttClearBuffs(id, { confirm = true } = {}) {
   if (!STATE.isAdmin) return;
   const t=VS.tokens[id]?.data; if (!t) return;
   const previous = t.buffs || [];
-  if (!previous.length) return;
+  const keep = previous.filter(isInnateEffect);
+  const count = previous.length - keep.length;
+  if (!count) return;
   if (confirm) {
     const accepted = await confirmModal(
-      `Supprimer les ${plural(previous.length, 'effet')} actif${previous.length > 1 ? 's' : ''} de ce token ?`,
+      `Supprimer les ${plural(count, 'effet')} actif${count > 1 ? 's' : ''} de ce token ?`,
       { title: 'Purger les effets', confirmLabel: 'Purger', danger: true, icon: '🗑️' },
     );
     if (!accepted) return;
   }
-  _vttPatchTokenOptimistically(id, { buffs: [] });
+  _vttPatchTokenOptimistically(id, { buffs:keep });
   try {
-    await updateDoc(_tokRef(id),{buffs:[]});
+    await updateDoc(_tokRef(id),{buffs:keep});
   } catch (error) {
     _vttPatchTokenOptimistically(id, { buffs: previous });
     console.error('[vtt] effets non supprimés', error);
@@ -17210,7 +17488,7 @@ async function _vttRemoveBuff(tokenId, idx) {
   const r = effectRound(VS.session?.combat);
   const activeIndexes = t.buffs
     .map((bf, i) => ({ bf, i }))
-    .filter(({ bf }) => effectIsActive(bf, r))
+    .filter(({ bf }) => !isInnateEffect(bf) && effectIsActive(bf, r))
     .map(({ i }) => i);
   const realIdx = activeIndexes[idx];
   if (realIdx == null) return;
@@ -17219,83 +17497,86 @@ async function _vttRemoveBuff(tokenId, idx) {
   showNotif('Effet retiré', 'info');
 }
 
-/** Cherche, dans le deck du perso d'un token, un sort Bouclier réactif
- *  (Réaction + Protection CA) utilisable : palier couvrant `rank` et PM dispo.
- *  Renvoie { spell, cost } (le moins cher) ou null. */
-export function _findUsableReactiveShield(dtok, rank) {
-  const char = _characterForToken(dtok);
-  if (!char) return null;
+/** Le bouclier suit le même deck, les mêmes ressources et recharges que le lanceur. */
+export function _findUsableReactiveShield(dtok, rank, char = _characterForToken(dtok)) {
+  if (!char || !dtok.characterId || !Array.isArray(char.deck_sorts)
+    || _hasConditionEffect(dtok,'cantCastSpells')) return null;
   let chosen = null;
-  for (const s of (char.deck_sorts || [])) {
-    if (!s?.actif) continue;
+  for (const [index,s] of char.deck_sorts.entries()) {
+    if (!s || !(s.actif || isAlwaysPreparedSpell(s)) || (!STATE.isAdmin && spellValidationState(s) !== 'ok')) continue;
+    if (!Array.isArray(s.runes) || !s.runes.includes('Protection')) continue;
     const br = _vttSpellMods(s)?.bouclierReactif;
     if (!br || !_shieldBlocks(br.tier, rank || 'classique')) continue;
-    const cost = (Number.isFinite(s.pmOverride) && s.pmOverride >= 0) ? s.pmOverride : (parseInt(s.pm) || 0);
+    const cooldown = { cooldownTurns:Math.max(0,parseInt(s.cooldownTurns) || 0), cooldownKey:s.id || `sort_${index}` };
+    if (_vttCooldownRemaining(dtok,cooldown)) continue;
+    const raw = Number.isFinite(s.pmOverride) && s.pmOverride >= 0 ? s.pmOverride : (parseInt(s.pm) || 0);
     const res = spellCostRes(s).id;
-    if (cost > _charResCur(char, res)) continue;   // solde dans la ressource du sort
-    if (!chosen || cost < chosen.cost) chosen = { char, spell: s, cost, res };
+    const cost = res === 'none' ? 0 : Math.max(0,raw + spellSetCostDelta(getArmorSetData(char).modifiers.spellPmDelta || 0, res));
+    if (cost > _charResCur(char,res) || (chosen && chosen.cost <= cost)) continue;
+    const opt = { consumable:s.consumable || null, nom:s.nom || '' };
+    if (_inventoryUse(char,opt).error) continue;
+    const max = calcPVMax(char) || char.pvBase || 20;
+    const current = Number(char.hp ?? max);
+    if (!Number.isFinite(current) || current >= max) return null;
+    const price = cost ? `−${cost} ${_RES_LABEL[res] || res}` : 'Gratuit';
+    chosen = { char, spell:s, cost, res, price, cooldown, opt, current, max, missing:max-current };
   }
   return chosen;
 }
 
-/** Bouclier réactif (Réaction + Protection) : annule LE coup reçu sélectionné
- *  dans le chat. Rend les PV infligés au porteur et consomme les PM du sort
- *  bouclier (PM NON remboursés). Pas de buff/état. */
+// Seul le clic demande une relecture. Le journal tranche entre deux contrôleurs
+// du même pion ; la fiche donne les PV et les ressources au moment du débit.
+const _shieldInFlight = new Set();
 async function _vttShieldCancelAttack(logId) {
-  const m = (_chatMsgs || []).find(x => x.id === logId);
-  if (!m || m.shieldCancelled) return;
-  // Réaction bornée au ROUND COURANT : une réaction interrompt un coup du round en
-  // cours, pas un coup d'un round passé (sinon soin rétroactif). Garde-fou autoritaire
-  // au cas où un bouton serait resté affiché après un changement de round. Hors combat
-  // (round 0) ou log sans round : pas de borne (comportement « dernier coup »).
-  const _round = VS.session?.combat?.round ?? 0;
-  if (_round > 0 && Number.isFinite(m.round) && m.round !== _round) {
-    showNotif('Trop tard : ce coup est d\'un round précédent', 'info'); return;
+  if (_shieldInFlight.has(logId)) return;
+  const m = _chatMsgs.find(x => x.id === logId);
+  if (!m || !reactiveHits(_chatMsgs, VS.session?.combat).has(logId)) {
+    showNotif('Cette attaque ne peut plus être bloquée.', 'info');
+    return;
   }
   const dtok = VS.tokens[m.defenderTokenId]?.data;
-  if (!dtok) { showNotif('Cible introuvable sur la carte', 'error'); return; }
-  if (!STATE.isAdmin && !_canControlToken(dtok)) { showNotif('Ce n\'est pas ta cible', 'info'); return; }
-
-  const pick = _findUsableReactiveShield(dtok, m.attackerRank || 'classique');
-  if (!pick) { showNotif('Aucun bouclier réactif utilisable (palier d\'attaquant ou ressource insuffisante)', 'info'); return; }
-
-  // Objet consommable requis par le sort bouclier (obligatoire → bloque).
-  const _shieldOpt = { consumable: pick.spell?.consumable || null, nom: pick.spell?.nom || '' };
-  if (!_spellConsumableCheck(pick.char?.id, _shieldOpt)) return;
-
-  // Restaure les PV infligés (cap au max) via _setHp (sync fiche perso incluse).
-  const restore = Math.max(0, m.dmgTotal || 0);
-  const lt = _live(dtok);
-  const hpMax = m.hpMax ?? lt.displayHpMax ?? 20;
-  const curHp = lt.displayHp ?? dtok.hp ?? 0;
-  // Coût en PV : on l'intègre à l'écriture PV unique (le sort rend des PV puis en
-  // consomme). PM / Or : dépense séparée dans la bonne ressource.
-  const isPvCost = pick.res === 'pv';
-  const newHp = Math.max(0, Math.min(hpMax, curHp + restore) - (isPvCost ? pick.cost : 0));
-  const costLbl = _RES_LABEL[pick.res] || 'PM';
-
+  if (!dtok?.characterId) return showNotif('Personnage introuvable sur la carte.', 'error');
+  if (!STATE.isAdmin && !_canControlToken(dtok)) return;
+  const offer = _findUsableReactiveShield(dtok,m.attackerRank);
+  if (!offer) return showNotif('Bouclier indisponible. Vérifie le sort et ses ressources.', 'warning');
+  const log = doc(_logCol(),logId), sheet = _chrRef(dtok.characterId), pawn = _tokRef(dtok.id);
+  const scope = aid(), uid = STATE.user?.uid, table = VS.tokens;
+  const sameTable = () => scope === aid() && table === VS.tokens && uid === STATE.user?.uid;
+  _shieldInFlight.add(logId);
   try {
-    await _setHp(dtok, newHp);
-    await _syncDownedCondition(dtok, newHp);
-    if (!isPvCost) await _spendCharSpellCost(pick.char.id, pick.res, pick.cost, dtok.id, pick.spell.nom);
-    await _spellConsumableConsume(pick.char?.id, _shieldOpt);
-    await updateDoc(doc(_logCol(), logId), {
-      shieldCancelled: true, shieldCancelledBy: STATE.user?.uid || null,
-      shieldSpell: pick.spell.nom || 'Bouclier réactif',
+    const result = await runTransaction(db,async tx => {
+      const [hit, character] = await Promise.all([tx.get(log),tx.get(sheet)]);
+      const current = VS.tokens[dtok.id]?.data;
+      if (!sameTable() || !hit.exists() || !character.exists() || current?.characterId !== dtok.characterId
+        || !_canControlToken(current)) return null;
+      const message = { ...hit.data(), id:logId };
+      if (message.defenderTokenId !== dtok.id || !reactiveHits([message],VS.session?.combat).has(logId)
+        || !reactiveHits(_chatMsgs,VS.session?.combat).has(logId)) return null;
+      const c = { ...character.data(), id:dtok.characterId };
+      const pick = _findUsableReactiveShield(current,message.attackerRank,c);
+      if (!pick || pick.price !== offer.price || pick.spell.id !== offer.spell.id || pick.spell.nom !== offer.spell.nom) return null;
+      const { restored,hp } = shieldRecovery(message,pick.current,pick.max,pick.res === 'pv' ? pick.cost : 0);
+      if (!restored) return null;
+      const name = pick.spell.nom || 'Bouclier réactif';
+      tx.update(sheet, {
+        ..._characterCastPrice(c,pick.res,pick.cost,name),
+        ..._spellConsumablePatch(c,pick.opt)?.patch,
+        hp, vttControlTokenId:dtok.id,
+      });
+      const cooldowns = _vttCooldownPatch(current,pick.cooldown);
+      if (VS.session?.combat?.active && (!current.reactionThisTurn || cooldowns)) {
+        const flags = { reactionThisTurn:true, ...(cooldowns ? { spellCooldowns:cooldowns } : {}) };
+        tx.update(pawn, _stampTurn(current, flags));
+      }
+      tx.update(log,{ shieldCancelled:true, shieldCancelledBy:uid, shieldSpell:name, shieldRestored:restored });
+      return `${name} · +${restored} PV · ${pick.price}`;
     });
-    // Économie d'action : réaction du porteur consommée → pastille ⚡ (tracker +
-    // inspector), comme _markActionUsed. Informatif, non bloquant : le MJ voit
-    // qu'une réaction a servi ce round sans que rien ne soit interdit.
-    if (VS.session?.combat?.active && !dtok.reactionThisTurn) {
-      const rp = _stampTurn(dtok, { reactionThisTurn: true });
-      Object.assign(dtok, rp);
-      if (VS.selected === dtok.id) _renderInspectorSoon();
-      updateDoc(_tokRef(dtok.id), rp).catch(() => {});
-    }
-    showNotif(`🛡 ${pick.spell.nom || 'Bouclier réactif'} — coup annulé · +${restore} PV (−${pick.cost} ${costLbl})`, 'success');
-  } catch (e) {
-    console.error('[vtt] shield cancel', e);
-    showNotif('Annulation refusée (permissions ?)', 'error');
+    if (sameTable()) showNotif(result || 'La situation a changé. Vérifie le coup avant de réagir.', result ? 'success' : 'info');
+  } catch (error) {
+    console.warn('[vtt] Bouclier réactif',error);
+    if (sameTable()) showNotif('Bouclier non enregistré. Réessaie depuis le journal.', 'error');
+  } finally {
+    _shieldInFlight.delete(logId);
   }
 }
 
@@ -17310,6 +17591,7 @@ async function _vttUndoAction(logId) {
     showNotif('Cette action ne peut plus être annulée.', 'info');
     return;
   }
+  const table = VS.tokens, adventure = STATE.adventure?.id;
   const snap = m.undo, page = VS.activePage?.id;
   const previous = Object.entries(snap.tokens || {});
   if (!page || (snap.pageId && snap.pageId !== page) || !previous.length
@@ -17341,6 +17623,15 @@ async function _vttUndoAction(logId) {
       Object.assign(sheets.get(key).patch,patch);
     }
     const recent = () => showNotif('Valeurs modifiées depuis ce jet. Vérifie les jauges ou annule d’abord l’action suivante.', 'warning');
+    const linked = linkedSpellResults(m,_chatMsgs);
+    if (m.spellResultCount != null && linked.length !== m.spellResultCount) {
+      return showNotif('Résultats du sort incomplets dans le journal. Annulation suspendue.', 'warning');
+    }
+    for (const result of linked) {
+      if (result._optimistic) return showNotif('Le sort est encore en cours d’enregistrement.', 'info');
+      if (result.type === 'dot-tick' && result.newHp != null &&
+          result.newHp !== _effectiveTokenHp(VS.tokens[result.tokenId].data)) return recent();
+    }
     if (summoned.some(id => later.some(msg => msg.undo.tokens?.[id]))) return recent();
     for (const id of summoned) batch.delete(_tokRef(id));
     for (const id of marked) batch.delete(_annotRef(id));
@@ -17408,10 +17699,18 @@ async function _vttUndoAction(logId) {
     for (const {kind,id,patch} of sheets.values()) {
       batch.update(kind === 'npc' ? _npcRef(id) : _chrRef(id), patch);
     }
-    batch.update(doc(_logCol(),logId),{actionUndone:true, actionUndoneBy:STATE.user?.uid || null});
+    for (const id of [logId, ...linked.map(result => result.id)]) {
+      batch.update(doc(_logCol(),id),{actionUndone:true, actionUndoneBy:STATE.user?.uid || null});
+    }
     await batch.commit();
+    if (STATE.adventure?.id !== adventure) return;
     if (m.statsDelta) applyStatsDelta(m.statsDelta, -1);
-    if (VS.activePage?.id !== page) return;
+    for (const result of linked) {
+      if (result.type === 'dot-tick' && result.isHeal && result.statsDelta && !result.statsExcluded) {
+        applyStatsDelta(result.statsDelta, -1);
+      }
+    }
+    if (VS.tokens !== table || VS.activePage?.id !== page) return;
     for (const {kind,id,patch} of sheets.values()) {
       const data = kind === 'npc' ? VS.npcs[id] : VS.characters[id];
       if (data) Object.assign(data,patch);
@@ -17430,101 +17729,124 @@ async function _vttUndoAction(logId) {
   }
 }
 
-/** Ouvre une modale simple pour ajouter manuellement un effet sur le token (MJ). */
-async function _vttAddBuffPrompt(tokenId) {
-  if (!STATE.isAdmin) return;
-  const t = VS.tokens[tokenId]?.data; if (!t) return;
-  const tokenName = _live(t)?.displayName || t.name || 'Token';
-  const TYPES = [
-    { v:'ca',          ic:'🛡', lbl:'Bonus CA',         needsBonus:true },
-    { v:'dot',         ic:'🩸', lbl:'DoT (dégâts/tour)', needsFormula:true },
-    { v:'dmg_bonus',   ic:'⚔️', lbl:'Dégâts bonus arme', needsFormula:true },
-    { v:'move_bonus',  ic:'👢', lbl:'Mouvement +',       needsBonus:true },
-    { v:'move_debuff', ic:'👢', lbl:'Mouvement −',       needsBonus:true },
-    { v:'range_bonus', ic:'🏹', lbl:'Portée +',          needsBonus:true },
-    { v:'enchantment', ic:'✨', lbl:'Enchantement (libre)', needsEffect:true },
-    { v:'affliction',  ic:'💀', lbl:'Affliction (libre)',   needsEffect:true },
-  ];
-  const opts = TYPES.map(t => `<option value="${t.v}">${t.ic} ${t.lbl}</option>`).join('');
-  openModal(`✨ Ajouter un effet sur ${_esc(tokenName)}`, `
-    <div class="vtt-form" style="display:flex;flex-direction:column;gap:.7rem">
-      <div class="form-group">
-        <label>Type d'effet</label>
-        <select id="vab-type" class="input-field" data-vtt-fn="_vttSyncAddBuffRows" data-vtt-on="change" data-vtt-args="$value">${opts}</select>
-      </div>
-      <div class="form-group">
-        <label>Label / nom du sort</label>
-        <input id="vab-label" class="input-field" placeholder="ex : Brûlure (Feu)" value="Effet manuel">
-      </div>
-      <div class="form-group" id="vab-bonus-row">
-        <label>Valeur numérique (positive ou négative)</label>
-        <input id="vab-bonus" class="input-field" type="number" value="2">
-      </div>
-      <div class="form-group" id="vab-formula-row" style="display:none">
-        <label>Formule de dés</label>
-        <input id="vab-formula" class="input-field" placeholder="ex : 1d4 +2" value="1d4 +2">
-      </div>
-      <div class="form-group" id="vab-effect-row" style="display:none">
-        <label>Effet (texte libre)</label>
-        <input id="vab-effect" class="input-field" placeholder="ex : Aveuglé, désavantage attaque…">
-      </div>
-      <div class="form-group">
-        <label>Durée (tours · vide = permanent)</label>
-        <input id="vab-dur" class="input-field" type="number" value="2" min="0">
-      </div>
-      <button type="button" class="btn btn-gold" data-vtt-fn="_vttConfirmAddBuff" data-vtt-args="${tokenId}">Ajouter</button>
-    </div>
-  `);
+/** Réglages du pion. Prévisualisation locale, une seule écriture en validant. */
+function _tokenEditorFooter(fn, id, action) {
+  return `<footer>
+    <button type="button" data-action="close-modal">Annuler</button>
+    <button type="button" data-vtt-fn="${fn}" data-vtt-args="${_esc(id)}">${action}</button>
+  </footer>`;
 }
 
-function _vttSyncAddBuffRows(type) {
-  const meta = {
-    ca: { needsBonus: true },
-    dot: { needsFormula: true },
-    dmg_bonus: { needsFormula: true },
-    move_bonus: { needsBonus: true },
-    move_debuff: { needsBonus: true },
-    range_bonus: { needsBonus: true },
-    enchantment: { needsEffect: true },
-    affliction: { needsEffect: true },
-  }[type] || {};
-  document.getElementById('vab-bonus-row').style.display = meta.needsBonus ? '' : 'none';
-  document.getElementById('vab-formula-row').style.display = meta.needsFormula ? '' : 'none';
-  document.getElementById('vab-effect-row').style.display = meta.needsEffect ? '' : 'none';
+function _tokenEditorPreview(host, name, from, to, caption) {
+  if (!host) return;
+  const delta = to - from;
+  host.innerHTML = `<span><b>${_esc(name)}</b><small>${_esc(caption)}</small></span>
+    <strong>${from} <span aria-hidden="true">→</span> <b class="${delta < 0 ? 'decrease' : delta > 0 ? 'increase' : ''}">${to}</b></strong>`;
+}
+
+function _vttAddBuffPrompt(tokenId) {
+  const t = VS.tokens[tokenId]?.data;
+  if (!STATE.isAdmin || !t) return;
+  const opts = Object.entries(manualEffectTypes).map(([v, item]) => `<option value="${v}">${item.label}</option>`).join('');
+  openModal('Ajouter un effet', `
+    <div id="vab-editor" class="vtt-token-settings" data-token="${_esc(tokenId)}">
+      <p>${_esc(_live(t).displayName || t.name || 'Pion')}</p>
+      <label>Effet
+        <select id="vab-type" data-vtt-fn="_vttSyncAddBuffRows" data-vtt-on="change">${opts}</select>
+      </label>
+      <div id="vab-bonus-row">
+        <label for="vab-bonus">Ajustement</label>
+        <div class="vtt-adjustment">
+          <input id="vab-bonus" type="number" step="1" value="2" required>
+          <div id="vab-shortcuts">${[-2,-1,1,2].map(n => `<button type="button" data-vtt-fn="_vttSetBuffAmount" data-vtt-args="${n}">${caChange(n)}</button>`).join('')}</div>
+        </div>
+      </div>
+      <label id="vab-formula-row" hidden>Dés ou valeur fixe
+        <input id="vab-formula" placeholder="Ex. : 1d4 + 2" value="1d4 + 2">
+      </label>
+      <label id="vab-effect-row" hidden>Description
+        <input id="vab-effect" placeholder="Ex. : désavantage à l’attaque">
+      </label>
+      <div class="vtt-setting-duration">
+        <label>Nom <input id="vab-label" placeholder="Nom de l’effet"></label>
+        <label>Durée en tours <input id="vab-dur" type="number" placeholder="Permanent" value="2" min="0" step="1"></label>
+      </div>
+      <small>Durée vide ou nulle : jusqu’au retrait de l’effet.</small>
+      <output id="vab-result" aria-live="polite"></output>
+      ${_tokenEditorFooter('_vttConfirmAddBuff', tokenId, 'Appliquer')}
+    </div>`);
+  document.getElementById('vab-editor').addEventListener('input', _vttSyncAddBuffRows);
+  _vttSyncAddBuffRows();
+}
+
+function _manualEffectDraft() {
+  const field = name => document.getElementById('vab-' + name);
+  return manualTokenEffect({
+    type:field('type').value, duration:field('dur').value, bonus:field('bonus').value,
+    label:field('label').value, formula:field('formula').value, effect:field('effect').value,
+  }, effectRound(VS.session?.combat));
+}
+
+function _vttSetBuffAmount(value) {
+  document.getElementById('vab-bonus').value = value;
+  _vttSyncAddBuffRows();
+}
+
+function _vttSyncAddBuffRows() {
+  const editor = document.getElementById('vab-editor');
+  const t = VS.tokens[editor?.dataset.token]?.data;
+  if (!editor || !t || !STATE.isAdmin) return;
+  const draft = _manualEffectDraft();
+  const spec = manualEffectTypes[draft.type];
+  for (const key of ['bonus','formula','effect']) {
+    document.getElementById('vab-' + key + '-row').hidden = spec.key !== key;
+  }
+  document.getElementById('vab-label').placeholder = spec.label;
+  const result = document.getElementById('vab-result');
+  result.hidden = !spec.stat;
+  if (!spec.stat) return;
+  const number = document.getElementById('vab-bonus');
+  const shortcuts = document.getElementById('vab-shortcuts');
+  if (spec.sign && Number(number.value) < 0) number.value = Math.abs(number.value);
+  number.labels[0].textContent = spec.sign ? 'Nombre de cases' : 'Ajustement';
+  shortcuts.hidden = !!spec.sign;
+  for (const button of shortcuts.children) {
+    button.setAttribute('aria-pressed', Number(button.dataset.vttArgs) === draft.bonus);
+  }
+  const after = _live({ ...t, buffs:[...(t.buffs || []), draft] });
+  const duration = draft.totalDuration;
+  _tokenEditorPreview(result, spec.short, _live(t)[spec.stat], after[spec.stat],
+    duration ? `${duration} tour${duration > 1 ? 's' : ''} · tour actuel inclus` : 'Jusqu’au retrait');
 }
 
 async function _vttConfirmAddBuff(tokenId) {
-  if (!STATE.isAdmin) return;
-  const t = VS.tokens[tokenId]?.data; if (!t) return;
-  const type    = document.getElementById('vab-type')?.value || 'ca';
-  const label   = document.getElementById('vab-label')?.value?.trim() || 'Effet manuel';
-  const bonus   = parseInt(document.getElementById('vab-bonus')?.value) || 0;
-  const formula = document.getElementById('vab-formula')?.value?.trim() || '';
-  const effect  = document.getElementById('vab-effect')?.value?.trim() || '';
-  const durRaw  = document.getElementById('vab-dur')?.value;
-  const dur     = durRaw === '' ? null : Math.max(0, parseInt(durRaw) || 0);
-  const round = effectRound(VS.session?.combat);
-  const baseRound = Math.max(1, round);
-  const ICONS = { ca:'🛡', dot:'🩸', dmg_bonus:'⚔️', move_bonus:'👢', move_debuff:'👢', range_bonus:'🏹', enchantment:'✨', affliction:'💀' };
-  const newBuff = {
-    type, bonus, formula: formula || undefined, effect: effect || undefined,
-    sortLabel: label, icon: ICONS[type] || '✨',
-    startRound: round, totalDuration: dur,
-    expiresAtRound: dur != null && dur > 0 ? baseRound + dur - 1 : null,
-    casterId: null,
-  };
-  // Slot par défaut pour les types qui en dépendent (dmg_bonus → arme, move_* → pieds)
-  if (type === 'dmg_bonus')                       newBuff.slot = 'arme';
-  if (type === 'move_bonus' || type === 'move_debuff') newBuff.slot = 'pieds';
-  const existing = (t.buffs || []);
-  const buffs = [...existing, newBuff];
-  _vttPatchTokenOptimistically(tokenId, { buffs });
-  closeModalDirect();
-  await updateDoc(_tokRef(tokenId), { buffs }).catch(error => {
-    _vttPatchTokenOptimistically(tokenId, { buffs: existing });
+  const editor = document.getElementById('vab-editor');
+  const t = VS.tokens[tokenId]?.data;
+  if (!STATE.isAdmin || !t || editor?.dataset.token !== tokenId) return;
+  const draft = _manualEffectDraft();
+  const field = document.getElementById('vab-' + manualEffectTypes[draft.type].key);
+  if (!field.reportValidity() || !document.getElementById('vab-dur').reportValidity()) return;
+  if (draft.bonus === 0 || draft.effect === '') {
+    field.focus();
+    return showNotif('Précise l’effet à appliquer.', 'error');
+  }
+  if (draft.formula != null) {
+    const dice = _parseDice(draft.formula);
+    const valid = dice ? dice.n > 0 && dice.n <= 100 && dice.sides > 0 && Number.isSafeInteger(dice.n * dice.sides + dice.mod)
+      : /^\d+$/.test(draft.formula) && Number.isSafeInteger(+draft.formula) && +draft.formula > 0;
+    if (!valid) {
+      field.focus();
+      return showNotif('Utilise une valeur positive ou une formule de 1 à 100 dés, par exemple 1d4 + 2.', 'error');
+    }
+  }
+  try {
+    await updateDoc(_tokRef(tokenId), { buffs:[...(t.buffs || []), draft] });
+    if (editor.isConnected) closeModalDirect();
+    showNotif(`Effet appliqué : ${draft.sortLabel}`, 'success');
+  } catch (error) {
     console.error('[vtt] effet manuel non appliqué', error);
-  });
-  showNotif(`${newBuff.icon} ${label} appliqué`, 'success');
+    showNotif('Effet non enregistré. Réessaie.', 'error');
+  }
 }
 
 async function _vttSetHp(tokenId,hp) {
@@ -17535,10 +17857,15 @@ async function _vttSetHp(tokenId,hp) {
   const prevHp = lT.displayHp ?? t.hp ?? null;
   const newHp  = Math.max(0, hp);
   const delta  = prevHp != null ? Math.max(0, prevHp - newHp) : 0;
-  let hpUpdated = false;
-  await _setHp(t,hp).then(() => { hpUpdated = true; }).catch(()=>{});
+  if (!_canControlToken(t) || prevHp == null || !Number.isFinite(newHp)) return;
+  try { await _setHp(t, newHp); }
+  catch (error) {
+    console.warn('[vtt] PV non enregistrés', error);
+    showNotif('PV non enregistrés. Vérifie la fiche puis réessaie.', 'error');
+    return;
+  }
   if (delta > 0) {
-    if (hpUpdated && t.characterId) {
+    if (t.characterId) {
       const ko = prevHp > 0 && newHp <= 0;
       const name = lT.displayName ?? t.name ?? '';
       bumpDamageTaken(t.characterId, name, delta, { ko });
@@ -17609,6 +17936,7 @@ function _vttAdjustVital(tokenId, kind, delta) {
   const live = _live(t);
   const isHp = kind === 'PV';
   if (!isHp && kind !== 'PM') return;
+  if ((isHp ? live.displayHp : live.displayPm) == null) return;
   const key = `${tokenId}|${kind}`;
   let burst = _vitalBursts.get(key);
   // Valeur changée par ailleurs pendant la rafale : on repart de la valeur réelle.
@@ -17711,8 +18039,9 @@ async function _vttSwitchCharacterBuild(charId, buildId) {
 // Lit la valeur du buff manuel d'un type donné sur un token.
 export function _manualBuffVal(t, key) {
   const cfg = _MS_BONUS_BUFF[key]; if (!cfg) return 0;
-  const b = (t?.buffs || []).find(x => x && x.type === cfg.type && x.manual);
-  return b ? (parseInt(b.bonus) || 0) : 0;
+  const round = effectRound(VS.session?.combat);
+  const b = (t?.buffs || []).find(x => x && x.type === cfg.type && x.manual && effectIsActive(x, round));
+  return b ? (parseInt(b.bonus, 10) || 0) : 0;
 }
 async function _vttTokenBonus(tokenId, key, delta) {
   const t = VS.tokens[tokenId]?.data; if (!t) return;
@@ -17720,22 +18049,26 @@ async function _vttTokenBonus(tokenId, key, delta) {
   const cfg = _MS_BONUS_BUFF[key]; if (!cfg) return;
   const d = parseInt(delta) || 0;
   const previous = t.buffs || [];
-  const buffs = previous.map(b => ({ ...b }));
-  const idx = buffs.findIndex(b => b && b.type === cfg.type && b.manual);
-  const cur = idx >= 0 ? (parseInt(buffs[idx].bonus) || 0) : 0;
+  const round = effectRound(VS.session?.combat);
+  const buffs = previous.filter(b => b && !(b.type === cfg.type && b.manual && !effectIsActive(b, round)))
+    .map(b => ({ ...b }));
+  const idx = buffs.findIndex(b => b.type === cfg.type && b.manual);
+  const cur = _manualBuffVal(t, key);
   const next = Math.max(-50, Math.min(50, cur + d));
+  if (cur === next) return;
   if (idx >= 0) {
     if (next === 0) buffs.splice(idx, 1);
     else buffs[idx].bonus = next;
   } else if (next !== 0) {
-    buffs.push({ type: cfg.type, bonus: next, manual: true, icon: cfg.icon, label: 'Bonus du tour', expiresAtRound: null });
+    buffs.push({ type: cfg.type, bonus: next, manual: true, icon: cfg.icon, label: 'Ajustement manuel', expiresAtRound: null });
   }
   if (VS.tokens[tokenId]) VS.tokens[tokenId].data = { ...t, buffs }; // optimiste
   _renderInspector(VS.tokens[tokenId]?.data || t);
   _patchShape(tokenId);
   await updateDoc(_tokRef(tokenId), { buffs }).catch(error => {
-    _vttPatchTokenOptimistically(tokenId, { buffs: previous });
+    if (VS.tokens[tokenId]?.data.buffs === buffs) _vttPatchTokenOptimistically(tokenId, { buffs: previous });
     console.error('[vtt] bonus temporaire non modifié', error);
+    showNotif('Ajustement non enregistré.', 'error');
   });
 }
 async function _vttTokenResetBonus(tokenId) {
@@ -17743,12 +18076,14 @@ async function _vttTokenResetBonus(tokenId) {
   if (!_canControlToken(t)) return;
   const previous = t.buffs || [];
   const buffs = previous.filter(b => !(b && b.manual));
+  if (previous.length === buffs.length) return;
   if (VS.tokens[tokenId]) VS.tokens[tokenId].data = { ...t, buffs };
   _renderInspector(VS.tokens[tokenId]?.data || t);
   _patchShape(tokenId);
   await updateDoc(_tokRef(tokenId), { buffs }).catch(error => {
-    _vttPatchTokenOptimistically(tokenId, { buffs: previous });
+    if (VS.tokens[tokenId]?.data.buffs === buffs) _vttPatchTokenOptimistically(tokenId, { buffs: previous });
     console.error('[vtt] bonus temporaires non réinitialisés', error);
+    showNotif('Réinitialisation non enregistrée.', 'error');
   });
 }
 
@@ -18174,45 +18509,64 @@ function _vttLibImportMenu(event) {
 
 // [Combat: démarrer/terminer + round suivant (_vttToggleCombat/_vttNextRound) → vtt-combat-turns.js]
 
-// ── Modal stats combat (override des stats auto) ────────────────────
+// Réglages persistants du pion, avant ses traits et ses effets actifs.
+const _settingsInitialValues = new WeakMap();
+
 function _openStatsModal(t) {
-  if (!t) return;
-  const ld=_live(t);
-  openModal('⚙️ Stats de combat', `
-    <div class="vtt-form">
-      <div class="vtt-form-row">
-        <div class="form-group"><label>🏃 Mouvement</label><input id="vsf-mv"    type="number" value="${t.movement??''}"  placeholder="${ld.displayMovement??6} (auto)"></div>
-        <div class="form-group"><label>🎯 Portée</label>   <input id="vsf-range" type="number" value="${t.range??1}"       min="0"></div>
+  if (!t || !STATE.isAdmin) return;
+  const ld = _live(t);
+  const base = _live({ ...t, movement:null, attack:null, defense:null, tokenW:null, tokenH:null, range:null, buffs:[], conditions:[] });
+  const stat = (id, label, value, auto, constraint = '') => `<label>${label}
+    <input id="vsf-${id}" type="number" step="1" value="${_esc(String(value ?? ''))}" placeholder="Auto · ${_esc(String(auto))}" ${constraint}>
+  </label>`;
+  const size = (key, label, auto) => `<label>${label}
+    <select id="vsf-${key}"><option value="">Auto · ${auto}</option>
+      ${[1,2,3,4,5].map(n => `<option value="${n}"${Number(t[key])===n?' selected':''}>${n}${n === 1 ? ' case' : ' cases'}</option>`).join('')}
+    </select></label>`;
+  openModal('Réglages du pion', `
+    <div id="vsf-editor" class="vtt-token-settings" data-token="${_esc(t.id)}">
+      <p>${_esc(ld.displayName || 'Pion')}</p>
+      <div class="vtt-setting-pair">
+        ${stat('def', 'CA de base', t.defense, base.caModelBase)}
+        ${stat('atk', 'Bonus d’attaque', t.attack, base.displayAttack, t.npcId ? 'disabled' : '')}
       </div>
-      <div class="vtt-form-row">
-        <div class="form-group"><label>⚔️ Attaque</label>  <input id="vsf-atk"   type="number" value="${t.attack??''}"    placeholder="${ld.displayAttack??5} (auto)"></div>
-        <div class="form-group"><label>🛡 CA/Défense</label><input id="vsf-def"  type="number" value="${t.defense??''}"   placeholder="${ld.displayDefense??0} (auto)"></div>
+      <output id="vsf-result" aria-live="polite"></output>
+      <div class="vtt-setting-pair">
+        ${stat('mv', 'Déplacement', t.movement, base.displayMovement, 'min="0"')}
+        ${stat('range', 'Portée', t.range > 1 || !(t.beastId || t.characterId || t.npcId) ? t.range : null, base.displayRange, 'min="0"')}
+        ${size('tokenW','Largeur',base.displayTokenW)}
+        ${size('tokenH','Hauteur',base.displayTokenH)}
       </div>
-      <div class="form-group"><label>📐 Taille token (cases L × H)</label>
-        <div style="display:flex;gap:.5rem;align-items:center">
-          <select id="vsf-tokenW" class="input-field" style="flex:1">
-            <option value=""${t.tokenW==null?' selected':''}>Auto (${ld.displayTokenW||1})</option>
-            ${[1,2,3,4,5].map(n => `<option value="${n}"${t.tokenW===n?' selected':''}>${n}</option>`).join('')}
-          </select>
-          <span style="color:var(--text-dim)">×</span>
-          <select id="vsf-tokenH" class="input-field" style="flex:1">
-            <option value=""${t.tokenH==null?' selected':''}>Auto (${ld.displayTokenH||1})</option>
-            ${[1,2,3,4,5].map(n => `<option value="${n}"${t.tokenH===n?' selected':''}>${n}</option>`).join('')}
-          </select>
-        </div>
-      </div>
-      <div class="form-group"><label>URL image (optionnel)</label>
-        <input id="vsf-img" type="text" value="${t.imageUrl??''}" placeholder="Remplace la photo du perso">
-      </div>
-      <label class="vtt-check-label"><input id="vsf-visible" type="checkbox" ${t.visible?'checked':''}> Visible par les joueurs</label>
-      <small style="color:var(--text-dim);font-size:.7rem;margin-top:.25rem">
-        Laisser vide pour utiliser les stats calculées depuis la fiche de personnage.
-      </small>
-      <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem">
-        <button type="button" class="btn-secondary" data-action="close-modal">Annuler</button>
-        <button type="button" class="btn-primary" data-vtt-fn="_vttSaveStats" data-vtt-args="${t.id}">💾 Enregistrer</button>
-      </div>
+      <label>Image du pion
+        <input id="vsf-img" type="text" value="${_esc(t.imageUrl ?? '')}" placeholder="URL de remplacement" spellcheck="false">
+      </label>
+      <label class="vtt-token-visible"><input id="vsf-visible" type="checkbox" ${t.visible !== false ? 'checked' : ''}> Visible par les joueurs</label>
+      <small>Ces réglages ne changent que ce pion. Vide un champ pour retrouver sa valeur automatique.</small>
+      ${_tokenEditorFooter('_vttSaveStats', t.id, 'Enregistrer')}
     </div>`);
+  const editor = document.getElementById('vsf-editor');
+  _settingsInitialValues.set(editor, _readTokenSettings(editor));
+  const refresh = () => {
+    const current = VS.tokens[t.id]?.data;
+    if (!current || !STATE.isAdmin) return;
+    const automatic = _live({ ...current, defense:null });
+    const defense = _readTokenSettings(editor).defense ?? automatic.caModelBase;
+    const applied = automatic.realDefense - automatic.caModelBase;
+    _tokenEditorPreview(editor.querySelector('output'), 'CA en jeu', _live(current).realDefense, defense + applied,
+      applied ? `Base ${defense} · ${caChange(applied)} (traits et effets)` : 'Aucun ajustement actif');
+  };
+  editor.querySelector('#vsf-def').addEventListener('input', refresh);
+  refresh();
+}
+
+function _readTokenSettings(editor) {
+  const field = name => editor.querySelector('#vsf-' + name);
+  const value = name => field(name).value ? Number(field(name).value) : null;
+  return {
+    movement:value('mv'), range:value('range') ?? 1, attack:value('atk'), defense:value('def'),
+    imageUrl:field('img').value.trim() || null, visible:field('visible').checked,
+    tokenW:value('tokenW'), tokenH:value('tokenH'),
+  };
 }
 // ── Figurants improvisés (sans quitter la carte) ───────────────────
 const _IMPROVISED_NAMES = ['Aldren','Bérénice','Célian','Doria','Esmé','Faolan','Garen','Héloïse','Isarn','Juna','Kaël','Liora','Maëlan','Neria','Orso','Perrine','Quentin','Rhéa','Silas','Tessa'];
@@ -18355,7 +18709,8 @@ async function _vttConfirmImprovised() {
 async function _vttPromoteImprovised(tokenId, destination = '') {
   if (!STATE.isAdmin) return;
   const token = VS.tokens?.[tokenId]?.data;
-  if (!token?.improvised) return;
+  if (!isExtra(token) || _extrasBusy.has(tokenId)) return;
+  _extrasBusy.add(tokenId);
   const name = String(token.name || 'Figurant').trim() || 'Figurant';
   const role = String(token.role || '').trim();
   try {
@@ -18382,7 +18737,7 @@ async function _vttPromoteImprovised(tokenId, destination = '') {
         dangerositeXp:0,
         pvMax:Math.max(1, Number(token.hpMax ?? token.hp) || 15),
         pmMax:0,
-        ca:Number(token.defense) || 13,
+        ca:Number.isFinite(+token.defense) && token.defense != null ? +token.defense : 13,
         vitesse:Number(token.movement) || 4,
         initiative:0,
         force:0, dexterite:0, constitution:0, intelligence:0, sagesse:0, charisme:0,
@@ -18395,6 +18750,7 @@ async function _vttPromoteImprovised(tokenId, destination = '') {
       });
       await updateDoc(_tokRef(tokenId), {
         beastId,
+        defense:null,
         npcId:null,
         type:'enemy',
         improvised:false,
@@ -18404,6 +18760,8 @@ async function _vttPromoteImprovised(tokenId, destination = '') {
   } catch (error) {
     console.error('[vtt] promotion figurant', error);
     showNotif("Impossible de conserver ce figurant.", 'error');
+  } finally {
+    _extrasBusy.delete(tokenId);
   }
 }
 
@@ -18465,6 +18823,9 @@ async function _vttPlaceFromBestiary(beastId, cell = null, visible = true) {
   batch.set(doc(_toksCol()), {
     name, type:'enemy',
     characterId:null, npcId:null, beastId,
+    // Tous les exemplaires de la même rencontre partagent la référence, y
+    // compris un renfort placé après une modification de la fiche du modèle.
+    caShiftAtPlacement:active.length ? active[0].data.caShiftAtPlacement ?? 0 : catalogArmorShift(b),
     ownerId:null,
     pageId:VS.activePage.id,
     ...target,
@@ -18482,44 +18843,84 @@ async function _vttPlaceFromBestiary(beastId, cell = null, visible = true) {
 }
 
 // Supprimer définitivement un token ennemi
-async function _vttDeleteToken(tokenId) {
-  const t=VS.tokens[tokenId]?.data; if (!t||t.type!=='enemy') return;
-  if (!await confirmModal(`Supprimer définitivement <b>${_esc(t.name)}</b> ?`, { title: 'Token', confirmLabel: 'Supprimer' })) return;
-  await deleteDoc(_tokRef(tokenId)).catch(()=>showNotif('Erreur suppression','error'));
-  showNotif(`🗑 ${t.name} supprimé`,'success');
+const _extrasBusy = new Set();
+
+function _vttDeleteToken(tokenId) {
+  return _deleteTableTokens([tokenId], false);
+}
+function _vttDeleteExtra(tokenId) {
+  return _deleteTableTokens([tokenId], true);
+}
+export function deleteReserveExtras(ids) {
+  return _deleteTableTokens(ids, true, true);
+}
+
+async function _deleteTableTokens(ids, extras, reserveOnly = false) {
+  if (!STATE.isAdmin || !ids.length || ids.some(id => _extrasBusy.has(id))) return;
+  const scope = aid();
+  const tokens = ids.map(id => VS.tokens[id]?.data);
+  const valid = () => {
+    if (!STATE.isAdmin || aid() !== scope) return false;
+    const reserve = reserveOnly ? new Set(sceneReserve().map(t => t.id)) : null;
+    return ids.every((id,i) => {
+      const t = VS.tokens[id]?.data;
+      return t && t.pageId === tokens[i]?.pageId && t.name === tokens[i]?.name
+        && (!reserve || reserve.has(id))
+        && (extras ? isExtra(t) : t.type === 'enemy' && !t.improvised);
+    });
+  };
+  if (!valid()) return;
+  const many = ids.length > 1;
+  const title = extras ? many ? 'Supprimer les figurants' : 'Supprimer le figurant' : 'Supprimer le pion';
+  const names = tokens.slice(0,5).map(t => _esc(t.name || 'Sans nom')).join(', ');
+  const scenes = new Set(tokens.map(t => t.pageId ? VS.pages[t.pageId]?.name || 'Autre scène' : 'Réserve'));
+  const detail = [...scenes].map(name => _esc(name)).join(' · ');
+  ids.forEach(id => _extrasBusy.add(id));
+  try {
+    const confirmed = await confirmModal(
+      `<b>${names}${ids.length > 5 ? '…' : ''}</b> · ${detail}<br><br>${many ? 'Ces ' + ids.length + ' figurants seront supprimés définitivement.' : extras ? 'Ce figurant sera supprimé définitivement, sans retour en réserve.' : 'Seul ce pion sera supprimé, pas sa fiche.'}`,
+      { title, confirmLabel:many ? `Supprimer les ${ids.length} figurants` : 'Supprimer' });
+    if (!confirmed) return;
+    if (!valid()) {
+      if (aid() === scope) showNotif('La sélection a changé. Vérifie les pions avant de réessayer.', 'info');
+      return;
+    }
+    const combat = combatWithoutTokens(VS.session?.combat, ids, serverTimestamp());
+    const batch = writeBatch(db);
+    for (const id of ids) batch.delete(_tokRef(id));
+    if (combat) batch.set(_sesRef(), {combat}, {merge:true});
+    await batch.commit();
+    if (scope !== aid()) return;
+    _renderTraySoon();
+    _renderCombatTrackerSoon();
+    showNotif(many ? `${ids.length} figurants supprimés` : 'Pion supprimé', 'success');
+  } catch (error) {
+    console.warn('[vtt] suppression des pions', error);
+    if (scope === aid()) showNotif('Suppression impossible. Réessaie dans un instant.', 'error');
+  } finally {
+    ids.forEach(id => _extrasBusy.delete(id));
+  }
 }
 
 async function _vttSaveStats(id) {
-  const mv  = document.getElementById('vsf-mv')?.value;
-  const rng = document.getElementById('vsf-range')?.value;
-  const atk = document.getElementById('vsf-atk')?.value;
-  const def = document.getElementById('vsf-def')?.value;
-  const img = document.getElementById('vsf-img')?.value.trim();
-  const vis = document.getElementById('vsf-visible')?.checked;
-  const tw = document.getElementById('vsf-tokenW')?.value;
-  const th = document.getElementById('vsf-tokenH')?.value;
-  const patch = {
-    movement: mv  ? +mv  : null,
-    range:    rng ? +rng : 1,
-    attack:   atk ? +atk : null,
-    defense:  def ? +def : null,
-    imageUrl: img || null,
-    visible:  vis ?? true,
-    tokenW:   tw ? Math.max(1, Math.min(5, parseInt(tw)||1)) : null,
-    tokenH:   th ? Math.max(1, Math.min(5, parseInt(th)||1)) : null,
-  };
-  // Clamper la position dans la nouvelle bounding box (héritage bête si override null)
-  const cur = VS.tokens[id]?.data;
-  if (cur && VS.activePage) {
-    const b = cur.beastId ? VS.bestiary[cur.beastId] : null;
-    const sw = patch.tokenW ?? b?.tokenW ?? b?.tokenSize ?? 1;
-    const sh = patch.tokenH ?? b?.tokenH ?? b?.tokenSize ?? 1;
-    patch.col = Math.max(0, Math.min(VS.activePage.cols - sw, cur.col ?? 0));
-    patch.row = Math.max(0, Math.min(VS.activePage.rows - sh, cur.row ?? 0));
+  const editor = document.getElementById('vsf-editor');
+  const current = VS.tokens[id]?.data;
+  if (!STATE.isAdmin || !current || editor?.dataset.token !== id || !_settingsInitialValues.has(editor)) return;
+  for (const input of editor.querySelectorAll('input[type="number"]')) {
+    if (!input.reportValidity()) return;
   }
-  await updateDoc(_tokRef(id),patch).catch(()=>showNotif('Erreur','error'));
-  closeModalDirect();
-  showNotif('Stats mises à jour','success');
+  const patch = tokenOverridePatch(_settingsInitialValues.get(editor), _readTokenSettings(editor),
+    current, VS.activePage, VS.bestiary[current.beastId]);
+  if (patch.imageUrl) patch.imageUrl = normalizeImageUrl(patch.imageUrl);
+  if (!Object.keys(patch).length) return closeModalDirect();
+  try {
+    await updateDoc(_tokRef(id), patch);
+    if (editor.isConnected) closeModalDirect();
+    showNotif('Pion mis à jour.', 'success');
+  } catch (error) {
+    console.error('[vtt] réglages du pion non enregistrés', error);
+    showNotif('Réglages non enregistrés. Réessaie.', 'error');
+  }
 }
 
 // ── Upload via Cloudinary ───────────────────────────────────────────
@@ -18721,7 +19122,10 @@ function _vttEscapeCloseFloaters() {
   }
   if (document.getElementById('vtt-action-hud')?.classList.contains('show')) { _closeActionModal(); return true; }
   if (document.getElementById('vtt-pocket')?.getAttribute('aria-expanded') === 'true') { _vttTogglePocket(); return true; }
-  if (_distributionOpen) { _vttDistributionClose(); return true; }
+  if (_distributionOpen && (!_distributionPinned || !_distributionFits())) {
+    _foldDistribution();
+    return true;
+  }
   if (VS.mapMode || (VS.tool === 'select' && document.getElementById('vtt-map-tools')?.hidden === false)) {
     _closeTableTools();
     return true;
@@ -18875,6 +19279,13 @@ function _keyHandler(e) {
   if (e.target?.closest?.('.vtt-ribbon-track') && ['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
   if (!document.getElementById('vtt-canvas-wrap')) return;
   const typingTarget = _vttIsTypingTarget(e.target);
+  if (e.target?.closest?.('.vtt-notebook')) {
+    if (e.key === 'Escape' && !e.isComposing && e.target.tagName !== 'SELECT') {
+      e.preventDefault();
+      _notebook?.close();
+    }
+    return;
+  }
   if (document.getElementById('vtt-scene-popover')?.hidden === false) {
     // Le navigateur traite sa propre saisie, Tab et Entrée ; ne pas déplacer un pion dessous.
     if (e.key === 'Escape' && !document.getElementById('vtt-ctx-menu') && !document.getElementById('modal-overlay')?.classList.contains('show')) {
@@ -18898,7 +19309,17 @@ function _keyHandler(e) {
     // a) Modale ouverte → la modale gère sa propre fermeture (ne pas désélectionner derrière).
     if (document.getElementById('modal-overlay')?.classList.contains('show')) return;
     if (e.target.matches?.('[data-marker-label]')) return;
+    // Les champs du butin ont leur propre annulation. Ne pas fermer le
+    // panneau (et valider la saisie au blur) avant leur gestionnaire Échap.
+    if (typingTarget && e.target.closest?.('#vtt-loot-panel') && e.target.onkeydown
+      && (e.target.id !== 'vtt-loot-qa' || e.target.value)) return;
     if (e.target.id === 'vtt-chat-query') { _vttChatSearch(true); e.preventDefault(); return; }
+    if (e.target.id === 'vtt-roster-search' && e.target.value) {
+      e.preventDefault();
+      e.target.value = '';
+      e.target.oninput();
+      return;
+    }
     if (VS.tool === 'signal') { _closeTableTools(); e.preventDefault(); return; }
     // Le panneau des raccourcis est purement informatif : il se ferme avant
     // toute annulation d'action sur la carte.
@@ -19145,13 +19566,66 @@ let _slideInitialChatPending = true;
 // Épinglage : quand actif, le panneau reste ouvert et se range À CÔTÉ de la
 // toile (la toile rétrécit au lieu d'être recouverte). Préférence persistée.
 let _slidePinned = lsJson.get('vtt-right-pin', lsJson.get('vtt-slide-pinned', false));
+let _journalInline = false;
 let _distributionOpen = false;
-let _distributionPinned = lsJson.get('vtt-left-pin', true);
+let _distributionPinned = false;
+let _distributionWanted = false;
+let _distributionInline = false;
+const _distributionKey = () => `vtt-left:${STATE.user?.uid}:${aid()}`;
+function _distributionFits() {
+  const panel = document.getElementById('vtt-distribution');
+  return !!panel && getComputedStyle(panel).getPropertyValue('--placement-inline').trim() === '1';
+}
+// À l'étroit, replier le volet sans perdre la préférence du MJ. Dès que la
+// colonne retrouve sa place, la rouvrir, sauf fermeture explicite entre-temps.
+function _syncDistributionColumn() {
+  if (!_distributionPinned || !_distributionWanted || !STATE.isAdmin) return;
+  const fits = _distributionFits();
+  if (fits === _distributionInline) return;
+  _distributionInline = fits;
+  _distributionOpen = fits;
+  _vttApplyDistribution();
+}
+function _foldDistribution() {
+  if (!_distributionOpen || (_distributionPinned && _distributionFits())) return;
+  _distributionOpen = false;
+  _vttApplyDistribution();
+}
+function _rememberDistribution() {
+  lsJson.set(_distributionKey(), {
+    pinned:_distributionPinned, open:_distributionWanted, view:currentPlacementView(),
+  });
+}
+function _vttPlacementView(view) {
+  if (!STATE.isAdmin) return;
+  setPlacementView(view);
+  if (_distributionPinned) _rememberDistribution();
+}
+function _saveDistribution() {
+  if (!STATE.isAdmin) return;
+  _distributionWanted = _distributionPinned && _distributionOpen;
+  _distributionInline = _distributionFits();
+  _rememberDistribution();
+  _vttApplyDistribution();
+  _syncJournalColumn();
+}
 // Un volet épinglé reste en place tant qu’il a sa colonne. S’il recouvre
 // la carte après un redimensionnement, le fermer sans modifier la préférence.
 function _journalFits() {
   const panel = document.getElementById('vtt-slide');
   return !!panel && getComputedStyle(panel).getPropertyValue('--journal-inline').trim() === '1';
+}
+function _syncJournalColumn() {
+  const fits = _journalFits();
+  // Une ouverture volontaire reste possible en superposition : ne réagir
+  // qu'au franchissement du seuil, jamais à chaque variation de la toile.
+  if (fits === _journalInline) return;
+  _journalInline = fits;
+  if (fits) {
+    if (_slidePinned && !_slideOpen) _vttSlide();
+  } else if (_slideOpen && !document.activeElement?.closest('#vtt-slide :is(input,textarea,[contenteditable="true"])')) {
+    _vttSlideClose(true);
+  }
 }
 function _overlayPanel(id) {
   const panel = document.getElementById(id);
@@ -19160,7 +19634,7 @@ function _overlayPanel(id) {
 function _uncoverPlayfield() {
   if (VS.miniUid) _vttToggleMiniSheet(VS.miniUid, VS.miniCharId);
   if (_slideOpen && _overlayPanel('vtt-slide')) _vttSlideClose(true);
-  if (_distributionOpen && _overlayPanel('vtt-distribution')) _vttDistributionClose();
+  if (_distributionOpen && _overlayPanel('vtt-distribution')) _foldDistribution();
 }
 function _vttSlide() {
   const slide = document.getElementById('vtt-slide');
@@ -19173,7 +19647,7 @@ function _vttSlide() {
     return;
   }
   slide.dataset.slide = nextMode;
-  if (!_slidePinned) {
+  if (!_slidePinned || !_journalFits()) {
     document.getElementById('vtt-pocket')?.setAttribute('aria-expanded', 'false');
     _closeDicePanel();
     _closeMusicPanel();
@@ -19191,7 +19665,7 @@ function _vttSlide() {
     requestAnimationFrame(() => _vttChatShowNew(true));
   }
   _vttRefreshSlideShell();
-  if (_distributionOpen && _overlayPanel('vtt-distribution')) _vttDistributionClose();
+  if (_distributionOpen && _overlayPanel('vtt-distribution')) _foldDistribution();
 }
 function _vttSlideClose(keepPin = false) {
   const slide = document.getElementById('vtt-slide');
@@ -19214,15 +19688,7 @@ function _vttOnlinePlayerCount() {
   return Object.values(VS.presence || {}).filter(p => p && now - (p.lastSeen || 0) < PRESENCE_TTL_MS).length;
 }
 function _vttReserveCount() {
-  const seen = new Set();
-  return Object.values(VS.tokens || {}).reduce((count, entry) => {
-    const token = entry?.data;
-    if (!token || token.type === 'enemy' || isTemporarySummonToken(token) || token.pageId === VS.activePage?.id) return count;
-    const key = _tokenEntityKey(token) || token.id;
-    if (seen.has(key)) return count;
-    seen.add(key);
-    return count + 1;
-  }, 0);
+  return sceneReserve().length;
 }
 function _vttRefreshSlideShell({ ping = false } = {}) {
   const root = document.getElementById('vtt-root');
@@ -19263,6 +19729,9 @@ export function _vttNotifyChatMessage(message, inView) {
   const { actor, title, result, special } = tableRollPreview(message);
   _slideUnread = visible ? 0 : _slideUnread + 1;
   _vttRefreshSlideShell({ ping:!visible });
+  // Le MJ dispose du bilan groupé. Conserver les lignes dans le journal,
+  // sans faire défiler un aperçu de dégâts par pion au même moment.
+  if (STATE.isAdmin && message.authorId === STATE.user?.uid && message.type === 'dot-tick' && !message.immediate) return;
   if ((visible && (inView || !mine)) || (!mine && matchMedia('(max-width: 699px)').matches)) return;
   const previous = document.getElementById('vtt-chat-peek');
   // Un message suivant immédiatement le critique (ex. sauvegarde) ne doit
@@ -19344,6 +19813,7 @@ function _vttApplyDistribution() {
   root.dataset.distributionOpen = _distributionOpen ? '1' : '0';
   root.dataset.distributionPinned = _distributionPinned ? '1' : '0';
   panel.classList.toggle('open', _distributionOpen);
+  if (!_distributionOpen) panel.querySelector('.vtt-stage-reveal')?.removeAttribute('open');
   if (_distributionOpen) {
     if (_slideOpen && _overlayPanel('vtt-slide')) _vttSlideClose(true);
     _renderTraySoon();
@@ -19353,19 +19823,32 @@ function _vttApplyDistribution() {
   const pin = document.getElementById('vtt-distribution-pin');
   pin?.classList.toggle('is-on', _distributionPinned);
   pin?.setAttribute('aria-pressed', String(_distributionPinned));
+  const pinTitle = _distributionPinned ? 'Désépingler le panneau Placer' : 'Garder le panneau Placer ouvert';
+  pin?.setAttribute('title', pinTitle);
+  pin?.setAttribute('aria-label', pinTitle);
 }
 function _vttDistributionToggle() {
   if (!STATE.isAdmin) return;
   _distributionOpen = !_distributionOpen;
-  _vttApplyDistribution();
+  _saveDistribution();
 }
 
 // Toutes les commandes partagent la même carte et le même pupitre.
 function _mountTableBar() {
   const band = document.getElementById('vtt-band');
+  const mission = /^mission\/([\w-]+)$/.exec(getRouteSub('vtt') || '');
+  if (mission) import('./vtt-mission.js').then(({ mountTableMission }) => {
+    if (band.isConnected) mountTableMission(band, mission[1]);
+  }).catch(err => console.warn('[vtt] Accès à la mission indisponible', err));
   const expand = document.getElementById('vtt-immersion');
   const more = document.getElementById('vtt-more');
-  _distributionOpen = false;
+  const saved = STATE.isAdmin ? lsJson.get(_distributionKey(), null) : null;
+  _distributionPinned = STATE.isAdmin && (saved?.pinned ?? lsJson.get('vtt-left-pin', false));
+  _distributionInline = _distributionFits();
+  _distributionWanted = _distributionPinned && (saved?.open ?? true);
+  _distributionOpen = _distributionWanted && _distributionInline;
+  // Un panneau épinglé sur la scène ne doit pas ouvrir la réserve au retour.
+  if (_distributionPinned && saved?.view === 'stage') setPlacementView('stage');
   const compact = window.matchMedia('(max-height: 540px) and (orientation: landscape)');
   const adapt = () => {
     const on = document.getElementById('vtt-root')?.hasAttribute('data-immersion');
@@ -19404,6 +19887,7 @@ function _vttTogglePocket() {
   const button = document.getElementById('vtt-pocket');
   if (!button) return;
   button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+  if (button.getAttribute('aria-expanded') === 'true') refreshSceneRoster();
 }
 
 function _toggleImmersion() {
@@ -19419,17 +19903,16 @@ function _toggleImmersion() {
 function _openDistribution() {
   if (!STATE.isAdmin) return;
   _distributionOpen = true;
-  _vttApplyDistribution();
+  _saveDistribution();
 }
 function _vttDistributionClose() {
   _distributionOpen = false;
-  _vttApplyDistribution();
+  _saveDistribution();
 }
 function _vttDistributionPin() {
   if (!STATE.isAdmin) return;
   _distributionPinned = !_distributionPinned;
-  lsJson.set('vtt-left-pin', _distributionPinned);
-  _vttApplyDistribution();
+  _saveDistribution();
 }
 
 function _buildHtml() {
@@ -19495,7 +19978,15 @@ function _buildHtml() {
         </nav>
       </div>
       <div class="vtt-distribution-scroll">
-        <section class="vtt-reserve-stage" hidden><div class="vtt-res-section-hd"><h3>Sur la scène</h3><span id="vtt-scene-token-count"></span><i></i><button type="button" id="vtt-scene-reveal-all" data-vtt-fn="_vttRevealPageTokens" hidden></button></div><div id="vtt-scene-tokens"></div></section>
+        <section class="vtt-reserve-stage" hidden>
+          <div class="vtt-stage-filters" aria-label="Filtrer les pions" role="group"></div>
+          <details class="vtt-stage-reveal" hidden>
+            <summary></summary>
+            <p></p>
+            <button type="button" id="vtt-scene-reveal-all" data-vtt-fn="_vttRevealPageTokens">Révéler aux joueurs</button>
+          </details>
+          <div id="vtt-scene-tokens"></div>
+        </section>
         <div class="vtt-bring-group" id="vtt-bring-group" hidden></div>
         <button type="button" class="vtt-improv-launch" id="vtt-improv-launch" data-vtt-fn="_vttImproviser"><span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 18c.6-3.2 2.4-5 5.5-5s4.9 1.8 5.5 5M18 8v6M15 11h6"/></svg></span><b>Improviser un PNJ</b><kbd>N</kbd></button>
         <section class="vtt-improv-card" id="vtt-improv-card" hidden></section>
@@ -19570,6 +20061,10 @@ export async function renderVttPage() {
   const content=document.getElementById('main-content');
   if (!content) return;
   _vttPageActive = true;
+  const origin = consumeTargetEntity('table-creature')?.meta;
+  if (STATE.isAdmin && origin?.scene && origin.adventureId === aid() && origin.uid === STATE.user?.uid) {
+    _tableReturn = { ...origin, until:Date.now() + 12000 };
+  }
   enterDiceContext(aid(), lsJson.get('vtt-roll-hidden', false));
   content.style.overflow='hidden';
   content.style.height='100vh';
@@ -19590,8 +20085,13 @@ async function _vttOpenSource(kind, id = '', tab = '') {
     return;
   }
   if (id && (kind === 'npc' || kind === 'bestiary' || kind === 'shop')) {
-    const { setTargetEntity } = await import('../../shared/entity-navigation.js');
-    setTargetEntity(kind, id, { mode: tab || '' });
+    const token = VS.tokens[VS.selected]?.data;
+    const table = STATE.isAdmin && kind === 'bestiary' && token?.beastId === id && token.pageId === VS.activePage?.id
+      ? { adventureId:aid(), uid:STATE.user?.uid, tokenId:token.id, beastId:id, scene:token.pageId,
+        label:token.name || VS.bestiary[id]?.nom || '', scale:VS.stage?.scaleX(),
+        section:document.querySelector('#vtt-inspector [data-vcd-page][aria-pressed=true]')?.dataset.vcdPage }
+      : null;
+    setTargetEntity(kind, id, { mode: tab || '', table });
   }
   const page = {
     npc: 'npcs',
@@ -19803,7 +20303,7 @@ async function _vttMountTable(content) {
   const current = () => revision === _tableRevision && _vttPageActive &&
     STATE.currentPage === 'vtt' && content.isConnected;
   const emotes = _loadEmotes(current);
-  void _loadDiceSkills(current).catch(error => console.warn('[vtt] compétences', error));
+  VS.unsubs.push(watchDiceSkills(current));
   let assets;
   try {
     assets = await Promise.all([
@@ -19924,7 +20424,7 @@ async function _vttMountTable(content) {
     <i class="vtt-session-pop-arrow" data-for="dice" hidden aria-hidden="true"></i>
     ${vttSessionDockButton({ key: 'dice', id: 'vtt-dice-trigger', action: '_vttToggleDice', label: 'Dés', tipTitle: 'Lanceur de dés', tipDetail: 'Jets libres & compétences', primary: true })}`;
   sessionTools.appendChild(_df);
-  const destroySessionDock = initVttSessionDock();
+  const destroySessionDock = initVttSessionDock(_uncoverPlayfield);
   VS.unsubs.push(destroySessionDock);
   _renderShortRest();
   _refreshMusicDockTrigger();
@@ -19938,10 +20438,11 @@ async function _vttMountTable(content) {
   // Fiable sur rechargement complet ET sur simple re-navigation vers la table.
   _slideOpen = false;
   _slideInitialChatPending = true;
-  if (_slidePinned && _journalFits()) _vttSlide('chat');
-  syncChatTab();   // badge « Messages » de la table dès le montage
   _vttApplySlidePin();
   _vttApplyDistribution();
+  _journalInline = _journalFits();
+  if (_slidePinned && _journalInline) _vttSlide();
+  syncChatTab();   // badge « Messages » de la table dès le montage
   _renderPageTabs();
   _renderTraySoon();
   const sceneReel = document.getElementById('vtt-scene-reel');
@@ -19968,7 +20469,9 @@ async function _vttMountTable(content) {
   _loadConditionsOverrides().catch(error => console.warn('[vtt] états', error));
   // Abonnements + présence différés (cf. _vttScheduleListeners) : armés à la 1re
   // interaction ou après 2,5 s. `content` = #main-content, hôte des évènements.
-  _vttScheduleListeners(content);
+  // Le retour explicite du Bestiaire est déjà une interaction avec la carte.
+  if (_tableReturn) _vttArmListeners();
+  else _vttScheduleListeners(content);
 }
 
 // [PRÉSENCE → vtt-presence.js]
@@ -19990,6 +20493,7 @@ export const VTT_ACTIONS = {
   _vttActBarCat,
   _vttSetSpellSlot,
   _vttUseSheetSpell,
+  _vttUseCreatureAction,
   _vttAimOpt,
   _showActBar,
   _hideActBar,
@@ -20102,8 +20606,7 @@ export const VTT_ACTIONS = {
   _vttApplyEnchantBuffs,
   _vttBackToAtk,
   _vttBindDispatch,
-  _vttBstDed,
-  _vttBstNotes,
+  _vttOpenCarnet,
   _vttCancelAtk,
   _vttCleanGhostMembers,
   _vttClearAnnots,
@@ -20121,7 +20624,7 @@ export const VTT_ACTIONS = {
   _vttConditionSave,
   _vttUndoMove,
   _vttConfirmAddBuff,
-  _vttSyncAddBuffRows,
+  _vttSyncAddBuffRows, _vttSetBuffAmount,
   _vttConfirmAddPage,
   _vttConfirmEditPage,
   _vttPremiumInfo,
@@ -20159,7 +20662,7 @@ export const VTT_ACTIONS = {
   _vttDeletePage,
   _vttDeletePlaylist,
   _vttDeleteSound,
-  _vttDeleteToken,
+  _vttDeleteToken, _vttDeleteExtra,
   _vttDiceAddDie,
   _vttDiceBonusSet,
   _vttDiceBonusStep,
@@ -20173,6 +20676,8 @@ export const VTT_ACTIONS = {
   _vttDiceSimToggle,
   _vttDiceRerollHistory,
   _vttDiceSelectSkill,
+  _vttPrepareCheck,
+  _vttAnswerCheck,
   _vttDiceUseHistory,
   _vttDicePane,
   _vttDrawColor,
@@ -20345,7 +20850,7 @@ export const VTT_ACTIONS = {
   _vttReserveLayout,
   _vttReservePick,
   _vttReserveCard,
-  _vttReserveClearPicked,
+  _vttReserveClearPicked, _vttReserveDeletePicked,
   _vttReservePlacePicked,
   _vttPlaceOnlineReserve,
   _vttResetTurn,
@@ -20360,6 +20865,7 @@ export const VTT_ACTIONS = {
   _vttSaveStats,
   _vttSeek,
   _vttSelectFromTray,
+  _vttFrameCreatureTarget,
   _vttSelectMiniChar,
   _vttSendToPage,
   _vttWithdrawPage,

@@ -48,6 +48,15 @@ test('pDouble : deux dés sur la même face', () => {
   assert.equal(pDouble([2, 2, 2]), 1);    // 3 dés, 2 faces → forcément un doublon
 });
 
+test('pDouble reste exact pour un grand mélange de dés et ne réordonne pas le profil', () => {
+  const dice = [20, 6, 8, 12, 4, 10, 20, 20];
+  const distinct = 5/6 * 6/8 * 7/10 * 8/12 * 15/20 * 14/20 * 13/20;
+  near(pDouble(dice), 1 - distinct);
+  near(pDouble([...dice].reverse()), 1 - distinct);
+  assert.deepEqual(dice, [20, 6, 8, 12, 4, 10, 20, 20]);
+  assert.equal(pDouble([20, 2, 2, 2]), 1);
+});
+
 test('pMax : au moins un dé sur sa face maximale', () => {
   near(pMax([6]), 1 / 6);
   near(pMax([6, 6]), 1 - (5 / 6) ** 2);
@@ -433,6 +442,9 @@ test('beastAttackRiderWarnings : rider double sur un seul dé, crit/marge sur to
   assert.ok(r2.every(w => w.key === 'rider_autohit'));
   // Touche normale : pas d'avertissement auto-hit.
   assert.deepEqual(beastAttackRiderWarnings({ nom: 'Dard', degats: '1d4', effets: [{ quand: 'critique', k: 'dot' }] }), []);
+  const fixed = { nom:'Cri', degats:'6', effets:[{ quand:'max' }, { quand:'double' }] };
+  assert.deepEqual(beastAttackRiderWarnings(fixed).map(w => w.key), ['rider_max','rider_double']);
+  assert.deepEqual(beastAttackRiderWarnings({ ...fixed, degats:'2d8+1' }), []);
   assert.deepEqual(beastAttackRiderWarnings({ effets: [] }), []);
   assert.deepEqual(beastAttackRiderWarnings(null), []);
 });

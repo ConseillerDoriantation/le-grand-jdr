@@ -13,8 +13,9 @@ import { STATE } from '../../core/state.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _esc, foldText } from '../../shared/html.js';
 import { VS } from './vtt-state.js';
-import { checkModeLabel, groupRollChoices } from './vtt-checks.js';
-import { _vttPublishOptimisticLog } from './vtt-chat.js';
+import { checkModeLabel, groupRollChoices, checkInvitation } from './vtt-checks.js';
+import { _chatMsgs, _vttPublishOptimisticLog } from './vtt-chat.js';
+import { _vttRollSkill } from './vtt-emotes.js';
 import { _logGmCol } from './vtt-refs.js';
 import { _syncRollTurnHints } from './vtt-combat-tracker.js';
 import { canRepeatRoll, rollActorKey, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
@@ -107,6 +108,7 @@ function _closeDicePanel() {
   btn?.setAttribute('aria-expanded', 'false');
   if (_diceCloseOut) { document.removeEventListener('mousedown', _diceCloseOut, true); _diceCloseOut = null; }
   _resetSimulatedRoll();
+  if (_diceSel?.requested) _diceSel = null;
   _diceActorId = null;
   _diceActorPage = null;
   _displayedActor = null;
@@ -152,7 +154,7 @@ registerVttSessionDockPanel('dice', 'vtt-dice-panel', '#vtt-dice-trigger', _clos
 
 // ── Handlers ────────────────────────────────────────────────────────
 function _vttDicePane(pane) {
-  if (pane === 'free' && _diceSel) _diceSel = null;
+  if (pane === 'free' || _diceSel?.requested) _diceSel = null;
   if (pane === 'tests') _diceFormula = {};
   _dicePane = pane;
   _diceQuery = '';
@@ -190,6 +192,54 @@ function _diceActors() {
   if (_diceActorPage !== (VS.activePage?.id || null)) _diceActorId = null;
   return _jetsBuilder?.(_diceActorId) || {};
 }
+// Invitation publique : même préparation, même sélection explicite du personnage
+// et même lancer que depuis « Tests ». Le clic sur le journal ne lance rien.
+export function _vttPrepareCheck(button) {
+  const panel = document.getElementById('vtt-dice-panel');
+  const message = _chatMsgs.find(m => m.id === button?.dataset.entry && m.type === 'chat' && !m._optimistic);
+  const invitation = checkInvitation(message?.checkRequest, VS.diceSkills, true);
+  if (!panel || !invitation || invitation.text !== message.text) {
+    showNotif('Cette demande n’est plus disponible.', 'info');
+    return;
+  }
+  _resetSimulatedRoll();
+  _dicePane = 'tests';
+  _diceSel = { ...invitation.checkRequest, requested:message.id, ability:false };
+  _diceFormula = {};
+  _diceQuery = '';
+  if (panel.dataset.open === '1') _renderDicePanel();
+  else _vttToggleDice();
+  const select = panel.querySelector('#vtt-dice-actor');
+  if (select) select.focus({ preventScroll:true });
+}
+
+export async function _vttAnswerCheck(button) {
+  const request = _diceSel;
+  if (!request?.requested || request.busy || !button.isConnected) return;
+  const message = _chatMsgs.find(m => m.id === request.requested && m.type === 'chat');
+  const current = checkInvitation(message?.checkRequest, VS.diceSkills, true);
+  if (!current || current.text !== message.text || request.name !== current.checkRequest.name ||
+      request.stat !== current.checkRequest.stat || request.dd !== current.checkRequest.dd) {
+    showNotif('Cette demande n’est plus disponible.', 'info');
+    _closeDicePanel();
+    return;
+  }
+  const who = _diceActors().who;
+  if (!who || who.id !== button.dataset.actor) {
+    _vttDiceChooseActor(CHOOSE_AGAIN);
+    return;
+  }
+  request.busy = true;
+  button.disabled = true;
+  try {
+    const ok = await _vttRollSkill(request.name, request.stat, who.id, 'skill', request.requested);
+    if (ok && request === _diceSel) _closeDicePanel();
+  } finally {
+    request.busy = false;
+    if (request === _diceSel) _renderDicePanel();
+  }
+}
+
 function _vttDiceSelectSkill(name, stat, kind = 'skill') {
   _dicePane = 'tests';
   const ability = kind === 'ability';
@@ -289,7 +339,7 @@ function _currentRoll(skills, actorId, abilities = []) {
     const sk = configured || (_diceSel.ability && abilities.find(s => s.stat === _diceSel.stat));
     if (!sk) return null;
     const raw = !configured;
-    return { kind: 'skill', source: raw ? 'Caractéristique' : 'Compétence', label: sk.name, ico: '🎯',
+    return { kind: 'skill', source: _diceSel.requested ? (_diceSel.dd ? `Demande · DD ${_diceSel.dd}` : 'Jet demandé') : raw ? 'Caractéristique' : 'Compétence', label: sk.name, ico: '🎯',
              color: sk.statColor, formula: `1d20 ${_sn(sk.totalModifier)}`, effectiveRollMode:sk.effectiveRollMode,
              details:sk.title || '',
              d20: true, go: { fn: '_vttRollSkill', args: `${sk.name}|${sk.stat}|${actorId}${raw ? '|ability' : ''}` } };
@@ -368,7 +418,9 @@ function _renderDicePanel() {
       <option value="" disabled ${who ? '' : 'selected'}>${_diceActorId === CHOOSE_AGAIN ? 'Lanceur modifié · choisir à nouveau' : 'Choisir un personnage'}</option>
       ${actorOptions}
     </select>` : `<span>${whoLabel}${turnHint}</span><b>${_esc(who?.name || 'Choisir un personnage')}</b>`;
-  const titleHtml = `<header class="vtt-roll-title"><strong>Dés et tests</strong>
+  const requested = _diceSel?.requested;
+  const titleHtml = `<header class="vtt-roll-title"><strong>${requested ? 'Jet demandé' : 'Dés et tests'}</strong>
+    ${requested ? '<button type="button" class="vtt-all-checks" data-vtt-fn="_vttDicePane" data-vtt-args="tests">Tous les jets</button>' : ''}
     <button type="button" class="vtt-roll-close" data-vtt-fn="_closeDicePanel" title="Fermer (Échap)" aria-label="Fermer le lanceur de dés">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg>
     </button></header>`;
@@ -478,7 +530,7 @@ function _renderDicePanel() {
         ${concealed ? '<span class="vtt-dice-public-lock" title="Pion masqué : résultat réservé au MJ">MJ seul</span>' : isMj ? (VS.rollSimulated
           ? `<span class="vtt-dice-public-lock" title="Un dé simulé est toujours visible par tous">Public</span>`
           : `<button type="button" class="vtt-dice-hide${VS.rollHidden ? ' on' : ''}" id="vtt-roll-hide-btn" data-vtt-fn="_vttToggleRollHidden" aria-pressed="${VS.rollHidden}" title="${VS.rollHidden ? 'Jet privé : seul le MJ verra le résultat' : 'Jet public : les joueurs verront le résultat'}"><span>${VS.rollHidden ? 'MJ seul' : 'Public'}</span></button>`) : ''}
-        <button type="button" class="vtt-dice-go${cur && cur.kind !== 'skill' ? ' free' : ''}${VS.rollSimulated ? ' simulated' : ''}" ${cur && who ? `data-vtt-fn="${cur.go.fn}" data-vtt-args="${_esc(cur.go.args)}"${simulatedReady && !simulationTooLarge ? '' : ' disabled'}` : 'disabled'}>${who ? (cur ? (VS.rollSimulated ? 'Publier le jet simulé' : cur.kind === 'skill' ? `Lancer ${_esc(cur.label)}` : `Lancer ${_esc(cur.formula)}`) : 'Lancer') : 'Choisir qui lance d’abord'}${who && cur ? `<small>${who.id === VTT_ROLL_WITHOUT_TOKEN && !isMj ? 'Sans personnage' : `Jet de ${_esc(who.name)}`}</small>` : ''}</button>
+        <button type="button" class="vtt-dice-go${cur && cur.kind !== 'skill' ? ' free' : ''}${VS.rollSimulated ? ' simulated' : ''}" ${cur && who ? `data-vtt-fn="${requested ? '_vttAnswerCheck' : cur.go.fn}" data-vtt-args="${requested ? '$this' : _esc(cur.go.args)}" data-actor="${_esc(who.id)}"${!_diceSel?.busy && simulatedReady && !simulationTooLarge ? '' : ' disabled'}` : 'disabled'}>${who ? (cur ? (VS.rollSimulated ? 'Publier le jet simulé' : cur.kind === 'skill' ? `Lancer ${_esc(cur.label)}` : `Lancer ${_esc(cur.formula)}`) : 'Lancer') : 'Choisir qui lance d’abord'}${who && cur ? `<small>${who.id === VTT_ROLL_WITHOUT_TOKEN && !isMj ? 'Sans personnage' : `Jet de ${_esc(who.name)}`}</small>` : ''}</button>
       </div>
     </div>`;
 
@@ -495,7 +547,14 @@ function _renderDicePanel() {
   const content = query ? detectHtml + abilitiesSec + skillsSec + empty
     : pane === 'recent' ? histSec || '<p class="vtt-dice-empty">Tes six derniers jets apparaîtront ici.</p>'
     : pane === 'free' ? diceSec : abilitiesSec + skillsSec;
-  doc.innerHTML = `${cmdHtml}<div class="vtt-dice-body">${switcher}${content}</div>${rollHtml}`;
+  const needActor = who && (who.id !== VTT_ROLL_WITHOUT_TOKEN || isMj) ? 'Ce test ne figure plus dans le catalogue.'
+    : canChoose ? 'Choisis le personnage qui fera le jet.' : 'Un pion que tu contrôles doit être présent sur la scène.';
+  doc.innerHTML = requested ? `${titleHtml}${whoHtml}
+    <div class="vtt-dice-body vtt-request-actor"${cur ? ' hidden' : ''}>
+      <strong>${_esc(_diceSel.name)}${_diceSel.dd ? ` · DD ${_diceSel.dd}` : ''}</strong>
+      <span>${needActor}</span>
+    </div>${cur ? rollHtml : ''}`
+    : `${cmdHtml}<div class="vtt-dice-body">${switcher}${content}</div>${rollHtml}`;
   const fresh = doc.content;
   const active = el.contains(document.activeElement) && document.activeElement;
   const activeId = active?.id;

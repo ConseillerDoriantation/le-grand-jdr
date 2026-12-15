@@ -15,7 +15,7 @@ test('un token historique sans type est réparé au lieu de faire disparaître s
 
 test('la réparation conserve le listener borné de la Distribution', () => {
   assert.match(vtt, /const byType = where\('type', '==', type\);/);
-  assert.match(vtt, /const filter = shared \? or\(byType, where\('pageId', '==', shared\)\) : byType;/);
+  assert.match(vtt, /const filter = !players \? or\(byType, where\('improvised', '==', true\)\)\s+: shared \? or\(byType, where\('pageId', '==', shared\)\) : byType;/);
   assert.match(vtt, /onSnapshot\(query\(_toksCol\(\), filter\), \{includeMetadataChanges:true\}/);
   assert.match(vtt, /playerReserveGate\(\(\) => watchRoster\('player'\)/);
   assert.match(vtt, /bindPlayers\(\);\s+if \(npcReserveWanted\) watchRoster\('npc'\);/);

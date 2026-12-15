@@ -4,39 +4,44 @@
 // âœ“ Joueur : galerie + suivi personnel (PV/PM live, notes)
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 import { isTypingTarget } from '../shared/typing-target.js';
-import { loadCollection, getCachedCollection, loadChars, addToCol, updateInCol, updateInAdventureCol, getCurrentAdventureId, getDocData, saveDoc, replaceDoc, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
-import { trySave, confirmDelete } from '../shared/crud.js';
+import { loadCollection, getCachedCollection, addToCol, updateInCol, updateInAdventureCol, getCurrentAdventureId, getDocData, saveDoc, deleteFieldValue, batchUpdateInCol, useFullCollection } from '../data/firestore.js';
+import { confirmDelete } from '../shared/crud.js';
 import { unwatch, watchPageCollection, watchPageDoc } from '../shared/realtime.js';
-import { openModal, closeModal, popModal, confirmModal, promptModal } from '../shared/modal.js';
+import { openModal, closeModal, confirmModal, promptModal } from '../shared/modal.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { STATE } from '../core/state.js';
-import { _ensureFeatureCss } from '../core/navigation.js';
+import { _ensureFeatureCss, navigate } from '../core/navigation.js';
 import PAGES from './pages.js';
-import { _esc, _norm, _searchIncludes, slugify, plural as fmtPlural } from '../shared/html.js';
-import { consumeTargetEntity } from '../shared/entity-navigation.js';
+import { _esc, normalizeImageUrl, _norm, _searchIncludes, slugify, plural as fmtPlural } from '../shared/html.js';
+import { consumeTargetEntity, setTargetEntity } from '../shared/entity-navigation.js';
 import { loadDamageTypes } from '../shared/damage-types.js';
-import { sortCharactersForDisplay, modStr } from '../shared/char-stats.js';
+import { sortCharactersForDisplay, modStr, getModFromScore } from '../shared/char-stats.js';
 import { panZoomCropHTML, attachPanZoomCrop } from '../shared/image-crop.js';
-import { pickImageFile } from '../shared/image-upload.js';
+import { pickImageFile, readImageFileAsDataUrl } from '../shared/image-upload.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
-import { openShopPicker, getRareteColor } from '../shared/shop-picker.js';
-import { drawCreatureLoot } from '../shared/loot-draw.js';
+import { _rareteLabel, _rareteColor } from '../shared/rarity.js';
+import { readShopIndex } from '../shared/shop-index.js';
+import { drawCreatureLoot, lootChancePercent, rollLootFormula } from '../shared/loot-draw.js';
 import { bindScopedActions } from '../shared/scoped-actions.js';
 import { registerActions } from '../core/actions.js';
 import { makeSortable } from '../shared/sortable-helper.js';
-import { spellActionCardHtml } from '../shared/spell-action-card.js';
+import { runeBadges } from '../shared/spell-action-card.js';
+import { spellCostText, _getSortAction } from './characters/spells-calc.js';
 import { DAMAGE_RELATIONS } from '../shared/damage-profile.js';
-import { FORMS, HIT_REL, DMG_REL, ETAT_REL, PROFILS, ON, HIT_FX, USAGE, RIDER_TPL, CR_STATS, hitFx, odds, fmtP, parseDice, testAttack, makeCreatureText,
-  WHEN, fxAllowed, traitTag, pvThreshold, TRAIT_TPL, whenDef, tfxDef, beastAttackRiderWarnings, ARMES_TPL } from '../shared/creature-rules.js';
+import { FORMS, HIT_REL, DMG_REL, ETAT_REL, PROFILS, ON, HIT_FX, USAGE, RIDER_TPL, CR_STATS, hitFx, pHit, pCrit, odds, fmtP, parseDice, testAttack, makeCreatureText,
+  WHEN, fxAllowed, traitTag, pvThreshold, TRAIT_TPL, whenDef, tfxDef, beastAttackRiderWarnings, attackTriggerIssue, legacyAttacks, ensureAttackIds, ARMES_TPL } from '../shared/creature-rules.js';
 import { loadConditionLibrary } from '../shared/conditions.js';
 import { calcCriticalEffectTotal } from '../shared/character-rules.js';
 import { lsJson } from '../shared/local-storage.js';
-import { naturalWeaponDamageFormula } from '../shared/bestiary-combat.js';
-import { BST_STAT_FIELD, carnetCertaintyKey, carnetHasValue, carnetIsCertain, carnetProgress, carnetRelGuess, carnetSlotValue } from '../shared/bestiary-carnet.js';
+import { creatureScore, creatureSpellStats, attackDamageLabel, attackDiceInput, naturalWeaponDamageFormula, spellWeapon } from '../shared/bestiary-combat.js';
+import { BST_STAT_FIELD, carnetAttackRows, carnetFieldRows, setCarnetDeduction, mergeCarnetChanges, carnetValueChange, carnetCertaintyKey, carnetHasValue, carnetIsCertain, carnetProgress, carnetRelGuess, carnetSlotValue } from '../shared/bestiary-carnet.js';
 import { openCatalogAdmin } from '../shared/catalog-admin.js';
 import { catalogAutoPlural, catalogReplacementFor } from '../shared/catalog-admin-utils.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { jsonClone } from '../shared/clone.js';
+import { icon, summaryValue, editorCreature, withoutCreatureRow, catalogueFacets, catalogueTools, catalogueHead, sortCreatures, modelResults, copyCombat, libraryRows, copyAbility, playerFindings, playerTerms } from './bestiary-workspace.js';
+import { localDayKey } from '../shared/format.js';
+import { changeInteraction, damageRows, defenseCount, prepareDefenses, previewProfile, renderDefenses } from './bestiary-defenses.js';
 
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // DÃ‰LÃ‰GATION D'Ã‰VÃ‰NEMENTS â€” remplace les onclick/oninput/onchange inline
@@ -54,6 +59,7 @@ const STORE = {
   tracker:       {},      // { [creatureId]: { pvActuel, pmActuel, notes, deductions } }
   damageTypes:   null,    // types de dÃ©gÃ¢ts (chargÃ©s au premier affichage)
   searchVal:     '',
+  order:'manual', filterPlace:'', layout:{}, pins:[],
   filterType:    '',      // filtre par type de crÃ©ature
   filterRang:    '',      // filtre par rang (classique, elite, boss)
   filterPrep:    '',      // filtre de preparation MJ (pret, incomplet, cache, etc.)
@@ -64,6 +70,7 @@ const STORE = {
   viewAsUid:     null,    // admin : voir le bestiaire d'un joueur
   role:          'mj',    // admin : 'mj' | 'player' (aperçu fiche à trous)
   scope: '',
+  section: '', summarySection: '', drafts: new Map(), trackerWrites:new Map(),
   playersList:   [],      // [{ uid, pseudo }] peuplÃ© cÃ´tÃ© admin
 };
 
@@ -73,28 +80,35 @@ let _bstDragBlockClick = false;
 let _bstClickGuardInstalled = false;
 let _bstReordering = false;
 let _pendingTargetBeastId = null;
+let _bstTableSource = null; // seulement pour l’aller-retour depuis une créature sur la table
 let _pendingRouteBeastId = null;
 let _bstTrackerLoaded = false;   // carnet lu au moins une fois (cf. _saveTracker)
 let _bstTrackerRequest = 0;
 let _bstVisit = 0;
 let _bstBulkMode = false;
+let _bstBulkWork = false;
 const _bstBulkSelected = new Set();
 
-function _bstRouteId() {
-  return String(getRouteSub('bestiaire') || '').split('/')[0] || '';
+function _bstRoute(sub = getRouteSub('bestiaire')) {
+  const [id,book = 'main',section = ''] = String(sub || '').split('/');
+  return { id:id === '_' ? '' : id,book,section };
+}
+
+function _bstSub(id, section = '') {
+  const book = STORE.bestiaireId || 'main';
+  if (book === 'main' && !(id && section)) return id || '';
+  return [id || '_',book,id && section].filter(Boolean).join('/');
 }
 
 function _bstSyncRoute({ replace = false } = {}) {
-  setRouteSub('bestiaire', STORE.activeId || '', { replace });
+  setRouteSub('bestiaire', _bstSub(STORE.activeId,STORE.section), { replace });
 }
 
 // ── Refonte fiche MJ (v2) — état local des sections éditables ─────────────────
-let _bstDmgEdit  = false;         // Défenses : mode édition (segments) vs lecture
-const _bstArmeOpen = new Set();   // ids d'armes dépliées (tiroir « régler le détail »)
 let _bstRiderMenuAid = null;      // arme dont le menu « + effet à l'impact » est ouvert
-const _bstTest = {};              // dernier jet d'essai ⚄ par arme (id → résultat testAttack)
 let _bstDrawResult = null;        // dernier tirage d'essai du butin { id, txt }
-let _bstTraitEd = null;           // éditeur ouvert d'un trait : { cid, ti, k:'when'|'fx', fi }
+let _bstShop = {};
+const _bstShopItems = () => getCachedCollection('shop') || _bstShop.items;
 let _bstTraitMenuCid = null;      // créature dont le menu « + Ajouter » un trait est ouvert
 // Tiroir d'édition (v6) : clic sur une ligne d'arme/capacité → éditeur plein panneau.
 // { cid, kind:'arme', id } ou { cid, kind:'trait', ti }. null = vue fiche (4 sections).
@@ -134,6 +148,7 @@ function _canReorderBestiary() {
     && !STORE.searchVal
     && !STORE.filterType
     && !STORE.filterRang
+    && !STORE.filterPlace && STORE.order === 'manual'
     && !STORE.filterPrep;
 }
 
@@ -202,12 +217,6 @@ function _rankStyle(id) {
   return RANG_STYLE[id] || RANG_STYLE[_defaultRankId()] || DEFAULT_BESTIARY_RANKS[0];
 }
 
-async function _loadBestiaryRanks() {
-  const doc = await getDocData('bestiary_meta', 'ranks').catch(() => null);
-  _setBestiaryRanks(Array.isArray(doc?.ranks) && doc.ranks.length ? doc.ranks : DEFAULT_BESTIARY_RANKS);
-  return BESTIARY_RANKS;
-}
-
 async function _saveBestiaryRanks(ranks) {
   const normalized = (ranks || []).map(_normalizeBestiaryRank).filter(r => r.enabled !== false);
   await saveDoc('bestiary_meta', 'ranks', { ranks: normalized });
@@ -224,7 +233,7 @@ async function _saveBestiaryRanks(ranks) {
 const _BST_STAT_OPTIONS = [
   { key:'none',         short:'-',   label:'Aucun' },
   { key:'force',        short:'For', label:'Force' },
-  { key:'dexterite',    short:'Dex', label:'Dexterite' },
+  { key:'dexterite',    short:'Dex', label:'Dextérité' },
   { key:'intelligence', short:'Int', label:'Intelligence' },
   { key:'sagesse',      short:'Sag', label:'Sagesse' },
   { key:'constitution', short:'Con', label:'Constitution' },
@@ -233,52 +242,10 @@ const _BST_STAT_OPTIONS = [
 
 function _bstUuid() { return 'a_' + Math.random().toString(36).slice(2, 9); }
 
-// Les lignes de butin conservent déjà nom et image. Le sélecteur partagé
-// est le seul à charger la boutique, à la demande du MJ.
-function _bstRefreshButinSelects(cid) {
-  const host = document.getElementById(`bst-p-butins-${cid}`);
-  if (!host) return;
-  const c = STORE.creatures.find(x => x.id === cid);
-  const butins = Array.isArray(c?.butins) ? c.butins : [];
-  host.innerHTML = butins.map((b, i) => _bstLootRow(b, cid, i)).join('');
-  _bstSyncLootInfo(c);
-}
-
-function _bstLootSummary(c) {
-  const hasGold = String(c.or || '').trim() ? 1 : 0;
-  const items = c.butins || [];
-  const sure = items.filter(b => String(b.chance || '100%').trim() === '100%').length + hasGold;
-  return fmtPlural(items.length + hasGold, 'ligne') + (sure ? ` · ${fmtPlural(sure, 'garantie')}` : '');
-}
-
-function _bstSyncLootInfo(c) {
-  if (!c || STORE.activeId !== c.id) return;
-  const loot = document.getElementById('s-loot');
-  if (!loot) return;
-  const count = loot.querySelector('[data-bst-loot-count]');
-  if (count) count.textContent = _bstLootSummary(c);
-  const empty = loot.querySelector('[data-bst-no-loot]');
-  if (empty) empty.hidden = !!c.butins?.length;
-  const gold = loot.querySelector('.bst-lrow.or .bst-lch');
-  if (gold) {
-    gold.classList.toggle('on', !!c.or);
-    gold.textContent = c.or ? 'toujours' : '—';
-  }
-}
-
-/** Convertit une crÃ©ature en "char-like" object utilisable par la modal de sort.
- *  L'arme naturelle choisie est placÃ©e sur l'emplacement "Main principale". */
-function _bstCreatureToChar(c, armeId) {
-  const armes = Array.isArray(c?.armesNaturelles) ? c.armesNaturelles : [];
-  const arme  = armes.find(a => a.id === armeId) || armes[0] || null;
-  const stats = {
-    force:        parseInt(c?.force)        || 10,
-    dexterite:    parseInt(c?.dexterite)    || 10,
-    intelligence: parseInt(c?.intelligence) || 10,
-    sagesse:      parseInt(c?.sagesse)      || 10,
-    constitution: parseInt(c?.constitution) || 10,
-    charisme:     parseInt(c?.charisme)     || 10,
-  };
+// Les sorts reprennent l’arme de référence, comme sur la table.
+function _bstCreatureToChar(c) {
+  const arme = spellWeapon(c?.armesNaturelles);
+  const stats = creatureSpellStats(c);
   const equipement = {};
   if (arme) {
     equipement['Main principale'] = {
@@ -307,16 +274,6 @@ function _bstCreatureToChar(c, armeId) {
   };
 }
 
-// Cache local des actions de la crÃ©ature en cours d'Ã©dition (admin)
-let _bstActionsCache = [];
-let _bstActionsCreatureId = null;
-let _bstActionsArmeIdCtx  = null; // arme naturelle utilisÃ©e pour le calcul
-
-function _bstActionsCacheLoad(creatureId, actions) {
-  _bstActionsCreatureId = creatureId || null;
-  _bstActionsCache = Array.isArray(actions) ? actions.map(a => ({ ...a })) : [];
-}
-
 async function _bstEnsureSpellsModule() {
   // L'Ã©diteur de sorts est stylÃ© par characters.css (+ shop.css pour le sous-modal
   // matrices) â€” chargÃ©s en lazy uniquement sur la page Perso. Ouvert depuis le
@@ -328,96 +285,108 @@ async function _bstEnsureSpellsModule() {
   return mod;
 }
 
-async function _bstActionsPersist() {
-  if (!_bstActionsCreatureId) return;
-  const creatureId = _bstActionsCreatureId;
-  const patch = { actions: _bstActionsCache.map(a => ({ ...a })), attaques: [] };
-  const c = STORE.creatures.find(x => x.id === _bstActionsCreatureId);
-  if (c) Object.assign(c, patch);
-  // Recale la signature de rendu : sans ça, l'écho Firestore de cette écriture
-  // rerendait tout le panneau (scroll remis à zéro → la fiche d'identité « remonte »).
-  _bstRenderSig = _bstSig();
-  _bstRefreshStatus();
-  const count = document.querySelector(`[data-bst-count="${_bstActionsCreatureId}-actions"]`);
-  if (count) count.textContent = _bstActionsCache.length;
-
-  // Une action est un enregistrement explicite depuis une modale : elle doit être
-  // disponible immédiatement dans le VTT. Le debounce des champs inline créait
-  // une course : le VTT pouvait recharger l'ancienne formule avant l'écriture,
-  // puis la conserver jusqu'à la prochaine ouverture de la table.
-  document.dispatchEvent(new CustomEvent('bestiary:creature-updated', {
-    detail: { id: creatureId, patch },
-  }));
-  await updateInCol(STORE.currentCol || 'bestiary', creatureId, patch);
-  // Si le module VTT a été chargé pendant l'écriture, ce second signal lui donne
-  // aussi la valeur confirmée sans ajouter de listener Firestore permanent.
-  document.dispatchEvent(new CustomEvent('bestiary:creature-updated', {
-    detail: { id: creatureId, patch },
-  }));
+function _bstActionInfo(a) {
+  const { action, concentration } = _getSortAction(a);
+  const mode = { action:'Action', action_bonus:'Action bonus', reaction:'Réaction' }[action];
+  const distance = a.portee === 0 || a.portee === '0' ? 'Sur soi'
+    : /^\d+$/.test(a.portee) ? fmtPlural(Number(a.portee),'case') : a.portee;
+  const facts = [distance, concentration ? 'Concentration' : '',
+    a.degats ? `Dégâts : ${a.degats}` : '', a.soin ? `Soin : ${a.soin}` : '',
+    a.cooldownTurns ? `Recharge : ${fmtPlural(a.cooldownTurns,'tour')}` : '',
+    a.zoneW && a.zoneH ? `Zone ${a.zoneW} × ${a.zoneH}` : '',
+    a.noyau, ...(Array.isArray(a.types) ? a.types : [])].filter(v => typeof v === 'string' && v);
+  return { mode, facts };
 }
 
-function _bstRefreshActionsHost() {
-  if (!_bstActionsCreatureId) return;
-  const host = document.getElementById(`bst-p-actions-${_bstActionsCreatureId}`);
-  if (host) host.innerHTML = _bstRenderActionsList();
+function _bstActionRow(a, idx, summary = false) {
+  const { mode,facts } = _bstActionInfo(a);
+  const runes = !summary && Array.isArray(a.runes) ? runeBadges(a.runes,{className:'bst-rune'}) : '';
+  return `<div class="bst-action-line">
+    <button type="button" class="bst-eln" data-bst-action="editAction" data-idx="${idx}" aria-label="Modifier ${_esc(a.nom || 'l’action')}">
+      <span class="bst-eln-t"><b>${_esc(a.nom || 'Action sans nom')}</b><em>${mode}</em>
+        <span class="bst-cost">${_esc(spellCostText(a))}</span></span>
+      ${facts.length ? `<span>${_esc(facts.join(' · '))}</span>` : ''}
+      ${runes ? `<span class="bst-spell-runes">${runes}</span>` : ''}
+      ${!summary && (a.effet || a.info) ? `<span class="bst-note-fx">${_esc(a.effet || a.info)}</span>` : ''}
+      ${icon('edit')}
+    </button>
+    ${summary ? '' : `<button type="button" class="bst-tiny bst-danger" data-bst-action="removeAction" data-idx="${idx}" title="Supprimer" aria-label="Supprimer ${_esc(a.nom || 'cette action')}">${icon('bin')}</button>`}
+  </div>`;
 }
 
-function _bstRenderActionCard(act, idx) {
-  return spellActionCardHtml(act, idx, {
-    className: 'bst-action-card',
-    actionAttr: 'data-bst-action',
-  });
-}
-
-function _bstRenderActionsList() {
-  if (!_bstActionsCache.length) {
-    return '<div class="bst-blind">Aucune action spéciale.</div>';
+function _bstSaveActions(c, actions, notify = true) {
+  // Seul le tableau « actions » appartient à l’éditeur de sorts. Les attaques
+  // des premières versions restent jouables sur la table tant qu’elles existent.
+  _bstQueueSave(c.id,{ actions });
+  _bstResyncPanel();
+  if (_bstIsDraft(c.id)) {
+    if (notify) showNotif('Action mise à jour dans le brouillon.');
+    return;
   }
-  return _bstActionsCache.map((a,i) => _bstRenderActionCard(a,i)).join('');
+  document.dispatchEvent(new CustomEvent('bestiary:creature-updated',{ detail:{ id:c.id,patch:{actions} } }));
+  _bstFlushSaves();
 }
 
-async function _bstAddAction() {
+async function _bstEditAction(idx = -1, template = null) {
+  const c = _bstCreature(STORE.activeId);
+  if (!c || !_isAdminView() || (idx !== -1 && !c.actions?.[idx])) return;
+  const visit = _bstVisit, original = jsonClone(c.actions || []);
+  const current = () => visit === _bstVisit && STATE.currentPage === 'bestiaire' && _isAdminView() && STORE.activeId === c.id && _bstCreature(c.id);
   const mod = await _bstEnsureSpellsModule();
-  if (typeof mod.addItemSpell !== 'function') { showNotif('Module sorts indisponible', 'error'); return; }
-  const c = STORE.creatures.find(x => x.id === _bstActionsCreatureId);
-  if (!c) return;
-  const charForCalc = _bstCreatureToChar(c, _bstActionsArmeIdCtx);
-  const fakeItem = { actions: _bstActionsCache, nom: c.nom || 'Creature' };
-  mod.addItemSpell(fakeItem, async (updatedItem) => {
-    _bstActionsCache = Array.isArray(updatedItem?.actions) ? updatedItem.actions.map(a => ({...a})) : [];
-    await _bstActionsPersist();
-    _bstRefreshActionsHost();
-  }, charForCalc);
+  if (!current()) return;
+  const fakeItem = { actions:ensureAttackIds(jsonClone(original)), nom:c.nom || 'Créature' };
+  if (template) idx = fakeItem.actions.push(template) - 1;
+  const save = item => {
+    const active = current();
+    if (!active || !_bstSame(active.actions || [],original)) {
+      showNotif('Cette fiche a changé. Rouvre l’action pour la modifier.','warning');
+    } else _bstSaveActions(active,item.actions);
+    return false; // statut dans la fiche ; un brouillon n’est pas encore enregistré
+  };
+  mod.editItemSpell(fakeItem,idx,save,_bstCreatureToChar(c));
 }
 
-async function _bstEditAction(idx) {
-  const mod = await _bstEnsureSpellsModule();
-  if (typeof mod.editItemSpell !== 'function') { showNotif('Module sorts indisponible', 'error'); return; }
-  const c = STORE.creatures.find(x => x.id === _bstActionsCreatureId);
-  if (!c) return;
-  const charForCalc = _bstCreatureToChar(c, _bstActionsArmeIdCtx);
-  const fakeItem = { actions: _bstActionsCache, nom: c.nom || 'Creature' };
-  mod.editItemSpell(fakeItem, idx, async (updatedItem) => {
-    _bstActionsCache = Array.isArray(updatedItem?.actions) ? updatedItem.actions.map(a => ({...a})) : [];
-    await _bstActionsPersist();
-    _bstRefreshActionsHost();
-  }, charForCalc);
+// Restaurer uniquement si la liste est toujours celle issue du retrait. La
+// fiche et le brouillon peuvent avoir changé pendant la durée du message.
+function _bstRemoveRow(c, field, index, message) {
+  const { id } = c, col = _bstCol(), visit = _bstVisit;
+  const draft = _bstIsDraft(id) ? _bstDraft() : null;
+  const before = jsonClone(c[field]);
+  const after = withoutCreatureRow(before,field,index);
+  const write = (target, rows) => {
+    if (field === 'actions') return _bstSaveActions(target,rows,false);
+    _bstQueueSave(id,{ [field]:rows });
+    if (field === 'butins' && document.querySelector('.bst-rewards')) _bstSyncLootInfo(target,true);
+    else _bstResyncPanel();
+  };
+  write(c,jsonClone(after));
+  showNotif(message,'info',{ duration:8000, action:{
+    label:'↶ Annuler',
+    onClick:() => {
+      const current = _bstCreature(id);
+      if (STATE.currentPage !== 'bestiaire' || !_isAdminView() || col !== _bstCol() || visit !== _bstVisit
+          || STORE.activeId !== id || (draft && (draft !== _bstDraft() || draft.saving)) || !_bstSame(current?.[field],after)) {
+        return showNotif('Cette fiche a changé. Annulation impossible.','warning');
+      }
+      if (field === 'traits' && _bstDrawer?.kind === 'trait' && !_bstDrawer.addition && _bstDrawer.ti >= index) _bstDrawer.ti++;
+      write(current,before);
+    },
+  } });
 }
 
 async function _bstRemoveAction(idx) {
-  if (!Number.isFinite(idx) || !_bstActionsCache[idx]) return;
-  if (!await confirmModal('Supprimer cette action ?', { title: 'Action', confirmLabel: 'Supprimer' })) return;
-  _bstActionsCache.splice(idx, 1);
-  await _bstActionsPersist();
-  _bstRefreshActionsHost();
+  const c = _bstCreature(STORE.activeId);
+  if (!_isAdminView() || !c?.actions?.[idx]) return;
+  const visit = _bstVisit;
+  if (!await confirmModal('Cette action sera retirée de la fiche.', { title:'Supprimer cette action ?',confirmLabel:'Supprimer' })) return;
+  const active = _bstCreature(STORE.activeId);
+  if (visit !== _bstVisit || !_isAdminView() || active?.id !== c.id || !_bstSame(active.actions,c.actions)) return;
+  _bstRemoveRow(active,'actions',idx,'Action retirée.');
 }
 
-// â”€â”€ Armes naturelles : Ã©dition inline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// Modificateur de caractéristique d'une créature (règle D&D classique, comme la fiche).
 function _bstMod(c, statKey) {
   if (!statKey || statKey === 'none') return 0;
-  const v = parseInt(c?.[statKey]);
-  return Number.isFinite(v) ? Math.floor((v - 10) / 2) : 0;
+  return getModFromScore(creatureScore(c,statKey) ?? 10);
 }
 const _bstSgn = (n) => (n > 0 ? `+${n}` : String(n));
 const _bstUsageTxt = (u) => (!u || u.k === 'volonte') ? '' : u.k === 'recharge' ? `recharge ${u.v || 5}–6` : `${u.v || 1}× par combat`;
@@ -425,33 +394,76 @@ const _bstUsageTxt = (u) => (!u || u.k === 'volonte') ? '' : u.k === 'recharge' 
 function _bstResolveArme(c, a) {
   const dStat = a.degatsStat || 'force', tStat = a.toucherStat || dStat;
   const dMod = _bstMod(c, dStat);
-  const bonus = dMod + (parseInt(a.degatsFlat) || 0);
+  const fixed = parseInt(a.degatsFlat) || 0;
+  const bonus = !String(a.degats || '').trim() ? 0 : dMod + fixed;
   const hit = a.toucherAuto ? null : _bstMod(c, tStat) + (parseInt(a.toucherFlat) || 0);
-  const dice = a.degats || '—';
+  const dice = String(a.degats || '').trim() || '0';
   const statLbl = (_BST_STAT_OPTIONS.find(s => s.key === dStat) || {}).short || '';
   return {
     hit, bonus,
-    dmg: bonus ? `${dice}${_bstSgn(bonus)}` : dice,
-    parts: [dice, dMod ? `${_bstSgn(dMod)} (${statLbl})` : '', (parseInt(a.degatsFlat) || 0) ? _bstSgn(parseInt(a.degatsFlat)) : ''].filter(Boolean).join(' '),
+    dmg: attackDamageLabel(dice,bonus),
+    parts: dMod || fixed ? [dice, dMod && `${statLbl} ${_bstSgn(dMod)}`, fixed && `Fixe ${_bstSgn(fixed)}`].filter(Boolean).join(' · ') : '',
   };
 }
 // Ligne « résolue » lisible comme le jet : +3 au toucher · 2d8+4 Poison · contact.
+function _bstAttackRange(a) {
+  const cases = parseInt(a.portee) || 1;
+  return cases === 1 ? 'Contact · 1 case' : fmtPlural(cases, 'case');
+}
+
 function _bstArmeLine(c, a) {
   const r = _bstResolveArme(c, a);
   const typeLbl = (STORE.damageTypes || []).find(t => t.id === a.damageTypeId)?.label || a.damageTypeId || '';
   return `<span class="bst-arme-hit">${a.toucherAuto ? 'touche auto' : `${_bstSgn(r.hit)} au toucher`}</span>
-    <span class="bst-arme-dmgv">Dégâts : ${_esc(r.dmg)} ${_esc(typeLbl)}</span>
-    <span class="bst-arme-rng">Portée : ${_esc(a.portee || 'contact')}</span>${a.format === 'magique' ? '<span class="bst-arme-mag">magique</span>' : ''}
+    <span class="bst-arme-dmgv">${a.degats ? `Dégâts : ${_esc(r.dmg)} ${_esc(typeLbl)}` : 'Sans dégâts de base'}</span>
+    <span class="bst-arme-rng">${_esc(_bstAttackRange(a))}</span>${a.format === 'magique' ? '<span class="bst-arme-mag">magique</span>' : ''}
     ${a.usage && a.usage.k !== 'volonte' ? `<span class="bst-arme-use">${_esc(_bstUsageTxt(a.usage))}</span>` : ''}
     ${a.info ? `<span class="bst-arme-inf">▸ ${_esc(a.info)}</span>` : ''}`;
 }
 
 // Ligne compacte (v6) : nom + ligne résolue + résumé des effets → ouvre le tiroir.
-function _bstArmeLineRow(c, a) {
+function _bstAttackEffects(a) {
   const T = _bstTxtOf();
-  const fx = (a.effets || []).map(x => `<span class="bst-eln-fx">↳ ${_esc(T.riderWhen(x))} : ${_esc(T.riderWhat(x))}${x.js?.stat && hitFx(x.k).save ? ` · ${_esc(T.jsTxt(x.js))}` : ''}</span>`).join('');
-  return `<button type="button" class="bst-eln" data-bst-action="openArme" data-id="${c.id}" data-aid="${a.id}">
-    <span class="bst-eln-t"><b>${_esc(a.nom || 'Sans nom')}</b> <span class="bst-eln-line">${_bstArmeLine(c, a)}</span></span>${fx}
+  const diceCount = parseDice(a.degats).dice.length;
+  return (a.effets || []).map(x => {
+    const issue = attackTriggerIssue(x.quand,diceCount,a.toucherAuto);
+    return `<span class="bst-eln-fx">↳ ${_esc(T.riderWhen(x))} : ${_esc(T.riderWhat(x))}${x.js?.stat && hitFx(x.k).save ? ` · ${_esc(T.jsTxt(x.js))}` : ''}
+      ${issue ? `<span class="bst-ae-bad">Inactif : ${_esc(issue.reason)}.</span>` : ''}</span>`;
+  }).join('');
+}
+
+function _bstSpellReference(weapons) {
+  const active = spellWeapon(weapons);
+  if (!active) return '';
+  const label = a => a.nom || 'Attaque sans nom';
+  if (weapons.length === 1) return `<p class="bst-attack-hint">Référence des sorts liés à l’arme : ${_esc(label(active))}.</p>`;
+  return `<label class="bst-spell-reference">
+    <span>Attaque de référence<small>Pour les sorts qui utilisent l’arme.</small></span>
+    <select data-bst-action="spellReference" data-bst-on="change" aria-label="Attaque de référence des sorts">${weapons.map(a =>
+      `<option value="${_esc(a.id)}"${a === active ? ' selected' : ''}>${_esc(label(a))} · ${_esc(_bstAttackRange(a))}</option>`
+    ).join('')}</select>
+  </label>`;
+}
+
+function _bstSetReference(id) {
+  const c = _bstCreature(STORE.activeId);
+  const rows = c?.armesNaturelles;
+  if (!_isAdminView() || !rows?.some(a => a.id === id) || spellWeapon(rows)?.id === id) return;
+  const armesNaturelles = rows.map(a => {
+    const next = { ...a };
+    if (a.id === id) next.referenceSort = true;
+    else delete next.referenceSort;
+    return next;
+  });
+  _bstQueueSave(c.id,{ armesNaturelles });
+  _bstResyncPanel();
+  document.querySelector('.bst-spell-reference select')?.focus({ preventScroll:true });
+}
+
+function _bstArmeLineRow(c, a) {
+  const fx = _bstAttackEffects(a);
+  return `<button type="button" class="bst-eln" data-bst-action="openArme" data-id="${_esc(c.id)}" data-aid="${_esc(a.id)}">
+    <span class="bst-eln-t"><b>${_esc(a.nom || 'Sans nom')}</b>${c.armesNaturelles?.length > 1 && spellWeapon(c.armesNaturelles) === a ? '<em class="bst-weapon-ref">Référence des sorts</em>' : ''} <span class="bst-eln-line">${_bstArmeLine(c, a)}</span></span>${fx}
     <i class="bst-eln-chev">›</i></button>`;
 }
 // Ligne compacte d'une capacité/trait → ouvre le tiroir.
@@ -460,7 +472,7 @@ function _bstTraitLineRow(c, t, ti) {
   const body = fx.length
     ? _esc(`${T.whenTxt(t.quand || { k: 'toujours' })} → ${fx.map(f => T.tfxTxt(f)).join(' · ')}`)
     : `<i>${_esc(_bstTraitDesc(t) || 'texte seul')}</i>`;
-  return `<button type="button" class="bst-eln" data-bst-action="openTrait" data-id="${c.id}" data-ti="${ti}">
+  return `<button type="button" class="bst-eln" data-bst-action="openTrait" data-id="${_esc(c.id)}" data-ti="${ti}">
     <span class="bst-eln-t"><b>${_esc(t.nom || 'Sans nom')}</b> ${body}${t.usages ? ` · ${t.usages}×/combat` : ''} <span class="bst-ttag ${tag}">${_BST_TRAIT_TAG[tag][0]}</span></span>
     <i class="bst-eln-chev">›</i></button>`;
 }
@@ -483,12 +495,12 @@ function _bstAtkCtx(c, a, mods = {}) {
     extra: mods.extra || [], riders: a.effets || [],
   };
 }
-const _bstRiderBad = (r, o) => (r.quand === 'double' && o.sizes.length < 2) || ((r.quand === 'critique' || r.quand === 'marge') && o.auto);
+const _bstRiderBad = (r, o) => attackTriggerIssue(r.quand,o.sizes.length,o.auto)?.reason;
 
 // Éditeur d'un effet : Quand → Alors (+params) → Résiste (JS). Selects = change
 // (structure), nombres/dés = input (patch des % seuls, focus préservé).
 function _bstRiderEditor(c, a, r, j) {
-  const d = hitFx(r.k), base = `data-id="${c.id}" data-aid="${a.id}" data-j="${j}"`;
+  const d = hitFx(r.k), base = `data-id="${_esc(c.id)}" data-aid="${_esc(a.id)}" data-j="${j}"`;
   const sel = (f, opts, v) => `<select class="bst-ae-tok" data-bst-action="saveRider" data-bst-on="change" data-rf="${f}" ${base}>${opts.map(([k, l]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
   const num = (f, v) => `<input type="number" class="bst-ae-tok" value="${_esc(v ?? '')}" data-bst-action="saveRider" data-bst-on="input" data-rf="${f}" ${base}>`;
   const dice = (f, v, ph) => `<input class="bst-ae-tok dice" value="${_esc(v ?? '')}" placeholder="${ph}" data-bst-action="saveRider" data-bst-on="input" data-rf="${f}" ${base}>`;
@@ -509,230 +521,267 @@ function _bstRiderEditor(c, a, r, j) {
     <div class="bst-ae-s">${sel('quand', ON.map(x => [x.k, x.lbl]), r.quand)}${r.quand === 'marge' ? `${num('marge', r.marge)}<span>ou +</span>` : ''}</div>
     <div class="bst-ae-s"><span class="bst-ae-eq">→</span>${sel('k', HIT_FX.map(x => [x.k, x.lbl]), r.k)}${what}</div>
     ${jsLine}
-    <div class="bst-ae-odds" data-rodds="${a.id}:${j}">${_bstRiderOddsShort(c, a, r)}</div>
+    <div class="bst-ae-odds" data-rodds="${_esc(a.id)}:${j}">${_bstRiderOddsShort(c, a, r)}</div>
     <button type="button" class="bst-ae-x" data-bst-action="rmRider" ${base} title="Retirer cet effet" aria-label="Retirer cet effet">×</button>
   </div>`;
 }
 // Probabilité courte affichée sous un effet : « ≈ 3,4 % des attaques ».
+const _bstDiceValid = a => _bstDrawer?.invalidDice == null && attackDiceInput(a.degats) != null;
+const _bstDiceHint = 'Ex. 2d6 + 1 ou 5. Laisse vide pour une attaque qui applique seulement ses effets.';
+const _bstDiceError = 'Formule non enregistrée. Utilise un montant fixe ou un seul groupe de 1 à 30 dés (ex. 2d6 + 1).';
+
 function _bstRiderOddsShort(c, a, r) {
+  if (!_bstDiceValid(a)) return '';
   const o = _bstAtkCtx(c, a), bad = _bstRiderBad(r, o), od = odds(r, o);
-  return bad ? `<span class="bst-ae-bad">impossible avec ces dés / cette attaque</span>` : `≈ <b>${fmtP(od.p)}</b> des attaques`;
+  return bad ? `<span class="bst-ae-bad">Impossible : ${_esc(bad)}.</span>` : `≈ <b>${fmtP(od.p)}</b> des attaques`;
 }
 // Carte d'attaque à deux états : ligne résolue toujours visible, réglages repliés.
-// Tous les champs restent dans le DOM (le tiroir est masqué par CSS) → _bstSaveArmes
-// scrape l'ensemble et ne perd rien quand la carte est repliée.
-function _bstRenderArmeRow(a = {}, cid, idx) {
-  const c = STORE.creatures.find(x => x.id === cid) || {};
-  const r = _bstResolveArme(c, a);
-  const u = a.usage || { k: 'volonte' };
-  const tgt = _bstTgt();
+// Le labo emploie les mêmes jets d’essai que les règles des créatures.
+// Aucune action, consommation de ressource ou entrée du chat n’est envoyée au VTT.
+function _bstSimulation(c, a) {
+  if (!_bstDiceValid(a)) return '<p class="bst-ae-bad">Corrige la formule de dégâts pour reprendre la simulation.</p>';
+  const o = _bstAtkCtx(c,a);
+  const hit = pHit(o), crit = pCrit(o);
+  const resolved = _bstResolveArme(c,a);
+  const type = (STORE.damageTypes || []).find(t => t.id === a.damageTypeId)?.label || a.damageTypeId || '';
+  const text = _bstTxtOf();
+  const low = parseDice(o.dice).flat + o.flat + o.sizes.length;
+  const high = low + o.sizes.reduce((v,n) => v+n-1,0);
+  const bounds = high > low ? `${Math.max(0,low)} à ${Math.max(0,high)}${high > 1 ? ' dégâts' : ' dégât'} hors critique` : 'Valeur fixe';
+  const effects = (a.effets || []).map(r => {
+    const bad = _bstRiderBad(r,o);
+    return `<li><b>${_esc(text.riderWhen(r))}</b><span>${_esc(text.riderWhat(r))}</span>
+      ${r.js?.stat && hitFx(r.k).save ? `<small>${_esc(text.jsTxt(r.js))}</small>` : ''}
+      <small class="${bad ? 'bst-ae-bad':''}">${bad ? `Déclenchement impossible : ${_esc(bad)}.` : `${_esc(fmtP(odds(r,o).p))} des essais`}</small></li>`;
+  }).join('');
+  return `<h3>${_esc(a.nom || 'Attaque sans nom')}</h3>
+    <p>${_esc(_bstAttackRange(a))} · ${a.format === 'magique' ? 'Magique':'Physique'} · ${_esc(_bstUsageTxt(a.usage) || 'À volonté')}</p>
+    <div class="bst-prob"><span>${o.auto ? 'Touche automatique' : `Toucher ${_bstSgn(o.bonus)}`}</span><b>${_esc(fmtP(hit))}</b></div>
+    <div class="bst-prob-track" aria-hidden="true"><div style="width:${hit*100}%"></div></div>
+    <small>${o.auto ? 'Pas de dé de toucher' : `Contre CA ${o.ca} · dont ${_esc(fmtP(crit))} de critiques`}</small>
+    <div class="bst-prob"><span>${_esc(a.degats ? type : 'Sans dégâts de base')}</span><b>${_esc(resolved.dmg)}</b></div>
+    ${a.degats ? `${resolved.parts ? `<small>${_esc(resolved.parts)}</small>` : ''}<small>${bounds}</small>` : ''}
+    ${effects ? `<ul>${effects}</ul>` : ''}`;
+}
+
+function _bstLab(c,a) {
+  const target = _bstTgt();
+  return `<aside class="bst-lab">
+    <div class="bst-side-label">${icon('sword')} Simulation</div>
+    <div data-bst-sim>${_bstSimulation(c,a)}</div>
+    <div class="bst-target">
+      <label>CA cible<input type="number" aria-label="CA de la cible d’essai" data-bst-action="tgtSet" data-bst-on="input" data-k="ca" value="${target.ca}"></label>
+      <label>Bonus de sauvegarde<input type="number" aria-label="Bonus de sauvegarde de la cible" data-bst-action="tgtSet" data-bst-on="input" data-k="js" value="${target.js}"></label>
+    </div>
+    <button type="button" class="bst-control" data-bst-action="armeTest" data-id="${_esc(c.id)}" data-aid="${_esc(a.id)}"${_bstDiceValid(a) ? '':' disabled'}>Tester l’attaque</button>
+    <output class="bst-ae-testres" aria-live="polite"></output>
+    <small>Essai local, sans capacités conditionnelles ni défenses de la cible.</small>
+  </aside>`;
+}
+
+function _bstRefreshSimulation(c,a) {
+  const panel = document.querySelector('.bst-pn-drawer');
+  const results = panel?.querySelector('[data-bst-sim]');
+  if (!results || !a) return;
+  results.innerHTML = _bstSimulation(c,a);
+  const valid = _bstDiceValid(a);
+  panel.querySelector('[data-bst-action="armeTest"]').disabled = !valid;
+  panel.querySelector('[data-f="degats"]').setAttribute('aria-invalid', String(!valid));
+  const help = panel.querySelector('#bst-dice-help');
+  help.classList.toggle('bst-ae-bad', !valid);
+  const hint = valid ? _bstDiceHint : _bstDiceError;
+  if (help.textContent !== hint) help.textContent = hint;
+  _bstShowSaveState();
+  panel.querySelector('.bst-ae-testres').textContent = '';
+  panel.querySelectorAll('[data-rodds]').forEach((host,idx) => {
+    const rider = a.effets?.[idx];
+    if (rider) host.innerHTML = _bstRiderOddsShort(c,a,rider);
+  });
+}
+
+function _bstRenderArmeRow(a, c) {
+  const cid = _esc(c.id), aid = _esc(a.id);
+  const u = a.usage || { k:'volonte' };
   const inA = `data-bst-action="saveArmes" data-bst-on="input" data-id="${cid}"`;
   const chA = `data-bst-action="saveArmes" data-bst-on="change" data-id="${cid}"`;
-  const statSel = (f, v, withNone) => `<select class="bst-ae-tok" data-f="${f}" ${chA}>${(withNone ? [['none', '—']] : []).concat(_BST_STAT_OPTIONS.map(s => [s.key, s.short])).map(([k, l]) =>
-    `<option value="${k}"${k === (v || (withNone ? 'none' : 'force')) ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
-  const typeSel = `<select class="bst-ae-tok" data-f="damageTypeId" ${chA}>${(STORE.damageTypes || []).map(t =>
-    `<option value="${t.id}"${(a.damageTypeId || 'physique') === t.id ? ' selected' : ''}>${_esc(t.label)}</option>`).join('')}</select>`;
-  const seg = (action, opts, cur) => `<div class="bst-ae-seg">${opts.map(([k, l]) =>
-    `<button type="button" class="${cur === k ? 'on' : ''}" data-bst-action="${action}" data-id="${cid}" data-aid="${a.id}" data-v="${k}">${_esc(l)}</button>`).join('')}</div>`;
-  const usageV = u.k === 'recharge'
-    ? `<input type="number" class="bst-ae-tok" value="${u.v ?? 5}" data-bst-action="usageV" data-bst-on="input" data-id="${cid}" data-aid="${a.id}"><span class="bst-ae-mut">–6 au d6</span>`
-    : u.k === 'combat'
-      ? `<input type="number" class="bst-ae-tok" value="${u.v ?? 1}" data-bst-action="usageV" data-bst-on="input" data-id="${cid}" data-aid="${a.id}"><span class="bst-ae-mut">×/combat</span>` : '';
-  return `<div class="bst-arme-card open" data-arme-id="${a.id || ''}">
-    <input type="hidden" data-f="format" value="${_esc(a.format || 'physique')}">
-    <input class="bst-ae-name" data-f="nom" value="${_esc(a.nom || '')}" placeholder="Nom de l’attaque" ${inA}>
-    <div class="bst-ae-form">
-      <span class="bst-ae-l">Toucher</span>
-      <div class="bst-ae-s">${a.toucherAuto
-        ? '<span class="bst-ae-mut">automatique</span>'
-        : `${statSel('toucherStat', a.toucherStat || a.degatsStat)}<span>+</span><input type="number" class="bst-ae-tok" data-f="toucherFlat" value="${a.toucherFlat ?? ''}" placeholder="0" ${inA}><span class="bst-ae-eq">=</span><b class="bst-ae-res" data-ae-hit>${_bstSgn(r.hit || 0)}</b>`}
-        <label class="bst-ae-ck"><input type="checkbox" data-bst-action="armeAuto" data-bst-on="change" data-id="${cid}" data-aid="${a.id}" data-f="toucherAuto"${a.toucherAuto ? ' checked' : ''}>sans jet</label></div>
-      <span class="bst-ae-l">Dégâts</span>
-      <div class="bst-ae-s"><input class="bst-ae-tok dice" data-f="degats" value="${_esc(a.degats || '')}" placeholder="1d6" ${inA}><span>+</span>${statSel('degatsStat', a.degatsStat, true)}<span>+</span><input type="number" class="bst-ae-tok" data-f="degatsFlat" value="${a.degatsFlat ?? ''}" placeholder="0" ${inA}>${typeSel}<span class="bst-ae-eq">=</span><b class="bst-ae-res" data-ae-dmg>${_esc(r.dmg || '—')}</b></div>
-      <span class="bst-ae-l">Portée</span>
-      <div class="bst-ae-s"><input class="bst-ae-tok wide" data-f="portee" value="${_esc(a.portee || '')}" placeholder="contact, 9 m…" ${inA}>${seg('armeFmt', [['physique', 'Physique'], ['magique', 'Magique']], a.format || 'physique')}</div>
-      <span class="bst-ae-l">Usage</span>
-      <div class="bst-ae-s">${seg('usageSet', [['volonte', 'À volonté'], ['recharge', 'Recharge'], ['combat', 'Par combat']], u.k)}${usageV}</div>
+  const statSel = (f, v) => `<select data-f="${f}" ${chA}>${_BST_STAT_OPTIONS.map(s =>
+    `<option value="${s.key}"${s.key === (v || 'force') ? ' selected' : ''}>${_esc(s.label)}${s.key === 'none' ? '' : ` (${_bstSgn(_bstMod(c,s.key))})`}</option>`).join('')}</select>`;
+  const currentType = a.damageTypeId || 'physique';
+  const types = [...(STORE.damageTypes || [])];
+  if (!types.some(t => t.id === currentType)) types.push({ id:currentType, label:currentType });
+  const typeSel = `<select data-f="damageTypeId" ${chA}>${types.map(t =>
+    `<option value="${_esc(t.id)}"${currentType === t.id ? ' selected' : ''}>${_esc(t.label)}</option>`).join('')}</select>`;
+  const seg = (action, opts, cur) => `<div class="bst-ae-seg">${opts.map(([k,l]) =>
+    `<button type="button" aria-pressed="${cur === k}" data-bst-action="${action}" data-id="${cid}" data-aid="${aid}" data-f="format" data-v="${k}">${_esc(l)}</button>`).join('')}</div>`;
+  return `<div class="bst-arme-card bst-builder" data-arme-id="${aid}">
+    <label class="bst-builder-name">Nom de l’attaque<input class="bst-ae-name" data-f="nom" value="${_esc(a.nom || '')}" placeholder="Ex. Souffle de givre" ${inA}></label>
+    <div class="bst-field-grid">
+      <label>Portée en cases<input type="number" min="1" step="1" data-f="portee" value="${_esc(parseInt(a.portee) || 1)}" ${inA}></label>
+      <div><span>Nature</span>${seg('armeFmt',[['physique','Physique'],['magique','Magique']],a.format || 'physique')}</div>
     </div>
-    <div class="bst-ae-blk">
-      <div class="bst-ae-bh"><b>Effets sur la cible</b><small>quand ce coup porte</small></div>
-      ${(a.effets || []).map((rr, j) => _bstRiderEditor(c, a, rr, j)).join('')}
-      ${_bstRiderMenuAid === a.id ? _bstRiderMenuHtml(c, a) : `<div class="bst-ae-addrow"><button type="button" class="bst-ae-add" data-bst-action="addRider" data-i="-1" data-id="${cid}" data-aid="${a.id}">＋ Ajouter un effet</button><button type="button" class="bst-ae-fb bst-ae-tpllink" data-bst-action="riderMenu" data-aid="${a.id}" title="Partir d'un modèle">✨ modèles</button></div>`}
-      ${(a.effets || []).length ? `<div class="bst-ae-s bst-ae-tgt"><span>% contre CA</span><input type="number" class="bst-ae-tok" data-bst-action="tgtSet" data-bst-on="change" data-k="ca" value="${tgt.ca}"><span>· JS</span><input type="number" class="bst-ae-tok" data-bst-action="tgtSet" data-bst-on="change" data-k="js" value="${tgt.js}"></div>` : ''}
-    </div>
-    <label class="bst-ae-field"><span class="bst-ae-l">Note MJ</span><textarea class="bst-ae-note" data-f="info" rows="2" placeholder="Précision libre, non automatisée." ${inA}>${_esc(a.info || '')}</textarea></label>
-    <div class="bst-ae-test"><button type="button" class="bst-ae-fb" data-bst-action="armeTest" data-id="${cid}" data-aid="${a.id}">⚄ Jet d’essai</button>${_bstTest[a.id] ? `<span class="bst-ae-testres">${_bstTestLine(_bstTest[a.id])}</span>` : '<span class="bst-ae-mut">simule une attaque sur une cible type</span>'}</div>
+    <section>
+      <div class="bst-ae-bh"><b>Toucher</b><label class="bst-ae-ck"><input type="checkbox" data-bst-action="armeAuto" data-bst-on="change" data-id="${cid}" data-aid="${aid}" data-f="toucherAuto"${a.toucherAuto ? ' checked':''}>Automatique</label></div>
+      ${a.toucherAuto ? '<p class="bst-ae-hint">Aucun jet de toucher. Les effets sur critique ne pourront pas se déclencher.</p>' : `<div class="bst-field-grid">
+        <label>Caractéristique${statSel('toucherStat',a.toucherStat || a.degatsStat)}</label>
+        <label>Bonus fixe<input type="number" data-f="toucherFlat" value="${_esc(a.toucherFlat ?? 0)}" ${inA}></label></div>`}
+    </section>
+    <section>
+      <div class="bst-ae-bh"><b>Dégâts de base</b></div>
+      <div class="bst-field-grid damage">
+        <label>Dés<input data-f="degats" aria-invalid="${!_bstDiceValid(a)}" aria-describedby="bst-dice-help" value="${_esc(_bstDrawer?.invalidDice ?? a.degats ?? '')}" placeholder="Aucun" ${inA}></label>
+        <label>Caractéristique${statSel('degatsStat',a.degatsStat)}</label>
+        <label>Bonus fixe<input type="number" data-f="degatsFlat" value="${_esc(a.degatsFlat ?? 0)}" ${inA}></label>
+        <label>Type${typeSel}</label>
+      </div>
+      <p class="bst-ae-hint${_bstDiceValid(a) ? '' : ' bst-ae-bad'}" id="bst-dice-help" role="status">${_bstDiceValid(a) ? _bstDiceHint : _bstDiceError}</p>
+    </section>
+    <section>
+      <div class="bst-ae-bh"><b>Utilisation</b></div>
+      <div class="bst-availability">${seg('usageSet',[['volonte','À volonté'],['recharge','Recharge'],['combat','Par combat']],u.k)}
+        ${u.k === 'volonte' ? '' : `<label>${u.k === 'recharge' ? 'Seuil sur 1d6' : 'Utilisations'}
+          <input type="number" min="1" ${u.k === 'recharge' ? 'max="6"' : ''} value="${_esc(u.v ?? 1)}" data-bst-action="usageV" data-bst-on="change" data-id="${cid}" data-aid="${aid}"></label>`}
+      </div>
+    </section>
+    <section class="bst-ae-blk">
+      <div class="bst-ae-bh"><b>Effets sur la cible</b>
+        <button type="button" class="bst-control" data-bst-action="riderMenu" data-aid="${aid}" aria-expanded="${_bstRiderMenuAid === a.id}">${icon('book')} Modèles</button></div>
+      ${(a.effets || []).map((r,j) => _bstRiderEditor(c, a, r, j)).join('')}
+      ${_bstRiderMenuAid === a.id ? _bstRiderMenuHtml(c, a) : `<button type="button" class="bst-ae-add" data-bst-action="addRider" data-i="-1" data-id="${cid}" data-aid="${aid}">${icon('plus')} Ajouter un effet</button>`}
+    </section>
+    <label class="bst-ae-field"><span class="bst-ae-l">Note du MJ</span><textarea class="bst-ae-note" data-f="info" rows="2" placeholder="Indication libre, sans effet automatique." ${inA}>${_esc(a.info || '')}</textarea></label>
   </div>`;
 }
 
 // Ajoute une attaque vide (hérite portée/format/type de la dernière), l'ouvre.
-function _bstAddArme(cid) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const armes = Array.isArray(c.armesNaturelles) ? [...c.armesNaturelles] : [];
-  const last = armes[armes.length - 1];
-  const a = { id: _bstUuid(), nom: '', degats: '1d6', degatsStat: 'force', degatsFlat: 0, toucherStat: 'force', toucherFlat: 0, toucherAuto: false,
-    portee: last?.portee || 'contact', format: last?.format || 'physique', damageTypeId: last?.damageTypeId || 'physique', info: '' };
-  armes.push(a); c.armesNaturelles = armes; _bstArmeOpen.add(a.id);
-  _bstDrawer = { cid, kind: 'arme', id: a.id };
-  _bstQueueSave(cid, { armesNaturelles: armes });
+function _bstOldAttacks(c, attacks, summary = false) {
+  const name = fmtPlural(attacks.length,'attaque');
+  return `<div class="bst-elns">
+    ${attacks.map(a => `<div class="bst-eln bst-old-attack">
+      <span class="bst-eln-t"><b>${_esc(a.nom)}</b><span class="bst-eln-line">${_bstArmeLine(c,a)}</span></span>
+    </div>`).join('')}</div>
+    ${summary ? '' : `<p class="bst-attack-hint">Ces attaques de l’ancien Bestiaire sont utilisées en jeu. Reprends-les pour les modifier ou en ajouter, sans perdre les formules existantes.</p>
+    <button type="button" class="bst-control" data-bst-action="keepAttacks" data-id="${_esc(c.id)}">${icon('edit')} Reprendre ${name}</button>`}`;
+}
+
+async function _bstKeepAttacks(id) {
+  const c = _bstCreature(id), visit = _bstVisit;
+  if (!c || !_isAdminView() || !legacyAttacks(c).length) return;
+  if (!await confirmModal('Les formules et les bonus actuels seront repris tels quels, sans ajouter de bonus de caractéristique.',
+    { title:'Reprendre les attaques dans l’éditeur ?', confirmLabel:'Reprendre' })) return;
+  const current = _bstCreature(id);
+  if (!current || STORE.activeId !== id || visit !== _bstVisit || !_isAdminView()) return;
+  if (!_bstSame(c.attaques,current.attaques) || current.armesNaturelles?.length) {
+    showNotif('Cette créature a changé. Vérifie ses attaques avant de réessayer.', 'error');
+    return;
+  }
+  // Les anciennes lignes sans dégâts n’étaient pas jouées : ne pas les effacer.
+  _bstQueueSave(id, { armesNaturelles:legacyAttacks(current), attaques:current.attaques.filter(a => !a?.degats) });
   _bstResyncPanel();
+}
+
+function _bstAddArme(cid) {
+  const c = _bstCreature(cid); if (!c) return;
+  const last = c.armesNaturelles?.at(-1);
+  const a = { id: _bstUuid(), nom: '', degats: '1d6', degatsStat: 'force', degatsFlat: 0, toucherStat: 'force', toucherFlat: 0, toucherAuto: false,
+    portee: parseInt(last?.portee) || 1, format: last?.format || 'physique', damageTypeId: last?.damageTypeId || 'physique', info: '' };
+  _bstNewRow(cid,'arme',a);
 }
 // Crée une arme naturelle depuis un gabarit (ARMES_TPL) : jouable en un clic.
 function _bstAddArmeFromTpl(cid, i) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstCreature(cid); if (!c) return;
   const tpl = ARMES_TPL[i]; if (!tpl) return;
-  const armes = Array.isArray(c.armesNaturelles) ? [...c.armesNaturelles] : [];
   const a = { degatsFlat: 0, toucherFlat: 0, toucherAuto: false, info: '', ...jsonClone(tpl.a), id: _bstUuid() };
   a.toucherStat = a.toucherStat || a.degatsStat || 'force';
   // Replie le type de dégâts sur un type existant de la base si le gabarit en cite un absent.
   const types = STORE.damageTypes || [];
   if (!types.some(t => t.id === a.damageTypeId)) a.damageTypeId = types[0]?.id || 'physique';
-  armes.push(a); c.armesNaturelles = armes; _bstArmeOpen.add(a.id);
-  _bstDrawer = { cid, kind: 'arme', id: a.id };
-  _bstQueueSave(cid, { armesNaturelles: armes });
-  _bstResyncPanel();
+  _bstNewRow(cid,'arme',a);
 }
 function _bstDupArme(cid, aid) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  if (_bstDrawer?.invalidDice != null) { _bstFocusDice(); return; }
+  const c = _bstCreature(cid); if (!c) return;
   const src = (c.armesNaturelles || []).find(a => a.id === aid); if (!src) return;
   const cp = { ...jsonClone(src), id: _bstUuid(), nom: `${src.nom || 'Attaque'} (bis)` };
-  const arr = [...c.armesNaturelles]; arr.splice(arr.indexOf(src) + 1, 0, cp);
-  c.armesNaturelles = arr; _bstArmeOpen.add(cp.id);
-  _bstDrawer = { cid, kind: 'arme', id: cp.id };
-  _bstQueueSave(cid, { armesNaturelles: arr });
-  _bstResyncPanel();
-}
-// Déplier / replier une carte SANS re-render (préserve focus et scroll).
-function _bstToggleArme(cid, aid) {
-  const open = _bstArmeOpen.has(aid);
-  if (open) _bstArmeOpen.delete(aid); else _bstArmeOpen.add(aid);
-  const card = document.querySelector(`.bst-arme-card[data-arme-id="${aid}"]`);
-  if (card) {
-    card.classList.toggle('open', !open);
-    const btn = card.querySelector('.bst-arme-more');
-    if (btn) { btn.textContent = !open ? '⌃ replier' : '⌄ régler le détail'; btn.setAttribute('aria-expanded', String(!open)); }
-  }
-}
-function _bstRemoveArme(cid, btn) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const aid = btn?.dataset?.aid || btn?.closest?.('.bst-arme-card')?.dataset.armeId;
-  c.armesNaturelles = (c.armesNaturelles || []).filter(a => a.id !== aid);
-  _bstArmeOpen.delete(aid);
-  if (_bstDrawer?.kind === 'arme' && _bstDrawer.id === aid) _bstDrawer = null;
-  if (cid === _bstActionsCreatureId && !c.armesNaturelles.find(a => a.id === _bstActionsArmeIdCtx)) {
-    _bstActionsArmeIdCtx = c.armesNaturelles[0]?.id || null;
-  }
-  _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
-  _bstResyncPanel();
+  _bstNewRow(cid,'arme',cp);
 }
 
-// Persistance des armes : scrape TOUTES les cartes (champs toujours présents dans
-// le DOM, tiroir masqué par CSS) → contrat inchangé. Patche en place la ligne
-// résolue de la carte éditée pour ne pas re-render pendant la saisie.
-function _bstSaveArmes(cid, srcEl) {
-  const host = document.getElementById(`bst-p-armes-${cid}`);
-  if (!host) return;
-  const rows = [...host.querySelectorAll('.bst-arme-card')];
-  const c = STORE.creatures.find(x => x.id === cid);
-  // Les sous-objets effets/usage ne sont PAS dans le scrape DOM : on les repêche
-  // en mémoire (par id) pour ne pas les perdre à chaque frappe des champs plats.
-  const prevById = Object.fromEntries((c?.armesNaturelles || []).map(x => [x.id, x]));
-  const scraped = rows.map(r => {
-    const flatD = parseInt(r.querySelector('[data-f=degatsFlat]')?.value);
-    const flatT = parseInt(r.querySelector('[data-f=toucherFlat]')?.value);
-    const prev = prevById[r.dataset.armeId] || {};
-    return {
-      id:          r.dataset.armeId || _bstUuid(),
-      nom:         r.querySelector('[data-f=nom]')?.value?.trim() || '',
-      degats:      r.querySelector('[data-f=degats]')?.value?.trim() || '',
-      degatsStat:  r.querySelector('[data-f=degatsStat]')?.value || 'force',
-      degatsFlat:  Number.isFinite(flatD) ? flatD : 0,
-      toucherStat: r.querySelector('[data-f=toucherStat]')?.value || 'force',
-      toucherFlat: Number.isFinite(flatT) ? flatT : 0,
-      toucherAuto: r.querySelector('[data-f=toucherAuto]')?.checked || false,
-      portee:      r.querySelector('[data-f=portee]')?.value?.trim() || '',
-      format:      r.querySelector('[data-f=format]')?.value || 'physique',
-      damageTypeId: r.querySelector('[data-f=damageTypeId]')?.value || 'physique',
-      info:        r.querySelector('[data-f=info]')?.value?.trim() || '',
-      ...(Array.isArray(prev.effets) && prev.effets.length ? { effets: prev.effets } : {}),
-      ...(prev.usage && prev.usage.k && prev.usage.k !== 'volonte' ? { usage: prev.usage } : {}),
-    };
-  }).filter(a => a.nom || a.degats);
-  // Vue fiche = toutes les cartes présentes → remplace (contrat inchangé). Tiroir =
-  // une seule carte → fusionne par id pour ne pas perdre les autres armes.
-  let armes = scraped;
-  if (c && rows.length < (c.armesNaturelles || []).length) {
-    const byId = Object.fromEntries(scraped.map(a => [a.id, a]));
-    armes = (c.armesNaturelles || []).map(a => byId[a.id] || a);
-  }
-  if (c) c.armesNaturelles = armes;
-  _bstQueueSave(cid, { armesNaturelles: armes });
-  if (cid === _bstActionsCreatureId && !armes.find(a => a.id === _bstActionsArmeIdCtx)) {
-    _bstActionsArmeIdCtx = armes[0]?.id || null;
-  }
-  // Patch en place : ligne résolue + rappel des dés + jet de dégâts de la carte éditée.
-  const card = srcEl?.closest?.('.bst-arme-card');
-  if (card && c) {
-    const a = armes.find(x => x.id === card.dataset.armeId);
-    if (a) {
-      const line = card.querySelector(`[data-arme-line="${a.id}"]`); if (line) line.innerHTML = _bstArmeLine(c, a);
-      const dref = card.querySelector('.bst-arme-dref'); if (dref) dref.textContent = a.degats || '—';
-      const brk = card.querySelector(`[data-arme-brk="${a.id}"]`); if (brk) brk.textContent = _bstResolveArme(c, a).parts || '—';
-      const chk = card.querySelector('.bst-arme-chk'); if (chk) chk.classList.toggle('on', a.toucherAuto);
-      // Éditeur v6 : résultats « = +4 » (toucher) et « = 2d8+4 » (dégâts) en direct.
-      const rr = _bstResolveArme(c, a);
-      const hitEl = card.querySelector('[data-ae-hit]'); if (hitEl) hitEl.textContent = _bstSgn(rr.hit || 0);
-      const dmgEl = card.querySelector('[data-ae-dmg]'); if (dmgEl) dmgEl.textContent = rr.dmg || '—';
+// Un seul champ change à la fois. Ne pas reconstruire l’arme en relisant les
+// contrôles visibles : le mode automatique masque le toucher sans l’effacer.
+function _bstSaveArmes(cid, el) {
+  const c = _bstEditorCreature(cid);
+  const aid = el.closest('.bst-arme-card')?.dataset.armeId;
+  const a = c?.armesNaturelles?.find(x => x.id === aid);
+  const field = el.dataset.f;
+  if (!a || !['nom','degats','degatsStat','degatsFlat','toucherStat','toucherFlat','portee','format','damageTypeId','info'].includes(field)) return;
+  if (field === 'degats') {
+    // Conserver la saisie partielle dans le tiroir, y compris si un réglage
+    // redessine le formulaire. L’auto-enregistrement ne voit que la valeur valide.
+    if (_bstDrawer?.id !== aid) return;
+    const formula = attackDiceInput(el.value);
+    if (formula === null) {
+      _bstDrawer.invalidDice = el.value;
+      _bstRefreshSimulation(c,a);
+      return;
     }
-  }
+    delete _bstDrawer.invalidDice;
+    if (formula === a.degats) { _bstRefreshSimulation(c,a); return; }
+    a.degats = formula;
+  } else if (field === 'portee') a.portee = Math.max(1,parseInt(el.value) || 1);
+  else a[field] = field === 'format' ? el.dataset.v : el.type === 'number' ? (parseInt(el.value) || 0) : el.value.trim();
+  _bstSaveEditedRow(cid,{ armesNaturelles:c.armesNaturelles });
+  _bstRefreshSimulation(c,a);
 }
 
 // ── Actions A2a : usage + effets à l'impact (mutent la mémoire + _bstQueueSave) ──
 function _bstUsageSet(cid, aid, k) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
   const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a) return;
   if (k === 'volonte') delete a.usage;
   else a.usage = { k, v: a.usage?.k === k ? a.usage.v : (USAGE.find(x => x.k === k)?.def ?? 1) };
-  _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
+  _bstSaveEditedRow(cid, { armesNaturelles: c.armesNaturelles });
   _bstResyncPanel();
 }
-function _bstUsageV(cid, aid, v) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a || !a.usage) return;
-  a.usage.v = parseInt(v) || 0;
-  _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
+function _bstUsageV(cid,aid,el) {
+  const c = _bstEditorCreature(cid);
+  const a = c?.armesNaturelles?.find(x => x.id === aid);
+  if (!a?.usage) return;
+  const count = Math.max(1,parseInt(el.value) || 1);
+  a.usage.v = a.usage.k === 'recharge' ? Math.min(6,count) : count;
+  el.value = a.usage.v;
+  _bstSaveEditedRow(cid,{ armesNaturelles:c.armesNaturelles });
+  _bstRefreshSimulation(c,a);
 }
 // Galerie de modèles d'effet à l'impact — option SECONDAIRE, ouverte à la demande
 // (le flux principal « ＋ Ajouter un effet » pose un effet vide directement éditable).
 function _bstRiderMenuHtml(c, a) {
-  const tpls = RIDER_TPL.map((x, i) => `<button type="button" class="bst-ae-tpl" data-bst-action="addRider" data-i="${i}" data-id="${c.id}" data-aid="${a.id}"><b>${_esc(x.lbl)}</b><small>${_esc((ON.find(o => o.k === x.r.quand)?.sh || x.r.quand) + ' · ' + hitFx(x.r.k).lbl)}</small></button>`).join('');
-  return `<div class="bst-ae-gal"><div class="bst-ae-bh"><b>Choisir un modèle</b><button type="button" class="bst-ae-cancel" data-bst-action="riderMenu" data-aid="${a.id}">Annuler</button></div>
-    <div class="bst-ae-tpls">${tpls}<button type="button" class="bst-ae-tpl blank" data-bst-action="addRider" data-i="-1" data-id="${c.id}" data-aid="${a.id}"><b>Vide</b><small>à régler soi-même</small></button></div></div>`;
+  const tpls = RIDER_TPL.map((x, i) => `<button type="button" class="bst-ae-tpl" data-bst-action="addRider" data-i="${i}" data-id="${_esc(c.id)}" data-aid="${_esc(a.id)}"><b>${_esc(x.lbl)}</b><small>${_esc((ON.find(o => o.k === x.r.quand)?.sh || x.r.quand) + ' · ' + hitFx(x.r.k).lbl)}</small></button>`).join('');
+  return `<div class="bst-ae-gal"><div class="bst-ae-bh"><b>Choisir un modèle</b><button type="button" class="bst-ae-cancel" data-bst-action="riderMenu" data-aid="${_esc(a.id)}">Annuler</button></div>
+    <div class="bst-ae-tpls">${tpls}<button type="button" class="bst-ae-tpl blank" data-bst-action="addRider" data-i="-1" data-id="${_esc(c.id)}" data-aid="${_esc(a.id)}"><b>Vide</b><small>à régler soi-même</small></button></div></div>`;
 }
 function _bstAddRider(cid, aid, i) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
   const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a) return;
   const r = i >= 0
     ? jsonClone(RIDER_TPL[i].r)
     : { quand: 'touche', k: 'etat', ...jsonClone(hitFx('etat').def) };
   a.effets = [...(a.effets || []), r];
   _bstRiderMenuAid = null;
-  _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
+  _bstSaveEditedRow(cid, { armesNaturelles: c.armesNaturelles });
   _bstResyncPanel();
 }
 function _bstRmRider(cid, aid, j) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
   const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a) return;
   (a.effets || []).splice(j, 1);
   if (!a.effets.length) delete a.effets;
-  _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
+  _bstSaveEditedRow(cid, { armesNaturelles: c.armesNaturelles });
   _bstResyncPanel();
 }
 // Édition d'un champ d'effet. Select = changement de structure → re-render ; input
 // (nombre/dés) → mutation + patch du seul décompte de %, le champ garde son focus.
 function _bstSaveRider(el) {
   const cid = el.dataset.id, aid = el.dataset.aid, j = parseInt(el.dataset.j);
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
   const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a) return;
   const r = (a.effets || [])[j]; if (!r) return;
   const path = el.dataset.rf;
@@ -744,20 +793,19 @@ function _bstSaveRider(el) {
     Object.keys(r).forEach(kk => { if (!['quand', 'k', 'marge'].includes(kk)) delete r[kk]; });
     Object.assign(r, jsonClone(hitFx(raw).def || {}));
   } else r[path] = raw;
-  _bstQueueSave(cid, { armesNaturelles: c.armesNaturelles });
+  _bstSaveEditedRow(cid, { armesNaturelles: c.armesNaturelles });
   if (el.tagName === 'SELECT') { _bstResyncPanel(); return; }
-  const host = document.querySelector(`[data-rodds="${aid}:${j}"]`);
-  if (host) host.innerHTML = _bstRiderOddsShort(c, a, r);
+  _bstRefreshSimulation(c,a);
 }
 // Jet d'essai ⚄ : un tirage contre la cible type. Le bonus critique vient de la
 // VRAIE formule de l'aventure (calcCriticalEffectTotal), injectée en hook pur.
 function _bstRunTest(cid, aid) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
+  const a = (c.armesNaturelles || []).find(x => x.id === aid); if (!a || !_bstDiceValid(a)) return;
   const o = _bstAtkCtx(c, a);
   o.critTotal = (args) => calcCriticalEffectTotal(args);
-  _bstTest[aid] = testAttack(o);
-  _bstResyncPanel();
+  const output = document.querySelector('.bst-ae-testres');
+  if (output) output.innerHTML = _bstTestLine(testAttack(o));
 }
 // Résultat compact d'un jet d'essai ⚄ (pour l'éditeur d'attaque).
 function _bstTestLine(res) {
@@ -772,7 +820,7 @@ function _bstTestLine(res) {
   if (res.hit) {
     parts.push(`<b>${res.dmg}</b> dégât${res.dmg > 1 ? 's' : ''}`);
     (res.fired || []).forEach(o => {
-      const lbl = hitFx(o.r.k)?.lbl || o.r.k;
+      const lbl = _esc(hitFx(o.r.k)?.lbl || o.r.k);
       parts.push(o.save ? `${lbl} : JS ${o.save.ok ? `réussi${o.applied ? ' (½)' : ' → annulé'}` : 'raté'}` : `${lbl}${o.bonus ? ` +${o.bonus}` : ''}`);
     });
   }
@@ -797,7 +845,7 @@ const _bstPvThTxt = (c, q) => { const max = +c.pvMax || 0; if (!max) return 'PV 
 // Une rangée d'effet « Alors » (toujours dépliée, style éditeur d'attaque v6).
 function _bstTraitFxRow(c, t, ti, fi, T) {
   const f = (t.fx || [])[fi]; if (!f) return '';
-  const base = `data-id="${c.id}" data-ti="${ti}" data-fi="${fi}"`;
+  const base = `data-id="${_esc(c.id)}" data-ti="${ti}" data-fi="${fi}"`;
   const sel = (fl, opts, v) => `<select class="bst-ae-tok" data-bst-action="saveFx" data-bst-on="change" data-ff="${fl}" ${base}>${opts.map(([k, l]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
   const num = (fl, v) => `<input type="number" class="bst-ae-tok" value="${_esc(v ?? '')}" data-bst-action="saveFx" data-bst-on="input" data-ff="${fl}" ${base}>`;
   const dice = (fl, v, ph) => `<input class="bst-ae-tok dice" value="${_esc(v ?? '')}" placeholder="${ph}" data-bst-action="saveFx" data-bst-on="input" data-ff="${fl}" ${base}>`;
@@ -819,7 +867,7 @@ function _bstTraitFxRow(c, t, ti, fi, T) {
     riposte:     () => `${dice('f', f.f, '1d4')}${sel('type', types(), f.type)}`,
     explose:     () => `${dice('f', f.f, '3d6')}${sel('type', types(), f.type)}<span>à</span>${num('rayon', f.rayon)}<span>case(s)</span>`,
   }[f.k];
-  const saufRow = f.k === 'regen' ? `<div class="bst-ae-s">${(STORE.damageTypes || []).map(d => `<button type="button" class="bst-ae-mini${(f.sauf || []).includes(d.id) ? ' on' : ''}" data-bst-action="traitSauf" data-id="${c.id}" data-ti="${ti}" data-fi="${fi}" data-t="${d.id}">${_esc(d.label)}</button>`).join('')}</div>` : '';
+  const saufRow = f.k === 'regen' ? `<div class="bst-ae-s">${(STORE.damageTypes || []).map(d => `<button type="button" class="bst-ae-mini${(f.sauf || []).includes(d.id) ? ' on' : ''}" data-bst-action="traitSauf" data-id="${_esc(c.id)}" data-ti="${ti}" data-fi="${fi}" data-t="${d.id}">${_esc(d.label)}</button>`).join('')}</div>` : '';
   const hasJs = ['impact', 'aura', 'explose'].includes(f.k);
   const half = f.k !== 'impact';
   const on = !!f.js?.stat;
@@ -832,11 +880,29 @@ function _bstTraitFxRow(c, t, ti, fi, T) {
     <button type="button" class="bst-ae-x" data-bst-action="rmFx" ${base} title="Retirer cet effet" aria-label="Retirer">×</button>
   </div>`;
 }
+function _bstTraitPreview(t) {
+  const T = _bstTxtOf(), tag = traitTag(t);
+  const effects = t.fx || [];
+  return `<div class="bst-side-label">${icon('spell')} En jeu</div>
+    <h3>${_esc(t.nom || 'Capacité sans nom')}</h3>
+    ${t.quand ? `<p>${_esc(T.whenTxt(t.quand))}</p>` : ''}
+    ${effects.length ? `<ul>${effects.map(f => `<li><b>${_esc(T.tfxTxt(f))}</b></li>`).join('')}</ul>` : ''}
+    ${t.usages ? `<p>${fmtPlural(t.usages,'utilisation')} par combat</p>` : ''}
+    ${_bstTraitDesc(t) ? `<p class="bst-preview-quote">${_esc(_bstTraitDesc(t))}</p>` : ''}
+    <div class="bst-trait-mode">${t.quand && !effects.length ? '<strong>Sans effet</strong><small>Choisis un effet pour activer ce déclencheur en jeu.</small>' :
+      `<strong>${_BST_TRAIT_TAG[tag][0]}</strong><small>${_BST_TRAIT_TAG[tag][1]}</small>`}</div>`;
+}
+
+function _bstUpdateTraitPreview(t) {
+  const host = document.querySelector('[data-bst-trait-preview]');
+  if (host) host.innerHTML = _bstTraitPreview(t);
+}
+
 function _bstTraitCard(c, t, ti, T) {
   const q = t.quand, w = q ? whenDef(q.k) : null, fx = t.fx || [];
-  const base = `data-id="${c.id}" data-ti="${ti}"`;
+  const base = `data-id="${_esc(c.id)}" data-ti="${ti}"`;
   const optQ = (x) => `<option value="${x.k}"${q?.k === x.k ? ' selected' : ''}>${_esc(x.lbl)}</option>`;
-  const qSel = `<select class="bst-ae-tok" data-bst-action="saveWhen" data-bst-on="change" data-wf="k" ${base}><option value=""${!q ? ' selected' : ''}>Texte seul (aucune règle)</option><optgroup label="Tant que… (continu)">${WHEN.filter(x => x.fam === 'mod').map(optQ).join('')}</optgroup><optgroup label="Quand… (déclencheur)">${WHEN.filter(x => x.fam === 'evt').map(optQ).join('')}</optgroup></select>`;
+  const qSel = `<select aria-label="Déclencheur de la capacité" class="bst-ae-tok" data-bst-action="saveWhen" data-bst-on="change" data-wf="k" ${base}><option value=""${!q ? ' selected' : ''}>Texte seul (aucune règle)</option><optgroup label="Tant que… (continu)">${WHEN.filter(x => x.fam === 'mod').map(optQ).join('')}</optgroup><optgroup label="Quand… (déclencheur)">${WHEN.filter(x => x.fam === 'evt').map(optQ).join('')}</optgroup></select>`;
   const wSel = (f, opts, v) => `<select class="bst-ae-tok" data-bst-action="saveWhen" data-bst-on="change" data-wf="${f}" ${base}>${opts.map(([k, l]) => `<option value="${k}"${String(k) === String(v ?? '') ? ' selected' : ''}>${_esc(l)}</option>`).join('')}</select>`;
   const wNum = (f, v) => `<input type="number" class="bst-ae-tok" value="${_esc(v ?? '')}" data-bst-action="saveWhen" data-bst-on="input" data-wf="${f}" ${base}>`;
   let qp = '';
@@ -846,130 +912,100 @@ function _bstTraitCard(c, t, ti, T) {
   else if (q?.k === 'touchee') qp = wSel('portee', [['contact', 'au contact'], ['toute', 'par toute attaque']], q.portee);
   const hint = !q ? 'Rien d’automatique : seul le texte s’affiche.' : (w.fam === 'mod' ? 'Actif tant que la condition est vraie.' : 'Se déclenche à ce moment-là.') + (w.ask ? ' Le VTT le proposera au MJ, qui confirme.' : '');
   const left = q ? fxAllowed(q.k).filter(f => !fx.some(x => x.k === f.k)) : [];
-  const addFx = (q && left.length) ? `<select class="bst-ae-add bst-ae-addfx" data-bst-action="addFxPick" data-bst-on="change" ${base}><option value="">＋ Ajouter un effet</option>${left.map(f => `<option value="${f.k}">${_esc(f.lbl)}</option>`).join('')}</select>` : '';
-  const cross = fx.some(f => f.k === 'avantage' || f.k === 'desavantage') ? `<div class="bst-tr-cross">Ceci change <b>ses</b> jets d’attaque à elle. Pour un avantage/désavantage à <b>ceux qui l’attaquent</b>, c’est une défense. <button type="button" class="bst-lnk" data-bst-action="gotoDef" data-id="${c.id}">Régler dans « Quand on l’attaque » ›</button></div>` : '';
-  return `<div class="bst-tr-card">
-    <input class="bst-ae-name" value="${_esc(t.nom || '')}" placeholder="Nom de la capacité" data-bst-action="saveTrait" data-bst-on="input" data-tf="nom" ${base}>
+  const addFx = (q && left.length) ? `<select aria-label="Ajouter un effet à la capacité" class="bst-ae-add bst-ae-addfx" data-bst-action="addFxPick" data-bst-on="change" ${base}><option value="">${fx.length ? '＋ Ajouter un effet' : 'Choisir un effet…'}</option>${left.map(f => `<option value="${f.k}">${_esc(f.lbl)}</option>`).join('')}</select>` : '';
+  const cross = fx.some(f => f.k === 'avantage' || f.k === 'desavantage') ? `<div class="bst-tr-cross">Ce réglage modifie les jets de la créature. <button type="button" class="bst-lnk" data-bst-action="gotoDef" data-id="${_esc(c.id)}">Régler ceux de ses adversaires dans Défenses</button></div>` : '';
+  return `<div class="bst-tr-card bst-builder">
+    <label class="bst-builder-name">Nom de la capacité<input class="bst-ae-name" value="${_esc(t.nom || '')}" placeholder="Nom de la capacité" data-bst-action="saveTrait" data-bst-on="input" data-tf="nom" ${base}></label>
     <div class="bst-ae-form">
-      <span class="bst-ae-l">Quand</span><div class="bst-ae-s">${qSel}${qp}</div>
+      <span class="bst-ae-l">Déclencheur</span><div class="bst-ae-s">${qSel}${qp}</div>
       <span></span><p class="bst-ae-hint">${_esc(hint)}</p>
-      ${q && w.fam === 'evt' ? `<span class="bst-ae-l">Limite</span><div class="bst-ae-s"><input type="number" class="bst-ae-tok" value="${t.usages ?? ''}" placeholder="∞" data-bst-action="saveUses" data-bst-on="input" ${base}><span>× par combat</span><span class="bst-ae-mut">vide = illimité</span></div>` : ''}
+      ${q && w.fam === 'evt' ? `<span class="bst-ae-l">Limite</span><div class="bst-ae-s"><input type="number" aria-label="Utilisations par combat" min="1" class="bst-ae-tok" value="${t.usages ?? ''}" placeholder="∞" data-bst-action="saveUses" data-bst-on="input" ${base}><span>× par combat</span><span class="bst-ae-mut">vide = illimité</span></div>` : ''}
     </div>
-    ${q ? `<div class="bst-ae-blk"><div class="bst-ae-bh"><b>Alors</b></div>${fx.map((f, fi) => _bstTraitFxRow(c, t, ti, fi, T)).join('')}${addFx}</div>${cross}` : ''}
+    ${q ? `<div class="bst-ae-blk"><div class="bst-ae-bh"><b>Effets</b></div>${fx.map((f, fi) => _bstTraitFxRow(c, t, ti, fi, T)).join('')}${addFx}</div>${cross}` : ''}
     <label class="bst-ae-field"><span class="bst-ae-l">Texte affiché</span><textarea class="bst-ae-note" data-bst-action="saveTrait" data-bst-on="input" data-tf="desc" rows="2" placeholder="La règle en clair ou une phrase d’ambiance." ${base}>${_esc(_bstTraitDesc(t))}</textarea></label>
   </div>`;
 }
 // Menu de modèles de traits (prêts à l'emploi) + trait libre.
 function _bstTraitMenuHtml(c, T) {
-  return `<div class="bst-rmenu" role="menu">${TRAIT_TPL.map((x, i) => {
+  return `<div class="bst-rmenu">${TRAIT_TPL.map((x, i) => {
     const t = x.t, tag = traitTag(t);
     const sub = (t.fx || []).length ? `${_esc(T.whenTxt(t.quand || { k: 'toujours' }))} → ${_esc((t.fx || []).map(f => T.tfxTxt(f)).join(' + '))}` : 'Trait purement descriptif.';
-    return `<button type="button" class="bst-rmi" role="menuitem" data-bst-action="addTrait" data-i="${i}" data-id="${c.id}"><b>${_esc(x.lbl)}${tag !== 'txt' ? ` <span class="bst-ttag ${tag}">${_BST_TRAIT_TAG[tag][0]}</span>` : ''}</b><span>${sub}</span></button>`;
+    return `<button type="button" class="bst-rmi" data-bst-action="addTrait" data-i="${i}" data-id="${_esc(c.id)}"><b>${_esc(x.lbl)}${tag !== 'txt' ? ` <span class="bst-ttag ${tag}">${_BST_TRAIT_TAG[tag][0]}</span>` : ''}</b><span>${sub}</span></button>`;
   }).join('')}</div>`;
 }
 
 // ── Mutations A3 (mutent la mémoire + _bstQueueSave, comme les riders) ──────────
 function _bstTraitArr(c) { return Array.isArray(c.traits) ? c.traits : []; }
 function _bstAddTrait(cid, i) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstCreature(cid); if (!c) return;
   const tpl = i >= 0 ? TRAIT_TPL[i] : TRAIT_TPL[TRAIT_TPL.length - 1]; // dernier = « Trait libre »
+  if (!tpl) return;
   const t = jsonClone(tpl.t);
-  c.traits = [..._bstTraitArr(c), t];
+  if (tpl === TRAIT_TPL.at(-1)) t.nom = '';
   _bstTraitMenuCid = null;
-  _bstDrawer = { cid, kind: 'trait', ti: c.traits.length - 1 };
-  _bstQueueSave(cid, { traits: c.traits });
-  _bstResyncPanel();
-}
-function _bstRmTrait(cid, ti) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const arr = [..._bstTraitArr(c)]; arr.splice(ti, 1); c.traits = arr;
-  if (_bstTraitEd?.cid === cid) _bstTraitEd = null;
-  if (_bstDrawer?.kind === 'trait' && _bstDrawer.cid === cid) _bstDrawer = null;
-  _bstQueueSave(cid, { traits: arr });
-  _bstResyncPanel();
+  _bstNewRow(cid,'trait',t);
 }
 // Nom / description : saisie libre → mutation + save, PAS de resync (focus gardé).
 function _bstSaveTraitField(el) {
-  const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return;
+  const c = _bstEditorCreature(el.dataset.id); if (!c) return;
   const t = _bstTraitArr(c)[parseInt(el.dataset.ti)]; if (!t) return;
   if (el.dataset.tf === 'nom') t.nom = el.value;
   else { t.description = el.value; delete t.desc; } // stockage historique = `description`
-  _bstQueueSave(el.dataset.id, { traits: c.traits });
+  _bstSaveEditedRow(el.dataset.id, { traits: c.traits });
+  _bstUpdateTraitPreview(t);
 }
-function _bstEdWhen(cid, ti) {
-  _bstTraitEd = (_bstTraitEd?.k === 'when' && _bstTraitEd.ti === ti && _bstTraitEd.cid === cid) ? null : { cid, ti, k: 'when' };
-  _bstResyncPanel();
-}
-function _bstEdFx(cid, ti, fi) {
-  _bstTraitEd = (_bstTraitEd?.k === 'fx' && _bstTraitEd.ti === ti && _bstTraitEd.fi === fi && _bstTraitEd.cid === cid) ? null : { cid, ti, k: 'fx', fi };
-  _bstResyncPanel();
-}
-function _bstEdClose() { _bstTraitEd = null; _bstResyncPanel(); }
-// « + lui donner un effet » : pose un déclencheur « En permanence » + un premier
-// effet compatible, et ouvre son éditeur.
-function _bstGiveFx(cid, ti) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const t = _bstTraitArr(c)[ti]; if (!t) return;
-  if (!t.quand) t.quand = { k: 'toujours' };
-  const first = fxAllowed(t.quand.k)[0] || tfxDef('rd');
-  t.fx = [{ k: first.k, ...jsonClone(first.def || {}) }];
-  _bstTraitEd = { cid, ti, k: 'fx', fi: 0 };
-  _bstQueueSave(cid, { traits: c.traits });
-  _bstResyncPanel();
-}
-function _bstAddFx(cid, ti) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const t = _bstTraitArr(c)[ti]; if (!t) return;
-  const allowed = fxAllowed(t.quand?.k);
-  const first = allowed[0] || tfxDef('rd');
-  t.fx = [...(t.fx || []), { k: first.k, ...jsonClone(first.def || {}) }];
-  _bstTraitEd = { cid, ti, k: 'fx', fi: t.fx.length - 1 };
-  _bstQueueSave(cid, { traits: c.traits });
-  _bstResyncPanel();
-}
-// Ajout d'un effet CHOISI (select) : rien n'est posé tant qu'un type n'est pas pris.
 function _bstAddFxPick(cid, ti, k) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
   const t = _bstTraitArr(c)[ti]; if (!t || !k) return;
-  const def = tfxDef(k);
+  const def = fxAllowed(t.quand?.k).find(x => x.k === k);
+  if (!def || t.fx?.some(f => f.k === k)) return;
   t.fx = [...(t.fx || []), { k, ...jsonClone(def.def || {}) }];
-  _bstTraitEd = { cid, ti, k: 'fx', fi: t.fx.length - 1 };
-  _bstQueueSave(cid, { traits: c.traits });
+  _bstSaveEditedRow(cid, { traits: c.traits });
   _bstResyncPanel();
 }
 function _bstRmFx(cid, ti, fi) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
   const t = _bstTraitArr(c)[ti]; if (!t) return;
   (t.fx || []).splice(fi, 1);
   if (!t.fx.length) delete t.fx;
-  if (_bstTraitEd?.k === 'fx' && _bstTraitEd.ti === ti && _bstTraitEd.fi === fi) _bstTraitEd = null;
-  _bstQueueSave(cid, { traits: c.traits });
+  _bstSaveEditedRow(cid, { traits: c.traits });
   _bstResyncPanel();
 }
 // Édition d'un champ du déclencheur. Select = structure → resync ; nombre → patch
 // jauge + libellé du bouton (focus préservé).
-function _bstSaveWhen(el) {
-  const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return;
+async function _bstSaveWhen(el) {
+  const c = _bstEditorCreature(el.dataset.id); if (!c) return;
   const ti = parseInt(el.dataset.ti), t = _bstTraitArr(c)[ti]; if (!t) return;
   const path = el.dataset.wf, raw = el.type === 'number' ? (parseInt(el.value) || 0) : el.value;
   if (path === 'k') {
-    if (!raw) { delete t.quand; t.fx = []; delete t.usages; } // « Texte seul » : plus aucune règle
-    else {
-      t.quand = { k: raw, ...jsonClone(whenDef(raw).def || {}) };
-      const ok = fxAllowed(raw);
-      t.fx = (t.fx || []).filter(f => ok.some(x => x.k === f.k)); // ne garder que les effets compatibles
-      if (!t.fx.length && ok[0]) t.fx = [{ k: ok[0].k, ...jsonClone(ok[0].def || {}) }]; // sinon un premier effet d'office
-      if (whenDef(raw).fam === 'mod') delete t.usages; // « Tant que… » = continu, pas de limite
+    const allowed = raw ? fxAllowed(raw) : [];
+    const effects = t.fx || [];
+    const compatible = f => allowed.some(x => x.k === f.k);
+    const removed = effects.filter(f => !compatible(f)).map(f => tfxDef(f.k).lbl);
+    const clearUses = !raw || whenDef(raw).fam === 'mod';
+    if (clearUses && t.usages) removed.push('limite par combat');
+    if (removed.length) {
+      // Ne pas substituer un effet arbitraire lorsqu'un déclencheur change.
+      el.value = t.quand?.k || '';
+      const visit = _bstVisit, drawer = _bstDrawer;
+      const ok = await confirmModal(`Ces réglages sont incompatibles et seront retirés : ${removed.join(', ')}.`,
+        { title:'Changer le déclencheur ?', confirmLabel:'Changer' });
+      if (!ok || drawer !== _bstDrawer || visit !== _bstVisit || !_isAdminView() || _bstEditorCreature(c.id)?.traits?.[ti] !== t) return;
     }
+    if (raw) t.quand = { k:raw, ...jsonClone(whenDef(raw).def || {}) };
+    else delete t.quand;
+    t.fx = effects.filter(compatible);
+    if (clearUses) delete t.usages;
   } else { const q = t.quand || (t.quand = { k: 'toujours' }); q[path] = raw; }
-  _bstQueueSave(el.dataset.id, { traits: c.traits });
+  _bstSaveEditedRow(el.dataset.id, { traits: c.traits });
   if (el.tagName === 'SELECT') { _bstResyncPanel(); return; }
   if (t.quand?.k === 'pv') { const mut = el.closest('.bst-ae-s')?.querySelector('.bst-ae-mut'); if (mut) mut.textContent = _bstPvThTxt(c, t.quand); }
+  _bstUpdateTraitPreview(t);
 }
 // Édition d'un champ d'effet. Select = structure → resync ; nombre/dés → patch de
 // la pastille concernée + aperçu de l'éditeur (focus préservé).
 function _bstSaveFx(el) {
-  const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return;
+  const c = _bstEditorCreature(el.dataset.id); if (!c) return;
   const ti = parseInt(el.dataset.ti), fi = parseInt(el.dataset.fi), t = _bstTraitArr(c)[ti]; if (!t) return;
   const f = (t.fx || [])[fi]; if (!f) return;
   const path = el.dataset.ff, raw = el.type === 'number' ? (parseInt(el.value) || 0) : el.value;
@@ -980,28 +1016,17 @@ function _bstSaveFx(el) {
     Object.keys(f).forEach(kk => { if (kk !== 'k') delete f[kk]; });
     Object.assign(f, jsonClone(tfxDef(raw).def || {}));
   } else f[path] = raw;
-  _bstQueueSave(el.dataset.id, { traits: c.traits });
+  _bstSaveEditedRow(el.dataset.id, { traits: c.traits });
   if (el.tagName === 'SELECT') { _bstResyncPanel(); return; }
-  const T = _bstTxtOf(), card = el.closest('.bst-tr');
-  const chip = card?.querySelector(`.bst-tfxc[data-fi="${fi}"]`);
-  if (chip) chip.childNodes[0].nodeValue = T.tfxTxt(f) + ' ';
-  const sum = el.closest('.bst-ride')?.querySelector('.bst-tedf span'); if (sum) sum.textContent = T.tfxTxt(f);
-}
-function _bstTraitUses(cid, ti, d) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
-  const t = _bstTraitArr(c)[ti]; if (!t) return;
-  const next = Math.max(0, (t.usages || 0) + d);
-  if (next) t.usages = next; else delete t.usages;
-  _bstQueueSave(cid, { traits: c.traits });
-  _bstResyncPanel();
+  _bstUpdateTraitPreview(t);
 }
 function _bstTraitSauf(cid, ti, fi, typeId) {
-  const c = STORE.creatures.find(x => x.id === cid); if (!c) return;
+  const c = _bstEditorCreature(cid); if (!c) return;
   const f = (_bstTraitArr(c)[ti]?.fx || [])[fi]; if (!f) return;
   const set = new Set(f.sauf || []);
   set.has(typeId) ? set.delete(typeId) : set.add(typeId);
   f.sauf = [...set];
-  _bstQueueSave(cid, { traits: c.traits });
+  _bstSaveEditedRow(cid, { traits: c.traits });
   _bstResyncPanel();
 }
 function _bstTraitMenu(cid) {
@@ -1012,9 +1037,8 @@ function _bstTraitMenu(cid) {
 function _beastSearchText(c = {}) {
   if (!_isAdminView()) {
     // Une recherche joueur ne révèle ni le butin ni les capacités du MJ.
-    const notes = STORE.tracker[c.id] || {};
-    return [c.nom, c.type, c.environnement, c.description, c.rang, c.niveau, notes.notes, notes.description,
-      ...Object.values(notes.deductions || {}).filter(value => typeof value === 'string')].filter(Boolean).join(' ');
+    return [c.nom, c.type, c.environnement, c.description, c.rang, c.niveau,
+      playerTerms(c,STORE.tracker[c.id],STORE.damageTypes || [])].filter(Boolean).join(' ');
   }
   const condLbl = id => (STORE.conditions || []).find(x => x.id === id)?.label || id || '';
   const dtypeLbl = id => (STORE.damageTypes || []).find(t => t.id === id)?.label || id || '';
@@ -1028,10 +1052,10 @@ function _beastSearchText(c = {}) {
       }).join(' ')
     : '';
   const actions = Array.isArray(c.actions)
-    ? c.actions.map(a => [a.nom, a.noyau].filter(Boolean).join(' ')).join(' ')
+    ? c.actions.map(a => [a.nom, a.noyau, a.effet, a.info].filter(Boolean).join(' ')).join(' ')
     : '';
   const traits = Array.isArray(c.traits)
-    ? c.traits.map(t => [t.nom, t.description, t.quand?.k,
+    ? c.traits.map(t => [t.nom, t.description, t.desc, t.quand?.k,
         ...(Array.isArray(t.fx) ? t.fx.map(fxTxt) : [])].filter(Boolean).join(' ')).join(' ')
     : '';
   const butins = Array.isArray(c.butins)
@@ -1048,6 +1072,7 @@ function _beastSearchText(c = {}) {
     c.niveau,
     c.dangerositeXp,
     armes,
+    !c.armesNaturelles?.length && Array.isArray(c.attaques) ? c.attaques.map(a => a?.nom).join(' ') : '',
     actions,
     traits,
     butins,
@@ -1056,17 +1081,23 @@ function _beastSearchText(c = {}) {
 
 function _beastAlerts(c) {
   const alerts = [];
-  const hasActions = [c.actions, c.armesNaturelles].some(list => Array.isArray(list) && list.length > 0);
-  const hasLoot = Array.isArray(c.butins) && c.butins.length > 0;
+  const hasActions = [c.actions, c.armesNaturelles].some(list => Array.isArray(list) && list.length > 0)
+    || (Array.isArray(c.attaques) && c.attaques.some(a => a?.degats));
+  const hasLoot = !!c.or || Array.isArray(c.butins) && c.butins.length > 0;
   if (!String(c.nom || '').trim() || /^nouvelle cr/i.test(String(c.nom || ''))) alerts.push({ key:'name', label:'nom', level:'hard' });
   if (!(parseInt(c.pvMax) > 0)) alerts.push({ key:'pv', label:'PV', level:'hard' });
   if (!(parseInt(c.ca) > 0)) alerts.push({ key:'ca', label:'CA', level:'hard' });
   if (!hasActions) alerts.push({ key:'actions', label:'action', level:'hard' });
   if (!c.imageUrl) alerts.push({ key:'image', label:'image', level:'soft' });
   if (!hasLoot) alerts.push({ key:'loot', label:'butin', level:'soft' });
-  // Effets à l'impact mal configurés (rider qui ne partira jamais) — module partagé.
-  (c.armesNaturelles || []).forEach(a => beastAttackRiderWarnings(a)
-    .forEach(w => alerts.push({ key:w.key, label:w.lbl, level:'soft' })));
+  // Une alerte par attaque. Les réglages facultatifs (image, butin) ne
+  // masquent jamais un problème que le MJ rencontrera effectivement en jeu.
+  for (const a of c.armesNaturelles || []) {
+    const name = a.nom || 'Attaque';
+    const issue = attackDiceInput(a.degats) === null ? `${name} : formule de dégâts invalide`
+      : beastAttackRiderWarnings(a)[0]?.lbl;
+    if (issue) alerts.push({ key:'attack', label:issue, name, aid:a.id, level:'hard' });
+  }
   return alerts;
 }
 
@@ -1084,11 +1115,13 @@ function _beastMatchesPrep(c, prep = STORE.filterPrep) {
     case 'todo': return _beastHardAlerts(c).length > 0;   // injouable (blocage dur)
     case 'incomplete': return _beastAlerts(c).length > 0;
     case 'hidden': return !!c.hidden;
-    case 'noted': return _bstCarnetPct(c).filled > 0;
-    case 'unknown': return !_bstCarnetPct(c).filled;
+    case 'pinned':   return STORE.pins.includes(c.id);
+    case 'noted':    return _bstCarnetPct(c).filled > 0 || !!STORE.tracker[c.id]?.notes?.trim();
+    case 'unknown':  return !_beastMatchesPrep(c, 'noted');
+    case 'complete': return _bstCarnetPct(c).pct === 100;
     case 'visible': return !c.hidden;
-    case 'loot': return Array.isArray(c.butins) && c.butins.length > 0;
-    case 'noAction': return !(Array.isArray(c.actions) && c.actions.length > 0);
+    case 'loot': return !!c.or || (Array.isArray(c.butins) && c.butins.length > 0);
+    case 'noAction': return _beastHardAlerts(c).some(a => a.key === 'actions');
     default: return true;
   }
 }
@@ -1101,7 +1134,7 @@ function _beastMatchesFilters(c, { search = STORE.searchVal, type = STORE.filter
   const matchSearch = !q || _searchIncludes(_beastSearchText(c), search);
   const matchType = !fType || _norm(c.type) === fType;
   const matchRang = !fRang || _norm(c.rang || _defaultRankId()) === fRang;
-  return matchSearch && matchType && matchRang && _beastMatchesPrep(c, prep);
+  return (!STORE.filterPlace || (c.environnement || '').trim() === STORE.filterPlace) && matchSearch && matchType && matchRang && _beastMatchesPrep(c, prep);
 }
 
 // ── Carnet joueur : complétion (calcul pur dans shared/bestiary-carnet.js) ──
@@ -1110,21 +1143,13 @@ function _beastMatchesFilters(c, { search = STORE.searchVal, type = STORE.filter
 // (tracker.relGuess = { faiblesses:[ids], resistances:[…], immunites:[…], absorptions:[…] }),
 // jamais dans la créature. Le joueur devine ; le MJ garde la vérité.
 function _bstRelGuess(cid) { return carnetRelGuess(STORE.tracker[cid]); }
-function _bstPlayerRelOf(cid, tid) {
-  const g = _bstRelGuess(cid);
-  return _BST_REL_SEG.find(s => s.k && (g[s.k] || []).includes(tid)) || _BST_REL_SEG.find(s => !s.k);
-}
 function _bstSetPlayerRel(el) {
-  if (_isAdminView() || !_bstTrackerLoaded) return;
-  const { id, t: tid, k: key } = el.dataset;
-  if (!STORE.tracker[id]) STORE.tracker[id] = {};
-  const g = STORE.tracker[id].relGuess && typeof STORE.tracker[id].relGuess === 'object'
-    ? STORE.tracker[id].relGuess : (STORE.tracker[id].relGuess = {});
-  _BST_REL_KEYS.forEach(k => { g[k] = (Array.isArray(g[k]) ? g[k] : []).filter(x => x !== tid); });
-  if (key) (g[key] = g[key] || []).push(tid);
-  _saveTracker();
-  _bstResyncPanel();            // reflète les segments + l'anneau (scroll préservé)
-  _bstReplaceCard(id);          // anneau de carnet sur la vignette
+  const { id,t } = el.dataset;
+  if (_isAdminView() || !_bstTrackerLoaded || id !== STORE.activeId) return;
+  const entry = STORE.tracker[id] ||= {};
+  entry.relGuess = changeInteraction(_bstRelGuess(id),t,el.value);
+  _bstStyleRule(el);
+  _saveTracker(id,{relGuess:entry.relGuess});
 }
 
 function _bstStatDefined(c, statKey) { return parseInt(c[BST_STAT_FIELD[statKey]]) > 0; }
@@ -1135,13 +1160,6 @@ function _bstIsCertain(cid, key, scope) { return carnetIsCertain(STORE.tracker[c
 function _bstCarnetPct(c) { return carnetProgress(c, STORE.tracker[c.id]); }
 function _bstCarnetColor(p) {
   return p >= 80 ? 'var(--emerald)' : p >= 35 ? 'var(--amber)' : p > 0 ? 'var(--ember)' : 'var(--text-dim)';
-}
-function _bstRing(pct, size = 30, sw = 3) {
-  const r = (size - sw) / 2, C = 2 * Math.PI * r;
-  return `<span class="bst-ring" style="--kc:${_bstCarnetColor(pct)};width:${size}px;height:${size}px">
-    <svg width="${size}" height="${size}"><circle class="bg" cx="${size / 2}" cy="${size / 2}" r="${r}"/>
-    <circle class="fg" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct / 100)}"/></svg>
-    <b>${pct}</b></span>`;
 }
 function _bstHighlight(nom) {
   const q = _norm(STORE.searchVal).trim();
@@ -1169,13 +1187,14 @@ function _bstPlayerAvatar(p, size = 22) {
 // d'aventure pendant l'attente (1,2 s) n'envoie plus le patch dans la nouvelle
 // cible (créature de même id écrasée, ou écriture refusée et édition perdue).
 const _bstPending = new Map(); // clé → { adventureId, col, id, patch }
+const _bstSending = new Map();
 let _bstSaveTimer = null;
 const _bstCol = () => STORE.currentCol || 'bestiary';
 const _bstPendingKey = id => `${getCurrentAdventureId()}/${_bstCol()}/${id}`;
 // Édition en attente dans le bestiaire affiché (une attente ailleurs ne doit
 // pas faire ignorer le premier instantané du bestiaire ouvert ensuite).
-const _bstHasPendingHere = () => [..._bstPending.values()]
-  .some(entry => entry.adventureId === getCurrentAdventureId() && entry.col === _bstCol());
+const _bstHasPendingHere = () => [..._bstPending.values(),..._bstSending.values()]
+  .some(entry => entry.adventureId === getCurrentAdventureId() && entry.col === _bstCol() && !entry.failed);
 
 function _bstOptimisticPatch(id, patch = {}) {
   const idx = STORE.creatures.findIndex(c => c.id === id);
@@ -1187,38 +1206,117 @@ function _bstOptimisticPatch(id, patch = {}) {
 // sans _render global → pas de saut de scroll ni de perte de focus panneau.
 function _bstReplaceCard(id) {
   const c = STORE.creatures.find(x => x.id === id);
-  const el = document.querySelector(`.bst-bc[data-beast-id="${id}"]`);
+  const el = document.querySelector(`.bst-bc[data-beast-id="${CSS.escape(id)}"]`);
   if (c && el) el.outerHTML = _renderCard(c);
 }
 
-function _bstFlushSaves() {
-  if (_bstHasPendingHere()) {
-    // Une seule sérialisation par salve, pas une par frappe (portraits inclus).
-    _bstRenderSig = _bstSig();
-    _bstRefreshStatus();
+function _bstShowSaveState() {
+  const host = document.querySelector('.bst-pn [data-bst-save-state]');
+  if (!host) return;
+  const admin = _isAdminView();
+  const key = _bstPendingKey(STORE.activeId);
+  const pending = admin ? _bstPending.get(key) : STORE.trackerWrites.get(_bstTrackerUid());
+  const invalid = admin && _bstDrawer?.invalidDice != null;
+  const status = pending?.failed ? 'failed' : invalid ? 'invalid'
+    : pending || (admin && _bstSending.has(key)) ? 'saving' : 'saved';
+  host.hidden = !admin && status === 'saved';
+  if (host.dataset.status === status) return;
+  host.dataset.status = status;
+  host.title = status === 'failed' ? 'Échec de l’enregistrement : réessayer' : '';
+  if (status === 'failed') {
+    host.innerHTML = `<button type="button" class="bst-control" data-bst-action="retrySave"
+      title="Échec de l’enregistrement" aria-label="Réessayer l’enregistrement">${icon('retry')}<span>Réessayer</span></button>`;
+  } else if (status === 'invalid') {
+    host.title = 'La formule de dégâts n’est pas enregistrée';
+    host.innerHTML = `${icon('edit')}<span>Formule à corriger</span>`;
+  } else {
+    const label = status === 'saving' ? 'Enregistrement…' : 'Enregistré';
+    host.innerHTML = `${icon(status === 'saving' ? 'more' : 'check')}<span>${label}</span>`;
+    host.title = label;
   }
-  const entries = [..._bstPending.values()];
-  _bstPending.clear();
-  entries.forEach(({ adventureId, col, id, patch }) => {
-    updateInAdventureCol(adventureId, col, id, patch)
-      .then(() => {
-        if (adventureId !== getCurrentAdventureId() || col !== _bstCol()) return;
-        // La saisie a pu continuer le temps de recevoir la réponse du serveur.
-        if (_bstPending.has(_bstPendingKey(id))) return;
-        const idx = STORE.creatures.findIndex(c => c.id === id);
-        if (idx >= 0) Object.assign(STORE.creatures[idx], patch);
-      })
-      .catch(notifySaveError);
+}
+
+function _bstRetrySave(key) {
+  const pending = _bstPending.get(key);
+  if (!pending?.failed || !_isAdminView() || pending.scope !== STORE.scope || key !== _bstPendingKey(pending.id)) return;
+  pending.failed = false;
+  _bstFlushSaves();
+}
+
+async function _bstSend(key, entry) {
+  if (_bstSending.has(key)) return;
+  _bstPending.delete(key);
+  entry.patch = jsonClone(entry.patch);
+  const { adventureId, col, id, patch } = entry;
+  _bstSending.set(key,entry);
+  try {
+    entry.write = updateInAdventureCol(adventureId, col, id, patch);
+    await entry.write;
+  } catch (error) {
+    // Une saisie plus récente est prioritaire. Sans autre saisie, laisser le
+    // MJ relancer l'envoi : aucune boucle de réécriture en cas de refus.
+    const queued = _bstPending.get(key);
+    if (!entry.discarded && entry.scope === STORE.scope) {
+      _bstPending.set(key, {
+        ...entry, ...queued, failed:!queued, ready:!!queued?.ready,
+        patch:{ ...patch, ...queued?.patch },
+      });
+      if (!queued && (STATE.currentPage !== 'bestiaire' || STORE.activeId !== id || !_isAdminView())) showNotif(
+        'Fiche non enregistrée. Réessaie avant de recharger la page.', 'error', {
+        duration:8000, link:{ label:'Réessayer', onClick:() => _bstRetrySave(key) },
+      });
+    }
+    console.warn('[bestiary] enregistrement',error);
+  } finally {
+    _bstSending.delete(key);
+    const queued = _bstPending.get(key);
+    if (queued?.ready && !queued.failed) void _bstSend(key,queued);
+    _bstShowSaveState();
+    _bstDrainLive();
+  }
+  if (adventureId !== getCurrentAdventureId() || col !== _bstCol()) return;
+  if (!entry.discarded && patch.actions && !_bstPending.has(key) && !_bstSending.has(key)) {
+    document.dispatchEvent(new CustomEvent('bestiary:creature-updated',{detail:{id,patch}}));
+  }
+}
+
+function _bstFlushSaves() {
+  if (_bstHasPendingHere()) _bstRefreshStatus();
+  _bstPending.forEach((entry,key) => {
+    if (entry.failed) return;
+    if (_bstSending.has(key)) entry.ready = true;
+    else void _bstSend(key,entry);
   });
+  _bstShowSaveState();
 }
 
 function _bstQueueSave(id, patch) {
+  if (_bstIsDraft(id)) {
+    const draft = _bstDraft();
+    if (!draft || draft.saving || !_isAdminView()) return;
+    Object.assign(draft.data, patch);
+    draft.dirty = true;
+    _bstScheduleDraft(draft);
+    _bstUpdateGuide(draft.data);
+    return;
+  }
+  // Référence stable des pions déjà sur la table. Le décalage d'une
+  // rencontre ne doit jamais être réécrit dans les carnets des joueurs.
+  if ('ca' in patch && _bstCol() === 'bestiary') {
+    const current = _bstCreature(id);
+    if (current && current.caOrigin == null && current.ca !== patch.ca) {
+      patch = { ...patch, caOrigin:current.ca ?? 10 };
+    }
+  }
   _bstOptimisticPatch(id, patch);
+  if (patch.nom !== undefined || patch.pvMax !== undefined || patch.ca !== undefined) _bstUpdateGuide(_bstCreature(id));
   const key = _bstPendingKey(id);
   _bstPending.set(key, {
     adventureId: getCurrentAdventureId(), col: _bstCol(), id,
+    scope:STORE.scope,
     patch: { ...(_bstPending.get(key)?.patch || {}), ...patch },
   });
+  _bstShowSaveState();
   clearTimeout(_bstSaveTimer);
   _bstSaveTimer = setTimeout(_bstFlushSaves, 1200);
 }
@@ -1233,7 +1331,8 @@ function _bstUpdateNum(id, field, val) {
   _bstPatchCardBasics(id);
 }
 function _bstToggleHidden(id) {
-  const c = STORE.creatures.find(x => x.id === id);
+  if (!_isAdminView()) return;
+  const c = _bstCreature(id);
   if (!c) return;
   const next = !c.hidden;
   c.hidden = next;
@@ -1243,6 +1342,7 @@ function _bstToggleHidden(id) {
 
 function _bstPatchHiddenUi(id) {
   _bstReplaceCard(id);
+  _bstRefreshStatus();
   if (STORE.activeId === id) _syncActivePanel();   // chip du héros + '· cachée'
 }
 
@@ -1258,16 +1358,16 @@ function _bstPatchCardBasics(id) {
 
 // Caracs : sauve + recalcule le modificateur affichÃ©
 function _bstUpdateCarac(id, key, val) {
-  _bstQueueSave(id, { [key]: parseInt(val) || 0 });
+  _bstQueueSave(id, { [key]: Number.isFinite(parseInt(val)) ? parseInt(val) : null });
   const n = parseInt(val);
   let txt = '', cls = 'zero';
   if (!isNaN(n)) {
-    const m = Math.floor((n - 10) / 2);
+    const m = getModFromScore(n);
     txt = modStr(m);
     cls = m > 0 ? 'pos' : m < 0 ? 'neg' : 'zero';
   }
-  const modEl = document.querySelector(`[data-bst-mod="${id}-${key}"]`);
-  if (modEl) { modEl.textContent = txt; modEl.className = `bst-carac-mod ${cls}`; }
+  const modEl = document.querySelector(`[data-bst-mod="${CSS.escape(id)}-${CSS.escape(key)}"]`);
+  if (modEl) { modEl.textContent = txt; modEl.className = cls; }
 }
 
 // Changement de rang : sauve + met Ã  jour cartes + panneau (couleurs + label)
@@ -1277,168 +1377,218 @@ function _bstSelectRangPanel(id, rang) {
   if (STORE.activeId === id) _syncActivePanel();
 }
 
-// Lecture + save d'un tableau dynamique (traits / butins) depuis le panneau.
-// Les attaques sont gÃ©rÃ©es via `actions` + `armesNaturelles` ailleurs.
-function _bstSaveArr(id, type) {
-  const container = document.getElementById(`bst-p-${type}-${id}`);
-  if (!container) return;
-  const rows = [...container.querySelectorAll('.bst-p-row')];
-  // butins : objets boutique. Préserve la dénorm (nom/image) existante du butin
-  // pour ne pas la perdre quand l'utilisateur modifie juste qte/chance avant que
-  // le cache boutique soit chargé.
-  const items = getCachedCollection('shop') || [];
-  const creature = STORE.creatures.find(x => x.id === id);
-  const prev    = Array.isArray(creature?.butins) ? creature.butins : [];
-  const prevById = Object.fromEntries(prev.filter(b => b.itemId).map(b => [b.itemId, b]));
-  const arr = rows.map(row => {
-    const itemId = row.querySelector('[data-f=itemId]')?.value || '';
-    const ref    = itemId ? items.find(x => x.id === itemId) : null;
-    const prevB  = itemId ? prevById[itemId] : null;
-    return {
-      itemId,
-      nom:      ref?.nom   || prevB?.nom   || '',
-      image:    ref?.image || ref?.imageUrl || prevB?.image || '',
-      quantite: row.querySelector('[data-f=qte]')?.value?.trim()    || '',
-      chance:   row.querySelector('[data-f=chance]')?.value?.trim() || '',
-    };
-  }).filter(b => b.itemId);
-  _bstQueueSave(id, { [type]: arr });
-  _bstSyncLootInfo(creature);
+// Butin MJ : édition par ligne. La boutique n'est chargée qu'à l'ouverture du
+// sélecteur. Les fiches existantes restent consultables avec leur copie du nom.
+function _bstLootBounds(value, floor = 0) {
+  const lo = Math.max(floor,rollLootFormula(value,{ minimum:true }));
+  const hi = Math.max(floor,rollLootFormula(value,{ maximum:true }));
+  return lo === hi ? String(lo) : `${lo} à ${hi}`;
 }
 
-function _bstRemovePanelRow(id, type, btn) {
-  const row = btn?.closest?.('.bst-p-row');
-  if (!row) return;
-  row.remove();
-  _bstSaveArr(id, type);
+function _bstLootIdentity(b, items) {
+  const ref = items?.find(x => x.id === b.itemId);
+  const nom = ref?.nom || b.nom || 'Objet lié';
+  const src = ref?.image || ref?.imageUrl || b.image;
+  const rar = ref?.rarete || b.rarete;
+  const orphan = items && !ref && b.itemId;
+  const detail = orphan ? 'Absent de la boutique' : !b.itemId && !b.id ? 'Objet libre' : rar ? _rareteLabel(rar) || rar : '';
+  return `<span class="bst-loot-name">
+    ${src ? `<img loading="lazy" decoding="async" src="${_esc(src)}" alt="">` : icon('loot')}
+    <span><b>${_esc(nom)}</b>${detail ? `<small style="--loot-rank:${orphan ? 'var(--crimson)' : _rareteColor(rar)}">${_esc(detail)}</small>` : ''}</span>
+  </span>`;
 }
 
-// Chance de tomber : pastille cyclique. Stockage inchangé (« 100% », « 75% »…),
-// « 100% » affiché « toujours » (garanti, mis en évidence).
-const _BST_CHANCES = ['100%', '75%', '50%', '25%', '10%'];
-const _bstChanceLbl = (ch) => { const s = String(ch || '').trim(); return (!s || s === '100%') ? 'toujours' : s; };
-
-// Ligne « Or lâché » — une ligne du tableau comme une autre (teinte ambre),
-// toujours présente, éditable ; garantie dès qu'elle porte une valeur.
-function _bstLootOrRow(c) {
-  const has = !!String(c.or || '').trim();
-  return `<div class="bst-lrow or">
-    <span class="bst-ldot" style="background:var(--amber)"></span>
-    <span class="bst-lname">Or lâché</span><span class="bst-lrar">monnaie</span>
-    <input class="bst-lqte" type="text" aria-label="Or du butin" value="${_esc(c.or || '')}" placeholder="2d4 ou 20" title="Or lâché : nombre brut ou formule XdY — le jet est fait dans le VTT."
-      data-bst-action="saveOr" data-bst-on="input" data-id="${c.id}">
-    <span class="bst-lch${has ? ' on' : ''}" aria-hidden="true">${has ? 'toujours' : '—'}</span>
-    <span></span>
-  </div>`;
-}
-
-// Ligne d'objet : pastille de rareté · nom · rareté · Qté · Chance (pastille) · actions.
-// `.bst-p-row` conservé → _bstSaveArr (scrape) et removeRow fonctionnent inchangés ;
-// la chance vit dans un input caché synchronisé avec la pastille.
-function _bstLootRow(b = {}, id, i) {
-  const items = getCachedCollection('shop');
-  const ref   = b.itemId ? items?.find(x => x.id === b.itemId) : null;
-  const nom   = ref?.nom    || b.nom || (items ? 'Objet supprimé' : 'Objet lié');
-  const image = ref?.image || ref?.imageUrl || b.image || '';
-  const rar   = ref?.rarete || b.rarete || '';
-  const rarColor = _bstRarColor(rar);
-  const orphan = !!(items && b.itemId && !ref);
-  const chance = String(b.chance || '100%').trim() || '100%';
-  const sure = chance === '100%';
-  return `<div class="bst-lrow bst-p-row${orphan ? ' is-orphan' : ''}" data-butin-id="${b.itemId || ''}" title="${_esc(nom)}${orphan ? ' (supprimé de la boutique)' : ''}">
-    ${image ? `<img loading="lazy" decoding="async" src="${_esc(image)}" alt="">` : `<span class="bst-ldot" style="background:${rarColor}"></span>`}
-    <span class="bst-lname">${_esc(nom)}${orphan ? ' <span class="bst-lorphan">!</span>' : ''}</span>
-    <span class="bst-lrar" style="--loot-rank:${rarColor}">${_esc(rar || '—')}</span>
-    <input class="bst-lqte" aria-label="Quantité de ${_esc(nom)}" data-f="qte" type="text" value="${_esc(b.quantite || '')}" placeholder="1" title="Quantité — nombre ou formule"
-      data-bst-action="saveArr" data-bst-on="input" data-id="${id}" data-type="butins">
-    <button type="button" class="bst-lch${sure ? ' on' : ''}" data-bst-action="cycleChance" data-id="${id}" data-idx="${i}"
-      title="Chance de tomber — clic pour changer" aria-label="Chance de tomber : ${_bstChanceLbl(chance)}">${_bstChanceLbl(chance)}</button>
-    <input type="hidden" data-f="chance" value="${_esc(chance)}">
-    <input type="hidden" data-f="itemId" value="${_esc(b.itemId || '')}">
+function _bstLootRow(b, id, i, items) {
+  const nom = _esc(b.nom || 'cet objet');
+  const attrs = `data-id="${_esc(id)}" data-idx="${i}"`;
+  return `<div class="bst-lrow">
+    ${_bstLootIdentity(b, items)}
+    <label><span>Quantité</span><input aria-label="Quantité de ${nom}" type="text" value="${_esc(b.quantite || '')}" placeholder="1"
+      data-bst-action="saveQuantity" data-bst-on="input" ${attrs}></label>
+    <label><span>Chance</span><input aria-label="Chance pour ${nom} en pourcentage" type="number" min="0" max="100" step="1" value="${lootChancePercent(b.chance)}"
+      data-bst-action="saveChance" data-bst-on="change" ${attrs}><i>%</i></label>
     <span class="bst-lactions">
-      <button type="button" class="bst-arme-ic" data-bst-action="pickerEdit" data-id="${id}" data-idx="${i}"
-        title="Modifier l’objet" aria-label="Modifier ${_esc(nom)}">✎</button>
-      <button type="button" class="bst-arme-ic dngr" data-bst-action="removeRow" data-id="${id}" data-type="butins"
-        title="Retirer" aria-label="Retirer ${_esc(nom)}">×</button>
+      <button type="button" class="bst-tiny" data-bst-action="pickerEdit" data-id="${_esc(id)}" data-idx="${i}"
+        title="Remplacer l’objet" aria-label="Modifier ${nom}">${icon('edit')}</button>
+      <button type="button" class="bst-tiny bst-danger" data-bst-action="removeRow" ${attrs}
+        title="Retirer du butin" aria-label="Retirer ${nom}">${icon('bin')}</button>
     </span>
   </div>`;
 }
 
-// Fait tourner la pastille de chance d'un objet et sauvegarde (format « 100% »… conservé).
-function _bstCycleChance(id, i) {
-  const c = STORE.creatures.find(x => x.id === id); if (!c) return;
-  const b = (c.butins || [])[i]; if (!b) return;
-  const cur = _BST_CHANCES.indexOf(String(b.chance || '100%').trim());
-  b.chance = _BST_CHANCES[(cur + 1) % _BST_CHANCES.length];
-  _bstQueueSave(id, { butins: c.butins });
-  _bstResyncPanel();
+function _bstLootPreview(c) {
+  const items = _bstShopItems();
+  const line = (label, amount, chance) => `<li><b>${_esc(label)}</b><span>${_esc(amount)} · ${chance}</span></li>`;
+  const rows = (c.butins || []).map(b => {
+    const chance = lootChancePercent(b.chance);
+    const name = items?.find(x => x.id === b.itemId)?.nom || b.nom || 'Objet';
+    return line(name,_bstLootBounds(b.quantite,1),chance === 100 ? 'Garanti' : chance ? `${chance} %` : 'Jamais');
+  });
+  const result = _bstDrawResult?.id === c.id ? _bstDrawResult.txt : '';
+  return `<div class="bst-side-label">${icon('loot')} Par créature</div>
+    ${rows.length || c.or ? `<ul>${c.or ? line('Or',_bstLootBounds(c.or),'Montant') : ''}${rows.join('')}</ul>
+    <button type="button" class="bst-control" data-bst-action="drawLoot" data-id="${_esc(c.id)}">Simuler un tirage</button>
+    <output>${_esc(result)}</output><small>Ce tirage d’essai ne modifie pas la table virtuelle.</small>`
+    : '<p>Indique un montant d’or ou ajoute un objet pour simuler un tirage.</p>'}`;
 }
 
-// « Tirer le butin » : simule la chute (chances + quantités + or). Vérification MJ.
+function _bstLootPanel(c) {
+  const items = _bstShopItems();
+  const id = _esc(c.id);
+  return `<div class="bst-editor-grid bst-rewards" id="s-loot">
+    <section>
+      <div class="bst-sc-h"><b>Or</b></div>
+      <div class="bst-gold"><label>Montant<input type="text" aria-label="Or du butin" value="${_esc(c.or || '')}" placeholder="0"
+        data-bst-action="saveOr" data-bst-on="input" data-id="${id}"></label>
+        <p>Pour l’or et les quantités, saisis un nombre (20), une fourchette (2-5) ou des dés (1d6+3).</p></div>
+      <div class="bst-sc-h"><b>Objets</b>
+        <button type="button" class="bst-control" data-bst-action="pickerOpen" data-id="${id}">${icon('plus')} Ajouter un objet</button>
+      </div>
+      <div data-bst-loot-list>${(c.butins || []).map((b,i) => _bstLootRow(b,c.id,i,items)).join('')}</div>
+      <p class="bst-blind" data-bst-no-loot ${c.butins?.length ? 'hidden' : ''}>Aucun objet associé.</p>
+    </section>
+    <aside class="bst-lab" data-bst-loot-preview>${_bstLootPreview(c)}</aside>
+  </div>`;
+}
+
+function _bstSyncLootInfo(c, rebuild = false) {
+  const panel = document.querySelector('.bst-rewards');
+  if (!panel || !c || STORE.activeId !== c.id) return;
+  _bstDrawResult = null;
+  const quick = document.querySelector('[data-quick-loot]');
+  if (quick) quick.innerHTML = _bstSummaryLoot(c);
+  if (!panel.querySelector('[data-loot-choices]')) panel.querySelector('[data-bst-loot-preview]').innerHTML = _bstLootPreview(c);
+  if (!rebuild) return;
+  const items = _bstShopItems();
+  const loot = c.butins || [];
+  panel.querySelector('[data-bst-loot-list]').innerHTML = loot.map((b,i) => _bstLootRow(b,c.id,i,items)).join('');
+  panel.querySelector('[data-bst-no-loot]').hidden = !!loot.length;
+  const tab = document.querySelector('.bst-pnav [data-bst-sec="s-loot"]');
+  if (tab) tab.innerHTML = `Butin${loot.length ? `<small>${loot.length}</small>` : ''}`;
+}
+
+function _bstChangeLoot(el, field) {
+  const c = _bstCreature(el.dataset.id);
+  if (!c || !_isAdminView()) return;
+  const i = Number(el.dataset.idx);
+  if (!c.butins?.[i]) return;
+  if (!field) return _bstRemoveRow(c,'butins',i,'Objet retiré du butin.');
+  const butins = [...c.butins];
+  let v = el.value.trim();
+  if (field === 'chance') {
+    el.value = String(lootChancePercent(v === '' ? 100 : v));
+    v = el.value + '%';
+  }
+  butins[i] = { ...butins[i], [field]:v };
+  _bstQueueSave(c.id,{butins});
+  _bstSyncLootInfo(c);
+}
+
 function _bstDrawLoot(id) {
-  const c = STORE.creatures.find(x => x.id === id); if (!c) return;
-  const shopItems = getCachedCollection('shop') || [];
-  const { items, gold } = drawCreatureLoot(c, { draw: true, count: 1 });
-  const out = items.map(it => {
-    const nom = shopItems.find(x => x.id === it.itemId)?.nom || it.nom || 'Objet';
-    return `${nom} ×${it.qty}`;
-  });
-  if (gold) out.push(`${gold} or`);
-  _bstDrawResult = { id, txt: out.length ? out.join(' · ') : 'rien ne tombe' };
-  _bstResyncPanel();
+  const c = _bstCreature(id);
+  if (!c || !_isAdminView()) return;
+  const shop = _bstShopItems();
+  const { items, gold } = drawCreatureLoot(c);
+  const out = items.map(it => `${shop?.find(x => x.id === it.itemId)?.nom || it.nom} × ${it.qty}`);
+  if (gold) out.unshift(`${gold} or`);
+  _bstDrawResult = { id, txt:out.length ? out.join(' · ') : 'Aucun butin obtenu.' };
+  const host = document.querySelector('[data-bst-loot-preview] output');
+  if (host) host.textContent = _bstDrawResult.txt;
 }
 
-// Couleur par raretÃ© â€” dÃ©lÃ¨gue au composant partagÃ©.
-const _bstRarColor = getRareteColor;
-
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// PICKER OBJET BOUTIQUE â€” utilise le composant partagÃ© shared/shop-picker.js
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 async function _bstButinPickerOpen(creatureId, editIndex = null) {
-  if (!creatureId) return;
-  const c = STORE.creatures.find(x => x.id === creatureId);
-  if (!c) return;
+  const panel = document.querySelector('[data-bst-loot-preview]');
+  const creature = _bstCreature(creatureId);
+  if (!panel || !_isAdminView() || !creature) return;
   const editing = Number.isInteger(editIndex) && editIndex >= 0;
-  if (editing && !c.butins?.[editIndex]) return;
-  await openShopPicker({
-    title: editing ? 'Modifier le butin' : 'Ajouter un butin',
-    modalMode: 'push',
-    hint: editing
-      ? 'Choisis l’objet qui remplacera celui de cette ligne.'
-      : 'Tu peux enchainer les ajouts sans fermer cette fenetre.',
-    ownedBadgeTitle: 'Deja dans le butin',
-    alreadyPicked: () => new Set((c.butins || [])
-      .filter((_, index) => !editing || index !== editIndex)
-      .map(b => b.itemId)
-      .filter(Boolean)),
-    onPick: (item) => {
-      const butins = Array.isArray(c.butins) ? [...c.butins] : [];
-      if (butins.some((b, index) => b.itemId === item.id && (!editing || index !== editIndex))) {
-        showNotif('Deja dans le butin de cette creature', 'warning');
-        return false; // empÃªche l'ajout
-      }
-      const previous = editing ? butins[editIndex] : null;
-      const next = {
-        itemId:   item.id,
-        nom:      item.nom   || '',
-        image:    item.image || item.imageUrl || '',
-        quantite: previous?.quantite || '1',
-        chance:   previous?.chance   || '100%',
-      };
-      if (editing) butins[editIndex] = next;
-      else butins.push(next);
-      c.butins = butins;
-      _bstQueueSave(creatureId, { butins });
-      _bstRefreshButinSelects(creatureId);
-      if (editing) popModal();
-    },
-  });
+  const target = editing && creature.butins?.[editIndex];
+  if (editing && !target) return;
+  const visit = _bstVisit, col = _bstCol();
+  panel.innerHTML = `<div data-loot-choices>
+    <div class="bst-ae-bh"><b>${editing ? 'Remplacer un objet' : 'Boutique'}</b>
+      <button class="bst-tiny" type="button" aria-label="Fermer la sélection">${icon('x')}</button></div>
+    ${editing ? `<p>À la place de « ${_esc(target.nom || 'Objet')} ». Quantité et chance conservées.</p>` : ''}
+    <input type="search" autocomplete="off" placeholder="Rechercher un objet…" aria-label="Rechercher dans la boutique">
+    <div class="bst-loot-results">Chargement…</div>
+  </div>`;
+  const picker = panel.firstElementChild;
+  const input = picker.querySelector('input'), list = picker.querySelector('.bst-loot-results');
+  const current = () => picker.isConnected && visit === _bstVisit && col === _bstCol() && _isAdminView() && STORE.activeId === creatureId && _bstCreature(creatureId);
+  const close = () => {
+    const c = current();
+    if (!c) return;
+    panel.innerHTML = _bstLootPreview(c);
+    document.querySelector(editing ? `.bst-lrow [data-bst-action="pickerEdit"][data-idx="${editIndex}"]` : '.bst-rewards [data-bst-action="pickerOpen"]')?.focus();
+  };
+  picker.querySelector('button').onclick = close;
+  picker.onkeydown = e => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    else if (e.target === input && !e.isComposing && e.key === 'Enter') list.querySelector('[data-choice]:not(:disabled)')?.click();
+  };
+  input.focus();
+  let items;
+  try {
+    items = _bstShopItems() || await readShopIndex(_bstShop,current);
+    if (!current()) return;
+    if (!items) items = await loadCollection('shop',{throwOnError:true});
+  } catch (err) {
+    console.warn('[bestiary] chargement des objets',err);
+    list.textContent = 'Boutique indisponible. Referme puis réessaie.';
+    return;
+  }
+  if (!current()) return;
+  items = [...(items || [])].sort((a,b) => (a.nom || '').localeCompare(b.nom || '','fr'));
+  _bstShop.items = items;
+  let limit = 30;
+  const render = () => {
+    const owned = new Set((current()?.butins || []).map(x => x.itemId));
+    const query = _norm(input.value).trim();
+    const filtered = items.filter(x => _norm(x.nom || '').includes(query));
+    list.innerHTML = filtered.slice(0,limit).map(item => {
+      const picked = owned.has(item.id);
+      return `<button type="button" data-choice="${_esc(item.id)}" ${picked ? 'disabled' : ''}>
+        ${_bstLootIdentity(item)}${icon(picked ? 'check' : editing ? 'next' : 'plus')}
+      </button>`;
+    }).join('') || (items.length ? 'Aucun résultat.' : 'La boutique est vide.');
+    if (filtered.length > limit) list.insertAdjacentHTML('beforeend','<button type="button" data-more>Afficher la suite</button>');
+  };
+  input.oninput = () => { limit = 30; render(); list.scrollTop = 0; };
+  list.onclick = e => {
+    const btn = e.target.closest('button');
+    const c = current();
+    if (!btn || !c) return;
+    if (btn.hasAttribute('data-more')) { limit += 30; render(); return; }
+    const item = items.find(x => x.id === btn.dataset.choice);
+    if (!item) return;
+    const butins = [...(c.butins || [])];
+    if (butins.some((b, index) => b.itemId === item.id && (!editing || index !== editIndex))) return;
+    const previous = editing ? butins[editIndex] : null;
+    if (editing && previous?.itemId !== target.itemId) {
+      close();
+      showNotif('Cette ligne a changé, sélectionne-la à nouveau.','warning');
+      return;
+    }
+    const image = item.image || item.imageUrl || '';
+    const next = {
+      itemId:item.id, nom:item.nom || '', rarete:item.rarete || '',
+      carnetId:previous?.itemId === item.id ? previous.carnetId ?? String(editIndex) : _bstUuid(),
+      image:/^data:/i.test(image) ? '' : image,
+      quantite: previous?.quantite || '1',
+      chance: previous?.chance || '100%',
+    };
+    if (editing) butins[editIndex] = next;
+    else butins.push(next);
+    _bstQueueSave(creatureId,{butins});
+    _bstSyncLootInfo(c,true);
+    if (editing) close();
+    else { render(); input.focus({preventScroll:true}); input.select(); }
+  };
+  render();
+  _bstSyncLootInfo(current(),true);
 }
 
-// Or lÃ¢chÃ© par la crÃ©ature : nombre brut ("20") ou formule de dÃ©s ("5d4").
-// Le jet n'est pas fait ici â€” il l'est dans le VTT Ã  l'envoi vers la rÃ©serve MJ.
 function _bstSaveOr(id, val) {
-  const c = STORE.creatures.find(x => x.id === id);
+  const c = _bstCreature(id);
   if (!c) return;
   c.or = String(val || '').trim();
   _bstQueueSave(id, { or: c.or });
@@ -1447,27 +1597,16 @@ function _bstSaveOr(id, val) {
 
 // Matrice de relations aux dÃ©gÃ¢ts (panneau, version chips compacte)
 // ── Profil de dégâts (v2) — UNE relation par type, exclusives ────────────────
-// Segments compacts : glyphe local, mais couleur / libellé / règle proviennent de
-// DAMAGE_RELATIONS (source unique — shared/damage-profile.js). Le stockage NE CHANGE
-// PAS : on écrit toujours dans faiblesses / resistances / immunites / absorptions.
-const _BST_REL_GLYPH = { absorptions: '+', immunites: '∅', resistances: '½', faiblesses: '×2' };
-// Ordre des segments : « Normal » d'abord (le choix le plus fréquent).
-const _BST_REL_SEG = [null, 'absorptions', 'immunites', 'resistances', 'faiblesses'].map(k => {
-  if (k === null) return { k: null, g: '—', label: 'Normal', rule: 'dégâts normaux', color: '#5b6b7f' };
-  const r = DAMAGE_RELATIONS.find(x => x.key === k) || {};
-  return { k, g: _BST_REL_GLYPH[k], label: r.label || k, rule: r.shortLabel || '', color: r.color || '#5b6b7f' };
-});
-const _BST_REL_KEYS = ['absorptions', 'immunites', 'resistances', 'faiblesses'];
+// Même indicateur dans le carnet et l’éditeur MJ, sans reconstruire la fiche.
+function _bstStyleRule(el, c) {
+  const color = el.value && el.selectedOptions[0]?.dataset.accent;
+  el.style.setProperty('--choice',color || 'var(--text-soft)');
+  const total = document.querySelector('[data-bst-defense-total]');
+  if (total && c) total.textContent = fmtPlural(defenseCount(c),'règle active','règles actives');
+  const quick = document.querySelector('[data-quick-defense]');
+  if (quick && c) quick.innerHTML = _bstDefenseLines(c) || '<p class="bst-blind">Aucune défense particulière.</p>';
+}
 
-function _bstRelOf(c, tid) {
-  return _BST_REL_SEG.find(s => s.k && (c[s.k] || []).includes(tid)) || _BST_REL_SEG.find(s => !s.k);
-}
-// Invariant : retire le type des QUATRE tableaux avant de l'ajouter à un seul.
-function _bstSetRel(c, tid, key) {
-  _BST_REL_KEYS.forEach(k => { c[k] = (Array.isArray(c[k]) ? c[k] : []).filter(x => x !== tid); });
-  if (key) (c[key] = c[key] || []).push(tid);
-  _bstQueueSave(c.id, { absorptions: c.absorptions, immunites: c.immunites, resistances: c.resistances, faiblesses: c.faiblesses });
-}
 // ── Défenses v3 : formes d'attaque + résistances d'état (champs optionnels) ──
 // Stockage à part des relations de type : formesAttaque (objet par forme) et
 // resistEtats (forme EXACTE des résistances d'état perso {t,k,label}).
@@ -1480,7 +1619,6 @@ function _bstSetForm(c, k, ax, v) {
   c.formesAttaque = all;
   _bstQueueSave(c.id, { formesAttaque: all });
 }
-const _bstEtatOf = (c, id) => (c.resistEtats || []).find(r => r.t === id)?.k || '';
 function _bstSetEtatRel(c, id, v, label) {
   const l = (c.resistEtats || []).filter(r => r.t !== id);
   if (v) l.push({ t: id, k: v, label: label || id });
@@ -1489,206 +1627,175 @@ function _bstSetEtatRel(c, id, v, label) {
 }
 // Profil : efface puis réécrit les 3 axes. Ids résolus contre l'aventure (types +
 // états) — un id absent de la liste de l'aventure est ignoré (pas de données mortes).
-function _bstApplyProfil(c, i) {
-  const p = PROFILS[i]; if (!p) return;
-  const tset = new Set((STORE.damageTypes || []).map(t => t.id));
-  const conds = STORE.conditions || [];
-  const cset = new Set(conds.map(x => x.id));
-  const keepT = arr => (Array.isArray(arr) ? arr : []).filter(id => tset.has(id));
-  const t = p.types || {};
-  c.absorptions = [];
-  c.immunites   = keepT(t.immunites);
-  c.resistances = keepT(t.resistances);
-  c.faiblesses  = keepT(t.faiblesses);
-  c.formesAttaque = p.formes ? jsonClone(p.formes) : {};
-  c.resistEtats = Object.entries(p.etats || {}).filter(([id]) => cset.has(id))
-    .map(([id, k]) => ({ t: id, k, label: conds.find(x => x.id === id)?.label || id }));
-  _bstQueueSave(c.id, {
-    absorptions: c.absorptions, immunites: c.immunites, resistances: c.resistances,
-    faiblesses: c.faiblesses, formesAttaque: c.formesAttaque, resistEtats: c.resistEtats,
-  });
-  showNotif(`Profil « ${p.lbl} » appliqué`, 'success');
+async function _bstApplyProfil(i) {
+  const profile = PROFILS[i];
+  const c = _bstCreature(STORE.activeId);
+  if (!_isAdminView() || !profile || !c) return;
+  const patch = prepareDefenses(profile,STORE.damageTypes || [],STORE.conditions || []);
+  const clear = !profile.types && !profile.formes && !profile.etats;
+  if (!clear && !defenseCount(patch)) return;
+  const visit = _bstVisit, col = _bstCol();
+  if (defenseCount(c) && !await confirmModal('Les réglages des dégâts, des formes d’attaque et des états seront remplacés.',
+    { title:clear ? 'Réinitialiser les défenses ?' : `Appliquer le profil « ${profile.lbl} » ?`, confirmLabel:clear ? 'Réinitialiser' : 'Remplacer' })) return;
+  if (visit !== _bstVisit || col !== _bstCol() || STORE.activeId !== c.id || !_isAdminView()) return;
+  _bstQueueSave(c.id,patch);
+  _bstResyncPanel();
 }
 
-// Contenu de la section « Défenses » : types de dégâts + formes d'attaque + états.
-function _renderDamageMatrixPanel(c, types) {
-  types = types || [];
-  const conds = STORE.conditions || [];
-  const T = makeCreatureText({ damageTypes: types, conditions: conds });
-  const typesX = types.map(t => ({ t, r: _bstRelOf(c, t.id) })).filter(x => x.r.k);
-  const formsX = FORMS.map(f => ({ f, o: _bstFormOf(c, f.k) })).filter(x => x.o.toucher || x.o.degats);
-  const etatsX = (c.resistEtats || []).filter(r => r.k);
-  const n = typesX.length + formsX.length + etatsX.length;
-  const head = `<div class="bst-sc-h"><b>Défenses</b>
-    <em>${n ? `${fmtPlural(n, 'particularité')}` : 'standard'}</em></div>`;
-
-  // Ajout d'une entrée via menu déroulant (＋). Opts vide = pas de menu.
-  const addSel = (action, extra, opts, lbl) => opts.length
-    ? `<select class="bst-def-add" data-bst-action="${action}" data-bst-on="change" data-id="${c.id}"${extra}><option value="">${lbl}</option>${opts.map(([k, l]) => `<option value="${_esc(k)}">${_esc(l)}</option>`).join('')}</select>` : '';
-
-  const profs = `<div class="bst-def-profils"><span>Profil</span>${PROFILS.filter(p => p.types || p.etats || p.formes).map(p =>
-    `<button type="button" class="bst-def-prof" data-bst-action="applyProfil" data-i="${PROFILS.indexOf(p)}" data-id="${c.id}">${_esc(p.lbl)}</button>`).join('')}<button type="button" class="bst-def-prof clr" data-bst-action="profClear" data-id="${c.id}">Effacer</button></div>`;
-
-  // Libellés/indices calqués sur la maquette v6 (adjectif + règle courte).
-  const REL_META = { immunites: ['Immunisée', 'aucun dégât'], resistances: ['Résiste', 'dégâts divisés par 2'], faiblesses: ['Faiblesse', 'dégâts doublés'], absorptions: ['Absorbe', 'ces dégâts la soignent'] };
-  const ETAT_META = { imm: ['Immunisée', 'jamais affectée'], res: ['Résiste', 'avantage à son jet de sauvegarde'], vul: ['Vulnérable', 'désavantage à son jet de sauvegarde'] };
-
-  // Types de dégâts : une ligne par relation, puces + menu d'ajout.
-  const typeRows = _BST_REL_SEG.filter(s => s.k).map(s => {
-    const list = (c[s.k] || []);
-    const meta = REL_META[s.k] || [s.label, s.rule];
-    const chips = list.map(id => `<span class="bst-def-chip2" style="--pc:${s.color}">${_esc(T.tl(id))}<button type="button" data-bst-action="relDel" data-id="${c.id}" data-t="${id}" aria-label="Retirer">×</button></span>`).join('');
-    const add = addSel('relAdd', ` data-k="${s.k}"`, types.filter(t => !list.includes(t.id)).map(t => [t.id, t.label]), '＋');
-    return `<div class="bst-def-rr"><div class="bst-def-rl2" style="--pc:${s.color}"><b>${_esc(meta[0])}</b><small>${_esc(meta[1])}</small></div><div class="bst-def-chips2">${chips}${add}</div></div>`;
-  }).join('');
-
-  // Formes d'attaque configurées (toucher + dégâts) + menu d'ajout.
-  const configured = FORMS.filter(f => { const o = _bstFormOf(c, f.k); return o.toucher || o.degats; });
-  const HIT_SEL = HIT_REL.map(r => ({ v: r.v, l: r.v === 'dis' ? 'désavantage' : r.v === 'adv' ? 'avantage' : 'normal' }));
-  const DMG_SEL = DMG_REL.map(r => ({ v: r.v, l: r.v === 'imm' ? 'annulés' : r.v === 'res' ? '½' : r.v === 'vul' ? '×2' : 'normaux' }));
-  const fsel = (f, ax, opts, cur) => `<select class="bst-def-fsel" data-bst-action="formSet" data-bst-on="change" data-id="${c.id}" data-f="${f.k}" data-ax="${ax}">${opts.map(r => `<option value="${r.v}"${(cur || '') === r.v ? ' selected' : ''}>${_esc(r.l)}</option>`).join('')}</select>`;
-  const formRows = configured.map(f => {
-    const o = _bstFormOf(c, f.k);
-    const tou = f.hit ? `<span>toucher</span>${fsel(f, 'toucher', HIT_SEL, o.toucher)}` : '<span class="bst-def-na">jet de sauvegarde</span>';
-    return `<div class="bst-def-fr2"><div class="bst-def-frm"><b>${f.ico} ${_esc(f.lbl)}</b><div class="bst-def-fs">${tou}<span>· dégâts</span>${fsel(f, 'degats', DMG_SEL, o.degats)}</div></div><button type="button" class="bst-def-fx2" data-bst-action="formDel" data-id="${c.id}" data-f="${f.k}" aria-label="Retirer">×</button></div>`;
-  }).join('');
-  const formAdd = addSel('formAdd', '', FORMS.filter(f => !configured.includes(f)).map(f => [f.k, `${f.ico} ${f.lbl}`]), '＋ Ajouter une règle');
-
-  // États : une ligne par relation (Immunisée / Résiste / Vulnérable).
-  const etatRows = ETAT_REL.filter(r => r.v).map(r => {
-    const list = (c.resistEtats || []).filter(x => x.k === r.v);
-    const chips = list.map(x => { const cd = conds.find(y => y.id === x.t); const lbl = cd ? `${cd.icon || ''} ${cd.label}` : (x.label || x.t); return `<span class="bst-def-chip2" style="--pc:${r.c}">${_esc(lbl)}<button type="button" data-bst-action="etatDel" data-id="${c.id}" data-t="${x.t}" aria-label="Retirer">×</button></span>`; }).join('');
-    const add = addSel('etatAdd', ` data-k="${r.v}"`, conds.filter(cd => !list.some(x => x.t === cd.id)).map(cd => [cd.id, `${cd.icon || ''} ${cd.label}`]), '＋');
-    const meta = ETAT_META[r.v] || [r.short || r.lbl, ''];
-    return `<div class="bst-def-rr"><div class="bst-def-rl2" style="--pc:${r.c}"><b>${_esc(meta[0])}</b>${meta[1] ? `<small>${_esc(meta[1])}</small>` : ''}</div><div class="bst-def-chips2">${chips}${add}</div></div>`;
-  }).join('');
-
-  return head + profs
-    + `<div class="bst-effects"><div><h4 class="bst-def-h">Types de dégâts</h4>${typeRows}</div><div>`
-    + `<h4 class="bst-def-h">Formes d’attaque</h4>${formRows || `<p class="bst-def-none">Ex. une nuée : désavantage pour la toucher à distance.</p>`}<div class="bst-def-chips2" style="margin-top:6px">${formAdd}</div>`
-    + `<h4 class="bst-def-h">États</h4>${conds.length ? etatRows : `<p class="bst-def-none">Bibliothèque d'états indisponible.</p>`}</div></div>`;
+function _bstFilterStates(el) {
+  const host = el.nextElementSibling;
+  const query = _norm(el.value);
+  let count = 0;
+  for (const row of host.querySelectorAll('label')) {
+    row.hidden = !_norm(row.firstElementChild.textContent).includes(query);
+    if (!row.hidden) count++;
+  }
+  host.querySelector('p').hidden = !!count;
 }
 
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-// BANDEAU AVATARS â€” sÃ©lecteur de vue (MJ â†” joueur)
-// â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-export async function renderBestiary() {
-  // Page d'édition : le MJ lit la collection complète, pas l'index.
+// Le sélecteur de carnets ne sert qu’au MJ qui bascule en vue joueur.
+// Lire les portraits dans la session, sans lancer les migrations d’inventaire de loadChars.
+async function _bstPlayerOptions() {
+  const chars = getCachedCollection('characters') ?? (STATE.characters?.length
+    ? STATE.characters : await loadCollection('characters'));
+  const seen = new Map();
+  for (const c of sortCharactersForDisplay(chars || [])) {
+    if (!c?.uid || c.uid === STATE.user?.uid) continue;
+    const pseudo = String(c.ownerPseudo || c.nom || c.uid);
+    const portraitUrl = c.photoURL || c.photo || c.avatar || c.portraitUrl || c.imageUrl || '';
+    const existing = seen.get(c.uid);
+    // Garder le favori, sauf si un autre personnage peut fournir un portrait.
+    if (!existing || (!existing.portraitUrl && portraitUrl)) {
+      seen.set(c.uid, { uid:c.uid, pseudo, charNom:c.nom || '', portraitUrl, initial:pseudo.charAt(0).toUpperCase() });
+    }
+  }
+  return [...seen.values()].sort((a,b) => a.pseudo.localeCompare(b.pseudo, 'fr', { sensitivity:'base' }));
+}
+
+// Le MJ ne doit jamais pouvoir enregistrer depuis l’index allégé, même en
+// revenant d'un autre recueil. Pour un joueur, l'index reste la source normale.
+function _bstMainData() {
   useFullCollection('bestiary');
+  return loadCollection('bestiary');
+}
+
+export async function renderBestiary() {
   const content = document.getElementById('main-content');
-  content.innerHTML = `<div style="text-align:center;padding:3rem;color:var(--text-dim)"><div style="font-size:2rem">...</div></div>`;
+  content.innerHTML = '<div class="bst-emptyg" role="status">Chargement du bestiaire…</div>';
   const target = consumeTargetEntity('bestiary');
   const targetId = target?.id || '';
-  _pendingTargetBeastId = target?.id || _pendingTargetBeastId;
+  _pendingTargetBeastId = targetId || null;
+  _bstTableSource = STATE.isAdmin && target?.meta?.table?.beastId === targetId ? target.meta.table : null;
+  _pendingRouteBeastId = null;
 
+  _bstFlushTracker();
   const visit = ++_bstVisit;
+  ++_bstTrackerRequest;
+  unwatch('bst-tracker');
+  unwatch('bst-creatures');
+  unwatch('bst-ranks');
+  _bstShop = {};
   const scope = getCurrentAdventureId() + ':' + STATE.user?.uid + ':' + STATE.isAdmin;
   if (STORE.scope !== scope) {
+    // Une reprise ne doit jamais transférer une saisie à un autre compte.
+    _bstFlushDrafts();
+    for (const [key,entry] of _bstPending) if (entry.failed) _bstPending.delete(key);
+    STORE.trackerWrites.clear();
     STORE.scope = scope;
     STORE.viewAsUid = STORE.activeId = null;
+    STORE.drafts.clear();
+    STORE.section = '';
     STORE.role = STATE.isAdmin ? 'mj' : 'player';
     STORE.bestiaireId = 'main';
     STORE.searchVal = STORE.filterType = STORE.filterRang = STORE.filterPrep = '';
+    STORE.order = 'manual';
+    STORE.filterPlace = '';
+    STORE.layout = lsJson.get('bestiary-layout:' + scope, {}) || {};
     STORE.damageTypes = STORE.conditions = null;
     STORE.playersList = [];
     _bstBulkMode = false;
     _bstBulkSelected.clear();
-    _bstDrawer = _bstTraitEd = _bstDrawResult = null;
+    _bstDrawer = _bstDrawResult = null;
     _setBestiaryRanks();
   }
 
-  // Admin : charger la liste des bestiaires disponibles
-  if (STATE.isAdmin) {
-    const meta = await getDocData('bestiary_meta', 'list');
-    const list = meta?.list || [];
-    if (!list.find(b => b.id === 'main')) list.unshift({ id:'main', label:'Bestiaire principal' });
-    STORE.bestiaireList = list;
-
-    // Liste des joueurs (uid + pseudo) pour la vue "bestiaire d'un joueur".
-    // Source primaire : STATE.characters (dÃ©jÃ  chargÃ© via la page d'accueil).
-    // Fallback : loadChars(null) si on arrive direct au bestiaire.
-    let chars = STATE.characters;
-    if (!chars || !chars.length) {
-      try { chars = await loadChars(null); } catch { chars = []; }
-    }
-    // Portrait du PJ : mÃªme ordre de fallback que le VTT pour la cohÃ©rence.
-    // Tout est dÃ©jÃ  en mÃ©moire (STATE.characters), aucune lecture Firestore en plus.
-    const seen = new Map();
-    // ItÃ¨re sur la liste triÃ©e â†’ le perso â˜… par dÃ©faut est rencontrÃ© en premier
-    // pour chaque uid, et devient donc le "visage" du joueur.
-    sortCharactersForDisplay(chars || []).forEach(c => {
-      if (!c?.uid || c.uid === STATE.user?.uid) return;
-      const pseudo = c.ownerPseudo || c.nom || c.uid;
-      const photo  = c.photoURL || c.photo || c.avatar || c.portraitUrl || c.imageUrl || '';
-      const existing = seen.get(c.uid);
-      // Le premier rencontrÃ© (â˜… par dÃ©faut) gagne, sauf si lui n'a pas de photo
-      // et qu'un autre en a une.
-      if (!existing || (!existing.portraitUrl && photo)) {
-        seen.set(c.uid, {
-          uid:         c.uid,
-          pseudo,
-          charNom:     c.nom || '',
-          portraitUrl: photo,
-          initial:     (pseudo || '?').charAt(0).toUpperCase(),
-        });
-      }
-    });
-    STORE.playersList = [...seen.values()]
-      .sort((a,b) => a.pseudo.localeCompare(b.pseudo, 'fr', { sensitivity:'base' }));
-  }
-
-  // Bestiaire actif â€” hydratÃ© depuis le cache TTL (instant si chaud) puis
-  // tenu Ã  jour par le watch ci-dessous.
-  const col = STORE.bestiaireId === 'main' ? 'bestiary' : `bestiary_${STORE.bestiaireId}`;
-  STORE.currentCol = col;
-
-  if (!STORE.damageTypes) STORE.damageTypes = await loadDamageTypes();
-  // États : nécessaires à l'onglet « États » des Défenses (session-live via cache).
-  if (!STORE.conditions) STORE.conditions = await loadConditionLibrary().catch(() => []);
-
-  if (visit !== _bstVisit || STATE.currentPage !== 'bestiaire') return;
-  const cachedCreatures = getCachedCollection(col);
-  _bstApplyData(cachedCreatures || []);
+  const route = _bstRoute();
+  const requested = STATE.isAdmin && !targetId ? route.book : 'main';
+  const main = requested === 'main';
+  // La collection principale est vivante toute la session. loadCollection attend
+  // aussi la bascule index → données du MJ ; les recueils secondaires n’ont
+  // qu’un seul abonnement, sans lecture préalable de tous leurs documents.
+  const [meta, types, conditions, players, creatures] = await Promise.all([
+    STATE.isAdmin ? getDocData('bestiary_meta', 'list') : null,
+    STORE.damageTypes || loadDamageTypes(),
+    STORE.conditions || loadConditionLibrary().catch(() => []),
+    STATE.isAdmin && STORE.role === 'player' ? _bstPlayerOptions() : [],
+    main ? _bstMainData() : null,
+  ]);
+  if (visit !== _bstVisit || STATE.currentPage !== 'bestiaire' || scope !== STORE.scope) return;
+  const list = Array.isArray(meta?.list) ? meta.list.filter(b => b?.id) : [];
+  if (!list.some(b => b.id === 'main')) list.unshift({ id:'main', label:'Bestiaire principal' });
+  // Ne jamais construire un chemin Firestore à partir d'une URL non vérifiée.
+  const book = list.some(b => b.id === requested) ? requested : 'main';
+  const col = book === 'main' ? 'bestiary' : `bestiary_${book}`;
+  const initial = !main && book === 'main' ? await _bstMainData() : creatures;
+  if (visit !== _bstVisit || STATE.currentPage !== 'bestiaire' || scope !== STORE.scope) return;
+  STORE.bestiaireId = book;
+  STORE.bestiaireList = list;
+  STORE.playersList = players;
+  STORE.damageTypes = types;
+  STORE.conditions = conditions;
+  STORE.ranksReady = false;
   _bstWatchTracker();
+  _bstMountCollection(col,initial || getCachedCollection(col),targetId);
+
+  // Rangs et carnet sont communs aux recueils. Les conserver pendant un changement.
+  watchPageDoc('bst-ranks', 'bestiary_meta', 'ranks', 'bestiaire', doc => {
+    if (scope !== STORE.scope) return;
+    const previous = BESTIARY_RANKS;
+    STORE.ranksReady = true;
+    _setBestiaryRanks(doc?.ranks);
+    if (!_bstSame(previous,BESTIARY_RANKS)) _bstInvalidate();
+  });
+}
+
+function _bstMountCollection(col, creatures, targetId = '') {
+  const visit = _bstVisit;
+  STORE.currentCol = col;
+  _bstRestoreDraft(col);
+  STORE.pins = lsJson.get(_bstPinsKey(), []) || [];
+  STORE.loading = !creatures;
+  _bstApplyData(creatures || []);
   if (targetId && STORE.activeId === targetId) {
     _bstSyncRoute({ replace: true });
   } else if (!targetId) {
-    const routeId = _bstRouteId();
+    const route = _bstRoute();
+    const routeId = route.book === STORE.bestiaireId ? route.id : '';
+    STORE.section = routeId ? route.section : '';
     _pendingRouteBeastId = routeId || null;
-    STORE.activeId = routeId && STORE.creatures.some(creature => creature.id === routeId && _bstCanShow(creature)) ? routeId : null;
+    STORE.activeId = routeId && _bstCanShow(_bstCreature(routeId)) ? routeId : null;
     if (STORE.activeId) _pendingRouteBeastId = null;
   }
   _render();
 
-
-  // â”€â”€ Abonnements temps rÃ©el â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // Les noms 'bst-creatures'/'bst-tracker' sont rÃ©utilisÃ©s : si l'admin
-  // switche de bestiaire/viewAs, watch() kill l'ancien listener et crÃ©e
-  // le nouveau sur la bonne collection / doc.
+  // Les rappels tardifs d’un autre recueil sont ignorés.
   watchPageCollection('bst-creatures', col, 'bestiaire', data => {
-    if (visit !== _bstVisit || _bstShouldSkipLiveRender()) return;
-    _bstApplyData(data);
-    if (_bstSig() === _bstRenderSig) return;
-    _render();
-  });
-
-  watchPageDoc('bst-ranks', 'bestiary_meta', 'ranks', 'bestiaire', doc => {
     if (visit !== _bstVisit) return;
-    _setBestiaryRanks(doc?.ranks);
-    _render();
+    const wasLoading = STORE.loading;
+    STORE.loading = false;
+    const previous = STORE.creatures;
+    const active = STORE.activeId;
+    _bstApplyData(data);
+    if (wasLoading || active !== STORE.activeId || !_bstSame(previous,STORE.creatures)) _bstInvalidate();
   });
-
 }
 
-// Applique une liste fraÃ®che Ã  STORE.creatures : filtre les `hidden` pour les
-// joueurs et trie par ordre manuel puis par nom. Source unique utilisÃ©e par le watch et l'hydratation
-// â€” toute logique de mise Ã  jour de la liste doit passer par ici.
+// Point d’entrée unique pour le cache à l’ouverture et les mises à jour en direct.
 function _bstApplyData(all) {
   const arr = all || [];
-  STORE.creatures = (STATE.isAdmin ? [...arr] : arr.filter(c => !c.hidden))
-    .sort(_bstCompareCreatures);
+  STORE.creatures = arr.filter(c => STATE.isAdmin || !c.hidden).map(_bstEditableRow).sort(_bstCompareCreatures);
   const knownIds = new Set(STORE.creatures.map(creature => creature.id));
-  if (STORE.activeId && !STORE.creatures.some(c => c.id === STORE.activeId && _bstCanShow(c))) STORE.activeId = null;
+  if (STORE.activeId && !_bstCanShow(_bstCreature(STORE.activeId))) STORE.activeId = null;
   [..._bstBulkSelected].forEach(id => { if (!knownIds.has(id)) _bstBulkSelected.delete(id); });
   if (!_isAdminView()) { _bstBulkMode = false; _bstBulkSelected.clear(); }
   if (_pendingTargetBeastId && STORE.creatures.some(c => c.id === _pendingTargetBeastId && _bstCanShow(c))) {
@@ -1696,6 +1803,7 @@ function _bstApplyData(all) {
     STORE.searchVal = '';
     STORE.filterType = '';
     STORE.filterRang = '';
+    STORE.filterPrep = STORE.filterPlace = '';
     _pendingTargetBeastId = null;
     _bstSyncRoute({ replace: true });
   }
@@ -1808,34 +1916,46 @@ function _mountBestiarySortable() {
         _render();
       } finally {
         _bstReordering = false;
+        _bstDrainLive();
       }
     },
   });
 }
 
-// Signature des donnÃ©es qui pilotent le rendu de la page (cartes + panneau
-// joueur). Mise Ã  jour par _render Ã  la fin, comparÃ©e par les watchers
-// onSnapshot avant de re-rendre : un fire qui n'apporte aucun changement
-// (cache â†’ serveur, hydratation â†’ 1er fire) ne reconstruit pas le DOM et
-// les cartes ne clignotent pas.
-let _bstRenderSig = '';
-// SÃ©rialisation stable (clÃ©s triÃ©es rÃ©cursivement) : Firestore renvoie les clÃ©s
-// de map triÃ©es alphabÃ©tiquement alors que l'objet local est en ordre d'insertion.
-// Sans Ã§a, l'Ã©cho d'une Ã©criture crÃ©ant de nouvelles clÃ©s (1re estimation saisie)
-// produirait une signature diffÃ©rente â†’ _render() inutile â†’ scroll qui remonte.
-function _stableStringify(v) {
-  if (v === null || typeof v !== 'object') return JSON.stringify(v);
-  if (Array.isArray(v)) return '[' + v.map(_stableStringify).join(',') + ']';
-  return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + _stableStringify(v[k])).join(',') + '}';
+// On compare seulement à la réception d'un instantané. Les portraits restent
+// des chaînes : pas de copie JSON de tout le catalogue en changeant d'onglet.
+function _bstSame(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b,k) && _bstSame(a[k],b[k]));
 }
-function _bstSig() { return JSON.stringify(STORE.creatures) + '|' + _stableStringify(STORE.tracker); }
 
-// Ã‰vite d'Ã©craser une Ã©dition admin en cours : la fiche du panneau a des
-// inputs/textarea avec auto-save debouncÃ© (_bstQueueSave 400ms). Si on
-// re-render alors qu'un champ est focus, le curseur saute. On prÃ©fÃ¨re
-// attendre le prochain snapshot (qui arrivera aprÃ¨s la sauvegarde).
+// Détacher uniquement les tableaux dont l'éditeur peut modifier les entrées.
+// Ne jamais écrire dans la copie partagée de Firestore, notamment avec le VTT.
+function _bstEditableRow(c) {
+  if (!STATE.isAdmin) return ['armesNaturelles','traits','actions','butins'].some(key =>
+    c[key] != null && !Array.isArray(c[key])) ? editorCreature(c) : c;
+  const key = _bstPendingKey(c.id);
+  return editorCreature({ ...c, ..._bstSending.get(key)?.patch, ..._bstPending.get(key)?.patch });
+}
+
+// L'état est actualisé immédiatement. Seule la mise à jour visuelle attend
+// que l'utilisateur ait fini sa saisie, son glisser ou sa sélection d'objet.
+let _bstNeedsRender = false;
+function _bstInvalidate() {
+  _bstNeedsRender = true;
+  _bstDrainLive();
+}
+function _bstDrainLive() {
+  if (!_bstNeedsRender || STATE.currentPage !== 'bestiaire' || _bstShouldSkipLiveRender()) return;
+  _render();
+}
+
 function _bstShouldSkipLiveRender() {
   if (_bstReordering || document.body.classList.contains('bst-dragging')) return true;
+  if (document.querySelector('[data-loot-choices], #modal-overlay.show, .bst-asp[open], .bst-publish[open], #bst-ctx.on')) return true;
   if (_bstHasPendingHere()) return true;
   const ae = document.activeElement;
   if (!ae) return false;
@@ -1851,32 +1971,172 @@ function _bstShouldSkipLiveRender() {
 }
 
 // â”€â”€ CrÃ©ation rapide d'une crÃ©ature sans modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-async function _bstCreateDraft() {
-  if (!STATE.isAdmin) return;
-  const col = STORE.currentCol || 'bestiary';
-  const data = {
-    nom: 'Nouvelle créature', emoji: '?', rang: _defaultRankId(),
-    type: '', environnement: '', niveau: 0, dangerositeXp: 0,
-    pvMax: 0, pmMax: 0, ca: 0, vitesse: 0, initiative: 0,
-    force: 0, dexterite: 0, constitution: 0, intelligence: 0, sagesse: 0, charisme: 0,
-    tokenW: 1, tokenH: 1, imageUrl: '', description: '',
-    resistances: [], immunites: [], absorptions: [], faiblesses: [],
-    armesNaturelles: [], actions: [], traits: [], butins: [],
-    ordre: _bstNextOrderIndex(),
-  };
+// Le brouillon n'entre jamais dans le catalogue partagé (tri, export, VTT).
+// Une version en mémoire par recueil, jusqu'à la création ou l'abandon explicite.
+const BST_DRAFT = '__bst-draft-local__';
+const _bstIsDraft = id => id === BST_DRAFT;
+const _bstDraft = () => STORE.drafts.get(_bstCol());
+const _bstDraftKey = col => 'bestiary-draft-v1:' + STORE.scope + ':' + col;
+function _bstRestoreDraft(col) {
+  if (!STATE.isAdmin || !STATE.user?.uid || STORE.drafts.has(col)) return;
+  const key = _bstDraftKey(col);
   try {
-    const newId = await addToCol(col, data);
-    await _bstHydrate();
-    STORE.activeId = newId;
-    _bstSyncRoute();
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (saved?.data?.id !== BST_DRAFT || typeof saved.data.nom !== 'string') return;
+    STORE.drafts.set(col,{ key, base:saved.base, combat:!!saved.combat, dirty:true,
+      data:editorCreature({ ...saved.data,hidden:true }) });
+  } catch { /* Stockage de session indisponible ou brouillon incompatible. */ }
+}
+
+function _bstDraftStatus(draft) {
+  if (draft?.unavailable) return 'Mémoire seule · perdu si tu actualises';
+  if (!draft?.dirty) return 'Brouillon privé';
+  return draft.timer ? 'Modification en cours…' : 'Conservé dans cet onglet';
+}
+
+// Pas d'écriture Firestore avant la création. Utiliser uniquement le stockage
+// de l'onglet et une clé capturée à l'ouverture, jamais le compte du prochain écran.
+function _bstCheckpoint(draft, clear = false) {
+  clearTimeout(draft.timer);
+  draft.timer = null;
+  try {
+    if (clear || draft.saving || !draft.dirty) sessionStorage.removeItem(draft.key);
+    else {
+      const { data, base, combat } = draft;
+      sessionStorage.setItem(draft.key,JSON.stringify({ data,base,combat }));
+      draft.unavailable = false;
+    }
+  } catch {
+    // Une ancienne version ne doit pas revenir après un dépassement de quota.
+    try { sessionStorage.removeItem(draft.key); } catch { /* stockage refusé */ }
+    draft.unavailable = true;
+  }
+  if (draft === _bstDraft()) {
+    const status = document.querySelector('[data-bst-local]');
+    if (status) {
+      status.textContent = _bstDraftStatus(draft);
+      status.classList.toggle('is-local-only',!!draft.unavailable);
+    }
+  }
+}
+
+function _bstScheduleDraft(draft) {
+  clearTimeout(draft.timer);
+  draft.timer = setTimeout(() => _bstCheckpoint(draft),650);
+}
+
+function _bstFlushDrafts() {
+  for (const draft of STORE.drafts.values()) if (draft.timer) _bstCheckpoint(draft);
+}
+
+function _bstCreature(id) {
+  if (_bstIsDraft(id)) return _isAdminView() ? _bstDraft()?.data : null;
+  return STORE.creatures.find(c => c.id === id);
+}
+
+function _bstNewData(source) {
+  const data = source ? jsonClone(source) : {
+    nom:'', emoji:'', rang:_defaultRankId(), type:'', environnement:'', niveau:0, dangerositeXp:0,
+    pvMax:0, pmMax:0, ca:0, vitesse:0, initiative:0,
+    force:10, dexterite:10, constitution:10, intelligence:10, sagesse:10, charisme:10,
+    tokenW:1, tokenH:1, imageUrl:'', description:'',
+    resistances:[], immunites:[], absorptions:[], faiblesses:[],
+    armesNaturelles:[], actions:[], traits:[], butins:[],
+  };
+  if (source) data.nom = `${source.nom || 'Créature'} (copie)`;
+  delete data.caOrigin;
+  return { ...data, id:BST_DRAFT, hidden:true };
+}
+
+async function _bstCreateDraft(source = null, restart = false, combat = false) {
+  if (!_isAdminView()) return;
+  const previous = _bstDraft();
+  const visit = _bstVisit;
+  if (previous?.saving) return;
+  if (previous?.dirty && (source || restart)) {
+    const ok = await confirmModal(combat
+      ? 'Les valeurs de combat, les attaques, les capacités et les défenses seront remplacées. Ton descriptif, ton image, les XP et le butin restent en place.'
+      : 'Les modifications du brouillon seront perdues. La fiche d’origine ne changera pas.',
+    { title:combat ? 'Reprendre le combat du modèle ?' : 'Remplacer ce brouillon ?', confirmLabel:'Remplacer' });
+    if (!ok || visit !== _bstVisit || previous !== _bstDraft() || !_isAdminView()) {
+      _syncActivePanel();
+      return;
+    }
+  }
+  if (!previous || source || restart) {
+    const data = combat && source ? copyCombat(previous?.data || _bstNewData(),source) : _bstNewData(source);
+    if (previous) _bstCheckpoint(previous,true);
+    const draft = { data, base:source?.id || '', combat, dirty:!!source, key:_bstDraftKey(_bstCol()) };
+    STORE.drafts.set(_bstCol(),draft);
+    if (draft.dirty) _bstCheckpoint(draft);
+  }
+  if (!STORE.activeId) _bstCatalogScroll = document.querySelector('.bst-ledger')?.scrollTop || 0;
+  _bstBulkMode = false;
+  _bstBulkSelected.clear();
+  _bstDrawer = _bstDrawResult = null;
+  STORE.activeId = BST_DRAFT;
+  STORE.section = 's-stats';
+  _bstSyncRoute();
+  _render();
+  _bstSetPanelScroll(0);
+  const input = document.querySelector('.bst-pn-nm-input');
+  input?.focus({ preventScroll:true });
+  input?.select();
+}
+
+async function _bstDiscardDraft() {
+  const draft = _bstDraft();
+  if (!draft || draft.saving || !_isAdminView()) return;
+  if (draft.dirty && !await confirmModal('Ce brouillon ne sera pas conservé.', {title:'Abandonner la création ?', confirmLabel:'Abandonner'})) return;
+  if (draft !== _bstDraft()) return;
+  _bstCheckpoint(draft,true);
+  STORE.drafts.delete(_bstCol());
+  _bstClose({ replace:true });
+  _render();
+}
+
+async function _bstCommitDraft() {
+  const draft = _bstDraft();
+  if (!draft || draft.saving || !_isAdminView() || !_bstIsDraft(STORE.activeId)) return;
+  const name = draft.data.nom.trim();
+  if (!name) {
+    _bstScrollToSection('s-stats');
+    document.querySelector('.bst-pn-nm-input')?.focus();
+    showNotif('Donne un nom à la créature avant de la créer.', 'warning');
+    return;
+  }
+  const col = _bstCol(), visit = _bstVisit;
+  const payload = { ...draft.data, nom:name, ordre:_bstNextOrderIndex(), hidden:true };
+  delete payload.id;
+  const panel = document.getElementById('bst-panel-slot');
+  draft.saving = true;
+  // Une actualisation pendant la confirmation ne doit pas proposer de le recréer.
+  _bstCheckpoint(draft,true);
+  if (panel) panel.inert = true;
+  try {
+    const newId = await addToCol(col, payload);
+    if (!newId) throw new Error('Identifiant de créature manquant.');
+    if (STORE.drafts.get(col) !== draft) return;
+    STORE.drafts.delete(col);
+    if (visit !== _bstVisit || STATE.currentPage !== 'bestiaire' || col !== _bstCol() || !_isAdminView()) return;
+    if (!STORE.creatures.some(c => c.id === newId)) STORE.creatures.push({ ...payload, id:newId });
+    if (_bstIsDraft(STORE.activeId)) {
+      STORE.searchVal = STORE.filterType = STORE.filterRang = STORE.filterPrep = STORE.filterPlace = '';
+      STORE.activeId = newId;
+      STORE.section = 's-summary';
+      _bstDrawer = null;
+      _bstSyncRoute({ replace:true });
+    }
     _render();
-    setTimeout(() => {
-      const nameInput = document.querySelector('.bst-pn-nm-input');
-      nameInput?.focus();
-      nameInput?.select();
-    }, 50);
-  } catch (e) { notifySaveError(e); }
-};
+    showNotif('Créature créée. Elle reste masquée aux joueurs.', 'success');
+  } catch (error) {
+    notifySaveError(error);
+  } finally {
+    draft.saving = false;
+    if (STORE.drafts.get(col) === draft) _bstCheckpoint(draft);
+    if (panel) panel.inert = false;
+  }
+}
 
 let _bstRenderedActiveId = null;
 let _bstCatalogScroll = 0;
@@ -1885,7 +2145,6 @@ let _bstCatalogScroll = 0;
 // INTERACTION REFONTE — fiche à trous, menu contextuel, clavier, scroll-spy
 // ══════════════════════════════════════════════════════════════════════════
 let _bstInputBound = false;
-let _bstEditingSlot = null;
 let _bstToastT = null;
 
 function _bstToast(msg) {
@@ -1894,152 +2153,360 @@ function _bstToast(msg) {
   clearTimeout(_bstToastT); _bstToastT = setTimeout(() => t.classList.remove('on'), 2100);
 }
 
-// Un trou du carnet : imprimé si rempli, pointillé cliquable sinon.
+// Champs natifs : le changement d’une estimation ne remplace jamais le champ voisin.
 function _bstSlot(cid, key, scope, opts = {}) {
-  const v = _bstGetSlot(cid, key, scope);
   const filled = _bstHasSlotValue(cid, key, scope);
   const certain = filled && _bstIsCertain(cid, key, scope);
-  const cls = ['bst-slot', filled ? 'full' : '', opts.wide ? 'wide' : '', opts.strong ? 'strong' : ''].filter(Boolean).join(' ');
-  const status = certain ? 'Sûr' : 'À confirmer';
-  return `<span class="bst-slot-field${opts.wide ? ' wide' : ''}${filled ? (certain ? ' is-sure' : ' is-unsure') : ''}">
-    <span class="${cls}" role="button" tabindex="0" data-slot-key="${_esc(key)}" data-scope="${scope}" data-cid="${_esc(cid)}" data-val="${_esc(v)}" data-ph="${_esc(opts.ph || '')}"${opts.multiline ? ' data-ml="1"' : ''}>${filled ? _esc(v) : _esc(opts.hole || '?')}</span>
-    ${filled && !opts.noCert ? `<button type="button" class="bst-cert-toggle" data-bst-action="toggleCertainty" data-id="${_esc(cid)}" data-key="${_esc(key)}" data-scope="${scope}" aria-label="${certain ? 'Marquer cette estimation comme incertaine' : 'Marquer cette estimation comme sûre'}" aria-pressed="${certain}" title="${status} — cliquer pour changer">${certain ? '✓' : '?'}</button>` : ''}
+  const value = filled ? _esc(_bstGetSlot(cid, key, scope)) : '';
+  const label = opts.label || opts.ph || opts.hole || 'Observation';
+  const attrs = `class="bst-slot${opts.strong ? ' strong' : ''}" aria-label="${_esc(label)}" placeholder="${_esc(opts.ph || opts.hole || '')}"
+    data-bst-action="saveSlot" data-bst-on="change" data-slot-key="${_esc(key)}" data-scope="${scope}" data-cid="${_esc(cid)}"
+    ${_bstTrackerLoaded ? '' : 'disabled'}`;
+  return `<span class="bst-slot-field${opts.wide ? ' wide' : ''}">
+    ${opts.multiline ? `<textarea ${attrs} rows="2">${value}</textarea>`
+      : `<input ${attrs} value="${value}"${scope === 'stat' ? ' inputmode="numeric"' : ''}>`}
+    ${opts.noCert ? '' : _bstCertBtn(cid,[key],scope,filled,certain,false)}
   </span>`;
 }
-// Transforme un trou en input, valide/annule, saute au suivant.
-function _bstSlotOpen(el) {
-  if (_bstEditingSlot || !el || !_bstTrackerLoaded || _isAdminView()) return;
-  const editing = _bstTrackerRequest;
-  const { cid, slotKey, scope, val, ph, ml } = el.dataset;
-  _bstEditingSlot = el;
-  el.innerHTML = ml
-    ? `<textarea class="bst-slotin bst-slotin-ml" rows="2" placeholder="${_esc(ph || '')}">${_esc(val || '')}</textarea>`
-    : `<input class="bst-slotin" value="${_esc(val || '')}" placeholder="${_esc(ph || '')}">`;
-  const inp = el.firstElementChild; inp.focus(); inp.select();
-  let done = false;
-  const panelSlot = () => document.querySelector('.bst-panel-slot');
-  // _syncActivePanel conserve la position de lecture de la fiche.
-  const finish = (next) => {
-    if (done || editing !== _bstTrackerRequest || STATE.currentPage !== 'bestiaire') return;
-    done = true;
-    _bstEditingSlot = null;
-    const v = inp.value;
-    if (scope === 'stat' && (parseInt(v) || 0) !== (parseInt(val) || 0)) _bstSetStat(cid, slotKey, v);
-    else if (scope !== 'stat' && v !== val) _bstSetDeduction(cid, slotKey, v);
-    const slots = panelSlot() ? [...panelSlot().querySelectorAll('.bst-slot')] : [];
-    const idx = slots.indexOf(el);
-    _syncActivePanel();          // reflète valeur + ligne .done + anneau + compteur
-    _bstReplaceCard(cid);        // anneau de carnet sur la vignette
-    if (next) {
-      const l2 = panelSlot() ? [...panelSlot().querySelectorAll('.bst-slot')] : [];
-      const nx = l2[idx + 1] || l2[0];
-      if (nx) _bstSlotOpen(nx);
+
+function _bstSaveSlot(el) {
+  const { cid, slotKey:key, scope } = el.dataset;
+  if (_isAdminView() || !_bstTrackerLoaded || cid !== STORE.activeId) return;
+  const previous = _bstGetSlot(cid,key,scope);
+  if (scope === 'stat') {
+    const next = Number(el.value.trim());
+    if (!Number.isSafeInteger(next) || next < 0) {
+      showNotif('Saisis un nombre entier positif ou laisse la case vide.', 'warning');
+      el.value = previous || '';
+      return;
     }
-  };
-  inp.addEventListener('keydown', (e) => {
-    if (e.key === 'Tab') { e.preventDefault(); finish(true); }
-    else if (e.key === 'Enter' && ml && (e.ctrlKey || e.metaKey)) { e.preventDefault(); finish(false); }
-    else if (e.key === 'Enter' && !ml) { e.preventDefault(); finish(true); }
-    else if (e.key === 'Escape') { e.preventDefault(); done = true; _bstEditingSlot = null; _syncActivePanel(); }
-  });
-  inp.addEventListener('blur', () => setTimeout(() => finish(false), 0));
+    el.value = next || '';
+    if (next !== Number(previous || 0)) _bstSetStat(cid,key,next);
+  } else {
+    el.value = el.value.trim();
+    if (el.value !== previous) _bstSetDeduction(cid,key,el.value);
+  }
+  el.defaultValue = el.value;
+  _bstRefreshObservations(cid);
+}
+
+function _bstRefreshObservations(cid) {
+  const panel = document.getElementById('bst-panel-slot');
+  const creature = _bstCreature(cid);
+  if (!panel || !creature || cid !== STORE.activeId || _isAdminView()) return;
+  for (const btn of panel.querySelectorAll('.bst-cert-toggle')) {
+    const { scope,key,keys } = btn.dataset;
+    const { any,allSure } = _bstRowCertState(cid,key ? [key] : keys.split(','),scope);
+    btn.disabled = !any;
+    btn.setAttribute('aria-pressed',String(allSure));
+    btn.title = btn.ariaLabel = _bstCertLabel(any,allSure,!!keys);
+    btn.textContent = allSure ? '✓' : '?';
+  }
+  const statSummary = panel.querySelector('[data-bst-estimates]');
+  if (statSummary) {
+    const fields = panel.querySelectorAll('.bst-st .bst-slot');
+    statSummary.textContent = `${[...fields].filter(f => f.value).length} / ${fields.length}`;
+    panel.querySelector('.bst-carnet').outerHTML = _bstProgressView(_bstCarnetPct(creature));
+  }
+
 }
 
 // ── Menu contextuel ─────────────────────────────────────────────────────────
 function _bstOpenCtx(x, y, c) {
-  const m = document.getElementById('bst-ctx'); if (!m) return;
-  const admin = _isAdminView();
-  m.innerHTML = `<div class="bst-ctx-h"><b>${_esc(c.nom || '?')}</b>${_esc(_rankStyle(c.rang || _defaultRankId()).label)}</div>
-    <button type="button" data-bst-action="open" data-id="${_esc(c.id)}"><i>›</i>Ouvrir la fiche</button>
-    ${admin ? `
-      <button type="button" data-bst-action="openImage" data-id="${_esc(c.id)}"><i>▣</i>${c.imageUrl ? 'Changer' : 'Ajouter'} l'illustration</button>
-      ${c.imageUrl ? `<button type="button" data-bst-action="removeImage" data-id="${_esc(c.id)}"><i>▢</i>Retirer l'illustration</button>` : ''}
-      <button type="button" data-bst-action="duplicateBeast" data-id="${_esc(c.id)}"><i>⧉</i>Dupliquer</button>
-      <button type="button" data-bst-action="quickToggleHidden" data-id="${_esc(c.id)}"><i>${c.hidden ? '◉' : '◒'}</i>${c.hidden ? 'Rendre visible' : 'Cacher aux joueurs'}</button>
-      <hr><button type="button" class="dngr" data-bst-action="deleteBeast" data-id="${_esc(c.id)}"><i>⌫</i>Supprimer</button>`
-    : `<button type="button" data-bst-action="clearCarnet" data-id="${_esc(c.id)}"><i>⌫</i>Effacer mes notes</button>`}`;
+  const m = document.getElementById('bst-ctx');
+  if (!m || !_bstCanShow(c) || _bstBulkMode) return;
+  const cmd = (key, glyph, label, danger = false) => `<button type="button" class="${danger ? 'dngr' : ''}"
+      data-bst-action="${key}" data-id="${_esc(c.id)}">${icon(glyph)}${label}</button>`;
+  m.innerHTML = `<div class="bst-ctx-h"><b>${_esc(c.nom || 'Sans nom')}</b>${_esc(_rankStyle(c.rang || _defaultRankId()).label)}</div>
+    ${STORE.activeId === c.id ? cmd('close','list','Retour au catalogue') : cmd('open','book','Ouvrir la fiche')}
+    ${cmd('pin','star',STORE.pins.includes(c.id) ? 'Retirer des favoris' : 'Ajouter aux favoris')}
+    ${_isAdminView() ? `
+      ${cmd('duplicateBeast','copy','Dupliquer')}
+      ${cmd('quickToggleHidden',c.hidden ? 'show' : 'hide',c.hidden ? 'Montrer aux joueurs' : 'Masquer aux joueurs')}
+      <hr>${cmd('openImage','image',c.imageUrl ? 'Changer l’illustration' : 'Ajouter une illustration')}
+      ${c.imageUrl ? cmd('removeImage','bin','Retirer l’illustration') : ''}
+      <hr>${cmd('deleteBeast','bin','Supprimer la créature',true)}`
+    : _bstTrackerLoaded && STORE.tracker[c.id] ? '<hr>' + cmd('clearCarnet','bin','Effacer mes observations',true) : ''}`;
   m.classList.add('on');
-  const r = m.getBoundingClientRect();
-  m.style.left = Math.min(x, window.innerWidth - r.width - 10) + 'px';
-  m.style.top = Math.min(y, window.innerHeight - r.height - 10) + 'px';
+  // Le pied de navigation mobile et le volet de discussion ne doivent pas couvrir les commandes.
+  const rect = m.closest('.bst-root').getBoundingClientRect();
+  const maxX = rect.width - m.offsetWidth - 10;
+  m.style.left = Math.max(10, Math.min(x - rect.left, maxX)) + 'px';
+  m.style.top = Math.max(10, Math.min(y - rect.top, rect.height - m.offsetHeight - 10)) + 'px';
+  m.scrollTop = 0;
+  const ledger = document.querySelector('.bst-ledger');
+  if (ledger) {
+    const top = ledger.scrollTop;
+    ledger.onscroll = () => { if (ledger.scrollTop !== top) _bstCloseCtx(); };
+  }
+  m.querySelector('button')?.focus({ preventScroll:true });
 }
-function _bstCloseCtx() { document.getElementById('bst-ctx')?.classList.remove('on'); }
-function _bstClearCarnet(id) {
+function _bstCloseCtx() {
+  const menu = document.getElementById('bst-ctx');
+  if (!menu?.classList.contains('on')) return;
+  const id = menu.querySelector('button')?.dataset.id;
+  const restore = menu.contains(document.activeElement);
+  menu.classList.remove('on');
+  const ledger = document.querySelector('.bst-ledger');
+  if (ledger) ledger.onscroll = null;
+  const source = document.querySelector('.bst-sheet-more[aria-expanded="true"]');
+  source?.setAttribute('aria-expanded','false');
+  if (restore) (source || document.querySelector(`.bst-bc[data-id="${CSS.escape(id)}"]`))?.focus({ preventScroll:true });
+  if (_bstNeedsRender) setTimeout(_bstDrainLive,0);
+}
+async function _bstClearCarnet(id) {
   if (!_bstTrackerLoaded || _isAdminView()) return;
+  const request = _bstTrackerRequest;
+  if (!await confirmModal('Les notes, estimations et certitudes de cette créature seront supprimées pour ce carnet.',
+    { title:'Effacer les observations ?', confirmLabel:'Effacer' }) || request !== _bstTrackerRequest) return;
   delete STORE.tracker[id];
-  _saveTracker();
+  _saveTracker(id,null,true);
   _bstToast('Notes effacées');
   _syncActivePanel(); _bstReplaceCard(id);
 }
 
-// ── Sommaire collant (scroll-spy) ────────────────────────────────────────────
-function _bstSpy() {
-  const body = document.querySelector('.bst-pn-b'); if (!body) return;
-  const secs = [...body.querySelectorAll('.bst-sc[id]:not(#s-desc)')];
-  let cur = secs[0];
-  if (body.scrollTop && body.scrollTop + body.clientHeight >= body.scrollHeight - 2) cur = secs.at(-1);
-  else secs.forEach(s => { if (s.offsetTop - body.scrollTop <= 24) cur = s; });
-  document.querySelectorAll('.bst-pnav button').forEach(button => {
-    const on = button.dataset.bstSec === cur?.id;
-    if (button.classList.toggle('on', on)) button.setAttribute('aria-current', 'location');
-    else button.removeAttribute('aria-current');
+// Le contenu du sélecteur n'est construit qu'à l'ouverture du volet.
+function _bstLibrary(c, group) {
+  const hasRows = STORE.creatures.some(other => other.id !== c.id && (group === 'traits'
+    ? other.traits?.length : other.actions?.length || (group !== 'spells' && other.armesNaturelles?.length)));
+  if (!hasRows) return '';
+  const label = group === 'traits' ? 'Reprendre une capacité' : group === 'spells' ? 'Reprendre une action' : 'Reprendre une attaque ou un sort';
+  return `<details class="bst-model bst-library" data-origin="${group}">
+    <summary>${icon('copy')}<span>${label}</span>${icon('next')}</summary>
+    <input type="search" aria-label="${label}" placeholder="Nom du pouvoir ou de la créature…" autocomplete="off">
+    <div class="bst-model-list"></div>
+  </details>`;
+}
+
+function _bstLibraryResults(c, rows, limit) {
+  if (!rows.length) return '<p class="bst-attack-hint" role="status">Aucun pouvoir trouvé dans les autres fiches.</p>';
+  const T = _bstTxtOf();
+  const description = (row,field) => {
+    if (field === 'armesNaturelles') {
+      const r = _bstResolveArme(c,row);
+      return ['Attaque',row.toucherAuto ? 'Touche auto' : `${_bstSgn(r.hit)} au toucher`,
+        row.degats && r.dmg, _bstAttackRange(row)].filter(Boolean).join(' · ');
+    }
+    if (field === 'actions') {
+      const { mode,facts } = _bstActionInfo(row);
+      return [mode || 'Action',spellCostText(row),...facts].filter(Boolean).join(' · ');
+    }
+    return row.fx?.length ? `${T.whenTxt(row.quand || {k:'toujours'})} → ${row.fx.map(f => T.tfxTxt(f)).join(' · ')}`
+      : _bstTraitDesc(row) || 'Texte seul';
+  };
+  return rows.slice(0,limit).map(({source,field,row,index}) => `
+    <button type="button" class="bst-pattern" data-bst-action="reuseRow" data-source="${_esc(source.id)}"
+      data-field="${field}" data-index="${index}" data-name="${_esc(row.nom)}">
+      ${source.imageUrl ? `<img src="${_esc(source.imageUrl)}" loading="lazy" decoding="async" alt="">` : icon('image')}
+      <span><b>${_esc(row.nom)} <span>· ${_esc(source.nom || 'Sans nom')}</span></b>
+        <small>${_esc(description(row,field))}</small></span>${icon('next')}
+    </button>`).join('') + (rows.length > limit ? `<button type="button" class="bst-pattern bst-more-rows">Voir la suite (${rows.length - limit})</button>` : '');
+}
+
+function _bstBindModel(panel) {
+  const box = panel?.querySelector('.bst-model');
+  if (!box) return;
+  const input = box.querySelector('input[type="search"]');
+  const results = box.querySelector('.bst-model-list');
+  const summary = box.querySelector('summary');
+  const group = box.dataset.origin;
+  const target = _bstCreature(STORE.activeId);
+  let pool, limit;
+  const filter = (more = false) => {
+    pool ||= sortCreatures(STORE.creatures, 'name');
+    const query = input.value.trim(), offset = more === true ? limit : 0;
+    limit = offset + 40;
+    results.innerHTML = group
+      ? _bstLibraryResults(target,libraryRows(pool,target.id,group,query),limit)
+      : modelResults(pool,query,rank => _rankStyle(rank).label);
+    if (offset) results.children[offset]?.focus();
+    else results.scrollTop = 0;
+  };
+  results.addEventListener('click', e => { if (e.target.closest('.bst-more-rows')) filter(true); });
+  box.addEventListener('toggle', () => {
+    if (!box.open) { pool = null; results.replaceChildren(); return; }
+    filter();
+    input.focus({preventScroll:true});
+  });
+  input.addEventListener('input',filter);
+  box.addEventListener('keydown', e => {
+    if (!box.open || e.isComposing) return;
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      e.preventDefault();
+      box.open = false;
+      summary.focus();
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const row = e.target.closest('.bst-pattern');
+      if (!row && e.target !== input) return;
+      e.preventDefault();
+      const next = e.key === 'ArrowDown' ? (row ? row.nextElementSibling : results.querySelector('button'))
+        : row?.previousElementSibling || input;
+      next?.focus();
+    } else if (e.key === 'Enter' && (e.target === input || e.target.matches('.bst-pattern'))) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) (e.target === input ? results.querySelector('button') : e.target)?.click();
+    }
   });
 }
+
+
 function _bstBindPanelSpy() {
-  const body = document.querySelector('.bst-pn-b');
-  if (!body || body._spyBound) return;
-  body._spyBound = true;
-  body.addEventListener('scroll', _bstSpy, { passive: true });
-  _bstSpy();
+  const panel = document.querySelector('.bst-panel-slot');
+  const current = panel?.querySelector('.bst-pnav .on');
+  if (current) {
+    const rail = current.parentElement;
+    if (current.offsetLeft + current.offsetWidth > rail.clientWidth || current.offsetLeft < rail.scrollLeft) {
+      rail.scrollLeft = Math.max(0, current.offsetLeft - 16);
+    }
+  }
+  _bstBindArtwork(panel);
+  _bstBindModel(panel);
+  _bstShowSaveState();
 }
+
 function _bstScrollToSection(id) {
-  const t = document.getElementById(id), body = document.querySelector('.bst-pn-b');
-  if (t && body) body.scrollTo({ top:id === 's-stats' ? 0 : t.offsetTop - 8,
-    behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+  if (!STORE.activeId || !id) return;
+  STORE.summarySection = '';
+  STORE.section = id;
+  _bstSyncRoute({ replace:true });
+  _bstDrawer = null;
+  _syncActivePanel();
+  _bstSetPanelScroll(0);
+  document.querySelector('.bst-pnav .on')?.focus({ preventScroll:true });
 }
+
 
 // ── Listeners globaux (installés une fois) ───────────────────────────────────
 function _bstInstallInput() {
   if (_bstInputBound) return;
   _bstInputBound = true;
+  let pointerDown = false;
+  const drain = () => { if (_bstNeedsRender) setTimeout(_bstDrainLive,0); };
+  document.addEventListener('pointerdown',() => { pointerDown = true; },true);
+  const release = () => { pointerDown = false; drain(); };
+  document.addEventListener('pointerup',release,true);
+  document.addEventListener('pointercancel',release,true);
+  document.addEventListener('focusout',() => { if (!pointerDown) drain(); });
+  document.addEventListener('toggle', e => {
+    if (e.target.matches?.('.bst-asp,.bst-publish') && !e.target.open) drain();
+  }, true);
+  const flush = () => {
+    _bstFlushDrafts();
+    const field = document.activeElement;
+    if (field?.matches('.bst-inline,.bst-slot,.bst-log-notes textarea')) field.blur();
+    _bstFlushTracker();
+    if (_bstHasPendingHere()) _bstFlushSaves();
+  };
+  window.addEventListener('pagehide',flush);
+  document.addEventListener('app:page-changed', event => {
+    flush();
+    if (event.detail?.page === 'vtt' && _bstIsTableSource()) {
+      setTargetEntity('table-creature',_bstTableSource.tokenId,_bstTableSource);
+    }
+    _bstTableSource = null;
+  });
+  document.addEventListener('app:adventure-changed',flush);
   const inPage = () => !!document.getElementById('bst-root');
 
   document.addEventListener('click', (e) => {
     if (!inPage()) return;
     const ctx = document.getElementById('bst-ctx');
-    if (ctx?.classList.contains('on')) {
+    if (ctx?.classList.contains('on') && !e.target.closest('.bst-sheet-more')) {
       if (!e.target.closest('#bst-ctx')) _bstCloseCtx();
       else setTimeout(_bstCloseCtx, 0);   // laisse l'action data-bst-action s'exécuter
     }
-    document.querySelectorAll('.bst-asp[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });
-    const slot = e.target.closest?.('.bst-slot');
-    if (slot && !_isAdminView()) { _bstSlotOpen(slot); return; }
+    document.querySelectorAll('.bst-asp[open],.bst-publish[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });
     const sec = e.target.closest?.('[data-bst-sec]');
     if (sec) { _bstScrollToSection(sec.dataset.bstSec); return; }
   });
 
   document.addEventListener('contextmenu', (e) => {
     if (!inPage()) return;
-    const bc = e.target.closest?.('.bst-bc'); if (!bc) return;
+    const bc = e.target.closest?.('.bst-bc'); if (!bc || _bstBulkMode) return;
     e.preventDefault();
     const c = STORE.creatures.find(x => x.id === bc.dataset.id);
-    if (c) _bstOpenCtx(e.clientX, e.clientY, c);
+    if (!c) return;
+    if (e.clientX || e.clientY) _bstOpenCtx(e.clientX, e.clientY, c);
+    else {
+      const row = bc.getBoundingClientRect();
+      _bstOpenCtx(row.left + 20, row.top + 10, c);
+    }
   });
 
+  document.addEventListener('paste', e => {
+    if (!inPage() || !_isAdminView() || e.defaultPrevented || document.querySelector('#modal-overlay.show')) return;
+    const art = document.querySelector('[data-bst-drop]');
+    const file = [...(e.clipboardData?.files || [])].find(f => f.type.startsWith('image/'));
+    if (!file || !art) return;
+    e.preventDefault();
+    _bstReadArtwork(art, file);
+  });
+
+  // Réserver Échap au tiroir : le gestionnaire global fermerait aussi la
+  // confirmation ouverte par cette même touche, avant le choix du MJ.
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !inPage() || !_bstDrawer?.addition || e.defaultPrevented
+        || e.ctrlKey || e.altKey || e.metaKey || isTypingTarget(e.target)
+        || document.querySelector('#modal-overlay.show, #pp-lightbox, #bst-ctx.on, .bst-main.filters-open, .bst-publish[open], .bst-asp[open]')) return;
+    if (e.target !== document.body && !e.target.closest?.('.bst-pn-drawer')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) bstHandlers.drawerBack();
+  },true);
+  document.addEventListener('focusin', e => {
+    const field = e.target;
+    if (!field.matches?.('.bst-overview .bst-inline')) return;
+    field.dataset.before = field.value;
+    if (field.type === 'number') field.select();
+  });
+  document.addEventListener('keydown', e => {
+    const field = e.target;
+    if (e.isComposing || !field.matches?.('.bst-overview .bst-inline') || field.tagName === 'SELECT') return;
+    if (e.key !== 'Escape' && !(e.key === 'Enter' && (field.dataset.field !== 'description' || e.ctrlKey || e.metaKey))) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') field.value = field.dataset.before ?? field.defaultValue;
+    field.blur();
+  }, true);
   document.addEventListener('keydown', (e) => {
-    if (!inPage() || _bstEditingSlot || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey
+    if (!inPage() || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey
         || document.querySelector('#modal-overlay.show, #pp-lightbox')) return;
-    const slot = e.target.closest?.('.bst-slot');
-    if (slot && !_isAdminView()) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _bstSlotOpen(slot); }
-      else if (e.key === 'Escape') slot.blur();
+    const ctx = e.target.closest?.('#bst-ctx.on');
+    if (ctx) {
+      if (e.key === 'Tab') _bstCloseCtx();
+      if (['ArrowDown','ArrowUp','Home','End'].includes(e.key)) {
+        e.preventDefault();
+        const choices = [...ctx.querySelectorAll('button')];
+        const diff = e.key === 'ArrowUp' ? -1 : 1;
+        const pos = (choices.indexOf(e.target) + diff + choices.length) % choices.length;
+        choices[e.key === 'Home' ? 0 : e.key === 'End' ? choices.length - 1 : pos]?.focus();
+        return;
+      }
+    }
+    if (e.target.matches?.('.bst-slot')) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.target.value = e.target.defaultValue;
+        e.target.blur();
+      } else if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') {
+        e.preventDefault();
+        const slots = [...document.querySelectorAll('.bst-sheet .bst-slot')];
+        const next = slots[slots.indexOf(e.target) + (e.shiftKey ? -1 : 1)];
+        if (next) { next.focus(); next.select(); }
+        else e.target.blur();
+      }
       return;
     }
     const inField = isTypingTarget(e.target);
     const search = document.getElementById('bst-search');
     if (e.key === '/' && !inField) { e.preventDefault(); search?.focus(); search?.select(); return; }
     if (e.key === 'Escape') {
+      const menu = document.querySelector('.bst-publish[open], .bst-asp[open]');
+      if (menu) { menu.open = false; menu.querySelector('summary').focus(); return; }
       if (inField) { e.target.blur(); return; }
+      if (document.querySelector('.bst-main.filters-open')) { _bstFilterDrawer(false); return; }
       if (document.getElementById('bst-ctx')?.classList.contains('on')) { _bstCloseCtx(); return; }
       if (_bstBulkMode) { _bstBulkMode = false; _bstBulkSelected.clear(); _render(); return; }
       if (_bstDrawer) { bstHandlers.drawerBack(); return; }
@@ -2079,15 +2546,16 @@ function _bstBulkBarHtml(filtered) {
   const count = selected.length;
   const allHidden = count > 0 && selected.every(creature => !!creature.hidden);
   return `<div class="bst-bulkbar" role="region" aria-label="Actions groupées du bestiaire">
-    <strong>${count} sélectionnée${count !== 1 ? 's' : ''}</strong>
-    <button type="button" class="bst-bulklink" data-bst-action="bulkSelectFiltered"${filtered.length ? '' : ' disabled'}>Tout ce filtre (${filtered.length})</button>
-    ${count ? '<button type="button" class="bst-bulklink" data-bst-action="bulkClear">Effacer</button>' : ''}
+    <strong aria-label="${count} créatures sélectionnées">${count}<span> sélectionnée${count !== 1 ? 's' : ''}</span></strong>
+    <button type="button" class="bst-bulklink" data-bst-action="bulkSelectFiltered"${filtered.length ? '' : ' disabled'}>Tout cocher (${filtered.length})</button>
+    ${count ? '<button type="button" class="bst-bulklink" data-bst-action="bulkClear" aria-label="Vider la sélection">Désélectionner</button>' : ''}
     <span></span>
     <select data-bst-action="bulkRank" data-bst-on="change" aria-label="Changer le rang des créatures sélectionnées"${count ? '' : ' disabled'}>
-      <option value="">Changer le rang…</option>
+      <option value="">Rang…</option>
       ${BESTIARY_RANKS.map(rank => `<option value="${_esc(rank.id)}">${_esc(rank.label)}</option>`).join('')}
     </select>
-    <button type="button" class="bst-pill" data-bst-action="bulkVisibility"${count ? '' : ' disabled'}>${allHidden ? '◉ Rendre visibles' : '◉ Cacher aux joueurs'}</button>
+    <button type="button" class="bst-control" data-bst-action="bulkVisibility"${count ? '' : ' disabled'}>
+      ${icon(allHidden ? 'show':'hide')}${allHidden ? 'Révéler':'Masquer'}<span>aux joueurs</span></button>
   </div>`;
 }
 
@@ -2107,54 +2575,78 @@ function _bstDropPendingField(id, field) {
 }
 
 async function _bstApplyBulk(field, value, successMessage) {
-  const selected = _bstBulkItems();
-  if (!_isAdminView() || !selected.length) return;
-  const col = STORE.currentCol || 'bestiary';
-  const previous = selected.map(creature => ({
-    id: creature.id,
-    value: field === 'hidden' ? !!creature.hidden : (creature[field] || _defaultRankId()),
-  }));
-  selected.forEach(creature => _bstDropPendingField(creature.id, field));
-  const updates = selected.map(creature => ({ col, id: creature.id, data: { [field]: value } }));
-  try {
-    for (let index = 0; index < updates.length; index += 450) {
-      await batchUpdateInCol(updates.slice(index, index + 450));
-    }
-    selected.forEach(creature => { creature[field] = value; });
-    _bstBulkSelected.clear();
-    showNotif(successMessage(selected.length), 'success', {
-      duration: 8000,
-      action: {
-        label: '↶ Annuler',
-        onClick: async () => {
-          const reverse = previous.map(entry => ({ col, id: entry.id, data: { [field]: entry.value } }));
-          for (let index = 0; index < reverse.length; index += 450) {
-            await batchUpdateInCol(reverse.slice(index, index + 450));
-          }
-          if ((STORE.currentCol || 'bestiary') === col) {
-            previous.forEach(entry => {
-              const creature = STORE.creatures.find(candidate => candidate.id === entry.id);
-              if (creature) creature[field] = entry.value;
-            });
-            if (document.getElementById('bst-root')) _render();
-          }
-          showNotif('Action groupée annulée.', 'success');
-        },
-      },
-    });
+  if (!_isAdminView() || _bstBulkWork) return;
+  const col = _bstCol(), adventure = getCurrentAdventureId(), scope = STORE.scope;
+  const sameCollection = () => adventure === getCurrentAdventureId() && scope === STORE.scope
+    && col === _bstCol() && _isAdminView() && STATE.currentPage === 'bestiaire';
+  const read = c => field === 'hidden' ? !!c.hidden : c.rang || _defaultRankId();
+  const previous = _bstBulkItems().filter(c => read(c) !== value)
+    .map(c => ({ id:c.id, value:read(c) }));
+  if (!previous.length) {
+    showNotif('Cette sélection est déjà à jour.', 'info');
     _render();
-  } catch (error) {
-    notifySaveError(error);
+    return;
   }
+
+  const write = async (rows, undo) => {
+    if (!sameCollection() || _bstBulkWork) return false;
+    _bstBulkWork = true;
+    const bar = document.querySelector('.bst-bulkbar');
+    if (bar) bar.inert = true;
+    const updates = rows.map(row => ({ col,id:row.id,data:{ [field]:undo ? row.value : value } }));
+    try {
+      for (let index = 0; index < updates.length; index += 450) {
+        if (!sameCollection()) return false;
+        await batchUpdateInCol(updates.slice(index, index + 450));
+      }
+      if (!sameCollection()) return false;
+      for (const update of updates) {
+        _bstDropPendingField(update.id,field);
+        _bstOptimisticPatch(update.id,update.data);
+      }
+      if (!undo) _bstBulkSelected.clear();
+      return true;
+    } catch (error) {
+      notifySaveError(error);
+      return false;
+    } finally {
+      _bstBulkWork = false;
+      if (bar) bar.inert = false;
+      if (sameCollection()) _render();
+    }
+  };
+
+  if (!await write(previous,false)) return;
+  showNotif(successMessage(previous.length), 'success', {
+    duration:8000,
+    action:{
+      label: '↶ Annuler',
+      onClick: async () => {
+        if (!sameCollection()) return showNotif('Reviens dans le recueil d’origine pour modifier ces créatures.', 'warning');
+        // Une autre modification depuis l’opération ne doit pas être écrasée.
+        const untouched = previous.filter(({id}) => {
+          const c = _bstCreature(id);
+          return c && read(c) === value;
+        });
+        if (!untouched.length) return showNotif('Ces fiches ont changé entre-temps.', 'warning');
+        if (await write(untouched,true)) showNotif(untouched.length === previous.length
+          ? 'Action groupée annulée.' : 'Annulation partielle : les fiches modifiées depuis ont été conservées.', 'success');
+      },
+    },
+  });
 }
 
+const _bstLayout = () => STORE.layout[STORE.role] || (_isAdminView() ? 'list' : 'tiles');
+const _bstPinsKey = () => 'bestiary-stars:' + STORE.scope + ':' + STORE.currentCol;
+const _bstFiltersActive = () => Boolean(STORE.searchVal || STORE.filterType || STORE.filterRang || STORE.filterPrep || STORE.filterPlace);
+
 function _bstPrepBar(pool, admin) {
-  const tabs = admin
-    ? [['', 'Tout'], ['todo', 'À compléter'], ['ready', 'Prêtes'], ['hidden', 'Masquées']]
-    : [['', 'Tout'], ['noted', 'Annotées'], ['unknown', 'À découvrir']];
-  return `<nav class="bst-prep" aria-label="${admin ? 'Préparation' : 'Carnet'}">${tabs.map(([value, label]) => {
+  const tabs = [['', 'Tout le bestiaire', 'book'], ['pinned', 'Favoris', 'star'], ...(admin
+    ? [['todo', 'À compléter','todo'], ['ready', 'Prêtes à jouer','check'], ['hidden', 'Masquées','hide'], ['visible','Visibles','show']]
+    : [['noted', 'Annotées','edit'], ['unknown', 'À découvrir','todo'], ['complete','Carnets remplis','check']])];
+  return `<nav class="bst-prep" aria-label="${admin ? 'Préparation' : 'Carnet'}">${tabs.map(([value, label, symbol]) => {
     const count = value ? pool.filter(c => _beastMatchesPrep(c, value)).length : pool.length;
-    return `<button type="button" data-bst-action="setPrep" data-prep="${value}" aria-pressed="${STORE.filterPrep === value}">${label} <b>${count}</b></button>`;
+    return `<button type="button" data-bst-action="setPrep" data-prep="${value}" aria-pressed="${STORE.filterPrep === value}">${icon(symbol)} <span>${label}</span> <b>${count}</b></button>`;
   }).join('')}</nav>`;
 }
 
@@ -2166,19 +2658,41 @@ function _bstRefreshStatus() {
   const admin = _isAdminView();
   const pool = STORE.creatures.filter(_bstCanShow);
   const c = pool.find(item => item.id === STORE.activeId);
+  const categories = root.querySelector('.bst-categories');
+  if (admin && categories) categories.innerHTML = catalogueFacets(pool, BESTIARY_RANKS, STORE, _defaultRankId(), admin);
   const warnings = root.querySelector('[data-bst-checks]');
   if (warnings && admin && c) warnings.innerHTML = _bstCheckList(c);
   const filters = root.querySelector('.bst-prep');
   if (filters) filters.outerHTML = _bstPrepBar(pool, admin);
-  if (STORE.filterPrep || STORE.filterType || STORE.filterRang || STORE.searchVal) _bstRefreshResults(true);
+  if (_bstFiltersActive() || STORE.order !== 'manual') _bstRefreshResults(true);
   else if (c) _bstReplaceCard(c.id);
 }
 
+const BST_MISSING = {
+  name:['Nom','nom'], pv:['PV','pvMax'], ca:['CA','ca'], actions:['Attaque ou action',''],
+  attack:['Attaque à corriger',''],
+};
+
+function _bstPreparation(c, hard) {
+  if (!hard.length) return `<span class="bst-ready" title="Prête à jouer">${icon('check')}<span>Prête</span></span>`;
+  const title = _esc('À compléter : ' + hard.map(a => a.label).join(', '));
+  const first = hard[0];
+  const text = first.key === 'attack' ? 'À vérifier' : `Sans ${first.label}`;
+  const content = `${icon('todo')}<span>${text}${hard.length > 1 ? ' +' + (hard.length - 1) : ''}</span>`;
+  if (_bstBulkMode) return `<span class="bst-ready partial" title="${title}">${content}</span>`;
+  return `<button type="button" class="bst-ready partial" data-bst-action="fixMissing" data-id="${_esc(c.id)}"
+    ${first.aid ? `data-aid="${_esc(first.aid)}"` : ''} data-field="${BST_MISSING[hard[0].key][1]}" title="${title}" aria-label="${_esc(c.nom || 'Créature')} · ${title}">${content}</button>`;
+}
+
 function _bstCheckList(c) {
-  const alerts = _beastAlerts(c);
-  if (!alerts.length) return '';
-  const names = { name:'Nom', pv:'PV', ca:'CA', actions:'Attaque ou action', image:'Illustration', loot:'Butin' };
-  return `<div class="bst-warns"><b>À vérifier</b>${alerts.map(a => `<span class="${a.level === 'hard' ? 'hard' : ''}">${_esc(names[a.key] || a.label)}</span>`).join('')}</div>`;
+  const hard = _beastHardAlerts(c);
+  return hard.length
+    ? `<div class="bst-guide"><b>Pour jouer</b>${hard.map(a => {
+        const [label, field] = BST_MISSING[a.key];
+        if (a.aid) return `<button type="button" data-bst-action="fixMissing" data-aid="${_esc(a.aid)}" title="${_esc(a.label)}">${_esc(a.name)} à vérifier ${icon('next')}</button>`;
+        return `<button type="button" data-bst-action="fixMissing" data-field="${field}">${label} ${icon('next')}</button>`;
+      }).join('')}</div>`
+    : `<div class="bst-guide is-ready">${icon('check')} Prête à jouer</div>`;
 }
 
 function _render() {
@@ -2186,6 +2700,8 @@ function _render() {
 
   const lastLedger = content.querySelector('.bst-ledger');
   const ledgerTop = lastLedger?.scrollTop || 0;
+  const wasFiltering = content.querySelector('.bst-main.filters-open');
+  const filterTop = content.querySelector('.bst-facets')?.scrollTop || 0;
   if (!lastLedger) _bstCatalogScroll = 0;
   const sameActive = STORE.activeId && STORE.activeId === _bstRenderedActiveId;
   const prevSlotTop = sameActive ? (content.querySelector('.bst-pn-b')?.scrollTop || 0) : 0;
@@ -2195,13 +2711,10 @@ function _render() {
 
   const admin = _isAdminView();
   const pool = STORE.creatures.filter(c => admin || !c.hidden);
-  const allTypes = [...new Set(pool.map(c => c.type || '').filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
-  const filtered = STORE.creatures.filter(c => _beastMatchesFilters(c));
-  const hasFilters = Boolean(STORE.searchVal || STORE.filterType || STORE.filterRang || STORE.filterPrep);
+  const filtered = sortCreatures(STORE.creatures.filter(c => _beastMatchesFilters(c)), STORE.order);
+  const hasFilters = _bstFiltersActive();
   const canReorder = _canReorderBestiary();
-  const byRang = Object.fromEntries(BESTIARY_RANKS.map(r => [r.id, 0]));
-  pool.forEach(c => { const r = RANG_STYLE[c.rang] ? c.rang : _defaultRankId(); byRang[r] = (byRang[r] || 0) + 1; });
-
+  const layout = _bstLayout();
   const scopeSel = STATE.isAdmin ? `<div class="bst-scope"><small>Recueil</small>
     <select data-bst-action="selectBest" data-bst-on="change" aria-label="Recueil">
       ${(STORE.bestiaireList || [{ id: 'main', label: 'Bestiaire principal' }]).map(b => `<option value="${_esc(b.id)}"${b.id === STORE.bestiaireId ? ' selected' : ''}>${_esc(b.label)}</option>`).join('')}
@@ -2221,20 +2734,9 @@ function _render() {
       </div>
     </details>` : '';
   const headActs = admin ? `
-    <button type="button" class="bst-pill" data-action="openBestiaryRanksAdmin">Rangs</button>
-    <button type="button" class="bst-pill" data-bst-action="exportBeasts">Exporter</button>
-    <button type="button" class="bst-pill${_bstBulkMode ? ' is-on' : ''}" data-bst-action="bulkMode" aria-pressed="${_bstBulkMode}">${_bstBulkMode ? '✓ Terminer' : 'Sélectionner'}</button>
-    <button type="button" class="bst-pill go" data-bst-action="createDraft">+ Créature</button>` : '';
-
-  const rangSeg = `<select class="bst-fsel${STORE.filterRang ? ' on' : ''}" data-bst-action="setRang" data-bst-on="change" aria-label="Rang">
-    <option value="">Tous les rangs</option>
-    ${BESTIARY_RANKS.map(r => `<option value="${_esc(r.id)}"${STORE.filterRang === r.id ? ' selected' : ''}>${_esc(r.plural || r.label)} (${byRang[r.id] || 0})</option>`).join('')}
-  </select>`;
-  const typeSel = `<select class="bst-fsel${STORE.filterType ? ' on' : ''}" data-bst-action="setType" data-bst-on="change" aria-label="Type">
-    <option value="">Tous les types</option>
-    ${allTypes.map(t => `<option value="${_esc(t)}"${_norm(t) === _norm(STORE.filterType) ? ' selected' : ''}>${_esc(t)}</option>`).join('')}
-  </select>`;
-
+    ${_bstExportMenu(filtered)}
+    <button type="button" class="bst-control bst-select-many" data-bst-action="bulkMode" aria-pressed="${_bstBulkMode}" title="Sélection multiple" aria-label="Sélection multiple">${icon(_bstBulkMode ? 'check' : 'todo')}<span>${_bstBulkMode ? 'Terminer' : 'Sélectionner'}</span></button>
+    <button type="button" class="bst-control is-primary" data-bst-action="createDraft" title="${_esc(_bstDraft()?.data.nom || 'Nouvelle créature')}">${icon(_bstDraft() ? 'edit':'plus')}${_bstDraft() ? 'Reprendre' : '<span>Nouvelle</span>créature'}</button>` : '';
   const searchField = `<div class="bst-srch">
     <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4.3-4.3"/></svg>
     <input type="text" id="bst-search" aria-label="Chercher une créature" placeholder="${admin ? 'Nom, type, capacité, butin…' : 'Nom, type, observation…'}" value="${_esc(STORE.searchVal)}" autocomplete="off" data-bst-action="search" data-bst-on="input">
@@ -2242,33 +2744,45 @@ function _render() {
   </div>`;
 
   content.innerHTML = `
-  <div class="bst-root${admin ? ' is-master' : ' is-journal'}" id="bst-root">
-    <header class="bst-top">
-      <div class="bst-top-row">
+    <div class="bst-root ${admin ? 'is-master' : 'is-journal'}" id="bst-root" data-layout="${layout}">
+      <header class="bst-command">
         ${scopeSel}${roleSeg}${asPlayerSel}
-        ${admin ? `<div class="bst-headacts">${headActs}</div>` : `<div class="bst-journal-label">${_isViewingPlayer() ? 'Modifications dans le carnet du joueur' : 'Mon carnet de terrain'}</div>`}
+        ${admin ? `<div class="bst-headacts">${headActs}</div>` :
+          `<div class="bst-journal-label">${icon('book')} ${_isViewingPlayer() ? 'Tu modifies le carnet de ' + _esc(cur?.pseudo || 'ce joueur') : 'Mon carnet de terrain'}</div>`}
+      </header>
+      ${_bstBulkBarHtml(filtered)}
+      <div class="bst-main ${_bstIsDraft(STORE.activeId) ? 'creating' : STORE.activeId ? '' : 'solo'}" id="bst-main">
+        <aside class="bst-facets" id="bst-facets" aria-label="Filtres du bestiaire">
+          <div class="bst-facet-title"><h3>${admin ? 'Collection' : 'Mon carnet'}</h3>
+            <button type="button" class="bst-tiny" data-bst-action="filterDrawer" aria-label="Fermer les filtres">${icon('x')}</button></div>
+          ${_bstPrepBar(pool, admin)}
+          <div class="bst-categories">${catalogueFacets(pool, BESTIARY_RANKS, STORE, _defaultRankId(), admin)}</div>
+          <button type="button" class="bst-control bst-filter-done" data-bst-action="filterDrawer">Afficher les résultats</button>
+        </aside>
+        <section class="bst-index" aria-label="Catalogue des créatures">
+          <div class="bst-tools">
+            ${searchField}
+            ${catalogueTools(STORE.order, layout, [STORE.filterPrep, STORE.filterPlace, STORE.filterType, STORE.filterRang].filter(Boolean).length)}
+          </div>
+          <div class="bst-result-info">${_bstFilterCountHtml(filtered.length,hasFilters)}</div>
+          <div class="bst-ledger">
+            ${catalogueHead(admin)}
+            <div class="bst-grid${canReorder ? ' bst-sortable' : ''}">${_bstGridHtml(filtered,canReorder,admin)}</div>
+          </div>
+        </section>
+        <section class="bst-panel-slot" id="bst-panel-slot" aria-label="Fiche de créature">${STORE.activeId ? _renderPanel(_bstCreature(STORE.activeId)) : ''}</section>
       </div>
-      <div class="bst-fbar">
-        ${searchField}${rangSeg}${typeSel}${_bstPrepBar(pool, admin)}
-      </div>
-    </header>
-    ${_bstBulkBarHtml(filtered)}
-    <div class="bst-main ${STORE.activeId ? '' : 'solo'}" id="bst-main">
-      <section class="bst-ledger" aria-label="Catalogue des créatures">
-        <div class="bst-result-info">${_bstFilterCountHtml(filtered.length,hasFilters)}</div>
-        <div class="bst-grid${canReorder ? ' bst-sortable' : ''}">${_bstGridHtml(filtered,canReorder,admin)}</div>
-      </section>
-      <aside class="bst-panel-slot" id="bst-panel-slot" aria-label="Fiche de créature">${STORE.activeId ? _renderPanel(STORE.creatures.find(c => c.id === STORE.activeId)) : ''}</aside>
-    </div>
-    <footer class="bst-gridnote">${_bstGridnoteHtml(admin,canReorder,hasFilters)}</footer>
-    <div class="bst-ctx" id="bst-ctx"></div>
-    <div class="bst-toast" id="bst-toast"></div>
-  </div>`;
+      <footer class="bst-gridnote">${_bstGridnoteHtml(admin,canReorder,hasFilters)}</footer>
+      <div class="bst-ctx" id="bst-ctx"></div>
+      <div class="bst-toast" id="bst-toast"></div>
+    </div>`;
 
   _mountBestiarySortable();
   _bstInstallInput();
   _bstBindPanelSpy();
   content.querySelector('.bst-ledger').scrollTop = ledgerTop;
+  content.querySelector('.bst-facets').scrollTop = filterTop;
+  if (wasFiltering) _bstFilterDrawer(true);
   _bstPositionList(!!STORE.activeId && !sameActive);
 
   if (sameActive) {
@@ -2276,10 +2790,9 @@ function _render() {
     if (prevContentTop) content.scrollTop = prevContentTop;
     if (prevWinTop) window.scrollTo(0, prevWinTop);
   }
-  _bstSpy();
   _bstRestoreFocusState(content, focusState);
   _bstRenderedActiveId = STORE.activeId;
-  _bstRenderSig = _bstSig();
+  _bstNeedsRender = false;
 }
 
 // Morceaux de la barre de filtres / grille, partagés par _render et par la mise
@@ -2288,24 +2801,30 @@ function _bstSearchAffordanceHtml() {
   return STORE.searchVal ? `<button type="button" class="clr" data-bst-action="clearSearch" title="Effacer">×</button>` : `<kbd>/</kbd>`;
 }
 function _bstFilterCountHtml(count, hasFilters) {
-  return `<span class="bst-fcnt" aria-live="polite">${count} créature${count > 1 ? 's' : ''}</span>${hasFilters ? '<button type="button" class="bst-freset" data-bst-action="resetFilters">Tout afficher</button>' : ''}`;
+  const prep = { ready:'Prêtes à jouer', noted:'Annotées', complete:'Carnets remplis', unknown:'À découvrir', todo:'À compléter', pinned:'Favoris', hidden:'Masquées', visible:'Visibles' };
+  const labels = [prep[STORE.filterPrep], STORE.filterRang && _rankStyle(STORE.filterRang).label, STORE.filterType, STORE.filterPlace].filter(Boolean);
+  return `<span class="bst-fcnt" aria-live="polite">${fmtPlural(count,'créature')}</span>
+    ${labels.length ? `<span class="bst-filter-label">${_esc(labels.join(' · '))}</span>` : ''}
+    ${hasFilters ? '<button type="button" class="bst-freset" data-bst-action="resetFilters">Tout effacer</button>' : ''}`;
 }
 function _bstGridnoteHtml(admin, canReorder, hasFilters) {
-  const hint = canReorder ? 'Glisser pour réordonner' : admin && hasFilters ? 'Enlève les filtres pour réordonner' : '';
+  const hint = canReorder ? 'Glisser une poignée pour réordonner' : admin && (hasFilters || STORE.order !== 'manual') ? 'Tri manuel disponible sans filtre dans l’ordre du MJ' : '';
   return `<span><kbd>/</kbd> Rechercher</span><span><kbd>↑</kbd><kbd>↓</kbd> Parcourir</span><span><kbd>Échap</kbd> Retour</span>
     <span>${admin ? hint : 'Sélectionne un champ pour noter une observation.'}</span>`;
 }
 function _bstGridHtml(filtered, canReorder, admin) {
+  if (STORE.loading) return '<div class="bst-emptyg" role="status">Chargement des créatures…</div>';
   return filtered.length
     ? filtered.map(c => _renderCard(c, canReorder)).join('')
-    : `<div class="bst-emptyg"><b>${STORE.creatures.length ? 'Aucun résultat' : 'Recueil vide'}</b>${STORE.searchVal ? `Rien ne correspond à « ${_esc(STORE.searchVal)} ».` : (admin ? 'Ajoute une créature pour commencer.' : 'Reviens quand tu auras rencontré des créatures.')}</div>`;
+    : `<div class="bst-emptyg"><b>${_bstFiltersActive() ? 'Aucune correspondance' : admin ? 'Ce recueil est vide' : 'Aucune créature dévoilée'}</b>
+      ${_bstFiltersActive() ? '<button type="button" class="bst-control" data-bst-action="resetFilters">Réinitialiser les filtres</button>' : admin ? '<button type="button" class="bst-control" data-bst-action="createDraft">Créer ta première créature</button>' : 'Les créatures partagées par le MJ apparaîtront ici.'}</div>`;
 }
 
 // Replace le corps de la fiche à une position SANS l'animation
 // `scroll-behavior: smooth` du panneau (sinon il repart du haut puis redescend).
 function _bstSetPanelScroll(top) {
   const body = document.querySelector('.bst-pn-b');
-  if (!body || !top) return;
+  if (!body || body.scrollTop === top) return;
   body.style.scrollBehavior = 'auto';
   body.scrollTop = top;
   body.style.scrollBehavior = '';
@@ -2354,59 +2873,143 @@ function _renderCard(c, sortable = _canReorderBestiary()) {
   const rs = _rankStyle(c.rang || _defaultRankId());
   const admin = _isAdminView();
   const hard = admin ? _beastHardAlerts(c) : [];
-  const pct = admin ? 0 : _bstCarnetPct(c).pct;
+  const pct = admin ? null : _bstCarnetPct(c);
+  const pinned = STORE.pins.includes(c.id);
+  const id = _esc(c.id);
+  const pin = pinned ? 'Retirer des favoris' : 'Ajouter aux favoris';
   const sub = [c.type, c.environnement].filter(Boolean).join(' · ') || 'Sans classification';
   const isActive = c.id === STORE.activeId;
   return `<article class="bst-bc${isActive ? ' on' : ''}${c.hidden && admin ? ' hid' : ''}${_bstBulkMode ? ' is-bulk' : ''}${_bstBulkSelected.has(c.id) ? ' is-selected' : ''}${sortable ? ' bst-sortable-item' : ''}"
     style="--rc:${rs.color}" data-beast-id="${_esc(c.id)}" data-bst-action="open" data-id="${_esc(c.id)}"
-    ${_bstBulkMode ? '' : `data-nav-page="bestiaire" data-nav-sub="${_esc(c.id)}"`} role="button" aria-current="${isActive}" tabindex="0" aria-label="${_bstBulkMode ? 'Sélectionner' : 'Ouvrir'} ${_esc(c.nom || 'cette créature')}">
+    ${_bstBulkMode ? '' : `data-nav-page="bestiaire" data-nav-sub="${_esc(_bstSub(c.id))}"`} role="button" aria-current="${isActive}" tabindex="0" aria-label="${_bstBulkMode ? 'Sélectionner' : 'Ouvrir'} ${_esc(c.nom || 'cette créature')}">
     <span class="bst-bc-m">
-      ${c.imageUrl ? `<img src="${_esc(c.imageUrl)}" alt="" loading="lazy" decoding="async">` : `<span class="bst-bc-e">${_esc(c.emoji || (c.nom || '?').charAt(0))}</span>`}
+      ${c.imageUrl ? `<img src="${_esc(c.imageUrl)}" alt="" loading="lazy" decoding="async">` : `<span class="bst-bc-e">${_esc(c.emoji && c.emoji !== '?' ? c.emoji : (c.nom || '?').charAt(0))}</span>`}
       ${admin && _bstBulkMode ? `<button type="button" class="bst-bc-select${_bstBulkSelected.has(c.id) ? ' on' : ''}" data-bst-action="bulkToggle" data-id="${_esc(c.id)}" aria-pressed="${_bstBulkSelected.has(c.id)}" aria-label="${_bstBulkSelected.has(c.id) ? 'Retirer' : 'Ajouter'} ${_esc(c.nom || 'cette créature')} de la sélection">${_bstBulkSelected.has(c.id) ? '✓' : ''}</button>` : ''}
-      <span class="bst-bc-flags">
-        ${hard.length ? `<span class="bst-bc-flag warn" title="${_esc(hard.map(a => a.label).join(' · '))}">!</span>` : ''}
-        ${c.hidden && admin ? `<span class="bst-bc-flag eye" title="Cachée aux joueurs">Masquée</span>` : ''}
-      </span>
-      ${c.niveau ? `<span class="bst-bc-lv">Niv. ${_esc(c.niveau)}</span>` : ''}
-      ${!admin ? _bstRing(pct) : ''}
     </span>
     <span class="bst-bc-b">
-      <span class="bst-bc-n"><i></i><span class="bst-bc-name">${_bstHighlight(c.nom || '?')}</span>${sortable ? `<span class="bst-bc-drag" title="Glisser pour déplacer" aria-hidden="true">⠿</span>` : ''}</span>
-      <span class="bst-bc-t">${_esc(sub)}</span>
-      <span class="bst-bc-data"><span>${_esc(rs.label)}</span>${admin
-        ? `<small>PV <b>${_esc(c.pvMax ?? '—')}</b></small><small>CA <b>${_esc(c.ca ?? '—')}</b></small>`
-        : `<small>${pct ? `${pct} % du carnet` : 'À découvrir'}</small>`}</span>
+      <span class="bst-bc-n"><span class="bst-bc-name" title="${_esc(c.nom || '')}">${_bstHighlight(c.nom || 'Sans nom')}</span></span>
+      <span class="bst-bc-t" title="${_esc(sub)}">${_esc(sub)}</span>
+    </span>
+    <span class="bst-ranktext">${_esc(rs.label)}</span>
+    <span class="bst-bc-lv"><small>Niv. </small>${_esc(c.niveau || '—')}</span>
+    ${admin ? `<span class="bst-number hp"><small>PV </small>${_esc(c.pvMax || '—')}</span><span class="bst-number"><small>CA </small>${_esc(c.ca || '—')}</span>
+      ${_bstPreparation(c, hard)}` : `<span class="bst-noted" title="${pct.filled} sur ${pct.total} renseignées">
+        <span>${pct.filled ? `${pct.filled} / ${pct.total}` : STORE.tracker[c.id]?.notes?.trim() ? 'Annotée' : 'À découvrir'}</span>
+        <meter min="0" max="100" value="${pct.pct}" aria-label="Progression du carnet"></meter></span>`}
+    <span class="bst-bc-acts">
+      ${admin && !_bstBulkMode ? `<button type="button" class="bst-tiny bst-eye" data-bst-action="toggleHidden" data-id="${id}" title="${c.hidden ? 'Masquée · montrer aux joueurs' : 'Visible · masquer aux joueurs'}" aria-label="${c.hidden ? 'Montrer' : 'Masquer'} ${_esc(c.nom)}">${icon(c.hidden ? 'hide':'show')}</button>` : ''}
+      ${!_bstBulkMode ? `<button type="button" data-bst-action="pin" data-id="${id}" class="bst-tiny bst-star" aria-pressed="${pinned}" title="${pin}" aria-label="${pin} : ${_esc(c.nom)}">${icon('star')}</button>` : ''}
+      ${sortable ? `<span class="bst-bc-drag" title="Glisser pour déplacer" aria-hidden="true">${icon('drag')}</span>` : ''}
     </span>
   </article>`;
 }
-function _bstPanelShell(c, rs, sections, identity, overview, body, admin = false) {
+function _bstArtwork(c, editable = false) {
   const name = _esc(c.nom || 'Créature');
   const id = _esc(c.id);
   const art = c.imageUrl
     ? `<button type="button" class="bst-zoom" data-bst-action="preview" data-id="${id}" aria-label="Agrandir l’illustration de ${name}"><img src="${_esc(c.imageUrl)}" alt="${name}" decoding="async"></button>`
-    : admin
-      ? `<input class="bst-pn-e-in" value="${_esc(c.emoji || '')}" maxlength="8" placeholder="${name.charAt(0)}" data-bst-action="update" data-bst-on="input" data-id="${id}" data-field="emoji" aria-label="Symbole de la créature">`
-      : `<span class="bst-bc-e">${_esc(c.emoji || (c.nom || '?').charAt(0))}</span>`;
-  return `<div class="bst-pn" style="--rc:${rs.color}">
-    <div class="bst-navline">
-      <button type="button" class="bst-back" data-bst-action="close" title="Retour au catalogue (Échap)" aria-label="Retour au catalogue">
-        <svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg><span>Catalogue</span>
-      </button>
-      <nav class="bst-pnav" aria-label="Sections de la fiche">${sections.map(([key, label]) => `<button type="button" data-bst-sec="${key}">${label}</button>`).join('')}</nav>
-      <div class="bst-step">
-        <button type="button" data-bst-action="step" data-step="-1" aria-label="Créature précédente" title="Créature précédente"><svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
-        <button type="button" data-bst-action="step" data-step="1" aria-label="Créature suivante" title="Créature suivante"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+    : editable
+      ? `<button type="button" class="bst-drop" data-bst-action="openImage" data-id="${id}">${icon('image')}<b>Ajouter une illustration</b><span>Glisser, coller ou choisir un fichier</span></button>`
+      : `<span class="bst-bc-e">${_esc(c.emoji && c.emoji !== '?' ? c.emoji : (c.nom || '?').charAt(0))}</span>`;
+  return `<div class="bst-art" ${editable ? `data-bst-drop="${id}"` : ''}>
+    <div class="bst-art-frame">${art}</div>
+    ${editable ? c.imageUrl ? `<div class="bst-img-tools">
+      <button type="button" class="bst-control" data-bst-action="openImage" title="Changer l’image" aria-label="Changer l’image" data-id="${id}">${icon('image')} <span class="bst-change-word">Changer</span><span>l’image</span></button>
+      <button type="button" class="bst-tiny" data-bst-action="removeImage" data-id="${id}" aria-label="Retirer l’illustration" title="Retirer l’illustration">${icon('bin')}</button></div>`
+      : `<label class="bst-symbol">Symbole de remplacement<input value="${_esc(c.emoji || '')}" maxlength="8" placeholder="${_esc(Array.from(c.nom?.trim() || 'Créature')[0])}" data-bst-action="update" data-bst-on="input" data-id="${id}" data-field="emoji"></label>` : ''}
+    ${editable ? `<details class="bst-link-photo"><summary><span>Utiliser un lien</span><span>Lien</span></summary>
+      <form><input type="url" name="imageLink" placeholder="https://…" aria-label="Adresse de l’image" required>
+      <button type="submit" class="bst-tiny" title="Appliquer le lien" aria-label="Appliquer le lien">${icon('check')}</button></form>
+    </details>` : ''}
+  </div>`;
+}
+
+function _bstUpdateGuide(c) {
+  if (c?.id !== STORE.activeId) return;
+  const panel = document.getElementById('bst-panel-slot');
+  const title = panel?.querySelector('[data-bst-title]');
+  if (title) title.textContent = c.nom?.trim() || 'Nouvelle créature';
+  const symbol = panel?.querySelector('.bst-symbol input');
+  if (symbol) symbol.placeholder = Array.from(c.nom?.trim() || 'Créature')[0];
+  const checks = panel?.querySelector('[data-bst-checks]');
+  if (checks) checks.innerHTML = _bstCheckList(c);
+}
+
+function _bstIsTableSource(id = STORE.activeId) {
+  const origin = _bstTableSource;
+  return !!origin && id === origin.beastId && _isAdminView() && _bstCol() === 'bestiary'
+    && origin.adventureId === getCurrentAdventureId() && origin.uid === STATE.user?.uid;
+}
+
+async function _bstReturnToTable() {
+  if (!_bstIsTableSource()) return;
+  const origin = _bstTableSource;
+  const key = _bstPendingKey(origin.beastId);
+  const started = Date.now();
+  _bstFlushSaves();
+  // L'envoi en cours peut être suivi de celui du dernier champ modifié.
+  while (_bstSending.get(key)?.write) {
+    try { await _bstSending.get(key).write; }
+    catch { break; /* état d'échec et bouton Réessayer gérés par _bstSend */ }
+  }
+  if (_bstTableSource !== origin || !_bstIsTableSource() || STATE.currentPage !== 'bestiaire') return;
+  if (_bstPending.has(key) || _bstSending.has(key)) {
+    if (_bstPending.get(key)?.failed) document.querySelector('[data-bst-action="retrySave"]')?.focus();
+    return;
+  }
+  if (Date.now() - started < 6000) await navigate('vtt', { historyMode:'replace' });
+}
+
+function _bstPanelShell(c, rs, sections, admin = false) {
+  const id = _esc(c.id), draft = _bstIsDraft(c.id);
+  const chosen = sections.find(([key]) => STORE.section === key) || sections[0];
+  const [section,, page] = chosen;
+  const next = sections[sections.indexOf(chosen) + 1];
+  const title = _esc(c.nom?.trim() || 'Nouvelle créature');
+  const pinned = STORE.pins.includes(c.id);
+  const fromTable = admin && _bstIsTableSource(c.id);
+  const hints = { 's-stats':'Profil', 's-atk':'Attaques', 's-traits':'Capacités', 's-dmg':'Défenses', 's-loot':'Butin', 's-summary':'Aperçu' };
+  return `<div class="bst-pn bst-sheet${draft ? ' is-new' : ''}" style="--rc:${rs.color}" data-bst-page="${section}">
+    <div class="bst-sheet-bar">
+      ${fromTable ? `<button type="button" class="bst-control bst-table-return" data-bst-action="returnToTable" title="Revenir à la table · ${_esc(_bstTableSource.label)}" aria-label="Revenir à la table">${icon('back')}Table</button>` : ''}
+      <button type="button" class="bst-control bst-back" data-bst-action="close" title="Retour au catalogue (Échap)" aria-label="Retour au catalogue">${icon(fromTable ? 'book' : 'back')}<span>Catalogue</span></button>
+      ${draft ? `<strong data-bst-title>${title}</strong>` :
+        `<div class="bst-step"><button type="button" class="bst-tiny" data-bst-action="step" data-step="-1" aria-label="Créature précédente" title="Créature précédente">${icon('next')}</button>
+        <button type="button" class="bst-tiny" data-bst-action="step" data-step="1" aria-label="Créature suivante" title="Créature suivante">${icon('next')}</button></div>
+        <strong data-bst-title>${title}</strong>
+        <button type="button" class="bst-tiny bst-star" data-bst-action="pin" data-id="${id}" aria-pressed="${pinned}" title="Favori" aria-label="Favori">${icon('star')}</button>`}
+      <div class="bst-sheet-actions">
+        ${draft ? `<span class="bst-private">${icon('hide')} Masquée à la création</span>` : admin ? `
+          <span data-bst-save-state role="status"></span>
+          <button type="button" class="bst-control bst-publication" data-bst-action="toggleHidden" data-id="${id}" aria-pressed="${!c.hidden}" title="${c.hidden ? 'Montrer aux joueurs' : 'Masquer aux joueurs'}">
+            ${icon(c.hidden ? 'hide':'show')} <span>${c.hidden ? 'Masquée':'Visible'}</span></button>
+          <button type="button" data-bst-action="duplicateBeast" data-id="${id}" class="bst-tiny" title="Dupliquer" aria-label="Dupliquer la créature">${icon('copy')}</button>
+          <button type="button" data-bst-action="deleteBeast" data-id="${id}" class="bst-tiny bst-danger" title="Supprimer" aria-label="Supprimer la créature">${icon('bin')}</button>
+          <button type="button" class="bst-tiny bst-sheet-more" data-bst-action="sheetMore" aria-controls="bst-ctx" aria-expanded="false" aria-label="Options de la créature">${icon('more')}</button>` :
+          `<span data-bst-save-state role="status" hidden></span><span class="bst-private">${_isViewingPlayer() ? 'Carnet de ' + _esc(STORE.playersList.find(p => p.uid === STORE.viewAsUid)?.pseudo || 'joueur') : 'Mon carnet'}</span>`}
       </div>
     </div>
+    <nav class="bst-pnav" aria-label="Sections de la fiche">
+      ${sections.map(([key,label,,count]) => `<button type="button" class="${section === key ? 'on' : ''}" aria-pressed="${section === key}" data-bst-sec="${key}">${label}${count ? `<small>${count}</small>` : ''}</button>`).join('')}
+    </nav>
     <div class="bst-pn-b">
-      <div class="bst-intro">
-        <div class="bst-art"><div class="bst-art-frame">${art}</div>
-          ${admin ? `<button type="button" class="bst-pn-imgedit" data-bst-action="openImage" data-id="${id}">${c.imageUrl ? 'Modifier l’image' : 'Ajouter une image'}</button>` : ''}
-        </div>
-        <div class="bst-specimen">${identity}${overview}</div>
-      </div>
-      ${body}
+      <div class="bst-content" id="bst-active-page">${page()}</div>
     </div>
+    ${draft ? `<footer class="bst-new-foot">
+      <button type="button" class="bst-tiny bst-danger" data-bst-action="discardDraft" title="Abandonner le brouillon" aria-label="Abandonner le brouillon">${icon('bin')}</button>
+      <span data-bst-local class="${_bstDraft()?.unavailable ? 'is-local-only' : ''}" role="status">${_bstDraftStatus(_bstDraft())}</span>
+      ${next ? `<button type="button" class="bst-control" data-bst-sec="${next[0]}">${hints[next[0]]} ${icon('next')}</button>` : ''}
+      <button type="button" class="bst-control is-primary" data-bst-action="commitDraft">Créer la créature</button>
+    </footer>` : ''}
+  </div>`;
+}
+
+function _bstProgressView(k) {
+  const perimeter = 2 * Math.PI * 17.25;
+  return `<div class="bst-carnet" style="--kc:${_bstCarnetColor(k.pct)}">
+    <span class="cring" aria-hidden="true"><svg width="38" height="38"><circle class="bg" cx="19" cy="19" r="17.25"/>
+      <circle class="fg" cx="19" cy="19" r="17.25" stroke-dasharray="${perimeter}" stroke-dashoffset="${perimeter * (1 - k.pct / 100)}"/></svg><b>${k.pct}</b></span>
+    <span class="txt"><b>${k.filled} / ${fmtPlural(k.total, 'observation')}</b><small>${fmtPlural(k.confirmed, 'certitude')} · ${k.pct} % du carnet</small></span>
   </div>`;
 }
 
@@ -2420,12 +3023,9 @@ function _renderPanel(c) {
   // ── Vue joueur : fiche à trous ──────────────────────────────────────────
   const cid = c.id;
   const k = _bstCarnetPct(c);
-  const kc = _bstCarnetColor(k.pct);
-  const C = 2 * Math.PI * 17.25;
-  const armes = Array.isArray(c.armesNaturelles) ? c.armesNaturelles : [];
-  const acts = Array.isArray(c.actions) ? c.actions : [];
-  const traits = Array.isArray(c.traits) ? c.traits : [];
-  const butins = Array.isArray(c.butins) ? c.butins : [];
+  const observations = carnetAttackRows(c);
+  const traits = carnetFieldRows(c,'traits');
+  const butins = carnetFieldRows(c,'butins');
   const hasOr = String(c.or || '').trim().length > 0;
   const STAT = [['pv', 'PV', 'pvActuel'], ['pm', 'PM', 'pmActuel'], ['ca', 'CA', 'caEstimee'], ['vt', 'Vit.', 'vitEstimee'], ['xp', 'XP', 'xpEstimee']];
   const statDefs = STAT.filter(([, , key]) => _bstStatDefined(c, key));   // seules les stats réellement renseignées par le MJ
@@ -2434,111 +3034,384 @@ function _renderPanel(c) {
 
   // Carte d'attaque « observée » : même look que la carte MJ (ligne résolue),
   // mais chaque valeur est une estimation du joueur (slot du carnet, clés inchangées).
-  const obsRow = (prefix, key, i, label) => {
-    const ks = ['nom', 'toucher', 'degats', 'portee', 'effet'].map(f => `${prefix}_${f}_${key}`);
+  const obsRow = ({ label, keys:ks }) => {
     const done = ks.every(kk => _bstGetSlot(cid, kk, 'ded'));
     return `<div class="bst-jatk${done ? ' done' : ''}">
-      <div class="bst-jatk-h"><span class="ix">${label} ${i + 1}</span>${_bstSlot(cid, ks[0], 'ded', { wide: true, strong: true, ph: 'Nom observé', hole: 'nom inconnu', noCert: true })}</div>
+      <div class="bst-jatk-h"><span class="ix">${label}</span>${_bstSlot(cid, ks[0], 'ded', { wide: true, strong: true, ph: 'Nom observé', hole: 'nom inconnu', noCert: true })}</div>
       <div class="bst-jatk-fields">
         <label class="bst-jf"><em>Toucher</em>${_bstSlot(cid, ks[1], 'ded', { wide: true, ph: '+5', noCert: true })}</label>
         <label class="bst-jf"><em>Dégâts</em>${_bstSlot(cid, ks[2], 'ded', { wide: true, ph: '2d6', noCert: true })}</label>
         <label class="bst-jf"><em>Portée</em>${_bstSlot(cid, ks[3], 'ded', { wide: true, ph: 'contact', noCert: true })}</label>
       </div>
-      <div class="bst-jatk-eff"><em>Effet observé</em>${_bstSlot(cid, ks[4], 'ded', { wide: true, ph: 'ce que ça fait…', hole: 'rien noté', noCert: true })}
+      <div class="bst-jatk-eff"><em>Effet observé</em>${_bstSlot(cid, ks[4], 'ded', { wide: true, multiline:true, ph: 'ce que ça fait…', hole: 'rien noté', noCert: true })}
         ${_bstRowCertBtn(cid, ks, 'ded')}</div>
     </div>`;
   };
 
-  const SEC = [['s-stats', 'Fiche'], ['s-atk', 'Attaques'], ['s-traits', 'Traits'], ['s-loot', 'Butin'], ['s-dmg', 'Défenses']];
   const identity = `<div class="bst-pn-id">
     <div class="bst-pn-rangrow">${_esc(rs.label)}${c.niveau ? ` · Niveau ${_esc(c.niveau)}` : ''}</div>
     <h2 class="bst-pn-nm">${_esc(c.nom || 'Créature')}</h2>
     <span class="bst-pn-mt">${_esc([c.type, c.environnement].filter(Boolean).join(' · ') || 'Sans classification')}</span>
   </div>`;
-  const overview = `
-    <div class="bst-carnet" style="--kc:${kc}">
-      <span class="cring"><svg width="38" height="38"><circle class="bg" cx="19" cy="19" r="17.25"/>
-        <circle class="fg" cx="19" cy="19" r="17.25" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - k.pct / 100)}"/></svg><b>${k.pct}</b></span>
-      <span class="txt"><b>${k.filled} / ${k.total} informations notées · ${k.confirmed} sûres</b>
-        <small>Clique sur une valeur pour la noter, puis sur <span class="bst-cert-legend unsure">?</span> pour la confirmer. <kbd>Entrée</kbd> passe à la suivante.</small></span>
+  const track = STORE.tracker[cid] || {};
+  const overview = () => `<div class="bst-log-grid bst-notebook">
+    <div class="bst-notebook-art">${_bstArtwork(c)}
+      ${_bstProgressView(k)}
     </div>
-    <section class="bst-sc" id="s-stats"><div class="bst-sc-h"><b>Ce que tu estimes</b><em>${statFilled}/${statDefs.length}</em></div>
-      <div class="bst-hint">Ces valeurs apparaissent sur la table virtuelle. Un tiret indique une valeur non applicable.</div>
-      <div class="bst-stats5">${STAT.map(([cls, lbl, key]) => {
-        if (!_bstStatDefined(c, key)) return `<div class="bst-st ${cls} na" title="Non applicable à cette créature"><small>${lbl}</small><span class="bst-na">—</span></div>`;
+    <div class="bst-log-about">${identity}
+      ${c.description ? `<p class="bst-flavour">${_esc(c.description)}</p>` : ''}
+      ${statDefs.length ? `<section class="bst-sc" id="s-stats">
+      <div class="bst-sc-h"><b>Estimations</b><em data-bst-estimates>${statFilled} / ${statDefs.length}</em></div>
+      <div class="bst-hint">Ces valeurs apparaissent sur la table. Clique sur « ? » pour confirmer une valeur.</div>
+      <div class="bst-stats5">${statDefs.map(([cls, lbl, key]) => {
         const v = _bstGetSlot(cid, key, 'stat');
-        return `<div class="bst-st ${cls}${v ? '' : ' void'}"><small>${lbl}</small>${_bstSlot(cid, key, 'stat', { wide: true, strong: true, ph: '?' })}</div>`;
+        return `<div class="bst-st ${cls}${v ? '' : ' void'}"><small>${lbl}</small>${_bstSlot(cid, key, 'stat', { wide: true, strong: true, ph: '—', label:lbl + ' estimés' })}</div>`;
       }).join('')}</div>
-    </section>
-    <section class="bst-sc" id="s-desc"><div class="bst-sc-h"><b>Apparence</b></div>
-      ${c.description ? `<div class="bst-pn-desc">${_esc(c.description).replace(/\n/g, '<br>')}</div>` : `<div class="bst-blind">Rien de notable dans son apparence.</div>`}
+    </section>` : ''}
+      <label class="bst-log-notes"><b>Notes de terrain</b>
+        <textarea rows="4" placeholder="Où l’as-tu croisée ? Que faut-il retenir ?" data-bst-action="saveNotes" data-bst-on="change" data-id="${_esc(cid)}" ${!_bstTrackerLoaded ? 'disabled' : ''}>${_esc(track.notes || '')}</textarea>
+      </label>
+      <div class="bst-log-foot"><span>${_isViewingPlayer() ? 'Carnet du joueur sélectionné' : 'Visible par toi et le MJ'}</span>
+        <button type="button" class="bst-freset" data-bst-action="clearCarnet" data-id="${_esc(cid)}">Effacer les observations</button></div>
+        ${playerFindings({observations,traits,butins,hasOr},track,dmgTypes)}
+    </div>
+  </div>`;
+  const attacks = () => `
+    <section class="bst-sc" id="s-atk"><div class="bst-sc-h"><b>Attaques observées</b><em>${observations.length} en combat</em></div>
+      <div class="bst-hint">Décris les actions que tu as vues. Tu peux confirmer chaque ligne séparément.</div>
+      ${observations.map(obsRow).join('')}
+      ${!observations.length ? `<div class="bst-blind">Aucune attaque à renseigner.</div>` : ''}
     </section>`;
-  const body = `
-    <section class="bst-sc" id="s-atk"><div class="bst-sc-h"><b>Attaques observées</b><em>${armes.length + acts.length} en combat</em></div>
-      <div class="bst-hint">Le MJ te dit combien d'attaques la créature possède ; à toi de noter lesquelles.</div>
-      ${armes.map((a, i) => obsRow('arme', a.id || `idx_${i}`, i, 'Arme')).join('')}
-      ${acts.map((a, i) => obsRow('act', a.id || `idx_${i}`, i, 'Action')).join('')}
-      ${!armes.length && !acts.length ? `<div class="bst-blind">Elle n'a jamais attaqué devant toi.</div>` : ''}
-    </section>
-    <section class="bst-sc" id="s-traits"><div class="bst-sc-h"><b>Traits devinés</b><em>${fmtPlural(traits.length, 'soupçonné')}</em></div>
-      ${traits.length ? traits.map((_, i) => { const ks = [`tr_nom_${i}`, `tr_desc_${i}`]; const done = ks.every(kk => _bstGetSlot(cid, kk, 'ded')); return `<div class="bst-jrow${done ? ' done' : ''}"><div class="bst-jrow-t"><span class="ix">Trait ${i + 1}</span>${_bstSlot(cid, ks[0], 'ded', { wide: true, strong: true, ph: 'Nom du trait', hole: 'non identifié', noCert: true })}${_bstRowCertBtn(cid, ks, 'ded')}</div><div class="bst-jrow-e"><em>Ce que ça fait</em>${_bstSlot(cid, ks[1], 'ded', { wide: true, ph: 'description…', hole: 'rien noté', noCert: true })}</div></div>`; }).join('') : `<div class="bst-blind">Aucun trait particulier remarqué.</div>`}
-    </section>
+  const abilities = () => `
+    <section class="bst-sc" id="s-traits"><div class="bst-sc-h"><b>Capacités observées</b><em>${traits.length + ' à identifier'}</em></div>
+      ${traits.length ? traits.map((ks, i) => { const done = ks.every(kk => _bstGetSlot(cid, kk, 'ded')); return `<div class="bst-jrow${done ? ' done' : ''}"><div class="bst-jrow-t"><span class="ix">Trait ${i + 1}</span>${_bstSlot(cid, ks[0], 'ded', { wide: true, strong: true, ph: 'Nom du trait', hole: 'non identifié', noCert: true })}${_bstRowCertBtn(cid, ks, 'ded')}</div><div class="bst-jrow-e"><em>Ce que ça fait</em>${_bstSlot(cid, ks[1], 'ded', { wide: true, multiline:true, ph: 'description…', hole: 'rien noté', noCert: true })}</div></div>`; }).join('') : `<div class="bst-blind">Aucun trait particulier remarqué.</div>`}
+    </section>`;
+  const spoils = () => `
     <section class="bst-sc" id="s-loot"><div class="bst-sc-h"><b>Butin supposé</b><em>${butins.length}${hasOr ? ' + or' : ''} à deviner</em></div>
       ${(butins.length || hasOr)
         ? `<div class="bst-jlhead"><span>Objet supposé</span><span>Quantité</span></div>
            <div class="bst-jloot">
-             ${butins.map((_, i) => { const ks = [`but_nom_${i}`, `but_qte_${i}`]; const done = _bstGetSlot(cid, ks[0], 'ded'); return `<div class="bst-jlrow${done ? ' done' : ''}"><span class="ix">${i + 1}</span>${_bstSlot(cid, ks[0], 'ded', { wide: true, strong: true, ph: 'Objet supposé', hole: 'inconnu', noCert: true })}${_bstSlot(cid, ks[1], 'ded', { ph: '1', noCert: true })}${_bstRowCertBtn(cid, ks, 'ded')}</div>`; }).join('')}
-             ${hasOr ? `<div class="bst-jlrow or${_bstGetSlot(cid, 'but_nom_or', 'ded') ? ' done' : ''}"><span class="ix" style="color:var(--amber)">Or</span>${_bstSlot(cid, 'but_nom_or', 'ded', { wide: true, strong: true, ph: 'Bourse, gemmes…', hole: 'inconnu', noCert: true })}${_bstSlot(cid, 'but_qte_or', 'ded', { ph: '~20', noCert: true })}${_bstRowCertBtn(cid, ['but_nom_or', 'but_qte_or'], 'ded')}</div>` : ''}
+             ${butins.map((ks, i) => { const done = _bstGetSlot(cid, ks[0], 'ded'); return `<div class="bst-jlrow${done ? ' done' : ''}"><span class="ix">${i + 1}</span>${_bstSlot(cid, ks[0], 'ded', { wide: true, strong: true, ph: 'Objet supposé', hole: 'inconnu', noCert: true })}${_bstSlot(cid, ks[1], 'ded', { ph: '1', noCert: true })}${_bstRowCertBtn(cid, ks, 'ded')}</div>`; }).join('')}
+             ${hasOr ? `<div class="bst-jlrow or${_bstGetSlot(cid, 'but_nom_or', 'ded') ? ' done' : ''}"><span class="ix" style="color:var(--amber-tx)">Or</span>${_bstSlot(cid, 'but_nom_or', 'ded', { wide: true, strong: true, ph: 'Bourse, gemmes…', hole: 'inconnu', noCert: true })}${_bstSlot(cid, 'but_qte_or', 'ded', { ph: '~20', noCert: true })}${_bstRowCertBtn(cid, ['but_nom_or', 'but_qte_or'], 'ded')}</div>` : ''}
            </div>`
         : `<div class="bst-blind">Elle ne porte rien qui vaille la peine.</div>`}
-    </section>
-    <section class="bst-sc" id="s-dmg"><div class="bst-sc-h"><b>Relations aux dégâts</b><em>tes estimations</em></div>
-      <div class="bst-hint">Note ce que tu observes en combat : pour chaque type, choisis la réaction que tu soupçonnes. C'est ton estimation, pas la vérité du MJ.</div>
-      ${dmgTypes.length
-        ? `<div class="bst-dmg-types">${dmgTypes.map(t => {
-            const cur = _bstPlayerRelOf(cid, t.id);
-            return `<div class="bst-dmg-trow${cur.k ? ' on' : ''}" style="--pc:${cur.color}">
-              <span class="bst-dmg-tname"><i>${_esc(t.icon || '◆')}</i>${_esc(t.label)}</span>
-              <div class="bst-dmg-seg" role="group" aria-label="Ton estimation pour les dégâts ${_esc(t.label)}">
-                ${_BST_REL_SEG.map(s => `<button type="button" class="${s === cur ? 'on' : ''}" style="--pc:${s.color}"
-                  data-bst-action="setRelGuess" data-id="${cid}" data-t="${t.id}" data-k="${s.k || ''}"
-                  aria-pressed="${s === cur}" aria-label="${_esc(t.label)} : ${_esc((s.label || '').toLowerCase())}, ${_esc(s.rule)}"
-                  title="${_esc(s.label)} — ${_esc(s.rule)}">${s.g}</button>`).join('')}
-              </div></div>`;
-          }).join('')}</div>`
-        : `<div class="bst-blind">Aucun type de dégâts défini par le MJ.</div>`}
-      <div class="bst-def-particus"><em>Particularités observées</em>
-        <div class="bst-hint">Au-delà des types : esquive au corps à corps, flèches qui ricochent, insensible à la peur, résiste au poison… tout ce que tu remarques.</div>
-        ${_bstSlot(cid, 'dmg_particularites', 'ded', { wide: true, multiline: true, ph: 'ex. flèches peu efficaces, insensible à la peur…', hole: 'rien noté', noCert: true })}</div>
     </section>`;
-
-  return _bstPanelShell(c, rs, SEC, identity, overview, body);
+  const defenses = () => `
+    <section class="bst-sc" id="s-dmg"><div class="bst-sc-h"><b>Défenses observées</b><em>Estimations personnelles</em></div>
+      <div class="bst-defense-grid">
+        <section>
+          <h3>Types de dégâts</h3>
+          <p>Indique ce que tu as observé. « Inconnu » efface une estimation.</p>
+          ${damageRows(cid,_bstRelGuess(cid),dmgTypes,true,_bstTrackerLoaded)}
+        </section>
+        <section>
+          <h3>Particularités</h3>
+          <p>Note ses réactions aux attaques et aux états.</p>
+          ${_bstSlot(cid, 'dmg_particularites', 'ded', { wide:true, multiline:true, ph:'Ex. Insensible à la peur, difficile à toucher au contact…', noCert:true })}
+        </section>
+      </div>
+    </section>`;
+  return _bstPanelShell(c, rs, [
+    ['s-stats', 'Carnet', overview], ['s-atk', 'Attaques', attacks, observations.length],
+    ['s-traits', 'Capacités', abilities, traits.length], ['s-dmg', 'Défenses', defenses],
+    ['s-loot', 'Butin', spoils, butins.length + Number(hasOr)],
+  ]);
 }
 
 // Corps du tiroir d'édition : une seule arme (carte dépliée) ou une seule capacité.
-// Réutilise les éditeurs éprouvés (_bstRenderArmeRow / _bstTraitCard) tels quels.
+// Le sous-éditeur garde la position de la liste à laquelle on revient.
+// Ajouter, dupliquer ou essayer un modèle ne modifie pas encore la fiche.
+// Seule la nouvelle ligne est isolée : les autres suivent le direct pendant la saisie.
+function _bstNewRow(cid, kind, value) {
+  if (!_isAdminView() || cid !== STORE.activeId || !_bstCreature(cid)) return;
+  const attack = kind === 'arme';
+  if (attack) delete value.referenceSort;
+  const field = attack ? 'armesNaturelles' : 'traits';
+  _bstOpenEditor({ cid,kind,id:attack ? value.id : null,ti:0,
+    addition:{ field, value, initial:jsonClone(value) },
+  },true);
+}
+
+function _bstEditorCreature(id) {
+  const c = _bstCreature(id);
+  const local = _bstDrawer?.addition;
+  if (!c || !local || _bstDrawer.cid !== id) return c;
+  return { ...c, [local.field]:[local.value] };
+}
+
+function _bstSaveEditedRow(id, patch) {
+  if (!_isAdminView() || id !== STORE.activeId) return;
+  // Les contrôles modifient déjà la ligne locale par référence.
+  if (!_bstDrawer?.addition) _bstQueueSave(id,patch);
+}
+
+function _bstFocusDice() {
+  const input = document.querySelector('.bst-pn-drawer [data-f="degats"]');
+  input?.focus();
+  input?.select();
+}
+
+function _bstCommitRow() {
+  const c = _bstCreature(STORE.activeId);
+  const local = _bstDrawer?.addition;
+  if (!c || !local || !_isAdminView() || _bstDrawer.cid !== c.id) return;
+  const { field,value } = local;
+  if (field === 'armesNaturelles' && !_bstDiceValid(value)) { _bstFocusDice(); return; }
+  value.nom = (value.nom || '').trim();
+  if (!value.nom) {
+    const input = document.querySelector('.bst-pn-drawer .bst-ae-name');
+    if (input) {
+      input.setCustomValidity('Indique un nom avant d’ajouter la ligne.');
+      input.reportValidity();
+      input.addEventListener('input', () => input.setCustomValidity(''), { once:true });
+    }
+    return;
+  }
+  if (field === 'traits') value.carnetId = _bstUuid();
+  _bstQueueSave(c.id,{ [field]:[...(c[field] || []), value] });
+  _bstExitEditor();
+}
+
+async function _bstLeaveRow(leave) {
+  const drawer = _bstDrawer, local = drawer?.addition, visit = _bstVisit;
+  if (drawer?.invalidDice != null || (local && !_bstSame(local.value,local.initial))) {
+    const message = local ? 'La nouvelle ligne n’a pas encore été ajoutée à la créature.'
+      : 'La formule est incomplète. Seule la dernière valeur valide sera conservée.';
+    const ok = await confirmModal(message, {
+      title:'Abandonner la saisie ?', confirmLabel:'Abandonner', cancelLabel:'Continuer',
+    });
+    if (!ok || drawer !== _bstDrawer || visit !== _bstVisit || !_isAdminView()) return;
+  }
+  return leave();
+}
+
+function _bstOpenEditor(item, focusName = false) {
+  _bstRiderMenuAid = null;
+  _bstDrawer = {
+    ...item, scroll:_bstDrawer?.scroll ?? document.querySelector('.bst-pn-b')?.scrollTop ?? 0,
+  };
+  _syncActivePanel();
+  _bstSetPanelScroll(0);
+  if (focusName) {
+    const input = document.querySelector('.bst-pn-drawer .bst-ae-name');
+    input?.focus({ preventScroll:true });
+    input?.select();
+  }
+}
+
+function _bstExitEditor() {
+  const pos = _bstDrawer?.scroll || 0;
+  _bstDrawer = _bstRiderMenuAid = null;
+  _syncActivePanel();
+  _bstSetPanelScroll(pos);
+}
+
+function _bstDuplicateTrait(cid,ti) {
+  const c = _bstCreature(cid);
+  const trait = c?.traits?.[ti];
+  if (!trait || !_isAdminView()) return;
+  const copy = { ...jsonClone(trait), nom:`${trait.nom || 'Capacité'} (copie)` };
+  _bstNewRow(cid,'trait',copy);
+}
+
+async function _bstRemoveFromEditor(el) {
+  const drawer = _bstDrawer;
+  if (!drawer || drawer.addition || !_isAdminView() || drawer.cid !== el.dataset.id) return;
+  const attack = drawer.kind === 'arme';
+  const visit = _bstVisit, col = _bstCol();
+  const field = attack ? 'armesNaturelles' : 'traits';
+  const rows = _bstCreature(drawer.cid)?.[field] || [];
+  const idx = attack ? rows.findIndex(a => a.id === drawer.id) : drawer.ti;
+  if (!rows[idx]) return;
+  if (!await confirmModal('Cette modification concerne uniquement la créature ouverte.',{
+    title:attack ? 'Supprimer cette attaque ?' : 'Supprimer cette capacité ?', confirmLabel:'Supprimer',
+  })) return;
+  if (drawer !== _bstDrawer || visit !== _bstVisit || col !== _bstCol() || !_isAdminView()) return;
+  const current = _bstCreature(drawer.cid);
+  if (!_bstSame(current?.[field],rows)) return showNotif('Cette liste a changé. Vérifie la ligne avant de la retirer.','warning');
+  _bstDrawer = _bstRiderMenuAid = null;
+  _bstRemoveRow(current,field,idx,attack ? 'Attaque retirée.' : 'Capacité retirée.');
+  _bstSetPanelScroll(drawer.scroll || 0);
+}
+
 function _bstRenderDrawerBody(c) {
   if (_bstDrawer.kind === 'arme') {
     const i = (c.armesNaturelles || []).findIndex(a => a.id === _bstDrawer.id);
     if (i < 0) return '';
-    _bstArmeOpen.add(_bstDrawer.id);
-    return `<div id="bst-p-armes-${c.id}" class="bst-p-rows bst-drawer-one">${_bstRenderArmeRow(c.armesNaturelles[i], c.id, i)}</div>`;
+    const a = c.armesNaturelles[i];
+    return `<div class="bst-editor-grid"><div id="bst-p-armes-${_esc(c.id)}" class="bst-drawer-one">${_bstRenderArmeRow(a,c)}</div>${_bstLab(c,a)}</div>`;
   }
   const ti = _bstDrawer.ti, t = (c.traits || [])[ti];
   if (!t) return '';
-  return `<div id="bst-p-traits-${c.id}" class="bst-p-rows bst-drawer-one">${_bstTraitCard(c, t, ti, _bstTxtOf())}</div>`;
+  return `<div class="bst-editor-grid"><div id="bst-p-traits-${_esc(c.id)}" class="bst-drawer-one">${_bstTraitCard(c,t,ti,_bstTxtOf())}</div><aside class="bst-lab" data-bst-trait-preview>${_bstTraitPreview(t)}</aside></div>`;
 }
+
+function _bstDefenseLines(c) {
+  const text = _bstTxtOf();
+  const defenses = DAMAGE_RELATIONS.filter(r => c[r.key]?.length).map(r =>
+    `<div class="bst-combat-line"><b style="--pc:${r.color}">${_esc(r.label)}</b><span>${_esc(c[r.key].map(key => text.tl(key)).join(', '))}</span></div>`);
+  for (const f of FORMS) {
+    const rule = _bstFormOf(c, f.k);
+    const values = [rule.toucher && HIT_REL.find(r => r.v === rule.toucher)?.lbl,
+      rule.degats && DMG_REL.find(r => r.v === rule.degats)?.lbl].filter(Boolean);
+    if (values.length) defenses.push(`<div class="bst-combat-line"><b>${_esc(f.lbl)}</b><span>${_esc(values.join(' · '))}</span></div>`);
+  }
+  const states = new Map();
+  for (const e of c.resistEtats || []) {
+    if (!e.k) continue;
+    if (!states.has(e.k)) states.set(e.k, new Set());
+    states.get(e.k).add(STORE.conditions?.find(x => x.id === e.t)?.label || e.label || e.t);
+  }
+  for (const [kind, names] of states) {
+    const relation = ETAT_REL.find(r => r.v === kind);
+    defenses.push(`<div class="bst-combat-line"><b>${_esc(relation?.short || kind)}</b><span>${_esc([...names].join(', '))}</span></div>`);
+  }
+  return defenses.join('');
+}
+
+// L’aperçu enregistre au changement, sans remplacer le contenu de la fiche.
+// Le clic qui valide une cellule peut ainsi ouvrir la suivante immédiatement.
+function _bstSummaryEdit(el) {
+  const { id, field, before } = el.dataset;
+  if (!_isAdminView() || id !== STORE.activeId || !el.isConnected) return;
+  const c = _bstCreature(id);
+  if (!c) return;
+  const value = summaryValue(field,el.value,BESTIARY_RANKS);
+  if (value === undefined || el.validity.badInput) {
+    el.value = before ?? c[field] ?? '';
+    showNotif(field === 'nom' ? 'Le nom ne peut pas être vide.' : 'Valeur invalide. La valeur précédente est conservée.','warning');
+    return;
+  }
+  el.value = value ?? '';
+  el.dataset.before = el.value;
+  if (value === c[field]) return;
+  if (CR_STATS.some(([key]) => field === key)) {
+    _bstUpdateCarac(id,field,el.value);
+    const lines = el.closest('.bst-overview').querySelectorAll('[data-bst-action="openArme"] .bst-eln-line');
+    for (const line of lines) {
+      const row = c.armesNaturelles?.find(a => a.id === line.closest('button').dataset.aid);
+      if (row) line.innerHTML = _bstArmeLine(c,row);
+    }
+    return;
+  }
+  _bstUpdate(id,field,value);
+  if (field === 'rang') el.closest('.bst-sheet').style.setProperty('--rc',_rankStyle(value).color);
+}
+
+function _bstSuggestions(field) {
+  return [...new Set(STORE.creatures.map(b => b[field]).filter(Boolean))]
+    .sort((a,b) => String(a).localeCompare(String(b), 'fr'))
+    .map(v => `<option value="${_esc(v)}"></option>`).join('');
+}
+
+function _bstSummarySection(el) {
+  const c = _bstCreature(STORE.activeId);
+  const section = el.dataset.section;
+  if (!c || !_isAdminView() || !['s-dmg','s-loot'].includes(section)) return;
+  const opening = STORE.summarySection !== section;
+  STORE.summarySection = opening ? section : '';
+  _bstResyncPanel();
+  const anchor = document.querySelector(opening ? '[data-bst-expanded]' : `.bst-sheet-link[data-section="${section}"]`);
+  anchor?.scrollIntoView({ block:opening ? 'start':'nearest' });
+  anchor?.focus({ preventScroll:true });
+}
+
+function _bstOverview(c, { armes, old, acts, traits, butins, dmgSec, lootSec }) {
+  const id = _esc(c.id);
+  const fitText = globalThis.CSS?.supports?.('field-sizing:content') ? 'data-no-auto-grow' : '';
+  const inline = (field,label) => `class="bst-inline" aria-label="${label}" data-bst-action="quickEdit" data-bst-on="change" data-id="${id}" data-field="${field}"`;
+  const number = (field,label,value=c[field]) => `<input type="number" step="1" ${field === 'initiative' ? '' : 'min="0"'} ${inline(field,label)} value="${_esc(value ?? '')}" placeholder="—">`;
+  const stat = (label,field,cls) => `<div class="${cls}"><span>${label}</span><b>${number(field,label)}</b></div>`;
+  const dimension = (field,label) => `<select ${inline(field,label)}>${[1,2,3,4,5].map(n =>
+    `<option${Number(c[field] || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select>`;
+  const extra = STORE.summarySection;
+  const toggle = page => `data-bst-action="quickSection" data-section="${page}" aria-expanded="${extra === page}"`;
+  const add = (action,name) => `<button type="button" class="bst-control" data-bst-action="${action}" data-id="${id}" data-i="-1">${icon('plus')} ${name}</button>`;
+  const title = (name,page,symbol) => `<button type="button" class="bst-sheet-link" ${toggle(page)}>${icon(symbol)} ${name}${icon(extra === page ? 'x':'edit')}</button>`;
+  return `<div class="bst-log-grid bst-overview">
+    <div class="bst-plate">
+      ${_bstArtwork(c,true)}
+      <div class="bst-origin">
+        <b><input ${inline('type','Type')} list="bst-types" value="${_esc(c.type || '')}" placeholder="Préciser le type"></b>
+        <span>${icon('pin')}<input ${inline('environnement','Environnement')} list="bst-habitats" value="${_esc(c.environnement || '')}" placeholder="Environnement"></span>
+        <datalist id="bst-types">${_bstSuggestions('type')}</datalist><datalist id="bst-habitats">${_bstSuggestions('environnement')}</datalist>
+        <span class="bst-footprint">${icon('tiles')} Jeton ${dimension('tokenW','Largeur du jeton')} × ${dimension('tokenH','Hauteur du jeton')}</span>
+        <textarea ${fitText} rows="3" ${inline('description','Description')} placeholder="Apparence et comportement…">${_esc(c.description || '')}</textarea>
+      </div>
+    </div>
+    <div class="bst-combat">
+      <div class="bst-summary-name"><div class="bst-pn-rangrow">
+        <select ${inline('rang','Rang')}>${BESTIARY_RANKS.map(r => `<option value="${_esc(r.id)}"${(c.rang || _defaultRankId()) === r.id ? ' selected' : ''}>${_esc(r.label)}</option>`).join('')}</select>
+        <span>Niveau</span>${number('niveau','Niveau')}</div>
+        <label class="bst-edit-hint" for="bst-quick-name">${icon('edit')} Édition directe</label>
+      </div>
+      <h2 class="bst-pn-nm"><textarea ${fitText} rows="1" id="bst-quick-name" ${inline('nom','Nom de la créature')} placeholder="Nouvelle créature">${_esc(c.nom || '')}</textarea></h2>
+      <div data-bst-checks>${_bstCheckList(c)}</div>
+      <div class="bst-combat-figures">
+        ${stat('PV','pvMax','pv')}${stat('PM','pmMax','pm')}${stat('CA','ca','ca')}
+        ${stat('Vitesse','vitesse','vt')}${stat('Initiative','initiative','in')}${stat('XP','dangerositeXp','xp')}
+      </div>
+      <div class="bst-summary-attrs">${CR_STATS.map(([key,label]) =>
+        `<div><span>${label}</span><b>${number(key,label,creatureScore(c,key))}</b><small data-bst-mod="${id}-${key}">${creatureScore(c,key) != null ? modStr(_bstMod(c,key)) : ''}</small></div>`).join('')}</div>
+      <section>
+        <div class="bst-summary-heading">${icon('sword')}<b>Attaques et actions</b>${old.length ? '' : add('addArme','Attaque')}${add('addAction','Action')}</div>
+        ${armes.map(a => _bstArmeLineRow(c, a)).join('')}
+        ${old.length ? _bstOldAttacks(c,old,true) : ''}
+        ${acts.map((a,i) => _bstActionRow(a,i,true)).join('')}
+        ${!armes.length && !old.length && !acts.length ? '<p class="bst-blind">Aucune action configurée.</p>' : ''}
+      </section>
+      <section>
+        <div class="bst-summary-heading">${icon('spell')}<b>Capacités</b>${add('addTrait','Capacité')}</div>
+        ${traits.map((t,i) => _bstTraitLineRow(c,t,i)).join('') || '<p class="bst-blind">Aucune capacité particulière.</p>'}
+      </section>
+      <div class="bst-combat-bottom">
+        <section>${title('Défenses','s-dmg','guard')}<div data-quick-defense>${_bstDefenseLines(c) || '<p class="bst-blind">Aucune défense particulière.</p>'}</div></section>
+        <section>${title('Butin','s-loot','loot')}<div data-quick-loot>${_bstSummaryLoot(c,butins)}</div></section>
+      </div>
+    </div>
+    ${extra ? `<div class="bst-quick-panel" tabindex="-1" data-bst-expanded>
+      <div class="bst-summary-heading"><b>${extra === 's-dmg' ? 'Défenses':'Butin'}</b>
+        <button type="button" class="bst-control" ${toggle(extra)}>${icon('check')} Terminé</button></div>
+      ${extra === 's-dmg' ? dmgSec() : lootSec()}
+    </div>` : ''}
+  </div>`;
+}
+
+function _bstSummaryLoot(c,butins = c.butins || []) {
+  if (!butins.length && !c.or) return '<p class="bst-blind">Aucun butin prévu.</p>';
+  const items = _bstShopItems();
+  return (c.or ? `<div class="bst-combat-line"><b>Or</b><span>${_esc(c.or)}</span></div>` : '')
+    + butins.map(b => `<div class="bst-combat-line">${_bstLootIdentity(b,items)}<span>× ${_esc(b.quantite || 1)} · ${lootChancePercent(b.chance)} %</span></div>`).join('');
+}
+
 
 function _renderPanelAdmin(c, rs) {
   // Tiroir ouvert sur cette créature : éditeur plein panneau (‹ retour), sections masquées.
   if (_bstDrawer && _bstDrawer.cid === c.id) {
-    const body = _bstRenderDrawerBody(c);
+    const creating = !!_bstDrawer.addition;
+    const body = _bstRenderDrawerBody(_bstEditorCreature(c.id));
     if (body) {
-      const kick = _bstDrawer.kind === 'arme' ? 'Attaque' : 'Capacité';
+      const attack = _bstDrawer.kind === 'arme';
+      const params = `data-id="${_esc(c.id)}" ${attack ? `data-aid="${_esc(_bstDrawer.id)}"` : `data-ti="${_bstDrawer.ti}"`}`;
       return `<div class="bst-pn bst-pn-drawer" style="--rc:${rs.color}">
-        <div class="bst-pn-bar"><button type="button" class="bst-pn-back" data-bst-action="drawerBack">‹ <span>${_esc(c.emoji || '')} ${_esc(c.nom || 'Créature')}</span></button><span class="bst-pn-kick">${kick}</span></div>
+        <div class="bst-sheet-bar">
+          <button type="button" class="bst-control" data-bst-action="drawerBack" title="Retour à la fiche (Échap)">${icon('back')} Fiche</button>
+          <strong>${_esc(c.nom || 'Nouvelle créature')}</strong>
+          <span class="bst-private">${icon(attack ? 'sword' : 'spell')} ${attack ? 'Attaque' : 'Capacité'}</span>
+          ${!creating && !_bstIsDraft(c.id) ? '<span data-bst-save-state role="status"></span>' : ''}
+        </div>
         <div class="bst-pn-b">${body}</div>
-        <div class="bst-pn-drawfoot">${_bstDrawer.kind === 'arme' ? `<button type="button" class="bst-ae-fb" data-bst-action="dupArme" data-id="${c.id}" data-aid="${_bstDrawer.id}">Dupliquer</button><button type="button" class="bst-ae-fb dngr" data-bst-action="removeArme" data-id="${c.id}" data-aid="${_bstDrawer.id}">Supprimer</button>` : ''}<span class="bst-ae-spacer"></span><button type="button" class="bst-done" data-bst-action="drawerBack">Terminé</button></div>
+        <div class="bst-new-foot">
+          ${creating ? `
+            <span>En préparation</span>
+            <button type="button" class="bst-control" data-bst-action="cancelRow">Annuler</button>
+            <button type="button" class="bst-control is-primary bst-done" data-bst-action="commitRow">${icon('plus')} Ajouter</button>
+          ` : `
+          <button type="button" class="bst-tiny bst-danger" data-bst-action="removeFromEditor" ${params} title="Supprimer" aria-label="Supprimer">${icon('bin')}</button>
+          <button type="button" class="bst-control" data-bst-action="${attack ? 'dupArme' : 'dupTrait'}" ${params}>${icon('copy')} Dupliquer</button>
+          <button type="button" class="bst-control is-primary bst-done" data-bst-action="drawerBack">Terminé</button>
+          `}
+        </div>
       </div>`;
     }
     _bstDrawer = null;   // item introuvable → retombe sur la fiche
@@ -2547,95 +3420,119 @@ function _renderPanelAdmin(c, rs) {
   const traits = Array.isArray(c.traits) ? c.traits : [];
   const butins = Array.isArray(c.butins) ? c.butins : [];
   const armes = Array.isArray(c.armesNaturelles) ? c.armesNaturelles : [];
+  const old = legacyAttacks(c);
   const acts = Array.isArray(c.actions) ? c.actions : [];
   const modOf = (val) => {
     const n = parseInt(val);
-    if (!val || isNaN(n)) return { txt: '', cls: 'zero' };
-    const m = Math.floor((n - 10) / 2);
+    if (isNaN(n)) return { txt: '', cls: 'zero' };
+    const m = getModFromScore(n);
     return { txt: modStr(m), cls: m > 0 ? 'pos' : m < 0 ? 'neg' : 'zero' };
   };
-  // Actions de la créature active, sans amorcer la collection boutique.
-  _bstActionsCacheLoad(c.id, acts);
-  _bstActionsArmeIdCtx = armes[0]?.id || null;
-
-  const identity = `<div class="bst-pn-id">
-    <div class="bst-pn-rangrow">${c.hidden ? 'Masquée aux joueurs' : 'Visible des joueurs'}</div>
-    <input class="bst-pn-nm-input" aria-label="Nom de la créature" value="${_esc(c.nom || '')}" placeholder="Nom de la créature…" data-bst-action="updateNom" data-bst-on="input" data-id="${c.id}">
+  const draft = _bstIsDraft(c.id);
+  const suggestions = _bstSuggestions;
+  const identity = () => `<div class="bst-pn-id">
+    <label>Nom de la créature<input class="bst-pn-nm-input" aria-label="Nom de la créature" value="${_esc(c.nom || '')}" placeholder="Ex. Sentinelle des marais" data-bst-action="updateNom" data-bst-on="input" data-id="${_esc(c.id)}"></label>
     <div class="bst-pn-meta-input">
-      <label>Type<input placeholder="Ex. Élémentaire" value="${_esc(c.type || '')}" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="type"></label>
-      <label>Environnement<input placeholder="Ex. Montagnes" value="${_esc(c.environnement || '')}" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="environnement"></label>
+      <label>Type<input list="bst-types" placeholder="Ex. Élémentaire" value="${_esc(c.type || '')}" data-bst-action="update" data-bst-on="input" data-id="${_esc(c.id)}" data-field="type"></label>
+      <label>Environnement<input list="bst-habitats" placeholder="Ex. Montagnes" value="${_esc(c.environnement || '')}" data-bst-action="update" data-bst-on="input" data-id="${_esc(c.id)}" data-field="environnement"></label>
+      <datalist id="bst-types">${suggestions('type')}</datalist><datalist id="bst-habitats">${suggestions('environnement')}</datalist>
     </div>
   </div>`;
 
-  const statField = (cls, lbl, field, val) => `<label class="bst-st ${cls}${val ? '' : ' void'}"><small>${lbl}</small><input type="number" min="0" value="${val || ''}" placeholder="0" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="${field}"></label>`;
-  const caracField = (lbl, key) => { const { txt, cls } = modOf(c[key]); return `<label class="bst-e6car"><span>${lbl}</span><input type="number" min="0" value="${c[key] || ''}" placeholder="–" data-bst-action="updateCarac" data-bst-on="input" data-id="${c.id}" data-key="${key}"><b class="${cls}" data-bst-mod="${c.id}-${key}">${txt}</b></label>`; };
+  const statField = (cls, lbl, field, val) => `<label class="bst-st ${cls}${val ? '' : ' void'}"><small>${lbl}</small><input type="number" min="0" value="${_esc(val || '')}" placeholder="0" data-bst-action="updateNum" data-bst-on="input" data-id="${_esc(c.id)}" data-field="${field}"></label>`;
+  const caracField = (lbl, key) => { const score = creatureScore(c,key); const { txt, cls } = modOf(score); return `<label class="bst-e6car"><span>${lbl}</span><input type="number" min="0" value="${_esc(score ?? '')}" placeholder="–" data-bst-action="updateCarac" data-bst-on="input" data-id="${_esc(c.id)}" data-key="${key}"><b class="${cls}" data-bst-mod="${_esc(c.id)}-${key}">${txt}</b></label>`; };
 
   // ── Sections (ordre MJ) ──────────────────────────────────────────────────
-  const statsSec = `
+  const statsSec = () => `
     <section class="bst-sc" id="s-stats">
-      <div class="bst-e6meta"><label class="bst-e6lvl">Niv.<input type="number" value="${c.niveau || ''}" placeholder="–" data-bst-action="updateNum" data-bst-on="input" data-id="${c.id}" data-field="niveau"></label>
+      <div class="bst-e6meta"><label class="bst-e6lvl">Niveau<input type="number" min="0" value="${c.niveau || ''}" placeholder="–" data-bst-action="updateNum" data-bst-on="input" data-id="${_esc(c.id)}" data-field="niveau"></label>
         <div class="bst-e6rang">
           ${BESTIARY_RANKS.map(rst => { const active = (c.rang || _defaultRankId()) === rst.id;
-            return `<button type="button" data-bst-rang-btn="${rst.id}" class="bst-rangchip${active ? ' on' : ''}" style="--rc:${rst.color}" data-bst-action="selectRang" data-id="${c.id}" data-rang="${rst.id}">${_esc(rst.label)}</button>`; }).join('')}
-          <button type="button" class="bst-rangchip bst-hidden-toggle${c.hidden ? ' on' : ''}" style="--rc:var(--arcane)" data-bst-action="toggleHidden" data-id="${c.id}" title="${c.hidden ? 'Cachée aux joueurs — clic pour afficher' : 'Cacher aux joueurs'}">${c.hidden ? 'Masquée' : 'Visible'}</button>
+            return `<button type="button" aria-pressed="${active}" data-bst-rang-btn="${rst.id}" class="bst-rangchip${active ? ' on' : ''}" style="--rc:${rst.color}" data-bst-action="selectRang" data-id="${_esc(c.id)}" data-rang="${rst.id}">${_esc(rst.label)}</button>`; }).join('')}
         </div>
       </div>
-      <div class="bst-stats6">${statField('pv', 'PV', 'pvMax', c.pvMax)}${statField('ca', 'CA', 'ca', c.ca)}${statField('vt', 'Vit.', 'vitesse', c.vitesse)}${statField('in', 'Init.', 'initiative', c.initiative)}${statField('pm', 'PM', 'pmMax', c.pmMax)}${statField('xp', 'XP', 'dangerositeXp', c.dangerositeXp)}</div>
-      <div class="bst-cars3">${caracField('FOR', 'force')}${caracField('DEX', 'dexterite')}${caracField('CON', 'constitution')}${caracField('INT', 'intelligence')}${caracField('SAG', 'sagesse')}${caracField('CHA', 'charisme')}</div>
-      <div class="bst-e6jeton"><span>Taille du jeton</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenW" aria-label="Largeur du jeton en cases">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenW || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>×</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${c.id}" data-field="tokenH" aria-label="Hauteur du jeton en cases">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenH || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>cases</span></div>
-      <div data-bst-checks>${_bstCheckList(c)}</div>
-      <label class="bst-story">Apparence et comportement<textarea class="bst-panel-textarea bst-e6desc" placeholder="Apparence, comportement, lore…" rows="2" data-bst-action="update" data-bst-on="input" data-id="${c.id}" data-field="description">${_esc(c.description || '')}</textarea></label>
+      <h3 class="bst-label">Valeurs de combat</h3>
+      <div class="bst-stats6">${statField('pv','PV max','pvMax',c.pvMax)}${statField('pm','PM max','pmMax',c.pmMax)}${statField('ca','CA','ca',c.ca)}${statField('vt','Vitesse','vitesse',c.vitesse)}${statField('in','Initiative','initiative',c.initiative)}${statField('xp','XP','dangerositeXp',c.dangerositeXp)}</div>
+      <h3 class="bst-label">Caractéristiques <small>Modificateurs calculés</small></h3>
+      <div class="bst-cars3">${CR_STATS.map(([key,label]) => caracField(label,key)).join('')}</div>
+      <div class="bst-e6jeton"><span>Taille du jeton</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${_esc(c.id)}" data-field="tokenW" aria-label="Largeur du jeton en cases">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenW || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>×</span><select data-bst-action="updateNum" data-bst-on="change" data-id="${_esc(c.id)}" data-field="tokenH" aria-label="Hauteur du jeton en cases">${[1, 2, 3, 4, 5].map(n => `<option value="${n}"${(c.tokenH || c.tokenSize || 1) === n ? ' selected' : ''}>${n}</option>`).join('')}</select><span>cases</span></div>
+      <label class="bst-story">Apparence et comportement<textarea class="bst-e6desc" placeholder="Apparence, comportement, lore…" rows="2" data-bst-action="update" data-bst-on="input" data-id="${_esc(c.id)}" data-field="description">${_esc(c.description || '')}</textarea></label>
     </section>`;
 
-  const dmgSec = `
+  const dmgSec = () => `
     <section class="bst-sc bst-sc-def" id="s-dmg">
-      ${_renderDamageMatrixPanel(c, types)}</section>`;
+      ${renderDefenses(c,types,STORE.conditions || [])}</section>`;
 
-  const atkSec = `
+  const atkSec = () => `
     <section class="bst-sc bst-sc-atk" id="s-atk">
-      <div class="bst-sc-h"><b>Attaques</b><em>${armes.length}</em>
-        <button type="button" class="add" data-bst-action="addArme" data-id="${c.id}">+ Ajouter</button></div>
-      <div class="bst-elns">${armes.map(a => _bstArmeLineRow(c, a)).join('') || `<div class="bst-blind">Aucune attaque naturelle.</div>`}</div>
-      <div class="bst-sc-h" style="margin-top:13px"><b>Actions</b><em data-bst-count="${c.id}-actions">${acts.length}</em><button type="button" class="add" data-bst-action="addAction">+ Ajouter</button></div>
-      <div id="bst-p-actions-${c.id}" class="bst-p-rows bst-actions-host">${_bstRenderActionsList()}</div>
+      <div class="bst-sc-h"><b>Attaques naturelles</b><em>${armes.length+old.length}</em>
+        ${old.length ? '' : `<button type="button" class="add" data-bst-action="addArme" data-id="${_esc(c.id)}">${icon('plus')} Attaque</button>`}</div>
+      ${_bstLibrary(c,old.length ? 'spells' : 'attacks')}
+      ${old.length ? _bstOldAttacks(c,old) : `<div class="bst-elns">${armes.map(a => _bstArmeLineRow(c, a)).join('')}</div>
+      <details class="bst-presets"${armes.length ? '' : ' open'}>
+        <summary>Partir d’une attaque type ${icon('next')}</summary>
+        <div>${ARMES_TPL.map(({lbl,a},i) => `<button type="button" data-bst-action="tplArme" data-id="${_esc(c.id)}" data-i="${i}"><strong>${_esc(lbl)}</strong>${icon('plus')}<span>${_esc(a.degats)} · ${_esc(_bstAttackRange(a))}</span></button>`).join('')}</div>
+      </details>`}
+      <div class="bst-sc-h"><b>Actions et sorts</b><em data-bst-count="${_esc(c.id)}-actions">${acts.length}</em><button type="button" class="add" data-bst-action="addAction">${icon('plus')} Action</button></div>
+      ${_bstSpellReference(armes) || '<p class="bst-attack-hint">Crée un sort ou une action spéciale.</p>'}
+      <div class="bst-elns">${acts.map((a,i) => _bstActionRow(a,i)).join('')}</div>
     </section>`;
 
   const _T = _bstTxtOf();
   const _liveTr = traits.filter(t => (t.fx || []).length).length;
   const _trMenu = _bstTraitMenuCid === c.id;
-  const traitsSec = `
-    <section class="bst-sc bst-sc-atk" id="s-traits"><div class="bst-sc-h"><b>Capacités</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button type="button" class="add" data-bst-action="addTrait" data-i="-1" data-id="${c.id}">+ Ajouter</button><button type="button" class="add bst-tpllink${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${c.id}" title="Partir d'un modèle">${_trMenu ? 'Fermer' : 'Modèles'}</button></div>
+  const traitsSec = () => `
+    <section class="bst-sc bst-sc-atk" id="s-traits"><div class="bst-sc-h"><b>Capacités</b><em>${traits.length}${_liveTr ? ` · ${_liveTr} en jeu` : ''}</em><button type="button" class="add" data-bst-action="addTrait" data-i="-1" data-id="${_esc(c.id)}">+ Ajouter</button><button type="button" class="add bst-tpllink${_trMenu ? ' on' : ''}" data-bst-action="traitMenu" data-id="${_esc(c.id)}" title="Partir d'un modèle">${_trMenu ? 'Fermer' : 'Modèles'}</button></div>
       ${_trMenu ? _bstTraitMenuHtml(c, _T) : ''}
+      ${_bstLibrary(c,'traits')}
       <div class="bst-elns">${traits.map((t, i) => _bstTraitLineRow(c, t, i)).join('') || `<div class="bst-blind">Aucune capacité. Choisis un modèle ou crée la tienne.</div>`}</div>
     </section>`;
 
-  const lootSec = `
-    <section class="bst-sc" id="s-loot"><div class="bst-sc-h"><b>Butin</b>
-        <em data-bst-loot-count>${_bstLootSummary(c)}</em>
-        <button type="button" class="add" data-bst-action="pickerOpen" data-id="${c.id}">+ Objet</button></div>
-      <div class="bst-lhead"><span>Objet</span><span>Qté</span><span>Chance</span></div>
-      <div class="bst-loot">
-        ${_bstLootOrRow(c)}
-        <div id="bst-p-butins-${c.id}" class="bst-p-rows bst-loot-items">${butins.map((b, i) => _bstLootRow(b, c.id, i)).join('')}</div>
-      </div>
-      <div class="bst-blind" data-bst-no-loot ${butins.length ? 'hidden' : ''}>Aucun objet associé.</div>
-      <div class="bst-drawbar"><button type="button" class="bst-draw" data-bst-action="drawLoot" data-id="${c.id}">Simuler un tirage</button>${_bstDrawResult && _bstDrawResult.id === c.id ? `<span class="bst-drawr">${_esc(_bstDrawResult.txt)}</span>` : `<span class="bst-dmg-note" style="margin:0">Ne modifie pas le butin de la table.</span>`}</div>
-      <div class="bst-pn-foot"><button type="button" class="bst-btn-delete" data-bst-action="deleteBeast" data-id="${c.id}">Supprimer cette créature</button></div>
-    </section>`;
+  const lootSec = () => _bstLootPanel(c);
 
-  const sections = [['s-stats', 'Fiche'], ['s-atk', 'Attaques'], ['s-traits', 'Capacités'], ['s-dmg', 'Défenses'], ['s-loot', 'Butin']];
-  return _bstPanelShell(c, rs, sections, identity, statsSec, atkSec + traitsSec + dmgSec + lootSec, true);
+  const model = () => {
+    if (!draft || !STORE.creatures.length) return '';
+    const from = _bstDraft()?.base;
+    const source = STORE.creatures.find(b => b.id === from);
+    const combat = _bstDraft()?.combat;
+    return `<details class="bst-model">
+      <summary>${icon('copy')}<span>${source ? `${combat ? 'Combat' : 'Modèle'} : ${_esc(source.nom)}` : 'Partir d’un modèle'}</span>${icon('next')}</summary>
+      <input type="search" aria-label="Rechercher un modèle" placeholder="Nom, type, rang, lieu…" autocomplete="off">
+      <label class="bst-copy-mode"><input type="checkbox"${combat ? ' checked' : ''}>
+        <span>Combat uniquement<small>Conserve l’identité et les récompenses du brouillon.</small></span></label>
+      <div class="bst-model-list"></div>
+      ${_bstDraft()?.dirty ? '<button type="button" class="bst-bulklink" data-bst-action="useModel">Repartir d’une fiche vierge</button>' : ''}
+    </details>`;
+  };
+  const profile = () => `<div class="bst-log-grid bst-work">
+    <div class="bst-plate">${model()}${_bstArtwork(c,true)}<div data-bst-checks>${_bstCheckList(c)}</div></div>
+    <div class="bst-specimen">${identity()}${statsSec()}</div>
+  </div>`;
+  const sections = [
+    ['s-stats','Profil',profile], ['s-atk','Attaques',atkSec,armes.length + old.length + acts.length],
+    ['s-traits','Capacités',traitsSec,traits.length], ['s-dmg','Défenses',dmgSec], ['s-loot','Butin',lootSec,butins.length],
+  ];
+  const summary = ['s-summary','Aperçu',() => _bstOverview(c,{armes,old,acts,traits,butins,dmgSec,lootSec})];
+  if (draft) sections.push(summary);
+  else sections.unshift(summary);
+  return _bstPanelShell(c,rs,sections,true);
 }
 
 export async function deleteBeast(id) {
-  const col = STORE.currentCol || 'bestiary';
-  const c = STORE.creatures.find(x=>x.id===id);
-  if (!await confirmDelete(col, id, `Supprimer "${c?.nom||'cette creature'}" ?`, {
-    title: 'Supprimer la creature',
+  if (!_isAdminView()) return;
+  const col = _bstCol(), key = _bstPendingKey(id);
+  const c = _bstCreature(id);
+  if (!c || _bstIsDraft(id)) return;
+  if (!await confirmDelete(col, id, `Supprimer "${c.nom || 'cette créature'}" ?`, {
+    title: 'Supprimer la créature',
     snapshot: c,
-    successMessage: 'Creature supprimee.',
+    successMessage: 'Créature supprimée.',
     onRestore: async () => { await _bstHydrate(); _render(); },
   })) return;
+  _bstPending.delete(key);
+  const sending = _bstSending.get(key);
+  if (sending) sending.discarded = true;
+  if (key !== _bstPendingKey(id)) return;
   if (STORE.activeId === id) STORE.activeId = null;
   await _bstHydrate();
   _render();
@@ -2644,24 +3541,48 @@ export async function deleteBeast(id) {
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 // SUIVI JOUEUR
 // â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
-async function _saveTracker() {
-  // Le tracker vient d'Ãªtre mutÃ© localement et le DOM reflÃ¨te dÃ©jÃ  la saisie
-  // (input.value, barres PV/PM patchÃ©es par _bstAdjust). On aligne la signature
-  // de rendu sur cet Ã©tat AVANT l'Ã©criture : quand l'Ã©cho du watch reviendra avec
-  // exactement la mÃªme donnÃ©e, `_bstSig() === _bstRenderSig` â†’ pas de _render(),
-  // donc pas de rebuild innerHTML qui remettrait le scroll du panneau en haut.
-  _bstRenderSig = _bstSig();
+function _bstTrackerUid() {
+  return (STATE.isAdmin && STORE.viewAsUid) || STATE.user?.uid;
+}
+
+let _bstTrackerTimer = null;
+
+function _saveTracker(id, change, immediate = false) {
   _bstRefreshStatus();
-  // viewAsUid n'est respectÃ© QUE pour un admin â€” sinon un joueur Ã©crirait dans le
-  // doc d'un autre joueur (uid pÃ©rimÃ© d'une session MJ prÃ©cÃ©dente).
-  const uid = (STATE.isAdmin && STORE.viewAsUid) || STATE.user?.uid; if (!uid) return;
-  // Remplacement, pas fusion : en merge:true, une estimation effacée (clé
-  // supprimée) restait dans le doc et l'écho du watch la faisait revenir.
-  // Tant que le carnet n'a pas été lu, STORE.tracker est partiel → fusion, pour
-  // ne jamais écraser les autres créatures.
-  const write = _bstTrackerLoaded ? replaceDoc : saveDoc;
-  try { await write('bestiary_tracker', uid, { data: STORE.tracker }); }
-  catch (e) { notifySaveError(e); }
+  const uid = _bstTrackerUid();
+  if (!uid || _isAdminView()) return;
+  // Grouper uniquement les cellules modifiées. Même sur une fiche en cours
+  // de saisie, une observation provenant de la table doit rester visible.
+  const previous = STORE.trackerWrites.get(uid)?.changes;
+  const changes = id ? mergeCarnetChanges(previous,{ [id]:change },null) : previous;
+  if (!changes || !Object.keys(changes).length) return;
+  const pending = { changes, adventure:getCurrentAdventureId() };
+  STORE.trackerWrites.set(uid, pending);
+  _bstShowSaveState();
+  clearTimeout(_bstTrackerTimer);
+  // Une seule écriture pour une ligne renseignée au clavier et sa confirmation.
+  _bstTrackerTimer = setTimeout(_bstFlushTracker, 520);
+  if (!id || immediate) return _bstFlushTracker();
+}
+
+async function _bstFlushTracker() {
+  if (_bstTrackerTimer === null) return;
+  clearTimeout(_bstTrackerTimer);
+  _bstTrackerTimer = null;
+  const uid = _bstTrackerUid();
+  const pending = STORE.trackerWrites.get(uid);
+  if (!pending || _isAdminView() || pending.adventure !== getCurrentAdventureId()) return;
+  const data = mergeCarnetChanges({},pending.changes,deleteFieldValue());
+  try { await saveDoc('bestiary_tracker',uid,{ data }); }
+  catch (error) {
+    if (STORE.trackerWrites.get(uid) !== pending) return;
+    pending.failed = true;
+    if (uid !== _bstTrackerUid() || !document.querySelector('.bst-pn [data-bst-save-state]')) notifySaveError(error);
+    else console.warn('[bestiary] carnet', error);
+  } finally {
+    if (!pending.failed && STORE.trackerWrites.get(uid) === pending) STORE.trackerWrites.delete(uid);
+    _bstShowSaveState();
+  }
 }
 
 // La liste vient du filtre actif. Suivre la carte visible sans faire défiler
@@ -2677,7 +3598,7 @@ function _bstPositionList(reveal = false) {
   });
   if (!reveal || idx < 0 || !ledger.clientHeight) return;
   const card = cards[idx];
-  const inset = ledger.querySelector('.bst-result-info')?.offsetHeight || 0;
+  const inset = ledger.querySelector('.bst-colhead')?.offsetHeight || 0;
   const top = card.getBoundingClientRect().top - ledger.getBoundingClientRect().top;
   if (top < inset) ledger.scrollTop += top - inset;
   else if (top + card.offsetHeight > ledger.clientHeight) ledger.scrollTop += top + card.offsetHeight - ledger.clientHeight;
@@ -2693,12 +3614,14 @@ function _bstStep(delta) {
 function _syncActivePanel() {
   const main = document.querySelector('.bst-main');
   const panelSlot = document.querySelector('.bst-panel-slot');
-  const activeCreature = STORE.creatures.find(c => c.id === STORE.activeId && _bstCanShow(c));
+  const record = _bstCreature(STORE.activeId);
+  const activeCreature = _bstCanShow(record) ? record : null;
 
   const ledger = main?.querySelector('.bst-ledger');
   const wasSolo = main?.classList.contains('solo');
   if (wasSolo && activeCreature) _bstCatalogScroll = ledger?.scrollTop || 0;
   main?.classList.toggle('solo', !activeCreature);
+  main?.classList.toggle('creating', _bstIsDraft(activeCreature?.id));
   if (!activeCreature && ledger && !wasSolo) ledger.scrollTop = _bstCatalogScroll;
 
   document.querySelectorAll('.bst-bc').forEach(card => {
@@ -2728,61 +3651,75 @@ function _syncActivePanel() {
   }
   _bstPositionList(!!activeCreature && STORE.activeId !== _bstRenderedActiveId);
   _bstRenderedActiveId = STORE.activeId;
-  _bstRenderSig = _bstSig();
 }
 
 export function openBestiaryEntry(id) {
   _bstOpen(id);
 }
 
-function _bstOpen(id, { syncRoute = true, replace = false } = {}) {
+function _bstOpen(id, { syncRoute = true, replace = false, section = '' } = {}) {
   if (_bstDragBlockClick || !STORE.creatures.some(c => c.id === id && _bstCanShow(c))) return;
-  _bstDrawer = null; _bstTraitEd = null;   // pas de tiroir résiduel d'une autre fiche
+  _bstDrawer = null;   // pas de tiroir résiduel d'une autre fiche
   STORE.activeId = STORE.activeId === id ? null : id;
+  STORE.summarySection = '';
+  STORE.section = section;
   if (syncRoute) _bstSyncRoute({ replace });
   _syncActivePanel();
 }
 function _bstClose({ syncRoute = true, replace = false } = {}) {
-  _bstDrawer = null; _bstTraitEd = null;
+  _bstDrawer = null;
   STORE.activeId = null;
+  STORE.section = '';
   if (syncRoute) _bstSyncRoute({ replace });
   _syncActivePanel();
 }
 
-let _bstCatalogUsage = [];
-
-async function _loadBestiaryRankUsage(ranks, defaultId) {
-  const meta = await getDocData('bestiary_meta', 'list').catch(() => null);
-  const lists = Array.isArray(meta?.list) ? meta.list : STORE.bestiaireList;
-  const ids = new Set(['main', ...(lists || []).map(entry => entry.id).filter(Boolean)]);
-  const collections = [...ids].map(id => ({ id, col: id === 'main' ? 'bestiary' : `bestiary_${id}` }));
-  const loaded = await Promise.all(collections.map(async entry => ({ ...entry, items: await loadCollection(entry.col).catch(() => []) })));
-  _bstCatalogUsage = loaded.flatMap(entry => entry.items.map(item => ({ item, col: entry.col, effectiveId: item.rang || defaultId })));
-  const counts = Object.fromEntries(ranks.map(rank => [rank.id, 0]));
-  _bstCatalogUsage.forEach(({ effectiveId }) => { if (effectiveId in counts) counts[effectiveId] += 1; });
-  return counts;
+async function _loadBestiaryRankUsage() {
+  const meta = await getDocData('bestiary_meta', 'list');
+  const ids = new Set(['main', ...(meta?.list || []).map(entry => entry.id).filter(Boolean)]);
+  const lists = await Promise.all([...ids].map(async id => {
+    const col = id === 'main' ? 'bestiary' : `bestiary_${id}`;
+    const items = await loadCollection(col);
+    return items.map(({id,rang,nom,type,environnement,niveau,imageUrl}) =>
+      ({id,col,rang,nom,type,environnement,niveau,imageUrl}));
+  }));
+  return lists.flat();
 }
 
-async function _reassignBestiaryRanks(changes) {
-  const affected = _bstCatalogUsage
+async function _reassignBestiaryRanks(usage, changes) {
+  const affected = usage
     .map(entry => ({ entry, to: catalogReplacementFor(entry.effectiveId, changes) }))
     .filter(change => change.to);
-  const updates = affected.map(({ entry, to }) => ({ col: entry.col, id: entry.item.id, data: { rang: to } }));
+  const updates = affected.map(({ entry, to }) => ({ col: entry.col, id: entry.id, data: { rang: to } }));
   for (let index = 0; index < updates.length; index += 450) await batchUpdateInCol(updates.slice(index, index + 450));
   affected.forEach(({ entry, to }) => {
-    entry.item.rang = to;
+    entry.rang = to;
     entry.effectiveId = to;
   });
   STORE.filterRang = catalogReplacementFor(STORE.filterRang, changes) || STORE.filterRang;
   const localRanks = new Map(affected
     .filter(({ entry }) => entry.col === STORE.currentCol)
-    .map(({ entry, to }) => [entry.item.id, to]));
+    .map(({ entry, to }) => [entry.id, to]));
   STORE.creatures.forEach(creature => { if (localRanks.has(creature.id)) creature.rang = localRanks.get(creature.id); });
 }
 
 export async function openBestiaryRanksAdmin() {
   if (!STATE.isAdmin) return;
-  await _loadBestiaryRanks();
+  const adventure = getCurrentAdventureId();
+  let usage;
+  try {
+    const live = STATE.currentPage === 'bestiaire' && STORE.ranksReady;
+    const [doc, rows] = await Promise.all([
+      live ? null : getDocData('bestiary_meta', 'ranks'), _loadBestiaryRankUsage(),
+    ]);
+    if (adventure !== getCurrentAdventureId() || !STATE.isAdmin) return;
+    if (!live) _setBestiaryRanks(doc?.ranks);
+    usage = rows;
+  } catch (error) {
+    console.warn('[bestiary] lecture des rangs',error);
+    showNotif('Impossible de compter les créatures des différents bestiaires. Réessaie dans un instant.', 'error');
+    return;
+  }
   return openCatalogAdmin({
     kind: 'bestiary', icon: '👹', accent: '#ff5a7e',
     title: 'Rangs du bestiaire',
@@ -2793,22 +3730,51 @@ export async function openBestiaryRanksAdmin() {
     defaultNote: 'Le premier rang est attribué aux créatures sans rang et aux nouvelles créatures.',
     palette: BESTIARY_RANK_PALETTE,
     load: () => BESTIARY_RANKS,
-    count: _loadBestiaryRankUsage,
+    // La fenêtre demande un recomptage après chaque sauvegarde. Réutiliser
+    // le relevé de l’ouverture, mis à jour lors de chaque réaffectation.
+    count: (ranks, defaultId) => {
+      const counts = Object.fromEntries(ranks.map(r => [r.id,0]));
+      for (const entry of usage) {
+        entry.effectiveId = Object.hasOwn(counts,entry.rang) ? entry.rang : defaultId;
+        if (entry.effectiveId) counts[entry.effectiveId]++;
+      }
+      return counts;
+    },
     setColor: (rank, color) => { rank.glow = `${color}2e`; rank.border = `${color}66`; rank.bg = `${color}1a`; },
-    save: _saveBestiaryRanks,
-    reassign: _reassignBestiaryRanks,
+    save: ranks => {
+      if (adventure !== getCurrentAdventureId() || !STATE.isAdmin) throw new Error('L’aventure a changé.');
+      return _saveBestiaryRanks(ranks);
+    },
+    reassign: changes => _reassignBestiaryRanks(usage, changes),
     sample: () => {
-      const creature = _bstCatalogUsage[0]?.item || STORE.creatures[0] || {};
+      const creature = usage.find(c => c.col === STORE.currentCol && c.imageUrl) || usage[0] || {};
       return {
         title: creature.nom || 'Chef gobelin',
         subtitle: [creature.type, creature.environnement].filter(Boolean).join(' · ') || 'Humanoïde · Forêt',
-        meta: [`PV ${creature.pvMax ?? '—'}`, `CA ${creature.ca ?? '—'}`, creature.dangerositeXp != null ? `${creature.dangerositeXp} XP` : 'FP —'].join(' · '),
+        meta: creature.niveau ? `Niv. ${creature.niveau}` : '',
         image: creature.imageUrl || '',
       };
     },
-    afterSave: () => { if (document.querySelector('.bst-page-v2')) _render(); },
+    afterSave: () => { if (STATE.currentPage === 'bestiaire' && document.getElementById('bst-root')) _bstInvalidate(); },
     onError: notifySaveError,
   });
+}
+
+function _bstFilterDrawer(open) {
+  const main = document.querySelector('.bst-main');
+  if (!main) return;
+  const on = main.classList.toggle('filters-open', open ?? !main.classList.contains('filters-open'));
+  main.querySelector('.bst-mobile-filter').setAttribute('aria-expanded', String(on));
+}
+
+function _bstPin(el) {
+  const id = el.dataset.id;
+  const checked = !STORE.pins.includes(id);
+  STORE.pins = checked ? [...STORE.pins, id] : STORE.pins.filter(value => value !== id);
+  lsJson.set(_bstPinsKey(), STORE.pins);
+  _bstRefreshStatus();
+  document.querySelector('.bst-sheet .bst-star')?.setAttribute('aria-pressed',String(STORE.pins.includes(STORE.activeId)));
+  _bstReplaceCard(id);
 }
 
 function _bstSetRang(rang) { STORE.filterRang = rang; _render(); }
@@ -2828,13 +3794,15 @@ function _bstRefreshResults(keepPosition = false) {
   const grid = root?.querySelector('.bst-grid');
   if (!grid) return;
   const admin = _isAdminView();
-  const filtered = STORE.creatures.filter(c => _beastMatchesFilters(c));
-  const hasFilters = Boolean(STORE.searchVal || STORE.filterType || STORE.filterRang || STORE.filterPrep);
+  const filtered = sortCreatures(STORE.creatures.filter(c => _beastMatchesFilters(c)), STORE.order);
+  const hasFilters = _bstFiltersActive();
   const canReorder = _canReorderBestiary();
   grid.classList.toggle('bst-sortable', canReorder);
   grid.innerHTML = _bstGridHtml(filtered, canReorder, admin);
   const bulkBar = root.querySelector('.bst-bulkbar');
   if (bulkBar) bulkBar.outerHTML = _bstBulkBarHtml(filtered);
+  const publish = root.querySelector('.bst-publish');
+  if (publish) publish.outerHTML = _bstExportMenu(filtered);
   _mountBestiarySortable();
   root.querySelector('.bst-srch .clr, .bst-srch kbd')?.replaceWith(
     document.createRange().createContextualFragment(_bstSearchAffordanceHtml()));
@@ -2861,16 +3829,18 @@ function _bstWatchTracker() {
   unwatch('bst-tracker');
   STORE.tracker = {};
   _bstTrackerLoaded = false;
-  _bstEditingSlot = null;
   if (_isAdminView()) return;
-  const uid = STORE.viewAsUid || STATE.user?.uid;
+  const uid = (STATE.isAdmin && STORE.viewAsUid) || STATE.user?.uid;
   if (!uid) return;
   watchPageDoc('bst-tracker', 'bestiary_tracker', uid, 'bestiaire', doc => {
-    if (request !== _bstTrackerRequest || (_bstTrackerLoaded && _bstShouldSkipLiveRender())) return;
+    if (request !== _bstTrackerRequest) return;
     const initial = !_bstTrackerLoaded;
-    STORE.tracker = doc?.data || {};
+    const pending = STORE.trackerWrites?.get(uid);
+    const next = pending ? mergeCarnetChanges(doc?.data,pending.changes) : doc?.data || {};
+    if (!initial && _bstSame(next,STORE.tracker)) return;
+    STORE.tracker = next;
     _bstTrackerLoaded = true;
-    if (initial || _bstSig() !== _bstRenderSig) _render();
+    _bstInvalidate();
   });
 }
 
@@ -2883,7 +3853,9 @@ function _bstSetRole(role) {
   _bstBulkMode = false;
   _bstBulkSelected.clear();
   _bstDrawer = null;
+  STORE.section = '';
   STORE.filterPrep = '';
+  STORE.filterPlace = STORE.filterType = STORE.filterRang = STORE.searchVal = '';
   if (!STORE.creatures.some(c => c.id === STORE.activeId && _bstCanShow(c))) STORE.activeId = null;
   _bstWatchTracker();
   _bstSyncRoute({ replace:true });
@@ -2894,31 +3866,27 @@ function _bstResetFilters() {
   STORE.filterType = '';
   STORE.filterRang = '';
   STORE.filterPrep = '';
+  STORE.filterPlace = '';
   _render();
 }
 async function _bstDuplicateBeast(id) {
   if (!STATE.isAdmin || !id) return;
   const source = STORE.creatures.find(c => c.id === id);
   if (!source) return;
-  const col = STORE.currentCol || 'bestiary';
-  const copy = jsonClone(source);
-  delete copy.id;
-  copy.nom = `${source.nom || 'Creature'} (copie)`;
-  copy.hidden = true;
-  copy.ordre = _bstNextOrderIndex();
-  try {
-    const newId = await addToCol(col, copy);
-    await _bstHydrate();
-    STORE.activeId = newId;
-    _render();
-    showNotif('Creature dupliquee et cachee aux joueurs.', 'success');
-  } catch (e) {
-    notifySaveError(e);
-  }
+  return _bstCreateDraft(source);
 }
 
 // Switch de bestiaire (admin uniquement)
 async function _bstSwitchBestiaire(id) {
+  if (!STATE.isAdmin || STORE.bestiaireId === id || !STORE.bestiaireList.some(b => b.id === id)) return;
+  const visit = _bstVisit;
+  const col = id === 'main' ? 'bestiary' : `bestiary_${id}`;
+  const rows = id === 'main' ? await _bstMainData() : getCachedCollection(col);
+  if (visit !== _bstVisit || STATE.currentPage !== 'bestiaire' || !STATE.isAdmin) return;
+  ++_bstVisit;
+  _pendingRouteBeastId = _pendingTargetBeastId = null;
+  _bstDrawer = _bstDrawResult = null;
+  STORE.section = '';
   _bstBulkMode = false;
   _bstBulkSelected.clear();
   STORE.bestiaireId = id;
@@ -2927,8 +3895,11 @@ async function _bstSwitchBestiaire(id) {
   STORE.filterType  = '';
   STORE.filterRang  = '';
   STORE.filterPrep  = '';
+  STORE.filterPlace = '';
   _bstSyncRoute({ replace: true });
-  await renderBestiary();
+  _bstMountCollection(col, rows);
+  const ledger = document.querySelector('.bst-ledger');
+  if (ledger) ledger.scrollTop = 0;
 }
 
 function _bstViewAs(uid) {
@@ -2941,130 +3912,73 @@ function _bstViewAs(uid) {
 }
 
 async function _bstCreateBestiaire() {
-  const label = await promptModal('Nom du nouveau bestiaire :', { title: 'Nouveau bestiaire', required: true });
-  if (!label?.trim()) return;
-  const id    = 'bst_' + Date.now();
-  const list  = STORE.bestiaireList || [{ id:'main', label:'Bestiaire principal' }];
-  list.push({ id, label: label.trim() });
-  await saveDoc('bestiary_meta', 'list', { list });
+  if (!STATE.isAdmin) return;
+  const visit = _bstVisit, adventure = getCurrentAdventureId();
+  const valid = () => STATE.isAdmin && visit === _bstVisit && adventure === getCurrentAdventureId() && STATE.currentPage === 'bestiaire';
+  const label = (await promptModal('Nom du nouveau recueil', { title:'Nouveau recueil', required:true }))?.trim();
+  if (!label || !valid()) return;
+  if (STORE.bestiaireList.some(b => _norm(b.label) === _norm(label))) {
+    showNotif('Un recueil porte déjà ce nom.', 'warning');
+    return;
+  }
+  const id = 'bst_' + Date.now();
+  const list = [...STORE.bestiaireList, { id,label }];
+  try {
+    await saveDoc('bestiary_meta', 'list', { list });
+  } catch (error) {
+    notifySaveError(error);
+    return;
+  }
+  if (!valid()) return;
   STORE.bestiaireList = list;
-  STORE.bestiaireId = id;
-  STORE.activeId    = null;
-  STORE.filterRang  = '';
-  STORE.filterPrep  = '';
-  _bstSyncRoute({ replace: true });
-  await renderBestiary();
+  await _bstSwitchBestiaire(id);
 }
 
-// Affiche/retire la croix d'une ligne de butin selon qu'elle est remplie, en DOM
-// pur (pas de _render â†’ pas de saut de scroll). La dÃ©lÃ©gation scopÃ©e capte les
-// boutons ajoutÃ©s dynamiquement.
-function _bstLootRefreshDel(id, idx) {
-  const row = document.querySelector(`.bst-loot-est[data-loot-cid="${id}"][data-loot-idx="${idx}"]`);
-  if (!row) return;
-  const ded    = STORE.tracker[id]?.deductions || {};
-  const filled = !!(ded[`but_nom_${idx}`] || ded[`but_qte_${idx}`]);
-  if (filled === !!row.querySelector('.bst-loot-del')) return;  // dÃ©jÃ  dans le bon Ã©tat
-  row.querySelector('.bst-loot-del, .bst-loot-del-spacer')?.remove();
-  if (filled) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'bst-loot-del';
-    btn.dataset.bstAction = 'clearLoot';
-    btn.dataset.id = id;
-    btn.dataset.idx = idx;
-    btn.title = 'Effacer cette ligne';
-    btn.textContent = 'x';
-    row.appendChild(btn);
-  } else {
-    const sp = document.createElement('span');
-    sp.className = 'bst-loot-del-spacer';
-    row.appendChild(sp);
-  }
-}
-
-// Saisie d'un input de butin : sauvegarde + bascule la croix immÃ©diatement.
-function _bstSetLoot(el) {
-  _bstSetDeduction(el.dataset.id, el.dataset.key, el.value);
-  _bstLootRefreshDel(el.dataset.id, el.dataset.idx);
-}
-
-// Efface une ligne de butin estimÃ© en un clic : retire les clÃ©s, vide les inputs
-// et la croix dans le DOM (pas de _render â†’ pas de saut de scroll, cf. _saveTracker).
-function _bstClearLoot(id, idx) {
-  const d = STORE.tracker[id]?.deductions;
-  if (d) { delete d[`but_nom_${idx}`]; delete d[`but_qte_${idx}`]; }
-  const certainties = STORE.tracker[id]?.certainties;
-  if (certainties) { delete certainties[`ded:but_nom_${idx}`]; delete certainties[`ded:but_qte_${idx}`]; }
-  const row = document.querySelector(`.bst-loot-est[data-loot-cid="${id}"][data-loot-idx="${idx}"]`);
-  if (row) row.querySelectorAll('.bst-deduct-input').forEach(inp => { inp.value = ''; });
-  _bstLootRefreshDel(id, idx);  // ligne vide â†’ remplace la croix par le spacer
-  _saveTracker();
-}
-
-// DÃ©ductions joueur
+// Déductions du joueur
 function _bstSetDeduction(id, key, val) {
-  if (!STORE.tracker[id]) STORE.tracker[id] = {};
-  if (!STORE.tracker[id].deductions) STORE.tracker[id].deductions = {};
-  if ((STORE.tracker[id].deductions[key] !== val || !val) && STORE.tracker[id].certainties) {
-    delete STORE.tracker[id].certainties[_bstCertaintyKey('ded', key)];
-  }
-  if (val === '' || val === null || val === undefined) {
-    delete STORE.tracker[id].deductions[key];
-  } else {
-    STORE.tracker[id].deductions[key] = val;
-  }
-  _saveTracker();
+  const entry = STORE.tracker[id] ||= {};
+  if (setCarnetDeduction(entry,key,val)) _saveTracker(id,carnetValueChange(entry,key));
 }
 
-function _bstToggleCertainty(el) {
-  const { id, key, scope } = el.dataset;
-  if (_isAdminView() || !['stat', 'ded'].includes(scope) || !_bstHasSlotValue(id, key, scope)) return;
-  const tracker = STORE.tracker[id];
-  if (!tracker.certainties) tracker.certainties = {};
-  const certaintyKey = _bstCertaintyKey(scope, key);
-  const certain = tracker.certainties[certaintyKey] !== true;
-  if (certain) tracker.certainties[certaintyKey] = true;
-  else delete tracker.certainties[certaintyKey];
-
-  const field = el.closest('.bst-slot-field');
-  field?.classList.toggle('is-sure', certain);
-  field?.classList.toggle('is-unsure', !certain);
-  el.textContent = certain ? '✓' : '?';
-  el.title = `${certain ? 'Sûr' : 'À confirmer'} — cliquer pour changer`;
-  el.setAttribute('aria-pressed', String(certain));
-  el.setAttribute('aria-label', certain ? 'Marquer cette estimation comme incertaine' : 'Marquer cette estimation comme sûre');
-  const creature = STORE.creatures.find(c => c.id === id);
-  const count = creature && _bstCarnetPct(creature);
-  const summary = document.querySelector('.bst-carnet .txt b');
-  if (count && summary) summary.textContent = `${count.filled} / ${count.total} informations notées · ${count.confirmed} sûres`;
-  return _saveTracker();
+function _bstCertLabel(filled, certain, row) {
+  if (!filled) return 'Renseigne une valeur avant de la confirmer';
+  if (row) return certain ? 'Marquer la ligne comme incertaine' : 'Confirmer les valeurs de la ligne';
+  return certain ? 'Marquer cette estimation comme incertaine' : 'Confirmer cette estimation';
 }
 
-// Certitude « au niveau de la LIGNE » (trait, ligne de butin) : un seul bouton ✓/?
-// pour tous les champs de la ligne, au lieu d'un par champ.
+function _bstCertBtn(cid, keys, scope, filled, certain, row) {
+  const title = _bstCertLabel(filled,certain,row);
+  return `<button type="button" class="bst-cert-toggle" data-bst-action="toggleRowCert" data-id="${_esc(cid)}"
+    ${row ? `data-keys="${_esc(keys.join(','))}"` : `data-key="${_esc(keys[0])}"`} data-scope="${scope}"
+    aria-pressed="${certain}" title="${title}" aria-label="${title}"${filled ? '' : ' disabled'}>${certain ? '✓' : '?'}</button>`;
+}
+
 function _bstRowCertState(cid, keys, scope) {
   const filled = keys.filter(k => _bstHasSlotValue(cid, k, scope));
   return { any: filled.length > 0, allSure: filled.length > 0 && filled.every(k => _bstIsCertain(cid, k, scope)) };
 }
 function _bstRowCertBtn(cid, keys, scope) {
-  const st = _bstRowCertState(cid, keys, scope);
-  if (!st.any) return '';
-  return `<button type="button" class="bst-cert-toggle" data-bst-action="toggleRowCert" data-id="${_esc(cid)}" data-keys="${_esc(keys.join(','))}" data-scope="${scope}" aria-pressed="${st.allSure}" title="${st.allSure ? 'Sûr' : 'À confirmer'} — cliquer pour changer">${st.allSure ? '✓' : '?'}</button>`;
+  const { any, allSure } = _bstRowCertState(cid,keys,scope);
+  return _bstCertBtn(cid,keys,scope,any,allSure,true);
 }
 function _bstToggleRowCertainty(el) {
-  if (_isAdminView()) return;
-  const { id, scope } = el.dataset;
-  const keys = String(el.dataset.keys || '').split(',').filter(Boolean);
+  if (_isAdminView() || !_bstTrackerLoaded) return;
+  const { id, scope, key } = el.dataset;
+  const keys = key ? [key] : String(el.dataset.keys || '').split(',').filter(Boolean);
   const filled = keys.filter(k => _bstHasSlotValue(id, k, scope));
   if (!filled.length) return;
   const t = STORE.tracker[id]; if (!t) return;
   if (!t.certainties) t.certainties = {};
   const makeSure = !filled.every(k => _bstIsCertain(id, k, scope));
-  filled.forEach(k => { const ck = _bstCertaintyKey(scope, k); if (makeSure) t.certainties[ck] = true; else delete t.certainties[ck]; });
-  _saveTracker();
-  _bstResyncPanel();
-  _bstReplaceCard(id);
+  const certainties = {};
+  for (const k of filled) {
+    const ck = _bstCertaintyKey(scope,k);
+    if (makeSure) t.certainties[ck] = true;
+    else delete t.certainties[ck];
+    certainties[ck] = makeSure || null;
+  }
+  _saveTracker(id,{ certainties });
+  _bstRefreshObservations(id);
 }
 
 function _bstSetStat(id, key, val) {
@@ -3073,8 +3987,9 @@ function _bstSetStat(id, key, val) {
   if ((STORE.tracker[id][key] !== next || !next) && STORE.tracker[id].certainties) {
     delete STORE.tracker[id].certainties[_bstCertaintyKey('stat', key)];
   }
-  STORE.tracker[id][key] = next;
-  _saveTracker();
+  if (next) STORE.tracker[id][key] = next;
+  else delete STORE.tracker[id][key];
+  _saveTracker(id,carnetValueChange(STORE.tracker[id],key,'stat'));
 }
 
 // â”€â”€ Override PAGES.bestiaire + exports â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -3084,12 +3999,15 @@ PAGES.bestiaire = renderBestiary;
 // reste purement locale : les créatures et le tracker déjà abonnés sont réutilisés.
 document.addEventListener('app:route-sub-changed', event => {
   if (event.detail?.page !== 'bestiaire' || !document.getElementById('bst-root')) return;
-  const id = String(event.detail.sub || '').split('/')[0] || '';
-  if (id && !STORE.creatures.some(creature => creature.id === id && _bstCanShow(creature))) return;
+  const {id,book,section} = _bstRoute(event.detail.sub);
+  if (book !== STORE.bestiaireId) return;
+  if (id && !_bstCanShow(_bstCreature(id))) return;
   event.preventDefault();
   _pendingRouteBeastId = null;
-  _bstDrawer = _bstTraitEd = null;
+  _bstDrawer = null;
   STORE.activeId = id || null;
+  STORE.summarySection = '';
+  STORE.section = section;
   _syncActivePanel();
 });
 
@@ -3098,60 +4016,118 @@ document.addEventListener('app:route-sub-changed', event => {
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // Même expérience que les portraits de personnages (character-photo.js) :
 // choix du fichier → recadrage pan/zoom (shared/image-crop.js) → base64.
-export function openBeastImageModal(id) {
-  const c = STORE.creatures.find(x => x.id === id);
-  if (!c) return;
-  pickImageFile({ onImage: ({ dataUrl }) => _bstShowCropModal(dataUrl, id) });
+async function _bstReadArtwork(art, file) {
+  try {
+    const dataUrl = await readImageFileAsDataUrl(file);
+    if (!art.isConnected) return;
+    if (dataUrl) _bstShowCropModal(dataUrl, art.dataset.bstDrop);
+    else showNotif('Choisis un fichier image.', 'warning');
+  } catch (err) {
+    console.warn('[bestiaire] Lecture du fichier', err);
+    showNotif('Impossible de lire cette image.', 'error');
+  }
 }
 
-function _bstShowCropModal(dataUrl, id) {
-  _bstCropper?.destroy?.(); _bstCropper = null;
-  openModal('🖼 Cadrer l’illustration', `
-    ${panZoomCropHTML({ idPrefix: 'bst-crop', viewW: 320, viewH: 240 })}
-    <div style="display:flex;gap:.6rem;justify-content:flex-end;width:320px;max-width:100%;margin:.8rem auto 0">
-      <button type="button" class="btn btn-outline" id="bst-crop-cancel">Annuler</button>
-      <button type="button" class="btn btn-gold" id="bst-crop-save">✅ Enregistrer</button>
-    </div>
-  `, { subtitle: 'Zoome et déplace pour cadrer (ratio 4:3)', accent: '#4f8cff' });
-  requestAnimationFrame(() => {
-    _bstCropper?.destroy?.(); _bstCropper = null;
-    _bstCropper = attachPanZoomCrop({ idPrefix: 'bst-crop', dataUrl, viewW: 320, viewH: 240, outputW: 800, outputH: 600 });
-    document.getElementById('bst-crop-cancel')?.addEventListener('click', () => { _bstCropper?.destroy?.(); _bstCropper = null; closeModal(); }, { once: true });
-    document.getElementById('bst-crop-save')?.addEventListener('click', () => _bstSaveImage(id));
+function _bstBindArtwork(panel) {
+  const art = panel?.querySelector('[data-bst-drop]');
+  if (!art || art.dataset.bound) return;
+  art.dataset.bound = 'true';
+  art.addEventListener('dragover', e => {
+    e.preventDefault();
+    art.classList.add('receiving');
+  });
+  art.addEventListener('dragleave', e => {
+    if (!art.contains(e.relatedTarget)) art.classList.remove('receiving');
+  });
+  art.addEventListener('drop', e => {
+    e.preventDefault();
+    art.classList.remove('receiving');
+    const file = e.dataTransfer?.files?.[0];
+    if (file) _bstReadArtwork(art, file);
+  });
+  art.querySelector('form')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const url = normalizeImageUrl(form.elements.imageLink.value.trim());
+    if (!/^https:\/\//i.test(url)) {
+      showNotif('Utilise un lien HTTPS direct vers une image.', 'warning');
+      return;
+    }
+    const test = new Image();
+    const button = form.querySelector('button');
+    button.disabled = true;
+    test.onload = () => {
+      button.disabled = false;
+      if (art.isConnected) _bstApplyImage(art.dataset.bstDrop, url);
+    };
+    test.onerror = () => {
+      button.disabled = false;
+      if (art.isConnected) showNotif('Image inaccessible. Vérifie le lien ou glisse le fichier ici.', 'warning');
+    };
+    test.src = url;
   });
 }
 
-async function _bstSaveImage(id) {
-  const cropResult = _bstCropper?.getBase64?.();
-  const current = STORE.creatures.find(c => c.id === id)?.imageUrl || '';
-  const imageUrl = typeof cropResult === 'string' && cropResult ? cropResult : current;
-  if (imageUrl && imageUrl.length > 900_000) {
-    showNotif('Image trop grande, recadrez plus petit.', 'error');
-    return;
-  }
-  const col = STORE.currentCol || 'bestiary';
-  if (await trySave(col, id, { imageUrl })) {
-    const idx = STORE.creatures.findIndex(c => c.id === id);
-    if (idx >= 0) STORE.creatures[idx].imageUrl = imageUrl;
-    _bstCropper?.destroy(); _bstCropper = null;
+export function openBeastImageModal(id) {
+  if (!_isAdminView() || !_bstCreature(id)) return;
+  const visit = _bstVisit, col = _bstCol();
+  pickImageFile({ onImage: ({ dataUrl }) => {
+    if (visit === _bstVisit && _bstCol() === col) _bstShowCropModal(dataUrl, id);
+  } });
+}
+
+function _bstShowCropModal(dataUrl, id) {
+  if (!_isAdminView() || !_bstCreature(id) || STATE.currentPage !== 'bestiaire') return;
+  _bstCropper?.destroy();
+  const viewW = Math.min(320, window.innerWidth - 92, Math.max(192, Math.floor((window.innerHeight - 275) * 8 / 9)));
+  const size = { idPrefix:'bst-crop', viewW, viewH:Math.round(viewW * 9 / 8) };
+  const col = _bstCol(), visit = _bstVisit;
+  openModal('Cadrer l’illustration', `
+    <div class="bst-cropper">
+      ${panZoomCropHTML({ ...size, hint:false })}
+      <div class="bst-fit"><button type="button" class="bst-control" id="bst-contain">Image entière</button>
+        <button type="button" class="bst-control" id="bst-cover">Remplir</button></div>
+      <footer><button type="button" class="bst-control" id="bst-crop-cancel">Annuler</button>
+        <button type="button" class="bst-control is-primary" id="bst-crop-save" disabled>Appliquer</button></footer>
+    </div>`, { subtitle:'Glisse l’image et zoome pour ajuster le portrait de la galerie.' });
+  const save = document.getElementById('bst-crop-save');
+  if (!save) return;
+  const cropper = _bstCropper = attachPanZoomCrop({
+    ...size, dataUrl, outputW:720, outputH:810, jpegQuality:.84,
+    onReady:() => { save.disabled = false; },
+    onError:() => showNotif('Image illisible.', 'error'),
+  });
+  function close() {
+    cropper.destroy();
+    _bstCropper = null;
     closeModal();
-    _syncActivePanel();
-    _bstReplaceCard(id);
-    showNotif('Image mise à jour.', 'success');
   }
+  document.getElementById('bst-contain').addEventListener('click', () => cropper.fitContain());
+  document.getElementById('bst-cover').addEventListener('click', () => cropper.fitCover());
+  document.getElementById('bst-crop-cancel').addEventListener('click', close);
+  save.addEventListener('click', () => {
+    if (visit !== _bstVisit || col !== _bstCol()) return close();
+    const data = cropper.getBase64();
+    if (data && _bstApplyImage(id, data)) close();
+  });
+}
+
+function _bstApplyImage(id, imageUrl) {
+  if (!_isAdminView() || !_bstCreature(id)) return false;
+  if (imageUrl.length > 850_000) {
+    showNotif('Illustration trop lourde. Utilise un lien vers l’image.', 'warning');
+    return false;
+  }
+  _bstQueueSave(id, { imageUrl });
+  if (STORE.activeId === id) _syncActivePanel();
+  _bstReplaceCard(id);
+  return true;
 }
 
 async function _bstRemoveImage(id) {
-  const col = STORE.currentCol || 'bestiary';
-  if (await trySave(col, id, { imageUrl: '' })) {
-    const idx = STORE.creatures.findIndex(c => c.id === id);
-    if (idx >= 0) STORE.creatures[idx].imageUrl = '';
-    _bstCropper?.destroy(); _bstCropper = null;
-    closeModal();
-    _syncActivePanel();
-    _bstReplaceCard(id);
-    showNotif('Image retirée.', 'success');
-  }
+  const visit = _bstVisit, col = _bstCol();
+  if (!_isAdminView() || !await confirmModal('La créature conservera son symbole de remplacement.', {title:'Retirer l’illustration ?', confirmLabel:'Retirer'})) return;
+  if (visit === _bstVisit && col === _bstCol()) _bstApplyImage(id, '');
 }
 
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -3159,32 +4135,48 @@ async function _bstRemoveImage(id) {
 // et appelle la fonction existante. Les fonctions restent sur `window` tant que
 // d'autres features (legacy) peuvent encore les invoquer.
 // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// â”€â”€ Export : document HTML imprimable de toutes les crÃ©atures (MJ) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-// GÃ©nÃ¨re un fichier .html autonome (lisible + imprimable en PDF depuis le
-// navigateur) listant chaque crÃ©ature et ses infos. TÃ©lÃ©chargement direct.
-async function _bstExportDocument() {
-  if (!STATE.isAdmin) return;
-  const list = (STORE.creatures || []).slice()
-    .sort((a, b) => (a.nom || '').localeCompare(b.nom || '', 'fr', { sensitivity: 'base' }));
-  if (!list.length) { showNotif('Aucune creature a exporter', 'info'); return; }
-  // Types de dÃ©gÃ¢ts (pour rÃ©soudre id â†’ libellÃ© des rÃ©sistances/immunitÃ©sâ€¦).
-  if (!STORE.damageTypes) { try { STORE.damageTypes = await loadDamageTypes(); } catch { STORE.damageTypes = []; } }
+// Export à la demande : ni chargement de collection ni carnet des joueurs.
+function _bstExportMenu(filtered) {
+  const choice = (scope,title,count) => `<button type="button" data-bst-action="exportBeasts" data-scope="${scope}"${count ? '' : ' disabled'}>
+    ${title}<small>${count}</small></button>`;
+  return `<details class="bst-publish">
+    <summary class="bst-control bst-export" title="Exporter le bestiaire" aria-label="Exporter le bestiaire">${icon('export')}<span>Exporter</span></summary>
+    <div class="bst-asp-pop">
+      <b>Document du MJ</b>
+      ${_bstBulkMode ? choice('selected','Sélection',_bstBulkSelected.size) : ''}
+      ${_bstFiltersActive() ? choice('filtered','Résultats affichés',filtered.length) : ''}
+      ${choice('all','Recueil complet',STORE.creatures.length)}
+      <p>Fichier HTML imprimable. Inclut les secrets et les créatures masquées.</p>
+    </div>
+  </details>`;
+}
+
+async function _bstExportDocument(scope) {
+  if (!_isAdminView()) return;
+  const items = scope === 'selected' ? _bstBulkItems() : scope === 'filtered'
+    ? STORE.creatures.filter(c => _beastMatchesFilters(c)) : STORE.creatures;
+  if (!items.length) return showNotif('Aucune créature à exporter.', 'info');
+  const label = STORE.bestiaireList.find(b => b.id === STORE.bestiaireId)?.label || 'Bestiaire';
+  const date = new Date();
+  const visit = _bstVisit;
   try {
-    const blob = new Blob([_bstBuildExportHtml(list)], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
+    const { bestiaryDocument } = await import('./bestiary-export.js');
+    if (visit !== _bstVisit || !_isAdminView() || STATE.currentPage !== 'bestiaire') return;
+    const list = sortCreatures(items,STORE.order).map(_bstExportRow);
+    const html = bestiaryDocument(list, label, date.toLocaleDateString('fr-FR'));
+    const url = URL.createObjectURL(new Blob([html], { type:'text/html;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `bestiaire-${new Date().toISOString().slice(0, 10)}.html`;
+    a.download = `${slugify(label) || 'bestiaire'}-${localDayKey(date)}.html`;
     document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-    showNotif(`Bestiaire exporte (${fmtPlural(list.length, 'creature')}).`, 'success');
-  } catch (e) {
-    console.error('[bestiaire] export', e);
-    showNotif("Echec de l'export", 'error');
+    setTimeout(() => URL.revokeObjectURL(url),2000);
+    showNotif(`Bestiaire exporté · ${fmtPlural(list.length,'créature')}`,'success');
+  } catch (error) {
+    console.error('[bestiary] export', error);
+    showNotif('Impossible de préparer le document.','error');
   }
 }
 
-// id (ou objet) de type de dÃ©gÃ¢t â†’ libellÃ© lisible (via STORE.damageTypes).
 function _bstDmgLabel(v) {
   const id = (v && typeof v === 'object') ? (v.id || v.type || v.damageTypeId || '') : v;
   const dt = (STORE.damageTypes || []).find(t => t.id === id);
@@ -3194,161 +4186,167 @@ function _bstDmgList(arr) {
   return (Array.isArray(arr) ? arr : []).map(_bstDmgLabel).filter(Boolean);
 }
 
-function _bstBuildExportHtml(list) {
-  const e = _esc;
-  const txt = v => e(v && typeof v === 'object' ? (v.nom || v.label || v.description || '') : String(v ?? ''));
-  const statsHtml = (c) => [['FOR', 'force'], ['DEX', 'dexterite'], ['CON', 'constitution'], ['INT', 'intelligence'], ['SAG', 'sagesse'], ['CHA', 'charisme']]
-    .map(([l, k]) => (c[k] != null && c[k] !== '') ? `<span><b>${l}</b> ${e(String(c[k]))}</span>` : '')
-    .filter(Boolean).join('');
-  // Trait : nom + effet (description).
-  const traitLine = (t) => {
-    if (!t || typeof t !== 'object') return `<li>${txt(t)}</li>`;
-    return `<li><b>${e(t.nom || 'Trait')}</b>${t.description ? ` - ${e(t.description)}` : ''}</li>`;
-  };
-  // Arme naturelle : dÃ©gÃ¢ts (+ bonus, type), portÃ©e, toucher, info.
-  const armeLine = (a) => {
-    const parts = [];
-    if (a.degats) parts.push(`${e(a.degats)}${a.degatsFlat ? '+' + e(String(a.degatsFlat)) : ''}`);
-    const dt = a.damageTypeId ? _bstDmgLabel(a.damageTypeId) : '';
-    if (dt) parts.push(dt);
-    if (a.portee) parts.push(`portee ${e(a.portee)}`);
-    const toucher = a.toucherAuto ? 'toucher auto'
-      : (a.toucherFlat ? `toucher +${e(String(a.toucherFlat))}` : '');
-    if (toucher) parts.push(toucher);
-    const meta = parts.length ? ` - ${parts.join(' - ')}` : '';
-    const info = a.info ? ` <i>${e(a.info)}</i>` : '';
-    return `<li><b>${e(a.nom || 'Arme')}</b>${meta}${info}</li>`;
-  };
-  // Action (sort de crÃ©ature) : PM, dÃ©gÃ¢ts, portÃ©e, types, runes, effet.
-  const actLine = (a) => {
-    const parts = [];
-    const pm = a.pmOverride ?? a.pm;
-    if (pm != null && pm !== '') parts.push(`${e(String(pm))} PM`);
-    if (a.degats) parts.push(`${e(a.degats)}${a.degatsFlat ? '+' + e(String(a.degatsFlat)) : ''}`);
-    if (a.portee) parts.push(`portee ${e(a.portee)}`);
-    if (Array.isArray(a.types) && a.types.length) parts.push(a.types.map(e).join('/'));
-    if (Array.isArray(a.runes) && a.runes.length) parts.push(`runes : ${a.runes.map(e).join(', ')}`);
-    const meta = parts.length ? ` - ${parts.join(' - ')}` : '';
-    const info = a.info ? ` <i>${e(a.info)}</i>` : '';
-    return `<li><b>${a.icon ? e(a.icon) + ' ' : ''}${e(a.nom || 'Action')}</b>${meta}${info}</li>`;
-  };
-  // Butin : objet (quantitÃ© Â· chance). L'or Ã©ventuel est ajoutÃ© Ã  part.
-  const butinLine = (b) => {
-    if (!b || typeof b !== 'object') return `<li>${txt(b)}</li>`;
-    const meta = [b.quantite && `x${e(String(b.quantite))}`, b.chance && e(String(b.chance))].filter(Boolean).join(' - ');
-    return `<li><b>${e(b.nom || 'Objet')}</b>${meta ? ` - ${meta}` : ''}</li>`;
-  };
-  const butinsSection = (c) => {
-    const items = (Array.isArray(c.butins) ? c.butins : []).map(butinLine).join('');
-    const or = c.or ? `<li><b>Or :</b> ${e(String(c.or))}</li>` : '';
-    return (items || or) ? `<h3>Butins</h3><ul>${items}${or}</ul>` : '';
-  };
-  const ul = (arr, fn) => (Array.isArray(arr) && arr.length) ? `<ul>${arr.map(fn).join('')}</ul>` : '';
-  const section = (label, html) => html ? `<h3>${label}</h3>${html}` : '';
-  const relHtml = (c) => {
-    const rows = [
-      ['Resistances (1/2 degats)', _bstDmgList(c.resistances)],
-      ['Immunites (0 degat)',    _bstDmgList(c.immunites)],
-      ['Absorptions (soigne)',   _bstDmgList(c.absorptions)],
-      ['Faiblesses (x2 degats)', _bstDmgList(c.faiblesses)],
-    ].filter(([, v]) => v.length);
-    return rows.length ? `<ul>${rows.map(([l, v]) => `<li><b>${l} :</b> ${v.map(e).join(', ')}</li>`).join('')}</ul>` : '';
-  };
-  const card = (c) => {
-    const rs = _rankStyle(c.rang);
-    const meta = [rs.label, c.type, c.environnement].filter(Boolean).map(e).join(' - ');
-    const vit = [c.pvMax && `${e(String(c.pvMax))} PV`, c.pmMax && `${e(String(c.pmMax))} PM`,
-      c.ca && `CA ${e(String(c.ca))}`, c.vitesse && `${e(String(c.vitesse))} m`,
-      c.initiative && `Init ${e(String(c.initiative))}`,
-      c.dangerositeXp && `${e(String(c.dangerositeXp))} XP`,
-      ((+c.tokenW > 1) || (+c.tokenH > 1)) && `${e(String(c.tokenW || 1))}x${e(String(c.tokenH || 1))} cases`].filter(Boolean).join(' - ');
-    const st = statsHtml(c);
-    return `<article class="card">
-      <h2>${e(c.emoji || '?')} ${e(c.nom || '?')}${c.niveau ? ` <span class="lvl">Niv. ${e(String(c.niveau))}</span>` : ''}${c.hidden ? ` <span class="hid">cache aux joueurs</span>` : ''}</h2>
-      ${meta ? `<div class="meta">${meta}</div>` : ''}
-      ${vit ? `<div class="vit">${vit}</div>` : ''}
-      ${st ? `<div class="stats">${st}</div>` : ''}
-      ${section('Relations aux degats', relHtml(c))}
-      ${section('Traits', ul(c.traits, traitLine))}
-      ${section('Armes naturelles', ul(c.armesNaturelles, armeLine))}
-      ${section('Actions', ul(c.actions, actLine))}
-      ${butinsSection(c)}
-      ${c.description ? `<div class="desc">${e(c.description)}</div>` : ''}
-    </article>`;
-  };
-  // DonnÃ©es structurÃ©es (pour analyse automatique : id de dÃ©gÃ¢t â†’ libellÃ© rÃ©solu).
-  const data = list.map(c => ({
-    nom: c.nom || '', rang: c.rang || _defaultRankId(), type: c.type || '', environnement: c.environnement || '',
-    niveau: c.niveau ?? null, xp: c.dangerositeXp ?? null,
-    pvMax: c.pvMax ?? null, pmMax: c.pmMax ?? null, ca: c.ca ?? null, vitesse: c.vitesse ?? null, initiative: c.initiative ?? null,
-    tokenW: c.tokenW ?? 1, tokenH: c.tokenH ?? 1,
-    stats: { force: c.force ?? null, dexterite: c.dexterite ?? null, constitution: c.constitution ?? null,
-             intelligence: c.intelligence ?? null, sagesse: c.sagesse ?? null, charisme: c.charisme ?? null },
-    resistances: _bstDmgList(c.resistances), immunites: _bstDmgList(c.immunites),
-    absorptions: _bstDmgList(c.absorptions), faiblesses: _bstDmgList(c.faiblesses),
-    traits: (c.traits || []).map(t => (t && typeof t === 'object') ? { nom: t.nom || '', effet: t.description || '' } : { nom: t, effet: '' }),
-    armesNaturelles: (c.armesNaturelles || []).map(a => ({
-      nom: a.nom || '', degats: a.degats || '', degatsFlat: a.degatsFlat ?? null, degatsStat: a.degatsStat || '',
-      toucherStat: a.toucherStat || '', toucherFlat: a.toucherFlat ?? null, toucherAuto: !!a.toucherAuto,
-      portee: a.portee || '', typeDegats: _bstDmgLabel(a.damageTypeId || ''), info: a.info || '',
+function _bstExportRow(c) {
+  const T = _bstTxtOf();
+  const weapons = c.armesNaturelles?.length ? c.armesNaturelles : legacyAttacks(c);
+  const data = {
+    nom:c.nom || 'Sans nom', rang:c.rang || _defaultRankId(), type:c.type || '', environnement:c.environnement || '',
+    niveau:c.niveau ?? null, xp:c.dangerositeXp ?? null,
+    pvMax:c.pvMax ?? null, pmMax:c.pmMax ?? null, ca:c.ca ?? null, vitesse:c.vitesse ?? null, initiative:c.initiative ?? null,
+    tokenW:c.tokenW || 1, tokenH:c.tokenH || 1, stats:Object.fromEntries(CR_STATS.map(([key]) => [key,creatureScore(c,key)])),
+    resistances:_bstDmgList(c.resistances), immunites:_bstDmgList(c.immunites),
+    absorptions:_bstDmgList(c.absorptions), faiblesses:_bstDmgList(c.faiblesses),
+    formesAttaque:c.formesAttaque || {}, resistEtats:c.resistEtats || [],
+    traits:(c.traits || []).map(t => typeof t === 'string' ? {nom:t} : {
+      nom:t.nom, effet:_bstTraitDesc(t), quand:t.quand, fx:t.fx,
+      regle:t.fx?.length ? `${T.whenTxt(t.quand || {k:'toujours'})} → ${t.fx.map(f => T.tfxTxt(f)).join(' · ')}` : '',
+    }),
+    armesNaturelles:weapons.map(a => ({ ...a, typeDegats:_bstDmgLabel(a.damageTypeId) })),
+    actions:(c.actions || []).map(a => ({
+      nom:a.nom, effet:a.effet || a.info, pm:a.pmOverride ?? a.pm ?? null, costResource:a.costResource || 'pm',
+      cout:spellCostText(a), portee:a.portee ?? '', types:a.types, noyau:a.noyau, runes:a.runes,
+      degats:a.degats, degatsStat:a.degatsStat, degatsFlat:a.degatsFlat, soin:a.soin, ..._bstActionInfo(a),
     })),
-    actions: (c.actions || []).map(a => ({
-      nom: a.nom || '', pm: a.pmOverride ?? a.pm ?? null,
-      degats: a.degats || '', degatsFlat: a.degatsFlat ?? null, degatsStat: a.degatsStat || '',
-      portee: a.portee || '', types: Array.isArray(a.types) ? a.types : [], runes: Array.isArray(a.runes) ? a.runes : [],
-      noyau: a.noyau || '', effet: a.info || '',
-    })),
-    butins: (c.butins || []).map(b => (b && typeof b === 'object') ? { nom: b.nom || '', quantite: b.quantite || '', chance: b.chance || '' } : { nom: b, quantite: '', chance: '' }),
-    or: c.or || '',
-    description: c.description || '', cacheJoueurs: !!c.hidden,
-  }));
-  const jsonEmbed = JSON.stringify(data, null, 1).replace(/</g, '\\u003c');
-  const css = `*{box-sizing:border-box}body{font-family:'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#1f2937;background:#fff;margin:0;padding:24px;line-height:1.45}`
-    + `h1{font-size:1.6rem;margin:0 0 .2rem}header p{color:#64748b;margin:0 0 1.2rem;font-size:.9rem}`
-    + `.card{border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin:0 0 14px;page-break-inside:avoid;break-inside:avoid}`
-    + `.card h2{font-size:1.1rem;margin:0 0 4px}.lvl{font-size:.8rem;color:#64748b;font-weight:400}.hid{font-size:.72rem;color:#ef4444;font-weight:400}`
-    + `.meta{color:#64748b;font-size:.85rem;margin-bottom:6px}.vit{font-size:.9rem;margin-bottom:6px}`
-    + `.stats{display:flex;flex-wrap:wrap;gap:10px;font-size:.85rem;color:#334155;margin-bottom:6px}`
-    + `.card h3{font-size:.78rem;text-transform:uppercase;letter-spacing:.04em;color:#475569;margin:10px 0 3px}`
-    + `.card ul{margin:0;padding-left:18px;font-size:.88rem}.card li{margin:2px 0}`
-    + `.desc{font-size:.88rem;color:#334155;margin-top:8px;white-space:pre-wrap}`
-    + `.data{margin-top:28px;font-size:.78rem;color:#64748b;border-top:1px solid #e2e8f0;padding-top:12px}`
-    + `.data pre{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:.72rem;color:#334155}`
-    + `@media print{body{padding:0}.card{border-color:#cbd5e1}.data{display:none}}`;
-  return `<!doctype html><html lang="fr"><head><meta charset="utf-8">`
-    + `<meta name="viewport" content="width=device-width,initial-scale=1">`
-    + `<title>Bestiaire (${list.length})</title><style>${css}</style></head>`
-    + `<body><header><h1>Bestiaire</h1><p>${fmtPlural(list.length, 'creature')} - exporte le ${e(new Date().toLocaleDateString('fr-FR'))}</p></header>`
-    + `${list.map(card).join('')}`
-    + `<details class="data"><summary>Donnees structurees (JSON) - pour analyse automatique</summary><pre>${jsonEmbed}</pre></details>`
-    + `<script type="application/json" id="bestiaire-data">${jsonEmbed}</script>`
-    + `</body></html>`;
+    butins:(c.butins || []).map(b => typeof b === 'string' ? {nom:b} : {
+      nom:b.nom, itemId:b.itemId, quantite:b.quantite || '1', chance:b.chance,
+    }),
+    or:c.or || '', description:c.description || '', cacheJoueurs:!!c.hidden,
+  };
+  return {
+    data, rank:_rankStyle(c.rang).label, defenses:_bstDefenseLines(c),
+    attacks:weapons.map(a => _bstArmeLine(c,a) + _bstAttackEffects(a)),
+  };
 }
 
 Object.assign(bstHandlers, {
   // Galerie / navigation
-  open:           (el) => _bstBulkMode ? _bstToggleBulkItem(el.dataset.id) : _bstOpen(el.dataset.id),
-  exportBeasts:   ()   => _bstExportDocument(),
-  close:          ()   => _bstClose(),
+  open:           (el) => _bstBulkMode ? _bstToggleBulkItem(el.dataset.id) : _bstLeaveRow(() => _bstOpen(el.dataset.id)),
+  exportBeasts: el => { el.closest('details').open = false; _bstExportDocument(el.dataset.scope); },
+  close:          ()   => _bstLeaveRow(_bstClose),
+  returnToTable:  ()   => _bstLeaveRow(_bstReturnToTable),
   step:           (el) => _bstStep(Number(el.dataset.step)),
   preview:        (el) => {
-    const c = STORE.creatures.find(item => item.id === el.dataset.id);
+    const c = _bstCreature(el.dataset.id);
     if (_bstCanShow(c) && c.imageUrl) openImageLightbox({ photos:[{ url:c.imageUrl }], alt:c.nom || 'Créature' });
   },
-  createDraft:    ()   => _bstCreateDraft(),
-  switchBest:     (el) => _bstSwitchBestiaire(el.dataset.id),
-  selectBest:     (el) => { if (el.value === '__new__') _bstCreateBestiaire(); else _bstSwitchBestiaire(el.value); },
+  createDraft:    ()   => _bstLeaveRow(_bstCreateDraft),
+  discardDraft:   () => _bstDiscardDraft(),
+  commitDraft:    () => _bstCommitDraft(),
+  reuseRow: el => {
+    const {source,field,index,name} = el.dataset;
+    const c = _bstCreature(STORE.activeId);
+    if (!_isAdminView() || !c || c.id === source || !['actions','armesNaturelles','traits'].includes(field)) return;
+    const row = STORE.creatures.find(other => other.id === source)?.[field]?.[index];
+    if (!row || row.nom !== name) {
+      showNotif('La fiche d’origine a changé. Relance la recherche.', 'warning');
+      return;
+    }
+    const copy = copyAbility(row,field,_bstUuid());
+    if (field === 'actions') return _bstEditAction(-1,copy);
+    _bstNewRow(c.id,field === 'traits' ? 'trait' : 'arme',copy);
+  },
+  useModel: el => {
+    if (!_bstIsDraft(STORE.activeId)) return;
+    const source = STORE.creatures.find(c => c.id === el.dataset.id);
+    if (el.dataset.id && !source) return;
+    return _bstCreateDraft(source,true,!!source && el.closest('.bst-model').querySelector('.bst-copy-mode input').checked);
+  },
+  openFinding: el => {
+    if (_isAdminView()) return;
+    const {section,key} = el.dataset;
+    _bstScrollToSection(section);
+    const field = document.querySelector(`.bst-content :is([data-slot-key="${CSS.escape(key)}"],[data-t="${CSS.escape(key)}"])`);
+    field?.scrollIntoView({block:'center',behavior:'instant'});
+    field?.focus({preventScroll:true});
+  },
+  saveNotes: el => {
+    if (_isAdminView() || !_bstTrackerLoaded) return;
+    const id = el.dataset.id;
+    const entry = STORE.tracker[id] ||= {};
+    const notes = el.value.trim() ? el.value : null;
+    if ((entry.notes || null) === notes) return;
+    if (notes) entry.notes = notes;
+    else delete entry.notes;
+    return _saveTracker(id,{ notes });
+  },
+  switchBest:     (el) => _bstLeaveRow(() => _bstSwitchBestiaire(el.dataset.id)),
+  fixMissing: el => _bstLeaveRow(() => {
+    if (!_isAdminView() || _bstBulkMode) return;
+    const { id, field } = el.dataset;
+    if (!id && el.closest('.bst-overview') && !el.dataset.aid) {
+      const fieldEl = el.closest('.bst-overview').querySelector(field
+        ? `.bst-inline[data-field="${field}"]` : '[data-bst-action="addArme"],[data-bst-action="addAction"]');
+      if (fieldEl) { fieldEl.focus(); fieldEl.select?.(); return; }
+    }
+    const section = field ? 's-stats' : 's-atk';
+    if (id && id !== STORE.activeId) {
+      _bstOpen(id, { section });
+      if (id !== STORE.activeId) return;
+      document.querySelector('.bst-pnav .on')?.focus({ preventScroll:true });
+    } else if (!el.closest('.bst-overview')) _bstScrollToSection(section);
+    if (el.dataset.aid) {
+      const cid = STORE.activeId;
+      if (_bstCreature(cid)?.armesNaturelles?.some(a => a.id === el.dataset.aid)) {
+        _bstOpenEditor({ cid,kind:'arme',id:el.dataset.aid });
+      }
+      return;
+    }
+    if (field) {
+      const input = document.querySelector(field === 'nom' ? '.bst-pn-nm-input' : `.bst-st input[data-field="${field}"]`);
+      input?.focus();
+      input?.select();
+    }
+  }),
+  selectBest: el => {
+    const next = el.value;
+    el.value = STORE.bestiaireId;
+    if (next !== '__new__') return _bstLeaveRow(() => _bstSwitchBestiaire(next));
+    return _bstCreateBestiaire();
+  },
   createBest:     ()   => _bstCreateBestiaire(),
-  setRole:        (el) => _bstSetRole(el.dataset.role),
+  retrySave: () => {
+    if (_isAdminView()) return _bstRetrySave(_bstPendingKey(STORE.activeId));
+    if (_bstTrackerLoaded && STORE.trackerWrites.get(_bstTrackerUid())?.failed) return _saveTracker(null);
+  },
+  setRole: el => _bstLeaveRow(async () => {
+    if (!STATE.isAdmin) return;
+    const role = el.dataset.role;
+    if (role === 'player' && role !== STORE.role) {
+      const visit = _bstVisit;
+      const players = await _bstPlayerOptions();
+      if (visit !== _bstVisit || STATE.currentPage !== 'bestiaire') return;
+      STORE.playersList = players;
+    }
+    _bstFlushTracker();
+    _bstSetRole(role);
+  }),
   setRang:        (el) => _bstSetRang(el.dataset.rang ?? el.value),
   setType:        (el) => _bstSetType(el.dataset.type ?? el.value),
   setPrep:        (el) => _bstSetPrep(el.dataset.prep),
-  bulkMode:       () => {
-    _bstBulkMode = !_bstBulkMode;
-    if (!_bstBulkMode) _bstBulkSelected.clear();
-    STORE.activeId = null;
+  layout: el => {
+    STORE.layout[STORE.role] = el.dataset.mode;
+    lsJson.set('bestiary-layout:' + STORE.scope, STORE.layout);
     _render();
   },
+  order: el => { STORE.order = el.value; _render(); },
+  place: el => { STORE.filterPlace = el.value; _render(); },
+  filterDrawer: () => _bstFilterDrawer(),
+  pin: el => _bstPin(el),
+  sheetMore: el => {
+    const active = _bstCreature(STORE.activeId);
+    if (!active || !_isAdminView()) return;
+    if (el.getAttribute('aria-expanded') === 'true') return _bstCloseCtx();
+    const rect = el.getBoundingClientRect();
+    _bstOpenCtx(rect.left,rect.bottom + 5,active);
+    el.setAttribute('aria-expanded','true');
+  },
+  bulkMode:       () => _bstLeaveRow(() => {
+    _bstBulkMode = !_bstBulkMode;
+    if (!_bstBulkMode) _bstBulkSelected.clear();
+    _bstDrawer = null;
+    STORE.activeId = null;
+    _render();
+  }),
   bulkToggle:     (el, event) => { event?.stopPropagation?.(); _bstToggleBulkItem(el.dataset.id); },
   bulkSelectFiltered: () => {
     STORE.creatures.filter(creature => _beastMatchesFilters(creature)).forEach(creature => _bstBulkSelected.add(creature.id));
@@ -3359,12 +4357,12 @@ Object.assign(bstHandlers, {
     const rank = el.value;
     if (!rank || !RANG_STYLE[rank]) return;
     const label = _rankStyle(rank).label;
-    _bstApplyBulk('rang', rank, count => `${fmtPlural(count, 'créature')} passée${count > 1 ? 's' : ''} au rang « ${label} ».`);
+    return _bstApplyBulk('rang', rank, count => `${fmtPlural(count, 'créature')} passée${count > 1 ? 's' : ''} au rang « ${label} ».`);
   },
   bulkVisibility: () => {
     const selected = _bstBulkItems();
     const hidden = !selected.every(creature => !!creature.hidden);
-    _bstApplyBulk('hidden', hidden, count => {
+    return _bstApplyBulk('hidden', hidden, count => {
       const plural = count > 1 ? 's' : '';
       return `${count} créature${plural} ${hidden ? `cachée${plural}` : `rendue${plural} visible${plural}`}.`;
     });
@@ -3373,47 +4371,77 @@ Object.assign(bstHandlers, {
   search:         (el) => _bstSearchInput(el.value),
   clearSearch:    ()   => { STORE.searchVal = ''; _render(); document.getElementById('bst-search')?.focus(); },
   viewAs:         (el) => _bstViewAs(el.dataset.uid !== undefined ? el.dataset.uid : (el.value || '')),
-  pickPlayer:     (el) => _bstViewAs(el.dataset.uid || ''),
+  pickPlayer: el => {
+    _bstFlushTracker();
+    _bstViewAs(el.dataset.uid || '');
+  },
   clearCarnet:    (el) => _bstClearCarnet(el.dataset.id),
   quickToggleHidden: (el, ev) => { ev?.stopPropagation?.(); _bstToggleHidden(el.dataset.id); },
-  duplicateBeast: (el, ev) => { ev?.stopPropagation?.(); _bstDuplicateBeast(el.dataset.id); },
+  duplicateBeast: (el, ev) => { ev?.stopPropagation?.(); return _bstLeaveRow(() => _bstDuplicateBeast(el.dataset.id)); },
 
   // Panneau admin : Ã©dition inline
+  quickEdit: _bstSummaryEdit,
+  quickSection: _bstSummarySection,
   updateNom:      (el) => _bstUpdateNom(el.dataset.id, el.value),
   update:         (el) => _bstUpdate(el.dataset.id, el.dataset.field, el.value),
   updateNum:      (el) => _bstUpdateNum(el.dataset.id, el.dataset.field, el.value),
   updateCarac:    (el) => _bstUpdateCarac(el.dataset.id, el.dataset.key, el.value),
   selectRang:     (el) => _bstSelectRangPanel(el.dataset.id, el.dataset.rang),
   toggleHidden:   (el) => _bstToggleHidden(el.dataset.id),
-  dmgEdit:        ()   => { _bstDmgEdit = !_bstDmgEdit; _bstResyncPanel(); },
-  setRel:         (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetRel(c, el.dataset.t, el.dataset.k || null); _bstResyncPanel(); } },
-  setForm:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; const cur = _bstFormOf(c, el.dataset.f)[el.dataset.ax] || ''; _bstSetForm(c, el.dataset.f, el.dataset.ax, cur === el.dataset.v ? '' : el.dataset.v); _bstResyncPanel(); },
-  setEtatRel:     (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; const cur = _bstEtatOf(c, el.dataset.t); const cd = (STORE.conditions || []).find(x => x.id === el.dataset.t); _bstSetEtatRel(c, el.dataset.t, cur === el.dataset.v ? '' : el.dataset.v, cd?.label); _bstResyncPanel(); },
-  applyProfil:    (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstApplyProfil(c, parseInt(el.dataset.i)); _bstResyncPanel(); } },
-  gotoDef:        ()   => { _bstScrollToSection('s-dmg'); const s = document.getElementById('s-dmg'); if (s) { s.classList.remove('bst-flash'); void s.offsetWidth; s.classList.add('bst-flash'); } },
+  setRel: el => {
+    const c = _bstCreature(el.dataset.id);
+    if (!c || !_isAdminView()) return;
+    _bstQueueSave(c.id,changeInteraction(c,el.dataset.t,el.value));
+    _bstStyleRule(el,c);
+  },
+  formSet: el => {
+    const c = _bstCreature(el.dataset.id);
+    if (!c || !_isAdminView()) return;
+    _bstSetForm(c,el.dataset.f,el.dataset.ax,el.value);
+    _bstStyleRule(el,c);
+  },
+  setEtatRel: el => {
+    const c = _bstCreature(el.dataset.id);
+    if (!c || !_isAdminView()) return;
+    const tid = el.dataset.t;
+    const label = STORE.conditions?.find(state => state.id === tid)?.label || c.resistEtats?.find(s => s.t === tid)?.label;
+    _bstSetEtatRel(c,tid,el.value,label);
+    _bstStyleRule(el,c);
+  },
+  previewProfil: el => {
+    const preview = document.querySelector('.bst-preset-preview');
+    if (preview) preview.innerHTML = previewProfile(el.value,STORE.damageTypes || [],STORE.conditions || []);
+  },
+  filterStates: el => _bstFilterStates(el),
+  applyProfil: el => _bstApplyProfil(Number(el.dataset.i)),
+  gotoDef:        ()   => _bstScrollToSection('s-dmg'),
 
   // Tiroir d'édition (v6) : ouvrir une arme / une capacité ; retour à la fiche.
-  openArme:       (el) => { _bstDrawer = { cid: el.dataset.id, kind: 'arme', id: el.dataset.aid }; _bstResyncPanel(); },
-  openTrait:      (el) => { _bstDrawer = { cid: el.dataset.id, kind: 'trait', ti: parseInt(el.dataset.ti) }; _bstResyncPanel(); },
-  drawerBack:     ()   => { _bstDrawer = null; _bstTraitEd = null; _bstResyncPanel(); },
+  openArme: el => _bstOpenEditor({ cid:el.dataset.id, kind:'arme', id:el.dataset.aid }),
+  openTrait: el => _bstOpenEditor({ cid:el.dataset.id, kind:'trait', ti:parseInt(el.dataset.ti) }),
+  dupTrait: el => _bstDuplicateTrait(el.dataset.id,Number(el.dataset.ti)),
+  removeFromEditor: el => _bstRemoveFromEditor(el),
+  drawerBack: () => _bstLeaveRow(_bstExitEditor),
+  cancelRow: () => _bstExitEditor(),
+  commitRow: () => _bstCommitRow(),
 
-  // Défenses en puces : types / formes / états par menu d'ajout + retrait.
-  relAdd:         (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c && el.value) { _bstSetRel(c, el.value, el.dataset.k); _bstResyncPanel(); } },
-  relDel:         (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetRel(c, el.dataset.t, null); _bstResyncPanel(); } },
-  formSet:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetForm(c, el.dataset.f, el.dataset.ax, el.value || ''); _bstResyncPanel(); } },
-  formAdd:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c || !el.value) return; const f = FORMS.find(x => x.k === el.value); _bstSetForm(c, el.value, f && f.hit ? 'toucher' : 'degats', f && f.hit ? 'dis' : 'vul'); _bstResyncPanel(); },
-  formDel:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; _bstSetForm(c, el.dataset.f, 'toucher', ''); _bstSetForm(c, el.dataset.f, 'degats', ''); _bstResyncPanel(); },
-  etatAdd:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c || !el.value) return; const cd = (STORE.conditions || []).find(x => x.id === el.value); _bstSetEtatRel(c, el.value, el.dataset.k, cd?.label); _bstResyncPanel(); },
-  etatDel:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (c) { _bstSetEtatRel(c, el.dataset.t, '', null); _bstResyncPanel(); } },
-  profClear:      (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); if (!c) return; Object.assign(c, { absorptions: [], immunites: [], resistances: [], faiblesses: [], formesAttaque: {}, resistEtats: [] }); _bstQueueSave(c.id, { absorptions: [], immunites: [], resistances: [], faiblesses: [], formesAttaque: {}, resistEtats: [] }); _bstResyncPanel(); showNotif('Défenses effacées', 'success'); },
 
   // Attaques v3 : cible type, usage, effets à l'impact
-  tgtSet:         (el) => { _bstSetTgt({ [el.dataset.k]: parseInt(el.value) || 0 }); _bstResyncPanel(); },
+  tgtSet: el => {
+    const c = _bstEditorCreature(_bstDrawer?.cid);
+    const a = c?.armesNaturelles?.find(x => x.id === _bstDrawer.id);
+    if (!a) return;
+    _bstSetTgt({ [el.dataset.k]:parseInt(el.value) || 0 });
+    _bstRefreshSimulation(c,a);
+  },
   usageSet:       (el) => _bstUsageSet(el.dataset.id, el.dataset.aid, el.dataset.v ?? el.value),
-  usageV:         (el) => _bstUsageV(el.dataset.id, el.dataset.aid, el.value),
-  armeFmt:        (el) => { const card = el.closest('.bst-arme-card'); const hid = card?.querySelector('input[data-f="format"]'); if (hid) hid.value = el.dataset.v; el.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === el)); _bstSaveArmes(el.dataset.id, el); },
-  armeAuto:       (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); const a = c?.armesNaturelles?.find(x => x.id === el.dataset.aid); if (!a) return; a.toucherAuto = el.checked; _bstQueueSave(el.dataset.id, { armesNaturelles: c.armesNaturelles }); _bstResyncPanel(); },
-  riderJs:        (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); const a = c?.armesNaturelles?.find(x => x.id === el.dataset.aid); const r = (a?.effets || [])[parseInt(el.dataset.j)]; if (!r) return; r.js = el.checked ? { stat: 'constitution', dd: 12, ok: 'annule' } : null; _bstQueueSave(el.dataset.id, { armesNaturelles: c.armesNaturelles }); _bstResyncPanel(); },
+  usageV: el => _bstUsageV(el.dataset.id,el.dataset.aid,el),
+  armeFmt: el => {
+    el.parentElement.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed',String(b === el)));
+    _bstSaveArmes(el.dataset.id,el);
+  },
+  armeAuto:       (el) => { const c = _bstEditorCreature(el.dataset.id); const a = c?.armesNaturelles?.find(x => x.id === el.dataset.aid); if (!a) return; a.toucherAuto = el.checked; _bstSaveEditedRow(el.dataset.id, { armesNaturelles: c.armesNaturelles }); _bstResyncPanel(); },
+  riderJs:        (el) => { const c = _bstEditorCreature(el.dataset.id); const a = c?.armesNaturelles?.find(x => x.id === el.dataset.aid); const r = (a?.effets || [])[parseInt(el.dataset.j)]; if (!r) return; r.js = el.checked ? { stat: 'constitution', dd: 12, ok: 'annule' } : null; _bstSaveEditedRow(el.dataset.id, { armesNaturelles: c.armesNaturelles }); _bstResyncPanel(); },
   riderMenu:      (el) => { _bstRiderMenuAid = _bstRiderMenuAid === el.dataset.aid ? null : el.dataset.aid; _bstResyncPanel(); },
   addRider:       (el) => _bstAddRider(el.dataset.id, el.dataset.aid, parseInt(el.dataset.i)),
   rmRider:        (el) => _bstRmRider(el.dataset.id, el.dataset.aid, parseInt(el.dataset.j)),
@@ -3424,54 +4452,41 @@ Object.assign(bstHandlers, {
   // Traits v3 : cartes QUAND → ALORS
   traitMenu:      (el) => _bstTraitMenu(el.dataset.id),
   addTrait:       (el) => _bstAddTrait(el.dataset.id, parseInt(el.dataset.i)),
-  rmTrait:        (el) => _bstRmTrait(el.dataset.id, parseInt(el.dataset.ti)),
   saveTrait:      (el) => _bstSaveTraitField(el),
-  edWhen:         (el) => _bstEdWhen(el.dataset.id, parseInt(el.dataset.ti)),
-  edFx:           (el) => _bstEdFx(el.dataset.id, parseInt(el.dataset.ti), parseInt(el.dataset.fi)),
-  edClose:        ()   => _bstEdClose(),
-  giveFx:         (el) => _bstGiveFx(el.dataset.id, parseInt(el.dataset.ti)),
-  addFx:          (el) => _bstAddFx(el.dataset.id, parseInt(el.dataset.ti)),
   addFxPick:      (el) => _bstAddFxPick(el.dataset.id, parseInt(el.dataset.ti), el.value),
   rmFx:           (el) => _bstRmFx(el.dataset.id, parseInt(el.dataset.ti), parseInt(el.dataset.fi)),
   saveWhen:       (el) => _bstSaveWhen(el),
   saveFx:         (el) => _bstSaveFx(el),
-  traitFxJs:      (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); const t = _bstTraitArr(c)[parseInt(el.dataset.ti)]; const f = (t?.fx || [])[parseInt(el.dataset.fi)]; if (!f) return; f.js = el.checked ? { stat: 'constitution', dd: 12, ok: 'annule' } : null; _bstQueueSave(el.dataset.id, { traits: c.traits }); _bstResyncPanel(); },
-  saveUses:       (el) => { const c = STORE.creatures.find(x => x.id === el.dataset.id); const t = _bstTraitArr(c)[parseInt(el.dataset.ti)]; if (!t) return; const v = parseInt(el.value); if (Number.isFinite(v) && v > 0) t.usages = v; else delete t.usages; _bstQueueSave(el.dataset.id, { traits: c.traits }); },
-  traitUses:      (el) => _bstTraitUses(el.dataset.id, parseInt(el.dataset.ti), parseInt(el.dataset.d)),
+  traitFxJs:      (el) => { const c = _bstEditorCreature(el.dataset.id); const t = _bstTraitArr(c)[parseInt(el.dataset.ti)]; const f = (t?.fx || [])[parseInt(el.dataset.fi)]; if (!f) return; f.js = el.checked ? { stat: 'constitution', dd: 12, ok: 'annule' } : null; _bstSaveEditedRow(el.dataset.id, { traits: c.traits }); _bstResyncPanel(); },
+  saveUses:       (el) => { const c = _bstEditorCreature(el.dataset.id); const t = _bstTraitArr(c)[parseInt(el.dataset.ti)]; if (!t) return; const v = parseInt(el.value); if (Number.isFinite(v) && v > 0) t.usages = v; else delete t.usages; _bstUpdateTraitPreview(t); _bstSaveEditedRow(el.dataset.id, { traits: c.traits }); },
   traitSauf:      (el) => _bstTraitSauf(el.dataset.id, parseInt(el.dataset.ti), parseInt(el.dataset.fi), el.dataset.t),
 
   // Vue joueur : estimations / dÃ©ductions
-  setStat:        (el) => _bstSetStat(el.dataset.id, el.dataset.key, el.value),
-  setDeduction:   (el) => _bstSetDeduction(el.dataset.id, el.dataset.key, el.value),
-  toggleCertainty:(el) => _bstToggleCertainty(el),
+  saveSlot:       (el) => _bstSaveSlot(el),
   toggleRowCert:  (el) => _bstToggleRowCertainty(el),
   setRelGuess:    (el) => _bstSetPlayerRel(el),
-  setLoot:        (el) => _bstSetLoot(el),
-  clearLoot:      (el) => _bstClearLoot(el.dataset.id, el.dataset.idx),
 
   // Sections dynamiques (armes / actions / traits / butins)
+  keepAttacks:    el => _bstKeepAttacks(el.dataset.id),
+  spellReference: el => _bstSetReference(el.value),
   addArme:        (el) => _bstAddArme(el.dataset.id),
   tplArme:        (el) => _bstAddArmeFromTpl(el.dataset.id, parseInt(el.dataset.i, 10)),
   saveArmes:      (el) => _bstSaveArmes(el.dataset.id, el),
-  removeArme:     (el) => _bstRemoveArme(el.dataset.id, el),
   dupArme:        (el) => _bstDupArme(el.dataset.id, el.dataset.aid),
-  toggleArme:     (el) => _bstToggleArme(el.dataset.id, el.dataset.aid),
-  addAction:      ()   => _bstAddAction(),
-  editAction:     (el) => _bstEditAction(parseInt(el.dataset.idx)),
+  addAction:      ()   => _bstEditAction(),
+  editAction:     (el) => _bstEditAction(parseInt(el.dataset.idx,10)),
   removeAction:   (el) => _bstRemoveAction(parseInt(el.dataset.idx)),
-  saveArr:        (el) => _bstSaveArr(el.dataset.id, el.dataset.type),
+  saveQuantity:   el => _bstChangeLoot(el,'quantite'),
+  saveChance:     el => _bstChangeLoot(el,'chance'),
   saveOr:         (el) => _bstSaveOr(el.dataset.id, el.value),
-  removeRow:      (el) => _bstRemovePanelRow(el.dataset.id, el.dataset.type, el),
-  cycleChance:    (el) => _bstCycleChance(el.dataset.id, parseInt(el.dataset.idx)),
+  removeRow:      el => _bstChangeLoot(el),
   drawLoot:       (el) => _bstDrawLoot(el.dataset.id),
 
-  // Picker de butin (dÃ©lÃ©gation au composant partagÃ© shop-picker.js â€” pas de handlers locaux)
   pickerOpen:     (el) => _bstButinPickerOpen(el.dataset.id),
   pickerEdit:     (el) => _bstButinPickerOpen(el.dataset.id, parseInt(el.dataset.idx)),
 
   // Image
   openImage:      (el) => openBeastImageModal(el.dataset.id),
-  saveImage:      (el) => _bstSaveImage(el.dataset.id),
   removeImage:    (el) => _bstRemoveImage(el.dataset.id),
 
   // Suppression crÃ©ature

@@ -606,12 +606,15 @@ body .modal:has(.rka) > #modal-body { height:auto !important; min-height:0 !impo
 .rka-filter.all { color:var(--text-soft); }
 .rka-filter.on { color:var(--text); border-color:color-mix(in srgb,var(--c) 58%,transparent) !important; background:color-mix(in srgb,var(--c) 14%,var(--surface-1)); }
 .rka-card { overflow:hidden; border:1px solid color-mix(in srgb,var(--c) 42%,transparent); border-radius:13px; background:var(--surface-1); box-shadow:0 0 22px color-mix(in srgb,var(--c) 14%,transparent); }
-.rka-card-image { position:relative; display:grid; place-items:center; height:112px; background-color:var(--surface-2); background-image:repeating-linear-gradient(135deg,var(--surface-2) 0 10px,var(--surface-3) 10px 20px); background-position:center; background-size:cover; }
+.rka-card.bestiary { align-self:center; width:min(190px,100%); background:var(--surface-1); border-color:var(--rule); border-radius:11px; box-shadow:none; }
+.rka-card-image { position:relative; display:grid; place-items:center; aspect-ratio:4/4.5; background:var(--surface-2); }
 .rka-card-image > img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
-.rka-card-image:has(> img)::after { content:''; position:absolute; inset:0; background:linear-gradient(180deg,transparent 35%,rgba(4,8,14,.78)); pointer-events:none; }
 .rka-card-image > i { color:var(--text-dim); font-family:'JetBrains Mono',monospace; font-size:9.5px; font-style:normal; }
 .rka-card-badge { display:inline-flex; align-items:center; align-self:flex-start; gap:5px; height:22px; padding:0 8px; border:1px solid color-mix(in srgb,var(--c) 50%,transparent); border-radius:999px; color:var(--text); background:color-mix(in srgb,var(--c) 20%,var(--surface-1)); font-size:10px; font-weight:750; }
-.rka-card.bestiary .rka-card-badge { position:absolute; z-index:1; top:9px; left:9px; }
+.rka-beast-rank { display:flex; flex-wrap:wrap; align-items:center; gap:5px; font-size:var(--fs-xs); font-weight:600; color:oklch(from var(--c) min(l,var(--tx-cap)) c h); overflow-wrap:anywhere; }
+.rka-beast-rank::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--c); }
+.rka-beast-rank small { color:var(--text-muted); font:inherit; }
+.rka-card.bestiary .rka-card-body > :is(b,small) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .rka-card-body { display:flex; flex-direction:column; gap:4px; padding:11px 13px; }
 .rka-card.achievement .rka-card-body,
 .rka-card.rarity .rka-card-body { gap:6px; border-left:3px solid var(--c); }

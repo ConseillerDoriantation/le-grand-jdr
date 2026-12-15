@@ -1,6 +1,15 @@
 // Règles pures communes aux options d'attaque du VTT.
 import { effectIsActive } from './vtt-effect-clock.js';
 
+// Les actions classiques importées (dont celles du bestiaire) ne portent
+// pas forcément les anciens indicateurs, parfois conservés après conversion.
+export function classicImpact(spell) {
+  if (spell?.designMode !== 'classic') return null;
+  if (spell.classicEffect === 'damage' && String(spell.degats || '').trim()) return 'damage';
+  if (spell.classicEffect === 'heal' && String(spell.soin || '').trim()) return 'heal';
+  return null;
+}
+
 export function isDirectAttackOption(option) {
   if (!option) return false;
   const id = String(option.id || '');
@@ -69,14 +78,25 @@ export function attackRollHitsTarget({ hitTotal = 0, targetCA = 10, autoHit = fa
   return Number(hitTotal) >= Number(targetCA);
 }
 
+// Les PNJ et les PJ forment le même camp. « Allié » et « ennemi »
+// se lisent depuis le lanceur, et non depuis le compte connecté.
+export function sameCamp(source,target) {
+  return (source?.type === 'enemy') === (target?.type === 'enemy');
+}
+
+export function targetCampIssue(option, source, target) {
+  const friend = sameCamp(source,target);
+  if (option.friendlyOnly && !friend) return 'Cette action nécessite une cible alliée.';
+  if (option.hostileOnly && friend) return 'Cette action nécessite une cible ennemie.';
+  return '';
+}
+
 /** Filtre les cibles d'une zone avant le test géométrique de leur empreinte. */
-export function canTargetZoneToken(token, option, { isCaster, pageId, isAdmin, inSight = true }) {
+export function canTargetZoneToken(token, option, { source, isCaster, pageId, isAdmin, inSight = true }) {
   if (!token || token.pageId !== pageId || (!isAdmin && (!token.visible || !inSight))) return false;
   // Le lanceur est toujours son propre allié, même si son token est de type ennemi.
-  if (isCaster) return Boolean((option.isHeal && !option.isMana) || option.isRegen);
-  if (option.friendlyOnly && token.type === 'enemy') return false;
-  if (option.hostileOnly && token.type !== 'enemy') return false;
-  return true;
+  if (isCaster) return !option.hostileOnly && Boolean((option.isHeal && !option.isMana) || option.isRegen);
+  return !targetCampIssue(option,source,token);
 }
 
 /**

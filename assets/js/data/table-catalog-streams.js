@@ -1,4 +1,4 @@
-// Les catalogues du MJ et le journal complet peuvent être réutilisés pendant
+// Les catalogues du MJ et le journal de jeu peuvent être réutilisés pendant
 // un aller-retour sur une fiche. Jamais de relecture d'un cliché déconnecté.
 // La scène, les pings et les émotes ne restent pas actifs en arrière-plan.
 const streams = new Map();
@@ -18,6 +18,13 @@ function stop(entry) {
   entry.last = null;
 }
 
+// Lorsque la fenêtre complète prend le relais d'un aperçu en veille,
+// ne pas laisser deux requêtes sur les mêmes messages.
+export function releaseIdleTableCatalog(key) {
+  const entry = streams.get(key);
+  if (entry && !entry.clients.size) stop(entry);
+}
+
 export function releaseTableCatalogs() {
   for (const entry of streams.values()) stop(entry);
 }
@@ -32,13 +39,14 @@ export function watchTableCatalog(key, connect, next, error, graceMs = GRACE_MS)
   let entry = streams.get(key);
   const fresh = !entry;
   if (fresh) {
-    entry = { key, clients:new Set(), last:null, idleChanges:0 };
+    entry = { key, clients:new Set(), last:undefined, idleChanges:0 };
     entry.onHidden = () => { if (document.hidden && !entry.clients.size) stop(entry); };
     streams.set(key, entry);
   }
   clearTimeout(entry.timer);
   document.removeEventListener('visibilitychange', entry.onHidden);
-  const client = { next, error, replay:!!entry.last };
+  // Un document supprimé livre null : c'est une réponse, pas une attente.
+  const client = { next, error, replay:entry.last !== undefined };
   entry.clients.add(client);
   const deliver = c => {
     const replay = c.replay;
@@ -52,8 +60,9 @@ export function watchTableCatalog(key, connect, next, error, graceMs = GRACE_MS)
         entry.last = snapshot;
         if (!entry.clients.size) {
           // Un catalogue qui bouge beaucoup coûte plus cher à surveiller.
-          entry.idleChanges += snapshot.docChanges().length;
-          if (entry.idleChanges >= 4) stop(entry);
+          // Une fiche ciblée livre un objet, pas une liste de changements.
+          entry.idleChanges += snapshot?.docChanges?.().length ?? 1;
+          if (!snapshot || snapshot.metadata?.fromCache || snapshot.metadata?.hasPendingWrites || entry.idleChanges >= 4) stop(entry);
           return;
         }
         for (const c of entry.clients) deliver(c);
@@ -73,9 +82,9 @@ export function watchTableCatalog(key, connect, next, error, graceMs = GRACE_MS)
     });
   }
 
-  return () => {
+  return (immediate = false) => {
     if (!entry.clients.delete(client) || entry.clients.size) return;
-    if (document.hidden || !entry.last?.size || entry.last.metadata?.fromCache || entry.last.metadata?.hasPendingWrites) {
+    if (immediate === true || document.hidden || !entry.last || entry.last.size === 0 || entry.last.metadata?.fromCache || entry.last.metadata?.hasPendingWrites) {
       stop(entry);
       return;
     }

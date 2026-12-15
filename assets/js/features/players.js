@@ -49,6 +49,7 @@ import { bindScopedActions } from '../shared/scoped-actions.js';
 import { getEquipmentSlots } from '../shared/equipment-slots.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { activeGroupsFromSources } from '../shared/dashboard-summary.js';
+import { adventureGroups } from './story-reading.js';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DÉLÉGATION D'ÉVÉNEMENTS (cohérent bestiary/shop, voir shared/scoped-actions.js)
@@ -134,13 +135,18 @@ const STORE = {
   characters:    [],
   achievements:  [],
   story:         [],     // missions / événements de trame (pour top compagnons)
-  quests:        [],     // quêtes-groupes (missionId + participants) → partenaires d'aventure
+  quests:        [],     // groupes de la trame, normalisés sans fusionner les tablées
   relMode:       'characters',
   relSource:     'shared', // 'shared' = aventures partagées (dérivé) | 'declared' = liens déclarés sur les fiches
+  relLayout:     'pairs',
+  relDuo:        null, // { a, b } : identifiants stables, même après un rafraîchissement
+  relDetail:     false,
+  relSort:       'count',
   relMin:        1,
   relSelectedId: '',
   relTableId:    null,
   relQuery:      '',
+  pairLimit:     6,
   relShowNever:  false,
 };
 
@@ -148,13 +154,44 @@ const STORE = {
 // Chaque quête-groupe = un tableau de charIds (ses participants). Deux PJ sont
 // partenaires s'ils figurent dans le MÊME groupe (même quête).
 function _allGroupMemberLists() {
+  return _sharedGroups().map(row => row.members);
+}
+
+// Le statut « active » est aussi celui d’un groupe fraîchement créé. Seul
+// un résultat explicite permet de compter une tablée d’une mission prévue.
+function _playedOutcome(group) {
+  const state = _missionStatus(group);
+  if (state[0] === 'failed') return state;
+  if (group.statut || group.status) {
+    const status = _norm(group.statut || group.status);
+    return /^(terminee?|reussie?|completed|done)$/.test(status) ? state : null;
+  }
+  const score = group.reussite;
+  if (score == null || String(score).trim() === '' || !Number.isFinite(+score)) return null;
+  return +score >= 50 ? ['done','Terminée'] : ['failed','Échouée'];
+}
+
+function _sharedGroups() {
   const plannedMissionIds = new Set((STORE.story || [])
     .filter(mission => _missionStatus(mission)[0] === 'planned')
     .map(mission => mission.id));
   return (STORE.quests || [])
-    .filter(q => !plannedMissionIds.has(q.missionId))
-    .map(q => [...new Set((q.participants || []).map(p => p.charId).filter(Boolean))])
-    .filter(list => list.length > 1);
+    .filter(q => _missionStatus(q)[0] !== 'planned'
+      && (!plannedMissionIds.has(q.missionId) || _playedOutcome(q)))
+    .map(group => ({ group, members:[...new Set((group.participants || []).map(p => p.charId).filter(Boolean))] }))
+    .filter(row => row.members.length > 1);
+}
+
+// Les deux modes du graphe s'appuient sur les mêmes groupes. En mode joueur,
+// deux personnages d'un même compte ne doublent pas les aventures du duo.
+function _pairAdventures(a, b) {
+  const idsA = new Set(a.items.map(item => item.charId));
+  const idsB = new Set(b.items.map(item => item.charId));
+  const missions = new Map(STORE.story.map(mission => [mission.id, mission]));
+  return _sharedGroups()
+    .filter(({ members }) => members.some(id => idsA.has(id)) && members.some(id => idsB.has(id)))
+    .map(({ group }) => ({ group, mission:missions.get(group.missionId) }))
+    .sort((x, y) => _compareMissionsChronoDesc(x.group.date ? x.group : x.mission || x.group, y.group.date ? y.group : y.mission || y.group));
 }
 // Groupes encore existants auxquels le personnage appartient pour une mission.
 // La liste `story.participants` est un historique cumulatif : elle peut encore
@@ -185,10 +222,15 @@ function _restoreRosterPreferences(scope) {
   STORE.relSelectedId = '';
   STORE.relTableId = null;
   STORE.relQuery = '';
+  STORE.pairLimit = 6;
   STORE.relMin = 1;
   STORE.relShowNever = false;
   STORE.relMode = 'characters';
   STORE.relSource = 'shared';
+  STORE.relLayout = 'pairs';
+  STORE.relDuo = null;
+  STORE.relDetail = false;
+  STORE.relSort = 'count';
   _relationViewports.clear();
   _relationLayoutCache.clear();
 }
@@ -206,7 +248,13 @@ function _playersRouteSub() {
   if (STORE.viewMode === 'gallery') return STORE.partyId ? 'gallery/' + STORE.partyId : 'gallery';
   if (STORE.viewMode === 'relations') {
     const selected = STORE.relSelectedId ? `/${encodeURIComponent(STORE.relSelectedId)}` : '';
-    if (STORE.relSource === 'declared') return `relations/${STORE.relMode}${selected || '/_'}/declared`;
+    const path = `relations/${STORE.relMode}`;
+    const source = STORE.relSource === 'declared' ? 'declared' : 'shared';
+    if (STORE.relLayout === 'map') return `${path}${selected || '/_'}/${source}/map`;
+    if (STORE.relDetail && STORE.relDuo) {
+      return `${path}${selected || '/_'}/${source}/duo/${encodeURIComponent(STORE.relDuo.a)}/${encodeURIComponent(STORE.relDuo.b)}`;
+    }
+    if (source === 'declared') return `${path}${selected || '/_'}/declared`;
     return `relations/${STORE.relMode}${selected}`;
   }
   const sub = STORE.detailSection && STORE.detailSection !== 'presentation' ? `/${STORE.detailSection}` : '';
@@ -214,7 +262,7 @@ function _playersRouteSub() {
 }
 
 function _restorePlayersRoute() {
-  const [view, first = '', second = '', third = ''] = getRouteSub('players').split('/');
+  const [view, first = '', second = '', third = '', layout, a, b] = getRouteSub('players').split('/');
   if (!_PLAYER_VIEWS.has(view)) return false;
   STORE.viewMode = view;
   STORE.mobileDetail = false;
@@ -224,9 +272,14 @@ function _restorePlayersRoute() {
     STORE.mobileDetail = Boolean(first) && globalThis.innerWidth <= 860;
     STORE.detailSection = _PLAYER_DETAIL_TABS.has(second) ? second : 'presentation';
   } else if (view === 'relations') {
+    STORE.relMin = 1;
+    STORE.relQuery = '';
     STORE.relMode = first === 'players' ? 'players' : 'characters';
     STORE.relSelectedId = second && second !== '_' ? decodeURIComponent(second) : '';
     STORE.relSource = third === 'declared' ? 'declared' : 'shared';
+    STORE.relLayout = layout === 'map' ? 'map' : 'pairs';
+    STORE.relDetail = Boolean(layout === 'duo' && a && b);
+    STORE.relDuo = STORE.relDetail ? { a:decodeURIComponent(a), b:decodeURIComponent(b) } : null;
     if (STORE.relSource === 'declared') STORE.relMode = 'characters';
     STORE.relTableId = null;
   }
@@ -779,10 +832,11 @@ function _relationLayout(graph) {
   return result;
 }
 
-function _prepareRelationGraph(items) {
+function _prepareRelationGraph(items, withLayout = true) {
   const graph = STORE.relSource === 'declared'
     ? _declaredRelationGraph(items)
     : _relationGraph(items, STORE.relMode, _allGroupMemberLists());
+  if (!withLayout) return graph;
   graph.tables = _detectTables(graph);
   const tableByNode = new Map();
   graph.tables.forEach(table => table.memberIds.forEach(id => tableByNode.set(id, table.id)));
@@ -1018,9 +1072,10 @@ function _missionStatus(mission) {
 // L'état de la tablée prime sur la clôture globale d'une mission.
 function _groupStatus(mission, charId) {
   const fallback = _missionStatus(mission);
-  if (fallback[0] === 'planned') return fallback;
-  const states = STORE.quests.filter(q => q.missionId === mission.id && q.statut &&
-    q.participants?.some(p => p.charId === charId)).map(_missionStatus);
+  const groups = STORE.quests.filter(q => q.missionId === mission.id
+    && q.participants?.some(p => p.charId === charId));
+  if (fallback[0] === 'planned') return groups.map(_playedOutcome).find(Boolean) || fallback;
+  const states = groups.map(q => q.statut || q.status ? _missionStatus(q) : _playedOutcome(q)).filter(Boolean);
   return states.find(([key]) => key === 'active') || states[0] || fallback;
 }
 
@@ -1246,7 +1301,7 @@ function _relationLegend(declared) {
   return `<details class="pp-rel-key"><summary>Lire la carte</summary>
     ${declared
       ? '<p>La flèche indique qui a déclaré le lien. Un trait plein indique un lien réciproque, les pointillés un lien à sens unique. Sélectionne un personnage pour lire chaque point de vue.</p>'
-      : '<p>Une couleur par tablée. Les traits épais indiquent davantage d’aventures partagées. Les pointillés relient les tablées, le point doré signale les personnages qui font le lien entre elles.</p>'}
+      : '<p>Une couleur par tablée. Les traits épais indiquent davantage d’aventures partagées. Les pointillés relient les tablées, le point doré signale les personnages qui font le lien entre elles. Sélectionne un duo pour voir ses aventures communes. Un groupe partagé compte une fois, même si plusieurs personnages ont le même joueur.</p>'}
   </details>`;
 }
 
@@ -1294,13 +1349,14 @@ function _relationSvg(graph) {
       const bToA = !!dirs[`${edge.b}>${edge.a}`];
       const reciprocal = aToB && bToA;
       const { x1, y1, x2, y2 } = _declaredLine(a, b, pa, pb, graph.unit || 1);
-      return `<g class="pp-rel-edge is-declared" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
+      return `<g class="pp-rel-edge is-declared" data-pp-action="duoFromMap" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
       <line class="pp-rel-edge-hit" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="transparent" stroke-width="14" vector-effect="non-scaling-stroke"></line>
       <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="2.4" vector-effect="non-scaling-stroke" ${reciprocal ? '' : 'stroke-dasharray="5 3"'}${aToB ? ' marker-end="url(#pp-rel-arrow)"' : ''}${bToA ? ' marker-start="url(#pp-rel-arrow)"' : ''}></line>
     </g>`;
     }
     const color = sameTable ? _relationTableColor(graph, a) : 'var(--text-muted)';
-    return `<g class="pp-rel-edge" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
+    return `<g class="pp-rel-edge" data-pp-action="duoFromMap" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}" data-n="${edge.n}">
+      <line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="transparent" stroke-width="10" vector-effect="non-scaling-stroke" class="pp-rel-edge-hit"></line>
       <line x1="${pa.x.toFixed(1)}" y1="${pa.y.toFixed(1)}" x2="${pb.x.toFixed(1)}" y2="${pb.y.toFixed(1)}" stroke="${color}" stroke-width="${Math.min(6, .9 + edge.n * .72).toFixed(1)}" vector-effect="non-scaling-stroke" ${sameTable ? '' : 'stroke-dasharray="4 4"'}></line>
       <g class="pp-rel-edge-label" transform="translate(${midX.toFixed(1)},${midY.toFixed(1)})"><g class="pp-rel-edge-label-visual"><rect x="-11" y="-9" width="22" height="18" rx="9"></rect><text x="0" y="0" dy=".35em">${edge.n}</text></g></g>
     </g>`;
@@ -1330,6 +1386,32 @@ function _relationSvg(graph) {
   return `<svg id="pp-rel-net" class="pp-relations-svg" viewBox="${viewport.x} ${viewport.y} ${viewport.width} ${viewport.height}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Réseau des liens du groupe"><defs>${definitions}</defs>${edgeHtml}${nodes}</svg>`;
 }
 
+function _pairButton(a, b) {
+  return `data-pp-action="relationPair" data-a="${_esc(a.id)}" data-b="${_esc(b.id)}" aria-expanded="false"`;
+}
+
+function _pairHistory(a, b) {
+  const members = [a, b].filter(node => node.id !== STORE.relSelectedId);
+  return `<div class="pp-rel-history">
+    <ol>${_pairAdventures(a, b).map(({ mission, group }) => {
+      const title = mission?.titre || mission?.nom || '';
+      const name = group.titre || group.nom || '';
+      const info = [title && name !== title ? name : '', _chronicleDate(group.date || mission?.date)].filter(Boolean);
+      return `<li>${_esc(title || name || 'Aventure sans titre')}${info.length ? `<small>${_esc(info.join(' · '))}</small>` : ''}</li>`;
+    }).join('')}</ol>
+    ${members.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">${_esc(node.label)} ${_ppIcon('arrowRight')}</button>`).join('')}
+  </div>`;
+}
+
+function _relationFilterNotice(hidden, unit) {
+  if (hidden < 1) return '';
+  const count = plural(hidden,unit);
+  return `<button type="button" class="pp-rel-unfilter" data-pp-action="relationUnfilter">
+    <span>${count} ${hidden > 1 ? 'masqués' : 'masqué'} par le filtre</span>
+    <b>Tout afficher</b>
+  </button>`;
+}
+
 function _renderRelationSide(graph) {
   const DECL = !!graph.declared;
   const selected = graph.nodeById.get(STORE.relSelectedId);
@@ -1350,6 +1432,7 @@ function _renderRelationSide(graph) {
       </div>
       ${table && !DECL ? `<div class="pp-rel-table-banner" style="--rel-color:${table.color}"><b>Autour de ${_esc(graph.nodeById.get(table.coreId)?.label || selected.label)}</b>${otherTables.length ? `<span>${_ppIcon('relations')} fait le pont avec ${otherTables.map(other => `<button type="button" data-pp-action="relationTable" data-table="${other.id}">Autour de ${_esc(graph.nodeById.get(other.coreId)?.label || '')}</button>`).join(', ')}</span>` : ''}</div>` : ''}
       <h3>${DECL ? 'Liens déclarés' : 'Joue le plus avec'}</h3>
+      ${_relationFilterNotice(allPartners.length - partners.length,'partenaire')}
       <div class="pp-rel-partners${DECL ? ' is-declared' : ''}">${partners.map(partner => {
         const detail = DECL
           ? (() => {
@@ -1361,14 +1444,15 @@ function _renderRelationSide(graph) {
               const row = (d, whoLabel) => `<span class="pp-rel-dir${d ? '' : ' none'}"${d ? ` style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}"` : ''}><i></i><span class="pp-rel-dir-who">${_esc(whoLabel)}</span><b>${d ? _esc(d.label) : 'rien déclaré'}</b></span>`;
               return `<em class="pp-rel-dirs">${row(out, selected.label)}${row(inc, partner.node.label)}</em>`;
             })()
-          : `<em><i><span style="width:${partner.count / maxCount * 100}%"></span></i>${partner.count}</em>`;
-        return `<button type="button" class="${DECL ? '' : (partner.count < STORE.relMin ? 'is-weak' : '')}" data-pp-action="relationSelect" data-id="${_esc(partner.node.id)}">${_relationAvatar(partner.node, 'is-small')}<span><b>${_esc(partner.node.label)}</b><small>${_esc(partner.node.sub)}</small></span>${detail}</button>`;
-      }).join('') || `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré.' : 'Aucune aventure partagée.'}</p>`}</div>
+          : `<em><i><span style="width:${partner.count / maxCount * 100}%"></span></i>${partner.count}${_ppIcon('chevronDown')}</em>`;
+        const action = DECL ? `data-pp-action="relationSelect" data-id="${_esc(partner.node.id)}"` : _pairButton(selected, partner.node);
+        return `<button type="button" ${action}>${_relationAvatar(partner.node, 'is-small')}<span><b>${_esc(partner.node.label)}</b><small>${_esc(partner.node.sub)}</small></span>${detail}</button>`;
+      }).join('') || (allPartners.length ? '' : `<p class="pp-rel-muted">${DECL ? 'Aucun lien déclaré.' : 'Aucune aventure partagée.'}</p>`)}</div>
       ${never.length ? `<button type="button" class="pp-rel-never-toggle" data-pp-action="relationNever">${STORE.relShowNever ? 'Masquer' : 'Voir'} les ${never.length} ${DECL ? 'sans lien' : 'jamais croisés'}</button>${STORE.relShowNever ? `<div class="pp-rel-chips">${never.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">${_esc(node.label)}</button>`).join('')}</div>` : ''}` : ''}
-      ${_relationLegend(DECL)}`;
+      `;
   }
 
-  return _relationSummary(graph) + _relationLegend(DECL);
+  return _relationSummary(graph);
 }
 
 function _relationSummary(graph) {
@@ -1391,6 +1475,7 @@ function _relationSummary(graph) {
   }
   return `<header class="pp-rel-summary"><h2>${declared ? 'Liens déclarés' : 'Vue du groupe'}</h2></header>
     <p class="pp-rel-muted">${plural(graph.nodes.length, unit)} · ${plural(links.length, 'lien')}${STORE.relMin > 1 ? ' après filtre' : ''}</p>
+    ${_relationFilterNotice(graph.edges.length - links.length,'lien')}
     ${!declared && graph.tables.length ? `<h3>Tablées</h3>
       <div class="pp-rel-tables">${graph.tables.map(table => {
         const core = graph.nodeById.get(table.coreId);
@@ -1401,38 +1486,200 @@ function _relationSummary(graph) {
         </button>`;
       }).join('')}</div>` : ''}
     <h3>${declared ? 'Relations' : 'Duos les plus fréquents'}</h3>
-    <div class="pp-rel-duos">${duos.slice(0, declared ? duos.length : 6).map(edge => {
+    <div class="pp-rel-duos">${duos.slice(0, declared ? duos.length : STORE.pairLimit).map(edge => {
       const a = graph.nodeById.get(edge.a), b = graph.nodeById.get(edge.b);
       const names = `${a.label} · ${b.label}`;
-      return `<button type="button" data-pp-action="relationSelect" data-id="${_esc(a.id)}" title="${_esc(names)}">
+        const action = declared ? `data-pp-action="relationSelect" data-id="${_esc(a.id)}"` : _pairButton(a, b);
+        return `<button type="button" ${action} title="${_esc(names)}">
         <span class="pp-rel-pair">${_relationAvatar(a, 'is-stack')}${_relationAvatar(b, 'is-stack')}</span>
         <span class="pp-rel-names"><b>${_esc(names)}</b>${declared
           ? _declaredDirections(edge, graph).map(d => `<small class="pp-rel-dir" style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}"><i></i>${_esc(d.fromLabel)} : ${_esc(d.label)}</small>`).join('')
-          : `<small>${plural(edge.n, 'aventure')}</small>`}</span>${_ppIcon('arrowRight')}
+          : `<small>${plural(edge.n, 'aventure')}</small>`}</span>${_ppIcon(declared ? 'arrowRight' : 'chevronDown')}
       </button>`;
     }).join('') || '<p class="pp-rel-muted">Aucun duo pour ce filtre.</p>'}</div>
+    ${!declared && duos.length > 6 ? `<button type="button" class="pp-rel-never-toggle" data-pp-action="relationAllPairs" aria-expanded="${STORE.pairLimit === Infinity}">${STORE.pairLimit === Infinity ? 'Afficher moins' : duos.length === 7 ? 'Voir le dernier duo' : `Voir les ${duos.length - 6} autres duos`}</button>` : ''}
     ${!declared && bridges.length ? `<h3>Ponts entre tablées</h3><div class="pp-rel-chips">${bridges.map(node => `<button type="button" data-pp-action="relationSelect" data-id="${_esc(node.id)}">${_relationAvatar(node, 'is-stack')}${_esc(node.label)}</button>`).join('')}</div>` : ''}`;
 }
 
+// Le carnet et le réseau lisent les mêmes arêtes. Pas de calcul de positions
+// ni de parcours de la Trame par duo pendant une recherche.
+function _duoRows(graph, { relSelectedId, relQuery, relMin, relSort }) {
+  const tokens = _norm(relQuery || '').split(/[\s,&+]+/).filter(Boolean);
+  const names = new Map(graph.nodes.map(node => [node.id, _norm(`${node.label} ${node.sub}`)]));
+  const rows = [];
+  for (const edge of graph.edges) {
+    if (edge.n < relMin || (relSelectedId && edge.a !== relSelectedId && edge.b !== relSelectedId)) continue;
+    if (tokens.length && !tokens.every(word => names.get(edge.a)?.includes(word) || names.get(edge.b)?.includes(word))) continue;
+    let a = graph.nodeById.get(edge.a), b = graph.nodeById.get(edge.b);
+    if (!a || !b) continue;
+    if (relSelectedId ? b.id === relSelectedId : _chroniqueCollator.compare(a.label,b.label) > 0) [a, b] = [b, a];
+    rows.push({ a, b, edge });
+  }
+  return rows.sort((x, y) => (relSort === 'name' ? 0 : y.edge.n - x.edge.n)
+    || _chroniqueCollator.compare(x.a.label,y.a.label) || _chroniqueCollator.compare(x.b.label,y.b.label));
+}
+
+function _duoCurrent(rows) {
+  const prev = STORE.relDuo;
+  const match = rows.find(({ edge }) => edge.a === prev?.a && edge.b === prev.b);
+  if (!match) STORE.relDetail = false;
+  const edge = (match || rows[0])?.edge;
+  STORE.relDuo = edge ? { a:edge.a, b:edge.b } : null;
+  return match || rows[0];
+}
+
+function _duoResults(graph, rows, current) {
+  if (!rows.length) {
+    const filtered = STORE.relMin > 1 || STORE.relQuery || STORE.relSelectedId;
+    return `<div class="pp-duo-none">${_ppIcon('users')}<b>${filtered ? 'Aucun duo ne correspond' : graph.declared ? 'Aucun lien déclaré' : 'Pas encore d’aventure partagée'}</b>
+      ${filtered ? '<button type="button" data-pp-action="duoReset">Effacer les filtres</button>'
+        : graph.declared ? 'Les liens renseignés sur les fiches apparaîtront ici.' : 'Les duos se forment quand deux personnages jouent dans le même groupe.'}
+    </div>`;
+  }
+  const max = Math.max(...graph.edges.map(edge => edge.n), 1);
+  const who = node => `<span class="pp-duo-who">${_relationAvatar(node)}<span><b>${_esc(node.label)}</b><small>${_esc(node.sub)}</small></span></span>`;
+  return rows.map(({ a, b, edge }) => {
+    const caption = graph.declared ? (edge.n === 2 ? 'Réciproque' : 'Sens unique') : plural(edge.n,'aventure');
+    return `<button type="button" class="pp-duo-row" aria-pressed="${current?.edge === edge}" data-pp-action="duoRead" data-first="${_esc(a.id)}" data-a="${_esc(edge.a)}" data-b="${_esc(edge.b)}"
+        title="${_esc(a.label)} et ${_esc(b.label)} · ${caption}">
+      ${who(a)}${who(b)}
+      ${graph.declared ? `<span class="pp-duo-kind">${caption}</span>`
+        : `<span class="pp-duo-weight" aria-label="${caption}"><b>${edge.n}</b><i style="--share:${100 * edge.n/max}%"></i></span>`}
+    </button>`;
+  }).join('');
+}
+
+function _duoAdventure({ group, mission }, a, b) {
+  const title = mission?.titre || mission?.nom || '';
+  const name = group.titre || group.nom || '';
+  const raw = group.date || mission?.date;
+  const [status, label] = _playedOutcome(group) || _missionStatus(group.statut || group.status ? group : mission || group);
+  const groupIds = new Set(group.participants.map(p => p.charId));
+  const characters = node => node.items.filter(it => groupIds.has(it.charId)).map(it => it.nom).join(', ');
+  const info = [mission?.acte, name && title && name !== title ? name : '', mission?.lieu].filter(Boolean);
+  const body = `<span class="pp-duo-cover">${mission?.imageUrl
+    ? `<img loading="lazy" decoding="async" src="${_esc(mission.imageUrl)}" alt="">` : _ppIcon('book')}</span>
+    <span class="pp-duo-story"><b>${_esc(title || name || 'Aventure sans titre')}</b>
+      ${info.length ? `<small>${_esc(info.join(' · '))}</small>` : ''}
+      ${STORE.relMode === 'players' ? `<small>${_esc(characters(a))} &amp; ${_esc(characters(b))}</small>` : ''}
+    </span>
+    <span class="pp-duo-stage is-${status}">${label}</span>`;
+  return `<li><span class="pp-duo-date">${_esc(_chronicleDate(raw) || 'Non datée')}</span>
+    ${mission?.id ? `<button type="button" class="pp-duo-adventure" data-pp-action="openChroniqueMission" data-id="${_esc(mission.id)}">${body}${_ppIcon('arrowRight')}</button>`
+      : `<span class="pp-duo-adventure">${body}</span>`}</li>`;
+}
+
+function _duoDetail(graph, row) {
+  if (!row) return '';
+  const { a, b, edge } = row;
+  const history = _pairAdventures(a, b);
+  const identity = node => `<div class="pp-duo-person">
+    <button type="button" class="pp-duo-identity" data-pp-action="openFiche" data-id="${_esc(node.item.id)}" title="Voir la fiche de ${_esc(node.item.nom)}">
+      ${_relationAvatar(node)}<b>${_esc(node.label)} ${_ppIcon('external')}</b><small>${_esc(node.sub)}</small>
+    </button>
+    <button type="button" data-pp-action="duoFocus" data-id="${_esc(node.id)}" aria-pressed="${STORE.relSelectedId === node.id}">${_ppIcon('users')}${plural(node.deg,graph.declared ? 'lien' : 'partenaire')}</button>
+  </div>`;
+  const declared = graph.declared ? edge : graph.declaredLinks?.find(d => d.a === edge.a && d.b === edge.b);
+  const dirs = declared ? _declaredDirections(declared,graph) : [];
+  return `<article class="pp-duo-sheet">
+    <div class="pp-duo-sheet-actions">
+      <button type="button" class="pp-duo-back" data-pp-action="duoBack">${_ppIcon('arrowLeft')} Duos</button>
+      <button type="button" data-pp-action="duoMap" title="Voir les deux membres du duo dans le réseau">${_ppIcon('relations')} Situer sur le réseau</button>
+    </div>
+    <div class="pp-duo-intro">
+      ${identity(a)}
+      <div class="pp-duo-score">${graph.declared
+        ? `${_ppIcon('link')}<small>${edge.n === 2 ? 'Réciproque' : 'Sens unique'}</small>`
+        : `<strong>${edge.n}</strong><small>${edge.n === 1 ? 'aventure ensemble' : 'aventures ensemble'}</small>`}
+      </div>
+      ${identity(b)}
+    </div>
+    ${dirs.length ? `<section class="pp-duo-sentiments">
+      <h3>Liens déclarés</h3>
+      ${dirs.map(d => `<div><span>${_esc(d.fromLabel)} ${_ppIcon('arrowRight')} ${_esc(d.toLabel)}</span>
+        <b style="--sc:${_REL_SENT_COLOR[d.sent] || _REL_SENT_COLOR['']}">${_esc(d.label)}</b></div>`).join('')}
+    </section>` : ''}
+    <section class="pp-duo-journal">
+      <h3>Historique commun${graph.declared && history.length ? `<span>${plural(history.length, 'aventure')}</span>` : ''}</h3>
+      ${history.length ? `<ol>${history.map(item => _duoAdventure(item, a, b)).join('')}</ol>` : '<p>Aucune aventure dans le même groupe pour le moment.</p>'}
+    </section>
+  </article>`;
+}
+
+function _duoCounter(graph, rows) {
+  const count = plural(rows.length,'duo');
+  return rows.length < graph.edges.length ? `${count} sur ${graph.edges.length}` : count;
+}
+
+function _duoLayout(graph, items, max, search, mode) {
+  if (!graph.declared && graph.mode === 'characters') graph.declaredLinks = _declaredRelationGraph(items).edges;
+  const rows = _duoRows(graph, STORE);
+  const current = _duoCurrent(rows);
+  const person = graph.nodeById.get(STORE.relSelectedId);
+  const filter = graph.declared
+    ? `<button type="button" class="pp-duo-mutual" data-pp-action="relationMutual" aria-pressed="${STORE.relMin === 2}">Réciproques</button>`
+    : `<select aria-label="Nombre minimum d’aventures partagées" data-pp-action="duoMin" data-pp-on="change">
+        ${Array.from(new Set([1,...graph.edges.map(e => e.n),STORE.relMin])).sort((a,b) => a-b).map(n =>
+          `<option value="${n}" ${STORE.relMin === n ? 'selected' : ''}>${n === 1 ? 'Dès 1 aventure' : n + ' et plus'}</option>`).join('')}
+      </select>`;
+  return `<div class="pp-duos ${STORE.relDetail ? 'is-reading' : ''}">
+    <section class="pp-duo-index" aria-label="Liste des duos">
+      <div class="pp-duo-tools">
+        ${!graph.declared ? mode : ''}${search}
+        ${person ? `<button type="button" class="pp-duo-only" data-pp-action="duoFocus" data-id="">Avec ${_esc(person.label)} ${_ppIcon('x')}</button>` : ''}
+      </div>
+      <div class="pp-duo-sort">
+        <b role="status">${_duoCounter(graph, rows)}</b>
+        <select aria-label="Trier les duos" data-pp-action="duoSort" data-pp-on="change">
+          <option value="count">${graph.declared ? 'Par réciprocité' : 'Par fréquence'}</option>
+          <option value="name" ${STORE.relSort === 'name' ? 'selected' : ''}>Ordre alphabétique</option>
+        </select>
+        ${graph.declared || max > 1 ? filter : ''}
+      </div>
+      <div class="pp-duo-list">${_duoResults(graph, rows, current)}</div>
+    </section>
+    <div class="pp-duo-book" aria-label="Détail du duo" tabindex="-1">${_duoDetail(graph, current)}</div>
+  </div>`;
+}
+
 function _renderRelationsScreen(items) {
-  const graph = _prepareRelationGraph(items.filter(item => item.charId));
+  const map = STORE.relLayout === 'map';
+  const graph = _prepareRelationGraph(items.filter(item => item.charId), map);
   _relationRuntimeGraph = graph;
   if (STORE.relSelectedId && !graph.nodeById.has(STORE.relSelectedId)) STORE.relSelectedId = '';
-  if (STORE.relTableId !== null && !graph.tables[STORE.relTableId]) STORE.relTableId = null;
+  if (STORE.relTableId !== null && !graph.tables?.[STORE.relTableId]) STORE.relTableId = null;
   const declared = graph.declared === true;
   const players = STORE.relMode === 'players';
   const max = declared ? 2 : Math.max(1, ...graph.edges.map(edge => edge.n));
   STORE.relMin = Math.min(max, STORE.relMin);
-  return `<div class="pp-relations-screen">
-    <main class="pp-relations-main">
-      <div class="pp-relations-bar">
-        <div class="pp-relations-segment" role="group" aria-label="Source des liens">
+  const search = `<div class="pp-relations-search">${_ppIcon('search')}
+          <input type="search" data-no-persist-view aria-label="Rechercher dans les liens" placeholder="${!map ? 'Un ou deux noms…' : players ? 'Chercher un joueur…' : 'Chercher un personnage…'}" value="${_esc(STORE.relQuery)}" autocomplete="off" data-pp-action="relationSearch" data-pp-on="input">
+        </div>`;
+  const mode = `<div class="pp-relations-segment" role="group" aria-label="Regrouper par">
+            <button type="button" aria-pressed="${!players}" data-pp-action="relationMode" data-mode="characters">Personnages</button>
+            <button type="button" aria-pressed="${players}" data-pp-action="relationMode" data-mode="players">Joueurs</button>
+          </div>`;
+  return `<section class="pp-rel-space">
+    <div class="pp-rel-nav">
+      <div class="pp-rel-sources" role="group" aria-label="Source des liens">
           <button type="button" aria-pressed="${!declared}" data-pp-action="relationSource" data-source="shared" title="Aventures jouées dans les mêmes groupes">Aventures partagées</button>
           <button type="button" aria-pressed="${declared}" data-pp-action="relationSource" data-source="declared" title="Liens saisis sur les fiches des personnages">Liens déclarés</button>
         </div>
-        <div class="pp-relations-search">${_ppIcon('search')}
-          <input type="search" data-no-persist-view aria-label="Rechercher dans les liens" placeholder="${players ? 'Chercher un joueur…' : 'Chercher un personnage…'}" value="${_esc(STORE.relQuery)}" autocomplete="off" data-pp-action="relationSearch" data-pp-on="input">
-        </div>
+      <div class="pp-relations-segment" role="group" aria-label="Affichage des liens">
+        <button type="button" aria-pressed="${!map}" data-pp-action="relationLayout" data-layout="pairs">${_ppIcon('list')} Duos</button>
+        <button type="button" aria-pressed="${map}" data-pp-action="relationLayout" data-layout="map">${_ppIcon('relations')} Réseau</button>
+      </div>
+    </div>
+    ${map ? _networkLayout(graph, declared, max, search, mode) : _duoLayout(graph, items, max, search, mode)}
+  </section>`;
+}
+
+function _networkLayout(graph, declared, max, search, mode) {
+  return `<div class="pp-relations-screen">
+    <main class="pp-relations-main">
+      <div class="pp-relations-bar">
+        ${search}
+        ${_relationLegend(declared)}
       </div>
       <div class="pp-relations-stage" data-pp-action="relationClear">
         ${graph.nodes.length ? _relationSvg(graph) : '<div class="pp-roster-empty">Aucun personnage à afficher.</div>'}
@@ -1440,11 +1687,8 @@ function _renderRelationsScreen(items) {
       </div>
       <div class="pp-rel-controls">
         ${declared ? `<button type="button" data-pp-action="relationMutual" aria-pressed="${STORE.relMin === 2}">${_ppIcon('relations')} Réciproques uniquement</button>`
-          : `<div class="pp-relations-segment" role="group" aria-label="Type de réseau">
-            <button type="button" aria-pressed="${!players}" data-pp-action="relationMode" data-mode="characters">Personnages</button>
-            <button type="button" aria-pressed="${players}" data-pp-action="relationMode" data-mode="players">Joueurs</button>
-          </div>
-          <label class="pp-relations-min"><span>Minimum</span><input aria-label="Nombre minimum d’aventures partagées" type="range" min="1" max="${max}" step="1" value="${STORE.relMin}" data-pp-action="relationMin" data-pp-on="input" ${max === 1 ? 'disabled' : ''}><output>${plural(STORE.relMin, 'aventure')}</output></label>`}
+          : `${mode}
+           <label class="pp-relations-min"><span>Minimum</span><input aria-label="Nombre minimum d’aventures partagées" type="range" min="1" max="${max}" step="1" value="${STORE.relMin}" data-pp-action="relationMin" data-pp-on="input" ${max === 1 ? 'disabled' : ''}><output>${plural(STORE.relMin, 'aventure')}</output></label>`}
         <div class="pp-relations-zoom" aria-label="Navigation dans le réseau">
           <button type="button" data-pp-action="relationZoom" data-factor="1.25" aria-label="Dézoomer">−</button>
           <button type="button" data-pp-action="relationResetView" aria-label="Recentrer le réseau" title="Recentrer le réseau">${_ppIcon('reset')} <span>100 %</span></button>
@@ -1580,6 +1824,7 @@ function _relationPointFromClient(svg, clientX, clientY) {
 }
 
 function _relationFocusIds(graph, hoverId = '') {
+  if (!hoverId && graph.focusDuo) return new Set([graph.focusDuo.a, graph.focusDuo.b]);
   const focusId = hoverId || STORE.relSelectedId;
   if (focusId) return new Set([focusId, ..._relationPartners(graph, focusId).filter(partner => partner.count >= STORE.relMin).map(partner => partner.node.id)]);
   if (STORE.relTableId !== null) return new Set(graph.tables[STORE.relTableId]?.memberIds || []);
@@ -1603,10 +1848,14 @@ function _applyRelationFocus(hoverId = '') {
 }
 
 function _bindRelationView() {
-  const screen = document.querySelector('.pp-relations-screen');
-  if (!screen) return;
-  const stage = screen.querySelector('.pp-relations-stage');
   _relationObserver?.disconnect();
+  _relationObserver = null;
+  const screen = document.querySelector('.pp-relations-screen');
+  if (!screen) {
+    _pairScroll();
+    return;
+  }
+  const stage = screen.querySelector('.pp-relations-stage');
   _refreshRelationGraph({ syncRoute: false });
   _fitRelationLayout(stage);
   if (STORE.relSelectedId) _focusRelationNode(STORE.relSelectedId);
@@ -1631,15 +1880,21 @@ function _bindRelationView() {
     tooltip.innerHTML = `<b>${_esc(node.label)}</b><small>${_esc(node.sub)}</small><span>${_relationRuntimeGraph.declared ? plural(node.deg, 'relation') : `${plural(node.adv, 'aventure')} · ${plural(node.deg, 'partenaire')}`}</span>`;
     placeTooltip(element.getBoundingClientRect());
   };
-  // Survol d'un trait de lien déclaré → détail directionnel « qui → qui : quoi ».
+  // Montrer aussi les liens faibles dont le compteur disparaît sur les réseaux denses.
   const showEdgeTooltip = element => {
     const graph = _relationRuntimeGraph;
-    if (!graph?.declared || !tooltip) return;
+    if (!graph || !tooltip) return;
     const a = element.dataset.a, b = element.dataset.b;
-    const edge = graph.edges.find(e => (e.a === a && e.b === b) || (e.a === b && e.b === a));
+    const aLabel = graph.nodeById.get(a)?.label || '?', bLabel = graph.nodeById.get(b)?.label || '?';
+    if (!graph.declared) {
+      const n = Number(element.dataset.n);
+      tooltip.innerHTML = `<b>${_esc(aLabel)} · ${_esc(bLabel)}</b><span>${plural(n, 'aventure')} partagée${n === 1 ? '' : 's'}</span>`;
+      placeTooltip(element.querySelector('line').getBoundingClientRect(), true);
+      return;
+    }
+    const edge = graph.edges.find(e => e.a === a && e.b === b);
     if (!edge) return;
     const dirs = _declaredDirections(edge, graph);
-    const aLabel = graph.nodeById.get(a)?.label || '?', bLabel = graph.nodeById.get(b)?.label || '?';
     tooltip.innerHTML = `<b>${_esc(aLabel)} ${dirs.length === 2 ? '↔' : dirs[0]?.fromId === a ? '→' : '←'} ${_esc(bLabel)}</b>`
       + dirs.map(d => `<span>${_esc(d.fromLabel)} → ${_esc(d.toLabel)} : ${_esc(d.label)}</span>`).join('');
     const line = element.querySelector('line');
@@ -1743,6 +1998,23 @@ function _bindRelationView() {
   stage?.addEventListener('pointerleave', stopPan);
 }
 
+function _locateDuo(duo) {
+  const graph = _relationRuntimeGraph;
+  const a = graph.layout.get(duo.a), b = graph.layout.get(duo.b);
+  const bar = document.querySelector('.pp-relations-bar');
+  if (!a || !b || !bar) return;
+  graph.focusDuo = duo;
+  const width = Math.max(480, Math.abs(a.x - b.x) + 230, (Math.abs(a.y - b.y) + 180) / .68);
+  _relationViewports.set(STORE.relMode, _clampRelationViewport({
+    x: (a.x + b.x - width) / 2, y: (a.y + b.y - width * .68) / 2, width,
+  }));
+  _applyRelationViewport();
+  _applyRelationFocus();
+  bar.insertAdjacentHTML('beforeend', `<button type="button" class="pp-duo-pin" data-pp-action="duoFromMap" data-a="${_esc(duo.a)}" data-b="${_esc(duo.b)}">
+    ${_ppIcon('arrowLeft')}<span>${_esc(graph.nodeById.get(duo.a).label)} &amp; ${_esc(graph.nodeById.get(duo.b).label)}</span>
+  </button>`);
+}
+
 function _focusRelationNode(id) {
   const pos = _relationRuntimeGraph?.layout.get(id);
   if (!pos) return;
@@ -1759,12 +2031,82 @@ function _clearRelationQuery() {
   if (input) input.value = '';
 }
 
+function _pairScroll(y, target) {
+  const list = document.querySelector('.pp-duo-list');
+  if (!list) return;
+  if (typeof y === 'number') list.scrollTop = y;
+  const active = list.querySelector('[aria-pressed=true]');
+  if (target === 'row') active?.focus({ preventScroll:true });
+  if (active && list.clientHeight) {
+    const rect = active.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    if (rect.top < box.top) list.scrollTop -= box.top - rect.top;
+    else if (rect.bottom > box.bottom) list.scrollTop += rect.bottom - box.bottom;
+  }
+}
+
+function _duoRead(button) {
+  const graph = _relationRuntimeGraph;
+  const { a, b } = button.dataset;
+  const edge = graph?.edges.find(e => e.a === a && e.b === b);
+  const pane = document.querySelector('.pp-duos');
+  if (!edge || !pane) return;
+  const selected = pane.querySelector('.pp-duo-row[aria-pressed=true]');
+  selected?.setAttribute('aria-pressed', 'false');
+  button.setAttribute('aria-pressed', 'true');
+  STORE.relDuo = { a, b };
+  STORE.relDetail = true;
+  pane.classList.add('is-reading');
+  const book = pane.querySelector('.pp-duo-book');
+  const [first, second] = button.dataset.first === a ? [a,b] : [b,a];
+  if (selected !== button || !book.firstElementChild) {
+    const row = { edge, a:graph.nodeById.get(first), b:graph.nodeById.get(second) };
+    book.innerHTML = _duoDetail(graph,row);
+  }
+  book.scrollTop = 0;
+  if (!button.clientHeight) pane.querySelector('.pp-duo-back')?.focus({ preventScroll:true });
+  _syncPlayersRoute({ replace:true });
+}
+
+function _duoBack() {
+  STORE.relDetail = false;
+  document.querySelector('.pp-duos')?.classList.remove('is-reading');
+  _pairScroll(null,'row');
+  _syncPlayersRoute({ replace:true });
+}
+
+function _refreshDuoList() {
+  const graph = _relationRuntimeGraph;
+  const pane = document.querySelector('.pp-duos');
+  if (!graph || !pane) return;
+  const prev = STORE.relDuo;
+  const rows = _duoRows(graph, STORE);
+  const current = _duoCurrent(rows);
+  pane.classList.toggle('is-reading', STORE.relDetail);
+  pane.querySelector('.pp-duo-sort b').textContent = _duoCounter(graph, rows);
+  const list = pane.querySelector('.pp-duo-list');
+  list.innerHTML = _duoResults(graph, rows, current);
+  list.scrollTop = 0;
+  if (prev?.a !== STORE.relDuo?.a || prev?.b !== STORE.relDuo?.b) {
+    const book = pane.querySelector('.pp-duo-book');
+    book.innerHTML = _duoDetail(graph, current);
+    book.scrollTop = 0;
+  }
+  _syncPlayersRoute({ replace:true });
+}
+
 function _refreshRelationView({ syncRoute = true } = {}) {
   const area = document.getElementById('pp-view-area');
   if (!area) return;
+  const listTop = area.querySelector('.pp-duo-list')?.scrollTop;
+  const bookTop = area.querySelector('.pp-duo-book')?.scrollTop;
   area.innerHTML = _renderRelationsScreen(_applyFilters(STORE.items));
   if (syncRoute) _syncPlayersRoute();
   _bindRelationView();
+  if (!syncRoute && listTop != null && area.querySelector('.pp-duos')) {
+    area.querySelector('.pp-duo-list').scrollTop = listTop;
+    area.querySelector('.pp-duo-book').scrollTop = bookTop || 0;
+  }
 }
 
 function _refreshRelationGraph({ syncRoute = true } = {}) {
@@ -1772,6 +2114,8 @@ function _refreshRelationGraph({ syncRoute = true } = {}) {
   const svg = document.getElementById('pp-rel-net');
   const side = document.querySelector('.pp-relations-side');
   if (!graph || !svg || !side) return;
+  graph.focusDuo = null;
+  document.querySelector('.pp-duo-pin')?.remove();
   svg.querySelectorAll('.pp-rel-edge').forEach(edge => {
     edge.toggleAttribute('hidden', Number(edge.dataset.n) < STORE.relMin);
   });
@@ -1804,10 +2148,33 @@ async function _loadRosterContext(withAchievements = false) {
   if (STORE.scope !== _viewScope() || visit !== STORE.visit || (STATE.currentPage && STATE.currentPage !== 'players')) return;
   if (achievements) STORE.achievements = STATE.isAdmin ? achievements : achievements.filter(a => !a.secret);
   if (!story || !quests) return;
+  _setRosterGroups(story, quests);
+  // Le premier snapshot peut ne contenir que les groupes actifs du tableau
+  // de bord. Observer le même flux lazy, uniquement après la première demande.
+  if (!visit || visit.groups || STATE.currentPage !== 'players') return;
+  const source = visit.groups = { story, quests };
+  let frame = 0;
+  for (const col of ['story', 'quests']) {
+    watchPageCollection('roster-' + col, col, 'players', rows => {
+      if (visit !== STORE.visit || rows === source[col]) return;
+      source[col] = rows;
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (visit !== STORE.visit || _viewScope() !== STORE.scope || STATE.currentPage !== 'players') return;
+        const filtered = STORE.partyId;
+        _setRosterGroups(source.story, source.quests);
+        if (STORE.viewMode !== 'gallery' || filtered) _refreshRosterData();
+      });
+    });
+  }
+}
+
+function _setRosterGroups(story, quests) {
   STORE.story = STATE.isAdmin ? story : story.filter(m => m.visibleJoueurs !== false);
   const hidden = new Set(STATE.isAdmin ? [] : story.filter(m => m.visibleJoueurs === false).map(m => m.id));
-  STORE.quests = hidden.size ? quests.filter(q => !hidden.has(q.missionId)) : quests;
-  STORE.parties = STORE.quests.length ? activeGroupsFromSources(STORE.story, STORE.quests)
+  const visible = hidden.size ? quests.filter(q => !hidden.has(q.missionId)) : quests;
+  STORE.quests = adventureGroups(STORE.story, visible, STORE.characters);
+  STORE.parties = visible.length ? activeGroupsFromSources(STORE.story, visible)
     .filter(g => STATE.isAdmin || g.participants.some(p => p.uid === STATE.user?.uid
       || STORE.items.some(it => it.charId === p.charId && it.ownerUid === STATE.user?.uid)))
     .map(g => {
@@ -1934,6 +2301,7 @@ function _watchRoster(visit) {
         return;
       }
     }
+    if (STORE.groupsReady && visit.groups) _setRosterGroups(visit.groups.story,visit.groups.quests);
     if (previous && !items.some(it => it.id === previous.id)) {
       STORE.activeId = items.find(it => it.charId && it.charId === previous.charId)?.id || '';
     }
@@ -2212,6 +2580,11 @@ function _bindRosterKeyboard() {
     if (event.key === 'Escape' && active === search) {
       event.preventDefault();
       if (STORE.viewMode === 'relations') {
+        if (STORE.relLayout === 'pairs') {
+          _clearRelationQuery();
+          _refreshDuoList();
+          return;
+        }
         STORE.relQuery = '';
         STORE.relSelectedId = '';
         STORE.relTableId = null;
@@ -2230,6 +2603,11 @@ function _bindRosterKeyboard() {
     }
     if (typing) {
       if (active?.matches?.('[data-pp-action="relationSearch"]') && event.key === 'Enter') {
+        if (STORE.relLayout === 'pairs') {
+          event.preventDefault();
+          document.querySelector('.pp-duo-row')?.click();
+          return;
+        }
         const query = _norm(STORE.relQuery);
         const first = _relationRuntimeGraph?.nodes.find(node => _norm(`${node.label} ${node.sub}`).includes(query));
         if (first) {
@@ -2260,6 +2638,23 @@ function _bindRosterKeyboard() {
         event.preventDefault();
         _stepRoster(event.key === 'ArrowDown' ? 1 : -1);
         requestAnimationFrame(() => document.querySelector('.pp-roster-search input')?.focus());
+      }
+      return;
+    }
+    if (STORE.viewMode === 'relations' && STORE.relLayout === 'pairs') {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (STORE.relDetail) _duoBack();
+        else document.querySelector('[data-pp-action="duoReset"], .pp-duo-only')?.click();
+      }
+      if (['ArrowDown', 'ArrowUp'].includes(event.key) && active?.matches('.pp-duo-row')) {
+        const next = event.key === 'ArrowDown' ? active.nextElementSibling : active.previousElementSibling;
+        event.preventDefault();
+        if (next) {
+          next.focus({ preventScroll:true });
+          _duoRead(next);
+          _pairScroll();
+        }
       }
       return;
     }
@@ -2338,6 +2733,9 @@ Object.assign(ppHandlers, {
     STORE.viewMode = 'relations';
     STORE.relMode = 'characters';
     STORE.relSource = 'shared';
+    STORE.relLayout = 'pairs';
+    STORE.relDuo = null;
+    STORE.relDetail = false;
     STORE.relSelectedId = el.dataset.id;
     STORE.relMin = 1;
     STORE.relQuery = '';
@@ -2349,10 +2747,60 @@ Object.assign(ppHandlers, {
   selectItem:    (el) => _selectRosterItem(el.dataset.id, { keepSection: Boolean(el.closest('.pp-register-rail')) }),
   selectSibling: (el) => _selectRosterItem(el.dataset.id),
   openRegister:  (el) => _selectRosterItem(el.dataset.id),
+  relationLayout: el => {
+    const layout = el.dataset.layout === 'map' ? 'map' : 'pairs';
+    if (layout === STORE.relLayout) return;
+    STORE.relLayout = layout;
+    STORE.relDetail = false;
+    STORE.relTableId = null;
+    STORE.relQuery = '';
+    STORE.relShowNever = false;
+    _refreshRelationView();
+  },
+  duoRead: _duoRead,
+  duoBack: _duoBack,
+  duoFocus: el => {
+    const id = el.dataset.id;
+    STORE.relSelectedId = STORE.relSelectedId === id ? '' : id;
+    STORE.relQuery = '';
+    STORE.relMin = 1;
+    STORE.relDetail = false;
+    _refreshRelationView();
+    _pairScroll(0);
+  },
+  duoMap: () => {
+    if (!STORE.relDuo) return;
+    STORE.relLayout = 'map';
+    STORE.relDetail = false;
+    STORE.relSelectedId = '';
+    STORE.relQuery = '';
+    STORE.relTableId = null;
+    _relationViewports.delete(STORE.relMode);
+    _refreshRelationView();
+    _locateDuo(STORE.relDuo);
+  },
+  duoReset: () => {
+    STORE.relSelectedId = '';
+    STORE.relQuery = '';
+    STORE.relMin = 1;
+    STORE.relDetail = false;
+    _refreshRelationView();
+  },
+  duoSort: el => {
+    STORE.relSort = el.value === 'name' ? 'name' : 'count';
+    _refreshDuoList();
+  },
+  duoMin: el => {
+    STORE.relMin = Math.max(1, Number(el.value) || 1);
+    _refreshDuoList();
+  },
   relationMode: (el) => {
     const mode = el.dataset.mode === 'players' ? 'players' : 'characters';
     if (mode === STORE.relMode) return;
     STORE.relMode = mode;
+    STORE.relDetail = false;
+    STORE.relDuo = null;
+    STORE.relMin = 1;
     _relationViewports.delete(mode);
     STORE.relSelectedId = '';
     STORE.relTableId = null;
@@ -2364,6 +2812,8 @@ Object.assign(ppHandlers, {
     const source = el.dataset.source === 'declared' ? 'declared' : 'shared';
     if (source === STORE.relSource) return;
     STORE.relSource = source;
+    STORE.relDetail = false;
+    STORE.relDuo = null;
     if (source === 'declared') STORE.relMode = 'characters'; // liens déclarés = niveau personnage
     STORE.relMin = 1;
     _relationViewports.delete(STORE.relMode);
@@ -2390,12 +2840,22 @@ Object.assign(ppHandlers, {
   },
   relationClear: () => {
     if (Date.now() < _relationPanSuppressUntil) return;
-    if (!STORE.relSelectedId && STORE.relTableId === null && !STORE.relQuery) return;
+    if (!_relationRuntimeGraph?.focusDuo && !STORE.relSelectedId && STORE.relTableId === null && !STORE.relQuery) return;
     _clearRelationQuery();
     STORE.relSelectedId = '';
     STORE.relTableId = null;
     STORE.relShowNever = false;
     _refreshRelationGraph();
+  },
+  duoFromMap: el => {
+    if (Date.now() < _relationPanSuppressUntil) return;
+    STORE.relDuo = { a:el.dataset.a, b:el.dataset.b };
+    STORE.relLayout = 'pairs';
+    STORE.relDetail = true;
+    STORE.relQuery = '';
+    STORE.relSelectedId = '';
+    STORE.relTableId = null;
+    _refreshRelationView();
   },
   relationZoom: (el) => _zoomRelation(Number(el.dataset.factor) || 1),
   relationResetView: () => {
@@ -2409,6 +2869,32 @@ Object.assign(ppHandlers, {
     STORE.relShowNever = false;
     _refreshRelationGraph();
   },
+  relationPair: el => {
+    const graph = _relationRuntimeGraph;
+    const a = graph?.nodeById.get(el.dataset.a);
+    const b = graph?.nodeById.get(el.dataset.b);
+    if (!a || !b || graph.declared) return;
+    const prev = el.parentElement.querySelector('[aria-expanded="true"]');
+    if (prev) {
+      prev.setAttribute('aria-expanded', 'false');
+      prev.nextElementSibling?.closest('.pp-rel-history')?.remove();
+    }
+    if (prev === el) return;
+    el.setAttribute('aria-expanded', 'true');
+    el.insertAdjacentHTML('afterend', _pairHistory(a, b));
+    el.scrollIntoView({ block:'nearest' });
+  },
+  relationAllPairs: el => {
+    const side = el.closest('.pp-relations-side');
+    const top = side.scrollTop;
+    const expand = STORE.pairLimit !== Infinity;
+    STORE.pairLimit = expand ? Infinity : 6;
+    side.innerHTML = _renderRelationSide(_relationRuntimeGraph);
+    side.scrollTop = top;
+    const next = side.querySelector(expand ? '.pp-rel-duos button:nth-child(7)' : '[data-pp-action="relationAllPairs"]');
+    next?.focus({ preventScroll:true });
+    next?.scrollIntoView({ block:'nearest' });
+  },
   relationNever: () => {
     STORE.relShowNever = !STORE.relShowNever;
     const side = document.querySelector('.pp-relations-side');
@@ -2420,15 +2906,28 @@ Object.assign(ppHandlers, {
   },
   relationSearch: (el) => {
     STORE.relQuery = el.value;
+    if (STORE.relLayout === 'pairs') return _refreshDuoList();
     STORE.relSelectedId = '';
     STORE.relTableId = null;
     STORE.relShowNever = false;
     _refreshRelationGraph({ syncRoute: false });
     _syncPlayersRoute({ replace: true });
   },
+  relationUnfilter: () => {
+    STORE.relMin = 1;
+    const min = document.querySelector('[data-pp-action="relationMin"]');
+    if (min) {
+      min.value = '1';
+      min.nextElementSibling.textContent = plural(1,'aventure');
+    }
+    document.querySelector('[data-pp-action="relationMutual"]')?.setAttribute('aria-pressed','false');
+    _refreshRelationGraph({ syncRoute:false });
+    document.querySelector('.pp-relations-side :is(.pp-rel-partners, .pp-rel-duos) button')?.focus({ preventScroll:true });
+  },
   relationMutual: el => {
     STORE.relMin = STORE.relMin === 2 ? 1 : 2;
     el.setAttribute('aria-pressed', String(STORE.relMin === 2));
+    if (STORE.relLayout === 'pairs') return _refreshDuoList();
     _refreshRelationGraph({ syncRoute: false });
   },
   relationMin: (el) => {

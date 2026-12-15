@@ -7,7 +7,7 @@
 
 // Résout une formule de quantité/or : nombre brut ("3"), fourchette ("1-3"),
 // ou dés ("2d4", "1d6+2"). Retourne un entier ≥ 0.
-export function rollLootFormula(str, { minimum = false } = {}) {
+export function rollLootFormula(str, { minimum = false, maximum = false } = {}) {
   const s = String(str ?? '').trim().toLowerCase().replace(/\s+/g, '');
   if (!s) return 0;
   if (/^\d+$/.test(s)) return parseInt(s, 10);
@@ -15,14 +15,14 @@ export function rollLootFormula(str, { minimum = false } = {}) {
   if (range) {
     const lo = Math.min(+range[1], +range[2]);
     const hi = Math.max(+range[1], +range[2]);
-    return minimum ? lo : lo + Math.floor(Math.random() * (hi - lo + 1));
+    return minimum ? lo : maximum ? hi : lo + Math.floor(Math.random() * (hi - lo + 1));
   }
   const dice = s.match(/^(\d*)d(\d+)([+-]\d+)?$/);
   if (dice) {
     const n = Math.min(100, parseInt(dice[1] || '1', 10) || 1);
     const f = Math.max(1, parseInt(dice[2], 10) || 1);
     const bonus = dice[3] ? parseInt(dice[3], 10) : 0;
-    if (minimum) return Math.max(0, n + bonus);
+    if (minimum || maximum) return Math.max(0, n * (minimum ? 1 : f) + bonus);
     let total = 0;
     for (let i = 0; i < n; i++) total += 1 + Math.floor(Math.random() * f);
     return Math.max(0, total + bonus);
@@ -32,10 +32,12 @@ export function rollLootFormula(str, { minimum = false } = {}) {
 }
 
 // Le drop tombe-t-il ? `chance` = "100%", "50%", "50"… (défaut : sûr).
+export function lootChancePercent(chance) {
+  return Math.min(100, Math.max(0, parseInt(chance ?? '100%', 10) || 0));
+}
+
 export function lootChanceHits(chance) {
-  const c = String(chance ?? '100%').trim();
-  const p = c === '100%' ? 100 : (parseInt(c, 10) || 0);
-  return Math.random() * 100 < p;
+  return Math.random() * 100 < lootChancePercent(chance);
 }
 
 // Tire le butin d'une créature.

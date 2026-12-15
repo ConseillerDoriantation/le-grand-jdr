@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { adventureGroups } from '../assets/js/features/story-reading.js';
 import { PRESENTATION_GROUPS, presentationGallerySlots, presentationFlag, presentationIdentity, presentationImageUrl as urlFor } from '../assets/js/shared/presentation.js';
 
 const players = readFileSync(new URL('../assets/js/features/players.js', import.meta.url), 'utf8');
@@ -30,7 +31,7 @@ test('sans sous-route Joueurs revient à la galerie, tout en restaurant les lien
     getRouteSub: () => sub, setRouteSub: () => {}, _bindRosterKeyboard: () => {}, _initSortable: () => {},
     loadCollection: async name => { loads.push(name); return []; }, _buildDataset: () => [{ id: 'p1', ownerUid: 'user' }],
     _renderView: () => rendered.push([store.viewMode, store.detailSection]),
-    _watchRoster: () => {},
+    _watchRoster: () => {}, adventureGroups,
   });
   await render();
   assert.deepEqual(loads.splice(0), ['players','characters','story','quests','achievements']);
@@ -307,9 +308,126 @@ test('les groupes du registre se replient et la galerie de fiche reste horizonta
   assert.match(css, /\.pp-register-group\s*\{[^}]*box-sizing:\s*border-box/s);
 });
 
-test('les missions prévues ne créent pas de liens entre personnages', () => {
-  assert.match(players, /const plannedMissionIds = new Set/);
-  assert.match(players, /\.filter\(q => !plannedMissionIds\.has\(q\.missionId\)\)/);
+test('une mission prévue ne relie pas les inscrits, mais une tablée déjà terminée ou échouée compte', () => {
+  const STORE = { story:[{id:'p',statut:'En attente'},{id:'a',statut:'Terminée'}],
+    quests:['active','terminee','echouee',null,'Prévue'].map((statut,i) => ({
+      statut,missionId:i === 4 ? 'a' : 'p', participants:[{charId:'a'},{charId:String(i)}],
+    })) };
+  const shared = runInNewContext(`
+    ${players.slice(players.indexOf('function _allGroupMemberLists('), players.indexOf('function _missionGroupsForChar('))}
+    ${players.slice(players.indexOf('function _missionStatus('), players.indexOf('function _chronicleDate('))}
+    _allGroupMemberLists
+  `, {STORE, _norm:s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'')});
+  assert.equal(shared().map(g => g.join('')).join(','),'a1,a2');
+});
+
+test('deux groupes de même titre, noms anciens et personnages supprimés restent distincts', () => {
+  const story = [{ id:'m',groupes:[
+    {nom:'Nord', membres:['a','b']}, {nom:'Nord', membres:['c','d']}, {nom:'nord', membres:['e','f']},
+  ] }];
+  const quests = [{missionId:'m',titre:'Nord',participants:[{charId:'d'},{characterId:'c'},'g']},
+    {missionId:'s',participants:[
+      {uid:'u',nom:'Léa'},{uid:'u',nom:'Double'},{uid:'v',nom:'Léa',charId:'supprime'},{uid:'u'},
+    ]}];
+  const roster = [{id:'a',uid:'u',nom:'Lea'},{id:'v',uid:'v',nom:'Léa'},
+    {id:'x',uid:'u',nom:'Double'},{id:'y',uid:'u',nom:'Double'}];
+  const groups = adventureGroups(story,quests,roster);
+  assert.deepEqual(groups.map(q => q.participants.map(p => p.charId)),[
+    ['d','c','g'],['a','supprime'],['a','b'],['e','f'],
+  ]);
+  assert.equal(quests[1].participants[0].charId,undefined);
+});
+
+test('un cache de groupes partiel est complété en direct, sans mélanger les groupes ni dévoiler une mission secrète', async () => {
+  const view = { scope:'visite', visit:{}, viewMode:'relations', items:[], partyId:'' };
+  const full = [
+    { missionId:'m1', participants:['a','b','a'] },
+    { missionId:'m1', participants:[{ id:'c' }, { charId:'d' }] },
+    { missionId:'future', participants:['a','c'] },
+    { missionId:'secret', participants:['b','d'] },
+  ];
+  const missions = [{id:'m1'}, {id:'future',statut:'Prévue'}, {id:'secret',visibleJoueurs:false},
+    {id:'old', groupes:[{membres:['a','d']}]}, {id:'gone', groupesMigrated:true, groupes:[{membres:['a','c']}]}];
+  const events = {}, frames = [];
+  let draws = 0;
+  const { load, groups } = runInNewContext(`
+    ${players.slice(players.indexOf('async function _loadRosterContext('), players.indexOf('function _needsRosterContext('))}
+    ${players.slice(players.indexOf('function _missionStatus('), players.indexOf('function _groupStatus('))}
+    ${players.slice(players.indexOf('function _allGroupMemberLists('), players.indexOf('function _missionGroupsForChar('))}
+    ({load:_loadRosterContext,groups:_allGroupMemberLists})
+  `, {
+    adventureGroups, STORE:view, STATE:{ currentPage:'players' }, _viewScope:() => view.scope,
+    _norm:s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,''),
+    loadCollection:async name => name === 'story' ? missions : full.slice(0,1),
+    activeGroupsFromSources:() => [], _refreshRosterData:() => { draws++; },
+    watchPageCollection:(key,col,page,fn) => { events[col] = fn; },
+    requestAnimationFrame:fn => frames.push(fn),
+  });
+  const pairs = () => groups().map(g => g.join('')).join(',');
+  await load();
+  assert.equal(pairs(),'ab,ad');
+  events.quests(full);
+  events.story(missions.slice());
+  frames.shift()();
+  assert.equal(draws,1);
+  assert.equal(pairs(),'ab,cd,ad');
+  events.quests(full.slice(1));
+  frames.shift()();
+  assert.equal(pairs(),'cd,ad');
+  view.visit = {};
+  events.quests(full);
+  assert.equal(frames.length,0);
+});
+
+test('un duo détaille les mêmes tablées que le réseau, même avec plusieurs personnages par compte', () => {
+  const story = [{ id:'m', groupes:[
+    { nom:'Ouest', membres:['a','c'] }, { nom:'Est', membres:['b','c'] },
+  ] }];
+  const quests = adventureGroups(story, [
+    { missionId:'m', titre:'Ouest', participants:['a','b','d','a'] },
+    { missionId:'m', titre:'Sud', participants:['a','b','c','d'] },
+  ]);
+  assert.equal(quests.length,3);
+  const items = ['a','b','c','d'].map(charId => ({charId, nom:charId, ownerUid:charId === 'b' ? 'a' : charId}));
+  const { graph, pair } = runInNewContext(`
+    ${players.slice(players.indexOf('function _allGroupMemberLists('), players.indexOf('function _missionGroupsForChar('))}
+    ${players.slice(players.indexOf('function _playerKey('), players.indexOf('function _playerGroups('))}
+    ${players.slice(players.indexOf('function _relationGraph('), players.indexOf('const _REL_SENT_COLOR'))}
+    ({graph:_relationGraph,pair:_pairAdventures})
+  `, { STORE:{ story, quests }, _missionStatus:() => ['done'], _compareMissionsChronoDesc:() => 0, _accentColor:() => '' });
+  for (const mode of ['players','characters']) {
+    const { nodeById, edges } = graph(items,mode);
+    assert.equal(edges.length,mode === 'players' ? 3 : 6);
+    assert.equal(edges.find(e => e.a === 'a' && e.b === 'c').n, mode === 'players' ? 2 : 1);
+    for (const { a,b,n } of edges) assert.equal(pair(nodeById.get(a), nodeById.get(b)).length,n);
+  }
+});
+
+test('la liste des duos filtre par les deux noms et conserve la sélection pendant un tri', () => {
+  const nodes = [
+    { id:'a',label:'Eryndor',sub:'Mage · Hugo' }, { id:'b',label:'Émir',sub:'Archer · Alice' },
+    { id:'c',label:'Ciel',sub:'Clerc · Léa' },
+  ];
+  const graph = { nodes, nodeById:new Map(nodes.map(n => [n.id,n])),
+    edges:[{ a:'a', b:'b', n:1 },{ a:'a', b:'c', n:5 },{ a:'b', b:'c', n:2 }] };
+  const STORE = { relMin:1, relQuery:'', relSort:'count', relDuo:{ a:'a',b:'b' }, relDetail:true };
+  const { rows, current } = runInNewContext(`
+    ${players.slice(players.indexOf('function _duoRows('),players.indexOf('function _duoResults('))}
+    ({rows:() => _duoRows(graph, STORE),current:() => _duoCurrent(_duoRows(graph, STORE))})
+  `, { graph, STORE, _norm:s => s.toLowerCase().normalize('NFD').replace(/\p{M}/gu,''), _chroniqueCollator:new Intl.Collator('fr') });
+  assert.deepEqual(Array.from(rows(),r => r.edge.n),[5,2,1]);
+  assert.equal(current().edge.n,1);
+  STORE.relSort = 'name';
+  assert.equal(current().edge.n,1);
+  STORE.relQuery = 'EMIR & hugo';
+  assert.deepEqual(Array.from(rows(),r => r.edge.n),[1]);
+  STORE.relMin = 2;
+  assert.equal(current(),undefined);
+  assert.equal(STORE.relDetail,false);
+  STORE.relQuery = '';
+  STORE.relSelectedId = 'c';
+  assert.equal(rows().length,2);
+  assert.ok(rows().every(r => r.a.id === 'c'));
 });
 
 test('la modale de présentation abandonne les anciens onglets et le champ ordre', () => {

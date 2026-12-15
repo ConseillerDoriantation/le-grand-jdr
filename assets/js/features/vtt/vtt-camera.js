@@ -16,11 +16,32 @@ export function zoomDelta(event, height) {
   return Math.max(-3, Math.min(3, -pixels / 100));
 }
 
+// Zone réellement jouable, au-dessus du pupitre et hors barre d’outils.
+export function tableViewport(stage, dock, rail) {
+  const width = rail?.width ? rail.left - stage.left - 10 : stage.width;
+  const height = dock?.height ? dock.top - stage.top - 10 : stage.height;
+  return {
+    width:width >= 150 ? Math.min(stage.width,width) : stage.width,
+    height:height >= 150 ? Math.min(stage.height,height) : stage.height,
+  };
+}
+
+// Sur téléphone la fiche couvre la carte : cadrer pour sa fermeture.
+export function creatureViewport(stage, panel, dock, rail) {
+  if (!stage?.width || !stage.height || !panel?.width) return null;
+  const available = tableViewport(stage, dock, rail);
+  const leftSide = panel.right && panel.left - stage.left < 12;
+  const offset = leftSide ? panel.right - stage.left + 10 : 0;
+  const width = leftSide ? available.width - offset : Math.min(available.width,panel.left - stage.left - 10);
+  if (width < 150 || available.height < 150) return null;
+  return offset ? { width, height:available.height, offset } : { width, height:available.height };
+}
+
 export function frameScene(size, map, center = null) {
   const scale = center?.scale || Math.min(size.width / map.width, size.height / map.height, 2);
   return {
     scale,
-    x:vttCameraAxis(size.width / 2 - (center?.x ?? map.width / 2) * scale, size.width, map.width * scale),
+    x:(size.offset || 0) + vttCameraAxis(size.width / 2 - (center?.x ?? map.width / 2) * scale, size.width, map.width * scale),
     y:vttCameraAxis(size.height / 2 - (center?.y ?? map.height / 2) * scale, size.height, map.height * scale),
   };
 }
@@ -40,6 +61,7 @@ export function createTableCamera(stage, { cell, minScale, maxScale, syncHandles
   const views = new Map();
   let pageId = null, map = null, auto = true, applying = false;
   let queued = null, frame = 0;
+  let narrow = false;
   const current = () => ({ ...stage.position(), scale:stage.scaleX() });
   const minimum = () => map ? Math.min(minScale, frameScene(stage.size(),map).scale) : minScale;
   function paint() {
@@ -69,24 +91,53 @@ export function createTableCamera(stage, { cell, minScale, maxScale, syncHandles
     const scale = Math.max(minimum(),Math.min(maxScale,absolute ?? prev.scale * Math.pow(1.1,steps)));
     if (scale === prev.scale) return;
     auto = false;
+    narrow = false;
     queued = zoomAt(prev,point,scale);
     if (!frame) frame = requestAnimationFrame(flush);
   }
   function fit() {
     flush();
     auto = true;
+    narrow = false;
     if (map) apply(frameScene(stage.size(),map));
   }
-  function center(x,y,scale = stage.scaleX()) {
+  function center(x,y,scale = stage.scaleX(), viewport = null, temporary = !!viewport) {
     flush();
     auto = false;
-    if (map) apply(frameScene(stage.size(),map,{ x, y, scale:Math.min(maxScale,Math.max(minimum(),scale)) }));
+    narrow = temporary && !!viewport;
+    if (map) apply(frameScene(viewport || stage.size(),map,{ x, y, scale:Math.min(maxScale,Math.max(minimum(),scale)) }));
+  }
+  // Cadrage de consultation : revenir exactement à la vue initiale si
+  // aucun geste de caméra ni changement de scène n'est intervenu.
+  function preview(x,y,scale,viewport) {
+    flush();
+    const before = current(), page = pageId, wasAuto = auto, wasFramed = narrow;
+    center(x, y, scale, viewport, true);
+    const after = current();
+    return () => {
+      if (!narrow || pageId !== page || stage.x() !== after.x || stage.y() !== after.y
+          || stage.scaleX() !== after.scale) return;
+      auto = wasAuto;
+      narrow = wasFramed;
+      apply(before);
+    };
+  }
+  // La fiche masque temporairement un côté de la carte. À sa fermeture
+  // ne corriger que le vide éventuel en bordure, sans recentrage arbitraire.
+  function release(viewport = stage.size()) {
+    if (!narrow || !map) return;
+    narrow = false;
+    const { x, y, scale } = current();
+    const nx = vttCameraAxis(x,viewport.width,map.width * scale);
+    const ny = vttCameraAxis(y,viewport.height,map.height * scale);
+    if (nx !== x || ny !== y) apply({ x:nx, y:ny, scale });
   }
   function scene(page) {
     flush();
     const next = sceneSize(page,cell);
     if (!next || !page?.id) return;
     if (pageId === page.id && map?.width === next.width && map?.height === next.height) return;
+    release();
     if (pageId && pageId !== page.id && map) {
       if (auto) views.delete(pageId);
       else views.set(pageId,{ ...map, focus:cameraCenter(current(),stage.size()) });
@@ -102,6 +153,7 @@ export function createTableCamera(stage, { cell, minScale, maxScale, syncHandles
   function resize(width,height) {
     if (!width || !height || (stage.width() === width && stage.height() === height)) return;
     flush();
+    narrow = false;
     const focus = !auto && map ? cameraCenter(current(),stage.size()) : null;
     stage.size({width,height});
     if (map) apply(frameScene({width,height},map,focus));
@@ -112,14 +164,15 @@ export function createTableCamera(stage, { cell, minScale, maxScale, syncHandles
   }
   stage.on('wheel.camera',wheel);
   stage.on('xChange.camera yChange.camera scaleXChange.camera', event => {
-    if (!applying) auto = false;
+    if (!applying) { auto = false; narrow = false; }
     if (event.type === 'scaleXChange') paint();
   });
   const canvas = stage.container();
   canvas.addEventListener('pointerdown',flush,true);
   paint();
   return {
-    scene, resize, fit, center, minimum, flush,
+    scene, resize, fit, center, preview, release, minimum, flush,
+    get framed() { return narrow; },
     step(steps,absolute) { zoom({x:stage.width()/2,y:stage.height()/2},steps,absolute); },
     destroy() {
       if (frame) cancelAnimationFrame(frame);
