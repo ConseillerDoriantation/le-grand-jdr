@@ -134,7 +134,12 @@ function _sampleHtml(item) {
     const portrait = sample.image
       ? `<img src="${_esc(sample.image)}" alt="" loading="lazy">`
       : '<i>Portrait</i>';
-    return `<div class="rka-card bestiary" style="--c:${_esc(item.color)}"><div class="rka-card-image">${portrait}<span class="rka-card-badge">${_esc(item.label || '…')}</span></div><div class="rka-card-body"><b>${_esc(sample.title || 'Créature du bestiaire')}</b><small>${_esc(sample.subtitle || 'Type · Environnement')}</small><small class="mono">${_esc(sample.meta || 'PV — · CA — · FP —')}</small></div></div>`;
+    return `<div class="rka-card bestiary" style="--c:${_esc(item.color)}">
+      <div class="rka-card-image">${portrait}</div>
+      <div class="rka-card-body"><b>${_esc(sample.title || 'Créature du bestiaire')}</b>
+        <small>${_esc(sample.subtitle || 'Type · Environnement')}</small>
+        <span class="rka-beast-rank">${_esc(item.label || '…')}<small>${_esc(sample.meta || '')}</small></span>
+      </div></div>`;
   }
   return `<div class="rka-card achievement" style="--c:${_esc(item.color)}"><div class="rka-card-body"><span class="rka-card-badge">${_esc(item.emoji || '🏆')} ${_esc(item.label || '…')}</span><b>${_esc(sample.title || 'Un haut-fait mémorable')}</b><small>${_esc(sample.subtitle || 'Description du haut-fait.')}</small><small>${_esc(sample.meta || 'Session · Personnages')}</small></div></div>`;
 }

@@ -4,11 +4,14 @@
 // règles de présentation.
 
 import { _cellInShape } from '../../shared/spell-zones.js';
-import { effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
+import { summonExpired, effectIsActive, effectTurnsLeft, periodicFormula } from './vtt-effect-clock.js';
+import { pendingRecharges, isInnateEffect, creatureRegen } from './vtt-creature-uses.js';
+import { sameCamp } from './vtt-attack-rules.js';
+import { tokenEffectTone } from '../../shared/token-effects-summary.js';
+import { caChange } from './vtt-defense.js';
+import { _searchIncludes } from '../../shared/html.js';
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const NEGATIVE_BUFFS = new Set(['dot', 'move_debuff', 'affliction']);
-const NEUTRAL_BUFFS = new Set(['suspended_spell']);
 
 export const TOKEN_EFFECT_TONE_RING = Object.freeze({
   negative: '#f87171',
@@ -54,6 +57,44 @@ export function tokenOrdinal(name, peerNames = []) {
   }) ? 1 : null;
 }
 
+// La liste du MJ et les flèches de fiche suivent la même file. Elle ne
+// dépend ni des PV ni de la sélection ; « Loup 10 » vient après « Loup 9 ».
+const encounterOrder = new Intl.Collator('fr', { numeric:true, sensitivity:'base' });
+export function sceneRoster(tokens, pageId, name = t => t.name) {
+  if (!pageId) return [];
+  const numbered = new Set();
+  const rows = [];
+  for (const token of tokens) {
+    if (!token?.id || token.pageId !== pageId) continue;
+    const parts = tokenNameParts(name(token));
+    if (parts.ordinal != null) numbered.add(parts.base);
+    rows.push({ token, ...parts });
+  }
+  for (const row of rows) {
+    if (row.ordinal == null && numbered.has(row.base)) row.ordinal = 1;
+  }
+  return rows.sort((a,b) => encounterOrder.compare(a.base,b.base)
+    || (a.ordinal ?? 0) - (b.ordinal ?? 0) || String(a.token.id).localeCompare(String(b.token.id)));
+}
+
+// « loup 2 » vise le Loup des glaces n° 2, pas les exemplaires 12 ou 20.
+// Même règle dans le pupitre et dans la distribution sur la scène.
+export function sceneTokenSearch(query) {
+  const terms = String(query || '').trim().split(/\s+/).filter(Boolean);
+  return (label, ordinal) => terms.every(term => {
+    if (/^#?\d{1,3}$/.test(term) && (ordinal != null || term.startsWith('#'))) {
+      return ordinal === Number(term.replace('#',''));
+    }
+    return _searchIncludes(label,term);
+  });
+}
+
+export function creatureLineup(tokens, current, name) {
+  if (!current?.beastId) return [];
+  return sceneRoster(tokens.filter(t => t?.beastId === current.beastId),
+    current.pageId, name);
+}
+
 function fitTokenPlateEllipsis(text, maxWidth, measure) {
   const source = String(text || '');
   if (measure(source, 700) <= maxWidth) return source;
@@ -62,6 +103,27 @@ function fitTokenPlateEllipsis(text, maxWidth, measure) {
     candidate = candidate.slice(0, -1);
   }
   return `${candidate.trimEnd()}…`;
+}
+
+// L'infobulle doit dégager le nom entier, y compris lorsque la plaque
+// est décalée par les autres pions. Préférer un côté, sinon le haut/bas.
+export function tokenTipPosition(bounds, target, width, height) {
+  const x = (target.left + target.right - width) / 2;
+  const y = (target.top + target.bottom - height) / 2;
+  const right = target.right + 10, left = target.left - 10 - width;
+  const above = target.top - 10 - height, below = target.bottom + 10;
+  const clamp = (n, low, high) => Math.max(low, Math.min(n, high));
+  const options = [[right,y], [left,y], [x,above], [x,below]];
+  let best, least = Infinity;
+  for (const [px,py] of options) {
+    const l = clamp(px,bounds.left,bounds.right-width);
+    const t = clamp(py,bounds.top,bounds.bottom-height);
+    const overlap = Math.max(0, Math.min(target.right,l+width)-Math.max(target.left,l))
+      * Math.max(0, Math.min(target.bottom,t+height)-Math.max(target.top,t));
+    if (overlap < least) { best = { left:l, top:t }; least = overlap; }
+    if (!overlap) break;
+  }
+  return best;
 }
 
 /**
@@ -116,7 +178,7 @@ export const TOKEN_BUFF_VIZ = Object.freeze({
   move_debuff:     { icon: '👢', color: '#9a3412', label: 'Déplacement réduit' },
   range_bonus:     { icon: '🏹', color: '#0ea5e9', label: 'Portée augmentée' },
   toucher_bonus:   { icon: '🎯', color: '#e8b84b', label: 'Bonus au toucher' },
-  ca:              { icon: '🛡', color: '#06b6d4', label: 'Bonus de CA' },
+  ca:              { icon: '🛡', color: '#06b6d4', label: 'Classe d’armure' },
   shield_reactive: { icon: '🛡', color: '#a78bfa', label: 'Bouclier réactif' },
   enchantment:     { icon: '✨', color: '#e8b84b', label: 'Enchantement' },
   affliction:      { icon: '💀', color: '#8b5cf6', label: 'Affliction' },
@@ -156,6 +218,24 @@ export function tokenVisibleHealthMeta(hp, hpMax, { hidden = false, actualDown =
     return { ...health, label:'Critique', tone:'critical', color:'#ef4444', isDown:false };
   }
   return { ...health, isDown };
+}
+
+// Une correction de la fiche ou du carnet n’est pas une action de combat.
+// On n’anime que deux mesures comparables d’une même jauge.
+export function tokenVitalDelta(before, after, beforeMax, afterMax, syncing = false) {
+  if (syncing || beforeMax !== afterMax || !Number.isFinite(before) || !Number.isFinite(after)) return 0;
+  return after - before;
+}
+
+// À gauche de la CA, un rail partagé entre les effets et l'indicateur
+// de débordement. Les pions 2×2 ont des icônes agrandies, mais pas 5 cases
+// entières de libre : on adapte le pas à la place réelle.
+export function tokenEffectRail(width, scale, count, detailed) {
+  const maxShield = 21 * scale * (detailed ? .87 / .82 : 1.15);
+  const left = -width/2 + 2;
+  const room = width - maxShield - 5;
+  const step = Math.min((detailed && scale === 1 ? 15 : 18) * scale, room / Math.max(1,count));
+  return { start:left + (room - count*step)/2, step, side:step-1.6*scale };
 }
 
 export function tokenDetailLevel(scale = 1) {
@@ -210,9 +290,7 @@ export function tokenResourceArcs({ hasMana = false, hpRatio = 0, pmRatio = 0, d
 export function tokenRelationTone(source, target, friendlyAction = false) {
   if (friendlyAction) return 'friendly';
   if (!source || !target) return 'selected';
-  const sourceFriendly = source.type === 'player' || source.type === 'npc';
-  const targetFriendly = target.type === 'player' || target.type === 'npc';
-  return sourceFriendly === targetFriendly ? 'friendly' : 'hostile';
+  return sameCamp(source,target) ? 'friendly' : 'hostile';
 }
 
 /** Métadonnées d'empreinte tactique, indépendantes du portrait rond. */
@@ -220,7 +298,7 @@ export function tokenRelationTone(source, target, friendlyAction = false) {
 // sans faire dépendre la largeur d'un nom d'un pion invisible pour le joueur.
 // Les entrées sont dans l'ordre de peinture, la dernière au-dessus de la pile.
 export function tokenCaptionSlots(entries) {
-  const occupied = new Set(), stacks = new Map(), slots = new Map();
+  const occupied = new Map(), stacks = new Map(), slots = new Map();
   for (const { id, col, row, w, h } of entries) {
     const { width, height } = tokenFootprintMeta(w, h);
     const bottom = row + height - 1;
@@ -229,15 +307,17 @@ export function tokenCaptionSlots(entries) {
     if (!pile) stacks.set(key, pile = []);
     pile.push(id);
     for (let y = row; y <= bottom; y++) {
-      for (let x = col; x < col + width; x++) occupied.add(`${x}:${y}`);
+      for (let x = col; x < col + width; x++) occupied.set(`${x}:${y}`, id);
     }
-    slots.set(id, { col, bottom, width, left:0, right:0, below:false });
+    slots.set(id, { col, row, bottom, width, left:0, right:0, below:false });
   }
   for (const pile of stacks.values()) {
     for (const id of pile) {
       const slot = slots.get(id);
       slot.count = pile.length;
-      slot.top = id === pile.at(-1);
+      // Une petite figurine sous une créature 2×2 peut être entièrement
+      // couverte même si leurs coins supérieurs gauches ne coïncident pas.
+      slot.top = id === pile.at(-1) && (slot.width !== 1 || slot.row !== slot.bottom || occupied.get(`${slot.col}:${slot.row}`) === id);
       if (!slot.top) continue;
       const { col, bottom, width } = slot;
       const free = (x, y) => !occupied.has(`${x}:${y}`);
@@ -273,6 +353,36 @@ export function tokenDeltaMeta(delta, resource = 'hp') {
     resource:mana?'pm':'hp',
     label:`${positive?'+':'−'}${Math.abs(Math.round(value))} ${mana?'PM':'PV'}`,
     color:mana?(positive?'#67e8f9':'#a78bfa'):(positive?'#4ade80':'#fb7185'),
+  };
+}
+
+// Le cartouche se place dans le vide, relié au pion par une pointe.
+// S'il n'y a pas de place entre les voisins, il reste sur SON portrait.
+// Toutes les coordonnées sont en pixels de l'écran (indépendantes du zoom).
+export function tokenDeltaPlacement({x, y, radius, width, height, blocked = [], viewport}) {
+  const edge = 4;
+  const fits = ({left,top}) => left >= edge && left + width <= viewport.width - edge
+    && top >= edge && top + height <= viewport.height - edge;
+  if (x + radius < 0 || y + radius < 0 || x - radius > viewport.width || y - radius > viewport.height) return null;
+  const gap = radius + 8;
+  // Réserver le bas du portrait pour sa plaque de nom.
+  const baseline = y - height / 2 - Math.min(7, Math.max(0, height / 2 - radius + 6));
+  const sides = [
+    {side:'right', left:x + gap, top:baseline},
+    {side:'left', left:x - gap - width, top:baseline},
+    {side:'top', left:x - width / 2, top:y - gap - height},
+    {side:'bottom', left:x - width / 2, top:y + gap + 10},
+  ];
+  for (const rect of sides) {
+    if (!fits(rect)) continue;
+    if (blocked.some(b => rect.left < b.right + 2 && rect.left + width > b.left - 2
+      && rect.top < b.bottom + 2 && rect.top + height > b.top - 2)) continue;
+    return rect;
+  }
+  return {
+    side:'center',
+    left:Math.max(edge,Math.min(x - width / 2, viewport.width - width - edge)),
+    top:Math.max(edge,Math.min(y - height / 2, viewport.height - height - edge)),
   };
 }
 
@@ -386,10 +496,15 @@ export function normalizeTokenTurnOrder(storedOrder = [], tokens = [], getName =
   const missing = usable.filter(token => !seen.has(token.id)).sort((a, b) => {
     const type = (typeRank[a.type] ?? 9) - (typeRank[b.type] ?? 9);
     if (type) return type;
-    const name = String(getName(a)).localeCompare(String(getName(b)));
+    const name = encounterOrder.compare(String(getName(a)), String(getName(b)));
     return name || String(a.id).localeCompare(String(b.id));
   });
   return [...order, ...missing.map(token => token.id)];
+}
+
+export function tokenBuffLabel(buff) {
+  if (buff.type === 'ca' && Number(buff.bonus)) return 'CA ' + caChange(Number(buff.bonus));
+  return TOKEN_BUFF_VIZ[buff.type]?.label || buff.sortLabel || 'Effet';
 }
 
 export function tokenActiveEffects(token = {}, conditionById = {}, round = 0) {
@@ -406,22 +521,56 @@ export function tokenActiveEffects(token = {}, conditionById = {}, round = 0) {
       turnsLeft: effectTurnsLeft(condition, round),
     };
   });
-  const buffs = (token.buffs || []).filter(active).map(buff => {
+  const buffs = (token.buffs || []).filter(b => !isInnateEffect(b) && active(b)).map(buff => {
     const meta = TOKEN_BUFF_VIZ[buff.type] || {};
     return {
       kind: 'buff',
       key: buff.type || buff.sortLabel || 'buff',
       icon: meta.icon || buff.icon || '✨',
       color: meta.color || buff.color || '#9ca3af',
-      label: meta.label || buff.sortLabel || 'Effet',
+      label: tokenBuffLabel(buff),
       source: buff.sortLabel && meta.label ? buff.sortLabel : '',
-      tone: NEGATIVE_BUFFS.has(buff.type) ? 'negative' : (NEUTRAL_BUFFS.has(buff.type) ? 'neutral' : 'positive'),
+      tone: tokenEffectTone(buff),
       turnsLeft: effectTurnsLeft(buff, round),
+      ...(buff.type === 'dot' || buff.type === 'regen' ? { formula:periodicFormula(buff) } : {}),
     };
   });
   return [...conditions, ...buffs];
 }
 
+// Projection sans jet et sans mutation. Une durée de 1 inclut le tour en cours :
+// le bonus disparaît AVANT le prochain déclenchement périodique.
+export function roundEffects(token, library, round, weapons, traits) {
+  if (summonExpired(token,round+1)) {
+    return [{ label:token.summonKind === 'sentinelle' ? 'Sentinelle' : 'Invocation',
+      turnsLeft:1, next:'Expire', tone:'expiry', due:true }];
+  }
+  const effects = tokenActiveEffects(token, library, round);
+  if (token.summonExpiresAtRound != null && token.summonExpiresAtRound >= round) {
+    effects.push({ label:'Invocation', turnsLeft:token.summonExpiresAtRound - round + 1 });
+  }
+  const lines = effects.map(({ label, key, tone, turnsLeft, source, formula }) => {
+    const expires = turnsLeft === 1;
+    const tick = !expires && formula;
+    let next = turnsLeft == null ? 'Sans durée' : expires ? 'Expire' : `${turnsLeft} tours`;
+    if (tick) next = (key === 'regen' ? 'Soin ' : 'Dégâts ') + formula;
+    return {
+      label:source && formula ? source : source && source !== label ? source + ' · ' + label : label,
+      next, tone:expires ? 'expiry' : tick ? tone : 'neutral',
+      due:!!(expires || tick), turnsLeft,
+    };
+  });
+  for (const { nom, v, blocked } of creatureRegen(token,traits,round)) {
+    if (!(token.hp > 0) || !blocked && token.hp >= (token.maxHp ?? token.hpMax ?? Infinity)) continue;
+    lines.push({ label:nom || 'Régénération naturelle', next:blocked ? 'Bloquée' : `Soin +${v} PV`,
+      tone:blocked ? 'expiry' : 'positive', due:true });
+  }
+  for (const { name, threshold } of pendingRecharges(token.beastRecharge, weapons)) {
+    lines.push({ label:name, next:`Recharge · d6 ≥ ${threshold}`, tone:'neutral', due:true });
+  }
+  return lines.sort((a,b) => Number(b.due) - Number(a.due) || (a.turnsLeft ?? Infinity) - (b.turnsLeft ?? Infinity));
+}
+
 export function tokenEffectsSignature(effects = []) {
-  return effects.map(effect => [effect.kind, effect.key, effect.icon, effect.color, effect.tone, effect.turnsLeft ?? '∞'].join(':')).join('|');
+  return effects.map(effect => [effect.kind, effect.key, effect.icon, effect.color, effect.label, effect.tone, effect.turnsLeft ?? '∞'].join(':')).join('|');
 }

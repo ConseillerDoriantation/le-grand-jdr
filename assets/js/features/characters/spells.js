@@ -20,7 +20,7 @@ import { pickImageFile } from '../../shared/image-upload.js';
 import { panZoomCropHTML, attachPanZoomCrop } from '../../shared/image-crop.js';
 import { resolveSpellModifierStat, usesArmorSetBonuses, usesSpellMastery, lightSpellRadius, getAfflictionMode, getProtectionModes, getProtectionRestoreMode, protectionSplitAllowed, isProtectionMultiMode, protectionRunesFor } from '../../shared/spell-runes.js';
 import { calculateInvocationDerivedStats, getPreparedInvocationActions, INVOCATION_ABILITIES, INVOCATION_DEFAULT_STATS, invocationStatModifier, normalizeInvocationSelection, normalizeInvocationStats } from '../../shared/invocation-stats.js';
-import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, _afflictionStateId } from './spells-calc.js';
+import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellCostText, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, _afflictionStateId } from './spells-calc.js';
 import { ACTION_RUNE, computeSheetLines, renderSheetLines } from '../../shared/spell-sheet-lines.js';
 import { _calcChance, _calcConcentrationDD } from '../../shared/spell-math.js';
 import { RUNE_META, RUNE_GROUPS, spellEmblem, compositionCosts, runeStep, runeTotal, zoneDiagram } from './spell-composition.js';
@@ -2447,7 +2447,7 @@ function _refreshClassicSpellForm() {
     const zoneText = spell.zoneW && spell.zoneH
       ? ` · zone ${spell.zoneW}×${spell.zoneH}` : '';
     preview.innerHTML = `
-      <div><strong>${_esc(action)}</strong><span>${spell.pm} PM</span></div>
+      <div><strong>${_esc(action)}</strong><span>${_esc(spellCostText(spell))}</span></div>
       <p>${_esc(effectText)}</p>
       <small>Portée ${plural(spell.portee, 'case')}${_esc(zoneText)}${spell.classicDuration ? ` · ${plural(spell.classicDuration, 'tour')}` : ' · instantané'}</small>
       ${condition ? `<small>${_esc(`${condition.icon || ''} ${condition.label}`)}${spell.classicStateDC ? ` · JS ${_esc(spell.classicStateSaveStat)} DD ${spell.classicStateDC}` : ''}</small>` : ''}
@@ -5620,8 +5620,7 @@ async function _saveClassicSort(idx, btn = null) {
       _sortModalBaseline = null;
       clearModalCloseGuard();
       closeModal();
-      await onSave(item);
-      showNotif(`Action enregistrée · ${spell.pm} PM`, 'success');
+      if (await onSave(item) !== false) showNotif(`Action enregistrée · ${spellCostText(spell)}`, 'success');
       return true;
     }
 
@@ -5669,7 +5668,7 @@ async function _saveClassicSort(idx, btn = null) {
     _sortModalBaseline = null;
     clearModalCloseGuard();
     closeModal();
-    showNotif(`Sort enregistré · ${spell.pm} PM${isNew && _isNpcSpellHost(character) ? ' · ajouté au Deck' : ''}`, 'success');
+    showNotif(`Sort enregistré · ${spellCostText(spell)}${isNew && _isNpcSpellHost(character) ? ' · ajouté au Deck' : ''}`, 'success');
 
     if (isNew) {
       _sortsSearch = '';
@@ -5866,7 +5865,7 @@ export async function saveSort(idx, btn = null) {
     _sortModalBaseline = null; clearModalCloseGuard();   // désarme la garde avant la fermeture
     closeModal();
     const _setDelta = getArmorSetData(c)?.modifiers?.spellPmDelta || 0;
-    showNotif(`Sort enregistré — ${_effectiveSortPm(newSort, _setDelta)} PM${isNew && _isNpcSpellHost(c) ? ' · ajouté au Deck' : ''}`, 'success');
+    showNotif(`Sort enregistré — ${spellCostText(newSort, _setDelta)}${isNew && _isNpcSpellHost(c) ? ' · ajouté au Deck' : ''}`, 'success');
 
     // ── Sur ajout : s'assure que le nouveau sort soit visible ────────
     if (isNew) {
@@ -5999,8 +5998,7 @@ async function _saveItemSpell() {
     closeModal();
     // 2) Maintenant on déclenche le callback shop pour rafraîchir la section actions
     //    (l'#si-actions-host est de nouveau dans le DOM après la restauration)
-    await cb(item);
-    showNotif(`Action enregistrée — ${newSort.pm} PM`, 'success');
+    if (await cb(item) !== false) showNotif(`Action enregistrée — ${spellCostText(newSort)}`, 'success');
     return true;
   } catch (e) {
     notifySaveError(e);

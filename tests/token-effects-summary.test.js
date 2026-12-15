@@ -22,12 +22,12 @@ test('résume les avantages sans produire de doublons', () => {
     { effects: { attackBy: 'adv', attackAgainst: 'dis' } },
     { effects: { attackBy: 'adv' } },
   ], [
-    { type: 'regen' }, { type: 'ca' }, { type: 'enchantment' },
+    { type: 'regen' }, { type: 'ca', bonus: 3 }, { type: 'enchantment' },
   ]), [
     { label: 'Avantage à ses attaques', tone: 'positive' },
     { label: 'Désavantage contre lui', tone: 'positive' },
     { label: 'Régénère / tour', tone: 'positive' },
-    { label: 'CA bonifiée', tone: 'positive' },
+    { label: 'CA +3', tone: 'positive' },
     { label: 'Arme enchantée', tone: 'positive' },
   ]);
 });

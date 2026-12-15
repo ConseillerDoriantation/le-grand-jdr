@@ -112,6 +112,12 @@ test('visée directe : les restrictions de cible priment sur la portée, dans le
   assert.match(directTargetIssue(attack, enemy, false, 5), /portée/);
   assert.match(directTargetIssue({ portee:0 }, friend, false, 1), /portée/);
   assert.equal(directTargetIssue({ portee:3 }, friend, false, 1), ''); // sans restriction
+  assert.equal(directTargetIssue(buff,enemy,false,1,enemy),'');
+  assert.match(directTargetIssue(buff,friend,false,1,enemy),/alliée/);
+  assert.equal(directTargetIssue(attack,friend,false,1,enemy),'');
+  assert.match(directTargetIssue(attack,enemy,false,1,enemy),/ennemie/);
+  assert.equal(directTargetIssue(buff,friend,false,1,{type:'npc'}),'');
+  assert.equal(directTargetIssue(buff,enemy,true,0,enemy),'');
 });
 
 test('visée sur soi : soins et effets personnels restent distincts des attaques', () => {

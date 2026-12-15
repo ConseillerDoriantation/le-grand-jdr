@@ -12,16 +12,16 @@ import { STATE } from '../../core/state.js';
 import { _esc, _searchIncludes, normalizeImageUrl } from '../../shared/html.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { showNotif } from '../../shared/notifications.js';
-import { getDocData, saveDoc } from '../../data/firestore.js';
-import { db, doc, getDoc, addDoc, setDoc, serverTimestamp } from '../../config/firebase.js';
-import { DICE_SKILLS_STORAGE_KEY, DICE_SKILLS_DEFAULT } from '../../shared/dice-skills.js';
+import { getDocData, subscribeDoc, getLegacyEmotes, saveDoc } from '../../data/firestore.js';
+import { addDoc, setDoc, serverTimestamp } from '../../config/firebase.js';
+import { DICE_SKILLS_STORAGE_KEY, DICE_SKILLS_DEFAULT, normalizeDiceSkills } from '../../shared/dice-skills.js';
 import { bumpSkill, bumpEmote, statsRollContext } from '../../shared/stats.js';
 import { _logGmCol, _reactionRef } from './vtt-refs.js';
 import { _STAT_KEY } from './vtt-constants.js';
 import { sanitizeEmoteName, createEmoteLookup, normalizeEmoteCatalog, resolveEmoteNames } from '../../shared/emote-admin.js';
 import { hasTokenControl, resolveControlledTokenId, resolveVttRollActor, rollActorKey, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import { _live } from './vtt-effective.js';
-import { _vttPublishOptimisticLog } from './vtt-chat.js';
+import { _vttPublishOptimisticLog, _chatMsgs, _renderChatLog } from './vtt-chat.js';
 import {
   _showEmoteBubble, _canControlToken,
   _vttLogTargetFields, _vttTokenIdAtClient, _vttEmoteDropHalo,
@@ -50,9 +50,9 @@ export async function _loadEmotes(current = () => true) {
   if (!current()) return;
   // 2. Fallback : path global world/vtt_emotes (migration ancien stockage)
   try {
-    const snap = await getDoc(doc(db, 'world', 'vtt_emotes'));
+    const legacy = await getLegacyEmotes();
     if (!current()) return;
-    _emotes = normalizeEmoteCatalog(snap.data()?.emotes || []);
+    _emotes = normalizeEmoteCatalog(legacy?.emotes || []);
     if (_emotes.length) console.info('[vtt] emotes chargées depuis le path global (migration)');
   } catch(e) {
     console.warn('[vtt] emotes (global path) :', e.message);
@@ -60,21 +60,18 @@ export async function _loadEmotes(current = () => true) {
   }
 }
 
-// Initialiser immédiatement : localStorage (ordre perso) > défauts
-VS.diceSkills = lsJson.get(DICE_SKILLS_STORAGE_KEY, [...DICE_SKILLS_DEFAULT]);
-
-export async function _loadDiceSkills(current = () => true) {
-  VS.diceSkills = lsJson.get(DICE_SKILLS_STORAGE_KEY, [...DICE_SKILLS_DEFAULT]);
-  try {
-    const data = await getDocData('world', 'dice_skills');
+// Le catalogue est déjà suivi par la session. Une arrivée tardive ou un changement
+// du MJ doit aussi mettre à jour les invitations qui sont déjà dans le journal.
+export function watchDiceSkills(current) {
+  VS.diceSkills = [];
+  return subscribeDoc('world', 'dice_skills', data => {
     if (!current()) return;
-    if (data?.skills?.length) VS.diceSkills = data.skills;
-  } catch { /* garde le cache local */ }
-  if (!current()) return;
-  // Re-render l'inspector si un token est déjà sélectionné.
-  if (VS.selected) _renderInspector(VS.tokens[VS.selected]?.data ?? null);
-  // Le lanceur MJ expose aussi les compétences sans token sélectionné.
-  document.dispatchEvent(new CustomEvent('vtt-roll-history'));
+    VS.diceSkills = normalizeDiceSkills(data?.skills ??
+      lsJson.get(DICE_SKILLS_STORAGE_KEY, DICE_SKILLS_DEFAULT));
+    if (VS.selected) _renderInspector(VS.tokens[VS.selected]?.data ?? null);
+    if (_chatMsgs.some(m => m.checkRequest)) _renderChatLog(_chatMsgs);
+    document.dispatchEvent(new CustomEvent('vtt-roll-history'));
+  });
 }
 
 export function _vttSetRollMode(mode) {
@@ -120,7 +117,7 @@ export function _vttToggleRollHidden() {
   document.dispatchEvent(new CustomEvent('vtt-roll-history'));
 }
 
-export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill') {
+export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill', checkId = null) {
   const ability = kind === 'ability';
   const uid = STATE.user?.uid;
   const { actorId, token: t } = resolveVttRollActor(
@@ -206,6 +203,7 @@ export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill')
       rollRaw: roll, rollMod: mod, rollBonus: bonus,
       rollResult: total,
       rollSkill: skillName, rollStat: stat, rollKind: ability ? 'ability' : 'skill',
+      ...(checkId && !gmOnly && !simulated ? { checkId } : {}),
       rollEquipBonus: equipSkillBonus || 0,
       rollSkillBonus: skillProfBonus || 0,
       rollSkillLevel: _skillLvl || null,
@@ -243,6 +241,7 @@ export async function _vttRollSkill(skillName, stat, explicitId, kind = 'skill')
     VS.rollSimValues = [];
   }
   document.dispatchEvent(new CustomEvent('vtt-roll-history'));
+  return true;
 }
 
 export async function _saveEmotes(list) {

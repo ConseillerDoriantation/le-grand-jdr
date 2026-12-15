@@ -3,6 +3,7 @@
 // exclusivité, l'état visuel du dock et l'alignement de la flèche d'ancrage.
 
 const _panels = new Map();
+let _beforeOpen = null;
 
 const _DOCK_ICONS = {
   rest: '<path d="M12 3.5c1.8 2.6 4 4.2 4 7.2a4 4 0 0 1-8 0c0-1.5.7-2.6 1.6-3.6.2 1.2.8 2 1.6 2.3C10.8 7.7 11.3 5.6 12 3.5z"/><path d="M4.5 20.5 19.5 17M4.5 17l15 3.5"/>',
@@ -47,6 +48,7 @@ export function registerVttSessionDockPanel(key, panelId, triggerSelector, close
 }
 
 export function openVttSessionDockPanel(key) {
+  _beforeOpen?.();
   for (const [otherKey, entry] of _panels) {
     if (otherKey !== key && _isOpen(entry)) entry.close?.();
   }
@@ -70,9 +72,13 @@ export function syncVttSessionDock() {
   arrow.hidden = false;
 }
 
-export function initVttSessionDock() {
+export function initVttSessionDock(beforeOpen) {
+  _beforeOpen = beforeOpen;
   const refresh = () => requestAnimationFrame(syncVttSessionDock);
   window.addEventListener('resize', refresh);
   refresh();
-  return () => window.removeEventListener('resize', refresh);
+  return () => {
+    window.removeEventListener('resize', refresh);
+    if (_beforeOpen === beforeOpen) _beforeOpen = null;
+  };
 }

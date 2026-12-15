@@ -538,15 +538,22 @@ export const bumpBiggestHit   = (charId, name, dmg) => _bumpMaxField(charId, nam
 export const bumpBiggestTaken = (charId, name, dmg) => _bumpMaxField(charId, name, 'biggestTaken', dmg);
 
 // ── Soin direct (ex. tick de Régénération) ───────────────────────────────────
-// Non réversible (un HoT par tour ne se « défait » pas proprement à l'annulation).
-export function bumpHeal(charId, charName, amount) {
-  if (!charId || !(amount > 0)) return;
+// Le premier soin appartient à l'action annulable. Mémoriser le compteur
+// exact à corriger : une annulation peut avoir lieu après la fin de la séance.
+export function healStatsDelta(charId, charName, amount) {
+  if (!charId || !Number.isFinite(amount) || amount <= 0) return null;
   const bucket = _statsBucket();
-  return _queueStats(p => addStatsIncrement(p, { chars: { [charId]: {
+  return { chars: { [charId]: {
     name: charName || '',
     combat: { heal: amount },
     [bucket.field]: { [bucket.key]: { combat: { heal: amount } } },
-  } } }));
+  } } };
+}
+
+// Les soins des rounds suivants restent indépendants de l'action initiale.
+export function bumpHeal(charId, charName, amount) {
+  const delta = healStatsDelta(charId, charName, amount);
+  if (delta) return _queueStats(p => addStatsIncrement(p, delta));
 }
 
 // ── Émote utilisée (par perso) ───────────────────────────────────────────────

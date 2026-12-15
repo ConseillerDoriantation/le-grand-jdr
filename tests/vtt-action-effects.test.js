@@ -1,8 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  planTokenEffect, directTokenUndo, changedFields, reversibleFields, captureCounters, restoreCounters,
+  impactOnSource, linkedSpellResults, planTokenEffect, directTokenUndo, changedFields, reversibleFields, captureCounters, restoreCounters,
 } from '../assets/js/features/vtt/vtt-action-effects.js';
+
+test('annuler une affliction : lier uniquement ses conséquences immédiates pour les bonnes cibles', () => {
+  const parent = {type:'affliction-cast', statsActionId:'sort-a', authorId:'mj', undo:{tokens:{t1:{},t2:{}}}};
+  const base = {authorId:'mj', effectOf:'sort-a', tokenId:'t1', type:'dot-tick', immediate:true};
+  const results = [
+    {...base,id:'a'}, {...base,id:'b',type:'save',tokenId:'t2'}, {...base,id:'c',immediate:false},
+    {...base,id:'d',type:'attack'}, {...base,id:'e',tokenId:'t3'}, {...base,id:'f',authorId:'autre'},
+    {...base,id:'g',effectOf:'sort-b'}, {...base,id:'h',actionUndone:true},
+  ];
+  assert.deepEqual(linkedSpellResults(parent,results).map(x=>x.id),['a','b']);
+  assert.deepEqual(linkedSpellResults({...parent,statsActionId:null},results),[]);
+});
 
 test('une attaque sans coût ne restitue pas les jauges du lanceur ni les états sans rapport', () => {
   const before = Object.freeze({hp:18,pm:8,conditions:[{id:'foo'}],combatHpEstimate:{hp:9}});
@@ -24,6 +36,24 @@ test('une action de déplacement intermédiaire ne cache pas une modification ul
   assert.equal(reversibleFields(before,{hp:10,pm:5},later),null);
   assert.deepEqual(reversibleFields(before,{hp:16,pm:5,buffs:[{id:'b'}]},later),{hp:20});
   assert.deepEqual(reversibleFields({pm:8},{pm:6},[{hp:10}]),{pm:8});
+});
+
+test('retirer le poison sans toucher à une protection posée plus tard, même après remise en ordre des champs', () => {
+  const buff = {type:'dot',sortLabel:'Poison',expiresAtRound:4};
+  const guard = {type:'ca',bonus:3};
+  const change = changedFields({buffs:[]},{buffs:[buff]});
+  const now = {buffs:[{expiresAtRound:4,sortLabel:'Poison',type:'dot'},guard]};
+  assert.deepEqual(reversibleFields(change,now,[{buffs:[buff]}]).buffs,[guard]);
+  assert.equal(reversibleFields(change,{buffs:[{...buff,expiresAtRound:8},guard]},[]),null);
+  assert.equal(reversibleFields(change,{buffs:[guard]},[]),null);
+});
+
+test('rétablir la durée d’un état remplacé sans effacer un autre état', () => {
+  const old = {id:'aveugle',expiresAtRound:3}, updated = {...old,expiresAtRound:7};
+  const other = {id:'prone'};
+  const change = changedFields({conditions:[old]},{conditions:[updated]});
+  assert.deepEqual(reversibleFields(change,{conditions:[updated,other]},[]).conditions,[old,other]);
+  assert.deepEqual(changedFields({conditions:[other,old]},{conditions:[old,other]}),{});
 });
 
 test('éclairage sur soi : effet et contrôle du pion ont des autorisations distinctes pour le joueur', () => {
@@ -70,4 +100,13 @@ test('une nouvelle utilisation et les champs étrangers à une technique sont pr
   assert.deepEqual(restoreCounters(after,counters,session),{beastCombatUses:{},beastRecharge:{}});
   assert.deepEqual(restoreCounters({...after,beastCombatUses:{x:2}},counters,session),{beastRecharge:{}});
   assert.deepEqual(restoreCounters(after,[{field:'hp',key:'x',scope:2,after:1,previous:7}],session),{});
+});
+
+test('drain puis riposte : plafonds réels, potentiel public distinct', () => {
+  const hp = { current:59, max:60 };
+  assert.deepEqual(impactOnSource(hp,6,9), {
+    next:51, effects:{drain:{amount:6, applied:1}, riposte:{amount:9, applied:9}},
+  });
+  assert.equal(impactOnSource(hp,0,70).effects.riposte.applied,59);
+  assert.equal(impactOnSource({current:62,max:60},6,0).next,62);
 });

@@ -1,3 +1,5 @@
+import { targetCampIssue } from './vtt-attack-rules.js';
+
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
 const keyOf = (c, r) => `${c},${r}`;
@@ -326,10 +328,10 @@ export function rangeContour(cellKeys) {
 
 // Le choix d'une cible et celui d'une action sont interchangeables. Ces règles
 // concernent les cibles directes : une zone se vérifie sur son point de pose.
-export function directTargetIssue(option, target, self, distance) {
+export function directTargetIssue(option, target, self, distance, source) {
   if (option.targetSelf) return '';
-  if (option.friendlyOnly && target.type === 'enemy') return 'Cette action nécessite une cible alliée.';
-  if (option.hostileOnly && target.type !== 'enemy') return 'Cette action nécessite une cible ennemie.';
+  const issue = targetCampIssue(option,source || (self ? target : null),target);
+  if (issue) return issue;
   if (self && !(option.friendlyOnly || option.isHeal || option.isRegen || option.isEnchant
     || option.isCaSort || option.isUtil || option._itemAction)) {
     return 'Choisis une autre cible que le lanceur.';

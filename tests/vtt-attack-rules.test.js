@@ -1,7 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from '../assets/js/features/vtt/vtt-attack-rules.js';
+import { classicImpact, attackRollHitsTarget, canTargetZoneToken, gridDistanceForRange, receivesOffensiveDamageBonus } from '../assets/js/features/vtt/vtt-attack-rules.js';
+
+test('l’effet classique explicite ne dépend pas des anciens types ou du noyau', () => {
+  const spell = { designMode:'classic', classicEffect:'damage', degats:'1d6' };
+  assert.equal(classicImpact(spell), 'damage');
+  assert.equal(classicImpact({ ...spell, types:['utilitaire'] }), 'damage');
+  assert.equal(classicImpact({ ...spell, classicEffect:'heal', soin:'1d4+1', types:['offensif'] }), 'heal');
+  assert.equal(classicImpact({ ...spell, degats:'   ' }), null);
+  assert.equal(classicImpact({ ...spell, designMode:'runes' }), null);
+  assert.equal(classicImpact({ ...spell, classicEffect:'utility' }), null);
+});
 
 test('Renforcé s’applique à l’attaque de base d’une invocation', () => {
   assert.equal(receivesOffensiveDamageBonus({ id:'summon_attack', actionType:'action' }), true);
@@ -45,6 +55,20 @@ test('le ciblage de zone conserve la scène, la visibilité et les filtres des a
   assert.equal(canTargetZoneToken(target, { hostileOnly: true }, context), true);
   assert.equal(canTargetZoneToken({ ...target, visible: false }, {}, context), false);
   assert.equal(canTargetZoneToken({ ...target, pageId: 'other' }, heal, { ...context, isCaster: true }), false);
+});
+
+test('Le camp d’une zone se lit depuis la créature et non le MJ qui la contrôle', () => {
+  const source = {type:'enemy',pageId:'s',visible:true};
+  const context = {source,isCaster:false,isAdmin:true,pageId:'s'};
+  const heal = {isHeal:true,friendlyOnly:true};
+  assert.ok(canTargetZoneToken({...source},heal,context));
+  assert.equal(canTargetZoneToken({...source},{hostileOnly:true},context),false);
+  for (const type of ['player','npc']) {
+    assert.equal(canTargetZoneToken({...source,type},heal,context),false);
+    assert.ok(canTargetZoneToken({...source,type},{hostileOnly:true},context));
+    assert.ok(canTargetZoneToken({...source,type},{},context));
+  }
+  assert.equal(canTargetZoneToken(source,{hostileOnly:true,isHeal:true},{...context,isCaster:true}),false);
 });
 
 test('une invocation à portée 1 accepte les huit cases adjacentes', () => {

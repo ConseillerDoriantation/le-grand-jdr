@@ -30,7 +30,7 @@ import {
 import { inventoryHistoryPayload, makeInventoryHistoryEntry } from '../shared/inventory-history.js';
 import {
   _getTraits, _getBaseTraits, _getAddedTraits,
-  syncEquipmentAfterInventoryMutation, buildEquippedItemFromInventory, formatWeaponDamageText, resolveEquippedInventoryIndices,
+  syncInventoryLoadouts, equippedBuildNames, buildEquippedItemFromInventory, formatWeaponDamageText, resolveEquippedInventoryIndices,
 } from '../shared/equipment-utils.js';
 import { loadUpgradeSettings, getUpgradeSettings, rarityCapFor } from '../shared/upgrade-settings.js';
 import { getVisibleCharacters } from '../shared/character-state.js';
@@ -712,7 +712,9 @@ function _renderOperationPanel(item, invIndex, c, cat, onlyType = '') {
     const preview = dismantlePreview(item, s, getCraftSettings());
     const extractAll = s.trait.extractAllTraits;
     const selectable = preview.recoveredTraits;
+    const names = equippedBuildNames(c, invIndex);
     return `<section class="art-op-panel is-danger"><header><span><small>Démontage définitif</small><strong>${_esc(item.nom || 'Objet')}</strong></span>${close}</header>
+      ${names.length ? `<p class="art-op-warning">Retiré de : ${_esc(names.join(', '))}</p>` : ''}
       <div class="art-dis-preview"><div><b>Récupéré</b>${preview.materials.map(req => `<span>⬡ ${req.quantite}× ${_esc(STORE.shopItems.find(x => x.id === req.itemId)?.nom || 'matériau')}</span>`).join('') || '<span>Aucun matériau</span>'}${selectable.map(name => extractAll || selectable.length === 1
         ? `<span>${_shopIcon('gem')} ${_esc(name)}</span>`
         : `<label><input type="radio" name="art-dis-trait" data-change="_artisanDismantleTrait" value="${_esc(name)}" ${op.trait === name ? 'checked' : ''}>${_esc(name)}</label>`).join('')}</div>
@@ -1206,8 +1208,7 @@ function _renderRecycleSection(item, invIndex, cat, c) {
 
 // ── Détruire : si plusieurs traits et !extractAllTraits, demander lequel ──
 async function _artisanDestroyStart(invIndex) {
-  STORE.operation = { type: 'dismantle', invIndex, trait: null };
-  _renderArtisanModal();
+  _beginArtisanOperation({ type: 'dismantle', invIndex, trait: null });
 };
 
 function _artisanDestroyConfirm(invIndex, traitName) {
@@ -1247,7 +1248,9 @@ async function _artisanDoDestroy(invIndex, traitsToExtract) {
     }
   }
 
-  // 2) Supprimer l'item de l'inventaire puis ajouter les matériaux récupérés.
+  // Résoudre les positions dans le sac d’origine, avant de décaler ses index.
+  const sync = syncInventoryLoadouts(c, [invIndex]);
+  if (sync.builds) c.builds = sync.builds;
   const inv = [...(c.inventaire || [])];
   inv.splice(invIndex, 1);
   c.inventaire = inv.concat(returned);
@@ -1255,8 +1258,7 @@ async function _artisanDoDestroy(invIndex, traitsToExtract) {
   STORE.operation = null;
   STORE.section = '';
 
-  // 3) Sync équipement (décale les sourceInvIndex)
-  const sync = syncEquipmentAfterInventoryMutation(c, [invIndex]);
+  // Les builds qui utilisaient cet exemplaire perdent la pièce, pas sa voisine.
   c.equipement = sync.equipement;
   c.statsBonus = sync.statsBonus;
 
@@ -1345,8 +1347,7 @@ function _artisanOverwriteStart(invIndex, oldTraitName) {
     showNotif('Aucun fragment compatible dans le sac.', 'error');
     return;
   }
-  STORE.operation = { type: 'trait', invIndex, oldTrait: oldTraitName, fragment: null };
-  _renderArtisanModal();
+  _beginArtisanOperation({ type: 'trait', invIndex, oldTrait: oldTraitName, fragment: null });
 };
 
 async function _artisanOverwriteConfirm(invIndex, oldTraitName, newFragmentName) {
@@ -1506,6 +1507,23 @@ function _artisanSelectCompatible(category) {
   _renderArtisanModal();
 }
 
+// Un autre écran peut réordonner le sac depuis l’ouverture de la confirmation.
+// Ne jamais appliquer le démontage à la nouvelle pièce qui occupe l’index.
+function _artisanOperationKey({ type, invIndex }) {
+  const c = _getActiveArtisanChar();
+  const item = c?.inventaire?.[invIndex];
+  if (!item) return null;
+  return JSON.stringify([STATE.adventure?.id, c.id, item,
+    type === 'dismantle' ? equippedBuildNames(c, invIndex) : null]);
+}
+
+function _beginArtisanOperation(operation) {
+  const key = _artisanOperationKey(operation);
+  if (!key) return;
+  STORE.operation = { ...operation, key };
+  _showArtisanConfirmation();
+}
+
 function _showArtisanConfirmation() {
   _renderArtisanModal();
   const panel = document.getElementById('art-inline-workbench')?.querySelector('.art-op-panel');
@@ -1535,22 +1553,19 @@ function _artisanTraitPanel(invIndex, oldTrait = '', fragment = '') {
   STORE.pane = 'workbench';
   STORE.section = 'traits';
   STORE.activeItemIndex = invIndex;
-  STORE.operation = { type: 'trait', invIndex, oldTrait: oldTrait || null, fragment: fragment || null };
-  _showArtisanConfirmation();
+  _beginArtisanOperation({ type: 'trait', invIndex, oldTrait: oldTrait || null, fragment: fragment || null });
 }
 
 function _artisanStatPanel(invIndex, kind, stat, cost) {
   STORE.activeItemIndex = invIndex;
   STORE.section = 'stats';
-  STORE.operation = { type: 'stat', invIndex, kind, stat, cost: parseInt(cost, 10) || 0 };
-  _showArtisanConfirmation();
+  _beginArtisanOperation({ type: 'stat', invIndex, kind, stat, cost: parseInt(cost, 10) || 0 });
 }
 
 function _artisanDismantlePanel(invIndex) {
   STORE.activeItemIndex = invIndex;
   STORE.section = 'dismantle';
-  STORE.operation = { type: 'dismantle', invIndex, trait: null };
-  _showArtisanConfirmation();
+  _beginArtisanOperation({ type: 'dismantle', invIndex, trait: null });
 }
 
 function _artisanOperationFragment(name) {
@@ -1573,6 +1588,11 @@ function _artisanCloseOperation() {
 async function _artisanConfirmOperation() {
   const op = STORE.operation;
   if (!op) return;
+  if (op.key !== _artisanOperationKey(op)) {
+    _artisanCloseOperation();
+    showNotif('Ton équipement a changé. Vérifie la pièce avant de confirmer.', 'warning');
+    return;
+  }
   if (op.type === 'trait') {
     if (!op.fragment) return;
     if (op.oldTrait) await _artisanOverwriteConfirm(op.invIndex, op.oldTrait, op.fragment);

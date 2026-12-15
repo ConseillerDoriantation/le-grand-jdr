@@ -20,7 +20,6 @@ export const _gmPlanRef     = (id)  => doc(db, `adventures/${aid()}/vttGmPlans/$
 export const _tokRef        = (id)  => doc(db, `adventures/${aid()}/vttTokens/${id}`);
 export const _chrRef        = (id)  => doc(db, `adventures/${aid()}/characters/${id}`);
 export const _npcRef        = (id)  => doc(db, `adventures/${aid()}/npcs/${id}`);
-export const _bstTrackerRef = (uid) => doc(db, `adventures/${aid()}/bestiary_tracker/${uid}`);
 export const _logCol        = ()    => collection(db, `adventures/${aid()}/vttLog`);
 // Jets cachés du MJ : sous-collection séparée, lisible/écrivable par le seul MJ
 // (règles Firestore isAdvAdmin) → secret réel, pas un filtre client.

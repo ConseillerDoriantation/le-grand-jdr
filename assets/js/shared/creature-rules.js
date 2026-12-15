@@ -360,18 +360,29 @@ export function beastChargeTrait(traits) {
   return null;
 }
 
-// Avertissements de configuration d'une arme naturelle (effets à l'impact qui ne
-// pourront jamais se déclencher) : un rider `double` sur une arme à un seul dé de
-// dégâts (pas de paire possible), ou un rider `critique`/`marge` sur une arme à touche
-// automatique (pas de d20 → ni critique ni marge). Renvoie `[{ key, lbl }]`.
+// Une seule explication pour les alertes du registre et la simulation en direct.
+export function attackTriggerIssue(when, diceCount, automatic) {
+  if (when === 'double' && diceCount < 2) {
+    return { key:'rider_double', reason:'un double demande au moins deux dés de dégâts' };
+  }
+  if (when === 'max' && !diceCount) {
+    return { key:'rider_max', reason:'le maximum demande un dé de dégâts' };
+  }
+  if (automatic && (when === 'critique' || when === 'marge')) {
+    return { key:'rider_autohit', reason:when === 'critique'
+      ? 'pas de critique avec un toucher automatique'
+      : 'pas de marge sans jet de toucher' };
+  }
+  return null;
+}
+
 export function beastAttackRiderWarnings(arme) {
-  const out = [];
-  if (!arme || !Array.isArray(arme.effets) || !arme.effets.length) return out;
+  if (!Array.isArray(arme?.effets) || !arme.effets.length) return [];
   const nDice = parseDice(arme.degats).dice.length;
-  const nom = arme.nom || 'Arme';
+  const out = [];
   for (const r of arme.effets) {
-    if (r?.quand === 'double' && nDice < 2) out.push({ key: 'rider_double', lbl: `${nom} : un seul dé, jamais de double` });
-    if ((r?.quand === 'critique' || r?.quand === 'marge') && arme.toucherAuto) out.push({ key: 'rider_autohit', lbl: `${nom} : touche auto, l’effet ne part jamais` });
+    const issue = attackTriggerIssue(r?.quand,nDice,arme.toucherAuto);
+    if (issue) out.push({ key:issue.key, lbl:`${arme.nom || 'Attaque'} : ${issue.reason}` });
   }
   return out;
 }
@@ -433,16 +444,42 @@ export const PROFILS = [
   { lbl: 'Aucun' },
 ];
 
-// Gabarits d'arme naturelle : créent une attaque jouable en un clic. `a` suit la forme
-// de données de l'app (`damageTypeId`, `portee` texte, `usage`). L'appelant replie
-// `damageTypeId` sur un type existant si absent de la base.
+/** Les anciens enregistrements sans identifiant sont référencés par leur
+ * indice dans les carnets. N'écrit rien quand le MJ ouvre la créature. */
+export function ensureAttackIds(attacks) {
+  const used = new Set();
+  for (const [i, a] of attacks.entries()) {
+    let id = String(a.id || '');
+    if (!id || used.has(id)) {
+      id = `idx_${i}`;
+      while (used.has(id)) id += '_';
+    }
+    a.id = id;
+    used.add(id);
+  }
+  return attacks;
+}
+
+/** Avant armesNaturelles, la formule contenait déjà tous les bonus. */
+export function legacyAttacks(creature) {
+  if (creature.armesNaturelles?.length || !Array.isArray(creature.attaques)) return [];
+  return creature.attaques.flatMap((a, i) => a?.degats ? [{
+    ...a, id:`idx_${i}`, nom:a.nom || `Attaque ${i+1}`, degats:String(a.degats),
+    degatsStat:'none', degatsFlat:0, toucherStat:'none', toucherAuto:false,
+    toucherFlat:parseInt(a.toucher) || 0, portee:parseInt(a.portee) || 1,
+    damageTypeId:a.damageTypeId || 'physique', format:a.format || 'physique',
+    info:a.info || a.effet || '',
+  }] : []);
+}
+
+// Gabarits : portée en cases (comme la table), ou contact.
 export const ARMES_TPL = [
   { lbl: 'Griffes',    a: { nom: 'Griffes', degats: '1d6', degatsStat: 'force', toucherStat: 'force', portee: 'contact', format: 'physique', damageTypeId: 'tranchant' } },
   { lbl: 'Morsure',    a: { nom: 'Morsure', degats: '1d8', degatsStat: 'force', toucherStat: 'force', portee: 'contact', format: 'physique', damageTypeId: 'perforant' } },
   { lbl: 'Écrasement', a: { nom: 'Écrasement', degats: '2d6', degatsStat: 'force', toucherStat: 'force', portee: 'contact', format: 'physique', damageTypeId: 'contondant' } },
-  { lbl: 'Souffle',    a: { nom: 'Souffle', degats: '3d6', degatsStat: 'constitution', toucherAuto: true, portee: 'cône 6 m', format: 'magique', damageTypeId: 'feu', usage: { k: 'recharge', v: 5 } } },
-  { lbl: 'Projectile', a: { nom: 'Crachat', degats: '1d6', degatsStat: 'dexterite', toucherStat: 'dexterite', portee: '18 m', format: 'physique', damageTypeId: 'acide' } },
-  { lbl: 'Décharge',   a: { nom: 'Décharge arcanique', degats: '2d6', degatsStat: 'intelligence', toucherStat: 'intelligence', portee: '12 m', format: 'magique', damageTypeId: 'force' } },
+  { lbl: 'Souffle',    a: { nom: 'Souffle', degats: '3d6', degatsStat: 'constitution', toucherAuto: true, portee: 6, format: 'magique', damageTypeId: 'feu', usage: { k: 'recharge', v: 5 } } },
+  { lbl: 'Projectile', a: { nom: 'Crachat', degats: '1d6', degatsStat: 'dexterite', toucherStat: 'dexterite', portee: 18, format: 'physique', damageTypeId: 'acide' } },
+  { lbl: 'Décharge',   a: { nom: 'Décharge arcanique', degats: '2d6', degatsStat: 'intelligence', toucherStat: 'intelligence', portee: 12, format: 'magique', damageTypeId: 'force' } },
 ];
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -468,20 +505,16 @@ export function parseDice(f) {
 }
 // Probabilité qu'au moins deux dés de tailles `sizes` tombent sur la même face.
 export function pDouble(sizes) {
-  const n = sizes.length; if (n < 2) return 0;
-  if (sizes.every(s => s === sizes[0])) {
-    const m = sizes[0]; if (n > m) return 1;
-    let p = 1; for (let i = 0; i < n; i++) p *= (m - i) / m; return 1 - p;
+  if (sizes.length < 2) return 0;
+  // Du plus petit au plus grand dé : si les i faces précédentes sont distinctes,
+  // elles sont toutes possibles sur le suivant. Il reste donc taille − i choix.
+  const sorted = [...sizes].sort((a, b) => a - b);
+  let distinct = 1;
+  for (let i = 1; i < sorted.length; i++) {
+    if (i >= sorted[i]) return 1;
+    distinct *= (sorted[i] - i) / sorted[i];
   }
-  const total = sizes.reduce((a, s) => a * s, 1);
-  if (total > 2e5) {
-    let hit = 0;
-    for (let t = 0; t < 20000; t++) { const seen = new Set(); for (const s of sizes) { const v = 1 + Math.floor(Math.random() * s); if (seen.has(v)) { hit++; break; } seen.add(v); } }
-    return hit / 20000;
-  }
-  let distinct = 0; const used = new Set();
-  const rec = (i) => { if (i === n) { distinct++; return; } for (let v = 1; v <= sizes[i]; v++) { if (used.has(v)) continue; used.add(v); rec(i + 1); used.delete(v); } };
-  rec(0); return 1 - distinct / total;
+  return 1 - distinct;
 }
 export const pMax = (sizes) => sizes.length ? 1 - sizes.reduce((a, s) => a * (s - 1) / s, 1) : 0;
 

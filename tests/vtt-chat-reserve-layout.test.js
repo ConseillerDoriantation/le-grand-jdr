@@ -205,8 +205,11 @@ test('le jet automatique de concentration ne répète pas Maintenu ou Rompu', ()
   assert.match(renderer, /badges:badge/);
 });
 
-test('les invocations utilisent le nouveau pied et les jets de compétence restent compacts', () => {
-  assert.match(chat, /const footer = undo[\s\S]*?vtt-log-footer/);
+test('invocations et afflictions ont le même pied, les jets de compétence restent compacts', () => {
+  const footer = chat.slice(chat.indexOf('const _undoFooter ='), chat.indexOf('const _entry ='));
+  assert.match(footer, /_undoBtn\(m\)[\s\S]*?vtt-log-footer/);
+  const casts = chat.slice(chat.indexOf('const renderCast ='), chat.indexOf('const renderTest ='));
+  assert.equal(casts.match(/_undoFooter\(m\)/g)?.length, 2);
   assert.match(chat, /vtt-log--skill-roll/);
   assert.match(chat, /vtt-log-skill-summary/);
   assert.match(css, /\.vtt-log--skill-roll\s*\{[\s\S]*?padding:\s*7px\s+9px\s+8px/);

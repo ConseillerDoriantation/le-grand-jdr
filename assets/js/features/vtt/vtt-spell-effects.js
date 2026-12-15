@@ -18,10 +18,10 @@ import { updateDoc, serverTimestamp } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _tokRef } from './vtt-refs.js';
 import { _live, _scaledEnchantConditionFields } from './vtt-effective.js';
-import { _vttPublishOptimisticLog } from './vtt-chat.js';
+import { createSpellJournal, _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _vttPickAggroHolder, etatResistanceEntry } from './vtt-conditions.js';
-import { bumpHeal } from '../../shared/stats.js';
-import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _savingThrowRollMode, _rollDiceDetailed, _setHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
+import { applyStatsDelta, healStatsDelta } from '../../shared/stats.js';
+import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _savingThrowRollMode, _rollDiceDetailed, _setHp, _resolvedTokenHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
 
 /** Applique les buffs d'enchantement (mode Dégâts arme OU mode État sur allié). */
 export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
@@ -175,7 +175,16 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
 // Libellé d'une faiblesse d'élément (« Faiblesse Lumière »).
 const _weakLbl = (elementId) => `Faiblesse ${(VS.damageTypes || []).find(t => t.id === elementId)?.label || 'élément'}`;
 
-export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null, statsDelta = null } = {}) {
+export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null, statsDelta = null, journal = null } = {}) {
+  const effects = journal || createSpellJournal();
+  try {
+    await applyAfflictions(srcId, targetIds, opt, undo, statsDelta, effects);
+  } finally {
+    if (!journal) await effects.commit();
+  }
+}
+
+async function applyAfflictions(srcId, targetIds, opt, undo, statsDelta, journal) {
   const aff = opt.mods?.affliction; if (!aff) return;
   const shared = _buffShared(opt, srcId);
   const statShortStr = _STAT_SHORT[aff.saveStat] || aff.saveStat;
@@ -195,7 +204,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
     const td = VS.tokens[tid]?.data;
     return td ? (_live(td).displayName ?? td.name) : '?';
   }).join(', ');
-  const castLogWrite = _vttPublishOptimisticLog({
+  journal.add({
     type: 'affliction-cast',
     ...(opt?._statsActionId ? { statsActionId: opt._statsActionId } : {}),
     statsExcluded: opt?.countInStats === false || opt?._simulatedAction === true,
@@ -214,11 +223,11 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
                ? `💢 ${_weakLbl(aff.element)}`
                : mode === 'etat' && aff.etatId && CONDITION_BY_ID[aff.etatId]
                ? `${CONDITION_BY_ID[aff.etatId].icon} ${CONDITION_BY_ID[aff.etatId].label}${aggroName ? ` → ${aggroName}` : ''}`
-               : `🩸 DoT ${dotFormula}/tour`,
+               : `${dotFormula} dégâts par tour`,
     createdAt: serverTimestamp(),
-  }).catch(() => {});
+  });
 
-  const targetWrites = Promise.all(targetIds.map(async tid => {
+  await Promise.all(targetIds.map(async tid => {
     const td = VS.tokens[tid]?.data; if (!td) return;
     const saveMod = _tokenStatMod(td, aff.saveStat);
     // Maîtrise d'état de la CIBLE (fiche → onglet Capacités) : immunité = résiste
@@ -249,8 +258,16 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
     if (!success) {
       const _lr = _beastLegendaryResistSave(td);
       if (_lr.flipped) {
+        if (_lr.patch) {
+          try {
+            await updateDoc(_tokRef(tid), _lr.patch);
+          } catch (error) {
+            console.warn('[vtt] Résistance légendaire', error);
+            showNotif('Résistance non enregistrée. Vérifie la cible avant de reprendre.', 'error');
+            return;
+          }
+        }
         success = true;
-        await updateDoc(_tokRef(tid), _lr.patch).catch(() => {});
         showNotif(`${_lr.note} — ${_live(td).displayName ?? td.name} résiste`, 'info');
       }
     }
@@ -269,10 +286,11 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
         const l = CONDITION_BY_ID[aff.etatId];
         return `${l.icon} ${l.label}${aggroName ? ` → ${aggroName}` : ''}`;
       }
-      return `🩸 DoT ${dotFormula}/tour`;
+      return `${dotFormula} dégâts par tour`;
     })();
-    void _vttPublishOptimisticLog({
+    journal.add({
       type: 'save',
+      ...(opt._statsActionId ? { effectOf:opt._statsActionId } : {}),
       statsExcluded: opt?.countInStats === false || opt?._simulatedAction === true,
       statsSource: opt?._itemAction ? 'item' : 'spell',
       authorId: STATE.user?.uid || null,
@@ -287,7 +305,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
       rollMode: effMode || 'normal', total: tot, dd: aff.dd,
       passed: success, immune: _immune,
       createdAt: serverTimestamp(),
-    }).catch(() => {});
+    });
 
     if (success) {
       showNotif(_immune
@@ -382,7 +400,7 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
     } catch (err) {
       _vttPatchTokenOptimistically(tid, { buffs: previousBuffs });
       console.error('[VTT] DoT non appliqué :', err);
-      showNotif(`⚠️ ${tgtName} : échec d'application du DoT (${err?.message || err})`, 'error');
+      showNotif(`${tgtName} : les dégâts périodiques n’ont pas été enregistrés.`, 'error');
       return;
     }
 
@@ -390,18 +408,20 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
     const det = _rollDiceDetailed(dotFormula);
     if (det.total > 0) {
       const lT = _live(td);
-      const curHp = lT.displayHp ?? td.hp ?? 20;
-      const newHp = Math.max(0, curHp - det.total);
+      const vitals = _resolvedTokenHp(td);
+      if (!vitals) return showNotif(`${tgtName} : PV indisponibles, dégâts immédiats non appliqués.`, 'error');
+      const newHp = Math.max(0, vitals.current - det.total);
       let hpApplied = true;
-      await _setHp(td, newHp).catch(err => {
+      await _setHp(vitals.token, newHp).catch(err => {
         hpApplied = false;
         console.error('[VTT] DoT tick immédiat : HP non appliqués', err);
-        showNotif(`⚠️ ${tgtName} : tick de DoT non appliqué (${err?.code || err?.message || 'permissions ?'})`, 'error');
+        showNotif(`${tgtName} : les dégâts immédiats n’ont pas été enregistrés.`, 'error');
       });
       if (!hpApplied) return;
       // Log du tick immédiat (cohérent avec le tick de round suivant)
-      await _vttPublishOptimisticLog({
+      journal.add({
         type: 'dot-tick',
+        ...(opt._statsActionId ? { effectOf:opt._statsActionId } : {}),
         statsExcluded: opt?.countInStats === false || opt?._simulatedAction === true,
         statsSource: opt?._itemAction ? 'item' : 'spell',
         authorId: STATE.user?.uid || null,
@@ -409,20 +429,19 @@ export async function _vttApplyAfflictions(srcId, targetIds, opt, { undo = null,
         tokenName: tgtName,
         characterImage: lT.displayImage || null,
         ..._vttLogTargetFields(td),
-        rolls: [{ formula: dotFormula, rolled: det.total, rolledDice: det.rolls, mod: det.mod, sides: det.sides, sortLabel: opt.label || 'DoT' }],
-        total: det.total, newHp, hpMax: lT.displayHpMax ?? 20,
+        rolls: [{ formula: dotFormula, rolled: det.total, rolledDice: det.rolls, mod: det.mod, sides: det.sides, sortLabel: opt.label || 'Dégâts périodiques' }],
+        total: det.total, newHp, hpMax: vitals.max,
         immediate: true,
         createdAt: serverTimestamp(),
-      }).catch(() => {});
-      showNotif(`🩸 ${tgtName} : DoT ${dotFormula} → ${det.total} dégâts (proc cast)`, 'success');
+      });
+      showNotif(`${tgtName} : −${det.total} PV maintenant, puis ${dotFormula} dégâts par tour.`, 'success');
     } else {
-      showNotif(`🩸 ${tgtName} : DoT ${dotFormula}/tour · ${rollStr} (échec)`, 'success');
+      showNotif(`${tgtName} : ${dotFormula} dégâts par tour · ${rollStr} (échec)`, 'success');
     }
   }));
-  await Promise.all([castLogWrite, targetWrites]);
 }
 
-export async function _vttApplyRegeneration(srcId, targetIds, opt) {
+export async function _vttApplyRegeneration(srcId, targetIds, opt, publish = _vttPublishOptimisticLog) {
   const regen = opt.mods?.regeneration;
   if (!regen) return;
   const _caster = VS.tokens[srcId]?.data;   // soigneur (pour les stats de soin)
@@ -440,34 +459,43 @@ export async function _vttApplyRegeneration(srcId, targetIds, opt) {
     const previousBuffs = td.buffs || [];
     const nextBuffs = [...existing, newBuff];
     _vttPatchTokenOptimistically(tid, { buffs: nextBuffs });
-    await updateDoc(_tokRef(tid), { buffs: nextBuffs }).catch(error => {
+    try {
+      await updateDoc(_tokRef(tid), { buffs: nextBuffs });
+    } catch (error) {
       _vttPatchTokenOptimistically(tid, { buffs: previousBuffs });
-      console.error('[VTT] Régénération non appliquée :', error);
-    });
+      console.warn('[VTT] Régénération non appliquée', error);
+      showNotif(`${_live(td).displayName || td.name} : régénération non enregistrée.`, 'error');
+      return;
+    }
     const lT = _live(td);
     const name = lT.displayName ?? td.name;
     showNotif(`💚 ${name} : Régénération ${newBuff.formula}/tour`, 'success');
 
     const det = _rollDiceDetailed(newBuff.formula);
     if (det.total <= 0) return;
-    const curHp = lT.displayHp ?? td.hp ?? 20;
-    const hpMax = lT.displayHpMax ?? 20;
+    const vitals = _resolvedTokenHp(td);
+    if (!vitals) return showNotif(`${name} : PV indisponibles, soin immédiat non appliqué.`, 'error');
+    const { current:curHp, max:hpMax } = vitals;
     const newHp = Math.min(hpMax, curHp + det.total);
     const effectiveHeal = Math.max(0, newHp - curHp);
     if (effectiveHeal <= 0) return;
     let hpApplied = true;
-    await _setHp(td, newHp).catch(err => {
+    await _setHp(vitals.token, newHp).catch(err => {
       hpApplied = false;
       console.error('[VTT] Régénération tick immédiat : HP non appliqués', err);
-      showNotif(`⚠️ ${name} : tick de Régénération non appliqué (${err?.code || err?.message || 'permissions ?'})`, 'error');
+      showNotif(`${name} : le soin immédiat n’a pas été enregistré.`, 'error');
     });
     if (!hpApplied) return;
     // Statistiques : soin réel attribué au soigneur (proc immédiat de Régénération).
     const _healCharId = _caster?.characterId || _caster?.summonOwnerCharId || null;
-    if (_healCharId && opt?.countInStats !== false && !opt?._simulatedAction) bumpHeal(_healCharId, _caster.name, effectiveHeal);
-    await _vttPublishOptimisticLog({
+    const statsDelta = opt?.countInStats === false || opt?._simulatedAction
+      ? null : healStatsDelta(_healCharId, _caster?.name, effectiveHeal);
+    if (statsDelta) applyStatsDelta(statsDelta, +1);
+    await publish({
       type: 'dot-tick',
+      ...(opt._statsActionId ? { effectOf:opt._statsActionId } : {}),
       isHeal: true,
+      ...(statsDelta && opt._statsActionId ? { statsDelta } : {}),
       statsExcluded: opt?.countInStats === false || opt?._simulatedAction === true,
       statsSource: opt?._itemAction ? 'item' : 'spell',
       authorId: STATE.user?.uid || null,
@@ -479,7 +507,7 @@ export async function _vttApplyRegeneration(srcId, targetIds, opt) {
       total: effectiveHeal, rolledTotal: det.total, newHp, hpMax,
       immediate: true,
       createdAt: serverTimestamp(),
-    }).catch(() => {});
-    showNotif(`💚 ${name} : Régénération ${newBuff.formula} → +${effectiveHeal} PV (proc cast)`, 'success');
+    });
+    showNotif(`${name} : +${effectiveHeal} PV par régénération.`, 'success');
   }));
 }

@@ -699,7 +699,7 @@ function _initSidebar() {
   });
   document.addEventListener('app:page-changed', ({ detail }) => {
     const page = detail.page;
-    const label = { dashboard: 'Tableau de bord', vtt: 'Table virtuelle' }[page]
+    const label = { dashboard: 'Tableau de bord', vtt: 'Table virtuelle', histoire: 'Scénario MJ' }[page]
       || _navRegistry()[page]?.label || 'Grimorium';
     document.getElementById('workspace-title').textContent = label;
     const app = document.getElementById('app');

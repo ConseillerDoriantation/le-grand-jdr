@@ -6,11 +6,14 @@
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { isTypingTarget } from '../shared/typing-target.js';
-import { getDocData, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
+import { getDocData, getCachedCollection, loadCollection, batchSaveInCol, useFullCollection } from '../data/firestore.js';
+import { readShopIndex } from '../shared/shop-index.js';
+import { icon } from './story-icons.js';
+import { navigate } from '../core/navigation.js';
 import { openModal, closeModalDirect, setModalCloseGuard } from '../shared/modal.js';
 import { STATE } from '../core/state.js';
-import { _esc, _norm, loadingHtml, plural as _desPlural } from '../shared/html.js';
-import { emptyStateHtml } from '../shared/list-renderer.js';
+import { _esc, _norm, plural as _desPlural } from '../shared/html.js';
+import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { showNotif } from '../shared/notifications.js';
 import { copyText } from '../shared/clipboard.js';
 import { lsJson } from '../shared/local-storage.js';
@@ -61,6 +64,7 @@ const STAT_COLORS = {
   '': 'var(--text-dim)',
 };
 let _diceSkillsCache = null;
+let _diceLoad = null;
 
 function _getDiceSkills() {
   if (_diceSkillsCache) return _diceSkillsCache;
@@ -68,14 +72,18 @@ function _getDiceSkills() {
 }
 
 async function _loadDiceSkills() {
+  const render = _scenarioRender;
+  const adventure = STATE.adventure?.id;
   try {
     const doc = await getDocData('world', 'dice_skills');
-    _diceSkillsCache = doc?.skills || null;
+    if (render !== _scenarioRender || adventure !== STATE.adventure?.id) return [];
+    _diceSkillsCache = Array.isArray(doc?.skills) ? doc.skills : null;
     if (!_diceSkillsCache) {
       // Pas encore en base : migrer depuis localStorage ou utiliser les défauts
       _diceSkillsCache = lsJson.get(DICE_SKILLS_STORAGE_KEY, DICE_SKILLS_DEFAULT);
     }
   } catch {
+    if (render !== _scenarioRender || adventure !== STATE.adventure?.id) return [];
     _diceSkillsCache = _getDiceSkills();
   }
   return _diceSkillsCache;
@@ -92,7 +100,13 @@ let _saveTimer    = null;
 let _savedHtml     = '';
 let _savedPlaceIds = [];
 let _savedIndexSynced = false; // index des mentions déjà écrit pendant cette session d'édition
-let _missionLoading = false;   // « Chargement… » affiché : rien à sauvegarder
+let _missionLoading = false;
+let _scenarioRender = 0;
+let _mentionType = '';
+const _mentionLoads = new Set();
+const _mentionFailures = new Set();
+let _pickerRect = null;
+let _missionFilter = '';
 let _allMissions  = [];      // toutes les missions de l'aventure
 let _sidebarOpen  = true;
 let _editorAbort = null;
@@ -124,38 +138,46 @@ let _desAdminUid = 0;
 async function renderHistoire() {
   // Page d'édition : le MJ lit la collection complète, pas l'index.
   useFullCollection('story');
+  if (!STATE.isAdmin) return navigate('story', { historyMode: 'replace' });
+  const render = ++_scenarioRender;
+  const adventure = STATE.adventure?.id;
+  _pickerData = {};
+  _diceSkillsCache = null;
+  _diceLoad = null;
+  _mentionLoads.clear();
+  _mentionFailures.clear();
+  _missionFilter = '';
+  _missionLoading = false;
+  _closePicker();
   const ctx = getHistoireCtx();
-  _missionId    = ctx.id    || null;
-  _missionTitre = ctx.titre || 'Mission';
-  _missionActe  = ctx.acte  || '';
-
-  if (!_missionId) {
-    document.getElementById('main-content').innerHTML =
-      emptyStateHtml('📖', 'Aucune mission sélectionnée.');
-    return;
-  }
-
-  const [histDoc, npcs, chars, places, items, orgs, missions] = await Promise.all([
-    getDocData('story_histories', _missionId).catch(() => null),
-    loadCollection('npcs').catch(() => []),
-    loadCollection('characters').catch(() => []),
-    loadCollection('places').catch(() => []),
-    loadCollection('shop').catch(() => []),
-    loadCollection('organizations').catch(() => []),
-    loadCollection('story').catch(() => []),
-  ]);
-
-  _allMissions = (missions || []).sort((a, b) => (a.ordre || 0) - (b.ordre || 0));
-
-  const users = STATE.adventureMembers || [];
-  _pickerData = {
-    pnj:          (npcs  || []).map(n => ({ id: n.id, label: n.nom  || n.name || '?' })),
-    personnage:   (chars || []).map(c => ({ id: c.id, label: c.nom  || '?' })),
-    lieu:         (places|| []).map(p => ({ id: p.id, label: p.nom  || p.name || '?' })),
-    objet:        (items || []).map(i => ({ id: i.id, label: i.nom  || '?' })),
-    organisation: (orgs  || []).map(o => ({ id: o.id, label: o.nom  || o.name || '?' })),
-    joueur:       users.map(u => ({ id: u.uid || u.id, label: u.pseudo || u.email || '?' })),
+  _missionId = getRouteSub('histoire') || ctx.id;
+  const content = document.getElementById('main-content');
+  const stale = () => render !== _scenarioRender || STATE.currentPage !== 'histoire' || adventure !== STATE.adventure?.id;
+  const fallback = (message, retry = false) => {
+    content.innerHTML = `<div class="hist-error"><p>${message}</p>
+      ${retry ? '<button type="button" data-action="_histRetry">Réessayer</button>' : ''}
+      <button type="button" data-navigate="story">Retour à la trame</button></div>`;
   };
+  if (!_missionId) return fallback('Sélectionne une mission dans la trame pour écrire son scénario.');
+  let histDoc;
+  try {
+    const missions = await loadCollection('story');
+    if (stale()) return;
+    _allMissions = [...missions].sort((a,b) => (+a.ordre||0) - (+b.ordre||0));
+    const mission = _allMissions.find(m => m.id === _missionId);
+    if (!mission) return fallback('Cette mission n’est plus disponible.', true);
+    _missionTitre = mission.titre || 'Sans titre';
+    _missionActe = mission.acte || 'Acte I';
+    histDoc = await getDocData('story_histories', _missionId, { throwOnError:true });
+  } catch (error) {
+    if (stale()) return;
+    console.warn('[histoire] Lecture du scénario impossible',error);
+    return fallback('Impossible de charger le scénario. Rien n’a été modifié.',true);
+  }
+  if (stale()) return;
+  setHistoireCtx(_missionId, _missionTitre, _missionActe);
+  setRouteSub('histoire', _missionId, {replace:true});
+  _sidebarOpen = content.clientWidth > 830;
 
   const savedContent = sanitizeRichTextHtml(histDoc?.content || '');
   const wordCount    = countRichTextWords(savedContent);
@@ -163,24 +185,23 @@ async function renderHistoire() {
   document.getElementById('main-content').innerHTML = `
     <div class="hist-shell" id="hist-shell">
 
-      <!-- Barre de navigation -->
-      <div class="hist-topbar">
-        <button type="button" class="hist-back" data-navigate="story" title="Retour à la Trame">
-          <span>←</span> Trame
-        </button>
+      <header class="hist-topbar">
+        <button type="button" class="hist-back" data-action="_histBack" title="Revenir à la mission dans la trame">${icon('back')} Trame</button>
+        <button type="button" class="hist-sidebar-toggle" id="hist-sidebar-toggle" aria-controls="hist-sidebar" aria-expanded="${_sidebarOpen}"
+          data-action="_toggleHistSidebar" aria-label="Liste des missions" title="Liste des missions">${icon('list',18)}</button>
         <div class="hist-topbar-center">
-          ${_missionActe ? `<span class="hist-acte-pill">${_esc(_missionActe)}</span>` : ''}
-          <span class="hist-titre">${_esc(_missionTitre)}</span>
+          <span class="hist-acte-pill">${_esc(_missionActe)}</span><span class="hist-titre">${_esc(_missionTitre)}</span>
         </div>
-        <div class="hist-topbar-actions">
-          <button type="button" class="hist-handout-btn-top" data-action="_ouvrirHandout" title="Aperçu handout joueur">📜 Handout</button>
-          <div class="hist-save-status" id="hist-save-status">
-            <span class="hist-save-dot hist-save-dot--saved"></span> Sauvegardé
-          </div>
-        </div>
-      </div>
+        <button type="button" class="hist-save-status" id="hist-save-status" data-action="_histSave" aria-live="polite"></button>
+        <button type="button" class="hist-handout-btn-top" data-action="_ouvrirHandout" title="Lire et copier le scénario">${icon('book',16)} <span>Lecture</span></button>
+      </header>
 
-      <!-- Barre d'outils -->
+      <div class="hist-body">
+        <aside class="hist-sidebar" id="hist-sidebar" ${_sidebarOpen ? '' : 'hidden'}>
+          <label class="hist-find">${icon('search')}<input type="search" placeholder="Trouver une mission" aria-label="Trouver une mission" autocomplete="off"></label>
+          <div class="hist-sidebar-inner">${_renderSidebarMissions()}</div>
+        </aside>
+        <div class="hist-writing">
       <div class="hist-toolbar" id="hist-toolbar">
         ${richTextToolbarHtml({
           editorId: 'hist-editor',
@@ -203,8 +224,9 @@ async function renderHistoire() {
               'insertHorizontalRule',
             ],
             [
-              { cmd: 'scene', title: 'Ajouter un marqueur de scène', html: '⛳ Scène', className: 'hist-tool--wide', stateful: false },
-              { cmd: 'dice', title: 'Insérer un jet de dé (ou tapez [)', html: '🎲 Dé', className: 'hist-tool--wide', stateful: false },
+              { cmd:'scene', title:'Ajouter une scène au sommaire', html:icon('plus',14)+'Scène', className:'hist-tool--wide', stateful:false },
+              { cmd:'mention', title:'Mentionner un élément de l’aventure (@)', html:'@', stateful:false },
+              { cmd:'dice', title:'Insérer un jet de dé ([)', html:icon('dice',16)+'Jet', className:'hist-tool--wide', stateful:false },
             ],
           ],
           commandMeta: {
@@ -213,52 +235,24 @@ async function renderHistoire() {
             underline: { title: 'Souligné (Ctrl+U)', html: '<u>U</u>' },
           },
         })}
-        <div class="hist-toolbar-sep"></div>
-        <div class="hist-toolbar-tags">
-          ${Object.entries(TAG_TYPES).map(([, cfg]) =>
-            `<span class="hist-tag-badge"
-              style="color:${cfg.color};border-color:${cfg.color}40;background:${cfg.bg}"
-              title="Tapez @ pour mentionner un·e ${cfg.label.toLowerCase()}"
-            >${cfg.emoji} ${cfg.label}</span>`
-          ).join('')}
-        </div>
       </div>
-
-      <!-- Table des scènes -->
-      <nav class="hist-toc" id="hist-toc" style="display:none"></nav>
-
-      <!-- Corps : sidebar + éditeur -->
-      <div class="hist-body">
-
-        <!-- Sidebar missions -->
-        <aside class="hist-sidebar${_sidebarOpen ? '' : ' hist-sidebar--closed'}" id="hist-sidebar">
-          <div class="hist-sidebar-inner">
-            ${_renderSidebarMissions()}
-          </div>
-          <button type="button" class="hist-sidebar-toggle" id="hist-sidebar-toggle"
-            data-action="_toggleHistSidebar" title="${_sidebarOpen ? 'Réduire' : 'Développer'}">
-            ${_sidebarOpen ? '◀' : '▶'}
-          </button>
-        </aside>
-
-        <!-- Zone d'écriture -->
+      <nav class="hist-toc" id="hist-toc" aria-label="Scènes"></nav>
         <div class="hist-editor-wrap">
           ${richTextEditableHtml({
             id: 'hist-editor',
             className: 'hist-editor rtc',
             html: savedContent,
-            placeholder: "Commencez à écrire l'histoire de cette mission…\n\nTapez @ pour mentionner un PNJ, un lieu… · [ ou 🎲 Dé pour un jet de dé",
-            attrs: { spellcheck: 'true' },
+          placeholder: "Écris le scénario de cette mission…",
+          attrs: { spellcheck: 'true', 'aria-label':'Scénario de la mission' },
             sanitize: false,
           })}
         </div>
 
-      </div>
-
-      <!-- Barre de statut -->
       <div class="hist-statusbar">
-        <span id="hist-wordcount">${wordCount} mot${wordCount !== 1 ? 's' : ''}</span>
-        <span class="hist-tip">@ tag · <kbd>[</kbd> jet de dé · ▦ tableau · ⛳ scène</span>
+        <span id="hist-wordcount">${wordCount} mot${wordCount > 1 ? 's' : ''}</span>
+        <span class="hist-tip"><kbd>@</kbd> Mention <kbd>[</kbd> Jet de dé <kbd>Ctrl S</kbd> Enregistrer</span>
+      </div>
+      </div>
       </div>
 
     </div>
@@ -274,7 +268,9 @@ async function renderHistoire() {
   _updateToc();
   _markSaved();
 
-  setTimeout(() => document.getElementById('hist-editor')?.focus(), 80);
+  _setSaveStatus('saved');
+  document.querySelector('.hist-sb-item--active')?.scrollIntoView({ block:'nearest' });
+  if (_sidebarOpen) document.getElementById('hist-editor')?.focus({ preventScroll:true });
 }
 
 // Référence = HTML tel que l'éditeur le resérialise (pas la chaîne brute lue).
@@ -293,6 +289,46 @@ function _bindEditor() {
   const editor = document.getElementById('hist-editor');
   if (!editor) return;
 
+  editor.__saveBeforeLeave = _flushScenario;
+  const sidebar = document.getElementById('hist-sidebar');
+  sidebar.querySelector('input').addEventListener('input', ({target}) => {
+    _missionFilter = _norm(target.value.trim());
+    sidebar.querySelector('.hist-sidebar-inner').innerHTML = _renderSidebarMissions();
+  }, {signal});
+  const shell = sidebar.closest('.hist-shell');
+  let compact = shell.clientWidth <= 830;
+  const size = new ResizeObserver(() => {
+    const next = shell.clientWidth <= 830;
+    if (compact !== next && next && _sidebarOpen) _toggleHistSidebar();
+    compact = next;
+  });
+  size.observe(shell);
+  shell.addEventListener('pointerdown', e => {
+    if (compact && _sidebarOpen && !e.target.closest('.hist-sidebar, .hist-sidebar-toggle')) _toggleHistSidebar();
+  },{signal});
+  signal.addEventListener('abort', () => size.disconnect(), {once:true});
+  document.addEventListener('app:page-changed', () => {
+    clearTimeout(_saveTimer);
+    _closePicker();
+    _toolbarControls?.abort();
+    _editorAbort?.abort();
+    _mentionLoads.clear();
+    _mentionFailures.clear();
+    _pickerData = {};
+    _pickerFlat = [];
+    _allMissions = [];
+    ++_scenarioRender;
+  }, {signal,once:true});
+  window.addEventListener('beforeunload',event => {
+    if (!editor.isConnected || _missionLoading || sanitizeRichTextHtml(editor.innerHTML) === _savedHtml) return;
+    event.preventDefault();
+    event.returnValue = true;
+  }, {signal});
+  window.addEventListener('resize',_positionPicker,{signal});
+  window.visualViewport?.addEventListener('resize',_positionPicker,{signal});
+  editor.parentElement.addEventListener('scroll', () => {
+    if (_pickerActive && !_diceSel) _closePicker();
+  }, {signal});
   editor.addEventListener('input', () => {
     _onInput();
     _schedSave();
@@ -301,6 +337,23 @@ function _bindEditor() {
   }, { signal });
 
   editor.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !_pickerActive && !e.shiftKey) {
+      const node = window.getSelection()?.focusNode;
+      const marker = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.hist-scene-marker');
+      if (marker && editor.contains(marker)) {
+        e.preventDefault();
+        let next = marker.nextElementSibling;
+        if (!next?.matches('p') || next.textContent) {
+          next = document.createElement('p');
+          next.append(document.createElement('br'));
+          marker.after(next);
+        }
+        window.getSelection().collapse(next,0);
+        _schedSave();
+        return;
+      }
+    }
     if (_pickerActive) {
       // Step 2 dé (focus sur l'input DD) : Escape ferme le picker
       if (_pickerMode === 'dice' && _diceSel !== null) {
@@ -315,11 +368,13 @@ function _bindEditor() {
         else                        _pickerSelect(_pickerFlat[_pickerIdx]);
         return;
       }
-      if (e.key === 'Escape') { _closePicker(); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); _closePicker(); return; }
+      if (['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) _closePicker();
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); _saveNow(); }
   }, { signal });
 
+  editor.addEventListener('pointerdown', () => { if (_pickerActive) _closePicker(); }, { signal });
   document.addEventListener('click', (e) => {
     if (!editor.isConnected) {
       _editorAbort?.abort();
@@ -330,6 +385,11 @@ function _bindEditor() {
     }
   }, { signal });
 
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || document.querySelector('#modal-overlay.show')) return;
+    if (_pickerActive) { _closePicker(); editor.focus({preventScroll:true}); }
+    else if (_sidebarOpen && sidebar.closest('.hist-shell').clientWidth <= 830) _toggleHistSidebar();
+  },{signal});
   _bindPicker();
 }
 
@@ -337,7 +397,10 @@ function _bindPicker() {
   const picker = document.getElementById('hist-picker');
   if (!picker) return;
   picker.addEventListener('mousedown', (e) => {
+    if (e.target.closest('input')) return;
     e.preventDefault();
+    const category = e.target.closest('[data-pick-kind]');
+    if (category) { _selectMentionType(category.dataset.pickKind); return; }
     const item = e.target.closest('[data-pick-idx]');
     if (item) { _histPickerSelect(+item.dataset.pickIdx); return; }
     const diceItem = e.target.closest('[data-pick-dice-idx]');
@@ -360,9 +423,10 @@ function _onInput() {
 
   // @ trigger → tag mention
   const atIdx = text.lastIndexOf('@');
-  if (atIdx !== -1 && !text.substring(atIdx + 1).includes(' ')) {
+  if (atIdx !== -1 && (atIdx === 0 || !/[\p{L}\d_]/u.test(text[atIdx-1])) && !text.substring(atIdx + 1).includes(' ')) {
     _pickerQuery = _norm(text.substring(atIdx + 1));
-    _atStart     = { node, atIndex: atIdx };
+    if (_atStart?.node !== node || _atStart.atIndex !== atIdx) _mentionType = '';
+    _atStart     = { node, atIndex: atIdx, end: offset };
     _pickerMode  = 'tag';
     _openPicker();
     return;
@@ -374,7 +438,7 @@ function _onInput() {
     const after = text.substring(brIdx + 1);
     if (!after.includes(']') && !after.includes(' ')) {
       _bracketQuery = _norm(after);
-      _bracketStart = { node, bracketIndex: brIdx };
+      _bracketStart = { node, bracketIndex: brIdx, end: offset };
       _pickerMode   = 'dice';
       _diceSel      = null;
       _openPicker();
@@ -386,26 +450,115 @@ function _onInput() {
 }
 
 // ── Picker : ouverture / positionnement ───────────────────────────────────────
-function _openPicker() {
-  const picker = document.getElementById('hist-picker');
-  if (!picker) return;
+// À l'ouverture : uniquement les données déjà disponibles. Pas de lecture à
+// la frappe : seul un choix de source (ou une recherche étendue) va en base.
+const MENTION_TYPES = {
+  '': 'Tout', personnage: 'PJ', pnj: 'PNJ', lieu: 'Lieux',
+  joueur: 'Joueurs', objet: 'Objets', organisation: 'Organisations',
+};
 
-  const sel = window.getSelection();
-  if (sel.rangeCount) {
-    const r    = sel.getRangeAt(0).cloneRange();
-    r.collapse(true);
-    const rect = r.getBoundingClientRect();
-    const wrap = document.getElementById('hist-shell')?.getBoundingClientRect() || { top: 0, left: 0 };
-    picker.style.top  = (rect.bottom - wrap.top + 4) + 'px';
-    picker.style.left = Math.max(0, rect.left - wrap.left) + 'px';
-  }
-
-  _renderPickerContent();
-  picker.style.display = 'block';
-  _pickerActive = true;
+function _mentionRows(type, items) {
+  return items.filter(Boolean).map(item => {
+    const id = type === 'joueur' ? item.uid || item.id : item.id;
+    const label = type === 'joueur' ? item.pseudo || item.displayName || item.email
+      : item.nom || item.name || item.title;
+    return { id, label, search: _norm(label || '') };
+  }).filter(item => item.id && item.label);
 }
 
-function _renderPickerContent() {
+function _loadMentions() {
+  for (const [type, cfg] of Object.entries(TAG_TYPES)) {
+    const items = type === 'joueur' ? STATE.adventureMembers || [] : getCachedCollection(cfg.col);
+    if (items) _pickerData[type] = _mentionRows(type, items);
+  }
+  if (!_pickerData.personnage && STATE.characters?.length) {
+    _pickerData.personnage = _mentionRows('personnage', STATE.characters);
+  }
+}
+
+async function _fetchMentionType(type) {
+  if (!Object.hasOwn(TAG_TYPES, type) || _pickerData[type] || _mentionLoads.has(type)) return;
+  const render = _scenarioRender;
+  const adventure = STATE.adventure?.id;
+  const current = () => render === _scenarioRender && adventure === STATE.adventure?.id;
+  const { col } = TAG_TYPES[type];
+  _mentionLoads.add(type);
+  _mentionFailures.delete(type);
+  try {
+    let rows = getCachedCollection(col);
+    if (!rows && type === 'objet') rows = await readShopIndex({}, current);
+    if (!current()) return;
+    rows ||= await loadCollection(col, { throwOnError:true });
+    if (current()) _pickerData[type] = _mentionRows(type, rows);
+  } catch (error) {
+    if (!current()) return;
+    _mentionFailures.add(type);
+    console.warn('[histoire] Suggestions de mentions', type, error);
+  } finally {
+    if (current()) {
+      _mentionLoads.delete(type);
+      if (_pickerActive && _pickerMode === 'tag' && (!_mentionType || _mentionType === type)) {
+        const selected = _pickerFlat[_pickerIdx];
+        _renderPickerContent(selected);
+        _positionPicker();
+      }
+    }
+  }
+}
+
+function _selectMentionType(kind) {
+  _mentionType = kind === '*' ? '' : kind;
+  if (kind === '*') Object.keys(TAG_TYPES).forEach(_fetchMentionType);
+  else if (kind) _fetchMentionType(kind);
+  _pickerIdx = 0;
+  _renderPickerContent();
+  const picker = document.getElementById('hist-picker');
+  if (picker) picker.scrollTop = 0;
+  _positionPicker();
+}
+
+function _positionPicker() {
+  const picker = document.getElementById('hist-picker');
+  if (!_pickerActive || !_pickerRect || !picker) return;
+  const viewport = window.visualViewport;
+  const minY = (viewport?.offsetTop || 0) + 8;
+  const maxY = minY + (viewport?.height || window.innerHeight) - 16;
+  const r = _pickerRect;
+  const below = maxY - r.bottom - 4;
+  const above = r.top - minY - 4;
+  const up = below < 290 && above > below;
+  picker.style.maxHeight = Math.min(340,Math.max(80,up ? above : below))+'px';
+  picker.style.left = Math.max(8, Math.min(window.innerWidth - picker.offsetWidth - 8,r.left))+'px';
+  const y = up ? r.top - picker.offsetHeight - 4 : r.bottom + 4;
+  picker.style.top = Math.max(minY, Math.min(y, maxY - picker.offsetHeight))+'px';
+}
+
+function _openPicker() {
+  const picker = document.getElementById('hist-picker');
+  const sel = window.getSelection();
+  if (!picker || !sel.rangeCount) return;
+  const r = sel.getRangeAt(0).cloneRange();
+  r.collapse(true);
+  _pickerRect = r.getBoundingClientRect();
+  _pickerIdx = 0;
+  if (_pickerMode === 'tag' && (!_pickerActive || !_pickerQuery)) _loadMentions();
+  if (_pickerMode === 'dice' && !_diceLoad && !_diceSkillsCache) {
+    const render = _scenarioRender;
+    _diceLoad = _loadDiceSkills().then(() => {
+      if (render === _scenarioRender && _pickerActive && _pickerMode === 'dice' && !_diceSel) {
+        _renderDicePickerContent();
+        _positionPicker();
+      }
+    });
+  }
+  _renderPickerContent();
+  picker.style.display = 'block';
+  picker.scrollTop = 0;
+  _pickerActive = true;
+  _positionPicker();
+}
+
+function _renderPickerContent(selected) {
   if (_pickerMode === 'dice') { _renderDicePickerContent(); return; }
 
   const inner = document.getElementById('hist-picker-inner');
@@ -414,33 +567,43 @@ function _renderPickerContent() {
   const q = _pickerQuery;
   _pickerFlat = [];
   let html = '';
-
+  const tabs = Object.entries(MENTION_TYPES).map(([type, label]) =>
+    `<button type="button" data-pick-kind="${type}" aria-pressed="${type === _mentionType}">${label}</button>`).join('');
   for (const [type, cfg] of Object.entries(TAG_TYPES)) {
-    const filtered = (_pickerData[type] || [])
-      .filter(item => !q || _norm(item.label).includes(q))
-      .slice(0, 6);
-    if (!filtered.length) continue;
-
+    if (_mentionType && type !== _mentionType) continue;
+    const matches = (_pickerData[type] || []).filter(item => item.search.includes(q));
+    if (!matches.length) continue;
+    const visible = matches.slice(0, _mentionType ? 40 : 6);
     html += `<div class="hist-picker-group">
-      <div class="hist-picker-group-label" style="color:${cfg.color}">${cfg.emoji} ${cfg.label}</div>`;
-    filtered.forEach(item => {
+      <div class="hist-picker-group-label">${cfg.label} · ${matches.length}</div>`;
+    for (const item of visible) {
       const idx = _pickerFlat.length;
       _pickerFlat.push({ type, ...item });
-      html += `<div class="hist-picker-item ${idx === _pickerIdx ? 'active' : ''}"
-        data-idx="${idx}" data-pick-idx="${idx}" style="--tag-color:${cfg.color};--tag-bg:${cfg.bg}">
+      html += `<div class="hist-picker-item" data-idx="${idx}" data-pick-idx="${idx}" style="--tag-bg:${cfg.bg};--tag-color:${cfg.color}">
         <span class="hist-picker-dot" style="background:${cfg.color}"></span>${_esc(item.label)}
       </div>`;
-    });
-    html += `</div>`;
+    }
+    html += '</div>';
   }
 
-  if (!html) {
-    html = `<div class="hist-picker-empty">Aucun résultat pour « ${_esc(_pickerQuery || '@')} »</div>`;
-    _pickerFlat = [];
+  const types = _mentionType ? [_mentionType] : Object.keys(TAG_TYPES);
+  const pending = types.some(type => _mentionLoads.has(type));
+  const missing = types.filter(type => !_pickerData[type] && !_mentionLoads.has(type));
+  if (pending) html += '<div class="hist-picker-empty" role="status">Recherche dans l’aventure…</div>';
+  if (missing.length) {
+    const idx = _pickerFlat.length;
+    const retry = missing.some(type => _mentionFailures.has(type));
+    _pickerFlat.push({ expand:_mentionType || '*' });
+    html += `<button class="hist-picker-item hist-picker-more" data-idx="${idx}" data-pick-idx="${idx}" type="button">
+      ${icon('search',14)}${retry ? 'Source indisponible · Réessayer' : 'Chercher dans toute l’aventure'}
+    </button>`;
   }
+  if (!html) html = `<div class="hist-picker-empty">${q ? `Aucun résultat pour « ${_esc(q)} »` : 'Aucune référence dans cette catégorie.'}</div>`;
 
-  inner.innerHTML = html;
-  _pickerIdx = Math.min(_pickerIdx, Math.max(0, _pickerFlat.length - 1));
+  inner.innerHTML = `<div class="hist-picker-kinds" role="group" aria-label="Source des mentions">${tabs}</div>${html}`;
+  const kept = selected?.id ? _pickerFlat.findIndex(item => item.type === selected.type && item.id === selected.id) : -1;
+  _pickerIdx = kept >= 0 ? kept : 0;
+  inner.querySelector(`[data-idx="${_pickerIdx}"]`)?.classList.add('active');
 }
 
 // ── Picker dé ─────────────────────────────────────────────────────────────────
@@ -455,7 +618,7 @@ function _renderDicePickerContent() {
       <div style="padding:8px 12px">
         <div style="font-size:.78rem;font-weight:600;margin-bottom:8px;display:flex;align-items:center;gap:6px">
           <span style="color:#f59e0b">🎲 ${_esc(_diceSel.name)}</span>
-          ${_diceSel.stat ? `<span style="color:${col};font-size:.72rem;font-weight:700;padding:1px 5px;border:1px solid ${col}40;border-radius:4px;background:${col}18">${_esc(_diceSel.stat)}</span>` : ''}
+          ${_diceSel.stat ? `<span style="color:${textColor(col)};font-size:.72rem;font-weight:700;padding:1px 5px;border:1px solid ${col}40;border-radius:4px;background:${col}18">${_esc(_diceSel.stat)}</span>` : ''}
         </div>
         <div style="display:flex;gap:8px;align-items:center">
           <span style="font-size:.82rem;color:var(--text-muted)">DD</span>
@@ -482,16 +645,21 @@ function _renderDicePickerContent() {
   }
 
   // Step 1 : liste des compétences
+  if (!_diceSkillsCache && _diceLoad) {
+    _pickerFlat = [];
+    inner.innerHTML = '<div class="hist-picker-empty" role="status">Recherche des compétences…</div>';
+    return;
+  }
   const q       = _bracketQuery;
   const skills  = _getDiceSkills();
-  const filtered = skills.filter(s => !q || _norm(s.name).includes(q));
+  const filtered = skills.filter(s => !q || _norm(s.name).includes(q)).slice(0,12);
   _pickerFlat = filtered.map(s => ({ type: 'dice', label: s.name, stat: s.stat }));
 
   let rows = '';
   if (!filtered.length) {
     rows = `<div class="hist-picker-empty">Aucune compétence correspondante</div>`;
   } else {
-    rows = filtered.slice(0, 9).map((s, i) => {
+    rows = filtered.map((s, i) => {
       const col = STAT_COLORS[s.stat] || STAT_COLORS[''];
       return `<div class="hist-picker-item ${i === _pickerIdx ? 'active' : ''}" data-idx="${i}"
         style="--tag-color:#f59e0b;--tag-bg:rgba(245,158,11,.15)"
@@ -516,20 +684,27 @@ function _renderDicePickerContent() {
 
 function _pickerMove(dir) {
   _pickerIdx = Math.max(0, Math.min(_pickerFlat.length - 1, _pickerIdx + dir));
-  _renderPickerContent();
+  const picker = document.getElementById('hist-picker');
+  const current = picker?.querySelector(`[data-idx="${_pickerIdx}"]`);
+  picker?.querySelector('.hist-picker-item.active')?.classList.remove('active');
+  current?.classList.add('active');
+  current?.scrollIntoView({block:'nearest'});
 }
 
 function _pickerSelect(item) {
-  if (!item || !_atStart) { _closePicker(); return; }
+  if (item?.expand) { _selectMentionType(item.expand); return; }
+  if (!item || !_atStart) return;
   _insertTag(item);
   _closePicker();
 }
 
 function _closePicker() {
+  _pickerRect = null;
   const picker = document.getElementById('hist-picker');
   if (picker) picker.style.display = 'none';
   _pickerActive = false;
   _pickerIdx    = 0;
+  _mentionType = '';
   _atStart      = null;
   _pickerQuery  = '';
   _bracketStart = null;
@@ -545,13 +720,14 @@ const _histDiceSkillSelect = (idx) => {
   if (!item) return;
   _diceSel    = { name: item.label, stat: item.stat ?? '' };
   // ⚠️ Sauvegarder la position de fin AVANT que le focus quitte l'éditeur
-  _bracketEnd = _bracketStart
-    ? _bracketStart.bracketIndex + 1 + _bracketQuery.length
-    : 0;
+  _bracketEnd = _bracketStart?.end ?? 0;
   _renderDicePickerContent();
+  _positionPicker();
 };
 const _histDiceConfirm = () => {
-  const dd = parseInt(document.getElementById('hist-dd-input')?.value, 10) || 12;
+  const field = document.getElementById('hist-dd-input');
+  if (!field || !field.value || !field.reportValidity()) return;
+  const dd = Number(field.value);
   if (_diceSel && _bracketStart) _insertDiceTag(_diceSel, dd);
   _closePicker();
 };
@@ -572,12 +748,12 @@ function _insertTag(item) {
     text: `${cfg.emoji} ${item.label}`,
   });
 
-  const endRange = sel.getRangeAt(0);
+  if (!_atStart.node.isConnected) return;
   replaceRichTextRangeWithNode({
     startNode: _atStart.node,
     startOffset: _atStart.atIndex,
-    endNode: endRange.endContainer,
-    endOffset: endRange.endOffset,
+    endNode: _atStart.node,
+    endOffset: _atStart.end,
     node: span,
     selection: sel,
   });
@@ -629,6 +805,7 @@ function _bindToolbar() {
         return true;
       },
       // Le bouton 🎲 insère "[" → déclenche le flux [ naturellement via _onInput
+      mention: ({ editor }) => execRichTextCommand(editor, 'insertText', '@'),
       dice: ({ editor }) => execRichTextCommand(editor, 'insertText', '['),
     },
     onAfterCommand: _schedSave,
@@ -639,17 +816,28 @@ function _bindToolbar() {
 function _insertScene() {
   const editor = document.getElementById('hist-editor');
   if (!editor) return;
-
-  const n = editor.querySelectorAll('.hist-scene-marker').length + 1;
-  execRichTextCommand(editor, 'insertHTML', `<div class="hist-scene-marker">Scène ${n}</div><p><br></p>`);
-
-  setTimeout(() => {
-    const markers = editor.querySelectorAll('.hist-scene-marker');
-    const last    = markers[markers.length - 1];
-    if (last) selectRichTextNodeContents(last);
-  }, 20);
-
+  // insertHTML peut fondre le titre dans le paragraphe précédent et perdre sa classe.
+  // Place plutôt un bloc indépendant après la ligne où se trouve le curseur.
+  const sel = window.getSelection();
+  let block = sel?.focusNode;
+  if (block === editor) block = editor.childNodes[sel.focusOffset - 1];
+  while (block && block.parentNode !== editor) block = block.parentNode;
+  const marker = document.createElement('h3');
+  marker.className = 'hist-scene-marker';
+  marker.textContent = `Scène ${editor.querySelectorAll('.hist-scene-marker').length + 1}`;
+  if (block?.nodeName === 'P' && !block.textContent.trim() && !block.querySelector('img,table,hr')) block.before(marker);
+  else if (block) block.after(marker);
+  else editor.prepend(marker);
+  if (!marker.nextSibling) {
+    const p = document.createElement('p');
+    p.append(document.createElement('br'));
+    marker.after(p);
+  }
+  editor.focus({preventScroll:true});
+  selectRichTextNodeContents(marker);
   _updateToc();
+  marker.scrollIntoView({block:'nearest'});
+  _updateWordCount();
   _schedSave();
 }
 
@@ -666,15 +854,20 @@ function _updateToc() {
     return;
   }
 
-  markers.forEach((m, i) => { m.id = `hist-scene-${i}`; });
+  const labels = Array.from(markers, (m,i) => {
+    const id = 'hist-scene-' + i;
+    if (m.id !== id) m.id = id;
+    return m.textContent.trim() || `Scène ${i + 1}`;
+  });
+  const linksNow = toc.querySelectorAll('button');
+  if (linksNow.length === labels.length && labels.every((label,i) => label === linksNow[i].textContent)) return;
 
-  const links = Array.from(markers).map((m, i) => {
-    const label = m.textContent.trim() || `Scène ${i + 1}`;
-    return `<a href="#" class="hist-toc-link" data-action="_histScrollToScene" data-scene-id="${i}"
-    >${_esc(label)}</a>`;
+  const links = labels.map((label, i) => {
+    return `<button type="button" class="hist-toc-link" data-action="_histScrollToScene" data-scene-id="${i}"
+      title="${_esc(label)}">${_esc(label)}</button>`;
   }).join('');
 
-  toc.innerHTML = `<span class="hist-toc-label">Scènes :</span>${links}`;
+  toc.innerHTML = `<span class="hist-toc-label">Scènes</span>${links}`;
   toc.style.display = 'flex';
 }
 
@@ -683,26 +876,25 @@ function _renderSidebarMissions() {
   if (!_allMissions.length) return `<div class="hist-sb-empty">Aucune mission</div>`;
 
   // Grouper par acte dans l'ordre d'apparition
-  const acteOrder = [];
-  const byActe    = {};
+  const groups = new Map();
   for (const m of _allMissions) {
-    const acte = m.acte || 'Sans acte';
-    if (!byActe[acte]) { byActe[acte] = []; acteOrder.push(acte); }
-    byActe[acte].push(m);
+    const act = m.acte || 'Acte I';
+    if (_missionFilter && !_norm([act,m.titre,m.axe,m.lieu].join(' ')).includes(_missionFilter)) continue;
+    if (!groups.has(act)) groups.set(act,[]);
+    groups.get(act).push(m);
   }
-
-  return acteOrder.map(acte => {
-    const isCurrentActe = acte === (_missionActe || 'Sans acte');
-    const rows = byActe[acte].map(m => {
-      const isCurrent = m.id === _missionId;
-      return `<button type="button" class="hist-sb-item${isCurrent ? ' hist-sb-item--active' : ''}"
-        data-action="_switchHistMission" data-id="${m.id}" data-titre="${_esc(m.titre||'')}" data-acte="${_esc(acte)}">
-        <span class="hist-sb-item-title">${_esc(m.titre || '(sans titre)')}</span>
+  if (!groups.size) return '<p class="hist-sb-empty">Aucune mission trouvée.</p>';
+  return [...groups].sort(([a],[b]) => a.localeCompare(b,'fr',{ numeric:true })).map(([act,items]) => {
+    const rows = items.map(m => {
+      const current = m.id === _missionId;
+      return `<button type="button" class="hist-sb-item${current ? ' hist-sb-item--active' : ''}"
+        data-action="_switchHistMission" data-id="${_esc(m.id)}" aria-current="${current}" title="${_esc(m.titre || 'Sans titre')}">
+        <span class="hist-sb-item-title">${_esc(m.titre || 'Sans titre')}</span>
+        ${m.visibleJoueurs === false ? icon('eyeOff',14) : ''}
       </button>`;
     }).join('');
-
     return `<div class="hist-sb-group">
-      <div class="hist-sb-acte${isCurrentActe ? ' hist-sb-acte--active' : ''}">${_esc(acte)}</div>
+      <div class="hist-sb-acte${act === _missionActe ? ' hist-sb-acte--active' : ''}">${_esc(act)}<span>${items.length}</span></div>
       ${rows}
     </div>`;
   }).join('');
@@ -713,48 +905,66 @@ function _toggleHistSidebar() {
   const sb  = document.getElementById('hist-sidebar');
   const btn = document.getElementById('hist-sidebar-toggle');
   if (!sb || !btn) return;
-  sb.classList.toggle('hist-sidebar--closed', !_sidebarOpen);
-  btn.textContent = _sidebarOpen ? '◀' : '▶';
-  btn.title       = _sidebarOpen ? 'Réduire' : 'Développer';
-};
+  sb.hidden = !_sidebarOpen;
+  btn.setAttribute('aria-expanded',String(_sidebarOpen));
+  if (_sidebarOpen) sb.querySelector('input')?.focus({preventScroll:true});
+}
 
-async function _switchHistMission(id, titre, acte) {
-  if (id === _missionId) return;
-  // Sauvegarder l'histoire courante avant de changer
+async function _flushScenario() {
   clearTimeout(_saveTimer);
-  await _saveNow();
-
-  _missionId    = id;
-  _missionTitre = titre;
-  _missionActe  = acte;
-  setHistoireCtx(id, titre, acte);
-
-  // Mettre à jour la topbar
-  const pill  = document.querySelector('.hist-acte-pill');
-  const titre_el = document.querySelector('.hist-titre');
-  if (pill)    pill.textContent   = acte;
-  if (titre_el) titre_el.textContent = titre;
-
-  // Charger et afficher le nouveau contenu
   const editor = document.getElementById('hist-editor');
-  _missionLoading = true;
-  if (editor) editor.innerHTML = loadingHtml('Chargement…');
+  if (!editor || _missionLoading) return true;
+  if (await _saveNow() === false) return false;
+  // Une frappe a pu survenir pendant l’écriture distante : ne pas quitter avec ce delta.
+  if (!editor.isConnected || sanitizeRichTextHtml(editor.innerHTML) === _savedHtml) return true;
+  return await _saveNow() !== false && sanitizeRichTextHtml(editor.innerHTML) === _savedHtml;
+}
 
-  const histDoc = await getDocData('story_histories', id).catch(() => null);
-  if (editor) {
-    editor.innerHTML = sanitizeRichTextHtml(histDoc?.content || '');
-    editor.focus();
+async function _switchHistMission(id) {
+  const item = _allMissions.find(m => m.id === id);
+  const editor = document.getElementById('hist-editor');
+  if (!item || _missionLoading || !editor || editor.closest('[aria-busy=true]')) return;
+  if (id === _missionId) {
+    if (_sidebarOpen && editor.closest('.hist-shell').clientWidth <= 830) _toggleHistSidebar();
+    return;
   }
-  _markSaved();
-  _missionLoading = false;
-
-  _setSaveStatus('saved');
-  _updateWordCount();
-  _updateToc();
-
-  // Mettre à jour la sidebar (surlignage)
-  const sbInner = document.querySelector('.hist-sidebar-inner');
-  if (sbInner) sbInner.innerHTML = _renderSidebarMissions();
+  const shell = editor.closest('.hist-shell');
+  const writing = editor.closest('.hist-writing');
+  _closePicker();
+  shell.setAttribute('aria-busy','true');
+  writing.inert = true;
+  try {
+    if (!await _flushScenario() || !editor.isConnected) return;
+    _missionLoading = true;
+    const histDoc = await getDocData('story_histories', id, { throwOnError:true });
+    if (!editor.isConnected) return;
+    const content = sanitizeRichTextHtml(histDoc?.content || '');
+    _missionId = id;
+    _missionTitre = item.titre || 'Sans titre';
+    _missionActe = item.acte || 'Acte I';
+    setHistoireCtx(id, _missionTitre, _missionActe);
+    setRouteSub('histoire',id,{replace:true});
+    shell.querySelector('.hist-acte-pill').textContent = _missionActe;
+    shell.querySelector('.hist-titre').textContent = _missionTitre;
+    editor.innerHTML = content;
+    _markSaved();
+    _setSaveStatus('saved');
+    _updateWordCount();
+    _updateToc();
+    editor.parentElement.scrollTop = 0;
+    shell.querySelector('.hist-sidebar-inner').innerHTML = _renderSidebarMissions();
+    if (_sidebarOpen && shell.clientWidth <= 830) _toggleHistSidebar();
+  } catch (error) {
+    if (editor.isConnected) showNotif('Scénario indisponible. Le précédent reste ouvert.', 'error');
+    console.warn('[histoire] Changement de mission',error);
+  } finally {
+    if (editor.isConnected) {
+      _missionLoading = false;
+      shell.removeAttribute('aria-busy');
+      writing.inert = false;
+      if (shell.clientWidth > 830) editor.focus({preventScroll:true});
+    }
+  }
 }
 
 // ── Gestion des compétences ───────────────────────────────────────────────────
@@ -1226,29 +1436,16 @@ function _ouvrirHandout() {
   const content   = sanitizeRichTextHtml(clone.innerHTML);
   const wordCount = countRichTextWords(content);
 
-  document.getElementById('hist-handout-modal')?.remove();
-
-  const modal = document.createElement('div');
-  modal.id = 'hist-handout-modal';
-  modal.innerHTML = `
-    <div class="hist-handout-backdrop" data-action="_histHandoutDismiss"></div>
-    <div class="hist-handout-panel">
-      <div class="hist-handout-header">
-        <div>
-          ${_missionActe ? `<div class="hist-handout-acte">${_esc(_missionActe)}</div>` : ''}
-          <div class="hist-handout-title">${_esc(_missionTitre)}</div>
-          <div class="hist-handout-meta">${wordCount} mot${wordCount !== 1 ? 's' : ''}</div>
-        </div>
-        <div style="display:flex;gap:8px;align-items:flex-start;flex-shrink:0">
-          <button type="button" class="hist-handout-action" data-action="_histHandoutCopy">📋 Copier le texte</button>
-          <button type="button" aria-label="Fermer" class="hist-handout-action hist-handout-close" data-action="_histHandoutDismiss">✕</button>
-        </div>
+  openModal('Lecture', `<div class="hist-handout-panel">
+    <div class="hist-handout-header">
+      <div>
+        <div class="hist-handout-acte">${_esc(_missionActe)} · ${_desPlural(wordCount,'mot')}</div>
+        <h2 class="hist-handout-title">${_esc(_missionTitre)}</h2>
       </div>
-      <div class="hist-handout-body">${content}</div>
-    </div>`;
-
-  document.body.appendChild(modal);
-  setTimeout(() => modal.classList.add('hist-handout-visible'), 10);
+      <button type="button" class="hist-handout-action" data-action="_histHandoutCopy">${icon('copy',16)}Copier le texte</button>
+    </div>
+    <div class="hist-handout-body rtc">${content || '<p>Le scénario est vide.</p>'}</div>
+  </div>`);
 };
 
 function _histHandoutCopy() {
@@ -1306,11 +1503,17 @@ async function _saveNowSerial() {
       _savedPlaceIds = placeIds;
       _savedIndexSynced = true;
     }
-    _setSaveStatus('saved');
+    if (editor.isConnected && missionId === _missionId) {
+      _setSaveStatus(sanitizeRichTextHtml(editor.innerHTML) === content ? 'saved' : 'unsaved');
+    }
+    return true;
   } catch (e) {
     console.error('[histoire] save failed', e);
-    _setSaveStatus('unsaved');
-    showNotif('Erreur de sauvegarde.', 'error');
+    if (editor.isConnected) {
+      _setSaveStatus('failed');
+      showNotif('Écriture impossible. Ton texte reste à l’écran, réessaie l’enregistrement.', 'error');
+    }
+    return false;
   }
 }
 
@@ -1318,12 +1521,16 @@ function _setSaveStatus(status) {
   const el = document.getElementById('hist-save-status');
   if (!el) return;
   const map = {
-    saved:   { dot: 'hist-save-dot--saved',   text: 'Sauvegardé'     },
-    saving:  { dot: 'hist-save-dot--saving',  text: 'Sauvegarde…'   },
-    unsaved: { dot: 'hist-save-dot--unsaved', text: 'Non sauvegardé' },
+    saved:   { icon:'check', text:'Enregistré' },
+    saving:  { icon:'clock', text:'Enregistrement…' },
+    unsaved: { icon:'pen', text:'Enregistrer' },
+    failed:  { icon:'warning', text:'Réessayer' },
   };
   const cfg = map[status] || map.saved;
-  el.innerHTML = `<span class="hist-save-dot ${cfg.dot}"></span> ${cfg.text}`;
+  el.dataset.state = status;
+  el.innerHTML = icon(cfg.icon,15)+'<span>'+cfg.text+'</span>';
+  el.setAttribute('aria-label',cfg.text);
+  el.title = cfg.text + ' · Ctrl S';
 }
 
 function _updateWordCount() {
@@ -1342,7 +1549,10 @@ registerActions({
   _ouvrirHandout:       () => _ouvrirHandout(),
   _toggleHistSidebar:   () => _toggleHistSidebar(),
   _histScrollToScene:   (btn, e) => { e.preventDefault(); document.getElementById(`hist-scene-${btn.dataset.sceneId}`)?.scrollIntoView({behavior:'smooth',block:'center'}); },
-  _switchHistMission:   (btn) => _switchHistMission(btn.dataset.id, btn.dataset.titre, btn.dataset.acte),
+  _histSave: () => _saveNow(),
+  _histRetry: () => renderHistoire(),
+  _histBack: () => navigate('story', { sub:'apercu/'+_missionId }),
+  _switchHistMission: btn => _switchHistMission(btn.dataset.id),
   _gestionDesEditStat:  (btn) => _gestionDesEditStat(btn),
   _gestionDesDel:       (btn) => _gestionDesDel(btn.dataset.id),
   _histDesDismiss:      () => closeModalDirect(),
@@ -1399,9 +1609,5 @@ registerActions({
   _desResetDraft:       () => { if (_desAdmin) { _desSnapshot(); _desAdmin.draft = _desClone(_desAdmin.saved); _desAdmin.ask = null; _renderGestionDes(); _desToast('Modifications annulées', true); } },
   _desDiscardClose:     () => { if (_desAdmin) { _desAdmin.draft = _desClone(_desAdmin.saved); closeModalDirect(); } },
   _desSave:             (btn) => _desSave(btn.dataset.closeAfter === 'true'),
-  _histHandoutDismiss:  ()    => document.getElementById('hist-handout-modal')?.remove(),
   _histHandoutCopy:     ()    => _histHandoutCopy(),
 });
-
-// Préchauffage du cache des compétences dès le chargement du module
-_loadDiceSkills();

@@ -2,17 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { effectRound, effectIsActive, effectTurnsLeft, resolvePendingDuration } from '../assets/js/features/vtt/vtt-effect-clock.js';
-import { tokenActiveEffects } from '../assets/js/features/vtt/vtt-token-visual.js';
+import { effectRound, summonExpired, periodicFormula, periodicHealShares, effectIsActive, effectTurnsLeft, resolvePendingDuration } from '../assets/js/features/vtt/vtt-effect-clock.js';
+import { tokenActiveEffects, tokenBuffLabel } from '../assets/js/features/vtt/vtt-token-visual.js';
+import { creatureRegen, isInnateEffect, keepInnateEffect } from '../assets/js/features/vtt/vtt-creature-uses.js';
 import { roundTurnReset, nextTurnEpoch } from '../assets/js/features/vtt/vtt-turn-flags.js';
 
 // Vraies transitions MJ + mise à jour des documents en mémoire. Aucun accès Firebase.
 const turns = readFileSync(new URL('../assets/js/features/vtt/vtt-combat-turns.js', import.meta.url), 'utf8');
-function table(combat, data) {
+function table(combat, data, hooks = {}) {
   const VS = { session: { combat }, tokens: { pj: { data } } };
   const writes = [], zones = [], breaks = [];
   const ctx = {
-    VS, STATE:{ isAdmin:true }, effectRound, effectIsActive, resolvePendingDuration, nextTurnEpoch, roundTurnReset,
+    VS, creatureRegen, isInnateEffect, keepInnateEffect, STATE:{ isAdmin:true }, tokenBuffLabel, effectRound, summonExpired, periodicFormula, periodicHealShares, effectIsActive, resolvePendingDuration, nextTurnEpoch, roundTurnReset,
     TURN_EPOCH_ENABLED:true, db:{}, _sesRef:()=>'session', _tokRef:id=>id, deleteField:()=>null,
     setDoc:async (_, patch) => { VS.session.combat = { ...VS.session.combat, ...patch.combat }; },
     writeBatch:() => ({
@@ -23,7 +24,8 @@ function table(combat, data) {
     CONDITION_BY_ID:{}, _live:t=>t, newTurnClock:()=>({}), serverTimestamp:()=>1,
     _applyTurnEpoch:()=>{}, _requestPlayerReserve:()=>null, _vttApplyBeastAuras:()=>[],
     _vttExpireSpellZones:turn=>zones.push(turn), _persistInvocationState:()=>{},
-    _vttBreakConcentrationEffects:id=>breaks.push(id), showNotif:()=>{},
+    _vttBreakConcentrationEffects:id=>breaks.push(id), _renderCombatTrackerSoon:()=>{}, showNotif:()=>{},
+    ...hooks,
   };
   runInNewContext(turns.slice(turns.indexOf('function _turnResetPatch')).replaceAll('export ', ''), ctx);
   return { VS, writes, zones, breaks, toggle:ctx._vttToggleCombat, next:ctx._vttNextRound,
@@ -95,7 +97,120 @@ test('nouveau combat : une invocation et les états en attente n’obtiennent pa
   await t.toggle();
   assert.deepEqual(t.durations(), [2]);
   assert.ok(t.VS.tokens.inv);
+  // Plus de dégâts ni de lecture d’une fiche absente au tour de dissipation.
+  t.VS.tokens.inv.data.buffs = [{type:'dot',formula:'3',expiresAtRound:8}];
   await t.next();
   assert.equal(t.VS.tokens.inv, undefined);
   assert.deepEqual(t.durations(), [1]);
+});
+
+test('PV non reçus : le tour ne passe pas, les dégâts attendent la fiche au lieu de prendre les PV du pion', async () => {
+  const values = [], notes = [];
+  const npc = { id:'pj', npcId:'n', name:'Estelle', hp:19, displayHp:null, displayHpMax:null,
+    buffs:[{type:'dot',formula:'3',expiresAtRound:5}] };
+  const t = table({ active:true, round:4 }, npc, {
+    showNotif:text=>notes.push(text), _rollDiceDetailed:()=>({total:3}),
+    _setHp:async (token,hp)=>values.push(hp), _vttLogTargetFields:()=>({}),
+    _vttPublishOptimisticLog:async ()=>{}, _vttTriggerConcentrationSave:async ()=>[],
+  });
+  await t.next();
+  assert.equal(t.VS.session.combat.round, 4);
+  assert.deepEqual(values, []);
+  assert.match(notes[0], /Estelle/);
+  Object.assign(npc,{displayHp:47,displayHpMax:50});
+  await t.next();
+  assert.equal(t.VS.session.combat.round, 5);
+  assert.deepEqual(values, [44]);
+});
+
+test('refus de la perte de PV : ni concentration, ni faux message, ni soin calculé sur une blessure absente', async () => {
+  const called = [], notes = [];
+  const npc = { id:'pj', npcId:'n', name:'Estelle', displayHp:47, displayHpMax:50,
+    buffs:[{type:'dot',formula:'4'}, {type:'regen',formula:'2'}] };
+  const t = table({active:true,round:4},npc,{
+    showNotif:(text,type)=>notes.push([text,type]), _rollDiceDetailed:f=>({total:+f}),
+    _setHp:async (token,hp)=>{ called.push(hp); throw new Error('test'); },
+    _vttLogTargetFields:()=>({}), _vttPublishOptimisticLog:async ()=>called.push('log'),
+    _vttTriggerConcentrationSave:async ()=>{called.push('save');return [];},
+  });
+  await t.next();
+  assert.deepEqual(called,[43]);
+  assert.match(notes.at(-1)[0],/Estelle/);
+  assert.equal(notes.at(-1)[1],'error');
+});
+
+test('ni arrêt du combat ni round bloqué sur une fiche absente ne chargent la réserve des joueurs', async () => {
+  let reads = 0;
+  const data = {id:'pj',npcId:'n',buffs:[{type:'dot',formula:'3'}]};
+  const t = table({active:true,round:4},data,{ _requestPlayerReserve:()=>{reads++;return Promise.resolve(true);} });
+  await t.next();
+  assert.equal(t.VS.session.combat.round,4);
+  await t.toggle();
+  assert.equal(t.VS.session.combat.active,false);
+  assert.equal(reads,0);
+  await t.toggle();
+  assert.equal(t.VS.session.combat.active,true);
+  assert.equal(reads,1);
+});
+
+test('les effets d’un round partagent un bilan MJ local, sans multiplier les messages', async () => {
+  const calls = [];
+  const data = {id:'pj',name:'Maël',displayHp:2,displayHpMax:30,
+    buffs:[{type:'dot',formula:'6',sortLabel:'Poison'}, {type:'ca',bonus:3,expiresAtRound:2}]};
+  const t = table({active:true,round:2},data,{
+    _setHp:async (token,hp)=>{token.displayHp=hp;}, _vttLogTargetFields:()=>({}),
+    _rollDiceDetailed:f=>({total:+f}), _vttPublishOptimisticLog:async ()=>{},
+    _vttTriggerConcentrationSave:async ()=>[], showNotif:(...args)=>calls.push(args),
+  });
+  await t.next();
+  assert.equal(calls.length,1);
+  assert.match(calls[0][0],/2 effets sur 1 pion/);
+  assert.ok(calls[0][2].link.onClick);
+  const { entries } = t.VS.roundReport;
+  assert.equal(entries[0].value,'−2 PV');
+  assert.equal(entries[1].label,'CA +3');
+  assert.ok(!t.VS.session.combat.entries);
+  await t.toggle();
+  assert.equal(t.VS.roundReport,null);
+});
+
+test('lot refusé : ni expiration annoncée ni rupture en chaîne de la concentration', async () => {
+  const calls = [];
+  const t = table({active:true,round:2},{id:'pj',name:'Maël',
+    conditions:[{id:'magie',expiresAtRound:2,concentrationSpell:'Sort'}]}, {
+    writeBatch:()=>({update:()=>{},commit:async()=>{throw new Error('test');}}),
+    showNotif:(...args)=>calls.push(args),
+  });
+  await t.next();
+  assert.deepEqual(t.breaks,[]);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0][1],'error');
+  assert.equal(t.VS.roundReport.entries.length,0);
+  assert.equal(t.VS.roundReport.failures[0],'Maël');
+});
+
+test('si le MJ quitte la table pendant la sauvegarde, ne pas appliquer le round à une autre aventure', async () => {
+  const other = {id:'pj',name:'Léna',buffs:[{type:'ca',expiresAtRound:2}]};
+  const t = table({active:true,round:2},{id:'pj'},{
+    setDoc:async()=>{t.VS.tokens={pj:{data:other}};},
+  });
+  await t.next();
+  assert.equal(t.writes.length,0);
+  assert.equal(other.buffs.length,1);
+  assert.deepEqual(t.zones,[]);
+});
+
+test('régénérations simultanées : la somme attribuée est exactement le soin effectif', () => {
+  const values = (...rolls) => rolls.map(rolled=>({rolled}));
+  assert.deepEqual(periodicHealShares(values(3,3),1),[1,0]);
+  assert.deepEqual(periodicHealShares(values(1,2,4),5),[1,1,3]);
+  assert.deepEqual(periodicHealShares(values(1,-2,7),8),[1,0,7]);
+  for (const rolls of [values(1,1,1), values(6,5,4,0,1), values(30,1,3,7), values(0)]) {
+    const total = rolls.reduce((n,r)=>n+r.rolled,0);
+    for (let amount=0; amount<=total; amount++) {
+      const shares = periodicHealShares(rolls,amount);
+      assert.equal(shares.reduce((a,b)=>a+b,0),amount);
+      assert.ok(shares.every((n,i)=>n>=0 && n<=rolls[i].rolled));
+    }
+  }
 });

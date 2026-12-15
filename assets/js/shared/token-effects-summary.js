@@ -11,6 +11,7 @@ function numberOrZero(value) {
 export function tokenEffectTone(item = {}) {
   if (item?.type === 'suspended_spell') return 'neutral';
   if (['dot', 'move_debuff', 'affliction'].includes(item?.type)) return 'negative';
+  if (['ca','move_bonus','range_bonus','toucher_bonus'].includes(item?.type) && numberOrZero(item.bonus) < 0) return 'negative';
   if (item.kind === 'effect') return 'positive';
   const effects = effectOf(item);
   if (item.kind === 'condition' || item.cond || item.effects || item.lib?.effects) {
@@ -24,7 +25,7 @@ export function tokenEffectTone(item = {}) {
  * déduite par soustraction afin que base + modificateurs reste strictement égal
  * à la valeur affichée, même si la logique métier évolue ailleurs.
  */
-export function explainTokenStat(kind, { value = 0, conditions = [], buffs = [], manual = 0 } = {}) {
+export function explainTokenStat(kind, { value = 0, conditions = [], buffs = [], manual = 0, armor = null } = {}) {
   const shown = numberOrZero(value);
   const mods = [];
   let zeroBy = null;
@@ -44,6 +45,10 @@ export function explainTokenStat(kind, { value = 0, conditions = [], buffs = [],
       .filter(buff => !buff?.manual && (buff?.type === 'move_bonus' || buff?.type === 'move_debuff'))
       .forEach(buff => add(buff?.bonus, buff?.sortLabel || buff?.label || 'Effet'));
   } else if (kind === 'ca') {
+    if (armor) {
+      add(armor.baseChange, armor.override ? 'pion' : 'bestiaire');
+      add(armor.trait, 'trait');
+    }
     (Array.isArray(buffs) ? buffs : [])
       .filter(buff => !buff?.manual && buff?.type === 'ca')
       .forEach(buff => add(buff?.bonus, buff?.sortLabel || buff?.label || 'Effet'));
@@ -78,8 +83,7 @@ export function summarizeTokenEffects(conditions = [], buffs = []) {
     + activeBuffs
       .filter(buff => buff?.type === 'move_debuff' || buff?.type === 'move_bonus')
       .reduce((total, buff) => total + numberOrZero(buff?.bonus), 0);
-  if (movement < 0) add(`−${Math.abs(movement)} cases`, 'negative');
-  if (movement > 0) add(`+${movement} cases`, 'positive');
+  if (movement) add(`${movement < 0 ? '−' : '+'}${Math.abs(movement)} case${Math.abs(movement) > 1 ? 's' : ''}`, movement < 0 ? 'negative' : 'positive');
 
   if (first('attackBy') === 'dis') add('Désavantage à ses attaques', 'negative');
   if (first('attackBy') === 'adv') add('Avantage à ses attaques', 'positive');
@@ -88,7 +92,8 @@ export function summarizeTokenEffects(conditions = [], buffs = []) {
 
   if (activeBuffs.some(buff => buff?.type === 'dot')) add('Subit des dégâts / tour', 'negative');
   if (activeBuffs.some(buff => buff?.type === 'regen')) add('Régénère / tour', 'positive');
-  if (activeBuffs.some(buff => buff?.type === 'ca')) add('CA bonifiée', 'positive');
+  const armor = activeBuffs.reduce((sum,buff) => buff?.type === 'ca' ? sum + numberOrZero(buff.bonus) : sum, 0);
+  if (armor) add(`CA ${armor > 0 ? '+' : '−'}${Math.abs(armor)}`, armor > 0 ? 'positive' : 'negative');
   if (activeBuffs.some(buff => buff?.type === 'enchantment')) add('Arme enchantée', 'positive');
 
   return summary;

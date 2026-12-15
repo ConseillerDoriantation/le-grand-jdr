@@ -24,7 +24,7 @@
 // rendu, délégation événements, feedback visuel ✓ sur ajout.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { loadCollection } from '../data/firestore.js';
+import { loadCollection, getCachedCollection, getCurrentAdventureId, getDocData } from '../data/firestore.js';
 import { openModal, pushModal } from './modal.js';
 import { _esc, _norm } from './html.js';
 
@@ -45,16 +45,20 @@ let _loading = null;
 /** Invalide le cache — à appeler après un add/edit/delete d'objet boutique. */
 export function invalidateShopPickerCache() { _cache = null; }
 
-/** Récupère un objet boutique par id (utilise le cache, le charge sinon).
- *  Utile pour les actions hors-picker qui ont juste un itemId
- *  (ex: envoi de butin de créature → réserve sans passer par la modal). */
+/** Un seul article hors du sélecteur (butin MJ) : ne pas démarrer la
+ * synchronisation de la boutique pour un simple transfert en réserve. */
 export async function getShopItemById(itemId) {
-  const data = await _loadShopData();
-  return {
-    item: data.items.find(i => i.id === itemId) || null,
-    cat:  null,  // rempli si besoin via catMap
-    catMap: data.catMap,
+  const adventure = getCurrentAdventureId();
+  const read = async (collection,id) => {
+    if (!id || adventure !== getCurrentAdventureId()) return null;
+    const cache = getCachedCollection(collection);
+    const data = cache?.find(row => row.id === id) || await getDocData(collection,id,{ throwOnError:true });
+    return data ? { ...data,id } : null;
   };
+  const item = await read('shop', itemId);
+  const cat = await read('shopCategories', item?.categorieId);
+  if (adventure !== getCurrentAdventureId()) return { item:null, cat:null, catMap:{} };
+  return { item, cat, catMap:cat ? { [cat.id]:cat } : {} };
 }
 
 export async function loadShopData() { return _loadShopData(); }

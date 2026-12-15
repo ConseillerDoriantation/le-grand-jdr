@@ -7,9 +7,10 @@ let overlay, layer, frame = 0;
 // priorité sur les pions voisins ; les deux restent visibles autant que possible.
 export function reactionBox(origin, size, width, height, occupied, tokens, captionWidth = 0) {
   const { x, y, rx, ry } = origin;
-  const pad = 7;
-  const w = Math.min(Math.max(size+18,captionWidth),width-2*pad), h = Math.min(size+16,height-2*pad);
-  const dx = rx+w/2+9, dy = ry+h/2+10;
+  const pad = Math.max(0, Math.min(9, Math.floor(Math.min(width,height)/10)));
+  const w = Math.min(Math.max(size,captionWidth),width-2*pad);
+  const h = Math.min(size+(captionWidth ? 22 : 0),height-2*pad);
+  const dx = rx+w/2+13, dy = ry+h/2+16;
   const choices = [[0,-dy],[-dx,-dy*.48],[dx,-dy*.48],[-dx,0],[dx,0],
     [0,dy+12],[-dx,dy*.68],[dx,dy*.68],[0,-dy-h-5],
     [0,dy+h+18],[dx+w,0],[-dx-w,0],[dx+w,dy],[-dx-w,dy],[dx+w,-dy],[-dx-w,-dy]];
@@ -19,18 +20,37 @@ export function reactionBox(origin, size, width, height, occupied, tokens, capti
     const top = Math.round(Math.max(pad, Math.min(height-h-pad, y+oy-h/2)));
     const right = left+w, bottom = top+h;
     let cost = Math.hypot(left+w/2-x, top+h/2-y)*.06;
+    // Un cadre collé au bouclier masquerait la pointe et ressemblerait à un pion.
+    if (!captionWidth && Math.max(left-x-rx,x-rx-right,top-y-ry,y-ry-bottom) < 11) cost += 800;
     for (const b of occupied) {
       cost += 6*Math.max(0,Math.min(right,b.right)-Math.max(left,b.left)+4)
               * Math.max(0,Math.min(bottom,b.bottom)-Math.max(top,b.top)+4);
     }
     for (const t of tokens) {
-      if (t.x+t.rx<left || t.x-t.rx>right || t.y+t.ry<top || t.y-t.ry>bottom) continue;
+      if (t.x+t.rx<left || t.x-t.rx>right || t.y+t.ry+8<top || t.y-t.ry>bottom) continue;
       cost += t === origin ? 80000 : 1500;
     }
     if (cost < score) { best = {left,top,right,bottom,w,h}; score = cost; }
     if (cost < 30) break;
   }
   return best;
+}
+
+// Pointe courte, ancrée au côté tourné vers l’auteur. Les noms/indicateurs
+// doivent rester lisibles même quand la réaction est décalée par une autre.
+export function reactionPointer(box, origin, size) {
+  const x = box.left + box.w/2, y = box.top + size/2;
+  const dx = origin.x-x, dy = origin.y-y;
+  const sx = Math.sign(dx), sy = Math.sign(dy), half = size/2, inset = half*.46;
+  const clamp = value => Math.max(-inset,Math.min(inset,value));
+  if (Math.abs(dx) > Math.abs(dy)) {
+    const base=x+sx*(half-4), mid=y+clamp(dy*.65);
+    const tip=x+sx*(half+Math.max(4,Math.min(14,Math.abs(dx)-origin.rx-half-2)));
+    return `M${base} ${mid-8} L${tip} ${mid+clamp(dy)*.36} L${base} ${mid+8}`;
+  }
+  const base=y+sy*(half-4), mid=x+clamp(dx*.65);
+  const tip=y+sy*(half+Math.max(4,Math.min(14,Math.abs(dy)-origin.ry-half-2)));
+  return `M${mid-8} ${base} L${mid+clamp(dx)*.36} ${tip} L${mid+8} ${base}`;
 }
 
 function removeBubble(rec) {
@@ -67,7 +87,7 @@ function paint() {
   const space = Math.min(width,height);
   const scene = stage.container().getBoundingClientRect();
   const occupied = [];
-  for (const node of document.querySelectorAll('#vtt-tool-rail, .vtt-range-legend, #vtt-inspector[data-token-id] .vtt-fiche, #vtt-action-hud.show, #vtt-mini-panel.open')) {
+  for (const node of document.querySelectorAll('#vtt-tool-rail, .vtt-range-legend, #vtt-inspector[data-token-id] .vtt-fiche, #vtt-action-hud.show, #vtt-mini-panel.open, #vtt-emote-picker.open, .vtt-notebook, #vtt-map-tools:not([hidden]), #vtt-resolution')) {
     const rect = node.getBoundingClientRect();
     if (rect.height && rect.width) occupied.push({
       left:rect.left-scene.left, right:rect.right-scene.left,
@@ -83,17 +103,26 @@ function paint() {
     const target = tokens.get(rec.targetId);
     const offscreen = from.x<0 || from.x>width || from.y<0 || from.y>height;
     // Un jeton visible hors champ réagit depuis le bord le plus proche.
-    const size = Math.round(Math.min(space*.27, offscreen?56:rec.big?108:76));
-    const caption = target ? rec.label+' → '+rec.recipient : rec.label;
-    const labelWidth = Math.min(target?188:124,caption.length*7+18);
-    const box = reactionBox(from,size,width,height,occupied,points,labelWidth);
+    const normalSize = Math.round(Math.min(space*.32, offscreen?62:rec.big?128:92));
+    const above = Math.floor(from.y-from.ry-25);
+    const size = !target && above >= normalSize*.8 ? Math.min(normalSize,above) : normalSize;
+    const labelWidth = Math.min(196, (rec.label.length+(target ? rec.recipient.length+3 : 0))*7+20);
+    const stacked = points.some(p => p !== from && Math.abs(p.x-from.x)<6 && Math.abs(p.y-from.y)<6);
+    let labeled = !!target || offscreen || stacked;
+    let box = reactionBox(from,size,width,height,occupied,points,labeled?labelWidth:0);
+    if (!labeled && Math.hypot(box.left+box.w/2-from.x,box.top+size/2-from.y) > Math.max(from.rx,from.ry)+size*.5+49) {
+      labeled = true;
+      box = reactionBox(from,size,width,height,occupied,points,labelWidth);
+    }
+    const caption = target ? rec.label+' → '+rec.recipient : labeled ? rec.label : '';
     occupied.push(box);
-    const { left, top, w, h } = box;
-    const stamp = [left,top,size,from.x,from.y,from.rx,from.ry,target?.x,target?.y,target?.rx,caption].join('/');
+    const { left, top, w } = box;
+    const stamp = [left,top,w,size,from.x,from.y,from.rx,from.ry,target?.x,target?.y,target?.rx,caption,offscreen].join('/');
     if (rec.stamp === stamp) continue;
     rec.stamp = stamp;
     if (rec.caption.textContent !== caption) {
-      rec.caption.textContent = rec.label;
+      rec.caption.replaceChildren();
+      rec.caption.textContent = caption;
       if (target) {
         const a = document.createElement('span'), b = document.createElement('span');
         a.textContent = rec.label;
@@ -102,11 +131,8 @@ function paint() {
       }
     }
     rec.el.style.cssText = `--reaction-size:${size}px;--reaction-ink:${rec.color};width:${w}px;transform:translate(${left}px,${top}px)`;
-    const cx = left+w/2, cy = top+h/2;
-    const dx = cx-from.x, dy = cy-from.y;
-    const dist = Math.hypot(dx,dy) || 1;
-    const gap = Math.min(1, Math.min(from.rx,from.ry)/dist);
-    rec.tail.setAttribute('d', offscreen?'':`M${cx},${cy} L${from.x+dx*gap},${from.y+dy*gap}`);
+    const cx = left+w/2, cy = top+size/2;
+    rec.tail.setAttribute('d', labeled ? '' : reactionPointer(box,from,size));
     rec.aim.style.display = target && !offscreen ? '' : 'none';
     if (target && !offscreen) {
       const r = Math.max(12,target.rx+3);
@@ -127,6 +153,8 @@ function paint() {
 function createBubble(id,src,text,color) {
   const links = svg('g'), tail = svg('path'), aim = svg('g'), arc = svg('path'), ring = svg('circle');
   links.setAttribute('stroke',color);
+  tail.setAttribute('class','reaction-pointer');
+  links.setAttribute('class','reaction-links');
   aim.append(arc,ring);
   links.append(tail,aim);
   overlay.firstElementChild.append(links);
@@ -138,7 +166,13 @@ function createBubble(id,src,text,color) {
   img.alt = text;
   img.draggable = false;
   img.referrerPolicy = 'no-referrer';
-  img.onerror = () => { img.remove(); body.classList.add('missing'); body.append(document.createTextNode(text)); };
+  img.onerror = () => {
+    img.remove();
+    body.classList.add('missing');
+    const fallback = document.createElement('span');
+    fallback.textContent = text.replace(/[_-]+/g,' ');
+    body.append(fallback);
+  };
   img.src = src;
   body.append(img,count);
   el.append(body,label);
@@ -149,7 +183,7 @@ function createBubble(id,src,text,color) {
 export function showMapReaction({tokenLayer,id,url,text,color,label,big,targetId,recipient,count,readPositions}) {
   if (!tokenLayer?.getStage() || !url) return;
   let rec = reactions.get(id);
-  const combo = rec && rec.text === text && rec.targetId === targetId && !rec.big && !big;
+  const combo = rec && rec.text === text && rec.url === url && rec.targetId === targetId && !rec.big && !big;
   if (rec && !combo) { removeBubble(rec); rec = null; }
   if (!overlay) {
     layer = tokenLayer;
@@ -164,19 +198,22 @@ export function showMapReaction({tokenLayer,id,url,text,color,label,big,targetId
   if (!rec) {
     if (reactions.size >= 8) removeBubble(reactions.values().next().value);
     rec = createBubble(id,url,text,color);
-    Object.assign(rec,{label,text,targetId,big,recipient,readPositions});
+    Object.assign(rec,{url,label,text,targetId,big,recipient,readPositions});
     reactions.set(id,rec);
   }
-  rec.n = Math.max(combo ? rec.n+1 : 1, Number(count)||1);
+  rec.n = Math.max(combo ? rec.n+1 : 1, Math.min(999, Math.trunc(Number(count)) || 1));
   rec.count.textContent = rec.n>1 ? '×'+Math.min(999,rec.n) : '';
   rec.el.classList.toggle('is-amplified', !!big);
   if (combo && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
     rec.count.animate([{transform:'scale(1.25)'},{transform:'scale(1)'}],{duration:180});
   }
   clearTimeout(rec.timer);
+  rec.links.classList.remove('is-leaving');
+  rec.el.setAttribute('aria-label', label+' : '+text+(rec.n>1 ? ', ×'+rec.n : ''));
   rec.el.classList.remove('is-leaving');
   rec.timer = setTimeout(() => {
     rec.el.classList.add('is-leaving');
+    rec.links.classList.add('is-leaving');
     rec.timer = setTimeout(() => removeBubble(rec),180);
   }, big ? 3900 : 2800);
   schedule();

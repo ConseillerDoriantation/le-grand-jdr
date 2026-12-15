@@ -28,6 +28,8 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
+  arrayUnion,
+  arrayRemove,
   query,
   where,
   orderBy,
@@ -45,6 +47,7 @@ import { planQuestCharacterCleanup } from '../shared/character-removal.js';
 import { STATE } from '../core/state.js';
 import { showNotif as notify } from '../shared/notifications.js';
 import { randomId } from '../shared/ids.js';
+import { jsonClone } from '../shared/clone.js';
 import { subscribeCollectionIndex, scheduleCollectionIndexPublish, forgetCollectionIndexPublish } from './collection-index.js';
 import { listenWithRetry } from './listen-retry.js';
 import { releaseTableCatalogs } from './table-catalog-streams.js';
@@ -130,6 +133,11 @@ const _CACHE_TTL = {
 };
 
 const _DOC_CACHE_TTL = {
+  // Dépôts successifs de la même créature / équipement vu depuis le VTT :
+  // réutiliser brièvement les documents demandés à l’unité. L'abonnement
+  // de la Boutique reste prioritaire et les mutations locales corrigent le cache.
+  shop:             { '*':45_000 },
+  shopCategories:   { '*':45_000 },
   bestiary: {
     // Chargé au détail dans le VTT joueur : éviter de relire tout le bestiaire.
     '*':               5 * 60_000,
@@ -157,6 +165,7 @@ const _DOC_CACHE_TTL = {
     rarities:        30 * 60_000,
     conditions:      30 * 60_000,
     dice_skills:     30 * 60_000,  // aussi couvert en lazy session-doc
+    vtt_emotes:      30 * 60_000,  // repli de migration global uniquement
     upgrade_settings:30 * 60_000,
     character_rules: 30 * 60_000,
     equipment_slots:  30 * 60_000,
@@ -182,12 +191,12 @@ function _cacheTtlForKey(key) {
   return docTtls?.[suffix] || docTtls?.['*'] || null;
 }
 
-function _cacheGet(key) {
+function _cacheGet(key, miss = null) {
   const entry = _cache.get(key);
-  if (!entry) return null;
-  const ttl = _cacheTtlForKey(key);
-  if (!ttl) return null;
-  if (Date.now() - entry.ts > ttl) { _cache.delete(key); return null; }
+  if (!entry) return miss;
+  const ttl = entry.data === null ? 60_000 : _cacheTtlForKey(key);
+  if (!ttl) return miss;
+  if (Date.now() - entry.ts > ttl) { _cache.delete(key); return miss; }
   return entry.data;
 }
 
@@ -493,12 +502,12 @@ function _primeCol(col) {
   entry.ready = new Promise(resolve => {
     let resolved = false;
     const _resolveOnce = (data) => { if (!resolved) { resolved = true; resolve(data); } };
-    const _notify = (data, syncOnly = false) => {
+    const _notify = (data, syncOnly = false, recovering = false) => {
       if (col === 'quests' && entry.confirmed) _useFullQuests(path, data);
       entry.observers.forEach(o => {
         if (syncOnly && !o.withSyncState) return;
         try {
-          if (o.withSyncState) o.cb(data, !!entry.confirmed);
+          if (o.withSyncState) o.cb(data, !!entry.confirmed, recovering);
           else o.cb(data);
         } catch (e) { console.error('[firestore] observer error', e); }
       });
@@ -509,10 +518,15 @@ function _primeCol(col) {
     // includeMetadataChanges : un cache VIDE confirmé tel quel par le serveur
     // n'arrive qu'en changement de métadonnées. Sans l'option, une collection
     // vide (aventure neuve) ne recevait jamais de réponse « fiable ».
+    // Le premier état réseau après une coupure est un rattrapage, y compris si
+    // le passage hors ligne n'a déclenché qu'un changement de métadonnées.
+    let waitingForServer = true;
     const listenCollection = () => listenWithRetry(
       collection(db, path),
       { includeMetadataChanges: true },
       snap => {
+        const recovering = waitingForServer || snap.metadata.fromCache;
+        waitingForServer = snap.metadata.fromCache;
         // Donnée fiable = snapshot SERVEUR (!fromCache), OU cache non vide, OU
         // hors-ligne réel (le serveur ne répondra pas → on prend ce qu'on a).
         // Un 1er snapshot cache VIDE en ligne attend la confirmation serveur.
@@ -524,13 +538,13 @@ function _primeCol(col) {
         const becameConfirmed = confirmed && !entry.confirmed;
         entry.confirmed = confirmed;
         if (entry.firstReceived && !snap.docChanges().length) {
-          if (becameConfirmed) _notify(entry.data, true);
+          if (becameConfirmed) _notify(entry.data, true, recovering);
           if (entry.onFullData && !snap.metadata.fromCache) entry.onFullData();
           return;
         }
         entry.data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
         entry.firstReceived = true;
-        _notify(entry.data);          // updates live à chaque snapshot fiable
+        _notify(entry.data, false, recovering);          // updates live à chaque snapshot fiable
         _resolveOnce(entry.data);
         if (indexPath && STATE.isAdmin) scheduleCollectionIndexPublish(indexPath, entry.data);
         if (entry.onFullData && (!snap.metadata.fromCache || !navigator.onLine)) entry.onFullData();
@@ -538,6 +552,7 @@ function _primeCol(col) {
       (err, { retrying }) => {
         // Coupure passagère : l'écoute repart seule ; les données déjà reçues
         // restent affichées (le filet ci-dessous débloque un 1er chargement).
+        waitingForServer = true;
         if (retrying) return;
         entry.failed = true;
         // Permission-denied : la règle Firestore peut filtrer cette collection
@@ -645,6 +660,7 @@ function _primeDoc(col, id) {
       (err, { retrying }) => {
         if (retrying) return; // l'écoute repart seule, la donnée reçue reste
         entry.failed = true;
+        entry.error = err;
         if (err?.code !== 'permission-denied') {
           _handleFirestoreError(err, `primeSessionDoc(${path}/${id})`);
         }
@@ -731,7 +747,9 @@ const _LAZY_SESSION_DOCS = new Set([
 ]);
 const _sessionDocKey = (col, id) => `${col}/${id}`;
 const _isSessionDoc = (col, id) => _LAZY_SESSION_DOCS.has(_sessionDocKey(col, id))
-  || (col === 'bastionWallReads' && id && id === STATE.user?.uid);
+  // Un seul carnet mobile entre la page Bestiaire et la table. Le MJ qui
+  // consulte les notes de quelqu'un d'autre les quitte avec la page.
+  || ((col === 'bastionWallReads' || col === 'bestiary_tracker') && id && id === STATE.user?.uid);
 
 // Démarre tous les listeners session pour l'aventure courante.
 // Fire-and-forget côté caller — chaque page individuelle await la `ready`
@@ -813,8 +831,12 @@ function _subscribePresence(path, callback) {
 
 // withSyncState : le 2e argument indique une collection complète confirmée
 // par le serveur (jamais un index, un cache partiel ou une écriture en attente).
-export function subscribeCollection(col, callback, { withSyncState = false } = {}) {
+// Le 3e distingue une reprise de synchronisation d'une mise à jour en direct.
+export function subscribeCollection(col, callback, { withSyncState = false, onlyIfLive = false } = {}) {
   const path = _colPath(col);
+  // Réutiliser un catalogue déjà actif sans déclencher le chargement de
+  // toute la collection : le VTT peut sinon ne suivre que la scène.
+  if (onlyIfLive && (!_liveCollections.has(path) || _liveCollections.get(path).failed)) return null;
   if (col === 'presence' && _adventureId && !withSyncState) return _subscribePresence(path, callback);
   let live = _liveCollections.get(path);
   if (!live && _adventureId && _LAZY_SESSION_COLLECTIONS.has(col)) {
@@ -827,12 +849,13 @@ export function subscribeCollection(col, callback, { withSyncState = false } = {
     // Appel asynchrone comme onSnapshot : ne pas notifier après désabonnement.
     if (live.firstReceived) Promise.resolve().then(() => {
       if (!live.observers.has(observer)) return;
-      if (withSyncState) callback(live.data, !!live.confirmed);
+      if (withSyncState) callback(live.data, !!live.confirmed, true);
       else callback(live.data);
     });
     return () => live.observers.delete(observer);
   }
   let delivered = false;
+  let waitingForServer = true;
   return listenWithRetry(
     collection(db, path),
     withSyncState ? { includeMetadataChanges: true } : {},
@@ -840,10 +863,14 @@ export function subscribeCollection(col, callback, { withSyncState = false } = {
       const data = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       _cacheSet(`${path}:all`, data);
       delivered = true;
-      if (withSyncState) callback(data, !snap.metadata.fromCache && !snap.metadata.hasPendingWrites);
-      else callback(data);
+      if (withSyncState) {
+        const recovering = waitingForServer || snap.metadata.fromCache;
+        waitingForServer = snap.metadata.fromCache;
+        callback(data, !snap.metadata.fromCache && !snap.metadata.hasPendingWrites, recovering);
+      } else callback(data);
     },
     (err, { retrying }) => {
+      if (retrying) waitingForServer = true;
       // Un listener détaché juste avant signOut peut encore recevoir un dernier
       // refus déjà placé dans la file Firestore. Aucun log ni rendu de repli ne
       // doit être déclenché dans ce cas attendu.
@@ -895,6 +922,7 @@ export function subscribeRecentCollection(col, callback, { field = 'ts', max = 8
 
 // onError(error, { retrying }) : l'appelant distingue « document absent »
 // (callback(null)) d'une lecture en échec. Sans onError, un échec donne null.
+// serverConfirmed : le 2e argument d'une écoute ciblée signale une resynchronisation.
 export function subscribeDoc(col, id, callback, { silent = false, serverConfirmed = false, allowOfflineCache = true, onError } = {}) {
   const path = _colPath(col);
   const liveKey = `${path}:${id}`;
@@ -904,23 +932,35 @@ export function subscribeDoc(col, id, callback, { silent = false, serverConfirme
     live = _liveDocs.get(liveKey);
   }
   if (live && !live.failed) {
-    const observer = { cb: callback };
+    const observer = { cb: data => {
+      if (live.failed && onError) return onError(live.error, { retrying:false });
+      // Les éditeurs du carnet modifient localement leurs cellules avant la
+      // sauvegarde. Ces brouillons ne doivent jamais contaminer le cache.
+      callback(col === 'bestiary_tracker' && data ? jsonClone(data) : data);
+    } };
     live.observers.add(observer);
-    if (live.firstReceived) Promise.resolve().then(() => callback(live.data));
+    if (live.firstReceived) Promise.resolve().then(() => {
+      if (live.observers.has(observer)) observer.cb(live.data);
+    });
     return () => live.observers.delete(observer);
   }
   let delivered = false;
+  let waitingForServer = true;
   return listenWithRetry(
     doc(db, path, id),
     { includeMetadataChanges: serverConfirmed },
     snap => {
+      const recovering = waitingForServer || snap.metadata?.fromCache;
+      waitingForServer = !!snap.metadata?.fromCache;
       if (serverConfirmed && snap.metadata.fromCache && (!allowOfflineCache || navigator.onLine)) return;
       const data = snap.exists() ? { id: snap.id, ...snap.data() } : null;
       if (data) _cacheSet(`${path}:${id}`, data);
       delivered = true;
-      callback(data);
+      if (serverConfirmed) callback(data, !!recovering);
+      else callback(data);
     },
     (err, { retrying }) => {
+      if (retrying) waitingForServer = true;
       if (_isAuthTeardownPermissionError(err)) return;
       if (onError) { onError(err, { retrying }); return; }
       // Coupure passagère après un 1er rendu : l'écoute repart, rien à vider.
@@ -1340,7 +1380,7 @@ function _matchOp(v, op, value) {
 // coalescing → fetch. Seule la gestion d'erreur du fetch diffère :
 //   silent=false → notif "Accès refusé" via _handleFirestoreError
 //   silent=true  → log debug only (lecture optionnelle)
-async function _readDoc(col, id, { silent } = {}) {
+async function _readDoc(col, id, { silent, throwOnError = false } = {}) {
   const path = _colPath(col);
 
   // 1. Live doc (ex: bastion/main)
@@ -1364,35 +1404,57 @@ async function _readDoc(col, id, { silent } = {}) {
   }
 
   // 3. Cache TTL
-  const cached = _cacheGet(liveKey);
-  if (cached) return cached;
+  // Certains réglages facultatifs n'existent pas encore. Distinguer une
+  // absence confirmée (null, 1 minute) d'une lecture jamais effectuée.
+  const cached = _cacheGet(liveKey, false);
+  if (cached !== false) return cached;
 
   // 4. Coalescing + fetch
-  if (_inflight.has(liveKey)) return _inflight.get(liveKey);
+  // La même lecture sert aux aperçus tolérants et aux éditeurs qui doivent
+  // distinguer un document absent d'une panne avant d'autoriser l'écriture.
+  const result = pending => throwOnError ? pending : pending.catch(() => null);
+  if (_inflight.has(liveKey)) return result(_inflight.get(liveKey));
   const gen = _genOf(path);
   const promise = (async () => {
     await null; // `promise` existe et est dans _inflight avant que finally ne la compare
     try {
       const snap = await getDoc(doc(db, path, id));
       const data = snap.exists() ? snap.data() : null;
-      if (data && _genOf(path) === gen) _cacheSet(liveKey, data);
+      const missingSetting = !data && col === 'world' && snap.metadata?.fromCache === false &&
+        !snap.metadata.hasPendingWrites;
+      if ((data || missingSetting) && _genOf(path) === gen) _cacheSet(liveKey, data);
       return data;
     } catch (e) {
       if (silent) console.debug(`[firestore] silent read failed: ${path}/${id}`, e?.code || e);
       else        _handleFirestoreError(e, `getDocData(${path}/${id})`);
-      return null;
+      throw e;
     } finally {
       if (_inflight.get(liveKey) === promise) _inflight.delete(liveKey);
     }
   })();
   _inflight.set(liveKey, promise);
-  return promise;
+  return result(promise);
 }
 
-export const getDocData = (col, id) => _readDoc(col, id, { silent: false });
+export const getDocData = (col, id, { throwOnError = false } = {}) => _readDoc(col, id, { silent: false, throwOnError });
 
 // Variante silencieuse : pas de notif "Accès refusé" si lecture optionnelle.
 export const getDocDataSilent = (col, id) => _readDoc(col, id, { silent: true });
+
+// Les anciennes émotes se trouvaient à la racine, accessible uniquement
+// aux administrateurs de l'application (et non aux MJ d'aventure).
+export async function getLegacyEmotes() {
+  if (!STATE.isSuperAdmin) return null;
+  const uid = STATE.user?.uid;
+  const key = 'world:vtt_emotes';
+  const cached = _cacheGet(key, false);
+  if (cached !== false) return cached;
+  const snap = await getDoc(doc(db, 'world', 'vtt_emotes'));
+  if (!STATE.isSuperAdmin || STATE.user?.uid !== uid) return null;
+  const data = snap.exists() ? snap.data() : null;
+  if (!snap.metadata?.fromCache && !snap.metadata?.hasPendingWrites) _cacheSet(key, data);
+  return data;
+}
 
 // Valeur d'horloge serveur sans obliger les features à contourner la couche data.
 export const serverTimestampValue = () => serverTimestamp();
@@ -1493,6 +1555,15 @@ export async function updateInCol(col, id, data) {
       _handleFirestoreError(e, `updateInCol(${path}/${id})`);
       throw e;
     }
+  });
+}
+
+// Deux joueurs qui rejoignent la même tablée en même temps ne doivent pas
+// se remplacer. Les objets retirés sont les valeurs brutes du flux de quêtes.
+export function updateQuestMembership(id, participants, { remove = false } = {}) {
+  if (!id || !participants?.length) return;
+  return updateInCol('quests', id, {
+    participants: remove ? arrayRemove(...participants) : arrayUnion(...participants),
   });
 }
 

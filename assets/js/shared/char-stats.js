@@ -139,7 +139,8 @@ export function getItemStatBonus(item = {}, statOrStore = '') {
  * Modificateur d'une stat selon les règles de l'aventure active.
  */
 export function getMod(c, key) {
-  const base  = (c?.stats  || {})[key] || 8;
+  const value = c?.stats?.[key];
+  const base  = value === 0 ? 0 : value || 8;
   const bonus = (c?.statsBonus || {})[key] || 0;
   return getModFromScore(base + bonus);
 }

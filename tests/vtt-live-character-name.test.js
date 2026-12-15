@@ -16,7 +16,7 @@ test('le sélecteur d’émotes affiche le nom vivant de la fiche et non le nom 
 test('les statistiques et la modale d’effet évitent aussi le nom historique du token', async () => {
   const source = await read('assets/js/features/vtt/vtt.js');
   assert.match(source, /function _statsActor\(t\)[\s\S]*character\?\.nom \|\| _live\(t\)\?\.displayName \|\| t\.name/);
-  assert.match(source, /const tokenName = _live\(t\)\?\.displayName \|\| t\.name \|\| 'Token'/);
-  assert.match(source, /openModal\(`✨ Ajouter un effet sur \$\{_esc\(tokenName\)\}`/);
-  assert.doesNotMatch(source, /Ajouter un effet sur \$\{t\.name\}/);
+  const prompt = source.slice(source.indexOf('function _vttAddBuffPrompt('), source.indexOf('function _manualEffectDraft('));
+  assert.match(prompt, /id="vab-editor"[\s\S]*<p>\$\{_esc\(_live\(t\)\.displayName \|\| t\.name \|\| 'Pion'\)\}<\/p>/);
+  assert.doesNotMatch(prompt, /\$\{t\.name\}/);
 });
