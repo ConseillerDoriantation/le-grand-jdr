@@ -10147,6 +10147,19 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-forge2 .rv-more { color:var(--action-text); margin-top:10px; padding:4px 0; gap:8px; font-size:13px; font-weight:600; }
 .cs-forge2 .rv-more:hover { text-decoration:underline; }
 .cs-forge2 .rv-start h4 { padding-top:14px; }
+.cs-forge2 .fc-upgrade {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:12px 0;
+  border-bottom:1px solid var(--rule); font-size:var(--fs-sm); line-height:1.45;
+}
+.cs-forge2 .fc-upgrade > div { flex:1 1 190px; min-width:0; overflow-wrap:anywhere; }
+.cs-forge2 .fc-upgrade strong { display:block; font-weight:650; color:var(--text); }
+.cs-forge2 .fc-upgrade span { display:block; color:var(--text-soft); font-size:var(--fs-xs); }
+.cs-forge2 .fc-upgrade button {
+  background:var(--surface-2); border:1px solid var(--rule); border-radius:7px;
+  padding:7px 11px; font-size:var(--fs-sm); font-weight:600; color:var(--action-text);
+}
+.cs-forge2 .fc-upgrade button:is(:hover,:focus-visible) { border-color:var(--action); }
+
 .cs-forge2 #rv-route { padding:16px 0; border-bottom:1px solid var(--rule); font-size:var(--fs-sm); }
 .cs-forge2 #rv-route:focus { outline:none; }
 .cs-forge2 #rv-route h4 { color:var(--text); font:650 var(--fs-base)/1.35 var(--font-body); }

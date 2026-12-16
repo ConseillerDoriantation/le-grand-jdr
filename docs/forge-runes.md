@@ -4,6 +4,8 @@
 
 La nouvelle forge s’ouvre pour un **nouveau sort runique** dans Personnage → Sorts. Les sorts classiques et les anciennes compositions restent modifiables dans leur version. Il n’y a pas de conversion en masse.
 
+**Passer un ancien sort en V2.** Ouvre le sort, puis utilise **Passer en V2** en haut de la composition. Vérifie le nouvel effet et le prix avant d’enregistrer. Si aucun équivalent direct n’existe, l’éditeur te laisse choisir la recette. **Retour à l’original** reste disponible jusqu’à l’enregistrement. Celui-ci remplace le sort sans en créer un second. Pour un joueur, la conversion d’un sort validé le retire du deck et le renvoie au MJ. Les sorts du mode classique ne sont pas convertis.
+
 1. Nomme le sort et choisis le noyau. Frapper, Soigner, Protéger, Affaiblir, Déplacer, Viser une zone, Enchanter et Invoquer sont des points de départ. **Explorer les combinaisons** montre aussi les recettes à plusieurs runes. Choisir une recette la place dans l’éditeur, sans l’enregistrer.
 2. Sous **Composition**, choisis l’effet voulu si plusieurs lectures sont possibles. Un choix n’applique jamais automatiquement les autres effets proposés. Un modificateur n’apparaît que s’il peut agir. Par exemple, Durée n’allonge ni une frappe immédiate ni un état consommé au premier coup. Concentration seule ne sert à éclairer qu’avec un noyau lumineux.
 3. Pour remplacer une rune, sélectionne-la dans la composition puis choisis sa remplaçante, même si tous les emplacements sont pris. Les flèches permettent d’annuler et de rétablir les modifications.

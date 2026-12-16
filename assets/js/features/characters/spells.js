@@ -20,6 +20,7 @@ import {
   runeWeaveIssue, isRuneSpecial, chooseRuneEffect, runeAddition, periodicHealingFormula, runeResourceIssue, runeRestoreLimit, runeTransferOnly,
 } from '../../shared/rune-forge.js';
 import { runeRoutePanel, runeModels, forgePathName } from './rune-view.js';
+import { prepareRuneUpgrade } from '../../shared/rune-upgrade.js';
 import { canManipulateCondition, canWatchCondition, canExtendCondition, enchantRanks, runeConditionRank, runeStateIssue, runeStateNote, runeStateText } from '../../shared/rune-states.js';
 import { pulseDetails } from '../../shared/rune-pulses.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
@@ -3224,7 +3225,53 @@ function _sortHostUnchanged() {
   return false;
 }
 
-export async function openSortModal(idx, s) {
+let _upgradePreview = null;
+let _upgradeSource = '';
+
+function _upgradeBanner(preview) {
+  const title = preview ? 'Aperçu V2' : 'Ancienne recette';
+  const lines = preview ? [
+    [spellCostText(preview.original), ...recipeRunes(preview.original)].filter(Boolean).join(' · '),
+    ...preview.warnings,
+    'Enregistrer remplacera la recette de ce sort.',
+  ] : ['Essaie la nouvelle forge sans modifier le sort enregistré.'];
+  return `<div class="fc-upgrade">
+    <div><strong>${title}</strong>${lines.filter(Boolean).map(line => `<span>${_esc(line)}</span>`).join('')}</div>
+    <button type="button" data-action="_switchRuneForge">${preview ? 'Retour à l’original' : 'Passer en V2'}</button>
+  </div>`;
+}
+
+function _upgradeCheck(idx) {
+  if (!_upgradeSource || JSON.stringify(_getCurrentSpellChar()?.deck_sorts?.[idx]) === _upgradeSource) return true;
+  showNotif('Ce sort a été déplacé ou modifié. Rouvre-le avant de le convertir.', 'warning');
+  return false;
+}
+
+function _switchRuneForge() {
+  const idx = _sortEditIdx;
+  if (_sortSaving || _itemEditCtx || idx < 0 || !_sortHostUnchanged() || !_upgradeCheck(idx)) return;
+  const original = _getCurrentSpellChar()?.deck_sorts?.[idx];
+  if (!original || isRuneV2(original) || original.designMode === 'classic') return;
+  const reopen = (spell,preview) => {
+    clearModalCloseGuard();
+    return openSortModal(idx,spell,preview);
+  };
+  if (_upgradePreview) {
+    if (_snapshotSortModal() === _upgradePreview.initial) return reopen(original);
+    return _forgeDirtyPrompt({
+      saveLabel:'Enregistrer en V2',discardLabel:'Revenir à l’original',
+      onSave:() => saveSort(idx),onDiscard:() => reopen(original),
+    });
+  }
+  if (_sortModalIsDirty()) {
+    showNotif('Enregistre tes modifications avant de passer en V2.', 'warning');
+    return;
+  }
+  const {draft,warnings} = prepareRuneUpgrade(original,{matrices:getSpellMatricesCache(),light:_isLightSpell(original)});
+  return reopen(draft,{original,warnings,baseline:_sortEditBaseline});
+}
+
+export async function openSortModal(idx, s, preview = null) {
   const openSeq = ++_sortOpenSeq;
   const hostKey = _spellHostKey();
   const [allTypes, matrices, , conditions] = await Promise.all([
@@ -3238,6 +3285,8 @@ export async function openSortModal(idx, s) {
   _sortEditWasOk = idx >= 0 && !STATE.isAdmin && _sortValidationState(s) === 'ok';
   _sortEditBaseline = null;   // capturé au mount (après stabilisation des dropdowns)
   _sortEditIdx = idx;
+  _upgradePreview = preview;
+  _upgradeSource = idx >= 0 && !_itemEditCtx && (!isRuneV2(s) || preview) ? JSON.stringify(preview?.original || s) : '';
   // Caches globaux utilisés par _getSortCA, _calcSortSoin, suggestions...
   setSpellCaches(matrices, allTypes);
   _conditionsLibCache = Array.isArray(conditions) ? conditions : [];
@@ -3376,7 +3425,7 @@ export async function openSortModal(idx, s) {
   // (pushModal) pour pouvoir la restaurer après. Sinon openModal classique.
   const _modalOpen = _itemEditCtx ? pushModal : openModal;
   _modalOpen('Composition runique', `
-   <div class="cs-spell-forge cs-forge2${_weave ? ' rv-atelier' : ''}" data-pane="${_weave && idx < 0 ? 'sheet' : 'compose'}">
+   <div class="cs-spell-forge cs-forge2${_weave ? ' rv-atelier' : ''}" data-pane="${_weave || _upgradeSource ? 'sheet' : 'compose'}">
     <header class="fh">
       <div class="fc-symbol">
         <button type="button" id="s-icon-btn" class="ic" aria-label="Modifier l’icône du sort" aria-controls="s-icon-picker" aria-expanded="false"
@@ -3756,6 +3805,7 @@ export async function openSortModal(idx, s) {
 
     <div class="fc-workspace">
     <section class="sheet" id="fc-effects" aria-label="Effets et réglages">
+      ${_upgradeSource ? _upgradeBanner(preview) : ''}
       ${_runePlanHtml()}
       ${_weave ? '<section id="rv-route" tabindex="-1"></section>' : ''}
       <section class="fc-result">
@@ -3844,7 +3894,7 @@ export async function openSortModal(idx, s) {
   const modal = document.querySelector('.cs-forge2');
   if (!modal) return;
   _runeHistory = { past:[], future:[], exchange:'' };
-  if (idx >= 0 && selectedCostResource !== 'none' && (s?.costResource || 'pm') === selectedCostResource
+  if (idx >= 0 && !preview && selectedCostResource !== 'none' && (s?.costResource || 'pm') === selectedCostResource
       && s?.pm != null && s.pm !== '' && Number.isSafeInteger(Number(s.pm)) && Number(s.pm) >= 0) {
     _runeHistory.savedPrice = { recipe:_forgeKey(runeCounts,selectedCostResource,_weave && _pricingDraft(runeCounts,selectedCostResource,!!noyauSel)),
       hasCore:!!noyauSel, pm:Number(s.pm) };
@@ -3863,7 +3913,11 @@ export async function openSortModal(idx, s) {
   // et une empreinte stable dès le premier clic.
   if (!_itemEditCtx) {
     _sortModalBaseline = _snapshotSortModal();
-    if (idx >= 0) _sortEditBaseline = _sortPlayDraft();
+    if (idx >= 0) _sortEditBaseline = preview?.baseline || _sortPlayDraft();
+    if (preview) {
+      preview.initial = _sortModalBaseline;
+      _refreshRevalidateBanner(_sortPlayDraft());
+    }
     setModalCloseGuard(_sortModalCloseGuard);
   }
 }
@@ -5980,7 +6034,7 @@ function _sortModalIsDirty() {
   const b = _sortModalBaseline;
   if (b == null) return false;
   const n = _snapshotSortModal();
-  return n != null && n !== b;
+  return !!_upgradePreview || n != null && n !== b;
 }
 // Confirmation INLINE, superposée à la forge SANS remplacer son DOM (contrairement à
 // confirmModal/pushModal qui détruirait les saisies). « Continuer » garde tout intact.
@@ -6500,6 +6554,7 @@ export async function saveSort(idx, btn = null) {
   if (_itemEditCtx) return _saveItemSpell();
   if (_sortSaving) return false;
   if (!_sortHostUnchanged()) return false;
+  if (_upgradePreview && !_upgradeCheck(idx)) return false;
   const hasName = _requireSortName();
   const hasNoyau = _requireNoyauSelection();
   if (!hasName || !hasNoyau) return false;
@@ -6810,6 +6865,7 @@ async function _saveItemSpell() {
 // (le check _itemEditCtx est désormais en tête de saveSort — pas de monkey-patch)
 
 registerActions({
+  _switchRuneForge,
   _classicRefresh:        ()    => _refreshClassicSpellForm(),
   _classicTargetChanged:  ()    => _classicTargetChanged(),
   _classicStateChanged:   ()    => _classicStateChanged(),
