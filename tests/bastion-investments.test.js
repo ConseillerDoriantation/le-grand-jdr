@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   bastionEqualShare,
   bastionRoomProjects,
@@ -9,6 +10,15 @@ import {
   roomInvestmentTotal,
   sortBastionProjects,
 } from '../assets/js/shared/bastion-investments.js';
+
+test('rejeu : une cotisation déjà appliquée (ACK perdu) ne re-débite pas', async () => {
+  const source = await readFile(new URL('../assets/js/features/bastion.js', import.meta.url), 'utf8');
+  const invest = source.match(/async function _bastionInvestAmount[\s\S]*?\n\}/)?.[0] || '';
+  // Détection de rejeu SANS nouveau champ : les règles limitent l'update de la
+  // cotisation à amount/charName/updatedAt, donc on réutilise updatedAt === now.
+  assert.match(invest, /if \(current && Number\(current\.updatedAt\) === now\)/);
+  assert.match(invest, /writes: \[\]/); // rejeu détecté = aucune écriture
+});
 
 test('les contributions d une salle sont isolées des autres salles', () => {
   const investments = [
