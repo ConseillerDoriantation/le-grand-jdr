@@ -2391,6 +2391,18 @@ async function _bastionDoTransfer(direction) {
       { col: 'characters', id: char.id },
     ], ([freshBastion, freshChar]) => {
       if (!freshBastion || !freshChar) throw new Error('Données du transfert introuvables.');
+      // Rejeu d'un commit déjà appliqué (ACK réseau perdu → le SDK relance la
+      // transaction sur des valeurs fraîches) : ne PAS re-débiter/créditer l'or.
+      // Même garde que le coffre d'objets (bastionTransferApplied), via l'entrée
+      // d'historique qui porte ce transferId une fois le commit passé.
+      if (bastionTransferApplied(freshBastion, transferId)) {
+        return { writes: [], result: {
+          or: Math.max(0, Number(freshBastion.or) || 0),
+          historique: freshBastion.historique || [],
+          compte: freshChar.compte,
+          transfer: freshBastion.lastGoldTransfer || freshChar.bastionGoldTransfer || null,
+        } };
+      }
       const uid = STATE.user?.uid || '';
       const canControl = STATE.isAdmin || freshChar.uid === uid
         || (Array.isArray(freshChar.controlDelegates) && freshChar.controlDelegates.includes(uid));
@@ -2531,7 +2543,16 @@ async function _bastionInvestAmount(slug, requestedAmount, requestedCharId = '')
     const { saved, compte } = await runDocsTransaction([
       { col: 'bastion', id: b.id }, { col: 'characters', id: char.id }, { col, id: docId },
     ], ([freshBastion, freshChar, current]) => {
-      if (!freshChar || !freshBastion || calcOr(freshChar) < amount) throw new Error('Données ou solde insuffisants.');
+      if (!freshChar || !freshBastion) throw new Error('Données ou solde insuffisants.');
+      // Rejeu d'un commit déjà appliqué (ACK perdu → le SDK relance la transaction
+      // sur des valeurs fraîches) : la cotisation porte déjà cet horodatage unique
+      // (updatedAt === now, figé hors transaction). Ne PAS re-débiter ni recompter.
+      // Vérifié AVANT le solde : après un 1er débit, calcOr(freshChar) peut être
+      // retombé sous `amount` et ferait échouer à tort un transfert réussi.
+      if (current && Number(current.updatedAt) === now) {
+        return { writes: [], result: { saved: { id: docId, ...current }, compte: freshChar.compte } };
+      }
+      if (calcOr(freshChar) < amount) throw new Error('Données ou solde insuffisants.');
       if (_roomBuilding(freshBastion, slug) || _roomNiveau(freshBastion, slug) !== _roomNiveau(b, slug)) {
         throw new Error('La salle a changé : vérifiez la cotisation avant de réessayer.');
       }
