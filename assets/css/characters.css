@@ -9808,13 +9808,19 @@ body .modal:has(.inv-history-modal-shell) {
   .cs-forge2 .cs-forge-revalidate { font-size:var(--fs-xs); padding-block:6px; }
 }
 .cs-forge2 .fc-panes, .cs-forge2 #fc-cost-short { display:none; }
-.cs-forge2 .fb { display:grid; grid-template-columns:minmax(0,1.12fr) minmax(0,1fr); min-height:0; flex:1; }
-.cs-forge2 .fb > :is(.compose, .sheet) {
-  display:flex; flex-direction:column; padding:0 var(--fc-space) var(--fc-space); gap:0;
-  overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-gutter:stable; min-height:0;
+.cs-forge2 .fb {
+  display:grid; grid-template-columns:clamp(312px,26%,386px) minmax(0,1fr) clamp(302px,25%,372px);
+  flex:1; min-height:0;
 }
-.cs-forge2 :is(.compose, .sheet) > * { flex:none; }
-.cs-forge2 .sheet { background:var(--surface-1); border-left:1px solid var(--rule); }
+.cs-forge2 .fc-workspace { display:contents; }
+.cs-forge2 .fb :is(.compose,.sheet,.fc-brief) {
+  display:flex; flex-direction:column; padding:0 18px 22px;
+  min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-gutter:stable;
+}
+.cs-forge2 :is(.compose,.sheet,.fc-brief) > * { flex:none; }
+.cs-forge2 .fb .sheet { background:var(--surface-1); border-inline:1px solid var(--rule); padding-inline:var(--fc-space); }
+.cs-forge2 .fb .compose { padding-inline:14px 8px; }
+.cs-forge2 .fb .fc-brief { padding-inline:16px 10px; }
 .cs-forge2 .zt {
   display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:0 0 10px;
   font-size:13px; font-weight:450; color:var(--text-muted);
@@ -9855,23 +9861,57 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-forge2 .fc-meter { display:block; height:5px; background:var(--surface-4); overflow:hidden; width:min(8cqi,122px); border-radius:3px; }
 .cs-forge2 .fc-meter i { display:block; height:100%; background:var(--action); }
 .cs-forge2 .over + .fc-meter i { background:var(--amber); }
+/* La jauge se replie avant les commandes MJ, même si le total passe à deux chiffres. */
+.cs-forge2 #cs-runes-section > .zt { flex-wrap:nowrap; }
+.cs-forge2 #cs-runes-section :is(h3,.fc-limit,.fc-quota) { flex-shrink:0; white-space:nowrap; }
+.cs-forge2 #cs-runes-section .fc-meter { min-width:0; flex:1 1 32px; }
 .cs-forge2 .fc-quota { display:flex; gap:4px; align-items:center; margin-left:auto; }
-.cs-forge2 .fc-quota span { margin-right:4px; }
+.cs-forge2 .fc-quota span { display:none; }
+@container (min-width:1260px) {
+  .cs-forge2 .fc-quota span { display:inline; margin-right:4px; }
+}
 .cs-forge2 button.pr, .cs-forge2 .rn-m {
   width:29px; height:29px; background:var(--surface-1); border:1px solid var(--rule);
   color:var(--text-soft); font-size:17px; line-height:1;
 }
 .cs-forge2 button.pr:hover, .cs-forge2 .rn-m:hover { border-color:var(--border-bright); color:var(--text); background:var(--surface-3); }
-.cs-forge2 .runes { display:grid; gap:14px; }
-.cs-forge2 .fc-family h4 {
-  font:570 var(--fs-xs)/1.4 var(--font-body); text-transform:none; letter-spacing:.01em;
-  color:var(--text-muted); margin:0 0 6px;
+.cs-forge2 .runes, .cs-forge2 .fc-family > div { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; }
+.cs-forge2 .fc-family + .fc-family { border-top:1px solid var(--rule); padding-top:4px; margin-top:2px; }
+.cs-forge2 .fc-family h4 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.cs-forge2 .fc-plan { padding:18px 0; border-bottom:1px solid var(--rule); }
+.cs-forge2 .fc-plan .zt { justify-content:space-between; }
+.cs-forge2 .fc-history-pair, .cs-forge2 .fc-ranks { display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.cs-forge2 .fc-history { width:29px; height:29px; border:1px solid var(--rule); color:var(--text-soft); }
+.cs-forge2 .fc-history svg, .cs-forge2 .fc-rank svg { width:17px; height:17px; }
+.cs-forge2 .fc-history:hover:not(:disabled) { background:var(--surface-3); color:var(--text); }
+.cs-forge2 .fc-rank {
+  min-height:32px; border:1px solid var(--rule); border-radius:6px; padding:4px 8px; gap:5px;
+  color:var(--text); background:var(--surface-page); font-size:13px;
 }
-.cs-forge2 .fc-family > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.cs-forge2 .fc-rank svg, .cs-forge2 .fc-rank b { color:oklch(from var(--c) min(l,var(--tx-cap)) c h); }
+.cs-forge2 .fc-rank:is(:hover,[aria-pressed=true]) { border-color:var(--action); background:var(--action-tint); }
+.cs-forge2 #fc-recipe p { color:var(--text-muted); font-size:13px; }
+.cs-forge2 .fc-starts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:6px; margin-top:12px; }
+.cs-forge2 .fc-start {
+  display:flex; text-align:left; justify-content:flex-start; gap:9px; min-height:55px; padding:8px;
+  border:1px solid var(--rule); border-radius:7px; color:var(--text); font-size:13px;
+}
+.cs-forge2 .fc-start svg { flex:none; width:19px; height:19px; color:oklch(from var(--c) min(l,var(--tx-cap)) c h); }
+.cs-forge2 .fc-start small { display:block; font-size:var(--fs-xs); font-weight:420; margin-top:2px; color:var(--text-muted); }
+.cs-forge2 .fc-start em { font:500 var(--fs-xs)/1.3 var(--font-body); flex:none; color:var(--text-soft); margin-left:auto; }
+.cs-forge2 .fc-start:hover { border-color:var(--action); background:var(--surface-2); }
+.cs-forge2 .fc-ranks + p { margin-top:7px; }
+.cs-forge2 #fc-exchange {
+  display:flex; gap:8px; align-items:center; justify-content:space-between;
+  position:sticky; top:0; z-index:2; padding:9px; margin-bottom:5px;
+  color:var(--text-soft); background:var(--surface-2); border-bottom:2px solid var(--action); font-size:13px;
+}
+.cs-forge2 #fc-exchange button { color:var(--action-text); }
+.cs-forge2 #fc-exchange button:hover { text-decoration:underline; }
 .cs-forge2 .rn {
   --ink:color-mix(in srgb,var(--c) 80%,var(--text)); position:relative; container:rune / inline-size;
-  display:flex; align-items:stretch; border-radius:8px; border:1px solid var(--rule);
-  background:var(--surface-1);
+  display:flex; align-items:stretch; border-radius:6px; border:1px solid transparent;
+  background:transparent;
 }
 [data-theme="light"] .cs-forge2 .rn { --ink:color-mix(in srgb,var(--c) 60%,var(--text)); }
 .cs-forge2 .rn:not(.dis):hover, .cs-forge2 .rn:focus-within { border-color:var(--ink); }
@@ -9880,20 +9920,23 @@ body .modal:has(.inv-history-modal-shell) {
   background:color-mix(in srgb,var(--c) 8%,var(--surface-1));
 }
 .cs-forge2 .rn .rn-add {
-  flex:1; display:flex; align-items:center; justify-content:stretch; text-align:left; gap:11px;
-  min-height:65px; padding:9px 10px 9px 12px; color:var(--text); border-radius:7px;
+  flex:1; display:flex; align-items:center; justify-content:stretch; text-align:left; gap:9px;
+  min-height:48px; padding:6px 6px 6px 7px; color:var(--text); border-radius:7px;
 }
-.cs-forge2 .rn-add > svg { flex:none; width:24px; height:24px; color:var(--ink); }
-.cs-forge2 .rn-copy { display:flex; flex:1; flex-direction:column; gap:4px; }
-.cs-forge2 .rn-top { display:flex; align-items:baseline; gap:6px; padding-right:76px; flex-wrap:wrap; line-height:1.2; }
+.cs-forge2 .rn-add > svg { flex:none; width:21px; height:21px; color:var(--ink); }
+.cs-forge2 .rn-copy { display:flex; flex:1; flex-direction:column; gap:2px; }
+.cs-forge2 .rn-top { display:flex; align-items:baseline; gap:6px; padding-right:34px; flex-wrap:wrap; line-height:1.2; }
 .cs-forge2 .rn-n { font-size:var(--fs-sm); font-weight:630; }
 .cs-forge2 .rn-cost { color:var(--text-muted); font-size:var(--fs-xs); font-weight:500; white-space:nowrap; }
 .cs-forge2 .rn-c { color:var(--text-muted); font-size:var(--fs-xs); font-weight:440; line-height:1.3; }
-.cs-forge2 .rn-p { position:absolute; top:5px; right:7px; }
-@container rune (max-width:279px) {
-  .cs-forge2 .rn-cost { position:absolute; right:9px; top:34px; }
-  .cs-forge2 .rn-c { padding-right:36px; }
+.cs-forge2 .rn.on .rn-top { padding-right:83px; }
+.cs-forge2 .rn-p { position:absolute; top:5px; right:5px; }
+.cs-forge2 .rn.on .rn-cost {
+  display:block; position:absolute; bottom:5px; right:6px; font-size:var(--fs-xs); line-height:1;
 }
+.cs-forge2 .rn.on .rn-cost.is-tier { color:var(--amber-tx); font-weight:650; }
+.cs-forge2 .rn.on .rn-c { padding-right:52px; color:var(--text-soft); }
+.cs-forge2 .rn-c { padding-right:24px; }
 .cs-forge2 .rn-tools {
   display:flex; align-items:center; justify-content:center; gap:4px; position:absolute; top:5px; right:40px;
   background:transparent;
@@ -9904,7 +9947,7 @@ body .modal:has(.inv-history-modal-shell) {
 }
 .cs-forge2 .rn-q { color:var(--text); text-align:center; font-size:var(--fs-sm); font-weight:640; min-width:17px; }
 .cs-forge2 .rn-add:hover .rn-p, .cs-forge2 .rn-m:hover { background:var(--surface-3); color:var(--ink); border-color:var(--ink); }
-.cs-forge2 .rn.dis .rn-p { visibility:hidden; }
+.cs-forge2 .rn.dis .rn-p { color:var(--text-dim); border-color:transparent; background:transparent; }
 .cs-forge2 .rn.dis .rn-add { cursor:not-allowed; }
 .cs-forge2 .rn.dis:not(.on) { background:none; }
 .cs-forge2 .rn.dis:not(.on) svg { opacity:.62; }
@@ -9936,10 +9979,54 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-forge2 .bd span b { font-weight:620; color:var(--text-soft); }
 .cs-forge2 .bd :is(.fc-forced,.fc-discount) { color:var(--action-text); }
 .cs-forge2 .bd :is(.fc-forced,.fc-discount) b { color:inherit; }
-.cs-forge2 #s-playline { flex:1 0 100%; display:grid; grid-template-columns:1.16fr repeat(3,1fr); gap:8px; padding-top:5px; }
+.cs-forge2 #s-playline { flex:1 0 100%; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; padding-top:5px; }
 .cs-forge2 #s-playline dt { font-size:var(--fs-xs); font-weight:470; color:var(--text-muted); }
 .cs-forge2 #s-playline dd { color:var(--text); font-weight:600; font-size:var(--fs-sm); margin-top:3px; }
 .cs-forge2 #fc-consumption { color:var(--amber-tx); font-size:13px; overflow-wrap:anywhere; }
+.cs-forge2 .fc-forecast { padding:18px 0; border-bottom:1px solid var(--rule); }
+.cs-forge2 .fc-forecast h3 { font:600 var(--fs-sm)/1.4 var(--font-body); letter-spacing:0; color:var(--text-soft); }
+.cs-forge2 .fc-mean { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 7px; color:var(--text-muted); margin:4px 0 10px; font-size:var(--fs-xs); }
+.cs-forge2 .fc-mean strong { font-size:var(--fs-xl); line-height:1.2; letter-spacing:-.03em; color:var(--text); }
+.cs-forge2 .fc-mean b { color:var(--action-text); margin-left:auto; font-size:var(--fs-sm); }
+.cs-forge2 .fc-chance {
+  display:grid; grid-template-columns:1fr auto; align-items:center;
+  padding:12px; background:var(--surface-1); border-radius:8px;
+  color:var(--text-soft); font-size:13px;
+}
+.cs-forge2 .fc-chance output { color:var(--text); font-weight:650; }
+.cs-forge2 .fc-chance input[type="range"] {
+  grid-column:1/-1; width:100%; min-height:28px; padding:0; margin:0;
+  background:transparent; accent-color:var(--action); border:none; cursor:pointer;
+}
+.cs-forge2 .fc-chance small { color:var(--text-muted); font:inherit; }
+.cs-forge2 .fc-chance small:last-child { text-align:right; }
+.cs-forge2 .fc-yield, .cs-forge2 .fc-link p, .cs-forge2 .fc-guide {
+  font-size:13px; line-height:1.5; color:var(--text-muted); overflow-wrap:anywhere;
+}
+.cs-forge2 .fc-yield { display:grid; gap:4px; margin-top:10px; }
+.cs-forge2 .fc-yield span + span { font-size:var(--fs-xs); }
+.cs-forge2 .fc-link { padding:12px 0; border-bottom:1px solid var(--rule); }
+.cs-forge2 .fc-link strong { display:block; font-weight:610; overflow-wrap:anywhere; margin-bottom:3px; }
+.cs-forge2 .fc-guide { margin-top:14px; padding-left:10px; border-left:2px solid var(--amber); color:var(--text-soft); }
+.cs-forge2 #fc-compare { padding-top:12px; }
+.cs-forge2 .fc-brief .cost { order:-2; }
+.cs-forge2 #fc-compare:has([aria-pressed="true"]) { order:-1; }
+.cs-forge2 #fc-compare button {
+  display:block; width:100%; min-height:32px; border-radius:6px; border:1px solid var(--rule);
+  background:var(--surface-1); font:580 var(--fs-sm)/1.35 var(--font-body); color:var(--action-text);
+}
+.cs-forge2 #fc-compare button:hover { border-color:var(--action); }
+.cs-forge2 #fc-compare button[aria-pressed="true"] { color:var(--text-soft); }
+.cs-forge2 #fc-comparison :is(p,table) {
+  margin:8px 0 0; color:var(--text-muted); font:450 var(--fs-sm)/1.45 var(--font-body);
+}
+.cs-forge2 #fc-comparison table { table-layout:fixed; width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+.cs-forge2 #fc-comparison :is(th,td) {
+  background:transparent; color:inherit; font:inherit; text-transform:none; letter-spacing:0;
+  text-align:right; padding:6px 0 6px 5px; overflow-wrap:anywhere; border:0; border-bottom:1px solid var(--rule);
+}
+.cs-forge2 #fc-comparison th:first-child { text-align:left; padding-left:0; }
+.cs-forge2 #fc-comparison td:last-child { color:var(--text); font-weight:620; }
 .cs-forge2 .fc-result { padding-bottom:16px; border-bottom:1px solid var(--rule); }
 .cs-forge2 .ln-none { font-size:13px; color:var(--text-muted); line-height:1.55; padding:16px 0; }
 .cs-forge2 .ln-none b { display:block; font-size:var(--fs-sm); color:var(--text-soft); font-weight:580; }
@@ -10039,6 +10126,79 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-forge2 .mj-b .sw { display:flex; align-items:center; gap:8px; flex:1 0 100%; color:var(--text-soft); cursor:pointer; }
 .cs-forge2 .sw em { color:var(--text-muted); font-size:13px; font-style:normal; }
 .cs-forge2 .sw em::before { content:' · '; }
+
+/* Forge II. Le choix de voie est distinct du catalogue des runes payées. */
+.cs-forge2.rv-atelier [hidden] { display:none !important; }
+.cs-forge2 #rv-type { font-size:var(--fs-sm); color:var(--text-soft); font-weight:550; }
+.cs-forge2.rv-atelier .fc-family h4, .cs-forge2 .rv-start h4 {
+  position:static; width:auto; height:auto; clip-path:none; padding:8px 0 5px;
+  color:var(--text-muted); font:600 var(--fs-xs)/1.4 var(--font-body); letter-spacing:.04em;
+}
+.cs-forge2.rv-atelier .rn.dis:not(.on) .rn-add { opacity:.64; cursor:not-allowed; }
+.cs-forge2.rv-atelier .rn-m[aria-disabled=true] { opacity:.5; cursor:not-allowed; }
+.cs-forge2.rv-atelier .fc-clear {
+  font:500 var(--fs-sm)/1.3 var(--font-body); background:transparent; color:var(--text-muted);
+  min-height:28px; padding:3px 6px; border:none;
+}
+.cs-forge2.rv-atelier .fc-clear:hover { color:var(--text); background:var(--surface-3); }
+.cs-forge2.rv-atelier .fc-start:disabled { opacity:.6; cursor:not-allowed; }
+.cs-forge2.rv-atelier .fc-start span { min-width:0; overflow-wrap:anywhere; }
+.cs-forge2.rv-atelier .fc-starts { margin-top:6px; grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr)); }
+.cs-forge2 .rv-more { color:var(--action-text); margin-top:10px; padding:4px 0; gap:8px; font-size:13px; font-weight:600; }
+.cs-forge2 .rv-more:hover { text-decoration:underline; }
+.cs-forge2 .rv-start h4 { padding-top:14px; }
+.cs-forge2 .fc-upgrade {
+  display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:12px 0;
+  border-bottom:1px solid var(--rule); font-size:var(--fs-sm); line-height:1.45;
+}
+.cs-forge2 .fc-upgrade > div { flex:1 1 190px; min-width:0; overflow-wrap:anywhere; }
+.cs-forge2 .fc-upgrade strong { display:block; font-weight:650; color:var(--text); }
+.cs-forge2 .fc-upgrade span { display:block; color:var(--text-soft); font-size:var(--fs-xs); }
+.cs-forge2 .fc-upgrade button {
+  background:var(--surface-2); border:1px solid var(--rule); border-radius:7px;
+  padding:7px 11px; font-size:var(--fs-sm); font-weight:600; color:var(--action-text);
+}
+.cs-forge2 .fc-upgrade button:is(:hover,:focus-visible) { border-color:var(--action); }
+
+.cs-forge2 #rv-route { padding:16px 0; border-bottom:1px solid var(--rule); font-size:var(--fs-sm); }
+.cs-forge2 #rv-route:focus { outline:none; }
+.cs-forge2 #rv-route h4 { color:var(--text); font:650 var(--fs-base)/1.35 var(--font-body); }
+.cs-forge2 #rv-route p { font:440 13px/1.5 var(--font-body); color:var(--text-soft); margin:6px 0 0; }
+.cs-forge2 #rv-route .rv-issue { color:var(--amber-tx); font-weight:550; }
+.cs-forge2 #rv-route .rv-note { color:var(--action-text); font-weight:500; }
+.cs-forge2 .rv-pick { display:flex; flex-wrap:wrap; gap:4px; }
+.cs-forge2 .rv-pick button {
+  border:1px solid var(--rule); border-radius:6px; font-weight:580; font-size:13px;
+  padding:7px 10px; color:var(--text-soft); white-space:normal;
+}
+.cs-forge2 .rv-pick button[aria-pressed=true] {
+  border-color:var(--action); color:var(--action-text); background:var(--action-tint);
+}
+.cs-forge2 .rv-options, .cs-forge2 .rv-settings {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));
+  gap:7px; margin-top:10px;
+}
+.cs-forge2 .rv-options .rv-path {
+  display:flex; flex-direction:column; text-align:left; justify-content:flex-start; align-items:stretch;
+  white-space:normal; overflow-wrap:anywhere; padding:10px 12px; font-size:13px;
+  background:var(--surface-1); border-radius:7px; border:1px solid var(--rule);
+}
+.cs-forge2 .rv-options b { font-weight:650; color:var(--text); }
+.cs-forge2 .rv-options small { display:block; font-size:var(--fs-xs); color:var(--action-text); }
+.cs-forge2 .rv-path > span + span { font-size:var(--fs-xs); line-height:1.45; color:var(--text-soft); font-weight:440; }
+.cs-forge2 :is(.rv-path,.rv-pick button):hover { background:var(--surface-2); border-color:var(--action); }
+.cs-forge2 .rv-possible { margin-top:12px; }
+.cs-forge2 .rv-possible summary { color:var(--text-muted); font-weight:550; font-size:13px; cursor:pointer; }
+.cs-forge2 .rv-possible summary:hover { color:var(--text); }
+.cs-forge2 .rv-field { display:flex; flex-direction:column; justify-content:flex-start; gap:5px; font-size:13px; }
+.cs-forge2 .rv-field span { color:var(--text-muted); font-weight:500; }
+.cs-forge2 .rv-field select { width:100%; min-width:0; text-overflow:ellipsis; }
+.cs-forge2.rv-atelier .sf-r { grid-template-columns:repeat(auto-fit,minmax(min(100%,156px),1fr)); gap:10px; }
+.cs-forge2.rv-atelier .sf-r .fld > span:first-child { flex-basis:100%; }
+.cs-forge2.rv-atelier .sf-r .fld input { width:0; min-width:0; }
+.cs-forge2.rv-atelier .rv-rate b { color:var(--action-text); }
+.cs-forge2.rv-atelier .rv-final { overflow-wrap:anywhere; }
+
 .cs-forge2 .ff { border-top:1px solid var(--rule); padding-block:11px; gap:8px; }
 .cs-forge2 .ff .hint { margin-right:auto; font-size:13px; color:var(--text-muted); overflow-wrap:anywhere; }
 .cs-forge2 .ff .hint.is-preview { color:var(--text); font-weight:550; }
@@ -10050,13 +10210,13 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-forge2 .ff .save.is-next:hover { background:var(--surface-3); color:var(--text); }
 
 @container forge (min-width:1390px) {
-  .cs-forge2 .rn .rn-add { min-height:72px; }
+  .cs-forge2 .rn .rn-add { min-height:53px; }
   .cs-forge2 .rn-n { font-size:15px; }
   .cs-forge2 .rn-c { font-size:13px; }
 }
 @container forge (max-width:1180px) {
-  .cs-forge2 .fb { grid-template-columns:minmax(0,1.22fr) minmax(0,1fr); }
-  .cs-forge2 .fb > :is(.compose,.sheet) { padding-inline:16px; }
+  .cs-forge2 .fb { grid-template-columns:310px minmax(0,1fr) 274px; }
+  .cs-forge2 .fb .sheet { padding-inline:14px; }
   .cs-forge2 .rn .rn-add { gap:8px; padding-left:9px; }
   .cs-forge2 .rn-add > svg { width:20px; }
   .cs-forge2 .rn-n { font-size:13px; }
@@ -10064,17 +10224,30 @@ body .modal:has(.inv-history-modal-shell) {
   .cs-forge2 .sf-r .fld input { width:0; flex:1 1 60px; }
   .cs-forge2 .cost .rs { padding-inline:8px; }
 }
-@container forge (max-width:980px) {
+@container forge (max-width:1070px) {
+  .cs-forge2 .fb { grid-template-columns: minmax(312px,39%) 1fr; }
+  .cs-forge2:not([data-pane="brief"]) .fc-brief, .cs-forge2[data-pane="brief"] .sheet { display:none; }
+  .cs-forge2 .fb .fc-brief { border-left:1px solid var(--rule); padding-inline:var(--fc-space); }
+  .cs-forge2 .fb .sheet { border-right:0; }
   .cs-forge2 .fc-panes { display:flex; background:var(--surface-1); border-bottom:1px solid var(--rule); }
   .cs-forge2 .fc-panes button { padding:10px 0; flex:1; font-size:var(--fs-sm); color:var(--text-muted); border-radius:0; }
   .cs-forge2 .fc-panes button[aria-pressed="true"] { color:var(--action-text); box-shadow:inset 0 -2px var(--action); }
-  .cs-forge2 .fb { display:flex; }
-  .cs-forge2 .fb > :is(.compose,.sheet) { width:100%; border-left:0; flex:none; }
-  .cs-forge2[data-pane="compose"] .sheet, .cs-forge2[data-pane="sheet"] .compose { display:none; }
   .cs-forge2 .ff .hint { display:none; }
   .cs-forge2 #fc-cost-short { display:block; font-size:var(--fs-base); margin-right:auto; color:var(--action-text); }
 }
-@media (max-width:760px) {
+@container forge (min-width:751px) and (max-width:1070px) {
+  .cs-forge2 .fc-panes [data-pane="compose"] { display:none; }
+  .cs-forge2 .fc-panes::before {
+    content:"Catalogue de runes"; flex:0 0 max(312px,39%); align-self:center;
+    padding-left:var(--fc-space); box-sizing:border-box; font-size:var(--fs-sm); color:var(--text-muted);
+  }
+}
+@container forge (max-width:750px) {
+  .cs-forge2 .fb { display:flex; }
+  .cs-forge2 .fb :is(.compose,.sheet,.fc-brief) { width:100%; flex:none; border:0; }
+  .cs-forge2[data-pane="compose"] .fb .sheet, .cs-forge2:not([data-pane="compose"]) .compose { display:none; }
+}
+@media (max-width:768px) {
   #modal-box:has(.cs-forge2) { width:100vw; height:100dvh; max-width:100vw; border:0; border-radius:0; }
   #modal-overlay:has(.cs-forge2) { padding:0; }
   .cs-forge2 .fh { padding-top:max(12px,env(safe-area-inset-top)); }
@@ -10104,14 +10277,11 @@ body .modal:has(.inv-history-modal-shell) {
   .cs-forge2 .ff button.is-next { display:none; }
 }
 @container forge (max-width:370px) {
-  .cs-forge2 .fb > :is(.compose,.sheet), .cs-forge2 .fh, .cs-forge2 .ff { padding-inline:11px; }
+  .cs-forge2 .fb :is(.compose,.sheet,.fc-brief), .cs-forge2 .fh, .cs-forge2 .ff { padding-inline:11px; }
   .cs-forge2 .zt h3, .cs-forge2 #fc-cost-short { font-size:var(--fs-sm); }
   .cs-forge2 .ff .cancel { display:none; }
 }
-@media (min-width:1024px) and (max-height:970px) {
-  .cs-forge2 .fc-family h4 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-  .cs-forge2 .runes { gap:9px; }
-  .cs-forge2 .rn .rn-add { min-height:61px; }
+@media (min-width:900px) and (max-height:970px) {
   .cs-forge2 .fc-elements { padding-block:14px; }
   .cs-forge2 .els { gap:5px; }
   .cs-forge2 .els .el { padding:5px 8px; }
@@ -10120,12 +10290,16 @@ body .modal:has(.inv-history-modal-shell) {
 @media (max-height:800px) {
   .cs-forge2 .fh, .cs-forge2 .ff { padding-block:8px; }
   .cs-forge2 .cost { padding-block:11px; }
-  .cs-forge2 .runes { gap:7px; }
-  .cs-forge2 .rn .rn-add { min-height:56px; padding-block:7px; }
+  .cs-forge2 .fb .rn .rn-add { min-height:46px; padding-block:5px; }
   .cs-forge2 .fc-elements { padding-bottom:12px; }
 }
 
 /* ── Objet consommable requis par le sort (fiche → VTT) · compact ──────────── */
+.cs-consumable .fc-catalog-more {
+  align-self:flex-start; padding:4px 0; border:0; background:none;
+  color:var(--action); font-size:var(--fs-sm); text-align:left; cursor:pointer;
+}
+.cs-consumable .fc-catalog-more:hover { text-decoration:underline; }
 .cs-consumable{ display:flex; flex-direction:column; gap:4px; margin:3px 0 0; padding:6px 8px; border:1px solid var(--border); border-radius:9px; background:var(--surface-2); }
 .cs-consumable-hd{ font-size:10.5px; font-weight:600; color:var(--text-soft); }
 .cs-consumable-row{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
@@ -10151,6 +10325,19 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-forge2 .spell-inv-mode-btn b{ font-size:var(--fs-xs); font-weight:600; color:var(--text-soft); }
 .cs-forge2 .spell-inv-mode-btn.is-on b{ color:var(--text); }
 .cs-forge2 .spell-inv-mode-btn small{ font-size:10px; line-height:1.3; color:var(--text-dim); }
+.cs-forge2.rv-atelier .rv-inv-source{ grid-template-columns:repeat(auto-fit,minmax(min(100%,108px),1fr)); gap:6px; }
+.cs-forge2.rv-atelier .rv-inv-source button.spell-inv-mode-btn{
+  justify-content:flex-start; min-width:0; height:auto; padding:9px 10px; white-space:normal;
+  background:var(--surface-2); border:1px solid var(--border); border-radius:var(--r-xs);
+}
+.cs-forge2.rv-atelier .rv-inv-source .spell-inv-mode-btn:disabled{ opacity:.55; cursor:not-allowed; }
+.cs-forge2.rv-atelier .rv-inv-source .spell-inv-mode-btn:is(.is-on,:enabled:hover){
+  border-color:var(--teal); background:color-mix(in srgb,var(--teal) 8%,var(--surface-2));
+}
+.cs-forge2.rv-atelier .rv-inv-source .spell-inv-mode-btn small{ font-size:var(--fs-xs); color:var(--text-soft); }
+.cs-forge2.rv-atelier .classic-inv-foot{ flex-wrap:wrap; line-height:1.45; color:var(--text-soft); }
+.cs-forge2.rv-atelier .classic-inv-foot span{ flex:1 1 175px; min-width:0; }
+
 /* Grille de créatures : tuiles compactes façon .rn */
 .cs-forge2 .classic-inv-grid{ display:grid; grid-template-columns:1fr 1fr; gap:5px; }
 .cs-forge2 .classic-inv-card{ display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:var(--r-sm);

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applySpellCostPlan,
   getEnabledSpellResources,
   getSpellSystemConfig,
   getSpellSystemMode,
@@ -50,4 +51,28 @@ test('les taux sont ramenés aux pas autorisés et un barème libre reste déli�
   assert.deepEqual(config.costRates, { pv: 1.5, or: 8, garde: 5 });
   assert.equal(config.costLinked, false);
   assert.equal(spellRuneCost('Puissance', 'pv'), 9);
+});
+
+test('Recalcul MJ : suit le sort après un déplacement, ne rétablit pas les anciennes valeurs', () => {
+  const spell = { id:'s', nom:'Braise', runes:['Puissance'], noyau:'Feu', pm:5, pmOverride:2 };
+  const plan = [{ spell, index:0, nextCost:4 }];
+  const other = { id:'x', nom:'Autre' };
+  const table = [other, { ...spell, nom:'Braise vive', notes:'changé par le joueur' }];
+  const result = applySpellCostPlan(table, plan);
+  assert.deepEqual(result, { spells:[other,{ ...table[1], pm:4 }], applied:1 });
+  assert.equal(table[1].pm,5);
+  for (const edit of [{ pm:3 }, { costResource:'pv' }, { runes:[] }, { pmOverride:7 }, { designMode:'classic' }]) {
+    const current = [{ ...spell, ...edit }];
+    assert.deepEqual(applySpellCostPlan(current, plan), { spells:current, applied:0 });
+  }
+  assert.deepEqual(applySpellCostPlan(null, plan), { spells:[], applied:0 });
+  assert.deepEqual(applySpellCostPlan([other],plan), { spells:[other], applied:0 });
+});
+
+test('Les anciennes actions sans id ne sont réévaluées que si leur place et leur nom concordent', () => {
+  const spell = { nom:'Soin', runes:['Protection'], pm:4 };
+  const plan = [{spell,index:1,nextCost:5}];
+  assert.equal(applySpellCostPlan([null,spell],plan).applied,1);
+  assert.equal(applySpellCostPlan([spell],plan).applied,0);
+  assert.equal(applySpellCostPlan([null,{ ...spell,nom:'Autre' }],plan).applied,0);
 });

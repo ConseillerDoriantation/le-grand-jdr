@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   conditionConsumedByAttack,
+  conditionDamageTakenBonus,
   conditionDamageBonusApplies,
   conditionDamageFormula,
   conditionDamageReductionApplies,
@@ -106,4 +107,13 @@ test('Invisible se dissipe après une attaque portée ou un coup reçu', () => {
   assert.equal(conditionConsumedByAttack(invisible, { hit: false }), false);
   assert.equal(conditionConsumedByAttack({ consumedByAttackAgainst: true }, { hit: true }), true,
     'les anciens états consommés au premier coup restent compatibles');
+});
+
+test('Marqué : le bonus est réservé au coup qui consomme la marque', () => {
+  const effects = {consumedByAttackAgainst:true, dmgTakenBonus:'2d6'};
+  assert.equal(conditionDamageTakenBonus(effects,{hit:true}),'2d6');
+  assert.equal(conditionDamageTakenBonus(effects,{hit:false}),null);
+  assert.equal(conditionDamageTakenBonus(effects,{hit:false,halfDmg:true}),null);
+  assert.equal(conditionDamageTakenBonus(effects,{hit:true,isTechniqueSplash:true}),null);
+  assert.equal(conditionDamageTakenBonus({dmgTakenBonus:'1d4'},{halfDmg:true}),'1d4');
 });

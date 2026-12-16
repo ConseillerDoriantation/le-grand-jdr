@@ -23,6 +23,7 @@ import { getAfflictionMode, usesSpellMastery } from './spell-runes.js';
 import { normalizeInvocationSelection } from './invocation-stats.js';
 import { jsonClone } from './clone.js';
 import { plural } from './html.js';
+import { isRuneV2, recipeRunes, weaveText } from './rune-forge.js';
 
 const ACTION_LBL = { action: 'Action', action_bonus: 'Action bonus', reaction: 'Réaction' };
 const TYPE_LBL = { offensif: 'Offensif', defensif: 'Soutien', utilitaire: 'Utilitaire' };
@@ -47,7 +48,7 @@ const _types = s => (Array.isArray(s.types) && s.types.length ? s.types
 
 function _runesText(s) {
   const counts = new Map();
-  (Array.isArray(s.runes) ? s.runes : []).forEach(r => counts.set(r, (counts.get(r) || 0) + 1));
+  recipeRunes(s).forEach(r => counts.set(r, (counts.get(r) || 0) + 1));
   return [...counts.entries()]
     .sort(([a], [b]) => a.localeCompare(b, 'fr', { sensitivity: 'base' }))
     .map(([name, n]) => `${name}${n > 1 ? ` ×${n}` : ''}`)
@@ -57,6 +58,7 @@ function _runesText(s) {
 function _invocationText(s) {
   if (!s.invocation) return 'Aucune';
   const sel = normalizeInvocationSelection(s.invocation);
+  if (sel.mode === 'spirit') return 'Esprit autonome';
   const scope = sel.mode === 'selected'
     ? `${plural(sel.ids.length, 'créature')} choisie${sel.ids.length > 1 ? 's' : ''}`
     : 'Toute la bibliothèque';
@@ -70,6 +72,7 @@ export const SPELL_PLAY_GROUPS = [
   { label: 'Élément', keys: ['noyau', 'noyauTypeId', 'noyauTypeIds'], element: true,
     format: s => _str(s.noyau) || [s.noyauTypeId, ...(s.noyauTypeIds || [])].filter(Boolean).join(', ') || 'Aucun' },
   { label: 'Runes', keys: ['runes'], format: _runesText },
+  { label: 'Voie runique', keys: ['runeV2'], format: (s,opts) => weaveText(s,opts.stateLabel) || 'Originale' },
   { label: 'Type de sort', keys: ['types'], format: s => _types(s).map(t => TYPE_LBL[t] || t).join(' + ') },
   { label: "Type d'action", keys: ['actionMode'], format: s => ACTION_LBL[s.actionMode] || 'Action' },
   { label: 'Ressource dépensée', keys: ['costResource'], format: s => COST_LBL[s.costResource || 'pm'] || s.costResource },
@@ -159,6 +162,8 @@ const UNORDERED = new Set(['runes', 'types', 'protectionModes', 'enchantEtatIds'
 // Lectures canoniques (miroir des règles de spells-calc / spell-runes).
 const _pick = {
   types: _types,
+  runes: s => recipeRunes(s),
+  runeV2: s => isRuneV2(s) ? { ...s.runeV2, runes:undefined } : null,
   maitriseActive: s => usesSpellMastery(s),
   afflictionMode: s => getAfflictionMode(s),
   // En runique le coût découle des runes (déjà comparées) : seul le classique compte.
@@ -166,6 +171,7 @@ const _pick = {
   invocation: s => {
     if (!s.invocation) return null;
     const sel = normalizeInvocationSelection(s.invocation);
+    if (sel.mode === 'spirit') return { mode:'spirit' };
     return { selected: sel.mode === 'selected', ids: [...sel.ids].sort(), max: s.invocation.max ?? null };
   },
   consumable: s => {

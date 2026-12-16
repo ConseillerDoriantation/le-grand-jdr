@@ -1,8 +1,75 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RUNE_META, RUNE_GROUPS, spellEmblem, runeStep, runeTotal, compositionCosts, zoneDiagram } from '../assets/js/features/characters/spell-composition.js';
+import { RUNE_META, RUNE_GROUPS, spellEmblem, runeStep, exchangeRune, runeCeilingReason, runeTotal, compositionCosts, recipeKey, impactForecast, zoneDiagram } from '../assets/js/features/characters/spell-composition.js';
 import { _zoneDims, _zoneCellCount, ZONE_SHAPES } from '../assets/js/shared/spell-zones.js';
-import { computeSheetLines, renderSheetLines } from '../assets/js/shared/spell-sheet-lines.js';
+import { ACTION_RUNE, computeSheetLines, renderSheetLines } from '../assets/js/shared/spell-sheet-lines.js';
+import { setSpellSystemForTests, runeStackCost, nextRunePrice } from '../assets/js/shared/spell-system.js';
+
+test('Barème progressif facultatif : prochaine rune = variation du coût, les familles ne se cumulent pas', t => {
+  t.after(() => setSpellSystemForTests({}));
+  const config = { costTable:{ Puissance:{ pm:2, pv:3, or:0 } } };
+  setSpellSystemForTests(config);
+  assert.equal(compositionCosts(true,{Puissance:4},'pm').total,10);
+  setSpellSystemForTests({...config, tieredRunes:true});
+  assert.equal(compositionCosts(true,{Puissance:4},'pm').total,12);
+  assert.equal(compositionCosts(true,{Puissance:2,Durée:2},'pm').total,10);
+  assert.deepEqual([0,1,2,3,4].map(rank => nextRunePrice('Puissance','pm',rank)),[2,2,3,3,4]);
+  for (const resource of ['pm','pv','or','garde','none']) {
+    let total = 0;
+    for (let n=1; n<=15; n++) {
+      total += nextRunePrice('Puissance',resource,n-1);
+      assert.equal(compositionCosts(false,{Puissance:n},resource).total,total);
+    }
+  }
+  assert.equal(runeStackCost(3,3),11);
+  assert.equal(runeStackCost(0,8),0);
+});
+
+test('La prévision calcule la loi exacte du jet, y compris les bonus et le maximum MJ', () => {
+  const dist = impactForecast('2d6 + 3');
+  assert.equal(dist.min,5);
+  assert.equal(dist.mean,10);
+  assert.equal(dist.max,15);
+  assert.ok(Math.abs(dist.probability[10 - dist.min] - 21 / 36) < 1e-8);
+  assert.ok(Math.abs(dist.probability.at(-1) - 1 / 36) < 1e-8);
+  assert.equal(impactForecast('1d8-1').mean,3.5);
+  assert.equal(impactForecast('2d4-1',true).mean,7);
+  assert.equal(impactForecast('13').mean,13);
+  assert.equal(impactForecast('7d0'),null);
+  assert.equal(impactForecast('dégâts libres'),null);
+  assert.deepEqual(impactForecast('99999d99999').probability,[]);
+});
+
+test('Tarif conservé : changer de ressource, de noyau ou de rune change la recette, pas l’ordre de saisie', () => {
+  const key = recipeKey(['feu'],{Puissance:3, Chance:1},'pm');
+  assert.equal(key, recipeKey(['feu'],{Chance:1, Puissance:3, Durée:0},'pm'));
+  assert.notEqual(key, recipeKey(['feu'],{Puissance:4, Chance:1},'pm'));
+  assert.notEqual(key, recipeKey(['feu'],{Puissance:3, Chance:1},'pv'));
+  assert.notEqual(key, recipeKey(['feu','froid'],{Puissance:3, Chance:1},'pm'));
+});
+
+test('Permutation à quota plein : un seul remplacement, pas de perte en cas de refus', () => {
+  const counts = Object.freeze({ Chance:2, [ACTION_RUNE]:1 });
+  const result = exchangeRune(counts, [], 'Chance','Puissance',3);
+  assert.deepEqual(result, { counts:{ Chance:1, [ACTION_RUNE]:1, Puissance:1 }, types:['offensif'] });
+  assert.equal(exchangeRune(counts, [], 'Chance', ACTION_RUNE, 3), null);
+  assert.equal(exchangeRune(counts, [], 'Chance','Chance',3), null);
+  assert.equal(exchangeRune(counts, [], 'Durée','Protection',3), null);
+  assert.equal(counts.Chance, 2);
+});
+
+test('Plafonds de rendement : les effets secondaires qui progressent restent disponibles', () => {
+  const check = (name, counts, add = {}, matrices) => runeCeilingReason(name, counts, {
+    runes:Object.entries(counts).flatMap(([k,n]) => Array(n).fill(k)), types:['offensif'], ...add,
+  }, matrices);
+  assert.match(check('Chance',{Chance:3}), /17/);
+  assert.equal(check('Chance',{Chance:3,Invocation:1}), '');
+  assert.equal(check('Chance',{Chance:3,Enchantement:1},{enchantMode:'etat'}), '');
+  assert.match(check('Protection',{Protection:3}), /100 %/);
+  assert.equal(check('Protection',{Protection:3},{types:['defensif']}), '');
+  assert.equal(check('Protection',{Protection:3},{},{combos:{drain:{enabled:false}}}), '');
+  assert.match(check('Concentration',{Concentration:4}), /DD 5/);
+});
 
 test('Le symbole respecte le choix du joueur et ne remplace jamais une icône personnalisée', () => {
   assert.equal(spellEmblem({ icon:'🦊', runes:['Protection'] }), '🦊');

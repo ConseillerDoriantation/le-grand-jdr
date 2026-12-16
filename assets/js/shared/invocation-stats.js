@@ -117,6 +117,7 @@ export function invocationStatShort(statKey = '') {
  * - ancien sort sans ids : conserve le comportement historique « toutes ».
  */
 export function normalizeInvocationSelection(invocation = {}) {
+  if (invocation?.mode === 'spirit') return { mode:'spirit', ids:[] };
   const ids = [...new Set((Array.isArray(invocation?.ids) ? invocation.ids : [])
     .map(id => String(id || '').trim())
     .filter(Boolean))];
@@ -182,4 +183,30 @@ export function calculateSummonStats(invocation = {}, runes = []) {
     duree: 2 + 2 * count('Durée'),
     concentration: count('Concentration') > 0,
   };
+}
+
+/** Un esprit ne dépend jamais du contenu, même futur, de la bibliothèque.
+ * La même progression sert aux créatures préparées et à ce profil standard. */
+export function spiritProfile(runes = []) {
+  return calculateSummonStats({ stats:INVOCATION_DEFAULT_STATS }, runes);
+}
+
+export function invocationAssignmentIssue(library, invocation, count = 1) {
+  const selection = normalizeInvocationSelection(invocation);
+  if (selection.mode === 'spirit') return '';
+  const n = invocationsAllowedForSpell(library, selection).filter(iv => iv?.id).length;
+  if (!n) return 'Choisis une créature disponible ou passe en mode Esprit.';
+  if (n < count) return `Il faut ${count} créatures différentes pour ces ${count} runes Invocation. Élargis la sélection ou choisis Esprit.`;
+  return '';
+}
+
+export function invocationBonusText(runes) {
+  const count = key => runes.filter(k => k === key).length;
+  const dice = count('Puissance');
+  return [
+    dice && `+${dice} dé${dice > 1 ? 's' : ''} sur l’attaque de base`,
+    count('Chance') && `+${2 * count('Chance')} au toucher`,
+    count('Protection') && `+${5 * count('Protection')} PV`,
+    count('Amplification') && `+${3 * count('Amplification')} cases`,
+  ].filter(Boolean).join(' · ');
 }

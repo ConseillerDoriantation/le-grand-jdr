@@ -108,12 +108,25 @@ export function _calcChance(s) {
   return { runes: nb, rc: 20 - reduction, reduction, capped: nb > 3 };
 }
 
-/** Drain : % des dégâts soigné au lanceur = 25% + 25% × nbProtection. */
+/** Un drain ne restitue jamais plus de vie qu'il n'en retire. */
 export function _calcDrainPct(s) {
-  const runes = s?.runes || [];
-  const nbProt = runes.filter(r => r === 'Protection').length;
-  if (!nbProt) return 0;
-  return 0.25 + 0.25 * nbProt;
+  const ranks = (s?.runes || []).filter(r => r === 'Protection').length;
+  return ranks ? Math.min(1, (ranks + 1) / 4) : 0;
+}
+
+/** Un seul plafond par lancement, même en zone, calculé hors dés de Puissance.
+ * Les immunités, absorptions et dégâts au-delà des PV restants ne nourrissent pas le drain. */
+export function drainHealing(targets, ratio, baseMaximum) {
+  const dealt = targets.reduce((n, hit) => {
+    if (!hit.hit && !hit.halfDmg) return n;
+    return n + Math.max(0, Number(hit.dmgApplied ?? hit.dmgTotal) || 0);
+  }, 0);
+  return drainAmount(dealt, ratio, baseMaximum);
+}
+
+export function drainAmount(removed, ratio, baseMaximum) {
+  const base = Math.min(removed, baseMaximum ?? removed);
+  return base > 0 && ratio > 0 ? Math.max(1, Math.floor(base * Math.min(1, ratio))) : 0;
 }
 
 /** DD du JS de concentration : 11 - 2×(n-1), minimum 5. */

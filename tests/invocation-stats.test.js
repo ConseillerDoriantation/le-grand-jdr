@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { getModFromScore } from '../assets/js/shared/char-stats.js';
-import { calculateInvocationDerivedStats, calculateSummonStats, getPreparedInvocationActions, invocationStatModifier, invocationsAllowedForSpell, normalizeInvocationSelection, normalizeInvocationStats, toggleInvocationChoice } from '../assets/js/shared/invocation-stats.js';
+import { calculateInvocationDerivedStats, calculateSummonStats, getPreparedInvocationActions, invocationStatModifier, invocationAssignmentIssue, invocationsAllowedForSpell, spiritProfile, normalizeInvocationSelection, normalizeInvocationStats, toggleInvocationChoice } from '../assets/js/shared/invocation-stats.js';
 
 test('une ancienne invocation reçoit les nouvelles valeurs par défaut', () => {
   const stats = normalizeInvocationStats({ attaque: '2d6', toucher: 3, pv: 18, ca: 12 });
@@ -129,4 +129,17 @@ test('un sort multi invocation conserve plusieurs choix sans dépasser sa limite
   assert.deepEqual(toggleInvocationChoice(['a'], 'b', 2), ['a', 'b']);
   assert.deepEqual(toggleInvocationChoice(['a', 'b'], 'c', 2), ['a', 'b']);
   assert.deepEqual(toggleInvocationChoice(['a', 'b'], 'a', 2), ['b']);
+});
+
+test('Un esprit autonome reste jouable à vide et ne devient pas une entrée de bibliothèque', () => {
+  const lib = [{ id:'wisp' },{ id:'mirror' }];
+  const scope = {mode:'spirit',ids:['wisp']};
+  assert.deepEqual(normalizeInvocationSelection(scope), {mode:'spirit',ids:[]});
+  assert.deepEqual(invocationsAllowedForSpell(lib,scope), []);
+  assert.equal(invocationAssignmentIssue([],scope,2), '');
+  assert.equal(invocationAssignmentIssue(lib,scope,2), '');
+  assert.ok(invocationAssignmentIssue(lib,{mode:'selected',ids:['wisp','wisp','supprimé']},2));
+  assert.equal(invocationAssignmentIssue(lib,{mode:'all'},2), '');
+  const iv = spiritProfile(['Invocation','Invocation','Puissance','Amplification','Protection','Chance','Durée']);
+  assert.deepEqual([iv.attaque,iv.toucher,iv.pv,iv.ca,iv.deplacement,iv.duree],['2d4 +2',4,15,10,6,4]);
 });

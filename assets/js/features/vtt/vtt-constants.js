@@ -40,4 +40,7 @@ export const _VTT_RUNE_META = {
   'Concentration':{icon:'🧠',color:'#6366f1'}, 'Réaction':{icon:'🔄',color:'#ec4899'},
   'Action Bonus':{icon:'✴️',color:'#f97316'},
   'Déclenchement':{icon:'⚡',color:'#f97316'},
+  'Vitalité':{icon:'♥',color:'#63d6a4'}, 'Mobilité':{icon:'↗',color:'#5fc4ee'},
+  'Lien':{icon:'∞',color:'#90a8fb'}, 'Écho':{icon:'↻',color:'#bd95e7'},
+  'Altération':{icon:'⇄',color:'#e1ba76'}, 'Ancrage':{icon:'⚓︎',color:'#74c5c6'},
 };

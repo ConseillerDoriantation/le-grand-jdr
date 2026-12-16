@@ -4521,3 +4521,24 @@ body:has(#vtt-root[data-map-editing]) .global-sync-status.is-saved { opacity:0; 
   #vtt-root .vcd .vcd-top .vcd-blocked { flex:1 0 100%; max-width:none; text-align:left; }
   #vtt-root #vtt-inspector [data-view=bestiaire] .vtt-ins-pop-action { padding:4px; }
 }
+
+/* Réaction préparée : sur la scène, sans voler le focus ou ouvrir le journal. */
+#vtt-root #vtt-rune-reactions:not([hidden]) {
+  position:absolute; inset:12px auto auto 50%; transform:translateX(-50%); z-index:52;
+  display:flex; align-items:center; gap:14px; box-sizing:border-box; width:fit-content;
+  max-width:min(445px,100% - 24px); padding:10px 12px;
+  background:var(--surface-1); border:1px solid var(--border-strong); border-inline-start:3px solid var(--action);
+  border-radius:10px; box-shadow:var(--shadow-card); font:480 13px/1.35 var(--font-body);
+}
+#vtt-root .rune-occasion { display:grid; gap:2px; min-width:0; color:var(--text-soft); overflow-wrap:anywhere; }
+#vtt-root .rune-occasion strong { font-weight:650; color:var(--text); }
+#vtt-root .rune-occasion small { font-size:var(--fs-xs); color:var(--text-muted); }
+#vtt-root .rune-answer { flex:none; display:grid; gap:2px; }
+#vtt-root .rune-answer button {
+  font:650 var(--fs-xs)/1.2 var(--font-body); padding:7px 10px; background:transparent;
+  border:none; color:var(--text-muted); min-height:28px; border-radius:6px; cursor:pointer;
+}
+#vtt-root .rune-answer button[data-rune-confirm] { color:var(--on-action); background:var(--action); }
+#vtt-root .rune-answer button:hover { outline:1px solid var(--action); }
+#vtt-root .rune-answer button:disabled { opacity:.62; cursor:progress; }
+#vtt-root .vtt-aopt-pill.rune-v2 { white-space:normal; overflow-wrap:anywhere; color:var(--action-text); }

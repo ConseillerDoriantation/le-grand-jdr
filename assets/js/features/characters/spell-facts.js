@@ -4,7 +4,8 @@
 // Module feuille partagé : une seule lecture des règles pour les deux écrans.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { _activeCombos, _buildSortResume, _calcSortCibles, _calcSortDuree, _calcSortZone, _getSortAction, _needsDureeBase, noyauTypesFor, spellCostRes, spellVM } from './spells-calc.js';
+import { recipeRunes, runeTransferOnly, runeEffect } from '../../shared/rune-forge.js';
+import { _activeCombos, _buildSortResume, _calcSortCibles, _calcSortDuree, _runeStateDuration, _calcSortZone, _getSortAction, _needsDureeBase, noyauTypesFor, spellCostRes, spellVM } from './spells-calc.js';
 import { getBestEquippedWeaponRange, getMainWeapon } from '../../shared/equipment-utils.js';
 import { getSpellCastConsumable, spellCastRangeLabel } from '../../shared/spell-cast-requirements.js';
 import { _esc, plural } from '../../shared/html.js';
@@ -40,7 +41,10 @@ export function spellFacts(s, c, pmDelta = 0) {
     const { label, concentration } = spellActivation(s);
     facts.push({ k: 'Activation', v: `${label}${concentration ? ' · concentration' : ''}` });
     const zone = _calcSortZone(s);
-    if (zone) facts.push({ k: 'Zone', v: `${zone.w}×${zone.h} cases` });
+    if (zone) {
+      const area = `${zone.w}×${zone.h} cases`;
+      facts.push(zone.count > 1 ? { k:'Zones', v:`${zone.count} poses de ${area}` } : { k:'Zone', v:area });
+    }
     if (s.designMode === 'classic') {
       if (!zone || s.classicTarget) {
         const target = {
@@ -52,9 +56,23 @@ export function spellFacts(s, c, pmDelta = 0) {
       const d = parseInt(s.classicDuration ?? s.dureeBase) || 0;
       facts.push({ k: 'Durée', v: d > 0 ? plural(d, 'tour') : 'Instantané' });
     } else {
-      if (!zone) facts.push({ k: 'Cibles', v: `${_calcSortCibles(s) || 1}` });
+      const path = runeEffect(s);
+      const paired = runeTransferOnly(s) || ['bond','pact'].includes(s.runeV2?.effect);
+      const who = s.targetSelf ? 'Lanceur' : paired || path?.seal === 'ally' ? 'Autre allié'
+        : path?.seal === 'friend' ? 'Allié ou toi' : path?.seal === 'enemy' || s.runeV2?.effect === 'returnState' ? 'Ennemi'
+          : path?.special ? 'Allié ou toi' : '';
+      if (['summon','sentinel'].includes(s.runeV2?.effect)) {
+        const n = s.runeV2.runes.filter(r => r === 'Invocation').length || 1;
+        const unit = s.runeV2.effect === 'sentinel' ? 'sentinelle' : s.invocation?.mode === 'spirit' ? 'esprit' : 'créature';
+        facts.push({k:'Placement',v:plural(n,unit)});
+      } else if (!zone && path && who) facts.push({k:'Cible',v:who});
+      else if (!zone) facts.push({ k: 'Cibles', v: `${_calcSortCibles(s) || 1}` });
+      const combos = new Set(_activeCombos(s).map(x => x.id));
+      const ranks = (s.runes || []).filter(r => r === 'Durée').length;
       const d = _needsDureeBase(s) ? _calcSortDuree(s) : 0;
-      facts.push({ k: 'Durée', v: d ? plural(d, 'tour') : 'Instantané' });
+      if (combos.has('sort_suspendu')) facts.push({ k:'Réserve', v:plural(2 + 2 * ranks,'tour') });
+      else if (combos.has('canalise_persistant')) facts.push({ k:'Durée', v:`Maintien + ${ranks + 1} tours` });
+      else facts.push({ k:'Durée', v:_runeStateDuration(s) || (d ? plural(d, 'tour') : 'Instantané') });
     }
     const recharge = parseInt(s.cooldownTurns) || 0;
     if (recharge > 0) facts.push({ k: 'Recharge', v: plural(recharge, 'tour') });
@@ -68,7 +86,7 @@ const RUNE_ORDER = Object.keys(_VTT_RUNE_META);
 const _rank = nom => { const i = RUNE_ORDER.indexOf(nom); return i < 0 ? RUNE_ORDER.length : i; };
 function _runeCounts(s) {
   const counts = new Map();
-  (Array.isArray(s.runes) ? s.runes : []).forEach(r => counts.set(r, (counts.get(r) || 0) + 1));
+  recipeRunes(s).forEach(r => counts.set(r, (counts.get(r) || 0) + 1));
   return [...counts.entries()].sort(([a], [b]) => _rank(a) - _rank(b));
 }
 

@@ -16,7 +16,7 @@ import { db, writeBatch, onSnapshot, query, orderBy, limit, doc, setDoc, serverT
 import { watchTableCatalog, hasTableCatalog, releaseIdleTableCatalog } from '../../data/table-catalog-streams.js';
 import { _logCol, _logGmCol } from './vtt-refs.js';
 import { _vttPanelError } from './vtt-utils.js';
-import { _settledUndo, _findUsableReactiveShield, _canControlToken, _vttPatchTokenOptimistically, _vttNotifyChatMessage } from './vtt.js'; // circ. (combat)
+import { _runeRefreshSoon, _settledUndo, _findUsableReactiveShield, _canControlToken, _vttPatchTokenOptimistically, _vttNotifyChatMessage } from './vtt.js'; // circ. (combat)
 import { reactiveHits, shieldLoss } from './vtt-action-effects.js';
 import { _applyEmotes } from './vtt-emotes.js'; // leaf émotes
 import { _live } from './vtt-effective.js';
@@ -334,7 +334,7 @@ export function _vttDiscardOptimisticCombatLog(id) {
   _rebuildChatLog();
 }
 
-function _prepareTableLog(payload) {
+export function _prepareTableLog(payload) {
   // Round de combat au moment du log (0 hors combat). Sert à borner la réaction
   // Bouclier réactif au round courant : le joueur peut annuler n'importe quel coup
   // du round en cours, pas seulement le dernier (cf. _rebuildChatLog / _vttShieldCancelAttack).
@@ -635,6 +635,7 @@ export function _renderChatLogImpl(msgs) {
   if (removed.characters.size) msgs = msgs.map(msg => redactRemovedCharacterFromLog(msg, removed));
   const lastIds = new Set(_chatMsgs.map(message => message.id));
   _chatMsgs = msgs;
+  _runeRefreshSoon();
   const allMsgs = msgs;
   const categoryOf = type => _CHAT_TYPES.combat.has(type) ? 'combat'
     : _CHAT_TYPES.rolls.has(type) ? 'rolls'

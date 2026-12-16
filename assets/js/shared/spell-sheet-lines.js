@@ -87,7 +87,7 @@ export function computeSheetLines(state = {}) {
   const isCoupChance = combo('coup_chance', has('Chance') && hasReac);
   const hasAfflictionDebuff = hasAffliction && afflMode !== 'laceration';
   const isDrain = combo('drain', isOffensive && hasProt);                 // vol de vie % → masque CA/Soin
-  const isAmpSupportHeal = isSupport && hasAmp && !isDepl && !hasProt;
+  const isAmpSupportHeal = isSupport && !hasEnchant && hasAmp && !isDepl && !hasProt;
 
   // Dégâts d'impact : supprimés par Affliction-debuff, Déplacement, Invocation, Coup
   // de chance ; visibles hors « offensif » en mode Lacération (frappe l'attaque de base).
@@ -114,7 +114,7 @@ export function computeSheetLines(state = {}) {
   }
 
   // 2 · Protection / Soin (ou Drain / Bouclier réactif) — ou Soin via Amplification
-  if (hasProt && !isRegen) {
+  if (hasProt && !anyInvoc && !isRegen) {
     const reactiveShield = combo('bouclier_reactif', hasReac && protMode === 'ca');
     const line = { slot: 'prot', id: 'prot', mode: protMode, icon: PROT_ICON[protMode] || '🛡️' };
     if (!isDrain) line.segment = { key: 'protMode', cur: protMode, hiddenId: 's-prot-mode', opts: _protOpts(protModes, 0) };
@@ -276,7 +276,7 @@ export function renderSheetLines(lines = [], ctx = {}, tuned = new Set(), opts =
   }
   return lines.map((l) => {
     const c = ctx[l.id] || {};
-    const label = l.runeIdx ? 'Protection ' + (l.runeIdx + 1) : LINE_NAMES[l.id] || l.id;
+    const label = l.runeIdx ? 'Protection ' + (l.runeIdx + 1) : l.title || LINE_NAMES[l.id] || l.id;
     if (l.id === 'mods') {
       const chips = (l.chips || []).map((k) => `<span data-mod="${_esc(k)}">${_esc((c.chipLabels && c.chipLabels[k]) || k)}</span>`).join('');
       return `<div class="ln mods" data-line="mods"><div class="ln-b">${chips}</div></div>`;

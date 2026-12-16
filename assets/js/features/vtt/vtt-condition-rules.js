@@ -47,6 +47,14 @@ export function conditionConsumedByAttack(effects = {}, { attacker = false, hit 
     : (hit && (effects.breakOnHit === true || effects.consumedByAttackAgainst === true));
 }
 
+// Le bonus d’une marque a exactement la même fenêtre que sa consommation.
+// Les modificateurs persistants restent valables sur les dégâts partiels.
+export function conditionDamageTakenBonus(effects = {}, {hit,halfDmg,isTechniqueSplash} = {}) {
+  if (!hit && !halfDmg) return null;
+  if (effects.consumedByAttackAgainst && (isTechniqueSplash || !conditionConsumedByAttack(effects,{hit}))) return null;
+  return effects.dmgTakenBonus || null;
+}
+
 /** Avantage/désavantage des états et des autres sources de ce jet. */
 export function conditionStatRollMode(activeConditions = [], statKey = '', kind = 'check', otherModes = []) {
   const advKey = kind === 'save' ? 'saveAdvantageStats' : 'checkAdvantageStats';

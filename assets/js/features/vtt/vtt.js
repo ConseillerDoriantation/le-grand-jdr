@@ -53,8 +53,9 @@ import { combatStyleAttackModifiers, defaultCombatStyles, detectCombatStyle, nea
 import { playSigil, playImpact, playProjectile, playSlash, playTechniqueArea } from './vtt-rune-sigil.js';
 import { DAMAGE_INTERACTIONS, applyDamageTypeInteraction, previewDamageInteraction } from '../../shared/damage-profile.js';
 import { getSpellCastConsumable, resolveSpellCastRange, spellTargetsCaster } from '../../shared/spell-cast-requirements.js';
-import { calcSpellDuration, calcSpellTargets, isLightSpell, lightSpellRadius, getAfflictionMode, getAfflictionEtatId, spellConditionId, affordableSpellConditionId, enchantStatesWithinRunes, getProtectionRestoreMode, protectionHasMode, withElementWeaknesses, protectionRunesFor, resolveSpellModifierStat, usesArmorSetBonuses, usesHealingMastery, usesSpellMastery } from '../../shared/spell-runes.js';
-import { calculateSummonStats, getPreparedInvocationActions, INVOCATION_ABILITIES, invocationStatModifier, invocationStatShort, invocationsAllowedForSpell, normalizeInvocationSelection, normalizeInvocationStats, toggleInvocationChoice } from '../../shared/invocation-stats.js';
+import { calcSpellDuration, calcSpellTargets, isLightSpell, lightSpellRadius, lightCarrierBonus, sentinelProfile, invokedArmProfile, getAfflictionMode, getAfflictionEtatId, afflictionSaveStat, spellConditionId, affordableSpellConditionId, enchantStatesWithinRunes, getProtectionRestoreMode, protectionHasMode, withElementWeaknesses, protectionRunesFor, usesArmorSetBonuses } from '../../shared/spell-runes.js';
+import { attackParts } from '../../shared/spell-attack.js';
+import { calculateSummonStats, spiritProfile, getPreparedInvocationActions, INVOCATION_ABILITIES, invocationStatModifier, invocationStatShort, invocationsAllowedForSpell, normalizeInvocationSelection, normalizeInvocationStats, toggleInvocationChoice } from '../../shared/invocation-stats.js';
 import { loadSpellMatrices, getInvokedArm, getProtectionCAOverride, getProtectionReductionStep } from '../../shared/spell-matrices.js';
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -88,7 +89,7 @@ import { hasAdventurePremiumAccess } from '../../shared/premium.js';
 import { disposeGmPlan, readGmAlerts } from './vtt-gm-plan.js';
 import PAGES from '../pages.js';
 import { VS, aid } from './vtt-state.js';
-import { effectRound, effectIsActive } from './vtt-effect-clock.js';
+import { effectRound, effectTurnsLeft, effectIsActive } from './vtt-effect-clock.js';
 import { catalogArmorShift, defenseCaption, caChange, defenseLabelSize } from './vtt-defense.js';
 import { manualEffectTypes, manualTokenEffect, tokenOverridePatch } from './vtt-token-settings.js';
 import {
@@ -132,7 +133,7 @@ import { isExtra, combatWithoutTokens } from './vtt-extras.js';
 import { classicImpact, activeEnchantment, attackEnchantment, attackPieceType, enchantmentType, attackRollHitsTarget, canTargetZoneToken, sameCamp, gridDistanceForRange, receivesOffensiveDamageBonus } from './vtt-attack-rules.js';
 import { impactOnSource, shieldRecovery, reactiveHits, planTokenEffect, directTokenUndo, linkedSpellResults, changedFields, reversibleFields, captureCounters, restoreCounters } from './vtt-action-effects.js';
 import { actionResourceCosts, actionSupplies } from './vtt-action-cost.js';
-import { conditionConsumedByAttack, conditionDamageReductionApplies, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
+import { conditionConsumedByAttack, conditionDamageTakenBonus, conditionDamageReductionApplies, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
 import { planGroupGridStep, groupDragOffset } from './vtt-group-movement.js';
 import { manualPlacement, orderParty, planTablePlacement, suggestParty } from './vtt-placement.js';
 import { wireTrayDrop, previewStamp } from './vtt-tray-drop.js';
@@ -144,7 +145,12 @@ import { attackDamageLabel, attackDiceInput, creatureScore, creatureSpellStats, 
 import { incomingTraits, isInnateEffect, activeAuras, auraCondition, inAura, supportsPack, creatureUseKey, creatureUsage, spendCreatureUse } from './vtt-creature-uses.js';
 import { formeAttackMods, formeDamageRel, applyBeastMitigations, ridersFired, beastTraitMods, beastAttackScopeMatches, beastRipostes, beastZeroFx, beastLegendaryResist, beastChargeTrait, makeCreatureText } from '../../shared/creature-rules.js';
 import { canControlCharacter, getCharacterDelegates } from '../../shared/character-state.js';
-import { _calcAfflictionDD, rollCriticalDiceDetailed, splitSpellDiceFormula } from '../../shared/spell-math.js';
+import { _calcAfflictionDD, _calcAfflictionDot, _calcChance, _calcConcentrationDD, _calcDrainPct, drainAmount, drainHealing, rollCriticalDiceDetailed } from '../../shared/spell-math.js';
+import { activeRuneCombos, runeCounts, spellTypes } from '../../shared/spell-combos.js';
+import { isRuneV2, recipeRunes, runeRanks, runeEffect, runePath, isRuneSpecial, runeRestoreLimit, runeTransferOnly, weaveText, runeWeaveIssue } from '../../shared/rune-forge.js';
+import { canManipulateCondition, canWatchCondition, transferredTurns, runeStateText } from '../../shared/rune-states.js';
+import { runeReactionPlan, pactShares, echoShare, mostWounded, prepareRuneSeal, pulseText, pulseDetails, RUNE_PACT_RANGE } from '../../shared/rune-pulses.js';
+import { observeRune } from './vtt-rune-watch.js';
 import { MAX_SIMULATED_DICE, normalizeSimulatedNatural } from './vtt-dice-simulation.js';
 import {
   _startRuler, _updateRuler, _endRuler, _clearRuler, _showRulerHover, _hideRulerHover,
@@ -152,7 +158,7 @@ import {
 } from './vtt-ruler.js';
 import {
   _initChatLogSubs, _vttToggleLogDetail, _vttSendChat, _vttChatReply, _vttChatReplyCancel, _chatMsgs,
-  createSpellJournal, _vttPublishOptimisticLog, _vttRefreshCombatHpEstimates, _vttResetCombatHpLog,
+  createSpellJournal, _prepareTableLog, _vttPublishOptimisticLog, _vttRefreshCombatHpEstimates, _vttResetCombatHpLog,
   _vttChatFilter, _vttChatEarlier, _vttChatSearch, _vttChatShowNew, _vttRefreshChatPortraits, refreshChatArmorEstimates, refreshNotebookRolls, _rebuildChatLog,
 } from './vtt-chat.js';
 import { isMyTableRoll } from './vtt-chat-visibility.js';
@@ -270,11 +276,11 @@ import {
   _pageThumbUrl,
 } from './vtt-tray.js';
 import {
-  VTT_ACTION_RUNE, _parseDice, _maxDice, _effectDisplay,
-  _vttSortDmgFormula, _vttSortSoinFormula, _vttSpellActionMode,
+  _parseDice, _maxDice, _effectDisplay,
+  _vttSortDmgFormula, _vttSortSoinFormula, vttHealingParts, _vttSpellActionMode,
   _vttDisplayRunes,
 } from './vtt-spell-display.js';
-import { spellCostRes, _calcSortMana } from '../characters/spells-calc.js';
+import { spellCostRes } from '../characters/spells-calc.js';
 import { spellSetCostDelta } from '../../shared/spell-system.js';
 import {
   _musicStateRef, _syncMusicPlayback, _resetMusicState, _closeMusicPanel,
@@ -940,6 +946,10 @@ function _resolutionCost(src, opt, techniques) {
   const c = VS.characters[charId] || character;
   const { error, stock, have, need } = _inventoryUse(c,opt);
   if (error) return { error };
+  if (opt.weaveIssue) return {error:opt.weaveIssue};
+  const blood = opt.weave?.runes.includes('Sacrifice');
+  if (blood && (_optCostRes(opt) !== 'pv' || !opt.pmCost)) return {error:'Sacrifice exige un paiement en PV.'};
+  if (opt.isMana && opt.restoreCap === 0) return {error:'Le coût réel doit dépasser 1 PM pour en restaurer.'};
   const labels = [];
   for (const [resource,cost] of actionResourceCosts(opt, techniques)) {
     const title = _RES_LABEL[resource] || resource;
@@ -949,6 +959,7 @@ function _resolutionCost(src, opt, techniques) {
       : token ? _numOr(token.pm,token.pmMax)
       : npcId || src.beastId ? _effectiveTokenPm(src) : 0;
     if (!(available >= cost)) return { error:`${title} : ${available || 0} / ${cost} requis` };
+    if ((blood || opt.weave?.balance) && resource === 'pv' && available <= cost) return {error:'Le paiement doit te laisser au moins 1 PV.'};
     labels.push(`${title} ${available} → ${available - cost}`);
   }
   if (opt._itemAction?.consommable) labels.push(`Stock ${stock.length} → ${stock.length - 1}`);
@@ -1197,7 +1208,6 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
   const deferredLogs = [];
   const graceBuffs = [];
   const baseRound = Math.max(1, round);
-  const graceExpiresAtRound = baseRound + 2 - 1;
   const forcedBreak = nextHp != null && nextHp <= 0;
   const logConcentration = (cond, lib, result) => {
     const forced = !result;
@@ -1235,7 +1245,7 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
     if (success) {
       notes.push(`🧠 ${rollStr} · ${cb.sortLabel} tenu (${tgtName})`);
     } else {
-      notes.push(`💢 ${rollStr} ÉCHEC · ${cb.sortLabel} rompu sur ${tgtName} · persiste encore 2 tours`);
+      notes.push(`💢 ${rollStr} ÉCHEC · ${cb.sortLabel} rompu sur ${tgtName} · persiste encore ${cb.graceTurns || 2} tours`);
       graceBuffs.push(cb);
       // Attendre que le changement soit confirmé avant de toucher aux invocations.
     }
@@ -1259,9 +1269,9 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
       const { canalisePersistant, concentrationDD, ...rest } = b;
       return {
         ...rest,
-        totalDuration: 2,
+        totalDuration: b.graceTurns || 2,
         startRound: baseRound,
-        expiresAtRound: graceExpiresAtRound,
+        expiresAtRound: baseRound + (b.graceTurns || 2) - 1,
         concentrationGrace: true,
       };
     });
@@ -1279,11 +1289,12 @@ export async function _vttTriggerConcentrationSave(td, damageAmount, nextHp = nu
     if (!onTable()) return [];
     // Seules les invocations du sort concerné entrent en sursis.
     for (const { data:summon } of Object.values(pawns)) {
-      if (!summon?.summonCanalise || !graceBuffs.some(b =>
-        summon.summonOwnerId === (b.casterId || td.id) &&
-        (!summon.summonSortLabel || summon.summonSortLabel === b.sortLabel))) continue;
+      if (!summon?.summonCanalise) continue;
+      const link = graceBuffs.find(b => summon.summonOwnerId === (b.casterId || td.id) &&
+        (!summon.summonSortLabel || summon.summonSortLabel === b.sortLabel));
+      if (!link) continue;
       await updateDoc(_tokRef(summon.id), {
-        summonCanalise:false, summonExpiresAtRound:graceExpiresAtRound,
+        summonCanalise:false, summonExpiresAtRound:baseRound + (link.graceTurns || 2) - 1,
       }).catch(failed);
       if (!onTable()) return [];
     }
@@ -1355,6 +1366,7 @@ function _vttCancelListenerSchedule() {
 }
 
 function _cleanup() {
+  _clearRuneWatch();
   _resetKeyboardMovement({ persist:true });
   _notebook?.close();
   _notebook = null;
@@ -2782,6 +2794,7 @@ function _positionPiece(shape, token, duration = 0) {
 }
 
 function _patchShape(id, syncVitals = false) {
+  _runeRefreshSoon();
   // Frontière d'erreur par token : un token corrompu ne casse pas le rendu des
   // autres (la boucle onSnapshot continue). Le token garde son état précédent.
   try { return _patchShapeImpl(id, syncVitals); }
@@ -3368,7 +3381,7 @@ function _previewAimTarget(token) {
     const dest = _forcedDestination(src,token,mode,cells,true);
     const verb = mode === 'pull' ? 'Attraction' : 'Poussée';
     const dd = _vttMovementStatLabel(movement.saveStat);
-    parts.push(dest.moved ? `${verb} : ${plural(dest.moved,'case')}` : 'Trajet bloqué', `JS ${dd} ${movement.saveDC}`);
+    parts.push(dest.moved ? `${verb} : ${plural(dest.moved,'case')}` : dest.reason || 'Trajet bloqué', `JS ${dd} ${movement.saveDC}`);
     hud.classList.toggle('is-invalid',!dest.moved);
     if (dest.moved && VS.layers.overlay) {
       const K = window.Konva, dims = _tokenDims(token);
@@ -4698,7 +4711,7 @@ function _tokenDamageReduction(tokenData) {
 // Anti-stack : un même sort remplace son buff précédent du même type.
 function _vttApplyProtectionBuffs(srcId, targetIds, opt, write = updateDoc) {
   const round = effectRound(VS.session?.combat);
-  const dur = opt.mods?.concentration ? 10 : (opt.sortDuree ?? null);
+  const dur = opt.mods?.concentration ? _concentrationTurns(opt) : (opt.sortDuree ?? null);
   const baseRound = Math.max(1, round);
   // Canalisé persistant : pas d'expiration automatique (jusqu'à rupture concentration)
   const isCanalise = !!opt.mods?.canalisePersistant;
@@ -4709,7 +4722,7 @@ function _vttApplyProtectionBuffs(srcId, targetIds, opt, write = updateDoc) {
     casterId: srcId,
     sortLabel: opt.label,
     // Firestore : pas de `undefined` → spread conditionnel pour les champs facultatifs
-    ...(isCanalise ? { canalisePersistant: true } : {}),
+    ...(isCanalise ? { canalisePersistant:true, graceTurns:opt.mods.canalisePersistant.graceTurns || 2 } : {}),
   };
   const newBuffs = [];
   const ca = opt.protBuffs ? opt.protBuffs.ca : (opt.isCaSort ? (opt.caBonus ?? 2) : 0);
@@ -4876,6 +4889,551 @@ function _tokensAdjacent(a, b) {
 // [VTT_ACTION_RUNE / _vttAmpDispCircleSize / _vttSpellActionMode / _vttDisplayRunes
 //  → vtt-spell-display.js (importés en haut)]
 
+// Toutes les distances runiques partent du bord du pion, y compris les grands
+// pions. Les sceaux ne scrutent ni les autres scènes ni les fiches hors table.
+function _runeDistance(a,b) {
+  function gap(x,y,n,m) { return Math.max(0, y-x-n+1, x-y-m+1); }
+  return gap(a.col,b.col,a.w||1,b.w||1)+gap(a.row,b.row,a.h||1,b.h||1);
+}
+
+function _runeUnits(src) {
+  return Object.values(VS.tokens).flatMap(({data:t,shape}) => {
+    if (!t || t.pageId !== src.pageId || (!STATE.isAdmin && (t.visible === false || !shape?.visible()))) return [];
+    const hp = _resolvedTokenHp(t);
+    if (!hp) return [];
+    const {w,h} = _tokenDims(t);
+    const conditions = _activeConditionsOf(t);
+    const round = effectRound(VS.session?.combat);
+    return [{
+      id:t.id, col:t.col, row:t.row, w,h, hp:hp.current, max:hp.max,
+      characterId:t.characterId, finished:isTurnFinished(t,VS.session?.combat),
+      ally:(src.type === 'enemy') === (t.type === 'enemy'),
+      states:conditions.map(c => c.cond.id),
+      stateTurns:Object.fromEntries(conditions.map(({cond}) => [cond.id,effectTurnsLeft(cond,round)])),
+      stateElements:Object.fromEntries(conditions.filter(c => c.cond.element).map(c => [c.cond.id,c.cond.element])),
+    }];
+  });
+}
+
+function _runeUndoAdd(undo,id) {
+  if (undo.tokens[id]) return;
+  const extra = _captureUndoSnapshot(undo.sourceId,[id]);
+  if (extra.tokens[id]) undo.tokens[id] = extra.tokens[id];
+  for (const [cid,char] of Object.entries(extra.chars)) undo.chars[cid] ??= char;
+}
+
+// Les bonus dépendent du montant après réductions. Un coup absorbé ne peut
+// donc ni alimenter l'écho ni infliger des dégâts au gardien. Réserver les
+// PV partagés dans la même écriture groupée que le coup initial.
+function _runeImpact({ source, opt, undo, write, pending }) {
+  let echo = !!opt.weave?.runes.includes('Écho');
+  return function adjust(t, amount, current, hit, notes) {
+    if (amount <= 0 || current <= 0) return amount;
+    let total = amount;
+    if (echo && hit) {
+      echo = false;
+      const bonus = echoShare(amount,current-amount);
+      total += bonus;
+      if (bonus) notes.push(`Écho +${bonus}`);
+    }
+    const turn = effectRound(VS.session?.combat);
+    const pact = t.buffs?.find(b => b.type === 'rune_pact' && effectIsActive(b,turn));
+    if (!pact || pact.casterId === t.id || pact.casterId === source.id) return total;
+    const guardian = VS.tokens[pact.casterId]?.data;
+    if (!guardian || guardian.pageId !== t.pageId || (guardian.type === 'enemy') !== (t.type === 'enemy')) return total;
+    const hp = _resolvedTokenHp(guardian);
+    if (!hp) return total;
+    const range = _runeDistance({...t,..._tokenDims(t)},{...guardian,..._tokenDims(guardian)});
+    const shares = pactShares(total,hp.current,range);
+    if (!shares.guardian) return total;
+    _runeUndoAdd(undo,guardian.id);
+    pending.push(_setHp(guardian,hp.current-shares.guardian,null,write,undo.tokens[guardian.id]));
+    notes.push(`Pacte du gardien · ${shares.guardian} dégâts déviés vers ${_live(guardian).displayName || 'l’allié'}`);
+    return shares.target;
+  };
+}
+
+async function _transfuseRune(src, amount, undo, notes) {
+  const units = _runeUnits(src);
+  const from = units.find(t => t.id === src.id);
+  const ally = from && mostWounded(units.filter(t => t.ally && t.id !== src.id && _runeDistance(t,from) <= 3));
+  if (!ally || amount <= 0) {
+    notes.push('Transfusion · aucun soin possible');
+    return;
+  }
+  const token = VS.tokens[ally.id].data;
+  _runeUndoAdd(undo,token.id);
+  const gain = Math.min(amount,ally.max-ally.hp);
+  await _setHp(token,ally.hp+gain);
+  notes.push(`Transfusion · +${gain} PV pour ${_live(token).displayName || 'l’allié'}`);
+}
+
+function _runeBuff(t,kind) {
+  const turn = effectRound(VS.session?.combat);
+  return t?.buffs?.find(b => b.type === 'rune_'+kind && effectIsActive(b,turn));
+}
+function _runeAid(t,statKey) {
+  const bond = _runeBuff(t,'bond');
+  if (!bond || bond.weave?.save !== statKey) return false;
+  const peer = VS.tokens[bond.casterId === t.id ? bond.targetId : bond.casterId]?.data;
+  return peer?.pageId === t.pageId && _runeBuff(peer,'bond')?.id === bond.id &&
+    _effectiveTokenHp(peer) > 0 && _effectiveTokenHp(t) > 0 &&
+    _runeDistance({...t,..._tokenDims(t)},{...peer,..._tokenDims(peer)}) <= 3;
+}
+
+function _runeTargetIssue(src,tgt,opt) {
+  const w = opt?.weave;
+  const path = w && runePath(w.effect);
+  if (!path || !(path.special || path.seal || opt.transferOnly || (w.balance && w.effect === 'luck'))) return '';
+  if (!tgt) return 'Choisis une cible pour ce sort.';
+  const friend = (src.type === 'enemy') === (tgt.type === 'enemy');
+  if (opt.friendlyOnly && !friend) return 'Ce sort demande un allié.';
+  if (opt.hostileOnly && friend) return 'Ce sort demande un ennemi.';
+  if (w.balance && w.effect === 'luck') {
+    if (_effectiveTokenHp(tgt) <= 0) return 'Choisis un allié encore en jeu.';
+    if ((tgt.buffs || []).some(b => b.type === 'lucky_reroll' && b.charges > 0 && effectIsActive(b,effectRound(VS.session?.combat)))) {
+      return 'Cet allié dispose déjà d’une relance. Les relances ne se cumulent pas.';
+    }
+  }
+  if (opt.transferOnly) {
+    const same = tgt.id === src.id || (src.characterId && tgt.characterId === src.characterId)
+      || (src.npcId && tgt.npcId === src.npcId);
+    return same ? 'Un transfert nécessite un autre allié.' : '';
+  }
+  if (w.balance && w.state && !canWatchCondition(w,CONDITION_BY_ID[w.state],src.id === tgt.id)) {
+    return 'Le porteur ne pourra pas réagir sous cet état. Choisis une autre cible ou un autre déclencheur.';
+  }
+  if (w.effect === 'bloom' && tgt.id === src.id) return 'Choisis un autre porteur : tu dois pouvoir réagir à sa chute.';
+  if (_effectiveTokenHp(tgt) <= 0 && (path.seal || w.effect === 'bond' || w.effect === 'pact')) return 'Choisis un porteur encore en jeu.';
+  if (path.seal === 'ally' || ['pact','absorb','bond'].includes(w.effect)) {
+    if (tgt.id === src.id) return 'Choisis un autre allié.';
+  }
+  if (opt.targetSelf && src.id !== tgt.id) return 'Ce sceau doit être posé sur le lanceur.';
+  if (w.effect === 'pact' && _runeDistance({...src,..._tokenDims(src)},{...tgt,..._tokenDims(tgt)}) > RUNE_PACT_RANGE) {
+    return `Le pacte exige d’être à ${RUNE_PACT_RANGE} cases ou moins.`;
+  }
+  if (w.effect === 'bond') {
+    if (_runeDistance({...src,..._tokenDims(src)},{...tgt,..._tokenDims(tgt)}) > 3) return 'Choisis un allié à 3 cases ou moins.';
+    if ([src,tgt].some(t => _runeBuff(t,'bond'))) return 'Un seul lien d’entraide à la fois par pion.';
+  }
+  if (path.chooseState) {
+    const state = CONDITION_BY_ID[w.condition];
+    if (!canManipulateCondition(state,w.effect)) return 'Cet état ne peut pas être manipulé par ce sort.';
+    const returns = w.effect === 'returnState';
+    if (w.effect === 'spread') {
+      const carrying = _activeConditionsOf(tgt).some(c => c.cond.id === w.condition && !c.cond.auto0hp);
+      if (w.trigger === 'gained' && carrying) return 'Choisis un ennemi qui ne porte pas encore cet état.';
+      if (w.trigger !== 'gained' && !carrying) return 'Pour le propager, choisis un ennemi déjà affecté par cet état.';
+    }
+    if (w.effect !== 'spread' && !_activeConditionsOf(returns ? src : tgt).some(c => c.cond.id === w.condition && !c.cond.auto0hp)) {
+      return returns ? 'Tu ne portes pas cet état.' : 'La cible ne porte pas cet état.';
+    }
+    if (returns && _activeConditionsOf(tgt).some(c => c.cond.id === w.condition)) return 'La cible porte déjà cet état.';
+    if (w.effect === 'absorb' && _activeConditionsOf(src).some(c => c.cond.id === w.condition)) return 'Le lanceur porte déjà cet état.';
+  }
+  return '';
+}
+
+// Seuls les pions de la scène en cours peuvent armer une réaction. Pas de
+// lecture réseau avant l'activation ; un seul contrôle par rafraîchissement,
+// et aucun parcours de la table en l'absence de sceaux.
+let _runeFrame = 0, _runePage = null;
+const _runeMemory = new Map(), _runeInFlight = new Set(), _pactBreaking = new Set();
+
+function _clearRuneWatch() {
+  if (_runeFrame) cancelAnimationFrame(_runeFrame);
+  _runePage = _runeFrame = 0;
+  _runeMemory.clear();
+  const el = document.getElementById('vtt-rune-reactions');
+  if (el) { el.hidden = true; el.replaceChildren(); }
+}
+export function _runeRefreshSoon(scan = false) {
+  if (_runeFrame || (!scan && !_runeMemory.size)) return;
+  _runeFrame = requestAnimationFrame(() => {
+    _runeFrame = 0;
+    try { _refreshRuneWatch(); }
+    catch (error) { _vttPanelError('Réactions',error,null); }
+  });
+}
+
+function _runeActor(seal) {
+  // Le passage appartient à l'allié lié : lui seul peut accepter le déplacement.
+  return VS.tokens[seal.weave.effect === 'portal' ? seal.targetId : seal.casterId]?.data;
+}
+function _runeBlocked({col,row}, t) {
+  const page = VS.activePage;
+  return !page || !Number.isInteger(col) || !Number.isInteger(row)
+    || col < 0 || row < 0 || col+t.w > page.cols || row+t.h > page.rows
+    || _selfCellOccupied(col,row,t,VS.tokens[t.id].data);
+}
+function _runeReady(actor) {
+  return actor && _canControlToken(actor) && !(VS.session?.combat?.active && actor.reactionThisTurn)
+    && !_hasConditionEffect(actor,'cantAct') && !_hasConditionEffect(actor,'cantCastSpells');
+}
+
+function _refreshRuneWatch() {
+  const el = document.getElementById('vtt-rune-reactions');
+  const page = VS.activePage?.id;
+  if (!el || !page) { _clearRuneWatch(); return; }
+  if (_runePage !== page) { _runeMemory.clear(); _runePage = page; }
+  const round = effectRound(VS.session?.combat);
+  const context = {round,distance:_runeDistance,blocked:_runeBlocked,messages:_chatMsgs,now:Date.now()};
+  const seen = new Set(), offers = [];
+  for (const {data:t,shape} of Object.values(VS.tokens)) {
+    if (!t || t.pageId !== page || !t.buffs?.length || (!STATE.isAdmin && (t.visible === false || !shape?.visible()))) continue;
+    let units;
+    for (const seal of t.buffs) {
+      if (!seal?.weave || !effectIsActive(seal,round)) continue;
+      if (seal.type === 'rune_pact') { _checkPactRange(t,seal); continue; }
+      if (seal.type !== 'rune_seal' || seal.casterId !== t.id || !runePath(seal.weave.effect)?.seal) continue;
+      const actor = _runeActor(seal);
+      if (!_canControlToken(actor)) continue;
+      units ??= _runeUnits(t);
+      const memory = observeRune(_runeMemory.get(seal.id),seal,units,context);
+      _runeMemory.set(seal.id,memory);
+      seen.add(seal.id);
+      if (memory.plan && _runeReady(actor)) offers.push({seal,actor,...memory});
+    }
+  }
+  for (const id of _runeMemory.keys()) if (!seen.has(id)) _runeMemory.delete(id);
+  _paintRuneOffers(el,offers);
+}
+
+function _runeName(id) {
+  const t = VS.tokens[id]?.data;
+  return t && (_live(t).displayName || t.name) || 'Pion';
+}
+
+function _paintRuneOffers(el,offers) {
+  el.hidden = !offers.length;
+  if (!offers.length) { el.replaceChildren(); return; }
+  const {actor,seal,plan,event} = offers[0];
+  const waiting = _runeInFlight.has(actor.id);
+  const title = runePath(seal.weave.effect).name;
+  const effect = plan.heal ? `+${plan.heal} PV` : plan.damage ? `${plan.damage} dégâts`
+    : plan.condition ? `${CONDITION_BY_ID[plan.condition]?.label || 'État'} · DD ${plan.dc}`
+    : `Revenir en ${seal.col+1}, ${seal.row+1}`;
+  const targets = plan.destination ? '' : ' → '+plan.targets.map(_runeName).join(', ');
+  const number = offers.length > 1 ? ` · 1/${offers.length}` : '';
+  const row = `<div class="rune-occasion">
+    <strong>${_esc(_runeName(actor.id))} · ${_esc(seal.sortLabel || title)}</strong>
+    <span>${_esc(title)} · ${_esc(effect+targets)}</span>
+    <small>${_esc(plan.label)}${number}</small>
+  </div>
+  <div class="rune-answer"><button type="button" data-rune-confirm ${waiting?'disabled':''}>${waiting?'En cours…':'Réagir'}</button>
+    <button type="button" data-rune-pass title="Laisser passer cette occasion sans dépenser la charge" ${waiting?'disabled':''}>Passer</button></div>`;
+  if (el._runeRow !== row || !el.firstChild) {
+    el.innerHTML = row;
+    el._runeRow = row;
+  }
+  el.onclick = e => {
+    if (waiting || _runeMemory.get(seal.id)?.event !== event) return;
+    if (e.target.closest('[data-rune-pass]')) {
+      _runeMemory.get(seal.id).event = null;
+      _runeRefreshSoon();
+    } else if (e.target.closest('[data-rune-confirm]')) void _answerRune(seal,plan,event);
+  };
+}
+
+function _checkPactRange(target,seal) {
+  const guardian = VS.tokens[seal.casterId]?.data;
+  if (!guardian || _pactBreaking.has(seal.id) ||
+      !(_canControlToken(guardian) || _canControlToken(target))) return;
+  const broken = (a,b) => a.pageId !== b.pageId ||
+    _runeDistance({...a,..._tokenDims(a)},{...b,..._tokenDims(b)}) > RUNE_PACT_RANGE;
+  if (!broken(target,guardian)) return;
+  // Un glisser annulé ne rompt pas le pacte. Vérification des deux cases
+  // enregistrées uniquement quand les pions sortent de portée.
+  const table = VS.tokens;
+  const ref = _tokRef(target.id), other = _tokRef(guardian.id);
+  _pactBreaking.add(seal.id);
+  void runTransaction(db,async tx => {
+    const [a,b] = await Promise.all([tx.get(ref),tx.get(other)]);
+    if (!a.exists() || !b.exists() || table !== VS.tokens || !broken(a.data(),b.data())) return;
+    const buffs = a.data().buffs || [];
+    if (!buffs.some(s => s.id === seal.id)) return;
+    tx.update(ref,{buffs:buffs.filter(s => s.id !== seal.id)});
+    return true;
+  }).then(removed => {
+    if (removed && table === VS.tokens) showNotif(`Pacte rompu · ${_runeName(target.id)} hors de portée`,'info');
+  }).catch(error => console.warn('[vtt] rupture du pacte',error))
+    .finally(() => _pactBreaking.delete(seal.id));
+}
+
+function _runeDamage(t,seal,roll) {
+  const beast = t.beastId && VS.bestiary[t.beastId];
+  const character = !beast && _characterForToken(t);
+  const base = beast || (character ? getCharFullDamageProfile(character) : null);
+  const profile = withElementWeaknesses(base,_tokenWeaknessTypes(t));
+  let {dmgTotal,interaction} = applyDamageTypeInteraction(roll,seal.element,profile);
+  const traits = beast && _beastSelfTraitMods(t);
+  if (beast) {
+    const formeRel = formeDamageRel(beast.formesAttaque,{
+      isMelee:false, isSpell:true, isMagicWeapon:false, isZone:seal.weave.effect === 'trap',
+    });
+    const rd = _beastRdForType(traits?.rd || [],seal.element);
+    ({dmgTotal,interaction} = applyBeastMitigations(roll,{typeInteraction:interaction,formeRel,rd}));
+  }
+  const rd = _tokenDamageReduction(t).value + (character ? getArmorSetData(character).modifiers.damageReduction || 0 : 0);
+  if (dmgTotal > 0) dmgTotal = Math.max(1,dmgTotal-rd);
+  if (dmgTotal > 0 && dmgTotal <= (traits?.seuil || 0)) dmgTotal = 0;
+  return {dmgTotal,interaction};
+}
+
+function _runeEffects(seal,plan,round) {
+  // Un dé par libération, y compris si Firestore réessaie la transaction.
+  const formula = plan.heal || plan.damage;
+  const roll = formula && _rollDiceDetailed(formula);
+  const changes = new Map(), notes = [], breaks = [];
+  if (roll?.rolls.length) notes.push(`${formula} = ${roll.total}`);
+  for (const id of plan.targets) {
+    const t = VS.tokens[id]?.data;
+    const hp = t && _resolvedTokenHp(t);
+    if (!hp) return null;
+    const change = {};
+    changes.set(id,change);
+    if (plan.destination) {
+      Object.assign(change,plan.destination);
+      notes.push(`${_runeName(id)} revient à l’ancrage`);
+    } else if (plan.condition) {
+      const lib = CONDITION_BY_ID[plan.condition];
+      if (!lib || lib.spellUsage?.affliction === false) return null;
+      const resistance = etatResistanceEntry(t,lib.id,lib);
+      if (resistance?.k === 'imm') { notes.push(`Immunité · ${lib.label}`); continue; }
+      const sv = _vttEffectSave(t,seal.saveStat,plan.dc,resistance);
+      const turns = transferredTurns(lib,plan.turns);
+      notes.push(`${lib.label} · ${statShort(seal.saveStat)} ${sv.total} (dé ${sv.d20}) contre DD ${plan.dc} · ${sv.passed?'Résiste':plural(turns,'tour')}`);
+      if (!sv.passed) {
+        const keep = (t.conditions || []).filter(c => {
+          if (lib.effects?.breakConcentration && c.concentrationSpell) {
+            breaks.push({id,cond:c});
+            return false;
+          }
+          return c.id !== lib.id;
+        });
+        change.conditions = [...keep,{
+          id:lib.id, appliedAt:Date.now(), appliedBy:seal.casterId, source:seal.sortLabel,
+          saveStat:sv.saveStat, saveDC:sv.saveDC, startRound:round, expiresAtRound:round+turns-1,
+          ...(lib.effects?.consumedByElementHit ? {element:plan.element || seal.element} : {}),
+          ...(lib.effects?.tauntLock ? {aggroTokenId:seal.casterId,aggroName:_runeName(seal.casterId)} : {}),
+        }];
+      }
+    } else {
+      const impact = plan.heal ? {dmgTotal:-roll.total} : _runeDamage(t,seal,roll.total);
+      const next = Math.max(0,Math.min(hp.max,hp.current-impact.dmgTotal));
+      if (next !== hp.current) {
+        change.hp = next;
+        const downed = _downedConditionsFor(t,next);
+        if (downed) change.conditions = downed;
+      }
+      const amount = Math.abs(next-hp.current);
+      notes.push(`${_runeName(id)} ${next < hp.current?'−':'+'}${amount} PV`);
+      if (impact.interaction && impact.interaction !== 'Normal') notes.push(impact.interaction);
+    }
+  }
+  return {changes,notes,breaks};
+}
+
+async function _answerRune(seal,expected,event) {
+  const src = VS.tokens[seal.casterId]?.data, actor = _runeActor(seal);
+  if (!src || !_runeReady(actor) || _runeInFlight.has(actor.id)) return;
+  const round = effectRound(VS.session?.combat);
+  const scope = aid(), table = VS.tokens, uid = STATE.user?.uid;
+  const sameTable = () => scope === aid() && table === VS.tokens && uid === STATE.user?.uid && VS.activePage?.id === src.pageId;
+  const planStillValid = () => {
+    if (!sameTable() || _runeMemory.get(seal.id)?.event !== event || effectRound(VS.session?.combat) !== round) return false;
+    const plan = runeReactionPlan(seal,event,_runeUnits(src),{round,distance:_runeDistance,blocked:_runeBlocked});
+    return plan && JSON.stringify(plan) === JSON.stringify(expected);
+  };
+  const stale = () => showNotif('La situation a changé. Vérifie le sceau et ses cibles.','info');
+  if (!planStillValid()) { _runeRefreshSoon(); return stale(); }
+  const impact = _runeEffects(seal,expected,round);
+  if (!impact) return stale();
+  const {changes,notes,breaks} = impact;
+  const undo = _captureUndoSnapshot(actor.id,[src.id,...expected.targets],{positionIds:expected.destination ? expected.targets : []});
+  undo.chars = {};
+  undo.turnUse = captureTurnUse(actor,{actionMode:'reaction'},VS.session);
+  if (!changes.has(src.id)) changes.set(src.id,{});
+  const title = runePath(seal.weave.effect).name;
+  const casterName = _runeName(actor.id);
+  const {logRef,sessionPayload} = _prepareTableLog({
+    type:'cast', runePulse:seal.id, runeTargets:expected.targets,
+    ..._vttLogSourceFields(actor), ..._vttLogSingleTargetFields(expected.targets),
+    authorId:uid, authorName:STATE.profile?.pseudo || casterName, casterName,
+    targetName:expected.targets.map(_runeName).join(', '),
+    characterImage:_combatLogImage(_live(actor).displayImage),
+    optLabel:seal.sortLabel || title, pmCost:0, castEffect:[title,...notes].join(' · '),
+    createdAt:serverTimestamp(),
+  });
+  const steps = [...changes].map(([id,effect]) => {
+    const t = table[id].data;
+    const sheet = effect.hp != null && (t.characterId ? _chrRef(t.characterId) : t.npcId && _npcRef(t.npcId));
+    return {t,id,effect,ref:_tokRef(id),sheet};
+  });
+  _runeInFlight.add(actor.id);
+  _runeRefreshSoon();
+  try {
+    const committed = await runTransaction(db,async tx => {
+      const current = await Promise.all(steps.map(async step => {
+        const {t,id,ref,sheet,effect} = step;
+        const [pawn,book] = await Promise.all([tx.get(ref),sheet ? tx.get(sheet) : null]);
+        if (!pawn.exists() || (sheet && !book.exists())) return null;
+        const data = normalizeTurnFlags({...pawn.data(),id},_turnEpoch());
+        const before = undo.tokens[id];
+        if (data.pageId !== src.pageId || data.characterId !== t.characterId || data.npcId !== t.npcId
+            || data.col !== t.col || data.row !== t.row || !_runeReadyForPatch(data,actor,seal)) return null;
+        const vitals = sheet ? book.data() : data;
+        if (effect.hp != null && (vitals.hp ?? before.hp) !== before.hp) return null;
+        if (effect.conditions && JSON.stringify(data.conditions || []) !== JSON.stringify(before.conditions)) return null;
+        return {...step,data};
+      }));
+      if (current.some(item => !item) || !planStillValid()) return null;
+      const snapshot = {...undo,tokens:{}};
+      const follow = [];
+      for (const {id,data,ref,sheet,effect} of current) {
+        const patch = {...effect};
+        const before = {...undo.tokens[id]};
+        if (id === src.id) {
+          before.buffs = data.buffs;
+          patch.buffs = data.buffs.filter(b => b.id !== seal.id);
+        }
+        snapshot.tokens[id] = changedFields(directTokenUndo(before,patch),patch);
+        if (sheet) {
+          tx.update(sheet,{hp:patch.hp});
+          delete patch.hp;
+        }
+        if (id === actor.id && undo.turnUse) Object.assign(patch,_stampTurn(data,{reactionThisTurn:true}));
+        const {primary,extra} = planTokenEffect(patch,STATE.isAdmin);
+        if (Object.keys(primary).length) tx.update(ref,primary);
+        if (extra) follow.push({ref,extra});
+      }
+      tx.set(logRef,{...sessionPayload,undo:snapshot});
+      return {follow};
+    });
+    if (!sameTable()) return;
+    if (!committed) { stale(); return; }
+    // Les règles distinguent les déplacements des effets reçus. Pour un
+    // retour du joueur, la position empêche un double retour concurrent.
+    // Ne jamais réécrire les autres buffs depuis une liste devenue obsolète.
+    for (const {ref,extra} of committed.follow) {
+      try {
+        if (extra.buffs) {
+          await runTransaction(db,async tx => {
+            const pawn = await tx.get(ref);
+            const buffs = pawn.exists() && pawn.data().buffs;
+            if (buffs?.some(b => b.id === seal.id)) tx.update(ref,{buffs:buffs.filter(b => b.id !== seal.id)});
+          });
+        } else if (undo.turnUse?.epoch === sessionTurnEpoch(VS.session)) await updateDoc(ref,extra);
+      } catch (error) {
+        console.warn('[vtt] suivi du sceau',error);
+        showNotif('Effet appliqué. Vérifie la charge et la réaction sur le pion.','warning');
+      }
+    }
+    if (!sameTable()) return;
+    _runeMemory.delete(seal.id);
+    for (const {id,cond} of breaks) {
+      await _vttBreakConcentrationEffects(id,cond).catch(error => console.warn('[vtt] fin de concentration',error));
+    }
+    _renderInspectorSoon();
+    showNotif(sessionPayload.castEffect,'success');
+  } catch (error) {
+    console.warn('[vtt] réaction runique',error);
+    if (sameTable()) showNotif('Réaction non enregistrée. La charge reste disponible.','error');
+  } finally {
+    _runeInFlight.delete(actor.id);
+    if (sameTable()) _runeRefreshSoon(true);
+  }
+}
+
+function _runeReadyForPatch(data,actor,seal) {
+  if (data.id === actor.id && !_runeReady(data)) return false;
+  return data.id !== seal.casterId || data.buffs?.some(b => b.id === seal.id && b.type === 'rune_seal'
+    && b.casterId === data.id && b.targetId === seal.targetId && b.weave?.effect === seal.weave.effect);
+}
+
+function _invokeWeapon(opt, srcId) {
+  const {elementId, nbPuissance} = opt.mods.armeInvoquee;
+  return { ..._buffShared(opt, srcId), type:'weapon_replace', icon:'⚔️', element:elementId || null,
+    ...invokedArmProfile(getInvokedArm(_spellMatrices,elementId),nbPuissance) };
+}
+
+async function _castRunePower(src,tgt,opt,undo,natural,crit) {
+  const issue = _runeTargetIssue(src,tgt,opt);
+  if (issue) { showNotif(issue,'warning'); return; }
+  const cast = _prepareDirectCast(src,opt,undo);
+  if (!cast) return;
+  const w = opt.weave, path = runePath(w.effect);
+  const targetName = _live(tgt).displayName || tgt.name || 'Cible';
+  const casterName = _live(src).displayName || src.name || 'Lanceur';
+  const round = effectRound(VS.session?.combat);
+  let result, runeSealId;
+  let breaks = [];
+  if (w.effect === 'luck') {
+    const buff = { ..._buffShared(opt,src.id),type:'lucky_reroll',charges:1,icon:'🍀' };
+    cast.patchToken(tgt.id,{buffs:[...(tgt.buffs || []),buff]});
+    result = `1 relance automatique sur le prochain échec · ${plural(buff.totalDuration,'tour')}`;
+  } else if (w.effect === 'conjure') {
+    // Une seule arme active : la nouvelle remplace l'ancienne après le jet,
+    // y compris son suivi de concentration. Annuler restaure les deux.
+    const buff = _invokeWeapon(opt,src.id);
+    const previous = (src.buffs || []).filter(b => b.type === 'weapon_replace');
+    cast.token.buffs = [...(src.buffs || []).filter(b => b.type !== 'weapon_replace'),buff];
+    const conditions = (src.conditions || []).filter(c => !c.concentrationSpell ||
+      !previous.some(b => b.concentrationDD && b.sortLabel === c.source));
+    const focused = _casterConcentration({...src,conditions},opt);
+    if (focused || conditions.length !== (src.conditions || []).length) cast.token.conditions = focused || conditions;
+    result = `${buff.weaponName} · ${buff.weaponDice} · portée ${plural(buff.weaponRange,'case')} · ${plural(opt.sortDuree,'tour')}`;
+  } else if (w.effect === 'returnState') {
+    const {cond} = _activeConditionsOf(src).find(c => c.cond.id === w.condition && !c.cond.auto0hp);
+    const turns = Math.min(2,effectTurnsLeft(cond,round) || 2);
+    const effect = _runeEffects({casterId:src.id,saveStat:opt.runeSaveStat,sortLabel:opt.label},
+      {targets:[tgt.id],condition:w.condition,dc:pulseDetails(w).dc,turns,element:cond.element || opt.runeElement},round);
+    if (!effect) { showNotif('Renvoi impossible sur cette cible.','warning'); return; }
+    cast.patchToken(src.id,{conditions:src.conditions.filter(c => c !== cond)});
+    cast.patchToken(tgt.id,effect.changes.get(tgt.id));
+    breaks = effect.breaks;
+    result = 'Dissipé sur toi · '+effect.notes.join(' · ');
+  } else if (w.effect === 'cleanse' || w.effect === 'absorb') {
+    const entry = _activeConditionsOf(tgt).find(c => c.cond.id === w.condition && !c.cond.auto0hp);
+    cast.patchToken(tgt.id,{conditions:tgt.conditions.filter(c => c !== entry.cond)});
+    const absorb = w.effect === 'absorb';
+    if (absorb) cast.patchToken(src.id,{conditions:[
+      ...(src.conditions || []).filter(c => c.id !== entry.cond.id),{...entry.cond},
+    ]});
+    result = `${entry.lib.label} ${absorb ? 'transféré au lanceur' : 'dissipé'}`;
+  } else {
+    const buff = prepareRuneSeal(w,{
+      id:randomId(),casterId:src.id,targetId:tgt.id,origin:src,round,now:Date.now(),
+      label:opt.label,element:opt.runeElement,saveStat:opt.runeSaveStat,
+    });
+    runeSealId = buff.id;
+    buff.sortLabel = opt.label;
+    buff.icon = '✦';
+    const owner = path.seal ? src : tgt;
+    const kept = (owner.buffs || []).filter(b => b.type !== buff.type || (path.seal && b.sortLabel !== opt.label));
+    cast.patchToken(owner.id,{buffs:[...kept,buff]});
+    if (w.effect === 'bond') cast.patchToken(src.id,{buffs:[...(src.buffs || []),buff]});
+    result = path.seal ? `${opt.weaveSummary} · Sceau armé` : `${opt.weaveSummary} · ${pulseText(w)}`;
+  }
+  if (!await cast.commit()) return;
+  for (const {id,cond} of breaks) {
+    await _vttBreakConcentrationEffects(id,cond).catch(error => console.warn('[vtt] fin de concentration',error));
+  }
+  const statsDelta = _applyCastStatsDelta(src,opt,{natural,result:natural,crit});
+  await _publishCombatLog({
+    ..._statsLogMeta(opt), type:'cast', undo, ...(runeSealId ? {runeSealId} : {}),
+    ...(_hasStatsDelta(statsDelta) ? {statsDelta} : {}),
+    ..._vttLogSourceFields(src), ..._vttLogSingleTargetFields([tgt.id]),
+    authorId:STATE.user?.uid || null, authorName:STATE.profile?.pseudo || casterName,
+    casterName, targetName, characterImage:_combatLogImage(_live(src).displayImage),
+    optLabel:opt.label, pmCost:opt.pmCost, castEffect:result,
+    ...(natural != null ? {castD20:natural,castIsCrit:crit,castIsFumble:false} : {}),
+    createdAt:serverTimestamp(),
+  });
+  showNotif(`${opt.label} · ${result}`,'success');
+}
+
+
 /**
  * Détecte les modificateurs spéciaux d'un sort (combos, lacération, chance, déplacement…).
  * Miroir local des helpers de spells.js — évite cross-import features/characters.
@@ -4939,18 +5497,12 @@ function _vttSpellMods(s) {
       },
     };
   }
-  const runes = s.runes || [];
-  const counts = {};
-  runes.forEach(r => { counts[r] = (counts[r] || 0) + 1; });
-  if ((counts[VTT_ACTION_RUNE] || 0) > 0) {
-    if (_vttSpellActionMode(s) === 'reaction') counts.Réaction = Math.max(counts.Réaction || 0, counts[VTT_ACTION_RUNE]);
-    if (_vttSpellActionMode(s) === 'action_bonus') counts['Action Bonus'] = Math.max(counts['Action Bonus'] || 0, counts[VTT_ACTION_RUNE]);
-  }
+  const counts = runeCounts(s);
+  const combos = activeRuneCombos(s, _spellMatrices, counts);
   const nbP    = counts.Puissance     || 0;
   const nbProt = counts.Protection    || 0;
   const nbLac  = counts.Lacération    || 0;
   const nbCh   = counts.Chance        || 0;
-  const nbReac = counts.Réaction      || 0;
   const nbEnch = counts.Enchantement  || 0;
   const nbInv  = counts.Invocation    || 0;
   const nbAff  = counts.Affliction    || 0;
@@ -4958,40 +5510,32 @@ function _vttSpellMods(s) {
   const nbDur  = counts.Durée         || 0;
   const nbConc = counts.Concentration || 0;
   const nbDisp = counts.Dispersion    || 0;
-  const protMode = s.protectionMode || 'ca';
   // Lacération = branche d'Affliction (afflictionMode='laceration') · legacy = ancienne rune
   const isLacMode = s.afflictionMode === 'laceration' && nbAff > 0;
   const lacCount  = nbLac + (isLacMode ? nbAff : 0);
   // Sentinelle = Affliction (toute branche) + Invocation → la branche est absorbée,
   // pas de Lacération directe du lanceur (l'affliction est portée par la sentinelle).
-  const isSentinelle = nbAff > 0 && nbInv > 0;
+  const isSentinelle = combos.has('sentinelle');
   // Amplification + Dispersion = zones répétées (modèle v2), jamais un déplacement.
   const isAmpDisp = nbAmp > 0 && nbDisp > 0;
-  const isArmeInvoquee = nbEnch > 0 && nbInv > 0;
+  const isArmeInvoquee = combos.has('arme_invoquee');
   // Enchantement mode État sur un allié : une Lacération éventuelle n'est PAS une
   // frappe directe (qui baisserait la CA de l'allié) — elle est PORTÉE par l'allié
   // et s'applique aux ennemis qu'il touche (cf. mods.enchantLaceration).
   const isEnchantEtat = nbEnch > 0 && nbInv === 0 && s.enchantMode === 'etat';
-  const isRegeneration = nbProt > 0 && nbAff > 0 && nbInv === 0 && !isLacMode;
-  const isCoupChance = nbCh > 0 && nbReac > 0;
+  const isRegeneration = combos.has('regeneration');
+  const isCoupChance = combos.has('coup_chance');
   // Bonus chiffré d'un enchantement non-dégâts (toucher/déplacement/CA) :
   // valeur saisie sinon auto = 2 + Puissance.
   const _enchBonus = Number.isFinite(parseInt(s.enchantBonus)) ? parseInt(s.enchantBonus) : (2 + nbP);
 
-  // Stats propres de la Sentinelle (combo Affliction + Invocation)
-  const sentinelDice  = 1 + nbP;
-  const sentinelDmg   = `${sentinelDice}d4`;
-  const sentinelHp    = 10 + 5 * nbProt;
-  const sentinelCa    = 10 + 2 * nbProt;
-  const sentinelRangeM = nbAmp === 0 ? 1 : (3 * nbAmp);
+  const tower = isSentinelle ? sentinelProfile(s,CELL_M) : null;
 
   const mods = {
     // Drain : sort OFFENSIF (attaque de base) + Protection → soigne le lanceur
     // d'un % des dégâts, plafonné à l'exécution par la frappe de base hors Puissance.
     // Puissance non requise ; mode CA/Soin hors-sujet.
-    // Formule : 25% + 25% × nbProt → Prot×1=50% · ×2=75% · ×3=100%
-    drain: (nbProt > 0 && (s.types || []).includes('offensif'))
-      ? { pct: 0.25 + 0.25 * nbProt, nbProt } : null,
+    drain: combos.has('drain') ? { pct: _calcDrainPct(s), nbProt } : null,
     // Lacération (branche d'Affliction) : -CA brut sur la cible, -1 par rune
     // Affliction (plafonné en jeu : 2 joueur · 4 élite/boss).
     // Neutralisée si combo Sentinelle (Affliction + Invocation) : portée par la sentinelle.
@@ -5001,13 +5545,11 @@ function _vttSpellMods(s) {
     // appliquée à la CA des ennemis qu'il touche — jamais à l'allié lui-même.
     enchantLaceration: (lacCount > 0 && isEnchantEtat)
       ? { reduction: lacCount, max: 2, maxElite: 4 } : null,
-    // Chance : étend la plage critique (RC = 20 - nb runes Chance), sans plafond.
-    // Plancher à 2 pour garder le 1 naturel en échec critique.
-    chance: nbCh > 0 && !isCoupChance
-      ? { rc: Math.max(2, 20 - nbCh) } : null,
+    // Seule la contribution de Chance est plafonnée. Les effets et sets restent indépendants.
+    chance: !isCoupChance && !(s.runeV2?.balance && s.runeV2.effect === 'summon') && s.runeV2?.effect !== 'enchant' ? _calcChance(s) : null,
     // Concentration : chaque rune supplémentaire facilite le JS de maintien.
-    concentration: nbConc > 0
-      ? { dd: Math.max(5, 11 - 2 * (nbConc - 1)), runes: nbConc } : null,
+    concentration: nbConc > 0 && !combos.has('sort_suspendu')
+      ? { dd: _calcConcentrationDD(s), runes: nbConc } : null,
     // Déplacement (rune Amplification en mode déplacement) : soi / pousse / attire.
     // Portée = 3N cases. Sous-mode dans s.deplacement.mode.
     // Avec Enchantement, l'Amplification BOOSTE l'effet (pas de déplacement) → désactivé.
@@ -5074,27 +5616,11 @@ function _vttSpellMods(s) {
     affliction: (nbAff > 0 && nbInv === 0 && !isRegeneration && !isLacMode)
       ? (() => {
           // Mode DoT : formule scalable par défaut, override possible via afflictionDotFormula
-          // Base 1d4+2, +1 dé par Puissance
-          // → nbP=0:1d4+2 · nbP=1:2d4+2 · nbP=2:3d4+2
-          const dotDice = 1 + nbP;
-          const dotAutoFormula = `${dotDice}d4 +2`;
-          const dotFormula = (s.afflictionDotFormula || '').trim() || dotAutoFormula;
-          // Stat de sauvegarde dérivée :
-          //  - mode "État" : prend la defaultSaveStat de l'état choisi (si lib chargée)
-          //  - mode "DoT"  : Constitution (poison/brûlure D&D standard)
-          //  - fallback final : Constitution
+          const dotFormula = _calcAfflictionDot(s);
           const mode = getAfflictionMode(s);
-          let saveStat = 'constitution';
-          let conditionLib = null;
-          // État à 2 runes (Paralysé, Pétrifié) avec une seule rune : version 1 rune.
           const rawEtatId = mode === 'etat' ? getAfflictionEtatId(s) : '';
           const etatId = affordableSpellConditionId(rawEtatId, nbAff, conditionSpellRunes(CONDITION_BY_ID[rawEtatId]));
-          if (etatId) {
-            conditionLib = CONDITION_BY_ID[etatId] || null;
-            if (conditionLib?.defaultSaveStat) saveStat = conditionLib.defaultSaveStat;
-          }
-          // Legacy : si un ancien sort a explicitement afflictionSaveStat, on respecte
-          if (s.afflictionSaveStat && !(mode === 'etat' && conditionLib?.defaultSaveStat)) saveStat = s.afflictionSaveStat;
+          const saveStat = afflictionSaveStat(s, CONDITION_BY_ID[etatId]);
           // Le DD appartient à la composition du sort, pas à l'état choisi.
           // Les modes DoT et État progressent donc pareil avec les runes.
           const dd = _calcAfflictionDD(s) ?? 11;
@@ -5123,46 +5649,44 @@ function _vttSpellMods(s) {
     // pour déclenchement hors-tour ; la rune Durée prolonge le stockage (+2 tours
     // chacune). Restreint aux sorts sans effet sur la durée (pas d'Affliction/DoT,
     // Régénération, Enchantement, Invocation/Sentinelle ni Lacération).
-    sortSuspendu: (nbConc > 0 && nbReac > 0
-        && nbAff === 0 && nbEnch === 0 && nbInv === 0 && lacCount === 0)
+    sortSuspendu: combos.has('sort_suspendu')
       ? { graceTurns: 2 + 2 * nbDur } : null,
     // Coup de chance : Chance + Réaction. Les runes sont absorbées en 1 relance auto.
     coupChance: isCoupChance
       ? { charges: 1 } : null,
     // Bouclier réactif : Réaction + Protection (CA) → annule 1 attaque (sans bonus CA)
-    bouclierReactif: (nbReac > 0 && nbProt > 0 && protMode === 'ca')
+    bouclierReactif: combos.has('bouclier_reactif')
       ? { nbProt, tier: nbProt >= 3 ? 'boss' : nbProt === 2 ? 'elite' : 'mob' } : null,
     // Arme invoquée : Ench + Invocation → token allié temporaire (2 tours)
     armeInvoquee: isArmeInvoquee
       ? { elementId: s.noyauTypeId || null, nbPuissance: nbP } : null,
     // Sentinelle : Affliction + Invocation → token stationnaire (stats propres, 2 tours)
     // Le nombre de sentinelles est piloté par la rune Invocation (1 par rune).
-    sentinelle: (nbAff > 0 && nbInv > 0)
+    sentinelle: isSentinelle
       ? {
           slot: s.afflictionSlot || 'arme',
           elementId: s.noyauTypeId || null,
           effect: s.afflictionEffect || '',
-          dmgDice: sentinelDmg,
-          hp: sentinelHp, ca: sentinelCa,
-          rangeCells: Math.max(1, Math.ceil(sentinelRangeM / CELL_M)),
-          rangeMeters: sentinelRangeM,
+          dmgDice:tower.dmg, hp:tower.hp, ca:tower.ca,
+          rangeCells:tower.portee, rangeMeters:tower.rangeMeters,
           nbInvocations: nbInv,
           nbP, nbProt, nbAmp,
         } : null,
     // Canalisé persistant : Durée + Concentration (SANS Réaction → sinon c'est un
     // Sort suspendu) → durée liée à la concentration.
-    canalisePersistant: (nbDur > 0 && nbConc > 0 && nbReac === 0)
-      ? { graceTurns: nbDur + 1, dd: Math.max(5, 11 - 2 * (nbConc - 1)) } : null,
+    canalisePersistant: combos.has('canalise_persistant')
+      ? { graceTurns: nbDur + 1, dd: _calcConcentrationDD(s) } : null,
     // Invocation (hors combos Sentinelle/Arme invoquée). La portée enregistrée sur
     // le sort autorise toute la bibliothèque ou une sélection. Une rune permet
     // toujours d'en placer une. Stats finales = base (lib) + bonus de runes,
     // résolues au SPAWN (_summonData, qui a le perso lanceur). Le nombre n'est
     // plus piloté par Dispersion. Rétro-compat : s.invocation.stats sans ids =
     // ancienne invocation "inline" (ou défaut dérivé si rien).
-    invocation: (nbInv > 0 && nbAff === 0 && nbEnch === 0)
+    invocation: (nbInv > 0 && !isSentinelle && !isArmeInvoquee)
       ? (() => {
           // Les créatures autorisées sont choisies au lancement dans le VTT.
           const selection = normalizeInvocationSelection(s.invocation);
+          const spirit = selection.mode === 'spirit';
           const ov  = s.invocation?.stats || {};
           const hasInlineLegacy = !!(s.invocation?.stats || s.invocation?.image
             || (Array.isArray(s.invocation?.actions) && s.invocation.actions.length));
@@ -5191,11 +5715,11 @@ function _vttSpellMods(s) {
             selection,
             allowLegacy: !Object.hasOwn(s.invocation || {}, 'mode') || hasInlineLegacy,
             elementId: s.noyauTypeId || null,               // élément du noyau → attaque de base de l'invocation
-            legacy,
+            legacy: spirit ? { ...spiritProfile(s.runes), name:s.nom || 'Esprit' } : legacy,
             bonuses:      { nbP, nbCh, nbProt, nbAmp },     // base + bonus appliqué au spawn (stats de base UNIQUEMENT, pas les actions)
             concentration: nbConc > 0,
-            duree:        2 + 2 * nbDur,
-            nbInvocations: 1,                               // fallback (placement legacy 1×) — écrasé par la sélection au lancement
+            duree:        s.runeV2?.balance ? calcSpellDuration(s) : 2 + 2 * nbDur,
+            nbInvocations: spirit ? nbInv : 1,  // la sélection d’une bibliothèque fixe son propre nombre
           };
         })() : null,
   };
@@ -5227,6 +5751,7 @@ function _shieldBlocks(shieldTier, attackerRank) {
 }
 // Poussée/attraction : même trajet pour un sort direct et une technique à l'impact.
 function _forcedDestination(src, tgt, mode, distance, preview = false) {
+  if (_runeBuff(tgt,'anchor')) return {col:tgt.col,row:tgt.row,moved:0,reason:'Stabilité'};
   return forcedMoveDestination({
     source:{ col:src.col, row:src.row, ..._tokenDims(src) },
     target:{ col:tgt.col, row:tgt.row, ..._tokenDims(tgt) },
@@ -5264,21 +5789,21 @@ function _characterCastPrice(owner, res, cost, label) {
 
 // Prépare une action sans résolution manuelle. Aucun débit avant commit.
 // La ressource, la recharge, l'objet requis et les effets placés partent ensemble.
-function _prepareDirectCast(src, opt, undo) {
+function _prepareDirectCast(src, opt, undo, { reserveOnly = false } = {}) {
   const page = VS.activePage;
   if (!src || !page || src.pageId !== page.id || !_canControlToken(src) || (!STATE.isAdmin && src.visible === false)) {
     showNotif('Le lanceur n’est plus disponible.', 'warning');
     return null;
   }
-  if (_vttCooldownRemaining(src,opt) || _hasConditionEffect(src, 'cantCastSpells')) {
+  if (_hasConditionEffect(src, 'cantAct') || _vttCooldownRemaining(src,opt) || _hasConditionEffect(src, 'cantCastSpells')) {
     showNotif('Le lanceur ne peut plus utiliser ce sort.', 'warning');
     return null;
   }
   const owner = src.summonOwnerCharId ? VS.characters[src.summonOwnerCharId] : _characterForToken(src);
   if (!_spellConsumableCheck(owner?.id, opt)) return null;
-  const item = _spellConsumablePatch(owner, opt);
-  const character = item?.patch || {};
-  const token = _actionUsagePatch(src, opt);
+  // Réserve : le coût est payé maintenant, l’objet et l’action à la libération.
+  const character = reserveOnly ? {} : (_spellConsumablePatch(owner,opt)?.patch || {});
+  const token = reserveOnly ? {} : _actionUsagePatch(src, opt);
   const npc = src.npcId ? VS.npcs[src.npcId] : null;
   const res = _optCostRes(opt);
   const cost = Math.max(0, parseInt(opt.pmCost) || 0);
@@ -5298,7 +5823,7 @@ function _prepareDirectCast(src, opt, undo) {
     else if (res === 'pv') token.hp = next;
     else Object.assign(token, { pm:next, pmCombat:Math.max(0, _numOr(src.pmCombat,available) - cost) });
   }
-  undo.turnUse = captureTurnUse(src,opt,VS.session);
+  if (!reserveOnly) undo.turnUse = captureTurnUse(src,opt,VS.session);
   const batch = writeBatch(db);
   const staged = new Map([[src.id,token]]);
   function patchToken(id, patch) {
@@ -5326,7 +5851,8 @@ function _prepareDirectCast(src, opt, undo) {
       await batch.commit();
     } catch (error) {
       console.error('[vtt] validation du sort', error);
-      showNotif('Sort refusé. Le placement et son coût n’ont pas été enregistrés.', 'error');
+      showNotif(reserveOnly ? 'Réserve refusée. Aucun coût enregistré.'
+        : 'Sort refusé. Le placement et son coût n’ont pas été enregistrés.', 'error');
       return false;
     }
     for (const {id,ref,extra} of extras) {
@@ -5375,8 +5901,26 @@ function _vttCooldownRemaining(token, opt) {
   return Math.max(0, readyRound - round);
 }
 
+function _isStoredCast(buff, opt) {
+  if (!opt?.mods?.sortSuspendu || buff?.type !== 'suspended_spell') return false;
+  // Une référence stable survit au tri du deck. Les anciens sorts n’ont qu’un index.
+  if (buff.spellId && opt.spellId) return buff.spellId === opt.spellId;
+  return opt.sortIdx != null && buff.sortIdx === opt.sortIdx;
+}
+
+function _hasStoredCast(token, opt) {
+  if (!opt?.mods?.sortSuspendu) return false;
+  const round = effectRound(VS.session?.combat);
+  return (token?.buffs || []).some(b => _isStoredCast(b,opt) && effectIsActive(b,round));
+}
+
 function _withSpellCooldown(token, opt) {
-  if (opt) opt.cooldownRemaining = _vttCooldownRemaining(token, opt);
+  if (!opt) return opt;
+  opt.cooldownRemaining = _vttCooldownRemaining(token, opt);
+  if (_hasStoredCast(token, opt)) {
+    opt.suspended = true;
+    opt.pmCost = 0;
+  }
   return opt;
 }
 
@@ -5544,10 +6088,10 @@ async function _vttRollMovementSave(target, opt, movement, cast) {
 // (bonus avec JS, hors pipeline technique). Honore les états et les effets
 // d'armure ; pas de relance de chance (effet secondaire).
 // Réussite = nat 20, ou total ≥ DD hors nat 1.
-function _vttEffectSave(target, stat, dc) {
+function _vttEffectSave(target, stat, dc, resistance) {
   const saveStat = stat || 'constitution';
   const saveDC = Math.max(1, Math.min(40, parseInt(dc, 10) || 12));
-  const mode = _savingThrowRollMode(target, saveStat);
+  const mode = _savingThrowRollMode(target, saveStat, resistance);
   const d1 = Math.floor(Math.random() * 20) + 1;
   const d2 = (mode === 'advantage' || mode === 'disadvantage') ? Math.floor(Math.random() * 20) + 1 : null;
   const d20 = mode === 'advantage' ? Math.max(d1, d2) : mode === 'disadvantage' ? Math.min(d1, d2) : d1;
@@ -5723,6 +6267,7 @@ async function _vttCastPushPull(srcId, tgtId, opt, d) {
   if (!src || !tgt) return;
   if (src.id === tgt.id) { showNotif('Choisis une cible (pas toi-même)', 'error'); return; }
   if (!_isAimTargetInRange(srcId,tgtId,opt)) return;
+  if (_runeBuff(tgt,'anchor')) { showNotif('Stabilité protège cette cible du déplacement. Aucun coût dépensé.','info'); return; }
   const undo = _captureUndoSnapshot(srcId, [tgtId], {
     positionIds: [tgtId], cooldownIds: [srcId],
   });
@@ -5929,7 +6474,7 @@ function _vttSpellLights(page, tokens) {
   }
   for (const entry of Object.values(_annotations)) {
     const d = entry?.data;
-    if (d?.type !== 'spellzone' || !(Number(d.lightRadius) > 0) || d.pageId !== page.id) continue;
+    if (d?.type !== 'spellzone' || !(Number(d.lightRadius) > 0) || d.pageId !== page.id || !alive(d)) continue;
     out.push({ x: d.x / CELL, y: d.y / CELL, radius: Number(d.lightRadius) });
   }
   return out;
@@ -6046,9 +6591,8 @@ function _startLightPlacement(srcId, opt) {
   _showSelfHud();
 }
 
-// Bonus d'éclairage d'une lumière posée sur un token : 3 m (en cases, arrondi haut).
-const _VTT_LIGHT_TOKEN_BONUS_M = 3;
-const _vttLightTokenBonusCells = () => Math.max(1, Math.ceil(_VTT_LIGHT_TOKEN_BONUS_M / CELL_M));
+// Conserver les anciens sorts (+3 m), afficher la portée des nouveaux en cases.
+const _vttLightTokenBonusCells = opt => opt.lightBonus || Math.ceil(3 / CELL_M);
 
 async function _vttPlaceLight(col, row) {
   if (!_selfCtx) return;
@@ -6065,7 +6609,8 @@ async function _vttPlaceLight(col, row) {
     const ref = doc(_annotCol());
     cast.batch.set(ref, _spellZoneData(srcId, opt,
       { x:(col+0.5)*CELL, y:(row+0.5)*CELL, w:CELL, h:CELL },
-      { lightRadius:radius, casterId:srcId, sortLabel:opt.label || '' }));
+      { lightRadius:radius, casterId:srcId, sortLabel:opt.label || '',
+        ...(opt.weave?.balance && opt.mods?.canalisePersistant ? {lingeringLight:true} : {}) }));
     undo.createdAnnots = [ref.id];
   }))) return;
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
@@ -6082,20 +6627,20 @@ async function _vttLightOnToken(tgtId) {
   _selfClear();
   if (!src || !tgt) return;
   const tgtName = _live(tgt).displayName ?? tgt.name;
-  const bonus = _vttLightTokenBonusCells();
+  const bonus = _vttLightTokenBonusCells(opt);
   if (tgt.pageId !== src.pageId || (!STATE.isAdmin && (tgt.visible === false || !VS.tokens[tgtId].shape?.visible()))
     || Math.abs(src.col-tgt.col) + Math.abs(src.row-tgt.row) > _zoneReach(opt)) {
     showNotif('Cette cible n’est plus disponible.', 'warning');
     return;
   }
-  if (!(await _vttLightCast(src, opt, tgtName, `+${_VTT_LIGHT_TOKEN_BONUS_M} m d’éclairage`, tgtId, cast => {
+  if (!(await _vttLightCast(src, opt, tgtName, `+${plural(bonus,'case')} d’éclairage`, tgtId, cast => {
     const light = { ..._buffShared(opt, srcId), type:'spell_light', bonus, icon:'💡' };
     const previous = tgtId === srcId ? cast.token.buffs ?? tgt.buffs : tgt.buffs;
     const buffs = (previous || []).filter(b => !(b.type === 'spell_light' && b.sortLabel === opt.label && b.casterId === srcId));
     cast.patchToken(tgtId, {buffs:[...buffs, light]});
   }))) return;
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
-  showNotif(`💡 ${opt.label} : +${_VTT_LIGHT_TOKEN_BONUS_M} m d'éclairage pour ${tgtName}`, 'success');
+  showNotif(`💡 ${opt.label} : +${plural(bonus,'case')} d'éclairage pour ${tgtName}`, 'success');
 }
 
 function _selfMoveCancel() { _selfClear(); _vttReturnToActions(); }
@@ -6103,7 +6648,7 @@ function _selfMoveCancel() { _selfClear(); _vttReturnToActions(); }
 function _showSelfHud() {
   const { srcId, opt, cells, lightIds, swapIds } = _selfCtx;
   const hint = lightIds
-    ? `Au sol : rayon de ${plural(opt.lightRadius || 3,'case')}. Sur un pion doré : +${_VTT_LIGHT_TOKEN_BONUS_M} m de lumière.`
+    ? `Au sol : rayon de ${plural(opt.lightRadius || 3,'case')}. Sur un pion doré : +${plural(_vttLightTokenBonusCells(opt),'case')} de lumière.`
     : swapIds?.size ? 'Choisis une case ou un pion doré pour échanger vos positions.' : 'Choisis une case libre.';
   _targetGuide({
     id:'vtt-self-hud', srcId, label:opt.label || 'Déplacement', step:'Placement',
@@ -6121,6 +6666,10 @@ function _vttPickInvocations(srcId, tgtId, opt, optIdx) {
   const fullLibrary = Array.isArray(c?.invocations) ? c.invocations : [];
   const max = opt?.mods?.invocation?.maxInvocations || 1;
   const selection = normalizeInvocationSelection(opt?.mods?.invocation?.selection);
+  if (selection.mode === 'spirit') {
+    _startZonePlacement(srcId, tgtId, { ...opt, _invSelDone:true }, optIdx);
+    return;
+  }
   if (!fullLibrary.length) {
     if (selection.mode === 'selected' || opt?.mods?.invocation?.allowLegacy === false) {
       showNotif('Aucune invocation n’est disponible dans la bibliothèque de ce personnage.', 'warning');
@@ -6409,7 +6958,7 @@ function _summonData({kind, srcId, col, row, opt, idx, durationTurns = 2}) {
       summonKind: 'invocation',
       summonInvId,
       summonSortLabel: opt?.label || '',
-      summonExpiresAtRound: mod.concentration ? baseRound + 10 - 1 : baseRound + durationTurns - 1,
+      summonExpiresAtRound: mod.concentration ? baseRound + _concentrationTurns(opt) - 1 : baseRound + durationTurns - 1,
       summonCanalise: !!mod.concentration,
       summonCanalisePersistant: !!opt?.mods?.canalisePersistant,
       summonConcentrationDD: opt?.mods?.concentration?.dd || null,
@@ -6476,7 +7025,7 @@ function _summonData({kind, srcId, col, row, opt, idx, durationTurns = 2}) {
     summonOwnerId: srcId,              // lien vers le lanceur (contrôle + cleanup)
     summonKind: kind,
     summonSortLabel: opt?.label || '',
-    summonExpiresAtRound: opt?.mods?.concentration ? baseRound + 10 - 1 : baseRound + durationTurns - 1,
+    summonExpiresAtRound: opt?.mods?.concentration ? baseRound + _concentrationTurns(opt) - 1 : baseRound + durationTurns - 1,
     summonCanalise: !!opt?.mods?.concentration,
     summonCanalisePersistant: !!opt?.mods?.canalisePersistant,
     summonConcentrationDD: opt?.mods?.canalisePersistant?.dd || opt?.mods?.concentration?.dd || null,
@@ -6511,7 +7060,7 @@ export function _buffShared(opt, srcId) {
   const round = effectRound(VS.session?.combat);
   const baseRound = Math.max(1, round);
   const isCanalise = !!opt.mods?.canalisePersistant;
-  const dur = isCanalise ? null : (opt.mods?.concentration ? 10 : (opt.sortDuree ?? 2));
+  const dur = isCanalise ? null : (opt.mods?.concentration ? _concentrationTurns(opt) : (opt.sortDuree ?? 2));
   // Firestore rejette `undefined` — on omet les champs au lieu de les mettre à undefined
   return {
     startRound: round,
@@ -6521,13 +7070,18 @@ export function _buffShared(opt, srcId) {
     sortLabel: opt.label || '',
     countInStats: opt?.countInStats !== false && !opt?._simulatedAction,
     statsSource: opt?._itemAction ? 'item' : 'spell',
-    ...(isCanalise ? { canalisePersistant: true } : {}),
+    ...(isCanalise ? { canalisePersistant:true, graceTurns:opt.mods.canalisePersistant.graceTurns || 2 } : {}),
   };
 }
 
+function _concentrationTurns(opt) {
+  return Math.max(10, Number(opt.sortDuree) || 0);
+}
+
 function _vttConcentrationDurationFields(opt) {
-  const dur = 10;
-  return { expiresAtRound: effectRound(VS.session?.combat) + dur - 1 };
+  const expiry = Math.max(1, effectRound(VS.session?.combat)) + _concentrationTurns(opt) - 1;
+  const graceTurns = opt.mods?.canalisePersistant?.graceTurns;
+  return { expiresAtRound:expiry, ...(graceTurns ? { graceTurns } : {}) };
 }
 
 function _casterConcentration(src, opt) {
@@ -6574,7 +7128,8 @@ export async function _vttBreakConcentrationEffects(casterId, cond) {
   if (!casterId || !label) return;
   const round = effectRound(VS.session?.combat);
   const baseRound = Math.max(1, round);
-  const graceExpiresAtRound = baseRound + 2 - 1;
+  const graceTurns = cond.graceTurns || 2;
+  const graceExpiresAtRound = baseRound + graceTurns - 1;
 
   for (const entry of Object.values(VS.tokens || {})) {
     const tok = entry?.data;
@@ -6606,7 +7161,7 @@ export async function _vttBreakConcentrationEffects(casterId, cond) {
           const { canalisePersistant, concentrationDD, ...rest } = buff;
           nextBuffs.push({
             ...rest,
-            totalDuration: 2,
+            totalDuration: graceTurns,
             startRound: baseRound,
             expiresAtRound: graceExpiresAtRound,
             concentrationGrace: true,
@@ -6617,10 +7172,21 @@ export async function _vttBreakConcentrationEffects(casterId, cond) {
     }
 
     if (Array.isArray(tok.conditions) && tok.conditions.length) {
-      const nextConditions = tok.conditions.filter(c =>
-        !(c?.appliedBy === casterId && (c.source || '') === label && c.id !== 'focused')
-      );
-      if (nextConditions.length !== tok.conditions.length) updates.conditions = nextConditions;
+      let changed = false;
+      const nextConditions = [];
+      for (const c of tok.conditions) {
+        if (c?.appliedBy !== casterId || (c.source || '') !== label || c.id === 'focused' || c.concentrationGrace) {
+          nextConditions.push(c);
+          continue;
+        }
+        changed = true;
+        if (c.canalisePersistant) {
+          const { canalisePersistant, ...rest } = c;
+          nextConditions.push({...rest, concentrationGrace:true,
+            expiresAtRound:Math.min(c.expiresAtRound ?? Infinity,graceExpiresAtRound)});
+        }
+      }
+      if (changed) updates.conditions = nextConditions;
     }
 
     if (Object.keys(updates).length) {
@@ -6628,12 +7194,18 @@ export async function _vttBreakConcentrationEffects(casterId, cond) {
     }
   }
 
-  // Lumières posées par ce sort : s'éteignent avec la concentration.
+  // Seule la lumière d’un sort persistant survit à la rupture.
   for (const [annotId, entry] of Object.entries(_annotations)) {
     const d = entry?.data;
     if (d?.type !== 'spellzone' || !(Number(d.lightRadius) > 0)) continue;
     if (d.casterId !== casterId || (d.sortLabel || '') !== label) continue;
-    await deleteDoc(_annotRef(annotId)).catch(() => {});
+    if (!STATE.isAdmin && d.createdBy !== STATE.user?.uid) continue;
+    if (d.lingeringLight && cond.graceTurns) {
+      await updateDoc(_annotRef(annotId), {
+        casterId:null, lingeringLight:false, startRound:baseRound,
+        totalDuration:graceTurns, expiresAtRound:graceExpiresAtRound,
+      });
+    } else await deleteDoc(_annotRef(annotId));
   }
 }
 
@@ -6689,6 +7261,60 @@ function _buildSpellOption(s, ctx) {
   const opt = _buildSpellOptionCore(s, ctx);
   const ownIcon = String(s?.icon || s?.icone || '').trim();
   if (opt && ownIcon) opt.icon = ownIcon;
+  if (opt && isRuneV2(s)) {
+    const weave = s.runeV2;
+    const path = runeEffect(s);
+    opt.weave = weave;
+    if (weave.effect === 'weaken' || weave.effect === 'enchant') opt.stateBaseTurns = Number(s.dureeBase) || 0;
+    opt.weaveIssue = runeWeaveIssue({...s,pm:opt.pmCost},{
+      matrices:_spellMatrices,stateCost:id => conditionSpellRunes(CONDITION_BY_ID[id]),
+      light:weave.effect !== 'light' || !!opt.isLight,
+    });
+    // Un état supprimé ou devenu trop cher ne doit pas se transformer en
+    // un sort sans effet (ou en une affliction de remplacement) à l'insu du joueur.
+    if (weave.balance && !opt.weaveIssue) {
+      const expected = weave.effect === 'enchant' && s.enchantMode === 'etat'
+        ? (s.enchantEtatIds?.length ? s.enchantEtatIds : [s.enchantEtatId]).map(spellConditionId)
+        : weave.effect === 'weaken' && s.afflictionMode === 'etat' ? [getAfflictionEtatId(s)] : [];
+      const actual = weave.effect === 'enchant' ? opt.mods?.enchantEtatIds : [opt.mods?.affliction?.etatId];
+      if ([...expected, ...[weave.state,weave.condition].filter(Boolean)].some(id => !CONDITION_BY_ID[id])) {
+        opt.weaveIssue = 'Un état de ce sort a été retiré du catalogue. Modifie le sort avant de le lancer.';
+      } else if (expected.some(id => !actual?.includes(id))) {
+        opt.weaveIssue = 'Le coût des états a changé : revois les runes du sort avant de le lancer.';
+      }
+    }
+    opt.weaveSummary = weaveText(s,id => CONDITION_BY_ID[id]?.label || id);
+    opt.actionDescription = [path?.help,pulseText(weave),s.effet].filter(Boolean).join(' · ');
+    if (weave.effect === 'enchant' && opt.mods?.enchantEtatIds?.length) {
+      const states = opt.mods.enchantEtatIds.map(id => CONDITION_BY_ID[id]).filter(Boolean);
+      opt.enchantNames = states.map(lib => lib.label).join(' · ');
+      opt.enchantResult = states.map((lib,i) => lib.label+' : '+runeStateText(s,lib,i)).join(' ; ');
+    }
+    if (weave.effect === 'conjure' && opt.mods?.armeInvoquee) {
+      const arm = invokedArmProfile(getInvokedArm(_spellMatrices,s.noyauTypeId),opt.mods.armeInvoquee.nbPuissance);
+      opt.dice = `${arm.weaponName} · ${arm.weaponDice} · ${plural(arm.weaponRange,'case')}`;
+      opt.targetSelf = true;
+    }
+    if (isRuneSpecial(s)) {
+      opt.isUtil = true;
+      opt.dice = pulseText(weave) || path.name;
+      opt.friendlyOnly = ['ally','friend'].includes(path.seal) || (path.special && weave.effect !== 'returnState');
+      opt.hostileOnly = path.seal === 'enemy' || weave.effect === 'returnState';
+      opt.runeElement = s.noyauTypeId || '';
+      opt.runeSaveStat = CONDITION_BY_ID[weave.condition]?.defaultSaveStat || s.afflictionSaveStat || 'constitution';
+    }
+    const cap = runeRestoreLimit(s,opt.pmCost);
+    if (Number.isFinite(cap)) opt.restoreCap = cap;
+    if (runeTransferOnly(s)) opt.transferOnly = opt.friendlyOnly = true;
+    if (opt.mods?.drain && opt.drainBaseFormula) {
+      const rate = opt.mods.drain.pct;
+      const base = _maxDice(opt.drainBaseFormula);
+      const maximum = Math.min(cap,drainAmount(base,rate,base));
+      opt.weaveSummary += ` · ${Math.round(100*rate)} % · ${maximum} PV max.`;
+    } else if (weave.effect === 'double') {
+      opt.weaveSummary += ` · +${runeRanks(weave.runes).Protection} CA · 2 tours`;
+    }
+  }
   return opt;
 }
 
@@ -6710,8 +7336,7 @@ function _buildSpellOptionCore(s, ctx) {
   // ── Pré-calculs communs aux 3 branches ─────────────────────────────────
   const mods = _vttSpellMods(s);
   const runes = Array.isArray(s.runes) ? s.runes : [];
-  const types = Array.isArray(s.types) && s.types.length ? s.types
-              : (s.typeSoin ? ['defensif'] : (s.noyau ? ['offensif'] : ['utilitaire']));
+  const types = spellTypes(s);
   // En mode Déplacement, l'Amplification produit un déplacement, pas une zone.
   const _isDepl = s.ampMode === 'deplacement';
   // Avec Enchantement, l'Amplification BOOSTE l'effet (portée/déplacement de l'état) :
@@ -6723,7 +7348,12 @@ function _buildSpellOptionCore(s, ctx) {
   let zoneShape = [...ZONE_SHAPES, 'diamond'].includes(s.zoneShape) ? s.zoneShape : 'rect';
   // Modèle « zones » v2 (source unique : shared/spell-zones.js) — Amplification pilote
   // la TAILLE d'UNE zone (forme au choix), Dispersion la RÉPÈTE (cf. nbCibles ci-dessous).
-  if (!_isDepl && !_enchActive && zoneW <= 0 && zoneH <= 0) {
+  if (isRuneV2(s) && (mods?.sentinelle || mods?.invocation)) {
+    // Une case pour poser la créature. Amplification renforce sa mobilité
+    // ou sa portée, elle n'agrandit pas l'empreinte de placement.
+    zoneW = zoneH = 1;
+    zoneShape = 'rect';
+  } else if (!_isDepl && !_enchActive && zoneW <= 0 && zoneH <= 0) {
     const _nbAmp = (s.runes || []).filter(r => r === 'Amplification').length;
     if (_nbAmp >= 1) {
       const _shape = ZONE_SHAPES.includes(s.zoneShape) ? s.zoneShape : 'rect';
@@ -6780,6 +7410,7 @@ function _buildSpellOptionCore(s, ctx) {
     countInStats: shouldTrackSpellStats(s, { source: extras?._itemAction ? 'item' : 'spell' }),
   };
 
+  if (isRuneSpecial(s)) return { ...common, label, icon:'✦', isUtil:true, halfOnMiss:false, zoneW:0, zoneH:0, nbCibles:1 };
   // Combo Coup de chance : effet unique, les effets normaux de Chance/Réaction
   // sont absorbés en une relance automatique.
   if (mods?.coupChance) {
@@ -6801,7 +7432,7 @@ function _buildSpellOptionCore(s, ctx) {
       dice: `Lumière · rayon ${lightRadius}c · posée ou sur un token`,
       zoneW: 0, zoneH: 0, zoneShape: null, nbCibles: 1,
       targetSelf: true,   // pas de cible à viser : lancé depuis le lanceur
-      isUtil: true, isLight: true, lightRadius, halfOnMiss: false };
+      isUtil: true, isLight: true, lightRadius, lightBonus:lightCarrierBonus(s), halfOnMiss: false };
   }
 
   // Sort de déplacement (rune Amplification mode Déplacement) : aucun dégât, pas d'attaque.
@@ -6810,6 +7441,10 @@ function _buildSpellOptionCore(s, ctx) {
     return { ...common, label, dice: '',
       icon: dm === 'self' ? '🏃' : dm === 'pull' ? '↙' : '↗',
       isUtil: true, isDeplacement: true, targetSelf: dm === 'self', halfOnMiss: false };
+  }
+
+  if (s.runeV2?.balance && mods?.sentinelle) {
+    return { ...common,label,icon:'✦',isUtil:true,isInvocation:true,halfOnMiss:false };
   }
 
   // Invocation générique : place une créature (aucun dégât du lanceur — la créature frappe).
@@ -6875,29 +7510,15 @@ function _buildSpellOptionCore(s, ctx) {
   // Lacération frappe toujours l'attaque de base, même si « offensif » n'est pas coché.
   // (branche Lacération d'Affliction → mods.laceration ; ou ancienne rune legacy)
   if (primary ? primary === 'damage' : types.includes('offensif') || runes.includes('Lacération') || !!mods?.laceration) {
-    const fullFormula    = _vttSortDmgFormula(s, c);
-    const { rawDice: sRawDice, fixed: sFixed } = splitSpellDiceFormula(fullFormula);
+    const impact = attackParts(s, c, {
+      source:actionSource, fallbackTouchStat, fallbackDmgStat,
+      fallbackTouchMod, fallbackDmgMod, touchSetBonus,
+    });
     const spellTypeId    = s.noyauTypeId || null;
     const spellTypeRules = spellTypeId
       ? getDamageTypeRules(VS.damageTypes, spellTypeId)
       : { missEffect: 'half', armorPen: 0, dmgBonus: 0 };
     const spellTypeObj   = spellTypeId ? getDamageTypeById(VS.damageTypes, spellTypeId) : null;
-    const ovrTouchStat   = resolveSpellModifierStat(s, 'toucherStat', fallbackTouchStat);
-    const ovrDmgStat     = resolveSpellModifierStat(s, 'degatsStat', fallbackDmgStat);
-    const ovrTouchNoMod  = !ovrTouchStat;
-    const ovrDmgNoMod    = !ovrDmgStat;
-    const touchAutoMod   = !s.toucherStat && Number.isFinite(fallbackTouchMod) ? fallbackTouchMod : null;
-    const dmgAutoMod     = !s.degatsStat && Number.isFinite(fallbackDmgMod) ? fallbackDmgMod : null;
-    const ovrTouchMod    = ovrTouchNoMod ? 0 : (touchAutoMod ?? (c ? getMod(c, ovrTouchStat) : 0));
-    const ovrDmgMod      = ovrDmgNoMod   ? 0 : (dmgAutoMod ?? (c ? getMod(c, ovrDmgStat) : 0));
-    const mainP          = c ? getMainWeapon(c) : null;
-    const spellMaitrise  = s.designMode !== 'classic' && usesSpellMastery(s)
-      ? getMaitriseBonus(c, mainP || {})
-      : 0;
-    const spellSetDmgBonus = applyArmorSetBonuses && c
-      ? (getArmorSetData(c).modifiers.damageSpellBonus || 0)
-      : 0;
-    const formulaFixedBonus = sFixed - spellMaitrise;
     // Multi-noyau : si le sort a plusieurs éléments, on laisse le joueur choisir
     // au lancement (cf. _vttPickOpt → _showSpellElementPicker). L'élément primaire
     // (spellTypeId) sert d'affichage par défaut.
@@ -6906,7 +7527,7 @@ function _buildSpellOptionCore(s, ctx) {
       : null;
     return { ...common,
       icon: sortIcon, label,
-      rawDice: sRawDice, dice: fullFormula,
+      rawDice: impact.rawDice, dice: impact.baseFormula,
       typeRules: spellTypeRules,
       damageTypeId: spellTypeId,
       damageTypeIcon: spellTypeObj?.icon || '',
@@ -6914,20 +7535,20 @@ function _buildSpellOptionCore(s, ctx) {
       spellElementChoices,
       // Valeur réellement utilisée par le jet. Sans cette copie, le VTT
       // retombait sur displayAttack (souvent +5), malgré un toucher auto à +10.
-      toucher: ovrTouchMod + (parseInt(touchSetBonus) || 0),
-      toucherMod: ovrTouchMod, toucherSetBonus: touchSetBonus,
-      toucherStatLabel: ovrTouchNoMod ? '' : (statShort(ovrTouchStat) || ovrTouchStat),
-      dmgStatMod: ovrDmgMod,
-      dmgStatLabel: ovrDmgNoMod ? '' : (statShort(ovrDmgStat) || ovrDmgStat),
-      formulaFixedBonus,
-      maitriseBonus: spellMaitrise,
-      dmgSetBonus: spellSetDmgBonus,
+      toucher: impact.touchMod + impact.touchBonus,
+      toucherMod: impact.touchMod, toucherSetBonus: impact.touchBonus,
+      toucherStatLabel: impact.touchKey ? (statShort(impact.touchKey) || impact.touchKey) : '',
+      dmgStatMod: impact.statMod,
+      dmgStatLabel: impact.statKey ? (statShort(impact.statKey) || impact.statKey) : '',
+      formulaFixedBonus: impact.fixed,
+      maitriseBonus: impact.mastery,
+      dmgSetBonus: impact.setBonus,
       dmgSetBonusLabel: 'Set',
       drainBaseFormula: mods?.drain ? _vttSortDmgFormula(s, c, { includePower: false }) : null,
       mjAlwaysMax: !!s.mjAlwaysMax, autoHit: !!s.mjAutoHit,
     };
   }
-  const isAmpSupportHeal = types.includes('defensif')
+  const isAmpSupportHeal = !isRuneV2(s) && types.includes('defensif')
     && (s.runes || []).includes('Amplification')
     && s.ampMode !== 'deplacement'
     && !(s.runes || []).includes('Protection');
@@ -6943,53 +7564,21 @@ function _buildSpellOptionCore(s, ctx) {
   const _pbVals = mods?.bouclierReactif ? { ca: 0, reduction: 0 } : _vttProtectionBuffValues(s);
   const protBuffs = (_pbVals.ca || _pbVals.reduction) ? _pbVals : null;
   if (isClassicHeal || protectionRestoreMode === 'soin' || isManaRegen || isAmpSupportHeal) {
-    // Régén PM : formule littérale (pas de scaling Protection ni de stat auto) ;
-    // la stat explicite éventuelle est déjà intégrée dans la formule.
-    const soinFormula = isManaRegen
-      ? _calcSortMana(s, c)
-      : _vttSortSoinFormula(s, c, { source: actionSource });
-    const { rawDice: sRawDice, fixed: soinFormulaFixed } = splitSpellDiceFormula(soinFormula);
-    const mainP = c ? getMainWeapon(c) : null;
-    const soinIsMagic = !!(VS.damageTypes && s?.noyauTypeId
-      && VS.damageTypes.find(x => x.id === s.noyauTypeId)?.isMagic);
-    // Stat de soin : override > auto (magique → stat arme ou Int ; physique → Con)
-    let soinStatKey;
-    if (isManaRegen) {
-      soinStatKey = 'none';          // régén PM : aucun modificateur auto
-    } else if (s.degatsStat) {
-      soinStatKey = s.degatsStat;
-    } else {
-      if (soinIsMagic) {
-        soinStatKey = mainP?.isDefault
-          ? 'intelligence'
-          : (mainP?.statAttaque || 'intelligence');
-      } else {
-        soinStatKey = 'constitution';
-      }
-    }
-    const soinNoMod   = soinStatKey === 'none';
-    const soinStatMod = soinNoMod ? 0 : (c ? getMod(c, soinStatKey) : 0);
-    const soinMaitrise = !isClassicHeal && !isManaRegen && usesHealingMastery(s, soinIsMagic, soinStatKey)
-      ? getMaitriseBonus(c, mainP || {})
-      : 0;
-    // La formule calculée contient déjà stat + maîtrise. On conserve séparément
-    // un éventuel bonus écrit dans la formule afin de ne rien compter deux fois.
-    const soinBaseFixed = (isClassicHeal || isManaRegen)
-      ? soinFormulaFixed
-      : soinFormulaFixed - soinStatMod - soinMaitrise;
+    const hp = vttHealingParts(s, c, { source: actionSource, mana: isManaRegen });
     const soinTouchStat = s.toucherStat || fallbackTouchStat;
     const soinTouchNoMod = soinTouchStat === 'none';
     const soinTouchMod   = soinTouchNoMod ? 0 : (c ? getMod(c, soinTouchStat) : fallbackTouchMod);
     return { ...common,
-      icon: isManaRegen ? '💙' : '💚', label, rawDice: sRawDice, dice: soinFormula,
+      icon: isManaRegen ? '💙' : '💚', label, rawDice: hp.rawDice, dice: hp.formula,
       isHeal: true, isMana: isManaRegen, halfOnMiss: false,
       // Multi-modes : Soin/PM + CA et/ou Réduction appliqués aux mêmes cibles.
       ...(protBuffs && !isClassicHeal ? { protBuffs, sortDuree: _sortDureeVtt(s) } : {}),
-      formulaFixedBonus: soinBaseFixed,
-      maitriseBonus: soinMaitrise,
+      formulaFixedBonus: hp.fixed,
+      maitriseBonus: hp.mastery,
+      dmgSetBonus: hp.setBonus,
       mjAlwaysMax: !!s.mjAlwaysMax, autoHit: !!s.mjAutoHit,
-      dmgStatMod: soinStatMod,
-      dmgStatLabel: soinNoMod ? '' : (statShort(soinStatKey) || soinStatKey),
+      dmgStatMod: hp.statMod,
+      dmgStatLabel: hp.statKey ? statShort(hp.statKey) || hp.statKey : '',
       toucherMod: soinTouchMod, toucherSetBonus: touchSetBonus,
       toucherStatLabel: soinTouchNoMod ? '' : (statShort(soinTouchStat) || soinTouchStat),
     };
@@ -7057,16 +7646,6 @@ function _characterSpells(t, c, range, { wTchStat, wTchMod, wSetBonus }, preview
     // Le delta du set d'armure ne réduit que les coûts en PM.
     const setDelta  = spellSetCostDelta(spellPmDelta, s.costResource || 'pm');
     const basePm    = Math.max(0, pmRaw + setDelta);
-    // Sort suspendu actif pour CE sort (buff non expiré) → une version GRATUITE
-    // du sort est dispo dans la liste (cast une fois → consomme le buff).
-    // Match par ID STABLE (s.id) d'abord — un réordonnancement du Grimoire ne
-    // doit pas faire pointer le buff vers un autre sort ; sortIdx = legacy.
-    const _rNow = effectRound(VS.session?.combat);
-    const hasSuspendedBuff = (t?.buffs || []).some(b =>
-      b.type === 'suspended_spell'
-      && ((b.spellId && s.id) ? b.spellId === s.id : b.sortIdx === idx)
-      && effectIsActive(b, _rNow));
-    const cout = hasSuspendedBuff ? 0 : basePm;
     // Catégorie pour le tri dans le modal VTT
     const sortCats = c.sort_cats || [];
     const sortCat  = s.catId ? sortCats.find(ct => ct.id === s.catId) : null;
@@ -7076,7 +7655,7 @@ function _characterSpells(t, c, range, { wTchStat, wTchMod, wSetBonus }, preview
       id: `sort_${idx}`, sortIdx: idx, spellId: s.id || null, label: s.nom || `Sort ${idx+1}`,
       c,
       portee: baseRange,
-      pmCost: cout, basePm, pmRaw, pmSetDelta: setDelta,
+      pmCost: basePm, basePm, pmRaw, pmSetDelta: setDelta,
       fallbackTouchStat: wTchStat,    fallbackDmgStat: sStatKey,
       fallbackTouchMod:  wTchMod,     fallbackDmgMod:  sStatMod,
       touchSetBonus: wSetBonus,
@@ -7094,7 +7673,7 @@ export function _sheetSpellValues(t, c, range) {
     const value = option.rawDice != null && !option.isMana
       ? _effectFormulaWithFixedBonus(option, formula, _optionFixedBonus(option)) : '';
     return [option.sortIdx, { value, heal:!!option.isHeal, stat:option.dmgStatLabel,
-      cost:option.pmCost, suspended:option.basePm > option.pmCost, cooldown:option.cooldownRemaining }];
+      cost:option.pmCost, suspended:!!option.suspended, cooldown:option.cooldownRemaining }];
   }));
 }
 
@@ -7351,6 +7930,7 @@ function _buildAttackOptions(t, { previewCreature = false } = {}) {
       options.push(_withSpellCooldown(t, _buildSpellOption(s, {
         id:    `beast_act_${actIdx}`,
         sortIdx: `b${actIdx}`,
+        spellId: s.id || null,
         label: s.nom || `Action ${actIdx+1}`,
         c:     bChar,
         portee: baseRange,
@@ -7880,6 +8460,7 @@ export function _settledUndo(snap, linked = null) {
 const _vttAoptPill = (cls, html) => `<span class="vtt-aopt-pill ${cls}">${html}</span>`;
 function _vttSpellPills(o, { includeTraits = true, resolving = false } = {}) {
   const pills = [];
+  if (o.weaveSummary) pills.push(_vttAoptPill('rune-v2',_esc(o.weaveSummary)));
   const targetSelf = !!o.targetSelf;
   const isHeal = !!o.isHeal;
   const isUtil = !!(o.isCaSort || o.isUtil);
@@ -7913,7 +8494,7 @@ function _vttSpellPills(o, { includeTraits = true, resolving = false } = {}) {
     const elemCol  = o.enchantElementColor || '#a78bfa';
     if (o.enchantMode === 'etat' && o.enchantEtatId) {
       const lib = CONDITION_BY_ID[o.enchantEtatId];
-      const lbl = lib ? `${lib.icon} ${lib.label} sur allié` : '✨ État sur allié';
+      const lbl = o.enchantNames ? _esc(o.enchantNames) : lib ? `${lib.icon} ${lib.label} sur allié` : '✨ État sur allié';
       pills.push(`<span class="vtt-aopt-pill enchant" style="color:${elemCol};border-color:${elemCol}66;background:${elemCol}1a">${lbl}</span>`);
     } else if (o.enchantMode === 'toucher') {
       const b = o.mods?.enchantToucher?.bonus;
@@ -7928,8 +8509,9 @@ function _vttSpellPills(o, { includeTraits = true, resolving = false } = {}) {
   } else if (o.isRegen) {
     pills.push(`<span class="vtt-aopt-pill heal" style="color:#22c38e;border-color:#22c38e66;background:#22c38e1a">💚 ${_esc(_effectDisplay(o, o.dice || '2d4/tour'))}</span>`);
   } else if (o.isInvocation) {
-    const maxInv = o.mods?.invocation?.maxInvocations || o.mods?.invocation?.nbInvocations || 1;
-    pills.push(`<span class="vtt-aopt-pill" style="color:#f3d27d;border-color:#a1620766;background:#a162071a">🐾 ${plural(maxInv, 'invocation')}</span>`);
+    const maxInv = o.mods?.sentinelle?.nbInvocations || o.mods?.invocation?.maxInvocations || o.mods?.invocation?.nbInvocations || 1;
+    const kind = _zoneCreatureName(o).toLowerCase() || 'invocation';
+    pills.push(_vttAoptPill('util', plural(maxInv,kind)));
   } else if (o.isAffliction) {
     const elemIcon = o.afflictionElementIcon || '💀';
     const elemCol  = o.afflictionElementColor || '#ef4444';
@@ -8004,7 +8586,7 @@ function _vttWeaponTraitsHtml(o, srcToken) {
 function _vttSpellRuneChips(o, srcChar) {
   if (o.sortIdx === undefined || !srcChar?.deck_sorts) return '';
   const _s = srcChar.deck_sorts[o.sortIdx];
-  const _runes = _vttDisplayRunes(_s?.runes || []);
+  const _runes = _vttDisplayRunes(recipeRunes(_s));
   if (!_runes.length) return '';
   const _counts = {}; _runes.forEach(r => { _counts[r] = (_counts[r]||0)+1; });
   return `<div class="vtt-atk-runes" aria-label="Composition du sort">
@@ -8263,7 +8845,7 @@ async function _execAttack(srcId, tgtId, exOpts = {}) {
     const _manaSource = o.summonManaSource ? ` · ${_esc(o.summonManaSource)}` : '';
     if (o.pmCost > 0) {
       pmBadge = `<span class="vtt-aopt-pm ${_setReduc?'vtt-aopt-pm--reduced':''}"${_manaSource ? ` title="Réserve utilisée : ${_esc(o.summonManaSource)}"` : ''}>${o.pmCost} ${_res.label}${_manaSource}${_setExtra}</span>`;
-    } else if (o.pmCost === 0 && o.basePm > 0) {
+    } else if (o.suspended) {
       pmBadge = `<span class="vtt-aopt-pm vtt-aopt-pm--free" title="Sort suspendu déjà payé">Gratuit</span>`;
     } else if (o.basePm > 0) {
       pmBadge = `<span class="vtt-aopt-pm ${_setReduc?'vtt-aopt-pm--reduced':''}">${o.basePm} ${_res.label}${_setExtra}</span>`;
@@ -8610,9 +9192,16 @@ function _syncAttackModePreview() {
   if (automatic.textContent !== label) automatic.textContent = label;
   const title = { normal: 'Jet normal · 1d20', adv: 'Avantage · meilleur de 2d20', dis: 'Désavantage · plus bas de 2d20' };
   const charge = _atkCtx.opt.charge && document.querySelector('.vtt-atk-charge strong')?.textContent;
+  const { opt,tgtId,allTargets } = _atkCtx;
+  const marks = opt.isHeal || opt.isUtil || opt.isCaSort || opt.noDamage || allTargets?.length > 1 ? ''
+    : _activeConditionsOf(VS.tokens[tgtId]?.data).flatMap(({lib}) => {
+      if (!lib.effects?.consumedByAttackAgainst || (!STATE.isAdmin && lib.gmOnly)) return [];
+      const bonus = conditionDamageTakenBonus(lib.effects,{hit:true});
+      return bonus ? [`${lib.label} : +${String(bonus).replace(/^\+/,'')} sur une touche`] : [];
+    }).join(' · ');
   const reason = cancelled ? 'Avantage et désavantage s’annulent'
-    : asked === mode ? '' : contact ? 'Ennemi au contact' : charge || 'Effet actif';
-  const value = reason ? `${title[mode]} · ${reason}` : title[mode];
+    : asked === mode ? '' : contact ? 'Ennemi au contact' : charge || (marks ? '' : 'Effet actif');
+  const value = [title[mode],reason,marks].filter(Boolean).join(' · ');
   const changed = preview.dataset.effectiveMode !== mode;
   if (preview.textContent !== value) preview.textContent = value;
   if (changed) preview.dataset.effectiveMode = mode;
@@ -8981,6 +9570,7 @@ function _vttTechniqueSplashTargets(technique, originIds, srcId) {
 function _vttPickOpt(srcId, tgtId, idx, zone = null) {
   let opt = _atkOptsCache[`${srcId}__${tgtId}`]?.[+idx];
   if (!opt) return;
+  if (opt.weaveIssue) return showNotif(opt.weaveIssue,'warning');
   if ((opt.cooldownRemaining || 0) > 0) {
     showNotif(`Sort en recharge (${plural(opt.cooldownRemaining, 'tour')}).`, 'warning');
     return;
@@ -9155,7 +9745,7 @@ function _vttPickOpt(srcId, tgtId, idx, zone = null) {
   } else if (isEnchCast) {
     const isEtat = opt.enchantMode === 'etat' && opt.enchantEtatId;
     const etat = isEtat ? CONDITION_BY_ID[opt.enchantEtatId] : null;
-    const effectLbl = isEtat ? (etat ? `${etat.icon} ${_esc(etat.label)}` : 'État')
+    const effectLbl = opt.enchantNames ? _esc(opt.enchantNames) : isEtat ? (etat ? `${etat.icon} ${_esc(etat.label)}` : 'État')
       : opt.enchantMode === 'toucher'     ? `🎯 +${_esc(String(opt.mods?.enchantToucher?.bonus ?? '?'))} au toucher`
       : opt.enchantMode === 'deplacement' ? `👢 +${_esc(String(opt.mods?.enchantMove?.bonusCells ?? '?'))} déplacement`
       : `⚔️ +${_esc(opt.enchantFormula || '1d4+2')} / arme alliée`;
@@ -9163,6 +9753,7 @@ function _vttPickOpt(srcId, tgtId, idx, zone = null) {
       formulaHtml:_mkCell(`<code>${effectLbl}</code>`) });
     const element = enchantmentType(VS.damageTypes, opt.enchantElement);
     if (element) utilNotes.push(['enchantment', `Attaques de la cible : ${_esc(element.label)}`]);
+    if (opt.enchantResult) utilNotes.push(['enchantment',_esc(opt.enchantResult)]);
   }
 
   const hitFields = _bonusInput('atk-bonus-hit', 'Bonus fixe', 'Bonus ou malus au jet de toucher')
@@ -9611,7 +10202,8 @@ function _syncResolutionCost() {
   const ctx = _atkCtx;
   if (!ctx) return;
   const src = VS.tokens[ctx.srcId]?.data;
-  const issue = _resolutionIssue(ctx);
+  const issue = _resolutionIssue(ctx) || _runeTargetIssue(src,VS.tokens[ctx.tgtId]?.data,ctx.opt)
+    || (ctx.opt.transferOnly && ctx.allTargets?.length > 1 ? 'Le transfert nécessite une seule cible.' : '');
   const { error, label } = issue ? { error:issue }
     : _resolutionCost(src,ctx.opt,[ctx.weaponTechnique,ctx.damageTechnique].filter(Boolean));
   const summary = document.getElementById('vtt-atk-budget');
@@ -10112,6 +10704,26 @@ function _zoneUpdatePreview(wp) {
 
 // Une zone déjà fixée reste la référence pour "Valider". Le curseur
 // annonce la prochaine pose séparément, sans gonfler le nombre de cibles.
+function _zoneCreatureName(opt) {
+  if (opt.mods?.sentinelle) return 'Sentinelle';
+  if (!opt.mods?.invocation) return '';
+  return opt.mods.invocation.selection?.mode === 'spirit' ? 'Esprit' : 'Invocation';
+}
+
+// Une invocation n'est pas une zone de dégâts. La case doit être libre,
+// y compris au moment de payer si un autre pion a bougé entre-temps.
+function _occupiedSummonCell(src, opt, zone) {
+  return opt.weave?.balance && _zoneCreatureName(opt)
+    && _selfCellOccupied(Math.floor(zone.x / CELL), Math.floor(zone.y / CELL),
+      {w:1,h:1}, {pageId:src.pageId}, true);
+}
+
+function _zoneNeedsPlacement(ctx) {
+  const {opt,limit,placements,placed} = ctx;
+  if (opt.weave?.balance && _zoneCreatureName(opt)) return !placed;
+  return limit > 1 && (!placements.length || (!!opt._invSelIds && placements.length < limit));
+}
+
 function _updateZoneReadout() {
   const panel = document.getElementById('vtt-zone-hud');
   const status = panel?.querySelector('[data-zone-readout]');
@@ -10126,7 +10738,7 @@ function _updateZoneReadout() {
   const names = opt._invSelIds?.map(id => {
     const owner = VS.characters[src.characterId || src.summonOwnerCharId];
     return owner?.invocations?.find(iv => String(iv?.id) === id)?.nom || 'Invocation';
-  });
+  }) || (_zoneCreatureName(opt) ? Array(limit).fill(_zoneCreatureName(opt)) : null);
   const targets = zones => {
     const ids = _zoneTargets(srcId, opt, zones);
     return ids.length ? plural(ids.length, 'cible') + ' · ' + ids.map(id => _tokenOrdinalName(VS.tokens[id].data)).join(', ') : 'Aucune cible';
@@ -10136,7 +10748,8 @@ function _updateZoneReadout() {
   const fixed = !n ? '' : names ? names.slice(0,n).map((name,i) => `${i+1}. ${name}`).join(' · ')
     : marker ? plural(n, 'zone') + (n === 1 ? ' placée' : ' placées') : 'Sélection : ' + targets(placements);
   if (selection.textContent !== fixed) selection.textContent = selection.title = fixed;
-  const info = tooFar ? 'Hors de portée' : names?.[n] ? `${n+1}/${limit} · ${names[n]}`
+  const info = tooFar ? 'Hors de portée'
+    : pending && _occupiedSummonCell(src,opt,current) ? 'Case occupée' : names?.[n] ? `${n+1}/${limit} · ${names[n]}`
     : !pending ? '' : marker ? 'Position possible' : (n ? 'Aperçu : ' : '') + targets([current]);
   const label = info ? `${distance}/${reach} c. · ${info}` : '';
   if (status.textContent !== label) {
@@ -10151,10 +10764,11 @@ function _showZoneHud() {
   const {w,h} = _zoneFootprint(_zoneCtx);
   const done = placements.length;
   const full = done >= limit;
-  const summon = !!opt._invSelIds?.length;
-  const needsMore = limit > 1 && (!done || (summon && !full));
+  const summon = _zoneCreatureName(opt);
+  const needsMore = _zoneNeedsPlacement(_zoneCtx);
   const hint = limit > 1
     ? full ? 'Vérifie les positions avant de valider.' : summon ? 'Clique pour placer la créature suivante.' : `${done} / ${limit} · Clique pour ajouter une zone.`
+    : summon ? placed ? 'Clique ailleurs pour déplacer la créature.' : 'Clique sur une case pour la placer.'
     : placed ? 'Clique ailleurs pour déplacer la zone.' : 'Clique sur la carte pour fixer la zone.';
   const rotate = !full && (opt.zoneShape === 'cone' || w !== h);
   _targetGuide({
@@ -10218,7 +10832,7 @@ function _coneLayout(srcId, x, y, wPx, hPx, forcedDir) {
 function _spellZoneData(srcId, opt, { x, y, w, h, coneDir }, extra = {}) {
   if (!VS.activePage) return null;
   const round = effectRound(VS.session?.combat);
-  const dur = opt.mods?.concentration ? 10 : (opt.sortDuree ?? 2);
+  const dur = opt.mods?.concentration ? _concentrationTurns(opt) : (opt.sortDuree ?? 2);
   const expiresAtRound = round + dur - 1;
   const sigil = _buildCastSigil(VS.tokens[srcId]?.data, opt);
   const color = sigil?.color || opt.enchantElementColor || opt.afflictionElementColor || '#b47fff';
@@ -10286,7 +10900,15 @@ function _zoneClickAction(wp) {
     showNotif('Cette case est hors de portée.', 'warning');
     return;
   }
+  if (_occupiedSummonCell(src,opt,zone)) {
+    showNotif('Choisis une case libre pour la créature.', 'info');
+    return;
+  }
   if (limit > 1) {
+    if (opt.weave?.balance && _zoneCreatureName(opt) && placements.some(z => z.x === zone.x && z.y === zone.y)) {
+      showNotif('Choisis une autre case pour la prochaine créature.', 'info');
+      return;
+    }
     placements.push(zone);
     _zoneCtx.placed = placements.length >= limit;
     _zoneCtx.waiting = !_zoneCtx.placed;
@@ -10311,7 +10933,7 @@ function _stageZonePieces(batch, srcId, opt, zones, undo) {
     const ref = doc(marker ? _annotCol() : _toksCol());
     const data = marker ? _spellZoneData(srcId, opt, zone)
       : _summonData({ kind, srcId, opt, idx, col:Math.floor(zone.x / CELL), row:Math.floor(zone.y / CELL),
-          durationTurns:opt.mods?.invocation?.duree || 2 });
+          durationTurns:opt.mods?.invocation?.duree || opt.sortDuree || 2 });
     if (!data) throw new Error('Cet emplacement n’est plus disponible.');
     batch.set(ref, data);
     ids.push(ref.id);
@@ -10369,11 +10991,11 @@ async function _zoneValidate() {
     showNotif('Le lanceur n’est plus disponible.', 'warning');
     return;
   }
-  if (_vttCooldownRemaining(src,opt) || _hasConditionEffect(src, 'cantCastSpells')) {
+  if (_hasConditionEffect(src, 'cantAct') || _vttCooldownRemaining(src,opt) || _hasConditionEffect(src, 'cantCastSpells')) {
     showNotif('Le lanceur ne peut plus utiliser ce sort.', 'warning');
     return;
   }
-  if (_zoneCtx.limit > 1 && (!placements.length || (opt._invSelIds && placements.length < _zoneCtx.limit))) {
+  if (_zoneNeedsPlacement(_zoneCtx)) {
     showNotif(placements.length ? 'Place les créatures restantes avant de valider.' : 'Clique sur la carte pour commencer.', 'info');
     return;
   }
@@ -10383,7 +11005,12 @@ async function _zoneValidate() {
     showNotif(`Zone hors de portée (${distance} cases · portée : ${reach})`, 'warning');
     return;
   }
-  const targets = _zoneTargets(srcId, opt, zones);
+  const summoned = opt.weave?.balance && _zoneCreatureName(opt);
+  if (summoned && zones.some(z => _occupiedSummonCell(src,opt,z))) {
+    showNotif('Une case est maintenant occupée. Ajuste le placement.', 'info');
+    return;
+  }
+  const targets = summoned ? [] : _zoneTargets(srcId, opt, zones);
   const marker = !!(_zoneMarkerOnly(opt) || opt.mods?.invocation || (opt.mods?.sentinelle && !targets.length));
   if (!marker && !targets.length) {
     showNotif('Aucune cible dans la zone. Modifie le placement.', 'info');
@@ -10733,6 +11360,8 @@ async function _vttRollAttack() {
     showNotif(`Fiche indisponible : ${missing.name || 'un pion'}. Vérifie sa présence avant de lancer.`, 'warning');
     return;
   }
+  const invalidRune = opt.weaveIssue || _runeTargetIssue(src,tgt,opt);
+  if (invalidRune) { showNotif(invalidRune,'warning'); return; }
   if (opt.beastKey) {
     // Une édition ou un autre MJ peut avoir consommé ou retiré l'action pendant l'ajustement.
     const current = _actionChoices(src).options.find(o => o.beastKey === opt.beastKey);
@@ -10989,15 +11618,18 @@ async function _vttRollAttack() {
     // ── Combo Sort suspendu ──────────────────────────────────────────────
     // 1er cast : on STOCKE le sort (PM payé) sans exécuter l'effet. Une version
     // GRATUITE du sort apparaît alors directement dans la liste d'actions
-    // (cf. hasSuspendedBuff dans _buildAttackOptions).
+    // (cf. _withSpellCooldown dans _buildAttackOptions).
     // Cast de la version gratuite (le buff existe) : on consomme le buff puis on
     // laisse l'exécution onHit normale suivre — pas de re-suspension.
     if (opt.mods?.sortSuspendu) {
-      const _suspMatch = (b) => b.type === 'suspended_spell'
-        && ((b.spellId && opt.spellId) ? b.spellId === opt.spellId : b.sortIdx === opt.sortIdx);
-      const alreadySuspended = (src.buffs || []).some(_suspMatch);
+      const alreadySuspended = _hasStoredCast(src,opt);
+      if (alreadySuspended !== !!opt.suspended) {
+        showNotif('La réserve de ce sort a changé. Sélectionne-le à nouveau.', 'warning');
+        return;
+      }
       if (!alreadySuspended) {
-        await _deductPm();
+        const storage = _prepareDirectCast(src, opt, _undoSnap, {reserveOnly:true});
+        if (!storage) return;
         // Durée de stockage pilotée par le combo (2 tours + 2 par rune Durée),
         // indépendante de la durée d'effet du sort (qui est instantané : onHit).
         const graceTurns = opt.mods.sortSuspendu.graceTurns || 2;
@@ -11013,26 +11645,27 @@ async function _vttRollAttack() {
           totalDuration: graceTurns,
           expiresAtRound: baseRound + graceTurns - 1,
         };
-        const existing = (src.buffs || []).filter(b => !(b.type === 'suspended_spell' && b.sortLabel === opt.label));
-        const previous = src.buffs || [];
-        const buffs = [...existing, suspBuff];
-        _vttPatchTokenOptimistically(srcId, { buffs });
-        void updateDoc(_tokRef(srcId), { buffs }).catch(error => {
-          _vttPatchTokenOptimistically(srcId, { buffs: previous });
-          console.error('[vtt] sort suspendu non appliqué', error);
-        });
+        const existing = (src.buffs || []).filter(b => !_isStoredCast(b,opt));
+        storage.token.buffs = [...existing, suspBuff];
+        if (!await storage.commit()) return;
         showNotif(`🔮 ${opt.label} suspendu — version gratuite dispo dans tes sorts (${graceTurns} tours)`, 'success');
         return;
       }
       // Version gratuite : retire le buff (consommé), puis l'effet onHit s'exécute
       // normalement (coût déjà 0). Pas de return → on continue le flux d'attaque.
-      const remaining = (src.buffs || []).filter(b => !_suspMatch(b));
+      const remaining = (src.buffs || []).filter(b => !_isStoredCast(b,opt));
       const previous = src.buffs || [];
+      if (opt.mods.bouclierReactif && !opt.mods.coupChance) {
+        showNotif('Bouclier en réserve : utilise-le sur un coup reçu dans le journal.', 'info');
+        return;
+      }
       _vttPatchTokenOptimistically(srcId, { buffs: remaining });
-      void updateDoc(_tokRef(srcId), { buffs: remaining }).catch(error => {
+      try {
+        await updateDoc(_tokRef(srcId), { buffs: remaining });
+      } catch (error) {
         _vttPatchTokenOptimistically(srcId, { buffs: previous });
-        console.error('[vtt] sort suspendu non consommé', error);
-      });
+        throw error;
+      }
     }
 
     // Une sentinelle qui touche un pion fait partie de ce jet et de son annulation.
@@ -11046,7 +11679,7 @@ async function _vttRollAttack() {
     if (!opt.mods?.bouclierReactif) _emitCastFx(srcId, opt, ctx.sigil, targetIds, ctx.zone?.zones);
 
     // ── Combo Coup de chance : applique le buff lucky_reroll à l'allié ciblé ──
-    if (opt.mods?.coupChance) {
+    if (opt.mods?.coupChance && !opt.weave?.balance) {
       const sourceWrites = Promise.all([_deductPm(), _consumeItem(), _markActionUsed()]);
       const sharedLuck = _buffShared(opt, srcId);
       const luckBuff = {
@@ -11100,44 +11733,6 @@ async function _vttRollAttack() {
       return;
     }
 
-    // ── Combo Arme invoquée : remplace temporairement l'arme principale ───
-    // Le lanceur "manifeste" une arme magique (selon la matrice MJ de l'élément)
-    // pour la durée du sort (2 tours par défaut). Pas de token séparé : le PJ utilise
-    // simplement cette arme à la place de son équipement habituel pendant l'effet.
-    if (opt.mods?.armeInvoquee) {
-      const shared = _buffShared(opt, srcId);
-      const arm    = getInvokedArm(_spellMatrices, opt.mods.armeInvoquee.elementId);
-      const baseDmg = arm?.degats || '1d8';
-      const nbP     = opt.mods.armeInvoquee.nbPuissance || 0;
-      let armDice = baseDmg;
-      if (nbP > 0) {
-        const m = baseDmg.match(/^(\d+)(d\d+)(.*)$/i);
-        armDice = m ? `${parseInt(m[1]) + nbP}${m[2]}${m[3]}` : `${baseDmg} +${nbP}d6`;
-      }
-      const wrBuff = {
-        ...shared,
-        type: 'weapon_replace',
-        icon: '⚔️',
-        weaponName:  arm?.weapon || 'Arme invoquée',
-        weaponDice:  armDice,
-        weaponRange: arm?.portee || 1,
-        statToucher: arm?.statToucher || 'force',
-        statDegats:  arm?.statDegats  || 'force',
-        element:     opt.mods.armeInvoquee.elementId || null,
-        note:        arm?.note || '',
-      };
-      const existing = (src.buffs || []).filter(b => !(b.type === 'weapon_replace' && b.sortLabel === opt.label));
-      const previous = src.buffs || [];
-      const buffs = [...existing, wrBuff];
-      _vttPatchTokenOptimistically(srcId, { buffs });
-      void updateDoc(_tokRef(srcId), { buffs }).catch(error => {
-        _vttPatchTokenOptimistically(srcId, { buffs: previous });
-        console.error('[vtt] arme invoquée non appliquée', error);
-      });
-      await _vttApplyCasterConcentration(srcId, opt);
-      showNotif(`⚔️ ${wrBuff.weaponName} équipée (${armDice})`, 'success');
-    }
-
     // ── Sorts sans jet d'attaque : d20 pour Réussite / Échec critique ────────
     // Enchantement, Protection (CA / réduction), utilitaires, régénération : pas
     // de CA visée (réussite dès 2), mais on lance quand même un d20 visible :
@@ -11187,7 +11782,25 @@ async function _vttRollAttack() {
         return;
       }
     }
-
+    if (opt.weave && (isRuneSpecial({runeV2:opt.weave}) || opt.mods?.armeInvoquee || opt.mods?.coupChance)) {
+      await _castRunePower(src,opt.mods?.armeInvoquee ? src : tgt,opt,_undoSnap,_enchD20,_enchRC);
+      return;
+    }
+    // Les anciennes recettes peuvent associer d'autres effets à l'arme.
+    if (opt.mods?.armeInvoquee) {
+      const buff = _invokeWeapon(opt,srcId);
+      const previous = src.buffs || [];
+      const buffs = [...previous.filter(b => !(b.type === 'weapon_replace' && b.sortLabel === opt.label)),buff];
+      _vttPatchTokenOptimistically(srcId, { buffs });
+      try {
+        await updateDoc(_tokRef(srcId), { buffs });
+      } catch (error) {
+        _vttPatchTokenOptimistically(srcId, { buffs: previous });
+        throw error;
+      }
+      await _vttApplyCasterConcentration(srcId, opt);
+      showNotif(`⚔️ ${buff.weaponName} équipée (${buff.weaponDice})`, 'success');
+    }
     // ── Enchantements (Dégâts, État, Toucher, Déplacement, slots) : buffs / états sur alliés ──
     if (opt.mods?.enchantArmeDmg || opt.mods?.enchantPieds || opt.mods?.enchantGeneric
         || opt.mods?.enchantEtatId || opt.mods?.enchantToucher || opt.mods?.enchantMove) {
@@ -11261,7 +11874,7 @@ async function _vttRollAttack() {
       } else if (opt.isEnchant) {
         if (opt.enchantMode === 'etat' && opt.enchantEtatId) {
           const lib = CONDITION_BY_ID[opt.enchantEtatId];
-          castEffect = `${lib ? `${lib.icon} ${lib.label}` : 'État'} (sans JS)`;
+          castEffect = opt.enchantResult || `${lib ? `${lib.icon} ${lib.label}` : 'État'} (sans JS)`;
         } else if (opt.enchantMode === 'toucher') {
           castEffect = `🎯 +${opt.mods?.enchantToucher?.bonus ?? '?'} au toucher sur allié`;
         } else if (opt.enchantMode === 'deplacement') {
@@ -11467,6 +12080,11 @@ async function _vttRollAttack() {
         healTotal = Math.max(1, healRaw + healFixed);
       }
 
+      if (Number.isFinite(opt.restoreCap)) healTotal = Math.min(healTotal,opt.restoreCap);
+      const echoHeal = opt.weave?.runes.includes('Écho') ? patients.find(t => {
+        const vitals = _resolvedTokenHp(t);
+        return vitals && vitals.current < vitals.max;
+      }) : null;
       const payment = payForHeal();
       const heals = patients.map(async t => {
         const live = _live(t);
@@ -11483,9 +12101,10 @@ async function _vttRollAttack() {
           return { ...info, applied, isMana:true, newPm:cur, pmMax:max };
         }
         const { current, max } = _resolvedTokenHp(t);
-        const newHp = Math.min(max, current + healTotal);
+        const echo = t === echoHeal ? echoShare(healTotal,max-current-healTotal) : 0;
+        const newHp = Math.min(max, current + healTotal + echo);
         if (newHp > current) await _setHp(t, newHp, null, writeImpact, _undoSnap.tokens[t.id]);
-        return { ...info, applied:Math.max(0, newHp - current), newHp:Math.max(current,newHp), hpMax:max };
+        return { ...info, ...(echo ? {echo} : {}), applied:Math.max(0, newHp - current), newHp:Math.max(current,newHp), hpMax:max };
       });
       const _healProt = opt.protBuffs ? _vttApplyProtectionBuffs(srcId, targetIds, opt, writeImpact) : null;
       const [cleanHealResults] = await Promise.all([Promise.all(heals), payment, ...(_healProt?.writes || [])]);
@@ -11542,6 +12161,7 @@ async function _vttRollAttack() {
           dmgFormulaBonus: opt.formulaFixedBonus??0,
           dmgStatMod: opt.dmgStatMod??null, dmgStatLabel: opt.dmgStatLabel??null,
           dmgMaitriseBonus: opt.maitriseBonus??0,
+          dmgSetBonus: opt.dmgSetBonus??0,
           dmgRaw: healRaw, dmgBonus: bonusDmg, dmgBonusDice: bonusDmgDice||null,
           dmgRollsDetail: healRollsDetail || null,
           critRollsDetail: healCritRollsDetail || null,
@@ -11550,7 +12170,7 @@ async function _vttRollAttack() {
           ..._diceLogFields('crit', healCritRollsDetail),
           critNormalMax: healCritNormalMax || 0,
           healTotal,
-          targets: cleanHealResults.map(r => ({ ...r, hit: true, halfDmg: false, dmgTotal: healTotal, targetCA: HEAL_DD })),
+          targets: cleanHealResults.map(r => ({ ...r, hit: true, halfDmg: false, dmgTotal: healTotal+(r.echo || 0), targetCA: HEAL_DD })),
           createdAt: serverTimestamp(),
         }).catch(()=>{});
       } else {
@@ -11583,6 +12203,7 @@ async function _vttRollAttack() {
             dmgFormulaBonus: opt.formulaFixedBonus??0,
             dmgStatMod: opt.dmgStatMod??null, dmgStatLabel: opt.dmgStatLabel??null,
             dmgMaitriseBonus: opt.maitriseBonus??0,
+            dmgSetBonus: opt.dmgSetBonus??0,
             dmgRaw: healRaw, dmgBonus: bonusDmg, dmgBonusDice: bonusDmgDice||null,
             dmgRollsDetail: healRollsDetail || null,
             critRollsDetail: healCritRollsDetail || null,
@@ -11590,7 +12211,7 @@ async function _vttRollAttack() {
             ..._diceLogFields('dmg', healRollsDetail),
             ..._diceLogFields('crit', healCritRollsDetail),
             critNormalMax: healCritNormalMax || 0,
-            dmgTotal: healTotal, newHp: r.newHp ?? null, hpMax: r.hpMax ?? null,
+            ...(r.echo ? {echo:r.echo} : {}), dmgTotal: healTotal+(r.echo || 0), newHp: r.newHp ?? null, hpMax: r.hpMax ?? null,
             newPm: r.newPm ?? null, pmMax: r.pmMax ?? null,
             createdAt: serverTimestamp(),
           }).catch(()=>{});
@@ -11951,6 +12572,7 @@ async function _vttRollAttack() {
     // ── Appliquer les HP + collecter résultats par cible ──────────────
     const targetResults = [];
     const targetWritePromises = [];
+    const adjustRuneImpact = _runeImpact({ source:src, opt, undo:_undoSnap, write:writeImpact, pending:targetWritePromises });
     const techniqueSaveLogs = [];
     const _statsDelta = { chars: {} };   // delta de stats accumulé (réversible à l'annulation)
     const _statsEnabled = opt.countInStats !== false && opt._simulatedAction !== true;
@@ -12001,12 +12623,12 @@ async function _vttRollAttack() {
       let interaction = null;
 
       // ── Bonus de dégâts subis depuis les états actifs de la cible (Marqué, etc.) ──
-      // Roule la formule (ex: "1d6") par état. Appliqué sur hit ET demi-dégâts.
+      // Les bonus consommés à l'impact sont réservés aux vraies touches.
       const _condDmgNotes = [];
       const _condDmgDetails = [];
       if ((hit || halfDmg) && dmgTotal > 0) {
         for (const { lib } of _activeConditionsOf(curTgtData)) {
-          const f = lib?.effects?.dmgTakenBonus;
+          const f = conditionDamageTakenBonus(lib.effects,{hit,halfDmg,isTechniqueSplash});
           if (!f) continue;
           const det = _rollDiceDetailed(String(f));
           if (det.total > 0) {
@@ -12201,6 +12823,7 @@ async function _vttRollAttack() {
           }
 
           // Une absorption soigne, sans dépasser le maximum réel.
+          dmgTotal = adjustRuneImpact(curTgtData,dmgTotal,curHp,hit && !isTechniqueSplash,_condDmgNotes);
           newHp = Math.max(0, Math.min(hpMax, curHp - dmgTotal));
           const reactions = incomingTraits(curTgtData, VS.session?.combat, bEnt?.traits);
           // ── Déclencheur `zero` : survit (reste à 1 PV) / explose (AoE) ──
@@ -12298,6 +12921,7 @@ async function _vttRollAttack() {
             }
           }
           // Borne haute = hpMax pour qu'une absorption ne soigne pas au-delà du max.
+          dmgTotal = adjustRuneImpact(curTgtData,dmgTotal,curHp,hit && !isTechniqueSplash,_condDmgNotes);
           newHp = Math.max(0, Math.min(hpMax, curHp - dmgTotal));
           targetWrite = _setHp(curTgtData, newHp, null, writeImpact);
         }
@@ -12792,21 +13416,28 @@ async function _vttRollAttack() {
       // Équilibrage : le soin est plafonné par la frappe de base hors Puissance.
       // Puissance augmente donc les dégâts, mais Protection reste la rune qui améliore
       // réellement la régénération.
-      if (_mods.drain && targetResults.some(r => r.hit || r.halfDmg)) {
-        const totalDealt = targetResults.reduce((acc, r) => {
-          if (!(r.hit || r.halfDmg)) return acc;
-          // Utilise dmgPre (avant interaction immunité/absorption) pour le drain
-          const base = (r.dmgPre != null && r.dmgPre > 0) ? r.dmgPre : Math.max(0, r.dmgTotal);
-          return acc + base;
-        }, 0);
-        const rawHeal = Math.max(1, Math.floor(totalDealt * _mods.drain.pct));
-        const baseCap = opt.drainBaseFormula ? Math.max(1, Math.floor(_maxDice(opt.drainBaseFormula) * _mods.drain.pct)) : rawHeal;
-        drainTotal += Math.min(rawHeal, baseCap);
+      if (_mods.drain) {
+        const baseMaximum = opt.drainBaseFormula ? _maxDice(opt.drainBaseFormula) : null;
+        const drain = Math.min(opt.restoreCap ?? Infinity,drainHealing(targetResults, _mods.drain.pct, baseMaximum));
+        if (opt.weave?.effect === 'transfer') {
+          const notes = [];
+          await _transfuseRune(src,drain,_undoSnap,notes);
+          modNotes.push(...notes);
+          if (targetResults[0]) targetResults[0].condDmgNotes.push(...notes);
+        } else drainTotal += drain;
       }
     }
 
     // Même pour un adversaire masqué, l'estimation visuelle n'est jamais la
     // jauge à modifier. Un seul changement effectif, après validation du coup.
+    if (opt.weave?.effect === 'double' && targetResults.some(r => r.hit && !r.shieldBlocked)) {
+      const ca = runeRanks(opt.weave.runes).Protection;
+      const bonus = _vttApplyProtectionBuffs(srcId,[srcId],{ ...opt,protBuffs:{ca},sortDuree:2 });
+      await Promise.all(bonus.writes);
+      const note = `Frappe défensive · +${ca} CA pour le lanceur (2 tours)`;
+      modNotes.push(note);
+      targetResults[0].condDmgNotes.push(note);
+    }
     let sourceEffects = null;
     if (drainTotal > 0 || _beastRiposteDmg > 0) {
       const current = _resolvedTokenHp(src);
@@ -13968,6 +14599,7 @@ function _showSceneState(status) {
 }
 
 function _leaveSceneActions() {
+  _clearRuneWatch();
   clearMapReactions();
   resetSceneEmotes();
   clearTokenDeltas();
@@ -14113,6 +14745,7 @@ function _initListeners() {
     _renderCombatTracker();
     // Changement de round → re-render du chat : les boutons « Bouclier réactif »
     // sont bornés au round courant, ceux du round précédent doivent disparaître.
+    _runeRefreshSoon();
     if (previousRound !== (VS.session?.combat?.round ?? 0)) _rebuildChatLog();
     else if (JSON.stringify(previousSession?.removedCharacters) !== JSON.stringify(VS.session.removedCharacters)) _rebuildChatLog();
     _renderMjRulerRemote(VS.session.mjRuler, { fromSession: true, confirmed: !snap.metadata.fromCache });
@@ -14494,6 +15127,7 @@ function _initListeners() {
         void _cleanupReserveDuplicates();
         _scheduleDelegationSync();
       }
+      _runeRefreshSoon(true);
       if (movesOnly) {
         if (movedHere) fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
         return;
@@ -17394,7 +18028,9 @@ export function _savingThrowRollMode(token, statKey, resistance) {
   const wearer = token?.npcId ? VS.npcs[token.npcId]
     : token?.beastId || token?.summonKind ? null : _characterForToken(token);
   const armorSet = wearer ? getArmorSetData(wearer) : undefined;
-  return savingThrowRollMode(_activeConditionsOf(token), statKey, { armorSet, resistance });
+  const states = _activeConditionsOf(token);
+  if (_runeAid(token,statKey)) states.push({effects:{saveAdvantageStats:[statKey]}});
+  return savingThrowRollMode(states, statKey, { armorSet, resistance });
 }
 
 /** Helper : retourne les modificateurs avantage/désavantage d'un attaquant et d'une cible
@@ -17505,27 +18141,41 @@ export function _findUsableReactiveShield(dtok, rank, char = _characterForToken(
   for (const [index,s] of char.deck_sorts.entries()) {
     if (!s || !(s.actif || isAlwaysPreparedSpell(s)) || (!STATE.isAdmin && spellValidationState(s) !== 'ok')) continue;
     if (!Array.isArray(s.runes) || !s.runes.includes('Protection')) continue;
-    const br = _vttSpellMods(s)?.bouclierReactif;
+    const mods = _vttSpellMods(s);
+    const br = mods?.bouclierReactif;
     if (!br || !_shieldBlocks(br.tier, rank || 'classique')) continue;
     const cooldown = { cooldownTurns:Math.max(0,parseInt(s.cooldownTurns) || 0), cooldownKey:s.id || `sort_${index}` };
     if (_vttCooldownRemaining(dtok,cooldown)) continue;
     const raw = Number.isFinite(s.pmOverride) && s.pmOverride >= 0 ? s.pmOverride : (parseInt(s.pm) || 0);
     const res = spellCostRes(s).id;
-    const cost = res === 'none' ? 0 : Math.max(0,raw + spellSetCostDelta(getArmorSetData(char).modifiers.spellPmDelta || 0, res));
+    const key = {mods, sortIdx:index, spellId:s.id || null};
+    const reserve = _hasStoredCast(dtok,key) ? key : null;
+    const cost = reserve || res === 'none' ? 0 : Math.max(0,raw + spellSetCostDelta(getArmorSetData(char).modifiers.spellPmDelta || 0, res));
     if (cost > _charResCur(char,res) || (chosen && chosen.cost <= cost)) continue;
     const opt = { consumable:s.consumable || null, nom:s.nom || '' };
     if (_inventoryUse(char,opt).error) continue;
     const max = calcPVMax(char) || char.pvBase || 20;
     const current = Number(char.hp ?? max);
     if (!Number.isFinite(current) || current >= max) return null;
-    const price = cost ? `−${cost} ${_RES_LABEL[res] || res}` : 'Gratuit';
-    chosen = { char, spell:s, cost, res, price, cooldown, opt, current, max, missing:max-current };
+    const price = reserve ? 'Déjà payé' : cost ? `−${cost} ${_RES_LABEL[res] || res}` : 'Gratuit';
+    chosen = { char, spell:s, cost, res, price, reserve, cooldown, opt, current, max, missing:max-current };
   }
   return chosen;
 }
 
 // Seul le clic demande une relecture. Le journal tranche entre deux contrôleurs
 // du même pion ; la fiche donne les PV et les ressources au moment du débit.
+// Pour les joueurs, les règles séparent le suivi du tour et les effets subis.
+// La charge elle-même est toujours consommée dans la transaction du coup.
+async function _shieldTurnFlags(pawn, flags) {
+  try {
+    await updateDoc(pawn,flags);
+  } catch (error) {
+    console.warn('[vtt] réaction non marquée',error);
+    showNotif('Coup bloqué. Vérifie la réaction et la recharge sur le pion.', 'warning');
+  }
+}
+
 const _shieldInFlight = new Set();
 async function _vttShieldCancelAttack(logId) {
   if (_shieldInFlight.has(logId)) return;
@@ -17545,8 +18195,10 @@ async function _vttShieldCancelAttack(logId) {
   _shieldInFlight.add(logId);
   try {
     const result = await runTransaction(db,async tx => {
-      const [hit, character] = await Promise.all([tx.get(log),tx.get(sheet)]);
-      const current = VS.tokens[dtok.id]?.data;
+      // Seul le bouclier prépayé demande de relire la charge, afin que deux
+      // joueurs délégués ne puissent pas l'utiliser contre deux attaques.
+      const [hit, character, stored] = await Promise.all([tx.get(log),tx.get(sheet),offer.reserve ? tx.get(pawn) : null]);
+      const current = stored ? (stored.exists() && { ...stored.data(), id:dtok.id }) : VS.tokens[dtok.id]?.data;
       if (!sameTable() || !hit.exists() || !character.exists() || current?.characterId !== dtok.characterId
         || !_canControlToken(current)) return null;
       const message = { ...hit.data(), id:logId };
@@ -17564,14 +18216,21 @@ async function _vttShieldCancelAttack(logId) {
         hp, vttControlTokenId:dtok.id,
       });
       const cooldowns = _vttCooldownPatch(current,pick.cooldown);
+      const spent = pick.reserve && current.buffs.filter(b => !_isStoredCast(b,pick.reserve));
+      let followUp;
       if (VS.session?.combat?.active && (!current.reactionThisTurn || cooldowns)) {
         const flags = { reactionThisTurn:true, ...(cooldowns ? { spellCooldowns:cooldowns } : {}) };
-        tx.update(pawn, _stampTurn(current, flags));
-      }
+        if (spent) {
+          const {primary,extra} = planTokenEffect(_stampTurn(current, {...flags,buffs:spent}),STATE.isAdmin);
+          tx.update(pawn,primary);
+          followUp = extra;
+        } else tx.update(pawn, _stampTurn(current, flags));
+      } else if (spent) tx.update(pawn,{buffs:spent});
       tx.update(log,{ shieldCancelled:true, shieldCancelledBy:uid, shieldSpell:name, shieldRestored:restored });
-      return `${name} · +${restored} PV · ${pick.price}`;
+      return { followUp, text:`${name} · +${restored} PV · ${pick.price}` };
     });
-    if (sameTable()) showNotif(result || 'La situation a changé. Vérifie le coup avant de réagir.', result ? 'success' : 'info');
+    if (result?.followUp && sameTable()) await _shieldTurnFlags(pawn,result.followUp);
+    if (sameTable()) showNotif(result?.text || 'La situation a changé. Vérifie le coup avant de réagir.', result ? 'success' : 'info');
   } catch (error) {
     console.warn('[vtt] Bouclier réactif',error);
     if (sameTable()) showNotif('Bouclier non enregistré. Réessaie depuis le journal.', 'error');
@@ -20000,6 +20659,7 @@ function _buildHtml() {
       <div class="vtt-preview-label">Aperçu — Les joueurs ne voient pas cette scène</div>
       <div class="vtt-canvas-wrap" id="vtt-canvas-wrap" data-pointer-no-scroll></div>
       <div id="vtt-scene-state" role="status" hidden></div>
+      <aside id="vtt-rune-reactions" aria-live="polite" aria-label="Réactions runiques" hidden></aside>
       ${mj ? '<div class="vtt-placement-bar" id="vtt-placement-bar" hidden></div>' : ''}
       <div class="vtt-play-dock" id="vtt-play-dock">
         <button type="button" class="vtt-pocket" id="vtt-pocket" data-vtt-fn="_vttTogglePocket" aria-expanded="false" aria-controls="vtt-fiche-dock">Sur la scène</button>
