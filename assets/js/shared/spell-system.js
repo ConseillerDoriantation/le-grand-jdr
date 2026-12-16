@@ -1,5 +1,6 @@
 import { _esc, plural as _plural } from './html.js';
 import { jsonClone as _clone } from './clone.js';
+import { LEGACY_RUNES, NEW_RUNES, isRuneV2, recipeRunes, runeQuote } from './rune-forge.js';
 // Adventure-scoped spell creation mode. Firestore: world/spell_system.
 // Le fallback `runes` ne concerne que les aventures historiques sans document.
 
@@ -8,16 +9,17 @@ const DOC_ID = 'spell_system';
 export const SPELL_COST_ROWS = [
   { key: '__noyau', label: 'Noyau', icon: '✦', family: 'base', effect: 'Base obligatoire de tout sort' },
   { key: 'Puissance', label: 'Puissance', icon: '⚔️', family: 'power', effect: '+1 dé de dégâts' },
-  { key: 'Protection', label: 'Protection', icon: '💚', family: 'power', effect: '+1d4 soin ou +2 CA (2 tours)' },
-  { key: 'Amplification', label: 'Amplification', icon: '🌐', family: 'range', effect: 'Zone +3 cases' },
+  { key: 'Protection', label: 'Protection', icon: '💚', family: 'power', effect: 'Armure ou réduction de dégâts' },
+  { key: 'Amplification', label: 'Amplification', icon: '🌐', family: 'range', effect: 'Étend une zone ou un rayon' },
   { key: 'Dispersion', label: 'Dispersion', icon: '🎯', family: 'range', effect: 'Touche plusieurs cibles' },
   { key: 'Enchantement', label: 'Enchantement', icon: '✨', family: 'support', effect: 'Booste un allié · 2 tours' },
-  { key: 'Affliction', label: 'Affliction', icon: '💀', family: 'support', effect: 'Élément + état sur arme ennemie' },
+  { key: 'Affliction', label: 'Affliction', icon: '💀', family: 'support', effect: 'État hostile ou dégâts par tour' },
   { key: 'Invocation', label: 'Invocation', icon: '🐾', family: 'support', effect: 'Créature liée au lanceur' },
   { key: 'Chance', label: 'Chance', icon: '🍀', family: 'support', effect: 'Seuil de critique amélioré' },
   { key: 'Durée', label: 'Durée', icon: '⏱️', family: 'meta', effect: '+2 tours' },
   { key: 'Concentration', label: 'Concentration', icon: '🧠', family: 'meta', effect: 'Maintien hors tour' },
   { key: 'Déclenchement', label: 'Déclenchement', icon: '⚡', family: 'meta', effect: 'Réaction ou Action Bonus' },
+  ...NEW_RUNES,
 ];
 
 export const SPELL_COST_COLS = [
@@ -40,7 +42,7 @@ const RATE_STEPS = Object.freeze({
 const FAMILY_LABELS = { base: 'Base', power: 'Puissance', range: 'Portée', support: 'Soutien', meta: 'Méta' };
 const DEFAULT_CONFIG = Object.freeze({
   mode: 'runes', costTable: {}, enabledResources: RESOURCE_IDS,
-  costRates: RATE_DEFAULTS, costLinked: true,
+  costRates: RATE_DEFAULTS, costLinked: true, tieredRunes:false,
 });
 
 let _config = null;
@@ -51,12 +53,14 @@ let closeModalDirect = null;
 let setModalCloseGuard = null;
 let showNotif = null;
 let loadCollection = null;
-let updateInCol = null;
+let getCurrentAdventureId = null;
+let mutateInCol = null;
 let STATE = null;
 
 let _ssSaved = null;
 let _ssDraft = null;
 let _ssEntries = [];
+let _ssScope = null;
 let _ssRecalc = 'keep';
 let _ssAsk = null;
 let _ssSaving = false;
@@ -65,9 +69,10 @@ const _ssInvalidCells = new Set();
 const _rateLabel = value => String(value).replace('.', ',');
 const _resource = id => ALL_RESOURCES.find(resource => resource.res === id) || SPELL_COST_COLS[0];
 
+const knownRates = [...SPELL_COST_ROWS,...LEGACY_RUNES.map(key => ({key}))];
 function _normalizeCostTable(raw = {}) {
   const out = {};
-  for (const { key } of SPELL_COST_ROWS) {
+  for (const { key } of knownRates) {
     for (const { res, def } of SPELL_COST_COLS) {
       const number = Number(raw?.[key]?.[res]);
       if (Number.isFinite(number) && number >= 0 && number !== def) {
@@ -80,7 +85,7 @@ function _normalizeCostTable(raw = {}) {
 
 function _fullCostTable(raw = {}) {
   const out = {};
-  for (const { key } of SPELL_COST_ROWS) {
+  for (const { key } of knownRates) {
     out[key] = {};
     for (const { res, def } of SPELL_COST_COLS) {
       const number = Number(raw?.[key]?.[res]);
@@ -120,6 +125,7 @@ function _normalize(raw = {}) {
     enabledResources,
     costRates: rates,
     costLinked: typeof raw.costLinked === 'boolean' ? raw.costLinked : _isLinked(_fullCostTable(costTable), rates),
+    tieredRunes: raw.tieredRunes === true,
   };
 }
 
@@ -137,6 +143,24 @@ export function spellRuneCost(key, res) {
   const stored = Number((_config || DEFAULT_CONFIG).costTable?.[key]?.[res]);
   if (Number.isFinite(stored) && stored >= 0) return stored;
   return COL_DEFAULTS[res] ?? 0;
+}
+
+/** Barème optionnel. Par paire de rangs identiques : +½ tarif, arrondi au supérieur.
+ * Un tarif nul reste gratuit. Le cumul vaut 0,0,1,2,4,6... demi-tarifs en plus. */
+export function runeStackCost(unit, count, tiered = _config?.tieredRunes) {
+  if (!count || !unit) return 0;
+  const steps = tiered ? Math.floor((count - 1) ** 2 / 4) : 0;
+  return unit * count + Math.ceil(unit / 2) * steps;
+}
+
+// Affichage de l’atelier et recalcul explicite du MJ partagent la même formule.
+export function spellRuneQuote(spell) {
+  return runeQuote(spell, spellRuneCost, runeStackCost);
+}
+
+export function nextRunePrice(name, resource, rank) {
+  const unit = spellRuneCost(name, resource);
+  return runeStackCost(unit, rank + 1) - runeStackCost(unit, rank);
 }
 
 export function spellSetCostDelta(pmDelta, res) {
@@ -183,7 +207,7 @@ export function setSpellSystemForTests(value) {
 
 function _spellRuneCounts(spell = {}) {
   const counts = {};
-  for (const raw of spell.runes || []) {
+  for (const raw of recipeRunes(spell)) {
     const rune = raw === 'Réaction' || raw === 'Action Bonus' ? 'Déclenchement' : raw;
     if (SPELL_COST_ROWS.some(row => row.key === rune)) counts[rune] = (counts[rune] || 0) + 1;
   }
@@ -194,31 +218,61 @@ function _spellHasCore(spell = {}) {
   return Boolean(spell.noyau || spell.noyauTypeId || spell.noyauTypeIds?.length);
 }
 
-function _spellCost(table, spell, resourceId = spell?.costResource || 'pm') {
+function _spellCost(table, spell, tiered, resourceId = spell?.costResource || 'pm') {
+  if (isRuneV2(spell)) return runeQuote(spell,(k,res) => table[k]?.[res],
+    (price,n) => runeStackCost(price,n,tiered)).total;
   if (resourceId === 'none') return 0;
   let total = _spellHasCore(spell) ? table.__noyau[resourceId] : 0;
-  for (const [rune, count] of Object.entries(_spellRuneCounts(spell))) total += (table[rune]?.[resourceId] || 0) * count;
+  for (const [rune, count] of Object.entries(_spellRuneCounts(spell))) total += runeStackCost(table[rune]?.[resourceId], count, tiered);
   return total;
 }
 
-async function _loadSpellEntries() {
-  const [characters, shopItems] = await Promise.all([loadCollection('characters'), loadCollection('shop')]);
+function _spellEntries(hosts, hostCollection, field) {
   const entries = [];
-  const append = (hostCollection, host, field) => {
-    (host?.[field] || []).forEach((spell, index) => {
+  for (const host of hosts) {
+    if (!Array.isArray(host?.[field])) continue;
+    host[field].forEach((spell, index) => {
       if (spell && typeof spell === 'object') entries.push({ hostCollection, hostId: host.id, host, field, index, spell });
     });
-  };
-  characters.forEach(character => append('characters', character, 'deck_sorts'));
-  shopItems.forEach(item => append('shop', item, 'actions'));
+  }
   return entries;
 }
 
+function _scopeCurrent(scope) {
+  return !!scope && scope === _ssScope && scope.adventure === getCurrentAdventureId();
+}
+
+async function _ssToggleCatalog() {
+  const scope = _ssScope;
+  if (!_scopeCurrent(scope) || scope.pending || _ssSaving) return;
+  if (!scope.items) {
+    scope.pending = true;
+    _ssRender();
+    try {
+      // Ne pas se servir de l’index ici : on éditera la liste d’actions complète.
+      const items = await loadCollection('shop', { throwOnError:true });
+      if (!_scopeCurrent(scope)) return;
+      scope.items = _spellEntries(items, 'shop', 'actions');
+    } catch (error) {
+      console.warn('[spell-system] sorts de la boutique indisponibles', error);
+      if (_scopeCurrent(scope)) showNotif('Boutique indisponible. Les objets restent exclus.', 'warning');
+    } finally { scope.pending = false; }
+  }
+  if (!_scopeCurrent(scope)) return;
+  if (scope.items) {
+    scope.included = !scope.included;
+    const characters = _ssEntries.filter(e => e.hostCollection === 'characters');
+    _ssEntries = scope.included ? characters.concat(scope.items) : characters;
+    _ssRecalc = 'keep'; // jamais d’extension implicite d’un recalcul déjà coché
+  }
+  _ssRender();
+}
+
 function _draftFromConfig(config) {
-  return { mode: config.mode, enabled: [...config.enabledResources], table: _fullCostTable(config.costTable), rates: { ...config.costRates }, linked: config.costLinked };
+  return { mode: config.mode, enabled: [...config.enabledResources], table: _fullCostTable(config.costTable), rates: { ...config.costRates }, linked: config.costLinked, tiered: config.tieredRunes === true };
 }
 function _draftConfig(draft) {
-  return { mode: draft.mode, enabledResources: draft.enabled, costTable: draft.table, costRates: draft.rates, costLinked: draft.linked };
+  return { mode: draft.mode, enabledResources: draft.enabled, costTable: draft.table, costRates: draft.rates, costLinked: draft.linked, tieredRunes: draft.tiered };
 }
 function _ssDirty() { return JSON.stringify(_ssDraft) !== JSON.stringify(_ssSaved); }
 function _ssErrors() {
@@ -238,8 +292,9 @@ function _ssCounts() {
 }
 function _ssImpacts() {
   if (!_ssDraft || _ssDraft.mode !== 'runes') return [];
-  return _ssEntries.filter(entry => entry.spell.designMode !== 'classic')
-    .map(entry => ({ ...entry, nextCost: _spellCost(_ssDraft.table, entry.spell) }))
+  return _ssEntries.filter(entry => entry.spell.designMode !== 'classic'
+      && (_spellHasCore(entry.spell) || recipeRunes(entry.spell).length))
+    .map(entry => ({ ...entry, nextCost: _spellCost(_ssDraft.table, entry.spell, _ssDraft.tiered) }))
     .filter(entry => Number(entry.spell.pm) !== entry.nextCost);
 }
 function _ssApplyLink() {
@@ -306,22 +361,41 @@ function _ssCostTableHtml() {
 
 function _ssImpactHtml() {
   const impacts = _ssImpacts();
-  const heading = `<div class="ss2-sec-h"><span class="ss2-label">Sorts déjà forgés</span><span class="ss2-sp"></span><span class="ss2-hint">Leur coût est figé à l’enregistrement du sort</span></div>`;
-  if (!impacts.length) return `${heading}<div class="ss2-impact-list"><p class="ss2-empty">Aucun sort existant n’est affecté : leur coût enregistré correspond à ce barème.</p></div>`;
+  const { included, pending } = _ssScope;
+  const heading = `<div class="ss2-sec-h"><span class="ss2-label">Sorts déjà forgés</span><span class="ss2-sp"></span>
+    <span class="ss2-hint">${included ? 'Personnages et objets' : 'Personnages uniquement'}</span></div>
+    <div class="ss2-toolbar"><button type="button" class="ss2-btn text small" data-action="_ssToggleCatalog"
+      aria-pressed="${included}" ${pending || _ssSaving ? 'disabled' : ''}>
+      ${pending ? 'Chargement…' : included ? 'Exclure les objets' : 'Inclure les objets de la boutique'}
+    </button><span class="ss2-hint">${included ? 'Les actions des objets sont comptées.' : 'Le catalogue complet est chargé sur demande.'}</span></div>`;
+  if (!impacts.length) return `${heading}<div class="ss2-impact-list"><p class="ss2-empty">Aucun coût à recalculer dans cette sélection.</p></div>`;
   const list = impacts.map(entry => {
     const spell = entry.spell;
     const resource = _resource(spell.costResource || 'pm');
     const oldCost = Number(spell.pm) || 0;
     const override = spell.pmOverride != null ? `<em title="Le coût ajusté par le MJ reste prioritaire">ajusté MJ : ${Number(spell.pmOverride) || 0} conservé</em>` : '';
-    return `<div class="ss2-impact"><span class="ss2-impact-key"><span>${_esc(spell.icon || '✦')}</span><span><b>${_esc(spell.nom || 'Sort sans nom')}</b><small>${_esc(_ssRunesLabel(spell))} · ${_esc(resource.full)}</small></span></span><span class="ss2-impact-value"><s>${oldCost}</s>→<b class="${entry.nextCost > oldCost ? 'up' : 'down'}">${entry.nextCost}</b> ${_esc(resource.label)}${override}</span></div>`;
+    return `<div class="ss2-impact"><span class="ss2-impact-key"><span>${_esc(spell.icon || '✦')}</span><span><b>${_esc(spell.nom || 'Sort sans nom')}</b><small>${_esc(entry.host.nom || entry.host.name || (entry.hostCollection === 'shop' ? 'Objet' : 'Personnage'))} · ${_esc(_ssRunesLabel(spell))} · ${_esc(resource.full)}</small></span></span><span class="ss2-impact-value"><s>${oldCost}</s>→<b class="${entry.nextCost > oldCost ? 'up' : 'down'}">${entry.nextCost}</b> ${_esc(resource.label)}${override}</span></div>`;
   }).join('');
   const total = _ssEntries.filter(entry => entry.spell.designMode !== 'classic').length;
-  return `${heading}<div class="ss2-impact-list">${list}</div><div class="ss2-toolbar"><span class="ss2-hint">${_plural(impacts.length, 'sort')} sur ${total} ne correspondent plus au barème.</span><span class="ss2-sp"></span><div class="ss2-seg"><button type="button" class="${_ssRecalc === 'keep' ? 'on' : ''}" data-action="_ssRecalc" data-mode="keep">Garder leur coût</button><button type="button" class="${_ssRecalc === 'recalc' ? 'on' : ''}" data-action="_ssRecalc" data-mode="recalc">Recalculer à l’enregistrement</button></div></div>`;
+  return `${heading}<div class="ss2-impact-list">${list}</div><div class="ss2-toolbar"><span class="ss2-hint">${_plural(impacts.length, 'sort')} sur ${total} ne correspond${impacts.length > 1 ? 'ent' : ''} plus au barème.</span><span class="ss2-sp"></span><div class="ss2-seg"><button type="button" class="${_ssRecalc === 'keep' ? 'on' : ''}" data-action="_ssRecalc" data-mode="keep">Garder leur coût</button><button type="button" class="${_ssRecalc === 'recalc' ? 'on' : ''}" data-action="_ssRecalc" data-mode="recalc">Recalculer à l’enregistrement</button></div></div>`;
+}
+
+function _ssPricingExample() {
+  const example = _ssDraft.table.Puissance.pm;
+  const stack = n => runeStackCost(example, n, _ssDraft.tiered);
+  return 'Puissance · rangs 1 à 5 : ' + [1,2,3,4,5].map(i => stack(i) - stack(i - 1)).join(' / ') + ' PM';
 }
 
 function _ssRuneSection() {
   if (_ssDraft.mode !== 'runes') return `<section class="ss2-sec"><div class="ss2-sec-h"><span class="ss2-label">Barème des briques</span></div><div class="ss2-classic-note">En sorts classiques, le coût et la ressource se saisissent sur chaque sort. Le barème reste enregistré : il reprendra effet si tu reviens à la forge de runes, et le coût du noyau sert toujours à convertir les réductions de set d’armure.</div></section>`;
-  return `<section class="ss2-sec"><div class="ss2-sec-h"><span class="ss2-label">Barème des briques</span><span class="ss2-sp"></span><span class="ss2-hint">Coût d’un sort = noyau + chaque rune × son nombre</span></div><div class="ss2-toolbar"><label class="ss2-link"><button type="button" class="ss2-switch${_ssDraft.linked ? ' on' : ''}" data-action="_ssLinked" role="switch" aria-checked="${_ssDraft.linked}"><i></i></button>Lier au coût en PM</label>${_ssRatesHtml()}<span class="ss2-sp"></span><button type="button" class="ss2-btn text small" data-action="_ssDefaults">Rétablir les défauts</button></div>${_ssCostTableHtml()}<p class="ss2-plain-note">Une case teintée diffère du défaut (2 PM · 2 PV · 10 Or · 2 GD). Le coût du <b>noyau</b> sert aussi à convertir les réductions de set d’armure.</p></section><section class="ss2-sec" id="ss2-impact">${_ssImpactHtml()}</section>`;
+  return `<section class="ss2-sec"><div class="ss2-sec-h"><span class="ss2-label">Barème des briques</span><span class="ss2-sp"></span><span class="ss2-hint">Noyau + coût des runes</span></div><div class="ss2-toolbar"><label class="ss2-link"><button type="button" class="ss2-switch${_ssDraft.linked ? ' on' : ''}" data-action="_ssLinked" role="switch" aria-checked="${_ssDraft.linked}"><i></i></button>Lier au coût en PM</label>${_ssRatesHtml()}<span class="ss2-sp"></span><button type="button" class="ss2-btn text small" data-action="_ssDefaults">Rétablir les défauts</button></div>
+    <div class="ss2-toolbar">
+      <button type="button" class="ss2-switch${_ssDraft.tiered ? ' on' : ''}" data-action="_ssTiered" role="switch" aria-label="Coût des runes par paliers" aria-checked="${_ssDraft.tiered}"><i></i></button>
+      <b>Coût par paliers</b>
+      <span class="ss2-hint" id="ss2-pricing-example">${_ssPricingExample()}</span>
+    </div>
+    <p class="ss2-plain-note">À partir du 3ᵉ exemplaire d’une même rune, chaque paire de rangs coûte un demi-tarif de plus par rune (arrondi au supérieur). Le noyau et les autres runes ne changent pas.</p>
+    ${_ssCostTableHtml()}<p class="ss2-plain-note">Une case teintée diffère du défaut (2 PM · 2 PV · 10 Or · 2 GD). Le coût du <b>noyau</b> sert aussi à convertir les réductions de set d’armure.</p></section><section class="ss2-sec" id="ss2-impact">${_ssImpactHtml()}</section>`;
 }
 
 function _ssMainHtml() { const counts = _ssCounts(); return `${_ssModeSection(counts)}${_ssResourceSection(counts)}${_ssRuneSection()}`; }
@@ -331,7 +405,7 @@ function _ssFootHtml() {
   const errors = _ssErrors();
   const dirty = _ssDirty();
   const impacts = _ssImpacts();
-  const canSave = !errors.length && !_ssSaving && (dirty || (_ssRecalc === 'recalc' && impacts.length));
+  const canSave = !errors.length && !_ssSaving && !_ssScope.pending && (dirty || (_ssRecalc === 'recalc' && impacts.length));
   const info = errors.length
     ? `<span class="ss2-info error">${_esc(errors[0])}</span>`
     : dirty
@@ -389,6 +463,7 @@ function _ssRestoreDefaults() {
   _ssDraft.table = _fullCostTable({});
   _ssDraft.rates = { ...RATE_DEFAULTS };
   _ssDraft.linked = true;
+  _ssDraft.tiered = false;
   _ssInvalidCells.clear();
   _ssRender();
   showNotif('Barème remis aux valeurs par défaut.', 'info');
@@ -417,6 +492,8 @@ function _ssReadCell(element) {
       if (output) output.textContent = next;
     }
   }
+  const preview = document.getElementById('ss2-pricing-example');
+  if (preview && key === 'Puissance' && resource === 'pm') preview.textContent = _ssPricingExample();
   _ssRenderImpact();
   _ssRenderFoot();
 }
@@ -429,47 +506,91 @@ function _ssCommitCell(element) {
   _ssRenderFoot();
 }
 
-async function _ssRecalculateSpells(impacts) {
+// Relire uniquement les hôtes que le MJ a choisi de recalculer. Une modification
+// du barème ne doit pas annuler un ajout, retrait ou réordonnancement de sort.
+function _pricingKey(spell) {
+  return JSON.stringify([spell.id || null, spell.id ? null : spell.nom, spell.designMode,
+    spell.costResource, spell.pm, spell.pmOverride, _spellHasCore(spell), spell.runes,
+    ...(isRuneV2(spell) ? [spell.runeV2,spell.actionMode,spell.portee,spell.cooldownTurns,spell.targetSelf] : [])]);
+}
+
+export function applySpellCostPlan(latest, plan) {
+  const spells = Array.isArray(latest) ? latest.slice() : [];
+  let applied = 0;
+  for (const { index, spell, nextCost } of plan) {
+    const at = spell.id ? spells.findIndex(s => s?.id === spell.id) : index;
+    if (!spells[at] || _pricingKey(spells[at]) !== _pricingKey(spell)) continue;
+    spells[at] = { ...spells[at], pm:nextCost };
+    applied++;
+  }
+  return { spells, applied };
+}
+
+async function _ssRecalculateSpells(impacts, scope) {
   const groups = new Map();
   for (const impact of impacts) {
     const key = `${impact.hostCollection}:${impact.hostId}:${impact.field}`;
-    if (!groups.has(key)) groups.set(key, { ...impact, list: (impact.host[impact.field] || []).map(spell => ({ ...spell })) });
-    groups.get(key).list[impact.index] = { ...groups.get(key).list[impact.index], pm: impact.nextCost };
+    if (!groups.has(key)) groups.set(key, { ...impact, plan:[] });
+    groups.get(key).plan.push(impact);
   }
-  await Promise.all([...groups.values()].map(group => updateInCol(group.hostCollection, group.hostId, { [group.field]: group.list })));
-  for (const group of groups.values()) {
-    group.host[group.field] = group.list;
-    if (group.hostCollection === 'characters') {
-      const stateCharacter = STATE.characters?.find(character => character.id === group.hostId);
-      if (stateCharacter) stateCharacter[group.field] = group.list;
+  let applied = 0;
+  const refreshed = new Map();
+  await Promise.all([...groups.values()].map(async ({hostCollection,hostId,host,field,plan}) => {
+    let result;
+    try {
+      await mutateInCol(hostCollection,hostId, current => {
+        if (!_scopeCurrent(scope)) return null;
+        result = applySpellCostPlan(current?.[field],plan);
+        return result.applied ? { ...current, [field]:result.spells } : null;
+      });
+      if (!_scopeCurrent(scope) || !result) return;
+      applied += result.applied;
+      refreshed.set(host, _spellEntries([{ ...host, [field]:result.spells }], hostCollection, field));
+      if (hostCollection === 'characters' && result.applied) {
+        const c = STATE.characters?.find(ch => ch.id === hostId);
+        if (c && c[field] === host[field]) c[field] = result.spells;
+      }
+    } catch (error) {
+      console.warn('[spell-system] recalcul non appliqué', hostCollection, hostId, error);
     }
-  }
-  // Les hôtes et leurs listes viennent d'être mis à jour localement. Réindexer
-  // ces références suffit : inutile de relire deux collections Firestore.
-  _ssEntries = _ssEntries.map(entry => ({
-    ...entry,
-    spell: entry.host?.[entry.field]?.[entry.index] || entry.spell,
   }));
+  if (!_scopeCurrent(scope)) return 0;
+  _ssEntries = _ssEntries.flatMap(entry => {
+    if (!refreshed.has(entry.host)) return [entry];
+    const list = refreshed.get(entry.host);
+    refreshed.set(entry.host, []);
+    return list;
+  });
+  if (_ssScope.included) _ssScope.items = _ssEntries.filter(e => e.hostCollection === 'shop');
+  return applied;
 }
 
 async function _ssSave() {
-  if (_ssSaving || _ssErrors().length) return;
+  if (!_scopeCurrent(_ssScope) || _ssScope.pending || _ssSaving || _ssErrors().length) return;
   const impacts = _ssRecalc === 'recalc' ? _ssImpacts() : [];
   if (!_ssDirty() && !impacts.length) return;
+  const scope = _ssScope;
+  const snapshot = _clone(_ssDraft);
   _ssSaving = true;
   _ssRenderFoot();
   try {
-    await saveSpellSystem(_draftConfig(_ssDraft));
-    _ssSaved = _clone(_ssDraft);
-    if (impacts.length) await _ssRecalculateSpells(impacts);
+    if (_ssDirty()) await saveSpellSystem(_draftConfig(snapshot));
+    if (!_scopeCurrent(scope)) return;
+    _ssSaved = snapshot;
+    const applied = impacts.length ? await _ssRecalculateSpells(impacts,scope) : 0;
+    if (!_scopeCurrent(scope)) return;
     _ssRecalc = 'keep';
-    showNotif(impacts.length ? `Système enregistré · ${_plural(impacts.length, 'sort')} recalculé${impacts.length > 1 ? 's' : ''}.` : 'Système de sorts enregistré.', 'success');
+    const missed = impacts.length - applied;
+    if (missed) showNotif(`${applied}/${impacts.length} recalculés. Des fiches ont changé ou n’ont pas pu être enregistrées. Vérifie les écarts.`, 'warning');
+    else showNotif(impacts.length ? `Système enregistré · ${_plural(applied, 'sort')} recalculé${applied > 1 ? 's' : ''}.` : 'Système de sorts enregistré.', 'success');
     _ssRender();
   } catch (error) {
     showNotif(error?.message || 'Erreur lors de l’enregistrement.', 'error');
   } finally {
-    _ssSaving = false;
-    _ssRenderFoot();
+    if (_scopeCurrent(scope)) {
+      _ssSaving = false;
+      _ssRenderFoot();
+    }
   }
 }
 function _ssRevert() { _ssDraft = _clone(_ssSaved); _ssRecalc = 'keep'; _ssAsk = null; _ssInvalidCells.clear(); _ssRender(); }
@@ -509,10 +630,12 @@ async function _ensureAdmin() {
     setModalCloseGuard = modal.setModalCloseGuard;
     showNotif = notifications.showNotif;
     loadCollection = firestore.loadCollection;
-    updateInCol = firestore.updateInCol;
+    getCurrentAdventureId = firestore.getCurrentAdventureId;
+    mutateInCol = firestore.mutateInCol;
     STATE = state.STATE;
     actions.registerActions({
-      _ssClose, _ssMode, _ssResource: _ssToggleResource, _ssLinked: _ssToggleLinked,
+      _ssClose, _ssToggleCatalog, _ssMode, _ssResource: _ssToggleResource, _ssLinked: _ssToggleLinked,
+      _ssTiered: () => { _ssDraft.tiered = !_ssDraft.tiered; _ssRender(); },
       _ssRate: _ssStepRate, _ssDefaults: _ssRestoreDefaults,
       _ssRecalc: element => { _ssRecalc = element.dataset.mode === 'recalc' ? 'recalc' : 'keep'; _ssRenderImpact(); _ssRenderFoot(); },
       _ssRevert, _ssSave, _ssKeep: () => { _ssAsk = null; _ssRenderFoot(); }, _ssDiscard,
@@ -525,10 +648,16 @@ async function _ensureAdmin() {
 
 export async function openSpellSystemAdmin() {
   await _ensureAdmin();
+  const scope = { adventure:getCurrentAdventureId(), items:null, pending:false, included:false };
+  _ssScope = scope;
   await loadSpellSystem();
+  if (!_scopeCurrent(scope)) return;
   try {
-    _ssEntries = await _loadSpellEntries();
+    const characters = await loadCollection('characters', { throwOnError:true });
+    if (!_scopeCurrent(scope)) return;
+    _ssEntries = _spellEntries(characters, 'characters', 'deck_sorts');
   } catch (error) {
+    if (!_scopeCurrent(scope)) return;
     console.warn('[spell-system] index des sorts indisponible', error);
     _ssEntries = [];
     showNotif('Certains compteurs de sorts sont indisponibles.', 'warning');

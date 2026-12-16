@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { usesArmorSetBonuses } from '../assets/js/shared/spell-runes.js';
+import { healingParts } from '../assets/js/shared/spell-healing.js';
+import { setArmorSetSettingsForTests } from '../assets/js/shared/armor-set-settings.js';
 
 const spells = readFileSync(new URL('../assets/js/features/characters/spells.js', import.meta.url), 'utf8');
 const vtt = readFileSync(new URL('../assets/js/features/vtt/vtt.js', import.meta.url), 'utf8');
-const display = readFileSync(new URL('../assets/js/features/vtt/vtt-spell-display.js', import.meta.url), 'utf8');
 
 test('les sorts héritent des bonus de set mais les actions d’objet sont autonomes par défaut', () => {
   assert.equal(usesArmorSetBonuses({}, { source: 'spell' }), true);
@@ -23,7 +24,20 @@ test('la modal de sort enregistre le choix pour les deux modes d’édition', ()
 
 test('le VTT applique le choix aux dégâts et aux soins sans traitement spécial par potion', () => {
   assert.match(vtt, /const actionSource = extras\?\._itemAction \? 'item' : 'spell'/);
-  assert.match(vtt, /const spellSetDmgBonus = applyArmorSetBonuses && c/);
-  assert.match(vtt, /_vttSortSoinFormula\(s, c, \{ source: actionSource \}\)/);
-  assert.match(display, /usesArmorSetBonuses\(s, \{ source \}\)/);
+  assert.match(vtt, /dmgSetBonus: impact\.setBonus/);
+  assert.match(vtt, /vttHealingParts\(s, c, \{ source: actionSource, mana: isManaRegen \}\)/);
+});
+
+test('la potion fixe ne reçoit le bonus de soin de la tenue que sur demande', t => {
+  setArmorSetSettingsForTests([{ id:'leger', type:'Léger', enabled:true, tiers:[
+    { pieces:1, effects:[{kind:'heal',value:2}] }
+  ] }]);
+  t.after(() => setArmorSetSettingsForTests(null));
+  const c = { stats:{constitution:18}, equipement:{ Torse:{ nom:'Tunique', typeArmure:'Léger' } } };
+  const potion = { designMode:'classic', classicFormulaFinal:true, soin:'10', degatsStat:'none' };
+  const use = (s,source) => healingParts(s,c,{source}).formula;
+  assert.equal(use(potion,'spell'),'12');
+  assert.equal(use(potion,'item'),'10');
+  assert.equal(use({...potion,applyArmorSetBonuses:true},'item'),'12');
+  assert.equal(use({...potion,applyArmorSetBonuses:false},'spell'),'10');
 });

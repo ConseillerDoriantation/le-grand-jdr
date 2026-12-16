@@ -6,20 +6,30 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import { STATE } from '../../core/state.js';
+import { isRuneV2, runeRanks, recipeRunes, runeEffect, isRuneSpecial, weaveText, sealDuration } from '../../shared/rune-forge.js';
+import { pulseText } from '../../shared/rune-pulses.js';
+import { runeConditionDuration, runeStateText } from '../../shared/rune-states.js';
 import { charSession } from '../../shared/char-session.js';
-import { getMaitriseBonus as getSharedMaitriseBonus, getMod, statShort } from '../../shared/char-stats.js';
+import { statShort } from '../../shared/char-stats.js';
 import { getProtectionCAOverride, getProtectionReductionStep, getComboConfig, getInvokedArm } from '../../shared/spell-matrices.js';
+import { COMBO_RULES, activeRuneCombos, hasRuneImpact, runeCounts as _runeCounts, spellTypes as _getSortTypes, spellActionMode as _spellActionMode } from '../../shared/spell-combos.js';
+export { _runeCounts, _getSortTypes };
 import { getMainWeapon } from './data.js';
-import { getArmorSetData } from '../../shared/equipment-utils.js';
+import { getBestEquippedWeaponRange } from '../../shared/equipment-utils.js';
+import { spellCastRangeLabel } from '../../shared/spell-cast-requirements.js';
+import { attackParts } from '../../shared/spell-attack.js';
 import { ZONE_SHAPES, _zoneCount, _zoneDims, _zoneShapeUnlocked, _zoneCellCount } from '../../shared/spell-zones.js';
 import { damageTypeEmitsLight } from '../../shared/damage-types.js';
-import { calcSpellDuration, calcSpellTargets, getAfflictionMode, spellConditionId, isLightSpell, lightSpellRadius, getProtectionModes, protectionHasMode, protectionRunesFor, resolveSpellModifierStat, usesArmorSetBonuses, usesHealingMastery, usesSpellMastery } from '../../shared/spell-runes.js';
+import { calcSpellDuration, calcSpellTargets, getAfflictionMode, getAfflictionEtatId, afflictionSaveStat, affordableSpellConditionId, isLightSpell, lightSpellRadius, sentinelProfile, invokedArmProfile, lightCarrierBonus, getProtectionModes, protectionHasMode, protectionRunesFor, usesSpellMastery } from '../../shared/spell-runes.js';
+import { CELL_M } from '../vtt/vtt-constants.js';
+import { conditionSpellRunes } from '../../shared/conditions.js';
+import { healingParts } from '../../shared/spell-healing.js';
 import { spellSetCostDelta } from '../../shared/spell-system.js';
-import { calculateSummonStats, normalizeInvocationStats } from '../../shared/invocation-stats.js';
+import { calculateSummonStats, spiritProfile, invocationBonusText, normalizeInvocationStats } from '../../shared/invocation-stats.js';
 // Cœurs purs extraits (testables à froid). Ré-exportés plus bas pour l'API publique.
 import {
   _calcAfflictionDot, _autoSourceAfflictionDot, _calcEnchantDegats,
-  _hasLaceration, _calcLaceration, _calcChance, _calcDrainPct, _calcConcentrationDD, _calcAfflictionDD, scaleSpellDiceFormula,
+  _hasLaceration, _calcLaceration, _calcChance, _calcDrainPct, _calcConcentrationDD, _calcAfflictionDD,
 } from '../../shared/spell-math.js';
 import { _esc, foldText, plural } from '../../shared/html.js';
 export {
@@ -68,16 +78,6 @@ export function spellCostMult(s) {
   return spellCostRes(s).mult;
 }
 
-function _spellActionMode(s) {
-  if (s?.designMode === 'classic'
-      && ['action', 'action_bonus', 'reaction'].includes(s?.actionMode)) return s.actionMode;
-  const runes = s?.runes || [];
-  if (runes.includes(ACTION_RUNE) && (s?.actionMode === 'reaction' || s?.actionMode === 'action_bonus')) return s.actionMode;
-  if (runes.includes('Réaction')) return 'reaction';
-  if (runes.includes('Action Bonus')) return 'action_bonus';
-  return 'action';
-}
-
 function _isReactionSpell(s) {
   return _spellActionMode(s) === 'reaction'
     && ((s?.runes || []).includes(ACTION_RUNE) || (s?.runes || []).includes('Réaction'));
@@ -109,28 +109,11 @@ function _conditionMeta(id, fallback = {}) {
 }
 
 export function _afflictionStateId(s = {}) {
-  return spellConditionId(s.afflictionEtatId
-    || s.afflictionStateId
-    || s.afflictionConditionId
-    || (s.afflictionMode === 'etat' ? (s.classicStateId || '') : '')
-    || (s.afflictionMode === 'faiblesse' ? 'faiblesse' : '')
-    || '');
+  const id = getAfflictionEtatId(s);
+  return affordableSpellConditionId(id, _runeCounts(s).Affliction || 0, conditionSpellRunes(_conditionMeta(id)));
 }
 
 // ── Helpers calcul sorts ─────────────────────────────────────────────────────
-
-/**
- * TYPES d'un sort : tableau ['offensif','defensif','utilitaire']
- * Stocké explicitement dans s.types[]
- * Fallback legacy : typeSoin → defensif, noyau → offensif, sinon utilitaire
- */
-export function _getSortTypes(s) {
-  if (Array.isArray(s.types) && s.types.length) return s.types;
-  // Legacy
-  if (s.typeSoin) return ['defensif'];
-  if (s.noyau)   return ['offensif'];
-  return ['utilitaire'];
-}
 
 /** Type d'action : 'action' | 'action_bonus' | 'reaction'
  *  + concentration : boolean
@@ -152,44 +135,7 @@ export function _getSortAction(s) {
  * - Chaque rune Puissance : +1 dé
  */
 export function _calcSortDegats(s, c) {
-  const setB = usesArmorSetBonuses(s) ? (getArmorSetData(c)?.modifiers?.damageSpellBonus || 0) : 0;
-  if (s?.designMode === 'classic' && s?.classicFormulaFinal) {
-    const base = (s?.degats || '').trim();
-    const statKey = resolveSpellModifierStat(s, 'degatsStat');
-    const mod = (statKey ? getMod(c, statKey) : 0) + setB;
-    return mod ? `${base}${mod > 0 ? ' +' : ' '}${mod}` : base;
-  }
-  // Un sort en mode déplacement (rune Amplification → Déplacement) n'inflige jamais de dégâts.
-  if (s.ampMode === 'deplacement') return '';
-  const mainP   = getMainWeapon(c);
-  // Garde-fou : une arme sans champ `degats` (objet incomplet) ne doit pas faire
-  // planter le calcul → repli sur les Poings (2d4). base est toujours une string.
-  const armeDeg = (mainP && mainP.degats) ? String(mainP.degats) : '2d4';
-
-  let base = (s.degats || '').trim();
-  if (!base || base.toLowerCase() === '= arme') base = armeDeg;
-  base = String(base || '2d4');
-
-  const runes   = s.runes || [];
-  const nbPuiss = runes.filter(r => r === 'Puissance').length;
-
-  // Bonus de maîtrise de l'arme principale, désactivable sort par sort.
-  const maitrise = usesSpellMastery(s) ? getSharedMaitriseBonus(c, mainP) : 0;
-
-  const match = base.match(/^(\d+)(d\d+)(.*)$/i);
-  if (match) {
-    let result = `${parseInt(match[1]) + nbPuiss}${match[2]}${match[3]}`;
-    const flat = maitrise + setB;
-    if (flat > 0) result += ` +${flat}`;
-    else if (flat < 0) result += ` ${flat}`;
-    return result;
-  }
-  let result = base;
-  if (nbPuiss > 0) result += ` +${nbPuiss}d6`;
-  const flat = maitrise + setB;
-  if (flat > 0) result += ` +${flat}`;
-  else if (flat < 0) result += ` ${flat}`;
-  return result;
+  return s.ampMode === 'deplacement' ? '' : attackParts(s, c).formula;
 }
 
 /**
@@ -203,52 +149,7 @@ export function _calcSortDegats(s, c) {
  * - Format texte libre (ex: "moitié des dégâts") → affiché tel quel, rien ajouté
  */
 export function _calcSortSoin(s, c) {
-  // Bonus de soin apporté par un set d'armure complet (effet de palier « Soin »).
-  // N'affecte QUE le soin : ni les dégâts, ni la CA des sorts défensifs.
-  const healB = usesArmorSetBonuses(s) ? (getArmorSetData(c)?.modifiers?.healBonus || 0) : 0;
-  if (s?.designMode === 'classic' && s?.classicFormulaFinal) {
-    const base = (s?.soin || '').trim();
-    const statKey = resolveSpellModifierStat(s, 'degatsStat');
-    const flat = (statKey ? getMod(c, statKey) : 0) + healB;
-    return flat ? `${base}${flat > 0 ? ' +' : ' '}${flat}` : base;
-  }
-  // Multi-modes : seules les runes Protection attribuées au Soin ajoutent des dés.
-  const nbProt = protectionRunesFor(s, 'soin');
-  const base   = (s.soin || '').trim();
-
-  // Stat de soin : 'none' = aucun modificateur (potion flat, etc.)
-  const isMagic = _isNoyauMagic(s);
-  const statKey = _getSortSoinStatKey(s, c);
-  const noMod   = !statKey;
-  const statVal = noMod ? 10 : ((c?.stats?.[statKey] || 8) + (c?.statsBonus?.[statKey] || 0));
-  const statMod = noMod ? 0 : Math.floor((Math.min(22, statVal) - 10) / 2);
-
-  // Maîtrise de l'arme : pertinente uniquement pour les sorts magiques (l'arme est le focus)
-  const mainP   = getMainWeapon(c);
-  const maitrise = usesHealingMastery(s, isMagic, statKey) ? getSharedMaitriseBonus(c, mainP) : 0;
-
-  // Plat unique = stat + maîtrise + bonus de soin du set d'armure.
-  const flat = statMod + maitrise + healB;
-  const flatStr = flat > 0 ? ` +${flat}` : flat < 0 ? ` ${flat}` : '';
-
-  const buildDefault = (diceCount) => {
-    return `${diceCount}d4${flatStr}`;
-  };
-
-  if (!base || base.toLowerCase() === '= base') {
-    return buildDefault(1 + nbProt);
-  }
-  if (nbProt > 0) {
-    const match = base.match(/^(\d+)(d\d+)(.*)$/i);
-    if (match) {
-      // Format XdY reconnu → on ajoute les dés Protection + stat + maîtrise + soin set.
-      return `${parseInt(match[1]) + nbProt}${match[2]}${match[3]}${flatStr}`;
-    }
-    // Texte libre → on n'ajoute rien, on respecte ce qui est écrit
-    return base;
-  }
-  if (flatStr) return `${base}${flatStr}`;
-  return base;
+  return healingParts(s,c,{ magic:_isNoyauMagic(s) }).formula;
 }
 
 /**
@@ -260,13 +161,7 @@ export function _calcSortSoin(s, c) {
  *   (le sélecteur « Auto » et « Aucune » ne rajoutent rien).
  */
 export function _calcSortMana(s, c) {
-  const nbProt = protectionRunesFor(s, 'mana');
-  const base   = (s?.soin || '').trim();
-  const statKey = resolveSpellModifierStat(s, 'degatsStat');
-  const statMod = statKey ? getMod(c, statKey) : 0;
-  const statStr = statMod > 0 ? ` +${statMod}` : statMod < 0 ? ` ${statMod}` : '';
-  const dice = (!base || base.toLowerCase() === '= base') ? `${Math.max(1, nbProt)}d4` : base;
-  return `${dice}${statStr}`;
+  return healingParts(s,c,{ mana:true }).formula;
 }
 
 function _fmtSigned(n) {
@@ -274,62 +169,14 @@ function _fmtSigned(n) {
   return v >= 0 ? `+${v}` : `${v}`;
 }
 
-function _splitDiceBase(formula = '') {
-  const raw = String(formula || '').trim();
-  const m = raw.match(/^(\d+d\d+)(.*)$/i);
-  if (!m) return { dice: raw, tail: '' };
-  return { dice: m[1], tail: (m[2] || '').trim() };
-}
-
 function _calcImpactDisplayParts(s, c) {
-  if (s?.designMode === 'classic' && s?.classicFormulaFinal) {
-    const statKey = resolveSpellModifierStat(s, 'degatsStat');
-    const statMod = statKey ? getMod(c, statKey) : 0;
-    return { label: _calcSortDegats(s, c), statLbl: statKey ? statShort(statKey) : '', statMod, maitrise: 0 };
-  }
-  const mainP = getMainWeapon(c);
-  const baseRaw = (s?.degats || '').trim();
-  const base = (!baseRaw || baseRaw.toLowerCase() === '= arme')
-    ? (mainP?.degats || '2d4')
-    : baseRaw;
-  const nbPuiss = (s?.runes || []).filter(r => r === 'Puissance').length;
-  const statKey = resolveSpellModifierStat(s, 'degatsStat', mainP.statAttaque || mainP.toucherStat || 'force');
-  const statVal = statKey ? (c?.stats?.[statKey] || 8) + (c?.statsBonus?.[statKey] || 0) : 10;
-  const statMod = statKey ? Math.floor((Math.min(22, statVal) - 10) / 2) : 0;
-  const statLbl = statKey ? (statShort(statKey) || statKey.slice(0, 3)) : '';
-  const maitrise = usesSpellMastery(s) ? getSharedMaitriseBonus(c, mainP) : 0;
-  const { dice, tail } = _splitDiceBase(scaleSpellDiceFormula(base, nbPuiss));
-  const pieces = [`${dice}${tail || ''}`];
-  if (statMod) pieces.push(`${statLbl}(${_fmtSigned(statMod)})`);
-  if (maitrise) pieces.push(`Maîtrise(${_fmtSigned(maitrise)})`);
-  return { label: pieces.join(' + '), statLbl, statMod, maitrise };
+  const { formula, statKey, statMod, mastery, setBonus } = attackParts(s,c);
+  return { label:formula, statLbl:statKey ? statShort(statKey) : '', statMod, maitrise:mastery, setBonus };
 }
 
 function _calcHealDisplayParts(s, c) {
-  if (s?.designMode === 'classic' && s?.classicFormulaFinal) {
-    const statKey = resolveSpellModifierStat(s, 'degatsStat');
-    const statMod = statKey ? getMod(c, statKey) : 0;
-    return { label: _calcSortSoin(s, c), statLbl: statKey ? statShort(statKey) : '', statMod, maitrise: 0 };
-  }
-  const nbProt = protectionRunesFor(s, 'soin');
-  const baseRaw = (s?.soin || '').trim();
-  const isDefault = !baseRaw || baseRaw.toLowerCase() === '= base';
-  const base = isDefault ? '1d4' : baseRaw;
-  const statKey = _getSortSoinStatKey(s, c);
-  const noMod = !statKey;
-  const statVal = noMod ? 10 : ((c?.stats?.[statKey] || 8) + (c?.statsBonus?.[statKey] || 0));
-  const statMod = noMod ? 0 : Math.floor((Math.min(22, statVal) - 10) / 2);
-  const statLbl = noMod ? '' : (statShort(statKey) || statKey.slice(0, 3));
-  const mainP = getMainWeapon(c);
-  const maitrise = usesHealingMastery(s, _isNoyauMagic(s), statKey) ? getSharedMaitriseBonus(c, mainP) : 0;
-  const diceCountBonus = isDefault || nbProt > 0 ? nbProt : 0;
-  const scaled = scaleSpellDiceFormula(base, diceCountBonus);
-  const { dice, tail } = _splitDiceBase(scaled);
-  if (!dice || !/^\d+d\d+$/i.test(dice)) return { label: _calcSortSoin(s, c), statLbl, statMod, maitrise };
-  const pieces = [`${dice}${tail || ''}`];
-  if (statMod) pieces.push(`${statLbl}(${_fmtSigned(statMod)})`);
-  if (maitrise) pieces.push(`Maîtrise(${_fmtSigned(maitrise)})`);
-  return { label: pieces.join(' + '), statLbl, statMod, maitrise };
+  const { formula, statKey, statMod, mastery, setBonus } = healingParts(s,c,{ magic:_isNoyauMagic(s) });
+  return { label:formula, statLbl:statKey ? statShort(statKey) : '', statMod, maitrise:mastery, setBonus };
 }
 
 /** Mode de la rune Protection : 'soin' | 'ca' — stocké dans s.protectionMode */
@@ -349,7 +196,7 @@ export function _calcSortReduction(s) {
 }
 export function _autoSourceReduction(s) {
   const { step, runes } = _calcSortReduction(s);
-  return `auto · Protection ×${runes} · −${step}/rune · 1 dégât minimum (2 tours)`;
+  return `auto · Protection ×${runes} · −${step}/rune · 1 dégât minimum (${_protectionDuration(s)})`;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -366,9 +213,9 @@ export const SORT_COMBOS = [
     // Drain = sort OFFENSIF (qui inflige l'attaque de base) + Protection.
     // Le soin est plafonné par la frappe de base hors Puissance : Protection
     // améliore la régénération, Puissance améliore surtout les dégâts.
-    detect: (counts, s) => counts.Protection > 0 && _getSortTypes(s).includes('offensif'),
-    describe: (counts) => {
-      const pct = Math.round((0.25 + 0.25 * counts.Protection) * 100);
+    detect: COMBO_RULES.drain,
+    describe: (counts, s) => {
+      const pct = Math.round(_calcDrainPct(s) * 100);
       const pPart = counts.Puissance > 0 ? `Puissance ×${counts.Puissance} + ` : '';
       return `${pPart}Protection ×${counts.Protection} (soin) · ${pct}% des dégâts · cap frappe de base hors Puissance`;
     },
@@ -377,18 +224,15 @@ export const SORT_COMBOS = [
     id: 'arme_invoquee',
     icon: '⚔️',
     defaultName: 'Arme invoquée',
-    detect: (counts) => counts.Enchantement > 0 && counts.Invocation > 0,
+    detect: COMBO_RULES.arme_invoquee,
     describe: (counts, s) => {
       const arm = getInvokedArm(_spellMatricesCache, s?.noyauTypeId);
-      const nbP = counts.Puissance || 0;
-      if (arm) {
-        const tch = statShort(arm.statToucher) || arm.statToucher;
-        const dmg = statShort(arm.statDegats)  || arm.statDegats;
-        const statStr = (arm.statToucher === arm.statDegats) ? tch : `Touche:${tch} / Dégâts:${dmg}`;
-        const puissBonus = nbP > 0 ? ` +${nbP} dé${nbP>1?'s':''} (Puissance)` : '';
-        return `${arm.weapon} · ${arm.degats}${puissBonus} · ${statStr} · portée ${arm.portee} cases · 2 tours par défaut${arm.note ? ` · ${arm.note}` : ''}`;
-      }
-      return `Arme générique 1d8${nbP > 0 ? ` +${nbP} dé${nbP>1?'s':''} (Puissance)` : ''} · 2 tours par défaut · ⚠️ matrice Armes invoquées vide pour cet élément`;
+      const profile = invokedArmProfile(arm,counts.Puissance);
+      const touch = statShort(profile.statToucher) || profile.statToucher;
+      const dmg = statShort(profile.statDegats) || profile.statDegats;
+      const stat = touch === dmg ? touch : `Toucher : ${touch} / Dégâts : ${dmg}`;
+      return [profile.weaponName,profile.weaponDice,stat,`portée ${plural(profile.weaponRange,'case')}`,
+        plural(_calcSortDuree(s),'tour'),profile.note].filter(Boolean).join(' · ');
     },
   },
   // [Combo « Allonge magique » (Ench+Amp) retiré : remplacé par l'état d'enchantement
@@ -399,27 +243,27 @@ export const SORT_COMBOS = [
     defaultName: 'Sentinelle / Piège',
     // Invocation + Affliction (TOUTE branche, y compris Lacération) → Sentinelle.
     // Les branches d'Affliction ne s'appliquent pas : c'est une invocation de sentinelle.
-    detect: (counts) => counts.Affliction > 0 && counts.Invocation > 0,
+    detect: COMBO_RULES.sentinelle,
     describe: (counts, s) => {
       const st = _calcSentinelStats(s || {});
       const nbSent = counts.Invocation || 1;   // nombre piloté par la rune Invocation (1 par rune)
       const sentStr = nbSent > 1 ? `${nbSent} sentinelles stationnaires (placement libre dans la portée)` : 'sentinelle stationnaire';
-      return `Affliction + Invocation · ${sentStr} · ${st.hp} PV · CA ${st.ca} · attaque ${st.dmg} · portée ${st.portee} cases · 2 tours par défaut`;
+      return `Affliction + Invocation · ${sentStr} · ${st.hp} PV · CA ${st.ca} · attaque ${st.dmg} · portée ${st.portee} cases · ${plural(_calcSortDuree(s), 'tour')}`;
     },
   },
   {
     id: 'canalise_persistant',
     icon: '🧠',
     defaultName: 'Sort canalisé persistant',
-    detect: (counts) => (counts.Durée || 0) > 0 && counts.Concentration > 0 && (counts.Réaction || 0) === 0,
+    detect: COMBO_RULES.canalise_persistant,
     describe: (counts) =>
-      `Durée + Concentration · le sort tient tant que la concentration est maintenue · après rupture, l'effet persiste encore 2 tours`,
+      `Durée + Concentration · le sort tient tant que la concentration est maintenue · après rupture, l'effet persiste encore ${counts.Durée + 1} tours`,
   },
   {
     id: 'bouclier_reactif',
     icon: '🛡️',
     defaultName: 'Bouclier réactif',
-    detect: (counts, s) => counts.Réaction > 0 && counts.Protection > 0 && (s?.protectionMode || 'ca') === 'ca',
+    detect: COMBO_RULES.bouclier_reactif,
     describe: (counts) => {
       const nbP = counts.Protection;
       const tier = nbP >= 3 ? 'Boss ou inférieur' : nbP === 2 ? 'Élite ou inférieur' : 'Mob classique';
@@ -432,7 +276,7 @@ export const SORT_COMBOS = [
     defaultName: 'Régénération',
     // Protection + Affliction : les deux runes perdent leur effet initial
     // et deviennent un soin sur la durée appliqué à un allié.
-    detect: (counts, s) => counts.Protection > 0 && counts.Affliction > 0 && (counts.Invocation || 0) === 0 && s?.afflictionMode !== 'laceration',
+    detect: COMBO_RULES.regeneration,
     describe: (counts) => {
       const dice = (counts.Protection || 0) + (counts.Affliction || 0);
       return `Protection ×${counts.Protection} + Affliction ×${counts.Affliction} · ${dice}d4 PV/tour pendant la durée du sort`;
@@ -445,9 +289,7 @@ export const SORT_COMBOS = [
     // Concentration + Réaction : stocke un sort onHit INSTANTANÉ, déclenchement
     // manuel hors-tour. Durée prolonge le stockage (+2 tours chacune). Exclut les
     // effets sur la durée (Affliction/DoT, Régénération, Enchantement, Invocation).
-    detect: (counts) => (counts.Concentration || 0) > 0 && counts.Réaction > 0
-      && (counts.Affliction || 0) === 0 && (counts.Enchantement || 0) === 0
-      && (counts.Invocation || 0) === 0 && (counts.Lacération || 0) === 0,
+    detect: COMBO_RULES.sort_suspendu,
     describe: (counts) => {
       const nbDur = counts.Durée || 0;
       const turns = 2 + 2 * nbDur;
@@ -459,33 +301,23 @@ export const SORT_COMBOS = [
     icon: '🍀',
     defaultName: 'Coup de chance',
     // Chance + Réaction : les runes sont absorbées en une relance automatique.
-    detect: (counts) => (counts.Chance || 0) > 0 && counts.Réaction > 0,
+    detect: COMBO_RULES.coup_chance,
     describe: () =>
       `Chance + Réaction · 1 relance automatique sur le prochain jet échoué · remplace le bonus critique de Chance`,
   },
 ];
 
-/** Construit le compteur des runes depuis un sort. */
-export function _runeCounts(s) {
-  const counts = {};
-  (s?.runes || []).forEach(r => { counts[r] = (counts[r] || 0) + 1; });
-  if ((counts[ACTION_RUNE] || 0) > 0) {
-    if (_spellActionMode(s) === 'reaction') counts.Réaction = Math.max(counts.Réaction || 0, counts[ACTION_RUNE]);
-    if (_spellActionMode(s) === 'action_bonus') counts['Action Bonus'] = Math.max(counts['Action Bonus'] || 0, counts[ACTION_RUNE]);
-  }
-  return counts;
-}
-
 /** Renvoie les combos actifs pour un sort (filtre selon config MJ enabled/disabled). */
 export function _activeCombos(s) {
   const counts = _runeCounts(s);
   const matrices = _spellMatricesCache;
-  return SORT_COMBOS.filter(combo => {
+  const ids = activeRuneCombos(s, matrices, counts);
+  return SORT_COMBOS.filter(combo => ids.has(combo.id)).map(combo => {
     const cfg = getComboConfig(matrices, combo.id);
-    if (!cfg.enabled) return false;
-    try { return !!combo.detect(counts, s); } catch { return false; }
-  }).map(combo => {
-    const cfg = getComboConfig(matrices, combo.id);
+    if (combo.id === 'regeneration' && s.runeV2?.effect === 'regen')
+      return { ...combo, name:cfg.name, detail:`${s.regenerationFormula} PV au lancement puis à chaque tour.` };
+    if (combo.id === 'drain' && s.runeV2?.effect === 'transfer')
+      return { ...combo, name:'Transfusion', detail:runeEffect(s).help };
     return { ...combo, name: cfg.name, detail: combo.describe(counts, s) };
   });
 }
@@ -499,7 +331,7 @@ function _comboResumeLines(activeCombos, comboIds, counts, s) {
     lines.push({
       icon: '💚',
       label: `${combo('regeneration')?.name || 'Régénération'} · ${formula}/tour`,
-      detail: 'Soin sur la durée · remplace Protection classique et Affliction classique · aucun dégât direct',
+      detail: isRuneV2(s) ? 'Au lancement puis au début des tours suivants.' : 'Soin sur la durée · remplace Protection classique et Affliction classique · aucun dégât direct',
       isCombo: true,
     });
   }
@@ -511,7 +343,7 @@ function _comboResumeLines(activeCombos, comboIds, counts, s) {
       isCombo: true,
     });
   }
-  if (comboIds.has('sentinelle')) {
+  if (comboIds.has('sentinelle') && !isRuneV2(s)) {
     lines.push({
       icon: '🪤',
       label: combo('sentinelle')?.name || 'Sentinelle',
@@ -533,45 +365,34 @@ function _comboResumeLines(activeCombos, comboIds, counts, s) {
 // ── Auto-value : chip lecture seule + bouton "✏️ Custom" / "↺ Auto" ──────────
 // Évite l'effet "input vide qui invite à taper". Le joueur voit la valeur
 // calculée par défaut, et ne saisit que s'il veut explicitement override.
+function _formulaOrigin(s, base, rank, { statKey, statMod, mastery, setBonus }) {
+  const stat = statKey ? `${statShort(statKey)} ${_fmtSigned(statMod)}` : 'sans modificateur';
+  return [base, rank, stat, mastery ? `Maîtrise ${_fmtSigned(mastery)}` : !usesSpellMastery(s) ? 'sans maîtrise' : '',
+    setBonus ? `Tenue ${_fmtSigned(setBonus)}` : ''].filter(Boolean).join(' · ');
+}
+
 export function _autoSourceDegats(s, c) {
-  const mainP   = getMainWeapon(c);
-  // Override du sort sur la stat de dégâts (override sort > arme principale)
-  const statKey = resolveSpellModifierStat(s, 'degatsStat', mainP.statAttaque || mainP.toucherStat || 'force');
-  const statLbl = statKey ? (statShort(statKey) || 'For') : '';
-  const nbP     = (s.runes||[]).filter(r => r === 'Puissance').length;
-  const srcLbl  = statKey ? (s?.degatsStat ? `stat sort (${statLbl})` : statLbl) : 'sans modificateur';
+  const main = getMainWeapon(c);
+  const nb = _runeCounts(s).Puissance || 0;
   const manual = (s?.degats || '').trim();
   const custom = manual && manual.toLowerCase() !== '= arme';
-  const weapon = mainP.isDefault ? `Poings ${mainP.degats}` : (mainP.nom || 'arme');
-  const parts = [custom ? `Base ${manual}` : weapon, srcLbl];
-  if (nbP > 0) parts.push(`Puissance ×${nbP}`);
-  if (!usesSpellMastery(s)) parts.push('sans maîtrise');
-  return parts.join(' · ');
+  const base = custom ? `Base ${manual}` : `${main.isDefault ? 'Poings' : main.nom || 'Arme'} ${main.degats || ''}`.trim();
+  return _formulaOrigin(s, base, recipeRunes(s).includes('Sacrifice') ? `Puissance ×${nb-1} + Sacrifice` : nb && `Puissance ×${nb}`, attackParts(s,c));
 }
+
 export function _autoSourceSoin(s, c) {
-  const nbProt = protectionRunesFor(s, 'soin');
-  const isMagic = _isNoyauMagic(s);
-  const statKey = _getSortSoinStatKey(s, c);
-  const noMod = !statKey;
-  const statLbl = noMod ? '' : (statShort(statKey) || statKey.slice(0,3));
-  // Le label reflète si la stat vient d'un override de sort ou de l'auto-dérivation arme/noyau
-  const natureStr = noMod
-    ? 'sans modificateur'
-    : s?.degatsStat
-    ? `stat sort (${statLbl})`
-    : (isMagic ? `magique · stat arme (${statLbl})` : `physique · Constitution (${statLbl})`);
-  const masteryStr = isMagic && statKey && !usesSpellMastery(s) ? ' · sans maîtrise' : '';
+  const nb = protectionRunesFor(s, 'soin');
   const manual = (s?.soin || '').trim();
   const custom = manual && manual.toLowerCase() !== '= base';
-  if (custom && nbProt && !/^\d+d\d+/i.test(manual)) return 'Soin personnalisé · valeur fixe';
-  const bonus = nbProt ? ` · Protection ×${nbProt}` : '';
-  return `Base ${custom ? manual : '1d4'}${bonus} · ${natureStr}${masteryStr}`;
+  const scales = !custom || /^\d+d\d+/i.test(manual);
+  return _formulaOrigin(s, `Base ${custom ? manual : '1d4'}`, scales && nb && `${isRuneV2(s) ? 'Vitalité' : 'Protection'} ×${nb}`,
+    healingParts(s,c,{ magic:_isNoyauMagic(s) }));
 }
 export function _autoSourceCA(s) {
   if (s?.ca?.trim()) return 'Classe d’armure personnalisée';
   const nbProt = protectionRunesFor(s, 'ca');
   const ov = getProtectionCAOverride(_spellMatricesCache, s?.noyauTypeId);
-  if (nbProt === 0) return 'auto · CA +2 (2 tours)';
+  if (nbProt === 0) return 'CA +2';
   // Combo Bouclier réactif : pas de bonus CA — source informe
   const hasReaction = _isReactionSpell(s);
   if (hasReaction && (s.protectionMode || 'ca') === 'ca') {
@@ -580,7 +401,7 @@ export function _autoSourceCA(s) {
   }
   const modStr = ov ? `mod ×${ov.mod}` : 'mod ×2';
   const noteStr = ov?.note ? ` · ${ov.note}` : '';
-  return `auto · Protection ×${nbProt} · ${modStr} (2 tours)${noteStr}`;
+  return `auto · Protection ×${nbProt} · ${modStr}${noteStr}`;
 }
 export function _autoSourceEnchantDeg(s) {
   const nbP = (s.runes||[]).filter(r => r === 'Puissance').length;
@@ -668,10 +489,10 @@ export function _getSortCA(s) {
   const manual = (s?.ca || '').trim();
   if (manual) return manual;
   const nbProt = protectionRunesFor(s, 'ca');
-  if (nbProt === 0) return 'CA +2 (2 tours)';
+  if (nbProt === 0) return `CA +2 (${_protectionDuration(s)})`;
   // Combo Bouclier réactif : pas de bonus CA, juste un blocage en réaction
   const hasReaction = _isReactionSpell(s);
-  if (hasReaction && (s.protectionMode || 'ca') === 'ca') {
+  if (hasReaction && (!isRuneV2(s) || s.runeV2.effect === 'shield') && (s.protectionMode || 'ca') === 'ca') {
     const cfg = getComboConfig(_spellMatricesCache, 'bouclier_reactif');
     if (cfg.enabled) {
       const tier = nbProt >= 3 ? 'Boss-' : nbProt === 2 ? 'Élite-' : 'Mob';
@@ -680,7 +501,7 @@ export function _getSortCA(s) {
   }
   const ov  = getProtectionCAOverride(_spellMatricesCache, s?.noyauTypeId);
   const mod = ov?.mod ?? 2;
-  return `CA +${nbProt * mod} (2 tours)`;
+  return `CA +${nbProt * mod} (${_protectionDuration(s)})`;
 }
 
 /**
@@ -740,34 +561,22 @@ export function _isNoyauMagic(s) {
   return !!t?.isMagic;
 }
 
-/** Stat utilisée pour calculer le bonus de soin :
- *   - Noyau magique avec arme magique équipée → stat de l'arme
- *   - Noyau magique sans arme (Poings) → Intelligence (fallback raisonnable)
- *   - Noyau physique / pas de noyau → Constitution
- */
-function _getSortSoinStatKey(s, c) {
-  // Override explicite du sort > déduction auto selon noyau
-  if (s?.degatsStat) return resolveSpellModifierStat(s, 'degatsStat');
-  if (_isNoyauMagic(s)) {
-    const mainP = getMainWeapon(c);
-    if (mainP.isDefault) return 'intelligence';
-    return mainP.statAttaque || 'intelligence';
-  }
-  return 'constitution';
-}
 
 /** Vrai si le sort peut avoir une "durée de base" pertinente.
  *  Affiché conditionnellement dans le modal — Protection CA, Enchant, Affliction, ou rune Durée.
  */
 export function _needsDureeBase(s) {
   if (s?.designMode === 'classic') return (parseInt(s?.classicDuration ?? s?.dureeBase) || 0) > 0;
+  if (isRuneSpecial(s)) return !!runeEffect(s).seal || ['bond','anchor','pact'].includes(s.runeV2.effect);
   const runes = s?.runes || [];
   if (!runes.length) return false;
-  if (runes.includes('Durée')) return true;
+  const combos = activeRuneCombos(s, _spellMatricesCache);
+  if (combos.has('sort_suspendu')) return false;
+  if (s.runeV2?.balance && combos.has('coup_chance')) return true;
+  if (runes.includes('Durée') || runes.includes('Concentration') || runes.includes('Invocation')) return true;
   if (runes.includes('Enchantement') || runes.includes('Affliction')) return true;
-  if (protectionHasMode(s, 'ca') || protectionHasMode(s, 'reduction')) return true;
-  // Concentration maintenue (hors combo Réaction) : sort à durée (10 tours).
-  if (runes.includes('Concentration') && !runes.includes('Réaction')) return true;
+  if (!combos.has('drain') && !combos.has('bouclier_reactif')
+    && (protectionHasMode(s, 'ca') || protectionHasMode(s, 'reduction'))) return true;
   return false;
 }
 
@@ -777,18 +586,35 @@ export function _needsDureeBase(s) {
  *  → 0 Durée : 2 · 1 Durée : 4 · 2 Durée : 6 · 3 Durée : 8
  *  Override : s.dureeBase remplace la base 2 si supérieur (saisie manuelle).
  */
+export function _runeStateDuration(s) {
+  if (!isRuneV2(s)) return '';
+  const ids = s.runeV2.effect === 'enchant' ? s.enchantEtatIds || [s.enchantEtatId]
+    : s.runeV2.effect === 'weaken' && s.afflictionMode === 'etat' ? [getAfflictionEtatId(s)] : [];
+  const turns = new Set(ids.map(id => _conditionMeta(id)).filter(Boolean)
+    .map(lib => runeConditionDuration(s.runeV2,lib,s.dureeBase)));
+  if (!turns.size) return '';
+  if (turns.size > 1) return 'Selon l’état';
+  const [n] = turns;
+  return n === null ? 'Au premier coup' : plural(n,'tour');
+}
+
 export function _calcSortDuree(s) {
+  if (isRuneSpecial(s)) return _needsDureeBase(s) ? sealDuration(runeRanks(recipeRunes(s))) : 0;
   return calcSpellDuration(s);
 }
+function _protectionDuration(s) {
+  return activeRuneCombos(s, _spellMatricesCache).has('canalise_persistant')
+    ? 'maintien' : plural(_calcSortDuree(s), 'tour');
+}
+
 export function _autoSourceDuree(s) {
   const runes = s?.runes || [];
   const nbDur = runes.filter(r => r === 'Durée').length;
   // Concentration maintenue (hors combo Réaction) : durée longue par défaut.
-  if (runes.includes('Concentration') && !runes.includes('Réaction')) {
-    return nbDur
-      ? `Concentration · maintenu (10 tours) · +${2 * nbDur} via Durée`
-      : 'Concentration · maintenu tant que concentré (10 tours)';
-  }
+  const combos = activeRuneCombos(s, _spellMatricesCache);
+  if (combos.has('sort_suspendu')) return `En réserve · ${plural(2 + 2 * nbDur,'tour')}`;
+  if (combos.has('canalise_persistant')) return `Maintien · ${nbDur + 1} tours après rupture`;
+  if (runes.includes('Concentration')) return `Concentration · jusqu’à ${_calcSortDuree(s)} tours`;
   if (nbDur === 0) return 'base persistante';
   if (nbDur === 1) return '+1 Durée · +2 tours';
   return `+${nbDur} Durée · +${2 * nbDur} tours`;
@@ -835,7 +661,7 @@ export function _isLightSpell(s) {
 
 export function _calcSortZone(s) {
   // Sort Lumière : l'Amplification règle le rayon de la lumière, pas une zone.
-  if (_isLightSpell(s)) return null;
+  if (_isLightSpell(s) || runeEffect(s)?.kind === 'summon') return null;
   // En mode déplacement, l'Amplification produit un déplacement, pas une zone.
   if (s.ampMode === 'deplacement') return null;
   const runes  = s.runes || [];
@@ -887,24 +713,8 @@ export function _calcSortDeplacement(s) {
  *  Le sort présente cette branche s'il a la rune Affliction en mode Lacération,
  *  ou (legacy) l'ancienne rune autonome « Lacération ».
  */
-/** Stats propres de la Sentinelle (combo Affliction + Invocation).
- *  - Dégâts : 1d4 base + Puissance
- *  - PV     : 10 + 5×nbProt
- *  - CA     : 10 + 2×nbProt
- *  - Portée : 1 case (Manhattan) sans Amp · sinon 3N cases
- */
 function _calcSentinelStats(s) {
-  const runes = s?.runes || [];
-  const nbP    = runes.filter(r => r === 'Puissance').length;
-  const nbProt = runes.filter(r => r === 'Protection').length;
-  const nbAmp  = runes.filter(r => r === 'Amplification').length;
-  const nbDice = 1 + nbP;
-  const dmg = `${nbDice}d4`;
-  const hp = 10 + 5 * nbProt;
-  const ca = 10 + 2 * nbProt;
-  // Portée : 1 case sans Amp, sinon longueur Amp (réutilise _ampLength)
-  const portee = nbAmp === 0 ? 1 : _ampLength(nbAmp);
-  return { dmg, hp, ca, portee, nbP, nbProt, nbAmp };
+  return sentinelProfile(s,CELL_M);
 }
 
 /**
@@ -919,6 +729,7 @@ function _calcSentinelStats(s) {
  *   - CA          : 10 par défaut
  */
 export function _calcInvocationStats(s) {
+  if (s?.invocation?.mode === 'spirit') return spiritProfile(s.runes);
   const ovRaw = s?.invocation?.stats || {};
   const ov    = normalizeInvocationStats(ovRaw);
   const runes = s?.runes || [];
@@ -1030,26 +841,29 @@ export function _buildSortResume(s, c) {
   // vraie concentration → on n'affiche ni le tag 🧠 ni le JS de concentration.
   if (concentration && !isSuspended) actionStr += ' + 🧠 Concentration';
   // Nature : instantané sauf si une durée explicite est définie ou si Enchant/Affliction/Protection CA actifs
-  const isPersistent = !isSuspended && (runes.includes('Durée') || runes.includes('Enchantement') || runes.includes('Affliction')
-                    || ((protectionHasMode(s, 'ca') || protectionHasMode(s, 'reduction')) && !_isReactionSpell(s))
-                    || !!(s.dureeBase && s.dureeBase >= 2));
+  const isPersistent = _needsDureeBase(s);
   const natureStr = isPersistent ? '⏳ Persistant' : '⏱️ Instantané';
   const concDD = isSuspended ? 0 : _calcConcentrationDD(s);
-  lines.push({ kind:'activation', icon: '', label: `${actionStr} · ${natureStr}`, detail: concDD ? `JS Sagesse DD ${concDD} si dégâts reçus · jusqu'à 10 tours` : '' });
+  lines.push({ kind:'activation', icon: '', label: `${actionStr} · ${natureStr}`, detail: concDD ? `JS Sagesse DD ${concDD} si dégâts reçus · jusqu’à ${_calcSortDuree(s)} tours` : '' });
 
-  // Portée du sort = portée de l'arme principale équipée (ou Poings = 1 case)
-  const mainWp = getMainWeapon(c);
-  const wpPortee = parseInt(mainWp.portee) || 1;
-  lines.push({ kind:'range', icon:'📏', label:`Portée ${wpPortee} cases`, detail: mainWp.isDefault ? 'Poings (mains nues)' : `Arme : ${mainWp.nom}` });
+  const range = c?.__spellCol === 'npcs' ? parseInt(getMainWeapon(c).portee) || 1 : getBestEquippedWeaponRange(c);
+  lines.push({ kind:'range', icon:'📏', label:`Portée : ${spellCastRangeLabel(s,range)}`,
+    detail:Number.isFinite(parseInt(s.portee)) ? 'Portée du sort' : 'Portée de l’équipement' });
 
   // Combos détectés (centralisés dans SORT_COMBOS, MJ peut activer/désactiver)
+  const path = runeEffect(s);
+  if (path) {
+    const label = weaveText(s,id => _conditionsLibCache?.find(c => c.id === id)?.label || id);
+    lines.push({icon:'✦',label,detail:[path.help,pulseText(s.runeV2)].filter(Boolean).join(' · '),isCombo:true});
+    if (isRuneSpecial(s)) return lines;
+  }
   const nbPuiss   = runes.filter(r => r === 'Puissance').length;
   const nbProt    = runes.filter(r => r === 'Protection').length;
   const nbAmp     = runes.filter(r => r === 'Amplification').length;
   const specializedComboIds = new Set(['regeneration', 'arme_invoquee', 'sentinelle', 'coup_chance']);
   lines.push(..._comboResumeLines(activeCombos, comboIds, _runeCounts(s), s));
   activeCombos.forEach(combo => {
-    if (specializedComboIds.has(combo.id)) return;
+    if (path?.native === combo.id || specializedComboIds.has(combo.id)) return;
     lines.push({ icon: combo.icon, label: `Combo ${combo.name}`, detail: combo.detail, isCombo: true });
   });
 
@@ -1060,31 +874,13 @@ export function _buildSortResume(s, c) {
   const isMonoCib  = !isZone && nbCibles === 1;
   const monoStr    = isMonoCib ? ' · sur 1 cible' : '';
 
-  // Dégâts (si offensif) — masque la ligne pour les sorts Soutien/Contrôle/Méta
-  // qui ne font pas de dégâts d'impact (Enchantement et Affliction sont auto-suppressés).
-  // Sinon, sans formule explicite, on affichait le "1d6" de l'arme par défaut, ce qui
-  // donnait une impression trompeuse de dégâts directs.
-  const isEnchantOnly  = runes.includes('Enchantement') && !((s.degats || '').trim());
-  // Enchantement Toucher / Déplacement : buff pur, jamais de dégâts d'impact (même
-  // avec un degats résiduel d'un ancien mode Dégâts).
-  const isEnchantBuffOnly = runes.includes('Enchantement')
-    && (s.enchantMode === 'toucher' || s.enchantMode === 'deplacement');
-  // Affliction = jamais d'impact… SAUF en branche Lacération (qui frappe toujours).
-  const isAfflictionSpell = runes.includes('Affliction') && s.afflictionMode !== 'laceration';
-  // Invocation : le sort n'inflige pas de dégâts lui-même — c'est la créature
-  // invoquée qui frappe (ses dégâts propres via _calcInvocationStats). On masque
-  // donc l'attaque de base du lanceur, même si Puissance a coché « offensif »
-  // (Puissance scale l'attaque de l'invocation, pas un impact direct).
-  const isInvocationSpell = runes.includes('Invocation');
-  const _suppressImpactDmg = comboIds.has('coup_chance') || isEnchantOnly || isEnchantBuffOnly || isAfflictionSpell || isInvocationSpell;
-  // Lacération inflige TOUJOURS l'attaque de base (+ sa réduction de CA), même si
-  // le type n'a pas été coché « offensif » → on affiche les dégâts dans ce cas aussi.
-  const _dealsImpact = types.includes('offensif') || _hasLaceration(s);
-  if (_dealsImpact && !_suppressImpactDmg) {
+  const impact = hasRuneImpact(s, comboIds);
+  if (impact) {
     const dmg = _calcImpactDisplayParts(s, c);
     const detailParts = ['Dégâts'];
     if (dmg.statMod) detailParts.push(`${dmg.statLbl} ${_fmtSigned(dmg.statMod)}`);
     if (dmg.maitrise) detailParts.push(`Maîtrise ${_fmtSigned(dmg.maitrise)}`);
+    if (dmg.setBonus) detailParts.push(`Set ${_fmtSigned(dmg.setBonus)}`);
     lines.push({ icon:'⚔️', label:dmg.label, detail: `${detailParts.join(' · ')}${monoStr}` });
   }
 
@@ -1093,7 +889,7 @@ export function _buildSortResume(s, c) {
 
   // Protection : Drain (si sort offensif) → sinon Soin ou CA selon protectionMode
   const hasDefensif = types.includes('defensif');
-  if (nbProt > 0) {
+  if (nbProt > 0 && path?.kind !== 'summon') {
     // Multi-modes : une ligne par mode présent (ordre des runes), chacune calculée
     // avec les seules runes qui lui sont attribuées.
     const protModes = [...new Set(getProtectionModes(s))];
@@ -1101,9 +897,11 @@ export function _buildSortResume(s, c) {
     // lanceur récupère un % des dégâts infligés, fixé par le nombre de Protection.
     if (comboIds.has('regeneration')) {
       // Déjà résumé par la ligne de combo spécialisée.
+    } else if (s.runeV2?.effect === 'double') {
+      lines.push({icon:'🛡️',label:`CA +${nbProt} · 2 tours`,detail:'Sur le lanceur, en cas de touche.'});
     } else if (comboIds.has('drain')) {
       const pct = Math.round(_calcDrainPct(s) * 100);
-      lines.push({ icon:'🩸', label:`Drain ${pct}% des dégâts`, detail:`Soigne le lanceur · cap frappe de base hors Puissance · ${nbProt} Protection` });
+      lines.push({ icon:'🩸', label:`${s.runeV2?.effect === 'transfer' ? 'Transfusion' : 'Drain'} ${pct} % des PV retirés`, detail:`Soigne ${s.runeV2?.effect === 'transfer' ? 'un allié' : 'le lanceur'} · limité à la frappe de base hors Puissance · ${nbProt} Protection` });
     } else protModes.forEach(mode => {
     if (mode === 'mana') {
       // Régén PM : formule littérale (pas de scaling Protection ni de stat auto).
@@ -1111,14 +909,15 @@ export function _buildSortResume(s, c) {
     } else if (mode === 'soin') {
       {
         const soin = _calcHealDisplayParts(s, c);
-        const detailParts = ['Soin', `+${protectionRunesFor(s, 'soin')}d4 Prot`];
+        const detailParts = ['Soin', `+${protectionRunesFor(s, 'soin')}d4 ${path ? 'Vitalité' : 'Prot'}`];
         if (soin.statMod) detailParts.push(`${soin.statLbl} ${_fmtSigned(soin.statMod)}`);
         if (soin.maitrise) detailParts.push(`Maîtrise ${_fmtSigned(soin.maitrise)}`);
+        if (soin.setBonus) detailParts.push(`Set ${_fmtSigned(soin.setBonus)}`);
         lines.push({ icon:'💚', label:soin.label, detail:`${detailParts.join(' · ')}${monoStr}` });
       }
     } else if (mode === 'reduction') {
       const red = _calcSortReduction(s);
-      lines.push({ icon:'🪨', label:`Réduction −${red.value} dégâts / coup`, detail:`Protection ×${red.runes} · 1 dégât minimum (2 tours)${monoStr}` });
+      lines.push({ icon:'🪨', label:`Réduction −${red.value} dégâts / coup`, detail:`Protection ×${red.runes} · 1 dégât minimum (${_protectionDuration(s)})${monoStr}` });
     } else {
       // Mode CA — sauf si combo Bouclier réactif : la réaction instantanée ne donne pas de CA
       if (comboIds.has('bouclier_reactif')) {
@@ -1130,17 +929,18 @@ export function _buildSortResume(s, c) {
         });
       } else {
         const caLbl = _getSortCA(s);
-        lines.push({ icon:'🛡️', label: caLbl, detail: `Bonus de CA (2 tours)${monoStr}` });
+        lines.push({ icon:'🛡️', label: caLbl, detail: `Bonus de CA${monoStr}` });
       }
     }
     });
-  } else if (hasDefensif && nbAmp > 0 && s.ampMode !== 'deplacement') {
+  } else if (!isRuneV2(s) && !impact && hasDefensif && nbAmp > 0 && s.ampMode !== 'deplacement') {
     const soin = _calcHealDisplayParts(s, c);
     const detailParts = ['Soin de soutien', 'base 1d4'];
     if (soin.statMod) detailParts.push(`${soin.statLbl} ${_fmtSigned(soin.statMod)}`);
     if (soin.maitrise) detailParts.push(`Maîtrise ${_fmtSigned(soin.maitrise)}`);
+    if (soin.setBonus) detailParts.push(`Set ${_fmtSigned(soin.setBonus)}`);
     lines.push({ icon:'💚', label:soin.label, detail:`${detailParts.join(' · ')}${monoStr}` });
-  } else if (hasDefensif) {
+  } else if (!isRuneV2(s) && hasDefensif && !impact) {
     lines.push({ icon:'🛡️', label:'Effet défensif', detail:'Décris l\'effet ci-dessous' });
   }
 
@@ -1156,7 +956,7 @@ export function _buildSortResume(s, c) {
   // Lumière (élément lumineux + Concentration) : posée au sol ou sur un token.
   if (_isLightSpell(s)) {
     lines.push({ icon:'💡', label:`Lumière · rayon ${lightSpellRadius(s)} cases`,
-      detail: 'Posée au sol, ou sur un token (+3 m d’éclairage) · tant que la concentration tient' });
+      detail: s.runeV2?.balance ? `Au sol ou sur un pion (+${lightCarrierBonus(s)} cases d’éclairage).` : 'Posée au sol, ou sur un token (+3 m d’éclairage) · tant que la concentration tient' });
   }
 
   // Zone (Amplification ou manuelle)
@@ -1200,9 +1000,11 @@ export function _buildSortResume(s, c) {
     if (comboIds.has('canalise_persistant')) {
       lines.push({
         icon:'⏱️',
-        label: 'Tant que concentration · 2 tours après rupture',
-        detail: "Sort canalisé persistant · si la concentration est perdue, l'effet reste actif 2 tours puis expire",
+        label: `Tant que concentration · ${nbDur + 1} tours après rupture`,
+        detail: `Sort canalisé persistant · si la concentration est perdue, l'effet reste actif ${nbDur + 1} tours puis expire`,
       });
+    } else if (_runeStateDuration(s)) {
+      lines.push({icon:'⏱️',label:_runeStateDuration(s),detail:'Durée de l’état'});
     } else {
       const baseLbl = hasOverride ? `${baseVal} base (override)` : '2 base';
       const detail = [
@@ -1221,7 +1023,7 @@ export function _buildSortResume(s, c) {
   }
 
   // Chance
-  const chc = comboIds.has('coup_chance') ? null : _calcChance(s);
+  const chc = comboIds.has('coup_chance') || s.runeV2?.effect === 'enchant' || (s.runeV2?.balance && s.runeV2.effect === 'summon') ? null : _calcChance(s);
   if (chc) {
     lines.push({ icon:'🍀', label:`RC ${chc.rc}–20`, detail:`Critique aussi max${chc.capped ? ' · plafond atteint' : ''}` });
   }
@@ -1252,19 +1054,20 @@ export function _buildSortResume(s, c) {
       const nbP = runes.filter(r => r === 'Puissance').length;
       const nbAmp = runes.filter(r => r === 'Amplification').length;
       const eff = etat?.effects || {};
-      if (eff.dmgDealtBonus) {
+      if (isRuneV2(s)) detailParts.push(...etats.map((e,i) => e.label+' : '+runeStateText(s,e,i)));
+      else if (eff.dmgDealtBonus) {
         const auto = `${1 + nbP}d4 +2`;
         const formula = (s.enchantStateDmgFormula || '').trim() || auto;
         detailParts.push(`bonus dégâts ${formula}${formula !== auto ? ' · naturel' : ''}`);
       }
-      if (eff.movementBonus != null) {
+      if (!isRuneV2(s) && eff.movementBonus != null) {
         const base = Number.isFinite(parseInt(eff.movementBonus)) ? parseInt(eff.movementBonus) : 0;
         const auto = base + nbAmp;
         const manual = Number.isFinite(parseInt(s.enchantStateMoveBonus)) ? parseInt(s.enchantStateMoveBonus) : null;
         const bonus = manual != null ? manual : auto;
         detailParts.push(`+${plural(bonus, 'case')} de déplacement${manual != null && manual !== auto ? ' · naturel' : ''}`);
       }
-      if (eff.rangeBonus != null) {
+      if (!isRuneV2(s) && eff.rangeBonus != null) {
         const base = Number.isFinite(parseInt(eff.rangeBonus)) ? parseInt(eff.rangeBonus) : 0;
         const bonus = base + nbAmp;
         detailParts.push(`+${plural(bonus, 'case')} de portée d'attaque`);
@@ -1294,8 +1097,6 @@ export function _buildSortResume(s, c) {
   // ── Affliction (mode DoT ou État) ── (la branche Lacération est rendue plus haut)
   if (nbAff > 0 && !hideAff && s.afflictionMode !== 'laceration') {
     const mode = getAfflictionMode(s);
-    // Stat de JS dérivée (comme dans le VTT)
-    let saveStat = 'constitution';
     const stateId = mode === 'etat' ? _afflictionStateId(s) : '';
     const etat = stateId
       ? _conditionMeta(stateId, {
@@ -1303,10 +1104,7 @@ export function _buildSortResume(s, c) {
           icon: s.afflictionEtatIcon || s.afflictionStateIcon || s.classicStateIcon,
         })
       : null;
-    if (mode === 'etat' && stateId) {
-      if (etat?.defaultSaveStat) saveStat = etat.defaultSaveStat;
-    }
-    if (s.afflictionSaveStat && !(mode === 'etat' && etat?.defaultSaveStat)) saveStat = s.afflictionSaveStat;
+    const saveStat = afflictionSaveStat(s, etat);
     const dd = _calcAfflictionDD(s) ?? 11;
     const statLbl = statShort(saveStat) || saveStat;
     // Cibles pilotées par Dispersion (le nb de runes Affliction scale le DD, pas les cibles).
@@ -1332,9 +1130,14 @@ export function _buildSortResume(s, c) {
     const iv = _calcInvocationStats(s);
     const nbAct = Array.isArray(s?.invocation?.actions) ? s.invocation.actions.length : 0;
     const dureeStr = iv.concentration ? 'maintenue (Concentration)' : `${iv.duree} tour${iv.duree>1?'s':''}`;
-    lines.push({
+    const spirit = s.invocation?.mode === 'spirit';
+    const count = _runeCounts(s).Invocation;
+    if (s.runeV2?.balance && !spirit) {
+      lines.push({icon:'🐾',label:`${plural(count,'créature')} · ${s.invocation?.mode === 'selected' ? 'sélection' : 'bibliothèque'}`,
+        detail:[invocationBonusText(runes),dureeStr].filter(Boolean).join(' · ')});
+    } else lines.push({
       icon:'🐾',
-      label:`Invocation · ${iv.pv} PV · CA ${iv.ca}`,
+      label:`${spirit ? plural(count,'esprit') : 'Invocation'} · ${iv.pv} PV · CA ${iv.ca}`,
       detail:`Attaque ${iv.attaque} (toucher +${iv.toucher}) · déplacement ${iv.deplacement} · ${dureeStr}${nbAct?` · ${nbAct} action${nbAct>1?'s':''}`:''}`,
     });
   }
@@ -1344,7 +1147,7 @@ export function _buildSortResume(s, c) {
     const st = _calcSentinelStats(s);
     const nbSent = runes.filter(r => r === 'Invocation').length || 1;   // nombre piloté par la rune Invocation
     const countStr = nbSent > 1 ? ` · ×${nbSent} sentinelles` : '';
-    lines.push({ icon:'🪤', label:`Sentinelle · ${st.hp} PV · CA ${st.ca}${countStr}`, detail:`Attaque ${st.dmg} · portée ${st.portee} cases · stationnaire · 2 tours par défaut` });
+    lines.push({ icon:'🪤', label:`Sentinelle · ${st.hp} PV · CA ${st.ca}${countStr}`, detail:`Attaque ${st.dmg} · portée ${st.portee} cases · stationnaire · ${plural(_calcSortDuree(s), 'tour')}` });
   }
 
   // Concentration (rappel JS si pas déjà mentionné)

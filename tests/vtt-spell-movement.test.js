@@ -54,7 +54,8 @@ test('les déplacements publient le lancement, le résultat et restent annulable
 test('un échec du JS programme le déplacement avec la dépense, sans effet local ni journal si le lot échoue', async () => {
   const body = vtt.match(/^async function _vttCastPushPull\([\s\S]*?^\}/m)?.[0];
   assert.ok(body);
-  for (const [passed,accepted,expected] of [
+  for (const [passed,accepted,expected,anchored] of [
+    [false,true,[],true], // Stabilité : ni dépense, ni mouvement, ni faux jet
     [true,true, ['commit','cast','save']],
     [false,true,['prepare:4','commit','move:4','cast','save']],
     [false,false,['prepare:4','commit']],
@@ -63,6 +64,7 @@ test('un échec du JS programme le déplacement avec la dépense, sans effet loc
     const cast = runInNewContext(`${body}\n_vttCastPushPull`,{
       VS:{tokens:{a:{data:{id:'a'}},b:{data:{id:'b',name:'Cible'}}}},
       _isAimTargetInRange:()=>true, _captureUndoSnapshot:()=>({}),
+      _runeBuff:(_target,kind)=>anchored && kind === 'anchor',
       _tokRef:id=>id, _live:()=>({}), showNotif:()=>{}, plural:n=>String(n),
       _prepareDirectCast:()=>({
         patchToken:(id,d)=>{ assert.equal(id,'b'); trace.push('prepare:'+d.col); },

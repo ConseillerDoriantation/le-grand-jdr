@@ -18,29 +18,7 @@ let _matrices = null;
 export const SPELL_SLOTS = ['arme', 'tete', 'torse', 'pieds'];
 export const SLOT_LABELS = { arme: '⚔️ Arme', tete: '👁️ Tête', torse: '👕 Torse', pieds: '👢 Pieds' };
 
-// IDs des combos reconnus par le moteur. Doivent matcher ceux de SORT_COMBOS côté spells.js.
-export const COMBO_IDS = [
-  'drain',
-  'arme_invoquee',
-  'sentinelle',
-  'canalise_persistant',
-  'bouclier_reactif',
-  'regeneration',
-  'sort_suspendu',
-  'coup_chance',
-];
-
-// Métadonnées d'affichage des combos (le MJ peut activer/désactiver et renommer)
-export const COMBO_DEFAULTS = Object.freeze({
-  drain:                { enabled: true, name: 'Drain personnel' },
-  arme_invoquee:        { enabled: true, name: 'Arme invoquée' },
-  sentinelle:           { enabled: true, name: 'Sentinelle / Piège' },
-  canalise_persistant:  { enabled: true, name: 'Sort canalisé persistant' },
-  bouclier_reactif:     { enabled: true, name: 'Bouclier réactif' },
-  regeneration:         { enabled: true, name: 'Régénération' },
-  sort_suspendu:        { enabled: true, name: 'Sort suspendu' },
-  coup_chance:          { enabled: true, name: 'Coup de chance' },
-});
+export { COMBO_IDS, COMBO_DEFAULTS, getComboConfig } from './spell-combos.js';
 
 // Modèle vide utilisé en fallback. Le MJ remplit via la console.
 export const DEFAULT_MATRICES = Object.freeze({
@@ -78,16 +56,6 @@ export async function saveSpellMatrices(matrices) {
   };
   await saveDoc('world', 'spell_matrices', clean);
   _matrices = clean;
-}
-
-/** Renvoie la config d'affichage d'un combo (enabled + nom custom). */
-export function getComboConfig(matrices, comboId) {
-  const def = COMBO_DEFAULTS[comboId] || { enabled: true, name: comboId };
-  const ov  = matrices?.combos?.[comboId];
-  return {
-    enabled: ov?.enabled !== undefined ? !!ov.enabled : def.enabled,
-    name:    (ov?.name && ov.name.trim()) ? ov.name.trim() : def.name,
-  };
 }
 
 /** Renvoie l'arme invoquée par un élément (ou null si non défini).

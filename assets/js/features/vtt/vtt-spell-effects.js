@@ -14,6 +14,7 @@ import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
 import { effectRound } from './vtt-effect-clock.js';
 import { enchantmentType } from './vtt-attack-rules.js';
+import { canExtendCondition, enchantCritical, runeConditionDuration } from '../../shared/rune-states.js';
 import { updateDoc, serverTimestamp } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _tokRef } from './vtt-refs.js';
@@ -68,7 +69,8 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
     const buildCond = (etatId, idx) => {
       const lib = CONDITION_BY_ID[etatId];
       const isConsumed = !!lib.effects?.consumedByAttackAgainst;
-      const dur = opt.mods?.concentration ? 10 : (opt.classicDuration > 0
+      const dur = opt.weave ? runeConditionDuration(opt.weave,lib,opt.stateBaseTurns)
+        : opt.mods?.concentration ? 10 : (opt.classicDuration > 0
         ? opt.classicDuration : (
         Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0 ? lib.defaultDuration : 2
       ));
@@ -81,7 +83,8 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
           movementBonus: opt.mods?.enchantStateMoveBonus,
           dmgFormula: opt.mods?.enchantStateDmgFormula,
         } : {},
-        opt.mods?.enchantStateChance || 0
+        opt.weave && lib.effects?.critRangeBonus != null
+          ? enchantCritical(lib.effects,opt.mods?.enchantStateChance) : opt.mods?.enchantStateChance || 0
       );
       return {
         id: etatId, appliedAt: Date.now(), appliedBy: srcId || null,
@@ -89,6 +92,7 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
         saveDC: lib.defaultSaveStat ? (lib.defaultDC || 11) : null,
         saveStat: lib.defaultSaveStat || null,
         expiresAtRound,
+        ...(opt.weave && opt.mods?.canalisePersistant && canExtendCondition(lib) ? {canalisePersistant:true} : {}),
         ...infusion,
         ...scaledFields,
       };
@@ -339,7 +343,8 @@ async function applyAfflictions(srcId, targetIds, opt, undo, statsDelta, journal
       const isConsumed = !!lib.effects?.consumedByAttackAgainst;
       // Contrôle total (cantAct : Étourdi, Paralysé…) : durée de l'état, jamais
       // prolongée par Concentration ni Durée (sinon une cible perd 10 tours).
-      const dur = lib.effects?.cantAct
+      const dur = opt.weave ? runeConditionDuration(opt.weave,lib,opt.stateBaseTurns)
+        : lib.effects?.cantAct
         ? (Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0 ? lib.defaultDuration : 1)
         : opt.mods?.concentration ? 10 : (opt.classicDuration > 0
         ? opt.classicDuration : (

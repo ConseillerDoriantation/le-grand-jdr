@@ -2,8 +2,10 @@
 // empruntent le même chemin ; les effets restent calculés par spells-calc.
 import { _esc } from '../../shared/html.js';
 import { _cellInShape, _zoneCellCount } from '../../shared/spell-zones.js';
-import { SPELL_COST_ROWS, spellRuneCost } from '../../shared/spell-system.js';
+import { SPELL_COST_ROWS, spellRuneCost, runeStackCost } from '../../shared/spell-system.js';
 import { ACTION_RUNE } from '../../shared/spell-sheet-lines.js';
+import { activeRuneCombos } from '../../shared/spell-combos.js';
+import { LEGACY_RUNES, recipeRunes } from '../../shared/rune-forge.js';
 
 const symbols = {
   Puissance: ['#ff7966', 'M4 20 20 4M9 5l1 5 5 1M9 15l-1 5m1-5-5 1M15 5l5-1-1 5', 'Ajoute un dé de dégâts'],
@@ -17,12 +19,22 @@ const symbols = {
   Durée: ['#5bb9cc', 'M5 3h14M5 21h14M7 3v4l10 10v4M17 3v4L7 17v4M9 18h6', 'Prolonge un effet'],
   Concentration: ['#909af3', 'M2 12q10-15 20 0-10 15-20 0z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0', 'Maintien hors tour'],
   Déclenchement: ['#ee9d59', 'M14 2 4 14h7l-1 8 10-12h-7z', 'Réaction ou action bonus'],
+  Vitalité: ['#63d6a4','M12 20 4 12C-2 5 7 0 12 6c5-6 14-1 8 6zM7 11h3l2-3 2 6 1-3h2'],
+  Mobilité: ['#5fc4ee','M3 7h10M6 12h15m-5-5 5 5-5 5M3 17h7'],
+  Lien: ['#90a8fb','M9 8 6 11a5 5 0 0 0 7 7l3-3M8 9l3-3a5 5 0 0 1 7 7l-3 3m-6-1 6-6'],
+  Écho: ['#bd95e7','M5 10v4m4-8v12m4-15v18m4-15v12m4-8v4'],
+  Altération: ['#e1ba76','M4 8h16l-5-5m5 13H4l5 5M12 5v6m0 2v6'],
+  Ancrage: ['#74c5c6','M12 3a6 6 0 0 0-5 9l5 7 5-7a6 6 0 0 0-5-9ZM12 7a2 2 0 1 0 0 4 2 2 0 1 0 0-4ZM4 21h16'],
+  Sacrifice: ['#f68c8c','M12 2c1 4 7 9 7 13a7 7 0 0 1-14 0C5 11 11 6 12 2ZM9 15h6'],
 };
 
 export const RUNE_META = SPELL_COST_ROWS.filter(r => r.key !== '__noyau').map(r => ({
-  nom:r.key, icon:r.icon, family:r.family, color:symbols[r.key]?.[0] || 'var(--action-text)',
+  nom:r.key, v2:!!r.v2, icon:r.icon, family:r.family, color:symbols[r.key]?.[0] || 'var(--action-text)',
   path:symbols[r.key]?.[1] || '', effet:symbols[r.key]?.[2] || r.effect,
 }));
+export const runeMeta = name => RUNE_META.find(r => r.nom === name) || (LEGACY_RUNES.includes(name) ? {
+  nom:name, path:symbols[name][1], color:symbols[name][0], effet:'Ancienne recette',
+} : null);
 
 export const RUNE_GROUPS = { power:'Puissance et protection', range:'Portée et cibles', support:'Soutien et contrôle', meta:'Durée et activation' };
 
@@ -32,7 +44,7 @@ export function spellEmblem(s, action) {
   const icon = String(s.icon || '').trim();
   if (icon) return _esc(icon);
   const counts = new Map();
-  for (const rune of Array.isArray(s.runes) ? s.runes : []) counts.set(rune, (counts.get(rune) || 0) + 1);
+  for (const rune of recipeRunes(s)) counts.set(rune, (counts.get(rune) || 0) + 1);
   let primary;
   for (const rune of RUNE_META) {
     if (!rune.path || !counts.has(rune.nom)) continue;
@@ -47,7 +59,8 @@ export function spellEmblem(s, action) {
 }
 
 export function runeStep(counts, types, name, delta, limit = Infinity) {
-  if (!RUNE_META.some(r => r.nom === name)) return null;
+  if (!runeMeta(name)) return null;
+  if (delta > 0 && LEGACY_RUNES.includes(name)) return null;
   const previous = counts[name] || 0;
   if (delta === 1) {
     if ((name === ACTION_RUNE && previous) || runeTotal(counts) >= limit) return null;
@@ -67,12 +80,49 @@ export function runeStep(counts, types, name, delta, limit = Infinity) {
 
 export const runeTotal = counts => Object.values(counts).reduce((a,b) => a + b, 0);
 
+// Les rangs sans effet ne sont pas facturés à l'édition. On laisse les anciennes
+// compositions intactes et les bonus propres aux invocations/états progressent.
+export function runeCeilingReason(name, counts, spell, matrices) {
+  const rank = counts[name] || 0;
+  if (!rank) return '';
+  if (name === ACTION_RUNE) return 'Un seul Déclenchement. Choisis Réaction ou Action bonus dans les effets.';
+  if (!['Chance', 'Protection', 'Concentration'].includes(name)) return '';
+  const active = activeRuneCombos(spell, matrices);
+  if (name === 'Concentration') {
+    if (active.has('sort_suspendu')) return 'Le sort est stocké sans jet de concentration. Durée prolonge sa réserve.';
+    if (rank >= 4) return 'Le maintien a déjà atteint sa difficulté minimale (DD 5).';
+  }
+  if (counts.Invocation) return '';
+  if (name === 'Chance' && !(counts.Enchantement && spell.enchantMode === 'etat')) {
+    if (active.has('coup_chance')) return 'Coup de chance donne une seule relance, quel que soit le rang.';
+    if (rank >= 3) return 'Chance est au maximum : critique sur 17 à 20.';
+  }
+  if (name === 'Protection' && rank >= 3 && !active.has('regeneration')) {
+    if (active.has('bouclier_reactif')) return 'Le bouclier peut déjà bloquer une attaque de boss.';
+    if (active.has('drain')) return 'Le Drain récupère déjà 100 % des PV retirés, dans la limite de la frappe de base.';
+  }
+  return '';
+}
+
+export function exchangeRune(counts, types, from, to, limit) {
+  if (from === to) return null;
+  const less = runeStep(counts, types, from, -1);
+  return less && runeStep(less.counts, less.types, to, 1, limit);
+}
+
+// Une correction de texte ne change pas un coût que le MJ a choisi de garder.
+// Les zéros de l’éditeur et l’ordre de saisie n’altèrent pas la recette.
+export function recipeKey(cores, counts, resource) {
+  const ranks = Object.keys(counts).filter(k => counts[k] > 0).sort().map(k => [k,counts[k]]);
+  return JSON.stringify([cores, ranks, resource]);
+}
+
 export function compositionCosts(hasCore, counts, resource, costOf = spellRuneCost) {
   if (resource === 'none') return { parts:[], total:0 };
   const costs = hasCore ? { __noyau:1, ...counts } : counts;
   const parts = Object.entries(costs).filter(([,n]) => n > 0).map(([key, n]) => {
     const unit = costOf(key,resource);
-    return { key, name:key === '__noyau' ? 'Noyau' : key, n, unit, cost:unit * n };
+    return { key, name:key === '__noyau' ? 'Noyau' : key, n, unit, cost:runeStackCost(unit, n) };
   });
   return { parts, total:parts.reduce((sum,p) => sum + p.cost, 0) };
 }
@@ -96,4 +146,40 @@ export function zoneDiagram(zone) {
   return `<svg class="fc-zone" viewBox="0 0 ${w * 10} ${h * 10}" role="img" aria-label="${_esc(title)}">
     <title>${_esc(title)}</title><path fill="currentColor" d="${path}"/>
   </svg>`;
+}
+
+/**
+ * Impact brut par cible, sans hypothèse sur l'armure, les résistances ni le critique.
+ * La courbe donne le pourcentage de chances d'atteindre AU MOINS chaque seuil.
+ * Pas de tirage ni de convolution non bornée en cours de saisie.
+ */
+export function impactForecast(formula, maximize = false) {
+  const clean = String(formula ?? '').replace(/\s/g, '');
+  if (/^\d+$/.test(clean) && Number.isSafeInteger(Number(clean))) {
+    const fixed = Number(clean);
+    return { min:fixed, max:fixed, mean:fixed, probability:[] };
+  }
+  const m = /^(\d+)d(\d+)([+-]\d+)?$/i.exec(clean);
+  if (!m) return null;
+  const n = Number(m[1]), faces = Number(m[2]), fixed = Number(m[3] || 0);
+  const min = n + fixed, max = n * faces + fixed;
+  if (!n || !faces || !Number.isSafeInteger(max) || !Number.isSafeInteger(min)) return null;
+  if (maximize || min === max) return { min:max, max, mean:max, probability:[] };
+  const result = { min, max, mean:min + (max - min) / 2, probability:[] };
+  if (n > 40 || max - min > 800) return result;
+  let distribution = [1];
+  for (let die = 0; die < n; die++) {
+    const next = new Float64Array(distribution.length + faces - 1);
+    for (let i = 0; i < distribution.length; i++) {
+      const weight = distribution[i] / faces;
+      for (let side = 0; side < faces; side++) next[i + side] += weight;
+    }
+    distribution = next;
+  }
+  let p = 0;
+  for (let i = distribution.length - 1; i >= 0; i--) {
+    p += distribution[i];
+    result.probability[i] = Math.min(1, p);
+  }
+  return result;
 }

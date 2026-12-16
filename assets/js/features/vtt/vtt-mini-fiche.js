@@ -15,6 +15,8 @@ import { showNotif } from '../../shared/notifications.js';
 import { openModal, confirmModal } from '../../shared/modal.js';
 import { buildInventoryEquipPatch, getArmorSetData, getCharFullDamageProfile, syncEquipmentAfterInventoryMutation, _getTraits } from '../../shared/equipment-utils.js';
 import { calcSpellDuration, calcSpellTargets, getProtectionRestoreMode, isLightSpell, lightSpellRadius } from '../../shared/spell-runes.js';
+import { recipeRunes, runeEffect, isRuneSpecial, weaveText } from '../../shared/rune-forge.js';
+import { pulseText } from '../../shared/rune-pulses.js';
 import { ZONE_SHAPES, _zoneDims, _zoneCount } from '../../shared/spell-zones.js';
 import { getDamageTypeById, damageTypeEmitsLight } from '../../shared/damage-types.js';
 import {
@@ -52,10 +54,10 @@ import { isCharacterGrantedToUid, resolveCharacterControlToken } from './vtt-tok
 import { _effectDisplay, _vttSortDmgFormula,
          _vttSortSoinFormula, _vttSpellActionMode, _vttDisplayRunes,
          } from './vtt-spell-display.js'; // formules de sorts (leaf — mini-fiche découplée de vtt.js)
-import { spellVM, _calcSortMana } from '../characters/spells-calc.js'; // ressource de coût + régén PM
+import { spellVM, _calcSortMana, _getSortCA, _calcSortReduction, _calcSortDeplacement } from '../characters/spells-calc.js'; // ressource de coût + régén PM
 import { spellCastRangeLabel, getSpellCastConsumable } from '../../shared/spell-cast-requirements.js';
 import { checkModeLabel, prepareChecks } from './vtt-checks.js';
-import { _conditionStatRollMode, _savingThrowRollMode, _miniCaster, _sheetSpellValues } from './vtt.js';
+import { CONDITION_BY_ID, _conditionStatRollMode, _savingThrowRollMode, _miniCaster, _sheetSpellValues } from './vtt.js';
 import { spellKey, assignedSpell } from './vtt-command-keys.js';
 import { _spellKeys, _slotOptions, sheetSpellOptions } from './vtt-spell-bindings.js';
 import { _live, _vttBestWeaponRange } from './vtt-effective.js';
@@ -1242,7 +1244,18 @@ function _vttSpellChips(s, c, preview) {
               : (s.typeSoin ? ['defensif'] : (s.noyau ? ['offensif'] : []));
   const runes = s.runes || [];
   const _isLac = runes.includes('Lacération') || (s.afflictionMode === 'laceration' && runes.includes('Affliction'));
-  if (types.includes('offensif') || _isLac) {
+  const path = runeEffect(s);
+  const type = s.runeV2?.effect;
+  if (path) {
+    const info = val => chips.push({icon:'✦',val,color:'#74dfc9',lbl:path.name});
+    if (isRuneSpecial(s)) { info(pulseText(s.runeV2) || path.name); return chips; }
+    if (type === 'regen') info((s.regenerationFormula || '1d4')+'/tour');
+    if (type === 'guard' || type === 'shield') info(_getSortCA(s));
+    if (type === 'resist') info(`−${_calcSortReduction(s).value} dégâts`);
+    if (type === 'move') info(`${_calcSortDeplacement(s)?.max || 3} cases`);
+    if (['luck','summon','sentinel','conjure','weaken','enchant'].includes(type)) info(path.name);
+  }
+  if (path ? path.kind === 'damage' : types.includes('offensif') || _isLac) {
     const hit = preview?.value && !preview.heal;
     const dmg = hit ? preview.value : _effectDisplay(s, _vttSortDmgFormula(s, c));
     if (dmg) chips.push({ icon:'⚔️', val:dmg, color:'#ff6b6b', lbl:'Dégâts infligés' + (hit && preview.stat ? ' · ' + preview.stat : '') });
@@ -1258,7 +1271,7 @@ function _vttSpellChips(s, c, preview) {
     && s.ampMode !== 'deplacement'
     && !runes.includes('Protection');
   const protectionRestoreMode = getProtectionRestoreMode(s);
-  if (!(runes.includes('Protection') && runes.includes('Affliction') && !_isLac)
+  if (type !== 'regen' && !(runes.includes('Protection') && runes.includes('Affliction') && !_isLac)
       && (protectionRestoreMode === 'soin' || s.typeSoin || isAmpSupportHeal)) {
     const heal = preview?.value && preview.heal;
     const soin = heal ? preview.value : _effectDisplay(s, _vttSortSoinFormula(s, c));
@@ -1309,7 +1322,7 @@ function _vttSpellChips(s, c, preview) {
       || runes.includes('Durée') || (s.dureeBase && s.dureeBase >= 2)) {
     chips.push({ icon:'⏱️', val:`${calcSpellDuration(s)}t`, color:'#9ca3af', lbl:'Durée de l\'effet (tours)', dim:true });
   }
-  if (isClassic && (parseInt(s.cooldownTurns) || 0) > 0) {
+  if ((isClassic || path) && (parseInt(s.cooldownTurns) || 0) > 0) {
     chips.push({ icon:'↻', val:`${parseInt(s.cooldownTurns)}t`, color:'#fbbf24', lbl:'Temps de recharge en combat', dim:true });
   }
   return chips;
@@ -1321,7 +1334,7 @@ function _vttMsToggleSpell(id) { _msOpenSpell = String(_msOpenSpell) === String(
 // Ligne de sort compacte (refonte) : interrupteur Deck · icône teintée · nom +
 // badges · action + 2 effets · coût. Un clic déplie tout (effets/desc/MJ/runes).
 function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax, { options, slots, range, setPm, onStage, previews }) {
-  const runes = s.runes || [];
+  const runes = recipeRunes(s);
   const types = (Array.isArray(s.types) && s.types.length) ? s.types : (s.typeSoin ? ['defensif'] : (s.noyau ? ['offensif'] : []));
   const action = _vttSpellActionMode(s);
   const ACT = {
@@ -1335,7 +1348,7 @@ function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax, { options, slot
   const actual = previews.get(i);
   const chips = _vttSpellChips(s, c, actual);
   const primary = chips[0] || null;
-  const concentration = !!(s.concentration || runes.includes('Concentration'));
+  const concentration = s.runeV2?.effect !== 'reserve' && !!(s.concentration || runes.includes('Concentration'));
   const alwaysPrepared = isAlwaysPreparedSpell(s);
   const validationAllows = STATE.isAdmin || vs === 'ok';
   const deckAllows = deckHasRoomFor(s, c.deck_sorts, deckMax);
@@ -1378,7 +1391,9 @@ function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax, { options, slot
           data-char="${_esc(c.id)}" data-spell="${_esc(binding)}">${_msIco('target')} Lancer avec ${_esc(c.nom || 'ce personnage')}</button>` : '';
     const saving = actual?.suspended ? 'Sort suspendu · lancement gratuit' : reduced ? 'Réduction de l’équipement' : '';
     const reason = saving ? `<div class="vtt-ms-sp-detail"><span>Coût</span><b>${saving}</b></div>` : '';
-    expand = `<div class="vtt-ms-sp-x">${allChips}${reason}${s.effet ? `<p>${_esc(s.effet)}</p>` : ''}${s.mjNotes ? `<div class="vtt-ms-sp-mjn"><b>Note du MJ</b>${_esc(s.mjNotes)}</div>` : ''}${runeChips}${assign}${cast}</div>`;
+    const path = runeEffect(s);
+    const route = path ? [weaveText(s,id => CONDITION_BY_ID[id]?.label || id),pulseText(s.runeV2),path.help].filter(Boolean).join(' · ') : '';
+    expand = `<div class="vtt-ms-sp-x">${route ? `<p>${_esc(route)}</p>` : ''}${allChips}${reason}${s.effet ? `<p>${_esc(s.effet)}</p>` : ''}${s.mjNotes ? `<div class="vtt-ms-sp-mjn"><b>Note du MJ</b>${_esc(s.mjNotes)}</div>` : ''}${runeChips}${assign}${cast}</div>`;
   }
   const filterType = types.includes('offensif') ? 'off' : types.includes('defensif') ? 'def' : 'uti';
   return `<div class="vtt-ms-sp${open ? ' open' : ''}${s.actif ? ' on' : ''}" style="--tc:${typeCol}" data-name="${_esc(_norm([s.nom, acfg[0], ...runes, reagent?.nom].filter(Boolean).join(' ')))}" data-cat="${_esc(s.catId || '__none')}" data-type="${filterType}" data-actif="${s.actif || alwaysPrepared ? 1 : 0}">

@@ -3,6 +3,7 @@ import { charSession } from '../../shared/char-session.js';
 import { registerActions } from '../../core/actions.js';
 import { trySave } from '../../shared/crud.js';
 import { loadCollection, getCachedCollection, getCurrentAdventureId } from '../../data/firestore.js';
+import { readShopIndex } from '../../shared/shop-index.js';
 import { randomId } from '../../shared/ids.js';
 import { openModal, closeModal, pushModal, closeModalDirect, updateModalContent, confirmModal, promptModal, setModalCloseGuard, clearModalCloseGuard } from '../../shared/modal.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
@@ -13,23 +14,33 @@ import { loadDamageTypes } from '../../shared/damage-types.js';
 import { loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
 import { loadSpellMatrices, getMatrixSuggestions, getComboConfig } from '../../shared/spell-matrices.js';
 import { getArmorSetData, getMainWeapon } from './data.js';
-import { getEnabledSpellResources, getSpellSystemMode, loadSpellSystem, spellRuneCost } from '../../shared/spell-system.js';
+import { getEnabledSpellResources, getSpellSystemMode, loadSpellSystem, spellRuneCost, nextRunePrice, spellRuneQuote } from '../../shared/spell-system.js';
+import {
+  isRuneV2, recipeRunes, runePath, runeEffect, runePathsFor, runeRanks, RUNE_FAMILIES, LEGACY_RUNES, validRuneStep, pathRunes, runeWeave, forgeSpell,
+  runeWeaveIssue, isRuneSpecial, chooseRuneEffect, runeAddition, periodicHealingFormula, runeResourceIssue, runeRestoreLimit, runeTransferOnly,
+} from '../../shared/rune-forge.js';
+import { runeRoutePanel, runeModels, forgePathName } from './rune-view.js';
+import { canManipulateCondition, canWatchCondition, canExtendCondition, enchantRanks, runeConditionRank, runeStateIssue, runeStateNote, runeStateText } from '../../shared/rune-states.js';
+import { pulseDetails } from '../../shared/rune-pulses.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
 import { lsJson } from '../../shared/local-storage.js';
 import { pickImageFile } from '../../shared/image-upload.js';
 import { panZoomCropHTML, attachPanZoomCrop } from '../../shared/image-crop.js';
-import { resolveSpellModifierStat, usesArmorSetBonuses, usesSpellMastery, lightSpellRadius, getAfflictionMode, getProtectionModes, getProtectionRestoreMode, protectionSplitAllowed, isProtectionMultiMode, protectionRunesFor } from '../../shared/spell-runes.js';
-import { calculateInvocationDerivedStats, getPreparedInvocationActions, INVOCATION_ABILITIES, INVOCATION_DEFAULT_STATS, invocationStatModifier, normalizeInvocationSelection, normalizeInvocationStats } from '../../shared/invocation-stats.js';
-import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellCostText, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, _afflictionStateId } from './spells-calc.js';
+import { usesArmorSetBonuses, usesSpellMastery, lightSpellRadius, lightCarrierBonus, getAfflictionMode, afflictionSaveStat, getProtectionModes, getProtectionRestoreMode, protectionSplitAllowed, isProtectionMultiMode, protectionRunesFor } from '../../shared/spell-runes.js';
+import { attackParts } from '../../shared/spell-attack.js';
+import { hasRuneImpact } from '../../shared/spell-combos.js';
+import { calculateInvocationDerivedStats, calculateSummonStats, invocationAssignmentIssue, invocationBonusText, invocationsAllowedForSpell, getPreparedInvocationActions, INVOCATION_ABILITIES, INVOCATION_DEFAULT_STATS, invocationStatModifier, normalizeInvocationSelection, normalizeInvocationStats } from '../../shared/invocation-stats.js';
+import { setSpellCaches, setConditionsLibCache, getSpellMatricesCache, _SPELL_STAT_OPTIONS, _activeCombos, _runeCounts, _ampLength, _zoneCount, _zoneCellCount, ZONE_SHAPES, _autoSourceAfflictionDot, _autoSourceCA, _autoSourceDegats, _autoSourceDuree, _autoSourceEnchantDeg, _autoSourceSoin, _autoValHtml, _buildSortResume, _calcAfflictionDD, _calcAfflictionDot, _calcDrainPct, _calcEnchantDegats, _calcInvocationStats, _calcLaceration, _hasLaceration, _calcSortCibles, _calcSortDegats, _calcSortDeplacement, _calcSortDuree, _runeStateDuration, _calcSortSoin, _calcSortMana, _calcSortZone, _isLightSpell, _calcSortReduction, _autoSourceReduction, _getCurrentSpellChar, setSpellEntity, _getSortCA, _getSortTypes, _needsDureeBase, _readVisibleStatOverride, noyauTypesFor, spellCostText, spellVM, spellUid, ensureSpellIds, SPELL_COST_RESOURCES, spellCostRes, _afflictionStateId } from './spells-calc.js';
 import { ACTION_RUNE, computeSheetLines, renderSheetLines } from '../../shared/spell-sheet-lines.js';
-import { _calcChance, _calcConcentrationDD } from '../../shared/spell-math.js';
-import { RUNE_META, RUNE_GROUPS, spellEmblem, compositionCosts, runeStep, runeTotal, zoneDiagram } from './spell-composition.js';
+import { drainAmount, _calcChance, _calcConcentrationDD } from '../../shared/spell-math.js';
+import { impactForecast, RUNE_META, runeMeta, RUNE_GROUPS, spellEmblem, compositionCosts, recipeKey, runeStep, exchangeRune, runeCeilingReason, runeTotal, zoneDiagram } from './spell-composition.js';
+import { forecastHtml, forecastSource, changeForecastGoal, forecastVersion, comparisonHtml } from './spell-forecast.js';
 import { shouldTrackSpellStats } from '../../shared/spell-stats-policy.js';
 import { spellPlayChanges, spellPlayDiff, spellPlaySnapshot } from '../../shared/spell-validation.js';
 import { spellActivation, spellCastFacts, spellFacts, spellEffectLines } from './spell-facts.js';
 import { getRouteSub, setRouteSub } from '../../shared/route.js';
 import { captureViewContext, restoreViewContextAfterRender } from '../../shared/view-context.js';
-import { textColor } from '../../shared/format.js';
+import { textColor, signedNumber } from '../../shared/format.js';
 
 // Icône composée (« 🛡️💥 ») : classe qui réduit la police pour tenir dans la case.
 const _GRAPH = typeof Intl !== 'undefined' && Intl.Segmenter ? new Intl.Segmenter('fr', { granularity: 'grapheme' }) : null;
@@ -59,7 +70,7 @@ function _sortSheetState(s) {
     activeCombos:new Set(_activeCombos(s).map(combo => combo.id)),
     protMode:   s?.protectionMode || 'ca',
     protModes:  getProtectionModes(s || {}),
-    protSplit:  protectionSplitAllowed(s || {}),
+    protSplit:  !isRuneV2(s) && protectionSplitAllowed(s || {}),
     ampMode:    s?.ampMode || 'zone',
     deplMode:   _deplModeEdit || s?.deplacement?.mode || 'self',
     deplSwap:   _deplSwapEdit,
@@ -90,6 +101,7 @@ function _protLineCtx(l, s, c) {
 
 // Répartition courante des runes Protection (état d'édition, sans relire tout le DOM).
 function _protModesNow() {
+  if (_weave) return getProtectionModes(forgeSpell({},_weave));
   return getProtectionModes({
     runes: _buildRunesFromCounts(),
     types: [...(_sortTypesEdit || [])],
@@ -110,13 +122,28 @@ function buildLineCtx(lines, s, c) {
       case 'dmg':
         ctx.dmg = { value: _calcSortDegats(s, c), source: _autoSourceDegats(s, c), color: '#ff6b4a' };
         break;
-      case 'hit':
-        ctx.hit = { value:'1d20', text:true, source:s.toucherStat
-          ? (statShort(s.toucherStat) || 'Sans modificateur') : 'Caractéristique de l’arme', color:'#f4c430' };
+      case 'hit': {
+        const { hitFormula, touchKey, touchMod, touchBonus } = attackParts(s, c);
+        const source = [
+          touchKey ? `${statShort(touchKey)} ${touchMod < 0 ? '' : '+'}${touchMod}` : 'Sans modificateur',
+          touchBonus ? `Tenue ${touchBonus < 0 ? '' : '+'}${touchBonus}` : '',
+        ].filter(Boolean).join(' · ');
+        ctx.hit = { value:s.mjAutoHit ? 'Automatique' : hitFormula, text:true, source, color:'#f4c430' };
         break;
+      }
       case 'prot': {
-        if (l.drain) ctx.prot = { value: `Vol de vie ${Math.round(_calcDrainPct(s) * 100)}%`, text: true, source: 'Drain · limité à la frappe de base', color: '#ff5a7e' };
-        else if (l.reactiveShield) ctx.prot = { value: 'Bloque 1 attaque', text: true, source: 'Combo Bouclier réactif · sans bonus de CA', color: '#4f8cff' };
+        if (l.drain) {
+          const ratio = _calcDrainPct(s);
+          const base = attackParts(s,c,{includePower:false}).baseFormula;
+          const max = impactForecast(base,true)?.max;
+          ctx.prot = {
+            value:`${Math.round(ratio * 100)} % des PV retirés`, text:true,
+            source:s.runeV2?.effect === 'transfer' ? 'Sur l’allié le plus blessé à 3 cases' : 'Sur le lanceur',
+            limit:Number.isFinite(max) ? drainAmount(max,ratio,max) : null,
+            base, color:'#34d399',
+          };
+        } else if (l.reactiveShield) ctx.prot = { value: 'Bloque 1 attaque', text: true, source: 'Combo Bouclier réactif · sans bonus de CA', color: '#4f8cff' };
+        else if (s?.runeV2?.effect === 'double') ctx.prot = {value:`+${_runeCounts(s).Protection} CA`,text:true,source:'Sur toi si tu touches · 2 tours', color:'#4f8cff'};
         else ctx.prot = _protLineCtx(l, s, c);
         break;
       }
@@ -124,7 +151,7 @@ function buildLineCtx(lines, s, c) {
         ctx.soin = { value: _calcSortSoin(s, c), source: _autoSourceSoin(s, c), color: '#22c38e' };
         break;
       case 'regen':
-        ctx.regen = { value:`${s?.regenerationFormula || _calcRegenerationAuto(s)} / tour`, text:true, source:s.regenerationFormula ? 'Formule personnalisée' : 'Protection et Affliction combinées', color:'#22c38e' };
+        ctx.regen = { value:`${s?.regenerationFormula || _calcRegenerationAuto(s)} / tour`, text:true, source:isRuneV2(s) ? 'Vitalité et Durée' : s.regenerationFormula ? 'Formule personnalisée' : 'Protection et Affliction combinées', color:'#22c38e' };
         break;
       case 'summon': {
         const combo = _activeCombos(s).find(co => co.id === 'arme_invoquee');
@@ -145,7 +172,9 @@ function buildLineCtx(lines, s, c) {
           value: states.map(state => state.label).join(' · ') || 'État à choisir',
           text:true, source:`Sur un allié${left ? ' · ' + plural(left, 'rune') + ' disponible' + (left > 1 ? 's' : '') : ''}`,
           color: em?.color || '#e8b84b',
-          note: em?.desc ? _esc(em.desc) : '',
+          note: isRuneV2(s) ? _esc(states.map((state,i) =>
+            state.label+' : '+runeStateNote(s,state,i)
+          ).join(' / ')) : em?.desc ? _esc(em.desc) : '',
         };
         break;
       }
@@ -155,18 +184,20 @@ function buildLineCtx(lines, s, c) {
           const combo = _activeCombos(s).find(co => co.id === 'sentinelle');
           ctx.affl = { value:combo?.name, source:combo?.detail, text:true, color:'#d59866' };
         }
-        else if (am === 'dot') ctx.affl = { value: _calcAfflictionDot(s), source: s.afflictionDotFormula ? 'Formule personnalisée' : _autoSourceAfflictionDot(s), color: '#e8894b' };
+        else if (am === 'dot') {
+          const base = s.afflictionDotFormula ? 'Formule personnalisée' : _autoSourceAfflictionDot(s);
+          ctx.affl = { value:_calcAfflictionDot(s), source:`${base} · sauvegarde ${_afflictionSaveLabel(s)}`, color:'#e8894b' };
+        }
         else if (am === 'etat') {
           // Nom + effet de l'état infligé (crucial pour les joueurs qui lisent le sort).
           const id = _afflictionStateId(s);
           const meta = id ? _spellConditionMeta(id, { label: s.afflictionEtatLabel, icon: s.afflictionEtatIcon }) : null;
-          const dd = _calcAfflictionDD(s);
           ctx.affl = {
             value: meta ? `${meta.icon || ''} ${meta.label}${id === 'faiblesse' ? ` ${s?.noyau || '(élément du sort)'}` : ''}`.trim() : 'État à choisir',
             text: true,
-            source: `Sur échec à la sauvegarde · DD ${dd}`,
+            source: `Sur échec à la sauvegarde · ${_afflictionSaveLabel(s, meta)}`,
             color: meta?.color || '#a855f7',
-            note: meta?.desc ? _esc(meta.desc) : '',
+            note: _esc([meta && isRuneV2(s) && runeStateText(s,meta),meta?.desc].filter(Boolean).join(' · ')),
           };
         }
         else ctx.affl = { value: `CA cible −${_calcLaceration(s)?.reduction || 0}`, text: true, source: 'Lacération · frappe l’attaque de base', color: '#ff5a7e' };
@@ -195,7 +226,7 @@ function buildLineCtx(lines, s, c) {
       }
       case 'light': {
         ctx.light = { value: `Lumière · rayon ${lightSpellRadius(s || {})} cases`, text: true,
-          source: 'Au lancement : posée au sol, ou sur un token (+3 m d’éclairage) · tant que la concentration tient · +2 cases / Amplification',
+          source: s.runeV2?.balance ? `Au sol ou +${lightCarrierBonus(s)} cases d’éclairage sur un pion` : 'Au lancement : posée au sol, ou sur un token (+3 m d’éclairage) · tant que la concentration tient · +2 cases / Amplification',
           color: '#f9d71c' };
         break;
       }
@@ -218,8 +249,8 @@ function buildLineCtx(lines, s, c) {
         ctx.disp = { value: hasZone ? `×${total} zones` : `${total} cibles`, text: true, source: hasZone ? 'Dispersion · répète la zone (dégâts pleins par pose)' : 'Dispersion · cibles distinctes', color: '#a855f7' };
         break;
       }
-      case 'trig': { const ab = (_actionModeEdit || s?.actionMode) === 'action_bonus'; ctx.trig = { value: ab ? 'Action bonus' : 'Réaction', text: true, source: ab ? 'Pendant son tour' : 'Hors de son tour · ouvre les combos de Réaction', color: ab ? '#22c38e' : '#ec4899' }; break; }
-      case 'inv':   ctx.inv   = { value: `${counts.Invocation || 1} créature${(counts.Invocation || 1) > 1 ? 's' : ''}`, text: true, source: 'Choix au lancement · bibliothèque perso', color: '#a16207' }; break;
+      case 'trig': { const ab = (s?.actionMode || _actionModeEdit) === 'action_bonus'; ctx.trig = { value: ab ? 'Action bonus' : 'Réaction', text: true, source: ab ? 'Pendant son tour' : 'Hors de son tour · ouvre les combos de Réaction', color: ab ? '#22c38e' : '#ec4899' }; break; }
+      case 'inv':   ctx.inv   = { value: `${counts.Invocation || 1} créature${(counts.Invocation || 1) > 1 ? 's' : ''}`, text: true, source: s.invocation?.mode === 'spirit' ? 'Esprit autonome' : 'Choix au lancement · bibliothèque perso', color: '#a16207' }; break;
       case 'mods':  ctx.mods  = { chipLabels: _forgeModifiers(s) }; break;
     }
   }
@@ -264,6 +295,8 @@ let _sortsNavOrder = [];          // ordre d'affichage : navigation ‹ › de l
 let _sortsNavCharId = null;       // perso auquel appartient _sortsNavOrder
 let _sortsLastCanEdit = false;    // droit d'édition du dernier rendu (mises à jour ciblées)
 let _runeCountsEdit = {};
+let _runeHistory = { past:[], future:[], exchange:'' };
+let _weave = null; // null = forge d’origine ou sort classique
 let _sortTunedEdit = new Set();   // ids des lignes de la fiche dont le tiroir « régler » est ouvert
 let _sortAllowedNoyauIds = null;
 let _noyauIdsEdit = [];   // noyaux élémentaires sélectionnés (multi). [0] = primaire (compat soin/suggestions/VTT).
@@ -413,7 +446,7 @@ function _spellCostHtml(s, pmDelta = 0) {
 function _spellRecipeKey(s) {
   if (s?.designMode === 'classic') return `classic|${s?.id || s?.nom || ''}`;
   const runeCounts = new Map();
-  _displayRunes(s?.runes || []).forEach(r => runeCounts.set(r, (runeCounts.get(r) || 0) + 1));
+  _displayRunes(recipeRunes(s)).forEach(r => runeCounts.set(r, (runeCounts.get(r) || 0) + 1));
   const runes = [...runeCounts.entries()]
     .sort(([a], [b]) => a.localeCompare(b, 'fr', { sensitivity: 'base' }))
     .map(([name, count]) => `${_norm(name)}:${count}`);
@@ -426,6 +459,10 @@ function _spellRecipeKey(s) {
 
 function _spellCompareKey(s, index) {
   return s?.id || `legacy:${index}:${_norm(s?.nom || '')}:${_spellRecipeKey(s)}`;
+}
+
+function _afflictionSaveLabel(s, state = _spellConditionMeta(_afflictionStateId(s))) {
+  return `${statShort(afflictionSaveStat(s, state))} DD ${_calcAfflictionDD(s) ?? 11}`;
 }
 
 function _spellConditionMeta(id, fallback = {}) {
@@ -709,7 +746,7 @@ export function renderCharDeck(c, canEdit) {
       const hay = _norm([
         s.nom || '', s.effet || '', s.noyau || '', s.mjNotes || '', catName,
         ...noyauTypesFor(s).map(t => t.label || t.nom || ''),
-        ...(s.runes || []),
+        ...(recipeRunes(s)),
       ].join(' '));
       if (!hay.includes(search)) return false;
     }
@@ -721,7 +758,7 @@ export function renderCharDeck(c, canEdit) {
       if (typeFlt === 'defensif'   && !types.includes('defensif')) return false;
       if (typeFlt === 'utilitaire' && !(types.includes('utilitaire') && !types.includes('offensif') && !types.includes('defensif'))) return false;
     }
-    if (runeFlt && !_displayRunes(s.runes || []).includes(runeFlt)) return false;
+    if (runeFlt && !_displayRunes(recipeRunes(s)).includes(runeFlt)) return false;
     if (noyFlt && !noyauTypesFor(s).some(t => _noyauFilterKey(t) === noyFlt)) return false;
     return true;
   };
@@ -899,7 +936,7 @@ function _renderSortsMenu(allSorts, cats, pmDelta, order) {
     if (t.includes('offensif')) usedTypes.add('offensif');
     if (t.includes('defensif')) usedTypes.add('defensif');
     if (t.includes('utilitaire') && !t.includes('offensif') && !t.includes('defensif')) usedTypes.add('utilitaire');
-    _displayRunes(s.runes || []).forEach(r => usedRunes.add(r));
+    _displayRunes(recipeRunes(s)).forEach(r => usedRunes.add(r));
     noyauTypesFor(s).forEach(nt => {
       const k = _noyauFilterKey(nt);
       if (k && !usedNoyaux.has(k)) usedNoyaux.set(k, nt);
@@ -1317,6 +1354,8 @@ function _toggleLibraryPanel(panel) {
 // états, Protection, cibles, zone, déplacement, durée, DD… Une ligne de la liste
 // en affiche les premières ; les pastilles `dim` sont secondaires.
 function _spellEffectChips(s, c) {
+  if (isRuneSpecial(s)) return [{icon:'✦',val:runeEffect(s).name,
+    lbl:forgePathName(s,id => _conditionsLibCache?.find(c => c.id === id)?.label || id)}];
   const runesAll = s.runes || [];
   const isClassic = s.designMode === 'classic';
   const types    = _getSortTypes(s);
@@ -1325,16 +1364,6 @@ function _spellEffectChips(s, c) {
   const nbAmp    = runesAll.filter(r => r === 'Amplification').length;
   const activeIds = new Set(_activeCombos(s).map(co => co.id));
 
-
-  // Stat de dégâts du sort : override explicite > arme, sauf « aucune ».
-  const mainP   = getMainWeapon(c);
-  const statKey = resolveSpellModifierStat(s, 'degatsStat', mainP.statAttaque || mainP.toucherStat || 'force');
-  const statVal = statKey ? (c?.stats?.[statKey] || 8) + (c?.statsBonus?.[statKey] || 0) : 10;
-  const statMod = statKey ? Math.floor((Math.min(22, statVal) - 10) / 2) : 0;
-  const statLbl = statKey
-    ? ({ force:'For', dexterite:'Dex', intelligence:'Int', constitution:'Con', sagesse:'Sag', charisme:'Cha' }[statKey] || statKey.slice(0,3))
-    : '';
-  const statModS = statMod >= 0 ? `+${statMod}` : `${statMod}`;
 
   // ── Détection des modes "sans dégâts d'impact" ─────────────────────
   const hasEnchant    = runesAll.includes('Enchantement');
@@ -1349,24 +1378,15 @@ function _spellEffectChips(s, c) {
   // la CA des ennemis qu'il touche). Miroir de la logique VTT (isEnchantEtat).
   const isPortedLaceration = isLaceration && hasEnchant && enchantMode === 'etat' && !runesAll.includes('Invocation');
   const hasAfflictionDebuff = hasAffliction && afflictionMode !== 'laceration';
-  // Enchantement-only : pas de dégâts d'impact si pas de degats explicite
-  const isEnchantOnly = hasEnchant && !((s.degats || '').trim());
-  // Modes Toucher / Déplacement : buff pur sur allié, JAMAIS de dégâts d'impact
-  // (même si un degats résiduel traîne d'un ancien mode Dégâts).
-  const enchantBuffOnly = hasEnchant && (enchantMode === 'toucher' || enchantMode === 'deplacement');
-  // Affliction = jamais d'impact (comme défini côté VTT)
-  // Déplacement (Amplification mode déplacement) = jamais de dégâts.
-  // Invocation = le sort invoque une créature (qui a ses propres dégâts) — pas d'impact du lanceur.
-  const suppressImpactDmg = activeIds.has('coup_chance') || isEnchantOnly || enchantBuffOnly || hasAfflictionDebuff || s.ampMode === 'deplacement' || runesAll.includes('Invocation');
+  const impact = isClassic ? s.classicEffect === 'damage' || (!s.classicEffect && types.includes('offensif')) : hasRuneImpact(s, activeIds);
 
   // Chips clés pour la ligne compacte
   const chips = [];
+  if (isRuneV2(s) && recipeRunes(s).includes('Écho')) chips.push({icon:'↻',val:'Écho 50 %',lbl:'Une fois sur la première cible touchée'});
 
   // ── 1. Dégâts d'impact (offensif, OU Lacération qui frappe toujours) ──
-  if ((types.includes('offensif') || isLaceration) && !suppressImpactDmg) {
-    const degBase = _calcSortDegats(s, c);
-    let val = degBase;
-    if (!isClassic && statMod !== 0) val += ` · ${statLbl}${statModS}`;
+  if (impact) {
+    const val = _calcSortDegats(s, c);
     chips.push({ icon:'⚔️', val, color:'#ff6b6b', lbl:'Dégâts infligés' });
   }
 
@@ -1458,21 +1478,25 @@ function _spellEffectChips(s, c) {
   }
 
   // ── 4. Protection (CA ou Soin) ──
-  if (nbProt > 0) {
+  if (runeEffect(s)?.kind === 'summon') {
+    const n = runesAll.filter(r => r === 'Invocation').length || 1;
+    const label = s.runeV2.effect === 'conjure' ? 'Arme invoquée' : plural(n,
+      isSentinelle ? 'sentinelle' : s.invocation?.mode === 'spirit' ? 'esprit' : 'créature');
+    chips.push({ icon:'✦', val:label, lbl:runeEffect(s).help });
+  } else if (nbProt > 0) {
     if (activeIds.has('regeneration')) {
       const dice = nbProt + runesAll.filter(r => r === 'Affliction').length;
       chips.push({ icon:'💚', val: `${(s.regenerationFormula || '').trim() || `${dice}d4`}/t`, color:'#22c38e', lbl:'Soin par tour (Régénération)' });
+    } else if (s.runeV2?.effect === 'double') {
+      chips.push({icon:'🛡️',val:`+${nbProt} CA`,lbl:'2 tours pour le lanceur si la frappe touche'});
+    } else if (activeIds.has('drain')) {
+      const pct = Math.round(_calcDrainPct(s) * 100);
+      chips.push({ icon:'🩸', val: `${s.runeV2?.effect === 'transfer' ? 'Transfusion' : 'Drain'} ${pct}%`, color:'#ff6b6b', lbl:s.runeV2?.effect === 'transfer' ? 'Soigne l’allié le plus blessé dans les 3 cases, hors lanceur' : 'Soigne le lanceur, dans la limite de la frappe de base' });
     } else [...new Set(getProtectionModes(s))].forEach(mode => {
     if (mode === 'reduction') {
       chips.push({ icon:'🪨', val:`−${_calcSortReduction(s).value}/coup`, color:'#a16207', lbl:'Réduction de dégâts (Protection)' });
     } else if (mode === 'soin') {
-      if (activeIds.has('drain')) {
-        const pct = Math.round(_calcDrainPct(s) * 100);
-        chips.push({ icon:'🩸', val: `Drain ${pct}%`, color:'#ff6b6b', lbl:'Vol de vie : % des dégâts rendus au lanceur (Drain)' });
-      } else {
-        const soinBase = _calcSortSoin(s, c);
-        chips.push({ icon:'💚', val: soinBase, color:'#22c38e', lbl:'Soin' });
-      }
+        chips.push({ icon:'💚', val:_calcSortSoin(s,c), color:'#22c38e', lbl:'Soin' });
     } else if (mode === 'mana') {
       chips.push({ icon:'💙', val: `${_calcSortMana(s, c)} PM`, color:'#8b5cf6', lbl:'Régénération de PM' });
     } else {
@@ -1483,7 +1507,7 @@ function _spellEffectChips(s, c) {
       }
     }
     });
-  } else if (types.includes('defensif') && nbAmp > 0 && s.ampMode !== 'deplacement') {
+  } else if (!isRuneV2(s) && !impact && types.includes('defensif') && nbAmp > 0 && s.ampMode !== 'deplacement') {
     const soinBase = _calcSortSoin(s, c);
     chips.push({ icon:'💚', val: soinBase, color:'#22c38e', lbl:'Soin' });
   }
@@ -1491,8 +1515,8 @@ function _spellEffectChips(s, c) {
   // ── 5. Cibles / zone / déplacement / durée ──
   if (nbCibles > 1) chips.push({ icon:'🎯', val:`×${nbCibles}`, color:'#4f8cff', lbl:'Nombre de cibles', dim:true });
   const zone  = _calcSortZone(s);
-  if (zone)  chips.push({ icon:'📐', val:`${zone.w}×${zone.h}c`, color:'#b47fff', lbl:'Zone d\'effet (cases)', dim:true });
-  if (_isLightSpell(s)) chips.push({ icon:'💡', val:`${lightSpellRadius(s)}c`, color:'#f9d71c', lbl: 'Lumière posée au sol ou sur un token (+3 m d’éclairage)', dim:true });
+  if (zone)  chips.push({ icon:'📐', val:`${zone.count > 1 ? zone.count + " × " : ""}${zone.w}×${zone.h}c`, color:'#b47fff', lbl:'Zone d\'effet (cases)', dim:true });
+  if (_isLightSpell(s)) chips.push({ icon:'💡', val:`${lightSpellRadius(s)}c`, color:'#f9d71c', lbl: s.runeV2?.balance ? `Au sol ou +${lightCarrierBonus(s)} cases d’éclairage sur un pion` : 'Lumière posée au sol ou sur un token (+3 m d’éclairage)', dim:true });
   const depl  = _calcSortDeplacement(s);
   if (depl) {
     const dIcon = depl.mode === 'self' ? '🏃' : depl.mode === 'pull' ? '↙' : '↗';
@@ -1507,17 +1531,16 @@ function _spellEffectChips(s, c) {
   // Durée : affichée uniquement pour les sorts persistants
   if (_needsDureeBase(s)) {
     const duree = _calcSortDuree(s);
-    if (duree) chips.push({ icon:'⏱️', val:`${duree}t`, color:'#9ca3af', lbl:'Durée de l\'effet (tours)', dim:true });
+    if (duree) chips.push({ icon:'⏱️', val:_runeStateDuration(s) || `${duree}t`, color:'#9ca3af', lbl:'Durée de l\'effet (tours)', dim:true });
   }
-  if (isClassic && (parseInt(s.cooldownTurns) || 0) > 0) {
+  if ((isClassic || isRuneV2(s)) && (parseInt(s.cooldownTurns) || 0) > 0) {
     chips.push({ icon:'↻', val:`${parseInt(s.cooldownTurns)}t`, color:'#fbbf24', lbl:'Temps de recharge en combat', dim:true });
   }
 
   // ── 6. Pill JS sauvegarde pour Affliction (info utile au combat) ──
   // (Pas de JS en branche Lacération : c'est une frappe + réduction de CA.)
   if (hasAfflictionDebuff && !activeIds.has('regeneration') && !activeIds.has('sentinelle')) {
-    const dd = _calcAfflictionDD(s) ?? 11;
-    chips.push({ icon:'🛡', val:`DD ${dd}`, color:'#ef4444', lbl:'Jet de sauvegarde de la cible pour résister', dim:true });
+    chips.push({ icon:'🛡', val:_afflictionSaveLabel(s), color:'#ef4444', lbl:'Jet de sauvegarde de la cible pour résister', dim:true });
   }
 
   // ── Combo Sort suspendu : pill explicite (stocké au cast, déclenché hors-tour) ──
@@ -1635,7 +1658,7 @@ function _renderSpellSheet(s, i, c, canEdit) {
   const facts = spellFacts(s, c, pmDelta);
   const nts = noyauTypesFor(s);
   const runeCounts = {};
-  _displayRunes(s.runes || []).forEach(r => { runeCounts[r] = (runeCounts[r] || 0) + 1; });
+  _displayRunes(recipeRunes(s)).forEach(r => { runeCounts[r] = (runeCounts[r] || 0) + 1; });
   const runeMetas = RUNE_META.filter(rm => runeCounts[rm.nom] > 0);
   const tag = (color, label, title = '') => `<span class="cs-grim-tag" style="--c:${color}"${title ? ` title="${_esc(title)}"` : ''}>${label}</span>`;
   const composition = [
@@ -1645,7 +1668,7 @@ function _renderSpellSheet(s, i, c, canEdit) {
     ...runeMetas.map(rm => tag(rm.color, `${rm.icon} ${_esc(rm.nom)}${runeCounts[rm.nom] > 1 ? ` ×${runeCounts[rm.nom]}` : ''}`, rm.effet || '')),
   ].join('');
   const cat = cats.find(ct => ct.id === s.catId);
-  const hasInvocation = (s.runes || []).includes('Invocation');
+  const hasInvocation = s.runeV2?.balance ? s.runeV2.effect === 'summon' : (s.runes || []).includes('Invocation');
   // data-scroll-key : le défilement interne de la fiche survit aux re-rendus.
   return `<aside class="cs-grim-sheet" aria-label="Fiche du sort ${_esc(s.nom || '')}" data-sort-idx="${i}">
     <div class="sheet-reader" data-scroll-key="cs-grim-sheet-${_esc(String(s.id || i))}">
@@ -1977,7 +2000,8 @@ function _forgeModifiers(s) {
   const dc = _calcConcentrationDD(s);
   return {
     Chance:combos.has('coup_chance') ? 'Chance · relance sur échec'
-      : chance ? `Critique ${chance.rc}–20${chance.capped ? ' · plafond atteint' : ''}` : '',
+      : s.runeV2?.effect === 'enchant' ? 'Chance · bonus transmis à l’allié'
+      : s.runeV2?.balance && s.runeV2.effect === 'summon' && chance ? `Toucher +${2 * _runeCounts(s).Chance} par créature` : chance ? `Critique ${chance.rc}–20${chance.capped ? ' · plafond atteint' : ''}` : '',
     Concentration:combos.has('sort_suspendu') ? 'Sort suspendu · sans maintien'
       : dc ? `Concentration · sauvegarde SAG DD ${dc}` : '',
   };
@@ -1992,7 +2016,364 @@ function _spellRuneLimit() {
 
 // On garde les onze commandes montées, y compris au dernier emplacement :
 // un ajout ne remplace ni la cible du deuxième clic ni le focus du clavier.
+// Des intentions simples, chacune réalisable dès la première rune débloquée.
+
+const _forgeLimit = () => STATE.isAdmin || _itemEditCtx ? Infinity : _spellRuneLimit();
+const _lightCore = () => _isLightSpell({noyauTypeId:_noyauIdsEdit[0],runes:['Concentration']});
+const _canCompose = runes => validRuneStep(runes, {matrices:getSpellMatricesCache(),light:_lightCore(),previous:_weave?.effect});
+
+function _runeV2Draft(s, w = _weave) {
+  if (!w) return s;
+  return forgeSpell({
+    ...s,
+    costResource:s.costResource || _editCostResId(),
+    cooldownTurns:_classicInt('rv-recharge',0,0,10),
+  }, w);
+}
+
+// Le prix dépend des mêmes choix que le lancement, pas du nom ni du texte.
+// Ne pas relire la fiche entière sur le survol de chaque rune.
+function _pricingDraft(counts, costResource, hasCore, selected = _weave) {
+  const runes = _buildRunesFromCounts(counts);
+  const effect = chooseRuneEffect(runes,selected.effect,getSpellMatricesCache());
+  return _runeV2Draft({
+    noyau:hasCore ? 'core' : '', costResource,
+    actionMode:_actionModeEdit,
+    portee:_classicInt('s-portee',0,0,50),
+    deplacement:_deplPayload(_deplModeEdit || 'self'),
+  },{...selected,effect,runes});
+}
+
+function _forgeKey(counts, resource, draft) {
+  const key = recipeKey(_noyauIdsEdit,counts,resource);
+  return draft ? JSON.stringify([key,draft.runeV2.effect,draft.actionMode,draft.portee,draft.cooldownTurns]) : key;
+}
+
+function _routeIssue(s) {
+  const lib = _conditionsLibCache || [];
+  const lookup = id => lib.find(c => c.id === id);
+  const rule = runeWeaveIssue({...s,pm:_forgePrice(_runeCountsEdit,_editCostResId(),!!s.noyau).vm.pm},{
+    matrices:getSpellMatricesCache(),limit:_forgeLimit(),
+    stateCost:id => conditionSpellRunes(lookup(id)),light:_isLightSpell(s),
+  });
+  if (rule) return rule;
+  const w = s.runeV2;
+  if (w.balance && w.effect === 'summon') {
+    return invocationAssignmentIssue(_spellLibrary(),s.invocation,_runeCounts(s).Invocation);
+  }
+  if (w.state && !lookup(w.state)) return 'L’état surveillé est introuvable.';
+  if (w.state && !canWatchCondition(w,lookup(w.state))) return 'Cet état empêche le porteur de réagir. Surveille plutôt sa disparition.';
+  if (w.condition && !canManipulateCondition(lookup(w.condition),w.effect)) return 'Choisis un état disponible pour ce sort.';
+  if (w.effect === 'weaken' && s.afflictionMode === 'etat' && !s.afflictionEtatId) return 'Choisis un état à infliger.';
+  if (w.effect === 'enchant' && !s.enchantEtatId) return 'Choisis un état à transmettre.';
+  const states = w.effect === 'enchant' ? s.enchantEtatIds.map(lookup)
+    : w.effect === 'cleanse' ? [lookup(w.condition)]
+      : w.effect === 'weaken' && s.afflictionMode === 'etat' ? [lookup(s.afflictionEtatId)] : [];
+  const issue = runeStateIssue(s,states,conditionSpellRunes);
+  if (issue) return issue;
+  if (_runeCountsEdit.Sacrifice && (!getEnabledSpellResources().includes('pv') || _forgeOverride() === 0)) return 'Sacrifice exige un paiement en PV.';
+  return '';
+}
+
+function _routeReady() {
+  if (!_weave) return true;
+  const issue = _routeIssue(_buildSortFromDOM());
+  if (!issue) return true;
+  showNotif(issue,'warning');
+  _setForgePane('sheet');
+  const field = document.getElementById(_weave.runes.length ? 'rv-route' : 'fc-recipe');
+  field?.scrollIntoView({block:'nearest'});
+  field?.focus({preventScroll:true});
+  return false;
+}
+
+function _pickRoute(effect) {
+  if (!_weave || !runePath(effect) || (effect === 'light' && !_lightCore())) return;
+  const from = _weave.runes;
+  const options = runePathsFor(from,getSpellMatricesCache(),_forgeLimit(),_lightCore());
+  const path = options.find(p => p.id === effect);
+  if (from.length && !path) return;
+  const runes = from.length ? [...from,...path.missing] : pathRunes(effect);
+  if (runes.length > _forgeLimit()) return;
+  const next = runeWeave({ ..._weave,effect,runes });
+  _recordRuneChange({counts:runeRanks(runes),weave:next});
+  _forgeHint(null);
+  document.getElementById('fc-effects')?.scrollTo({top:0});
+}
+
+function _tuneRoute(el) {
+  if (!_weave) return;
+  const key = el.dataset.field;
+  const val = key === 'threshold' ? Number(el.value) : el.value;
+  const next = { ..._weave,[key]:val };
+  if (next.trigger === 'lost' && next.gate === 'state') next.gate = 'always';
+  if (key === 'condition') {
+    const state = _conditionsLibCache?.find(c => c.id === val);
+    next.runes = runeConditionRank(next,conditionSpellRunes(state));
+    if (next.runes.length > _forgeLimit()) {
+      el.value = _weave.condition || '';
+      showNotif('Pas assez d’emplacements pour cet état. Retire une autre rune.','info');
+      return;
+    }
+  }
+  _recordRuneChange({counts:runeRanks(next.runes),weave:runeWeave(next)});
+  document.querySelector(`#rv-route [data-field="${key}"]`)?.focus({preventScroll:true});
+}
+
+function _applyWeaveSettings() {
+  const projection = forgeSpell({actionMode:_actionModeEdit},_weave);
+  _sortTypesEdit = new Set(projection.types);
+  _protModeEdit = projection.protectionMode;
+  _protModesEdit = [];
+  if (_weave.effect === 'move') _deplModeEdit ||= 'self';
+  document.getElementById('s-prot-mode').value = _protModeEdit;
+  document.getElementById('s-amp-mode').value = projection.ampMode;
+  const aff = document.getElementById('s-affliction-mode');
+  if (projection.afflictionMode === 'laceration') aff.value = 'laceration';
+  else if (aff.value === 'laceration') aff.value = 'dot';
+}
+
+// Comparer les résultats possibles avec les vrais rangs de la composition,
+// y compris les paliers définis par le MJ pour le noyau sélectionné.
+function _routeHelp(s,id) {
+  const ranks = runeRanks(s.runeV2.runes);
+  switch (id) {
+    case 'drain':
+    case 'transfer': {
+      const rate = Math.round(_calcDrainPct(s)*100);
+      return id === 'drain' ? `Récupère ${rate} % des PV retirés à la cible.`
+        : `Rends ${rate} % des PV retirés à l’allié le plus blessé à 3 cases de toi, sauf toi.`;
+    }
+    case 'double': return `Si tu touches, gagne +${ranks.Protection} CA pendant 2 tours. Non cumulable.`;
+    case 'lacerate': return `Frappe et retire ${ranks.Affliction} CA à la cible pendant 2 tours.`;
+    case 'guard': return `${_getSortCA({...s,ca:'',protectionMode:'ca'})}. Rend l’allié plus difficile à toucher.`;
+    case 'resist': return `Réduit chaque coup de ${_calcSortReduction({...s,protectionMode:'reduction'}).value} dégâts, sans descendre sous 1.`;
+    case 'weaken': if (ranks.Puissance) return `Si la cible rate sa sauvegarde (DD ${_calcAfflictionDD(s)}), elle subit ${_calcAfflictionDot(s)} dégâts par tour.`;
+      break;
+  }
+  return runePath(id).help;
+}
+
+function _syncRoute(s) {
+  const root = document.getElementById('rv-route');
+  if (!root || !isRuneV2(s)) return;
+  const path = runeEffect(s);
+  const old = root.querySelector('.rv-possible');
+  const lib = _conditionsLibCache || [];
+  const states = {
+    watch:lib.filter(c => canWatchCondition(s.runeV2,c)).map(c => [c.id,c.label || c.id]),
+    alter:lib.filter(c => canManipulateCondition(c,s.runeV2.effect)).map(c => {
+      const n = conditionSpellRunes(c);
+      return [c.id,(c.label || c.id) + (n > 1 ? ` · ${n} runes` : '')];
+    }),
+  };
+  root.hidden = !s.runeV2.runes.length;
+  root.innerHTML = runeRoutePanel(s,{help:id => _routeHelp(s,id),matrices:getSpellMatricesCache(),limit:_forgeLimit(),states,light:_lightCore(),issue:_routeIssue(s)});
+  const details = root.querySelector('.rv-possible');
+  if (old?.open && details && old.dataset.effect === _weave.effect) details.open = true;
+  if (details) details.dataset.effect = _weave.effect;
+  const cls = document.getElementById('rv-type');
+  if (cls) cls.textContent = path ? ({offensif:'Offensif',defensif:'Soutien',utilitaire:'Utilitaire'})[s.types[0]] : 'Forge II';
+  document.getElementById('s-duree-base').closest('label').hidden = (_weave.balance && !STATE.isAdmin) || !path || isRuneSpecial(s) || !_needsDureeBase(s);
+  const save = document.getElementById('s-depl-save-dc');
+  if (save) save.readOnly = !!_weave.balance && !STATE.isAdmin;
+  const self = s.targetSelf && (isRuneSpecial(s) || ['move','conjure'].includes(_weave.effect));
+  document.getElementById('s-portee').disabled = !!self;
+  const recharge = document.getElementById('rv-recharge');
+  recharge.min = _weave.effect === 'mana' ? 2 : 0;
+  recharge.placeholder = _weave.effect === 'mana' ? '2' : '0';
+}
+
+function _weaveLines(s) {
+  if (isRuneV2(s) && (!runeEffect(s) || isRuneSpecial(s))) return [];
+  const lines = computeSheetLines(_sortSheetState(s));
+  if (!isRuneV2(s)) return lines;
+  const path = runeEffect(s);
+  for (const l of lines) {
+    if (['protMode','ampMode'].includes(l.segment?.key)) l.segment = null;
+    if (l.id === 'affl' && l.segment) {
+      if (_hasLaceration(s)) l.segment = null;
+      else l.segment.opts = l.segment.opts.filter(([v]) => v !== 'laceration');
+    }
+    if (l.id === 'trig' && path.reaction) l.segment = null;
+    if (l.id === 'prot' && ['double','mana'].includes(s.runeV2.effect)) l.override = null;
+    if (l.id === 'prot' && ['heal','mana'].includes(s.runeV2.effect)) l.title = 'Vitalité';
+    if (l.id === 'amp' && s.runeV2.effect === 'move') l.title = 'Mobilité';
+    if (l.id === 'prot' && s.runeV2.effect === 'transfer') l.title = 'Transfusion';
+    if (s.runeV2.balance) {
+      if (l.id === 'regen') l.override = null;
+      if (!STATE.isAdmin) {
+        if (l.override?.fieldId) l.override = (l.override.statId || l.override.toucherId) ? { ...l.override,statOnly:true } : null;
+        if (l.id === 'ench') l.slots = [];
+      }
+    }
+  }
+  return path.kind === 'summon' ? lines.filter(l => l.slot !== 'zone' && l.slot !== 'prot') : lines;
+}
+
+const RUNE_STARTS = {
+  strike: { label:'Frapper', rune:'Puissance', type:'offensif', hint:'Un dé supplémentaire' },
+  area:   { label:'Viser une zone', rune:'Amplification', type:'offensif', amp:'zone', hint:'Une ligne de trois cases' },
+  heal:   { label:'Soigner', rune:'Protection', type:'defensif', protection:'soin', hint:'Rendre des PV' },
+  guard:  { label:'Protéger', rune:'Protection', type:'defensif', protection:'ca', hint:'Renforcer la CA' },
+  dot:    { label:'Affaiblir', rune:'Affliction', type:'utilitaire', affliction:'dot', hint:'Dégâts à chaque tour' },
+  move:   { label:'Se déplacer', rune:'Amplification', type:'utilitaire', amp:'deplacement', hint:'Déplacement personnel' },
+};
+
+function _runeStartsHtml() {
+  if (!_spellRuneLimit() && !STATE.isAdmin && !_itemEditCtx) return '<p>Ton personnage n’a pas encore débloqué de rune.</p>';
+  if (_weave) return runeModels({
+    matrices:getSpellMatricesCache(),limit:_forgeLimit(),light:_lightCore(),library:_runeHistory.library,
+    price:(effect,runes) => _forgePrice(runeRanks(runes),_editCostResId(),true,{effect,runes}).label,
+  });
+  const items = Object.entries(RUNE_STARTS).map(([id, choice]) => {
+    const rune = RUNE_META.find(r => r.nom === choice.rune);
+    const price = _forgePrice({ [rune.nom]:1 }, _editCostResId(), true);
+    return `<button type="button" class="fc-start" data-action="_runeStart" data-kind="${id}" style="--c:${rune.color}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${rune.path}"/></svg>
+      <span><b>${choice.label}</b><small>${choice.hint}</small></span><em>${_esc(price.label)}</em>
+    </button>`;
+  }).join('');
+  return `<p>Pars d’un modèle ou compose librement. Prix pour un noyau et une rune.</p>
+    <div class="fc-starts">${items}</div>`;
+}
+
+function _runeStart(id) {
+  const choice = RUNE_STARTS[id];
+  if (!choice || runeTotal(_runeCountsEdit) || (!_spellRuneLimit() && !STATE.isAdmin && !_itemEditCtx)) return;
+  const settings = _runeSettings();
+  if (choice.protection) {
+    settings.protection = choice.protection;
+    settings.split = [];
+  }
+  if (choice.amp) {
+    settings.amp = choice.amp;
+    settings.depl = choice.amp === 'deplacement' ? 'self' : null;
+  }
+  if (choice.affliction) settings.affliction = choice.affliction;
+  _recordRuneChange({ counts:{ [choice.rune]:1 }, types:[choice.type], settings });
+  _forgeHint(null);
+  if (!document.getElementById('s-noyau')?.value) {
+    _setForgePane('compose');
+    document.getElementById('cs-els')?.scrollIntoView({ block:'nearest' });
+  }
+}
+
+function _runePlanHtml() {
+  const rewind = (step, desc, path) => `<button type="button" class="fc-history" data-action="_runeTime" data-step="${step}"
+    aria-label="${desc}" title="${desc}" disabled>
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>
+  </button>`;
+  return `<section class="fc-plan">
+    <div class="zt">
+      <h3>Composition</h3>
+      <span class="fc-history-pair">
+        ${_weave ? '<button type="button" class="fc-clear" data-action="_runeClear" hidden title="Retirer toutes les runes · annulable">Tout retirer</button>' : ''}
+        ${rewind(-1, 'Annuler le dernier changement de runes', 'm7 4-4 4 4 4M3 8h9a4 4 0 0 1 0 8H8')}
+        ${rewind(1, 'Rétablir le changement de runes', 'm13 4 4 4-4 4m4-4H8a4 4 0 0 0 0 8h4')}
+      </span>
+    </div>
+    <div id="fc-recipe"></div>
+  </section>`;
+}
+
+function _syncRunePlan(counts) {
+  const root = document.getElementById('fc-recipe');
+  if (!root) return;
+  const { past, future, exchange } = _runeHistory;
+  const clear = document.querySelector('.fc-plan .fc-clear');
+  if (clear) clear.hidden = !runeTotal(counts);
+  document.querySelectorAll('.fc-history').forEach(button => {
+    button.disabled = !(button.dataset.step === '-1' ? past : future).length;
+  });
+  const selected = Object.entries(counts).filter(([name,n]) => n && runeMeta(name));
+  const html = selected.map(([name, n]) => {
+    const rune = runeMeta(name);
+    return `<button type="button" class="fc-rank" data-action="_chooseExchange" data-nom="${name}"
+      style="--c:${rune.color}" aria-pressed="${name === exchange}" title="Remplacer une rune ${name}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${rune.path}"/></svg>
+      ${name}${n > 1 ? ` <b>×${n}</b>` : ''}
+    </button>`;
+  }).join('');
+  root.innerHTML = html
+    ? `<div class="fc-ranks">${html}</div><p>Sélectionne une rune pour la remplacer.</p>`
+    : (_sortEditIdx < 0 || _weave) && !runeTotal(counts) ? _runeStartsHtml() : '<p>Ajoute des runes depuis le catalogue.</p>';
+  const bar = document.getElementById('fc-exchange');
+  bar.hidden = !exchange;
+  bar.innerHTML = exchange ? `<span>Remplacer <b>${_esc(exchange)}</b> par…</span>
+    <button type="button" data-action="_chooseExchange">Annuler</button>` : '';
+}
+
+function _chooseExchange(name) {
+  _runeHistory.exchange = name && _runeCountsEdit[name] && _runeHistory.exchange !== name ? name : '';
+  _syncRuneGrid(_editCostResId());
+  if (_runeHistory.exchange) {
+    _setForgePane('compose');
+    document.getElementById('fc-exchange')?.scrollIntoView({ block:'nearest' });
+  }
+  _forgeHint(null);
+}
+
+function _runeSettings() {
+  return {
+    protection:_protModeEdit, split:[..._protModesEdit],
+    amp:document.getElementById('s-amp-mode')?.value || 'zone', depl:_deplModeEdit,
+    affliction:document.getElementById('s-affliction-mode')?.value || 'dot',
+  };
+}
+
+function _runeRecord(withModes) {
+  return { weave:_weave, counts:{ ..._runeCountsEdit }, types:[..._sortTypesEdit], settings:withModes ? _runeSettings() : null };
+}
+
+function _recordRuneChange(next) {
+  _runeHistory.past.push(_runeRecord(!!next.settings));
+  if (_runeHistory.past.length > 50) _runeHistory.past.shift();
+  _runeHistory.future.length = 0;
+  _applyRunePlan(next);
+}
+
+function _runeTime(step) {
+  const { past, future } = _runeHistory;
+  const from = step < 0 ? past : future;
+  const target = from.at(-1);
+  if (!target) return;
+  if (!STATE.isAdmin && !_itemEditCtx && runeTotal(target.counts) > _spellRuneLimit()) {
+    showNotif('Cette composition dépasse la limite actuelle du personnage.', 'info');
+    return;
+  }
+  (step < 0 ? future : past).push(_runeRecord(!!target.settings));
+  _applyRunePlan(from.pop());
+  _forgeHint(null);
+}
+
+function _applyRunePlan(next) {
+  const previous = _runeCountsEdit;
+  _runeHistory.exchange = '';
+  _runeCountsEdit = next.counts;
+  if (_weave) {
+    const runes = _buildRunesFromCounts(next.counts);
+    const effect = chooseRuneEffect(runes,_weave.effect,getSpellMatricesCache());
+    _weave = next.weave || runeWeave({..._weave,effect,runes});
+    _applyWeaveSettings();
+  } else _sortTypesEdit = new Set(next.types);
+  if (next.settings) {
+    const { protection, split, amp, depl, affliction } = next.settings;
+    _protModeEdit = protection;
+    _protModesEdit = [...split];
+    _deplModeEdit = depl;
+    document.getElementById('s-prot-mode').value = protection;
+    document.getElementById('s-amp-mode').value = amp;
+    document.getElementById('s-affliction-mode').value = affliction;
+  }
+  const changes = RUNE_META.map(r => r.nom).filter(name => previous[name] !== next.counts[name]);
+  _syncTypeButtons();
+  _refreshRunesSection(...changes);
+}
+
 function _renderRunesSection() {
+  const old = LEGACY_RUNES.filter(key => _weave?.runes.includes(key));
+  const families = old.length ? [...RUNE_FAMILIES,['Ancienne recette',old]] : RUNE_FAMILIES;
   const adjust = STATE.isAdmin && !_itemEditCtx ? `<div class="fc-quota" role="group" aria-label="Limite du personnage">
     <span>Limite</span>
     <button type="button" class="pr" data-action="_mjAdjRuneLimit" data-delta="-1" aria-label="Réduire la limite du personnage" title="Retirer une rune débloquée sur la fiche">−</button>
@@ -2003,13 +2384,14 @@ function _renderRunesSection() {
     <span class="fc-meter" aria-hidden="true"><i></i></span>
     ${adjust}
   </div>
-  <div class="runes">${Object.entries(RUNE_GROUPS).map(([id,title]) => `<section class="fc-family">
+  <div id="fc-exchange" role="status" hidden></div>
+  <div class="runes">${(_weave ? families.map(([title,keys],i) => [i,title,keys]) : Object.entries(RUNE_GROUPS)).map(([id,title,keys]) => `<section class="fc-family">
     <h4>${title}</h4>
-    <div>${RUNE_META.filter(r => r.family === id).map((r, i) => {
+    <div>${(keys ? keys.map(runeMeta) : RUNE_META.filter(r => !r.v2 && r.family === id)).map((r, i) => {
       const shortcut = RUNE_META.indexOf(r) + 1;
       return `<div class="rn" style="--c:${r.color}" data-nom="${r.nom}">
         <button type="button" class="rn-add" data-action="runeIncrement" data-nom="${r.nom}" aria-label="Ajouter ${r.nom}"
-          ${shortcut <= 9 ? `aria-keyshortcuts="${shortcut}"` : ''} aria-describedby="rn-${id}-${i}">
+          ${shortcut > 0 && shortcut <= 9 ? `aria-keyshortcuts="${shortcut}"` : ''} aria-describedby="rn-${id}-${i}">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${r.path}"/></svg>
           <span class="rn-copy" id="rn-${id}-${i}">
             <span class="rn-top"><b class="rn-n">${r.nom}</b><span class="rn-cost"></span></span>
@@ -2021,6 +2403,43 @@ function _renderRunesSection() {
       </div>`;
     }).join('')}</div>
   </section>`).join('')}</div>`;
+}
+
+function _runeCaption(name,total) {
+  const {effect} = _weave;
+  const path = runePath(effect);
+  if (name === 'Durée' && _runeCountsEdit.Concentration && effect !== 'reserve') return 'Prolonge après rupture du maintien';
+  if (path?.seal) {
+    if (name === 'Durée') return '+2 tours pour réagir';
+    if (name === 'Amplification') return '+2 cases de rayon';
+    if (name === 'Déclenchement') return 'Arme la réaction';
+    if (name === 'Vitalité') return 'Soin à la réaction';
+    if (name === 'Puissance') return 'Dégâts à la réaction';
+  }
+  if (effect === 'sentinel') {
+    const stat = {Invocation:'Nombre de sentinelles',Puissance:'+1d4 par attaque',Protection:'+5 PV et +2 CA',Amplification:'Portée des sentinelles'};
+    if (stat[name]) return stat[name];
+  }
+  if (effect === 'summon') {
+    const boost = {Invocation:'+1 créature',Puissance:'+1 dé sur l’attaque de base',Protection:'+5 PV par créature',Chance:'+2 au toucher par créature',Amplification:'+3 cases par créature'};
+    if (boost[name]) return boost[name];
+  }
+  if (effect === 'enchant') {
+    const boost = {Chance:'Critique de l’allié',Puissance:'Dégâts accordés',Amplification:'Déplacement accordé'};
+    if (boost[name]) return boost[name];
+  }
+  if (name === 'Déclenchement' && path?.reaction) return 'Débloque cette réaction';
+  if (effect === 'reserve' && name === 'Concentration') return 'Met le sort en réserve';
+  if (effect === 'mana' && name === 'Vitalité') return '+1d4 PM avant plafond';
+  if (effect === 'regen' && name === 'Vitalité') return 'Soins à chaque tour';
+  if (effect === 'double' && name === 'Protection') return 'CA gagnée en touchant';
+  if (['drain','transfer'].includes(effect) && name === 'Protection') return 'Part des dégâts convertie en soin';
+  if (['spread','returnState'].includes(effect) && name === (effect === 'spread' ? 'Affliction' : 'Altération')) return 'Difficulté de la sauvegarde';
+  return ({
+    Concentration: !total ? 'Éclaire avec ce noyau lumineux' : 'Maintien du sort',
+    Protection:'Armure ou réduction de dégâts', Amplification:'Étend une zone ou un rayon',
+    Déclenchement:'Action bonus ou réaction', Dispersion:'Une cible ou une zone de plus',
+  })[name];
 }
 
 function _syncRuneGrid(resource) {
@@ -2038,17 +2457,36 @@ function _syncRuneGrid(resource) {
   section.querySelectorAll('.rn').forEach(row => {
     const name = row.dataset.nom;
     const count = counts[name] || 0;
-    const capped = name === ACTION_RUNE && count > 0;
-    const blocked = capped || (!_itemEditCtx && !STATE.isAdmin && total >= limit);
+    const reason = _runeLock(name);
+    row.hidden = !!_weave && !count && !!reason;
+    const blocked = !!reason || (!_itemEditCtx && !STATE.isAdmin && total - (_runeHistory.exchange ? 1 : 0) >= limit);
     const add = row.querySelector('.rn-add');
     row.classList.toggle('on', count > 0);
     row.classList.toggle('dis', blocked);
     add.setAttribute('aria-disabled', String(blocked));
-    add.setAttribute('aria-label', `Ajouter ${name} · ${plural(count,'rune')} sélectionnée${count > 1 ? 's' : ''}`);
+    const action = _runeHistory.exchange ? 'Remplacer ' + _runeHistory.exchange + ' par ' : 'Ajouter ';
+    add.setAttribute('aria-label', `${action}${name} · ${plural(count,'rune')} sélectionnée${count > 1 ? 's' : ''}`);
+    add.querySelector('.rn-p').textContent = reason ? '–' : _runeHistory.exchange ? '⇄' : '+';
+    const routes = _weave && !_runeHistory.exchange && !reason && runeAddition(_weave,name,getSpellMatricesCache(),_lightCore());
+    const help = routes?.length ? 'Devient : ' + routes.join(' ou ') : _weave && _runeCaption(name,total);
+    row.querySelector('.rn-c').textContent = (_weave ? '' : reason) || help || RUNE_META.find(r => r.nom === name)?.effet || '';
+    if (_weave) add.title = reason || '';
     row.querySelector('.rn-tools').hidden = !count;
+    if (_weave && count) {
+      const minus = row.querySelector('.rn-m');
+      const required = !_nextRune(name,-1);
+      minus.setAttribute('aria-disabled',String(required));
+      minus.title = required ? 'Cette rune est nécessaire aux autres' : 'Retirer une rune';
+    }
     row.querySelector('.rn-q').textContent = count || '';
-    row.querySelector('.rn-cost').textContent = resource === 'none' ? '' : `${spellRuneCost(name,resource)} ${res.label}`;
+    const next = nextRunePrice(name, resource, count);
+    row.querySelector('.rn-cost').textContent = resource === 'none' || reason ? '' : `${next} ${res.label}`;
+    row.querySelector('.rn-cost').classList.toggle('is-tier', next > spellRuneCost(name,resource));
   });
+  if (_weave) section.querySelectorAll('.fc-family').forEach(group => {
+    group.hidden = !group.querySelector('.rn:not([hidden])');
+  });
+  _syncRunePlan(counts);
   const core = document.getElementById('fc-core-cost');
   if (core) core.textContent = resource === 'none' ? '' : `${spellRuneCost('__noyau',resource)} ${res.label}`;
 }
@@ -2227,17 +2665,30 @@ function _forgeOverride() {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-function _forgePrice(counts, costResource, hasCore) {
-  const { parts, total } = compositionCosts(hasCore, counts, costResource);
+function _forgePrice(counts, costResource, hasCore, chosen = _weave) {
+  const projection = chosen && _pricingDraft(counts, costResource, hasCore, chosen);
+  const quote = projection && spellRuneQuote(projection);
+  if (quote) costResource = quote.resource;
+  const { parts, total:base } = compositionCosts(hasCore, counts, costResource);
+  const tariff = quote ? quote.total : base;
+  const old = _runeHistory.savedPrice;
+  const kept = old && old.pm !== tariff && hasCore === old.hasCore
+    && _forgeKey(counts,costResource,projection) === old.recipe;
+  const total = kept ? old.pm : tariff;
   const pmOverride = costResource === 'none' ? null : _forgeOverride();
   const vm = spellVM({ pm:total, pmOverride, costResource }, _forgePmDelta());
-  return { parts, total, pmOverride, vm, label:costResource === 'none' ? 'Gratuit' : `${vm.pm} ${vm.resLabel}` };
+  return { quote,parts, total, kept, tariff, pmOverride, vm, label:costResource === 'none' ? 'Gratuit' : `${vm.pm} ${vm.resLabel}` };
 }
 
-function _renderPmBreakdown({ parts, pmOverride, vm }) {
+function _renderPmBreakdown({ quote,parts, kept, tariff, total, pmOverride, vm }) {
   if (vm.resource === 'none') return 'Aucune ressource dépensée au lancement.';
   if (!parts.length && pmOverride == null) return 'Choisis un élément pour définir le noyau.';
-  const sum = parts.map(p => `<span>${_esc(p.name)}${p.n > 1 ? ` ×${p.n}` : ''} : <b>${p.cost}</b></span>`);
+  const sum = kept
+    ? [`<span>Coût conservé : <b>${total}</b></span><span>Si la recette change, le barème actuel s’applique (${tariff} pour ces runes).</span>`]
+    : parts.map(p => `<span>${_esc(p.name)}${p.n > 1 ? ` ×${p.n}` : ''} : <b>${p.cost}</b>${p.cost > p.n * p.unit ? ' (paliers)' : ''}</span>`);
+  if (quote?.charges.length && !kept) {
+    for (const {label,percent} of quote.charges) sum.push(`<span class="rv-rate">${_esc(label)} <b>${percent > 0 ? '+' : ''}${percent} %</b></span>`);
+  }
   if (pmOverride != null) sum.push(`<span class="fc-forced">Coût MJ <b>${pmOverride}</b></span>`);
   if (vm.costDelta) sum.push(`<span class="fc-discount">Tenue <b>${vm.costDelta < 0 ? '−' : '+'}${Math.abs(vm.costDelta)}</b></span>`);
   return sum.join('');
@@ -2274,6 +2725,7 @@ function _invocationIdsFromDOM(classic = false) {
 function _invocationModeFromDOM(classic = false, fallback = 'all') {
   const id = classic ? 's-classic-invocation-mode' : 's-invocation-mode';
   const mode = document.getElementById(id)?.value;
+  if (!classic && mode === 'spirit') return 'spirit';
   return mode === 'selected' ? 'selected' : (mode === 'all' ? 'all' : fallback);
 }
 
@@ -2491,9 +2943,16 @@ function _classicStateChanged() {
   _refreshClassicSpellForm();
 }
 
+function _spellLibrary() {
+  const list = _modalChar()?.invocations;
+  return Array.isArray(list) ? list.filter(iv => iv?.id) : [];
+}
+
 function _renderInvocationAssignment(invocation = {}, { classic = false } = {}) {
-  const invs = _libInvs();
-  const selection = normalizeInvocationSelection(invocation);
+  const invs = _spellLibrary();
+  const autonomous = !classic && !!_weave?.balance;
+  const selection = normalizeInvocationSelection(autonomous && !invocation.mode
+    ? { mode:'spirit' } : invocation);
   const selected = new Set(selection.ids);
   const prefix = classic ? 's-classic-invocation' : 's-invocation';
   const target = classic ? 'classic' : 'rune';
@@ -2513,22 +2972,25 @@ function _renderInvocationAssignment(invocation = {}, { classic = false } = {}) 
     }).join('');
   return `<div class="spell-inv-assignment" data-inv-assignment="${target}">
     <input type="hidden" id="${prefix}-mode" data-inv-mode value="${selection.mode}">
-    <div class="spell-inv-scope" role="group" aria-label="Invocations autorisées">
-      <button type="button" class="spell-inv-mode-btn ${selection.mode === 'all' ? 'is-on' : ''}" data-action="_setInvocationAssignmentMode" data-mode="all" data-target="${target}" aria-pressed="${selection.mode === 'all'}">
-        <b>🌐 Toutes</b><small>Toute la bibliothèque, y compris les futures créatures.</small>
+    <div class="spell-inv-scope${autonomous ? ' rv-inv-source' : ''}" role="group" aria-label="Invocations autorisées">
+      ${autonomous ? `<button type="button" class="spell-inv-mode-btn ${selection.mode === 'spirit' ? 'is-on' : ''}" data-action="_setInvocationAssignmentMode" data-mode="spirit" data-target="rune" aria-pressed="${selection.mode === 'spirit'}">
+        <b>Esprit</b><small>Profil autonome</small>
+      </button>` : ''}
+      <button type="button" class="spell-inv-mode-btn ${selection.mode === 'all' ? 'is-on' : ''}" data-action="_setInvocationAssignmentMode" data-mode="all" data-target="${target}" ${autonomous && !invs.length ? 'disabled' : ''} aria-pressed="${selection.mode === 'all'}">
+        <b>Bibliothèque</b><small>Toutes, y compris les futures</small>
       </button>
-      <button type="button" class="spell-inv-mode-btn ${selection.mode === 'selected' ? 'is-on' : ''}" data-action="_setInvocationAssignmentMode" data-mode="selected" data-target="${target}" aria-pressed="${selection.mode === 'selected'}">
-        <b>🐾 Sélection</b><small>Uniquement les créatures choisies ci-dessous.</small>
+      <button type="button" class="spell-inv-mode-btn ${selection.mode === 'selected' ? 'is-on' : ''}" data-action="_setInvocationAssignmentMode" data-mode="selected" data-target="${target}" ${autonomous && !invs.length ? 'disabled' : ''} aria-pressed="${selection.mode === 'selected'}">
+        <b>Sélection</b><small>Seulement celles cochées</small>
       </button>
     </div>
-    <div class="spell-inv-selected" data-inv-selected ${selection.mode === 'all' ? 'hidden' : ''}>
+    <div class="spell-inv-selected" data-inv-selected ${selection.mode !== 'selected' ? 'hidden' : ''}>
       ${invs.length ? `<div class="classic-inv-grid">${cards}</div>` : `<div class="classic-inv-empty">
         <strong>Aucune invocation enregistrée.</strong>
         <span>Crée d'abord une créature dans la bibliothèque.</span>
       </div>`}
     </div>
     <div class="classic-inv-foot">
-      <span data-inv-summary>${selection.mode === 'all' ? 'Toutes les invocations sont autorisées.' : `${plural(validCount, 'invocation')} autorisée${validCount > 1 ? 's' : ''}.`}</span>
+      <span data-inv-summary>${selection.mode === 'spirit' ? 'Aucune créature à préparer. Les runes définissent ses capacités.' : selection.mode === 'all' ? 'Toutes les invocations sont autorisées.' : `${plural(validCount, 'invocation')} autorisée${validCount > 1 ? 's' : ''}.`}</span>
       <button type="button" class="btn btn-outline btn-sm" data-action="openInvocationLibrary">Gérer la bibliothèque</button>
     </div>
   </div>`;
@@ -2537,7 +2999,7 @@ function _renderInvocationAssignment(invocation = {}, { classic = false } = {}) 
 function _setInvocationAssignmentMode(btn) {
   const root = btn.closest('[data-inv-assignment]');
   if (!root) return;
-  const mode = btn.dataset.mode === 'selected' ? 'selected' : 'all';
+  const mode = ['selected','spirit'].includes(btn.dataset.mode) ? btn.dataset.mode : 'all';
   const input = root.querySelector('[data-inv-mode]');
   if (input) input.value = mode;
   root.querySelectorAll('.spell-inv-mode-btn').forEach(option => {
@@ -2546,7 +3008,7 @@ function _setInvocationAssignmentMode(btn) {
     option.setAttribute('aria-pressed', String(on));
   });
   const selected = root.querySelector('[data-inv-selected]');
-  if (selected) selected.hidden = mode === 'all';
+  if (selected) selected.hidden = mode !== 'selected';
   _refreshInvocationAssignment(root);
 }
 
@@ -2556,10 +3018,10 @@ function _refreshInvocationAssignment(el) {
   root.querySelectorAll('.classic-inv-card').forEach(card => {
     card.classList.toggle('is-on', !!card.querySelector('input[type="checkbox"]')?.checked);
   });
-  const mode = root.querySelector('[data-inv-mode]')?.value === 'selected' ? 'selected' : 'all';
+  const mode = root.querySelector('[data-inv-mode]')?.value;
   const count = root.querySelectorAll('input[type="checkbox"]:checked').length;
   const summary = root.querySelector('[data-inv-summary]');
-  if (summary) summary.textContent = mode === 'all'
+  if (summary) summary.textContent = mode === 'spirit' ? 'Aucune créature à préparer. Les runes définissent ses capacités.' : mode === 'all'
     ? 'Toutes les invocations sont autorisées.'
     : `${plural(count, 'invocation')} autorisée${count > 1 ? 's' : ''}.`;
   if (root.dataset.invAssignment === 'classic') _refreshClassicSpellForm();
@@ -2696,6 +3158,7 @@ async function _openClassicSortModal(idx, s, allTypes) {
 
   // Écouteurs posés UNE fois par élément modal (réutilisé d'une ouverture à
   // l'autre, y compris en navigation ‹ ›) : ils lisent l'état courant du module.
+  _bindConsumablePicker();
   const modal = document.querySelector('.modal');
   if (modal && !modal.dataset.classicBound) {
     modal.dataset.classicBound = '1';
@@ -2765,7 +3228,7 @@ export async function openSortModal(idx, s) {
   const openSeq = ++_sortOpenSeq;
   const hostKey = _spellHostKey();
   const [allTypes, matrices, , conditions] = await Promise.all([
-    loadDamageTypes(), loadSpellMatrices(), loadSpellSystem(), loadConditionLibrary(), _ensureConsumableCatalog(),
+    loadDamageTypes(), loadSpellMatrices(), loadSpellSystem(), loadConditionLibrary(),
   ]);
   if (openSeq !== _sortOpenSeq || _spellHostKey() !== hostKey) return;
   _sortEditHostKey = hostKey;
@@ -2781,15 +3244,16 @@ export async function openSortModal(idx, s) {
   setConditionsLibCache(_conditionsLibCache);
   const useClassic = s?.designMode === 'classic'
     || (idx < 0 && getSpellSystemMode() === 'classic');
+  _weave = !useClassic && (isRuneV2(s) || idx < 0) ? runeWeave(s?.runeV2) : null;
   if (useClassic) return _openClassicSortModal(idx, s || {}, allTypes);
   const selectedCostResource = _sortCostResourceId(s || {}, idx);
   // Tous les types de dégâts restent la source globale des noyaux.
   // L'accès joueur aux noyaux magiques est ensuite filtré par personnage (c.elements).
   _sortModalBaseline = null;   // inerte tant que le baseline n'est pas capturé (mount)
 
-  const runesSrc = s?.runes||[];
+  const runesSrc = recipeRunes(s);
   const runeCounts = {};
-  _actionModeEdit = _spellActionMode(s);
+  _actionModeEdit = _weave && s?.actionMode !== 'reaction' ? 'action_bonus' : _spellActionMode(s);
   _protModeEdit = s?.protectionMode || 'ca';   // fixé depuis la donnée (pas le DOM périmé)
   _protModesEdit = Array.isArray(s?.protectionModes) ? [...s.protectionModes] : [];
   _zoneShapeEdit = ZONE_SHAPES.includes(s?.zoneShape) ? s.zoneShape : 'rect';
@@ -2912,7 +3376,7 @@ export async function openSortModal(idx, s) {
   // (pushModal) pour pouvoir la restaurer après. Sinon openModal classique.
   const _modalOpen = _itemEditCtx ? pushModal : openModal;
   _modalOpen('Composition runique', `
-   <div class="cs-spell-forge cs-forge2" data-pane="compose">
+   <div class="cs-spell-forge cs-forge2${_weave ? ' rv-atelier' : ''}" data-pane="${_weave && idx < 0 ? 'sheet' : 'compose'}">
     <header class="fh">
       <div class="fc-symbol">
         <button type="button" id="s-icon-btn" class="ic" aria-label="Modifier l’icône du sort" aria-controls="s-icon-picker" aria-expanded="false"
@@ -2926,13 +3390,13 @@ export async function openSortModal(idx, s) {
         <div id="s-nom-error" class="cs-spell-field-error" hidden>Donne un nom au sort avant de l’enregistrer.</div>
       </div>
       <div class="fc-catalog">
-        <div class="tps" role="group" aria-label="Types du sort, plusieurs choix possibles">
+      ${_weave ? '<span id="rv-type">Forge II</span>' : `<div class="tps" role="group" aria-label="Types du sort, plusieurs choix possibles">
           ${TYPE_CFG.map(t => {
             const on = typesInit.includes(t.v);
             return `<button type="button" id="s-type-${t.v}" class="tp${on?' on':''}" style="--c:${t.color}"
               data-action="_toggleSortType" data-type="${t.v}" aria-pressed="${on}">${t.label}</button>`;
           }).join('')}
-        </div>
+        </div>`}
         <select class="cat" id="s-catid" aria-label="Catégorie du sort" title="Catégorie" ${!_modalChar()?.sort_cats?.length ? 'hidden' : ''}>
           <option value="">Sans catégorie</option>
           ${(_modalChar()?.sort_cats||[]).map(cat =>
@@ -2946,14 +3410,15 @@ export async function openSortModal(idx, s) {
       </button>
     </header>
     <div class="fc-panes" role="group" aria-label="Éditeur du sort">
-      <button type="button" data-action="_forgePane" data-pane="compose" aria-pressed="true" aria-controls="fc-composition">Composition</button>
-      <button type="button" data-action="_forgePane" data-pane="sheet" aria-pressed="false" aria-controls="fc-effects">Effets et réglages</button>
+      <button type="button" data-action="_forgePane" data-pane="compose" aria-pressed="true" aria-controls="fc-composition">Runes</button>
+      <button type="button" data-action="_forgePane" data-pane="sheet" aria-pressed="false" aria-controls="fc-effects">${_weave ? 'Composition' : 'Réglages'}</button>
+      <button type="button" data-action="_forgePane" data-pane="brief" aria-pressed="false" aria-controls="fc-brief">En jeu</button>
     </div>
    <div class="fb">
     <section class="compose" id="fc-composition" aria-label="Composition">
       <section class="fc-elements cs-spell-section--noyau">
         <div class="zt">
-          <h3>Éléments</h3>
+          <h3>Noyau</h3>
           <div class="fc-core"><span id="fc-core-name">Choisis un noyau</span><select id="fc-core" data-change="_changeCore" aria-label="Élément principal" hidden></select><b id="fc-core-cost"></b></div>
         </div>
         <div class="els" id="cs-els">${_renderSpellElements(NOYAUX)}</div>
@@ -2962,10 +3427,6 @@ export async function openSortModal(idx, s) {
         <div id="s-noyau-error" class="cs-spell-field-error" hidden>Sélectionne un élément pour enregistrer ce sort.</div>
       </section>
       <section id="cs-runes-section">${runesSectionHtml}</section>
-      ${STATE.isAdmin ? `<section id="cs-rezwrap">
-        <div class="zt"><h3>Combinaisons</h3><span>Vue MJ</span></div>
-        <div class="rez" id="cs-resonance"></div>
-      </section>` : ''}
     </section>
 
     <!-- Store caché : ancien panneau d'effets (câblage 100% intact). Ses contrôles
@@ -3013,8 +3474,8 @@ export async function openSortModal(idx, s) {
       <!-- Combo Drain (sort offensif + Protection) : la Protection devient un vol
            de vie %, le choix CA/Soin et le montant n'ont plus de sens → masqués. -->
       <div id="s-prot-drain" style="display:none" class="cs-prot-drain">
-        🩸 <b>Vol de vie</b> — soigne le lanceur de <b><span id="s-prot-drain-pct">50</span>%</b> des dégâts infligés
-        <span class="cs-prot-drain-sub">% fixé par Protection · capé par la frappe de base hors Puissance</span>
+        <b id="s-prot-drain-who">Sur le lanceur</b> · <b><span id="s-prot-drain-pct">50</span> %</b> des PV effectivement retirés
+        <span class="cs-prot-drain-sub">Taux fixé par Protection · limité à la frappe de base hors Puissance</span>
       </div>
       <div class="form-group" id="s-prot-mode-group">
         <label>Rune Protection — effet</label>
@@ -3158,7 +3619,7 @@ export async function openSortModal(idx, s) {
 
       <!-- Slot legacy conservé en hidden pour rétro-compat des sorts existants -->
       <input type="hidden" id="s-affliction-slot" value="${s?.afflictionSlot||'torse'}">
-      <input type="hidden" id="s-affliction-save-stat" value="${s?.afflictionSaveStat||''}">
+      <input type="hidden" id="s-affliction-save-stat" value="${_esc(s?.afflictionSaveStat || '')}">
 
       <!-- DoT mode : formule de dégâts par tour (auto + custom override) -->
       <div id="s-affliction-dot-block" style="${(s?.afflictionMode||'dot')==='dot'?'':'display:none'}">
@@ -3293,22 +3754,10 @@ export async function openSortModal(idx, s) {
     </section><!-- /cs-spell-effects-panel -->
     </div><!-- /s-forge-store -->
 
-    <aside class="sheet" id="fc-effects" aria-label="Effets et réglages">
-      <div class="cost">
-        <div class="cost-t"><span>Coût</span> <b id="s-pm-display">0</b> <span id="s-pm-unit"></span></div>
-        <div class="res" role="group" aria-label="Ressource dépensée par le lanceur">
-          ${_sortCostResourceOptions(selectedCostResource).map(r => {
-            const on = selectedCostResource === r.id;
-            return `<button type="button" class="rs${on ? ' on' : ''}" data-action="_selectCostRes"
-              data-res="${r.id}" aria-pressed="${on}" title="${_esc(r.full)}">${r.id === 'none' ? 'Gratuit' : _esc(r.label)}</button>`;
-          }).join('')}
-        </div>
-        <input type="hidden" id="s-cost-resource" value="${_esc(selectedCostResource)}">
-        <input type="hidden" id="s-pm" value="${_esc(s?.pm ?? 0)}">
-        <div id="s-pm-breakdown" class="bd"></div>
-        <dl id="s-playline"></dl>
-        <div id="fc-consumption" hidden></div>
-      </div>
+    <div class="fc-workspace">
+    <section class="sheet" id="fc-effects" aria-label="Effets et réglages">
+      ${_runePlanHtml()}
+      ${_weave ? '<section id="rv-route" tabindex="-1"></section>' : ''}
       <section class="fc-result">
         <div class="zt"><h3>Effets du sort</h3></div>
         <div id="s-preview-body" class="lines"></div>
@@ -3318,6 +3767,7 @@ export async function openSortModal(idx, s) {
         <div class="sf-r">
           <label class="fld"><span>Portée</span><input type="number" id="s-portee" min="0" max="50" value="${_esc(s?.portee ?? '')}" placeholder="Arme"><span class="fld-u">cases</span></label>
           <label class="fld"><span>Durée de base</span><input type="number" id="s-duree-base" min="2" value="${_esc(s?.dureeBase ?? '')}" placeholder="Auto"><span class="fld-u">tours</span></label>
+          ${_weave ? `<label class="fld"><span>Recharge</span><input type="number" id="rv-recharge" min="0" max="10" value="${_esc(s?.cooldownTurns || '')}" placeholder="0"><span class="fld-u">tours</span></label>` : ''}
         </div>
         ${_consumableSectionHtml(s)}
         <label class="fc-note">Description<textarea class="note" id="s-effet" placeholder="Effets particuliers, contexte ou restrictions…">${_esc(s?.effet || '')}</textarea></label>
@@ -3349,7 +3799,34 @@ export async function openSortModal(idx, s) {
           <label class="fc-note">Notes de validation<textarea class="note" id="s-mj-notes" placeholder="Notes ou restrictions du MJ…">${_esc(s?.mjNotes || '')}</textarea></label>
         </div>
       </details>
+    </section>
+    <aside class="fc-brief" id="fc-brief" aria-label="Aperçu en jeu">
+      <div class="cost">
+        <div class="cost-t"><span>Par lancer</span> <b id="s-pm-display">0</b> <span id="s-pm-unit"></span></div>
+        <div class="res" role="group" aria-label="Ressource dépensée par le lanceur">
+          ${_sortCostResourceOptions(selectedCostResource).map(r => {
+            const on = selectedCostResource === r.id;
+            return `<button type="button" class="rs${on ? ' on' : ''}" data-action="_selectCostRes"
+              data-res="${r.id}" aria-pressed="${on}" title="${_esc(r.full)}">${r.id === 'none' ? 'Gratuit' : _esc(r.label)}</button>`;
+          }).join('')}
+        </div>
+        <input type="hidden" id="s-cost-resource" value="${_esc(selectedCostResource)}">
+        <input type="hidden" id="s-pm" value="${_esc(s?.pm ?? 0)}">
+        <div id="s-pm-breakdown" class="bd"></div>
+        <dl id="s-playline"></dl>
+        <div id="fc-consumption" hidden></div>
+      </div>
+      <section id="fc-outcome"></section>
+      <section id="fc-compare" hidden>
+        <button type="button" data-action="_pinForgeVersion" aria-pressed="false" aria-controls="fc-comparison">Comparer à cette version</button>
+        <div id="fc-comparison"></div>
+      </section>
+      ${STATE.isAdmin && !_weave ? `<section id="cs-rezwrap">
+        <div class="zt"><h3>Combinaisons</h3><span>Vue MJ</span></div>
+        <div class="rez" id="cs-resonance"></div>
+      </section>` : ''}
     </aside>
+    </div>
    </div>
 
    ${_sortEditWasOk ? _revalidateBannerHtml() : ''}
@@ -3366,7 +3843,15 @@ export async function openSortModal(idx, s) {
 
   const modal = document.querySelector('.cs-forge2');
   if (!modal) return;
+  _runeHistory = { past:[], future:[], exchange:'' };
+  if (idx >= 0 && selectedCostResource !== 'none' && (s?.costResource || 'pm') === selectedCostResource
+      && s?.pm != null && s.pm !== '' && Number.isSafeInteger(Number(s.pm)) && Number(s.pm) >= 0) {
+    _runeHistory.savedPrice = { recipe:_forgeKey(runeCounts,selectedCostResource,_weave && _pricingDraft(runeCounts,selectedCostResource,!!noyauSel)),
+      hasCore:!!noyauSel, pm:Number(s.pm) };
+  }
+  if (_weave) _applyWeaveSettings();
   _bindForge(modal);
+  _bindConsumablePicker();
   _refreshConditionalSections();
   _refreshEnchantStateTuning();
   updateSortPM();
@@ -3387,8 +3872,14 @@ function _setForgePane(pane) {
   const root = document.querySelector('.cs-forge2');
   if (!root) return;
   root.dataset.pane = pane;
+  _syncForgePanes(root);
+}
+
+function _syncForgePanes(root) {
+  const section = root.dataset.pane;
+  const pinned = section === 'compose' && root.querySelector('[data-pane="compose"]')?.offsetWidth === 0;
   root.querySelectorAll('.fc-panes button').forEach(button => {
-    button.setAttribute('aria-pressed', String(button.dataset.pane === pane));
+    button.setAttribute('aria-pressed', String(button.dataset.pane === (pinned ? 'sheet' : section)));
   });
 }
 
@@ -3398,7 +3889,7 @@ function _refreshForgeReadings() {
   const s = _buildSortFromDOM();
   const c = _modalChar() || (_itemEditCtx ? _itemPreviewPlaceholderChar() : null);
   if (!c) return;
-  const lines = computeSheetLines(_sortSheetState(s));
+  const lines = _weaveLines(s);
   const ctx = buildLineCtx(lines, s, c);
   document.querySelectorAll('#s-preview-body .ln[data-line]').forEach(line => {
     const data = ctx[line.dataset.line];
@@ -3408,20 +3899,32 @@ function _refreshForgeReadings() {
     if (label) label.textContent = data.value;
     if (source) source.textContent = data.source || '';
   });
-  _syncForgeFacts(s, c);
+  _updateForecast(s, lines, ctx, _syncForgeFacts(s,c));
   _refreshRevalidateBanner(_sortPlayDraft(s));
 }
 
 function _bindForge(modal) {
+  if (typeof ResizeObserver !== 'undefined') {
+    const observer = new ResizeObserver(() => {
+      if (!modal.isConnected) { observer.disconnect(); return; }
+      _syncForgePanes(modal);
+    });
+    observer.observe(modal);
+  }
   modal.addEventListener('input', ({target:t}) => {
+    if (t.id === 'fc-goal') {
+      changeForecastGoal(t);
+      t.dataset.adjusted = '1';
+      _renderForgeComparison();
+      return;
+    }
     if (t.id === 's-nom') { _setSortNameRequiredError(false); return; }
     if (t.tagName === 'SELECT' || t.type === 'checkbox' || ['s-mj-notes','s-effet','s-icon-custom'].includes(t.id)) return;
     if (t.dataset.ovr) {
       const field = document.getElementById(t.dataset.ovr);
       if (field) field.value = t.value;
     }
-    if (t.id === 's-consumable-name' && t.value !== t.defaultValue) document.getElementById('s-consumable-id').value = '';
-    if (t.id === 's-pm-override') _syncForgeCost();
+    if (t.id === 's-pm-override' || (_weave && ['rv-recharge','s-portee'].includes(t.id))) _syncForgeCost();
     _refreshForgeReadings();
   });
   modal.addEventListener('change', ({target:t}) => {
@@ -3446,6 +3949,11 @@ function _bindForge(modal) {
   });
   modal.addEventListener('keydown', event => {
     if (event.isComposing || event.altKey || document.querySelector('.cs-forge-guard')) return;
+    if (event.key === 'Escape' && _runeHistory.exchange) {
+      event.stopPropagation();
+      _chooseExchange();
+      return;
+    }
     if (event.key === 'Escape' && modal.querySelector('#s-icon-picker')?.style.display === 'block') {
       event.stopPropagation();
       _toggleSortIconPicker();
@@ -3453,6 +3961,11 @@ function _bindForge(modal) {
       return;
     }
     if (event.ctrlKey || event.metaKey) {
+      if (!event.target.closest('input, textarea, select, [contenteditable]') && ['z','y'].includes(event.key.toLowerCase())) {
+        event.preventDefault();
+        if (!event.repeat) _runeTime(event.shiftKey || event.key.toLowerCase() === 'y' ? 1 : -1);
+        return;
+      }
       if (event.key.toLowerCase() !== 's') return;
       event.preventDefault();
       if (!event.repeat) modal.querySelector('[data-action="saveSort"]')?.click();
@@ -3653,11 +4166,13 @@ function _calcEnchantStateDmgAuto(s) {
 // Avec Dispersion, l’Amplification produit plusieurs poses de la zone.
 // Garder le réglage de mouvement en mémoire si l'on retire Dispersion.
 function _forgeAmpMode(counts = _runeCountsEdit) {
+  if (_weave) return _weave.effect === 'move' ? 'deplacement' : 'zone';
   if (!counts?.Amplification || counts.Dispersion || counts.Enchantement) return 'zone';
   return document.getElementById('s-amp-mode')?.value || 'zone';
 }
 
 function _calcRegenerationAuto(s) {
+  if (s?.runeV2?.effect === 'regen') return periodicHealingFormula(s.runeV2);
   const runes = s?.runes || [];
   const nbProt = runes.filter(r => r === 'Protection').length;
   const nbAff = runes.filter(r => r === 'Affliction').length;
@@ -3688,14 +4203,15 @@ function _applyTypeChange() {
 function _refreshConditionalSections() {
   const isOffensive = _sortTypesEdit.has('offensif');
   const isSupport   = _sortTypesEdit.has('defensif');
-  const counts      = _runeCountsEdit || {};
+  const counts = _weave ? _runeCounts(forgeSpell({},_weave)) : _runeCountsEdit || {};
   const hasProt     = (counts.Protection || 0) > 0;
   const hasAmp      = (counts.Amplification || 0) > 0;
   const hasEnchant  = (counts.Enchantement || 0) > 0;
   const hasAffliction = (counts.Affliction || 0) > 0;
   const protMode    = document.getElementById('s-prot-mode')?.value || 'ca';
   const isDepl = _forgeAmpMode(counts) === 'deplacement';
-  const combos = new Set(_activeCombos(_buildSortFromDOM()).map(combo => combo.id));
+  const composing = _buildSortFromDOM();
+  const combos = new Set(_activeCombos(composing).map(combo => combo.id));
   const isCoupChance = combos.has('coup_chance');
   const dSec = document.getElementById('s-degats-section');
   const sSec = document.getElementById('s-soin-section');
@@ -3715,7 +4231,7 @@ function _refreshConditionalSections() {
   // Combo Drain : sort offensif + Protection → la Protection devient un vol de vie %.
   // On masque alors le choix CA/Soin et leurs montants, et on affiche l'indicateur.
   const isDrain = combos.has('drain');
-  const isAmpSupportHeal = isSupport && hasAmp && !isDepl && !hasProt;
+  const isAmpSupportHeal = isSupport && !hasEnchant && hasAmp && !isDepl && !hasProt;
   const protSec = document.getElementById('s-prot-section');
   const affSec = document.getElementById('s-affliction-section');
   const regenSec = document.getElementById('s-regeneration-section');
@@ -3769,7 +4285,9 @@ function _refreshConditionalSections() {
     drainEl.style.display = isDrain ? '' : 'none';
     if (isDrain) {
       const pctEl = document.getElementById('s-prot-drain-pct');
-      if (pctEl) pctEl.textContent = Math.round((0.25 + 0.25 * (counts.Protection || 0)) * 100);
+      if (pctEl) pctEl.textContent = Math.round(_calcDrainPct(composing) * 100);
+      const who = document.getElementById('s-prot-drain-who');
+      if (who) who.textContent = composing.runeV2?.effect === 'transfer' ? 'Sur l’allié le plus blessé à 3 cases' : 'Sur le lanceur';
     }
   }
   // Section Invocation générique : rune Invocation seule (hors combos Sentinelle/Arme invoquée)
@@ -3807,9 +4325,21 @@ function _invCfgSort() {
   return c ? (c.deck_sorts || [])[_invCfgIdx] : null;
 }
 // Bouton 🐾 de la carte du sort → SÉLECTEUR d'invocations de la bibliothèque.
-export function openInvocationConfig(idx) {
-  const c = STATE.activeChar; if (!c) return;
+export async function openInvocationConfig(idx) {
+  const c = _getCurrentSpellChar(); if (!c) return;
   const s = (c.deck_sorts || [])[idx]; if (!s) return;
+  if (s.runeV2?.balance) {
+    _itemEditCtx = null;
+    await openSortModal(idx,s);
+    const section = document.getElementById('s-invocation-section');
+    if (!section || _sortEditIdx !== idx) return;
+    _setForgePane('sheet');
+    _sortTunedEdit.add('inv');
+    _updateSortPreview();
+    section.scrollIntoView({block:'nearest'});
+    section.querySelector('.spell-inv-mode-btn.is-on')?.focus({preventScroll:true});
+    return;
+  }
   _invCfgIdx = idx;
   _itemEditCtx = null;
   openModal(`🐾 Invocations — ${_esc(s.nom || 'Sort')}`, _renderInvSelectBody());
@@ -4039,8 +4569,10 @@ function _buildInvocationFromDOM() {
   if (!((_runeCountsEdit?.Invocation || 0) > 0)) return null;
   const previous = normalizeInvocationSelection(_invOriginal);
   const mode = _invocationModeFromDOM(false, previous.mode);
+  if (mode === 'spirit') return {mode,ids:[]};
   const inputs = document.querySelectorAll('input[name="s-invocation-id"]');
   const ids = inputs.length ? _invocationIdsFromDOM(false) : previous.ids;
+  if (_weave?.balance) return {mode,ids:mode === 'selected' ? ids : []};
   // Conserve les éventuelles stats/actions inline des très anciens sorts.
   return { ...(_invOriginal || {}), mode, ids };
 }
@@ -4537,10 +5069,74 @@ function _selectProtMode(mode) {
   _refreshRunesSection('Protection');
 }
 
+function _runeOutcome(s, ctx, paid) {
+  const values = new Map();
+  if (!runeEffect(s)) return values;
+  const w = s.runeV2;
+  const ranks = runeRanks(w.runes);
+  const add = (label,value) => { if (value) values.set(label,value); };
+  if (isRuneSpecial(s)) {
+    add('Effet',forgePathName(s,id => _spellConditionMeta(id)?.label || id));
+    if (w.effect === 'pact') add('Limite','Le gardien garde au moins 1 PV.');
+    if (w.effect === 'returnState') add('Dissipation','Garantie si le sort réussit, même si l’ennemi résiste.');
+    if (w.effect === 'spread' || w.effect === 'returnState') {
+      const state = _spellConditionMeta(w.condition);
+      if (state) add('Sauvegarde',statShort(state.defaultSaveStat || s.afflictionSaveStat || 'constitution')+' DD '+pulseDetails(w).dc);
+    }
+    return values;
+  }
+  if (ctx.hit?.value) add('Toucher',ctx.hit.value);
+  if (w.effect === 'enchant') {
+    (s.enchantEtatIds || []).forEach((id,i) => {
+      const state = _spellConditionMeta(id);
+      if (state) add(state.label,runeStateText(s,state,i));
+    });
+  }
+  if (w.effect === 'summon') {
+    const spirit = s.invocation?.mode === 'spirit';
+    const list = invocationsAllowedForSpell(_spellLibrary(),s.invocation);
+    const unit = list.length === 1 ? list[0] : null;
+    const label = spirit ? plural(ranks.Invocation,'esprit') : ctx.inv?.value || 'Invocation';
+    if (spirit || !w.balance || unit) {
+      const iv = unit ? calculateSummonStats(unit,s.runes) : _calcInvocationStats(s);
+      add(unit?.nom || label,`${iv.pv} PV · CA ${iv.ca} · ${iv.deplacement} cases`);
+      const touch = iv.toucher + invocationStatModifier(iv.stats,iv.toucherStat);
+      const mod = invocationStatModifier(iv.stats,iv.degatsStat);
+      add('Attaque',`${iv.attaque}${mod ? ' '+signedNumber(mod) : ''} · toucher ${signedNumber(touch)}`);
+    } else {
+      add(label,plural(list.length,'profil') + ' au choix');
+      add('Par créature',invocationBonusText(s.runes));
+    }
+  }
+  if (['sentinel','conjure'].includes(w.effect)) add(runeEffect(s).name,ctx.affl?.source || ctx.summon?.source);
+  if (w.effect === 'move') {
+    add(ctx.deplmode?.value || 'Déplacement',ctx.amp?.value);
+    if (s.deplacement?.saveStat) add('Sauvegarde',statShort(s.deplacement.saveStat)+' DD '+s.deplacement.saveDC);
+    if (s.deplacement?.swap) add('Échange',ctx.deplswap?.value);
+  }
+  if (['guard','resist','double'].includes(w.effect)) add(w.effect === 'double' ? 'Sur toi, si tu touches' : 'Protection',ctx.prot?.value);
+  if (w.effect === 'shield') add('Bloque un coup',['','Créature ordinaire','Jusqu’à Élite','Jusqu’à Boss'][ranks.Protection]);
+  if (w.effect === 'luck') add('Relance',w.balance ? 'Un échec · garde le meilleur dé. Non cumulable.' : 'Au prochain échec.');
+  if (w.effect === 'transfer' || w.effect === 'drain') {
+    add(w.effect === 'drain' ? 'Sur toi' : 'Allié le plus blessé à 3 cases',ctx.prot?.value);
+    const limit = ctx.prot?.limit;
+    const max = Math.min(limit,runeRestoreLimit(s,paid));
+    add('Soin maximum',limit == null ? 'Limité à la frappe de base, sans Puissance.'
+      : `${max} PV · ${max < limit ? 'limité au coût payé' : 'frappe de base '+ctx.prot.base}`);
+  }
+  if (_hasLaceration(s)) add('Lacération',ctx.affl?.value);
+  if (w.effect === 'weaken') add(ctx.affl?.value || 'Sauvegarde',_afflictionSaveLabel(s));
+  if (w.effect === 'light') add('Lumière',`Au sol : ${lightSpellRadius(s)} cases · sur un pion : +${lightCarrierBonus(s)} cases`);
+  if (w.effect === 'reserve') add('Stockage','Coût payé à la préparation uniquement.');
+  if (w.effect !== 'enchant' && !(w.balance && w.effect === 'summon')) add('Chance',ctx.mods?.chipLabels?.Chance);
+  if (w.effect !== 'reserve') add('Maintien',ctx.mods?.chipLabels?.Concentration);
+  return values;
+}
+
 // Une comparaison n'ajoute pas de rune : on évalue les mêmes lignes sur
 // une copie du brouillon, sans toucher au formulaire ni à la fiche.
 function _forgeMetrics(s, c) {
-  const lines = computeSheetLines(_sortSheetState(s));
+  const lines = _weaveLines(s);
   const ctx = buildLineCtx(lines, s, c);
   const values = new Map();
   for (const l of lines) {
@@ -4551,16 +5147,17 @@ function _forgeMetrics(s, c) {
     }
   }
   if (_needsDureeBase(s)) values.set('Durée', plural(_calcSortDuree(s), 'tour'));
+  for (const [k,v] of _runeOutcome(s,ctx)) values.set('effet-'+k,v);
   return values;
 }
 
 function _forgeCompare(name, delta) {
   const next = _nextRune(name, delta);
-  if (!next) return delta > 0 ? _blockedRuneMessage(name) : '';
+  if (!next) return delta > 0 ? _blockedRuneMessage(name) : _weave && _runeCountsEdit[name] ? 'Retire d’abord les runes qui en dépendent.' : '';
   const c = _modalChar() || (_itemEditCtx ? _itemPreviewPlaceholderChar() : null);
   if (!c) return '';
   const s = _buildSortFromDOM();
-  const candidate = {
+  let candidate = {
     ...s,
     runes:_buildRunesFromCounts(next.counts),
     types:next.types,
@@ -4568,22 +5165,32 @@ function _forgeCompare(name, delta) {
     ampMode:_forgeAmpMode(next.counts),
     deplacement:_forgeAmpMode(next.counts) === 'deplacement' ? _deplPayload(_deplModeEdit) : null,
   };
+  if (_weave) {
+    const runes = candidate.runes;
+    const effect = chooseRuneEffect(runes,_weave.effect,getSpellMatricesCache());
+    if (!effect) {
+      const paths = runePathsFor(runes,getSpellMatricesCache(),_forgeLimit());
+      return paths.length ? `${name} : ${paths.slice(0,3).map(p => p.path.name).join(' · ')}` : 'Composition vide';
+    }
+    candidate = _runeV2Draft(candidate,{..._weave,runes,effect});
+  }
   const res = _editCostResId();
   const price = counts => _forgePrice(counts, res, !!s.noyau).label;
   const before = _forgeMetrics(s, c);
   const after = _forgeMetrics(candidate, c);
-  const change = [...after].find(([key, v]) => before.get(key) !== v);
-  const sameCrit = name === 'Chance' && _calcChance(s)?.rc === _calcChance(candidate)?.rc;
-  const removed = [...before].find(([key]) => !after.has(key));
-  const detail = sameCrit ? 'Seuil de critique inchangé'
-    : change ? [before.get(change[0]), change[1]].filter(Boolean).join(' → ')
-    : removed ? `${removed[1]} retiré`
-    : name === 'Puissance' && s.afflictionDotFormula ? 'Formule personnalisée'
-    : name === 'Chance' || name === 'Concentration' ? 'Seuil inchangé'
-    : 'Aucun changement des valeurs affichées';
+  const changes = [];
+  for (const [key, value] of after) {
+    if (before.get(key) !== value) changes.push([before.get(key), value].filter(Boolean).join(' → '));
+  }
+  for (const [key, value] of before) {
+    if (!after.has(key)) changes.push(`${value} retiré`);
+  }
+  const detail = changes.slice(0, 3).join(' · ') || (name === 'Puissance' && s.afflictionDotFormula
+    ? 'Formule personnalisée' : 'Pas de changement des valeurs affichées');
   const from = price(_runeCountsEdit), to = price(next.counts);
   const cost = from === to ? to : `${from} → ${to}`;
-  return `${delta > 0 ? '+' : '−'} ${name} : ${detail} · ${cost}`;
+  const prefix = delta < 0 ? '−' : _runeHistory.exchange ? _runeHistory.exchange + ' →' : '+';
+  return `${prefix} ${name} : ${detail} · ${cost}`;
 }
 
 function _forgeHint(button) {
@@ -4591,25 +5198,76 @@ function _forgeHint(button) {
   if (!hint) return;
   const name = button?.dataset.nom;
   const message = name && _forgeCompare(name, button.classList.contains('rn-m') ? -1 : 1);
-  hint.textContent = message || 'Survole une rune pour comparer. Clic droit pour la retirer.';
+  hint.textContent = message || (_runeHistory.exchange ? `Remplacer ${_runeHistory.exchange} · Échap pour annuler.` : 'Survole une rune pour comparer. Clic droit pour la retirer.');
   hint.classList.toggle('is-preview', !!message);
+}
+
+function _runeLock(name) {
+  const from = _runeHistory.exchange;
+  if (name === from) return 'Choisis une autre rune pour le remplacement.';
+  const counts = { ..._runeCountsEdit };
+  if (from && counts[from]) counts[from]--;
+  if (_weave) {
+    if (LEGACY_RUNES.includes(name)) return 'Uniquement disponible sur les sorts déjà créés.';
+    const runes = [..._buildRunesFromCounts(counts),name];
+    if (!_canCompose(runes)) return counts[name] ? 'Rang maximal pour cette recette' : 'Pas d’effet avec ces runes';
+    if (!from && runeAddition(_weave,name,getSpellMatricesCache(),_lightCore())?.length === 0) {
+      return 'Cette rune changerait la voie choisie.';
+    }
+    const effect = chooseRuneEffect(runes,_weave.effect,getSpellMatricesCache());
+    if (effect === 'cleanse' && name === 'Altération' && counts.Altération) return 'Le rang suit l’état à dissiper.';
+    if (effect === 'enchant') {
+      const states = _collectEnchantEtatIds().map(id => _conditionsLibCache?.find(c => c.id === id));
+      const limits = enchantRanks(states,{
+        enchantStateDmgFormula:document.getElementById('s-enchant-state-dmg-formula')?.value,
+        enchantStateMoveBonus:document.getElementById('s-enchant-state-move-bonus')?.value,
+      });
+      if ((counts[name] || 0) + 1 > limits[name]) return 'Aucun gain pour les états sélectionnés.';
+      if (['Durée','Concentration'].includes(name) && !states.some(canExtendCondition)) return 'Durée fixe ou état à choisir.';
+    }
+    if (effect === 'weaken' && document.getElementById('s-affliction-mode')?.value === 'etat') {
+      if (name === 'Puissance') return 'Choisis les dégâts par tour pour utiliser Puissance.';
+      const stateId = document.getElementById('s-affliction-etat')?.value;
+      if (name === 'Durée' && !canExtendCondition(_conditionsLibCache?.find(c => c.id === stateId))) return 'Cet état ne peut pas être prolongé.';
+    }
+    return '';
+  }
+  if (!counts[name]) return '';
+  const spell = {
+    runes:_buildRunesFromCounts(counts), types:[..._sortTypesEdit],
+    actionMode:_actionModeEdit, protectionMode:_protModeEdit,
+    enchantMode:document.getElementById('s-enchant-mode')?.value,
+    afflictionMode:document.getElementById('s-affliction-mode')?.value,
+  };
+  return runeCeilingReason(name, counts, spell, getSpellMatricesCache());
 }
 
 function _nextRune(name, delta) {
   const limit = STATE.isAdmin || _itemEditCtx ? Infinity : _spellRuneLimit();
-  return runeStep(_runeCountsEdit || {}, _sortTypesEdit, name, delta, limit);
+  if (delta > 0) {
+    if (_runeLock(name)) return null;
+    const from = _runeHistory.exchange;
+    if (from) return exchangeRune(_runeCountsEdit, _sortTypesEdit, from, name, limit);
+  }
+  const next = runeStep(_runeCountsEdit || {}, _sortTypesEdit, name, delta, limit);
+  if (_weave && delta < 0 && next && !_canCompose(_buildRunesFromCounts(next.counts))) return null;
+  return next;
 }
 
 function _changeRune(name, delta) {
   const next = _nextRune(name, delta);
   if (!next) {
-    if (delta > 0) showNotif(_blockedRuneMessage(name), 'info');
+    if (_weave && delta < 0 && _runeCountsEdit[name]) showNotif('Cette rune est nécessaire aux autres. Remplace-la ou utilise « Tout retirer ».','info');
+    if (delta > 0) {
+      showNotif(_blockedRuneMessage(name), 'info');
+      if (!_runeLock(name) && runeTotal(_runeCountsEdit)) {
+        _setForgePane('sheet');
+        document.getElementById('fc-recipe')?.scrollIntoView({ block:'nearest' });
+      }
+    }
     return;
   }
-  _runeCountsEdit = next.counts;
-  _sortTypesEdit = new Set(next.types);
-  _syncTypeButtons();
-  _refreshRunesSection(name);
+  _recordRuneChange(next);
   const row = [...document.querySelectorAll('#cs-runes-section .rn')].find(r => r.dataset.nom === name);
   if (!row) return;
   if (!next.counts[name] && document.activeElement === row.querySelector('.rn-m')) row.querySelector('.rn-add')?.focus({ preventScroll:true });
@@ -4617,9 +5275,7 @@ function _changeRune(name, delta) {
 }
 
 function _blockedRuneMessage(name) {
-  return name === ACTION_RUNE && _runeCountsEdit?.[name] > 0
-    ? 'Un seul Déclenchement. Choisis Réaction ou Action bonus dans les effets.'
-    : `Limite atteinte (${_spellRuneLimit()}). Retire une rune ou demande au MJ d’en débloquer.`;
+  return _runeLock(name) || `Limite atteinte (${_spellRuneLimit()}). Clique sur une rune de la composition pour la remplacer.`;
 }
 
 export function runeIncrement(nom) { _changeRune(nom, 1); }
@@ -4648,9 +5304,8 @@ async function _mjAdjRuneLimit(delta) {
 }
 
 // Synchroniser les réglages conditionnels et les effets sans remonter la grille.
-function _refreshRunesSection(changedNom) {
-  // Sections conditionnelles (rune X > 0 → section X visible)
-  const cnt = _runeCountsEdit[changedNom] || 0;
+function _refreshRunesSection(...changes) {
+  // Un échange actualise les deux emplacements avant de recalculer la fiche.
   const sectionMap = {
     Protection:    's-prot-section',
     Enchantement:  's-enchant-section',
@@ -4658,17 +5313,12 @@ function _refreshRunesSection(changedNom) {
     Amplification: 's-amp-section',
     [ACTION_RUNE]: 's-action-rune-section',
   };
-  const sectionId = sectionMap[changedNom];
-  if (sectionId) {
-    const el = document.getElementById(sectionId);
-    if (el) el.style.display = cnt > 0 ? '' : 'none';
+  for (const name of changes) {
+    const section = sectionMap[name] && document.getElementById(sectionMap[name]);
+    if (section) section.style.display = _runeCountsEdit[name] ? '' : 'none';
   }
-  // Plus aucune rune Amplification → on repasse en mode Zone (évite un état
-  // « déplacement » fantôme sans rune, qui supprimerait zone/dégâts à tort).
-  if (changedNom === 'Amplification' && cnt === 0) {
-    const ampHidden = document.getElementById('s-amp-mode');
-    if (ampHidden && ampHidden.value !== 'zone') _selectAmpMode('zone');
-  }
+  // _forgeAmpMode neutralise un déplacement quand la rune n'est plus là.
+  // Garder le réglage choisi permet de le restaurer lors d'une annulation.
   // Portée de déplacement : dépend du nombre de runes Amplification.
   const rangeEl = document.getElementById('s-amp-depl-range');
   if (rangeEl) rangeEl.textContent = `1 à ${_ampLength(_runeCountsEdit['Amplification'] || 0) || 0} cases`;
@@ -4680,7 +5330,7 @@ function _refreshRunesSection(changedNom) {
   }
   // La visibilité Dégâts/Soin dépend des types ET de la rune Protection
   _refreshConditionalSections();
-  if (changedNom === 'Puissance' || changedNom === 'Amplification' || changedNom === 'Enchantement') {
+  if (changes.some(name => ['Puissance','Amplification','Enchantement'].includes(name))) {
     _refreshEnchantStateTuning();
   }
   updateSortPM();
@@ -4738,7 +5388,7 @@ function _refreshAutoValChips() {
   apply('s-enchant-degats', _calcEnchantDegats(s),  _autoSourceEnchantDeg(s));
   apply('s-enchant-state-move-bonus', _calcEnchantStateMoveAuto(s), 'État + Amplification');
   apply('s-enchant-state-dmg-formula', _calcEnchantStateDmgAuto(s), 'État + Puissance');
-  apply('s-regeneration-formula', _calcRegenerationAuto(s), 'Protection + Affliction');
+  apply('s-regeneration-formula', _calcRegenerationAuto(s), isRuneV2(s) ? 'Vitalité et Durée' : 'Protection + Affliction');
   apply('s-affliction-dot-formula', _calcAfflictionDot(s), _autoSourceAfflictionDot(s));
   apply('s-duree-base', String(_calcSortDuree(s)), _autoSourceDuree(s));
 }
@@ -4944,6 +5594,7 @@ function _selectAfflictionMode(mode) {
 
 // Ressource de coût sélectionnée dans la modale (défaut PM).
 function _editCostResId() {
+  if (_weave && _runeCountsEdit.Sacrifice) return 'pv';
   const v = document.getElementById('s-cost-resource')?.value || 'pm';
   return SPELL_COST_RESOURCES.some(r => r.id === v) ? v : 'pm';
 }
@@ -4951,6 +5602,7 @@ function _editCostResId() {
 // Contrôle segmenté « Ressource de coût » : met à jour l'input caché + l'état
 // visuel des boutons, puis recalcule coût/unité/détail.
 function _selectCostRes(btn) {
+  if (_weave && _runeCountsEdit.Sacrifice) return;
   const res = SPELL_COST_RESOURCES.some(r => r.id === btn?.dataset?.res) ? btn.dataset.res : 'pm';
   const hidden = document.getElementById('s-cost-resource');
   if (hidden) hidden.value = res;
@@ -4963,16 +5615,28 @@ function _selectCostRes(btn) {
   updateSortPM();
 }
 
-// Coût total d'un sort dans une ressource : somme du noyau et de ses runes,
-// chaque brique ayant son coût propre configuré par le MJ (world/spell_system.costTable).
+// Même prix à l'aperçu et dans la fiche, y compris si le MJ garde l'ancien coût.
 function _sortCostTotal(hasNoyau, runeCounts, resId) {
-  return compositionCosts(hasNoyau, runeCounts, resId).total;
+  return _forgePrice(runeCounts, resId, hasNoyau).total;
 }
 
 function _syncForgeCost() {
   const resId = _editCostResId();
   const price = _forgePrice(_runeCountsEdit, resId, !!document.getElementById('s-noyau')?.value);
   const { vm } = price;
+  if (_weave) document.querySelectorAll('.cs-forge2 .rs[data-res]').forEach(b => {
+    const unavailable = runeResourceIssue(_weave,b.dataset.res);
+    b.disabled = (!!_runeCountsEdit.Sacrifice && b.dataset.res !== 'pv') || !!unavailable;
+    if (unavailable) {
+      b.dataset.blocked ??= b.title;
+      b.title = unavailable;
+    } else if (b.dataset.blocked != null) {
+      b.title = b.dataset.blocked;
+      delete b.dataset.blocked;
+    }
+    b.classList.toggle('on',b.dataset.res === resId);
+    b.setAttribute('aria-pressed',String(b.dataset.res === resId));
+  });
   const pmEl = document.getElementById('s-pm');
   if (!pmEl) return;
   pmEl.value = price.total;
@@ -4985,20 +5649,113 @@ function _syncForgeCost() {
   if (compact) compact.textContent = price.label;
 }
 
+function _renderForgeComparison() {
+  const box = document.getElementById('fc-compare');
+  if (!box) return;
+  const {reference, version} = _runeHistory;
+  const output = box.querySelector('#fc-comparison');
+  const button = box.querySelector('button');
+  box.hidden = !version && !reference;
+  button.textContent = reference ? 'Arrêter la comparaison' : 'Comparer à cette version';
+  button.setAttribute('aria-pressed',String(!!reference));
+  const target = document.getElementById('fc-goal')?.valueAsNumber;
+  output.innerHTML = reference && version ? comparisonHtml(reference, version, target) : '';
+}
+
+function _pinForgeVersion() {
+  _runeHistory.reference = _runeHistory.reference ? null : _runeHistory.version;
+  const goal = document.getElementById('fc-goal');
+  if (goal) goal.dataset.adjusted = '1';
+  _renderForgeComparison();
+  if (_runeHistory.reference) document.getElementById('fc-compare')?.scrollIntoView({block:'nearest'});
+}
+
+function _updateForecast(s, lines, ctx, facts) {
+  const panel = document.getElementById('fc-outcome');
+  if (!panel) return;
+  let impact = forecastSource(lines, ctx, getAfflictionMode(s) === 'dot' ? _calcAfflictionDot(s) : '');
+  const tariff = _forgePrice(_runeCountsEdit, _editCostResId(), !!s.noyau);
+  const price = tariff.vm;
+  if (isRuneV2(s)) {
+    const w = s.runeV2;
+    const pulse = pulseDetails(w);
+    if (runeEffect(s)?.seal && (pulse.heal || pulse.damage)) {
+      impact = {
+        title:pulse.heal ? 'Soin par bénéficiaire' : pulse.maximum ? 'Riposte avant bonus' : 'Dégâts du piège',
+        unit:pulse.heal ? 'PV' : '', formula:pulse.heal || pulse.damage,
+        context:pulse.heal ? 'Si le sceau est déclenché, avant la limite des PV.' : pulse.maximum ? 'Ajoute 50 % du coup reçu (max. +'+pulse.maximum+').' : 'Une seule charge, avant résistances.',
+      };
+    }
+    if (impact && w.effect === 'regen') {
+      const turns = _calcSortDuree(s);
+      impact.context = w.runes.includes('Concentration')
+        ? 'Au lancement puis à chaque tour, sous concentration.'
+        : `Au lancement puis au début des ${turns - 1} tours suivants.`;
+      if (!w.runes.includes('Concentration')) impact.repeats = turns;
+    }
+    if (impact && w.runes.includes('Écho')) {
+      impact.echo = true;
+      impact.context = 'Première cible, Écho compris. '+impact.context;
+    }
+    if (impact && ['mana','heal'].includes(w.effect)) {
+      impact.cap = runeRestoreLimit(s,price.pm);
+      if (Number.isFinite(impact.cap)) impact.context =
+        `${runeTransferOnly(s) ? 'Un autre allié · ' : ''}Plafond : ${impact.cap} ${w.effect === 'mana' ? 'PM' : 'PV'} après réduction.`;
+    }
+  }
+  const previous = panel.querySelector('#fc-goal[data-adjusted]');
+  const goal = previous && panel.dataset.effect === impact?.title ? previous.valueAsNumber : null;
+  const maximum = s.mjAlwaysMax && !!lines.find(l => l.id === 'dmg' || l.id === 'soin' || l.slot === 'prot' && !l.drain);
+  const graph = impact ? forecastHtml({ ...impact, price, goal, maximum }) : '';
+  const combinations = _activeCombos(s);
+  const detail = isRuneV2(s) && runeEffect(s) ? forgePathName(s,id => _conditionsLibCache.find(c => c.id === id)?.label || id) : '';
+  const outcome = _runeOutcome(s,ctx,price.pm);
+  const links = isRuneV2(s) ? Array.from(outcome,([key,value]) =>
+    `<div class="fc-link rv-final"><strong>${_esc(String(key))}</strong><p>${_esc(String(value))}</p></div>`
+  ).join('') : combinations.map(x => `<div class="fc-link">
+    <strong>${_esc(x.name)}</strong><p>${_esc(x.detail)}</p>
+  </div>`).join('');
+  const tips = [];
+  if (!s.noyau) tips.push('Choisis le noyau du sort.');
+  if (lines.some(l => l.id === 'ench') && s.enchantMode === 'etat' && !s.enchantEtatId)
+    tips.push('Choisis l’état que l’enchantement applique à l’allié.');
+  if (lines.some(l => l.id === 'affl') && getAfflictionMode(s) === 'etat' && !s.afflictionEtatId)
+    tips.push('Choisis l’état que la cible devra éviter.');
+  if (!lines.length && s.noyau && !detail) tips.push(_weave?.runes?.length
+    ? 'Choisis un effet sous « Composition » pour voir le résultat.' : 'Choisis une rune pour obtenir ton premier effet.');
+  const summary = !graph && !links ? lines.filter(l => !l.sub && ctx[l.id]?.value)
+    .map(l => `<div class="fc-link"><strong>${_esc(ctx[l.id].value)}</strong><p>${_esc(ctx[l.id].source || '')}</p></div>`).join('') : '';
+  panel.dataset.effect = impact?.title || '';
+  panel.innerHTML = graph + summary + links + tips.map(tip => `<p class="fc-guide">${_esc(tip)}</p>`).join('');
+  if (goal != null) panel.querySelector('#fc-goal')?.setAttribute('data-adjusted','1');
+  _runeHistory.version = detail || lines.length || _runeHistory.reference ? forecastVersion({
+    impact, maximum, price:tariff.label, facts:facts || [],
+    details: {
+      Noyau:s.noyau, Toucher:ctx.hit?.value, ...ctx.mods?.chipLabels,
+      Protection:ctx.prot?.value, Enchantement:ctx.ench ? Array.from(outcome.values()).join(' · ') : '',
+      Invocation:ctx.inv ? Array.from(outcome.values()).join(' · ') : '',
+      Sauvegarde:ctx.affl && !lines.find(l => l.sentinelle) && getAfflictionMode(s) !== 'laceration' ? _afflictionSaveLabel(s) : '',
+      Combinaison:detail || combinations.map(x => x.name).join(' · '),
+      Objet:s.consumable ? `${s.consumable.qty} × ${s.consumable.nom}` : '',
+    },
+  }) : null;
+  _renderForgeComparison();
+}
+
 function _syncForgeFacts(s, c) {
   const facts = document.getElementById('s-playline');
   if (!facts) return;
-  const items = spellFacts(s, c).filter(item => item.k !== 'Coût' && item.kind !== 'item');
+  const items = isRuneV2(s) && !runeEffect(s) ? [] : spellFacts(s, c).filter(item => item.k !== 'Coût' && item.kind !== 'item');
   facts.innerHTML = items.map(({k,v}) => `<div><dt>${_esc(k)}</dt><dd>${_esc(v)}</dd></div>`).join('');
   const cost = document.getElementById('fc-consumption');
   if (cost) {
     cost.hidden = !s.consumable;
     if (s.consumable) cost.textContent = `${s.consumable.qty} × ${s.consumable.nom}${s.consumable.required ? ' requis' : ' facultatif'}`;
   }
+  return items;
 }
 
 export function updateSortPM() {
-  _syncRuneGrid(_editCostResId());
   _syncForgeCost();
   const badge = document.getElementById('s-mj-badge');
   if (badge) {
@@ -5012,23 +5769,55 @@ export function updateSortPM() {
 
 // ── Objet consommable requis par un sort ────────────────────────────────────
 // Un sort peut exiger un objet de l'inventaire, retiré au lancement (VTT).
-// Le catalogue (boutique, session-live → lecture ~gratuite) alimente le datalist
-// pour choisir l'objet ; on stocke { itemId, nom, qty, required }.
-let _consumableCatalog = [];
-async function _ensureConsumableCatalog() {
+// Suggestions locales, puis index groupé à la première demande. Une forge ouverte
+// ne démarre pas d'abonnement à la boutique, même si le sort a déjà un ingrédient.
+const _consumableIds = new WeakMap();
+
+function _bindConsumablePicker() {
+  const input = document.getElementById('s-consumable-name');
+  const more = document.getElementById('s-consumable-more');
+  if (!input || !more || !input.list) return;
   const adventure = getCurrentAdventureId();
-  try {
-    const items = getCachedCollection('shop') || await loadCollection('shop');
-    if (getCurrentAdventureId() !== adventure) return [];
-    _consumableCatalog = (items || [])
-      .map(it => ({ id:it.id, nom:String(it.nom || it.name || '').trim() }))
-      .filter(x => x.nom)
-      .sort((a,b) => a.nom.localeCompare(b.nom,'fr'));
-  } catch (error) {
-    console.warn('[forge] catalogue des consommables indisponible', error);
-    if (adventure === getCurrentAdventureId()) _consumableCatalog = [];
+  const current = () => input.isConnected && adventure === getCurrentAdventureId();
+  const inventory = _modalChar()?.inventaire;
+  const choices = new Map();
+  _consumableIds.set(input, choices);
+  function populate(items, local = false) {
+    for (const it of items || []) {
+      const nom = String(it?.nom || it?.name || '').trim();
+      const id = local ? it?.itemId || it?.shopItemId : it?.id;
+      if (nom && (!choices.has(nom.toLowerCase()) || id)) choices.set(nom.toLowerCase(), { nom, id:id || '' });
+    }
+    input.list.innerHTML = [...choices.values()].sort((a,b) => a.nom.localeCompare(b.nom,'fr'))
+      .map(x => `<option value="${_esc(x.nom)}"></option>`).join('');
   }
-  return _consumableCatalog;
+  input.addEventListener('focus', async () => {
+    if (!current()) return;
+    if (Array.isArray(inventory)) populate(inventory, true);
+    try {
+      const catalog = getCachedCollection('shop') || await readShopIndex({}, current, 12);
+      if (!current()) return;
+      if (catalog) populate(catalog);
+      else more.hidden = false;
+    } catch (error) {
+      console.warn('[forge] index de la boutique indisponible', error);
+      if (current()) more.hidden = false;
+    }
+  }, { once:true });
+  more.addEventListener('click', async () => {
+    if (!current() || more.disabled) return;
+    more.disabled = true;
+    try {
+      const items = getCachedCollection('shop') || await loadCollection('shop', { throwOnError:true });
+      if (!current()) return;
+      populate(items);
+      more.hidden = true;
+      input.focus({ preventScroll:true });
+    } catch (error) {
+      console.warn('[forge] catalogue des consommables indisponible', error);
+      if (current()) showNotif('Boutique indisponible. Tu peux saisir le nom de l’objet.', 'error');
+    } finally { more.disabled = false; }
+  });
 }
 
 // Bloc d'édition « objet consommé au lancement ». Présent pour les sorts de
@@ -5039,7 +5828,6 @@ function _consumableSectionHtml(s) {
   const nom = cons?.nom || '';
   const qty = Math.max(1, parseInt(cons?.qty) || 1);
   const required = cons ? cons.required !== false : true;
-  const opts = _consumableCatalog.map(x => `<option value="${_esc(x.nom)}"></option>`).join('');
   return `
     <div class="cs-consumable" role="group" aria-label="Objet consommé au lancement">
       <label class="cs-consumable-hd" for="s-consumable-name">Objet consommé au lancement</label>
@@ -5052,7 +5840,8 @@ function _consumableSectionHtml(s) {
         <label class="cs-consumable-req" title="Bloque le lancement si l'objet manque">
           <input type="checkbox" id="s-consumable-required" ${required ? 'checked' : ''}><span>Oblig.</span></label>
       </div>
-      <datalist id="s-consumable-list">${opts}</datalist>
+      <datalist id="s-consumable-list"></datalist>
+      <button type="button" class="fc-catalog-more" id="s-consumable-more" hidden>Charger toute la boutique</button>
       <input type="hidden" id="s-consumable-id" value="${_esc(cons?.itemId || '')}">
     </div>`;
 }
@@ -5063,9 +5852,9 @@ function _readConsumableFromDOM() {
   if (!nameEl) return null;
   const nom = (nameEl.value || '').trim();
   if (!nom) return null;
-  let itemId = document.getElementById('s-consumable-id')?.value || '';
-  const match = _consumableCatalog.find(x => x.nom.toLowerCase() === nom.toLowerCase());
-  if (match) itemId = match.id;   // re-résout l'id si le nom colle au catalogue
+  const itemId = nom === nameEl.defaultValue.trim()
+    ? document.getElementById('s-consumable-id')?.value || ''
+    : _consumableIds.get(nameEl)?.get(nom.toLowerCase())?.id || '';
   const qty = Math.max(1, Math.min(20, parseInt(document.getElementById('s-consumable-qty')?.value) || 1));
   const required = !!document.getElementById('s-consumable-required')?.checked;
   return { itemId: itemId || '', nom, qty, required };
@@ -5082,7 +5871,9 @@ function _buildSortFromDOM() {
   const iconRaw  = document.getElementById('s-icon')?.value || '';
   const mjVal    = document.getElementById('s-mj-validation')?.value || 'pending';
   const afflictionState = _conditionSelectSnapshot('s-affliction-etat');
-  return {
+  return _runeV2Draft({
+    mjAutoHit: !!document.getElementById('s-mj-auto-hit')?.checked,
+    mjAlwaysMax: !!document.getElementById('s-mj-always-max')?.checked,
     icon:        iconRaw.trim() || '',
     mjValidation: mjVal, mjValidated: mjVal === 'ok',
     alwaysPrepared: !!document.getElementById('s-always-prepared')?.checked,
@@ -5137,7 +5928,7 @@ function _buildSortFromDOM() {
     invocation:  _buildInvocationFromDOM(),
     consumable:  _readConsumableFromDOM(),
     mjNotes: document.getElementById('s-mj-notes')?.value || '',
-  };
+  });
 }
 
 // La fiche « lire = régler » affiche des selects proxy tandis que les vrais
@@ -5336,15 +6127,23 @@ function _updateSortPreview() {
     const n = slot.firstElementChild; if (n) store.appendChild(n);
   });
   const s = _buildSortFromDOM();
-  _syncForgeFacts(s, c);
+  _syncRuneGrid(_editCostResId());
+  const facts = _syncForgeFacts(s, c);
+  if (_weave) {
+    _syncForgeCost();
+    _syncRoute(s);
+    body.closest('.fc-result').hidden = !runeEffect(s) || isRuneSpecial(s);
+  }
   // Refonte « lire = régler » : une ligne par effet, éditée sur place (proxys
   // data-ovr/data-statproxy → store) + tiroirs qui relocalisent les contrôles
   // complexes du store. Repli sur l'ancien résumé en cas d'erreur.
   try {
-    const sheetLines = computeSheetLines(_sortSheetState(s));
+    const sheetLines = _weaveLines(s);
     body.className = 'lines cs-sheet-lines';
     const mastery = sheetLines.find(l => l.mastery)?.mastery;
-    body.innerHTML = renderSheetLines(sheetLines, buildLineCtx(sheetLines, s, c), _sortTunedEdit, {
+    const ctx = buildLineCtx(sheetLines, s, c);
+    _updateForecast(s, sheetLines, ctx, facts);
+    body.innerHTML = renderSheetLines(sheetLines, ctx, _sortTunedEdit, {
       masteryHtml:mastery ? `<span class="cs-forge-slot" data-slot="s-maitrise-${mastery}"></span>` : '',
     });
     // ② Relocalise les contrôles requis dans les tiroirs « régler » ouverts.
@@ -5500,6 +6299,7 @@ function _writePrimaryCore(noyauLabel = '') {
 
 function _sanitizeAbsorbedComboFields(s) {
   if (!s) return s;
+  if (_weave) s = _runeV2Draft(s);
   const comboIds = new Set(_activeCombos(s).map(c => c.id));
   const clearEnchant = comboIds.has('arme_invoquee');
   const clearAffliction = comboIds.has('regeneration') || comboIds.has('sentinelle');
@@ -5703,6 +6503,7 @@ export async function saveSort(idx, btn = null) {
   const hasName = _requireSortName();
   const hasNoyau = _requireNoyauSelection();
   if (!hasName || !hasNoyau) return false;
+  if (!_routeReady()) return false;
   if (!_validateInvocationAssignment(false)) return false;
     const c = _getCurrentSpellChar(); if(!c) return false;
     const sorts = c.deck_sorts||[];
@@ -5984,7 +6785,7 @@ async function _saveItemSpell() {
   try {
     const hasName = _requireSortName();
     const hasNoyau = _requireNoyauSelection();
-    if (!hasName || !hasNoyau) return false;
+    if (!hasName || !hasNoyau || !_routeReady()) return false;
     const { item, idx, onSave } = _itemEditCtx;
     const acts = Array.isArray(item.actions) ? [...item.actions] : [];
     const newSort = _buildSortFromForm(idx, acts);
@@ -6017,6 +6818,16 @@ registerActions({
   _syncSpellStatProxy:    (el)  => _syncSpellStatProxy(el),
   _changeCore:            (el)  => _changeCore(el.value),
   _forgePane:             (btn) => _setForgePane(btn.dataset.pane),
+  _pinForgeVersion,
+  _chooseExchange:        (btn) => _chooseExchange(btn.dataset.nom),
+  _runeTime:              (btn) => _runeTime(Number(btn.dataset.step)),
+  _runeStart:             (btn) => _runeStart(btn.dataset.kind),
+  _runeModels:            () => { _runeHistory.library = !_runeHistory.library; _syncRunePlan(_runeCountsEdit); },
+  _runeClear:             () => {
+    if (_weave && runeTotal(_runeCountsEdit)) _recordRuneChange({counts:{},weave:runeWeave({})});
+  },
+  _runeRoute:             btn => _pickRoute(btn.dataset.kind),
+  _runeTune:              btn => _tuneRoute(btn),
   _csMjValToggle:         (el)  => el.closest('.cs-mj-validation')?.classList.toggle('is-on', el.checked),
   _csSetMjVal:            (btn) => {
     const val = btn.dataset.mjval;

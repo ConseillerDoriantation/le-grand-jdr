@@ -50,6 +50,35 @@ export function lightSpellRadius(spell = {}) {
   return 3 + 2 * runeCount(spell, 'Amplification');
 }
 
+// Au sol l'éclat a son propre rayon ; sur un pion qui se déplace, il
+// prolonge sa vision de 2 cases, puis d'une case par Amplification.
+export function lightCarrierBonus(spell = {}) {
+  return 2 + (spell?.runeV2?.balance ? runeCount(spell,'Amplification') : 0);
+}
+
+/** Même portée que la table : 1 m par défaut, puis 3 m par rang. */
+export function sentinelProfile(spell, cellMeters) {
+  const nbP = runeCount(spell,'Puissance');
+  const nbProt = runeCount(spell,'Protection');
+  const nbAmp = runeCount(spell,'Amplification');
+  const rangeMeters = nbAmp ? 3 * nbAmp : 1;
+  return { nbP,nbProt,nbAmp, dmg:`${nbP+1}d4`, hp:10 + 5*nbProt, ca:10 + 2*nbProt,
+    rangeMeters, portee:Math.max(1,Math.ceil(rangeMeters/cellMeters)) };
+}
+
+/** Profil temporaire partagé entre le détail du sort et le jet sur la table. */
+export function invokedArmProfile(arm, power = 0) {
+  const dice = String(arm?.degats || '1d8').trim();
+  const match = dice.match(/^(\d+)(d\d+)(.*)$/i);
+  const bonus = Math.max(0, Math.trunc(power) || 0);
+  return {
+    weaponName:arm?.weapon || 'Arme invoquée',
+    weaponDice:!bonus ? dice : match ? `${Number(match[1]) + bonus}${match[2]}${match[3]}` : `${dice} +${bonus}d6`,
+    weaponRange:arm?.portee || 1, statToucher:arm?.statToucher || 'force',
+    statDegats:arm?.statDegats || 'force', note:arm?.note || '',
+  };
+}
+
 // ── Affliction : mode effectif ──
 // L'ancien mode « faiblesse » est devenu un état (id 'faiblesse') : les sorts
 // enregistrés avec afflictionMode 'faiblesse' sont lus comme un état Faiblesse.
@@ -60,7 +89,15 @@ export function getAfflictionMode(spell = {}) {
 }
 export function getAfflictionEtatId(spell = {}) {
   if (spell?.afflictionMode === 'faiblesse') return AFFLICTION_WEAKNESS_ETAT_ID;
-  return spellConditionId(spell?.afflictionEtatId || '');
+  return spellConditionId(spell?.afflictionEtatId || spell?.afflictionStateId || spell?.afflictionConditionId
+    || (spell?.afflictionMode === 'etat' && spell?.classicStateId) || '');
+}
+
+/** Même résistance sur la fiche et sur la table. Le défaut de l’état l’emporte
+ * sur une ancienne valeur du sort ; le DoT conserve sa sauvegarde historique. */
+export function afflictionSaveStat(spell, condition) {
+  return (getAfflictionMode(spell) === 'etat' && condition?.defaultSaveStat)
+    || spell?.afflictionSaveStat || 'constitution';
 }
 
 // États retirés des sorts (réservés MJ / capacités) : un sort déjà forgé qui les

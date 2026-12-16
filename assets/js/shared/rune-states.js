@@ -1,0 +1,129 @@
+// Contraintes qui dépendent de la bibliothèque de l’aventure et des choix
+// de la recette. Utiliser les effets (y compris les états créés par le MJ),
+// jamais le libellé d’un état pour décider s’il progresse.
+import { runeRanks } from './rune-forge.js';
+import { signedNumber } from './format.js';
+
+export function canManipulateCondition(lib, effect) {
+  if (!lib || lib.spellUsage?.affliction === false
+    || ['unconscious','dead','incapacitated','downed'].includes(lib.id)) return false;
+  // Renvoi est lancé par le porteur : un sort qui lui interdit d’agir
+  // ne pourrait jamais être renvoyé. Un allié peut toujours le dissiper.
+  return effect !== 'returnState' || !(lib.effects?.cantAct || lib.effects?.cantCastSpells);
+}
+
+// Si le porteur doit réagir lui-même, il doit encore pouvoir agir à ce
+// moment-là. La fin de l'incapacité reste un déclencheur parfaitement valide.
+export function canWatchCondition(w, state, self = false) {
+  if (!state) return false;
+  const reacts = self || w.effect === 'recall' || w.effect === 'portal';
+  if (!reacts || w.trigger === 'lost') return true;
+  return !(state.effects?.cantAct || state.effects?.cantCastSpells);
+}
+export const transferredTurns = (lib, remaining) =>
+  Math.max(1,Math.min(2, Number(remaining) || 2,Number(lib?.defaultDuration) || (lib?.effects?.cantAct ? 1 : 2)));
+
+export function runeConditionRank(weave, cost) {
+  const key = weave.effect === 'spread' ? 'Affliction' : 'Altération';
+  const need = Math.max(1,Math.min(3,Number(cost) || 1));
+  const n = runeRanks(weave.runes)[key] || 0;
+  // Renvoi et Contagion peuvent volontairement augmenter leur DD.
+  const rank = weave.effect === 'cleanse' ? need : Math.max(need,n);
+  if (rank === n) return weave.runes;
+  return [...weave.runes.filter(r => r !== key),...Array(rank).fill(key)];
+}
+
+export const canExtendCondition = lib => !!lib && !lib.effects?.cantAct
+  && !lib.effects?.consumedByAttackAgainst && !lib.effects?.consumedByElementHit;
+
+export function runeConditionDuration(weave, lib, baseTurns = 0) {
+  const fallback = lib?.effects?.cantAct ? 1 : 2;
+  const normal = Number(lib?.defaultDuration) > 0 ? Number(lib.defaultDuration) : fallback;
+  if (lib?.effects?.consumedByAttackAgainst) return null;
+  if (!canExtendCondition(lib)) return normal;
+  const ranks = runeRanks(weave.runes);
+  if (ranks.Concentration) return Math.max(10, normal, baseTurns);
+  return Math.max(normal, baseTurns || 0) + 2 * (ranks.Durée || 0);
+}
+
+export const enchantCritical = (effects, extra) =>
+  Math.min(3,Math.max(1,Number(effects?.critRangeBonus) || 1) + (extra || 0));
+
+export function runeStateText(spell, state, index = 0) {
+  const ranks = runeRanks(spell.runeV2.runes);
+  const effects = state.effects || {};
+  const data = [];
+  if (spell.runeV2.effect === 'enchant') {
+    if (effects.movementBonus != null) {
+      const manual = !index ? parseInt(spell.enchantStateMoveBonus) : NaN;
+      const bonus = Number.isFinite(manual) ? manual : Number(effects.movementBonus)+(ranks.Amplification || 0);
+      data.push(`${signedNumber(bonus)} déplacement`);
+    }
+    if (effects.rangeBonus != null) data.push(`${signedNumber(Number(effects.rangeBonus)+(ranks.Amplification || 0))} portée`);
+    if (effects.critRangeBonus != null) data.push(`seuil de critique −${enchantCritical(effects,ranks.Chance)} (min. 17)`);
+    if (effects.dmgDealtBonus) {
+      const manual = !index && spell.enchantStateDmgFormula?.trim();
+      const dmg = effects.dmgDealtBonusScalesWithPower === false
+        ? (effects.dmgDealtBonusByLevel?.length ? 'selon le niveau' : effects.dmgDealtBonus)
+        : `${1+(ranks.Puissance || 0)}d4 +2`;
+      data.push('dégâts '+(manual || dmg));
+    }
+  }
+  const turns = runeConditionDuration(spell.runeV2,state,spell.dureeBase);
+  data.push(turns === null ? 'jusqu’au premier coup' : `${turns} tour${turns > 1 ? 's' : ''}`);
+  return data.join(' · ');
+}
+
+// Le texte générique décrit souvent le rang de base. Si les seules données
+// de l’état sont déjà chiffrées, ne pas annoncer un deuxième bonus différent.
+export function runeStateNote(spell,state,index) {
+  const values = runeStateText(spell,state,index);
+  const fields = Object.keys(state.effects || {});
+  const quantified = fields.length && fields.every(k =>
+    ['critRangeBonus','rangeBonus','movementBonus','dmgDealtBonus'].includes(k));
+  return values + (!quantified && state.desc ? ' — '+state.desc : '');
+}
+
+export function enchantRanks(states, spell = {}) {
+  const scale = (state, i) => {
+    const eff = state?.effects || {};
+    const power = eff.dmgDealtBonus && eff.dmgDealtBonusScalesWithPower !== false
+      && (i || !spell.enchantStateDmgFormula?.trim());
+    const movement = eff.movementBonus != null && (i || !Number.isFinite(parseInt(spell.enchantStateMoveBonus)));
+    return {
+      Puissance:power ? 4 : 0,
+      Amplification:movement || eff.rangeBonus != null ? 3 : 0,
+      Chance:eff.critRangeBonus != null ? 3 - enchantCritical(eff,0) : 0,
+    };
+  };
+  const max = {Puissance:0,Amplification:0,Chance:0};
+  states.forEach((state,i) => {
+    for (const [k,v] of Object.entries(scale(state,i))) max[k] = Math.max(max[k],v);
+  });
+  return max;
+}
+
+// Vérifier le budget au moment de composer. On n'interdit pas de lancer
+// un ancien sort si les tarifs ou la bibliothèque ont évolué depuis.
+export function runeStateIssue(spell, states, costOf) {
+  const w = spell.runeV2;
+  const ranks = runeRanks(w.runes);
+  if (w.effect === 'cleanse' && states[0] && ranks.Altération !== costOf(states[0])) {
+    return 'Le coût de la dissipation doit correspondre à celui de l’état.';
+  }
+  if (w.effect === 'enchant') {
+    if (!states.length || !states[0]) return 'Choisis un état à transmettre.';
+    if (states.some(s => !s)) return 'Un état choisi n’est plus disponible.';
+    if (new Set(states.map(s => s.id)).size !== states.length) return 'Choisis des états différents : un état ne se cumule pas.';
+    const spent = states.reduce((n,state) => n + costOf(state),0);
+    if (spent < ranks.Enchantement) return 'Choisis un autre état ou retire les runes Enchantement inutilisées.';
+    if (spent > ranks.Enchantement) return 'Il manque des runes Enchantement pour ces états.';
+    for (const [r,max] of Object.entries(enchantRanks(states,spell))) {
+      if (ranks[r] > max) return `${r} n’améliore pas ces états à ce rang. Retire cette rune ou change d’état.`;
+    }
+  }
+  if (states.length && (ranks.Durée || ranks.Concentration) && !states.some(canExtendCondition)) {
+    return 'La durée de cet état est fixe. Retire les runes qui le prolongent.';
+  }
+  return '';
+}
