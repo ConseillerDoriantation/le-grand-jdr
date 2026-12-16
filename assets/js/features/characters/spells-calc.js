@@ -933,7 +933,7 @@ export function _buildSortResume(s, c) {
       }
     }
     });
-  } else if (!isRuneV2(s) && !impact && hasDefensif && nbAmp > 0 && s.ampMode !== 'deplacement') {
+  } else if (isRuneV2(s) ? s.runeV2.effect === 'heal' : !impact && hasDefensif && nbAmp > 0 && s.ampMode !== 'deplacement') {
     const soin = _calcHealDisplayParts(s, c);
     const detailParts = ['Soin de soutien', 'base 1d4'];
     if (soin.statMod) detailParts.push(`${soin.statLbl} ${_fmtSigned(soin.statMod)}`);
@@ -972,7 +972,7 @@ export function _buildSortResume(s, c) {
       zoneDetail = 'Zone manuelle (override MJ)';
     }
     // Sort de terrain : Amplification seule (sans Puissance ni Protection) → 2 tours par défaut
-    const isTerrain = zoneCalc.source === 'runes' && nbPuiss === 0 && nbProt === 0;
+    const isTerrain = !isRuneV2(s) && zoneCalc.source === 'runes' && nbPuiss === 0 && nbProt === 0;
     if (isTerrain) zoneDetail += ' · 2 tours par défaut (sort de terrain)';
     lines.push({ kind:'zone', icon:'📐', label:`Zone ${zoneCalc.w}×${zoneCalc.h} cases`, detail: zoneDetail });
   }

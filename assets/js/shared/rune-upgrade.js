@@ -11,6 +11,7 @@ export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
   const names = new Set(old);
   const mode = spellActionMode(source);
   const affliction = getAfflictionMode(source);
+  const types = spellTypes(source);
   const paths = {
     arme_invoquee:'conjure', sentinelle:'sentinel', regeneration:'regen',
     coup_chance:'luck', bouclier_reactif:'shield', sort_suspendu:'reserve', drain:'drain',
@@ -25,8 +26,9 @@ export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
     else if (modes.size) effect = modes.has('soin') ? 'heal' : modes.has('mana') ? 'mana'
       : modes.has('reduction') ? 'resist' : 'guard';
     else if (light) effect = 'light';
+    else if (types.includes('defensif') && !types.includes('offensif') && !names.has('Puissance')) effect = 'heal';
     else if (names.has('Amplification')) effect = 'area';
-    else if (names.has('Puissance') || spellTypes(source).includes('offensif')) effect = 'strike';
+    else if (names.has('Puissance') || types.includes('offensif')) effect = 'strike';
   }
 
   const healing = ['heal','mana','regen'].includes(effect);

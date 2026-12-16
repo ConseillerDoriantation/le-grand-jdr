@@ -31,6 +31,8 @@ export function usesHealingMastery(spell = {}, isMagic = false, statKey = '') {
  * ancien sort sans `types: ['defensif']` doit rester un vrai soin dans le VTT.
  */
 export function getProtectionRestoreMode(spell = {}) {
+  // En V2, Vitalité renforce le soin mais le choix « Soigner » suffit.
+  if (spell?.runeV2?.version === 2 && spell.runeV2.effect === 'heal') return 'soin';
   return getProtectionModes(spell).find(mode => mode === 'soin' || mode === 'mana') || null;
 }
 

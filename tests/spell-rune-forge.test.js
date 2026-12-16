@@ -9,7 +9,8 @@ import { spellPlayChanges, spellPlayDiff, spellPlaySnapshot } from '../assets/js
 import { setSpellSystemForTests, spellRuneQuote } from '../assets/js/shared/spell-system.js';
 import { attackParts } from '../assets/js/shared/spell-attack.js';
 import { healingParts } from '../assets/js/shared/spell-healing.js';
-import { calcSpellTargets, calcSpellDuration, lightCarrierBonus, lightSpellRadius, sentinelProfile, invokedArmProfile } from '../assets/js/shared/spell-runes.js';
+import { getProtectionRestoreMode, calcSpellTargets, calcSpellDuration, lightCarrierBonus, lightSpellRadius, sentinelProfile, invokedArmProfile } from '../assets/js/shared/spell-runes.js';
+import { computeSheetLines } from '../assets/js/shared/spell-sheet-lines.js';
 
 const make = (effect, extra = [], values = {}, options = {}) => forgeSpell(
   {nom:'Sort',noyauTypeId:'feu',...values},
@@ -81,6 +82,53 @@ test('Les runes payées et celles projetées sur les formules ne se contaminent 
   assert.equal(spellActionMode(make('strike',['Déclenchement'])),'action_bonus');
   assert.equal(spellActionMode(make('rescue')),'action');
   assert.ok(!activeRuneCombos(make('strike',['Chance','Déclenchement'],{actionMode:'reaction'})).has('coup_chance'));
+});
+
+test('Le ciblage, le critique et le moment du lancer fonctionnent sans Puissance ni Vitalité', () => {
+  for (let d=0; d<=3; d++) for (let a=0; a<=4; a++) for (let c=0; c<=3; c++) for (let b=0; b<=1; b++) {
+    const runes = [...Array(d).fill('Dispersion'),...Array(a).fill('Amplification'),
+      ...Array(c).fill('Chance'),...Array(b).fill('Déclenchement')];
+    if (!runes.length || runes.length > 8) continue;
+    const ready = runePathsFor(runes,null,runes.length).filter(p => !p.missing.length);
+    for (const effect of [a ? 'area' : 'strike','heal']) {
+      assert.ok(ready.some(p => p.id === effect),effect+' : '+runes);
+      assert.equal(chooseRuneEffect(runes,effect),effect);
+      const s = forgeSpell({noyauTypeId:'feu',degats:'1d8'}, {effect,runes});
+      assert.equal(runeWeaveIssue(s,{limit:runes.length}),'');
+      assert.deepEqual(s.runes,runes);
+      assert.deepEqual(forgeSpell(s,s.runeV2),s);
+      assert.equal(quote(s).base,2+2*runes.length);
+      assert.equal(calcSpellTargets(s),1+d);
+      assert.equal(spellActionMode(s),b ? 'action_bonus' : 'action');
+      assert.equal(getProtectionRestoreMode(s),effect === 'heal' ? 'soin' : null);
+      if (effect === 'heal') {
+        assert.equal(healingParts(s,null).formula,'1d4');
+        const lines = computeSheetLines({types:s.types,counts:runeRanks(runes),runeEffect:effect});
+        assert.equal(lines.filter(l => l.id === 'soin').length,1);
+      } else assert.equal(attackParts(s,null).formula,'1d8');
+    }
+  }
+});
+
+test('Les renforts sont facultatifs, mais un sort doit toujours comporter une rune utile', () => {
+  for (const effect of ['strike','heal']) {
+    for (const runes of [[],['Durée'],['Concentration']]) {
+      assert.ok(runeWeaveIssue(forgeSpell({},{effect,runes})));
+    }
+  }
+  assert.equal(chooseRuneEffect(['Dispersion']),'strike');
+  assert.equal(chooseRuneEffect(['Amplification','Dispersion']),'area');
+  assert.equal(chooseRuneEffect(['Amplification']),'area');
+  assert.equal(chooseRuneEffect(['Dispersion','Amplification'],'strike'),'area');
+  assert.equal(chooseRuneEffect(['Dispersion'],'area'),'strike');
+  assert.equal(chooseRuneEffect(['Dispersion','Amplification'],'heal'),'heal');
+  assert.equal(healingParts(make('heal',['Dispersion']),null).formula,'2d4');
+  assert.equal(attackParts(make('strike',['Dispersion'],{degats:'1d8'}),null).formula,'2d8');
+  for (const id of ['lacerate','reserve']) {
+    const s = make(id,[],{degats:'1d8'});
+    assert.ok(!s.runes.includes('Puissance'));
+    assert.equal(attackParts(s,null).formula,'1d8');
+  }
 });
 
 test('La validation MJ distingue deux effets de même coût et ignore le seul ordre des runes', () => {

@@ -17,8 +17,9 @@ export const NEW_RUNES = [
 
 export const RUNE_FAMILIES = [
   ['Effets autonomes', ['Puissance','Vitalité','Protection','Affliction','Enchantement','Invocation','Altération']],
-  ['Position et liens', ['Mobilité','Ancrage','Lien','Amplification']],
-  ['Modificateurs', ['Dispersion','Durée','Concentration','Déclenchement','Chance']],
+  ['Position et liens', ['Mobilité','Ancrage','Lien']],
+  ['Ciblage et lancer', ['Dispersion','Amplification','Chance','Déclenchement']],
+  ['Maintien', ['Durée','Concentration']],
 ];
 const allRunes = new Set(RUNE_FAMILIES.flatMap(([,keys]) => keys));
 // Compatibilité des premières recettes V2, jamais proposées à la création.
@@ -56,11 +57,13 @@ const p = (name, help, needs, allowed, opts = {}) => ({name, help, needs, ranks:
 // Une voie consomme explicitement chaque rune et définit le comportement du
 // geste. Les champs native désignent des combinaisons configurables par le MJ.
 export const RUNE_PATHS = Object.freeze({
-  strike:p('Frapper','Une attaque sur la cible.',{Puissance:1},{...instant,Dispersion:3,Puissance:8},{kind:'damage'}),
-  heal:p('Soigner','Rend des PV à un allié.',{Vitalité:1},{...cast,Vitalité:8},{kind:'heal'}),
+  // Le modèle propose un renfort, mais une rune de ciblage ou de lancer
+  // suffit pour utiliser l’attaque ou le soin de base, jamais une recette vide.
+  strike:p('Frapper','Une attaque sur la cible.',{},{...instant,Dispersion:3,Puissance:8},{kind:'damage',starter:{Puissance:1}}),
+  area:p('Frapper en zone','Frappe les occupants d’une zone.',{Amplification:1},{...cast,Puissance:8},{kind:'damage',zone:true}),
+  heal:p('Soigner','Rend des PV aux cibles.',{},{...cast,Vitalité:8},{kind:'heal',starter:{Vitalité:1}}),
   guard:p('Protéger','Augmente la CA d’un allié.',{Protection:1},{...boon,Protection:4},{kind:'ward'}),
   weaken:p('Affaiblir','Un état ou des dégâts par tour, avec sauvegarde.',{Affliction:1},{...targets,Durée:4,Affliction:4,Puissance:5,Déclenchement:1},{kind:'bane'}),
-  area:p('Viser une zone','Frappe les occupants d’une zone.',{Amplification:1},{...cast,Puissance:8},{kind:'damage',zone:true}),
   move:p('Déplacer','Avance, repousse ou attire une cible.',{Mobilité:1},{Mobilité:5,Déclenchement:1},{kind:'move'}),
   enchant:p('Enchanter','Transmet un élément, une amélioration ou un état.',{Enchantement:1},{...persist,Enchantement:5,Puissance:4,Amplification:3,Chance:2,Dispersion:3,Déclenchement:1},{kind:'enchant'}),
   summon:p('Invoquer','Une créature liée au lanceur.',{Invocation:1},{Invocation:3,Puissance:4,Protection:4,Durée:4,Concentration:1,Chance:3,Amplification:3},{kind:'summon'}),
@@ -70,11 +73,11 @@ export const RUNE_PATHS = Object.freeze({
   drain:p('Drain personnel','Récupère une part des dégâts réellement infligés.',{Puissance:1,Protection:1},{...instant,Puissance:6,Protection:3,Affliction:2},{kind:'damage',native:'drain'}),
   transfer:p('Transfusion','Soigne l’autre allié le plus blessé à 3 cases ou moins de toi.',{Puissance:1,Protection:1},{...instant,Puissance:6,Protection:3,Affliction:2},{kind:'damage',native:'drain'}),
   double:p('Frappe défensive','Si tu touches, gagne de la CA pendant 2 tours. Ne cumule pas les bonus de ce sort.',{Puissance:1,Protection:1},{...instant,Puissance:6,Protection:3,Affliction:2},{kind:'damage'}),
-  lacerate:p('Lacération','Un coup qui réduit aussi la CA.',{Puissance:1,Affliction:1},{...instant,Puissance:6,Affliction:2,Dispersion:2},{kind:'damage'}),
+  lacerate:p('Lacération','Un coup qui réduit aussi la CA.',{Affliction:1},{...instant,Puissance:6,Affliction:2,Dispersion:2},{kind:'damage'}),
   regen:p('Régénération','Restaure des PV en début de tour.',{Vitalité:1,Durée:1},{Vitalité:4,Durée:3,Dispersion:2,Concentration:4},{kind:'heal',native:'regeneration'}),
   shield:p('Bouclier réactif','Bloque une attaque selon le rang de la créature.',{Protection:1,Déclenchement:1},{Protection:3},{kind:'ward',native:'bouclier_reactif',reaction:true}),
   luck:p('Coup de chance','Accorde une relance au prochain échec.',{Chance:1,Déclenchement:1},{Durée:3},{kind:'ward',native:'coup_chance',reaction:true}),
-  reserve:p('Sort suspendu','Prépare ta frappe maintenant et libère-la sans la payer à nouveau.',{Puissance:1,Concentration:1,Déclenchement:1},{Puissance:6,Durée:3},{kind:'damage',native:'sort_suspendu',reaction:true}),
+  reserve:p('Sort suspendu','Prépare ta frappe maintenant et libère-la sans la payer à nouveau.',{Concentration:1,Déclenchement:1},{Puissance:6,Durée:3},{kind:'damage',native:'sort_suspendu',reaction:true}),
   sentinel:p('Sentinelle','Pose une sentinelle sur le terrain.',{Invocation:1,Affliction:1},{Invocation:3,Puissance:4,Protection:3,Amplification:3,Durée:3},{kind:'summon',native:'sentinelle'}),
   conjure:p('Arme invoquée','Matérialise une arme temporaire.',{Invocation:1,Enchantement:1},{Puissance:4,Durée:3,Concentration:3},{kind:'summon',native:'arme_invoquee'}),
   light:p('Éclairer','Exige un élément lumineux. Éclaire une position ou un personnage.',{Concentration:1},{Amplification:4,Durée:3},{kind:'utility'}),
@@ -97,7 +100,8 @@ export const RUNE_PATHS = Object.freeze({
 const retired = { absorb:p('Prendre sur soi','Retire un état à un allié et te le transfère pour la durée restante.',{Altération:1,Lien:1},{Altération:5,Déclenchement:1},{kind:'utility',special:true,chooseState:true}) };
 const entries = Object.entries(RUNE_PATHS);
 export const runePath = key => Object.hasOwn(RUNE_PATHS,key) ? RUNE_PATHS[key] : Object.hasOwn(retired,key) ? retired[key] : null;
-export const pathRunes = key => Object.entries(runePath(key)?.needs || {}).flatMap(([r,n]) => Array(n).fill(r));
+const starterRunes = path => path?.starter || path?.needs || {};
+export const pathRunes = key => Object.entries(starterRunes(runePath(key))).flatMap(([r,n]) => Array(n).fill(r));
 export const runeEffect = s => isRuneV2(s) ? runePath(s.runeV2.effect) : null;
 
 const previousRanks = {
@@ -113,7 +117,8 @@ function needsPersistence(ranks, id, matrices) {
 
 function compatibleRecipe(runes, effect, matrices, limit) {
   const path = runePath(effect);
-  if (!path || runes.length > limit || (path.native && matrices?.combos?.[path.native]?.enabled === false)) return false;
+  if (!path || !runes.length || runes.length > limit || (path.native && matrices?.combos?.[path.native]?.enabled === false)) return false;
+  if (!runes.some(r => Object.hasOwn(path.ranks,r))) return false;
   const max = { ...path.ranks,...previousRanks[effect] };
   const ranks = runeRanks(runes);
   return runes.every(r => Object.hasOwn(max,r) && ranks[r] <= max[r])
@@ -141,6 +146,11 @@ export function chooseRuneEffect(runes, previous = '', matrices) {
   const ready = runePathsFor(runes,matrices).filter(p => !p.missing.length);
   if (ready.some(p => p.id === previous)) return previous;
   if (!ready.length) return '';
+  // Conserver l’attaque en changeant de surface. Sans choix préalable,
+  // proposer les dégâts de base si la seule alternative est le soin.
+  const attack = ready.find(p => p.id === 'strike' || p.id === 'area');
+  if (attack && (previous === 'strike' || previous === 'area'
+    || ready.every(p => p === attack || p.id === 'heal'))) return attack.id;
   return ready.length === 1 || runes.length === 1 ? ready[0].id : '';
 }
 
@@ -165,7 +175,7 @@ export function runeAddition(w, name, matrices, light) {
   const n = (runeRanks(w.runes)[name] || 0) + 1;
   const ready = runePathsFor([...w.runes,name],matrices,Infinity,light).filter(x => !x.missing.length);
   if (ready.some(x => x.id === w.effect)) return null;
-  return ready.filter(x => (x.path.needs[name] || 0) >= n).map(x => x.path.name);
+  return ready.filter(x => (starterRunes(x.path)[name] || 0) >= n).map(x => x.path.name);
 }
 
 // Restreindre une alerte ne renforce pas le sort. Une ancre surveille
