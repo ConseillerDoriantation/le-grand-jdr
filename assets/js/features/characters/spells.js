@@ -67,6 +67,7 @@ function _sortCostResourceOptions(current = '') {
 function _sortSheetState(s) {
   return {
     types:      s?.types || [],
+    runeEffect: s?.runeV2?.effect,
     counts:     _runeCounts(s),
     activeCombos:new Set(_activeCombos(s).map(combo => combo.id)),
     protMode:   s?.protectionMode || 'ca',
@@ -1508,7 +1509,7 @@ function _spellEffectChips(s, c) {
       }
     }
     });
-  } else if (!isRuneV2(s) && !impact && types.includes('defensif') && nbAmp > 0 && s.ampMode !== 'deplacement') {
+  } else if (isRuneV2(s) ? s.runeV2.effect === 'heal' : !impact && types.includes('defensif') && nbAmp > 0 && s.ampMode !== 'deplacement') {
     const soinBase = _calcSortSoin(s, c);
     chips.push({ icon:'💚', val: soinBase, color:'#22c38e', lbl:'Soin' });
   }
@@ -2139,6 +2140,11 @@ function _applyWeaveSettings() {
 function _routeHelp(s,id) {
   const ranks = runeRanks(s.runeV2.runes);
   switch (id) {
+    case 'strike':
+    case 'area': if (!ranks.Puissance) return 'Dégâts de base. Ajoute Puissance pour les augmenter.';
+      break;
+    case 'heal': if (!ranks.Vitalité) return 'Soin de base : 1d4 avant bonus. Ajoute Vitalité pour le renforcer.';
+      break;
     case 'drain':
     case 'transfer': {
       const rate = Math.round(_calcDrainPct(s)*100);
@@ -4285,7 +4291,7 @@ function _refreshConditionalSections() {
   // Combo Drain : sort offensif + Protection → la Protection devient un vol de vie %.
   // On masque alors le choix CA/Soin et leurs montants, et on affiche l'indicateur.
   const isDrain = combos.has('drain');
-  const isAmpSupportHeal = isSupport && !hasEnchant && hasAmp && !isDepl && !hasProt;
+  const isBaseHeal = !hasProt && (_weave ? _weave.effect === 'heal' : isSupport && !hasEnchant && hasAmp && !isDepl);
   const protSec = document.getElementById('s-prot-section');
   const affSec = document.getElementById('s-affliction-section');
   const regenSec = document.getElementById('s-regeneration-section');
@@ -4322,7 +4328,7 @@ function _refreshConditionalSections() {
   if (caSec)     caSec.style.display     = (!isDrain && !isRegen && (_pModes.includes('ca') || (!_pModes.length && protMode === 'ca'))) ? '' : 'none';
   if (sSec) {
     // Section « montant » partagée par Soin (PV) et Régénération de PM (Mana).
-    sSec.style.display = (!isDrain && !isRegen && ((hasProt && !!_restore) || isAmpSupportHeal)) ? '' : 'none';
+    sSec.style.display = (!isDrain && !isRegen && ((hasProt && !!_restore) || isBaseHeal)) ? '' : 'none';
     const sLbl = sSec.querySelector('.cs-spell-autoval-label');
     if (sLbl) sLbl.textContent = (hasProt && _restore === 'mana') ? '💙 Régénération de PM' : '💚 Soin';
   }

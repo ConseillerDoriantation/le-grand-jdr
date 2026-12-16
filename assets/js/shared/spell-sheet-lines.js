@@ -20,6 +20,7 @@ export const ACTION_RUNE = 'Déclenchement';
  * @typedef {Object} SheetLineState
  * @property {string[]|Set<string>} types      - 'offensif' | 'defensif' | 'utilitaire'
  * @property {Record<string,number>} counts    - { nomRune: nombre }
+ * @property {string} [runeEffect] - Voie V2 : un soin direct n'exige pas de rune de renfort.
  * @property {string} [protMode]   - 'ca' | 'soin' | 'mana' | 'reduction' (défaut 'ca') — mode de la 1re rune
  * @property {string[]} [protModes] - mode de CHAQUE rune Protection (multi-modes)
  * @property {boolean} [protSplit]  - répartition autorisée (aucun combo n'absorbe Protection)
@@ -87,7 +88,7 @@ export function computeSheetLines(state = {}) {
   const isCoupChance = combo('coup_chance', has('Chance') && hasReac);
   const hasAfflictionDebuff = hasAffliction && afflMode !== 'laceration';
   const isDrain = combo('drain', isOffensive && hasProt);                 // vol de vie % → masque CA/Soin
-  const isAmpSupportHeal = isSupport && !hasEnchant && hasAmp && !isDepl && !hasProt;
+  const isBaseHeal = !hasProt && (state.runeEffect != null ? state.runeEffect === 'heal' : isSupport && !hasEnchant && hasAmp && !isDepl);
 
   // Dégâts d'impact : supprimés par Affliction-debuff, Déplacement, Invocation, Coup
   // de chance ; visibles hors « offensif » en mode Lacération (frappe l'attaque de base).
@@ -100,7 +101,7 @@ export function computeSheetLines(state = {}) {
     ? state.protModes : Array(nProt).fill(protMode);
   const protSplit = !!state.protSplit && nProt >= 2;
   const soinBearing = !isDrain && !isRegen
-    && ((hasProt && protModes.some(m => m === 'soin' || m === 'mana')) || isAmpSupportHeal);
+    && ((hasProt && protModes.some(m => m === 'soin' || m === 'mana')) || isBaseHeal);
 
   /** @type {SheetLine[]} */
   const lines = [];
@@ -144,7 +145,7 @@ export function computeSheetLines(state = {}) {
         lines.push(sub);
       }
     }
-  } else if (isAmpSupportHeal && !isDrain && !isRegen) {
+  } else if (isBaseHeal && !isDrain && !isRegen) {
     lines.push({ slot: 'prot', id: 'soin', icon: '💚', override: {
       fieldId: 's-soin', statId: 's-degats-stat-soin', statLabel: 'Soin',
     } });

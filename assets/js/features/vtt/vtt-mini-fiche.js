@@ -1266,13 +1266,13 @@ function _vttSpellChips(s, c, preview) {
     const regenFormula = `${(s.regenerationFormula || '').trim() || `${nbProt + nbAff}d4`}/t`;
     chips.push({ icon:'💚', val:_effectDisplay(s, regenFormula), color:'#22c38e', lbl:'Soin par tour (Régénération)' });
   }
-  const isAmpSupportHeal = types.includes('defensif')
+  const isAmpSupportHeal = !path && types.includes('defensif')
     && runes.includes('Amplification')
     && s.ampMode !== 'deplacement'
     && !runes.includes('Protection');
   const protectionRestoreMode = getProtectionRestoreMode(s);
   if (type !== 'regen' && !(runes.includes('Protection') && runes.includes('Affliction') && !_isLac)
-      && (protectionRestoreMode === 'soin' || s.typeSoin || isAmpSupportHeal)) {
+      && (protectionRestoreMode === 'soin' || (!path && s.typeSoin) || isAmpSupportHeal)) {
     const heal = preview?.value && preview.heal;
     const soin = heal ? preview.value : _effectDisplay(s, _vttSortSoinFormula(s, c));
     if (soin) chips.push({ icon:'💚', val:soin, color:'#22c38e', lbl:'Soin' + (heal && preview.stat ? ' · ' + preview.stat : '') });

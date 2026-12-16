@@ -42,6 +42,17 @@ test('La conversion reprend la fonction des runes, y compris les anciens noms', 
   }
 });
 
+test('Passage V2 : les anciens ciblages ne changent ni de fonction ni de nombre de runes', () => {
+  for (const runes of [['Dispersion'],['Amplification'],['Dispersion','Amplification'],['Chance'],['Déclenchement']]) {
+    for (const type of ['defensif','offensif']) {
+      const {draft,warnings} = prepareRuneUpgrade(old(runes,{types:[type]}));
+      assert.deepEqual(warnings,[]);
+      assert.equal(draft.runeV2.effect,type === 'defensif' ? 'heal' : runes.includes('Amplification') ? 'area' : 'strike');
+      assert.deepEqual(draft.runeV2.runes,runes);
+    }
+  }
+});
+
 test('Une composition mixte ne perd pas silencieusement une partie de ses effets', () => {
   const {draft,warnings} = prepareRuneUpgrade(old(['Protection','Protection'],{protectionModes:['ca','soin']}));
   assert.equal(draft.runeV2.effect,'');

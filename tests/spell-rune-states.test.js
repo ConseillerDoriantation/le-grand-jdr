@@ -48,7 +48,7 @@ test('Le déclenchement d’une ancre est compris ; une condition restrictive ne
 
 test('Chaque rune de départ a une voie complète et tout prérequis est payé', () => {
   const keys = RUNE_FAMILIES.flatMap(([,family]) => family);
-  const primary = RUNE_FAMILIES.slice(0,2).flatMap(([,family]) => family);
+  const primary = keys.filter(key => !['Durée','Concentration'].includes(key));
   for (const key of keys) {
     assert.equal(validRuneStep([key],{light:false}),primary.includes(key),key);
     if (primary.includes(key)) assert.ok(chooseRuneEffect([key]));
