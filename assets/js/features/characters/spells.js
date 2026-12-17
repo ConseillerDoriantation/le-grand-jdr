@@ -17,7 +17,7 @@ import { getArmorSetData, getMainWeapon } from './data.js';
 import { getEnabledSpellResources, getSpellSystemMode, loadSpellSystem, spellRuneCost, nextRunePrice, spellRuneQuote } from '../../shared/spell-system.js';
 import {
   isRuneV2, recipeRunes, runePath, runeEffect, runePathsFor, runeRanks, RUNE_FAMILIES, LEGACY_RUNES, validRuneStep, pathRunes, runeWeave, forgeSpell,
-  runeWeaveIssue, isRuneSpecial, chooseRuneEffect, runeAddition, periodicHealingFormula, runeResourceIssue, runeRestoreLimit, runeTransferOnly,
+  groundSave, terrainDuration, runeWeaveIssue, isRuneSpecial, chooseRuneEffect, runeAddition, periodicHealingFormula, runeResourceIssue, runeRestoreLimit, runeTransferOnly,
 } from '../../shared/rune-forge.js';
 import { runeRoutePanel, runeModels, forgePathName } from './rune-view.js';
 import { prepareRuneUpgrade } from '../../shared/rune-upgrade.js';
@@ -2140,6 +2140,9 @@ function _applyWeaveSettings() {
 function _routeHelp(s,id) {
   const ranks = runeRanks(s.runeV2.runes);
   switch (id) {
+    case 'terrain': return `${terrainDuration(s.runeV2)} tours · Délimite les cases, sans dégâts ni soin. Le MJ arbitre l’effet.`;
+    case 'wall': return `${terrainDuration(s.runeV2)} tours · Bloque la vue et le passage dans les cases occupées par le mur. Pose sur cases libres.`;
+    case 'ground': return `${terrainDuration(s.runeV2)} tours · Une sauvegarde par tour pour chaque occupant, lanceur compris. Sortir annule l’état.`;
     case 'strike':
     case 'area': if (!ranks.Puissance) return 'Dégâts de base. Ajoute Puissance pour les augmenter.';
       break;
@@ -2167,7 +2170,10 @@ function _syncRoute(s) {
   const path = runeEffect(s);
   const old = root.querySelector('.rv-possible');
   const lib = _conditionsLibCache || [];
+  const ground = s.runeV2.effect === 'ground' && lib.find(c => c.id === s.runeV2.condition);
+  const groundCheck = ground && groundSave(s.runeV2,ground);
   const states = {
+    ground:ground && `${statShort(groundCheck.stat)} DD ${groundCheck.dc} · ${ground.desc || ground.label}`,
     watch:lib.filter(c => canWatchCondition(s.runeV2,c)).map(c => [c.id,c.label || c.id]),
     alter:lib.filter(c => canManipulateCondition(c,s.runeV2.effect)).map(c => {
       const n = conditionSpellRunes(c);
@@ -2181,7 +2187,7 @@ function _syncRoute(s) {
   if (details) details.dataset.effect = _weave.effect;
   const cls = document.getElementById('rv-type');
   if (cls) cls.textContent = path ? ({offensif:'Offensif',defensif:'Soutien',utilitaire:'Utilitaire'})[s.types[0]] : 'Forge II';
-  document.getElementById('s-duree-base').closest('label').hidden = (_weave.balance && !STATE.isAdmin) || !path || isRuneSpecial(s) || !_needsDureeBase(s);
+  document.getElementById('s-duree-base').closest('label').hidden = path?.kind === 'terrain' || (_weave.balance && !STATE.isAdmin) || !path || isRuneSpecial(s) || !_needsDureeBase(s);
   const save = document.getElementById('s-depl-save-dc');
   if (save) save.readOnly = !!_weave.balance && !STATE.isAdmin;
   const self = s.targetSelf && (isRuneSpecial(s) || ['move','conjure'].includes(_weave.effect));
@@ -2415,6 +2421,11 @@ function _renderRunesSection() {
 function _runeCaption(name,total) {
   const {effect} = _weave;
   const path = runePath(effect);
+  if (path?.kind === 'terrain') {
+    if (name === 'Durée') return '+1 tour · 4 tours maximum';
+    if (name === 'Protection') return 'Rend la zone infranchissable';
+    if (name === 'Affliction') return effect === 'ground' ? '+1 au DD de sauvegarde' : 'Applique un état dans la zone';
+  }
   if (name === 'Durée' && _runeCountsEdit.Concentration && effect !== 'reserve') return 'Prolonge après rupture du maintien';
   if (path?.seal) {
     if (name === 'Durée') return '+2 tours pour réagir';
@@ -5135,6 +5146,14 @@ function _runeOutcome(s, ctx, paid) {
   const w = s.runeV2;
   const ranks = runeRanks(w.runes);
   const add = (label,value) => { if (value) values.set(label,value); };
+  if (runeEffect(s).kind === 'terrain') {
+    add('Terrain',forgePathName(s,id => _spellConditionMeta(id)?.label || id));
+    if (w.effect === 'ground') {
+      const {stat,dc} = groundSave(w,_spellConditionMeta(w.condition));
+      add('Sauvegarde',statShort(stat)+' DD '+dc+' · chaque tour');
+    }
+    return values;
+  }
   if (isRuneSpecial(s)) {
     add('Effet',forgePathName(s,id => _spellConditionMeta(id)?.label || id));
     if (w.effect === 'pact') add('Limite','Le gardien garde au moins 1 PV.');

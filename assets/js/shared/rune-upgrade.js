@@ -27,7 +27,8 @@ export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
       : modes.has('reduction') ? 'resist' : 'guard';
     else if (light) effect = 'light';
     else if (types.includes('defensif') && !types.includes('offensif') && !names.has('Puissance')) effect = 'heal';
-    else if (names.has('Amplification')) effect = 'area';
+    else if (names.has('Amplification')) effect = types.includes('utilitaire') && !types.includes('offensif')
+      && !names.has('Puissance') ? 'terrain' : 'area';
     else if (names.has('Puissance') || types.includes('offensif')) effect = 'strike';
   }
 

@@ -567,6 +567,7 @@ export function _isNoyauMagic(s) {
  */
 export function _needsDureeBase(s) {
   if (s?.designMode === 'classic') return (parseInt(s?.classicDuration ?? s?.dureeBase) || 0) > 0;
+  if (runeEffect(s)?.kind === 'terrain') return true;
   if (isRuneSpecial(s)) return !!runeEffect(s).seal || ['bond','anchor','pact'].includes(s.runeV2.effect);
   const runes = s?.runes || [];
   if (!runes.length) return false;
@@ -610,6 +611,7 @@ function _protectionDuration(s) {
 export function _autoSourceDuree(s) {
   const runes = s?.runes || [];
   const nbDur = runes.filter(r => r === 'Durée').length;
+  if (runeEffect(s)?.kind === 'terrain') return nbDur ? `2 de base · +${plural(nbDur,'tour')}` : '2 tours de base';
   // Concentration maintenue (hors combo Réaction) : durée longue par défaut.
   const combos = activeRuneCombos(s, _spellMatricesCache);
   if (combos.has('sort_suspendu')) return `En réserve · ${plural(2 + 2 * nbDur,'tour')}`;

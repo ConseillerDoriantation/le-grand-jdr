@@ -34,7 +34,7 @@ import { _vttPanelError } from './vtt-utils.js';
 import { tokenPlayerNames, controlledCharacterTokens, invocableCharacterTokens, resolveVttRollActor, VTT_ROLL_WITHOUT_TOKEN } from './vtt-token-control.js';
 import { controlRelay, relaySelector } from '../../shared/control-relay.js';
 import {
-  _creaturePlays, creatureAuraPreview, creatureAimPreview, _canControlToken, _npcCombat, _tokenStatMod, _conditionStatRollMode, _manualBuffVal, _signed,
+  _creaturePlays, creatureAuraPreview, creatureAimPreview, _canControlToken, _npcCombat, _tokenStatMod, terrainToken, terrainExposure, _conditionStatRollMode, _manualBuffVal, _signed,
   CONDITION_BY_ID, _resolveUidName, _getCombatMoveOrigin, _vttClearBuffs, _requestSceneCatalog, releaseCreatureView,
 } from './vtt.js'; // circ. (runtime)
 
@@ -607,7 +607,7 @@ function _syncPocketBar(t) {
     stats.push(`CA ${_esc(live.caBadge)}${tone ? ` <b class="${tone}">${caChange(live.caAdjustment)}</b>` : ''}`);
   }
   const round = effectRound(VS.session?.combat);
-  const count = live && [...(Array.isArray(t.conditions) ? t.conditions : []), ...(t.buffs || [])].filter(effect => !isInnateEffect(effect) && effectIsActive(effect, round)).length;
+  const count = live && [...(terrainToken(t)?.conditions || []), ...(t.buffs || [])].filter(effect => !isInnateEffect(effect) && effectIsActive(effect, round)).length;
   if (count) stats.push(plural(count, 'effet'));
   const info = stats.length ? `<span>${stats.join(' · ')}</span>` : '';
   const label = `${portrait}<strong>${_esc(title)}${info}</strong>
@@ -789,7 +789,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
       const rem     = _inCombat ? Math.max(0, maxMvt - (t.movedCells||0)) : null;
       const mvCol   = _inCombat ? (rem===0?'#f87171':rem<=2?'#f59e0b':'#4ade80') : 'var(--text)';
       const caVal = ld.caBadge ?? (ld.displayDefense ?? 0);
-      const explainedConditions = (Array.isArray(t.conditions) ? t.conditions : []).filter(_effectIsActive).map(condition => {
+      const explainedConditions = (terrainToken(t)?.conditions || []).filter(_effectIsActive).map(condition => {
         const lib = CONDITION_BY_ID[condition.id] || {};
         return { ...condition, label: lib.label || condition.label || condition.id, effects: { ...(lib.effects || {}), ...(condition.effects || {}) } };
       });
@@ -849,7 +849,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
     damageTypes:VS.damageTypes || [], conditions:Object.values(CONDITION_BY_ID),
     scores:Object.fromEntries(CR_STATS.map(([key]) => [key,_tokenStatMod(t,key)])),
     plays,
-    effects:tokenActiveEffects(t, CONDITION_BY_ID, _r),
+    effects:tokenActiveEffects(terrainToken(t), CONDITION_BY_ID, _r),
     previous:el.querySelector('.vcd'),
     receipts:VS.creatureDrops.get(t.id),
   }) : '';
@@ -857,7 +857,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   // ── États + effets : résumé tactique et liste unifiée ───────────────────
   const _activeBuffs = (t.buffs || []).map((buff, index) => ({ buff, index })).filter(({ buff }) =>
     _effectIsActive(buff));
-  const _conds = Array.isArray(t.conditions) ? t.conditions : [];
+  const _conds = terrainToken(t).conditions || [];
   const _activeConds = _conds.map((cond, index) => ({ cond, index })).filter(({ cond }) => _effectIsActive(cond));
   const _BUFF_LABEL = {
     ca: 'Classe d’armure', dot: 'Dégâts / tour', regen: 'Régénération', dmg_bonus: 'Dégâts bonus',
@@ -895,14 +895,14 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
       const tone = tokenEffectTone({ kind:'condition', effects:{ ...(lib.effects || {}), ...(cond.effects || {}) } });
       const saveLbl = cond.saveDC && cond.saveStat
         ? `${statShort(cond.saveStat) || cond.saveStat} DD ${cond.saveDC}` : null;
-      const ctrls = STATE.isAdmin ? `
+      const ctrls = STATE.isAdmin && !cond.terrain ? `
         <div class="vtt-effect-actions">
           ${saveLbl ? `<button type="button" class="vtt-effect-save" data-vtt-fn="_vttConditionSave" data-vtt-args="${t.id}|${index}|$this" title="Lancer le jet de sauvegarde">${_insIcon('dice')}JS ${saveLbl}</button>` : ''}
           <button type="button" class="vtt-ins-ghost" data-vtt-fn="_vttConditionEdit" data-vtt-args="${t.id}|${index}">${_insIcon('edit')}Modifier</button>
           <button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttConditionRemove" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button>
         </div>` : '';
       return `<details class="vtt-effect-item tone-${tone}" name="vtt-token-effects" style="--effect-color:${lib.color}">
-        <summary><span class="vtt-effect-icon">${_esc(lib.icon)}</span><span class="vtt-effect-name"><b>${_esc(lib.label)}</b><small><i class="${tone}">État</i>${_esc(lib.desc || '')}</small></span>${_duration(remaining, cond.pendingDuration || remaining)}</summary>
+        <summary><span class="vtt-effect-icon">${_esc(lib.icon)}</span><span class="vtt-effect-name"><b>${_esc(lib.label)}</b><small><i class="${tone}">${cond.terrain ? 'Sol' : 'État'}</i>${_esc(lib.desc || '')}</small></span>${_duration(remaining, cond.pendingDuration || remaining)}</summary>
         <div class="vtt-effect-body"><p>${_esc(lib.desc || '')}</p>${cond.source ? `<span>Source : ${_esc(cond.source)}</span>` : ''}${ctrls}</div>
       </details>`;
     }).join('') + _activeBuffs.map(({ buff, index }) => {
@@ -927,7 +927,8 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
       </div>
     </div>` : '';
     const empty = `<div class="vtt-effect-empty"><b>Aucun état ni effet</b><span>${STATE.isAdmin ? 'Ajoute un état depuis la liste ou applique un sort.' : 'Rien n’affecte ce token pour le moment.'}</span></div>`;
-    return `${_effectSummary.length ? `<section class="vtt-ins-drawer-section"><div class="vtt-ins-section-heading"><span>Ce que ça change</span></div><div class="vtt-effect-impact">${_effectSummary.map(item => `<span class="${item.tone}">${_esc(item.label)}</span>`).join('')}</div></section>` : ''}
+    const grounds = terrainExposure(t).map(({zone,detail,lib}) => `<div class="vtt-effect-body"><b>${_esc(zone.label)} · ${_esc(lib.label)}</b><p>${_esc(detail)}</p></div>`).join('');
+    return `${grounds}${_effectSummary.length ? `<section class="vtt-ins-drawer-section"><div class="vtt-ins-section-heading"><span>Ce que ça change</span></div><div class="vtt-effect-impact">${_effectSummary.map(item => `<span class="${item.tone}">${_esc(item.label)}</span>`).join('')}</div></section>` : ''}
       ${picker}<section class="vtt-ins-drawer-section"><div class="vtt-effect-list">${rows || empty}</div></section>`;
   })();
 
@@ -1037,7 +1038,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   const relayHtml = relay && _insTab === 'stats' ? relaySelector(relayCharacter, STATE.adventure, STATE.user?.uid, { compact: true }) : '';
   const _sections = [
     { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:relayHtml + turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl || (!STATE.isAdmin && t.type === 'enemy' && !!t.beastId) },
-    { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin,
+    { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin || terrainExposure(t).length > 0,
       actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button type="button" class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
     { k:'gerer', title:'Gérer', sub:_esc(ld.displayName ?? t.name), html:_sendPageHtml + (t.type !== 'enemy' ? _delegateHtml : '') + _sourceLinksHtml + _footerHtml, allowed:_canManage },
     { k:'bestiaire', title:ld.displayName ?? t.name, sub:_esc(badge), html:_creatureHtml, allowed:STATE.isAdmin && !!t.beastId && !!VS.bestiary[t.beastId],

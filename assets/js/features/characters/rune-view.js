@@ -7,7 +7,7 @@ import {
 import { pulseText } from '../../shared/rune-pulses.js';
 import { RUNE_META } from './spell-composition.js';
 
-const start = ['strike','heal','guard','weaken','move','area','enchant','summon'];
+const start = ['strike','heal','guard','weaken','move','area','terrain','enchant','summon'];
 const icon = rune => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${rune.path}"/></svg>`;
 const meta = name => RUNE_META.find(r => r.nom === name);
 const need = keys => keys.join(' + ');
@@ -26,11 +26,11 @@ export function runeModels({limit, matrices, price, library, light}) {
   return `<div class="rv-start"><p>${library ? 'Choisis une recette pour voir ses effets et l’ajuster.' : 'Commence par un effet ou ajoute une rune à gauche.'}</p>
     <div class="fc-starts">${start.map(button).join('')}</div>
     <button class="rv-more" type="button" data-action="_runeModels" aria-expanded="${!!library}">${library ? 'Masquer les combinaisons' : 'Explorer les combinaisons'} <span>${library ? '−' : '+'}</span></button>
-    ${library ? ['damage','heal','mana','ward','move','bane','utility','summon','enchant'].map(kind => {
+    ${library ? ['terrain','damage','heal','mana','ward','move','bane','utility','summon','enchant'].map(kind => {
       const paths = Object.keys(RUNE_PATHS).filter(k => RUNE_PATHS[k].kind === kind && !start.includes(k));
       if (!paths.length) return '';
       // Les effets complexes restent accessibles en une seule sélection.
-      return `<h4>${({damage:'Attaque',heal:'Soin',mana:'Magie',ward:'Protection',move:'Mobilité',bane:'Entrave',utility:'Utilitaire',summon:'Invocation',enchant:'Enchantement'})[kind]}</h4>
+      return `<h4>${({terrain:'Terrains',damage:'Attaque',heal:'Soin',mana:'Magie',ward:'Protection',move:'Mobilité',bane:'Entrave',utility:'Utilitaire',summon:'Invocation',enchant:'Enchantement'})[kind]}</h4>
         <div class="fc-starts rv-library">${paths.map(button).join('')}</div>`;
     }).join('') : ''}</div>`;
 }
@@ -56,7 +56,7 @@ function controls(w, path, states) {
     }
   }
   if (w.effect === 'bond') fields.push(choice('save','Sauvegarde partagée',STAT_META.map(s => [s.key,s.label]),w.save));
-  if (path.chooseState) fields.push(choice('condition',w.effect === 'spread' ? 'État à propager' : w.effect === 'returnState' ? 'Ton état à renvoyer' : 'État à retirer',states.alter,w.condition,'Choisir un état'));
+  if (path.chooseState) fields.push(choice('condition',w.effect === 'ground' ? 'État du sol' : w.effect === 'spread' ? 'État à propager' : w.effect === 'returnState' ? 'Ton état à renvoyer' : 'État à retirer',states.alter,w.condition,'Choisir un état'));
   if (!fields.length) return '';
   return `<div class="rv-settings">${fields.join('')}</div>`;
 }
@@ -68,7 +68,9 @@ export function runeRoutePanel(spell,{help,matrices,limit,states,issue,light}) {
   const routes = runePathsFor(w.runes,matrices,limit,light);
   const chosen = runeEffect(spell);
   const ready = routes.filter(p => !p.missing.length);
-  const possible = routes.filter(p => p.missing.length);
+  const additions = routes.filter(p => p.missing.length);
+  const variants = w.effect === 'terrain' ? additions.filter(p => p.path.kind === 'terrain') : [];
+  const possible = additions.filter(p => !variants.includes(p));
   const row = ({id,path,missing}) => {
     const on = w.effect === id;
     const hint = missing.length ? `<small>+ ${need(missing)}</small>` : '';
@@ -93,7 +95,9 @@ export function runeRoutePanel(spell,{help,matrices,limit,states,issue,light}) {
       : w.balance && ['drain','transfer'].includes(w.effect) && spell.costResource === 'pv'
         ? 'Le soin ne peut pas dépasser les PV réellement payés.' : '';
   return `${title}<p class="rv-help">${_esc(help?.(w.effect) || chosen.help)}</p>
+    ${variants.length ? `<div class="rv-options">${variants.map(row).join('')}</div>` : ''}
     ${controls(w,chosen,states)}
+    ${w.effect === 'ground' && states.ground ? `<p class="rv-note">${_esc(states.ground)}</p>` : ''}
     ${[pulse,sealInfo,echo,risk,mana].filter(Boolean).map(note => `<p class="rv-note">${note}</p>`).join('')}
     ${msg}${more}`;
 }

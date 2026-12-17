@@ -7,6 +7,13 @@ import { signedNumber } from './format.js';
 export function canManipulateCondition(lib, effect) {
   if (!lib || lib.spellUsage?.affliction === false
     || ['unconscious','dead','incapacitated','downed'].includes(lib.id)) return false;
+  if (effect === 'ground') {
+    // Une aura ne peut ni se consommer, ni empêcher sa victime de sortir.
+    const e = lib.effects || {};
+    if (!canExtendCondition(lib) || e.movementMod === 0 || e.tauntLock) return false;
+    return !!(e.movementBonus < 0 || e.attackBy === 'dis' || e.attackAgainst === 'adv'
+      || e.cantCastSpells || e.dmgDealtMalus || e.checkDisadvantageStats?.length || e.saveDisadvantageStats?.length);
+  }
   // Renvoi est lancé par le porteur : un sort qui lui interdit d’agir
   // ne pourrait jamais être renvoyé. Un allié peut toujours le dissiper.
   return effect !== 'returnState' || !(lib.effects?.cantAct || lib.effects?.cantCastSpells);
@@ -24,7 +31,7 @@ export const transferredTurns = (lib, remaining) =>
   Math.max(1,Math.min(2, Number(remaining) || 2,Number(lib?.defaultDuration) || (lib?.effects?.cantAct ? 1 : 2)));
 
 export function runeConditionRank(weave, cost) {
-  const key = weave.effect === 'spread' ? 'Affliction' : 'Altération';
+  const key = ['spread','ground'].includes(weave.effect) ? 'Affliction' : 'Altération';
   const need = Math.max(1,Math.min(3,Number(cost) || 1));
   const n = runeRanks(weave.runes)[key] || 0;
   // Renvoi et Contagion peuvent volontairement augmenter leur DD.

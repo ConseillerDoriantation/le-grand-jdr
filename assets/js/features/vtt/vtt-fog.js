@@ -14,6 +14,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { updateDoc } from '../../config/firebase.js';
 import { showNotif }  from '../../shared/notifications.js';
+import { VS } from './vtt-state.js';
 import { VTT_STRUCTURE_STYLE, VTT_WALL_TYPES, vttWallState } from './vtt-wall-utils.js';
 import {
   disposeGmPlan, followGmPlan, drawGmPlan, gmPlanCount, gmPlanHistory, restoreGmPlan,
@@ -211,7 +212,7 @@ function _buildFogCanvas(page, tokens, isAdmin = false, point = null) {
   if (fogEnabled) {
     // Segments bloquants LOS : murs + portes fermées.
     // Les fenêtres (ouvertes OU fermées) laissent toujours passer la vision.
-    const walls = page.walls || [];
+    const walls = (page.walls || []).concat(VS.terrain?.pageId === page.id ? VS.terrain.walls : []);
     const blockers = walls
       .filter(w => vttWallState(w).blocksVision)
       .map(w => ({ x1: w.x1*C, y1: w.y1*C, x2: w.x2*C, y2: w.y2*C }));
@@ -503,7 +504,8 @@ export function fogUpdate(page, tokens, admin) {
   // Les lumières de sort bougent avec leur porteur ou apparaissent/disparaissent :
   // elles font partie de la géométrie (sinon le masque ne se reconstruit pas).
   const spellLightsKey = _spellLightsFor(page, tokens).map(l => `${l.x},${l.y},${l.radius}`).join(';');
-  const geometryKey = `${fogGeometrySignature(page, point ? {} : tokens, !!isAdmin)}|L${spellLightsKey}|P${point ? point.col+','+point.row : ''}`;
+  const terrainKey = VS.terrain?.pageId === page.id ? [...VS.terrain.solid].join(';') : '';
+  const geometryKey = `${fogGeometrySignature(page, point ? {} : tokens, !!isAdmin)}|M${terrainKey}|L${spellLightsKey}|P${point ? point.col+','+point.row : ''}`;
 
   // Rien à dessiner si ni LOS ni ops manuelles → retire le fog persistant.
   const hasFogOps = (page.fogOps || []).length > 0;

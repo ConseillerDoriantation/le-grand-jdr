@@ -62,6 +62,9 @@ export const RUNE_PATHS = Object.freeze({
   strike:p('Frapper','Une attaque sur la cible.',{},{...instant,Dispersion:3,Puissance:8},{kind:'damage',starter:{Puissance:1}}),
   area:p('Frapper en zone','Frappe les occupants d’une zone.',{Amplification:1},{...cast,Puissance:8},{kind:'damage',zone:true}),
   heal:p('Soigner','Rend des PV aux cibles.',{},{...cast,Vitalité:8},{kind:'heal',starter:{Vitalité:1}}),
+  terrain:p('Zone libre','Délimite le terrain sans dégâts ni soin. Le MJ arbitre son effet.',{Amplification:1},{...targets,Durée:2},{kind:'terrain'}),
+  wall:p('Mur','Bloque le passage et la vue. Pose uniquement sur des cases libres.',{Amplification:1,Protection:1},{Amplification:2,Dispersion:1,Durée:2},{kind:'terrain'}),
+  ground:p('Sol à état','Alliés et adversaires font une sauvegarde par tour. L’état cesse en quittant le sol.',{Amplification:1,Affliction:1},{Amplification:3,Affliction:3,Dispersion:1,Durée:2},{kind:'terrain',chooseState:true}),
   guard:p('Protéger','Augmente la CA d’un allié.',{Protection:1},{...boon,Protection:4},{kind:'ward'}),
   weaken:p('Affaiblir','Un état ou des dégâts par tour, avec sauvegarde.',{Affliction:1},{...targets,Durée:4,Affliction:4,Puissance:5,Déclenchement:1},{kind:'bane'}),
   move:p('Déplacer','Avance, repousse ou attire une cible.',{Mobilité:1},{Mobilité:5,Déclenchement:1},{kind:'move'}),
@@ -146,11 +149,16 @@ export function chooseRuneEffect(runes, previous = '', matrices) {
   const ready = runePathsFor(runes,matrices).filter(p => !p.missing.length);
   if (ready.some(p => p.id === previous)) return previous;
   if (!ready.length) return '';
+  if (previous === 'terrain') {
+    const next = ready.find(p => p.path.kind === 'terrain');
+    if (next) return next.id;
+  }
+  if (['wall','ground'].includes(previous) && ready.some(p => p.id === 'terrain')) return 'terrain';
   // Conserver l’attaque en changeant de surface. Sans choix préalable,
-  // proposer les dégâts de base si la seule alternative est le soin.
+  // proposer les dégâts de base plutôt que d’imposer un terrain.
   const attack = ready.find(p => p.id === 'strike' || p.id === 'area');
   if (attack && (previous === 'strike' || previous === 'area'
-    || ready.every(p => p === attack || p.id === 'heal'))) return attack.id;
+    || ready.every(p => p === attack || p.id === 'heal' || p.id === 'terrain'))) return attack.id;
   return ready.length === 1 || runes.length === 1 ? ready[0].id : '';
 }
 
@@ -200,7 +208,14 @@ export function allowedTriggers(path) {
 }
 
 export const sealDuration = ranks => 3 + 2 * (ranks.Durée || 0);
+export const terrainDuration = w => 2 + Math.min(2,runeRanks(w?.runes).Durée || 0);
 export const runeRadius = ranks => 2 + 2 * (ranks.Amplification || 0);
+export function groundSave(w, condition) {
+  // Un sol réessaie chaque tour : +1 DD par rang, contre +2 pour l’affliction directe.
+  const rank = Math.min(3,runeRanks(w?.runes).Affliction || 1);
+  return { stat:condition?.defaultSaveStat || 'constitution', dc:11 + rank - 1 };
+}
+
 export const isRuneSpecial = s => !!(runeEffect(s)?.special || runeEffect(s)?.seal);
 
 export function runeWeave(input) {
@@ -244,9 +259,16 @@ export function forgeSpell(base, input) {
   out.targetSelf = effect === 'conjure' || path?.seal === 'self' || path?.seal === 'zone'
     || (effect === 'move' && (base.deplacement?.mode || 'self') === 'self')
     || (!custom && effect !== 'move' && !!base.targetSelf);
-  if (runeTransferOnly(out)) out.targetSelf = false;
+  if (path?.kind === 'terrain' || runeTransferOnly(out)) out.targetSelf = false;
   if (out.targetSelf && (custom || effect === 'conjure')) out.portee = 0;
-  if (custom) {
+  if (path?.kind === 'terrain') {
+    // Ces runes structurent le terrain : ni CA personnelle, ni affliction immédiate.
+    out.runes = runes.filter(r => ['Amplification','Dispersion','Durée'].includes(r));
+    delete out.dureeBase;
+    delete out.zoneW;
+    delete out.zoneH;
+    delete out.nbCibles;
+  } else if (custom) {
     out.runes = ranks.Déclenchement && !path.seal ? ['Déclenchement'] : [];
   } else {
     out.runes = runes.flatMap(name => {
@@ -384,8 +406,8 @@ export function runeWeaveIssue(spell, {matrices, limit, stateCost, light} = {}) 
     if (w.gate === 'state' && w.trigger === 'lost') return 'Un état disparu ne peut pas être exigé simultanément.';
   }
   if (selected.chooseState) {
-    if (!w.condition) return 'Choisis l’état à manipuler.';
-    if ((ranks[w.effect === 'spread' ? 'Affliction' : 'Altération'] || 0) < (stateCost?.(w.condition) || 1)) return 'Rang insuffisant pour cet état.';
+    if (!w.condition) return w.effect === 'ground' ? 'Choisis l’état du sol.' : 'Choisis l’état à manipuler.';
+    if ((ranks[['spread','ground'].includes(w.effect) ? 'Affliction' : 'Altération'] || 0) < (stateCost?.(w.condition) || 1)) return 'Rang insuffisant pour cet état.';
   }
   if (w.effect === 'light' && light === false) return 'Ce noyau n’émet pas de lumière.';
   const costIssue = runeResourceIssue(w,spell.costResource);
@@ -411,6 +433,7 @@ export function weaveText(s, label = id => id) {
     parts.push(`1 charge · ${sealDuration(ranks)} tours`);
   }
   if (w.condition) parts.push(label(w.condition));
+  if (path.kind === 'terrain') parts.push(terrainDuration(w)+' tours');
   if (w.effect === 'bond') parts.push('Sauvegarde de '+statAbbr(w.save));
   if (ranks.Écho) parts.push('Écho à 50 % sur la première cible');
   if (ranks.Sacrifice) parts.push('Sacrifice · 1 PV minimum restant');
