@@ -6,7 +6,7 @@ La nouvelle forge s’ouvre pour un **nouveau sort runique** dans Personnage →
 
 **Passer un ancien sort en V2.** Ouvre le sort, puis utilise **Passer en V2** en haut de la composition. Vérifie le nouvel effet et le prix avant d’enregistrer. Si aucun équivalent direct n’existe, l’éditeur te laisse choisir la recette. **Retour à l’original** reste disponible jusqu’à l’enregistrement. Celui-ci remplace le sort sans en créer un second. Pour un joueur, la conversion d’un sort validé le retire du deck et le renvoie au MJ. Les sorts du mode classique ne sont pas convertis.
 
-1. Nomme le sort et choisis le noyau. Frapper, Soigner, Protéger, Affaiblir, Déplacer, Viser une zone, Enchanter et Invoquer sont des points de départ. **Explorer les combinaisons** montre aussi les recettes à plusieurs runes. Choisir une recette la place dans l’éditeur, sans l’enregistrer.
+1. Nomme le sort et choisis le noyau. Frapper, Soigner, Protéger, Affaiblir, Déplacer, Viser une zone, Zone libre, Enchanter et Invoquer sont des points de départ. **Explorer les combinaisons** montre aussi les recettes à plusieurs runes. Choisir une recette la place dans l’éditeur, sans l’enregistrer.
 2. Sous **Composition**, choisis l’effet voulu si plusieurs lectures sont possibles. Un choix n’applique jamais automatiquement les autres effets proposés. Un modificateur n’apparaît que s’il peut agir. Par exemple, Durée n’allonge ni une frappe immédiate ni un état consommé au premier coup. Concentration seule ne sert à éclairer qu’avec un noyau lumineux.
 3. Pour remplacer une rune, sélectionne-la dans la composition puis choisis sa remplaçante, même si tous les emplacements sont pris. Les flèches permettent d’annuler et de rétablir les modifications.
 4. Dans **Effets du sort**, règle la caractéristique, l’état, les cibles ou le déclencheur selon la recette. Les formules de la nouvelle forge sont calculées pour le joueur. Le MJ peut les ajuster. Indique aussi la portée, la recharge et l’objet consommé s’il y en a un.
@@ -29,6 +29,24 @@ La nouvelle forge s’ouvre pour un **nouveau sort runique** dans Personnage →
 | Puissance + Affliction → Lacération | Même frappe, −1 CA sur la cible pendant 2 tours. | Faciliter plusieurs touches du groupe. |
 
 **Marqué reste un état d’Affliction.** Avec le réglage par défaut, la cible fait une sauvegarde de Dextérité. Si elle rate, les attaques contre elle ont l’avantage et la première touche ajoute `2d6` puis consomme la marque. Un raté qui inflige la moitié des dégâts ne consomme pas la marque et n’ajoute pas ses dés. Lacération modifie la CA, sans donner ce bonus. L’ancienne rune Écho ne pose pas de marque. Elle n’est plus proposée, tout comme Sacrifice : les PV se choisissent comme ressource, sans payer un emplacement de rune.
+
+### Poser un terrain avec Amplification
+
+Après **Amplification**, choisis **Zone libre** au lieu de **Frapper en zone** ou **Soigner**. La première rune couvre trois cases en ligne. À la deuxième, choisis la forme. Tu peux la tourner avec **R** sur la table avant de valider.
+
+| Effet | Recette | Ce qui se passe sur la table |
+| --- | --- | --- |
+| Zone libre | Amplification | Marquage temporaire. Le MJ arbitre son effet ; rien ne bloque le passage. |
+| Mur | Amplification + Protection | Les cases deviennent infranchissables et opaques pour le brouillard dynamique. Aucun bonus de CA. La pose exige des cases libres. |
+| Sol à état | Amplification + Affliction | Tous les occupants, y compris les alliés et le lanceur, font une sauvegarde. Sur un échec, le malus s’applique tant qu’ils restent dans la zone. |
+
+Le tour de pose compte dans les **2 tours** de base. Chaque **Durée** ajoute 1 tour (4 au maximum). **Dispersion** permet une deuxième pose de mur ou de sol, sans chevauchement avec la première. Mur accepte jusqu’à 2 Amplifications, sol jusqu’à 3. Ces sorts n’infligent pas de dégâts, ne soignent pas et n’exigent pas de jet de toucher.
+
+Le sol utilise la sauvegarde de l’état : **DD 11**, puis +1 par Affliction supplémentaire, jusqu’à 13. Le dé est commun à toutes les zones du même état pour ce pion et ce tour. Entrer à nouveau ne donne pas une seconde chance. Deux sols identiques n’additionnent pas leurs malus : le DD le plus élevé s’applique. Un état déjà présent sur la fiche n’est ni remplacé ni supprimé à la sortie.
+
+- **Bourbier** : Ralenti, Force DD 11, −2 cases sur un échec avec les réglages par défaut.
+- **Nappe toxique** : Empoisonné, deux Afflictions, Constitution DD 12. Désavantage aux attaques et aux tests de caractéristique, pas aux sauvegardes. Une immunité au poison protège de cet effet.
+- Les états qui font perdre le tour, interdisent de bouger ou se consomment à la première touche ne sont pas proposés pour le sol.
 
 ### Contrôle et soutien
 

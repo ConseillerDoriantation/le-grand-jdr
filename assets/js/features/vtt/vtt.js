@@ -147,7 +147,8 @@ import { formeAttackMods, formeDamageRel, applyBeastMitigations, ridersFired, be
 import { canControlCharacter, getCharacterDelegates } from '../../shared/character-state.js';
 import { _calcAfflictionDD, _calcAfflictionDot, _calcChance, _calcConcentrationDD, _calcDrainPct, drainAmount, drainHealing, rollCriticalDiceDetailed } from '../../shared/spell-math.js';
 import { activeRuneCombos, runeCounts, spellTypes } from '../../shared/spell-combos.js';
-import { isRuneV2, recipeRunes, runeRanks, runeEffect, runePath, isRuneSpecial, runeRestoreLimit, runeTransferOnly, weaveText, runeWeaveIssue } from '../../shared/rune-forge.js';
+import { isRuneV2, groundSave, recipeRunes, runeRanks, runeEffect, runePath, isRuneSpecial, runeRestoreLimit, runeTransferOnly, weaveText, runeWeaveIssue } from '../../shared/rune-forge.js';
+import { terrainScene, terrainPlacementIssue, terrainBlocked, terrainDice, groundsAt } from './vtt-terrain.js';
 import { canManipulateCondition, canWatchCondition, transferredTurns, runeStateText } from '../../shared/rune-states.js';
 import { runeReactionPlan, pactShares, echoShare, mostWounded, prepareRuneSeal, pulseText, pulseDetails, RUNE_PACT_RANGE } from '../../shared/rune-pulses.js';
 import { observeRune } from './vtt-rune-watch.js';
@@ -1432,7 +1433,7 @@ function _cleanup() {
   _moveHL = []; _renderedReactions.clear(); _signalLast = 0;
   VS.selectedMulti.clear(); _multiDragOrigin = null; _pinching = false;
   _cancelInkGesture(); _drawHistory.clear();
-  _annotations = {}; _skipAnnotRebuild.clear();
+  _annotations = {}; VS.terrain = null; _skipAnnotRebuild.clear();
   _polyPts = []; _polyLive = null; _polyActive = false;
   _selectedAnnotId = null; _selectedAnnotIds.clear(); _annotTransformer = null;
   _annotMovePassthrough = false;
@@ -1990,7 +1991,8 @@ function _renderTokenTooltip(token) {
   const trackedSpeed = hiddenHealth ? Number(VS.bstTracker[token.beastId]?.vitEstimee) : null;
   const movement = hiddenHealth ? null : tokenMovementMeta(ld.displayMovement??6,token.bonusMvt,token.movedCells);
   const turn = effectRound(VS.session?.combat);
-  const effects=tokenActiveEffects(token,CONDITION_BY_ID,turn);
+  const effects=tokenActiveEffects(terrainToken(token),CONDITION_BY_ID,turn);
+  const hazards = terrainExposure(token);
   const campColor=TYPE_COLOR[token.type]??'#94a3b8';
   const campLabel=token.type==='player'?'Joueur':token.type==='npc'?'PNJ':'Ennemi';
   const size=tokenFootprintMeta(ld.displayTokenW||1,ld.displayTokenH||1);
@@ -2025,6 +2027,7 @@ function _renderTokenTooltip(token) {
         : meter('Dép.',movement.maximum>0?movement.remaining/movement.maximum:0,'#50a9ed',`${movement.remaining} / ${movement.maximum} cases`)}
     </div>
     ${effects.length?`<div class="vtt-token-tip-effects"><small>Effets actifs · ${effects.length}</small>${effects.slice(0,6).map(effect=>`<div class="${effect.tone}"><span>${effectIcon(effect.kind === 'buff' && effect.key, effect.icon)}</span><b>${_esc(effect.label)}${effect.source?`<small>${_esc(effect.source)}</small>`:''}</b><em class="${effect.turnsLeft===1?'exp':''}">${_esc(_tokenTooltipDuration(effect))}</em></div>`).join('')}${effects.length>6?`<small>+ ${effects.length-6} autres effets</small>`:''}</div>`:''}
+    ${hazards.map(({lib,zone,detail}) => `<div class="vtt-token-tip-effects"><small>${_esc(zone.label)} · ${_esc(lib.label)}</small><div><b>${_esc(detail)}</b></div></div>`).join('')}
     ${stack.length?`<div class="vtt-token-tip-neighbours">Même case : ${_esc(stack.map(p=>_live(p).displayName||p.name).join(', '))}</div>`:''}`;
 }
 
@@ -2309,7 +2312,7 @@ function _buildShape(t) {
   // restent ici, attachés au groupe retourné.
   const ld = _live(t);
   const sw = ld.displayTokenW || 1, sh = ld.displayTokenH || 1;
-  const g = _buildTokenVisual(t, ld, CONDITION_BY_ID, _tokenPeerNames(t), _canControlToken(t));
+  const g = _buildTokenVisual(terrainToken(t), ld, CONDITION_BY_ID, _tokenPeerNames(t), _canControlToken(t));
   g.visible(fogTokenVisible(VS.activePage, t, g, STATE.isAdmin));
   _notebook?.updateArmor(t.id, g.visible() ? ld : null);
   _applyTokenDetailToShape(g);
@@ -2505,7 +2508,9 @@ function _buildShape(t) {
         const batch=writeBatch(db);
         moves.forEach(move=>{
           Object.assign(move, _preparePointerStep(move.tokenData, move.patch));
+          const changed = _groundChanged(move.tokenData,move.patch);
           Object.assign(move.tokenData,move.patch);
+          if (changed) _patchShape(move.id);
           batch.update(_tokRef(move.id),move.patch);
         });
         VS.layers.token.batchDraw();
@@ -2851,7 +2856,7 @@ function _patchShapeImpl(id, syncVitals) {
   // Les icônes, leur ordre et leur durée comptent aussi : remplacer Paralysé par
   // Brûlé sans changer le nombre d'états doit bien reconstruire le rail.
   const _condRoundP = effectRound(VS.session?.combat);
-  const currentEffects=tokenActiveEffects(e.data, CONDITION_BY_ID, _condRoundP);
+  const currentEffects=tokenActiveEffects(terrainToken(e.data), CONDITION_BY_ID, _condRoundP);
   const effectSignature = tokenEffectsSignature(currentEffects);
   const effectsMismatch = effectSignature !== (g.getAttr('effectSignature') || '');
   const currentEffectKeys=new Set(currentEffects.map(effect=>`${effect.kind}:${effect.key}`));
@@ -3487,7 +3492,16 @@ function _setRangeDetour(id, active) {
 }
 
 function _rangeWalls() {
-  return (VS.activePage?.walls || []).filter(wall => wall && vttWallState(wall).blocksMovement);
+  return (VS.activePage?.walls || []).filter(wall => wall && vttWallState(wall).blocksMovement)
+    .concat(VS.terrain?.pageId === VS.activePage?.id && VS.terrain ? VS.terrain.walls : []);
+}
+
+// Le MJ garde le placement libre en préparation. Pendant le combat, le mur
+// invoqué compte aussi pour les créatures et les personnages qu’il dirige.
+function _movementWalls() {
+  if (!STATE.isAdmin) return _rangeWalls();
+  return VS.session?.combat?.active && VS.terrain?.pageId === VS.activePage?.id
+    ? VS.terrain?.walls || [] : [];
 }
 
 function _rangeCellAtPointer() {
@@ -4116,7 +4130,7 @@ function _showMoveRange(t) {
   const { baseMovement, remaining, courseExtra, maximum:maxMvt } = _moveBudget(t);
   const dims = _tokenDims(t);
   const {cols,rows}=VS.activePage;
-  const walls = STATE.isAdmin ? [] : _rangeWalls();
+  const walls = _movementWalls();
   const mode = _rangePathMode();
   const moveCells = rangeMoveCells({ token:{...t,...dims}, cols, rows, remaining, courseExtra, walls, mode });
   const moveDisplay = _rangeDisplayMap(moveCells, dims, new Set(['move']));
@@ -4451,7 +4465,8 @@ function _moveBudget(token) {
 function _movementDestination(token, col, row, { includeCourse = false } = {}) {
   if (!VS.activePage) return null;
   if (col === token.col && row === token.row) return { c:col, r:row, cost:0, d:0, kind:'move', path:[[col,row]] };
-  if (STATE.isAdmin) {
+  const walls = _movementWalls();
+  if (STATE.isAdmin && !walls.length) {
     const cost=Math.abs(col-token.col)+Math.abs(row-token.row);
     return { c:col, r:row, cost, d:cost, kind:'move', path:rangeStairs(token.col,token.row,col,row) };
   }
@@ -4459,7 +4474,17 @@ function _movementDestination(token, col, row, { includeCourse = false } = {}) {
   const remaining = budget.limited ? budget.remaining : VS.activePage.cols * VS.activePage.rows;
   const courseExtra = includeCourse ? budget.courseExtra : 0;
   return rangeDestination({ token:{...token,..._tokenDims(token)}, cols:VS.activePage.cols, rows:VS.activePage.rows,
-    remaining, courseExtra, walls:_rangeWalls(), mode:_rangePathMode() }, col, row);
+    remaining, courseExtra, walls, mode:_rangePathMode() }, col, row);
+}
+
+// Un sol à l’autre bout de la carte ne doit pas faire reconstruire le pion
+// à chaque pas. Même traitement pour les pas optimistes et les pas distants.
+function _groundChanged(token, next) {
+  if (!VS.terrain?.ground.size || token.pageId !== VS.terrain.pageId) return false;
+  const dims = _tokenDims(token);
+  const before = groundsAt(VS.terrain,token,dims);
+  const after = groundsAt(VS.terrain,{id:token.id,pageId:token.pageId,col:next.col,row:next.row},dims);
+  return before.length !== after.length || before.some(zone => !after.includes(zone));
 }
 
 function _preparePointerStep(token, next) {
@@ -4473,8 +4498,10 @@ function _preparePointerStep(token, next) {
 function _restoreRejectedStep(token, patch, previous) {
   if (VS.tokens[token.id]?.data !== token || !_keyboardPatchMatches(token,patch) ||
       (Object.hasOwn(patch,'turnEpoch') && token.turnEpoch !== patch.turnEpoch)) return false;
+  const groundChanged = _groundChanged(token,previous);
   Object.assign(token,previous);
   _positionPiece(VS.tokens[token.id].shape,token);
+  if (groundChanged) _patchShape(token.id);
   return true;
 }
 
@@ -4511,10 +4538,12 @@ async function _moveTo(id, col, row, includeCourse = false) {
   }
   const step = _preparePointerStep(cur, _stampTurn(cur, patch));
   patch = step.patch;
+  const groundChanged = _groundChanged(cur,patch);
   Object.assign(cur, patch);
   _positionPiece(VS.tokens[id]?.shape, cur);
+  if (groundChanged) _patchShape(id);
   VS.layers.token?.batchDraw();
-  _refreshRanges(id, cur, true);
+  _refreshRanges(id, cur, !groundChanged);
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   try {
     await updateDoc(_tokRef(id), patch);
@@ -4566,11 +4595,13 @@ async function _vttUndoMove(id) {
     bonusMvt: 0,
     moveOrigin: deleteField(),
   }));
+  const groundChanged = _groundChanged(token,patch);
   Object.assign(token, patch);
   delete token.moveOrigin;
   _positionPiece(entry.shape, token, .08);
+  if (groundChanged) _patchShape(id);
   VS.layers.token?.batchDraw();
-  _refreshRanges(id, token, true);
+  _refreshRanges(id, token, !groundChanged);
   fogUpdateSoon(VS.activePage, VS.tokens, STATE.isAdmin);
   try {
     await updateDoc(_tokRef(id), patch);
@@ -5021,11 +5052,11 @@ function _runeTargetIssue(src,tgt,opt) {
     if (!canManipulateCondition(state,w.effect)) return 'Cet état ne peut pas être manipulé par ce sort.';
     const returns = w.effect === 'returnState';
     if (w.effect === 'spread') {
-      const carrying = _activeConditionsOf(tgt).some(c => c.cond.id === w.condition && !c.cond.auto0hp);
+      const carrying = _activeConditionsOf(tgt).some(c => c.cond.id === w.condition && !c.cond.auto0hp && !c.cond.terrain);
       if (w.trigger === 'gained' && carrying) return 'Choisis un ennemi qui ne porte pas encore cet état.';
       if (w.trigger !== 'gained' && !carrying) return 'Pour le propager, choisis un ennemi déjà affecté par cet état.';
     }
-    if (w.effect !== 'spread' && !_activeConditionsOf(returns ? src : tgt).some(c => c.cond.id === w.condition && !c.cond.auto0hp)) {
+    if (w.effect !== 'spread' && !_activeConditionsOf(returns ? src : tgt).some(c => c.cond.id === w.condition && !c.cond.auto0hp && !c.cond.terrain)) {
       return returns ? 'Tu ne portes pas cet état.' : 'La cible ne porte pas cet état.';
     }
     if (returns && _activeConditionsOf(tgt).some(c => c.cond.id === w.condition)) return 'La cible porte déjà cet état.';
@@ -5384,7 +5415,7 @@ async function _castRunePower(src,tgt,opt,undo,natural,crit) {
     if (focused || conditions.length !== (src.conditions || []).length) cast.token.conditions = focused || conditions;
     result = `${buff.weaponName} · ${buff.weaponDice} · portée ${plural(buff.weaponRange,'case')} · ${plural(opt.sortDuree,'tour')}`;
   } else if (w.effect === 'returnState') {
-    const {cond} = _activeConditionsOf(src).find(c => c.cond.id === w.condition && !c.cond.auto0hp);
+    const {cond} = _activeConditionsOf(src).find(c => c.cond.id === w.condition && !c.cond.auto0hp && !c.cond.terrain);
     const turns = Math.min(2,effectTurnsLeft(cond,round) || 2);
     const effect = _runeEffects({casterId:src.id,saveStat:opt.runeSaveStat,sortLabel:opt.label},
       {targets:[tgt.id],condition:w.condition,dc:pulseDetails(w).dc,turns,element:cond.element || opt.runeElement},round);
@@ -5394,7 +5425,7 @@ async function _castRunePower(src,tgt,opt,undo,natural,crit) {
     breaks = effect.breaks;
     result = 'Dissipé sur toi · '+effect.notes.join(' · ');
   } else if (w.effect === 'cleanse' || w.effect === 'absorb') {
-    const entry = _activeConditionsOf(tgt).find(c => c.cond.id === w.condition && !c.cond.auto0hp);
+    const entry = _activeConditionsOf(tgt).find(c => c.cond.id === w.condition && !c.cond.auto0hp && !c.cond.terrain);
     cast.patchToken(tgt.id,{conditions:tgt.conditions.filter(c => c !== entry.cond)});
     const absorb = w.effect === 'absorb';
     if (absorb) cast.patchToken(src.id,{conditions:[
@@ -5948,7 +5979,7 @@ function _beastAtkTraitMods(srcToken, tgtToken, opt) {
   const l = _live(srcToken);
   const pvMax = _numOr(b.pvMax, l.displayHpMax ?? 20);
   const pv = srcToken.hp != null ? _numOr(srcToken.hp, pvMax) : pvMax;
-  const targetEtats = (tgtToken?.conditions || []).filter(isActive).map(c => c.id);
+  const targetEtats = (terrainToken(tgtToken)?.conditions || []).filter(isActive).map(c => c.id);
   const allyAdjacentToTarget = !!tgtToken && Object.values(VS.tokens || {}).some(entry =>
     supportsPack(entry?.data,srcToken,tgtToken,turn,_tokensAdjacent,_effectiveTokenHp));
   return beastTraitMods(b.traits, { pv, pvMax, round, targetEtats, allyAdjacentToTarget, charge: !!opt?.charge });
@@ -5986,6 +6017,7 @@ function _vttCooldownPatch(token, opt) {
 
 // Vrai si la case (col,row) pour un token de dimensions dim recouvre un autre token.
 function _selfCellOccupied(col, row, dim, src, preview = false) {
+  if (terrainBlocked(VS.terrain,col,row,dim)) return true;
   return Object.values(VS.tokens).some(e => {
     const dd = e?.data;
     if (!dd || dd.id === src.id || dd.pageId !== src.pageId) return false;
@@ -6088,12 +6120,12 @@ async function _vttRollMovementSave(target, opt, movement, cast) {
 // (bonus avec JS, hors pipeline technique). Honore les états et les effets
 // d'armure ; pas de relance de chance (effet secondaire).
 // Réussite = nat 20, ou total ≥ DD hors nat 1.
-function _vttEffectSave(target, stat, dc, resistance) {
+function _vttEffectSave(target, stat, dc, resistance, dice = null) {
   const saveStat = stat || 'constitution';
   const saveDC = Math.max(1, Math.min(40, parseInt(dc, 10) || 12));
-  const mode = _savingThrowRollMode(target, saveStat, resistance);
-  const d1 = Math.floor(Math.random() * 20) + 1;
-  const d2 = (mode === 'advantage' || mode === 'disadvantage') ? Math.floor(Math.random() * 20) + 1 : null;
+  const mode = _savingThrowRollMode(target, saveStat, resistance, !!dice);
+  const d1 = dice?.[0] ?? Math.floor(Math.random() * 20) + 1;
+  const d2 = (mode === 'advantage' || mode === 'disadvantage') ? (dice?.[1] ?? Math.floor(Math.random() * 20) + 1) : null;
   const d20 = mode === 'advantage' ? Math.max(d1, d2) : mode === 'disadvantage' ? Math.min(d1, d2) : d1;
   const character = _characterForToken(target);
   const setSaveBonus = character ? (getArmorSetData(character).modifiers.saveBonus?.[saveStat] || 0) : 0;
@@ -6316,6 +6348,7 @@ function _selfSwapFits(src, tgt) {
   const inGrid = b => b.c >= 0 && b.r >= 0 && b.c + b.w <= cols && b.r + b.h <= rows;
   const ov = (a, b) => a.c < b.c + b.w && a.c + a.w > b.c && a.r < b.r + b.h && a.r + a.h > b.r;
   if (!inGrid(A) || !inGrid(B) || ov(A, B)) return false;
+  if ([A,B].some(box => terrainBlocked(VS.terrain,box.c,box.r,box))) return false;
   return !Object.values(VS.tokens).some(e => {
     const d = e?.data;
     if (!d || d.id === src.id || d.id === tgt.id || d.pageId !== src.pageId) return false;
@@ -7285,6 +7318,17 @@ function _buildSpellOption(s, ctx) {
     }
     opt.weaveSummary = weaveText(s,id => CONDITION_BY_ID[id]?.label || id);
     opt.actionDescription = [path?.help,pulseText(weave),s.effet].filter(Boolean).join(' · ');
+    if (path?.kind === 'terrain') {
+      opt.terrain = weave.effect;
+      opt.dice = opt.weaveSummary;
+      if (weave.effect === 'ground') {
+        const state = CONDITION_BY_ID[weave.condition];
+        if (!canManipulateCondition(state,'ground')) opt.weaveIssue ||= 'Cet état ne peut pas être appliqué par un sol.';
+        const {stat,dc} = groundSave(weave,state);
+        opt.ground = { condition:weave.condition, stat, dc, stateLabel:state?.label || '' };
+        opt.dice += ` · ${statShort(stat)} DD ${dc}`;
+      }
+    }
     if (weave.effect === 'enchant' && opt.mods?.enchantEtatIds?.length) {
       const states = opt.mods.enchantEtatIds.map(id => CONDITION_BY_ID[id]).filter(Boolean);
       opt.enchantNames = states.map(lib => lib.label).join(' · ');
@@ -7410,6 +7454,9 @@ function _buildSpellOptionCore(s, ctx) {
     countInStats: shouldTrackSpellStats(s, { source: extras?._itemAction ? 'item' : 'spell' }),
   };
 
+  if (runeEffect(s)?.kind === 'terrain') {
+    return { ...common,label,icon:'▧',isUtil:true,halfOnMiss:false,targetSelf:false };
+  }
   if (isRuneSpecial(s)) return { ...common, label, icon:'✦', isUtil:true, halfOnMiss:false, zoneW:0, zoneH:0, nbCibles:1 };
   // Combo Coup de chance : effet unique, les effets normaux de Chance/Réaction
   // sont absorbés en une relance automatique.
@@ -8347,7 +8394,11 @@ function _missingTokenSheet(t) {
 // au bon endroit selon le type (perso → fiche, PNJ → doc PNJ, ennemi → token).
 function _effectiveTokenHp(t) {
   if (t.characterId) { const c = VS.characters[t.characterId]; return c ? (c.hp ?? calcPVMax(c)) : (t.hp ?? null); }
-  if (t.npcId)       { const n = VS.npcs[t.npcId];            return n ? _numOr(n.hp, _live(t)?.displayHpMax ?? t.hp ?? null) : (t.hp ?? null); }
+  if (t.npcId) {
+    const n = VS.npcs[t.npcId];
+    if (!n) return t.hp ?? null;
+    return n.hp != null ? _numOr(n.hp,0) : (_effectiveTokenHpMax(t) ?? t.hp ?? null);
+  }
   if (t.beastId)     { const b = VS.bestiary[t.beastId];      return t.hp != null ? t.hp : (b ? _numOr(b.pvMax, null) : null); }
   return t.hp ?? null;
 }
@@ -10600,6 +10651,14 @@ function _zoneDroppedGroup(K, v, index) {
   return g;
 }
 
+function _zonePreviewBlocked() {
+  const {srcId, opt, placements} = _zoneCtx;
+  const src = VS.tokens[srcId]?.data;
+  const current = _zoneFootprint(_zoneCtx);
+  return !!((src && _zoneRange(src,opt,[current]).tooFar)
+    || (opt.terrain && _terrainIssue(opt,[...placements,current],true)));
+}
+
 /** (Re)Construit le rectangle Konva de prévisualisation. */
 function _buildZonePreview() {
   if (!_zoneCtx || !VS.layers.token) return;
@@ -10622,11 +10681,8 @@ function _buildZonePreview() {
   }
   const { wPx, hPx, x, y } = _zoneCtx;
   const group = new K.Group({ x, y, listening: false, name: 'zone-preview' });
-  // Hors de portée (centre de la zone > portée) → aperçu ROUGE (feedback direct :
-  // le placement sera refusé à la validation).
-  const _srcC = VS.tokens[_zoneCtx.srcId]?.data ? _tokenCenter(VS.tokens[_zoneCtx.srcId].data) : null;
-  const _range = _zoneReach(_zoneCtx.opt);
-  const _oor = !!(_srcC && _zoneCenterDistCells(_srcC, x, y, _range) > _range);
+  // Les conflits visibles sont signalés en rouge dès l’aperçu.
+  const _oor = _zonePreviewBlocked();
   _zoneCtx._oor = _oor;   // mémorise l'état (détection du basculement dans _zoneUpdatePreview)
   const _fill = _oor ? 'rgba(255,90,110,0.30)' : 'rgba(253,224,71,0.42)';
   const _stroke = _oor ? '#ff5a6e' : '#ffe86b';
@@ -10687,12 +10743,7 @@ function _zoneUpdatePreview(wp) {
   if ((_zonePreview || _zoneCtx.waiting) && snapX === _zoneCtx.x && snapY === _zoneCtx.y && lastDirection === _zoneCtx.coneDirEff) return;
   _zoneCtx.waiting = false;
   _zoneCtx.x = snapX; _zoneCtx.y = snapY;
-  // Recoloration LIVE (toutes les formes) : rouge si le centre sort de la portée,
-  // jaune si la zone est posable. On reconstruit quand l'état hors-portée bascule
-  // (ou pour le cône auto, dont l'orientation dépend aussi de la position).
-  const _srcC = VS.tokens[_zoneCtx.srcId]?.data ? _tokenCenter(VS.tokens[_zoneCtx.srcId].data) : null;
-  const _range = _zoneReach(_zoneCtx.opt);
-  const _oorNow = !!(_srcC && _zoneCenterDistCells(_srcC, snapX, snapY, _range) > _range);
+  const _oorNow = _zonePreviewBlocked();
   if (!_zonePreview || lastDirection !== _zoneCtx.coneDirEff || _oorNow !== _zoneCtx._oor) {
     _buildZonePreview();   // recouleur (rouge/jaune) + orientation du cône
   } else {
@@ -10718,8 +10769,19 @@ function _occupiedSummonCell(src, opt, zone) {
       {w:1,h:1}, {pageId:src.pageId}, true);
 }
 
+function _terrainIssue(opt,zones,preview = false) {
+  if (!opt.terrain) return '';
+  const tokens = opt.terrain === 'wall' ? Object.values(VS.tokens).flatMap(({data:t,shape}) => {
+    if (t?.pageId !== VS.activePage?.id) return [];
+    if (preview && !STATE.isAdmin && (t.visible === false || !shape?.isVisible())) return [];
+    return [{col:t.col,row:t.row,..._tokenDims(t)}];
+  }) : [];
+  return terrainPlacementIssue(opt.terrain,zones,VS.activePage,VS.terrain,tokens,CELL);
+}
+
 function _zoneNeedsPlacement(ctx) {
   const {opt,limit,placements,placed} = ctx;
+  if (opt.terrain && limit === 1) return !placed;
   if (opt.weave?.balance && _zoneCreatureName(opt)) return !placed;
   return limit > 1 && (!placements.length || (!!opt._invSelIds && placements.length < limit));
 }
@@ -10748,13 +10810,14 @@ function _updateZoneReadout() {
   const fixed = !n ? '' : names ? names.slice(0,n).map((name,i) => `${i+1}. ${name}`).join(' · ')
     : marker ? plural(n, 'zone') + (n === 1 ? ' placée' : ' placées') : 'Sélection : ' + targets(placements);
   if (selection.textContent !== fixed) selection.textContent = selection.title = fixed;
-  const info = tooFar ? 'Hors de portée'
+  const invalid = opt.terrain && _terrainIssue(opt,pending ? [...placements,current] : placements,true);
+  const info = tooFar ? 'Hors de portée' : invalid ? invalid
     : pending && _occupiedSummonCell(src,opt,current) ? 'Case occupée' : names?.[n] ? `${n+1}/${limit} · ${names[n]}`
-    : !pending ? '' : marker ? 'Position possible' : (n ? 'Aperçu : ' : '') + targets([current]);
+    : !pending ? '' : marker ? opt.terrain ? opt.dice : 'Position possible' : (n ? 'Aperçu : ' : '') + targets([current]);
   const label = info ? `${distance}/${reach} c. · ${info}` : '';
   if (status.textContent !== label) {
     status.textContent = status.title = label;
-    status.classList.toggle('is-far',tooFar);
+    status.classList.toggle('is-far',!!(tooFar || invalid));
   }
 }
 
@@ -10772,7 +10835,7 @@ function _showZoneHud() {
     : placed ? 'Clique ailleurs pour déplacer la zone.' : 'Clique sur la carte pour fixer la zone.';
   const rotate = !full && (opt.zoneShape === 'cone' || w !== h);
   _targetGuide({
-    id:'vtt-zone-hud', srcId, label:opt.label, step:summon ? 'Invocation' : 'Zone',
+    id:'vtt-zone-hud', srcId, label:opt.label, step:opt.terrain ? runePath(opt.terrain).name : summon ? 'Invocation' : 'Zone',
     info:summon ? `${done || (placed ? 1 : 0)} / ${limit}` : `${w / CELL} × ${h / CELL} cases`, hint, cancel:'_zoneCancel',
     targets:'<div data-zone-selection></div><div data-zone-readout role="status"></div>',
     actions:`${rotate ? '<button type="button" data-vtt-fn="_zoneRotate" title="Tourner (R)">Tourner</button>' : ''}
@@ -10784,6 +10847,7 @@ function _showZoneHud() {
 
 /** Entre en mode placement de zone pour un sort AoE. */
 function _startZonePlacement(srcId, tgtId, opt, optIdx) {
+  if (opt?.weaveIssue) return showNotif(opt.weaveIssue,'warning');
   // Invocation : on choisit d'abord les créatures (sélecteur au lancement), puis on
   // place. La sélection (opt._invSelIds) pilote le nombre de placements.
   if (opt?.mods?.invocation && !opt._invSelDone) {
@@ -10843,25 +10907,54 @@ function _spellZoneData(srcId, opt, { x, y, w, h, coneDir }, extra = {}) {
     color, fill: true, strokeWidth: 2,
     label: opt.label || 'Zone', icon: opt.icon || '✨',
     totalDuration: dur, startRound: round, expiresAtRound,
+    ...(opt.terrain ? { terrain:opt.terrain, casterId:srcId, ...opt.ground } : {}),
     pageId: VS.activePage.id,
     createdBy: STATE.user?.uid || null, createdAt: serverTimestamp(),
     ...extra,
   };
 }
 
-// Supprime les zones de sort dont la durée est écoulée (appelé au passage de round
-// par le MJ). Les zones sans expiration (posées hors combat) restent.
+// Projection locale de la scène, reconstruite seulement à la pose, au retrait
+// et au changement de tour. Jamais de requête dans une boucle de mouvement.
+function _syncTerrains(nextTurn = false) {
+  const turn = effectRound(VS.session?.combat);
+  const page = VS.activePage;
+  const items = Object.values(_annotations).filter(e => e.data.terrain && e.data.pageId === page?.id);
+  const previous = VS.terrain;
+  VS.terrain = page && items.length ? terrainScene(items.map(e => e.data),page.id,turn,CELL) : null;
+  if (!page) return;
+  if (nextTurn) {
+    for (const item of items) {
+      item.shape?.destroy();
+      item.shape = _buildAnnotShape(window.Konva,item.data);
+      if (item.shape) VS.layers.draw?.add(item.shape);
+    }
+    VS.layers.draw?.batchDraw();
+  } else {
+    for (const {data:t} of Object.values(VS.tokens)) {
+      if (t?.pageId !== page.id || !(previous?.ground.size || VS.terrain?.ground.size)) continue;
+      const dims = _tokenDims(t);
+      if (groundsAt(previous,t,dims).length || groundsAt(VS.terrain,t,dims).length) _patchShape(t.id);
+    }
+  }
+  if (VS.selected) _refreshRanges(VS.selected);
+  else _renderInspectorSoon();
+  if (!nextTurn && (previous?.ground.size || VS.terrain?.ground.size)) {
+    _refreshMiniSpells();
+    if (STATE.isAdmin && _distributionOpen) _renderTraySoon();
+  }
+}
+
+// Le snapshot retire le tracé et les collisions ensemble. Ne pas effacer
+// l’entrée avant son arrivée : il faut encore savoir qu’il s’agissait d’un mur.
 export function _vttExpireSpellZones(round) {
   if (!STATE.isAdmin) return;
   for (const [id, e] of Object.entries(_annotations)) {
     const d = e?.data;
     if (d?.type === 'spellzone' && d.expiresAtRound != null && round > d.expiresAtRound) {
-      _annotations[id]?.shape?.destroy?.();
-      delete _annotations[id];
-      deleteDoc(_annotRef(id)).catch(() => {});
+      deleteDoc(_annotRef(id)).catch(err => console.warn('[vtt] expiration de zone', err));
     }
   }
-  VS.layers.draw?.batchDraw();
 }
 
 function _zoneCancel() { _zoneClear(); _vttReturnToActions(); }
@@ -10898,6 +10991,11 @@ function _zoneClickAction(wp) {
   const zone = _zoneFootprint(_zoneCtx);
   if (_zoneRange(src, opt, [zone]).tooFar) {
     showNotif('Cette case est hors de portée.', 'warning');
+    return;
+  }
+  const invalid = _terrainIssue(opt,[...placements,zone]);
+  if (invalid) {
+    showNotif(invalid,'info');
     return;
   }
   if (_occupiedSummonCell(src,opt,zone)) {
@@ -10960,7 +11058,7 @@ async function _commitPlacement(src, opt, zones) {
   }
   const live = _live(src);
   const label = plural(zones.length, opt.mods?.invocation ? 'invocation' : opt.mods?.sentinelle ? 'sentinelle' : 'zone');
-  const message = `${label} placée${zones.length > 1 ? 's' : ''}`;
+  const message = opt.terrain ? opt.dice + (zones.length > 1 ? ` · ${label}` : '') : `${label} placée${zones.length > 1 ? 's' : ''}`;
   showNotif(message, 'success');
   _emitCastFx(srcId, opt, _buildCastSigil(src, opt), [], zones);
   const statsDelta = _applyCastStatsDelta(src, opt);
@@ -11005,12 +11103,17 @@ async function _zoneValidate() {
     showNotif(`Zone hors de portée (${distance} cases · portée : ${reach})`, 'warning');
     return;
   }
+  const invalid = _terrainIssue(opt,zones);
+  if (invalid) {
+    showNotif(invalid,'warning');
+    return;
+  }
   const summoned = opt.weave?.balance && _zoneCreatureName(opt);
   if (summoned && zones.some(z => _occupiedSummonCell(src,opt,z))) {
     showNotif('Une case est maintenant occupée. Ajuste le placement.', 'info');
     return;
   }
-  const targets = summoned ? [] : _zoneTargets(srcId, opt, zones);
+  const targets = summoned || opt.terrain ? [] : _zoneTargets(srcId, opt, zones);
   const marker = !!(_zoneMarkerOnly(opt) || opt.mods?.invocation || (opt.mods?.sentinelle && !targets.length));
   if (!marker && !targets.length) {
     showNotif('Aucune cible dans la zone. Modifie le placement.', 'info');
@@ -12101,6 +12204,15 @@ async function _vttRollAttack() {
           return { ...info, applied, isMana:true, newPm:cur, pmMax:max };
         }
         const { current, max } = _resolvedTokenHp(t);
+        // Trait « Les soins la blessent » : le soin reçu devient des dégâts bruts.
+        if (t.beastId && _beastSelfTraitMods(t)?.soininv) {
+          const hurtHp = Math.max(0, current - healTotal);
+          if (hurtHp < current) {
+            await _setHp(t, hurtHp, null, writeImpact, _undoSnap.tokens[t.id]);
+            showNotif(`💔 Les soins blessent ${info.name} : −${current - hurtHp} PV`, 'warning');
+          }
+          return { ...info, soinInverse:true, applied:0, harmed:current - hurtHp, newHp:hurtHp, hpMax:max };
+        }
         const echo = t === echoHeal ? echoShare(healTotal,max-current-healTotal) : 0;
         const newHp = Math.min(max, current + healTotal + echo);
         if (newHp > current) await _setHp(t, newHp, null, writeImpact, _undoSnap.tokens[t.id]);
@@ -13734,7 +13846,9 @@ export function _renderAllTokens() {
 
 // ── Annotations ────────────────────────────────────────────────────
 function _buildAnnotShape(K, data) {
+  if (data.terrain && effectRound(VS.session?.combat) > data.expiresAtRound) return null;
   const shape = _buildAnnotVisual(K, data);  // construction pure → vtt-render.js
+  if (data.terrain) return shape;
   if (!shape) return null;
 
   // MJ peut tout modifier, joueur seulement ses propres dessins
@@ -13917,7 +14031,7 @@ function _selectByRect(r) {
 
   // Annotations interactives sur la page active
   for (const [id, e] of Object.entries(_annotations)) {
-    if (!e.data || e.data.pageId !== VS.activePage?.id || !e.shape) continue;
+    if (!e.data || e.data.terrain || e.data.pageId !== VS.activePage?.id || !e.shape) continue;
     if (!STATE.isAdmin && e.data.createdBy !== uid) continue;
     const bb = e.shape.getClientRect({ relativeTo: VS.stage });
     const cx = bb.x + bb.width / 2, cy = bb.y + bb.height / 2;
@@ -14073,6 +14187,7 @@ function _renderAnnotLayerImpl() {
     const shape = _buildAnnotShape(K, e.data);
     if (shape) { _annotations[id].shape = shape; VS.layers.draw.add(shape); }
   }
+  if (VS.terrain?.pageId !== VS.activePage.id && Object.values(_annotations).some(e => e.data.terrain)) _syncTerrains();
   _updateAnnotDraggable();
   VS.layers.draw.batchDraw();
 }
@@ -14084,7 +14199,7 @@ function _updateAnnotDraggable() {
   const uid = STATE.user?.uid;
   Object.values(_annotations).forEach(e => {
     if (!e.shape) return;
-    const canEdit = STATE.isAdmin || e.data.createdBy === uid;
+    const canEdit = !e.data.terrain && (STATE.isAdmin || e.data.createdBy === uid);
     const active  = inSelect && canEdit && !_annotMovePassthrough;
     e.shape.draggable(active);
     // Écoute en sélection (clic/drag) ET en gomme (hit-test), sinon non listening.
@@ -14715,11 +14830,13 @@ function _initListeners() {
     setActiveStatsSession(VS.session.live && VS.session.statsSessionKey
       ? { key: VS.session.statsSessionKey, date: VS.session.statsSessionDate }
       : null);
-    const combatVisualChanged = previousCombatActive !== !!VS.session?.combat?.active
+    const terrainTurn = VS.terrain && effectRound(previousSession?.combat) !== effectRound(VS.session?.combat);
+    if (terrainTurn) _syncTerrains(true);
+    const combatVisualChanged = terrainTurn || previousCombatActive !== !!VS.session?.combat?.active
       || previousRound !== (VS.session?.combat?.round ?? 0)
       || previousActiveTokenId !== (VS.session?.combat?.activeTokenId ?? null);
     if (combatVisualChanged) {
-      if (previousCombatActive !== !!VS.session?.combat?.active || previousRound !== (VS.session?.combat?.round ?? 0)) {
+      if (terrainTurn || previousCombatActive !== !!VS.session?.combat?.active || previousRound !== (VS.session?.combat?.round ?? 0)) {
         Object.keys(VS.tokens || {}).forEach(id => _patchShape(id));
         _refreshMiniSpells();
       } else {
@@ -15034,7 +15151,9 @@ function _initListeners() {
           prev.data = data;
           if (!here) return;
           movedHere = true;
-          if (!prev.shape || data.bonusMvt !== received.get(previousData)?.bonusMvt) _patchShape(id);
+          const groundChanged = _groundChanged(previousData,data);
+          if (groundChanged) movesOnly = false;
+          if (!prev.shape || groundChanged || data.bonusMvt !== received.get(previousData)?.bonusMvt) _patchShape(id);
           else _positionPiece(prev.shape, data, .12);
           if (VS.selected === id) selectedTokenChanged = true;
           else if (!VS.selected && document.getElementById('vtt-inspector')?.dataset.tokenId === id) _renderInspectorSoon();
@@ -15160,8 +15279,10 @@ function _initListeners() {
 
   // 7. Annotations (dessins + formes)
   const onAnnotationsSnapshot = snap => {
+    let terrainChanged = false;
     snap.docChanges().forEach(ch => {
       const id = ch.doc.id;
+      if (_annotations[id]?.data.terrain) terrainChanged = true;
       if (ch.type === 'removed') {
         // Retirer du transformer avant destroy
         if (_selectedAnnotIds.has(id)) {
@@ -15173,6 +15294,7 @@ function _initListeners() {
         if (_selectedAnnotId === id) { _selectedAnnotId = null; }
       } else {
         const newData = { id, ...ch.doc.data() };
+        if (newData.terrain) terrainChanged = true;
         if (_skipAnnotRebuild.has(id)) {
           // Transform local : le shape visuel est déjà correct — juste mettre à jour les données
           _skipAnnotRebuild.delete(id);
@@ -15193,6 +15315,7 @@ function _initListeners() {
         }
       }
     });
+    if (terrainChanged) _syncTerrains();
     _updateAnnotDraggable();
     // Réappliquer le transformer sur les shapes reconstruits
     if (_selectedAnnotIds.size > 0) _applyAnnotTransformer();
@@ -15392,7 +15515,7 @@ function _initListeners() {
     _cancelInkGesture();
     _skipAnnotRebuild.clear();
     for (const entry of Object.values(_annotations)) entry?.shape?.destroy?.();
-    _annotations = {};
+    _annotations = {}; VS.terrain = null;
     _selectedAnnotId = null;
     _selectedAnnotIds.clear();
     _annotTransformer?.nodes([]);
@@ -16012,9 +16135,11 @@ function _moveSelectedBy(dc, dr, selectionIds = null) {
 
   prepared.forEach(({token,patch:next})=>{
     const {patch,previous:confirmed} = combinedStep(token,next,_keyboardOptimisticMoves.get(token.id));
+    const groundChanged = _groundChanged(token,patch);
     Object.assign(token, patch);
     _keyboardOptimisticMoves.set(token.id,{patch,confirmed,revision,pageId:token.pageId});
     _positionPiece(VS.tokens[token.id]?.shape, token, .065);
+    if (groundChanged) _patchShape(token.id);
   });
   VS.layers.token?.batchDraw();
   _scheduleKeyboardRangeRefresh(ids);
@@ -17151,6 +17276,12 @@ async function _vttSendAndBring(pageId) {
 export function _vttPlacementCells(pieces, origin, page = VS.activePage, quiet = false) {
   if (!page || !pieces.length) return [];
   const occupied = [];
+  if (page.id === VS.terrain?.pageId) {
+    for (const key of VS.terrain.solid) {
+      const [col,row] = key.split(':').map(Number);
+      occupied.push({col,row,w:1,h:1});
+    }
+  }
   for (const {data:t} of Object.values(VS.tokens)) {
     if (t.pageId === page.id) occupied.push({ col:t.col, row:t.row, ..._tokenDims(t) });
   }
@@ -17441,6 +17572,10 @@ export async function _vttCommitPlacement(ids, cells, { visible = true, sendAfte
   if (sendAfterPageId && (!STATE.isAdmin || sendAfterPageId !== pageId)) return false;
   const tokens = ids.map(id => VS.tokens[id]?.data);
   if (!tokens.every(t => t && _canControlToken(t))) return false;
+  if (tokens.some((t,i) => terrainBlocked(VS.terrain,cells[i].col,cells[i].row,_tokenDims(t)))) {
+    showNotif('Un mur occupe cet emplacement.', 'warning');
+    return false;
+  }
   const scope = aid();
   const entries = tokens.map((t, i) => ({
     ref:_tokRef(t.id),
@@ -17974,7 +18109,7 @@ export async function _loadConditionsOverrides() {
 /** Helper : true si le token porte un état actif dont l'effet `effectKey` est truthy. */
 function _hasConditionEffect(token, effectKey) {
   const round = effectRound(VS.session?.combat);
-  for (const c of (token?.conditions || [])) {
+  for (const c of (terrainToken(token)?.conditions || [])) {
     if (!effectIsActive(c, round)) continue;
     const eff = CONDITION_BY_ID[c.id]?.effects;
     if (eff && eff[effectKey]) return true;
@@ -18007,7 +18142,43 @@ function _vttTauntBlockMessage(srcId, targetIds = [], opt = {}) {
   return null;
 }
 
-export function _activeConditionsOf(token) {
+// Les états de terrain sont calculés, jamais copiés sur la fiche du pion.
+// La résistance utilise les états ordinaires du pion, pas les sols eux-mêmes
+// (un sol qui pénalise les sauvegardes ne peut pas forcer son propre échec).
+export function terrainExposure(token) {
+  const scene = VS.terrain;
+  if (!scene?.ground.size || !token || scene.turn !== effectRound(VS.session?.combat)) return [];
+  const exposures = [];
+  for (const zone of groundsAt(scene,token,_tokenDims(token))) {
+    const lib = CONDITION_BY_ID[zone.condition];
+    if (!canManipulateCondition(lib,'ground')) continue;
+    const resistance = etatResistanceEntry(token,lib.id,lib);
+    const immune = resistance?.k === 'imm';
+    const save = immune ? null : _vttEffectSave(token,zone.stat,zone.dc,resistance,terrainDice(scene,token.id,lib.id));
+    const affected = !!save && !save.passed;
+    const mode = save?.rollMode === 'advantage' ? 'avantage' : save?.rollMode === 'disadvantage' ? 'désavantage' : '';
+    const detail = immune ? 'Immunité'
+      : !STATE.isAdmin && token.type === 'enemy' ? (affected ? 'Échec' : 'Résiste')
+      : `${statShort(save.saveStat)} · dé ${save.d20}${mode ? ' ('+mode+')' : ''} · ${save.total} contre DD ${save.saveDC} · ${affected ? 'Échec' : 'Résiste'}`;
+    exposures.push({zone,lib,affected,detail});
+  }
+  return exposures;
+}
+
+export function terrainToken(token) {
+  if (!VS.terrain?.ground.size) return token;
+  const round = VS.terrain.turn;
+  const conditions = Array.isArray(token?.conditions) ? token.conditions : [];
+  const extra = [];
+  for (const {zone,lib,affected} of terrainExposure(token)) {
+    if (!affected || conditions.some(c => c.id === lib.id && effectIsActive(c,round))) continue;
+    extra.push({ id:lib.id, terrain:true, source:zone.label, expiresAtRound:zone.expiresAtRound });
+  }
+  return extra.length ? {...token,conditions:[...conditions,...extra]} : token;
+}
+
+export function _activeConditionsOf(token, withoutTerrain = false) {
+  if (!withoutTerrain) token = terrainToken(token);
   const round = effectRound(VS.session?.combat);
   const out = [];
   for (const c of (token?.conditions || [])) {
@@ -18023,12 +18194,12 @@ export function _conditionStatRollMode(token, statKey, kind = 'check') {
   return conditionStatRollMode(_activeConditionsOf(token), statKey, kind);
 }
 
-export function _savingThrowRollMode(token, statKey, resistance) {
+export function _savingThrowRollMode(token, statKey, resistance, withoutTerrain = false) {
   // Les créatures et invocations ne portent pas implicitement l'armure de leur propriétaire.
   const wearer = token?.npcId ? VS.npcs[token.npcId]
     : token?.beastId || token?.summonKind ? null : _characterForToken(token);
   const armorSet = wearer ? getArmorSetData(wearer) : undefined;
-  const states = _activeConditionsOf(token);
+  const states = _activeConditionsOf(token,withoutTerrain);
   if (_runeAid(token,statKey)) states.push({effects:{saveAdvantageStats:[statKey]}});
   return savingThrowRollMode(states, statKey, { armorSet, resistance });
 }
@@ -18044,7 +18215,7 @@ function _conditionsAttackMods(srcToken, tgtToken, opt) {
   const reasons = []; // pour log
 
   // Attaquant : ses propres états affectent ses attaques
-  for (const c of (srcToken?.conditions || [])) {
+  for (const c of (terrainToken(srcToken)?.conditions || [])) {
     if (!isActive(c)) continue;
     const eff = CONDITION_BY_ID[c.id]?.effects; if (!eff) continue;
     if (eff.attackBy === 'adv') { hasAdv = true; reasons.push(`+adv (${CONDITION_BY_ID[c.id].label} sur lanceur)`); }
@@ -18059,7 +18230,7 @@ function _conditionsAttackMods(srcToken, tgtToken, opt) {
     if (_atkTm.dis.some(a => beastAttackScopeMatches(a.portee, { isMelee }))) { hasDis = true; reasons.push(`+dis (${_bn} : trait)`); }
   }
   // Cible : ses états affectent les attaques entrantes
-  for (const c of (tgtToken?.conditions || [])) {
+  for (const c of (terrainToken(tgtToken)?.conditions || [])) {
     if (!isActive(c)) continue;
     const eff = CONDITION_BY_ID[c.id]?.effects; if (!eff) continue;
     if (eff.attackAgainst === 'adv') { hasAdv = true; reasons.push(`+adv (${CONDITION_BY_ID[c.id].label} sur cible)`); }
@@ -19441,14 +19612,18 @@ async function _vttDuplicateToken(tokenId) {
   const usedNums=new Set(sameGroup.map(e=>{const m=(e.data.name||'').match(/\s(\d+)$/);return m?parseInt(m[1]):1;}));
   let num=1; while(usedNums.has(num))num++;
   const { id:_tid, createdAt:_ca, ...base } = t;
+  let target = { col:VS.activePage ? Math.min(VS.activePage.cols-1,(t.col||0)+sameGroup.length) : 0, row:t.row||0 };
+  if (terrainBlocked(VS.terrain,target.col,target.row,_tokenDims(t))) {
+    [target] = _vttPlacementCells([t],target);
+    if (!target) return;
+  }
   const ref=doc(_toksCol());
   await setDoc(ref, {
     ...base,
     name: num===1 ? baseName : `${baseName} ${num}`,
     hp: null,   // PV frais depuis le template bestiaire
     pageId: VS.activePage?.id||null,
-    col: VS.activePage ? Math.min(VS.activePage.cols-1,(t.col||0)+sameGroup.length) : 0,
-    row: t.row||0,
+    ...target,
     visible: true,
     movedThisTurn: false, attackedThisTurn: false, bonusActionThisTurn: false, reactionThisTurn: false,
     createdAt: serverTimestamp(),
@@ -19479,6 +19654,9 @@ async function _vttPlaceFromBestiary(beastId, cell = null, visible = true) {
   const name=num===1?(b.nom||'Créature'):`${b.nom} ${num}`;
   const target = manualPlacement(VS.activePage, _tokenDims({beastId}), cell);
   if (!target) return showNotif('Cette créature dépasse la taille de la scène.', 'warning');
+  if (terrainBlocked(VS.terrain,target.col,target.row,_tokenDims({beastId}))) {
+    return showNotif('Un mur occupe cet emplacement.', 'warning');
+  }
   batch.set(doc(_toksCol()), {
     name, type:'enemy',
     characterId:null, npcId:null, beastId,

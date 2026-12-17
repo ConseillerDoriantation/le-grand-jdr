@@ -10,6 +10,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 import { VS } from './vtt-state.js';
 import { effectRound } from './vtt-effect-clock.js';
+import { terrainCells } from './vtt-terrain.js';
 import { caChange, defenseLabelSize } from './vtt-defense.js';
 import { CELL, TYPE_COLOR } from './vtt-constants.js';
 import { isTurnFinished } from './vtt-turn-flags.js';
@@ -739,10 +740,50 @@ export function _drawGrid() {
   VS.layers.grid.batchDraw();
 }
 
+// Ces marqueurs sont des effets de jeu, pas des dessins : aucun hit-test.
+function _terrainVisual(K, data) {
+  const turn = effectRound(VS.session?.combat);
+  const left = data.expiresAtRound - turn + 1;
+  if (left < 1 || turn < data.startRound) return null;
+  const wall = data.terrain === 'wall', hazard = data.terrain === 'ground';
+  const color = wall ? '#9ecaff' : hazard ? '#f5bc68' : '#8be5d6';
+  const g = new K.Group({name:'annot',listening:false});
+  const cells = terrainCells(data,CELL);
+  if (!cells.length) return null;
+  for (const [col,row] of cells) {
+    const x = col*CELL, y = row*CELL;
+    g.add(new K.Rect({x:x+1,y:y+1,width:CELL-2,height:CELL-2,cornerRadius:3,
+      stroke:color,strokeWidth:wall ? 2.5 : 1.5, fill:wall ? '#172e4bef' : color+(hazard ? '43' : '24'),
+      dash:wall ? [] : [7,3],listening:false}));
+    if (wall) {
+      // Joints de pierre : les cases pleines se lisent même sans couleur.
+      const mid = CELL/2, step = CELL/3;
+      for (const [x1,y1,x2,y2] of [[4,step,CELL-4,step],[4,2*step,CELL-4,2*step],
+        [mid,4,mid,step],[mid,2*step,mid,CELL-4],[mid/2,step,mid/2,2*step],[mid*1.5,step,mid*1.5,2*step]]) {
+        g.add(new K.Line({ points:[x+x1,y+y1,x+x2,y+y2],stroke:color,strokeWidth:1.6,opacity:.65,listening:false }));
+      }
+    }
+  }
+  const name = wall ? 'Mur' : hazard ? data.stateLabel || 'Sol' : data.label || 'Zone';
+  const label = name.length > 16 ? name.slice(0,15)+'…' : name;
+  const caption = new K.Text({text:`${label}  ·  ${left} t`,fill:'#fff',fontFamily:'sans-serif',
+    fontSize:13,fontStyle:'bold',align:'center',wrap:'none',ellipsis:true,listening:false});
+  const pageWidth = (VS.activePage?.cols || 1) * CELL;
+  const width = Math.min(pageWidth,caption.width()+20);
+  const x = Math.max(0,Math.min(pageWidth-width,data.x-width/2));
+  const above = data.y-data.h/2;
+  const y = above >= 21 ? above-21 : above+1;
+  g.add(new K.Rect({x,y,width,height:21,fill:'#101d30',cornerRadius:5,stroke:color,strokeWidth:1,listening:false}));
+  caption.setAttrs({x:x+5,y:y+4,width:width-10});
+  g.add(caption);
+  return g;
+}
+
 // ── Construction visuelle d'une annotation (dessin libre / ligne / rect / cercle) ──
 // Partie PURE-RENDU : shape Konva à partir des données (K + data). Les handlers
 // d'édition (sélection/drag/transform) restent dans vtt.js (cluster annotations).
 export function _buildAnnotVisual(K, data) {
+  if (data.type === 'spellzone' && data.terrain) return _terrainVisual(K,data);
   const col  = data.color || '#ef4444';
   const fill = data.fill ? col + '30' : 'transparent';
   // listening sera ajusté par _updateAnnotDraggable selon l'outil et la propriété

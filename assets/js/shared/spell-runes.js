@@ -1,3 +1,5 @@
+import { runeEffect, terrainDuration } from './rune-forge.js';
+
 export function runeCount(spell = {}, runeName) {
   return (spell?.runes || []).filter(r => r === runeName).length;
 }
@@ -248,6 +250,7 @@ export function calcSpellTargets(spell = {}) {
 }
 
 export function calcSpellDuration(spell = {}) {
+  if (runeEffect(spell)?.kind === 'terrain') return terrainDuration(spell.runeV2);
   if (spell?.designMode === 'classic') {
     return Math.max(0, parseInt(spell?.classicDuration ?? spell?.dureeBase) || 0);
   }

@@ -130,7 +130,7 @@ test('les pairs d’un doublon sont repatchés à son ajout ou à sa suppression
 test('la plaque est reconstruite quand une réserve structurelle change', () => {
   assert.match(renderSource, /setAttr\('movementMaximumSnapshot', movementMaximum\)/);
   assert.match(renderSource, /canMoveInCombat && Number\.isFinite\(Number\(ld\.displayMovement\)\)/);
-  assert.match(vttSource, /_buildTokenVisual\(t, ld, CONDITION_BY_ID, _tokenPeerNames\(t\), _canControlToken\(t\)\)/);
+  assert.match(vttSource, /_buildTokenVisual\(terrainToken\(t\), ld, CONDITION_BY_ID, _tokenPeerNames\(t\), _canControlToken\(t\)\)/);
   assert.match(vttSource, /const downMismatch=/);
   assert.match(vttSource, /const hpMaxMismatch=/);
   assert.match(vttSource, /const movementMaximumMismatch=/);

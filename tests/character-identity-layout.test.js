@@ -223,7 +223,10 @@ test('fiche : une surface de défilement commune au bandeau, aux objets et aux s
   assert.match(sheetCss, /\.iv:not\(\.is-narrow\) \.iv-sheet \{\s*position:sticky/);
   assert.match(sheetCss, /\.cs-grim-sheet \{\s*position:sticky/);
   assert.match(source, /area\?\.closest\('#char-sheet-area'\)\?\.scrollTop/);
-  assert.match(source, /scroller\.scrollTop = scrollTop \?\? start/);
+  // Chaque onglet s'ouvre à son propre haut (ou à sa position mémorisée) : plus
+  // de défilement automatique vers le bas pour épingler la barre d'onglets.
+  assert.match(source, /const target = scrollTop \?\? 0/);
+  assert.match(source, /scroller\.scrollTop = target/);
   assert.match(source, /_smallSheet\.matches \? ':small'/);
 });
 

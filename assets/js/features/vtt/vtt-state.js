@@ -25,6 +25,7 @@ export const VS = {
   session:    {},    // doc Firestore de la session VTT courante
   pages:      {},    // pageId → doc page (scènes de la table)
   tokens:     {},    // tokenId → doc token de la page active
+  terrain:    null,  // empreintes actives des sorts, dérivées des annotations de cette scène
   activePage: null,  // id de la page (scène) actuellement affichée
   stage:      null,  // Konva.Stage
   layers:     {},    // { bg, tokens, fx, ui… } → Konva.Layer

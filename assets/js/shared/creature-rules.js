@@ -12,8 +12,8 @@
 //      `makeCreatureText({ damageTypes, conditions, stats })`. Aucun état global :
 //      l'appelant passe les sources courantes (STORE.damageTypes, loadConditionLibrary()).
 //
-// Ids d'états = ceux de shared/conditions.js. Pas d'état « Empoisonné » : un venin =
-// dégâts persistants de type Poison (mécanique DoT existante, cf. vtt-spell-effects.js).
+// Ids d’états = ceux de shared/conditions.js. « Empoisonné » pénalise les jets.
+// Un venin qui retire des PV utilise les dégâts persistants de type Poison.
 // ══════════════════════════════════════════════════════════════════════════════
 
 import { jsonClone } from './clone.js';
@@ -105,6 +105,7 @@ export const TFX = [
   { k: 'ca',          fam: 'mod', ctx: 'self', lbl: 'Modifie sa CA',               def: { v: 2 } },
   { k: 'rd',          fam: 'mod', ctx: 'self', lbl: 'Réduction de dégâts',         def: { v: 3, t: 'physiques' } },
   { k: 'seuil',       fam: 'mod', ctx: 'self', lbl: 'Seuil d’encaissement',        def: { v: 4 } },
+  { k: 'soininv',     fam: 'mod', ctx: 'self', lbl: 'Les soins la blessent',       def: {} },
   { k: 'vit',         fam: 'mod', ctx: 'self', lbl: 'Déplacement particulier',     def: { v: 9, t: 'Vol' } },
   { k: 'pm',          fam: 'mod', ctx: 'self', lbl: 'Sorts à moindre coût',        def: { v: 1 } },
   { k: 'regen',       fam: 'evt', on: ['debut', 'fin'], lbl: 'Récupère des PV',              def: { v: 5, sauf: [] } },
@@ -241,7 +242,7 @@ export function traitConditionActive(quand, ctx = {}) {
 // type de dégâts, cf. applyBeastMitigations). `critMin` = seuil critique le plus bas.
 // `portee` d'un effet d'attaque vaut 'toutes' | 'contact' | 'distance'.
 export function beastTraitMods(traits, ctx = {}) {
-  const out = { ca: 0, rd: [], seuil: 0, critMin: null, adv: [], dis: [], degats: [], impact: [], vit: [], pm: 0, active: [] };
+  const out = { ca: 0, rd: [], seuil: 0, critMin: null, adv: [], dis: [], degats: [], impact: [], vit: [], pm: 0, soininv: false, active: [] };
   if (!Array.isArray(traits)) return out;
   for (const t of traits) {
     const fx = Array.isArray(t.fx) ? t.fx : [];
@@ -254,6 +255,7 @@ export function beastTraitMods(traits, ctx = {}) {
         case 'ca':    out.ca += (+f.v || 0); break;
         case 'rd':    out.rd.push({ v: +f.v || 0, t: f.t || '' }); break;
         case 'seuil': out.seuil = Math.max(out.seuil, +f.v || 0); break;
+        case 'soininv': out.soininv = true; break;
         case 'crit':  { const v = +f.v || 20; out.critMin = out.critMin == null ? v : Math.min(out.critMin, v); break; }
         case 'avantage':    out.adv.push({ portee: f.portee || 'toutes' }); break;
         case 'desavantage': out.dis.push({ portee: f.portee || 'distance' }); break;
@@ -690,6 +692,7 @@ export function makeCreatureText({ damageTypes = [], conditions = [] } = {}) {
       case 'ca':          return `${(+f.v || 0) >= 0 ? '+' : '−'}${Math.abs(+f.v || 0)} CA`;
       case 'rd':          return `−${f.v || 0} dégâts ${f.t || 'physiques'} subis`;
       case 'seuil':       return `Ignore les coups de ${f.v || 0} dégâts ou moins`;
+      case 'soininv':     return 'Les soins reçus la blessent au lieu de la soigner';
       case 'vit':         return `${f.t || 'Vol'} ${f.v || 0} m`;
       case 'pm':          return `−${f.v || 1} PM sur ses sorts`;
       case 'regen':       return `Récupère ${f.v || 0} PV${(f.sauf || []).length ? ` — bloqué par ${f.sauf.map(tl).join(', ')}` : ''}`;

@@ -2539,24 +2539,19 @@ function _scrollKey(charId, tab) { return `${charId || '?'}::${tab}::${_pageScro
 function _readTabScroll(area = document.getElementById('char-tab-content')) {
   return _pageScrolls() ? window.scrollY : area?.closest('#char-sheet-area')?.scrollTop || 0;
 }
-// Origine du contenu, indépendante du nombre de lignes de l'identité.
-// La barre reste fixe sur ordinateur, la page entière défile sur mobile.
-function _tabStart() {
-  const identity = document.querySelector('#char-sheet-area .cs-identity');
-  if (!identity) return 0;
-  return _pageScrolls() ? Math.round(window.scrollY + identity.getBoundingClientRect().bottom) : identity.offsetHeight;
-}
 function _restoreTabScroll(scrollTop, immediate = false) {
   const panel = document.getElementById('char-tab-content');
   if (!panel) return;
   const { renderedCharId, renderedTab } = panel.dataset;
   const restore = () => {
     if (!panel.isConnected || renderedCharId !== panel.dataset.renderedCharId || renderedTab !== panel.dataset.renderedTab) return;
-    const start = scrollTop == null && !isSheetOverview(renderedTab) ? _tabStart() : 0;
-    if (_pageScrolls()) window.scrollTo({ top:scrollTop ?? start, behavior:'instant' });
+    // Chaque onglet s'ouvre à son propre haut (ou à sa position mémorisée) :
+    // aucun défilement automatique vers le bas pour épingler la barre d'onglets.
+    const target = scrollTop ?? 0;
+    if (_pageScrolls()) window.scrollTo({ top:target, behavior:'instant' });
     else {
       const scroller = panel.closest('#char-sheet-area');
-      if (scroller) scroller.scrollTop = scrollTop ?? start;
+      if (scroller) scroller.scrollTop = target;
     }
   };
   // Placer le nouvel onglet avant que ses imports différés ne capturent
@@ -2639,9 +2634,7 @@ function showCharTab(tab, el, { syncRoute = true } = {}) {
   if (prevLeaf && prevChar) {
     const area = document.getElementById('char-tab-content');
     const top = _readTabScroll(area);
-    const start = _tabStart();
-    _scrollByTab.set(_scrollKey(prevChar, prevLeaf),
-      top + 1 >= start ? { offset:Math.max(0, top - start) } : { top });
+    _scrollByTab.set(_scrollKey(prevChar, prevLeaf), { top });
   }
 
   charSession.set(charSession.getCurrentChar(), charSession.getCanEditChar(), v3);
@@ -2669,7 +2662,7 @@ function showCharTab(tab, el, { syncRoute = true } = {}) {
   // Restitue le scroll de l'onglet rejoint (si on y était déjà passé)
   const charId = charSession.getCurrentChar()?.id;
   const saved  = charId ? _scrollByTab.get(_scrollKey(charId, v3)) : null;
-  _restoreTabScroll(saved?.offset != null ? _tabStart() + saved.offset : saved?.top, true);
+  _restoreTabScroll(saved?.top, true);
 }
 
 // Le routeur remplace la fiche, mais les panneaux flottants sont dans le

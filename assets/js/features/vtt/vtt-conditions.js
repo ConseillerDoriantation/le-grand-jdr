@@ -17,6 +17,8 @@ import { getMod, statShort } from '../../shared/char-stats.js';
 import { openModal, pushModal, closeModalDirect } from '../../shared/modal.js';
 import { CONDITION_DEFAULT_LIBRARY } from '../../shared/conditions.js';
 import { etatMatches } from '../../shared/creature-rules.js';
+import { previewDamageInteraction } from '../../shared/damage-profile.js';
+import { getCharFullDamageProfile } from '../../shared/equipment-utils.js';
 import { _tokRef } from './vtt-refs.js';
 import { _live } from './vtt-effective.js';
 import { _renderInspectorSoon } from './vtt-inspector.js';
@@ -296,16 +298,17 @@ function _resChar(t) {
 export function etatResistanceEntry(token, condId, lib) {
   const alias = r => [lib?.label, CONDITION_BY_ID[r.t]?.label];
   const ch = _resChar(token);
-  if (Array.isArray(ch?.resistances)) {
-    const e = ch.resistances.find(r => r.cat === 'etat' && etatMatches(r, condId, alias(r)));
-    if (e) return e;
-  }
   const beast = token?.beastId ? VS.bestiary?.[token.beastId] : null;
-  if (Array.isArray(beast?.resistEtats)) {
-    const e = beast.resistEtats.find(r => etatMatches(r, condId, alias(r)));
-    if (e) return e;
-  }
-  return null;
+  const fromChar = Array.isArray(ch?.resistances) && ch.resistances.find(r => r.cat === 'etat' && etatMatches(r,condId,alias(r)));
+  const fromBeast = Array.isArray(beast?.resistEtats) && beast.resistEtats.find(r => etatMatches(r,condId,alias(r)));
+  const entry = fromChar || fromBeast || null;
+  if (condId !== 'intoxicated' || entry?.k === 'imm') return entry;
+  // Même protection contre l’état, qu’il provienne d’un sol ou d’une affliction.
+  const profile = beast || (ch ? getCharFullDamageProfile(ch) : null);
+  const interaction = previewDamageInteraction('poison',profile);
+  if (interaction === 'Immunité' || interaction === 'Absorption') return {k:'imm'};
+  if (entry || !interaction) return entry;
+  return {k:interaction === 'Résistance' ? 'res' : 'vul'};
 }
 
 /** Lance un jet de sauvegarde pour tenter de finir l'état. */

@@ -321,6 +321,24 @@ test('beastTraitMods : agrège les traits actifs, ignore texte seul et évèneme
   assert.equal(sain.ca, 3);
 });
 
+test('beastTraitMods : soininv (les soins la blessent) actif selon le déclencheur', () => {
+  const traits = [
+    { nom: 'Chair morte', quand: { k: 'toujours' }, fx: [{ k: 'soininv' }] },
+  ];
+  assert.equal(beastTraitMods(traits, { pv: 20, pvMax: 20 }).soininv, true);
+  // Conditionné aux PV : inactif tant que la condition n'est pas remplie.
+  const cond = [{ nom: 'Corruption', quand: { k: 'pv', cmp: 'le', v: 50, u: 'pct' }, fx: [{ k: 'soininv' }] }];
+  assert.equal(beastTraitMods(cond, { pv: 20, pvMax: 20 }).soininv, false);
+  assert.equal(beastTraitMods(cond, { pv: 5, pvMax: 20 }).soininv, true);
+  // Absent par défaut.
+  assert.equal(beastTraitMods([{ quand: { k: 'toujours' }, fx: [{ k: 'ca', v: 2 }] }], {}).soininv, false);
+});
+
+test('tfxTxt : libellé lisible de soininv', () => {
+  const T = makeCreatureText({ damageTypes: [], conditions: [] });
+  assert.ok(T.tfxTxt({ k: 'soininv' }).toLowerCase().includes('soin'));
+});
+
 test('beastAttackScopeMatches : portée toutes/contact/distance', () => {
   assert.equal(beastAttackScopeMatches('toutes', { isMelee: true }), true);
   assert.equal(beastAttackScopeMatches('', { isMelee: false }), true);

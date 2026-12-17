@@ -28,7 +28,7 @@ import { _drawGrid, _renderMapImages } from './vtt-render.js';
 import { fogRenderWalls, fogUpdateSoon } from './vtt-fog.js';
 import { _renderCombatTracker } from './vtt-combat-tracker.js';
 import { _renderMjRulerRemote } from './vtt-ruler.js';
-import { CONDITION_BY_ID, deleteReserveExtras, _MAP_IMG_DEPS, _renderAllTokens, _renderAnnotLayer, _clearHL, _deselect, _canControlToken, _vttPageChanged, _vttPlacementCells, _vttCommitPlacement, _vttBringOnlinePlayers, _loadBestiaryCatalog, _playerReserveStatus, _requestNpcReserve, _requestSceneCatalog } from './vtt.js';
+import { CONDITION_BY_ID, terrainToken, deleteReserveExtras, _MAP_IMG_DEPS, _renderAllTokens, _renderAnnotLayer, _clearHL, _deselect, _canControlToken, _vttPageChanged, _vttPlacementCells, _vttCommitPlacement, _vttBringOnlinePlayers, _loadBestiaryCatalog, _playerReserveStatus, _requestNpcReserve, _requestSceneCatalog } from './vtt.js';
 import { isExtra } from './vtt-extras.js';
 import { refreshSceneRoster, _insIcon } from './vtt-inspector.js';
 import { sceneRoster, sceneTokenSearch, tokenActiveEffects } from './vtt-token-visual.js';
@@ -460,7 +460,7 @@ export function _renderTrayImpl() {
     for (const {token:t,ordinal} of ordered) {
       const ld = live(t);
       const ko = ld.displayHp != null && ld.displayHp <= 0;
-      const effects = tokenActiveEffects(t, CONDITION_BY_ID, effectRound(combat));
+      const effects = tokenActiveEffects(terrainToken(t), CONDITION_BY_ID, effectRound(combat));
       const done = isTurnFinished(t, combat);
       states.set(t, {
         ordinal, effects, ko, done, hidden:t.visible === false,
