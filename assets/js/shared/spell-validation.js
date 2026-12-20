@@ -141,7 +141,7 @@ export const SPELL_PLAY_GROUPS = [
  *  (la forge écrit toujours enchantMode « etat » et vide enchantDegats/Bonus :
  *  l'enchantement se lit dans enchantEtatId(s), comparés) et la référence MJ. */
 export const SPELL_FREE_FIELDS = new Set([
-  'nom', 'icon', 'effet', 'catId', 'id',
+  'nom', 'icon', 'imageUrl', 'image', 'effet', 'catId', 'id',
   'actif', 'alwaysPrepared', 'mjValidation', 'mjValidated', 'pmOverride', 'mjNotes', 'mjAlwaysMax',
   'applyArmorSetBonuses',   // case du MJ (bonus de set du porteur)
   'countInStats', 'mjReviewed',

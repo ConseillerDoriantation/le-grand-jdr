@@ -1,9 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RUNE_META, RUNE_GROUPS, spellEmblem, runeStep, exchangeRune, runeCeilingReason, runeTotal, compositionCosts, recipeKey, impactForecast, zoneDiagram } from '../assets/js/features/characters/spell-composition.js';
+import { RUNE_META, RUNE_GROUPS, spellEmblem, runeStep, exchangeRune, runeCeilingReason, runeTotal, compositionCosts, spellBaseCostLines, recipeKey, impactForecast, zoneDiagram } from '../assets/js/features/characters/spell-composition.js';
 import { _zoneDims, _zoneCellCount, ZONE_SHAPES } from '../assets/js/shared/spell-zones.js';
 import { ACTION_RUNE, computeSheetLines, renderSheetLines } from '../assets/js/shared/spell-sheet-lines.js';
 import { setSpellSystemForTests, runeStackCost, nextRunePrice } from '../assets/js/shared/spell-system.js';
+
+test('Aperçu : détail du coût de base uniquement quand la somme correspond au tarif mémorisé', t => {
+  t.after(() => setSpellSystemForTests({}));
+  setSpellSystemForTests({costTable:{Puissance:{pm:2}, Dispersion:{pm:2}}});
+  const classic = {noyauTypeId:'feu', runes:['Puissance', 'Dispersion']};
+  const price = (spell, pmBase) => spellBaseCostLines(spell, {pmBase,resource:'pm',resLabel:'PM'});
+  assert.deepEqual(price(classic,6), [['Noyau et 2 runes · 2 PM chacun',6]]);
+  assert.deepEqual(price({...classic,designMode:'classic'},6), [['Coût de base',6]]);
+  assert.deepEqual(price({...classic,pmOverride:0},0), [['Coût fixé par le MJ',0]]);
+  assert.deepEqual(price(classic,9), [['Coût de base',9]]);
+  const v2 = {...classic, runeV2:{version:2,effect:'strike',runes:classic.runes}};
+  assert.deepEqual(price(v2,8), [['Noyau et 2 runes · 2 PM chacun',6],['Cibles supplémentaires +30 %','+2']]);
+  assert.deepEqual(price(v2,6), [['Coût de base',6]]);
+  setSpellSystemForTests({tieredRunes:true,costTable:{Puissance:{pm:2}}});
+  assert.deepEqual(price({...classic,runes:Array(4).fill('Puissance')},12), [['Noyau',2],['Puissance × 4',10]]);
+});
 
 test('Barème progressif facultatif : prochaine rune = variation du coût, les familles ne se cumulent pas', t => {
   t.after(() => setSpellSystemForTests({}));

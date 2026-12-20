@@ -1,7 +1,7 @@
 // ══════════════════════════════════════════════════════════════════════════════
 // NPCS.JS — PNJ & Affinités
 // ✓ Fiches PNJ : nom, rôle, lieu, description, portrait reconnaissable
-// ✓ Affinité groupe   : jauge (lecture) + modal événement (delta cumulé)
+// ✓ Affinité groupe   : posture, journal et événements éditables sur la fiche
 // ✓ Affinités spécifiques : emoji + couleur + label, créées par l'admin
 //     → quick add inline dans la fiche
 //     → gestionnaire intégré (ajout / modif dans la même modal)
@@ -21,7 +21,7 @@ import { isFeatureEnabled } from '../shared/features.js';
 import PAGES from './pages.js';
 import { _esc, _norm, _searchIncludes, plural } from '../shared/html.js';
 import { consumeTargetEntity } from '../shared/entity-navigation.js';
-import { recordRecentNavigation } from '../shared/recent-navigation.js';
+import { getRecentNavigation, recordRecentNavigation } from '../shared/recent-navigation.js';
 import { getItemStatBonus, sortCharactersForDisplay, getModFromScore,
   computeEquipStatsBonus, computeEquipDerivedBonus, formatItemBonusText,
   calcPVMax, calcPMMax, calcCA, calcVitesse, calcDeckMax } from '../shared/char-stats.js';
@@ -55,7 +55,7 @@ import { listOrganizations } from './map/data/organizations.repo.js';
 import { pickImageFile, compressDataUrl } from '../shared/image-upload.js';
 import { panZoomCropHTML, attachPanZoomCrop } from '../shared/image-crop.js';
 import { confirmDelete, trySave } from '../shared/crud.js';
-import { replaceHtmlPreservingView } from '../shared/view-context.js';
+import { captureViewContext, restoreViewContext, replaceHtmlPreservingView } from '../shared/view-context.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { lsJson } from '../shared/local-storage.js';
 import { makeSortable } from '../shared/sortable-helper.js';
@@ -92,6 +92,13 @@ const NPC_STAT_LABELS = {
 const NPC_BASE_STATS = Object.fromEntries(NPC_STATS.map(s => [s.key, 10]));
 const NPC_BASE_VITALS = { pv: 20, pm: 0, ca: 10, vitesse: 6 };
 const NPC_UI_ICON_PATHS = {
+  file: '<path d="M5 3h9l5 5v13H5zM14 3v6h5M8 12h8M8 16h8M8 8h2"/>',
+  panel: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16m7-11-3 3 3 3"/>',
+  link: '<path d="m9 15 6-6m-4-2 2-2a4.25 4.25 0 0 1 6 6l-3 3m-3 3-2 2a4.25 4.25 0 0 1-6-6l3-3"/>',
+  arrow: '<path d="M3 12h18m-6-6 6 6-6 6"/>',
+  more: '<use href="./assets/img/icons.svg#icon-more"/>',
+  calendar: '<use href="./assets/img/icons.svg#icon-calendar"/>',
+  swords: '<use href="./assets/img/icons.svg#icon-swords"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   reset: '<path d="M3 11a9 9 0 1 1 2.7 7M3 4v7h7"/>',
   close: '<path d="M5 5l14 14M19 5 5 19"/>',
@@ -322,7 +329,7 @@ let _activeId      = null;
 let _pendingTargetNpcId = null;
 let _filterSearch  = '';
 let _activeOrgFilter = null;
-let _listView      = 'org';  // 'org' | 'place' | 'az'
+let _listView      = 'place';  // 'org' | 'place' | 'az'
 let _filterStatus  = '';     // ''=tous | 'mort' | 'disparu' | 'alive' (ni mort ni disparu)
 let _filterHidden  = false;  // MJ : n'afficher que les PNJ cachés
 let _filterIncomplete = false;
@@ -342,6 +349,13 @@ let _npcCrossSort = 'name';
 let _npcCrossOpen = '';
 let _npcFeelingCharId = '';
 let _npcFiltersOpen = false;
+let _npcRegisterCollapsed = false;
+let _npcPageScope = '';
+let _npcPostureOpen = '';
+// Brouillons uniquement en mémoire : un pointage commencé sur un PNJ ne doit
+// jamais appliquer son montant à la fiche suivante.
+const _npcEventDrafts = new Map();
+const _npcEventsPending = new Set();
 const _npcCompact = () => window.matchMedia('(max-width: 900px)').matches;
 const _npcExpandedHistories = new Set();
 let _npcSavedFlashTimer = null;
@@ -349,20 +363,26 @@ let _npcHeaderObserver = null;
 let _affiniteDefaultsWritePending = false;
 let _affiniteTypesSortable = null;
 
-const NPC_ROUTE_SHEET_TABS = ['fiche', 'relations', 'combat', 'sorts'];
+// « relations » reste adressable : c'est désormais la vue dépliée dans la fiche.
+const NPC_ROUTE_SHEET_TABS = ['fiche', 'combat', 'sorts', 'bastion', 'relations'];
 const NPC_ROUTE_ALIASES = {
   dossier: 'fiche', chronologie: 'fiche', tactique: 'combat',
 };
 
-function _npcAllowedTab(value) {
+function _npcAllowedTab(value, id = _activeId) {
   const tab = NPC_ROUTE_ALIASES[value] || value;
   if (!NPC_ROUTE_SHEET_TABS.includes(tab)) return 'fiche';
+  if (tab === 'bastion') {
+    if (!_npcIsPlayerView()) return isFeatureEnabled('bastion') ? tab : 'fiche';
+    const npc = _npcs.find(item => item.id === id);
+    return npc && _npcBastionAvailable(npc, true) ? tab : 'fiche';
+  }
   return _npcIsPlayerView() && tab !== 'relations' ? 'fiche' : tab;
 }
 
 function _npcRouteSub(id = _activeId, sheetTab = _npcSheetTab) {
   if (!id) return '';
-  const safeTab = _npcAllowedTab(sheetTab);
+  const safeTab = _npcAllowedTab(sheetTab, id);
   return `${id}/${safeTab}`;
 }
 
@@ -371,7 +391,7 @@ function _applyNpcRoute(sub) {
   const id = parts[0];
   if (!id || !_npcs.some(npc => npc.id === id && (!_npcIsPlayerView() || npc.embauchable !== false))) return false;
   const requested = parts.length >= 3 ? parts[1] : (parts[1] || 'fiche');
-  const sheetTab = _npcAllowedTab(requested);
+  const sheetTab = _npcAllowedTab(requested, id);
   if (_activeId !== id) _npcCrossOpen = '';
   _activeId = id;
   _npcSheetTab = sheetTab;
@@ -606,6 +626,8 @@ function _relationDeltaButtonsHtml() {
 }
 
 function _syncRelationDeltaButtons() {
+  const draft = _npcEventDrafts.get(_activeId);
+  if (draft) draft.delta = _histEditDelta;
   document.querySelectorAll('.npc-rd-event-deltas [data-value]').forEach(button => {
     button.classList.toggle('is-on', Number(button.dataset.value) === _histEditDelta);
   });
@@ -642,11 +664,31 @@ function _withValeurDelta(n, baseAffinite, deltaChange) {
 export async function renderNpcs() {
   const content = document.getElementById('main-content');
   const adventure = STATE.adventure?.id;
+  const scope = [adventure, STATE.user?.uid, STATE.isAdmin].join(':');
   // Pas de loader propre ici : la navigation affiche déjà le splash pleine page
   // (cf. _renderLoading dans navigation.js). En ajouter un second = flash splash→
   // spinner disgracieux. Le splash reste visible pendant _load, puis _renderPage.
   await _load();
-  if (STATE.currentPage !== 'npcs' || STATE.adventure?.id !== adventure) return;
+  if (STATE.currentPage !== 'npcs' || scope !== [STATE.adventure?.id, STATE.user?.uid, STATE.isAdmin].join(':')) return;
+  // Le module est conservé entre deux campagnes. Ne jamais rendre les brouillons,
+  // filtres ou exceptions de la précédente pendant l'arrivée du premier instantané.
+  if (_npcPageScope !== scope) {
+    _npcPageScope = scope;
+    _activeId = null;
+    _npcSheetTab = 'fiche';
+    _npcView = 'mj';
+    _npcPreviewUid = _npcCrossOpen = _npcCrossSearch = _npcPostureOpen = '';
+    _npcCrossFilter = 'all';
+    _npcCrossSort = 'name';
+    _npcEventDrafts.clear();
+    _histEditDelta = 0;
+    _npcExpandedHistories.clear();
+    _affiPerso = [];
+    _affiniteTypes = [];
+    _affiniteSeuils = { ...SEUILS_DEFAULT };
+    _orgIcons = {};
+    _clearNpcFilters();
+  }
   _npcView = STATE.isAdmin ? (_npcView === 'player' ? 'player' : 'mj') : 'player';
   if (STATE.isAdmin && !_npcPreviewUid) _npcPreviewUid = STATE.user?.uid || '';
   _npcFeelingCharId = '';
@@ -655,10 +697,7 @@ export async function renderNpcs() {
   _pendingTargetNpcId = target?.id || _pendingTargetNpcId;
   if (_pendingTargetNpcId && _npcs.some(n => n.id === _pendingTargetNpcId)) {
     _activeId = _pendingTargetNpcId;
-    _filterSearch = '';
-    _filterStatus = '';
-    _filterHidden = false;
-    _activeOrgFilter = null;
+    _clearNpcFilters();
     _pendingTargetNpcId = null;
   }
   if (!targetId) _applyNpcRoute(getRouteSub('npcs'));
@@ -686,10 +725,7 @@ export async function renderNpcs() {
     _npcs = data;
     if (_pendingTargetNpcId && _npcs.some(n => n.id === _pendingTargetNpcId)) {
       _activeId = _pendingTargetNpcId;
-      _filterSearch = '';
-      _filterStatus = '';
-      _filterHidden = false;
-      _activeOrgFilter = null;
+      _clearNpcFilters();
       _pendingTargetNpcId = null;
       _syncNpcRoute({ replace: true });
     }
@@ -748,68 +784,89 @@ function _renderPage(content) {
     _syncNpcRoute({ replace:true });
   }
 
+  _rememberNpc(active);
   content.innerHTML = _renderNpcsShell(filtered, active);
   _bindNpcListScroll();
   _scheduleNpcListScrollHint();
   _bindNpcRegister();
   _bindNpcStickyIdentity();
+  if (_npcSheetTab === 'relations') _revealNpcRelations();
+}
+
+function _rememberNpc(npc) {
+  if (!npc || (_npcIsPlayerView() && npc.embauchable === false)) return;
+  const first = getRecentNavigation()[0];
+  if (first?.type !== 'npc' || first.id !== npc.id) {
+    recordRecentNavigation({ type:'npc', id:npc.id, title:npc.nom || npc.name || '' });
+  }
+}
+
+function _renderNpcRecents() {
+  // L’historique est propre au compte et à l’aventure. Ne réutiliser ni son ancien
+  // libellé, ni une entrée supprimée ou masquée entre-temps.
+  const allowed = new Map(_npcs.filter(n => n.id !== _activeId && (!_npcIsPlayerView() || n.embauchable !== false))
+    .map(n => [n.id, n]));
+  const recent = getRecentNavigation().filter(item => item?.type === 'npc' && allowed.has(item.id)).slice(0, 3);
+  if (!recent.length) return '';
+  return _npcUiIcon('clock') + recent.map(({ id }) => {
+    const n = allowed.get(id);
+    return `<button type="button" data-action="npcRecent" data-id="${_esc(id)}" title="${_esc(n.nom || 'Sans nom')}" aria-label="Revenir à ${_esc(n.nom || 'Sans nom')}">${n.imageUrl ? `<img src="${_esc(n.imageUrl)}" alt="">` : _esc((n.nom || '?')[0].toUpperCase())}</button>`;
+  }).join('');
 }
 
 function _renderNpcsShell(filtered, active) {
   const playerChoices = STATE.isAdmin && _npcView === 'player' ? _npcPlayerChoices() : [];
   if (playerChoices.length && !playerChoices.some(([uid]) => uid === _npcPreviewUid)) _npcPreviewUid = playerChoices[0][0];
   const playerMode = _npcIsPlayerView();
+  const preview = STATE.isAdmin && playerMode;
   return `
-  <div class="npc-rd-page${playerMode ? ' is-player' : ''}">
-    <header class="npc-rd-topbar">
-      <div class="npc-rd-brand"><span>Registre</span><b data-npc-count>${filtered.length}</b></div>
-      <button type="button" class="npc-rd-register-btn" data-action="npcRegister" aria-controls="npc-register" aria-expanded="false">${_npcUiIcon('list')} Registre <b data-npc-count>${filtered.length}</b></button>
-      <div class="npc-rd-toptools">
-        <span id="npc-rd-saved" class="npc-rd-saved" role="status">✓ Enregistré</span>
-        ${STATE.isAdmin ? `<div class="npc-rd-segment" aria-label="Point de vue">
-          <button type="button" class="${_npcView === 'mj' ? 'is-on' : ''}" data-action="npcSetView" data-view="mj">Vue MJ</button>
-          <button type="button" class="${_npcView === 'player' ? 'is-on' : ''}" data-action="npcSetView" data-view="player">Aperçu joueur</button>
-        </div>
-        ${_npcView === 'player' ? `<select class="npc-rd-player-select" aria-label="Joueur prévisualisé" data-change="npcSetPreviewPlayer">
-          ${playerChoices.map(([uid, name]) => `<option value="${_esc(uid)}" ${uid === _npcPreviewUid ? 'selected' : ''}>${_esc(name)}</option>`).join('')}
-        </select>` : ''}
-        ${_npcView === 'mj' ? `<button type="button" class="npc-rd-topbtn" data-action="openAffiniteTypesManager" title="Affinités spécifiques" aria-label="Affinités spécifiques">${_npcUiIcon('tag')} <span>Affinités</span></button>
-          <button type="button" class="npc-rd-topbtn" data-action="_openMjStatsView" title="Statistiques rapides" aria-label="Statistiques rapides">${_npcUiIcon('chart')} <span>Statistiques</span></button>
-          <button type="button" class="npc-rd-new" data-action="npcCreate">＋ Nouveau PNJ <kbd>N</kbd></button>` : ''}` : ''}
-      </div>
-    </header>
+  <div class="npc-rd-page${playerMode ? ' is-player' : ''}${_npcRegisterCollapsed ? ' is-collapsed' : ''}" data-managed-focus>
+    <span id="npc-rd-saved" class="npc-rd-saved" role="status">Enregistré</span>
+    ${preview ? `<div class="npc-rd-preview">
+      ${_npcUiIcon('eye')}<span>Aperçu joueur</span>
+      ${playerChoices.length ? `<select class="npc-rd-player-select" aria-label="Joueur prévisualisé" data-change="npcSetPreviewPlayer">
+        ${playerChoices.map(([uid, name]) => `<option value="${_esc(uid)}" ${uid === _npcPreviewUid ? 'selected' : ''}>${_esc(name)}</option>`).join('')}
+      </select>` : ''}
+      <button type="button" class="npc-rd-topbtn" data-action="npcSetView" data-view="mj">Retour MJ</button>
+    </div>` : ''}
     <div class="npc-rd-workspace">
+      <button type="button" class="npc-rd-register-btn" data-action="npcRegister" aria-controls="npc-register" aria-expanded="false" aria-label="Ouvrir le registre" title="Ouvrir le registre (/)">${_npcUiIcon('panel')}<span>Registre</span></button>
       <aside class="npc-rd-roster" id="npc-register" aria-label="Registre des PNJ">
-        <div class="npc-rd-roster-title"><b>Personnages</b><button type="button" class="npc-rd-topbtn" data-action="npcRegister">Fermer</button></div>
+        <div class="npc-rd-roster-title"><b>Registre</b><span aria-live="polite"><span data-npc-count>${filtered.length}</span> PNJ</span>
+          <button type="button" data-action="npcRegister" title="Replier le registre" aria-label="Replier le registre">${_npcUiIcon('panel')}</button>
+        </div>
         <div class="npc-rd-query">
-          <label class="npc-rd-search">${_npcUiIcon('search')}<input id="npc-search" type="search" aria-label="Rechercher un PNJ" placeholder="Nom, rôle, lieu…" value="${_esc(_filterSearch)}" data-input="_npcSearch"><kbd>/</kbd></label>
-          <button type="button" class="npc-rd-filter-btn" title="Filtres et regroupement" aria-label="Filtres et regroupement" aria-expanded="${_npcFiltersOpen}" aria-controls="npc-filters" data-action="npcToggleFilters">${_npcUiIcon('filter')}</button>
+          <label class="npc-rd-search">${_npcUiIcon('search')}<input data-no-persist-view id="npc-search" type="search" aria-label="Rechercher un PNJ" placeholder="Nom, rôle, lieu…" value="${_esc(_filterSearch)}" data-input="_npcSearch" aria-keyshortcuts="/"></label>
+          <button type="button" class="npc-rd-filter-btn" title="Filtres du registre" aria-label="Filtres du registre" aria-expanded="${_npcFiltersOpen}" aria-controls="npc-filters" data-action="npcToggleFilters">${_npcUiIcon('filter')}</button>
         </div>
         <div id="npc-filters" ${_npcFiltersOpen ? '' : 'hidden'}>
-          <div class="npc-rd-selects">
           <select aria-label="Organisation" data-change="npcSetOrgFilter">
             <option value="">Toutes les organisations</option>
             ${_npcKnownOrganizations().map(org => `<option value="${_esc(org)}" ${org === _activeOrgFilter ? 'selected' : ''}>${_esc(org)}</option>`).join('')}
           </select>
-          <select aria-label="Regrouper" data-change="npcSetGroupBy">
-            <option value="org" ${_listView === 'org' ? 'selected' : ''}>Par organisation</option>
-            <option value="place" ${_listView === 'place' ? 'selected' : ''}>Par lieu</option>
-            <option value="az" ${_listView === 'az' ? 'selected' : ''}>A → Z</option>
-          </select>
-          </div>
           <div id="npc-statuses"></div>
+        </div>
+        <div class="npc-rd-roster-nav">
+          <label class="npc-rd-grouping">
+            <select aria-label="Regrouper" data-change="npcSetGroupBy">
+              <option value="place" ${_listView === 'place' ? 'selected' : ''}>Par lieu</option>
+              <option value="org" ${_listView === 'org' ? 'selected' : ''}>Par organisation</option>
+              <option value="az" ${_listView === 'az' ? 'selected' : ''}>A → Z</option>
+            </select>
+          </label>
+          <div class="npc-rd-recents" role="group" aria-label="PNJ récents" title="PNJ récents">${_renderNpcRecents()}</div>
         </div>
         <div id="npc-list-shell" class="npc-rd-list-shell">
           <div id="npc-list-items" class="npc-rd-list">${_buildListHtml(filtered)}</div>
         </div>
-        <footer class="npc-rd-roster-foot"><span aria-live="polite" data-npc-result>${plural(filtered.length, 'résultat')}</span><span><kbd>↑</kbd><kbd>↓</kbd> Parcourir</span></footer>
+        ${playerMode ? '' : `<footer class="npc-rd-roster-foot"><button type="button" class="npc-rd-new" data-action="npcCreate" title="Nouveau PNJ (N)" aria-keyshortcuts="N">${_npcUiIcon('plus')} Nouveau PNJ</button></footer>`}
       </aside>
       <main id="npc-detail-panel" class="npc-rd-detail">
         ${active ? _renderFiche(active) : _renderEmpty()}
       </main>
     </div>
-    <datalist id="npc-rd-places">${_places.map(p => `<option value="${_esc(p.name)}"></option>`).join('')}</datalist>
-    <datalist id="npc-rd-orgs">${_npcKnownOrganizations().map(o => `<option value="${_esc(o)}"></option>`).join('')}</datalist>
+    ${playerMode ? '' : `<datalist id="npc-rd-places">${_places.map(p => `<option value="${_esc(p.name)}"></option>`).join('')}</datalist>
+    <datalist id="npc-rd-orgs">${_npcKnownOrganizations().map(o => `<option value="${_esc(o)}"></option>`).join('')}</datalist>`}
   </div>`;
 }
 
@@ -823,34 +880,31 @@ function _npcKnownOrganizations() {
 function _renderNavItem(n, persona) {
   const active = n.id === _activeId;
   const playerView = _npcIsPlayerView();
-  const level = _affiniteNiveau(n);
-  const af = afx(level);
-  const missing = _npcMissing(n);
   const sent = persona ? _npcFeelingFor(n.id, persona)?.sent : '';
   const feeling = AFFINITE[NPC_SENT_TO_LEVEL[sent]];
-  const rolePlace = [n.role, n.lieu].filter(Boolean).join(' · ');
+  const rolePlace = [n.role, _listView !== 'place' && n.lieu].filter(Boolean).join(' · ');
   const initial = _esc((n.nom || '?')[0].toUpperCase());
-  return `<button type="button" class="npc-rd-row${active ? ' is-active' : ''}${n.statut === 'mort' ? ' is-dead' : ''}" aria-current="${active ? 'true' : 'false'}" style="--row-aff:${af.couleur}" data-action="selectNpc" data-id="${_esc(n.id)}" data-nav-page="npcs" data-nav-sub="${_esc(_npcRouteSub(n.id))}">
+  return `<button type="button" class="npc-rd-row${active ? ' is-active' : ''}${n.statut === 'mort' ? ' is-dead' : ''}" aria-current="${active ? 'true' : 'false'}" data-action="selectNpc" data-id="${_esc(n.id)}" data-nav-page="npcs" data-nav-sub="${_esc(_npcRouteSub(n.id))}">
     <span class="npc-rd-row-avatar">${n.imageUrl ? `<img loading="lazy" decoding="async" src="${_esc(n.imageUrl)}" alt="">` : initial}${n.statut === 'mort' ? '<i>☠</i>' : n.statut === 'disparu' ? '<i>?</i>' : ''}</span>
-    <span class="npc-rd-row-copy"><b>${_npcHighlight(n.nom || 'Sans nom')}${n.isNew ? '<em>nouveau</em>' : ''}</b><small>${missing.length && STATE.isAdmin && _npcView === 'mj' ? '<mark>à compléter · </mark>' : ''}${_npcHighlight(rolePlace || 'Profil à compléter')}</small></span>
+    <span class="npc-rd-row-copy"><b>${_npcHighlight(n.nom || 'Sans nom')}${n.isNew ? '<em>nouveau</em>' : ''}</b><small>${_npcHighlight(rolePlace || (n.role ? '' : n.lieu) || 'Rôle non renseigné')}</small></span>
     ${STATE.isAdmin && _npcView === 'mj' && n.embauchable === false ? `<span class="npc-rd-hidden" title="Caché des joueurs">${_npcUiIcon('eyeOff')}</span>` : ''}
-    <span class="npc-rd-row-aff${playerView && !feeling ? ' is-unset' : ''}" style="--posture:${_esc(feeling?.couleur || af.couleur)}" title="${_esc(persona ? `${persona.nom || 'Mon personnage'} : ${feeling?.label || 'pas d’avis'}` : af.label)}"></span>
+    ${playerView && feeling ? `<span class="npc-rd-row-aff" style="--posture:${_esc(feeling.couleur)}" title="${_esc(persona.nom || 'Mon personnage')} : ${_esc(feeling.label)}"></span>` : ''}
   </button>`;
 }
 
 // ══ Fiche PNJ — composants ════════════════════════════════════════════════════
 
-// Bloc "Profil bastion" : visible MJ toujours, joueur seulement si disposition = Allié
+function _npcBastionAvailable(n, playerView) {
+  return isFeatureEnabled('bastion') && (!playerView || (
+    n.recrutable !== false && _affiniteNiveau(n) >= 3 && !!(n.activites?.length || n.passif || n.salaireSuggere)
+  ));
+}
+
 function _renderBastionProfil(n) {
-  if (!isFeatureEnabled('bastion')) return '';
-  const adm = STATE.isAdmin;
+  const adm = !_npcIsPlayerView();
   const recrutable = n.recrutable !== false;
   const niv = _affiniteNiveau(n);
-  const canSee     = niv >= 3;
   const canRecruit = niv >= 4;
-  if (!adm && (!canSee || !recrutable)) return '';
-  const hasInfo = (n.activites && n.activites.length) || n.passif || n.salaireSuggere;
-  if (!adm && !hasInfo) return '';
   const actSet = new Set(n.activites || []);
   if (adm) {
     const visibility = !recrutable
@@ -882,8 +936,8 @@ function _renderFiche(n) {
   } else clearSpellHost();
 
   let body;
-  if (_npcSheetTab === 'relations') {
-    body = playerView ? _renderNpcMyOpinions(n) + _renderNpcCrossRelations(n, false) : _renderNpcCrossRelations(n, true);
+  if (_npcSheetTab === 'bastion') {
+    body = _renderBastionProfil(n);
   } else if (!playerView && _npcSheetTab === 'combat') {
     body = _renderNpcCombatRedesign(n);
   } else if (!playerView && _npcSheetTab === 'sorts') {
@@ -892,97 +946,145 @@ function _renderFiche(n) {
     body = playerView ? _renderNpcPlayerSheet(n) : _renderNpcDossierRedesign(n);
   }
   return `<article class="npc-rd-sheet npc-sheet cs-v3" data-npc-id="${_esc(n.id)}" data-section="${_npcSheetTab}" style="${_afVars(af)}">
+    ${_renderNpcRedesignHeader(n, playerView)}
     ${_renderNpcRedesignTabs(n, playerView)}
     <div class="npc-rd-body">${body}</div>
   </article>`;
 }
 
-function _renderNpcRedesignHeader(n, playerView, details) {
+function _renderNpcRedesignHeader(n, playerView) {
   const orgs = (n.organisations || []).filter(Boolean);
-  const exceptions = _affiPerso.filter(a => a.npcId === n.id && _npcExceptionLevel(n, a) != null).length;
   const initial = _esc((n.nom || '?')[0].toUpperCase());
   const portrait = n.imageUrl ? `<img src="${_esc(n.imageUrl)}" alt="">` : `<span>${initial}</span>`;
-  const status = n.statut === 'mort' ? 'Mort' : n.statut === 'disparu' ? 'Disparu' : 'Vivant';
   const portraitNode = n.imageUrl
     ? `<button type="button" class="npc-rd-portrait" data-action="npcViewPhoto" data-id="${_esc(n.id)}" title="Voir le portrait">${portrait}</button>`
     : playerView
       ? `<div class="npc-rd-portrait is-empty" aria-hidden="true">${portrait}</div>`
-      : `<button type="button" class="npc-rd-portrait is-empty" data-action="npcSetPhoto" data-id="${_esc(n.id)}" title="Choisir un portrait">${portrait}</button>`;
+      : `<button type="button" class="npc-rd-portrait is-empty" data-action="npcSetPhoto" data-id="${_esc(n.id)}" title="Choisir un portrait">${_npcUiIcon('plus')}<span>Ajouter un portrait</span></button>`;
   const portraits = playerView ? [] : _npcPortraitEntries(n);
   const active = portraits.length > 1 ? _npcActivePortrait(n) : null;
-  const portraitBlock = `<div class="npc-rd-portrait-wrap">
+  const portraitBlock = `<div class="npc-rd-portrait-wrap${n.imageUrl ? '' : ' is-placeholder'}">
     <div class="npc-rd-frame">${portraitNode}
-      ${playerView ? '' : `<button type="button" class="npc-rd-portrait-manage theme-night" data-action="npcSetPhoto" data-id="${_esc(n.id)}" title="Gérer les portraits" aria-label="Gérer les portraits de ${_esc(n.nom || 'ce PNJ')}">${_npcUiIcon('edit')} Portraits</button>`}
+      ${playerView || !n.imageUrl ? '' : `<button type="button" class="npc-rd-portrait-manage theme-night" data-action="npcSetPhoto" data-id="${_esc(n.id)}" title="Gérer les portraits" aria-label="Gérer les portraits de ${_esc(n.nom || 'ce PNJ')}">${_npcUiIcon('edit')} Portraits</button>`}
     </div>
     ${active ? `<div class="npc-rd-variants" role="group" aria-label="Portrait actif sur la fiche et la table">
       ${portraits.map((p, index) => `<button type="button" data-action="npcSelectPortrait" data-id="${_esc(n.id)}" data-portrait-id="${_esc(p.id)}" aria-pressed="${active.id === p.id}" title="Utiliser le portrait ${index + 1} sur la fiche et la table" aria-label="Activer le portrait ${index + 1}"><img src="${_esc(p.imageUrl)}" alt=""></button>`).join('')}
     </div>` : ''}
   </div>`;
-  return `<header class="npc-rd-sheethead">
+  const id = _esc(n.id);
+  const hidden = n.embauchable === false;
+  const level = Math.max(1, parseInt(n.niveau, 10) || 1);
+  const states = [['', 'En vie'], ['mort', 'Mort'], ['disparu', 'Disparu']];
+  const status = states.find(([key]) => key === n.statut) || states[0];
+  const orgLabel = `${_npcUiIcon('users')}<span>${_esc(orgs.join(' · ') || 'Organisation')}</span>`;
+  const actions = playerView ? '' : `<div class="npc-rd-head-actions">
+    <button type="button" class="npc-rd-visible${hidden ? ' is-hidden' : ''}" data-action="npcToggleEmbauchable" data-id="${id}" aria-label="${hidden ? 'Montrer aux joueurs' : 'Cacher aux joueurs'}" title="${hidden ? 'Montrer aux joueurs' : 'Cacher aux joueurs'}">${_npcUiIcon(hidden ? 'eyeOff' : 'eye')}<span>${hidden ? 'Masqué' : 'Visible'}<span> aux joueurs</span></span></button>
+    <details data-transient-menu class="npc-rd-pop npc-rd-more">
+      <summary aria-label="Options du PNJ" title="Options du PNJ">${_npcUiIcon('more')}</summary>
+      <div>
+        <button type="button" data-action="npcSetView" data-view="player">${_npcUiIcon('eye')} Aperçu joueur</button>
+        <button type="button" data-action="npcSetPhoto" data-id="${id}">${_npcUiIcon('role')} Gérer les portraits</button>
+        <button type="button" data-action="openAffiniteTypesManager">${_npcUiIcon('tag')} Types de relation</button>
+        <button type="button" data-action="_openMjStatsView">${_npcUiIcon('chart')} Statistiques rapides</button>
+        <button type="button" class="npc-rd-delete" data-action="deleteNpc" data-id="${id}">${_npcUiIcon('trash')} Supprimer ce PNJ</button>
+      </div>
+    </details>
+  </div>`;
+  const name = _esc(n.nom || '');
+  return `<header class="npc-rd-sheethead${(n.nom || '').length > 26 ? ' has-long-name' : ''}">
     ${portraitBlock}
     <div class="npc-rd-identity">
+      <div class="npc-rd-nameline">
+        ${playerView ? `<h1 class="npc-rd-name">${name || 'PNJ'}</h1>` : `<label class="npc-rd-editname">
+          <textarea rows="1" data-no-auto-grow class="npc-inline npc-rd-name" data-change="npcInlineSave" data-npc-id="${id}" data-field="nom" aria-label="Nom du PNJ" placeholder="Nom du PNJ">${name}</textarea>
+          ${_npcUiIcon('edit')}
+        </label>`}
+        ${actions}
+      </div>
       ${playerView
-        ? `<h1 class="npc-rd-name">${_esc(n.nom || 'PNJ')}</h1>`
-        : `<input class="npc-inline npc-rd-name" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="nom" value="${_esc(n.nom || '')}" aria-label="Nom du PNJ" placeholder="Nom du PNJ">`}
+        ? (n.role ? `<span class="npc-rd-role">${_esc(n.role)}</span>` : '')
+        : `<textarea rows="1" data-no-auto-grow class="npc-inline npc-rd-role" data-change="npcInlineSave" data-npc-id="${id}" data-field="role" placeholder="Métier ou rôle" aria-label="Métier ou rôle">${_esc(n.role || '')}</textarea>`}
       <div class="npc-rd-meta">
         ${playerView
-          ? `${n.role ? `<span class="npc-rd-field">${_npcUiIcon('role')}${_esc(n.role)}</span>` : ''}${n.lieu ? `<span class="npc-rd-field">${_npcUiIcon('pin')}${_esc(n.lieu)}</span>` : ''}${orgs.map(o => `<span class="npc-rd-orgchip">${_npcUiIcon('bastion')} ${_esc(o)}</span>`).join('')}`
-          : `<label class="npc-rd-field">${_npcUiIcon('role')}<input class="npc-inline" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="role" value="${_esc(n.role || '')}" placeholder="Métier ou rôle" aria-label="Métier ou rôle"></label>
-             <label class="npc-rd-field">${_npcUiIcon('pin')}<input class="npc-inline" list="npc-rd-places" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="lieu" value="${_esc(n.lieu || '')}" placeholder="Lieu" aria-label="Lieu"></label>
-             ${orgs.map(o => `<span class="npc-rd-orgchip">${_npcUiIcon('bastion')} ${_esc(o)} <button aria-label="Retirer de l’organisation" type="button" data-action="npcRemoveOrg" data-id="${_esc(n.id)}" data-org="${_esc(o)}">×</button></span>`).join('')}
-             <label class="npc-rd-field npc-rd-addorg">${_npcUiIcon('plus')}<input class="npc-inline" list="npc-rd-orgs" data-change="npcAddOrg" data-id="${_esc(n.id)}" placeholder="Organisation" aria-label="Ajouter une organisation"></label>`}
+          ? `${n.lieu ? `<span class="npc-rd-field">${_npcUiIcon('pin')}${_esc(n.lieu)}</span>` : ''}${orgs.length ? `<span class="npc-rd-field">${orgLabel}</span>` : ''}`
+          : `<label class="npc-rd-field">${_npcUiIcon('pin')}<span class="npc-rd-place">
+            <span aria-hidden="true">${_esc(n.lieu || 'Lieu')}</span>
+            <input class="npc-inline" list="npc-rd-places" data-change="npcInlineSave" data-npc-id="${id}" data-field="lieu" value="${_esc(n.lieu || '')}" placeholder="Lieu" aria-label="Lieu">
+          </span></label>
+          <details data-transient-menu class="npc-rd-pop npc-rd-organizations">
+            <summary title="Modifier les organisations">${orgLabel}</summary>
+            <div>
+              ${orgs.map(o => `<button type="button" data-action="npcRemoveOrg" data-id="${id}" data-org="${_esc(o)}" aria-label="Retirer de ${_esc(o)}">${_esc(o)} ${_npcUiIcon('close')}</button>`).join('')}
+              <input class="npc-inline" list="npc-rd-orgs" data-change="npcAddOrg" data-id="${id}" placeholder="Ajouter une organisation" aria-label="Ajouter une organisation">
+            </div>
+          </details>`}
       </div>
       <div class="npc-rd-statusline">
-        ${playerView ? `<span>${status}</span>` : `<div class="npc-rd-segment">${[['', 'Vivant'], ['mort', 'Mort'], ['disparu', 'Disparu']].map(([value, label]) => `<button type="button" class="${(n.statut || '') === value ? 'is-on' : ''}" data-action="npcSetStatut" data-id="${_esc(n.id)}" data-statut="${value}">${label}</button>`).join('')}</div>`}
-        ${playerView
-          ? `<span class="npc-rd-level">Niv. ${Math.max(1, parseInt(n.niveau, 10) || 1)}</span><span class="npc-rd-posture">${_renderNpcLevelChip(_affiniteNiveau(n))}<span>envers le groupe</span></span>`
-          : `<button type="button" class="npc-rd-level" data-action="npcSetTab" data-tab="combat">Niv. <b>${Math.max(1, parseInt(n.niveau, 10) || 1)}</b></button><button type="button" class="npc-rd-posture" data-action="npcSetTab" data-tab="relations" title="Voir le détail des relations">${_renderNpcLevelChip(_affiniteNiveau(n))}<span>envers le groupe${exceptions ? ` · <b>${exceptions}</b> exception${exceptions > 1 ? 's' : ''}` : ''}</span></button>`}
+        ${playerView ? `<span class="npc-rd-status" data-status="${status[0]}">${status[1]}</span>` : `<details data-transient-menu class="npc-rd-pop npc-rd-status" data-status="${status[0]}">
+          <summary title="Changer le statut">${status[1]}${_npcUiIcon('chev')}</summary>
+          <div>${states.map(([key, label]) => `<button type="button" data-action="npcSetStatut" data-id="${id}" data-statut="${key}" aria-pressed="${key === status[0]}">${label}</button>`).join('')}</div>
+        </details>`}
+        <span aria-hidden="true">·</span>
+        ${playerView ? `<span>Niv. <b>${level}</b></span>` : `<button type="button" class="npc-rd-level" data-action="npcEditLevel" data-id="${id}" title="Modifier le niveau">Niv. <b>${level}</b></button>`}
       </div>
-      ${details}
     </div>
   </header>`;
 }
 
 function _renderNpcRedesignTabs(n, playerView) {
-  const tabs = [['fiche', 'book', 'Dossier'], ['relations', 'users', 'Relations']];
-  if (!playerView) {
-    const spells = _npcSpellList(n);
-    const deck = getDeckUsage(spells.map(s => typeof s?.actif === 'boolean' ? s : { ...s, actif: true }));
-    tabs.push(['combat', 'sword', 'Combat'], ['sorts', 'sparkles', 'Sorts', `${deck.used}/${calcDeckMax(n)}`]);
-  }
-  return `<header class="npc-rd-tabs${_npcSheetTab !== 'fiche' ? ' is-condensed' : ''}">
+  const tabs = [['fiche', 'file', 'Fiche']];
+  if (!playerView) tabs.push(['combat', 'swords', 'Combat'], ['sorts', 'sparkles', 'Sorts']);
+  if (_npcBastionAvailable(n, playerView)) tabs.push(['bastion', 'bastion', 'Bastion']);
+  const selected = _npcSheetTab === 'relations' ? 'fiche' : _npcSheetTab;
+  return `<header class="npc-rd-tabs">
     <nav aria-label="Sections de la fiche">
-      ${tabs.map(([id, icon, label, count], idx) => `<button type="button" aria-current="${_npcSheetTab === id ? 'page' : 'false'}" class="${_npcSheetTab === id ? 'is-on' : ''}" data-action="npcSetTab" data-tab="${id}" data-nav-page="npcs" data-nav-sub="${_esc(_npcRouteSub(n.id, id))}" title="${label} (${idx + 1})">${_npcUiIcon(icon)}${label}${count ? `<small>${count}</small>` : ''}</button>`).join('')}
+      ${tabs.map(([id, icon, label], idx) => `<button type="button" aria-current="${selected === id ? 'page' : 'false'}" class="${selected === id ? 'is-on' : ''}" data-action="npcSetTab" data-tab="${id}" data-nav-page="npcs" data-nav-sub="${_esc(_npcRouteSub(n.id, id))}" title="${label} (${idx + 1})">${_npcUiIcon(icon)}${label}</button>`).join('')}
     </nav>
-    <span class="npc-rd-tab-identity" title="${_esc(n.nom || 'PNJ')}">${n.imageUrl ? `<img src="${_esc(n.imageUrl)}" alt="">` : `<i>${_esc((n.nom || '?')[0].toUpperCase())}</i>`}<b>${_esc(n.nom || 'PNJ')}</b></span>
-    ${!playerView ? `<div class="npc-rd-head-actions">
-      <button type="button" class="npc-rd-visible${n.embauchable === false ? ' is-hidden' : ''}" data-action="npcToggleEmbauchable" data-id="${_esc(n.id)}" aria-label="${n.embauchable === false ? 'Montrer aux joueurs' : 'Cacher aux joueurs'}" title="${n.embauchable === false ? 'Montrer aux joueurs' : 'Cacher aux joueurs'}">${_npcUiIcon(n.embauchable === false ? 'eyeOff' : 'eye')}<span>${n.embauchable === false ? 'Caché' : 'Visible'}</span></button>
-      <button type="button" class="npc-rd-delete" data-action="deleteNpc" data-id="${_esc(n.id)}" title="Supprimer ce PNJ" aria-label="Supprimer ce PNJ">${_npcUiIcon('trash')}</button>
-    </div>` : ''}
+    <span class="npc-rd-tab-identity" title="${_esc(n.nom || 'PNJ')}">${n.imageUrl ? `<img src="${_esc(n.imageUrl)}" alt="">` : ''}<b>${_esc(n.nom || 'PNJ')}</b></span>
   </header>`;
 }
 
 function _renderNpcDossierRedesign(n) {
-  const missing = _npcMissing(n);
-  const overview = `<div class="npc-rd-dual">
-      <section class="npc-rd-card"><div class="npc-rd-cardhead"><div><h2>${_npcUiIcon('eye')} Description publique</h2></div></div><textarea aria-label="Description publique" id="npc-rd-description" class="npc-inline npc-rd-textarea" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="description" placeholder="Ce que les joueurs peuvent savoir…">${_esc(n.description || '')}</textarea></section>
-      <section class="npc-rd-card is-private"><div class="npc-rd-cardhead"><div><h2>${_npcUiIcon('lock')} Notes MJ</h2></div><span>Privé</span></div><textarea aria-label="Notes MJ" class="npc-inline npc-rd-textarea" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="noteMJ" placeholder="Notes privées…">${_esc(n.noteMJ || '')}</textarea></section>
-    </div>`;
-  return `${_renderNpcRedesignHeader(n, false, overview)}
-    ${missing.length ? `<div class="npc-rd-missing"><b>À compléter</b>${missing.map(item => `<button type="button" data-action="npcGoMissing" data-target="${item}">＋ ${_esc(item)}</button>`).join('')}</div>` : ''}
+  const note = (field, title, icon, placeholder) => `<section class="npc-rd-note${field === 'noteMJ' ? ' is-private' : ''}">
+    <h2><label for="npc-rd-${field}">${_npcUiIcon(icon)}${title}${_npcUiIcon('edit')}</label></h2>
+    <textarea rows="2" data-no-auto-grow aria-label="${title}" id="npc-rd-${field}" class="npc-inline npc-rd-textarea" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="${field}" placeholder="${placeholder}">${_esc(n[field] || '')}</textarea>
+  </section>`;
+  return `<div class="npc-rd-dual">
+      ${note('description', 'Description publique', 'eye', 'Ajouter une description pour les joueurs…')}
+      ${note('noteMJ', 'Notes MJ', 'lock', 'Ajouter une note privée…')}
+    </div>
     ${_renderNpcPosture(n)}
-    ${_renderBastionProfil(n)}`;
+    ${_renderNpcCrossRelations(n, true)}`;
+}
+
+function _renderNpcEventList(n, admin) {
+  const full = Array.isArray(n.affinite?.historique) ? n.affinite.historique : [];
+  const expanded = _npcExpandedHistories.has(n.id);
+  const recent = (expanded ? full : full.slice(-4)).slice().reverse();
+  if (!recent.length) return admin ? '<p class="npc-rd-event-empty">Aucun événement pour l’instant.</p>' : '';
+  return `<div class="npc-rd-event-list" aria-label="Historique des événements">${recent.map((entry, i) => {
+    const index = full.length - i - 1;
+    const delta = Number(entry.delta) || 0;
+    const signed = `npc-rd-delta${delta < 0 ? ' is-neg' : delta > 0 ? ' is-pos' : ''}`;
+    const title = _esc(entry.texte || entry.text || '');
+    const date = `<time>${_esc(entry.date || 'Sans date')}</time>`;
+    const edit = `data-action="editHistoriqueEntry" data-npc-id="${_esc(n.id)}" data-idx="${index}"`;
+    return `<div>${_npcUiIcon('calendar')}
+      ${admin ? `<button type="button" class="npc-rd-event-edit npc-rd-event-date" ${edit} data-focus="date" title="Modifier la date">${date}</button>
+      <button type="button" class="npc-rd-event-edit ${signed}" ${edit} data-focus="delta" title="Modifier les points">${_formatRelationDelta(delta)}</button>
+      <button type="button" class="npc-rd-event-edit npc-rd-event-text" ${edit} data-focus="text" title="Modifier l’événement">${title}</button>
+      <button type="button" class="npc-rd-event-pencil" data-action="npcEditEventText" title="Modifier l’événement" aria-label="Modifier l’événement">${_npcUiIcon('edit')}</button>
+      <button type="button" class="npc-rd-event-delete" data-action="npcDeleteRelationEvent" data-id="${_esc(n.id)}" data-index="${index}" title="Supprimer cet événement" aria-label="Supprimer cet événement">${_npcUiIcon('trash')}</button>`
+      : `${date}<span class="${signed}">${_formatRelationDelta(delta)}</span><span class="npc-rd-event-text">${title}</span>`}
+    </div>`;
+  }).join('')}</div>
+  ${full.length > 4 ? `<button type="button" class="npc-rd-history-more" data-action="npcToggleRelationHistory" data-id="${_esc(n.id)}">${expanded ? 'Réduire' : `Tout afficher · ${full.length}`}</button>` : ''}`;
 }
 
 function _renderNpcPosture(n) {
   const level = _affiniteNiveau(n);
   const af = afx(level);
   const aff = n.affinite || {};
-  const fullHistory = Array.isArray(aff.historique) ? aff.historique : [];
-  const history = (_npcExpandedHistories.has(n.id) ? fullHistory : fullHistory.slice(-4)).map((entry, index) => ({
-    ...entry,
-    _index: _npcExpandedHistories.has(n.id) ? index : Math.max(0, fullHistory.length - 4) + index,
-  })).reverse();
   const exceptionCount = _affiPerso.filter(a => a.npcId === n.id && _npcExceptionLevel(n, a) != null).length;
   const inherited = Math.max(0, _npcLinkableCharacters().length - exceptionCount);
   const thresholdLabel = index => index === 0
@@ -997,22 +1099,41 @@ function _renderNpcPosture(n) {
   ];
   const nextThreshold = nextThresholds.find(([, value]) => currentValue < value);
   const nextThresholdText = nextThreshold ? `${nextThreshold[0]} à ${nextThreshold[1] >= 0 ? '+' : ''}${nextThreshold[1]}` : 'palier maximum';
-  return `<section id="npc-rd-posture" class="npc-rd-card npc-rd-posture-card">
-    <div class="npc-rd-cardhead"><div><h2>Posture envers le groupe</h2><p>Les exceptions se règlent dans l’onglet Relations.</p></div>
-      <div class="npc-rd-posture-mode"><span>Réglage</span><div class="npc-rd-segment"><button type="button" class="${_affiniteMode(n) === 'groupe' ? 'is-on' : ''}" data-action="npcSetAffiniteMode" data-id="${_esc(n.id)}" data-mode="groupe">Direct</button><button type="button" class="${_affiniteMode(n) === 'valeur' ? 'is-on' : ''}" data-action="npcSetAffiniteMode" data-id="${_esc(n.id)}" data-mode="valeur">Par événements</button></div>${_affiniteMode(n) === 'valeur' ? `<button type="button" class="npc-rd-seuils" data-action="openAffiniteSeuilsModal">${_npcUiIcon('cog')} Seuils</button>` : ''}</div>
+  const scored = _affiniteMode(n) === 'valeur';
+  const id = _esc(n.id);
+  const expanded = _npcPostureOpen === n.id;
+  const draft = _npcEventDrafts.get(n.id);
+  const eventOpen = !!draft;
+  _histEditDelta = draft?.delta ?? 0;
+  return `<section id="npc-rd-posture" class="npc-rd-section npc-rd-posture-card">
+    <div class="npc-rd-heading">
+      <h2>${_npcUiIcon('users')} Relation avec le groupe</h2>
+      <button type="button" class="npc-rd-affinity" data-action="npcPostureSettings" data-id="${id}" aria-expanded="${expanded}" aria-controls="npc-posture-settings" title="Régler la relation du groupe">
+        ${_renderNpcLevelChip(level)}${scored ? `<b>${_formatRelationDelta(currentValue)}</b>` : ''}${_npcUiIcon('chev')}
+      </button>
+      <button type="button" class="npc-rd-event-toggle" data-action="npcToggleEvent" data-id="${id}" aria-expanded="${eventOpen}" aria-controls="npc-event-composer">${_npcUiIcon('plus')} Événement</button>
     </div>
-    <div class="npc-rd-scale">${AFFINITE.map((item, idx) => `<button type="button" class="${idx === level ? 'is-on' : ''}" style="--scale:${item.couleur}" data-action="npcSetAffiniteNiveau" data-id="${_esc(n.id)}" data-niveau="${idx}" ${_affiniteMode(n) === 'valeur' ? 'disabled' : ''}><span><i></i><b>${item.label}</b></span>${_affiniteMode(n) === 'valeur' ? `<small>${thresholdLabel(idx)}</small>` : ''}</button>`).join('')}</div>
-    <div class="npc-rd-posture-summary">${_renderNpcLevelChip(level)}<span>${af.desc}</span>${_affiniteMode(n) === 'valeur' ? `<span class="npc-rd-posture-value">valeur <b>${currentValue >= 0 ? '+' : ''}${currentValue}</b> · prochain palier : ${nextThresholdText}</span>` : ''}<small>${_npcUiIcon('users')} vaut pour <b>${inherited}</b> perso${inherited > 1 ? 's' : ''} sur ${_npcLinkableCharacters().length}${exceptionCount ? ` · ${plural(exceptionCount, 'exception')}` : ''}</small></div>
-    <textarea class="npc-inline npc-rd-posture-note" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="affinite.note" placeholder="Note de posture…">${_esc(aff.note || '')}</textarea>
-    <div class="npc-rd-journal"><div class="npc-rd-journal-title"><b>${_npcUiIcon('clock')} Journal de la relation</b><span>${_affiniteMode(n) === 'valeur' ? 'Chaque événement déplace la valeur.' : 'En réglage direct, le journal garde la trace sans déplacer la posture.'}</span></div>
+    <div id="npc-posture-settings" ${expanded ? '' : 'hidden'}>
+      <div class="npc-rd-posture-mode"><span>Réglage</span>
+        <div class="npc-rd-segment">
+          <button type="button" class="${scored ? '' : 'is-on'}" aria-pressed="${!scored}" data-action="npcSetAffiniteMode" data-id="${id}" data-mode="groupe">Direct</button>
+          <button type="button" class="${scored ? 'is-on' : ''}" aria-pressed="${scored}" data-action="npcSetAffiniteMode" data-id="${id}" data-mode="valeur">Par événements</button>
+        </div>
+        ${scored ? `<button type="button" class="npc-rd-seuils" data-action="openAffiniteSeuilsModal">${_npcUiIcon('cog')} Seuils</button>` : ''}
+      </div>
+      <div class="npc-rd-scale">${AFFINITE.map((item, idx) => `<button type="button" class="${idx === level ? 'is-on' : ''}" style="--scale:${item.couleur}" data-action="npcSetAffiniteNiveau" data-id="${id}" data-niveau="${idx}" aria-pressed="${level === idx}" ${scored ? 'disabled' : ''}><span><i></i><b>${item.label}</b></span>${scored ? `<small>${thresholdLabel(idx)}</small>` : ''}</button>`).join('')}</div>
+      <div class="npc-rd-posture-summary"><span>${af.desc}</span>${scored ? `<span>Prochain palier : ${nextThresholdText}</span>` : ''}<small>${_npcUiIcon('users')} ${inherited} sur ${_npcLinkableCharacters().length}${exceptionCount ? ` · ${plural(exceptionCount, 'exception')}` : ''}</small></div>
+      <textarea class="npc-inline npc-rd-posture-note" data-change="npcInlineSave" data-npc-id="${id}" data-field="affinite.note" aria-label="Note de posture" placeholder="Note de posture…">${_esc(aff.note || '')}</textarea>
+    </div>
+    <div id="npc-event-composer" ${eventOpen ? '' : 'hidden'}>
       <div class="npc-rd-event-form">
         <div class="npc-rd-event-deltas" role="group" aria-label="Raccourcis de variation">${_relationDeltaButtonsHtml()}</div>
-        <input id="npc-rd-event-text" type="text" data-npc-id="${_esc(n.id)}" placeholder="Ce qui vient de se passer…" autocomplete="off">
-        <button type="button" class="npc-rd-event-add" data-action="npcAddRelationEvent" data-id="${_esc(n.id)}">Ajouter</button>
+        <input id="npc-rd-event-text" class="npc-inline" type="text" data-npc-id="${id}" aria-label="Événement du groupe" data-input="npcEventDraft" value="${_esc(draft?.text || '')}" placeholder="Que s’est-il passé ?" autocomplete="off">
+        <button type="button" class="npc-rd-event-add" data-action="npcAddRelationEvent" data-id="${id}">Ajouter</button>
       </div>
-      <div class="npc-rd-event-list">${history.length ? history.map(entry => { const delta = Number(entry.delta) || 0; const edit = `data-action="editHistoriqueEntry" data-npc-id="${_esc(n.id)}" data-idx="${entry._index}"`; return `<div><button type="button" class="npc-rd-event-edit npc-rd-delta${delta < 0 ? ' is-neg' : delta > 0 ? ' is-pos' : ''}" ${edit} data-focus="delta" title="Modifier les points">${_formatRelationDelta(delta)}</button><button type="button" class="npc-rd-event-edit npc-rd-event-text" ${edit} data-focus="text" title="Modifier l’événement">${_esc(entry.texte || entry.text || '')}</button><button type="button" class="npc-rd-event-edit npc-rd-event-date" ${edit} data-focus="date" title="Modifier la date"><time>${_esc(entry.date || '')}</time></button><button type="button" class="npc-rd-event-delete" data-action="npcDeleteRelationEvent" data-id="${_esc(n.id)}" data-index="${entry._index}" title="Supprimer cet événement" aria-label="Supprimer cet événement">${_npcUiIcon('trash')}</button></div>`; }).join('') : '<p class="npc-rd-event-empty">Aucun événement pour l’instant.</p>'}</div>
-      ${fullHistory.length > 4 ? `<button type="button" class="npc-rd-history-more" data-action="npcToggleRelationHistory" data-id="${_esc(n.id)}">${_npcExpandedHistories.has(n.id) ? 'Réduire' : `Tout afficher · ${fullHistory.length}`}</button>` : ''}
+      <small>${scored ? 'Les points s’ajoutent au score du groupe.' : 'Mode direct : le journal ne modifie pas la posture.'} Clique sur le nombre central pour saisir une autre valeur.</small>
     </div>
+    ${_renderNpcEventList(n, true)}
   </section>`;
 }
 
@@ -1058,18 +1179,27 @@ function _renderNpcTypeChip(exception, { pick = false } = {}) {
   return `<span class="npc-rd-typechip${pick ? ' is-pick' : ''}" style="--tc:${_esc(_getAffiniteTypeColor(exception.typeId))}">${_esc(_getAffiniteTypeEmoji(exception.typeId))} ${_esc(_getAffiniteTypeLabel(exception.typeId, exception.typeLabel))}</span>`;
 }
 
+function _npcHasException(row, admin) {
+  const e = row.exception;
+  return !!e && (row.exLevel != null || !!e.typeId || !!e.notePublique || (admin && !!(e.secret || e.note)));
+}
+
 function _renderNpcCrossRelations(n, admin) {
+  const expanded = _npcSheetTab === 'relations';
   const all = _npcCrossRows(n).map(row => !admin && row.exception?.secret
     ? { ...row, exception: null, exLevel: null }
     : row);
+  const hasException = row => _npcHasException(row, admin);
+  const notable = row => hasException(row) || !!row.feeling;
   let rows = all.filter(row => {
-    if (_npcCrossFilter === 'exceptions') return !!row.exception;
+    if (!expanded) return notable(row) || (admin && _npcCrossOpen === _npcCrossKey(n.id, row.character.id));
+    if (_npcCrossFilter === 'exceptions') return hasException(row);
     if (_npcCrossFilter === 'feelings') return !!row.feeling;
-    if (_npcCrossFilter === 'notables') return !!row.exception || !!row.feeling;
+    if (_npcCrossFilter === 'notables') return notable(row);
     return true;
   });
-  const q = _norm(_npcCrossSearch);
-  if (q) rows = rows.filter(row => _norm([row.character.nom, row.character.ownerPseudo, row.feeling?.sentiment, row.exception?.typeLabel].join(' ')).includes(q));
+  const q = expanded ? _norm(_npcCrossSearch) : '';
+  if (q) rows = rows.filter(row => _norm([row.character.nom, row.character.ownerPseudo, row.character.ownerName, row.feeling?.sentiment, row.exception?.typeLabel].join(' ')).includes(q));
   const myCharacterIds = admin ? null : new Set(_npcMyCharacters().map(character => character.id));
   rows.sort((a, b) => {
     if (!admin) {
@@ -1084,16 +1214,25 @@ function _renderNpcCrossRelations(n, admin) {
     }
     return (a.character.nom || '').localeCompare(b.character.nom || '', 'fr');
   });
-  const quiet = all.length - rows.length;
   const filterChoices = admin
     ? [['all', 'Tous'], ['notables', 'Notables'], ['exceptions', 'Exceptions'], ['feelings', 'Ressentis']]
     : [['all', 'Tous'], ['notables', 'Avec un lien']];
-  return `<section class="npc-rd-card npc-rd-cross" id="npc-rd-cross-relations" data-npc-id="${_esc(n.id)}">
-    <div class="npc-rd-cardhead"><div><h2>Regards croisés</h2><p>Ce que ${_esc(n.nom || 'ce PNJ')} pense de chaque personnage, et ce que chacun pense de lui.</p></div>${admin ? `<div class="npc-rd-card-actions"><button type="button" class="npc-rd-outline" data-action="openAffiniteTypesManager">${_npcUiIcon('tag')} Gérer les types</button><button type="button" class="npc-rd-outline" data-action="npcShowAllRelations" data-npc-id="${_esc(n.id)}">Nouvelle exception</button></div>` : ''}</div>
-    ${_renderNpcDistributions(n, all)}
-    <div class="npc-rd-cross-tools"><label>${_npcUiIcon('search')}<input type="search" aria-label="Rechercher un personnage ou un joueur" placeholder="Personnage ou joueur…" value="${_esc(_npcCrossSearch)}" data-input="npcCrossSearch"></label><div class="npc-rd-cross-filters">${filterChoices.map(([id, label]) => `<button type="button" class="${_npcCrossFilter === id ? 'is-on' : ''}" aria-pressed="${_npcCrossFilter === id}" data-action="npcCrossFilter" data-filter="${id}">${label} <b>${id === 'notables' ? all.filter(r => r.exception || r.feeling).length : id === 'exceptions' ? all.filter(r => r.exception).length : id === 'feelings' ? all.filter(r => r.feeling).length : all.length}</b></button>`).join('')}</div><select data-change="npcCrossSort" aria-label="Trier les relations"><option value="name" ${_npcCrossSort === 'name' ? 'selected' : ''}>Nom</option><option value="player" ${_npcCrossSort === 'player' ? 'selected' : ''}>Joueur</option>${admin ? `<option value="discord" ${_npcCrossSort === 'discord' ? 'selected' : ''}>Désaccords d’abord</option>` : ''}</select></div>
-    <div class="npc-rd-cross-table${rows.length > 9 ? ' is-long' : ''}"><div class="npc-rd-cross-head"><span>Personnage</span><span>${_esc(n.nom || 'PNJ')} → perso</span><span>Perso → ${_esc(n.nom || 'PNJ')}</span><span></span></div>${rows.map(row => _renderNpcCrossRow(n, row, admin)).join('') || '<p class="npc-rd-empty">Aucune relation dans ce filtre.</p>'}</div>
-    ${quiet > 0 && _npcCrossFilter === 'notables' && !_npcCrossSearch ? `<div class="npc-rd-quiet"><span class="npc-rd-avatar-stack">${all.filter(row => !row.exception && !row.feeling).slice(0, 5).map(row => { const src = _charPortraitSrc(row.character, _playerProfileForChar(row.character.id, row.character.nom)); return src ? `<img src="${_esc(src)}" alt="">` : `<i>${_esc((row.character.nom || '?')[0])}</i>`; }).join('')}</span><span><b>${quiet}</b> autres personnages suivent la posture du groupe et n’ont rien noté.</span><button type="button" data-action="npcShowAllRelations" data-npc-id="${_esc(n.id)}">Afficher tous</button></div>` : ''}
+  const firstName = (n.nom || 'PNJ').trim().split(/\s+/)[0];
+  return `<section class="npc-rd-section npc-rd-cross" id="npc-rd-cross-relations" data-npc-id="${_esc(n.id)}">
+    <div class="npc-rd-heading">
+      <h2>${_npcUiIcon('link')} Liens particuliers</h2>
+      ${admin ? `<button type="button" class="npc-rd-add-link" data-action="npcShowAllRelations" data-npc-id="${_esc(n.id)}">${_npcUiIcon('plus')} Ajouter</button>` : ''}
+      ${expanded ? `<button type="button" class="npc-rd-outline" data-action="npcFoldRelations">Réduire ${_npcUiIcon('chev')}</button>` : ''}
+    </div>
+    ${expanded ? `<div class="npc-rd-cross-all">
+      ${_renderNpcDistributions(n, all)}
+      <div class="npc-rd-cross-tools"><label>${_npcUiIcon('search')}<input data-no-persist-view type="search" aria-label="Rechercher un personnage ou un joueur" placeholder="Personnage ou joueur…" value="${_esc(_npcCrossSearch)}" data-input="npcCrossSearch"></label><div class="npc-rd-cross-filters">${filterChoices.map(([id, label]) => `<button type="button" class="${_npcCrossFilter === id ? 'is-on' : ''}" aria-pressed="${_npcCrossFilter === id}" data-action="npcCrossFilter" data-filter="${id}">${label} <b>${id === 'notables' ? all.filter(notable).length : id === 'exceptions' ? all.filter(hasException).length : id === 'feelings' ? all.filter(r => r.feeling).length : all.length}</b></button>`).join('')}</div><select data-change="npcCrossSort" aria-label="Trier les relations"><option value="name" ${_npcCrossSort === 'name' ? 'selected' : ''}>Nom</option><option value="player" ${_npcCrossSort === 'player' ? 'selected' : ''}>Joueur</option>${admin ? `<option value="discord" ${_npcCrossSort === 'discord' ? 'selected' : ''}>Désaccords d’abord</option>` : ''}</select></div>
+    </div>` : ''}
+    <div class="npc-rd-cross-table${expanded ? ' is-full' : ''}">
+      ${rows.length ? `<div class="npc-rd-cross-head"><span>Personnage</span><span>${_esc(firstName)} envers le personnage</span><span>Avis du personnage</span><span></span></div>
+        ${rows.map(row => _renderNpcCrossRow(n, row, admin)).join('')}` : `<p class="npc-rd-empty">${!all.length ? 'Aucun personnage disponible.' : expanded ? 'Aucun personnage ne correspond.' : 'Aucun lien particulier pour le moment.'}</p>`}
+    </div>
+    ${!expanded && all.length ? `<button type="button" class="npc-rd-see-all" data-action="npcShowAllRelations" data-npc-id="${_esc(n.id)}" data-browse="true">Toutes les relations ${_npcUiIcon('arrow')}</button>` : ''}
   </section>`;
 }
 
@@ -1104,15 +1243,16 @@ function _renderNpcLevelChip(level, { inherited = false, secret = false } = {}) 
 
 function _renderNpcCrossRow(n, row, admin) {
   const { character: c, exception: e, feeling: f, exLevel, feelingLevel } = row;
+  const detailed = _npcSheetTab === 'relations';
   const open = _npcCrossOpen === _npcCrossKey(n.id, c.id);
   const profile = _playerProfileForChar(c.id, c.nom);
   const src = _charPortraitSrc(c, profile);
   const exShown = exLevel == null ? _affiniteNiveau(n) : exLevel;
   return `<div class="npc-rd-cross-row${open ? ' is-open' : ''}">
     <button type="button" class="npc-rd-cross-summary${admin ? ' is-clickable' : ''}" data-action="npcCrossOpen" data-npc-id="${_esc(n.id)}" data-char-id="${_esc(c.id)}" ${admin ? `aria-expanded="${open}"` : 'disabled'}>
-      <span class="npc-rd-person">${src ? `<img src="${_esc(src)}" alt="">` : `<i>${_esc((c.nom || '?')[0])}</i>`}<b>${_esc(c.nom || '?')}<small>${_esc(c.ownerPseudo || c.ownerName || '')}</small></b></span>
+      <span class="npc-rd-person">${src ? `<img src="${_esc(src)}" alt="">` : `<i>${_esc((c.nom || '?')[0])}</i>`}<b>${_esc(c.nom || '?')}${detailed ? `<small>${_esc(c.ownerPseudo || c.ownerName || '')}</small>` : ''}</b></span>
       <span class="npc-rd-cross-cell" data-dir="Du PNJ">${_renderNpcLevelChip(exShown, { inherited: exLevel == null })}${_renderNpcTypeChip(e)}${e?.secret ? `<i class="npc-rd-secret" title="Exception cachée aux joueurs">${_npcUiIcon('lock')}</i>` : ''}${!open && e?.notePublique ? `<em>${_esc(e.notePublique)}</em>` : ''}</span>
-      <span class="npc-rd-cross-cell" data-dir="Du personnage">${_renderNpcLevelChip(feelingLevel)}${!open && f?.sentiment ? `<span class="npc-rd-feeling-label">« ${_esc(f.sentiment)} »</span>` : ''}${!open && f?.note ? `<em>${_esc(f.note)}</em>` : ''}</span>
+      <span class="npc-rd-cross-cell" data-dir="Du personnage">${detailed || !f?.sentiment ? _renderNpcLevelChip(feelingLevel) : ''}${f?.sentiment ? `<span class="npc-rd-feeling-label">${_esc(f.sentiment)}</span>` : ''}${!open && f?.note ? `<em>${_esc(f.note)}</em>` : ''}</span>
       <span class="npc-rd-cross-chevron">${admin ? _npcUiIcon('chev') : ''}</span>
     </button>
     ${open && admin ? _renderNpcCrossEditor(n, c, e, f, true) : ''}
@@ -1199,34 +1339,18 @@ function _renderNpcSpellsRedesign(n) {
   return `<section class="npc-rd-card npc-rd-spells"><div class="npc-rd-cardhead"><div><h2>Deck de sorts</h2><p>Seuls les sorts préparés sont disponibles sur la table.</p></div></div>${_renderSpellDeck(n, true)}</section>`;
 }
 
-function _renderNpcBastionPlayer(n) {
-  if (!isFeatureEnabled('bastion') || n.recrutable === false || _affiniteNiveau(n) < 3) return '';
-  const activities = (n.activites || []).map(_actLabel);
-  if (!activities.length && !n.passif && !n.salaireSuggere) return '';
-  const canRecruit = _affiniteNiveau(n) >= 4;
-  return `<section class="npc-rd-bastion is-readonly"><header class="npc-rd-bastion-head"><div><h2>${_npcUiIcon('bastion')} Bastion</h2><p>Profil de recrutement</p></div><span class="npc-rd-bastion-state${canRecruit ? ' is-on' : ''}">${canRecruit ? 'Recrutable' : 'Bientôt recrutable'}</span></header>${activities.length ? `<div class="npc-rd-bastion-activities">${activities.map(label => `<span class="is-on">${_esc(label)}</span>`).join('')}</div>` : ''}<div class="npc-rd-bastion-fields">${n.passif ? `<div><span>Passif d’employé</span><p>${_esc(n.passif)}</p></div>` : ''}${n.salaireSuggere ? `<div class="npc-rd-bastion-salary"><span>Salaire</span><b>${parseInt(n.salaireSuggere, 10) || 0} <small>or / sem.</small></b></div>` : ''}</div><footer>${canRecruit ? 'Ce PNJ peut rejoindre le Bastion.' : 'Recrutable une fois Allié.'}</footer></section>`;
-}
-
 function _renderNpcPlayerHistory(n) {
-  const fullHistory = Array.isArray(n.affinite?.historique) ? n.affinite.historique : [];
-  if (!fullHistory.length) return '';
-  const expanded = _npcExpandedHistories.has(n.id);
-  const history = (expanded ? fullHistory : fullHistory.slice(-4)).slice().reverse();
-  return `<section class="npc-rd-card npc-rd-player-history">
-    <div class="npc-rd-cardhead"><div><h2>${_npcUiIcon('clock')} Historique des événements</h2><p>Les événements qui ont fait évoluer la relation du groupe.</p></div><span>${fullHistory.length}</span></div>
-    <div class="npc-rd-event-list">${history.map(entry => { const delta = Number(entry.delta) || 0; return `<div><span class="npc-rd-delta${delta < 0 ? ' is-neg' : delta > 0 ? ' is-pos' : ''}">${_formatRelationDelta(delta)}</span><span class="npc-rd-event-text">${_esc(entry.texte || entry.text || '')}</span><time>${_esc(entry.date || '')}</time></div>`; }).join('')}</div>
-    ${fullHistory.length > 4 ? `<button type="button" class="npc-rd-history-more" data-action="npcToggleRelationHistory" data-id="${_esc(n.id)}">${expanded ? 'Réduire' : `Tout afficher · ${fullHistory.length}`}</button>` : ''}
+  return `<section class="npc-rd-section npc-rd-player-history" aria-label="Historique des événements">
+    <div class="npc-rd-heading"><h2>${_npcUiIcon('users')} Relation avec le groupe</h2>${_renderNpcLevelChip(_affiniteNiveau(n))}</div>
+    ${_renderNpcEventList(n, false)}
   </section>`;
 }
 
 function _renderNpcPlayerSheet(n) {
-  const overview = `<div class="npc-rd-known">
-    <p>${_esc(n.description || 'Aucune description pour le moment.')}</p>
-    <button type="button" class="npc-rd-outline" data-action="npcSetTab" data-tab="relations">${_npcUiIcon('users')} ${_npcMyCharacters().length ? 'Donner mon avis' : 'Voir les relations'}</button>
-  </div>`;
-  return `${_renderNpcRedesignHeader(n, true, overview)}
+  return `${n.description ? `<section class="npc-rd-note"><h2>${_npcUiIcon('eye')} Description publique</h2><p>${_esc(n.description)}</p></section>` : ''}
     ${_renderNpcPlayerHistory(n)}
-    ${_renderNpcBastionPlayer(n)}`;
+    ${_renderNpcMyOpinions(n)}
+    ${_renderNpcCrossRelations(n, false)}`;
 }
 
 function _renderNpcMyOpinions(n) {
@@ -1280,7 +1404,8 @@ function _npcSetSheetTab(sheetTab, { syncRoute = true } = {}) {
   _npcSheetTab = _npcAllowedTab(sheetTab);
   if (syncRoute) _syncNpcRoute();
   _refreshActivePanel();
-  document.getElementById('npc-detail-panel')?.scrollTo(0, 0);
+  if (_npcSheetTab === 'relations') _revealNpcRelations();
+  else document.getElementById('npc-detail-panel')?.scrollTo(0, 0);
 }
 
 function _npcCalcChar(n = {}) {
@@ -1300,13 +1425,11 @@ function _npcCalcChar(n = {}) {
 }
 
 function _renderEmpty() {
-  return `
-  <div class="npc-fiche-empty">
-    <div class="npc-fiche-empty-ico">👥</div>
-    <p style="color:var(--text-dim);font-style:italic">
-      ${STATE.isAdmin ? 'Aucun PNJ. Cliquez sur + pour en créer un.' : 'Aucun PNJ disponible.'}</p>
-    ${STATE.isAdmin ? `<button type="button" data-action="npcCreate" class="btn btn-gold btn-sm"
-      style="margin-top:1rem">+ Créer le premier PNJ</button>` : ''}
+  const playerView = _npcIsPlayerView();
+  return `<div class="npc-rd-empty-sheet">
+    ${_npcUiIcon('users')}
+    <h2>${playerView ? 'Aucun PNJ visible' : 'Le registre est vide'}</h2>
+    ${playerView ? '<p>Les personnages révélés par le MJ apparaîtront ici.</p>' : `<button type="button" class="npc-rd-new" data-action="npcCreate">${_npcUiIcon('plus')} Créer le premier PNJ</button>`}
   </div>`;
 }
 
@@ -1337,15 +1460,17 @@ function _getFiltered() {
 function _showNpcRegister(open, { focusSearch = false } = {}) {
   const panel = document.getElementById('npc-register');
   if (!panel) return;
-  if (_npcCompact()) {
-    panel.classList.toggle('is-open',open);
-    document.querySelector('.npc-rd-register-btn')?.setAttribute('aria-expanded', String(open));
-    if (open) {
-      panel.scrollIntoView({ block: 'nearest', behavior:'instant' });
-      _revealNpcSelection();
-    }
+  const compact = _npcCompact();
+  panel.classList.toggle('is-open', compact && open);
+  if (!compact) {
+    _npcRegisterCollapsed = !open;
+    panel.closest('.npc-rd-page')?.classList.toggle('is-collapsed', !open);
   }
-  if (focusSearch) document.getElementById('npc-search')?.focus();
+  const trigger = document.querySelector('.npc-rd-register-btn');
+  trigger?.setAttribute('aria-expanded', String(open));
+  if (open) _revealNpcSelection();
+  if (focusSearch) document.getElementById('npc-search')?.focus({ preventScroll:true });
+  else if (!open && panel.contains(document.activeElement)) trigger?.focus({ preventScroll:true });
 }
 
 function _revealNpcSelection() {
@@ -1365,7 +1490,7 @@ function _revealNpcSelection() {
 let _npcPress = null;
 function _protectNpcPress(event) {
   if (!event.isPrimary || event.button !== 0) return;
-  const control = event.target.closest?.('button, input, textarea, select, [data-action]');
+  const control = event.target.closest?.('button, input, textarea, select, summary, [data-action]');
   const pane = control?.closest('#npc-register, #npc-detail-panel');
   if (!pane) return;
   _npcPress?.finish();
@@ -1393,7 +1518,13 @@ function _protectNpcPress(event) {
 function _bindNpcRegister() {
   const panel = document.getElementById('npc-register');
   if (!panel) return;
-  panel.closest('.npc-rd-page')?.addEventListener('pointerdown', _protectNpcPress, true);
+  const page = panel.closest('.npc-rd-page');
+  page.addEventListener('pointerdown', _protectNpcPress, true);
+  page.addEventListener('click', event => {
+    page.querySelectorAll('details.npc-rd-pop[open]').forEach(menu => {
+      if (!menu.contains(event.target) || event.target.closest('button')) menu.open = false;
+    });
+  });
   _syncNpcSearchControls(_getFiltered());
   if (_npcCompact() && !_activeId) _showNpcRegister(true);
   else requestAnimationFrame(_revealNpcSelection);
@@ -1410,10 +1541,18 @@ function _syncNpcSearchControls(filtered) {
   const panel = document.getElementById('npc-register');
   if (!panel) return;
   document.querySelectorAll('.npc-rd-page [data-npc-count]').forEach(el => { el.textContent = filtered.length; });
-  panel.querySelector('[data-npc-result]').textContent = plural(filtered.length, 'résultat');
+  panel.querySelector('.npc-rd-recents').innerHTML = _renderNpcRecents();
   const search = panel.querySelector('#npc-search');
   if (search.value !== _filterSearch) search.value = _filterSearch;
-  panel.querySelector('[data-change="npcSetOrgFilter"]').value = _activeOrgFilter || '';
+  const orgFilter = panel.querySelector('[data-change="npcSetOrgFilter"]');
+  const names = _npcKnownOrganizations();
+  // Les organisations saisies sur la fiche sont utilisables immédiatement,
+  // sans recréer un sélecteur qui peut être ouvert pendant un écho serveur.
+  if (orgFilter.options.length !== names.length + 1 || names.some((name, i) => orgFilter.options[i + 1].value !== name)) {
+    orgFilter.replaceChildren(orgFilter.options[0], ...names.map(name => new Option(name, name)));
+    document.getElementById('npc-rd-orgs')?.replaceChildren(...names.map(name => new Option(name, name)));
+  }
+  orgFilter.value = _activeOrgFilter || '';
   panel.querySelector('.npc-rd-filter-btn').classList.toggle('has-filter',
     !!(_activeOrgFilter || _filterStatus || _filterIncomplete || _filterHidden || _filterMine));
   const tools = panel.querySelector('#npc-statuses');
@@ -1427,7 +1566,7 @@ function _selectNpcRow(id, { fromSearch = false } = {}) {
   selectNpc(id);
   _revealNpcSelection();
   if (fromSearch) return;
-  _showNpcRegister(false);
+  if (_npcCompact()) _showNpcRegister(false);
   const detail = document.getElementById('npc-detail-panel');
   if (_npcCompact() || detail?.getBoundingClientRect().top < 0) {
     detail?.scrollIntoView({ block:'start', behavior:'instant' });
@@ -1442,8 +1581,11 @@ export function selectNpc(id, { syncRoute = true, replace = false } = {}) {
     _npcCrossSearch = '';
   }
   _activeId = id;
+  _npcSheetTab = _npcAllowedTab(_npcSheetTab, id);
   const npc = _npcs.find(item => item.id === id);
-  if (npc) recordRecentNavigation({ type: 'npc', id, title: npc.nom || npc.name || '' });
+  _rememberNpc(npc);
+  const recents = document.querySelector('.npc-rd-recents');
+  if (recents) recents.innerHTML = _renderNpcRecents();
 
   if (syncRoute) _syncNpcRoute({ replace });
 
@@ -1570,7 +1712,7 @@ function _npcGroupEntries(list) {
       groups.get(key).push(n);
     });
     return [...groups.entries()].sort((a, b) => a[0] === 'Sans lieu' ? 1 : b[0] === 'Sans lieu' ? -1 : a[0].localeCompare(b[0], 'fr'))
-      .map(([key, items]) => ({ key: `place:${key}`, label: key, icon: key === 'Sans lieu' ? '⌖' : '⌖', items }));
+      .map(([key, items]) => ({ key: `place:${key}`, label: key, icon: '', items }));
   }
   return _visibleOrgEntries(_groupNpcsByOrg(sorted)).map(([key, items]) => ({
     key: `org:${key}`, label: _orgLabel(key), icon: _orgIcon(key), org: key, items,
@@ -1607,9 +1749,9 @@ function _buildListHtml(filtered = _getFiltered()) {
   const groups = _npcGroupEntries(filtered);
   const persona = _npcIsPlayerView() ? _npcOpinionCharacter(_npcMyCharacters()) : null;
   return `<div class="npc-rd-groups">${groups.map(group => {
-    const closed = _npcCollapsedGroups.has(group.key);
+    const closed = !_filterSearch.trim() && _npcCollapsedGroups.has(group.key);
     return `<section class="npc-rd-group${closed ? ' is-closed' : ''}">
-      <div class="npc-rd-grouphead"><button type="button" data-action="npcToggleGroup" data-key="${_esc(group.key)}"><span>${closed ? '▸' : '▾'}</span>${group.icon ? `<i>${group.icon}</i>` : ''}<b>${_esc(group.label)}</b><small>${group.items.length}</small></button>${!_npcIsPlayerView() && group.org && group.org !== NO_ORG_KEY ? `<button type="button" class="npc-rd-group-emoji" data-action="npcEditOrgIcon" data-org="${_esc(group.org)}" title="Changer l’emoji">${_npcUiIcon('edit')}</button>` : ''}</div>
+      <div class="npc-rd-grouphead"><button type="button" data-action="npcToggleGroup" data-key="${_esc(group.key)}" aria-expanded="${!closed}" ${_filterSearch.trim() ? 'disabled' : ''}>${_npcUiIcon('chev')}${group.icon ? `<i>${_esc(group.icon)}</i>` : ''}<b>${_esc(group.label)}</b><small>${group.items.length}</small></button>${!_npcIsPlayerView() && group.org && group.org !== NO_ORG_KEY ? `<button type="button" class="npc-rd-group-emoji" data-action="npcEditOrgIcon" data-org="${_esc(group.org)}" title="Changer l’emoji">${_npcUiIcon('edit')}</button>` : ''}</div>
       ${closed ? '' : `<div>${group.items.map(n => _renderNavItem(n, persona)).join('')}</div>`}
     </section>`;
   }).join('')}</div>`;
@@ -3194,7 +3336,8 @@ async function _npcInlineSave(el) {
     const safe = field === 'niveau' ? Math.max(1, v || 1) : v;
     n[field] = safe; patch = { [field]: safe };
   } else {
-    const v = (el.value || '').trim();
+    const raw = (el.value || '').trim();
+    const v = ['nom','role'].includes(field) ? raw.replace(/[\r\n]+/g, ' ') : raw;
     n[field] = v; patch = { [field]: v };
   }
 
@@ -3276,15 +3419,36 @@ async function _npcSetAffiniteNiveau(btn) {
 // Niveau du PNJ : badge « Niv. N » propre → clic = édition inline (input) qui
 // réutilise le save/preview standard, puis re-render de la fiche.
 function _npcEditLevel(btn) {
-  if (!STATE.isAdmin) return;
-  const badge = btn?.closest('.id-lvl-badge');
+  if (_npcIsPlayerView()) return;
   const n = _npcs.find(x => x.id === btn?.dataset?.id);
-  if (!badge || !n) return;
-  const cur = Math.max(1, parseInt(n.niveau, 10) || 1);
-  badge.innerHTML = `Niv. <input class="npc-inline npc-lvl-inp" type="number" min="1" max="99" value="${cur}"
-    data-input="npcPreviewDerived" data-change="npcInlineSave" data-npc-id="${_esc(n.id)}" data-field="niveau">`;
-  const inp = badge.querySelector('input');
-  inp?.focus(); inp?.select();
+  if (!n) return;
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '1';
+  input.max = '99';
+  input.className = 'npc-inline npc-rd-edit-level';
+  input.setAttribute('aria-label', 'Niveau du PNJ');
+  input.value = Math.max(1, parseInt(n.niveau, 10) || 1);
+  input.dataset.npcId = n.id;
+  input.dataset.field = 'niveau';
+  let cancelled = false;
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' && event.key !== 'Enter') return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelled = event.key === 'Escape';
+    input.blur();
+    btn.focus({ preventScroll:true });
+  });
+  input.addEventListener('blur', () => {
+    if (!input.isConnected) return;
+    const valid = !cancelled && input.value && input.checkValidity();
+    input.replaceWith(btn);
+    if (valid && Number(input.value) !== (Number(n.niveau) || 1)) _npcInlineSave(input);
+  }, { once:true });
+  btn.replaceWith(input);
+  input.focus({ preventScroll:true });
+  input.select();
 }
 
 // Galerie de portraits PNJ. Les anciennes fiches ne possèdent que imageUrl /
@@ -3825,23 +3989,28 @@ function _refreshActivePanel() {
   // Ne pas casser une édition inline en cours : le watch temps réel se déclenche
   // sur nos propres écritures. Si un champ inline du panneau a le focus, on diffère
   // le re-render (il se fera au prochain refresh une fois l'édition terminée).
-  const ae = document.activeElement;
-  if (ae && panel.contains(ae) && ae.classList?.contains('npc-inline')) return;
-
   const filtered = _getFiltered();
   const selected = _npcs.find(x => x.id === _activeId) || null;
   const active = (_npcIsPlayerView() && selected?.embauchable === false ? null : selected) || filtered[0] || null;
+  const sheet = panel.querySelector('.npc-rd-sheet');
+  const sameSheet = active && sheet?.dataset.npcId === active.id && sheet.dataset.section === _npcSheetTab;
+  const ae = document.activeElement;
+  if (sameSheet && panel.contains(ae) && ae?.classList?.contains('npc-inline')) return;
 
   if (active?.id !== _activeId) {
     _activeId = active?.id || null;
     _syncNpcRoute({ replace: true });
   }
 
-  replaceHtmlPreservingView(
-    panel,
-    active ? _renderFiche(active) : _renderEmpty(),
-    { includeFocus: true, includeWindow: true }   // préserve aussi le scroll page (plus de saut à chaque interaction)
-  );
+  // Les menus natifs doivent rester ouverts sans attendre deux frames, ni
+  // reprendre la main après un nouveau clic ou un changement de personnage.
+  const opts = { includeFocus:true, includeWindow:true, includeMenus:true };
+  const focusedMenu = sameSheet && ae?.matches('.npc-rd-pop[open] > summary');
+  const context = sameSheet && captureViewContext(panel, opts);
+  panel.innerHTML = active ? _renderFiche(active) : _renderEmpty();
+  if (context) restoreViewContext(panel, context, opts);
+  else panel.scrollTop = 0;
+  if (focusedMenu) panel.querySelector('.npc-rd-pop[open] > summary')?.focus({ preventScroll:true });
   requestAnimationFrame(_bindNpcStickyIdentity);
 }
 
@@ -3862,9 +4031,6 @@ function _refreshNpcCrossRelationsSection(npcId = _activeId) {
   if (search && document.activeElement === search) {
     // Ne jamais détacher la recherche pendant la frappe (curseur, IME).
     section.querySelector('.npc-rd-cross-table')?.replaceWith(next.querySelector('.npc-rd-cross-table'));
-    section.querySelector('.npc-rd-quiet')?.remove();
-    const quiet = next.querySelector('.npc-rd-quiet');
-    if (quiet) section.append(quiet);
   } else {
     replaceHtmlPreservingView(section, next.innerHTML, { includeFocus: true, includeWindow: true });
   }
@@ -4009,6 +4175,24 @@ function _npcEventDelta(btn) {
   _syncRelationDeltaButtons();
 }
 
+function _toggleNpcEvent(btn) {
+  const form = document.getElementById('npc-event-composer');
+  if (!form || _npcIsPlayerView() || btn.dataset.id !== _activeId) return;
+  const open = form.hidden;
+  form.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  const input = form.querySelector('#npc-rd-event-text');
+  if (open) {
+    _npcEventDrafts.set(_activeId, { text:input.value, delta:_histEditDelta });
+    input.focus();
+  } else {
+    _npcEventDrafts.delete(_activeId);
+    input.value = '';
+    _histEditDelta = 0;
+    _syncRelationDeltaButtons();
+  }
+}
+
 function _npcEventDeltaCustom(button) {
   if (!button || button.parentElement?.querySelector('.npc-rd-event-delta-inline')) return;
   const previous = _histEditDelta;
@@ -4057,16 +4241,19 @@ function _npcEventDeltaCustom(button) {
 }
 
 async function _npcAddRelationEvent(btn) {
-  if (!STATE.isAdmin) return;
+  if (_npcIsPlayerView()) return;
   const n = _npcs.find(item => item.id === btn?.dataset?.id);
-  const text = document.getElementById('npc-rd-event-text')?.value.trim() || '';
-  if (!n || !text) return;
+  const input = document.getElementById('npc-rd-event-text');
+  const text = input?.value.trim() || '';
+  if (!n || n.id !== input?.dataset.npcId || !text) return input?.focus();
+  const key = _npcPageScope + ':' + n.id;
+  if (_npcEventsPending.has(key)) return;
+  if (document.querySelector('.npc-rd-event-delta-inline')) return;
   const delta = Number(_histEditDelta);
   if (!Number.isFinite(delta)) {
     showNotif('Indique un montant de points valide.', 'error');
     return;
   }
-  _histEditDelta = delta;
   const before = _affiniteNiveau(n);
   const history = [...(n.affinite?.historique || []), {
     delta,
@@ -4078,13 +4265,22 @@ async function _npcAddRelationEvent(btn) {
     affinite.valeur = (Number(affinite.valeur) || 0) + delta;
     affinite.niveau = _niveauFromValeur(affinite.valeur);
   }
-  n.affinite = affinite;
-  if (await trySave('npcs', n.id, { affinite })) {
+  const draft = _npcEventDrafts.get(n.id);
+  _npcEventsPending.add(key);
+  try {
+    if (!await trySave('npcs', n.id, { affinite })) return;
+    if (key !== _npcPageScope + ':' + n.id) return;
+    n.affinite = affinite;
+    if (_npcEventDrafts.get(n.id) === draft) _npcEventDrafts.delete(n.id);
+    if (n.id !== _activeId) return;
+    if (input === document.activeElement) input.blur();
     const after = _affiniteNiveau(n);
     _npcFlashSaved();
     _refreshActivePanel();
     _refreshList();
     showNotif(before !== after ? `${AFFINITE[before].label} → ${AFFINITE[after].label}` : 'Événement ajouté.', 'success');
+  } finally {
+    _npcEventsPending.delete(key);
   }
 }
 
@@ -4177,8 +4373,24 @@ function _npcShowAllRelations(btn) {
   _npcCrossFilter = 'all';
   _npcCrossSearch = '';
   _npcCrossOpen = '';
+  _npcSheetTab = 'relations';
+  _syncNpcRoute();
   _refreshNpcCrossRelationsSection();
-  requestAnimationFrame(() => document.querySelector('#npc-rd-cross-relations [data-input="npcCrossSearch"]')?.focus());
+  _revealNpcRelations(!btn.dataset.browse);
+}
+
+function _revealNpcRelations(search = false) {
+  const section = document.getElementById('npc-rd-cross-relations');
+  section?.scrollIntoView({ block:'start', behavior:'instant' });
+  if (search) section?.querySelector('[data-input="npcCrossSearch"]')?.focus({ preventScroll:true });
+}
+
+function _npcFoldRelations() {
+  _npcSheetTab = 'fiche';
+  _npcCrossOpen = '';
+  _syncNpcRoute();
+  _refreshNpcCrossRelationsSection();
+  document.querySelector('.npc-rd-see-all')?.focus({ preventScroll:true });
 }
 
 function _npcSetExceptionLevel(btn) {
@@ -4463,9 +4675,11 @@ document.addEventListener('app:route-sub-changed', event => {
   event.preventDefault();
   editing?.blur();
   _refreshList({ keepScroll: true });
-  _showNpcRegister(false);
+  if (_npcCompact()) _showNpcRegister(false);
   _revealNpcSelection();
   _refreshActivePanel();
+  if (_npcSheetTab === 'relations') _revealNpcRelations();
+  else document.getElementById('npc-detail-panel')?.scrollTo(0, 0);
 });
 
 document.addEventListener('keydown', event => {
@@ -4473,6 +4687,12 @@ document.addEventListener('keydown', event => {
   const target = event.target;
   if (event.altKey || event.ctrlKey || event.metaKey || event.defaultPrevented || event.isComposing) return;
   if (target?.closest?.('dialog, .modal, .cs-fly') || document.querySelector('.modal-overlay.open,dialog[open]')) return;
+  const menu = document.querySelector('.npc-rd-pop[open]');
+  if (event.key === 'Escape' && menu) {
+    menu.open = false;
+    menu.querySelector('summary')?.focus({ preventScroll:true });
+    return;
+  }
   if (event.key === 'Escape' && document.querySelector('.npc-rd-roster.is-open')) {
     if (target?.id === 'npc-search' && target.value) return;
     _showNpcRegister(false);
@@ -4494,6 +4714,11 @@ document.addEventListener('keydown', event => {
     return;
   }
   const typing = target?.matches?.('input, textarea, select, [contenteditable="true"]');
+  if (target?.matches?.('.npc-rd-name,.npc-rd-role,.npc-rd-place input,[data-change="npcAddOrg"]') && event.key === 'Enter') {
+    event.preventDefault();
+    target.blur();
+    return;
+  }
   if (target?.id === 'npc-rd-event-text' && event.key === 'Enter') {
     event.preventDefault();
     _npcAddRelationEvent({ dataset: { id: target.dataset.npcId } });
@@ -4509,9 +4734,11 @@ document.addEventListener('keydown', event => {
     _npcCreate();
     return;
   }
-  if (!typing && /^[1-4]$/.test(event.key) && (!_npcIsPlayerView() || Number(event.key) <= 2)) {
+  if (!typing && /^[1-4]$/.test(event.key)) {
+    const button = document.querySelectorAll('.npc-rd-tabs [data-tab]')[Number(event.key) - 1];
+    if (!button) return;
     event.preventDefault();
-    _npcSetSheetTab(NPC_ROUTE_SHEET_TABS[Number(event.key) - 1]);
+    _npcSetSheetTab(button.dataset.tab);
     return;
   }
   if ((!typing || target?.id === 'npc-search') && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
@@ -4527,7 +4754,17 @@ document.addEventListener('keydown', event => {
 
 registerActions({
   _npcSearch:                 (el) => _npcSearch(el.value),
-  npcRegister:                () => _showNpcRegister(!document.querySelector('.npc-rd-roster.is-open')),
+  npcRegister:                (btn) => {
+    const open = btn.classList.contains('npc-rd-register-btn');
+    _showNpcRegister(open, { focusSearch:open });
+  },
+  npcRecent:                  (btn) => {
+    _clearNpcFilters();
+    const group = _npcGroupEntries(_getFiltered()).find(g => g.items.some(n => n.id === btn.dataset.id));
+    if (group && _npcCollapsedGroups.delete(group.key)) lsJson.set('npc:collapsed-groups', [..._npcCollapsedGroups]);
+    _refreshList();
+    _selectNpcRow(btn.dataset.id);
+  },
   npcToggleFilters:           _toggleNpcFilters,
   npcClearFilters:            () => { _clearNpcFilters(); _refreshList({keepScroll:false}); },
   npcSetView:                (btn) => _npcSetView(btn),
@@ -4546,6 +4783,15 @@ registerActions({
   npcSetAffiniteNiveau:      (btn) => _npcSetAffiniteNiveau(btn),
   npcSetAffiniteMode:        (btn) => _npcSetAffiniteMode(btn),
   npcEventDelta:             (btn) => _npcEventDelta(btn),
+  npcToggleEvent:            _toggleNpcEvent,
+  npcEditEventText:          (btn) => btn.parentElement.querySelector('[data-focus="text"]')?.click(),
+  npcEventDraft:             (el) => { _npcEventDrafts.set(el.dataset.npcId, { text:el.value, delta:_histEditDelta }); },
+  npcPostureSettings:        (btn) => {
+    const settings = document.getElementById('npc-posture-settings');
+    settings.hidden = !settings.hidden;
+    _npcPostureOpen = settings.hidden ? '' : btn.dataset.id;
+    btn.setAttribute('aria-expanded', String(!settings.hidden));
+  },
   npcEventDeltaCustom:       (btn) => _npcEventDeltaCustom(btn),
   npcAddRelationEvent:       (btn) => _npcAddRelationEvent(btn),
   npcToggleRelationHistory:  (btn) => _npcToggleRelationHistory(btn),
@@ -4554,6 +4800,7 @@ registerActions({
   npcGoMissing:              (btn) => _npcGoMissing(btn),
   npcCrossFilter:            (btn) => _npcCrossFilterSet(btn),
   npcCrossSearch:            (el) => _npcCrossSearchInput(el),
+  npcFoldRelations:          _npcFoldRelations,
   npcCrossSort:              (el) => _npcCrossSortSet(el),
   npcCrossOpen:              (btn) => _npcCrossOpenRow(btn),
   npcShowAllRelations:       (btn) => _npcShowAllRelations(btn),

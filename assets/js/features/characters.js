@@ -6,7 +6,7 @@ import { isTypingTarget } from '../shared/typing-target.js';
 import { STATE } from '../core/state.js';
 import { updateInCol } from '../data/firestore.js';
 import { _esc, _norm, _searchIncludes, loadingHtml, plural } from '../shared/html.js';
-import { charSession, charTabGuard } from '../shared/char-session.js';
+import { charSession, charTabGuard, isSheetOverview } from '../shared/char-session.js';
 import { characterPortraitContent } from '../shared/portraits.js';
 import { openImageLightbox } from '../shared/image-lightbox.js';
 import { characterOriginalPhotoFor } from '../shared/character-media.js';
@@ -22,7 +22,7 @@ import {
 import {
   getMod, calcCA, calcVitesse, calcDeckMax, calcPVMax, calcPMMax,
   calcOr, calcPalier, pct, getItemStatBonus, getItemEffectText,
-  sortCharactersForDisplay, modStr,
+  sortCharactersForDisplay, modStr, ITEM_STAT_BY_FULL,
 } from '../shared/char-stats.js';
 import { sheetBreakdown } from './characters/breakdown.js';
 import { currentFlyout, closeFlyout, placeFlyout, toggleSheetFlyout } from './characters/flyout.js';
@@ -33,7 +33,8 @@ import { openCharacterRecipeBook } from './recipes.js';
 
 import { canControlCharacter, getCharacterById, getVisibleCharacters } from '../shared/character-state.js';
 import { relaySelector } from '../shared/control-relay.js';
-import { isSheetOverview, sheetOverviewHtml, unspentStatPoints } from './characters/overview.js';
+import { sheetOverviewHtml, unspentStatPoints, inspectOverview, mountOverview } from './characters/overview.js';
+import { prepared, spellKey } from './characters/overview-spell.js';
 import { openSheetFinder } from './characters/finder.js';
 import { lsJson } from '../shared/local-storage.js';
 // ── Sous-modules ─────────────────────────────────────────────────────────────
@@ -388,7 +389,7 @@ function toggleCharDerivative(btn) {
   const d = sheetBreakdown(c, key);
   if (!d) return;
   _closeIdentityPopover();
-  const panel = toggleSheetFlyout(`:is(#cs-sidebar,#cs-stats-banner) [data-calc="${key}"]`, {
+  const panel = toggleSheetFlyout(btn.matches('.prep-cap') ? '.prep-cap' : `:is(#cs-sidebar,#cs-stats-banner) [data-calc="${key}"]`, {
     id:'cs-brk-panel', label:d.title, html:_calcContent(c, key, d),
   });
   if (!panel) return;
@@ -563,27 +564,8 @@ function _applyAuraVars(c) {
   document.querySelector('.ids-dot.custom')?.classList.toggle('active', isCustom);
 }
 
-const PLAYER_PORTRAIT_SWITCH_MAX = 5;
 // Raccourcis du bandeau : les dernières fiches ouvertes, hors fiche affichée.
 const RECENT_SWITCH_MAX = 5;
-
-// Pour les joueurs qui ont peu de personnages : tous les choix restent visibles
-// sans ouvrir de menu. Le portrait porte l'action, le nom sert de légende.
-function _playerCharPortraitHtml(ch, activeCharId) {
-  const active = ch.id === activeCharId;
-  const col = _auraHex(ch);
-  const meta = `Niv.${ch.niveau || 1}${ch.classe ? ` · ${ch.classe}` : ''}${ch.isDefault ? ' · ★ Favori' : ''}`;
-  return `<button type="button" class="cs-player-char${active ? ' active' : ''}${ch.isDefault ? ' is-default' : ''}"
-    data-charid="${_esc(ch.id)}" data-action="selectChar" data-id="${_esc(ch.id)}"
-    style="--av-c:${col}" title="${_esc(`${ch.nom || 'Sans nom'} — ${meta}`)}"
-    aria-label="Afficher ${_esc(ch.nom || 'ce personnage')}" aria-current="${active ? 'true' : 'false'}">
-    <span class="cs-player-char-avatar">
-      <span class="char-pill-av">${characterPortraitContent(ch)}</span>
-      ${ch.isDefault ? '<span class="char-pill-star" title="Personnage favori">★</span>' : ''}
-    </span>
-    <span class="char-pill-name">${_esc(ch.nom || 'Sans nom')}</span>
-  </button>`;
-}
 
 // Vivants d'abord, morts en fin de liste (portraits grisés) : on les cherche rarement.
 const _aliveFirst = list => [
@@ -660,29 +642,17 @@ function _charRosterHtml(activeCharId, canCreate) {
     <div class="cs-roster-groups">${groupsHtml}<p class="cs-charpick-empty" hidden>Aucun personnage trouvé.</p></div>`;
 }
 
-function _buildCharSwitchHtml(activeCharId, canEdit) {
+const _sheetNameSize = name => name.length > 22 ? 'long' : name.length > 10 ? 'medium' : 'short';
+
+function _buildCharSwitchHtml(cur, canEdit) {
+  const activeCharId = cur.id;
+  const name = String(cur.nom || 'Sans nom');
   const switchable = getVisibleCharacters();
-
-  // Un joueur avec une petite collection voit immédiatement tous ses portraits.
-  // Le MJ conserve le sélecteur avancé, même sur une aventure encore peu remplie.
-  if (!STATE.isAdmin && switchable.length <= PLAYER_PORTRAIT_SWITCH_MAX) {
-    return `<div class="cs-player-switch" role="navigation" aria-label="Mes personnages">
-      ${switchable.map(ch => _playerCharPortraitHtml(ch, activeCharId)).join('')}
-      ${canEdit ? `<button type="button" class="cs-player-char cs-player-char-new" data-action="createNewChar" title="Créer un personnage" aria-label="Créer un personnage">
-        <span class="cs-player-char-new-icon" aria-hidden="true">＋</span>
-        <span class="char-pill-name">Nouveau</span>
-      </button>` : ''}
-    </div>`;
-  }
-
-  // Vue MJ ou collection joueur importante → raccourcis vers les fiches récentes
-  // (un clic) + bouton courant qui ouvre le trombinoscope (voir toggleCharPicker).
-  const cur = switchable.find(c => c.id === activeCharId) || switchable[0];
   const tab = charSession.getCurrentCharTab() || 'combat';
   const recents = pickRecentCharacters(getRecentCharacterIds(), switchable, { excludeId: cur?.id, max: RECENT_SWITCH_MAX });
   // Au premier passage, ne pas laisser toute la barre de sélection vide.
   const shortcuts = [...recents, ...switchable.filter(ch => ch.id !== cur?.id && !recents.includes(ch))]
-    .slice(0, Math.max(3, recents.length));
+    .slice(0, STATE.isAdmin ? Math.max(3, recents.length) : RECENT_SWITCH_MAX);
   const recentsHtml = shortcuts.length
     ? `<div class="cs-charpick-recents" role="group" aria-label="Fiches récentes et raccourcis">
       ${shortcuts.map(ch => _charSwitchTileHtml(ch, activeCharId, {
@@ -692,17 +662,57 @@ function _buildCharSwitchHtml(activeCharId, canEdit) {
     : '';
   return `<div class="cs-charpick" data-charpick>
     <button type="button" class="cs-charpick-btn" data-action="toggleCharPicker" aria-haspopup="dialog" aria-expanded="false" aria-controls="cs-roster" title="${_esc(cur?.nom ? `${cur.nom} — Choisir un personnage` : 'Choisir un personnage')}">
-      <svg class="nav-icon cs-pick-group" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg>
-      <span class="cs-pick-title">Personnages</span><span class="cs-pick-total">${switchable.length}</span>
-      ${cur ? `<span class="cs-pick-current"><span class="char-pill-av" aria-hidden="true">${characterPortraitContent(cur)}</span><strong>${_esc(cur.nom || 'Sans nom')}</strong></span>` : ''}
+      <span class="cs-pick-current" data-name-size="${_sheetNameSize(name)}"><strong>${_esc(name)}</strong></span>
       <svg class="nav-icon cs-charpick-chev" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
     </button>
     ${recentsHtml}
+    ${canEdit ? `<button type="button" class="ids-rename" data-action="sheetRename" title="Renommer le personnage" aria-label="Renommer le personnage"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-pencil"/></svg></button>` : ''}
     <div class="cs-charpick-menu cs-roster" id="cs-roster" role="dialog" aria-label="Choisir un personnage" hidden></div>
   </div>`;
 }
 
 // ── Sélecteur de personnage : trombinoscope (rempli à l'ouverture) ───────────
+const desktopHeader = window.matchMedia('(min-width:769px)');
+function _mountSheetShortcuts(side) {
+  const toolbar = document.getElementById('cs-sheet-actions');
+  const recent = side.querySelector('.cs-charpick-recents');
+  toolbar?.querySelector('.cs-charpick-recents')?.remove();
+  if (recent) toolbar?.prepend(recent);
+}
+
+function _placeSheetActions() {
+  const toolbar = document.getElementById('cs-sheet-actions');
+  const holder = document.querySelector('#char-sheet-area .cs-top-in');
+  const actions = document.querySelector('#workspace-bar .header-user');
+  if (!toolbar || !holder) return;
+  if (desktopHeader.matches && actions) actions.before(toolbar);
+  else holder.append(toolbar);
+}
+desktopHeader.addEventListener('change', _placeSheetActions);
+
+// En cas d'image indisponible : initiale du personnage ou pictogramme
+// de la pièce / du sort déjà présent derrière sa vignette.
+function _onSheetImageError({ target }) {
+  if (target.matches('.ids-portrait-in > img, .char-pill-av > img')) {
+    const initial = document.createElement('span');
+    initial.textContent = Array.from(target.alt.trim())[0]?.toUpperCase() || '?';
+    target.replaceWith(initial);
+  } else if (target.matches('.prep-grid img.prep-ic, .prep-grid img.prep-art')) {
+    if (target.classList.contains('prep-art')) {
+      target.closest('#prep-reader')?.querySelector('.prep-effects')?.setAttribute('open', '');
+    }
+    target.remove();
+  }
+}
+
+function _mountSheetActions(area) {
+  document.querySelector('#workspace-bar #cs-sheet-actions')?.remove();
+  area.addEventListener('error', _onSheetImageError, true);
+  area.querySelector('#cs-sheet-actions')?.addEventListener('error', _onSheetImageError, true);
+  _mountSheetShortcuts(area);
+  _placeSheetActions();
+}
+
 function _closeCharPicker({ focusButton = false } = {}) {
   const btn = document.querySelector('.cs-charpick-btn[aria-expanded="true"]');
   const menu = document.querySelector('.cs-charpick-menu:not([hidden])');
@@ -815,19 +825,20 @@ const _smallSheet = window.matchMedia('(max-width:1100px), (max-height:820px)');
 function _densityKey() { return 'grimorium:compact-sheet:' + STATE.user.uid + (_smallSheet.matches ? ':small' : ''); }
 function _isCompactSheet() { return !!lsJson.get(_densityKey(), _smallSheet.matches); }
 _smallSheet.addEventListener('change', () => {
-  const button = document.querySelector('#char-sheet-area .cs-density');
+  const button = document.querySelector('#cs-sheet-actions .cs-density');
   if (button && STATE.user) _setSheetDensity(button, _isCompactSheet());
 });
 function _setSheetDensity(btn, compact) {
   btn.setAttribute('aria-pressed', String(compact));
   btn.title = _densityLabel(compact);
-  btn.closest('.cs-v3').dataset.compact = String(compact);
+  const sheet = document.querySelector('#char-sheet-area .cs-v3');
+  if (sheet) sheet.dataset.compact = String(compact);
 }
 function _densityLabel(compact) {
   return compact ? 'Déployer le bandeau' : 'Réduire le bandeau';
 }
 
-// 6 tuiles de statistiques avec segmentation base/niveau/équipement
+// Préférence commune aux six lignes de répartition de la fiche.
 function _discoveryKey() {
   return 'grimorium:discovery:' + STATE.user.uid;
 }
@@ -835,104 +846,98 @@ function _discoveryKey() {
 // Le réglage reste ouvert pendant les mises à jour live de cette fiche.
 let statsEditorId = null;
 function _buildStatTilesHtml(c, canEdit) {
-  const expanded = !!lsJson.get(_discoveryKey(), true);
-  const s  = c.stats      || {};
-  const sb = c.statsBonus || {};
-  const sLvl = c.statsLevelUps || {};
-  const isAdmin = !!STATE.isAdmin;
-  const STAT_FULL = {
-    force: 'Force', dexterite: 'Dextérité', intelligence: 'Intelligence',
-    constitution: 'Constitution', sagesse: 'Sagesse', charisme: 'Charisme',
-  };
-  const stats = [
-    {key:'force',        abbr:'FOR'},
-    {key:'dexterite',    abbr:'DEX'},
-    {key:'intelligence', abbr:'INT'},
-    {key:'constitution', abbr:'CON'},
-    {key:'sagesse',      abbr:'SAG'},
-    {key:'charisme',     abbr:'CHA'},
-  ];
-  // Résumé au-dessus des tuiles : Base + Niveau + Équipement = total.
-  const summary = stats.reduce((t, st) => {
-    const value = Number(s[st.key]) || 8;
-    const level = Number.parseInt(sLvl[st.key], 10) || 0;
-    const equipment = Number(sb[st.key]) || 0;
-    t.base += value - level; t.level += level; t.equipment += equipment;
-    t.total += value + equipment;
-    return t;
-  }, { base: 0, level: 0, equipment: 0, total: 0 });
-  const lvlPointsRemaining = unspentStatPoints(c);
-  const points = canEdit && lvlPointsRemaining > 0;
-  const summaryHtml = `<div class="stats-summary">
-    <button type="button" class="cs-stats-toggle" aria-expanded="${statsEditorId === c.id}" data-action="sheetStatsToggle">
+  const fullNames = !!lsJson.get(_discoveryKey(), true);
+  const open = statsEditorId === c.id;
+  const id = _esc(c.id);
+  const remaining = unspentStatPoints(c);
+  const scores = STATS_KEYS.map(key => {
+    const { short, label } = ITEM_STAT_BY_FULL[key];
+    const raw = c.stats?.[key];
+    const value = raw === 0 ? 0 : Number(raw) || 8;
+    const level = Number.parseInt(c.statsLevelUps?.[key], 10) || 0;
+    const equipment = Number(c.statsBonus?.[key]) || 0;
+    const mod = getMod(c, key);
+    return {
+      key, label, abbr:short.toUpperCase(), base:value - level, level, equipment, total:value + equipment,
+      mod:mod >= 0 ? '+' + mod : String(mod), tone:mod < 0 ? 'negative' : 'positive',
+    };
+  });
+  const sum = field => scores.reduce((total, st) => total + st[field], 0);
+  const points = remaining + (remaining > 1 ? ' points à répartir' : ' point à répartir');
+  const status = remaining > 0 ? points : remaining < 0
+    ? -remaining + (remaining < -1 ? ' points en trop' : ' point en trop') : 'Tous les points sont attribués';
+  const heading = `<header class="cs-scores-head">
+    <h3>Caractéristiques</h3>
+    <button type="button" class="cs-stats-toggle" aria-expanded="${open}" aria-controls="cs-score-editor" data-action="sheetStatsToggle">
+      ${canEdit && remaining ? `<b title="${status}">${remaining} pt${Math.abs(remaining) > 1 ? 's' : ''}</b>` : ''}
       <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${canEdit ? 'cog' : 'chart'}"/></svg>
-      <span>${statsEditorId === c.id ? 'Refermer' : canEdit ? 'Ajuster' : 'Détails'}</span>
-      ${points ? `<b title="Points à dépenser">${lvlPointsRemaining} pt${lvlPointsRemaining > 1 ? 's' : ''}</b>` : ''}
+      <span>${open ? 'Refermer' : canEdit ? 'Ajuster' : 'Détails'}</span>
     </button>
-    <div class="stats-summary-title"><span>Caractéristiques</span></div>
-    <button class="cs-discover" type="button" aria-pressed="${expanded}" data-action="toggleStatNames" title="Mode découverte : afficher le nom des caractéristiques">${expanded ? 'Abréger' : 'Noms complets'}</button>
-    <div class="stats-summary-formula" aria-label="Base ${summary.base}, niveau ${summary.level}, équipement ${summary.equipment}, total ${summary.total}">
-      <span><small>Base</small><b>${summary.base}</b></span><i>+</i>
-      <span><small>Niveau</small><b>${signed(summary.level)}</b></span><i>+</i>
-      <span><small>Équip.</small><b class="${summary.equipment > 0 ? 'pos' : summary.equipment < 0 ? 'neg' : ''}">${signed(summary.equipment)}</b></span><i>=</i>
-      <span class="is-total"><small>Total</small><b>${summary.total}</b></span>
-    </div>
-  </div>`;
+  </header>`;
 
-  // Les six valeurs restent lisibles même quand les réglages sont repliés.
-  return summaryHtml + stats.map(st => {
-    const totalBase = Number(s[st.key]) || 8;
-    const lvlUp     = Number.parseInt(sLvl[st.key], 10) || 0;
-    const pureBase  = totalBase - lvlUp;
-    const bonus     = Number(sb[st.key]) || 0;
-    const total     = totalBase + bonus;
-    const m         = getMod(c, st.key);
-    const mStr      = m >= 0 ? `+${m}` : String(m);
-    const mCls      = m > 0 ? 'pos' : m < 0 ? 'neg' : 'zero';
-    const eqCls     = bonus > 0 ? 'pos' : bonus < 0 ? 'neg' : 'zero';
-    const eqDisp    = bonus > 0 ? `+${bonus}` : bonus < 0 ? String(bonus) : '+0';
-    const canPlus   = canEdit && lvlPointsRemaining > 0;
-    const canMinus  = canEdit && lvlUp > 0;
-    const full      = _esc(STAT_FULL[st.key] || st.key);
+  const strip = scores.map(st => `<button type="button" class="cs-score" data-action="toggleCharDerivative"
+      data-calc="${st.key}" data-id="${id}" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel"
+      aria-label="${st.label} ${st.total}, modificateur ${st.mod}. Voir le calcul" title="${st.label} · Voir le calcul">
+      <span>${st.abbr}</span><strong>${st.total}</strong><b class="${st.tone}">${st.mod}</b>
+    </button>`).join('');
 
-    const baseDetail = (canEdit && isAdmin)
-      ? `<button type="button" class="stat-detail-edit" data-action="inlineEditStat" data-id="${c.id}" data-key="${st.key}" title="MJ — modifier la base">Base <b class="js-stat-base">${pureBase}</b></button>`
-      : `<span>Base <b class="js-stat-base">${pureBase}</b></span>`;
-    // Niveau : afficher +N pour les non-éditeurs ; les éditeurs ont le stepper.
-    const nivInline = (!canEdit && lvlUp > 0) ? `<span>Niv. <b>+${lvlUp}</b></span>` : '';
-    // Stepper explicite − / + (toujours visible pour l'éditeur ; boutons grisés
-    // aux bornes). Remplace l'ancien « clic sur la tuile » peu découvrable.
-    const nivStepper = canEdit
-      ? `<div class="stat-lvl-ctrls" role="group" aria-label="Points de niveau — ${full}">
-          <button type="button" class="stat-lvl-btn minus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="-1"${canMinus ? '' : ' disabled'} title="Retirer 1 point de niveau" aria-label="Retirer 1 point de niveau sur ${full}">−</button>
-          <span class="stat-lvl-val" title="Points de niveau alloués"><small>Niv.</small> <b>${lvlUp > 0 ? '+' : ''}${lvlUp}</b></span>
-          <button type="button" class="stat-lvl-btn plus" data-action="allocateStat" data-id="${c.id}" data-key="${st.key}" data-delta="1"${canPlus ? '' : ' disabled'} title="Dépenser 1 point de niveau" aria-label="Ajouter 1 point de niveau sur ${full}">+</button>
+  const rows = scores.map(st => {
+    const attrs = `data-id="${id}" data-key="${st.key}"`;
+    const base = canEdit && STATE.isAdmin
+      ? `<button type="button" class="cs-score-base" data-action="inlineEditStat" ${attrs}
+          aria-label="${st.label} : modifier la base de ${st.base}" title="Modifier la base de ${st.label}">${st.base}</button>`
+      : st.base;
+    const stepper = canEdit
+      ? `<div class="cs-score-steps" role="group" aria-label="Points de niveau — ${st.label}">
+          <button type="button" data-action="allocateStat" ${attrs} data-delta="-1"${st.level > 0 ? '' : ' disabled'}
+            aria-label="Retirer 1 point de niveau sur ${st.label}">−</button>
+          <b>${signed(st.level)}</b>
+          <button type="button" data-action="allocateStat" ${attrs} data-delta="1"${remaining > 0 ? '' : ' disabled'}
+            aria-label="Ajouter 1 point de niveau sur ${st.label}">+</button>
         </div>`
-      : '';
-
-    return `<div class="stat-tile" data-stat="${st.key}">
-      <button type="button" class="stat-inspect" data-action="toggleCharDerivative" data-calc="${st.key}"
-        data-id="${_esc(c.id)}" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel"
-        aria-label="${full} ${total}, modificateur ${mStr}. Voir le calcul"></button>
-      <span class="stat-tile-abbr"><span data-short="${st.abbr}" data-long="${full}">${expanded ? full : st.abbr}</span><abbr class="compact-label" title="${full}">${st.abbr}</abbr></span>
-      <span class="stat-tile-total">${total}</span>
-      <span class="stat-tile-mod ${mCls}">${mStr}</span>
-      <span class="stat-tile-detail">${baseDetail}${nivInline}<span>Équip. <b class="${eqCls}">${eqDisp}</b></span></span>
-      ${nivStepper}
-    </div>`;
+      : signed(st.level);
+    return `<tr data-stat="${st.key}">
+      <th scope="row"><span data-long="${st.label}" data-short="${st.abbr}">${fullNames ? st.label : st.abbr}</span><abbr title="${st.label}">${st.abbr}</abbr></th>
+      <td>${base}</td>
+      <td>${stepper}</td>
+      <td class="${st.equipment ? 'stat-tone stat-' + st.key : 'no-bonus'}">${st.equipment ? signed(st.equipment) : '—'}</td>
+      <td><strong>${st.total}</strong></td>
+      <td class="${st.tone}">${st.mod}</td>
+    </tr>`;
   }).join('');
+
+  const columns = `<th scope="col"><span>Caractéristique</span><abbr title="Caractéristique">Stat.</abbr></th><th scope="col">Base</th><th scope="col">Niveau</th>
+    <th scope="col"><abbr title="Équipement">Éq<span>uip</span>.</abbr></th>
+    <th scope="col">Score</th><th scope="col"><abbr title="Modificateur">Mod.</abbr></th>`;
+  return heading + `<div class="cs-score-strip">${strip}</div>
+    <div id="cs-score-editor">
+      <div class="cs-score-toolbar">
+        <span role="status"${remaining && canEdit ? ' class="has-points"' : ''}>${canEdit ? status : 'Détail des scores'}</span>
+        <button class="cs-score-names" type="button" aria-pressed="${fullNames}" data-action="toggleStatNames">${fullNames ? 'Abréger' : 'Noms complets'}</button>
+      </div>
+      <table aria-label="Répartition des caractéristiques">
+        <thead><tr>${columns}</tr><tr aria-hidden="true">${columns}</tr></thead>
+        <tbody>${rows}</tbody>
+        <tfoot><tr>
+          <th scope="row">Total</th>
+          <td><span>Base</span>${sum('base')}</td>
+          <td><span>Niveau</span>${signed(sum('level'))}</td>
+          <td><span>Équipement</span>${signed(sum('equipment'))}</td>
+          <td><span>Score</span>${sum('total')}</td><td></td>
+        </tr></tfoot>
+      </table>
+    </div>`;
 }
 
 // Navigation par onglets v3
 function _buildTabsHtml(c, v3Tab) {
-  const deckUsage = getDeckUsage(c.deck_sorts);
   const active = isSheetOverview(v3Tab) ? 'apercu' : v3Tab;
   return [
     { k: 'apercu', icon: 'layers', lbl: 'Aperçu' },
     { k: 'combat', icon: 'swords', lbl: 'Combat' },
     { k: 'capacites', icon: 'star', lbl: 'Capacités' },
-    { k: 'sorts', icon: 'sparkles', lbl: 'Sorts',      badge: `${deckUsage.used}/${calcDeckMax(c)}${deckUsage.free ? ` +${deckUsage.free}` : ''}` },
-    { k: 'inv', icon: 'bag', lbl: 'Inventaire', badge: `${(c.inventaire||[]).length||''}` },
+    { k: 'sorts', icon: 'sparkles', lbl: 'Sorts' },
+    { k: 'inv', icon: 'bag', lbl: 'Inventaire' },
     { k: 'compte', icon: 'coin', lbl: 'Bourse' },
     { k: 'journal', icon: 'book', lbl: 'Journal' },
     { k: 'profil', icon: 'user-circle', lbl: 'Profil' },
@@ -942,7 +947,6 @@ function _buildTabsHtml(c, v3Tab) {
     data-tab-v3="${t.k}" data-action="showCharTab" data-tab="${t.k}"
     data-nav-page="characters" data-nav-sub="${_characterRouteSub(c.id, t.k)}">
     <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${t.icon}"/></svg>${t.lbl}
-    ${t.badge?`<span class="tab-badge">${t.badge}</span>`:''}
   </button>`).join('');
 }
 
@@ -1022,9 +1026,9 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
   const lifeStatus = _characterLifeStatus(c);
   const lifeStatusLabel = CHARACTER_LIFE_STATUSES[lifeStatus].label;
   const ready = xpPalier > 0 && xpCur >= xpPalier;
-  const classRace = [c.classe, c.race].filter(Boolean).map(_esc).join(' · ') || 'Identité à compléter';
+  const classRace = [c.race, c.classe].filter(Boolean).map(_esc).join(' · ') || 'Identité à compléter';
   const vital = (key, label, current, max, percent, barClass) => `<div class="ids-vital ${key}${percent < 25 ? ' danger' : ''}"${key === 'pv' ? ' id="vital-hp"' : ''}>
-    <div class="ids-vital-head"><div class="ids-vital-value"><span>${sheetGlyph(key)}${label}</span>${canEdit ? `<button type="button" id="${key}-val" data-action="editVital" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-id="${c.id}" title="Saisir la valeur exacte">${current}</button>` : `<b id="${key}-val">${current}</b>`}<em>/ ${max}</em>${key === 'pv' && percent < 25 ? '<mark>Critique</mark>' : ''}</div>${canEdit ? `<div class="ids-step"><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="-1" data-id="${c.id}" aria-label="Retirer 1 ${label}">−</button><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="1" data-id="${c.id}" aria-label="Ajouter 1 ${label}">＋</button></div>` : ''}</div>
+    <div class="ids-vital-head"><div class="ids-vital-value"><span>${sheetGlyph(key)}${label}</span>${canEdit ? `<button type="button" id="${key}-val" data-action="editVital" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-id="${c.id}" title="Saisir la valeur exacte">${current}</button>` : `<b id="${key}-val">${current}</b>`}<em>/ ${max}</em>${key === 'pv' && percent < 25 ? '<mark>Critique</mark>' : ''}</div><span class="ids-percent">${percent} %</span>${canEdit ? `<div class="ids-step"><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="-1" data-id="${c.id}" aria-label="Retirer 1 ${label}">−</button><button type="button" data-action="adjustStat" data-field="${key === 'pv' ? 'pvActuel' : 'pmActuel'}" data-delta="1" data-id="${c.id}" aria-label="Ajouter 1 ${label}">＋</button></div>` : ''}</div>
     <div class="vital-bar ids-vital-bar"><div class="${barClass}" id="${key}-bar" style="width:${percent}%"></div></div>
     <div class="ids-vital-foot"><button type="button" data-action="toggleCharDerivative" aria-expanded="false" aria-haspopup="dialog" aria-controls="cs-brk-panel" title="Base et calcul du maximum de ${label}" data-calc="${key}" data-id="${c.id}">Base <b>${key === 'pv' ? (c.pvBase || 10) : (c.pmBase || 10)}</b><span> · calcul du max</span></button></div>
   </div>`;
@@ -1036,32 +1040,33 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
         ${canEdit
           ? `<button type="button" class="ids-portrait-in is-clickable" data-action="toggleIdentityPopover" data-popover="portraits" data-id="${c.id}" data-character-photo-drop="${c.id}" title="Galerie de portraits — cliquer ou déposer une image" aria-label="Galerie de portraits de ${_esc(c.nom || 'ce personnage')}">${characterPortraitContent(c, { fallbackTag: 'span' })}<span class="ids-portrait-hover">${c.photo ? 'Portraits' : 'Ajouter'}</span></button>`
           : `<div class="ids-portrait-in">${characterPortraitContent(c, { fallbackTag: 'span' })}</div>`}
-        ${canEdit ? `<button type="button" class="ids-portrait-edit ids-aura-button" style="--dot-c:${_auraHex(c)}" data-action="toggleIdentityPopover" data-popover="aura" data-id="${c.id}" title="Aura du personnage" aria-label="Modifier l'aura"></button>` : ''}
+        ${canEdit ? `<button type="button" class="ids-portrait-edit ids-aura-button" style="--dot-c:${_auraHex(c)}" data-action="toggleIdentityPopover" data-popover="aura" data-id="${c.id}" title="Modifier la couleur de l’anneau d’expérience" aria-label="Modifier l'aura">${xpPct}%</button>` : `<span class="ids-xp-percent">${xpPct}%</span>`}
       </div>
       <div class="ids-copy">
-        <div class="ids-top">
-        ${STATE.isAdmin ? `<button type="button" class="ids-owner" data-action="reassignCharOwner" data-id="${c.id}" title="Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>` : `<span class="ids-owner readonly" title="Propriétaire : ${_esc(owner.label)}"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></span>`}
-        ${canEdit ? `<button type="button" class="ids-life is-${lifeStatus}" data-action="toggleIdentityPopover" data-popover="status" data-id="${c.id}" title="Modifier l’état du personnage" aria-label="État : ${lifeStatusLabel}. Modifier">
-          <i aria-hidden="true"></i>
-          <span>${lifeStatusLabel}</span>
-          <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
-        </button>` : `<span class="ids-life is-${lifeStatus}" title="État du personnage"><i aria-hidden="true"></i><span>${lifeStatusLabel}</span></span>`}
-          ${canEdit ? `<button type="button" class="ids-favorite${c.isDefault ? ' on' : ''}" data-action="_setDefaultCharacter" data-id="${c.id}" title="Personnage favori" aria-pressed="${!!c.isDefault}" aria-label="Personnage favori"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${c.isDefault ? 'star-fill' : 'star'}"/></svg></button>` : ''}
-        </div>
+        ${_buildCharSwitchHtml(c, canEdit)}
         ${canEdit
           ? `<div class="ids-name-edit"><h2 aria-hidden="true">${_esc(c.nom || 'Nom du personnage')}</h2>
               <input class="ids-inline ids-name" title="${_esc(c.nom || 'Nom du personnage')}" data-change="identityInlineCommit" data-id="${c.id}" data-field="nom" data-original="${_esc(c.nom || '')}" value="${_esc(c.nom || '')}" maxlength="80" placeholder="Nom du personnage" aria-label="Nom du personnage" autocomplete="off"></div>
-            <div class="ids-sub"><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="classe" title="${_esc(c.classe || 'Classe')}" data-original="${_esc(c.classe || '')}" value="${_esc(c.classe || '')}" maxlength="60" placeholder="Classe" aria-label="Classe" autocomplete="off"><span>·</span><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="race" title="${_esc(c.race || 'Race')}" data-original="${_esc(c.race || '')}" value="${_esc(c.race || '')}" maxlength="60" placeholder="Race" aria-label="Race" autocomplete="off"></div>`
-          : `<h2 title="${_esc(c.nom || 'Sans nom')}">${_esc(c.nom || 'Sans nom')}</h2><p>${classRace}</p>`}
-      ${_titleLine(c, canEdit)}
+            <div class="ids-sub"><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="race" title="${_esc(c.race || 'Race')}" data-original="${_esc(c.race || '')}" value="${_esc(c.race || '')}" maxlength="60" placeholder="Race" aria-label="Race" autocomplete="off"><span>·</span><input class="ids-inline" data-change="identityInlineCommit" data-id="${c.id}" data-field="classe" title="${_esc(c.classe || 'Classe')}" data-original="${_esc(c.classe || '')}" value="${_esc(c.classe || '')}" maxlength="60" placeholder="Classe" aria-label="Classe" autocomplete="off"></div>`
+          : `<p>${classRace}</p>`}
         <div class="ids-context">
+          <button type="button" class="ids-level${ready ? ' is-ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}" title="Expérience et niveau"><small>Niveau</small><b>${c.niveau || 1}</b></button>
+          ${canEdit ? `<button type="button" class="ids-life is-${lifeStatus}" data-action="toggleIdentityPopover" data-popover="status" data-id="${c.id}" title="Modifier l’état du personnage" aria-label="État : ${lifeStatusLabel}. Modifier">
+            <i aria-hidden="true"></i>
+            <span>${lifeStatusLabel}</span>
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          </button>` : `<span class="ids-life is-${lifeStatus}" title="État du personnage"><i aria-hidden="true"></i><span>${lifeStatusLabel}</span></span>`}
           ${_buildBuildSwitcherHtml(c, canEdit)}
           <div id="cs-relay">${canEdit ? relaySelector(c, STATE.adventure, STATE.user.uid) : ''}</div>
         </div>
+        <div class="ids-level-row">
+          <button type="button" class="ids-xp-line${ready ? ' ready' : ''}" data-action="toggleIdentityPopover" title="Progression · ${_identityNumber(Math.max(0, xpPalier - xpCur))} XP restants" data-popover="xp" data-id="${c.id}">${ready ? `<b>Niveau ${(c.niveau || 1) + 1} prêt</b><span>· gérer</span>` : `<b>${_identityNumber(xpCur)}</b><span>/ ${_identityNumber(xpPalier)} XP</span>`}</button>
+          ${_titleLine(c, canEdit)}
+        </div>
       </div>
-      <div class="ids-level-row">
-        <button type="button" class="ids-level${ready ? ' is-ready' : ''}" data-action="toggleIdentityPopover" data-popover="xp" data-id="${c.id}" title="Expérience et niveau"><small>Niveau</small><b>${c.niveau || 1}</b></button>
-        <button type="button" class="ids-xp-line${ready ? ' ready' : ''}" data-action="toggleIdentityPopover" title="Progression · ${_identityNumber(Math.max(0, xpPalier - xpCur))} XP restants" data-popover="xp" data-id="${c.id}">${ready ? `<b>Niveau ${(c.niveau || 1) + 1} prêt</b><span>· gérer</span>` : `<b>${_identityNumber(xpCur)}</b><span>/ ${_identityNumber(xpPalier)} XP</span>`}</button>
+      <div class="ids-top">
+      ${STATE.isAdmin ? `<button type="button" class="ids-owner" data-action="reassignCharOwner" data-id="${c.id}" title="Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>` : `<span class="ids-owner readonly" title="Propriétaire : ${_esc(owner.label)}"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></span>`}
+        ${canEdit ? `<button type="button" class="ids-favorite${c.isDefault ? ' on' : ''}" data-action="_setDefaultCharacter" data-id="${c.id}" title="Personnage favori" aria-pressed="${!!c.isDefault}" aria-label="Personnage favori"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${c.isDefault ? 'star-fill' : 'star'}"/></svg></button>` : ''}
       </div>
     </div>
 
@@ -1241,7 +1246,7 @@ function _openSheetTools() {
       data-original="${_esc(c[name] || '')}" value="${_esc(c[name] || '')}" maxlength="${name === 'nom' ? 80 : 60}"
       autocomplete="off" placeholder="${label}">
   </label>`;
-  const panel = toggleSheetFlyout('#char-sheet-area .ids-expand', {
+  const panel = toggleSheetFlyout('#cs-sheet-actions .ids-expand', {
     id:'cs-sheet-tools', label:'Modifier la fiche', alignEnd:true,
     html:`<header><h3>Modifier la fiche</h3>${flyClose}</header>
       <div class="cs-tools-fields">${field('nom','Nom du personnage')}${field('classe','Classe')}${field('race','Race')}</div>
@@ -1340,6 +1345,7 @@ function _rerenderIdentity(c) {
   });
   const next = wrap.firstElementChild;
   current.replaceWith(next);
+  _mountSheetShortcuts(next);
   _syncCalc(c);
   next.scrollTop = scrollTop;
   placeFlyout();
@@ -1496,7 +1502,11 @@ async function _identityInlineCommit(input) {
     if (!fieldInHeader) return;
     if (field === 'nom') {
       const current = document.querySelector('#char-sheet-area .cs-pick-current strong');
-      if (current) current.textContent = value;
+      if (current) {
+        current.textContent = value;
+        current.parentElement.dataset.nameSize = _sheetNameSize(value);
+        current.closest('button').title = value + ' — Choisir un personnage';
+      }
     }
     fieldInHeader.value = fieldInHeader.title = fieldInHeader.dataset.original = value;
     const label = fieldInHeader.parentElement.querySelector('h2');
@@ -1599,9 +1609,9 @@ async function _saveTitles(host, added = '') {
   c.titres = titres;
   const sync = () => {
     if (charSession.getCurrentChar()?.id !== c.id) return;
-    const context = document.querySelector('#cs-sidebar .ids-copy .ids-context');
-    context?.parentElement.querySelector('.ids-titles')?.remove();
-    context?.insertAdjacentHTML('beforebegin', _titleLine(c, canControlCharacter(c)));
+    const level = document.querySelector('#cs-sidebar .ids-level-row');
+    level?.querySelector('.ids-titles')?.remove();
+    level?.insertAdjacentHTML('beforeend', _titleLine(c, canControlCharacter(c)));
     placeFlyout();
   };
   sync();
@@ -1717,8 +1727,6 @@ function _syncSheet(previous, c) {
   }
 
   if (items || spells || stats) {
-    const tabs = document.getElementById('char-tabs-v3');
-    if (tabs) tabs.innerHTML = _buildTabsHtml(c, tab);
     const deck = document.querySelector('#cs-sidebar [data-calc="deck"] b');
     if (deck) deck.innerHTML = `${getDeckUsage(c.deck_sorts).used}<small>/${calcDeckMax(c)}</small>`;
   }
@@ -1735,12 +1743,50 @@ function _syncSheet(previous, c) {
   }
 }
 
+// Conserver le focus et la cible du clic tant que les droits sont les mêmes.
+// Le résultat, les totaux et l'état des boutons viennent du rendu commun.
+function _refreshScores(c) {
+  const root = document.getElementById('cs-stats-banner');
+  if (!root || root.querySelector('input:focus')) return;
+  const html = _buildStatTilesHtml(c, canControlCharacter(c));
+  if (!root.classList.contains('stats-open')) {
+    root.innerHTML = html;
+    return;
+  }
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const next = template.content;
+  const buttons = 'button[data-key]';
+  const current = root.querySelectorAll(buttons);
+  const updated = next.querySelectorAll(buttons);
+  if (current.length !== updated.length) {
+    root.replaceChildren(next);
+    return;
+  }
+  current.forEach((button, i) => {
+    const replacement = updated[i];
+    button.disabled = replacement.disabled;
+    if (button.matches('.cs-score-base')) {
+      button.textContent = replacement.textContent;
+      button.setAttribute('aria-label', replacement.getAttribute('aria-label'));
+    }
+  });
+  const values = '.cs-score-strip, .cs-score-steps b, tbody td:not(:has(button)), tfoot';
+  const fields = next.querySelectorAll(values);
+  root.querySelectorAll(values).forEach((el, i) => el.replaceWith(fields[i]));
+  for (const selector of ['.cs-stats-toggle', '[role=status]']) {
+    const el = root.querySelector(selector);
+    const fresh = next.querySelector(selector);
+    el.className = fresh.className;
+    el.replaceChildren(...fresh.childNodes);
+  }
+}
+
 function _refreshIdentityProgression(c) {
   if (!c) return;
   _rerenderIdentity(c);
   _syncIdentityXpPopover(c);
-  const stats = document.getElementById('cs-stats-banner');
-  if (stats && !stats.querySelector('input:focus')) stats.innerHTML = _buildStatTilesHtml(c, canControlCharacter(c));
+  _refreshScores(c);
   placeFlyout();
 }
 
@@ -1787,7 +1833,7 @@ function renderCharSheet(c, keepTab) {
   if (area.querySelector('#journal-body')) releaseJournal();
   const profile = area.querySelector('#char-tab-content[data-rendered-tab="profil"]');
   if (profile) releaseCharProfil(profile, !!keepTab && keepTab !== 'profil');
-  const previousCharId = charSession.getCurrentChar()?.id;
+  const previousCharId = area.querySelector('#char-tab-content')?.dataset.renderedCharId;
   const sheetViewContext = previousCharId === c?.id
     ? captureViewContext(area, { includeWindow: true, includeFocus: true })
     : null;
@@ -1818,7 +1864,6 @@ function renderCharSheet(c, keepTab) {
   const hpBarCls   = pvPct < 25 ? 'vital-bar-fill low' : pvPct < 50 ? 'vital-bar-fill mid' : 'vital-bar-fill';
 
   // ── Sous-composants HTML ───────────────────────
-  const charSwitchHtml = _buildCharSwitchHtml(c.id, canEdit);
   const tilesHtml      = _buildStatTilesHtml(c, canEdit);
   const tabsHtml       = _buildTabsHtml(c, v3Tab);
 
@@ -1830,8 +1875,7 @@ function renderCharSheet(c, keepTab) {
   area.innerHTML = `<div class="cs-v3" data-compact="${compact}" style="${_auraStyleVars(c)}">
   <div class="cs-top">
     <div class="cs-top-in">
-      <div class="cs-top-row">
-        ${charSwitchHtml}
+      <div class="cs-top-row" id="cs-sheet-actions">
         <button type="button" class="cs-find" data-action="sheetFind" aria-haspopup="dialog" aria-keyshortcuts="/" aria-label="Chercher dans la fiche">
           <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
           <span>Chercher dans la fiche…</span><kbd>/</kbd>
@@ -1848,13 +1892,15 @@ function renderCharSheet(c, keepTab) {
   </div>
   <div class="cs-identity">
     ${sidebarHtml}
-    <div class="stats-banner${statsEditorId === c.id ? ' stats-open' : ''}" id="cs-stats-banner" role="group" aria-label="Caractéristiques">
-      ${tilesHtml}
-    </div>
   </div>
   <nav class="tabs-v3" id="char-tabs-v3" role="tablist" aria-label="Sections de la fiche personnage" data-no-persist-view>
     ${tabsHtml}
   </nav>
+  <div class="cs-section-stats">
+    <div class="cs-scores${statsEditorId === c.id ? ' stats-open' : ''}" id="cs-stats-banner" role="group" aria-label="Caractéristiques">
+      ${tilesHtml}
+    </div>
+  </div>
   <div class="app-shell">
     <div class="sheet">
       ${mainColHtml}
@@ -1863,6 +1909,10 @@ function renderCharSheet(c, keepTab) {
 </div>`;
 
 
+  _mountSheetActions(area);
+  // Le sélecteur conserve l'onglet, mais pas le décalage d'une autre
+  // fiche (notamment si sa liste ou un détail était déplié).
+  if (previousCharId && previousCharId !== c.id) _restoreTabScroll(0, true);
   area.onscroll = _trackSheetPosition;
   _trackSheetPosition({ currentTarget:area });
   _renderTabV3(v3Tab, c, canEdit);
@@ -1910,19 +1960,33 @@ function _renderTabV3(tab, c, canEdit) {
   if (sheet) {
     sheet.dataset.section = brief ? 'apercu' : tab;
     const scopedSearch = tab === 'sorts' || tab === 'inv' || tab === 'journal';
-    sheet.querySelector('.cs-find kbd').hidden = scopedSearch;
-    const find = sheet.querySelector('.cs-find');
-    if (scopedSearch) find.removeAttribute('aria-keyshortcuts');
-    else find.setAttribute('aria-keyshortcuts', '/');
+    const find = document.querySelector('#cs-sheet-actions .cs-find');
+    if (find) {
+      find.querySelector('kbd').hidden = scopedSearch;
+      if (scopedSearch) find.removeAttribute('aria-keyshortcuts');
+      else find.setAttribute('aria-keyshortcuts', '/');
+    }
   }
   area.setAttribute('aria-labelledby', 'cs-tab-' + (brief ? 'apercu' : tab));
   if (area.dataset.renderedTab === 'journal') releaseJournal();
   if (area.dataset.renderedTab === 'profil') releaseCharProfil(area, tab !== 'profil');
+  // Déplacer l'éditeur existant plutôt que dupliquer les champs et leurs identifiants.
+  const stats = document.getElementById('cs-stats-banner');
   const content = brief ? sheetOverviewHtml(c, tab, canEdit) : renders[tab]?.() || '';
   // Pendant la recherche, garder le champ monté (sélection, composition IME).
   const library = samePanel && tab === 'sorts' && document.activeElement?.id === 'cs-sorts-search'
     ? area.querySelector('.cs-grim') : null;
-  if (library) {
+  if (brief && samePanel && stats && area.contains(stats)) {
+    // L'éditeur de points doit rester monté : valider une base au blur ne
+    // doit pas démonter le bouton que l'on est en train de cliquer.
+    const next = document.createElement('template');
+    next.innerHTML = content;
+    area.querySelector('#prep-reader')?.remove();
+    for (const selector of ['.prep-loadout', '.prep-extra']) {
+      area.querySelector(selector).replaceWith(next.content.querySelector(selector));
+    }
+    area.querySelector('.prep-grid').append(next.content.querySelector('#prep-reader'));
+  } else if (library) {
     const next = document.createElement('template');
     next.innerHTML = content;
     const updated = next.content.querySelector('.cs-grim');
@@ -1954,6 +2018,9 @@ function _renderTabV3(tab, c, canEdit) {
       if (still()) _renderTabV3('sorts', charSession.getCurrentChar(), charSession.getCanEditChar());
     }, () => { if (still()) showNotif('Impossible de charger les sorts. Recharge la page.', 'error'); });
   }
+  const statsHost = brief ? area.querySelector('.prep-scores') : sheet?.querySelector('.cs-section-stats');
+  if (stats && statsHost && stats.parentElement !== statsHost) statsHost.append(stats);
+  mountOverview(area);
   if (brief || tab === 'combat') hydrateSheetArt(area);
   if (tab === 'inv' && !isInventoryCatalogReady()) {
     const still = charTabGuard('inv');
@@ -2234,7 +2301,7 @@ function renderCharCombatV3(c, canEdit) {
     const ca = (parseInt(item.ca) || 0) + (parseInt(item.caBonus) || 0);
     const mat = item.typeArmure ? `<span class="fs-mat" style="--mc:${esc(getArmorTypeMeta(item.typeArmure)?.color || '#7a8fa8')}"><i></i>${esc(item.typeArmure)}${tracked.has(slot) ? ' · ensemble' : ''}</span>` : '';
     const bonus = _itemBonusBadges(item);
-    const row = `<button type="button" class="fs-row fs-worn${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}" aria-expanded="${isOpen}">${c1}<span class="fs-c2">${fsName(item.nom, rare.level)}${mat ? `<div class="fs-sub">${mat}</div>` : ''}${bonusTags(bonus)}${traitsBlock(item)}</span><span class="fs-c3">${ca ? `<div class="fs-v"><small>CA</small><b>+${ca}</b></div>` : ''}</span></button>`;
+    const row = `<button type="button" class="fs-row fs-worn${isOpen ? ' is-open' : ''}" data-action="cbOpen" data-k="${key}" aria-expanded="${isOpen}">${c1}<span class="fs-c2">${fsName(item.nom, rare.level)}${mat ? `<div class="fs-sub">${mat}</div>` : ''}${bonusTags(bonus)}${traitsBlock(item)}</span><span class="fs-c3">${ca ? `<div class="fs-v"><small>CA</small><b class="derived-tone derived-ca">${signed(ca)}</b></div>` : ''}</span></button>`;
     return row + (isOpen ? aDetail(slot) : '');
   }
   function aDetail(slot) {
@@ -2506,8 +2573,8 @@ async function setCharAuraColor(charId, hex) {
 let _railBounds;
 function _fitSheetReader() {
   const panel = document.getElementById('char-tab-content');
-  if (!panel || !['inv','sorts'].includes(panel.dataset.renderedTab)) return;
-  const body = panel?.querySelector(':scope > .iv .iv-body,:scope > .cs-grim .cs-grim-body');
+  if (!panel) return;
+  const body = panel.querySelector(':scope > .iv .iv-body,:scope > .cs-grim .cs-grim-body');
   if (!body || _pageScrolls()) return;
   const top = Math.max(0, Math.ceil(body.getBoundingClientRect().top)) + 'px';
   if (body.style.getPropertyValue('--list-top') !== top) body.style.setProperty('--list-top', top);
@@ -2517,8 +2584,7 @@ function _watchSheetReader(panel, tab) {
   if (tab !== 'inv' && tab !== 'sorts') return;
   _railBounds ||= new ResizeObserver(_fitSheetReader);
   _railBounds.observe(panel);
-  const identity = panel.closest('.cs-v3').querySelector('.cs-identity');
-  if (identity) _railBounds.observe(identity);
+  panel.closest('.cs-v3').querySelectorAll('.cs-identity,.cs-section-stats').forEach(el => _railBounds.observe(el));
   _fitSheetReader();
 }
 
@@ -2529,7 +2595,7 @@ function _trackSheetPosition({ currentTarget:area }) {
   const reading = area.scrollTop > 70;
   if (!root || root.hasAttribute('data-reading') === reading) return;
   root.toggleAttribute('data-reading', reading);
-  const control = root.querySelector('.cs-density');
+  const control = document.querySelector('#cs-sheet-actions .cs-density');
   if (control) control.title = reading ? 'Revenir à l’identité' : _densityLabel(root.dataset.compact === 'true');
 }
 
@@ -2539,14 +2605,20 @@ function _scrollKey(charId, tab) { return `${charId || '?'}::${tab}::${_pageScro
 function _readTabScroll(area = document.getElementById('char-tab-content')) {
   return _pageScrolls() ? window.scrollY : area?.closest('#char-sheet-area')?.scrollTop || 0;
 }
+// Position de défilement à partir de laquelle les onglets restent épinglés.
+function _sheetDockTop(area, top) {
+  const identity = area?.closest('.cs-v3')?.querySelector('.cs-identity');
+  if (!identity) return 0;
+  const origin = _pageScrolls() ? 0 : area.closest('#char-sheet-area').getBoundingClientRect().top;
+  return Math.max(0, Math.ceil(top + identity.getBoundingClientRect().bottom - origin));
+}
 function _restoreTabScroll(scrollTop, immediate = false) {
   const panel = document.getElementById('char-tab-content');
   if (!panel) return;
   const { renderedCharId, renderedTab } = panel.dataset;
   const restore = () => {
     if (!panel.isConnected || renderedCharId !== panel.dataset.renderedCharId || renderedTab !== panel.dataset.renderedTab) return;
-    // Chaque onglet s'ouvre à son propre haut (ou à sa position mémorisée) :
-    // aucun défilement automatique vers le bas pour épingler la barre d'onglets.
+    // Une arrivée directe sur la fiche ne masque jamais l’identité.
     const target = scrollTop ?? 0;
     if (_pageScrolls()) window.scrollTo({ top:target, behavior:'instant' });
     else {
@@ -2563,6 +2635,20 @@ function _restoreTabScroll(scrollTop, immediate = false) {
 
 // Ouvrir la cible avec ses contrôles habituels (lecture seule comprise).
 // Le sélecteur disparaît avec son hôte si la fiche est remplacée entre-temps.
+async function _overviewSpellAction(btn, remove) {
+  const tab = charSession.getCurrentCharTab();
+  if (!isSheetOverview(tab)) return;
+  const still = charTabGuard(tab);
+  const mod = await _loadSpells();
+  const c = charSession.getCurrentChar();
+  if (!still() || !btn.isConnected || !c || !charSession.getCanEditChar() || !canControlCharacter(c)) return;
+  const idx = Number(btn.dataset.idx);
+  const spell = c.deck_sorts?.[idx];
+  if (!prepared(spell) || spellKey(spell, idx) !== btn.dataset.key) return;
+  mod.clearSpellHost();
+  return remove ? toggleSort(idx) : mod.editSort(idx);
+}
+
 async function _sheetJump(c, row) {
   const panel = document.getElementById('char-tab-content');
   if (!panel || panel.dataset.renderedCharId !== c.id || charSession.getCurrentChar()?.id !== c.id) return;
@@ -2615,7 +2701,7 @@ function _findInSheet() {
 document.addEventListener('keydown', event => {
   if (event.key !== '/' || event.defaultPrevented || event.isComposing || event.repeat
     || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
-  if (!document.querySelector('#char-sheet-area .cs-find')
+  if (!document.querySelector('#cs-sheet-actions .cs-find') || STATE.currentPage !== 'characters'
     || document.querySelector('dialog[open], .cs-roster:not([hidden]), #modal-overlay.show, .iv')
     || document.body.classList.contains('is-modal-open')) return;
   event.preventDefault();
@@ -2628,18 +2714,20 @@ function showCharTab(tab, el, { syncRoute = true } = {}) {
   if (_identityUi.popover) _closeIdentityPopover();
   closeFlyout();
 
-  // Mémorise la position de scroll de l'onglet quitté (pour le restituer plus tard)
   const prevLeaf = charSession.getCurrentCharTab();
   const prevChar = charSession.getCurrentChar()?.id;
+  const area = document.getElementById('char-tab-content');
+  const top = _readTabScroll(area);
+  const dock = _sheetDockTop(area, top);
   if (prevLeaf && prevChar) {
-    const area = document.getElementById('char-tab-content');
-    const top = _readTabScroll(area);
-    _scrollByTab.set(_scrollKey(prevChar, prevLeaf), { top });
+    // Mémoriser la lecture sous la barre et non la hauteur du portrait :
+    // elle peut être différente au retour (redimensionnement / mode compact).
+    _scrollByTab.set(_scrollKey(prevChar, prevLeaf), { top, depth:Math.max(0, top - dock) });
   }
 
   charSession.set(charSession.getCurrentChar(), charSession.getCanEditChar(), v3);
   // Le bandeau n'est pas reconstruit à chaque changement d'onglet.
-  document.querySelectorAll('.cs-charpick [data-nav-sub][data-id]').forEach(tile => {
+  document.querySelectorAll(':is(.cs-charpick,#cs-sheet-actions) [data-nav-sub][data-id]').forEach(tile => {
     tile.dataset.navSub = `${tile.dataset.id}/${v3}`;
   });
   // L'URL suit l'onglet affiché (le perso, lui, ne change pas ici → prevChar).
@@ -2662,14 +2750,22 @@ function showCharTab(tab, el, { syncRoute = true } = {}) {
   // Restitue le scroll de l'onglet rejoint (si on y était déjà passé)
   const charId = charSession.getCurrentChar()?.id;
   const saved  = charId ? _scrollByTab.get(_scrollKey(charId, v3)) : null;
-  _restoreTabScroll(saved?.top, true);
+  // La navigation directe garde la barre sous le pointeur. Les raccourcis
+  // depuis un objet ou le moteur de recherche gardent leur propre destination.
+  const fromTabs = el?.closest('#char-tabs-v3') || !syncRoute;
+  const start = fromTabs ? Math.min(top, dock) : saved?.top;
+  _restoreTabScroll(saved?.depth ? dock + saved.depth : start, true);
 }
 
 // Le routeur remplace la fiche, mais les panneaux flottants sont dans le
 // body. Retour/Avance et la navigation au clavier ne déclenchent pas de clic.
 document.addEventListener('app:page-changed', () => {
   closeFlyout();
-  if (STATE.currentPage !== 'characters') _railBounds?.disconnect();
+  if (STATE.currentPage !== 'characters') {
+    document.querySelector('#workspace-bar #cs-sheet-actions')?.remove();
+    mountOverview(null);
+    _railBounds?.disconnect();
+  }
   if (_charCalcPopover) _closeCharCalculationPopover();
   if (!_identityUi.charId) return;
   _closeCharPicker();
@@ -2775,7 +2871,8 @@ registerCharBlurActions({
 
 registerActions({
   sheetDensity(btn) {
-    const scroller = btn.closest('#char-sheet-area');
+    const scroller = document.getElementById('char-sheet-area');
+    if (!scroller) return;
     if (scroller.scrollTop > 0) {
       scroller.scrollTop = 0;
       if (btn.getAttribute('aria-pressed') !== 'true') return;
@@ -2785,6 +2882,10 @@ registerActions({
     lsJson.set(_densityKey(), compact);
   },
   sheetFind: _findInSheet,
+  sheetInspect: btn => inspectOverview(btn, charSession.getCurrentChar(), charSession.getCanEditChar()),
+  sheetCloseDetail: btn => inspectOverview(btn, charSession.getCurrentChar(), charSession.getCanEditChar()),
+  sheetEditSpell: btn => _overviewSpellAction(btn, false),
+  sheetRemoveSpell: btn => _overviewSpellAction(btn, true),
   sheetJump(btn) {
     const { tab, sub, idx, key } = btn.dataset;
     const c = charSession.getCurrentChar();
@@ -2809,7 +2910,7 @@ registerActions({
   },
   sheetStatsToggle(btn) {
     closeFlyout();
-    const open = btn.closest('.stats-banner').classList.toggle('stats-open');
+    const open = btn.closest('#cs-stats-banner').classList.toggle('stats-open');
     statsEditorId = open ? charSession.getCurrentChar()?.id : null;
     btn.setAttribute('aria-expanded', String(open));
     btn.querySelector('span').textContent = open ? 'Refermer' : charSession.getCanEditChar() ? 'Ajuster' : 'Détails';
@@ -2819,7 +2920,7 @@ registerActions({
     lsJson.set(_discoveryKey(), expanded);
     btn.setAttribute('aria-pressed', String(expanded));
     btn.textContent = expanded ? 'Abréger' : 'Noms complets';
-    btn.closest('.stats-banner')?.querySelectorAll('[data-long]').forEach(label => {
+    btn.closest('#cs-stats-banner')?.querySelectorAll('[data-long]').forEach(label => {
       label.textContent = expanded ? label.dataset.long : label.dataset.short;
     });
   },
@@ -2880,6 +2981,14 @@ registerActions({
   removeCharacterPortrait: (btn)    => _removeCharacterPortrait(btn),
   toggleIdentityPopover:   (btn)    => _toggleIdentityPopover(btn),
   closeIdentityPopover:    ()       => _closeIdentityPopover(),
+  sheetRename: btn => {
+    const copy = btn.closest('.ids-copy');
+    const input = copy?.querySelector('.ids-name-edit input');
+    if (!input || !charSession.getCanEditChar()) return;
+    copy.classList.add('is-renaming');
+    input.addEventListener('blur', () => copy.classList.remove('is-renaming'), { once:true });
+    input.select();
+  },
   identityInlineCommit:    (el)     => _identityInlineCommit(el),
   identityTitleCommit:     (el)     => _identityTitleCommit(el),
   identityAddTitle:        (el)     => _identityAddTitle(el),
@@ -3034,8 +3143,9 @@ document.addEventListener('keydown', (e) => {
       menu.querySelector('summary')?.focus({ preventScroll:true });
       return;
     }
-    const close = document.querySelector('#char-tab-content .cs-grim.is-sheet-open .cs-grim-sheet-x');
-    if (close?.offsetWidth && !e.defaultPrevented && !e.target.closest?.('input,textarea,select,dialog') && !document.querySelector('.cs-fly')) {
+    const close = document.querySelector('#char-tab-content .cs-grim.is-sheet-open .cs-grim-sheet-x')
+      || (e.target.closest?.('#prep-reader,.prep-pick') && document.querySelector('#prep-reader .prep-close'));
+    if (close?.offsetWidth && !_identityUi.popover && !e.defaultPrevented && !e.target.closest?.('input,textarea,select,dialog') && !document.querySelector('.cs-fly')) {
       e.preventDefault();
       close.click();
       return;
@@ -3067,5 +3177,5 @@ document.addEventListener('keydown', (e) => {
     : e.key === 'End' ? tabs[tabs.length - 1]
     : e.key === 'ArrowLeft' ? tabs[(i - 1 + tabs.length) % tabs.length]
     : tabs[(i + 1) % tabs.length];
-  if (next) { next.focus(); showCharTab(next.dataset.tab, next); }
+  if (next) { next.focus({ preventScroll:true }); showCharTab(next.dataset.tab, next); }
 });

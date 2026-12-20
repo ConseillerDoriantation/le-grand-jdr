@@ -9,7 +9,7 @@ import { STATE } from '../../core/state.js';
 import { isRuneV2, runeRanks, recipeRunes, runeEffect, isRuneSpecial, weaveText, sealDuration } from '../../shared/rune-forge.js';
 import { pulseText } from '../../shared/rune-pulses.js';
 import { runeConditionDuration, runeStateText } from '../../shared/rune-states.js';
-import { charSession } from '../../shared/char-session.js';
+import { charSession, isSheetOverview } from '../../shared/char-session.js';
 import { statShort } from '../../shared/char-stats.js';
 import { getProtectionCAOverride, getProtectionReductionStep, getComboConfig, getInvokedArm } from '../../shared/spell-matrices.js';
 import { COMBO_RULES, activeRuneCombos, hasRuneImpact, runeCounts as _runeCounts, spellTypes as _getSortTypes, spellActionMode as _spellActionMode } from '../../shared/spell-combos.js';
@@ -1173,7 +1173,9 @@ let _spellEntityOverride = null;
 export function setSpellEntity(entity) { _spellEntityOverride = entity || null; }
 
 export function _getCurrentSpellChar() {
-  return _spellEntityOverride || (charSession.getCurrentCharTab() === 'sorts' && charSession.getCurrentChar())
+  const tab = charSession.getCurrentCharTab();
+  const onSheet = tab === 'sorts' || (STATE.currentPage === 'characters' && isSheetOverview(tab));
+  return _spellEntityOverride || (onSheet && charSession.getCurrentChar())
     || STATE.activeChar || charSession.getCurrentChar() || null;
 }
 

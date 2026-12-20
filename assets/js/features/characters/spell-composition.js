@@ -2,10 +2,11 @@
 // empruntent le même chemin ; les effets restent calculés par spells-calc.
 import { _esc } from '../../shared/html.js';
 import { _cellInShape, _zoneCellCount } from '../../shared/spell-zones.js';
-import { SPELL_COST_ROWS, spellRuneCost, runeStackCost } from '../../shared/spell-system.js';
+import { signedNumber } from '../../shared/format.js';
+import { SPELL_COST_ROWS, spellRuneCost, runeStackCost, spellRuneQuote } from '../../shared/spell-system.js';
 import { ACTION_RUNE } from '../../shared/spell-sheet-lines.js';
 import { activeRuneCombos } from '../../shared/spell-combos.js';
-import { LEGACY_RUNES, recipeRunes } from '../../shared/rune-forge.js';
+import { LEGACY_RUNES, isRuneV2, recipeRunes } from '../../shared/rune-forge.js';
 
 const symbols = {
   Puissance: ['#ff7966', 'M4 20 20 4M9 5l1 5 5 1M9 15l-1 5m1-5-5 1M15 5l5-1-1 5', 'Ajoute un dé de dégâts'],
@@ -125,6 +126,30 @@ export function compositionCosts(hasCore, counts, resource, costOf = spellRuneCo
     return { key, name:key === '__noyau' ? 'Noyau' : key, n, unit, cost:runeStackCost(unit, n) };
   });
   return { parts, total:parts.reduce((sum,p) => sum + p.cost, 0) };
+}
+
+// Le tarif enregistré fait foi, même si le MJ a changé son barème depuis.
+// Ne détailler les prix des runes que si leur somme correspond au coût réel.
+export function spellBaseCostLines(s, vm) {
+  if (Number.isFinite(parseInt(s.pmOverride))) return [['Coût fixé par le MJ', vm.pmBase]];
+  const runes = recipeRunes(s);
+  const hasCore = !!(s.noyau || s.noyauTypeId || s.noyauTypeIds?.length);
+  const saved = [['Coût de base', vm.pmBase]];
+  if (s.designMode === 'classic' || !Array.isArray(runes) || (!hasCore && !runes.length)) return saved;
+  const counts = Object.create(null);
+  for (const k of runes) counts[k] = (counts[k] || 0) + 1;
+  const quote = isRuneV2(s) && spellRuneQuote(s);
+  const { parts, total } = compositionCosts(hasCore, counts, vm.resource);
+  if (quote ? quote.total !== vm.pmBase || quote.base !== total || quote.resource !== vm.resource : total !== vm.pmBase) return saved;
+  const equal = parts.length && parts.every(p => p.unit === parts[0].unit && p.cost === p.n * p.unit);
+  const unit = equal && `${parts[0].unit} ${vm.resLabel}`;
+  const lines = equal && runes.length + Number(hasCore) > 1
+    ? [[hasCore ? `Noyau et ${runes.length} rune${runes.length > 1 ? 's' : ''} · ${unit} chacun` : `${runes.length} runes × ${unit}`, total]]
+    : parts.map(p => [p.n > 1 ? `${p.name} × ${p.n}` : p.name, p.cost]);
+  if (quote?.delta) {
+    lines.push([quote.charges.map(q => q.label + ' ' + signedNumber(q.percent) + ' %').join(' · '), signedNumber(quote.delta)]);
+  }
+  return lines;
 }
 
 const SHAPE_LABELS = { rect:'Rectangle', cross:'Croix', line:'Ligne', ring:'Anneau', cone:'Cône', diamond:'Losange' };

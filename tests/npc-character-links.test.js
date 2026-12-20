@@ -9,9 +9,9 @@ const readNpcCss = () => readFile(new URL('../assets/css/npcs.css', import.meta.
 const readVttEffective = () => readFile(new URL('../assets/js/features/vtt/vtt-effective.js', import.meta.url), 'utf8');
 const readVtt = () => readFile(new URL('../assets/js/features/vtt/vtt.js', import.meta.url), 'utf8');
 
-test('les routes PNJ utilisent les quatre onglets et redirigent les anciennes valeurs', async () => {
+test('les routes PNJ exposent les quatre onglets et gardent le lien direct aux relations', async () => {
   const source = await readNpcs();
-  assert.match(source, /const NPC_ROUTE_SHEET_TABS = \['fiche', 'relations', 'combat', 'sorts'\]/);
+  assert.match(source, /const NPC_ROUTE_SHEET_TABS = \['fiche', 'combat', 'sorts', 'bastion', 'relations'\]/);
   assert.match(source, /dossier: 'fiche', chronologie: 'fiche', tactique: 'combat'/);
   assert.match(source, /_npcIsPlayerView\(\) && tab !== 'relations' \? 'fiche' : tab/);
   assert.match(source, /return `\$\{id\}\/\$\{safeTab\}`/);
@@ -26,7 +26,7 @@ test('la création d un PNJ reste unique malgré le snapshot local et les double
 
 test('Nouveau PNJ ouvre directement une fiche sans formulaire intermédiaire', async () => {
   const source = await readNpcs();
-  assert.match(source, /class="npc-rd-new" data-action="npcCreate">＋ Nouveau PNJ/);
+  assert.match(source, /class="npc-rd-new" data-action="npcCreate"[^>]*>\$\{_npcUiIcon\('plus'\)\} Nouveau PNJ/);
   assert.match(source, /event\.key\.toLowerCase\(\) === 'n'[\s\S]*_npcCreate\(\)/);
   assert.match(source, /function _npcCreateFromSearch\(\)[\s\S]*return _npcCreate\(\{ nom \}\)/);
   assert.doesNotMatch(source, /npcExpressCreate|_renderNpcExpressForm/);
@@ -173,13 +173,14 @@ test('la fiche PNJ occupe la largeur disponible et ses onglets restent visibles 
 test('les statuts, réglages et regards croisés reprennent les composants du handoff', async () => {
   const source = await readNpcs();
   const css = await readNpcCss();
-  assert.match(source, /\['', 'Vivant'\], \['mort', 'Mort'\], \['disparu', 'Disparu'\]/);
+  assert.match(source, /\['', 'En vie'\], \['mort', 'Mort'\], \['disparu', 'Disparu'\]/);
   assert.match(source, />Direct<\/button>[\s\S]*>Par événements<\/button>/);
   assert.match(source, /function _renderNpcDistributions[\s\S]*npc-rd-dist-bar[\s\S]*is-inherited/);
   assert.match(source, /npc-rd-inline-scale npc-rd-inline-scale--six/);
   assert.match(css, /\.npc-rd-segment button \{[\s\S]*font-size: var\(--fs-xs\);[\s\S]*font-weight: 500/);
-  assert.match(css, /\.npc-rd-distribution \{[\s\S]*grid-template-columns: auto minmax\(0, 1fr\)/);
-  assert.match(css, /\.npc-rd-cross-head, \.npc-rd-cross-summary \{[\s\S]*minmax\(150px, \.85fr\)[\s\S]*minmax\(0, 1\.5fr\)/);
+  assert.match(css, /\.npc-rd-distribution \{[^}]*grid-template-columns: fit-content\(34%\) minmax\(0, 1fr\)/);
+  assert.match(css, /\.npc-rd-dist-label \{[^}]*overflow-wrap:anywhere/);
+  assert.match(css, /\.npc-rd-cross-head, \.npc-rd-cross-summary \{[\s\S]*minmax\(150px, \.85fr\)[\s\S]*minmax\(0, \.9fr\)/);
 });
 
 test('les ressentis réemploient les types de relation tout en gardant une étiquette libre', async () => {

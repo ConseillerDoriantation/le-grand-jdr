@@ -1,5 +1,6 @@
 import { STATE } from '../../core/state.js';
-import { charSession } from '../../shared/char-session.js';
+import { charSession, isSheetOverview } from '../../shared/char-session.js';
+import { bindSpellArtField, readSpellArt, spellArtField, spellArtUrl } from './spell-art.js';
 import { registerActions } from '../../core/actions.js';
 import { trySave } from '../../shared/crud.js';
 import { loadCollection, getCachedCollection, getCurrentAdventureId } from '../../data/firestore.js';
@@ -366,12 +367,17 @@ export function clearSpellHost() { setSpellEntity(null); _spellRerenderOverride 
 // callback et renvoie true (l'appelant n'exécute pas le re-render perso).
 export function runSpellRerenderIfHosted(c) {
   if (_spellRerenderOverride) { _spellRerenderOverride(c); return true; }
+  // Une modification depuis l’aperçu ne doit pas faire changer d’onglet.
+  const tab = charSession.getCurrentCharTab();
+  if (STATE.currentPage === 'characters' && isSheetOverview(tab)) {
+    if (c?.id === charSession.getCurrentChar()?.id) charSession.renderTab(tab);
+    return true;
+  }
   return false;
 }
 
 function _renderSpellsTab(c = _getCurrentSpellChar()) {
-  if (_spellRerenderOverride) { _spellRerenderOverride(c); return; }
-  if (!c) return;
+  if (!c || runSpellRerenderIfHosted(c)) return;
   const alreadyOnSpells = charSession.getCurrentCharTab() === 'sorts';
   const root = alreadyOnSpells ? document.getElementById('main-content') : null;
   const viewState = root ? captureViewContext(root, { includeWindow: true }) : null;
@@ -2794,6 +2800,7 @@ function _buildClassicSortFromDOM(idx = -1, prevList = []) {
   return {
     designMode: 'classic',
     classicFormulaFinal: true,
+    ...readSpellArt(),
     icon: (document.getElementById('s-classic-icon')?.value || '').trim() || '✦',
     nom: (document.getElementById('s-nom')?.value || '').trim(),
     catId: document.getElementById('s-classic-catid')?.value || '',
@@ -3090,6 +3097,7 @@ async function _openClassicSortModal(idx, s, allTypes) {
                 <label><span>Catégorie</span><select id="s-classic-catid" class="input-field"><option value="">— Aucune —</option>${(_modalChar()?.sort_cats || []).map(cat => `<option value="${_esc(cat.id)}" ${s?.catId === cat.id ? 'selected' : ''}>${_esc(cat.nom)}</option>`).join('')}</select></label>
               </div>
               <label><span>Description / effet libre</span><textarea id="s-classic-description" class="input-field" rows="2" placeholder="Décris le résultat, l’apparence ou les conditions particulières…">${_esc(s?.effet || '')}</textarea></label>
+              ${_itemEditCtx || _isNpcSpellHost(_modalChar()) ? '' : spellArtField(s)}
             </section>
 
             <section class="classic-spell-section">
@@ -3177,6 +3185,7 @@ async function _openClassicSortModal(idx, s, allTypes) {
   // Écouteurs posés UNE fois par élément modal (réutilisé d'une ouverture à
   // l'autre, y compris en navigation ‹ ›) : ils lisent l'état courant du module.
   _bindConsumablePicker();
+  bindSpellArtField();
   const modal = document.querySelector('.modal');
   if (modal && !modal.dataset.classicBound) {
     modal.dataset.classicBound = '1';
@@ -3838,6 +3847,7 @@ export async function openSortModal(idx, s, preview = null) {
         </div>
         ${_consumableSectionHtml(s)}
         <label class="fc-note">Description<textarea class="note" id="s-effet" placeholder="Effets particuliers, contexte ou restrictions…">${_esc(s?.effet || '')}</textarea></label>
+        ${_itemEditCtx || _isNpcSpellHost(_modalChar()) ? '' : spellArtField(s)}
       </section>
 
       <details class="mj"${_sortValidationState(s) === 'no' ? ' open' : ''}>
@@ -3919,6 +3929,7 @@ export async function openSortModal(idx, s, preview = null) {
   if (_weave) _applyWeaveSettings();
   _bindForge(modal);
   _bindConsumablePicker();
+  bindSpellArtField();
   _refreshConditionalSections();
   _refreshEnchantStateTuning();
   updateSortPM();
@@ -3990,7 +4001,7 @@ function _bindForge(modal) {
       return;
     }
     if (t.id === 's-nom') { _setSortNameRequiredError(false); return; }
-    if (t.tagName === 'SELECT' || t.type === 'checkbox' || ['s-mj-notes','s-effet','s-icon-custom'].includes(t.id)) return;
+    if (t.tagName === 'SELECT' || t.type === 'checkbox' || ['s-mj-notes','s-effet','s-icon-custom','s-art-url'].includes(t.id)) return;
     if (t.dataset.ovr) {
       const field = document.getElementById(t.dataset.ovr);
       if (field) field.value = t.value;
@@ -5954,6 +5965,7 @@ function _buildSortFromDOM() {
     mjAutoHit: !!document.getElementById('s-mj-auto-hit')?.checked,
     mjAlwaysMax: !!document.getElementById('s-mj-always-max')?.checked,
     icon:        iconRaw.trim() || '',
+    ...readSpellArt(),
     mjValidation: mjVal, mjValidated: mjVal === 'ok',
     alwaysPrepared: !!document.getElementById('s-always-prepared')?.checked,
     countInStats: _readSpellStatsChoice(),
@@ -6451,10 +6463,20 @@ function _applyMjReview(spell, previous, previousValidation, playChanges, baseli
 // QU'APRÈS le succès Firestore (plus de doublon possible sur retry après échec).
 let _sortSaving = false;
 
+function _validSpellArt() {
+  const input = document.getElementById('s-art-url');
+  if (!input?.value.trim() || spellArtUrl(input.value)) return true;
+  _setForgePane('sheet');
+  input.closest('details').open = true;
+  input.focus();
+  showNotif('Vérifie le lien de l’illustration ou laisse le champ vide.', 'warning');
+  return false;
+}
+
 async function _saveClassicSort(idx, btn = null) {
   if (_sortSaving) return false;
   if (!_itemEditCtx && !_sortHostUnchanged()) return false;
-  if (!_requireSortName()) return false;
+  if (!_requireSortName() || !_validSpellArt()) return false;
 
   const effect = document.getElementById('s-classic-effect')?.value || 'damage';
   const formula = document.getElementById('s-classic-formula')?.value?.trim() || '';
@@ -6582,7 +6604,7 @@ export async function saveSort(idx, btn = null) {
   if (_upgradePreview && !_upgradeCheck(idx)) return false;
   const hasName = _requireSortName();
   const hasNoyau = _requireNoyauSelection();
-  if (!hasName || !hasNoyau) return false;
+  if (!hasName || !hasNoyau || !_validSpellArt()) return false;
   if (!_routeReady()) return false;
   if (!_validateInvocationAssignment(false)) return false;
     const c = _getCurrentSpellChar(); if(!c) return false;
@@ -6623,6 +6645,7 @@ export async function saveSort(idx, btn = null) {
       (STATE.isAdmin ? _forgeOverride() : (sorts[idx]?.pmOverride ?? null));
     const afflictionState = _conditionSelectSnapshot('s-affliction-etat');
     const newSort = _sanitizeAbsorbedComboFields({
+      ...readSpellArt(),
       icon:     (document.getElementById('s-icon')?.value || '').trim() || '',
       mjValidation, mjValidated,
       alwaysPrepared,
