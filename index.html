@@ -89,11 +89,11 @@
        Les feuilles spécifiques aux pages sont chargées en lazy à la navigation
        via FEATURE_CSS dans assets/js/core/navigation.js. Garder ici uniquement
        le global et les petits composants transverses déclenchables hors route. -->
-  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261216d">
+  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261220a">
   <link rel="stylesheet" href="./assets/css/base.css?v=20261216d">
   <link rel="stylesheet" href="./assets/css/auth.css?v=20261216d">
   <link rel="stylesheet" href="./assets/css/adventure.css?v=20261216d">
-  <link rel="stylesheet" href="./assets/css/layout.css?v=20261216d">
+  <link rel="stylesheet" href="./assets/css/layout.css?v=20261220a">
   <link rel="stylesheet" href="./assets/css/responsive.css?v=20261216d">
   <link rel="stylesheet" href="./assets/css/features.css?v=20261216d">
   <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261216d">
@@ -103,7 +103,7 @@
   <link rel="stylesheet" href="./assets/css/session-center.css?v=20261216d">
   <link rel="stylesheet" href="./assets/css/chat.css?v=20261216d">
   <link rel="stylesheet" href="./assets/css/notifications.css?v=20261216d">
-  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261216d">
+  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261220a">
   <link rel="stylesheet" href="./assets/css/print.css?v=20261216d">
   <link rel="stylesheet" href="./assets/css/legal.css?v=20261216d">
 </head>
@@ -118,7 +118,7 @@
 <!-- ═══ SPLASH DE BOOT (évite le flash auth pendant la restauration Firebase) ═ -->
 <div id="boot-splash" class="app-splash" aria-hidden="true">
   <div class="app-splash-inner">
-    <span class="app-splash-sigil"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
+    <span class="app-splash-sigil"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
     <div class="app-splash-title">Grimorium</div>
     <div class="app-splash-spinner"></div>
   </div>
@@ -128,7 +128,7 @@
 <div id="auth-screen" style="display:none">
   <div class="auth-box">
     <div class="auth-emblem">
-      <span class="sigil"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
+      <span class="sigil"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
       <div class="auth-title">Grimorium</div>
       <div class="auth-subtitle">Votre espace de campagne</div>
     </div>
@@ -211,7 +211,7 @@
 <div id="adventure-screen" style="display:none">
   <div class="adv-picker-box">
     <div class="adv-picker-emblem">
-      <span class="sigil"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
+      <span class="sigil"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
       <div class="adv-picker-title">Grimorium</div>
       <div class="adv-picker-tagline">Choisissez votre aventure</div>
     </div>
@@ -225,9 +225,6 @@
 <div id="app">
   <!-- Bandeau commun. L'aventure reste cliquable, la cloche n'est montée qu'une fois. -->
   <header class="app-header" id="workspace-bar">
-    <button class="frame-icon" id="sidebar-railbtn" aria-label="Replier la navigation" title="Replier la navigation — [" aria-pressed="false" type="button">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></svg>
-    </button>
     <div class="frame-path">
       <strong id="workspace-title" role="heading" aria-level="1">Tableau de bord</strong>
       <button class="adventure-badge" id="adventure-badge" style="display:none" type="button" aria-label="Aventure courante"></button>
@@ -251,26 +248,40 @@
     <!-- Sidebar navigation -->
     <nav class="sidebar" id="sidebar" aria-label="Navigation principale">
 
-      <!-- En-tête : sigil + wordmark + bouton rail -->
+      <button class="sidebar-sigil" type="button" data-navigate="dashboard" title="Grimorium — Accueil" aria-label="Grimorium — Accueil">
+        <img class="brand-logo" src="./assets/img/grimorium-logo.png" alt="">
+      </button>
       <div class="sidebar-head">
-        <button class="sidebar-sigil" type="button" data-navigate="dashboard" title="Tableau de bord — Grimorium" aria-label="Tableau de bord">
-          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
-            <use href="./assets/img/icons.svg#icon-grimorium"/>
-          </svg>
+        <span class="sidebar-wordmark"><b>Grimorium</b></span>
+        <button class="sidebar-railbtn" id="sidebar-railbtn" aria-label="Replier la navigation" title="Replier la navigation — [" aria-pressed="false" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></svg>
         </button>
-        <span class="sidebar-wordmark">
-          <b>Grimorium</b>
-        </span>
       </div>
 
-      <div class="sidebar-scroll">
+      <div class="sidebar-lanes">
+        <div class="sidebar-shortcuts" role="group" aria-label="Pages épinglées">
+          <div class="sidebar-pinhead" title="Épinglés · glisser pour réordonner">
+            <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg?v=20261220a#icon-pin"/></svg>
+          </div>
+          <div class="sidebar-pins" id="sidebar-pins"></div>
+          <button type="button" id="sidebar-add-pin" aria-controls="sidebar-pin-picker" aria-expanded="false" aria-label="Gérer les épinglés" title="Gérer les épinglés">
+            <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg?v=20261220a#icon-plus"/></svg>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <button type="button" id="sidebar-adventure" hidden>
+            <span class="sidebar-adventure-art" aria-hidden="true"></span>
+            <span id="sidebar-adv-name"></span>
+            <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
+          </button>
         <div class="sidebar-nav-group sb-home">
             <button class="nav-item nav-item--home" type="button" data-navigate="dashboard" title="Tableau de bord">
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-home"/></svg>
               <span class="nav-label">Accueil</span>
             </button>
             <button class="nav-item" type="button" data-navigate="characters" title="Personnage — fiche, stats, inventaire et sorts">
-              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-scroll"/></svg>
+              <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg?v=20261220a#icon-user"/></svg>
               <span class="nav-label">Personnage</span>
             </button>
             <button type="button" class="nav-item sidebar-play" data-navigate="vtt" title="Table virtuelle">
@@ -308,7 +319,6 @@
               <span class="nav-label">Statistiques</span>
             </button>
         </div>
-        <div class="sidebar-pins" id="sidebar-pins"></div>
         <details class="sidebar-section" data-section="ressources" open>
           <summary class="sidebar-section-label" data-tip="Ressources">
             <span class="sl-text">Ressources</span>
@@ -378,7 +388,12 @@
             </button>
           </div>
         </details>
-      </div><!-- /sidebar-scroll -->
+        </div><!-- /sidebar-scroll -->
+      </div>
+      <div id="sidebar-pin-picker" role="group" aria-label="Gérer les épinglés" hidden>
+        <strong>Pages épinglées</strong>
+        <div class="sidebar-pin-choices"></div>
+      </div>
 
       <!-- Bottom : profil (ouvre un menu vers le haut) -->
       <div class="sidebar-bottom">
@@ -418,7 +433,7 @@
     <main class="main-content" id="main-content" role="main" tabindex="-1">
       <div class="app-splash app-splash--inline">
         <div class="app-splash-inner">
-          <span class="app-splash-sigil" aria-hidden="true"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></span>
+          <span class="app-splash-sigil" aria-hidden="true"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></span>
           <div class="app-splash-spinner"></div>
           <div class="app-splash-label">Chargement…</div>
         </div>
