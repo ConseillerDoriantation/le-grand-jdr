@@ -1,4 +1,5 @@
 // Réglages du MJ et hypothèses du carnet partagent les mêmes choix, jamais les mêmes données.
+import { icon } from './bestiary-workspace.js';
 import { _esc, plural } from '../shared/html.js';
 import { jsonClone } from '../shared/clone.js';
 import { DAMAGE_RELATIONS, previewDamageInteraction } from '../shared/damage-profile.js';
@@ -77,6 +78,19 @@ export function damageRows(cid, data, types, player = false, enabled = true) {
   }).join('');
 }
 
+// Une seule liste par famille : les règles actives restent éditables une fois repliée.
+function ruleGroup(id, title, hint, rows) {
+  return `<section class="bst-rule-group">
+    <button type="button" class="bst-rule-toggle" data-bst-action="toggleRules" aria-expanded="false" aria-controls="bst-rules-${id}">
+      <strong>${title}</strong><span>Tout afficher</span>${icon('next')}
+    </button>
+    <div id="bst-rules-${id}" class="bst-rules">
+      <p class="bst-rule-help">${hint}</p>
+      ${rows}
+    </div>
+  </section>`;
+}
+
 export function renderDefenses(c, types, conditions) {
   const effects = Array.isArray(c.resistEtats) ? c.resistEtats : [];
   const states = listedItems(conditions,effects.map(x => x.t));
@@ -87,32 +101,23 @@ export function renderDefenses(c, types, conditions) {
     c.formesAttaque?.[form.k]?.[axis],
     choices.map(r => [r.v,labels[r.v],r.c]),
   );
-  return `<div class="bst-sc-h"><b>Défenses</b>
+  return `<div class="bst-block-title"><h3>${icon('guard')}Défenses</h3>
     <em data-bst-defense-total>${plural(defenseCount(c),'règle active', 'règles actives')}</em>
     <select class="bst-profile-select" aria-label="Choisir un profil de défense" data-bst-action="previewProfil" data-bst-on="change">
-      <option value="">Profils de défense…</option>
+      <option value="">Profil…</option>
       ${PROFILS.map((p,i) => `<option value="${i}">${_esc(p.types || p.formes || p.etats ? p.lbl : 'Réinitialiser…')}</option>`).join('')}
     </select></div>
     <div class="bst-preset-preview" aria-live="polite"></div>
     <div class="bst-defense-grid">
-      <section>
-        <h3>Types de dégâts</h3>
-        <p>Choisis comment chaque élément affecte la créature.</p>
-        ${damageRows(c.id,c,types)}
-      </section>
-      <div>
-        <section>
-          <h3>Formes d’attaque</h3>
-          <p>Le bonus ou le malus au toucher s’applique à l’attaquant.</p>
+      ${ruleGroup('damage','Types de dégâts','Choisis comment chaque élément affecte la créature.', damageRows(c.id,c,types))}
+      ${ruleGroup('forms','Formes d’attaque','Le modificateur au toucher s’applique à l’attaquant.',`
           <div class="bst-form-rule bst-form-legend"><span>Attaque reçue</span><span>Toucher</span><span>Dégâts</span></div>
           ${FORMS.map(f => `<div class="bst-form-rule"><span>${_esc(f.lbl)}</span>
             ${f.hit ? formSelect(f,'toucher',{ '':'Normal', dis:'Désavantage', adv:'Avantage' }, HIT_REL) : '<small>Sauvegarde</small>'}
             ${formSelect(f,'degats',{ '':'Normaux', imm:'Aucun', res:'Moitié', vul:'Doubles' }, DMG_REL)}
           </div>`).join('')}
-        </section>
-        <section>
-          <h3>États</h3>
-          <p>La résistance donne l’avantage à la sauvegarde, la vulnérabilité donne le désavantage.</p>
+      `)}
+      ${ruleGroup('states','États','Résister donne l’avantage à la sauvegarde. Une vulnérabilité donne le désavantage.',`
           ${states.length > 6 ? '<input type="search" class="bst-state-search" placeholder="Rechercher un état…" aria-label="Rechercher un état" data-bst-action="filterStates" data-bst-on="input">' : ''}
           <div class="bst-state-rules">${states.map(state => {
             const rule = effects.find(r => r.t === state.id);
@@ -122,8 +127,7 @@ export function renderDefenses(c, types, conditions) {
               ${setting(label,`data-bst-action="setEtatRel" data-id="${_esc(c.id)}" data-t="${_esc(state.id)}"`,rule?.k,options)}
             </label>`;
           }).join('') || '<p>Aucun état défini.</p>'}
-          <p hidden>Aucun état correspondant.</p></div>
-        </section>
-      </div>
+          <p data-bst-no-state hidden>Aucun état correspondant.</p></div>
+      `)}
     </div>`;
 }

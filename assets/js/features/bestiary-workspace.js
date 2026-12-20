@@ -108,10 +108,24 @@ export function copyCombat(target, model) {
   return result;
 }
 
+// L’édition rapide ne doit jamais écraser une valeur calculée par les runes.
+export function actionFieldPatch(action, field, raw) {
+  const value = String(raw ?? '').trim();
+  if (field === 'nom') return value ? { nom:value } : null;
+  if (field === 'effet' || field === 'info') return { [field]:value };
+  if (action.designMode !== 'classic') return null;
+  if (field === 'actionMode') return ['action','action_bonus','reaction'].includes(value) ? { actionMode:value } : null;
+  if (field === 'pm' && action.costResource === 'none') return null;
+  if (field === 'portee' && (action.targetSelf || action.classicTarget === 'self')) return null;
+  if (!['pm','portee','cooldownTurns'].includes(field) || !/^\d+$/.test(value) || Number(value) > 99) return null;
+  return field === 'pm' ? { pm:Number(value), pmOverride:null } : { [field]:Number(value) };
+}
+
 // Les modèles de lignes ne traversent jamais la frontière entre deux recueils.
 // On ne copie en profondeur que la ligne choisie, à l'ouverture de l'éditeur.
 export function libraryRows(creatures, targetId, group, search = '') {
-  const fields = group === 'traits' ? ['traits'] : group === 'spells' ? ['actions'] : ['armesNaturelles','actions'];
+  const fields = group === 'traits' ? ['traits'] : group === 'spells' ? ['actions']
+    : group === 'weapons' ? ['armesNaturelles'] : ['armesNaturelles','actions'];
   const candidates = [];
   for (const source of creatures) {
     if (source.id === targetId) continue;
@@ -174,7 +188,7 @@ export function playerFindings({ observations, traits, butins, hasOr }, entry, t
   if (text('dmg_particularites')) link('s-dmg','dmg_particularites','guard','Particularités',text('dmg_particularites'));
   butins.forEach((keys,i) => note('s-loot',keys,'loot','Objet ' + (i + 1),['Quantité : ']));
   if (hasOr) note('s-loot',['but_nom_or','but_qte_or'],'loot','Or',['Quantité : ']);
-  return links.length ? `<section class="bst-findings"><h3>Observations</h3>${links.join('')}</section>` : '';
+  return links.join('');
 }
 
 export function modelResults(creatures, search, rankLabel) {

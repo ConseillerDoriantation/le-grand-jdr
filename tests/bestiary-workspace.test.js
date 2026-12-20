@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
-import { sortCreatures, summaryValue, copyCombat, editorCreature, withoutCreatureRow, modelResults, libraryRows, copyAbility, playerTerms, playerFindings } from '../assets/js/features/bestiary-workspace.js';
+import { sortCreatures, summaryValue, actionFieldPatch, copyCombat, editorCreature, withoutCreatureRow, modelResults, libraryRows, copyAbility, playerTerms, playerFindings } from '../assets/js/features/bestiary-workspace.js';
 import { carnetProgress,carnetFieldRows,carnetAttackRows } from '../assets/js/shared/bestiary-carnet.js';
-import { changeInteraction, damageRows, prepareDefenses, defenseCount, previewProfile } from '../assets/js/features/bestiary-defenses.js';
-import { PROFILS } from '../assets/js/shared/creature-rules.js';
+import { changeInteraction, damageRows, prepareDefenses, defenseCount, previewProfile, renderDefenses } from '../assets/js/features/bestiary-defenses.js';
+import { PROFILS, TRAIT_TPL, beastTraitMods, fxAllowed } from '../assets/js/shared/creature-rules.js';
 import { bestiaryDocument } from '../assets/js/features/bestiary-export.js';
 
 test('édition depuis l’aperçu : zéro, absence et valeurs incohérentes ne se confondent pas', () => {
@@ -22,6 +22,42 @@ test('édition depuis l’aperçu : zéro, absence et valeurs incohérentes ne s
   assert.equal(summaryValue('nom','Maître\n  des abîmes '),'Maître des abîmes');
   assert.equal(summaryValue('description','  Un\ntexte  '),'Un\ntexte');
   assert.equal(summaryValue('hidden','true'),undefined);
+});
+
+test('la correction rapide respecte le coût calculé, la cible et la composition des sorts', () => {
+  const classic = { designMode:'classic',costResource:'pv',pmOverride:3,classicTarget:'enemy' };
+  const rune = { nom:'Sceau',runes:['Amplification'],portee:6,pm:5 };
+  assert.deepEqual(actionFieldPatch(classic,'pm','0'),{ pm:0, pmOverride:null });
+  assert.deepEqual(actionFieldPatch(classic,'portee','7'),{ portee:7 });
+  assert.deepEqual(actionFieldPatch(classic,'actionMode','reaction'),{ actionMode:'reaction' });
+  assert.equal(actionFieldPatch(classic,'actionMode','autre'),null);
+  for (const v of ['-2','1.5','100','','toto']) assert.equal(actionFieldPatch(classic,'cooldownTurns',v),null);
+  assert.equal(actionFieldPatch({...classic,classicTarget:'self'},'portee','7'),null);
+  assert.equal(actionFieldPatch({...classic,costResource:'none'},'pm','7'),null);
+  for (const k of ['pm','portee','runes','actionMode','cooldownTurns','id']) assert.equal(actionFieldPatch(rune,k,'3'),null);
+  assert.deepEqual(actionFieldPatch(rune,'nom',' Sceau renforcé '),{nom:'Sceau renforcé'});
+  assert.equal(actionFieldPatch(rune,'nom','  '),null);
+  assert.deepEqual(actionFieldPatch(rune,'effet','A\nB'),{effet:'A\nB'});
+  assert.equal(rune.nom,'Sceau');
+});
+
+test('la capacité Soins inversés active le modificateur de la table sans transformer le modèle libre', () => {
+  const tpl = TRAIT_TPL.find(t => t.lbl === 'Soins inversés');
+  assert.ok(fxAllowed(tpl.t.quand.k).some(f => f.k === 'soininv'));
+  assert.equal(beastTraitMods([tpl.t]).soininv,true);
+  assert.equal(beastTraitMods([TRAIT_TPL.at(-1).t]).soininv,false);
+});
+
+test('les trois familles de défenses sont modifiables ensemble, y compris les règles hors catalogue', () => {
+  const c = {id:'b1',immunites:['feu'],formesAttaque:{contact:{degats:'res'}},resistEtats:[{t:'old',label:'<auparavant>',k:'imm'}]};
+  const html = renderDefenses(c,[{id:'feu',label:'Feu'}],[]);
+  assert.equal((html.match(/data-bst-action="toggleRules"/g) || []).length,3);
+  assert.match(html,/3 règles actives/);
+  assert.match(html,/data-bst-action="formSet"[^>]+data-ax="degats"/);
+  assert.match(html,/data-bst-action="setEtatRel"[^>]+data-t="old"/);
+  assert.match(html,/&lt;auparavant&gt; \(hors catalogue\)/);
+  assert.match(html,/data-bst-action="setRel"[^>]+data-t="feu"/);
+  assert.doesNotMatch(html,/setRelGuess|<auparavant>/);
 });
 
 test('le tri du bestiaire laisse les niveaux inconnus à la fin et préserve l’ordre manuel', () => {
@@ -53,6 +89,9 @@ test('emprunter un pouvoir : recherche, mode hérité et clone indépendant de l
   assert.deepEqual(rows('attacks','geant').map(r => r.field), ['armesNaturelles','actions']);
   assert.equal(rows('attacks','sentinelle').length,2);
   assert.equal(rows('attacks','machoire').length,1);
+  assert.deepEqual(rows('weapons','geant').map(r => r.field), ['armesNaturelles']);
+  assert.deepEqual(rows('spells','geant').map(r => r.field), ['actions']);
+  assert.equal(rows('weapons','poussiere').length,0);
   assert.equal(rows('spells','machoire').length,0);
   assert.equal(rows('spells','poussiere')[0].index,0);
   assert.equal(rows('traits','maitre').length,1);
