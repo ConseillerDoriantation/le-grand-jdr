@@ -9,6 +9,8 @@ import {
   signOut,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   sendPasswordResetEmail,
   sendEmailVerification,
   onAuthStateChanged,
@@ -49,22 +51,42 @@ export function getAuthError(error) {
   const map = {
     'auth/invalid-email': 'Email invalide.',
     'auth/user-not-found': 'Compte introuvable.',
+    'auth/user-disabled': 'Ce compte a été désactivé. Contacte le MJ.',
     'auth/wrong-password': 'Mot de passe incorrect.',
     'auth/invalid-credential': 'Email ou mot de passe incorrect.',
     'auth/email-already-in-use': 'Cet email est déjà utilisé.',
     'auth/weak-password': 'Mot de passe trop faible.',
     'auth/missing-password': 'Mot de passe manquant.',
     'auth/missing-email': 'Email manquant.',
-    'auth/network-request-failed': 'Erreur réseau. Réessaie.',
+    'auth/network-request-failed': 'Erreur réseau. Vérifie ta connexion et réessaie.',
+    'auth/timeout': 'Délai dépassé. Réessaie.',
     'auth/too-many-requests': 'Trop de tentatives. Réessaie plus tard.',
     'auth/popup-closed-by-user': 'Fenêtre Google fermée avant la fin.',
-    'auth/popup-blocked': 'Fenêtre Google bloquée par le navigateur.',
+    'auth/popup-blocked': 'Fenêtre Google bloquée par le navigateur. On réessaie par redirection…',
     'auth/cancelled-popup-request': '',
+    // Cookies tiers / stockage bloqués (Chrome récent, navigation privée, Safari…) :
+    // cause n°1 d'un échec Google « soudain » chez un seul joueur. Le repli par
+    // redirection (doGoogleLogin) contourne la popup.
+    'auth/web-storage-unsupported':
+      'Ton navigateur bloque les cookies/stockage nécessaires à Google. On réessaie par redirection ; sinon autorise les cookies tiers pour ce site.',
+    'auth/operation-not-supported-in-this-environment':
+      'La connexion Google n’est pas supportée ici. On réessaie par redirection.',
+    'auth/internal-error': 'Erreur interne d’authentification. On réessaie par redirection.',
+    // Domaine non déclaré dans Firebase Auth (console → Authentication → Settings →
+    // Authorized domains). Non corrigeable côté joueur : c'est une config serveur.
+    'auth/unauthorized-domain':
+      'Ce site n’est pas autorisé pour la connexion Google. Préviens le MJ (domaine à ajouter dans Firebase).',
+    'auth/operation-not-allowed':
+      'La connexion Google est désactivée côté serveur. Préviens le MJ.',
     'auth/account-exists-with-different-credential':
       'Un compte existe déjà avec cet email. Connecte-toi avec l’email/mot de passe.',
   };
 
-  return map[code] || message || 'Erreur inconnue pendant l’authentification.';
+  if (map[code] !== undefined) return map[code];
+  // Code non répertorié : on affiche un message lisible AVEC le code exact, pour
+  // que le joueur puisse le communiquer et qu'on diagnostique sans deviner.
+  if (code) return `Connexion impossible (${code}). Réessaie ou préviens le MJ.`;
+  return message || 'Erreur inconnue pendant l’authentification.';
 }
 
 function setButtonLoading(button, isLoading, loadingText) {
@@ -239,6 +261,23 @@ export async function doPasswordReset() {
   }
 }
 
+// Échecs de popup où une redirection pleine page a de bonnes chances de réussir
+// (cookies tiers bloqués, popup interceptée, environnement non supporté). On ne
+// bascule PAS sur `popup-closed-by-user`/`cancelled-popup-request` : l'utilisateur
+// a lui-même fermé la fenêtre, un redirect surprise serait agressif.
+const GOOGLE_REDIRECT_FALLBACK_CODES = new Set([
+  'auth/popup-blocked',
+  'auth/web-storage-unsupported',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/internal-error',
+]);
+
+function newGoogleProvider() {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
 export async function doGoogleLogin() {
   clearAuthError();
 
@@ -246,15 +285,38 @@ export async function doGoogleLogin() {
 
   try {
     setButtonLoading(button, true, 'Connexion...');
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    await signInWithPopup(auth, provider);
+    await signInWithPopup(auth, newGoogleProvider());
     clearAuthError();
   } catch (error) {
-    console.error('[auth] doGoogleLogin error:', error);
-    setAuthError(getAuthError(error));
+    console.error('[auth] doGoogleLogin popup error:', error);
+    // Repli redirection : contourne les popups bloquées / cookies tiers.
+    if (GOOGLE_REDIRECT_FALLBACK_CODES.has(error?.code)) {
+      try {
+        setButtonLoading(button, true, 'Redirection vers Google…');
+        await signInWithRedirect(auth, newGoogleProvider());
+        return; // la page navigue : le retour est traité par getRedirectResult + onAuthStateChanged
+      } catch (redirectError) {
+        console.error('[auth] doGoogleLogin redirect error:', redirectError);
+        setAuthError(getAuthError(redirectError));
+      }
+    } else {
+      setAuthError(getAuthError(error));
+    }
   } finally {
     setButtonLoading(button, false);
+  }
+}
+
+// Retour de la connexion Google par redirection : le succès est pris en charge
+// par onAuthStateChanged (init.js) ; ici on ne fait que remonter une erreur
+// éventuelle. Best-effort, ne lève jamais (pas de pending redirect → résout null).
+async function handleGoogleRedirectResult() {
+  try {
+    await getRedirectResult(auth);
+  } catch (error) {
+    console.error('[auth] getRedirectResult error:', error);
+    const message = getAuthError(error);
+    if (message) setAuthError(message);
   }
 }
 
@@ -456,6 +518,8 @@ export function initAuth() {
   // initAuth est appelé deux fois (app.js + chargement du module) : une seule inscription.
   if (_verifyWatchBound) return;
   _verifyWatchBound = true;
+  // Traite un éventuel retour de connexion Google par redirection (une seule fois).
+  handleGoogleRedirectResult();
   onAuthStateChanged(auth, syncEmailVerifyBanner);
   // Retour sur l'onglet, sur la fenêtre (lien ouvert dans une autre fenêtre restée
   // visible) ou retour du réseau (jeton à retenter). Garde de concurrence incluse.
