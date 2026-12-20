@@ -431,6 +431,7 @@ export const TRAIT_TPL = [
   { lbl: 'Acharnement', t: { nom: 'Acharnement', desc: 'Elle refuse de tomber.', quand: { k: 'zero' }, fx: [{ k: 'survit' }], usages: 1 } },
   { lbl: 'Résistance légendaire', t: { nom: 'Résistance légendaire', desc: 'Elle choisit de ne pas céder.', quand: { k: 'jsrate' }, fx: [{ k: 'reussit' }], usages: 3 } },
   { lbl: 'Armure naturelle', t: { nom: 'Armure naturelle', desc: 'Un cuir ou une carapace qui encaisse les coups.', quand: { k: 'toujours' }, fx: [{ k: 'rd', v: 3, t: 'physiques' }] } },
+  { lbl: 'Soins inversés', t: { nom: 'Soins inversés', desc: '', quand: { k: 'toujours' }, fx: [{ k: 'soininv' }] } },
   { lbl: 'Trait libre', t: { nom: 'Nouveau trait', desc: '', fx: [] } },
 ];
 // Profils : posent les trois axes de défense d'un coup (ids à résoudre par l'appelant).

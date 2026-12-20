@@ -62,15 +62,13 @@ export function showApp() {
   // ── Bandeau aventure (sidebar chip) ─────────────
   _updateAdventureBadge();
 
-  // ── Bottom nav mobile dynamique ─────────────────
-  _updateMobileBottomNav();
-
   // ── Sections sidebar repliables (état persistant) ─
   _initCollapsibleSections();
   _initSidebarExpansion();
 
   // ── Sidebar : rail persistant, épinglés, menus, CTA de séance ─
   _initSidebar();
+  _updateMobileBottomNav();
 
   // ── Items admin-only ────────────────────────────
   document.querySelectorAll('.admin-only').forEach((el) => {
@@ -101,14 +99,8 @@ export function applyFeatureVisibility() {
     const adminHidden = el.classList.contains('admin-only') && !STATE.isAdmin;
     el.style.display = adminHidden ? 'none' : '';
   });
-  // Sections de sidebar dont tous les items sont cachés → masquer le titre orphelin.
-  document.querySelectorAll('.sidebar-section,.sb-campaign').forEach((sec) => {
-    const items = sec.querySelectorAll('.nav-item');
-    if (!items.length) return;
-    sec.style.display = [...items].every(i => i.style.display === 'none') ? 'none' : '';
-  });
-  // Les épinglés peuvent référencer une feature (dés)activée → re-rendre le bloc.
-  if (document.getElementById('sidebar-pins')) _renderSidebarPins();
+  _closePinPicker();
+  _renderSidebarPins();
 }
 
 function _initSidebarExpansion() {
@@ -133,6 +125,7 @@ function _initCollapsibleSections() {
     if (sec.dataset.collapsibleBound) return;
     sec.dataset.collapsibleBound = '1';
     sec.addEventListener('toggle', () => {
+      if (sec.closest('.rail')) return;
       let s = {};
       try { s = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { /* stockage indisponible */ }
       s[id] = sec.open;
@@ -208,7 +201,16 @@ export function showAdventureLoadError(onRetry) {
 function _updateAdventureBadge() {
   const canSwitchAdventure = (STATE.adventures?.length || 0) > 1;
 
-  // Header badge (mobile)
+  const switcher = document.getElementById('sidebar-adventure');
+  if (switcher) {
+    const name = STATE.adventure?.nom || '';
+    switcher.hidden = !name;
+    switcher.querySelector('#sidebar-adv-name').textContent = name;
+    switcher.title = name + (canSwitchAdventure ? ' — Changer d’aventure' : ' — Mes aventures');
+    switcher.onclick = canSwitchAdventure ? openAdventureSwitcher : () => navigate('aventures');
+  }
+
+  // Le nom reste accessible en haut de page, y compris en mode réduit et mobile.
   const badge = document.getElementById("adventure-badge");
   if (badge) {
     if (STATE.adventure) {
@@ -216,7 +218,7 @@ function _updateAdventureBadge() {
       badge.style.display = "inline";
       badge.disabled = !canSwitchAdventure;
       badge.title = canSwitchAdventure ? "Changer d\x27aventure" : "Aventure active";
-      badge.setAttribute("aria-label", badge.title);
+      badge.setAttribute("aria-label", badge.title + ' : ' + badge.textContent);
       badge.onclick = canSwitchAdventure ? () => openAdventureSwitcher() : null;
     } else {
       badge.style.display = "none";
@@ -253,15 +255,14 @@ function _updateMobileBottomNav() {
 
   // Une seule liste de destinations (y compris les pages optionnelles). Le
   // récapitulatif mobile n'est pas nécessaire pour atteindre une page.
-  const short = { characters:'Fiche', vtt:'Table', statistiques:'Stats', admin:'Console', achievements:'Hauts-faits' };
-  const items = Object.values(_navRegistry()).filter(i => !i.adminOnly || STATE.isAdmin);
+  const items = [..._sidebarPages.values()].filter(({ item }) => !item.classList.contains('admin-only') || STATE.isAdmin);
   const currentPage = STATE.currentPage || 'dashboard';
 
   nav.innerHTML = '<div class="bottom-nav-pages">' + items.map(({ id, label, iconHref }) => `
     <button class="bottom-nav-item${id === 'vtt' ? ' bottom-nav-item--primary' : ''}${currentPage === id ? ' active' : ''}"
       type="button" data-navigate="${_esc(id)}" data-page="${_esc(id)}" aria-label="${_esc(label)}"${currentPage === id ? ' aria-current="page"' : ''}>
       <svg class="bn-icon" aria-hidden="true"><use href="${_esc(iconHref)}"/></svg>
-      <span>${_esc(short[id] || label)}</span>
+      <span>${_esc(SHORT_PAGE_LABELS[id] || label)}</span>
     </button>`).join('') + `</div>
     <button class="bottom-nav-item" type="button" data-toggle-more aria-label="Afficher toutes les pages"
       aria-expanded="false" aria-controls="more-menu" aria-haspopup="true">
@@ -350,7 +351,7 @@ function _renderAdvCard(adv) {
 function _renderWaiting(pseudo) {
   return `
     <div class="adv-empty">
-      <div class="adv-empty-icon adv-empty-icon--brand"><svg class="brand-logo" aria-hidden="true"><use href="./assets/img/icons.svg#icon-grimorium"/></svg></div>
+      <div class="adv-empty-icon adv-empty-icon--brand"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></div>
       <div class="adv-empty-title">En attente d'invitation</div>
       <p class="adv-empty-text">
         Bonjour ${pseudo} ! Tu n'es encore invité·e dans aucune aventure.<br>
@@ -367,115 +368,160 @@ function _renderWaiting(pseudo) {
 // ══════════════════════════════════════════════════════════════════════════
 const LS_RAIL = 'jdr-sidebar-rail';
 const LS_PINS = 'jdr-sidebar-pins';
-// Ne pas dupliquer trois pages pour un nouveau compte. Les épingles choisies restent.
-const PINS_DEFAULT = [];
-// Pages adressables absentes des groupes de nav (sigil / CTA) : libellé + icône.
-const PIN_EXTRA = {
-  dashboard: { label: 'Tableau de bord', icon: 'home' },
-  vtt:       { label: 'Table virtuelle', icon: 'dice' },
-};
-const ICONS = './assets/img/icons.svg';
+const ICONS = './assets/img/icons.svg?v=20261220a';
+const SHORT_PAGE_LABELS = { characters:'Fiche', vtt:'Table', statistiques:'Stats', admin:'Console', achievements:'Hauts-faits' };
+const _sidebarPages = new Map();
 
 function _readPins() {
   try {
-    const a = JSON.parse(localStorage.getItem(LS_PINS));
-    return Array.isArray(a) ? a.filter(x => typeof x === 'string') : PINS_DEFAULT.slice();
-  } catch { return PINS_DEFAULT.slice(); }
+    const raw = localStorage.getItem(LS_PINS);
+    // Première utilisation seulement : une liste vidée volontairement reste vide.
+    if (raw === null) return ['story', 'agenda', 'map'];
+    const ids = JSON.parse(raw);
+    return Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string'))] : [];
+  } catch { return []; }
 }
-function _writePins(a) { try { localStorage.setItem(LS_PINS, JSON.stringify(a)); } catch { /* stockage indisponible */ } }
+function _writePins(ids) {
+  try { localStorage.setItem(LS_PINS, JSON.stringify(ids)); } catch { /* stockage indisponible */ }
+}
 
-// Registre id → { label, iconHref, section } construit depuis le markup réel
-// (source unique de vérité) + les deux pages spéciales (sigil / CTA).
-function _navRegistry() {
-  const reg = {};
-  document.querySelectorAll('#sidebar .sidebar-nav-group > .nav-item[data-navigate]').forEach((it) => {
-    const id = it.dataset.navigate;
-    reg[id] = {
-      id,
-      adminOnly: it.classList.contains('admin-only'),
-      label: it.querySelector('.nav-label')?.textContent.trim() || id,
-      iconHref: it.querySelector('.nav-icon use')?.getAttribute('href') || `${ICONS}#icon-scroll`,
-      section: it.closest('.sidebar-section')?.querySelector('.sl-text')?.textContent.trim() || '',
-    };
+// Une page = un seul bouton. Sa place d’origine reste réservée dans le groupe,
+// même si tous ses liens sont épinglés. Les indicateurs de séance et du Bastion
+// suivent ainsi le bouton sans dupliquer de données ni d’abonnements.
+function _initSidebarPages(sb) {
+  if (_sidebarPages.size) return;
+  sb.querySelectorAll('.sidebar-nav-group > .nav-item[data-navigate]').forEach((item) => {
+    const id = item.dataset.navigate;
+    const label = item.querySelector('.nav-label').textContent.trim();
+    if (SHORT_PAGE_LABELS[id]) {
+      const short = document.createElement('span');
+      short.className = 'nav-short';
+      short.textContent = SHORT_PAGE_LABELS[id];
+      item.querySelector('.nav-label').after(short);
+    }
+    const slot = document.createElement('div');
+    slot.className = 'sidebar-slot';
+    item.before(slot);
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'pin';
+    pin.dataset.pin = id;
+    pin.title = 'Épingler ' + label;
+    pin.setAttribute('aria-label', pin.title);
+    pin.innerHTML = `<svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-pin"/></svg>`;
+    slot.append(item, pin);
+    if (!item.hasAttribute('aria-label')) item.setAttribute('aria-label', label);
+    _sidebarPages.set(id, { id, label, slot, item, iconHref: item.querySelector('use').getAttribute('href') });
   });
-  for (const [id, v] of Object.entries(PIN_EXTRA)) {
-    if (!reg[id]) reg[id] = { id, label: v.label, iconHref: `${ICONS}#icon-${v.icon}`, section: '' };
+}
+
+function _available({ id, item }) {
+  return (!item.classList.contains('admin-only') || STATE.isAdmin)
+    && (!isToggleable(id) || isFeatureEnabled(id));
+}
+
+function _renderSidebarPins(ids = _readPins()) {
+  const host = document.getElementById('sidebar-pins');
+  if (!host) return;
+  const pins = ids.filter(id => _sidebarPages.has(id) && _available(_sidebarPages.get(id)));
+  for (const page of _sidebarPages.values()) {
+    const { id, slot, item } = page;
+    const pinned = pins.includes(id);
+    slot.hidden = pinned || !_available(page);
+    if (pinned) {
+      item.draggable = true;
+      item.dataset.pointerDrag = '';
+    } else if (item.parentElement === host) {
+      item.removeAttribute('draggable');
+      delete item.dataset.pointerDrag;
+      slot.prepend(item);
+      const section = item.closest('details');
+      if (section && item.classList.contains('active')) section.open = true;
+    }
   }
-  return reg;
-}
-
-// Étoile d'épinglage injectée à droite de chaque item de section (idempotent).
-function _injectStars() {
-  document.querySelectorAll('#sidebar .sidebar-nav-group > .nav-item[data-navigate]').forEach((it) => {
-    if (it.querySelector('.pin')) return;
-    const star = document.createElement('span');
-    star.className = 'pin';
-    star.dataset.pin = it.dataset.navigate;
-    star.setAttribute('role', 'button');
-    star.tabIndex = 0;
-    star.innerHTML = `<svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-star"/></svg>`;
-    it.appendChild(star);
+  pins.forEach((id, i) => {
+    const item = _sidebarPages.get(id).item;
+    if (host.children[i] !== item) host.insertBefore(item, host.children[i] || null);
+  });
+  document.querySelectorAll('#sidebar .sidebar-section, #sidebar .sb-home, #sidebar .sb-campaign').forEach(section => {
+    section.hidden = !section.querySelector('.sidebar-slot:not([hidden])');
+    if (section.tagName === 'DETAILS') section.classList.toggle('has-active', !!section.querySelector('.nav-item.active'));
   });
 }
 
-// Synchronise l'apparence de toutes les étoiles avec l'état épinglé.
-function _refreshStars(pins) {
-  const set = new Set(pins || _readPins());
-  document.querySelectorAll('#sidebar .pin[data-pin]').forEach((st) => {
-    const on = set.has(st.dataset.pin);
-    st.classList.toggle('is-pinned', on);
-    st.querySelector('use')?.setAttribute('href', `${ICONS}#icon-${on ? 'star-fill' : 'star'}`);
-    st.title = on ? 'Détacher des épinglés' : 'Épingler en haut';
-  });
-}
-
-// Marque l'item épinglé actif (le bloc est re-rendu hors du cycle de navigate).
-function _markPinsActive() {
-  const host = document.getElementById('sidebar-pins');
-  if (!host) return;
-  const cur = STATE.currentPage;
-  host.querySelectorAll('.nav-item[data-navigate]').forEach((el) => {
-    const on = el.dataset.navigate === cur;
-    el.classList.toggle('active', on);
-    if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current');
-  });
-}
-
-function _renderSidebarPins() {
-  const host = document.getElementById('sidebar-pins');
-  if (!host) return;
-  const reg = _navRegistry();
-  const pins = _readPins().filter(id => reg[id] && (!isToggleable(id) || isFeatureEnabled(id)));
-  const head = `<div class="sidebar-pinhead"><svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-star"/></svg><span>Épinglés</span><em>glisser pour ranger</em></div>`;
-  const body = pins.length
-    ? pins.map((id) => {
-        const r = reg[id];
-        return `<button class="nav-item" type="button" data-navigate="${r.id}" draggable="true" data-pointer-drag title="${_esc(r.label)}" data-sec="${_esc(r.section)}">
-          <svg class="nav-icon" aria-hidden="true"><use href="${r.iconHref}"/></svg>
-          <span class="nav-label">${_esc(r.label)}</span>
-          <span class="pin is-pinned" role="button" tabindex="0" data-pin="${r.id}" title="Détacher des épinglés"><svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-star-fill"/></svg></span>
-        </button>`;
-      }).join('')
-    : `<div class="sidebar-pins-empty">Clic droit sur une page → « Épingler » pour la garder à portée.</div>`;
-  host.innerHTML = head + body;
-  _markPinsActive();
+// Ne déplacer que le défilement du volet concerné, jamais celui de la page.
+function _revealSidebarPage(id) {
+  const item = _sidebarPages.get(id)?.item;
+  const lane = item?.closest('.rail .sidebar-lanes');
+  const list = lane || item?.closest('.sidebar-pins, .sidebar-scroll');
+  if (!list || !list.clientHeight || list.scrollHeight <= list.clientHeight || !item.offsetHeight) return;
+  const box = list.getBoundingClientRect();
+  const link = item.getBoundingClientRect();
+  if (link.top < box.top) list.scrollTop += link.top - box.top;
+  else if (link.bottom > box.bottom) list.scrollTop += link.bottom - box.bottom;
 }
 
 function _togglePin(id) {
-  const reg = _navRegistry();
-  if (!reg[id]) return;
-  let pins = _readPins();
-  pins = pins.includes(id) ? pins.filter(x => x !== id) : [...pins, id];
-  _writePins(pins);
-  _renderSidebarPins();
-  _refreshStars(pins);
+  const page = _sidebarPages.get(id);
+  if (!page || !_available(page)) return;
+  const pins = _readPins();
+  const next = pins.includes(id) ? pins.filter(x => x !== id) : [...pins, id];
+  _writePins(next);
+  _renderSidebarPins(next);
+  _revealSidebarPage(id);
+  const choice = document.querySelector(`#sidebar-pin-picker [data-pin="${id}"]`);
+  if (choice) choice.setAttribute('aria-pressed', String(next.includes(id)));
+  else page.item.focus({ preventScroll: true });
+}
+
+function _closePinPicker(restoreFocus = false) {
+  const picker = document.getElementById('sidebar-pin-picker');
+  if (!picker || picker.hidden) return;
+  picker.hidden = true;
+  picker.querySelector('.sidebar-pin-choices').replaceChildren();
+  const btn = document.getElementById('sidebar-add-pin');
+  btn.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) btn.focus({ preventScroll:true });
+}
+
+function _togglePinPicker() {
+  const picker = document.getElementById('sidebar-pin-picker');
+  const btn = document.getElementById('sidebar-add-pin');
+  if (!picker.hidden) { _closePinPicker(); return; }
+  _closeProfileMenu();
+  _closeCtx();
+  _tipOff();
+  const pinned = _readPins();
+  const choices = picker.querySelector('.sidebar-pin-choices');
+  choices.innerHTML = [..._sidebarPages.values()].filter(_available).map(({ id, label, iconHref }) => `
+    <button type="button" data-pin="${_esc(id)}" aria-pressed="${pinned.includes(id)}">
+      <svg class="nav-icon" aria-hidden="true"><use href="${_esc(iconHref)}"/></svg>
+      <span>${_esc(label)}</span>
+      <svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-check"/></svg>
+    </button>`).join('');
+  btn.setAttribute('aria-expanded', 'true');
+  picker.hidden = false;
+  const r = btn.getBoundingClientRect();
+  picker.style.top = Math.max(8, Math.min(r.top, window.innerHeight - picker.offsetHeight - 8)) + 'px';
+  choices.firstElementChild?.focus({ preventScroll: true });
 }
 
 // ── Rail (toggle explicite persisté) ──────────────────────────────────────
 function _applyRail(on) {
   const sb = document.getElementById('sidebar');
   if (!sb) return;
+  _closePinPicker();
+  _closeProfileMenu();
   sb.classList.toggle('rail', !!on);
+  for (const section of sb.querySelectorAll('details.sidebar-section')) {
+    if (on) {
+      section.toggleAttribute('data-was-closed', !section.open);
+      section.open = true;
+    } else if (section.hasAttribute('data-was-closed')) {
+      section.removeAttribute('data-was-closed');
+      section.open = !!section.querySelector('.nav-item.active');
+    }
+  }
   const btn = document.getElementById('sidebar-railbtn');
   if (btn) {
     btn.setAttribute('aria-pressed', String(!!on));
@@ -488,6 +534,7 @@ function _toggleRail() {
   if (!sb) return;
   const on = !sb.classList.contains('rail');
   _applyRail(on);
+  _revealSidebarPage(STATE.currentPage);
   try { localStorage.setItem(LS_RAIL, on ? '1' : '0'); } catch { /* stockage indisponible */ }
 }
 
@@ -502,6 +549,7 @@ function _toggleProfileMenu() {
   const m = document.getElementById('sidebar-profile-menu');
   const b = document.getElementById('sidebar-profile');
   if (!m) return;
+  _tipOff();
   const willOpen = m.hidden;
   m.hidden = !willOpen;
   if (b) b.setAttribute('aria-expanded', String(willOpen));
@@ -681,9 +729,7 @@ function _initSidebar() {
   const sb = document.getElementById('sidebar');
   if (!sb) return;
 
-  _injectStars();
-  _renderSidebarPins();
-  _refreshStars();
+  _initSidebarPages(sb);
   let rail = false;
   try { rail = localStorage.getItem(LS_RAIL) === '1'; } catch { /* stockage indisponible */ }
   _applyRail(rail);
@@ -700,10 +746,11 @@ function _initSidebar() {
   document.addEventListener('app:page-changed', ({ detail }) => {
     const page = detail.page;
     const label = { dashboard: 'Tableau de bord', vtt: 'Table virtuelle', histoire: 'Scénario MJ' }[page]
-      || _navRegistry()[page]?.label || 'Grimorium';
+      || _sidebarPages.get(page)?.label || 'Grimorium';
     document.getElementById('workspace-title').textContent = label;
     const app = document.getElementById('app');
     app.dataset.workspace = page;
+    requestAnimationFrame(() => _revealSidebarPage(page));
     const preview = document.getElementById('frame-preview');
     preview.hidden = !(STATE.isAdmin && page !== 'dashboard' && STATE.adventure?.players?.length);
     preview.title = 'Aperçu de l’accueil d’un joueur';
@@ -714,34 +761,29 @@ function _initSidebar() {
     if (STATE.currentPage !== 'dashboard' && STATE.isAdmin) navigate('dashboard', { sub:'apercu' });
   });
   sb.addEventListener('click', (e) => {
-    const pin = e.target.closest('.pin[data-pin]');
+    if (e.target.closest('#sidebar-add-pin')) { _togglePinPicker(); return; }
+    const pin = e.target.closest('button[data-pin]');
     if (pin) { e.preventDefault(); e.stopPropagation(); _togglePin(pin.dataset.pin); return; }
     if (e.target.closest('#sidebar-profile')) { e.preventDefault(); _toggleProfileMenu(); return; }
     if (e.target.closest('#sidebar-profile-menu button')) _closeProfileMenu();
     if (e.target.closest('[data-navigate]')) { _closeProfileMenu(); _closeCtx(); _tipOff(); }
   });
 
-  // Clavier : Entrée/Espace sur une étoile (span role=button).
-  sb.addEventListener('keydown', (e) => {
-    const pin = e.target.closest('.pin[data-pin]');
-    if (pin && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); _togglePin(pin.dataset.pin); }
+  window.addEventListener('resize', () => {
+    _closePinPicker();
+    _tipOff();
+  });
+  sb.addEventListener('focusout', (e) => {
+    if (e.target.closest('#sidebar-pin-picker') && e.relatedTarget && !e.relatedTarget.closest('#sidebar-pin-picker,#sidebar-add-pin')) _closePinPicker();
   });
 
   // Info-bulle en rail (nom + section d'origine), à droite de l'icône.
   sb.addEventListener('mouseover', (e) => {
     if (!sb.classList.contains('rail')) return;
-    const t = e.target.closest('.nav-item,.sidebar-section-label,.sidebar-search,.sidebar-play,.sidebar-adv-chip,.sidebar-profile');
+    const t = e.target.closest('.nav-item,.sidebar-profile');
     if (!t || !sb.contains(t)) { _tipOff(); return; }
-    let name = '', sec = '';
-    if (t.classList.contains('nav-item')) {
-      name = t.querySelector('.nav-label')?.textContent.trim() || t.title || '';
-      sec = t.dataset.sec || t.closest('.sidebar-section')?.querySelector('.sl-text')?.textContent.trim() || '';
-    } else if (t.classList.contains('sidebar-section-label')) {
-      name = t.querySelector('.sl-text')?.textContent.trim() || '';
-    } else if (t.classList.contains('sidebar-search')) { name = 'Rechercher'; }
-    else if (t.classList.contains('sidebar-play')) { name = 'Jouer maintenant'; }
-    else if (t.classList.contains('sidebar-adv-chip')) { name = document.getElementById('sidebar-adv-name')?.textContent.trim() || 'Aventure'; sec = 'Aventure'; }
-    else if (t.classList.contains('sidebar-profile')) { name = document.getElementById('sidebar-pseudo')?.textContent.trim() || 'Profil'; }
+    const name = t.querySelector('.nav-label, .sidebar-profile-name')?.textContent.trim() || t.title;
+    const sec = t.closest('.sidebar-section')?.querySelector('.sl-text')?.textContent.trim() || '';
     if (!name) { _tipOff(); return; }
     const tip = _tipEl();
     tip.innerHTML = (sec ? `<small>${_esc(sec)}</small>` : '') + _esc(name);
@@ -758,15 +800,17 @@ function _initSidebar() {
     const t = e.target.closest('.nav-item[data-navigate],.sidebar-play[data-navigate],.sidebar-sigil[data-navigate]');
     if (!t) return;
     const id = t.dataset.navigate;
-    const reg = _navRegistry();
-    const r = reg[id];
-    if (!r) return;
+    const r = _sidebarPages.get(id);
+    if (!r || !_available(r)) return;
     e.preventDefault();
+    _closePinPicker();
+    _closeProfileMenu();
+    _tipOff();
     const pinned = _readPins().includes(id);
     const c = _ctxEl();
     c.innerHTML = `<div class="sidebar-ctx-head">${_esc(r.label)}</div>
       <button type="button" data-ctx="open"><svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-chevron"/></svg>Ouvrir</button>
-      <button type="button" data-ctx="pin"><svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-${pinned ? 'star-fill' : 'star'}"/></svg>${pinned ? 'Détacher des épinglés' : 'Épingler en haut'}</button>
+      <button type="button" data-ctx="pin"><svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-pin"/></svg>${pinned ? 'Détacher des épinglés' : 'Épingler à gauche'}</button>
       <button type="button" data-ctx="newtab"><svg class="nav-icon" aria-hidden="true"><use href="${ICONS}#icon-layers"/></svg>Ouvrir dans un nouvel onglet</button>`;
     c.classList.add('open');
     c.style.left = Math.min(e.clientX, window.innerWidth - 215) + 'px';
@@ -811,8 +855,7 @@ function _initSidebar() {
     if (to < 0 || from < 0 || to === from) return;
     pins.splice(to, 0, pins.splice(from, 1)[0]);
     _writePins(pins);
-    _renderSidebarPins();
-    _refreshStars(pins);
+    _renderSidebarPins(pins);
   });
 
   // Raccourci « [ » : replie / déplie (hors saisie).
@@ -824,7 +867,7 @@ function _initSidebar() {
       if (!el || getComputedStyle(el).display === 'none') return;
       _toggleRail(); _tipOff();
     } else if (e.key === 'Escape') {
-      _closeProfileMenu(); _closeCtx();
+      _closePinPicker(true); _closeProfileMenu(); _closeCtx();
     }
   });
 
@@ -832,6 +875,7 @@ function _initSidebar() {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('#sidebar-profile') && !e.target.closest('#sidebar-profile-menu')) _closeProfileMenu();
     if (!e.target.closest('#sidebar-ctx')) _closeCtx();
+    if (!e.target.closest('#sidebar-pin-picker,#sidebar-add-pin')) _closePinPicker();
   });
 
   // Rafraîchit l'état de séance malgré l'absence de snapshot (présence qui périme).
