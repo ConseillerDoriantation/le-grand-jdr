@@ -45,6 +45,8 @@ function flashEl(el) {
 // seulement au rechargement).
 function _paintVital(stat, newVal, maxVal) {
   const p = pct(newVal, maxVal);
+  const percent = document.querySelector(stat === 'pvActuel' ? '.ids-vital.pv .ids-percent' : '.ids-vital.pm .ids-percent');
+  if (percent) percent.textContent = p + ' %';
   if (stat === 'pvActuel') {
     const valEl = document.getElementById('pv-val');
     const barEl = document.getElementById('pv-bar');

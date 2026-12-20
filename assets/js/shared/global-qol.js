@@ -211,6 +211,9 @@ function _initRerenderContinuity() {
   document.addEventListener('input', (event) => {
     const field = event.target;
     if (!event.isTrusted || !field?.matches?.('input:not([type="file"]), textarea, [contenteditable="true"]')) return;
+    // Un éditeur qui conserve lui-même ses champs et ses menus ne doit pas
+    // rendre le focus à la saisie précédente après un clic volontaire.
+    if (field.closest('[data-managed-focus]')) return;
     const modal = field.closest('#modal-body');
     const scope = modal || field.closest('#main-content');
     if (!scope) return;

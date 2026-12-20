@@ -68,7 +68,7 @@ function _focusKey(el, root) {
   return index >= 0 ? `focus-index:${index}` : '';
 }
 
-export function captureViewContext(root, { includeWindow = false, includeFocus = false, includeFields = false } = {}) {
+export function captureViewContext(root, { includeWindow = false, includeFocus = false, includeFields = false, includeMenus = false } = {}) {
   if (!root) return null;
   const context = {
     window: includeWindow ? { x: window.scrollX, y: window.scrollY } : null,
@@ -86,6 +86,9 @@ export function captureViewContext(root, { includeWindow = false, includeFocus =
   });
 
   root.querySelectorAll('details').forEach((el, index) => {
+    // Un menu transitoire peut survivre à l'actualisation du même formulaire,
+    // mais pas à un retour sur la page ni à un changement de fiche.
+    if (!includeMenus && el.dataset?.transientMenu !== undefined) return;
     const key = _elementKey(el, 'details') || `details-index:${index}`;
     context.details.push({ key, open: el.open });
   });
@@ -104,7 +107,7 @@ export function captureViewContext(root, { includeWindow = false, includeFocus =
   return context;
 }
 
-export function restoreViewContext(root, context, { includeWindow = false, includeFocus = false, includeFields = false } = {}) {
+export function restoreViewContext(root, context, { includeWindow = false, includeFocus = false, includeFields = false, includeMenus = false } = {}) {
   if (!root || !context) return;
   const keyed = new Map();
   root.querySelectorAll('[data-view-state-key], [data-scroll-key], [id]').forEach((el) => {
@@ -123,7 +126,7 @@ export function restoreViewContext(root, context, { includeWindow = false, inclu
   context.details?.forEach(({ key, open }) => {
     const indexMatch = key.match(/^details-index:(\d+)$/);
     const el = indexMatch ? details[Number(indexMatch[1])] : keyed.get(key);
-    if (el) el.open = Boolean(open);
+    if (el && (includeMenus || el.dataset?.transientMenu === undefined)) el.open = Boolean(open);
   });
 
   if (includeFields) _restoreFieldStates(root, context.fields);

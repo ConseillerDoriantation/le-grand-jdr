@@ -22,6 +22,8 @@ let _renderSheetFn = null;
 let _refreshFn    = null;
 let _syncSheetFn  = null;
 
+export const isSheetOverview = tab => ['apercu', 'apercu-sorts', 'apercu-sac'].includes(tab);
+
 export const charSession = {
   // Appelé par characters.js à chaque rendu de fiche
   set(char, canEdit, tab) { _char = char; _canEdit = canEdit; _tab = tab; },

@@ -18,7 +18,7 @@ test('fiche : identité sans dégradé et réglages du personnage distincts des 
   assert.match(identity, /\.cs-identity \{[^}]*background:none;/);
   assert.doesNotMatch(identity, /gradient\(/);
   assert.match(sidebar, /ids-context[^]*_buildBuildSwitcherHtml\(c, canEdit\)[^]*cs-relay[^]*ids-vitals/);
-  assert.match(source, /class="cs-identity"[^]*id="cs-stats-banner"[^]*id="char-tabs-v3"/);
+  assert.match(source, /class="cs-identity"[^]*id="char-tabs-v3"[^]*class="cs-section-stats"[^]*id="cs-stats-banner"/);
   assert.match(sheetCss, /\.ids-vitals \{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
 });
 
@@ -219,15 +219,28 @@ test('fiche : nouveau titre au fil de la ligne, y compris sans premier titre', (
 });
 
 test('fiche : une surface de défilement commune au bandeau, aux objets et aux sorts', () => {
-  assert.match(sheetCss, /#char-sheet-area #char-tabs-v3 \{\s*position:sticky; top:var\(--cs-tools-height\)/);
+  assert.match(sheetCss, /#char-sheet-area #char-tabs-v3 \{[^}]*position:sticky; top:var\(--cs-tools-height\)/);
   assert.match(sheetCss, /\.iv:not\(\.is-narrow\) \.iv-sheet \{\s*position:sticky/);
   assert.match(sheetCss, /\.cs-grim-sheet \{\s*position:sticky/);
   assert.match(source, /area\?\.closest\('#char-sheet-area'\)\?\.scrollTop/);
-  // Chaque onglet s'ouvre à son propre haut (ou à sa position mémorisée) : plus
-  // de défilement automatique vers le bas pour épingler la barre d'onglets.
+  // Une ouverture directe part du haut ; un changement depuis la barre
+  // épinglée garde l’identité masquée et respecte la position mémorisée.
   assert.match(source, /const target = scrollTop \?\? 0/);
   assert.match(source, /scroller\.scrollTop = target/);
+  assert.match(source, /depth:Math\.max\(0, top - dock\)/);
+  assert.match(source, /_restoreTabScroll\(saved\?\.depth \? dock \+ saved\.depth : start, true\)/);
   assert.match(source, /_smallSheet\.matches \? ':small'/);
+});
+
+test('onglets de fiche : huit accès directs, sur deux lignes suivant la largeur réellement disponible', () => {
+  const tabs = source.slice(source.indexOf('function _buildTabsHtml'), source.indexOf('const _identityNumber'));
+  assert.deepEqual([...tabs.matchAll(/\{ k: '([^']+)'/g)].map(m => m[1]),
+    ['apercu','combat','capacites','sorts','inv','compte','journal','profil']);
+  assert.match(tabs, /role="tab"[^]*aria-selected=[^]*aria-controls="char-tab-content"[^]*tabindex=/);
+  assert.match(sheetCss, /#char-sheet-area #char-tabs-v3 \{[^}]*grid-template-columns:repeat\(8,minmax\(0,\d+px\)\)/);
+  assert.match(sheetCss, /@container character-sheet [^{]*\{[^@]*#char-tabs-v3 \{ grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
+  assert.doesNotMatch(sheetCss, /\.tab-v3 \{ grid-row:1/);
+  assert.match(source, /next\.focus\(\{ preventScroll:true \}\); showCharTab/);
 });
 
 test('les builds se créent, changent et se suppriment depuis la fiche sans modale', () => {

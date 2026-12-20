@@ -23,6 +23,20 @@ function fakeField({
   };
 }
 
+test('les menus temporaires restent ouverts sur la même fiche, jamais après navigation', () => {
+  const menu = { dataset:{ transientMenu:'' }, open:true };
+  const normal = { dataset:{}, open:true };
+  const root = { querySelectorAll:selector => selector === 'details' ? [menu, normal] : [] };
+  const same = captureViewContext(root, { includeMenus:true });
+  assert.equal(captureViewContext(root).details.length, 1);
+  menu.open = normal.open = false;
+  restoreViewContext(root, same);
+  assert.equal(menu.open, false);
+  assert.equal(normal.open, true);
+  restoreViewContext(root, same, { includeMenus:true });
+  assert.equal(menu.open, true);
+});
+
 function fakeRoot(fields) {
   return {
     querySelectorAll(selector) {
