@@ -25,9 +25,9 @@ export function sameCharacterData(before, after) {
 // centaines de Ko : les comparer sans recréer de chaînes JSON par fiche.
 const VISUAL_FIELDS = [
   // Le droit de glisser et ses écouteurs sont fixés à la création du pion.
-  'uid','controlDelegates','controlRelayUid',
+  'uid','controlDelegates','controlRelayUid','activeBuildId',
   'nom','photoURL','photo','avatar','imageUrl','portraitUrl','activePortraitId',
-  'hp','pv','pvBase','pm','pmCurrent','pmBase','niveau','stats','statsBonus',
+  'hp','pv','pvBase','pm','pmActuel','pmCurrent','pmBase','garde','niveau','stats','statsBonus',
   'equipement','bonusAttaque','attack','ca','vitesse',
 ];
 function selectedPortrait(entity) {
@@ -35,11 +35,29 @@ function selectedPortrait(entity) {
     ? entity.portraits.find(p => p?.id === entity.activePortraitId)?.imageUrl : null;
 }
 
+// Une édition du nom ou de l'ordre doit aussi mettre à jour le sélecteur,
+// sans comparer les équipements ni les photos des builds inactifs.
+function buildMenuChanged(before, after) {
+  if (before === after) return false;
+  const a = Array.isArray(before) ? before : [];
+  const b = Array.isArray(after) ? after : [];
+  return a.length !== b.length || a.some((v,i) =>
+    v?.id !== b[i]?.id || v?.name !== b[i]?.name || v?.nom !== b[i]?.nom);
+}
+
 export function tokenVisualChanged(before, after) {
   if (before === after) return false;
   if (!before || !after) return true;
   return VISUAL_FIELDS.some(field => !sameField(before[field],after[field])) ||
-    selectedPortrait(before) !== selectedPortrait(after);
+    selectedPortrait(before) !== selectedPortrait(after) || buildMenuChanged(before.builds, after.builds);
+}
+
+// Le sac, les sorts et la bourse peuvent modifier les choix et leurs coûts
+// sans changer l'aspect du pion. Uniquement pour la palette ouverte.
+const ACTION_FIELDS = ['inventaire','deck_sorts','sort_cats','compte','or','sorts','attaques','capacites'];
+export function actionSourceChanged(before, after) {
+  return tokenVisualChanged(before, after) ||
+    ACTION_FIELDS.some(field => !sameField(before?.[field], after?.[field]));
 }
 
 // Une autre flèche ou la souris peut reprendre un pas non envoyé.

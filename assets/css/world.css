@@ -366,13 +366,7 @@
 .world-atlas .world-section-content table { display:block; overflow-x:auto; }
 .world-atlas .world-section-content :is(pre,table) { max-width:100%; }
 .world-atlas.is-editing .world-sec-head { padding-block-end:3px; }
-.world-atlas .world-editor--rich .ql-editor { font:400 var(--fs-base)/1.73 var(--font-body); }
-.world-atlas .world-editor--rich .ql-editor :is(h2,h3) { font-family:var(--font-body); letter-spacing:-.02em; text-transform:none; margin:1.55em 0 .45em; }
-.world-atlas .world-editor--rich .ql-editor h2 { font-size:1.38em; }
-.world-atlas .world-editor--rich .ql-editor h3 { font-size:1.14em; }
-.world-atlas .world-editor--rich .ql-editor p { margin-block:0 1em; }
 .world-atlas.is-editing .world-section-panel { container-type:normal; }
-.world-atlas .world-editor--rich .rtq-wrap.is-focus .rtq-toolbar { top:0; }
 .world-atlas .world-editor--rich .rtq-wrap.is-focus .ql-editor { max-width:860px; }
 @media (max-width: 640px) {
   .world-atlas.is-editing .world-section-actions { width:100%; justify-content:flex-end; }

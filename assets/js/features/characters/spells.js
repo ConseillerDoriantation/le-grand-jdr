@@ -22,7 +22,7 @@ import {
 } from '../../shared/rune-forge.js';
 import { runeRoutePanel, runeModels, forgePathName } from './rune-view.js';
 import { prepareRuneUpgrade } from '../../shared/rune-upgrade.js';
-import { canManipulateCondition, canWatchCondition, canExtendCondition, enchantRanks, runeConditionRank, runeStateIssue, runeStateNote, runeStateText } from '../../shared/rune-states.js';
+import { canManipulateCondition, canWatchCondition, canExtendCondition, domeStateText, enchantRanks, runeConditionRank, runeStateIssue, runeStateNote, runeStateText } from '../../shared/rune-states.js';
 import { pulseDetails } from '../../shared/rune-pulses.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
 import { lsJson } from '../../shared/local-storage.js';
@@ -1390,6 +1390,10 @@ function _spellEffectChips(s, c) {
 
   // Chips clés pour la ligne compacte
   const chips = [];
+  if (s.runeV2?.effect === 'dome') {
+    const state = _spellConditionMeta(s.runeV2.condition);
+    chips.push({icon:'✦', val:state?.label || 'Dôme béni', color:'#74dfc9', lbl:'Bénédiction de tous les occupants du dôme'});
+  }
   if (isRuneV2(s) && recipeRunes(s).includes('Écho')) chips.push({icon:'↻',val:'Écho 50 %',lbl:'Une fois sur la première cible touchée'});
 
   // ── 1. Dégâts d'impact (offensif, OU Lacération qui frappe toujours) ──
@@ -2039,11 +2043,19 @@ function _runeV2Draft(s, w = _weave) {
   }, w);
 }
 
+// En ajoutant la première Amplification, proposer le dôme dans les deux
+// ordres. Un choix explicite d'enchantement direct avec Amplification reste
+// ensuite prioritaire, notamment à la réouverture des anciennes recettes.
+function _nextRuneEffect(runes, selected = _weave) {
+  const firstArea = selected.effect === 'enchant' && !selected.runes.includes('Amplification') && runes.includes('Amplification');
+  return chooseRuneEffect(runes,firstArea ? 'dome' : selected.effect,getSpellMatricesCache());
+}
+
 // Le prix dépend des mêmes choix que le lancement, pas du nom ni du texte.
 // Ne pas relire la fiche entière sur le survol de chaque rune.
 function _pricingDraft(counts, costResource, hasCore, selected = _weave) {
   const runes = _buildRunesFromCounts(counts);
-  const effect = chooseRuneEffect(runes,selected.effect,getSpellMatricesCache());
+  const effect = _nextRuneEffect(runes,selected);
   return _runeV2Draft({
     noyau:hasCore ? 'core' : '', costResource,
     actionMode:_actionModeEdit,
@@ -2073,8 +2085,8 @@ function _routeIssue(s) {
   if (w.state && !canWatchCondition(w,lookup(w.state))) return 'Cet état empêche le porteur de réagir. Surveille plutôt sa disparition.';
   if (w.condition && !canManipulateCondition(lookup(w.condition),w.effect)) return 'Choisis un état disponible pour ce sort.';
   if (w.effect === 'weaken' && s.afflictionMode === 'etat' && !s.afflictionEtatId) return 'Choisis un état à infliger.';
-  if (w.effect === 'enchant' && !s.enchantEtatId) return 'Choisis un état à transmettre.';
-  const states = w.effect === 'enchant' ? s.enchantEtatIds.map(lookup)
+  if (runeEffect(s)?.enchants && !s.enchantEtatId) return 'Choisis un état à transmettre.';
+  const states = runeEffect(s)?.enchants ? (s.enchantEtatIds || [s.enchantEtatId]).map(lookup)
     : w.effect === 'cleanse' ? [lookup(w.condition)]
       : w.effect === 'weaken' && s.afflictionMode === 'etat' ? [lookup(s.afflictionEtatId)] : [];
   const issue = runeStateIssue(s,states,conditionSpellRunes);
@@ -2104,6 +2116,7 @@ function _pickRoute(effect) {
   const runes = from.length ? [...from,...path.missing] : pathRunes(effect);
   if (runes.length > _forgeLimit()) return;
   const next = runeWeave({ ..._weave,effect,runes });
+  if (effect === 'dome' && !next.condition) next.condition = _domeFromSelection(runes);
   _recordRuneChange({counts:runeRanks(runes),weave:next});
   _forgeHint(null);
   document.getElementById('fc-effects')?.scrollTo({top:0});
@@ -2128,6 +2141,12 @@ function _tuneRoute(el) {
   document.querySelector(`#rv-route [data-field="${key}"]`)?.focus({preventScroll:true});
 }
 
+function _domeFromSelection(runes) {
+  const [id] = _collectEnchantEtatIds();
+  const state = _conditionsLibCache?.find(c => c.id === id);
+  return canManipulateCondition(state,'dome') && conditionSpellRunes(state) === runeRanks(runes).Enchantement ? id : '';
+}
+
 function _applyWeaveSettings() {
   const projection = forgeSpell({actionMode:_actionModeEdit},_weave);
   _sortTypesEdit = new Set(projection.types);
@@ -2149,6 +2168,7 @@ function _routeHelp(s,id) {
     case 'terrain': return `${terrainDuration(s.runeV2)} tours · Délimite les cases, sans dégâts ni soin. Le MJ arbitre l’effet.`;
     case 'wall': return `${terrainDuration(s.runeV2)} tours · Bloque la vue et le passage dans les cases occupées par le mur. Pose sur cases libres.`;
     case 'ground': return `${terrainDuration(s.runeV2)} tours · Une sauvegarde par tour pour chaque occupant, lanceur compris. Sortir annule l’état.`;
+    case 'dome': return `${terrainDuration(s.runeV2)} tours · L’état s’applique sans jet dans la zone, même aux ennemis. Il cesse à la sortie. Amplification agrandit seulement la zone.`;
     case 'strike':
     case 'area': if (!ranks.Puissance) return 'Dégâts de base. Ajoute Puissance pour les augmenter.';
       break;
@@ -2178,8 +2198,9 @@ function _syncRoute(s) {
   const lib = _conditionsLibCache || [];
   const ground = s.runeV2.effect === 'ground' && lib.find(c => c.id === s.runeV2.condition);
   const groundCheck = ground && groundSave(s.runeV2,ground);
+  const dome = s.runeV2.effect === 'dome' && lib.find(c => c.id === s.runeV2.condition);
   const states = {
-    ground:ground && `${statShort(groundCheck.stat)} DD ${groundCheck.dc} · ${ground.desc || ground.label}`,
+    ground:dome ? domeStateText(dome) : ground && `${statShort(groundCheck.stat)} DD ${groundCheck.dc} · ${ground.desc || ground.label}`,
     watch:lib.filter(c => canWatchCondition(s.runeV2,c)).map(c => [c.id,c.label || c.id]),
     alter:lib.filter(c => canManipulateCondition(c,s.runeV2.effect)).map(c => {
       const n = conditionSpellRunes(c);
@@ -2216,7 +2237,7 @@ function _weaveLines(s) {
     }
     if (l.id === 'trig' && path.reaction) l.segment = null;
     if (l.id === 'prot' && ['double','mana'].includes(s.runeV2.effect)) l.override = null;
-    if (l.id === 'prot' && ['heal','mana'].includes(s.runeV2.effect)) l.title = 'Vitalité';
+    if (l.id === 'prot' && ['heal','healEnchant','mana'].includes(s.runeV2.effect)) l.title = 'Vitalité';
     if (l.id === 'amp' && s.runeV2.effect === 'move') l.title = 'Mobilité';
     if (l.id === 'prot' && s.runeV2.effect === 'transfer') l.title = 'Transfusion';
     if (s.runeV2.balance) {
@@ -2372,8 +2393,9 @@ function _applyRunePlan(next) {
   _runeCountsEdit = next.counts;
   if (_weave) {
     const runes = _buildRunesFromCounts(next.counts);
-    const effect = chooseRuneEffect(runes,_weave.effect,getSpellMatricesCache());
-    _weave = next.weave || runeWeave({..._weave,effect,runes});
+    const effect = _nextRuneEffect(runes);
+    const condition = effect === 'dome' && _weave.effect !== 'dome' ? _domeFromSelection(runes) : _weave.condition;
+    _weave = next.weave || runeWeave({..._weave,effect,runes,condition});
     _applyWeaveSettings();
   } else _sortTypesEdit = new Set(next.types);
   if (next.settings) {
@@ -2431,6 +2453,7 @@ function _runeCaption(name,total) {
     if (name === 'Durée') return '+1 tour · 4 tours maximum';
     if (name === 'Protection') return 'Rend la zone infranchissable';
     if (name === 'Affliction') return effect === 'ground' ? '+1 au DD de sauvegarde' : 'Applique un état dans la zone';
+    if (name === 'Enchantement') return effect === 'dome' ? 'Rang selon la bénédiction' : 'Bénit les occupants de la zone';
   }
   if (name === 'Durée' && _runeCountsEdit.Concentration && effect !== 'reserve') return 'Prolonge après rupture du maintien';
   if (path?.seal) {
@@ -2449,7 +2472,7 @@ function _runeCaption(name,total) {
     if (boost[name]) return boost[name];
   }
   if (effect === 'enchant') {
-    const boost = {Chance:'Critique de l’allié',Puissance:'Dégâts accordés',Amplification:'Déplacement accordé'};
+    const boost = {Chance:'Critique de l’allié',Puissance:'Dégâts accordés',Amplification:'Dôme ou bonus de portée / vitesse',Vitalité:'Soigne aussi la cible',Protection:'Protège aussi la cible'};
     if (boost[name]) return boost[name];
   }
   if (name === 'Déclenchement' && path?.reaction) return 'Débloque cette réaction';
@@ -5159,6 +5182,7 @@ function _runeOutcome(s, ctx, paid) {
   const add = (label,value) => { if (value) values.set(label,value); };
   if (runeEffect(s).kind === 'terrain') {
     add('Terrain',forgePathName(s,id => _spellConditionMeta(id)?.label || id));
+    if (w.effect === 'dome') add('Dans la zone',domeStateText(_spellConditionMeta(w.condition)));
     if (w.effect === 'ground') {
       const {stat,dc} = groundSave(w,_spellConditionMeta(w.condition));
       add('Sauvegarde',statShort(stat)+' DD '+dc+' · chaque tour');
@@ -5176,7 +5200,7 @@ function _runeOutcome(s, ctx, paid) {
     return values;
   }
   if (ctx.hit?.value) add('Toucher',ctx.hit.value);
-  if (w.effect === 'enchant') {
+  if (runeEffect(s)?.enchants) {
     (s.enchantEtatIds || []).forEach((id,i) => {
       const state = _spellConditionMeta(id);
       if (state) add(state.label,runeStateText(s,state,i));
@@ -5204,7 +5228,7 @@ function _runeOutcome(s, ctx, paid) {
     if (s.deplacement?.saveStat) add('Sauvegarde',statShort(s.deplacement.saveStat)+' DD '+s.deplacement.saveDC);
     if (s.deplacement?.swap) add('Échange',ctx.deplswap?.value);
   }
-  if (['guard','resist','double'].includes(w.effect)) add(w.effect === 'double' ? 'Sur toi, si tu touches' : 'Protection',ctx.prot?.value);
+  if (['guard','guardEnchant','resist','resistEnchant','double'].includes(w.effect)) add(w.effect === 'double' ? 'Sur toi, si tu touches' : 'Protection',ctx.prot?.value);
   if (w.effect === 'shield') add('Bloque un coup',['','Créature ordinaire','Jusqu’à Élite','Jusqu’à Boss'][ranks.Protection]);
   if (w.effect === 'luck') add('Relance',w.balance ? 'Un échec · garde le meilleur dé. Non cumulable.' : 'Au prochain échec.');
   if (w.effect === 'transfer' || w.effect === 'drain') {
@@ -5257,7 +5281,7 @@ function _forgeCompare(name, delta) {
   };
   if (_weave) {
     const runes = candidate.runes;
-    const effect = chooseRuneEffect(runes,_weave.effect,getSpellMatricesCache());
+    const effect = _nextRuneEffect(runes);
     if (!effect) {
       const paths = runePathsFor(runes,getSpellMatricesCache(),_forgeLimit());
       return paths.length ? `${name} : ${paths.slice(0,3).map(p => p.path.name).join(' · ')}` : 'Composition vide';
@@ -5304,16 +5328,17 @@ function _runeLock(name) {
     if (!from && runeAddition(_weave,name,getSpellMatricesCache(),_lightCore())?.length === 0) {
       return 'Cette rune changerait la voie choisie.';
     }
-    const effect = chooseRuneEffect(runes,_weave.effect,getSpellMatricesCache());
+    const effect = _nextRuneEffect(runes);
     if (effect === 'cleanse' && name === 'Altération' && counts.Altération) return 'Le rang suit l’état à dissiper.';
-    if (effect === 'enchant') {
+    if (effect === 'dome' && name === 'Enchantement' && counts.Enchantement) return 'Le rang suit la bénédiction choisie.';
+    if (runePath(effect)?.enchants) {
       const states = _collectEnchantEtatIds().map(id => _conditionsLibCache?.find(c => c.id === id));
       const limits = enchantRanks(states,{
         enchantStateDmgFormula:document.getElementById('s-enchant-state-dmg-formula')?.value,
         enchantStateMoveBonus:document.getElementById('s-enchant-state-move-bonus')?.value,
       });
       if ((counts[name] || 0) + 1 > limits[name]) return 'Aucun gain pour les états sélectionnés.';
-      if (['Durée','Concentration'].includes(name) && !states.some(canExtendCondition)) return 'Durée fixe ou état à choisir.';
+      if (runePath(effect).kind !== 'ward' && ['Durée','Concentration'].includes(name) && !states.some(canExtendCondition)) return 'Durée fixe ou état à choisir.';
     }
     if (effect === 'weaken' && document.getElementById('s-affliction-mode')?.value === 'etat') {
       if (name === 'Puissance') return 'Choisis les dégâts par tour pour utiliser Puissance.';
@@ -5787,7 +5812,7 @@ function _updateForecast(s, lines, ctx, facts) {
       impact.echo = true;
       impact.context = 'Première cible, Écho compris. '+impact.context;
     }
-    if (impact && ['mana','heal'].includes(w.effect)) {
+    if (impact && ['mana','heal','healEnchant'].includes(w.effect)) {
       impact.cap = runeRestoreLimit(s,price.pm);
       if (Number.isFinite(impact.cap)) impact.context =
         `${runeTransferOnly(s) ? 'Un autre allié · ' : ''}Plafond : ${impact.cap} ${w.effect === 'mana' ? 'PM' : 'PV'} après réduction.`;

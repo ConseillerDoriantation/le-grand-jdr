@@ -22,10 +22,10 @@ import { _live, _scaledEnchantConditionFields } from './vtt-effective.js';
 import { createSpellJournal, _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _vttPickAggroHolder, etatResistanceEntry } from './vtt-conditions.js';
 import { applyStatsDelta, healStatsDelta } from '../../shared/stats.js';
-import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _savingThrowRollMode, _rollDiceDetailed, _setHp, _resolvedTokenHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
+import { CONDITION_BY_ID, _STAT_SHORT, _buffShared, _consumeLuckyReroll, _savingThrowRollMode, _rollDiceDetailed, _setHp, _resolvedTokenHp, _tokenStatMod, _vttPatchTokenOptimistically, _vttConditionsBeforeStateApplication, _vttBreakConcentrationEffects, _vttLogSourceFields, _vttLogTargetFields, _vttLogSingleTargetFields, _beastLegendaryResistSave } from './vtt.js';
 
 /** Applique les buffs d'enchantement (mode Dégâts arme OU mode État sur allié). */
-export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
+export async function _vttApplyEnchantBuffs(srcId, targetIds, opt, write = updateDoc) {
   const element = enchantmentType(VS.damageTypes, opt.enchantElement || opt.mods?.enchantArmeDmg?.element);
   // Même support que l'effet : aucun minuteur, document ou nettoyage supplémentaire.
   const infusion = element ? { enchantElement:element.id, appliedAt:Date.now() } : {};
@@ -45,11 +45,12 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
     const previous = Object.fromEntries(Object.keys(patch).map(key => [key, td[key] || []]));
     _vttPatchTokenOptimistically(tid, patch);
     try {
-      await updateDoc(_tokRef(tid), patch);
+      await write(_tokRef(tid), patch);
       saved++;
       return true;
     } catch (error) {
       _vttPatchTokenOptimistically(tid, previous);
+      if (write !== updateDoc) throw error;
       console.error('[VTT] Enchantement non appliqué :', error);
       showNotif("L’enchantement n’a pas pu être appliqué.", 'error');
       return false;
@@ -101,6 +102,7 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
       const td = VS.tokens[tid]?.data; if (!td) return;
       let conds = (td.conditions || []).filter(c => c.source !== opt.label);
       const applied = [];
+      const released = [];
       for (const [idx, etatId] of etatIds.entries()) {
         const prior = conds.find(c => c.id === etatId);
         if (prior) {
@@ -109,7 +111,14 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
           conds = conds.filter(c => c !== prior);
         }
         const lib = CONDITION_BY_ID[etatId];
-        conds = await _vttConditionsBeforeStateApplication({ ...td, id: tid, conditions: conds }, lib);
+        // Avec un soutien combiné, retirer la concentration dans le lot du
+        // sort. Ne libérer ses effets liés qu’une fois le paiement confirmé.
+        if (opt.enchantedSupport && lib.effects?.breakConcentration) {
+          released.push(...conds.filter(c => c.concentrationSpell));
+          conds = conds.filter(c => !c.concentrationSpell);
+        } else if (lib.effects?.breakConcentration) {
+          conds = await _vttConditionsBeforeStateApplication({ ...td, id: tid, conditions: conds }, lib);
+        }
         conds = [...conds, buildCond(etatId, idx)];
         applied.push(CONDITION_BY_ID[etatId]);
       }
@@ -129,6 +138,14 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt) {
       if (grantBuff) keep.push(grantBuff);
       if (grantBuff || keep.length !== buffs.length) patch.buffs = keep;
       if (!await persist(tid, td, patch) || !applied.length) return;
+      for (const cond of released) {
+        try {
+          await _vttBreakConcentrationEffects(tid,cond);
+        } catch (error) {
+          console.warn('[vtt] fin de concentration après enchantement',error);
+          showNotif('Sort appliqué. Vérifie les effets de la concentration interrompue.', 'warning');
+        }
+      }
       const name = _live(td).displayName ?? td.name;
       showNotif(`${applied.map(l => l.icon).join('')} ${name} : ${applied.map(l => l.label).join(', ')}`, 'success');
     }));

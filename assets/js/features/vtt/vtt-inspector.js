@@ -11,16 +11,18 @@ import { isExtra } from './vtt-extras.js';
 import { caChange, defenseCaption } from './vtt-defense.js';
 import { summonExpired, effectRound, effectIsActive, effectTurnsLeft } from './vtt-effect-clock.js';
 import { isInnateEffect } from './vtt-creature-uses.js';
+import { domeStateText } from '../../shared/rune-states.js';
 import { STATE } from '../../core/state.js';
 import { isTurnFinished, canSignalTurn, finishTurnKey } from './vtt-turn-flags.js';
 import { ACTION_KEYS } from './vtt-command-keys.js';
 import { sceneFolders } from './vtt-scene-list.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
 import { _esc, _searchIncludes, plural } from '../../shared/html.js';
+import { textColor } from '../../shared/format.js';
 import { statShort, calcGardeMax, STAT_META } from '../../shared/char-stats.js';
 import { normalizeDiceSkills } from '../../shared/dice-skills.js';
 import { prepareChecks, checkModeLabel } from './vtt-checks.js';
-import { normalizeCharacterBuilds } from '../../shared/character-builds.js';
+import { buildSelect } from './vtt-builds.js';
 import { getCharacterDelegates } from '../../shared/character-state.js';
 import { hpColor, _STAT_COLOR, _STAT_KEY } from './vtt-constants.js';
 import { getDamageTypeById } from '../../shared/damage-types.js';
@@ -137,24 +139,6 @@ function _wireDestinationSearch(el, previous) {
     box.setSelectionRange(previous.start, previous.end);
   }
   list.scrollTop = previous?.scroll || 0;
-}
-
-function _buildTokenBuildSwitcher(t) {
-  if (!t?.characterId) return '';
-  const c = VS.characters[t.characterId];
-  if (!c) return '';
-  const { builds, activeBuildId } = normalizeCharacterBuilds(c);
-  if (builds.length <= 1) return '';
-  const canSwitch = _canControlToken(t);
-  const buildButtons = builds.map(b =>
-    `<button type="button" class="vtt-ins-build-option ${b.id === activeBuildId ? 'active' : ''}"
-      data-vtt-fn="_vttSwitchCharacterBuild" data-vtt-args="${_esc(t.characterId)}|${_esc(b.id)}"
-      aria-pressed="${b.id === activeBuildId}" ${canSwitch ? '' : 'disabled'}>${_esc(b.name || 'Build')}</button>`
-  ).join('');
-  return `<section class="vtt-ins-drawer-section vtt-ins-build-section">
-    <div class="vtt-ins-section-heading"><span>Build actif</span></div>
-    <div class="vtt-ins-build-switch" role="group" aria-label="Build actif">${buildButtons}</div>
-  </section>`;
 }
 
 export function _renderInspectorSoon() {
@@ -342,8 +326,8 @@ function _moveReadout(t, base = 6) {
   const combat = !!VS.session?.combat?.active;
   const max = combat ? base + (t.bonusMvt || 0) : base;
   const left = Math.max(0, max - (t.movedCells || 0));
-  const color = left === 0 ? '#f87171' : left <= 2 ? '#f59e0b' : '#4ade80';
-  return `<b${combat ? ` style="color:${color}"` : ''}>${combat ? `${left}<small>/${max}</small>` : max}${_manualBadge(t,'vitesse')}</b><em>Dépl.</em>`;
+  const color = textColor(left === 0 ? '#f87171' : left <= 2 ? '#f59e0b' : '#4ade80');
+  return `${combat ? _insIcon('move') : ''}<b${combat ? ` style="color:${color}"` : ''}>${combat ? `${left}<small>/${max}</small>` : max}${_manualBadge(t,'vitesse')}</b><em>${combat ? 'cases' : 'Dépl.'}</em>`;
 }
 
 // Un pas ne change ni l'identité, ni le lanceur de dés, ni la fiche ouverte.
@@ -352,25 +336,30 @@ export function patchMovementReadout(t) {
   const panel = document.getElementById('vtt-inspector');
   if (!t || panel?.dataset.tokenId !== t.id || _insTab === 'stats' || VS.selectedMulti.size > 1) return false;
   const value = panel.querySelector('.vtt-fiche-readouts > span:first-child');
-  const controls = panel.querySelector('.vtt-turn-state');
+  const controls = panel.querySelector('.vtt-turn-controls .vtt-turn-state');
   if (!value || !!controls !== !!VS.session?.combat?.active || !_canControlToken(t)) return false;
   if (!controls) return true;
   value.innerHTML = _moveReadout(t, _live(t).displayMovement ?? 6);
   const undo = _canUndoMovement(t);
-  if (!!controls.querySelector('button') !== undo) controls.outerHTML = _turnControls(t,undo);
+  if (!!controls.querySelector('[data-vtt-fn="_vttUndoMove"]') !== undo) controls.outerHTML = _moveUndo(t,undo);
   return true;
 }
 
-function _turnControls(token, canUndo) {
-  if (!VS.session?.combat?.active) return '';
-  const flag = (field, label) => {
+function _moveUndo(token, canUndo) {
+  return `<div class="vtt-turn-state"${canUndo ? '' : ' hidden'}>
+    ${canUndo ? `<button type="button" data-vtt-fn="_vttUndoMove" data-vtt-args="${_esc(token.id)}" title="Annuler mon déplacement" aria-label="Annuler mon déplacement">${_insIcon('undo')}</button>` : ''}
+  </div>`;
+}
+
+function _turnFilters(token) {
+  const flag = (field, kind, label) => {
     const used = !!token[field];
-    const hint = label + (used ? ' utilisée' : ' disponible');
-    return `<span class="${used ? 'spent' : ''}" title="${hint}" aria-label="${hint}"><i></i>${label}</span>`;
+    const hint = `Filtrer : ${kind === 'bonus' ? 'Action bonus' : label} · ${used ? 'utilisée' : 'disponible'}`;
+    return `<button type="button" class="vtt-turn-filter" data-vtt-fn="_vttActBarCat" data-vtt-args="${_esc(token.id)}|${kind}"
+      title="${hint}" aria-label="${hint}"><span class="${used ? 'spent' : ''}"><i></i>${label}</span></button>`;
   };
   return `<div class="vtt-turn-state" aria-label="Disponibilité ce tour">
-    ${flag('attackedThisTurn','Action')}${flag('bonusActionThisTurn','Bonus')}${flag('reactionThisTurn','Réaction')}
-    ${canUndo ? `<button type="button" data-vtt-fn="_vttUndoMove" data-vtt-args="${_esc(token.id)}" title="Annuler mon déplacement" aria-label="Annuler mon déplacement">${_insIcon('undo')}</button>` : ''}
+    ${flag('attackedThisTurn','action','Action')}${flag('bonusActionThisTurn','bonus','Bonus')}${flag('reactionThisTurn','reaction','Réaction')}
   </div>`;
 }
 
@@ -393,10 +382,19 @@ function _finishButton(token, name, compact = false) {
 // Attaquer vise directement si le choix est unique. On conserve les
 // contrôles de portée, de ressources, de recharge et de deck du moteur.
 function _actionChoices(token, name, canUndo) {
+  if (VS.session?.combat?.active) {
+    const hint = 'Choisir une action · A : attaquer, S : sorts, O : objets, B : manœuvres';
+    return `<section class="vtt-turn-controls" aria-label="Actions de ${_esc(name)}">
+      ${_moveUndo(token, canUndo)}
+      <button class="vtt-act-open" type="button" data-vtt-fn="_vttActBarCat" data-vtt-args="${_esc(token.id)}|all"
+        title="${hint}" aria-label="Agir · ${_esc(name)}" aria-controls="vtt-action-hud">
+        <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-swords"/></svg>Agir
+      </button>
+    </section>`;
+  }
   const button = (cat, label, icon) => `<button type="button" data-vtt-fn="_vttActBarCat" data-vtt-args="${_esc(token.id)}|${cat}" aria-keyshortcuts="${ACTION_KEYS[cat]}" title="${label} · ${ACTION_KEYS[cat]}" aria-label="${label} · ${_esc(name)}">
     ${_insIcon(icon)}${label}<kbd aria-hidden="true">${ACTION_KEYS[cat]}</kbd></button>`;
   return `<section class="vtt-turn-controls" aria-label="Actions de ${_esc(name)}">
-    ${_turnControls(token, canUndo)}
     <div class="vtt-play-actions">
       ${button('weapons','Attaquer','sword')}
       ${token.characterId || token.npcId ? button('spells','Sorts','wand')
@@ -745,7 +743,6 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   const _ctrl = _canControlToken(t);
   const _inCombat = !!VS.session?.combat?.active;
   const canUndo = _inCombat && _ctrl && _canUndoMovement(t);
-  const buildSwitcherHtml = _insTab === 'stats' ? _buildTokenBuildSwitcher(t) : '';
 
   const search = _manageSendOpen && el.querySelector('.vtt-manage-pages input');
   const previousDestination = search && {
@@ -787,7 +784,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
       const baseMvt = ld.displayMovement ?? 6;   // inclut déjà le buff move_bonus manuel
       const maxMvt  = baseMvt + (t.bonusMvt||0);
       const rem     = _inCombat ? Math.max(0, maxMvt - (t.movedCells||0)) : null;
-      const mvCol   = _inCombat ? (rem===0?'#f87171':rem<=2?'#f59e0b':'#4ade80') : 'var(--text)';
+      const mvCol   = _inCombat ? textColor(rem===0?'#f87171':rem<=2?'#f59e0b':'#4ade80') : 'var(--text)';
       const caVal = ld.caBadge ?? (ld.displayDefense ?? 0);
       const explainedConditions = (terrainToken(t)?.conditions || []).filter(_effectIsActive).map(condition => {
         const lib = CONDITION_BY_ID[condition.id] || {};
@@ -902,7 +899,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
           <button type="button" class="vtt-ins-ghost danger" data-vtt-fn="_vttConditionRemove" data-vtt-args="${t.id}|${index}">${_insIcon('close')}Retirer</button>
         </div>` : '';
       return `<details class="vtt-effect-item tone-${tone}" name="vtt-token-effects" style="--effect-color:${lib.color}">
-        <summary><span class="vtt-effect-icon">${_esc(lib.icon)}</span><span class="vtt-effect-name"><b>${_esc(lib.label)}</b><small><i class="${tone}">${cond.terrain ? 'Sol' : 'État'}</i>${_esc(lib.desc || '')}</small></span>${_duration(remaining, cond.pendingDuration || remaining)}</summary>
+        <summary><span class="vtt-effect-icon">${_esc(lib.icon)}</span><span class="vtt-effect-name"><b>${_esc(lib.label)}</b><small><i class="${tone}">${cond.dome ? 'Dôme' : cond.terrain ? 'Sol' : 'État'}</i>${_esc(cond.dome ? domeStateText(lib) : lib.desc || '')}</small></span>${_duration(remaining, cond.pendingDuration || remaining)}</summary>
         <div class="vtt-effect-body"><p>${_esc(lib.desc || '')}</p>${cond.source ? `<span>Source : ${_esc(cond.source)}</span>` : ''}${ctrls}</div>
       </details>`;
     }).join('') + _activeBuffs.map(({ buff, index }) => {
@@ -1037,7 +1034,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   const relay = controlRelay(relayCharacter, STATE.adventure, STATE.user?.uid);
   const relayHtml = relay && _insTab === 'stats' ? relaySelector(relayCharacter, STATE.adventure, STATE.user?.uid, { compact: true }) : '';
   const _sections = [
-    { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:relayHtml + turnStatsHtml + coreStatsHtml + buildSwitcherHtml, allowed:_ctrl || (!STATE.isAdmin && t.type === 'enemy' && !!t.beastId) },
+    { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:relayHtml + (_ctrl && _inCombat && _insTab === 'stats' ? _turnFilters(t) : '') + turnStatsHtml + coreStatsHtml, allowed:_ctrl || (!STATE.isAdmin && t.type === 'enemy' && !!t.beastId) },
     { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin || terrainExposure(t).length > 0,
       actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button type="button" class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
     { k:'gerer', title:'Gérer', sub:_esc(ld.displayName ?? t.name), html:_sendPageHtml + (t.type !== 'enemy' ? _delegateHtml : '') + _sourceLinksHtml + _footerHtml, allowed:_canManage },
@@ -1060,7 +1057,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   const shownArmor = `<span class="vtt-current-ca ${caTone}"><b>${_esc(ld.caBadge)}</b>${ld.caAdjustment ? `<small>${caChange(ld.caAdjustment)}</small>` : ''}</span>`;
   const _readouts = _ctrl ? `<button type="button" class="vtt-fiche-readouts${_insTab === 'stats' ? ' active' : ''}" data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}" title="Statistiques du tour">
       <span>${_moveReadout(t,ld.displayMovement ?? 6)}</span>
-      <span title="CA : ${_esc(defenseCaption(ld))}">${shownArmor}<em>CA</em></span>
+      <span title="CA : ${_esc(defenseCaption(ld))}">${_inCombat ? _insIcon('shield') : ''}${shownArmor}<em>CA</em></span>
       <span><b>${_esc(ld.displayRange ?? 1)}${_manualBadge(t,'portee')}</b><em>Portée</em></span>
     </button>` : !STATE.isAdmin && t.type === 'enemy' ? `<button type="button" class="vtt-observed-ca ${caTone}" title="CA estimée : ${_esc(defenseCaption(ld))}" ${t.beastId ? `data-ins-anchor="stats" data-vtt-fn="_vttInsTab" data-vtt-args="stats" aria-expanded="${_insTab === 'stats'}"` : 'disabled'}>
       ${_insIcon('shield')}<span>CA</span>${shownArmor}
@@ -1138,7 +1135,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   const _summary = `<div class="vtt-fiche-id" style="--c:${_camp}">
       <div class="vtt-who-av">${img ? `<img src="${_esc(img)}" alt="">` : `<span>${icon}</span>`}${t.visible === false ? `<i class="vtt-who-hidden" title="Masqué aux joueurs">${_insIcon('eyeoff')}</i>` : ''}</div>
       <div class="vtt-fiche-main">
-        <div class="vtt-who-b">${_ctrl ? `<small class="vtt-actor-label${mismatch ? ' is-other-turn' : ''}" title="${actorLabel}">${actorLabel}</small>` : ''}<span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span>${relay ? `<span class="vtt-relay-label" title="Passer le relais dans Statistiques">${relay.active.mine ? 'À toi' : _esc(relay.active.label)}</span>` : ''}</div>
+        <div class="vtt-who-b">${_ctrl ? `<small class="vtt-actor-label${mismatch ? ' is-other-turn' : ''}" title="${actorLabel}">${actorLabel}</small>` : ''}<span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span>${relay ? `<span class="vtt-relay-label" title="Passer le relais dans Statistiques">${relay.active.mine ? 'À toi' : _esc(relay.active.label)}</span>` : ''}${buildSelect(relayCharacter)}</div>
         <div class="vtt-bars vtt-bars--compact">
           ${_resource('PV', 'points de vie', hp, hpm, Math.round(rat * 100), hpCol)}
           ${(_ctrl && _pm !== null && _pmMax !== null) ? _resource('PM', 'points de mana', _pm, _pmMax, _pmMax > 0 ? Math.round(Math.max(0, _pm) / _pmMax * 100) : 0, '#7b87f5') : ''}
@@ -1151,7 +1148,7 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
 
   el.innerHTML = `
     ${_panelHtml}
-    <div class="vtt-fiche vtt-fiche--compact">
+    <div class="vtt-fiche vtt-fiche--compact${_ctrl && _inCombat ? ' vtt-fiche--duel' : ''}">
       ${_summary}
       ${_tactic ? `<span class="vtt-fiche-actions-separator" aria-hidden="true"></span>${_tactic}` : ''}
       ${(_identitySheetBtn || _creatureAction || _manageButton) ? `<span class="vtt-fiche-actions-separator" aria-hidden="true"></span><div class="vtt-fiche-actions">${_identitySheetBtn}${_creatureAction}${_manageButton}</div>` : ''}

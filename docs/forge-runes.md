@@ -39,8 +39,11 @@ Après **Amplification**, choisis **Zone libre** au lieu de **Frapper en zone** 
 | Zone libre | Amplification | Marquage temporaire. Le MJ arbitre son effet ; rien ne bloque le passage. |
 | Mur | Amplification + Protection | Les cases deviennent infranchissables et opaques pour le brouillard dynamique. Aucun bonus de CA. La pose exige des cases libres. |
 | Sol à état | Amplification + Affliction | Tous les occupants, y compris les alliés et le lanceur, font une sauvegarde. Sur un échec, le malus s’applique tant qu’ils restent dans la zone. |
+| Dôme béni | Amplification + Enchantement | Tous les occupants, lanceur et ennemis compris, bénéficient du même état sans sauvegarde, sauf immunité. Sortir du dôme ou le voir expirer fait perdre le bonus. |
 
-Le tour de pose compte dans les **2 tours** de base. Chaque **Durée** ajoute 1 tour (4 au maximum). **Dispersion** permet une deuxième pose de mur ou de sol, sans chevauchement avec la première. Mur accepte jusqu’à 2 Amplifications, sol jusqu’à 3. Ces sorts n’infligent pas de dégâts, ne soignent pas et n’exigent pas de jet de toucher.
+Le tour de pose compte dans les **2 tours** de base. Chaque **Durée** ajoute 1 tour (4 au maximum). **Dispersion** permet une deuxième pose de mur, de sol ou de dôme, sans chevauchement avec la première. Mur accepte jusqu’à 2 Amplifications ; sol et dôme jusqu’à 3. Ces sorts n’infligent pas de dégâts, ne soignent pas et n’exigent pas de jet de toucher.
+
+Le **Dôme béni** ne consomme pas de charge, contrairement au **Sanctuaire** de soin. Il transmet un seul état bénéfique continu, au rang requis par le catalogue du MJ. Par exemple, Accéléré donne son bonus de déplacement en entrant et le rend à nouveau si l’on revient. Deux dômes identiques ne doublent pas ce bonus. Un enchantement personnel du même nom conserve sa propre durée. Amplification agrandit la zone, sans renforcer l’état ni changer l’élément des attaques. Pour renforcer directement un allié, choisis **Enchanter** avec les mêmes runes.
 
 Le sol utilise la sauvegarde de l’état : **DD 11**, puis +1 par Affliction supplémentaire, jusqu’à 13. Le dé est commun à toutes les zones du même état pour ce pion et ce tour. Entrer à nouveau ne donne pas une seconde chance. Deux sols identiques n’additionnent pas leurs malus : le DD le plus élevé s’applique. Un état déjà présent sur la fiche n’est ni remplacé ni supprimé à la sortie.
 
@@ -50,6 +53,8 @@ Le sol utilise la sauvegarde de l’état : **DD 11**, puis +1 par Affliction su
 
 ### Contrôle et soutien
 
+- **Vitalité + Enchantement** : Soin enchanté soigne et confère l’état choisi. **Protection + Enchantement** : choisis Armure enchantée pour augmenter la CA ou Égide enchantée pour réduire les dégâts de chaque coup.
+- Ces soutiens ciblent une personne, deux avec **Dispersion**. Une seule action, un coût pour la recette complète et un seul jet : sur un 1 naturel, le coût est payé mais aucun des deux effets ne s’applique. **Durée** prolonge les effets persistants, sans répéter le soin. Les limites du don de PV s’appliquent aussi au Soin enchanté.
 - **Lien seul** : Entraide donne l’avantage sur une sauvegarde choisie aux deux partenaires à 3 cases ou moins. **Protection + Lien** : le gardien prend à sa charge 30 % des dégâts, arrondis à l’inférieur, sans tomber sous 1 PV. Le pacte se rompt au-delà de 6 cases.
 - **Ancrage seul** : Stabilité bloque les poussées et attractions, pas le mouvement volontaire. **Mobilité + Ancrage** prépare ton retour à la case de départ ; en ajoutant Lien, c’est un autre allié qui peut utiliser ce passage. La destination doit être libre.
 - **Altération seule** : Dissipation retire un état à l’allié. Le rang requis dépend du coût de l’état. **Altération + Lien** : Renvoi retire un état que tu subis. L’ennemi le reçoit seulement s’il rate sa sauvegarde, pour la durée restante dans la limite de 2 tours. S’il résiste, tu restes libéré. Un état qui t’empêche de lancer le sort ne peut pas être renvoyé.

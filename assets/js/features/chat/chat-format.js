@@ -12,6 +12,7 @@
 //   (le src devenait « <a href= » → 404). Les tests verrouillent cet ordre.
 // ══════════════════════════════════════════════════════════════════════════════
 import { _esc } from '../../shared/html.js';
+import { parseDiceExpression } from '../../shared/dice-expression.js';
 import { createEmoteLookup } from '../../shared/emote-admin.js';
 
 /** URLs http(s) → liens cliquables. À appliquer sur du texte échappé uniquement. */
@@ -70,33 +71,21 @@ export function dayLabel(ms, now = Date.now()) {
  * Retourne null si l'expression est invalide. `rng` injectable (tests).
  */
 export function rollDice(expr, rng = Math.random) {
-  const clean = String(expr || '').trim().toLowerCase().replace(/\s+/g, '');
-  if (!clean || !/^[0-9d+-]+$/.test(clean)) return null;
-  // Opérateur pendant ou doublé (« 1d20+ », « +1d20 », « 1d20++3 ») → faute de
-  // frappe : on refuse plutôt que de lancer silencieusement une expression tronquée.
-  if (/^[+-]|[+-]$|[+-]{2}/.test(clean)) return null;
-  const terms = clean.match(/[+-]?[^+-]+/g); if (!terms) return null;
-  let total = 0; const parts = [];
-  for (let t of terms) {
-    let sign = 1;
-    if (t[0] === '+') t = t.slice(1);
-    else if (t[0] === '-') { sign = -1; t = t.slice(1); }
-    const dm = t.match(/^(\d*)d(\d+)$/);
-    if (dm) {
-      const n = parseInt(dm[1] || '1', 10), faces = parseInt(dm[2], 10);
-      if (!faces || n < 1 || n > 100 || faces > 1000) return null;
-      const rolls = [];
-      for (let i = 0; i < n; i++) rolls.push(1 + Math.floor(rng() * faces));
-      total += sign * rolls.reduce((a, b) => a + b, 0);
-      parts.push({ type: 'dice', label: `${n}d${faces}`, rolls, sign });
-    } else if (/^\d+$/.test(t)) {
-      total += sign * parseInt(t, 10);
-      parts.push({ type: 'mod', value: parseInt(t, 10), sign });
-    } else return null;
-  }
-  return { expr: clean, total, parts };
+  const parsed = parseDiceExpression(expr);
+  if (!parsed) return null;
+  let total = 0;
+  const parts = parsed.terms.map(term => {
+    if (term.type === 'mod') {
+      total += term.sign * term.value;
+      return term;
+    }
+    const { n, faces, sign } = term;
+    const rolls = Array.from({length:n}, () => 1 + Math.floor(rng() * faces));
+    total += sign * rolls.reduce((a,b) => a+b,0);
+    return { type:'dice', label:`${n}d${faces}`, rolls, sign };
+  });
+  return { expr:parsed.expr, total, parts };
 }
-
 /** Carte de rendu d'un jet (total + détail des dés). */
 export function rollCardHtml(roll) {
   const parts = roll?.parts || [];

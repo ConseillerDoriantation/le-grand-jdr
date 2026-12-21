@@ -1,7 +1,7 @@
 // Préparer un brouillon V2 sans modifier le sort original ni le catalogue.
 import { activeRuneCombos, spellActionMode, spellTypes } from './spell-combos.js';
 import { getAfflictionEtatId, getAfflictionMode, getProtectionModes } from './spell-runes.js';
-import { forgeSpell, isRuneV2, runePathsFor } from './rune-forge.js';
+import { forgeSpell, isRuneV2, runePath, runePathsFor } from './rune-forge.js';
 
 export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
   if (!source || isRuneV2(source) || source.designMode === 'classic') return null;
@@ -19,7 +19,8 @@ export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
   let effect = paths[Object.keys(paths).find(id => combos.has(id))];
   if (!effect) {
     if (names.has('Invocation')) effect = 'summon';
-    else if (names.has('Enchantement')) effect = 'enchant';
+    else if (names.has('Enchantement')) effect = modes.has('soin') ? 'healEnchant'
+      : modes.has('ca') ? 'guardEnchant' : modes.has('reduction') ? 'resistEnchant' : 'enchant';
     else if (names.has('Lacération') || (names.has('Affliction') && affliction === 'laceration')) effect = 'lacerate';
     else if (names.has('Affliction')) effect = 'weaken';
     else if (source.ampMode === 'deplacement') effect = 'move';
@@ -32,7 +33,8 @@ export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
     else if (names.has('Puissance') || types.includes('offensif')) effect = 'strike';
   }
 
-  const healing = ['heal','mana','regen'].includes(effect);
+  const healing = ['heal','healEnchant','mana','regen'].includes(effect);
+  const enchants = runePath(effect)?.enchants;
   const mapped = old.map(key => {
     if (key === 'Réaction' || key === 'Action Bonus') return 'Déclenchement';
     if (key === 'Lacération') return 'Affliction';
@@ -42,8 +44,8 @@ export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
     return key;
   });
   const base = { ...source,actionMode:mode };
-  if (effect === 'enchant' && source.enchantMode !== 'etat') {
-    const state = {dmg:'empowered',deplacement:'swift',toucher:'guided'}[source.enchantMode];
+  if (enchants && source.enchantMode !== 'etat') {
+    const state = {dmg:'empowered',deplacement:'swift',toucher:'guided'}[source.enchantMode || 'dmg'];
     if (state) {
       base.enchantMode = 'etat';
       base.enchantEtatId = state;
@@ -58,7 +60,7 @@ export function prepareRuneUpgrade(source,{matrices,light=false} = {}) {
   // toute rune ajoutée, sans modifier la limite de la fiche.
   const path = mapped.length && runePathsFor(mapped,matrices,Infinity,light).find(p => p.id === effect);
   const warnings = [];
-  if (!path || modes.size > 1 || (effect === 'enchant' && base.enchantMode && base.enchantMode !== 'etat')) {
+  if (!path || modes.size > 1 || (enchants && base.enchantMode && base.enchantMode !== 'etat')) {
     effect = '';
     warnings.push('Pas d’équivalent direct. Choisis une nouvelle composition ou reviens à l’original.');
   } else {

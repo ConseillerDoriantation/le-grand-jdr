@@ -32,7 +32,7 @@ import { getRecentCharacterIds, pickRecentCharacters, rememberRecentCharacter } 
 import { openCharacterRecipeBook } from './recipes.js';
 
 import { canControlCharacter, getCharacterById, getVisibleCharacters } from '../shared/character-state.js';
-import { relaySelector } from '../shared/control-relay.js';
+import { controlRelay } from '../shared/control-relay.js';
 import { sheetOverviewHtml, unspentStatPoints, inspectOverview, mountOverview } from './characters/overview.js';
 import { prepared, spellKey } from './characters/overview-spell.js';
 import { openSheetFinder } from './characters/finder.js';
@@ -461,12 +461,14 @@ document.addEventListener('focusout', (event) => {
 // ══════════════════════════════════════════════
 // SÉLECTION
 // ══════════════════════════════════════════════
-function selectChar(id, el) {
+function selectChar(id) {
   _closeCharPicker();
-  document.querySelectorAll('#char-pills .char-pill').forEach(p=>p.classList.toggle('active', p.dataset.charid === id));
-  if (el) el.classList.add('active');
-  const c = STATE.characters.find(x=>x.id===id);
-  if (c) { STATE.activeChar=c; renderCharSheet(c, charSession.getCurrentCharTab()||'carac'); }
+  const c = getCharacterById(id, null);
+  if (!c || !canControlCharacter(c)) {
+    showNotif('Cette fiche n’est plus disponible.', 'error');
+    return;
+  }
+  renderCharSheet(c, charSession.getCurrentCharTab() || 'apercu');
 }
 
 function _adminOwnerKey(c = {}) {
@@ -543,7 +545,8 @@ function _auraStyleVars(c) {
 }
 // Réapplique les variables d'aura en direct (sans re-render complet) + états actifs du picker.
 function _applyAuraVars(c) {
-  const root = document.querySelector('.cs-v3');
+  if (charSession.getCurrentChar()?.id !== c.id) return;
+  const root = document.querySelector('#char-sheet-area .cs-v3');
   if (root) {
     const v = _auraVars(_auraHex(c));
     root.style.setProperty('--aura',        v.aura);
@@ -559,9 +562,17 @@ function _applyAuraVars(c) {
   document.querySelectorAll('.aura-dot:not(.aura-dot--custom)').forEach(d =>
     d.classList.toggle('active', !isCustom && d.dataset.auraKey === (c.aura || 'blue')));
   document.querySelector('.aura-dot--custom')?.classList.toggle('active', isCustom);
-  document.querySelectorAll('.ids-dot:not(.custom)').forEach(dot =>
-    dot.classList.toggle('active', !isCustom && dot.dataset.auraKey === (c.aura || 'blue')));
-  document.querySelector('.ids-dot.custom')?.classList.toggle('active', isCustom);
+  document.querySelectorAll('.ids-aura button[data-aura-key]').forEach(dot => {
+    const active = !isCustom && dot.dataset.auraKey === (c.aura || 'blue');
+    dot.classList.toggle('active', active);
+    dot.setAttribute('aria-pressed', String(active));
+  });
+  const custom = document.querySelector('.ids-aura .ids-dot.custom');
+  if (custom) {
+    custom.classList.toggle('active', isCustom);
+    custom.style.setProperty('--dot-c', _auraHex(c));
+    custom.querySelector('input').value = _auraHex(c);
+  }
 }
 
 // Raccourcis du bandeau : les dernières fiches ouvertes, hors fiche affichée.
@@ -638,6 +649,7 @@ function _charRosterHtml(activeCharId, canCreate) {
       <input type="search" class="cs-charpick-search" placeholder="Filtrer : nom, classe, joueur…" data-input="charPickSearch" data-no-persist-view aria-label="Filtrer les personnages" autocomplete="off" spellcheck="false" enterkeyhint="go">
       <span class="cs-roster-count" data-total="${chars.length}" role="status">${_rosterCountLabel(chars.length, chars.length)}</span>
       ${canCreate ? '<button type="button" class="cs-charpick-new" data-action="createNewChar">＋ Nouveau personnage</button>' : ''}
+      <button type="button" class="cs-roster-close" data-fly-close aria-label="Fermer le sélecteur">×</button>
     </div>
     <div class="cs-roster-groups">${groupsHtml}<p class="cs-charpick-empty" hidden>Aucun personnage trouvé.</p></div>`;
 }
@@ -654,20 +666,19 @@ function _buildCharSwitchHtml(cur, canEdit) {
   const shortcuts = [...recents, ...switchable.filter(ch => ch.id !== cur?.id && !recents.includes(ch))]
     .slice(0, STATE.isAdmin ? Math.max(3, recents.length) : RECENT_SWITCH_MAX);
   const recentsHtml = shortcuts.length
-    ? `<div class="cs-charpick-recents" role="group" aria-label="Fiches récentes et raccourcis">
+    ? `<div class="cs-charpick-recents" role="group" aria-label="Fiches récentes et raccourcis" style="--shortcuts:${shortcuts.length}">
       ${shortcuts.map(ch => _charSwitchTileHtml(ch, activeCharId, {
         recent: true, tab, ownerLabel: STATE.isAdmin ? _characterOwnerMeta(ch).label : '',
       })).join('')}
     </div>`
     : '';
   return `<div class="cs-charpick" data-charpick>
-    <button type="button" class="cs-charpick-btn" data-action="toggleCharPicker" aria-haspopup="dialog" aria-expanded="false" aria-controls="cs-roster" title="${_esc(cur?.nom ? `${cur.nom} — Choisir un personnage` : 'Choisir un personnage')}">
+    <button type="button" class="cs-charpick-btn" data-action="toggleCharPicker" aria-haspopup="dialog" aria-expanded="false" aria-controls="cs-roster" aria-label="${_esc(name)} — Changer de personnage" title="${_esc(name)} — Choisir un personnage">
       <span class="cs-pick-current" data-name-size="${_sheetNameSize(name)}"><strong>${_esc(name)}</strong></span>
       <svg class="nav-icon cs-charpick-chev" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
     </button>
     ${recentsHtml}
     ${canEdit ? `<button type="button" class="ids-rename" data-action="sheetRename" title="Renommer le personnage" aria-label="Renommer le personnage"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-pencil"/></svg></button>` : ''}
-    <div class="cs-charpick-menu cs-roster" id="cs-roster" role="dialog" aria-label="Choisir un personnage" hidden></div>
   </div>`;
 }
 
@@ -677,7 +688,7 @@ function _mountSheetShortcuts(side) {
   const toolbar = document.getElementById('cs-sheet-actions');
   const recent = side.querySelector('.cs-charpick-recents');
   toolbar?.querySelector('.cs-charpick-recents')?.remove();
-  if (recent) toolbar?.prepend(recent);
+  if (recent) toolbar?.querySelector('.cs-open-roster')?.after(recent);
 }
 
 function _placeSheetActions() {
@@ -714,26 +725,23 @@ function _mountSheetActions(area) {
 }
 
 function _closeCharPicker({ focusButton = false } = {}) {
-  const btn = document.querySelector('.cs-charpick-btn[aria-expanded="true"]');
-  const menu = document.querySelector('.cs-charpick-menu:not([hidden])');
-  if (menu) { menu.hidden = true; menu.innerHTML = ''; }   // libère les portraits
-  if (btn) {
-    btn.setAttribute('aria-expanded', 'false');
-    if (focusButton) btn.focus({ preventScroll: true });
-  }
-  document.removeEventListener('pointerdown', _onCharPickOutside, true);
-}
-function _onCharPickOutside(e) {
-  if (!e.target.closest('.cs-charpick')) _closeCharPicker();
+  if (currentFlyout()?.id === 'cs-roster') closeFlyout(focusButton);
 }
 function toggleCharPicker(btn) {
-  const menu = btn.parentElement?.querySelector('.cs-charpick-menu');
+  _closeIdentityPopover();
+  // Même liste et mêmes droits depuis le nom et le bandeau de raccourcis.
+  // La fenêtre suit son bouton, y compris si l’identité a défilé hors écran.
+  const trigger = btn.matches('.cs-open-roster') ? '#cs-sheet-actions .cs-open-roster' : '#cs-sidebar .cs-charpick-btn';
+  const menu = toggleSheetFlyout(trigger, {
+    id:'cs-roster', label:'Choisir un personnage',
+    html:`<div class="cs-charpick-menu cs-roster">${_charRosterHtml(charSession.getCurrentChar()?.id, charSession.getCanEditChar())}</div>`,
+  });
   if (!menu) return;
-  if (!menu.hidden) { _closeCharPicker(); return; }
-  menu.classList.remove('is-filtering');
-  menu.innerHTML = _charRosterHtml(charSession.getCurrentChar()?.id, charSession.getCanEditChar());
-  menu.hidden = false;
-  btn.setAttribute('aria-expanded', 'true');
+  menu.classList.add('cs-v3');
+  // La recherche ne doit pas déplacer les portraits ni ses propres boutons.
+  menu.classList.toggle('is-wide', menu.querySelectorAll('.cs-roster-tile').length > 5);
+  menu.addEventListener('error', _onSheetImageError, true);
+  placeFlyout();
   // Si le panneau défile (petit écran), la fiche affichée est visible d'emblée,
   // sans faire défiler la page derrière (ce que ferait scrollIntoView).
   const groups = menu.querySelector('.cs-roster-groups');
@@ -741,7 +749,6 @@ function toggleCharPicker(btn) {
   if (groups && active && groups.scrollHeight > groups.clientHeight) {
     groups.scrollTop = active.offsetTop - (groups.clientHeight - active.offsetHeight) / 2;
   }
-  document.addEventListener('pointerdown', _onCharPickOutside, true);
   // Souris et clavier : on peut taper aussitôt. Écran tactile : pas de clavier
   // virtuel qui viendrait masquer la moitié des portraits.
   if (window.matchMedia?.('(pointer: fine)').matches) {
@@ -820,24 +827,6 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   (next || menu.querySelector('.cs-charpick-search'))?.focus();
 });
-// Un téléphone ne doit pas imposer son choix au plein écran du même compte.
-const _smallSheet = window.matchMedia('(max-width:1100px), (max-height:820px)');
-function _densityKey() { return 'grimorium:compact-sheet:' + STATE.user.uid + (_smallSheet.matches ? ':small' : ''); }
-function _isCompactSheet() { return !!lsJson.get(_densityKey(), _smallSheet.matches); }
-_smallSheet.addEventListener('change', () => {
-  const button = document.querySelector('#cs-sheet-actions .cs-density');
-  if (button && STATE.user) _setSheetDensity(button, _isCompactSheet());
-});
-function _setSheetDensity(btn, compact) {
-  btn.setAttribute('aria-pressed', String(compact));
-  btn.title = _densityLabel(compact);
-  const sheet = document.querySelector('#char-sheet-area .cs-v3');
-  if (sheet) sheet.dataset.compact = String(compact);
-}
-function _densityLabel(compact) {
-  return compact ? 'Déployer le bandeau' : 'Réduire le bandeau';
-}
-
 // Préférence commune aux six lignes de répartition de la fiche.
 function _discoveryKey() {
   return 'grimorium:discovery:' + STATE.user.uid;
@@ -974,22 +963,6 @@ function _identityPopoverHtml(c, canEdit, { xpCur, xpPalier, xpPct }) {
       </div>
     </section>`;
   }
-  if (ui.popover === 'aura') {
-    if (!canEdit) return '';
-    const isCustom = !!c.auraColor;
-    return `<section class="ids-pop ids-pop-look" role="dialog" aria-label="Aura du personnage">
-      <span class="ids-pop-kicker">Aura</span>
-      <p class="ids-aura-help">Couleur de l'anneau d'expérience autour du portrait.</p>
-      <div class="ids-aura">
-        ${Object.entries(AURA_PALETTE).map(([key, color]) => `<button type="button" class="ids-dot${!isCustom && (c.aura || 'blue') === key ? ' active' : ''}"
-          style="--dot-c:${color}" data-aura-key="${key}" data-action="setCharAura" data-id="${c.id}" title="${key}"></button>`).join('')}
-        <label class="ids-dot custom${isCustom ? ' active' : ''}" style="--dot-c:${_auraHex(c)}" title="Couleur personnalisée">
-          <input type="color" value="${_auraHex(c)}" data-change="setCharAuraColor" data-id="${c.id}">
-        </label>
-      </div>
-      ${c.photo ? `<div class="ids-pop-divider"></div><button type="button" class="ids-photo-remove" data-action="delete-character-photo" data-charid="${c.id}">Retirer la photo</button>` : ''}
-    </section>`;
-  }
   const ready = xpPalier > 0 && xpCur >= xpPalier;
   return `<section class="ids-pop ids-pop-xp" role="dialog" aria-label="Progression du personnage">
     <header><b>Progression</b><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
@@ -1020,9 +993,51 @@ const SHEET_GLYPHS = {
 };
 const sheetGlyph = key => `<svg class="ids-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="${SHEET_GLYPHS[key]}"/></svg>`;
 
+// Une seule ligne sous le portrait. La personne qui a la main n'est pas
+// forcément le propriétaire ; le relais n'ajoute aucun droit de contrôle.
+function _sheetController(c,canEdit) {
+  const relay = canEdit && controlRelay(c,STATE.adventure,STATE.user.uid);
+  if (!relay) {
+    if (!STATE.isAdmin) return '';
+    const owner = _characterOwnerMeta(c);
+    return `<button type="button" class="ids-owner" data-action="reassignCharOwner" data-id="${_esc(c.id)}" title="${_esc(owner.label)} · Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>`;
+  }
+  const { active } = relay;
+  const label = `${active.label} a la main · Voir les accès et passer le relais`;
+  return `<button type="button" class="ids-controller" data-action="sheetControl" aria-haspopup="dialog" aria-controls="cs-controllers" aria-expanded="false" aria-label="${_esc(label)}" title="${_esc(label)}">
+    <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg>
+    <span>${active.mine ? 'Toi' : _esc(active.label)}</span>
+    <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
+  </button>`;
+}
+
+function _openSheetControl() {
+  const c = charSession.getCurrentChar();
+  if (!c || !canControlCharacter(c)) return;
+  const relay = controlRelay(c,STATE.adventure,STATE.user.uid);
+  if (!relay) return;
+  _closeIdentityPopover();
+  const people = relay.options.map(person => {
+    const active = person.uid === relay.active.uid;
+    const profile = STATE.adventure?.memberProfiles?.[person.uid];
+    const label = person.label + (person.mine ? ' (toi)' : '');
+    return `<button type="button" class="ids-controller-row" data-action="passCharacterRelay" data-id="${_esc(c.id)}" value="${_esc(person.uid)}" ${active ? 'disabled' : ''}>
+      <img src="${_esc(avatarSrcOf(profile || {}))}" alt="">
+      <span><b>${_esc(label)}</b><small>${person.uid === c.uid ? 'Propriétaire' : 'Délégué'}</small></span>
+      <strong>${active ? 'En jeu' : 'Passer la main'}</strong>
+    </button>`;
+  }).join('');
+  const panel = toggleSheetFlyout('#cs-relay .ids-controller',{
+    id:'cs-controllers', label:'Contrôle du personnage',
+    html:`<header><h3>Contrôle du personnage</h3>${flyClose}</header>${people}
+      <p>Passer la main indique qui joue à la table, sans modifier les accès.</p>
+      ${STATE.isAdmin ? `<button type="button" class="ids-controller-owner" data-action="reassignCharOwner" data-id="${_esc(c.id)}">Changer de propriétaire…</button>` : ''}`,
+  });
+  panel?.querySelector('.ids-controller-owner')?.addEventListener('click', () => closeFlyout());
+}
+
 function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, pmMax, pmPct, xpCur, xpPalier, xpPct, deckActifs, deckFree, deckMax }) {
   _identityStateFor(c);
-  const owner = _characterOwnerMeta(c);
   const lifeStatus = _characterLifeStatus(c);
   const lifeStatusLabel = CHARACTER_LIFE_STATUSES[lifeStatus].label;
   const ready = xpPalier > 0 && xpCur >= xpPalier;
@@ -1038,9 +1053,10 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
       <div class="ids-portrait${ready ? ' is-ready' : ''}${lifeStatus === 'dead' ? ' is-dead' : ''}">
         <svg viewBox="0 0 144 144" aria-label="${xpPct}% d'expérience"><circle class="ids-ring-bg" cx="72" cy="72" r="65"></circle><circle class="ids-ring" cx="72" cy="72" r="65" pathLength="100" stroke-dasharray="${xpPct} ${Math.max(0, 100 - xpPct)}"></circle></svg>
         ${canEdit
-          ? `<button type="button" class="ids-portrait-in is-clickable" data-action="toggleIdentityPopover" data-popover="portraits" data-id="${c.id}" data-character-photo-drop="${c.id}" title="Galerie de portraits — cliquer ou déposer une image" aria-label="Galerie de portraits de ${_esc(c.nom || 'ce personnage')}">${characterPortraitContent(c, { fallbackTag: 'span' })}<span class="ids-portrait-hover">${c.photo ? 'Portraits' : 'Ajouter'}</span></button>`
+          ? `<button type="button" class="ids-portrait-in is-clickable" data-action="toggleIdentityPopover" data-popover="portraits" data-id="${c.id}" data-character-photo-drop="${c.id}" title="Portraits et couleur de l’anneau d’XP — cliquer ou déposer une image" aria-label="Galerie de portraits de ${_esc(c.nom || 'ce personnage')}">${characterPortraitContent(c, { fallbackTag: 'span' })}<span class="ids-portrait-hover">${c.photo ? 'Portraits' : 'Ajouter'}</span></button>`
           : `<div class="ids-portrait-in">${characterPortraitContent(c, { fallbackTag: 'span' })}</div>`}
-        ${canEdit ? `<button type="button" class="ids-portrait-edit ids-aura-button" style="--dot-c:${_auraHex(c)}" data-action="toggleIdentityPopover" data-popover="aura" data-id="${c.id}" title="Modifier la couleur de l’anneau d’expérience" aria-label="Modifier l'aura">${xpPct}%</button>` : `<span class="ids-xp-percent">${xpPct}%</span>`}
+        <button type="button" class="ids-xp-percent" data-action="toggleIdentityPopover" data-popover="xp" data-id="${_esc(c.id)}"
+          aria-haspopup="dialog" aria-label="Progression : ${xpPct} % d’expérience, niveau ${c.niveau || 1}" title="Expérience et niveau">${xpPct}%</button>
       </div>
       <div class="ids-copy">
         ${_buildCharSwitchHtml(c, canEdit)}
@@ -1057,7 +1073,6 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
             <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5l3-3"/></svg>
           </button>` : `<span class="ids-life is-${lifeStatus}" title="État du personnage"><i aria-hidden="true"></i><span>${lifeStatusLabel}</span></span>`}
           ${_buildBuildSwitcherHtml(c, canEdit)}
-          <div id="cs-relay">${canEdit ? relaySelector(c, STATE.adventure, STATE.user.uid) : ''}</div>
         </div>
         <div class="ids-level-row">
           <button type="button" class="ids-xp-line${ready ? ' ready' : ''}" data-action="toggleIdentityPopover" title="Progression · ${_identityNumber(Math.max(0, xpPalier - xpCur))} XP restants" data-popover="xp" data-id="${c.id}">${ready ? `<b>Niveau ${(c.niveau || 1) + 1} prêt</b><span>· gérer</span>` : `<b>${_identityNumber(xpCur)}</b><span>/ ${_identityNumber(xpPalier)} XP</span>`}</button>
@@ -1065,7 +1080,7 @@ function _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, p
         </div>
       </div>
       <div class="ids-top">
-      ${STATE.isAdmin ? `<button type="button" class="ids-owner" data-action="reassignCharOwner" data-id="${c.id}" title="Réassigner ce personnage"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></button>` : `<span class="ids-owner readonly" title="Propriétaire : ${_esc(owner.label)}"><img src="${_esc(owner.avatar)}" alt=""><span>${_esc(owner.label)}</span></span>`}
+        <div id="cs-relay">${_sheetController(c,canEdit)}</div>
         ${canEdit ? `<button type="button" class="ids-favorite${c.isDefault ? ' on' : ''}" data-action="_setDefaultCharacter" data-id="${c.id}" title="Personnage favori" aria-pressed="${!!c.isDefault}" aria-label="Personnage favori"><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${c.isDefault ? 'star-fill' : 'star'}"/></svg></button>` : ''}
       </div>
     </div>
@@ -1187,6 +1202,8 @@ function _buildName(input, c, id = '') {
 }
 
 function _buildPortraitGalleryHtml(c) {
+  const colors = {blue:'Bleu', arcane:'Violet', crimson:'Rose', gold:'Or', emerald:'Émeraude', ember:'Orange'};
+  const isCustom = !!c.auraColor;
   const portraits = getCachedCharacterPortraits(c.id); // null = pas encore chargé
   const current = c.photo || '';
   const atMax = (portraits?.length || 0) >= CHARACTER_PORTRAITS_MAX;
@@ -1204,12 +1221,25 @@ function _buildPortraitGalleryHtml(c) {
             <button type="button" class="ids-gal-del" data-action="removeCharacterPortrait" data-id="${c.id}" data-portrait-id="${_esc(p.id)}" title="Retirer ce portrait" aria-label="Retirer ce portrait">×</button>
           </figure>`;
         }).join('')}</div>`
-      : '<p class="ids-gal-empty">Aucun portrait pour l’instant. Ajoute-en un : clique sur une vignette pour l’équiper, et retrouve-les dans les avatars de ton compte.</p>';
+      : '<p class="ids-gal-empty">Ajoute des portraits pour changer d’apparence en un clic.</p>';
   return `<section class="ids-pop ids-pop-portraits" role="dialog" aria-label="Galerie de portraits">
     <header><div><b>Portraits</b><small>${portraits == null ? '…' : `${portraits.length}/${CHARACTER_PORTRAITS_MAX}`}</small></div><button type="button" data-action="closeIdentityPopover" aria-label="Fermer">×</button></header>
-    ${portraits?.length ? '<p class="ids-gal-hint">Clique = portrait affiché · glisse ⠿ = réordonner · aussi dispo dans les avatars du compte.</p>' : ''}
+    ${portraits?.length ? '<p class="ids-gal-hint">Clique sur un portrait pour l’afficher. Glisse la poignée ⠿ pour les réordonner.</p>' : ''}
     ${body}
-    <button type="button" class="ids-gal-add" data-action="open-character-photo" data-charid="${c.id}"${atMax ? ' disabled title="Galerie pleine : retire un portrait"' : ''}><b>+</b><span>Ajouter un portrait<small>Upload → cadrage</small></span></button>
+    <button type="button" class="ids-gal-add" data-action="open-character-photo" data-charid="${c.id}"${atMax ? ' disabled title="Galerie pleine : retire un portrait"' : ''}><b>+</b><span>Ajouter un portrait<small>Choisir et recadrer une image</small></span></button>
+    ${c.photo ? `<button type="button" class="ids-photo-remove" data-action="delete-character-photo" data-charid="${_esc(c.id)}">Retirer la photo</button>` : ''}
+    <div class="ids-pop-divider"></div>
+    <div class="ids-aura-label">Couleur de l’anneau d’XP</div>
+    <div class="ids-aura" role="group" aria-label="Couleur de l’anneau d’expérience">
+      ${Object.entries(AURA_PALETTE).map(([key,color]) => {
+        const chosen = !isCustom && (c.aura || 'blue') === key;
+        return `<button type="button" class="ids-dot${chosen ? ' active' : ''}" aria-pressed="${chosen}"
+          style="--dot-c:${color}" data-aura-key="${key}" data-action="setCharAura" data-id="${_esc(c.id)}" aria-label="${colors[key]}" title="${colors[key]}"></button>`;
+      }).join('')}
+      <label class="ids-dot custom${isCustom ? ' active' : ''}" style="--dot-c:${_auraHex(c)}" title="Couleur personnalisée">
+        <input type="color" value="${_auraHex(c)}" data-change="setCharAuraColor" data-id="${_esc(c.id)}" aria-label="Couleur personnalisée">
+      </label>
+    </div>
   </section>`;
 }
 
@@ -1346,6 +1376,7 @@ function _rerenderIdentity(c) {
   const next = wrap.firstElementChild;
   current.replaceWith(next);
   _mountSheetShortcuts(next);
+  _syncPopoverButtons(next);
   _syncCalc(c);
   next.scrollTop = scrollTop;
   placeFlyout();
@@ -1355,19 +1386,27 @@ function _removeIdentityPopover() {
   document.getElementById('identity-popover-layer')?.remove();
 }
 
+function _syncPopoverButtons(side) {
+  side?.querySelectorAll('button[data-popover]').forEach(button => {
+    button.setAttribute('aria-expanded', String(button.dataset.popover === _identityUi.popover));
+  });
+}
+
 // (Re)dessine le popover d'identité actuellement ouvert pour `c`, positionné sous
 // son ancre. Séparé de _toggleIdentityPopover pour pouvoir rafraîchir le contenu
 // après un chargement asynchrone (galerie de portraits) sans re-basculer l'état.
 function _paintIdentityPopover(c, btn = null) {
   const ui = _identityStateFor(c);
   const side = document.getElementById('cs-sidebar');
-  side?.querySelector('[data-popover=builds]')?.setAttribute('aria-expanded', String(ui.popover === 'builds'));
+  _syncPopoverButtons(side);
   _removeIdentityPopover();
   if (!ui.popover || !side) return;
   const xpCur = c.exp || 0;
   const xpPalier = calcPalier(c.niveau || 1);
   const layer = document.createElement('div');
   layer.id = 'identity-popover-layer';
+  // Après un ajustement le bouton initial peut avoir été remplacé, pas le panneau.
+  layer.dataset.trigger = btn?.classList[0] || '';
   layer.className = 'cs-v3 ids-pop-layer';
   layer.setAttribute('style', _auraStyleVars(c));
   layer.innerHTML = _identityPopoverHtml(c, canControlCharacter(c), {
@@ -1378,9 +1417,9 @@ function _paintIdentityPopover(c, btn = null) {
   document.body.appendChild(layer);
   requestAnimationFrame(() => {
     const popover = layer.querySelector('.ids-pop');
-    if (!popover) return;
-    const anchorSel = { aura: '.ids-aura-button', status: '.ids-life', builds: '.ids-build', portraits: '.ids-portrait', xp: '.ids-level' }[ui.popover];
-    const preferred = anchorSel && side.querySelector(anchorSel);
+    if (!popover || !layer.isConnected) return;
+    const anchorSel = { status: '.ids-life', builds: '.ids-build', portraits: '.ids-portrait', xp: '.ids-level' }[ui.popover];
+    const preferred = ui.popover === 'xp' && btn?.isConnected ? btn : side.querySelector(anchorSel);
     const anchor = preferred?.offsetWidth ? preferred : btn || side.querySelector('.ids-portrait');
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
@@ -1388,6 +1427,7 @@ function _paintIdentityPopover(c, btn = null) {
     const left = Math.max(halfWidth + 12, Math.min(window.innerWidth - halfWidth - 12, rect.left + rect.width / 2 + 10));
     popover.style.left = `${Math.round(left)}px`;
     popover.style.top = `${Math.round(rect.bottom + 8)}px`;
+    if (ui.popover !== 'builds') popover.style.maxHeight = `${Math.max(108, window.innerHeight - rect.bottom - 20)}px`;
     if (ui.popover === 'builds') {
       const room = window.innerHeight - rect.bottom - 20;
       const below = room >= Math.min(popover.offsetHeight, 280);
@@ -1414,12 +1454,15 @@ function _paintIdentityPopover(c, btn = null) {
         }
       });
     }
-    if (ui.popover === 'xp') layer.querySelector(`#xp-add-input-${CSS.escape(c.id)}`)?.focus({ preventScroll: true });
+    if (ui.popover === 'xp' && !window.matchMedia('(pointer: coarse)').matches) {
+      layer.querySelector(`#xp-add-input-${CSS.escape(c.id)}`)?.focus({ preventScroll: true });
+    }
     if (ui.popover === 'portraits') _initPortraitGallerySortable(c);
   });
 }
 
 function _toggleIdentityPopover(btn) {
+  closeFlyout();
   const c = getCharacterById(btn.dataset.id) || charSession.getCurrentChar();
   if (!c) return;
   const ui = _identityStateFor(c);
@@ -1649,8 +1692,9 @@ async function _setCharacterLifeStatus(el) {
 }
 
 function _closeIdentityPopover() {
-  document.querySelector('[data-popover=builds]')?.setAttribute('aria-expanded', 'false');
+  if (!_identityUi.popover) return;
   _identityUi.popover = null;
+  _syncPopoverButtons(document.getElementById('cs-sidebar'));
   _removeIdentityPopover();
 }
 
@@ -1669,7 +1713,7 @@ function _syncIdentityXpPopover(c) {
   if (head?.children[0]) head.children[0].textContent = `Niveau ${level}`;
   if (head?.children[1]) head.children[1].textContent = `${xpPct}%`;
   popover.querySelector('.ids-xp-track i')?.style.setProperty('width', `${xpPct}%`);
-  const current = popover.querySelector('.ids-xp-current');
+  const current = popover.querySelector('.ids-xp-current, .ids-xp-current-line > b');
   if (current) current.textContent = _identityNumber(xpCur);
   const threshold = popover.querySelector('.ids-xp-current-line > span');
   if (threshold) threshold.textContent = `/ ${_identityNumber(xpPalier)} XP`;
@@ -1682,8 +1726,8 @@ function _syncIdentityXpPopover(c) {
     return;
   }
   if (!levelUp) {
-    const manual = popover.querySelector('.ids-manual-level');
-    manual?.insertAdjacentHTML('beforebegin', `<button type="button" class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}"></button>`);
+    const add = popover.querySelector('.ids-xp-add');
+    add?.insertAdjacentHTML('afterend', `<button type="button" class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}"></button>`);
     levelUp = popover.querySelector('.ids-levelup');
   }
   if (levelUp) levelUp.innerHTML = `Niveau ${level + 1}<small>Garde ${xpCur - xpPalier} XP</small>`;
@@ -1723,7 +1767,8 @@ function _syncSheet(previous, c) {
   }
   if (changed('controlRelayUid') || changed('controlDelegates')) {
     const host = document.getElementById('cs-relay');
-    if (host) host.innerHTML = canEdit ? relaySelector(c, STATE.adventure, STATE.user.uid) : '';
+    if (host) host.innerHTML = _sheetController(c,canEdit);
+    if (currentFlyout()?.id === 'cs-controllers') closeFlyout(true);
   }
 
   if (items || spells || stats) {
@@ -1871,11 +1916,14 @@ function renderCharSheet(c, keepTab) {
   const sidebarHtml = _buildSidebarHtml(c, canEdit, { pvCur, pvMax, pvPct, hpBarCls, pmCur, pmMax, pmPct, xpCur, xpPalier, xpPct, deckActifs, deckFree, deckMax });
   const mainColHtml = _buildMainColHtml(v3Tab);
 
-  const compact = _isCompactSheet();
-  area.innerHTML = `<div class="cs-v3" data-compact="${compact}" style="${_auraStyleVars(c)}">
+  area.innerHTML = `<div class="cs-v3" style="${_auraStyleVars(c)}">
   <div class="cs-top">
     <div class="cs-top-in">
       <div class="cs-top-row" id="cs-sheet-actions">
+        <button type="button" class="cs-open-roster" data-action="toggleCharPicker" aria-haspopup="dialog" aria-expanded="false" aria-controls="cs-roster" aria-label="Toutes les fiches — Changer de personnage" title="Toutes les fiches">
+          <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-users"/></svg>
+          <span class="cs-roster-full">Toutes les fiches</span><span class="cs-roster-short">Fiches</span>
+        </button>
         <button type="button" class="cs-find" data-action="sheetFind" aria-haspopup="dialog" aria-keyshortcuts="/" aria-label="Chercher dans la fiche">
           <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-search"/></svg>
           <span>Chercher dans la fiche…</span><kbd>/</kbd>
@@ -1883,10 +1931,6 @@ function renderCharSheet(c, keepTab) {
         ${canEdit ? `<button type="button" class="ids-expand" data-action="sheetIdentityToggle" aria-expanded="false" aria-controls="cs-sheet-tools" aria-haspopup="dialog" aria-label="Modifier la fiche" title="Identité, titres et export">
           <svg aria-hidden="true" class="nav-icon" viewBox="0 0 24 24"><path d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>Modifier la fiche</span>
         </button>` : ''}
-        <button type="button" class="cs-density" data-action="sheetDensity" aria-pressed="${compact}"
-          title="${_densityLabel(compact)}" aria-label="Bandeau compact" aria-controls="cs-sidebar">
-          <span>Détails</span><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-chevron"/></svg>
-        </button>
       </div>
     </div>
   </div>
@@ -1913,8 +1957,8 @@ function renderCharSheet(c, keepTab) {
   // Le sélecteur conserve l'onglet, mais pas le décalage d'une autre
   // fiche (notamment si sa liste ou un détail était déplié).
   if (previousCharId && previousCharId !== c.id) _restoreTabScroll(0, true);
-  area.onscroll = _trackSheetPosition;
-  _trackSheetPosition({ currentTarget:area });
+  area.onscroll = _fitSheetReader;
+  _fitSheetReader();
   _renderTabV3(v3Tab, c, canEdit);
 
   restoreViewContextAfterRender(area, sheetViewContext, {
@@ -2549,23 +2593,28 @@ async function deleteCharacterBuild(charId, buildId) {
   });
 }
 
-async function setCharAura(charId, aura) {
-  const c = getCharacterById(charId);
-  if (!c) return;
-  c.aura = aura; c.auraColor = null;   // preset choisi → efface la couleur personnalisée
-  document.querySelectorAll('.ids-aura .ids-dot').forEach(dot => dot.classList.toggle('active', dot.dataset.auraKey === aura));
-  document.querySelector('.ids-aura-button')?.style.setProperty('--dot-c', _auraHex(c));
-  await updateInCol('characters', charId, { aura, auraColor: null });
+async function _saveRingColor(charId, changes) {
+  const c = getCharacterById(charId, null);
+  if (!c || !canControlCharacter(c)) return;
+  const previous = { aura:c.aura, auraColor:c.auraColor };
+  Object.assign(c, changes);
   _applyAuraVars(c);
+  try {
+    await updateInCol('characters', charId, changes);
+  } catch (error) {
+    if (Object.keys(changes).every(key => c[key] === changes[key])) {
+      Object.assign(c, previous);
+      _applyAuraVars(c);
+    }
+    console.warn('[personnage] couleur de l’anneau', error);
+    showNotif('Impossible d’enregistrer la couleur de l’anneau.', 'error');
+  }
 }
-async function setCharAuraColor(charId, hex) {
-  const c = getCharacterById(charId);
-  if (!c || !/^#[0-9a-fA-F]{6}$/.test(hex || '')) return;
-  c.auraColor = hex;
-  document.querySelectorAll('.ids-aura .ids-dot').forEach(dot => dot.classList.toggle('active', dot.classList.contains('custom')));
-  document.querySelector('.ids-aura-button')?.style.setProperty('--dot-c', hex);
-  await updateInCol('characters', charId, { auraColor: hex });
-  _applyAuraVars(c);
+function setCharAura(charId, aura) {
+  if (Object.hasOwn(AURA_PALETTE, aura)) return _saveRingColor(charId, { aura, auraColor:null });
+}
+function setCharAuraColor(charId, hex) {
+  if (/^#[0-9a-f]{6}$/i.test(hex || '')) return _saveRingColor(charId, { auraColor:hex });
 }
 
 // En haut de liste, les filtres prennent encore de la place au-dessus de
@@ -2586,17 +2635,6 @@ function _watchSheetReader(panel, tab) {
   _railBounds.observe(panel);
   panel.closest('.cs-v3').querySelectorAll('.cs-identity,.cs-section-stats').forEach(el => _railBounds.observe(el));
   _fitSheetReader();
-}
-
-// La fiche défile nativement : la page sur téléphone, sa surface sur ordinateur.
-function _trackSheetPosition({ currentTarget:area }) {
-  const root = area.firstElementChild;
-  _fitSheetReader();
-  const reading = area.scrollTop > 70;
-  if (!root || root.hasAttribute('data-reading') === reading) return;
-  root.toggleAttribute('data-reading', reading);
-  const control = document.querySelector('#cs-sheet-actions .cs-density');
-  if (control) control.title = reading ? 'Revenir à l’identité' : _densityLabel(root.dataset.compact === 'true');
 }
 
 const _scrollByTab = new Map();
@@ -2870,17 +2908,7 @@ registerCharBlurActions({
 });
 
 registerActions({
-  sheetDensity(btn) {
-    const scroller = document.getElementById('char-sheet-area');
-    if (!scroller) return;
-    if (scroller.scrollTop > 0) {
-      scroller.scrollTop = 0;
-      if (btn.getAttribute('aria-pressed') !== 'true') return;
-    }
-    const compact = btn.getAttribute('aria-pressed') !== 'true';
-    _setSheetDensity(btn, compact);
-    lsJson.set(_densityKey(), compact);
-  },
+  sheetControl: _openSheetControl,
   sheetFind: _findInSheet,
   sheetInspect: btn => inspectOverview(btn, charSession.getCurrentChar(), charSession.getCanEditChar()),
   sheetCloseDetail: btn => inspectOverview(btn, charSession.getCurrentChar(), charSession.getCanEditChar()),
@@ -2936,7 +2964,7 @@ registerActions({
   saveCombatMasteryNote:   (el)     => _saveCombatMasteryNote(el),
   saveCombatMasteryName:   (el)     => _saveCombatMasteryName(el),
   // Sélection
-  selectChar:              (btn)    => selectChar(btn.dataset.id, btn),
+  selectChar:              (btn)    => selectChar(btn.dataset.id),
   createNewChar:           ()       => { _closeCharPicker(); return createNewChar(); },
   toggleCharPicker:        (btn)    => toggleCharPicker(btn),
   charPickSearch:          ()       => _charPickFilter(),
@@ -3165,7 +3193,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape' && _identityUi.popover) {
     e.preventDefault();
+    const trigger = document.getElementById('identity-popover-layer')?.dataset.trigger;
     _closeIdentityPopover();
+    if (trigger) document.querySelector(`#cs-sidebar button.${CSS.escape(trigger)}`)?.focus({ preventScroll:true });
     return;
   }
   const tab = e.target.closest?.('#char-tabs-v3 .tab-v3[role="tab"]');

@@ -645,7 +645,7 @@ export function _renderChatLogImpl(msgs) {
   const filtered = !queryText ? allMsgs : allMsgs.filter(m => foldText([
     m.authorName, m.attackerName, m.defenderName, m.characterName, m.charName, m.tokenName,
     m.optLabel, m.sortLabel, m.rollSkill, m.rollStat, m.rollFormula, m.formula, m.recipeName, m.text,
-    m.casterName, m.targetName, m.castEffect, m.statLabel, rollDistinction(m)?.label,
+    m.casterName, m.targetName, m.castEffect, m.enchantResult, m.statLabel, rollDistinction(m)?.label,
     VS.damageTypes?.find(t => t.id === (m.enchantedElement || m.enchantElement || m.damageTypeId))?.label,
   ].filter(Boolean).join(' ')).includes(queryText));
   const counts = filtered.reduce((acc, message) => {
@@ -911,6 +911,8 @@ export function _renderChatLogImpl(msgs) {
   const _techniqueBadges = message => _techniques(message).map(technique =>
     `<span class="vtt-log-badge vtt-technique-label${technique.triggered === false ? ' is-inactive' : ''}" title="${technique.triggered === false ? 'Déclencheur non rempli' : 'Technique déclenchée'}">${_esc(technique.label)}</span>`
   ).join('');
+  const _healEnchantment = m => m.isHeal && m.enchantResult
+    ? `<div class="vtt-log-body vtt-log-technique-effect"><span class="vtt-log-result-sub"><strong>Enchantement</strong> · ${_esc(m.enchantResult)}</span></div>` : '';
   const _techniqueEffects = message =>
     _techniques(message).filter(technique => technique.triggered !== false && technique.onHitEffect).map(technique =>
       `<div class="vtt-log-body vtt-log-technique-effect"><span class="vtt-log-icon">${_esc(technique.icon || '🎯')}</span><span class="vtt-log-result-sub"><strong>${_esc(technique.label)}</strong> · ${_esc(technique.onHitEffect)}</span></div>`
@@ -1093,7 +1095,7 @@ export function _renderChatLogImpl(msgs) {
     }
     return `<div class="vtt-log vtt-log--${theme} vtt-log--attack-card">
       ${_entry(result, head, bodyHtml, caption, side)}
-      ${!isHeal && isHit ? _techniqueEffects(m) : ''}
+      ${isHeal ? _healEnchantment(m) : isHit ? _techniqueEffects(m) : ''}
       ${sourceImpact(m)}
       ${shieldHtml}
       <div class="vtt-log-footer">
@@ -1370,6 +1372,7 @@ export function _renderChatLogImpl(msgs) {
     return `<div class="vtt-log vtt-log--${theme}">
       ${_entry(result, head, body, isHeal ? (m.isMana ? 'PM' : 'PV') : 'Toucher')}
       <div class="vtt-log-targets">${targets}</div>
+      ${_healEnchantment(m)}
       ${_techniqueEffects(m, m.targets?.some(r => !r.techniqueSplash && r.hit))}
       ${sourceImpact(m)}
       <div class="vtt-log-footer">

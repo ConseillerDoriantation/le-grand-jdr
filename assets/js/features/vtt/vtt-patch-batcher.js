@@ -7,6 +7,8 @@
 // token est relue par chaque client connecté.
 // ══════════════════════════════════════════════════════════════════════════════
 
+import { planTokenEffect } from './vtt-action-effects.js';
+
 export function createPatchBatcher(write) {
   let pending = null;
   return patch => {
@@ -26,7 +28,7 @@ export function createPatchBatcher(write) {
 // Les coûts d'un coup et les jauges de ses cibles sont préparés sans await.
 // Une seule validation du lot : si une fiche refuse l'impact, chaque appelant
 // reçoit le même refus et annule son propre affichage optimiste.
-export function createImpactWriter(createBatch) {
+export function createImpactWriter(createBatch, { playerTokenPath, afterImpact } = {}) {
   let pending = null;
   return (ref, patch) => {
     if (!pending) {
@@ -34,8 +36,14 @@ export function createImpactWriter(createBatch) {
       const committed = Promise.resolve().then(() => {
         pending = null;
         const batch = createBatch();
+        // Un joueur peut se cibler. Ne pas mélanger les champs du tour
+        // et les états sur son pion (deux autorisations distinctes).
+        const self = playerTokenPath && entries.get(playerTokenPath);
+        const plan = self && planTokenEffect(self.data,false);
+        if (plan?.extra) self.data = plan.primary;
         for (const item of entries.values()) batch.update(item.ref, item.data);
-        return batch.commit();
+        const sent = batch.commit();
+        return plan?.extra ? sent.then(() => afterImpact(self.ref,plan.extra)) : sent;
       });
       pending = { entries, committed };
     }

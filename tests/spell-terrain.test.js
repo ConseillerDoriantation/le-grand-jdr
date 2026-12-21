@@ -3,26 +3,26 @@ import assert from 'node:assert/strict';
 import {
   chooseRuneEffect, forgeSpell, groundSave, pathRunes, runeQuote, runeWeaveIssue,
 } from '../assets/js/shared/rune-forge.js';
-import { canManipulateCondition, runeConditionRank } from '../assets/js/shared/rune-states.js';
+import { canManipulateCondition, domeStateText, runeConditionRank } from '../assets/js/shared/rune-states.js';
 import { prepareRuneUpgrade } from '../assets/js/shared/rune-upgrade.js';
 import { calcSpellDuration, calcSpellTargets, getProtectionModes } from '../assets/js/shared/spell-runes.js';
 import { _zoneDims, _zoneCellCount, ZONE_SHAPES } from '../assets/js/shared/spell-zones.js';
 import { forcedMoveDestination, rangeDestination } from '../assets/js/features/vtt/vtt-range-utils.js';
 import { vttWallState } from '../assets/js/features/vtt/vtt-wall-utils.js';
 import {
-  terrainPlacementIssue, terrainCells, terrainScene, terrainBlocked, terrainDice, groundsAt,
+  terrainPlacementIssue, terrainCells, terrainScene, terrainBlocked, terrainDice, groundsAt, withTerrainConditions,
 } from '../assets/js/features/vtt/vtt-terrain.js';
 
 const make = (effect, extra = [], condition = 'slowed') =>
   forgeSpell({targetSelf:true, degats:'3d8', soin:'1d4', zoneW:32, zoneH:32, dureeBase:10, nbCibles:9},
     {effect,runes:[...pathRunes(effect),...extra],condition});
 
-test('Amplification : la zone libre est volontaire et ses deux variantes restent des utilitaires', () => {
+test('Amplification : la zone libre est volontaire et ses variantes restent des utilitaires', () => {
   assert.equal(chooseRuneEffect(['Amplification']),'area');
   assert.equal(chooseRuneEffect(['Amplification'],'heal'),'heal');
   assert.equal(chooseRuneEffect(['Amplification'],'terrain'),'terrain');
-  for (const effect of ['terrain','wall','ground']) {
-    const s = make(effect);
+  for (const effect of ['terrain','wall','ground','dome']) {
+    const s = make(effect,[],effect === 'dome' ? 'guided' : 'slowed');
     assert.equal(chooseRuneEffect(s.runeV2.runes,'terrain'),effect);
     assert.equal(chooseRuneEffect(['Amplification'],effect),'terrain');
     assert.equal(runeWeaveIssue(s),'');
@@ -83,6 +83,69 @@ const wall = {type:'spellzone',terrain:'wall',id:'w',pageId:'p',startRound:4,exp
   x:4.5*cell,y:3.5*cell,w:3*cell,h:cell,shape:'rect'};
 const ground = {...wall,id:'g',terrain:'ground',condition:'slowed',dc:11};
 const scene = (zones,turn=4) => terrainScene(zones,page.id,turn,cell);
+
+test('Dôme : les pions sont autorisés, mais les murs, les poses doubles et les débordements restent interdits', () => {
+  const dome = {...wall,terrain:'dome',condition:'swift'};
+  const place = (zones,existing=[]) => terrainPlacementIssue('dome',zones,page,scene(existing),[{col:4,row:3}],cell);
+  assert.equal(place([dome]),'');
+  assert.equal(place([dome,{...dome,y:5.5*cell}]),'');
+  assert.match(place([dome,dome]),/Sépare/);
+  assert.match(place([dome],[wall]),/mur/);
+  assert.match(place([{...dome,x:cell/2}]),/carte/);
+});
+
+test('Dôme : chevauchement, immunité, sortie et expiration ne modifient jamais la fiche', () => {
+  const dome = {...wall,terrain:'dome',condition:'swift',label:'Bénédiction'};
+  const other = {...dome,id:'b',expiresAtRound:6};
+  const token = {id:'t',pageId:'p',col:2,row:3,conditions:[]};
+  const show = (t,turn=4,affected=true) => withTerrainConditions(t,
+    groundsAt(scene([dome,other],turn),t,{w:2,h:1}).map(zone=>({zone,lib:{id:zone.condition},affected})),turn);
+  assert.equal(show(token,3),token);
+  assert.equal(show(token,4,false),token);
+  assert.equal(show(token).conditions.length,1);
+  assert.equal(show(token).conditions[0].expiresAtRound,6);
+  assert.equal(show({...token,col:1}).conditions.length,0);
+  assert.equal(show(token,7),token);
+  assert.deepEqual(token.conditions,[]);
+  const direct = {...token,conditions:[{id:'swift',expiresAtRound:5,source:'Autre sort'}]};
+  assert.equal(show(direct,5),direct);
+  assert.equal(show(direct,6).conditions.at(-1).dome,true);
+});
+
+test('Dôme : les deux ordres, sans transformer un enchantement direct enregistré', () => {
+  const keys = ['Enchantement','Amplification'];
+  assert.equal(chooseRuneEffect(keys),'dome');
+  assert.equal(chooseRuneEffect([...keys].reverse(),'area'),'dome');
+  assert.equal(chooseRuneEffect(keys,'enchant'),'enchant');
+  const dome = make('dome',[],'swift');
+  assert.ok(runeWeaveIssue(make('dome',[],'')));
+  assert.equal(runeWeaveIssue(dome,{stateCost:()=>1}),'');
+  const ranked = runeConditionRank(dome.runeV2,2);
+  assert.deepEqual(ranked,['Amplification','Enchantement','Enchantement']);
+  const stronger = forgeSpell(dome,{...dome.runeV2,runes:ranked});
+  assert.ok(runeWeaveIssue(dome,{stateCost:()=>2}));
+  assert.ok(runeWeaveIssue(stronger,{stateCost:()=>1}));
+  assert.equal(runeWeaveIssue(stronger,{stateCost:()=>2}),'');
+  assert.deepEqual(runeConditionRank(stronger.runeV2,1),dome.runeV2.runes);
+  assert.equal(runeQuote(dome,()=>5).total,12);
+  assert.equal(runeQuote(forgeSpell({}, {effect:'enchant',runes:keys}),()=>5).total,10);
+  assert.equal(domeStateText({effects:{movementBonus:2}}),'+2 déplacement');
+  assert.equal(domeStateText({effects:{attackAgainstRanged:'dis'}}),'désavantage aux attaques à distance contre la cible');
+});
+
+test('Dôme : un effet bénéfique continu seulement, selon la bibliothèque du MJ', () => {
+  const speed = {spellUsage:{affliction:false,enchantment:true},effects:{movementBonus:2}};
+  assert.equal(canManipulateCondition(speed,'dome'),true);
+  assert.equal(canManipulateCondition(speed,'ground'),false);
+  assert.equal(canManipulateCondition({...speed,spellUsage:{enchantment:false}},'dome'),false);
+  for (const e of [{attackBy:'adv'},{attackAgainstMelee:'dis'},{rangeBonus:1},{critRangeBonus:1},{dmgDealtBonus:'1d4'}]) {
+    assert.ok(canManipulateCondition({effects:e},'dome'));
+  }
+  for (const e of [{breakOnHit:true},{breakOnAttack:true},{consumedByAttackAgainst:true},{consumedByElementHit:true},
+    {movementMod:0},{cantCastSpells:true},{attackBy:'dis'},{breakConcentration:true},{cantAct:true}]) {
+    assert.equal(canManipulateCondition({effects:{...speed.effects,...e}},'dome'),false);
+  }
+});
 
 test('Terrain : chaque masque de la forge est le masque du VTT, y compris les rotations', () => {
   for (const shape of ZONE_SHAPES) for (let rank=1;rank<=4;rank++) {
