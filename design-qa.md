@@ -179,3 +179,43 @@ final result: passed
 - Console normale sans erreur constatée. Seul le scénario de refus volontaire provoque l’erreur simulée de sauvegarde. 2 071 tests passent, analyse JS et contrôles CSS stricts validés. Pas de P0/P1/P2 restant dans le périmètre vérifié. Pas de partie réelle ni de déploiement ; la latence réseau entre deux appareils n’a pas été mesurée.
 
 final result: passed
+
+## Agenda — 21 décembre 2026
+
+**Références et captures**
+
+Les trois propositions retenues ont été comparées à la page réelle avec une aventure fictive, au 21 décembre, en thème nuit. Fichiers locaux sous `.codex/generated_images/019feab6-7fd1-7831-90b7-dc2a5d88446a/` pour les sources et `.codex/visualizations/2026/08/10/019feab6-7fd1-7831-90b7-dc2a5d88446a/verification-grimorium/` pour les captures. Les liens de comparaison nécessitent le serveur local de vérification, pas les fichiers JPEG.
+
+- Accueil MJ, proposition 2 : `exec-ca88865c-5fe8-4a3e-9ff3-e2e4b046b076.png` → `agenda-apercu-seances.jpg`. [Vue entière](http://127.0.0.1:8194/compare?tab=seances&z=.42) · [Séance sélectionnée et présences](http://127.0.0.1:8194/compare?tab=seances&z=.78&x=324&y=200&aw=790&ah=482).
+- Planifier, proposition 3 : `exec-aa21d3fe-cefb-46c5-ba1d-2fc9d5f63173.png` → `agenda-apercu-planning.jpg`. [Vue entière](http://127.0.0.1:8194/compare?tab=planning&z=.42) · [Votes, légende et validation](http://127.0.0.1:8194/compare?tab=planning&z=.74&x=648&y=320&aw=839&ah=699).
+- Calendrier, proposition 1 : `exec-64e70cdf-7512-40ba-a00c-4436ad7b5cbb.png` → `agenda-apercu-calendrier.jpg`. [Vue entière](http://127.0.0.1:8194/compare?tab=calendrier&z=.42) · [Détail du 22 et relance](http://127.0.0.1:8194/compare?tab=calendrier&z=.90&x=970&y=339&aw=517&ah=677).
+- Sources et captures de bureau : 1 487 × 1 058 px, fenêtre de 1 487 × 1 058 px CSS, deviceScaleFactor 1. Pas de changement de densité ; paires affichées à 42 % pour la vue entière, à 74–100 % pour les détails, mêmes échelle et origine de part et d’autre. Capture joueur `agenda-apercu-joueur.jpg` : 390 × 844 px CSS et image, densité 1. Vérifications complémentaires à 320, 1 024 et 1 280 px, thèmes jour et nuit.
+
+**Comparaison visuelle**
+
+- Disposition : fil à gauche, actions des groupes à droite. En planification, liste avec recherche et comparaison alignée à hauteur des portraits. Le calendrier conserve ses sept colonnes et un panneau de détail. Navigation existante plus étroite que sur la référence ; espace rendu au contenu, pas de rail vide. Liserés fins, marges de 31 px à cette largeur, couverture de séance 692 × 212 px, angles de 12 px et ombres discrètes. Le premier écran contient bien les trois séances ou les quatre votes et la décision.
+- Typographie : Inter, system-ui, sans-serif pour les contrôles (texte 15/21,75, 450 ; validation 16 px, 680), Georgia, Times New Roman, serif pour les titres de mission (700, interligne 1,1, approche −0,03 em). Les petites légendes sont plus nettes que sur les références générées. Lissage natif ; retour à la ligne pour les titres, deux lignes et intitulé complet au survol des noms très longs dans la matrice.
+- Couleurs : fonds et textes des thèmes, menthe pour la sélection et la confirmation, violet pour les sondages de l’accueil, ambre pour l’incertitude, rose pour le refus. Libellés et symboles en plus de la couleur. Voile de contraste limité aux couvertures.
+- Images et libellés : logo de l’application, portraits et illustrations fournis par les données ; recadrage proportionnel, sans halo ni étirement. Les missions secondaires et portraits de l’aventure de test diffèrent des maquettes. Sans illustration, aucun bandeau factice. Les mêmes trois dates apparaissent sur les trois écrans. « Calendrier » reste accessible dans les onglets ; modification, retrait et clôture sont conservés sous la décision.
+
+**Constats et corrections**
+
+- P1 — Sur petit écran, la place manquait aux commandes du haut et au comparateur. Onglets compacts, groupes défilants, nom du joueur fixe et déplacement horizontal limité aux dates. Contrôlé avec 12 invités, 11 options et noms longs. Les commandes et la colonne sélectionnée restent accessibles.
+- P1 — Les disponibilités récurrentes et les invitations partielles pouvaient donner une lecture incohérente. Décompte des réponses datées uniquement, invités dédoublonnés par compte, conflit signalé à la place d’une confirmation silencieuse. Essai du 28 en conflit puis confirmation du 26 et annulation. Le 26 ouvert depuis le mois sélectionne le 26 chez le MJ et la réponse correspondante chez le joueur.
+- P2 — Double flèche du sélecteur, messagerie au contact des contrôles, infobulle par-dessus un créneau, « Lundi » et « Aujourd’hui » rognés : une seule flèche, retrait côté messagerie, infobulle suspendue et bords corrigés. Vérification du premier jour à 390 px et des présences mensuelles agrandies. Aucun P0, P1 ou P2 ouvert sur les écrans vérifiés.
+
+**Contrôles et limites**
+
+- [x] Filtrage, accès selon le rôle, création directe, déplacement, conflit, annulation, réponses joueur, relance ciblée, changement de mois et retour à aujourd’hui. Mesures sur données simulées : ni nouvelle lecture en changeant de mois ni abonnement supplémentaire par sondage.
+- [x] Rattachement de compte, simulation locale : 4 invités (1 présent, 1 absent, 2 sans réponse). L’Agenda et l’accueil affichent les mêmes réponses. Les relances du sondage et de la séance ciblent uniquement les 2 comptes actuels sans réponse. Tests automatisés : changement d’invités avant l’envoi, déplacement de date et séparation des lecteurs du résumé MJ.
+- [x] 2 085 tests réussis, analyse JavaScript sans avertissement, variables et tokens CSS stricts validés. Console : message intermittent de MutationObserver sans URL lors des changements de cadre de comparaison ; non reproduit sur les derniers parcours directs MJ et joueur. Aucune erreur attribuée au module Agenda dans ces parcours.
+- [ ] Hors simulation : vérifier la réception de la notification entre deux comptes connectés et la synchronisation avec la campagne réelle. Aucun envoi en production ni changement de règles Firestore pour ces essais.
+
+## Préparation MJ · Accueil et table — 21 décembre 2026
+
+- [x] Campagne locale simulée : ouvrir la table depuis « Préparer », retrouver la scène, modifier la note et les tâches, revenir sur l'accueil. Les deux onglets répercutent les modifications. Au rechargement, les notes restent fermées. Pas de commande ni de texte privé dans la vue du joueur testé.
+- [x] Récupération d'une préparation sans date : copie explicite dans une séance vide du même groupe, original conservé. Changement de groupe dans le volet sans modifier le plateau. Espace et saisie sans changement de tour en combat.
+- [x] Jour et nuit ; mesures de 320 à 1 920 px, aucun débordement horizontal constaté sur les configurations testées. Compteurs de simulation stables pendant les éditions (46 lectures, 3 écritures avant et après). Pas de mesure sur la base de production.
+- [x] 2 092 tests réussis, dont 7 sur la préparation locale ; analyse JavaScript et contrôles CSS stricts validés.
+
+final result: passed

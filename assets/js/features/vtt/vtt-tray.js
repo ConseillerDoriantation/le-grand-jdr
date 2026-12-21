@@ -18,7 +18,7 @@ import { _esc, _searchIncludes, normalizeImageUrl, plural } from '../../shared/h
 import { promptModal } from '../../shared/modal.js';
 import { resolveMapImageUrl } from './vtt-map-library-utils.js';
 import { sceneBackdrop } from './vtt-scene-utils.js';
-import { _sesRef, _pgRef, _tokRef } from './vtt-refs.js';
+import { _sesRef, _pgRef } from './vtt-refs.js';
 import { TYPE_COLOR, hpColor } from './vtt-constants.js';
 import { _live } from './vtt-effective.js';
 import { _showCtxMenu, _tokenEntityKey, _vttPanelError } from './vtt-utils.js';
@@ -33,6 +33,7 @@ import { isExtra } from './vtt-extras.js';
 import { refreshSceneRoster, _insIcon } from './vtt-inspector.js';
 import { sceneRoster, sceneTokenSearch, tokenActiveEffects } from './vtt-token-visual.js';
 import { effectRound } from './vtt-effect-clock.js';
+import { setGroupVisibility } from './vtt-group-actions.js';
 import { isTurnFinished } from './vtt-turn-flags.js';
 import { isTemporarySummonToken, reserveSummonTokens } from './vtt-summon-utils.js';
 import { controlledCharacterTokens, invocableCharacterTokens, onlineTokenPlayerId, tokenPlayerNames } from './vtt-token-control.js';
@@ -214,11 +215,6 @@ export async function _vttRevealPageTokens() {
   if (!STATE.isAdmin || !VS.activePage || !review?.open || review.hidden || _placementView !== 'stage'
       || _traySearch || _distributionFilter !== 'all' || (_stageFilter && _stageFilter !== 'hidden')) return;
   const pageId = VS.activePage.id;
-  const adventureId = STATE.adventure?.id;
-  const stage = VS.stage;
-  const uid = STATE.user?.uid;
-  const stillHere = () => STATE.isAdmin && uid === STATE.user?.uid && adventureId === STATE.adventure?.id
-    && VS.stage === stage && pageId === VS.activePage?.id;
   const ids = review.__hiddenIds || [];
   review.open = false;
   if (!ids.length || ids.some(id => {
@@ -228,39 +224,7 @@ export async function _vttRevealPageTokens() {
     _renderTraySoon();
     return showNotif('Les pions masqués ont changé. Vérifie la liste.', 'info');
   }
-  const setVisible = async (rows, visible) => {
-    const batch = writeBatch(db);
-    rows.forEach(id => batch.update(_tokRef(id), { visible }));
-    await batch.commit();
-  };
-  try {
-    await setVisible(ids, true);
-    if (!stillHere()) return;
-    showNotif(`${plural(ids.length, 'pion')} révélé${ids.length > 1 ? 's' : ''}.`, 'success', {
-      duration:7000,
-      action: {
-        label:'Annuler',
-        onClick:async () => {
-          if (!stillHere()) return showNotif('Scène différente : visibilité inchangée.', 'info');
-          const unchanged = ids.filter(id => {
-            const token = VS.tokens[id]?.data;
-            return token?.pageId === pageId && token.visible === true;
-          });
-          if (!unchanged.length) return showNotif('Aucun pion à masquer sur cette scène.', 'info');
-          try {
-            await setVisible(unchanged, false);
-            showNotif('Visibilité restaurée sur cette scène.', 'info');
-          } catch (error) {
-            console.warn('[vtt] restauration de visibilité',error);
-            showNotif('Impossible de restaurer la visibilité des pions.', 'error');
-          }
-        },
-      },
-    });
-  } catch (error) {
-    console.warn('[vtt] révélation groupée',error);
-    if (stillHere()) showNotif('Impossible de révéler les pions.', 'error');
-  }
+  return setGroupVisibility(ids, true);
 }
 export function _vttBstSearch(v) { _bstSearch = String(v || ''); _renderTraySoon(); }
 export function _vttBstClearSearch() { _bstSearch = ''; _renderTraySoon(); }

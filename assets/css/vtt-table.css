@@ -9,6 +9,113 @@ body:has(#vtt-root) #notif.error { border-left-color:var(--crimson-tx); }
 body:has(#vtt-root) #notif.warning { border-left-color:var(--amber-tx); }
 body:has(#vtt-root) #notif.show button { pointer-events:auto; }
 
+/* Sélection tactique MJ : barre de groupe temporaire, hors du canevas. */
+#vtt-root #vtt-group-actions:not([hidden]) {
+  position:absolute; z-index:25; left:50%; transform:translateX(-50%);
+  bottom:calc(var(--dock-h, 98px) + 10px); max-width:calc(100% - 12px);
+  display:flex; align-items:center; gap:3px; padding:4px;
+  background:var(--surface-1); border:1px solid var(--border-md);
+  border-radius:10px; box-shadow:0 3px 14px #0004; pointer-events:auto;
+}
+#vtt-root .vtt-stage-column:has(#vtt-pocket[aria-expanded=true], #vtt-session-tools.has-open,
+    #vtt-map-tools:not([hidden]), #vtt-placement-bar:not([hidden])) #vtt-group-actions,
+#vtt-root[data-awaiting-scene] #vtt-group-actions { visibility:hidden; pointer-events:none; }
+#vtt-root #vtt-idle-roster .vtt-group-controls {
+  display:flex; flex-wrap:wrap; flex:none; gap:3px; justify-content:center;
+  padding:7px 4px; border-bottom:1px solid var(--rule);
+}
+#vtt-root :is(#vtt-group-actions,.vtt-group-controls) button {
+  display:flex; justify-content:center; align-items:center; gap:6px; flex:none;
+  padding:0 10px; min-height:34px; background:none; color:var(--text); box-shadow:none;
+  border:none; border-radius:6px; font:590 var(--fs-xs)/1.2 var(--font-body); cursor:pointer;
+}
+#vtt-root :is(#vtt-group-actions,.vtt-group-controls) svg { width:16px; height:16px; }
+#vtt-root :is(#vtt-group-actions,.vtt-group-controls) b { color:var(--text-muted); font:inherit; font-variant-numeric:tabular-nums; }
+#vtt-root :is(#vtt-group-actions,.vtt-group-controls) button:disabled { opacity:.42; cursor:default; }
+#vtt-root :is(#vtt-group-actions,.vtt-group-controls) [data-group-cmd="condition"] { color:var(--action-text); background:var(--action-tint); }
+#vtt-root :is(#vtt-group-actions,.vtt-group-controls) button:enabled:is(:hover,:focus-visible) { color:var(--action-text); background:var(--surface-3); }
+@container vtt-map (width < 358px) {
+  #vtt-root :is(#vtt-group-actions,.vtt-group-controls) button { padding:0 7px; gap:4px; }
+  #vtt-root :is(#vtt-group-actions,.vtt-group-controls) button:not([data-group-cmd="condition"]) svg { display:none; }
+}
+@container vtt-map (width < 258px) {
+  #vtt-root #vtt-group-actions:not([hidden]) { flex-wrap:wrap; justify-content:center; width:calc(100% - 14px); }
+}
+@media (width <= 768px) and (height > 540px), (width <= 480px) {
+  #vtt-root #vtt-group-actions:not([hidden]) { bottom:160px; }
+}
+
+/* Un seul réglage d'état, un bilan nominatif qui reste réservé au MJ. */
+body:has(#vtt-group-state) #global-sync-status.is-saved { visibility:hidden; }
+#modal-overlay:has(#vtt-group-state) { align-items:center; justify-content:center; padding:0; }
+#modal-overlay #modal-box:has(#vtt-group-state) {
+  position:relative; inset:auto;
+  width:min(660px, calc(100vw - 24px)); max-width:none; max-height:calc(100dvh - 24px);
+  background:var(--surface-1); padding:0; margin:auto; border-radius:var(--radius);
+}
+#modal-box:has(#vtt-group-state) #modal-body { padding:0; min-height:0; overflow:auto; }
+#modal-box:has(#vtt-group-state) #modal-title { margin:0; padding:14px 18px; border-bottom:1px solid var(--rule); }
+#vtt-group-state {
+  display:grid; grid-template-columns:minmax(0, 40%) minmax(0,1fr);
+  grid-template-rows:clamp(210px,54dvh,412px) auto; color:var(--text);
+  font:500 var(--fs-sm)/1.45 var(--font-body);
+}
+#vtt-group-state [hidden] { display:none; }
+#vtt-group-state .vgs-library {
+  display:flex; flex-direction:column; gap:9px; padding:12px 8px;
+  min-height:0; border-right:1px solid var(--rule); background:var(--surface-sunken);
+}
+#vtt-group-state :is(input, select) {
+  box-sizing:border-box; width:100%; min-width:0; height:34px; margin:0; padding:0 9px;
+  font:500 var(--fs-sm)/1 var(--font-body); text-transform:none; letter-spacing:normal;
+  background:var(--surface-1); color:var(--text); border:1px solid var(--border-md); border-radius:7px;
+}
+#vtt-group-state :is(button,input,select):focus-visible { outline:2px solid var(--action); outline-offset:-2px; }
+#vtt-group-state .vgs-library input { flex:none; }
+#vtt-group-state :is(.vgs-list,.vgs-detail) { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+#vtt-group-state button {
+  display:flex; align-items:center; gap:9px; text-align:left; padding:8px 10px;
+  border:0; box-shadow:none; border-radius:7px; background:none; color:var(--text);
+  cursor:pointer; font:580 var(--fs-sm)/1.3 var(--font-body); text-transform:none; letter-spacing:normal;
+}
+#vtt-group-state .vgs-list button { width:100%; overflow-wrap:anywhere; }
+#vtt-group-state .vgs-list button span { flex:none; width:22px; text-align:center; font-size:var(--fs-base); }
+#vtt-group-state .vgs-list button:hover { background:var(--surface-2); }
+#vtt-group-state .vgs-list [aria-pressed=true] { background:var(--action-tint); color:var(--action-text); }
+#vtt-group-state .vgs-detail { min-width:0; padding:16px; }
+#vtt-group-state .vgs-options { padding-bottom:14px; border-bottom:1px solid var(--rule); margin-bottom:13px; overflow-wrap:anywhere; }
+#vtt-group-state .vgs-options strong { font:660 var(--fs-base)/1.3 var(--font-body); }
+#vtt-group-state :is(small,p,label,.vgs-heading,footer span) {
+  font:500 var(--fs-xs)/1.45 var(--font-body); color:var(--text-muted); letter-spacing:normal; text-transform:none;
+}
+#vtt-group-state p { margin:5px 0 12px; }
+#vtt-group-state label { display:grid; grid-template-columns:1fr minmax(0, 55%); align-items:center; gap:8px; margin:0 0 6px; color:var(--text); }
+#vtt-group-state ul { padding:0; margin:6px 0 0; list-style:none; }
+#vtt-group-state li { display:flex; gap:8px; align-items:center; justify-content:space-between; padding:6px 0; }
+#vtt-group-state li span { overflow-wrap:anywhere; }
+#vtt-group-state li small { flex:none; }
+#vtt-group-state .is-ready small { color:var(--action-text); }
+#vtt-group-state footer {
+  grid-column:1/-1; display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:12px 16px; border-top:1px solid var(--rule);
+}
+#vtt-group-state .vgs-apply { flex:none; padding:10px 14px; background:var(--action); color:var(--on-action); }
+#vtt-group-state .vgs-apply:disabled { background:var(--surface-3); color:var(--text-muted); cursor:default; }
+#vtt-group-state .vgs-apply:enabled:hover { filter:brightness(1.09); }
+@media (width <= 640px) and (height > 480px) {
+  #vtt-group-state { grid-template-columns:minmax(0,1fr); grid-template-rows:min(25dvh,180px) min(40dvh,333px) auto; }
+  #vtt-group-state .vgs-library { border-right:0; border-bottom:1px solid var(--rule); padding:8px; }
+  #vtt-group-state .vgs-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-content:start; }
+  #vtt-group-state .vgs-list button { padding:8px 4px; font-size:var(--fs-xs); gap:5px; }
+  #vtt-group-state :is(.vgs-detail,footer) { padding:10px 12px; }
+}
+@media (height <= 480px) {
+  #modal-box:has(#vtt-group-state) #modal-title { padding:4px 12px; }
+  #vtt-group-state { grid-template-rows:min(59dvh,100dvh - 152px) auto; }
+  #vtt-group-state .vgs-library { padding:6px; gap:4px; }
+  #vtt-group-state :is(.vgs-detail,footer) { padding:6px 10px; }
+}
+
 /* La carte, l’inspecteur et les outils de préparation gardent la même
    géométrie pendant le jeu. Seul le MJ a les deux commandes de préparation. */
 .vtt-roster {
@@ -259,6 +366,51 @@ body:has(#vtt-root) #notif.show button { pointer-events:auto; }
 }
 #vtt-root .vtt-band-panel input:focus { border-color:var(--action); }
 #vtt-root .vtt-band-panel footer { padding-top:11px; border-top:1px solid var(--rule); }
+/* Carnet MJ : le plateau garde sa largeur. Le groupe et la date restent
+   visibles même si les notes sont longues. */
+#vtt-root #vtt-band-panel[data-panel=preparation] {
+  width:min(376px,calc(100% - 12px)); padding:12px 16px 14px;
+}
+#vtt-band-panel .vtp-scope { margin:9px 0 0; }
+#vtt-band-panel .vtp-scope select, #vtt-band-panel #vtp-note {
+  display:block; min-width:0; width:100%; max-width:100%; box-sizing:border-box;
+  background-color:var(--surface-page); color:var(--text); border:1px solid var(--border-md);
+  font:490 13px/1.5 var(--font-body); border-radius:7px;
+}
+#vtt-band-panel .vtp-scope select {
+  min-height:36px; padding-block:6px; padding-left:9px; font-weight:600; text-overflow:ellipsis; cursor:pointer;
+}
+#vtt-root #vtt-band-panel .vtp-scope p { margin:6px 1px 0; }
+#vtt-root #vtt-band-panel .vtp-heading {
+  display:flex; align-items:center; justify-content:space-between; margin:15px 0 6px;
+  font:650 13px/1.4 var(--font-body); color:var(--text);
+}
+#vtt-band-panel .vtp-heading span { font-size:var(--fs-xs); font-variant-numeric:tabular-nums; color:var(--action-text); }
+#vtt-band-panel #vtp-note { min-height:78px; height:clamp(90px,17vh,155px); padding:9px 11px; resize:vertical; }
+#vtt-root #vtt-band-panel[data-panel=preparation] :is(select,textarea,input):focus-visible {
+  outline:2px solid var(--action); outline-offset:1px;
+}
+#vtt-band-panel .vtp-list { overflow:auto; max-height:clamp(100px,23vh,216px); scrollbar-width:thin; }
+#vtt-root #vtt-band-panel .vtp-list label {
+  display:flex; align-items:flex-start; gap:9px; cursor:pointer; padding:7px 4px;
+  font:520 13px/1.45 var(--font-body); border-radius:5px; overflow-wrap:anywhere; color:var(--text);
+}
+#vtt-band-panel .vtp-list label:hover { background:var(--surface-2); }
+#vtt-band-panel .vtp-list input {
+  appearance:auto; flex:none; margin:2px 0 0; width:15px; height:15px; cursor:pointer; accent-color:var(--action);
+}
+#vtt-band-panel .vtp-list input:checked + span { color:var(--text-dim); text-decoration:line-through; }
+#vtt-band-panel .vtp-add { display:flex; gap:6px; margin:8px 0 13px; }
+#vtt-root #vtt-band-panel .vtp-add button:enabled { color:var(--action-text); border-color:var(--action); }
+#vtt-root #vtt-band-panel[data-panel=preparation] footer {
+  justify-content:flex-start; color:var(--text-muted); font-size:var(--fs-xs);
+}
+#vtt-root #vtt-band-panel[data-panel=preparation] footer svg { flex:none; width:15px; height:15px; }
+#vtt-band-panel [data-error] { color:var(--crimson-tx); }
+@container table-head (width < 1250px) {
+  #vtt-band #vtt-preparation { width:32px; padding:0; }
+  #vtt-band #vtt-preparation span { display:none; }
+}
 #vtt-band #vtt-mission svg { width:16px; height:16px; stroke:currentColor; stroke-width:1.75; fill:none; }
 #vtt-band #vtt-mission[aria-expanded=true] { border-color:currentColor; color:var(--action-text); }
 #vtt-root #vtt-band-panel[data-panel=mission] { width:min(386px,calc(100% - 12px)); }

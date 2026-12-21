@@ -436,6 +436,34 @@ function _renderActorTray(activeId) {
   }
 }
 
+// Le pupitre peut rester replié : les commandes de sélection n'occupent
+// alors qu'une ligne, sans ouvrir la liste ni rogner la carte.
+function syncGroupActions() {
+  const bar = document.getElementById('vtt-group-actions');
+  if (!bar) return;
+  const tokens = STATE.isAdmin && VS.activePage && VS.selectedMulti.size > 1
+    ? [...VS.selectedMulti].map(id => VS.tokens[id]?.data).filter(t => t?.pageId === VS.activePage.id)
+    : [];
+  bar.hidden = tokens.length < 2;
+  if (bar.hidden) return;
+  const html = groupButtons(tokens);
+  if (bar._markup !== html) {
+    bar.innerHTML = html;
+    bar._markup = html;
+  }
+}
+
+function groupButtons(tokens) {
+  const hidden = tokens.filter(t => t.visible === false).length;
+  const visible = tokens.length - hidden;
+  const button = (cmd, icon, label, count) => `<button type="button" data-vtt-fn="_vttGroupAction"
+    data-vtt-args="$this" data-group-cmd="${cmd}" ${count === 0 ? 'disabled' : ''}>
+    ${_insIcon(icon)}${label}${count != null ? ` <b>${count}</b>` : ''}</button>`;
+  return button('reveal', 'eye', 'Révéler', hidden)
+    + button('hide', 'eyeoff', 'Masquer', visible)
+    + button('condition', 'plus', 'État');
+}
+
 // Le MJ retrouve et sélectionne n’importe quel pion posé. Un joueur sans
 // sélection ne voit ici que ses propres personnages, jamais le bestiaire du MJ.
 function _sceneRoster(el, multi = false) {
@@ -496,7 +524,9 @@ function _sceneRoster(el, multi = false) {
     <header><h3>${multi ? 'Sélection' : 'Sur la scène'}${count ? `<span>${count}</span>` : ''}</h3>
       ${STATE.isAdmin && page && !multi ? `<button type="button" data-vtt-fn="_vttDistributionToggle">${_insIcon('plus')} Placer</button>` : ''}
     </header>
-    ${multi ? '<p>Déplace un pion pour déplacer la sélection.</p>' : ''}
+    ${multi && STATE.isAdmin && count > 1
+      ? `<div class="vtt-group-controls" role="group" aria-label="Actions sur la sélection">${groupButtons(tokens)}</div>`
+      : multi ? '<p>Déplace un pion pour déplacer la sélection.</p>' : ''}
     ${!count ? `<p>${!page ? 'Aucune scène active.' : STATE.isAdmin ? 'Place les personnages et les créatures sur la carte.' : canInvoke ? 'Place ton personnage sur la carte pour accéder à sa fiche.' : 'Aucun personnage à contrôler sur cette scène.'}</p>` : ''}
     ${canInvoke ? `<button type="button" class="vtt-empty-invoke" data-vtt-fn="_vttInvokeMyToken">${_insIcon('plus')} Placer mon personnage</button>` : ''}
     ${searchable ? '<input type="search" id="vtt-roster-search" autocomplete="off" placeholder="Nom, numéro, joueur…" aria-label="Filtrer les pions de la scène">' : ''}
@@ -575,11 +605,13 @@ function _filterSceneRoster(root, query) {
 }
 
 export function refreshSceneRoster() {
+  syncGroupActions();
   const panel = document.getElementById('vtt-idle-roster');
   if (panel?.parentElement) _sceneRoster(panel.parentElement, VS.selectedMulti.size > 1);
 }
 
 function _syncPocketBar(t) {
+  syncGroupActions();
   const button = document.getElementById('vtt-pocket');
   if (!button) return;
   const multi = VS.selectedMulti.size > 1;

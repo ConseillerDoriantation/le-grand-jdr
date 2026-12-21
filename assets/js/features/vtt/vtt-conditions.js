@@ -10,6 +10,7 @@
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
 import { effectRound, effectTurnsLeft } from './vtt-effect-clock.js';
+import { manualConditionDuration, manualCondition } from './vtt-manual-condition.js';
 import { updateDoc, serverTimestamp } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _esc, plural } from '../../shared/html.js';
@@ -228,26 +229,10 @@ export async function _vttConditionApply(tokenId, condId, element = '') {
     closeModalDirect();
     return;
   }
-  // Durée par défaut : valeur définie sur l'état (defaultDuration), sinon
-  // 2 tours par convention. Ignorée pour les états qui se consomment au 1er coup.
-  const round = effectRound(VS.session?.combat);
-  const isConsumed = !!lib.effects?.consumedByAttackAgainst;
-  const dur = Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0
-    ? lib.defaultDuration
-    : 2;
-  const expiresAtRound = isConsumed ? null : round + dur - 1;
-  const cond = {
-    id: condId,
-    appliedAt: Date.now(),
-    appliedBy: STATE.user?.uid || null,
-    source: '',
-    saveDC: lib.defaultSaveStat ? (lib.defaultDC || 11) : null,
-    saveStat: lib.defaultSaveStat || null,
-    expiresAtRound,
-    ...(isWeak ? { element } : {}),
-    ...(isTaunt ? { aggroTokenId, aggroName } : {}),
-    ...(lib.effects?.dmgDealtMalus ? { dmgDealtMalusFormula: String(lib.effects.dmgDealtMalus) } : {}),
-  };
+  const dur = manualConditionDuration(lib);
+  const cond = manualCondition(lib, {
+    round: effectRound(VS.session?.combat), uid: STATE.user?.uid, element, aggroTokenId, aggroName,
+  });
   const baseConds = (await _vttConditionsBeforeStateApplication({ ...t, id: tokenId }, lib))
     .filter(c => !(isTaunt && c.id === _TAUNT_ID));
   const newConds = [...baseConds, cond];
@@ -261,8 +246,7 @@ export async function _vttConditionApply(tokenId, condId, element = '') {
     showNotif(`Impossible d'appliquer ${label} : ${error?.message || error}`, 'error');
     return;
   }
-  const durLbl = isConsumed ? ' (1 coup)'
-    : expiresAtRound != null ? ` (${dur} tour${dur>1?'s':''})` : '';
+  const durLbl = dur === null ? ' (1 coup)' : ` (${plural(dur, 'tour')})`;
   showNotif(`${lib.icon} ${label} appliqué${durLbl}`, 'success');
   _renderInspectorSoon?.();
 }

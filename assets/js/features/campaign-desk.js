@@ -4,6 +4,7 @@ import { STATE } from '../core/state.js';
 import { saveDoc, mutateInCol, loadCollection, subscribeDoc, batchSaveInCol } from '../data/firestore.js';
 import { _esc as esc, plural } from '../shared/html.js';
 import { lsJson } from '../shared/local-storage.js';
+import { prepChoice, prepScope, previousPrep, readPrep, rememberPrep, updatePrep } from '../shared/campaign-prep.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { dashboardAvailability } from '../shared/global-qol.js';
 import { localDayKey } from '../shared/format.js';
@@ -15,7 +16,7 @@ import { getRouteSub, setRouteSub } from '../shared/route.js';
 import { resolveMapImageUrl } from './vtt/vtt-map-library-utils.js';
 import {
   ATTENDANCE, sessionRoute, sessionKey, campaignMembers, playerScope, attendanceList,
-  pendingRespondents, withReminder, publishedBrief, briefAudience,
+  agendaAccounts, pendingRespondents, withReminder, publishedBrief, briefAudience, briefGroupMembers,
   campaignCalendar, campaignChoices,
 } from '../shared/campaign-session.js';
 
@@ -43,7 +44,6 @@ const button = (action, label, cls = '', opts = '') => `<button type="button" cl
 const nav = (page, label, cls = '', sub = '') => isFeatureEnabled(page)
   ? `<button type="button" class="${cls}" data-navigate="${page}"${sub ? ` data-nav-sub="${esc(sub)}"` : ''}>${label}</button>` : '';
 const image = url => url ? `<img alt="" src="${esc(url)}" decoding="async">` : '';
-const defaultTasks = ['Vérifier la scène de départ', 'Préparer le butin', 'Vérifier les présences'];
 const timeLabel = session => agendaSessionTime(session).replace(':', ' h ');
 const userProfile = () => STATE.profile?.pseudo || STATE.user?.displayName || 'Joueur';
 
@@ -55,14 +55,13 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   const { adventure, user, isAdmin } = STATE;
   const active = () => root.isConnected && STATE.currentPage === 'dashboard'
     && STATE.user?.uid === user.uid && STATE.adventure?.id === adventure.id && STATE.isAdmin === isAdmin;
-  const prefix = `grimorium:desk:${adventure.id}:${user.uid}:`;
+  const prefix = prepScope(adventure.id, user.uid);
   const restoreSelection = () => lastSelection?.scope === prefix ? lastSelection.value : '';
   let c, previewUid = '', selected = restoreSelection(), scenes, loadingScenes = false;
   let brief = null, briefKey = '', cancelBrief, myDoc = null, cancelMine, saving = false;
   let editKey = '';
   let monthOffset = 0, calendarOpen = false;
   let compact = lsJson.get(prefix + 'compact', false) === true;
-  const prep = new Map();
   function routeView(sub = '') {
     if (!sub.startsWith('reprise/')) return sub;
     selected = 'g:' + sub.slice('reprise/'.length);
@@ -75,10 +74,23 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   const repaint = () => { if (active()) schedulePaint(); };
 
   document.addEventListener('app:page-changed', () => {
+    if (self() && c && STATE.isAdmin && STATE.adventure?.id === adventure.id && STATE.user?.uid === user.uid) {
+      rememberPrep(prefix, c.choice, c.choices.map(prepChoice));
+    }
     stop.abort();
     cancelBrief?.();
     cancelMine?.();
   }, { once: true });
+  window.addEventListener('storage', event => {
+    if (!active() || !self() || !c || event.key !== prefix + c.key) return;
+    const updated = readPrep(prefix, c.key);
+    const field = root.querySelector('[data-cp-input="note"]');
+    if (field && field.value === c.prep.note && field.value !== updated.note) field.value = updated.note;
+    const changed = root.querySelector('[data-cp=copyPrep]') || c.prep.scene?.id !== updated.scene?.id
+      || JSON.stringify(c.prep.tasks) !== JSON.stringify(updated.tasks);
+    c.prep = updated;
+    if (changed) repaint();
+  }, { signal });
   document.addEventListener('app:availability-changed', repaint, { signal });
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && c?.panel === 'bastion') repaint();
@@ -126,16 +138,14 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     }
   }
 
-  function readPrep(key) {
-    if (!isAdmin || previewUid) return null;
-    if (!prep.has(key)) {
-      const item = lsJson.get(prefix + key, {});
-      prep.set(key, {
-        tasks: Array.isArray(item?.tasks) ? item.tasks : defaultTasks.map(text => ({ text, done: false })),
-        note: item?.note || '', scene: item?.scene || null,
-      });
-    }
-    return prep.get(key);
+  function changePrep(change) {
+    if (!self() || !active()) return false;
+    const result = updatePrep(prefix, c.choice, change);
+    c.prep = result.item;
+    if (result.stale) showNotif('La préparation a changé entre-temps. Aucune donnée remplacée.', 'info');
+    else if (!result.ok) showNotif('Stockage local indisponible : modification non enregistrée.', 'error');
+    else root.querySelector('.cp-copy-prep')?.remove();
+    return result.ok;
   }
 
   function saveLocal(key, value) {
@@ -169,10 +179,13 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     const session = sessions.find(s => chosenGroup ? s.questId === chosenGroup.id : sessionKey(s) === selected)
       || (!chosenGroup && sessions[0]) || null;
     const group = (session ? available.find(g => g.id === session.questId) : chosenGroup || available[0]) || null;
-    const key = 'prep:' + (session ? sessionKey(session) : group?.id || 'general');
+    const choice = prepChoice({group, session});
+    const key = choice.key;
     const draftKey = 'draft:' + group?.id;
     const docs = isAdmin ? dashboardAvailability() : (myDoc ? [myDoc] : []);
-    const people = attendanceList(group, session, members, chars, docs || []);
+    const accounts = agendaAccounts(adventure, user.uid, STATE.profile);
+    const people = attendanceList(group, session, members, chars, docs || [], accounts);
+    const recipients = self() && group ? briefGroupMembers(group, members, chars) : [];
     const me = previewUid || user.uid;
     const currentPerson = people.find(p => p.uid === me);
     const party = group ? group.participants.map(charForParticipant)
@@ -183,8 +196,9 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     const draft = self() && group ? lsJson.get(prefix + draftKey, null) : null;
     c = {
       choices: campaignChoices(available, sessions),
-      key, draftKey, prep: readPrep(key), group, session, party, people, players, currentPerson, own, available, members,
-      audience: self() ? briefAudience(visible, people, members) : null,
+      key, draftKey, choice, prep: self() ? readPrep(prefix, key) : null,
+      group, session, party, people, players, currentPerson, own, available, members,
+      accounts, recipients, audience: self() ? briefAudience(visible, recipients, members) : null,
       ready: docs != null, visible, draft: draft || visible || {}, sessions, wall, bastionName, pending: pendingRespondents(people, user.uid),
       title: group?.missionTitle || (session ? 'Séance de l’aventure' : adventure.nom || 'Nouvelle aventure'),
       date: session ? `${dateInfo(session.date).short} · ${timeLabel(session)}` : '',
@@ -481,6 +495,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   function preparation() {
     const { session, people, pending, scene, prep } = c;
     const present = people.filter(p => p.answer === 'ok').length;
+    const prior = previousPrep(prefix, c.group, session, c.sessions);
     return `<div class="cp-grid cp-detail"><div class="cp-card cp-pad">
       ${isFeatureEnabled('vtt') ? `<div class="cp-label"><h3>Scène de départ</h3>${tableLink('Ouvrir la table')}</div>
         ${scene ? `<div class="cp-shot">${failedArt.has(scene.image) ? icon('map') : image(scene.image)}<b>${esc(scene.name)}</b></div>` : ''}
@@ -488,6 +503,8 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
         <p>L’ouverture de cette scène ne déplace pas les joueurs.</p>` : ''}
       <label class="cp-field">Note privée du MJ<textarea data-cp-input="note" rows="6" maxlength="4000" placeholder="Rappels, secrets, pistes à explorer…">${esc(prep.note)}</textarea></label>
       <small>${icon('lock')} La note, la scène et la liste sont conservées sur cet appareil, pour cette séance.</small>
+      ${prior ? `<div class="cp-copy-prep cp-label"><span>${prior.when ? 'Préparation du ' + esc(prior.when) : 'Préparation du groupe sans date'}</span>
+        ${button('copyPrep', 'Copier pour cette séance', 'cp-btn', `data-source="${esc(prior.key)}" title="Copier la note, les tâches et la scène sans toucher à l’original"`)}</div>` : ''}
     </div><div class="cp-stack">${checklist(true)}
       ${isFeatureEnabled('agenda') ? `<section class="cp-card cp-pad cp-presence"><div class="cp-label">
         <h3>Présences${session && c.ready ? ` · ${present}/${people.length}` : ''}</h3>${nav('agenda', 'Agenda' + icon('next'), 'cp-link', session ? sessionRoute(session) : 'planning')}</div>
@@ -504,7 +521,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   }
 
   function review() {
-    const { visible, draft, people } = c;
+    const { visible, draft, recipients } = c;
     const updated = visible && (draft.summary !== visible.summary || draft.objective !== visible.objective);
     const editing = self() && (!visible || editKey === c.draftKey);
     const date = visible && Number.isFinite(visible.at) ? new Date(visible.at).toLocaleDateString('fr-FR', { day:'numeric', month:'long' }) : '';
@@ -515,7 +532,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
       ${self() && !editing ? button('editBrief', updated ? 'Reprendre le brouillon' : 'Modifier', 'cp-btn') : ''}</article>` : '';
     if (!self()) return printed;
     const { added, removed } = c.audience;
-    const readers = people.map(person => {
+    const readers = recipients.map(person => {
       const character = c.party.find(char => person.aliases.includes(char.uid));
       return `<span>${character ? avatar(character, 'sm') : icon('user-circle')}${esc(person.name)}</span>`;
     }).join('');
@@ -533,7 +550,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
       <small>${visible && !added.length && !removed.length ? 'Visible par le groupe et les MJ.' : 'Le prochain partage sera visible par ces comptes et les MJ.'}</small>
       ${added.length ? `<p class="cp-change">Nouveaux destinataires à la mise à jour : ${esc(added.join(', '))}.</p>` : ''}
       ${removed.length ? `<p class="cp-change">Encore dans le partage précédent : ${esc(removed.join(', '))}. Mets à jour ou masque le résumé pour retirer leur accès.</p>` : ''}
-      <div class="cp-actions">${mayPublish ? button('publish', visible ? 'Mettre à jour' : 'Partager au groupe', 'cp-btn cp-primary', !people.length || saving ? 'disabled' : '') : ''}
+      <div class="cp-actions">${mayPublish ? button('publish', visible ? 'Mettre à jour' : 'Partager au groupe', 'cp-btn cp-primary', !recipients.length || saving ? 'disabled' : '') : ''}
         ${visible ? button('hide', 'Masquer', 'cp-btn', saving ? 'disabled' : '') : ''}</div>
       </div>${editing ? printed : ''}
       <aside class="cp-card cp-pad cp-reading"><h3>${icon('lock')} Note privée du MJ</h3>
@@ -544,7 +561,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   async function commit(action, btn) {
     if (saving || previewUid || !active()) return;
     const context = c;
-    const { session, people, group, draft, pending } = context;
+    const { session, recipients, group, draft, pending } = context;
     saving = true;
     btn.disabled = true;
     try {
@@ -563,13 +580,13 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
           if (!active() || c.key !== context.key || !self()) return null;
           const fresh = new Set(c.pending.map(p => p.uid));
           const ids = pending.map(p => p.uid).filter(uid => fresh.has(uid));
-          return withReminder(doc, session, ids, localDayKey(), Date.now());
+          return withReminder(doc, session, ids, localDayKey(), Date.now(), c.accounts.owner);
         });
         if (active()) showNotif(sent ? 'Rappel envoyé aux personnes sans réponse.' : 'Séance modifiée ou rappel déjà envoyé.', sent ? 'success' : 'info');
       } else if (self() && group && (action === 'publish' || action === 'hide')) {
         const hiding = action === 'hide';
         const data = hiding ? { readers: [], summary: '', objective: '', at: 0 }
-          : publishedBrief(draft, people.map(p => p.uid), Date.now());
+          : publishedBrief(draft, recipients.map(p => p.uid), Date.now());
         if (!data) return showNotif('Renseigne le résumé et le prochain objectif.', 'warning');
         saveLocal(context.draftKey, { summary: draft.summary, objective: draft.objective });
         await batchSaveInCol([
@@ -712,14 +729,18 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
       return repaint();
     }
     if (action === 'prepare' && self()) return navigate('preparation');
+    if (action === 'copyPrep' && self() && view === 'preparation') {
+      if (changePrep({ type:'copy', source:btn.dataset.source })) {
+        showNotif('Préparation copiée. L’original reste disponible.', 'success');
+      }
+      return repaint();
+    }
     if (action === 'scenes') return fetchScenes();
     if (['remove', 'task'].includes(action) && self()) {
       const i = Number(btn.dataset.index);
       const task = c.prep.tasks[i];
       if (!task) return;
-      if (action === 'task') task.done = !task.done;
-      else c.prep.tasks.splice(i, 1);
-      saveLocal(c.key, c.prep);
+      changePrep({ type:action, index:i, text:task.text, done:!task.done });
       return repaint();
     }
     return commit(action, btn);
@@ -734,8 +755,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     } else if (dataset.cpSelect === 'session') {
       return chooseSession(value);
     } else if (dataset.cpSelect === 'scene' && self()) {
-      c.prep.scene = scenes.find(s => s.id === value) || null;
-      saveLocal(c.key, c.prep);
+      changePrep({ type:'scene', scene:scenes.find(s => s.id === value) || null });
     } else return;
     repaint();
   }, { signal });
@@ -744,8 +764,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     const field = event.target.dataset.cpInput;
     if (!field || !self()) return;
     if (field === 'note') {
-      c.prep.note = event.target.value;
-      saveLocal(c.key, c.prep);
+      changePrep({ type:'note', text:event.target.value });
     } else if (['summary', 'objective'].includes(field)) {
       c.draft = { summary: c.draft.summary || '', objective: c.draft.objective || '', [field]: event.target.value };
       saveLocal(c.draftKey, c.draft);
@@ -759,8 +778,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     event.preventDefault();
     const text = event.target.elements.task.value.trim();
     if (!text) return;
-    c.prep.tasks.push({ text, done: false });
-    saveLocal(c.key, c.prep);
+    if (!changePrep({ type:'add', text })) return;
     repaint();
     requestAnimationFrame(() => root.querySelector('#cp-add-task input')?.focus({ preventScroll: true }));
   }, { signal });
