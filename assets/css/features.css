@@ -1715,13 +1715,12 @@ body:has(.world-editor--rich) {
   overflow-x: clip;
 }
 .world-editor--rich .rtq-wrap { min-width: 0; }
+.world-editor--rich .rtq-wrap:not(.is-focus) { --rtq-offset:calc(var(--header-height) + 24px); }
 .world-editor--rich .rtq-toolbar.ql-toolbar.ql-snow {
-  top: calc(var(--header-height) + 24px);
-  z-index: 20;
-  box-shadow: 0 10px 24px rgb(0 0 0 / 22%);
+  box-shadow: 0 4px 10px rgb(0 0 0 / 8%);
 }
 @media (min-width: 769px) {
-  .world-editor--rich .rtq-toolbar.ql-toolbar.ql-snow { top: 16px; }
+  .world-editor--rich .rtq-wrap:not(.is-focus) { --rtq-offset:16px; }
 }
 .world-editor--rich .ql-editor {
   min-height: max(520px, calc(100vh - 330px));

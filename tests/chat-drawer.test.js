@@ -6,6 +6,12 @@ const chat = readFileSync(new URL('../assets/js/features/chat.js', import.meta.u
 const css = readFileSync(new URL('../assets/css/chat.css', import.meta.url), 'utf8');
 const tokens = readFileSync(new URL('../assets/css/tokens.css', import.meta.url), 'utf8');
 
+test('Entrée ne vole pas la sélection clavier des boutons et des dialogues', () => {
+  const keys = chat.slice(chat.indexOf('function _bindKeyboard()'), chat.indexOf('if (!_open) return;', chat.indexOf('function _bindKeyboard()')));
+  assert.match(keys, /e\.key === 'Enter'[^]*e\.defaultPrevented \|\| e\.isComposing/);
+  assert.match(keys, /e\.target\.closest\?\.\('button,[^']*\[role="dialog"\][^']*'\)\) return;\s*e\.preventDefault\(\); _openDrawer\(\);/);
+});
+
 test('le chat global utilise une languette mobile et un tiroir à rail permanent', () => {
   assert.match(chat, /class="chat-edge-tab"/);
   assert.match(chat, /class="chat-drawer"/);

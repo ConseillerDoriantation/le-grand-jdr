@@ -122,3 +122,60 @@ Références : proposition 1 (`exec-54e20868-4a62-4916-88ce-2f2161450b91.png`) e
 - Suivi facultatif : confronter les densités du registre à une très grande campagne réelle et aux polices d'autres navigateurs.
 
 final result: passed
+
+## Éditeur enrichi — Plumier
+
+Choix : barre de rédaction stable de la première proposition, complétée par les commandes contextuelles de la deuxième. La colonne d’outils de la troisième aurait réduit la largeur du texte dans les notes, les fiches et les fenêtres étroites. La Trame conserve ses marqueurs de scène et ses jets de compétence.
+
+### Comparaison visuelle
+
+- Référence « Rumeur du port » et éditeur réel côte à côte dans le navigateur, au même format de 1 080 × 640 px, réduits dans une vue de 1 280 × 720 px. Vérification des marges, de la barre, des deux titres, de la mention, des cases, de la citation et du pied de l’éditeur.
+- Écarts volontaires : le sélecteur indique le style du paragraphe au curseur (« Titre ») ; l’historique est inactif à l’ouverture. Le pied affiche le véritable état du document (« Enregistré », 42 mots) plutôt que les valeurs de la maquette (« Modifié », 43 mots).
+- Les boutons secondaires se regroupent selon la largeur disponible dans l’éditeur, indépendamment de celle de l’écran. La barre de sélection n’apparaît que pour une sélection de texte.
+
+### Findings · écarts vérifiés et corrigés
+
+- Les couleurs de mentions, les cases, la hauteur des listes et les commandes de mise en forme étaient altérées par les styles historiques. Contrôle en thèmes jour et nuit après correction.
+- Menus coupés dans les panneaux courts, texte au-dessus des commandes du journal après défilement et anciens décalages de barre dans le Guide : vérifiés sur une note longue, en vue réduite et en mode concentration.
+- Les mentions répétées, listes mixtes, formules, liens partiellement en gras et en-têtes de tableaux ont été contrôlés après modification ou réouverture. Le remplacement tient compte d’une frappe immédiatement précédente.
+
+### Implementation Checklist · contrôles effectués
+
+- 62 contrôles de navigateur, réussis dans chaque thème, dont plusieurs cycles d’édition, annulation et réouverture, et vérification de la barre sur 36 largeurs de 230 à 1 080 px.
+- Essais manuels : sélection, palette, commandes / et @, formule de dés, adresse et description d’image, vue joueur, défilement des notes, mode concentration, menus de la Trame en 336 et 600 px et insertion d’un tableau de 3 colonnes sur 2 lignes.
+- 2 060 tests du projet réussis, contrôles JavaScript et CSS sans erreur. Vérification locale sur données fictives, sans envoi à un chat réel ni écriture Firestore.
+
+### Open questions
+
+Aucun écart bloquant relevé dans les parcours contrôlés.
+
+### Follow-up polish
+
+À la prochaine recette en environnement connecté, vérifier la réouverture d’une note partagée sur un second appareil et les mentions d’une aventure réelle.
+
+final result: passed
+
+## VTT · proposition 3, menu près de la cible
+
+**Source, état et échelle**
+
+- Référence : proposition 3 (`exec-5acde679-5764-4c15-a7b8-f1ef0c8e2931.png`). Rendu testé : ordinateur (`vtt-menu-cible-bureau.jpg`) et téléphone (`vtt-menu-cible-mobile.jpg`). [Ouvrir la table de test](http://127.0.0.1:8191/?many&rail=1&player&art&duel#vtt) puis viser la Gardienne et filtrer sur « Action ».
+- Comparaison simultanée des vues complètes : source 1 586 × 992 px et application 1 586 × 992 px CSS / physiques, densité 1, sans recadrage. Mobile 390 × 844 CSS / physiques, densité 1. Tour de Willow, round 4, quatre cases, arc survolé à la souris sur ordinateur. Vraie interface, personnages et écritures de simulation uniquement.
+- La carte conserve le cadrage de jeu et les positions de ses pions. Les marges dépendent de la scène et du zoom. On conserve les portraits des fiches, la navigation de l’application, les personnes présentes, le propriétaire quand plusieurs personnages sont contrôlés, les bonus de dégâts et les valeurs de CA calculées. Pas d’illustration ni de résultat de jeu figés.
+
+**Comparaison des zones utiles**
+
+- La table reste manipulable. Un trait relie les pions sous leurs portraits. La pointe de la palette indique la cible ; le lanceur, la cible et la distance figurent sur une seule ligne. En vue Action : 414 × 282 px contre environ 416 × 283 sur la source. Décalage de l’origine dû à la position de la cible. Marge latérale 16 px, filtres 33 px, trois choix de 58 px, chevrons distincts des boutons de jet. Le survol et le focus signalent la même ligne.
+- Pupitre 1 224 × 76 px, pour environ 1 228 × 76 sur la référence. Build 190 × 38, commandes principales de 46 px. Inter : noms d’action 16/20, graisse 650 ; portée 13,8/18, 490 ; filtre actif 14/16,8, 650 ; build 14/16,8, 550 ; ressources 15/18, 630 ; « Agir » 15/18, 680. Le rendu conserve les couleurs et les contrastes jour/nuit de l’application. Les frais réduits ont un contraste spécifique. Icônes de l’application et [pictogrammes Tabler](https://github.com/tabler/tabler-icons/blob/main/LICENSE) intégrés localement, licence dans assets/img.
+- Les filtres sont de vrais boutons avec état sélectionné, information de dépense et infobulle. « Voir sans cible » conserve le type demandé. Flèches, Échap et Retour testés. Le survol ou le focus d'un sort affiche les PM après dépense sans modifier la jauge réelle.
+
+**Écarts résolus et vérifications après correction**
+
+- P1 — Palette trop près du bord ou sur la cible : choix du côté, repli vertical, prise en compte du journal et du pupitre. À 1 024 × 690 avec le journal épinglé, le plateau mesure 633 px de large et la palette 248 ; la cible est dégagée. Les deux coins opposés ont été rejoués dans la table, les quatre coins en test de positionnement.
+- P1 — Sur petit écran, les commandes prenaient toute la place. En 640 × 320, la hauteur du menu est passée de 69 à 162 px, et le bouton de fin de tour se termine 16 px avant les outils. Les formats 568 × 320 à 844 × 390 mettent le pupitre et les choix côte à côte. À 320 × 680, les choix et les ressources multiples défilent sous le titre fixe. Vérification avec 30 actions et un nom long.
+- P2 — Bandeau joueur sur deux lignes et pupitre trop haut : 66 et 76 px en vue large. Les légendes de déplacement et de CA ne touchent plus « Agir » dans la fiche de poche. La couleur du déplacement suit le thème jour. Un changement de filtre ne translate plus les commandes.
+- P1 — Cible déplacée, cachée ou retirée et mana dépensé à distance : actualisation depuis les flux existants. À 7 cases, le sort de portée 6 disparaît ; à 2 PM, les sorts à 3 et 4 PM indiquent la réserve insuffisante. Une délégation retirée ferme le choix du précédent lanceur. Refus d’écriture volontaire : ancien build restauré, deuxième tentative acceptée, action déjà dépensée conservée.
+- Aller-retour table → fiche → table validé : arc, épée, puis arc, avec 24 PV et 16 PM conservés. Jet complet confirmé sur données d’essai, annonce du critique et Action utilisée. Filtres vérifiés dans la mini-fiche, y compris « Réaction » seule. Les requêtes simulées restent au même nombre avant et après filtrage ; aucune écriture de pion ou personnage pour filtrer. Pas de nouvelle écoute.
+- Console normale sans erreur constatée. Seul le scénario de refus volontaire provoque l’erreur simulée de sauvegarde. 2 071 tests passent, analyse JS et contrôles CSS stricts validés. Pas de P0/P1/P2 restant dans le périmètre vérifié. Pas de partie réelle ni de déploiement ; la latence réseau entre deux appareils n’a pas été mesurée.
+
+final result: passed

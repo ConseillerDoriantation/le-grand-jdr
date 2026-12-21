@@ -10,6 +10,8 @@
 import { db, updateDoc, writeBatch, addDoc, serverTimestamp } from '../../config/firebase.js';
 import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
+import { buildSelect } from './vtt-builds.js';
+import { actionKindFilters, bindKindFilters } from './vtt-action-picker.js';
 import { _esc, _norm, loadingHtml, foldText, plural } from '../../shared/html.js';
 import { showNotif } from '../../shared/notifications.js';
 import { openModal, confirmModal } from '../../shared/modal.js';
@@ -91,6 +93,7 @@ let _msNoteQuery = '';
 let _msOpenSpell  = null; // id/index du sort déplié (onglet Sorts)
 let _msInvQuery   = '', _msInvCat  = 'all';
 let _msSortQuery  = '', _msSortCat = 'prep';
+let _msSortKind = '';
 let _msCraftQuery = '';   // filtre de recherche de l'onglet Craft
 
 // MINI-FICHE PERSONNAGE — V2
@@ -358,7 +361,7 @@ function _msApplySortFilter() {
   cards.forEach(card => {
     const catOk = _msSortCat === 'all'
       || (_msSortCat === 'prep' ? card.dataset.actif === '1' : card.dataset.type === _msSortCat);
-    const m = catOk && (!q || (card.dataset.name || '').includes(q));
+    const m = catOk && (!_msSortKind || card.dataset.actionKind === _msSortKind) && (!q || (card.dataset.name || '').includes(q));
     card.style.display = m ? '' : 'none';
     if (m) anyVisible = true;
   });
@@ -1067,7 +1070,7 @@ function _msTabCombat(c, uid, canEdit) {
   const styleRules = activeStyle ? combatStyleRuleLabels(activeStyle) : [];
   const styleHtml = activeStyle ? `<div class="vtt-ms-style${_msStyleOpen ? ' open' : ''}" style="--style-c:${_esc(activeStyle.couleur || '#7eb0ff')}"><button type="button" data-vtt-fn="_vttMsStyleToggle"><span class="vtt-ms-style-icon">${_esc(styleParts?.icon || '✦')}</span><span><small>Style de combat</small><b>${_esc(styleParts?.name || activeStyle.label || 'Style actif')}</b><em>${styleRules.map(r => _esc(r.label)).join(' · ')}</em></span><i>›</i></button>${_msStyleOpen && activeStyle.description ? `<p>${_esc(activeStyle.description)}</p>` : ''}</div>` : '';
 
-  return `${defenses}
+  return `${canEdit ? buildSelect(c) : ''}${defenses}
     <section class="vtt-ms-section"><header><h4>Armes en main</h4></header>
       <div class="vtt-ms-weapons">${weaponCards || '<div class="vtt-ms-empty">Aucun emplacement d’arme configuré.</div>'}</div>
     </section>
@@ -1250,8 +1253,13 @@ function _vttSpellChips(s, c, preview) {
     const info = val => chips.push({icon:'✦',val,color:'#74dfc9',lbl:path.name});
     if (isRuneSpecial(s)) { info(pulseText(s.runeV2) || path.name); return chips; }
     if (type === 'regen') info((s.regenerationFormula || '1d4')+'/tour');
-    if (type === 'guard' || type === 'shield') info(_getSortCA(s));
-    if (type === 'resist') info(`−${_calcSortReduction(s).value} dégâts`);
+    if (type === 'guard' || type === 'guardEnchant' || type === 'shield') info(_getSortCA(s));
+    if (type === 'resist' || type === 'resistEnchant') info(`−${_calcSortReduction(s).value} dégâts`);
+    if (type === 'dome') info(CONDITION_BY_ID[s.runeV2.condition]?.label || path.name);
+    if (path.enchants && type !== 'enchant') {
+      const ids = s.enchantEtatIds?.length ? s.enchantEtatIds : [s.enchantEtatId];
+      info(ids.map(id => CONDITION_BY_ID[id]?.label).filter(Boolean).join(' · ') || 'Enchantement');
+    }
     if (type === 'move') info(`${_calcSortDeplacement(s)?.max || 3} cases`);
     if (['luck','summon','sentinel','conjure','weaken','enchant'].includes(type)) info(path.name);
   }
@@ -1396,7 +1404,7 @@ function _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax, { options, slot
     expand = `<div class="vtt-ms-sp-x">${route ? `<p>${_esc(route)}</p>` : ''}${allChips}${reason}${s.effet ? `<p>${_esc(s.effet)}</p>` : ''}${s.mjNotes ? `<div class="vtt-ms-sp-mjn"><b>Note du MJ</b>${_esc(s.mjNotes)}</div>` : ''}${runeChips}${assign}${cast}</div>`;
   }
   const filterType = types.includes('offensif') ? 'off' : types.includes('defensif') ? 'def' : 'uti';
-  return `<div class="vtt-ms-sp${open ? ' open' : ''}${s.actif ? ' on' : ''}" style="--tc:${typeCol}" data-name="${_esc(_norm([s.nom, acfg[0], ...runes, reagent?.nom].filter(Boolean).join(' ')))}" data-cat="${_esc(s.catId || '__none')}" data-type="${filterType}" data-actif="${s.actif || alwaysPrepared ? 1 : 0}">
+  return `<div class="vtt-ms-sp${open ? ' open' : ''}${s.actif ? ' on' : ''}" style="--tc:${typeCol}" data-name="${_esc(_norm([s.nom, acfg[0], ...runes, reagent?.nom].filter(Boolean).join(' ')))}" data-cat="${_esc(s.catId || '__none')}" data-action-kind="${acfg[2]}" data-type="${filterType}" data-actif="${s.actif || alwaysPrepared ? 1 : 0}">
     <div class="vtt-ms-sp-row">
       <button type="button" class="vtt-ms-sp-open" aria-expanded="${open}" data-vtt-fn="_vttMsToggleSpell" data-vtt-args="${_esc(String(s.id || i))}">
         <span class="vtt-ms-sp-nm"><span>${_esc(s.nom || 'Sans nom')}</span>${badges}${shortcut}</span>
@@ -1443,7 +1451,7 @@ function _msTabSorts(c, uid, canEdit) {
   if (!chips.some(ch => ch.key === _msSortCat)) _msSortCat = 'prep';
   const filterBar = _msFilterBar('sorts', chips, _msSortQuery);
 
-  return `${gauge}${filterBar}
+  return `${gauge}${filterBar}${actionKindFilters(null)}
     ${ambiguous ? '<div class="vtt-ms-empty">Sélectionne le pion qui doit lancer les sorts.</div>' : ''}
     <div class="vtt-ms-spellgrid">${sorts.map((s, i) => _msSpellLine(s, i, c, uid, canEdit, deckCount, deckMax, bindings)).join('')}</div>
     <div class="vtt-ms-filter-empty" data-kind="sorts" style="display:none">Aucun sort ne correspond.</div>`;
@@ -2537,6 +2545,7 @@ function _renderMiniSheetImpl(uid) {
     _msOpenCap = _msOpenSpell = _msOpenNote = _msCraftConfirm = _msPop = null;
     _msScroll.clear();
     _msNoteQuery = '';
+    _msSortKind = '';
     panel.dataset.character = c.id;
   } else if (previous) _msScroll.set(previous.dataset.view, previous.scrollTop);
   const view = _miniTab === 'sac' ? _msSac : _miniTab;
@@ -2603,7 +2612,13 @@ function _renderMiniSheetImpl(uid) {
       if (row) row.open = true;
     }
   }
-  else if (_miniTab === 'sorts')              _msApplySortFilter();
+  else if (_miniTab === 'sorts') {
+    _msSortKind = bindKindFilters(panel, _msSortKind, kind => {
+      _msSortKind = kind;
+      _msApplySortFilter();
+    });
+    _msApplySortFilter();
+  }
   else if (_miniTab === 'journal')            _bindMiniNotes(c.id, uid);
   _msInitResize(); _msApplyStoredWidth();
   _syncMiniSheetGeometry();
@@ -2686,6 +2701,7 @@ function _vttSelectMiniChar(uid, charId) {
   VS.miniUid = VS.characters[charId]?.uid || uid;
   VS.miniCharId = charId;
   // Reset des filtres : l'inventaire/les sorts diffèrent d'un perso à l'autre.
+  _msSortKind = '';
   _msInvQuery = ''; _msInvCat = 'all'; _msSortQuery = ''; _msSortCat = 'prep'; _msCraftQuery = ''; _msNoteQuery = '';
   _renderMiniSheet(VS.miniUid);
   _syncMiniSheetLaunchers();

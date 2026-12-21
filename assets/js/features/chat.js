@@ -678,6 +678,9 @@ function _bindKeyboard() {
   document.addEventListener('keydown', e => {
     const typing = _isTypingTarget(e.target);
     if (e.key === 'Enter' && !_open && !typing && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      // Entrée active d’abord le contrôle au clavier (p. ex. un portrait de la fiche).
+      if (e.defaultPrevented || e.isComposing
+        || e.target.closest?.('button, a[href], summary, dialog, [role="dialog"], [role="button"], [role="menuitem"], [role="tab"]')) return;
       e.preventDefault(); _openDrawer(); return;
     }
     if (!_open) return;

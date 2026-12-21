@@ -538,6 +538,16 @@ function _editInlineNote(c, idx, recovered) {
   reader.scrollTop = 0;
   const editor = reader.querySelector('.jr-editor');
   const title = editor.querySelector('input');
+  // La catégorie et les actions peuvent passer à la ligne. Garder les
+  // outils de rédaction juste sous le bandeau fixe, même après redimensionnement.
+  const heading = editor.querySelector('header');
+  if (heading && typeof ResizeObserver !== 'undefined') {
+    const resize = new ResizeObserver(() => {
+      if (!editor.isConnected) { resize.disconnect(); return; }
+      editor.style.setProperty('--jr-note-heading',`${heading.offsetHeight}px`);
+    });
+    resize.observe(heading);
+  }
   const changed = () => {
     editor.dataset.quillDirty = 'true';
     scheduleNoteAutosave(`note-area-${idx}`, saved => {

@@ -8,7 +8,7 @@
 import { STATE } from '../../core/state.js';
 import { isRuneV2, runeRanks, recipeRunes, runeEffect, isRuneSpecial, weaveText, sealDuration } from '../../shared/rune-forge.js';
 import { pulseText } from '../../shared/rune-pulses.js';
-import { runeConditionDuration, runeStateText } from '../../shared/rune-states.js';
+import { enchantAttackNotes, runeConditionDuration, runeStateText } from '../../shared/rune-states.js';
 import { charSession, isSheetOverview } from '../../shared/char-session.js';
 import { statShort } from '../../shared/char-stats.js';
 import { getProtectionCAOverride, getProtectionReductionStep, getComboConfig, getInvokedArm } from '../../shared/spell-matrices.js';
@@ -589,7 +589,7 @@ export function _needsDureeBase(s) {
  */
 export function _runeStateDuration(s) {
   if (!isRuneV2(s)) return '';
-  const ids = s.runeV2.effect === 'enchant' ? s.enchantEtatIds || [s.enchantEtatId]
+  const ids = runeEffect(s)?.enchants ? s.enchantEtatIds || [s.enchantEtatId]
     : s.runeV2.effect === 'weaken' && s.afflictionMode === 'etat' ? [getAfflictionEtatId(s)] : [];
   const turns = new Set(ids.map(id => _conditionMeta(id)).filter(Boolean)
     .map(lib => runeConditionDuration(s.runeV2,lib,s.dureeBase)));
@@ -1041,8 +1041,8 @@ export function _buildSortResume(s, c) {
     const mode    = s.enchantMode || 'dmg';
     // Cibles pilotées par Dispersion (pas par le nombre de runes Enchantement).
     const nbCib   = _calcSortCibles(s);
-    const cibleStr = nbCib === 1 ? 'sur 1 allié' : `sur ${nbCib} alliés`;
-    const detailParts = ['2 tours', cibleStr];
+    const cibleStr = s.targetSelf ? 'sur soi' : nbCib === 1 ? 'sur 1 allié' : `sur ${nbCib} alliés`;
+    const detailParts = isRuneV2(s) && mode === 'etat' ? [cibleStr] : [plural(_calcSortDuree(s),'tour'), cibleStr];
     // Mode décisif : si État → état affiché (jamais dégâts) ; si Dégâts → dégâts (jamais état)
     if (mode === 'etat') {
       const lib = _conditionsLibCache || [];
@@ -1074,9 +1074,7 @@ export function _buildSortResume(s, c) {
         const bonus = base + nbAmp;
         detailParts.push(`+${plural(bonus, 'case')} de portée d'attaque`);
       }
-      if (eff.attackBy === 'adv') detailParts.push('avantage aux attaques');
-      if (eff.attackAgainstRanged === 'dis') detailParts.push('désavantage aux attaques à distance contre la cible');
-      if (eff.attackAgainstMelee === 'dis') detailParts.push('désavantage aux attaques de mêlée contre la cible');
+      if (!isRuneV2(s)) detailParts.push(...enchantAttackNotes(eff));
       if (eff.concentrationCheck) detailParts.push(`JS ${etat?.defaultSaveStat || 'sagesse'} DD ${etat?.defaultDC || 11} si dégâts`);
       lines.push({ icon:'✨', label:`Enchantement · État sur allié : ${lbl}`,
                    detail: detailParts.join(' · ') });

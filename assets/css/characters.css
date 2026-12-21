@@ -9550,7 +9550,7 @@ body .modal:has(.inv-history-modal-shell) {
 #journal-body .jr-reader header { display:flex; gap:9px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
 #journal-body .jr-reader header > span { font:470 13px/1.5 var(--font-body); color:var(--text-muted); }
 #journal-body .jr-reader header > span b { color:var(--action-text); font-weight:620; }
-#journal-body .jr-reader h2 {
+#journal-body .jr-reader > h2 {
   font:500 clamp(var(--fs-xl),2.4cqi,40px)/1.16 var(--font-story); letter-spacing:-.025em; color:var(--text);
   margin:0 0 20px; padding:0 0 14px; border-bottom:1px solid var(--cs-line); text-transform:none; text-wrap:balance;
 }
@@ -9676,11 +9676,13 @@ body .modal:has(.inv-history-modal-shell) {
 #journal-body .jr-note-editor .rtq-wrap:not(.is-focus) .ql-editor {
   min-height:clamp(220px,40dvh,670px); max-height:none; font-size:clamp(15px,1vw,18px); line-height:1.65;
 }
-#journal-body .jr-note-editor .rtq-tool.rtq-insert { width:auto; }
+#journal-body .jr-note-editor .rtq-wrap:not(.is-focus) { --rtq-offset:var(--jr-note-heading,42px); }
 #journal-body .jr-note-editor .jr-btn.primary { padding-inline:12px; }
 #journal-body .jr-quest-editor { scroll-margin-block:96px; }
 #journal-body .jr-edit-head .jr-actions .jr-btn { padding-inline:10px; }
 #journal-body .jr-reader header { position:sticky; top:0; z-index:3; background:var(--surface-page); }
+#journal-body .jr-reader:has(> .jr-note-editor) { padding-top:0; }
+#journal-body .jr-note-editor > header { padding-block:7px; margin-bottom:5px; }
 #journal-body .jr-reader:has(.rtq-wrap.is-focus) header { position:static; }
 #journal-body .jr-edit-head {
   position:sticky; top:0; z-index:1; padding-block:5px; background:var(--surface-1);
@@ -9706,14 +9708,13 @@ body .modal:has(.inv-history-modal-shell) {
 }
 #journal-body .jr-quest-editor label.jr-urgent { flex-direction:row; gap:9px; align-items:center; cursor:pointer; }
 #journal-body .jr-urgent input { width:16px; height:16px; margin:0; accent-color:var(--action); }
-#journal-body .jr-editor .rtq-toolbar { height:auto; flex-wrap:wrap; }
-#journal-body .jr-editor .rtq-group { max-width:100%; }
 @container quest (max-width:455px) {
   #journal-body .jr-quest-editor { grid-template-columns:minmax(0,1fr); gap:10px; padding:12px; }
 }
 @container sheet (max-width:510px) {
   #journal-body .jr-note-editor header > span { display:none; }
   #journal-body .jr-reader header,#journal-body .jr-edit-head { position:static; }
+  #journal-body .jr-note-editor .rtq-wrap:not(.is-focus) { --rtq-offset:0px; }
   #journal-body .jr-note-editor header { gap:6px; }
   #journal-body .jr-note-editor header select { padding-inline:6px 24px; max-width:110px; }
 }
@@ -10404,8 +10405,6 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-v3 .ids-portrait-in img { width: 100%; height: 100%; display: block; object-fit: cover; }
 .cs-v3 .ids-portrait.is-dead .ids-portrait-in img { filter: grayscale(1) contrast(.9) brightness(.72); }
 .cs-v3 .ids-portrait-in img { transition: filter .22s ease; }
-.cs-v3 .ids-portrait-edit { position: absolute; right: 6px; bottom: 16px; z-index: 4; width: 31px; height: 31px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border-md); border-radius: 50%; background: var(--surface-1); color: var(--text-muted); cursor: pointer; }
-.cs-v3 .ids-portrait-edit:hover { border-color: var(--border-strong); color: var(--text); }
 .cs-v3 .ids-level { display: flex; align-items: center; gap: 5px; border: 1px solid var(--border-md); border-radius: 999px; background: var(--surface-1); color: var(--text); cursor: pointer; }
 .cs-v3 .ids-level small { color: var(--text-muted); font: 700 .55rem var(--font-body); letter-spacing: .12em; }
 .cs-v3 .ids-portrait.is-ready .ids-level { border-color: var(--amber); background: var(--amber); color: #1a1200; }
@@ -10611,12 +10610,9 @@ body .modal:has(.inv-history-modal-shell) {
 .cs-v3 .ids-pop header button:hover { background: var(--surface-3); color: var(--text); }
 .cs-v3 .ids-levelup { width: 100%; min-height: 32px; padding: 5px 9px; border: 1px solid var(--border-md); border-radius: 7px; background: var(--surface-3); font-size: .72rem; font-weight: 600; cursor: pointer; }
 
-.cs-v3 .ids-pop-look { width: 246px; padding: 12px 13px 13px; }
 .cs-v3 .ids-pop-kicker { display: block; color: var(--text-dim); font-size: .56rem; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; }
 
 .cs-v3 .ids-pop-divider { height: 1px; margin: 11px 0 10px; background: var(--border); }
-.cs-v3 .ids-aura-help { margin: 10px 0 8px; color: var(--gold-2); font-size: .66rem; line-height: 1.45; }
-
 .cs-v3 .ids-aura { display: flex; align-items: center; gap: 9px; padding: 2px 1px 0; }
 .cs-v3 .ids-dot { width: 20px; height: 20px; position: relative; padding: 0; border: 0; border-radius: 50%; outline: 2px solid transparent; outline-offset: 2px; background: var(--dot-c); cursor: pointer; }
 .cs-v3 .ids-dot:hover { outline-color: var(--border-strong); }
@@ -10698,19 +10694,6 @@ body .modal:has(.inv-history-modal-shell) {
 }
 .cs-v3 .ids-portrait-in:hover .ids-portrait-hover,
 .cs-v3 .ids-portrait-in.is-dragover .ids-portrait-hover { opacity: 1; }
-.cs-v3 .ids-portrait-edit.ids-aura-button {
-  right: 4px;
-  bottom: 10px;
-  width: 24px;
-  height: 24px;
-  border: 2px solid var(--surface-1);
-  background: var(--dot-c);
-  box-shadow: 0 0 0 1px var(--border-strong);
-}
-.cs-v3 .ids-portrait-edit.ids-aura-button:hover {
-  border-color: var(--surface-1);
-  box-shadow: 0 0 0 2px var(--dot-c);
-}
 /* Popover galerie de portraits. */
 .cs-v3 .ids-pop-portraits { width: 290px; padding: 10px; }
 .cs-v3 .ids-pop-portraits header > div { display: flex; align-items: baseline; gap: 7px; }

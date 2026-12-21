@@ -746,7 +746,8 @@ function _terrainVisual(K, data) {
   const left = data.expiresAtRound - turn + 1;
   if (left < 1 || turn < data.startRound) return null;
   const wall = data.terrain === 'wall', hazard = data.terrain === 'ground';
-  const color = wall ? '#9ecaff' : hazard ? '#f5bc68' : '#8be5d6';
+  const dome = data.terrain === 'dome';
+  const color = wall ? '#9ecaff' : hazard ? '#f5bc68' : dome ? '#69f1b3' : '#8be5d6';
   const g = new K.Group({name:'annot',listening:false});
   const cells = terrainCells(data,CELL);
   if (!cells.length) return null;
@@ -754,7 +755,12 @@ function _terrainVisual(K, data) {
     const x = col*CELL, y = row*CELL;
     g.add(new K.Rect({x:x+1,y:y+1,width:CELL-2,height:CELL-2,cornerRadius:3,
       stroke:color,strokeWidth:wall ? 2.5 : 1.5, fill:wall ? '#172e4bef' : color+(hazard ? '43' : '24'),
-      dash:wall ? [] : [7,3],listening:false}));
+      dash:wall || dome ? [] : [7,3],listening:false}));
+    if (dome) {
+      const mid = CELL/2;
+      g.add(new K.Line({ points:[mid,mid-8,mid+2,mid-2,mid+8,mid,mid+2,mid+2,mid,mid+8,mid-2,mid+2,mid-8,mid,mid-2,mid-2],
+        x,y,closed:true,fill:color,opacity:.75,listening:false }));
+    }
     if (wall) {
       // Joints de pierre : les cases pleines se lisent même sans couleur.
       const mid = CELL/2, step = CELL/3;
@@ -764,7 +770,7 @@ function _terrainVisual(K, data) {
       }
     }
   }
-  const name = wall ? 'Mur' : hazard ? data.stateLabel || 'Sol' : data.label || 'Zone';
+  const name = wall ? 'Mur' : dome ? 'Dôme · '+(data.stateLabel || 'Béni') : hazard ? data.stateLabel || 'Sol' : data.label || 'Zone';
   const label = name.length > 16 ? name.slice(0,15)+'…' : name;
   const caption = new K.Text({text:`${label}  ·  ${left} t`,fill:'#fff',fontFamily:'sans-serif',
     fontSize:13,fontStyle:'bold',align:'center',wrap:'none',ellipsis:true,listening:false});

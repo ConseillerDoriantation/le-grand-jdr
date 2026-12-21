@@ -51,6 +51,9 @@ const targets = { Amplification:4, Dispersion:3 };
 const persist = { Durée:4, Concentration:4 };
 const cast = { ...instant, ...targets };
 const boon = { ...persist, ...targets, Déclenchement:1 };
+// Deux effets en une seule action : les deux familles sont payées, mais
+// ni zone, ni réaction, ni maintien indéfini pour ce soutien combiné.
+const infused = { Enchantement:3, Durée:2, Dispersion:1 };
 const watch = { Durée:3 };
 const p = (name, help, needs, allowed, opts = {}) => ({name, help, needs, ranks:{ ...needs, ...allowed }, ...opts});
 
@@ -65,10 +68,14 @@ export const RUNE_PATHS = Object.freeze({
   terrain:p('Zone libre','Délimite le terrain sans dégâts ni soin. Le MJ arbitre son effet.',{Amplification:1},{...targets,Durée:2},{kind:'terrain'}),
   wall:p('Mur','Bloque le passage et la vue. Pose uniquement sur des cases libres.',{Amplification:1,Protection:1},{Amplification:2,Dispersion:1,Durée:2},{kind:'terrain'}),
   ground:p('Sol à état','Alliés et adversaires font une sauvegarde par tour. L’état cesse en quittant le sol.',{Amplification:1,Affliction:1},{Amplification:3,Affliction:3,Dispersion:1,Durée:2},{kind:'terrain',chooseState:true}),
+  dome:p('Dôme béni','Un état bénéfique pour tous les occupants, adversaires compris. Sortir du dôme retire son effet.',{Amplification:1,Enchantement:1},{Amplification:3,Enchantement:3,Dispersion:1,Durée:2},{kind:'terrain',chooseState:true}),
   guard:p('Protéger','Augmente la CA d’un allié.',{Protection:1},{...boon,Protection:4},{kind:'ward'}),
   weaken:p('Affaiblir','Un état ou des dégâts par tour, avec sauvegarde.',{Affliction:1},{...targets,Durée:4,Affliction:4,Puissance:5,Déclenchement:1},{kind:'bane'}),
   move:p('Déplacer','Avance, repousse ou attire une cible.',{Mobilité:1},{Mobilité:5,Déclenchement:1},{kind:'move'}),
-  enchant:p('Enchanter','Transmet un élément, une amélioration ou un état.',{Enchantement:1},{...persist,Enchantement:5,Puissance:4,Amplification:3,Chance:2,Dispersion:3,Déclenchement:1},{kind:'enchant'}),
+  enchant:p('Enchanter','Transmet un élément, une amélioration ou un état.',{Enchantement:1},{...persist,Enchantement:5,Puissance:4,Amplification:3,Chance:2,Dispersion:3,Déclenchement:1},{kind:'enchant',enchants:true}),
+  healEnchant:p('Soin enchanté','Soigne et enchante les mêmes cibles. En cas d’échec critique, aucun des deux effets ne s’applique.',{Vitalité:1,Enchantement:1},{...infused,Vitalité:4},{kind:'heal',enchants:true}),
+  guardEnchant:p('Armure enchantée','Augmente la CA et transmet l’enchantement aux mêmes cibles.',{Protection:1,Enchantement:1},{...infused,Protection:3},{kind:'ward',enchants:true}),
+  resistEnchant:p('Égide enchantée','Réduit les dégâts reçus et transmet l’enchantement aux mêmes cibles.',{Protection:1,Enchantement:1},{...infused,Protection:3},{kind:'ward',enchants:true}),
   summon:p('Invoquer','Une créature liée au lanceur.',{Invocation:1},{Invocation:3,Puissance:4,Protection:4,Durée:4,Concentration:1,Chance:3,Amplification:3},{kind:'summon'}),
   mana:p('Restaurer la magie','Rend des PM, sans répétition.',{Vitalité:1},{Vitalité:5,Déclenchement:1},{kind:'mana'}),
   resist:p('Réduire les dégâts','Absorbe une partie de chaque coup.',{Protection:1},{...boon,Protection:4},{kind:'ward'}),
@@ -106,6 +113,9 @@ export const runePath = key => Object.hasOwn(RUNE_PATHS,key) ? RUNE_PATHS[key] :
 const starterRunes = path => path?.starter || path?.needs || {};
 export const pathRunes = key => Object.entries(starterRunes(runePath(key))).flatMap(([r,n]) => Array(n).fill(r));
 export const runeEffect = s => isRuneV2(s) ? runePath(s.runeV2.effect) : null;
+export const stateRune = effect => effect === 'dome' ? 'Enchantement'
+  : ['spread','ground'].includes(effect) ? 'Affliction' : 'Altération';
+const instantHeal = effect => effect === 'heal' || effect === 'healEnchant';
 
 const previousRanks = {
   strike:{Écho:1,Sacrifice:1}, area:{Écho:1,Sacrifice:1}, heal:{Écho:1}, summon:{Sacrifice:1},
@@ -149,11 +159,16 @@ export function chooseRuneEffect(runes, previous = '', matrices) {
   const ready = runePathsFor(runes,matrices).filter(p => !p.missing.length);
   if (ready.some(p => p.id === previous)) return previous;
   if (!ready.length) return '';
+  if (ready.some(p => p.id === 'dome')) return 'dome';
+  if (ready.some(p => p.id === 'guardEnchant')) return previous === 'resist' ? 'resistEnchant' : 'guardEnchant';
+  if (previous === 'resistEnchant' && ready.some(p => p.id === 'resist')) return 'resist';
+  if (previous === 'guardEnchant' && ready.some(p => p.id === 'guard')) return 'guard';
+  if (previous === 'healEnchant' && ready.some(p => p.id === 'heal')) return 'heal';
   if (previous === 'terrain') {
     const next = ready.find(p => p.path.kind === 'terrain');
     if (next) return next.id;
   }
-  if (['wall','ground'].includes(previous) && ready.some(p => p.id === 'terrain')) return 'terrain';
+  if (['wall','ground','dome'].includes(previous) && ready.some(p => p.id === 'terrain')) return 'terrain';
   // Conserver l’attaque en changeant de surface. Sans choix préalable,
   // proposer les dégâts de base plutôt que d’imposer un terrain.
   const attack = ready.find(p => p.id === 'strike' || p.id === 'area');
@@ -262,12 +277,14 @@ export function forgeSpell(base, input) {
   if (path?.kind === 'terrain' || runeTransferOnly(out)) out.targetSelf = false;
   if (out.targetSelf && (custom || effect === 'conjure')) out.portee = 0;
   if (path?.kind === 'terrain') {
-    // Ces runes structurent le terrain : ni CA personnelle, ni affliction immédiate.
+    // Ces runes structurent le terrain : ni CA, ni affliction ou enchantement direct.
     out.runes = runes.filter(r => ['Amplification','Dispersion','Durée'].includes(r));
     delete out.dureeBase;
     delete out.zoneW;
     delete out.zoneH;
     delete out.nbCibles;
+    delete out.enchantEtatId;
+    delete out.enchantEtatIds;
   } else if (custom) {
     out.runes = ranks.Déclenchement && !path.seal ? ['Déclenchement'] : [];
   } else {
@@ -288,8 +305,8 @@ export function forgeSpell(base, input) {
     delete out.zoneShape;
   }
   delete out.protectionModes;
-  out.protectionMode = effect === 'heal' ? 'soin' : effect === 'mana' ? 'mana'
-    : effect === 'resist' ? 'reduction' : 'ca';
+  out.protectionMode = instantHeal(effect) ? 'soin' : effect === 'mana' ? 'mana'
+    : effect === 'resist' || effect === 'resistEnchant' ? 'reduction' : 'ca';
   if (effect === 'regen') {
     // Le moteur de régénération ne requiert qu'une source de dés.
     out.protectionMode = 'soin';
@@ -300,7 +317,7 @@ export function forgeSpell(base, input) {
   else if (effect === 'weaken') out.afflictionMode = base.afflictionMode === 'etat' ? 'etat' : 'dot';
   else delete out.afflictionMode;
   if (custom || !attack) delete out.degats;
-  if (effect !== 'heal' && effect !== 'mana') delete out.soin;
+  if (!instantHeal(effect) && effect !== 'mana') delete out.soin;
   if (effect === 'mana') {
     out.degatsStat = 'none';
     out.cooldownTurns = Math.max(2,Number(base.cooldownTurns) || 0);
@@ -361,12 +378,12 @@ export function runeManaLimit(spell, paid = spell?.pm) {
 export function runeTransferOnly(s) {
   const w = isRuneV2(s) && s.runeV2;
   return !!w?.balance && (w.effect === 'mana' && (s.costResource || 'pm') === 'pm'
-    || w.effect === 'heal' && s.costResource === 'pv');
+    || instantHeal(w.effect) && s.costResource === 'pv');
 }
 
 export function runeRestoreLimit(s, paid = s?.pm) {
   if (!isRuneV2(s)) return Infinity;
-  if (s.runeV2.balance && s.costResource === 'pv' && ['heal','drain','transfer'].includes(s.runeV2.effect)) {
+  if (s.runeV2.balance && s.costResource === 'pv' && (instantHeal(s.runeV2.effect) || ['drain','transfer'].includes(s.runeV2.effect))) {
     return Math.max(0,Number(paid) || 0);
   }
   return runeManaLimit(s,paid);
@@ -377,7 +394,7 @@ export function runeResourceIssue(w, resource) {
   if (w.effect === 'mana' && resource === 'none') return 'La magie ne peut pas être restaurée gratuitement.';
   if (resource !== 'pv') return '';
   if (w.effect === 'mana') return 'Choisis une autre ressource : les PV ne financent pas de PM.';
-  if (w.effect === 'heal' && !w.runes.includes('Amplification') && !w.runes.includes('Dispersion')) return '';
+  if (instantHeal(w.effect) && !w.runes.includes('Amplification') && !w.runes.includes('Dispersion')) return '';
   if (runePath(w.effect)?.kind === 'heal') return 'Un don de PV exige un soin immédiat sur un seul allié.';
   return '';
 }
@@ -406,8 +423,12 @@ export function runeWeaveIssue(spell, {matrices, limit, stateCost, light} = {}) 
     if (w.gate === 'state' && w.trigger === 'lost') return 'Un état disparu ne peut pas être exigé simultanément.';
   }
   if (selected.chooseState) {
-    if (!w.condition) return w.effect === 'ground' ? 'Choisis l’état du sol.' : 'Choisis l’état à manipuler.';
-    if ((ranks[['spread','ground'].includes(w.effect) ? 'Affliction' : 'Altération'] || 0) < (stateCost?.(w.condition) || 1)) return 'Rang insuffisant pour cet état.';
+    if (!w.condition) return w.effect === 'dome' ? 'Choisis la bénédiction du dôme.'
+      : w.effect === 'ground' ? 'Choisis l’état du sol.' : 'Choisis l’état à manipuler.';
+    const rank = ranks[stateRune(w.effect)] || 0;
+    const cost = stateCost?.(w.condition);
+    if (rank < (cost || 1)) return 'Rang insuffisant pour cet état.';
+    if (w.effect === 'dome' && cost && rank > cost) return 'Le dôme ne transmet qu’un état. Ajuste son rang en choisissant la bénédiction.';
   }
   if (w.effect === 'light' && light === false) return 'Ce noyau n’émet pas de lumière.';
   const costIssue = runeResourceIssue(w,spell.costResource);
@@ -415,7 +436,7 @@ export function runeWeaveIssue(spell, {matrices, limit, stateCost, light} = {}) 
   if (runeTransferOnly(spell) && spell.costResource === 'pv' && runeRestoreLimit(spell) < 1) return 'Il faut dépenser au moins 1 PV pour en donner.';
   if (w.effect === 'mana' && runeManaLimit(spell) < 1) return 'La restauration de PM nécessite un coût réel (au moins 2 PM ou une autre ressource).';
   if (w.effect === 'weaken' && spell.afflictionMode === 'etat' && ranks.Puissance) return 'Puissance renforce les dégâts par tour, pas cet état.';
-  if (w.effect === 'enchant' && spell.enchantMode !== 'etat' && ranks.Enchantement > 1) return 'Pour cumuler plusieurs Enchantements, choisis le mode État.';
+  if (selected.enchants && spell.enchantMode !== 'etat' && ranks.Enchantement > 1) return 'Pour cumuler plusieurs Enchantements, choisis le mode État.';
   return '';
 }
 

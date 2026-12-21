@@ -68,7 +68,8 @@ test('la poignée redimensionne la variable réellement utilisée par la mini-fi
 });
 
 test('le pupitre compact affiche ses ressources éditables et un vrai bouton Fiche', () => {
-  assert.match(inspector, /class="vtt-fiche vtt-fiche--compact"/);
+  assert.match(inspector, /class="vtt-fiche vtt-fiche--compact\b/);
+  assert.match(inspector, /_ctrl && _inCombat \? ' vtt-fiche--duel'/);
   assert.match(inspector, /class="vtt-resource-summary vtt-resource-summary--/);
   assert.match(inspector, /<b>Fiche<\/b><kbd>C<\/kbd>/);
   assert.match(inspector, /sheet: '<rect x="5" y="3"/);

@@ -38,6 +38,7 @@ import {
   richTextEditableHtml,
   richTextInlineChipElement,
   richTextToolbarHtml,
+  richTextIcon,
   replaceRichTextRangeWithNode,
   selectRichTextNodeContents,
   sanitizeRichTextHtml,
@@ -202,40 +203,7 @@ async function renderHistoire() {
           <div class="hist-sidebar-inner">${_renderSidebarMissions()}</div>
         </aside>
         <div class="hist-writing">
-      <div class="hist-toolbar" id="hist-toolbar">
-        ${richTextToolbarHtml({
-          editorId: 'hist-editor',
-          commandAttr: 'data-cmd',
-          buttonClass: 'hist-tool',
-          groupClass: 'hist-toolbar-group',
-          separatorClass: 'hist-toolbar-sep',
-          groups: [
-            [{ type: 'block' }],
-            ['bold', 'italic', 'underline', 'strikeThrough'],
-            [{ type: 'color' }, { type: 'highlight' }, { type: 'size' }],
-            [
-              'insertUnorderedList',
-              'insertOrderedList',
-              { type: 'align' },
-            ],
-            [
-              'createLink',
-              'insertTable',
-              'insertHorizontalRule',
-            ],
-            [
-              { cmd:'scene', title:'Ajouter une scène au sommaire', html:icon('plus',14)+'Scène', className:'hist-tool--wide', stateful:false },
-              { cmd:'mention', title:'Mentionner un élément de l’aventure (@)', html:'@', stateful:false },
-              { cmd:'dice', title:'Insérer un jet de dé ([)', html:icon('dice',16)+'Jet', className:'hist-tool--wide', stateful:false },
-            ],
-          ],
-          commandMeta: {
-            bold: { title: 'Gras (Ctrl+B)', html: '<strong>B</strong>' },
-            italic: { title: 'Italique (Ctrl+I)', html: '<em>I</em>' },
-            underline: { title: 'Souligné (Ctrl+U)', html: '<u>U</u>' },
-          },
-        })}
-      </div>
+      ${histoireToolbarHtml()}
       <nav class="hist-toc" id="hist-toc" aria-label="Scènes"></nav>
         <div class="hist-editor-wrap">
           ${richTextEditableHtml({
@@ -793,6 +761,52 @@ function _insertDiceTag(skill, dd) {
 }
 
 // ── Toolbar ───────────────────────────────────────────────────────────────────
+// Conserver les balises de scénario et les jets à DD dans l’éditeur narratif.
+function histoireToolbarHtml() {
+  const toolbar = groups => richTextToolbarHtml({
+    editorId:'hist-editor', commandAttr:'data-cmd', buttonClass:'hist-tool',
+    groupClass:'hist-toolbar-group', separatorClass:'hist-toolbar-sep', groups,
+    commandMeta:{
+      bold:{ title:'Gras · Ctrl+B', html:'<strong>B</strong>' },
+      italic:{ title:'Italique · Ctrl+I', html:'<em>I</em>' },
+      underline:{ title:'Souligné · Ctrl+U', html:'<u>U</u>' },
+      createLink:{title:'Lien · Ctrl+K', html:richTextIcon('link'),stateful:true},
+    },
+  });
+  const scene = { cmd:'scene', title:'Ajouter une scène au sommaire', html:icon('plus',15)+'Scène', className:'hist-tool--wide', stateful:false };
+  const entry = (cmd,mark,label,title=label) => ({cmd,html:mark+'<span>'+label+'</span>',title,stateful:false,className:'hist-entry'});
+  return `<div class="hist-toolbar" id="hist-toolbar" role="toolbar" aria-label="Mise en forme du scénario">
+    ${toolbar([
+      ['undo','redo'],
+      [{ type: 'block' }],
+      ['bold','italic','underline',{type:'color'}],
+      ['insertUnorderedList','insertOrderedList',{ type: 'align' }],
+      ['createLink'],
+    ])}
+    <details class="hist-insert">
+      <summary>${richTextIcon('plus')} Insérer ${richTextIcon('down')}</summary>
+      <div class="hist-dropdown">
+        ${toolbar([[
+          entry('mention','<b>@</b>','Mention','Mentionner un élément de l’aventure (@)'),
+          entry('dice',icon('dice',16),'Jet de compétence','Insérer un jet et sa difficulté ( [ )'),
+          entry('insertTable',richTextIcon('table'),'Tableau'),
+          entry('insertHorizontalRule','<b>—</b>','Séparateur'),
+        ]])}
+      </div>
+    </details>
+    <details class="hist-other">
+      <summary aria-label="Plus d’outils" title="Plus d’outils">${richTextIcon('more')}</summary>
+      <div class="hist-dropdown">
+        ${toolbar([
+          ['strikeThrough',{type:'highlight'},{type:'size'}],
+          [entry('removeFormat',richTextIcon('clean'),'Effacer la mise en forme')],
+        ])}
+      </div>
+    </details>
+    ${toolbar([[scene]])}
+  </div>`;
+}
+
 function _bindToolbar() {
   _toolbarControls?.abort();
   _toolbarControls = bindRichTextEditorControls({
@@ -800,6 +814,8 @@ function _bindToolbar() {
     toolbarId: 'hist-toolbar',
     commandAttr: 'data-cmd',
     customCommands: {
+      undo: () => document.execCommand('undo'),
+      redo: () => document.execCommand('redo'),
       scene: () => {
         _insertScene();
         return true;
@@ -810,6 +826,25 @@ function _bindToolbar() {
     },
     onAfterCommand: _schedSave,
   });
+  const {toolbar,signal} = _toolbarControls;
+  const closeMenus = except => {
+    toolbar.querySelectorAll('details[open]').forEach(menu => {
+      if (menu !== except) menu.open = false;
+    });
+  };
+  document.addEventListener('pointerdown', e => closeMenus(e.target.closest('details')), {signal});
+  toolbar.addEventListener('click', e => {
+    if (e.target.closest('summary')) closeMenus(e.target.closest('details'));
+    if (e.target.closest('[data-cmd],[data-rte-table-toggle]')) closeMenus();
+  },{signal});
+  toolbar.addEventListener('keydown', e => {
+    const active = e.target.closest('details[open]');
+    if (active && e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      active.open = false;
+      active.querySelector('summary').focus();
+    }
+  },{signal});
 }
 
 // ── Marqueurs de scène ────────────────────────────────────────────────────────

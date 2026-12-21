@@ -9,8 +9,7 @@
 // ══════════════════════════════════════════════
 
 import { _esc } from './html.js';
-import { promptModal } from './modal.js';
-import { showNotif } from './notifications.js';
+import { editorUrl } from './rich-text-tools.js';
 import { STATE } from '../core/state.js';
 import { normalizeRichTextMentionLabel, richTextMentionText } from './rich-text-mention.js';
 
@@ -105,20 +104,37 @@ const BLOCK_COMMAND_TAGS = {
 const RICH_TEXT_TABLE_INLINE_COMMANDS = new Set([
   'bold', 'italic', 'underline', 'strikeThrough', 'removeFormat',
 ]);
+const EDITOR_ICONS = {
+  down: '<path d="m5 6 3 3 3-3"/>', color: '<path d="M3 13h10M5 10l3-8 3 8M6 7h4"/>',
+  bullet: '<path d="M6 4h8M6 8h8M6 12h8"/><circle cx="3" cy="4" r=".7"/><circle cx="3" cy="8" r=".7"/><circle cx="3" cy="12" r=".7"/>',
+  ordered: '<path d="M6 4h8M6 8h8M6 12h8M2 3h1v2M2 7h1l-1 2h1M2 11h1v2H2"/>',
+  check: '<path d="m2 4 1 1 2-2M7 4h7m-12 4 1 1 2-2M7 8h7m-12 4 1 1 2-2M7 12h7"/>',
+  align: '<path d="M2 3h12M4 6h8M2 9h12M5 12h6"/>', link: '<path d="M6 10 4 12a2.2 2.2 0 0 1-3-3l2-2a2.2 2.2 0 0 1 3 0m4-1 2-2a2.2 2.2 0 0 1 3 3l-2 2a2.2 2.2 0 0 1-3 0M5 11l6-6"/>',
+  image: '<rect x="2" y="3" width="12" height="10" rx="1.5"/><circle cx="5" cy="6" r="1"/><path d="m3 12 3-3 2 2 2-2 3 3"/>',
+  table: '<rect x="1.75" y="2.25" width="12.5" height="11.5" rx="1.4"/><path d="M1.75 6h12.5M5.9 6v7.75M10.1 6v7.75"/><path d="M1.75 6h12.5V2.25H1.75z" fill="currentColor" stroke="none" opacity=".22"/>',
+  undo: '<path d="M5 4 2 7l3 3M2 7h7a4 4 0 0 1 4 4"/>', redo: '<path d="m11 4 3 3-3 3M14 7H7a4 4 0 0 0-4 4"/>',
+  find: '<circle cx="7" cy="7" r="4"/><path d="m10 10 4 4"/>', more: '<circle cx="3" cy="8" r=".8"/><circle cx="8" cy="8" r=".8"/><circle cx="13" cy="8" r=".8"/>',
+  plus: '<path d="M8 2v12M2 8h12"/>',
+  focus: '<path d="M2 6V2h4m4 0h4v4m0 4v4h-4m-4 0H2v-4"/>', quote: '<path d="M3 5h4v4H4l-1 3m6-7h4v4h-3l-1 3"/>',
+  clean: '<path d="m3 11 6-8 4 3-5 7H4zM2 14h12"/>', close: '<path d="m4 4 8 8m0-8-8 8"/>', help: '<circle cx="8" cy="8" r="6"/><path d="M6.5 6a1.7 1.7 0 1 1 2.3 1.6c-.8.4-.8.8-.8 1.4M8 12h.01"/>',
+};
+export const richTextIcon = name => `<svg class="rtq-ico" viewBox="0 0 16 16" aria-hidden="true">${EDITOR_ICONS[name] || ''}</svg>`;
 const RICH_TEXT_COMMAND_META = {
+  undo: { title:'Annuler · Ctrl+Z', html:richTextIcon('undo'), stateful:false },
+  redo: { title:'Rétablir · Ctrl+Maj+Z', html:richTextIcon('redo'), stateful:false },
   bold: { title: 'Gras', html: '<b>G</b>', stateful: true },
   italic: { title: 'Italique', html: '<i>I</i>', stateful: true },
   underline: { title: 'Souligné', html: '<u>S</u>', stateful: true },
   strikeThrough: { title: 'Barré', html: '<s>B</s>', stateful: true },
-  insertUnorderedList: { title: 'Liste à puces', html: '•', stateful: true },
-  insertOrderedList: { title: 'Liste numérotée', html: '1.', stateful: true },
+  insertUnorderedList: { title: 'Liste à puces', html: richTextIcon('bullet'), stateful: true },
+  insertOrderedList: { title: 'Liste numérotée', html: richTextIcon('ordered'), stateful: true },
   blockquote: { title: 'Citation', html: '❝', stateful: true },
   h2: { title: 'Titre H2', html: 'H2', stateful: true },
   h3: { title: 'Titre H3', html: 'H3', stateful: true },
-  insertTable: { title: 'Insérer un tableau', html: '▦', stateful: false },
+  insertTable: { title: 'Insérer un tableau', html: richTextIcon('table'), stateful: false },
   insertHorizontalRule: { title: 'Séparateur horizontal', html: '—', stateful: false },
   createLink: { title: 'Lien (ajouter, modifier ou retirer)', html: LINK_ICON, stateful: true },
-  removeFormat: { title: 'Effacer la mise en forme', html: '⊘', stateful: false },
+  removeFormat: { title: 'Effacer la mise en forme', html: richTextIcon('clean'), stateful: false },
 };
 const DEFAULT_RICH_TEXT_TOOLBAR_GROUPS = [
   ['bold', 'italic', 'underline', 'strikeThrough'],
@@ -149,6 +165,7 @@ export const RICH_TEXT_STATEFUL_COMMANDS = new Set([
   'blockquote',
   'h2',
   'h3',
+  'createLink',
 ]);
 
 // ── Rendu HTML ───────────────────────────────────────────────────────────────
@@ -250,7 +267,7 @@ export function richTextContentHtml({
   attrs = {},
   sanitize = true,
 } = {}) {
-  let safe = sanitize ? sanitizeRichTextHtml(html || '') : String(html || '');
+  let safe = sanitize ? sanitizeRichTextHtml(html || '',{reading:true}) : String(html || '');
   // Les encadrés « Secret MJ » restent dans le document sauvegardé mais ne
   // doivent jamais apparaître dans un rendu de lecture destiné aux joueurs.
   if (!STATE.isAdmin && safe.includes('data-kind="secret"') && typeof document !== 'undefined') {
@@ -696,14 +713,6 @@ export function bindRichTextToolbar(id) {
     enableHighlight: true,
     enableFont: true,
     enableSize: true,
-    statefulCommands: [...RICH_TEXT_STATEFUL_COMMANDS, 'createLink'],
-    customCommands: {
-      // Asynchrone (modale) : gère lui-même sélection et état de la barre.
-      createLink: ({ editor: ed }) => {
-        void editRichTextLink(ed, controls.selection, controls.syncToolbarState);
-        return false;
-      },
-    },
   });
 
   bindRichTextListIndentation(editor, controls.signal);
@@ -1115,6 +1124,7 @@ export function bindRichTextEditorControls({
 
   const runCustomCommand = ({ cmd, editor, button, event, syncToolbarState }) => {
     const fn = customCommands?.[cmd];
+    if (!fn && cmd === 'createLink') { openLink?.(); return false; }
     if (!fn) return false;
     return fn({ editor, button, event, syncToolbarState }) === true;
   };
@@ -1136,6 +1146,7 @@ export function bindRichTextEditorControls({
     onDisconnect: () => ac.abort(),
   });
 
+  const openLink = bindRichTextLink({editor,toolbar,selection,signal,syncToolbarState,commandAttr});
   const menu = { root: toolbar, toolbar, editor, signal, selection, syncToolbarState, editorId, onAfter: onAfterCommand };
   if (enableFont) {
     bindRichTextMenuPicker({
@@ -1400,78 +1411,117 @@ function applyRichTextAlign(editor, align) {
 
 // ── Liens ─────────────────────────────────────────────────────────────────────
 
-function normalizeRichTextLinkUrl(raw) {
-  const value = String(raw || '').trim();
-  if (!value) return '';
-  if (/^(https?:|mailto:|tel:|#)/i.test(value)) return value;
-  if (/^[^\s@/]+@[^\s@/]+\.[a-z]{2,}$/i.test(value)) return `mailto:${value}`;
-  return `https://${value.replace(/^\/+/, '')}`;
-}
-
 function richTextLinkAt(editor, range) {
   const anchor = elementFromNode(range?.startContainer)?.closest?.('a');
   return anchor && editor.contains(anchor) ? anchor : null;
 }
 
-async function editRichTextLink(editor, selection, syncToolbarState) {
-  const current = getSelectionRange();
-  const range = current && nodeBelongsToEditor(editor, current.commonAncestorContainer) ? current.cloneRange() : null;
-  const anchor = range ? richTextLinkAt(editor, range) : null;
-  const raw = await promptModal('Adresse du lien. Laisse vide pour retirer le lien.', {
-    title: anchor ? 'Modifier le lien' : 'Ajouter un lien',
-    default: anchor?.getAttribute('href') || '',
-    placeholder: 'https://…',
-    confirmLabel: 'Appliquer',
-  });
-  // Instantané pris AVANT la modale : le focus rendu à l'éditeur à sa fermeture
-  // déplace le curseur (Chromium) et écrase la sélection mémorisée.
-  editor.focus({ preventScroll: true });
-  if (range) {
+function bindRichTextLink({editor,toolbar,selection,signal,syncToolbarState,commandAttr}) {
+  const button = toolbar.querySelector(`[${commandAttr}="createLink"]`);
+  if (!button) return;
+  const panel = document.createElement('div');
+  panel.className = 'rte-link-panel';
+  panel.hidden = true;
+  panel.innerHTML = `<label>Texte du lien<input placeholder="Facultatif" autocomplete="off"></label>
+    <label>Adresse du lien<input type="url" placeholder="https://…" autocomplete="off"></label>
+    <p role="alert" hidden>Indique une adresse valide.</p>
+    <div><button type="button" data-remove>Retirer</button><button type="button" data-apply>Appliquer</button></div>`;
+  const [label,input] = panel.querySelectorAll('input');
+  const alert = panel.querySelector('[role=alert]');
+  const remove = panel.querySelector('[data-remove]');
+  let range, anchor;
+  const restore = () => {
+    editor.focus({preventScroll:true});
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
-  } else {
-    selection.restore();
-  }
-  if (raw === null) return;
-
-  const url = normalizeRichTextLinkUrl(raw);
-  if (url && !isSafeRichTextUrl('href', url)) {
-    showNotif('Adresse de lien invalide.', 'error');
-    return;
-  }
-  if (!url) {
-    if (anchor) unwrapElement(anchor);
-    else document.execCommand('unlink', false, null);
-  } else if (anchor) {
-    anchor.setAttribute('href', url);
-    anchor.setAttribute('target', '_blank');
-    anchor.setAttribute('rel', 'noopener noreferrer');
-  } else if (getSelectionRange()?.collapsed !== false) {
-    // Pas de texte sélectionné : l'adresse devient le texte du lien. Insertion
-    // DOM directe (insertHTML de Chromium recopie des styles inline parasites).
-    const insertAt = getSelectionRange();
-    if (!insertAt) return;
-    const link = document.createElement('a');
-    link.href = url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = url;
-    insertAt.insertNode(link);
-    placeCaretAfterNode(link);
-  } else {
-    document.execCommand('createLink', false, url);
-    editor.querySelectorAll('a[href]').forEach((a) => {
-      if (a.getAttribute('href') !== url) return;
-      a.setAttribute('target', '_blank');
-      a.setAttribute('rel', 'noopener noreferrer');
-    });
-  }
-  notifyRichTextChange(editor, 'insertLink');
-  selection.save();
-  syncToolbarState?.();
+  };
+  const close = (focus=false) => {
+    panel.remove();
+    panel.hidden = true;
+    button.setAttribute('aria-expanded','false');
+    if (focus && editor.isConnected) restore();
+  };
+  const position = () => {
+    const rect = button.getBoundingClientRect();
+    positionRichTextFloatingPanel(panel,rect.left,rect.bottom+6);
+  };
+  const open = () => {
+    if (!panel.hidden) return close(true);
+    closeRichTextPopups(toolbar);
+    const current = getSelectionRange();
+    if (!current || !nodeBelongsToEditor(editor,current.commonAncestorContainer)) return;
+    range = current.cloneRange();
+    anchor = richTextLinkAt(editor,range);
+    label.value = anchor?.textContent || range.toString();
+    label.readOnly = !anchor && !range.collapsed;
+    input.value = anchor?.getAttribute('href') || '';
+    alert.hidden = true;
+    remove.hidden = !anchor;
+    document.body.append(panel);
+    button.setAttribute('aria-expanded','true');
+    position();
+    input.focus({preventScroll:true});
+    input.select();
+  };
+  const apply = (unlink=false) => {
+    if (!editor.isConnected || !nodeBelongsToEditor(editor,range.commonAncestorContainer)) return close();
+    const url = unlink ? '' : editorUrl(input.value);
+    if (!unlink && (!url || !isSafeRichTextUrl('href',url))) {
+      alert.hidden = false;
+      position();
+      input.focus();
+      return;
+    }
+    close(true);
+    if (!url && anchor) unwrapElement(anchor);
+    else if (anchor) {
+      anchor.href = url;
+      anchor.target = '_blank';
+      anchor.rel = 'noopener noreferrer';
+      if (label.value !== anchor.textContent) anchor.textContent = label.value.trim() || url;
+    } else if (range.collapsed) {
+      const link = document.createElement('a');
+      link.href = url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = label.value.trim() || url;
+      document.execCommand('insertHTML',false,link.outerHTML);
+    } else {
+      document.execCommand('createLink',false,url);
+      editor.querySelectorAll('a[href]').forEach(a => {
+        if (a.getAttribute('href') !== url) return;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+      });
+    }
+    notifyRichTextChange(editor,'insertLink');
+    selection.save();
+    syncToolbarState();
+  };
+  button.setAttribute('aria-haspopup','dialog');
+  panel.setAttribute('role','dialog');
+  panel.setAttribute('aria-label','Lien');
+  editor.addEventListener('keydown',e => {
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'k') return;
+    e.preventDefault(); e.stopPropagation();
+    open();
+  },{signal});
+  panel.addEventListener('keydown',e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === 'Enter' && !e.isComposing && e.target.matches('input')) { e.preventDefault(); apply(); }
+  },{signal});
+  panel.querySelector('[data-apply]').addEventListener('click',()=>apply(),{signal});
+  remove.addEventListener('click',()=>apply(true),{signal});
+  const outside = e => {
+    if (!panel.hidden && !panel.contains(e.target) && !button.contains(e.target)) close();
+  };
+  document.addEventListener('pointerdown',outside,{signal,capture:true});
+  document.addEventListener('focusin',outside,{signal});
+  window.addEventListener('resize',()=>{ if (!panel.hidden) position(); },{signal});
+  signal.addEventListener('abort',()=>panel.remove(),{once:true});
+  return open;
 }
-
 function getRichTextSelectionHighlight(editor, range) {
   if (!range) return '';
   const candidates = [range.startContainer, range.endContainer, window.getSelection()?.anchorNode];
@@ -2519,7 +2569,7 @@ const RICH_TEXT_ALLOWED_STYLE_PROPS = new Set([
 
 // Sanitisation : whitelist des tags/attributs utiles au rich-text, retrait des
 // handlers inline, des contenus actifs et des URLs/CSS dangereux.
-export function sanitizeRichTextHtml(html) {
+export function sanitizeRichTextHtml(html, {reading=false} = {}) {
   if (!html) return '';
   const tpl = document.createElement('template');
   tpl.innerHTML = String(html);
@@ -2535,6 +2585,7 @@ export function sanitizeRichTextHtml(html) {
       return;
     }
     sanitizeRichTextAttributes(n, tag);
+    if (reading && n.style?.color) n.style.setProperty('--rtq-color',n.style.color);
   });
 
   removeRichTextComments(tpl.content);
@@ -2560,6 +2611,10 @@ export function sanitizeRichTextHtml(html) {
     mention.setAttribute('contenteditable', 'false');
     if (!mention.dataset.kind) mention.dataset.kind = 'personnage';
     if (!mention.dataset.ref) mention.dataset.ref = label;
+  });
+  tpl.content.querySelectorAll('.rt-dice[data-dice]').forEach((dice) => {
+    dice.textContent = dice.dataset.dice;
+    dice.setAttribute('contenteditable','false');
   });
   // Les tableaux anciens ou collés gagnent le même conteneur responsive que
   // ceux créés par la barre d'outils, sans doubler les wrappers déjà présents.

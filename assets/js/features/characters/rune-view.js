@@ -56,7 +56,10 @@ function controls(w, path, states) {
     }
   }
   if (w.effect === 'bond') fields.push(choice('save','Sauvegarde partagée',STAT_META.map(s => [s.key,s.label]),w.save));
-  if (path.chooseState) fields.push(choice('condition',w.effect === 'ground' ? 'État du sol' : w.effect === 'spread' ? 'État à propager' : w.effect === 'returnState' ? 'Ton état à renvoyer' : 'État à retirer',states.alter,w.condition,'Choisir un état'));
+  if (path.chooseState) {
+    const labels = { dome:'Bénédiction du dôme', ground:'État du sol', spread:'État à propager', returnState:'Ton état à renvoyer' };
+    fields.push(choice('condition',labels[w.effect] || 'État à retirer',states.alter,w.condition,'Choisir un état'));
+  }
   if (!fields.length) return '';
   return `<div class="rv-settings">${fields.join('')}</div>`;
 }
@@ -97,7 +100,7 @@ export function runeRoutePanel(spell,{help,matrices,limit,states,issue,light}) {
   return `${title}<p class="rv-help">${_esc(help?.(w.effect) || chosen.help)}</p>
     ${variants.length ? `<div class="rv-options">${variants.map(row).join('')}</div>` : ''}
     ${controls(w,chosen,states)}
-    ${w.effect === 'ground' && states.ground ? `<p class="rv-note">${_esc(states.ground)}</p>` : ''}
+    ${chosen.kind === 'terrain' && states.ground ? `<p class="rv-note">${_esc(states.ground)}</p>` : ''}
     ${[pulse,sealInfo,echo,risk,mana].filter(Boolean).map(note => `<p class="rv-note">${note}</p>`).join('')}
     ${msg}${more}`;
 }

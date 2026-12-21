@@ -62,15 +62,16 @@ test('galerie de portraits : clic équipe, poignée réordonne, un seul bouton s
   assert.match(source, /reorderCharacterPortraits\(c\.id, ids\)/);
 });
 
-test('la pastille Aura ouvre la palette et permet de retirer la photo', () => {
-  assert.match(source, /class="ids-pop ids-pop-look"/);
-  assert.match(sidebar, /class="ids-portrait-edit ids-aura-button"/);
+test('le pourcentage ouvre la progression ; la couleur et la photo se règlent depuis le portrait', () => {
+  assert.match(sidebar, /class="ids-xp-percent" data-action="toggleIdentityPopover" data-popover="xp"/);
+  assert.match(sidebar, /class="ids-portrait-in is-clickable"[^>]*data-popover="portraits"/);
+  assert.doesNotMatch(sidebar, /data-popover="aura"/);
   assert.doesNotMatch(source, />Choisir une photo<\/button>/);
-  assert.match(source, /Couleur de l'anneau d'expérience autour du portrait\./);
+  assert.match(source, /class="ids-pop ids-pop-portraits"[^]*Couleur de l’anneau d’XP/);
   assert.doesNotMatch(source, /jeton sur la carte, pastille dans le chat/);
   assert.match(source, /Object\.entries\(AURA_PALETTE\)/);
   assert.match(source, /data-action="delete-character-photo"/);
-  assert.match(css, /\.cs-v3 \.ids-pop-look \{[^}]*width: 246px;/s);
+  assert.match(source, /dot\.setAttribute\('aria-pressed', String\(active\)\)/);
   assert.match(identityCss, /\.cs-v3 \.ids-ring \{[^}]*filter: none;/s);
   assert.match(source, /document\.addEventListener\('pointerdown',[\s\S]*?_identityUi\.popover = null;[\s\S]*?_removeIdentityPopover\(\)/);
 });
@@ -148,7 +149,7 @@ test('ouvrir les popovers ne reconstruit ni ne redimensionne la fiche', () => {
   assert.doesNotMatch(toggle, /side\.insertAdjacentHTML|side\.appendChild/);
   assert.doesNotMatch(sidebar, /_identityPopoverHtml/);
   assert.doesNotMatch(toggle, /_rerenderIdentity|renderCharSheet/);
-  assert.match(toggle, /aura: '\.ids-aura-button'/);
+  assert.match(toggle, /ui\.popover === 'xp' && btn\?\.isConnected \? btn : side\.querySelector\(anchorSel\)/);
   assert.match(toggle, /builds: '\.ids-build'/);
   assert.match(toggle, /portraits: '\.ids-portrait'/);
   assert.doesNotMatch(toggle, /side\.querySelector\('\.ids-hero'\)/);
@@ -229,7 +230,12 @@ test('fiche : une surface de défilement commune au bandeau, aux objets et aux s
   assert.match(source, /scroller\.scrollTop = target/);
   assert.match(source, /depth:Math\.max\(0, top - dock\)/);
   assert.match(source, /_restoreTabScroll\(saved\?\.depth \? dock \+ saved\.depth : start, true\)/);
-  assert.match(source, /_smallSheet\.matches \? ':small'/);
+});
+
+test('le bandeau est compact sans masquer les titres ni proposer de changement de taille', () => {
+  assert.doesNotMatch(source, /_smallSheet|sheetDensity|data-compact/);
+  assert.doesNotMatch(sheetCss, /data-compact|\.cs-density/);
+  assert.match(sheetCss, /\.ids-copy \.ids-titles \{[^}]*display:flex/);
 });
 
 test('onglets de fiche : huit accès directs, sur deux lignes suivant la largeur réellement disponible', () => {
@@ -261,7 +267,10 @@ test('les builds se créent, changent et se suppriment depuis la fiche sans moda
 test('les modes lecture et mobile restent sûrs', () => {
   assert.match(source, /canEdit \? .<button type="button" class="ids-expand" data-action="sheetIdentityToggle"/);
   assert.match(source, /function _openSheetTools\(\)[^]*if \(!c \|\| !canControlCharacter\(c\)\) return;/);
-  assert.match(sidebar, /\$\{STATE\.isAdmin \? `<button type="button" class="ids-owner"/);
+  const control = source.slice(source.indexOf('function _sheetController'), source.indexOf('function _buildSidebarHtml'));
+  assert.match(control, /if \(!STATE\.isAdmin\) return '';[^]*class="ids-owner" data-action="reassignCharOwner"/);
+  assert.match(control, /if \(!c \|\| !canControlCharacter\(c\)\) return;[^]*data-action="passCharacterRelay"/);
+  assert.match(sidebar, /id="cs-relay"[^>]*>\$\{_sheetController\(c,\s*canEdit\)\}/);
   assert.match(css, /@media \(max-width: 1080px\)[\s\S]*?\.cs-v3 \.id-side\.ids \{[^}]*position: relative !important;[^}]*top: auto !important;[^}]*max-height: none;[^}]*overflow: visible;[^}]*\}/);
   assert.doesNotMatch(sidebar, /class="xp-block"/);
   assert.doesNotMatch(sidebar, /class="or-card"/);

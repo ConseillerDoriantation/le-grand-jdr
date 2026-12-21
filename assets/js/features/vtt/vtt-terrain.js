@@ -1,6 +1,7 @@
 // Terrains de sort : index local des annotations déjà reçues pour la scène.
 // Le même masque discret sert au placement, aux collisions, au rendu et aux états.
 import { _cellInShape } from '../../shared/spell-zones.js';
+import { effectIsActive } from './vtt-effect-clock.js';
 
 export function terrainCells(zone, cell) {
   const cols = Math.round(zone.w / cell), rows = Math.round(zone.h / cell);
@@ -24,7 +25,7 @@ export function terrainScene(zones, pageId, turn, cell) {
     for (const [x,y] of terrainCells(zone,cell)) {
       const k = key(x,y);
       if (zone.terrain === 'wall') solid.add(k);
-      if (zone.terrain === 'ground' && zone.condition) {
+      if ((zone.terrain === 'ground' || zone.terrain === 'dome') && zone.condition) {
         if (!ground.has(k)) ground.set(k,[]);
         ground.get(k).push(zone);
       }
@@ -50,6 +51,9 @@ export function terrainBlocked(scene, col, row, {w=1,h=1} = {}) {
   return false;
 }
 
+// Priorité à la bénédiction la plus longue ou au sol le plus difficile.
+const priority = z => z.terrain === 'dome' ? z.expiresAtRound : z.dc;
+
 export function groundsAt(scene, token, {w=1,h=1} = {}) {
   if (!scene?.ground.size || !token?.id || token.pageId !== scene.pageId) return [];
   const found = new Map();
@@ -58,12 +62,24 @@ export function groundsAt(scene, token, {w=1,h=1} = {}) {
     if (!zones) continue;
     for (const zone of zones) {
       const current = found.get(zone.condition);
-      if (!current || zone.dc > current.dc || (zone.dc === current.dc && zone.id < current.id)) {
+      if (!current || priority(zone) > priority(current) || (priority(zone) === priority(current) && zone.id < current.id)) {
         found.set(zone.condition,zone);
       }
     }
   }
   return [...found.values()];
+}
+
+// Projection en lecture : les états de la fiche ont priorité et gardent leur
+// propre durée. Ne jamais copier les bonus du terrain dans les données du pion.
+export function withTerrainConditions(token, exposures, round) {
+  const conditions = Array.isArray(token?.conditions) ? token.conditions : [];
+  const extra = [];
+  for (const {zone,lib,affected} of exposures) {
+    if (!affected || conditions.some(c => c.id === lib.id && effectIsActive(c,round))) continue;
+    extra.push({ id:lib.id, terrain:true, dome:zone.terrain === 'dome', source:zone.label, expiresAtRound:zone.expiresAtRound });
+  }
+  return extra.length ? {...token,conditions:[...conditions,...extra]} : token;
 }
 
 // Un seul jet de sauvegarde par pion, tour et état, partagé par tous les clients.
