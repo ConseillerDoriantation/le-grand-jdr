@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  agendaAccounts, briefGroupMembers,
   attendanceList, briefAudience, campaignMembers, pendingRespondents, playerScope, publishedBrief, sessionKey, withReminder,
 } from '../assets/js/shared/campaign-session.js';
 import { controlRelay, relaySelector } from '../assets/js/shared/control-relay.js';
@@ -37,6 +38,38 @@ test('campagne : une seule réponse par compte, même avec deux personnages et u
   assert.deepEqual(result.map(p => p.answer), ['ok', 'maybe', 'no', '']);
   assert.deepEqual(pendingRespondents(result, 'gm').map(p => p.uid), ['d']);
   assert.deepEqual(pendingRespondents(result, 'd'), []);
+});
+
+test('accueil : invités de la séance pour les rappels, groupe actuel pour le partage du résumé', () => {
+  const changed = { participants: [{ uid: 'former' }, { uid: 'a' }, { charId: 'fourth' }] };
+  const plan = { ...session, participantUids: ['former', 'a', 'old-b', 'old-c', 'deleted'] };
+  const accounts = agendaAccounts({ ...adventure, accountRelinks: { 'old-b': 'b', 'old-c': 'c' } });
+  const docs = [
+    { uid: 'old-b', updatedAt: 10, slots: { [session.date]: { s: 'ok' } } },
+    { uid: 'b', updatedAt: 20, slots: { [session.date]: { s: 'no' } } },
+    { uid: 'former', slots: { [session.date]: { s: 'ok' } } },
+  ];
+  const people = attendanceList(changed, plan, members, chars, docs, accounts);
+  assert.deepEqual(people.map(p => [p.uid, p.answer]), [['a', 'ok'], ['b', 'no'], ['c', '']]);
+  assert.deepEqual(pendingRespondents(people, 'gm').map(p => p.uid), ['c']);
+  const readers = briefGroupMembers(changed, members, chars).map(p => p.uid);
+  assert.deepEqual(readers, ['a', 'd']);
+  assert.deepEqual(publishedBrief({ summary: 'Résumé', objective: 'Suite' }, readers, 1).readers, ['a', 'd']);
+});
+
+test('accueil : les anciennes séances sans liste d’invités se basent sur le groupe', () => {
+  for (const participantUids of [undefined, []]) {
+    const list = attendanceList(group, { ...session, participantUids }, members, chars);
+    assert.deepEqual(list.map(m => m.uid), ['a', 'b', 'c', 'd']);
+  }
+});
+
+test('relances : une invitation retirée juste avant l’envoi est exclue même si la date ne change pas', () => {
+  const updated = { sessions: [{ ...session, participantUids: ['former', 'b'] }] };
+  const owner = agendaAccounts(adventure).owner;
+  const send = ids => withReminder(updated, session, ids, '2027-01-19', 100000, owner);
+  assert.deepEqual(send(['a', 'd']).reminders[0].recipients, ['a']);
+  assert.equal(send(['d']), null);
 });
 
 test('relances : cibler, dédupliquer et empêcher les renvois sur une séance déplacée', () => {

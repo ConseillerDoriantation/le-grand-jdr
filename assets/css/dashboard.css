@@ -347,6 +347,7 @@
 .cp-detail > .cp-pad { padding: clamp(16px, 2cqi, 32px); }
 .cp .cp-field { display: grid; gap: .55em; font-weight: 650; color: var(--text); margin-top: .5em; }
 .cp .cp-field textarea { font-weight: 400; resize: vertical; width: 100%; line-height: 1.65; }
+.cp .cp-copy-prep { margin-top:1em; padding-top:.9em; border-top:1px solid var(--rule); font-size:.94em; color:var(--text-soft); }
 .cp .cp-shot { display: flex; align-items: flex-end; isolation: isolate; position: relative; overflow: hidden; min-height: clamp(164px, 20cqi, 360px); padding: 1.2em; border-radius: 10px; background: var(--surface-sunken); color: #fff; }
 .cp .cp-shot::before { background: linear-gradient(0deg, #0b182c, transparent); }
 .cp .cp-reading p { white-space: pre-wrap; line-height: 1.7; max-width: 80ch; overflow-wrap:anywhere; }

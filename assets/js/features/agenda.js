@@ -2,19 +2,22 @@
 import { STATE } from '../core/state.js';
 import { deleteFromCol, getCachedCollection, getCurrentAdventureId, mutateInCol, replaceDoc, saveDoc } from '../data/firestore.js';
 import { navigate } from '../core/navigation.js';
-import { sessionRoute, sessionSelection, withReminder } from '../shared/campaign-session.js';
-import { sessionOverview, sessionsHtml } from './agenda-sessions-view.js';
+import { agendaAccounts, agendaAvailabilityByAccount, sessionRoute, sessionSelection, withPollReminder, withReminder } from '../shared/campaign-session.js';
+import { dashboardAvailability } from '../shared/global-qol.js';
+import { icon } from './agenda-ui.js';
+import { planningGroups, planningRail, planningHtml, draftActions } from './agenda-planning-view.js';
+import { sessionOverview, sessionsHtml, calendarEvents, monthHtml } from './agenda-sessions-view.js';
 import { watchPageCollection, watchPageDoc } from '../shared/realtime.js';
 import { isTypingTarget } from '../shared/typing-target.js';
 import { showNotif, notifySaveError } from '../shared/notifications.js';
-import { _esc } from '../shared/html.js';
+import { _esc, foldText } from '../shared/html.js';
 import { localDayKey, pad2 } from '../shared/format.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { confirmModal } from '../shared/modal.js';
 import { characterPortraitSrc } from '../shared/portraits.js';
 import { isFeatureEnabled } from '../shared/features.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
-import { agendaSessionsFromDoc, agendaSessionTime, validAgendaTime } from '../shared/agenda-sessions.js';
+import { agendaSessionsFromDoc, agendaSessionTime, validAgendaTime, isAgendaSessionUpcoming } from '../shared/agenda-sessions.js';
 import { mergeRecurringPreset } from './agenda-utils.js';
 import { isUsableSummary } from '../shared/dashboard-summary.js';
 import { AGENDA_DAYS, AGENDA_SLOTS, createAgendaPlan } from './agenda-plan.js';
@@ -31,21 +34,10 @@ const active = () => root() && STATE.currentPage === 'agenda';
 const isoDay = () => new Date();
 const weekStart = () => U.weeks === 1 ? L.TODAY : L.mondayOf(L.TODAY);
 const GROUP_COLORS = ['var(--arcane)', 'var(--blue)', 'var(--arcane-light)', 'color-mix(in srgb,var(--blue) 75%,var(--emerald))', 'color-mix(in srgb,var(--arcane) 34%,var(--text-muted))'];
-// identity()/_availabilityForUid() reparcourent membres + dispos à chaque appel,
-// appelés par créneau et par participant → coût quadratique sur un rendu. Mémo
-// valable le temps d'un rendu seulement (données figées), jamais entre deux.
-let _idMemo = null, _availMemo = null;
-function withRenderMemo(fn) {
-  if (_idMemo) return fn();
-  _idMemo = new Map(); _availMemo = new Map();
-  try { return fn(); } finally { _idMemo = _availMemo = null; }
-}
-const identity = uid => {
-  if (_idMemo?.has(uid)) return _idMemo.get(uid);
-  const key = _myUidAliases().includes(uid) ? _uidIdentityKey(STATE.user?.uid) : _uidIdentityKey(uid);
-  _idMemo?.set(uid, key);
-  return key;
-};
+// Les identifiants sont indexés une fois, les réponses à chaque instantané.
+const identity = uid => _ag.accounts.owner(uid);
+const _availabilityForUid = uid => _ag.availability.get(identity(uid));
+const _userForUid = uid => STATE.adventure?.memberProfiles?.[identity(uid)];
 const json = value => JSON.stringify(value, (_, item) => item && typeof item === 'object' && !Array.isArray(item)
   ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const same = (a, b) => json(a) === json(b);
@@ -54,110 +46,17 @@ const safeSlot = slot => AGENDA_SLOTS.some(s => s.id === slot);
 const validState = v => ['', 'ok', 'maybe', 'no'].includes(v);
 const ret = (done, message) => ({ done, message });
 
-function _uniq(arr = []) {
-  return [...new Set((arr || []).filter(Boolean))];
-}
-function _emailKey(email = '') {
-  return String(email || '').trim().toLowerCase();
-}
-function _userUid(u) {
-  return (u && (u.uid || u.id)) || '';
-}
-function _userAliases(u) {
-  if (!u) return [];
-  return _uniq([
-    u.id,
-    u.uid,
-    ...(Array.isArray(u.previousUids) ? u.previousUids : []),
-    ...(Array.isArray(u.uidAliases) ? u.uidAliases : []),
-  ]);
-}
-function _userForUid(uid) {
-  if (!uid) return null;
-  return (_ag.users || []).find(u => _userAliases(u).includes(uid)) || null;
-}
-// Membres de l'aventure courante sous forme d'objets {id,uid,pseudo,email}, dérivés
-// du doc aventure (memberProfiles + tableaux d'uid) — sans lire la collection `users`.
-function _membersFromAdventure() {
-  const adv = STATE.adventure;
-  if (!adv) return [];
-  const profiles = adv.memberProfiles || {};
-  const uids = _uniq([...(adv.admins || []), ...(adv.players || []), ...(adv.accessList || [])]);
-  return uids.map(uid => {
-    const p = profiles[uid];
-    const prof = (p && typeof p === 'object') ? p : {};
-    return { ...prof, id: uid, uid, pseudo: prof.pseudo || '', email: prof.email || '' };
-  });
-}
-function _uidIdentityKey(uid) {
-  const user = _userForUid(uid);
-  const email = _emailKey(user?.email);
-  return email ? `email:${email}` : `uid:${uid || ''}`;
-}
-function _aliasesForIdentity(key) {
-  const aliases = new Set();
-  if (STATE.user?.uid && identity(STATE.user.uid) === key) _myUidAliases().forEach(uid => aliases.add(uid));
-  (_ag.users || []).forEach(u => {
-    const uid = _userUid(u);
-    if (!uid || identity(uid) !== key) return;
-    _userAliases(u).forEach(alias => aliases.add(alias));
-  });
-  (_ag.allAvails || []).forEach(a => {
-    const uid = a.uid || a.id;
-    if (uid && identity(uid) === key) aliases.add(uid);
-  });
-  return aliases;
-}
-function _availabilityForUid(uid) {
-  if (_availMemo?.has(uid)) return _availMemo.get(uid);
-  const key = identity(uid);
-  const aliases = _aliasesForIdentity(key);
-  const candidates = (_ag.allAvails || []).filter(a => aliases.has(a.uid || a.id));
-  const updated = a => Number(a.updatedAt?.toMillis?.() ?? a.updatedAt) || 0;
-  const found = candidates.length ? candidates.sort((a, b) => updated(b) - updated(a))[0] : null;
-  _availMemo?.set(uid, found);
-  return found;
-}
-function _canonicalUserForIdentity(key) {
-  const users = (_ag.users || []).filter(u => {
-    const uid = _userUid(u);
-    return uid && _uidIdentityKey(uid) === key;
-  });
-  if (!users.length) return null;
-  const current = users.find(u => _userUid(u) === STATE.user?.uid);
-  if (current) return current;
-  return users.sort((a, b) => _userAliases(b).length - _userAliases(a).length)[0];
-}
-function _normalizedParticipant(p = {}) {
-  const key = identity(p.uid);
-  const av = _availabilityForUid(p.uid);
-  const user = _canonicalUserForIdentity(key);
-  const uid = av?.uid || av?.id || _userUid(user) || p.uid;
-  return {
-    ...p,
-    uid,
-    nom: p.nom || user?.pseudo || av?.pseudo || '?',
-  };
-}
-function _dedupeParticipants(parts = []) {
-  const byKey = new Map();
-  (Array.isArray(parts) ? parts : []).forEach(raw => {
-    if (!raw?.uid) return;
-    const p = _normalizedParticipant(raw);
-    const key = identity(raw.uid);
-    const prev = byKey.get(key);
-    if (!prev) {
-      byKey.set(key, p);
-      return;
-    }
-    const pHasAvail = !!_availabilityForUid(p.uid);
-    const prevHasAvail = !!_availabilityForUid(prev.uid);
-    if (p.uid === STATE.user?.uid || (pHasAvail && !prevHasAvail)) byKey.set(key, { ...prev, ...p });
-  });
-  return [...byKey.values()];
-}
 function _questParticipants(quest = {}) {
-  return _dedupeParticipants(quest.participants || []);
+  const members = new Map();
+  for (const raw of Array.isArray(quest.participants) ? quest.participants : []) {
+    if (!raw?.uid) continue;
+    const uid = identity(raw.uid);
+    // Privilégier la fiche du compte courant à celle de son ancien alias.
+    if (members.has(uid) && raw.uid !== uid) continue;
+    const nom = raw.nom || _userForUid(uid)?.pseudo || _availabilityForUid(uid)?.pseudo || '?';
+    members.set(uid, { ...raw, uid, nom });
+  }
+  return [...members.values()];
 }
 // Groupes de planification = groupes issus de la Trame (quêtes liées à une mission,
 // statut « En cours »). Les anciennes quêtes autonomes (sans missionId) sont ignorées.
@@ -171,14 +70,6 @@ function _activePlanningGroups() {
 function _legacyQuests() {
   return (_ag.quests || []).filter(q => q && !q.missionId);
 }
-function _myUidAliases() {
-  return _uniq([
-    STATE.user?.uid,
-    ...(Array.isArray(STATE.profile?.previousUids) ? STATE.profile.previousUids : []),
-    ...(Array.isArray(STATE.profile?.uidAliases) ? STATE.profile.uidAliases : []),
-  ]);
-}
-
 function groupModel(q, missions, chars) {
   const source = missions.get(q.missionId);
   const hidden = source?.visibleJoueurs === false && !STATE.isAdmin;
@@ -187,14 +78,14 @@ function groupModel(q, missions, chars) {
   const hash = String(q.id).split('').reduce((a, c) => (Math.imul(a, 31) + c.charCodeAt(0)) >>> 0, 0);
   return {
     id: q.id, titre, short: titre,
-    mission: mission?.titre || mission?.nom || (!hidden && q.missionTitle) || 'Mission de la Trame',
+    mission: mission?.titre || mission?.nom || (!hidden && q.missionTitle) || '',
     missionId: !hidden && isFeatureEnabled('story') ? q.missionId : '',
     cover: mission?.imageUrl || '', act: mission?.acte || '',
     lieu: q.lieu || mission?.lieu || '',
     c: GROUP_COLORS[hash % GROUP_COLORS.length],
     members: _questParticipants(q).map(p => {
       const c = chars.get(p.charId || p.characterId) || {};
-      return { uid: p.uid, aliases: [..._aliasesForIdentity(identity(p.uid))], nom: String(c.nom || p.nom || '?'), cl: c.classe || p.classe || '', photo: characterPortraitSrc(c) || characterPortraitSrc(p), photoX: c.photoX ?? p.photoX, photoY: c.photoY ?? p.photoY };
+      return { uid: p.uid, aliases: _ag.accounts.aliases(p.uid), nom: String(c.nom || p.nom || '?'), cl: c.classe || p.classe || '', photo: characterPortraitSrc(c) || characterPortraitSrc(p), photoX: c.photoX ?? p.photoX, photoY: c.photoY ?? p.photoY };
     }),
   };
 }
@@ -221,13 +112,11 @@ function plan(doc = _ag.nextSession) {
 }
 const ago = ts => timeAgo(ts, { invalid: 'à une date inconnue', prefix: 'il y a ' });
 function refreshView() {
-  withRenderMemo(() => {
-    L = plan();
-    V = createAgendaView(L, {
-      slots: AGENDA_SLOTS, days: AGENDA_DAYS, mj: STATE.user?.uid || '', player: STATE.user?.uid || '',
-      legacyCount: _legacyQuests().length, ago,
-    }, U);
-  });
+  L = plan();
+  V = createAgendaView(L, {
+    slots: AGENDA_SLOTS, days: AGENDA_DAYS, mj: STATE.user?.uid || '', player: STATE.user?.uid || '',
+    legacyCount: _legacyQuests().length, ago,
+  }, U);
 }
 function html(id, value) {
   const target = el(id); if (!target) return;
@@ -259,18 +148,35 @@ function renderPop() {
   p.hidden = !g || !V.isMJ();
   html('pop', p.hidden ? '' : V.popHtml());
   if (!p.hidden) {
+    hideTip();
     p.style.setProperty('--gc', g.c);
     p.style.left = '8px'; p.style.top = '8px';
     placePop();
   }
 }
-function render(options) { withRenderMemo(() => renderNow(options)); }
-function renderNow({ force = false } = {}) {
+// Ne déplacer que la liste horizontale, jamais la page ou les en-têtes fixes.
+function showInStrip(strip, item, inset = 0) {
+  if (!item || item.hidden || strip.scrollWidth <= strip.clientWidth) return;
+  const { left, right } = item.getBoundingClientRect();
+  const bounds = strip.getBoundingClientRect();
+  if (left < bounds.left + inset) strip.scrollLeft += left - bounds.left - inset;
+  else if (right > bounds.right) strip.scrollLeft += right - bounds.right;
+}
+function render({ force = false } = {}) {
   if (!active() || (!force && (_ag.paint || _ag.drag?.on))) return;
   const scroll = el('scroll').scrollLeft, drawerScroll = el('drw').scrollTop;
   const activeCell = root().contains(document.activeElement) && document.activeElement.matches('[data-paint]')
     ? document.activeElement.dataset : null;
-  const listTop = el('sessions').querySelector('.' + cls('meeting-index'))?.scrollTop || 0;
+  const oldRail = el('groups').querySelector('.' + cls('plan-index'));
+  const listTop = oldRail?.scrollTop || 0, listLeft = oldRail?.scrollLeft || 0;
+  const oldGroup = oldRail?.querySelector('[aria-pressed="true"]')?.dataset.g;
+  const oldTable = el('groups').querySelector('.' + cls('date-scroll'));
+  const compareLeft = oldTable?.scrollLeft || 0;
+  const oldKey = oldTable?.querySelector('[data-picked="true"]')?.dataset.key;
+  const field = document.activeElement;
+  const editing = el('groups').contains(field) && (field.matches('[data-search-groups]') ? '[data-search-groups]'
+    : field.dataset.draft && `[data-draft="${CSS.escape(field.dataset.draft)}"]`);
+  const caret = editing && field.selectionStart, end = editing && field.selectionEnd;
   const weeks = agendaWeeks();
   if (weeks !== U.weeks) {
     const delta = L.diff(U.start, weekStart());
@@ -282,30 +188,60 @@ function renderNow({ force = false } = {}) {
   if (!L.group(U.focus)) U.focus = null;
   if (!L.group(U.drawer)) U.drawer = null;
   if (U.move && !L.byKey(U.move)) U.move = null;
-  const mj = V.isMJ(), mode = V.calMode();
+  const mj = V.isMJ(), ready = _ag.myAvailLoaded;
+  const overview = U.mode === 'sessions', calendar = U.mode === 'month';
+  const planning = mj && U.mode === 'plan' && !U.slots;
+  const groups = mj && (planning || overview) ? planningGroups(L) : [];
+  if (planning && !groups.some(o => o.g.id === U.focus)) {
+    U.focus = groups[0]?.g.id || null;
+    U.option = U.draft = null;
+  }
+  if (overview && U.filter && !L.ST.sessions.some(x => x.questId === U.filter
+    && (mj || L.visibleTo(x, V.me())) && isAgendaSessionUpcoming(x, L.toIso(L.TODAY)))) U.filter = '';
+  const mode = V.calMode();
   html('top', V.topHtml());
   root().style.setProperty('--hdr-h', Math.max(0, el('hdr').getBoundingClientRect().bottom) + 'px');
-  const overview = U.mode === 'sessions';
-  el('sessions').hidden = !overview;
-  html('sessions', overview ? sessionsHtml(meeting(), L, V, _ag.myAvailLoaded) : '');
-  if (overview) {
-    const index = el('sessions').querySelector('.' + cls('meeting-index'));
-    if (index) {
-      index.scrollTop = listTop;
-      const current = index.querySelector('[aria-current=true]');
-      if (current?.offsetWidth) {
-        const top = current.getBoundingClientRect().top - index.getBoundingClientRect().top;
-        if (top < 0 || top + current.offsetHeight > index.clientHeight) index.scrollTop += top;
-      }
+  el('sessions').hidden = !overview && !calendar;
+  if (calendar) {
+    const grid = calendarEvents(L, V, U.month || L.TODAY);
+    U.monthKey = grid.chosen ? L.keyOf(grid.chosen) : '';
+    html('sessions', monthHtml(grid, meeting(), L, V, ready));
+  } else {
+    const side = overview && (mj ? planningRail(groups, V, ready) : V.playerHtml());
+    html('sessions', overview ? sessionsHtml(meeting(), L, V, ready, side) : '');
+  }
+  el('groups').hidden = !planning;
+  html('groups', planning ? planningHtml(groups, L, V, ready) : '');
+  if (planning) {
+    filterGroups();
+    const rail = root().querySelector('.' + cls('plan-index'));
+    const table = root().querySelector('.' + cls('date-scroll'));
+    if (rail) {
+      rail.scrollTop = listTop;
+      rail.scrollLeft = listLeft;
+      if (oldGroup !== U.focus) showInStrip(rail, rail.querySelector('[aria-pressed="true"]'));
+    }
+    if (table) {
+      const selected = table.querySelector('[data-picked="true"]');
+      if (oldGroup === U.focus) table.scrollLeft = compareLeft;
+      if (oldKey !== selected?.dataset.key) showInStrip(table, selected, table.querySelector('th').offsetWidth + 2);
+    }
+    const field = editing && root().querySelector(editing);
+    if (field) {
+      field.focus({ preventScroll:true });
+      if (caret != null) field.setSelectionRange(caret, end);
     }
   }
-  el('cal-sec').hidden = overview;
-  el('pl').hidden = overview || mj; html('pl', el('pl').hidden ? '' : V.playerHtml());
-  el('groups').hidden = !mj || U.mode !== 'plan'; html('groups', el('groups').hidden ? '' : V.cardsHtml());
+  el('cal-sec').hidden = overview || calendar || planning;
+  if (el('cal-sec').hidden && el('cal').hasChildNodes()) {
+    // Ne pas garder en mémoire une grille de cinq semaines devenue invisible.
+    el('cal').replaceChildren(); el('rec').replaceChildren();
+  }
   for (const section of el('wrap').children) section.classList.remove(cls('is-first'));
   [...el('wrap').children].find(section => !section.hidden)?.classList.add(cls('is-first'));
-  if (!overview) {
-    html('cal-hd', V.calHdHtml());
+  if (!el('cal-sec').hidden) {
+    const back = U.slots ? '<button type="button" class="cal-link" data-a="mode" data-m="plan">' + icon('chevron-left') + 'Retour aux groupes</button>' : '';
+    html('cal-hd', back + V.calHdHtml() + V.weekNavHtml());
     html('cal-tools', mode === 'mi' ? V.brushHtml() : V.moveBarHtml());
     html('rec', mode === 'mi' && U.recOpen ? V.recHtml() : '');
     el('cal').className = [cls('cal'), cls('m-' + mode), U.move ? cls('is-moving') : ''].join(' ');
@@ -402,6 +338,7 @@ function _setRecVal(dayId, slotId, val) {
 
 
 function changeAvailability(change, message) {
+  if (!_ag.myAvailLoaded) return toast('Chargement des disponibilités en cours…');
   const before = clone(_ag.myAvail);
   change();
   if (!same(before, _ag.myAvail)) {
@@ -435,7 +372,7 @@ async function commitSessions(change, { undo = true } = {}) {
     if (latest === beforeDoc || Object.keys(patch).every(k => same(latest?.[k], beforeDoc?.[k]))) {
       scope.nextSession = { ...latest, ...patch, ...(patch.cadence ? { cadence: { ...latest?.cadence, ...patch.cadence } } : {}) };
     }
-    if (outcome.close) { U.pop = null; U.move = null; }
+    if (outcome.close) { U.pop = U.move = U.draft = null; }
     render();
     const undoFn = undo ? () => commitSessions(p => {
       if ((patch.sessions && !same(p.ST.sessions, patch.sessions)) || (patch.cadence && p.ST.cadence[outcome.cadenceId] !== patch.cadence[outcome.cadenceId])) return ret(false, 'Le planning a changé depuis. Annulation impossible.');
@@ -449,10 +386,34 @@ async function commitSessions(change, { undo = true } = {}) {
     else notifySaveError(e);
   } finally { scope.sessionWriting = false; }
 }
-const MODE_SUB = { sessions: 'seances', mine: 'mes-dispos', plan: 'planning' };
-const modeFor = sub => sub === 'planning' ? (STATE.isAdmin ? 'plan' : 'mine') : sub === 'mes-dispos' ? 'mine' : 'sessions';
+const MODE_SUB = { sessions: 'seances', mine: 'mes-dispos', plan: 'planning', month: 'calendrier' };
+const modeFor = sub => sub === 'planning' ? (STATE.isAdmin ? 'plan' : 'mine') : sub === 'mes-dispos' ? 'mine' : sub === 'calendrier' ? 'month' : 'sessions';
 function meeting() {
-  return sessionOverview(L, _ag, { uid: _ag.uid, isAdmin: V.isMJ(), selected: U.session });
+  return sessionOverview(L, _ag, { uid: _ag.uid, isAdmin: V.isMJ(), selected: U.mode === 'month' ? U.monthKey : U.session,
+    filter: U.filter, calendar: U.mode === 'month' });
+}
+function filterGroups() {
+  const box = el('groups');
+  const term = foldText(U.query || '').trim();
+  let total = 0;
+  box.querySelectorAll('.' + cls('plan-index') + ' section').forEach(section => {
+    let count = 0;
+    for (const row of section.querySelectorAll('[data-match]')) {
+      row.hidden = !row.dataset.match.includes(term);
+      if (!row.hidden) count++;
+    }
+    section.hidden = !count;
+    total += count;
+  });
+  const empty = box.querySelector('[data-empty-search]');
+  if (empty) empty.hidden = total > 0;
+}
+function focusSection(selector) {
+  const target = root().querySelector(selector);
+  if (!target) return;
+  target.focus({ preventScroll:true });
+  const { top, bottom } = target.getBoundingClientRect();
+  if (top < el('hdr').getBoundingClientRect().bottom || bottom > innerHeight) target.scrollIntoView({ block: 'start' });
 }
 function selectSession(key) {
   const x = L.byKey(key);
@@ -460,16 +421,67 @@ function selectSession(key) {
   U.session = key;
   setRouteSub('agenda', sessionRoute(x));
   render();
-  const nav = el('sessions').querySelector('.' + cls('meeting-index'));
-  const current = nav?.querySelector('[aria-current="true"]');
-  const target = current?.offsetWidth ? current : nav?.querySelector('select');
-  target?.focus({ preventScroll:true });
+  focusSection('[data-event="' + CSS.escape(key) + '"]');
+}
+
+function selectGroup(id, key = null) {
+  if (!L.groups().some(g => g.id === id)) return;
+  U.focus = id;
+  U.option = key;
+  U.draft = U.drawer = null;
+  if (U.mode !== 'plan' || U.slots) selectMode('plan');
+  else render();
+  focusSection('.' + cls('plan-main'));
+}
+function openDraft(propose, { iso, slot } = {}) {
+  const groups = planningGroups(L);
+  const gid = propose ? U.focus : (groups.find(o => o.rank === 1) || groups[0])?.g.id;
+  if (!gid) return;
+  const s = L.SLOT(slot);
+  const date = iso || L.toIso(L.TODAY);
+  Object.assign(U, { draft: { propose, date, slot:s.id, time:s.def, repeat:0 }, focus:gid,
+    mode:'plan', slots:false, drawer:null, move:null, pop:null, armed:false, query:'' });
+  setRouteSub('agenda', MODE_SUB.plan);
+  render();
+  focusSection('[data-draft="' + (propose ? 'date' : 'group') + '"]');
+}
+function draftChange(field) {
+  const draft = U.draft;
+  if (!draft || !V.isMJ()) return;
+  const prop = field.dataset.draft, value = field.value;
+  if (prop === 'group') {
+    if (!L.groups().some(g => g.id === value)) return;
+    U.focus = value; U.option = null; render(); return;
+  }
+  if (prop === 'slot' && safeSlot(value)) {
+    draft.slot = value;
+    draft.time = L.SLOT(value).def;
+    el('groups').querySelector('[data-draft="time"]').value = draft.time;
+  } else if (prop === 'repeat') draft.repeat = [7,14].includes(+value) ? +value : 0;
+  else if (prop === 'date') draft.date = safeDay(value) ? value : '';
+  else if (prop === 'time') draft.time = validAgendaTime(value) ? value : '';
+  el('groups').querySelector('[data-draft-actions]').innerHTML = markup(draftActions(L, V, L.group(U.focus), _ag.myAvailLoaded));
+}
+function saveDraft(poll) {
+  if (!U.draft || !_ag.myAvailLoaded) return;
+  const { date, slot, time, repeat } = U.draft;
+  if (!safeSlot(slot) || !safeDay(date) || !validAgendaTime(time)) return;
+  return poll ? propose(U.focus, date, slot, time) : schedule(U.focus, date, slot, time, repeat);
+}
+function openSlots(gid) {
+  Object.assign(U, { mode:'plan', slots:true, focus:gid || null, drawer:null, draft:null, pop:null, move:null });
+  setRouteSub('agenda', MODE_SUB.plan);
+  render(); scrollToCal();
 }
 
 function selectMode(mode, fromHistory = false) {
   if (!Object.hasOwn(MODE_SUB, mode) || (mode === 'plan' && !STATE.isAdmin)) return;
-  U.mode = mode;
-  U.pop = U.move = U.drawer = null;
+  if (!fromHistory && mode === 'month' && U.mode === 'sessions' && U.session) {
+    const selected = meeting().session;
+    if (selected) { U.month = L.fromIso(selected.date); U.monthKey = L.keyOf(selected); }
+  }
+  U.mode = mode; U.slots = false;
+  U.pop = U.move = U.drawer = U.draft = null;
   U.armed = false;
   if (!fromHistory) {
     const current = mode === 'sessions' && U.session && L.byKey(U.session);
@@ -484,10 +496,11 @@ function jumpTo(x, move = false) {
   if (!x) return;
   const d = L.fromIso(x.date);
   if (!inWindow(d)) U.start = U.weeks === 1 ? d : L.mondayOf(d);
-  U.focus = x.questId; U.mode = 'plan';
+  U.focus = x.questId; U.mode = 'plan'; U.slots = true; U.draft = U.drawer = null;
+  setRouteSub('agenda', MODE_SUB.plan);
   U.move = move ? L.keyOf(x) : null;
   U.pop = move ? null : { gid: x.questId, iso: x.date, slot: x.slot };
-  if (move) U.drawer = null;
+
   render(); scrollToCal();
 }
 function moveTo(k, iso, slot) {
@@ -509,6 +522,32 @@ function propose(gid, iso, slot, time) {
     const x = p.propose(gid, iso, slot, time);
     return { ...ret(Boolean(x), x ? 'Date proposée · ' + label(p, iso, slot) : 'Ce créneau n’est plus disponible.'), close: true };
   });
+}
+async function remind(key, gid) {
+  const scope = _ag;
+  if (scope.reminding || !scope.myAvailLoaded || !STATE.isAdmin) return;
+  const recipient = m => scope.accounts.owner(m.uid);
+  const pending = p => p.poll(p.group(gid)).pending.filter(m => !p.sameUid(m.uid, scope.uid)).map(recipient);
+  const target = key ? meeting() : null;
+  if (key ? !target?.session || L.keyOf(target.session) !== key : !gid || U.focus !== gid) return;
+  const ids = new Set(key ? target.pending.map(recipient) : pending(L));
+  if (!ids.size) return;
+  scope.reminding = true;
+  try {
+    const sent = await mutateInCol('agenda_session', 'next', doc => {
+      if (!active() || _ag !== scope || !STATE.isAdmin || scope.adventureId !== getCurrentAdventureId()) return null;
+      const p = plan(doc);
+      if (!key) {
+        if (U.mode !== 'plan' || U.focus !== gid || !p.group(gid)) return null;
+        return withPollReminder(doc, gid, pending(p).filter(uid => ids.has(uid)), localDayKey(), Date.now());
+      }
+      const latest = sessionOverview(p, scope, { uid:scope.uid, isAdmin:true, selected:key });
+      if (!latest.session || p.keyOf(latest.session) !== key) return null;
+      const recipients = latest.pending.map(recipient).filter(uid => ids.has(uid));
+      return withReminder(doc, latest.session, recipients, localDayKey(), Date.now(), scope.accounts.owner);
+    });
+    if (active() && _ag === scope) showNotif(sent ? 'Rappel envoyé aux personnes sans réponse.' : 'Planning modifié ou rappel déjà envoyé.', sent ? 'success' : 'info');
+  } finally { scope.reminding = false; }
 }
 function fill(kind, index) {
   const uid = V.me(), cells = [];
@@ -537,15 +576,59 @@ function exportIcs(x) {
   toast('Fichier .ics téléchargé');
 }
 
-const mjAction = new Set(['focus','drawer','drawer-close','slot','pop-close','time','program','propose','propose-q','poll-top','poll-close','confirm','unpropose','quick','cancel-sess','done','undone','move-start','move-cancel','jump','copy','cadence','legacy','reminder']);
+const mjAction = new Set(['focus','drawer','drawer-close','slot','pop-close','time','program','propose','propose-q','poll-top','poll-close','confirm','unpropose','quick','cancel-sess','done','undone','move-start','move-cancel','jump','copy','cadence','legacy','reminder','poll-reminder','new','group','pick-date','slots','draft','draft-close','draft-fix','draft-poll','draft-review']);
 const A = {
-  calendar: () => scrollToCal(),
   nav: t => { const d = +t.dataset.d; U.start = d ? L.addDays(U.start, d * 7) : weekStart(); U.pop = null; render(); },
   mode: t => selectMode(t.dataset.m),
   'session-pick': t => selectSession(t.dataset.key),
+  'month-nav': t => {
+    const d = +t.dataset.d, date = U.month || L.TODAY;
+    U.month = d ? new Date(date.getFullYear(), date.getMonth() + d, 1) : L.TODAY;
+    U.monthKey = ''; render();
+    root().querySelector('[data-a="month-nav"][data-d="' + d + '"]')?.focus({ preventScroll:true });
+  },
+  'month-event': t => {
+    U.monthKey = t.dataset.key; render();
+    const detail = root().querySelector('.' + cls('month-detail'));
+    if (detail && detail.getBoundingClientRect().top > innerHeight * 0.6) focusSection('.' + cls('month-detail'));
+    else root().querySelector('[data-a="month-event"][aria-pressed="true"]')?.focus({ preventScroll:true });
+  },
+  'poll-open': t => {
+    const g = t.dataset.g;
+    const key = t.dataset.key;
+    if (V.isMJ()) {
+      if (key && !L.groups().some(o => o.id === g)) return jumpTo(L.byKey(key));
+      U.query = '';
+      selectGroup(g, key);
+    } else {
+      selectMode('sessions');
+      const survey = '[data-survey="' + CSS.escape(g) + '"]';
+      focusSection(key ? survey + ' [data-a="ask"][data-key="' + CSS.escape(key) + '"]' : survey);
+    }
+  },
+  group: t => selectGroup(t.dataset.g),
+  'pick-date': t => {
+    const x = L.byKey(t.dataset.key);
+    if (!x || x.questId !== U.focus || L.isConf(x)) return;
+    U.option = t.dataset.key;
+    render();
+    root().querySelector('[data-picked="true"] button')?.focus({ preventScroll:true });
+  },
+  slots: t => openSlots(t.dataset.g),
+  new: () => openDraft(false),
+  draft: t => openDraft(true, t.dataset),
+  'draft-close': () => { U.draft = null; render(); },
+  'draft-fix': () => saveDraft(false),
+  'draft-poll': () => saveDraft(true),
+  'draft-review': () => {
+    if (!U.draft) return;
+    const { date, slot, time, repeat } = U.draft;
+    Object.assign(U, { popTime:time, popRepeat:repeat });
+    jumpTo({ questId:U.focus, date, slot });
+  },
   mission: t => {
-    const { session, group } = meeting();
-    if (group?.missionId && t.dataset.key === L.keyOf(session)) return navigate('story', { sub:'apercu/' + group.missionId });
+    const { session, group } = t.dataset.g && V.isMJ() ? { group:L.group(t.dataset.g) } : meeting();
+    if (group?.missionId && (session ? t.dataset.key === L.keyOf(session) : group.id === U.focus)) return navigate('story', { sub:'apercu/' + group.missionId });
   },
   attendance: t => {
     const { session, mine } = meeting(), value = t.dataset.v;
@@ -556,21 +639,8 @@ const A = {
     const { session, shared } = meeting();
     if (shared && session?.questId && t.dataset.key === L.keyOf(session)) return navigate('dashboard', { sub: 'reprise/' + session.questId });
   },
-  reminder: async t => {
-    const scope = _ag, { session, pending } = meeting();
-    if (!session || !scope.myAvailLoaded || !pending.length || t.dataset.key !== L.keyOf(session) || scope.reminding) return;
-    scope.reminding = true;
-    try {
-      const sent = await mutateInCol('agenda_session', 'next', doc => {
-        if (!active() || _ag !== scope || !STATE.isAdmin || U.mode !== 'sessions') return null;
-        const latest = meeting();
-        if (!latest.session || L.keyOf(latest.session) !== t.dataset.key) return null;
-        const ids = pending.filter(p => latest.pending.some(next => p.uid === next.uid)).map(p => p.uid);
-        return withReminder(doc, session, ids, localDayKey(), Date.now());
-      });
-      if (active() && _ag === scope) showNotif(sent ? 'Rappel envoyé aux personnes sans réponse.' : 'Séance modifiée ou rappel déjà envoyé.', sent ? 'success' : 'info');
-    } finally { scope.reminding = false; }
-  },
+  reminder: t => remind(t.dataset.key),
+  'poll-reminder': t => remind('', t.dataset.g),
   focus: t => { if (U.move) return; U.focus = U.focus === t.dataset.g ? null : t.dataset.g || null; U.pop = null; if (U.focus && U.drawer) U.drawer = U.focus; render(); if (U.focus) scrollToCal(); },
   drawer: t => { U.drawer = U.focus = t.dataset.g; U.pop = null; render(); },
   'drawer-close': () => { U.drawer = null; render(); },
@@ -623,19 +693,15 @@ const A = {
     return { ...ret(true, 'Rythme enregistré'), cadenceId: t.dataset.g };
   }),
   ics: t => { const x = L.byKey(t.dataset.key); if (x && L.isConf(x) && (V.isMJ() || L.visibleTo(x, V.me()))) exportIcs(x); },
-  absent: t => {
-    const x = L.byKey(t.dataset.key); if (!x || !L.isConf(x) || isPast(x) || !L.visibleTo(x, V.me())) return;
-    const comes = L.slotState(V.me(), x.date, x.slot) === 'no';
-    changeAvailability(() => _setSlotVal(x.date, x.slot, comes ? 'ok' : 'no'), comes ? 'Ta présence est confirmée' : 'Absence signalée au MJ');
-  },
   ask: t => {
     const x = L.byKey(t.dataset.key);
     if (!x || L.isConf(x) || isPast(x) || !L.visibleTo(x, V.me()) || !validState(t.dataset.v) || !t.dataset.v) return;
     U.answers.set(t.dataset.key, t.dataset.v);
-    html('pl', V.playerHtml());
+    render();
+    root().querySelector('[data-a="ask"][data-key="' + CSS.escape(t.dataset.key) + '"][aria-pressed=true]')?.focus({ preventScroll:true });
   },
   'ask-ok': t => {
-    const g = L.group(t.dataset.g); if (!g) return;
+    const g = L.group(t.dataset.g); if (!g || !_ag.myAvailLoaded) return;
     const props = L.poll(g).props.filter(x => L.visibleTo(x, V.me()));
     const answers = props.map(x => [x, U.answers.get(L.keyOf(x)) || L.slotState(V.me(), x.date, x.slot)]);
     if (!answers.length || answers.some(([, v]) => !v)) return;
@@ -709,13 +775,33 @@ function endPointer(e, cancelled = false) {
   if (!cancelled && d.target) moveTo(d.key, d.target.dataset.iso, d.target.dataset.slot);
 }
 
+function receiveAvailability(scope, data) {
+  if (_ag !== scope) return;
+  scope.availability = agendaAvailabilityByAccount(data, scope.accounts);
+  if (!scope.savePending && !scope.paint && !scope.tap) {
+    const mine = _availabilityForUid(scope.uid);
+    scope.myAvailLoaded = true;
+    const stamp = Number(mine?.updatedAt?.toMillis?.() ?? mine?.updatedAt) || 0;
+    if (mine && (!scope.myAvail.updatedAt || stamp > scope.myAvail.updatedAt)) {
+      scope.myAvail = { slots:clone(mine.slots || {}), recurring:clone(mine.recurring || {}), updatedAt:stamp };
+      scope.saveRevision++;
+    }
+  }
+  renderSoon();
+}
 function installInput() {
   if (bound) return;
   bound = true;
+  document.addEventListener('app:availability-changed', () => {
+    if (!active() || !_ag.sharedAvailability) return;
+    const docs = dashboardAvailability();
+    if (docs) receiveAvailability(_ag, docs);
+  });
   document.addEventListener('app:route-sub-changed', e => {
     if (!active() || e.detail?.page !== 'agenda') return;
     e.preventDefault();
     U.session = sessionSelection(e.detail.sub);
+    U.filter = '';
     selectMode(modeFor(e.detail.sub), true);
   });
   document.addEventListener('app:page-changed', e => {
@@ -732,19 +818,28 @@ function installInput() {
     if (!t || !root().contains(t) || t.disabled || (mjAction.has(t.dataset.a) && !V.isMJ())) return;
     Promise.resolve().then(() => A[t.dataset.a]?.(t)).catch(err => { console.error('[agenda]', err); showNotif('Action impossible dans l’agenda.', 'error'); });
   });
+  document.addEventListener('input', e => {
+    if (!active() || !el('groups').contains(e.target)) return;
+    if (e.target.matches('[data-search-groups]')) { U.query = e.target.value; filterGroups(); }
+    else if (e.target.matches('input[data-draft]')) draftChange(e.target);
+  });
   document.addEventListener('change', e => {
-    if (active() && el('sessions').contains(e.target) && e.target.dataset.change === 'session') {
-      selectSession(e.target.value);
+    if (!active() || !root().contains(e.target)) return;
+    if (e.target.hasAttribute('data-filter-group')) {
+      U.filter = e.target.value; U.session = '';
+      setRouteSub('agenda', 'seances', { replace:true }); render();
+      el('sessions').querySelector('[data-filter-group]')?.focus({ preventScroll:true });
     }
+    if (e.target.matches('select[data-draft]')) draftChange(e.target);
     if (active() && el('pop').contains(e.target) && e.target.dataset.change === 'repeat') U.popRepeat = +e.target.value;
   });
   document.addEventListener('keydown', e => {
     if (!active() || isTypingTarget(e.target) || document.querySelector('.modal-overlay.open, .modal-overlay.active')) return;
     if (e.key === 'Escape') {
-      if (U.pop) U.pop = null; else if (U.move) U.move = null; else if (U.drawer) U.drawer = null; else if (U.armed) U.armed = false; else return;
+      if (U.pop) U.pop = null; else if (U.move) U.move = null; else if (U.drawer) U.drawer = null; else if (U.draft) U.draft = null; else if (U.armed) U.armed = false; else return;
       e.preventDefault(); render(); return;
     }
-    if (U.mode === 'sessions' || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (el('cal-sec').hidden || e.altKey || e.ctrlKey || e.metaKey) return;
     if (/^[1-4]$/.test(e.key) && (V.calMode() === 'mi' || V.isMJ())) {
       e.preventDefault();
       if (!e.repeat) { U.brush = L.CYCLE[+e.key % 4]; U.armed = true; render(); }
@@ -806,7 +901,7 @@ function installInput() {
   document.addEventListener('pointerup', e => endPointer(e));
   document.addEventListener('pointercancel', e => endPointer(e, true));
   document.addEventListener('pointerover', e => {
-    if (!active() || _ag.paint || _ag.drag?.on || e.pointerType === 'touch') return;
+    if (!active() || U.pop || U.drawer || _ag.paint || _ag.drag?.on || e.pointerType === 'touch') return;
     const t = e.target.closest('[data-tip]');
     if (!t || !root().contains(t)) return hideTip();
     if (_ag.tip === t) return;
@@ -834,9 +929,9 @@ export default function renderAgendaPage() {
   if (_ag?.savePending) { clearTimeout(_ag.saveTimer); void _saveAvail(); }
   const scope = _ag = {
     adventureId: getCurrentAdventureId(), uid: STATE.user?.uid, myAvail: { slots: {}, recurring: {} },
-    allAvails: [], quests: [], users: [], nextSession: null, saveRevision: 0,
+    accounts: agendaAccounts(STATE.adventure || {}, STATE.user?.uid, STATE.profile),
+    availability: new Map(), quests: [], nextSession: null, saveRevision: 0,
   };
-  scope.users = _membersFromAdventure();
   const mj = STATE.isAdmin;
   const mode = modeFor(getRouteSub('agenda'));
   U = { role: mj ? 'mj' : 'player', mode, session: sessionSelection(getRouteSub('agenda')), weeks: agendaWeeks(), answers: new Map(), brush: 'ok', armed: false };
@@ -844,27 +939,21 @@ export default function renderAgendaPage() {
   const sub = U.session ? getRouteSub('agenda') : MODE_SUB[mode];
   if (getRouteSub('agenda') !== sub) setRouteSub('agenda', sub, { replace: true });
   content.innerHTML = markup('<div id="ag-v2-root" class="root"><header class="hdr" id="ag-v2-hdr"><div id="ag-v2-top" class="top"></div></header>'
-    + '<div id="ag-v2-wrap" class="wrap"><section id="ag-v2-sessions" class="sec" hidden></section><section id="ag-v2-pl" class="sec" hidden></section><section id="ag-v2-groups" class="sec" hidden></section>'
+    + '<div id="ag-v2-wrap" class="wrap"><section id="ag-v2-sessions" class="sec" hidden></section><section id="ag-v2-groups" class="sec" hidden></section>'
     + '<section id="ag-v2-cal-sec" class="sec"><div id="ag-v2-cal-hd" class="sec-hd"></div><div id="ag-v2-cal-tools"></div><div id="ag-v2-rec"></div>'
     + '<div id="ag-v2-scroll" class="cal-scroll" data-view-scroll-key="agenda-calendar"><div id="ag-v2-cal" class="cal"></div></div><div id="ag-v2-leg" class="leg"></div></section></div>'
     + '<div id="ag-v2-pop" class="pop" role="dialog" aria-label="Créneau" hidden></div><aside id="ag-v2-drw" class="drw" aria-label="Détails du groupe" hidden></aside>'
     + '<div id="ag-v2-tip" class="tip" role="tooltip"></div><div id="ag-v2-toast" class="toast" role="status" aria-live="polite"></div><div id="ag-v2-ghost" class="dnd-ghost" hidden></div></div>');
   installInput(); renderSoon();
-  // Quêtes et séances partagent les abonnements de l'aventure. Seules les
-  // disponibilités sont chargées pour cette page ; aucun appel par créneau.
-  watchPageCollection('agenda-avails', 'availabilities', 'agenda', data => {
-    if (_ag !== scope) return;
-    scope.allAvails = data;
-    if (!scope.myAvailLoaded) {
-      scope.myAvailLoaded = true;
-      const mine = _availabilityForUid(scope.uid);
-      if (mine) scope.myAvail = { slots: clone(mine.slots || {}), recurring: clone(mine.recurring || {}), updatedAt: mine.updatedAt || 0 };
-    }
-    renderSoon();
-  });
+  // Réutiliser le flux déjà ouvert pour les notifications MJ. En accès
+  // direct avant son premier instantané, garder le suivi limité à la page.
+  const snapshot = mj && dashboardAvailability();
+  scope.sharedAvailability = Boolean(snapshot);
+  if (snapshot) receiveAvailability(scope, snapshot);
+  else watchPageCollection('agenda-avails', 'availabilities', 'agenda', data => receiveAvailability(scope, data));
   // Réutiliser le résumé compact déjà partagé avec l’accueil, jamais charger
   // toute la Trame pour les intitulés d’un agenda joueur.
-  if (!mj && !getCachedCollection('story')) {
+  if (!getCachedCollection('story')?.length) {
     watchPageDoc('agenda-summary', 'settings', 'dashboardSummary', 'agenda', data => {
       if (_ag !== scope) return;
       scope.summaryGroups = new Map((isUsableSummary(data) ? data.groups : []).map(g =>

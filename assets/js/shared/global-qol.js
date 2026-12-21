@@ -23,7 +23,7 @@ import { STATE } from '../core/state.js';
 import { lsJson } from './local-storage.js';
 import { getDocDataSilent, subscribeActiveQuests, subscribeCollection, subscribeDoc, subscribeRecentCollection } from '../data/firestore.js';
 import { confirmedAgendaSessions, isAgendaSessionUpcoming, agendaSessionTime } from './agenda-sessions.js';
-import { sessionKey } from './campaign-session.js';
+import { agendaAccounts, pollReminders, sessionKey } from './campaign-session.js';
 import { subscribeRecentWhere } from '../data/firestore-queries.js';
 import { captureViewContext, restoreViewContext } from './view-context.js';
 
@@ -452,21 +452,25 @@ function _mountSessionNotifications() {
       if (STATE.adventure?.id !== adventureId || STATE.user?.uid !== uid) return;
       const today = _todayIso();
       const upcoming = confirmedAgendaSessions(doc).filter(s => isAgendaSessionUpcoming(s, today));
+      const accounts = agendaAccounts(STATE.adventure, uid, STATE.profile);
+      const addressedToMe = id => accounts.owner(id) === uid;
       const mine = upcoming.filter(s =>
-        !Array.isArray(s.participantUids) || !s.participantUids.length || s.participantUids.includes(uid));
+        !Array.isArray(s.participantUids) || !s.participantUids.length || s.participantUids.some(addressedToMe));
       const current = new Map(mine.map(s => [sessionKey(s), s]));
       // L'invitation initiale peut précéder l'arrivée dans le groupe. Pour les
       // relances, suivre la liste explicitement ciblée par le MJ, même hors ligne.
       const seen = Number(lsJson.get(seenKey, 0));
       const reminders = Array.isArray(doc?.reminders) ? doc.reminders : [];
-      const pending = reminders.filter(r => r?.at > seen && Array.isArray(r.recipients) && r.recipients.includes(uid))
-        .map(r => ({ ...r, session: upcoming.find(s => sessionKey(s) === r.key) })).filter(r => r.session);
+      const polls = pollReminders(doc, today);
+      const pending = reminders.filter(r => r?.at > seen && Array.isArray(r.recipients) && r.recipients.some(addressedToMe))
+        .map(r => ({ ...r, session: upcoming.find(s => sessionKey(s) === r.key), poll:polls.get(r.key)?.[0] }))
+        .filter(r => r.session || r.poll);
       if (pending.length) {
         lsJson.set(seenKey, Math.max(...pending.map(r => r.at)));
         notifyEvent('session', {
-          message: pending.length === 1
-            ? `Le MJ attend ta réponse pour la séance du ${_sessionLabel(pending[0].session)}.`
-            : `Le MJ attend ta réponse pour ${pending.length} séances.`,
+          message: pending.length > 1 ? `Le MJ attend ${pending.length} réponses dans l’agenda.`
+            : pending[0].poll ? `Le MJ attend ta réponse au sondage de ${pending[0].poll.questTitle || 'ton groupe'}.`
+            : `Le MJ attend ta réponse pour la séance du ${_sessionLabel(pending[0].session)}.`,
           page: 'agenda', osTitle: 'Présence à confirmer', osTag: 'grandjdr-reminder',
         });
       }

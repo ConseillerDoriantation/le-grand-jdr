@@ -136,6 +136,7 @@ import { impactOnSource, shieldRecovery, reactiveHits, planTokenEffect, directTo
 import { actionResourceCosts, actionSupplies } from './vtt-action-cost.js';
 import { conditionConsumedByAttack, conditionDamageTakenBonus, conditionDamageReductionApplies, conditionStatRollMode, savingThrowRollMode } from './vtt-condition-rules.js';
 import { planGroupGridStep, groupDragOffset } from './vtt-group-movement.js';
+import { _vttGroupAction } from './vtt-group-actions.js';
 import { manualPlacement, orderParty, planTablePlacement, suggestParty } from './vtt-placement.js';
 import { wireTrayDrop, previewStamp } from './vtt-tray-drop.js';
 import { actionRange, actionReach, actionFilters, actionGlyph, actionKindFilters, actionFrame, actionFlank, bindActionFilters, readActionFilters } from './vtt-action-picker.js';
@@ -331,6 +332,7 @@ import {
 } from './vtt-timer.js';
 import { _renderWeatherBtn, _applyWeather, _vttWeatherToggle, _vttSetWeather } from './vtt-weather.js';
 import { closeBandPanel } from './vtt-band-panel.js';
+import { mountTablePreparation } from './vtt-preparation.js';
 import {
   disposeTurnClock, _syncRollTurnHints, _renderCombatTracker, _renderCombatTrackerSoon, _vttTrackerFocus, _vttToggleOrderPanel, _vttTurnClockMenu,
 } from './vtt-combat-tracker.js';
@@ -20902,6 +20904,7 @@ function _vttDistributionToggle() {
 // Toutes les commandes partagent la même carte et le même pupitre.
 function _mountTableBar() {
   const band = document.getElementById('vtt-band');
+  if (STATE.isAdmin) mountTablePreparation(band);
   const mission = /^mission\/([\w-]+)$/.exec(getRouteSub('vtt') || '');
   if (mission) import('./vtt-mission.js').then(({ mountTableMission }) => {
     if (band.isConnected) mountTableMission(band, mission[1]);
@@ -21068,6 +21071,7 @@ function _buildHtml() {
       <div id="vtt-scene-state" role="status" hidden></div>
       <aside id="vtt-rune-reactions" aria-live="polite" aria-label="Réactions runiques" hidden></aside>
       ${mj ? '<div class="vtt-placement-bar" id="vtt-placement-bar" hidden></div>' : ''}
+      ${mj ? '<div id="vtt-group-actions" role="group" aria-label="Actions sur la sélection" hidden></div>' : ''}
       <div class="vtt-play-dock" id="vtt-play-dock">
         <button type="button" class="vtt-pocket" id="vtt-pocket" data-vtt-fn="_vttTogglePocket" aria-expanded="false" aria-controls="vtt-fiche-dock">Sur la scène</button>
         <div id="vtt-pocket-end"></div>
@@ -21354,6 +21358,11 @@ function _vttToolbarMarkup() {
     <section id="vtt-keys-bar" class="vtt-tool-panel vtt-tool-panel--keys" data-panel="keys" hidden>
       ${_vttPanelHeader('keys','Raccourcis','?',false)}
       <div class="vtt-tool-panel-body vtt-shortcut-groups">
+        ${STATE.isAdmin ? `<div><span class="vtt-tool-section-label">Sélection de pions</span><ul>
+          ${shortcutRow('Encadrer plusieurs pions',['Glisser sur la carte'])}
+          ${shortcutRow('Ajouter ou retirer un pion',['Maj','Clic'])}
+          <li>Dès deux pions sélectionnés : révéler, masquer ou appliquer un état au groupe.</li>
+        </ul></div>` : ''}
         <div><span class="vtt-tool-section-label">Outils</span><ul>${shortcutRow('Sélection',['V'])}${shortcutRow('Signaler ici',['Alt'])}${shortcutRow('Roue des signaux',['Alt maintenu'])}${shortcutRow('Mesurer',['R'])}${shortcutRow('Dessin',['D'])}${STATE.isAdmin ? shortcutRow('Structures et brouillard',['M']) + shortcutRow('Verrou des images',['L']) : ''}${shortcutRow('Déplacer la vue',['Espace','Glisser'])}${shortcutRow('Vue immersive',['F'])}${shortcutRow('Toute la scène',['0'])}${shortcutRow('Grille locale',['G'])}${shortcutRow('Recentrer sur mon personnage',['X'])}${shortcutRow('Revenir à la sélection',['Échap'])}</ul></div>
         <div><span class="vtt-tool-section-label">Personnage</span><ul>${shortcutRow('Fin de tour / Reprendre',['Espace'])}${shortcutRow('Attaquer',['A'])}${shortcutRow('Sorts ou pouvoirs',['S'])}${shortcutRow('Objets',['O'])}${shortcutRow('Manœuvres',['B'])}${shortcutRow('Sort épinglé',['Maj','1 — 8'])}</ul></div>
         <div><span class="vtt-tool-section-label">Édition</span><ul>${shortcutRow('Annuler',['Ctrl','Z'])}${shortcutRow('Rétablir',['Ctrl','Y'])}${shortcutRow('Copier / coller',['Ctrl','C / V'])}${shortcutRow('Retirer',['Suppr'])}${shortcutRow('Fermer le polygone',['Entrée'])}</ul></div>
@@ -21552,6 +21561,7 @@ PAGES.vtt=renderVttPage;
 // Registre des actions pour le dispatcher data-vtt-fn
 export const VTT_ACTIONS = {
   _vttTogglePocket,
+  _vttGroupAction,
   _vttOpenKeyboardHelp,
   _vttToolPanelToggle,
   _vttChooseSignal,

@@ -36,6 +36,22 @@ export function availabilitySlotSource(avail, iso, slot) {
   return availabilitySlotState(avail, iso, slot) ? 'rec' : '';
 }
 
+// Les invitations sont figées au moment de proposer la date. Un joueur
+// invité directement reste compté, même si le groupe a changé entre-temps.
+export function agendaInvitees(roster, sessions, sameUid, pseudo) {
+  const people = [];
+  for (const x of sessions) {
+    const ids = Array.isArray(x.participantUids) && x.participantUids.length
+      ? x.participantUids : roster.map(m => m.uid);
+    for (const uid of ids) {
+      if (!uid || people.some(m => sameUid(m.uid, uid))) continue;
+      const member = roster.find(m => sameUid(m.uid, uid));
+      people.push(member || { uid, nom: pseudo(uid) === '?' ? 'Invité' : pseudo(uid) });
+    }
+  }
+  return people;
+}
+
 export function createAgendaPlan({
   today = new Date(), activeGroups = [], allGroups = activeGroups, sessions = [], cadence = {},
   gmUid = '', resolveAvailability = () => null, identityKey = uid => uid, pseudo = () => '?',
@@ -102,7 +118,9 @@ export function createAgendaPlan({
 
   /* ── Convergence d'un créneau pour un groupe (MJ compris) ──────────── */
   function conv(g, iso, sl) {
-    const det = members(g).map(m => ({ ...m, st: slotState(m.uid, iso, sl), src: slotSource(m.uid, iso, sl), cf: playerConflict(m.uid, iso, sl, g.id) }));
+    const session = slotSess(g.id, iso, sl);
+    const participants = session ? agendaInvitees(members(g), [session], sameUid, pseudo) : members(g);
+    const det = participants.map(m => ({ ...m, st: slotState(m.uid, iso, sl), src: slotSource(m.uid, iso, sl), cf: playerConflict(m.uid, iso, sl, g.id) }));
     const c = { n: det.length, ok: 0, maybe: 0, no: 0, miss: 0, det };
     det.forEach(m => { if (m.st === 'ok') c.ok++; else if (m.st === 'maybe') c.maybe++; else if (m.st === 'no') c.no++; else c.miss++; });
     c.mj = slotState(gmUid, iso, sl); c.mjSrc = slotSource(gmUid, iso, sl);
@@ -156,24 +174,35 @@ export function createAgendaPlan({
     const toClose = ss.filter(x => isConf(x) && !x.done && dayDiff(x.date) < 0);
     const exp = expected(g);
     const late = !up.length && exp && diff(exp, TODAY) < 0 ? -diff(exp, TODAY) : 0;
-    const warns = up.map(x => ({
-      x,
-      abs: ms.filter(m => slotState(m.uid, x.date, x.slot) === 'no'),
-      mjNo: slotState(x.validatedBy || gmUid, x.date, x.slot) === 'no',
-      busy: mjBusy(x.date, x.slot, g.id, x.validatedBy || gmUid),
-      cf: ms.map(m => playerConflict(m.uid, x.date, x.slot, g.id)).filter(Boolean),
-    })).filter(w => w.abs.length || w.cf.length || w.mjNo || w.busy);
+    const warns = up.map(x => {
+      const guests = agendaInvitees(ms, [x], sameUid, pseudo);
+      return {
+        x,
+        abs: guests.filter(m => slotState(m.uid, x.date, x.slot) === 'no'),
+        mjNo: slotState(x.validatedBy || gmUid, x.date, x.slot) === 'no',
+        busy: mjBusy(x.date, x.slot, g.id, x.validatedBy || gmUid),
+        cf: guests.map(m => playerConflict(m.uid, x.date, x.slot, g.id)).filter(Boolean),
+      };
+    }).filter(w => w.abs.length || w.cf.length || w.mjNo || w.busy);
     return { kind: up.length ? 'cal' : props.length ? 'poll' : 'todo', up, props, toClose, last: lastSess(g), exp, late, warns, missing: ms.filter(m => !hasAnswered(m.uid)) };
   }
 
   /* Sondage : un joueur « a répondu » quand chaque date proposée porte une
      valeur DATÉE (posée exprès), pas seulement héritée de sa semaine type. */
   function poll(g) {
-    const props = groupSess(g.id).filter(x => !isConf(x) && dayDiff(x.date) >= 0).sort(byDate), ms = members(g);
-    const answered = ms.filter(m => props.length && props.every(p => slotSource(m.uid, p.date, p.slot) === 'exp'));
-    const opts = props.map(p => ({ p, c: conv(g, p.date, p.slot) }));
-    const ok = opts.filter(o => !o.c.out).sort((a, b) => (b.c.ok - a.c.ok) || (b.c.maybe - a.c.maybe) || byDate(a.p, b.p));
-    return { props, answered, opts, best: ok[0] || null, ms };
+    const props = groupSess(g.id).filter(x => !isConf(x) && dayDiff(x.date) >= 0).sort(byDate);
+    const ms = agendaInvitees(members(g), props, sameUid, pseudo);
+    const answered = ms.filter(m => props.every(p => !visibleTo(p, m.uid) || slotSource(m.uid, p.date, p.slot) === 'exp'));
+    // Garder les indisponibilités habituelles comme avertissement, mais ne
+    // compter que les réponses explicites des invités dans le comparateur.
+    const opts = props.map(p => {
+      const c = conv(g, p.date, p.slot);
+      const votes = c.det.filter(m => m.src === 'exp');
+      return { p, c, n: c.n, yes: votes.filter(m => m.st === 'ok').length,
+        maybe: votes.filter(m => m.st === 'maybe').length };
+    });
+    const ok = opts.filter(o => !o.c.out).sort((a, b) => (b.yes - a.yes) || (b.maybe - a.maybe) || byDate(a.p, b.p));
+    return { props, answered, opts, best: ok[0] || null, ms, pending: ms.filter(m => !answered.includes(m)) };
   }
 
   /* ── Mutations de séance, sans DOM ni persistance ───────────────────── */

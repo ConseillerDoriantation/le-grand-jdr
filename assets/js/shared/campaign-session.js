@@ -1,5 +1,5 @@
 // Données du centre de campagne. Aucune écriture ni dépendance au rôle global.
-import { confirmedAgendaSessions, isAgendaSessionUpcoming } from './agenda-sessions.js';
+import { agendaSessionsFromDoc, confirmedAgendaSessions, isAgendaSessionConfirmed, isAgendaSessionUpcoming } from './agenda-sessions.js';
 import { localDayKey } from './format.js';
 
 export const ATTENDANCE = { ok: 'Présent', no: 'Absent', maybe: 'Incertain' };
@@ -59,6 +59,49 @@ export function campaignMembers(adventure = {}, chars = []) {
   return members;
 }
 
+// Les invitations et les réponses peuvent dater d'avant un rattachement de
+// compte. Seuls des liens explicites et non ambigus permettent de les réunir.
+// Cet index ne donne aucun droit de lecture ou de publication.
+export function agendaAccounts(adventure = {}, uid = '', profile = {}) {
+  const members = campaignMembers(adventure);
+  if (uid && !members.has(uid)) members.set(uid, { uid, aliases:[uid] });
+  return accountIndex(members, adventure.accountRelinks, uid, profile);
+}
+
+function accountIndex(members, relinks, uid, profile) {
+  const owners = new Map(), aliases = new Map();
+  function claim(old, current) {
+    if (typeof old !== 'string' || !old || members.has(old) || !members.has(current)) return;
+    owners.set(old, owners.has(old) && owners.get(old) !== current ? null : current);
+  }
+  for (const member of members.values()) {
+    aliases.set(member.uid, [member.uid]);
+    for (const id of member.aliases) claim(id, member.uid);
+  }
+  for (const [old, current] of Object.entries(relinks || {})) claim(old, current);
+  for (const list of [profile?.previousUids, profile?.uidAliases]) {
+    if (Array.isArray(list)) for (const old of list) claim(old, uid);
+  }
+  for (const [old, current] of owners) if (current) aliases.get(current).push(old);
+  const owner = id => owners.get(id) || id;
+  return { owner, aliases: id => aliases.get(owner(id)) || [id] };
+}
+
+// Un document représente la grille complète : ne jamais ressusciter une
+// réponse effacée en fusionnant les anciennes cases une par une.
+export function agendaAvailabilityByAccount(docs, accounts) {
+  const result = new Map();
+  const stamp = doc => Number(doc.updatedAt?.toMillis?.() ?? doc.updatedAt) || 0;
+  for (const doc of docs) {
+    const uid = doc?.uid || doc?.id;
+    if (!uid) continue;
+    const current = accounts.owner(uid);
+    const prev = result.get(current);
+    if (!prev || stamp(doc) > stamp(prev) || (stamp(doc) === stamp(prev) && uid === current)) result.set(current, doc);
+  }
+  return result;
+}
+
 // Ne jamais emprunter les droits étendus du MJ dans la simulation.
 export function playerScope(member, chars, groups, sessions) {
   const aliases = new Set(member?.aliases || []);
@@ -71,28 +114,34 @@ export function playerScope(member, chars, groups, sessions) {
   };
 }
 
-export function attendanceList(group, session, members, chars, docs = []) {
+function groupUids(group, chars) {
+  return (group?.participants || []).map(p => p.uid || chars.find(c => c.id === p.charId)?.uid);
+}
+
+// Le partage du résumé reste lié au groupe actuel, jamais aux invitations
+// d'une séance ni aux alias supplémentaires de l'agenda.
+export function briefGroupMembers(group, members, chars) {
   const aliases = new Map();
   for (const member of members.values()) {
     for (const alias of member.aliases) if (!members.has(alias)) aliases.set(alias, member);
     aliases.set(member.uid, member);
   }
-  const people = new Map();
-  const add = uid => {
-    const member = aliases.get(uid);
-    if (!member || people.has(member.uid)) return;
+  return [...new Set(groupUids(group, chars).map(uid => aliases.get(uid)).filter(Boolean))];
+}
+
+export function attendanceList(group, session, members, chars, docs = [], accounts = accountIndex(members)) {
+  const invited = session?.participantUids;
+  const ids = Array.isArray(invited) && invited.length ? invited : groupUids(group, chars);
+  const answers = agendaAvailabilityByAccount(docs, accounts);
+  const people = [];
+  for (const uid of new Set(ids.map(accounts.owner))) {
+    const member = members.get(uid);
+    if (!member) continue;
     // Une semaine type n'est pas une confirmation explicite pour cette séance.
-    const answers = docs.filter(doc => member.aliases.includes(doc.uid || doc.id))
-      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    const value = answers[0]?.slots?.[session?.date]?.[session?.slot];
-    people.set(member.uid, { ...member, answer: Object.hasOwn(ATTENDANCE, value) ? value : '' });
-  };
-  if (group) {
-    for (const p of group.participants) add(p.uid || chars.find(c => c.id === p.charId)?.uid);
-  } else {
-    for (const uid of session?.participantUids || []) add(uid);
+    const value = answers.get(uid)?.slots?.[session?.date]?.[session?.slot];
+    people.push({ ...member, aliases: accounts.aliases(uid), answer: Object.hasOwn(ATTENDANCE, value) ? value : '' });
   }
-  return [...people.values()];
+  return people;
 }
 
 export function pendingRespondents(people, self) {
@@ -110,10 +159,39 @@ export function briefAudience(brief, people, members) {
   };
 }
 
-// Une seule relance par créneau, purgée dès que celui-ci est passé ou déplacé.
-export function withReminder(doc, session, recipients, today, now) {
-  const current = new Set(confirmedAgendaSessions(doc).filter(s => isAgendaSessionUpcoming(s, today)).map(sessionKey));
-  const key = sessionKey(session);
+// Une seule relance pour toutes les dates d'un sondage. La signature
+// change si les dates sont modifiées ou si ce sondage est clos.
+export function pollReminders(doc, today) {
+  const polls = new Map();
+  for (const x of agendaSessionsFromDoc(doc)) {
+    if (isAgendaSessionConfirmed(x) || !x.questId || !x.date || x.date < today) continue;
+    if (!polls.has(x.questId)) polls.set(x.questId, []);
+    polls.get(x.questId).push(x);
+  }
+  return new Map(Array.from(polls, ([id, dates]) => [
+    'poll:' + JSON.stringify([id, dates.map(x => x.date + ':' + x.slot).sort()]), dates,
+  ]));
+}
+export function withReminder(doc, session, recipients, today, now, owner = id => id) {
+  return appendReminder(doc, { session, owner }, recipients, today, now);
+}
+
+export function withPollReminder(doc, groupId, recipients, today, now) {
+  return appendReminder(doc, { groupId }, recipients, today, now);
+}
+
+function appendReminder(doc, { session, owner, groupId }, recipients, today, now) {
+  const polls = pollReminders(doc, today);
+  const sessions = confirmedAgendaSessions(doc).filter(s => isAgendaSessionUpcoming(s, today));
+  const current = new Set(sessions.map(sessionKey));
+  for (const id of polls.keys()) current.add(id);
+  const key = session ? sessionKey(session) : [...polls].find(([, dates]) => dates[0].questId === groupId)?.[0];
+  // La liste peut avoir changé depuis le clic sans changer la date ni la clé.
+  const invited = session && sessions.find(s => sessionKey(s) === key)?.participantUids;
+  if (Array.isArray(invited) && invited.length) {
+    const allowed = new Set(invited.map(owner));
+    recipients = recipients.filter(id => allowed.has(id));
+  }
   if (!current.has(key) || !recipients.length) return null;
   const reminders = (Array.isArray(doc.reminders) ? doc.reminders : []).filter(r => current.has(r?.key));
   if (reminders.some(r => r.key === key && now - r.at < 60_000)) return null;

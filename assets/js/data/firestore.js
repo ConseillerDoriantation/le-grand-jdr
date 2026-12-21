@@ -1711,6 +1711,13 @@ export async function batchUpdateInCol(updates = []) {
   });
 }
 
+// Le MJ pose le même état sur plusieurs pions. L'annulation vise uniquement
+// l'objet posé (auteur et instant compris), jamais une copie de l'ancien tableau.
+export function batchTokenCondition(ids, condition, remove = false) {
+  const conditions = remove ? arrayRemove(condition) : arrayUnion(condition);
+  return batchUpdateInCol(ids.map(id => ({ col:'vttTokens', id, data:{ conditions } })));
+}
+
 // Le document à lire est distinct du catalogue public. Un seul commit empêche
 // une création partielle suivie d’un doublon si la sauvegarde du texte échoue.
 export async function saveShopArticleAndText(itemId, data, content) {
