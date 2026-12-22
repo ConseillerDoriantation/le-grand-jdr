@@ -3,6 +3,7 @@
 import { STATE, setAdventures } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { navigate } from '../core/navigation.js';
+import { isAdventurePickerOpen } from '../core/layout.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import { _esc, slugify } from '../shared/html.js';
@@ -517,6 +518,21 @@ export function openCreateAdventureModal() {
   _renderCreateModal();
 }
 
+// Aventure créée : depuis le sélecteur (compte neuf), l'app est encore masquée, donc
+// on entre directement dans l'aventure ; depuis le hub, on y sélectionne sa ligne.
+async function _showCreatedAdventure(adv) {
+  if (isAdventurePickerOpen()) {
+    const { pickAdventure } = await import('../core/init.js');
+    await pickAdventure(adv.id);
+    return;
+  }
+  await _refreshAdventures();
+  _hub.selectedId = adv.id;
+  _hub.detailClosed = false;
+  setRouteSub('aventures', adv.id);
+  renderAventuresPage();
+}
+
 async function doCreateAdventure() {
   const nom = document.getElementById('adv-nom')?.value?.trim();
   const description = document.getElementById('adv-desc')?.value?.trim() || '';
@@ -527,13 +543,9 @@ async function doCreateAdventure() {
   }
   try {
     const adv = await createAdventure({ nom, emoji: '', description, color });
-    await _refreshAdventures();
-    _hub.selectedId = adv.id;
-    _hub.detailClosed = false;
-    setRouteSub('aventures', adv.id);
     closeModal();
     showNotif('Aventure créée.', 'success');
-    renderAventuresPage();
+    await _showCreatedAdventure(adv);
   } catch (error) {
     showNotif(error.message || 'Erreur lors de la création.', 'error');
   }
@@ -814,10 +826,7 @@ function createAdventureFromBackup() {
       const adv = await createAdventure({ nom, emoji: '', description: meta.description || '', color: meta.color || FALLBACK_COLOR });
       closeModal();
       const result = await importAdventure(adv.id, payload);
-      await _refreshAdventures();
-      _hub.selectedId = adv.id;
-      setRouteSub('aventures', adv.id);
-      renderAventuresPage();
+      await _showCreatedAdventure(adv);
       showNotif(result.failed.length ? 'Aventure créée avec certains échecs de restauration.' : 'Aventure restaurée.', result.failed.length ? 'error' : 'success');
     } catch (error) {
       showNotif('Échec : ' + error.message, 'error');

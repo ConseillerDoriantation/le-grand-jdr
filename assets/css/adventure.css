@@ -182,6 +182,31 @@
 .adv-empty-title { font-size: 1.05rem; font-weight: 600; color: var(--text); }
 .adv-empty-text  { font-size: .85rem; color: var(--text-muted); max-width: 340px; line-height: 1.55; }
 
+/* ── Compte sans aventure : créer ou rejoindre ── */
+.adv-start {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+}
+.adv-start-title { max-width: 100%; font-size: 1.05rem; font-weight: 600; color: var(--text); text-align: center; overflow-wrap: anywhere; }
+.adv-start-card {
+  width: 100%;
+  padding: 1.25rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.adv-start-card h2 { font-family: var(--font-body); font-size: 1rem; font-weight: 600; color: var(--text); }
+.adv-start-card p  { margin-top: .35rem; font-size: .85rem; line-height: 1.55; color: var(--text-muted); }
+.adv-start-card .btn { margin-top: 1rem; }
+.adv-start-card .adv-start-email {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 /* ── Badge aventure dans le header ───────────── */
 .header-center {
   flex: 1;

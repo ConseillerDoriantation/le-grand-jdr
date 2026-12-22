@@ -159,6 +159,11 @@ export function showAdventurePicker(adventures = [], invitations = []) {
   _renderAdventurePicker(adventures, invitations);
 }
 
+export function isAdventurePickerOpen() {
+  const advScreen = document.getElementById('adventure-screen');
+  return !!advScreen && advScreen.style.display !== 'none';
+}
+
 // ── Masquer le sélecteur après sélection ──────
 export function hideAdventurePicker() {
   const advScreen = document.getElementById('adventure-screen');
@@ -283,13 +288,16 @@ function _renderAdventurePicker(adventures, invitations = []) {
   const pseudo      = _esc(STATE.profile?.pseudo || 'Aventurier');
   const invitesHtml = _renderInvitations(invitations);
 
+  const tagline = document.querySelector('.adv-picker-tagline');
+  if (tagline) tagline.textContent = adventures.length || invitesHtml ? 'Choisissez votre aventure' : 'Votre espace de campagne';
+
   if (adventures.length === 0) {
     // Aucune aventure : d'abord les invitations à traiter, sinon création (ouverte à tous).
     body.innerHTML = invitesHtml
       ? `${invitesHtml}<div class="adv-picker-footer">
            <button type="button" class="btn btn-outline btn-sm" data-action="openCreateAdventureModal">+ Nouvelle aventure</button>
          </div>`
-      : _renderWaiting(pseudo);
+      : _renderFirstSteps(pseudo);
     return;
   }
 
@@ -348,15 +356,22 @@ function _renderAdvCard(adv) {
   </div>`;
 }
 
-function _renderWaiting(pseudo) {
+// Compte sans aventure ni invitation : MJ (créer) ou joueur (se faire inviter).
+function _renderFirstSteps(pseudo) {
+  const email = _esc(STATE.profile?.email || STATE.user?.email || '');
   return `
-    <div class="adv-empty">
-      <div class="adv-empty-icon adv-empty-icon--brand"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></div>
-      <div class="adv-empty-title">En attente d'invitation</div>
-      <p class="adv-empty-text">
-        Bonjour ${pseudo} ! Tu n'es encore invité·e dans aucune aventure.<br>
-        Demande à ton Maître de Jeu de t'y ajouter.
-      </p>
+    <div class="adv-start">
+      <p class="adv-start-title">Bienvenue, ${pseudo}</p>
+      <section class="adv-start-card">
+        <h2>Tu mènes la partie ?</h2>
+        <p>Crée ton aventure, puis invite tes joueurs. Tu en seras le Maître de Jeu.</p>
+        <button type="button" class="btn btn-gold" data-action="openCreateAdventureModal">Créer une aventure</button>
+      </section>
+      <section class="adv-start-card">
+        <h2>Tu rejoins une table ?</h2>
+        <p>Demande à ton Maître de Jeu de t'inviter avec cette adresse, puis recharge la page.</p>
+        ${email ? `<p class="adv-start-email">${email}</p>` : ''}
+      </section>
       <button type="button" class="btn btn-outline btn-sm" data-action="logout">Se déconnecter</button>
     </div>
   `;
