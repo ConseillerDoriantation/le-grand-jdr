@@ -11,7 +11,7 @@ export function healingStat(s, main, magic) {
   return resolveSpellModifierStat(s, 'degatsStat', final ? '' : auto);
 }
 
-export function healingParts(s, c, { magic = false, source = 'spell', mana = false } = {}) {
+export function healingParts(s, c, { magic = false, source = 'spell', mana = false, formats } = {}) {
   const main = c ? getMainWeapon(c) : null;
   const final = s.designMode === 'classic' && s.classicFormulaFinal;
   const rank = final ? 0 : protectionRunesFor(s, mana ? 'mana' : 'soin');
@@ -27,7 +27,7 @@ export function healingParts(s, c, { magic = false, source = 'spell', mana = fal
   const statKey = dice || numeric ? key : null;
   const statMod = statKey && c ? getMod(c, statKey) : 0;
   const mastery = c && !mana && !final && usesHealingMastery(s, magic, statKey)
-    ? getMaitriseBonus(c, main || {}) : 0;
+    ? getMaitriseBonus(c, main || {}, formats) : 0;
   const setBonus = c && !mana && (dice || numeric) && usesArmorSetBonuses(s, { source })
     ? getArmorSetData(c)?.modifiers?.healBonus || 0 : 0;
   const bonus = fixed + statMod + mastery + setBonus;

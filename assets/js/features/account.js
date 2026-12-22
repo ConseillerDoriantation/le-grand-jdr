@@ -16,6 +16,7 @@ import {
 import {
   deleteFromCol,
   updateInCol,
+  getCachedCollection,
   getDocDataSilent,
   saveDoc,
   loadCharsForAdventure,
@@ -29,12 +30,14 @@ import { listGithubFolder, GH_IMAGE_EXTS, prettyNameFromFile, fileKey } from '..
 import { showNotif, notifySaveError } from '../shared/notifications.js';
 import { refreshSidebarProfile }  from '../core/layout.js';
 import { avatarSrcOf, resolveAvatarUrl } from '../shared/avatar.js';
-import { loadCharacterPortraits, getCachedCharacterPortraits } from '../shared/character-portraits.js';
+import { loadCharacterPortraits } from '../shared/character-portraits.js';
+import { attachPanZoomCrop } from '../shared/image-crop.js';
+import { compressDataUrl, readImageFileAsDataUrl } from '../shared/image-upload.js';
 import { persistAccountAvatar } from '../shared/account-avatar.js';
 import { STATE, setAdventure, setProfile }     from '../core/state.js';
 import PAGES                     from './pages.js';
 import { registerActions }        from '../core/actions.js';
-import { _esc } from '../shared/html.js';
+import { _esc, eyeIcon, foldText } from '../shared/html.js';
 import { emptyStateHtml }        from '../shared/list-renderer.js';
 import { hasPremiumAccess, planLabel, PREMIUM_LIMITS } from '../shared/premium.js';
 import { deleteAdventure, removeSelfFromAdventure } from '../core/adventure.js';
@@ -76,9 +79,14 @@ async function _liquidateAdventureInventory(adventureId, inventaire = [], shopDo
 
 async function _loadAllOwnCharacters(uid, { strict = false } = {}) {
   const adventures = (STATE.adventures || []).filter(a => a?.id);
+  // Le sélecteur peut utiliser la session en cours. Les modifications du
+  // pseudo et la suppression du compte gardent leur lecture stricte.
+  const cached = !strict && STATE.adventure?.id ? getCachedCollection('characters') : null;
   const groups = await Promise.all(adventures.map(async adventure => ({
     adventure,
-    characters: await loadCharsForAdventure(adventure.id, uid, { throwOnError: strict }),
+    characters: cached && adventure.id === STATE.adventure.id
+      ? cached.filter(c => c.uid === uid)
+      : await loadCharsForAdventure(adventure.id, uid, { throwOnError: strict }),
   })));
   return groups;
 }
@@ -98,14 +106,6 @@ async function _purgeCharactersFromAdventure(adventureId, chars = []) {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-function _accountProviderLabel(user) {
-  const providers = (user?.providerData || []).map(p => p.providerId).filter(Boolean);
-  if (providers.includes('google.com') && providers.includes('password')) return 'Google + email';
-  if (providers.includes('google.com')) return 'Google';
-  if (providers.includes('password')) return 'Email + mot de passe';
-  return providers[0] || 'Compte Firebase';
-}
-
 async function _syncCurrentMemberProfiles(patch = {}) {
   const uid = STATE.user?.uid || auth.currentUser?.uid;
   if (!uid || !patch || !Object.keys(patch).length) return;
@@ -135,143 +135,242 @@ async function _syncCurrentMemberProfiles(patch = {}) {
 }
 const _accountUi = {
   open: null,
-  section: 'profile',
+  plan: false,
   danger: false,
   googleReauthed: false,
   deleting: false,
   characterGroups: null,
-  avatarTab: 'characters',
-  avatarChoice: null,
+  profileAvatar: null,
 };
 const _ACCOUNT_SECTIONS = ['profile', 'connection', 'plan', 'danger'];
-let _accountObserver = null;
-
-const _ACCOUNT_ICONS = {
-  edit: '<svg viewBox="0 0 16 16"><path d="M11 2.5l2.5 2.5L6 12.5H3.5V10z"/></svg>',
-  user: '<svg viewBox="0 0 16 16"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.5 14c.8-2.8 3-4.2 5.5-4.2s4.7 1.4 5.5 4.2"/></svg>',
-  key: '<svg viewBox="0 0 16 16"><circle cx="5.5" cy="10.5" r="3"/><path d="M7.7 8.3L13.5 2.5M11.5 4.5l1.5 1.5"/></svg>',
-  star: '<svg viewBox="0 0 16 16"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>',
-  warn: '<svg viewBox="0 0 16 16"><path d="M8 2l6.5 11.5h-13zM8 6.5v3M8 11.8v.1"/></svg>',
-  lock: '<svg viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 015 0v2"/></svg>',
-  eye: '<svg viewBox="0 0 16 16"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>',
-  check: '<svg viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>',
-  copy: '<svg viewBox="0 0 16 16"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M10.5 5V3.5A1 1 0 009.5 2.5h-6a1 1 0 00-1 1v6a1 1 0 001 1H5"/></svg>',
-  google: '<svg class="ac-google" viewBox="0 0 16 16"><path d="M15.3 8.2c0-.5 0-1-.1-1.4H8v2.7h4.1a3.5 3.5 0 01-1.5 2.3v1.9H13c1.4-1.3 2.3-3.2 2.3-5.5z"/><path d="M8 15.5c2 0 3.7-.7 5-1.8l-2.4-1.9c-.7.5-1.6.8-2.6.8-2 0-3.7-1.4-4.3-3.2H1.2v2A7.5 7.5 0 008 15.5z" opacity=".7"/><path d="M3.7 9.4a4.5 4.5 0 010-2.8v-2H1.2a7.5 7.5 0 000 6.8z" opacity=".5"/><path d="M8 3.5c1.1 0 2.1.4 2.9 1.1L13 2.5A7.5 7.5 0 001.2 4.6l2.5 2C4.3 4.9 6 3.5 8 3.5z" opacity=".85"/></svg>',
-};
-const _ai = name => `<span class="ac-ico">${_ACCOUNT_ICONS[name] || ''}</span>`;
-const _providerSet = user => new Set((user?.providerData || []).map(p => p.providerId));
-const _hasProvider = (user, id) => _providerSet(user).has(id);
+const _ai = name => `<svg class="ac-ico" aria-hidden="true"><use href="./assets/img/icons.svg#icon-${name}"/></svg>`;
+const _hasProvider = (user, id) => user.providerData?.some(p => p.providerId === id);
 const _passwordField = (id, placeholder, autocomplete, { reveal = true } = {}) => {
   const input = `<input class="ac-inp" id="${id}" type="password" placeholder="${placeholder}" autocomplete="${autocomplete}" maxlength="128" data-input="validateAccountForm">`;
   if (!reveal) return input;
-  return `<div class="ac-pw">${input}<button type="button" data-action="toggleAccountPassword" data-target="${id}" aria-label="Afficher le mot de passe">${_ai('eye')}</button></div>`;
+  return `<div class="ac-pw">${input}<button type="button" class="ac-icon-btn" data-action="toggleAccountPassword" data-target="${id}" aria-label="Afficher le mot de passe" aria-pressed="false">${eyeIcon()}</button></div>`;
 };
 const _formatStorage = mb => mb >= 1024 ? `${mb / 1024} Go` : `${mb} Mo`;
 const _pendingEmailKey = uid => `grimorium.pendingEmail.${uid}`;
 
-function _avatarMeta(profile, pseudo) {
-  const selected = profile.avatarIcon || '';
-  if (!selected) return { label: 'Avatar par défaut', source: 'Initiales de ton pseudo' };
-  const character = (_accountUi.characterGroups || []).flatMap(g => g.characters).find(c => _charPortrait(c) === selected);
-  if (character) return { label: character.nom || 'Portrait de personnage', source: 'Portrait de personnage' };
-  const appAvatar = (_iconCatalog || []).find(icon => icon.url === selected);
-  return { label: appAvatar?.label || pseudo, source: appAvatar ? "Avatar de l'app" : 'Portrait du compte' };
+function _pendingEmail(user) {
+  try {
+    const key = _pendingEmailKey(user.uid);
+    const pending = localStorage.getItem(key) || '';
+    if (pending && user.email?.toLowerCase() === pending.toLowerCase()) {
+      localStorage.removeItem(key);
+      return '';
+    }
+    return pending;
+  } catch { return ''; /* stockage local indisponible */ }
 }
 
-function _profileSection(profile, user) {
+function _maskedEmail(email) {
+  const at = email.lastIndexOf('@');
+  return at > 0 ? `${email[0]}••••••${email.slice(at)}` : '••••••';
+}
+
+function _formEnd(id, label) {
+  return `<p class="ac-err" id="acc-${id}-error" role="alert" hidden></p>
+    <div class="ac-form-actions">
+      <button type="button" class="ac-btn ghost" data-action="closeAccountEditor">Annuler</button>
+      <button type="button" class="ac-btn primary" id="acc-${id}-save" data-action="saveAccount${id[0].toUpperCase()+id.slice(1)}" disabled>${label}</button>
+    </div>`;
+}
+
+function _profileSection(profile) {
   const pseudo = profile.pseudo || 'Aventurier';
-  const currentChars = (STATE.characters || []).filter(c => c.uid === user.uid).length;
-  const open = _accountUi.open === 'pseudo';
-  const avatar = _avatarMeta(profile, pseudo);
-  return `<section class="ac-sec" id="account-profile"><div class="ac-sec-h"><h2>Profil</h2><p>Ce que voient les autres joueurs.</p></div><div class="ac-card">
-    <div class="ac-row ${open ? 'open' : ''}"><span class="ac-lb">Pseudo</span>${open ? `
-      <div class="ac-form"><label class="ac-f"><span>Nouveau pseudo <i id="acc-pseudo-count">${pseudo.length}/30</i></span><input class="ac-inp" id="acc-pseudo" value="${_esc(pseudo)}" maxlength="40" autocomplete="nickname" data-input="validateAccountForm"></label>
-      <div class="ac-preview"><img src="${_esc(avatarSrcOf(profile))}" alt=""><span><b id="acc-pseudo-preview">${_esc(pseudo)}</b><small>Prêt pour la séance de ce soir.</small></span><em>Aperçu chat</em></div>
-      <p class="ac-note">Mis à jour sur tes ${currentChars} personnage${currentChars === 1 ? '' : 's'} chargé${currentChars === 1 ? '' : 's'} et dans tes ${(STATE.adventures || []).length} aventure${(STATE.adventures || []).length === 1 ? '' : 's'}.</p>
-      <p class="ac-err" id="acc-pseudo-error" hidden></p><div class="ac-form-actions"><button type="button" class="ac-btn ghost" data-action="closeAccountEditor">Annuler</button><button type="button" class="ac-btn primary" id="acc-pseudo-save" data-action="saveAccountPseudo" disabled>Enregistrer</button></div></div>` : `
-      <div class="ac-value"><b>${_esc(pseudo)}</b><small>Ton nom à la table : chat, initiative, listes de joueurs.</small></div><button type="button" class="ac-btn" data-action="openAccountEditor" data-editor="pseudo">${_ai('edit')}Modifier</button>`}</div>
-    <div class="ac-row"><span class="ac-lb">Avatar</span><div class="ac-value"><span class="ac-avatar-value"><img src="${_esc(avatarSrcOf(profile))}" alt=""><span><b>${_esc(avatar.label)}</b><small>${_esc(avatar.source)}</small></span></span></div><button type="button" class="ac-btn" data-action="openAvatarPicker">Changer</button></div>
-  </div></section>`;
+  const src = _esc(avatarSrcOf(profile));
+  const role = STATE.isAdmin ? 'Maître de jeu' : 'Joueur';
+  const context = [role, STATE.adventure?.nom].filter(Boolean).join(' · ');
+  const editing = _accountUi.open === 'pseudo';
+  const portrait = `<button type="button" class="ac-portrait" data-action="openAvatarPicker" aria-label="Changer d’avatar" title="Changer d’avatar" aria-haspopup="dialog">
+      <img src="${src}" alt="" draggable="false"><span>${_ai('camera')}</span>
+    </button>`;
+  if (editing) return `<div class="ac-identity ac-edit-profile">
+    ${portrait}
+    <div class="ac-form">
+      <label class="ac-f"><span>Pseudo <i id="acc-pseudo-count">${pseudo.length}/30</i></span>
+        <input class="ac-inp" id="acc-pseudo" value="${_esc(pseudo)}" maxlength="30" autocomplete="nickname" data-input="validateAccountForm">
+      </label>
+      <div class="ac-preview"><img src="${src}" alt="">
+        <span><b id="acc-pseudo-preview">${_esc(pseudo)}</b><small>Prêt pour la séance de ce soir.</small></span><em>Aperçu du chat</em>
+      </div>
+      <p class="ac-note">Ton profil est commun à toutes tes aventures. Les noms et les portraits de tes personnages ne changent pas.</p>
+      ${_formEnd('pseudo', 'Enregistrer')}
+    </div>
+  </div>`;
+  return `<div class="ac-identity">
+    ${portrait}
+    <div class="ac-identity-text">
+      <div class="ac-name"><h2>${_esc(pseudo)}</h2>
+        <button type="button" class="ac-icon-btn" data-action="openAccountEditor" data-editor="pseudo" aria-label="Modifier le pseudo">${_ai('pencil')}</button>
+      </div>
+      <p>${_esc(context)}</p>
+    </div>
+    <p class="ac-public">${_ai('users')}Ton pseudo et ton avatar sont visibles par les autres joueurs.</p>
+  </div>`;
+}
+
+function _emailEditor() {
+  return `<div class="ac-form">
+    <label class="ac-f"><span>Nouvelle adresse e-mail</span>
+      <input class="ac-inp" id="acc-new-email" type="email" inputmode="email" autocomplete="email" maxlength="254" data-input="validateAccountForm">
+    </label>
+    <label class="ac-f"><span>Mot de passe actuel</span>${_passwordField('acc-email-password', '', 'current-password', { reveal: false })}</label>
+    <p class="ac-note">Le changement prendra effet après confirmation du lien envoyé à la nouvelle adresse.</p>
+    ${_formEnd('email', 'Envoyer le lien')}
+  </div>`;
+}
+
+function _passwordEditor(hasPassword, email) {
+  const identity = hasPassword
+    ? `<label class="ac-f"><span>Mot de passe actuel</span>${_passwordField('acc-old-password', '', 'current-password', { reveal: false })}</label>`
+    : email ? `<p class="ac-note">Tu pourras te connecter avec ${_esc(_maskedEmail(email))} ou avec Google, sur le même compte.</p>`
+      : '<label class="ac-f"><span>Adresse e-mail</span><input class="ac-inp" id="acc-link-email" type="email" autocomplete="email" data-input="validateAccountForm"></label>';
+  return `<div class="ac-form">
+    ${identity}
+    <label class="ac-f"><span>Nouveau mot de passe</span>${_passwordField('acc-new-password', '', 'new-password')}</label>
+    <label class="ac-f"><span>Confirme ton mot de passe</span>${_passwordField('acc-confirm-password', '', 'new-password')}</label>
+    <ul class="ac-checks">
+      <li id="acc-check-length">${_ai('check')}6 caractères minimum</li>
+      <li id="acc-check-match">${_ai('check')}Les deux saisies correspondent</li>
+      ${hasPassword ? `<li id="acc-check-different">${_ai('check')}Différent du mot de passe actuel</li>` : ''}
+    </ul>
+    ${_formEnd('password', hasPassword ? 'Mettre à jour' : 'Ajouter le mot de passe')}
+  </div>`;
 }
 
 function _connectionSection(user) {
   const email = user.email || STATE.profile?.email || '';
+  const pending = _pendingEmail(user);
   const hasPassword = _hasProvider(user, 'password');
   const hasGoogle = _hasProvider(user, 'google.com');
   const emailOpen = _accountUi.open === 'email';
   const passwordOpen = _accountUi.open === 'password' || _accountUi.open === 'link-password';
-  const pending = localStorage.getItem(_pendingEmailKey(user.uid)) || '';
-  const methodBadges = `${hasPassword ? `<span>${_ai('key')}Email + mot de passe</span>` : ''}${hasGoogle ? `<span>${_ai('google')}Google</span>` : ''}`;
-  const methodActions = `${!hasGoogle ? `<button type="button" class="ac-btn" data-action="linkAccountGoogle">${_ai('google')}Lier Google</button>` : ''}${!hasPassword ? `<button type="button" class="ac-btn" data-action="openAccountEditor" data-editor="link-password">${_ai('key')}Ajouter un mot de passe</button>` : ''}`;
-  const emailRow = emailOpen
-    ? `<div class="ac-row open"><span class="ac-lb">Adresse email</span><div class="ac-form"><p class="ac-note">Actuelle : <b>${_esc(email)}</b></p><label class="ac-f"><span>Nouvelle adresse</span><input class="ac-inp" id="acc-new-email" type="email" inputmode="email" autocomplete="email" maxlength="254" data-input="validateAccountForm"></label><label class="ac-f"><span>Mot de passe actuel</span>${_passwordField('acc-email-password', '••••••••', 'current-password', { reveal: false })}</label><p class="ac-note">Un lien de confirmation sera envoyé à la nouvelle adresse.</p><p class="ac-err" id="acc-email-error" hidden></p><div class="ac-form-actions"><button type="button" class="ac-btn ghost" data-action="closeAccountEditor">Annuler</button><button type="button" class="ac-btn primary" id="acc-email-save" data-action="saveAccountEmail" disabled>Envoyer le lien</button></div></div></div>`
-    : `<div class="ac-row"><span class="ac-lb">Adresse email</span><div class="ac-value"><b>${_esc(email || 'Non renseignée')}</b><small>${pending ? `Confirmation envoyée à ${_esc(pending)}.` : 'Sert à te connecter, recevoir les invitations et récupérer ton compte.'}</small></div>${hasPassword ? `<button type="button" class="ac-btn" data-action="openAccountEditor" data-editor="email">${_ai('edit')}Modifier</button>` : `<span class="ac-lock">${_ai('lock')}Géré par Google</span>`}</div>`;
-  let passwordLead = '';
-  if (hasPassword) passwordLead = `<label class="ac-f"><span>Mot de passe actuel</span>${_passwordField('acc-old-password', '••••••••', 'current-password', { reveal: false })}</label>`;
-  else if (!email) passwordLead = '<label class="ac-f"><span>Adresse email</span><input class="ac-inp" id="acc-link-email" type="email" autocomplete="email" data-input="validateAccountForm"></label>';
-  else passwordLead = `<p class="ac-note">Le mot de passe sera lié à <b>${_esc(email)}</b>.</p>`;
-  const passwordRow = passwordOpen
-    ? `<div class="ac-row open"><span class="ac-lb">Mot de passe</span><div class="ac-form">${passwordLead}<label class="ac-f"><span>Nouveau mot de passe</span>${_passwordField('acc-new-password', '', 'new-password')}</label><label class="ac-f"><span>Confirmer</span>${_passwordField('acc-confirm-password', '', 'new-password')}</label><ul class="ac-checks"><li id="acc-check-length"><i>${_ai('check')}</i>6 caractères minimum</li><li id="acc-check-match"><i>${_ai('check')}</i>Les deux saisies correspondent</li>${hasPassword ? `<li id="acc-check-different"><i>${_ai('check')}</i>Différent de l'actuel</li>` : ''}</ul><p class="ac-err" id="acc-password-error" hidden></p><div class="ac-form-actions"><button type="button" class="ac-btn ghost" data-action="closeAccountEditor">Annuler</button><button type="button" class="ac-btn primary" id="acc-password-save" data-action="saveAccountPassword" disabled>${hasPassword ? 'Mettre à jour' : 'Ajouter cette méthode'}</button></div></div></div>`
-    : `<div class="ac-row"><span class="ac-lb">Mot de passe</span><div class="ac-value"><b class="${hasPassword ? '' : 'dim'}">${hasPassword ? '••••••••' : 'Aucun'}</b><small>${hasPassword ? 'Change-le si tu soupçonnes un accès non voulu.' : 'Ton compte utilise actuellement Google.'}</small></div><button type="button" class="ac-btn" data-action="openAccountEditor" data-editor="${hasPassword ? 'password' : 'link-password'}">${_ai('edit')}${hasPassword ? 'Modifier' : 'Ajouter'}</button></div>`;
-  return `<section class="ac-sec" id="account-connection"><div class="ac-sec-h"><h2>Connexion &amp; sécurité</h2><p>Gère tes méthodes de connexion sans créer de compte en double.</p></div><div class="ac-card"><div class="ac-row"><span class="ac-lb">Méthodes</span><div class="ac-value"><span class="ac-provider-list">${methodBadges}</span><small>Lier les deux méthodes permet d'utiliser le même compte dans les deux cas.</small></div><div class="ac-row-actions">${methodActions}</div></div>${emailRow}${passwordRow}<div class="ac-row"><span class="ac-lb">Identifiant</span><div class="ac-value"><code>${_esc(user.uid)}</code><small>À communiquer au support ou au MJ en cas de souci de rattachement.</small></div><button type="button" class="ac-btn ghost" data-action="copyAccountUid">${_ai('copy')}Copier</button></div></div></section>`;
+  return `<div class="ac-topic">${_ai('lock')}<div><h2>Connexion et sécurité</h2><p>Ces informations sont privées.</p></div></div>
+    <div class="ac-settings">
+      <div class="ac-row">
+        ${_ai('mail')}
+        <div class="ac-value"><h3>Adresse e-mail</h3>
+          <span id="acc-address">${email ? _esc(_maskedEmail(email)) : 'Non renseignée'}</span>
+          ${hasGoogle && !hasPassword ? '<small class="ac-provider">Gérée par Google</small>' : ''}
+          ${pending ? `<small>Confirmation envoyée à <span id="acc-pending">${_esc(_maskedEmail(pending))}</span></small>` : ''}
+        </div>
+        <div class="ac-row-actions">
+          ${email || pending ? `<button type="button" class="ac-icon-btn" data-action="toggleAccountEmail" aria-label="Afficher l’adresse e-mail" aria-pressed="false">${eyeIcon()}</button>` : ''}
+          ${hasPassword && !emailOpen ? '<button type="button" class="ac-link" data-action="openAccountEditor" data-editor="email" aria-label="Modifier l’adresse e-mail">Modifier</button>' : ''}
+        </div>
+        ${emailOpen ? _emailEditor() : ''}
+      </div>
+      <div class="ac-row">
+        ${_ai('lock')}
+        <div class="ac-value"><h3>Mot de passe</h3>
+          ${hasPassword ? '<span aria-label="Mot de passe défini" class="ac-dots">••••••••••</span>' : '<span>Non défini</span>'}
+        </div>
+        ${passwordOpen ? _passwordEditor(hasPassword, email)
+          : hasPassword ? '<button type="button" class="ac-link" data-action="openAccountEditor" data-editor="password" aria-label="Modifier le mot de passe">Modifier</button>'
+            : '<button type="button" class="ac-link" data-action="openAccountEditor" data-editor="link-password" aria-label="Ajouter un mot de passe">Ajouter</button>'}
+      </div>
+      <div class="ac-row">
+        ${_ai('google')}
+        <div class="ac-value"><h3>Google</h3>
+          ${hasGoogle ? `<span class="ac-connected">${_ai('circle-check')}Associé</span>` : '<span>Non associé</span>'}
+        </div>
+        ${hasGoogle ? '' : '<button type="button" class="ac-link" data-action="linkAccountGoogle">Associer Google</button>'}
+      </div>
+      <div class="ac-row">
+        ${_ai('id')}
+        <div class="ac-value"><h3>Identifiant du compte</h3><span>Pour le support ou le MJ</span></div>
+        <button type="button" class="ac-link" data-action="copyAccountUid" aria-label="Copier l’identifiant du compte">${_ai('copy')}Copier</button>
+      </div>
+    </div>`;
 }
 
 function _planSection(profile) {
   const premium = hasPremiumAccess(profile);
-  const pages = ['Boutique','Collection','Hauts-Faits','Carte','Guide','Joueurs','Bastion','Recettes','Statistiques'];
-  const column = (key, name) => {
-    const limits = PREMIUM_LIMITS[key];
-    const active = (key === 'premium') === premium;
-    return `<div class="ac-plan-column ${active ? 'active' : ''} ${key === 'premium' ? 'premium' : ''}"><div class="ac-plan-title"><b>${name}</b>${active ? '<em>Ton plan</em>' : ''}</div><ul><li>Aventures en tant que MJ <b>Illimitées</b></li><li>Stockage images <b>${_formatStorage(limits.imageStorageMb)}</b></li><li>Stockage musiques <b>${_formatStorage(limits.musicStorageMb)}</b></li><li>Pages bonus <b class="${key === 'free' ? 'off' : ''}">${key === 'free' ? '—' : 'Toutes'}</b></li><li>VTT avancé <b class="${key === 'free' ? 'off' : ''}">${key === 'free' ? '—' : 'Inclus'}</b></li></ul></div>`;
-  };
-  return `<section class="ac-sec" id="account-plan"><div class="ac-sec-h"><h2>Abonnement</h2><p>Ton plan et ce qu'il inclut.</p></div><div class="ac-card"><div class="ac-plan">${column('free','Gratuit')}${column('premium','Premium')}</div><div class="ac-plan-pages"><span class="ac-kicker">Pages bonus ${premium ? 'débloquées' : '— Premium'}</span><div class="ac-chips ${premium ? '' : 'locked'}">${pages.map(page => `<span>${premium ? '' : _ai('lock')}${page}</span>`).join('')}</div></div><div class="ac-plan-footer"><p>${STATE.isSuperAdmin ? 'Super-admin : Premium attribué automatiquement.' : premium ? 'Premium actif. Accordé par un super-admin.' : "Le passage en Premium se fait pour l'instant auprès d'un super-admin — le paiement en ligne arrive plus tard."}</p></div></div></section>`;
+  const limits = premium ? PREMIUM_LIMITS.premium : PREMIUM_LIMITS.free;
+  const label = planLabel(profile);
+  const pages = ['Boutique', 'Collection', 'Hauts-Faits', 'Carte', 'Guide', 'Joueurs', 'Bastion', 'Recettes', 'Statistiques'];
+  const heading = (name) => `<th scope="col" ${name === label ? 'class="ac-current"' : ''}>${name}${name === label ? '<small>Ton offre</small>' : ''}</th>`;
+  const storageRow = (name, field) => `<tr><th scope="row">${name}</th>
+      <td>${_formatStorage(PREMIUM_LIMITS.free[field])}</td><td>${_formatStorage(PREMIUM_LIMITS.premium[field])}</td></tr>`;
+  return `<div class="ac-topic">${_ai('layers')}<h2>Abonnement</h2></div>
+    <div class="ac-summary">
+      <div class="ac-value"><h3>${_esc(label)}</h3>
+        <span>${_formatStorage(limits.imageStorageMb)} d’images · ${_formatStorage(limits.musicStorageMb)} de musique</span>
+      </div>
+      <button type="button" class="ac-link" data-action="toggleAccountPlan" data-nav-page="account" data-nav-sub="plan" aria-controls="acc-offers" aria-expanded="false">
+        Voir les offres ${_ai('arrow-right')}
+      </button>
+    </div>
+    <div id="acc-offers" hidden>
+      <table class="ac-comparison" aria-label="Comparatif des offres">
+        <thead><tr><th scope="col">Inclus</th>${heading('Gratuit')}${heading('Premium')}</tr></thead>
+        <tbody>
+          <tr><th scope="row">Aventures comme MJ</th><td>Illimitées</td><td>Illimitées</td></tr>
+          ${storageRow('Images', 'imageStorageMb')}
+          ${storageRow('Musique', 'musicStorageMb')}
+          <tr><th scope="row">Pages bonus</th><td>Non</td><td>Toutes</td></tr>
+          <tr><th scope="row">VTT avancé</th><td>Non</td><td>Oui</td></tr>
+        </tbody>
+      </table>
+      <p class="ac-note"><b>Pages bonus :</b> ${pages.join(', ')}.</p>
+      <p class="ac-note">${STATE.isSuperAdmin ? 'Ton statut de super-admin inclut Premium.' : premium ? 'Ton accès Premium a été activé.' : 'Pour passer à Premium, contacte un super-admin.'}</p>
+    </div>`;
 }
 
 function _dangerSection(user) {
   const groups = _accountUi.characterGroups;
-  const charCount = groups ? groups.reduce((sum, g) => sum + g.characters.length, 0) : null;
+  const charCount = groups?.reduce((sum, g) => sum + g.characters.length, 0) || 0;
   const owned = (STATE.adventures || []).filter(a => a.createdBy === user.uid);
-  const transferable = owned.filter(a => _adventureSuccessor(a, user.uid));
-  const deleted = owned.length - transferable.length;
+  const transfers = owned.filter(a => _adventureSuccessor(a, user.uid)).length;
+  const deleted = owned.length - transfers;
   const hasPassword = _hasProvider(user, 'password');
   const hasGoogle = _hasProvider(user, 'google.com');
-  return `<section class="ac-sec" id="account-danger"><div class="ac-sec-h"><h2>Zone sensible</h2></div><div class="ac-card danger"><div class="ac-danger-summary"><div><b>Supprimer mon compte</b><small>Efface définitivement ton compte et tes personnages. Impossible à annuler.</small></div>${_accountUi.danger ? '' : '<button type="button" class="ac-btn danger-text" data-action="openAccountDanger">Supprimer le compte…</button>'}</div>${_accountUi.danger ? `<div class="ac-danger-form">${groups ? `<ul class="ac-consequences"><li><b>${charCount}</b> personnage${charCount === 1 ? '' : 's'} supprimé${charCount === 1 ? '' : 's'}, avec fiches et inventaires</li><li><b>${transferable.length}</b> aventure${transferable.length === 1 ? '' : 's'} transférée${transferable.length === 1 ? '' : 's'} au prochain membre</li><li><b>${deleted}</b> aventure${deleted === 1 ? '' : 's'} sans autre membre supprimée${deleted === 1 ? '' : 's'}</li><li><b>✓</b> Objets achetés remis en stock avant le départ</li></ul>` : '<p class="ac-note">Calcul des données concernées…</p>'}${hasGoogle ? `<div class="ac-f"><span>Confirme ton identité</span><button type="button" class="ac-google-button ${_accountUi.googleReauthed ? 'confirmed' : ''}" data-action="reauthAccountGoogle">${_accountUi.googleReauthed ? `${_ai('check')}Identité confirmée` : `${_ai('google')}Confirmer avec Google`}</button></div>` : ''}${hasPassword ? `<label class="ac-f"><span>${hasGoogle ? 'Ou confirme avec ton mot de passe' : 'Mot de passe actuel'}</span>${_passwordField('acc-delete-password', '••••••••', 'current-password', { reveal: false })}</label>` : ''}<label class="ac-f"><span>Tape SUPPRIMER pour confirmer</span><input class="ac-inp" id="acc-delete-confirm" placeholder="SUPPRIMER" autocomplete="off" spellcheck="false" data-input="validateAccountForm"></label><p class="ac-err" id="acc-delete-error" hidden></p><div class="ac-form-actions left"><button type="button" class="ac-btn danger" id="acc-delete-button" data-action="confirmDeleteAccount" disabled>${_accountUi.deleting ? 'Suppression en cours…' : 'Supprimer définitivement'}</button><button type="button" class="ac-btn ghost" data-action="closeAccountDanger">Annuler</button></div></div>` : ''}</div></section>`;
+  return `<button type="button" class="ac-danger-toggle" data-action="${_accountUi.danger ? 'closeAccountDanger' : 'openAccountDanger'}"
+      aria-expanded="${_accountUi.danger}" aria-controls="acc-danger-form">
+      ${_ai('trash')}Supprimer mon compte${_ai('chevron-right')}
+    </button>
+    <div id="acc-danger-form" ${_accountUi.danger ? '' : 'hidden'}>
+      ${!_accountUi.danger ? '' : !groups ? '<p class="ac-note" role="status">Vérification des personnages et aventures concernés…</p>' : `
+      <h3>Cette suppression est définitive.</h3>
+      <ul class="ac-consequences">
+        <li>Personnages supprimés avec leurs fiches et inventaires : <b>${charCount}</b></li>
+        <li>Aventures transférées au prochain membre : <b>${transfers}</b></li>
+        <li>Aventures sans autre membre supprimées : <b>${deleted}</b></li>
+        <li>Les objets achetés sont remis en stock dans les aventures conservées.</li>
+      </ul>
+      ${hasGoogle ? `<button type="button" class="ac-btn ghost" data-action="reauthAccountGoogle">${_ai('google')}Confirmer avec Google</button>` : ''}
+      ${hasPassword ? `<label class="ac-f"><span>${hasGoogle ? 'Ou confirme avec ton mot de passe' : 'Mot de passe actuel'}</span>${_passwordField('acc-delete-password', '', 'current-password', { reveal: false })}</label>` : ''}
+      <label class="ac-f"><span>Tape SUPPRIMER pour confirmer</span><input class="ac-inp" id="acc-delete-confirm" autocomplete="off" spellcheck="false" data-input="validateAccountForm"></label>
+      <p class="ac-err" id="acc-delete-error" role="alert" hidden></p>
+      <div class="ac-form-actions"><button type="button" class="ac-btn ghost" data-action="closeAccountDanger">Annuler</button>
+        <button type="button" class="ac-btn danger" id="acc-delete-button" data-action="confirmDeleteAccount" disabled>Supprimer définitivement</button>
+      </div>`}
+    </div>`;
 }
 
-async function renderAccount() {
+function renderAccount() {
   const content = document.getElementById('main-content');
   const user = auth.currentUser;
   const profile = STATE.profile || {};
   if (!user) { content.innerHTML = emptyStateHtml('', 'Non connecté.'); return; }
-  const firstRender = !document.querySelector('.ac-page');
-  const routeSection = getRouteSub('account');
-  if (_ACCOUNT_SECTIONS.includes(routeSection)) _accountUi.section = routeSection;
-  else setRouteSub('account', _accountUi.section, { replace: true });
-  const pending = localStorage.getItem(_pendingEmailKey(user.uid));
-  if (pending && user.email?.toLowerCase() === pending.toLowerCase()) localStorage.removeItem(_pendingEmailKey(user.uid));
-  const pseudo = profile.pseudo || 'Aventurier';
-  const premium = hasPremiumAccess(profile);
-  const ownsAdventure = (STATE.adventures || []).some(a => a.createdBy === user.uid || (a.admins || []).includes(user.uid));
-  content.innerHTML = `<div class="ac-page"><header class="ac-header"><button type="button" class="ac-header-avatar" data-action="openAvatarPicker" aria-label="Changer d'avatar"><img src="${_esc(avatarSrcOf(profile))}" alt=""><span>${_ai('edit')}</span></button><div class="ac-header-text"><span class="ac-kicker">Mon compte</span><h1>${_esc(pseudo)}</h1><p>${_esc(user.email || profile.email || '')}</p><div class="ac-tags"><span class="${premium ? 'premium' : ''}">${_esc(planLabel(profile))}</span>${ownsAdventure ? '<span class="gm">Maître de jeu</span>' : ''}<span>${_esc(_accountProviderLabel(user))}</span></div></div></header><div class="ac-layout"><nav class="ac-nav" aria-label="Sections du compte"><button type="button" class="${_accountUi.section === 'profile' ? 'active' : ''}" data-action="goAccountSection" data-section="profile" data-nav-page="account" data-nav-sub="profile">${_ai('user')}Profil</button><button type="button" class="${_accountUi.section === 'connection' ? 'active' : ''}" data-action="goAccountSection" data-section="connection" data-nav-page="account" data-nav-sub="connection">${_ai('key')}Connexion</button><button type="button" class="${_accountUi.section === 'plan' ? 'active' : ''}" data-action="goAccountSection" data-section="plan" data-nav-page="account" data-nav-sub="plan">${_ai('star')}Abonnement</button><button type="button" class="danger-nav ${_accountUi.section === 'danger' ? 'active' : ''}" data-action="goAccountSection" data-section="danger" data-nav-page="account" data-nav-sub="danger">${_ai('warn')}Zone sensible</button></nav><main class="ac-main">${_profileSection(profile, user)}${_connectionSection(user)}${_planSection(profile)}${_dangerSection(user)}</main></div></div>`;
-  _setupAccountObserver();
-  validateAccountForm();
-  if (firstRender && routeSection && routeSection !== 'profile') {
-    requestAnimationFrame(() => document.getElementById(`account-${routeSection}`)?.scrollIntoView({ block: 'start' }));
-  }
-}
-
-function _setupAccountObserver() {
-  _accountObserver?.disconnect();
-  if (!('IntersectionObserver' in window)) return;
-  _accountObserver = new IntersectionObserver(entries => {
-    const visible = entries.filter(entry => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-    if (!visible) return;
-    const section = visible.target.id.replace('account-', '');
-    _accountUi.section = section;
-    setRouteSub('account', section, { replace: true });
-    document.querySelectorAll('.ac-nav button').forEach(button => button.classList.toggle('active', button.dataset.section === section));
-  }, { rootMargin: '-25% 0px -60% 0px', threshold: [0, .2, .6] });
-  document.querySelectorAll('.ac-sec').forEach(section => _accountObserver.observe(section));
+  const route = getRouteSub('account');
+  content.innerHTML = `<div class="ac-page">
+    <section id="account-profile">
+      <header class="ac-header"><h1>Mon compte</h1>
+        <button type="button" class="ac-logout" data-action="logout">${_ai('logout')}Se déconnecter</button>
+      </header>
+      <div id="acc-profile-body">${_profileSection(profile)}</div>
+    </section>
+    <section id="account-connection" class="ac-section">${_connectionSection(user)}</section>
+    <section id="account-plan" class="ac-section">${_planSection(profile)}</section>
+    <section id="account-danger">${_dangerSection(user)}</section>
+  </div>`;
+  _bindAvatarFiles(content.querySelector('.ac-portrait'), openAvatarPicker);
+  if (!_ACCOUNT_SECTIONS.includes(route)) setRouteSub('account', 'profile', { replace: true });
+  else if (route !== 'profile') requestAnimationFrame(() => goAccountSection(route, { syncRoute: false, behavior: 'auto' }));
 }
 
 function _adventureSuccessor(adventure, uid) {
@@ -299,80 +398,390 @@ async function _loadIconCatalog(force = false) {
 // Portrait d'un personnage (mêmes champs que _live côté VTT).
 const _charPortrait = (c) => c?.photoURL || c?.photo || c?.avatar || c?.imageUrl || '';
 
-// Portrait affiché + tous les portraits de la galerie du personnage, dédoublonnés.
-function _charPortraitChoices(c) {
-  const urls = [];
-  const active = _charPortrait(c);
-  if (active) urls.push(active);
-  for (const p of (getCachedCharacterPortraits(c.id) || [])) {
-    if (p.photo && !urls.includes(p.photo)) urls.push(p.photo);
+// Seule la galerie de l’aventure active peut être lue via loadCharacterPortraits.
+// Pour les autres, la fiche du joueur fournit déjà le portrait principal.
+async function _accountPortraits({ adventure, characters }) {
+  const local = adventure.id === STATE.adventure?.id;
+  const rows = await Promise.all(characters.map(async c => {
+    const gallery = local && c.id ? await loadCharacterPortraits(c.id).catch(() => []) : [];
+    const images = new Set([_charPortrait(c), ...gallery.map(p => p.photo)].filter(Boolean));
+    return [...images].map(url => ({ url, label: c.nom || 'Personnage' }));
+  }));
+  return rows.flat();
+}
+
+function _selectedAvatar() {
+  return _accountUi.profileAvatar ?? STATE.profile?.avatarIcon ?? '';
+}
+
+let _avatarPicker = null;
+const _avatarFormats = ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+const _avatarActive = picker => picker === _avatarPicker && picker?.dialog.isConnected && picker.uid === auth.currentUser?.uid;
+
+function _avatarHtml() {
+  const src = avatarSrcOf({ avatarIcon: _selectedAvatar() });
+  const editing = _accountUi.open === 'pseudo';
+  return `<div class="ac-avatar-modal">
+    <header>
+      <h2 id="account-avatar-title">Choisir un avatar</h2>
+      <button type="button" class="ac-icon-btn" data-action="closeAvatarPicker" aria-label="Fermer">${_ai('x')}</button>
+    </header>
+    <input type="file" id="acc-avatar-file" hidden accept="${_avatarFormats.join(',')}">
+    <div class="ac-avatar-chooser">
+      <div class="ac-avatar-current">
+        <figure>
+          <button type="button" class="ac-avatar-reframe" data-action="cropAccountAvatar" title="Recadrer l’image" aria-label="Recadrer l’image"${_selectedAvatar() ? '' : ' disabled'}>
+            <img class="ac-avatar-preview" alt="" src="${_esc(src)}" draggable="false">${_ai('crop')}
+          </button>
+          <figcaption role="status">Avatar actuel</figcaption>
+        </figure>
+        <div class="ac-avatar-import">
+          <button type="button" class="ac-btn ghost" data-action="importAccountAvatar">${_ai('camera')}Importer une image</button>
+          <p class="ac-note">Glisse ou colle une image ici.</p>
+          <button type="button" class="ac-reset-avatar" data-action="resetAccountAvatar"${_selectedAvatar() ? '' : ' hidden'}>Rétablir par défaut</button>
+        </div>
+      </div>
+      <div class="ac-avatar-browser">
+        <div class="ac-avatar-tabs" role="group" aria-label="Source des portraits">
+          <button type="button" data-action="setAvatarTab" data-tab="app">Avatars de l’app</button>
+          <button type="button" data-action="setAvatarTab" data-tab="characters">Mes personnages</button>
+        </div>
+        <label class="ac-avatar-search">${_ai('search')}
+          <input type="search" class="ac-inp" data-input="filterAccountAvatars" placeholder="Rechercher un avatar" aria-label="Rechercher un avatar" autocomplete="off">
+        </label>
+        <div class="ac-avatar-body"></div>
+      </div>
+    </div>
+    <div class="ac-avatar-crop" hidden>
+      <div id="acc-crop-zone" tabindex="0" role="group" aria-label="Déplacer la photo avec les flèches">
+        <img id="acc-crop-img" alt="" draggable="false" crossorigin="anonymous">
+      </div>
+      <div class="ac-avatar-tools">
+        <p>Déplace l’image pour ajuster le cadrage.</p>
+        <label for="acc-crop-zoom">Zoom <output id="acc-crop-value" for="acc-crop-zoom">100 %</output></label>
+        <input type="range" id="acc-crop-zoom" step="0.001" min="0.1" max="4">
+        <div>
+          <button type="button" class="ac-btn ghost" data-action="centerAccountAvatar">${_ai('refresh')}Recentrer</button>
+          <button type="button" class="ac-link" data-action="importAccountAvatar">Changer d’image</button>
+        </div>
+      </div>
+    </div>
+    <p class="ac-err" id="acc-avatar-error" role="alert" hidden></p>
+    <footer>
+      ${STATE.isSuperAdmin ? `<button type="button" class="ac-icon-btn" title="Gérer le catalogue" aria-label="Gérer le catalogue" data-action="openAvatarManagerFromPicker">${_ai('cog')}</button>` : ''}
+      <button type="button" class="ac-btn ghost" data-action="backToAvatarPicker">Annuler</button>
+      <button type="button" class="ac-btn primary" data-action="applyAccountAvatar" disabled>${editing ? 'Appliquer au profil' : 'Utiliser cet avatar'}</button>
+    </footer>
+  </div>`;
+}
+
+// Limiter le dépôt et le collage à la zone du portrait ou au sélecteur ouvert.
+function _bindAvatarFiles(root, onFile) {
+  root.addEventListener('dragover', event => {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    root.classList.add('is-dragging');
+  });
+  root.addEventListener('dragleave', event => {
+    if (!root.contains(event.relatedTarget)) root.classList.remove('is-dragging');
+  });
+  root.addEventListener('drop', event => {
+    event.preventDefault();
+    root.classList.remove('is-dragging');
+    const file = event.dataTransfer?.files[0];
+    if (file) onFile(file);
+  });
+  root.addEventListener('paste', event => {
+    const file = event.clipboardData?.files[0];
+    if (!file) return;
+    event.preventDefault();
+    onFile(file);
+  });
+}
+
+function openAvatarPicker(file) {
+  const uid = auth.currentUser?.uid;
+  if (!uid || _accountUi.deleting || _avatarPicker) return;
+  if (_accountUi.danger) closeAccountDanger();
+  const dialog = document.createElement('dialog');
+  dialog.className = 'ac-avatar-overlay';
+  dialog.setAttribute('aria-labelledby', 'account-avatar-title');
+  dialog.innerHTML = _avatarHtml();
+  const picker = _avatarPicker = {
+    uid, dialog, choice: _selectedAvatar(), choices: [], tab: null, crop: null, busy: false,
+    apply: dialog.querySelector('[data-action="applyAccountAvatar"]'),
+  };
+  document.body.append(dialog);
+  dialog.addEventListener('click', event => { if (event.target === dialog) closeAvatarPicker(); });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); closeAvatarPicker(); });
+  _bindAvatarFiles(dialog, image => _importAvatar(picker, image));
+  dialog.querySelector('#acc-avatar-file').addEventListener('change', event => {
+    const selected = event.target.files[0];
+    event.target.value = '';
+    if (selected) _importAvatar(picker, selected);
+  });
+  dialog.querySelector('#acc-crop-zone').addEventListener('keydown', _adjustCrop);
+  dialog.showModal();
+  if (file) return _importAvatar(picker, file);
+  return setAvatarTab('app');
+}
+
+async function setAvatarTab(tab) {
+  const picker = _avatarPicker;
+  if (!picker || picker.busy || picker.tab === tab) return;
+  const { dialog, uid } = picker;
+  const body = dialog.querySelector('.ac-avatar-body');
+  const search = dialog.querySelector('input[type="search"]');
+  picker.tab = tab;
+  search.value = '';
+  search.placeholder = tab === 'app' ? 'Rechercher un avatar' : 'Rechercher un personnage';
+  search.setAttribute('aria-label', search.placeholder);
+  body.innerHTML = '<p class="ac-note" role="status">Chargement des avatars…</p>';
+  dialog.querySelectorAll('[data-tab]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.tab === tab)));
+  let choices;
+  if (tab === 'app') {
+    const catalog = await _loadIconCatalog();
+    choices = catalog.map(icon => ({ url: icon.url, label: icon.label || 'Avatar' }));
+  } else {
+    const groups = _accountUi.characterGroups || await _loadAllOwnCharacters(uid);
+    if (!_avatarActive(picker) || picker.tab !== tab) return;
+    _accountUi.characterGroups = groups;
+    choices = (await Promise.all(groups.map(_accountPortraits))).flat();
   }
-  return urls.map(url => ({ url, label: c.nom || 'Personnage' }));
+  if (!_avatarActive(picker) || picker.tab !== tab) return;
+  // Le portrait initial reste en tête : pas de défilement forcé à l’ouverture,
+  // ni de réorganisation de la grille lorsqu’on essaie plusieurs images.
+  const current = choices.findIndex(choice => choice.url === _selectedAvatar());
+  if (current > 0) choices.unshift(...choices.splice(current, 1));
+  picker.choices = choices;
+  search.disabled = !choices.length;
+  body.innerHTML = `<div class="ac-avatar-grid">${choices.map((choice, idx) =>
+    `<button type="button" class="ac-avatar-option" data-action="selectAccountAvatar" data-idx="${idx}" aria-pressed="${choice.url === picker.choice}" title="${_esc(choice.label)}">
+      <span><img src="${_esc(avatarSrcOf({ avatarIcon: choice.url }))}" alt="" loading="lazy" draggable="false">${_ai('check')}</span>
+      <small>${_esc(choice.label)}</small>
+    </button>`).join('')}</div>
+    <p class="ac-note" role="status">${choices.length ? 'Aucun résultat pour cette recherche.' :
+      tab === 'app' ? 'Aucun avatar dans le catalogue.' : 'Tes personnages n’ont pas encore de portrait.'}</p>`;
+  filterAccountAvatars(search);
 }
 
-// Personnages qui ont au moins une image (portrait affiché ou galerie chargée).
-function _avatarChars() {
-  return (_accountUi.characterGroups || []).flatMap(group => group.characters)
-    .filter(c => _charPortrait(c) || (getCachedCharacterPortraits(c.id) || []).length);
+function filterAccountAvatars(input) {
+  const body = input.closest('dialog').querySelector('.ac-avatar-body');
+  const grid = body.querySelector('.ac-avatar-grid');
+  if (!grid) return;
+  const query = foldText(input.value.trim());
+  let matches = 0;
+  for (const button of grid.children) {
+    button.hidden = !foldText(button.title).includes(query);
+    if (!button.hidden) matches++;
+  }
+  body.querySelector('[role="status"]').hidden = matches > 0;
+  body.scrollTop = 0;
 }
 
-async function openAvatarPicker() {
-  const uid = STATE.user?.uid || auth.currentUser?.uid;
-  if (!uid) return;
-  const [catalog, groups] = await Promise.all([
-    _loadIconCatalog(),
-    _accountUi.characterGroups ? Promise.resolve(_accountUi.characterGroups) : _loadAllOwnCharacters(uid),
-  ]);
-  _accountUi.characterGroups = groups;
-  _accountUi.avatarChoice = STATE.profile?.avatarIcon || '';
-  // Précharge la galerie de chaque personnage (lecture ponctuelle, puis cache) afin
-  // d'exposer tous les portraits, pas seulement celui affiché.
-  await Promise.all(groups.flatMap(group => group.characters).map(c => loadCharacterPortraits(c.id).catch(() => [])));
-  const chars = _avatarChars();
-  _accountUi.avatarTab = catalog.some(icon => icon.url === _accountUi.avatarChoice) ? 'app' : 'characters';
-  _renderAvatarPicker(chars, catalog);
+function selectAccountAvatar(button) {
+  const picker = _avatarPicker;
+  if (!picker || picker.busy || picker.crop) return;
+  const { dialog, choices } = picker;
+  const url = button ? choices[button.dataset.idx]?.url : (picker.choice ? '' : _selectedAvatar());
+  if (url == null) return;
+  picker.choice = url;
+  dialog.querySelectorAll('.ac-avatar-option').forEach(el => {
+    const active = button ? el === button : choices[el.dataset.idx]?.url === url;
+    el.setAttribute('aria-pressed', String(active));
+  });
+  dialog.querySelector('.ac-avatar-preview').src = avatarSrcOf({ avatarIcon: url });
+  dialog.querySelector('.ac-avatar-reframe').disabled = !url;
+  dialog.querySelector('figcaption').textContent = url === _selectedAvatar() ? 'Avatar actuel' : url ? 'Nouvel avatar' : 'Par défaut';
+  const reset = dialog.querySelector('.ac-reset-avatar');
+  reset.hidden = !url && !_selectedAvatar();
+  reset.textContent = url ? 'Rétablir par défaut' : 'Reprendre l’actuel';
+  picker.apply.disabled = url === _selectedAvatar();
+  _setAccountError('acc-avatar-error');
 }
 
-function _renderAvatarPicker(chars = [], catalog = []) {
-  document.querySelector('.ac-avatar-overlay')?.remove();
-  const selected = _accountUi.avatarChoice || '';
-  const charChoices = chars.flatMap(_charPortraitChoices);
-  const choices = _accountUi.avatarTab === 'characters'
-    ? [{ url: '', label: 'Par défaut', fallback: true }, ...charChoices]
-    : catalog.map(icon => ({ url: icon.url, label: icon.label || 'Avatar' }));
-  const selectedChoice = [...choices, ...catalog.map(icon => ({ url: icon.url, label: icon.label }))].find(choice => choice.url === selected);
-  const fallback = (STATE.profile?.pseudo || 'A').trim().slice(0, 1).toUpperCase();
-  const preview = selected ? `<img src="${_esc(resolveAvatarUrl(selected))}" alt="">` : `<span>${_esc(fallback)}</span>`;
-  const overlay = document.createElement('div');
-  overlay.className = 'ac-avatar-overlay';
-  overlay.dataset.action = 'closeAvatarPicker';
-  overlay.innerHTML = `<div class="ac-avatar-modal" role="dialog" aria-modal="true" aria-labelledby="account-avatar-title"><header><div class="ac-avatar-preview">${preview}</div><div><span class="ac-kicker">Avatar du compte</span><h3 id="account-avatar-title">Choisir un avatar</h3></div><button type="button" class="ac-modal-close" data-action="closeAvatarPicker" aria-label="Fermer">×</button></header><div class="ac-avatar-body"><div class="ac-avatar-tabs"><button type="button" class="${_accountUi.avatarTab === 'characters' ? 'active' : ''}" data-action="setAvatarTab" data-tab="characters">Mes personnages <i>${charChoices.length}</i></button><button type="button" class="${_accountUi.avatarTab === 'app' ? 'active' : ''}" data-action="setAvatarTab" data-tab="app">Avatars de l'app <i>${catalog.length}</i></button></div><div class="ac-avatar-grid">${choices.length ? choices.map(choice => `<button type="button" class="ac-avatar-option ${choice.url === selected ? 'active' : ''}" data-action="selectAccountAvatar" data-url="${_esc(choice.url)}"><span>${choice.fallback ? _esc(fallback) : `<img src="${_esc(resolveAvatarUrl(choice.url))}" alt="" loading="lazy">`}</span><small>${_esc(choice.label)}</small></button>`).join('') : '<p class="ac-avatar-empty">Aucun avatar dans cette sélection.</p>'}</div>${_accountUi.avatarTab === 'characters' ? '<p class="ac-note">Portraits de tes personnages, toutes aventures confondues.</p>' : ''}</div><footer>${STATE.isSuperAdmin ? '<button type="button" class="ac-btn ghost" data-action="openAvatarManagerFromPicker">Gérer le catalogue</button>' : ''}<span></span><button type="button" class="ac-btn ghost" data-action="closeAvatarPicker">Annuler</button><button type="button" class="ac-btn primary" data-action="applyAccountAvatar" ${selected === (STATE.profile?.avatarIcon || '') ? 'disabled' : ''}>Utiliser cet avatar</button></footer><span class="ac-avatar-selected" hidden>${_esc(selectedChoice?.label || 'Par défaut')}</span></div>`;
-  document.body.appendChild(overlay);
+function _showCrop(picker, active) {
+  const { dialog, apply } = picker;
+  dialog.querySelector('.ac-avatar-chooser').hidden = active;
+  dialog.querySelector('.ac-avatar-crop').hidden = !active;
+  dialog.querySelector('h2').textContent = active ? 'Cadrer l’avatar' : 'Choisir un avatar';
+  const manage = dialog.querySelector('[data-action="openAvatarManagerFromPicker"]');
+  if (manage) manage.hidden = active;
+  dialog.querySelector('footer .ghost').textContent = active ? 'Retour' : 'Annuler';
+  apply.disabled = active || picker.choice === _selectedAvatar();
+  _setAccountError('acc-avatar-error');
 }
 
-function setAvatarTab(tab) {
-  _accountUi.avatarTab = tab === 'app' ? 'app' : 'characters';
-  _renderAvatarPicker(_avatarChars(), _iconCatalog || []);
+function backToAvatarPicker() {
+  const picker = _avatarPicker;
+  if (!picker) return;
+  if (!picker.crop) return closeAvatarPicker();
+  _releaseCrop(picker);
+  _showCrop(picker, false);
+  picker.dialog.querySelector(picker.reframing ? '.ac-avatar-reframe' : '.ac-avatar-import button').focus({ preventScroll: true });
+  if (!picker.tab) return setAvatarTab('app');
 }
 
-function selectAccountAvatar(url) {
-  _accountUi.avatarChoice = url || '';
-  _renderAvatarPicker(_avatarChars(), _iconCatalog || []);
+function _adjustCrop(event) {
+  const crop = _avatarPicker?.crop;
+  const params = crop?.getCropParams();
+  if (!params || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+  event.preventDefault();
+  const step = event.shiftKey ? .1 : .02;
+  if (event.key === 'ArrowUp') params.offY -= step;
+  if (event.key === 'ArrowDown') params.offY += step;
+  if (event.key === 'ArrowLeft') params.offX -= step;
+  if (event.key === 'ArrowRight') params.offX += step;
+  crop.setCropParams(params);
 }
 
-function closeAvatarPicker(button, event) {
-  if (button?.classList?.contains('ac-avatar-overlay') && event?.target !== button) return;
-  document.querySelector('.ac-avatar-overlay')?.remove();
+function _releaseCrop(picker) {
+  picker.resize?.disconnect();
+  picker.resize = null;
+  picker.crop?.destroy();
+  picker.crop = null;
+  picker.dialog.querySelector('#acc-crop-img').removeAttribute('src');
 }
 
-async function chooseAvatar(url = _accountUi.avatarChoice || '') {
-  const uid = auth.currentUser?.uid || STATE.user?.uid;
-  if (!uid) return;
-  // Écriture + propagation memberProfiles + notif + rafraîchissement sidebar
-  // mutualisés dans shared/account-avatar.js (réutilisés par la galerie de la fiche).
-  if (await persistAccountAvatar(url, uid)) {
+function _mountCrop(picker, dataUrl, reframing = false) {
+  picker.reframing = reframing;
+  const { dialog, apply } = picker;
+  const zone = dialog.querySelector('#acc-crop-zone');
+  const zoom = dialog.querySelector('#acc-crop-zoom');
+  const readout = dialog.querySelector('#acc-crop-value');
+  const updateZoom = () => {
+    const value = Math.round(picker.crop.getZoomRatio() * 100) + ' %';
+    readout.textContent = value;
+    zoom.setAttribute('aria-valuetext', value);
+  };
+  _releaseCrop(picker);
+  _showCrop(picker, true);
+  let size = 0;
+  // Les paramètres sont relatifs au cadre : conserver le cadrage en pivotant le mobile.
+  const fit = () => {
+    if (!zone.clientWidth || size === zone.clientWidth || !_avatarActive(picker)) return;
+    const params = picker.crop?.getCropParams();
+    picker.crop?.destroy();
+    size = zone.clientWidth;
+    apply.disabled = true;
+    picker.crop = attachPanZoomCrop({
+      idPrefix: 'acc-crop', dataUrl, viewSize: size, outputSize: 224,
+      constrainCover: true, onChange: updateZoom,
+      onReady() {
+        if (params) picker.crop.setCropParams(params);
+        else zone.focus({ preventScroll: true });
+        updateZoom();
+        apply.disabled = false;
+      },
+      onError() {
+        backToAvatarPicker();
+        _setAccountError('acc-avatar-error', reframing
+          ? 'Recadrage indisponible pour cette image. Importe-la depuis ton appareil.'
+          : 'Image illisible. Essaie une autre photo.');
+      },
+    });
+  };
+  fit();
+  picker.resize = new ResizeObserver(fit);
+  picker.resize.observe(zone);
+}
+
+async function _importAvatar(picker, file) {
+  if (!_avatarActive(picker) || picker.busy) return;
+  const { dialog, apply } = picker;
+  const message = !_avatarFormats.includes(file.type) ? 'Choisis une image JPG, PNG, WebP ou AVIF.'
+    : file.size > 12 * 1024 * 1024 ? 'Choisis une image de 12 Mo maximum.' : '';
+  if (message) {
+    if (!picker.tab) setAvatarTab('app');
+    _setAccountError('acc-avatar-error', message);
+    return;
+  }
+  picker.busy = true;
+  apply.disabled = true;
+  dialog.setAttribute('aria-busy', 'true');
+  try {
+    const dataUrl = await readImageFileAsDataUrl(file);
+    if (_avatarActive(picker)) _mountCrop(picker, dataUrl);
+  } catch {
+    if (!_avatarActive(picker)) return;
+    picker.busy = false;
+    if (!picker.tab) setAvatarTab('app');
+    _setAccountError('acc-avatar-error', 'Impossible de lire ce fichier. Essaie une autre image.');
+    apply.disabled = !picker.crop && picker.choice === _selectedAvatar();
+  } finally {
+    picker.busy = false;
+    dialog.removeAttribute('aria-busy');
+  }
+}
+
+function closeAvatarPicker() {
+  const picker = _avatarPicker;
+  if (!picker) return;
+  _avatarPicker = null;
+  _releaseCrop(picker);
+  picker.dialog.close();
+  picker.dialog.remove();
+}
+
+// L’avatar est également copié dans memberProfiles : ne jamais y placer le fichier d’origine.
+async function _boundedAvatar(url) {
+  const maxBytes = 12 * 1024;
+  if (!url || !url.startsWith('data:') || url.length <= maxBytes) return url;
+  const image = await compressDataUrl(url, { max: 224, quality: .8, minSide: 88, maxBytes });
+  return image?.startsWith('data:image/') && image.length <= maxBytes ? image : null;
+}
+
+// Ne pas transformer une URL du catalogue en données JPEG si on n’a rien recadré.
+function _avatarSource({ crop, choice, reframing }) {
+  if (!crop) return choice;
+  const view = crop.getCropParams();
+  if (!view) return null;
+  if (reframing && Math.abs(crop.getZoomRatio() - 1) < .001
+    && Math.abs(view.offX - (1 - view.imgW) / 2) < .001
+    && Math.abs(view.offY - (1 - view.imgH) / 2) < .001) return choice;
+  return crop.getBase64();
+}
+
+async function chooseAvatar() {
+  const picker = _avatarPicker;
+  if (!picker || picker.busy || picker.apply.disabled || !_avatarActive(picker)) return;
+  const { dialog, uid, crop } = picker;
+  picker.busy = true;
+  picker.apply.disabled = true;
+  dialog.setAttribute('aria-busy', 'true');
+  try {
+    const source = _avatarSource(picker);
+    if (source === _selectedAvatar()) return closeAvatarPicker();
+    const url = await _boundedAvatar(source);
+    if (!_avatarActive(picker)) return;
+    if (url == null || (crop && !url)) {
+      _setAccountError('acc-avatar-error', 'Impossible de préparer cet avatar. Essaie une autre image.');
+      return;
+    }
+    if (url === _selectedAvatar()) return closeAvatarPicker();
+    if (_accountUi.open === 'pseudo') {
+      _accountUi.profileAvatar = url;
+      document.querySelectorAll('#acc-profile-body img').forEach(img => { img.src = avatarSrcOf({ avatarIcon: url }); });
+      closeAvatarPicker();
+      validateAccountForm();
+      return;
+    }
+    if (!await persistAccountAvatar(url, uid)) {
+      if (_avatarActive(picker)) _setAccountError('acc-avatar-error', 'Enregistrement impossible. Réessaie dans un instant.');
+      return;
+    }
+    if (!_avatarActive(picker)) return;
     closeAvatarPicker();
-    await renderAccount();
+    _refreshEditor('pseudo');
+    document.querySelector('.ac-portrait')?.focus({ preventScroll: true });
+  } catch (error) {
+    console.warn('[account] avatar :', error);
+    if (_avatarActive(picker)) _setAccountError('acc-avatar-error', 'Impossible d’utiliser cette image. Essaie une autre photo.');
+  } finally {
+    picker.busy = false;
+    picker.apply.disabled = false;
+    dialog.removeAttribute('aria-busy');
   }
 }
 
@@ -391,12 +800,12 @@ function _renderAvatarManager(catalog) {
           <input class="input-field avatar-mng-input" id="av-edit-label-${i}" value="${_esc(ic.label || '')}" placeholder="Nom (optionnel)">
           <input class="input-field avatar-mng-input avatar-mng-input--url" id="av-edit-url-${i}" value="${_esc(ic.url)}" placeholder="URL de l'image">
         </div>
-        <button type="button" class="acc-edit-btn" data-action="updateAvatarIcon" data-idx="${i}" title="Enregistrer les modifications">💾</button>
-        <button type="button" class="acc-edit-btn" data-action="removeAvatarIcon" data-idx="${i}" title="Retirer">🗑️</button>
+        <button type="button" class="acc-edit-btn" data-action="updateAvatarIcon" data-idx="${i}" aria-label="Enregistrer les modifications">${_ai('device-floppy')}</button>
+        <button type="button" class="acc-edit-btn" data-action="removeAvatarIcon" data-idx="${i}" aria-label="Retirer">${_ai('trash')}</button>
       </div>`).join('')
     : `<div class="acc-avatar-empty">Aucun avatar. Ajoute le premier ci-dessous.</div>`;
 
-  openModal('⚙️ Gérer les avatars disponibles', `
+  openModal('Gérer les avatars disponibles', `
     <p style="font-size:.78rem;color:var(--text-dim);margin-bottom:.7rem;line-height:1.6">
       URL d'images hébergées (dossier <code>images/</code> du site ou URL complète).
       Les joueurs choisiront leur avatar parmi cette sélection.
@@ -408,13 +817,13 @@ function _renderAvatarManager(catalog) {
       <input class="input-field" id="av-label" placeholder="Nom (optionnel)" style="margin-top:.4rem">
     </div>
     <div style="display:flex;gap:.5rem;margin-top:.6rem">
-      <button type="button" class="btn btn-gold" style="flex:1" data-action="addAvatarIcon">＋ Ajouter</button>
-      <button type="button" class="btn btn-outline btn-sm" data-action="openAvatarPicker">‹ Retour</button>
+      <button type="button" class="btn btn-gold" style="flex:1" data-action="addAvatarIcon">${_ai('plus')} Ajouter</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="returnToAvatarPicker">${_ai('chevron-left')} Retour</button>
     </div>
     <hr style="border:none;border-top:1px solid var(--border);margin:.85rem 0 .6rem">
     <div style="display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">
-      <button type="button" class="btn btn-outline btn-sm" data-action="importAvatarsGithub">📥 Importer un dossier GitHub</button>
-      <button type="button" class="btn btn-outline btn-sm" data-action="dedupeAvatarsCatalog">🧹 Retirer les doublons</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="importAvatarsGithub">${_ai('download')} Importer un dossier GitHub</button>
+      <button type="button" class="btn btn-outline btn-sm" data-action="dedupeAvatarsCatalog">Retirer les doublons</button>
       <span style="font-size:.72rem;color:var(--text-dim);flex-basis:100%">Toutes les images d'un dossier du repo, sans doublon</span>
     </div>
   `, { subtitle: "Catalogue global de l'app", accent: '#e8b84b' });
@@ -535,24 +944,68 @@ function _authErrorMessage(error) {
   return error?.message || 'Une erreur inattendue est survenue.';
 }
 
+// Seul le bloc édité change : l’ouverture d’un formulaire ne reconstruit pas la page.
+function _refreshEditor(editor) {
+  if (editor === 'pseudo') {
+    const body = document.getElementById('acc-profile-body');
+    if (body) {
+      body.innerHTML = _profileSection(STATE.profile || {});
+      _bindAvatarFiles(body.querySelector('.ac-portrait'), openAvatarPicker);
+    }
+  } else {
+    const body = document.getElementById('account-connection');
+    if (body && auth.currentUser) body.innerHTML = _connectionSection(auth.currentUser);
+  }
+  validateAccountForm();
+}
+
 function openAccountEditor(editor) {
+  if (_accountUi.deleting || _accountUi.open === editor) return;
+  if (_accountUi.danger) closeAccountDanger();
+  if (_accountUi.open) closeAccountEditor(false);
   _accountUi.open = editor;
-  renderAccount().then(() => {
-    const targets = { pseudo: 'acc-pseudo', email: 'acc-new-email', password: 'acc-old-password', 'link-password': 'acc-new-password' };
-    const input = document.getElementById(targets[editor]);
-    input?.focus();
-    input?.select?.();
-  });
+  if (editor === 'pseudo') _accountUi.profileAvatar = STATE.profile?.avatarIcon || '';
+  _refreshEditor(editor);
+  const target = { pseudo: 'acc-pseudo', email: 'acc-new-email', password: 'acc-old-password', 'link-password': 'acc-new-password' };
+  const input = document.getElementById('acc-link-email') || document.getElementById(target[editor]);
+  input?.focus();
+  input?.select();
 }
 
-function closeAccountEditor() {
+function closeAccountEditor(focus = true) {
+  const editor = _accountUi.open;
+  if (!editor) return;
   _accountUi.open = null;
-  renderAccount();
+  _accountUi.profileAvatar = null;
+  _refreshEditor(editor);
+  if (!focus) return;
+  document.querySelector(`[data-editor="${editor}"]`)?.focus({ preventScroll: true });
 }
 
-function toggleAccountPassword(target) {
-  const input = document.getElementById(target);
-  if (input) input.type = input.type === 'password' ? 'text' : 'password';
+function _visibilityControl(button, visible, subject) {
+  button.setAttribute('aria-pressed', String(visible));
+  button.setAttribute('aria-label', `${visible ? 'Masquer' : 'Afficher'} ${subject}`);
+  button.innerHTML = eyeIcon(visible);
+}
+
+function toggleAccountEmail(button) {
+  const user = auth.currentUser;
+  if (!user) return;
+  const visible = button.getAttribute('aria-pressed') !== 'true';
+  const email = user.email || STATE.profile?.email || '';
+  const pending = _pendingEmail(user);
+  const value = (address) => visible ? address : _maskedEmail(address);
+  document.getElementById('acc-address').textContent = email ? value(email) : 'Non renseignée';
+  const waiting = document.getElementById('acc-pending');
+  if (waiting) waiting.textContent = value(pending);
+  _visibilityControl(button, visible, 'l’adresse e-mail');
+}
+
+function toggleAccountPassword(button) {
+  const input = document.getElementById(button.dataset.target);
+  if (input?.autocomplete !== 'new-password') return;
+  input.type = input.type === 'password' ? 'text' : 'password';
+  _visibilityControl(button, input.type === 'text', 'le mot de passe');
 }
 
 function validateAccountForm() {
@@ -566,7 +1019,8 @@ function validateAccountForm() {
       if (preview) preview.textContent = value || '…';
       input.classList.toggle('bad', value.length > 30);
       const button = document.getElementById('acc-pseudo-save');
-      if (button) button.disabled = !value || value.length > 30 || value === (STATE.profile?.pseudo || 'Aventurier');
+      const same = value === (STATE.profile?.pseudo || 'Aventurier') && _accountUi.profileAvatar === (STATE.profile?.avatarIcon || '');
+      if (button) button.disabled = !value || value.length > 30 || same;
     }
   }
   if (_accountUi.open === 'email') {
@@ -602,27 +1056,34 @@ function validateAccountForm() {
 
 async function saveAccountPseudo() {
   const user = auth.currentUser;
-  const newPseudo = document.getElementById('acc-pseudo')?.value.trim();
-  if (!user || !newPseudo || newPseudo.length > 30) return;
+  const input = document.getElementById('acc-pseudo');
+  const pseudo = input?.value.trim();
+  if (!user || !pseudo || pseudo.length > 30) return;
+  const patch = {};
+  if (pseudo !== (STATE.profile?.pseudo || 'Aventurier')) patch.pseudo = pseudo;
+  if (_accountUi.profileAvatar !== (STATE.profile?.avatarIcon || '')) patch.avatarIcon = _accountUi.profileAvatar;
+  if (!Object.keys(patch).length) return;
   try {
-    // Lecture explicite seulement au clic Enregistrer : garantit que toutes les
-    // fiches seront mises à jour, sans ajouter de coût au rendu de la page.
-    const groups = await _loadAllOwnCharacters(user.uid, { strict: true });
-    await updateInCol('users', user.uid, { pseudo: newPseudo });
-    setProfile({ ...(STATE.profile || {}), pseudo: newPseudo });
-    await _syncCurrentMemberProfiles({ pseudo: newPseudo });
-    _accountUi.characterGroups = groups;
-    await Promise.all(groups.flatMap(group => group.characters.map(character =>
-      updateInAdventureCol(group.adventure.id, 'characters', character.id, { ownerPseudo: newPseudo })
-    )));
-    (STATE.characters || []).filter(c => c.uid === user.uid).forEach(c => { c.ownerPseudo = newPseudo; });
-    _accountUi.open = null;
-    showNotif('Pseudo mis à jour.', 'success');
+    // Une seule mise à jour par profil, même si les deux champs ont changé.
+    // Les fiches n'ont besoin d'être relues et synchronisées que pour le pseudo.
+    const groups = patch.pseudo ? await _loadAllOwnCharacters(user.uid, { strict: true }) : [];
+    await updateInCol('users', user.uid, patch);
+    if (auth.currentUser?.uid !== user.uid) return;
+    setProfile({ ...(STATE.profile || {}), ...patch });
     refreshSidebarProfile();
-    await renderAccount();
+    await _syncCurrentMemberProfiles(patch);
+    if (patch.pseudo) {
+      await Promise.all(groups.flatMap(group => group.characters.map(character =>
+        updateInAdventureCol(group.adventure.id, 'characters', character.id, { ownerPseudo: pseudo })
+      )));
+      (STATE.characters || []).filter(c => c.uid === user.uid).forEach(c => { c.ownerPseudo = pseudo; });
+      if (input.isConnected) _accountUi.characterGroups = groups;
+    }
+    if (input.isConnected) closeAccountEditor();
+    showNotif('Profil mis à jour.', 'success');
   } catch (error) {
-    console.error('[account] pseudo:', error);
-    _setAccountError('acc-pseudo-error', 'Impossible de mettre le pseudo à jour.');
+    console.error('[account] profil :', error);
+    if (input.isConnected) _setAccountError('acc-pseudo-error', 'Impossible de synchroniser le profil. Réessaie dans un instant.');
   }
 }
 
@@ -639,10 +1100,11 @@ async function saveAccountEmail() {
     _setAccountError('acc-email-error');
     await _reauth(password);
     await verifyBeforeUpdateEmail(user, newEmail);
-    localStorage.setItem(_pendingEmailKey(user.uid), newEmail);
-    _accountUi.open = null;
-    showNotif(`Lien de confirmation envoyé à ${newEmail}.`, 'success');
-    await renderAccount();
+    try { localStorage.setItem(_pendingEmailKey(user.uid), newEmail); }
+    catch { /* La confirmation reste valable sans stockage local. */ }
+    if (auth.currentUser?.uid !== user.uid) return;
+    if (_accountUi.open === 'email') closeAccountEditor();
+    showNotif('Lien de confirmation envoyé à la nouvelle adresse.', 'success');
   } catch (error) {
     console.error('[account] verify email:', error);
     _setAccountError('acc-email-error', _authErrorMessage(error));
@@ -668,9 +1130,9 @@ async function saveAccountPassword() {
       await updatePassword(user, newPassword);
     }
     await user.reload();
-    _accountUi.open = null;
-    showNotif(linking ? 'Connexion par email ajoutée.' : 'Mot de passe mis à jour.', 'success');
-    await renderAccount();
+    if (auth.currentUser?.uid !== user.uid) return;
+    if (_accountUi.open === (linking ? 'link-password' : 'password')) closeAccountEditor();
+    showNotif(linking ? 'Connexion par e-mail ajoutée.' : 'Mot de passe mis à jour.', 'success');
   } catch (error) {
     console.error('[account] password:', error);
     _setAccountError('acc-password-error', _authErrorMessage(error));
@@ -685,8 +1147,9 @@ async function linkAccountGoogle() {
     provider.setCustomParameters({ prompt: 'select_account' });
     await linkWithPopup(user, provider);
     await user.reload();
+    if (auth.currentUser?.uid !== user.uid) return;
     showNotif('Connexion Google liée au compte.', 'success');
-    await renderAccount();
+    _refreshEditor('connection');
   } catch (error) {
     console.error('[account] link google:', error);
     showNotif(_authErrorMessage(error), 'error');
@@ -697,43 +1160,87 @@ async function copyAccountUid() {
   const uid = auth.currentUser?.uid;
   if (!uid) return;
   try { await navigator.clipboard.writeText(uid); showNotif('Identifiant copié.', 'success'); }
-  catch { showNotif("Impossible de copier automatiquement l'identifiant.", 'error'); }
+  catch {
+    const value = document.querySelector('[data-action="copyAccountUid"]')?.previousElementSibling?.querySelector('span');
+    if (value) value.textContent = uid;
+    showNotif('Copie automatique indisponible. Sélectionne ton identifiant pour le copier.', 'info');
+  }
+}
+
+function _showAccountPlan(open) {
+  const panel = document.getElementById('acc-offers');
+  const button = document.querySelector('[data-action="toggleAccountPlan"]');
+  if (!panel || !button) return;
+  _accountUi.plan = open;
+  panel.hidden = !open;
+  button.setAttribute('aria-expanded', String(open));
+  button.innerHTML = open ? `Masquer les offres ${_ai('chevron')}` : `Voir les offres ${_ai('arrow-right')}`;
 }
 
 function goAccountSection(section, { syncRoute = true, behavior = 'smooth' } = {}) {
   if (!_ACCOUNT_SECTIONS.includes(section)) return;
-  _accountUi.section = section;
+  _showAccountPlan(section === 'plan');
   if (syncRoute) setRouteSub('account', section);
-  document.getElementById(`account-${section}`)?.scrollIntoView({ behavior, block: 'start' });
+  const target = document.getElementById(`account-${section}`);
+  target?.scrollIntoView({ behavior, block: section === 'profile' ? 'start' : 'nearest' });
+}
+
+function toggleAccountPlan() {
+  if (!_accountUi.plan) goAccountSection('plan');
+  else {
+    _showAccountPlan(false);
+    setRouteSub('account', 'profile', { replace: true });
+  }
+}
+
+function _refreshDanger() {
+  const section = document.getElementById('account-danger');
+  if (section && auth.currentUser) section.innerHTML = _dangerSection(auth.currentUser);
 }
 
 async function openAccountDanger() {
   const user = auth.currentUser;
-  if (!user) return;
+  if (!user || _accountUi.danger) return;
+  closeAccountEditor(false);
   _accountUi.danger = true;
   _accountUi.googleReauthed = false;
   _accountUi.characterGroups = null;
-  await renderAccount();
-  _accountUi.characterGroups = await _loadAllOwnCharacters(user.uid, { strict: true });
-  await renderAccount();
-  document.getElementById(_hasProvider(user, 'password') ? 'acc-delete-password' : 'acc-delete-confirm')?.focus();
+  _refreshDanger();
+  const panel = document.getElementById('acc-danger-form');
+  try {
+    const groups = await _loadAllOwnCharacters(user.uid, { strict: true });
+    if (!panel?.isConnected || auth.currentUser?.uid !== user.uid) return;
+    _accountUi.characterGroups = groups;
+    _refreshDanger();
+    document.getElementById('account-danger')?.scrollIntoView({ block: 'nearest' });
+  } catch (error) {
+    if (!panel?.isConnected) return;
+    closeAccountDanger();
+    notifySaveError(error, 'Impossible de vérifier les aventures de ce compte.');
+  }
 }
 
 function closeAccountDanger() {
+  if (_accountUi.deleting) return;
   _accountUi.danger = false;
   _accountUi.googleReauthed = false;
-  renderAccount();
+  _refreshDanger();
+  document.querySelector('.ac-danger-toggle')?.focus({ preventScroll: true });
 }
 
 async function reauthAccountGoogle() {
   const user = auth.currentUser;
-  if (!user) return;
+  const control = document.querySelector('[data-action="reauthAccountGoogle"]');
+  if (!user || !control || _accountUi.googleReauthed) return;
   try {
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: 'select_account' });
     await reauthenticateWithPopup(user, provider);
+    if (!control.isConnected || auth.currentUser?.uid !== user.uid) return;
     _accountUi.googleReauthed = true;
-    await renderAccount();
+    control.innerHTML = `${_ai('check')}Identité confirmée`;
+    control.setAttribute('aria-disabled', 'true');
+    validateAccountForm();
   } catch (error) {
     _setAccountError('acc-delete-error', _authErrorMessage(error));
   }
@@ -759,6 +1266,7 @@ async function _transferOwnedAdventure(adventure, successor, uid) {
 }
 
 async function confirmDeleteAccount() {
+  if (!_accountUi.danger || !_accountUi.characterGroups || _accountUi.deleting) return;
   const user = auth.currentUser;
   const confirmation = document.getElementById('acc-delete-confirm')?.value.trim();
   const password = document.getElementById('acc-delete-password')?.value || '';
@@ -767,7 +1275,8 @@ async function confirmDeleteAccount() {
   validateAccountForm();
   try {
     if (!_accountUi.googleReauthed) await _reauth(password);
-    const groups = _accountUi.characterGroups || await _loadAllOwnCharacters(user.uid, { strict: true });
+    if (auth.currentUser?.uid !== user.uid || !_accountUi.danger || !_accountUi.characterGroups) return;
+    const groups = _accountUi.characterGroups;
     const byAdventure = new Map(groups.map(group => [group.adventure.id, group.characters]));
     for (const adventure of [...(STATE.adventures || [])]) {
       const characters = byAdventure.get(adventure.id) || [];
@@ -789,21 +1298,32 @@ async function confirmDeleteAccount() {
     showNotif('Compte supprimé. Au revoir.', 'success');
   } catch (error) {
     console.error('[account] delete:', error);
-    _accountUi.deleting = false;
     _setAccountError('acc-delete-error', _authErrorMessage(error));
+  } finally {
+    _accountUi.deleting = false;
     validateAccountForm();
   }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// SUPPRESSION D'UN PERSONNAGE (appelé depuis characters.js)
-// Vend les items boutique avant suppression
-// ══════════════════════════════════════════════════════════════════════════════
-
-// ══════════════════════════════════════════════════════════════════════════════
 // OVERRIDE PAGES + EXPORTS
 // ══════════════════════════════════════════════════════════════════════════════
 PAGES.account = renderAccount;
+
+// Ne pas conserver le brouillon ou la confirmation d’une autre session.
+function _resetAccountUi() {
+  closeAvatarPicker();
+  _accountUi.open = null;
+  _accountUi.profileAvatar = null;
+  _accountUi.danger = _accountUi.googleReauthed = _accountUi.plan = false;
+  _accountUi.characterGroups = null;
+}
+document.addEventListener('app:page-changed', _resetAccountUi);
+document.addEventListener('app:session-releasing', () => {
+  _resetAccountUi();
+  _iconCatalog = null;
+  if (STATE.currentPage === 'account' && document.querySelector('.ac-page')) renderAccount();
+});
 
 document.addEventListener('app:route-sub-changed', (event) => {
   const { page, sub } = event.detail || {};
@@ -815,9 +1335,19 @@ document.addEventListener('app:route-sub-changed', (event) => {
 registerActions({
   openAvatarPicker:    () => openAvatarPicker(),
   setAvatarTab:        (btn) => setAvatarTab(btn.dataset.tab),
-  selectAccountAvatar:(btn) => selectAccountAvatar(btn.dataset.url || ''),
+  selectAccountAvatar,
+  filterAccountAvatars,
+  importAccountAvatar: () => document.getElementById('acc-avatar-file')?.click(),
+  cropAccountAvatar:   () => {
+    const picker = _avatarPicker;
+    if (picker?.choice && !picker.busy) _mountCrop(picker, resolveAvatarUrl(picker.choice), true);
+  },
+  resetAccountAvatar:  () => selectAccountAvatar(null),
+  centerAccountAvatar: () => _avatarPicker?.crop?.fitCover(),
+  backToAvatarPicker,
+  returnToAvatarPicker: () => { closeModal(); return openAvatarPicker(); },
   applyAccountAvatar:  () => chooseAvatar(),
-  closeAvatarPicker:   (btn, event) => closeAvatarPicker(btn, event),
+  closeAvatarPicker,
   openAvatarManagerFromPicker: () => { closeAvatarPicker(); openAvatarManager(); },
   openAvatarManager:   () => openAvatarManager(),
   addAvatarIcon:       () => addAvatarIcon(),
@@ -827,14 +1357,16 @@ registerActions({
   removeAvatarIcon:    (btn) => removeAvatarIcon(Number(btn.dataset.idx)),
   openAccountEditor:   (btn) => openAccountEditor(btn.dataset.editor),
   closeAccountEditor:  () => closeAccountEditor(),
-  toggleAccountPassword: (btn) => toggleAccountPassword(btn.dataset.target),
+  toggleAccountPassword,
+  toggleAccountEmail,
+  toggleAccountPlan,
   validateAccountForm: () => validateAccountForm(),
   saveAccountPseudo:   () => saveAccountPseudo(),
   saveAccountEmail:    () => saveAccountEmail(),
   saveAccountPassword: () => saveAccountPassword(),
   linkAccountGoogle:   () => linkAccountGoogle(),
   copyAccountUid:      () => copyAccountUid(),
-  goAccountSection:    (btn) => goAccountSection(btn.dataset.section),
+
   openAccountDanger:   () => openAccountDanger(),
   closeAccountDanger:  () => closeAccountDanger(),
   reauthAccountGoogle: () => reauthAccountGoogle(),
@@ -843,13 +1375,14 @@ registerActions({
 });
 
 document.addEventListener('keydown', event => {
-  if (!document.querySelector('.ac-page') && !document.querySelector('.ac-avatar-overlay')) return;
+  if (STATE.currentPage !== 'account' || event.defaultPrevented || event.isComposing || !['Escape', 'Enter'].includes(event.key)) return;
+  if (document.querySelector('#modal-overlay.show')) return;
   if (event.key === 'Escape') {
     if (document.querySelector('.ac-avatar-overlay')) closeAvatarPicker();
     else if (_accountUi.open) closeAccountEditor();
     else if (_accountUi.danger) closeAccountDanger();
   }
-  if (event.key === 'Enter' && event.target?.closest('.ac-form')) {
+  if (event.key === 'Enter' && event.target?.closest('.ac-form input')) {
     const button = event.target.closest('.ac-form').querySelector('.ac-btn.primary:not(:disabled)');
     if (button) { event.preventDefault(); button.click(); }
   }

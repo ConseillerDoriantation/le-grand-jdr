@@ -885,11 +885,20 @@
 .db-post-foot { font-size:.93em; color:var(--text-muted); gap:14px; }
 .db-post-foot strong { color:var(--action-text); font-size:.94em; }
 .db-post-foot > svg { margin-left:auto; }
+.db-post-foot > .db-post-names {
+  display:block; min-width:0; max-width:min(36ch,48%); overflow:hidden;
+  text-overflow:ellipsis; white-space:nowrap; font-weight:500;
+}
+.db-keep-quests .db-building { display:grid; grid-template-columns:16px minmax(0,1fr) auto; align-items:center; }
+.db-keep-quests .db-building > .db-unread-quest { color:var(--brass); font-weight:650; }
 .db-post:hover .db-post-foot > svg { color:var(--action-text); }
 .db-wall-actions { padding:10px 12px; }
 .db-wall-actions .db-link:first-child:not(:only-child) { color:var(--text-soft); }
 .db-wall-actions > :last-child { margin-left:auto; }
-.db-bastion { display:grid; min-width:0; gap:calc(var(--desk-gap) * 1.4); }
+.db-bastion {
+  display:grid; min-width:0; gap:calc(var(--desk-gap) * 1.4);
+  padding-inline-end:max(0px, calc(44px - var(--desk-pad)));
+}
 .db-keep {
   grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1.35fr) minmax(340px,1fr);
   align-items:center; gap:var(--desk-gap) var(--board-gap); border-bottom:1px solid var(--rule);

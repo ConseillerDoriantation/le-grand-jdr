@@ -2,30 +2,24 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  bestConditionBonus,
   conditionConsumedByAttack,
   conditionDamageTakenBonus,
   conditionDamageBonusApplies,
   conditionDamageFormula,
   conditionDamageReductionApplies,
+  resolveDamagePiece,
   conditionStatRollMode,
   savingThrowRollMode,
 } from '../assets/js/features/vtt/vtt-condition-rules.js';
 import { getArmorSetData } from '../assets/js/shared/equipment-utils.js';
 import { LEGACY_EQUIPMENT_SLOTS, setEquipmentSlotsForTests } from '../assets/js/shared/equipment-slots.js';
 import { setArmorSetSettingsForTests } from '../assets/js/shared/armor-set-settings.js';
+import { mergeConditionLibrary } from '../assets/js/shared/conditions.js';
 
-const rageEffects = {
-  dmgDealtBonus: '2',
-  dmgDealtBonusByLevel: [
-    { minLevel: 9, formula: '3' },
-    { minLevel: 16, formula: '4' },
-  ],
-  dmgDealtWeaponOnly: true,
-  dmgDealtMeleeOnly: true,
-  dmgDealtRequiredStat: 'force',
-  dmgReductionPct: 50,
-  dmgReductionTypes: ['physique', 'contondant', 'perforant', 'tranchant'],
-};
+// Ne pas recopier une fausse Rage : c'est celle distribuée aux aventures qu'on joue.
+const rage = {lib:mergeConditionLibrary().find(c => c.id === 'rage')};
+const rageEffects = rage.lib.effects;
 
 test('Rage fait progresser son bonus selon le niveau', () => {
   assert.equal(conditionDamageFormula(rageEffects, 1), '2');
@@ -34,6 +28,19 @@ test('Rage fait progresser son bonus selon le niveau', () => {
   assert.equal(conditionDamageFormula(rageEffects, 15), '3');
   assert.equal(conditionDamageFormula(rageEffects, 16), '4');
   assert.equal(conditionDamageFormula(rageEffects, 20, '7'), '7');
+});
+
+test('Rage et Renforcé : un seul bonus admissible, indépendant de l’ordre de pose', () => {
+  const melee = {id:'weapon_secondary',isMeleeAttack:true,dmgStatKeys:['force']};
+  const first = {...rage,cond:{id:'rage'}};
+  const second = {lib:mergeConditionLibrary().find(c => c.id === 'empowered'),
+    cond:{id:'empowered',dmgDealtBonusFormula:'1d4 +2'}};
+  for (const active of [[first,second],[second,first]]) {
+    assert.equal(bestConditionBonus(active,16,melee).formula,'1d4 +2');
+    assert.equal(bestConditionBonus(active,16,{...melee,isMeleeAttack:false}).formula,'1d4 +2');
+    assert.equal(bestConditionBonus([first],16,melee).formula,'4');
+    assert.equal(bestConditionBonus([first],16,{...melee,id:'beast_act_0',sortIdx:0}),null);
+  }
 });
 
 test('Rage ne renforce que les attaques directes de mêlée utilisant la Force', () => {
@@ -51,7 +58,7 @@ test('Rage ne renforce que les attaques directes de mêlée utilisant la Force',
   }), false);
 });
 
-test('Rage résiste aux dégâts physiques D&D mais pas aux dégâts élémentaires', () => {
+test('Rage résiste aux dégâts physiques mais pas aux dégâts élémentaires', () => {
   for (const type of ['physique', 'contondant', 'perforant', 'tranchant']) {
     assert.equal(conditionDamageReductionApplies(rageEffects, type), true);
   }
@@ -60,10 +67,8 @@ test('Rage résiste aux dégâts physiques D&D mais pas aux dégâts élémentai
 });
 
 test('Rage donne l’avantage aux tests et JS de Force sans ignorer un désavantage', () => {
-  const rage = { lib: { effects: {
-    checkAdvantageStats: ['force'],
-    saveAdvantageStats: ['force'],
-  } } };
+  assert.equal(rageEffects.attackBy, undefined);
+  assert.equal(savingThrowRollMode([rage], 'force'), 'advantage');
   assert.equal(conditionStatRollMode([rage], 'force', 'check'), 'advantage');
   assert.equal(conditionStatRollMode([rage], 'force', 'save'), 'advantage');
   assert.equal(conditionStatRollMode([rage], 'dexterite', 'check'), '');
@@ -71,6 +76,35 @@ test('Rage donne l’avantage aux tests et JS de Force sans ignorer un désavant
     rage,
     { lib: { effects: { checkDisadvantageStats: ['force'] } } },
   ], 'force', 'check'), 'normal');
+});
+
+test('Rage : une lame et son effet élémentaire sont résolus séparément, dans les deux sens', () => {
+  const hit = (n,type) => resolveDamagePiece(n,type,null,[rage]);
+  assert.equal(hit(10,'tranchant').dmgTotal + hit(6,'feu').dmgTotal,11);
+  assert.equal(hit(10,'lumiere').dmgTotal + hit(6,'contondant').dmgTotal,13);
+  assert.equal(hit(10,'feu').detail,null);
+  assert.deepEqual(hit(11,'perforant').detail, {
+    type:'reduction_pct', damageTypeId:'perforant', label:'Rage', icon:rage.lib.icon,
+    pct:50, before:11, after:5, total:6,
+  });
+  assert.equal(hit(1,'physique').dmgTotal,1);
+  assert.equal(hit(0,'physique').dmgTotal,0);
+});
+
+test('Rage : une seule résistance, priorité des immunités et absorptions, puis réduction plate', () => {
+  const hit = (profile,formeRel,rd) => resolveDamagePiece(11,'physique',profile,[rage,rage],formeRel,rd);
+  assert.equal(hit({resistances:['physique']}).dmgTotal,5);
+  assert.equal(hit({resistances:['physique']}).detail,null);
+  assert.equal(hit(null,'res').dmgTotal,5);
+  assert.equal(hit(null,'',2).dmgTotal,3);
+  assert.equal(hit({faiblesses:['physique']}).dmgTotal,11);
+  assert.equal(hit({immunites:['physique']}).dmgTotal,0);
+  assert.equal(hit({absorptions:['physique']}).dmgTotal,-11);
+  const other = {lib:{label:'Rempart',effects:{dmgReductionPct:70}}};
+  for (const active of [[other,rage],[rage,other]]) {
+    assert.equal(resolveDamagePiece(10,'tranchant',null,active).dmgTotal,3);
+    assert.equal(resolveDamagePiece(10,'tranchant',null,active).detail.label,'Rempart');
+  }
 });
 
 test('les sauvegardes lisent le palier d’armure configuré, pas le nom de l’armure', () => {

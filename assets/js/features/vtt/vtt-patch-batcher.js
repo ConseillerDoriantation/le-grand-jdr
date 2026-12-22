@@ -9,6 +9,24 @@
 
 import { planTokenEffect } from './vtt-action-effects.js';
 
+// Diffère les écritures jusqu'à la validation dans la transaction. Un essai
+// concurrent rejoue les contrôles et les mêmes écritures, jamais les dés.
+export function checkedBatch(transact, check) {
+  const operations = [];
+  const batch = {
+    set(...args) { operations.push(['set',args]); return batch; },
+    update(...args) { operations.push(['update',args]); return batch; },
+    delete(...args) { operations.push(['delete',args]); return batch; },
+    commit() {
+      return transact(async tx => {
+        await check(tx);
+        for (const [method,args] of operations) tx[method](...args);
+      });
+    },
+  };
+  return batch;
+}
+
 export function createPatchBatcher(write) {
   let pending = null;
   return patch => {

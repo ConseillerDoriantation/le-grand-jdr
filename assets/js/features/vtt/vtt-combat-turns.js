@@ -199,21 +199,23 @@ export async function _vttSetTurnTimer(command) {
 
 let _resolvingRound = false;
 async function _changeCombat(apply) {
-  if (!STATE.isAdmin || _resolvingRound) return;
+  // Seul le stockage éphémère du terrain peut avancer un tour en solo.
+  const allowed = () => STATE.isAdmin || (db.training === true && apply === _nextRound);
+  if (!allowed() || _resolvingRound) return;
   _resolvingRound = true;
   try {
     // Un retour sur la table remplace le registre de pions, même pour la
     // même aventure. Ne jamais poursuivre le traitement sur le nouveau registre.
     const roster = VS.tokens;
     const adventure = STATE.adventure?.id, user = STATE.user?.uid;
-    const onTable = () => STATE.isAdmin && roster === VS.tokens &&
+    const onTable = () => allowed() && roster === VS.tokens &&
       adventure === STATE.adventure?.id && user === STATE.user?.uid;
     const session = VS.session?.combat;
     // Un arrêt ne touche qu'à la session. Si les PV d’un pion déjà présent
     // manquent, ne pas charger la réserve pour un changement refusé d’avance.
     const stopping = apply === _toggleCombat && session?.active;
     if (apply === _nextRound && !_roundReady(effectRound(session)+1)) return;
-    const pending = !stopping && _requestPlayerReserve();
+    const pending = !stopping && !db.training && _requestPlayerReserve();
     if (pending && !await pending) return;
     const current = VS.session?.combat;
     if (!onTable() || session?.active !== current?.active || session?.round !== current?.round
@@ -299,7 +301,7 @@ function _roundReady(round) {
 }
 
 async function _nextRound(onTable) {
-  if (!STATE.isAdmin) return;
+  if (!STATE.isAdmin && !db.training) return;
   VS.session ||= {};
   // Fonctionne AUSSI hors combat : « passer un tour » égrène les durées (états,
   // buffs, invocations à durée) et applique les ticks DoT/Régén, SANS forcer

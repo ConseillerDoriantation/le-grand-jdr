@@ -1,3 +1,33 @@
+# VTT · Lanceur de dés, maquette 1 — 22 décembre 2026
+
+## Comparaison visuelle
+
+- Référence : maquette 1 (1 143 × 1 376), ramenée à 459 px de large, soit un panneau d’environ 440 × 537 px. Comparaison côte à côte avec le vrai lanceur du VTT à 1 280 × 724, dans une aventure fictive : Aelyra, sept compétences, six caractéristiques, Discrétion sélectionnée, mode normal et bonus 0. Panneau mesuré à 440 × 537 px après arrondi.
+- Portrait de la fiche en haut à gauche, nom et chevron, titre et fermeture alignés. Trois onglets, recherche et tri, six familles colorées sur deux colonnes, modificateurs alignés à droite, sélection avec coche, résumé « Discrétion · 1d20 + 3 », mode puis bonus et bouton nominatif. Icônes, typographie, couleurs de caractéristiques et thèmes de Grimorium. Pas d’illustration imposée en l’absence de portrait.
+- Écarts volontaires : les compétences du MJ remplacent les exemples. Les familles peuvent changer de colonne pour équilibrer le catalogue complet. Une seule colonne lorsque la place manque. Le nom long reste consultable et le jet ne dépend jamais du libellé tronqué.
+
+## Findings · écarts vérifiés et corrigés
+
+- Le tri par caractéristique était tronqué et le survol masquait le fond de la sélection. Correction des marges, des priorités de style, de la taille du portrait et de la hauteur des commandes.
+- Le menu de gauche recouvrait le lanceur avec le journal ouvert à 1 024 × 720. Après correction : largeur 369 px, dégagement de 15 px à gauche de la carte, aucun débordement horizontal ou vertical du panneau. Géométrie inchangée après tri, recherche, sélection, avantage et bonus.
+- Les noms longs en paysage et la saisie d’une formule partielle ont été vérifiés. Pendant la frappe, le clavier reste dans le champ et les dés restent affichés. Les contrôles se réorganisent selon la place de la carte.
+
+## Implementation Checklist · contrôles effectués
+
+- Bureau : 1 024 × 720, 1 280 × 720, 1 366 × 768 et 1 440 × 900. Téléphone : 320 × 568, 360 × 640, 390 × 844, 568 × 320, 667 × 375 et 844 × 390. Thèmes clair et sombre, contrôles au clavier (flèches, Entrée, Échap), recherche sans accent et tris par caractéristique, nom et bonus.
+- Vérification sur données locales : passage de Discrétion +3 à −1 avec changement de personnage, préparation à la place de la relance pour un autre acteur, demande du MJ avec DD 14, réponse reliée dans le journal, expertise, simulation (18 et 15 avec +5 = 23, 21 refusé sur un d20), pion caché verrouillé en privé et formules libres.
+- Catalogue complet : chaque test est présent une seule fois dans les trois tris. Aucune lecture ou écriture supplémentaire observée dans le simulateur pendant la préparation. Aucun test sur une aventure de production.
+
+## Open questions
+
+Aucune pour le rendu de la maquette 1.
+
+## Follow-up polish
+
+Conserver ce scénario de vérification lors d’un changement de barre d’outils ou de largeur du journal.
+
+final result: passed
+
 # Navigation de Grimorium · proposition 2
 
 **Référence et vérification visuelle**
@@ -217,5 +247,64 @@ Les trois propositions retenues ont été comparées à la page réelle avec une
 - [x] Récupération d'une préparation sans date : copie explicite dans une séance vide du même groupe, original conservé. Changement de groupe dans le volet sans modifier le plateau. Espace et saisie sans changement de tour en combat.
 - [x] Jour et nuit ; mesures de 320 à 1 920 px, aucun débordement horizontal constaté sur les configurations testées. Compteurs de simulation stables pendant les éditions (46 lectures, 3 écritures avant et après). Pas de mesure sur la base de production.
 - [x] 2 092 tests réussis, dont 7 sur la préparation locale ; analyse JavaScript et contrôles CSS stricts validés.
+
+final result: passed
+
+## Compte — proposition 1, 22 décembre 2026
+
+### Constats et corrections vérifiées
+
+- **[P1 résolu] Actions partiellement recouvertes.** À 1 272 × 716 la messagerie masquait la fin de « Modifier » ; à 320 px en défilant, la flèche de retour chevauchait « Copier ». Marge droite réservée au chat (34 px minimum pour une languette de 26 px), retour flottant désactivé sur Compte uniquement. Second passage : commandes visibles et actionnables, chat conservé.
+- **[P1 résolu] Écran étroit.** Le titre et la déconnexion se coupaient à 320 px, puis Inter faisait encore déborder « om » sur une ligne séparée. En-tête compact, icônes de ligne secondaires retirées sur petit écran, adresse sous les commandes quand le conteneur fait 290 px ou moins. Recontrôle à 320 × 680 et sur 21 largeurs avec Inter : aucun débordement horizontal et aucun retour parasite de l’adresse de référence. Les adresses exceptionnellement longues restent lisibles sur plusieurs lignes.
+- **[P2 résolu] Colonne des réglages et séparation.** Au premier passage, axe droit vers x=701 au lieu de 691, filets trop faibles et cadre de focus passif au chargement du titre. Proportions 31/66 avec intervalle de 3 %, séparateurs intermédiaires entre les tokens de bordure et de texte, focus interactif conservé. Après : axe vers x=694, libellés à x=759, actions alignées jusqu’au bord droit.
+- **[P2 résolu] Compte Google.** « Connexion active » suggérait une session Google et débordait de 6 px sur mobile. Statut unique « Associé » et précision « Gérée par Google » sous l’adresse si nécessaire. Contrôle du compte joueur avec nom, aventure et domaine longs à 320 et 910 px, y compris thème clair : plus de débordement.
+- **[P2 résolu] Choix d’avatar.** À 350 × 610, le sélecteur changeait de hauteur en passant du catalogue à un seul personnage. Après stabilisation, les deux vues mesurent 522 px, en-tête à y=45 et pied à y=494. Survol différencié de la sélection. À 720 × 340 il ne restait que 80 px pour la liste ; en-tête et pied réduits en paysage, une rangée complète avec libellés est visible.
+
+### Référence et comparaison
+
+- Maquette retenue : PNG 1 487 × 1 058 px, interprété à 1 px par pixel CSS. Capture du navigateur : JPEG 1 487 × 1 058 px, surface CSS 1 487 × 1 058, densité normalisée 1:1. Même compte de démonstration (Dorian, Plume, MJ de La Chute des Dieux, gratuit, Google non associé), thème nuit, aucun formulaire ouvert.
+- Comparaison intégrale côte à côte à 50 % sur deux cadres identiques, puis à 100 % sur les zones x=275–1 465, y=82–397 (profil) et y=414–916 (connexion, abonnement, suppression). Les premiers recadrages qui déclenchaient un décalage du cadre ont été écartés. Le contrôle final a porté sur deux surfaces complètes de 1 487 × 1 058 avant recadrage.
+- **Rythme et espace :** début du contenu x=305 (référence 304), fin x=1 448, portrait circulaire ~160 px, bouton principal 200 × 52 px avec rayon 8 px, rangées de sécurité ~78 px. Séparations autour de y=376, 742 et 850 contre 375, 739 et 849. Une surface continue sans piles de cartes ni ombres ajoutées.
+- **Typographie :** Inter puis système, contrôle avec les deux rendus. Titre et pseudo ~42 px/48, graisse CSS 750, approche −0,028 em ; titres de section 24/30, libellés 19/25, actions 16 px. Pas de coupure des actions. Les variations de largeur du titre et d’anticrénelage avec la police de secours sont acceptables.
+- **Couleurs et images :** fond nuit #0b121d, commandes menthe, texte secondaire bleu-gris et action sensible distincte. Thème jour contrôlé avec les couleurs du thème, sans fond nuit imposé. Favicon et avatar Plume 256 px existants, recadrage circulaire net sans halo ; icônes issues du sprite, de Tabler et du signe Google existant. La languette de messagerie réelle et les indicateurs dynamiques de la navigation restent ceux de Grimorium.
+- **Contenu :** distinction profil public / données privées, aventure et rôle dynamiques, e-mail masqué au repos, identifiant copiable et offre réelle. Seuls les comptes qui en ont besoin voient les actions de liaison. Téléphone, 390 × 844 · Édition, 1 366 × 840 · Sélecteur, 1 366 × 840.
+
+### Parcours, limites et validation
+
+- [x] Profils MJ et joueur, sans image, Google seul, double fournisseur (test de rendu), Premium et gratuit. Saisie et aperçu, choix du portrait personnel ou du catalogue, annulation et enregistrement simulé des deux champs. L’annulation ne produit aucune écriture. Au rendu initial, aucune requête de personnages ou d’avatars. Le catalogue est chargé au choix de l’avatar ; les galeries personnelles ne sont chargées que pour leur onglet.
+- [x] Affichage et remasquage de l’adresse, formulaire de confirmation par lien, mot de passe actuel sans bouton de révélation, Échap, historique Retour/Suivant des offres sans nouvelle requête, ouverture et annulation de la zone sensible, accès administrateur et retour depuis le catalogue. Le retour après un détour par l’accueil ne conserve pas le brouillon.
+- [x] Console : trois messages « MutationObserver » sans fichier source lors des comparaisons en cadres ; aucun échec remonté par la page instrumentée, ni erreur reproduite sur le profil autonome, ses navigations ou ses formulaires. Aucune opération sur de vrais comptes, aucun envoi d’e-mail, aucune suppression, aucun flux OAuth ni contrôle des règles sur la production. Données de test uniquement.
+- [x] Tests : 2 267 réussis, dont 10 Compte. ESLint ciblé, vérifications CSS strictes (variables, replis et tokens) et contrôle des différences validés.
+- Aucune question en suspens ni anomalie P0/P1/P2 restante. Les écarts mineurs de graisse et d’icônes par rapport à l’image de référence ne changent pas les interactions.
+
+final result: passed
+
+## Bastion et réactions — 22 décembre 2026
+
+### Cibles de comparaison
+- Aperçu : `exec-ffdfc725-cfd4-476f-9aee-dab40889cca6.png` ; registre : `exec-9d271958-7bb0-4847-bd17-b1ba99d3bcf0.png`. Maquettes 1 et 3 retenues pour les deux vues ; la chronologie (2) risquait de repousser les quêtes importantes sous d'autres annonces.
+- Vraie application de ce répertoire, données fictives isolées, rôle joueur, nuit, 2 quêtes actives, dont une nouvelle. Comparaisons dans une même capture : accueil et registre à 48 % d'échelle commune.
+- Premier passage : [P1] « 150 or » tronqué à « 15… » par la largeur maximale de la récompense ; [P1] chat superposé à l’action de lecture à 390 px ; [P2] focus automatique encadrant le nom, textes principaux et portraits du mur trop petits, séparateurs d’annonces manquants. Différences fonctionnelles prévues : personnage actif et gestion conservés, montants réels de financement et périodes, non une date fictive, archives au lieu de duplications des raccourcis.
+
+### Vérification du rendu intégré
+
+- Captures locales, sans données de production, : `bastion-accueil.jpg` et `bastion-mur.jpg` (1 479 × 1 052 utiles dans une fenêtre de 1 487 × 1 058), `bastion-quetes.jpg` (1 487 × 1 058), `bastion-390.jpg` (382 × 827 utiles à 390 × 844) et `hf-reactions.jpg` (1 366 × 800). Le registre a été capturé depuis l’aperçu pour montrer la discussion déjà chargée ; une arrivée directe offre la recherche par titre sans demander tout le mur.
+- Relecture côte à côte, puis détail des lignes de quête à 100 % : la même place est donnée au panorama, aux quêtes et à la colonne du mur. Police et pictogrammes de l’application, onglet actif souligné, or pour les récompenses, vert pour l’activité du mur. Le panorama utilise le visuel du Bastion, ou le paysage fourni avec l’application. Les images des maquettes ne sont pas requises en production.
+- [P1 corrigés] « 150 or » est entier ; les longs intitulés passent sur deux lignes et restent consultables en détail. L’action de lecture est dégagée du volet de chat. [P2 corrigés] Portraits du mur agrandis, texte et séparateurs revus, suppression de l’encadrement à l’ouverture sans supprimer le focus clavier des commandes. Colonnes indépendantes en l’absence de quête. Le nom « Bastion » n’est plus tronqué au survol de l’épingle.
+- Bureau, mobile, mode jour et nuit : largeurs 365, 390, 1 130, 1 230, 1 280, 1 350, 1 366 et 1 487 px vérifiées selon les scénarios. Menu étendu, rail et épinglé, compte joueur et MJ, nom long, plusieurs Bastions, aucune image, mur vide, quête en cours, nouvelle quête et archives. En navigation étroite le libellé de quête se réduit au nombre ; en rail seul le point reste affiché.
+- Parcours vérifiés : ouvrir une quête laisse le mur non lu ; « Tout marquer comme lu » persiste après rechargement. Un lien périmé n’acquitte rien. Le passage entre deux Bastions sépare les lectures des quêtes. Les publications « Appel » et les quêtes du MJ ont des compteurs distincts. Message prérempli sans écraser de brouillon, recherche, création et clôture MJ, annulation du passage de période, accès Salles, Coffre, Marché et retour arrière.
+- Les noms sont regroupés par réaction. Déplier n’ajoute pas de vote. Un changement de réaction déplace le nom et préserve le détail ouvert. Échap referme le détail sans sortir du Haut-Fait. La galerie seule n’affiche pas ces données.
+- Console : aucune erreur ni avertissement sur la démo autonome. Un message « MutationObserver » n’est apparu que dans l’enveloppe de comparaison à deux vues, extérieure à l’application. Les tests emploient des données simulées, pas la production.
+- Contrôles : suite Node, ESLint ciblé, vérification des variables CSS et des tokens, contrôle des espaces. Aucun défaut bloquant du parcours détecté.
+
+final result: passed
+
+## Bastion — Salles, Coffre, Mur et Marché, 22 décembre 2026
+
+- Vérification locale sur données simulées, sans accès à la campagne. Les six onglets ont été contrôlés côté joueur sur 15 largeurs de 320 à 1 920 px. Contrôles supplémentaires côté MJ, en thème clair et sur grand écran avec plusieurs Bastions.
+- Salles : filtrage par état, consultation des niveaux, cotisations et personnel. Coffre : recherche, filtres, lecture sur place sans retrait, changement de besace, sélection de quantité et annulation du transfert. Dépôt bloqué quand le coffre est plein.
+- Mur : brouillon conservé en réduisant l’éditeur ; une quête préremplit un nouveau message sans écraser un brouillon. Vérification des noms des réactions sur mobile.
+- Marché : accès direct depuis le suivi malgré un filtre incompatible, passage à l’annonce du mur et retour, contrôle du prix d’achat immédiat. Sur mobile, Tab et Maj + Tab restent dans la fiche et Échap redonne le focus à l’objet.
+- Contrôles : 2 289 tests réussis, dont 7 nouveaux tests ciblés. Syntaxe, ESLint ciblé, variables et tokens CSS et contrôle des espaces validés. Aucun changement de règles Firestore ; transactions de production non exécutées.
 
 final result: passed

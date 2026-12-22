@@ -8,6 +8,7 @@ import {
 import { avatarSrcOf } from '../shared/avatar.js';
 import { createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName } from '../shared/emote-admin.js';
 import { _esc } from '../shared/html.js';
+import { reactionGroups, reactionName, reactionPeopleHtml } from '../shared/reaction-people.js';
 import { notifySaveError } from '../shared/notifications.js';
 
 export function achievementDiscussionHtml(item) {
@@ -18,6 +19,7 @@ export function achievementDiscussionHtml(item) {
     <div class="ach-discussion-reactions" aria-label="Réagir à ce haut-fait">
       ${ACH_REACTIONS.map(([emoji, label]) => `<button type="button" data-ach-react="${_esc(emoji)}" aria-label="${_esc(label)}" aria-pressed="false" title="${_esc(label)}" disabled><span aria-hidden="true">${_esc(emoji)}</span><small hidden></small></button>`).join('')}
     </div>
+    <div data-ach-reaction-people hidden></div>
     <details class="ach-discussion-emotes">
       <summary><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 9.5a3 3 0 0 0 5 0M6 6.5h.01M10 6.5h.01"/></svg> Émotes de l’aventure</summary>
       <div class="ach-discussion-emote-panel">
@@ -49,9 +51,15 @@ function authorProfile(uid) {
   return (uid === STATE.user?.uid ? STATE.profile : STATE.adventure?.memberProfiles?.[uid]) || {};
 }
 
+function authorName(uid) {
+  const character = uid && STATE.characters?.find(char => char.uid === uid && char.ownerPseudo);
+  return reactionName([authorProfile(uid).pseudo, STATE.adventure?.memberProfiles?.[uid]?.pseudo, character?.ownerPseudo],
+    uid === STATE.user?.uid ? 'Moi' : 'Membre de l’aventure');
+}
+
 function commentHtml(comment, uid) {
   const profile = authorProfile(comment.authorId);
-  const name = profile.pseudo || (STATE.characters || []).find(char => char.uid === comment.authorId)?.ownerPseudo || 'Membre de l’aventure';
+  const name = authorName(comment.authorId);
   const time = comment.createdAt?.toDate?.();
   const own = comment.authorId === uid;
   return `<article class="ach-discussion-comment">
@@ -81,6 +89,7 @@ export function bindAchievementDiscussion(overlay, item, drafts = new Map()) {
   const emoteSearch = host.querySelector('[data-ach-emote-search]');
   const emoteGrid = host.querySelector('[data-ach-emote-grid]');
   const emoteChips = host.querySelector('[data-ach-emote-chips]');
+  const people = host.querySelector('[data-ach-reaction-people]');
   const reactionError = host.querySelector('[data-ach-reaction-error]');
   const list = host.querySelector('[data-ach-comments]');
   const form = host.querySelector('form');
@@ -96,7 +105,7 @@ export function bindAchievementDiscussion(overlay, item, drafts = new Map()) {
   let subscriptions = [], listening = false, disposed = false, startTimer = null;
   let commentRows = [], currentReaction = '', reactionsReady = false, commentsReady = false;
   let reactionRows = [], reactionCounts = new Map(), emotes = null, emoteLoad = null;
-  let emoteLookup = new Map(), chipsHtml = '';
+  let emoteLookup = new Map(), chipsHtml = '', groups = new Map();
   let writingReaction = false, writingComment = false;
   const inContext = () => !disposed && overlay.isConnected && adventureId === getCurrentAdventureId() && uid === STATE.user?.uid;
   const syncButtons = () => {
@@ -109,17 +118,34 @@ export function bindAchievementDiscussion(overlay, item, drafts = new Map()) {
         const count = reactionCounts.get(value) || 0;
         badge.textContent = String(count);
         badge.hidden = count === 0;
-        button.setAttribute('aria-label', count ? `${button.title} · ${count} réaction${count > 1 ? 's' : ''}` : button.title);
+        const label = ACH_REACTIONS.find(([emoji]) => emoji === value)?.[1] || achievementEmoteName(value).replaceAll('_', ' ');
+        const names = groups.get(value)?.join(', ') || '';
+        button.title = names ? `${label} · ${names}` : label;
+        button.setAttribute('aria-label', count ? `${label} · ${count} réaction${count > 1 ? 's' : ''}` : label);
+        button.setAttribute('aria-description', names);
       }
     });
     publish.disabled = !listening || !commentsReady || writingComment || !input.value.trim();
   };
   const refreshReactions = () => {
-    const { counts, mine } = achievementReactionCounts(reactionRows, uid, value => {
+    const canonical = value => {
       const match = emoteLookup.get(achievementEmoteName(value));
       return match ? `:${match.name}:` : value;
-    });
+    };
+    const { counts, mine } = achievementReactionCounts(reactionRows, uid, canonical);
     reactionCounts = counts;
+    groups = reactionGroups(reactionRows, row => {
+      const token = canonical(row.emoji);
+      return row.kind === 'reaction' && counts.has(token) ? token : '';
+    }, row => authorName(row.authorId));
+    const expanded = people.querySelector('details[open]');
+    const focused = people.contains(document.activeElement);
+    people.hidden = !groups.size;
+    people.innerHTML = reactionPeopleHtml(groups, token => {
+      const emote = emoteLookup.get(achievementEmoteName(token));
+      return emote ? `<img src="${_esc(emote.url)}" alt="${_esc(emote.name)}" loading="lazy">` : _esc(token);
+    }, item.id, !!expanded);
+    if (focused) people.querySelector('summary')?.focus({ preventScroll: true });
     currentReaction = mine;
     const html = [...counts.keys()].filter(achievementEmoteName).sort()
       .map(value => emoteButtonHtml(value, emoteLookup.get(achievementEmoteName(value)), { chip: true })).join('');
@@ -197,6 +223,14 @@ export function bindAchievementDiscussion(overlay, item, drafts = new Map()) {
     if (!picker.open || !inContext() || !listening) return;
     loadEmotes();
     renderPicker();
+  });
+  people.addEventListener('keydown', event => {
+    const expanded = people.querySelector('details[open]');
+    if (!expanded || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    expanded.open = false;
+    expanded.querySelector('summary').focus({ preventScroll: true });
   });
   picker.addEventListener('keydown', event => {
     if (!picker.open || event.key !== 'Escape') return;

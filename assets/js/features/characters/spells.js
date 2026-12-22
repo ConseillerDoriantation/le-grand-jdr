@@ -14,7 +14,7 @@ import { deckHasRoomFor, getDeckUsage, isAlwaysPreparedSpell, spellValidationSta
 import { loadDamageTypes } from '../../shared/damage-types.js';
 import { loadConditionLibrary, conditionSpellRunes } from '../../shared/conditions.js';
 import { loadSpellMatrices, getMatrixSuggestions, getComboConfig } from '../../shared/spell-matrices.js';
-import { getArmorSetData, getMainWeapon } from './data.js';
+import { getArmorSetData, getMainWeapon, _weaponFormats } from './data.js';
 import { getEnabledSpellResources, getSpellSystemMode, loadSpellSystem, spellRuneCost, nextRunePrice, spellRuneQuote } from '../../shared/spell-system.js';
 import {
   isRuneV2, recipeRunes, runePath, runeEffect, runePathsFor, runeRanks, RUNE_FAMILIES, LEGACY_RUNES, validRuneStep, pathRunes, runeWeave, forgeSpell,
@@ -22,7 +22,8 @@ import {
 } from '../../shared/rune-forge.js';
 import { runeRoutePanel, runeModels, forgePathName } from './rune-view.js';
 import { prepareRuneUpgrade } from '../../shared/rune-upgrade.js';
-import { canManipulateCondition, canWatchCondition, canExtendCondition, domeStateText, enchantRanks, runeConditionRank, runeStateIssue, runeStateNote, runeStateText } from '../../shared/rune-states.js';
+import { canManipulateCondition, canWatchCondition, canExtendCondition, domeStateText, enchantRanks, runeConditionRank, runeStateIssue, runeStateNote, runeStateText, selfConcentrationIssue } from '../../shared/rune-states.js';
+import { conditionDamageScale } from '../../shared/condition-bonuses.js';
 import { pulseDetails } from '../../shared/rune-pulses.js';
 import { makeSortable } from '../../shared/sortable-helper.js';
 import { lsJson } from '../../shared/local-storage.js';
@@ -126,7 +127,7 @@ function buildLineCtx(lines, s, c) {
         ctx.dmg = { value: _calcSortDegats(s, c), source: _autoSourceDegats(s, c), color: '#ff6b4a' };
         break;
       case 'hit': {
-        const { hitFormula, touchKey, touchMod, touchBonus } = attackParts(s, c);
+        const { hitFormula, touchKey, touchMod, touchBonus } = attackParts(s, c, {formats:_weaponFormats});
         const source = [
           touchKey ? `${statShort(touchKey)} ${touchMod < 0 ? '' : '+'}${touchMod}` : 'Sans modificateur',
           touchBonus ? `Tenue ${touchBonus < 0 ? '' : '+'}${touchBonus}` : '',
@@ -137,7 +138,7 @@ function buildLineCtx(lines, s, c) {
       case 'prot': {
         if (l.drain) {
           const ratio = _calcDrainPct(s);
-          const base = attackParts(s,c,{includePower:false}).baseFormula;
+          const base = attackParts(s,c,{includePower:false, formats:_weaponFormats}).baseFormula;
           const max = impactForecast(base,true)?.max;
           ctx.prot = {
             value:`${Math.round(ratio * 100)} % des PV retirés`, text:true,
@@ -895,6 +896,7 @@ function _renderSortsBar(allSorts, deckUsage, deckMax, todoCount, canEdit, npcSp
     </div>
     <button type="button" class="cs-grim-btn" data-action="_sortsToggleMenu" aria-expanded="${_sortsMenuOpen}">
       ${_libIcon('filters')}Filtres${n ? ` <b>${n}</b>` : ''}</button>
+    ${canEdit && !npcSpellHost ? `<button type="button" class="cs-grim-btn" data-action="trainCharacter" title="Terrain privé, sans dépense réelle">${_libIcon('swords')}Entraînement</button>` : ''}
     ${canEdit ? `<button type="button" class="cs-grim-btn" data-action="openSortCatEditor" aria-expanded="${_sortsCatPanelOpen}">
       ${_libIcon('folders')}Catégories</button>
     <button type="button" class="cs-grim-btn is-primary" data-action="addSort">${_libIcon('plus')}Nouveau sort</button>` : ''}
@@ -3200,6 +3202,7 @@ async function _openClassicSortModal(idx, s, allTypes) {
       </div>
       <div class="sh-admin-footer">
         <button type="button" class="btn btn-outline btn-sm" data-action="closeModalDirect">Annuler</button>
+        ${_trainingButton('btn btn-outline btn-sm')}
         ${_forgeSaveNextHtml(idx, 'btn btn-outline btn-sm')}
         <button type="button" class="btn btn-gold btn-sm" data-action="saveSort" data-idx="${idx}">Enregistrer le sort</button>
       </div>
@@ -3242,7 +3245,7 @@ function _refreshClassicRevalidateBanner() {
 function _spellMasteryControlHtml(s, context) {
   const active = usesSpellMastery(s);
   const c = _modalChar();
-  const bonus = c ? getSharedMaitriseBonus(c, getMainWeapon(c)) : 0;
+  const bonus = c ? getSharedMaitriseBonus(c, getMainWeapon(c), _weaponFormats) : 0;
   const contextLabel = context === 'heal' ? 'soins' : 'dégâts';
   const state = active ? `Actif${bonus ? ` (+${bonus})` : ''}` : 'Désactivé';
   return `<div id="s-maitrise-${context}" class="cs-spell-mastery-option ${active ? 'is-on' : ''}">
@@ -3934,6 +3937,7 @@ export async function openSortModal(idx, s, preview = null) {
      <div class="hint" id="s-hint" aria-live="polite"></div>
      <b id="fc-cost-short" aria-live="polite"></b>
      <button type="button" class="cancel" data-action="closeModalDirect">Annuler</button>
+     ${_trainingButton('trial')}
      ${_forgeSaveNextHtml(idx, 'save is-next')}
      <button type="button" class="save" data-action="saveSort" data-idx="${idx}" aria-keyshortcuts="Control+s Meta+s" title="Enregistrer (Ctrl+S)">Enregistrer</button>
    </footer>
@@ -4035,7 +4039,12 @@ function _bindForge(modal) {
   modal.addEventListener('change', ({target:t}) => {
     if (t.dataset.change || t.id === 's-catid') return;
     if (t.classList.contains('s-maitrise-active-toggle')) { _setSpellMastery(t); return; }
-    if (t.id === 's-enchant-etat') _refreshEnchantStateTuning();
+    if (t.id === 's-enchant-etat') {
+      // Une formule réglée sur Renforcé ne doit pas figer le bonus de Rage.
+      const previousFormula = document.getElementById('s-enchant-state-dmg-formula');
+      if (previousFormula) previousFormula.value = '';
+      _refreshEnchantStateTuning();
+    }
     if (t.tagName === 'SELECT' || t.type === 'checkbox') _updateSortPreview();
   });
   const button = node => node?.closest?.('.rn button[data-nom]');
@@ -4221,7 +4230,8 @@ function _refreshEnchantStateTuning() {
   const condition = id ? _conditionsLibCache?.find(c => c.id === id) : null;
   const effects = condition?.effects || {};
   const hasMove = effects.movementBonus != null;
-  const hasDmg = !!effects.dmgDealtBonus;
+  const hasDmg = !!effects.dmgDealtBonus && (effects.dmgDealtBonusScalesWithPower !== false
+    || !!document.getElementById('s-enchant-state-dmg-formula')?.value?.trim());
   const move = document.getElementById('s-enchant-move-tune');
   const dmg = document.getElementById('s-enchant-dmg-tune');
   if (move) move.style.display = hasMove ? '' : 'none';
@@ -4262,7 +4272,7 @@ function _calcEnchantStateDmgAuto(s) {
   const condition = id ? _conditionsLibCache?.find(c => c.id === id) : null;
   if (!condition?.effects?.dmgDealtBonus) return '';
   if (condition.effects.dmgDealtBonusScalesWithPower === false) {
-    return String(condition.effects.dmgDealtBonus);
+    return conditionDamageScale(condition.effects);
   }
   const nbP = (s?.runes || []).filter(r => r === 'Puissance').length;
   return `${1 + nbP}d4 +2`;
@@ -5338,6 +5348,10 @@ function _runeLock(name) {
         enchantStateMoveBonus:document.getElementById('s-enchant-state-move-bonus')?.value,
       });
       if ((counts[name] || 0) + 1 > limits[name]) return 'Aucun gain pour les états sélectionnés.';
+      if (name === 'Concentration' && document.getElementById('s-portee')?.value === '0') {
+        const issue = selfConcentrationIssue(states);
+        if (issue) return issue;
+      }
       if (runePath(effect).kind !== 'ward' && ['Durée','Concentration'].includes(name) && !states.some(canExtendCondition)) return 'Durée fixe ou état à choisir.';
     }
     if (effect === 'weaken' && document.getElementById('s-affliction-mode')?.value === 'etat') {
@@ -5502,7 +5516,8 @@ function _refreshAutoValChips() {
   apply('s-ca',             _getSortCA(s),          _autoSourceCA(s));
   apply('s-enchant-degats', _calcEnchantDegats(s),  _autoSourceEnchantDeg(s));
   apply('s-enchant-state-move-bonus', _calcEnchantStateMoveAuto(s), 'État + Amplification');
-  apply('s-enchant-state-dmg-formula', _calcEnchantStateDmgAuto(s), 'État + Puissance');
+  const fixed = _conditionsLibCache?.find(state => state.id === s.enchantEtatId)?.effects?.dmgDealtBonusScalesWithPower === false;
+  apply('s-enchant-state-dmg-formula', _calcEnchantStateDmgAuto(s), fixed ? 'Niveau du porteur' : 'État + Puissance');
   apply('s-regeneration-formula', _calcRegenerationAuto(s), isRuneV2(s) ? 'Vitalité et Durée' : 'Protection + Affliction');
   apply('s-affliction-dot-formula', _calcAfflictionDot(s), _autoSourceAfflictionDot(s));
   apply('s-duree-base', String(_calcSortDuree(s)), _autoSourceDuree(s));
@@ -5518,7 +5533,7 @@ function _setSpellMastery(el) {
   if (hidden) hidden.value = active ? '1' : '0';
 
   const c = _modalChar();
-  const bonus = c ? getSharedMaitriseBonus(c, getMainWeapon(c)) : 0;
+  const bonus = c ? getSharedMaitriseBonus(c, getMainWeapon(c), _weaponFormats) : 0;
   document.querySelectorAll('.s-maitrise-active-toggle').forEach(input => {
     input.checked = active;
     const option = input.closest('.cs-spell-mastery-option');
@@ -6498,11 +6513,7 @@ function _validSpellArt() {
   return false;
 }
 
-async function _saveClassicSort(idx, btn = null) {
-  if (_sortSaving) return false;
-  if (!_itemEditCtx && !_sortHostUnchanged()) return false;
-  if (!_requireSortName() || !_validSpellArt()) return false;
-
+function _classicReady() {
   const effect = document.getElementById('s-classic-effect')?.value || 'damage';
   const formula = document.getElementById('s-classic-formula')?.value?.trim() || '';
   if (!['utility', 'summon'].includes(effect) && !formula) {
@@ -6528,6 +6539,13 @@ async function _saveClassicSort(idx, btn = null) {
     return false;
   }
   if (effect === 'summon' && !_validateInvocationAssignment(true)) return false;
+  return true;
+}
+
+async function _saveClassicSort(idx, btn = null) {
+  if (_sortSaving) return false;
+  if (!_itemEditCtx && !_sortHostUnchanged()) return false;
+  if (!_requireSortName() || !_validSpellArt() || !_classicReady()) return false;
 
   _sortSaving = true;
   const saveBtn = btn || document.querySelector('[data-action="saveSort"]');
@@ -6620,25 +6638,9 @@ async function _saveClassicSort(idx, btn = null) {
   }
 }
 
-export async function saveSort(idx, btn = null) {
-  if (document.getElementById('s-classic-form')) return _saveClassicSort(idx, btn);
-  // Si on édite une action d'item (depuis le shop), on aiguille vers le bon save
-  if (_itemEditCtx) return _saveItemSpell();
-  if (_sortSaving) return false;
-  if (!_sortHostUnchanged()) return false;
-  if (_upgradePreview && !_upgradeCheck(idx)) return false;
-  const hasName = _requireSortName();
-  const hasNoyau = _requireNoyauSelection();
-  if (!hasName || !hasNoyau || !_validSpellArt()) return false;
-  if (!_routeReady()) return false;
-  if (!_validateInvocationAssignment(false)) return false;
-    const c = _getCurrentSpellChar(); if(!c) return false;
-    const sorts = c.deck_sorts||[];
-  _sortSaving = true;
-  const saveBtn = btn || document.querySelector('[data-action="saveSort"]');
-  saveBtn?.setAttribute('disabled', '');
-  saveBtn?.setAttribute('aria-busy', 'true');
-  try {
+// Un essai reprend exactement les choix qui seraient enregistrés, sans toucher
+// au deck, à la validation MJ ni au brouillon de l'éditeur.
+function _buildRuneSortForPlay(c, idx, sorts) {
     const noyau       = document.getElementById('s-noyau')?.value||'';
     const noyauTypeId = document.getElementById('s-noyau-id')?.value||'';
 
@@ -6755,6 +6757,54 @@ export async function saveSort(idx, btn = null) {
         ? (document.getElementById('s-mj-notes')?.value?.trim() || '')
         : (idx >= 0 ? (sorts[idx]?.mjNotes || '') : ''),
     });
+    return { newSort, prevVal };
+}
+
+function _trainingButton(cls) {
+  if (_itemEditCtx || _isNpcSpellHost(_modalChar())) return '';
+  return `<button type="button" class="${cls} spell-training-btn" data-action="trainSpellDraft"
+    title="Essayer sur le terrain sans enregistrer">${_libIcon('swords')}Essayer</button>`;
+}
+
+async function _trainSpellDraft() {
+  const c = _getCurrentSpellChar();
+  if (!c || _isNpcSpellHost(c)) return;
+  let draft;
+  const index = _sortEditIdx;
+  if (_itemEditCtx || _sortSaving || !_sortHostUnchanged()) return;
+  if (document.getElementById('s-classic-form')) {
+    if (!_classicReady()) return;
+    draft = _classicDraft();
+  } else {
+    if (!_requireNoyauSelection() || !_routeReady() || !_validateInvocationAssignment(false)) return;
+    draft = _buildRuneSortForPlay(c, index, c.deck_sorts || []).newSort;
+  }
+  if (!draft) return;
+  draft.nom ||= 'Sort en essai';
+  const { openTraining } = await import('../training/open.js');
+  return openTraining(c, { draft, index });
+}
+
+export async function saveSort(idx, btn = null) {
+  if (document.getElementById('s-classic-form')) return _saveClassicSort(idx, btn);
+  // Si on édite une action d'item (depuis le shop), on aiguille vers le bon save
+  if (_itemEditCtx) return _saveItemSpell();
+  if (_sortSaving) return false;
+  if (!_sortHostUnchanged()) return false;
+  if (_upgradePreview && !_upgradeCheck(idx)) return false;
+  const hasName = _requireSortName();
+  const hasNoyau = _requireNoyauSelection();
+  if (!hasName || !hasNoyau || !_validSpellArt()) return false;
+  if (!_routeReady()) return false;
+  if (!_validateInvocationAssignment(false)) return false;
+    const c = _getCurrentSpellChar(); if(!c) return false;
+    const sorts = c.deck_sorts||[];
+  _sortSaving = true;
+  const saveBtn = btn || document.querySelector('[data-action="saveSort"]');
+  saveBtn?.setAttribute('disabled', '');
+  saveBtn?.setAttribute('aria-busy', 'true');
+  try {
+    const { newSort, prevVal } = _buildRuneSortForPlay(c, idx, sorts);
     // Id STABLE (les index bougent au tri/drag ; le VTT peut référencer le sort).
     newSort.id = (idx >= 0 && sorts[idx]?.id) || spellUid();
     // L'exception ne contourne jamais la validation du MJ : elle ne rend le
@@ -6971,6 +7021,7 @@ registerActions({
     updateSortPM();
   },
   addSort:                ()    => addSort(),
+  trainSpellDraft:        ()    => _trainSpellDraft(),
   openSortCatEditor:      ()    => openSortCatEditor(),
   toggleSortDetail:       (btn) => toggleSortDetail(Number(btn.dataset.idx)),
   editSort:               (btn) => editSort(Number(btn.dataset.idx)),

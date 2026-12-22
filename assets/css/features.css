@@ -2082,6 +2082,34 @@ textarea.input-field { resize:vertical; min-height:80px; font-size:0.88rem; line
   #main-content[data-page="achievements"] .hall-content:has(#ach-gallery) { padding-right:76px; }
 }
 
+/* Détail en lecture seule : consulter les noms ne modifie pas son vote. */
+.reaction-people { min-width:0; color:var(--text-muted); font:500 13px/1.45 var(--font-body); }
+.reaction-people > summary {
+  display:flex; align-items:center; gap:7px; min-height:36px; width:fit-content;
+  max-width:100%; list-style:none; cursor:pointer; border-radius:6px; color:inherit;
+}
+.reaction-people > summary::-webkit-details-marker { display:none; }
+.reaction-people > summary:focus-visible { outline:2px solid var(--action-text); outline-offset:2px; }
+.reaction-people > summary > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.reaction-people > summary svg { width:15px; height:15px; flex:none; }
+.reaction-people > summary:is(:hover,:focus-visible),.reaction-people[open] > summary { color:var(--action-text); }
+.reaction-people[open] > summary svg:last-child { transform:rotate(90deg); }
+.reaction-people > ul {
+  margin:2px 0 8px; padding:0 12px; border:1px solid var(--rule); border-radius:10px;
+  max-height:min(260px,40dvh); overflow:auto; background:var(--surface-1); color:var(--text);
+}
+.reaction-people > ul > li {
+  list-style:none; display:grid; grid-template-columns:30px minmax(0,1fr);
+  gap:10px; align-items:center; padding:8px 0; overflow-wrap:anywhere;
+}
+.reaction-people > ul > li + li { border-top:1px solid var(--rule); }
+.reaction-people .reaction-token { display:grid; place-items:center; font-size:18px; overflow:hidden; }
+.reaction-people .reaction-token img { width:30px; height:30px; border-radius:50%; object-fit:cover; }
+.ach-discussion [data-ach-reaction-people] { margin:-8px 0 8px; }
+@media (pointer:coarse) {
+  .reaction-people > summary { min-height:44px; }
+}
+
 .ach-discussion { flex:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border); min-width:0; }
 #ach-lightbox.is-slideshow .ach-discussion { display:none; }
 .ach-discussion-reactions,.ach-discussion-emote-chips { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 8px; }

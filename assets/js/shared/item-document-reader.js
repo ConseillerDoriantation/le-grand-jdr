@@ -19,21 +19,21 @@ export async function loadItemDocument(item, catalogItem) {
   return html ? { title: String(stored?.title || metadata.title), html } : metadata.html ? metadata : null;
 }
 
-export function openItemDocumentReader({ item, content, context, returnLabel, stacked = false }) {
+export function openItemDocumentReader({ item, content, context, returnLabel, stacked = false, compact = false }) {
   const name = item.nom || 'Objet';
-  const title = `📖 ${content.title}`;
-  const body = `<article class="inv-reader">
-    <header class="inv-reader-head">
+  const title = compact ? content.title : `📖 ${content.title}`;
+  const body = `<article class="inv-reader${compact ? ' inv-reader-compact' : ''}">
+    ${compact ? '' : `<header class="inv-reader-head">
       <span class="inv-reader-kicker">${_esc(context)}</span>
       <h2>${_esc(content.title)}</h2>
       <p>${_esc(name)}</p>
-    </header>
+    </header>`}
     ${richTextContentHtml({ html: content.html, className: 'inv-reader-content' })}
     <footer class="inv-reader-footer">
       <button type="button" class="btn btn-primary" data-action="close-modal">${_esc(returnLabel)}</button>
     </footer>
   </article>`;
-  const opts = { subtitle: name, accent: '#9d6fff' };
+  const opts = compact ? { subtitle: context } : { subtitle: name, accent: '#9d6fff' };
   if (stacked) pushModal(title, body, null, opts);
   else openModal(title, body, opts);
 }

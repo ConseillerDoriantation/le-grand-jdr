@@ -7,6 +7,7 @@ import { _esc } from '../assets/js/shared/html.js';
 import { avatarSrcOf } from '../assets/js/shared/avatar.js';
 import { createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName } from '../assets/js/shared/emote-admin.js';
 import * as helpers from '../assets/js/shared/achievement-discussion.js';
+import * as reactionHelpers from '../assets/js/shared/reaction-people.js';
 
 const source = readFileSync(new URL('../assets/js/features/achievements-discussion.js', import.meta.url), 'utf8')
   .replace(/^import\s+[\s\S]*?from '.*?';\r?\n/gm, '').replace(/^export /gm, '');
@@ -23,6 +24,7 @@ function viewer() {
   const emoteSearch = Object.assign(new EventTarget(), { value: '' });
   const emoteGrid = { innerHTML: '', contains: node => node === emote };
   const emoteChips = { innerHTML: '' };
+  const people = Object.assign(new EventTarget(), { innerHTML: '', querySelector: () => null, contains: () => false });
   const picker = Object.assign(new EventTarget(), { open: false, querySelector: () => ({ focus() {} }) });
   const list = { innerHTML: '', insertAdjacentHTML(_, html) { this.innerHTML += html; } };
   const reactionError = {};
@@ -30,7 +32,7 @@ function viewer() {
   const host = Object.assign(new EventTarget(), {
     querySelectorAll: () => [button, emote],
     querySelector: selector => ({
-      'form': form, '[data-ach-reaction-error]': reactionError, '[data-ach-comments]': list,
+      'form': form, '[data-ach-reaction-people]': people, '[data-ach-reaction-error]': reactionError, '[data-ach-comments]': list,
       '.ach-discussion-emotes': picker, '[data-ach-emote-search]': emoteSearch,
       '[data-ach-emote-grid]': emoteGrid, '[data-ach-emote-chips]': emoteChips,
     }[selector]),
@@ -43,7 +45,7 @@ function viewer() {
     return () => { call.ended = true; };
   };
   const { achievementDiscussionHtml, bindAchievementDiscussion } = runInNewContext(`${source}\n({ achievementDiscussionHtml, bindAchievementDiscussion });`, {
-    ...helpers, _esc, avatarSrcOf, createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName, document, crypto: { randomUUID: () => 'comment-1' },
+    ...helpers, ...reactionHelpers, _esc, avatarSrcOf, createEmoteLookup, normalizeEmoteCatalog, sanitizeEmoteName, document, crypto: { randomUUID: () => 'comment-1' },
     setTimeout: fn => { timers.set(++timerId, fn); return timerId; }, clearTimeout: id => { timers.delete(id); },
     STATE: { user: { uid: 'member' }, profile: { pseudo: 'Maëlle' }, adventure: { memberProfiles: { other: { pseudo: 'Léa' } } } },
     getCurrentAdventureId: () => 'game',
@@ -58,7 +60,7 @@ function viewer() {
     serverTimestampValue: () => 'server-time', notifySaveError: error => errors.push(error),
   });
   return {
-    calls, writes, errors, reads, document, overlay, input, list, publish, button, badge, picker, emote, emoteGrid, emoteChips,
+    calls, writes, errors, reads, document, overlay, input, list, publish, button, badge, picker, emote, emoteGrid, emoteChips, people,
     html: achievementDiscussionHtml,
     // Par défaut, l'abonnement différé est déclenché tout de suite.
     mount: (item, { wait = true, drafts } = {}) => { bindAchievementDiscussion(overlay, { id: 'public-123', ...item }, drafts); if (wait) runTimers(); },
@@ -179,6 +181,8 @@ test('un membre peut publier du texte échappé sans perdre son brouillon ni cum
   reactions.cb([{ id: 'reaction-other', kind: 'reaction', authorId: 'other', emoji: '👍' }]);
   assert.equal(view.badge.textContent, '1');
   assert.equal(view.button['aria-label'], 'Bravo · 1 réaction');
+  assert.equal(view.button.title, 'Bravo · Léa');
+  assert.match(view.people.innerHTML, /Léa a réagi/);
   view.click();
   await setImmediate();
   reactions.cb([{ id: 'reaction-member', kind: 'reaction', authorId: 'member', emoji: '👍' }]);
@@ -220,6 +224,30 @@ test('les émotes sont chargées à la demande, recherchables et remplacent la r
   assert.equal(view.button['aria-pressed'], 'false');
   assert.deepEqual(view.reads, ['world/vtt_emotes']);
   assert.deepEqual(view.errors, []);
+});
+
+test('les noms suivent les réactions et leurs alias, sans charger de profils ni voter', async () => {
+  const view = viewer();
+  view.mount();
+  const [reactions] = view.calls;
+  reactions.cb([
+    { kind: 'reaction', authorId: 'other', emoji: ':gagne:' },
+    { kind: 'reaction', authorId: 'member', emoji: ':victoire:' },
+    { kind: 'reaction', authorId: 'absent-id', emoji: '👍' },
+    { kind: 'reaction', authorId: 'absent-id2', emoji: '<b>' },
+    { kind: 'comment', authorId: 'other', emoji: '👍' },
+  ]);
+  await setImmediate();
+  assert.equal(view.people.hidden, false);
+  assert.match(view.people.innerHTML, /victoire\.png"[^>]+><\/span>\s*<span>Léa, Maëlle<\/span>/);
+  assert.doesNotMatch(view.people.innerHTML, /absent-id|<b>/);
+  assert.equal(view.button.title, 'Bravo · Membre de l’aventure');
+  reactions.cb([]);
+  assert.equal(view.people.hidden, true);
+  assert.equal(view.people.innerHTML, '');
+  assert.equal(view.button.title, 'Bravo');
+  assert.deepEqual(view.reads, ['world/vtt_emotes']);
+  assert.deepEqual(view.writes, []);
 });
 
 test('une émote déjà utilisée charge son image sans ouvrir le sélecteur', async () => {

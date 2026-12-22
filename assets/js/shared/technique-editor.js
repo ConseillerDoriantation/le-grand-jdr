@@ -22,6 +22,11 @@ export function makeTechniqueEditor(cfg = {}) {
   const condLabel = cfg.conditionLabel || (id => id || '');
   const degatsRe = cfg.degatsRe || _DEGATS_RE_DEFAULT;
   const MOVE = { push: 'repousse', pull: 'attire' };
+  // Prérequis (hors MODS : ni gain ni contrepartie). Option vide = retiré (normalisé à 0).
+  const REQ_LEVELS = Array.from({ length: 100 }, (_, i) => [String(i + 1), `Niveau ${i + 1}+`]);
+  const REQ_MASTERY = Array.from({ length: 5 }, (_, i) => [String(i + 1), `Maîtrise ${i + 1}+`]);
+  const _reqVal = (v, max) => { const n = Math.min(max, Math.max(0, parseInt(v, 10) || 0)); return n ? String(n) : ''; };
+  const reqHtml = t => `<span class="wf-mini" title="Niveau et maîtrise requis pour utiliser la technique">Prérequis ${selF('minLevel', _reqVal(t.minLevel, 100), REQ_LEVELS, 'Tout niveau', 'Niveau minimum')}${selF('minMastery', _reqVal(t.minMastery, 5), REQ_MASTERY, 'Toute maîtrise', 'Maîtrise minimum')}</span>`;
 
   // ── Contrôles (adressés par champ sur la technique ouverte) ──
   function stp(field, val, o = {}) {
@@ -31,7 +36,7 @@ export function makeTechniqueEditor(cfg = {}) {
     return `<div class="wf-stp"><button aria-label="Diminuer" type="button" ${a} data-dir="-1">−</button><span>${esc(show)}</span><button aria-label="Augmenter" type="button" ${a} data-dir="1">+</button></div>`;
   }
   const segF = (field, val, opts) => `<div class="wf-seg">${opts.map(([v, l]) => `<button type="button" class="${val === v ? 'on' : ''}" data-wf-fxset="${field}:${v}">${esc(l)}</button>`).join('')}</div>`;
-  const selF = (field, val, opts, empty) => `<select class="wf-sel sans" data-wf-fx="${field}">${empty != null ? `<option value="">${esc(empty)}</option>` : ''}${opts.map(([v, l]) => `<option value="${esc(v)}"${val === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  const selF = (field, val, opts, empty, aria) => `<select class="wf-sel sans" data-wf-fx="${field}"${aria ? ` aria-label="${esc(aria)}"` : ''}>${empty != null ? `<option value="">${esc(empty)}</option>` : ''}${opts.map(([v, l]) => `<option value="${esc(v)}"${val === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const txtF = (field, val, ph, mono) => `<input class="wf-fi${mono ? '' : ' sans'} wf-fi-sm" value="${esc(val || '')}" placeholder="${esc(ph || '')}" maxlength="30" data-wf-fxt="${field}">`;
   const togF = (field, on, label) => `<label class="wf-mini"><button type="button" class="wf-sw${on ? ' on' : ''}" data-wf-fxtog="${field}" role="switch" aria-checked="${on}"></button>${esc(label)}</label>`;
 
@@ -134,7 +139,7 @@ export function makeTechniqueEditor(cfg = {}) {
   }
 
   // Corps de l'éditeur ouvert (.wf-tq-ed) : en-tête, modificateurs, menu, pied.
-  function editorHtml(t, { menuOpen = false } = {}) {
+  function editorHtml(t, { menuOpen = false, weapon = false } = {}) {
     const active = activeMods(t);
     const hasAreaEffect = (t.blastRadius || 0) > 0 || !!t.conditionId || (t.forcedMovement || 'none') !== 'none';
     const showMiss = (t.trigger || 'hit') === 'hit' && hasAreaEffect;
@@ -155,6 +160,11 @@ export function makeTechniqueEditor(cfg = {}) {
       h += rows.map(m => `<div class="wf-e"><span class="wf-badge ${m.good ? 'good' : 'bad'}">${m.badge}</span><span class="wf-k">${esc(m.name)}<small>${esc(m.help)}</small></span><span class="wf-ctl">${m.ctl(t)}</span><button type="button" class="wf-rm" data-wf-fxrm="${m.k}" title="Retirer">${icon('x')}</button></div>`).join('');
     });
     h += `</div>
+      <div class="wf-access">
+        ${reqHtml(t)}
+        ${weapon ? togF('specialty', t.specialty === true, 'Spécialité') : ''}
+        ${weapon && t.specialty ? '<small>Le joueur en choisit une seule par type d’arme sur sa fiche, dans Combat. Les techniques ordinaires restent disponibles.</small>' : ''}
+      </div>
       <div class="wf-tq-f">
         <div class="wf-addtq"><button type="button" class="wf-addfx" data-wf-fxmenu>${icon('plus')}Ajouter un modificateur</button>${menuOpen ? fxMenuHtml(t) : ''}</div>
         <span class="wf-sp"></span>

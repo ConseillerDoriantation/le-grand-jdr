@@ -10,12 +10,12 @@
 import { VS } from './vtt-state.js';
 import { effectRound, effectIsActive } from './vtt-effect-clock.js';
 import { catalogArmorShift, tokenDefense } from './vtt-defense.js';
-import { STATE } from '../../core/state.js';
+import { DB, STATE } from '../../core/state.js';
 import { resolveTokenCharacter } from './vtt-token-control.js';
 import { getMod, calcPVMax, calcPMMax, calcCA, calcVitesse, computeEquipStatsBonus } from '../../shared/char-stats.js';
 import { getMainWeapon, getArmorSetData, getBestEquippedWeaponRange as _vttBestWeaponRange } from '../../shared/equipment-utils.js';
 import { characterPortraitSrc } from '../../shared/portraits.js';
-import { conditionDamageBonusApplies, conditionDamageFormula } from './vtt-condition-rules.js';
+import { bestConditionBonus } from './vtt-condition-rules.js';
 import { beastTraitMods } from '../../shared/creature-rules.js';
 import { _numOr, _activeConditionsOf, _npcStatMod, _npcCombat } from './vtt.js'; // circ. (runtime)
 
@@ -65,7 +65,7 @@ export function _armorSetCritRangeBonusOf(tok) {
   return c ? (getArmorSetData(c)?.modifiers?.critRangeBonus || 0) : 0;
 }
 
-function _conditionTokenLevel(tok) {
+export function _conditionTokenLevel(tok) {
   if (tok?.summonKind === 'invocation') return Math.max(1, parseInt(tok.summonLevel) || 1);
   const c = _characterForToken(tok);
   const n = tok?.npcId ? VS.npcs[tok.npcId] : null;
@@ -74,15 +74,7 @@ function _conditionTokenLevel(tok) {
 }
 
 export function _conditionDmgBonusOf(tok, option = null) {
-  const level = _conditionTokenLevel(tok);
-  const active = _activeConditionsOf(tok)
-    .map(({ cond, lib }) => ({
-      cond,
-      lib,
-      formula: conditionDamageFormula(lib.effects, level, cond.dmgDealtBonusFormula),
-    }))
-    .filter(x => !!x.formula && (!option || conditionDamageBonusApplies(x.lib.effects, option)));
-  return active[0] || null;
+  return bestConditionBonus(_activeConditionsOf(tok), _conditionTokenLevel(tok), option);
 }
 
 export function _scaledEnchantConditionFields(lib, power = 0, amplification = 0, overrides = {}, chance = 0) {
@@ -151,7 +143,7 @@ export function _live(t) {
     const _sum = (ty) => (t.buffs || []).filter(bf => _act(bf, ty)).reduce((s, bf) => s + (bf.bonus || 0), 0);
     const _mv  = (t.buffs || []).filter(bf => _act(bf, 'move_bonus') || _act(bf, 'move_debuff')).reduce((s, bf) => s + (bf.bonus || 0), 0);
     const _pmMax = Math.max(0, _numOr(t.pmMax, 0));
-    const hiddenEnemy = !STATE.isAdmin && t.type === 'enemy';
+    const hiddenEnemy = !STATE.isAdmin && !DB?.training && t.type === 'enemy';
     // Un pion peut arriver avant sa fiche. Les 20 PV par défaut ne concernent
     // que les pions autonomes, jamais la première image d’un PNJ ou d’une bête.
     const linked = !!(t.characterId || t.npcId || t.beastId);

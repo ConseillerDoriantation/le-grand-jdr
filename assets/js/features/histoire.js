@@ -1050,11 +1050,32 @@ function _desStatSelector(current, attributes) {
       style="--dsa-stat:${stat.color}" ${attributes}="${stat.key}" title="${stat.label}">${stat.key || '—'}</button>`).join('')}</div>`;
 }
 
+// Talents facultatifs liés à une compétence (c.capacites[].skillName, cf. shared/character-talents.js).
+// Une capacité sans skillName n'est jamais touchée.
+const _desTalentSkill = cap => (typeof cap?.skillName === 'string' ? cap.skillName.trim() : '');
+
+// Renommage : le talent suit (seul skillName change, le reste de la capacité est conservé).
+// Suppression (to vide) : le lien est gardé tel quel, rien n'est détruit ; signalé à la confirmation.
+function _desMigrateTalents(capacites, migrations) {
+  if (!Array.isArray(capacites)) return { value: capacites, changed: false };
+  const byKey = new Map(migrations.filter(change => change.to).map(change => [diceSkillKey(change.from), change.to]));
+  let changed = false;
+  const value = capacites.map(cap => {
+    const name = _desTalentSkill(cap);
+    const to = name ? byKey.get(diceSkillKey(name)) : null;
+    if (!to || to === cap.skillName) return cap;
+    changed = true;
+    return { ...cap, skillName: to };
+  });
+  return { value: changed ? value : capacites, changed };
+}
+
 function _desUsageFor(skill) {
   const originalName = _desSavedName(skill) ?? skill?.name ?? '';
   const key = diceSkillKey(originalName);
   const characters = new Set();
   const items = new Set();
+  const talents = [];
   const inspectItem = item => {
     if (!item?.skillBonuses || !Object.keys(item.skillBonuses).some(name => diceSkillKey(name) === key)) return;
     items.add(item.nom || item.name || 'Objet sans nom');
@@ -1063,17 +1084,22 @@ function _desUsageFor(skill) {
     if (character?.competences && Object.keys(character.competences).some(name => diceSkillKey(name) === key)) {
       characters.add(character.nom || character.name || 'Personnage sans nom');
     }
+    (Array.isArray(character?.capacites) ? character.capacites : []).forEach(cap => {
+      const name = _desTalentSkill(cap);
+      if (!name || diceSkillKey(name) !== key) return;
+      talents.push(`${String(cap.nom || '').trim() || 'Sans nom'} (${character.nom || character.name || 'Personnage sans nom'})`);
+    });
     (character?.inventaire || []).forEach(inspectItem);
     Object.values(character?.equipement || {}).forEach(inspectItem);
     (character?.builds || []).forEach(build => Object.values(build?.equipement || {}).forEach(inspectItem));
   });
   (_desAdmin?.shop || []).forEach(inspectItem);
-  return { characters: [...characters], items: [...items] };
+  return { characters: [...characters], items: [...items], talents };
 }
 
 function _desIsUsed(skill) {
   const usage = _desUsageFor(skill);
-  return usage.characters.length + usage.items.length > 0;
+  return usage.characters.length + usage.items.length + usage.talents.length > 0;
 }
 
 function _desTags(skill) {
@@ -1190,6 +1216,7 @@ function _renderDesFooter() {
     const details = [
       usage.characters.length ? `${_desPlural(usage.characters.length, 'personnage')} ${usage.characters.length > 1 ? 'perdent' : 'perd'} sa formation (${_esc(usage.characters.join(', '))})` : '',
       usage.items.length ? `${_desPlural(usage.items.length, 'objet')} ${usage.items.length > 1 ? 'perdent' : 'perd'} son bonus (${_esc(usage.items.join(', '))})` : '',
+      usage.talents.length ? `${_desPlural(usage.talents.length, 'talent')} ${usage.talents.length > 1 ? 'gardent' : 'garde'} son lien, sans effet tant que la compétence est absente (${_esc(usage.talents.join(', '))})` : '',
     ].filter(Boolean).join(' · ');
     host.innerHTML = `<div class="dsa-footer-status"><div class="dsa-question">Supprimer « ${_esc(skill?.name || '')} » ?<small>${details}.</small></div></div><div class="dsa-footer-actions"><button type="button" class="dsa-btn is-text" data-action="_desCancelAsk">Annuler</button><button type="button" class="dsa-btn is-danger" data-action="_desConfirmAsk">Supprimer</button></div>`;
     return;
@@ -1387,6 +1414,8 @@ function _desMigrateCharacter(character, migrations) {
   const patch = {};
   const training = migrateSkillMap(character.competences, migrations);
   if (training.changed) patch.competences = training.value;
+  const talents = _desMigrateTalents(character.capacites, migrations);
+  if (talents.changed) patch.capacites = talents.value;
   const inventory = migrateSkillBonusesInItems(character.inventaire, migrations);
   if (inventory.changed) patch.inventaire = inventory.value;
   const equipment = migrateSkillBonusesInEquipment(character.equipement, migrations);

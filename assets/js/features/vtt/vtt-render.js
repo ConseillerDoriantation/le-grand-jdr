@@ -14,7 +14,7 @@ import { terrainCells } from './vtt-terrain.js';
 import { caChange, defenseLabelSize } from './vtt-defense.js';
 import { CELL, TYPE_COLOR } from './vtt-constants.js';
 import { isTurnFinished } from './vtt-turn-flags.js';
-import { STATE } from '../../core/state.js';
+import { DB, STATE } from '../../core/state.js';
 import { updateDoc } from '../../config/firebase.js';
 import { resolveMapImageUrl } from './vtt-map-library-utils.js';
 import { syncMapFocus, renderMapStack } from './vtt-map-stack.js';
@@ -200,7 +200,7 @@ export function _buildTokenVisual(t, ld, condById, peerNames = [], canMoveInComb
   const size=Math.min(sw,sh), scale=Math.min(size,1.6);
   const ringRadius=28*size, portraitRadius=22.5*size, ringWidth=4.6*scale;
   const typeColor = TYPE_COLOR[t.type] ?? '#94a3b8';
-  const hiddenHealth=!STATE.isAdmin && t.type==='enemy';
+  const hiddenHealth=!STATE.isAdmin && !DB?.training && t.type==='enemy';
   const health = tokenVisibleHealthMeta(ld.displayHp, ld.displayHpMax, {
     hidden:hiddenHealth,
     actualDown:!!ld.isDown,

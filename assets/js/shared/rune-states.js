@@ -3,6 +3,8 @@
 // jamais le libellé d’un état pour décider s’il progresse.
 import { runePath, runeRanks, stateRune } from './rune-forge.js';
 import { signedNumber } from './format.js';
+import { conditionBonusNotes } from './condition-bonuses.js';
+import { CONDITION_DEFAULT_LIBRARY } from './conditions.js';
 
 export function canManipulateCondition(lib, effect) {
   if (!lib || ['unconscious','dead','incapacitated','downed'].includes(lib.id)) return false;
@@ -57,14 +59,29 @@ export function runeConditionRank(weave, cost) {
 export const canExtendCondition = lib => !!lib && !lib.effects?.cantAct
   && !lib.effects?.consumedByAttackAgainst && !lib.effects?.consumedByElementHit;
 
+// La contrainte porte sur le porteur : un allié distinct peut maintenir le sort.
+export function selfConcentrationIssue(states) {
+  const blocker = states.find(s => s?.effects?.breakConcentration || s?.effects?.cantCastSpells);
+  return blocker ? `${blocker.label || 'Cet état'} empêche de maintenir ce sort sur soi. Cible un autre allié ou remplace Concentration par Durée.` : '';
+}
+
 export function runeConditionDuration(weave, lib, baseTurns = 0) {
   const fallback = lib?.effects?.cantAct ? 1 : 2;
   const normal = Number(lib?.defaultDuration) > 0 ? Number(lib.defaultDuration) : fallback;
   if (lib?.effects?.consumedByAttackAgainst) return null;
   if (!canExtendCondition(lib)) return normal;
   const ranks = runeRanks(weave.runes);
-  if (ranks.Concentration) return Math.max(10, normal, baseTurns);
-  return Math.max(normal, baseTurns || 0) + 2 * (ranks.Durée || 0);
+  const base = Math.max(normal, Number(baseTurns) || 0);
+  if (ranks.Concentration) return Math.max(10, base);
+  return base + 2 * (ranks.Durée || 0);
+}
+
+// Même échéance dans la fenêtre de confirmation et dans l'état posé.
+export function enchantmentDuration(opt, lib) {
+  if (lib.effects?.consumedByAttackAgainst) return null;
+  if (opt.classicDuration > 0) return opt.classicDuration;
+  const weave = opt.weave || { runes:opt.stateRunes || (opt.mods?.concentration ? ['Concentration'] : []) };
+  return runeConditionDuration(weave,lib,opt.stateBaseTurns);
 }
 
 export const enchantCritical = (effects, extra) =>
@@ -105,13 +122,11 @@ export function runeStateText(spell, state, index = 0) {
     }
     if (effects.rangeBonus != null) data.push(`${signedNumber(Number(effects.rangeBonus)+(ranks.Amplification || 0))} portée`);
     if (effects.critRangeBonus != null) data.push(`seuil de critique −${enchantCritical(effects,ranks.Chance)} (min. 17)`);
-    if (effects.dmgDealtBonus) {
-      const manual = !index && spell.enchantStateDmgFormula?.trim();
-      const dmg = effects.dmgDealtBonusScalesWithPower === false
-        ? (effects.dmgDealtBonusByLevel?.length ? 'selon le niveau' : effects.dmgDealtBonus)
-        : `${1+(ranks.Puissance || 0)}d4 +2`;
-      data.push('dégâts '+(manual || dmg));
+    const manual = !index && spell.enchantStateDmgFormula?.trim();
+    if (effects.dmgDealtBonus && effects.dmgDealtBonusScalesWithPower !== false) {
+      data.push('dégâts '+(manual || `${1+(ranks.Puissance || 0)}d4 +2`));
     }
+    data.push(...conditionBonusNotes(effects,manual));
   }
   const turns = runeConditionDuration(spell.runeV2,state,spell.dureeBase);
   data.push(turns === null ? 'jusqu’au premier coup' : `${turns} tour${turns > 1 ? 's' : ''}`);
@@ -123,6 +138,13 @@ export function runeStateText(spell, state, index = 0) {
 export function runeStateNote(spell,state,index) {
   const values = runeStateText(spell,state,index);
   const fields = Object.keys(state.effects || {});
+  // Le résumé des paliers vient des réglages actuels. Ne pas répéter
+  // les anciens chiffres de la description standard si le MJ les a modifiés.
+  if (state.effects?.dmgDealtBonusByLevel?.length && state.effects.dmgDealtBonusScalesWithPower === false
+    && runePath(spell.runeV2.effect)?.enchants
+    && state.desc === CONDITION_DEFAULT_LIBRARY.find(s => s.id === state.id)?.desc) {
+    return values + ' · Puissance sans effet sur ce bonus';
+  }
   const quantified = fields.length && runePath(spell.runeV2.effect)?.enchants && fields.every(k =>
     ['critRangeBonus','rangeBonus','movementBonus','dmgDealtBonus'].includes(k)
     || k === 'attackBy' && state.effects[k] === 'adv'
@@ -162,6 +184,10 @@ export function runeStateIssue(spell, states, costOf) {
     if (states.some(s => !s)) return 'Un état choisi n’est plus disponible.';
     if (states.some(s => s.spellUsage?.enchantment === false)) return 'Un état choisi n’est pas autorisé en enchantement.';
     if (new Set(states.map(s => s.id)).size !== states.length) return 'Choisis des états différents : un état ne se cumule pas.';
+    if (ranks.Concentration && (spell.targetSelf || Number(spell.portee) === 0)) {
+      const issue = selfConcentrationIssue(states);
+      if (issue) return issue;
+    }
     const spent = states.reduce((n,state) => n + costOf(state),0);
     if (spent < ranks.Enchantement) return 'Choisis un autre état ou retire les runes Enchantement inutilisées.';
     if (spent > ranks.Enchantement) return 'Il manque des runes Enchantement pour ces états.';

@@ -7,15 +7,19 @@ const RANGE_KINDS = new Set(['cac', 'distance']);
 const OPPORTUNITY_MODES = new Set(['inherit', 'allow', 'forbid']);
 const CONTACT_MODES = new Set(['none', 'advantage', 'disadvantage']);
 const CONTACT_SCOPES = new Set(['ranged', 'all']);
+// Attaque avec l'arme de la main secondaire : coût en action et modificateur de
+// caractéristique aux dégâts. Défauts neutres = même traitement que la main principale.
+const SECONDARY_ACTIONS = new Set(['action', 'bonus']);
 
+// Les descriptions stock n'annoncent que ce que les règles structurées appliquent.
 export function defaultCombatStyles() {
   return [
-    { id:'baguette', label:'🪄 Baguette magique', condPrincipale:['Arme 1M CaC Phy.','Arme 2M CaC Mag.','Arme 2M Dist Mag.',''], condSecondaire:['Baguette'], condSousTypeS:[], description:"Baguette en main secondaire : dégâts de l'arme passent de 1d6 à 1d10. Accès à la magie.", couleur:'#b47fff', rules:{ opportunityAttack:'inherit', contactAttackMode:'disadvantage', contactAttackScope:'ranged', contactDistance:1 } },
-    { id:'bouclier', label:'🛡️ Bouclier', condPrincipale:['Arme 1M CaC Phy.','Arme 2M CaC Phy.',''], condSecondaire:['Bouclier'], condSousTypeS:[], description:"+2 CA passive. Pas d'attaque d'opportunité avec la main secondaire.", couleur:'#22c38e', rules:{ opportunityAttack:'inherit', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1 } },
-    { id:'deux_mains', label:'⚔️⚔️ Deux armes', condPrincipale:['Arme 1M CaC Phy.'], condSecondaire:['Arme 1M CaC Phy.'], condSousTypeS:[], description:"Attaque bonus avec l'arme secondaire (dégâts seulement, pas de mod). Désavantage si armes lourdes.", couleur:'#ff6b6b', rules:{ opportunityAttack:'inherit', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1 } },
-    { id:'main_libre', label:'🤜 Main libre', condPrincipale:['Arme 1M CaC Phy.','Arme 2M CaC Phy.','Arme 1M CaC Phy.'], condSecondaire:['Main Libre',''], condSousTypeS:[], description:'Main secondaire libre (torche, objet…). Peut parer (+1 CA si en garde).', couleur:'#4f8cff', rules:{ opportunityAttack:'allow', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1 } },
-    { id:'arme_2m', label:'🗡️ Arme à 2 mains', condPrincipale:[], condMains:'2', condSecondaire:[''], condSousTypeS:[], description:'Arme à 2 mains : dégâts maximisés (relancer les 1 et 2).', couleur:'#e8b84b', rules:{ opportunityAttack:'forbid', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1 } },
-    { id:'mains_nues', label:'🤛 Mains nues', condPrincipale:[''], condSecondaire:[''], condSousTypeS:[], description:'Aucune arme équipée. Dégâts 1d4 + Force. Attaque bonus possible chaque tour.', couleur:'#9ca3af', rules:{ opportunityAttack:'allow', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1 } },
+    { id:'baguette', label:'🪄 Baguette magique', condPrincipale:['Arme 1M CaC Phy.','Arme 2M CaC Mag.','Arme 2M Dist Mag.',''], condSecondaire:['Baguette'], condSousTypeS:[], description:'Baguette en main secondaire. Désavantage aux attaques et soins à distance avec un ennemi au contact.', couleur:'#b47fff', rules:{ opportunityAttack:'inherit', contactAttackMode:'disadvantage', contactAttackScope:'ranged', contactDistance:1, secondaryAction:'action', secondaryDamageMod:true } },
+    { id:'bouclier', label:'🛡️ Bouclier', condPrincipale:['Arme 1M CaC Phy.','Arme 2M CaC Phy.',''], condSecondaire:['Bouclier'], condSousTypeS:[], description:'Bouclier en main secondaire : sa protection vient des statistiques du bouclier équipé.', couleur:'#22c38e', rules:{ opportunityAttack:'inherit', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1, secondaryAction:'action', secondaryDamageMod:true } },
+    { id:'deux_mains', label:'⚔️⚔️ Deux armes', condPrincipale:['Arme 1M CaC Phy.'], condSecondaire:['Arme 1M CaC Phy.'], condSousTypeS:[], description:"Une arme dans chaque main : l'arme secondaire attaque en action bonus, sans modificateur de caractéristique aux dégâts.", couleur:'#ff6b6b', rules:{ opportunityAttack:'inherit', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1, secondaryAction:'bonus', secondaryDamageMod:false } },
+    { id:'main_libre', label:'🤜 Main libre', condPrincipale:['Arme 1M CaC Phy.','Arme 2M CaC Phy.','Arme 1M CaC Phy.'], condSecondaire:['Main Libre',''], condSousTypeS:[], description:"Main secondaire libre (torche, objet…). Attaque d'opportunité possible.", couleur:'#4f8cff', rules:{ opportunityAttack:'allow', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1, secondaryAction:'action', secondaryDamageMod:true } },
+    { id:'arme_2m', label:'🗡️ Arme à 2 mains', condPrincipale:[], condMains:'2', condSecondaire:[''], condSousTypeS:[], description:"Arme tenue à deux mains. Pas d'attaque d'opportunité.", couleur:'#e8b84b', rules:{ opportunityAttack:'forbid', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1, secondaryAction:'action', secondaryDamageMod:true } },
+    { id:'mains_nues', label:'🤛 Mains nues', condPrincipale:[''], condSecondaire:[''], condSousTypeS:[], description:"Aucune arme équipée : coups à mains nues, 2d4 + Force. Attaque d'opportunité possible.", couleur:'#9ca3af', rules:{ opportunityAttack:'allow', contactAttackMode:'none', contactAttackScope:'ranged', contactDistance:1, secondaryAction:'action', secondaryDamageMod:true } },
   ];
 }
 
@@ -41,6 +45,8 @@ function _legacyContactMode(style) {
  * Normalise les règles structurées d'un style sans casser les anciens documents.
  * Les deux anciennes formulations explicites sont reconnues une seule fois comme
  * valeur de repli ; dès qu'un réglage est enregistré, il devient la source fiable.
+ * Main secondaire : jamais déduite de la description ; absente ou invalide →
+ * `secondaryAction: 'action'`, `secondaryDamageMod: true` (aucun effet).
  */
 export function normalizeCombatStyle(style = {}) {
   const rawRules = style.rules && typeof style.rules === 'object' ? style.rules : {};
@@ -66,6 +72,9 @@ export function normalizeCombatStyle(style = {}) {
       contactAttackMode,
       contactAttackScope,
       contactDistance: Number.isFinite(parsedDistance) ? Math.max(1, Math.min(12, parsedDistance)) : 1,
+      secondaryAction: SECONDARY_ACTIONS.has(rawRules.secondaryAction) ? rawRules.secondaryAction : 'action',
+      // Modificateur de caractéristique aux dégâts seulement (toucher et maîtrise inchangés).
+      secondaryDamageMod: typeof rawRules.secondaryDamageMod === 'boolean' ? rawRules.secondaryDamageMod : true,
     },
   };
 }
@@ -255,6 +264,16 @@ export function combatStyleRuleLabels(style) {
       icon: rules.contactAttackMode === 'advantage' ? '↗' : '↘',
       label: rules.contactAttackMode === 'advantage' ? 'Avantage au contact' : 'Désavantage au contact',
       detail: `${rules.contactAttackScope === 'all' ? 'toutes les actions ciblées' : 'attaques et soins à distance'} · ennemi à ${rules.contactDistance}c`,
+    });
+  }
+  // Main secondaire : affichée seulement si elle s'écarte du traitement normal.
+  const bonusAction = rules.secondaryAction === 'bonus';
+  if (bonusAction || !rules.secondaryDamageMod) {
+    labels.push({
+      tone: 'reaction',
+      icon: '✋',
+      label: `2ᵉ main : ${[bonusAction && 'action bonus', !rules.secondaryDamageMod && 'dégâts sans mod.'].filter(Boolean).join(' · ')}`,
+      detail: `attaque avec l’arme secondaire en ${bonusAction ? 'action bonus' : 'action'} · ${rules.secondaryDamageMod ? 'modificateur aux dégâts' : 'sans modificateur aux dégâts'} · toucher et maîtrise inchangés`,
     });
   }
   return labels;

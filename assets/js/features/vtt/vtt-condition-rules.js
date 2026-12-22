@@ -1,27 +1,32 @@
 import { isDirectAttackOption } from './vtt-attack-rules.js';
 import { getArmorSetRollModeFor } from '../../shared/armor-set-settings.js';
+import { applyDamageTypeInteraction } from '../../shared/damage-profile.js';
+import { applyBeastMitigations } from '../../shared/creature-rules.js';
+import { parseDiceAverage } from '../../shared/weapon-sim.js';
+import { conditionDamageFormula } from '../../shared/condition-bonuses.js';
 
 const _list = value => Array.isArray(value) ? value : (value ? [value] : []);
 
-/** Formule de dégâts d'un état, avec progression éventuelle par niveau. */
-export function conditionDamageFormula(effects = {}, level = 1, override = '') {
-  if (String(override || '').trim()) return String(override).trim();
-  const lvl = Math.max(1, parseInt(level, 10) || 1);
-  const progression = Array.isArray(effects.dmgDealtBonusByLevel)
-    ? effects.dmgDealtBonusByLevel
-      .filter(row => Number.isFinite(parseInt(row?.minLevel, 10)) && String(row?.formula || '').trim())
-      .sort((a, b) => parseInt(a.minLevel, 10) - parseInt(b.minLevel, 10))
-    : [];
-  let formula = String(effects.dmgDealtBonus || '').trim();
-  progression.forEach(row => {
-    if (lvl >= parseInt(row.minLevel, 10)) formula = String(row.formula).trim();
-  });
-  return formula;
+export { conditionDamageFormula };
+
+// Un seul bonus offensif d'état. Comparer les moyennes AVANT le jet :
+// l'ordre de pose de Rage et Renforcé ne doit pas décider du gagnant.
+export function bestConditionBonus(active, level, option) {
+  let best = null;
+  for (const {cond,lib} of active) {
+    const effects = lib.effects;
+    if (option && !conditionDamageBonusApplies(effects,option)) continue;
+    const formula = conditionDamageFormula(effects,level,cond.dmgDealtBonusFormula);
+    if (!formula) continue;
+    const average = Number(formula) || parseDiceAverage(formula).avg;
+    if (!best || average > best.average) best = {cond,lib,formula,average};
+  }
+  return best;
 }
 
 /** Les filtres fins d'un état autorisent-ils son bonus sur cette attaque ? */
 export function conditionDamageBonusApplies(effects = {}, option = {}) {
-  if (effects.dmgDealtWeaponOnly && !isDirectAttackOption(option)) return false;
+  if (effects.dmgDealtWeaponOnly && (option.sortIdx != null || !isDirectAttackOption(option))) return false;
   const isMelee = typeof option.isMeleeAttack === 'boolean'
     ? option.isMeleeAttack
     : Math.max(0, Number(option.portee) || 0) <= 1;
@@ -38,6 +43,51 @@ export function conditionDamageBonusApplies(effects = {}, option = {}) {
 export function conditionDamageReductionApplies(effects = {}, damageTypeId = '') {
   const allowed = _list(effects.dmgReductionTypes).map(String).filter(Boolean);
   return !allowed.length || allowed.includes(String(damageTypeId || 'physique'));
+}
+
+/** Une résistance d'état se décide par composante, jamais sur la seule
+ * nature de l'arme. Une résistance du profil compte une fois, même si
+ * plusieurs états la confèrent. Immunité et absorption restent prioritaires. */
+export function conditionReduction(active, damageTypeId, interaction) {
+  if (interaction === 'Immunité' || interaction === 'Absorption') return null;
+  let best = null;
+  let threshold = interaction === 'Résistance' ? 50 : 0;
+  for (const {lib} of active) {
+    const pct = Math.min(100, Number(lib?.effects?.dmgReductionPct) || 0);
+    if (pct <= threshold || !conditionDamageReductionApplies(lib.effects,damageTypeId)) continue;
+    best = { lib, pct };
+    threshold = pct;
+  }
+  return best;
+}
+
+function reduceConditionDamage(active, type, raw, resolved) {
+  if (!(resolved.dmgTotal > 0)) return null;
+  const reduction = conditionReduction(active, type, resolved.interaction);
+  if (!reduction) return null;
+  const {lib,pct} = reduction;
+  const before = resolved.interaction === 'Résistance' ? raw : resolved.dmgTotal;
+  const after = pct >= 100 ? 0 : Math.max(1, Math.floor(before * (100 - pct) / 100));
+  if (after >= resolved.dmgTotal) return null;
+  return {
+    type:'reduction_pct', damageTypeId:type || 'physique', pct,
+    icon:lib.icon || '🛡', label:lib.label || 'Réduction',
+    before, after, total:before - after,
+  };
+}
+
+/** Une frappe peut mêler une lame, une technique et un effet élémentaire.
+ * Appliquer les résistances avant la réduction plate des traits de créature. */
+export function resolveDamagePiece(raw, type, profile, active, formeRel = '', rd = 0) {
+  const base = applyDamageTypeInteraction(raw, type, profile);
+  const net = formeRel
+    ? applyBeastMitigations(raw, {typeInteraction:base.interaction, formeRel})
+    : base;
+  const detail = reduceConditionDamage(active, type, raw, net);
+  let dmgTotal = detail?.after ?? net.dmgTotal;
+  if (rd > 0 && dmgTotal > 0) dmgTotal = Math.max(1, dmgTotal - rd);
+  const interaction = detail && net.interaction === 'Résistance' ? null : net.interaction;
+  return {dmgTotal, interaction, detail};
 }
 
 /** Un état se dissipe-t-il à l'issue de cette attaque ? */

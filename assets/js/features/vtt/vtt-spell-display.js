@@ -43,13 +43,13 @@ export function _effectDisplay(opt, formula, fixed = 0) {
 
 /** Le plafond de Drain est la frappe de base, sans les autres modificateurs. */
 export function _vttSortDmgFormula(s, c, opts = {}) {
-  const parts = attackParts(s, c, opts);
+  const parts = attackParts(s, c, { formats:VS.weaponFormats, ...opts });
   return opts.includePower === false ? parts.baseFormula : parts.formula;
 }
 
 export function vttHealingParts(s, c, { source = 'spell', mana = false } = {}) {
   const magic = !!(s?.noyauTypeId && VS.damageTypes?.find(x => x.id === s.noyauTypeId)?.isMagic);
-  return healingParts(s,c,{ magic, source, mana });
+  return healingParts(s,c,{ magic, source, mana, formats:VS.weaponFormats });
 }
 
 export function _vttSortSoinFormula(s, c, options) {

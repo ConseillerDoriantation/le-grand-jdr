@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-1RoOdNzmScwf+WbbdgqxqZE1A3D++TIflmL/yHsuk9A='; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; font-src 'self' data:; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Entraînement · Grimorium</title>
+  <!-- Une table indépendante : aucun SDK ni identifiant de l'aventure dans ce document. -->
+  <script type="importmap">{"imports":{"./assets/js/config/firebase.js":"./assets/js/features/training/memory.js"}}</script>
+  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/base.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/layout.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/features.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/vtt.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/vtt-table.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/training.css?v=20261222e">
+</head>
+<body class="training-table">
+  <header id="training-controls">Ouvre le terrain depuis une fiche de personnage.</header>
+  <main class="main-content" id="main-content" role="main" tabindex="-1"></main>
+  <div class="notif" id="notif" role="status" aria-live="polite"></div>
+  <div class="modal-overlay" id="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-title-text">
+    <div class="modal" id="modal-box">
+      <div class="modal-title" id="modal-title">
+        <span id="modal-title-text"></span>
+        <button class="btn-icon" type="button" data-action="close-modal" aria-label="Fermer">✕</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <script type="module" src="./assets/js/features/training/boot.js"></script>
+</body>
+</html>
