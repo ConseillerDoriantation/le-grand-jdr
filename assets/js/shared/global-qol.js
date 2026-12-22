@@ -829,6 +829,9 @@ function _draftFieldKey(el, index) {
 }
 
 function _modalDraftKey(modal) {
+  // Les formulaires à onglets peuvent cibler une autre entité que la table ouverte.
+  const scope = modal.dataset.modalDraftScope;
+  if (scope) return `jdr-modal-draft:v1:${STATE.user?.uid || 'anonymous'}:scope:${scope}`;
   const title = document.getElementById('modal-title-text')?.textContent?.trim() || 'modal';
   const save = _modalSaveTarget(modal);
   const action = save?.dataset.action || save?.dataset.shAction || save?.dataset.bstAction || save?.textContent?.trim() || 'save';
@@ -851,6 +854,7 @@ function _captureModalDraft(modal) {
 
 function _clearModalDraft() {
   clearTimeout(_draftTimer);
+  _draftTimer = null;
   if (_activeDraftKey) lsJson.remove(_activeDraftKey);
 }
 
@@ -899,21 +903,28 @@ function _offerModalDraft(modal) {
 }
 
 function _initModalDrafts() {
+  let scopedForm = null;
   document.addEventListener('app:modal-opened', () => {
     clearTimeout(_draftTimer);
+    _draftTimer = null;
+    scopedForm = null;
     _activeDraftKey = '';
     requestAnimationFrame(() => {
       const modal = document.getElementById('modal-overlay');
-      if (modal?.classList.contains('show') && _modalSaveTarget(modal) && _draftFields(modal).length) _offerModalDraft(modal);
+      if (!modal?.classList.contains('show')) return;
+      scopedForm = modal.querySelector('[data-modal-draft-scope]');
+      if ((scopedForm || _modalSaveTarget(modal)) && _draftFields(scopedForm || modal).length) {
+        _offerModalDraft(scopedForm || modal);
+      }
     });
   });
 
   const schedule = (event) => {
     const modal = document.getElementById('modal-overlay');
     if (!event.isTrusted || !modal?.classList.contains('show') || !event.target?.closest?.('#modal-body')) return;
-    if (!_activeDraftKey || !_draftFields(modal).includes(event.target)) return;
+    if (!_activeDraftKey || !_draftFields(scopedForm || modal).includes(event.target)) return;
     clearTimeout(_draftTimer);
-    _draftTimer = setTimeout(() => _captureModalDraft(modal), 450);
+    _draftTimer = setTimeout(() => _captureModalDraft(scopedForm || modal), 450);
   };
   document.addEventListener('input', schedule, true);
   document.addEventListener('change', schedule, true);
@@ -921,7 +932,9 @@ function _initModalDrafts() {
   document.addEventListener('app:modal-draft-discard', _clearModalDraft);
   window.addEventListener('pagehide', () => {
     const modal = document.getElementById('modal-overlay');
-    if (_activeDraftKey && modal?.classList.contains('show')) _captureModalDraft(modal);
+    // Une simple consultation ne doit pas créer un brouillon ni remplacer celui proposé.
+    if (scopedForm && !_draftTimer) return;
+    if (_activeDraftKey && modal?.classList.contains('show')) _captureModalDraft(scopedForm || modal);
   });
 }
 

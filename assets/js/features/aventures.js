@@ -1,14 +1,18 @@
 // AVENTURES — hub de campagnes, invitations et configuration.
 
-import { STATE, setAdventures } from '../core/state.js';
+import { STATE } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
-import { navigate } from '../core/navigation.js';
-import { isAdventurePickerOpen } from '../core/layout.js';
+import { isAdventurePickerOpen, refreshAdventureBadge, applyFeatureVisibility } from '../core/layout.js';
 import { INVITE_LINK_DAYS, activeInviteLink, inviteLinkUrl } from '../core/invite-link.js';
 import { copyText } from '../shared/clipboard.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import { _esc, slugify } from '../shared/html.js';
+import {
+  ADVENTURE_COLORS as COLORS, adventureMonogram as _monogram, identityColor as _hashColor,
+  adventureColor as _colorOf, adventureEmblem as _emblem, adventureMembers as _members,
+  adventureRole, adventureIcon as icon, adventureSearchKey,
+} from '../shared/adventure-display.js';
 import { avatarSrcOf, resolveAvatarUrl } from '../shared/avatar.js';
 import { getDefaultCharForUser } from '../shared/char-stats.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
@@ -16,7 +20,7 @@ import {
   createAdventure, updateAdventureMeta, deleteAdventure,
   removePlayerFromAdventure, removeSelfFromAdventure, loadMyCharacters,
   promoteToAdmin, relinkPlayerAccount, setAdventureFeatures,
-  inviteByEmail, cancelInvite, loadAllUsers, loadUserAdventures,
+  inviteByEmail, cancelInvite, loadAllUsers,
   loadUserInvitations, acceptInvitation, declineInvitation, selectAdventure, createInviteLink, disableInviteLink,
 } from '../core/adventure.js';
 import { exportAdventure, getCachedCollection, importAdventure } from '../data/firestore.js';
@@ -28,15 +32,13 @@ import {
 import { hasAdventurePremiumAccess, hasPremiumAccess } from '../shared/premium.js';
 import { getRouteSub, setRouteSub } from '../shared/route.js';
 
-const COLORS = ['#4f8cff', '#22c38e', '#a970ff', '#ff9544', '#ff5a7e', '#f4c430', '#62c6e8', '#9ca3af'];
-const FALLBACK_COLOR = '#4f8cff';
-const ARTICLES = new Set(['le', 'la', 'les', 'un', 'une', 'des', 'de', 'du', 'd', 'l', 'au', 'aux']);
+const FALLBACK_COLOR = COLORS[0];
 const MANAGE_TABS = [
-  ['presentation', 'Présentation'],
-  ['members', 'Membres'],
-  ['pages', 'Pages'],
-  ['backup', 'Sauvegarde'],
-  ['danger', 'Zone sensible'],
+  ['presentation', 'Général', 'pencil'],
+  ['members', 'Membres', 'users'],
+  ['pages', 'Pages', 'layers'],
+  ['backup', 'Données', 'download'],
+  ['danger', 'Archivage', 'bookmark'],
 ];
 
 const _hub = {
@@ -44,8 +46,7 @@ const _hub = {
   query: '',
   sort: 'recent',
   selectedId: '',
-  detailClosed: false,
-  leaveId: '',
+  uid: null,
   invitations: null,
   invitationsPromise: null,
   agendaAdventureId: '',
@@ -54,9 +55,8 @@ const _hub = {
 };
 
 const _manage = {
-  id: '',
-  tab: 'presentation',
   usersByAdventure: new Map(),
+  pageEdits: new Map(),
 };
 
 const _email = () => STATE.profile?.email || STATE.user?.email || '';
@@ -64,25 +64,17 @@ const _isAdventureAdmin = adv => !!adv?.admins?.includes(STATE.user?.uid);
 const _canManage = adv => !!(STATE.isSuperAdmin || _isAdventureAdmin(adv));
 const _isArchived = adv => adv?.status === 'archived';
 
-function _role(adv) {
-  const uid = STATE.user?.uid;
-  if (adv?.createdBy === uid) return 'Créateur';
-  return adv?.admins?.includes(uid) ? 'MJ' : 'Joueur';
-}
-
-function _members(adv) {
-  return [...new Set([
-    ...(adv?.admins || []),
-    ...(adv?.players || []),
-    ...(adv?.accessList || []),
-  ].filter(Boolean))];
-}
+const _role = adv => adventureRole(adv, STATE.user?.uid);
+const _enabledPages = adv => {
+  const keys = _manage.pageEdits.get(adv.id)?.keys || enabledFeaturesOf(adv);
+  return TOGGLEABLE_FEATURES.map(page => page.key).filter(key => keys.includes(key) && isFeatureAllowedByPlan(key, STATE.profile, adv));
+};
 
 function _profileOf(adv, uid) {
   const profile = adv?.memberProfiles?.[uid];
   const normalized = typeof profile === 'string' ? { pseudo: profile } : (profile || {});
   if (uid !== STATE.user?.uid || normalized.avatarIcon) return normalized;
-  return { ...normalized, avatarIcon: STATE.profile?.avatarIcon || '' };
+  return { pseudo: STATE.profile?.pseudo, ...normalized, avatarIcon: STATE.profile?.avatarIcon || '' };
 }
 
 function _nameOf(adv, uid) {
@@ -93,8 +85,8 @@ function _nameOf(adv, uid) {
 function _characterOf(adv, uid) {
   const profile = _profileOf(adv, uid);
   const denorm = profile.character || profile.personnage || profile.characterName || profile.personnageNom;
-  const cachedCharacters = getCachedCollection('characters') || STATE.characters || [];
-  const local = adv?.id === STATE.adventure?.id
+  const cachedCharacters = adv?.id === STATE.adventure?.id ? getCachedCollection('characters') || STATE.characters || [] : null;
+  const local = cachedCharacters
     ? getDefaultCharForUser(cachedCharacters, uid)
     : null;
   const char = local || (typeof denorm === 'object' ? denorm : null);
@@ -112,29 +104,11 @@ function _characterOf(adv, uid) {
 
 function _characterAvatar(char) {
   return characterAvatarHtml({ ...char, nom: char?.name }, {
-    size: 30,
+    size: 22,
     className: 'av-character-avatar',
-    border: '1px solid rgba(139, 164, 196, .28)',
-    background: '#17263a',
+    border: '1px solid var(--rule)',
+    background: 'var(--surface-3)',
   });
-}
-
-function _monogram(name) {
-  const words = String(name || '').trim().split(/[\s'’\-]+/).filter(Boolean);
-  const significant = words.filter(word => !ARTICLES.has(word.toLocaleLowerCase('fr-FR')));
-  const selected = (significant.length ? significant : words).slice(0, 2);
-  return selected.map(word => word.charAt(0).toLocaleUpperCase('fr-FR')).join('') || '?';
-}
-
-function _hashColor(value) {
-  const text = String(value || '');
-  let hash = 0;
-  for (let i = 0; i < text.length; i += 1) hash = ((hash * 31) + text.charCodeAt(i)) | 0;
-  return COLORS[Math.abs(hash) % COLORS.length] || FALLBACK_COLOR;
-}
-
-function _colorOf(adv) {
-  return adv?.color || _hashColor(adv?.id || adv?.nom);
 }
 
 function _toDate(value) {
@@ -164,11 +138,17 @@ function _agendaSessionFor(adv) {
 
 function _nextSession(adv) {
   const agendaSession = _agendaSessionFor(adv);
-  const raw = agendaSession || [adv?.nextSession, adv?.nextSessionAt, adv?.prochaineSession].find(isAgendaSessionConfirmed) || null;
+  const raw = agendaSession || [adv?.nextSession, adv?.nextSessionAt, adv?.prochaineSession].find(session => {
+    if (!isAgendaSessionConfirmed(session)) return false;
+    if (!_isAdventureAdmin(adv) && session.participantUids?.length && !session.participantUids.includes(STATE.user?.uid)) return false;
+    const date = _toDate(session);
+    return date && isAgendaSessionUpcoming({ date: localDayKey(date), done: session.done, doneAt: session.doneAt }, _todayIso());
+  }) || null;
   const source = raw && typeof raw === 'object' ? raw : {};
   const slot = { m: 'Matin', a: 'Après-midi', s: 'Soir' }[source.slot] || source.timeLabel || '';
   const slotLabel = [slot, agendaSessionTime(source)].filter(Boolean).join(' · ');
   return {
+    time: agendaSessionTime(source),
     date: _toDate(raw),
     title: source.title || source.nom || source.label || source.questTitle || '',
     slotLabel,
@@ -188,33 +168,31 @@ function _watchAgendaSession() {
   watchPageDoc('adventures-agenda-session', 'agenda_session', 'next', 'aventures', data => {
     if (STATE.adventure?.id !== adventureId || _hub.agendaSession === data) return;
     _hub.agendaSession = data;
-    renderAventuresPage();
+    _updateDirectory({ route: true });
   });
 }
 
-function _dateLabel(date, withTime = false) {
-  if (!date) return 'Non planifiée';
-  const opts = { weekday: 'short', day: 'numeric', month: 'short' };
-  if (withTime) {
-    opts.hour = '2-digit';
-    opts.minute = '2-digit';
-  }
-  return new Intl.DateTimeFormat('fr-FR', opts).format(date).replace(',', ' ·');
+function _dateLabel(date) {
+  return date.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 function _relativeDay(date) {
   if (!date) return '';
-  const days = Math.ceil((date.getTime() - Date.now()) / 86400000);
+  const days = (Date.parse(localDayKey(date)) - Date.parse(_todayIso())) / 86400000;
   if (days === 0) return 'Aujourd’hui';
   if (days === 1) return 'Demain';
   if (days > 1) return 'Dans ' + days + ' j';
   return 'Il y a ' + Math.abs(days) + ' j';
 }
 
+function _recentActivity(adv) {
+  return _toDate(adv.lastActivityAt || adv.updatedAt || adv.createdAt)?.getTime() || 0;
+}
+
 function _lastActivity(adv) {
-  const date = _toDate(adv?.lastActivityAt || adv?.updatedAt || adv?.createdAt);
-  if (!date) return 'Activité non renseignée';
-  const days = Math.max(0, Math.floor((Date.now() - date.getTime()) / 86400000));
+  const time = _recentActivity(adv);
+  if (!time) return 'Activité non renseignée';
+  const days = Math.max(0, Math.floor((Date.now() - time) / 86400000));
   if (days === 0) return 'Dernière activité aujourd’hui';
   if (days === 1) return 'Dernière activité hier';
   return 'Dernière activité il y a ' + days + ' j';
@@ -229,7 +207,7 @@ function _pendingEmails(adv) {
   return [...byLower.values()];
 }
 
-function _avatar(adv, uid, compact = false) {
+function _avatar(adv, uid) {
   const profile = _profileOf(adv, uid);
   const name = _nameOf(adv, uid);
   const legacyImage = profile.photoURL || profile.photo || profile.avatar || profile.image || '';
@@ -237,47 +215,43 @@ function _avatar(adv, uid, compact = false) {
   const content = image
     ? '<img src="' + _esc(image) + '" alt="">'
     : _esc(name.trim().charAt(0).toLocaleUpperCase('fr-FR') || '?');
-  return '<span class="av-avatar' + (compact ? ' is-compact' : '') + '" title="' + _esc(name) + '" style="--avatar-color:' + _hashColor(uid) + '">' + content + '</span>';
-}
-
-function _avatarStack(adv, limit = 4) {
-  const members = _members(adv);
-  const shown = members.slice(0, limit).map(uid => _avatar(adv, uid, true)).join('');
-  const remaining = members.length - limit;
-  return '<span class="av-avatar-stack">' + shown + (remaining > 0 ? '<span class="av-avatar-more">+' + remaining + '</span>' : '') + '</span>';
-}
-
-function _emblem(adv, className = '') {
-  return '<span class="av-emblem ' + className + '" style="--adventure-color:' + _esc(_colorOf(adv)) + '">' + _esc(_monogram(adv?.nom)) + '</span>';
+  return '<span class="av-avatar" title="' + _esc(name) + '" style="--avatar-color:' + _hashColor(uid) + '">' + content + '</span>';
 }
 
 function _colorButtons(targetId, selected) {
-  return '<div class="av-color-row">' + COLORS.map(color =>
-    '<button type="button" class="av-color' + (color === selected ? ' is-selected' : '') + '" style="--swatch:' + color + '" aria-label="Couleur ' + color + '" data-action="_advPickColor" data-color="' + color + '" data-target-id="' + targetId + '"></button>'
-  ).join('') + '<input id="' + targetId + '" type="hidden" value="' + _esc(selected) + '"></div>';
+  const names = ['Bleu', 'Émeraude', 'Violet', 'Orange', 'Rose', 'Or', 'Turquoise', 'Gris'];
+  const colors = COLORS.includes(selected) ? COLORS : [...COLORS, selected];
+  return `<div class="av-color-row">${colors.map((color, i) => `<label class="av-color" style="--swatch:${color}">
+    <input type="radio" name="${targetId}" id="${targetId}-${i}" aria-label="${names[i] || 'Couleur actuelle'}" value="${color}" data-change="_advPickColor"${color === selected ? ' checked' : ''}>
+    ${icon('check')}</label>`).join('')}</div>`;
 }
 
-async function _refreshAdventures() {
-  const adventures = await loadUserAdventures(STATE.user.uid, { email: _email() });
-  setAdventures(adventures);
-  return adventures;
-}
-
-async function _ensureInvitations() {
-  if (_hub.invitations) return _hub.invitations;
+async function _ensureInvitations({ refresh = false } = {}) {
+  if (!refresh && _hub.invitations) return _hub.invitations;
   if (!_hub.invitationsPromise) {
-    _hub.invitationsPromise = loadUserInvitations(_email())
+    const uid = _hub.uid;
+    _hub.invitationsPromise = loadUserInvitations(_email(), { reuseRecent: !refresh })
       .then(items => {
-        _hub.invitations = items;
+        if (_hub.uid === uid) _hub.invitations = items;
         return items;
       })
-      .catch(() => {
-        _hub.invitations = [];
-        return [];
+      .catch(error => {
+        console.warn('[aventures] invitations indisponibles', error);
+        if (refresh) showNotif('Impossible de vérifier les invitations.', 'error');
+        return null;
       })
-      .finally(() => { _hub.invitationsPromise = null; });
+      .finally(() => { if (_hub.uid === uid) _hub.invitationsPromise = null; });
   }
   return _hub.invitationsPromise;
+}
+
+async function _refreshInvitations(button) {
+  const items = await _ensureInvitations({ refresh: true });
+  if (!items || !button.isConnected) return;
+  const page = button.closest('.av-page');
+  page.querySelector('.av-invitations')?.remove();
+  page.querySelector('.av-heading-bar').insertAdjacentHTML('afterend', _renderInvitations());
+  if (!items.length) showNotif('Aucune invitation en attente.', 'info');
 }
 
 function _counts(adventures) {
@@ -296,11 +270,11 @@ function _matchesSearch(adv, query) {
     const char = _characterOf(adv, uid);
     return [_nameOf(adv, uid), char?.name || '', char?.detail || ''];
   });
-  return [adv.nom, adv.description, ...members].join(' ').toLocaleLowerCase('fr-FR').includes(query);
+  return adventureSearchKey([adv.nom, adv.description, ...members].join(' ')).includes(query);
 }
 
 function _visibleAdventures(adventures) {
-  const query = _hub.query.trim().toLocaleLowerCase('fr-FR');
+  const query = adventureSearchKey(_hub.query);
   const filtered = adventures.filter(adv => {
     if (_hub.filter === 'archived' && !_isArchived(adv)) return false;
     if (_hub.filter !== 'archived' && _isArchived(adv)) return false;
@@ -308,19 +282,18 @@ function _visibleAdventures(adventures) {
     if (_hub.filter === 'player' && _isAdventureAdmin(adv)) return false;
     return _matchesSearch(adv, query);
   });
-  const activeId = STATE.adventure?.id;
+  if (_hub.sort === 'name') return filtered.sort((a, b) => String(a.nom || '').localeCompare(String(b.nom || ''), 'fr', { numeric: true }));
+  if (_hub.sort === 'next') {
+    // Une seule résolution par table, les dates absentes restent à la fin.
+    const dates = new Map(filtered.map(adv => {
+      const { date, time } = _nextSession(adv);
+      return [adv, date && !_isArchived(adv) ? localDayKey(date) + (time || '24:00') : '~'];
+    }));
+    return filtered.sort((a, b) => dates.get(a) < dates.get(b) ? -1 : dates.get(a) > dates.get(b) ? 1 : 0);
+  }
   return filtered.sort((a, b) => {
-    if (a.id === activeId) return -1;
-    if (b.id === activeId) return 1;
-    if (_hub.sort === 'name') return String(a.nom || '').localeCompare(String(b.nom || ''), 'fr');
-    if (_hub.sort === 'next') {
-      const ad = _nextSession(a).date?.getTime() || Number.MAX_SAFE_INTEGER;
-      const bd = _nextSession(b).date?.getTime() || Number.MAX_SAFE_INTEGER;
-      return ad - bd;
-    }
-    const ad = _toDate(a.lastActivityAt || a.updatedAt || a.createdAt)?.getTime() || 0;
-    const bd = _toDate(b.lastActivityAt || b.updatedAt || b.createdAt)?.getTime() || 0;
-    return bd - ad;
+    const current = STATE.adventure?.id;
+    return Number(b.id === current) - Number(a.id === current) || _recentActivity(b) - _recentActivity(a);
   });
 }
 
@@ -328,7 +301,7 @@ function _renderInvitations() {
   const invitations = _hub.invitations || [];
   if (!invitations.length) return '';
   return '<section class="av-invitations" aria-label="Invitations en attente">' +
-    '<div class="av-inv-title"><span>Invitation en attente</span><b>' + invitations.length + '</b></div>' +
+    '<div class="av-inv-title"><span>Invitation' + (invitations.length > 1 ? 's' : '') + ' en attente</span><b>' + invitations.length + '</b></div>' +
     invitations.map(adv => {
       const members = _members(adv).length;
       return '<article class="av-invite">' +
@@ -348,172 +321,278 @@ function _renderInvitations() {
 
 function _renderFilters(counts) {
   const filters = [
-    ['all', 'Toutes', counts.all],
-    ['gm', 'MJ', counts.gm],
-    ['player', 'Joueur', counts.player],
-    ['archived', 'Archivées', counts.archived],
+    ['all', 'Toutes'], ['gm', 'MJ'], ['player', 'Joueur'], ['archived', 'Archivées'],
   ];
-  return '<div class="av-tools">' +
-    '<div class="av-segments" role="group" aria-label="Filtrer les aventures">' +
-      filters.map(([key, label, count]) =>
-        '<button type="button" class="' + (_hub.filter === key ? 'is-active' : '') + '" data-action="_advFilter" data-filter="' + key + '">' +
-          _esc(label) + '<span>' + count + '</span>' +
-        '</button>'
-      ).join('') +
-    '</div>' +
-    '<div class="av-search-sort">' +
-      '<label class="av-search"><span aria-hidden="true"></span><input type="search" value="' + _esc(_hub.query) + '" placeholder="Aventure, joueur, personnage…" aria-label="Rechercher une aventure" data-input="_advSearch"></label>' +
-      '<select aria-label="Trier les aventures" data-change="_advSort">' +
-        '<option value="recent"' + (_hub.sort === 'recent' ? ' selected' : '') + '>Activité récente</option>' +
-        '<option value="next"' + (_hub.sort === 'next' ? ' selected' : '') + '>Prochaine séance</option>' +
-        '<option value="name"' + (_hub.sort === 'name' ? ' selected' : '') + '>Nom</option>' +
-      '</select>' +
-    '</div>' +
-  '</div>';
+  return `<div class="av-segments" role="group" aria-label="Filtrer les aventures">
+    ${filters.map(([key, label]) => `<button type="button" aria-pressed="${_hub.filter === key}" data-action="_advFilter" data-filter="${key}">
+      ${label}<span>${counts[key]}</span>
+    </button>`).join('')}
+  </div>`;
+}
+
+function _renderDirectory() {
+  return `<section class="av-directory" aria-label="Mes aventures">
+    <div class="av-tools">
+      <label class="av-search">${icon('search')}<input type="search" value="${_esc(_hub.query)}" placeholder="Aventure, joueur, personnage…" aria-label="Rechercher une aventure" data-input="_advSearch"></label>
+      <label class="av-sort" title="Trier les aventures">${icon('arrows-exchange')}
+        <select aria-label="Trier les aventures" data-change="_advSort">
+          <option value="recent"${_hub.sort === 'recent' ? ' selected' : ''}>Activité récente</option>
+          <option value="next"${_hub.sort === 'next' ? ' selected' : ''}>Prochaine séance</option>
+          <option value="name"${_hub.sort === 'name' ? ' selected' : ''}>Ordre alphabétique</option>
+        </select>
+      </label>
+    </div>
+    <div class="av-rows"></div>
+  </section>`;
 }
 
 function _renderAdventureList(adventures) {
   if (!adventures.length) {
-    const hasAny = (STATE.adventures || []).length > 0;
-    return '<div class="av-list-empty"><strong>' + (hasAny ? 'Aucun résultat' : 'Aucune aventure') + '</strong><p>' +
-      (hasAny ? 'Modifie la recherche ou le filtre actif.' : 'Crée ta première aventure ou restaure une sauvegarde.') +
-      '</p>' + (!hasAny ? '<button type="button" class="av-btn is-primary" data-action="openCreateAdventureModal">Créer une aventure</button>' : '') + '</div>';
+    const hasAny = STATE.adventures.length > 0;
+    return `<div class="av-list-empty" role="status">${icon(hasAny ? 'search' : 'compass')}
+      <strong>${hasAny ? 'Aucune aventure trouvée' : 'Pas encore d’aventure'}</strong>
+      ${hasAny ? '<button type="button" class="av-link-btn" data-action="_advReset">Effacer les filtres</button>' : '<p>Crée une aventure ou accepte une invitation pour commencer.</p>'}
+    </div>`;
   }
-  return '<div class="av-table">' +
-    '<div class="av-table-head"><span>Aventure</span><span>Ton rôle</span><span>Prochaine séance</span><span>Membres</span></div>' +
-    '<div class="av-rows">' + adventures.map(adv => {
-      const selected = _hub.selectedId === adv.id;
-      const active = STATE.adventure?.id === adv.id;
-      const session = _nextSession(adv);
-      const char = _characterOf(adv, STATE.user?.uid);
-      const role = _role(adv);
-      return '<button type="button" class="av-row' + (selected ? ' is-selected' : '') + (active ? ' is-active' : '') + '" data-action="_advSelect" data-id="' + _esc(adv.id) + '" data-nav-page="aventures" data-nav-sub="' + _esc(adv.id) + '">' +
-        '<span class="av-row-main">' + _emblem(adv, 'is-small') +
-          '<span><strong>' + _esc(adv.nom || 'Aventure sans nom') + '</strong>' +
-          (active ? '<em>Active</em>' : '') +
-          '<small>' + _esc(adv.description || 'Aucune description renseignée.') + '</small></span>' +
-        '</span>' +
-        '<span class="av-row-role' + (role === 'Joueur' && char ? ' has-character' : '') + '">' +
-          (role === 'Joueur' && char
-            ? _characterAvatar(char) + '<span><strong>' + _esc(char.name) + '</strong><small>' + _esc(char.detail || 'Joueur') + '</small></span>'
-            : '<strong>' + role + '</strong><small>' + (_isArchived(adv) ? 'Archivée' : (role === 'Joueur' ? 'Membre' : _members(adv).length + ' PJ')) + '</small>') +
-        '</span>' +
-        '<span class="av-row-session"><strong>' + _esc(_dateLabel(session.date)) + '</strong><small>' + _esc(_relativeDay(session.date) || 'À planifier') + '</small></span>' +
-        '<span class="av-row-members">' + _avatarStack(adv) + '</span>' +
-      '</button>';
-    }).join('') + '</div>' +
-  '</div>';
+  return adventures.map(adv => {
+    const current = STATE.adventure?.id === adv.id;
+    const session = _nextSession(adv);
+    const role = _role(adv);
+    const char = role === 'Joueur' ? _characterOf(adv, STATE.user?.uid) : null;
+    const name = _esc(adv.nom || 'Aventure sans nom');
+    const count = _members(adv).length;
+    const meta = role === 'Créateur' ? 'MJ · Créateur' : role;
+    const date = session.date && !_isArchived(adv) ? _dateLabel(session.date) : '';
+    return `<button type="button" class="av-row" aria-pressed="${_hub.selectedId === adv.id}" data-action="_advSelect" data-id="${_esc(adv.id)}" data-nav-page="aventures" data-nav-sub="${_esc(adv.id)}">
+      ${_emblem(adv)}
+      <span class="av-row-copy">
+        <strong title="${name}">${name}</strong>
+        <span class="av-row-role">${char ? _characterAvatar(char) : ''}<span>${char ? _esc(char.name) : meta}</span>
+          <span>${count} membre${count > 1 ? 's' : ''}</span>
+        </span>
+        ${date ? `<span class="av-row-date">${icon('calendar')}${_esc(date)}${session.time ? ' · ' + _esc(session.time) : ''}</span>` : ''}
+      </span>
+      <span class="av-row-end">${current ? '<span class="av-current">Actuelle</span>' : ''}${icon('chevron-right')}</span>
+    </button>`;
+  }).join('');
+}
+
+function _sessionPanel(adv) {
+  const session = _nextSession(adv);
+  const canOpen = STATE.adventure?.id === adv.id && enabledFeaturesOf(adv).includes('agenda');
+  const label = session.date ? session.date.toLocaleDateString('fr-FR', { weekday: 'long', month: 'long', day: 'numeric' }) : '';
+  return `<section class="av-session">
+    ${session.date ? `<time class="av-calendar" datetime="${localDayKey(session.date)}">
+      <span>${session.date.toLocaleDateString('fr-FR', { month: 'short' }).replace('.', '')}</span><b>${session.date.getDate()}</b>
+    </time>` : icon('calendar')}
+    <div><h3>Prochaine séance${session.date ? `<span class="av-session-day"> · ${_esc(_relativeDay(session.date))}</span>` : ''}</h3>
+      <strong>${label ? _esc(label + (session.slotLabel ? ' · ' + session.slotLabel : '')) : 'Aucune date prévue'}</strong>
+      ${session.title && session.date ? `<p>${_esc(session.title)}</p>` : ''}
+    </div>
+    ${canOpen ? `<button type="button" class="av-link-btn" data-navigate="agenda">Agenda ${icon('arrow-up-right')}</button>`
+      : ''}
+  </section>`;
+}
+
+function _memberInfo(adv, uid) {
+  const role = adventureRole(adv, uid);
+  const char = _characterOf(adv, uid);
+  const character = [char?.name, char?.detail].filter(Boolean).join(' · ');
+  return `${_avatar(adv, uid)}
+    <div class="av-member-name"><strong>${_esc(_nameOf(adv, uid))}${uid === STATE.user?.uid ? ' <small>(toi)</small>' : ''}</strong>
+      ${character ? `<span title="${_esc(character)}">${_esc(character)}</span>` : ''}
+    </div><span class="av-member-role${role !== 'Joueur' ? ' is-gm' : ''}">${role}</span>`;
 }
 
 function _renderDetail(adv) {
-  if (!adv) return '<aside class="av-detail is-empty"><div><strong>Sélectionne une aventure</strong><p>Ses membres, ses pages et sa prochaine séance apparaîtront ici.</p></div></aside>';
-  const role = _role(adv);
+  if (!adv) return '';
   const members = _members(adv);
-  const enabled = enabledFeaturesOf(adv);
-  const session = _nextSession(adv);
+  const enabled = _enabledPages(adv);
   const current = STATE.adventure?.id === adv.id;
   const canManage = _canManage(adv);
   const canLeave = adv.createdBy !== STATE.user?.uid;
-  const leaving = _hub.leaveId === adv.id;
-  const char = _characterOf(adv, STATE.user?.uid);
-  const playIcon = '<svg class="av-btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
-  const primary = current
-    ? '<button type="button" class="av-btn is-primary" data-navigate="' + (enabled.includes('vtt') ? 'vtt' : 'dashboard') + '">' + playIcon + (enabled.includes('vtt') ? 'Jouer' : 'Ouvrir') + '</button>'
-    : '<button type="button" class="av-btn is-primary" data-action="pickAdventure" data-id="' + _esc(adv.id) + '">' + playIcon + 'Entrer</button>';
-  return '<aside class="av-detail" style="--adventure-color:' + _esc(_colorOf(adv)) + '">' +
-    '<button type="button" class="av-detail-close" aria-label="Fermer le détail" data-action="_advCloseDetail">Fermer</button>' +
-    '<header class="av-detail-head">' + _emblem(adv) +
-      '<div><span class="av-detail-role">' + _esc(role + (_isArchived(adv) ? ' · archivée' : (current ? ' · active' : ''))) + '</span>' +
-      '<h2>' + _esc(adv.nom || 'Aventure sans nom') + '</h2></div>' +
-    '</header>' +
-    '<div class="av-detail-scroll">' +
-      '<p class="av-detail-desc">' + _esc(adv.description || 'Aucune description renseignée pour cette aventure.') + '</p>' +
-      (role === 'Joueur' && char ? '<section class="av-detail-card"><span>Ton personnage</span><strong>' + _esc(char.name) + '</strong><small>' + _esc(char.detail || 'Personnage joueur') + '</small></section>' : '') +
-      '<section class="av-detail-section"><div class="av-detail-title"><h3>Prochaine séance</h3><span>' + _esc(_relativeDay(session.date)) + '</span></div>' +
-        '<div class="av-session"><strong>' + _esc(_dateLabel(session.date) + (session.slotLabel ? ' · ' + session.slotLabel : '')) + '</strong><span>' + _esc(session.title || (session.date ? 'Séance planifiée' : 'Aucune séance planifiée')) + '</span></div>' +
-        '<p class="av-activity">' + _esc(_lastActivity(adv)) + '</p>' +
-      '</section>' +
-      '<section class="av-detail-section"><div class="av-detail-title"><h3>Membres</h3><span>' + members.length + '</span></div>' +
-        '<div class="av-detail-members">' + members.map(uid => {
-          const memberRole = uid === adv.createdBy ? 'Créateur' : (adv.admins?.includes(uid) ? 'MJ' : 'Joueur');
-          const memberChar = _characterOf(adv, uid);
-          return '<div class="av-detail-member">' + _avatar(adv, uid) +
-            '<span><strong>' + _esc(_nameOf(adv, uid)) + (uid === STATE.user?.uid ? ' (toi)' : '') + '</strong><small>' + _esc(memberChar ? memberChar.name + (memberChar.detail ? ' · ' + memberChar.detail : '') : 'Pas de personnage') + '</small></span>' +
-            '<em>' + memberRole + '</em></div>';
-        }).join('') + '</div>' +
-        (_pendingEmails(adv).length ? '<p class="av-pending">' + _pendingEmails(adv).length + ' invitation' + (_pendingEmails(adv).length > 1 ? 's' : '') + ' en attente</p>' : '') +
-      '</section>' +
-      (canManage ? '<section class="av-detail-section"><div class="av-detail-title"><h3>Pages actives</h3><span>' + enabled.length + '/' + TOGGLEABLE_FEATURES.length + '</span></div>' +
-        '<div class="av-page-tags">' + enabled.map(key => {
-          const feature = TOGGLEABLE_FEATURES.find(item => item.key === key);
-          return '<span>' + _esc(feature?.label || key) + '</span>';
-        }).join('') + '</div></section>' : '') +
-      (leaving ? '<section class="av-leave-confirm"><strong>Quitter ' + _esc(adv.nom || 'cette aventure') + ' ?</strong><p>Ton personnage et son contenu seront définitivement supprimés.</p><div><button type="button" class="av-btn is-danger" data-action="_advLeaveConfirm" data-id="' + _esc(adv.id) + '">Quitter et supprimer</button><button type="button" class="av-btn is-quiet" data-action="_advLeaveCancel">Annuler</button></div></section>' : '') +
-    '</div>' +
-    '<footer class="av-detail-actions">' + primary +
-      (canManage ? '<button type="button" class="av-btn is-secondary" data-action="openManageAdventureModal" data-id="' + _esc(adv.id) + '">Gérer</button>' : '') +
-      (canLeave && !leaving ? '<button type="button" class="av-btn is-detail-danger" data-action="_advLeaveAsk" data-id="' + _esc(adv.id) + '">Quitter</button>' : '') +
-    '</footer>' +
-  '</aside>';
+  const id = _esc(adv.id);
+  const pending = canManage ? _pendingEmails(adv).length : 0;
+  const role = _role(adv);
+  const title = _esc(adv.nom || 'Aventure sans nom');
+  const action = current ? `data-navigate="${enabled.includes('vtt') ? 'vtt' : 'dashboard'}"` : `data-action="pickAdventure" data-id="${id}"`;
+  const manage = `data-action="openManageAdventureModal" data-id="${id}"`;
+  return `<article class="av-detail" aria-labelledby="av-title" style="--adventure-color:${_colorOf(adv)}">
+    <button type="button" class="av-back av-link-btn" data-action="_advCloseDetail">${icon('chevron-left')}Mes aventures</button>
+    <div class="av-profile">
+      <header class="av-detail-head">
+        ${_emblem(adv, 'is-large')}
+        <div class="av-heading">
+          <div class="av-kicker">${_isArchived(adv) ? 'Archivée · ' : ''}${role === 'Créateur' ? 'Maître du jeu · Créateur' : role === 'MJ' ? 'Maître du jeu' : role}</div>
+          <h2 tabindex="-1" id="av-title">${title}</h2>
+        </div>
+        <div class="av-detail-actions">
+          ${canManage ? `<button type="button" class="av-btn" ${manage}>${icon('cog')}Gérer</button>` : ''}
+          <button type="button" class="av-btn is-primary" ${action}>${icon(current && enabled.includes('vtt') ? 'dice' : 'arrow-right')}${current ? (enabled.includes('vtt') ? 'Jouer' : 'Ouvrir') : 'Entrer'}</button>
+        </div>
+      </header>
+      ${adv.description ? `<p class="av-description">${_esc(adv.description)}</p>` : ''}
+      ${!_isArchived(adv) ? _sessionPanel(adv) : ''}
+    </div>
+    <section class="av-roster">
+      <div class="av-section-head">
+        <h3>Membres <span>${members.length}</span></h3>
+        ${canManage ? `<button type="button" class="av-link-btn" ${manage} data-tab="members">${icon('plus')}Inviter</button>` : ''}
+      </div>
+      <div class="av-roster-list">${members.map(uid => `<div class="av-member">${_memberInfo(adv, uid)}</div>`).join('')}</div>
+      ${pending ? `<button type="button" class="av-link-btn av-pending" ${manage} data-tab="members">${icon('mail')}${pending} invitation${pending > 1 ? 's' : ''} en attente${icon('chevron-right')}</button>` : ''}
+    </section>
+
+    ${canManage ? `<details class="av-pages">
+      <summary>${icon('layers')}Pages actives <span>${enabled.length} / ${TOGGLEABLE_FEATURES.length}</span>${icon('chevron')}</summary>
+      <p>${TOGGLEABLE_FEATURES.filter(item => enabled.includes(item.key)).map(item => _esc(item.label)).join(' · ') || 'Aucune page optionnelle.'}</p>
+      <button type="button" class="av-link-btn" ${manage} data-tab="pages">Configurer les pages ${icon('arrow-right')}</button>
+    </details>` : ''}
+    <footer class="av-end"><span>${_esc(_lastActivity(adv))}</span>
+      ${canLeave ? `<button type="button" class="av-link-btn is-danger" data-action="_advLeaveAsk" data-id="${id}">${icon('logout')}Quitter l’aventure</button>` : ''}
+    </footer>
+  </article>`;
+}
+
+function _selectAdventure(id, { detail = true, focus = false, refresh = false } = {}) {
+  const page = document.querySelector('#main-content > .av-page');
+  if (!page) return;
+  const adv = STATE.adventures.find(item => item.id === id);
+  _hub.selectedId = adv?.id || '';
+  page.classList.toggle('has-detail', !!adv && detail);
+  page.classList.toggle('has-results', !!adv);
+  const host = page.querySelector('.av-sheet');
+  const same = host.dataset.id === _hub.selectedId;
+  if (!same || refresh) {
+    const top = same ? host.scrollTop : 0;
+    const pagesOpen = same && host.querySelector('.av-pages')?.open;
+    host.dataset.id = _hub.selectedId;
+    host.innerHTML = _renderDetail(adv);
+    if (pagesOpen) host.querySelector('.av-pages')?.setAttribute('open', '');
+    host.scrollTop = top;
+  }
+  let selected;
+  for (const row of page.querySelectorAll('.av-row')) {
+    row.setAttribute('aria-pressed', String(row.dataset.id === id));
+    if (row.dataset.id === id) selected = row;
+  }
+  if (refresh && selected && !same && selected.getClientRects().length) {
+    const list = selected.parentElement;
+    const box = selected.getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    if (box.top < bounds.top || box.bottom > bounds.bottom) list.scrollTop += box.top - bounds.top;
+  }
+  if (!focus) return;
+  const mobile = page.querySelector('.av-back')?.getClientRects().length;
+  if (mobile && detail) {
+    window.scrollTo(0, 0);
+    page.querySelector('.av-back').focus({ preventScroll: true });
+  } else if (!detail && selected) {
+    selected.focus({ preventScroll: true });
+    selected.scrollIntoView({ block: 'nearest' });
+  }
+}
+
+function _updateDirectory({ route = false } = {}) {
+  const page = document.querySelector('#main-content > .av-page');
+  if (!page) return;
+  const adventures = STATE.adventures || [];
+  const solo = adventures.length === 1 && !_isArchived(adventures[0]);
+  page.classList.toggle('is-solo', solo);
+  if (solo) {
+    _hub.filter = 'all';
+    _hub.query = '';
+  }
+  const wanted = route && adventures.find(adv => adv.id === getRouteSub('aventures'));
+  let visible = _visibleAdventures(adventures);
+  // Seul un lien direct ou Retour/Avance peut lever un filtre. Un changement
+  // de filtre local ne doit jamais rouvrir le résultat qu'il vient d'exclure.
+  if (wanted && !visible.includes(wanted)) {
+    _hub.filter = _isArchived(wanted) ? 'archived' : 'all';
+    _hub.query = '';
+    visible = _visibleAdventures(adventures);
+  }
+  const input = page.querySelector('[data-input="_advSearch"]');
+  if (input.value !== _hub.query) input.value = _hub.query;
+  const counts = _counts(adventures);
+  for (const button of page.querySelectorAll('[data-action="_advFilter"]')) {
+    const key = button.dataset.filter;
+    button.setAttribute('aria-pressed', String(key === _hub.filter));
+    button.querySelector('span').textContent = counts[key];
+  }
+  const rows = page.querySelector('.av-rows');
+  const top = rows.scrollTop;
+  rows.innerHTML = _renderAdventureList(visible);
+  rows.scrollTop = route ? top : 0;
+  const selected = wanted || visible.find(adv => adv.id === _hub.selectedId) || visible[0];
+  _selectAdventure(selected?.id, { detail: !!wanted, refresh: route });
+  if (!wanted) setRouteSub('aventures', '', { replace: true });
 }
 
 async function renderAventuresPage() {
   const content = document.getElementById('main-content');
   if (!content) return;
+  const uid = STATE.user?.uid;
+  if (_hub.uid !== uid) {
+    Object.assign(_hub, { uid, query: '', filter: 'all', sort: 'recent', selectedId: '', invitations: null, invitationsPromise: null });
+    _manage.usersByAdventure.clear();
+  }
   await _ensureInvitations();
-  if (STATE.currentPage !== 'aventures' || !document.getElementById('main-content')) return;
-  const adventures = Array.isArray(STATE.adventures) ? STATE.adventures : [];
-  const routeId = getRouteSub('aventures');
-  const routeAdventure = routeId ? adventures.find(adv => adv.id === routeId) : null;
-  if (routeAdventure) {
-    _hub.selectedId = routeId;
-    _hub.detailClosed = false;
-  } else if (content.clientWidth > 0 && content.clientWidth <= 980) {
-    // En mode feuille mobile, ne pas masquer la liste dès son ouverture.
-    // Un lien explicite vers une campagne reste prioritaire.
-    _hub.detailClosed = true;
-  }
-  let visible = _visibleAdventures([...adventures]);
-  // Un lien direct ou Retour doit rouvrir sa campagne même si un ancien filtre
-  // local la masquait. Les filtres ne font volontairement pas partie de l'URL.
-  if (routeAdventure && !visible.some(adv => adv.id === routeId)) {
-    _hub.filter = _isArchived(routeAdventure) ? 'archived' : 'all';
-    _hub.query = '';
-    visible = _visibleAdventures([...adventures]);
-  }
-  if (!_hub.detailClosed && !visible.some(adv => adv.id === _hub.selectedId)) {
-    _hub.selectedId = visible.find(adv => adv.id === STATE.adventure?.id)?.id || visible[0]?.id || '';
-  }
-  if (!_hub.detailClosed && _hub.selectedId && routeId !== _hub.selectedId) {
-    setRouteSub('aventures', _hub.selectedId, { replace: true });
-  }
-  const selected = _hub.detailClosed ? null : (adventures.find(adv => adv.id === _hub.selectedId) || null);
-  content.innerHTML = '<div class="av-page">' +
-    '<header class="av-header"><div><span>Campagnes</span><h1>Aventures</h1></div><div class="av-header-actions">' +
-      '<button type="button" class="av-btn is-quiet" data-action="_advCreateFromBackup">Depuis un backup</button>' +
-      '<button type="button" class="av-btn is-primary" data-action="openCreateAdventureModal"><b>+</b> Nouvelle aventure</button>' +
-    '</div></header>' +
-    _renderInvitations() + _renderFilters(_counts(adventures)) +
-    '<div class="av-split"><main class="av-list-panel">' + _renderAdventureList(visible) + '</main>' + _renderDetail(selected) + '</div>' +
-  '</div>';
+  if (STATE.currentPage !== 'aventures' || uid !== STATE.user?.uid || !content.isConnected) return;
+  content.innerHTML = `<div class="av-page">
+    <header class="av-heading-bar">
+      ${_renderFilters(_counts(STATE.adventures || []))}
+      <div class="av-header-actions">
+        <button type="button" class="av-btn is-quiet av-inbox" data-action="_advRefreshInvitations" aria-label="Vérifier les invitations reçues" title="Vérifier les invitations reçues">${icon('mail')}<span>Invitations</span></button>
+        <button type="button" class="av-btn is-quiet" data-action="_advCreateFromBackup" title="Créer une aventure depuis une sauvegarde">${icon('download')}Importer</button>
+        <button type="button" class="av-btn is-primary" data-action="openCreateAdventureModal">${icon('plus')}Nouvelle aventure</button>
+      </div>
+    </header>
+    ${_renderInvitations()}
+    <div class="av-split">${_renderDirectory()}<div class="av-sheet"></div></div>
+  </div>`;
+  _updateDirectory({ route: true });
   _watchAgendaSession();
 }
 
+function _metaFields(adv) {
+  const edit = !!adv;
+  const prefix = edit ? 'adv-edit' : 'adv';
+  const color = edit ? _colorOf(adv) : FALLBACK_COLOR;
+  return `<div class="av-identity-fields">
+    <div class="av-preview" style="--adventure-color:${color}">
+      <span class="av-emblem is-large" aria-hidden="true">${edit ? _esc(_monogram(adv.nom)) : '?'}</span>
+      <div><strong>${_esc(adv?.nom || 'Nom de l’aventure')}</strong><small>${edit ? _members(adv).length + ' membre' + (_members(adv).length > 1 ? 's' : '') : _esc(STATE.profile?.pseudo || 'Créateur') + ' · MJ'}</small></div>
+    </div>
+    <label class="av-field"><span>Nom de l’aventure</span>
+      <input id="${prefix}-nom" value="${_esc(adv?.nom)}" maxlength="60" required placeholder="La Chute des Dieux" data-input="_advCreatePreview"${edit ? '' : ' data-modal-initial-focus'}>
+    </label>
+    <fieldset class="av-palette"><legend>Couleur de l’emblème</legend>${_colorButtons(prefix + '-color', color)}</fieldset>
+    <label class="av-field"><span>Description <small>Facultatif</small></span>
+      <textarea id="${prefix}-desc" rows="4" placeholder="Présente le cadre de la campagne à tes joueurs…">${_esc(adv?.description)}</textarea>
+    </label>
+  </div>`;
+}
+
+function _closeButton() {
+  return `<button type="button" class="av-close" data-action="_advClose" aria-label="Fermer">${icon('x')}</button>`;
+}
+
 function _renderCreateModal() {
-  const color = FALLBACK_COLOR;
-  openModal('Créer une aventure', '<div class="av-create-v3">' +
-    '<header class="av-modal-head"><div><span>Nouvelle campagne</span><h2>Créer une aventure</h2></div><button type="button" data-action="_advClose" aria-label="Fermer">Fermer</button></header>' +
-    '<div class="av-create-body">' +
-      '<div class="av-create-preview" style="--adventure-color:' + color + '">' +
-        '<span class="av-emblem" id="adv-create-emblem" style="--adventure-color:' + color + '">?</span>' +
-        '<div><strong id="adv-create-preview-name">Nom de l’aventure</strong><small>' + _esc(STATE.profile?.pseudo || 'Créateur') + ' · MJ</small></div>' +
-      '</div>' +
-      '<label class="av-field"><span>Nom</span><input id="adv-nom" data-input="_advCreatePreview" maxlength="60" placeholder="ex. La Chute des Dieux" data-modal-initial-focus></label>' +
-      '<div class="av-field"><span>Couleur de l’emblème</span>' + _colorButtons('adv-color', color) + '</div>' +
-      '<label class="av-field"><span>Description <small>optionnelle</small></span><textarea id="adv-desc" rows="4" placeholder="Ambiance, promesse, ton général…"></textarea></label>' +
-    '</div>' +
-    '<footer class="av-modal-footer"><button type="button" class="av-link-btn" data-action="_advCreateFromBackup">Depuis un backup</button><button type="button" class="av-link-btn" data-action="createDemoAdventure">Essayer la démo</button><div><button type="button" class="av-btn is-quiet" data-action="_advClose">Annuler</button><button type="button" class="av-btn is-primary" data-action="_doCreateAdventure">Créer</button></div></footer>' +
-  '</div>');
+  openModal('Créer une aventure', `<div class="av-create-v3" data-modal-draft-scope="adventure:create">
+    <header class="av-modal-head"><h2>Nouvelle aventure</h2>${_closeButton()}</header>
+    <div class="av-create-body">
+      ${_metaFields(null)}
+      <div class="av-alternatives">
+        <button type="button" class="av-link-btn" data-action="_advCreateFromBackup">${icon('download')}Importer un fichier</button>
+        <button type="button" class="av-link-btn" data-action="createDemoAdventure">${icon('dice')}Essayer la démo</button>
+      </div>
+    </div>
+    <footer class="av-modal-footer">
+      <button type="button" class="av-btn is-quiet" data-action="_advClose">Annuler</button>
+      <button type="submit" class="av-btn is-primary" data-action="_doCreateAdventure">Créer l’aventure</button>
+    </footer>
+  </div>`);
 }
 
 export function openCreateAdventureModal() {
@@ -528,9 +607,9 @@ async function _showCreatedAdventure(adv) {
     await pickAdventure(adv.id);
     return;
   }
-  await _refreshAdventures();
+
+  refreshAdventureBadge();
   _hub.selectedId = adv.id;
-  _hub.detailClosed = false;
   setRouteSub('aventures', adv.id);
   renderAventuresPage();
 }
@@ -538,10 +617,11 @@ async function _showCreatedAdventure(adv) {
 async function doCreateAdventure() {
   const nom = document.getElementById('adv-nom')?.value?.trim();
   const description = document.getElementById('adv-desc')?.value?.trim() || '';
-  const color = document.getElementById('adv-color')?.value || FALLBACK_COLOR;
+  const color = document.querySelector('input[name="adv-color"]:checked')?.value || FALLBACK_COLOR;
   if (!nom) {
     showNotif('Donne un nom à ton aventure.', 'error');
-    return;
+    document.getElementById('adv-nom')?.focus();
+    return false;
   }
   try {
     const adv = await createAdventure({ nom, emoji: '', description, color });
@@ -550,6 +630,7 @@ async function doCreateAdventure() {
     await _showCreatedAdventure(adv);
   } catch (error) {
     showNotif(error.message || 'Erreur lors de la création.', 'error');
+    return false;
   }
 }
 
@@ -582,7 +663,7 @@ function _manageContext(adv, allUsers) {
   const absorbed = new Set(Object.keys(adv.accountRelinks || {}));
   const memberSet = new Set(members);
   const charCount = new Map();
-  (STATE.characters || []).forEach(char => {
+  (adv.id === STATE.adventure?.id ? STATE.characters || [] : []).forEach(char => {
     if (char?.uid) charCount.set(char.uid, (charCount.get(char.uid) || 0) + 1);
   });
   const emailByUid = new Map();
@@ -610,136 +691,247 @@ function _manageContext(adv, allUsers) {
 }
 
 function _managePresentation(adv) {
-  const color = _colorOf(adv);
-  return '<section class="av-manage-pane">' +
-    '<div class="av-manage-preview" style="--adventure-color:' + _esc(color) + '">' + _emblem(adv) +
-      '<div><strong id="adv-edit-preview-name">' + _esc(adv.nom || 'Aventure sans nom') + '</strong><small>' + _members(adv).length + ' membres</small></div>' +
-    '</div>' +
-    '<label class="av-field"><span>Nom</span><input id="adv-edit-nom" value="' + _esc(adv.nom || '') + '" maxlength="60" data-input="_advEditPreview"></label>' +
-    '<div class="av-field"><span>Couleur de l’emblème</span>' + _colorButtons('adv-edit-color', color) + '</div>' +
-    '<label class="av-field"><span>Description</span><textarea id="adv-edit-desc" rows="5">' + _esc(adv.description || '') + '</textarea></label>' +
-    '<div class="av-pane-actions"><button type="button" class="av-btn is-primary" data-action="_advSaveMeta" data-id="' + _esc(adv.id) + '">Enregistrer</button></div>' +
-  '</section>';
+  return `<h3>Identité de l’aventure</h3>
+    ${_metaFields(adv)}
+    <div class="av-pane-actions">
+      <button type="button" class="av-btn is-primary" data-action="_advSaveMeta" data-id="${_esc(adv.id)}">Enregistrer</button>
+    </div>`;
 }
 
 function _inviteLinkBlock(adv) {
   const link = activeInviteLink(adv);
   const id = _esc(adv.id);
-  if (!link) {
-    return '<div class="av-invite-form av-invite-link"><button type="button" class="av-btn is-secondary" data-action="_advLinkCreate" data-id="' + id + '">Créer un lien d’invitation</button>' +
-      '<small>Valable ' + INVITE_LINK_DAYS + ' jours. À envoyer à tes joueurs, sans saisir leurs adresses.</small></div>';
-  }
-  const until = new Date(link.until).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  return '<div class="av-invite-form av-invite-link"><label class="av-field"><span>Lien d’invitation</span><div>' +
-      '<input readonly id="adv-invite-link" value="' + _esc(inviteLinkUrl(adv.id, link.token)) + '">' +
-      '<button type="button" class="av-btn is-primary" data-action="_advLinkCopy">Copier</button></div></label>' +
-    '<small>Toute personne qui a ce lien peut rejoindre l’aventure jusqu’au ' + _esc(until) + '. ' +
-      '<button type="button" class="av-link-btn" data-action="_advLinkDisable" data-id="' + id + '">Désactiver le lien</button></small></div>';
+  if (!link) return `<div class="av-link-line">
+    <button type="button" class="av-link-btn" data-action="_advLinkCreate" data-id="${id}">${icon('arrow-up-right')}Créer un lien d’invitation</button>
+    <small>Valable ${INVITE_LINK_DAYS} jours</small>
+  </div>`;
+  const until = new Date(link.until).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  return `<div class="av-invite-field">
+    <input readonly data-no-draft aria-label="Lien d’invitation" id="adv-invite-link" value="${_esc(inviteLinkUrl(adv.id, link.token))}">
+    <button type="button" class="av-btn" data-action="_advLinkCopy">${icon('copy')}Copier</button>
+  </div>
+  <div class="av-link-line"><small>Toute personne qui a ce lien peut rejoindre l’aventure jusqu’au ${_esc(until)}.</small>
+    <button type="button" class="av-link-btn is-danger" data-action="_advLinkDisable" data-id="${id}">Désactiver</button>
+  </div>`;
 }
 
-function _manageMembers(adv, context) {
-  const memberRows = context.members.map(uid => {
+function _memberRows(adv, context) {
+  return context.members.map(uid => {
     const creator = uid === adv.createdBy;
     const admin = context.admins.includes(uid);
     const replacement = context.replacementFor(uid);
-    return '<div class="av-manage-member">' + _avatar(adv, uid) +
-      '<div><strong>' + _esc(_nameOf(adv, uid)) + '</strong><small>' + (creator ? 'Créateur' : (admin ? 'MJ' : 'Joueur')) + '</small></div>' +
-      '<div class="av-member-buttons">' +
-        (replacement && !creator ? '<button type="button" data-action="_advRelink" data-adv-id="' + _esc(adv.id) + '" data-old-uid="' + _esc(uid) + '" data-new-uid="' + _esc(replacement) + '">Réassocier</button>' : '') +
-        (!admin && !creator ? '<button type="button" data-action="_advPromote" data-adv-id="' + _esc(adv.id) + '" data-uid="' + _esc(uid) + '">Nommer MJ</button>' : '') +
-        (!creator ? '<button type="button" class="is-danger" data-action="_advRemove" data-adv-id="' + _esc(adv.id) + '" data-uid="' + _esc(uid) + '">Retirer</button>' : '') +
-      '</div></div>';
+    const attrs = `data-adv-id="${_esc(adv.id)}" data-uid="${_esc(uid)}"`;
+    const name = _esc(_nameOf(adv, uid));
+    return `<div class="av-manage-member">
+      ${_memberInfo(adv, uid)}
+      <div class="av-member-buttons">
+        ${replacement && !creator ? `<button type="button" class="av-btn" data-action="_advRelink" data-adv-id="${_esc(adv.id)}" data-old-uid="${_esc(uid)}" data-new-uid="${_esc(replacement)}">Réassocier</button>` : ''}
+        ${!admin && !creator ? `<button type="button" class="av-btn" data-action="_advPromote" ${attrs} aria-label="Nommer ${name} MJ">Nommer MJ</button>` : ''}
+        ${!creator && uid !== STATE.user?.uid ? `<button type="button" class="av-close is-danger" data-action="_advRemove" ${attrs} title="Retirer ${name}" aria-label="Retirer ${name}">${icon('trash')}</button>` : ''}
+      </div>
+    </div>`;
   }).join('');
-  const pending = _pendingEmails(adv);
-  return '<section class="av-manage-pane">' +
-    '<div class="av-pane-title"><div><span>Membres</span><h3>Accès à l’aventure</h3></div><b>' + context.members.length + '</b></div>' +
-    '<div class="av-members-list">' + (memberRows || '<p class="av-muted">Aucun membre.</p>') + '</div>' +
-    '<div class="av-invite-form"><label class="av-field"><span>Inviter par email</span><div><input type="email" id="adv-invite-email" placeholder="email@exemple.com" inputmode="email" autocomplete="email"><button type="button" class="av-btn is-primary" data-action="_advInvite" data-id="' + _esc(adv.id) + '">Inviter</button></div></label></div>' +
-    _inviteLinkBlock(adv) +
-    (pending.length ? '<div class="av-pending-list"><h4>Invitations en attente</h4>' + pending.map(email =>
-      '<div><span>' + _esc(email) + '</span><button type="button" data-action="_advCancelInvite" data-adv-id="' + _esc(adv.id) + '" data-email="' + _esc(email) + '">Annuler</button></div>'
-    ).join('') + '</div>' : '') +
-  '</section>';
 }
 
+function _manageMembers(adv) {
+  const id = _esc(adv.id);
+  const pending = _pendingEmails(adv);
+  const context = _manageContext(adv, _manage.usersByAdventure.get(adv.id) || []);
+  return `<h3>Inviter à la table</h3>
+    <div class="av-invite-field">
+      <input type="email" required data-no-dirty-guard id="adv-invite-email" aria-label="Adresse e-mail" placeholder="joueur@exemple.fr" inputmode="email" autocomplete="off">
+      <button type="button" class="av-btn is-primary" data-action="_advInvite" data-id="${id}">${icon('mail')}Inviter</button>
+    </div>
+    ${_inviteLinkBlock(adv)}
+    ${pending.length ? `<details class="av-pending-list"><summary>${icon('chevron')}Invitations en attente (${pending.length})</summary>
+      ${pending.map(email => `<div><span>${_esc(email)}</span>
+        <button type="button" class="av-link-btn is-danger" data-action="_advCancelInvite" data-adv-id="${id}" data-email="${_esc(email)}">Annuler</button></div>`).join('')}
+    </details>` : ''}
+    <div class="av-section-head">
+      <h3>Membres <span>${context.members.length}</span></h3>
+      ${context.members.length > 5 ? `<label class="av-search">${icon('search')}<input type="search" aria-label="Filtrer les membres" placeholder="Filtrer…" data-input="_advMemberSearch"></label>` : ''}
+    </div>
+    <div class="av-members-list">${_memberRows(adv, context)}<p class="av-no-member" role="status">Aucun membre trouvé.</p></div>
+    ${STATE.isSuperAdmin ? `<div class="av-relink">
+      ${_manage.usersByAdventure.has(adv.id) ? '<small>Comptes vérifiés. Les doublons détectés peuvent être réassociés.</small>' :
+        `<button type="button" class="av-link-btn" data-action="_advCheckAccounts" data-id="${id}">Vérifier les comptes en double</button>`}
+    </div>` : ''}`;
+}
+
+const FEATURE_ICONS = {
+  characters: 'user', story: 'book', agenda: 'calendar', bestiaire: 'paw', shop: 'bag',
+  collection: 'layers', achievements: 'trophy', map: 'map', world: 'globe', diapo: 'layers',
+  npcs: 'users', players: 'swords', bastion: 'castle', recettes: 'scroll', vtt: 'dice', statistiques: 'chart',
+};
+
 function _managePages(adv) {
-  const enabled = new Set(enabledFeaturesOf(adv));
-  return '<section class="av-manage-pane">' +
-    '<div class="av-pane-title"><div><span>Pages</span><h3>Fonctionnalités actives</h3></div><b>' + enabled.size + '</b></div>' +
-    '<p class="av-pane-intro">Choisis les sections accessibles dans cette aventure. Chaque changement est enregistré immédiatement.</p>' +
-    '<div class="av-feature-grid">' + TOGGLEABLE_FEATURES.map(feature => {
-      const locked = isPremiumFeature(feature.key) && !isFeatureAllowedByPlan(feature.key, STATE.profile, adv);
-      return '<button type="button" class="av-feature-toggle' + (enabled.has(feature.key) ? ' is-on' : '') + (locked ? ' is-premium-locked' : '') + '" data-action="_advToggleFeature" data-adv-id="' + _esc(adv.id) + '" data-feature="' + feature.key + '" aria-pressed="' + enabled.has(feature.key) + '"' + (locked ? ' aria-disabled="true"' : '') + '>' +
-        '<span class="av-feature-mark">' + _esc(String(feature.label || feature.key).charAt(0)) + '</span><strong>' + _esc(feature.label) + '</strong>' +
-        (locked ? '<small>Premium</small>' : '') + '<i aria-hidden="true"></i>' +
-      '</button>';
-    }).join('') + '</div></section>';
+  const enabled = new Set(_enabledPages(adv));
+  const controls = TOGGLEABLE_FEATURES.map(feature => {
+    const locked = !isFeatureAllowedByPlan(feature.key, STATE.profile, adv);
+    const on = !locked && enabled.has(feature.key);
+    return `<button type="button" class="av-feature-toggle${on ? ' is-on' : ''}" data-action="_advToggleFeature" data-adv-id="${_esc(adv.id)}" data-feature="${feature.key}" aria-pressed="${on}"${locked ? ' aria-disabled="true"' : ''}>
+      ${icon(FEATURE_ICONS[feature.key])}<span>${_esc(feature.label)}</span>
+      ${locked ? `<small>${icon('lock')}Premium</small>` : '<i aria-hidden="true"></i>'}
+    </button>`;
+  }).join('');
+  return `<h3>Pages de l’aventure</h3>
+    <p>Choisis les pages accessibles au groupe. <span class="av-page-status" role="status">${_manage.pageEdits.has(adv.id) ? 'Enregistrement…' : 'Enregistrement automatique.'}</span></p>
+    <div class="av-feature-grid">${controls}</div>`;
 }
 
 function _manageBackup(adv) {
   const locked = !hasAdventurePremiumAccess(adv);
-  return '<section class="av-manage-pane">' +
-    '<div class="av-pane-title"><div><span>Sauvegarde</span><h3>Backup JSON</h3></div></div>' +
-    '<p class="av-pane-intro">Exporte une copie de la campagne (réactions et commentaires des hauts-faits seulement si tu coches la case) ou restaure les données d’une sauvegarde existante.</p>' +
-    '<div class="av-backup-cards">' +
-      '<article><strong>Exporter la campagne</strong><p>Crée un fichier JSON contenant les documents de l’aventure.</p>' +
-        '<label class="av-backup-option"><input type="checkbox" id="adv-export-discussions"' + (locked ? ' disabled' : '') + '> Inclure les réactions et commentaires des hauts-faits <small>(≈ 3 lectures par haut-fait)</small></label>' +
-        '<button type="button" class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advExport" data-id="' + _esc(adv.id) + '">' + (locked ? 'Premium requis' : 'Exporter') + '</button></article>' +
-      '<article><strong>Restaurer un backup</strong><p>Réécrit les documents présents dans le fichier sans supprimer les autres.</p><button type="button" class="av-btn' + (locked ? ' is-locked' : '') + '" data-action="_advImport" data-id="' + _esc(adv.id) + '">' + (locked ? 'Premium requis' : 'Restaurer') + '</button></article>' +
-    '</div></section>';
+  const control = (action, label) => `<button type="button" class="av-btn" data-action="${action}" data-id="${_esc(adv.id)}"${locked ? ' disabled' : ''}>${label}</button>`;
+  return `<h3>Sauvegardes</h3>
+    ${locked ? `<p class="av-lock">${icon('lock')}L’export et la restauration nécessitent une aventure Premium.</p>` : ''}
+    <div class="av-setting">
+      <div><h4>Exporter la campagne</h4>
+        <p>Télécharge les données de l’aventure dans un fichier JSON.</p>
+        <label class="av-option"><input type="checkbox" data-no-dirty-guard id="adv-export-discussions"${locked ? ' disabled' : ''}>
+          <span>Inclure les réactions et commentaires des hauts-faits<small>Environ 3 lectures supplémentaires par haut-fait.</small></span>
+        </label>
+      </div>
+      ${control('_advExport', 'Exporter')}
+    </div>
+    <div class="av-setting">
+      <div><h4>Restaurer une sauvegarde</h4>
+        <p>Le fichier remplace les données correspondantes. Les autres sont conservées. Tu pourras vérifier avant de confirmer.</p>
+      </div>
+      ${control('_advImport', 'Restaurer')}
+    </div>`;
 }
 
 function _manageDanger(adv) {
-  return '<section class="av-manage-pane">' +
-    '<div class="av-pane-title"><div><span>Zone sensible</span><h3>Archivage et suppression</h3></div></div>' +
-    '<div class="av-danger-card"><div><strong>' + (_isArchived(adv) ? 'Réactiver l’aventure' : 'Archiver l’aventure') + '</strong><p>' + (_isArchived(adv) ? 'L’aventure réapparaîtra dans la liste principale.' : 'L’aventure reste accessible depuis le filtre Archivées.') + '</p></div><button type="button" class="av-btn" data-action="_advArchive" data-id="' + _esc(adv.id) + '">' + (_isArchived(adv) ? 'Réactiver' : 'Archiver') + '</button></div>' +
-    (STATE.isSuperAdmin ? '<div class="av-danger-card is-destructive"><div><strong>Supprimer définitivement</strong><p>Saisis exactement le nom de l’aventure pour confirmer.</p><input id="adv-delete-name" placeholder="' + _esc(adv.nom || '') + '"></div><button type="button" class="av-btn is-danger" data-action="_advDelete" data-id="' + _esc(adv.id) + '">Supprimer</button></div>' : '') +
-  '</section>';
+  const archived = _isArchived(adv);
+  return `<h3>Archivage${STATE.isSuperAdmin ? ' et suppression' : ''}</h3>
+    <div class="av-setting">
+      <div><h4>${archived ? 'Réactiver' : 'Archiver'} l’aventure</h4>
+        <p>${archived ? 'L’aventure réapparaîtra dans la liste principale.' : 'L’aventure sera rangée dans « Archivées ». Tu pourras la réactiver ici, sans perdre son contenu.'}</p>
+      </div>
+      <button type="button" class="av-btn" data-action="_advArchive" data-id="${_esc(adv.id)}">${archived ? 'Réactiver' : 'Archiver'}</button>
+    </div>
+    ${STATE.isSuperAdmin ? `<div class="av-setting is-destructive">
+      <div><h4>Supprimer définitivement</h4>
+        <p>Cette action est irréversible pour tous les membres.</p>
+        <label class="av-field"><span>Recopie « ${_esc(adv.nom)} » pour confirmer.</span>
+          <input id="adv-delete-name" autocomplete="off" data-no-dirty-guard data-input="_advVerifyDelete"></label>
+      </div>
+      <button type="button" class="av-btn is-danger" data-action="_advDelete" data-id="${_esc(adv.id)}" disabled>Supprimer</button>
+    </div>` : ''}`;
 }
 
-function _renderManageModal(adv, allUsers) {
-  const context = _manageContext(adv, allUsers);
-  let pane = _managePresentation(adv);
-  if (_manage.tab === 'members') pane = _manageMembers(adv, context);
-  if (_manage.tab === 'pages') pane = _managePages(adv);
-  if (_manage.tab === 'backup') pane = _manageBackup(adv);
-  if (_manage.tab === 'danger') pane = _manageDanger(adv);
-  const body = '<div class="adv-manage-v3">' +
-    '<header class="av-modal-head is-manage">' + _emblem(adv, 'is-small') + '<div><span>Gérer</span><h2>' + _esc(adv.nom || 'Aventure sans nom') + '</h2></div><button type="button" data-action="_advClose" aria-label="Fermer">Fermer</button></header>' +
-    '<div class="av-manage-layout"><nav>' + MANAGE_TABS.map(([key, label]) => {
-      const count = key === 'members' ? context.members.length : (key === 'pages' ? enabledFeaturesOf(adv).length : '');
-      return '<button type="button" class="' + (_manage.tab === key ? 'is-active' : '') + (key === 'danger' ? ' is-danger' : '') + '" data-action="_advManageTab" data-tab="' + key + '">' + label + (count !== '' ? '<span>' + count + '</span>' : '') + '</button>';
-    }).join('') + '</nav><main>' + pane + '</main></div></div>';
-  openModal('Gérer ' + (adv.nom || 'l’aventure'), body);
+// Une fenêtre unique : passer d’une section à l’autre conserve les saisies et le défilement.
+function _manageTab(tab) {
+  const root = document.querySelector('#modal-body .adv-manage-v3');
+  if (!root || !MANAGE_TABS.some(([key]) => key === tab)) return;
+  for (const button of root.querySelectorAll('[data-tab]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
+  }
+  for (const pane of root.querySelectorAll('[data-pane]')) {
+    pane.hidden = pane.dataset.pane !== tab;
+  }
 }
 
-export async function openManageAdventureModal(adventureId, tab = 'presentation') {
+function _managePane(key, adv) {
+  return { presentation: _managePresentation, members: _manageMembers, pages: _managePages,
+    backup: _manageBackup, danger: _manageDanger }[key](adv);
+}
+
+export function openManageAdventureModal(adventureId, tab = 'presentation') {
   const adv = STATE.adventures.find(item => item.id === adventureId);
   if (!adv || !_canManage(adv)) return;
-  _manage.id = adventureId;
-  _manage.tab = tab;
-  if (STATE.isSuperAdmin && !_manage.usersByAdventure.has(adventureId)) {
-    _manage.usersByAdventure.set(adventureId, await loadAllUsers(adv));
+  if (!MANAGE_TABS.some(([key]) => key === tab)) tab = 'presentation';
+  const name = adv.nom || 'Aventure sans nom';
+  const id = _esc(adventureId);
+  const counts = { members: _members(adv).length, pages: _enabledPages(adv).length };
+  const nav = MANAGE_TABS.map(([key, label, glyph]) => `<button type="button" data-action="_advManageTab" data-tab="${key}" aria-controls="av-pane-${key}" aria-pressed="${key === tab}">
+    ${icon(glyph)}<span>${label}</span>${key in counts ? `<small>${counts[key]}</small>` : ''}
+  </button>`).join('');
+  const panes = MANAGE_TABS.map(([key, label]) => `<section class="av-manage-pane" data-pane="${key}" id="av-pane-${key}" aria-label="${label}"${key === tab ? '' : ' hidden'}>${_managePane(key, adv)}</section>`).join('');
+  openModal('Gérer ' + name, `<div class="adv-manage-v3" data-id="${id}" data-modal-draft-scope="adventure:edit:${id}">
+    <header class="av-modal-head">${_emblem(adv)}
+      <div><small>Gestion de l’aventure</small><h2 title="${_esc(name)}">${_esc(name)}</h2></div>
+      ${_closeButton()}
+    </header>
+    <div class="av-manage-layout">
+      <nav aria-label="Gestion de l’aventure">${nav}</nav>
+      ${panes}
+    </div>
+  </div>`);
+}
+
+function _filterMembers(input) {
+  const query = adventureSearchKey(input.value);
+  const pane = input.closest('.av-manage-pane');
+  for (const row of pane.querySelectorAll('.av-manage-member')) {
+    row.hidden = !adventureSearchKey(row.querySelector('.av-member-name').textContent).includes(query);
   }
-  _renderManageModal(adv, _manage.usersByAdventure.get(adventureId) || []);
+}
+
+// Après une écriture, n’actualiser que la partie concernée. Ne jamais rouvrir
+// une fenêtre fermée entre-temps ni remplacer celle d’une autre aventure.
+function _refreshPane(id, key) {
+  const root = document.querySelector('#modal-body .adv-manage-v3');
+  const adv = STATE.adventures.find(item => item.id === id);
+  if (!adv || !_canManage(adv)) return;
+  if (root?.dataset.id === id && root.closest('.show')) {
+    const pane = root.querySelector(`[data-pane="${key}"]`);
+    const top = pane.scrollTop;
+    const search = pane.querySelector('input[type="search"]')?.value || '';
+    const pending = pane.querySelector('details')?.open;
+    const email = pane.querySelector('#adv-invite-email')?.value || '';
+    pane.innerHTML = _managePane(key, adv);
+    if (key === 'members') {
+      root.querySelector('[data-tab="members"] small').textContent = _members(adv).length;
+      const field = pane.querySelector('input[type="search"]');
+      if (field && search) {
+        field.value = search;
+        _filterMembers(field);
+      }
+      if (pending) pane.querySelector('details')?.setAttribute('open', '');
+      pane.querySelector('#adv-invite-email').value = email;
+    } else if (key === 'presentation') {
+      root.querySelector('.av-modal-head .av-emblem').outerHTML = _emblem(adv);
+      const title = root.querySelector('.av-modal-head h2');
+      title.textContent = title.title = adv.nom;
+      document.getElementById('modal-title').dataset.title = 'Gérer ' + adv.nom;
+      document.getElementById('modal-title-text').textContent = 'Gérer ' + adv.nom;
+      root.querySelector('[data-pane="danger"]').innerHTML = _manageDanger(adv);
+    }
+    pane.scrollTop = top;
+  }
+  _updateDirectory({ route: true });
+}
+
+function _verifyDelete(input) {
+  const root = input.closest('.adv-manage-v3');
+  const adv = STATE.adventures.find(item => item.id === root.dataset.id);
+  root.querySelector('[data-action="_advDelete"]').disabled = !input.value.trim() || input.value.trim() !== adv?.nom?.trim();
+}
+
+function _previewName(input) {
+  const preview = input.closest('.av-identity-fields').querySelector('.av-preview');
+  preview.querySelector('strong').textContent = input.value.trim() || 'Nom de l’aventure';
+  preview.querySelector('.av-emblem').textContent = _monogram(input.value);
 }
 
 async function saveAdventureMeta(advId) {
   const nom = document.getElementById('adv-edit-nom')?.value?.trim();
   const description = document.getElementById('adv-edit-desc')?.value?.trim() || '';
-  const color = document.getElementById('adv-edit-color')?.value || FALLBACK_COLOR;
+  const color = document.querySelector('input[name="adv-edit-color"]:checked')?.value || FALLBACK_COLOR;
   if (!nom) {
     showNotif('Le nom ne peut pas être vide.', 'error');
-    return;
+    document.getElementById('adv-edit-nom')?.focus();
+    return false;
   }
   try {
     await updateAdventureMeta(advId, { nom, description, color });
-    await _refreshAdventures();
+    refreshAdventureBadge();
     showNotif('Aventure mise à jour.', 'success');
-    openManageAdventureModal(advId, 'presentation');
-    renderAventuresPage();
+    _refreshPane(advId, 'presentation');
   } catch (error) {
     showNotif(error.message || 'Échec de la modification.', 'error');
+    return false;
   }
 }
 
@@ -748,11 +940,10 @@ async function archiveAdventure(advId) {
   if (!adv) return;
   try {
     await updateAdventureMeta(advId, { status: _isArchived(adv) ? 'active' : 'archived' });
-    await _refreshAdventures();
+    refreshAdventureBadge();
     closeModal();
     _hub.filter = _isArchived(adv) ? 'all' : 'archived';
     _hub.selectedId = advId;
-    _hub.detailClosed = false;
     setRouteSub('aventures', advId, { replace: true });
     showNotif(_isArchived(adv) ? 'Aventure réactivée.' : 'Aventure archivée.', 'success');
     renderAventuresPage();
@@ -767,11 +958,8 @@ async function acceptHubInvitation(id) {
   try {
     const joined = await acceptInvitation(invitation);
     _hub.invitations = (_hub.invitations || []).filter(item => item.id !== id);
-    _hub.selectedId = id;
-    localStorage.setItem('jdr-last-adventure', id);
-    if (!await selectAdventure(joined)) return;
-    showNotif('Invitation acceptée.', 'success');
-    await navigate('dashboard');
+    const { pickAdventure } = await import('../core/init.js');
+    if (await pickAdventure(joined.id)) showNotif('Invitation acceptée.', 'success');
   } catch (error) {
     showNotif(error.message || 'Impossible d’accepter cette invitation.', 'error');
   }
@@ -784,7 +972,8 @@ async function declineHubInvitation(id) {
     await declineInvitation(invitation);
     _hub.invitations = (_hub.invitations || []).filter(item => item.id !== id);
     showNotif('Invitation refusée.', 'success');
-    renderAventuresPage();
+    const section = document.querySelector('.av-page .av-invitations');
+    if (section) section.outerHTML = _renderInvitations();
   } catch (error) {
     showNotif(error.message || 'Impossible de refuser cette invitation.', 'error');
   }
@@ -931,8 +1120,7 @@ async function leaveAdventure(advId) {
     }
     await removeSelfFromAdventure(advId);
     unwatchAll();
-    const adventures = await _refreshAdventures();
-    _hub.leaveId = '';
+    const adventures = STATE.adventures;
     showNotif('Tu as quitté « ' + adv.nom + ' ».', 'success');
     const { showAdventurePicker } = await import('../core/layout.js');
     showAdventurePicker(adventures);
@@ -945,17 +1133,19 @@ async function leaveAdventure(advId) {
 async function deleteAdventureAndRefresh(advId) {
   const adv = STATE.adventures.find(item => item.id === advId);
   const typed = document.getElementById('adv-delete-name')?.value?.trim();
-  if (!adv || typed !== String(adv.nom || '').trim()) {
+  if (!STATE.isSuperAdmin || !adv || !typed || typed !== String(adv.nom || '').trim()) {
     showNotif('Saisis exactement le nom de l’aventure.', 'error');
     return;
   }
   try {
     await deleteAdventure(advId);
     closeModal();
+    refreshAdventureBadge();
     showNotif('Aventure supprimée.', 'success');
-    if (!STATE.adventures.length) {
+    if (!STATE.adventure || !STATE.adventures.length) {
+      unwatchAll();
       const { showAdventurePicker } = await import('../core/layout.js');
-      showAdventurePicker([]);
+      showAdventurePicker(STATE.adventures);
       return;
     }
     _hub.selectedId = STATE.adventure?.id || STATE.adventures[0]?.id || '';
@@ -975,9 +1165,10 @@ async function inviteAdventurePlayer(advId) {
   }
   try {
     await inviteByEmail(advId, email);
-    await _refreshAdventures();
+    if (input.value.trim() === email) input.value = '';
+
     showNotif('Invitation envoyée à ' + email + '.', 'success');
-    openManageAdventureModal(advId, 'members');
+    _refreshPane(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec de l’invitation.', 'error');
   }
@@ -986,9 +1177,8 @@ async function inviteAdventurePlayer(advId) {
 async function changeInviteLink(advId, change, message) {
   try {
     await change(advId);
-    await _refreshAdventures();
     showNotif(message, 'success');
-    openManageAdventureModal(advId, 'members');
+    _refreshPane(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec de la modification du lien.', 'error');
   }
@@ -1005,35 +1195,66 @@ async function copyInviteLink() {
   }
 }
 
-async function toggleAdventureFeature(button) {
-  const advId = button.dataset.advId;
-  const feature = button.dataset.feature;
-  const adv = STATE.adventures.find(item => item.id === advId) || STATE.adventure;
+function _showPageSelection(adv, status) {
+  const root = document.querySelector('#modal-body .adv-manage-v3');
+  if (root?.dataset.id !== adv.id) return;
+  const keys = _enabledPages(adv);
+  root.querySelector('[data-tab="pages"] small').textContent = keys.length;
+  root.querySelector('.av-page-status').textContent = status;
+  for (const button of root.querySelectorAll('.av-feature-toggle')) {
+    const on = keys.includes(button.dataset.feature);
+    button.classList.toggle('is-on', on);
+    button.setAttribute('aria-pressed', String(on));
+  }
+}
+
+// Ne jamais lancer deux écritures concurrentes de la liste complète. Si le MJ
+// continue à cliquer, le prochain envoi regroupe tous les choix intermédiaires.
+async function _savePageSelection(id, edit) {
+  let failed = false;
+  try {
+    let sent;
+    do {
+      sent = edit.keys;
+      await setAdventureFeatures(id, sent);
+      if (_manage.pageEdits.get(id) !== edit) return;
+    } while (edit.keys !== sent);
+  } catch (error) {
+    if (_manage.pageEdits.get(id) !== edit) return;
+    failed = true;
+    showNotif(error.message || 'Échec de la modification.', 'error');
+  }
+  _manage.pageEdits.delete(id);
+  const adv = STATE.adventures.find(item => item.id === id);
+  if (!adv) return;
+  _showPageSelection(adv, failed ? 'Échec : dernier réglage enregistré rétabli.' : 'Enregistré.');
+  if (STATE.adventure?.id === id) applyFeatureVisibility();
+  _updateDirectory({ route: true });
+}
+
+function toggleAdventureFeature(button) {
+  const { advId, feature } = button.dataset;
+  const adv = STATE.adventures.find(item => item.id === advId);
+  if (!adv || !_canManage(adv)) return;
   if (isPremiumFeature(feature) && !isFeatureAllowedByPlan(feature, STATE.profile, adv)) {
     showNotif('Cette page est réservée aux aventures Premium.', 'info');
     return;
   }
-  const on = button.classList.toggle('is-on');
-  button.setAttribute('aria-pressed', String(on));
-  const keys = [...document.querySelectorAll('.av-feature-toggle.is-on[data-feature]')].map(item => item.dataset.feature);
-  try {
-    await setAdventureFeatures(advId, keys);
-    await _refreshAdventures();
-    const { applyFeatureVisibility } = await import('../core/layout.js');
-    applyFeatureVisibility();
-  } catch (error) {
-    button.classList.toggle('is-on');
-    button.setAttribute('aria-pressed', String(!on));
-    showNotif(error.message || 'Échec de la modification.', 'error');
-  }
+  const pending = _manage.pageEdits.get(advId);
+  const edit = pending || {};
+  const keys = _enabledPages(adv);
+  edit.keys = keys.includes(feature) ? keys.filter(key => key !== feature) : [...keys, feature];
+  _manage.pageEdits.set(advId, edit);
+  _showPageSelection(adv, 'Enregistrement…');
+  if (!pending) void _savePageSelection(advId, edit);
 }
 
 async function cancelAdventureInvite(advId, email) {
   try {
     await cancelInvite(advId, email);
-    await _refreshAdventures();
+
     showNotif('Invitation annulée.', 'success');
-    openManageAdventureModal(advId, 'members');
+    _refreshPane(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec de l’annulation.', 'error');
   }
@@ -1041,11 +1262,17 @@ async function cancelAdventureInvite(advId, email) {
 
 async function removeAdventurePlayer(advId, uid) {
   try {
-    const hadLink = !!activeInviteLink(STATE.adventures.find(a => a.id === advId));
+    const adv = STATE.adventures.find(a => a.id === advId);
+    if (!adv || uid === STATE.user?.uid || uid === adv.createdBy) return;
+    const hadLink = !!activeInviteLink(adv);
+    const ok = await confirmModal('Retirer <strong>' + _esc(_nameOf(adv, uid)) + '</strong> de cette aventure ?' +
+      (hadLink ? '<br>Le lien d’invitation sera également désactivé.' : ''),
+    { title: 'Retirer un membre', confirmLabel: 'Retirer', danger: true, icon: '' });
+    if (!ok) return;
     await removePlayerFromAdventure(advId, uid);
-    await _refreshAdventures();
+
     showNotif(hadLink ? 'Joueur retiré. Le lien d’invitation est désactivé.' : 'Joueur retiré.', 'success');
-    openManageAdventureModal(advId, 'members');
+    _refreshPane(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec du retrait.', 'error');
   }
@@ -1053,10 +1280,13 @@ async function removeAdventurePlayer(advId, uid) {
 
 async function promoteAdventurePlayer(advId, uid) {
   try {
+    const adv = STATE.adventures.find(item => item.id === advId);
+    if (!adv || !await confirmModal('<strong>' + _esc(_nameOf(adv, uid)) + '</strong> aura accès aux réglages de l’aventure et aux informations réservées au MJ.',
+      { title: 'Nommer maître du jeu ?', confirmLabel: 'Nommer MJ', danger: false, icon: '' })) return;
     await promoteToAdmin(advId, uid);
-    await _refreshAdventures();
+
     showNotif('Joueur nommé MJ.', 'success');
-    openManageAdventureModal(advId, 'members');
+    _refreshPane(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec de la promotion.', 'error');
   }
@@ -1071,9 +1301,9 @@ async function relinkAdventurePlayer(advId, oldUid, newUid) {
   if (!ok) return;
   try {
     const result = await relinkPlayerAccount(advId, oldUid, newUid);
-    await _refreshAdventures();
+
     showNotif('Compte réassocié — ' + result.migrated + ' personnage(s) transféré(s).', 'success');
-    openManageAdventureModal(advId, 'members');
+    _refreshPane(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec de la réassociation.', 'error');
   }
@@ -1083,101 +1313,102 @@ import PAGES from './pages.js';
 import { localDayKey } from '../shared/format.js';
 PAGES.aventures = renderAventuresPage;
 
-document.addEventListener('app:page-changed', (event) => {
-  if (event.detail?.page !== 'aventures') _hub.agendaWatchMounted = false;
+document.addEventListener('app:modal-draft-restored', () => {
+  if (document.querySelector('#modal-body .adv-manage-v3')) _manageTab('presentation');
+});
+
+document.addEventListener('app:session-releasing', () => {
+  _hub.uid = null;
+  _hub.invitations = null;
+  _hub.invitationsPromise = null;
+  _manage.usersByAdventure.clear();
+  _manage.pageEdits.clear();
+});
+
+document.addEventListener('app:adventure-changed', () => {
+  _hub.agendaAdventureId = '';
+  _hub.agendaSession = undefined;
+  _hub.agendaWatchMounted = false;
+  _hub.selectedId = '';
+  _hub.filter = 'all';
+  _hub.query = '';
+  _manage.usersByAdventure.clear();
+});
+
+document.addEventListener('app:page-changed', () => {
+  // navigate() désabonne la page précédente, y compris si on revient sur la même.
+  _hub.agendaWatchMounted = false;
 });
 
 document.addEventListener('app:route-sub-changed', (event) => {
   const { page, sub } = event.detail || {};
   if (page !== 'aventures' || !document.querySelector('.av-page')) return;
-  if (!sub) {
-    event.preventDefault();
-    _hub.selectedId = '';
-    _hub.detailClosed = true;
-    renderAventuresPage();
-    return;
-  }
-  if (!(STATE.adventures || []).some(adventure => adventure.id === sub)) return;
+  if (sub && !STATE.adventures.some(adv => adv.id === sub)) return;
   event.preventDefault();
-  _hub.selectedId = sub;
-  _hub.leaveId = '';
-  _hub.detailClosed = false;
-  renderAventuresPage();
+  _hub.selectedId = sub || _hub.selectedId;
+  _updateDirectory({ route: true });
 });
 
 registerActions({
   openCreateAdventureModal: () => openCreateAdventureModal(),
-  openManageAdventureModal: button => openManageAdventureModal(button.dataset.id),
+  openManageAdventureModal: button => openManageAdventureModal(button.dataset.id, button.dataset.tab),
   _advClose: () => closeModal(),
   _advFilter: button => {
-    _hub.filter = button.dataset.filter || 'all';
-    _hub.leaveId = '';
-    _hub.detailClosed = false;
-    renderAventuresPage();
+    _hub.filter = button.dataset.filter;
+    _updateDirectory();
   },
   _advSort: select => {
-    _hub.sort = select.value || 'recent';
-    _hub.detailClosed = false;
-    renderAventuresPage();
+    _hub.sort = select.value;
+    _updateDirectory();
   },
   _advSearch: input => {
-    const start = input.selectionStart;
-    const end = input.selectionEnd;
     _hub.query = input.value;
-    renderAventuresPage().then(() => {
-      const live = document.querySelector('[data-input="_advSearch"]');
-      if (!live) return;
-      live.focus({ preventScroll: true });
-      try { live.setSelectionRange(start, end); } catch { /* input sans sélection (type number…) */ }
-    });
+    _updateDirectory();
+  },
+  _advReset: () => {
+    _hub.filter = 'all';
+    _hub.query = '';
+    _updateDirectory();
+    document.querySelector('.av-directory input')?.focus();
   },
   _advSelect: button => {
-    _hub.selectedId = button.dataset.id;
-    _hub.leaveId = '';
-    _hub.detailClosed = false;
-    setRouteSub('aventures', _hub.selectedId);
-    renderAventuresPage();
+    setRouteSub('aventures', button.dataset.id);
+    _selectAdventure(button.dataset.id, { focus: true });
   },
   _advCloseDetail: () => {
-    _hub.selectedId = '';
-    _hub.detailClosed = true;
-    setRouteSub('aventures', '');
-    renderAventuresPage();
+    setRouteSub('aventures', '', { replace: true });
+    _selectAdventure(_hub.selectedId, { detail: false, focus: true });
   },
-  _advLeaveAsk: button => {
-    _hub.leaveId = button.dataset.id;
-    renderAventuresPage();
+  _advLeaveAsk: async button => {
+    const adv = STATE.adventures.find(item => item.id === button.dataset.id);
+    if (!adv || adv.createdBy === STATE.user?.uid) return;
+    if (await confirmModal('Tes personnages et leur contenu seront définitivement supprimés de cette aventure.', {
+      title: 'Quitter ' + (adv.nom || 'cette aventure') + ' ?',
+      confirmLabel: 'Quitter et supprimer', danger: true, icon: '',
+    })) await leaveAdventure(adv.id);
   },
-  _advLeaveCancel: () => {
-    _hub.leaveId = '';
-    renderAventuresPage();
-  },
-  _advLeaveConfirm: button => leaveAdventure(button.dataset.id),
+  _advRefreshInvitations: _refreshInvitations,
   _advAcceptInvitation: button => acceptHubInvitation(button.dataset.id),
   _advDeclineInvitation: button => declineHubInvitation(button.dataset.id),
-  _advCreatePreview: input => {
-    const name = input.value.trim() || 'Nom de l’aventure';
-    const label = document.getElementById('adv-create-preview-name');
-    const emblem = document.getElementById('adv-create-emblem');
-    if (label) label.textContent = name;
-    if (emblem) emblem.textContent = _monogram(input.value);
+  _advCreatePreview: _previewName,
+  _advMemberSearch: _filterMembers,
+  _advVerifyDelete: _verifyDelete,
+  _advCheckAccounts: async button => {
+    const adv = STATE.adventures.find(item => item.id === button.dataset.id);
+    if (!STATE.isSuperAdmin || !adv) return;
+    const users = await loadAllUsers(adv);
+    if (!users.length) return showNotif('Vérification indisponible.', 'warning');
+    if (!STATE.isSuperAdmin || !button.isConnected) return;
+    _manage.usersByAdventure.set(adv.id, users.map(({ id, email }) => ({ id, email })));
+    _refreshPane(adv.id, 'members');
   },
-  _advEditPreview: input => {
-    const label = document.getElementById('adv-edit-preview-name');
-    const emblem = document.querySelector('.av-manage-preview .av-emblem');
-    if (label) label.textContent = input.value.trim() || 'Aventure sans nom';
-    if (emblem) emblem.textContent = _monogram(input.value);
-  },
-  _advPickColor: button => {
-    const target = document.getElementById(button.dataset.targetId);
-    if (target) target.value = button.dataset.color || FALLBACK_COLOR;
-    button.parentElement?.querySelectorAll('.av-color').forEach(item => item.classList.toggle('is-selected', item === button));
-    const scope = button.closest('.av-create-v3, .adv-manage-v3');
-    scope?.querySelectorAll('.av-emblem, .av-create-preview, .av-manage-preview').forEach(item => item.style.setProperty('--adventure-color', button.dataset.color || FALLBACK_COLOR));
+  _advPickColor: input => {
+    if (!input.checked) return;
+    input.closest('.av-identity-fields').querySelector('.av-preview').style.setProperty('--adventure-color', input.value);
   },
   _doCreateAdventure: () => doCreateAdventure(),
   _advCreateFromBackup: () => createAdventureFromBackup(),
-  _advManageTab: button => openManageAdventureModal(_manage.id, button.dataset.tab),
+  _advManageTab: button => _manageTab(button.dataset.tab),
   _advSaveMeta: button => saveAdventureMeta(button.dataset.id),
   _advArchive: button => archiveAdventure(button.dataset.id),
   _advDelete: button => deleteAdventureAndRefresh(button.dataset.id),

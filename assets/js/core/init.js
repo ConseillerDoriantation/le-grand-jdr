@@ -55,15 +55,38 @@ initSaveStatus();
 // Fonction disponible tot pour le picker, avant le lazy-load de aventures.js
 const LAST_ADV_KEY = 'jdr-last-adventure';
 
+let _pickingFor = null;
+document.addEventListener('app:session-releasing', () => {
+  if (!_pickingFor) return;
+  _pickingFor = null;
+  const app = document.getElementById('app');
+  if (app) app.inert = false;
+});
 export async function pickAdventure(adventureId) {
   const adv = STATE.adventures.find(a => a.id === adventureId);
-  if (!adv) return;
-  if (!await confirmDiscardUnsavedChanges()) return false;
-  localStorage.setItem(LAST_ADV_KEY, adventureId);
-  if (!await selectAdventure(adv)) return false;
-  const { hideAdventurePicker } = await import('./layout.js');
-  hideAdventurePicker();
-  showAppLoading();
+  const user = STATE.user;
+  if (!adv || !user || _pickingFor === user) return false;
+  _pickingFor = user;
+  const app = document.getElementById('app');
+  try {
+    if (!await confirmDiscardUnsavedChanges() || STATE.user !== user) return false;
+    unwatchAll();
+    // selectAdventure installe le contexte avant d’attendre les règles de jeu.
+    // Ne pas laisser l’ancienne fiche interactive dans la nouvelle aventure.
+    const opening = selectAdventure(adv);
+    showAppLoading(adv.nom ? 'Ouverture de « ' + adv.nom + ' »…' : 'Ouverture de l’aventure…');
+    if (app) app.inert = true;
+    if (!await opening) return false;
+    try { localStorage.setItem(LAST_ADV_KEY, adventureId); } catch { /* stockage local indisponible */ }
+  } catch (error) {
+    if (STATE.user === user) showAdventurePicker(STATE.adventures, _pendingInvitations);
+    throw error;
+  } finally {
+    if (_pickingFor === user) {
+      _pickingFor = null;
+      if (app) app.inert = false;
+    }
+  }
   await navigate(consumeBootPage(), { historyMode: 'replace' });
   return true;
 }
@@ -90,20 +113,11 @@ export async function acceptAdventureInvitation(adventureId) {
   try {
     const joined = await acceptInvitation(inv);
     _pendingInvitations = _pendingInvitations.filter(a => a.id !== adventureId);
-    await _enterJoinedAdventure(joined);
+    await pickAdventure(joined.id);
   } catch (e) {
     const { showNotif } = await import('../shared/notifications.js');
     showNotif(e.message || "Échec de l'acceptation.", 'error');
   }
-}
-
-async function _enterJoinedAdventure(joined) {
-  localStorage.setItem(LAST_ADV_KEY, joined.id);
-  if (!await selectAdventure(joined)) return;
-  const { hideAdventurePicker } = await import('./layout.js');
-  hideAdventurePicker();
-  showAppLoading();
-  await navigate(consumeBootPage(), { historyMode: 'replace' });
 }
 
 export async function acceptLinkInvitation() {
@@ -112,7 +126,7 @@ export async function acceptLinkInvitation() {
   try {
     const joined = await joinByInviteLink(link);
     clearInviteLink();
-    await _enterJoinedAdventure(joined);
+    await pickAdventure(joined.id);
   } catch (e) {
     console.warn('[init] acceptLinkInvitation', e?.code || e);
     const { showNotif } = await import('../shared/notifications.js');
@@ -256,7 +270,10 @@ async function loadAndRouteAdventures(user) {
   // Best-effort : une erreur ne doit pas bloquer le routage vers les aventures.
   try {
     _pendingInvitations = await loadUserInvitations(STATE.profile?.email || user.email);
-  } catch (_) { _pendingInvitations = []; }
+  } catch (error) {
+    console.warn('[init] Invitations indisponibles', error);
+    _pendingInvitations = [];
+  }
   if (stale()) return;
 
   // Lien d'invitation ouvert : déjà membre → on entre ; sinon on propose de rejoindre.
@@ -265,7 +282,7 @@ async function loadAndRouteAdventures(user) {
     const mine = adventures.find(a => a.id === link.adventureId);
     if (mine) {
       clearInviteLink();
-      await _enterJoinedAdventure(mine);
+      await pickAdventure(mine.id);
     } else {
       showAdventurePicker(adventures, _pendingInvitations);
     }

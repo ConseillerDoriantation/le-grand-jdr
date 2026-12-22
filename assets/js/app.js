@@ -4,7 +4,7 @@ import { pickAdventure, openCreateAdventureModal, createDemoAdventure, acceptAdv
 
 import { initAuth } from './core/auth.js';
 
-import { initEventDelegation } from './core/navigation.js';
+import { initEventDelegation, navigate } from './core/navigation.js';
 import { registerActions } from './core/actions.js';
 
 import { closeModal, closeModalDirect } from './shared/modal.js';
@@ -67,7 +67,8 @@ registerActions({
   declineInvitation: (btn) => declineAdventureInvitation(btn.dataset.id),
   acceptLinkInvitation: () => acceptLinkInvitation(),
   declineLinkInvitation: () => declineLinkInvitation(),
-  _advSwitchPick: (btn) => { closeModal(); pickAdventure(btn.dataset.id); },
+  _advSwitchPick: (btn) => { closeModal(); return pickAdventure(btn.dataset.id); },
+  _advSwitchAll: () => { closeModal(); return navigate('aventures'); },
   _layoutCloseModal: () => closeModal(),
   _openQuickView: (btn) => openQuickView(btn.dataset.id, btn.dataset.list?.split(',').filter(Boolean)),
   cloudinaryConfig: () => openCloudinaryConfigModal(),

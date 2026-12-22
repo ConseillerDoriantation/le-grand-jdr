@@ -1,5 +1,3 @@
-@import url('./adventure-hub.css?v=20261003c');
-
 /* ══════════════════════════════════════════════
    ADVENTURE — Sélecteur & gestion des aventures
 ══════════════════════════════════════════════ */
@@ -96,13 +94,6 @@
   border-color: var(--border-strong);
   transform: translateY(-1px);
 }
-.adv-card--archived { opacity: .55; }
-
-.adv-card-emoji {
-  font-size: 1.8rem;
-  line-height: 1;
-  flex-shrink: 0;
-}
 .adv-card-info {
   flex: 1;
   min-width: 0;
@@ -112,15 +103,6 @@
   font-weight: 600;
   color: var(--text);
 }
-.adv-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .45rem;
-  margin-top: .2rem;
-  font-size: .76rem;
-  color: var(--text-dim);
-}
 .adv-card-desc {
   font-size: .76rem;
   color: var(--text-dim);
@@ -129,12 +111,6 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.adv-card-arrow {
-  font-size: 1.3rem;
-  color: var(--text-dim);
-  flex-shrink: 0;
-}
-
 /* ── Invitations en attente (picker) ──────────── */
 .adv-invites { margin-bottom: 1.1rem; }
 .adv-card--invite {
@@ -150,20 +126,6 @@
   flex-wrap: wrap;
   justify-content: flex-end;
 }
-
-/* ── Rôles ────────────────────────────────────── */
-.adv-role {
-  font-size: .68rem;
-  font-weight: 700;
-  letter-spacing: .04em;
-  padding: .1rem .4rem;
-  border-radius: 5px;
-}
-.adv-role--mj     { background: rgba(79,140,255,.18); color: var(--gold); }
-.adv-role--joueur { background: rgba(255,255,255,.07); color: var(--text-muted); }
-
-.adv-members { font-size: .74rem; color: var(--text-dim); }
-.adv-archived { font-size: .7rem; color: var(--text-dim); font-style: italic; }
 
 /* ── Vide / attente ───────────────────────────── */
 .adv-empty {
@@ -248,48 +210,6 @@
   background: var(--bg-elevated);
   color: var(--text-muted);
 }
-
-/* ── Emoji picker ─────────────────────────────── */
-
-/* ── Page de gestion ──────────────────────────── */
-
-.adv-manage-actions { display: flex; gap: .35rem; flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
-
-/* ── Toggles de fonctionnalités (modale Gérer) ── */
-
-.adv-primary-action.is-premium-locked,
-.adv-secondary-action.is-premium-locked,
-.adv-card-action.is-premium-locked {
-  border-color: rgba(232, 184, 75, .36);
-  background: linear-gradient(135deg, rgba(232, 184, 75, .13), rgba(30, 38, 58, .74));
-  color: #f2cf7a;
-  box-shadow: none;
-}
-
-.adv-primary-action.is-premium-locked:hover,
-.adv-secondary-action.is-premium-locked:hover,
-.adv-card-action.is-premium-locked:hover {
-  border-color: rgba(232, 184, 75, .55);
-  transform: none;
-}
-
-/* ── Membres ──────────────────────────────────── */
-
-.adv-member-actions { display: flex; gap: .25rem; }
-
-/* ── Switcher d'aventure ──────────────────────── */
-.adv-switch-row {
-  display: flex;
-  align-items: center;
-  gap: .6rem;
-  padding: .6rem .75rem;
-  border-radius: 10px;
-  transition: background var(--dur-quick);
-}
-.adv-switch-row:hover:not(.adv-switch-row--active) { background: var(--bg-elevated); }
-.adv-switch-row--active { background: var(--bg-elevated); opacity: .65; }
-
-/* ── Migration ────────────────────────────────── */
 
 /* ── Thème jour ───────────────────────────────── */
 [data-theme="light"] #adventure-screen { background: var(--bg-dark); }
