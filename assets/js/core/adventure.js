@@ -873,6 +873,7 @@ export async function deleteAdventure(adventureId) {
     'players', 'world',
     'recettes', 'recipes', 'combat_styles', 'order',
     'bastionScopedInvestments', 'bastionInvestments', 'bastion', 'bastionDirectory', 'characters', 'statsRollups',
+    'quests', 'vtt', 'vttPages', 'vttTokens',
   ];
 
   // Supprimer chaque sous-collection en batches

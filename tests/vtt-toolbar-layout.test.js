@@ -23,7 +23,7 @@ test('le rail VTT utilise les icônes SVG et conserve les outils historiques', (
 test('la portée illimitée est configurable par scène sans couper les murs', () => {
   assert.match(vtt, /id="\$\{pfx\}vision-unlimited"/);
   assert.match(vtt, /visionUnlimited:!!p\.visionUnlimited/);
-  assert.match(vtt, /const patch = \{name,folder,cols,rows,fogEnabled,visionUnlimited\}/);
+  assert.match(vtt, /const patch = _sceneForPlan\(\{name,folder,cols,rows,fogEnabled,visionUnlimited\}\)/);
   assert.match(vtt, /Les murs bloquent toujours la vue/);
 });
 

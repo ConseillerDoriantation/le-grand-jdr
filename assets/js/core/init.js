@@ -75,6 +75,11 @@ export async function openCreateAdventureModal() {
   openModalLazy();
 }
 
+export async function createDemoAdventure() {
+  const { createDemoAdventure: createLazy } = await import('../features/aventures.js');
+  await createLazy();
+}
+
 // Invitations en attente affichées dans le picker (mémorisées pour accept/decline).
 let _pendingInvitations = [];
 

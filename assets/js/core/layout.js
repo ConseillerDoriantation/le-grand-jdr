@@ -364,8 +364,11 @@ function _renderFirstSteps(pseudo) {
       <p class="adv-start-title">Bienvenue, ${pseudo}</p>
       <section class="adv-start-card">
         <h2>Tu mènes la partie ?</h2>
-        <p>Crée ton aventure, puis invite tes joueurs. Tu en seras le Maître de Jeu.</p>
-        <button type="button" class="btn btn-gold" data-action="openCreateAdventureModal">Créer une aventure</button>
+        <p>Crée ton aventure, puis invite tes joueurs. Ou découvre d'abord Grimorium avec une rencontre prête à jouer.</p>
+        <div class="adv-start-actions">
+          <button type="button" class="btn btn-gold" data-action="openCreateAdventureModal">Créer une aventure</button>
+          <button type="button" class="btn btn-outline" data-action="createDemoAdventure">Essayer la démo</button>
+        </div>
       </section>
       <section class="adv-start-card">
         <h2>Tu rejoins une table ?</h2>

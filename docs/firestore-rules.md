@@ -28,7 +28,8 @@ service cloud.firestore {
       return isLoggedIn() && isPremiumProfile(currentProfile());
     }
     function freeFeatureKeys() {
-      return ["characters", "story", "agenda", "bestiaire", "npcs", "vtt"];
+      // Miroir de FREE_FEATURES (shared/features.js).
+      return ["characters", "story", "agenda", "bestiaire", "npcs", "vtt", "recettes"];
     }
     function premiumAdventureFields() {
       return ["premiumAccess", "premiumOwnerUid", "premiumGrantedAt", "plan"];
@@ -947,7 +948,18 @@ service cloud.firestore {
         allow update: if premiumFeatureWriteAllowed(adventureId) && canUpdateAdventurePlayer(adventureId);
         allow delete: if premiumFeatureWriteAllowed(adventureId) && canUpdateAdventurePlayer(adventureId);
       }
-      match /world/{id}             { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
+      // world/ mélange deux choses. Le Guide (main) et la Carte (map, map_fog) sont des
+      // pages Premium. Tout le reste = réglages de base de TOUTE aventure (système de
+      // sorts, états, types de dégâts, règles de personnage, émotes…) : les réserver au
+      // Premium privait les aventures gratuites de leurs réglages (« Accès refusé » au VTT).
+      match /world/{id} {
+        allow get:   if (!(id in ['main', 'map', 'map_fog']) && inAdventure(adventureId)) ||
+                        premiumFeatureAllowed(adventureId);
+        // Lister (export, suppression de l'aventure) : MJ seulement, `id` y est inconnu.
+        allow list:  if isAdvAdmin(adventureId);
+        allow write: if (!(id in ['main', 'map', 'map_fog']) && isAdvAdmin(adventureId)) ||
+                        premiumFeatureWriteAllowed(adventureId);
+      }
       // Contenu « diapo » des sections du Guide, déporté hors de world/main (1 doc/section,
       // budget 1 Mo propre). Mêmes droits que world : lecture membre, écriture MJ.
       match /worldPages/{id}        { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
@@ -955,8 +967,8 @@ service cloud.firestore {
       match /diapo/{id}             { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       match /informations/{id}      { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
       match /tutorial/{id}          { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
-      match /recettes/{id}          { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
-      match /recipes/{id}           { allow read: if premiumFeatureAllowed(adventureId); allow write: if premiumFeatureWriteAllowed(adventureId); }
+      match /recettes/{id}          { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
+      match /recipes/{id}           { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /combat_styles/{id}     { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       match /order/{id}             { allow read: if inAdventure(adventureId); allow write: if isAdvAdmin(adventureId); }
       // Répertoire léger : affectations consultables par les membres mais modifiables uniquement par le MJ.

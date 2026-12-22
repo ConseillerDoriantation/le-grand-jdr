@@ -510,7 +510,7 @@ function _renderCreateModal() {
       '<div class="av-field"><span>Couleur de l’emblème</span>' + _colorButtons('adv-color', color) + '</div>' +
       '<label class="av-field"><span>Description <small>optionnelle</small></span><textarea id="adv-desc" rows="4" placeholder="Ambiance, promesse, ton général…"></textarea></label>' +
     '</div>' +
-    '<footer class="av-modal-footer"><button type="button" class="av-link-btn" data-action="_advCreateFromBackup">Depuis un backup</button><div><button type="button" class="av-btn is-quiet" data-action="_advClose">Annuler</button><button type="button" class="av-btn is-primary" data-action="_doCreateAdventure">Créer</button></div></footer>' +
+    '<footer class="av-modal-footer"><button type="button" class="av-link-btn" data-action="_advCreateFromBackup">Depuis un backup</button><button type="button" class="av-link-btn" data-action="createDemoAdventure">Essayer la démo</button><div><button type="button" class="av-btn is-quiet" data-action="_advClose">Annuler</button><button type="button" class="av-btn is-primary" data-action="_doCreateAdventure">Créer</button></div></footer>' +
   '</div>');
 }
 
@@ -548,6 +548,28 @@ async function doCreateAdventure() {
     await _showCreatedAdventure(adv);
   } catch (error) {
     showNotif(error.message || 'Erreur lors de la création.', 'error');
+  }
+}
+
+// Démo : une aventure normale, remplie d'une rencontre prête à jouer (~20 écritures).
+// Déjà créée ? On la rouvre au lieu d'en empiler une deuxième.
+export async function createDemoAdventure() {
+  const uid = STATE.user?.uid;
+  try {
+    const { buildDemoCampaign, DEMO_NAME, DEMO_DESCRIPTION, DEMO_MAP } = await import('./demo-adventure.js');
+    const existing = STATE.adventures.find(adv => adv.createdBy === uid && adv.nom === DEMO_NAME && !_isArchived(adv));
+    closeModal();
+    if (existing) { await _showCreatedAdventure(existing); return; }
+    const adv = await createAdventure({ nom: DEMO_NAME, emoji: '', description: DEMO_DESCRIPTION, color: FALLBACK_COLOR });
+    const result = await importAdventure(adv.id, buildDemoCampaign({
+      uid, pseudo: STATE.profile?.pseudo || '', mapUrl: new URL(DEMO_MAP, document.baseURI).href,
+    }));
+    if (result.failed.length) console.warn('[aventures] démo incomplète', result.failed);
+    showNotif(result.failed.length ? 'La démo est créée, mais une partie du contenu manque.' : 'La démo est prête. Ouvre la table pour jouer.',
+      result.failed.length ? 'warning' : 'success');
+    await _showCreatedAdventure(adv);
+  } catch (error) {
+    showNotif(error.message || 'Impossible de créer la démo.', 'error');
   }
 }
 
