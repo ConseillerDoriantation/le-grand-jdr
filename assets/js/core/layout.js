@@ -4,6 +4,7 @@
 
 import { STATE } from './state.js';
 import { navigate } from './navigation.js';
+import { pendingInviteLink } from './invite-link.js';
 import { appSplashHtml, _esc } from '../shared/html.js';
 import { CLOUDINARY_ENABLED } from '../shared/upload-cloudinary.js';
 import { isToggleable, isFeatureEnabled } from '../shared/features.js';
@@ -140,6 +141,13 @@ export function showAuth() {
   const advScreen  = document.getElementById('adventure-screen');
   const app        = document.getElementById('app');
   if (authScreen) authScreen.style.display = 'flex';
+  // Bouton « Créer un compte » de decouvrir.html.
+  if (location.hash === '#inscription') {
+    history.replaceState(null, '', location.pathname + location.search);
+    document.querySelector('[data-action="auth-tab-register"]')?.click();
+  }
+  const inviteNote = document.getElementById('auth-invite-note');
+  if (inviteNote) inviteNote.hidden = !pendingInviteLink();
   if (advScreen)  advScreen.style.display  = 'none';
   if (app)        app.style.display        = 'none';
 }
@@ -157,6 +165,11 @@ export function showAdventurePicker(adventures = [], invitations = []) {
 
   advScreen.style.display = 'flex';
   _renderAdventurePicker(adventures, invitations);
+}
+
+export function isAdventurePickerOpen() {
+  const advScreen = document.getElementById('adventure-screen');
+  return !!advScreen && advScreen.style.display !== 'none';
 }
 
 // ── Masquer le sélecteur après sélection ──────
@@ -281,7 +294,10 @@ function _renderAdventurePicker(adventures, invitations = []) {
   if (!body) return;
 
   const pseudo      = _esc(STATE.profile?.pseudo || 'Aventurier');
-  const invitesHtml = _renderInvitations(invitations);
+  const invitesHtml = _renderLinkInvitation() + _renderInvitations(invitations);
+
+  const tagline = document.querySelector('.adv-picker-tagline');
+  if (tagline) tagline.textContent = adventures.length || invitesHtml ? 'Choisissez votre aventure' : 'Votre espace de campagne';
 
   if (adventures.length === 0) {
     // Aucune aventure : d'abord les invitations à traiter, sinon création (ouverte à tous).
@@ -289,7 +305,7 @@ function _renderAdventurePicker(adventures, invitations = []) {
       ? `${invitesHtml}<div class="adv-picker-footer">
            <button type="button" class="btn btn-outline btn-sm" data-action="openCreateAdventureModal">+ Nouvelle aventure</button>
          </div>`
-      : _renderWaiting(pseudo);
+      : _renderFirstSteps(pseudo);
     return;
   }
 
@@ -306,6 +322,20 @@ function _renderAdventurePicker(adventures, invitations = []) {
 }
 
 // Invitations en attente : carte par aventure avec Accepter / Refuser.
+// Le nom de l'aventure n'est lisible qu'une fois membre : la carte reste générique.
+function _renderLinkInvitation() {
+  if (!pendingInviteLink()) return '';
+  return `
+    <section class="adv-start-card">
+      <h2>Un Maître de Jeu t'invite</h2>
+      <p>Tu as ouvert un lien d'invitation. Rejoins la table pour voir l'aventure et créer ton personnage.</p>
+      <div class="adv-start-actions">
+        <button type="button" class="btn btn-gold" data-action="acceptLinkInvitation">Rejoindre l'aventure</button>
+        <button type="button" class="btn btn-outline" data-action="declineLinkInvitation">Ignorer</button>
+      </div>
+    </section>`;
+}
+
 function _renderInvitations(invitations = []) {
   if (!invitations?.length) return '';
   return `
@@ -348,15 +378,25 @@ function _renderAdvCard(adv) {
   </div>`;
 }
 
-function _renderWaiting(pseudo) {
+// Compte sans aventure ni invitation : MJ (créer) ou joueur (se faire inviter).
+function _renderFirstSteps(pseudo) {
+  const email = _esc(STATE.profile?.email || STATE.user?.email || '');
   return `
-    <div class="adv-empty">
-      <div class="adv-empty-icon adv-empty-icon--brand"><img class="brand-logo" src="./assets/img/grimorium-logo.png" alt=""></div>
-      <div class="adv-empty-title">En attente d'invitation</div>
-      <p class="adv-empty-text">
-        Bonjour ${pseudo} ! Tu n'es encore invité·e dans aucune aventure.<br>
-        Demande à ton Maître de Jeu de t'y ajouter.
-      </p>
+    <div class="adv-start">
+      <p class="adv-start-title">Bienvenue, ${pseudo}</p>
+      <section class="adv-start-card">
+        <h2>Tu mènes la partie ?</h2>
+        <p>Crée ton aventure, puis invite tes joueurs. Ou découvre d'abord Grimorium avec une rencontre prête à jouer.</p>
+        <div class="adv-start-actions">
+          <button type="button" class="btn btn-gold" data-action="openCreateAdventureModal">Créer une aventure</button>
+          <button type="button" class="btn btn-outline" data-action="createDemoAdventure">Essayer la démo</button>
+        </div>
+      </section>
+      <section class="adv-start-card">
+        <h2>Tu rejoins une table ?</h2>
+        <p>Ouvre le lien d'invitation de ton Maître de Jeu. Ou donne-lui cette adresse, puis recharge la page.</p>
+        ${email ? `<p class="adv-start-email">${email}</p>` : ''}
+      </section>
       <button type="button" class="btn btn-outline btn-sm" data-action="logout">Se déconnecter</button>
     </div>
   `;

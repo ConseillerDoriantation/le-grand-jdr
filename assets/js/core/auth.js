@@ -9,8 +9,6 @@ import {
   signOut,
   GoogleAuthProvider,
   signInWithPopup,
-  signInWithRedirect,
-  getRedirectResult,
   sendPasswordResetEmail,
   sendEmailVerification,
   onAuthStateChanged,
@@ -62,16 +60,16 @@ export function getAuthError(error) {
     'auth/timeout': 'Délai dépassé. Réessaie.',
     'auth/too-many-requests': 'Trop de tentatives. Réessaie plus tard.',
     'auth/popup-closed-by-user': 'Fenêtre Google fermée avant la fin.',
-    'auth/popup-blocked': 'Fenêtre Google bloquée par le navigateur. On réessaie par redirection…',
+    'auth/popup-blocked': 'Fenêtre Google bloquée par le navigateur. Autorise les popups pour ce site, puis réessaie.',
     'auth/cancelled-popup-request': '',
-    // Cookies tiers / stockage bloqués (Chrome récent, navigation privée, Safari…) :
-    // cause n°1 d'un échec Google « soudain » chez un seul joueur. Le repli par
-    // redirection (doGoogleLogin) contourne la popup.
+    // Pas de repli par signInWithRedirect : tant que authDomain (firebaseapp.com)
+    // diffère du domaine du site, il échoue sans message sur Chrome 115+, Firefox 109+
+    // et Safari 16.1+ (firebase.google.com/docs/auth/web/redirect-best-practices).
     'auth/web-storage-unsupported':
-      'Ton navigateur bloque les cookies/stockage nécessaires à Google. On réessaie par redirection ; sinon autorise les cookies tiers pour ce site.',
+      'Ton navigateur bloque le stockage nécessaire à la connexion. Autorise les cookies pour ce site ou essaie un autre navigateur.',
     'auth/operation-not-supported-in-this-environment':
-      'La connexion Google n’est pas supportée ici. On réessaie par redirection.',
-    'auth/internal-error': 'Erreur interne d’authentification. On réessaie par redirection.',
+      'La connexion Google ne marche pas ici. Ouvre le site dans Chrome, Firefox, Edge ou Safari.',
+    'auth/internal-error': 'Google n’a pas répondu correctement. Recharge la page et réessaie.',
     // Domaine non déclaré dans Firebase Auth (console → Authentication → Settings →
     // Authorized domains). Non corrigeable côté joueur : c'est une config serveur.
     'auth/unauthorized-domain':
@@ -91,16 +89,18 @@ export function getAuthError(error) {
 
 function setButtonLoading(button, isLoading, loadingText) {
   if (!button) return;
+  // Bouton Google : le libellé est dans un <span>, l'icône à côté doit survivre.
+  const label = button.querySelector('span') || button;
 
   if (isLoading) {
-    button.dataset.originalText = button.textContent;
+    button.dataset.originalText = label.textContent;
     button.disabled = true;
-    button.textContent = loadingText;
+    label.textContent = loadingText;
     return;
   }
 
   button.disabled = false;
-  button.textContent = button.dataset.originalText || button.textContent;
+  label.textContent = button.dataset.originalText || label.textContent;
 }
 
 function getLoginButton() {
@@ -261,23 +261,6 @@ export async function doPasswordReset() {
   }
 }
 
-// Échecs de popup où une redirection pleine page a de bonnes chances de réussir
-// (cookies tiers bloqués, popup interceptée, environnement non supporté). On ne
-// bascule PAS sur `popup-closed-by-user`/`cancelled-popup-request` : l'utilisateur
-// a lui-même fermé la fenêtre, un redirect surprise serait agressif.
-const GOOGLE_REDIRECT_FALLBACK_CODES = new Set([
-  'auth/popup-blocked',
-  'auth/web-storage-unsupported',
-  'auth/operation-not-supported-in-this-environment',
-  'auth/internal-error',
-]);
-
-function newGoogleProvider() {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  return provider;
-}
-
 export async function doGoogleLogin() {
   clearAuthError();
 
@@ -285,38 +268,15 @@ export async function doGoogleLogin() {
 
   try {
     setButtonLoading(button, true, 'Connexion...');
-    await signInWithPopup(auth, newGoogleProvider());
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    await signInWithPopup(auth, provider);
     clearAuthError();
   } catch (error) {
-    console.error('[auth] doGoogleLogin popup error:', error);
-    // Repli redirection : contourne les popups bloquées / cookies tiers.
-    if (GOOGLE_REDIRECT_FALLBACK_CODES.has(error?.code)) {
-      try {
-        setButtonLoading(button, true, 'Redirection vers Google…');
-        await signInWithRedirect(auth, newGoogleProvider());
-        return; // la page navigue : le retour est traité par getRedirectResult + onAuthStateChanged
-      } catch (redirectError) {
-        console.error('[auth] doGoogleLogin redirect error:', redirectError);
-        setAuthError(getAuthError(redirectError));
-      }
-    } else {
-      setAuthError(getAuthError(error));
-    }
+    console.error('[auth] doGoogleLogin error:', error);
+    setAuthError(getAuthError(error));
   } finally {
     setButtonLoading(button, false);
-  }
-}
-
-// Retour de la connexion Google par redirection : le succès est pris en charge
-// par onAuthStateChanged (init.js) ; ici on ne fait que remonter une erreur
-// éventuelle. Best-effort, ne lève jamais (pas de pending redirect → résout null).
-async function handleGoogleRedirectResult() {
-  try {
-    await getRedirectResult(auth);
-  } catch (error) {
-    console.error('[auth] getRedirectResult error:', error);
-    const message = getAuthError(error);
-    if (message) setAuthError(message);
   }
 }
 
@@ -518,8 +478,6 @@ export function initAuth() {
   // initAuth est appelé deux fois (app.js + chargement du module) : une seule inscription.
   if (_verifyWatchBound) return;
   _verifyWatchBound = true;
-  // Traite un éventuel retour de connexion Google par redirection (une seule fois).
-  handleGoogleRedirectResult();
   onAuthStateChanged(auth, syncEmailVerifyBanner);
   // Retour sur l'onglet, sur la fenêtre (lien ouvert dans une autre fenêtre restée
   // visible) ou retour du réseau (jeton à retenter). Garde de concurrence incluse.

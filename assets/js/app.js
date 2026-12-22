@@ -1,6 +1,6 @@
 // assets/js/app.js
 
-import { pickAdventure, openCreateAdventureModal, acceptAdventureInvitation, declineAdventureInvitation } from './core/init.js';
+import { pickAdventure, openCreateAdventureModal, createDemoAdventure, acceptAdventureInvitation, declineAdventureInvitation, acceptLinkInvitation, declineLinkInvitation } from './core/init.js';
 
 import { initAuth } from './core/auth.js';
 
@@ -61,9 +61,12 @@ registerActions({
   'toggle-theme': () => toggleTheme(),
   openAdventureSwitcher: () => openAdventureSwitcher(),
   openCreateAdventureModal: () => openCreateAdventureModal(),
+  createDemoAdventure: () => createDemoAdventure(),
   pickAdventure: (btn) => pickAdventure(btn.dataset.id),
   acceptInvitation: (btn) => acceptAdventureInvitation(btn.dataset.id),
   declineInvitation: (btn) => declineAdventureInvitation(btn.dataset.id),
+  acceptLinkInvitation: () => acceptLinkInvitation(),
+  declineLinkInvitation: () => declineLinkInvitation(),
   _advSwitchPick: (btn) => { closeModal(); pickAdventure(btn.dataset.id); },
   _layoutCloseModal: () => closeModal(),
   _openQuickView: (btn) => openQuickView(btn.dataset.id, btn.dataset.list?.split(',').filter(Boolean)),

@@ -90,6 +90,25 @@
   margin-top: 0.4rem;
 }
 
+.auth-discover {
+  display: block;
+  margin-top: 1rem;
+  color: var(--text);
+  font-size: .85rem;
+  text-align: center;
+}
+
+.auth-invite-note {
+  margin-bottom: 1rem;
+  padding: .7rem .9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: .85rem;
+  line-height: 1.5;
+}
+
 .auth-box {
   background:var(--surface-1);
   border:1px solid var(--rule);

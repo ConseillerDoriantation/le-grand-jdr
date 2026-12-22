@@ -35,8 +35,9 @@ import { showAppLoading, showAuth, showAdventurePicker, showAdventureLoadError }
 import { navigate, consumeBootPage, confirmDiscardUnsavedChanges } from "./navigation.js";
 import {
   loadUserAdventures, repairCurrentUserAdventureLinks, selectAdventure,
-  loadUserInvitations, acceptInvitation, declineInvitation,
+  loadUserInvitations, acceptInvitation, declineInvitation, joinByInviteLink,
 } from "./adventure.js";
+import { pendingInviteLink, clearInviteLink } from "./invite-link.js";
 import { unwatchAll } from "../shared/realtime.js";
 import { stopPresence } from "../shared/presence.js";
 import { stopActivityTracker } from "../shared/activity-tracker.js";
@@ -75,6 +76,11 @@ export async function openCreateAdventureModal() {
   openModalLazy();
 }
 
+export async function createDemoAdventure() {
+  const { createDemoAdventure: createLazy } = await import('../features/aventures.js');
+  await createLazy();
+}
+
 // Invitations en attente affichées dans le picker (mémorisées pour accept/decline).
 let _pendingInvitations = [];
 
@@ -84,16 +90,46 @@ export async function acceptAdventureInvitation(adventureId) {
   try {
     const joined = await acceptInvitation(inv);
     _pendingInvitations = _pendingInvitations.filter(a => a.id !== adventureId);
-    localStorage.setItem(LAST_ADV_KEY, joined.id);
-    if (!await selectAdventure(joined)) return;
-    const { hideAdventurePicker } = await import('./layout.js');
-    hideAdventurePicker();
-    showAppLoading();
-    await navigate(consumeBootPage(), { historyMode: 'replace' });
+    await _enterJoinedAdventure(joined);
   } catch (e) {
     const { showNotif } = await import('../shared/notifications.js');
     showNotif(e.message || "Échec de l'acceptation.", 'error');
   }
+}
+
+async function _enterJoinedAdventure(joined) {
+  localStorage.setItem(LAST_ADV_KEY, joined.id);
+  if (!await selectAdventure(joined)) return;
+  const { hideAdventurePicker } = await import('./layout.js');
+  hideAdventurePicker();
+  showAppLoading();
+  await navigate(consumeBootPage(), { historyMode: 'replace' });
+}
+
+export async function acceptLinkInvitation() {
+  const link = pendingInviteLink();
+  if (!link) return;
+  try {
+    const joined = await joinByInviteLink(link);
+    clearInviteLink();
+    await _enterJoinedAdventure(joined);
+  } catch (e) {
+    console.warn('[init] acceptLinkInvitation', e?.code || e);
+    const { showNotif } = await import('../shared/notifications.js');
+    // Refus des règles ou aventure supprimée : le lien ne marchera plus. Sinon
+    // (réseau…), on le garde pour un nouvel essai.
+    if (e?.code !== 'permission-denied' && e?.code !== 'not-found') {
+      showNotif('Connexion impossible pour le moment. Réessaie.', 'error');
+      return;
+    }
+    showNotif('Ce lien n’est plus valable. Demande-en un nouveau à ton Maître de Jeu.', 'error');
+    declineLinkInvitation();
+  }
+}
+
+export function declineLinkInvitation() {
+  clearInviteLink();
+  showAdventurePicker(STATE.adventures, _pendingInvitations);
 }
 
 export async function declineAdventureInvitation(adventureId) {
@@ -222,6 +258,19 @@ async function loadAndRouteAdventures(user) {
     _pendingInvitations = await loadUserInvitations(STATE.profile?.email || user.email);
   } catch (_) { _pendingInvitations = []; }
   if (stale()) return;
+
+  // Lien d'invitation ouvert : déjà membre → on entre ; sinon on propose de rejoindre.
+  const link = pendingInviteLink();
+  if (link) {
+    const mine = adventures.find(a => a.id === link.adventureId);
+    if (mine) {
+      clearInviteLink();
+      await _enterJoinedAdventure(mine);
+    } else {
+      showAdventurePicker(adventures, _pendingInvitations);
+    }
+    return;
+  }
 
   if (adventures.length === 0) {
     // Sélecteur vide : invitations à accepter, sinon création (tous) / "En attente".

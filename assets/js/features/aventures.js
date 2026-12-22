@@ -3,6 +3,9 @@
 import { STATE, setAdventures } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { navigate } from '../core/navigation.js';
+import { isAdventurePickerOpen } from '../core/layout.js';
+import { INVITE_LINK_DAYS, activeInviteLink, inviteLinkUrl } from '../core/invite-link.js';
+import { copyText } from '../shared/clipboard.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import { _esc, slugify } from '../shared/html.js';
@@ -14,7 +17,7 @@ import {
   removePlayerFromAdventure, removeSelfFromAdventure, loadMyCharacters,
   promoteToAdmin, relinkPlayerAccount, setAdventureFeatures,
   inviteByEmail, cancelInvite, loadAllUsers, loadUserAdventures,
-  loadUserInvitations, acceptInvitation, declineInvitation, selectAdventure,
+  loadUserInvitations, acceptInvitation, declineInvitation, selectAdventure, createInviteLink, disableInviteLink,
 } from '../core/adventure.js';
 import { exportAdventure, getCachedCollection, importAdventure } from '../data/firestore.js';
 import { unwatchAll, watchPageDoc } from '../shared/realtime.js';
@@ -509,12 +512,27 @@ function _renderCreateModal() {
       '<div class="av-field"><span>Couleur de l’emblème</span>' + _colorButtons('adv-color', color) + '</div>' +
       '<label class="av-field"><span>Description <small>optionnelle</small></span><textarea id="adv-desc" rows="4" placeholder="Ambiance, promesse, ton général…"></textarea></label>' +
     '</div>' +
-    '<footer class="av-modal-footer"><button type="button" class="av-link-btn" data-action="_advCreateFromBackup">Depuis un backup</button><div><button type="button" class="av-btn is-quiet" data-action="_advClose">Annuler</button><button type="button" class="av-btn is-primary" data-action="_doCreateAdventure">Créer</button></div></footer>' +
+    '<footer class="av-modal-footer"><button type="button" class="av-link-btn" data-action="_advCreateFromBackup">Depuis un backup</button><button type="button" class="av-link-btn" data-action="createDemoAdventure">Essayer la démo</button><div><button type="button" class="av-btn is-quiet" data-action="_advClose">Annuler</button><button type="button" class="av-btn is-primary" data-action="_doCreateAdventure">Créer</button></div></footer>' +
   '</div>');
 }
 
 export function openCreateAdventureModal() {
   _renderCreateModal();
+}
+
+// Aventure créée : depuis le sélecteur (compte neuf), l'app est encore masquée, donc
+// on entre directement dans l'aventure ; depuis le hub, on y sélectionne sa ligne.
+async function _showCreatedAdventure(adv) {
+  if (isAdventurePickerOpen()) {
+    const { pickAdventure } = await import('../core/init.js');
+    await pickAdventure(adv.id);
+    return;
+  }
+  await _refreshAdventures();
+  _hub.selectedId = adv.id;
+  _hub.detailClosed = false;
+  setRouteSub('aventures', adv.id);
+  renderAventuresPage();
 }
 
 async function doCreateAdventure() {
@@ -527,15 +545,33 @@ async function doCreateAdventure() {
   }
   try {
     const adv = await createAdventure({ nom, emoji: '', description, color });
-    await _refreshAdventures();
-    _hub.selectedId = adv.id;
-    _hub.detailClosed = false;
-    setRouteSub('aventures', adv.id);
     closeModal();
     showNotif('Aventure créée.', 'success');
-    renderAventuresPage();
+    await _showCreatedAdventure(adv);
   } catch (error) {
     showNotif(error.message || 'Erreur lors de la création.', 'error');
+  }
+}
+
+// Démo : une aventure normale, remplie d'une rencontre prête à jouer (~20 écritures).
+// Déjà créée ? On la rouvre au lieu d'en empiler une deuxième.
+export async function createDemoAdventure() {
+  const uid = STATE.user?.uid;
+  try {
+    const { buildDemoCampaign, DEMO_NAME, DEMO_DESCRIPTION, DEMO_MAP } = await import('./demo-adventure.js');
+    const existing = STATE.adventures.find(adv => adv.createdBy === uid && adv.nom === DEMO_NAME && !_isArchived(adv));
+    closeModal();
+    if (existing) { await _showCreatedAdventure(existing); return; }
+    const adv = await createAdventure({ nom: DEMO_NAME, emoji: '', description: DEMO_DESCRIPTION, color: FALLBACK_COLOR });
+    const result = await importAdventure(adv.id, buildDemoCampaign({
+      uid, pseudo: STATE.profile?.pseudo || '', mapUrl: new URL(DEMO_MAP, document.baseURI).href,
+    }));
+    if (result.failed.length) console.warn('[aventures] démo incomplète', result.failed);
+    showNotif(result.failed.length ? 'La démo est créée, mais une partie du contenu manque.' : 'La démo est prête. Ouvre la table pour jouer.',
+      result.failed.length ? 'warning' : 'success');
+    await _showCreatedAdventure(adv);
+  } catch (error) {
+    showNotif(error.message || 'Impossible de créer la démo.', 'error');
   }
 }
 
@@ -586,6 +622,21 @@ function _managePresentation(adv) {
   '</section>';
 }
 
+function _inviteLinkBlock(adv) {
+  const link = activeInviteLink(adv);
+  const id = _esc(adv.id);
+  if (!link) {
+    return '<div class="av-invite-form av-invite-link"><button type="button" class="av-btn is-secondary" data-action="_advLinkCreate" data-id="' + id + '">Créer un lien d’invitation</button>' +
+      '<small>Valable ' + INVITE_LINK_DAYS + ' jours. À envoyer à tes joueurs, sans saisir leurs adresses.</small></div>';
+  }
+  const until = new Date(link.until).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  return '<div class="av-invite-form av-invite-link"><label class="av-field"><span>Lien d’invitation</span><div>' +
+      '<input readonly id="adv-invite-link" value="' + _esc(inviteLinkUrl(adv.id, link.token)) + '">' +
+      '<button type="button" class="av-btn is-primary" data-action="_advLinkCopy">Copier</button></div></label>' +
+    '<small>Toute personne qui a ce lien peut rejoindre l’aventure jusqu’au ' + _esc(until) + '. ' +
+      '<button type="button" class="av-link-btn" data-action="_advLinkDisable" data-id="' + id + '">Désactiver le lien</button></small></div>';
+}
+
 function _manageMembers(adv, context) {
   const memberRows = context.members.map(uid => {
     const creator = uid === adv.createdBy;
@@ -604,6 +655,7 @@ function _manageMembers(adv, context) {
     '<div class="av-pane-title"><div><span>Membres</span><h3>Accès à l’aventure</h3></div><b>' + context.members.length + '</b></div>' +
     '<div class="av-members-list">' + (memberRows || '<p class="av-muted">Aucun membre.</p>') + '</div>' +
     '<div class="av-invite-form"><label class="av-field"><span>Inviter par email</span><div><input type="email" id="adv-invite-email" placeholder="email@exemple.com" inputmode="email" autocomplete="email"><button type="button" class="av-btn is-primary" data-action="_advInvite" data-id="' + _esc(adv.id) + '">Inviter</button></div></label></div>' +
+    _inviteLinkBlock(adv) +
     (pending.length ? '<div class="av-pending-list"><h4>Invitations en attente</h4>' + pending.map(email =>
       '<div><span>' + _esc(email) + '</span><button type="button" data-action="_advCancelInvite" data-adv-id="' + _esc(adv.id) + '" data-email="' + _esc(email) + '">Annuler</button></div>'
     ).join('') + '</div>' : '') +
@@ -814,10 +866,7 @@ function createAdventureFromBackup() {
       const adv = await createAdventure({ nom, emoji: '', description: meta.description || '', color: meta.color || FALLBACK_COLOR });
       closeModal();
       const result = await importAdventure(adv.id, payload);
-      await _refreshAdventures();
-      _hub.selectedId = adv.id;
-      setRouteSub('aventures', adv.id);
-      renderAventuresPage();
+      await _showCreatedAdventure(adv);
       showNotif(result.failed.length ? 'Aventure créée avec certains échecs de restauration.' : 'Aventure restaurée.', result.failed.length ? 'error' : 'success');
     } catch (error) {
       showNotif('Échec : ' + error.message, 'error');
@@ -934,6 +983,28 @@ async function inviteAdventurePlayer(advId) {
   }
 }
 
+async function changeInviteLink(advId, change, message) {
+  try {
+    await change(advId);
+    await _refreshAdventures();
+    showNotif(message, 'success');
+    openManageAdventureModal(advId, 'members');
+  } catch (error) {
+    showNotif(error.message || 'Échec de la modification du lien.', 'error');
+  }
+}
+
+async function copyInviteLink() {
+  const input = document.getElementById('adv-invite-link');
+  try {
+    await copyText(input.value);
+    showNotif('Lien copié.', 'success');
+  } catch {
+    input?.select();
+    showNotif('Copie impossible. Le lien est sélectionné, copie-le avec Ctrl+C.', 'warning');
+  }
+}
+
 async function toggleAdventureFeature(button) {
   const advId = button.dataset.advId;
   const feature = button.dataset.feature;
@@ -970,9 +1041,10 @@ async function cancelAdventureInvite(advId, email) {
 
 async function removeAdventurePlayer(advId, uid) {
   try {
+    const hadLink = !!activeInviteLink(STATE.adventures.find(a => a.id === advId));
     await removePlayerFromAdventure(advId, uid);
     await _refreshAdventures();
-    showNotif('Joueur retiré.', 'success');
+    showNotif(hadLink ? 'Joueur retiré. Le lien d’invitation est désactivé.' : 'Joueur retiré.', 'success');
     openManageAdventureModal(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec du retrait.', 'error');
@@ -1112,6 +1184,9 @@ registerActions({
   _advExport: button => exportAdventureBackup(button.dataset.id, button),
   _advImport: button => importAdventureBackup(button.dataset.id),
   _advInvite: button => inviteAdventurePlayer(button.dataset.id),
+  _advLinkCreate: button => changeInviteLink(button.dataset.id, createInviteLink, 'Lien créé. Copie-le et envoie-le à tes joueurs.'),
+  _advLinkDisable: button => changeInviteLink(button.dataset.id, disableInviteLink, 'Lien désactivé.'),
+  _advLinkCopy: () => copyInviteLink(),
   _advCancelInvite: button => cancelAdventureInvite(button.dataset.advId, button.dataset.email),
   _advToggleFeature: button => toggleAdventureFeature(button),
   _advPromote: button => promoteAdventurePlayer(button.dataset.advId, button.dataset.uid),

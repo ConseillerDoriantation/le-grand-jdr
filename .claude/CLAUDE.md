@@ -24,7 +24,7 @@ App web de gestion de campagne JDR multi-joueurs. Réponses **directement exploi
 ## Index — où chercher directement (ne pas re-explorer)
 
 ### core/ (câblage)
-`state.js` source unique de vérité (`STATE`, `setPage`) · `navigation.js` router + `FEATURE_MAP` (page→import lazy) + délégation d'événements · `actions.js` registry `data-action` · `auth.js` connexion · `adventure.js` sélection d'aventure (démarre présence/session) · `init.js` bootstrap · `layout.js` rendu app/auth/aventure.
+`state.js` source unique de vérité (`STATE`, `setPage`) · `navigation.js` router + `FEATURE_MAP` (page→import lazy) + délégation d'événements · `actions.js` registry `data-action` · `auth.js` connexion · `adventure.js` sélection d'aventure (démarre présence/session) · `init.js` bootstrap · `layout.js` rendu app/auth/aventure · `invite-link.js` invitation par lien (`#rejoindre/…`, règle `isInviteLinkJoin`). Démo jouable : `features/demo-adventure.js` · page publique : `decouvrir.html`.
 
 ### Page → module feature (lazy via `FEATURE_MAP` dans navigation.js)
 La plupart : id = fichier. Exceptions : `recettes`→`recipes.js`, `bestiaire`→`bestiary.js`, `map`→`map.js` (shim vers `features/map/`), `vtt`→`features/vtt/vtt.js`, `statistiques`→`statistics.js`, `admin`→`admin-console.js`, `sessions`→`session-center.js`. Importé une fois puis caché par le navigateur.

@@ -15940,6 +15940,13 @@ function _vttToggleMapMode() {
 // ACTIONS GLOBALES
 // ═══════════════════════════════════════════════════════════════════
 function _vttAdvancedPremium() { return hasAdventurePremiumAccess(STATE.adventure); }
+// Règles Firestore (vttAdvancedFields) : hors Premium, une scène qui porte l'un de
+// ces champs est refusée en entier, même à `false`. On ne les envoie donc pas.
+function _sceneForPlan(scene) {
+  if (_vttAdvancedPremium()) return scene;
+  const { fogEnabled:_fog, walls:_walls, lightSources:_lights, fogOps:_ops, ...allowed } = scene;
+  return allowed;
+}
 function _vttPremiumInfo() {
   showNotif('VTT avancé Premium : brouillard de guerre, murs et éclairage dynamique.', 'info');
 }
@@ -17222,7 +17229,7 @@ async function _vttConfirmSceneFromLibrary() {
     }
     const backgroundImages = placement ? [placement] : [];
     const order = nextSceneOrder(VS.pages || {}, folder);
-    const pageRef = await addDoc(_pgsCol(), { name, folder, cols, rows, fogEnabled:false, visionUnlimited:false, backgroundImages, order, createdAt:serverTimestamp() });
+    const pageRef = await addDoc(_pgsCol(), _sceneForPlan({ name, folder, cols, rows, fogEnabled:false, visionUnlimited:false, backgroundImages, order, createdAt:serverTimestamp() }));
     VS.pages[pageRef.id] = { id:pageRef.id, name, folder, cols, rows, fogEnabled:false, visionUnlimited:false, backgroundImages, order, createdAt:new Date() };
     const next = document.querySelector('input[name="vtt-scene-next"]:checked')?.value || 'preview';
     closeModalDirect();
@@ -17257,9 +17264,9 @@ async function _vttConfirmAddPage(openAfter = true) {
     : false;
   const order = nextSceneOrder(VS.pages, folder);
   try {
-    const pageRef = await addDoc(_pgsCol(),{
+    const pageRef = await addDoc(_pgsCol(),_sceneForPlan({
       name,folder,cols,rows,fogEnabled,visionUnlimited,backgroundImages:[],order,createdAt:serverTimestamp(),
-    });
+    }));
     VS.pages[pageRef.id] = {
       id:pageRef.id,name,folder,cols,rows,fogEnabled,visionUnlimited,backgroundImages:[],order,createdAt:new Date(),
     };
@@ -17310,7 +17317,7 @@ async function _vttConfirmEditPage(id) {
     ? (document.getElementById('vpe-vision-unlimited')?.checked ?? false)
     : !!VS.pages[id]?.visionUnlimited;
   closeModalDirect();
-  const patch = {name,folder,cols,rows,fogEnabled,visionUnlimited};
+  const patch = _sceneForPlan({name,folder,cols,rows,fogEnabled,visionUnlimited});
   if ((VS.pages[id]?.folder || '').trim() !== folder) patch.order = nextSceneOrder(VS.pages, folder);
   try { await updateDoc(_pgRef(id),patch); }
   catch (error) {
@@ -17418,7 +17425,7 @@ async function _vttDuplicatePage(id) {
     if (adventure !== aid() || !STATE.isAdmin) return;
     const batch = writeBatch(db);
     batch.set(pageRef, {
-      ...scene,
+      ..._sceneForPlan(scene),
       name,
       folder:(source.folder || '').trim(),
       order,

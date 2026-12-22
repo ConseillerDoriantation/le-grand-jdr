@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = path => readFileSync(join(root, path), 'utf8');
-const staticPages = ['index.html', 'privacy.html', 'terms.html', '404.html', 'auth-action.html'];
+const staticPages = ['index.html', 'privacy.html', 'terms.html', '404.html', 'auth-action.html', 'decouvrir.html'];
 
 test('les pages publiques et les fichiers de référencement existent', () => {
   for (const path of [...staticPages, 'robots.txt', 'sitemap.xml']) {
@@ -76,4 +76,12 @@ test('les textes secondaires gardent un contraste AA sur le fond sombre', () => 
   for (const name of ['text', 'text-soft', 'text-muted', 'text-dim']) {
     assert.ok(contrast(color(name), color('bg-dark')) >= 4.5, `${name} doit respecter WCAG AA`);
   }
+});
+
+test('la page de présentation mène à l inscription et reste accessible depuis la connexion', () => {
+  const page = read('decouvrir.html');
+  assert.match(page, /href="\.\/#inscription"/);
+  assert.match(read('assets/js/core/layout.js'), /location\.hash === '#inscription'/);
+  assert.match(read('index.html'), /class="auth-discover" href="\.\/decouvrir\.html"/);
+  assert.match(read('sitemap.xml'), /\/decouvrir\.html</);
 });

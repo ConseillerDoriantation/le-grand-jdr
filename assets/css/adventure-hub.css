@@ -991,6 +991,10 @@
   border-top: 1px solid rgba(139, 164, 196, .12);
 }
 .av-invite-form .av-field > div { display: grid; grid-template-columns: 1fr auto; gap: 7px; }
+.av-invite-link { display: grid; justify-items: start; gap: 8px; }
+.av-invite-link .av-field { width: 100%; }
+.av-invite-link small { color: #9eafc5; font-size: var(--fs-xs); line-height: 1.5; }
+.av-invite-link small .av-link-btn { min-height: 0; padding: 0; color: #c8d5e8; text-decoration: underline; }
 .av-pending-list { display: grid; gap: 6px; }
 .av-pending-list h4 { margin: 0 0 2px; color: #9eafc5; font-size: 10px; }
 .av-pending-list > div {

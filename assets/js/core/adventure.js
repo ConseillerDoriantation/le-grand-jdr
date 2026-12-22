@@ -9,7 +9,9 @@ import {
   collection, getDocs, getDocsFromServer,
   writeBatch,
   query, where,
+  arrayUnion, deleteField, Timestamp,
 } from '../config/firebase.js';
+import { INVITE_LINK_DAYS, newInviteToken } from './invite-link.js';
 
 import {
   STATE,
@@ -605,6 +607,39 @@ export async function acceptInvitation(adventure) {
 }
 
 // Invité : refuse → retire simplement son email des invitations.
+// ── Invitation par lien ─────────────────────────
+/** MJ : crée (ou remplace) le lien de l'aventure. L'ancien lien cesse de marcher. */
+export async function createInviteLink(adventureId) {
+  const inviteLink = {
+    token: newInviteToken(),
+    expiresAt: Timestamp.fromMillis(Date.now() + INVITE_LINK_DAYS * 86400000),
+  };
+  await updateDoc(doc(db, 'adventures', adventureId), { inviteLink });
+  return inviteLink;
+}
+
+export async function disableInviteLink(adventureId) {
+  await updateDoc(doc(db, 'adventures', adventureId), { inviteLink: deleteField() });
+}
+
+/** Joueur : rejoint avec le jeton du lien. Il ne peut pas encore lire l'aventure :
+ *  l'écriture part donc sans lecture préalable, et les règles vérifient le jeton
+ *  déposé dans SA propre entrée memberProfiles (isInviteLinkJoin). */
+export async function joinByInviteLink({ adventureId, token }) {
+  const uid = STATE.user?.uid;
+  if (!uid) throw new Error('Non connecté');
+  const ref = doc(db, 'adventures', adventureId);
+  await updateDoc(ref, {
+    accessList: arrayUnion(uid),
+    players: arrayUnion(uid),
+    [`memberProfiles.${uid}`]: { ..._selfProfile(), invite: token },
+  });
+  const snap = await getDoc(ref);
+  const joined = { ...snap.data(), id: adventureId };
+  setAdventures([...STATE.adventures.filter(a => a.id !== adventureId), joined]);
+  return joined;
+}
+
 export async function declineInvitation(adventure) {
   const uid = STATE.user?.uid;
   if (!uid) throw new Error('Non connecté');
@@ -649,10 +684,11 @@ export async function removePlayerFromAdventure(adventureId, targetUid) {
   const memberProfiles = { ...(adv.memberProfiles || {}) };
   delete memberProfiles[targetUid];
 
-  await updateDoc(ref, { players, admins, accessList, accessEmails, memberProfiles });
+  // Le lien d'invitation tombe avec : sinon le joueur retiré reviendrait par ce lien.
+  await updateDoc(ref, { players, admins, accessList, accessEmails, memberProfiles, inviteLink: deleteField() });
 
   if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, players, admins, accessList, accessEmails, memberProfiles });
+    setAdventure({ ...STATE.adventure, players, admins, accessList, accessEmails, memberProfiles, inviteLink: null });
   }
 }
 
@@ -873,6 +909,7 @@ export async function deleteAdventure(adventureId) {
     'players', 'world',
     'recettes', 'recipes', 'combat_styles', 'order',
     'bastionScopedInvestments', 'bastionInvestments', 'bastion', 'bastionDirectory', 'characters', 'statsRollups',
+    'quests', 'vtt', 'vttPages', 'vttTokens',
   ];
 
   // Supprimer chaque sous-collection en batches

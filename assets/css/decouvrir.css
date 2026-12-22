@@ -1,0 +1,40 @@
+/* Page publique « Découvrir » (decouvrir.html). Non chargée par l'application.
+   Navigation et pied de page : legal.css. */
+.dsc { width: min(1120px, 100%); margin: 0 auto; padding: clamp(20px, 4vw, 48px) 20px 96px; color: var(--text); }
+.dsc h1, .dsc h2 { font-family: var(--font-display); line-height: 1.15; text-wrap: balance; }
+.dsc h1 { margin: 0; max-width: 22ch; font-size: clamp(2rem, 5.4vw, 3.6rem); letter-spacing: -.03em; }
+.dsc h2 { margin: 0 0 12px; font-size: clamp(1.35rem, 2.6vw, 1.8rem); }
+.dsc p, .dsc li { margin: 0; max-width: 62ch; color: var(--text-soft); font-size: 1rem; line-height: 1.65; }
+.dsc p + p { margin-top: 12px; }
+
+.dsc-hero { display: grid; gap: 20px; padding: clamp(16px, 5vw, 56px) 0 clamp(28px, 4vw, 44px); }
+.dsc-hero p { font-size: clamp(1rem, 1.6vw, 1.15rem); }
+.dsc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+.dsc-actions span { color: var(--text-muted); font-size: .9rem; }
+.dsc-btn { display: inline-flex; align-items: center; min-height: 48px; padding: 10px 22px; border-radius: 10px; font-weight: 700; text-decoration: none; }
+.dsc-btn--main { background: var(--action); color: var(--on-action); }
+.dsc-btn--main:hover { background: color-mix(in srgb, var(--action) 90%, var(--on-action)); }
+.dsc-btn:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+
+.dsc-shot { margin: 0; }
+.dsc-shot img { display: block; width: 100%; height: auto; border: 1px solid var(--border-md); border-radius: 14px; }
+.dsc-shot figcaption { margin-top: 10px; color: var(--text-muted); font-size: .85rem; line-height: 1.5; }
+
+.dsc-row { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: center; gap: clamp(20px, 4vw, 56px); margin-top: clamp(56px, 8vw, 104px); }
+.dsc-row--flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.dsc-row--flip > :first-child { order: 1; }
+
+.dsc-start, .dsc-plan { margin-top: clamp(56px, 8vw, 104px); }
+.dsc-start ol { display: grid; gap: 14px; margin: 0 0 24px; padding-left: 1.4em; }
+.dsc-start li::marker { color: var(--text); font-weight: 700; }
+.dsc-start strong { color: var(--text); }
+.dsc-plan { padding-top: 32px; border-top: 1px solid var(--border-md); }
+.dsc .legal-footer { margin-top: 48px; }
+
+@media (max-width: 760px) {
+  .dsc-row, .dsc-row--flip { grid-template-columns: minmax(0, 1fr); }
+  .dsc-row--flip > :first-child { order: 0; }
+  .dsc-btn { width: 100%; justify-content: center; }
+  /* Sur téléphone, la capture entière serait illisible : on cadre le pont. */
+  .dsc-shot--table img { aspect-ratio: 1; object-fit: cover; object-position: 56% 50%; }
+}
