@@ -4,6 +4,7 @@
 
 import { STATE } from './state.js';
 import { navigate } from './navigation.js';
+import { pendingInviteLink } from './invite-link.js';
 import { appSplashHtml, _esc } from '../shared/html.js';
 import { CLOUDINARY_ENABLED } from '../shared/upload-cloudinary.js';
 import { isToggleable, isFeatureEnabled } from '../shared/features.js';
@@ -140,6 +141,8 @@ export function showAuth() {
   const advScreen  = document.getElementById('adventure-screen');
   const app        = document.getElementById('app');
   if (authScreen) authScreen.style.display = 'flex';
+  const inviteNote = document.getElementById('auth-invite-note');
+  if (inviteNote) inviteNote.hidden = !pendingInviteLink();
   if (advScreen)  advScreen.style.display  = 'none';
   if (app)        app.style.display        = 'none';
 }
@@ -286,7 +289,7 @@ function _renderAdventurePicker(adventures, invitations = []) {
   if (!body) return;
 
   const pseudo      = _esc(STATE.profile?.pseudo || 'Aventurier');
-  const invitesHtml = _renderInvitations(invitations);
+  const invitesHtml = _renderLinkInvitation() + _renderInvitations(invitations);
 
   const tagline = document.querySelector('.adv-picker-tagline');
   if (tagline) tagline.textContent = adventures.length || invitesHtml ? 'Choisissez votre aventure' : 'Votre espace de campagne';
@@ -314,6 +317,20 @@ function _renderAdventurePicker(adventures, invitations = []) {
 }
 
 // Invitations en attente : carte par aventure avec Accepter / Refuser.
+// Le nom de l'aventure n'est lisible qu'une fois membre : la carte reste générique.
+function _renderLinkInvitation() {
+  if (!pendingInviteLink()) return '';
+  return `
+    <section class="adv-start-card">
+      <h2>Un Maître de Jeu t'invite</h2>
+      <p>Tu as ouvert un lien d'invitation. Rejoins la table pour voir l'aventure et créer ton personnage.</p>
+      <div class="adv-start-actions">
+        <button type="button" class="btn btn-gold" data-action="acceptLinkInvitation">Rejoindre l'aventure</button>
+        <button type="button" class="btn btn-outline" data-action="declineLinkInvitation">Ignorer</button>
+      </div>
+    </section>`;
+}
+
 function _renderInvitations(invitations = []) {
   if (!invitations?.length) return '';
   return `
@@ -372,7 +389,7 @@ function _renderFirstSteps(pseudo) {
       </section>
       <section class="adv-start-card">
         <h2>Tu rejoins une table ?</h2>
-        <p>Demande à ton Maître de Jeu de t'inviter avec cette adresse, puis recharge la page.</p>
+        <p>Ouvre le lien d'invitation de ton Maître de Jeu. Ou donne-lui cette adresse, puis recharge la page.</p>
         ${email ? `<p class="adv-start-email">${email}</p>` : ''}
       </section>
       <button type="button" class="btn btn-outline btn-sm" data-action="logout">Se déconnecter</button>

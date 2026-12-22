@@ -4,6 +4,8 @@ import { STATE, setAdventures } from '../core/state.js';
 import { registerActions } from '../core/actions.js';
 import { navigate } from '../core/navigation.js';
 import { isAdventurePickerOpen } from '../core/layout.js';
+import { INVITE_LINK_DAYS, activeInviteLink, inviteLinkUrl } from '../core/invite-link.js';
+import { copyText } from '../shared/clipboard.js';
 import { openModal, closeModal, confirmModal } from '../shared/modal.js';
 import { showNotif } from '../shared/notifications.js';
 import { _esc, slugify } from '../shared/html.js';
@@ -15,7 +17,7 @@ import {
   removePlayerFromAdventure, removeSelfFromAdventure, loadMyCharacters,
   promoteToAdmin, relinkPlayerAccount, setAdventureFeatures,
   inviteByEmail, cancelInvite, loadAllUsers, loadUserAdventures,
-  loadUserInvitations, acceptInvitation, declineInvitation, selectAdventure,
+  loadUserInvitations, acceptInvitation, declineInvitation, selectAdventure, createInviteLink, disableInviteLink,
 } from '../core/adventure.js';
 import { exportAdventure, getCachedCollection, importAdventure } from '../data/firestore.js';
 import { unwatchAll, watchPageDoc } from '../shared/realtime.js';
@@ -620,6 +622,21 @@ function _managePresentation(adv) {
   '</section>';
 }
 
+function _inviteLinkBlock(adv) {
+  const link = activeInviteLink(adv);
+  const id = _esc(adv.id);
+  if (!link) {
+    return '<div class="av-invite-form av-invite-link"><button type="button" class="av-btn is-secondary" data-action="_advLinkCreate" data-id="' + id + '">Créer un lien d’invitation</button>' +
+      '<small>Valable ' + INVITE_LINK_DAYS + ' jours. À envoyer à tes joueurs, sans saisir leurs adresses.</small></div>';
+  }
+  const until = new Date(link.until).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  return '<div class="av-invite-form av-invite-link"><label class="av-field"><span>Lien d’invitation</span><div>' +
+      '<input readonly id="adv-invite-link" value="' + _esc(inviteLinkUrl(adv.id, link.token)) + '">' +
+      '<button type="button" class="av-btn is-primary" data-action="_advLinkCopy">Copier</button></div></label>' +
+    '<small>Toute personne qui a ce lien peut rejoindre l’aventure jusqu’au ' + _esc(until) + '. ' +
+      '<button type="button" class="av-link-btn" data-action="_advLinkDisable" data-id="' + id + '">Désactiver le lien</button></small></div>';
+}
+
 function _manageMembers(adv, context) {
   const memberRows = context.members.map(uid => {
     const creator = uid === adv.createdBy;
@@ -638,6 +655,7 @@ function _manageMembers(adv, context) {
     '<div class="av-pane-title"><div><span>Membres</span><h3>Accès à l’aventure</h3></div><b>' + context.members.length + '</b></div>' +
     '<div class="av-members-list">' + (memberRows || '<p class="av-muted">Aucun membre.</p>') + '</div>' +
     '<div class="av-invite-form"><label class="av-field"><span>Inviter par email</span><div><input type="email" id="adv-invite-email" placeholder="email@exemple.com" inputmode="email" autocomplete="email"><button type="button" class="av-btn is-primary" data-action="_advInvite" data-id="' + _esc(adv.id) + '">Inviter</button></div></label></div>' +
+    _inviteLinkBlock(adv) +
     (pending.length ? '<div class="av-pending-list"><h4>Invitations en attente</h4>' + pending.map(email =>
       '<div><span>' + _esc(email) + '</span><button type="button" data-action="_advCancelInvite" data-adv-id="' + _esc(adv.id) + '" data-email="' + _esc(email) + '">Annuler</button></div>'
     ).join('') + '</div>' : '') +
@@ -965,6 +983,28 @@ async function inviteAdventurePlayer(advId) {
   }
 }
 
+async function changeInviteLink(advId, change, message) {
+  try {
+    await change(advId);
+    await _refreshAdventures();
+    showNotif(message, 'success');
+    openManageAdventureModal(advId, 'members');
+  } catch (error) {
+    showNotif(error.message || 'Échec de la modification du lien.', 'error');
+  }
+}
+
+async function copyInviteLink() {
+  const input = document.getElementById('adv-invite-link');
+  try {
+    await copyText(input.value);
+    showNotif('Lien copié.', 'success');
+  } catch {
+    input?.select();
+    showNotif('Copie impossible. Le lien est sélectionné, copie-le avec Ctrl+C.', 'warning');
+  }
+}
+
 async function toggleAdventureFeature(button) {
   const advId = button.dataset.advId;
   const feature = button.dataset.feature;
@@ -1001,9 +1041,10 @@ async function cancelAdventureInvite(advId, email) {
 
 async function removeAdventurePlayer(advId, uid) {
   try {
+    const hadLink = !!activeInviteLink(STATE.adventures.find(a => a.id === advId));
     await removePlayerFromAdventure(advId, uid);
     await _refreshAdventures();
-    showNotif('Joueur retiré.', 'success');
+    showNotif(hadLink ? 'Joueur retiré. Le lien d’invitation est désactivé.' : 'Joueur retiré.', 'success');
     openManageAdventureModal(advId, 'members');
   } catch (error) {
     showNotif(error.message || 'Échec du retrait.', 'error');
@@ -1143,6 +1184,9 @@ registerActions({
   _advExport: button => exportAdventureBackup(button.dataset.id, button),
   _advImport: button => importAdventureBackup(button.dataset.id),
   _advInvite: button => inviteAdventurePlayer(button.dataset.id),
+  _advLinkCreate: button => changeInviteLink(button.dataset.id, createInviteLink, 'Lien créé. Copie-le et envoie-le à tes joueurs.'),
+  _advLinkDisable: button => changeInviteLink(button.dataset.id, disableInviteLink, 'Lien désactivé.'),
+  _advLinkCopy: () => copyInviteLink(),
   _advCancelInvite: button => cancelAdventureInvite(button.dataset.advId, button.dataset.email),
   _advToggleFeature: button => toggleAdventureFeature(button),
   _advPromote: button => promoteAdventurePlayer(button.dataset.advId, button.dataset.uid),

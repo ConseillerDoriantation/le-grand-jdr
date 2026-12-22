@@ -238,6 +238,29 @@ service cloud.firestore {
              after.get("memberProfiles", {}).diff(before.get("memberProfiles", {}))
                .affectedKeys().hasOnly([request.auth.uid]);
     }
+    // Rejoindre par lien (core/invite-link.js). Le MJ dépose inviteLink {token, expiresAt}
+    // sur l'aventure. Le joueur prouve qu'il a le lien en recopiant le jeton dans SA
+    // propre entrée memberProfiles : jamais dans un champ partagé, sinon la preuve du
+    // premier arrivé servirait aux suivants. Il ne peut ajouter que lui-même, en joueur.
+    function isInviteLinkJoin(before, after) {
+      let link = before.get("inviteLink", {});
+      let me = after.get("memberProfiles", {}).get(request.auth.uid, {});
+      return isLoggedIn() &&
+             link.get("token", "") is string &&
+             link.get("token", "").size() == 32 &&
+             link.get("expiresAt", null) is timestamp &&
+             link.expiresAt > request.time &&
+             me.get("invite", "") == link.token &&
+             after.diff(before).affectedKeys().hasOnly(["accessList", "players", "memberProfiles"]) &&
+             !(request.auth.uid in before.accessList) &&
+             after.accessList.hasAll(before.accessList) &&
+             request.auth.uid in after.accessList &&
+             after.accessList.size() == before.accessList.size() + 1 &&
+             after.players.hasAll(before.players) &&
+             after.players.toSet().difference(before.players.toSet()).hasOnly([request.auth.uid]) &&
+             after.get("memberProfiles", {}).diff(before.get("memberProfiles", {}))
+               .affectedKeys().hasOnly([request.auth.uid]);
+    }
     // Self-heal du profil dénormalisé : un membre (dans accessList ou admins) écrit
     // UNIQUEMENT sa propre entrée memberProfiles (pseudo à jour). Permet d'afficher
     // les vrais pseudos côté MJ non super-admin sans lire users/{uid}.
@@ -828,6 +851,7 @@ service cloud.firestore {
                        isSameEmailSelfRelink(resource.data, request.resource.data) ||
                        isInviteAccept(resource.data, request.resource.data) ||
                        isInviteDecline(resource.data, request.resource.data) ||
+                       isInviteLinkJoin(resource.data, request.resource.data) ||
                        isMemberProfileSelfUpdate(resource.data, request.resource.data) ||
                        isSelfLeave(resource.data, request.resource.data);
       allow delete: if isAdvAdmin(adventureId);
