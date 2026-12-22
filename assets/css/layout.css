@@ -227,11 +227,11 @@ html, body { min-height:100%; }
 }
 #sidebar-adventure:hover { border-color: var(--text-dim); }
 .sidebar-adventure-art {
-  background: url("../img/campaign-fjord.webp") 97% center / cover no-repeat;
-  width: clamp(32px, calc(var(--sb-w) - 225px), 42px);
-  height: clamp(26px, 3.2dvh, 34px);
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 28px;
   flex: none;
-  border-radius: 4px;
 }
 #sidebar-adv-name {
   flex: 1;

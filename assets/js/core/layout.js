@@ -12,6 +12,7 @@ import { avatarSrcOf } from '../shared/avatar.js';
 import { routeUrl } from '../shared/route.js';
 import { getCurrentAdventureId, saveDoc, subscribeDoc } from '../data/firestore.js';
 import { openModal } from '../shared/modal.js';
+import { adventureChoice, adventureEmblem, adventureIcon as avIcon, adventureSearchKey } from '../shared/adventure-display.js';
 
 // Masque le splash de boot dès qu'un écran principal est prêt à s'afficher.
 function _hideBootSplash() {
@@ -21,24 +22,59 @@ function _hideBootSplash() {
 
 // ── Switcher d'aventure (disponible dès le chargement) ────────────────────────
 export function openAdventureSwitcher() {
-  const adventures = STATE.adventures;
-  if (!adventures?.length || adventures.length <= 1) return;
-
-  openModal('🗺️ Changer d\'aventure', `
-    <div style="display:flex;flex-direction:column;gap:.4rem">
-      ${adventures.map(a => {
-        const isCurrent = STATE.adventure?.id === a.id;
-        return `<div class="adv-switch-row ${isCurrent ? 'adv-switch-row--active' : ''}"
-          ${isCurrent ? '' : `data-action="_advSwitchPick" role="button" data-id="${_esc(a.id)}"`}
-          style="cursor:${isCurrent ? 'default' : 'pointer'}">
-          <span style="font-size:1.3rem">${_esc(a.emoji || '⚔️')}</span>
-          <span style="flex:1;font-size:.9rem;color:var(--text)">${_esc(a.nom)}</span>
-          ${isCurrent ? '<span style="font-size:.75rem;color:var(--gold)">● Actuelle</span>' : ''}
-        </div>`;
-      }).join('')}
-      <button type="button" class="btn btn-outline btn-sm" style="margin-top:.4rem" data-action="_layoutCloseModal">Fermer</button>
+  const adventures = STATE.adventures || [];
+  if (adventures.length <= 1) return navigate('aventures');
+  const current = adventures.find(adv => adv.id === STATE.adventure?.id);
+  const others = adventures.filter(adv => adv !== current);
+  const uid = STATE.user?.uid;
+  const rows = others.filter(adv => adv.status !== 'archived');
+  const archived = others.filter(adv => adv.status === 'archived');
+  const choices = list => list.map(adv => adventureChoice(adv, uid)).join('');
+  openModal('Changer d’aventure', `<div class="av-switch">
+    <header class="av-modal-head"><h2>Changer d’aventure</h2>
+      <button type="button" class="av-close" data-action="_layoutCloseModal" aria-label="Fermer">${avIcon('x')}</button>
+    </header>
+    ${current ? adventureChoice(current, uid, { current: true }) : ''}
+    ${others.length >= 4 ? `<label class="av-search">${avIcon('search')}
+      <input type="search" placeholder="Rechercher une autre aventure" aria-label="Rechercher une autre aventure" data-modal-initial-focus>
+    </label>` : ''}
+    <div class="av-switch-list">
+      ${choices(rows)}
+      ${archived.length ? `<details${rows.length ? '' : ' open'}><summary>${avIcon('chevron')}Archivées (${archived.length})</summary>${choices(archived)}</details>` : ''}
+      <p role="status" hidden>Aucune aventure ne correspond à la recherche.</p>
     </div>
-  `);
+    <footer><button type="button" class="av-all" data-action="_advSwitchAll">${avIcon('compass')}Toutes mes aventures${avIcon('arrow-right')}</button></footer>
+  </div>`);
+
+  const root = document.querySelector('#modal-body .av-switch');
+  if (!root) return;
+  const search = root.querySelector('input');
+  const archive = root.querySelector('details');
+  const buttons = [...root.querySelectorAll('button.av-choice')];
+  const keys = buttons.map(button => adventureSearchKey(button.querySelector('strong').textContent));
+  search?.addEventListener('input', () => {
+    const term = adventureSearchKey(search.value);
+    buttons.forEach((button, i) => { button.hidden = !keys[i].includes(term); });
+    if (archive) {
+      archive.hidden = !archive.querySelector('button:not([hidden])');
+      archive.open = !!term || !rows.length;
+    }
+    root.querySelector('[role="status"]').hidden = buttons.some(button => !button.hidden);
+  });
+  root.addEventListener('keydown', event => {
+    if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.target !== search && !buttons.includes(event.target)) return;
+    const visible = buttons.filter(button => !button.hidden && (!button.closest('details') || archive.open));
+    if (event.key === 'Enter' && event.target === search && visible.length === 1) {
+      event.preventDefault();
+      visible[0].click();
+    }
+    if (!visible.length || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    const i = visible.indexOf(event.target);
+    const next = event.key === 'ArrowDown' ? i + 1 : i - 1;
+    (i === 0 && next < 0 && search ? search : visible[next] || visible.at(next < 0 ? -1 : 0)).focus();
+  });
 }
 
 export function showAppLoading(label = 'Chargement…') {
@@ -61,7 +97,7 @@ export function showApp() {
   _updateSidebarProfile();
 
   // ── Bandeau aventure (sidebar chip) ─────────────
-  _updateAdventureBadge();
+  refreshAdventureBadge();
 
   // ── Sections sidebar repliables (état persistant) ─
   _initCollapsibleSections();
@@ -172,12 +208,6 @@ export function isAdventurePickerOpen() {
   return !!advScreen && advScreen.style.display !== 'none';
 }
 
-// ── Masquer le sélecteur après sélection ──────
-export function hideAdventurePicker() {
-  const advScreen = document.getElementById('adventure-screen');
-  if (advScreen) advScreen.style.display = 'none';
-}
-
 // ── Échec de chargement des aventures (réseau / token) ──────
 // Affiché à la place du faux "En attente d'invitation" quand la lecture a
 // échoué : le joueur est peut-être bien membre. `onRetry` relance la tentative.
@@ -211,7 +241,7 @@ export function showAdventureLoadError(onRetry) {
 }
 
 // ── Badge aventure dans le header ──────────────
-function _updateAdventureBadge() {
+export function refreshAdventureBadge() {
   const canSwitchAdventure = (STATE.adventures?.length || 0) > 1;
 
   const switcher = document.getElementById('sidebar-adventure');
@@ -219,6 +249,8 @@ function _updateAdventureBadge() {
     const name = STATE.adventure?.nom || '';
     switcher.hidden = !name;
     switcher.querySelector('#sidebar-adv-name').textContent = name;
+    const art = switcher.querySelector('.sidebar-adventure-art');
+    if (art) art.innerHTML = name ? adventureEmblem(STATE.adventure) : '';
     switcher.title = name + (canSwitchAdventure ? ' — Changer d’aventure' : ' — Mes aventures');
     switcher.onclick = canSwitchAdventure ? openAdventureSwitcher : () => navigate('aventures');
   }
@@ -311,9 +343,9 @@ function _renderAdventurePicker(adventures, invitations = []) {
 
   body.innerHTML = `
     ${invitesHtml}
-    <p class="adv-picker-subtitle">Choisis une aventure pour continuer, ${pseudo}.</p>
-    <div class="adv-list">
-      ${adventures.map(a => _renderAdvCard(a)).join('')}
+    <div class="av-picker-list">
+      ${[...adventures].sort((a, b) => Number(a.status === 'archived') - Number(b.status === 'archived'))
+        .map(adv => adventureChoice(adv, STATE.user?.uid, { initial: true })).join('')}
     </div>
     <div class="adv-picker-footer">
       <button type="button" class="btn btn-outline btn-sm" data-action="openCreateAdventureModal">+ Nouvelle aventure</button>
@@ -340,11 +372,11 @@ function _renderInvitations(invitations = []) {
   if (!invitations?.length) return '';
   return `
     <div class="adv-invites">
-      <p class="adv-picker-subtitle">📩 Invitation${invitations.length > 1 ? 's' : ''} en attente</p>
+      <p class="adv-picker-subtitle">Invitation${invitations.length > 1 ? 's' : ''} en attente</p>
       <div class="adv-list">
         ${invitations.map(inv => `
           <div class="adv-card adv-card--invite">
-            <div class="adv-card-emoji">${_esc(inv.emoji || '⚔️')}</div>
+            ${adventureEmblem(inv)}
             <div class="adv-card-info">
               <div class="adv-card-nom">${_esc(inv.nom || 'Aventure')}</div>
               ${inv.description ? `<div class="adv-card-desc">${_esc(inv.description)}</div>` : ''}
@@ -357,25 +389,6 @@ function _renderInvitations(invitations = []) {
       </div>
     </div>
   `;
-}
-
-function _renderAdvCard(adv) {
-  const isAdmin    = Array.isArray(adv.admins) && adv.admins.includes(STATE.user?.uid);
-  const members    = (adv.accessList || []).length;
-  const statusCls  = adv.status === 'archived' ? 'adv-card--archived' : '';
-  return `<div class="adv-card ${statusCls}" data-action="pickAdventure" role="button" data-id="${_esc(adv.id)}">
-    <div class="adv-card-emoji">${_esc(adv.emoji || '⚔️')}</div>
-    <div class="adv-card-info">
-      <div class="adv-card-nom">${_esc(adv.nom)}</div>
-      <div class="adv-card-meta">
-        ${isAdmin ? '<span class="adv-role adv-role--mj">MJ</span>' : '<span class="adv-role adv-role--joueur">Joueur</span>'}
-        <span class="adv-members">👥 ${members}</span>
-        ${adv.status === 'archived' ? '<span class="adv-archived">Archivée</span>' : ''}
-      </div>
-      ${adv.description ? `<div class="adv-card-desc">${_esc(adv.description)}</div>` : ''}
-    </div>
-    <span class="adv-card-arrow">›</span>
-  </div>`;
 }
 
 // Compte sans aventure ni invitation : MJ (créer) ou joueur (se faire inviter).

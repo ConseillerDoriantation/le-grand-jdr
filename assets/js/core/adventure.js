@@ -53,7 +53,11 @@ let _chatModule = null;   // chat.js une fois chargé (fermé avant un changemen
 // pendant les lectures de selectAdventure annule la suite (abonnements, présence,
 // chat). selectAdventure renvoie alors false et l'appelant ne doit rien afficher.
 let _selectionSeq = 0;
-document.addEventListener('app:session-releasing', () => { _chatInitToken++; });
+let _recentInvitations = null;
+document.addEventListener('app:session-releasing', () => {
+  _chatInitToken++;
+  _recentInvitations = null;
+});
 
 function _invalidateScopedCaches() {
   invalidateDamageTypesCache();
@@ -503,6 +507,13 @@ export async function createAdventure({ nom, emoji = '⚔️', description = '',
   return created;
 }
 
+// Une écriture validée met à jour le répertoire et, seulement si elle la
+// concerne, la table ouverte. Inutile de relire toutes les campagnes du compte.
+function _syncAdventure(id, patch) {
+  setAdventures(STATE.adventures.map(adv => adv.id === id ? { ...adv, ...patch } : adv));
+  if (STATE.adventure?.id === id) setAdventure({ ...STATE.adventure, ...patch });
+}
+
 // ── Invitations par email ──────────────────────
 // Modèle : `invitedEmails` = invitations EN ATTENTE (aucun accès ouvert tant que
 // l'invité n'a pas accepté). Accepter = déplacer son email invited→access + s'ajouter
@@ -532,9 +543,7 @@ export async function inviteByEmail(adventureId, email) {
   if (invitedEmails.length === (adv.invitedEmails || []).length) throw new Error('Cet email est déjà invité');
 
   await updateDoc(ref, { invitedEmails });
-  if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, invitedEmails });
-  }
+  _syncAdventure(adventureId, { invitedEmails });
 }
 
 // MJ : annule une invitation en attente.
@@ -553,26 +562,31 @@ export async function cancelInvite(adventureId, email) {
 
   const invitedEmails = (adv.invitedEmails || []).filter(e => !keys.includes(e));
   await updateDoc(ref, { invitedEmails });
-  if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, invitedEmails });
-  }
+  _syncAdventure(adventureId, { invitedEmails });
 }
 
 // Charger les invitations EN ATTENTE de l'utilisateur (invité mais pas encore membre).
-export async function loadUserInvitations(email = '') {
+// Le sélecteur au démarrage vient souvent d’effectuer exactement cette requête.
+// Le nouvel écran peut réutiliser cette réponse, jamais celle d’un autre compte.
+export async function loadUserInvitations(email = '', { reuseRecent = false } = {}) {
   const emailKey = _emailKey(email || STATE.profile?.email || STATE.user?.email);
   if (!emailKey) return [];
-  try {
-    const snap = await getDocs(
-      query(collection(db, 'adventures'), where('invitedEmails', 'array-contains', emailKey))
-    );
-    return snap.docs
-      .map(d => ({ ...d.data(), id: d.id }))
-      .filter(adv => !(adv.accessEmails || []).includes(emailKey)); // déjà accepté → pas une invitation
-  } catch (e) {
-    console.error('[adventure] loadUserInvitations', e);
-    return [];
-  }
+  const user = STATE.user;
+  if (reuseRecent && user && _recentInvitations?.user === user && _recentInvitations.emailKey === emailKey
+    && Date.now() - _recentInvitations.at < 120000) return _recentInvitations.items;
+
+  const snap = await getDocs(
+    query(collection(db, 'adventures'), where('invitedEmails', 'array-contains', emailKey))
+  );
+  const items = snap.docs
+    .map(d => ({ ...d.data(), id: d.id }))
+    .filter(adv => !(adv.accessEmails || []).includes(emailKey));
+  if (user && STATE.user === user) _recentInvitations = { user, emailKey, at: Date.now(), items };
+  return items;
+}
+
+function _dropInvitation(id) {
+  if (_recentInvitations) _recentInvitations.items = _recentInvitations.items.filter(item => item.id !== id);
 }
 
 // Invité : accepte → son email passe invited→access, son uid rejoint accessList/players.
@@ -603,10 +617,10 @@ export async function acceptInvitation(adventure) {
   const joined = { ...adv, id: adventure.id, invitedEmails, accessEmails, accessList, players, memberProfiles };
   const others = STATE.adventures.filter(a => a.id !== adventure.id);
   setAdventures([...others, joined]);
+  _dropInvitation(adventure.id);
   return joined;
 }
 
-// Invité : refuse → retire simplement son email des invitations.
 // ── Invitation par lien ─────────────────────────
 /** MJ : crée (ou remplace) le lien de l'aventure. L'ancien lien cesse de marcher. */
 export async function createInviteLink(adventureId) {
@@ -615,11 +629,13 @@ export async function createInviteLink(adventureId) {
     expiresAt: Timestamp.fromMillis(Date.now() + INVITE_LINK_DAYS * 86400000),
   };
   await updateDoc(doc(db, 'adventures', adventureId), { inviteLink });
+  _syncAdventure(adventureId, { inviteLink });
   return inviteLink;
 }
 
 export async function disableInviteLink(adventureId) {
   await updateDoc(doc(db, 'adventures', adventureId), { inviteLink: deleteField() });
+  _syncAdventure(adventureId, { inviteLink: null });
 }
 
 /** Joueur : rejoint avec le jeton du lien. Il ne peut pas encore lire l'aventure :
@@ -637,6 +653,7 @@ export async function joinByInviteLink({ adventureId, token }) {
   const snap = await getDoc(ref);
   const joined = { ...snap.data(), id: adventureId };
   setAdventures([...STATE.adventures.filter(a => a.id !== adventureId), joined]);
+  _dropInvitation(adventureId);
   return joined;
 }
 
@@ -647,11 +664,11 @@ export async function declineInvitation(adventure) {
 
   const ref  = doc(db, 'adventures', adventure.id);
   const snap = await getDoc(ref);
-  if (!snap.exists()) return;
-  const adv = snap.data();
-
-  const invitedEmails = (adv.invitedEmails || []).filter(e => !myKeys.includes(e));
-  await updateDoc(ref, { invitedEmails });
+  if (snap.exists()) {
+    const invitedEmails = (snap.data().invitedEmails || []).filter(e => !myKeys.includes(e));
+    await updateDoc(ref, { invitedEmails });
+  }
+  _dropInvitation(adventure.id);
 }
 
 // ── Retirer un joueur d'une aventure ───────────
@@ -687,9 +704,7 @@ export async function removePlayerFromAdventure(adventureId, targetUid) {
   // Le lien d'invitation tombe avec : sinon le joueur retiré reviendrait par ce lien.
   await updateDoc(ref, { players, admins, accessList, accessEmails, memberProfiles, inviteLink: deleteField() });
 
-  if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, players, admins, accessList, accessEmails, memberProfiles, inviteLink: null });
-  }
+  _syncAdventure(adventureId, { players, admins, accessList, accessEmails, memberProfiles, inviteLink: null });
 }
 
 // Persos de l'utilisateur courant dans une aventure — requête directe one-shot
@@ -807,7 +822,7 @@ export async function relinkPlayerAccount(adventureId, oldUid, newUid) {
     charsSnap.forEach(d => { batch.update(d.ref, charPatch); migrated++; });
     await batch.commit();
   }
-  if (Array.isArray(STATE.characters) && migrated > 0) {
+  if (STATE.adventure?.id === adventureId && Array.isArray(STATE.characters) && migrated > 0) {
     STATE.characters = STATE.characters.map(c => c?.uid === oldUid
       ? {
           ...c,
@@ -818,9 +833,7 @@ export async function relinkPlayerAccount(adventureId, oldUid, newUid) {
   }
 
   await updateDoc(ref, { accessList, players, admins, accessEmails, memberProfiles, accountRelinks });
-  if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, accessList, players, admins, accessEmails, memberProfiles, accountRelinks });
-  }
+  _syncAdventure(adventureId, { accessList, players, admins, accessEmails, memberProfiles, accountRelinks });
 
   return { migrated };
 }
@@ -851,10 +864,7 @@ export async function updateAdventureMeta(adventureId, { nom, emoji, description
 
   await updateDoc(ref, update);
 
-  // Mettre à jour STATE si c'est l'aventure courante
-  if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, ...update });
-  }
+  _syncAdventure(adventureId, update);
 }
 
 // ── Fonctionnalités actives de l'aventure (toggles MJ) ─────────────────
@@ -878,9 +888,7 @@ export async function setAdventureFeatures(adventureId, keys) {
     update.premiumGrantedAt = new Date().toISOString();
   }
   await updateDoc(ref, update);
-  if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, ...update });
-  }
+  _syncAdventure(adventureId, update);
   return enabledFeatures;
 }
 
@@ -954,9 +962,7 @@ export async function promoteToAdmin(adventureId, targetUid) {
     if (!accessEmails.includes(email)) accessEmails.push(email);
   });
   await updateDoc(ref, { admins, players, accessList, accessEmails });
-  if (STATE.adventure?.id === adventureId) {
-    setAdventure({ ...STATE.adventure, admins, players, accessList, accessEmails });
-  }
+  _syncAdventure(adventureId, { admins, players, accessList, accessEmails });
 }
 
 // ── Charger tous les utilisateurs (super-admin) ─
