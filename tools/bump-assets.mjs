@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const VERSION_FILE = join(root, 'assets/js/core/version.js');
-const HTML_FILES = ['index.html', '404.html', 'privacy.html', 'terms.html', 'auth-action.html'];
+const HTML_FILES = ['index.html', '404.html', 'privacy.html', 'terms.html', 'auth-action.html', 'decouvrir.html'];
 
 const versionSrc = readFileSync(VERSION_FILE, 'utf8');
 const current = versionSrc.match(/ASSET_VERSION = '([^']+)'/)?.[1];

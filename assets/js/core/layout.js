@@ -141,6 +141,11 @@ export function showAuth() {
   const advScreen  = document.getElementById('adventure-screen');
   const app        = document.getElementById('app');
   if (authScreen) authScreen.style.display = 'flex';
+  // Bouton « Créer un compte » de decouvrir.html.
+  if (location.hash === '#inscription') {
+    history.replaceState(null, '', location.pathname + location.search);
+    document.querySelector('[data-action="auth-tab-register"]')?.click();
+  }
   const inviteNote = document.getElementById('auth-invite-note');
   if (inviteNote) inviteNote.hidden = !pendingInviteLink();
   if (advScreen)  advScreen.style.display  = 'none';

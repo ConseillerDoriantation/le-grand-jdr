@@ -90,6 +90,14 @@
   margin-top: 0.4rem;
 }
 
+.auth-discover {
+  display: block;
+  margin-top: 1rem;
+  color: var(--text);
+  font-size: .85rem;
+  text-align: center;
+}
+
 .auth-invite-note {
   margin-bottom: 1rem;
   padding: .7rem .9rem;

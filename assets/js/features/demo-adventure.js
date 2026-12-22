@@ -29,14 +29,14 @@ const spell = (id, nom, icon, effet, values) => ({
 
 const HEROES = [
   {
-    id: 'demo_brena', nom: 'Bréna Corvelame', titre: 'Garde de caravane', pvBase: 12, pmBase: 4,
+    id: 'demo_brena', nom: 'Bréna Corvelame', race: 'Humaine', classe: 'Garde de caravane', pvBase: 12, pmBase: 4,
     stats: { force: 16, dexterite: 12, constitution: 15, intelligence: 8, sagesse: 11, charisme: 13 },
     arme: weapon('Épée de garde', '1d8', 'force', '1'),
     notes: 'Elle a promis de ramener le chargement avant la foire.',
     cell: { col: 7, row: 10 },
   },
   {
-    id: 'demo_ysolt', nom: 'Ysolt des Roseaux', titre: 'Herboriste et mage', pvBase: 8, pmBase: 12,
+    id: 'demo_ysolt', nom: 'Ysolt des Roseaux', race: 'Humaine', classe: 'Mage herboriste', pvBase: 8, pmBase: 12,
     stats: { force: 8, dexterite: 13, constitution: 12, intelligence: 16, sagesse: 14, charisme: 11 },
     arme: weapon('Bâton noueux', '1d6', 'force', '1'),
     sorts: [
@@ -53,7 +53,7 @@ const HEROES = [
     cell: { col: 5, row: 11 },
   },
   {
-    id: 'demo_tam', nom: 'Tam Belle-Flèche', titre: 'Pisteur', pvBase: 10, pmBase: 6,
+    id: 'demo_tam', nom: 'Tam Belle-Flèche', race: 'Halfelin', classe: 'Pisteur', pvBase: 10, pmBase: 6,
     stats: { force: 11, dexterite: 16, constitution: 13, intelligence: 10, sagesse: 15, charisme: 9 },
     arme: weapon('Arc court', '1d6', 'dexterite', '10'),
     notes: 'Il connaît le nom du chef des pillards. Il ne l’a pas encore dit.',
