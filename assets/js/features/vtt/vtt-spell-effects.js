@@ -14,7 +14,7 @@ import { STATE } from '../../core/state.js';
 import { VS } from './vtt-state.js';
 import { effectRound } from './vtt-effect-clock.js';
 import { enchantmentType } from './vtt-attack-rules.js';
-import { canExtendCondition, enchantCritical, runeConditionDuration } from '../../shared/rune-states.js';
+import { canExtendCondition, enchantCritical, enchantmentDuration, runeConditionDuration } from '../../shared/rune-states.js';
 import { updateDoc, serverTimestamp } from '../../config/firebase.js';
 import { showNotif } from '../../shared/notifications.js';
 import { _tokRef } from './vtt-refs.js';
@@ -70,11 +70,7 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt, write = updat
     const buildCond = (etatId, idx) => {
       const lib = CONDITION_BY_ID[etatId];
       const isConsumed = !!lib.effects?.consumedByAttackAgainst;
-      const dur = opt.weave ? runeConditionDuration(opt.weave,lib,opt.stateBaseTurns)
-        : opt.mods?.concentration ? 10 : (opt.classicDuration > 0
-        ? opt.classicDuration : (
-        Number.isFinite(lib.defaultDuration) && lib.defaultDuration > 0 ? lib.defaultDuration : 2
-      ));
+      const dur = enchantmentDuration(opt,lib);
       const expiresAtRound = !isConsumed && dur > 0 ? round + dur - 1 : null;
       const scaledFields = _scaledEnchantConditionFields(
         lib,
@@ -100,24 +96,30 @@ export async function _vttApplyEnchantBuffs(srcId, targetIds, opt, write = updat
     };
     await Promise.all(targetIds.map(async tid => {
       const td = VS.tokens[tid]?.data; if (!td) return;
-      let conds = (td.conditions || []).filter(c => c.source !== opt.label);
+      // Deux personnages peuvent avoir un sort du même nom. Ne remplacer
+      // ni l'état d'un autre lanceur, ni la concentration de la cible.
+      let conds = (td.conditions || []).filter(c => c.concentrationSpell || c.appliedBy !== srcId || c.source !== opt.label);
       const applied = [];
       const released = [];
       for (const [idx, etatId] of etatIds.entries()) {
+        const lib = CONDITION_BY_ID[etatId];
+        // Comme une pose manuelle : une immunité empêche aussi les effets
+        // secondaires de l'état, en particulier la rupture de concentration.
+        if (etatResistanceEntry(td,etatId,lib)?.k === 'imm') {
+          showNotif(`Cible immunisée à ${lib.label}.`, 'info');
+          continue;
+        }
         const prior = conds.find(c => c.id === etatId);
         if (prior) {
           if (!element || !prior.enchantElement) continue;
           // Une nouvelle couleur remplace le même enchantement, sans cumuler les dés.
           conds = conds.filter(c => c !== prior);
         }
-        const lib = CONDITION_BY_ID[etatId];
-        // Avec un soutien combiné, retirer la concentration dans le lot du
-        // sort. Ne libérer ses effets liés qu’une fois le paiement confirmé.
-        if (opt.enchantedSupport && lib.effects?.breakConcentration) {
+        // Ne libérer les effets liés qu’une fois l'état enregistré, y compris
+        // sur le porteur lui-même (sinon l'écriture rétablit ses anciens effets).
+        if (lib.effects?.breakConcentration) {
           released.push(...conds.filter(c => c.concentrationSpell));
           conds = conds.filter(c => !c.concentrationSpell);
-        } else if (lib.effects?.breakConcentration) {
-          conds = await _vttConditionsBeforeStateApplication({ ...td, id: tid, conditions: conds }, lib);
         }
         conds = [...conds, buildCond(etatId, idx)];
         applied.push(CONDITION_BY_ID[etatId]);

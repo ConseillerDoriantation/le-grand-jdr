@@ -8,7 +8,9 @@ import { loadDamageTypes, saveDamageTypes, damageTypeEmitsLight, normalizeDamage
 import { CONDITION_DEFAULT_LIBRARY, loadConditionLibrary } from '../../shared/conditions.js';
 import { loadSpellMatrices, saveSpellMatrices, SPELL_SLOTS, SLOT_LABELS, COMBO_IDS, COMBO_DEFAULTS } from '../../shared/spell-matrices.js';
 import { _esc, modStr, foldText, plural } from '../../shared/html.js';
-import { getMod, getMaitriseBonus as _getMaitriseBonus, statShort } from '../../shared/char-stats.js';
+import { statShort } from '../../shared/char-stats.js';
+import { weaponStrike } from '../../shared/weapon-strike.js';
+import { CONTROL_STRIKE, POWER_STRIKE, familyWithSpecialties } from '../../shared/weapon-specialties.js';
 import { openCharacterRulesAdmin } from '../../shared/character-rules.js';
 import { openEquipmentSlotsAdmin, getPrimaryWeaponSlotId, getSecondaryWeaponSlotId } from '../../shared/equipment-slots.js';
 import { openArmorSetsAdmin } from '../../shared/armor-set-settings.js';
@@ -25,12 +27,13 @@ export { DEFAULT_UNARMED, getMainWeapon, normalizeArmorType, getArmorTypeMeta, g
 
 // ══════════════════════════════════════════════
 // STYLES DE COMBAT
-// Firestore : world/combat_styles → { styles:[{id,label,condPrincipale,condSecondaire,description,couleur}] }
+// Firestore : world/combat_styles → { styles:[{id,label,condPrincipale,condSecondaire,description,couleur,rules}] }
+// rules.secondaryAction 'action'|'bonus', rules.secondaryDamageMod booléen (voir normalizeCombatStyle).
 // ══════════════════════════════════════════════
 export let _combatStyles = null; // cache en mémoire
 export let _weaponFormats = null; // cache en mémoire (partagé avec weapon-formats.js)
 let _damageTypes = null; // cache local types de dégâts
-let _techniqueConditions = CONDITION_DEFAULT_LIBRARY;
+export let _techniqueConditions = CONDITION_DEFAULT_LIBRARY;
 
 export async function loadCombatStyles() {
   if (_combatStyles) return _combatStyles;
@@ -96,6 +99,8 @@ function _csRefresh() {
 }
 const _csCharsOf = id => _csCharWins[id] || [];
 const _csCatchAll = s => !(s.condPrincipale || []).length && !(s.condSecondaire || []).length && !(s.condMains === '1' || s.condMains === '2') && !(s.condSousTypeS || []).length;
+// La main secondaire peut porter une arme : condition indifférente ou autre que « ∅ Rien ».
+const _csSecondaryArmed = s => !(s.condSecondaire || []).length || (s.condSecondaire || []).some(v => v !== '');
 const _csTypeLabels = () => _csTypes.map(t => t.label);
 // Valeurs de condition non reconnues (ni vide, ni *, ni type existant).
 function _csUnknownConds(s) {
@@ -210,6 +215,11 @@ function _csEditorHtml() {
   if ((r.contactAttackMode || 'none') !== 'none') {
     h += `<div class="dt-rl dt-rl--sub"><div class="dt-rl-t"><b>↳ Actions concernées</b><small>Portée de la règle</small></div><div class="dt-rl-c"><div class="wf-seg">${[['ranged', 'Tirs et soins à distance'], ['all', 'Toutes']].map(([v, l]) => `<button type="button" class="${(r.contactAttackScope || 'ranged') === v ? 'on' : ''}" data-cs-rule="contactAttackScope:${v}">${l}</button>`).join('')}</div></div></div>`;
     h += `<div class="dt-rl dt-rl--sub"><div class="dt-rl-t"><b>↳ Distance de contact</b><small>Cases</small></div><div class="dt-rl-c">${_csStp('contactDistance', r.contactDistance || 1, 1, 12)}</div></div>`;
+  }
+  // Main secondaire : masquée si le style exige une main secondaire vide (réglages conservés).
+  if (_csSecondaryArmed(s)) {
+    h += `<div class="dt-rl"><div class="dt-rl-t"><b>Arme secondaire</b><small>Coût de son attaque</small></div><div class="dt-rl-c"><div class="wf-seg">${[['action', 'Action'], ['bonus', 'Action bonus']].map(([v, l]) => `<button type="button" class="${(r.secondaryAction || 'action') === v ? 'on' : ''}" data-cs-rule="secondaryAction:${v}">${l}</button>`).join('')}</div></div></div>`;
+    h += `<div class="dt-rl dt-rl--sub"><div class="dt-rl-t"><b>↳ Mod. de carac. aux dégâts</b><small>Toucher et maîtrise inchangés</small></div><div class="dt-rl-c"><div class="wf-seg">${[[true, 'Appliqué'], [false, 'Aucun']].map(([v, l]) => `<button type="button" class="${(r.secondaryDamageMod !== false) === v ? 'on' : ''}" data-cs-rule="secondaryDamageMod:${v}">${l}</button>`).join('')}</div></div></div>`;
   }
   h += `</div></div>`;
   // Texte joueurs
@@ -356,7 +366,7 @@ function _csMount() {
     if (d.csCond) { _csPush(); const [which, val] = d.csCond.split(':'); if (s) _csToggleCond(s, which, val); return _csRender(); }
     if (d.csMains != null) { _csPush(); if (s) s.condMains = d.csMains; return _csRender(); }
     if (d.csRange != null) { _csPush(); if (s) s.condRange = d.csRange; return _csRender(); }
-    if (d.csRule) { _csPush(); const [k, v] = d.csRule.split(':'); if (s) { s.rules = s.rules || {}; s.rules[k] = v; } return _csRender(); }
+    if (d.csRule) { _csPush(); const [k, v] = d.csRule.split(':'); if (s) { s.rules = s.rules || {}; s.rules[k] = k === 'secondaryDamageMod' ? v === 'true' : v; } return _csRender(); }
     if (d.csStep) { _csPush(); const f = d.csStep; if (s) { s.rules = s.rules || {}; const v = (parseInt(s.rules[f], 10) || 0) + (+d.dir); s.rules[f] = Math.max(+d.min, Math.min(+d.max, v)); } return _csRender(); }
     if ('csEmoji' in d) { _csEmoji = !_csEmoji; return _csRenderMain(); }
     if ('csPick' in d) { _csPush(); if (s) { const sp = _csSplit(s.label); s.label = _csJoin(d.csPick, sp.name); } _csEmoji = false; return _csRender(); }
@@ -472,10 +482,13 @@ const _TE = makeTechniqueEditor({
   damageLabel: _wfDmgLabel, conditionLabel: _wfCondLabel, degatsRe: _WF_DEGATS_RE,
 });
 const _WF_MODS = _TE.MODS;
-function _wfTechSummary(t) { return _TE.summary(t); }
+function _wfTechSummary(t) {
+  return [t.specialty && 'Spécialité', Number(t.minLevel) > 0 && `Niv. ${t.minLevel}`,
+    Number(t.minMastery) > 0 && `Maîtrise ${t.minMastery}`, _TE.summary(t)].filter(Boolean).join(' · ');
+}
 function _wfTechFormulaBad(t) { return _TE.isInvalid(t); }
 function _wfTechTag(t) { return _TE.balance(t); }
-function _wfTechEditorHtml(f, t) { return _TE.editorHtml(t, { menuOpen: _wfFxMenu }); }
+function _wfTechEditorHtml(f, t) { return _TE.editorHtml(t, { menuOpen: _wfFxMenu, weapon:true }); }
 const _WF_PRESET_ORDER = [['blank', 'Technique libre'], ['weak_spot', 'Point faible'], ['power', 'Coup puissant'], ['dagger_sneak', 'Coup sournois'], ['axe_momentum', 'Élan total'], ['hammer_crush', 'Broyeur'], ['sword_control', 'Frappe maîtrisée']];
 function _wfAddTechMenuHtml() { return _TE.presetMenuHtml(_WF_TECHNIQUE_PRESETS, normalizeWeaponTechnique, _WF_PRESET_ORDER); }
 
@@ -638,7 +651,12 @@ function _wfProfileHtml(f) {
 
 function _wfTechniquesHtml(f) {
   const techs = f.techniques || [];
-  let h = '<div class="wf-tqs">';
+  const defaults = familyWithSpecialties({...f,specialtiesDisabled:false})?.techniques?.slice(techs.length) || [];
+  let h = defaults.length ? `<div class="wf-access">
+    <label class="wf-mini"><button type="button" class="wf-sw${f.specialtiesDisabled ? '' : ' on'}" data-wf-specialties role="switch" aria-label="Spécialités de départ" aria-checked="${!f.specialtiesDisabled}"></button>Spécialités de départ</label>
+    <small>${_esc(defaults.map(t => t.label).join(' ou '))} · au choix sur la fiche. Une spécialité personnalisée remplace ces propositions.</small>
+  </div>` : '';
+  h += '<div class="wf-tqs">';
   h += techs.length ? techs.map(t => {
     const open = t.id === _wfOpenTech, tag = _wfTechTag(t);
     return `<div class="wf-tq${open ? ' open' : ''}${tag?.cls === 'ko' ? ' bad' : ''}">
@@ -855,6 +873,7 @@ function _wfMount() {
     if (d.wfTrig) { const o = _ot(); if (o) o.trigger = d.wfTrig; _wfRenderMain(); return _wfRenderSim(); }
     if (d.wfFxadd) { const o = _ot(), m = _WF_MODS.find(x => x.k === d.wfFxadd); if (o && m && !m.on(o)) m.add(o); return _wfRender(); }
     if (d.wfFxrm) { const o = _ot(), m = _WF_MODS.find(x => x.k === d.wfFxrm); if (o && m) m.clear(o); return _wfRender(); }
+    if ('wfSpecialties' in d && f) { f.specialtiesDisabled = !f.specialtiesDisabled; return _wfRender(); }
     if (d.wfFxset) { const [field, val] = d.wfFxset.split(':'); const o = _ot(); if (o) o[field] = val; return _wfRender(); }
     if (d.wfFxtog) { const field = d.wfFxtog, o = _ot(); if (o) { const cur = field === 'allowWithAbilities' ? o.allowWithAbilities !== false : !!o[field]; o[field] = !cur; } return _wfRender(); }
     if (d.wfStep) { const field = d.wfStep, o = _ot(); if (o) { const step = +d.step || 1, min = +d.min, max = +d.max; let v = (parseInt(o[field], 10) || 0) + (+d.dir) * step; if (d.zero === '1' && v === 0) v += (+d.dir) * step; o[field] = Math.max(min, Math.min(max, v)); } return _wfRender(); }
@@ -939,12 +958,7 @@ const _WF_TECHNIQUE_PRESETS = {
     defenseBonus: 4, extraWeaponDice: 1, extraDamageFormula: '', extraDamageFlat: 0,
     addWeaponModifier: false, blastRadius: 0, onHitEffect: '',
   },
-  power: {
-    icon: '💥', label: 'Coup puissant',
-    description: 'Sacrifie la précision pour porter un impact plus lourd.',
-    defenseBonus: 2, extraWeaponDice: 0, extraDamageFormula: '', extraDamageFlat: 2,
-    addWeaponModifier: false, blastRadius: 0, onHitEffect: '',
-  },
+  power: POWER_STRIKE,
   // Techniques de frappe par famille d'arme : un choix déclaré avant le jet, avec un coût.
   dagger_sneak: {
     icon: '🗡️', label: 'Coup sournois',
@@ -961,11 +975,7 @@ const _WF_TECHNIQUE_PRESETS = {
     description: 'Écrase l’armure : ignore 20 % de la CA de la cible, au prix de 3 dégâts. Rentable contre les cibles blindées.',
     allowWithAbilities: false, armorIgnorePct: 20, damageMalusFlat: 3,
   },
-  sword_control: {
-    icon: '⚔️', label: 'Frappe maîtrisée',
-    description: 'Coup sûr : +2 au toucher, −2 dégâts.',
-    allowWithAbilities: false, attackModifier: 2, damageMalusFlat: 2,
-  },
+  sword_control: CONTROL_STRIKE,
 };
 
 const _TECH_STAT_OPTIONS = [
@@ -1836,13 +1846,18 @@ const _STAT_LABELS = {
   sagesse:'Sag', constitution:'Con', charisme:'Cha',
 };
 
+function sheetStrike(c, item, fallbackKey) {
+  const secondary = !!item && c?.equipement?.[getSecondaryWeaponSlotId()] === item;
+  return weaponStrike(c, item, {
+    secondary, fallbackKey, formats:_weaponFormats,
+    style:secondary ? detectCombatStyle(c, _combatStyles || []) : null,
+  });
+}
+
 // Retourne les composants structurés du toucher (pour affichage avancé)
 export function getWeaponToucherParts(c, item = {}, fallbackKey = 'force') {
-  const statKey  = item.toucherStat || fallbackKey;
-  const setBonus = getArmorSetData(c).modifiers.toucherBonus || 0;
-  const statMod  = getMod(c, statKey);
-  const total    = statMod + setBonus;
-  if (item.toucher && !item.toucherStat) {
+  const { hitKey:statKey, hitSet:setBonus, hitMod:statMod, hitTotal:total } = sheetStrike(c, item, fallbackKey);
+  if (item.toucher && !item.toucherStat && !item.toucherStats?.[0]) {
     return { roll: applyFlatBonusToRollText(item.toucher, setBonus), statLabel: null, setBonus };
   }
   return { roll: `1d20 ${modStr(total)}`, statLabel: _STAT_LABELS[statKey] || statKey, statMod, setBonus };
@@ -1851,17 +1866,13 @@ export function getWeaponToucherParts(c, item = {}, fallbackKey = 'force') {
 // Retourne les composants structurés des dégâts (pour affichage avancé)
 export function getWeaponDegatsParts(c, item = {}, fallbackKey = 'force') {
   if (!item.degats) return null;
-  const statsArr = Array.isArray(item.degatsStats) && item.degatsStats.length
-    ? item.degatsStats.filter(Boolean)
-    : [item.degatsStat || fallbackKey];
-  const statParts = statsArr.map(key => ({ label:_STAT_LABELS[key] || key, mod:getMod(c, key) }));
-  const statMod = statParts.reduce((sum, part) => sum + part.mod, 0);
-  const maitriseBonus = _getMaitriseBonus(c, item);
-  const setDmgBonus = getArmorSetData(c).modifiers.damageBonus || 0;
+  const { damageParts, damageMod:statMod, mastery:maitriseBonus, damageSet:setDmgBonus,
+    actionType, suppressed } = sheetStrike(c, item, fallbackKey);
+  const statParts = damageParts.map(({key, mod}) => ({label:_STAT_LABELS[key] || key, mod}));
   const statLabel = statParts.map(part => part.label).join(' + ');
   return {
     roll:           `${item.degats} ${modStr(statMod + maitriseBonus + setDmgBonus)}`,
-    statLabel, statParts,
+    statLabel, statParts, actionType, suppressed,
     statMod,
     maitriseBonus,
     setDmgBonus,

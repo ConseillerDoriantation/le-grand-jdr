@@ -22,8 +22,11 @@ import {
 import {
   getMod, calcCA, calcVitesse, calcDeckMax, calcPVMax, calcPMMax,
   calcOr, calcPalier, pct, getItemStatBonus, getItemEffectText,
-  sortCharactersForDisplay, modStr, ITEM_STAT_BY_FULL,
+  sortCharactersForDisplay, modStr, ITEM_STAT_BY_FULL, masteryMatches,
 } from '../shared/char-stats.js';
+import { weaponDisciplines, weaponProgressHtml } from './characters/weapon-progress.js';
+import { chooseWeaponSpecialty } from '../shared/weapon-techniques.js';
+import { talentStatus } from '../shared/character-talents.js';
 import { sheetBreakdown } from './characters/breakdown.js';
 import { currentFlyout, closeFlyout, placeFlyout, toggleSheetFlyout } from './characters/flyout.js';
 import { getDeckUsage } from '../shared/spell-deck.js';
@@ -44,6 +47,7 @@ import {
   openCombatStylesAdmin,
   openDamageTypesAdmin,
   _weaponFormats,
+  _techniqueConditions,
   _getTraits,
   getEquippedInventoryIndexMap,
   getArmorTypeMeta,
@@ -941,6 +945,27 @@ function _buildTabsHtml(c, v3Tab) {
 
 const _identityNumber = value => Number(value || 0).toLocaleString('fr-FR');
 
+function _nextLevelHtml(c) {
+  const niveau = (Number(c.niveau) || 1) + 1;
+  const next = {...c, niveau};
+  const deltas = [['PV max',calcPVMax], ['PM max',calcPMMax], ['Deck',calcDeckMax],
+    ['point de caractéristique',unspentStatPoints]].map(([label, fn]) => {
+    const diff = fn(next) - fn(c);
+    return diff ? `${modStr(diff)} ${label}` : '';
+  }).filter(Boolean);
+  const unlocks = (Array.isArray(c.capacites) ? c.capacites : [])
+    .filter(cap => talentStatus(c, cap).minLevel === niveau).map(cap => cap.nom || 'Capacité');
+  const held = [c.equipement?.[getPrimaryWeaponSlotId()], c.equipement?.[getSecondaryWeaponSlotId()]];
+  for (const d of weaponDisciplines(next, _weaponFormats, held)) {
+    if (!d.inHand) continue;
+    for (const {t,access} of d.rows) {
+      if (Number(t.minLevel) === niveau && access.eligible) unlocks.push(`${t.label}${access.exclusive && !access.selected ? ' (au choix)' : ''}`);
+    }
+  }
+  return `<b>Au niveau ${niveau}</b><span>${_esc(deltas.join(' · '))}</span>${unlocks.length
+    ? `<span>Déblocage : ${_esc([...new Set(unlocks)].join(', '))}</span>` : ''}`;
+}
+
 function _identityPopoverHtml(c, canEdit, { xpCur, xpPalier, xpPct }) {
   const ui = _identityStateFor(c);
   if (!ui.popover) return '';
@@ -978,6 +1003,7 @@ function _identityPopoverHtml(c, canEdit, { xpCur, xpPalier, xpPct }) {
       <button type="button" class="ids-level-value" data-action="inlineEditNum" data-id="${c.id}" data-field="niveau" data-min="1" data-max="20" title="Saisir le niveau">${c.niveau || 1}</button>
       <button type="button" data-action="adjustIdentityLevel" data-id="${c.id}" data-delta="1" aria-label="Monter le niveau">+</button>
     </div></div>` : ''}
+    <div class="ids-next-level">${_nextLevelHtml(c)}</div>
   </section>`;
 }
 
@@ -1719,6 +1745,8 @@ function _syncIdentityXpPopover(c) {
   if (threshold) threshold.textContent = `/ ${_identityNumber(xpPalier)} XP`;
   const manualValue = popover.querySelector('.ids-level-value');
   if (manualValue) manualValue.textContent = String(level);
+  const next = popover.querySelector('.ids-next-level');
+  if (next) next.innerHTML = _nextLevelHtml(c);
 
   let levelUp = popover.querySelector('.ids-levelup');
   if (!ready) {
@@ -1746,6 +1774,9 @@ function _syncSheet(previous, c) {
   const stats = equipment || ['niveau', 'stats', 'statsBonus', 'statsLevelUps'].some(changed);
   const items = changed('inventaire');
   const spells = changed('deck_sorts');
+  const mastery = changed('maitrises');
+  const techniques = mastery || changed('weaponSpecialties');
+  const talents = changed('capacites') || changed('competences');
   const money = changed('or') || changed('compte');
   const identity = stats || ['nom', 'classe', 'race', 'exp', 'pvBase', 'pmBase', 'photo', 'portraitUrl',
     'photoX', 'photoY', 'photoZoom', 'titres', 'lifeStatus', 'aura', 'auraColor', 'isDefault', 'uid', 'ownerPseudo'].some(changed);
@@ -1755,11 +1786,12 @@ function _syncSheet(previous, c) {
       field.addEventListener('blur', () => requestAnimationFrame(() => {
         const current = charSession.getCurrentChar();
         if (current?.id === c.id && panel.isConnected && !document.querySelector('#cs-sidebar :focus')) {
-          _refreshIdentityProgression(current);
+          _refreshIdentityProgression(current, {syncTab:false});
         }
       }), { once:true });
-    } else _refreshIdentityProgression(c);
+    } else _refreshIdentityProgression(c, {syncTab:false});
   }
+  if (!identity && (techniques || talents)) _syncIdentityXpPopover(c);
   if (['hp', 'pm', 'pvActuel', 'pmActuel'].some(changed)) syncVitalDisplay(c);
   if (money) {
     const gold = document.querySelector('#cs-sidebar .or-card-amount');
@@ -1780,9 +1812,11 @@ function _syncSheet(previous, c) {
     const radar = panel.querySelector('.pf-radar .radar-wrap');
     if (radar) radar.outerHTML = profileRadarHtml(c);
   }
-  if (isSheetOverview(tab) && (items || spells || stats || ['exp', 'notesList', 'quetes'].some(changed))) {
+  if (isSheetOverview(tab) && (items || spells || stats || mastery || ['exp', 'notesList', 'quetes'].some(changed))) {
     _renderTabV3(tab, c, canEdit);
   } else if ((tab === 'inv' && (items || stats || money))
+    || (tab === 'combat' && techniques && !panel.querySelector('.fs-mname input:focus'))
+    || (tab === 'capacites' && talents) || (tab === 'sorts' && mastery)
     || (stats && ['combat','capacites','sorts'].includes(tab))) {
     _renderTabV3(tab, c, canEdit);
   }
@@ -1827,11 +1861,21 @@ function _refreshScores(c) {
   }
 }
 
-function _refreshIdentityProgression(c) {
-  if (!c) return;
+function _refreshIdentityProgression(c, {syncTab = true} = {}) {
+  if (!c || charSession.getCurrentChar()?.id !== c.id) return;
   _rerenderIdentity(c);
   _syncIdentityXpPopover(c);
   _refreshScores(c);
+  // Le niveau est changé localement avant la réponse de la fiche en direct.
+  // Celle-ci peut donc déjà voir le nouveau niveau et ne détecter aucun écart.
+  const panel = document.getElementById('char-tab-content');
+  if (syncTab && panel?.dataset.renderedCharId === c.id &&
+      Number(panel.dataset.renderedLevel) !== (Number(c.niveau) || 1)) {
+    const tab = charSession.getCurrentCharTab();
+    if (isSheetOverview(tab) || ['combat','capacites','sorts','inv'].includes(tab)) {
+      _renderTabV3(tab, c, charSession.getCanEditChar());
+    }
+  }
   placeFlyout();
 }
 
@@ -2043,6 +2087,7 @@ function _renderTabV3(tab, c, canEdit) {
   } else area.innerHTML = content;
   area.dataset.renderedTab = tab;
   area.dataset.renderedCharId = c?.id || '';
+  area.dataset.renderedLevel = Number(c?.niveau) || 1;
   if (!samePanel) {
     area.classList.remove('cs-tab-fadein');
     void area.offsetWidth;
@@ -2282,7 +2327,9 @@ function renderCharCombatV3(c, canEdit) {
     }
     const rare = rarityOf(slot, item), dmg = degatsOf(item), hit = toucherOf(item);
     const ctx = damageContextFor(item), type = damageTypes.find(x => x.id === ctx.damageTypeId);
-    const sub = [family(item), weaponHands(item) === 2 ? 'deux mains' : 'une main', item.portee, ctx.isMagic ? (type?.label || 'magique') : ''].filter(Boolean).map(esc).join(' · ');
+    const sub = [dmg?.actionType === 'bonus' && 'Action bonus', item.isDefault ? 'À mains nues' : ctx.format?.label || family(item),
+      !item.isDefault && (weaponHands(item) === 2 ? 'deux mains' : 'une main'),
+      item.portee && plural(item.portee, 'case'), ctx.isMagic ? (type?.label || 'magique') : ''].filter(Boolean).map(esc).join(' · ');
     const live = sourceItem(slot, item);
     const sources = damageSources(dmg);
     const vals = dmg
@@ -2390,11 +2437,15 @@ function renderCharCombatV3(c, canEdit) {
   const setsBlock = (N && materials.length) ? `<div class="fs-subh"><span>Ensembles d'armure</span>${mj ? '<button type="button" class="fs-add" data-action="openArmorSetsAdmin">Gérer</button>' : ''}</div>${materials.map(setRow).join('')}<div class="fs-total"><span>Effet combiné</span><b>${esc(combinedEffect || 'aucun bonus actif')}</b></div>` : '';
 
   // ── Maîtrises d'arme ──────────────────────────────────────────────────────
-  const heldFamilies = weaponSlots.map(s => currentItem(s.id)).filter(i => i?.nom).map(i => _norm(family(i)));
+  const held = weaponSlots.map(s => currentItem(s.id)).filter(i => i?.nom && !i.isDefault);
+  const disciplines = weaponDisciplines(c, _weaponFormats, held);
+  const techniques = weaponProgressHtml(disciplines, _combatTabUi.discipline, {
+    canEdit, damageTypes, conditions:Object.fromEntries((_techniqueConditions || []).map(t => [t.id,t])),
+  });
   function masteryRow(m, i) {
     const name = m.typeArme || m.nom || m.name || 'Sans type';
     const level = Math.max(0, Math.min(5, parseInt(m.niveau) || 0));
-    const inHand = heldFamilies.some(v => v && (v.includes(_norm(name)) || _norm(name).includes(v)));
+    const inHand = held.some(item => masteryMatches(c, item, m, _weaponFormats));
     const dots = [0, 1, 2, 3, 4].map(k => `<i class="${k < level ? 'on' : ''}"></i>`).join('');
     const nameCell = mj
       ? `<input class="fs-in" data-change="saveCombatMasteryName" data-idx="${i}" value="${esc(name === 'Sans type' ? '' : name)}" placeholder="Type d'arme, ex. Épées longues"><input class="fs-in" data-change="saveCombatMasteryNote" data-idx="${i}" value="${esc(m.note || '')}" placeholder="Note : où, avec qui…" style="font-weight:400;font-size:12px">`
@@ -2419,13 +2470,14 @@ function renderCharCombatV3(c, canEdit) {
 
   const legend = `<div class="cb-leg">${RARETE_NAMES.map((n, i) => [n, i]).filter(([n, i]) => i >= 2 && n).map(([n]) => `<span style="--rc:${_rareteColor(n) || '#7a8fa8'}">${esc(n)}</span>`).join('')}</div>`;
 
-  const weaponSection = weaponSlots.length ? `<section class="fs-sec"><div class="fs-h"><h3><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-sword"/></svg>Armes en main</h3></div>${weaponSlots.map(wRow).join('')}${styleRow()}</section>` : '';
+  const practice = canEdit ? `<button type="button" class="fs-add" data-action="trainCharacter" title="Terrain privé, sans dépense réelle">Entraînement</button>` : '';
+  const weaponSection = weaponSlots.length ? `<section class="fs-sec"><div class="fs-h"><h3><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-sword"/></svg>Armes en main</h3>${practice}</div>${weaponSlots.map(wRow).join('')}${styleRow()}</section>` : '';
   const gearSection = armorSlots.length ? `<section class="fs-sec"><div class="fs-h"><h3><svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-shield"/></svg>Équipement porté</h3></div>${armorSlots.map(aRow).join('')}${setsBlock}</section>` : '';
 
   // Deux colonnes fixes : chaque section reste dans sa colonne, ouvrir une ligne
   // ne pousse que le contenu de SA colonne (pas de rebond vers l'autre colonne).
   // Appairage pour équilibrer les hauteurs : armes+maîtrises | équipement+affinités.
-  return `<div class="fs"><div class="fs-col">${weaponSection}${masterySection}</div><div class="fs-col">${gearSection}${elSection}</div>${legend}</div>`;
+  return `<div class="fs"><div class="fs-col">${weaponSection}${techniques}${masterySection}</div><div class="fs-col">${gearSection}${elSection}</div>${legend}</div>`;
 }
 
 
@@ -2848,6 +2900,31 @@ function _bindCombatKeys() {
   });
 }
 
+async function _pickWeaponSpecialty(btn) {
+  const c = charSession.getCurrentChar();
+  if (!c?.id || !canControlCharacter(c) || _combatTabUi.charId !== String(c.id)) return;
+  const held = getEquipmentSlots().filter(slot => slot.kind === 'weapon').map(slot => c.equipement?.[slot.id]);
+  const selected = weaponDisciplines(c, _weaponFormats, held).find(d => d.family.id === btn.dataset.family);
+  if (!selected) return;
+  const { family, mastery } = selected;
+  const choices = chooseWeaponSpecialty(c, family, btn.dataset.technique, mastery);
+  if (!choices) {
+    showNotif('Cette technique n’est plus disponible. Vérifie son niveau et sa maîtrise.', 'warning');
+    _rerenderCombatTab();
+    return;
+  }
+  const previous = c.weaponSpecialties;
+  c.weaponSpecialties = choices;
+  _combatTabUi.discipline = family.id;
+  _rerenderCombatTab();
+  try { await updateInCol('characters', c.id, { weaponSpecialties:choices }); }
+  catch (error) {
+    if (c.weaponSpecialties === choices) c.weaponSpecialties = previous;
+    _rerenderCombatTab();
+    showNotif(error?.message || 'Impossible de modifier la spécialité.', 'error');
+  }
+}
+
 async function _stepCombatMastery(index, delta) {
   if (!STATE.isAdmin) return;
   const c = STATE.activeChar;
@@ -2868,6 +2945,7 @@ async function _stepCombatMastery(index, delta) {
 }
 
 async function _saveCombatMasteryNote(el) {
+  if (!STATE.isAdmin) return;
   const c = STATE.activeChar;
   const index = Number(el.dataset.idx);
   const current = c?.maitrises?.[index];
@@ -2886,12 +2964,19 @@ async function _saveCombatMasteryNote(el) {
 }
 
 async function _saveCombatMasteryName(el) {
+  if (!STATE.isAdmin) return;
   const c = STATE.activeChar;
   const index = Number(el.dataset.idx);
   const current = c?.maitrises?.[index];
   if (!c || !current) return;
   const name = el.value.trim();
-  if ((current.typeArme || current.nom || current.name || '') === name) return;
+  const oldName = current.typeArme || current.nom || current.name || '';
+  if (oldName === name) return;
+  if (!name || c.maitrises.some((m, i) => i !== index && masteryMatches(c, {typeArme:name}, m))) {
+    el.value = oldName;
+    showNotif(name ? 'Cette maîtrise existe déjà.' : 'Indique un type d’arme.', 'warning');
+    return;
+  }
   const previous = c.maitrises;
   const maitrises = previous.map((entry, i) => i === index ? { ...entry, typeArme: name } : entry);
   c.maitrises = maitrises;
@@ -2963,6 +3048,8 @@ registerActions({
   ledgerEditInput:         (el)     => ledgerEditInput(el),
   saveCombatMasteryNote:   (el)     => _saveCombatMasteryNote(el),
   saveCombatMasteryName:   (el)     => _saveCombatMasteryName(el),
+  combatDiscipline:        (el)     => { _combatTabUi.discipline = el.value; _rerenderCombatTab(); },
+  pickWeaponSpecialty:     (btn)    => _pickWeaponSpecialty(btn),
   // Sélection
   selectChar:              (btn)    => selectChar(btn.dataset.id),
   createNewChar:           ()       => { _closeCharPicker(); return createNewChar(); },
@@ -2978,6 +3065,11 @@ registerActions({
 
   // Tabs
   showCharTab:             (btn)    => showCharTab(btn.dataset.tab, btn),
+  trainCharacter:          async () => {
+    const c = charSession.getCurrentChar();
+    const { openTraining } = await import('./training/open.js');
+    return openTraining(c);
+  },
 
   // Identité inline
   inlineEditText: (btn) => {

@@ -367,6 +367,7 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
     const menu = `<nav class="cp-tabs" aria-label="Tableau de bord">${tabs.map(([name, glyph, label, n]) => {
       const hint = name === 'bastion' ? [
         n ? plural(n, 'publication non lue', 'publications non lues') : c.wall?.activity ? 'Nouvelle activité sur le mur' : '',
+        c.wall?.quests?.unread.size ? plural(c.wall.quests.unread.size, 'quête à lire', 'quêtes à lire') : '',
         movement ? 'Nouveaux mouvements au Bastion' : '',
       ].filter(Boolean).join(' · ') : '';
       const badge = hint
@@ -463,6 +464,11 @@ export function createCampaignDesk(root, { schedulePaint, failedArt, portraitEnt
   function resumeCard() {
     if (!c.group || (!self() && !c.visible)) {
       if (!previewUid && c.wall && isFeatureEnabled('bastion')) {
+        const quests = c.wall.quests;
+        const quest = quests?.active.find(q => quests.unread.has(q.id));
+        if (quest) return `<section class="cp-card cp-pad cp-return"><h3>${icon('castle')}${plural(quests.unread.size, 'quête à lire', 'quêtes à lire')}</h3>
+          <p>${esc(quest.titre || 'Quête du Bastion')}</p>
+          <button type="button" class="cp-link" data-navigate="bastion" data-nav-sub="quest:${esc(quest.id)}">Lire la quête ${icon('next')}</button></section>`;
         c.wall.loadPreview?.();
         const last = c.wall.shown[0];
         const text = last

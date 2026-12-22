@@ -6,6 +6,7 @@ import {
 } from './conditions.js';
 import { foldText } from './html.js';
 import { jsonClone } from './clone.js';
+import { conditionDamageScale } from './condition-bonuses.js';
 
 export const CONDITION_ADMIN_STATS = [
   ['force', 'For'], ['dexterite', 'Dex'], ['constitution', 'Con'],
@@ -172,7 +173,10 @@ export function conditionAdminEffectPhrase(effect, condition = {}) {
     case 'movementBonus': return `${_signed(value)} cases de déplacement`;
     case 'rangeBonus': return `${_signed(value)} cases de portée`;
     case 'dmgTakenBonus': return `+${value} dégâts subis`;
-    case 'dmgDealtBonus': return `+${value} à ses dégâts${effects.dmgDealtMeleeOnly ? ' en mêlée' : ''}`;
+    case 'dmgDealtBonus': {
+      const stat = effects.dmgDealtRequiredStat;
+      return `${conditionDamageScale(effects)} à ses dégâts${effects.dmgDealtMeleeOnly ? ' en mêlée' : ''}${stat ? ' ('+(STAT_LABELS[stat] || stat)+')' : ''}`;
+    }
     case 'dmgDealtMalus': return `−${value} à ses dégâts`;
     case 'dmgReductionPct': {
       const types = Array.isArray(effects.dmgReductionTypes) ? effects.dmgReductionTypes : [];

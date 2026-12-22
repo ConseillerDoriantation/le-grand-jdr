@@ -48,6 +48,14 @@ test('la fourchette cumulée conserve le dé minimal et le bonus fixe une seule 
   assert.deepEqual(effectEstimate(null,'-3',5,0,false),{formula:'5',range:'Valeur fixe'});
 });
 
+test('le bonus de technique sur touche vient après le dégât minimum de l’arme', () => {
+  const d8 = {n:1,sides:8,mod:0};
+  assert.deepEqual(effectEstimate(d8,'1d8',4,0,false,2),{formula:'1d8 + 6',range:'7 à 14'});
+  assert.deepEqual(effectEstimate(d8,'1d8',-2,0,false,2),{formula:'1d8',range:'3 à 8'});
+  assert.equal(effectEstimate(d8,'1d8',4,0,true,2).formula,'14');
+  assert.equal(effectEstimate(null,'1',-3,0,false,2).formula,'3');
+});
+
 test('les saisies manuelles et les techniques respectent leurs bornes', () => {
   assert.equal(adjustment(null),0);
   assert.equal(adjustment({value:'-21',min:'0',max:'20'}),0);

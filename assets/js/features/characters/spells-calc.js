@@ -9,12 +9,13 @@ import { STATE } from '../../core/state.js';
 import { isRuneV2, runeRanks, recipeRunes, runeEffect, isRuneSpecial, weaveText, sealDuration } from '../../shared/rune-forge.js';
 import { pulseText } from '../../shared/rune-pulses.js';
 import { enchantAttackNotes, runeConditionDuration, runeStateText } from '../../shared/rune-states.js';
+import { conditionBonusNotes } from '../../shared/condition-bonuses.js';
 import { charSession, isSheetOverview } from '../../shared/char-session.js';
 import { statShort } from '../../shared/char-stats.js';
 import { getProtectionCAOverride, getProtectionReductionStep, getComboConfig, getInvokedArm } from '../../shared/spell-matrices.js';
 import { COMBO_RULES, activeRuneCombos, hasRuneImpact, runeCounts as _runeCounts, spellTypes as _getSortTypes, spellActionMode as _spellActionMode } from '../../shared/spell-combos.js';
 export { _runeCounts, _getSortTypes };
-import { getMainWeapon } from './data.js';
+import { getMainWeapon, _weaponFormats } from './data.js';
 import { getBestEquippedWeaponRange } from '../../shared/equipment-utils.js';
 import { spellCastRangeLabel } from '../../shared/spell-cast-requirements.js';
 import { attackParts } from '../../shared/spell-attack.js';
@@ -135,7 +136,7 @@ export function _getSortAction(s) {
  * - Chaque rune Puissance : +1 dé
  */
 export function _calcSortDegats(s, c) {
-  return s.ampMode === 'deplacement' ? '' : attackParts(s, c).formula;
+  return s.ampMode === 'deplacement' ? '' : attackParts(s, c, {formats:_weaponFormats}).formula;
 }
 
 /**
@@ -149,7 +150,7 @@ export function _calcSortDegats(s, c) {
  * - Format texte libre (ex: "moitié des dégâts") → affiché tel quel, rien ajouté
  */
 export function _calcSortSoin(s, c) {
-  return healingParts(s,c,{ magic:_isNoyauMagic(s) }).formula;
+  return healingParts(s,c,{ magic:_isNoyauMagic(s), formats:_weaponFormats }).formula;
 }
 
 /**
@@ -161,7 +162,7 @@ export function _calcSortSoin(s, c) {
  *   (le sélecteur « Auto » et « Aucune » ne rajoutent rien).
  */
 export function _calcSortMana(s, c) {
-  return healingParts(s,c,{ mana:true }).formula;
+  return healingParts(s,c,{ mana:true, formats:_weaponFormats }).formula;
 }
 
 function _fmtSigned(n) {
@@ -170,12 +171,12 @@ function _fmtSigned(n) {
 }
 
 function _calcImpactDisplayParts(s, c) {
-  const { formula, statKey, statMod, mastery, setBonus } = attackParts(s,c);
+  const { formula, statKey, statMod, mastery, setBonus } = attackParts(s,c,{formats:_weaponFormats});
   return { label:formula, statLbl:statKey ? statShort(statKey) : '', statMod, maitrise:mastery, setBonus };
 }
 
 function _calcHealDisplayParts(s, c) {
-  const { formula, statKey, statMod, mastery, setBonus } = healingParts(s,c,{ magic:_isNoyauMagic(s) });
+  const { formula, statKey, statMod, mastery, setBonus } = healingParts(s,c,{ magic:_isNoyauMagic(s), formats:_weaponFormats });
   return { label:formula, statLbl:statKey ? statShort(statKey) : '', statMod, maitrise:mastery, setBonus };
 }
 
@@ -377,7 +378,7 @@ export function _autoSourceDegats(s, c) {
   const manual = (s?.degats || '').trim();
   const custom = manual && manual.toLowerCase() !== '= arme';
   const base = custom ? `Base ${manual}` : `${main.isDefault ? 'Poings' : main.nom || 'Arme'} ${main.degats || ''}`.trim();
-  return _formulaOrigin(s, base, recipeRunes(s).includes('Sacrifice') ? `Puissance ×${nb-1} + Sacrifice` : nb && `Puissance ×${nb}`, attackParts(s,c));
+  return _formulaOrigin(s, base, recipeRunes(s).includes('Sacrifice') ? `Puissance ×${nb-1} + Sacrifice` : nb && `Puissance ×${nb}`, attackParts(s,c,{formats:_weaponFormats}));
 }
 
 export function _autoSourceSoin(s, c) {
@@ -386,7 +387,7 @@ export function _autoSourceSoin(s, c) {
   const custom = manual && manual.toLowerCase() !== '= base';
   const scales = !custom || /^\d+d\d+/i.test(manual);
   return _formulaOrigin(s, `Base ${custom ? manual : '1d4'}`, scales && nb && `${isRuneV2(s) ? 'Vitalité' : 'Protection'} ×${nb}`,
-    healingParts(s,c,{ magic:_isNoyauMagic(s) }));
+    healingParts(s,c,{ magic:_isNoyauMagic(s), formats:_weaponFormats }));
 }
 export function _autoSourceCA(s) {
   if (s?.ca?.trim()) return 'Classe d’armure personnalisée';
@@ -1057,7 +1058,9 @@ export function _buildSortResume(s, c) {
       const nbAmp = runes.filter(r => r === 'Amplification').length;
       const eff = etat?.effects || {};
       if (isRuneV2(s)) detailParts.push(...etats.map((e,i) => e.label+' : '+runeStateText(s,e,i)));
-      else if (eff.dmgDealtBonus) {
+      else if (eff.dmgDealtBonus && eff.dmgDealtBonusScalesWithPower === false) {
+        detailParts.push(...conditionBonusNotes(eff,s.enchantStateDmgFormula?.trim()));
+      } else if (eff.dmgDealtBonus) {
         const auto = `${1 + nbP}d4 +2`;
         const formula = (s.enchantStateDmgFormula || '').trim() || auto;
         detailParts.push(`bonus dégâts ${formula}${formula !== auto ? ' · naturel' : ''}`);

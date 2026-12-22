@@ -14,7 +14,8 @@ export function bastionActivity(bastion, investments = [], uid = '') {
   const add = (time, actor, label, route) => {
     const ts = Number(time) || 0;
     if (!Number.isFinite(ts) || ts <= 0 || !label) return;
-    if (!actor || actor !== uid) latest = Math.max(latest, ts);
+    // Une quête possède son propre accusé : ne pas la signaler une seconde fois.
+    if (route !== 'quetes' && (!actor || actor !== uid)) latest = Math.max(latest, ts);
     rows.push({ ts, label, route });
   };
   for (const entry of Array.isArray(bastion.historique) ? bastion.historique : []) {
@@ -22,7 +23,7 @@ export function bastionActivity(bastion, investments = [], uid = '') {
     const transfer = entry.transferId && transfers.find(t => t?.id === entry.transferId);
     const chest = ['depot', 'retrait', 'depot_item', 'retrait_item'].includes(entry.type);
     const message = String(entry.msg || '').replace(/^\s*\p{Extended_Pictographic}\uFE0F?\s*/u, '').trim();
-    add(entry.ts, entry.uid || transfer?.uid, message, chest ? 'coffre' : 'apercu');
+    add(entry.ts, entry.uid || transfer?.uid, message, chest ? 'coffre' : entry.type === 'quest' ? 'quetes' : 'apercu');
   }
   for (const row of Array.isArray(investments) ? investments : []) {
     if (!(row?.amount > 0) || !rooms.has(row.roomSlug)) continue;

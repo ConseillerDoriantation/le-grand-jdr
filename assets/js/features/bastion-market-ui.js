@@ -20,6 +20,7 @@ import { _esc, _searchIncludes, plural } from '../shared/html.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { characterAvatarHtml } from '../shared/portraits.js';
 import { calcOr, getDefaultCharForUser, getItemEffectText, statShort } from '../shared/char-stats.js';
+import { shopSymbol } from './shop-visuals.js';
 import { RARETE_NAMES, _rareteColor } from '../shared/rarity.js';
 import {
   getInventoryItemImage, getInventoryItemResaleValue, getInventoryItemValue, getInventoryReadableDocument,
@@ -56,6 +57,7 @@ export const isEscrowListing = post => {
 };
 
 const COL = 'bastionAnnonces';
+const marketUi = () => ({ family: 'all', mode: 'all', query: '', sort: 'recent', sel: '', sheetOpen: false, activity: false, history: false });
 const MK = {
   // Contexte injecté par bastion.js ; valeurs neutres hors de la page Bastion.
   ctx: {
@@ -71,7 +73,7 @@ const MK = {
   },
   offers: [],      // ventes ouvertes (flux dédié, page Bastion seulement)
   stopFeed: null,
-  ui: { family: 'all', query: '', sort: 'recent', sel: '', sheetOpen: false, history: false },
+  ui: marketUi(),
   busy: false,
   sell: null,      // état de la modale de mise en vente
   ownPosts: new Map(), // charId → ses annonces (modale ouverte hors Bastion)
@@ -85,7 +87,7 @@ export function initBastionMarket(ctx = {}) {
 export function resetBastionMarket() {
   MK.stopFeed?.();
   MK.offers = [];
-  MK.ui = { family: 'all', query: '', sort: 'recent', sel: '', sheetOpen: false, history: false };
+  MK.ui = marketUi();
   MK.ownPosts = new Map();
   _upgradeLoad = null;
 }
@@ -225,11 +227,15 @@ const _chipHtml = chip => `<i class="bs-mk-chip ${chip.cls}">${_esc(chip.t)}</i>
 const _fact = (label, value, attrs = '') => ((value === '' || value == null) ? '' : `<div${attrs}><span>${_esc(label)}</span><b>${_esc(String(value))}</b></div>`);
 // Prix de base + améliorations au tarif actuel (même calcul que l'Inventaire).
 const _upgradedValue = (value, item) => upgradedItemValue(value, item, getUpgradeSettings());
-const _icon = item => {
-  const image = getInventoryItemImage(item, _catalog(item));
-  const icon = item?.icone || item?.emoji;
-  return `<span class="bs-mk-ic">${image ? `<img src="${_esc(image)}" alt="" loading="lazy" decoding="async">` : icon && icon.length <= 8 ? _esc(icon) : '<i class="bs-mk-gem"></i>'}</span>`;
-};
+// Aussi utilisé depuis la fiche personnage, avant toute ouverture du Bastion.
+export function bastionItemThumb(item, catalogItem, cls = 'bs-item-image') {
+  const image = getInventoryItemImage(item, catalogItem);
+  return `<span class="${cls}" aria-hidden="true">${image
+    ? `<img src="${_esc(image)}" alt="" loading="lazy" decoding="async">`
+    : shopSymbol({ ...catalogItem, ...item })}</span>`;
+}
+
+const _icon = item => bastionItemThumb(item, _catalog(item), 'bs-mk-ic');
 const _ago = ts => timeAgo(ts, { invalid: '', prefix: 'il y a ' });
 
 // Prix affiché : offre en cours (ou départ) pour une enchère.
@@ -288,7 +294,7 @@ function _bidButtons(view, cls = '') {
   const bid = missing > 0
     ? `<button type="button" class="bs-w-btn ${cls}" disabled title="Il manque ${_esc(_gold(missing))} à ${_esc(buyer.nom || 'ce personnage')}">Enchérir</button>`
     : `<button type="button" class="bs-w-btn bs-mk-bid ${cls}" data-action="_mkBid" data-id="${_esc(view.id)}" data-min="${min}" title="${self ? 'Relever ta propre offre' : `Enchérir avec ${_esc(buyer.nom || 'ce personnage')}`}">${self ? 'Relever' : 'Enchérir'} · ${_esc(_gold(min))}</button>`;
-  const lead = self ? '<span class="bs-mk-lead">✓ Tu mènes</span>' : '';
+  const lead = self && cls !== 'bs-mk-buy' ? '<span class="bs-mk-lead">✓ Tu mènes</span>' : '';
   return lead + bid + (view.buyNow > _shown(view) ? _buyButton(view, cls) : '');
 }
 
@@ -352,55 +358,65 @@ export function marketOpenCount() {
 // ══════════════════════════════════════════════
 // ONGLET MARCHÉ — une liste + une fiche
 // ══════════════════════════════════════════════
-function _matches(view) {
-  if (MK.ui.family === 'mine') { if (!_isMyListing(view)) return false; }
-  else if (MK.ui.family === 'auction') { if (!view.auction) return false; }
-  else if (MK.ui.family !== 'all' && _familyOf(view.item) !== MK.ui.family) return false;
+function _matches(view, mode = MK.ui.mode) {
+  if (mode === 'mine' && !_isMyListing(view)) return false;
+  if (mode === 'auction' && !view.auction) return false;
+  if (mode === 'fixed' && view.auction) return false;
+  if (MK.ui.family !== 'all' && _familyOf(view.item) !== MK.ui.family) return false;
   return _searchIncludes(`${view.name} ${_marketKind(view.item)} ${view.item.type || ''} ${view.sellerName}`, MK.ui.query);
 }
 
-function _rowHtml(view) {
+function _resetFilters() {
+  MK.ui.family = MK.ui.mode = 'all';
+  MK.ui.query = '';
+}
+
+function _rowHtml(view, buyerId) {
   const sel = MK.ui.sel === view.id;
   const chips = itemChips(view.item).map(_chipHtml).join('');
   const live = view.state === 'open';
   const warning = live && _isMine(view) ? _availWarn(view) : '';
-  const label = view.auction ? 'Enchère' : 'Prix fixe';
-  const line = live
-    ? [_esc(_marketKind(view.item)), _esc(view.sellerName), view.auction ? _bidCount(view) : _ago(view.ts)].filter(Boolean).join(' · ')
-    : _stateLine(view);
+  const mine = _isMyListing(view);
+  const ahead = view.auction && !!buyerId && view.bid?.charId === buyerId;
+  const label = !view.auction ? 'Prix fixe' : !live ? 'Enchère'
+    : ahead ? 'Ton offre en tête' : mine && view.bid ? 'Offre reçue' : `Enchère · ${_bidCount(view)}`;
+  const seller = [view.sellerName, view.ts ? _ago(view.ts) : ''].filter(Boolean).join(' · ');
   return `<button type="button" class="bs-mk-row${sel ? ' is-sel' : ''}${live ? '' : ' is-closed'}"${_rareAttrs(view.rarity)} data-action="_mkSelect" data-id="${_esc(view.id)}" aria-pressed="${sel}">
     ${_icon(view.item)}
-    <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(view.name)}</b>${view.qty > 1 ? `<em>×${view.qty}</em>` : ''}</span>
-      <span class="bs-mk-line">${line}</span>${warning ? `<span class="bs-mk-row-warn">${_esc(warning)}</span>` : ''}</span>
+    <span class="bs-mk-txt">
+      <span class="bs-mk-name"><b>${_esc(view.name)}</b>${view.qty > 1 ? `<em>×${view.qty}</em>` : ''}</span>
+      <span class="bs-mk-line">${_esc(_marketKind(view.item))}${_notable(view.rarity) ? ` · ${_esc(_rareName(view.rarity))}` : ''}</span>
+    </span>
     ${chips ? `<span class="bs-mk-chips">${chips}</span>` : ''}
-    <span class="bs-mk-price"><strong>${_esc(_gold(_shown(view)))}</strong><small class="${view.auction ? 'is-bid' : ''}">${label}</small></span>
+    <span class="bs-mk-owner">${live ? _esc(seller) : _stateLine(view)}${warning ? `<span class="bs-mk-row-warn">${_esc(warning)}</span>` : ''}</span>
+    <span class="bs-mk-price"><small class="${view.auction ? 'is-bid' : ''}">${label}</small><strong>${_esc(_gold(_shown(view)))}</strong></span>
   </button>`;
 }
 
-
-function _section(title, views, empty = '') {
+function _section(title, views, buyerId, empty = '') {
   if (!views.length && !empty) return '';
   return `<section class="bs-mk-sec"><h3 class="bs-mk-sh">${title}<span>${views.length}</span></h3>
-    ${views.length ? `<div class="bs-mk-rows">${views.map(_rowHtml).join('')}</div>` : `<p class="bs-mk-empty">${empty}</p>`}
+    ${views.length ? `<div class="bs-mk-rows">${views.map(view => _rowHtml(view, buyerId)).join('')}</div>` : `<p class="bs-mk-empty">${empty}</p>`}
   </section>`;
 }
 
 function _listHtml(all) {
+  const buyerId = _buyer()?.id;
   const open = sortMarketViews(all.filter(view => view.state === 'open' && _matches(view)), MK.ui.sort);
   const closed = all.filter(view => view.state !== 'open' && _matches(view))
     .sort((a, b) => (b.soldAt || b.ts) - (a.soldAt || a.ts)).slice(0, 30);
-  const filtering = MK.ui.family !== 'all' || !!MK.ui.query;
+  const filtering = MK.ui.family !== 'all' || MK.ui.mode !== 'all' || !!MK.ui.query;
   const forSale = open.filter(view => !_isMyListing(view));
   const mine = open.filter(_isMyListing);
   const emptyForSale = all.some(view => view.state === 'open')
-    ? (filtering ? 'Aucune vente ne correspond.' : 'Aucune vente d’un autre aventurier pour l’instant.')
+    ? (filtering ? 'Aucune vente ne correspond. <button type="button" class="bs-link" data-action="_mkClear">Effacer les filtres</button>' : 'Aucune vente d’un autre aventurier pour l’instant.')
     : 'Le marché est vide. Mets un objet en vente : il apparaîtra ici et sur le mur.';
   const ready = MK.ctx.historyReady?.();
   const openHistory = MK.ui.history;
-  const detail = closed.length ? `<div class="bs-mk-rows">${closed.map(_rowHtml).join('')}</div>`
+  const detail = closed.length ? `<div class="bs-mk-rows">${closed.map(view => _rowHtml(view, buyerId)).join('')}</div>`
     : `<p class="bs-mk-empty">${ready ? 'Aucune vente passée parmi les dernières annonces.' : 'Chargement des annonces…'}</p>`;
-  return `${_section('En vente', forSale, mine.length ? '' : emptyForSale)}
-    ${_section('Mes ventes', mine)}
+  return `${_section('En vente', forSale, buyerId, mine.length ? '' : emptyForSale)}
+    ${_section('Mes ventes', mine, buyerId)}
     <section class="bs-mk-sec">
       <button type="button" class="bs-mk-sh bs-mk-hist-toggle" data-action="_mkHistory" aria-expanded="${openHistory}">${MK.ctx.icon('history')} Historique récent${ready ? `<span>${closed.length}</span>` : ''}${MK.ctx.icon('down')}</button>
       ${openHistory ? detail : ''}
@@ -435,7 +451,7 @@ function _sheetActions(view) {
         : 'Ton enchère : l’objet reste dans ton inventaire jusqu’à ce que tu l’adjuges.');
   } else if (buyer && view.auction) {
     main = _bidButtons(view, 'bs-mk-buy');
-    hint = _esc(_availWarn(view)) || 'Ton or est bloqué tant que ton offre est la meilleure ; il te revient si quelqu’un surenchérit ou si l’enchère est retirée. Le vendeur adjuge quand il le décide.';
+    hint = _esc(_availWarn(view)) || 'L’or est réservé tant que ton offre est en tête. Une surenchère ou un retrait le libère.';
   } else if (buyer) {
     const missing = view.price - calcOr(buyer);
     main = _buyButton(view, 'bs-mk-buy');
@@ -447,23 +463,35 @@ function _sheetActions(view) {
   }
   const moderate = !_isMine(view) && STATE.isAdmin
     ? `${_adjudicateButton(view, 'bs-w-sm bs-mk-ghost', 'Adjuger (MJ)')}<button type="button" class="bs-w-btn bs-w-sm bs-mk-ghost" data-action="_mkPrice" data-id="${_esc(view.id)}">Modifier (MJ)</button><button type="button" class="bs-w-btn bs-w-sm bs-mk-ghost" data-action="_mkWithdraw" data-id="${_esc(view.id)}">${view.auction && view.bid ? 'Annuler l’enchère (MJ)' : 'Retirer (MJ)'}</button>` : '';
-  return `<footer class="bs-mk-acts">
-    <div class="bs-mk-acts-price"><b>${_esc(_gold(_shown(view)))}</b>${view.qty > 1 && !view.auction ? `<small>${_esc(_gold(view.unitPrice))} / u.</small>` : ''}</div>
-    ${_auctionLine(view)}
+  return `<div class="bs-mk-acts">
+    <div class="bs-mk-acts-price">
+      <b>${_esc(_gold(_shown(view)))}</b>
+      ${view.auction ? `<small>${view.bid ? `En tête : ${_esc(view.bid.name)}` : 'Prix de départ'} · ${_bidCount(view)}</small>`
+        : view.qty > 1 ? `<small>${_esc(_gold(view.unitPrice))} / u.</small>` : ''}
+    </div>
     ${main ? `<div class="bs-mk-acts-main">${main}</div>` : ''}
     ${hint ? `<p class="bs-mk-hint">${hint}</p>` : ''}
     <div class="bs-mk-acts-row">${jump}${moderate}</div>
-  </footer>`;
+  </div>`;
 }
 
 const _sheetClose = () => `<button type="button" class="bs-mk-sheet-x" data-action="_mkCloseSheet" aria-label="Fermer la fiche" title="Fermer (Échap)">${MK.ctx.icon('close')}</button>`;
+
+// Les objets actuels ont des traits textuels ; quelques imports incluent une fiche par trait.
+function _traitLine(trait) {
+  const clean = value => typeof value === 'string' ? value.trim() : '';
+  const label = clean(trait) || clean(trait?.nom) || clean(trait?.name);
+  const effect = clean(trait?.desc) || clean(trait?.description) || clean(trait?.effet);
+  if (!label && !effect) return '';
+  return `<li><b>${_esc(label || effect)}</b>${label && effect && effect !== label ? `<span>${_esc(effect)}</span>` : ''}</li>`;
+}
 
 function _sheetHtml(view) {
   const item = view.item;
   const cat = _catalog(item);
   const bonuses = itemBonuses(item);
   const armor = isArmorItem(item);
-  const traits = getItemTraits(item);
+  const traits = getItemTraits(item).map(_traitLine).join('');
   const effect = String(getItemEffectText(item) || '').trim();
   const description = String(item.description || '').trim();
   const value = getInventoryItemValue(item, cat);
@@ -483,8 +511,8 @@ function _sheetHtml(view) {
   ].join('');
   const bonusHtml = bonuses.filter(b => b.v && !(armor && b.k === 'CA'))
     .map(b => _chipHtml({ t: `${b.k} ${itemSigned(b.v)}`, cls: b.cls })).join('');
-  return `<aside class="bs-mk-sheet"${_rareAttrs(view.rarity)} data-selected="${_esc(view.id)}" id="bs-mk-sheet" aria-label="Fiche de ${_esc(view.name)}">
-    ${_sheetClose()}
+  return `<aside class="bs-mk-sheet"${_rareAttrs(view.rarity)} data-selected="${_esc(view.id)}" data-scroll-key="market-${_esc(view.id)}" id="bs-mk-sheet" aria-label="Fiche de ${_esc(view.name)}">
+    <div class="bs-mk-caption"><h3 class="bs-trade-title">${view.auction ? 'Enchère' : 'Prix fixe'}</h3>${_sheetClose()}</div>
     <header class="bs-mk-head">
       ${_icon(item)}
       <div class="bs-mk-id">
@@ -493,14 +521,14 @@ function _sheetHtml(view) {
         <span class="bs-mk-status is-${view.state}">${_stateLine(view)}</span>
       </div>
     </header>
-    ${view.text ? `<blockquote class="bs-mk-quote">${_esc(view.text.length > 280 ? `${view.text.slice(0, 278)}…` : view.text)}</blockquote>` : ''}
+    ${_sheetActions(view)}
+    ${view.text ? `<blockquote class="bs-mk-quote">${_esc(view.text)}</blockquote>` : ''}
     ${facts ? `<div class="bs-mk-facts">${facts}</div>` : ''}
     ${bonusHtml ? `<section class="bs-mk-part"><h4>Bonus</h4><div class="bs-mk-tags">${bonusHtml}</div></section>` : ''}
-    ${traits.length ? `<section class="bs-mk-part"><h4>Traits</h4><div class="bs-mk-tags">${traits.map(trait => `<span class="bs-mk-tag">${_esc(trait)}</span>`).join('')}</div></section>` : ''}
+    ${traits ? `<section class="bs-mk-part"><h4>Traits</h4><ul class="bs-mk-traits">${traits}</ul></section>` : ''}
     ${effect ? `<section class="bs-mk-part"><h4>Effet</h4><p>${_esc(effect)}</p></section>` : ''}
     ${description && description !== effect ? `<section class="bs-mk-part"><h4>Description</h4><p class="is-edito">${_esc(description)}</p></section>` : ''}
     ${buyer ? _compareHtml(buyer, item) : ''}
-    ${_sheetActions(view)}
   </aside>`;
 }
 
@@ -513,15 +541,19 @@ function _summarySheetHtml(all) {
   const adjudicate = mine.filter(view => view.auction && view.bid);
   const links = (title, items) => items.length ? `<section class="bs-mk-tracker">
     <h4>${title}</h4>
-    ${items.map(view => `<button type="button" data-action="_mkSelect" data-id="${_esc(view.id)}">
+    ${items.map(view => `<button type="button" data-action="_mkTracked" data-id="${_esc(view.id)}">
       ${_icon(view.item)}<span>${_esc(_lot(view))}</span><b>${_esc(_gold(view.bid.amount))}</b>${MK.ctx.icon('right')}
     </button>`).join('')}</section>` : '';
   return `<aside class="bs-mk-sheet is-summary" id="bs-mk-sheet" aria-label="Activité du Marché">
+    <h3 class="bs-trade-title">Mon activité</h3>
+    <button class="bs-mk-brief" type="button" aria-expanded="${MK.ui.activity}" data-action="_mkActivity">
+      Mon activité <span>${adjudicate.length ? `${plural(adjudicate.length, 'offre')} à examiner` : buyer ? _esc(_gold(calcOr(buyer))) : ''}</span>${MK.ctx.icon('down')}
+    </button>
     ${buyer ? `<header class="bs-mk-wallet">
       ${characterAvatarHtml(buyer, { size: 44, radius: '50%', border: '0' })}
       <div><span>Solde disponible</span><strong>${_esc(buyer.nom || 'Personnage')}</strong></div>
       <b>${_esc(_gold(calcOr(buyer)))}</b>
-    </header>` : '<h3>Marché du Bastion</h3>'}
+    </header>` : '<p class="bs-overview-note">Sélectionne un personnage pour acheter ou vendre.</p>'}
     <dl class="bs-mk-totals">
       <div><dt>Mes ventes en cours</dt><dd>${mine.length}</dd></div>
       ${buyer ? `<div><dt>Or engagé aux enchères</dt><dd>${_esc(_gold(locked))}</dd></div>` : ''}
@@ -540,70 +572,109 @@ function _summarySheetHtml(all) {
 }
 
 
+function _marketModes(all) {
+  const open = all.filter(view => view.state === 'open' && _matches(view, 'all'));
+  const filters = [
+    ['all', 'Tout', open.length],
+    ['fixed', 'Prix fixe', open.filter(view => !view.auction).length],
+    ['auction', 'Enchères', open.filter(view => view.auction).length],
+    ['mine', 'Mes ventes', open.filter(_isMyListing).length],
+  ];
+  return filters.map(([id,label,count]) => `<button type="button" data-action="_mkMode" data-mode="${id}" aria-pressed="${MK.ui.mode === id}">${label} <span>${count}</span></button>`).join('');
+}
+
 export function renderMarketTab() {
   const all = _views();
   MK.ctx.displayItems?.(all.map(view => view.item?.itemId));
   _ensureUpgradeSettings(all.map(view => view.item));
   const sel = all.find(view => view.id === MK.ui.sel && _matches(view) && (view.state === 'open' || MK.ui.history)) || null;
-  if (!sel) MK.ui.sel = '';
+  if (!sel) {
+    MK.ui.sel = '';
+    MK.ui.sheetOpen = false;
+  }
   const open = all.filter(view => view.state === 'open');
   const counts = { all: open.length };
   open.forEach(view => { const f = _familyOf(view.item); counts[f] = (counts[f] || 0) + 1; });
   const families = ITEM_FAMILIES.filter(f => counts[f.id] || MK.ui.family === f.id);
   const sorts = [['recent', 'Plus récentes'], ['price-asc', 'Prix croissant'], ['price-desc', 'Prix décroissant'], ['rarity', 'Rareté']];
-  const filters = [
-    ['all', 'Tout', open.length],
-    ['auction', 'Enchères', open.filter(view => view.auction).length],
-    ['mine', 'Mes ventes', open.filter(_isMyListing).length],
-    ...families.map(f => [f.id, f.label, counts[f.id] || 0]),
-  ];
   return `<div class="bs-mk${sel && MK.ui.sheetOpen ? ' is-sheet-open' : ''}">
-    <section class="bs-section bs-mk-browser">
+    <section class="bs-mk-browser">
       <header class="bs-section-head">
         <h2>Marché</h2>
         ${_buyer() ? `<button type="button" class="bs-btn is-primary" data-action="_mkOpenSell">${MK.ctx.icon('plus')} Mettre en vente</button>` : ''}
       </header>
       <div class="bs-mk-tools">
         <label class="bs-search">${MK.ctx.icon('search')}<input id="bs-mk-q" type="search" placeholder="Objet ou vendeur…" value="${_esc(MK.ui.query)}" data-input="_mkSearch" autocomplete="off" aria-label="Rechercher au Marché"></label>
+        <select class="bs-select" data-change="_mkFamily" aria-label="Famille d’objets">
+          <option value="all">Toutes catégories</option>
+          ${families.map(f => `<option value="${_esc(f.id)}"${MK.ui.family === f.id ? ' selected' : ''}>${_esc(f.label)} (${counts[f.id] || 0})</option>`).join('')}
+        </select>
         <select class="bs-select" data-change="_mkSort" aria-label="Trier les ventes">${sorts.map(([id, label]) => `<option value="${id}"${MK.ui.sort === id ? ' selected' : ''}>${label}</option>`).join('')}</select>
       </div>
-      <div class="bs-filters" role="group" aria-label="Filtrer les ventes">
-        ${filters.filter(([id,, count]) => count || id === 'all' || id === MK.ui.family).map(([id, label, count]) => `<button type="button" data-action="_mkFamily" data-family="${id}" aria-pressed="${MK.ui.family === id}">${_esc(label)} <span>${count}</span></button>`).join('')}
+      <div class="bs-mk-modes" role="group" aria-label="Filtrer les ventes">
+        ${_marketModes(all)}
       </div>
       <div class="bs-mk-list" id="bs-mk-list">${_listHtml(all)}</div>
     </section>
-    ${sel && MK.ui.sheetOpen ? '<button type="button" class="bs-mk-dismiss" data-action="_mkCloseSheet" aria-label="Retour au marché"></button>' : ''}
+    ${sel && MK.ui.sheetOpen ? '<button type="button" class="bs-mk-dismiss" tabindex="-1" data-action="_mkCloseSheet" aria-label="Retour au marché"></button>' : ''}
     ${sel ? _sheetHtml(sel) : _summarySheetHtml(all)}
   </div>`;
 }
 
 
+function _focusListing() {
+  const close = document.querySelector('.bs-mk.is-sheet-open .bs-mk-sheet-x');
+  close?.focus({ preventScroll: true });
+}
+
 function _select(id) {
   MK.ui.sel = id;
   MK.ui.sheetOpen = true;
   _rerender();
+  _focusListing();
 }
+
 function _closeSheet() {
+  const id = MK.ui.sel;
   MK.ui.sel = '';
   MK.ui.sheetOpen = false;
   _rerender();
+  const button = document.querySelector(`[data-action="_mkTracked"][data-id="${CSS.escape(id)}"]`);
+  const card = document.querySelector(`[data-action="_mkSelect"][data-id="${CSS.escape(id)}"]`);
+  (card || button || document.getElementById('bs-mk-q'))?.focus({ preventScroll: true });
 }
 
 // Depuis le fil : l'onglet Marché s'ouvre sur la fiche de l'objet.
 function _openListing(id) {
   const view = _views().find(entry => entry.id === id);
   if (view && view.state !== 'open') MK.ui.history = true;
-  MK.ui.family = 'all';
-  MK.ui.query = '';
+  _resetFilters();
   MK.ui.sel = id;
   MK.ui.sheetOpen = true;
   MK.ctx.openTab('marche');
+  _focusListing();
 }
 
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape' || STATE.currentPage !== 'bastion' || !document.querySelector('.bs-mk.is-sheet-open')) return;
-  if (document.getElementById('modal-overlay')?.classList.contains('show')) return;
-  _closeSheet();
+  if (STATE.currentPage !== 'bastion' || !MK.ui.sheetOpen || event.defaultPrevented) return;
+  if (event.key !== 'Escape' && event.key !== 'Tab') return;
+  const panel = document.querySelector('.bs-mk.is-sheet-open .bs-mk-sheet');
+  if (!panel || document.getElementById('modal-overlay')?.classList.contains('show')) return;
+  if (event.key === 'Escape') {
+    if (event.target.closest?.('input,textarea,select,.bs-command[open]')) return;
+    _closeSheet();
+    return;
+  }
+  // Sur téléphone la fiche recouvre la vitrine : on ne tabule pas derrière.
+  if (getComputedStyle(panel).position !== 'fixed') return;
+  const controls = panel.querySelectorAll('button:not(:disabled),a[href]');
+  const first = controls[0];
+  const last = controls[controls.length - 1];
+  if (!first) return;
+  if (!panel.contains(event.target) || (event.shiftKey ? event.target === first : event.target === last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
 });
 
 // ══════════════════════════════════════════════
@@ -859,7 +930,7 @@ function _openAuctionEdit(view) {
   const field = (label, input, hint) => `<label class="bs-mk-field"><span>${label}</span>
     <span class="bs-mk-price-in">${input}<b>or</b></span><small>${hint}</small></label>`;
   const num = (id, value, extra = '') => `<input id="${id}" type="number" min="1" max="${MARKET_PRICE_MAX}" step="1" inputmode="numeric" value="${_esc(value)}"${extra}>`;
-  openModal('⚖ Modifier l’enchère', `<div class="bs-mk-sell">
+  openModal('Modifier l’enchère', `<div class="bs-mk-sell">
     <p class="bs-mk-note">${view.bid ? `Meilleure offre : <b>${_esc(_gold(view.bid.amount))}</b> (${_esc(view.bid.name)}) · ${_bidCount(view)}.` : 'Aucune offre pour l’instant : tout se modifie.'}</p>
     ${field('Prix de départ', num('bs-mk-edit-price', view.price, view.bid ? ' disabled' : ' data-modal-initial-focus'),
       view.bid ? 'Des offres ont été faites : le départ ne change plus.' : 'La première offre doit l’atteindre.')}
@@ -975,45 +1046,50 @@ function _sellHtml() {
   const canSubmit = !!group && _saleReady(s);
   const auction = s.mode === 'auction';
   const modeBtn = (id, label) => `<button type="button" class="bs-mk-seg-btn${s.mode === id ? ' on' : ''}" data-action="_mkSellMode" data-mode="${id}" aria-pressed="${s.mode === id}">${label}</button>`;
-  return `<div class="bs-mk-sell">
-    <div class="bs-mk-seg" role="group" aria-label="Type de vente">${modeBtn('fixed', 'Prix fixe')}${modeBtn('auction', 'Enchère')}</div>
-    ${chars.length > 1 ? `<label class="bs-mk-field"><span>Vendeur</span><select class="bs-select" data-change="_mkSellChar">${chars.map(c => `<option value="${_esc(c.id)}"${c.id === char?.id ? ' selected' : ''}>${_esc(c.nom || '?')} · ${_esc(_gold(calcOr(c)))}</option>`).join('')}</select></label>` : ''}
-    <div class="bs-mk-field"><span>Objet à vendre</span>
-      ${groups.length > 6 ? `<input class="bs-mk-find" type="search" aria-label="Filtrer les objets à vendre" data-input="_mkSellFind" placeholder="Rechercher dans la besace…" value="${_esc(s.query)}">` : ''}
-      <div class="bs-mk-pick" role="listbox" aria-label="Objet à vendre">
-        ${groups.map(g => `<button type="button" role="option" aria-selected="${g.key === s.key}" class="bs-mk-pick-row${g.key === s.key ? ' on' : ''}"${_rareAttrs(itemRarity(g.item))} data-action="_mkSellItem" data-key="${_esc(g.key)}">
-          ${_icon(g.item)}
-          <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(g.item.nom || 'Sans nom')}</b></span><span class="bs-mk-line">${_esc(_marketKind(g.item))}${g.worn ? ' · porté' : ''}</span></span>
-          <span class="bs-mk-pick-q">×${g.count}</span>
-        </button>`).join('') || `<p class="bs-mk-empty">${_reserved(char?.id).size
-          ? `Tout ce que ${_esc(char?.nom || 'ce personnage')} peut vendre est déjà en vente.`
-          : `Rien à vendre dans l’inventaire de ${_esc(char?.nom || 'ce personnage')} (les objets de quête ne se vendent pas).`}</p>`}
-        <p class="bs-mk-empty" id="bs-mk-no-results" hidden>Aucun objet trouvé.</p>
+  return `<div class="bs-mk-sell bs-mk-publish">
+    <div class="bs-mk-inventory">
+      ${chars.length > 1 ? `<label class="bs-mk-field"><span>Vendeur</span><select class="bs-select" data-change="_mkSellChar">${chars.map(c => `<option value="${_esc(c.id)}"${c.id === char?.id ? ' selected' : ''}>${_esc(c.nom || '?')} · ${_esc(_gold(calcOr(c)))}</option>`).join('')}</select></label>` : ''}
+      <div class="bs-mk-field"><span>Objet à vendre</span>
+        ${groups.length > 6 ? `<input class="bs-mk-find" type="search" aria-label="Filtrer les objets à vendre" data-input="_mkSellFind" placeholder="Rechercher dans la besace…" value="${_esc(s.query)}">` : ''}
+        <div class="bs-mk-pick" role="listbox" aria-label="Objet à vendre">
+          ${groups.map(g => `<button type="button" role="option" aria-selected="${g.key === s.key}" class="bs-mk-pick-row${g.key === s.key ? ' on' : ''}"${_rareAttrs(itemRarity(g.item))} data-action="_mkSellItem" data-key="${_esc(g.key)}">
+            ${_icon(g.item)}
+            <span class="bs-mk-txt"><span class="bs-mk-name"><b>${_esc(g.item.nom || 'Sans nom')}</b></span><span class="bs-mk-line">${_esc(_marketKind(g.item))}${g.worn ? ' · porté' : ''}</span></span>
+            <span class="bs-mk-pick-q">×${g.count}</span>
+          </button>`).join('') || `<p class="bs-mk-empty">${_reserved(char?.id).size
+            ? `Tout ce que ${_esc(char?.nom || 'ce personnage')} peut vendre est déjà en vente.`
+            : `Rien à vendre dans l’inventaire de ${_esc(char?.nom || 'ce personnage')} (les objets de quête ne se vendent pas).`}</p>`}
+          <p class="bs-mk-empty" id="bs-mk-no-results" hidden>Aucun objet trouvé.</p>
+        </div>
       </div>
     </div>
-    ${group ? `<div class="bs-mk-sell-row">
-      <div class="bs-mk-field"><span>Quantité</span>
-        <div class="bs-mk-qty"><div class="bs-step">
-          <button type="button" class="bs-btn" data-action="_mkSellQty" data-delta="-1" aria-label="Retirer une unité"${s.qty <= 1 ? ' disabled' : ''}>−</button>
-          <input type="number" id="bs-mk-quantity" inputmode="numeric" min="1" max="${s.limit}" step="1" required
-            value="${_esc(s.qty)}" aria-label="Quantité à vendre" data-free="${Math.max(0,group.count - group.worn)}" data-input="_mkSellQtyInput">
-          <button type="button" class="bs-btn" data-action="_mkSellQty" data-delta="1" aria-label="Ajouter une unité"${s.qty >= s.limit ? ' disabled' : ''}>+</button>
-        </div><button type="button" class="bs-link" data-action="_mkSellQty" data-max="true">Max. ${s.limit}</button></div>
-        <small id="bs-mk-unit-price" aria-live="polite"></small>
+    <div class="bs-mk-terms">
+      <div class="bs-mk-seg" role="group" aria-label="Type de vente">${modeBtn('fixed', 'Prix fixe')}${modeBtn('auction', 'Enchère')}</div>
+      ${group ? `<div class="bs-mk-chosen">
+        <b>${_esc(group.item.nom || 'Sans nom')}</b>
+        ${refs ? `<span>Par unité : ${_esc(refs)}</span>` : ''}
       </div>
-      <label class="bs-mk-field"><span>${auction ? 'Prix de départ' : 'Prix du lot'}</span>
-        <span class="bs-mk-price-in"><input id="bs-mk-sell-price" type="number" min="1" max="${MARKET_PRICE_MAX}" step="1" inputmode="numeric" value="${_esc(s.price)}" placeholder="${upgraded.total || resale || ''}" data-input="_mkSellPrice" data-modal-initial-focus><b>or</b></span>
-        ${refs ? `<small>${_esc(refs)} (par unité)</small>` : ''}
-      </label>
-    </div>
-    ${auction ? `<div class="bs-mk-sell-row">
-      <label class="bs-mk-field"><span>Achat immédiat <em>facultatif</em></span>
+      <div class="bs-mk-sell-row">
+        <div class="bs-mk-field"><span>Quantité</span>
+          <div class="bs-mk-qty"><div class="bs-step">
+            <button type="button" class="bs-btn" data-action="_mkSellQty" data-delta="-1" aria-label="Retirer une unité"${s.qty <= 1 ? ' disabled' : ''}>−</button>
+            <input type="number" id="bs-mk-quantity" inputmode="numeric" min="1" max="${s.limit}" step="1" required
+              value="${_esc(s.qty)}" aria-label="Quantité à vendre" data-free="${Math.max(0,group.count - group.worn)}" data-input="_mkSellQtyInput">
+            <button type="button" class="bs-btn" data-action="_mkSellQty" data-delta="1" aria-label="Ajouter une unité"${s.qty >= s.limit ? ' disabled' : ''}>+</button>
+          </div><button type="button" class="bs-link" data-action="_mkSellQty" data-max="true">Max. ${s.limit}</button></div>
+          <small id="bs-mk-unit-price" aria-live="polite"></small>
+        </div>
+        <label class="bs-mk-field"><span>${auction ? 'Prix de départ' : 'Prix du lot'}</span>
+          <span class="bs-mk-price-in"><input id="bs-mk-sell-price" type="number" min="1" max="${MARKET_PRICE_MAX}" step="1" inputmode="numeric" value="${_esc(s.price)}" placeholder="${upgraded.total || resale || ''}" data-input="_mkSellPrice" data-modal-initial-focus><b>or</b></span>
+        </label>
+      </div>
+      ${auction ? `<label class="bs-mk-field">
+        <span>Achat immédiat <em>facultatif, au-dessus du prix de départ</em></span>
         <span class="bs-mk-price-in"><input type="number" min="1" max="${MARKET_PRICE_MAX}" step="1" inputmode="numeric" value="${_esc(s.buyNow)}" placeholder="—" data-input="_mkSellBuyNow"><b>or</b></span>
-        <small>Doit dépasser le prix de départ.</small>
-      </label>
-    </div>` : ''}
-    <label class="bs-mk-field"><span>Message <em>facultatif</em></span><textarea class="input-field" rows="2" maxlength="1000" data-input="_mkSellText" placeholder="Parfait pour un guerrier, à débattre en réponse…">${_esc(s.text)}</textarea></label>
-    <p class="bs-mk-note"><span id="bs-mk-worn"${wornTaken ? '' : ' hidden'}><b>Objet porté.</b> Déséquipe-le pour conclure la vente. </span>Le lot reste chez ${_esc(char?.nom || '?')} jusqu’à ${auction ? 'l’acceptation de la meilleure offre. Un retrait rembourse l’enchérisseur.' : 'l’achat.'}${group.reserved ? ` (${group.reserved} déjà en vente.)` : ''}</p>` : ''}
+      </label>` : ''}
+      <label class="bs-mk-field"><span>Message <em>facultatif</em></span><textarea class="input-field" rows="2" maxlength="1000" data-input="_mkSellText" placeholder="Un mot sur l’objet…">${_esc(s.text)}</textarea></label>
+      <p class="bs-mk-note"><span id="bs-mk-worn"${wornTaken ? '' : ' hidden'}><b>Objet porté.</b> Déséquipe-le pour conclure la vente. </span>Le lot reste chez ${_esc(char?.nom || '?')} jusqu’à ${auction ? 'l’acceptation de la meilleure offre. Un retrait rembourse l’enchérisseur.' : 'l’achat.'}${group.reserved ? ` (${group.reserved} déjà en vente.)` : ''}</p>` : `<p class="bs-mk-await">${groups.length ? 'Sélectionne un objet dans la besace pour fixer son prix et la quantité à vendre.' : 'Aucun objet disponible pour cette vente.'}</p>`}
+    </div>
     <div class="bs-mk-sell-ft">
       <button type="button" class="bs-w-btn" data-action="close-modal">Annuler</button>
       <button type="button" class="bs-w-btn bs-w-go" id="bs-mk-sell-go" data-action="_mkSellSubmit"${canSubmit ? '' : ' disabled'}>${auction ? 'Lancer l’enchère' : 'Mettre en vente'}</button>
@@ -1034,7 +1110,16 @@ function _paintSell({ open = false } = {}) {
   _filterSellChoices();
   _refreshSellSubmit();
   const pick = document.querySelector('.bs-mk-pick');
-  if (pick) pick.scrollTop = scroll;
+  if (pick) {
+    pick.scrollTop = scroll;
+    const selected = pick.querySelector('[aria-selected="true"]:not([hidden])');
+    if (selected) {
+      const row = selected.getBoundingClientRect();
+      const bounds = pick.getBoundingClientRect();
+      if (row.top < bounds.top) pick.scrollTop += row.top - bounds.top;
+      else if (row.bottom > bounds.bottom) pick.scrollTop += row.bottom - bounds.bottom;
+    }
+  }
 }
 
 // `charId` + `indices` : depuis la fiche Inventaire (objet présélectionné).
@@ -1046,7 +1131,7 @@ export async function openMarketSellModal({ charId = '', indices = [], fromCompo
     || (fromComposer || !charId ? MK.ctx.scopeChar() : null)
     || getDefaultCharForUser(chars, _uid()) || chars[0];
   const first = Array.isArray(indices) && indices.length ? char.inventaire?.[indices[0]] : null;
-  await _ensureFeatureCss('bastion').catch(() => {});
+  await _ensureFeatureCss('bastion').catch(err => console.warn('[bastion] Affichage du marché', err));
   MK.sell = {
     charId: char.id,
     key: first ? marketItemKey(first) : '',
@@ -1149,7 +1234,7 @@ async function _submitSell() {
     const created = { id, ...result.post };
     MK.offers = mergeMarketPosts(MK.offers, [normalizeBastionWallPost(created)]);
     MK.ctx.onPosted(created);
-    touchBastionWallActivity();
+    touchBastionWallActivity(created.ts);
     if (s.fromComposer) MK.ctx.clearDraft();
     MK.sell = null;
     closeModalDirect();
@@ -1171,7 +1256,19 @@ registerActions({
   _mkCloseSheet:  () => _closeSheet(),
   _mkOpenListing: (btn) => _openListing(btn.dataset.id || ''),
   _mkJumpPost:    (btn) => MK.ctx.openPost(btn.dataset.id || '', _post(btn.dataset.id)),
-  _mkFamily:      (btn) => { MK.ui.family = btn.dataset.family || 'all'; _rerender(); },
+  _mkFamily:      el => { MK.ui.family = el.value || 'all'; _rerender(); },
+  _mkActivity:    btn => {
+    MK.ui.activity = !MK.ui.activity;
+    btn.setAttribute('aria-expanded', String(MK.ui.activity));
+  },
+  _mkMode:        btn => { MK.ui.mode = btn.dataset.mode || 'all'; _rerender(); },
+  _mkClear:       () => { _resetFilters(); _rerender(); },
+  _mkTracked:     btn => {
+    const target = _views().find(view => view.id === btn.dataset.id);
+    if (!target) return;
+    if (!_matches(target)) _resetFilters();
+    _select(target.id);
+  },
   _mkSort:        (el) => { MK.ui.sort = el.value || 'recent'; _rerender(); },
   _mkHistory:     () => {
     MK.ui.history = !MK.ui.history;
@@ -1183,8 +1280,18 @@ registerActions({
     MK.ui.query = el.value || '';
     const list = document.getElementById('bs-mk-list');
     const all = _views();
-    if (list) list.innerHTML = _listHtml(all);
-    if (MK.ui.sel && !all.some(view => view.id === MK.ui.sel && _matches(view))) _closeSheet();
+    if (!list) return;
+    const root = list.closest('.bs-mk');
+    if (MK.ui.sel && !all.some(view => view.id === MK.ui.sel && _matches(view))) {
+      MK.ui.sel = '';
+      MK.ui.sheetOpen = false;
+      root.classList.remove('is-sheet-open');
+      root.querySelector('.bs-mk-dismiss')?.remove();
+      const sheet = root.querySelector('.bs-mk-sheet');
+      if (sheet) sheet.outerHTML = _summarySheetHtml(all);
+    }
+    root.querySelector('.bs-mk-modes').innerHTML = _marketModes(all);
+    list.innerHTML = _listHtml(all);
   },
   _mkBuy:         (btn) => _buy(btn.dataset.id || '', btn.dataset.price),
   _mkBid:         (btn) => _bid(btn.dataset.id || '', btn.dataset.min),

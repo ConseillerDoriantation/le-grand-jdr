@@ -55,7 +55,9 @@ test('Mur du Bastion : un accusé par visite, puis seulement sur activité nouve
   const seen = bastion.slice(bastion.indexOf('function _wallMarkSeen() {'), bastion.indexOf('function _wallMentionSuggestions('));
   assert.match(seen, /if \(STATE\.currentPage !== 'bastion' \|\| STORE\.tab !== 'mur'\) return;/);
   // La pastille et le seuil local suivent chaque rendu, avant le test d'activité.
-  assert.ok(seen.indexOf('localStorage.setItem(key') < seen.indexOf('const sig ='));
+  assert.match(seen, /const seenAt = bastionWallReadThrough\(bastionWallLastActivity\(posts, _wallComments\)\);/);
+  assert.match(seen, /rememberBastionWallRead\(seenAt\);[\s\S]*const sig =/);
+  assert.match(seen, /const elapsed = now - _wallSeenWriteAt;/);
   // Activité par id et version (une publication à l'horloge en retard compte).
   assert.match(seen, /const sig = _wallActivitySig\(posts, _wallComments\);\n\s*if \(sig === _wallSeenSig\) return;/);
   assert.match(bastion, /posts\.map\(post => `\$\{post\.id\}:\$\{post\.ts \|\| 0\}:\$\{post\.updatedAt \|\| 0\}`\)/);

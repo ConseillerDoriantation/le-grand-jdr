@@ -1,5 +1,3 @@
-import { getDocData, saveDoc } from '../data/firestore.js';
-
 export const CONDITION_DEFAULT_LIBRARY = [
   { id:'blinded',       label:'Aveuglé',     icon:'🌫️', color:'#6b7280',
     desc:'Vue brouillée : désavantage à ses attaques. (Miroir de Guidé.)',
@@ -102,8 +100,8 @@ export const CONDITION_DEFAULT_LIBRARY = [
     defaultSaveStat:'sagesse',      defaultDC:11, defaultDuration:2,
     effects:{ concentrationCheck:true } },
   { id:'rage',          label:'Rage',        icon:'🔥', color:'#ef4444',
-    desc:'Rage D&D : avantage aux tests et JS de Force, bonus de dégâts aux attaques de mêlée utilisant la Force (+2, puis +3 niv. 9 et +4 niv. 16), résistance aux dégâts contondants, perforants et tranchants. Impossible de lancer des sorts ou de maintenir une concentration. Sort : 2 runes Enchantement pour ce seul état.',
-    defaultSaveStat:null,           defaultDC:null, defaultDuration:10, spellRunes:2,
+    desc:'Avantage aux tests et sauvegardes de Force, pas au toucher. En mêlée, une attaque directe réussie utilisant la Force pour ses dégâts gagne +2 (+3 dès le niveau 9, +4 dès le niveau 16 du porteur). Dégâts physiques reçus divisés par deux, sans cumul avec une résistance. Interrompt la concentration du porteur et l’empêche de lancer des sorts. Les consommables restent utilisables.',
+    defaultSaveStat:null,           defaultDC:null, defaultDuration:2, spellRunes:2,
     effects:{
       checkAdvantageStats:['force'], saveAdvantageStats:['force'],
       dmgDealtBonus:'2',
@@ -178,9 +176,9 @@ export function conditionSpellRunes(condition = {}) {
 // Une bibliothèque sauvegardée par le MJ écrase les défauts. Quand l'équilibrage
 // change, les champs listés ici sont réimposés UNE fois aux lignes sauvegardées
 // avant cette version (le MJ peut ensuite les retoucher, la ligne passe à jour).
-// Patches cumulatifs : une ligne en retard reçoit toutes les valeurs actuelles.
-export const CONDITION_BALANCE_VERSION = 3;
-const CONDITION_BALANCE_PATCHES = {
+// Ne pas rejouer le rééquilibrage historique sur les réglages postérieurs du MJ.
+export const CONDITION_BALANCE_VERSION = 4;
+const BALANCE_PATCHES_V3 = {
   marked:        { fields: ['desc', 'defaultSaveStat', 'defaultDC'], effects: ['dmgTakenBonus'] },
   faiblesse:     { fields: ['desc', 'defaultSaveStat', 'defaultDC'], effects: ['consumedByElementHit'] },
   stunned:       { fields: ['desc', 'defaultDuration'] },
@@ -204,8 +202,19 @@ const CONDITION_BALANCE_PATCHES = {
 };
 
 function applyBalancePatch(def, ov) {
-  if ((Number(ov.balanceVersion) || 0) >= CONDITION_BALANCE_VERSION) return ov;
-  const patch = CONDITION_BALANCE_PATCHES[def.id];
+  const version = Number(ov.balanceVersion) || 0;
+  if (def.id === 'rage' && version < 4) {
+    // Uniquement les anciens défauts. Une durée MJ, y compris « sans limite »,
+    // et les réglages de l'aventure ne doivent pas être réinitialisés.
+    const stockText = !ov.desc || ov.desc === 'Rage D&D : avantage aux tests et JS de Force, bonus de dégâts aux attaques de mêlée utilisant la Force (+2, puis +3 niv. 9 et +4 niv. 16), résistance aux dégâts contondants, perforants et tranchants. Impossible de lancer des sorts ou de maintenir une concentration. Sort : 2 runes Enchantement pour ce seul état.';
+    ov = {
+      ...ov,
+      desc: stockText ? def.desc : ov.desc,
+      defaultDuration: stockText && Number(ov.defaultDuration) === 10 ? def.defaultDuration : ov.defaultDuration,
+    };
+  }
+  if (version >= 3) return ov;
+  const patch = BALANCE_PATCHES_V3[def.id];
   if (!patch) return ov;
   const out = { ...ov, effects: { ...(ov.effects || {}) } };
   (patch.fields || []).forEach(k => { out[k] = def[k] ?? null; });
@@ -246,7 +255,7 @@ function normalizeCondition(entry = {}) {
     desc: entry.desc || '',
     defaultSaveStat: entry.defaultSaveStat || null,
     defaultDC: entry.defaultDC || null,
-    defaultDuration: entry.defaultDuration || null,
+    ...(entry.defaultDuration !== undefined ? { defaultDuration: entry.defaultDuration || null } : {}),
     ...(entry.spellRunes ? { spellRunes: conditionSpellRunes(entry) } : {}),
     spellUsage: entry.spellUsage ? normalizeSpellUsage(entry) : null,
     effects: { ...(entry.effects || {}) },
@@ -283,6 +292,7 @@ let _conditionLibraryCache = null;
 export async function loadConditionLibrary({ refresh = false, seedDefaults = false } = {}) {
   if (_conditionLibraryCache && !refresh) return _conditionLibraryCache;
   try {
+    const { getDocData, saveDoc } = await import('../data/firestore.js');
     const doc = await getDocData('world', 'conditions');
     if (Array.isArray(doc?.library) && doc.library.length) {
       _conditionLibraryCache = mergeConditionLibrary(doc.library);

@@ -54,7 +54,7 @@ export function tokenVisualChanged(before, after) {
 
 // Le sac, les sorts et la bourse peuvent modifier les choix et leurs coûts
 // sans changer l'aspect du pion. Uniquement pour la palette ouverte.
-const ACTION_FIELDS = ['inventaire','deck_sorts','sort_cats','compte','or','sorts','attaques','capacites'];
+const ACTION_FIELDS = ['inventaire','deck_sorts','sort_cats','compte','or','sorts','attaques','capacites','maitrises','weaponSpecialties'];
 export function actionSourceChanged(before, after) {
   return tokenVisualChanged(before, after) ||
     ACTION_FIELDS.some(field => !sameField(before?.[field], after?.[field]));

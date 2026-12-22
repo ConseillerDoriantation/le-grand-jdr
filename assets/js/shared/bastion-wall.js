@@ -14,8 +14,8 @@ export const BASTION_WALL_TYPES = {
     description: 'Nouvelle, souvenir ou information du Bastion.',
   },
   quete: {
-    icon: '📜', label: 'Quête', color: '#e8b84b',
-    description: 'Mission ou recherche de compagnons.',
+    icon: '📜', label: 'Appel', color: '#e8b84b',
+    description: 'Proposer une mission ou chercher des compagnons sur le mur, sans créer de quête du Bastion.',
   },
   offre: {
     icon: '🪙', label: 'Offre', color: '#22c38e',

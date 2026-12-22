@@ -2,7 +2,8 @@
 // ONGLET CAPACITÉS (V3) — Résistances · Capacités & Traits · Compétences · Langues
 // Modèle de données neuf, stocké à la racine du personnage :
 //   c.resistances = [{ t, k, cat }]   (k: res|imm|vul|abs · cat: degat|etat)
-//   c.capacites   = [{ nom, kind, usage, cost, desc }]   (kind: class|race|histo|autre)
+//   c.capacites   = [{ nom, kind, usage, cost, desc, minLevel?, skillName?, skillRank? }]
+//                   (kind: class|race|histo|autre · talent passif : voir shared/character-talents.js)
 //   c.langues     = [{ nom, niv }]     (niv: natif|courant|notions)
 //   c.competences = [{ nom, stat, niv }] (niv: aucun|forme|expert)
 // Les résistances de DÉGÂTS accordées par l'équipement (getCharDamageProfile)
@@ -23,6 +24,7 @@ import { DICE_SKILLS_DEFAULT, DICE_SKILLS_STORAGE_KEY, normalizeDiceSkills } fro
 import { lsJson } from '../../shared/local-storage.js';
 import { watchPageDoc } from '../../shared/realtime.js';
 import { getMod, computeEquipSkillBonus } from '../../shared/char-stats.js';
+import { characterSkillRank, talentStatus } from '../../shared/character-talents.js';
 
 const _STAT_ABBR_TO_KEY = { FOR: 'force', DEX: 'dexterite', CON: 'constitution', INT: 'intelligence', SAG: 'sagesse', CHA: 'charisme' };
 // Niveau → bonus fixe appliqué au jet (le VTT applique aussi l'avantage en expertise).
@@ -134,9 +136,18 @@ function _sectionCapacites(c, canEdit) {
   const caps = _arr(c, 'capacites');
   const cards = caps.length ? caps.map((cap, i) => {
     const km = CAP_KINDS[cap.kind] || CAP_KINDS.autre;
-    return `<div class="capa-card" style="--cap-c:${km.c}">
+    const st = talentStatus(c, cap);
+    const locked = !st.active;
+    const palier = st.minLevel
+      ? `<span class="capa-usage" title="${locked ? `Débloqué au niveau ${st.minLevel}` : `Palier niveau ${st.minLevel} atteint`}">${locked ? '🔒 ' : ''}Niv. ${st.minLevel}</span>`
+      : '';
+    const effect = st.skillName && st.skillRank
+      ? `<div class="capa-cost" title="${locked ? 'Sans effet tant que le palier n’est pas atteint' : 'Rang accordé, non cumulable avec le rang appris'}">${locked ? '🔒 ' : ''}Compétence : <b>${_esc(st.skillName)}</b> → ${COMP_NIV[st.skillRank].lbl}</div>`
+      : '';
+    return `<div class="capa-card${locked ? ' is-locked' : ''}" style="--cap-c:${km.c}">
       <div class="capa-head">
         <span class="capa-kind">${km.label}</span>
+        ${palier}
         ${cap.usage ? `<span class="capa-usage">${_esc(cap.usage)}</span>` : ''}
         ${canEdit ? `<span class="capa-acts">
           <button type="button" class="capa-x" data-action="capEditCapacite" data-idx="${i}" data-id="${c.id}" title="Modifier">✎</button>
@@ -146,6 +157,7 @@ function _sectionCapacites(c, canEdit) {
       <div class="capa-name">${_esc(cap.nom || 'Sans nom')}</div>
       ${cap.desc ? `<div class="capa-desc">${_esc(cap.desc)}</div>` : ''}
       ${cap.cost ? `<div class="capa-cost">Coût : <b>${_esc(cap.cost)}</b></div>` : ''}
+      ${effect}
     </div>`;
   }).join('') : `<span class="cs-caps-empty">Aucune capacité ni trait.</span>`;
   return `<section class="cs-section cs-section--compact">
@@ -158,18 +170,24 @@ function _sectionCompetences(c, canEdit) {
   // c.competences = map { [skillName]: 'forme'|'expert' } (absent = non formée).
   const levels = (c.competences && !Array.isArray(c.competences)) ? c.competences : {};
   const line = (sk) => {
-    const lvl = COMP_NIV[levels[sk.name]] ? levels[sk.name] : 'aucun';
+    // Rang effectif = meilleur entre le rang appris (c.competences) et les talents actifs.
+    const learned = COMP_NIV[levels[sk.name]] ? levels[sk.name] : 'aucun';
+    const granted = characterSkillRank(c, sk.name);
+    const lvl = granted.level;
     const statKey = _STAT_ABBR_TO_KEY[sk.stat];
     const base = statKey ? getMod(c, statKey) : 0;
     const equipB = computeEquipSkillBonus(c.equipement || {}, sk.name) || 0;
     const total = base + equipB + (SKILL_BONUS[lvl] || 0);
     const modStr = (total >= 0 ? '+' : '') + total;
     const detail = `Base ${base >= 0 ? '+' : ''}${base}${equipB ? ` · équip. ${equipB >= 0 ? '+' : ''}${equipB}` : ''}${SKILL_BONUS[lvl] ? ` · ${lvl === 'expert' ? 'expertise' : 'maîtrise'} +${SKILL_BONUS[lvl]}` : ''}`;
-    const title = `${detail}${lvl === 'expert' ? ' · avantage' : ''}${canEdit ? ' — cliquer pour changer le niveau' : ''}`;
+    const origin = granted.source
+      ? ` · ${COMP_NIV[lvl].lbl.toLowerCase()} accordée par le talent « ${granted.source} » (rang appris : ${COMP_NIV[learned].lbl.toLowerCase()})`
+      : '';
+    const title = `${detail}${lvl === 'expert' ? ' · avantage' : ''}${origin}${canEdit ? ` — cliquer pour changer le ${granted.source ? 'rang appris' : 'niveau'}` : ''}`;
     const tag = canEdit ? 'button' : 'div';
-    return `<${tag} class="comp-line ${lvl}" title="${_esc(title)}"${canEdit ? ` type="button" data-action="capCycleSkill" data-skill="${_esc(sk.name)}" data-id="${c.id}"` : ''}>
+    return `<${tag} class="comp-line ${lvl}${granted.source ? ' is-granted' : ''}" title="${_esc(title)}"${canEdit ? ` type="button" data-action="capCycleSkill" data-skill="${_esc(sk.name)}" data-id="${c.id}"` : ''}>
       <span class="comp-dot ${COMP_NIV[lvl].dot}" aria-hidden="true"></span>
-      <span class="comp-name">${_esc(sk.name)}${lvl !== 'aucun' ? `<small>${COMP_NIV[lvl].lbl}</small>` : ''}</span>
+      <span class="comp-name">${_esc(sk.name)}${lvl !== 'aucun' ? `<small>${COMP_NIV[lvl].lbl}${granted.source ? ` · ✦ ${_esc(granted.source)}` : ''}</small>` : ''}</span>
       <span class="comp-stat">${_esc(sk.stat || 'Libre')}</span>
       <span class="comp-mod">${modStr}</span>
     </${tag}>`;
@@ -266,7 +284,7 @@ async function _saveCaps(charId, patch) {
 }
 
 // ── Petit formulaire modal générique ──────────────────────────────────────
-// fields: [{ key, label, type:'text'|'textarea'|'select', options?, value? }]
+// fields: [{ key, label, type:'text'|'number'|'textarea'|'select', options?, value? }]
 function _capForm(title, fields, onSave) {
   const body = modalSection('', fields.map(f => {
     const id = `cap-f-${f.key}`;
@@ -276,6 +294,9 @@ function _capForm(title, fields, onSave) {
     }
     if (f.type === 'textarea') {
       return `<label class="cap-form-row"><span>${_esc(f.label)}</span><textarea id="${id}" rows="3">${_esc(f.value || '')}</textarea></label>`;
+    }
+    if (f.type === 'number') {
+      return `<label class="cap-form-row"><span>${_esc(f.label)}</span><input type="number" min="0" step="1" id="${id}" value="${_esc(f.value ?? '')}" ${f.placeholder ? `placeholder="${_esc(f.placeholder)}"` : ''}></label>`;
     }
     return `<label class="cap-form-row"><span>${_esc(f.label)}</span><input type="text" id="${id}" value="${_esc(f.value || '')}" ${f.placeholder ? `placeholder="${_esc(f.placeholder)}"` : ''}></label>`;
   }).join('')) +
@@ -370,15 +391,31 @@ function _editCapacite(charId, idx) {
   const c = getCharacterById(charId); if (!c) return;
   const list = _arr(c, 'capacites').slice();
   const cur = idx != null ? (list[idx] || {}) : {};
+  const st = talentStatus(c, cur);
+  // Compétences = catalogue déjà chargé pour l'onglet ; un nom hors catalogue
+  // (compétence renommée/supprimée) reste proposé pour ne pas le perdre.
+  const skillOpts = [['', '— Aucune —'], ..._capDiceSkills.map(sk => [sk.name, sk.name])];
+  if (st.skillName && !skillOpts.some(([v]) => v === st.skillName)) skillOpts.push([st.skillName, `${st.skillName} (hors catalogue)`]);
   _capForm(idx != null ? 'Modifier la capacité' : 'Ajouter une capacité', [
     { key: 'nom',   label: 'Nom',           type: 'text',     value: cur.nom },
     { key: 'kind',  label: 'Origine',       type: 'select',   value: cur.kind || 'class', options: Object.entries(CAP_KINDS).map(([k, v]) => [k, `${v.ico} ${v.label}`]) },
     { key: 'usage', label: 'Usage',         type: 'text',     value: cur.usage, placeholder: 'Passif · 1/repos · à volonté…' },
     { key: 'cost',  label: 'Coût',          type: 'text',     value: cur.cost, placeholder: 'ex : 2 PM' },
-    { key: 'desc',  label: 'Description',    type: 'textarea', value: cur.desc },
+    { key: 'desc',  label: 'Description (sans effet automatique)', type: 'textarea', value: cur.desc },
+    { key: 'minLevel',  label: 'Palier (niveau requis)', type: 'number', value: st.minLevel || '', placeholder: 'Dès le niveau 1' },
+    { key: 'skillName', label: 'Talent : compétence',    type: 'select', value: st.skillName, options: skillOpts },
+    { key: 'skillRank', label: 'Talent : rang accordé',  type: 'select', value: st.skillRank, options: [['', 'Aucun effet'], ['forme', `Formée (+${SKILL_BONUS.forme})`], ['expert', `Expertise (+${SKILL_BONUS.expert} et avantage)`]] },
   ], (o) => {
     if (!o.nom) { showNotif('Un nom est requis.', 'error'); return; }
-    if (idx != null) list[idx] = o; else list.push(o);
+    if (!o.skillName !== !o.skillRank) { showNotif('Un talent demande une compétence et un rang.', 'error'); return; }
+    // Fusion : conserve les champs inconnus des anciennes données ; champs talent omis si vides.
+    const { minLevel, skillName, skillRank, ...base } = o;
+    const entry = { ...cur, ...base };
+    delete entry.minLevel; delete entry.skillName; delete entry.skillRank;
+    const lvl = Math.max(0, parseInt(minLevel, 10) || 0);
+    if (lvl) entry.minLevel = lvl;
+    if (skillName && skillRank) Object.assign(entry, { skillName, skillRank });
+    if (idx != null) list[idx] = entry; else list.push(entry);
     _saveCaps(charId, { capacites: list });
   });
 }

@@ -1,18 +1,17 @@
 import { STATE } from '../../core/state.js';
 import { charSession } from '../../shared/char-session.js';
-import { updateInCol, loadCollection, getCachedCollection, getCurrentAdventureId, loadCollectionWhere, addToCol } from '../../data/firestore.js';
+import { updateInCol, getCachedCollection, getCurrentAdventureId, loadCollectionWhere, addToCol } from '../../data/firestore.js';
 import { trySave } from '../../shared/crud.js';
 import { openModal, closeModal, confirmModal, promptModal, modalSection } from '../../shared/modal.js';
 import { showNotif } from '../../shared/notifications.js';
 import { modStr, _esc } from '../../shared/html.js';
-import { getMod, calcPVMax, calcPMMax, calcGardeMax, calcOr, calcPalier } from '../../shared/char-stats.js';
+import { getMod, calcPVMax, calcPMMax, calcGardeMax, calcOr, calcPalier, masteryMatches } from '../../shared/char-stats.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 import { quillEditorHtml, getQuillHtml, markQuillSaved } from '../../shared/rich-text-quill.js';
 import { uploadJpeg } from '../../shared/image-upload.js';
 import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal, CLOUDINARY_ENABLED } from '../../shared/upload-cloudinary.js';
 import { saveBuildPatch } from '../../shared/character-builds.js';
-import { loadWeaponFormats } from '../../shared/weapon-formats.js';
-import { normalizeWeaponFamilyKey } from '../../shared/weapon-family.js';
+import { _weaponFormats } from './data.js';
 
 import { getCharacterById } from '../../shared/character-state.js';
 import { presentationImageChange } from '../../shared/presentation.js';
@@ -696,24 +695,32 @@ function _refreshCompteTotals(c) {
 // ══════════════════════════════════════════════
 // TAB : MAÎTRISES
 // ══════════════════════════════════════════════
-// Charge les sousTypes distincts depuis la collection shop (cachée 5 min)
-// Types d'arme proposés pour une maîtrise : liste configurée (ex-formats) +
-// types encore saisis sur les armes de la boutique, sans doublon d'orthographe.
-async function _loadWeaponSousTypes() {
-  try {
-    const [items, formats] = await Promise.all([loadCollection('shop'), loadWeaponFormats().catch(() => [])]);
-    const byKey = new Map();
-    const add = label => {
-      const value = String(label || '').trim();
-      const key = normalizeWeaponFamilyKey(value);
-      if (key && !/^arme\s/.test(key) && !byKey.has(key)) byKey.set(key, value);
-    };
-    (formats || []).forEach(f => add(f.label));
-    items.filter(i => i?.sousType).forEach(i => add(i.sousType));
-    return [...byKey.values()].sort((a, b) => a.localeCompare(b, 'fr'));
-  } catch {
-    return [];
+// Ajout/édition/suppression réservés au MJ (comme l'onglet Combat). Types
+// proposés sans aucune lecture : formats officiels du cache _weaponFormats
+// (data.js), sinon libellés historiques (maîtrises de la fiche, sousType de la
+// boutique déjà en cache). Deux libellés désignent le même type si
+// masteryMatches les rapproche (casse, accents, pluriel).
+let _maitDraft = null; // { charId, idx, snapshot } capturé à l'ouverture de la modale
+
+const _maitList  = c => Array.isArray(c?.maitrises) ? c.maitrises : [];
+const _maitLabel = m => String(m?.typeArme || m?.nom || m?.name || '').trim();
+const _maitSame  = (a, b) => masteryMatches(null, { typeArme: a }, { typeArme: b });
+const _maitSnapshot = c => JSON.stringify(_maitList(c));
+
+function _maitTypeOptions(c, current) {
+  const labels = [];
+  const add = value => {
+    const label = String(value ?? '').trim();
+    // _maitSame(label, label) faux = libellé qu'aucune arme ne peut matcher (« Arme 1M… »)
+    if (label && _maitSame(label, label) && !labels.some(l => _maitSame(l, label))) labels.push(label);
+  };
+  (_weaponFormats || []).forEach(f => add(f?.label));
+  if (!labels.length) {
+    _maitList(c).forEach(m => add(_maitLabel(m)));
+    (getCachedCollection('shop') || []).forEach(i => add(i?.sousType));
   }
+  add(current); // une ancienne entrée hors liste reste sélectionnable
+  return labels.sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
 // Couleur accent selon le niveau (0-5)
@@ -732,7 +739,8 @@ function _niveauPips(n, col) {
 }
 
 export function renderCharMaitrises(c, canEdit) {
-  const maitrises = c.maitrises || [];
+  const maitrises = _maitList(c);
+  canEdit = canEdit && STATE.isAdmin;
 
   let html = `<div class="cs-section cs-section--compact">
     <div class="cs-section-hdr">
@@ -748,17 +756,17 @@ export function renderCharMaitrises(c, canEdit) {
   } else {
     html += `<div class="cs-mait-grid">`;
     maitrises.forEach((m, i) => {
-      const niveau = parseInt(m.niveau) || 0;
+      const niveau = parseInt(m?.niveau) || 0;
       const { col, bg, border } = _maitNiveauColor(niveau);
       const bonus  = niveau > 0 ? `+${niveau} dégâts` : 'Initié';
       html += `<div class="cs-mait-card" style="--mc:${col};--mb:${bg};--mbd:${border}">
         <div class="cs-mait-card-body">
           <div class="cs-mait-card-top">
-            <span class="cs-mait-card-name">${m.typeArme||'?'}</span>
+            <span class="cs-mait-card-name">${_esc(_maitLabel(m) || '?')}</span>
             <span class="cs-mait-card-bonus">${bonus}</span>
           </div>
           <div class="cs-mait-pips">${_niveauPips(niveau, col)}</div>
-          ${m.note ? `<div class="cs-mait-card-note">${m.note}</div>` : ''}
+          ${m?.note ? `<div class="cs-mait-card-note">${_esc(m.note)}</div>` : ''}
         </div>
         ${canEdit ? `<div class="cs-mait-card-actions">
           <button type="button" class="btn-icon" data-action="editMaitrise" data-idx="${i}" title="Modifier">✏️</button>
@@ -776,85 +784,119 @@ export function renderCharMaitrises(c, canEdit) {
 
 function _maitriseSousTypeSelect(current, sousTypes) {
   if (!sousTypes.length) {
-    return `<div class="cs-mait-load-warn">⚠️ Aucun type d'arme trouvé dans la base de données.</div>`;
+    return `<div class="cs-mait-load-warn">⚠️ Aucun type d'arme configuré.</div>`;
   }
+  // Sélection par équivalence : « Épées » (ancienne entrée) sélectionne « Épée ».
+  const selected = current ? sousTypes.find(t => _maitSame(t, current)) || '' : '';
   const options = sousTypes.map(t =>
-    `<option value="${t}" ${t === current ? 'selected' : ''}>${t}</option>`
+    `<option value="${_esc(t)}" ${t === selected ? 'selected' : ''}>${_esc(t)}</option>`
   ).join('');
   return `<select class="input-field" id="mait-type">
-    <option value="" ${!current ? 'selected' : ''} disabled>— Choisir un type —</option>
+    <option value="" ${!selected ? 'selected' : ''} disabled>— Choisir un type —</option>
     ${options}
   </select>`;
 }
 
-export async function addMaitrise() {
-  const c = STATE.activeChar; if (!c) return;
-  const sousTypes = await _loadWeaponSousTypes();
-  openModal('⚔️ Nouvelle maîtrise', `
+// Modale commune ajout (idx -1) / édition ; fige l'état des maîtrises à l'ouverture.
+function _openMaitriseModal(c, idx) {
+  const m = idx >= 0 ? _maitList(c)[idx] : null;
+  const level = parseInt(m?.niveau, 10);
+  const niveau = !m ? 1 : Number.isFinite(level) ? Math.max(0, Math.min(5, level)) : 0;
+  const current = m ? _maitLabel(m) : '';
+  _maitDraft = { charId: c.id, idx, snapshot: _maitSnapshot(c) };
+  openModal(m ? '✏️ Modifier la maîtrise' : '⚔️ Nouvelle maîtrise', `
     ${modalSection('⚔️ Maîtrise d\'arme', `
       <div class="form-group" style="margin:0 0 .6rem"><label>Type d'arme</label>
-        ${_maitriseSousTypeSelect('', sousTypes)}
+        ${_maitriseSousTypeSelect(current, _maitTypeOptions(c, current))}
       </div>
       <div class="form-group" style="margin:0 0 .6rem">
         <label>Niveau <span style="color:var(--text-dim);font-weight:400">(+1 aux dégâts par niveau)</span></label>
-        <input type="number" class="input-field" id="mait-niveau" value="1" min="0" max="5">
+        <input type="number" class="input-field" id="mait-niveau" value="${niveau}" min="0" max="5" step="1">
       </div>
       <div class="form-group" style="margin:0"><label>Note (optionnel)</label>
-        <input class="input-field" id="mait-note" placeholder="Obtenu lors de la mission X...">
+        <input class="input-field" id="mait-note" value="${_esc(m?.note || '')}" placeholder="Obtenu lors de la mission X...">
       </div>`)}
-    <button type="button" class="btn btn-gold" style="width:100%;margin-top:.5rem" data-action="saveMaitrise" data-idx="-1">Ajouter</button>
+    <button type="button" class="btn btn-gold" style="width:100%;margin-top:.5rem" data-action="saveMaitrise" data-idx="${idx}">${m ? 'Enregistrer' : 'Ajouter'}</button>
   `, { subtitle: 'Bonus aux dégâts selon le niveau' });
+}
+
+export async function addMaitrise() {
+  const c = STATE.activeChar;
+  if (!c || !STATE.isAdmin) return;
+  _openMaitriseModal(c, -1);
 }
 
 export async function editMaitrise(idx) {
-  const c = STATE.activeChar; if (!c) return;
-  const m = (c.maitrises || [])[idx]; if (!m) return;
-  const sousTypes = await _loadWeaponSousTypes();
-  openModal('✏️ Modifier la maîtrise', `
-    ${modalSection('⚔️ Maîtrise d\'arme', `
-      <div class="form-group" style="margin:0 0 .6rem"><label>Type d'arme</label>
-        ${_maitriseSousTypeSelect(m.typeArme||'', sousTypes)}
-      </div>
-      <div class="form-group" style="margin:0 0 .6rem">
-        <label>Niveau</label>
-        <input type="number" class="input-field" id="mait-niveau" value="${m.niveau||1}" min="0" max="5">
-      </div>
-      <div class="form-group" style="margin:0"><label>Note (optionnel)</label>
-        <input class="input-field" id="mait-note" value="${m.note||''}">
-      </div>`)}
-    <button type="button" class="btn btn-gold" style="width:100%;margin-top:.5rem" data-action="saveMaitrise" data-idx="${idx}">Enregistrer</button>
-  `, { subtitle: 'Bonus aux dégâts selon le niveau' });
+  const c = STATE.activeChar;
+  const index = Number(idx);
+  if (!c || !STATE.isAdmin || !Number.isInteger(index) || !_maitList(c)[index]) return;
+  _openMaitriseModal(c, index);
 }
 
 export async function saveMaitrise(idx) {
-  const typeArme = document.getElementById('mait-type')?.value?.trim();
-  if (!typeArme) { showNotif('Le type d\'arme est requis.', 'error'); return; }
-  const niveau = parseInt(document.getElementById('mait-niveau')?.value) || 0;
-  const note   = document.getElementById('mait-note')?.value?.trim() || '';
-  const c = STATE.activeChar; if (!c) return;
-  const maitrises = [...(c.maitrises || [])];
-  const entry = { typeArme, niveau, note };
-  if (idx < 0) maitrises.push(entry);
-  else maitrises[idx] = entry;
-  c.maitrises = maitrises;
-  if (await trySave('characters', c.id, { maitrises })) {
-    closeModal();
-    showNotif(idx < 0 ? `Maîtrise "${typeArme}" ajoutée !` : 'Maîtrise mise à jour.', 'success');
+  if (!STATE.isAdmin) return;
+  const c = STATE.activeChar;
+  const index = Number(idx);
+  const draft = _maitDraft;
+  if (!c || !draft || draft.charId !== c.id || draft.idx !== index) {
+    showNotif('Maîtrise introuvable : rouvre la fenêtre.', 'error');
+    return;
   }
-  charSession.renderSheet(c, 'maitrises');
+  const typeArme = document.getElementById('mait-type')?.value?.trim() || '';
+  if (!typeArme) { showNotif('Le type d\'arme est requis.', 'error'); return; }
+  const rawLevel = String(document.getElementById('mait-niveau')?.value ?? '').trim();
+  if (!/^\d+$/.test(rawLevel) || Number(rawLevel) > 5) {
+    showNotif('Le niveau doit être un entier de 0 à 5.', 'error');
+    return;
+  }
+  const niveau = Number(rawLevel);
+  const note   = document.getElementById('mait-note')?.value?.trim() || '';
+  if (_maitSnapshot(c) !== draft.snapshot) {
+    _maitDraft = null;
+    closeModal();
+    charSession.renderSheet(c, 'combat');
+    showNotif('Les maîtrises ont changé depuis l\'ouverture : rien n\'a été enregistré, recommence.', 'error');
+    return;
+  }
+  const list = _maitList(c);
+  if (list.some((m, i) => i !== index && masteryMatches(c, { typeArme }, m))) {
+    showNotif(`Ce personnage a déjà une maîtrise « ${typeArme} ».`, 'error');
+    return;
+  }
+  // Édition : champs inconnus de l'entrée conservés.
+  const entry = index < 0 ? { typeArme, niveau, note } : { ...list[index], typeArme, niveau, note };
+  const maitrises = index < 0 ? [...list, entry] : list.map((m, i) => i === index ? entry : m);
+  const previous = c.maitrises;
+  c.maitrises = maitrises;
+  if (!await trySave('characters', c.id, { maitrises })) {
+    c.maitrises = previous; // modale laissée ouverte : l'état figé reste valable pour réessayer
+    charSession.renderSheet(c, 'combat');
+    return;
+  }
+  _maitDraft = null;
+  closeModal();
+  showNotif(index < 0 ? `Maîtrise « ${typeArme} » ajoutée !` : 'Maîtrise mise à jour.', 'success');
+  charSession.renderSheet(c, 'combat');
 }
 
 export async function deleteMaitrise(idx) {
+  if (!STATE.isAdmin) return;
   const c = STATE.activeChar; if (!c) return;
   const index = Number(idx);
-  const previous = [...(c.maitrises || [])];
-  const m = previous[index];
+  const m = Number.isInteger(index) ? _maitList(c)[index] : null;
   if (!m) return;
-  if (!await confirmModal(`Supprimer la maîtrise "${m?.typeArme||'?'}" ?`)) return;
-  c.maitrises = previous.filter((_, i) => i !== index);
+  const snapshot = _maitSnapshot(c);
+  if (!await confirmModal(`Supprimer la maîtrise « ${_esc(_maitLabel(m) || '?')} » ?`)) return;
+  if (STATE.activeChar?.id !== c.id || _maitSnapshot(c) !== snapshot) {
+    showNotif('Les maîtrises ont changé entre-temps : suppression annulée.', 'error');
+    charSession.renderSheet(STATE.activeChar, 'combat');
+    return;
+  }
+  const previous = c.maitrises;
+  c.maitrises = _maitList(c).filter((_, i) => i !== index);
   if (!await trySave('characters', c.id, { maitrises: c.maitrises })) {
     c.maitrises = previous;
-    charSession.renderSheet(c, 'maitrises');
+    charSession.renderSheet(c, 'combat');
     return;
   }
   showNotif('Maîtrise supprimée.', 'success', {
@@ -862,20 +904,27 @@ export async function deleteMaitrise(idx) {
     action: {
       label: '↶ Annuler',
       onClick: async () => {
-        const current = [...(c.maitrises || [])];
-        const restored = [...current];
+        if (!STATE.isAdmin) return;
+        const target = getCharacterById(c.id) || c;
+        const current = target.maitrises;
+        const list = _maitList(target);
+        if (list.some(x => masteryMatches(target, { typeArme: _maitLabel(m) }, x))) {
+          showNotif('Une maîtrise de ce type existe déjà : restauration annulée.', 'error');
+          return;
+        }
+        const restored = [...list];
         restored.splice(Math.min(index, restored.length), 0, m);
-        c.maitrises = restored;
-        if (!await trySave('characters', c.id, { maitrises: restored })) {
-          c.maitrises = current;
+        target.maitrises = restored;
+        if (!await trySave('characters', target.id, { maitrises: restored })) {
+          target.maitrises = current;
           throw new Error('Restauration de la maîtrise impossible');
         }
-        charSession.renderSheet(c, 'maitrises');
+        if (STATE.activeChar?.id === target.id) charSession.renderSheet(target, 'combat');
         showNotif('Suppression annulée.', 'success');
       },
     },
   });
-  charSession.renderSheet(c, 'maitrises');
+  charSession.renderSheet(c, 'combat');
 }
 
 // ── XP helpers (utilisés dans renderCharSheet header) ──────────────────────

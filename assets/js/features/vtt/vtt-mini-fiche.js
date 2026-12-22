@@ -29,7 +29,7 @@ import {
   calcOr,
   computeEquipStatsBonus,
   getItemStatBonus,
-  getMaitriseBonus,
+  statShort,
   getMod,
   favoriteFirst,
 } from '../../shared/char-stats.js';
@@ -41,6 +41,9 @@ import { loadCraftSettings, getCraftSettings, craftRecipeMaterials } from '../..
 import { loadUpgradeSettings, getUpgradeSettings } from '../../shared/upgrade-settings.js';
 import { loadRarities, _rareteLabel } from '../../shared/rarity.js';
 import { loadWeaponFormats } from '../../shared/weapon-formats.js';
+import { weaponStrike } from '../../shared/weapon-strike.js';
+import { talentStatus } from '../../shared/character-talents.js';
+import { getMainWeapon } from '../../shared/equipment-utils.js';
 import { normalizeWeaponDefaults, weaponHands } from '../../shared/weapon-family.js';
 import { normalizeDiceSkills, DICE_SKILLS_DEFAULT } from '../../shared/dice-skills.js';
 import { formatArmorSetEffect, getArmorSetDefinition, getArmorTypeOptions } from '../../shared/armor-set-settings.js';
@@ -1009,12 +1012,11 @@ function _msTabCombat(c, uid, canEdit) {
   const weaponSlots = slots.filter(slot => slot.kind === 'weapon');
   const primaryId = getPrimaryWeaponSlotId();
   const primary = c?.equipement?.[primaryId];
-  const setData = getArmorSetData(c);
-  const setTouch = Number(setData?.modifiers?.toucherBonus) || 0;
+  const activeStyle = detectCombatStyle(c, VS.combatStyles || [], VS.weaponFormats || []);
 
   const weaponCards = weaponSlots.map((slot, index) => {
     const blocked = slot.role === 'secondaryWeapon' && _msWeaponUsesTwoHands(primary);
-    const weapon = c?.equipement?.[slot.id];
+    const weapon = slot.id === primaryId ? getMainWeapon(c) : c?.equipement?.[slot.id];
     const pid = `attack-slot-${slot.id}`;
     if (blocked) {
       return `<div class="vtt-ms-weapon blocked">
@@ -1028,21 +1030,23 @@ function _msTabCombat(c, uid, canEdit) {
       </div>`;
     }
 
-    const source = _msEquipSourceItem(weapon, c?.inventaire || []);
+    const source = weapon.isDefault ? null : _msEquipSourceItem(weapon, c?.inventaire || []);
     const rarity = _msRarityMeta(source || weapon);
-    const dmgStat = weapon.degatsStat || weapon.degatStat || 'force';
-    const hitStat = weapon.toucherStat || weapon.statAttaque || 'force';
-    const hitMod = getMod(c, hitStat);
-    const damageMod = getMod(c, dmgStat);
-    const mastery = getMaitriseBonus(c, weapon);
-    const touchTotal = hitMod + mastery + setTouch;
-    const damage = `${weapon.degats || '—'}${damageMod ? ` ${_msSigned(damageMod)}` : ''}`;
+    const strike = weaponStrike(c, weapon, {
+      formats:VS.weaponFormats, secondary:slot.role === 'secondaryWeapon', style:activeStyle,
+    });
+    const {hitKey, hitMod, hitSet, hitTotal:touchTotal, damageTotal, mastery, damageSet} = strike;
+    const damage = weapon.degats ? `${weapon.degats}${damageTotal ? ` ${_msSigned(damageTotal)}` : ''}` : '—';
     const damageTypeId = weapon.damageTypeId || weapon.elementId || weapon.noyauTypeId || weapon.typeDegats || weapon.typeDegat || '';
     const damageType = damageTypeId ? getDamageTypeById(VS.damageTypes || [], damageTypeId) : null;
     const damageTypeLabel = damageType?.label || damageTypeId;
-    const hitDetail = `${String(hitStat).slice(0, 3).toUpperCase()} ${_msSigned(hitMod)} · Maîtrise ${_msSigned(mastery)}${setTouch ? ` · Set ${_msSigned(setTouch)}` : ''}`;
-    const damageDetail = `${weapon.degats || '—'}${damageMod ? ` · ${String(dmgStat).slice(0, 3).toUpperCase()} ${_msSigned(damageMod)}` : ' · sans modificateur'}`;
-    const meta = [weapon.typeArme || weapon.sousType, weapon.mains || weapon.format, weapon.portee && plural(weapon.portee, 'case')].filter(Boolean).join(' · ');
+    const hitDetail = `${statShort(hitKey) || hitKey} ${_msSigned(hitMod)}${hitSet ? ` · Set ${_msSigned(hitSet)}` : ''}`;
+    const damageDetail = weapon.degats ? [weapon.degats,
+      ...strike.damageParts.map(p => `${statShort(p.key) || p.key} ${_msSigned(p.mod)}`),
+      strike.suppressed && 'Sans mod. de carac.', mastery && `Maîtrise +${mastery}`,
+      damageSet && `Set ${_msSigned(damageSet)}`].filter(Boolean).join(' · ') : '';
+    const meta = [strike.actionType === 'bonus' && 'Action bonus', weapon.typeArme || weapon.sousType,
+      weapon.isDefault ? 'À mains nues' : weapon.mains || weapon.format, weapon.portee && plural(weapon.portee, 'case')].filter(Boolean).join(' · ');
     return `<article class="vtt-ms-weapon" style="--rar:${rarity.color}">
       <header>
         <span class="vtt-ms-weapon-tile">${_msItemArt(source, _msIco(index === 0 ? 'combat' : 'shield'), weapon)}</span>
@@ -1065,7 +1069,6 @@ function _msTabCombat(c, uid, canEdit) {
     <div class="vtt-ms-defense" title="${plural(deckUsage.used, 'sort')} préparé${deckUsage.used > 1 ? 's' : ''} sur ${deckMax}">${_msIco('sorts')}<span><b>${deckUsage.used}/${deckMax}</b><small>Deck</small></span></div>
     <div class="vtt-ms-defense" title="Vitesse calculée · équipement et effets inclus">${_msIco('move')}<span><b>${calcVitesse(c)} m</b><small>Vitesse</small></span></div>
   </div>`;
-  const activeStyle = detectCombatStyle(c, VS.combatStyles || [], VS.weaponFormats || []);
   const styleParts = activeStyle ? splitStyleLabel(activeStyle.label || '') : null;
   const styleRules = activeStyle ? combatStyleRuleLabels(activeStyle) : [];
   const styleHtml = activeStyle ? `<div class="vtt-ms-style${_msStyleOpen ? ' open' : ''}" style="--style-c:${_esc(activeStyle.couleur || '#7eb0ff')}"><button type="button" data-vtt-fn="_vttMsStyleToggle"><span class="vtt-ms-style-icon">${_esc(styleParts?.icon || '✦')}</span><span><small>Style de combat</small><b>${_esc(styleParts?.name || activeStyle.label || 'Style actif')}</b><em>${styleRules.map(r => _esc(r.label)).join(' · ')}</em></span><i>›</i></button>${_msStyleOpen && activeStyle.description ? `<p>${_esc(activeStyle.description)}</p>` : ''}</div>` : '';
@@ -1224,10 +1227,18 @@ function _msTabCapacites(c) {
     const row = check(statKey[skill.stat], skill.name);
     return { ...skill, ...row };
   }).sort((a, b) => b.base - a.base || a.name.localeCompare(b.name, 'fr'));
-  const caps = Array.isArray(c?.capacites) ? c.capacites : [];
+  const caps = Array.isArray(c?.capacites) ? c.capacites.filter(Boolean) : [];
   const langs = Array.isArray(c?.langues) ? c.langues : [];
   return `<section class="vtt-ms-section"><header><h4>Sauvegardes</h4><span>Armure et états inclus</span></header><div class="vtt-ms-saves">${saves}</div>${damage ? `<div class="vtt-ms-res-row"><small>Dégâts</small>${damage}</div>` : ''}</section>
-    <section class="vtt-ms-section"><header><h4>Capacités</h4><span>${caps.length}</span></header><div class="vtt-ms-capas">${caps.length ? caps.map((cap, index) => { const open = _msOpenCap === index; const kind = capKinds[cap.kind] || cap.kind || 'Autre'; const detail = [cap.usage, cap.cost].filter(Boolean).join(' · '); return `<div class="vtt-ms-capa${open ? ' open' : ''}"><button type="button" data-vtt-fn="_vttMsToggleCap" data-vtt-args="${index}"><span><b>${_esc(cap.nom || 'Capacité')}</b><small><i>${_esc(kind)}</i>${_esc(detail)}</small></span><i>›</i></button>${open && cap.desc ? `<p>${_esc(cap.desc)}</p>` : ''}</div>`; }).join('') : '<div class="vtt-ms-empty">Aucune capacité.</div>'}</div></section>
+    <section class="vtt-ms-section"><header><h4>Capacités</h4><span>${caps.length}</span></header><div class="vtt-ms-capas">${caps.length ? caps.map((cap, index) => {
+      const open = _msOpenCap === index;
+      const kind = capKinds[cap.kind] || cap.kind || 'Autre';
+      const t = talentStatus(c, cap);
+      const detail = [!t.active && `Débloqué au niv. ${t.minLevel}`,
+        t.skillName && t.skillRank && `${t.skillName} · ${t.skillRank === 'expert' ? 'Expert' : 'Formé'}`,
+        cap.usage, cap.cost].filter(Boolean).join(' · ');
+      return `<div class="vtt-ms-capa${open ? ' open' : ''}"><button type="button" data-vtt-fn="_vttMsToggleCap" data-vtt-args="${index}"><span><b>${_esc(cap.nom || 'Capacité')}</b><small><i>${_esc(kind)}</i>${_esc(detail)}</small></span><i>›</i></button>${open && cap.desc ? `<p>${_esc(cap.desc)}</p>` : ''}</div>`;
+    }).join('') : '<div class="vtt-ms-empty">Aucune capacité.</div>'}</div></section>
     <section class="vtt-ms-section"><header><h4>Compétences</h4><span>Hors bonus ponctuels</span></header>
       <div class="vtt-ms-skills">${skills.map(skill => `<div class="vtt-ms-skill">
         <span>${_esc(skill.name)}</span><i>${skill.level === 'expert' ? 'Expert' : skill.level === 'forme' ? 'Formé' : ''}</i>

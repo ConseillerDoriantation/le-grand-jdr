@@ -38,7 +38,7 @@
     img-src 'self' data: https: blob:;
     media-src 'self' https: blob:;
     connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com https://*.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.github.com https://*.google-analytics.com https://*.analytics.google.com wss://*.firebaseio.com;
-    frame-src https://*.firebaseapp.com https://accounts.google.com https://apis.google.com;
+    frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com;
     object-src 'none';
     base-uri 'self';
     upgrade-insecure-requests">
@@ -89,23 +89,23 @@
        Les feuilles spécifiques aux pages sont chargées en lazy à la navigation
        via FEATURE_CSS dans assets/js/core/navigation.js. Garder ici uniquement
        le global et les petits composants transverses déclenchables hors route. -->
-  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/base.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/auth.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/layout.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/features.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/chat.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/print.css?v=20261222d">
-  <link rel="stylesheet" href="./assets/css/legal.css?v=20261222d">
+  <link rel="stylesheet" href="./assets/css/tokens.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/base.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/auth.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/adventure.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/layout.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/responsive.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/features.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/rich-text.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/rich-text-quill.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/quick-view.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/command-palette.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/session-center.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/chat.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/notifications.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/grimorium.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/print.css?v=20261222e">
+  <link rel="stylesheet" href="./assets/css/legal.css?v=20261222e">
 </head>
 <body>
 <a href="#main-content" class="skip-link">Aller au contenu</a>
@@ -309,8 +309,7 @@
             <button class="nav-item" type="button" data-navigate="bastion" title="Bastion">
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-castle"/></svg>
               <span class="nav-label">Bastion</span>
-              <span class="bastion-nav-count" hidden></span>
-              <span class="bastion-nav-dot" aria-label="Nouvelles publications du Bastion" hidden></span>
+              <span class="bastion-nav-dot" role="img" aria-label="Nouveautés du Bastion" hidden></span>
             </button>
             <button class="nav-item" type="button" data-navigate="achievements" title="Hauts-Faits">
               <svg class="nav-icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-trophy"/></svg>
@@ -507,7 +506,7 @@
     <div class="more-group-label" role="presentation">Groupe</div>
     <div class="more-grid">
       <button type="button" class="more-menu-item" data-navigate="players"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-swords"/></svg>Joueurs</button>
-      <button type="button" class="more-menu-item" data-navigate="bastion"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-castle"/></svg>Bastion<span class="bastion-nav-count" hidden></span><span class="bastion-nav-dot" aria-label="Nouvelles publications du Bastion" hidden></span></button>
+      <button type="button" class="more-menu-item" data-navigate="bastion"><svg class="icon" aria-hidden="true"><use href="./assets/img/icons.svg#icon-castle"/></svg>Bastion<span class="bastion-nav-dot" role="img" aria-label="Nouveautés du Bastion" hidden></span></button>
     </div>
 
     <div class="more-group-label" role="presentation">Gestion</div>

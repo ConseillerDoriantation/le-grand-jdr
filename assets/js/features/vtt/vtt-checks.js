@@ -5,6 +5,7 @@
 import { foldText } from '../../shared/html.js';
 import { normalizeDiceSkills } from '../../shared/dice-skills.js';
 import { computeEquipSkillBonus } from '../../shared/char-stats.js';
+import { characterSkillRank } from '../../shared/character-talents.js';
 import { getArmorSetData } from '../../shared/equipment-utils.js';
 import { combineArmorRollMode, getArmorSetRollModeFor } from '../../shared/armor-set-settings.js';
 
@@ -86,14 +87,15 @@ export function prepareChecks(character, { mode = 'normal', bonus = 0, statMod, 
     const { mod, conditionRollMode } = stats.get(key);
     const armorRollMode = armor ? getArmorSetRollModeFor(armor, { stat:key, skill:ability ? '' : name }) : '';
     const equipSkillBonus = character && !ability ? computeEquipSkillBonus(character.equipement || {}, name) : 0;
-    const skills = character?.competences;
-    const level = !ability && skills && !Array.isArray(skills) ? skills[name] : null;
+    const rank = ability ? null : characterSkillRank(character, name);
+    const level = rank && rank.level !== 'aucun' ? rank.level : null;
     const skillProfBonus = level === 'forme' || level === 'expert' ? 2 : 0;
     const skillMode = level === 'expert' ? 'advantage' : '';
     const effectiveRollMode = [armorRollMode,conditionRollMode,skillMode].reduce(combineArmorRollMode, mode);
     const base = mod + equipSkillBonus + skillProfBonus;
     return {
       mod, base, totalModifier:base + bonus, level, equipSkillBonus, skillProfBonus,
+      skillSource:rank?.source || '',
       armorRollMode, conditionRollMode, effectiveRollMode,
     };
   };

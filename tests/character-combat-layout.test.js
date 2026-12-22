@@ -13,7 +13,7 @@ test('combat v16 : feuille à filets, lignes Emplacement · Objet · Valeurs', (
   }
   // Deux colonnes fixes : armes+maîtrises | équipement+affinités (chaque section
   // reste dans sa colonne, pas de rebond au dépliage).
-  assert.match(combat, /<div class="fs-col">\$\{weaponSection\}\$\{masterySection\}<\/div><div class="fs-col">\$\{gearSection\}\$\{elSection\}<\/div>/);
+  assert.match(combat, /<div class="fs-col">\$\{weaponSection\}\$\{techniques\}\$\{masterySection\}<\/div><div class="fs-col">\$\{gearSection\}\$\{elSection\}<\/div>/);
   for (const h of ['Armes en main', 'Équipement porté', "Ensembles d'armure", "Maîtrises d'arme", 'Affinités élémentaires']) {
     assert.ok(combat.includes(h), h);
   }

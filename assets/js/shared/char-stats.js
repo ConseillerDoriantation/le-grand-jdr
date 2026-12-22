@@ -7,6 +7,7 @@
 // ── Métadonnées des statistiques ──────────────────────────────────────────────
 import { evaluateCharacterFormula, getCharacterRules } from './character-rules.js';
 import { getSecondaryWeaponSlotId } from './equipment-slots.js';
+import { normalizeWeaponFamilyKey, resolveWeaponFamily } from './weapon-family.js';
 // Cycle assumé char-stats ↔ equipment-utils : usage UNIQUEMENT à l'exécution
 // (jamais au chargement) et `getArmorSetData` est une déclaration de fonction
 // hoistée → le binding existe même si equipment-utils finit d'évaluer après.
@@ -404,42 +405,85 @@ export function pct(cur, max) {
 
 // ── Maîtrise ─────────────────────────────────────────────────────────────────
 
-/**
- * Bonus de maîtrise d'un personnage pour un item donné.
- * Cherche dans c.maitrises le type qui correspond à item.sousType / item.typeArme.
- */
-export function getMaitriseBonus(c, item = {}) {
-  if (!c?.maitrises?.length) return 0;
+// Anciens libellés de maniement (« Arme 1M CaC Phy. », « Maniement 2M ») : ils
+// décrivent une prise en main, pas un type d'arme → jamais comparés.
+const _LEGACY_HANDLING_RE = /^(arme|maniement)\s/;
 
-  const candidates = new Set();
-  const add = v => { if (v && v.trim()) candidates.add(v.toLowerCase().trim()); };
+// Clé de comparaison d'un type d'arme : casse et accents ignorés, apostrophes
+// unifiées, pluriel simple toléré mot à mot (« Épées longues » = « Épée longue »).
+// Égalité stricte ensuite : « Lance » ≠ « Lance-pierre », « Épée » ≠ « Épée longue ».
+function _masteryKey(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return '';
+  const key = normalizeWeaponFamilyKey(String(value)).replace(/[’`]/g, "'");
+  if (!key || _LEGACY_HANDLING_RE.test(key)) return '';
+  return key.replace(/([a-z]{3,})[sx](?![a-z])/g, '$1');
+}
 
+// Types portés par un objet. Avec la liste des formats, le format référencé
+// (formatId/format) est résolu en type canonique ; sans elle, `format` est lu
+// tel quel (le format d'arme est devenu le type : Épée, Dague…).
+function _itemTypeKeys(item, formats) {
+  const keys = new Set();
+  if (!item || typeof item !== 'object') return keys;
+  const add = v => { const k = _masteryKey(v); if (k) keys.add(k); };
+  const list = Array.isArray(formats) ? formats.filter(f => f && typeof f === 'object') : [];
+  const family = list.length ? resolveWeaponFamily(list, item) : null;
+  if (family?.label) {
+    add(family.label);
+    // Un sous-type libre (Rapière pour Épée) est valide ; un ancien type
+    // reconnu comme une autre famille du catalogue n'est pas une seconde arme.
+    for (const raw of [item.sousType, item.typeArme]) {
+      if (raw && !list.some(f => _masteryKey(f.label) === _masteryKey(raw))) add(raw);
+    }
+    return keys;
+  }
+  add(item.format);
   add(item.sousType);
   add(item.typeArme);
-  // Le format d'arme est devenu le type d'arme (Épée, Dague…). Les anciens
-  // libellés de maniement (« Arme 1M CaC Phy. ») ne désignent aucun type.
-  if (!/^arme\s/i.test(String(item.format || ''))) add(item.format);
+  return keys;
+}
 
-  if (!item.sousType && Number.isInteger(item.sourceInvIndex)) {
-    const invItem = (c.inventaire || [])[item.sourceInvIndex];
-    if (invItem) {
-      add(invItem.sousType); add(invItem.typeArme);
-      if (!/^arme\s/i.test(String(invItem.format || ''))) add(invItem.format);
-    }
+// L'entrée d'inventaire désignée par sourceInvIndex est-elle bien cet objet ?
+// Même id si les deux en ont un, sinon même nom (non vide).
+function _sameInventoryItem(item, inv) {
+  if (!inv || typeof inv !== 'object') return false;
+  const idA = String(item.itemId || item.shopItemId || item.id || '');
+  const idB = String(inv.itemId || inv.shopItemId || inv.id || '');
+  if (idA && idB) return idA === idB;
+  const nameA = typeof item.nom === 'string' ? normalizeWeaponFamilyKey(item.nom) : '';
+  const nameB = typeof inv.nom === 'string' ? normalizeWeaponFamilyKey(inv.nom) : '';
+  return !!nameA && nameA === nameB;
+}
+
+/**
+ * La maîtrise `mastery` s'applique-t-elle à l'objet `item` ? Logique unique du
+ * badge « en main » et du bonus de dégâts. Libellé de la maîtrise : typeArme,
+ * sinon nom/name (fiches anciennes). Si l'objet ne porte aucun type, repli sur
+ * c.inventaire[item.sourceInvIndex] uniquement s'il s'agit du même objet.
+ */
+export function masteryMatches(c, item, mastery, formats = []) {
+  if (!mastery || typeof mastery !== 'object') return false;
+  const target = _masteryKey(mastery.typeArme || mastery.nom || mastery.name);
+  if (!target) return false;
+  let keys = _itemTypeKeys(item, formats);
+  if (!keys.size && item && Number.isInteger(item.sourceInvIndex) && Array.isArray(c?.inventaire)) {
+    const inv = c.inventaire[item.sourceInvIndex];
+    if (_sameInventoryItem(item, inv)) keys = _itemTypeKeys(inv, formats);
   }
+  return keys.has(target);
+}
 
-  if (!candidates.size) return 0;
-
+/**
+ * Bonus de maîtrise d'un personnage pour un item donné : niveau (borné 0–5) de
+ * la meilleure maîtrise correspondante (pas de cumul), 0 si aucune.
+ */
+export function getMaitriseBonus(c, item = {}, formats = []) {
+  const list = Array.isArray(c?.maitrises) ? c.maitrises : [];
   let best = 0;
-  for (const m of c.maitrises) {
-    const mType = (m.typeArme || '').toLowerCase().trim();
-    if (!mType) continue;
-    for (const cand of candidates) {
-      if (cand === mType || cand.includes(mType) || mType.includes(cand)) {
-        best = Math.max(best, parseInt(m.niveau) || 0);
-        break;
-      }
-    }
+  for (const m of list) {
+    if (!masteryMatches(c, item, m, formats)) continue;
+    const level = parseInt(m.niveau, 10);
+    if (Number.isFinite(level)) best = Math.max(best, Math.min(5, level));
   }
   return best;
 }

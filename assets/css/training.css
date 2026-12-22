@@ -1,0 +1,98 @@
+body.training-table { min-height:0; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+.training-table #main-content {
+  height:auto !important; flex:1; min-height:0; width:100%; max-width:none; margin:0; padding:0;
+}
+.training-table #vtt-root { grid-template-rows:0 0 0 minmax(0,1fr); }
+.training-table #vtt-root #vtt-canvas-wrap { margin-bottom:96px; }
+.training-table #vtt-root #vtt-chat-filters button:is([data-vtt-args=messages],[data-vtt-args=mine]) { display:none; }
+.training-table #vtt-root :is(#vtt-band,#vtt-ribbon,.vtt-chat-input-row,[data-edge-mode=messages],
+    .vtt-finish-turn,[data-dock-key]:not([data-dock-key=dice]),[data-vtt-fn="_vttOpenSource"],
+    #vtt-slide-title small,.vtt-chat-reply-bar) { display:none !important; }
+
+#training-controls {
+  display:flex; align-items:center; gap:10px; padding:10px 16px; background:var(--surface-1);
+  border-bottom:1px solid var(--border-md); flex-wrap:wrap; color:var(--text); font:500 var(--fs-sm) var(--font-body);
+}
+#training-controls svg { width:17px; height:17px; flex:none; }
+.tr-title { display:flex; gap:11px; align-items:center; }
+.tr-context { display:flex; gap:6px; min-width:0; flex:0 1 auto; }
+.tr-context:not(:has(> :not([hidden]))) { display:none; }
+.tr-title strong { font-size:var(--fs-base); font-weight:700; }
+.tr-title small { font-size:var(--fs-xs); display:block; color:var(--text-muted); margin-top:1px; }
+#training-controls .tr-title svg { width:23px; height:23px; color:var(--action-text); }
+#training-controls button, #training-controls select {
+  display:inline-flex; align-items:center; justify-content:center; gap:7px; height:34px;
+  font:600 var(--fs-xs) var(--font-body); background:transparent; color:var(--text);
+  border:1px solid transparent; padding:0 9px; cursor:pointer; border-radius:7px; white-space:nowrap;
+}
+#training-controls select { max-width:142px; background:var(--bg-dark); border-color:var(--border-md); }
+#training-controls [hidden] { display:none !important; }
+#training-controls button:not(:disabled):hover { background:var(--bg-elevated); border-color:var(--border-md); }
+#training-controls button:focus-visible { outline:2px solid var(--action); outline-offset:1px; }
+#training-controls #tr-next { background:var(--action); color:var(--on-action); padding-inline:12px; }
+#training-controls #tr-next:disabled { opacity:.5; cursor:wait; }
+#tr-tools, .tr-turn { display:flex; align-items:center; gap:4px; }
+#tr-tools { margin-inline:auto; }
+#tr-tools button { color:var(--text-muted); }
+#tr-tools button[data-kind=enemy] svg { color:var(--crimson-tx); }
+#tr-tools button[data-kind=ally] svg { color:var(--action-text); }
+#tr-tools button[aria-pressed=true], #training-controls #tr-cast {
+  color:var(--action-text); background:var(--action-tint); border-color:color-mix(in srgb,var(--action) 36%,transparent);
+}
+#training-controls #tr-cast { display:block; max-width:160px; overflow:hidden; text-overflow:ellipsis; }
+#tr-round { min-width:56px; padding-right:6px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+#training-controls #tr-close { color:var(--text-muted); }
+.training-place { position:absolute; inset:0; z-index:20; cursor:crosshair; touch-action:none; overflow:hidden; }
+.training-place span {
+  position:absolute; top:0; left:0; pointer-events:none; background:var(--action-tint);
+  box-shadow:inset 0 0 0 2px var(--action); box-sizing:border-box;
+}
+.training-place span.is-invalid { box-shadow:inset 0 0 0 2px var(--crimson-tx); }
+.tr-placement-bar {
+  position:absolute; z-index:45; inset:auto 8px 68px; display:flex; align-items:center;
+  justify-content:space-between; gap:8px; padding:10px 14px; background:var(--surface-1);
+  border:1px solid var(--border-strong); border-radius:9px; color:var(--text); font:550 var(--fs-sm) var(--font-body);
+}
+.tr-placement-bar button {
+  display:flex; align-items:center; gap:5px; background:var(--action); color:var(--on-action);
+  border:0; border-radius:6px; cursor:pointer; padding:7px 10px; font:600 var(--fs-xs) var(--font-body);
+}
+.tr-placement-bar svg { width:16px; height:16px; }
+.training-table:has(.training-place) .vtt-range-legend { visibility:hidden; }
+@media (max-width:1280px) {
+  #tr-reset span, #tr-close span { display:none; }
+  #training-controls { gap:6px; padding-inline:8px; }
+  #training-controls button { padding-inline:7px; }
+}
+@media (max-width:1100px) {
+  #tr-tools { order:5; justify-content:center; width:100%; gap:10px; }
+  .tr-turn { margin-left:auto; }
+  #training-controls { padding-block:6px; }
+}
+@media (max-width:640px) {
+  #training-controls { gap:4px; padding-inline:6px; }
+  #training-controls .tr-title svg { display:none; }
+  #training-controls .tr-title strong { font-size:var(--fs-sm); }
+  #training-controls .tr-title small { font-size:11px; }
+  #training-controls #tr-next { padding-inline:8px; gap:2px; }
+  #tr-next svg { display:none; }
+  #training-controls button { padding-inline:5px; gap:4px; }
+  .tr-context { order:4; width:100%; }
+  #training-controls select, #training-controls #tr-cast { flex:1; max-width:100%; min-width:0; }
+  .tr-title { flex:1; min-width:0; }
+  .tr-title div { min-width:0; }
+  .tr-title small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #tr-tools { justify-content:space-between; gap:0; }
+  #training-controls #tr-tools button { padding-inline:2px; }
+  #tr-round { min-width:0; font-size:var(--fs-xs); }
+}
+@media (width <= 768px) and (height > 540px), (width <= 480px) {
+  .tr-placement-bar { inset:auto 0 58px; font-size:var(--fs-xs); padding:5px 8px; }
+  .training-table #vtt-root.vtt-root #vtt-canvas-wrap { margin-bottom:108px; }
+  .training-table #vtt-root #vtt-pocket-end { display:none; }
+  .training-table #vtt-root.vtt-root #vtt-pocket { right:0; }
+  .training-table #vtt-root.vtt-root #vtt-session-tools { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .training-table #vtt-root.vtt-root #vtt-slide-edge { right:3px; bottom:4px; width:calc(50% - 3px); z-index:79; }
+  .training-table #vtt-root.vtt-root #vtt-slide-edge .vtt-slide-edge-btn { width:100%; height:46px; }
+  .training-table #vtt-root.vtt-root #vtt-slide-edge small { display:block; }
+}

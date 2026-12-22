@@ -405,6 +405,7 @@ export function damageSources(dmg) {
   if (!dmg) return '';
   return [
     ...dmg.statParts.map(({ label, mod }) => `${label} ${itemSigned(mod)}`),
+    dmg.suppressed && 'sans mod. de carac.',
     dmg.maitriseBonus && `maîtrise ${itemSigned(dmg.maitriseBonus)}`,
     dmg.setDmgBonus && `set ${itemSigned(dmg.setDmgBonus)}`,
   ].filter(Boolean).join(' · ');

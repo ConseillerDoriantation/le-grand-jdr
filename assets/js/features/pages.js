@@ -24,10 +24,13 @@ import { characterAvatarHtml, characterColor, characterPortraitContent, characte
 import { canControlCharacter, getControlledCharacters } from '../shared/character-state.js';
 import { controlRelay } from '../shared/control-relay.js';
 import { questParticipantFromChar } from '../shared/participants.js';
-import { BASTION_WALL_TYPES, bastionWallReactionCounts, bastionWallSeenKey } from '../shared/bastion-wall.js';
+import { reactionNames, wallReactionGroups } from '../shared/reaction-people.js';
+import { priorityBastionQuests } from '../shared/bastion-quests.js';
+import { BASTION_WALL_TYPES, bastionWallLastActivity } from '../shared/bastion-wall.js';
 import { createDashboardWallFeed, dashboardWallView } from '../shared/dashboard-wall-feed.js';
 import { bastionRoomProjects, roomInvestmentContributors } from '../shared/bastion-investments.js';
-import { bastionSignalSnapshot, bastionWallHasUnread, refreshBastionWallDot } from '../shared/bastion-signal.js';
+import { bastionQuestState, rememberBastionNews, bastionSignalSnapshot, bastionWallHasUnread, bastionWallSeenAt,
+  bastionWallReadThrough, rememberBastionWallRead, refreshBastionWallDot } from '../shared/bastion-signal.js';
 import { bastionActivity } from '../shared/bastion-activity.js';
 import { timeAgo } from '../shared/relative-time.js';
 import { charSession } from '../shared/char-session.js';
@@ -132,11 +135,7 @@ const PAGES = {
       check: '<path d="M2.5 8.5L6 12l7.5-8"/>',
     };
     const icon = (id, size = 14) => `<svg width="${size}" height="${size}" viewBox="0 0 ${iconPaths[id] ? '16 16' : '24 24'}" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${iconPaths[id] || `<use href="./assets/img/icons.svg#icon-${id}"/>`}</svg>`;
-    const wallSeenAt = () => {
-      let local = 0;
-      try { local = Number(localStorage.getItem(bastionWallSeenKey(STATE.adventure?.id, STATE.user?.uid))) || 0; } catch { /* stockage privé */ }
-      return Math.max(local, Number(wallRead?.seenAt) || 0);
-    };
+    const wallSeenAt = () => Math.max(bastionWallSeenAt(), Number(wallRead?.seenAt) || 0);
     const schedulePaint = () => {
       // Toute donnée a pu changer : on invalide les mémos par paint pour que les
       // handlers lus entre deux paints (toggleQuest…) recalculent sur l'état frais.
@@ -502,11 +501,13 @@ const PAGES = {
     };
 
     const wallSection = ({ unread, shown, activity }) => {
+      rememberBastionNews(shown);
       const seenAt = wallSeenAt();
       const card = post => {
         const char = allChars.find(item => item.id === post.charId) || { nom: post.charName || post.author || 'Personnage', photo: post.charImage || '' };
         const type = BASTION_WALL_TYPES[post.type] || BASTION_WALL_TYPES.message;
-        const reactions = Object.values(bastionWallReactionCounts(post)).reduce((sum, value) => sum + value, 0);
+        const names = [...wallReactionGroups(post, allChars).values()].flat();
+        const reactions = names.length;
         const replies = Number(post.commentCount) || (post.comments || []).length;
         const isUnread = post.ts > seenAt && post.uid !== STATE.user?.uid;
         // Vente du Marché : l'objet et son prix, même sans message.
@@ -526,7 +527,8 @@ const PAGES = {
             ${sale ? `<span class="db-wall-listing">${icon('bag', 16)}<b>${_esc(sale.name)}</b><strong>${goldLabel(sale.price)}</strong></span>` : ''}
             ${preview ? `<span class="db-post-image"><img src="${_esc(preview)}" loading="lazy" decoding="async" alt=""></span>` : ''}
             <span class="db-post-foot">
-              <span aria-label="${plural(reactions, 'réaction')}">${icon('heart', 15)}${reactions}</span>
+              <span title="${_esc(names.join(', '))}" aria-label="${plural(reactions, 'réaction')}">${icon('heart', 15)}${reactions}</span>
+              ${reactions ? `<span class="db-post-names" title="${_esc(names.join(', '))}">${_esc(reactionNames(names))}</span>` : ''}
               <span aria-label="${plural(replies, 'réponse')}">${icon('message', 15)}${replies}</span>
               ${post.imageCount > (preview ? 1 : 0) ? `<span>${plural(post.imageCount, 'image')}</span>` : ''}
               ${isUnread ? '<strong>Non lu</strong>' : ''}
@@ -544,7 +546,7 @@ const PAGES = {
         <div class="db-stream">
           ${shown.length ? shown.map(card).join('') : `<div class="db-empty">${icon('message', 24)}<b>Le mur est prêt</b>Publiez la première nouvelle du Bastion.</div>`}
           <div class="db-wall-actions">
-            ${news ? `<button type="button" class="db-link" data-action="_dashMarkWallRead">${icon('check', 16)}Tout marquer comme lu</button>` : ''}
+            ${news ? `<button type="button" class="db-link" data-action="_dashMarkWallRead">${icon('check', 16)}Marquer le mur comme lu</button>` : ''}
             <button type="button" class="db-link" data-navigate="bastion" data-nav-sub="mur">Voir tout le mur ${icon('arrow-right', 16)}</button>
           </div>
         </div>
@@ -610,6 +612,17 @@ const PAGES = {
       </section>
       ${feed}
       <aside class="db-bastion">
+        ${wall.quests.active.length ? `<section class="db-sec db-keep-quests">
+          <div class="db-board-title"><h2>Quêtes du Bastion</h2>
+            <button type="button" class="db-link" data-navigate="bastion" data-nav-sub="quetes">Tout voir (${wall.quests.active.length}) ${icon('arrow-right', 16)}</button>
+          </div>
+          <div class="db-stream">
+            ${priorityBastionQuests(wall.quests).slice(0, 3).map(quest => `<button type="button" class="db-building" data-navigate="bastion" data-nav-sub="quest:${_esc(quest.id)}">
+              ${icon('flag', 16)}<b>${_esc(quest.titre || 'Quête sans titre')}</b>
+              ${wall.quests.unread.has(quest.id) ? '<span class="db-unread-quest">À lire</span>' : `<span>${quest.statut === 'en_cours' ? 'En cours' : 'Ouverte'}</span>`}
+            </button>`).join('')}
+          </div>
+        </section>` : ''}
         <section class="db-sec db-chantiers">
           <div class="db-board-title"><h2>Chantiers</h2>
             <button type="button" class="db-link" data-navigate="bastion" data-nav-sub="salles">Voir les salles ${icon('arrow-right', 16)}</button>
@@ -649,6 +662,7 @@ const PAGES = {
         ...dashboardWallView({ docs: wallDocs, seenAt, uid: STATE.user?.uid }),
         // Le signal du mur inclut aussi les réponses, absentes du flux des publications.
         activity: bastionWallHasUnread(seenAt),
+        quests: bastionQuestState(),
         bastionId, latestMovement: movements.latest, loadPreview,
       } : null;
       // Un seul panneau de travail à la fois, sans recréer toute la compagnie
@@ -789,9 +803,9 @@ const PAGES = {
       async markWallRead() {
         const uid = STATE.user?.uid;
         if (!uid) return;
-        const seenAt = Date.now();
-        wallRead = { uid, seenAt, updatedAt: seenAt };
-        try { localStorage.setItem(bastionWallSeenKey(STATE.adventure?.id, uid), String(seenAt)); } catch { /* stockage privé */ }
+        const seenAt = bastionWallReadThrough(bastionWallLastActivity(wallDocs));
+        wallRead = { uid, seenAt, updatedAt: Date.now() };
+        rememberBastionWallRead(seenAt);
         if (wallStarted) _dashWallFeed?.setSeenAt(seenAt);
         refreshBastionWallDot();
         try {
@@ -860,7 +874,7 @@ const PAGES = {
         if (wallStarted) wallFeed.setSeenAt(wallSeenAt());
         else if (wallRequested) loadWall();
         if (seenAt > previous) {
-          try { localStorage.setItem(bastionWallSeenKey(STATE.adventure?.id, STATE.user.uid), String(seenAt)); } catch { /* stockage privé */ }
+          rememberBastionWallRead(seenAt);
           refreshBastionWallDot();
         }
         schedulePaint();

@@ -1334,24 +1334,19 @@ export function _vttBuildJetsBody(explicitId) {
   const abilities = _abilityChoices(t, check);
   if ((!t && !genericMjRoll) || !VS.diceSkills.length) return { hasSkills: false, who, choices, abilities, token: t };
 
-
-  // Tri : par caractéristique associée (FOR, DEX, CON, INT, SAG, CHA) puis alphabétique.
-  const _STAT_ORDER = { FOR: 0, DEX: 1, CON: 2, INT: 3, SAG: 4, CHA: 5 };
+  // Le lanceur applique le tri choisi après avoir réuni les tests et les caractéristiques.
   const skills = normalizeDiceSkills(VS.diceSkills, [])
-    .sort((a, b) => {
-      const oa = _STAT_ORDER[a.stat] ?? 99, ob = _STAT_ORDER[b.stat] ?? 99;
-      return oa !== ob ? oa - ob : a.name.localeCompare(b.name, 'fr');
-    })
     .map((s) => {
       const statKey = _STAT_KEY[s.stat] || '';
       const { mod:statMod, equipSkillBonus:eqBonus, level, skillProfBonus:profBonus, base:mod,
-        totalModifier, effectiveRollMode, armorRollMode, conditionRollMode } = check(statKey,s.name);
+        totalModifier, effectiveRollMode, armorRollMode, conditionRollMode, skillSource } = check(statKey,s.name);
       const modStr = mod > 0 ? `+${mod}` : mod < 0 ? `${mod}` : '±0';
       const parts = genericMjRoll
         ? ['Jet MJ sans token', 'base +0']
         : [`base ${statMod >= 0 ? '+' : ''}${statMod}`];
       if (eqBonus) parts.push(`équip. ${eqBonus > 0 ? '+' : ''}${eqBonus}`);
       if (profBonus) parts.push(`${level === 'expert' ? 'expertise' : 'maîtrise'} +${profBonus}`);
+      if (skillSource) parts.push(`Talent : ${skillSource}`);
       if (armorRollMode) parts.push(`Armure : ${checkModeLabel(armorRollMode)}`);
       if (conditionRollMode) parts.push(`États : ${checkModeLabel(conditionRollMode)}`);
       parts.push(`Jet : ${checkModeLabel(effectiveRollMode)}`);

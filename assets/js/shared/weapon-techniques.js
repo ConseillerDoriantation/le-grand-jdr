@@ -48,7 +48,59 @@ export function normalizeWeaponTechnique(technique = {}, index = 0) {
     damageMalusFlat: _int(technique.damageMalusFlat, 0, 99),
     missSelfCaMalus: _int(technique.missSelfCaMalus, 0, 10),
     missSelfConditionId: String(technique.missSelfConditionId || '').trim().slice(0, 80),
+    // Prérequis facultatifs (0 = inactif).
+    minLevel: _int(technique.minLevel, 0, 100),
+    minMastery: _int(technique.minMastery, 0, 5),
+    specialty: technique.specialty === true,
   };
+}
+
+const _numOr = (value, fallback) => (value == null || value === '' || !Number.isFinite(Number(value))) ? fallback : Number(value);
+
+/** Prérequis de niveau / maîtrise d'une technique. `labels` : prérequis
+ * configurés (« Niveau 5 », « Maîtrise 2 »), `missing` : ceux non satisfaits.
+ * Sans valeur fournie : niveau 1, maîtrise 0. */
+export function techniqueRequirements(technique, { level, mastery } = {}) {
+  const normalized = normalizeWeaponTechnique(technique || {});
+  const checks = [
+    [normalized.minLevel, _numOr(level, 1), `Niveau ${normalized.minLevel}`],
+    [normalized.minMastery, _numOr(mastery, 0), `Maîtrise ${normalized.minMastery}`],
+  ].filter(([min]) => min > 0);
+  const labels = checks.map(([, , label]) => label);
+  const missing = checks.filter(([min, value]) => value < min).map(([, , label]) => label);
+  return { available: missing.length === 0, missing, labels };
+}
+
+// Une spécialité est une technique d'arme explicitement réservée par le MJ.
+// Le choix est propre à la fiche, pas à l'exemplaire, au build ou à la main.
+export function selectedSpecialtyId(character, familyId, legacyId) {
+  const choices = character?.weaponSpecialties;
+  if (!Array.isArray(choices) || !familyId) return null;
+  const choice = choices.find(c => c?.familyId === familyId)
+    || (legacyId && choices.find(c => c?.familyId === legacyId));
+  return choice?.techniqueId || null;
+}
+
+export function techniqueAccess(technique, { character, familyId, legacyId, level, mastery } = {}) {
+  const req = techniqueRequirements(technique, {level:level ?? character?.niveau, mastery});
+  const exclusive = !!(character && familyId && technique?.specialty === true);
+  const selected = exclusive && selectedSpecialtyId(character, familyId, legacyId) === technique.id;
+  return {
+    ...req, exclusive, selected, eligible:req.available,
+    available:req.available && (!exclusive || selected),
+    reason:req.missing.join(' · ') || (exclusive && !selected ? 'Spécialité à choisir' : ''),
+  };
+}
+
+export function chooseWeaponSpecialty(character, family, techniqueId, mastery) {
+  if (!character || !family?.id) return null;
+  const choices = Array.isArray(character.weaponSpecialties) ? character.weaponSpecialties : [];
+  const next = choices.filter(choice => choice?.familyId !== family.id
+    && (!family.legacyChoiceId || choice?.familyId !== family.legacyChoiceId));
+  if (!techniqueId) return next;
+  const technique = family.techniques?.find(t => t?.id === techniqueId);
+  if (!technique?.specialty || !techniqueRequirements(technique, {level:character.niveau, mastery}).available) return null;
+  return [...next, {familyId:family.id, techniqueId}];
 }
 
 export function weaponTechniqueTargetCA(baseCA, technique) {

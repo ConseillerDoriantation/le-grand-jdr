@@ -28,16 +28,17 @@ export function hitExpression(fixed = 0, extra = 0) {
   return '1d20' + (extra ? `${sign(extra)}d20` : '') + sign(fixed);
 }
 
-export function effectEstimate(parsed, value, fixed, extra, maximum) {
+// Les techniques ajoutent leur propre part après le plancher du coup.
+export function effectEstimate(parsed, value, fixed, extra, maximum, onHit = 0) {
   if (!parsed) {
     if (!/^-?\d+$/.test(String(value ?? '').trim())) return { formula:String(value || '—'), range:'' };
-    return { formula:String(Math.max(1, Math.max(0,Number(value)) + fixed)), range:'Valeur fixe' };
+    return { formula:String(Math.max(1, Math.max(0,Number(value)) + fixed) + onHit), range:'Valeur fixe' };
   }
   const n = Math.max(1, parsed.n + extra);
   const bonus = fixed + parsed.mod;
-  const min = Math.max(1, n + bonus);
-  const max = Math.max(1, n * parsed.sides + bonus);
-  const formula = `${n}d${parsed.sides}${sign(bonus)}`;
+  const min = Math.max(1, n + bonus) + onHit;
+  const max = Math.max(1, n * parsed.sides + bonus) + onHit;
+  const formula = `${n}d${parsed.sides}${sign(bonus + onHit)}`;
   return maximum
     ? { formula:String(max), range:'Maximum · ' + formula }
     : { formula, range:min === max ? String(max) : `${min} à ${max}` };

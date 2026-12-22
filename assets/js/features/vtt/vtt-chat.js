@@ -7,7 +7,7 @@
 // fonctions de combat/émotes (appelées au runtime → sûr).
 // ==============================================================================
 import { VS } from './vtt-state.js';
-import { STATE } from '../../core/state.js';
+import { DB, STATE } from '../../core/state.js';
 import { _esc, foldText, plural } from '../../shared/html.js';
 import { statsRollContext, recordSavingThrow } from '../../shared/stats.js';
 import { showNotif } from '../../shared/notifications.js';
@@ -704,6 +704,7 @@ export function _renderChatLogImpl(msgs) {
   const _undoBtn = m => {
     if (m.actionUndone) return '<span class="vtt-log-undone">Action annulée par le MJ</span>';
     if (!STATE.isAdmin || !m.undo) return '';
+    if (m.shieldCancelled) return '<span class="vtt-log-undone">Attaque déjà annulée par un bouclier</span>';
     if (m._optimistic) return '<span class="vtt-log-pending" role="status" title="Annulation disponible après confirmation de l’enregistrement">Envoi…</span>';
     return `<button type="button" class="vtt-log-undo-btn" data-vtt-fn="_vttUndoAction" data-vtt-args="${_esc(m.id)}"
       aria-label="Annuler l’action : ${_esc(m.optLabel || m.sortLabel || 'ce jet')}" title="Annuler l’action et rétablir les valeurs précédentes">
@@ -1186,7 +1187,8 @@ export function _renderChatLogImpl(msgs) {
       const struck = m.targets ? m.targets.some(t => t.hit && !t.techniqueSplash) : m.hit;
       if (struck && m.buffDmgDetail) {
         const bd = m.buffDmgDetail;
-        rows.push(_row(`${_esc(bd.sortLabel || 'Enchantement')} ${_dice(bd, bd.formula || bd.total)}`, `<strong>+${bd.total}</strong>`, { op: '✨' }));
+        const expr = bd.sides === 0 && !bd.rolls?.length ? 'bonus fixe' : _dice(bd, bd.formula || bd.total);
+        rows.push(_row(`${_esc(bd.sortLabel || 'Enchantement')} ${expr}`, `<strong>+${bd.total}</strong>`, { op: '✨' }));
       } else if (struck && m.buffDmgBonus) {
         rows.push(_row(`Enchantement`, `<strong>+${m.buffDmgBonus}</strong>`, { op: '✨' }));
       }
@@ -1248,7 +1250,9 @@ export function _renderChatLogImpl(msgs) {
           if (d.type === 'taken_bonus') {
             targetCondRows.push(_row(`${_esc(d.icon || '💢')} ${_esc(d.label || 'État')}${suffix} ${_dice(d, d.formula || d.total)}`, `<strong>+${d.total}</strong>`, { op: '💢' }));
           } else if (d.type === 'reduction_pct') {
-            targetCondRows.push(_row(`${_esc(d.icon || '🛡')} ${_esc(d.label || 'Réduction')}${suffix} <small>${d.pct || 0}% · ${d.before} → ${d.after}</small>`, `<strong>−${d.total}</strong>`, { op: '🛡' }));
+            const type = d.damageTypeId && VS.damageTypes?.find(t => t.id === d.damageTypeId)?.label;
+            const nature = type ? ` · ${_esc(type)}` : '';
+            targetCondRows.push(_row(`${_esc(d.icon || '🛡')} ${_esc(d.label || 'Réduction')}${suffix} <small>${d.pct || 0}%${nature} · ${d.before} → ${d.after}</small>`, `<strong>−${d.total}</strong>`, { op: '🛡' }));
           }
         }
       };
@@ -1266,7 +1270,7 @@ export function _renderChatLogImpl(msgs) {
       ];
       consumedNotes.forEach(n => rows.push(_row(_esc(n), '', { op: '⌁', muted: true })));
 
-      // dmgPre contient déjà l'effet sur échec et les états de la cible.
+      // dmgPre est le sous-total historique avant le détail par type.
       // Ne pas réappliquer les règles du jour à un jet du journal.
       const reduced = m.dmgReduction > 0;
       const afterType = breakdowns.length
@@ -1590,7 +1594,8 @@ export function _renderChatLogImpl(msgs) {
   });
   if (!entries.length) {
     const message = queryText ? 'Aucun résultat dans les entrées récentes.' : _chatFilter === 'all'
-      ? 'Les messages de la table et les résultats des jets apparaîtront ici.'
+      ? (DB?.training ? 'Clique sur une cible ou choisis « Agir ». Retrouve ici le résultat et le détail des calculs de chaque essai.'
+        : 'Les messages de la table et les résultats des jets apparaîtront ici.')
       : _chatFilter === 'mine' ? 'Tu n’as pas encore lancé de dés dans cet historique.' : 'Aucune entrée dans cette catégorie.';
     entries.push({ key:'empty', html:`<p class="vtt-chat-empty">${message}</p>` });
   }

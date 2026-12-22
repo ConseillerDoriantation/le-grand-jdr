@@ -36,7 +36,7 @@ export function attackParts(s, c, options = {}) {
   };
   const statMod = mod(statKey, s.degatsStat, fallbackDmgMod);
   const touchMod = mod(touchKey, s.toucherStat, fallbackTouchMod);
-  const mastery = c && s.designMode !== 'classic' && usesSpellMastery(s) ? getMaitriseBonus(c, main || {}) : 0;
+  const mastery = c && s.designMode !== 'classic' && usesSpellMastery(s) ? getMaitriseBonus(c, main || {}, options.formats) : 0;
   const sets = usesArmorSetBonuses(s, { source });
   const armor = c && sets ? getArmorSetData(c)?.modifiers : null;
   const setBonus = armor?.damageSpellBonus || 0;

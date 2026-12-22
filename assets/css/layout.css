@@ -271,23 +271,27 @@ html, body { min-height:100%; }
   50% { opacity: .38; transform: scale(.72); box-shadow: 0 0 0 7px rgba(239,68,68,0), 0 0 3px #ef4444; }
 }
 
-/* Pastille de non-lus du Mur du Bastion (pilotée par shared/bastion-signal.js) */
+/* Nouveautés du mur et des quêtes, pas un compteur de chantiers. */
 .bastion-nav-dot {
   width: 8px; height: 8px; border-radius: 50%;
-  background: var(--crimson);
+  background: var(--action-text);
   margin-left: auto; flex: none;
   box-shadow: 0 0 0 2px var(--surface-1);
 }
 .bastion-nav-dot[hidden] { display: none; }
 .more-menu-item .bastion-nav-dot { margin-left: 8px; }
-.bastion-nav-count {
-  min-width: 18px; height: 18px; padding: 0 5px; margin-left: auto;
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 999px; background: var(--gold); color: #fff;
-  font-size: 10px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums;
+/* Le rail et les épingles ne gardent que le point. En taille normale
+   les quêtes sont nommées ; le point vert reste réservé au mur. */
+.bastion-nav-dot[data-quests]:not([data-quests=""]) { background: var(--brass); }
+:is(.sidebar:not(.rail) .sidebar-slot, .more-menu-item) .bastion-nav-dot[data-quests]:not([hidden],[data-quests=""]) {
+  display: inline-flex; gap: 6px; align-items: center; width: auto; height: auto;
+  font: 650 var(--fs-xs)/1.4 var(--font-body); color: var(--brass); white-space: nowrap;
+  box-shadow: none; background: none;
 }
-.bastion-nav-count[hidden] { display: none; }
-.more-menu-item .bastion-nav-count { margin-left: auto; }
+:is(.sidebar:not(.rail) .sidebar-slot, .more-menu-item) .bastion-nav-dot::before { content: attr(data-quests); }
+:is(.sidebar:not(.rail) .sidebar-slot, .more-menu-item) .bastion-nav-dot[data-wall="true"]:not([data-quests=""])::after {
+  content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--action-text);
+}
 
 /* Rappel Bastion après clôture d'une session VTT (layout chargé partout). */
 .bs2-session-reminder { display: grid; gap: 12px; min-width: min(420px, 100%); }
@@ -374,7 +378,6 @@ html, body { min-height:100%; }
   border-radius: 3px;
   background: var(--action);
 }
-.sidebar .bastion-nav-count { background: var(--action); color: var(--on-action); }
 .sidebar-play-dot { position: absolute; top: 4px; left: 23px; }
 .sidebar-slot .pin {
   position: absolute;
@@ -397,8 +400,12 @@ html, body { min-height:100%; }
 .sidebar-pinhead .nav-icon { width: 21px; height: 21px; }
 .sidebar-slot:hover .pin, .sidebar-slot .pin:focus-visible { opacity: 1; pointer-events: auto; }
 .sidebar-slot .pin:hover .nav-icon, .sidebar-pinhead .nav-icon { color: var(--brass); }
-.sidebar-slot:is(:hover, :focus-within) .bastion-nav-count,
-.sidebar-slot:is(:hover, :focus-within) .bastion-nav-dot { margin-right: 20px; }
+.sidebar:not(.rail) .sidebar-slot:is(:hover, :focus-within) .bastion-nav-dot { margin-right: 20px; }
+.sidebar:not(.rail) .sidebar-slot:is(:hover, :focus-within) .bastion-nav-dot::before { content: attr(data-count); }
+.sidebar-slot [data-navigate="bastion"] { container: bastion-link / inline-size; }
+@container bastion-link (max-width: 159px) {
+  .sidebar:not(.rail) .sidebar-slot .bastion-nav-dot::before { content: attr(data-count); }
+}
 
 /* Raccourcis : une colonne indépendante, avec la couleur comme repère. */
 .sidebar-shortcuts {
@@ -467,8 +474,8 @@ html, body { min-height:100%; }
 }
 .sidebar-pins .nav-item.dragging { opacity: .4; }
 .sidebar-pins .nav-item.drag-over { background: var(--action-tint); }
-.sidebar-pins :is(.bastion-nav-count, .bastion-nav-dot, .sidebar-play-dot),
-.sidebar.rail :is(.bastion-nav-count, .bastion-nav-dot, .sidebar-play-dot) {
+.sidebar-pins :is(.bastion-nav-dot, .sidebar-play-dot),
+.sidebar.rail :is(.bastion-nav-dot, .sidebar-play-dot) {
   position: absolute;
   top: 0;
   left: auto;

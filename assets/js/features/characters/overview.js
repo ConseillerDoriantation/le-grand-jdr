@@ -89,7 +89,7 @@ function gearRow(c, e) {
     <span class="prep-copy"><strong>${_esc(item.nom)}</strong>
       ${traits.length ? `<small>${_esc(traits.join(' · '))}</small>` : ''}</span>
     <span class="prep-bonuses">
-      ${dmg ? `<b class="is-damage">${_esc(dmg.roll.replace(/ ([+-])(?=\d+$)/, ' $1 '))} (${_esc(dmg.statLabel.toUpperCase())})</b>` : ''}
+      ${dmg ? `<b class="is-damage">${_esc(dmg.roll.replace(/ ([+-])(?=\d+$)/, ' $1 '))} (${_esc(dmg.suppressed ? 'sans mod.' : dmg.statLabel.toUpperCase())})</b>` : ''}
       ${facts.map(b => `<b class="${_esc(b.cls || '')}">${_esc(b.k)} ${signedNumber(b.v)}</b>`).join('')}
       ${!facts.length && !dmg ? `<small>${_esc(slot.label)}</small>` : ''}
     </span>`);

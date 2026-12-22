@@ -85,7 +85,7 @@ self.addEventListener('fetch', (event) => {
         || (url.search.includes('v=') ? await caches.match(req, { ignoreSearch: true }) : null);
       if (cached) return cached;
       // Navigation hors-ligne sans entrée exacte → on sert l'app shell en cache.
-      if (req.mode === 'navigate') {
+      if (req.mode === 'navigate' && !url.pathname.endsWith('/training.html')) {
         const shell = await caches.match('./index.html')
           || await caches.match(new URL('./', self.location).href);
         if (shell) return shell;

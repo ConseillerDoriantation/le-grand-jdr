@@ -2,8 +2,10 @@
 // Ne pas cloner le coffre, ses images ou le catalogue à chaque période.
 const whole = value => Math.max(0, Math.trunc(Number(value) || 0));
 
+export const nextBastionWeek = week => (whole(week) || 1) + 1;
+
 export function bastionNextPeriod(b, catalog) {
-  const semaine = (whole(b.semaine) || 1) + 1;
+  const semaine = nextBastionWeek(b.semaine);
   const salles = { ...b.salles };
   const finished = [];
   const production = [];
