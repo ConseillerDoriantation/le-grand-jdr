@@ -32,12 +32,12 @@
        depuis une release. Revert instantané : recommenter ce bloc et décommenter la CSP minimale. -->
   <meta http-equiv="Content-Security-Policy" content="
     default-src 'self';
-    script-src 'self' https://www.gstatic.com https://www.googletagmanager.com 'sha256-pux95tWeUAUbC4qBEFQ0c9EyyXfMrPyeU6SN0nA8yVE=';
+    script-src 'self' https://www.gstatic.com https://www.googletagmanager.com 'sha256-wtA72H9Wao/W2jRQx55kKFHg7RL3fBlO3GBCWxf3+mU=';
     style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
     font-src https://fonts.gstatic.com;
     img-src 'self' data: https: blob:;
     media-src 'self' https: blob:;
-    connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com https://*.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.github.com https://*.google-analytics.com https://*.analytics.google.com wss://*.firebaseio.com;
+    connect-src 'self' https://www.gstatic.com https://*.googleapis.com https://*.firebaseio.com https://*.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.github.com https://*.google-analytics.com https://*.analytics.google.com wss://*.firebaseio.com https://*.firebasedatabase.app wss://*.firebasedatabase.app;
     frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://apis.google.com;
     object-src 'none';
     base-uri 'self';
@@ -79,7 +79,8 @@
     "imports": {
       "firebase/app":       "https://www.gstatic.com/firebasejs/12.14.0/firebase-app.js",
       "firebase/auth":      "https://www.gstatic.com/firebasejs/12.14.0/firebase-auth.js",
-      "firebase/firestore": "https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js"
+      "firebase/firestore": "https://www.gstatic.com/firebasejs/12.14.0/firebase-firestore.js",
+      "firebase/database":  "https://www.gstatic.com/firebasejs/12.14.0/firebase-database.js"
     }
   }
   </script>

@@ -4,9 +4,11 @@ But : lister ce qui coûte encore des lectures, écritures et suppressions
 Firestore et ce qu'il reste à gagner. Trois garde-fous pour tout levier :
 **règles métier** intactes (aucun bug ni régression), **performances** (aucune
 page plus lente), **qualité du code** (conventions du CLAUDE.md). Chaque levier
-est contesté en binôme avec Codex avant d'être retenu. Ni sécurité dégradée (pas de
-Realtime Database : ses règles ne savent pas vérifier l'appartenance à une
-aventure).
+est contesté en binôme avec Codex avant d'être retenu. Ni sécurité dégradée.
+
+Depuis le 23 décembre 2026, les pions passent par un relais Realtime Database
+(décision du propriétaire, voir `realtime-database.md`). Firestore garde toutes
+les écritures et leurs règles.
 
 Mesure de référence : une grosse séance côté MJ (291 min), relevée avec
 `firebaseUsage()` **avant** les PR #683 → #689.
@@ -106,7 +108,9 @@ que si la boutique grossit encore.
 ## 3. Écartés (avec la raison)
 
 - **Realtime Database pour l'éphémère** (pings, présence, règle) : ses règles
-  ne vérifient pas l'appartenance à l'aventure → sécurité dégradée. Refusé.
+  ne vérifient pas l'appartenance à l'aventure. Refusé en écriture directe. Les
+  pions utilisent un relais tenu par le MJ, protégé par une clé éphémère
+  (`realtime-database.md`) ; le reste attend la mesure d'une vraie séance.
 - **Dédupliquer les deux abonnements tokens** (scène `pageId==` + base MJ
   `type in [player,npc]` / joueur `ownerId==`) : types de tokens ouverts,
   anciens tokens sans `pageId`, compteurs « ailleurs » du tray qui en

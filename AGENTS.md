@@ -15,7 +15,7 @@ App web de gestion de campagne JDR multi-joueurs. Réponses **directement exploi
 - `index.html` — entrée · `assets/js/app.js` — entrée JS · `assets/css/` — styles globaux + par domaine
 - `assets/js/config/` — Firebase · `assets/js/data/firestore.js` — **toute** la couche d'accès Firestore
 - `assets/js/core/` — état global + câblage · `assets/js/shared/` — helpers · `assets/js/features/` — métier (découplés)
-- `docs/` — `architecture.md`, `migration-plan.md`, `firestore-rules.md`, `security.md`, `window-globals-inventory.md`
+- `docs/` — `architecture.md`, `migration-plan.md`, `firestore-rules.md`, `realtime-database.md` (relais des pions, règles RTDB), `security.md`, `window-globals-inventory.md`
 
 ## Index — où chercher directement (ne pas re-explorer)
 

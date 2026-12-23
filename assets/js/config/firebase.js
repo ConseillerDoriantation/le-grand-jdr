@@ -90,8 +90,21 @@ async function getDocsFromServer(ref) {
 // set + { merge } (ou mergeFields) = écriture partielle : forme 'merge'.
 const _setKind = options => (options?.merge || options?.mergeFields ? 'merge' : 'set');
 
+// Écritures signalées dès leur envoi, avant la réponse du serveur : le relais de
+// la table (features/vtt/vtt-direct.js) les montre aussitôt à leur auteur, comme
+// le fait un abonnement Firestore. Un seul lecteur ; rien n'est retenu sans lui.
+let _writeObserver = null;
+const observeWrites = observer => { _writeObserver = observer; };
+function _announceWrites(writes, sent) {
+  if (!_writeObserver) return;
+  try { _writeObserver(writes, sent); } catch (error) { console.warn('[firebase] suivi des écritures', error); }
+}
+const _writeOf = (kind, ref, args = []) => ({ kind, path: _metricPath(ref), args });
+
 async function setDoc(ref, ...args) {
-  const result = await sdkSetDoc(ref, ...args);
+  const sent = sdkSetDoc(ref, ...args);
+  _announceWrites([_writeOf(_setKind(args[1]), ref, args)], sent);
+  const result = await sent;
   recordFirestoreWrite(_metricPath(ref), 1, writeShape(_setKind(args[1]), args[0]));
   return result;
 }
@@ -103,7 +116,9 @@ async function addDoc(ref, ...args) {
 }
 
 async function updateDoc(ref, ...args) {
-  const result = await sdkUpdateDoc(ref, ...args);
+  const sent = sdkUpdateDoc(ref, ...args);
+  _announceWrites([_writeOf('update', ref, args)], sent);
+  const result = await sent;
   recordFirestoreWrite(_metricPath(ref), 1, writeShape('update', ...args));
   return result;
 }
@@ -136,13 +151,15 @@ function onSnapshot(ref, ...args) {
 
 function writeBatch(firestore) {
   const batch = sdkWriteBatch(firestore);
-  const writes = [];
+  const writes = [], issued = [];
   const wrapped = {
-    set(ref, ...args) { writes.push([_metricPath(ref), writeShape(_setKind(args[1]), args[0])]); batch.set(ref, ...args); return wrapped; },
-    update(ref, ...args) { writes.push([_metricPath(ref), writeShape('update', ...args)]); batch.update(ref, ...args); return wrapped; },
+    set(ref, ...args) { writes.push([_metricPath(ref), writeShape(_setKind(args[1]), args[0])]); issued.push(_writeOf(_setKind(args[1]), ref, args)); batch.set(ref, ...args); return wrapped; },
+    update(ref, ...args) { writes.push([_metricPath(ref), writeShape('update', ...args)]); issued.push(_writeOf('update', ref, args)); batch.update(ref, ...args); return wrapped; },
     delete(ref) { writes.push([_metricPath(ref), 'delete']); batch.delete(ref); return wrapped; },
     async commit() {
-      const result = await batch.commit();
+      const sent = batch.commit();
+      _announceWrites(issued, sent);
+      const result = await sent;
       writes.forEach(([path, shape]) => recordFirestoreWrite(path, 1, shape));
       return result;
     },
@@ -151,22 +168,24 @@ function writeBatch(firestore) {
 }
 
 function runTransaction(firestore, updateFunction, options) {
-  let committedWrites = [];
+  let committedWrites = [], committed = [];
   return sdkRunTransaction(firestore, async transaction => {
-    const attemptWrites = [];
+    const attemptWrites = [], issued = [];
     const wrapped = Object.create(transaction);
     wrapped.get = async ref => {
       const snapshot = await transaction.get(ref);
       recordFirestoreRead(_metricPath(ref), 1);
       return snapshot;
     };
-    wrapped.set = (ref, ...args) => { attemptWrites.push([_metricPath(ref), writeShape(_setKind(args[1]), args[0])]); transaction.set(ref, ...args); return wrapped; };
-    wrapped.update = (ref, ...args) => { attemptWrites.push([_metricPath(ref), writeShape('update', ...args)]); transaction.update(ref, ...args); return wrapped; };
+    wrapped.set = (ref, ...args) => { attemptWrites.push([_metricPath(ref), writeShape(_setKind(args[1]), args[0])]); issued.push(_writeOf(_setKind(args[1]), ref, args)); transaction.set(ref, ...args); return wrapped; };
+    wrapped.update = (ref, ...args) => { attemptWrites.push([_metricPath(ref), writeShape('update', ...args)]); issued.push(_writeOf('update', ref, args)); transaction.update(ref, ...args); return wrapped; };
     wrapped.delete = ref => { attemptWrites.push([_metricPath(ref), 'delete']); transaction.delete(ref); return wrapped; };
     const result = await updateFunction(wrapped);
     committedWrites = attemptWrites;
+    committed = issued;
     return result;
   }, options).then(result => {
+    _announceWrites(committed, Promise.resolve());
     committedWrites.forEach(([path, shape]) => recordFirestoreWrite(path, 1, shape));
     return result;
   });
@@ -188,7 +207,7 @@ export {
   addDoc, updateDoc, deleteDoc,
   writeBatch, runTransaction,
   query, where, or, orderBy, limit, startAt,
-  onSnapshot,
+  onSnapshot, observeWrites,
   increment, deleteField, arrayRemove, arrayUnion, FieldValue,
   serverTimestamp, Timestamp,
 };

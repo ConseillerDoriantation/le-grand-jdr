@@ -17,3 +17,7 @@ export const firebaseConfig = {
   messagingSenderId: '641426541133',
   appId:             '1:641426541133:web:c4c55d900ae6304bcf6a04',
 };
+
+// Relais direct de la table (docs/realtime-database.md). Chaîne vide = coupé :
+// tous les joueurs écoutent alors Firestore, comme avant.
+export const realtimeUrl = 'https://le-grand-jdr-default-rtdb.europe-west1.firebasedatabase.app';

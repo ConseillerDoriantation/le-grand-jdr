@@ -274,7 +274,7 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   assert.match(vtt, /_gmScenes\?\.sync\(requestedScene \|\| VS\.session\.activePageId\)/);
   assert.match(vtt, /_baseTokenUnsubs\.push\(watchTableCatalog\(catalogKey\(type\)/);
   assert.match(vtt, /STATE\.isAdmin \? null : playerSceneFeed\(\(id, publish\) => \{\s*return onSnapshot\(_pgRef\(id\)/);
-  assert.match(vtt, /_watchVttStream\(\(\) => \{ _startPresence\(\(\) => _onlinePlayers\?\.schedule\(\)\); return _resetPresence; \}, \{ pausable: !STATE\.isAdmin \}\)/);
+  assert.match(vtt, /_watchVttStream\(\(\) => \{ _startPresence\(\(\) => \{ _onlinePlayers\?\.schedule\(\); _hostDirectTable\(\); \}\); return _resetPresence; \}, \{ pausable: !STATE\.isAdmin \}\)/);
   // Visuels purs, pour tous : visée, pings, émotes.
   assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(query\(_pingsCol\(\), where\('createdAt', '>'/);
   assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(query\(_reactionsCol\(\), where\('createdAt', '>'/);
