@@ -25,8 +25,12 @@ export function releaseIdleTableCatalog(key) {
   if (entry && !entry.clients.size) stop(entry);
 }
 
+const releases = new Set();
+export const onTableCatalogsReleased = listener => releases.add(listener);
+
 export function releaseTableCatalogs() {
   for (const entry of streams.values()) stop(entry);
+  for (const listener of releases) listener();
 }
 
 // Un remontage a perdu les anciens objets Konva : les modifications du

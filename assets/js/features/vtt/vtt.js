@@ -217,6 +217,7 @@ import { dedupeMapLibraryImages, mapLibraryImageKey, resolveMapImageUrl } from '
 import { getRouteSub } from '../../shared/route.js';
 import { consumeTargetEntity, setTargetEntity } from '../../shared/entity-navigation.js';
 import { _markCharsReady, _pausePlayerTokens, _pauseRoster, _hasLinkedRoster, _markNpcsReady, _markToksReady, _resetAutoSync, _charsReady, _cleanupReserveDuplicates } from './vtt-autosync.js';
+import { directEnter, directHost, directLeave, directPawns, directRoster, directSession, directWanted } from './vtt-direct.js';
 import { playerReserveGate, sharedPlayerScene, withRosterScene, onlinePlayerAudit, rosterLinks } from './vtt-player-reserve.js';
 import { _vttPanelError, _showCtxMenu, _hideCtxMenu, _tokenEntityKey } from './vtt-utils.js';
 import { sceneGridSizeForImages, sceneBackdrop, replaceSceneBackdrop, withSceneImageRoles } from './vtt-scene-utils.js';
@@ -1387,9 +1388,10 @@ function _vttArmListeners() {
   if (_vttArmDetach) { _vttArmDetach(); _vttArmDetach = null; }
   _initListeners();
   if (db.training) return; // Table locale : personne à annoncer en ligne.
+  directEnter();
   // Colonne de présence : purement visuelle chez le joueur (pausable) ; le MJ la
   // garde pour le repos court automatique.
-  _watchVttStream(() => { _startPresence(() => _onlinePlayers?.schedule()); return _resetPresence; }, { pausable: !STATE.isAdmin });
+  _watchVttStream(() => { _startPresence(() => { _onlinePlayers?.schedule(); _hostDirectTable(); }); return _resetPresence; }, { pausable: !STATE.isAdmin });
 }
 function _vttScheduleListeners(host) {
   _vttListenersArmed = false;
@@ -1434,6 +1436,7 @@ function _cleanup() {
   _hideTokenTooltip();
   _tokenTooltip?.remove(); _tokenTooltip=null;
   _resizeObs?.disconnect(); _resizeObs = null;
+  directLeave();
   _resetPresence();
   _timerStopTick();
   fogDispose();
@@ -14852,6 +14855,13 @@ export function _hasPlayerReserve() {
   return !!_playerReserve?.ready && _charsReady;
 }
 let _onlinePlayers = null;
+// Un joueur est à la table : le MJ lui relaie les pions (vtt-direct.js) à partir
+// du flux complet des PJ, au lieu de laisser chacun relire Firestore.
+function _hostDirectTable() {
+  if (!directWanted()) return;
+  _playerReserve?.request();
+  directHost();
+}
 
 // Les PNJ visibles sur la scène sont suivis par fiche avant d'ouvrir la réserve.
 let _openNpcReserve = null;
@@ -15090,6 +15100,7 @@ function _initListeners() {
     const previousActiveTokenId = VS.session?.combat?.activeTokenId ?? null;
     if (STATE.isAdmin && snap.metadata.fromCache && !snap.exists()) return;
     VS.session=snap.exists()?snap.data():{};
+    directSession(VS.session);
     if (snap.metadata.hasPendingWrites && VS.session.combat?.active && !VS.session.combat.turnStartedAt) {
       // Ne pas ressauter à l'ancien temps pendant la confirmation de Reprendre.
       VS.session.combat.turnStartedAt = snap.data({serverTimestamps:'estimate'}).combat?.turnStartedAt ?? null;
@@ -15126,6 +15137,7 @@ function _initListeners() {
     if (STATE.isAdmin && !snap.metadata.fromCache && VS.session.shortRest?.vote) {
       _playerReserve?.request();
     }
+    _hostDirectTable();
     if (playerPages) playerPages.sync(VS.session, STATE.user?.uid);
     else {
       _gmScenes?.sync(requestedScene || VS.session.activePageId);
@@ -15640,14 +15652,14 @@ function _initListeners() {
   const sharedPawns = sharedPlayerScene();
   const watchRoster = type => {
     const players = type === 'player';
-    const shared = players && (VS.session?.live || VS.session?.combat?.active) && VS.session.activePageId;
+    const shared = players && (VS.session?.live || VS.session?.combat?.active || directWanted()) && VS.session.activePageId;
     const byType = where('type', '==', type);
     const filter = !players ? or(byType, where('improvised', '==', true))
       : shared ? or(byType, where('pageId', '==', shared)) : byType;
     const render = makeTokensHandler(d => d.type === type || (players ? sharedPawns.includes(d) : isExtra(d)), { marksReady:type });
-    _baseTokenUnsubs.push(watchTableCatalog(catalogKey(type),
-      (next, error) => onSnapshot(query(_toksCol(), filter), {includeMetadataChanges:true},
-        shared ? snap => next(withRosterScene(snap, shared)) : next, error),
+    const connect = (next, error) => onSnapshot(query(_toksCol(), filter), {includeMetadataChanges:true},
+      shared ? snap => next(withRosterScene(snap, shared)) : next, error);
+    _baseTokenUnsubs.push(watchTableCatalog(catalogKey(type), connect,
       (snap, replay) => {
         const takeover = players && sharedPawns.update(snap);
         render(snap, replay || takeover);
@@ -15657,6 +15669,7 @@ function _initListeners() {
         console.warn('[vtt] Réserve indisponible', type, error);
       },
     ));
+    if (players) directRoster(catalogKey(type), connect);
   };
   const bindPlayers = () => {
     const gate = _playerReserve = playerReserveGate(() => watchRoster('player'), () => {
@@ -15685,7 +15698,7 @@ function _initListeners() {
     });
     // Une séance ouverte ne requiert pas à elle seule tous les PJ. Placer,
     // repos et changement de round attendent déjà la réserve complète.
-    if (hasTableCatalog(catalogKey('player')) || (_distributionOpen && currentPlacementView() === 'reserve') || VS.session?.shortRest?.vote) gate.request();
+    if (hasTableCatalog(catalogKey('player')) || (_distributionOpen && currentPlacementView() === 'reserve') || VS.session?.shortRest?.vote || directWanted()) gate.request();
     else audit.schedule();
   };
   const allNpcTokens = () => {
@@ -15792,9 +15805,10 @@ function _initListeners() {
     if (player) filters.push(where('ownerId', '==', uid), where('controlDelegates', 'array-contains', uid));
     if (filters.length) {
       const receive = makeTokensHandler(d => (pageId && d.pageId === pageId) || (player && inBaseScope(d)));
-      const listen = () => onSnapshot(
+      const deliver = pageId ? scoped('pawns', receive) : receive;
+      const listen = (next = deliver) => onSnapshot(
         query(_toksCol(), filters.length === 1 ? filters[0] : or(...filters)), {includeMetadataChanges:true},
-        pageId ? scoped('pawns', receive) : receive,
+        next,
         () => { _sceneBoundPageId = null; },
       );
       _sceneTokenUnsubs.push(STATE.isAdmin
@@ -15804,7 +15818,7 @@ function _initListeners() {
           if (replay) receive(snap, true);
           _resumeCreatureSheet();
         })
-        : listen());
+        : directPawns(pageId, listen, deliver));
     }
     if (STATE.isAdmin && !_baseTokenUnsubs.length) {
       bindPlayers();
