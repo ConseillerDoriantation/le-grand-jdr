@@ -90,9 +90,9 @@ function realtimeServer() {
 }
 
 const doc = (id, data) => ({ id, exists: () => true, data: () => structuredClone(data) });
-function snap(rows, { pageId, fromCache = false } = {}) {
+function snap(rows, { pageId, fromCache = false, hasPendingWrites = false } = {}) {
   const docs = Object.entries(rows).map(([id, data]) => doc(id, data));
-  return { pageId, docs, size: docs.length, metadata: { fromCache, hasPendingWrites: false }, docChanges: () => docs.map(d => ({ type: 'added', doc: d })) };
+  return { pageId, docs, size: docs.length, metadata: { fromCache, hasPendingWrites }, docChanges: () => docs.map(d => ({ type: 'added', doc: d })) };
 }
 
 const hero = { type: 'player', characterId: 'c1', ownerId: 'ana', pageId: 's1', col: 1, row: 1, hp: null, conditions: [], buffs: [{ id: 'b', rounds: 2 }] };
@@ -335,7 +335,7 @@ test('le relais arrive en cours de partie : Firestore est fermé, rien ne cligno
 
 test('le MJ parti, le joueur repasse sur Firestore sans revenir en arrière', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { mj, player } = await seance();
+  const { mj, player, rows, relay } = await seance();
   mj.device.connect(false);
   await turn();
   assert.equal(player.firestore.length, 0, 'délai de grâce');
@@ -348,6 +348,13 @@ test('le MJ parti, le joueur repasse sur Firestore sans revenir en arrière', as
   assert.equal(player.tokens.hero.col, 3);
   assert.ok(!player.tokens.wolf, 'pion supprimé pendant la bascule');
   mj.device.connect(true);
+  await turn();
+  assert.equal(player.table.source, 'firestore', 'le relais du MJ a encore une vieille copie');
+  assert.equal(player.tokens.hero.col, 3);
+  assert.ok(!player.tokens.wolf, 'la reconnexion ne ressuscite pas le pion');
+  rows.hero.col = 3;
+  delete rows.wolf;
+  relay();
   await turn();
   assert.equal(player.firestore[0].stopped, true);
   assert.equal(player.table.source, 'direct');
@@ -427,7 +434,7 @@ test('une invocation du joueur apparaît avant l’écho', async t => {
 
 test('un relais muet est quitté pour Firestore, puis réessayé', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { player } = await seance();
+  const { player, rows, relay } = await seance();
   player.table.wrote([{ id: 'hero', kind: 'update', args: [{ col: 4 }] }], Promise.resolve());
   await turn();
   t.mock.timers.tick(6100);
@@ -435,7 +442,32 @@ test('un relais muet est quitté pour Firestore, puis réessayé', async t => {
   player.firestore[0].next(snap({ hero: { ...hero, col: 4 }, wolf }));
   assert.equal(player.tokens.hero.col, 4);
   t.mock.timers.tick(120_000);
+  assert.equal(player.tokens.hero.col, 4, 'pas de retour à la case de départ');
+  assert.equal(player.table.source, 'firestore');
+  rows.hero.col = 4;
+  relay();
+  await turn();
   assert.equal(player.table.source, 'direct');
+});
+
+test('le relais revenant en avance attend une écriture en attente et la confirmation de la position', async t => {
+  t.mock.timers.enable({ apis:['setTimeout'] });
+  const { player, mj, rows, relay } = await seance();
+  mj.device.connect(false);
+  await turn();
+  t.mock.timers.tick(2100);
+  const stream=player.firestore[0];
+  stream.next(snap({hero:{...hero,col:2},wolf}));
+  mj.device.connect(true);
+  rows.hero.col=6;
+  relay();
+  await turn();
+  assert.equal(player.table.source,'firestore');
+  stream.next(snap({hero:rows.hero,wolf},{hasPendingWrites:true}));
+  assert.equal(player.table.source,'firestore');
+  stream.next(snap({hero:rows.hero,wolf}));
+  assert.equal(player.table.source,'direct');
+  assert.equal(stream.stopped,true);
 });
 
 test('la page autorise Realtime Database et l’import map correspond à son empreinte', () => {

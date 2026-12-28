@@ -125,7 +125,7 @@ const FEATURE_CSS = {
   // formats d'arme, styles de combat, matrices de sorts) réutilisent les styles
   // partagés `.sh-admin-*` / `.sh-dmg-*` définis dans shop.css → sinon, ouvertes
   // hors boutique, elles s'affichent sans mise en forme. Chargeur dédoublonné.
-  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css', 'free-page.css', 'character-overview.css', 'sheet-library.css'],
+  characters: ['characters.css', 'characters-switcher.css', 'shop.css', 'recipes.css', 'free-page.css', 'character-overview.css', 'sheet-library.css', 'level-summary.css'],
   // L'éditeur d'actions d'un article réutilise directement la modale complète
   // des sorts. Ses styles vivent dans characters.css : elle doit être correcte
   // dès une arrivée directe sur Boutique, sans passage préalable par une fiche.
@@ -145,11 +145,11 @@ const FEATURE_CSS = {
   diapo:      ['diapo.css', 'free-page.css'],
   players:    ['histoire.css', 'players.css'],
   bastion:    ['bastion.css'],
-  vtt:        ['vtt.css', 'vtt-table.css'],
+  vtt:        ['vtt.css', 'vtt-table.css', 'encounters.css', 'level-summary.css'],
   // shop-picker.css : le picker de butins (shared/shop-picker.js) utilise des
   // classes `vtt-loot-*` qui ne vivent sinon que dans vtt.css → sans lui, la
   // modale d'ajout de butin s'affiche sans style hors VTT.
-  bestiaire:  ['bestiary.css', 'shop-picker.css'],
+  bestiaire:  ['bestiary.css', 'shop-picker.css', 'encounters.css'],
   agenda:     ['agenda-v2.css'],
   sessions:   ['session-center.css'],
   recettes:   ['recipes.css'],

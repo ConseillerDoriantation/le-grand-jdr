@@ -290,9 +290,32 @@ export function createTableFollower({ rt, uid, timestamp, sentinel = () => null,
   }
 
   // ── Choix de la source ──
+  // Après une coupure, le MJ peut revenir AVANT la mise à jour de son
+  // propre cache. Ne pas ressusciter un pion retiré, ni écraser des PV
+  // confirmés. Réévaluer aux prochains changements des deux flux existants.
+  function caughtUp() {
+    if (view.source !== 'firestore') return true;
+    if (view.last?.metadata?.hasPendingWrites) return false;
+    if (!view.recovering) return true;
+    if (!view.last || view.last.metadata?.fromCache) return false;
+    const here = packValue(view.pageId);
+    const expected = new Map();
+    for (const doc of view.last.docs) {
+      const data = doc.data();
+      if (data.pageId === view.pageId || data.type === 'player') expected.set(directKey(doc.id),packToken(data));
+    }
+    for (const [id,raw] of Object.entries(table.pawns)) {
+      if (raw.pageId !== here && !isMine(raw)) continue;
+      if (!expected.has(id) || !sameToken(raw,expected.get(id))) return false;
+      expected.delete(id);
+    }
+    return expected.size === 0;
+  }
+
   function choose() {
     if (!view) return;
     if (usable()) {
+      if (!caughtUp()) return;
       clearTimeout(view.timer);
       view.timer = null;
       if (view.source !== 'direct') {
@@ -301,6 +324,7 @@ export function createTableFollower({ rt, uid, timestamp, sentinel = () => null,
         if (view.last) view.known = new Map(view.last.docs.map(doc => [doc.id, packToken(doc.data())]));
         view.last = null;
         view.source = 'direct';
+        view.recovering = false;
         onSource('direct');
       }
       emit();
@@ -323,6 +347,7 @@ export function createTableFollower({ rt, uid, timestamp, sentinel = () => null,
     clearTimeout(view.timer);
     view.timer = null;
     view.source = 'firestore';
+    view.recovering = !!known;
     onSource('firestore');
     let resume = known;
     view.stop = view.listen(snap => {
@@ -338,10 +363,12 @@ export function createTableFollower({ rt, uid, timestamp, sentinel = () => null,
           ...snap.docs.map(doc => ({ type: 'added', doc })),
           ...gone.map(([id, raw]) => ({ type: 'removed', doc: tokenDoc(id, raw) })),
         ], snap.metadata));
+        if (view === current && usable()) choose();
         return;
       }
       current.last = snap;
       current.receive(snap);
+      if (view === current && usable()) choose();
     });
   }
 

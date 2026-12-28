@@ -5,13 +5,14 @@ import { trySave } from '../../shared/crud.js';
 import { openModal, closeModal, confirmModal, promptModal, modalSection } from '../../shared/modal.js';
 import { showNotif } from '../../shared/notifications.js';
 import { modStr, _esc } from '../../shared/html.js';
-import { getMod, calcPVMax, calcPMMax, calcGardeMax, calcOr, calcPalier, masteryMatches } from '../../shared/char-stats.js';
+import { getMod, calcPVMax, calcPMMax, calcGardeMax, calcOr, calcPalier, masteryMatches, levelPointBudget } from '../../shared/char-stats.js';
 import { richTextContentHtml } from '../../shared/rich-text.js';
 import { quillEditorHtml, getQuillHtml, markQuillSaved } from '../../shared/rich-text-quill.js';
 import { uploadJpeg } from '../../shared/image-upload.js';
 import { uploadCloudinary, hasCloudinaryConfig, openCloudinaryConfigModal, CLOUDINARY_ENABLED } from '../../shared/upload-cloudinary.js';
 import { saveBuildPatch } from '../../shared/character-builds.js';
 import { _weaponFormats } from './data.js';
+import { prepareLevelGain } from './level-summary.js';
 
 import { getCharacterById } from '../../shared/character-state.js';
 import { presentationImageChange } from '../../shared/presentation.js';
@@ -22,13 +23,6 @@ export const STATS_KEYS = ['force','dexterite','intelligence','constitution','sa
 let _openNote = null;
 
 // Calcule l'état des points de niveau pour un personnage
-function _computeLevelPoints(c) {
-  const sLvl = c?.statsLevelUps || {};
-  const earned = Math.max(0, (c?.niveau || 1) - 1);
-  const spent  = STATS_KEYS.reduce((sum, k) => sum + (parseInt(sLvl[k]) || 0), 0);
-  return { earned, spent, remaining: earned - spent };
-}
-
 export function renderCharCarac(c, canEdit) {
   const STATS_TAB = [
     {key:'force',label:'Force',abbr:'For'},
@@ -43,7 +37,7 @@ export function renderCharCarac(c, canEdit) {
   const sBase = c.statsBase     || {};
   const sLvl  = c.statsLevelUps || {};
   const isMJ  = STATE.isAdmin;
-  const { earned, spent, remaining } = _computeLevelPoints(c);
+  const { earned, spent, remaining } = levelPointBudget(c);
 
   const bannerCls = remaining > 0 ? 'go' : remaining < 0 ? 'warn' : 'ok';
   const bannerMsg = remaining > 0
@@ -956,7 +950,7 @@ export async function allocStatPoint(charId, key, delta) {
 
   // Garde-fou : ne pas dépasser les points gagnés
   if (delta > 0) {
-    const { remaining } = _computeLevelPoints(c);
+    const { remaining } = levelPointBudget(c);
     if (remaining <= 0) {
       showNotif('Aucun point de niveau disponible.', 'error');
       return;
@@ -987,10 +981,12 @@ export async function levelUpChar(charId, { render = true } = {}) {
   if (palier <= 0 || xp < palier) return;
   const newNiv = niv + 1;
   const newXp  = xp - palier;                 // excédent reporté sur le niveau suivant
+  const confirmGain = prepareLevelGain(c,_weaponFormats,STATE);
   await updateInCol('characters', charId, { niveau: newNiv, exp: newXp });
+  confirmGain();
   c.niveau = newNiv;
   c.exp    = newXp;
-  showNotif(`🎉 Niveau ${newNiv} atteint !`, 'success');
+  showNotif(`Niveau ${newNiv} atteint · ${newXp} XP conservés`, 'success');
   if (render) charSession.renderSheet(c, charSession.getCurrentCharTab());
   return c;
 }

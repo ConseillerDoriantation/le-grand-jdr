@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { _esc, foldText } from '../assets/js/shared/html.js';
-import { getMod, ITEM_STAT_META, ITEM_STAT_BY_FULL, STAT_META } from '../assets/js/shared/char-stats.js';
+import { getMod, levelPointBudget, ITEM_STAT_META, ITEM_STAT_BY_FULL, STAT_META } from '../assets/js/shared/char-stats.js';
 import { signedNumber } from '../assets/js/shared/format.js';
 import { itemBonuses } from '../assets/js/shared/item-facts.js';
 import { journalEntries } from '../assets/js/features/characters/journal-index.js';
@@ -15,7 +15,7 @@ function overview() {
   return runInNewContext(source.replace(/^import .*$/gm, '').replace(/^export /gm, '')
     + '\n({ render: sheetOverviewHtml, mount: mountOverview, unspentStatPoints, select: key => { focus.key = key; } })', {
     _esc, foldText, journalEntries, _shopIcon, itemSymbolName,
-    ITEM_STAT_META, signedNumber, calcPalier: () => 100, calcDeckMax: () => 10,
+    levelPointBudget, signedNumber, calcPalier: () => 100, calcDeckMax: () => 10,
     sheetInventoryEntries: () => [], getPrimaryWeaponSlotId: () => 'main',
     getEquipmentSlots: () => ['main', 'torse', 'bottes', 'bouclier', 'anneau', 'autre'].map(id => ({ id, label:id })),
     getMainWeapon: () => null, getArmorSetData: () => ({}), itemBonuses,

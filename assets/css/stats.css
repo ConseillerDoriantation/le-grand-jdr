@@ -2717,6 +2717,21 @@ table.stats-tbl { width: 100%; border-collapse: collapse; font-variant-numeric: 
 }
 #modal-body .st-merge footer button:last-child { background:var(--action-tint); color:var(--action-text); border-color:currentColor; }
 #modal-body .st-merge footer button:hover { border-color:currentColor; }
+#modal-body .st-rec { grid-template-rows:none; max-height:none; }
+#modal-body .st-rec > label { min-width:0; }
+#modal-body .st-rec-times { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr)); gap:10px; }
+#modal-body .st-rec-times label { min-width:0; }
+#modal-body .st-rec-times input {
+  display:block; width:100%; min-width:0; margin-top:5px; background:var(--surface-1);
+  color:var(--text); border:1px solid var(--border-md); border-radius:7px; padding:8px; font:inherit;
+}
+#modal-body .st-rec summary { cursor:pointer; font-weight:600; }
+#modal-body .st-rec-item { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding:9px 10px; }
+#modal-body .st-rec-item + .st-rec-item { border-top:1px solid var(--border-md); }
+#modal-body .st-rec-item span { min-width:0; overflow-wrap:anywhere; }
+#modal-body .st-rec-item small { display:block; }
+#modal-body .st-rec-item button { cursor:pointer; color:var(--action-text); font-size:var(--fs-xs); border:0; background:none; padding:6px; }
+#modal-body .st-rec-item button:hover { text-decoration:underline; }
 #modal-body .st-merge footer button:disabled { opacity:.45; cursor:not-allowed; }
 @media (max-width:640px) {
   #modal-body .st-merge { gap:8px; max-height:calc(100dvh - 168px); }

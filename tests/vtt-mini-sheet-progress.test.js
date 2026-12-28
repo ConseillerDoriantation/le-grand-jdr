@@ -12,7 +12,7 @@ function open(uid = 'lea') {
   const VS = {characters:{a:c}, tokens:{}, miniCharId:'a'};
   const saved = [], messages = [];
   const ctx = {
-    VS, STATE:{isAdmin:uid === 'mj',user:{uid}}, isCharacterGrantedToUid,
+    VS, STATE:{isAdmin:uid === 'mj',user:{uid}}, isCharacterGrantedToUid, prepareLevelGain:()=>()=>{},
     updateInCol(col,id,patch) { saved.push([col,id,{...patch}]); },
     showNotif(msg,type) { messages.push(type); },
     document:{createElement() {

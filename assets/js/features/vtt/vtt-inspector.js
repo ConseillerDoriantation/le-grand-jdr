@@ -14,6 +14,8 @@ import { isInnateEffect } from './vtt-creature-uses.js';
 import { domeStateText } from '../../shared/rune-states.js';
 import { STATE } from '../../core/state.js';
 import { isTurnFinished, canSignalTurn, finishTurnKey } from './vtt-turn-flags.js';
+import { lastTurn, turnBrief } from './vtt-turn-brief.js';
+import { _chatMsgs, turnReactionOptions } from './vtt-chat.js';
 import { ACTION_KEYS } from './vtt-command-keys.js';
 import { sceneFolders } from './vtt-scene-list.js';
 import { PRESENCE_TTL_MS } from '../../shared/presence-ttl.js';
@@ -258,10 +260,14 @@ function _closeInspectorPopoverDom() {
   _manageDelegateOpen = false;
   _lastAnimatedPopover = null;
   document.querySelector('#vtt-inspector .vtt-fiche-panel')?.remove();
-  document.querySelectorAll('#vtt-inspector [data-ins-anchor].active').forEach(anchor => {
+  document.querySelectorAll('#vtt-inspector [data-ins-anchor]:is(.active,[aria-expanded=true])').forEach(anchor => {
     anchor.classList.remove('active');
     anchor.setAttribute('aria-expanded', 'false');
   });
+}
+
+export function closeTurnBrief() {
+  if (_insTab === 'tour') _closeInspectorPopoverDom();
 }
 
 function _wireInspectorPopover() {
@@ -334,7 +340,7 @@ function _moveReadout(t, base = 6) {
 // Préserver les champs actifs et les raccourcis sous le pointeur.
 export function patchMovementReadout(t) {
   const panel = document.getElementById('vtt-inspector');
-  if (!t || panel?.dataset.tokenId !== t.id || _insTab === 'stats' || VS.selectedMulti.size > 1) return false;
+  if (!t || panel?.dataset.tokenId !== t.id || _insTab === 'stats' || _insTab === 'tour' || VS.selectedMulti.size > 1) return false;
   const value = panel.querySelector('.vtt-fiche-readouts > span:first-child');
   const controls = panel.querySelector('.vtt-turn-controls .vtt-turn-state');
   if (!value || !!controls !== !!VS.session?.combat?.active || !_canControlToken(t)) return false;
@@ -360,6 +366,32 @@ function _turnFilters(token) {
   };
   return `<div class="vtt-turn-state" aria-label="Disponibilité ce tour">
     ${flag('attackedThisTurn','action','Action')}${flag('bonusActionThisTurn','bonus','Bonus')}${flag('reactionThisTurn','reaction','Réaction')}
+  </div>`;
+}
+
+function _turnBriefHtml(token, live, effects) {
+  const combat = VS.session.combat;
+  const mark = lastTurn(STATE.adventure?.id + ':' + STATE.user?.uid, token.id, combat);
+  const rows = turnBrief(_chatMsgs,token,combat,mark);
+  const { shields, reactions } = turnReactionOptions(token);
+  const move = Math.max(0, (live.displayMovement ?? 6) + (token.bonusMvt || 0) - (token.movedCells || 0));
+  const heading = mark ? 'Depuis ta fin de tour' : combat.round > 1 ? 'Les deux derniers rounds' : 'Ce round';
+  return `<div class="vtt-turn-brief">
+    ${_turnFilters(token)}
+    <div class="vtt-brief-move">${_insIcon('move')}${plural(move,'case')} de déplacement restante${move > 1 ? 's' : ''}</div>
+    ${effects.length ? `<button type="button" class="vtt-brief-states" data-vtt-fn="_vttInsTab" data-vtt-args="effets">
+      <b>Effets actifs →</b>${effects.map(e => `<span>${_esc(e.label)}${e.remaining != null ? ' · ' + (e.remaining <= 1 ? 'dernier tour' : plural(e.remaining,'tour')) : ''}</span>`).join('')}
+    </button>` : ''}
+    <h4>${heading}</h4>
+    ${rows.map(m => {
+      const shield=shields.get(m.id);
+      return `<div class="vtt-brief-event"><span>${_esc(m.label)}</span><b class="${m.tone || ''}">${_esc(m.result)}</b></div>
+        ${shield || reactions.has(m.id) ? `<div class="vtt-brief-offer">
+        ${shield ? `<button type="button" data-vtt-fn="_vttShieldCancelAttack" data-vtt-args="${_esc(m.id)}">${_esc(shield.name)} · +${shield.hp} PV · ${_esc(shield.price)}</button>` : ''}
+        ${reactions.has(m.id) ? `<button type="button" data-vtt-fn="_vttOpenReactions" data-vtt-args="${_esc(m.id)}">Choisir une réaction →</button>` : ''}
+      </div>` : ''}`;
+    }).join('')
+      || '<small>Aucun événement reçu dans le journal récent.</small>'}
   </div>`;
 }
 
@@ -1075,7 +1107,11 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
   const relayCharacter = t.characterId && _ctrl ? VS.characters[t.characterId] : null;
   const relay = controlRelay(relayCharacter, STATE.adventure, STATE.user?.uid);
   const relayHtml = relay && _insTab === 'stats' ? relaySelector(relayCharacter, STATE.adventure, STATE.user?.uid, { compact: true }) : '';
+  const showBrief = _ctrl && _inCombat && !!t.characterId && t.visible !== false;
+  if (!showBrief && _insTab === 'tour') _insTab = null;
   const _sections = [
+    { k:'tour', title:ld.displayName || t.name, sub:`Mon tour · Round ${VS.session?.combat?.round || 1}`,
+      html:showBrief && _insTab === 'tour' ? _turnBriefHtml(t,ld,_tileItems) : '', allowed:showBrief },
     { k:'stats', title:'Statistiques', sub:VS.session?.combat?.active ? `Round ${VS.session?.combat?.round || 1}` : 'Hors combat', html:relayHtml + (_ctrl && _inCombat && _insTab === 'stats' ? _turnFilters(t) : '') + turnStatsHtml + coreStatsHtml, allowed:_ctrl || (!STATE.isAdmin && t.type === 'enemy' && !!t.beastId) },
     { k:'effets', title:'États', sub:_effectCount ? `${plural(_effectCount, 'actif')}` : '', html:_effectsHtml, allowed:_effectCount > 0 || STATE.isAdmin || terrainExposure(t).length > 0,
       actions:`<button type="button" class="vtt-ins-pop-action" data-vtt-fn="_vttConditionGlossary">${_insIcon('book')}Glossaire</button>${STATE.isAdmin ? `<button type="button" class="vtt-ins-pop-action${_conditionPickerOpen ? ' active' : ''}" data-vtt-fn="_vttInsTogglePicker">${_insIcon('plus')}Ajouter</button>` : ''}` },
@@ -1173,10 +1209,14 @@ export function _renderInspectorImpl(t, { openCreature = false } = {}) {
     ? [turnLabel, 'Délégué', _char.ownerPseudo || playerName].filter(Boolean).join(' · ')
     : turnLabel ? [turnLabel, playerName].filter(Boolean).join(' · ')
       : [playerName, actorType].filter(Boolean).join(' · '));
+  const labelClass = `vtt-actor-label${delegated ? ' is-delegated' : ''}${mismatch ? ' is-other-turn' : ''}`;
+  const actorTag = showBrief
+    ? `<button type="button" data-ins-anchor="tour" data-vtt-fn="_vttInsTab" data-vtt-args="tour" class="${labelClass} vtt-brief-open" aria-expanded="${_insTab==='tour'}" aria-label="Mon tour · ${_esc(ld.displayName || t.name)}" title="${actorLabel} · Voir mon tour, mes effets et mes réactions">${_insIcon('turn')}<span>${actorLabel || 'Mon tour'}</span>${_insIcon('chevron')}</button>`
+    : _ctrl ? `<small class="${labelClass}" title="${actorLabel}">${actorLabel}</small>` : '';
   const _summary = `<div class="vtt-fiche-id" style="--c:${_camp}">
       <div class="vtt-who-av">${img ? `<img src="${_esc(img)}" alt="">` : `<span>${icon}</span>`}${t.visible === false ? `<i class="vtt-who-hidden" title="Masqué aux joueurs">${_insIcon('eyeoff')}</i>` : ''}</div>
       <div class="vtt-fiche-main">
-        <div class="vtt-who-b">${_ctrl ? `<small class="vtt-actor-label${delegated ? ' is-delegated' : ''}${mismatch ? ' is-other-turn' : ''}" title="${actorLabel}">${actorLabel}</small>` : ''}<span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span>${relay ? `<span class="vtt-relay-label" title="Passer le relais dans Statistiques">${relay.active.mine ? 'À toi' : _esc(relay.active.label)}</span>` : ''}${buildSelect(relayCharacter)}</div>
+        <div class="vtt-who-b">${actorTag}<span class="vtt-who-name">${_esc(ld.displayName ?? t.name)}</span>${relay ? `<span class="vtt-relay-label" title="Passer le relais dans Statistiques">${relay.active.mine ? 'À toi' : _esc(relay.active.label)}</span>` : ''}${buildSelect(relayCharacter)}</div>
         <div class="vtt-bars vtt-bars--compact">
           ${_resource('PV', 'points de vie', hp, hpm, Math.round(rat * 100), hpCol)}
           ${(_ctrl && _pm !== null && _pmMax !== null) ? _resource('PM', 'points de mana', _pm, _pmMax, _pmMax > 0 ? Math.round(Math.max(0, _pm) / _pmMax * 100) : 0, '#7b87f5') : ''}

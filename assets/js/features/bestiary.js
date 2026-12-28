@@ -2594,6 +2594,7 @@ function _bstBulkBarHtml(filtered) {
     <button type="button" class="bst-bulklink" data-bst-action="bulkSelectFiltered"${filtered.length ? '' : ' disabled'}>Tout cocher (${filtered.length})</button>
     ${count ? '<button type="button" class="bst-bulklink" data-bst-action="bulkClear" aria-label="Vider la sélection">Désélectionner</button>' : ''}
     <span></span>
+    ${_bstCol()==='bestiary' ? `<button type="button" class="bst-control" data-bst-action="encounters"${count ? '' : ' disabled'}>Créer une rencontre</button>` : ''}
     <select data-bst-action="bulkRank" data-bst-on="change" aria-label="Changer le rang des créatures sélectionnées"${count ? '' : ' disabled'}>
       <option value="">Rang…</option>
       ${BESTIARY_RANKS.map(rank => `<option value="${_esc(rank.id)}">${_esc(rank.label)}</option>`).join('')}
@@ -2779,6 +2780,7 @@ function _render() {
     </details>` : '';
   const headActs = admin ? `
     ${_bstExportMenu(filtered)}
+    ${_bstCol()==='bestiary' ? `<button type="button" class="bst-control" data-bst-action="encounters" title="Préparer les rencontres" aria-label="Rencontres">${icon('rank')}<span>Rencontres</span></button>` : ''}
     <button type="button" class="bst-control bst-select-many" data-bst-action="bulkMode" aria-pressed="${_bstBulkMode}" title="Sélection multiple" aria-label="Sélection multiple">${icon(_bstBulkMode ? 'check' : 'todo')}<span>${_bstBulkMode ? 'Terminer' : 'Sélectionner'}</span></button>
     <button type="button" class="bst-control is-primary" data-bst-action="createDraft" title="${_esc(_bstDraft()?.data.nom || 'Nouvelle créature')}">${icon(_bstDraft() ? 'edit':'plus')}${_bstDraft() ? 'Reprendre' : '<span>Nouvelle</span>créature'}</button>` : '';
   const searchField = `<div class="bst-srch">
@@ -4379,6 +4381,12 @@ Object.assign(bstHandlers, {
     _bstOpenCtx(rect.left,rect.bottom + 5,active);
     el.setAttribute('aria-expanded','true');
   },
+  encounters: () => _bstLeaveRow(async () => {
+    const visit = _bstVisit;
+    const {openEncounters} = await import('./encounters.js');
+    if (visit !== _bstVisit || !_isAdminView() || STATE.currentPage !== 'bestiaire' || _bstCol() !== 'bestiary') return;
+    openEncounters({ beasts:() => STORE.creatures, selected:_bstBulkMode ? _bstBulkItems() : [] });
+  }),
   bulkMode:       () => _bstLeaveRow(() => {
     _bstBulkMode = !_bstBulkMode;
     if (!_bstBulkMode) _bstBulkSelected.clear();

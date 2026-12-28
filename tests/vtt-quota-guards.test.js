@@ -288,13 +288,13 @@ test('un onglet VTT masqué coupe aussi ses flux visuels, sans rejouer l\'absenc
   assert.match(vtt, /_rebindSceneSubscriptions\?\.\(\);\n\s*_resumeVttStreams\(\);/);
   assert.match(vtt, /function _initListeners\(\) \{\n  _clearVttStreams\(\);\n  VS\.unsubs\.push\(_clearVttStreams\);/);
   // Joueur : session, scènes et présence pausables ; le MJ les garde (logique de repos court, auto-synchro).
-  assert.match(vtt, /const stop = onSnapshot\(_sesRef\(\)[^\n]*\n\s*return \(\) => \{ stop\(\); playerPages\?\.pause\(\); \};\n\s*\}, \{ pausable: !STATE\.isAdmin \}\);/);
+  assert.match(vtt, /const stop = tableStream\('session',\(next,fail\) => \{\s*if \(!STATE\.isAdmin\) _rearmMjRulerRemote\(\);\s*return onSnapshot\(_sesRef\(\)[^\n]*\s*\}, onSessionSnapshot, onSceneError\);\s*return \(\) => \{ stop\(\); playerPages\?\.pause\(\); \};\n\s*\}, \{ pausable: !STATE\.isAdmin \}\);/);
   assert.match(vtt, /const key = catalogKey\('pages'\)[\s\S]*?gmSceneFeed\([\s\S]*?watchTableCatalog\(key/);
   assert.match(vtt, /if \(isSceneReelOpen\(\) \|\| hasTableCatalog\(key\)\) feed\.expand\(\);\s*else if \(startingScene\) feed\.sync\(startingScene\);/);
   assert.match(vtt, /const requestedScene = _tableReturn\?\.scene \|\| sceneRoute\?\.\[1\]/);
   assert.match(vtt, /_gmScenes\?\.sync\(requestedScene \|\| VS\.session\.activePageId\)/);
   assert.match(vtt, /_baseTokenUnsubs\.push\(watchTableCatalog\(catalogKey\(type\)/);
-  assert.match(vtt, /STATE\.isAdmin \? null : playerSceneFeed\(\(id, publish\) => \{\s*return onSnapshot\(_pgRef\(id\)/);
+  assert.match(vtt, /STATE\.isAdmin \? null : playerSceneFeed\(\(id, publish\) => \{\s*return tableStream\('board',\(next,fail\) => onSnapshot\(_pgRef\(id\)/);
   assert.match(vtt, /_watchVttStream\(\(\) => \{ _startPresence\(\(\) => \{ _onlinePlayers\?\.schedule\(\); _hostDirectTable\(\); \}\); return _resetPresence; \}, \{ pausable: !STATE\.isAdmin \}\)/);
   // Visuels purs, pour tous : visée, pings, émotes.
   assert.match(vtt, /_watchVttStream\(\(\) => onSnapshot\(query\(_pingsCol\(\), where\('createdAt', '>'/);
@@ -340,8 +340,14 @@ test('rouvrir la scène déjà écoutée ne relance ni la requête des tokens ni
   const guard = rebind.indexOf('pageId === _sceneBoundPageId && _sceneTokenUnsubs.length && _sceneAnnotUnsub && (!STATE.isAdmin || _baseTokenUnsubs.length)');
   assert.ok(guard > 0 && guard < rebind.indexOf('_sceneTokenUnsubs.splice(0)'), 'garde avant le désabonnement');
   assert.match(rebind, /_sceneBoundPageId = pageId;\n\s*\}\n\s*\};\s*$/);
-  // Erreur de flux ou arrêt (onglet masqué, sortie) : la garde ne retient plus de flux mort.
-  assert.equal((rebind.match(/\(\) => \{ _sceneBoundPageId = null; \}/g) || []).length, 2);
+  // Erreur terminale : reprise du seul flux interrompu à la demande (testée
+  // dans vtt-link-health), jamais de relance implicite de l'autre flux.
+  for (const key of ['pawns','art']) {
+    assert.equal(rebind.split(`tableStream('${key}'`).length-1,1);
+    assert.ok(rebind.includes(`restoring.add('${key}')`));
+    assert.ok(rebind.includes(`snapshots.${key} = null;`));
+  }
+  assert.equal((rebind.match(/onSnapshot\(/g) || []).length,2);
   assert.match(vtt, /function _clearSceneSubscriptions\(\) \{[\s\S]*?_sceneSnapshots = null;\n  _sceneBoundPageId = null;\n\}/);
 });
 

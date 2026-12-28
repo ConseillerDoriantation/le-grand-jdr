@@ -1,4 +1,6 @@
 import { STATE } from '../../core/state.js';
+import { _weaponFormats } from './data.js';
+import { prepareLevelGain } from './level-summary.js';
 import { charSession } from '../../shared/char-session.js';
 import { loadCollectionWhere, updateInCol } from '../../data/firestore.js';
 import { showNotif, notifySaveError } from '../../shared/notifications.js';
@@ -100,6 +102,7 @@ export function inlineEditNum(charId, field, el, min=0, max=99999, onSaved = nul
     const c = getCharacterById(charId);
     // Valeur inchangée (simple clic dans le champ) : aucune écriture.
     if (!c || String(val) === cur) { input.replaceWith(el); return; }
+    const confirmGain = field === 'niveau' ? prepareLevelGain(c,_weaponFormats,STATE,val) : null;
     c[field] = val;
     // pvBase / pmBase appartiennent au BUILD actif : les écrire en direct sur le
     // perso laissait le build avec l'ancienne valeur, qui la réécrasait au rendu
@@ -109,6 +112,7 @@ export function inlineEditNum(charId, field, el, min=0, max=99999, onSaved = nul
     } else {
       await updateInCol('characters', charId, {[field]: val});
     }
+    confirmGain?.();
     if (field === 'niveau') await _syncPlayerNiveau(charId, val);
     el.textContent = field==='niveau' ? `Niv. ${val}` : field==='or' ? `💰 ${val} or` : val;
     input.replaceWith(el);

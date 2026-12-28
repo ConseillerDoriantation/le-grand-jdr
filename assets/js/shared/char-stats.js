@@ -398,6 +398,12 @@ export function calcPalier(niveau) {
   ));
 }
 
+export function levelPointBudget(c) {
+  const earned = Math.max(0, (Number.parseInt(c?.niveau,10) || 1) - 1);
+  const spent = ITEM_STAT_META.reduce((sum,{full}) => sum + (Number.parseInt(c?.statsLevelUps?.[full],10) || 0),0);
+  return {earned,spent,remaining:earned-spent};
+}
+
 /** Pourcentage borné 0–100. */
 export function pct(cur, max) {
   return max > 0 ? Math.max(0, Math.min(100, Math.round((cur / max) * 100))) : 0;

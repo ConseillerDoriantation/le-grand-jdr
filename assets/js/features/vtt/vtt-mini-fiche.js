@@ -41,6 +41,7 @@ import { loadCraftSettings, getCraftSettings, craftRecipeMaterials } from '../..
 import { loadUpgradeSettings, getUpgradeSettings } from '../../shared/upgrade-settings.js';
 import { loadRarities, _rareteLabel } from '../../shared/rarity.js';
 import { loadWeaponFormats } from '../../shared/weapon-formats.js';
+import { prepareLevelGain, levelSummaryHtml } from '../characters/level-summary.js';
 import { weaponStrike } from '../../shared/weapon-strike.js';
 import { talentStatus } from '../../shared/character-talents.js';
 import { getMainWeapon } from '../../shared/equipment-utils.js';
@@ -579,8 +580,9 @@ function _msPopHtml(c, uid) {
     const pct = palier > 0 ? Math.min(100, Math.round(xp / palier * 100)) : 0;
     h = `<div class="vtt-ms-xp-pop"><div><b>${_msProgressValue(c,'exp',canEdit)}</b><span>/ ${palier.toLocaleString('fr-FR')} XP</span><em>${_msProgressValue(c,'niveau',canEdit)}</em></div><i><b style="width:${pct}%"></b></i></div>`
       + (canEdit
-        ? `<div class="vtt-ms-pop-form"><label>XP gagnée<input class="vtt-ms-pop-inp" id="vtt-ms-xp-add" type="number" min="1" placeholder="ex. 150 puis Entrée" data-vtt-fn="_vttMsAddXp" data-vtt-on="keydown-enter" data-vtt-args="${c.id}|$this"></label>${up ? `<button type="button" class="vtt-ms-pop-btn amber" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}">Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : `<div class="vtt-ms-pop-note">Encore ${palier - xp} XP avant le niveau ${niv + 1}.</div>`}</div>`
+        ? `<div class="vtt-ms-pop-form"><div class="vtt-ms-xp-row"><label>XP gagnée<input class="vtt-ms-pop-inp" id="vtt-ms-xp-add" type="number" min="1" placeholder="ex. 150" data-vtt-fn="_vttMsAddXp" data-vtt-on="keydown-enter" data-vtt-args="${c.id}|$this"></label><button type="button" class="vtt-ms-pop-btn" data-vtt-fn="_vttMsAddXp" data-vtt-args="${c.id}">Ajouter</button></div>${up ? `<button type="button" class="vtt-ms-pop-btn amber" data-vtt-fn="_vttMsLevelUp" data-vtt-args="${c.id}">Passer niveau ${niv + 1} · garde ${xp - palier} XP</button>` : `<div class="vtt-ms-pop-note">Encore ${palier - xp} XP avant le niveau ${niv + 1}.</div>`}</div>`
         : '');
+    h += levelSummaryHtml(c,VS.weaponFormats,STATE);
   } else if (p.v === 'gold' && (p.arg === 'in' || p.arg === 'out')) {
     const positive = p.arg === 'in';
     h = `<div class="vtt-ms-pop-lbl">${positive ? 'Ajouter une recette' : 'Ajouter une dépense'}</div>
@@ -1092,12 +1094,18 @@ function _msProgressValue(c, field, writable) {
 
 async function _saveMiniProgress(c, patch) {
   if (!c || !_msCanEdit(c.uid, c.id)) return;
+  const confirmGain = patch.niveau != null ? prepareLevelGain(c,VS.weaponFormats,STATE,patch.niveau) : null;
   try {
     await updateInCol('characters', c.id, patch);
   } catch (error) {
     console.warn('[vtt] Progression non enregistrée', error);
     showNotif('Progression non enregistrée. Vérifie la connexion et les droits sur la fiche.', 'error');
     if (VS.miniCharId === c.id) _renderMiniSheet(VS.miniUid);
+    return;
+  }
+  if (confirmGain) {
+    confirmGain();
+    if (VS.miniCharId === c.id && VS.miniUid && _msPop?.v === 'xp') _renderMiniSheet(VS.miniUid);
   }
 }
 
@@ -1150,6 +1158,8 @@ function _vttMsEditProgress(button, draft) {
 }
 
 function _vttMsAddXp(charId, input) {
+  if (!input) input = document.getElementById('vtt-ms-xp-add');
+  if (!input || VS.miniCharId !== charId) return;
   const c = VS.characters[charId], delta = Number(input.value);
   if (!c || !Number.isSafeInteger(delta) || delta <= 0) return;
   input.value = '';
@@ -1855,7 +1865,7 @@ async function _msRecordCraft(c, charId, context, skill, result) {
     type:'craft', authorId:STATE.user?.uid || null, authorName,
     characterId:charId, charName:c.nom || '', statLabel:skill,
     ...result,
-    ...(bucket.field === 'bySession' ? { statsSessionKey:bucket.key, statsSessionDate:bucket.date } : {}),
+    ...(bucket.field === 'bySession' ? { statsSessionKey:bucket.key, statsSessionDate:bucket.date } : { statsDayKey:bucket.key }),
     createdAt:serverTimestamp(),
   }).catch(err => console.warn('[vtt-mini-fiche] journal de fabrication', err));
   try {
