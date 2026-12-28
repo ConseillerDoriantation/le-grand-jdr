@@ -752,6 +752,10 @@ export function _pageMenuItems(pageId) {
   const preview = VS.activePage?.id === pageId;
   const items = [sceneMenuLabel(page.name || 'Sans nom')];
   if (!preview) items.push(sceneCommand('eye', live ? 'Rejoindre les joueurs' : 'Ouvrir en privé', '_vttOpenSceneFromPopover', pageId));
+  if (!db.training) {
+    items.push(sceneCommand('grid', 'Versions par groupe…', '_vttGroupScene', pageId));
+    if (preview) items.push(sceneCommand('scene','Événements de la scène…','_vttSceneEvents',pageId));
+  }
   items.push(sceneCommand('pencil', 'Modifier la scène', '_vttEditPage', pageId));
   if (!live) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', pageId));
   return [
@@ -1343,6 +1347,9 @@ export function _vttRegieMenu(event) {
   }
   if (playerPage?.id !== page.id) items.push(sceneCommand('share', 'Envoyer les joueurs ici', '_vttSendToPage', page.id));
   items.push(sceneCommand('grid', 'Envoyer avec les pions…', '_vttSendAndBring', page.id));
+  if (!db.training) items.push('---',
+    sceneCommand('grid', 'Versions par groupe…', '_vttGroupScene', page.id),
+    sceneCommand('scene', 'Événements de la scène…', '_vttSceneEvents', page.id));
   _showCtxMenu(event?.clientX || rect?.left || 0, event?.clientY || rect?.bottom || 0, items);
 }
 

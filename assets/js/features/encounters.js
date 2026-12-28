@@ -139,7 +139,7 @@ export function openEncounters({ beasts, selected=[], table=null }) {
       ${plan.waves.length < WAVES_LIMIT ? act('addWave','+ Vague') : ''}${act('loot','Butin',`aria-pressed="${!isWave}"`)}</nav>
       <div class="enc-desk">${isWave ? `<aside><input type="search" aria-label="Chercher dans le bestiaire" data-search placeholder="Chercher une créature…" value="${esc(filter)}"><div data-results></div></aside>` : ''}
       <section>${isWave ? roster() : rewards()}</section></div>
-      <footer><small>Privé · Sur cet appareil</small>${act('save','Enregistrer', !table || !isWave ? 'class="enc-primary"' : '')}
+      <footer><small>Privé · Sur cet appareil</small>${table?.events ? act('events','Événements de la scène') : ''}${act('save','Enregistrer', !table || !isWave ? 'class="enc-primary"' : '')}
       ${table && isWave ? act('place','Placer la vague','class="enc-primary"') : ''}</footer></form>`;
     if (isWave) { results(); estimate(); }
     root.querySelector('[aria-pressed=true]')?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -210,6 +210,14 @@ export function openEncounters({ beasts, selected=[], table=null }) {
     if (!btn || !current() || busy) return;
     const cmd = btn.dataset.do, w = wave(), i = Number(btn.closest('[data-idx]')?.dataset.idx);
     if (cmd === 'import') return root.querySelector('[data-file]').click();
+    if (cmd === 'events' && table?.events) {
+      if (await ask() && current()) {
+        original = JSON.stringify(plan);
+        closeModal();
+        table.events();
+      }
+      return;
+    }
     if (cmd === 'new') { if (await ask() && current()) start(newEncounter()); return; }
     if (cmd === 'delete') {
       if (await confirmModal('La rencontre « '+esc(plan.name)+' » sera retirée de cet appareil. Les pions déjà placés restent sur la table.',{title:'Supprimer la rencontre ?',confirmLabel:'Supprimer'})
