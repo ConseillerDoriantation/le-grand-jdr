@@ -66,6 +66,17 @@ export function vttLogDateKey(value) {
   return localDayKey(date);
 }
 
+// Le miroir du joueur fait foi près de minuit ou si le MJ est dans un autre fuseau.
+export function statsLogKey(log) {
+  if (log.statsSessionKey) return log.statsSessionKey;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(log.statsDayKey)) return log.statsDayKey;
+  for (const delta of Object.values(log.statsDelta?.chars || {})) {
+    const dates = Object.keys(delta?.byDate || {});
+    if (dates.length === 1 && /^\d{4}-\d{2}-\d{2}$/.test(dates[0])) return dates[0];
+  }
+  return vttLogDateKey(log.createdAt);
+}
+
 const _COMBAT_ACTION_TYPES = new Set(['attack', 'attack-multi', 'cast', 'affliction-cast']);
 const _actionFamily = type => String(type || '').startsWith('attack') ? 'attack' : 'cast';
 const _actionLabel = log => String(log?.optLabel || log?.spellName || '').trim().toLocaleLowerCase('fr-FR');
@@ -175,8 +186,7 @@ export function aggregateVttRollDetails(logs = [], {
   for (const log of logs || []) {
     if (!isPublicStatsLog(log) || (log.id && seenLogs.has(log.id))) continue;
     if (log.id) seenLogs.add(log.id);
-    const logDate = vttLogDateKey(log.createdAt);
-    const logSessionKey = log.statsSessionKey || logDate;
+    const logSessionKey = statsLogKey(log);
     if (sessions && !sessions.has(logSessionKey)) continue;
 
     const save = savingThrowStats(log);

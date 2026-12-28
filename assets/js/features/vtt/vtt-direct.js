@@ -14,6 +14,7 @@ import { createTableFollower, createTableHost } from '../../data/direct-table.js
 import { hasTableCatalog, onTableCatalogsReleased, watchTableCatalog } from '../../data/table-catalog-streams.js';
 import { VS, aid } from './vtt-state.js';
 import { _sesRef, _toksCol } from './vtt-refs.js';
+import { trackRelayWrite } from './vtt-link-health.js';
 
 // Le MJ qui ouvre une fiche ou le Bestiaire revient souvent à la table : couper
 // le relais ferait relire la scène à chaque joueur.
@@ -95,7 +96,10 @@ export function directPawns(pageId, listen, receive) {
       const prefix = `adventures/${aid()}/vttTokens/`;
       const pawns = writes.filter(write => write.path.startsWith(prefix))
         .map(write => ({ ...write, id: write.path.slice(prefix.length) }));
-      if (pawns.length) follower?.wrote(pawns, sent);
+      if (pawns.length) {
+        if (follower?.source === 'direct') trackRelayWrite(sent);
+        follower?.wrote(pawns, sent);
+      }
     });
   }
   follower.link(VS.session?.direct);

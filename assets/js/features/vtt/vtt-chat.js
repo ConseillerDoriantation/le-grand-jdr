@@ -31,6 +31,8 @@ import { formatClock, signedNumber as _signed } from '../../shared/format.js';
 import { checkModeLabel, checkInvitation, checkReplies } from './vtt-checks.js';
 import { actionCosts, castPresentation, rollDistinction } from './vtt-chat-result.js';
 import { spellCostRes } from '../characters/spells-calc.js';
+import { _renderInspectorSoon } from './vtt-inspector.js';
+import { tableStream } from './vtt-link-health.js';
 
 // État chat (déplacé de vtt.js)
 export let _chatMsgs = [];   // derniers messages rendus (lookup "répondre" + bouclier/undo côté vtt.js)
@@ -118,6 +120,11 @@ function _availableShields(messages) {
     if (hp > 0) available.set(m.id,{ name:pick.spell.nom || 'Bouclier réactif', hp, price:pick.price });
   }
   return available;
+}
+
+export function turnReactionOptions(token) {
+  const messages = _chatMsgs.filter(m => !m.gmOnly && m.defenderTokenId === token.id);
+  return { shields:_availableShields(messages), reactions:_reactionShortcuts(messages) };
 }
 
 function _reactionShortcuts(messages) {
@@ -304,9 +311,10 @@ function _watchWhileActive(channel, source, onNext, onError) {
   // Les deux tailles ont des clés différentes. Garder au plus 20 s le flux
   // confirmé pendant un aller-retour sur une fiche, jamais deux en parallèle.
   if (_chatWindow.full) releaseIdleTableCatalog(_journalKey(channel, false));
-  const unsubscribe = watchTableCatalog(_journalKey(channel),
+  const subscribe = (success, failure) => watchTableCatalog(_journalKey(channel),
     (next, fail) => onSnapshot(source, { includeMetadataChanges:channel === 'public' }, next, fail),
-    receive, error, 20_000);
+    success, failure, 20_000);
+  const unsubscribe = channel === 'public' ? tableStream('journal',subscribe,receive,error) : subscribe(receive,error);
   return (immediate = false) => {
     active = false;
     unsubscribe(immediate);
@@ -370,8 +378,11 @@ export function _prepareTableLog(payload) {
   if (payload.type === 'attack' && VS.session?.combat?.turnEpoch != null) {
     sessionPayload.hitEpoch = VS.session.combat.turnEpoch;
   }
+  const battle = VS.session?.combat;
+  if (battle?.active && battle.techniqueCombatKey) sessionPayload.combatKey = battle.techniqueCombatKey;
   const saveContext = payload.type === 'save' || payload.type === 'concentration-save' ? statsRollContext() : null;
   if (saveContext) sessionPayload.statsSave = true;
+  if (saveContext?.bucket?.field === 'byDate') sessionPayload.statsDayKey = saveContext.bucket.key;
   return { logRef:doc(_logCol()), sessionPayload, saveContext };
 }
 
@@ -548,10 +559,14 @@ function _watchLogWindow(state) {
       state.publicReady = true;
     },
     e => {
+      // Une reprise peut confirmer une fenêtre désormais vide. Le premier
+      // résultat du nouveau flux remplace aussi les anciens messages en cache.
+      synced = delivered = false;
       _vttRefreshCombatHpEstimates(true, true);
       console.error('[vtt] chat listener:', e);
       const el = document.getElementById('vtt-chat-log');
-      if (el) el.innerHTML = `<div class="vtt-log-entry vtt-log-roll" style="color:#ef4444">⚠ Accès refusé — ajouter <code>vttLog</code> aux règles Firestore</div>`;
+      if (el && !_chatMsgs.length) el.textContent = e?.code === 'permission-denied'
+        ? 'Accès au journal refusé.' : 'Journal momentanément indisponible.';
     }
   ));
   if (STATE.isAdmin) {
@@ -593,6 +608,7 @@ export function _rebuildChatLog() {
       || (a.spellLine || 0) - (b.spellLine || 0))
     .slice(-_RENDERED_LOG_LIMIT);
   _renderChatLog(msgs);
+  if (document.querySelector('#vtt-inspector [data-view="tour"]')) _renderInspectorSoon();
   refreshNotebookRolls();
 }
 

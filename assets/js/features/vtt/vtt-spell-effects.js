@@ -454,7 +454,7 @@ async function applyAfflictions(srcId, targetIds, opt, undo, statsDelta, journal
         characterImage: lT.displayImage || null,
         ..._vttLogTargetFields(td),
         rolls: [{ formula: dotFormula, rolled: det.total, rolledDice: det.rolls, mod: det.mod, sides: det.sides, sortLabel: opt.label || 'Dégâts périodiques' }],
-        total: det.total, newHp, hpMax: vitals.max,
+        total: det.total, applied: vitals.current - newHp, newHp, hpMax: vitals.max,
         immediate: true,
         createdAt: serverTimestamp(),
       });

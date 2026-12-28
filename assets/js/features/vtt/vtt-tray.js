@@ -477,6 +477,8 @@ export function _renderTrayImpl() {
   if (stageSection) stageSection.hidden = !staged;
   if (!staged) stageSection?.querySelector('.vtt-stage-reveal')?.removeAttribute('open');
   const create = document.getElementById('vtt-improv-launch');
+  const encounters = document.getElementById('vtt-encounters-launch');
+  if (encounters) encounters.hidden = staged || !!_traySearch || !['all','bestiary'].includes(filter);
   const creator = document.getElementById('vtt-improv-card');
   if (create) create.hidden = staged || !creator?.hidden || !!_traySearch || ['player','bestiary'].includes(filter);
 

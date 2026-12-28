@@ -1,7 +1,7 @@
 // Préparer la partie sans déclencher d'action de jeu. Les raccourcis ouvrent
 // l'objet, le sort ou la page existante avec ses droits et ses contrôles.
 import { _esc, foldText } from '../../shared/html.js';
-import { ITEM_STAT_META, getItemEffectText, calcDeckMax, calcPalier } from '../../shared/char-stats.js';
+import { levelPointBudget, getItemEffectText, calcDeckMax, calcPalier } from '../../shared/char-stats.js';
 import { getDeckUsage, spellValidationState } from '../../shared/spell-deck.js';
 import { getEquipmentSlots, getPrimaryWeaponSlotId } from '../../shared/equipment-slots.js';
 import { signedNumber } from '../../shared/format.js';
@@ -158,8 +158,7 @@ function notebook(c, canEdit) {
 }
 
 export function unspentStatPoints(c) {
-  const spent = ITEM_STAT_META.reduce((sum, { full }) => sum + (Number.parseInt(c.statsLevelUps?.[full], 10) || 0), 0);
-  return Math.max(0, (c.niveau || 1) - 1) - spent;
+  return levelPointBudget(c).remaining;
 }
 
 function preparation(c, canEdit) {

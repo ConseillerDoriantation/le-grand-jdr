@@ -211,6 +211,7 @@ export function reactiveHits(messages, combat) {
       || !m.defenderTokenId || !m.id || shieldLoss(m) <= 0) continue;
     if (Number.isFinite(m.round) && m.round !== round) continue;
     if (m.hitEpoch != null && m.hitEpoch !== combat?.turnEpoch) continue;
+    if (m.combatKey != null && m.combatKey !== combat?.techniqueCombatKey) continue;
     if (round > 0 && Number.isFinite(m.round)) {
       if (!m.shieldCancelled) hits.add(m.id);
     } else last.set(m.defenderTokenId, m);

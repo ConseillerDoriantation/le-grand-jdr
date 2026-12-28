@@ -24,6 +24,7 @@ import { _vttPublishOptimisticLog } from './vtt-chat.js';
 import { _renderCombatTrackerSoon, openRoundReport, _turnTimerStartMs } from './vtt-combat-tracker.js';
 import { newTurnClock, changeTurnClock } from './vtt-clock.js';
 import { _renderInspectorSoon } from './vtt-inspector.js';
+import { rememberTurn } from './vtt-turn-brief.js';
 import { _requestPlayerReserve, _canControlToken, CONDITION_BY_ID, _rollDiceDetailed, _setHp, _persistInvocationState, _vttTriggerConcentrationSave, _vttBreakConcentrationEffects, _vttExpireSpellZones, _turnEpoch, _applyTurnEpoch, _vttLogTargetFields, _vttApplyBeastAuras } from './vtt.js';
 import { rechargeCreature, creatureRegen, isInnateEffect, keepInnateEffect } from './vtt-creature-uses.js';
 
@@ -111,11 +112,13 @@ export async function _vttFinishTurn(id, roundKey, expected) {
   if (String(expected) !== String(done)) return;
   const previous = token.turnDoneEpoch;
   const turnDoneEpoch = done ? null : epoch;
+  const at = Date.now(), scope = STATE.adventure?.id + ':' + STATE.user?.uid;
   _finishPending.add(id);
   token.turnDoneEpoch = turnDoneEpoch;
   _renderCombatTrackerSoon();
   try {
     await updateDoc(_tokRef(id), { turnDoneEpoch });
+    if (STATE.adventure?.id + ':' + STATE.user?.uid === scope) rememberTurn(scope,id,combat,!done,at);
   } catch (error) {
     if (VS.tokens[id]?.data === token && token.turnDoneEpoch === turnDoneEpoch) token.turnDoneEpoch = previous;
     console.warn('[vtt] fin de tour non transmise', error);
@@ -395,7 +398,7 @@ async function _nextRound(onTable) {
         tokenName: tgtName,
         characterImage: lT.displayImage || null,
         ..._vttLogTargetFields(td),
-        rolls: dmgRolls, total: totalDmg, newHp, hpMax,
+        rolls: dmgRolls, total: totalDmg, applied: curHp - newHp, newHp, hpMax,
         createdAt: serverTimestamp(),
       });
       if (!onTable()) return;

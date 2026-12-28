@@ -5311,3 +5311,50 @@ body:has(#vtt-root[data-map-editing]) .global-sync-status.is-saved { opacity:0; 
 #vtt-root .rune-answer button:hover { outline:1px solid var(--action); }
 #vtt-root .rune-answer button:disabled { opacity:.62; cursor:progress; }
 #vtt-root .vtt-aopt-pill.rune-v2 { white-space:normal; overflow-wrap:anywhere; color:var(--action-text); }
+
+/* Mon tour : l'étiquette existante ouvre le récapitulatif ; pas de bandeau supplémentaire. */
+#vtt-root.vtt-root #vtt-inspector[data-token-id] .vtt-actor-label.vtt-brief-open {
+  display:flex; align-items:center; gap:4px; padding:0; border:0; min-width:0; min-height:16px;
+  max-width:100%; width:fit-content; background:none; cursor:pointer; box-shadow:none;
+}
+#vtt-root #vtt-inspector .vtt-brief-open span { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+#vtt-root #vtt-inspector .vtt-brief-open svg { width:12px; height:12px; flex:none; }
+#vtt-root #vtt-inspector .vtt-brief-open:is(:hover,[aria-expanded=true]) span { text-decoration:underline; }
+#vtt-root.vtt-root #vtt-inspector[data-token-id] .vtt-turn-brief {
+  display:grid; gap:6px; font:500 13px/1.45 var(--font-body); color:var(--text-soft);
+  & .vtt-turn-state { gap:3px; flex-wrap:wrap; }
+  & button {
+    background:var(--surface-2); color:var(--text); border:1px solid var(--border-md);
+    border-radius:6px; font:600 var(--fs-xs)/1.4 var(--font-body);
+    cursor:pointer; padding:7px; height:auto; width:auto;
+  }
+  & .vtt-turn-state button { flex:1; margin:0; width:auto; height:32px; }
+  & .vtt-turn-state button span { font-size:var(--fs-xs); }
+  & button:hover { border-color:var(--action); }
+  & .vtt-brief-move { display:flex; align-items:center; gap:5px; font-size:var(--fs-xs); color:var(--text-muted); }
+  & .vtt-brief-move svg { width:14px; height:14px; }
+  & :is(.vtt-brief-offer,.vtt-brief-states) { display:grid; gap:4px; margin-top:5px; text-align:left; overflow-wrap:anywhere; }
+  & .vtt-brief-offer button { background:var(--action-tint); color:var(--action-text); }
+  & .vtt-brief-states span { font-weight:500; color:var(--text-muted); }
+  & h4 { font:600 13px/1.45 var(--font-body); margin:7px 0 0; color:var(--text); }
+  & .vtt-brief-event { display:flex; justify-content:space-between; gap:8px; border-top:1px solid var(--border); padding-top:6px; overflow-wrap:anywhere; }
+  & .vtt-brief-event b { text-align:right; max-width:55%; }
+  & .gain { color:var(--emerald-tx); }
+  & .loss { color:var(--crimson-tx); }
+}
+
+/* Aucun espace réservé quand tout est à jour. */
+#vtt-root #vtt-link-health[hidden],#vtt-root #vtt-link-health button[hidden] { display:none; }
+#vtt-root #vtt-link-health {
+  position:absolute; z-index:20; top:10px; left:50%; transform:translateX(-50%);
+  display:flex; align-items:center; gap:7px; padding:5px 9px;
+  max-width:calc(100% - 24px); width:max-content; border:1px solid var(--border-strong);
+  border-radius:7px; background:var(--surface-1); color:var(--amber-tx);
+  font:570 var(--fs-xs)/1.4 var(--font-body); pointer-events:none;
+}
+#vtt-root #vtt-link-health::before { content:''; width:6px; height:6px; flex:none; border-radius:50%; background:currentColor; }
+#vtt-root #vtt-link-health button {
+  pointer-events:auto; background:none; color:var(--action-text); cursor:pointer;
+  font:inherit; border:0; border-left:1px solid var(--border-md); padding:3px 4px 3px 9px;
+}
+#vtt-root #vtt-link-health button:hover { text-decoration:underline; }

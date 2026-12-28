@@ -12,7 +12,16 @@ Dans **Statistiques → Séances**, le MJ choisit **Fusionner des séances**.
 
 Le regroupement concerne les statistiques de l’aventure. Il ne supprime aucun jet, ne modifie pas le calendrier et n’additionne pas les totaux de campagne une seconde fois. Les moyennes et le MVP automatique sont recalculés. Si le MJ a choisi un MVP manuellement, seul celui de la référence s’affiche dans le bilan commun. Les choix des autres parties reviennent à la dissociation.
 
-**Limite :** les jets hors direct déjà enregistrés sous une seule date forment un bloc. S’il contient aussi les essais d’un autre groupe, ne l’associe pas en entier à la soirée. La fusion ne sait pas séparer les jets à l’intérieur de ce bloc.
+Si deux groupes jouent le même jour, utilise **Rattraper des jets** pour ne déplacer qu’une partie de la journée.
+
+## Séance lancée en retard
+
+1. Dans **Statistiques → Séances → Rattraper des jets**, choisis la séance. Le créneau proposé est l’heure précédant son démarrage. Tu peux aussi créer une séance datée du début du créneau.
+2. Ajuste les horaires locaux. De 19 h 45 à 20 h 30 inclut 19 h 45, pas 20 h 30. Un créneau peut traverser minuit.
+3. **Voir l’aperçu** consulte le journal public sur demande uniquement (12 h, 200 entrées maximum, une entrée supplémentaire pour détecter un dépassement). Vérifie les personnages avant de confirmer. Les jets privés, simulations, actions annulées, jets déjà en séance et entrées sans compteurs vérifiables ne sont pas rattachés.
+4. **Rattrapages enregistrés** permet d’annuler. Dissocie d’abord une séance créée puis fusionnée. Annule le rattrapage avant de corriger ou de supprimer les données concernées.
+
+Le journal et les totaux d’origine restent intacts. Le décompte par séance s’appuie sur les répartitions enregistrées dans les réglages des statistiques. Deux créneaux ne peuvent pas se chevaucher. Un rattrapage incompatible avec les compteurs actuels est suspendu.
 
 ## De l’invitation au prochain rendez-vous
 
@@ -26,7 +35,24 @@ Le regroupement concerne les statistiques de l’aventure. Il ne supprime aucun 
 
 La note du MJ, sa liste de tâches et son choix de scène sont locaux. **Exporter la préparation**, puis **Importer** sur l’autre appareil permet de les transférer. Le fichier contient les notes privées : garde-le pour toi.
 
+## Préparer une rencontre (MJ)
+
+Dans le **Bestiaire principal → Rencontres**, pars de zéro ou d’une sélection de créatures. La préparation est privée et locale au compte, à l’aventure et à l’appareil. Pour changer de poste, exporte puis importe le fichier dans la même aventure. Il référence les fiches et les articles sans en copier les données.
+
+- Ajoute jusqu’à 12 vagues de 24 pions. Pour les renforts, indique un déclencheur dans la note privée. Le MJ choisit le moment de leur arrivée : le texte ne lance rien automatiquement.
+- Renseigne le nombre de PJ, leurs PV moyens et leur CA. L’estimation compare les dégâts moyens d’une attaque par adversaire aux PV du groupe pour cette vague. Elle ne prédit pas l’issue du combat et ne simule ni les sorts ni les résistances. Elle signale les fiches incomplètes.
+- **Table → Placer → Rencontres** : choisis la vague, puis son emplacement sur la carte. **Poser masqués** permet de préparer une embuscade. **Révéler** ne concerne que les pions masqués de cette vague sur la scène en cours. Les autres pions masqués restent cachés.
+- **Butin** : l’or et les objets garantis s’ajoutent au tirage facultatif des créatures de **toutes les vagues**, y compris les renforts non placés. Vérifie le tirage avant de le déposer en **réserve MJ**. Le partage avec les joueurs reste une action séparée.
+
+## À la table
+
+En combat, clique sur le **libellé au-dessus du nom du personnage** dans le pupitre pour ouvrir **Mon tour**. Il indique les actions et déplacements restants, les états actifs, les événements reçus et les réactions encore possibles. Il utilise le journal récent déjà chargé. Le repère de fin de tour est propre au compte et au pion sur cet appareil ; à défaut, le récapitulatif porte sur le round actuel et le précédent. Aucune réaction n’est déclenchée à ta place.
+
+Un problème persistant de connexion est indiqué sans fenêtre ni son. **Données locales** et **Envoi en attente** : laisse la synchronisation reprendre, sans rejouer l’action. **Connexion interrompue** : **Réessayer** relance uniquement la partie concernée. L’indication disparaît à la reprise. Aucun contrôle périodique supplémentaire n’est envoyé au serveur.
+
 ## Côté personnage
+
+- **XP et niveau** : la fiche et la mini-fiche de la table affichent le prochain palier et, après une montée, les gains du passage validé pendant 15 minutes sur cette page. Seules les valeurs qui évoluent sont détaillées. Une hausse du maximum ne rend pas de PV. Les spécialités à choisir ne sont pas acquises automatiquement. La fiche complète donne accès à la répartition des points.
 
 - **Combat → Build actif → Laboratoire** : choisis deux builds, une CA et trois actions. Les colonnes comparent les chances de toucher, les dégâts et soins moyens, les dépenses et la survie à trois coups adverses. Les PV et PM partent du maximum, les autres ressources du stock actuel. Les effets conditionnels et différés ne sont pas simulés. Rien n’est équipé, dépensé ou lancé.
 - **Journal → Parcours** : retrouve jusqu’à 40 changements récents de fiche et les acquisitions déjà journalisées. **Inclure les missions** charge l’historique si nécessaire. Les anciennes modifications de fiche sans trace ne sont pas inventées.

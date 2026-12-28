@@ -1346,6 +1346,19 @@ export async function loadCollectionAfter(col, { field = 'createdAt', value } = 
   }
 }
 
+// Rattrapage MJ : un aperçu explicite, borné et jamais validé sur un cache partiel.
+export async function loadStatsWindow(from, to) {
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || to <= from || to - from > 12 * 3600000) {
+    throw new Error('Choisis un créneau de 12 h maximum.');
+  }
+  const snap = await getDocs(query(collection(db, _colPath('vttLog')),
+    where('createdAt', '>=', new Date(from)), where('createdAt', '<', new Date(to)),
+    orderBy('createdAt', 'asc'), limit(201)));
+  if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) throw new Error('Journal incomplet. Réessaie une fois connecté.');
+  if (snap.docs.length > 200) throw new Error('Plus de 200 entrées dans le journal. Raccourcis le créneau.');
+  return snap.docs.map(d => ({ ...d.data(), id:d.id }));
+}
+
 // Charge uniquement les documents les plus récents d'une collection volumineuse.
 // Le résultat passe par le même cache TTL et le même coalescing que les autres
 // lectures afin que revenir sur une page ne refacture pas immédiatement le journal.

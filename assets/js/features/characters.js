@@ -26,7 +26,7 @@ import {
 } from '../shared/char-stats.js';
 import { weaponDisciplines, weaponProgressHtml } from './characters/weapon-progress.js';
 import { chooseWeaponSpecialty } from '../shared/weapon-techniques.js';
-import { talentStatus } from '../shared/character-talents.js';
+import { levelSummaryHtml, prepareLevelGain } from './characters/level-summary.js';
 import { sheetBreakdown } from './characters/breakdown.js';
 import { currentFlyout, closeFlyout, placeFlyout, toggleSheetFlyout } from './characters/flyout.js';
 import { getDeckUsage } from '../shared/spell-deck.js';
@@ -946,24 +946,7 @@ function _buildTabsHtml(c, v3Tab) {
 const _identityNumber = value => Number(value || 0).toLocaleString('fr-FR');
 
 function _nextLevelHtml(c) {
-  const niveau = (Number(c.niveau) || 1) + 1;
-  const next = {...c, niveau};
-  const deltas = [['PV max',calcPVMax], ['PM max',calcPMMax], ['Deck',calcDeckMax],
-    ['point de caractéristique',unspentStatPoints]].map(([label, fn]) => {
-    const diff = fn(next) - fn(c);
-    return diff ? `${modStr(diff)} ${label}` : '';
-  }).filter(Boolean);
-  const unlocks = (Array.isArray(c.capacites) ? c.capacites : [])
-    .filter(cap => talentStatus(c, cap).minLevel === niveau).map(cap => cap.nom || 'Capacité');
-  const held = [c.equipement?.[getPrimaryWeaponSlotId()], c.equipement?.[getSecondaryWeaponSlotId()]];
-  for (const d of weaponDisciplines(next, _weaponFormats, held)) {
-    if (!d.inHand) continue;
-    for (const {t,access} of d.rows) {
-      if (Number(t.minLevel) === niveau && access.eligible) unlocks.push(`${t.label}${access.exclusive && !access.selected ? ' (au choix)' : ''}`);
-    }
-  }
-  return `<b>Au niveau ${niveau}</b><span>${_esc(deltas.join(' · '))}</span>${unlocks.length
-    ? `<span>Déblocage : ${_esc([...new Set(unlocks)].join(', '))}</span>` : ''}`;
+  return levelSummaryHtml(c,_weaponFormats,STATE,{allocate:charSession.getCanEditChar()});
 }
 
 function _identityPopoverHtml(c, canEdit, { xpCur, xpPalier, xpPct }) {
@@ -997,7 +980,7 @@ function _identityPopoverHtml(c, canEdit, { xpCur, xpPalier, xpPct }) {
       ? `<button type="button" class="ids-xp-current" data-action="inlineEditNum" data-id="${c.id}" data-field="exp" data-min="0" data-max="999999" title="Modifier l’XP actuel">${_identityNumber(xpCur)}</button>`
       : `<b>${_identityNumber(xpCur)}</b>`}<span>/ ${_identityNumber(xpPalier)} XP</span></p>
     ${canEdit ? `<div class="ids-xp-add"><input type="number" id="xp-add-input-${c.id}" placeholder="Gain d'XP" data-char-id="${c.id}" data-xp-input data-enter-click="#xp-add-button-${c.id}" aria-label="Ajouter de l'expérience"><button type="button" id="xp-add-button-${c.id}" data-action="addXpDelta" data-id="${c.id}">Ajouter</button></div>
-    ${ready ? `<button type="button" class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}">Niveau ${(c.niveau || 1) + 1}<small>Garde ${xpCur - xpPalier} XP</small></button>` : ''}` : ''}
+    ${ready ? `<button type="button" class="ids-levelup" data-action="identityLevelUp" data-id="${c.id}">Niveau ${(Number(c.niveau) || 1) + 1}<small>Garde ${xpCur - xpPalier} XP</small></button>` : ''}` : ''}
     ${STATE.isAdmin ? `<div class="ids-manual-level"><span>Niveau manuel</span><div>
       <button type="button" data-action="adjustIdentityLevel" data-id="${c.id}" data-delta="-1" aria-label="Baisser le niveau">−</button>
       <button type="button" class="ids-level-value" data-action="inlineEditNum" data-id="${c.id}" data-field="niveau" data-min="1" data-max="20" title="Saisir le niveau">${c.niveau || 1}</button>
@@ -1886,6 +1869,7 @@ async function _adjustIdentityLevel(btn) {
   const next = Math.max(1, Math.min(20, (Number(c.niveau) || 1) + Number(btn.dataset.delta || 0)));
   if (next === Number(c.niveau || 1)) return;
   const previous = c.niveau;
+  const confirmGain = prepareLevelGain(c,_weaponFormats,STATE,next);
   c.niveau = next;
   // Retour visuel optimiste et ciblé : le popover existant reste physiquement
   // en place tandis que la colonne recalcule ses valeurs dépendantes du niveau.
@@ -1897,6 +1881,11 @@ async function _adjustIdentityLevel(btn) {
     if (Number(c.niveau) === next) c.niveau = previous;
     _refreshIdentityProgression(c);
     notifySaveError(error);
+    return;
+  }
+  if (Number(c.niveau) === next) {
+    confirmGain();
+    _syncIdentityXpPopover(c);
   }
 }
 
@@ -3122,6 +3111,15 @@ registerActions({
   identityAddTitle:        (el)     => _identityAddTitle(el),
   identityRemoveTitle:     (btn)    => _identityRemoveTitle(btn),
   identityLevelUp:         (btn)    => _identityLevelUp(btn),
+  sheetLevelPoints() {
+    if (!charSession.getCanEditChar()) return;
+    _closeIdentityPopover();
+    const btn = document.querySelector('#cs-stats-banner .cs-stats-toggle');
+    if (btn?.getAttribute('aria-expanded') === 'false') btn.click();
+    const target = document.querySelector('#cs-score-editor');
+    target?.scrollIntoView({block:'nearest'});
+    target?.querySelector('[data-delta="1"]:not(:disabled)')?.focus({preventScroll:true});
+  },
   adjustIdentityLevel:     (btn)    => _adjustIdentityLevel(btn),
   openCharExportMenu:      (btn)    => openCharExportMenu(btn.dataset.id, btn),
   deleteChar:              (btn)    => { closeFlyout(); return deleteChar(btn.dataset.id); },
